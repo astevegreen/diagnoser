@@ -1,0 +1,270 @@
+"""The `diagnoser` command line.
+
+Agents can run any subcommand with any flag, so the CLI holds no owner-only
+action (PLAN §4.5): those live on the page or the Form. `ALLOWLIST` is the
+complete set of subcommands, and a test checks the parser against it.
+
+Output rule: commands print only counts, labels, profile tokens and doc_ids,
+never names, identifiers, file names or paths. Everything printed passes
+through `redact()`, errors included; tracebacks go to `.local/logs/`.
+
+Exit codes: 0 ok; 1 a check failed or an internal error; 2 bad input or not
+available yet; 3 a gate refused.
+"""
+
+from __future__ import annotations
+
+import argparse
+import sys
+from datetime import datetime, timezone
+from pathlib import Path
+
+from diagnoser import __version__, gates
+from diagnoser.config import ConfigError, Context
+from diagnoser.errors import EXIT_FAIL, EXIT_OK, EXIT_USAGE, DiagnoserError, UserError, log_exception, redact
+
+# name -> (milestone, one-line help). Later milestones fill in the stubs.
+ALLOWLIST: dict[str, tuple[str, str]] = {
+    "init": ("M0", "create the data-root layout and this machine's config"),
+    "guard": ("M0", "generate the agents' deny rules and hooks (previews unless --apply)"),
+    "doctor": ("M0", "check this machine's setup"),
+    "rebuild": ("M0", "recreate the cache from the files"),
+    "backup": ("M0", "write an age-encrypted backup to an external disk"),
+    "serve": ("M0", "open the local page in Edge"),
+    "shortcut": ("M0", "create the desktop shortcut that opens the page"),
+    "set-gemini-key": ("M0", "store the Gemini API key in the system keyring (your own terminal only)"),
+    "extract": ("M1", "extract raw pages into staging (not yet available)"),
+    "import": ("M1", "import files dropped in inbox/ (not yet available)"),
+    "query": ("M1", "read-only queries of the cache (not yet available)"),
+    "doc": ("M1", "one document's verified record (not yet available)"),
+    "context": ("M2", "a profile's context for an agent (not yet available)"),
+    "label": ("M1", "label a test name (not yet available)"),
+    "brief": ("M3", "the one-page brief: show, or draft questions (not yet available)"),
+}
+
+# Which gates each stub runs before saying it isn't available yet (PLAN §4.5).
+READ_COMMANDS = ("query", "doc", "context", "label", "brief")
+REAL_DATA_COMMANDS = ("extract", "import", *READ_COMMANDS)
+
+
+class _Out:
+    def __init__(self, labels: dict[str, str]):
+        self.labels = labels
+
+    def __call__(self, text: str = "", err: bool = False) -> None:
+        print(redact(text, self.labels), file=sys.stderr if err else sys.stdout)
+
+
+def _write_log(ctx: Context, prefix: str, text: str) -> str:
+    ctx.logs_dir.mkdir(parents=True, exist_ok=True)
+    name = f"{prefix}-{datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')}.txt"
+    (ctx.logs_dir / name).write_text(text + "\n", encoding="utf-8")
+    return name
+
+
+# ---- commands --------------------------------------------------------------------
+
+
+def cmd_init(ctx: Context, args, out: _Out) -> int:
+    from diagnoser.datainit import init_root
+
+    rep, notes = init_root(ctx, Path(args.root), machine_id=args.machine_id)
+    for note in notes:
+        out(note)
+    log = _write_log(ctx, "layout", rep.details())
+    out(f"Data root ready: {rep.summary()}. Details: .local/logs/{log}")
+    return EXIT_OK if rep.ok else EXIT_FAIL
+
+
+def cmd_guard(ctx: Context, args, out: _Out) -> int:
+    from diagnoser.guard import rules
+
+    try:
+        cfg = ctx.load()
+    except ConfigError as exc:
+        raise UserError(str(exc)) from None
+    gen = rules.generate(ctx, cfg)
+    names = rules.write_previews(ctx, gen)
+    out(
+        f"Generated {len(gen.claude_rules)} Claude Code deny rules with a Bash|PowerShell hook, and "
+        f'{len(gen.agy_rules)} Antigravity deny rules with a PreToolUse hook (matcher "") '
+        f"for {len(gen.denied)} denied folder(s)."
+    )
+    out(f"Previews in .local/guard/: {', '.join(names)}.")
+    for note in gen.notes:
+        out(f"Note: {note}")
+    if not (args.apply or args.apply_global):
+        out("Nothing else was changed. After reviewing them, run `diagnoser guard --apply` (this repo) "
+            "and `diagnoser guard --apply-global` (your Antigravity user config).")
+        return EXIT_OK
+    if args.apply:
+        for line in rules.apply_project(ctx, gen):
+            out(f"Applied: {line}")
+    if args.apply_global:
+        for line in rules.apply_global(ctx, gen):
+            out(f"Applied: {line}")
+    out("Originals were backed up to .local/guard/backup/. Paste .local/guard/antigravity-app-rules.txt into the Antigravity App by hand.")
+    return EXIT_OK
+
+
+def cmd_doctor(ctx: Context, args, out: _Out) -> int:
+    from diagnoser.doctor import format_report, run_doctor
+
+    checks, log = run_doctor(ctx)
+    text, code = format_report(checks, log)
+    out(text)
+    return code
+
+
+def _real_data_gate(ctx: Context, what: str, out: _Out):
+    cfg = ctx.require()
+    warning = gates.check_encryption(ctx, cfg, what=what)
+    if warning:
+        out(warning, err=True)
+    return cfg
+
+
+def cmd_rebuild(ctx: Context, args, out: _Out) -> int:
+    from diagnoser.rebuild import run_rebuild
+
+    cfg = _real_data_gate(ctx, "rebuild", out)
+    counts, removed = run_rebuild(ctx, cfg)
+    extra = f" Removed {removed} interrupted write(s)." if removed else ""
+    out(f"Rebuilt the cache: {counts['profiles']} profile(s), {counts['documents']} document(s), {counts['events']} event(s).{extra}")
+    return EXIT_OK
+
+
+def cmd_backup(ctx: Context, args, out: _Out) -> int:
+    from diagnoser import backup
+
+    if args.new_key:
+        out(backup.new_key(ctx))
+        return EXIT_OK
+    if not args.dest:
+        raise UserError("give the destination folder, on an external disk: `diagnoser backup <folder>`")
+    cfg = _real_data_gate(ctx, "backup", out)
+    out(backup.run_backup(ctx, cfg, Path(args.dest)))
+    return EXIT_OK
+
+
+def cmd_serve(ctx: Context, args, out: _Out) -> int:
+    from diagnoser.serve.launcher import serve
+
+    return serve(ctx, fixtures=args.fixtures, say=out)
+
+
+def cmd_shortcut(ctx: Context, args, out: _Out) -> int:
+    from diagnoser.shortcut import create_shortcut
+
+    out(create_shortcut(ctx, Path(args.dest) if args.dest else None))
+    return EXIT_OK
+
+
+def cmd_set_gemini_key(ctx: Context, args, out: _Out) -> int:
+    from diagnoser import keystore
+
+    out(keystore.set_gemini_key())
+    return EXIT_OK
+
+
+def cmd_stub(ctx: Context, args, out: _Out) -> int:
+    name = args.command
+    what = f"brief {args.brief_action}" if name == "brief" else name
+    cfg = _real_data_gate(ctx, what, out)
+    if name in READ_COMMANDS and not (name == "brief" and args.brief_action == "questions"):
+        gates.require_agent_settings(cfg, what=what)
+    raise UserError(f"`{what}` arrives in {ALLOWLIST[name][0]}; M0 has nothing to run.")
+
+
+# ---- parser and main ---------------------------------------------------------------
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="diagnoser",
+        description="Diagnoser: local-first health records, possible diagnoses and doctor briefs.",
+    )
+    parser.add_argument("--version", action="version", version=f"diagnoser {__version__}")
+    sub = parser.add_subparsers(dest="command", metavar="<command>", required=True)
+
+    def add(name: str, func):
+        p = sub.add_parser(name, help=ALLOWLIST[name][1], description=ALLOWLIST[name][1].capitalize() + ".")
+        p.set_defaults(func=func)
+        return p
+
+    p = add("init", cmd_init)
+    p.add_argument("root", help="the data root, as an absolute path")
+    p.add_argument("--machine-id", help="this machine's id in machine.toml (default: desktop, or laptop on battery)")
+
+    p = add("guard", cmd_guard)
+    p.add_argument("--apply", action="store_true", help="write .claude/settings.local.json, .agents/hooks.json and the pre-commit hook")
+    p.add_argument("--apply-global", action="store_true", help="merge into the Antigravity user config, keeping other entries")
+
+    add("doctor", cmd_doctor)
+    add("rebuild", cmd_rebuild)
+
+    p = add("backup", cmd_backup)
+    p.add_argument("dest", nargs="?", help="an existing folder on an external disk")
+    p.add_argument("--new-key", action="store_true", help="make a backup key pair (your own terminal only)")
+
+    p = add("serve", cmd_serve)
+    p.add_argument("--fixtures", action="store_true", help="serve synthetic fixtures instead of real data")
+
+    p = add("shortcut", cmd_shortcut)
+    p.add_argument("--dest", help="the folder for the shortcut (default: the desktop)")
+
+    add("set-gemini-key", cmd_set_gemini_key)
+
+    for name in ("extract", "import", "query", "doc", "context", "label"):
+        p = add(name, cmd_stub)
+        p.add_argument("args", nargs=argparse.REMAINDER, help=argparse.SUPPRESS)
+    p = add("brief", cmd_stub)
+    p.add_argument("brief_action", choices=("show", "questions"))
+    p.add_argument("args", nargs=argparse.REMAINDER, help=argparse.SUPPRESS)
+    return parser
+
+
+def subcommands(parser: argparse.ArgumentParser | None = None) -> set[str]:
+    parser = parser or build_parser()
+    for action in parser._actions:
+        if isinstance(action, argparse._SubParsersAction):
+            return set(action.choices)
+    return set()
+
+
+def main(argv: list[str] | None = None, ctx: Context | None = None) -> int:
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(errors="replace")
+        except (AttributeError, ValueError):
+            pass
+    parser = build_parser()
+    try:
+        args = parser.parse_args(argv)
+    except SystemExit as exc:
+        return int(exc.code or 0)
+    ctx = ctx or Context.discover()
+    try:
+        cfg = ctx.load()
+    except ConfigError:
+        cfg = None
+    labels = ctx.path_labels(cfg)
+    out = _Out(labels)
+    try:
+        return args.func(ctx, args, out)
+    except DiagnoserError as exc:
+        out(f"diagnoser {args.command}: {exc}", err=True)
+        return exc.exit_code
+    except ConfigError as exc:
+        out(f"diagnoser {args.command}: {exc}", err=True)
+        return EXIT_USAGE
+    except KeyboardInterrupt:
+        return 130
+    except Exception as exc:  # anything else: redacted summary here, full traceback in the log
+        try:
+            name = log_exception(ctx.logs_dir, exc)
+            where = f"; details in .local/logs/{name}"
+        except OSError:
+            where = ""
+        out(f"diagnoser {args.command}: internal error ({type(exc).__name__}){where}", err=True)
+        return EXIT_FAIL

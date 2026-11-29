@@ -1,0 +1,87 @@
+{% extends "base.html" %}
+{% block body %}
+<header>
+  <h1>Diagnoser</h1>
+  {% if mode == "fixtures" %}
+  <p class="banner fixtures">Synthetic fixtures: every name and number on this page is invented. No real data is open.</p>
+  {% endif %}
+  {% if cfg %}<p class="muted">Machine <code>{{ cfg.machine_id }}</code>{% if cfg.portable %}, portable{% endif %}</p>{% endif %}
+</header>
+
+{% if message %}<p class="banner {{ message[0] }}">{{ message[1] }}</p>{% endif %}
+
+{% if cfg_error %}
+<section><h2>Machine config</h2><p class="banner fail">{{ cfg_error }}</p></section>
+{% elif not cfg %}
+<section><h2>Machine config</h2><p class="banner warn">This machine has no config yet. Run <code>diagnoser init &lt;data root&gt;</code> in a terminal.</p></section>
+{% else %}
+
+<section id="agent-data">
+  <h2>Agent data settings</h2>
+  {% if cfg.agent_settings.confirmed %}
+  <p class="banner ok">Confirmed on {{ cfg.agent_settings.confirmed_at }}. The agent read commands may run on this machine.</p>
+  <form method="post" action="/settings/agent-data/revoke">
+    <button type="submit" class="secondary">Remove the confirmation</button>
+  </form>
+  {% else %}
+  <p>Until you confirm both settings below, <code>query</code>, <code>doc</code>, <code>context</code>, <code>label</code> and <code>brief show</code> refuse to run on this machine.</p>
+  <form method="post" action="/settings/agent-data">
+    <label><input type="checkbox" name="claude_training_off">
+      Claude's model-training setting is off (claude.ai/settings/data-privacy-controls).</label>
+    <label><input type="checkbox" name="antigravity_telemetry_off">
+      Antigravity's Enable Telemetry is off (Settings, Account, Enable Telemetry).</label>
+    <button type="submit">Confirm both are off</button>
+  </form>
+  <p class="muted">Only this page can record the confirmation; there is no command for it.</p>
+  {% endif %}
+</section>
+
+<section id="encryption">
+  <h2>Disk encryption</h2>
+  {% if enc.ok %}
+  <p class="banner ok">BitLocker reports on for every volume Diagnoser uses.</p>
+  {% elif cfg.portable %}
+  <p class="banner fail">This machine is portable and BitLocker reports off, so commands that read real data refuse.</p>
+  {% else %}
+  <p class="banner warn">BitLocker reports off. On this desktop that's an accepted risk, so Diagnoser only warns.</p>
+  {% endif %}
+  <table>
+    <tr><th>Volume</th><th>Used for</th><th>BitLocker</th></tr>
+    {% for v in enc.volumes %}
+    <tr><td>{{ v.drive }}</td><td>{{ v.roles | join(", ") }}</td><td>{{ v.state }}{% if v.value is not none %} ({{ v.value }}){% endif %}</td></tr>
+    {% endfor %}
+  </table>
+</section>
+
+<section id="layout">
+  <h2>Data root</h2>
+  {% if layout is none %}
+  <p class="banner warn">No data root configured.</p>
+  {% elif layout.root_missing %}
+  <p class="banner fail">The data root doesn't exist on this machine. Is Drive syncing it?</p>
+  {% else %}
+  <p class="banner {{ 'ok' if layout.ok and not layout.warnings and not layout.our_tmp else ('fail' if not layout.ok else 'warn') }}">{{ layout.summary() }}</p>
+  {% if not layout.ok or layout.warnings or layout.import_candidates %}
+  <pre>{{ layout.details() }}</pre>
+  {% endif %}
+  {% endif %}
+</section>
+
+<section id="profiles">
+  <h2>Profiles</h2>
+  {% if profiles %}
+  <table>
+    <tr><th>Token</th><th>Name</th></tr>
+    {% for token, name in profiles %}<tr><td><code>{{ token }}</code></td><td>{{ name }}</td></tr>{% endfor %}
+  </table>
+  {% else %}
+  <p class="muted">No profiles yet. Add them to <code>private/profiles.toml</code> in the data root.</p>
+  {% endif %}
+</section>
+{% endif %}
+
+<footer>
+  <form method="post" action="/_quit"><button type="submit" class="secondary">Stop Diagnoser</button></form>
+  <p class="muted">The page stops by itself after four hours without use.</p>
+</footer>
+{% endblock %}

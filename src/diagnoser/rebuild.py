@@ -1,0 +1,176 @@
+"""`diagnoser rebuild`: recreate the cache, health.sqlite, from the files (PLAN §4.4).
+
+Deterministic and offline: the same files give the same database, byte for
+byte in its SQL dump, with no network calls. M0 rebuilds the profiles,
+documents (inventory and verified) and the hand-typed events; later
+milestones add their tables here.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import sqlite3
+import tomllib
+from pathlib import Path
+
+from diagnoser.config import Context, MachineConfig
+from diagnoser.errors import UserError
+from diagnoser.layout import check_layout, cleanup_our_tmp, iter_files
+from diagnoser.paths import tmp_name
+
+SCHEMA_VERSION = "m0-1"
+
+SCHEMA = """
+CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+CREATE TABLE profiles (
+    profile_id INTEGER PRIMARY KEY,
+    token TEXT NOT NULL UNIQUE,
+    birth_year INTEGER,
+    sex TEXT
+);
+CREATE TABLE documents (
+    doc_id TEXT PRIMARY KEY,
+    profile_id INTEGER REFERENCES profiles(profile_id),
+    sha256 TEXT,
+    root_token TEXT,
+    source_kind TEXT,
+    doc_type TEXT,
+    doc_date TEXT,
+    pages INTEGER,
+    status TEXT NOT NULL,
+    revision INTEGER,
+    machine TEXT,
+    extractor_version TEXT
+);
+CREATE TABLE events (
+    id INTEGER PRIMARY KEY,
+    profile_id INTEGER REFERENCES profiles(profile_id),
+    machine TEXT NOT NULL,
+    day TEXT NOT NULL,
+    seq INTEGER NOT NULL,
+    event_id TEXT,
+    ts TEXT,
+    kind TEXT,
+    payload TEXT NOT NULL
+);
+"""
+
+
+def _canon_json(obj) -> str:
+    return json.dumps(obj, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
+
+
+def build(conn: sqlite3.Connection, root: Path) -> dict[str, int]:
+    conn.executescript(SCHEMA)
+    conn.execute("INSERT INTO meta VALUES ('schema_version', ?)", (SCHEMA_VERSION,))
+
+    profiles_path = root / "private" / "profiles.toml"
+    profiles = tomllib.loads(profiles_path.read_text(encoding="utf-8")).get("profiles", {}) if profiles_path.exists() else {}
+    ids: dict[str, int] = {}
+    root_owner: dict[str, list[str]] = {}
+    for i, token in enumerate(sorted(profiles), 1):
+        p = profiles[token]
+        ids[token] = i
+        conn.execute("INSERT INTO profiles VALUES (?, ?, ?, ?)", (i, token, p.get("birth_year"), p.get("sex")))
+        for r in p.get("raw_roots", []):
+            root_owner.setdefault(r, []).append(token)
+
+    docs: dict[str, dict] = {}
+    inv_path = root / "private" / "inventory.json"
+    if inv_path.exists():
+        for doc_id, e in sorted(json.loads(inv_path.read_text(encoding="utf-8")).get("documents", {}).items()):
+            owners = root_owner.get(e.get("root"), [])
+            docs[doc_id] = {
+                "profile": owners[0] if len(owners) == 1 else None,
+                "sha256": e.get("sha256"),
+                "root_token": e.get("root"),
+                "status": "inventoried",
+            }
+    verified = root / "verified"
+    for rel, path in iter_files(verified):
+        if not rel.endswith(".json"):
+            continue
+        profile, name = rel.split("/")
+        v = json.loads(path.read_text(encoding="utf-8"))
+        d = docs.setdefault(name[:-5], {})
+        d.update(
+            profile=profile,
+            status="verified",
+            source_kind=v.get("source_kind"),
+            doc_type=v.get("doc_type"),
+            doc_date=v.get("doc_date"),
+            pages=v.get("pages"),
+            revision=v.get("revision"),
+            machine=v.get("machine"),
+            extractor_version=v.get("extractor_version"),
+        )
+    for doc_id in sorted(docs):
+        d = docs[doc_id]
+        conn.execute(
+            "INSERT INTO documents VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+            (
+                doc_id,
+                ids.get(d.get("profile")),
+                d.get("sha256"),
+                d.get("root_token"),
+                d.get("source_kind"),
+                d.get("doc_type"),
+                d.get("doc_date"),
+                d.get("pages"),
+                d.get("status", "inventoried"),
+                d.get("revision"),
+                d.get("machine"),
+                d.get("extractor_version"),
+            ),
+        )
+
+    n_events = 0
+    for rel, path in iter_files(root / "events"):
+        profile, _month, name = rel.split("/")
+        machine, day = name[:-6].rsplit("-", 3)[0], name[:-6][-10:]
+        for seq, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+            if not line.strip():
+                continue
+            try:
+                ev = json.loads(line)
+            except json.JSONDecodeError:
+                raise UserError(f"an events file for profile {profile} has a line that isn't JSON (line {seq})") from None
+            conn.execute(
+                "INSERT INTO events (profile_id, machine, day, seq, event_id, ts, kind, payload) VALUES (?,?,?,?,?,?,?,?)",
+                (ids.get(profile), machine, day, seq, ev.get("id"), ev.get("ts"), ev.get("kind"), _canon_json(ev)),
+            )
+            n_events += 1
+    conn.commit()
+    return {"profiles": len(ids), "documents": len(docs), "events": n_events}
+
+
+def run_rebuild(ctx: Context, cfg: MachineConfig) -> tuple[dict[str, int], int]:
+    root = cfg.data_root
+    rep = check_layout(root)
+    if not rep.ok:
+        raise UserError(f"rebuild refused: the data root fails the allowed-names check ({rep.summary()}). Run diagnoser doctor.")
+    removed = cleanup_our_tmp(root, rep)
+    ctx.app_data.mkdir(parents=True, exist_ok=True)
+    final = ctx.cache_db
+    tmp = tmp_name(final)
+    try:
+        conn = sqlite3.connect(tmp)
+        try:
+            counts = build(conn, root)
+        finally:
+            conn.close()
+        os.replace(tmp, final)
+    finally:
+        if tmp.exists():
+            tmp.unlink()
+    return counts, removed
+
+
+def dump_hash(db: Path) -> str:
+    conn = sqlite3.connect(f"file:{db.as_posix()}?mode=ro", uri=True)
+    try:
+        return hashlib.sha256("\n".join(conn.iterdump()).encode("utf-8")).hexdigest()
+    finally:
+        conn.close()

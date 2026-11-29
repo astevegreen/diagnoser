@@ -1,0 +1,6 @@
+# Planning documents stay out of the shared copy (`git archive` of HEAD, M6).
+PLAN.md export-ignore
+docs/plans export-ignore
+docs/plans/** export-ignore
+docs/owner export-ignore
+docs/owner/** export-ignore

@@ -1,0 +1,63 @@
+"""The CLI holds no owner-only action: its subcommands are exactly the allowlist (PLAN §4.5, §7)."""
+
+import argparse
+import subprocess
+import sys
+
+from diagnoser.cli import ALLOWLIST, build_parser, subcommands
+from diagnoser.config import Context
+
+# Owner-only actions live on the page or the Form. None of these words may
+# appear as a subcommand or a flag (PLAN §4.5), and there's no flag to show paths.
+FORBIDDEN = (
+    "confirm", "acknowledge", "ack", "approve", "unlock", "lift", "override", "rule-out", "ruled-out",
+    "reconcile", "close", "medication", "med-log", "settings", "agent-data", "gate", "dedup",
+    "show-paths", "paths", "verbose", "debug", "unredact", "raw",
+)
+
+
+def _all_options(parser):
+    for action in parser._actions:
+        yield from action.option_strings
+        if isinstance(action, argparse._SubParsersAction):
+            for sub in action.choices.values():
+                yield from _all_options(sub)
+
+
+def test_subcommands_are_exactly_the_allowlist():
+    assert subcommands() == set(ALLOWLIST)
+
+
+def test_no_owner_only_actions_in_names_or_flags():
+    names = subcommands()
+    flags = {o.lstrip("-") for o in _all_options(build_parser())}
+    for word in FORBIDDEN:
+        assert not any(word == n or word in n.split("-") for n in names), word
+        assert not any(word == f or word in f.split("-") for f in flags), word
+
+
+def test_brief_actions_are_only_show_and_questions():
+    parser = build_parser()
+    sub = next(a for a in parser._actions if isinstance(a, argparse._SubParsersAction))
+    brief = sub.choices["brief"]
+    choices = next(a for a in brief._actions if a.dest == "brief_action").choices
+    assert set(choices) == {"show", "questions"}
+
+
+def test_help_lists_only_allowlisted_subcommands():
+    proc = subprocess.run([sys.executable, "-m", "diagnoser", "--help"], capture_output=True, text=True, check=True)
+    lines = proc.stdout.splitlines()
+    start = next(i for i, line in enumerate(lines) if line.strip().startswith("<command>"))
+    listed = set()
+    for line in lines[start + 1 :]:
+        if line and not line.startswith(" "):
+            break
+        if line.startswith("    ") and not line.startswith("     "):
+            listed.add(line.split()[0])
+    assert listed == set(ALLOWLIST)
+
+
+def test_unknown_subcommand_is_a_usage_error(run, tmp_path):
+    ctx = Context(repo=tmp_path / "r", app_data=tmp_path / "a", home=tmp_path / "h")
+    code, _, _ = run(ctx, "confirm-settings")
+    assert code == 2

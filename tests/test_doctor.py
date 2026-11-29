@@ -1,0 +1,99 @@
+"""`diagnoser doctor` (PLAN §6 M0, §7 Drive)."""
+
+import subprocess
+
+import pytest
+
+from diagnoser import doctor, keystore
+from diagnoser.doctor import format_report, run_doctor
+
+
+@pytest.fixture(autouse=True)
+def no_keyring(monkeypatch):
+    monkeypatch.setattr(keystore, "has_gemini_key", lambda: False)
+
+
+def _by_title(checks):
+    return {c.title: c for c in checks}
+
+
+def test_doctor_on_the_fixtures(fx):
+    checks, log = run_doctor(fx.ctx)
+    c = _by_title(checks)
+    assert c["Machine config"].status == "ok"
+    assert c["Disk encryption"].status == "warn"  # desktop, BitLocker off
+    assert c["Agent data settings"].status == "warn"
+    assert c["Allowed names"].status == "ok"
+    assert c["Folder containment"].status == "ok"
+    assert c["Drive: data root"].detail == "mirror"
+    assert c["Drive: raw root pb1"].detail.startswith("streams")
+    assert c["Claude Code rules"].status == "fail"  # not applied yet
+    assert (fx.ctx.logs_dir / log).is_file()
+    text, code = format_report(checks, log)
+    assert "Manual checklist" in text and code == 1
+
+
+def test_portable_machine_fails_on_bitlocker(portable_fx):
+    c = _by_title(run_doctor(portable_fx.ctx)[0])
+    assert c["Disk encryption"].status == "fail"
+
+
+def test_a_managed_folder_inside_a_raw_root_fails(fx):
+    cfg = fx.ctx.load()
+    cfg.raw_roots["big"] = fx.ctx.home / "My Drive"  # a raw root that contains the data root
+    fx.ctx.save(cfg)
+    c = _by_title(run_doctor(fx.ctx)[0])
+    assert c["Folder containment"].status == "fail"
+    assert "raw root big" in c["Folder containment"].detail
+
+
+def test_bad_names_fail_with_counts_only(fx):
+    (fx.data_root / "private" / "identities (1).json").write_text("{}", encoding="utf-8")
+    checks, log = run_doctor(fx.ctx)
+    c = _by_title(checks)
+    assert c["Allowed names"].status == "fail"
+    assert "identities" not in c["Allowed names"].detail
+    assert "identities (1).json" in (fx.ctx.logs_dir / log).read_text(encoding="utf-8")
+
+
+def test_data_in_git_is_reported(fx):
+    repo = fx.ctx.repo
+    git = lambda *a: subprocess.run(["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@example.com", *a], check=True, capture_output=True)
+    git("init", "-q")
+    (repo / "labs.pdf").write_bytes(b"%PDF")
+    git("add", "labs.pdf")
+    git("commit", "-qm", "oops", "--no-verify")
+    c = _by_title(run_doctor(fx.ctx)[0])
+    assert c["Data in git"].status == "fail" and c["Data in git"].detail.startswith("1 tracked")
+    git("rm", "-q", "--cached", "labs.pdf")
+    git("commit", "-qm", "remove", "--no-verify")
+    c = _by_title(run_doctor(fx.ctx)[0])
+    assert c["Data in git"].status == "fail" and "1 more in history" in c["Data in git"].detail
+
+
+def test_applied_rules_pass(fx, run):
+    run(fx.ctx, "guard", "--apply", "--apply-global")
+    c = _by_title(run_doctor(fx.ctx)[0])
+    assert c["Claude Code rules"].status == "ok"
+    assert c["Antigravity workspace hook"].status == "ok"
+    assert c["Antigravity global hook"].status == "ok"
+    assert c["Antigravity CLI rules"].status == "ok"
+
+
+def test_online_only_files_are_counted(fx, monkeypatch):
+    import os
+
+    from diagnoser import winsys
+
+    real_stat = os.stat
+
+    class FakeStat:
+        def __init__(self, st):
+            self._st = st
+            self.st_file_attributes = winsys.FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS
+
+        def __getattr__(self, name):
+            return getattr(self._st, name)
+
+    monkeypatch.setattr(doctor.os, "stat", lambda p, **kw: FakeStat(real_stat(p, **kw)))
+    assert doctor.online_only_count(fx.cfg.raw_roots["pb1"]) == 1

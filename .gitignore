@@ -1,0 +1,15 @@
+# Machine-local config, logs, guard previews and serve.lock. Denied to agents.
+.local/
+
+# Generated per machine by `diagnoser guard --apply` (they hold this machine's paths).
+.claude/settings.local.json
+.agents/hooks.json
+
+# Python and uv
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+build/
+dist/
+*.egg-info/

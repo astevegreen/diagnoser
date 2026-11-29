@@ -1,0 +1,82 @@
+"""No agent-callable command prints a planted string (PLAN §4.5 output rule, §7 Leaks)."""
+
+import re
+
+import pytest
+from conftest import confirm_settings
+
+from diagnoser.errors import redact
+
+AGENT_CALLABLE = [
+    ["doctor"],
+    ["guard"],
+    ["rebuild"],
+    ["init", "{root}"],
+    ["extract"],
+    ["import"],
+    ["query", "Quillon"],
+    ["doc", "0123456789abcdef"],
+    ["context", "pa"],
+    ["label", "hba1c"],
+    ["brief", "show"],
+    ["brief", "questions"],
+    ["backup", "{dest}"],
+    ["backup"],
+    ["set-gemini-key"],
+    ["backup", "--new-key"],
+]
+
+
+def _assert_clean(fx, text):
+    low = text.lower()
+    for s in fx.planted:
+        assert s.lower() not in low, f"planted string printed: {s!r}"
+    assert str(fx.base).lower() not in low
+    assert str(fx.base).replace("\\", "/").lower() not in low
+
+
+@pytest.mark.parametrize("confirmed", [False, True])
+@pytest.mark.parametrize("cmd", AGENT_CALLABLE, ids=lambda c: " ".join(c))
+def test_no_planted_strings_in_output(fx, run, tmp_path, cmd, confirmed, monkeypatch):
+    import io
+    import sys
+
+    from diagnoser import keystore
+
+    monkeypatch.setattr(keystore, "has_gemini_key", lambda: False)
+    monkeypatch.setattr(sys, "stdin", io.StringIO(""))  # agents run commands without a terminal
+    if confirmed:
+        confirm_settings(fx)
+    dest = tmp_path / "usb"
+    dest.mkdir(exist_ok=True)
+    argv = [a.format(root=fx.data_root, dest=dest) for a in cmd]
+    code, out, err = run(fx.ctx, *argv)
+    _assert_clean(fx, out + err)
+
+
+def test_internal_errors_are_redacted_and_logged(fx, run, monkeypatch):
+    from diagnoser import rebuild
+
+    def boom(ctx, cfg):
+        raise RuntimeError(f"failed reading {fx.data_root}\\private\\identities.json for Quillon Testperson")
+
+    monkeypatch.setattr(rebuild, "run_rebuild", boom)
+    code, out, err = run(fx.ctx, "rebuild")
+    assert code == 1
+    assert "RuntimeError" in err and ".local/logs/error-" in err
+    _assert_clean(fx, out + err)
+    logs = list(fx.ctx.logs_dir.glob("error-*.log"))
+    assert logs and "Traceback" in logs[0].read_text(encoding="utf-8")
+
+
+def test_redact_replaces_every_path_form():
+    labels = {r"C:\Users\testuser\My Drive\Diagnoser": "data root"}
+    text = (
+        r"C:\Users\testuser\My Drive\Diagnoser\private\x.json and "
+        "c:/users/testuser/my drive/diagnoser/staging and /c/Users/testuser/My Drive/Diagnoser and "
+        r"D:\Other Folder\file name.pdf and \\server\share\x"
+    )
+    out = redact(text, labels)
+    assert "testuser" not in out and "Other Folder" not in out and "server" not in out
+    assert out.count("<data root>") == 3
+    assert re.search(r"<path>", out)

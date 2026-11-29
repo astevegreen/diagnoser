@@ -1,0 +1,231 @@
+"""The run context and the per-machine config, `.local/machine.toml`.
+
+Nothing here hard-codes a path: the repo root comes from this file's location,
+the app-data folder from platformdirs (`%LOCALAPPDATA%\\Diagnoser` on Windows),
+and everything else from machine.toml, which the owner edits by hand (raw
+roots, extra denied paths) or the page writes (the agent-data-settings
+confirmation). There is deliberately no CLI flag or environment variable that
+points Diagnoser at a different config.
+"""
+
+from __future__ import annotations
+
+import re
+import tomllib
+from dataclasses import dataclass, field
+from pathlib import Path
+
+APP_NAME = "Diagnoser"
+MACHINE_ID_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,31}$")
+ROOT_TOKEN_RE = re.compile(r"^[a-z][a-z0-9_-]{0,31}$")
+
+
+class ConfigError(Exception):
+    """machine.toml is missing or malformed."""
+
+
+def repo_root() -> Path:
+    # src/diagnoser/config.py -> the repo (editable install from the checkout).
+    return Path(__file__).resolve().parents[2]
+
+
+def app_data_dir() -> Path:
+    from platformdirs import user_data_dir
+
+    return Path(user_data_dir(APP_NAME, appauthor=False, roaming=False))
+
+
+@dataclass
+class AgentSettings:
+    """The settings gate (PLAN §4.5): confirmed on the page, per machine."""
+
+    claude_training_off: bool = False
+    antigravity_telemetry_off: bool = False
+    confirmed_at: str | None = None
+
+    @property
+    def confirmed(self) -> bool:
+        return bool(self.claude_training_off and self.antigravity_telemetry_off and self.confirmed_at)
+
+
+@dataclass
+class MachineConfig:
+    machine_id: str = "desktop"
+    portable: bool = False
+    data_root: Path | None = None
+    genome_reports: Path | None = None
+    raw_roots: dict[str, Path] = field(default_factory=dict)
+    extra_denied: list[Path] = field(default_factory=list)
+    agent_settings: AgentSettings = field(default_factory=AgentSettings)
+    backup_recipients: list[str] = field(default_factory=list)
+
+    # ---- TOML ---------------------------------------------------------------
+    @classmethod
+    def from_toml(cls, text: str) -> "MachineConfig":
+        try:
+            raw = tomllib.loads(text)
+        except tomllib.TOMLDecodeError as exc:
+            raise ConfigError(f"machine.toml isn't valid TOML ({exc.args[0] if exc.args else 'parse error'})") from None
+        machine = raw.get("machine", {})
+        paths = raw.get("paths", {})
+        agent = raw.get("agent_settings", {})
+        cfg = cls(
+            machine_id=str(machine.get("id", "desktop")),
+            portable=bool(machine.get("portable", False)),
+            data_root=_opt_path(paths.get("data_root")),
+            genome_reports=_opt_path(paths.get("genome_reports")),
+            raw_roots={str(k): Path(v) for k, v in raw.get("raw_roots", {}).items()},
+            extra_denied=[Path(p) for p in raw.get("guard", {}).get("extra_denied", [])],
+            agent_settings=AgentSettings(
+                claude_training_off=bool(agent.get("claude_training_off", False)),
+                antigravity_telemetry_off=bool(agent.get("antigravity_telemetry_off", False)),
+                confirmed_at=agent.get("confirmed_at") or None,
+            ),
+            backup_recipients=[str(r) for r in raw.get("backup", {}).get("recipients", [])],
+        )
+        cfg.validate()
+        return cfg
+
+    def validate(self) -> None:
+        if not MACHINE_ID_RE.match(self.machine_id):
+            raise ConfigError("machine.id must be lowercase letters, digits and '-', such as 'desktop' or 'laptop'")
+        for token in self.raw_roots:
+            if not ROOT_TOKEN_RE.match(token):
+                raise ConfigError("each [raw_roots] key must be a short lowercase token, such as 'r1'")
+        for p in [self.data_root, self.genome_reports, *self.raw_roots.values(), *self.extra_denied]:
+            if p is not None and not p.is_absolute():
+                raise ConfigError("every path in machine.toml must be absolute")
+
+    def to_toml(self) -> str:
+        a = self.agent_settings
+        lines = [
+            "# Diagnoser machine config. Git-ignored, and denied to agents' file tools.",
+            "# Edit by hand: raw roots and extra denied paths. The page writes [agent_settings].",
+            "",
+            "[machine]",
+            f"id = {_q(self.machine_id)}",
+            "# true on a laptop: commands that read real data refuse while BitLocker reports off.",
+            f"portable = {_b(self.portable)}",
+            "",
+            "[paths]",
+        ]
+        lines.append(f"data_root = {_q(str(self.data_root))}" if self.data_root else "# data_root = ''")
+        lines.append(
+            f"genome_reports = {_q(str(self.genome_reports))}"
+            if self.genome_reports
+            else "# genome_reports = ''  # the Genome repo's reports folder, where present"
+        )
+        lines += [
+            "",
+            "# Raw roots: the owner's existing Drive folders, by token. private/profiles.toml",
+            "# lists each profile's tokens. A shortcut to a shared folder lives under",
+            "# G:\\.shortcut-targets-by-id\\ and must be set 'available offline'.",
+            "[raw_roots]",
+        ]
+        lines += [f"{token} = {_q(str(path))}" for token, path in sorted(self.raw_roots.items())]
+        lines += [
+            "",
+            "[guard]",
+            "# More folders to deny to agents' file tools, on top of the data root, raw roots,",
+            "# the Genome reports folder, the app-data folder and .local/.",
+            f"extra_denied = [{', '.join(_q(str(p)) for p in self.extra_denied)}]",
+            "",
+            "# Written by the page (diagnoser serve), never by the CLI.",
+            "[agent_settings]",
+            f"claude_training_off = {_b(a.claude_training_off)}",
+            f"antigravity_telemetry_off = {_b(a.antigravity_telemetry_off)}",
+        ]
+        lines.append(f"confirmed_at = {_q(a.confirmed_at)}" if a.confirmed_at else "# confirmed_at = ''")
+        lines += [
+            "",
+            "[backup]",
+            "# age public keys (age1...). The matching secret keys live in a password manager.",
+            f"recipients = [{', '.join(_q(r) for r in self.backup_recipients)}]",
+            "",
+        ]
+        return "\n".join(lines)
+
+
+def _opt_path(value: object) -> Path | None:
+    return Path(str(value)) if value else None
+
+
+def _q(s: str) -> str:
+    return '"' + s.replace("\\", "\\\\").replace('"', '\\"') + '"'
+
+
+def _b(v: bool) -> str:
+    return "true" if v else "false"
+
+
+@dataclass
+class Context:
+    """Where this run finds its repo, `.local/`, app-data folder and home folder.
+
+    The CLI builds it with `discover()`. Tests build it from temporary folders.
+    """
+
+    repo: Path
+    app_data: Path
+    home: Path
+    local: Path | None = None
+
+    def __post_init__(self) -> None:
+        if self.local is None:
+            self.local = self.repo / ".local"
+
+    @classmethod
+    def discover(cls) -> "Context":
+        return cls(repo=repo_root(), app_data=app_data_dir(), home=Path.home())
+
+    @property
+    def machine_toml(self) -> Path:
+        return self.local / "machine.toml"
+
+    @property
+    def logs_dir(self) -> Path:
+        return self.local / "logs"
+
+    @property
+    def guard_dir(self) -> Path:
+        return self.local / "guard"
+
+    @property
+    def cache_db(self) -> Path:
+        return self.app_data / "health.sqlite"
+
+    def load(self) -> MachineConfig | None:
+        try:
+            text = self.machine_toml.read_text(encoding="utf-8")
+        except FileNotFoundError:
+            return None
+        return MachineConfig.from_toml(text)
+
+    def require(self) -> MachineConfig:
+        cfg = self.load()
+        if cfg is None:
+            raise ConfigError("this machine has no config yet: run `diagnoser init <data root>` first")
+        if cfg.data_root is None:
+            raise ConfigError("machine.toml has no data_root: run `diagnoser init <data root>`")
+        return cfg
+
+    def save(self, cfg: MachineConfig) -> None:
+        from diagnoser.paths import atomic_write_text
+
+        cfg.validate()
+        self.local.mkdir(parents=True, exist_ok=True)
+        atomic_write_text(self.machine_toml, cfg.to_toml())
+
+    def path_labels(self, cfg: MachineConfig | None) -> dict[str, str]:
+        """Known paths and the labels the redactor prints instead."""
+        labels = {str(self.home): "home", str(self.app_data): "app data", str(self.repo): "repo"}
+        if cfg is not None:
+            if cfg.data_root:
+                labels[str(cfg.data_root)] = "data root"
+            if cfg.genome_reports:
+                labels[str(cfg.genome_reports)] = "genome reports"
+            for token, path in cfg.raw_roots.items():
+                labels[str(path)] = f"raw root {token}"
+            for i, path in enumerate(cfg.extra_denied, 1):
+                labels[str(path)] = f"denied path {i}"
+        return labels

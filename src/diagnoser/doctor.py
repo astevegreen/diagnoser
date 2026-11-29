@@ -1,0 +1,222 @@
+"""`diagnoser doctor`: check this machine's setup (PLAN §6, M0).
+
+Agents may run it, so it prints only labels and counts. Lists of files go
+to `.local/logs/doctor-*.txt`, which only the owner reads.
+"""
+
+from __future__ import annotations
+
+import os
+import subprocess
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from pathlib import Path
+
+from diagnoser import gates, winsys
+from diagnoser.config import ConfigError, Context, MachineConfig
+from diagnoser.layout import check_layout, is_junk
+from diagnoser.paths import is_within
+
+MANUAL_CHECKLIST = [
+    "Claude Code: run /status in a session opened on this repo, and check that every deny rule is listed, "
+    "including paths with spaces.",
+    'Antigravity App: Settings > "Outside of folder file access policy" is Always Deny, and the rules in '
+    ".local/guard/antigravity-app-rules.txt are entered under Global Permissions > Deny.",
+    "Antigravity CLI: allowNonWorkspaceAccess stays off (the default), and /hooks lists diagnoser-guard.",
+    "Drive for desktop: the data root and every streamed raw root are set to Available offline.",
+    "Agent data settings: Claude's model-training setting and Antigravity's Enable Telemetry are off, "
+    "confirmed on the page (diagnoser serve).",
+    "Laptop only: BitLocker (or Device Encryption) is on, with the recovery key in a password manager; "
+    "a Windows Hello PIN and a short screen lock; Find my device on.",
+]
+
+
+@dataclass
+class Check:
+    status: str  # ok | warn | fail | info
+    title: str
+    detail: str = ""
+
+
+def drive_mode(path: Path) -> str:
+    """'stream' (Drive's virtual drive), 'mirror' (a mirrored My Drive folder), or 'local'."""
+    parts = [p.lower() for p in Path(path).parts]
+    drive = os.path.splitdrive(str(path))[0]
+    label = winsys.volume_label(drive) if len(drive) == 2 else None
+    if (label or "").lower() == "google drive" or ".shortcut-targets-by-id" in parts:
+        return "stream"
+    if "my drive" in parts:
+        return "mirror"
+    return "local"
+
+
+def online_only_count(base: Path, limit: int = 100_000) -> int:
+    n = 0
+    for i, (dirpath, dirnames, filenames) in enumerate(os.walk(base)):
+        dirnames[:] = [d for d in dirnames if not is_junk(d)]
+        for name in filenames:
+            if is_junk(name):
+                continue
+            try:
+                attrs = getattr(os.stat(os.path.join(dirpath, name), follow_symlinks=False), "st_file_attributes", 0)
+            except OSError:
+                continue
+            if attrs & winsys.ONLINE_ONLY_MASK:
+                n += 1
+        if i > limit:
+            break
+    return n
+
+
+def _git_names(repo: Path) -> tuple[list[str], list[str]] | None:
+    if not (repo / ".git").exists():
+        return None
+    try:
+        tracked = subprocess.run(["git", "-C", str(repo), "ls-files", "-z"], capture_output=True, check=True).stdout
+        hist = subprocess.run(
+            ["git", "-C", str(repo), "log", "--all", "--format=", "--name-only", "-z"], capture_output=True, check=True
+        ).stdout
+    except (OSError, subprocess.CalledProcessError):
+        return None
+    split = lambda b: sorted({p for p in b.decode("utf-8", "replace").replace("\n", "\0").split("\0") if p})
+    return split(tracked), split(hist)
+
+
+def run_doctor(ctx: Context) -> tuple[list[Check], str]:
+    checks: list[Check] = []
+    details: list[str] = []
+    try:
+        cfg = ctx.load()
+    except ConfigError as exc:
+        checks.append(Check("fail", "Machine config", str(exc)))
+        cfg = None
+    else:
+        if cfg is None:
+            checks.append(Check("fail", "Machine config", "missing; run `diagnoser init <data root>`"))
+        else:
+            checks.append(Check("ok", "Machine config", f"machine '{cfg.machine_id}', portable: {'yes' if cfg.portable else 'no'}"))
+
+    if cfg is not None:
+        _check_encryption(ctx, cfg, checks)
+        checks.append(
+            Check("ok", "Agent data settings", f"confirmed {cfg.agent_settings.confirmed_at}")
+            if cfg.agent_settings.confirmed
+            else Check("warn", "Agent data settings", "not confirmed; agent read commands refuse until the owner confirms on the page")
+        )
+        _check_key(checks)
+        if cfg.data_root:
+            _check_data(ctx, cfg, checks, details)
+
+    _check_git(ctx, checks, details)
+
+    from diagnoser.guard.rules import generate, rule_file_status
+
+    gen = generate(ctx, cfg)
+    for status, title, detail in rule_file_status(ctx, gen):
+        checks.append(Check(status, title, detail))
+
+    log_name = _write_details(ctx, checks, details)
+    return checks, log_name
+
+
+def _check_encryption(ctx: Context, cfg: MachineConfig, checks: list[Check]) -> None:
+    st = gates.encryption_status(ctx, cfg)
+    if st.ok:
+        checks.append(Check("ok", "Disk encryption", st.describe()))
+    elif cfg.portable:
+        checks.append(Check("fail", "Disk encryption", st.describe() + "; this machine is portable, so real-data commands refuse"))
+    else:
+        checks.append(Check("warn", "Disk encryption", st.describe() + "; accepted risk on this desktop"))
+
+
+def _check_key(checks: list[Check]) -> None:
+    from diagnoser import keystore
+
+    try:
+        stored = keystore.has_gemini_key()
+    except Exception as exc:  # a broken keyring backend
+        checks.append(Check("warn", "Gemini API key", f"keyring unavailable ({type(exc).__name__})"))
+        return
+    checks.append(
+        Check("ok", "Gemini API key", "stored in the system keyring")
+        if stored
+        else Check("warn", "Gemini API key", "not stored; run `uv run diagnoser set-gemini-key` in your own terminal")
+    )
+
+
+def _check_data(ctx: Context, cfg: MachineConfig, checks: list[Check], details: list[str]) -> None:
+    root = cfg.data_root
+    rep = check_layout(root)
+    if rep.root_missing:
+        checks.append(Check("fail", "Data root", "doesn't exist on this machine (is Drive syncing it?)"))
+    else:
+        status = "ok" if rep.ok and not (rep.warnings or rep.our_tmp) else ("fail" if not rep.ok else "warn")
+        checks.append(Check(status, "Allowed names", rep.summary()))
+        details += ["== Data root: allowed names ==", rep.details(), ""]
+
+    # Drive mode and offline availability.
+    places = [("data root", root)] + [(f"raw root {t}", p) for t, p in sorted(cfg.raw_roots.items())]
+    for label, path in places:
+        mode = drive_mode(path)
+        if not path.is_dir():
+            checks.append(Check("fail", f"Drive: {label}", f"{mode}; not reachable"))
+            continue
+        n = online_only_count(path)
+        if n:
+            checks.append(Check("fail", f"Drive: {label}", f"{mode}; {n} file(s) online-only; set it Available offline"))
+        else:
+            note = "streams; keep it Available offline" if mode == "stream" else mode
+            checks.append(Check("ok", f"Drive: {label}", note))
+
+    # No managed folder inside a raw root, and no raw root inside the data root.
+    bad = []
+    for token, raw in sorted(cfg.raw_roots.items()):
+        if is_within(root, raw):
+            bad.append(f"the data root is inside raw root {token}")
+        if is_within(raw, root):
+            bad.append(f"raw root {token} is inside the data root")
+        if is_within(ctx.app_data, raw):
+            bad.append(f"the app-data folder is inside raw root {token}")
+        if is_within(ctx.repo, raw):
+            bad.append(f"the repo is inside raw root {token}")
+    if is_within(root, ctx.repo):
+        bad.append("the data root is inside the repo")
+    checks.append(Check("fail", "Folder containment", "; ".join(bad)) if bad else Check("ok", "Folder containment", "no managed folder inside a raw root"))
+
+
+def _check_git(ctx: Context, checks: list[Check], details: list[str]) -> None:
+    from diagnoser.guard.precommit import path_reason
+
+    names = _git_names(ctx.repo)
+    if names is None:
+        checks.append(Check("info", "Data in git", "not a git checkout"))
+        return
+    tracked, history = names
+    bad_tracked = [(p, r) for p in tracked if (r := path_reason(p))]
+    bad_history = [(p, r) for p in history if (r := path_reason(p)) and p not in tracked]
+    if bad_tracked or bad_history:
+        checks.append(Check("fail", "Data in git", f"{len(bad_tracked)} tracked file(s), {len(bad_history)} more in history"))
+        details += ["== Data in git ==", *[f"  {p}: {r}" for p, r in bad_tracked + bad_history], ""]
+    else:
+        checks.append(Check("ok", "Data in git", f"none in {len(tracked)} tracked files or history"))
+
+
+def _write_details(ctx: Context, checks: list[Check], details: list[str]) -> str:
+    ctx.logs_dir.mkdir(parents=True, exist_ok=True)
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    name = f"doctor-{stamp}.txt"
+    lines = [f"[{c.status}] {c.title}: {c.detail}" for c in checks] + [""] + details
+    (ctx.logs_dir / name).write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return name
+
+
+def format_report(checks: list[Check], log_name: str) -> tuple[str, int]:
+    width = max(len(c.title) for c in checks)
+    lines = ["Diagnoser doctor"]
+    lines += [f"  [{c.status:<4}] {c.title:<{width}}  {c.detail}" for c in checks]
+    lines += ["", "Manual checklist (doctor can't check these):"]
+    lines += [f"  - {item}" for item in MANUAL_CHECKLIST]
+    fails = sum(c.status == "fail" for c in checks)
+    warns = sum(c.status == "warn" for c in checks)
+    lines += ["", f"{fails} failure(s), {warns} warning(s). Details: .local/logs/{log_name}"]
+    return "\n".join(lines), (1 if fails else 0)
