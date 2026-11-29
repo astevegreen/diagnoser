@@ -1,0 +1,3 @@
+# Gitignored files Claude Code copies into the worktrees it makes, so the data guard comes along.
+.claude/settings.local.json
+.agents/hooks.json

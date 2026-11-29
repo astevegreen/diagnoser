@@ -1,0 +1,46 @@
+# AGENTS.md
+
+Diagnoser turns the owner's and the spouse's medical records into a pseudonymized SQLite store with a small local page. Python 3.12 + uv, Windows 11. The plan is `PLAN.md` (milestones §6, tests §7, guards §4.5); open owner decisions and the backlog are in `docs/follow-ups.md`. These rules bind Claude Code and Antigravity alike.
+
+## Commands
+- Run Python only through `uv run` (`uv run pytest`, `uv run diagnoser --help`). The system Python on PATH is a different version.
+- A fresh worktree makes its own `.venv` on the first `uv run`.
+- Tool and hook tests: `node --test tools/` (Windows `node`).
+- Handoff notes: `node tools/handoff-notes.mjs`.
+
+## Privacy (hard rules)
+- **Reach real data only through `diagnoser` subcommands**, and only the ones the owner has cleared (`doctor` and `inventory`, counts only). The file tools and the shell never open:
+  - `.local/` (machine config, logs, guard previews);
+  - the data root (`My Drive\Diagnoser`), the raw roots, and anything else under My Drive or `G:\`;
+  - the app-data folder (`%LOCALAPPDATA%\Diagnoser`);
+  - Genome's `results/reports`.
+- **The guard enforces this:** deny rules and a PreToolUse hook in `.claude/settings.local.json`, an Antigravity hook in `.agents/hooks.json` (both generated per machine by `uv run diagnoser guard --apply`), and the data `pre-commit` hook in `.git/hooks`. A refusal from any of them is the rule working: change the command, never the guard. Keep `core.hooksPath` unset, or the `pre-commit` hook stops running.
+- **Code, tests, commits and notes are synthetic:** no names, home paths, user names, IDs, keys, account details, file names from the real roots, or report contents. `tests/test_repo.py` and the `pre-commit` hook check for some of these.
+- **Command output** carries only profile tokens, `doc_id`s and counts, through `redact()`.
+- **Owner-only actions** (confirming lists, the settings gate, red flags, mappings) live on the page or the Form, never in the CLI.
+
+## Git
+- Local only: there is no remote, so nothing is pushed.
+- One branch per change, `<type>/<slug>`, in its own worktree; other sessions work in the main checkout. Commit as you go.
+- **The owner decides every merge into `main`.** Leave `docs/plans/` untracked.
+- Set work aside with a WIP commit: the stash list is shared by every worktree.
+
+## Review
+- No Antigravity second look in Diagnoser (owner, 29 Nov 2026): the plan was agreed with Antigravity over agent-bridge, so the implementation needs no second review from it.
+- The review is the Claude `reviewer` agent (`.claude/agents/reviewer.md`) on the branch, plus the gate: `uv run pytest` and `node --test tools/`, both green.
+
+## Finishing
+End every task with:
+- **What changed:** the behaviour, in plain English, one bullet per change the owner would notice.
+- **Tests:** what proves it (pytest count, the reviewer's verdict); what could not be verified and why.
+- **Follow-ups:** what you added to `docs/follow-ups.md` (leave the line out when none).
+- **Unsure about:** what you tried to settle and could not, or "nothing".
+
+## What waits on the owner
+- Merges into `main`, and adding a remote.
+- Running any command on real data beyond `doctor` and `inventory`, starting with `extract`.
+- Anything medical or interpretive: what a result, diagnosis or brief means and how it is worded.
+- System and security settings (BitLocker, the global Antigravity config, the App's deny rules): say how, and let the owner do it.
+- Scope beyond `PLAN.md`, money, identity and accounts, and deleting data or history.
+
+Ask with numbered options, recommendation first; the owner is often on the phone. Decide technical questions yourself and give the reason in the commit.
