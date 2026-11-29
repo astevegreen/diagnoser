@@ -119,8 +119,10 @@ def _ci_regex(text: str) -> str:
     return "".join(out)
 
 
-_LOCAL_TOKEN = r"""["']?(?:\.{1,2}[\\/])*\.local(?:[\\/].*)?["']?"""
-_LOCAL_LINE = r""".*[\s"'=](?:\.{1,2}[\\/])*\.local(?:[\\/\s"'].*)?"""
+# Plain groups only: no flags, lookarounds or (?:...), because Antigravity's regex
+# engine isn't documented. Case is spelled out, as everywhere in these rules.
+_LOCAL_TOKEN = r"""["']?(\.{1,2}[\\/])*\.[lL][oO][cC][aA][lL]([\\/].*)?["']?"""
+_LOCAL_LINE = r""".*[\s"'=](\.{1,2}[\\/])*\.[lL][oO][cC][aA][lL]([\\/\s"'].*)?"""
 
 
 def agy_command_regexes(d: Denied, repo: Path) -> list[str]:

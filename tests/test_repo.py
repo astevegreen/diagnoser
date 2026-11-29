@@ -40,8 +40,9 @@ def test_gitignore_covers_machine_files():
 
 def test_no_owner_specifics_in_code():
     """No user names, home paths or drive mirrors written into code or tests."""
-    pattern = re.compile(r"(?i)c:[\\/]+users[\\/]+(?!testuser|x\b|<)[a-z]")
+    home = re.compile(r"(?i)c:[\\/]+users[\\/]+(?!testuser|x\b|<)[a-z]")
+    email = re.compile(r"[\w.+-]+@(?!example\.(?:com|org)\b)[\w-]+\.[a-z]{2,}", re.I)
     for path in [*REPO.joinpath("src").rglob("*.py"), *REPO.joinpath("tests").rglob("*.py")]:
         text = path.read_text(encoding="utf-8")
-        assert not pattern.search(text), path.name
-        assert "@gmail.com" not in text, path.name
+        assert not home.search(text), path.name
+        assert not email.search(text), path.name
