@@ -283,6 +283,24 @@ def test_the_command_refuses_an_overlap_without_naming_paths(fx, run):
     _assert_clean(fx, out + err)
 
 
+def test_a_missing_data_root_is_refused_and_never_created(fx, run):
+    shutil.rmtree(fx.data_root)  # Drive not running: the folder isn't there
+    code, out, err = run(fx.ctx, "inventory")
+    assert code == 2 and "the data root doesn't exist" in err
+    assert not fx.data_root.exists()
+    _assert_clean(fx, out + err)
+    with pytest.raises(UserError, match="doesn't exist"):
+        write(fx.cfg, Inventory())
+    assert not fx.data_root.exists()
+
+
+def test_a_data_root_that_fails_the_names_check_is_refused(fx, run):
+    (fx.data_root / "stray folder").mkdir()
+    code, out, err = run(fx.ctx, "inventory")
+    assert code == 2 and "allowed-names check (1 unexpected" in err
+    _assert_clean(fx, out + err)
+
+
 def test_rebuild_reads_page_kinds_and_assigned_profiles(fx, run):
     rep = _scan(fx)
     joint = _entry(rep, "joint").doc_id

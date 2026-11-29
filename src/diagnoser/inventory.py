@@ -33,7 +33,7 @@ from pathlib import Path
 
 from diagnoser.config import MachineConfig
 from diagnoser.errors import UserError
-from diagnoser.layout import OUR_TMP, is_junk
+from diagnoser.layout import OUR_TMP, check_layout, is_junk
 from diagnoser.pages import BLANK, CLASSIFIER_VERSION, DIGITAL, PAGE_KINDS, SCAN, SCAN_TEXT, classify_file, sniff, source_kind
 from diagnoser.paths import atomic_write_text, is_within, nfc, rel_key
 
@@ -246,7 +246,23 @@ def _walk(base: Path, token: str, rep: ScanReport, prefix: str = ""):
         yield rel, Path(d.path)
 
 
+MISSING_ROOT = (
+    "inventory refused: the data root doesn't exist on this machine (is Drive running and syncing it?). "
+    "Run diagnoser doctor."
+)
+
+
+def _require_data_root(cfg: MachineConfig) -> Path:
+    """Never create a stand-in data root: writing private/ into an empty folder would hide the real one."""
+    if not cfg.data_root or not cfg.data_root.is_dir():
+        raise UserError(MISSING_ROOT)
+    return cfg.data_root
+
+
 def _check_roots(cfg: MachineConfig) -> None:
+    rep = check_layout(_require_data_root(cfg))
+    if not rep.ok:
+        raise UserError(f"inventory refused: the data root fails the allowed-names check ({rep.summary()}). Run diagnoser doctor.")
     for token, base in cfg.raw_roots.items():
         if cfg.data_root and (is_within(cfg.data_root, base) or is_within(base, cfg.data_root)):
             raise UserError(
@@ -345,7 +361,7 @@ def scan(cfg: MachineConfig, *, classify: bool = True) -> ScanReport:
 
 def write(cfg: MachineConfig, inv: Inventory) -> None:
     """Write atomically, keeping any profile the page assigned while the scan ran."""
-    path = cfg.data_root / "private" / "inventory.json"
+    path = _require_data_root(cfg) / "private" / "inventory.json"
     current = Inventory.load_or_empty(path)
     for doc_id, e in current.entries.items():
         if doc_id in inv.entries and e.profile and not inv.entries[doc_id].profile:
