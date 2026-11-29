@@ -43,7 +43,8 @@ jobs:
         run: uv run --frozen --python 3.12 python -m pytest tests/ -v
 
       # tools/ uses import.meta.main, which needs Node 24 or later.
-      - uses: actions/setup-node@v7
+      - name: Set up Node 24
+        uses: actions/setup-node@v7
         with:
           node-version: 24
 
