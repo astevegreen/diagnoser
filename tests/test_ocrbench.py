@@ -2,6 +2,7 @@
 reads them with both engines offline and prints counts only, and the owner judges the spots."""
 
 import json
+import re
 import socket
 
 import pytest
@@ -339,6 +340,8 @@ def test_rapidocr_reads_a_synthetic_scan_offline(fx, tmp_path):
 @pytest.mark.skipif(ocrbench.tesseract_path() is None, reason="Tesseract not installed")
 def test_tesseract_reads_a_synthetic_scan(fx, tmp_path):
     png = _render_fixture(fx, "scan_text_layer", tmp_path)
-    words = ocrbench.TesseractEngine().read(png)
+    engine = ocrbench.TesseractEngine()
+    words = engine.read(png)
     found = {n.text for n in numbers(words)}
     assert {"5.4", "112"} <= found
+    assert re.fullmatch(r"\d+(\.\d+)+", engine.version())

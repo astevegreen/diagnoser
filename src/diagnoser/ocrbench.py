@@ -162,8 +162,9 @@ class TesseractEngine:
             run = subprocess.run([str(self.exe), "--version"], capture_output=True, timeout=30, creationflags=_no_window())
         except (OSError, subprocess.TimeoutExpired):
             return "?"
-        first = (run.stdout or run.stderr).decode("utf-8", "replace").splitlines()[:1]
-        return first[0].replace("tesseract", "").strip().lstrip("v") if first else "?"
+        # The first line reads "tesseract v5.4.0.20240606  leptonica-1.84.1"; keep the version only.
+        first = (run.stdout or run.stderr).decode("utf-8", "replace").split()[:2]
+        return first[1].lstrip("v") if len(first) == 2 and first[0] == "tesseract" else "?"
 
     def read(self, png: Path) -> list[Word]:
         if self.exe is None:
