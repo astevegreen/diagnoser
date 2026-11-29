@@ -115,9 +115,14 @@ def _describe(name: str, read) -> tuple[str, bool]:
     return ext or "no extension", False
 
 
-def _from_entries(listing: Listing, entries) -> Listing:
-    """entries: (posix relative path, size, reader) sorted by path."""
-    seen_first: set[tuple[str, str]] = set()
+def _from_entries(listing: Listing, entries, *, by_name: bool = False) -> Listing:
+    """entries: (posix relative path, size, reader) sorted by path.
+
+    An export repeats one format across many files, so the first file of each (folder,
+    extension) is described. A Genome sample folder holds many different reports, and every
+    sample has the same set, so there the first file of each name is (`by_name`).
+    """
+    seen_first: set = set()
     by_folder: dict[str, dict[str, int]] = {}
     for rel, size, read in entries:
         listing.files += 1
@@ -125,9 +130,10 @@ def _from_entries(listing: Listing, entries) -> Listing:
         ext = PurePosixPath(rel).suffix.lower() or "(none)"
         counts = by_folder.setdefault(folder, {})
         counts[ext] = counts.get(ext, 0) + 1
-        if (folder, ext) in seen_first:
+        key = PurePosixPath(rel).name.lower() if by_name else (folder, ext)
+        if key in seen_first:
             continue
-        seen_first.add((folder, ext))
+        seen_first.add(key)
         desc, recorded = _describe(rel, read)
         listing.headers += int(recorded)
         listing.lines.append(f"  {rel} ({size} bytes): {desc}")
@@ -168,7 +174,7 @@ def describe_folder(title: str, base: Path) -> Listing:
 def describe_genome(reports: Path | None) -> Listing | None:
     if reports is None or not reports.is_dir():
         return None
-    return describe_folder("Genome reports", reports)
+    return _from_entries(Listing("Genome reports"), _folder_entries(reports), by_name=True)
 
 
 def describe_inbox(data_root: Path) -> list[Listing]:

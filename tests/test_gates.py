@@ -8,6 +8,7 @@ from diagnoser.errors import EXIT_REFUSED, GateRefused
 
 REAL_DATA = [
     ["inventory"],
+    ["ocr-bench"],
     ["extract"],
     ["import"],
     ["rebuild"],

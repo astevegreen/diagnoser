@@ -1,0 +1,128 @@
+{% extends "base.html" %}
+{% block title %}OCR benchmark · Diagnoser{% endblock %}
+{% block body %}
+<header>
+  <p><a href="/">← Diagnoser</a> · <a href="/inventory">Inventory</a></p>
+  <h1>OCR benchmark</h1>
+  <p class="muted">Tesseract against RapidOCR, on scan pages you choose. Whichever reads the numbers better becomes the local engine that checks Gemini on scans (M1.3). The pages are read on this machine, with the network blocked.</p>
+  {% if mode == "fixtures" %}
+  <p class="banner fixtures">Synthetic fixtures: every name and number on this page is invented. No real data is open.</p>
+  {% endif %}
+</header>
+
+{% if message %}<p class="banner {{ message[0] }}">{{ message[1] }}</p>{% endif %}
+
+{% if not cfg or not bench %}
+<section><p class="banner warn">This machine has no data root yet. Run <code>diagnoser init &lt;data root&gt;</code> in a terminal.</p></section>
+{% elif bench.error %}
+<section><p class="banner fail">{{ bench.error }}</p></section>
+{% else %}
+
+<section id="engines">
+  <h2>Engines on this machine</h2>
+  <ul>
+    {% for e in bench.engines %}
+    <li>{{ bench.labels[e] }}: {% if bench.status[e] %}<span class="banner ok tag">{{ bench.status[e] }}</span>{% else %}<span class="banner fail tag">not installed</span>{% endif %}</li>
+    {% endfor %}
+  </ul>
+  {% if not bench.status.tesseract %}
+  <p>Install Tesseract in your own terminal (it asks for administrator rights), then reopen this page:</p>
+  <pre>{{ bench.install }}</pre>
+  {% endif %}
+</section>
+
+<section id="choose">
+  <h2>1. Choose {{ bench.min_pages }}–{{ bench.max_pages }} scan pages</h2>
+  {% if not bench.choices %}
+  <p class="banner warn">The inventory has no scan pages yet. Run <code>diagnoser inventory</code> first.</p>
+  {% else %}
+  <p>Pick pages like the ones that matter most: lab tables, faxes, shaded or gridded tables, and a poor scan or two. {{ bench.selected }} chosen.</p>
+  <form method="post" action="/benchmark/pages">
+    <div class="scroll">
+    <table>
+      <tr><th>Use</th><th>File</th><th>Page</th><th>Kind</th></tr>
+      {% for c in bench.choices %}
+      <tr>
+        <td><input type="checkbox" name="{{ c.field }}" id="{{ c.field }}" {% if c.on %}checked{% endif %}></td>
+        <td><label for="{{ c.field }}" class="inline"><code>{{ c.e.root }}</code> {{ c.e.path }}</label></td>
+        <td>{{ c.page }} of {{ c.e.pages }}</td>
+        <td>{{ c.kind }}</td>
+      </tr>
+      {% endfor %}
+    </table>
+    </div>
+    <button type="submit">Save the choice</button>
+  </form>
+  {% endif %}
+</section>
+
+<section id="run">
+  <h2>2. Run it</h2>
+  <p>In your own terminal, in the Diagnoser folder:</p>
+  <pre>uv run diagnoser ocr-bench</pre>
+  <p class="muted">It prints counts only. Page images and OCR text stay in the app-data folder on this machine.</p>
+  {% if mode == "fixtures" %}<p class="banner fixtures">The command reads this machine's real pages, not this demo's.</p>{% endif %}
+</section>
+
+{% if bench.results %}
+{% set r = bench.results %}
+{% set s = r.summary %}
+<section id="scores">
+  <h2>3. Scores</h2>
+  <p class="muted">Run {{ r.run.run_at }}, {{ s.pages }} page(s) at {{ r.run.dpi }} dpi. {{ s.agree }} number(s) read the same by both engines count as right for both. {{ s.judged }} of {{ s.spots }} spot(s) judged.</p>
+  <div class="scroll">
+  <table>
+    <tr><th>Engine</th><th>Seconds per page</th><th>Numbers found</th><th>Right</th><th>Misread</th><th>Missed</th><th>Not a number</th><th>Errors</th></tr>
+    {% for e in bench.engines %}
+    {% set sc = s.scores[e] %}
+    <tr>
+      <td>{{ bench.labels[e] }} <span class="muted">{{ r.run.versions.get(e, "") }}</span></td>
+      <td>{% if sc.seconds_per_page is not none %}{{ "%.1f" | format(sc.seconds_per_page) }}{% else %}—{% endif %}</td>
+      <td>{{ sc.found }}</td>
+      <td>{{ sc.right }}{% if s.truth %} <span class="muted">of {{ s.truth }}</span>{% endif %}</td>
+      <td>{{ sc.misread }}</td><td>{{ sc.missed }}</td><td>{{ sc.extra }}</td>
+      <td><strong>{{ sc.errors }}</strong>{% if sc.failed_pages %} <span class="banner fail tag">failed on {{ sc.failed_pages }} page(s)</span>{% endif %}</td>
+    </tr>
+    {% endfor %}
+  </table>
+  </div>
+  {% if s.leader() %}
+  <p class="banner ok">Fewer errors: <strong>{{ bench.labels[s.leader()] }}</strong>. Each error is a disagreement you would review in M1.3. Tell Claude which engine to keep.</p>
+  {% elif s.spots %}
+  <p class="banner warn">Judge every spot below to see which engine wins.</p>
+  {% endif %}
+</section>
+
+<section id="spots">
+  <h2>4. Where the engines disagree</h2>
+  {% if not s.spots %}
+  <p class="banner ok">No disagreements: both engines read every number the same.</p>
+  {% endif %}
+  <form method="post" action="/benchmark/verdicts">
+    {% for page in r.pages %}
+    <h3>{{ page.name }}, page {{ page.p.page }}</h3>
+    <p class="muted">{{ page.agree }} number(s) agreed. <a href="/benchmark/page/{{ page.p.doc_id }}-p{{ page.p.page }}.png">The whole page image</a>.</p>
+    {% for e, err in page.errors | dictsort %}<p class="banner fail">{{ bench.labels[e] }} failed on this page: {{ err }}</p>{% endfor %}
+    {% for item in page.spots %}
+    {% set spot = item.s %}
+    <fieldset class="spot">
+      <img class="crop" src="/benchmark/crop/{{ spot.key }}.png" alt="The page around this number">
+      <p>
+        {% for e in bench.engines %}{{ bench.labels[e] }} read <code>{{ spot.readings[e] if spot.readings[e] is not none else "nothing" }}</code>{% if not loop.last %} · {% endif %}{% endfor %}
+      </p>
+      <div class="choices">
+        {% for c in spot.choices %}
+        <label class="inline"><input type="radio" name="v-{{ spot.key }}" value="{{ c }}" {% if item.verdict == c %}checked{% endif %}>
+          {% if c in bench.labels %}{{ bench.labels[c] }} is right{% elif c == "neither" %}Neither is right{% else %}There's no number here{% endif %}</label>
+        {% endfor %}
+        <label class="inline"><input type="radio" name="v-{{ spot.key }}" value="" {% if not item.verdict %}checked{% endif %}> Not judged</label>
+      </div>
+    </fieldset>
+    {% endfor %}
+    {% endfor %}
+    {% if s.spots %}<button type="submit">Save the answers</button>{% endif %}
+  </form>
+</section>
+{% endif %}
+{% endif %}
+{% endblock %}

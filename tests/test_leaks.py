@@ -12,6 +12,7 @@ AGENT_CALLABLE = [
     ["guard"],
     ["rebuild"],
     ["inventory"],
+    ["ocr-bench"],
     ["init", "{root}"],
     ["extract"],
     ["import"],

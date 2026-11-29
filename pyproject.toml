@@ -14,6 +14,8 @@ dependencies = [
     "keyring>=25",
     "pyrage>=1.2",
     "pymupdf>=1.24",
+    "rapidocr>=3.9",
+    "onnxruntime>=1.17",
 ]
 
 [project.scripts]
