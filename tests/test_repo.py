@@ -34,7 +34,7 @@ def test_export_ignore_keeps_plans_out_of_git_archive(tmp_path):
 
 def test_gitignore_covers_machine_files():
     text = (REPO / ".gitignore").read_text(encoding="utf-8").splitlines()
-    for line in (".local/", ".claude/settings.local.json", ".agents/hooks.json"):
+    for line in (".local/", ".claude/settings.local.json", ".agents/hooks.json", ".handoff/", ".claude/worktrees/"):
         assert line in text
 
 

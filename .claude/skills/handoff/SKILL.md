@@ -28,7 +28,7 @@ A note exists only for work still open. **Nothing outstanding means no note**: w
 **Close notes whose work is done.** Before writing a new note, and when this session finishes work an open note lists (`list` shows them), file that note: `node tools/handoff-notes.mjs close <name> <reason>`, with the reason in a few words ("finished in this session", "overtaken by <sha>"). It moves the note to `.handoff/done/` with a `Closed:` line; nothing is deleted. At session start the hook files open notes that leave nothing to do and lists those older than 3 days: when the owner asks, check each against the repo and close the finished ones.
 
 1. **Gather the facts from git.** Run `git status --short` and `git log --oneline -15`. Done when every commit and uncommitted file the note will mention appears in that output.
-2. **Stop at a green point.** Finish the step in hand until the tests pass in WSL (CLAUDE.md, Commands), or go back to the last step that did and put the rest under **Next**. Background work (a test run, a pipeline step, an agent) finishes first: end the turn saying what it waits on, and write the note when its notification arrives, with the result under **Verification**.
+2. **Stop at a green point.** Finish the step in hand until `uv run pytest` and `node --test tools/` pass on Windows (AGENTS.md, Commands), or go back to the last step that did and put the rest under **Next**. Background work (a test run, a pipeline step, an agent) finishes first: end the turn saying what it waits on, and write the note when its notification arrives, with the result under **Verification**.
 3. **Settle the work.** Commit what is finished, in the normal flow. Work in progress stays uncommitted and is listed by file, with its state, under **Done**; save records which folder it is in. A question whose answer changes what gets committed goes to the owner now; every other owner question goes under **Decide first**. Medical interpretation and scope are always the owner's: carry them, never settle them.
 4. **Send durable facts to memory.** A fact that outlives this task (an owner preference, a tooling gotcha) goes to the memory directory; the note carries only what this task needs.
 5. **Write the draft** to `.handoff/<slug>.md` (2-4 words naming the task) from the template, at most 40 lines, as a new file even when this session began by resuming a note. Write for a **cold reader**: a session with only the note, the repo and memory. Point at code by `path:line` and at history by sha.
@@ -69,7 +69,8 @@ A note exists only for work still open. **Nothing outstanding means no note**: w
     - <path:line> — <why>   (five at most)
 
     ## Verification
-    - pytest (WSL): <n> passed on <sha> | failing: <one line> | not run
+    - `uv run pytest`: <n> passed on <sha> | failing: <one line> | not run
+    - `node --test tools/`: <n> passed | failing: <one line> | not run
     - CI: green on PR #<n> | failing: <one line> | not pushed
 
 Keep **Goal** and **Next** always; drop any other section that would be empty. `Complete` only while a **Decide first** or **Waiting on** remains (finished work with an owner answer or a run still pending); with neither, write no note.
