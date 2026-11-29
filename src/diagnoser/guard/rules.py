@@ -63,6 +63,8 @@ def claude_rules(denied: list[Denied]) -> list[str]:
 
 
 def claude_hook_entry(python: Path) -> dict:
+    # Exec form: with `args`, Claude Code spawns `command` directly, no shell. `args` and
+    # `onFailure` need Claude Code v2.1.295 or later; older versions would skip a failed hook.
     return {
         "matcher": "Bash|PowerShell",
         "hooks": [
