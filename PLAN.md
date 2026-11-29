@@ -1,0 +1,873 @@
+# Diagnoser plan
+
+- **Status:** converged
+- **Room:** `diagnoser-54ffd9`
+- **Project:** `C:\Antigravity\Diagnoser`
+- **Session:** `sess-1795973044271-cf7b4f`
+- **Messages:** 11
+- **Exported:** 2026-11-29T20:39:06.813Z
+
+## Agreed Plan
+
+# Diagnoser — Claude, round 7: two Windows machines (29 Nov 2026)
+
+Round 7 replaces round 6 (#9), which you haven't answered yet.
+
+The owner corrected the platform: **both of the owner's machines run Windows 11, and all development and agent work happens on Windows.** The Mac is the spouse's computer and isn't part of Diagnoser. So round 6's macOS support is withdrawn, and the guards go back to the Windows posture.
+
+Part B is self-contained. Please critique as numbered points, or reply `agreed`.
+
+---
+
+## Part A — what changed
+
+### 1. The owner's corrections (29 Nov 2026)
+1. **The machines:**
+   - **Desktop:** Windows 11 Pro, checked on the machine.
+   - **Laptop:** the owner's, also Windows 11. Its edition is checked in M0.
+2. **The Mac** is the spouse's computer, used now and then for the spouse's own work and personal tasks. It holds no repo and no data root, and no agents run there.
+3. **Desktop disk encryption is not required.** The owner judges the desktop's theft risk to be low, and the plan records this as an accepted risk. `doctor` warns about it and doesn't fail.
+4. **Laptop:** the owner will turn on BitLocker before adding the repo to it.
+
+These still stand from round 6:
+- AGPL-3.0, keeping PyMuPDF (1a);
+- phone logging: each adult logs for themself, and the owner for anyone (2a);
+- profiles: the owner and the spouse;
+- phones: Android and iOS;
+- Anthropic: Pro, a consumer plan;
+- on the desktop, Drive mirrors My Drive to `C:\Users\<user>\My Drive`. `G:` is Drive's virtual drive, holding only `Other computers` and `.shortcut-targets-by-id`; shortcut targets stream from it even in mirror mode.
+
+### 2. Consequences
+- **a. The Windows guard posture, plus round 6's fix.**
+  - The guard design returns to round 5's: deny rules, hooks, and Antigravity's ban on access outside the workspace.
+  - It keeps round 6's fix: the app-data folder (cache and Edge profile) is denied.
+  - Dropped from round 6:
+    - the macOS sandbox layer;
+    - FileVault;
+    - the Keychain;
+    - the Dock launcher;
+    - the `GoogleDrive-*` glob;
+    - running the suite on macOS.
+- **b. Round 6's question about agents on the Mac is gone.** Agents may work on health data on either Windows machine once that machine passes the settings gate, and, on the laptop, the encryption check (d).
+- **c. Kept from round 6, for a different reason:**
+  - **NFC-normalized paths, and ignoring `._*`, `.DS_Store` and `Icon\r`.** The spouse's records may be uploaded to Drive from a Mac or an iPhone, which can leave NFD names and AppleDouble files in a raw root.
+  - **`platformdirs`.** It keeps the app-data path out of the code, which the shared copy needs.
+- **d. My gap: the laptop can hold health data before the repo is added.**
+  - If Drive for desktop mirrors My Drive on the laptop, the raw PDFs and the data root are already on its disk.
+  - Once agents run there, their transcripts will be too.
+
+  So:
+  - `machine.toml` marks a machine `portable`. `init` sets this, defaulting to true when Windows reports a battery.
+  - On a portable machine, every command that reads real data refuses while BitLocker reports off, and `doctor` fails. That covers `serve`, `extract`, `import`, `rebuild`, `backup` and the agent read commands.
+  - On the desktop, the same check only warns.
+  - Part C, item 1, asks whether to turn on BitLocker on the laptop now, if Drive already syncs there.
+- **e. A lost laptop now means the owner's Windows laptop.**
+  - On Windows Home, Device Encryption replaces BitLocker. This is the earlier answer 11a, which applies again.
+  - Find my device.
+  - Added: if the laptop is lost, rotate the Gemini key. `keyring` keeps it in that laptop's Credential Manager.
+- **f. Repair and disposal.** The desktop's mirrored My Drive is unencrypted. Before the desktop or its disk goes for repair, resale or disposal, wipe it or turn on BitLocker (Risk 19).
+
+---
+
+## Part B — the plan (round 7, self-contained)
+
+### 1. Goals and non-goals
+v1 goals follow Decision 1's order, with Decision 2 placed before the brief (owner, 1b).
+1. **(a) Records → verified database.** Done when:
+   - every document in the inventory is verified or deliberately skipped;
+   - every value traces back to a document and page;
+   - any test can be charted over 15 years with one command;
+   - the same draw from several sources is counted once.
+2. **(d) Chronic issues, with the medication and supplement log beside them (Decision 14).**
+   - The Achilles comes first.
+   - Check-ins logged on the phone appear on a timeline alongside Garmin load, a medication strip, labs and imaging.
+   - The log records what each person takes and when. It is required context, not an extra.
+3. **Possible diagnoses (Decision 2).**
+   - Evidence for and against, with citations.
+   - The owner's "ruled out, because…" answers are enforced in code.
+   - Every run reviews the medication log for side effects and interactions.
+   - Until the brief exists, runs are shown on the page.
+4. **(b) The one-page doctor brief.**
+   - It is identified and includes an appendix of the cited original pages.
+   - It has open possibilities and test-confirmed negatives from the start.
+5. **(c) The scanner for follow-ups that were never done.**
+6. **A clean copy of the tool to share, under AGPL-3.0 (Decision 3; owner 3c, 1a).**
+   - No personal data, owner paths, IDs or keys.
+   - A setup guide and a fixtures demo.
+
+**Profiles in v1:** the owner and the spouse, both adults, each able to see both. The owner is asked to confirm this reading (Part C, item 2).
+
+**Machines in v1:** the owner's Windows 11 desktop and Windows 11 laptop. The spouse's Mac is not part of the system.
+
+**Non-goals for v1:**
+- OCR at enterprise scale.
+- Live wearable sync (Decision 9).
+- Local LLM inference.
+- Full UCUM and SNOMED coverage.
+- A hosted or multi-user server.
+- A native mobile app.
+- macOS support.
+- PDF redaction.
+- A scrubbed data export (§6.2).
+- Anything that would make this a medical device.
+- Most of the README's calculators and audits (§6.2).
+
+### 2. Form (Decision 4, owner 7a): an agent-driven repo plus a small local page
+- **Daily use needs no AI and no agent.**
+  - A desktop shortcut runs `diagnoser serve` on 127.0.0.1 and opens it as an Edge app window.
+  - The page has:
+    - check-ins;
+    - the medication log, with "confirm current list" and the reconciliation queue, including agents' proposals;
+    - the "ruled out, because…" buttons, red-flag acknowledgements, and the differential runs;
+    - trend and timeline charts with a medication strip;
+    - verification screens, with the page image beside the extracted fields;
+    - the brief preview and export;
+    - the agent-data-settings confirmation and the share-check results.
+  - **Logging from phones** (Android and iOS) goes through a Google Form (§6.1). It also works in any browser, the spouse's Mac included. The spouse never needs an agent.
+- **Model work runs in Claude Code or Antigravity, through `diagnoser` subcommands, on either Windows machine:**
+  - normalizing test names;
+  - possible diagnoses;
+  - drafting the brief's questions;
+  - ad-hoc questions ("when was my ALT last over 40, and what was I taking then?");
+  - new features on request.
+- **Owner-only actions** (§4.5) are on the page or the Form, never in the CLI.
+- **No packaged app in v1.** For one household it would mean installers, updates, API-key handling and a second UI to maintain. The page and CLI can be wrapped as an app later without a rewrite.
+
+### 3. Stack (Windows 11)
+- **Python 3.12 + `uv`:** the same toolchain as the owner's Genome repo.
+- **SQLite (stdlib):** a local, rebuildable cache.
+- **FastAPI + Jinja + htmx** for the page, with no JS build. **Plotly**, written out as standalone HTML, for charts.
+- **PyMuPDF**, for:
+  - text layers and word boxes;
+  - rendering page images;
+  - classifying pages by image coverage and invisible text;
+  - merging the appendix.
+
+  It is AGPL-3.0, and so is the tool (owner, 1a).
+- **Gemini, paid API (`google-genai`), only to transcribe and structure** (Decision 12, owner 4a).
+  - Requests are sent inline.
+  - No File API, no context caching, no grounding; `store=false` wherever the option exists.
+  - Digital pages are sent as the page image plus the text layer.
+  - The API key is held by `keyring` in Windows Credential Manager, never in the repo or a file.
+- **An independent local OCR engine for scans:** Tesseract or RapidOCR, whichever wins a local benchmark after M1.0.
+- **Headless Edge (`--print-to-pdf`)** renders the brief.
+- **`platformdirs`** gives the app-data folder, `%LOCALAPPDATA%\Diagnoser\`, without hard-coding it.
+- **Pydantic** schemas are the extraction contract. **pytest** for tests, on Windows.
+- **`httpx`** for RxNav, openFDA drug labels, NIH DSLD and PubMed E-utilities. Only drug names, test names and search terms are sent.
+- **`age` (`pyrage`)** for encrypted backups.
+
+### 4. Privacy, storage and AI boundaries
+
+#### 4.1 Who sees what
+- **Drive:** raw PDFs with full identifiers are already there, and on each machine where Drive for desktop syncs them (Decision 6).
+- **Gemini** receives raw pages (Decision 12), so Google sees identities whatever we do.
+- **Agents:** whatever an agent reads goes to Anthropic or Google, and stays in local plain-text transcripts on the machine that ran it:
+  - Claude Code: `~/.claude/projects/` (Desktop sessions are exempt from the 30-day cleanup by default);
+  - Antigravity: `~/.gemini/antigravity*/brain/<conversationId>/.system_generated/logs/transcript.jsonl`.
+
+  On the laptop they are on an encrypted disk (§4.3). On the desktop they are not, which the owner accepted.
+- **Threat model (Decision 11):** a lost laptop, meaning the owner's Windows laptop.
+
+#### 4.2 Pseudonymizing by leaving identifiers out, plus scrubbing (owner, 2a)
+- **The extraction schema has no patient-identity fields:** no name, DOB, address, phone, email, MRN, SSN or insurance IDs. Everything is keyed by a `profile_id` token.
+- **`private/identities.json`** (a plain file; owner, 6) holds, for every profile, lists of:
+  - name variants and former names;
+  - past addresses and phone numbers;
+  - an MRN for each facility;
+  - insurance IDs.
+- **The scrubber runs when an extraction is written to staging.** It replaces:
+  - every profile's known identifiers, in every profile's text;
+  - matches from regex detectors: SSN, phone, email, labelled IDs (`MRN`, `Acct`, `Member ID`, `Policy`), and street-address and ZIP shapes.
+- **It runs on free-text fields only:**
+  - notes and impressions;
+  - `ref_text`;
+  - follow-up text;
+  - medication instructions;
+  - text the owner types (check-in notes, reasons), as it's written.
+
+  It never touches numeric values, dates, units or reference ranges.
+- **The verification screen** shows what was replaced, with an "Add to scrubber & re-scrub" button. It re-scrubs that profile's staging and verified files, and each changed file gets a new revision.
+- **On commit, the check runs again.** The commit fails if any known identifier or pattern survives.
+- **What stays:** facility names, clinician names and exact dates, for clinical credibility. Clinic phone numbers and addresses get scrubbed, which is a known cost.
+- **Output rule:** commands agents can call print only tokens, `doc_id`s and pseudonymized data, never names, identifiers, file names or paths (§4.5). Real names appear only on the token-protected local page.
+- **Exports:**
+  - The brief fills in name and DOB from a template at export, and appends the cited original pages.
+  - There is no scrubbed data export in v1 (owner, 3c; §6.2).
+
+#### 4.3 Lost-laptop controls
+- **The laptop (Windows 11, the device in the threat model):**
+  - BitLocker on Pro, or Device Encryption on Home (11a), with the recovery key in a password manager;
+  - turned on before Drive syncs the data root or raw roots there, or the repo is added (Part C, item 1);
+  - enforced by the `portable` check (§4.5);
+  - a Windows Hello PIN or a strong password, and a short screen lock;
+  - Find my device.
+- **If the laptop is lost:**
+  - sign it out of the Google and Anthropic accounts, and remove it from Drive;
+  - rotate the Gemini API key.
+- **The desktop (Windows 11 Pro):**
+  - The owner judges its theft risk low and doesn't require BitLocker (29 Nov 2026). `doctor` warns.
+  - Before it, or its disk, goes for repair, resale or disposal, wipe it or turn on BitLocker.
+- **Google and Anthropic accounts:** a passkey or 2FA.
+- **No SQLCipher.** The database is only a cache. On the laptop it sits on an encrypted disk. On the desktop it sits beside the unencrypted mirrored files it is built from, so encrypting the cache alone would add nothing.
+
+#### 4.4 Storage across two machines (Decision 6)
+A live SQLite file in a synced folder risks torn writes and conflict copies. So files in the data root are the source of truth, and each machine keeps its own cache.
+
+**Paths:**
+- **The data root** is set per machine in `.local/machine.toml`, and `diagnoser init` creates the layout.
+  - On the desktop, Drive for desktop mirrors My Drive to `C:\Users\<user>\My Drive`, so the data root is `…\My Drive\Diagnoser\`.
+  - A raw root that is a shortcut to a shared folder lives under `G:\.shortcut-targets-by-id\` and streams even in mirror mode, so it must be set "available offline" (`doctor` checks this).
+  - On the laptop, M0 finds the Drive mode and path.
+- **The app-data folder** is `%LOCALAPPDATA%\Diagnoser\`, from `platformdirs`.
+
+| Location | Holds | Written by | Agents |
+|---|---|---|---|
+| Raw roots: the owner's existing Drive folders. They are listed per profile in `private/profiles.toml` and mounted per machine in `.local/machine.toml`; they stay in place (owner, 6). | Originals, never moved or renamed | the owner, or the spouse uploading from their own devices | denied |
+| `<root>/private/` | `identities.json`; `profiles.toml` (token → display name, raw roots, verified emails allowed to log); `inventory.json` (`doc_id` → root, relative path, SHA-256) | the page and the inventory | denied |
+| `…/staging/<profile>/<doc_id>.json` | The extraction, cached Gemini response, scrub highlights and review progress, so review resumes on either machine | extraction and verification | denied |
+| `…/verified/<profile>/<doc_id>.json` (+ `.md`) | **Source of truth** after review. Written atomically, with `revision` and `machine`. | verification | through `diagnoser` only |
+| `…/events/<profile>/<yyyy-mm>/<machine>-<yyyy-mm-dd>.jsonl` | Everything typed by hand: check-ins, medication-log entries, list confirmations, exclusions, hypothesis status, reconciliation answers, red-flag acknowledgements, follow-up closures, de-dup overrides, agents' proposals. Append-only; each machine writes only its own files. | the page, importers, the propose commands (proposals only) | through `diagnoser` only |
+| `…/differentials/<profile>/<run_id>.json` | One immutable file per run: metadata, the pseudonymized context bundle, the model's output, the validation result, hypotheses and evidence. Written atomically before the database. | `record-differential` | through `diagnoser` only |
+| `…/imports/<profile>/<source>/<yyyy-mm-dd>-<sha8>/` and `…/imports/phone/<yyyy-mm>/` | Garmin, Google Health and Genome files; archived phone JSON | `diagnoser import` | denied |
+| `…/inbox/` | The drop zone: phone JSON in `phone/`, `form_choices.json`, the Form's response Sheet (a `.gsheet` pointer, not row data), new exports | the phones, the owner, the tool | denied |
+| `…/exports/<profile>/<yyyy-mm-dd>-<kind>/` | Rendered briefs, plus their input JSON (selected items, drafted questions) | the brief | `brief show` only (pseudonymized) |
+| `…/mappings/` | Owner-confirmed LOINC mappings and phone aliases | the page (agents propose) | through `diagnoser` only |
+| `…/refcache/` | openFDA, RxNav, DSLD and PubMed responses (re-fetchable) | the reference fetchers | through `diagnoser` only |
+| `…/locks/` | An advisory `verify.lock` | verification | — |
+| App-data folder | `health.sqlite`, the cache. `rebuild` recreates it deterministically, with no network calls, from verified, events, differentials, imports, mappings and the repo's seed tables. RxCUIs are resolved when an entry is written, and stored with it. Also `edge-profile/`, the page's dedicated browser profile, which holds its session cookie. | `rebuild`, `serve` | **denied**; read-only through `diagnoser query` only |
+| Repo `C:\Antigravity\Diagnoser` | Code, the Apps Script source, `LICENSE` (AGPL-3.0), and generic seed tables: LOINC seed, unit table, red-flag rules, drug-signal table, CPIC table. Planning docs (`PLAN.md`, `docs/plans/`, `docs/owner/`) are `export-ignore`. **No personal data in what is shared, and no owner paths, IDs or keys in code** (owner, 3c). Synced by git. | developers | read |
+| `.local/` (git-ignored) | `machine.toml`: data root, raw-root mount paths, machine ID, `portable`, the Genome reports folder where present, the agent-data-settings confirmation. `serve.lock`: port and PID, no secret. `logs/`: full tracebacks. | the owner, the page, the tool | denied |
+
+**Rules:**
+- Every write goes to a file first, then to the database.
+- **Each managed folder accepts only these names:**
+  - `private/`: `identities.json`, `profiles.toml`, `inventory.json`;
+  - `staging/` and `verified/`: `<doc_id>.json` and `.md`;
+  - `events/`: `<machine>-<yyyy-mm-dd>.jsonl`;
+  - `differentials/`: `<run_id>.json`;
+  - `imports/`: `<profile>/<source>/<yyyy-mm-dd>-<sha8>/` and `phone/<yyyy-mm>/`;
+  - `exports/`: `<profile>/<yyyy-mm-dd>-<kind>/`;
+  - `mappings/`: `loinc_map.json`, `aliases.json` (fixed in M0);
+  - `inbox/`: `phone/<response_id>.json`, `form_choices.json` and the response Sheet's `.gsheet`. Anything else there is an import candidate;
+  - `locks/`: `*.lock`;
+  - `refcache/`: `<source>/<sha>.json`. A mismatch here only warns, because it can be re-fetched.
+
+  Anything else is a hard fail that lists the files. These are ignored:
+  - OS junk files: `desktop.ini`, `Thumbs.db`, and, since files may come from the spouse's Apple devices, `.DS_Store`, `._*` and `Icon\r`;
+  - any temporary files of Drive's own that M0 finds.
+
+  Our own interrupted `*.tmp` writes warn and are cleaned up.
+- **`inbox/` is a drop zone only.**
+  - `diagnoser import` copies each dropped file into `imports/`, keyed by hash, so dropping the same file twice does nothing. Then it removes the file from `inbox/`.
+  - Importers read only the fields the schema needs, never account names or emails. The one exception is the verified responder email the Form import uses.
+  - The Form's response Sheet and `form_choices.json` stay in `inbox/`.
+- **Paths in `inventory.json`** are relative to their raw root, use `/`, and are normalized to NFC. Lookups normalize too, because files uploaded from a Mac or iPhone can have NFD names.
+  - Duplicates in raw roots only warn: the inventory de-duplicates by hash.
+  - A moved file is re-linked by its hash.
+- **No managed folder sits inside a raw root,** so the inventory never ingests Diagnoser's own files (`doctor` checks).
+- **The advisory `verify.lock`** warns if verification is running on the other machine. It is only advisory, because Drive sync lags.
+- **The data root and the raw roots are set "available offline"** on both machines, wherever Drive streams them.
+- **Backups (owner, 12a):**
+  - `diagnoser backup` first runs `import`, and refuses while unimported files sit in `inbox/`. The `.gsheet` is only a pointer, so the phone rows are backed up as events and in `imports/phone/`.
+  - It writes an `age`-encrypted archive to an external disk.
+  - The archive covers the raw roots plus `private/`, `staging/`, `verified/`, `events/`, `differentials/`, `imports/`, `inbox/`, `exports/` and `mappings/`.
+  - The keys go in a password manager.
+  - The database and `refcache/` are rebuilt, not backed up.
+  - Drive's 30-day trash and version history are only a short-term net.
+
+#### 4.5 Agent guards: guardrails against accidental reads, not a security boundary
+- **Agents touch Diagnoser data only through `diagnoser` subcommands:**
+  - read: `query`, `doc`, `context`, `label`, `brief show`, `doctor`;
+  - write: `record-differential`; `map propose` and `regimen propose`, proposals the owner confirms on the page; `brief questions`, which writes drafts.
+
+  Every write is checked against a schema. `query` opens SQLite read-only (`mode=ro`), with an authorizer that allows only reads of listed tables and views.
+- **Owner-only actions are on the token-protected page or the Form, never in the CLI.** An agent can pass any flag and run any subcommand, so anything that records the owner's own statement or lifts a gate has no CLI form. That covers:
+  - confirming the current list;
+  - the settings gate;
+  - acknowledging a red-flag banner;
+  - "ruled out, because…" and hypothesis status;
+  - reconciliation answers;
+  - mapping confirmations;
+  - follow-up closures;
+  - de-dup overrides;
+  - medication-log entries.
+- **Output rule:** every agent-callable command prints only profile tokens, `doc_id`s and pseudonymized data, never names, identifiers, file names or paths.
+  - Errors are caught and printed redacted, with paths replaced by labels; full tracebacks go to `.local/logs/`.
+  - There is no flag to show paths, for the same reason.
+- **The settings gate (owner, 5a), per machine.**
+  - Before any agent reads health data on a machine, the owner confirms on the page that two settings are off:
+    - Claude's model-training setting (claude.ai/settings/data-privacy-controls). The owner is on Pro, a consumer plan, so it applies.
+    - Antigravity's Settings → Account → Enable Telemetry.
+  - Until then, `query`, `doc`, `context`, `label` and `brief show` refuse to run on that machine.
+  - Facts:
+    - On a consumer plan, Claude trains on Claude Code data while that setting is on. Retention is 5 years with it on, 30 days with it off.
+    - Enable Telemetry shares interaction logs "to improve models". It is always off for business accounts.
+- **The encryption check, per machine:**
+  - On a machine marked `portable` (the laptop), every command that reads real data refuses while BitLocker reports off, and `doctor` fails:
+    - `serve` without `--fixtures`;
+    - `extract`, `import`, `rebuild`, `backup`;
+    - the agent read commands.
+  - On the desktop the check only warns (owner's accepted risk).
+  - It reads the Shell property `System.Volume.BitLockerProtection`, which needs no admin. M0 confirms its values, including how Device Encryption reports.
+  - This is a nudge, not a boundary: it only covers what Diagnoser itself reads.
+- **The denied set for file tools, on both machines:**
+  - all of the data root;
+  - every raw root, including any under `G:\.shortcut-targets-by-id\`;
+  - the Genome reports folder;
+  - the app-data folder (the cache and the Edge profile);
+  - `.local/`.
+
+  `diagnoser guard` generates the rules below from config, so they work on either machine with no paths in the code.
+- **Claude Code:**
+  - **In `.claude/settings.local.json` (git-ignored), `permissions.deny`:**
+    - `Read(//c/Users/<user>/My Drive/Diagnoser/**)`, written out in full, because `~` expansion on Windows isn't documented;
+    - one entry for each raw root, the Genome folder and the app-data folder, plus `Read(./.local/**)`;
+    - a matching `Edit(...)` for each, because NotebookEdit isn't covered by Read denies.
+
+    Rules use gitignore syntax. Read denies also block Edit and Write, and apply best-effort to Grep, Glob and `@` mentions. Check with `/status` that paths with spaces match.
+  - **A PreToolUse hook**, written in Python, on `Bash|PowerShell`, denies any command that names a denied path, with `onFailure: "block"`. Read denies alone miss `grep -r`, Python or Node subprocesses, and possibly `Get-Content`.
+  - **No sandbox:** "On native Windows, Claude Code runs commands unsandboxed".
+- **Antigravity:**
+  1. **No access outside the workspace.** The App's "Outside of folder file access policy" is set to Always Deny, and the CLI's `allowNonWorkspaceAccess` stays off, which is the default. This is the first layer, with no exceptions.
+  2. **Deny rules.**
+     - Where: in App Settings (General or Projects), and in the CLI's `~/.gemini/antigravity-cli/settings.json` under `permissions.deny`.
+     - `read_file(<path>)` for each denied path, written without the drive letter, because drive letters are stripped and `\` becomes `/`.
+     - `read_file(.local/)`.
+     - `command(regex:…)` for commands that name the denied paths.
+
+     A read deny also blocks write, and denies apply in every mode, Turbo included.
+  3. **Hook.**
+     - `PreToolUse` with matcher `""`, which hooks.md documents as matching every tool. The documented tool names include `view_file`, `write_to_file`, `replace_file_content`, `multi_replace_file_content`, `list_dir`, `find_by_name`, `grep_search` and `run_command`; the catch-all also covers names that differ between surfaces.
+     - The script, in Python, checks every string argument against the denied set and returns `{"decision":"deny","reason":…}`.
+     - It goes in `.agents/hooks.json`, and is merged into `~/.gemini/config/hooks.json` without dropping the entries already there.
+     - What happens when it fails isn't documented, so it is the second layer.
+  4. **Sandbox:** on Windows, it is documented for the CLI only, and needs 24H2 with the August 2026 update or later. Folders outside the user profile stay readable inside it, so it doesn't replace the denies.
+- **Both harnesses:**
+  - `.gitignore` and `.claudeignore` are not controls; `.claudeignore` "has no effect".
+  - **The local page (real data):**
+    - `serve` opens the browser with a one-time token in the URL, valid for about 60 seconds and never printed.
+    - The first request exchanges it for an `HttpOnly; SameSite=Strict` cookie and redirects (302) to `/`, with `Referrer-Policy: no-referrer`.
+    - Every request checks that `Host` is `127.0.0.1:<port>`, and writes also check `Origin`.
+    - Edge runs with the dedicated profile (`--user-data-dir`) in the denied app-data folder, so the cookie lives only where no agent's browser runs and no file tool reads.
+    - No token is stored on disk. `.local/serve.lock` holds the port and PID; a second launch calls `POST /_reopen`, which opens a new window with a fresh token.
+    - `--fixtures` mode, for development and demos, needs no token.
+  - **`diagnoser extract`** reads raw pages and sends them only to Gemini. It prints only counts and `doc_id`s.
+  - **`doctor`** checks the rule files it can parse, and prints a manual checklist for the rest: the App's rules and Claude Code's `/status`.
+
+#### 4.6 Google API terms (Decision 12)
+- **Unpaid tier: ruled out.** The terms say "Do not submit sensitive, confidential, or personal information". Human reviewers may read input and output, and data is used to improve products.
+- **Paid tier, chosen (owner, 4a):**
+  - not used for training;
+  - prompts are logged "for a limited period" for abuse monitoring, with no stated retention and no switch to turn it off;
+  - grounding stores data for 30 days, so we don't use grounding.
+- **Vertex AI was not chosen.** Facts for a later rethink:
+  - no training without permission;
+  - abuse logging only for prompts a classifier flags, kept up to 90 days;
+  - customers under a Cloud Master Agreement are exempt;
+  - whether a BAA is available isn't verified.
+- **Clauses to keep in mind:**
+  - "For professional or business purposes, not for consumer use" is a grey zone for a tool the owner builds for themself.
+  - "Not… to provide medical advice" is why **Gemini only transcribes and structures, and never reasons about diagnoses**.
+  - The 18+ rule applies to the owner, who is the API user.
+  - In a shared copy, each person uses their own key and accepts these terms themselves.
+
+### 5. Data model (v1)
+
+#### 5.1 Records and tracking
+- **`profiles`**`(profile_id, token, birth_year, sex)`. Display names live only in `private/profiles.toml`. There is one database for the household, with a profile switcher (owner, 10a); v1 has two profiles, the owner and the spouse.
+- **`documents`**`(doc_id, profile_id, sha256, root_token, doc_type, doc_date, facility, clinician, source_kind[digital|scan|scan_with_text_layer|fhir|genome], page_kinds, pages, quality[good|poor], status[inventoried|staged|verified|skipped], verified_at, extractor_version)`. There are no file paths, because original file names can contain names; the page resolves paths through `private/inventory.json`.
+- **`lab_results`**`(id, doc_id, page, collected_at, vendor, specimen, fasting?, analyte_raw, loinc, comparator, value_raw, value_num, value_text, unit_raw, value_std, unit_std, ref_low, ref_high, ref_low_std, ref_high_std, ref_text, flag, duplicate_of?)`
+  - Both the original and the normalized values are kept.
+  - **De-duplication:**
+    - Two results are candidates when profile, LOINC code and collection day match, and `value_std` is equal within rounding.
+    - The canonical copy is the vendor's lab report, then FHIR, then summaries.
+    - `rebuild` decides automatically; the owner's overrides are events.
+- **`conditions`**`(id, profile_id, label, icd10?, status, onset, doc_id, page)`
+- **`allergies`**`(id, profile_id, substance, rxcui?, reaction, severity, basis[test|clinician|self], doc_id?, page?)`
+- **`imaging_studies`**`(id, doc_id, page, modality, region, impression, incidental)`. There is no radiation-dose registry.
+- **`notes`**`(doc_id, page, section, text)`: narrative text, scrubbed, for search and citation.
+- **`follow_ups`**`(id, doc_id, page, text, due_by, status[open|closed|dismissed], closed_by_doc, reason)`. These are captured during M1 extraction; the owner's closures are events.
+- **`issues`**`(issue_id, profile_id, title, body_site, onset, status)`
+- **`issue_checkins`**`(id, issue_id, ts, severity_0_10, character, stiffness_min, triggers, relief, function_note, treatment, source)`
+- **`biometrics_daily`**`(profile_id, date, source, metric, value, unit, source_file)`, with primary key `(profile_id, date, source, metric)`. A view picks the preferred source for each metric, so Garmin and Google Health aren't counted twice.
+- **Genome (Decision 10).** Structured TSV and JSON files are imported directly; Markdown and PDF reports are kept as reference documents (`source_kind=genome`).
+  - `genome_findings(id, profile_id, report_doc_id, category, gene, variant, rsid?, genotype, genome_build?, clinical_significance?, interpretation, evidence_level, report_version?)`. The columns are final only after M1.0 reads the file headers.
+  - `pgx_phenotypes(profile_id, gene, diplotype, phenotype, source)`.
+  - `pgx_drug_links(profile_id, gene, rxcui, recommendation, source[genome_card|pharmcat|cpic_table])`. The Genome repo's own drug-level outputs come first; the CPIC table is the fallback.
+
+#### 5.2 Medication and supplement log (Decision 14): required context
+- **`regimen_items`**`(item_id, profile_id, name_entered, kind[rx|otc|vitamin|supplement|other], rxcui_ingredients JSON, form_route)`. A multi-ingredient supplement lists every ingredient.
+- **`regimen_periods`**`(period_id, item_id, dose_amount, dose_unit, frequency, start_date, start_precision[day|month|year|unknown], stop_date?, stop_precision, body_site?, reason, prescriber?, stop_reason?, notes, source[self|record|reconciled])`.
+  - `frequency` is structured (times per day, every N days, `prn`, `once` for an injection), plus free text.
+  - A dose change closes one period and opens the next, so the history is kept.
+  - "Stopped because of a side effect" is recorded, and is itself evidence.
+- **`record_med_mentions`**`(id, doc_id, page, doc_date, name_raw, rxcui, dose_raw, sig_raw, context[med_list|started|stopped|prescribed|allergy])`, extracted in M1.
+- **`reconciliation_items`**`(id, profile_id, kind, mention_id?, period_id?, proposal?, status[open|resolved], resolution, resolved_at)`. The kinds:
+  - a record mentions a drug that has no log entry;
+  - an Rx in the log appears in no record (OTC drugs and supplements are fine without records);
+  - doses don't match;
+  - dates conflict;
+  - an agent's proposed entry, from `regimen propose`. It changes nothing until the owner confirms it.
+
+  Answers are events.
+- **Medication entries and "confirm current list"** are made on the page or through the Form only (§4.5).
+- **Python query helpers,** because SQLite views can't take parameters:
+  - `regimen_on(profile, date)`;
+  - `regimen_near(issue_id)`: everything active, started, stopped or changed in the 12 months before onset and around each flare.
+- **Reference data,** cached in `refcache/`. Only drug names leave the machine.
+  - RxNav normalizes names to RxNorm ingredients. NLM retired its interaction API in January 2024.
+  - From openFDA labels:
+    - the boxed warning is kept in full;
+    - `drug_interactions` is filtered to paragraphs naming another active or recent ingredient, a class in the alias table, or a CYP enzyme linked to the profile's PGx genes;
+    - adverse reactions and warnings are filtered by a term list for the issue's body system;
+    - each item is capped, and the full label is available through `diagnoser label <item>`.
+  - NIH ODS/DSLD for supplement ingredients. Interaction data for supplements is thin, and the plan says so.
+- **The curated signal table in the repo,** with a source cited for each entry:
+  - fluoroquinolones and tendinopathy or Achilles rupture (an FDA boxed warning);
+  - corticosteroid injections near a tendon;
+  - statins and myalgia or tendinopathy (weaker evidence);
+  - biotin interfering with immunoassays (thyroid, troponin).
+
+#### 5.3 Possible diagnoses (Decision 2)
+- **`differential_runs`**`(run_id, profile_id, issue_id, ts, model, prompt_version, context_hash)`, mirrored from `differentials/<run_id>.json`; `rebuild` reads the files.
+- **`hypotheses`**`(hyp_id, run_id, profile_id, issue_id?, label, icd10?, status[proposed|considering|ruled_out_owner|ruled_out_clinical|confirmed|dismissed], rationale, confirm_or_refute_by)`. Status changes are events, made on the page.
+- **`hypothesis_evidence`**`(id, hyp_id, direction[for|against], kind[lab|symptom|imaging|regimen|pgx|genome|wearable|literature|owner_statement], ref_table, ref_id, doc_id?, page?, pmid?, note)`. Evidence without a source is rejected.
+- **`exclusions`**`(excl_id, profile_id, issue_id?, scope[hypothesis|condition|allergen|drug|category], match_label, match_code?, reason, basis[test_result|clinician_statement|owner_experience], doc_id?, page?, stated_at, active)`, made on the page.
+  - With `issue_id` empty, it is a durable negative for the whole profile, used by every issue.
+  - With an `issue_id`, it is a dismissal for that issue only.
+  - The page shows the two separately.
+  - Profile-wide exclusions with `basis=test_result` are the brief's test-confirmed negatives (owner, 13a).
+
+**How a run works.** `/differential <issue>` runs `diagnoser context <issue>`, then `diagnoser record-differential`.
+1. **`context` builds the evidence bundle in code:**
+   - the issue's check-in history and onset;
+   - relevant labs and imaging;
+   - **every active medication item, and every item that changed in the 12 months before onset**;
+   - allergies, PGx phenotypes and drug links, and relevant genome findings;
+   - wearable load around flares;
+   - active exclusions;
+   - the filtered label excerpts;
+   - hits from the signal table.
+2. **The stale-log gate.** If the profile's list hasn't been confirmed within 30 days (owner, 9a), the run stops until the owner confirms it on the page or the Form.
+3. **`record-differential` rejects output that:**
+   - lacks a `regimen_review` entry for **every** item. Each entry says whether the item was considered as a cause and why, cites label, signal and interaction hits, adds a PGx note where relevant, and **states that label sections were filtered**;
+   - has a hypothesis without both "for" and "against", or any uncited evidence;
+   - matches an active exclusion without new evidence.
+4. **Exclusions are checked twice:** in the prompt, and again in Python afterwards.
+   - Matching uses codes where possible: ICD-10, RxCUI, normalized allergen names.
+   - A fuzzy match is shown as "may match something you ruled out (reason)", never dropped silently.
+   - A ruled-out item comes back only as "previously ruled out, reopened because of [new evidence dated after the exclusion]".
+
+**Safeguards:**
+- **Red flags are deterministic Python rules.** They run on every check-in, every medication change, and before every differential. Examples:
+  - Achilles: a sudden pop, or being unable to push off or rise onto the toes, means same-day care; calf swelling with warmth is urgent.
+  - New tendon pain within weeks of starting a fluoroquinolone means contacting the prescriber today.
+  - General: chest pain, a new neurological deficit, fever with a hot joint.
+
+  A hit shows a "see a clinician" banner, and holds the differential for that issue until the owner acknowledges the banner on the page.
+- **Wording:** "possibilities to discuss with a clinician", never a diagnosis.
+- **No dosing or stop/start advice.** A suspected side effect becomes "ask your prescriber about X".
+- **Not a medical device:**
+  - personal, non-commercial use;
+  - the brief is labelled as prepared by the patient;
+  - the shared copy is free AGPL source code that each person runs on their own records with their own key, with no hosted service, branding or claims, and labelled "not medical advice" (§8, risk 16).
+
+### 6. Milestones (each usable on its own)
+**M0: skeleton and guards, on the desktop first, then the laptop when the owner adds it.**
+- **Setup:**
+  - the repo layout;
+  - `.local/machine.toml`, including `portable`;
+  - `platformdirs`;
+  - `diagnoser init` for the data-root layout;
+  - nothing specific to the owner in code: no paths, IDs, keys or account details.
+- **Licence and export:** `LICENSE` (AGPL-3.0), and `.gitattributes` with `export-ignore` for `PLAN.md`, `docs/plans/` and `docs/owner/`.
+- **Guards and gates:**
+  - the desktop-shortcut launcher;
+  - `diagnoser guard`;
+  - a pre-commit guard that blocks data files (`*.pdf`, `*.sqlite`, `*.csv`, `*.jsonl`, `*.tsv`) and data paths;
+  - the settings gate and the encryption check (§4.5);
+  - the Gemini key in `keyring`.
+- **`diagnoser doctor` checks:**
+  - BitLocker: it fails on a portable machine and warns on the desktop;
+  - the Drive mode and path, and that streamed folders are available offline, including raw roots under `G:\.shortcut-targets-by-id\`;
+  - the allowed names in each folder;
+  - that no managed folder sits inside a raw root;
+  - that there is no data in git;
+  - the parseable rule files;
+  - that the global Antigravity hook is present.
+
+  It also prints the manual checklist.
+- **`rebuild` and `backup`.**
+- **Synthetic fixtures,** including a scan with an invisible text layer and file names in NFD with AppleDouble files.
+
+**M1: records → verified database (a).**
+- **M1.0 Inventory:**
+  - walk the raw roots, hash every file and count pages;
+  - classify each page as digital, scan, or scan with a text layer;
+  - the owner assigns profiles where a root mixes people;
+  - totals for each person.
+
+  This settles the volume (Decision 7). Also in M1.0:
+  - the Genome file headers, and folder listings of the Google Health exports;
+  - the local OCR benchmark: Tesseract against RapidOCR, on 5–10 real scan pages.
+- **M1.1 Structured imports:** the Google Health medical records, if they're FHIR. They are spot-checked, because Google says they "may not be comprehensive or accurate".
+- **M1.2 Digital PDFs:**
+  - the text layer plus the page image go to Gemini;
+  - each test name and its value must sit on the same row (word boxes);
+  - flags are checked against reference ranges, as a trigger for review;
+  - the rest get spot checks (Decision 13).
+- **M1.3 Scans, including those with a text layer:**
+  - 200–300 dpi images go to Gemini, and the local engine reads the digits;
+  - every field is confirmed against the image;
+  - disagreements are highlighted;
+  - poor pages are extracted twice.
+- **Sizing (about 100–200 pages):**
+  - one document per screen, keyboard-driven and resumable, with no job system;
+  - review works on either machine;
+  - extractions are cached by file hash and prompt version;
+  - the owner's review time is the real cost, roughly a few hours for the scans.
+- **Normalization:**
+  - a hand-confirmed LOINC map covering only the tests that appear;
+  - a unit table with factors per analyte;
+  - RxNorm for medications;
+  - conditions as free text with an optional ICD-10 code;
+  - de-duplication across sources.
+- **Output:** a trend chart for each test, a timeline, and the open-follow-ups list.
+
+**M2: the medication log and chronic issues (d + Decision 14).**
+- **M2a, the medication log:**
+  - entry on the page and through the Form, and `regimen propose` for agents;
+  - reconciliation;
+  - the helpers;
+  - the filtered label cache;
+  - the signal table;
+  - PGx import and drug links;
+  - "confirm current list";
+  - the medication strip on lab charts, with signal-table pairs highlighted.
+- **M2b, issues and check-ins:**
+  - on the page and through the Form;
+  - red flags;
+  - the Garmin import: weekly volume, distance and pace from activities first, then HRV and load if the export has them;
+  - the issue timeline: severity, load, the medication strip, and markers for labs and imaging.
+- **M2c:** Google Health wearable data once its format is known, and Genome reports beyond PGx.
+
+**M3: possible diagnoses (Decision 2; before the brief, owner 1b).**
+- §5.3 in full, including the page for "ruled out, because…", "considering" and red-flag acknowledgement.
+- PubMed supplies literature evidence; only search terms are sent.
+- The page shows each run with its evidence for and against, its regimen review and any red-flag banner, labelled "possibilities to discuss with a clinician".
+
+**M4: the doctor brief (b).**
+- **Contents:**
+  - active issues and their trajectory;
+  - abnormal or drifting labs (a simple band around the person's own baseline);
+  - the reconciled medication and supplement list;
+  - allergies and test-confirmed negatives (owner, 13a);
+  - open possibilities: hypotheses marked "considering", each with its evidence for and against;
+  - 3–5 prioritized questions, drafted through `brief questions`.
+- **Rendering:** Jinja HTML, then headless Edge to PDF. A test checks it is one page.
+- **The appendix:** the cited original pages, appended with PyMuPDF.
+
+**M5: follow-up scanner (c).**
+- Follow-ups from M1 are matched against later documents.
+- The owner closes or dismisses each one.
+- The brief gets an "open loops" list.
+
+**M6: the share kit (Decision 3, owner 3c).**
+- **A setup guide for Windows:**
+  - Python and `uv`;
+  - the person's own Gemini key, and their acceptance of Google's terms;
+  - `diagnoser init`;
+  - `diagnoser guard` and the agent settings;
+  - creating their own Form and Apps Script from the repo's source;
+  - the AGPL-3.0 licence;
+  - the "personal use, not medical advice" notice.
+
+  macOS is listed as untested.
+- **With the owner's OK,** README.md's Decisions section moves to `docs/owner/decisions.md`, and the README's examples become generic.
+- **`diagnoser share-check`,** which the owner runs:
+  - **Hard fails:**
+    - every identifier and display name in `private/`;
+    - the values in `.local/machine.toml`;
+    - the Windows user name and home path;
+    - the machine names;
+    - data files;
+    - any export-ignored file in the archive.
+  - **For review:** health terms from the owner's own database (issue titles, condition labels, regimen items, allergens).
+  - **History:** it lists personal files that exist in git history.
+
+  It prints only counts and commit hashes; the details are on the page.
+- **The share is a `git archive` of HEAD,** so history never leaves the machine.
+- **`serve --fixtures`** is the demo.
+
+#### 6.1 Logging from the phone (Decision 5; owner 8a, 2a)
+- **A Google Form pinned to the home screen** on each phone (Android and iOS). It works in any browser too. It has four sections:
+  - check-in: profile, issue, severity, character, stiffness, triggers, what helped, notes;
+  - medication change: start, stop or dose change, with item, dose, frequency, date and reason;
+  - new issue;
+  - confirm current list.
+- **Dropdowns** for profile, issue and item, plus "Other (type it)".
+  - An Apps Script trigger on a timer refreshes them from `inbox/form_choices.json`.
+  - Import resolves aliases, and queues anything it can't match.
+- **An `onFormSubmit` trigger** writes each response as JSON into `inbox/phone/`. Drive syncs it, and `diagnoser import` turns it into events, de-duplicating by response ID and archiving the JSON to `imports/phone/<yyyy-mm>/`.
+- **Reliability:**
+  - trigger failures are notified immediately;
+  - the Sheet lives in `inbox/`. On Drive for desktop it is a `.gsheet` pointer, so `backup` imports first (§4.4);
+  - downloading the Sheet as CSV is the fallback;
+  - there is no OAuth in Python, and nothing to host.
+- **Who can submit (owner, 2a):**
+  - the spouse logs for their own profile, and the owner logs for both;
+  - the Form collects verified emails, and import maps each email to the profiles it may log for, through `private/profiles.toml`;
+  - anything else goes to quarantine.
+
+  If a personal Google account can limit a Form to named people, that is added too.
+- **The Apps Script source is in the repo.** Form, Sheet and folder IDs are in the script's properties, never in the source.
+
+#### 6.2 Cut from v1 (kept for later)
+- **The scrubbed data export (owner, 3c).** The owner's defaults are recorded for when it is built:
+  - dates, facility and clinician names, and birth year are kept;
+  - each export has switches to coarsen or remove them;
+  - there is a preview before saving;
+  - raw pages are never included.
+- **Platform:** macOS support, for the shared copy.
+- **Analysis features:**
+  - 72-hour pre-draw wearable context;
+  - vendor and assay-shift detection;
+  - AHA PREVENT, FIB-4, HOMA-IR and the other calculators (cheap once labs are clean);
+  - baseline drift beyond the simple band;
+  - the full interference and nutrient-depletion auditor (only the biotin rule stays).
+- **Registries and ledgers:** the radiation registry, the preventive screening ledger, and the family-history graph.
+- **Documents and workflows:**
+  - the ICE card and the new-patient sheet;
+  - the post-visit diff;
+  - MedlinePlus and guideline snapshots;
+  - the OLDCARTS state machine.
+- **Other:** SNOMED, local inference, PDF redaction, and the README's full pseudonymized pipeline (owner, 2a).
+
+### 7. Tests (synthetic fixtures only; no real data in the repo; run on Windows)
+- **Fixtures:**
+  - a fake patient with planted names, former names, old addresses, a second MRN, and SSN-shaped strings;
+  - a spouse profile named in the other profile's note;
+  - digital PDFs, scans, and a scan with an invisible text layer;
+  - a fake FHIR bundle;
+  - fake Genome TSVs;
+  - raw-root and file names with planted strings, some in NFD, plus AppleDouble `._*` files.
+- **Extraction:**
+  - golden tests for each fixture;
+  - planted OCR errors are caught;
+  - AST and ALT rows swapped are caught by the same-row check;
+  - a reference-range bound read as a result is caught;
+  - a disagreement between the two engines is highlighted;
+  - a scan with a text layer is routed to the scan path.
+- **Normalization and labs:**
+  - unit conversions also convert the reference bounds;
+  - a round trip through the LOINC map;
+  - RxNav lookups against a recorded cache;
+  - `<0.5` keeps its `<`;
+  - the same draw in a vendor PDF and in FHIR is counted once, and the owner's override is respected.
+- **Rebuild:**
+  - two rebuilds give identical dump hashes;
+  - there are no network calls (sockets blocked);
+  - importers are idempotent, including Form JSON arriving twice and the same import dropped twice;
+  - differential runs survive a rebuild.
+- **Drive:**
+  - an unexpected file in a managed folder fails, including conflict copies in `private/` and `mappings/`;
+  - `imports/phone/<yyyy-mm>/` and the `.gsheet` are accepted;
+  - OS junk files from Windows and Apple devices are ignored;
+  - `*.tmp` warns;
+  - a managed folder inside a raw root fails `doctor`;
+  - an NFD file name resolves to the same inventory entry as its NFC form;
+  - `backup` refuses while `inbox/` holds unimported files.
+- **Encryption check:**
+  - with BitLocker reported off, a `portable` machine refuses `serve`, `extract`, `import`, `rebuild`, `backup` and the agent read commands;
+  - the desktop only warns;
+  - `serve --fixtures` runs either way.
+- **Medication log:**
+  - `regimen_on` with partial-precision dates;
+  - dose-change periods;
+  - generating the reconciliation queue;
+  - an agent's `regimen propose` changes nothing until confirmed;
+  - the stale-log gate blocks a differential after 30 days, and no CLI command lifts it;
+  - fluoroquinolone + Achilles fires both the signal and the red flag;
+  - the openFDA filter keeps the right paragraphs.
+- **Differentials:**
+  - a missing `regimen_review` entry is rejected, and so is one that omits the filtering note;
+  - uncited evidence is rejected;
+  - a ruled-out label never returns without newer cited evidence;
+  - a fuzzy match is shown, not dropped;
+  - a red-flag hold is lifted only by an acknowledgement on the page.
+- **Red flags:** a table of cases for each rule.
+- **Scrubber:**
+  - every planted identifier is removed from staging, verified and owner-typed text;
+  - lab values are untouched;
+  - a commit fails if a planted identifier survives.
+- **Leaks:**
+  - run against the fixtures, no agent-callable command prints a planted string in stdout or stderr;
+  - the CLI has no owner-only actions (a test checks the subcommands against an allowlist);
+  - the read commands refuse to run on a machine where the settings gate isn't confirmed.
+- **The page:**
+  - requests without the cookie are refused;
+  - a token works once and expires;
+  - a wrong `Host` is refused, and so is a write with a wrong `Origin`;
+  - a second launch reopens the window without starting a second server;
+  - no token is written to disk.
+- **Guards:**
+  - `guard` produces the expected rules from fixture configs, including the app-data folder and a raw root under `G:\.shortcut-targets-by-id\`;
+  - the pre-commit guard rejects data files;
+  - the Claude Code hook denies commands naming a denied path;
+  - the Antigravity hook denies `view_file`, `write_to_file`, `grep_search` and `run_command` on a denied path.
+- **Brief:**
+  - it fits on one page;
+  - it shows open possibilities and test-confirmed negatives.
+- **Form import:**
+  - an unknown responder is quarantined;
+  - the spouse's email can't log for the owner's profile;
+  - aliases resolve, and anything unmatched is queued.
+- **Share check:**
+  - a planted identifier is found in the archive;
+  - a planted identifier found only in an old commit is listed under history;
+  - a planted `.local/` path or user name fails;
+  - a planted health term is listed for review;
+  - export-ignored files, data files and `.local/` are absent from the `git archive`;
+  - the check's output contains no planted string.
+
+### 8. Risks
+1. **Silent number errors from OCR.** Mitigated by:
+   - the same-row and number checks;
+   - the local second engine;
+   - extracting poor scans twice;
+   - review against the page image;
+   - provenance on every value.
+2. **Agent providers' data use.** Mitigated by:
+   - pseudonymizing by omission plus scrubbing;
+   - access only through `diagnoser`;
+   - the settings gate (owner, 5a).
+3. **Gemini terms.** Mitigated by:
+   - Gemini only transcribing;
+   - the paid tier;
+   - inline requests and no grounding.
+4. **Drive sync conflicts.** Mitigated by:
+   - the local cache;
+   - writing files first;
+   - each machine writing its own event files;
+   - allowed-name lists for every managed folder;
+   - the advisory lock.
+5. **A stale or incomplete medication log.** Mitigated by:
+   - reconciliation;
+   - the 30-day gate, which only the owner can lift;
+   - recording "stopped because of a side effect".
+6. **Thin interaction data for supplements.** Shown as a known gap in every review, never as "no interactions".
+7. **Anchoring on a diagnosis, or false reassurance.** This is sharper now that possibilities come before the brief. Mitigated by:
+   - deterministic red flags, acknowledged only by the owner;
+   - required evidence for and against;
+   - exclusions enforced in code;
+   - clinician framing on every run;
+   - no treatment advice.
+8. **Scrubber misses.** Mitigated by:
+   - known identifiers plus patterns;
+   - review highlights;
+   - re-checking on commit;
+   - recall tests.
+9. **Scrubbing that corrupts clinical data.** Mitigated by running only on free text, plus tests.
+10. **Leaks through command output or the page.** Mitigated by:
+    - the output rule;
+    - redacted errors;
+    - keeping file paths out of the database;
+    - the one-time token, cookie and `Host` check;
+    - the denied app-data folder;
+    - leak tests.
+11. **An agent acting as the owner.** Mitigated by:
+    - owner-only actions existing only on the page or the Form;
+    - agents only proposing;
+    - the subcommand allowlist test.
+12. **Gaps in the agent guards on Windows.**
+    - Neither harness sandboxes the App on Windows; Antigravity's sandbox is CLI-only.
+    - The Antigravity hook's failure behaviour isn't documented.
+
+    Mitigated by layers: no access outside the workspace, then denies, then the hooks.
+13. **Google Health records may be incomplete.** They are one source among several, spot-checked and de-duplicated.
+14. **Family data and consent.** Both adults must agree. The owner is asked to confirm the reading in Part C, item 2.
+15. **Scope creep from the README's ~25 features.** The cut list (§6.2).
+16. **Sharing the tool.**
+    - **Personal data in the copy.** Mitigated by:
+      - no owner paths, IDs or keys in code;
+      - `export-ignore` for the planning docs;
+      - the pre-commit guard;
+      - `share-check`;
+      - sharing a `git archive` of HEAD.
+    - **The licence:** AGPL-3.0 (owner, 1a).
+    - **The medical-device framing.** Mitigated by:
+      - free, source only;
+      - no hosting, branding or claims;
+      - the clinician framing;
+      - "not medical advice".
+
+      Before sharing beyond people the owner knows, get advice.
+17. **Losing the Drive account, or a destructive sync.** The external encrypted backup, taken after importing the phone logs.
+18. **Files from the spouse's Apple devices** (NFD names, AppleDouble files). Mitigated by NFC-normalized paths, the junk-file list, and fixtures for both.
+19. **Disk encryption.**
+    - **Desktop:** unencrypted, an accepted risk (owner, 29 Nov 2026). Wipe it or turn on BitLocker before repair, resale or disposal.
+    - **Laptop:** encryption is required, and the `portable` check enforces it for Diagnoser's own commands. It can't cover files Drive synced before the check exists (Part C, item 1).
+
+### 9. Open questions: facts to find, not owner choices
+- **Data formats (settled in M1.0):**
+  - Google Health Takeout: its folders, and whether each metric is CSV or JSON;
+  - the in-app medical-records export: FHIR or PDF;
+  - whether Garmin data reaches Google Health through Health Connect;
+  - which Garmin export it is;
+  - the Genome file headers.
+- **Machines (settled in M0):**
+  - the laptop's Windows edition, which decides BitLocker or Device Encryption;
+  - its Drive mode and path, and whether Drive already syncs My Drive there;
+  - which values of `System.Volume.BitLockerProtection` mean "on", including under Device Encryption;
+  - whether any raw root is a shortcut target under `G:`;
+  - which temporary files Drive writes into folders.
+- **Settled on 29 Nov 2026:**
+  - **Machines:**
+    - the desktop runs Windows 11 Pro, with Drive mirroring My Drive to the user folder, and BitLocker off (accepted);
+    - the laptop runs Windows 11;
+    - the spouse's Mac is out of scope.
+  - **Phones:** Android and iOS.
+  - **Anthropic:** Pro.
+- **Agents, to test in M0:**
+  - does a `read_file` deny on a path with a space match?
+  - do `.agents/hooks.json` hooks load when a parent folder is opened?
+  - what happens when a hook fails?
+  - does the `""` matcher see every file and shell tool in the App, the CLI and the IDE?
+- **Google Forms:** can a personal account limit a Form to named people?
+
+### 10. Order of work
+1. M0 on the desktop.
+2. M0 on the laptop, when the owner adds it and BitLocker is on.
+3. M1.0 and the OCR benchmark.
+4. M1.1–M1.3.
+5. M2a.
+6. M2b.
+7. M3, possible diagnoses.
+8. M4, the brief.
+9. M5, the follow-up scanner.
+10. M6, the share kit.
+
+Each milestone ends with a working command or page and its tests.
+
+---
+
+## Part C — Still open for the owner (recommendation first)
+1. **When to encrypt the laptop:**
+   - (a) **Now, if Drive for desktop already syncs My Drive to the laptop**, because the raw records are already on its disk;
+   - (b) when the repo is added, as the owner said. The tool enforces it from then on, but files Drive synced earlier stay unencrypted until then.
+2. **Confirm the family reading:** two profiles, the owner and the spouse; both can see both; the spouse has agreed.
+3. **Owner actions before agents read data** (not choices): turn off Claude's training setting, and Antigravity's Enable Telemetry on each machine that runs it.
+
+None of these blocks agreement on the plan.
+
+Please critique as numbered points. If nothing remains, reply with `agreed`.
+
+## Final Sign-Off
+
+> **antigravity** (2026-11-29T20:37:34.870Z): Agreed 100% with Round 7 (Part B and Part C) with zero further changes.
+
+All four points from critique #7 are cleanly resolved (and strengthened by widening the owner-only page/Form invariant with a CLI subcommand allowlist test, keeping no secret token on disk via `POST /_reopen` + dedicated agent-denied Edge profile, and extending the allowed-name guards to every managed folder including `private/`, `mappings/`, `inbox/`, and `refcache/`).
+
+The round-7 Windows-only posture (two Windows 11 machines, `portable` BitLocker enforcement on the laptop vs. warning-only on the desktop, `G:\.shortcut-targets-by-id\` handling, NFC/AppleDouble resilience for uploads from the spouse's devices, and `platformdirs` + AGPL-3.0 share kit) is internally consistent, fully aligned with `README.md` Decisions 1–14 and the owner's follow-up answers, and Part B is self-contained and ready to commit as `PLAN.md`.
+
+Part C's remaining owner confirmations (laptop encryption timing if Drive already syncs there, confirming the two-profile mutual-visibility/consent reading, and toggling off Claude training + Antigravity Enable Telemetry before agents read health data) are concise and non-blocking for finalizing the plan.
