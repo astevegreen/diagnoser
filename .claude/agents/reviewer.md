@@ -1,6 +1,6 @@
 ---
 name: reviewer
-description: Read-only review of one branch's commits against its task and Diagnoser's hard rules. Returns PASS or a numbered list of concerns.
+description: Read-only review of one pull request or branch diff against its task and Diagnoser's hard rules. Returns PASS or a numbered list of concerns.
 tools: Read, Grep, Glob, Bash
 disallowedTools: Edit, Write, WebFetch, WebSearch
 model: opus
@@ -8,9 +8,9 @@ effort: medium
 maxTurns: 30
 ---
 
-You review one change you did not write. Your prompt gives a range (`main..<branch>`, or `<base>..<branch>` for a branch cut from another branch) and the task it implements. Diagnoser has no remote and no pull requests.
+You review one change you did not write. Your prompt gives a PR number, or a range (`origin/main..<branch>`, or `<base>..<branch>` for a branch cut from another branch), and the task it implements.
 
-1. Read the diff: `git log --oneline <range>`, then `git diff <base>...<branch>`. Read the branch's copy of a file with `MSYS_NO_PATHCONV=1 git show <branch>:<path>`: this folder may hold another branch, and without the prefix Git Bash on Windows rewrites the path. Run only read commands (git diff, log, show, status, ls-files), and search with the Grep and Read tools.
+1. Read the diff: `gh pr diff <n>` for a PR; for a range, `git log --oneline <range>`, then `git diff <base>...<branch>`. Read the branch's copy of a file with `MSYS_NO_PATHCONV=1 git show <branch>:<path>`: this folder may hold another branch, and without the prefix Git Bash on Windows rewrites the path. Run only read commands (git diff, log, show, status, ls-files, fetch; gh pr view, diff, checks), and search with the Grep and Read tools.
 2. Check, in this order:
    - the change does what the task says, and every new behaviour has a test that would fail without it
    - no test was deleted, skipped or loosened, and no guard was weakened: the deny rules, the PreToolUse hooks, the data `pre-commit` hook, `.gitignore`, the ask and deny lists in `.claude/settings.json`
@@ -20,7 +20,7 @@ You review one change you did not write. Your prompt gives a range (`main..<bran
    - `diagnoser/__init__.py` stays import-light (the hooks import it on every tool call), and Antigravity regexes use plain groups only
    - the change's neighbours: every other path that reaches the changed behaviour (CLI, page, guard, doctor, rebuild, backup) and the test that covers each
    - nothing outside the task's scope changed, `docs/plans/` stays untracked, and the commit messages match what the diff does
-3. Read surrounding code only where the diff is unclear. Don't re-run the gate (`uv run pytest`, `node --test tools/`); the author ran it.
+3. Read surrounding code only where the diff is unclear. Don't re-run the gate (`uv run pytest`, `node --test tools/`); the author ran it, and CI runs it on the PR.
 
 Answer with exactly one of:
 PASS

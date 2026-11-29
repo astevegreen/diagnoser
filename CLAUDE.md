@@ -6,4 +6,11 @@ AGENTS.md above is shared with Antigravity; keep shared rules there and only Cla
 
 - **Handoff:** run `/handoff` when the owner says handoff, wrap up, clear or resume; when the handoff hook says the conversation is past the handoff line; when a task is committed and leaves open questions; or when the next request is unrelated. `/handoff resume` picks a note up in a fresh session.
 - **Search** with the `scout` agent ("where is X") or the `Explore` agent ("how does X work").
-- **Reviewer:** once the branch is committed and the gate is green, run the `reviewer` agent on `main..<branch>` (or `<base>..<branch>` for a branch cut from another branch), with the task it implements. Fix every blocker and run it again; minor points go in the report or in `docs/follow-ups.md`. A blocker you can't fix goes to the owner under "Unsure about".
+
+## Finishing a pull request
+
+Nothing waits for the owner's code review: CI's `test` check and the `reviewer` agent decide, and `git revert` is the net. There is no Antigravity second look (AGENTS.md, Review).
+
+1. Before the PR: with the branch committed and the gate green, run the `reviewer` agent on `origin/main..<branch>` with the task it implements, and fix its blockers. Then push and open the PR.
+2. CI green and no reviewer blocker left: `gh pr merge <n> --auto --squash`. Minor concerns go in a PR comment, or in `docs/follow-ups.md` when they are real work.
+3. A blocker left after the fix pass: comment the blockers, label the PR `held` and leave auto-merge off, for the owner.

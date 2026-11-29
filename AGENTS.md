@@ -20,27 +20,28 @@ Diagnoser turns the owner's and the spouse's medical records into a pseudonymize
 - **Owner-only actions** (confirming lists, the settings gate, red flags, mappings) live on the page or the Form, never in the CLI.
 
 ## Git
-- Local only: there is no remote, so nothing is pushed.
-- One branch per change, `<type>/<slug>`, in its own worktree; other sessions work in the main checkout. Commit as you go.
-- **The owner decides every merge into `main`.** Leave `docs/plans/` untracked.
-- Set work aside with a WIP commit: the stash list is shared by every worktree.
+- The remote is a private GitHub repo, `astevegreen/diagnoser`: code only, never data.
+- One branch per change from `origin/main`, `<type>/<slug>` (`feat` `fix` `chore` `docs` `test` `refactor`), in its own worktree; the main checkout may hold someone else's work. Conventional Commits, as in `git log`.
+- Land every change as a pull request into `main`, squash-merged once CI's `test` check is green.
+- Force-pushes are blocked. After a squash-merge, update a branch by merging `main` into it, never by rebasing.
+- Set work aside with a WIP commit: the stash list is shared by every worktree. Leave `docs/plans/` untracked.
 
 ## Review
 - No Antigravity second look in Diagnoser (owner, 29 Nov 2026): the plan was agreed with Antigravity over agent-bridge, so the implementation needs no second review from it.
-- The review is the Claude `reviewer` agent (`.claude/agents/reviewer.md`) on the branch, plus the gate: `uv run pytest` and `node --test tools/`, both green.
+- The review is the Claude `reviewer` agent (`.claude/agents/reviewer.md`) on the branch, plus the gate: `uv run pytest` and `node --test tools/` locally, and CI's `test` check on the PR.
 
 ## Finishing
 End every task with:
 - **What changed:** the behaviour, in plain English, one bullet per change the owner would notice.
-- **Tests:** what proves it (pytest count, the reviewer's verdict); what could not be verified and why.
+- **Tests:** what proves it (pytest count, the reviewer's verdict, CI on the PR); what could not be verified and why.
 - **Follow-ups:** what you added to `docs/follow-ups.md` (leave the line out when none).
 - **Unsure about:** what you tried to settle and could not, or "nothing".
 
 ## What waits on the owner
-- Merges into `main`, and adding a remote.
+- A PR labelled `held`, and the merge of M0 and M1.0 (`m0-skeleton`, `m1-inventory`) into `main`. Other PRs merge by the flow in CLAUDE.md.
 - Running any command on real data beyond `doctor` and `inventory`, starting with `extract`.
 - Anything medical or interpretive: what a result, diagnosis or brief means and how it is worded.
 - System and security settings (BitLocker, the global Antigravity config, the App's deny rules): say how, and let the owner do it.
 - Scope beyond `PLAN.md`, money, identity and accounts, and deleting data or history.
 
-Ask with numbered options, recommendation first; the owner is often on the phone. Decide technical questions yourself and give the reason in the commit.
+Ask with numbered options, recommendation first; the owner is often on the phone. Decide technical questions yourself and give the reason in the PR.
