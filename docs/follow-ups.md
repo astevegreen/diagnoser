@@ -18,11 +18,11 @@ What `.worktreeinclude` and the settings do, from the claude-code-guide answer (
   - A session whose project folder is a worktree cut before this branch has no `tools/hooks/*.mjs`. There `node` exits 1, which Claude Code treats as a non-blocking error, so `hookspath-ask` is silently off. The `core.hooksPath` ask rules in `.claude/settings.json` still apply.
 
 ### Left out, and why
-- [ ] **GitHub-only pieces, until a remote exists:** CI (Genome's `.github/workflows/ci.yml`, uv + pytest, is the template), Dependabot and its auto-merge workflow, required checks, auto-merge, Sonar, the PR template, `pr-watch.mjs`. The reviewer agent takes a branch range instead of a PR.
+- [x] **GitHub pieces, added with the private repo (29 Nov):** CI (`test`, on Windows), Dependabot and its auto-merge workflow, the PR template, the `held` label. Still out: Sonar (part of the second look the owner turned off) and a tracked `pr-watch.mjs` (the owner's user-level CLAUDE.md runs it).
 - [ ] **No Antigravity second look** (owner, 29 Nov): `agy.mjs`, `gemini-audit.mjs`, `second-look*`, `rails.mjs`, `GEMINI.md` and `.agents/rules` stay out. The plan was agreed with Antigravity over agent-bridge, and its usage is nearly spent.
 - [ ] **`quick-check.mjs`** (JS lint on edit): Diagnoser's code is Python, and the `tools/` copies are tracked byte-for-byte from the other repos.
 - [ ] **`env-check.mjs`**: `uv run diagnoser doctor` covers the machine checks.
 - [ ] **A Stop gate:** flashcards has none, and root decides on one verify command on 5 Dec.
 - [ ] **`worktree-guard.mjs`**: not part of this port; revisit if parallel sessions start editing the main checkout by mistake.
-- [ ] **A `.githooks` pre-push:** there is no remote to push to, and setting `core.hooksPath` would stop `.git/hooks/pre-commit` (the data guard) from running. `hookspath-ask.mjs` and the ask rules make any `core.hooksPath` change ask first.
-- [ ] **`hookspath-ask.mjs`'s note** that the bypassed checks "are still waiting in CI" doesn't hold here: there is no CI, so a bypass found later is caught only by the `pre-commit` hook and the reviewer. The file stays byte-identical with the other repos.
+- [ ] **A `.githooks` pre-push:** setting `core.hooksPath` would stop `.git/hooks/pre-commit` (the data guard) from running, and CI runs the same tests on every PR. `hookspath-ask.mjs` and the ask rules make any `core.hooksPath` change ask first.
+- [ ] **CI doesn't run the data guard.** `hookspath-ask.mjs` says a bypassed check is "still waiting in CI", but the data `pre-commit` check needs this machine's config, so CI can't run it. A bypass is caught by the reviewer and the PR's privacy check. Recommend a CI step later that runs the path rule (`precommit.path_reason`) over the PR's files.
