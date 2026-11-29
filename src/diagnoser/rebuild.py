@@ -17,10 +17,11 @@ from pathlib import Path
 
 from diagnoser.config import Context, MachineConfig
 from diagnoser.errors import UserError
+from diagnoser.inventory import Inventory, profile_of, root_owners
 from diagnoser.layout import check_layout, cleanup_our_tmp, iter_files
 from diagnoser.paths import tmp_name
 
-SCHEMA_VERSION = "m0-1"
+SCHEMA_VERSION = "m1-0"
 
 SCHEMA = """
 CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -39,6 +40,7 @@ CREATE TABLE documents (
     doc_type TEXT,
     doc_date TEXT,
     pages INTEGER,
+    page_kinds TEXT,
     status TEXT NOT NULL,
     revision INTEGER,
     machine TEXT,
@@ -69,25 +71,24 @@ def build(conn: sqlite3.Connection, root: Path) -> dict[str, int]:
     profiles_path = root / "private" / "profiles.toml"
     profiles = tomllib.loads(profiles_path.read_text(encoding="utf-8")).get("profiles", {}) if profiles_path.exists() else {}
     ids: dict[str, int] = {}
-    root_owner: dict[str, list[str]] = {}
     for i, token in enumerate(sorted(profiles), 1):
         p = profiles[token]
         ids[token] = i
         conn.execute("INSERT INTO profiles VALUES (?, ?, ?, ?)", (i, token, p.get("birth_year"), p.get("sex")))
-        for r in p.get("raw_roots", []):
-            root_owner.setdefault(r, []).append(token)
+    owners = root_owners(root)
 
     docs: dict[str, dict] = {}
-    inv_path = root / "private" / "inventory.json"
-    if inv_path.exists():
-        for doc_id, e in sorted(json.loads(inv_path.read_text(encoding="utf-8")).get("documents", {}).items()):
-            owners = root_owner.get(e.get("root"), [])
-            docs[doc_id] = {
-                "profile": owners[0] if len(owners) == 1 else None,
-                "sha256": e.get("sha256"),
-                "root_token": e.get("root"),
-                "status": "inventoried",
-            }
+    inv = Inventory.load_or_empty(root / "private" / "inventory.json")
+    for doc_id, e in sorted(inv.entries.items()):
+        docs[doc_id] = {
+            "profile": profile_of(e, owners),
+            "sha256": e.sha256,
+            "root_token": e.root,
+            "source_kind": e.source_kind,
+            "pages": e.pages,
+            "page_kinds": json.dumps(e.page_kinds) if e.page_kinds else None,
+            "status": "missing" if e.missing else "inventoried",
+        }
     verified = root / "verified"
     for rel, path in iter_files(verified):
         if not rel.endswith(".json"):
@@ -109,7 +110,7 @@ def build(conn: sqlite3.Connection, root: Path) -> dict[str, int]:
     for doc_id in sorted(docs):
         d = docs[doc_id]
         conn.execute(
-            "INSERT INTO documents VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+            "INSERT INTO documents VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
             (
                 doc_id,
                 ids.get(d.get("profile")),
@@ -119,6 +120,7 @@ def build(conn: sqlite3.Connection, root: Path) -> dict[str, int]:
                 d.get("doc_type"),
                 d.get("doc_date"),
                 d.get("pages"),
+                d.get("page_kinds"),
                 d.get("status", "inventoried"),
                 d.get("revision"),
                 d.get("machine"),

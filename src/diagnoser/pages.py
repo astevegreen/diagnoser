@@ -1,0 +1,194 @@
+"""What a raw file is, and what kind each of its pages is (PLAN §6 M1.0, §3).
+
+File kinds come from the first bytes, not the extension: `pdf`, `image` or
+`other`. PDF and image pages are classified with PyMuPDF's draw log, which
+lists text, images and paths in drawing order:
+
+- `digital`: visible text, which goes to the text-layer path (M1.2);
+- `scan`: the page is an image (or only drawings) with no usable text;
+- `scan_with_text_layer`: an image with an invisible text layer, such as a
+  scanner's OCR. It goes to the scan path (M1.3) like any scan, because that
+  layer is someone else's OCR and isn't trusted;
+- `blank`: nothing on the page.
+
+Text drawn under an image that covers it counts as invisible, like render
+mode 3. A page whose image covers most of it but that also has plenty of
+visible text on top is `digital`: lab reports often print on a full-page
+letterhead image.
+
+Errors from PyMuPDF quote the file's full path, so callers never print them:
+`classify_file` returns a problem label instead.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from pathlib import Path
+
+CLASSIFIER_VERSION = "c1"
+
+DIGITAL, SCAN, SCAN_TEXT, BLANK = "digital", "scan", "scan_with_text_layer", "blank"
+PAGE_KINDS = (DIGITAL, SCAN, SCAN_TEXT, BLANK)
+
+# Problems, as labels safe to print.
+ENCRYPTED, UNREADABLE = "encrypted", "unreadable"
+
+# Thresholds (fractions of the page area, character counts).
+IMAGE_PAGE = 0.5  # an image covering this much of the page makes it image-first
+IMAGE_SOME = 0.1  # below this an image is a logo or a stamp
+COVERED = 0.9  # text under a later image that covers this much of it is hidden
+TEMPLATE_TEXT = 60  # visible characters on an image-first page that make it digital
+HIDDEN_LAYER = 10  # invisible characters that make a scan a scan with a text layer
+DRAWING_OPS = 50  # path operations that make a text-less, image-less page a scan
+_GRID = 32
+
+_TEXT_VISIBLE = ("fill-text", "stroke-text")
+_TEXT_HIDDEN = ("ignore-text", "clip-text", "clip-stroke-text")
+_IMAGES = ("fill-image", "fill-imgmask")
+_PATHS = ("fill-path", "stroke-path")
+
+_IMAGE_MAGIC = (
+    (b"\xff\xd8\xff", "jpg"),
+    (b"\x89PNG\r\n\x1a\n", "png"),
+    (b"II*\x00", "tif"),
+    (b"MM\x00*", "tif"),
+    (b"GIF87a", "gif"),
+    (b"GIF89a", "gif"),
+    (b"BM", "bmp"),
+)
+_HEIF_BRANDS = (b"heic", b"heix", b"hevc", b"heim", b"heis", b"mif1", b"msf1", b"avif")
+
+
+def sniff(path: Path) -> tuple[str, str]:
+    """(kind, format): kind is pdf, image or other; format is a short lowercase label."""
+    with open(path, "rb") as fh:
+        head = fh.read(1024)
+    if b"%PDF-" in head:
+        return "pdf", "pdf"
+    for magic, fmt in _IMAGE_MAGIC:
+        if head.startswith(magic):
+            return "image", fmt
+    if head[:4] == b"RIFF" and head[8:12] == b"WEBP":
+        return "image", "webp"
+    if head[4:8] == b"ftyp" and head[8:12] in _HEIF_BRANDS:
+        return "image", "heic"
+    ext = path.suffix.lower().lstrip(".")
+    return "other", ext if ext.isalnum() and len(ext) <= 8 else "none"
+
+
+@dataclass
+class FileInfo:
+    kind: str
+    format: str
+    pages: int | None = None
+    page_kinds: list[str] = field(default_factory=list)
+    problem: str | None = None
+
+    @property
+    def source_kind(self) -> str | None:
+        return source_kind(self.kind, self.page_kinds)
+
+
+def source_kind(kind: str, page_kinds: list[str]) -> str | None:
+    """The document's route: digital, scan, scan_with_text_layer, mixed, or None if it has no pages."""
+    if kind not in ("pdf", "image"):
+        return None
+    kinds = {k for k in page_kinds if k != BLANK}
+    if not kinds:
+        return BLANK if page_kinds else None
+    if len(kinds) == 1:
+        return kinds.pop()
+    return "mixed"
+
+
+def _area(r) -> float:
+    return max(0.0, r[2] - r[0]) * max(0.0, r[3] - r[1])
+
+
+def _overlap(a, b) -> float:
+    return _area((max(a[0], b[0]), max(a[1], b[1]), min(a[2], b[2]), min(a[3], b[3])))
+
+
+def _coverage(page_rect, rects) -> float:
+    """The fraction of the page covered by the union of `rects`, on a coarse grid."""
+    if not rects:
+        return 0.0
+    x0, y0, x1, y1 = page_rect
+    w, h = (x1 - x0) / _GRID, (y1 - y0) / _GRID
+    if w <= 0 or h <= 0:
+        return 0.0
+    hit = 0
+    for i in range(_GRID):
+        cx = x0 + (i + 0.5) * w
+        for j in range(_GRID):
+            cy = y0 + (j + 0.5) * h
+            if any(r[0] <= cx <= r[2] and r[1] <= cy <= r[3] for r in rects):
+                hit += 1
+    return hit / (_GRID * _GRID)
+
+
+def classify_page(page) -> str:
+    rect = tuple(page.rect)
+    log = [(t, tuple(r)) for t, r in page.get_bboxlog()]
+    images = [(i, r) for i, (t, r) in enumerate(log) if t in _IMAGES]
+    paths = sum(1 for t, _ in log if t in _PATHS)
+
+    def covered(seq: int, bbox) -> bool:
+        a = _area(bbox)
+        return a > 0 and any(j > seq and _overlap(bbox, r) >= COVERED * a for j, r in images)
+
+    visible = hidden = 0
+    for span in page.get_texttrace():
+        n = sum(1 for c in span["chars"] if chr(c[0]).strip())
+        if not n:
+            continue
+        kind = log[span["seqno"]][0] if 0 <= span["seqno"] < len(log) else ""
+        if span["type"] == 3 or kind in _TEXT_HIDDEN or covered(span["seqno"], tuple(span["bbox"])):
+            hidden += n
+        else:
+            visible += n
+
+    image_cov = _coverage(rect, [r for _, r in images])
+    if image_cov >= IMAGE_PAGE:
+        if visible >= TEMPLATE_TEXT and visible > hidden:
+            return DIGITAL
+        return SCAN_TEXT if hidden >= HIDDEN_LAYER else SCAN
+    if visible:
+        return DIGITAL
+    if hidden >= HIDDEN_LAYER:
+        return SCAN_TEXT
+    if image_cov >= IMAGE_SOME or paths >= DRAWING_OPS:
+        return SCAN
+    return BLANK
+
+
+def classify_file(path: Path, kind: str, fmt: str) -> FileInfo:
+    """Count and classify the pages of a PDF or image. Never raises for a bad file."""
+    info = FileInfo(kind, fmt)
+    if kind not in ("pdf", "image"):
+        return info
+    import pymupdf
+
+    try:
+        doc = pymupdf.open(path, filetype=None if kind == "pdf" else fmt)
+    except Exception:  # PyMuPDF's errors quote the path; only a label leaves here
+        info.problem = UNREADABLE
+        return info
+    try:
+        if doc.needs_pass:
+            info.problem = ENCRYPTED
+            return info
+        if doc.page_count == 0:  # PyMuPDF repairs some broken files into empty ones
+            info.problem = UNREADABLE
+            return info
+        info.pages = doc.page_count
+        if kind == "image":
+            info.page_kinds = [SCAN] * doc.page_count
+        else:
+            info.page_kinds = [classify_page(page) for page in doc]
+    except Exception:
+        info.problem = UNREADABLE
+        info.pages, info.page_kinds = None, []
+    finally:
+        doc.close()
+    return info

@@ -67,6 +67,19 @@
   {% endif %}
 </section>
 
+<section id="inventory">
+  <h2>Inventory</h2>
+  {% if inv is none or inv.error %}
+  <p class="banner fail">{{ inv.error if inv else "No data root configured." }}</p>
+  {% elif not inv.count %}
+  <p class="muted">Nothing inventoried yet. Add raw roots, then run <code>diagnoser inventory</code>.</p>
+  {% else %}
+  <p>{{ inv.count }} file(s){% for profile, t in inv.totals.items() if profile %}; <code>{{ profile }}</code> {{ t.documents }} document(s), {{ t.pages }} page(s){% endfor %}.</p>
+  {% if inv.pending %}<p class="banner warn">{{ inv.pending }} file(s) need a profile.</p>{% endif %}
+  {% endif %}
+  <p><a href="/inventory">Open the inventory</a></p>
+</section>
+
 <section id="profiles">
   <h2>Profiles</h2>
   {% if profiles %}

@@ -7,6 +7,7 @@ from diagnoser import gates
 from diagnoser.errors import EXIT_REFUSED, GateRefused
 
 REAL_DATA = [
+    ["inventory"],
     ["extract"],
     ["import"],
     ["rebuild"],

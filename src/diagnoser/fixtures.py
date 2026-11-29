@@ -10,8 +10,19 @@ Every name, number and address here is invented. The tree has:
   Thumbs.db, desktop.ini);
 - a spouse profile `pb`, whose raw root is a shared folder reached through
   `.shortcut-targets-by-id`, as Drive for desktop streams it;
-- planted identifiers in `private/identities.json`, in the PDFs and in an
-  owner-typed note, so tests can check that no command prints them.
+- a household raw root `hh1` that both profiles list, so the owner assigns
+  each document's profile on the page (M1.0);
+- the M1.0 inventory cases (`INVENTORY_CASES`): a packet mixing digital,
+  scanned and blank pages, a report printed on a full-page letterhead image,
+  OCR text drawn under the scan image, a byte-for-byte duplicate, a phone
+  photo, an encrypted PDF, a corrupt one, and files that aren't documents;
+- a fake FHIR bundle and a fake Takeout-style zip in `downloads/`, outside
+  the data root, for tests to drop into `inbox/`;
+- fake Genome report files, with invented headers, in two sample folders,
+  one named with a family first name as the real ones are;
+- planted identifiers in `private/identities.json`, in the PDFs, in file and
+  folder names, and in an owner-typed note, so tests can check that no
+  command prints them.
 
 `serve --fixtures` and the tests build it; nothing reads real data.
 """
@@ -20,6 +31,7 @@ from __future__ import annotations
 
 import json
 import unicodedata
+import zipfile
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -40,6 +52,8 @@ PASSPORT = "ZXQ900417"
 CLINIC = "Clínica Ñandú"  # stored on disk in NFD
 OWNER_FOLDER = "Quillon Testperson Records"
 SPOUSE_FOLDER = "Averlyn Shared Labs"
+HOUSEHOLD_FOLDER = "Testperson Samplewood household"
+SPOUSE_FIRST = "Averlyn"  # Genome sample folders are named with family first names
 SHORTCUT_ID = "1FakeShortcutId0001"
 
 PLANTED = [
@@ -58,6 +72,8 @@ PLANTED = [
     unicodedata.normalize("NFD", CLINIC),
     OWNER_FOLDER,
     SPOUSE_FOLDER,
+    HOUSEHOLD_FOLDER,
+    SPOUSE_FIRST,
     SHORTCUT_ID,
     "Testperson",
     "Samplewood",
@@ -69,6 +85,37 @@ LAB_LINES = [
     "LDL cholesterol 112 mg/dL (<100)",
     "TSH 2.1 mIU/L (0.4-4.0)",
 ]
+
+# A longer report, for the letterhead case: enough visible text on top of a
+# full-page image to count as digital.
+PANEL_LINES = [
+    "Comprehensive metabolic panel",
+    "AST 31 U/L (10-40)",
+    "ALT 44 U/L (7-56)",
+    "Alkaline phosphatase 82 U/L (44-147)",
+    "Creatinine 0.98 mg/dL (0.74-1.35)",
+    "Glucose, fasting 91 mg/dL (70-99)",
+]
+
+# key -> (raw root token, relative path, expected page kinds, expected problem).
+# The inventory tests check every case; `None` page kinds means "not a document".
+INVENTORY_CASES: dict[str, tuple[str, str, list[str] | None, str | None]] = {
+    "digital": ("pa1", "2025-03-14 Lab results.pdf", ["digital"], None),
+    "scan": ("pa1", "Scanned referral.pdf", ["scan"], None),
+    "scan_text_layer": ("pa1", "Scanned labs with OCR.pdf", ["scan_with_text_layer"], None),
+    "nfd": ("pa1", "Clínica Ñandú/Resultado análisis.pdf", ["digital"], None),
+    "spouse": ("pb1", "Thyroid panel.pdf", ["digital"], None),
+    "packet": ("pa1", f"{OWNER} packet.pdf", ["digital", "scan", "blank"], None),
+    "letterhead": ("pa1", "Metabolic panel on letterhead.pdf", ["digital"], None),
+    "ocr_under_image": ("pa1", "Fax with hidden OCR.pdf", ["scan_with_text_layer"], None),
+    "duplicate": ("pa1", "copies/2025-03-14 Lab results (1).pdf", ["digital"], None),
+    "photo": ("hh1", "Phone photo of lab slip.png", ["scan"], None),
+    "joint": ("hh1", "Joint visit 2024.pdf", ["digital"], None),
+    "encrypted": ("pa1", "Locked statement.pdf", [], "encrypted"),
+    "corrupt": ("pa1", "Broken download.pdf", [], "unreadable"),
+    "docx": ("pa1", "Visit notes.docx", None, None),
+    "gdoc": ("pa1", "Portal link.gdoc", None, None),
+}
 
 
 @dataclass
@@ -98,23 +145,165 @@ def _digital_pdf(path: Path, text: str) -> None:
     doc.close()
 
 
-def _scan_pdf(path: Path, text: str, invisible_layer: bool) -> None:
-    """A page that is only an image of text; optionally with an OCR-style invisible text layer."""
+def _page_image(text: str, dpi: int = 100):
+    """A rendered A4 page of text, as a scanner would produce it."""
     import pymupdf
 
     src = pymupdf.open()
     sp = src.new_page()
     sp.insert_text((72, 72), text, fontsize=11)
-    pix = sp.get_pixmap(dpi=100)
+    pix = sp.get_pixmap(dpi=dpi)
     src.close()
+    return pix
+
+
+def _scan_pdf(path: Path, text: str, invisible_layer: bool) -> None:
+    """A page that is only an image of text; optionally with an OCR-style invisible text layer."""
+    import pymupdf
 
     doc = pymupdf.open()
     page = doc.new_page()
-    page.insert_image(page.rect, pixmap=pix)
+    page.insert_image(page.rect, pixmap=_page_image(text))
     if invisible_layer:
         page.insert_text((72, 72), text, fontsize=11, render_mode=3)
     doc.save(path)
     doc.close()
+
+
+def _packet_pdf(path: Path, text: str) -> None:
+    """Three pages, as a clinic's export often is: a digital page, a scanned page, a blank page."""
+    import pymupdf
+
+    doc = pymupdf.open()
+    doc.new_page().insert_text((72, 72), text, fontsize=11)
+    doc.new_page().insert_image(pymupdf.Rect(0, 0, 595, 842), pixmap=_page_image(f"Scanned page\n{ADDRESS}"))
+    doc.new_page()
+    doc.save(path)
+    doc.close()
+
+
+def _letterhead_pdf(path: Path, text: str) -> None:
+    """Visible text printed over a full-page background image: digital, not a scan."""
+    import pymupdf
+
+    doc = pymupdf.open()
+    page = doc.new_page()
+    page.insert_image(page.rect, pixmap=_page_image("FAKE LETTERHEAD  ·  Example Diagnostics", dpi=50))
+    page.insert_text((72, 140), text, fontsize=11)
+    doc.save(path)
+    doc.close()
+
+
+def _ocr_under_image_pdf(path: Path, text: str) -> None:
+    """OCR text drawn in the normal render mode, then hidden under the scan image."""
+    import pymupdf
+
+    doc = pymupdf.open()
+    page = doc.new_page()
+    page.insert_text((72, 72), text, fontsize=11)
+    page.insert_image(page.rect, pixmap=_page_image(text))
+    doc.save(path)
+    doc.close()
+
+
+def _encrypted_pdf(path: Path, text: str) -> None:
+    import pymupdf
+
+    doc = pymupdf.open()
+    doc.new_page().insert_text((72, 72), text, fontsize=11)
+    doc.save(path, encryption=pymupdf.PDF_ENCRYPT_AES_256, user_pw="fixture-user", owner_pw="fixture-owner")
+    doc.close()
+
+
+def fhir_bundle() -> dict:
+    """A fake FHIR R4 collection bundle, shaped like a patient-access export.
+
+    The HbA1c and LDL observations are the same draw as the digital PDF, for
+    the de-duplication tests; CRP keeps a `<` comparator.
+    """
+
+    def obs(oid: str, loinc: str, display: str, quantity: dict, low=None, high=None, when="2025-03-14T08:10:00Z"):
+        ref = {}
+        if low is not None:
+            ref["low"] = {"value": low, "unit": quantity["unit"]}
+        if high is not None:
+            ref["high"] = {"value": high, "unit": quantity["unit"]}
+        return {
+            "resourceType": "Observation",
+            "id": oid,
+            "status": "final",
+            "category": [{"coding": [{"system": "http://terminology.hl7.org/CodeSystem/observation-category", "code": "laboratory"}]}],
+            "code": {"coding": [{"system": "http://loinc.org", "code": loinc, "display": display}], "text": display},
+            "subject": {"reference": "Patient/pat-1"},
+            "effectiveDateTime": when,
+            "valueQuantity": quantity,
+            **({"referenceRange": [ref]} if ref else {}),
+        }
+
+    resources = [
+        {
+            "resourceType": "Patient",
+            "id": "pat-1",
+            "identifier": [{"system": "urn:fake:mrn", "value": MRN}],
+            "name": [{"text": OWNER}, {"text": OWNER_FORMER, "use": "old"}],
+            "telecom": [{"system": "phone", "value": PHONE}, {"system": "email", "value": EMAIL}],
+            "address": [{"text": ADDRESS}],
+            "birthDate": "1979-04-17",
+        },
+        obs("obs-a1c", "4548-4", "Hemoglobin A1c", {"value": 5.4, "unit": "%", "system": "http://unitsofmeasure.org", "code": "%"}, 4.0, 5.6),
+        obs("obs-ldl", "13457-7", "LDL cholesterol", {"value": 112, "unit": "mg/dL", "system": "http://unitsofmeasure.org", "code": "mg/dL"}, None, 100),
+        obs("obs-crp", "1988-5", "C reactive protein", {"value": 0.5, "comparator": "<", "unit": "mg/L", "system": "http://unitsofmeasure.org", "code": "mg/L"}, None, 5.0),
+        {
+            "resourceType": "DiagnosticReport",
+            "id": "rep-1",
+            "status": "final",
+            "code": {"text": "Lab panel"},
+            "subject": {"reference": "Patient/pat-1"},
+            "effectiveDateTime": "2025-03-14T08:10:00Z",
+            "result": [{"reference": "Observation/obs-a1c"}, {"reference": "Observation/obs-ldl"}, {"reference": "Observation/obs-crp"}],
+        },
+        {
+            "resourceType": "Condition",
+            "id": "cond-1",
+            "code": {"coding": [{"system": "http://hl7.org/fhir/sid/icd-10-cm", "code": "M76.60"}], "text": "Achilles tendinitis"},
+            "subject": {"reference": "Patient/pat-1"},
+            "onsetDateTime": "2025-02",
+        },
+        {
+            "resourceType": "MedicationStatement",
+            "id": "med-1",
+            "status": "completed",
+            "medicationCodeableConcept": {"coding": [{"system": "http://www.nlm.nih.gov/research/umls/rxnorm", "code": "2551"}], "text": "ciprofloxacin 500 mg tablet"},
+            "subject": {"reference": "Patient/pat-1"},
+            "effectivePeriod": {"start": "2025-01-20", "end": "2025-01-27"},
+        },
+        {
+            "resourceType": "AllergyIntolerance",
+            "id": "alg-1",
+            "code": {"text": "penicillin"},
+            "patient": {"reference": "Patient/pat-1"},
+            "reaction": [{"manifestation": [{"text": "hives"}]}],
+        },
+    ]
+    return {"resourceType": "Bundle", "type": "collection", "entry": [{"fullUrl": f"urn:uuid:{r['id']}", "resource": r} for r in resources]}
+
+
+def _takeout_zip(path: Path) -> None:
+    """A Takeout-style zip with invented folder names; the real layout is a PLAN §9 fact."""
+    with zipfile.ZipFile(path, "w") as zf:
+        zf.writestr("Takeout/Fake Health/Daily summaries/2025-03.csv", "date,steps,resting_heart_rate\n2025-03-14,8123,58\n")
+        zf.writestr("Takeout/Fake Health/Daily summaries/2025-04.csv", "date,steps,resting_heart_rate\n2025-04-01,9012,57\n")
+        zf.writestr("Takeout/Fake Health/Profile.json", json.dumps({"name": OWNER, "email": EMAIL, "height_cm": 180}))
+        zf.writestr("Takeout/Fake Health/Workouts/run-2025-03-15.tcx", "<TrainingCenterDatabase/>")
+        zf.writestr("__MACOSX/Takeout/._Profile.json", b"\x00\x05\x16\x07")
+
+
+# Invented Genome report files: the real headers are read in M1.0 (PLAN §5.1).
+GENOME_FAKE = {
+    "fake_pgx_card.tsv": "gene\tdiplotype\tphenotype\taffected_drugs\nCYP2C19\t*1/*2\tIntermediate metabolizer\tclopidogrel\n",
+    "fake_risk_scores.json": json.dumps({"model": "fake-v0", "sample": OWNER, "scores": [{"trait": "LDL", "percentile": 62}]}),
+    "fake_summary.md": f"# Fake summary for {OWNER}\n",
+}
 
 
 def _junk(folder: Path, for_file: str | None = None) -> None:
@@ -139,8 +328,10 @@ def build_fixtures(base: Path, *, machine_id: str = "desktop", portable: bool = 
     data_root = drive / "Diagnoser"
     raw_pa = drive / OWNER_FOLDER
     raw_pb = base / "gdrive" / ".shortcut-targets-by-id" / SHORTCUT_ID / SPOUSE_FOLDER
+    raw_hh = drive / HOUSEHOLD_FOLDER
     genome = base / "genome" / "results" / "reports"
-    for p in (raw_pa, raw_pb, genome):
+    downloads = base / "downloads"
+    for p in (raw_pa, raw_pb, raw_hh, genome, downloads):
         p.mkdir(parents=True, exist_ok=True)
 
     cfg = MachineConfig(
@@ -148,7 +339,7 @@ def build_fixtures(base: Path, *, machine_id: str = "desktop", portable: bool = 
         portable=portable,
         data_root=data_root,
         genome_reports=genome,
-        raw_roots={"pa1": raw_pa, "pb1": raw_pb},
+        raw_roots={"pa1": raw_pa, "pb1": raw_pb, "hh1": raw_hh},
     )
     ctx.save(cfg)
     init_root(ctx, data_root)
@@ -175,8 +366,39 @@ def build_fixtures(base: Path, *, machine_id: str = "desktop", portable: bool = 
     files["spouse"] = raw_pb / "Thyroid panel.pdf"
     _digital_pdf(files["spouse"], _lab_text(SPOUSE, "MRN-TEST-0533"))
     _junk(raw_pb, for_file=files["spouse"].name)
+
+    # The M1.0 inventory cases (INVENTORY_CASES).
+    roots = {"pa1": raw_pa, "pb1": raw_pb, "hh1": raw_hh}
+    for key in ("packet", "letterhead", "ocr_under_image", "duplicate", "photo", "joint", "encrypted", "corrupt", "docx", "gdoc"):
+        token, rel, _kinds, _problem = INVENTORY_CASES[key]
+        files[key] = roots[token] / rel
+        files[key].parent.mkdir(parents=True, exist_ok=True)
+    _packet_pdf(files["packet"], owner_text)
+    _letterhead_pdf(files["letterhead"], "\n".join([f"Patient: {OWNER}", *PANEL_LINES]))
+    _ocr_under_image_pdf(files["ocr_under_image"], owner_text)
+    files["duplicate"].write_bytes(files["digital"].read_bytes())
+    _page_image(f"Lab slip for {SPOUSE}\nTSH 1.8 mIU/L").save(str(files["photo"]))
+    _digital_pdf(files["joint"], f"Joint visit\n{OWNER} and {SPOUSE}\nNo results.")
+    _encrypted_pdf(files["encrypted"], f"Statement for {OWNER}")
+    files["corrupt"].write_bytes(b"%PDF-1.7\n" + b"\x00 interrupted download " * 8)
+    files["docx"].write_bytes(b"PK\x03\x04" + b"\x00" * 26 + f"notes about {OWNER}".encode())
+    files["gdoc"].write_text(json.dumps({"doc_id": "fake-gdoc-id", "email": EMAIL}), encoding="utf-8")
+    (raw_pa / "upload.tmp").write_bytes(b"partial")
+    _junk(raw_hh, for_file=files["photo"].name)
+
+    # Genome reports: the existing sample plus a folder named with a first name.
     (genome / "sample01").mkdir()
     (genome / "sample01" / "report.md").write_text(f"# Report for {OWNER}\n", encoding="utf-8")
+    (genome / SPOUSE_FIRST).mkdir()
+    for name, text in GENOME_FAKE.items():
+        (genome / SPOUSE_FIRST / name).write_text(text, encoding="utf-8")
+    files["genome_tsv"] = genome / SPOUSE_FIRST / "fake_pgx_card.tsv"
+
+    # Exports as they arrive, before the owner drops them into inbox/.
+    files["fhir_bundle"] = downloads / "health-records.json"
+    files["fhir_bundle"].write_text(json.dumps(fhir_bundle(), indent=2) + "\n", encoding="utf-8")
+    files["takeout_zip"] = downloads / "takeout-fake.zip"
+    _takeout_zip(files["takeout_zip"])
 
     # ---- data root -------------------------------------------------------------
     private = data_root / "private"
@@ -187,7 +409,7 @@ def build_fixtures(base: Path, *, machine_id: str = "desktop", portable: bool = 
                 f'display_name = "{OWNER}"',
                 "birth_year = 1979",
                 'sex = "male"',
-                'raw_roots = ["pa1"]',
+                'raw_roots = ["pa1", "hh1"]',
                 f'emails = ["{EMAIL}"]',
                 'can_log_for = ["pa", "pb"]',
                 "",
@@ -195,7 +417,7 @@ def build_fixtures(base: Path, *, machine_id: str = "desktop", portable: bool = 
                 f'display_name = "{SPOUSE}"',
                 "birth_year = 1981",
                 'sex = "female"',
-                'raw_roots = ["pb1"]',
+                'raw_roots = ["pb1", "hh1"]',
                 f'emails = ["{SPOUSE_EMAIL}"]',
                 'can_log_for = ["pb"]',
                 "",
@@ -273,4 +495,18 @@ def build_fixtures(base: Path, *, machine_id: str = "desktop", portable: bool = 
     (data_root / "verified" / "pa" / f"._{doc}.json").write_bytes(b"\x00\x05\x16\x07" + b"\x00" * 28)
 
     fx.files = files | {"identities": private / "identities.json", "genome_report": genome / "sample01" / "report.md"}
+    return fx
+
+
+def demo_fixtures(base: Path) -> Fixture:
+    """The fixtures as `serve --fixtures` shows them: inventoried, with the exports dropped into inbox/."""
+    import shutil
+
+    from diagnoser import inventory
+
+    fx = build_fixtures(base)
+    for key in ("fhir_bundle", "takeout_zip"):
+        shutil.copy2(fx.files[key], fx.data_root / "inbox" / fx.files[key].name)
+    rep = inventory.scan(fx.cfg)
+    inventory.write(fx.cfg, rep.inventory)
     return fx

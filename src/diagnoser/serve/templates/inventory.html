@@ -1,0 +1,118 @@
+{% extends "base.html" %}
+{% block title %}Inventory · Diagnoser{% endblock %}
+{% block body %}
+<header>
+  <p><a href="/">← Diagnoser</a></p>
+  <h1>Inventory</h1>
+  {% if mode == "fixtures" %}
+  <p class="banner fixtures">Synthetic fixtures: every name and number on this page is invented. No real data is open.</p>
+  {% endif %}
+</header>
+
+{% if message %}<p class="banner {{ message[0] }}">{{ message[1] }}</p>{% endif %}
+
+{% if not cfg or not inv %}
+<section><p class="banner warn">This machine has no data root yet. Run <code>diagnoser init &lt;data root&gt;</code> in a terminal.</p></section>
+{% elif inv.error %}
+<section><p class="banner fail">{{ inv.error }}</p></section>
+{% else %}
+
+<section id="totals">
+  <h2>Totals</h2>
+  {% if not inv.count %}
+  <p class="banner warn">Nothing inventoried yet. Add raw roots to <code>.local/machine.toml</code>, then run <code>diagnoser inventory</code>.</p>
+  {% else %}
+  {% if inv.classified < inv.count %}
+  <p class="banner warn">{{ inv.count - inv.classified }} of {{ inv.count }} entries aren't classified yet: run <code>diagnoser inventory</code>.</p>
+  {% endif %}
+  <div class="scroll">
+  <table>
+    <tr><th>Profile</th><th>Documents</th><th>Pages</th>{% for k, label in inv.kind_labels.items() %}<th>{{ label | capitalize }}</th>{% endfor %}<th>Other files</th><th>Problems</th></tr>
+    {% for profile, t in inv.totals.items() %}
+    <tr>
+      <td>{% if profile %}<code>{{ profile }}</code> {{ inv.names.get(profile, "") }}{% else %}<strong>No profile yet</strong>{% endif %}</td>
+      <td>{{ t.documents }}</td><td>{{ t.pages }}</td>
+      {% for k in inv.kind_labels %}<td>{{ t.by_kind.get(k, 0) }}</td>{% endfor %}
+      <td>{{ t.other_files }}</td>
+      <td>{% for p, n in t.problems | dictsort %}{{ n }} {{ p }}{% if not loop.last %}, {% endif %}{% endfor %}</td>
+    </tr>
+    {% endfor %}
+  </table>
+  </div>
+  <p class="muted">Digital pages go to the text-layer path (M1.2). Scans, including those with a text layer, go to the scan path (M1.3).</p>
+  {% endif %}
+</section>
+
+{% if inv.mixed %}
+<section id="assign">
+  <h2>Whose is each document?</h2>
+  <p>These raw roots are listed under more than one profile, so each document needs its profile. {% if inv.pending %}<strong>{{ inv.pending }} still undecided.</strong>{% endif %}</p>
+  <form method="post" action="/inventory/assign">
+    <div class="scroll">
+    <table>
+      <tr><th>File</th><th>Pages</th><th>Profile</th></tr>
+      {% for r in inv.mixed %}
+      <tr>
+        <td><code>{{ r.e.root }}</code> {{ r.e.path }}</td>
+        <td>{{ r.kinds }}</td>
+        <td>
+          <select name="doc-{{ r.e.doc_id }}" aria-label="Profile for {{ r.e.path }}">
+            <option value="" {% if not r.e.profile %}selected{% endif %}>Not decided</option>
+            {% for p in r.choices %}
+            <option value="{{ p }}" {% if r.e.profile == p %}selected{% endif %}>{{ p }} {{ inv.names.get(p, "") }}</option>
+            {% endfor %}
+          </select>
+        </td>
+      </tr>
+      {% endfor %}
+    </table>
+    </div>
+    <button type="submit">Save</button>
+  </form>
+  <p class="muted">Only this page records whose a document is; there is no command for it.</p>
+</section>
+{% endif %}
+
+{% if inv.rows %}
+<section id="files">
+  <h2>Every file</h2>
+  <details>
+    <summary>{{ inv.rows | length }} file(s)</summary>
+    <div class="scroll">
+    <table>
+      <tr><th>doc_id</th><th>Profile</th><th>File</th><th>What it is</th></tr>
+      {% for r in inv.rows %}
+      <tr>
+        <td><code>{{ r.e.doc_id }}</code></td>
+        <td>{% if r.profile %}<code>{{ r.profile }}</code>{% else %}—{% endif %}</td>
+        <td><code>{{ r.e.root }}</code> {{ r.e.path }}
+          {% for root, path in r.e.copies %}<br><span class="muted">also at <code>{{ root }}</code> {{ path }}</span>{% endfor %}</td>
+        <td>{{ r.kinds }}{% if r.e.problem %} <span class="banner fail tag">{{ r.e.problem }}</span>{% endif %}</td>
+      </tr>
+      {% endfor %}
+    </table>
+    </div>
+  </details>
+</section>
+{% endif %}
+
+{% if inv.missing %}
+<section id="missing">
+  <h2>Missing</h2>
+  <p class="banner warn">{{ inv.missing | length }} document(s) weren't found in any scanned root. Moved files are re-linked by their hash on the next run.</p>
+  <ul>{% for r in inv.missing %}<li><code>{{ r.e.doc_id }}</code> last seen at <code>{{ r.e.root }}</code> {{ r.e.path }}</li>{% endfor %}</ul>
+</section>
+{% endif %}
+
+{% if inv.listings %}
+<section id="formats">
+  <h2>Export formats</h2>
+  <p class="muted">Headers and key structures only, never values. They settle what the importers read (M1.1, M2).</p>
+  {% for listing in inv.listings %}
+  <h3>{{ listing.title }}</h3>
+  <pre>{{ listing.lines | join("\n") }}</pre>
+  {% endfor %}
+</section>
+{% endif %}
+{% endif %}
+{% endblock %}

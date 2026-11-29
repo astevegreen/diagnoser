@@ -11,6 +11,7 @@ AGENT_CALLABLE = [
     ["doctor"],
     ["guard"],
     ["rebuild"],
+    ["inventory"],
     ["init", "{root}"],
     ["extract"],
     ["import"],

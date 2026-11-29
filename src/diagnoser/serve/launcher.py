@@ -146,10 +146,10 @@ def serve(
 
     base: Path | None = None
     if fixtures:
-        from diagnoser.fixtures import build_fixtures
+        from diagnoser.fixtures import demo_fixtures
 
         base = Path(tempfile.mkdtemp(prefix="diagnoser-fixtures-"))
-        page_ctx = build_fixtures(base).ctx
+        page_ctx = demo_fixtures(base).ctx
         mode = "fixtures"
     else:
         cfg = ctx.require()

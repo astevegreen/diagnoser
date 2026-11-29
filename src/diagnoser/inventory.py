@@ -1,18 +1,45 @@
-"""private/inventory.json: doc_id -> raw root token, relative path, SHA-256.
+"""The M1.0 inventory: `private/inventory.json` (PLAN §4.4, §6 M1.0).
 
-M0 holds only the lookup rules; M1.0 fills the inventory. Paths are relative
-to their raw root, use '/', and are NFC-normalized, and so are lookups,
-because files uploaded from a Mac or an iPhone can have NFD names.
+Each document is keyed by `doc_id` (the first 16 hex digits of its SHA-256)
+and records its raw root token, its path relative to that root, the hash, and
+what M1.0 learns about it: kind and format, page count, and each page's kind
+(digital, scan, scan with a text layer, blank).
+
+Rules (PLAN §4.4):
+- paths are relative to their raw root, use '/', and are NFC-normalized, and
+  so are lookups, because files from a Mac or an iPhone can have NFD names;
+- duplicates only warn: the same hash in several places is one document, with
+  one primary location and the rest as `copies`;
+- a moved file is re-linked by its hash;
+- a raw root that isn't on this machine is left as it was, so the laptop and
+  the desktop can each mount only some roots. A document is `missing` only
+  when every root it was in has been scanned and it wasn't found;
+- the owner assigns a profile on the page where a raw root mixes people (it
+  is listed under more than one profile in `private/profiles.toml`). That
+  choice is the only field the page writes, and a re-run keeps it.
+
+The scan reads raw files but prints only counts and tokens. File names and
+paths go to `.local/logs/` and the page.
 """
 
 from __future__ import annotations
 
 import hashlib
 import json
+import os
+import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from diagnoser.paths import rel_key
+from diagnoser.config import MachineConfig
+from diagnoser.errors import UserError
+from diagnoser.layout import OUR_TMP, is_junk
+from diagnoser.pages import BLANK, CLASSIFIER_VERSION, DIGITAL, PAGE_KINDS, SCAN, SCAN_TEXT, classify_file, sniff, source_kind
+from diagnoser.paths import atomic_write_text, is_within, nfc, rel_key
+
+VERSION = 2
+
+KIND_LABELS = {DIGITAL: "digital", SCAN: "scan", SCAN_TEXT: "scan with a text layer", BLANK: "blank"}
 
 
 def doc_id_for(sha256: str) -> str:
@@ -33,6 +60,61 @@ class Entry:
     root: str
     path: str
     sha256: str
+    size: int | None = None
+    kind: str | None = None  # pdf, image or other
+    format: str | None = None
+    pages: int | None = None
+    page_kinds: list[str] = field(default_factory=list)
+    problem: str | None = None  # encrypted or unreadable
+    classifier: str | None = None
+    copies: list[tuple[str, str]] = field(default_factory=list)
+    profile: str | None = None  # the owner's choice on the page, for a mixed raw root
+    missing: bool = False
+
+    @property
+    def locations(self) -> list[tuple[str, str]]:
+        return [(self.root, self.path), *self.copies]
+
+    @property
+    def source_kind(self) -> str | None:
+        return source_kind(self.kind or "", self.page_kinds)
+
+    @property
+    def is_document(self) -> bool:
+        return self.kind in ("pdf", "image")
+
+    @classmethod
+    def from_json(cls, doc_id: str, v: dict) -> "Entry":
+        return cls(
+            doc_id=doc_id,
+            root=v["root"],
+            path=rel_key(v["path"]),
+            sha256=v["sha256"],
+            size=v.get("size"),
+            kind=v.get("kind"),
+            format=v.get("format"),
+            pages=v.get("pages"),
+            page_kinds=list(v.get("page_kinds", [])),
+            problem=v.get("problem"),
+            classifier=v.get("classifier"),
+            copies=sorted((c["root"], rel_key(c["path"])) for c in v.get("copies", [])),
+            profile=v.get("profile"),
+            missing=bool(v.get("missing", False)),
+        )
+
+    def to_json(self) -> dict:
+        out: dict = {"root": self.root, "path": self.path, "sha256": self.sha256}
+        for key in ("size", "kind", "format", "pages", "problem", "classifier", "profile"):
+            value = getattr(self, key)
+            if value is not None:
+                out[key] = value
+        if self.page_kinds:
+            out["page_kinds"] = list(self.page_kinds)
+        if self.copies:
+            out["copies"] = [{"root": r, "path": p} for r, p in sorted(self.copies)]
+        if self.missing:
+            out["missing"] = True
+        return out
 
 
 @dataclass
@@ -41,15 +123,23 @@ class Inventory:
 
     @classmethod
     def load(cls, path: Path) -> "Inventory":
+        """Read version 1 (M0: root, path, sha256) or version 2."""
         data = json.loads(path.read_text(encoding="utf-8"))
         docs = data.get("documents", {})
-        return cls({k: Entry(k, v["root"], rel_key(v["path"]), v["sha256"]) for k, v in docs.items()})
+        return cls({k: Entry.from_json(k, v) for k, v in docs.items()})
+
+    @classmethod
+    def load_or_empty(cls, path: Path) -> "Inventory":
+        if not path.exists():
+            return cls()
+        try:
+            return cls.load(path)
+        except (json.JSONDecodeError, KeyError, TypeError, AttributeError):
+            raise UserError("private/inventory.json isn't a valid inventory; restore it from Drive's version history") from None
 
     def to_json(self) -> str:
-        docs = {
-            k: {"root": e.root, "path": e.path, "sha256": e.sha256} for k, e in sorted(self.entries.items())
-        }
-        return json.dumps({"version": 1, "documents": docs}, indent=2, ensure_ascii=False) + "\n"
+        docs = {k: e.to_json() for k, e in sorted(self.entries.items())}
+        return json.dumps({"version": VERSION, "documents": docs}, indent=2, ensure_ascii=False, sort_keys=False) + "\n"
 
     def add(self, root: str, rel: str, sha256: str) -> Entry:
         e = Entry(doc_id_for(sha256), root, rel_key(rel), sha256)
@@ -59,9 +149,347 @@ class Inventory:
     def lookup(self, root: str, rel: str) -> Entry | None:
         key = rel_key(rel)
         for e in self.entries.values():
-            if e.root == root and e.path == key:
+            if (root, key) in e.locations:
                 return e
         return None
 
     def by_hash(self, sha256: str) -> Entry | None:
         return self.entries.get(doc_id_for(sha256))
+
+
+# ---- profiles ------------------------------------------------------------------
+
+
+def root_owners(data_root: Path) -> dict[str, list[str]]:
+    """raw root token -> the profiles that list it in private/profiles.toml."""
+    path = data_root / "private" / "profiles.toml"
+    if not path.exists():
+        return {}
+    try:
+        profiles = tomllib.loads(path.read_text(encoding="utf-8")).get("profiles", {})
+    except tomllib.TOMLDecodeError:
+        raise UserError("private/profiles.toml isn't valid TOML") from None
+    owners: dict[str, list[str]] = {}
+    for token in sorted(profiles):
+        for r in profiles[token].get("raw_roots", []):
+            owners.setdefault(str(r), []).append(token)
+    return owners
+
+
+def profile_of(e: Entry, owners: dict[str, list[str]]) -> str | None:
+    """The owner's choice where there is one, else the raw root's only profile."""
+    if e.profile:
+        return e.profile
+    o = owners.get(e.root, [])
+    return o[0] if len(o) == 1 else None
+
+
+# ---- the scan ------------------------------------------------------------------
+
+
+@dataclass
+class Hit:
+    root: str
+    rel: str
+    path: Path
+    size: int
+
+
+@dataclass
+class ScanReport:
+    inventory: Inventory
+    owners: dict[str, list[str]]
+    scanned: list[str] = field(default_factory=list)
+    unavailable: list[str] = field(default_factory=list)  # tokens in machine.toml whose folder isn't here
+    not_mounted: list[str] = field(default_factory=list)  # tokens in profiles.toml but not in machine.toml
+    files: int = 0
+    new: int = 0
+    relinked: int = 0
+    newly_missing: int = 0
+    reappeared: int = 0
+    classified: int = 0
+    unreadable_files: list[tuple[str, str]] = field(default_factory=list)
+    links: list[tuple[str, str]] = field(default_factory=list)
+    tmp_files: list[tuple[str, str]] = field(default_factory=list)
+    ignored: int = 0
+
+    @property
+    def duplicates(self) -> int:
+        return sum(len(e.copies) for e in self.inventory.entries.values() if not e.missing)
+
+    @property
+    def missing(self) -> list[Entry]:
+        return [e for e in self.inventory.entries.values() if e.missing]
+
+
+def _walk(base: Path, token: str, rep: ScanReport, prefix: str = ""):
+    try:
+        entries = sorted(os.scandir(base), key=lambda d: d.name)
+    except OSError:
+        rep.unreadable_files.append((token, (prefix or ".") + "/"))
+        return
+    for d in entries:
+        name = nfc(d.name)
+        if is_junk(name):
+            rep.ignored += 1
+            continue
+        rel = f"{prefix}/{name}" if prefix else name
+        if d.is_symlink() or d.is_junction():
+            rep.links.append((token, rel))
+            continue
+        if d.is_dir(follow_symlinks=False):
+            yield from _walk(Path(d.path), token, rep, rel)
+            continue
+        if name.lower().endswith(".tmp") or OUR_TMP.fullmatch(name):
+            rep.tmp_files.append((token, rel))
+            continue
+        yield rel, Path(d.path)
+
+
+def _check_roots(cfg: MachineConfig) -> None:
+    for token, base in cfg.raw_roots.items():
+        if cfg.data_root and (is_within(cfg.data_root, base) or is_within(base, cfg.data_root)):
+            raise UserError(
+                f"inventory refused: raw root {token} and the data root overlap, so the inventory would read "
+                "Diagnoser's own files. Move one of them, then run diagnoser doctor."
+            )
+
+
+def scan(cfg: MachineConfig, *, classify: bool = True) -> ScanReport:
+    """Walk this machine's raw roots and return the merged inventory (not yet written)."""
+    _check_roots(cfg)
+    root = cfg.data_root
+    inv_path = root / "private" / "inventory.json"
+    old = Inventory.load_or_empty(inv_path)
+    owners = root_owners(root)
+    rep = ScanReport(inventory=Inventory(), owners=owners)
+    rep.not_mounted = sorted(set(owners) - set(cfg.raw_roots))
+
+    found: dict[str, list[Hit]] = {}
+    for token, base in sorted(cfg.raw_roots.items()):
+        if not base.is_dir():
+            rep.unavailable.append(token)
+            continue
+        rep.scanned.append(token)
+        for rel, path in _walk(base, token, rep):
+            try:
+                sha = sha256_file(path)
+                size = path.stat().st_size
+            except OSError:
+                rep.unreadable_files.append((token, rel))
+                continue
+            rep.files += 1
+            found.setdefault(sha, []).append(Hit(token, rel_key(rel), path, size))
+
+    scanned = set(rep.scanned)
+    entries: dict[str, Entry] = {}
+    previous: dict[str, tuple[tuple[str, str], bool]] = {}
+    for doc_id, e in old.entries.items():
+        previous[doc_id] = ((e.root, e.path), e.missing)
+        # A missing document's last-known place is kept for the record, not as a location.
+        e.copies = [] if e.missing else [loc for loc in e.locations if loc[0] not in scanned]
+        entries[doc_id] = e
+
+    hits_by_doc: dict[str, list[Hit]] = {}
+    for sha, hits in found.items():
+        doc_id = doc_id_for(sha)
+        e = entries.get(doc_id)
+        if e is not None and e.sha256 != sha:
+            raise UserError(f"two different files share doc_id {doc_id}; the inventory needs a longer id")
+        if e is None:
+            first = min(hits, key=lambda h: (h.root, h.rel))
+            e = entries[doc_id] = Entry(doc_id, first.root, first.rel, sha)
+            rep.new += 1
+        e.copies = sorted(set(e.copies) | {(h.root, h.rel) for h in hits})
+        e.size = hits[0].size
+        hits_by_doc[doc_id] = sorted(hits, key=lambda h: (h.root, h.rel))
+
+    for doc_id, e in entries.items():
+        locs = sorted(set(e.copies))
+        prev = previous.get(doc_id)
+        if not locs:
+            e.copies = []
+            if not e.missing:
+                rep.newly_missing += 1
+            e.missing = True
+            continue
+        primary = prev[0] if prev and prev[0] in locs else locs[0]
+        if prev and prev[0] != primary:
+            rep.relinked += 1
+        if prev and prev[1]:
+            rep.reappeared += 1
+        e.root, e.path = primary
+        e.copies = [loc for loc in locs if loc != primary]
+        e.missing = False
+
+    if classify:
+        for doc_id, hits in sorted(hits_by_doc.items()):
+            e = entries[doc_id]
+            if e.classifier == CLASSIFIER_VERSION and e.kind is not None:
+                continue
+            try:
+                kind, fmt = sniff(hits[0].path)
+            except OSError:
+                e.kind, e.format, e.problem = "other", "none", "unreadable"
+            else:
+                info = classify_file(hits[0].path, kind, fmt)
+                e.kind, e.format, e.pages, e.page_kinds, e.problem = (
+                    info.kind, info.format, info.pages, info.page_kinds, info.problem,
+                )
+            e.classifier = CLASSIFIER_VERSION
+            rep.classified += 1
+
+    rep.inventory = Inventory(dict(sorted(entries.items())))
+    return rep
+
+
+def write(cfg: MachineConfig, inv: Inventory) -> None:
+    """Write atomically, keeping any profile the page assigned while the scan ran."""
+    path = cfg.data_root / "private" / "inventory.json"
+    current = Inventory.load_or_empty(path)
+    for doc_id, e in current.entries.items():
+        if doc_id in inv.entries and e.profile and not inv.entries[doc_id].profile:
+            inv.entries[doc_id].profile = e.profile
+    atomic_write_text(path, inv.to_json())
+
+
+def assign_profiles(data_root: Path, choices: dict[str, str | None]) -> int:
+    """The page's action: set (or clear, with None) the profile of documents in mixed raw roots."""
+    path = data_root / "private" / "inventory.json"
+    inv = Inventory.load_or_empty(path)
+    owners = root_owners(data_root)
+    changed = 0
+    for doc_id, profile in choices.items():
+        e = inv.entries.get(doc_id)
+        if e is None:
+            continue
+        allowed = owners.get(e.root, [])
+        if profile is not None and (len(allowed) < 2 or profile not in allowed):
+            continue
+        if e.profile != profile:
+            e.profile = profile
+            changed += 1
+    if changed:
+        atomic_write_text(path, inv.to_json())
+    return changed
+
+
+# ---- totals and details --------------------------------------------------------
+
+
+@dataclass
+class Totals:
+    documents: int = 0
+    pages: int = 0
+    by_kind: dict[str, int] = field(default_factory=lambda: {k: 0 for k in PAGE_KINDS})
+    other_files: int = 0
+    problems: dict[str, int] = field(default_factory=dict)
+
+    def add(self, e: Entry) -> None:
+        if not e.is_document:
+            self.other_files += 1
+        else:
+            self.documents += 1
+            self.pages += e.pages or 0
+            for k in e.page_kinds:
+                self.by_kind[k] = self.by_kind.get(k, 0) + 1
+        if e.problem:
+            self.problems[e.problem] = self.problems.get(e.problem, 0) + 1
+
+    def line(self) -> str:
+        kinds = ", ".join(f"{self.by_kind.get(k, 0)} {KIND_LABELS[k]}" for k in PAGE_KINDS)
+        text = f"{self.documents} document(s), {self.pages} page(s) ({kinds}); {self.other_files} other file(s)"
+        if self.problems:
+            text += "; " + ", ".join(f"{n} {p}" for p, n in sorted(self.problems.items()))
+        return text
+
+
+UNASSIGNED = ""  # the totals key for documents with no profile yet
+
+
+def totals(inv: Inventory, owners: dict[str, list[str]]) -> dict[str, Totals]:
+    out: dict[str, Totals] = {}
+    for e in inv.entries.values():
+        if e.missing:
+            continue
+        out.setdefault(profile_of(e, owners) or UNASSIGNED, Totals()).add(e)
+    return dict(sorted(out.items()))
+
+
+def needs_profile(inv: Inventory, owners: dict[str, list[str]]) -> list[Entry]:
+    return [e for e in inv.entries.values() if not e.missing and profile_of(e, owners) is None]
+
+
+def kinds_brief(e: Entry) -> str:
+    if not e.is_document:
+        return e.format or "other"
+    counts = {k: e.page_kinds.count(k) for k in PAGE_KINDS if k in e.page_kinds}
+    pages = f"{e.pages} page(s)" if e.pages is not None else "pages unknown"
+    kinds = ", ".join(f"{n} {KIND_LABELS[k]}" for k, n in counts.items())
+    return f"{e.format}, {pages}" + (f": {kinds}" if kinds else "")
+
+
+def details(rep: ScanReport) -> str:
+    """The full listing, with file names: for `.local/logs/` and the page only."""
+    inv, owners = rep.inventory, rep.owners
+    lines = ["Inventory details (names and paths: keep this file out of agents' reach).", ""]
+    groups: dict[str, list[Entry]] = {}
+    for e in inv.entries.values():
+        if not e.missing:
+            groups.setdefault(profile_of(e, owners) or UNASSIGNED, []).append(e)
+    for profile in sorted(groups):
+        lines.append(f"Profile {profile}:" if profile else "No profile yet:")
+        for e in sorted(groups[profile], key=lambda x: (x.root, x.path)):
+            extra = f" [{e.problem}]" if e.problem else ""
+            lines.append(f"  {e.doc_id}  {e.root}/{e.path}  ({kinds_brief(e)}){extra}")
+            for r, p in e.copies:
+                lines.append(f"      also at {r}/{p}")
+        lines.append("")
+    for title, items in (
+        ("Missing (every root they were in was scanned)", [f"{e.doc_id}  {e.root}/{e.path}" for e in rep.missing]),
+        ("Unreadable files", [f"{r}/{p}" for r, p in rep.unreadable_files]),
+        ("Links and junctions, skipped", [f"{r}/{p}" for r, p in rep.links]),
+        ("Temporary files, skipped", [f"{r}/{p}" for r, p in rep.tmp_files]),
+        ("Raw roots in machine.toml that aren't on this machine", rep.unavailable),
+        ("Raw roots in profiles.toml that this machine doesn't mount", rep.not_mounted),
+    ):
+        if items:
+            lines.append(f"{title}:")
+            lines += [f"  {i}" for i in items]
+            lines.append("")
+    return "\n".join(lines).rstrip() + "\n"
+
+
+def summary_lines(rep: ScanReport) -> list[str]:
+    """Counts and tokens only: safe for agents to read."""
+    owners = rep.owners
+    out = [
+        f"Inventory: scanned {len(rep.scanned)} raw root(s)"
+        + (f" ({', '.join(rep.scanned)})" if rep.scanned else "")
+        + (f"; not on this machine: {', '.join(rep.unavailable)}" if rep.unavailable else "")
+        + ".",
+        f"Found {rep.files} file(s): {rep.new} new, {rep.relinked} re-linked, {rep.newly_missing} newly missing, "
+        f"{rep.reappeared} back again, {rep.duplicates} duplicate cop(ies). Classified {rep.classified}.",
+    ]
+    for profile, t in totals(rep.inventory, owners).items():
+        if profile:
+            out.append(f"  {profile}: {t.line()}.")
+    pending = needs_profile(rep.inventory, owners)
+    if pending:
+        by_root: dict[str, int] = {}
+        for e in pending:
+            by_root[e.root] = by_root.get(e.root, 0) + 1
+        for token, n in sorted(by_root.items()):
+            who = owners.get(token, [])
+            why = f"raw root {token} is listed by {', '.join(who)}" if who else f"raw root {token} is in no profile"
+            out.append(f"  No profile yet: {n} file(s), because {why}. Assign them on the page.")
+    if rep.missing:
+        out.append(f"  Missing: {len(rep.missing)} document(s) no longer found in any scanned root.")
+    skipped = len(rep.unreadable_files) + len(rep.links) + len(rep.tmp_files)
+    if skipped:
+        out.append(
+            f"  Skipped: {len(rep.unreadable_files)} unreadable, {len(rep.links)} link(s), {len(rep.tmp_files)} temporary file(s)."
+        )
+    if rep.not_mounted:
+        out.append(f"  Raw roots listed in profiles.toml but not mounted here: {', '.join(rep.not_mounted)}.")
+    return out

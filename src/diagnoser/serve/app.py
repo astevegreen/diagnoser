@@ -8,13 +8,18 @@ Protections, all checked on every request:
 - strict headers: a CSP with no scripts at all, no framing, no caching, and a referrer
   policy that keeps the token out of any `Referer`.
 
-Owner-only actions live here, never in the CLI. M0 has one: confirming the
-agent data settings (the settings gate), and revoking that confirmation.
+Owner-only actions live here, never in the CLI:
+- confirming the agent data settings (the settings gate), and revoking that confirmation;
+- M1.0: assigning a profile to each document in a raw root that mixes people.
+
+The inventory screen shows file names, because this page is the one place
+real names may appear (PLAN §4.2).
 """
 
 from __future__ import annotations
 
 import hmac
+import re
 import secrets
 import threading
 import time
@@ -30,7 +35,8 @@ from jinja2 import Environment, FileSystemLoader, select_autoescape
 
 from diagnoser import gates
 from diagnoser.config import ConfigError, Context
-from diagnoser.layout import check_layout
+from diagnoser.errors import UserError
+from diagnoser.layout import DOC_ID, check_layout
 
 COOKIE = "diagnoser_session"
 TOKEN_TTL_SECONDS = 60
@@ -46,7 +52,10 @@ MESSAGES = {
     "revoked": ("warn", "Confirmation removed. The agent read commands refuse again on this machine."),
     "both": ("warn", "Tick both boxes, after checking both settings, to confirm."),
     "noconfig": ("warn", "This machine has no config yet. Run `diagnoser init <data root>` first."),
+    "assigned": ("ok", "Saved. Run `diagnoser inventory` again any time; it keeps these choices."),
+    "unchanged": ("warn", "Nothing changed."),
 }
+_DOC_FIELD = re.compile(rf"doc-({DOC_ID})")
 
 
 @dataclass
@@ -147,12 +156,54 @@ def page_model(state: ServeState) -> dict:
         cfg, cfg_error = ctx.load(), None
     except ConfigError as exc:
         cfg, cfg_error = None, str(exc)
-    model: dict = {"mode": state.mode, "cfg": cfg, "cfg_error": cfg_error, "enc": None, "layout": None, "profiles": []}
+    model: dict = {
+        "mode": state.mode, "cfg": cfg, "cfg_error": cfg_error, "enc": None, "layout": None, "profiles": [], "inv": None,
+    }
     if cfg is not None:
         model["enc"] = gates.encryption_status(ctx, cfg)
         if cfg.data_root:
             model["layout"] = check_layout(cfg.data_root)
             model["profiles"] = _profiles(cfg.data_root)
+            model["inv"] = inventory_model(cfg, listings=False)
+    return model
+
+
+def inventory_model(cfg, *, listings: bool = True) -> dict:
+    """The inventory as the page shows it: totals, the documents needing a profile, every file."""
+    from diagnoser import formats, inventory
+
+    root = cfg.data_root
+    try:
+        inv = inventory.Inventory.load_or_empty(root / "private" / "inventory.json")
+        owners = inventory.root_owners(root)
+    except UserError as exc:
+        return {"error": str(exc)}
+    names = dict(_profiles(root))
+    rows = []
+    for e in inv.entries.values():
+        profile = inventory.profile_of(e, owners)
+        rows.append({
+            "e": e,
+            "profile": profile,
+            "kinds": inventory.kinds_brief(e),
+            "choices": owners.get(e.root, []) if len(owners.get(e.root, [])) >= 2 else [],
+        })
+    rows.sort(key=lambda r: (r["profile"] or "", r["e"].root, r["e"].path))
+    model = {
+        "error": None,
+        "count": len(inv.entries),
+        "classified": sum(1 for e in inv.entries.values() if e.classifier),
+        "totals": inventory.totals(inv, owners),
+        "kind_labels": inventory.KIND_LABELS,
+        "names": names,
+        "rows": [r for r in rows if not r["e"].missing],
+        "mixed": [r for r in rows if r["choices"] and not r["e"].missing],
+        "pending": len(inventory.needs_profile(inv, owners)),
+        "missing": [r for r in rows if r["e"].missing],
+        "listings": [],
+    }
+    if listings:
+        model["listings"] = [x for x in [formats.describe_genome(cfg.genome_reports), *formats.describe_inbox(root)] if x]
     return model
 
 
@@ -238,6 +289,33 @@ def create_app(state: ServeState) -> FastAPI:
         cfg.agent_settings.confirmed_at = None
         state.ctx.save(cfg)
         return RedirectResponse("/?msg=revoked", status_code=303)
+
+    @app.get("/inventory")
+    async def inventory_page(msg: str = ""):
+        cfg = _load(state)
+        model = {"mode": state.mode, "cfg": cfg, "inv": None}
+        if cfg is not None and cfg.data_root:
+            model["inv"] = inventory_model(cfg)
+        return _render("inventory.html", message=MESSAGES.get(msg), **model)
+
+    @app.post("/inventory/assign")
+    async def assign_profiles(request: Request):
+        from diagnoser import inventory
+
+        form = await request.form()
+        cfg = _load(state)
+        if cfg is None or cfg.data_root is None:
+            return RedirectResponse("/inventory?msg=noconfig", status_code=303)
+        choices: dict[str, str | None] = {}
+        for key, value in form.multi_items():
+            m = _DOC_FIELD.fullmatch(key)
+            if m and isinstance(value, str):
+                choices[m.group(1)] = value or None
+        try:
+            changed = inventory.assign_profiles(cfg.data_root, choices)
+        except UserError:
+            return RedirectResponse("/inventory", status_code=303)
+        return RedirectResponse(f"/inventory?msg={'assigned' if changed else 'unchanged'}", status_code=303)
 
     @app.get("/static/app.css")
     async def css():

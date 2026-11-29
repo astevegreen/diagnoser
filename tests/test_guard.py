@@ -248,7 +248,7 @@ def test_hook_subprocess_smoke():
 
 def test_denied_set_labels(fx):
     labels = [d.label for d in denied_set(fx.ctx, fx.cfg)]
-    assert labels == ["data root", "raw root pa1", "raw root pb1", "genome reports", "app data", ".local"]
+    assert labels == ["data root", "raw root hh1", "raw root pa1", "raw root pb1", "genome reports", "app data", ".local"]
 
 
 def test_rule_paths_with_brackets_are_escaped():
