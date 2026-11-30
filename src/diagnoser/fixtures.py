@@ -454,6 +454,7 @@ def build_fixtures(base: Path, *, machine_id: str = "desktop", portable: bool = 
                 'raw_roots = ["pb1", "hh1"]',
                 f'emails = ["{SPOUSE_EMAIL}"]',
                 'can_log_for = ["pb"]',
+                f'genome_sample = "{SPOUSE_FIRST}"',
                 "",
             ]
         ),

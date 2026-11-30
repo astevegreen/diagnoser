@@ -22,6 +22,7 @@ PROFILES_TEMPLATE = """\
 # raw_roots = ["r1"]          # tokens from .local/machine.toml [raw_roots]
 # emails = [""]                # verified Form responder emails for this person
 # can_log_for = ["pa"]         # profiles this person may log for (the owner: all)
+# genome_sample = ""           # this person's folder in the Genome reports folder, if any
 """
 
 SKELETONS = {
