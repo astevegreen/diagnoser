@@ -75,4 +75,4 @@ Each has a PDF beside it (step 12).
 - the columns of `partner_rescue`;
 - the key format of variants in the snapshots.
 
-`diagnoser inventory` lists the headers of the real files on the page, so compare them there.
+`uv run diagnoser inventory` lists the headers of the real files on the page, so compare them there.
