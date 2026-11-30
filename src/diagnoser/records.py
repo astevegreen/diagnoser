@@ -115,6 +115,8 @@ CREATE TABLE follow_ups (
 """
 
 _DEFAULTS = {"follow_ups": {"status": "open"}}
+QUALITY = ("good", "poor")
+_ENUMS = {"allergies": {"basis": ("test", "clinician", "self")}, "follow_ups": {"status": ("open", "closed", "dismissed")}}
 _REQUIRED = {"lab_results": "analyte_raw", "conditions": "label", "allergies": "substance", "notes": "text", "follow_ups": "text"}
 
 
@@ -125,6 +127,10 @@ def check_document(doc_id: str, v: dict) -> None:
     for key in v:
         if key not in DOCUMENT_KEYS and key not in RECORD_COLUMNS:
             raise UserError(f"verified document {doc_id} has an unknown key `{key}`")
+        if key in DOCUMENT_KEYS and isinstance(v[key], (dict, list)):
+            raise UserError(f"verified document {doc_id}: `{key}` holds a nested value")
+    if v.get("quality") not in (None, *QUALITY):
+        raise UserError(f"verified document {doc_id}: `quality` isn't one of {', '.join(QUALITY)}")
     if v.get("doc_id") not in (None, doc_id):
         raise UserError(f"verified document {doc_id} names a different doc_id inside")
     for table, cols in RECORD_COLUMNS.items():
@@ -139,6 +145,9 @@ def check_document(doc_id: str, v: dict) -> None:
                     raise UserError(f"verified document {doc_id}: {table} item {n} has an unknown key `{key}`")
                 if isinstance(item[key], (dict, list)):
                     raise UserError(f"verified document {doc_id}: {table} item {n} `{key}` holds a nested value")
+            for key, allowed in _ENUMS.get(table, {}).items():
+                if item.get(key) not in (None, *allowed):
+                    raise UserError(f"verified document {doc_id}: {table} item {n} `{key}` isn't one of {', '.join(allowed)}")
             need = _REQUIRED.get(table)
             if need and item.get(need) in (None, ""):
                 raise UserError(f"verified document {doc_id}: {table} item {n} has no `{need}`")

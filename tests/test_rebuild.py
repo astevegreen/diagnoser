@@ -133,6 +133,12 @@ def test_loading_is_idempotent(fx, no_network):
         (lambda v: v["lab_results"][0].pop("analyte_raw"), "no `analyte_raw`"),
         (lambda v: v["lab_results"][0].update(unit_raw={"x": 1}), "nested value"),
         (lambda v: v.update(doc_id="0" * 16), "different doc_id"),
+        (lambda v: v.update(facility={"x": 1}), "nested value"),
+        (lambda v: v.update(quality="fair"), "`quality` isn't one of"),
+        (lambda v: v["follow_ups"][0].update(status="later"), "`status` isn't one of"),
+        (lambda v: v.update(allergies=[{"substance": "x", "basis": "guess"}]), "`basis` isn't one of"),
+        (lambda v: v.update(notes={"text": "x"}), "isn't a list"),
+        (lambda v: v.update(notes=["x"]), "isn't an object"),
     ],
 )
 def test_a_malformed_verified_document_is_refused_by_key_not_value(fx, change, needle):
@@ -151,4 +157,11 @@ def test_the_same_doc_in_two_profiles_is_refused(fx):
     (fx.data_root / "verified" / "pb").mkdir()
     (fx.data_root / "verified" / "pb" / path.name).write_bytes(path.read_bytes())
     with pytest.raises(UserError, match="more than one profile"):
+        run_rebuild(fx.ctx, fx.cfg)
+
+
+@pytest.mark.parametrize("text, needle", [("{not json", "isn't valid JSON"), ("[1, 2]", "isn't a JSON object")])
+def test_a_verified_file_that_isnt_a_json_object_is_refused(fx, text, needle):
+    _verified_path(fx).write_text(text, encoding="utf-8")
+    with pytest.raises(UserError, match=needle):
         run_rebuild(fx.ctx, fx.cfg)
