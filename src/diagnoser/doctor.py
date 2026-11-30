@@ -197,6 +197,23 @@ def _check_data(ctx: Context, cfg: MachineConfig, checks: list[Check], details: 
         bad.append("the data root is inside the repo")
     checks.append(Check("fail", "Folder containment", "; ".join(bad)) if bad else Check("ok", "Folder containment", "no managed folder inside a raw root"))
 
+    # [inventory] exclude: each path should be inside a raw root or the Genome reports folder.
+    if cfg.exclude:
+        homes = [*cfg.raw_roots.values(), *([cfg.genome_reports] if cfg.genome_reports else [])]
+        outside = sum(1 for x in cfg.exclude if not any(is_within(x, h) for h in homes))
+        absent = sum(1 for x in cfg.exclude if not x.exists())
+        problems = []
+        if outside:
+            problems.append(f"{outside} outside every raw root, so they do nothing")
+        if absent:
+            problems.append(f"{absent} not on this machine")
+        n = len(cfg.exclude)
+        checks.append(
+            Check("warn", "Inventory excludes", f"{n} path(s): " + "; ".join(problems))
+            if problems
+            else Check("ok", "Inventory excludes", f"{n} path(s), skipped by the inventory")
+        )
+
 
 def _check_git(ctx: Context, checks: list[Check], details: list[str]) -> None:
     from diagnoser.guard.precommit import path_reason

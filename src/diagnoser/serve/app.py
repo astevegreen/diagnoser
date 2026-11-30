@@ -212,7 +212,7 @@ def inventory_model(cfg, *, listings: bool = True) -> dict:
         "listings": [],
     }
     if listings:
-        model["listings"] = [x for x in [formats.describe_genome(cfg.genome_reports), *formats.describe_inbox(root)] if x]
+        model["listings"] = [x for x in [formats.describe_genome(cfg.genome_reports, cfg.exclude), *formats.describe_inbox(root)] if x]
     return model
 
 

@@ -47,6 +47,20 @@ def test_a_managed_folder_inside_a_raw_root_fails(fx):
     assert "raw root big" in c["Folder containment"].detail
 
 
+def test_inventory_excludes_are_checked(fx):
+    assert "Inventory excludes" not in _by_title(run_doctor(fx.ctx)[0])
+    cfg = fx.ctx.load()
+    cfg.exclude = [fx.files["nfd"].parent]
+    fx.ctx.save(cfg)
+    c = _by_title(run_doctor(fx.ctx)[0])["Inventory excludes"]
+    assert (c.status, c.detail) == ("ok", "1 path(s), skipped by the inventory")
+    cfg.exclude += [fx.base / "elsewhere", fx.cfg.raw_roots["pa1"] / "gone"]
+    fx.ctx.save(cfg)
+    c = _by_title(run_doctor(fx.ctx)[0])["Inventory excludes"]
+    assert c.status == "warn"
+    assert c.detail == "3 path(s): 1 outside every raw root, so they do nothing; 2 not on this machine"
+
+
 def test_bad_names_fail_with_counts_only(fx):
     (fx.data_root / "private" / "identities (1).json").write_text("{}", encoding="utf-8")
     checks, log = run_doctor(fx.ctx)

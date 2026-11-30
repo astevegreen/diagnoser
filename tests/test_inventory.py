@@ -4,17 +4,19 @@ import json
 import shutil
 import sqlite3
 import unicodedata
+from pathlib import Path
 
 import pytest
 from conftest import windows_only
 from fastapi.testclient import TestClient
 
-from diagnoser import inventory
+from diagnoser import formats, inventory
+from diagnoser.config import ConfigError, MachineConfig
 from diagnoser.errors import UserError
-from diagnoser.fixtures import EMAIL, INVENTORY_CASES, OWNER
+from diagnoser.fixtures import EMAIL, INVENTORY_CASES, OWNER, SPOUSE_FIRST
 from diagnoser.inventory import Inventory, assign_profiles, needs_profile, scan, totals, write
 from diagnoser.pages import classify_file, sniff
-from diagnoser.paths import rel_key
+from diagnoser.paths import is_within, rel_key
 
 
 def _scan(fx):
@@ -189,6 +191,68 @@ def test_a_raw_root_that_overlaps_the_data_root_is_refused(fx):
         scan(fx.cfg)
 
 
+# ---- excluded folders (another person's files) -------------------------------------
+
+
+def test_an_excluded_folder_is_skipped_and_its_entries_leave(fx):
+    doc_id = _entry(_scan(fx), "nfd").doc_id
+    fx.cfg.exclude = [fx.files["nfd"].parent]  # an NFD folder name, matched in NFC
+    rep = _scan(fx)
+    assert doc_id not in rep.inventory.entries  # dropped, not marked missing
+    assert (rep.excludes, rep.excluded, rep.dropped, rep.newly_missing, rep.new) == (1, 1, 1, 0, 0)
+    assert any(line.startswith("  Excluded: 1 path(s) in machine.toml; 1 folder(s) or file(s) skipped, 1 earlier")
+               for line in inventory.summary_lines(rep))
+    assert doc_id not in Inventory.load(_inv_path(fx)).entries
+    fx.cfg.exclude = []
+    rep = _scan(fx)
+    assert doc_id in rep.inventory.entries and rep.new == 1
+
+
+def test_an_excluded_folder_is_never_opened(fx, monkeypatch):
+    excluded = fx.files["nfd"].parent
+    real_scandir = inventory.os.scandir
+    opened = []
+    monkeypatch.setattr(inventory.os, "scandir", lambda p: (opened.append(Path(p)), real_scandir(p))[1])
+    fx.cfg.exclude = [excluded]
+    scan(fx.cfg, classify=False)
+    assert opened and not any(is_within(p, excluded) for p in opened)
+
+
+def test_a_copy_outside_the_excluded_folder_keeps_the_document(fx):
+    e = _entry(_scan(fx), "digital")
+    assert e.copies == [("pa1", "copies/2025-03-14 Lab results (1).pdf")]
+    fx.cfg.exclude = [fx.files["duplicate"].parent]
+    rep = _scan(fx)
+    kept = rep.inventory.entries[e.doc_id]
+    assert (kept.path, kept.copies, kept.missing) == ("2025-03-14 Lab results.pdf", [], False)
+    inv = Inventory.load(_inv_path(fx))
+    inv.entries[e.doc_id].profile = "pa"  # as if chosen on the page
+    _inv_path(fx).write_text(inv.to_json(), encoding="utf-8")
+    # Now only the file itself is excluded: the copy it was last seen without becomes the primary.
+    fx.cfg.exclude = [fx.files["digital"]]
+    rep = _scan(fx)
+    kept = rep.inventory.entries[e.doc_id]
+    assert (kept.path, kept.copies, kept.missing) == ("copies/2025-03-14 Lab results (1).pdf", [], False)
+    assert (rep.dropped, rep.relinked, rep.new, rep.newly_missing) == (0, 1, 0, 0)
+    assert kept.profile == "pa"
+
+
+def test_an_exclude_that_matches_nothing_says_so(fx):
+    fx.cfg.exclude = [fx.cfg.raw_roots["pa1"] / "no such folder"]
+    lines = inventory.summary_lines(_scan(fx))
+    assert any("None matched; check the paths with diagnoser doctor." in line for line in lines)
+
+
+def test_an_exclude_path_must_be_absolute():
+    with pytest.raises(ConfigError, match="absolute"):
+        MachineConfig.from_toml('[inventory]\nexclude = ["relative/folder"]\n')
+
+
+def test_the_genome_listing_skips_an_excluded_sample(fx):
+    assert formats.describe_genome(fx.cfg.genome_reports).files == 5
+    assert formats.describe_genome(fx.cfg.genome_reports, [fx.cfg.genome_reports / SPOUSE_FIRST]).files == 1
+
+
 # ---- profiles -----------------------------------------------------------------------
 
 
@@ -259,6 +323,21 @@ def test_the_command_prints_counts_and_tokens_only(fx, run):
     assert f"{OWNER} packet.pdf" in log and "FHIR Bundle (collection)" in log
     assert "columns: gene | diplotype | phenotype | tier | drugs | guidance | source" in log
     assert EMAIL not in log  # keys only, never values
+
+
+def test_the_command_reports_exclusions_as_counts(fx, run):
+    cfg = fx.ctx.load()
+    cfg.exclude = [fx.files["nfd"].parent, fx.cfg.genome_reports / SPOUSE_FIRST]
+    fx.ctx.save(cfg)
+    assert fx.ctx.load().exclude == cfg.exclude  # machine.toml keeps them when the page rewrites it
+    code, out, err = run(fx.ctx, "inventory")
+    assert code == 0, err
+    _assert_clean(fx, out + err)
+    # The fixtures' M0 inventory already lists the excluded folder's file.
+    assert "Excluded: 2 path(s) in machine.toml; 1 folder(s) or file(s) skipped, 1 earlier entr(ies) removed." in out
+    assert "Genome reports: 1 file(s)" in out
+    log = next(fx.ctx.logs_dir.glob("inventory-*.txt")).read_text(encoding="utf-8")
+    assert "Resultado" not in log and "pgx_medication_card" not in log
 
 
 def test_the_command_needs_raw_roots(fx, run):
