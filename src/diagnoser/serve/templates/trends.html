@@ -66,12 +66,13 @@
   {% if timeline %}
   <div class="scroll">
   <table>
-    <tr><th>Date</th><th>Document</th><th>Type</th><th>Source</th><th>Status</th><th>Results</th><th>Follow-ups</th></tr>
+    <tr><th>Date</th><th>Document</th><th>Type</th><th>Source</th><th>Status</th><th>Results</th><th>Follow-ups</th><th></th></tr>
     {% for d in timeline %}
     <tr>
       <td>{{ d.doc_date }}</td><td><code>{{ d.doc_id }}</code></td><td>{{ (d.doc_type or "") | replace("_", " ") }}</td>
       <td>{{ (d.source_kind or "") | replace("_", " ") }}</td><td>{{ d.status }}</td>
       <td>{{ d.labs }}{% if d.dups %} <span class="muted">(+{{ d.dups }} already counted)</span>{% endif %}</td><td>{{ d.follow_ups or "" }}</td>
+      <td>{% if d.status == "verified" %}<form method="post" class="inline" action="/review/{{ profile }}/{{ d.doc_id }}/reopen"><button type="submit" class="secondary">Correct</button></form>{% endif %}</td>
     </tr>
     {% endfor %}
   </table>

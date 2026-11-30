@@ -13,6 +13,7 @@
 
 {% if message %}<p class="banner {{ message[0] }}">{{ message[1] }}</p>{% endif %}
 {% if error %}<p class="banner fail" role="alert">Not verified: {{ error }}</p>{% endif %}
+{% if reopened %}<p class="banner warn">Correcting revision {{ reopened.from_revision }}: Verify saves revision {{ reopened.from_revision + 1 }}, and revision {{ reopened.from_revision }} is kept. Until then the cache keeps revision {{ reopened.from_revision }}.</p>{% endif %}
 {% if has_draft and not message %}<p class="banner ok">Opened where you left off: your draft is in the fields.</p>{% endif %}
 
 <div class="review">

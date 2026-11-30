@@ -185,7 +185,7 @@ def test_a_re_extraction_sets_an_old_draft_aside(rfx):
     assert not m["has_draft"] and m["labs"][0]["values"]["value_raw"] == "31"
 
 
-def test_a_verified_document_cannot_be_reopened_or_verified_again(rfx):
+def test_a_verified_document_cannot_be_opened_or_verified_again_without_reopening(rfx):
     doc = _id(rfx, "letterhead")
     form = _form(review.screen(rfx.data_root, "pa", doc))
     review.verify(rfx.data_root, "pa", doc, form, "desktop")
@@ -335,3 +335,187 @@ def test_a_check_on_another_table_is_counted_and_gets_the_cursor(ofx):
     r = _client(ofx).get(f"/review/pa/{_id(ofx, 'letterhead')}")
     assert "1 row(s) need a look" in r.text and r.text.count("autofocus") == 1
     assert re.search(r'<textarea name="fu-0-text" rows="3" autofocus>', r.text)
+
+
+# ---- reopening a verified document for a correction (PLAN §4.4: one verified file, revisions kept) ----
+
+
+def _verified(fx, doc, profile="pa"):
+    return json.loads(review.verified_path(fx.data_root, profile, doc).read_text(encoding="utf-8"))
+
+
+def _staging(fx, doc, profile="pa"):
+    return json.loads(review.staging_path(fx.data_root, profile, doc).read_text(encoding="utf-8"))
+
+
+@pytest.fixture
+def vfx(rfx):
+    """The letterhead panel verified as revision 1, with the swapped values corrected."""
+    doc = _id(rfx, "letterhead")
+    m = review.screen(rfx.data_root, "pa", doc)
+    review.verify(rfx.data_root, "pa", doc, _form(m, **{"lab-0-value_raw": "31", "lab-1-value_raw": "44"}), "desktop",
+                  now="2026-11-30T10:00:00Z")
+    return rfx
+
+
+def test_reopen_prefills_the_verified_values_and_keeps_revision_1(vfx):
+    doc = _id(vfx, "letterhead")
+    before = review.verified_path(vfx.data_root, "pa", doc).read_text(encoding="utf-8")
+    ev = review.reopen(vfx.data_root, "pa", doc, "laptop", now="2026-12-01T09:00:00Z")
+    assert (ev["kind"], ev["revision"]) == ("document_reopened", 1)
+    st = _staging(vfx, doc)
+    assert st["status"] == "reopened" and st["revisions"] == [json.loads(before)] and st["checks"] == []
+    assert review.verified_path(vfx.data_root, "pa", doc).read_text(encoding="utf-8") == before  # the cache keeps revision 1
+    assert ("pa", doc) in review.queue(vfx.data_root)
+    m = review.screen(vfx.data_root, "pa", doc)
+    assert [lab["values"]["value_raw"] for lab in m["labs"]][:2] == ["31", "44"] and m["reopened"]["from_revision"] == 1
+    assert m["flagged"] == 0  # the first reading's highlights named its own rows
+    assert "document_reopened" in [e["kind"] for e in _events(vfx, "pa")]
+
+
+def test_verify_after_reopen_writes_revision_2_and_a_revised_event(vfx):
+    doc = _id(vfx, "letterhead")
+    r1 = _verified(vfx, doc)
+    review.reopen(vfx.data_root, "pa", doc, "laptop")
+    m = review.screen(vfx.data_root, "pa", doc)
+    ev = review.verify(vfx.data_root, "pa", doc, _form(m, **{"lab-2-value_raw": "83"}), "laptop", now="2026-12-01T10:00:00Z")
+    assert (ev["kind"], ev["revision"], ev["edits"]) == ("document_revised", 2, 1)
+    r2 = _verified(vfx, doc)
+    assert (r2["revision"], r2["machine"], r2["verified_at"]) == (2, "laptop", "2026-12-01T10:00:00Z")
+    assert r2["lab_results"][2]["value_raw"] == "83" and r2["lab_results"][0]["value_raw"] == "31"
+    st = _staging(vfx, doc)
+    assert st["status"] == "verified" and st["revisions"] == [r1] and "reopened" not in st and "med_mentions" in st
+    assert ("pa", doc) not in review.queue(vfx.data_root)
+
+
+def test_a_second_correction_keeps_both_earlier_revisions(vfx):
+    doc = _id(vfx, "letterhead")
+    for value in ("83", "84"):
+        review.reopen(vfx.data_root, "pa", doc, "desktop")
+        review.verify(vfx.data_root, "pa", doc, _form(review.screen(vfx.data_root, "pa", doc), **{"lab-2-value_raw": value}), "desktop")
+    assert _verified(vfx, doc)["revision"] == 3
+    assert [r["revision"] for r in _staging(vfx, doc)["revisions"]] == [1, 2]
+
+
+def test_rebuild_reads_the_new_revision(vfx):
+    doc = _id(vfx, "letterhead")
+    review.reopen(vfx.data_root, "pa", doc, "desktop")
+    review.verify(vfx.data_root, "pa", doc, _form(review.screen(vfx.data_root, "pa", doc), **{"lab-2-value_raw": "83"}), "desktop")
+    conn = sqlite3.connect(":memory:")
+    try:
+        build(conn, vfx.data_root)
+        assert conn.execute("SELECT status, revision FROM documents WHERE doc_id = ?", (doc,)).fetchone() == ("verified", 2)
+        assert ("83",) in conn.execute("SELECT value_raw FROM lab_results WHERE doc_id = ?", (doc,)).fetchall()
+    finally:
+        conn.close()
+
+
+def test_a_document_verified_without_a_staging_file_can_be_reopened(rfx):
+    doc = "d0000000000000aa"
+    folder = rfx.data_root / "verified" / "pa"
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / f"{doc}.json").write_text(json.dumps({"doc_id": doc, "source_kind": "fhir", "doc_date": "2025-01-02", "revision": 1,
+                                                    "lab_results": [{"analyte_raw": "TSH", "value_raw": "2.0"}]}), encoding="utf-8")
+    review.reopen(rfx.data_root, "pa", doc, "desktop")
+    m = review.screen(rfx.data_root, "pa", doc)
+    assert m["labs"][0]["values"]["analyte_raw"] == "TSH"
+    review.verify(rfx.data_root, "pa", doc, _form(m), "desktop")
+    assert _verified(rfx, doc)["revision"] == 2
+
+
+def test_only_a_verified_document_can_be_reopened_and_only_once_at_a_time(vfx):
+    with pytest.raises(UserError, match="isn't verified"):
+        review.reopen(vfx.data_root, "pb", _id(vfx, "spouse"), "desktop")  # staged, not verified
+    with pytest.raises(UserError, match="isn't verified"):
+        review.reopen(vfx.data_root, "pb", _id(vfx, "letterhead"), "desktop")  # another profile's
+    doc = _id(vfx, "letterhead")
+    review.reopen(vfx.data_root, "pa", doc, "desktop")
+    with pytest.raises(UserError, match="already open"):
+        review.reopen(vfx.data_root, "pa", doc, "desktop")
+
+
+def test_a_correction_refuses_when_another_machine_verified_meanwhile(vfx):
+    doc = _id(vfx, "letterhead")
+    review.reopen(vfx.data_root, "pa", doc, "desktop")
+    other = _verified(vfx, doc) | {"revision": 2, "machine": "laptop"}
+    review.verified_path(vfx.data_root, "pa", doc).write_text(json.dumps(other), encoding="utf-8")
+    with pytest.raises(UserError, match="verified again elsewhere"):
+        review.verify(vfx.data_root, "pa", doc, _form(review.screen(vfx.data_root, "pa", doc)), "desktop")
+    assert _verified(vfx, doc)["machine"] == "laptop"
+
+
+def test_a_failed_event_write_puts_the_earlier_revision_back(vfx, monkeypatch):
+    doc = _id(vfx, "letterhead")
+    before = review.verified_path(vfx.data_root, "pa", doc).read_text(encoding="utf-8")
+    review.reopen(vfx.data_root, "pa", doc, "desktop")
+    m = review.screen(vfx.data_root, "pa", doc)
+
+    def full_disk(*args):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(review, "append_event", full_disk)
+    with pytest.raises(OSError):
+        review.verify(vfx.data_root, "pa", doc, _form(m, **{"lab-2-value_raw": "83"}), "desktop")
+    assert review.verified_path(vfx.data_root, "pa", doc).read_text(encoding="utf-8") == before
+    assert _staging(vfx, doc)["status"] == "reopened"
+
+
+def test_the_page_reopens_from_the_timeline(vfx):
+    from diagnoser.rebuild import run_rebuild
+
+    doc = _id(vfx, "letterhead")
+    run_rebuild(vfx.ctx, vfx.cfg)
+    c = _client(vfx)
+    assert f'action="/review/pa/{doc}/reopen"' in c.get("/trends").text
+    assert c.post(f"/review/pa/{doc}/reopen", headers={"Origin": "http://evil"}).status_code == 403
+    r = c.post(f"/review/pa/{doc}/reopen", headers=POST)
+    assert r.status_code == 303 and r.headers["location"] == f"/review/pa/{doc}?msg=reopened"
+    page = c.get(r.headers["location"]).text
+    assert "Correcting revision 1" in page and "Reopened for a correction" in page
+    again = c.post(f"/review/pa/{doc}/reopen", headers=POST)
+    assert again.headers["location"] == f"/review/pa/{doc}"
+    done = c.post(f"/review/pa/{doc}", data=_form(review.screen(vfx.data_root, "pa", doc)) | {"action": "verify"}, headers=POST)
+    assert done.headers["location"].endswith("msg=revised")
+    bad = c.post(f"/review/pb/{_id(vfx, 'spouse')}/reopen", headers=POST)
+    assert bad.headers["location"] == "/trends?profile=pb&msg=noreopen"
+
+
+@pytest.mark.parametrize("text", ["{not json", "[1, 2]", "7"])
+def test_an_unreadable_staging_file_refuses_a_reopen(vfx, text):
+    doc = _id(vfx, "letterhead")
+    review.staging_path(vfx.data_root, "pa", doc).write_text(text, encoding="utf-8")
+    with pytest.raises(UserError, match="can't be read"):
+        review.reopen(vfx.data_root, "pa", doc, "desktop")
+
+
+def test_revisions_that_are_not_a_list_are_replaced(vfx):
+    doc = _id(vfx, "letterhead")
+    path = review.staging_path(vfx.data_root, "pa", doc)
+    path.write_text(json.dumps(_staging(vfx, doc) | {"revisions": 5}), encoding="utf-8")
+    review.reopen(vfx.data_root, "pa", doc, "desktop")
+    assert [r["revision"] for r in _staging(vfx, doc)["revisions"]] == [1]
+
+
+def test_a_failed_event_write_leaves_the_document_closed(vfx, monkeypatch):
+    doc = _id(vfx, "letterhead")
+    before = review.staging_path(vfx.data_root, "pa", doc).read_text(encoding="utf-8")
+
+    def full_disk(*args):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(review, "append_event", full_disk)
+    with pytest.raises(OSError):
+        review.reopen(vfx.data_root, "pa", doc, "desktop")
+    assert review.staging_path(vfx.data_root, "pa", doc).read_text(encoding="utf-8") == before
+    assert ("pa", doc) not in review.queue(vfx.data_root)
+
+
+@pytest.mark.parametrize("mark", [None, "x", {"from_revision": "1"}])
+def test_a_broken_reopen_mark_refuses_the_verify(vfx, mark):
+    doc = _id(vfx, "letterhead")
+    review.reopen(vfx.data_root, "pa", doc, "desktop")
+    path = review.staging_path(vfx.data_root, "pa", doc)
+    path.write_text(json.dumps(_staging(vfx, doc) | {"reopened": mark}), encoding="utf-8")
+    with pytest.raises(UserError, match="reopen it again"):
+        review.verify(vfx.data_root, "pa", doc, _form(review.screen(vfx.data_root, "pa", doc)), "desktop")
+    assert _verified(vfx, doc)["revision"] == 1
