@@ -63,3 +63,8 @@ What `.worktreeinclude` and the settings do, from the claude-code-guide answer (
 - [x] **Closing a follow-up.** Done 30 Nov 2026 (`feat/follow-up-close`): each open follow-up on the trends page has Close and Dismiss, an optional "answered by" picked from the profile's later documents, and a short reason (checked by the scrubber). The page appends a `follow_up_closed` event and drops the follow-up at once; `rebuild` sets `status`, `closed_by_doc` and `reason`, the last event winning.
 - [x] **Chart size:** the chart page loads `plotly.min.js` once from `/static/plotly-<hash>.min.js`, cached as immutable, with its SRI hash in the chart's CSP; still local, so it opens offline.
 - [x] **Dark theme for the chart page:** the chart follows the system theme by CSS alone (transparent backgrounds, dark text and grid overrides).
+
+## From M2a RxNav (30 Nov 2026)
+
+- [ ] **RxNorm for regimen items.** `rxnorm.py` fills `pgx_drug_links.rxcui` from the cache. Regimen items' `rxcui_ingredients` aren't wired in yet, because the medication log's tables (`feat/regimen-schema`) were still in review. Add their names to `rxnorm.pending_names`, and have `rebuild` fill `rxcui_ingredients` from the cache.
+- [ ] **The first real `import --refs`** sends drug names to RxNav (PLAN §5.2 allows names only). The tests replay hand-written responses in RxNav's documented shape. Check the first real lookups resolve as expected (an ingredient to itself, a product to its ingredients) before relying on the codes.

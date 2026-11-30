@@ -223,11 +223,11 @@ def cmd_import(ctx: Context, args, out: _Out) -> int:
     rep = fhir.run_import(cfg.data_root, cfg.machine_id)
     out(fhir.summary(rep))
     out(genome.summary(genome.run_import(cfg.data_root, cfg.genome_reports)))
-    if args.refs:
-        _fetch_refs(cfg.data_root, out)
     if rep.problems:
         log = _write_log(ctx, "import", "\n".join(rep.problems))
         out(f"Files left in inbox/, and why: .local/logs/{log}, and the page.")
+    if args.refs:
+        _fetch_refs(cfg.data_root, out)
     return EXIT_OK
 
 
