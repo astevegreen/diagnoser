@@ -36,6 +36,7 @@ class FakeEngine:
     words: list = field(default_factory=ocr_words)
     name: str = "fake-ocr"
     calls: int = 0
+    last: bytes = b""
 
     def version(self) -> str:
         return "0"
@@ -43,6 +44,7 @@ class FakeEngine:
     def read(self, png):
         assert isinstance(png, bytes) and png[:8] == b"\x89PNG\r\n\x1a\n"  # an image in memory, never a file
         self.calls += 1
+        self.last = png
         return list(self.words)
 
 
@@ -75,6 +77,32 @@ def test_a_scan_with_a_text_layer_goes_down_the_scan_path(efx):
     assert s["checks"] == [] and s["poor_pages"] == [] and s["ocr_engine"] == "fake-ocr 0"
     assert s["record"]["source_kind"] == "scan_with_text_layer" and s["record"]["quality"] == "good"
     assert [r["value_num"] for r in s["record"]["lab_results"]] == [5.4, 112, 2.1]
+
+
+def test_scans_render_at_200_dpi_for_the_transcriber_and_300_dpi_grey_for_the_engine(efx):
+    import pymupdf
+
+    fake, engine = _fake(efx, "scan_text_layer"), FakeEngine()
+    extract.run_extract(efx.cfg, fake, [_doc_id(efx, "scan_text_layer")], engine=engine)
+    sent, read = pymupdf.Pixmap(fake.calls[0].pages[0].image_png), pymupdf.Pixmap(engine.last)
+    a4_width = 595  # points
+    assert abs(sent.width - a4_width * extract.SCAN_DPI / 72) <= 1 and extract.SCAN_DPI == 200
+    assert abs(read.width - a4_width * 300 / 72) <= 1 and read.n == 1  # grey, one channel
+
+
+def test_an_image_document_goes_down_the_scan_path(efx):
+    from diagnoser import inventory
+
+    inv = inventory.Inventory.load_or_empty(efx.data_root / "private" / "inventory.json")
+    doc = _doc_id(efx, "photo")
+    inv.entries[doc].profile = "pb"  # the owner assigns the household photo on the page
+    inventory.write(efx.cfg, inv)
+    labs = [{"page": 1, "analyte": "TSH", "value": "1.8", "unit": "mIU/L"}]
+    engine = FakeEngine(ocr_words(["TSH 1.8 mIU/L"]))
+    rep = extract.run_extract(efx.cfg, _fake(efx, "photo", _reply(labs)), [doc], engine=engine)
+    assert rep.staged == 1, rep.problems
+    s = _staged(efx, "photo", "pb")
+    assert s["record"]["source_kind"] == "scan" and s["checks"] == [] and engine.calls == 1
 
 
 def test_the_engines_disagreeing_is_marked_and_the_page_read_twice(efx):

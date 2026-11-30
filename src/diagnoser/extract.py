@@ -102,12 +102,12 @@ class ReadPages:
     conf: dict[int, float]  # scan page -> the local engine's mean confidence
 
 
-def read_pages(path: Path, kinds: list[str], engine) -> ReadPages:
+def read_pages(path: Path, kinds: list[str], engine, filetype: str | None = None) -> ReadPages:
     """Every page that isn't blank: a digital page through its text layer, a scan through the local engine."""
     import pymupdf
 
     out = ReadPages([], {}, set(), {})
-    with pymupdf.open(path) as doc:
+    with pymupdf.open(path, filetype=filetype) as doc:  # an image opens by its sniffed format, as inventory read it
         for n, kind in enumerate(kinds, 1):
             if kind == BLANK or n > doc.page_count:
                 continue
@@ -238,7 +238,7 @@ def stage(
 def extract_document(
     path: Path, entry, profile: str, root: Path, transcriber: Transcriber, scrub: Scrubber, engine, rep: ExtractReport
 ) -> None:
-    read = read_pages(path, entry.page_kinds, engine)
+    read = read_pages(path, entry.page_kinds, engine, None if entry.kind == "pdf" else entry.format)
     if not read.inputs:
         raise UserError("every page is blank")
     staging_path = root / "staging" / profile / f"{entry.doc_id}.json"
