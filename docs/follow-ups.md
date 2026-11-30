@@ -68,3 +68,8 @@ What `.worktreeinclude` and the settings do, from the claude-code-guide answer (
 
 - [ ] **A page for queued phone entries and aliases.** `import` queues a `phone_unmatched` event when an item name matches no log entry or alias, or a ticked "current list" name no longer matches. Nothing shows them yet, and nothing writes `mappings/aliases.json`. The Medications page (`feat/regimen-page`, `feat/reconciliation`) should list them, and resolve each one by linking it to an item (saving the alias), adding a new item, or dismissing it.
 - [ ] **`backup` doesn't run the phone import first.** `backup.import_inbox` is still the M0 stub (PLAN §4.4 says backup imports first), so phone JSON left in `inbox/phone/` isn't imported before the archive is taken. Wire it to `fhir.run_import` and `phone.run_import`.
+
+## From M2a RxNav (30 Nov 2026)
+
+- [x] **RxNorm for regimen items.** Done in the same PR once `feat/regimen-schema` merged: `pending_names` includes each item's ingredients, and `rebuild` fills their `rxcui` in `rxcui_ingredients` from the cache.
+- [ ] **The first real `import --refs`** sends drug names to RxNav (PLAN §5.2 allows names only). The tests replay hand-written responses in RxNav's documented shape. Check the first real lookups resolve as expected (an ingredient to itself, a product to its ingredients) before relying on the codes.

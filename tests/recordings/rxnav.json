@@ -1,0 +1,13 @@
+{
+  "_note": "Hand-written in RxNav's documented response shapes (REST rxcui, properties, related), not captured from the service: this run never calls it. Keys are the request path and its sorted query.",
+  "/REST/rxcui.json?name=clopidogrel&search=2": {"idGroup": {"name": "clopidogrel", "rxnormId": ["32968"]}},
+  "/REST/rxcui/32968/properties.json": {"properties": {"rxcui": "32968", "name": "clopidogrel", "tty": "IN"}},
+  "/REST/rxcui.json?name=codeine&search=2": {"idGroup": {"name": "codeine", "rxnormId": ["2670"]}},
+  "/REST/rxcui/2670/properties.json": {"properties": {"rxcui": "2670", "name": "codeine", "tty": "IN"}},
+  "/REST/rxcui.json?name=tramadol&search=2": {"idGroup": {"name": "tramadol", "rxnormId": ["10689"]}},
+  "/REST/rxcui/10689/properties.json": {"properties": {"rxcui": "10689", "name": "tramadol", "tty": "IN"}},
+  "/REST/rxcui.json?name=examplecet+300%2F30&search=2": {"idGroup": {"name": "examplecet 300/30", "rxnormId": ["990001"]}},
+  "/REST/rxcui/990001/properties.json": {"properties": {"rxcui": "990001", "name": "Examplecet 300/30 Oral Tablet", "tty": "SBD"}},
+  "/REST/rxcui/990001/related.json?tty=IN": {"relatedGroup": {"rxcui": "990001", "conceptGroup": [{"tty": "IN", "conceptProperties": [{"rxcui": "2670", "name": "codeine", "tty": "IN"}, {"rxcui": "161", "name": "acetaminophen", "tty": "IN"}]}]}},
+  "/REST/rxcui.json?name=notadrug&search=2": {"idGroup": {"name": "notadrug"}}
+}

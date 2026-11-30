@@ -13,7 +13,8 @@ first names, so they live only there.
   imported again and becomes the newest.
 - `rebuild` loads the newest import per profile: one `pgx_phenotypes` row per gene,
   and one `pgx_drug_links` row per drug named in `drugs`, split on commas and
-  semicolons. Drugs are not resolved to RxCUIs yet (`rxcui` stays empty); the
+  semicolons. `rxcui` is filled from `refcache/rxnav/` (`rxnorm.apply`) when the
+  drug resolves to exactly one ingredient, and stays empty otherwise; the
   Genome repo's guidance is stored as written, never reworded.
 
 Output is counts only.
