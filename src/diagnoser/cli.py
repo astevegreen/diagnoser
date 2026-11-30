@@ -40,11 +40,12 @@ ALLOWLIST: dict[str, tuple[str, str]] = {
     "doc": ("M1", "one document from the cache as JSON, scrubbed"),
     "context": ("M2", "a profile's context for an agent (not yet available)"),
     "label": ("M1", "label a test name (not yet available)"),
+    "map": ("M1", "propose a LOINC code for a test name; the owner confirms it on the page"),
     "brief": ("M3", "the one-page brief: show, or draft questions (not yet available)"),
 }
 
 # Which gates each stub runs before saying it isn't available yet (PLAN §4.5).
-READ_COMMANDS = ("query", "doc", "context", "label", "brief")
+READ_COMMANDS = ("query", "doc", "context", "label", "brief", "map")
 REAL_DATA_COMMANDS = ("extract", "import", *READ_COMMANDS)
 
 
@@ -126,13 +127,13 @@ def _real_data_gate(ctx: Context, what: str, out: _Out):
 
 
 def cmd_rebuild(ctx: Context, args, out: _Out) -> int:
-    from diagnoser import normalize
+    from diagnoser import followups, normalize
     from diagnoser.rebuild import run_rebuild
 
     cfg = _real_data_gate(ctx, "rebuild", out)
     counts, removed = run_rebuild(ctx, cfg)
     extra = f" Removed {removed} interrupted write(s)." if removed else ""
-    records = sum(n for k, n in counts.items() if k not in ("profiles", "documents", "events", *normalize.COUNTS))
+    records = sum(n for k, n in counts.items() if k not in ("profiles", "documents", "events", *normalize.COUNTS, *followups.COUNTS))
     out(
         f"Rebuilt the cache: {counts['profiles']} profile(s), {counts['documents']} document(s), "
         f"{counts['events']} event(s), {records} record(s).{extra}"
@@ -278,6 +279,22 @@ def cmd_doc(ctx: Context, args, out: _Out) -> int:
     return EXIT_OK
 
 
+def cmd_map(ctx: Context, args, out: _Out) -> int:
+    from diagnoser import mappings, trends
+
+    cfg = _read_gate(ctx, "map propose", out)
+    conn = trends.open_cache(ctx.cache_db)
+    if conn is None:
+        raise UserError("there is no cache yet; run `uv run diagnoser rebuild` first")
+    conn.row_factory = None
+    try:
+        profile = mappings.propose(cfg.data_root, conn, args.name, args.loinc, args.unit, cfg.machine_id)
+    finally:
+        conn.close()
+    out(f"Proposed a LOINC code for one test name, under profile {profile}. It changes nothing until the owner confirms it on the page (Mappings).")
+    return EXIT_OK
+
+
 def cmd_stub(ctx: Context, args, out: _Out) -> int:
     name = args.command
     what = f"brief {args.brief_action}" if name == "brief" else name
@@ -338,6 +355,12 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = add("doc", cmd_doc)
     p.add_argument("doc_id", nargs="?", help="the document's doc_id")
+
+    p = add("map", cmd_map)
+    p.add_argument("action", choices=("propose",))
+    p.add_argument("name", help="the test name as printed, quoted")
+    p.add_argument("loinc", help="the proposed LOINC code, as 4548-4")
+    p.add_argument("--unit", help="the unit the test is printed in, for the owner to see")
 
     for name in ("context", "label"):
         p = add(name, cmd_stub)

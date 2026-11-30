@@ -16,6 +16,7 @@ REAL_DATA = [
     ["doc"],
     ["context"],
     ["label"],
+    ["map", "propose", "Ferritin", "2276-4"],
     ["brief", "show"],
     ["brief", "questions"],
 ]
