@@ -139,6 +139,40 @@ def test_guard_apply_global_merges_existing_hooks(fx, run):
     assert settings["hooks"]["PreToolUse"][-1]["matcher"] == "Bash|PowerShell"
 
 
+def test_guard_apply_without_config_keeps_earlier_deny_rules(fx, run):
+    """A missing machine.toml says nothing about which folders to deny, so an apply never narrows the rules."""
+    settings_path = fx.ctx.repo / ".claude" / "settings.local.json"
+    cli_path = fx.ctx.home / ".gemini" / "antigravity-cli" / "settings.json"
+
+    def deny(path):
+        return json.loads(path.read_text(encoding="utf-8"))["permissions"]["deny"]
+
+    assert run(fx.ctx, "guard", "--apply", "--apply-global")[0] == 0
+    full, full_agy = deny(settings_path), deny(cli_path)
+    assert any("My Drive/Diagnoser" in r for r in full)
+
+    toml = fx.ctx.machine_toml.read_text(encoding="utf-8")
+    fx.ctx.machine_toml.unlink()
+    code, out, err = run(fx.ctx, "guard", "--apply", "--apply-global")
+    assert code == 0, err
+    assert "earlier apply stay" in out
+    assert set(full) <= set(deny(settings_path)) and set(full_agy) <= set(deny(cli_path))
+    assert "PARTIAL" in (fx.ctx.guard_dir / "antigravity-app-rules.txt").read_text(encoding="utf-8")
+
+    # A config without a data_root says no more than a missing one.
+    fx.ctx.machine_toml.write_text(
+        "\n".join(line for line in toml.splitlines() if not line.startswith("data_root")) + "\n", encoding="utf-8")
+    assert fx.ctx.load().data_root is None
+    code, out, err = run(fx.ctx, "guard", "--apply", "--apply-global")
+    assert code == 0, err
+    assert set(full) <= set(deny(settings_path)) and set(full_agy) <= set(deny(cli_path))
+
+    # With the config back, the apply replaces our rules again: no stale or doubled entries.
+    fx.ctx.machine_toml.write_text(toml, encoding="utf-8")
+    assert run(fx.ctx, "guard", "--apply", "--apply-global")[0] == 0
+    assert deny(settings_path) == full and deny(cli_path) == full_agy
+
+
 # ---- hooks -------------------------------------------------------------------------
 
 

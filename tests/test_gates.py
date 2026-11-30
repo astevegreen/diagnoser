@@ -18,6 +18,7 @@ REAL_DATA = [
     ["context"],
     ["label"],
     ["brief", "show"],
+    ["brief", "questions"],
 ]
 
 
@@ -38,6 +39,14 @@ def test_portable_machine_refuses_real_data_commands_while_bitlocker_is_off(port
 def test_portable_machine_refuses_serve(portable_fx, monkeypatch):
     from diagnoser.serve import launcher
 
+    with pytest.raises(GateRefused):
+        launcher.serve(portable_fx.ctx, fixtures=False, opener_factory=lambda c, f: (lambda url: None), say=lambda s: None)
+
+
+def test_portable_machine_refuses_to_reopen_a_running_server(portable_fx, monkeypatch):
+    from diagnoser.serve import launcher
+
+    monkeypatch.setattr(launcher, "try_reopen", lambda lock: True)  # a real-mode server is already running
     with pytest.raises(GateRefused):
         launcher.serve(portable_fx.ctx, fixtures=False, opener_factory=lambda c, f: (lambda url: None), say=lambda s: None)
 
@@ -94,6 +103,22 @@ def test_a_virtual_drive_that_reports_nothing_doesnt_count(fx, bitlocker, monkey
     fx.cfg.data_root = Path(r"G:\My Drive\Diagnoser")
     bitlocker({"C:": 1, "G:": None})
     assert gates.encryption_status(fx.ctx, fx.cfg).ok
+
+
+def test_raw_roots_and_genome_reports_count(fx, bitlocker):
+    from pathlib import Path
+
+    fx.cfg.raw_roots = {"r1": Path(r"D:\Scans"), "r2": Path(r"G:\Shared Labs")}
+    fx.cfg.genome_reports = Path(r"E:\Genome\results\reports")
+    bitlocker({"C:": 1, "D:": 2, "E:": 1, "G:": None})
+    st = gates.encryption_status(fx.ctx, fx.cfg)
+    vols = {v.drive: v for v in st.volumes}
+    assert "raw root r1" in vols["D:"].roles and "Genome reports" in vols["E:"].roles
+    assert "D:" in {v.drive for v in st.problems}
+    assert not {"E:", "G:"} & {v.drive for v in st.problems}  # on, and virtual
+    bitlocker({"C:": 1, "D:": 1, "E:": 2, "G:": None})
+    problems = {v.drive for v in gates.encryption_status(fx.ctx, fx.cfg).problems}
+    assert "E:" in problems and "D:" not in problems
 
 
 def test_settings_gate_needs_both_and_a_date(fx):
