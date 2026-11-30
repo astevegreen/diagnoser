@@ -2,13 +2,14 @@
 
 import json
 import sqlite3
+import unicodedata
 
 import pytest
 from conftest import confirm_settings
 
 from diagnoser import query
 from diagnoser.errors import EXIT_REFUSED
-from diagnoser.fixtures import OWNER, SSN
+from diagnoser.fixtures import CLINIC, OWNER, SSN
 from diagnoser.inventory import sha256_file
 
 WRITES = [
@@ -21,7 +22,12 @@ WRITES = [
     "PRAGMA writable_schema = ON",
     "SELECT * FROM sqlite_master",
     "SELECT load_extension('x')",
+    "VACUUM INTO 'copy.db'",
 ]
+# A clinic and a clinician the identities file doesn't list, so the scrubber can't catch them:
+# only leaving `facility` and `clinician` out of READABLE keeps them in.
+CLINICIAN = "Dr Ottoline Brackwater"
+UNSCRUBBED = [CLINIC, unicodedata.normalize("NFD", CLINIC), CLINICIAN]
 
 
 @pytest.fixture
@@ -29,11 +35,14 @@ def qfx(fx, run):
     """The fixtures with a hand-made verified note that names the owner, rebuilt, and the settings confirmed."""
     folder = fx.data_root / "verified" / "pa"
     note = {"doc_id": "f" * 16, "source_kind": "digital", "doc_type": "visit_note", "doc_date": "2025-04-02", "pages": 1,
+            "facility": CLINIC, "clinician": CLINICIAN,
             "notes": [{"page": 1, "section": "plan", "text": f"seen with {OWNER}, ssn {SSN}, recheck in 3 months"}]}
     (folder / f"{'f' * 16}.json").write_text(json.dumps(note), encoding="utf-8")
     confirm_settings(fx)
     code, _, err = run(fx.ctx, "rebuild")
     assert code == 0, err
+    held = sqlite3.connect(fx.ctx.cache_db).execute("SELECT facility, clinician FROM documents WHERE doc_id = ?", ("f" * 16,)).fetchone()
+    assert held == (CLINIC, CLINICIAN)  # the cache holds them, so the tests below would see them if they were readable
     return fx
 
 
@@ -63,9 +72,16 @@ def test_one_statement_at_a_time(qfx, run):
     assert code == 2 and "one statement" in err
 
 
-def test_columns_left_out_read_as_null(qfx, run):
-    code, out, _ = run(qfx.ctx, "query", f"SELECT doc_id, facility, clinician, sha256 FROM documents WHERE doc_id = '{_vendor(qfx)}'")
-    assert code == 0 and out.splitlines()[1] == f"{_vendor(qfx)}\t\t\t"
+@pytest.mark.parametrize("doc", ["vendor", "f" * 16])
+def test_columns_left_out_read_as_null(qfx, run, doc):
+    doc_id = _vendor(qfx) if doc == "vendor" else doc
+    code, out, _ = run(qfx.ctx, "query", f"SELECT doc_id, facility, clinician, sha256 FROM documents WHERE doc_id = '{doc_id}'")
+    assert code == 0 and out.splitlines()[1] == f"{doc_id}\t\t\t"
+
+
+def test_a_where_on_a_column_left_out_matches_nothing(qfx, run):
+    code, out, _ = run(qfx.ctx, "query", "SELECT count(*) FROM documents WHERE clinician IS NOT NULL")
+    assert code == 0 and out.splitlines()[1] == "0"
 
 
 def test_rows_are_capped(qfx, run):
@@ -102,6 +118,8 @@ def test_doc_prints_one_document_as_json(qfx, run):
 def test_doc_scrubs_free_text(qfx, run):
     code, out, _ = run(qfx.ctx, "doc", "f" * 16)
     assert code == 0 and "recheck" in out and OWNER.split()[0] not in out and SSN not in out
+    assert not [s for s in UNSCRUBBED if s.lower() in out.lower()]
+    assert not {"facility", "clinician"} & set(json.loads(out))
 
 
 @pytest.mark.parametrize(("arg", "msg"), [("0" * 16, "no document"), ("NOT-AN-ID", "16 lowercase hex"), (None, "give a doc_id")])
@@ -129,6 +147,6 @@ def test_every_readable_table_reads_without_a_planted_string(qfx, run):
         code, out, err = run(qfx.ctx, "query", f"SELECT * FROM {table}", "--limit", "500")
         assert code == 0, (table, err)
         low = (out + err).lower()
-        for s in qfx.planted:
+        for s in [*qfx.planted, *UNSCRUBBED]:
             assert s.lower() not in low, (table, "a planted string was printed")
         assert str(qfx.base).lower() not in low

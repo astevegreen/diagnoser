@@ -54,6 +54,8 @@ READABLE: dict[str, tuple[str, ...]] = {
 }
 # The record tables `doc` prints, and the column naming the document in each.
 DOC_TABLES = ("lab_results", "conditions", "allergies", "imaging_studies", "notes", "follow_ups")
+# The order `doc` prints each table's rows in; `notes` has no id column, so it goes by page and section.
+_ORDER = {t: "id" for t in DOC_TABLES} | {"notes": "page, section"}
 
 
 def _authorizer(action, arg1, arg2, _db, _trigger):
@@ -103,6 +105,8 @@ def _cell(v, scrub: Scrubber) -> str:
         return ""
     if isinstance(v, bytes):
         return f"<{len(v)} bytes>"
+    if isinstance(v, (int, float)):
+        return str(v)  # numbers are never scrubbed (scrub.py): a lab value is not a phone number
     return scrub(str(v)).replace("\t", " ").replace("\r", " ").replace("\n", " ")
 
 
@@ -144,7 +148,7 @@ def document(db: Path, doc_id: str, scrub: Scrubber) -> dict:
         out = {k: _value(row[k], scrub) for k in row.keys() if row[k] is not None}
         for table in DOC_TABLES:
             tcols = [c for c in READABLE[table] if c not in ("doc_id", "profile_id")]
-            rows = conn.execute(f"SELECT {', '.join(tcols)} FROM {table} WHERE doc_id = ? ORDER BY rowid", (doc_id,)).fetchall()
+            rows = conn.execute(f"SELECT {', '.join(tcols)} FROM {table} WHERE doc_id = ? ORDER BY {_ORDER[table]}", (doc_id,)).fetchall()
             if rows:
                 out[table] = [{k: _value(r[k], scrub) for k in r.keys() if r[k] is not None} for r in rows]
         return out
