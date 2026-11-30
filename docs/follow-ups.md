@@ -57,3 +57,9 @@ What `.worktreeinclude` and the settings do, from the claude-code-guide answer (
 ## From M1 query and doc (30 Nov 2026)
 
 - [ ] **Free text in `events.payload`** is scrubbed for known identifiers and patterns on the way out, but an owner-typed note can name someone the identities file doesn't list (a clinician, a relative). If that matters, leave `payload` out of `READABLE` and add the event kinds' structured fields instead.
+
+## From M1 trends (30 Nov 2026)
+
+- [ ] **Closing a follow-up** when a later document answers it: the trends page lists every follow-up whose status is `open`, so the demo's "repeat the lipid panel" from 2024 stays open after the 2025 panel. Closing one (`closed_by_doc`, `reason`) is an owner action on the page; it is not built yet.
+- [ ] **Chart size:** each chart page inlines Plotly (about 4.8 MB), served locally, so it opens offline. If it feels slow, serve `plotly.min.js` once from `/static` with its hash in the chart's CSP.
+- [ ] **Dark theme for the chart page:** the trends list follows the page theme, the chart is always light (`plotly_white`).

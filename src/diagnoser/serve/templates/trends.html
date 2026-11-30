@@ -1,0 +1,72 @@
+{% extends "base.html" %}
+{% block title %}Trends · Diagnoser{% endblock %}
+{% block body %}
+<header>
+  <p><a href="/">← Diagnoser</a></p>
+  <h1>Trends</h1>
+  {% if mode == "fixtures" %}
+  <p class="banner fixtures">Synthetic fixtures: every name and number on this page is invented. No real data is open.</p>
+  {% endif %}
+  {% if cache and profiles | length > 1 %}
+  <p>Profile:{% for p in profiles %} {% if p == profile %}<strong><code>{{ p }}</code></strong>{% else %}<a href="/trends?profile={{ p }}"><code>{{ p }}</code></a>{% endif %}{% endfor %}</p>
+  {% endif %}
+</header>
+
+{% if not cache %}
+<section><p class="banner warn">There is no cache yet. Run <code>uv run diagnoser rebuild</code> in a terminal, then reload this page.</p></section>
+{% else %}
+
+<section id="tests">
+  <h2>Tests</h2>
+  {% if tests %}
+  <p class="muted">Each chart opens on its own page: the values in the standard unit, and the range printed with each result as dashed lines. A copy of one result in several documents is one point.</p>
+  <div class="scroll">
+  <table>
+    <tr><th>Test</th><th>Unit</th><th>Results</th><th>From</th><th>To</th><th>Latest</th></tr>
+    {% for t in tests %}
+    <tr>
+      <td><a href="/trends/{{ profile }}/{{ t.loinc }}.html" target="_blank" rel="noopener">{{ t.name }}</a> <span class="muted">{{ t.loinc }}</span></td>
+      <td>{{ t.unit }}</td><td>{{ t.points }}</td><td>{{ t.first }}</td><td>{{ t.last }}</td><td>{{ t.latest }}</td>
+    </tr>
+    {% endfor %}
+  </table>
+  </div>
+  {% else %}
+  <p class="muted">No results with a LOINC code, a standard unit and a collection date yet. Codes come from the map you confirm; units from the unit table.</p>
+  {% endif %}
+</section>
+
+<section id="follow-ups">
+  <h2>Open follow-ups</h2>
+  {% if follow_ups %}
+  <ul>
+    {% for f in follow_ups %}
+    <li>{{ f.text }} <span class="muted">{% if f.due_by %}by {{ f.due_by }} · {% endif %}from <code>{{ f.doc_id }}</code>{% if f.doc_date %}, {{ f.doc_date }}{% endif %}</span></li>
+    {% endfor %}
+  </ul>
+  {% else %}
+  <p class="muted">None open.</p>
+  {% endif %}
+</section>
+
+<section id="timeline">
+  <h2>Timeline</h2>
+  {% if timeline %}
+  <div class="scroll">
+  <table>
+    <tr><th>Date</th><th>Document</th><th>Type</th><th>Source</th><th>Status</th><th>Results</th><th>Follow-ups</th></tr>
+    {% for d in timeline %}
+    <tr>
+      <td>{{ d.doc_date }}</td><td><code>{{ d.doc_id }}</code></td><td>{{ (d.doc_type or "") | replace("_", " ") }}</td>
+      <td>{{ (d.source_kind or "") | replace("_", " ") }}</td><td>{{ d.status }}</td>
+      <td>{{ d.labs }}{% if d.dups %} <span class="muted">(+{{ d.dups }} already counted)</span>{% endif %}</td><td>{{ d.follow_ups or "" }}</td>
+    </tr>
+    {% endfor %}
+  </table>
+  </div>
+  {% else %}
+  <p class="muted">No dated documents yet.</p>
+  {% endif %}
+</section>
+{% endif %}
+{% endblock %}
