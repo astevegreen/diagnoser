@@ -21,7 +21,7 @@ def no_network(monkeypatch):
 
 def test_two_rebuilds_give_identical_dump_hashes(fx, no_network):
     counts, _ = run_rebuild(fx.ctx, fx.cfg)
-    assert counts == {"profiles": 2, "documents": 5, "events": 2}
+    assert {k: counts[k] for k in ("profiles", "documents", "events")} == {"profiles": 2, "documents": 5, "events": 2}
     first = dump_hash(fx.ctx.cache_db)
     run_rebuild(fx.ctx, fx.cfg)
     assert dump_hash(fx.ctx.cache_db) == first
@@ -47,7 +47,7 @@ def test_stray_tmp_files_are_not_read_as_events(fx):
     for p in (events / "stray.tmp", events / "pa" / "stray.tmp", events / "pa" / "2025-03" / "stray.tmp"):
         p.write_text("{}\n", encoding="utf-8")
     counts, _ = run_rebuild(fx.ctx, fx.cfg)
-    assert counts == {"profiles": 2, "documents": 5, "events": 2}
+    assert {k: counts[k] for k in ("profiles", "documents", "events")} == {"profiles": 2, "documents": 5, "events": 2}
     assert dump_hash(fx.ctx.cache_db) == clean
 
 
@@ -62,4 +62,93 @@ def test_bad_event_line_is_reported_without_content(fx):
 def test_cli_rebuild_prints_counts(fx, run):
     code, out, err = run(fx.ctx, "rebuild")
     assert code == 0, err
-    assert "2 profile(s), 5 document(s), 2 event(s)" in out
+    assert "2 profile(s), 5 document(s), 2 event(s), 4 record(s)" in out
+
+
+# ---- the §5.1 record tables (records.py) -------------------------------------------
+
+import json
+import sqlite3
+
+from diagnoser.records import RECORD_COLUMNS
+
+
+def _rows(db, sql):
+    conn = sqlite3.connect(f"file:{db.as_posix()}?mode=ro", uri=True)
+    try:
+        return conn.execute(sql).fetchall()
+    finally:
+        conn.close()
+
+
+def _verified_path(fx):
+    return next((fx.data_root / "verified" / "pa").glob("[0-9a-f]*.json"))
+
+
+def test_rebuild_loads_verified_records(fx, no_network):
+    counts, _ = run_rebuild(fx.ctx, fx.cfg)
+    assert counts["lab_results"] == 3 and counts["follow_ups"] == 1
+    db = fx.ctx.cache_db
+    labs = _rows(db, "SELECT analyte_raw, value_num, comparator, ref_high FROM lab_results ORDER BY id")
+    assert labs[1] == ("LDL cholesterol", 112.0, None, 100.0)
+    (status, verified_at, extractor), = _rows(db, "SELECT status, verified_at, extractor_version FROM documents WHERE status = 'verified'")
+    assert (status, extractor) == ("verified", "fixture") and verified_at
+    assert _rows(db, "SELECT status FROM follow_ups") == [("open",)]
+
+
+def test_every_record_table_loads_and_rebuilds_identically(fx, no_network):
+    """One item in every table, with the profile filled in for conditions and allergies."""
+    path = _verified_path(fx)
+    v = json.loads(path.read_text(encoding="utf-8"))
+    v |= {
+        "conditions": [{"label": "Achilles tendinitis", "icd10": "M76.60", "status": "active", "onset": "2025-02", "page": 1}],
+        "allergies": [{"substance": "penicillin", "reaction": "hives", "basis": "clinician", "page": 1}],
+        "imaging_studies": [{"page": 1, "modality": "US", "region": "ankle", "impression": "tendon thickening"}],
+        "notes": [{"page": 1, "section": "assessment", "text": "Synthetic narrative."}],
+    }
+    path.write_text(json.dumps(v), encoding="utf-8")
+    counts, _ = run_rebuild(fx.ctx, fx.cfg)
+    assert all(counts[t] >= 1 for t in RECORD_COLUMNS)
+    db = fx.ctx.cache_db
+    assert _rows(db, "SELECT p.token FROM conditions c JOIN profiles p USING (profile_id)") == [("pa",)]
+    assert _rows(db, "SELECT p.token FROM allergies a JOIN profiles p USING (profile_id)") == [("pa",)]
+    first = dump_hash(db)
+    run_rebuild(fx.ctx, fx.cfg)
+    assert dump_hash(db) == first
+
+
+def test_loading_is_idempotent(fx, no_network):
+    """Rebuild replaces the cache: a second run neither adds rows nor changes ids."""
+    run_rebuild(fx.ctx, fx.cfg)
+    before = _rows(fx.ctx.cache_db, "SELECT id, doc_id, analyte_raw FROM lab_results ORDER BY id")
+    run_rebuild(fx.ctx, fx.cfg)
+    assert _rows(fx.ctx.cache_db, "SELECT id, doc_id, analyte_raw FROM lab_results ORDER BY id") == before
+
+
+@pytest.mark.parametrize(
+    "change, needle",
+    [
+        (lambda v: v.update(results=[]), "unknown key `results`"),
+        (lambda v: v["lab_results"][0].update(value="5.4"), "unknown key `value`"),
+        (lambda v: v["lab_results"][0].pop("analyte_raw"), "no `analyte_raw`"),
+        (lambda v: v["lab_results"][0].update(unit_raw={"x": 1}), "nested value"),
+        (lambda v: v.update(doc_id="0" * 16), "different doc_id"),
+    ],
+)
+def test_a_malformed_verified_document_is_refused_by_key_not_value(fx, change, needle):
+    path = _verified_path(fx)
+    v = json.loads(path.read_text(encoding="utf-8"))
+    change(v)
+    path.write_text(json.dumps(v), encoding="utf-8")
+    with pytest.raises(UserError) as exc:
+        run_rebuild(fx.ctx, fx.cfg)
+    assert needle in str(exc.value)
+    assert "5.4" not in str(exc.value)
+
+
+def test_the_same_doc_in_two_profiles_is_refused(fx):
+    path = _verified_path(fx)
+    (fx.data_root / "verified" / "pb").mkdir()
+    (fx.data_root / "verified" / "pb" / path.name).write_bytes(path.read_bytes())
+    with pytest.raises(UserError, match="more than one profile"):
+        run_rebuild(fx.ctx, fx.cfg)
