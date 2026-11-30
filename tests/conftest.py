@@ -70,3 +70,14 @@ def confirm_settings(fx):
     cfg.agent_settings.antigravity_telemetry_off = True
     cfg.agent_settings.confirmed_at = "2026-11-29T12:00:00+00:00"
     fx.ctx.save(cfg)
+
+
+@pytest.fixture(autouse=True)
+def no_real_transcriber(monkeypatch):
+    """No test may reach Gemini: building a real client fails. Tests pass their own fake client."""
+    from diagnoser import transcribe
+
+    def refuse(api_key):
+        raise AssertionError("a test tried to build the real Gemini client")
+
+    monkeypatch.setattr(transcribe, "_make_client", refuse)
