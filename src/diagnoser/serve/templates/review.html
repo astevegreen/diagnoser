@@ -34,8 +34,8 @@
       </div>
 
       <h2>Lab results</h2>
-      {% if first_check is not none %}
-      <p class="banner warn">{{ labs | selectattr("checks") | list | length }} row(s) need a look: they are marked, and the first has the cursor.</p>
+      {% if flagged %}
+      <p class="banner warn">{{ flagged }} row(s) need a look: they are marked, and the first has the cursor.</p>
       {% endif %}
       {% for lab in labs %}
       <fieldset class="lab{% if lab.checks %} flagged{% endif %}" id="lab-{{ lab.i }}">
@@ -43,7 +43,7 @@
         {% if lab.checks %}<ul class="checks">{% for c in lab.checks %}<li>{{ c }}</li>{% endfor %}</ul>{% endif %}
         <div class="grid">
           <label>Test <input name="lab-{{ lab.i }}-analyte_raw" value="{{ lab["values"].analyte_raw }}"></label>
-          <label>Value <input name="lab-{{ lab.i }}-value_raw" value="{{ lab["values"].value_raw }}"{% if lab.i == first_check %} autofocus{% endif %}></label>
+          <label>Value <input name="lab-{{ lab.i }}-value_raw" value="{{ lab["values"].value_raw }}"{% if focus == "lab-" ~ lab.i ~ "-value_raw" %} autofocus{% endif %}></label>
           <label>Unit <input name="lab-{{ lab.i }}-unit_raw" value="{{ lab["values"].unit_raw }}"></label>
           <label>Range <input name="lab-{{ lab.i }}-ref_text" value="{{ lab["values"].ref_text }}"></label>
           <label>Flag <input name="lab-{{ lab.i }}-flag" value="{{ lab["values"].flag }}" size="3"></label>
@@ -65,13 +65,13 @@
           {% for f in group.fields %}
           {% set name = group.prefix ~ "-" ~ row.i ~ "-" ~ f %}
           {% if f in long_fields %}
-          <label class="long">{{ field_labels[f] }} <textarea name="{{ name }}" rows="3">{{ row["values"][f] }}</textarea></label>
+          <label class="long">{{ field_labels[f] }} <textarea name="{{ name }}" rows="3"{% if name == focus %} autofocus{% endif %}>{{ row["values"][f] }}</textarea></label>
           {% elif f == "basis" %}
-          <label>{{ field_labels[f] }} <select name="{{ name }}">
+          <label>{{ field_labels[f] }} <select name="{{ name }}"{% if name == focus %} autofocus{% endif %}>
             {% set vals = ["", "test", "clinician", "self"] %}{% if row["values"][f] not in vals %}{% set vals = vals + [row["values"][f]] %}{% endif %}{% for b in vals %}<option value="{{ b }}"{% if row["values"][f] == b %} selected{% endif %}>{{ b or "not stated" }}</option>{% endfor %}
           </select></label>
           {% else %}
-          <label>{{ field_labels[f] }} <input name="{{ name }}" value="{{ row["values"][f] }}"{% if f == "due_by" %} placeholder="YYYY-MM-DD"{% endif %}></label>
+          <label>{{ field_labels[f] }} <input name="{{ name }}" value="{{ row["values"][f] }}"{% if name == focus %} autofocus{% endif %}{% if f == "due_by" %} placeholder="YYYY-MM-DD"{% endif %}></label>
           {% endif %}
           {% endfor %}
         </div>

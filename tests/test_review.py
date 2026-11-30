@@ -1,6 +1,7 @@
 """The review screen (PLAN §6 M1 review): staged documents are verified one per screen, on the page."""
 
 import json
+import re
 import sqlite3
 
 import pytest
@@ -228,10 +229,10 @@ def test_a_page_image_is_served_only_for_a_staged_document(rfx):
 
 OTHERS = {
     "conditions": [{"label": "Hypothyroidism", "icd10": "E03.9", "status": "active", "page": 1}],
-    "allergies": [{"substance": "Penicillin", "reaction": "rash", "basis": "clinician", "page": 1}],
+    "allergies": [{"substance": "Penicillin", "rxcui": "7980", "reaction": "rash", "basis": "clinician", "page": 1}],
     "imaging_studies": [{"page": 1, "modality": "Ultrasound", "region": "thyroid", "impression": "No nodules."}],
     "notes": [{"page": 1, "section": "Comment", "text": "Fasting sample."}, {"page": 1, "text": "Lab copy."}],
-    "follow_ups": [{"page": 1, "text": "Repeat TSH in six weeks.", "due_by": "2025-04-25"}],
+    "follow_ups": [{"page": 1, "text": "Repeat TSH in six weeks.", "due_by": "2025-04-25", "status": "open"}],
 }
 
 
@@ -276,7 +277,8 @@ def test_verify_keeps_the_edits_and_drops_in_every_table(ofx):
     assert rec["conditions"] == [{"label": "Hypothyroidism", "icd10": "E03.9", "status": "resolved", "page": 1}]
     assert rec["allergies"][0]["reaction"] == "hives" and rec["allergies"][0]["page"] == 1
     assert [n["text"] for n in rec["notes"]] == ["Fasting sample."]
-    assert rec["follow_ups"] == [{"page": 1, "text": "Repeat TSH in six weeks.", "due_by": "2025-05-02"}]
+    assert rec["follow_ups"] == [{"page": 1, "text": "Repeat TSH in six weeks.", "due_by": "2025-05-02", "status": "open"}]
+    assert rec["allergies"][0]["rxcui"] == "7980"  # columns the owner does not type are kept
     assert rec["imaging_studies"] == OTHERS["imaging_studies"]
     assert ev["edits"] == 4  # three fields and one dropped row, counted, never quoted
 
@@ -321,3 +323,15 @@ def test_an_odd_basis_from_the_reading_stays_visible_until_fixed(ofx):
     path.write_text(json.dumps(staging), encoding="utf-8")
     r = _client(ofx).get(f"/review/pa/{_id(ofx, 'letterhead')}")
     assert '<option value="doctor" selected>' in r.text
+
+
+def test_a_check_on_another_table_is_counted_and_gets_the_cursor(ofx):
+    path = review.staging_path(ofx.data_root, "pa", _id(ofx, "letterhead"))
+    staging = json.loads(path.read_text(encoding="utf-8"))
+    staging["checks"] = [c for c in staging["checks"] if c["table"] != "lab_results"]
+    path.write_text(json.dumps(staging), encoding="utf-8")
+    m = review.screen(ofx.data_root, "pa", _id(ofx, "letterhead"))
+    assert (m["flagged"], m["focus"], m["first_check"]) == (1, "fu-0-text", None)
+    r = _client(ofx).get(f"/review/pa/{_id(ofx, 'letterhead')}")
+    assert "1 row(s) need a look" in r.text and r.text.count("autofocus") == 1
+    assert re.search(r'<textarea name="fu-0-text" rows="3" autofocus>', r.text)

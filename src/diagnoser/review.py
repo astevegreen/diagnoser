@@ -170,11 +170,25 @@ def screen(root: Path, profile: str, doc_id: str) -> dict:
         "source_kind": rec.get("source_kind"), "quality": rec.get("quality"), "pages": rec.get("pages") or 1,
         "labs": labs,
         "first_check": next((lab["i"] for lab in labs if lab["checks"]), None),
+        "flagged": sum(1 for lab in labs if lab["checks"]) + sum(1 for g in others for r in g["rows"] if r["checks"]),
+        "focus": _focus(labs, others),
         "others": others, "field_labels": FIELD_LABELS, "long_fields": LONG_FIELDS,
         "has_draft": bool(draft),
         "position": here + 1, "total": len(q),
         "next": q[here + 1] if 0 <= here < len(q) - 1 else None,
     }
+
+
+def _focus(labs: list[dict], others: list[dict]) -> str | None:
+    """The form field that gets the cursor: the first checked row's value in any table, in screen order."""
+    for lab in labs:
+        if lab["checks"]:
+            return f"lab-{lab['i']}-value_raw"
+    for g in others:
+        for r in g["rows"]:
+            if r["checks"]:
+                return f"{g['prefix']}-{r['i']}-{g['fields'][0]}"
+    return None
 
 
 def _tables() -> dict[str, tuple[str, tuple[str, ...]]]:
