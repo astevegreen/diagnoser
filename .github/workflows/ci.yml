@@ -1,0 +1,53 @@
+name: CI
+
+on:
+  push:
+    branches: ["main"]
+  pull_request:
+    branches: ["main"]
+
+concurrency:
+  # Pull requests share one group per branch, so a newer push cancels the older run. Every other
+  # event gets its own group per commit: GitHub also drops a *pending* run when a newer one joins
+  # its group, so a shared main group would leave the middle of three quick pushes unverified.
+  group: ci-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  # The "Protect main" ruleset requires this job by name: keep it `test`.
+  test:
+    # Windows, like both of the owner's machines: the guard, winsys and keystore tests run only there
+    # (`windows_only` in tests/conftest.py), and the guard matches Windows path forms.
+    runs-on: windows-latest
+    # Runs take a few minutes; the limit stops a hung run early instead of after six hours.
+    timeout-minutes: 20
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7.6.0
+        with:
+          enable-cache: true
+
+      - name: Set up Python 3.12
+        run: uv python install 3.12
+
+      - name: Install dependencies
+        run: uv sync --frozen --python 3.12
+
+      - name: Run unit tests
+        run: uv run --frozen --python 3.12 python -m pytest tests/ -v
+
+      # tools/ uses import.meta.main, which needs Node 24 or later.
+      - name: Set up Node 24
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24
+
+      - name: Run tool and hook tests
+        # Node 24 reads a bare folder as a module path, so name the test files; node expands the glob.
+        run: node --test "tools/**/*.test.mjs"
