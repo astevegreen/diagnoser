@@ -1,12 +1,14 @@
 """The review screen (PLAN §6 M1 review): staged documents are verified one per screen, on the page."""
 
 import json
+import re
 import sqlite3
 
 import pytest
 from fastapi.testclient import TestClient
 
 from diagnoser import inventory, review
+from diagnoser.errors import UserError
 from diagnoser.fixtures import DEMO_RECORDINGS, OWNER, stage_review_demo
 from diagnoser.inventory import sha256_file
 from diagnoser.rebuild import build
@@ -221,3 +223,115 @@ def test_a_badly_named_staging_file_stays_out_of_the_queue(rfx):
 def test_a_page_image_is_served_only_for_a_staged_document(rfx):
     c = _client(rfx)
     assert c.get(f"/review/pb/{_id(rfx, 'letterhead')}/page/1.png").status_code == 404  # another profile's folder
+
+
+# ---- every table on the screen (PLAN §6 M1.3 "every field is confirmed") -------------
+
+OTHERS = {
+    "conditions": [{"label": "Hypothyroidism", "icd10": "E03.9", "status": "active", "page": 1}],
+    "allergies": [{"substance": "Penicillin", "rxcui": "7980", "reaction": "rash", "basis": "clinician", "page": 1}],
+    "imaging_studies": [{"page": 1, "modality": "Ultrasound", "region": "thyroid", "impression": "No nodules."}],
+    "notes": [{"page": 1, "section": "Comment", "text": "Fasting sample."}, {"page": 1, "text": "Lab copy."}],
+    "follow_ups": [{"page": 1, "text": "Repeat TSH in six weeks.", "due_by": "2025-04-25", "status": "open"}],
+}
+
+
+@pytest.fixture
+def ofx(rfx):
+    """The letterhead panel staged with one or two rows in every other table."""
+    path = review.staging_path(rfx.data_root, "pa", _id(rfx, "letterhead"))
+    staging = json.loads(path.read_text(encoding="utf-8"))
+    staging["record"] |= OTHERS
+    staging.setdefault("checks", []).append({"table": "follow_ups", "index": 0, "page": 1, "kind": "test_name_not_on_page"})
+    path.write_text(json.dumps(staging), encoding="utf-8")
+    return rfx
+
+
+def _full_form(model, **changes):
+    form = _form(model)
+    for group in model["others"]:
+        for row in group["rows"]:
+            form |= {f"{group['prefix']}-{row['i']}-{f}": v for f, v in row["values"].items()}
+    return form | changes
+
+
+def test_every_table_gets_editable_rows_with_its_checks(ofx):
+    m = review.screen(ofx.data_root, "pa", _id(ofx, "letterhead"))
+    groups = {g["table"]: g for g in m["others"]}
+    assert list(groups) == list(review.OTHER_TABLES)
+    assert groups["conditions"]["rows"][0]["values"] == {"label": "Hypothyroidism", "icd10": "E03.9", "status": "active", "onset": ""}
+    assert len(groups["notes"]["rows"]) == 2 and groups["follow_ups"]["rows"][0]["checks"] == ["the test name isn't on the page"]
+    r = _client(ofx).get(f"/review/pa/{_id(ofx, 'letterhead')}")
+    assert r.status_code == 200 and "<script" not in r.text and "Also read" not in r.text
+    for name in ("cond-0-label", "allergy-0-basis", "img-0-impression", "note-1-text", "fu-0-due_by", "fu-0-drop"):
+        assert f'name="{name}"' in r.text
+    assert "<textarea" in r.text and "Repeat TSH in six weeks." in r.text
+
+
+def test_verify_keeps_the_edits_and_drops_in_every_table(ofx):
+    doc = _id(ofx, "letterhead")
+    m = review.screen(ofx.data_root, "pa", doc)
+    form = _full_form(m, **{"cond-0-status": "resolved", "allergy-0-reaction": "hives", "note-1-drop": "on", "fu-0-due_by": "2025-05-02"})
+    ev = review.verify(ofx.data_root, "pa", doc, form, "desktop", now="2026-11-30T10:00:00Z")
+    rec = json.loads(review.verified_path(ofx.data_root, "pa", doc).read_text(encoding="utf-8"))
+    assert rec["conditions"] == [{"label": "Hypothyroidism", "icd10": "E03.9", "status": "resolved", "page": 1}]
+    assert rec["allergies"][0]["reaction"] == "hives" and rec["allergies"][0]["page"] == 1
+    assert [n["text"] for n in rec["notes"]] == ["Fasting sample."]
+    assert rec["follow_ups"] == [{"page": 1, "text": "Repeat TSH in six weeks.", "due_by": "2025-05-02", "status": "open"}]
+    assert rec["allergies"][0]["rxcui"] == "7980"  # columns the owner does not type are kept
+    assert rec["imaging_studies"] == OTHERS["imaging_studies"]
+    assert ev["edits"] == 4  # three fields and one dropped row, counted, never quoted
+
+
+def test_dropping_every_row_of_a_table_leaves_it_out(ofx):
+    doc = _id(ofx, "letterhead")
+    m = review.screen(ofx.data_root, "pa", doc)
+    review.verify(ofx.data_root, "pa", doc, _full_form(m, **{"img-0-drop": "on"}), "desktop")
+    assert "imaging_studies" not in json.loads(review.verified_path(ofx.data_root, "pa", doc).read_text(encoding="utf-8"))
+
+
+@pytest.mark.parametrize("change, words", [
+    ({"cond-0-label": " "}, "conditions row 1 has no condition"),
+    ({"allergy-0-substance": ""}, "allergies row 1 has no substance"),
+    ({"note-0-text": ""}, "notes row 1 has no text"),
+    ({"img-0-modality": "", "img-0-region": "", "img-0-impression": ""}, "imaging studies row 1 is empty"),
+    ({"fu-0-due_by": "25/04/2025"}, "the due date isn't YYYY-MM-DD"),
+    ({"allergy-0-basis": "doctor"}, "the basis is test, clinician or self"),
+])
+def test_a_row_that_breaks_its_table_rules_is_refused(ofx, change, words):
+    doc = _id(ofx, "letterhead")
+    m = review.screen(ofx.data_root, "pa", doc)
+    with pytest.raises(UserError, match=words):
+        review.verify(ofx.data_root, "pa", doc, _full_form(m, **change), "desktop")
+    assert not review.verified_path(ofx.data_root, "pa", doc).exists()
+
+
+def test_a_draft_keeps_the_other_tables_too(ofx):
+    doc = _id(ofx, "letterhead")
+    m = review.screen(ofx.data_root, "pa", doc)
+    review.save_draft(ofx.data_root, "pa", doc, _full_form(m, **{"cond-0-onset": "2019", "note-0-drop": "on", "zz-0-text": "x"}))
+    again = {g["table"]: g for g in review.screen(ofx.data_root, "pa", doc)["others"]}
+    assert again["conditions"]["rows"][0]["values"]["onset"] == "2019" and again["notes"]["rows"][0]["drop"]
+    saved = json.loads(review.staging_path(ofx.data_root, "pa", doc).read_text(encoding="utf-8"))["review"]["draft"]
+    assert "zz-0-text" not in saved
+
+
+def test_an_odd_basis_from_the_reading_stays_visible_until_fixed(ofx):
+    path = review.staging_path(ofx.data_root, "pa", _id(ofx, "letterhead"))
+    staging = json.loads(path.read_text(encoding="utf-8"))
+    staging["record"]["allergies"][0]["basis"] = "doctor"
+    path.write_text(json.dumps(staging), encoding="utf-8")
+    r = _client(ofx).get(f"/review/pa/{_id(ofx, 'letterhead')}")
+    assert '<option value="doctor" selected>' in r.text
+
+
+def test_a_check_on_another_table_is_counted_and_gets_the_cursor(ofx):
+    path = review.staging_path(ofx.data_root, "pa", _id(ofx, "letterhead"))
+    staging = json.loads(path.read_text(encoding="utf-8"))
+    staging["checks"] = [c for c in staging["checks"] if c["table"] != "lab_results"]
+    path.write_text(json.dumps(staging), encoding="utf-8")
+    m = review.screen(ofx.data_root, "pa", _id(ofx, "letterhead"))
+    assert (m["flagged"], m["focus"], m["first_check"]) == (1, "fu-0-text", None)
+    r = _client(ofx).get(f"/review/pa/{_id(ofx, 'letterhead')}")
+    assert "1 row(s) need a look" in r.text and r.text.count("autofocus") == 1
+    assert re.search(r'<textarea name="fu-0-text" rows="3" autofocus>', r.text)
