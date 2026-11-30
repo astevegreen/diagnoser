@@ -1,0 +1,127 @@
+"""The local OCR engine for scans (PLAN §3): RapidOCR, which the owner picked in M1.0's benchmark.
+
+In M1.3 it reads the numbers on a scan as an independent check on Gemini. It runs in this process
+with network connections refused (`no_network`); the wheel ships its models, so nothing is
+downloaded. Its words are real data: callers print counts only (PLAN §4.5).
+"""
+
+from __future__ import annotations
+
+import contextlib
+import re
+import socket
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Iterator
+
+DPI = 300  # pages are rendered at this resolution before they are read
+
+# A number as a lab report prints it: an optional comparison sign, digits, decimal or
+# thousands separators, an optional percent sign. "(4.0-5.6)" holds two numbers.
+NUMBER = re.compile(r"[<>≤≥]?\d+(?:[.,]\d+)*%?")
+
+Box = tuple[float, float, float, float]  # x0, y0, x1, y1 in page-image pixels
+
+
+@dataclass(frozen=True)
+class Word:
+    text: str
+    conf: float
+    box: Box
+
+
+class RapidOCREngine:
+    name = "rapidocr"
+
+    def __init__(self) -> None:
+        self._ocr = None
+
+    @staticmethod
+    def installed() -> str | None:
+        """The installed version, or None; cheap enough for doctor."""
+        from importlib.metadata import PackageNotFoundError, version
+
+        try:
+            return version("rapidocr")
+        except PackageNotFoundError:
+            return None
+
+    def version(self) -> str:
+        return self.installed() or "?"
+
+    def read(self, png: Path) -> list[Word]:
+        if self._ocr is None:
+            from rapidocr import RapidOCR
+
+            # max_side_len keeps a 300 dpi A4 page from being shrunk.
+            self._ocr = RapidOCR(params={
+                "Global.log_level": "error", "Global.return_word_box": True, "Global.max_side_len": 4000,
+            })
+        return rapid_words(self._ocr(str(png)))
+
+
+def _quad_box(quad) -> Box:
+    xs, ys = [float(p[0]) for p in quad], [float(p[1]) for p in quad]
+    return (min(xs), min(ys), max(xs), max(ys))
+
+
+def rapid_words(res) -> list[Word]:
+    """RapidOCR's word boxes, line by line; a line without usable word boxes (they can be
+    empty tuples) counts as one word with the line's box."""
+    def seq(name: str) -> list:  # numpy arrays have no truth value, so no `or ()`
+        value = getattr(res, name, None)
+        return [] if value is None else list(value)
+
+    lines = list(zip(seq("boxes"), seq("txts"), seq("scores")))
+    per_line = seq("word_results")
+    words: list[Word] = []
+    for i in range(max(len(lines), len(per_line))):
+        found = []
+        for item in per_line[i] if i < len(per_line) else ():
+            if isinstance(item, (tuple, list)) and len(item) == 3 and str(item[0]).strip() and len(item[2]) >= 2:
+                found.append(Word(str(item[0]), float(item[1]), _quad_box(item[2])))
+        if not found and i < len(lines) and str(lines[i][1]).strip():
+            quad, text, score = lines[i]
+            found = [Word(str(text), float(score), _quad_box(quad))]
+        words += found
+    return words
+
+
+class NetworkBlocked(RuntimeError):
+    pass
+
+
+@contextlib.contextmanager
+def no_network() -> Iterator[None]:
+    """The engine runs on real pages offline: any socket connection in this process fails."""
+
+    def refuse(*a, **k):
+        raise NetworkBlocked("the OCR engine tried to use the network")
+
+    saved = (socket.socket.connect, socket.socket.connect_ex, socket.create_connection, socket.getaddrinfo)
+    socket.socket.connect = refuse  # type: ignore[method-assign]
+    socket.socket.connect_ex = refuse  # type: ignore[method-assign]
+    socket.create_connection = refuse  # type: ignore[assignment]
+    socket.getaddrinfo = refuse  # type: ignore[assignment]
+    try:
+        yield
+    finally:
+        socket.socket.connect, socket.socket.connect_ex, socket.create_connection, socket.getaddrinfo = saved  # type: ignore[method-assign]
+
+
+@dataclass(frozen=True)
+class Number:
+    text: str
+    box: Box
+
+
+def numbers(words: list[Word]) -> list[Number]:
+    """Every number in the words, with its share of the word's box."""
+    out = []
+    for w in words:
+        n = len(w.text)
+        x0, y0, x1, y1 = w.box
+        for m in NUMBER.finditer(w.text):
+            a, b = m.start() / n, m.end() / n
+            out.append(Number(m.group(), (x0 + (x1 - x0) * a, y0, x0 + (x1 - x0) * b, y1)))
+    return out

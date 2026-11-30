@@ -37,6 +37,20 @@ def test_backup_round_trip(keyed, tmp_path):
     assert len(list(dest.iterdir())) == 2
 
 
+def test_backup_leaves_out_excluded_folders(keyed, tmp_path):
+    fx, cfg, secret = keyed
+    excluded = fx.files["nfd"].parent  # an NFD folder name, matched in NFC
+    root_token, root = next((t, r) for t, r in cfg.raw_roots.items() if excluded.is_relative_to(r))
+    rel = excluded.relative_to(root).as_posix()
+    cfg.exclude = [excluded]
+    dest = tmp_path / "usb"
+    dest.mkdir()
+    run_backup(fx.ctx, cfg, dest)
+    names = decrypt_listing(next(dest.iterdir()), secret)
+    assert any(n.startswith(f"raw/{root_token}/") for n in names)  # the rest of that root is still there
+    assert not any(n.startswith(f"raw/{root_token}/{rel}/") for n in names)
+
+
 def test_backup_refuses_while_inbox_holds_unimported_files(keyed, tmp_path):
     fx, cfg, _ = keyed
     (fx.data_root / "inbox" / "Garmin export.zip").write_bytes(b"PK")

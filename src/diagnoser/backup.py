@@ -2,7 +2,8 @@
 
 - It runs `import` first and refuses while unimported files sit in inbox/.
   (M0 has no importers yet, so any import candidate makes it refuse.)
-- It covers the raw roots plus private/, staging/, verified/, events/,
+- It covers the raw roots, less the `[inventory] exclude` paths (files that belong
+  to no one in Diagnoser), plus private/, staging/, verified/, events/,
   differentials/, imports/, inbox/, exports/ and mappings/. The cache and
   refcache/ are rebuilt, not backed up.
 - The archive is built and encrypted in memory, so no plaintext copy touches a disk.
@@ -55,7 +56,7 @@ def _members(cfg: MachineConfig) -> list[tuple[str, Path]]:
     for token, root in sorted(cfg.raw_roots.items()):
         if not root.is_dir():
             raise UserError(f"backup refused: raw root {token} isn't reachable")
-        out += [(f"raw/{token}/{rel}", p) for rel, p in iter_files(root)]
+        out += [(f"raw/{token}/{rel}", p) for rel, p in iter_files(root, cfg.exclude)]
     for folder in BACKED_UP:
         out += [(f"data/{folder}/{rel}", p) for rel, p in iter_files(cfg.data_root / folder)]
     return out

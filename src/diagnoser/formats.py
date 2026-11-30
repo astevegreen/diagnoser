@@ -21,7 +21,7 @@ from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 
 from diagnoser.layout import is_junk, iter_files
-from diagnoser.paths import nfc
+from diagnoser.paths import is_within, nfc
 
 MAX_JSON_BYTES = 20 << 20
 MAX_KEYS = 40
@@ -144,8 +144,11 @@ def _from_entries(listing: Listing, entries, *, by_name: bool = False) -> Listin
     return listing
 
 
-def _folder_entries(base: Path):
+def _folder_entries(base: Path, exclude: list[Path] | None = None):
     for rel, path in iter_files(base):
+        if exclude and any(is_within(path, x) for x in exclude):
+            continue  # [inventory] exclude: another person's files are never read
+
         def read(n, p=path):
             with open(p, "rb") as fh:
                 return fh.read() if n is None else fh.read(n)
@@ -171,10 +174,10 @@ def describe_folder(title: str, base: Path) -> Listing:
     return _from_entries(Listing(title), _folder_entries(base))
 
 
-def describe_genome(reports: Path | None) -> Listing | None:
+def describe_genome(reports: Path | None, exclude: list[Path] | None = None) -> Listing | None:
     if reports is None or not reports.is_dir():
         return None
-    return _from_entries(Listing("Genome reports"), _folder_entries(reports), by_name=True)
+    return _from_entries(Listing("Genome reports"), _folder_entries(reports, exclude), by_name=True)
 
 
 def describe_inbox(data_root: Path) -> list[Listing]:

@@ -34,7 +34,6 @@ ALLOWLIST: dict[str, tuple[str, str]] = {
     "shortcut": ("M0", "create the desktop shortcut that opens the page"),
     "set-gemini-key": ("M0", "store the Gemini API key in the system keyring (your own terminal only)"),
     "inventory": ("M1", "hash, count and classify the raw roots' files into private/inventory.json"),
-    "ocr-bench": ("M1", "run Tesseract and RapidOCR on the scan pages chosen on the page, offline"),
     "extract": ("M1", "extract raw pages into staging (not yet available)"),
     "import": ("M1", "import files dropped in inbox/ (not yet available)"),
     "query": ("M1", "read-only queries of the cache (not yet available)"),
@@ -156,7 +155,7 @@ def cmd_inventory(ctx: Context, args, out: _Out) -> int:
         out(line)
 
     text = inventory.details(rep)
-    listings = [x for x in [formats.describe_genome(cfg.genome_reports), *formats.describe_inbox(cfg.data_root)] if x]
+    listings = [x for x in [formats.describe_genome(cfg.genome_reports, cfg.exclude), *formats.describe_inbox(cfg.data_root)] if x]
     for listing in listings:
         text += f"\n{listing.title}:\n" + "\n".join(listing.lines) + "\n"
     genome = next((x for x in listings if x.title == "Genome reports"), None)
@@ -168,16 +167,6 @@ def cmd_inventory(ctx: Context, args, out: _Out) -> int:
         out(f"  inbox/: {len(exports)} export(s) listed, {files} file(s) inside, {sum(x.headers for x in exports)} header(s) recorded.")
     log = _write_log(ctx, "inventory", text)
     out(f"Wrote private/inventory.json ({len(rep.inventory.entries)} entries). Names and details: .local/logs/{log}, and the page.")
-    return EXIT_OK
-
-
-def cmd_ocr_bench(ctx: Context, args, out: _Out) -> int:
-    from diagnoser import ocrbench
-
-    cfg = _real_data_gate(ctx, "ocr-bench", out)
-    rep = ocrbench.run(ctx, cfg)
-    for line in rep.lines(ocrbench.load_verdicts(ctx)):
-        out(line)
     return EXIT_OK
 
 
@@ -250,7 +239,6 @@ def build_parser() -> argparse.ArgumentParser:
     add("doctor", cmd_doctor)
     add("rebuild", cmd_rebuild)
     add("inventory", cmd_inventory)
-    add("ocr-bench", cmd_ocr_bench)
 
     p = add("backup", cmd_backup)
     p.add_argument("dest", nargs="?", help="an existing folder on an external disk")

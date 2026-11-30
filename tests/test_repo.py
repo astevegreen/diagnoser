@@ -77,6 +77,6 @@ def test_command_hints_say_uv_run():
     """Every command the owner is told to run starts `uv run diagnoser`, as the page's run step does."""
     from diagnoser.guard.rules import PRECOMMIT_MARK  # identifies an installed hook, so it never changes
 
-    assert HINT.search("then run `diagnoser ocr-bench`") and not HINT.search("run `uv run diagnoser ocr-bench`")
+    assert HINT.search("then run `diagnoser inventory`") and not HINT.search("run `uv run diagnoser inventory`")
     bad = [where for where, text in _owner_strings() if text != PRECOMMIT_MARK and HINT.search(text)]
     assert not bad, bad

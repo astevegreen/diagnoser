@@ -16,7 +16,11 @@ Rules (PLAN §4.4):
   when every root it was in has been scanned and it wasn't found;
 - the owner assigns a profile on the page where a raw root mixes people (it
   is listed under more than one profile in `private/profiles.toml`). That
-  choice is the only field the page writes, and a re-run keeps it.
+  choice is the only field the page writes, and a re-run keeps it;
+- a folder or file listed under `[inventory] exclude` in machine.toml is never
+  walked or read, and earlier entries found only there are dropped, not marked
+  missing. It is for files that belong to no one in Diagnoser, such as another
+  family member's.
 
 The scan reads raw files but prints only counts and tokens. File names and
 paths go to `.local/logs/` and the page.
@@ -212,6 +216,9 @@ class ScanReport:
     links: list[tuple[str, str]] = field(default_factory=list)
     tmp_files: list[tuple[str, str]] = field(default_factory=list)
     ignored: int = 0
+    excludes: int = 0  # paths under [inventory] exclude
+    excluded: int = 0  # folders or files the walk skipped because of them
+    dropped: int = 0  # earlier entries removed because every place they were is excluded
 
     @property
     def duplicates(self) -> int:
@@ -222,7 +229,12 @@ class ScanReport:
         return [e for e in self.inventory.entries.values() if e.missing]
 
 
-def _walk(base: Path, token: str, rep: ScanReport, prefix: str = ""):
+def is_excluded(path: Path | str, exclude: list[Path]) -> bool:
+    return any(is_within(path, x) for x in exclude)
+
+
+def _walk(base: Path, token: str, rep: ScanReport, prefix: str = "", exclude: list[Path] | None = None):
+    exclude = exclude or []
     try:
         entries = sorted(os.scandir(base), key=lambda d: d.name)
     except OSError:
@@ -233,12 +245,15 @@ def _walk(base: Path, token: str, rep: ScanReport, prefix: str = ""):
         if is_junk(name):
             rep.ignored += 1
             continue
+        if exclude and is_excluded(d.path, exclude):
+            rep.excluded += 1  # never walked or read
+            continue
         rel = f"{prefix}/{name}" if prefix else name
         if d.is_symlink() or d.is_junction():
             rep.links.append((token, rel))
             continue
         if d.is_dir(follow_symlinks=False):
-            yield from _walk(Path(d.path), token, rep, rel)
+            yield from _walk(Path(d.path), token, rep, rel, exclude)
             continue
         if name.lower().endswith(".tmp") or OUR_TMP.fullmatch(name):
             rep.tmp_files.append((token, rel))
@@ -278,8 +293,12 @@ def scan(cfg: MachineConfig, *, classify: bool = True) -> ScanReport:
     inv_path = root / "private" / "inventory.json"
     old = Inventory.load_or_empty(inv_path)
     owners = root_owners(root)
-    rep = ScanReport(inventory=Inventory(), owners=owners)
+    rep = ScanReport(inventory=Inventory(), owners=owners, excludes=len(cfg.exclude))
     rep.not_mounted = sorted(set(owners) - set(cfg.raw_roots))
+
+    def loc_excluded(loc: tuple[str, str]) -> bool:
+        base = cfg.raw_roots.get(loc[0])
+        return base is not None and is_excluded(base / loc[1], cfg.exclude)
 
     found: dict[str, list[Hit]] = {}
     for token, base in sorted(cfg.raw_roots.items()):
@@ -287,7 +306,7 @@ def scan(cfg: MachineConfig, *, classify: bool = True) -> ScanReport:
             rep.unavailable.append(token)
             continue
         rep.scanned.append(token)
-        for rel, path in _walk(base, token, rep):
+        for rel, path in _walk(base, token, rep, exclude=cfg.exclude):
             try:
                 sha = sha256_file(path)
                 size = path.stat().st_size
@@ -300,8 +319,16 @@ def scan(cfg: MachineConfig, *, classify: bool = True) -> ScanReport:
     scanned = set(rep.scanned)
     entries: dict[str, Entry] = {}
     previous: dict[str, tuple[tuple[str, str], bool]] = {}
+    excluded_only: dict[str, Entry] = {}
     for doc_id, e in old.entries.items():
         previous[doc_id] = ((e.root, e.path), e.missing)
+        if cfg.exclude:
+            kept = [loc for loc in e.locations if not loc_excluded(loc)]
+            if not kept:
+                # Excluded, not missing: it leaves the inventory, unless the same file turns up elsewhere.
+                excluded_only[doc_id] = e
+                continue
+            (e.root, e.path), e.copies = kept[0], kept[1:]
         # A missing document's last-known place is kept for the record, not as a location.
         e.copies = [] if e.missing else [loc for loc in e.locations if loc[0] not in scanned]
         entries[doc_id] = e
@@ -310,6 +337,9 @@ def scan(cfg: MachineConfig, *, classify: bool = True) -> ScanReport:
     for sha, hits in found.items():
         doc_id = doc_id_for(sha)
         e = entries.get(doc_id)
+        if e is None and doc_id in excluded_only:
+            e = entries[doc_id] = excluded_only.pop(doc_id)  # re-linked, keeping the owner's profile
+            e.copies = []
         if e is not None and e.sha256 != sha:
             raise UserError(f"two different files share doc_id {doc_id}; the inventory needs a longer id")
         if e is None:
@@ -319,6 +349,7 @@ def scan(cfg: MachineConfig, *, classify: bool = True) -> ScanReport:
         e.copies = sorted(set(e.copies) | {(h.root, h.rel) for h in hits})
         e.size = hits[0].size
         hits_by_doc[doc_id] = sorted(hits, key=lambda h: (h.root, h.rel))
+    rep.dropped = len(excluded_only)
 
     for doc_id, e in entries.items():
         locs = sorted(set(e.copies))
@@ -542,6 +573,12 @@ def summary_lines(rep: ScanReport) -> list[str]:
     if skipped:
         out.append(
             f"  Skipped: {len(rep.unreadable_files)} unreadable, {len(rep.links)} link(s), {len(rep.tmp_files)} temporary file(s)."
+        )
+    if rep.excludes:
+        hint = "" if rep.excluded or rep.dropped else " None matched; check the paths with `uv run diagnoser doctor`."
+        out.append(
+            f"  Excluded: {rep.excludes} path(s) in machine.toml; {rep.excluded} folder(s) or file(s) skipped, "
+            f"{rep.dropped} earlier entr(ies) removed.{hint}"
         )
     if rep.not_mounted:
         out.append(f"  Raw roots listed in profiles.toml but not mounted here: {', '.join(rep.not_mounted)}.")

@@ -56,6 +56,7 @@ class MachineConfig:
     genome_reports: Path | None = None
     raw_roots: dict[str, Path] = field(default_factory=dict)
     extra_denied: list[Path] = field(default_factory=list)
+    exclude: list[Path] = field(default_factory=list)  # inside a raw root; the inventory skips them
     agent_settings: AgentSettings = field(default_factory=AgentSettings)
     backup_recipients: list[str] = field(default_factory=list)
 
@@ -76,6 +77,7 @@ class MachineConfig:
             genome_reports=_opt_path(paths.get("genome_reports")),
             raw_roots={str(k): Path(v) for k, v in raw.get("raw_roots", {}).items()},
             extra_denied=[Path(p) for p in raw.get("guard", {}).get("extra_denied", [])],
+            exclude=[Path(p) for p in raw.get("inventory", {}).get("exclude", [])],
             agent_settings=AgentSettings(
                 claude_training_off=bool(agent.get("claude_training_off", False)),
                 antigravity_telemetry_off=bool(agent.get("antigravity_telemetry_off", False)),
@@ -92,7 +94,7 @@ class MachineConfig:
         for token in self.raw_roots:
             if not ROOT_TOKEN_RE.match(token):
                 raise ConfigError("each [raw_roots] key must be a short lowercase token, such as 'r1'")
-        for p in [self.data_root, self.genome_reports, *self.raw_roots.values(), *self.extra_denied]:
+        for p in [self.data_root, self.genome_reports, *self.raw_roots.values(), *self.extra_denied, *self.exclude]:
             if p is not None and not p.is_absolute():
                 raise ConfigError("every path in machine.toml must be absolute")
 
@@ -124,6 +126,11 @@ class MachineConfig:
         ]
         lines += [f"{token} = {_q(str(path))}" for token, path in sorted(self.raw_roots.items())]
         lines += [
+            "",
+            "[inventory]",
+            "# Folders or files inside a raw root that the inventory and backup skip, such as another",
+            "# person's files. Their earlier entries are dropped; remove a path to bring them back.",
+            f"exclude = [{', '.join(_q(str(p)) for p in self.exclude)}]",
             "",
             "[guard]",
             "# More folders to deny to agents' file tools, on top of the data root, raw roots,",

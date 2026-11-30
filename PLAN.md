@@ -149,7 +149,9 @@ v1 goals follow Decision 1's order, with Decision 2 placed before the brief (own
   - No File API, no context caching, no grounding; `store=false` wherever the option exists.
   - Digital pages are sent as the page image plus the text layer.
   - The API key is held by `keyring` in Windows Credential Manager, never in the repo or a file.
-- **An independent local OCR engine for scans:** Tesseract or RapidOCR, whichever wins a local benchmark after M1.0.
+- **An independent local OCR engine for scans:** RapidOCR, the owner's pick from the M1.0 benchmark (29 Nov 2026).
+  - On 10 real scan pages at 300 dpi, RapidOCR found 1056 numbers and Tesseract 1013; 918 were read the same by both.
+  - The owner judged a third of the 181 disagreements and found RapidOCR the better reader. Tesseract was faster (about 2 s a page against 8 s), which doesn't matter at this volume.
 - **Headless Edge (`--print-to-pdf`)** renders the brief.
 - **`platformdirs`** gives the app-data folder, `%LOCALAPPDATA%\Diagnoser\`, without hard-coding it.
 - **Pydantic** schemas are the extraction contract. **pytest** for tests, on Windows.
@@ -509,7 +511,7 @@ A live SQLite file in a synced folder risks torn writes and conflict copies. So 
 
   This settles the volume (Decision 7). Also in M1.0:
   - the Genome file headers, and folder listings of the Google Health exports;
-  - the local OCR benchmark: Tesseract against RapidOCR, on 5–10 real scan pages.
+  - the local OCR benchmark: Tesseract against RapidOCR, on 5–10 real scan pages. RapidOCR won (§3), and the benchmark was then removed.
 - **M1.1 Structured imports:** the Google Health medical records, if they're FHIR. They are spot-checked, because Google says they "may not be comprehensive or accurate".
 - **M1.2 Digital PDFs:**
   - the text layer plus the page image go to Gemini;

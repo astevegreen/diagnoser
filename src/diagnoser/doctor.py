@@ -131,16 +131,14 @@ def _check_encryption(ctx: Context, cfg: MachineConfig, checks: list[Check]) -> 
 
 
 def _check_ocr(checks: list[Check]) -> None:
-    """Both engines are needed for the M1.0 benchmark; after it, only the winner."""
-    from diagnoser import ocrbench
+    """RapidOCR, the local engine M1.3 checks Gemini with on scans."""
+    from diagnoser.ocr import RapidOCREngine
 
-    st = ocrbench.engine_status()
-    missing = [ocrbench.LABELS[e] for e in ocrbench.ENGINES if not st[e]]
-    if not missing:
-        checks.append(Check("ok", "OCR engines", f"RapidOCR {st['rapidocr']}, Tesseract {st['tesseract']}"))
-        return
-    hint = f"; for Tesseract run `{ocrbench.TESSERACT_INSTALL}` in your own terminal" if "Tesseract" in missing else "; run `uv sync`"
-    checks.append(Check("warn", "OCR engines", f"{', '.join(missing)} not installed{hint}"))
+    found = RapidOCREngine.installed()
+    if found:
+        checks.append(Check("ok", "OCR engine", f"RapidOCR {found}"))
+    else:
+        checks.append(Check("warn", "OCR engine", "RapidOCR not installed; run `uv sync`"))
 
 
 def _check_key(checks: list[Check]) -> None:
@@ -196,6 +194,23 @@ def _check_data(ctx: Context, cfg: MachineConfig, checks: list[Check], details: 
     if is_within(root, ctx.repo):
         bad.append("the data root is inside the repo")
     checks.append(Check("fail", "Folder containment", "; ".join(bad)) if bad else Check("ok", "Folder containment", "no managed folder inside a raw root"))
+
+    # [inventory] exclude: each path should be inside a raw root or the Genome reports folder.
+    if cfg.exclude:
+        homes = [*cfg.raw_roots.values(), *([cfg.genome_reports] if cfg.genome_reports else [])]
+        outside = sum(1 for x in cfg.exclude if not any(is_within(x, h) for h in homes))
+        absent = sum(1 for x in cfg.exclude if not x.exists())
+        problems = []
+        if outside:
+            problems.append(f"{outside} outside every raw root and the Genome reports, so they do nothing")
+        if absent:
+            problems.append(f"{absent} not on this machine")
+        n = len(cfg.exclude)
+        checks.append(
+            Check("warn", "Inventory excludes", f"{n} path(s): " + "; ".join(problems))
+            if problems
+            else Check("ok", "Inventory excludes", f"{n} path(s), skipped by the inventory and backup")
+        )
 
 
 def _check_git(ctx: Context, checks: list[Check], details: list[str]) -> None:
