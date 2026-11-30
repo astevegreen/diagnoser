@@ -1,0 +1,192 @@
+"""`diagnoser extract` on scans (PLAN §6 M1.3, §7 Extraction).
+
+The transcriber is the recorded fake; the local engine is a fake that returns
+the words a correct OCR of the lab lines would, at 300 dpi pixel positions.
+One test runs the real RapidOCR on a synthetic scan, offline.
+"""
+
+import json
+from dataclasses import dataclass, field
+
+import pytest
+from test_extract import LABS, _doc_id, _reply, _staged, efx, no_network  # noqa: F401  (fixtures)
+
+from diagnoser import extract, ocr
+from diagnoser.fixtures import LAB_LINES, OWNER
+from diagnoser.inventory import sha256_file
+from diagnoser.ocr import Word
+from diagnoser.transcribe import FakeTranscriber
+
+
+def ocr_words(lines=LAB_LINES, conf=0.95, replace=None):
+    """Words laid out as a 300 dpi page of the given lines, one row per line."""
+    words = []
+    for i, line in enumerate(lines):
+        x, y = 300.0, 300.0 + 60 * i
+        for tok in line.split():
+            tok = (replace or {}).get(tok, tok)
+            w = 25.0 * len(tok)
+            words.append(Word(tok, conf, (x, y, x + w, y + 40)))
+            x += w + 25
+    return words
+
+
+@dataclass
+class FakeEngine:
+    words: list = field(default_factory=ocr_words)
+    name: str = "fake-ocr"
+    calls: int = 0
+    last: bytes = b""
+
+    def version(self) -> str:
+        return "0"
+
+    def read(self, png):
+        assert isinstance(png, bytes) and png[:8] == b"\x89PNG\r\n\x1a\n"  # an image in memory, never a file
+        self.calls += 1
+        self.last = png
+        return list(self.words)
+
+
+class TwoReadings(FakeTranscriber):
+    """Replays one reply for the first pass and another for the second."""
+
+    def __init__(self, replies, second):
+        super().__init__(replies)
+        self.second = second
+
+    def transcribe(self, request):
+        if request.hint:
+            self.calls.append(request)
+            return json.loads(json.dumps(self.second))
+        return super().transcribe(request)
+
+
+def _fake(fx, key, reply=None):
+    return FakeTranscriber({sha256_file(fx.files[key]): reply or _reply(LABS)})
+
+
+def test_a_scan_with_a_text_layer_goes_down_the_scan_path(efx):
+    fake, engine = _fake(efx, "scan_text_layer"), FakeEngine()
+    rep = extract.run_extract(efx.cfg, fake, [_doc_id(efx, "scan_text_layer")], engine=engine)
+    assert (rep.staged, rep.poor_pages, rep.skipped) == (1, 0, {})
+    (req,) = fake.calls
+    assert [(p.page, p.text_layer) for p in req.pages] == [(1, None)]  # the scanner's hidden OCR isn't sent
+    assert engine.calls == 1
+    s = _staged(efx, "scan_text_layer")
+    assert s["checks"] == [] and s["poor_pages"] == [] and s["ocr_engine"] == "fake-ocr 0"
+    assert s["record"]["source_kind"] == "scan_with_text_layer" and s["record"]["quality"] == "good"
+    assert [r["value_num"] for r in s["record"]["lab_results"]] == [5.4, 112, 2.1]
+
+
+def test_scans_render_at_200_dpi_for_the_transcriber_and_300_dpi_grey_for_the_engine(efx):
+    import pymupdf
+
+    fake, engine = _fake(efx, "scan_text_layer"), FakeEngine()
+    extract.run_extract(efx.cfg, fake, [_doc_id(efx, "scan_text_layer")], engine=engine)
+    sent, read = pymupdf.Pixmap(fake.calls[0].pages[0].image_png), pymupdf.Pixmap(engine.last)
+    a4_width = 595  # points
+    assert abs(sent.width - a4_width * extract.SCAN_DPI / 72) <= 1 and extract.SCAN_DPI == 200
+    assert abs(read.width - a4_width * 300 / 72) <= 1 and read.n == 1  # grey, one channel
+
+
+def test_an_image_document_goes_down_the_scan_path(efx):
+    from diagnoser import inventory
+
+    inv = inventory.Inventory.load_or_empty(efx.data_root / "private" / "inventory.json")
+    doc = _doc_id(efx, "photo")
+    inv.entries[doc].profile = "pb"  # the owner assigns the household photo on the page
+    inventory.write(efx.cfg, inv)
+    labs = [{"page": 1, "analyte": "TSH", "value": "1.8", "unit": "mIU/L"}]
+    engine = FakeEngine(ocr_words(["TSH 1.8 mIU/L"]))
+    rep = extract.run_extract(efx.cfg, _fake(efx, "photo", _reply(labs)), [doc], engine=engine)
+    assert rep.staged == 1, rep.problems
+    s = _staged(efx, "photo", "pb")
+    assert s["record"]["source_kind"] == "scan" and s["checks"] == [] and engine.calls == 1
+
+
+def test_the_engines_disagreeing_is_marked_and_the_page_read_twice(efx):
+    fake = _fake(efx, "scan_text_layer")
+    engine = FakeEngine(ocr_words(replace={"5.4": "5.9"}))  # the local engine reads A1c differently
+    rep = extract.run_extract(efx.cfg, fake, [_doc_id(efx, "scan_text_layer")], engine=engine)
+    assert rep.poor_pages == 1
+    s = _staged(efx, "scan_text_layer")
+    assert {"table": "lab_results", "index": 0, "page": 1, "kind": "engines_disagree"} in s["checks"]
+    assert s["record"]["quality"] == "poor" and s["poor_pages"] == [1]
+    first, second = fake.calls
+    assert first.hint is None and second.hint == extract.SECOND_PASS_HINT
+    assert [p.page for p in second.pages] == [1]
+    assert s["transcripts"]["second"]["pages"] == [1]
+    assert not any(c["kind"] == "passes_disagree" for c in s["checks"])  # both passes read 5.4
+
+
+def test_a_row_the_two_passes_read_differently_is_marked(efx):
+    sha = sha256_file(efx.files["scan_text_layer"])
+    second = _reply([LABS[0] | {"value": "5.9"}, LABS[1]])  # A1c read differently, TSH left out
+    fake = TwoReadings({sha: _reply(LABS)}, second)
+    engine = FakeEngine(ocr_words(conf=0.5))  # a faint page: poor on confidence alone
+    extract.run_extract(efx.cfg, fake, [_doc_id(efx, "scan_text_layer")], engine=engine)
+    s = _staged(efx, "scan_text_layer")
+    kinds = {(c["index"], c["kind"]) for c in s["checks"]}
+    assert kinds == {(0, "passes_disagree"), (2, "passes_disagree")}
+    assert s["record"]["lab_results"][0]["value_raw"] == "5.4"  # the first pass stays the record; review decides
+
+
+def test_a_page_the_engine_barely_reads_is_poor(efx):
+    fake = _fake(efx, "scan_text_layer")
+    extract.run_extract(efx.cfg, fake, [_doc_id(efx, "scan_text_layer")], engine=FakeEngine([]))
+    s = _staged(efx, "scan_text_layer")
+    assert s["poor_pages"] == [1] and len(fake.calls) == 2
+    assert {c["kind"] for c in s["checks"]} == {"page_has_no_words"}
+
+
+def test_both_passes_come_from_the_cache_the_second_time(efx):
+    fake = _fake(efx, "scan_text_layer")
+    doc = _doc_id(efx, "scan_text_layer")
+    engine = FakeEngine(ocr_words(conf=0.5))
+    extract.run_extract(efx.cfg, fake, [doc], engine=engine)
+    rep = extract.run_extract(efx.cfg, fake, [doc], engine=engine)
+    assert (len(fake.calls), rep.cached, rep.poor_pages) == (2, 1, 1)
+
+
+def test_a_packet_reads_its_digital_page_by_text_layer_and_its_scan_by_engine(efx):
+    fake, engine = _fake(efx, "packet"), FakeEngine()
+    rep = extract.run_extract(efx.cfg, fake, [_doc_id(efx, "packet")], engine=engine)
+    assert rep.staged == 1, rep.problems
+    (req,) = fake.calls
+    assert [p.page for p in req.pages] == [1, 2]  # the blank third page isn't sent
+    assert req.pages[0].text_layer and req.pages[1].text_layer is None
+    assert engine.calls == 1
+    s = _staged(efx, "packet")
+    assert s["record"]["source_kind"] == "mixed" and s["record"]["pages"] == 3 and s["checks"] == []
+
+
+def test_the_summary_counts_poor_pages_without_values(efx):
+    engine = FakeEngine(ocr_words(conf=0.5))
+    rep = extract.run_extract(efx.cfg, _fake(efx, "scan_text_layer"), [_doc_id(efx, "scan_text_layer")], engine=engine)
+    lines = extract.summary(rep)
+    assert "  1 poor scan page(s) extracted twice." in lines
+    text = "\n".join(lines)
+    for s in ["5.4", "Hemoglobin", OWNER]:
+        assert s not in text
+
+
+def test_the_local_engine_runs_offline(efx):
+    class Phoning(FakeEngine):
+        def read(self, png):
+            import socket
+
+            socket.create_connection(("example.invalid", 443))
+
+    with pytest.raises(ocr.NetworkBlocked):
+        extract.read_pages(efx.files["scan"], ["scan"], Phoning())
+
+
+@pytest.mark.skipif(ocr.RapidOCREngine.installed() is None, reason="RapidOCR not installed")
+def test_rapidocr_confirms_a_correct_transcription_of_a_synthetic_scan(efx):
+    fake = _fake(efx, "scan_text_layer")
+    rep = extract.run_extract(efx.cfg, fake, [_doc_id(efx, "scan_text_layer")], engine=ocr.RapidOCREngine())
+    assert rep.staged == 1, rep.problems
+    s = _staged(efx, "scan_text_layer")
+    assert s["ocr_engine"].startswith("rapidocr ")
+    assert not [c for c in s["checks"] if c["kind"] in ("engines_disagree", "value_from_other_row")], s["checks"]

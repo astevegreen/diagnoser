@@ -81,3 +81,22 @@ def no_real_transcriber(monkeypatch):
         raise AssertionError("a test tried to build the real Gemini client")
 
     monkeypatch.setattr(transcribe, "_make_client", refuse)
+
+
+class _NoWordsEngine:
+    name = "no-words"
+
+    def version(self):
+        return "0"
+
+    def read(self, png):
+        return []
+
+
+@pytest.fixture(autouse=True)
+def fast_local_engine(monkeypatch):
+    """`extract`'s default local engine reads nothing, so a full run doesn't spend seconds per scan in RapidOCR.
+    Tests of the real engine construct `ocr.RapidOCREngine()` themselves."""
+    from diagnoser import extract
+
+    monkeypatch.setattr(extract, "make_engine", _NoWordsEngine)

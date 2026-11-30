@@ -132,22 +132,31 @@ class GeminiTranscriber:
 # ---- the cache ----------------------------------------------------------------------
 
 
-def _cached(staging: dict, request: TranscribeRequest, model: str, slot: str) -> dict | None:
+def _cached(staging: dict, request: TranscribeRequest, model: str, slot: str, pages: list[int] | None) -> dict | None:
     entry = staging.get("transcripts", {}).get(slot)
-    if entry and entry.get("sha256") == request.sha256 and entry.get("prompt_version") == request.prompt_version and entry.get("model") == model:
+    if (
+        entry
+        and entry.get("sha256") == request.sha256
+        and entry.get("prompt_version") == request.prompt_version
+        and entry.get("model") == model
+        and entry.get("pages") == pages
+    ):
         return entry["reply"]
     return None
 
 
-def transcribe_cached(transcriber: Transcriber, request: TranscribeRequest, staging_path: Path, slot: str = "main") -> tuple[Extraction, bool]:
+def transcribe_cached(
+    transcriber: Transcriber, request: TranscribeRequest, staging_path: Path, slot: str = "main", pages: list[int] | None = None
+) -> tuple[Extraction, bool]:
     """The validated extraction for a document, from the staging file's cache or the transcriber.
 
-    `slot` names the pass ("main", or "second" for a poor page extracted twice).
+    `slot` names the pass ("main", or "second" for a poor page extracted twice);
+    `pages` names the pages a partial pass sent, and is part of its cache key.
     Returns the extraction and whether it came from the cache. Other keys in the
     staging file (checks, review progress) are kept.
     """
     staging = json.loads(staging_path.read_text(encoding="utf-8")) if staging_path.exists() else {}
-    reply = _cached(staging, request, transcriber.model, slot)
+    reply = _cached(staging, request, transcriber.model, slot, pages)
     if reply is not None:
         return validate(reply), True
     reply = transcriber.transcribe(request)
@@ -157,7 +166,7 @@ def transcribe_cached(transcriber: Transcriber, request: TranscribeRequest, stag
         "prompt_version": request.prompt_version,
         "model": transcriber.model,
         "reply": reply,
-    }
+    } | ({"pages": pages} if pages is not None else {})
     staging_path.parent.mkdir(parents=True, exist_ok=True)
     atomic_write_text(staging_path, json.dumps(staging, indent=2, ensure_ascii=False, sort_keys=True) + "\n")
     return extraction, False

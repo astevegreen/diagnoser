@@ -1,14 +1,26 @@
-"""`diagnoser extract`: raw pages into `staging/` (PLAN §6 M1.2 digital PDFs; M1.3 adds scans).
+"""`diagnoser extract`: raw pages into `staging/` (PLAN §6 M1.2 digital PDFs, M1.3 scans).
 
 For each inventoried document it extracts:
 
-1. the PDF's text layer and word boxes (PyMuPDF), and each page rendered as
-   an image, go to the transcriber in one inline request;
+1. every page that isn't blank goes to the transcriber in one inline request:
+   - a digital page as its text layer plus a 150 dpi image; its word boxes
+     come from the text layer;
+   - a scan, including one with an invisible text layer, as a 200 dpi image
+     only. The local engine (RapidOCR, ocr.py) reads a 300 dpi grey render
+     offline, and its words stand in for the text layer in the checks. A
+     scanner's own hidden OCR layer is never used: it is the kind of reading
+     the checks exist to catch;
 2. the reply is validated against the extraction contract and cached in the
    staging file by file hash, prompt version and model (transcribe.py);
 3. the lab rows are checked against the page's own words (checks.py): the
    same-row check (AST and ALT swapped), a reference-range bound read as the
-   result, and flags against the ranges;
+   result, and flags against the ranges. On a scan, a value the local engine
+   reads differently on its row is `engines_disagree`;
+   - a scan page is poor when the local engine's mean confidence is low, it
+     reads almost nothing, or a doubt check fires on it. Poor pages go to the
+     transcriber a second time, alone, and each row whose value the two
+     passes read differently is `passes_disagree`. The document's `quality`
+     is `poor` when any page is;
 4. the result is written to `staging/<profile>/<doc_id>.json`: the
    transcripts, a `record` in the verified format (records.py) with its free
    text scrubbed, the medication mentions kept for M2a, and the checks.
@@ -27,13 +39,24 @@ from diagnoser.checks import Check, check_flags, check_lab_rows, comparator, is_
 from diagnoser.contract import PROMPT_VERSION, Extraction
 from diagnoser.errors import UserError
 from diagnoser.inventory import Inventory, profile_of, root_owners, sha256_file
+from diagnoser import ocr
+from diagnoser.checks import _norm, _same_value
 from diagnoser.ocr import Word
-from diagnoser.pages import DIGITAL
+from diagnoser.pages import BLANK, DIGITAL, SCAN, SCAN_TEXT
 from diagnoser.paths import atomic_write_text, nfc, rel_key
 from diagnoser.scrub import Scrubber
 from diagnoser.transcribe import PageInput, Transcriber, TranscribeRequest, transcribe_cached
 
 DIGITAL_DPI = 150  # the page image beside the text layer; the text layer carries the characters
+SCAN_DPI = 200  # the scan image the transcriber reads (PLAN §6 M1.3: 200-300 dpi)
+POOR_CONF = 0.80  # a scan page whose words the local engine reads below this, on average, is poor
+POOR_WORDS = 3  # ... or one where it reads fewer words than this
+DOUBT = {"engines_disagree", "value_from_other_row", "value_is_ref_bound", "test_name_not_on_page", "page_has_no_words"}
+SECOND_PASS_HINT = (
+    "Second reading. These pages read poorly the first time. Transcribe them again from the image alone, "
+    "character by character, and leave a field out rather than guess."
+)
+EXTRACTABLE = (DIGITAL, SCAN, SCAN_TEXT, "mixed")
 
 
 @dataclass
@@ -41,6 +64,7 @@ class ExtractReport:
     staged: int = 0
     cached: int = 0
     lab_rows: int = 0
+    poor_pages: int = 0
     checks: dict[str, int] = field(default_factory=dict)
     skipped: dict[str, int] = field(default_factory=dict)  # reason -> count
     problems: list[str] = field(default_factory=list)  # doc_id: reason, for the log
@@ -70,17 +94,62 @@ def page_words(page) -> list[Word]:
     return [Word(w[4], 1.0, (w[0], w[1], w[2], w[3])) for w in page.get_text("words")]
 
 
-def digital_pages(path: Path, page_numbers: list[int]) -> tuple[list[PageInput], dict[int, list[Word]]]:
+@dataclass
+class ReadPages:
+    inputs: list[PageInput]
+    words: dict[int, list[Word]]  # page -> the words the checks compare against
+    scans: set[int]  # pages read by the local engine
+    conf: dict[int, float]  # scan page -> the local engine's mean confidence
+
+
+def read_pages(path: Path, kinds: list[str], engine, filetype: str | None = None) -> ReadPages:
+    """Every page that isn't blank: a digital page through its text layer, a scan through the local engine."""
     import pymupdf
 
-    inputs, words = [], {}
-    with pymupdf.open(path) as doc:
-        for n in page_numbers:
+    out = ReadPages([], {}, set(), {})
+    with pymupdf.open(path, filetype=filetype) as doc:  # an image opens by its sniffed format, as inventory read it
+        for n, kind in enumerate(kinds, 1):
+            if kind == BLANK or n > doc.page_count:
+                continue
             page = doc[n - 1]
-            png = page.get_pixmap(dpi=DIGITAL_DPI).tobytes("png")
-            inputs.append(PageInput(n, png, page.get_text()))
-            words[n] = page_words(page)
-    return inputs, words
+            if kind == DIGITAL:
+                out.inputs.append(PageInput(n, page.get_pixmap(dpi=DIGITAL_DPI).tobytes("png"), page.get_text()))
+                out.words[n] = page_words(page)
+                continue
+            out.inputs.append(PageInput(n, page.get_pixmap(dpi=SCAN_DPI).tobytes("png")))
+            grey = page.get_pixmap(dpi=ocr.DPI, colorspace=pymupdf.csGRAY).tobytes("png")
+            with ocr.no_network():
+                words = engine.read(grey)
+            out.words[n] = words
+            out.scans.add(n)
+            out.conf[n] = sum(w.conf for w in words) / len(words) if words else 0.0
+    return out
+
+
+def scan_checks(found: list[Check], scans: set[int]) -> list[Check]:
+    """On a scan the page's words are the local engine's: a value missing from its row is the engines disagreeing."""
+    return [Check(c.table, c.index, c.page, "engines_disagree") if c.page in scans and c.kind == "value_not_on_row" else c for c in found]
+
+
+def poor_pages(read: ReadPages, found: list[Check]) -> list[int]:
+    doubtful = {c.page for c in found if c.kind in DOUBT}
+    return sorted(n for n in read.scans if read.conf[n] < POOR_CONF or len(read.words[n]) < POOR_WORDS or n in doubtful)
+
+
+def compare_passes(first: list[dict], second: list[dict], pages: list[int]) -> list[Check]:
+    """A row on a poor page that the second pass leaves out or reads differently."""
+
+    def key(r: dict) -> tuple[int, str]:
+        return r["page"], " ".join(_norm(t) for t in r["analyte"].split())
+
+    again: dict[tuple[int, str], str] = {}
+    for r in second:
+        again.setdefault(key(r), r["value"])
+    return [
+        Check("lab_results", i, r["page"], "passes_disagree")
+        for i, r in enumerate(first)
+        if r["page"] in pages and (key(r) not in again or not _same_value(r["value"], again[key(r)]))
+    ]
 
 
 def to_record(ex: Extraction, scrub: Scrubber) -> dict:
@@ -135,6 +204,7 @@ def stage(
     checks: list[Check],
     scrub: Scrubber,
     model: str,
+    quality: str | None = None,
     extra: dict | None = None,
 ) -> None:
     """Write the staging file, keeping its transcripts and review progress."""
@@ -144,7 +214,7 @@ def stage(
         "source_kind": source_kind,
         "pages": pages,
         "extractor_version": f"{PROMPT_VERSION}+{model}",
-    }
+    } | ({"quality": quality} if quality else {})
     staging |= {
         "doc_id": doc_id,
         "profile": profile,
@@ -165,20 +235,35 @@ def stage(
     atomic_write_text(staging_path, json.dumps(staging, indent=2, ensure_ascii=False, sort_keys=True) + "\n")
 
 
-def extract_digital(path: Path, entry, profile: str, root: Path, transcriber: Transcriber, scrub: Scrubber, rep: ExtractReport) -> None:
-    pages = [i for i, k in enumerate(entry.page_kinds, 1) if k == DIGITAL]
-    inputs, words = digital_pages(path, pages)
+def extract_document(
+    path: Path, entry, profile: str, root: Path, transcriber: Transcriber, scrub: Scrubber, engine, rep: ExtractReport
+) -> None:
+    read = read_pages(path, entry.page_kinds, engine, None if entry.kind == "pdf" else entry.format)
+    if not read.inputs:
+        raise UserError("every page is blank")
     staging_path = root / "staging" / profile / f"{entry.doc_id}.json"
-    ex, cached = transcribe_cached(transcriber, TranscribeRequest(entry.sha256, tuple(inputs)), staging_path)
+    ex, cached = transcribe_cached(transcriber, TranscribeRequest(entry.sha256, tuple(read.inputs)), staging_path)
     rows = [r.model_dump() for r in ex.lab_results]
-    found = check_lab_rows(rows, words) + check_flags(rows)
+    found = scan_checks(check_lab_rows(rows, read.words), read.scans) + check_flags(rows)
+    poor = poor_pages(read, found)
+    extra: dict = {"poor_pages": poor}
+    if read.scans:
+        extra["ocr_engine"] = f"{getattr(engine, 'name', 'ocr')} {engine.version()}"
+    if poor:
+        again = tuple(p for p in read.inputs if p.page in poor)
+        second, _ = transcribe_cached(
+            transcriber, TranscribeRequest(entry.sha256, again, hint=SECOND_PASS_HINT), staging_path, slot="second", pages=poor
+        )
+        found += compare_passes(rows, [r.model_dump() for r in second.lab_results], poor)
     stage(
-        staging_path, doc_id=entry.doc_id, profile=profile, sha256=entry.sha256, source_kind=entry.source_kind or "digital",
-        pages=entry.pages or len(pages), extraction=ex, checks=found, scrub=scrub, model=transcriber.model,
+        staging_path, doc_id=entry.doc_id, profile=profile, sha256=entry.sha256, source_kind=entry.source_kind or DIGITAL,
+        pages=entry.pages or len(entry.page_kinds), extraction=ex, checks=found, scrub=scrub, model=transcriber.model,
+        quality="poor" if poor else "good", extra=extra,
     )
     rep.staged += 1
     rep.cached += int(cached)
     rep.lab_rows += len(rows)
+    rep.poor_pages += len(poor)
     for c in found:
         rep.checks[c.kind] = rep.checks.get(c.kind, 0) + 1
 
@@ -194,9 +279,18 @@ def is_staged(root: Path, doc_id: str) -> bool:
     return False
 
 
-def run_extract(cfg, transcriber: Transcriber, doc_ids: list[str] | None = None, on_error=None) -> ExtractReport:
-    """Extract the given documents (again, if already staged), or every inventoried one not yet staged or verified."""
+def make_engine():
+    """The local OCR engine for scans; its models load on the first page it reads."""
+    return ocr.RapidOCREngine()
+
+
+def run_extract(cfg, transcriber: Transcriber, doc_ids: list[str] | None = None, on_error=None, engine=None) -> ExtractReport:
+    """Extract the given documents (again, if already staged), or every inventoried one not yet staged or verified.
+
+    `engine` is the local OCR engine for scans: RapidOCR unless a test hands in another.
+    """
     root = cfg.data_root
+    engine = engine or make_engine()
     rep = ExtractReport()
     inv = Inventory.load_or_empty(root / "private" / "inventory.json")
     owners = root_owners(root)
@@ -216,8 +310,8 @@ def run_extract(cfg, transcriber: Transcriber, doc_ids: list[str] | None = None,
         if entry.missing or entry.problem or not entry.is_document:
             rep.skip(doc_id, "not a readable document")
             continue
-        if entry.source_kind != "digital":
-            rep.skip(doc_id, f"{entry.source_kind or 'unclassified'} pages wait for the scan path")
+        if entry.source_kind not in EXTRACTABLE:
+            rep.skip(doc_id, "every page is blank" if entry.source_kind == BLANK else "pages not classified; run the inventory again")
             continue
         profile = profile_of(entry, owners)
         if profile is None:
@@ -232,7 +326,7 @@ def run_extract(cfg, transcriber: Transcriber, doc_ids: list[str] | None = None,
             rep.skip(doc_id, "file changed since the inventory; run the inventory again")
             continue
         try:
-            extract_digital(path, entry, profile, root, transcriber, scrub, rep)
+            extract_document(path, entry, profile, root, transcriber, scrub, engine, rep)
         except UserError as exc:
             rep.skip(doc_id, str(exc))
         except AssertionError:  # the tests' network and client guards must stop the run
@@ -245,6 +339,8 @@ def run_extract(cfg, transcriber: Transcriber, doc_ids: list[str] | None = None,
 
 def summary(rep: ExtractReport) -> list[str]:
     lines = [f"Staged {rep.staged} document(s) ({rep.cached} from the cache), {rep.lab_rows} lab row(s)."]
+    if rep.poor_pages:
+        lines.append(f"  {rep.poor_pages} poor scan page(s) extracted twice.")
     if rep.checks:
         lines.append("  Checks for review: " + ", ".join(f"{n} {k.replace('_', ' ')}" for k, n in sorted(rep.checks.items())) + ".")
     if rep.skipped:

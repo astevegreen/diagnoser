@@ -176,12 +176,13 @@ def test_a_second_run_uses_the_cache_and_keeps_review_progress(efx):
     assert json.loads(path.read_text(encoding="utf-8"))["review"] == {"field": 3}
 
 
-def test_the_full_run_stages_digital_documents_and_skips_the_rest(efx):
-    rep = extract.run_extract(efx.cfg, _fake(efx))
+def test_the_full_run_stages_recorded_documents_and_skips_the_rest(efx):
+    rep = extract.run_extract(efx.cfg, _fake(efx), )
     assert rep.staged == 3  # nfd, spouse, letterhead; the digital one is already verified
     assert rep.skipped["already verified"] == 1
-    assert rep.skipped["no profile yet; assign it on the page"] == 1  # the household visit
-    assert sum(n for k, n in rep.skipped.items() if "scan path" in k) >= 4
+    assert rep.skipped["no profile yet; assign it on the page"] == 2  # the household visit and photo
+    # the scans and the packet reach the transcriber, which has no recording for them here
+    assert sum(n for k, n in rep.skipped.items() if "no recording" in k) >= 4
     assert "not a readable document" in rep.skipped
     for line in extract.summary(rep):
         assert ".pdf" not in line
