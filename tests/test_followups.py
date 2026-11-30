@@ -121,3 +121,19 @@ def test_the_last_event_wins(tfx):
         f.write(json.dumps(later) + "\n")
     run_rebuild(tfx.ctx, tfx.cfg)
     assert _row(tfx, LIPID)[0] == "closed"
+
+
+def test_a_follow_up_already_closed_cannot_be_closed_again(tfx):
+    c = _client(tfx)
+    assert c.post("/trends/pa/follow-up", data={"doc_id": LIPID, "row": "0", "status": "closed"}, headers=POST).status_code == 303
+    assert c.post("/trends/pa/follow-up", data={"doc_id": LIPID, "row": "0", "status": "dismissed"}, headers=POST).status_code == 422
+    assert len(_events(tfx)) == 1
+
+
+def test_an_unwritable_event_file_shows_a_fixed_reason(tfx, monkeypatch):
+    def fail(*a, **k):
+        raise OSError("C:/somewhere/private")
+
+    monkeypatch.setattr(followups.events, "append", fail)
+    r = _client(tfx).post("/trends/pa/follow-up", data={"doc_id": LIPID, "row": "0", "status": "closed"}, headers=POST)
+    assert r.status_code == 422 and "be written" in r.text and "somewhere" not in r.text

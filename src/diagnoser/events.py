@@ -46,7 +46,11 @@ def read(root: Path, kinds: tuple[str, ...], profile: str | None = None) -> list
         who = rel.split("/")[0]
         if not re.fullmatch(PROFILE, who):
             continue
-        for line in path.read_text(encoding="utf-8").splitlines():
+        try:
+            text = path.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            continue  # a file Drive holds or hasn't fetched yet; rebuild reads it later
+        for line in text.splitlines():
             try:
                 ev = json.loads(line) if line.strip() else None
             except json.JSONDecodeError:

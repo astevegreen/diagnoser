@@ -102,7 +102,7 @@ def close(root: Path, conn: sqlite3.Connection, profile: str, form: dict[str, st
         """,
         (profile, doc_id, row),
     ).fetchone()
-    if found is None:
+    if found is None or found[0] != "open" or (doc_id, row) in closed_in_files(root, profile):
         raise UserError("that follow-up isn't one the page listed")
     by = form.get("closed_by_doc", "").strip()
     if by and by not in {d["doc_id"] for d in later_documents(conn, profile, doc_id)}:

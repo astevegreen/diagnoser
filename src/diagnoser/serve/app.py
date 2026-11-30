@@ -432,10 +432,13 @@ def create_app(state: ServeState) -> FastAPI:
             if profile not in trends.profiles(conn):
                 return RedirectResponse("/trends", status_code=303)
             followups.close(cfg.data_root, conn, profile, form, cfg.machine_id)
-        except UserError as exc:
+        except (UserError, OSError) as exc:
+            # An OSError's text can hold a path, so it gets a fixed message.
+            reason = str(exc) if isinstance(exc, UserError) else "the event file couldn't be written; try again"
             conn.close()
-            return _render("trends.html", 422, mode=state.mode, message=None, error=str(exc), **_trends_model(profile))
-        conn.close()
+            return _render("trends.html", 422, mode=state.mode, message=None, error=reason, **_trends_model(profile))
+        finally:
+            conn.close()
         return RedirectResponse(f"/trends?profile={profile}&msg=fu_closed#follow-ups", status_code=303)
 
     @app.get("/trends/{profile}/{loinc}.html")
