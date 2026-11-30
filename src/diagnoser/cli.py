@@ -39,7 +39,7 @@ ALLOWLIST: dict[str, tuple[str, str]] = {
     "query": ("M1", "run one read-only SELECT on the cache; prints scrubbed rows"),
     "doc": ("M1", "one document from the cache as JSON, scrubbed"),
     "context": ("M2", "a profile's context for an agent (not yet available)"),
-    "label": ("M1", "label a test name (not yet available)"),
+    "label": ("M2", "the drug label excerpt for one medication-log item, from the openFDA cache (--full for all of it)"),
     "map": ("M1", "propose a LOINC code for a test name; the owner confirms it on the page"),
     "brief": ("M3", "the one-page brief: show, or draft questions (not yet available)"),
 }
@@ -208,12 +208,24 @@ def rxnav_client():
     return RxNavClient()
 
 
+def label_client():
+    """The openFDA client `import --refs` uses; tests replace it with one replaying recordings."""
+    from diagnoser.labels import OpenFDAClient
+
+    return OpenFDAClient()
+
+
 def _fetch_refs(root: Path, out: _Out) -> None:
-    from diagnoser import rxnorm
+    from diagnoser import labels, rxnorm
 
     client = rxnav_client()
     try:
         out(rxnorm.summary(rxnorm.refresh(root, client, rxnorm.pending_names(root))))
+    finally:
+        getattr(client, "close", lambda: None)()
+    client = label_client()
+    try:
+        out(labels.summary(labels.refresh(root, client, labels.pending_names(root))))
     finally:
         getattr(client, "close", lambda: None)()
 
@@ -319,6 +331,29 @@ def cmd_map(ctx: Context, args, out: _Out) -> int:
     return EXIT_OK
 
 
+def cmd_label(ctx: Context, args, out: _Out) -> int:
+    from diagnoser import labels, trends
+    from diagnoser.scrub import Scrubber
+
+    cfg = _read_gate(ctx, "label", out)
+    if not args.item_id:
+        raise UserError("give a medication-log item id: `uv run diagnoser label <item_id>` (the ids are in the regimen_items table)")
+    conn = trends.open_cache(ctx.cache_db)
+    if conn is None:
+        raise UserError("there is no cache yet; run `uv run diagnoser rebuild` first")
+    conn.row_factory = None
+    try:
+        item = labels.item_context(conn, args.item_id)
+    finally:
+        conn.close()
+    if item is None:
+        raise UserError("no medication-log item has that id; run `uv run diagnoser rebuild` if it was added since")
+    scrub = Scrubber.from_identities(cfg.data_root / "private" / "identities.json")
+    sections = [(name, labels.cached(cfg.data_root, name)) for name in item["ingredients"]]
+    out(scrub(labels.render(item, sections, args.full)))
+    return EXIT_OK
+
+
 def cmd_stub(ctx: Context, args, out: _Out) -> int:
     name = args.command
     what = f"brief {args.brief_action}" if name == "brief" else name
@@ -356,7 +391,7 @@ def build_parser() -> argparse.ArgumentParser:
     add("rebuild", cmd_rebuild)
     add("inventory", cmd_inventory)
     p = add("import", cmd_import)
-    p.add_argument("--refs", action="store_true", help="also look up RxNorm ingredients for new drug names on RxNav (sends only the names)")
+    p.add_argument("--refs", action="store_true", help="also look up new drug names on RxNav and their labels on openFDA (sends only the names)")
 
     p = add("backup", cmd_backup)
     p.add_argument("dest", nargs="?", help="an existing folder on an external disk")
@@ -387,9 +422,12 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("loinc", help="the proposed LOINC code, as 4548-4")
     p.add_argument("--unit", help="the unit the test is printed in, for the owner to see")
 
-    for name in ("context", "label"):
-        p = add(name, cmd_stub)
-        p.add_argument("args", nargs=argparse.REMAINDER, help=argparse.SUPPRESS)
+    p = add("label", cmd_label)
+    p.add_argument("item_id", nargs="?", help="the medication-log item's id, as it-0123456789abcdef")
+    p.add_argument("--full", action="store_true", help="every cached section, unfiltered")
+
+    p = add("context", cmd_stub)
+    p.add_argument("args", nargs=argparse.REMAINDER, help=argparse.SUPPRESS)
     p = add("brief", cmd_stub)
     p.add_argument("brief_action", choices=("show", "questions"))
     p.add_argument("args", nargs=argparse.REMAINDER, help=argparse.SUPPRESS)
