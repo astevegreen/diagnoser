@@ -35,7 +35,7 @@ ALLOWLIST: dict[str, tuple[str, str]] = {
     "set-gemini-key": ("M0", "store the Gemini API key in the system keyring (your own terminal only)"),
     "inventory": ("M1", "hash, count and classify the raw roots' files into private/inventory.json"),
     "extract": ("M1", "extract inventoried documents into staging/ for review on the page"),
-    "import": ("M1", "import files dropped in inbox/ (not yet available)"),
+    "import": ("M1", "import FHIR bundles dropped in inbox/ into verified/"),
     "query": ("M1", "read-only queries of the cache (not yet available)"),
     "doc": ("M1", "one document's verified record (not yet available)"),
     "context": ("M2", "a profile's context for an agent (not yet available)"),
@@ -196,6 +196,18 @@ def cmd_extract(ctx: Context, args, out: _Out) -> int:
     return EXIT_OK
 
 
+def cmd_import(ctx: Context, args, out: _Out) -> int:
+    from diagnoser import fhir
+
+    cfg = _real_data_gate(ctx, "import", out)
+    rep = fhir.run_import(cfg.data_root, cfg.machine_id)
+    out(fhir.summary(rep))
+    if rep.problems:
+        log = _write_log(ctx, "import", "\n".join(rep.problems))
+        out(f"Files left in inbox/, and why: .local/logs/{log}, and the page.")
+    return EXIT_OK
+
+
 def cmd_backup(ctx: Context, args, out: _Out) -> int:
     from diagnoser import backup
 
@@ -265,6 +277,7 @@ def build_parser() -> argparse.ArgumentParser:
     add("doctor", cmd_doctor)
     add("rebuild", cmd_rebuild)
     add("inventory", cmd_inventory)
+    add("import", cmd_import)
 
     p = add("backup", cmd_backup)
     p.add_argument("dest", nargs="?", help="an existing folder on an external disk")
@@ -282,7 +295,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("doc_ids", nargs="*", metavar="doc_id", help="documents to extract, by doc_id")
     p.add_argument("--all", action="store_true", help="every inventoried document not yet staged or verified")
 
-    for name in ("import", "query", "doc", "context", "label"):
+    for name in ("query", "doc", "context", "label"):
         p = add(name, cmd_stub)
         p.add_argument("args", nargs=argparse.REMAINDER, help=argparse.SUPPRESS)
     p = add("brief", cmd_stub)
