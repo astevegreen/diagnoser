@@ -54,6 +54,11 @@ var SECTIONS = {
 
 var CHANGES = { 'Start': 'start', 'Dose change': 'dose', 'Stop': 'stop' };
 
+// The confirm section has one checkbox question per profile, "Current list (<profile>)",
+// whose choices refreshChoices sets to that profile's current items.
+var LIST_TITLE = /^Current list \(([a-z][a-z0-9_-]*)\)$/;
+var EMPTY_LIST = '(nothing on the list)';
+
 function props_() {
   var p = PropertiesService.getScriptProperties();
   var get = function (k) {
@@ -78,8 +83,15 @@ function onFormSubmit(e) {
   var cfg = props_();
   var r = e.response;
   var answers = {};
+  var lists = {};
   r.getItemResponses().forEach(function (ir) {
-    var key = KEYS[ir.getItem().getTitle()];
+    var title = ir.getItem().getTitle();
+    var m = LIST_TITLE.exec(title);
+    if (m) {
+      lists[m[1]] = ir.getResponse();  // the names ticked on that profile's current list
+      return;
+    }
+    var key = KEYS[title];
     if (!key) return;
     var v = ir.getResponse();
     if (key === 'section') v = SECTIONS[v] || v;
@@ -92,6 +104,9 @@ function onFormSubmit(e) {
   var profile = answers.profile;
   delete answers.section;
   delete answers.profile;
+  if (section === 'confirm_list' && lists.hasOwnProperty(profile)) {
+    answers.confirmed_items = lists[profile] || [];
+  }
   var body = {
     version: VERSION,
     response_id: r.getId(),
@@ -126,5 +141,11 @@ function refreshChoices() {
     if (item.getTitle() === 'Item') {
       list.setChoiceValues(Object.keys(names).sort().concat(['Other (type it)']));
     }
+  });
+  form.getItems(FormApp.ItemType.CHECKBOX).forEach(function (item) {
+    var m = LIST_TITLE.exec(item.getTitle());
+    if (!m) return;
+    var current = ((choices.items || {})[m[1]] || []).map(function (it) { return it.name; });
+    item.asCheckboxItem().setChoiceValues(current.length ? current : [EMPTY_LIST]);
   });
 }

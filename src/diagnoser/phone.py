@@ -17,27 +17,35 @@ as `inbox/phone/<response_id>.json`:
 - `med_change`: `answers.change` is `start`, `dose` or `stop`, and becomes
   `regimen_period_started`, `regimen_dose_changed` or `regimen_stopped` (the
   medication log's event kinds, `regimen.py`) for the item it names;
-- `confirm_list`: one `regimen_list_confirmed` event whose `items` are the ones
-  the responder saw on the Form, from `inbox/form_choices.json`.
+- `confirm_list`: the Form shows each profile's current list as a checkbox
+  question ("Current list (<profile>)"), and `answers.confirmed_items` holds the
+  names the responder ticked. That becomes one `regimen_list_confirmed` event
+  whose `items` are exactly those, so only what was shown and ticked is
+  confirmed. If a ticked name no longer matches the log, nothing is confirmed:
+  it is queued instead.
 
 Who may log for whom (owner, 2a): each profile in `private/profiles.toml` lists
 its verified `emails` and the profiles it `can_log_for`. A response whose email
 isn't listed, or whose profile that email may not log for, is quarantined in
 `imports/phone/quarantine/` and writes nothing. So is a response that isn't
-shaped as above.
+shaped as above. A file that can't be read yet (Drive still syncing it) stays
+in the inbox for the next run.
 
 Items are named by their label on the Form. The name resolves to an item id
 through the profile's own items (the names in its `regimen_item_added` events)
-and then `mappings/aliases.json` (`{"<profile>": {"<alias>": "<item_id>"}}`,
-owner-confirmed on the page). A name that matches neither, including "Other
-(type it)", is queued as a `phone_unmatched` event with the response's fields,
-for the owner to resolve on the page; it changes nothing on its own.
+and then `mappings/aliases.json` (`{"<profile>": {"<alias>": "<item_id>"}}`).
+A name that matches neither, including "Other (type it)", is queued as a
+`phone_unmatched` event with the response's fields; it changes nothing on its
+own. The page that resolves the queue and confirms aliases is a follow-up.
 
-De-duplication is by response ID: a response whose ID already has an event, or
-is already archived, writes nothing again. Each handled response then moves to
-`imports/phone/<yyyy-mm>/` (the month it was submitted); an identical archived
-copy just drops the inbox file. Events are written before the move, so an
-interrupted import is finished by the next run without a duplicate.
+De-duplication is by the response ID inside the file, not the file name, so
+Drive's conflict copies (`<id> (1).json`) are de-duplicated too. A response
+whose ID already has an event, or is already archived, writes nothing again.
+Each handled response then moves to `imports/phone/<yyyy-mm>/<id>.json` (the
+month it was submitted); an identical archived copy just drops the inbox file.
+Archive and quarantine names are always valid response IDs, so the data root
+stays valid. Events are written before the move, so an interrupted import is
+finished by the next run without a duplicate.
 
 `write_choices` refreshes `inbox/form_choices.json`, which the Apps Script reads
 on a timer to fill the dropdowns: the profile tokens, and each profile's items
@@ -48,6 +56,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import re
 import shutil
 import tomllib
@@ -64,6 +73,7 @@ CHANGES = {"start": "regimen_period_started", "dose": "regimen_dose_changed", "s
 PHONE_KINDS = ("checkin_logged", "issue_reported", "phone_unmatched", *CHANGES.values(), "regimen_list_confirmed")
 ITEM_KINDS = ("regimen_item_added", "regimen_stopped", "regimen_period_started")
 OTHER = "other (type it)"
+EMPTY_LIST = "(nothing on the list)"
 QUARANTINE = "quarantine"
 
 # The Form's frequency choices, as the medication log stores them (regimen.py).
@@ -89,6 +99,7 @@ class PhoneReport:
     already: int = 0
     queued: int = 0
     quarantined: int = 0
+    left: int = 0
     events: int = 0
     problems: list[str] = field(default_factory=list)  # response IDs and reasons, for the log only
 
@@ -132,7 +143,7 @@ def _day(answers: dict, key: str, fallback: str) -> str:
     return v
 
 
-def _number(answers: dict, key: str) -> float | int | None:
+def _number(answers: dict, key: str, bounds: tuple[float, float] | None = None) -> float | int | None:
     v = answers.get(key)
     if v is None or v == "":
         return None
@@ -140,6 +151,8 @@ def _number(answers: dict, key: str) -> float | int | None:
         n = float(v)
     except (TypeError, ValueError):
         raise _Bad(f"answer {key} isn't a number") from None
+    if not math.isfinite(n) or n < 0 or (bounds and not bounds[0] <= n <= bounds[1]):
+        raise _Bad(f"answer {key} is out of range")
     return int(n) if n.is_integer() else n
 
 
@@ -182,18 +195,11 @@ class _Items:
         for profile, table in (raw.items() if isinstance(raw, dict) else []):
             if isinstance(table, dict):
                 self.aliases[profile] = {str(k).strip().casefold(): v for k, v in table.items() if isinstance(v, str)}
-        choices = _load_json(root / "inbox" / "form_choices.json")
-        self.shown = choices.get("items", {}) if isinstance(choices, dict) else {}
-
     def resolve(self, profile: str, name: str) -> str | None:
         key = name.strip().casefold()
         if key == OTHER:
             return None
         return self.names.get(profile, {}).get(key) or self.aliases.get(profile, {}).get(key)
-
-    def confirmed(self, profile: str) -> list[str]:
-        shown = self.shown.get(profile, []) if isinstance(self.shown, dict) else []
-        return sorted({i["id"] for i in shown if isinstance(i, dict) and isinstance(i.get("id"), str)})
 
 
 def _load_json(path: Path):
@@ -210,11 +216,18 @@ def to_events(resp: dict, items: _Items) -> list[dict]:
     base = {"via": "phone", "response_id": resp["response_id"]}
     if section == "checkin":
         fields = {k: _text(a, k) for k in ("issue", "character", "stiffness", "triggers", "helped", "notes")}
-        return [events.new("checkin_logged", ts, **base, severity=_number(a, "severity"), **fields)]
+        return [events.new("checkin_logged", ts, **base, severity=_number(a, "severity", (0, 10)), **fields)]
     if section == "new_issue":
         return [events.new("issue_reported", ts, **base, issue=_text(a, "issue", True), onset=_text(a, "onset"), notes=_text(a, "notes"))]
     if section == "confirm_list":
-        return [events.new("regimen_list_confirmed", ts, **base, date=day, items=items.confirmed(resp["profile"]))]
+        ticked = a.get("confirmed_items")
+        if not isinstance(ticked, list) or not all(isinstance(t, str) for t in ticked):
+            raise _Bad("the Form showed no current list for this profile")
+        ticked = [t.strip() for t in ticked if t.strip() and t.strip().casefold() != EMPTY_LIST]
+        ids = [items.resolve(resp["profile"], t) for t in ticked]
+        if None in ids:  # the list the responder saw no longer matches the log: the owner sorts it out
+            return [events.new("phone_unmatched", ts, **base, change="confirm_list", date=day, item_names=ticked)]
+        return [events.new("regimen_list_confirmed", ts, **base, date=day, items=sorted(set(ids)))]
     change = _text(a, "change", True)
     if change not in CHANGES:
         raise _Bad("unknown medication change")
@@ -237,18 +250,27 @@ def _sha(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def _archive(src: Path, dest_dir: Path) -> None:
-    """Move src into dest_dir; drop it if an identical copy is there, number it if a different one is."""
+def _archive(src: Path, dest_dir: Path, stem: str) -> None:
+    """Move src into dest_dir as <stem>.json (stem is a valid response ID); drop it if an identical copy is
+    there, number it if a different one is. The name always passes the layout check, whatever src was called."""
     dest_dir.mkdir(parents=True, exist_ok=True)
-    dest = dest_dir / src.name
-    if dest.exists() and _sha(dest) == _sha(src):
-        src.unlink()
-        return
+    stem = stem[:120]  # room for "-<n>" within RESPONSE_ID's 128 characters
+    dest = dest_dir / f"{stem}.json"
     n = 1
     while dest.exists():
-        dest = dest_dir / f"{src.stem}-{n}{src.suffix}"
+        if _sha(dest) == _sha(src):
+            src.unlink()  # an identical copy is already archived: nothing is lost
+            return
+        dest = dest_dir / f"{stem}-{n}.json"
         n += 1
     shutil.move(src, dest)
+
+
+def _quarantine_stem(path: Path, resp: dict | None) -> str:
+    rid = resp.get("response_id") if isinstance(resp, dict) else None
+    if isinstance(rid, str) and re.fullmatch(RESPONSE_ID, rid):
+        return rid
+    return f"q-{_sha(path)[:16]}"
 
 
 def _seen(root: Path) -> set[str]:
@@ -270,31 +292,37 @@ def run_import(root: Path, machine: str) -> PhoneReport:
     seen = _seen(root)
     quarantine = root / "imports" / "phone" / QUARANTINE
     for path in sorted(inbox.glob("*.json"), key=lambda p: p.name):
+        label = path.stem if re.fullmatch(RESPONSE_ID, path.stem) else "a response file"
         try:
-            resp = parse(json.loads(path.read_text(encoding="utf-8-sig")))
-            if resp["response_id"] != path.stem:
-                raise _Bad("response_id doesn't match the file name")
-        except (OSError, UnicodeDecodeError, json.JSONDecodeError, _Bad) as exc:
-            rep.quarantined += 1
-            rep.problems.append(f"{path.stem}: quarantined, {exc if isinstance(exc, _Bad) else 'not readable JSON'}")
-            _archive(path, quarantine)
+            raw = json.loads(path.read_text(encoding="utf-8-sig"))
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+            # Drive may still be syncing it or hold it open: leave it for the next run, as events.read does
+            rep.left += 1
+            rep.problems.append(f"{label}: not readable yet; left in inbox/phone/ for the next run")
             continue
-        month = resp["submitted_at"][:7]
-        if resp["response_id"] in seen:
+        try:
+            resp = parse(raw)
+        except _Bad as exc:
+            rep.quarantined += 1
+            rep.problems.append(f"{label}: quarantined, {exc}")
+            _archive(path, quarantine, _quarantine_stem(path, raw))
+            continue
+        rid, month = resp["response_id"], resp["submitted_at"][:7]
+        if rid in seen:  # includes Drive's conflict copies, such as "<id> (1).json"
             rep.already += 1
-            _archive(path, root / "imports" / "phone" / month)
+            _archive(path, root / "imports" / "phone" / month, rid)
             continue
         if resp["profile"] not in allowed.get(resp["email"].strip().casefold(), set()):
             rep.quarantined += 1
-            rep.problems.append(f"{path.stem}: quarantined, the responder may not log for that profile")
-            _archive(path, quarantine)
+            rep.problems.append(f"{rid}: quarantined, the responder may not log for that profile")
+            _archive(path, quarantine, rid)
             continue
         try:
             evs = to_events(resp, items)
         except _Bad as exc:
             rep.quarantined += 1
-            rep.problems.append(f"{path.stem}: quarantined, {exc}")
-            _archive(path, quarantine)
+            rep.problems.append(f"{rid}: quarantined, {exc}")
+            _archive(path, quarantine, rid)
             continue
         for ev in evs:
             events.append(root, resp["profile"], machine, ev)
@@ -303,8 +331,8 @@ def run_import(root: Path, machine: str) -> PhoneReport:
             rep.queued += 1
             rep.problems.append(f"{path.stem}: the item matched no log entry or alias; queued for the page")
         rep.imported += 1
-        seen.add(resp["response_id"])
-        _archive(path, root / "imports" / "phone" / month)
+        seen.add(rid)
+        _archive(path, root / "imports" / "phone" / month, rid)
     return rep
 
 
@@ -346,5 +374,5 @@ def write_choices(root: Path) -> Path:
 def summary(rep: PhoneReport) -> str:
     return (
         f"Imported {rep.imported} phone response(s) as {rep.events} event(s); {rep.queued} with an unmatched item "
-        f"queued for the page, {rep.already} already imported, {rep.quarantined} quarantined."
+        f"queued, {rep.already} already imported, {rep.quarantined} quarantined, {rep.left} not readable yet."
     )

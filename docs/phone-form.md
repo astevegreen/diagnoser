@@ -30,7 +30,8 @@ This is the owner's job: it needs the owner's Google account. The source is `pho
    | Date | Date | leave empty for today |
    | Reason | Short answer | why started, or why stopped |
    | Stopped because of a side effect | Multiple choice | `Yes`, `No` |
-   | **Confirm current list section** | | (no questions: submitting confirms the list the Form shows) |
+   | **Confirm current list section** | | |
+   | Current list (pa), Current list (pb), one per profile token | Checkboxes | Filled by the script with that profile's current items. Tick what is still taken; only ticked items are confirmed. Show each one only for its profile if you branch by profile, or leave all visible: import reads the one matching the chosen Profile |
 
 4. Pin the Form's link to each phone's home screen (Android: Chrome menu > Add to Home screen; iOS: Safari share > Add to Home Screen).
 
@@ -50,6 +51,6 @@ In `private/profiles.toml` (owner only), each profile lists its verified `emails
 
 ## 4. Check it
 
-Submit one check-in from each phone, wait for Drive to sync, then run `uv run diagnoser import`. It reports the responses imported, queued (an item it couldn't match, which you resolve on the page), already imported and quarantined. The JSON moves to `imports/phone/<yyyy-mm>/`.
+Submit one check-in from each phone, wait for Drive to sync, then run `uv run diagnoser import`. It reports the responses imported, queued (an item it couldn't match; the page that resolves these is still to come, see docs/follow-ups.md), already imported and quarantined. The JSON moves to `imports/phone/<yyyy-mm>/`.
 
 If a trigger ever fails, download the response Sheet as CSV as the fallback and tell Claude; nothing is lost while the Form keeps the responses.
