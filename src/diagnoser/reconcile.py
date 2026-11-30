@@ -24,13 +24,16 @@ record tables are loaded (`apply`). Each row has a stable `key`, so an answer
 A mention matches an item when its folded name was linked to the item by an
 answer, or it shares an RxCUI with one of the item's ingredients, or the
 item's name or one of its ingredients appears in it as whole words
-("Examplestatin 20 mg tablet" matches the item "Examplestatin"). Mentions in
+("Examplestatin 20 mg tablet" matches the item "Examplestatin"). When several
+items match, the one whose own name appears wins, then a single-ingredient
+item, so a combination product doesn't take a plain drug's mentions. Mentions in
 an allergy context are left out.
 
 **Answers** are `reconciliation_answered` events from the Medications page
 (owner actions, §4.5): `{key, action, item_id?, reason?}`, the action one of
-`add` (a new log item made from the mention), `link` (the mention is that
-item: an alias), `dismiss` (with a reason) or `confirm`. The latest answer
+`add` (a new log item made from the mention, its start marked
+`source=reconciled`), `link` (the mention is that item: an alias) or
+`dismiss` (with a reason). The latest answer
 for a key resolves its row: `status` resolved, `resolution` the action and
 reason, `resolved_at` the event's time. The page also hides rows answered
 since the last rebuild.
@@ -47,10 +50,16 @@ from diagnoser import events, regimen
 from diagnoser.rxnorm import fold
 
 ANSWERED = "reconciliation_answered"
-ACTIONS = ("add", "link", "dismiss", "confirm")
+ACTIONS = ("add", "link", "dismiss")
 TAKEN = ("med_list", "started", "prescribed")
-COUNTS = ("reconcile_open", "reconcile_resolved")
-_DOSE = re.compile(r"(\d+(?:[.,]\d+)?)\s*([A-Za-zµμ]+)?")
+_DOSE = re.compile(r"(\d{1,3}(?:,\d{3})+|\d+(?:[.,]\d+)?)\s*([A-Za-zµμ]+)?")
+# A unit and its synonyms -> (base unit, factor), so "0.5 mg" equals "500 mcg"; other units compare as text.
+_UNITS = {
+    "mg": ("mg", 1.0), "milligram": ("mg", 1.0), "milligrams": ("mg", 1.0),
+    "mcg": ("mg", 0.001), "µg": ("mg", 0.001), "μg": ("mg", 0.001), "ug": ("mg", 0.001), "microgram": ("mg", 0.001),
+    "micrograms": ("mg", 0.001), "g": ("mg", 1000.0), "gram": ("mg", 1000.0), "grams": ("mg", 1000.0),
+    "ml": ("ml", 1.0), "milliliter": ("ml", 1.0), "milliliters": ("ml", 1.0), "millilitre": ("ml", 1.0), "millilitres": ("ml", 1.0),
+}
 
 
 def _answers(conn: sqlite3.Connection) -> dict[str, dict]:
@@ -68,10 +77,21 @@ def _words(text: str) -> str:
 
 
 def _dose(text: str | None) -> tuple[float, str | None] | None:
+    """(amount, unit) from printed text, the unit in its base when known: "1,000 mg" is 1000 mg, "500 mcg" 0.5 mg."""
     m = _DOSE.search(text or "")
     if not m:
         return None
-    return float(m.group(1).replace(",", ".")), (m.group(2) or "").casefold() or None
+    raw = m.group(1)
+    amount = float(raw.replace(",", "") if re.fullmatch(r"\d{1,3}(?:,\d{3})+", raw) else raw.replace(",", "."))
+    return _base(amount, m.group(2))
+
+
+def _base(amount: float, unit: str | None) -> tuple[float, str | None]:
+    unit = (unit or "").casefold() or None
+    if unit in _UNITS:
+        base, factor = _UNITS[unit]
+        return amount * factor, base
+    return amount, unit
 
 
 class _Profile:
@@ -87,7 +107,7 @@ class _Profile:
         ):
             ings = json.loads(raw)
             self.items[item_id] = {
-                "kind": kind,
+                "kind": kind, "name": _words(name), "ingredients": len(ings),
                 "terms": [_words(t) for t in {name, *(i["name"] for i in ings)} if _words(t).strip()],
                 "rxcuis": {i["rxcui"] for i in ings if i.get("rxcui")},
                 "periods": [],
@@ -96,14 +116,22 @@ class _Profile:
             self.items[p["item_id"]]["periods"].append(p)
 
     def match(self, name: str, rxcui: str | None) -> str | None:
+        """The item a mention names: a link first, then the item's own name, then a single-ingredient item, then any."""
         linked = self.aliases.get(fold(name))
         if linked in self.items:
             return linked
         words = _words(name)
-        for item_id, it in self.items.items():
-            if (rxcui and rxcui in it["rxcuis"]) or any(t in words for t in it["terms"]):
-                return item_id
-        return None
+        hits = [(item_id, it) for item_id, it in self.items.items()
+                if (rxcui and rxcui in it["rxcuis"]) or any(t in words for t in it["terms"])]
+        if not hits:
+            return None
+        hits.sort(key=lambda h: (h[1]["name"] not in words, h[1]["ingredients"] > 1, h[0]))
+        return hits[0][0]
+
+
+def _same(a: tuple[float, str | None], b: tuple[float, str | None]) -> bool:
+    """Equal amounts, and the same unit when both give one."""
+    return abs(a[0] - b[0]) < 1e-9 * max(1.0, abs(a[0])) and (not a[1] or not b[1] or a[1] == b[1])
 
 
 def _conflicts(item: dict, m: dict) -> tuple[str, int | None] | None:
@@ -118,10 +146,7 @@ def _conflicts(item: dict, m: dict) -> tuple[str, int | None] | None:
             return "date_conflict", (periods[-1]["period_id"] if periods else None)
         got = _dose(m["dose_raw"])
         dosed = [p for p in may if p["dose_amount"] is not None]
-        if got and dosed and not any(
-            abs(p["dose_amount"] - got[0]) < 1e-9 and (not got[1] or not p["dose_unit"] or p["dose_unit"].casefold() == got[1])
-            for p in dosed
-        ):
+        if got and dosed and not any(_same(got, _base(p["dose_amount"], p["dose_unit"])) for p in dosed):
             return "dose_mismatch", dosed[0]["period_id"]
     elif m["context"] == "stopped":
         sure = [p for p in may if p["start_bounds"][1] < day and (p["stop_bounds"] is None or p["stop_bounds"][0] > day)]

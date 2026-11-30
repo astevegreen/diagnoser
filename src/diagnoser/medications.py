@@ -142,7 +142,7 @@ def _write(root: Path, log: regimen.Log, profile: str, machine: str, evs: list[d
         events.append(root, profile, machine, ev)
 
 
-def act(root: Path, profile: str, form: dict, machine: str, cache_db: Path | None = None) -> str:
+def act(root: Path, profile: str, form: dict, machine: str, cache_db: Path | None = None, source: str = "self") -> str:
     """Apply one form post; returns the message key. Raises UserError with a reason the page shows."""
     log = load(root, profile)
     action = form.get("action")
@@ -160,7 +160,7 @@ def act(root: Path, profile: str, form: dict, machine: str, cache_db: Path | Non
         if (form.get("date") or "").strip() or any(v is not None for v in dose.values()):
             day, precision = _date(form, "date", "unknown")
             evs.append(events.new(regimen.STARTED, item_id=item_id, date=day, precision=precision, reason=_text(form, "reason"),
-                                  source="self", **dose))
+                                  source=source, **dose))
         _write(root, log, profile, machine, evs)
         return "med_added"
     item_id = str(form.get("item_id") or "")
@@ -214,7 +214,7 @@ def _reconcile(root: Path, profile: str, form: dict, machine: str, log: regimen.
             raise UserError("pick an item from this profile's log")
         reconcile.answer(root, profile, machine, key, "link", item_id=item_id, ts=_stamps(root, profile, 1)[0])
         return "rec_linked"
-    act(root, profile, {**form, "action": "add"}, machine)  # checks and writes the new item (and its start, if given)
+    act(root, profile, {**form, "action": "add"}, machine, source="reconciled")  # checks and writes the item (and its start)
     added = load(root, profile)
     item_id = max((k for k in added.items if k not in log.items), default=None)
     reconcile.answer(root, profile, machine, key, "add", item_id=item_id, ts=_stamps(root, profile, 1)[0])

@@ -23,15 +23,19 @@ def _doc(fx, doc_id, day, *mentions, profile="pa"):
     (folder / f"{doc_id}.json").write_text(json.dumps(rec), encoding="utf-8")
 
 
-def _item(fx, item_id, name, kind="rx", start="2026-01-05", dose=20, unit="mg", profile="pa", stop=None):
+def _item(fx, item_id, name, kind="rx", start="2026-01-05", dose=20, unit="mg", profile="pa", stop=None, ingredients=None):
     def put(k, sec, **f):
         events.append(fx.data_root, profile, "desktop", events.new(k, f"2026-01-01T09:{item_id[-2:]}:0{sec}Z", item_id=item_id, **f))
 
-    put(regimen.ADDED, 0, name=name, item_kind=kind, ingredients=[name])
+    put(regimen.ADDED, 0, name=name, item_kind=kind, ingredients=ingredients or [name])
     if start:
-        put(regimen.STARTED, 1, date=start, precision="day", dose_amount=dose, dose_unit=unit)
+        put(regimen.STARTED, 1, date=start, precision=_precision(start), dose_amount=dose, dose_unit=unit)
     if stop:
-        put(regimen.STOPPED, 2, date=stop, precision="day")
+        put(regimen.STOPPED, 2, date=stop, precision=_precision(stop))
+
+
+def _precision(day):
+    return {10: "day", 7: "month", 4: "year"}[len(day)]
 
 
 def _queue(fx):
@@ -88,6 +92,44 @@ def test_a_record_dated_outside_every_period_conflicts(fx):
     _doc(fx, "a000000000000002", "2026-02-01", {"name_raw": "Examplestatin", "dose_raw": "20mg", "context": "med_list"})
     _, _, rows = _queue(fx)
     assert [r[:2] for r in rows] == [("date_conflict", "date_conflict:a000000000000001:0:it-00000000000000a1")]
+
+
+@pytest.mark.parametrize(
+    "start, stop, day, context, kind",
+    [
+        ("2026", None, "2026-06-01", "stopped", None),  # started some time in 2026: maybe not yet running on that day
+        ("2025-01-05", "2026-03", "2026-03-20", "med_list", None),  # stopped some time in March: maybe still running
+        ("2026-03", None, "2026-02-27", "med_list", "date_conflict"),  # before the earliest day "March" can mean
+        ("2025", "2026", "2027-01-02", "med_list", "date_conflict"),  # after the latest day "2026" can mean
+        ("2025", None, "2026-02-01", "stopped", "date_conflict"),  # certainly running by then
+    ],
+)
+def test_partial_precision_dates_conflict_only_when_certain(fx, start, stop, day, context, kind):
+    _item(fx, "it-00000000000000a1", "Examplestatin", start=start, stop=stop)
+    _doc(fx, "a000000000000001", day, {"name_raw": "Examplestatin", "context": context})
+    _, _, rows = _queue(fx)
+    assert [r[0] for r in rows] == ([kind] if kind else [])
+
+
+@pytest.mark.parametrize("printed", ["0.02 g", "20 milligrams", "20,0 mg", "20000 mcg"])
+def test_the_same_dose_in_other_words_matches(fx, printed):
+    _item(fx, "it-00000000000000a1", "Examplestatin")
+    _doc(fx, "a000000000000001", "2026-02-01", {"name_raw": "Examplestatin", "dose_raw": printed, "context": "med_list"})
+    assert _queue(fx)[2] == []
+
+
+def test_a_thousands_comma_is_not_a_decimal(fx):
+    _item(fx, "it-00000000000000a1", "Examplemet", dose=1000)
+    _doc(fx, "a000000000000001", "2026-02-01", {"name_raw": "Examplemet", "dose_raw": "1,000 mg", "context": "med_list"})
+    assert _queue(fx)[2] == []
+
+
+def test_a_plain_drug_beats_a_combination_that_holds_it(fx):
+    _item(fx, "it-0000000000000001", "Examplecet 300/30", dose=1, unit="tablet", ingredients=["codeine", "acetaminophen"])
+    _item(fx, "it-00000000000000ff", "Codeine", dose=30)
+    _doc(fx, "a000000000000001", "2026-02-01", {"name_raw": "Codeine 30 mg", "dose_raw": "30 mg", "context": "med_list"},
+         {"name_raw": "Examplecet 300/30", "context": "med_list"})
+    assert _queue(fx)[2] == []
 
 
 def test_a_shared_rxcui_matches_a_brand_name(fx):
@@ -174,7 +216,7 @@ def test_add_from_a_mention_writes_the_item_and_the_answer(pfx):
     assert r.status_code == 303 and "msg=rec_added" in r.headers["location"]
     log = regimen.replay(events.read(pfx.data_root, regimen.EVENT_KINDS, "pa"))
     new = next(k for k, v in log.items.items() if v["name_entered"] == "Omeprazole")
-    assert log.open[new]["start_date"] == "2026-01"
+    assert (log.open[new]["start_date"], log.open[new]["source"]) == ("2026-01", "reconciled")
     (ev,) = [e for _, e in events.read(pfx.data_root, (reconcile.ANSWERED,), "pa")]
     assert (ev["action"], ev["item_id"]) == ("add", new)
 
