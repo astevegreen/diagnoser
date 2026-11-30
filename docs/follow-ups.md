@@ -63,3 +63,8 @@ What `.worktreeinclude` and the settings do, from the claude-code-guide answer (
 - [x] **Closing a follow-up.** Done 30 Nov 2026 (`feat/follow-up-close`): each open follow-up on the trends page has Close and Dismiss, an optional "answered by" picked from the profile's later documents, and a short reason (checked by the scrubber). The page appends a `follow_up_closed` event and drops the follow-up at once; `rebuild` sets `status`, `closed_by_doc` and `reason`, the last event winning.
 - [x] **Chart size:** the chart page loads `plotly.min.js` once from `/static/plotly-<hash>.min.js`, cached as immutable, with its SRI hash in the chart's CSP; still local, so it opens offline.
 - [x] **Dark theme for the chart page:** the chart follows the system theme by CSS alone (transparent backgrounds, dark text and grid overrides).
+
+## From M2a phone import (30 Nov 2026)
+
+- [ ] **A page for queued phone entries and aliases.** `import` queues a `phone_unmatched` event when an item name matches no log entry or alias, or a ticked "current list" name no longer matches. Nothing shows them yet, and nothing writes `mappings/aliases.json`. The Medications page (`feat/regimen-page`, `feat/reconciliation`) should list them, and resolve each one by linking it to an item (saving the alias), adding a new item, or dismissing it.
+- [ ] **`backup` doesn't run the phone import first.** `backup.import_inbox` is still the M0 stub (PLAN §4.4 says backup imports first), so phone JSON left in `inbox/phone/` isn't imported before the archive is taken. Wire it to `fhir.run_import` and `phone.run_import`.
