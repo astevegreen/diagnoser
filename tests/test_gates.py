@@ -72,15 +72,19 @@ def test_serve_fixtures_runs_either_way(portable_fx, monkeypatch):
     assert code == 0 and started == ["fixtures"]
 
 
-@pytest.mark.parametrize("cmd", [["query"], ["doc"], ["context"], ["label"], ["brief", "show"]], ids=lambda c: " ".join(c))
-def test_read_commands_refuse_until_settings_are_confirmed(fx, run, cmd):
+@pytest.mark.parametrize(
+    ("cmd", "after"),
+    [(["query"], "give one SELECT"), (["doc"], "give a doc_id"), (["context"], "arrives in"), (["label"], "arrives in"), (["brief", "show"], "arrives in")],
+    ids=lambda c: " ".join(c) if isinstance(c, list) else "",
+)
+def test_read_commands_refuse_until_settings_are_confirmed(fx, run, cmd, after):
     code, out, err = run(fx.ctx, *cmd)
     assert code == EXIT_REFUSED
     assert "model-training" in err
     confirm_settings(fx)
     code, out, err = run(fx.ctx, *cmd)
-    assert code == 2  # past both gates; not available until a later milestone
-    assert "arrives in" in err
+    assert code == 2  # past both gates
+    assert after in err
 
 
 def test_volume_states(fx, bitlocker):

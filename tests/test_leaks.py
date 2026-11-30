@@ -16,6 +16,7 @@ AGENT_CALLABLE = [
     ["extract"],
     ["import"],
     ["query", "Quillon"],
+    ["query", "SELECT * FROM notes"],
     ["doc", "0123456789abcdef"],
     ["context", "pa"],
     ["label", "hba1c"],
@@ -50,6 +51,8 @@ def test_no_planted_strings_in_output(fx, run, tmp_path, cmd, confirmed, monkeyp
         confirm_settings(fx)
     dest = tmp_path / "usb"
     dest.mkdir(exist_ok=True)
+    if confirmed and cmd[0] in ("query", "doc"):
+        assert run(fx.ctx, "rebuild")[0] == 0  # so they print real rows, not "no cache yet"
     argv = [a.format(root=fx.data_root, dest=dest) for a in cmd]
     code, out, err = run(fx.ctx, *argv)
     _assert_clean(fx, out + err)

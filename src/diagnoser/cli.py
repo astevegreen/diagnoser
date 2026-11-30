@@ -36,8 +36,8 @@ ALLOWLIST: dict[str, tuple[str, str]] = {
     "inventory": ("M1", "hash, count and classify the raw roots' files into private/inventory.json"),
     "extract": ("M1", "extract inventoried documents into staging/ for review on the page"),
     "import": ("M1", "import FHIR bundles dropped in inbox/ into verified/, and each profile's Genome medication card"),
-    "query": ("M1", "read-only queries of the cache (not yet available)"),
-    "doc": ("M1", "one document's verified record (not yet available)"),
+    "query": ("M1", "run one read-only SELECT on the cache; prints scrubbed rows"),
+    "doc": ("M1", "one document from the cache as JSON, scrubbed"),
     "context": ("M2", "a profile's context for an agent (not yet available)"),
     "label": ("M1", "label a test name (not yet available)"),
     "brief": ("M3", "the one-page brief: show, or draft questions (not yet available)"),
@@ -244,6 +244,40 @@ def cmd_set_gemini_key(ctx: Context, args, out: _Out) -> int:
     return EXIT_OK
 
 
+def _read_gate(ctx: Context, what: str, out: _Out):
+    cfg = _real_data_gate(ctx, what, out)
+    gates.require_agent_settings(cfg, what=what)
+    return cfg
+
+
+def cmd_query(ctx: Context, args, out: _Out) -> int:
+    from diagnoser import query
+    from diagnoser.scrub import Scrubber
+
+    cfg = _read_gate(ctx, "query", out)
+    if not args.sql:
+        raise UserError('give one SELECT, quoted: `uv run diagnoser query "SELECT ..."`')
+    scrub = Scrubber.from_identities(cfg.data_root / "private" / "identities.json")
+    names, rows, more = query.run_query(ctx.cache_db, args.sql, scrub, args.limit)
+    out("	".join(names))
+    for r in rows:
+        out("	".join(r))
+    out(f"({len(rows)} row(s){', more not shown; add LIMIT or --limit' if more else ''})", err=True)
+    return EXIT_OK
+
+
+def cmd_doc(ctx: Context, args, out: _Out) -> int:
+    from diagnoser import query
+    from diagnoser.scrub import Scrubber
+
+    cfg = _read_gate(ctx, "doc", out)
+    if not args.doc_id:
+        raise UserError("give a doc_id: `uv run diagnoser doc <doc_id>`")
+    scrub = Scrubber.from_identities(cfg.data_root / "private" / "identities.json")
+    out(query.dump_document(query.document(ctx.cache_db, args.doc_id, scrub)))
+    return EXIT_OK
+
+
 def cmd_stub(ctx: Context, args, out: _Out) -> int:
     name = args.command
     what = f"brief {args.brief_action}" if name == "brief" else name
@@ -298,7 +332,14 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("doc_ids", nargs="*", metavar="doc_id", help="documents to extract, by doc_id")
     p.add_argument("--all", action="store_true", help="every inventoried document not yet staged or verified")
 
-    for name in ("query", "doc", "context", "label"):
+    p = add("query", cmd_query)
+    p.add_argument("sql", nargs="?", help="one SELECT statement, quoted")
+    p.add_argument("--limit", type=int, default=200, help="rows to print, at most 500 (default 200)")
+
+    p = add("doc", cmd_doc)
+    p.add_argument("doc_id", nargs="?", help="the document's doc_id")
+
+    for name in ("context", "label"):
         p = add(name, cmd_stub)
         p.add_argument("args", nargs=argparse.REMAINDER, help=argparse.SUPPRESS)
     p = add("brief", cmd_stub)
