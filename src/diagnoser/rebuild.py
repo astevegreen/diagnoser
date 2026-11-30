@@ -15,7 +15,7 @@ import sqlite3
 import tomllib
 from pathlib import Path
 
-from diagnoser import followups, genome, normalize, rxnorm
+from diagnoser import followups, genome, normalize, regimen, rxnorm
 from diagnoser.config import Context, MachineConfig
 from diagnoser.errors import UserError
 from diagnoser.inventory import Inventory, profile_of, root_owners
@@ -24,7 +24,7 @@ from diagnoser.paths import tmp_name
 from diagnoser.records import RECORD_COLUMNS, check_document, load_records
 from diagnoser.records import SCHEMA as RECORDS_SCHEMA
 
-SCHEMA_VERSION = "m2-pgx"
+SCHEMA_VERSION = "m2a-regimen"
 
 SCHEMA = """
 CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -81,7 +81,7 @@ def _canon_json(obj) -> str:
 
 
 def build(conn: sqlite3.Connection, root: Path) -> dict[str, int]:
-    conn.executescript(SCHEMA + RECORDS_SCHEMA + genome.SCHEMA)
+    conn.executescript(SCHEMA + RECORDS_SCHEMA + genome.SCHEMA + regimen.SCHEMA)
     conn.execute("INSERT INTO meta VALUES ('schema_version', ?)", (SCHEMA_VERSION,))
 
     profiles_path = root / "private" / "profiles.toml"
@@ -144,7 +144,6 @@ def build(conn: sqlite3.Connection, root: Path) -> dict[str, int]:
         for table, n in got.items():
             n_records[table] += n
     n_records |= genome.load(conn, root, ids)
-    n_records |= rxnorm.apply(conn, root)
 
     n_events = 0
     for rel, path in iter_files(root / "events"):
@@ -166,8 +165,10 @@ def build(conn: sqlite3.Connection, root: Path) -> dict[str, int]:
             n_events += 1
     labs = normalize.apply(conn, root)
     closed = followups.apply(conn)
+    meds = regimen.apply(conn)
+    refs = rxnorm.apply(conn, root)  # after the tables it fills
     conn.commit()
-    return {"profiles": len(ids), "documents": len(docs), "events": n_events, **n_records, **labs, **closed}
+    return {"profiles": len(ids), "documents": len(docs), "events": n_events, **n_records, **labs, **closed, **meds, **refs}
 
 
 def run_rebuild(ctx: Context, cfg: MachineConfig) -> tuple[dict[str, int], int]:

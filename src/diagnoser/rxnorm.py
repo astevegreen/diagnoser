@@ -18,8 +18,8 @@ ingredient (a combination product has several).
 `rebuild` never touches the network: `apply` fills `pgx_drug_links.rxcui` from
 the cache alone, when a drug resolves to exactly one ingredient. `refresh`, run
 by `diagnoser import --refs`, is the only fetcher; it asks for names the cache
-lacks, a capped number per run. Regimen items' `rxcui_ingredients` hook in here
-once the medication log's tables land (M2a, `regimen.py`).
+lacks (Genome card drugs and regimen ingredients), a capped number per run.
+`apply` also fills each regimen item ingredient's `rxcui` in `rxcui_ingredients`.
 """
 
 from __future__ import annotations
@@ -33,7 +33,7 @@ from datetime import date
 from pathlib import Path
 from typing import Protocol
 
-from diagnoser import genome
+from diagnoser import events, genome, regimen
 from diagnoser.paths import atomic_write_text
 
 BASE_URL = "https://rxnav.nlm.nih.gov/REST"
@@ -126,12 +126,16 @@ class RxNavClient:
 
 
 def pending_names(root: Path) -> list[str]:
-    """Drug names the cache lacks: those on each profile's newest Genome card."""
+    """Names the cache lacks: the drugs on each profile's newest Genome card, and each regimen item's ingredients."""
     names: dict[str, str] = {}
     for card in genome.latest_cards(root).values():
         for row in genome.read_card(card.read_text(encoding="utf-8")):
             for drug in genome.split_drugs(row["drugs"]):
                 names.setdefault(fold(drug), drug)
+    for _profile, ev in events.read(root, (regimen.ADDED,)):
+        for ing in ev.get("ingredients") or []:
+            if isinstance(ing, str) and ing.strip():
+                names.setdefault(fold(ing), " ".join(ing.split()))
     return [n for key, n in sorted(names.items()) if cached(root, n) is None]
 
 
@@ -154,16 +158,34 @@ def refresh(root: Path, client: RxNorm, names: list[str], limit: int = MAX_PER_R
     return n
 
 
+def _one(root: Path, name) -> str | None:
+    """The RxCUI when the cached lookup for this name is exactly one ingredient."""
+    got = cached(root, name) if isinstance(name, str) and name.strip() else None
+    return got[0]["rxcui"] if got and len(got) == 1 else None
+
+
 def apply(conn: sqlite3.Connection, root: Path) -> dict[str, int]:
-    """Fill pgx_drug_links.rxcui from the cache (no network); returns the count filled."""
-    filled = 0
+    """Fill pgx_drug_links.rxcui and each regimen item ingredient's rxcui from the cache (no network)."""
+    n = {"pgx_rxcui_filled": 0, "regimen_rxcui_filled": 0}
     rows = conn.execute("SELECT rowid, drug_raw FROM pgx_drug_links WHERE rxcui IS NULL ORDER BY rowid").fetchall()
     for rowid, drug in rows:
-        got = cached(root, drug)
-        if got and len(got) == 1:
-            conn.execute("UPDATE pgx_drug_links SET rxcui = ? WHERE rowid = ?", (got[0]["rxcui"], rowid))
-            filled += 1
-    return {"pgx_rxcui_filled": filled}
+        rxcui = _one(root, drug)
+        if rxcui:
+            conn.execute("UPDATE pgx_drug_links SET rxcui = ? WHERE rowid = ?", (rxcui, rowid))
+            n["pgx_rxcui_filled"] += 1
+    for item_id, raw in conn.execute("SELECT item_id, rxcui_ingredients FROM regimen_items ORDER BY item_id").fetchall():
+        ingredients = json.loads(raw)
+        changed = False
+        for ing in ingredients:
+            rxcui = None if ing.get("rxcui") else _one(root, ing.get("name"))
+            if rxcui:
+                ing["rxcui"] = rxcui
+                changed = True
+                n["regimen_rxcui_filled"] += 1
+        if changed:
+            text = json.dumps(ingredients, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
+            conn.execute("UPDATE regimen_items SET rxcui_ingredients = ? WHERE item_id = ?", (text, item_id))
+    return n
 
 
 def summary(n: dict[str, int]) -> str:

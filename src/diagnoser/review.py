@@ -9,6 +9,10 @@ the browser's own means: Tab between fields, `accesskey` on the buttons.
 - **Resumable:** "Save draft" keeps the typed values in the staging file under
   `review.draft`, so a review left halfway opens where it stopped, on either
   machine.
+- **Every field:** lab results, conditions, allergies, imaging studies,
+  notes and follow-ups each get a row of editable fields with a Drop box,
+  so every field is confirmed against the image (PLAN §6 M1.3). Columns the
+  owner doesn't type (`page`, a follow-up's status, a later RxCUI) are kept.
 - **Highlighted:** rows with a check from extract (the same-row check, the
   two engines or two passes disagreeing, a flag against the range) are
   marked and named in words.
@@ -45,6 +49,23 @@ from diagnoser.scrub import Scrubber
 
 LAB_FIELDS = ("analyte_raw", "value_raw", "unit_raw", "ref_text", "flag", "collected_at")
 DOC_FIELDS = ("doc_type", "doc_date")
+# table -> (form prefix, heading, the fields the owner confirms). A form key is `<prefix>-<row>-<field>`.
+OTHER_TABLES: dict[str, tuple[str, str, tuple[str, ...]]] = {
+    "conditions": ("cond", "Conditions", ("label", "icd10", "status", "onset")),
+    "allergies": ("allergy", "Allergies", ("substance", "reaction", "severity", "basis")),
+    "imaging_studies": ("img", "Imaging studies", ("modality", "region", "impression", "incidental")),
+    "notes": ("note", "Notes", ("section", "text")),
+    "follow_ups": ("fu", "Follow-ups", ("text", "due_by")),
+}
+FIELD_LABELS = {
+    "label": "Condition", "icd10": "ICD-10", "status": "Status", "onset": "Onset", "substance": "Substance",
+    "reaction": "Reaction", "severity": "Severity", "basis": "Basis", "modality": "Modality",
+    "region": "Region", "impression": "Impression", "incidental": "Incidental finding", "section": "Section",
+    "text": "Text", "due_by": "Due by",
+}
+LONG_FIELDS = frozenset({"impression", "incidental", "text"})
+_REQUIRED = {"conditions": "label", "allergies": "substance", "notes": "text", "follow_ups": "text"}
+_BASIS = ("test", "clinician", "self")
 PAGE_DPI = 110
 _DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
 
@@ -118,18 +139,29 @@ def screen(root: Path, profile: str, doc_id: str) -> dict:
     """What the screen shows: document fields, one row per lab result with its checks, the queue position."""
     staging = load(root, profile, doc_id)
     rec, draft = staging["record"], _draft(staging)
-    checks: dict[int, list[str]] = {}
+    checks: dict[tuple[str, int], list[str]] = {}
     for c in staging.get("checks", []):
-        if c.get("table") == "lab_results":
-            checks.setdefault(int(c["index"]), []).append(c["kind"])
-    labs = []
-    for i, lab in enumerate(rec.get("lab_results", [])):
-        values = {f: draft.get(f"lab-{i}-{f}", str(lab.get(f, "") if lab.get(f) is not None else "")) for f in LAB_FIELDS}
-        kinds = sorted(set(checks.get(i, [])))
-        labs.append({
-            "i": i, "page": lab.get("page"), "values": values, "drop": draft.get(f"lab-{i}-drop") == "on",
-            "checks": [CHECK_LABELS.get(k, k.replace("_", " ")) for k in kinds],
-        })
+        try:
+            checks.setdefault((str(c.get("table")), int(c["index"])), []).append(c["kind"])
+        except (KeyError, TypeError, ValueError):
+            continue
+
+    def rows(table: str, prefix: str, fields: tuple[str, ...]) -> list[dict]:
+        out = []
+        for i, item in enumerate(rec.get(table, [])):
+            values = {f: draft.get(f"{prefix}-{i}-{f}", "" if item.get(f) is None else str(item[f])) for f in fields}
+            kinds = sorted(set(checks.get((table, i), [])))
+            out.append({
+                "i": i, "page": item.get("page"), "values": values, "drop": draft.get(f"{prefix}-{i}-drop") == "on",
+                "checks": [CHECK_LABELS.get(k, k.replace("_", " ")) for k in kinds],
+            })
+        return out
+
+    labs = rows("lab_results", "lab", LAB_FIELDS)
+    others = [
+        {"table": t, "prefix": prefix, "heading": heading, "fields": fields, "rows": rows(t, prefix, fields)}
+        for t, (prefix, heading, fields) in OTHER_TABLES.items() if rec.get(t)
+    ]
     q = queue(root)
     here = q.index((profile, doc_id)) if (profile, doc_id) in q else -1
     return {
@@ -138,28 +170,47 @@ def screen(root: Path, profile: str, doc_id: str) -> dict:
         "source_kind": rec.get("source_kind"), "quality": rec.get("quality"), "pages": rec.get("pages") or 1,
         "labs": labs,
         "first_check": next((lab["i"] for lab in labs if lab["checks"]), None),
-        "others": {t: len(rec.get(t, [])) for t in ("conditions", "allergies", "imaging_studies", "notes", "follow_ups") if rec.get(t)},
-        "follow_ups": [f.get("text", "") for f in rec.get("follow_ups", [])],
+        "flagged": sum(1 for lab in labs if lab["checks"]) + sum(1 for g in others for r in g["rows"] if r["checks"]),
+        "focus": _focus(labs, others),
+        "others": others, "field_labels": FIELD_LABELS, "long_fields": LONG_FIELDS,
         "has_draft": bool(draft),
         "position": here + 1, "total": len(q),
         "next": q[here + 1] if 0 <= here < len(q) - 1 else None,
     }
 
 
-def _form_values(form: dict[str, str], n_labs: int) -> dict[str, str]:
+def _focus(labs: list[dict], others: list[dict]) -> str | None:
+    """The form field that gets the cursor: the first checked row's value in any table, in screen order."""
+    for lab in labs:
+        if lab["checks"]:
+            return f"lab-{lab['i']}-value_raw"
+    for g in others:
+        for r in g["rows"]:
+            if r["checks"]:
+                return f"{g['prefix']}-{r['i']}-{g['fields'][0]}"
+    return None
+
+
+def _tables() -> dict[str, tuple[str, tuple[str, ...]]]:
+    """Every table on the screen: table -> (form prefix, fields)."""
+    return {"lab_results": ("lab", LAB_FIELDS)} | {t: (p, fs) for t, (p, _h, fs) in OTHER_TABLES.items()}
+
+
+def _form_values(form: dict[str, str], record: dict) -> dict[str, str]:
     keep = {f: form[f] for f in DOC_FIELDS if f in form}
-    for i in range(n_labs):
-        for f in (*LAB_FIELDS, "drop"):
-            key = f"lab-{i}-{f}"
-            if key in form:
-                keep[key] = form[key]
+    for table, (prefix, fields) in _tables().items():
+        for i in range(len(record.get(table, []))):
+            for f in (*fields, "drop"):
+                key = f"{prefix}-{i}-{f}"
+                if key in form:
+                    keep[key] = form[key]
     return keep
 
 
 def save_draft(root: Path, profile: str, doc_id: str, form: dict[str, str], now: str | None = None) -> None:
     staging = load(root, profile, doc_id)
     staging["review"] = {
-        "draft": _form_values(form, len(staging["record"].get("lab_results", []))),
+        "draft": _form_values(form, staging["record"]),
         "record": record_hash(staging["record"]), "saved_at": now or _now(),
     }
     atomic_write_text(staging_path(root, profile, doc_id), json.dumps(staging, indent=2, ensure_ascii=False, sort_keys=True) + "\n")
@@ -186,6 +237,28 @@ def _lab_from_form(lab: dict, form: dict[str, str], i: int) -> dict | None:
     return {k: v for k, v in out.items() if v not in (None, "")}
 
 
+def _item_from_form(table: str, item: dict, form: dict[str, str], i: int) -> dict | None:
+    prefix, heading, fields = OTHER_TABLES[table]
+    if form.get(f"{prefix}-{i}-drop") == "on":
+        return None
+    out = dict(item)
+    for f in fields:
+        key = f"{prefix}-{i}-{f}"
+        if key in form:
+            out[f] = form[key].strip() if f in LONG_FIELDS else " ".join(form[key].split())
+    where = f"{heading.lower()} row {i + 1}"
+    need = _REQUIRED.get(table)
+    if need and not out.get(need):
+        raise UserError(f"{where} has no {FIELD_LABELS[need].lower()}; type one or tick Drop")
+    if not any(out.get(f) for f in fields):
+        raise UserError(f"{where} is empty; type what the page says or tick Drop")
+    if out.get("due_by") and not _DATE.fullmatch(out["due_by"]):
+        raise UserError(f"{where}: the due date isn't YYYY-MM-DD")
+    if out.get("basis") and out["basis"] not in _BASIS:
+        raise UserError(f"{where}: the basis is test, clinician or self")
+    return {k: v for k, v in out.items() if v not in (None, "")}
+
+
 def verified_record(staging: dict, form: dict[str, str], machine: str, now: str) -> dict:
     rec = dict(staging["record"])
     for f in DOC_FIELDS:
@@ -195,6 +268,9 @@ def verified_record(staging: dict, form: dict[str, str], machine: str, now: str)
         raise UserError("the document date isn't YYYY-MM-DD")
     labs = [_lab_from_form(lab, form, i) for i, lab in enumerate(rec.get("lab_results", []))]
     rec["lab_results"] = [lab for lab in labs if lab is not None]
+    for table in OTHER_TABLES:
+        items = [_item_from_form(table, item, form, i) for i, item in enumerate(rec.get(table, []))]
+        rec[table] = [item for item in items if item is not None]
     rec |= {"revision": 1, "machine": machine, "verified_at": now}
     return {k: v for k, v in rec.items() if v not in (None, "") and v != []}
 
@@ -232,11 +308,16 @@ def verify(root: Path, profile: str, doc_id: str, form: dict[str, str], machine:
 
 
 def _edits(before: dict, after: dict) -> int:
-    """How many lab fields the owner changed or dropped: a count, never the values."""
-    a, b = before.get("lab_results", []), after.get("lab_results", [])
-    n = abs(len(a) - len(b))
-    for x, y in zip(a, b):
-        n += sum(1 for f in LAB_FIELDS if str(x.get(f) or "") != str(y.get(f) or ""))
+    """How many fields the owner changed, plus the rows dropped, in every table: a count, never the values.
+
+    A dropped row shifts the rows after it, so this counts differences, not an exact list of edits.
+    """
+    n = 0
+    for table, (_prefix, fields) in _tables().items():
+        a, b = before.get(table, []), after.get(table, [])
+        n += abs(len(a) - len(b))
+        for x, y in zip(a, b):
+            n += sum(1 for f in fields if str(x.get(f) or "") != str(y.get(f) or ""))
     return n
 
 

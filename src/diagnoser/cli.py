@@ -127,18 +127,20 @@ def _real_data_gate(ctx: Context, what: str, out: _Out):
 
 
 def cmd_rebuild(ctx: Context, args, out: _Out) -> int:
-    from diagnoser import followups, normalize
+    from diagnoser import followups, normalize, regimen
     from diagnoser.rebuild import run_rebuild
 
     cfg = _real_data_gate(ctx, "rebuild", out)
     counts, removed = run_rebuild(ctx, cfg)
     extra = f" Removed {removed} interrupted write(s)." if removed else ""
-    records = sum(n for k, n in counts.items() if k not in ("profiles", "documents", "events", *normalize.COUNTS, *followups.COUNTS))
+    records = sum(n for k, n in counts.items() if k not in ("profiles", "documents", "events", *normalize.COUNTS, *followups.COUNTS, *regimen.COUNTS))
     out(
         f"Rebuilt the cache: {counts['profiles']} profile(s), {counts['documents']} document(s), "
         f"{counts['events']} event(s), {records} record(s).{extra}"
     )
     out(f"  {normalize.summary(counts)}")
+    skipped = f", {counts['regimen_events_skipped']} log event(s) skipped" if counts.get("regimen_events_skipped") else ""
+    out(f"  Medications: {counts.get('regimen_items', 0)} item(s), {counts.get('regimen_periods', 0)} period(s){skipped}.")
     return EXIT_OK
 
 

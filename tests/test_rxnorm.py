@@ -152,3 +152,18 @@ def test_cli_import_without_refs_makes_no_lookup(fx, run, monkeypatch):
     code, out, err = run(fx.ctx, "import")
     assert code == 0, err
     assert "RxNorm" not in out
+
+
+def test_regimen_ingredients_are_looked_up_and_filled_from_the_cache(fx):
+    from diagnoser import events, regimen
+
+    ev = events.new(regimen.ADDED, "2026-01-01T09:00:00Z", item_id="it-00000000000000a1", name="Examplecet 300/30",
+                    item_kind="rx", ingredients=["Codeine", "acetaminophen"])
+    events.append(fx.data_root, "pa", "desktop", ev)
+    assert set(rxnorm.pending_names(fx.data_root)) >= {"Codeine", "acetaminophen"}
+    rxnorm.store(fx.data_root, "codeine", [{"rxcui": "2670", "name": "codeine"}])  # acetaminophen not cached yet
+    conn = sqlite3.connect(":memory:")
+    counts = build(conn, fx.data_root)
+    assert counts["regimen_rxcui_filled"] == 1
+    (raw,) = conn.execute("SELECT rxcui_ingredients FROM regimen_items").fetchone()
+    assert json.loads(raw) == [{"name": "Codeine", "rxcui": "2670"}, {"name": "acetaminophen", "rxcui": None}]
