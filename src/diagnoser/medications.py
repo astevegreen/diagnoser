@@ -59,13 +59,13 @@ def _stamps(root: Path, profile: str, n: int) -> list[str]:
     order. Moving a stamp a second or two later keeps them in the order made.
     """
     last = max((str(ev.get("ts", "")) for _, ev in events.read(root, regimen.EVENT_KINDS, profile)), default="")
-    out, t = [], datetime.now(timezone.utc).replace(microsecond=0)
-    for _ in range(n):
-        while _iso(t) <= last:
-            t += timedelta(seconds=1)
-        out.append(_iso(t))
-        last = out[-1]
-    return out
+    t = datetime.now(timezone.utc).replace(microsecond=0)
+    if _iso(t) <= last:  # a stamp from a clock ahead of ours: go one second past it
+        try:
+            t = datetime.fromisoformat(last.replace("Z", "+00:00")).astimezone(timezone.utc).replace(microsecond=0) + timedelta(seconds=1)
+        except ValueError:
+            pass  # an unparsable stamp sorts as text; keep now
+    return [_iso(t + timedelta(seconds=i)) for i in range(n)]
 
 
 def _iso(t: datetime) -> str:

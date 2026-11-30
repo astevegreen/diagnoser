@@ -193,3 +193,32 @@ def test_no_cli_path_writes_the_log():
     assert not any(re.search(r"med|regimen", n) for n in names - {"regimen"}), names
     for _name, (_milestone, text) in cli.ALLOWLIST.items():
         assert "confirm" not in text.lower() or "page" in text.lower()
+
+
+def test_an_empty_stop_date_means_today(fx):
+    from datetime import date
+
+    c = _client(fx)
+    _add(c, date="2026-01-05", dose_amount="20")
+    item_id = _item(_log(fx), "Examplestatin")["item_id"]
+    r = _post(c, {"action": "stop", "item_id": item_id, "date": ""})
+    assert "msg=med_stopped" in r.headers["location"]
+    p = _log(fx).periods[0]
+    assert (p["stop_date"], p["stop_precision"]) == (date.today().isoformat(), "day")
+
+
+def test_a_post_after_a_future_stamped_event_still_replays_in_order(fx):
+    c = _client(fx)
+    item_id = "it-00000000000000aa"
+    events.append(fx.data_root, "pa", "laptop", events.new(regimen.ADDED, "2099-01-01T00:00:00Z", item_id=item_id, name="Ahead",
+                                                          item_kind="rx", ingredients=["Ahead"], form_route=None))
+    r = _post(c, {"action": "start", "item_id": item_id, "date": "2026-01-05", "dose_amount": "1"})
+    assert "msg=med_started" in r.headers["location"]
+    log = _log(fx)
+    assert log.skipped == 0 and item_id in log.open
+
+
+def test_a_frequency_note_needs_a_frequency(fx):
+    r = _post(_client(fx), {"action": "add", "name": "X", "item_kind": "rx", "dose_amount": "1", "frequency_text": "at night"})
+    assert r.status_code == 422 and "then add the note" in r.text
+    assert events.read(fx.data_root, regimen.EVENT_KINDS) == []

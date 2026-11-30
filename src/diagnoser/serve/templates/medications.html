@@ -26,7 +26,7 @@
 <section id="current">
   <h2>Current list</h2>
   {% if confirmed %}
-  <p class="{{ 'banner warn' if stale else 'muted' }}">Last confirmed {{ confirmed.date }} ({{ confirmed_age }} day{{ '' if confirmed_age == 1 else 's' }} ago).{% if stale %} Confirm it again: runs stop when the list is more than 30 days old.{% endif %}</p>
+  <p class="{{ 'banner warn' if stale else 'muted' }}">Last confirmed {{ confirmed.date }} ({{ confirmed_age }} day{{ '' if confirmed_age == 1 else 's' }} ago).{% if stale %} It is more than 30 days old: confirm it again (agent runs will refuse a list this stale once that gate lands).{% endif %}</p>
   {% else %}
   <p class="banner warn">This list has never been confirmed. Confirm it below once it is right.</p>
   {% endif %}
