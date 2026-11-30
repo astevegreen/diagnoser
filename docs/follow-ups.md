@@ -48,7 +48,7 @@ What `.worktreeinclude` and the settings do, from the claude-code-guide answer (
 
 ## From M1 review page (30 Nov 2026)
 
-- [ ] **Reopen a verified document** for a correction (revision 2). The review screen verifies only staged documents; a mistake found later has no control yet. PLAN §5 keeps revisions as new files plus an event, so this is a page control and a `document_revised` event.
+- [x] **Reopen a verified document** for a correction (revision 2). Done in `feat/reopen-verified`: a Correct button on the trends timeline reopens it with its values prefilled, and Verify writes the next revision with a `document_revised` event. `verified/` holds one file per document (PLAN §4.4), so the earlier revisions are kept in full in the staging file under `revisions`.
 - [ ] **The FHIR spot-check on the page**, once the owner picks an option in "FHIR imports skip the review screen".
 - [x] **The de-dup override control.** Done 30 Nov 2026 on its own Duplicates page (`feat/dedup-override`), linked from the home page.
 - [x] **Confirm conditions, allergies, imaging and notes on the screen.** Each table (conditions, allergies, imaging studies, notes, follow-ups) has editable rows with a Drop box on the review screen, checked against its required field, the due date format and the allergy basis; extract checks on any table are shown on its row.
