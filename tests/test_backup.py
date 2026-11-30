@@ -37,6 +37,94 @@ def test_backup_round_trip(keyed, tmp_path):
     assert len(list(dest.iterdir())) == 2
 
 
+def _decrypt(archive, secret) -> dict[str, bytes]:
+    import io
+    import tarfile
+
+    import pyrage
+
+    plain = pyrage.decrypt(archive.read_bytes(), [pyrage.x25519.Identity.from_str(secret)])
+    with tarfile.open(fileobj=io.BytesIO(plain)) as tar:
+        return {m.name: tar.extractfile(m).read() for m in tar.getmembers()}
+
+
+def test_the_streamed_archive_holds_every_file_and_a_true_manifest(keyed, tmp_path):
+    import hashlib
+    import json
+
+    fx, cfg, secret = keyed
+    big = cfg.raw_roots["pa1"] / "big scan.pdf"
+    big.write_bytes(bytes(range(256)) * 20_000)  # 5 MB, many pipe chunks
+    dest = tmp_path / "usb"
+    dest.mkdir()
+    run_backup(fx.ctx, cfg, dest)
+    (archive,) = dest.iterdir()  # only the encrypted archive: no plaintext or temporary file left
+    files = _decrypt(archive, secret)
+    assert files["raw/pa1/big scan.pdf"] == big.read_bytes()
+    manifest = json.loads(files["manifest.json"])
+    assert {f["name"] for f in manifest["files"]} == set(files) - {"manifest.json"}
+    for f in manifest["files"]:
+        assert f["size"] == len(files[f["name"]]) and f["sha256"] == hashlib.sha256(files[f["name"]]).hexdigest()
+
+
+def test_a_failure_mid_stream_leaves_no_archive(keyed, tmp_path):
+    import pyrage
+
+    from diagnoser.backup import encrypt_stream
+
+    _, cfg, _ = keyed
+    recipients = [pyrage.x25519.Recipient.from_str(r) for r in cfg.backup_recipients]
+    out = tmp_path / "usb"
+    out.mkdir()
+
+    def produce(w):
+        w.write(b"x" * 300_000)
+        raise OSError("a raw root went offline")
+
+    with pytest.raises(OSError, match="offline"):
+        encrypt_stream(produce, out / "b.tar.age", recipients)
+    assert list(out.iterdir()) == []
+
+
+def test_an_encryptor_failure_does_not_hang_the_writer(keyed, tmp_path, monkeypatch):
+    import pyrage
+
+    from diagnoser.backup import encrypt_stream
+
+    def broken(reader, writer, recipients):
+        reader.read(10)
+        raise pyrage.EncryptError("disk full")
+
+    monkeypatch.setattr(pyrage, "encrypt_io", broken)
+    out = tmp_path / "usb"
+    out.mkdir()
+    with pytest.raises(pyrage.EncryptError):
+        encrypt_stream(lambda w: w.write(b"x" * 5_000_000), out / "b.tar.age", [])
+    assert list(out.iterdir()) == []
+
+
+def test_memory_stays_small_however_large_the_archive(keyed, tmp_path):
+    import tracemalloc
+
+    import pyrage
+
+    from diagnoser.backup import encrypt_stream
+
+    _, cfg, _ = keyed
+    recipients = [pyrage.x25519.Recipient.from_str(r) for r in cfg.backup_recipients]
+    chunk = b"y" * 65536
+
+    def produce(out):
+        for _ in range(480):  # 30 MB
+            out.write(chunk)
+
+    tracemalloc.start()
+    size = encrypt_stream(produce, tmp_path / "b.tar.age", recipients)
+    _, peak = tracemalloc.get_traced_memory()
+    tracemalloc.stop()
+    assert size > 30_000_000 and peak < 3_000_000
+
+
 def test_backup_leaves_out_excluded_folders(keyed, tmp_path):
     fx, cfg, secret = keyed
     excluded = fx.files["nfd"].parent  # an NFD folder name, matched in NFC

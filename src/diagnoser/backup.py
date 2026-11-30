@@ -6,7 +6,9 @@
   to no one in Diagnoser), plus private/, staging/, verified/, events/,
   differentials/, imports/, inbox/, exports/ and mappings/. The cache and
   refcache/ are rebuilt, not backed up.
-- The archive is built and encrypted in memory, so no plaintext copy touches a disk.
+- The archive is streamed: a tar of each file read in chunks goes through an OS
+  pipe into the age encryptor, so no plaintext copy touches a disk and memory
+  stays small however large the raw roots grow.
 - `--new-key` makes an age key pair in the owner's own terminal: the secret
   key is shown once, for the password manager, and only the public key is saved.
 """
@@ -19,13 +21,14 @@ import json
 import os
 import sys
 import tarfile
+import threading
 from datetime import date
 from pathlib import Path
 
 from diagnoser.config import Context, MachineConfig
 from diagnoser.errors import UserError
 from diagnoser.layout import BACKED_UP, check_layout, iter_files
-from diagnoser.paths import atomic_write_bytes, is_within
+from diagnoser.paths import is_within, tmp_name
 
 
 def import_inbox(ctx: Context, cfg: MachineConfig) -> int:
@@ -90,30 +93,86 @@ def run_backup(ctx: Context, cfg: MachineConfig, dest: Path) -> str:
         raise UserError(f"backup refused: the data root fails the allowed-names check ({rep.summary()}). Run `uv run diagnoser doctor`.")
 
     members = _members(cfg)
-    manifest = {"format": 1, "created": date.today().isoformat(), "machine": cfg.machine_id, "files": []}
-    buf = io.BytesIO()
-    with tarfile.open(fileobj=buf, mode="w", format=tarfile.PAX_FORMAT) as tar:
-        for arcname, path in members:
-            data = path.read_bytes()
-            manifest["files"].append({"name": arcname, "size": len(data), "sha256": hashlib.sha256(data).hexdigest()})
-            info = tarfile.TarInfo(arcname)
-            info.size = len(data)
-            info.mtime = int(os.stat(path).st_mtime)
-            tar.addfile(info, io.BytesIO(data))
-        mbytes = json.dumps(manifest, indent=1, ensure_ascii=False).encode("utf-8")
-        info = tarfile.TarInfo("manifest.json")
-        info.size = len(mbytes)
-        tar.addfile(info, io.BytesIO(mbytes))
-    encrypted = pyrage.encrypt(buf.getvalue(), recipients)
-    buf.close()
-
     stem = f"diagnoser-backup-{date.today().isoformat()}-{cfg.machine_id}"
     target, n = dest / f"{stem}.tar.age", 2
     while target.exists():
         target, n = dest / f"{stem}-{n}.tar.age", n + 1
-    atomic_write_bytes(target, encrypted)
-    size_mb = len(encrypted) / 1_000_000
-    return f"Wrote {target.name}: {len(members)} files, {size_mb:.1f} MB, encrypted to {len(recipients)} key(s)."
+    size = encrypt_stream(lambda out: write_tar(out, members, cfg.machine_id), target, recipients)
+    return f"Wrote {target.name}: {len(members)} files, {size / 1_000_000:.1f} MB, encrypted to {len(recipients)} key(s)."
+
+
+class _Hashing:
+    """A file read in chunks, hashed as tarfile copies it."""
+
+    def __init__(self, fh):
+        self.fh = fh
+        self.sha = hashlib.sha256()
+
+    def read(self, n=-1):
+        data = self.fh.read(n)
+        self.sha.update(data)
+        return data
+
+
+def write_tar(out, members: list[tuple[str, Path]], machine_id: str) -> None:
+    """The archive as a tar stream into `out`, each file read in chunks; the manifest goes last."""
+    manifest = {"format": 1, "created": date.today().isoformat(), "machine": machine_id, "files": []}
+    with tarfile.open(fileobj=out, mode="w|", format=tarfile.PAX_FORMAT) as tar:
+        for arcname, path in members:
+            with open(path, "rb") as fh:
+                st = os.fstat(fh.fileno())
+                info = tarfile.TarInfo(arcname)
+                info.size, info.mtime = st.st_size, int(st.st_mtime)
+                src = _Hashing(fh)
+                tar.addfile(info, src)
+            manifest["files"].append({"name": arcname, "size": st.st_size, "sha256": src.sha.hexdigest()})
+        mbytes = json.dumps(manifest, indent=1, ensure_ascii=False).encode("utf-8")
+        info = tarfile.TarInfo("manifest.json")
+        info.size = len(mbytes)
+        tar.addfile(info, io.BytesIO(mbytes))
+
+
+def encrypt_stream(produce, target: Path, recipients) -> int:
+    """Encrypt what `produce(out)` writes into `target`, with no plaintext on any disk.
+
+    `produce` runs in a thread and writes into an OS pipe (kernel memory); age
+    reads the other end in chunks and writes ciphertext to a temporary file
+    beside `target`, which is renamed into place only when both sides finish.
+    Memory stays at a few chunks whatever the archive's size. Returns the size.
+    """
+    import pyrage
+
+    failure: list[BaseException] = []
+
+    def run(wfd: int):
+        try:
+            with os.fdopen(wfd, "wb") as w:
+                produce(w)
+        except BaseException as exc:  # handed to the main thread, which then keeps no file
+            failure.append(exc)
+
+    tmp = tmp_name(target)
+    try:
+        with open(tmp, "wb") as fh:
+            rfd, wfd = os.pipe()
+            worker = threading.Thread(target=run, args=(wfd,), name="backup-tar", daemon=True)
+            r = os.fdopen(rfd, "rb")
+            worker.start()
+            try:
+                pyrage.encrypt_io(r, fh, recipients)
+            finally:
+                r.close()  # a writer still mid-chunk gets a broken pipe instead of blocking
+                worker.join()
+            if failure:
+                raise failure[0]
+            fh.flush()
+            os.fsync(fh.fileno())
+        size = tmp.stat().st_size
+        os.replace(tmp, target)
+        return size
+    finally:
+        if tmp.exists():
+            tmp.unlink()
 
 
 def decrypt_listing(archive: Path, identity: str) -> list[str]:
