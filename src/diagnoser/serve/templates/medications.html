@@ -1,0 +1,131 @@
+{% extends "base.html" %}
+{% block title %}Medications · Diagnoser{% endblock %}
+{% macro dose_fields(prefix) -%}
+<label>Dose <input name="dose_amount" inputmode="decimal" size="6"></label>
+<label>Unit <input name="dose_unit" size="6" placeholder="mg"></label>
+<label>How often <select name="frequency"><option value="">(not given)</option>{% for f in frequencies %}<option value="{{ f }}">{{ f | capitalize }}</option>{% endfor %}</select></label>
+<label>Note <input name="frequency_text" size="16" placeholder="with food"></label>
+{%- endmacro %}
+{% block body %}
+<header>
+  <p><a href="/">← Diagnoser</a></p>
+  <h1>Medications</h1>
+  {% if mode == "fixtures" %}
+  <p class="banner fixtures">Synthetic fixtures: every name and number on this page is invented. No real data is open.</p>
+  {% endif %}
+  {% if profiles | length > 1 %}
+  <p>Profile:{% for p in profiles %} {% if p == profile %}<strong><code>{{ p }}</code></strong>{% else %}<a href="/medications?profile={{ p }}"><code>{{ p }}</code></a>{% endif %}{% endfor %}</p>
+  {% endif %}
+</header>
+{% if message %}<p class="banner {{ message[0] }}">{{ message[1] }}</p>{% endif %}
+{% if error %}<p class="banner fail" role="alert">Not saved: {{ error }}.</p>{% endif %}
+
+{% if not profile %}
+<section><p class="banner warn">No profile yet. Add one to <code>private/profiles.toml</code>, then reload this page.</p></section>
+{% else %}
+<section id="current">
+  <h2>Current list</h2>
+  {% if confirmed %}
+  <p class="{{ 'banner warn' if stale else 'muted' }}">Last confirmed {{ confirmed.date }} ({{ confirmed_age }} day{{ '' if confirmed_age == 1 else 's' }} ago).{% if stale %} It is more than 30 days old: confirm it again (agent runs will refuse a list this stale once that gate lands).{% endif %}</p>
+  {% else %}
+  <p class="banner warn">This list has never been confirmed. Confirm it below once it is right.</p>
+  {% endif %}
+  {% if skipped %}<p class="banner warn">{{ skipped }} entr{{ 'y' if skipped == 1 else 'ies' }} in the event files didn't fit the log and {{ 'is' if skipped == 1 else 'are' }} left out.</p>{% endif %}
+  {% if current %}
+  <form method="post" action="/medications/{{ profile }}">
+    <input type="hidden" name="action" value="confirm">
+    <ul>
+      {% for c in current %}
+      <li><label><input type="checkbox" name="items" value="{{ c.item.item_id }}" checked> <strong>{{ c.item.name_entered }}</strong></label>
+        <span class="muted">{{ kinds[c.item.kind] }}{% if c.item.form_route %}, {{ c.item.form_route }}{% endif %}</span>: {{ c.dose }}, since {{ c.since }}</li>
+      {% endfor %}
+    </ul>
+    <button type="submit" accesskey="c">Confirm current list</button>
+    <span class="muted">Untick anything you no longer take, then stop it below.</span>
+  </form>
+  {% else %}
+  <form method="post" action="/medications/{{ profile }}">
+    <input type="hidden" name="action" value="confirm">
+    <p class="muted">Nothing is being taken.</p>
+    <button type="submit" accesskey="c">Confirm: nothing is being taken</button>
+  </form>
+  {% endif %}
+
+  {% for c in current %}
+  <details>
+    <summary>{{ c.item.name_entered }}: change the dose or stop</summary>
+    <form method="post" action="/medications/{{ profile }}">
+      <input type="hidden" name="action" value="change"><input type="hidden" name="item_id" value="{{ c.item.item_id }}">
+      <fieldset><legend>New dose (the whole dose, from this date)</legend>
+        {{ dose_fields("change") }}
+        <label>From <input name="date" value="{{ today }}" size="10" placeholder="YYYY-MM-DD"></label>
+        <label>Why <input name="notes" size="20"></label>
+        <button type="submit" class="secondary">Save the new dose</button>
+      </fieldset>
+    </form>
+    <form method="post" action="/medications/{{ profile }}">
+      <input type="hidden" name="action" value="stop"><input type="hidden" name="item_id" value="{{ c.item.item_id }}">
+      <fieldset><legend>Stop</legend>
+        <label>Last taken before <input name="date" value="{{ today }}" size="10" placeholder="YYYY-MM-DD"></label>
+        <label>Reason <input name="stop_reason" size="24"></label>
+        <label><input type="checkbox" name="side_effect" value="yes"> Stopped because of a side effect</label>
+        <button type="submit" class="secondary">Stop it</button>
+      </fieldset>
+    </form>
+  </details>
+  {% endfor %}
+</section>
+
+<section id="add">
+  <h2>Add an item</h2>
+  <form method="post" action="/medications/{{ profile }}">
+    <input type="hidden" name="action" value="add">
+    <p><label>Name <input name="name" size="28" required autofocus accesskey="n"></label>
+      <label>Kind <select name="item_kind" required>{% for k, label in kinds.items() %}<option value="{{ k }}">{{ label }}</option>{% endfor %}</select></label>
+      <label>Form and route <input name="form_route" size="16" placeholder="tablet, by mouth"></label></p>
+    <p><label>Ingredients <textarea name="ingredients" rows="2" cols="40" placeholder="one per line, for a multi-ingredient supplement; leave empty for a single drug"></textarea></label></p>
+    <fieldset><legend>Started (optional: leave the date and dose empty to add it without a start)</legend>
+      <label>On <input name="date" size="10" placeholder="YYYY-MM-DD, YYYY-MM or YYYY"></label>
+      {{ dose_fields("add") }}
+      <label>Why <input name="reason" size="20"></label>
+    </fieldset>
+    <button type="submit">Add</button>
+  </form>
+</section>
+
+{% if not_started or stopped %}
+<section id="start">
+  <h2>Start again, or for the first time</h2>
+  {% for it in not_started + stopped %}
+  <form method="post" action="/medications/{{ profile }}">
+    <input type="hidden" name="action" value="start"><input type="hidden" name="item_id" value="{{ it.item_id }}">
+    <fieldset><legend>{{ it.name_entered }}{% if it in stopped %} <span class="muted">(stopped)</span>{% endif %}</legend>
+      <label>On <input name="date" value="{{ today }}" size="10" placeholder="YYYY-MM-DD"></label>
+      {{ dose_fields("start") }}
+      <label>Why <input name="reason" size="20"></label>
+      <button type="submit" class="secondary">Start</button>
+    </fieldset>
+  </form>
+  {% endfor %}
+</section>
+{% endif %}
+
+<section id="history">
+  <h2>History</h2>
+  {% if history %}
+  <table>
+    <thead><tr><th>Item</th><th>Dose</th><th>From</th><th>Until</th><th>Why it ended</th></tr></thead>
+    <tbody>
+      {% for h in history %}
+      <tr><td>{{ h.name }}</td><td>{{ h.dose }}</td><td>{{ h.start }}</td><td>{{ h.stop or "now" }}</td>
+        <td>{% if h.side_effect %}<strong>side effect</strong>{% if h.stop_reason %}: {% endif %}{% endif %}{{ h.stop_reason or "" }}</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  <p class="muted">A dose change ends one row and starts the next, so the history keeps every dose.</p>
+  {% else %}
+  <p class="muted">Nothing logged yet.</p>
+  {% endif %}
+</section>
+{% endif %}
+{% endblock %}

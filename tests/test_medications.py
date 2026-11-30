@@ -1,0 +1,224 @@
+"""The Medications page: the log as events, written only by the owner on the page (PLAN §5.2, §4.5, §6 M2a)."""
+
+import re
+import sqlite3
+
+import pytest
+from fastapi.testclient import TestClient
+
+from diagnoser import cli, events, medications, regimen
+from diagnoser.rebuild import build
+from diagnoser.serve.app import ServeState, create_app
+
+PORT = 8775
+ORIGIN = f"http://127.0.0.1:{PORT}"
+POST = {"Origin": ORIGIN}
+
+
+def _client(fx):
+    return TestClient(create_app(ServeState(ctx=fx.ctx, port=PORT, mode="fixtures")), base_url=ORIGIN, follow_redirects=False)
+
+
+def _post(c, data, profile="pa"):
+    return c.post(f"/medications/{profile}", data=data, headers=POST)
+
+
+def _log(fx, profile="pa"):
+    return medications.load(fx.data_root, profile)
+
+
+def _item(log, name):
+    return next(i for i in log.items.values() if i["name_entered"] == name)
+
+
+def _add(c, name="Examplestatin", **extra):
+    data = {"action": "add", "name": name, "item_kind": "rx"} | extra
+    r = _post(c, data)
+    assert r.status_code == 303, r.text
+    return r
+
+
+def test_the_page_renders_for_each_profile(fx):
+    c = _client(fx)
+    r = c.get("/medications")
+    assert r.status_code == 200 and "Medications" in r.text and "never been confirmed" in r.text
+    assert c.get("/medications?profile=pb").status_code == 200
+    assert "<script" not in r.text.lower()
+    assert 'href="/medications"' in c.get("/").text
+
+
+def test_add_and_start_in_one_step(fx):
+    c = _client(fx)
+    r = _add(c, date="2026-01-05", dose_amount="20", dose_unit="mg", frequency="once a day", frequency_text="at night", reason="lipids")
+    assert "msg=med_added" in r.headers["location"]
+    log = _log(fx)
+    it = _item(log, "Examplestatin")
+    assert it["rxcui_ingredients"] == [{"name": "Examplestatin", "rxcui": None}]  # a single drug's ingredient is its name
+    p = log.open[it["item_id"]]
+    assert (p["start_date"], p["start_precision"], p["dose_amount"], p["dose_unit"]) == ("2026-01-05", "day", 20.0, "mg")
+    assert p["frequency"] == '{"per_day":1,"text":"at night"}'
+    page = c.get(r.headers["location"]).text
+    assert "Examplestatin" in page and "20 mg once a day, at night" in page and "since 2026-01-05" in page
+
+
+def test_add_a_multi_ingredient_supplement_without_starting(fx):
+    c = _client(fx)
+    _add(c, name="Bone blend", item_kind="supplement", ingredients="Vitamin D3\nVitamin K2, Calcium", form_route="capsule, by mouth")
+    log = _log(fx)
+    it = _item(log, "Bone blend")
+    assert [i["name"] for i in it["rxcui_ingredients"]] == ["Vitamin D3", "Vitamin K2", "Calcium"]
+    assert it["form_route"] == "capsule, by mouth" and it["item_id"] not in log.open
+    assert "Start again, or for the first time" in _client(fx).get("/medications").text
+
+
+def test_a_dose_change_keeps_the_history(fx):
+    c = _client(fx)
+    _add(c, date="2026-01-05", dose_amount="20", dose_unit="mg")
+    item_id = _item(_log(fx), "Examplestatin")["item_id"]
+    r = _post(c, {"action": "change", "item_id": item_id, "date": "2026-03-01", "dose_amount": "40", "dose_unit": "mg", "notes": "LDL high"})
+    assert "msg=med_changed" in r.headers["location"]
+    log = _log(fx)
+    assert [(p["start_date"], p["stop_date"], p["dose_amount"]) for p in log.periods] == [("2026-01-05", "2026-03-01", 20.0), ("2026-03-01", None, 40.0)]
+
+
+def test_stop_with_a_side_effect(fx):
+    c = _client(fx)
+    _add(c, date="2026-01-05", dose_amount="20", dose_unit="mg")
+    item_id = _item(_log(fx), "Examplestatin")["item_id"]
+    r = _post(c, {"action": "stop", "item_id": item_id, "date": "2026-02", "stop_reason": "muscle aches", "side_effect": "yes"})
+    assert "msg=med_stopped" in r.headers["location"]
+    log = _log(fx)
+    assert not log.open
+    p = log.periods[0]
+    assert (p["stop_date"], p["stop_precision"], p["stop_reason"], p["stopped_for_side_effect"]) == ("2026-02", "month", "muscle aches", 1)
+    page = c.get("/medications").text
+    assert "<strong>side effect</strong>: muscle aches" in page
+
+
+def test_date_precision_follows_the_shape(fx):
+    c = _client(fx)
+    _add(c, name="Old pill", date="2019", dose_amount="1")
+    p = next(iter(_log(fx).open.values()))
+    assert (p["start_date"], p["start_precision"]) == ("2019", "year")
+    _add(c, name="Unknown start", item_kind="otc", dose_amount="1")  # a dose but no date: started, date unknown
+    p = _log(fx).open[_item(_log(fx), "Unknown start")["item_id"]]
+    assert (p["start_date"], p["start_precision"]) == (None, "unknown")
+
+
+@pytest.mark.parametrize(
+    "data, reason",
+    [
+        ({"action": "add", "name": "", "item_kind": "rx"}, "give the item a name"),
+        ({"action": "add", "name": "X", "item_kind": "herb"}, "pick what kind"),
+        ({"action": "add", "name": "X", "item_kind": "rx", "date": "last year"}, "YYYY-MM-DD"),
+        ({"action": "add", "name": "X", "item_kind": "rx", "dose_amount": "lots"}, "dose amount"),
+        ({"action": "add", "name": "X", "item_kind": "rx", "dose_amount": "1", "frequency": "hourly"}, "frequency"),
+        ({"action": "add", "name": "X", "item_kind": "rx", "date": "2026-02-30"}, "real date"),
+        ({"action": "stop", "item_id": "it-0000000000000000"}, "on this profile"),
+        ({"action": "explode"}, "unknown action"),
+    ],
+)
+def test_a_bad_entry_is_refused_and_nothing_is_written(fx, data, reason):
+    r = _post(_client(fx), data)
+    assert r.status_code == 422 and reason in r.text
+    assert events.read(fx.data_root, regimen.EVENT_KINDS) == []
+
+
+def test_the_log_refuses_what_the_replay_would_skip(fx):
+    c = _client(fx)
+    _add(c, date="2026-03-01", dose_amount="20")
+    item_id = _item(_log(fx), "Examplestatin")["item_id"]
+    before = len(events.read(fx.data_root, regimen.EVENT_KINDS))
+    r = _post(c, {"action": "start", "item_id": item_id, "date": "2026-04-01", "dose_amount": "20"})  # already open
+    assert r.status_code == 422 and "already has an open period" in r.text
+    r = _post(c, {"action": "stop", "item_id": item_id, "date": "2026-02-01"})  # before it started
+    assert r.status_code == 422 and "before the period started" in r.text
+    r = _post(c, {"action": "change", "item_id": item_id, "date": "2026-04-01"})
+    assert r.status_code == 422 and "give the new dose" in r.text
+    assert len(events.read(fx.data_root, regimen.EVENT_KINDS)) == before
+
+
+def test_an_item_of_another_profile_is_refused(fx):
+    c = _client(fx)
+    _add(c, date="2026-01-05", dose_amount="20")
+    item_id = _item(_log(fx), "Examplestatin")["item_id"]
+    r = _post(c, {"action": "stop", "item_id": item_id}, profile="pb")
+    assert r.status_code == 422
+    assert _log(fx).open  # still running for pa
+
+
+def test_confirm_takes_only_the_ticked_items(fx):
+    c = _client(fx)
+    _add(c, name="A drug", date="2026-01-05", dose_amount="1")
+    _add(c, name="B drug", date="2026-01-05", dose_amount="1")
+    log = _log(fx)
+    a = _item(log, "A drug")["item_id"]
+    r = _post(c, {"action": "confirm", "items": [a, "it-ffffffffffffffff"]})
+    assert "msg=med_confirmed" in r.headers["location"]
+    confirmed = _log(fx).confirmed["pa"]
+    assert confirmed["items"] == [a]
+    page = c.get("/medications").text
+    assert "Last confirmed" in page and "(0 days ago)" in page and "never been confirmed" not in page
+
+
+def test_stale_after_thirty_days(fx):
+    events.append(fx.data_root, "pa", "desktop", events.new(regimen.CONFIRMED, "2026-01-01T09:00:00Z", date="2026-01-01", items=[]))
+    assert medications.page_model(fx.data_root, "pa", today="2026-01-31")["stale"] is False
+    assert medications.page_model(fx.data_root, "pa", today="2026-02-01")["stale"] is True
+
+
+def test_post_needs_the_origin_and_a_known_profile(fx):
+    c = _client(fx)
+    r = c.post("/medications/pa", data={"action": "add", "name": "X", "item_kind": "rx"})
+    assert r.status_code in (400, 403)
+    r = _post(c, {"action": "add", "name": "X", "item_kind": "rx"}, profile="zz")
+    assert r.status_code == 303 and r.headers["location"] == "/medications"
+    assert events.read(fx.data_root, regimen.EVENT_KINDS) == []
+
+
+def test_rebuild_matches_the_page(fx):
+    c = _client(fx)
+    _add(c, date="2026-01-05", dose_amount="20", dose_unit="mg")
+    item_id = _item(_log(fx), "Examplestatin")["item_id"]
+    _post(c, {"action": "change", "item_id": item_id, "date": "2026-03-01", "dose_amount": "40", "dose_unit": "mg"})
+    conn = sqlite3.connect(":memory:")
+    counts = build(conn, fx.data_root)
+    assert (counts["regimen_items"], counts["regimen_periods"], counts["regimen_events_skipped"]) == (1, 2, 0)
+    on = regimen.regimen_on(conn, "pa", "2026-02-01")
+    assert [(p["name_entered"], p["dose_amount"]) for p in on] == [("Examplestatin", 20.0)]
+
+
+def test_no_cli_path_writes_the_log():
+    names = set(cli.ALLOWLIST)
+    assert not any(re.search(r"med|regimen", n) for n in names - {"regimen"}), names
+    for _name, (_milestone, text) in cli.ALLOWLIST.items():
+        assert "confirm" not in text.lower() or "page" in text.lower()
+
+
+def test_an_empty_stop_date_means_today(fx):
+    from datetime import date
+
+    c = _client(fx)
+    _add(c, date="2026-01-05", dose_amount="20")
+    item_id = _item(_log(fx), "Examplestatin")["item_id"]
+    r = _post(c, {"action": "stop", "item_id": item_id, "date": ""})
+    assert "msg=med_stopped" in r.headers["location"]
+    p = _log(fx).periods[0]
+    assert (p["stop_date"], p["stop_precision"]) == (date.today().isoformat(), "day")
+
+
+def test_a_post_after_a_future_stamped_event_still_replays_in_order(fx):
+    c = _client(fx)
+    item_id = "it-00000000000000aa"
+    events.append(fx.data_root, "pa", "laptop", events.new(regimen.ADDED, "2099-01-01T00:00:00Z", item_id=item_id, name="Ahead",
+                                                          item_kind="rx", ingredients=["Ahead"], form_route=None))
+    r = _post(c, {"action": "start", "item_id": item_id, "date": "2026-01-05", "dose_amount": "1"})
+    assert "msg=med_started" in r.headers["location"]
+    log = _log(fx)
+    assert log.skipped == 0 and item_id in log.open
+
+
+def test_a_frequency_note_needs_a_frequency(fx):
+    r = _post(_client(fx), {"action": "add", "name": "X", "item_kind": "rx", "dose_amount": "1", "frequency_text": "at night"})
+    assert r.status_code == 422 and "then add the note" in r.text
+    assert events.read(fx.data_root, regimen.EVENT_KINDS) == []

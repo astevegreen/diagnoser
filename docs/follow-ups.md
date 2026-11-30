@@ -56,7 +56,7 @@ What `.worktreeinclude` and the settings do, from the claude-code-guide answer (
 - [ ] **The FHIR spot-check on the page**, once the owner picks an option in "FHIR imports skip the review screen".
 - [x] **The de-dup override control.** Done 30 Nov 2026 on its own Duplicates page (`feat/dedup-override`), linked from the home page.
 - [x] **Confirm conditions, allergies, imaging and notes on the screen.** Each table (conditions, allergies, imaging studies, notes, follow-ups) has editable rows with a Drop box on the review screen, checked against its required field, the due date format and the allergy basis; extract checks on any table are shown on its row.
-- [ ] **The advisory `locks/verify.lock`** (PLAN §4.4): warn when verification is running on the other machine. Not built; two machines verifying one document both try to write a verified file, and the second is refused as already verified.
+- [x] **The advisory `locks/verify.lock`** (PLAN §4.4): warn when verification is running on the other machine. Done in `feat/verify-lock`: the review screen writes the machine and time, and warns when another machine's lock is under 15 minutes old. It never blocks; the second verify of one document is still refused as already verified.
 
 ## From M1 query and doc (30 Nov 2026)
 
