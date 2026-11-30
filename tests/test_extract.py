@@ -1,0 +1,374 @@
+"""`diagnoser extract` on the digital fixtures (PLAN §6 M1.2, §7 Extraction golden tests).
+
+The transcriber is a fake that replays recorded replies by file hash; the
+recordings below are what a correct transcription of each synthetic PDF says.
+The checks run against the PDFs' real text layers.
+"""
+
+import json
+import socket
+
+import pytest
+from conftest import confirm_settings
+
+from diagnoser import cli, extract, inventory
+from diagnoser.checks import Check, check_flags, check_lab_rows
+from diagnoser.fixtures import PHONE, OWNER
+from diagnoser.inventory import sha256_file
+from diagnoser.transcribe import FakeTranscriber
+
+LABS = [
+    {"page": 1, "analyte": "Hemoglobin A1c", "value": "5.4", "unit": "%", "ref_range": "4.0-5.6"},
+    {"page": 1, "analyte": "LDL cholesterol", "value": "112", "unit": "mg/dL", "ref_range": "<100", "flag": "H"},
+    {"page": 1, "analyte": "TSH", "value": "2.1", "unit": "mIU/L", "ref_range": "0.4-4.0"},
+]
+PANEL = [
+    {"page": 1, "analyte": "AST", "value": "31", "unit": "U/L", "ref_range": "10-40"},
+    {"page": 1, "analyte": "ALT", "value": "44", "unit": "U/L", "ref_range": "7-56"},
+    {"page": 1, "analyte": "Alkaline phosphatase", "value": "82", "unit": "U/L", "ref_range": "44-147"},
+    {"page": 1, "analyte": "Creatinine", "value": "0.98", "unit": "mg/dL", "ref_range": "0.74-1.35"},
+    {"page": 1, "analyte": "Glucose, fasting", "value": "91", "unit": "mg/dL", "ref_range": "70-99"},
+]
+
+
+def _reply(labs, **extra):
+    return {"doc_type": "lab_report", "doc_date": "2025-03-14", "lab_results": labs, **extra}
+
+
+# fixture key -> a correct transcription of that PDF
+RECORDINGS = {
+    "digital": _reply(LABS),
+    "nfd": _reply(LABS),
+    "spouse": _reply(LABS),
+    "letterhead": _reply(PANEL, doc_type="lab_panel"),
+}
+
+
+@pytest.fixture
+def no_network(monkeypatch):
+    def refuse(*args, **kwargs):
+        raise AssertionError("a test opened a network connection")
+
+    monkeypatch.setattr(socket.socket, "connect", refuse)
+    monkeypatch.setattr(socket, "create_connection", refuse)
+    monkeypatch.setattr(socket, "getaddrinfo", refuse)
+
+
+@pytest.fixture
+def efx(fx, no_network):
+    """The fixtures inventoried, as the owner's `inventory` run leaves them."""
+    rep = inventory.scan(fx.cfg)
+    inventory.write(fx.cfg, rep.inventory)
+    return fx
+
+
+def _fake(fx, recordings=None, model="fake"):
+    recs = recordings or RECORDINGS
+    return FakeTranscriber({sha256_file(fx.files[k]): v for k, v in recs.items()}, model=model)
+
+
+def _doc_id(fx, key):
+    return sha256_file(fx.files[key])[:16]
+
+
+def _staged(fx, key, profile="pa"):
+    return json.loads((fx.data_root / "staging" / profile / f"{_doc_id(fx, key)}.json").read_text(encoding="utf-8"))
+
+
+def _unverify(fx):
+    for p in (fx.data_root / "verified" / "pa").glob("*.json"):
+        p.unlink()
+
+
+# ---- golden tests, one per digital fixture ----------------------------------------
+
+
+@pytest.mark.parametrize(("key", "profile"), [("digital", "pa"), ("nfd", "pa"), ("spouse", "pb")])
+def test_golden_lab_report(efx, key, profile):
+    _unverify(efx)
+    rep = extract.run_extract(efx.cfg, _fake(efx), [_doc_id(efx, key)])
+    assert (rep.staged, rep.skipped) == (1, {})
+    s = _staged(efx, key, profile)
+    assert s["status"] == "staged" and s["profile"] == profile and s["checks"] == []
+    rec = s["record"]
+    assert rec["source_kind"] == "digital" and rec["pages"] == 1 and rec["extractor_version"] == "extract-1+fake"
+    a1c, ldl, tsh = rec["lab_results"]
+    assert (a1c["value_num"], a1c["ref_low"], a1c["ref_high"], a1c["unit_raw"]) == (5.4, 4.0, 5.6, "%")
+    assert (ldl["value_num"], ldl.get("ref_low"), ldl["ref_high"], ldl["flag"]) == (112, None, 100, "H")
+    assert tsh["value_raw"] == "2.1" and "value_text" not in tsh
+
+
+def test_golden_letterhead_panel(efx):
+    rep = extract.run_extract(efx.cfg, _fake(efx), [_doc_id(efx, "letterhead")])
+    assert rep.staged == 1, rep.problems
+    s = _staged(efx, "letterhead")
+    assert s["checks"] == []
+    vals = [(r["analyte_raw"], r["value_num"]) for r in s["record"]["lab_results"]]
+    assert vals == [("AST", 31), ("ALT", 44), ("Alkaline phosphatase", 82), ("Creatinine", 0.98), ("Glucose, fasting", 91)]
+
+
+def test_a_staged_record_loads_as_a_verified_one_would(efx):
+    """The staged `record` passes the same check the verified files do (records.py)."""
+    from diagnoser.records import check_document
+
+    extract.run_extract(efx.cfg, _fake(efx), [_doc_id(efx, "letterhead")])
+    s = _staged(efx, "letterhead")
+    check_document(s["doc_id"], s["record"])
+
+
+# ---- the checks catch misreads ------------------------------------------------------
+
+
+def test_ast_and_alt_swapped_are_caught(efx):
+    swapped = [dict(r) for r in PANEL]
+    swapped[0]["value"], swapped[1]["value"] = "44", "31"
+    extract.run_extract(efx.cfg, _fake(efx, {"letterhead": _reply(swapped)}), [_doc_id(efx, "letterhead")])
+    kinds = {(c["index"], c["kind"]) for c in _staged(efx, "letterhead")["checks"]}
+    assert {(0, "value_from_other_row"), (1, "value_from_other_row")} <= kinds
+    assert (0, "out_of_range") in kinds  # ALT's 44 read as AST's is above AST's range, too
+
+
+def test_a_reference_bound_read_as_the_result_is_caught(efx):
+    misread = [dict(r) for r in LABS]
+    misread[1]["value"] = "100"
+    rep = extract.run_extract(efx.cfg, _fake(efx, {"nfd": _reply(misread)}), [_doc_id(efx, "nfd")])
+    assert {"value_is_ref_bound": 1}.items() <= rep.checks.items()
+    assert {"index": 1, "page": 1, "table": "lab_results", "kind": "value_is_ref_bound"} in _staged(efx, "nfd")["checks"]
+
+
+def test_a_value_on_no_row_and_a_name_off_the_page_are_caught(efx):
+    wrong = [dict(r) for r in LABS]
+    wrong[0]["value"] = "7.7"
+    wrong[2]["analyte"] = "Ferritin"
+    extract.run_extract(efx.cfg, _fake(efx, {"nfd": _reply(wrong)}), [_doc_id(efx, "nfd")])
+    kinds = {(c["index"], c["kind"]) for c in _staged(efx, "nfd")["checks"]}
+    assert {(0, "value_not_on_row"), (2, "test_name_not_on_page")} <= kinds
+
+
+def test_flags_are_checked_against_the_ranges():
+    rows = [
+        {"page": 1, "value": "112", "ref_range": "<100"},  # high, no printed flag
+        {"page": 1, "value": "5.4", "ref_range": "4.0-5.6", "flag": "L"},  # printed L, inside the range
+        {"page": 1, "value": "3.1", "ref_range": "3.5-5.0", "flag": "L"},  # agrees
+        {"page": 1, "value": "<0.5", "ref_range": "<5.0"},  # a comparator inside the range
+        {"page": 1, "value": "positive", "ref_range": "negative"},  # can't tell: no check
+    ]
+    assert check_flags(rows) == [Check("lab_results", 0, 1, "out_of_range"), Check("lab_results", 1, 1, "flag_disagrees")]
+
+
+def test_a_page_with_no_words_is_a_check_not_a_crash():
+    assert check_lab_rows([{"page": 2, "analyte": "TSH", "value": "2.1"}], {1: []}) == [Check("lab_results", 0, 2, "page_has_no_words")]
+
+
+# ---- the run: cache, skips, scrubbing ---------------------------------------------
+
+
+def test_a_second_run_uses_the_cache_and_keeps_review_progress(efx):
+    fake = _fake(efx)
+    doc = _doc_id(efx, "letterhead")
+    extract.run_extract(efx.cfg, fake, [doc])
+    path = efx.data_root / "staging" / "pa" / f"{doc}.json"
+    s = json.loads(path.read_text(encoding="utf-8"))
+    s["review"] = {"field": 3}
+    path.write_text(json.dumps(s), encoding="utf-8")
+    rep = extract.run_extract(efx.cfg, fake, [doc])
+    assert (rep.staged, rep.cached, len(fake.calls)) == (1, 1, 1)
+    assert json.loads(path.read_text(encoding="utf-8"))["review"] == {"field": 3}
+
+
+def test_the_full_run_stages_digital_documents_and_skips_the_rest(efx):
+    rep = extract.run_extract(efx.cfg, _fake(efx))
+    assert rep.staged == 3  # nfd, spouse, letterhead; the digital one is already verified
+    assert rep.skipped["already verified"] == 1
+    assert rep.skipped["no profile yet; assign it on the page"] == 1  # the household visit
+    assert sum(n for k, n in rep.skipped.items() if "scan path" in k) >= 4
+    assert "not a readable document" in rep.skipped
+    for line in extract.summary(rep):
+        assert ".pdf" not in line
+
+
+def test_a_changed_or_missing_file_is_skipped(efx):
+    nfd, letterhead = _doc_id(efx, "nfd"), _doc_id(efx, "letterhead")
+    efx.files["letterhead"].write_bytes(efx.files["letterhead"].read_bytes() + b"\n%changed")
+    efx.files["nfd"].unlink()
+    rep = extract.run_extract(efx.cfg, FakeTranscriber({}), [nfd, letterhead, "0" * 16])
+    assert rep.skipped == {
+        "file not found; run the inventory again": 1,
+        "file changed since the inventory; run the inventory again": 1,
+        "not in the inventory": 1,
+    }
+
+
+def test_free_text_is_scrubbed_and_nothing_planted_reaches_the_record(efx):
+    reply = _reply(
+        LABS,
+        notes=[{"page": 1, "section": "header", "text": f"Patient: {OWNER}. Phone {PHONE}."}],
+        follow_ups=[{"page": 1, "text": f"Call {OWNER} with results", "due_by": "2025-04-01"}],
+        med_mentions=[{"page": 1, "name_raw": "atorvastatin", "sig_raw": f"take nightly, per {OWNER}"}],
+        facility="Example Diagnostics",
+    )
+    extract.run_extract(efx.cfg, _fake(efx, {"nfd": reply}), [_doc_id(efx, "nfd")])
+    s = _staged(efx, "nfd")
+    outside = json.dumps({k: v for k, v in s.items() if k != "transcripts"}, ensure_ascii=False).lower()
+    for planted in efx.planted:
+        assert planted.lower() not in outside, planted
+    assert s["record"]["facility"] == "Example Diagnostics"
+    assert s["med_mentions"][0]["name_raw"] == "atorvastatin"
+
+
+def test_an_identifier_that_survives_scrubbing_stages_nothing(efx):
+    # A test name isn't free text, so it isn't scrubbed; the survivor check still catches the shape.
+    labs = [dict(LABS[0], analyte="Panel 123-45-6789"), *LABS[1:]]
+    rep = extract.run_extract(efx.cfg, _fake(efx, {"nfd": _reply(labs)}), [_doc_id(efx, "nfd")])
+    assert rep.staged == 0 and any("survived" in p for p in rep.problems)
+    assert "123-45-6789" not in " ".join(rep.problems)
+    staged = efx.data_root / "staging" / "pa" / f"{_doc_id(efx, 'nfd')}.json"
+    assert not staged.exists() or "record" not in json.loads(staged.read_text(encoding="utf-8"))
+
+
+# ---- the CLI and the cache --------------------------------------------------------
+
+
+def test_cli_extract_needs_documents_or_all(efx, run):
+    confirm_settings(efx)
+    code, out, err = run(efx.ctx, "extract")
+    assert code != 0 and "--all" in err
+
+
+def test_cli_extract_all_prints_counts_only(efx, run, monkeypatch):
+    confirm_settings(efx)
+    monkeypatch.setattr(cli, "make_transcriber", lambda: _fake(efx))
+    code, out, err = run(efx.ctx, "extract", "--all")
+    assert code == 0, err
+    assert "Staged 3 document(s)" in out
+    low = (out + err).lower()
+    for planted in efx.planted:
+        assert planted.lower() not in low
+    assert ".pdf" not in low
+
+
+def test_rebuild_shows_staged_documents(efx):
+    import sqlite3
+
+    from diagnoser.rebuild import build
+
+    extract.run_extract(efx.cfg, _fake(efx), [_doc_id(efx, "letterhead")])
+    conn = sqlite3.connect(":memory:")
+    build(conn, efx.data_root)
+    status = dict(conn.execute("SELECT doc_id, status FROM documents").fetchall())
+    assert status[_doc_id(efx, "letterhead")] == "staged"
+    assert status[_doc_id(efx, "digital")] == "verified"
+
+
+# ---- review fixes: numbers, ranges, reruns -----------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("text", "num"),
+    [("250,000", 250000.0), ("7,500", 7500.0), ("1,234.5", 1234.5), ("0,98", 0.98), ("5.4", 5.4), ("<0.5", 0.5)],
+)
+def test_thousands_and_decimal_commas(text, num):
+    from diagnoser.checks import is_number, to_number
+
+    assert to_number(text) == num and is_number(text)
+
+
+def test_a_range_with_thousands_keeps_its_scale():
+    from diagnoser.checks import parse_range
+
+    assert parse_range("150,000-450,000") == (150000.0, 450000.0)
+    assert parse_range("(0,74-1,35)") == (0.74, 1.35)
+
+
+def test_a_platelet_count_is_recorded_at_full_scale(efx):
+    labs = [{"page": 1, "analyte": "TSH", "value": "250,000", "unit": "/uL", "ref_range": "150,000-450,000"}]
+    extract.run_extract(efx.cfg, _fake(efx, {"nfd": _reply(labs)}), [_doc_id(efx, "nfd")])
+    row = _staged(efx, "nfd")["record"]["lab_results"][0]
+    assert (row["value_num"], row["ref_low"], row["ref_high"]) == (250000.0, 150000.0, 450000.0)
+
+
+def test_extract_all_skips_staged_documents_but_a_named_one_runs_again(efx):
+    fake = _fake(efx)
+    extract.run_extract(efx.cfg, fake, None)
+    calls = len(fake.calls)
+    rep = extract.run_extract(efx.cfg, _fake(efx, model="newer"), None)
+    assert rep.staged == 0 and rep.skipped["already staged; name it to extract again"] == 3
+    rep = extract.run_extract(efx.cfg, fake, [_doc_id(efx, "letterhead")])
+    assert (rep.staged, rep.cached, len(fake.calls)) == (1, 1, calls)
+
+
+def test_a_transcript_cache_alone_is_not_staged(efx):
+    import sqlite3
+
+    from diagnoser.rebuild import build
+
+    labs = [dict(LABS[0], analyte="Panel 123-45-6789"), *LABS[1:]]
+    extract.run_extract(efx.cfg, _fake(efx, {"nfd": _reply(labs)}), [_doc_id(efx, "nfd")])  # refused after caching
+    assert not extract.is_staged(efx.data_root, _doc_id(efx, "nfd"))
+    conn = sqlite3.connect(":memory:")
+    build(conn, efx.data_root)
+    (status,) = conn.execute("SELECT status FROM documents WHERE doc_id = ?", (_doc_id(efx, "nfd"),)).fetchone()
+    assert status == "inventoried"
+
+
+def test_a_failure_in_one_document_skips_only_that_one(efx):
+    class Flaky(FakeTranscriber):
+        def transcribe(self, request):
+            if request.sha256 == sha256_file(efx.files["nfd"]):
+                raise ConnectionError("network")
+            return super().transcribe(request)
+
+    fake = Flaky({sha256_file(efx.files[k]): v for k, v in RECORDINGS.items()})
+    rep = extract.run_extract(efx.cfg, fake)
+    assert rep.staged == 2 and rep.skipped["failed (ConnectionError); run it again by doc_id"] == 1
+
+
+def test_spaced_ranges_and_digits_in_names():
+    from diagnoser.ocr import Word
+
+    def row(*texts, y=0):
+        return [Word(t, 1.0, (10.0 * i, y, 10.0 * i + 8, y + 10)) for i, t in enumerate(texts)]
+
+    words = {1: row("Vitamin", "B12", "410", "pg/mL", "200", "-", "900") + row("Hemoglobin", "A1c", "5.4", y=40)}
+    labs = [
+        {"page": 1, "analyte": "Vitamin B12", "value": "900"},  # the upper bound, spaced: caught
+        {"page": 1, "analyte": "Hemoglobin A1c", "value": "1"},  # the 1 in A1c isn't a result
+        {"page": 1, "analyte": "Vitamin B12", "value": "410"},
+    ]
+    assert check_lab_rows(labs, words) == [
+        Check("lab_results", 0, 1, "value_is_ref_bound"),
+        Check("lab_results", 1, 1, "value_not_on_row"),
+    ]
+
+
+def test_flags_are_only_compared_where_the_range_reads():
+    from diagnoser.checks import range_flag
+
+    rows = [
+        {"page": 1, "value": "14.0", "ref_range": "M: 13.5-17.5", "flag": "H"},
+        {"page": 1, "value": "positive", "ref_range": "<5", "flag": "H"},
+        {"page": 1, "value": "<=3.5", "ref_range": "3.5-5.0"},
+    ]
+    assert check_flags(rows) == []
+    assert range_flag("<3.0", 3.5, 5.0) == "L" and range_flag("<0.5", 0.4, 5.0) is None
+    assert range_flag(">60", None, 50) == "H" and range_flag(">40", None, 50) is None
+
+
+def test_a_unit_stuck_to_the_value_still_counts_and_odd_commas_read_whole():
+    from diagnoser.checks import to_number
+    from diagnoser.ocr import Word
+
+    words = {1: [Word(t, 1.0, (10.0 * i, 0, 10.0 * i + 8, 10)) for i, t in enumerate(["LDL", "112mg/dL", "(<100)"])]}
+    assert check_lab_rows([{"page": 1, "analyte": "LDL", "value": "112"}], words) == []
+    assert to_number("12,3456") == 12.3456
+
+
+def test_a_failure_traceback_goes_to_the_error_hook(efx):
+    class Broken(FakeTranscriber):
+        def transcribe(self, request):
+            raise KeyError("x")
+
+    seen = []
+    rep = extract.run_extract(efx.cfg, Broken({}), [_doc_id(efx, "nfd")], on_error=lambda exc: seen.append(exc) or "error-1.log")
+    assert isinstance(seen[0], KeyError)
+    assert list(rep.skipped) == ["failed (KeyError, traceback in error-1.log); run it again by doc_id"]

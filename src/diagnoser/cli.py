@@ -34,7 +34,7 @@ ALLOWLIST: dict[str, tuple[str, str]] = {
     "shortcut": ("M0", "create the desktop shortcut that opens the page"),
     "set-gemini-key": ("M0", "store the Gemini API key in the system keyring (your own terminal only)"),
     "inventory": ("M1", "hash, count and classify the raw roots' files into private/inventory.json"),
-    "extract": ("M1", "extract raw pages into staging (not yet available)"),
+    "extract": ("M1", "extract inventoried documents into staging/ for review on the page"),
     "import": ("M1", "import FHIR bundles dropped in inbox/ into verified/"),
     "query": ("M1", "read-only queries of the cache (not yet available)"),
     "doc": ("M1", "one document's verified record (not yet available)"),
@@ -174,6 +174,28 @@ def cmd_inventory(ctx: Context, args, out: _Out) -> int:
     return EXIT_OK
 
 
+def make_transcriber():
+    """The Gemini transcriber; tests replace this with a fake."""
+    from diagnoser.transcribe import GeminiTranscriber
+
+    return GeminiTranscriber()
+
+
+def cmd_extract(ctx: Context, args, out: _Out) -> int:
+    from diagnoser import extract
+
+    cfg = _real_data_gate(ctx, "extract", out)
+    if not args.doc_ids and not args.all:
+        raise UserError("name the documents (`extract <doc_id> ...`) or extract every pending one (`extract --all`)")
+    rep = extract.run_extract(cfg, make_transcriber(), args.doc_ids or None, on_error=lambda exc: log_exception(ctx.logs_dir, exc))
+    for line in extract.summary(rep):
+        out(line)
+    if rep.problems:
+        log = _write_log(ctx, "extract", "\n".join(rep.problems))
+        out(f"Skipped documents, and why: .local/logs/{log}.")
+    return EXIT_OK
+
+
 def cmd_import(ctx: Context, args, out: _Out) -> int:
     from diagnoser import fhir
 
@@ -269,7 +291,11 @@ def build_parser() -> argparse.ArgumentParser:
 
     add("set-gemini-key", cmd_set_gemini_key)
 
-    for name in ("extract", "query", "doc", "context", "label"):
+    p = add("extract", cmd_extract)
+    p.add_argument("doc_ids", nargs="*", metavar="doc_id", help="documents to extract, by doc_id")
+    p.add_argument("--all", action="store_true", help="every inventoried document not yet staged or verified")
+
+    for name in ("query", "doc", "context", "label"):
         p = add(name, cmd_stub)
         p.add_argument("args", nargs=argparse.REMAINDER, help=argparse.SUPPRESS)
     p = add("brief", cmd_stub)
