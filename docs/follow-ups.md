@@ -38,3 +38,8 @@ What `.worktreeinclude` and the settings do, from the claude-code-guide answer (
 ## From M1.2 digital extract (30 Nov 2026)
 
 - [ ] **A known identity in a test name refuses the whole document.** `extract` scrubs free text, the facility and the clinician, but not `analyte_raw` or units, which the checks match against the page. If a known name or ID lands there, the survivor check refuses to stage the document, and the log names only the kind. Recommend the review page's "Add to scrubber" action (PLAN §4.2) also offer "drop this row", so the owner can clear it without a CLI step.
+
+## From M1 normalize (30 Nov 2026)
+
+- [ ] **The de-dup override needs its control on the page.** `rebuild` honours `dedup_override` events (`separate`, or `same` with `a` canonical; rows named by `doc_id` and position), but nothing writes them yet. The control belongs beside the trend chart, where duplicates show: two results, "not the same" or "same, keep this one".
+- [ ] **The unit table covers only the fixtures' tests.** `normalize.UNITS` has four LOINC codes (A1c, LDL, TSH, CRP). Each real test the owner maps on the page needs its standard unit and factors added in a PR, or it stays "not in the table" and out of the trend's standard series.

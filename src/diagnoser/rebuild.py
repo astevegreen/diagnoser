@@ -15,7 +15,7 @@ import sqlite3
 import tomllib
 from pathlib import Path
 
-from diagnoser import genome
+from diagnoser import genome, normalize
 from diagnoser.config import Context, MachineConfig
 from diagnoser.errors import UserError
 from diagnoser.inventory import Inventory, profile_of, root_owners
@@ -163,8 +163,9 @@ def build(conn: sqlite3.Connection, root: Path) -> dict[str, int]:
                 (ids.get(profile), machine, day, seq, ev.get("id"), ev.get("ts"), ev.get("kind"), _canon_json(ev)),
             )
             n_events += 1
+    labs = normalize.apply(conn, root)
     conn.commit()
-    return {"profiles": len(ids), "documents": len(docs), "events": n_events, **n_records}
+    return {"profiles": len(ids), "documents": len(docs), "events": n_events, **n_records, **labs}
 
 
 def run_rebuild(ctx: Context, cfg: MachineConfig) -> tuple[dict[str, int], int]:
