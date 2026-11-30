@@ -11,7 +11,8 @@ Protections, all checked on every request:
 Owner-only actions live here, never in the CLI:
 - confirming the agent data settings (the settings gate), and revoking that confirmation;
 - M1.0: assigning a profile to each document in a raw root that mixes people;
-- M1: reviewing and verifying staged documents (review.py), one per screen.
+- M1: reviewing and verifying staged documents (review.py), one per screen;
+- M1: closing or dismissing a follow-up on the trends page (followups.py).
 
 The inventory screen shows file names, because this page is the one place
 real names may appear (PLAN §4.2).
@@ -57,6 +58,7 @@ MESSAGES = {
     "unchanged": ("warn", "Nothing changed."),
     "draft": ("ok", "Draft saved. It opens here next time, on either machine."),
     "verified": ("ok", "Verified. The document moved to verified/; here is the next one."),
+    "fu_closed": ("ok", "Saved. The follow-up left the open list; `uv run diagnoser rebuild` records it in the cache."),
 }
 _DOC_FIELD = re.compile(rf"doc-({DOC_ID})")
 _REVIEW_DOC = re.compile(rf"({PROFILE})/({DOC_ID})")
@@ -390,23 +392,51 @@ def create_app(state: ServeState) -> FastAPI:
             return PlainTextResponse(str(exc), status_code=404)
         return Response(png, media_type="image/png")
 
-    @app.get("/trends")
-    async def trends_page(profile: str = ""):
-        from diagnoser import trends
+    def _trends_model(profile: str) -> dict:
+        from diagnoser import followups, trends
 
         conn = trends.open_cache(state.ctx.cache_db)
         if conn is None:
-            return _render("trends.html", mode=state.mode, cache=False)
+            return {"cache": False}
+        cfg = _load(state)
         try:
             tokens = trends.profiles(conn)
             chosen = profile if profile in tokens else (tokens[0] if tokens else "")
             model = {"tests": [], "timeline": [], "follow_ups": []}
             if chosen:
-                model = {"tests": trends.tests(conn, chosen), "timeline": trends.timeline(conn, chosen),
-                         "follow_ups": trends.open_follow_ups(conn, chosen)}
+                closed = followups.closed_in_files(cfg.data_root, chosen) if cfg is not None and cfg.data_root else set()
+                fus = trends.open_follow_ups(conn, chosen, closed)
+                for f in fus:
+                    f["later"] = followups.later_documents(conn, chosen, f["doc_id"])
+                model = {"tests": trends.tests(conn, chosen), "timeline": trends.timeline(conn, chosen), "follow_ups": fus}
         finally:
             conn.close()
-        return _render("trends.html", mode=state.mode, cache=True, profiles=tokens, profile=chosen, **model)
+        return {"cache": True, "profiles": tokens, "profile": chosen, **model}
+
+    @app.get("/trends")
+    async def trends_page(profile: str = "", msg: str = ""):
+        return _render("trends.html", mode=state.mode, message=MESSAGES.get(msg), error=None, **_trends_model(profile))
+
+    @app.post("/trends/{profile}/follow-up")
+    async def follow_up_close(profile: str, request: Request):
+        from diagnoser import followups, trends
+
+        cfg = _load(state)
+        conn = trends.open_cache(state.ctx.cache_db)
+        if cfg is None or not cfg.data_root or conn is None or not _PROFILE_RE.fullmatch(profile):
+            if conn is not None:
+                conn.close()
+            return RedirectResponse("/trends", status_code=303)
+        form = {k: v for k, v in (await request.form()).multi_items() if isinstance(v, str)}
+        try:
+            if profile not in trends.profiles(conn):
+                return RedirectResponse("/trends", status_code=303)
+            followups.close(cfg.data_root, conn, profile, form, cfg.machine_id)
+        except UserError as exc:
+            conn.close()
+            return _render("trends.html", 422, mode=state.mode, message=None, error=str(exc), **_trends_model(profile))
+        conn.close()
+        return RedirectResponse(f"/trends?profile={profile}&msg=fu_closed#follow-ups", status_code=303)
 
     @app.get("/trends/{profile}/{loinc}.html")
     async def trend_chart(profile: str, loinc: str):

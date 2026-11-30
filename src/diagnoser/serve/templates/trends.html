@@ -11,6 +11,8 @@
   <p>Profile:{% for p in profiles %} {% if p == profile %}<strong><code>{{ p }}</code></strong>{% else %}<a href="/trends?profile={{ p }}"><code>{{ p }}</code></a>{% endif %}{% endfor %}</p>
   {% endif %}
 </header>
+{% if message %}<p class="banner {{ message[0] }}">{{ message[1] }}</p>{% endif %}
+{% if error %}<p class="banner fail" role="alert">Not saved: {{ error }}.</p>{% endif %}
 
 {% if not cache %}
 <section><p class="banner warn">There is no cache yet. Run <code>uv run diagnoser rebuild</code> in a terminal, then reload this page.</p></section>
@@ -39,11 +41,21 @@
 <section id="follow-ups">
   <h2>Open follow-ups</h2>
   {% if follow_ups %}
-  <ul>
-    {% for f in follow_ups %}
-    <li>{{ f.text }} <span class="muted">{% if f.due_by %}by {{ f.due_by }} · {% endif %}from <code>{{ f.doc_id }}</code>{% if f.doc_date %}, {{ f.doc_date }}{% endif %}</span></li>
-    {% endfor %}
-  </ul>
+  <p class="muted">Close a follow-up once it is done, naming the later document that answered it if there is one, or dismiss it.</p>
+  {% for f in follow_ups %}
+  <form method="post" action="/trends/{{ profile }}/follow-up" class="fuclose">
+    <p>{{ f.text }} <span class="muted">{% if f.due_by %}by {{ f.due_by }} · {% endif %}from <code>{{ f.doc_id }}</code>{% if f.doc_date %}, {{ f.doc_date }}{% endif %}</span></p>
+    <input type="hidden" name="doc_id" value="{{ f.doc_id }}">
+    <input type="hidden" name="row" value="{{ f.row }}">
+    <label>Answered by <select name="closed_by_doc">
+      <option value="">no document</option>
+      {% for d in f.later %}<option value="{{ d.doc_id }}">{{ d.doc_date }} · {{ (d.doc_type or "document") | replace("_", " ") }} · {{ d.doc_id }}</option>{% endfor %}
+    </select></label>
+    <label>Reason <input name="reason" maxlength="200" size="30"></label>
+    <button type="submit" name="status" value="closed">Close</button>
+    <button type="submit" name="status" value="dismissed" class="secondary">Dismiss</button>
+  </form>
+  {% endfor %}
   {% else %}
   <p class="muted">None open.</p>
   {% endif %}

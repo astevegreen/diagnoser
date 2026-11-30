@@ -151,14 +151,17 @@ def timeline(conn: sqlite3.Connection, profile: str) -> list[dict]:
     return [dict(r) for r in rows]
 
 
-def open_follow_ups(conn: sqlite3.Connection, profile: str) -> list[dict]:
+def open_follow_ups(conn: sqlite3.Connection, profile: str, closed: set[tuple[str, int]] = frozenset()) -> list[dict]:
+    """The profile's open follow-ups, soonest due first, each with its position in its document (`row`).
+    `closed` names follow-ups closed in the event files since the last rebuild; they are left out too."""
     rows = conn.execute(
         """
-        SELECT f.text, f.due_by, f.doc_id, d.doc_date
-        FROM follow_ups f JOIN documents d USING (doc_id) JOIN profiles p USING (profile_id)
+        SELECT f.text, f.due_by, f.doc_id, d.doc_date, f.row
+        FROM (SELECT f.*, ROW_NUMBER() OVER (PARTITION BY f.doc_id ORDER BY f.id) - 1 AS row FROM follow_ups f) f
+        JOIN documents d USING (doc_id) JOIN profiles p USING (profile_id)
         WHERE p.token = ? AND f.status = 'open'
         ORDER BY COALESCE(f.due_by, '9999'), d.doc_date, f.id
         """,
         (profile,),
     ).fetchall()
-    return [dict(r) for r in rows]
+    return [dict(r) for r in rows if (r["doc_id"], r["row"]) not in closed]
