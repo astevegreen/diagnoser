@@ -1,0 +1,73 @@
+{% extends "base.html" %}
+{% block title %}Review {{ doc_id }} · Diagnoser{% endblock %}
+{% block main_attrs %} class="wide"{% endblock %}
+{% block body %}
+<header>
+  <p><a href="/">← Diagnoser</a></p>
+  <h1>Review <code>{{ doc_id }}</code></h1>
+  <p class="muted">Profile <code>{{ profile }}</code> · {{ source_kind | replace("_", " ") }}{% if quality and source_kind != "digital" %}, {{ quality }} reading{% endif %} · {{ pages }} page(s) · document {{ position }} of {{ total }} to verify</p>
+  {% if mode == "fixtures" %}
+  <p class="banner fixtures">Synthetic fixtures: every name and number on this page is invented. No real data is open.</p>
+  {% endif %}
+</header>
+
+{% if message %}<p class="banner {{ message[0] }}">{{ message[1] }}</p>{% endif %}
+{% if error %}<p class="banner fail" role="alert">Not verified: {{ error }}</p>{% endif %}
+{% if has_draft and not message %}<p class="banner ok">Opened where you left off: your draft is in the fields.</p>{% endif %}
+
+<div class="review">
+  <section class="pages" aria-label="The document">
+    {% for n in range(1, pages + 1) %}
+    <figure>
+      <img src="/review/{{ profile }}/{{ doc_id }}/page/{{ n }}.png" alt="Page {{ n }} of the document" loading="lazy">
+      <figcaption class="muted">Page {{ n }}</figcaption>
+    </figure>
+    {% endfor %}
+  </section>
+
+  <section class="fields">
+    <form method="post" action="/review/{{ profile }}/{{ doc_id }}">
+      <h2>Document</h2>
+      <div class="pair">
+        <label>Type <input name="doc_type" value="{{ doc.doc_type }}"></label>
+        <label>Date <input name="doc_date" value="{{ doc.doc_date }}" placeholder="YYYY-MM-DD"></label>
+      </div>
+
+      <h2>Lab results</h2>
+      {% if first_check is not none %}
+      <p class="banner warn">{{ labs | selectattr("checks") | list | length }} row(s) need a look: they are marked, and the first has the cursor.</p>
+      {% endif %}
+      {% for lab in labs %}
+      <fieldset class="lab{% if lab.checks %} flagged{% endif %}" id="lab-{{ lab.i }}">
+        <legend>Row {{ lab.i + 1 }}{% if lab.page %}, page {{ lab.page }}{% endif %}</legend>
+        {% if lab.checks %}<ul class="checks">{% for c in lab.checks %}<li>{{ c }}</li>{% endfor %}</ul>{% endif %}
+        <div class="grid">
+          <label>Test <input name="lab-{{ lab.i }}-analyte_raw" value="{{ lab["values"].analyte_raw }}"></label>
+          <label>Value <input name="lab-{{ lab.i }}-value_raw" value="{{ lab["values"].value_raw }}"{% if lab.i == first_check %} autofocus{% endif %}></label>
+          <label>Unit <input name="lab-{{ lab.i }}-unit_raw" value="{{ lab["values"].unit_raw }}"></label>
+          <label>Range <input name="lab-{{ lab.i }}-ref_text" value="{{ lab["values"].ref_text }}"></label>
+          <label>Flag <input name="lab-{{ lab.i }}-flag" value="{{ lab["values"].flag }}" size="3"></label>
+          <label>Collected <input name="lab-{{ lab.i }}-collected_at" value="{{ lab["values"].collected_at }}" placeholder="YYYY-MM-DD"></label>
+        </div>
+        <label class="drop"><input type="checkbox" name="lab-{{ lab.i }}-drop"{% if lab.drop %} checked{% endif %}> Drop this row (not a result)</label>
+      </fieldset>
+      {% else %}
+      <p class="muted">No lab results were read from this document.</p>
+      {% endfor %}
+
+      {% if others %}
+      <h2>Also read</h2>
+      <p class="muted">{% for t, n in others.items() %}{{ n }} {{ t | replace("_", " ") }}{% if not loop.last %}, {% endif %}{% endfor %}. These are kept as read; they are checked in a later step.</p>
+      {% if follow_ups %}<ul>{% for f in follow_ups %}<li>{{ f }}</li>{% endfor %}</ul>{% endif %}
+      {% endif %}
+
+      <footer>
+        <button type="submit" name="action" value="draft" class="secondary" accesskey="s">Save draft</button>
+        <button type="submit" name="action" value="verify" accesskey="v">Verify</button>
+        {% if next %}<a href="/review/{{ next[0] }}/{{ next[1] }}" accesskey="n">Skip to the next document</a>{% endif %}
+      </footer>
+      <p class="muted">Keys: Tab moves between fields; Alt+S saves a draft, Alt+V verifies{% if next %}, Alt+N skips{% endif %}. Enter saves a draft, never verifies.</p>
+    </form>
+  </section>
+</div>
+{% endblock %}
