@@ -187,7 +187,7 @@ def cmd_extract(ctx: Context, args, out: _Out) -> int:
     cfg = _real_data_gate(ctx, "extract", out)
     if not args.doc_ids and not args.all:
         raise UserError("name the documents (`extract <doc_id> ...`) or extract every pending one (`extract --all`)")
-    rep = extract.run_extract(cfg, make_transcriber(), args.doc_ids or None)
+    rep = extract.run_extract(cfg, make_transcriber(), args.doc_ids or None, on_error=lambda exc: log_exception(ctx.logs_dir, exc))
     for line in extract.summary(rep):
         out(line)
     if rep.problems:

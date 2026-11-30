@@ -66,7 +66,9 @@ def _norm(token: str) -> str:
 def to_number(text: str | None) -> float | None:
     if not text:
         return None
-    m = _NUM.search(text.replace(" ", ""))
+    # US-format labs: "1,500" is read as thousands, never as a decimal comma (that is "1,5").
+    squeezed = text.replace(" ", "")
+    m = _NUM.fullmatch(squeezed.lstrip("=")) or _NUM.search(squeezed)  # the whole text first: "12,3456" is 12.3456
     if not m:
         return None
     body = m.group().lstrip("<>≤≥")
@@ -124,7 +126,9 @@ def _join_spaced_ranges(tokens: list[str]) -> list[str]:
     return out
 
 
-_RESULT = re.compile(rf"[<>≤≥]?(?:{_BODY})[hl*]?")  # a whole token: a number, maybe with a flag stuck on
+# A whole token: a number, maybe with a flag or a unit stuck on ("112h", "5.4%", "112mg/dl"),
+# but not a digit inside a name: "a1c" and "b12" start with letters.
+_RESULT = re.compile(rf"[<>≤≥]?(?:{_BODY})(?:[hl*]|[a-zµ%/][a-zµ%/0-9.^]*)?")
 
 
 def _split(row: list[Word]) -> _Row:

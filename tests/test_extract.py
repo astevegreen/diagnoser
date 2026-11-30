@@ -352,3 +352,23 @@ def test_flags_are_only_compared_where_the_range_reads():
     assert check_flags(rows) == []
     assert range_flag("<3.0", 3.5, 5.0) == "L" and range_flag("<0.5", 0.4, 5.0) is None
     assert range_flag(">60", None, 50) == "H" and range_flag(">40", None, 50) is None
+
+
+def test_a_unit_stuck_to_the_value_still_counts_and_odd_commas_read_whole():
+    from diagnoser.checks import to_number
+    from diagnoser.ocr import Word
+
+    words = {1: [Word(t, 1.0, (10.0 * i, 0, 10.0 * i + 8, 10)) for i, t in enumerate(["LDL", "112mg/dL", "(<100)"])]}
+    assert check_lab_rows([{"page": 1, "analyte": "LDL", "value": "112"}], words) == []
+    assert to_number("12,3456") == 12.3456
+
+
+def test_a_failure_traceback_goes_to_the_error_hook(efx):
+    class Broken(FakeTranscriber):
+        def transcribe(self, request):
+            raise KeyError("x")
+
+    seen = []
+    rep = extract.run_extract(efx.cfg, Broken({}), [_doc_id(efx, "nfd")], on_error=lambda exc: seen.append(exc) or "error-1.log")
+    assert isinstance(seen[0], KeyError)
+    assert list(rep.skipped) == ["failed (KeyError, traceback in error-1.log); run it again by doc_id"]

@@ -194,7 +194,7 @@ def is_staged(root: Path, doc_id: str) -> bool:
     return False
 
 
-def run_extract(cfg, transcriber: Transcriber, doc_ids: list[str] | None = None) -> ExtractReport:
+def run_extract(cfg, transcriber: Transcriber, doc_ids: list[str] | None = None, on_error=None) -> ExtractReport:
     """Extract the given documents (again, if already staged), or every inventoried one not yet staged or verified."""
     root = cfg.data_root
     rep = ExtractReport()
@@ -235,8 +235,11 @@ def run_extract(cfg, transcriber: Transcriber, doc_ids: list[str] | None = None)
             extract_digital(path, entry, profile, root, transcriber, scrub, rep)
         except UserError as exc:
             rep.skip(doc_id, str(exc))
+        except AssertionError:  # the tests' network and client guards must stop the run
+            raise
         except Exception as exc:  # an API, network or PDF failure skips this document, not the run
-            rep.skip(doc_id, f"failed ({type(exc).__name__}); run it again by doc_id")
+            log = f", traceback in {on_error(exc)}" if on_error else ""
+            rep.skip(doc_id, f"failed ({type(exc).__name__}{log}); run it again by doc_id")
     return rep
 
 
