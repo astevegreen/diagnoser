@@ -158,13 +158,16 @@ def _strip_segments(p: dict, first: str, last: str) -> list[tuple[str, str, bool
     (s_lo, s_hi), stop = p["start_bounds"], p["stop_bounds"]
     e_lo, e_hi = stop if stop is not None else (last, last)
     s_hi, e_lo = min(s_hi, e_hi), max(e_lo, s_lo)  # neither uncertain span reaches past the other end
-    one_day = s_lo == s_hi == e_lo == e_hi  # a dose given once: a point, not a bar
-    out = []
-    for a, b, certain in ((s_lo, s_hi, False), (s_hi, e_lo, True), (e_lo, e_hi, False)):
+    dotted = []
+    for a, b in ((s_lo, s_hi), (e_lo, e_hi)):
         a, b = max(a, first), min(b, last)
-        if a < b or (certain and one_day and a == b):
-            out.append((a, b, certain))
-    return out
+        if a < b and (a, b, False) not in dotted:  # a start and stop in one month draw one span
+            dotted.append((a, b, False))
+    a, b = max(s_hi, first), min(e_lo, last)
+    if a < b or (a == b and s_hi <= e_lo and not any(x <= a <= y for x, y, _ in dotted)):
+        # A bar; or a point for a dose given once, or a bar the chart's range cuts down to one day.
+        dotted.append((a, b, True))
+    return sorted(dotted)
 
 
 def _add_strip(fig, loinc: str, periods: list[dict], first: str, last: str) -> None:

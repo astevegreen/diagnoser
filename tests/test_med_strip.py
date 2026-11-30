@@ -91,7 +91,9 @@ def _period(start, s_prec, stop=None, e_prec=None):
     (_period("2024-02-03", "day", "2024-02-03", "day"), [("2024-02-03", "2024-02-03", True)]),  # given once
     (_period("2023-06-01", "day", "2023-12-01", "day"), []),  # ended before the chart
     (_period(None, "unknown", "2024-03-01", "day"), [("2024-01-01", "2024-03-01", False)]),
-    (_period("2024-05", "month", "2024-05", "month"), [("2024-05-01", "2024-05-31", False), ("2024-05-01", "2024-05-31", False)]),
+    (_period("2024-05", "month", "2024-05", "month"), [("2024-05-01", "2024-05-31", False)]),  # one span, not two
+    (_period("2023-06-01", "day", "2024-01-01", "day"), [("2024-01-01", "2024-01-01", True)]),  # ends on the chart's first day
+    (_period("2024-03-01", "day", None, "unknown"), [("2024-03-01", "2024-12-31", False)]),  # stopped, date unknown
 ])
 def test_uncertain_dates_draw_a_dotted_span(period, spans):
     assert trends._strip_segments(period, "2024-01-01", "2024-12-31") == spans
