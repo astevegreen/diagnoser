@@ -296,9 +296,11 @@ def verify(root: Path, profile: str, doc_id: str, form: dict[str, str], machine:
     reopened = staging.get("status") == REOPENED
     if reopened:
         current = _read_verified(target, doc_id)
-        if current.get("revision", 1) != staging.get("reopened", {}).get("from_revision"):
+        mark = staging.get("reopened")
+        from_revision = mark.get("from_revision") if isinstance(mark, dict) else None
+        if not isinstance(from_revision, int) or current.get("revision", 1) != from_revision:
             raise UserError(f"document {doc_id} was verified again elsewhere since it was reopened; reopen it again")
-        revision = current.get("revision", 1) + 1
+        revision = from_revision + 1
     elif target.exists():
         raise UserError(f"document {doc_id} is already verified")
     else:
@@ -350,15 +352,19 @@ def reopen(root: Path, profile: str, doc_id: str, machine: str, now: str | None 
     current = _read_verified(verified_path(root, profile, doc_id), doc_id)
     path = staging_path(root, profile, doc_id)
     try:
-        staging = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+        before = path.read_text(encoding="utf-8") if path.exists() else None
+        staging = json.loads(before) if before is not None else {}
     except (OSError, ValueError):
         raise UserError(f"document {doc_id}'s staging file can't be read") from None
+    if not isinstance(staging, dict):
+        raise UserError(f"document {doc_id}'s staging file can't be read")
     if staging.get("status") == REOPENED:
         raise UserError(f"document {doc_id} is already open for a correction")
     revision = current.get("revision", 1)
     if not isinstance(revision, int) or revision < 1:
         raise UserError(f"document {doc_id}'s revision isn't a whole number")
-    kept = [r for r in staging.get("revisions", []) if isinstance(r, dict)]
+    earlier = staging.get("revisions")
+    kept = [r for r in earlier if isinstance(r, dict)] if isinstance(earlier, list) else []
     if not any(r.get("revision", 1) == revision for r in kept):
         kept.append(current)
     staging |= {
@@ -371,7 +377,15 @@ def reopen(root: Path, profile: str, doc_id: str, machine: str, now: str | None 
     event = {"id": f"ev-{secrets.token_hex(8)}", "ts": now, "kind": "document_reopened", "doc_id": doc_id, "revision": revision}
     path.parent.mkdir(parents=True, exist_ok=True)
     atomic_write_text(path, json.dumps(staging, indent=2, ensure_ascii=False, sort_keys=True) + "\n")
-    append_event(root, profile, machine, event)
+    try:
+        append_event(root, profile, machine, event)
+    except OSError:
+        # No reopened staging file without its event: put the earlier one back.
+        if before is None:
+            path.unlink()
+        else:
+            atomic_write_text(path, before)
+        raise
     return event
 
 

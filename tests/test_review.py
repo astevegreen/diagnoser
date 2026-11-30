@@ -478,3 +478,44 @@ def test_the_page_reopens_from_the_timeline(vfx):
     assert done.headers["location"].endswith("msg=revised")
     bad = c.post(f"/review/pb/{_id(vfx, 'spouse')}/reopen", headers=POST)
     assert bad.headers["location"] == "/trends?profile=pb&msg=noreopen"
+
+
+@pytest.mark.parametrize("text", ["{not json", "[1, 2]", "7"])
+def test_an_unreadable_staging_file_refuses_a_reopen(vfx, text):
+    doc = _id(vfx, "letterhead")
+    review.staging_path(vfx.data_root, "pa", doc).write_text(text, encoding="utf-8")
+    with pytest.raises(UserError, match="can't be read"):
+        review.reopen(vfx.data_root, "pa", doc, "desktop")
+
+
+def test_revisions_that_are_not_a_list_are_replaced(vfx):
+    doc = _id(vfx, "letterhead")
+    path = review.staging_path(vfx.data_root, "pa", doc)
+    path.write_text(json.dumps(_staging(vfx, doc) | {"revisions": 5}), encoding="utf-8")
+    review.reopen(vfx.data_root, "pa", doc, "desktop")
+    assert [r["revision"] for r in _staging(vfx, doc)["revisions"]] == [1]
+
+
+def test_a_failed_event_write_leaves_the_document_closed(vfx, monkeypatch):
+    doc = _id(vfx, "letterhead")
+    before = review.staging_path(vfx.data_root, "pa", doc).read_text(encoding="utf-8")
+
+    def full_disk(*args):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(review, "append_event", full_disk)
+    with pytest.raises(OSError):
+        review.reopen(vfx.data_root, "pa", doc, "desktop")
+    assert review.staging_path(vfx.data_root, "pa", doc).read_text(encoding="utf-8") == before
+    assert ("pa", doc) not in review.queue(vfx.data_root)
+
+
+@pytest.mark.parametrize("mark", [None, "x", {"from_revision": "1"}])
+def test_a_broken_reopen_mark_refuses_the_verify(vfx, mark):
+    doc = _id(vfx, "letterhead")
+    review.reopen(vfx.data_root, "pa", doc, "desktop")
+    path = review.staging_path(vfx.data_root, "pa", doc)
+    path.write_text(json.dumps(_staging(vfx, doc) | {"reopened": mark}), encoding="utf-8")
+    with pytest.raises(UserError, match="reopen it again"):
+        review.verify(vfx.data_root, "pa", doc, _form(review.screen(vfx.data_root, "pa", doc)), "desktop")
+    assert _verified(vfx, doc)["revision"] == 1
