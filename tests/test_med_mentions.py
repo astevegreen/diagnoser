@@ -48,6 +48,28 @@ def test_the_context_follows_the_resource(res, context):
     assert fhir.med_mention(res, SCRUB)["context"] == context
 
 
+@pytest.mark.parametrize(
+    "res",
+    [
+        {"resourceType": "MedicationStatement", "status": "entered-in-error", "medicationCodeableConcept": {"text": "A"}},
+        {"resourceType": "MedicationRequest", "status": "cancelled", "medicationCodeableConcept": {"text": "A"}},
+        {"resourceType": "MedicationRequest", "status": "entered-in-error", "medicationCodeableConcept": {"text": "A"}},
+    ],
+)
+def test_what_never_held_is_skipped(res):
+    assert fhir.med_mention(res, SCRUB) is None
+
+
+def test_the_contract_and_the_table_share_the_contexts():
+    import typing
+
+    from diagnoser import regimen
+
+    field = contract.MedMentionRow.model_fields["context"].annotation
+    literal = next(a for a in typing.get_args(field) if a is not type(None))
+    assert typing.get_args(literal) == regimen.CONTEXTS
+
+
 def test_a_medication_without_a_name_is_skipped():
     assert fhir.med_mention({"resourceType": "MedicationStatement", "medicationCodeableConcept": {"coding": [{"code": "1"}]}}, SCRUB) is None
 

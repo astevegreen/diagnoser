@@ -55,6 +55,7 @@ from diagnoser.errors import UserError
 from diagnoser.layout import DOC_ID, PROFILE
 from diagnoser.paths import atomic_write_text
 from diagnoser.records import check_document
+from diagnoser.regimen import CONTEXTS as _CONTEXTS
 from diagnoser.scrub import Scrubber
 
 LAB_FIELDS = ("analyte_raw", "value_raw", "unit_raw", "ref_text", "flag", "collected_at")
@@ -77,7 +78,6 @@ FIELD_LABELS = {
 }
 LONG_FIELDS = frozenset({"impression", "incidental", "text"})
 _REQUIRED = {"conditions": "label", "allergies": "substance", "notes": "text", "follow_ups": "text", "med_mentions": "name_raw"}
-_CONTEXTS = ("med_list", "started", "stopped", "prescribed", "allergy")
 _BASIS = ("test", "clinician", "self")
 PAGE_DPI = 110
 REOPENED = "reopened"

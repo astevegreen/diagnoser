@@ -19,6 +19,7 @@ from __future__ import annotations
 import sqlite3
 
 from diagnoser.errors import UserError
+from diagnoser.regimen import CONTEXTS
 
 # table -> the columns a verified JSON item may carry, in table order.
 RECORD_COLUMNS: dict[str, tuple[str, ...]] = {
@@ -36,7 +37,6 @@ RECORD_COLUMNS: dict[str, tuple[str, ...]] = {
 }
 # A JSON list whose table has another name; its table is created with the regimen tables (regimen.py).
 TABLE_NAMES = {"med_mentions": "record_med_mentions"}
-MED_CONTEXTS = ("med_list", "started", "stopped", "prescribed", "allergy")
 # Tables keyed to a profile as well as a document (a condition or an allergy outlives the document).
 PROFILE_TABLES = ("conditions", "allergies")
 
@@ -125,7 +125,7 @@ QUALITY = ("good", "poor")
 _ENUMS = {
     "allergies": {"basis": ("test", "clinician", "self")},
     "follow_ups": {"status": ("open", "closed", "dismissed")},
-    "med_mentions": {"context": MED_CONTEXTS},
+    "med_mentions": {"context": CONTEXTS},
 }
 _REQUIRED = {
     "lab_results": "analyte_raw", "conditions": "label", "allergies": "substance", "notes": "text", "follow_ups": "text",

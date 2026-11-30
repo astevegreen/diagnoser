@@ -154,11 +154,16 @@ def allergy(res: dict, scrub: Scrubber) -> dict | None:
     return {k: v for k, v in item.items() if v is not None}
 
 
-_STOPPED = {"stopped", "completed", "not-taken", "cancelled", "entered-in-error"}
+_STOPPED = {"stopped", "completed", "not-taken"}
+_NEVER = {"entered-in-error"}  # recorded by mistake: not a mention at all
+_NOT_PRESCRIBED = {"cancelled", "entered-in-error", "draft"}
 
 
 def med_mention(res: dict, scrub: Scrubber) -> dict | None:
-    """A MedicationStatement or MedicationRequest as a `med_mentions` item, or None without a name."""
+    """A MedicationStatement or MedicationRequest as a `med_mentions` item; None without a name, or when it never held."""
+    status = res.get("status")
+    if status in _NEVER or (res.get("resourceType") == "MedicationRequest" and status in _NOT_PRESCRIBED):
+        return None
     concept = res.get("medicationCodeableConcept")
     name = scrub(_label(concept) or (res.get("medicationReference") or {}).get("display"))
     if not name:
@@ -171,7 +176,7 @@ def med_mention(res: dict, scrub: Scrubber) -> dict | None:
     if res.get("resourceType") == "MedicationRequest":
         context = "prescribed"
     else:
-        context = "stopped" if res.get("status") in _STOPPED else "med_list"
+        context = "stopped" if status in _STOPPED else "med_list"
     item = {"name_raw": name, "rxcui": _coding(concept, RXNORM), "dose_raw": dose, "sig_raw": scrub(d.get("text")), "context": context}
     return {k: v for k, v in item.items() if v is not None}
 
