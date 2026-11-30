@@ -70,6 +70,9 @@ MESSAGES = {
     "med_changed": ("ok", "New dose saved; the history keeps the old one."),
     "med_stopped": ("ok", "Stopped. It left the current list and stays in the history."),
     "med_confirmed": ("ok", "Current list confirmed for today."),
+    "reopened": ("ok", "Reopened for a correction: the verified values are in the fields. Verify saves the next revision."),
+    "revised": ("ok", "Saved as a new revision; the earlier one is kept. Run `uv run diagnoser rebuild` to update the cache."),
+    "noreopen": ("warn", "That document couldn't be reopened: it isn't verified in this profile, or its files couldn't be written."),
 }
 _DOC_FIELD = re.compile(rf"doc-({DOC_ID})")
 _REVIEW_DOC = re.compile(rf"({PROFILE})/({DOC_ID})")
@@ -377,8 +380,8 @@ def create_app(state: ServeState) -> FastAPI:
         form = {k: v for k, v in (await request.form()).multi_items() if isinstance(v, str)}
         try:
             if form.get("action") == "verify":
-                review.verify(cfg.data_root, profile, doc_id, form, cfg.machine_id)
-                return RedirectResponse("/review?msg=verified", status_code=303)
+                ev = review.verify(cfg.data_root, profile, doc_id, form, cfg.machine_id)
+                return RedirectResponse(f"/review?msg={'revised' if ev['revision'] > 1 else 'verified'}", status_code=303)
             review.save_draft(cfg.data_root, profile, doc_id, form)
         except (UserError, OSError) as exc:
             # Keep what was typed, and show the screen again with the reason (rendered here, never put in a URL).
@@ -391,6 +394,23 @@ def create_app(state: ServeState) -> FastAPI:
                 return RedirectResponse("/review", status_code=303)
             return _render("review.html", 422, mode=state.mode, message=None, error=reason, **model)
         return RedirectResponse(f"/review/{profile}/{doc_id}?msg=draft", status_code=303)
+
+    @app.post("/review/{profile}/{doc_id}/reopen")
+    async def review_reopen(profile: str, doc_id: str):
+        from diagnoser import review
+
+        cfg = _load(state)
+        if cfg is None or not cfg.data_root or not _REVIEW_DOC.fullmatch(f"{profile}/{doc_id}"):
+            return RedirectResponse("/review", status_code=303)
+        try:
+            review.reopen(cfg.data_root, profile, doc_id, cfg.machine_id)
+        except UserError as exc:
+            if "already open" in str(exc):
+                return RedirectResponse(f"/review/{profile}/{doc_id}", status_code=303)
+            return RedirectResponse(f"/trends?profile={profile}&msg=noreopen", status_code=303)
+        except OSError:
+            return RedirectResponse(f"/trends?profile={profile}&msg=noreopen", status_code=303)
+        return RedirectResponse(f"/review/{profile}/{doc_id}?msg=reopened", status_code=303)
 
     @app.get("/review/{profile}/{doc_id}/page/{n}.png")
     async def review_page_image(profile: str, doc_id: str, n: int):
