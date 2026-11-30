@@ -12,7 +12,7 @@
 {% if message %}<p class="banner {{ message[0] }}">{{ message[1] }}</p>{% endif %}
 
 {% if not cfg or not inv %}
-<section><p class="banner warn">This machine has no data root yet. Run <code>diagnoser init &lt;data root&gt;</code> in a terminal.</p></section>
+<section><p class="banner warn">This machine has no data root yet. Run <code>uv run diagnoser init &lt;data root&gt;</code> in a terminal.</p></section>
 {% elif inv.error %}
 <section><p class="banner fail">{{ inv.error }}</p></section>
 {% else %}
@@ -20,10 +20,10 @@
 <section id="totals">
   <h2>Totals</h2>
   {% if not inv.count %}
-  <p class="banner warn">Nothing inventoried yet. Add raw roots to <code>.local/machine.toml</code>, then run <code>diagnoser inventory</code>.</p>
+  <p class="banner warn">Nothing inventoried yet. Add raw roots to <code>.local/machine.toml</code>, then run <code>uv run diagnoser inventory</code>.</p>
   {% else %}
   {% if inv.classified < inv.count %}
-  <p class="banner warn">{{ inv.count - inv.classified }} of {{ inv.count }} entries aren't classified yet: run <code>diagnoser inventory</code>.</p>
+  <p class="banner warn">{{ inv.count - inv.classified }} of {{ inv.count }} entries aren't classified yet: run <code>uv run diagnoser inventory</code>.</p>
   {% endif %}
   <div class="scroll">
   <table>

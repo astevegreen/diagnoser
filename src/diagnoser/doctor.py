@@ -25,7 +25,7 @@ MANUAL_CHECKLIST = [
     "Antigravity CLI: allowNonWorkspaceAccess stays off (the default), and /hooks lists diagnoser-guard.",
     "Drive for desktop: the data root and every streamed raw root are set to Available offline.",
     "Agent data settings: Claude's model-training setting and Antigravity's Enable Telemetry are off, "
-    "confirmed on the page (diagnoser serve).",
+    "confirmed on the page (`uv run diagnoser serve`).",
     "Laptop only: BitLocker (or Device Encryption) is on, with the recovery key in a password manager; "
     "a Windows Hello PIN and a short screen lock; Find my device on.",
 ]
@@ -92,7 +92,7 @@ def run_doctor(ctx: Context) -> tuple[list[Check], str]:
         cfg = None
     else:
         if cfg is None:
-            checks.append(Check("fail", "Machine config", "missing; run `diagnoser init <data root>`"))
+            checks.append(Check("fail", "Machine config", "missing; run `uv run diagnoser init <data root>`"))
         else:
             checks.append(Check("ok", "Machine config", f"machine '{cfg.machine_id}', portable: {'yes' if cfg.portable else 'no'}"))
 

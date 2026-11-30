@@ -96,8 +96,8 @@ def cmd_guard(ctx: Context, args, out: _Out) -> int:
     for note in gen.notes:
         out(f"Note: {note}")
     if not (args.apply or args.apply_global):
-        out("Nothing else was changed. After reviewing them, run `diagnoser guard --apply` (this repo) "
-            "and `diagnoser guard --apply-global` (your Antigravity user config).")
+        out("Nothing else was changed. After reviewing them, run `uv run diagnoser guard --apply` (this repo) "
+            "and `uv run diagnoser guard --apply-global` (your Antigravity user config).")
         return EXIT_OK
     if args.apply:
         for line in rules.apply_project(ctx, gen):
@@ -143,12 +143,12 @@ def cmd_inventory(ctx: Context, args, out: _Out) -> int:
     cfg = _real_data_gate(ctx, "inventory", out)
     if not cfg.raw_roots:
         raise UserError(
-            "machine.toml has no [raw_roots] yet. Add them (r1 = \"<folder>\"), run `diagnoser guard --apply` "
+            "machine.toml has no [raw_roots] yet. Add them (r1 = \"<folder>\"), run `uv run diagnoser guard --apply` "
             "so agents' file tools are denied them too, then run the inventory again."
         )
     rules_ok = all(s == "ok" for s, title, _ in rule_file_status(ctx, generate(ctx, cfg)) if title == "Claude Code rules")
     if not rules_ok:
-        out("warning: the Claude Code deny rules don't cover every folder in machine.toml; run `diagnoser guard --apply`.", err=True)
+        out("warning: the Claude Code deny rules don't cover every folder in machine.toml; run `uv run diagnoser guard --apply`.", err=True)
 
     rep = inventory.scan(cfg)
     inventory.write(cfg, rep.inventory)
@@ -188,7 +188,7 @@ def cmd_backup(ctx: Context, args, out: _Out) -> int:
         out(backup.new_key(ctx))
         return EXIT_OK
     if not args.dest:
-        raise UserError("give the destination folder, on an external disk: `diagnoser backup <folder>`")
+        raise UserError("give the destination folder, on an external disk: `uv run diagnoser backup <folder>`")
     cfg = _real_data_gate(ctx, "backup", out)
     out(backup.run_backup(ctx, cfg, Path(args.dest)))
     return EXIT_OK

@@ -152,7 +152,7 @@ def run_rebuild(ctx: Context, cfg: MachineConfig) -> tuple[dict[str, int], int]:
     root = cfg.data_root
     rep = check_layout(root)
     if not rep.ok:
-        raise UserError(f"rebuild refused: the data root fails the allowed-names check ({rep.summary()}). Run diagnoser doctor.")
+        raise UserError(f"rebuild refused: the data root fails the allowed-names check ({rep.summary()}). Run `uv run diagnoser doctor`.")
     removed = cleanup_our_tmp(root, rep)
     ctx.app_data.mkdir(parents=True, exist_ok=True)
     final = ctx.cache_db
