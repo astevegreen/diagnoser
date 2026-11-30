@@ -146,7 +146,7 @@ def test_a_refused_verify_shows_the_reason_on_the_screen_and_keeps_the_typing(rf
     form = _form(review.screen(rfx.data_root, "pa", doc), **{"lab-2-analyte_raw": "", "lab-0-value_raw": "31"})
     r = c.post(f"/review/pa/{doc}", data=form | {"action": "verify"}, headers=POST)
     assert r.status_code == 422 and "row 3 has no test name" in r.text and 'value="31"' in r.text
-    assert c.get(f"/review/pa/{doc}?error=Call+555").text.count("555") == 0  # nothing from the URL is shown
+    assert c.get(f"/review/pa/{doc}?error=Zqxv+Wombat").text.count("Wombat") == 0  # nothing from the URL is shown
 
 
 def test_review_writes_need_the_right_origin(rfx):
