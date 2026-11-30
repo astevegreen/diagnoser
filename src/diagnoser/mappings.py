@@ -17,16 +17,13 @@ There is no CLI path that writes the map.
 
 from __future__ import annotations
 
-import json
-import re
 import secrets
 import sqlite3
 from datetime import datetime, timezone
 from pathlib import Path
 
-from diagnoser import normalize
+from diagnoser import events, normalize
 from diagnoser.errors import UserError
-from diagnoser.layout import PROFILE, iter_files
 from diagnoser.paths import atomic_write_text
 from diagnoser.review import append_event
 
@@ -39,27 +36,8 @@ def _now() -> str:
 
 
 def read_events(root: Path, kinds: tuple[str, ...]) -> list[tuple[str, dict]]:
-    """(profile, event) for each event of these kinds in the files, oldest first.
-
-    Read from the files rather than the cache, so the page shows an action as
-    soon as it is made, before the next `rebuild`.
-    """
-    out = []
-    for rel, path in iter_files(root / "events"):
-        if not rel.endswith(".jsonl") or rel.count("/") != 2:
-            continue
-        profile = rel.split("/")[0]
-        if not re.fullmatch(PROFILE, profile):
-            continue
-        for line in path.read_text(encoding="utf-8").splitlines():
-            try:
-                ev = json.loads(line) if line.strip() else None
-            except json.JSONDecodeError:
-                continue
-            if isinstance(ev, dict) and ev.get("kind") in kinds:
-                out.append((profile, ev))
-    out.sort(key=lambda pe: (str(pe[1].get("ts", "")), str(pe[1].get("id", ""))))
-    return out
+    """(profile, event) for each event of these kinds in the files, oldest first (events.read)."""
+    return events.read(root, kinds)
 
 
 def unmapped(conn: sqlite3.Connection) -> dict[str, dict]:
