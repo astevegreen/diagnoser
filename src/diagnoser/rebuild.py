@@ -104,6 +104,10 @@ def build(conn: sqlite3.Connection, root: Path) -> dict[str, int]:
             "page_kinds": json.dumps(e.page_kinds) if e.page_kinds else None,
             "status": "missing" if e.missing else "inventoried",
         }
+    for rel, _path in iter_files(root / "staging"):  # extracted, waiting for review on the page
+        if rel.endswith(".json") and rel.count("/") == 1 and not rel.split("/")[1].startswith("."):
+            profile, name = rel.split("/")
+            docs.setdefault(name[:-5], {}).update(profile=profile, status="staged")
     records: dict[str, dict] = {}
     for rel, path in iter_files(root / "verified"):
         if not rel.endswith(".json") or rel.count("/") != 1:
