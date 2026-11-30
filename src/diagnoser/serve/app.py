@@ -10,8 +10,7 @@ Protections, all checked on every request:
 
 Owner-only actions live here, never in the CLI:
 - confirming the agent data settings (the settings gate), and revoking that confirmation;
-- M1.0: assigning a profile to each document in a raw root that mixes people;
-- M1.0: choosing the OCR benchmark's pages and judging where the engines disagree.
+- M1.0: assigning a profile to each document in a raw root that mixes people.
 
 The inventory screen shows file names, because this page is the one place
 real names may appear (PLAN §4.2).
@@ -55,16 +54,8 @@ MESSAGES = {
     "noconfig": ("warn", "This machine has no config yet. Run `uv run diagnoser init <data root>` first."),
     "assigned": ("ok", "Saved. Run `uv run diagnoser inventory` again any time; it keeps these choices."),
     "unchanged": ("warn", "Nothing changed."),
-    "pages": ("ok", "Saved. Now run `uv run diagnoser ocr-bench` in your own terminal, then come back here."),
-    "fewpages": ("warn", "Saved, but fewer than 5 pages makes a weak comparison. Add more if you can, then run `uv run diagnoser ocr-bench`."),
-    "toomany": ("warn", "Choose at most 10 pages. Nothing was saved."),
-    "judged": ("ok", "Saved. The scores below include these answers."),
 }
 _DOC_FIELD = re.compile(rf"doc-({DOC_ID})")
-_PAGE_FIELD = re.compile(rf"p-({DOC_ID})-(\d{{1,5}})")
-_SPOT_FIELD = re.compile(r"v-([0-9a-f]{12})")
-_CROP_NAME = re.compile(r"([0-9a-f]{12})\.png")
-_PAGE_NAME = re.compile(rf"({DOC_ID})-p(\d{{1,5}})\.png")
 
 
 @dataclass
@@ -216,40 +207,6 @@ def inventory_model(cfg, *, listings: bool = True) -> dict:
     return model
 
 
-def benchmark_model(ctx: Context, cfg) -> dict:
-    """The OCR benchmark as the page shows it: the scan pages to choose from, then the spots to judge."""
-    from diagnoser import inventory, ocrbench
-
-    try:
-        inv = inventory.Inventory.load_or_empty(cfg.data_root / "private" / "inventory.json")
-    except UserError as exc:
-        return {"error": str(exc)}
-    selected = set(ocrbench.load_selection(ctx))
-    choices = [
-        {"e": e, "page": n, "kind": inventory.KIND_LABELS.get(kind, kind), "field": f"p-{e.doc_id}-{n}", "on": (e.doc_id, n) in selected}
-        for e, n, kind in ocrbench.candidates(inv)
-    ]
-    results = ocrbench.load_results(ctx)
-    model: dict = {
-        "error": None, "choices": choices, "selected": len(selected), "results": None,
-        "min_pages": ocrbench.MIN_PAGES, "max_pages": ocrbench.MAX_PAGES, "labels": ocrbench.LABELS,
-        "engines": ocrbench.ENGINES, "status": ocrbench.engine_status(), "install": ocrbench.TESSERACT_INSTALL,
-    }
-    if results is None:
-        return model
-    verdicts = ocrbench.load_verdicts(ctx)
-    pages = []
-    for p in results.pages:
-        agree, spots = p.compare()
-        e = inv.entries.get(p.doc_id)
-        pages.append({
-            "p": p, "name": f"{e.root} {e.path}" if e else p.doc_id, "agree": agree, "errors": p.errors,
-            "spots": [{"s": s, "verdict": verdicts.get(s.key)} for s in spots],
-        })
-    model["results"] = {"run": results, "pages": pages, "summary": ocrbench.summarize(results, verdicts)}
-    return model
-
-
 def create_app(state: ServeState) -> FastAPI:
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
 
@@ -359,81 +316,6 @@ def create_app(state: ServeState) -> FastAPI:
         except UserError:
             return RedirectResponse("/inventory", status_code=303)
         return RedirectResponse(f"/inventory?msg={'assigned' if changed else 'unchanged'}", status_code=303)
-
-    @app.get("/benchmark")
-    async def benchmark_page(msg: str = ""):
-        cfg = _load(state)
-        model = {"mode": state.mode, "cfg": cfg, "bench": None}
-        if cfg is not None and cfg.data_root:
-            model["bench"] = benchmark_model(state.ctx, cfg)
-        return _render("benchmark.html", message=MESSAGES.get(msg), **model)
-
-    @app.post("/benchmark/pages")
-    async def choose_pages(request: Request):
-        from diagnoser import inventory, ocrbench
-
-        form = await request.form()
-        cfg = _load(state)
-        if cfg is None or cfg.data_root is None:
-            return RedirectResponse("/benchmark?msg=noconfig", status_code=303)
-        try:
-            inv = inventory.Inventory.load_or_empty(cfg.data_root / "private" / "inventory.json")
-        except UserError:
-            return RedirectResponse("/benchmark", status_code=303)
-        allowed = {(e.doc_id, n) for e, n, _ in ocrbench.candidates(inv)}
-        picked = []
-        for key, value in form.multi_items():
-            m = _PAGE_FIELD.fullmatch(key)
-            if m and value == "on" and (m.group(1), int(m.group(2))) in allowed:
-                picked.append((m.group(1), int(m.group(2))))
-        picked = sorted(set(picked))
-        if len(picked) > ocrbench.MAX_PAGES:
-            return RedirectResponse("/benchmark?msg=toomany", status_code=303)
-        ocrbench.save_selection(state.ctx, picked)
-        return RedirectResponse(f"/benchmark?msg={'pages' if len(picked) >= ocrbench.MIN_PAGES else 'fewpages'}", status_code=303)
-
-    @app.post("/benchmark/verdicts")
-    async def judge_spots(request: Request):
-        from diagnoser import ocrbench
-
-        form = await request.form()
-        results = ocrbench.load_results(state.ctx)
-        if results is None:
-            return RedirectResponse("/benchmark", status_code=303)
-        choices: dict[str, str | None] = {}
-        for key, value in form.multi_items():
-            m = _SPOT_FIELD.fullmatch(key)
-            if m and isinstance(value, str):
-                choices[m.group(1)] = value or None
-        changed = ocrbench.save_verdicts(state.ctx, results, choices)
-        return RedirectResponse(f"/benchmark?msg={'judged' if changed else 'unchanged'}#spots", status_code=303)
-
-    @app.get("/benchmark/crop/{name}")
-    async def spot_crop(name: str):
-        from diagnoser import ocrbench
-
-        m = _CROP_NAME.fullmatch(name)
-        results = ocrbench.load_results(state.ctx) if m else None
-        for p in results.pages if results else []:
-            for s in p.compare()[1]:
-                if s.key == m.group(1):
-                    data = ocrbench.crop_png(state.ctx, p, s.box)
-                    if data:
-                        return Response(data, media_type="image/png")
-        return PlainTextResponse("Not found.", status_code=404)
-
-    @app.get("/benchmark/page/{name}")
-    async def bench_page_image(name: str):
-        from diagnoser import ocrbench
-
-        m = _PAGE_NAME.fullmatch(name)
-        results = ocrbench.load_results(state.ctx) if m else None
-        for p in results.pages if results else []:
-            if p.doc_id == m.group(1) and p.page == int(m.group(2)):
-                data = ocrbench.page_png(state.ctx, p)
-                if data:
-                    return Response(data, media_type="image/png")
-        return PlainTextResponse("Not found.", status_code=404)
 
     @app.get("/static/app.css")
     async def css():
