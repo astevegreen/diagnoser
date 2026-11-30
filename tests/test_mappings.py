@@ -103,10 +103,11 @@ def test_the_page_refuses_a_malformed_code(mfx):
     assert "ferritin" not in normalize.load_map(mfx.data_root)
 
 
-def test_the_page_refuses_a_key_that_isnt_normalized(mfx):
-    r = _client(mfx).post("/mappings", data={"key": "Ferritin", "loinc": FERRITIN, "action": "confirm"}, headers=POST)
-    assert r.status_code == 422
-    assert "ferritin" not in normalize.load_map(mfx.data_root)
+def test_the_page_refuses_a_name_it_didnt_list(mfx):
+    for key in ("Ferritin", "unheard of test"):
+        r = _client(mfx).post("/mappings", data={"key": key, "loinc": FERRITIN, "action": "confirm"}, headers=POST)
+        assert r.status_code == 422 and "listed" in r.text
+    assert set(normalize.load_map(mfx.data_root)) == {"hemoglobin a1c", "ldl cholesterol", "tsh"}
 
 
 def test_rejecting_hides_the_proposal_and_keeps_the_map(mfx, run):

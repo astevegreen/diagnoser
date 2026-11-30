@@ -132,12 +132,17 @@ def page_model(root: Path, conn: sqlite3.Connection | None) -> dict:
     return {"waiting": waiting, "confirmed": rows, "cache": conn is not None}
 
 
-def confirm(root: Path, key: str, loinc: str) -> None:
-    """Write one entry into the map (the owner's action, from the page only)."""
+def listed(model: dict) -> set[str]:
+    """The test names a page model shows, waiting or already in the map."""
+    return {w["key"] for w in model["waiting"]} | {c["key"] for c in model["confirmed"]}
+
+
+def confirm(root: Path, key: str, loinc: str, listed: set[str]) -> None:
+    """Write one entry into the map (the owner's action, from the page only). `listed` is the test names the page shows."""
     loinc = loinc.strip()
     if not normalize.loinc_ok(loinc):
         raise UserError("that isn't a valid LOINC code (digits, a dash and the check digit, as 4548-4)")
-    if not key or normalize.analyte_key(key) != key:
+    if key not in listed:
         raise UserError("that test name isn't one the page listed")
     entries = normalize.load_map(root)
     entries[key] = loinc

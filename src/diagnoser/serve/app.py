@@ -458,7 +458,7 @@ def create_app(state: ServeState) -> FastAPI:
         key, code, action = (str(form.get(k) or "") for k in ("key", "loinc", "action"))
         try:
             if action == "confirm":
-                mappings.confirm(cfg.data_root, key, code)
+                mappings.confirm(cfg.data_root, key, code, mappings.listed(_mappings_model(cfg)))
                 return RedirectResponse("/mappings?msg=mapped", status_code=303)
             if action == "reject":
                 done = mappings.reject(cfg.data_root, key, cfg.machine_id)
