@@ -15,6 +15,7 @@ Owner-only actions live here, never in the CLI:
 - M1: the de-dup override, on the Duplicates page (dedup.py);
 - M1: closing or dismissing a follow-up on the trends page (followups.py);
 - M1: confirming, editing or rejecting LOINC map entries (mappings.py).
+- M2a: the medication log: adding, starting, changing a dose, stopping, and confirming the current list (medications.py).
 
 The inventory screen shows file names, because this page is the one place
 real names may appear (PLAN §4.2).
@@ -64,6 +65,11 @@ MESSAGES = {
     "fu_closed": ("ok", "Saved. The follow-up left the open list; `uv run diagnoser rebuild` records it in the cache."),
     "mapped": ("ok", "Saved to the map. Run `uv run diagnoser rebuild` to fill the codes into the cache."),
     "rejected": ("ok", "Proposal rejected. Nothing in the map changed."),
+    "med_added": ("ok", "Added to the log."),
+    "med_started": ("ok", "Started. It is on the current list."),
+    "med_changed": ("ok", "New dose saved; the history keeps the old one."),
+    "med_stopped": ("ok", "Stopped. It left the current list and stays in the history."),
+    "med_confirmed": ("ok", "Current list confirmed for today."),
 }
 _DOC_FIELD = re.compile(rf"doc-({DOC_ID})")
 _REVIEW_DOC = re.compile(rf"({PROFILE})/({DOC_ID})")
@@ -544,6 +550,39 @@ def create_app(state: ServeState) -> FastAPI:
         except UserError as exc:
             return _render("mappings.html", 422, mode=state.mode, message=None, error=str(exc), model=_mappings_model(cfg))
         return RedirectResponse("/mappings", status_code=303)
+
+    def _medications_model(cfg, profile: str) -> dict:
+        from diagnoser import medications
+
+        tokens = [t for t, _ in _profiles(cfg.data_root if cfg else None)]
+        chosen = profile if profile in tokens else (tokens[0] if tokens else "")
+        model = medications.page_model(cfg.data_root, chosen) if chosen else {}
+        return {"profiles": tokens, "profile": chosen, **model}
+
+    @app.get("/medications")
+    async def medications_page(profile: str = "", msg: str = ""):
+        cfg = _load(state)
+        if cfg is None or not cfg.data_root:
+            return RedirectResponse("/", status_code=303)
+        return _render("medications.html", mode=state.mode, message=MESSAGES.get(msg), error=None, **_medications_model(cfg, profile))
+
+    @app.post("/medications/{profile}")
+    async def medications_save(profile: str, request: Request):
+        from diagnoser import medications
+
+        cfg = _load(state)
+        if cfg is None or not cfg.data_root or profile not in [t for t, _ in _profiles(cfg.data_root)]:
+            return RedirectResponse("/medications", status_code=303)
+        raw = await request.form()
+        form: dict = {k: v for k, v in raw.items() if isinstance(v, str)}
+        form["items"] = [v for v in raw.getlist("items") if isinstance(v, str)]
+        try:
+            msg = medications.act(cfg.data_root, profile, form, cfg.machine_id)
+        except (UserError, OSError) as exc:
+            # An OSError's text can hold a path, so it gets a fixed message.
+            reason = str(exc) if isinstance(exc, UserError) else "the event file couldn't be written; try again"
+            return _render("medications.html", 422, mode=state.mode, message=None, error=reason, **_medications_model(cfg, profile))
+        return RedirectResponse(f"/medications?profile={profile}&msg={msg}", status_code=303)
 
     @app.get("/static/plotly-{digest}.min.js")
     async def plotly_js(digest: str):

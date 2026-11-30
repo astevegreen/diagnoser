@@ -1,0 +1,238 @@
+"""The Medications page's logic (PLAN §5.2, §6 M2a): the log, read and written as events.
+
+Every entry is an owner action (§4.5), so it exists only here and on the phone
+Form, never in the CLI. The page reads the event files directly and replays
+them with `regimen.replay`, so an entry shows at once, before the next
+`rebuild`. Each POST is checked with `Log.check` before it is written, so the
+log never holds an event the replay would skip.
+
+The forms:
+
+- **add:** name, kind, ingredients (one per line or comma; the name itself when
+  left empty), form and route. If a start date or dose is given too, the item
+  is started in the same step;
+- **start, change dose, stop:** per item. A date is typed as `YYYY-MM-DD`,
+  `YYYY-MM` or `YYYY`, and its precision follows from the shape; left empty
+  it is "unknown" for a start and today for a change or stop. A dose change
+  carries the whole new dose. A stop takes a reason, and "stopped because of
+  a side effect" as a choice;
+- **confirm:** the current list, as ticked boxes; only ticked items are
+  confirmed (an unticked item stays on the log until it is stopped).
+"""
+
+from __future__ import annotations
+
+import re
+import secrets
+from datetime import date, datetime, timedelta, timezone
+from pathlib import Path
+
+from diagnoser import events, regimen
+from diagnoser.errors import UserError
+
+STALE_DAYS = 30  # the stale-log gate (owner, 9a)
+FREQUENCIES = {
+    "": None,
+    "once a day": {"per_day": 1},
+    "twice a day": {"per_day": 2},
+    "three times a day": {"per_day": 3},
+    "four times a day": {"per_day": 4},
+    "every other day": {"every_days": 2},
+    "once a week": {"every_days": 7},
+    "as needed": {"prn": True},
+    "once": {"once": True},
+}
+KIND_LABELS = {"rx": "Prescription", "otc": "Over the counter", "vitamin": "Vitamin", "supplement": "Supplement", "other": "Other"}
+_MAX = 200
+_SHAPES = (("day", re.compile(r"\d{4}-\d{2}-\d{2}")), ("month", re.compile(r"\d{4}-\d{2}")), ("year", re.compile(r"\d{4}")))
+
+
+def load(root: Path, profile: str) -> regimen.Log:
+    return regimen.replay(events.read(root, regimen.EVENT_KINDS, profile))
+
+
+def _stamps(root: Path, profile: str, n: int) -> list[str]:
+    """n timestamps, each after the profile's last regimen event and the one before.
+
+    Events replay by time then id, and the id is random, so two entries in the
+    same second (an add and its start, or two quick posts) could replay out of
+    order. Moving a stamp a second or two later keeps them in the order made.
+    """
+    last = max((str(ev.get("ts", "")) for _, ev in events.read(root, regimen.EVENT_KINDS, profile)), default="")
+    out, t = [], datetime.now(timezone.utc).replace(microsecond=0)
+    for _ in range(n):
+        while _iso(t) <= last:
+            t += timedelta(seconds=1)
+        out.append(_iso(t))
+        last = out[-1]
+    return out
+
+
+def _iso(t: datetime) -> str:
+    return t.isoformat().replace("+00:00", "Z")
+
+
+def _text(form: dict, key: str, required: str | None = None) -> str | None:
+    v = " ".join(str(form.get(key) or "").split())[:_MAX]
+    if not v and required:
+        raise UserError(required)
+    return v or None
+
+
+def _date(form: dict, key: str, empty: str) -> tuple[str | None, str]:
+    """(date, precision) from a typed date; `empty` is "unknown" or "today"."""
+    v = (form.get(key) or "").strip()
+    if not v:
+        return (None, "unknown") if empty == "unknown" else (date.today().isoformat(), "day")
+    for precision, shape in _SHAPES:
+        if shape.fullmatch(v):
+            return v, precision
+    raise UserError("type the date as YYYY-MM-DD, YYYY-MM or YYYY")
+
+
+def _dose(form: dict) -> dict:
+    raw = (form.get("dose_amount") or "").strip()
+    amount = None
+    if raw:
+        try:
+            amount = float(raw)
+        except ValueError:
+            raise UserError("the dose amount isn't a number") from None
+        if not (amount >= 0 and amount < 1e9):
+            raise UserError("the dose amount isn't a number")
+        amount = int(amount) if amount.is_integer() else amount
+    choice = (form.get("frequency") or "").strip().casefold()
+    if choice not in FREQUENCIES:
+        raise UserError("pick a frequency from the list")
+    freq = FREQUENCIES[choice]
+    note = _text(form, "frequency_text")
+    if freq is not None:
+        freq = dict(freq, **({"text": note} if note else {}))
+    elif note:
+        raise UserError("pick a frequency from the list, then add the note")
+    return {"dose_amount": amount, "dose_unit": _text(form, "dose_unit"), "frequency": freq}
+
+
+def _ingredients(form: dict, name: str) -> list[str]:
+    raw = str(form.get("ingredients") or "")
+    parts = [" ".join(p.split())[:_MAX] for p in re.split(r"[,\n;]", raw)]
+    parts = [p for p in parts if p]
+    return parts or [name]
+
+
+def _write(root: Path, log: regimen.Log, profile: str, machine: str, evs: list[dict]) -> None:
+    """Check each event against the log (in order), then append them all."""
+    trial = regimen.replay([])
+    trial.items = {k: dict(v) for k, v in log.items.items()}
+    trial.open = {k: dict(v) for k, v in log.open.items()}
+    trial.periods = [dict(p) for p in log.periods]
+    for ev in evs:
+        try:
+            trial.check(profile, ev)
+        except regimen.Skip as exc:
+            raise UserError(str(exc)) from None
+        trial.apply(profile, ev)
+    for ev, ts in zip(evs, _stamps(root, profile, len(evs))):
+        ev["ts"] = ts
+        events.append(root, profile, machine, ev)
+
+
+def act(root: Path, profile: str, form: dict, machine: str) -> str:
+    """Apply one form post; returns the message key. Raises UserError with a reason the page shows."""
+    log = load(root, profile)
+    action = form.get("action")
+    if action == "add":
+        name = _text(form, "name", "give the item a name")
+        kind = form.get("item_kind")
+        if kind not in regimen.KINDS:
+            raise UserError("pick what kind of item it is")
+        item_id = f"it-{secrets.token_hex(8)}"
+        evs = [events.new(regimen.ADDED, item_id=item_id, name=name, item_kind=kind,
+                          ingredients=_ingredients(form, name), form_route=_text(form, "form_route"))]
+        dose = _dose(form)
+        if (form.get("date") or "").strip() or any(v is not None for v in dose.values()):
+            day, precision = _date(form, "date", "unknown")
+            evs.append(events.new(regimen.STARTED, item_id=item_id, date=day, precision=precision, reason=_text(form, "reason"),
+                                  source="self", **dose))
+        _write(root, log, profile, machine, evs)
+        return "med_added"
+    item_id = str(form.get("item_id") or "")
+    if action in ("start", "change", "stop") and item_id not in log.items:
+        raise UserError("that item isn't on this profile's log")
+    if action == "start":
+        day, precision = _date(form, "date", "unknown")
+        ev = events.new(regimen.STARTED, item_id=item_id, date=day, precision=precision, reason=_text(form, "reason"),
+                        source="self", **_dose(form))
+        _write(root, log, profile, machine, [ev])
+        return "med_started"
+    if action == "change":
+        day, precision = _date(form, "date", "today")
+        dose = _dose(form)
+        if all(v is None for v in dose.values()):
+            raise UserError("give the new dose")
+        ev = events.new(regimen.CHANGED, item_id=item_id, date=day, precision=precision, notes=_text(form, "notes"), **dose)
+        _write(root, log, profile, machine, [ev])
+        return "med_changed"
+    if action == "stop":
+        day, precision = _date(form, "date", "today")
+        ev = events.new(regimen.STOPPED, item_id=item_id, date=day, precision=precision,
+                        stop_reason=_text(form, "stop_reason"), side_effect=form.get("side_effect") == "yes")
+        _write(root, log, profile, machine, [ev])
+        return "med_stopped"
+    if action == "confirm":
+        ticked = sorted({i for i in form.get("items", []) if i in log.open})
+        ev = events.new(regimen.CONFIRMED, date=date.today().isoformat(), items=ticked)
+        _write(root, log, profile, machine, [ev])
+        return "med_confirmed"
+    raise UserError("unknown action")
+
+
+def _dose_text(p: dict) -> str:
+    import json
+
+    parts = []
+    if p.get("dose_amount") is not None:
+        parts.append(f"{float(p['dose_amount']):g}")
+    if p.get("dose_unit"):
+        parts.append(p["dose_unit"])
+    freq = p.get("frequency")
+    if freq:
+        f = json.loads(freq) if isinstance(freq, str) else freq
+        label = next((k for k, v in FREQUENCIES.items() if v and {kk: vv for kk, vv in f.items() if kk != "text"} == v), "")
+        parts.append(", ".join(x for x in (label, f.get("text")) if x))
+    return " ".join(parts) or "dose not given"
+
+
+def _when(d: str | None, precision: str | None) -> str:
+    return d if d else "date unknown"  # "2019" or "2019-03" already shows its precision
+
+
+def page_model(root: Path, profile: str, today: str | None = None) -> dict:
+    log = load(root, profile)
+    today = today or date.today().isoformat()
+    items = {k: v for k, v in log.items.items() if v["profile"] == profile}
+    current = []
+    for item_id, period in sorted(log.open.items(), key=lambda kv: items.get(kv[0], {}).get("name_entered", "").casefold()):
+        if item_id in items:
+            current.append({"item": items[item_id], "since": _when(period["start_date"], period["start_precision"]), "dose": _dose_text(period)})
+    history = []
+    newest_first = sorted(log.periods, key=lambda p: regimen.bounds(p["start_date"], p["start_precision"])[0], reverse=True)
+    for p in newest_first:
+        if p["item_id"] not in items:
+            continue
+        history.append({
+            "name": items[p["item_id"]]["name_entered"], "dose": _dose_text(p),
+            "start": _when(p["start_date"], p["start_precision"]),
+            "stop": _when(p["stop_date"], p["stop_precision"]) if p["stop_precision"] else None,
+            "stop_reason": p["stop_reason"], "side_effect": bool(p["stopped_for_side_effect"]),
+        })
+    with_periods = {p["item_id"] for p in log.periods}
+    not_started = sorted((v for k, v in items.items() if k not in with_periods), key=lambda v: v["name_entered"].casefold())
+    stopped = sorted((v for k, v in items.items() if k in with_periods and k not in log.open), key=lambda v: v["name_entered"].casefold())
+    confirmed = log.confirmed.get(profile)
+    age = (date.fromisoformat(today) - date.fromisoformat(confirmed["date"])).days if confirmed else None
+    return {
+        "current": current, "history": history, "not_started": not_started, "stopped": stopped,
+        "confirmed": confirmed, "confirmed_age": age, "stale": age is None or age > STALE_DAYS,
+        "skipped": log.skipped, "kinds": KIND_LABELS, "frequencies": [k for k in FREQUENCIES if k], "today": today,
+    }
