@@ -128,7 +128,7 @@ class MachineConfig:
         lines += [
             "",
             "[inventory]",
-            "# Folders or files inside a raw root that the inventory skips, such as another",
+            "# Folders or files inside a raw root that the inventory and backup skip, such as another",
             "# person's files. Their earlier entries are dropped; remove a path to bring them back.",
             f"exclude = [{', '.join(_q(str(p)) for p in self.exclude)}]",
             "",

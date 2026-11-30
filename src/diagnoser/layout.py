@@ -20,7 +20,7 @@ import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from diagnoser.paths import nfc
+from diagnoser.paths import is_within, nfc
 
 MANAGED = (
     "private",
@@ -289,13 +289,17 @@ def cleanup_our_tmp(root: Path, rep: LayoutReport) -> int:
     return n
 
 
-def iter_files(base: Path):
-    """Yield (relative posix path, absolute path) for every non-junk file below `base`, sorted."""
+def iter_files(base: Path, exclude: list[Path] | None = None):
+    """Yield (relative posix path, absolute path) for every non-junk file below `base`, sorted.
+    A folder or file inside an `exclude` path is skipped, and an excluded folder isn't entered."""
+    def out(path: Path) -> bool:
+        return bool(exclude) and any(is_within(path, x) for x in exclude)
+
     for dirpath, dirnames, filenames in os.walk(base):
-        dirnames[:] = sorted(d for d in dirnames if not is_junk(d))
+        dirnames[:] = sorted(d for d in dirnames if not is_junk(d) and not out(Path(dirpath) / d))
         rel_dir = Path(dirpath).relative_to(base)
         for name in sorted(filenames):
-            if is_junk(name):
+            if is_junk(name) or out(Path(dirpath) / name):
                 continue
             rel = (rel_dir / name).as_posix()
             yield (rel[2:] if rel.startswith("./") else rel), Path(dirpath) / name

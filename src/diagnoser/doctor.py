@@ -202,14 +202,14 @@ def _check_data(ctx: Context, cfg: MachineConfig, checks: list[Check], details: 
         absent = sum(1 for x in cfg.exclude if not x.exists())
         problems = []
         if outside:
-            problems.append(f"{outside} outside every raw root, so they do nothing")
+            problems.append(f"{outside} outside every raw root and the Genome reports, so they do nothing")
         if absent:
             problems.append(f"{absent} not on this machine")
         n = len(cfg.exclude)
         checks.append(
             Check("warn", "Inventory excludes", f"{n} path(s): " + "; ".join(problems))
             if problems
-            else Check("ok", "Inventory excludes", f"{n} path(s), skipped by the inventory")
+            else Check("ok", "Inventory excludes", f"{n} path(s), skipped by the inventory and backup")
         )
 
 

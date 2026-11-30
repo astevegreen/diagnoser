@@ -53,12 +53,12 @@ def test_inventory_excludes_are_checked(fx):
     cfg.exclude = [fx.files["nfd"].parent]
     fx.ctx.save(cfg)
     c = _by_title(run_doctor(fx.ctx)[0])["Inventory excludes"]
-    assert (c.status, c.detail) == ("ok", "1 path(s), skipped by the inventory")
+    assert (c.status, c.detail) == ("ok", "1 path(s), skipped by the inventory and backup")
     cfg.exclude += [fx.base / "elsewhere", fx.cfg.raw_roots["pa1"] / "gone"]
     fx.ctx.save(cfg)
     c = _by_title(run_doctor(fx.ctx)[0])["Inventory excludes"]
     assert c.status == "warn"
-    assert c.detail == "3 path(s): 1 outside every raw root, so they do nothing; 2 not on this machine"
+    assert c.detail == "3 path(s): 1 outside every raw root and the Genome reports, so they do nothing; 2 not on this machine"
 
 
 def test_bad_names_fail_with_counts_only(fx):
