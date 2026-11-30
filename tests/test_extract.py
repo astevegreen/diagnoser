@@ -258,3 +258,97 @@ def test_rebuild_shows_staged_documents(efx):
     status = dict(conn.execute("SELECT doc_id, status FROM documents").fetchall())
     assert status[_doc_id(efx, "letterhead")] == "staged"
     assert status[_doc_id(efx, "digital")] == "verified"
+
+
+# ---- review fixes: numbers, ranges, reruns -----------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("text", "num"),
+    [("250,000", 250000.0), ("7,500", 7500.0), ("1,234.5", 1234.5), ("0,98", 0.98), ("5.4", 5.4), ("<0.5", 0.5)],
+)
+def test_thousands_and_decimal_commas(text, num):
+    from diagnoser.checks import is_number, to_number
+
+    assert to_number(text) == num and is_number(text)
+
+
+def test_a_range_with_thousands_keeps_its_scale():
+    from diagnoser.checks import parse_range
+
+    assert parse_range("150,000-450,000") == (150000.0, 450000.0)
+    assert parse_range("(0,74-1,35)") == (0.74, 1.35)
+
+
+def test_a_platelet_count_is_recorded_at_full_scale(efx):
+    labs = [{"page": 1, "analyte": "TSH", "value": "250,000", "unit": "/uL", "ref_range": "150,000-450,000"}]
+    extract.run_extract(efx.cfg, _fake(efx, {"nfd": _reply(labs)}), [_doc_id(efx, "nfd")])
+    row = _staged(efx, "nfd")["record"]["lab_results"][0]
+    assert (row["value_num"], row["ref_low"], row["ref_high"]) == (250000.0, 150000.0, 450000.0)
+
+
+def test_extract_all_skips_staged_documents_but_a_named_one_runs_again(efx):
+    fake = _fake(efx)
+    extract.run_extract(efx.cfg, fake, None)
+    calls = len(fake.calls)
+    rep = extract.run_extract(efx.cfg, _fake(efx, model="newer"), None)
+    assert rep.staged == 0 and rep.skipped["already staged; name it to extract again"] == 3
+    rep = extract.run_extract(efx.cfg, fake, [_doc_id(efx, "letterhead")])
+    assert (rep.staged, rep.cached, len(fake.calls)) == (1, 1, calls)
+
+
+def test_a_transcript_cache_alone_is_not_staged(efx):
+    import sqlite3
+
+    from diagnoser.rebuild import build
+
+    labs = [dict(LABS[0], analyte="Panel 123-45-6789"), *LABS[1:]]
+    extract.run_extract(efx.cfg, _fake(efx, {"nfd": _reply(labs)}), [_doc_id(efx, "nfd")])  # refused after caching
+    assert not extract.is_staged(efx.data_root, _doc_id(efx, "nfd"))
+    conn = sqlite3.connect(":memory:")
+    build(conn, efx.data_root)
+    (status,) = conn.execute("SELECT status FROM documents WHERE doc_id = ?", (_doc_id(efx, "nfd"),)).fetchone()
+    assert status == "inventoried"
+
+
+def test_a_failure_in_one_document_skips_only_that_one(efx):
+    class Flaky(FakeTranscriber):
+        def transcribe(self, request):
+            if request.sha256 == sha256_file(efx.files["nfd"]):
+                raise ConnectionError("network")
+            return super().transcribe(request)
+
+    fake = Flaky({sha256_file(efx.files[k]): v for k, v in RECORDINGS.items()})
+    rep = extract.run_extract(efx.cfg, fake)
+    assert rep.staged == 2 and rep.skipped["failed (ConnectionError); run it again by doc_id"] == 1
+
+
+def test_spaced_ranges_and_digits_in_names():
+    from diagnoser.ocr import Word
+
+    def row(*texts, y=0):
+        return [Word(t, 1.0, (10.0 * i, y, 10.0 * i + 8, y + 10)) for i, t in enumerate(texts)]
+
+    words = {1: row("Vitamin", "B12", "410", "pg/mL", "200", "-", "900") + row("Hemoglobin", "A1c", "5.4", y=40)}
+    labs = [
+        {"page": 1, "analyte": "Vitamin B12", "value": "900"},  # the upper bound, spaced: caught
+        {"page": 1, "analyte": "Hemoglobin A1c", "value": "1"},  # the 1 in A1c isn't a result
+        {"page": 1, "analyte": "Vitamin B12", "value": "410"},
+    ]
+    assert check_lab_rows(labs, words) == [
+        Check("lab_results", 0, 1, "value_is_ref_bound"),
+        Check("lab_results", 1, 1, "value_not_on_row"),
+    ]
+
+
+def test_flags_are_only_compared_where_the_range_reads():
+    from diagnoser.checks import range_flag
+
+    rows = [
+        {"page": 1, "value": "14.0", "ref_range": "M: 13.5-17.5", "flag": "H"},
+        {"page": 1, "value": "positive", "ref_range": "<5", "flag": "H"},
+        {"page": 1, "value": "<=3.5", "ref_range": "3.5-5.0"},
+    ]
+    assert check_flags(rows) == []
+    assert range_flag("<3.0", 3.5, 5.0) == "L" and range_flag("<0.5", 0.4, 5.0) is None
+    assert range_flag(">60", None, 50) == "H" and range_flag(">40", None, 50) is None

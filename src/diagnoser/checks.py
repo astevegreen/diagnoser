@@ -25,7 +25,10 @@ from dataclasses import dataclass
 
 from diagnoser.ocr import Word
 
-_NUM = re.compile(r"[<>≤≥]?\d+(?:[.,]\d+)?")
+# A number as labs print it: "250,000" and "1,234.5" group thousands; "0,98" is a decimal comma.
+_THOUSANDS = r"\d{1,3}(?:,\d{3})+(?:\.\d+)?"
+_BODY = rf"{_THOUSANDS}|\d+(?:[.,]\d+)?"
+_NUM = re.compile(rf"[<>≤≥]?(?:{_BODY})")
 _PUNCT = ".,:;"
 
 
@@ -66,11 +69,17 @@ def to_number(text: str | None) -> float | None:
     m = _NUM.search(text.replace(" ", ""))
     if not m:
         return None
-    digits = m.group().lstrip("<>≤≥").replace(",", ".")
+    body = m.group().lstrip("<>≤≥")
+    digits = body.replace(",", "") if re.fullmatch(_THOUSANDS, body) else body.replace(",", ".")
     try:
         return float(digits)
     except ValueError:
         return None
+
+
+def is_number(text: str | None) -> bool:
+    """The whole text is one number, with an optional comparator: `5.4`, `<0.5`, `250,000`."""
+    return bool(re.fullmatch(rf"\s*(?:<=|>=|[<>≤≥])?\s*(?:{_BODY})\s*", text or ""))
 
 
 def comparator(text: str | None) -> str | None:
@@ -90,7 +99,7 @@ def parse_range(text: str | None) -> tuple[float | None, float | None]:
         return None, to_number(t)
     if t[0] in ">≥":
         return to_number(t), None
-    m = re.fullmatch(r"(\d+(?:[.,]\d+)?)[-–](\d+(?:[.,]\d+)?)", t)
+    m = re.fullmatch(rf"({_BODY})[-–]({_BODY})", t)
     if m:
         return to_number(m.group(1)), to_number(m.group(2))
     return None, None
@@ -103,14 +112,29 @@ class _Row:
     bounds: list[float]  # numbers inside the row's reference range
 
 
+def _join_spaced_ranges(tokens: list[str]) -> list[str]:
+    """`4.0 - 5.6` printed as three words becomes one range token, `4.0-5.6`."""
+    out: list[str] = []
+    for t in tokens:
+        if len(out) >= 2 and out[-1] in ("-", "–") and _NUM.search(out[-2]) and _NUM.search(t):
+            dash = out.pop()
+            out[-1] = out[-1] + dash + t
+        else:
+            out.append(t)
+    return out
+
+
+_RESULT = re.compile(rf"[<>≤≥]?(?:{_BODY})[hl*]?")  # a whole token: a number, maybe with a flag stuck on
+
+
 def _split(row: list[Word]) -> _Row:
     tokens = [_norm(w.text) for w in row]
     results, bounds = [], []
-    for t in tokens:
+    for t in _join_spaced_ranges(tokens):
         if t.startswith("(") or t.endswith(")") or re.search(r"\d[-–]\d", t):
             lo, hi = parse_range(t)
             bounds += [b for b in (lo, hi) if b is not None]
-        elif _NUM.search(t):
+        elif _RESULT.fullmatch(t):  # not a digit inside a name, as in A1c or B12
             results.append(t)
     return _Row(tokens, results, bounds)
 
@@ -163,22 +187,27 @@ def check_lab_rows(lab_rows: list[dict], words_by_page: dict[int, list[Word]]) -
 
 def range_flag(value: str | None, low: float | None, high: float | None) -> str | None:
     """H or L when the value falls outside the bounds; None inside, or when it can't tell."""
-    num, comp = to_number(value), comparator(value)
-    if num is None:
+    if not is_number(value):
         return None
-    if high is not None and (num > high or (num == high and comp == ">")):
+    num, comp = to_number(value), comparator(value)
+    if comp in (">", ">="):  # the result is at least num: only ever provably high
+        return "H" if high is not None and (num > high or (num == high and comp == ">")) else None
+    if comp in ("<", "<="):  # the result is at most num: only ever provably low
+        return "L" if low is not None and (num <= low if comp == "<" else num < low) else None
+    if high is not None and num > high:
         return "H"
-    if low is not None and (num < low or (num == low and comp == "<")):
-        return None if comp == "<" and num > low else "L"
-    if comp in ("<", "<=") and low is not None and num <= low:
+    if low is not None and num < low:
         return "L"
     return None
 
 
 def check_flags(lab_rows: list[dict]) -> list[Check]:
+    """Printed flags against the ranges, only where the value and at least one bound could be read."""
     found = []
     for i, lab in enumerate(lab_rows):
         low, high = parse_range(lab.get("ref_range"))
+        if not is_number(lab.get("value")) or (low is None and high is None):
+            continue
         expect = range_flag(lab.get("value"), low, high)
         printed = (lab.get("flag") or "").strip().upper()[:1] or None
         if printed in ("H", "L") and printed != expect:

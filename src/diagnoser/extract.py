@@ -23,7 +23,7 @@ import json
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from diagnoser.checks import Check, check_flags, check_lab_rows, comparator, parse_range, to_number
+from diagnoser.checks import Check, check_flags, check_lab_rows, comparator, is_number, parse_range, to_number
 from diagnoser.contract import PROMPT_VERSION, Extraction
 from diagnoser.errors import UserError
 from diagnoser.inventory import Inventory, profile_of, root_owners, sha256_file
@@ -92,7 +92,7 @@ def to_record(ex: Extraction, scrub: Scrubber) -> dict:
     labs = []
     for r in ex.lab_results:
         num = to_number(r.value)
-        is_num = num is not None and r.value.strip().lstrip("<>≤≥=").strip().replace(",", ".").replace(".", "", 1).isdigit()
+        is_num = is_number(r.value)
         low, high = parse_range(r.ref_range)
         labs.append(clean({
             "page": r.page,
@@ -112,8 +112,8 @@ def to_record(ex: Extraction, scrub: Scrubber) -> dict:
     return clean({
         "doc_type": ex.doc_type,
         "doc_date": ex.doc_date,
-        "facility": ex.facility,
-        "clinician": ex.clinician,
+        "facility": scrub(ex.facility),  # a known identity here would otherwise refuse the whole document
+        "clinician": scrub(ex.clinician),
         "lab_results": labs,
         "conditions": [clean({"page": c.page, "label": scrub(c.label), "icd10": c.icd10, "status": c.status, "onset": c.onset}) for c in ex.conditions],
         "allergies": [clean({"page": a.page, "substance": scrub(a.substance), "reaction": scrub(a.reaction), "severity": a.severity, "basis": "clinician"}) for a in ex.allergies],
@@ -183,8 +183,19 @@ def extract_digital(path: Path, entry, profile: str, root: Path, transcriber: Tr
         rep.checks[c.kind] = rep.checks.get(c.kind, 0) + 1
 
 
+def is_staged(root: Path, doc_id: str) -> bool:
+    """A staging file holding a record (a transcript cache alone isn't a staged document)."""
+    for path in (root / "staging").glob(f"*/{doc_id}.json"):
+        try:
+            if "record" in json.loads(path.read_text(encoding="utf-8")):
+                return True
+        except (OSError, ValueError):
+            continue
+    return False
+
+
 def run_extract(cfg, transcriber: Transcriber, doc_ids: list[str] | None = None) -> ExtractReport:
-    """Extract the given documents, or every inventoried one not yet staged or verified."""
+    """Extract the given documents (again, if already staged), or every inventoried one not yet staged or verified."""
     root = cfg.data_root
     rep = ExtractReport()
     inv = Inventory.load_or_empty(root / "private" / "inventory.json")
@@ -198,6 +209,9 @@ def run_extract(cfg, transcriber: Transcriber, doc_ids: list[str] | None = None)
             continue
         if any((root / "verified").glob(f"*/{doc_id}.json")):
             rep.skip(doc_id, "already verified")
+            continue
+        if not doc_ids and is_staged(root, doc_id):
+            rep.skip(doc_id, "already staged; name it to extract again")
             continue
         if entry.missing or entry.problem or not entry.is_document:
             rep.skip(doc_id, "not a readable document")
@@ -221,6 +235,8 @@ def run_extract(cfg, transcriber: Transcriber, doc_ids: list[str] | None = None)
             extract_digital(path, entry, profile, root, transcriber, scrub, rep)
         except UserError as exc:
             rep.skip(doc_id, str(exc))
+        except Exception as exc:  # an API, network or PDF failure skips this document, not the run
+            rep.skip(doc_id, f"failed ({type(exc).__name__}); run it again by doc_id")
     return rep
 
 
