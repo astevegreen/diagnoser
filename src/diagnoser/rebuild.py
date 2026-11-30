@@ -15,7 +15,7 @@ import sqlite3
 import tomllib
 from pathlib import Path
 
-from diagnoser import followups, genome, normalize, regimen, rxnorm
+from diagnoser import followups, genome, normalize, reconcile, regimen, rxnorm
 from diagnoser.config import Context, MachineConfig
 from diagnoser.errors import UserError
 from diagnoser.inventory import Inventory, profile_of, root_owners
@@ -167,8 +167,9 @@ def build(conn: sqlite3.Connection, root: Path) -> dict[str, int]:
     closed = followups.apply(conn)
     meds = regimen.apply(conn)
     refs = rxnorm.apply(conn, root)  # after the tables it fills
+    queue = reconcile.apply(conn)  # last: it reads the log, the mentions and their RxCUIs
     conn.commit()
-    return {"profiles": len(ids), "documents": len(docs), "events": n_events, **n_records, **labs, **closed, **meds, **refs}
+    return {"profiles": len(ids), "documents": len(docs), "events": n_events, **n_records, **labs, **closed, **meds, **refs, **queue}
 
 
 def run_rebuild(ctx: Context, cfg: MachineConfig) -> tuple[dict[str, int], int]:

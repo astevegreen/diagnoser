@@ -184,9 +184,10 @@ def test_list_confirmed_is_kept_per_profile():
     assert log.confirmed == {"pa": {"date": "2026-01-02", "items": [VITD], "ts": "t"}} and log.skipped == 2
 
 
-def test_the_empty_tables_for_later_steps_exist(conn):
-    for table in ("record_med_mentions", "reconciliation_items"):
-        assert conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone() == (0,)
+def test_the_fixture_prescriptions_without_records_are_queued(conn):
+    assert conn.execute("SELECT COUNT(*) FROM record_med_mentions").fetchone() == (0,)
+    kinds = {k for (k,) in conn.execute("SELECT DISTINCT kind FROM reconciliation_items")}
+    assert kinds == {"rx_without_record"}  # no record names them yet (reconcile.py)
 
 
 def test_the_cli_reports_the_counts_only(mfx, run):

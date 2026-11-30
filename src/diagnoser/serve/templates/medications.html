@@ -76,6 +76,49 @@
   {% endfor %}
 </section>
 
+<section id="reconcile">
+  <h2>Reconcile</h2>
+  {% if reconcile %}
+  <p class="muted">Where the records and the log disagree, as of the last <code>rebuild</code>. Answer each one; fixing the log above works too, and the next rebuild re-checks.</p>
+  {% for r in reconcile %}
+  <details{% if loop.first %} open{% endif %}>
+    <summary><strong>{{ r.label }}</strong>:
+      {% if r.name_raw %}{{ r.name_raw }}{% if r.dose_raw %} ({{ r.dose_raw }}){% endif %}{% if r.doc_date %}, record of {{ r.doc_date }}{% endif %}{% if r.context %}, {{ r.context | replace("_", " ") }}{% endif %}{% endif %}
+      {% if r.item_name %}{% if r.name_raw %}; log: {% endif %}{{ r.item_name }}{% endif %}</summary>
+    {% if r.kind == "unlogged_mention" %}
+    <form method="post" action="/medications/{{ profile }}">
+      <input type="hidden" name="action" value="reconcile_add"><input type="hidden" name="key" value="{{ r.key }}">
+      <fieldset><legend>Add it to the log</legend>
+        <label>Name <input name="name" size="24" value="{{ r.name_raw }}" required></label>
+        <label>Kind <select name="item_kind">{% for k, label in kinds.items() %}<option value="{{ k }}">{{ label }}</option>{% endfor %}</select></label>
+        <label>Started <input name="date" size="10" placeholder="YYYY-MM-DD, YYYY-MM or YYYY"></label>
+        <button type="submit" class="secondary">Add</button>
+      </fieldset>
+    </form>
+    {% if all_items %}
+    <form method="post" action="/medications/{{ profile }}">
+      <input type="hidden" name="action" value="reconcile_link"><input type="hidden" name="key" value="{{ r.key }}">
+      <fieldset><legend>It is already on the log as</legend>
+        <select name="item_id">{% for it in all_items %}<option value="{{ it.item_id }}">{{ it.name_entered }}</option>{% endfor %}</select>
+        <button type="submit" class="secondary">Link</button>
+      </fieldset>
+    </form>
+    {% endif %}
+    {% endif %}
+    <form method="post" action="/medications/{{ profile }}">
+      <input type="hidden" name="action" value="reconcile_dismiss"><input type="hidden" name="key" value="{{ r.key }}">
+      <fieldset><legend>Dismiss</legend>
+        <label>Why <input name="reason" size="28" required placeholder="a one-off course, or the record is wrong"></label>
+        <button type="submit" class="secondary">Dismiss</button>
+      </fieldset>
+    </form>
+  </details>
+  {% endfor %}
+  {% else %}
+  <p class="muted">Nothing to reconcile as of the last <code>rebuild</code>.</p>
+  {% endif %}
+</section>
+
 <section id="add">
   <h2>Add an item</h2>
   <form method="post" action="/medications/{{ profile }}">
