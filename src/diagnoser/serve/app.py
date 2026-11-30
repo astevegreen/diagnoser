@@ -15,6 +15,7 @@ Owner-only actions live here, never in the CLI:
 - M1: the de-dup override, on the Duplicates page (dedup.py);
 - M1: closing or dismissing a follow-up on the trends page (followups.py);
 - M1: confirming, editing or rejecting LOINC map entries (mappings.py).
+- M2a: the medication log: adding, starting, changing a dose, stopping, and confirming the current list (medications.py).
 
 The inventory screen shows file names, because this page is the one place
 real names may appear (PLAN §4.2).
@@ -37,7 +38,7 @@ from fastapi import FastAPI, Request
 from fastapi.responses import HTMLResponse, PlainTextResponse, RedirectResponse, Response
 from jinja2 import Environment, FileSystemLoader, select_autoescape
 
-from diagnoser import gates
+from diagnoser import gates, verifylock
 from diagnoser.config import ConfigError, Context
 from diagnoser.errors import UserError
 from diagnoser.layout import DOC_ID, PROFILE, check_layout
@@ -64,6 +65,11 @@ MESSAGES = {
     "fu_closed": ("ok", "Saved. The follow-up left the open list; `uv run diagnoser rebuild` records it in the cache."),
     "mapped": ("ok", "Saved to the map. Run `uv run diagnoser rebuild` to fill the codes into the cache."),
     "rejected": ("ok", "Proposal rejected. Nothing in the map changed."),
+    "med_added": ("ok", "Added to the log."),
+    "med_started": ("ok", "Started. It is on the current list."),
+    "med_changed": ("ok", "New dose saved; the history keeps the old one."),
+    "med_stopped": ("ok", "Stopped. It left the current list and stays in the history."),
+    "med_confirmed": ("ok", "Current list confirmed for today."),
     "reopened": ("ok", "Reopened for a correction: the verified values are in the fields. Verify saves the next revision."),
     "revised": ("ok", "Saved as a new revision; the earlier one is kept. Run `uv run diagnoser rebuild` to update the cache."),
     "noreopen": ("warn", "That document couldn't be reopened: it isn't verified in this profile, or its files couldn't be written."),
@@ -362,7 +368,9 @@ def create_app(state: ServeState) -> FastAPI:
             model = review.screen(cfg.data_root, profile, doc_id)
         except UserError:
             return RedirectResponse("/review", status_code=303)
-        return _render("review.html", mode=state.mode, message=MESSAGES.get(msg), error=None, **model)
+        lock = verifylock.other(cfg.data_root, cfg.machine_id)  # read before this machine takes the lock
+        verifylock.hold(cfg.data_root, cfg.machine_id)
+        return _render("review.html", mode=state.mode, message=MESSAGES.get(msg), error=None, lock=lock, **model)
 
     @app.post("/review/{profile}/{doc_id}")
     async def review_save(profile: str, doc_id: str, request: Request):
@@ -372,6 +380,7 @@ def create_app(state: ServeState) -> FastAPI:
         if cfg is None or not cfg.data_root or not _REVIEW_DOC.fullmatch(f"{profile}/{doc_id}"):
             return RedirectResponse("/review", status_code=303)
         form = {k: v for k, v in (await request.form()).multi_items() if isinstance(v, str)}
+        verifylock.hold(cfg.data_root, cfg.machine_id)
         try:
             if form.get("action") == "verify":
                 ev = review.verify(cfg.data_root, profile, doc_id, form, cfg.machine_id)
@@ -386,7 +395,7 @@ def create_app(state: ServeState) -> FastAPI:
                 model = review.screen(cfg.data_root, profile, doc_id)
             except UserError:
                 return RedirectResponse("/review", status_code=303)
-            return _render("review.html", 422, mode=state.mode, message=None, error=reason, **model)
+            return _render("review.html", 422, mode=state.mode, message=None, error=reason, lock=None, **model)
         return RedirectResponse(f"/review/{profile}/{doc_id}?msg=draft", status_code=303)
 
     @app.post("/review/{profile}/{doc_id}/reopen")
@@ -566,6 +575,39 @@ def create_app(state: ServeState) -> FastAPI:
         except UserError as exc:
             return _render("mappings.html", 422, mode=state.mode, message=None, error=str(exc), model=_mappings_model(cfg))
         return RedirectResponse("/mappings", status_code=303)
+
+    def _medications_model(cfg, profile: str) -> dict:
+        from diagnoser import medications
+
+        tokens = [t for t, _ in _profiles(cfg.data_root if cfg else None)]
+        chosen = profile if profile in tokens else (tokens[0] if tokens else "")
+        model = medications.page_model(cfg.data_root, chosen) if chosen else {}
+        return {"profiles": tokens, "profile": chosen, **model}
+
+    @app.get("/medications")
+    async def medications_page(profile: str = "", msg: str = ""):
+        cfg = _load(state)
+        if cfg is None or not cfg.data_root:
+            return RedirectResponse("/", status_code=303)
+        return _render("medications.html", mode=state.mode, message=MESSAGES.get(msg), error=None, **_medications_model(cfg, profile))
+
+    @app.post("/medications/{profile}")
+    async def medications_save(profile: str, request: Request):
+        from diagnoser import medications
+
+        cfg = _load(state)
+        if cfg is None or not cfg.data_root or profile not in [t for t, _ in _profiles(cfg.data_root)]:
+            return RedirectResponse("/medications", status_code=303)
+        raw = await request.form()
+        form: dict = {k: v for k, v in raw.items() if isinstance(v, str)}
+        form["items"] = [v for v in raw.getlist("items") if isinstance(v, str)]
+        try:
+            msg = medications.act(cfg.data_root, profile, form, cfg.machine_id)
+        except (UserError, OSError) as exc:
+            # An OSError's text can hold a path, so it gets a fixed message.
+            reason = str(exc) if isinstance(exc, UserError) else "the event file couldn't be written; try again"
+            return _render("medications.html", 422, mode=state.mode, message=None, error=reason, **_medications_model(cfg, profile))
+        return RedirectResponse(f"/medications?profile={profile}&msg={msg}", status_code=303)
 
     @app.get("/static/plotly-{digest}.min.js")
     async def plotly_js(digest: str):
