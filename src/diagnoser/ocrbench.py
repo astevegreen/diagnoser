@@ -537,7 +537,7 @@ class RunReport:
         out.append(f"  {s.agree} number(s) read the same by both; {s.spots} spot(s) to judge, {s.judged} already judged.")
         if s.pages < MIN_PAGES:
             out.append(f"  Fewer than {MIN_PAGES} pages: choose more on the page for a fairer result.")
-        out.append("Judge the spots on the page's OCR benchmark screen (diagnoser serve).")
+        out.append("Judge the spots on the page's OCR benchmark screen (`uv run diagnoser serve`).")
         return out
 
 
@@ -560,7 +560,7 @@ def run(ctx: Context, cfg: MachineConfig, *, clock: Callable[[], float] = time.p
     if not selection:
         raise UserError(
             f"no pages chosen yet. Choose {MIN_PAGES}–{MAX_PAGES} scan pages on the page's OCR benchmark screen "
-            "(diagnoser serve), then run this again."
+            "(`uv run diagnoser serve`), then run this again."
         )
     status = engine_status()
     if ENGINE_FACTORIES["tesseract"] is TesseractEngine and status["tesseract"] is None:

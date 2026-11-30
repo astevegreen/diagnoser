@@ -13,7 +13,7 @@
 {% if message %}<p class="banner {{ message[0] }}">{{ message[1] }}</p>{% endif %}
 
 {% if not cfg or not bench %}
-<section><p class="banner warn">This machine has no data root yet. Run <code>diagnoser init &lt;data root&gt;</code> in a terminal.</p></section>
+<section><p class="banner warn">This machine has no data root yet. Run <code>uv run diagnoser init &lt;data root&gt;</code> in a terminal.</p></section>
 {% elif bench.error %}
 <section><p class="banner fail">{{ bench.error }}</p></section>
 {% else %}
@@ -34,7 +34,7 @@
 <section id="choose">
   <h2>1. Choose {{ bench.min_pages }}–{{ bench.max_pages }} scan pages</h2>
   {% if not bench.choices %}
-  <p class="banner warn">The inventory has no scan pages yet. Run <code>diagnoser inventory</code> first.</p>
+  <p class="banner warn">The inventory has no scan pages yet. Run <code>uv run diagnoser inventory</code> first.</p>
   {% else %}
   <p>Pick pages like the ones that matter most: lab tables, faxes, shaded or gridded tables, and a poor scan or two. {{ bench.selected }} chosen.</p>
   <form method="post" action="/benchmark/pages">

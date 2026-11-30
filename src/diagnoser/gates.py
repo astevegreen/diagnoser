@@ -126,5 +126,5 @@ def require_agent_settings(cfg: MachineConfig, *, what: str) -> None:
         raise GateRefused(
             f"{what} refused: on this machine the owner hasn't yet confirmed that Claude's model-training "
             "setting and Antigravity's Enable Telemetry are off. The owner confirms it on the page "
-            "(diagnoser serve, then Agent data settings)."
+            "(`uv run diagnoser serve`, then Agent data settings)."
         )

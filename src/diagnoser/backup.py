@@ -86,7 +86,7 @@ def run_backup(ctx: Context, cfg: MachineConfig, dest: Path) -> str:
             "Import them first, then back up."
         )
     if not rep.ok:
-        raise UserError(f"backup refused: the data root fails the allowed-names check ({rep.summary()}). Run diagnoser doctor.")
+        raise UserError(f"backup refused: the data root fails the allowed-names check ({rep.summary()}). Run `uv run diagnoser doctor`.")
 
     members = _members(cfg)
     manifest = {"format": 1, "created": date.today().isoformat(), "machine": cfg.machine_id, "files": []}

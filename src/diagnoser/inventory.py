@@ -248,7 +248,7 @@ def _walk(base: Path, token: str, rep: ScanReport, prefix: str = ""):
 
 MISSING_ROOT = (
     "inventory refused: the data root doesn't exist on this machine (is Drive running and syncing it?). "
-    "Run diagnoser doctor."
+    "Run `uv run diagnoser doctor`."
 )
 
 
@@ -262,12 +262,12 @@ def _require_data_root(cfg: MachineConfig) -> Path:
 def _check_roots(cfg: MachineConfig) -> None:
     rep = check_layout(_require_data_root(cfg))
     if not rep.ok:
-        raise UserError(f"inventory refused: the data root fails the allowed-names check ({rep.summary()}). Run diagnoser doctor.")
+        raise UserError(f"inventory refused: the data root fails the allowed-names check ({rep.summary()}). Run `uv run diagnoser doctor`.")
     for token, base in cfg.raw_roots.items():
         if cfg.data_root and (is_within(cfg.data_root, base) or is_within(base, cfg.data_root)):
             raise UserError(
                 f"inventory refused: raw root {token} and the data root overlap, so the inventory would read "
-                "Diagnoser's own files. Move one of them, then run diagnoser doctor."
+                "Diagnoser's own files. Move one of them, then run `uv run diagnoser doctor`."
             )
 
 

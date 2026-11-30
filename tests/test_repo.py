@@ -1,5 +1,6 @@
 """Repo-level checks: export-ignore, ignore rules, and nothing personal in the code (PLAN §6 M0)."""
 
+import ast
 import re
 import shutil
 import subprocess
@@ -46,3 +47,36 @@ def test_no_owner_specifics_in_code():
         text = path.read_text(encoding="utf-8")
         assert not home.search(text), path.name
         assert not email.search(text), path.name
+
+
+# A hint that tells the owner what to type: `diagnoser …`, <code>diagnoser …, "run diagnoser …".
+# `diagnoser` is on PATH only inside the venv, so a bare one fails in the owner's terminal.
+HINT = re.compile(r"(?:`|<code>|<pre>|\(|(?<!uv )\b[Rr]un |\bwith )diagnoser [a-z]")
+
+
+def _owner_strings():
+    """(where, text) for every string the code can show: constants outside docstrings, and template lines."""
+    src = REPO / "src" / "diagnoser"
+    for path in src.rglob("*.py"):
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        docstrings = {
+            id(node.body[0].value)
+            for node in ast.walk(tree)
+            if isinstance(node, (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef))
+            and node.body and isinstance(node.body[0], ast.Expr) and isinstance(node.body[0].value, ast.Constant)
+        }
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Constant) and isinstance(node.value, str) and id(node) not in docstrings:
+                yield f"{path.relative_to(src).as_posix()}:{node.lineno}", node.value
+    for path in sorted((src / "serve" / "templates").glob("*.html")):
+        for n, line in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
+            yield f"{path.relative_to(src).as_posix()}:{n}", line
+
+
+def test_command_hints_say_uv_run():
+    """Every command the owner is told to run starts `uv run diagnoser`, as the page's run step does."""
+    from diagnoser.guard.rules import PRECOMMIT_MARK  # identifies an installed hook, so it never changes
+
+    assert HINT.search("then run `diagnoser ocr-bench`") and not HINT.search("run `uv run diagnoser ocr-bench`")
+    bad = [where for where, text in _owner_strings() if text != PRECOMMIT_MARK and HINT.search(text)]
+    assert not bad, bad
