@@ -460,3 +460,11 @@ def test_serve_fixtures_shows_an_inventoried_demo(tmp_path, bitlocker):
     assert all(e.classifier for e in inv.entries.values())
     assert (fx.data_root / "inbox" / "health-records.json").exists()
     assert inventory.needs_profile(inv, inventory.root_owners(fx.data_root))
+    from diagnoser import trends
+
+    conn = trends.open_cache(fx.ctx.cache_db)
+    assert conn is not None  # the demo builds the cache, so /trends has a series to show
+    try:
+        assert {t["loinc"] for t in trends.tests(conn, "pa")} >= {"4548-4", "13457-7"}
+    finally:
+        conn.close()

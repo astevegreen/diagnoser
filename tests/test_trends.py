@@ -147,7 +147,16 @@ def test_a_chart_that_isnt_there_is_404(tfx, path):
 
 
 def test_a_route_outside_trends_cannot_send_its_own_policy(tfx):
-    assert _client(tfx).get("/").headers["content-security-policy"] == CSP
+    from fastapi.responses import PlainTextResponse
+
+    app = create_app(ServeState(ctx=tfx.ctx, port=PORT, mode="fixtures"))
+
+    @app.get("/elsewhere")
+    async def elsewhere():
+        return PlainTextResponse("x", headers={"Content-Security-Policy": "script-src *"})
+
+    r = TestClient(app, base_url=ORIGIN).get("/elsewhere")
+    assert r.status_code == 200 and r.headers["content-security-policy"] == CSP
 
 
 def test_without_a_cache_the_page_says_to_rebuild(fx):
