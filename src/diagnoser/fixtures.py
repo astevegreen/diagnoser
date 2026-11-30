@@ -527,7 +527,7 @@ def build_fixtures(base: Path, *, machine_id: str = "desktop", portable: bool = 
     (month / f"{machine_id}-2025-03-14.jsonl").write_text(
         "".join(json.dumps(e, sort_keys=True) + "\n" for e in events), encoding="utf-8"
     )
-    (data_root / "mappings" / "loinc_map.json").write_text(json.dumps({"hba1c": "4548-4", "ldl": "13457-7"}, indent=2) + "\n", encoding="utf-8")
+    (data_root / "mappings" / "loinc_map.json").write_text(json.dumps({"hemoglobin a1c": "4548-4", "ldl cholesterol": "13457-7", "tsh": "3016-3"}, indent=2) + "\n", encoding="utf-8")
     (data_root / "inbox" / "form_choices.json").write_text(json.dumps({"profiles": ["pa", "pb"]}) + "\n", encoding="utf-8")
     (data_root / "inbox" / "Diagnoser log (Responses).gsheet").write_text(
         json.dumps({"doc_id": "fake-sheet-id", "email": EMAIL}) + "\n", encoding="utf-8"
