@@ -15,7 +15,7 @@ import sqlite3
 import tomllib
 from pathlib import Path
 
-from diagnoser import followups, genome, normalize, regimen, rxnorm
+from diagnoser import followups, genome, normalize, regimen, regimen_propose, rxnorm
 from diagnoser.config import Context, MachineConfig
 from diagnoser.errors import UserError
 from diagnoser.inventory import Inventory, profile_of, root_owners
@@ -166,6 +166,7 @@ def build(conn: sqlite3.Connection, root: Path) -> dict[str, int]:
     labs = normalize.apply(conn, root)
     closed = followups.apply(conn)
     meds = regimen.apply(conn)
+    meds |= regimen_propose.apply(conn)  # proposals become reconciliation rows; the log itself is untouched
     refs = rxnorm.apply(conn, root)  # after the tables it fills
     conn.commit()
     return {"profiles": len(ids), "documents": len(docs), "events": n_events, **n_records, **labs, **closed, **meds, **refs}
