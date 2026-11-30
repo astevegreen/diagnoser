@@ -4,8 +4,13 @@ Identifiers are left out where a field can be dropped; free text that is kept
 (a condition label, a reaction, a note) passes through `Scrubber`, which
 replaces every listed name, identifier, phone, address and email, and each
 part of a listed name, with `[redacted]`. Matching ignores case and Unicode
-normalization form. Numbers in lab values are never scrubbed: callers pass
-only text fields.
+normalization form. Regex detectors then catch what the list misses: SSN,
+phone and email shapes, labelled IDs (MRN, Acct, Member ID, Policy), street
+addresses and a state-plus-ZIP. Numbers in lab values are never scrubbed:
+callers pass only free-text fields (PLAN §4.2).
+
+`survivors` is the check after writing: it lists the kinds of known
+identifier or SSN or email shape left in a whole document, without the text.
 """
 
 from __future__ import annotations
@@ -18,6 +23,19 @@ from pathlib import Path
 MASK = "[redacted]"
 FIELDS = ("names", "identifiers", "phones", "addresses", "emails")
 MIN_PART = 3  # name parts shorter than this ("Al", "Jo") would mask ordinary words
+
+DETECTORS = {
+    "ssn": re.compile(r"(?<!\d)\d{3}-\d{2}-\d{4}(?!\d)"),
+    "email": re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+"),
+    "phone": re.compile(r"(?<!\d)(?:\+?1[\s.-]?)?\(?\d{3}\)?[\s.-]\d{3}[\s.-]\d{4}(?!\d)"),
+    "labelled_id": re.compile(r"\b(?:MRN|Acct|Account|Member\s+ID|Policy)(?:\s*(?:No\.?|number|#))?\s*[:#]?\s*(?=[A-Z-]*\d)[A-Z0-9][A-Z0-9-]{3,}", re.IGNORECASE),
+    "street": re.compile(
+        r"\b\d{1,6}\s+(?:[A-Z][a-z]+\s+){1,3}(?:Street|St|Lane|Ln|Avenue|Ave|Road|Rd|Drive|Dr|Boulevard|Blvd|Court|Ct|Way|Place|Pl)\b\.?"
+    ),
+    "zip": re.compile(r"\b[A-Z]{2}\s+\d{5}(?:-\d{4})?\b"),
+}
+# Shapes the after-write check looks for in a whole document; the others would trip on lab values.
+SURVIVOR_SHAPES = ("ssn", "email")
 
 
 class Scrubber:
@@ -42,6 +60,17 @@ class Scrubber:
         return cls(strings)
 
     def __call__(self, text):
-        if not isinstance(text, str) or self._re is None:
+        if not isinstance(text, str):
             return text
-        return self._re.sub(MASK, unicodedata.normalize("NFC", text))
+        out = unicodedata.normalize("NFC", text)
+        if self._re is not None:
+            out = self._re.sub(MASK, out)
+        for rx in DETECTORS.values():
+            out = rx.sub(MASK, out)
+        return out
+
+    def survivors(self, text: str) -> list[str]:
+        """The kinds of identifier left in `text` ("known", "ssn", "email"), never the matches."""
+        text = unicodedata.normalize("NFC", text)
+        kinds = ["known"] if self._re is not None and self._re.search(text) else []
+        return kinds + [k for k in SURVIVOR_SHAPES if DETECTORS[k].search(text)]

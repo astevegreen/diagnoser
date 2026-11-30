@@ -50,6 +50,7 @@ class ImportReport:
     already: int = 0
     unmatched: int = 0
     not_fhir: int = 0
+    refused: int = 0
     rows: dict[str, int] = field(default_factory=lambda: {"lab_results": 0, "conditions": 0, "allergies": 0})
     skipped_resources: int = 0
     problems: list[str] = field(default_factory=list)  # inbox-relative names, for the log only
@@ -255,7 +256,7 @@ def run_import(root: Path, machine: str, today: str | None = None) -> ImportRepo
             rep.not_fhir += 1
             continue
         try:
-            bundle = json.loads(path.read_text(encoding="utf-8"))
+            bundle = json.loads(path.read_text(encoding="utf-8-sig"))  # some exporters write a BOM
         except (UnicodeDecodeError, json.JSONDecodeError):
             rep.not_fhir += 1
             rep.problems.append(f"{name}: not JSON")
@@ -263,24 +264,37 @@ def run_import(root: Path, machine: str, today: str | None = None) -> ImportRepo
         if not is_bundle(bundle):
             rep.not_fhir += 1
             continue
-        profile = match_profile(bundle, identities)
+        sha = _sha256(path)
+        doc_id = doc_id_for(sha)
+        existing = sorted((root / "verified").glob(f"*/{doc_id}.json"))
+        if existing:  # archived under the profile that owns the verified document, whatever matches today
+            rep.already += 1
+            _archive(path, root, existing[0].parent.name, sha, today)
+            continue
+        try:
+            profile = match_profile(bundle, identities)
+            doc, skipped = bundle_record(bundle, doc_id, scrub, machine) if profile else (None, 0)
+        except (AttributeError, TypeError, KeyError):
+            rep.refused += 1
+            rep.problems.append(f"{name}: a resource isn't shaped as FHIR R4 expects")
+            continue
         if profile is None:
             rep.unmatched += 1
             rep.problems.append(f"{name}: the patient matches no profile, or more than one; assign it on the page")
             continue
-        sha = _sha256(path)
-        doc_id = doc_id_for(sha)
+        text = json.dumps(doc, indent=2, ensure_ascii=False, sort_keys=True) + "\n"
+        left = scrub.survivors(text)
+        if left:  # PLAN §4.2: the check runs again before anything is written
+            rep.refused += 1
+            rep.problems.append(f"{name}: an identifier survived scrubbing ({', '.join(left)}); nothing written")
+            continue
         target = root / "verified" / profile / f"{doc_id}.json"
-        if target.exists() or any((root / "verified").glob(f"*/{doc_id}.json")):
-            rep.already += 1
-        else:
-            doc, skipped = bundle_record(bundle, doc_id, scrub, machine)
-            target.parent.mkdir(parents=True, exist_ok=True)
-            atomic_write_text(target, json.dumps(doc, indent=2, ensure_ascii=False, sort_keys=True) + "\n")
-            rep.imported += 1
-            rep.skipped_resources += skipped
-            for table in rep.rows:
-                rep.rows[table] += len(doc.get(table, []))
+        target.parent.mkdir(parents=True, exist_ok=True)
+        atomic_write_text(target, text)
+        rep.imported += 1
+        rep.skipped_resources += skipped
+        for table in rep.rows:
+            rep.rows[table] += len(doc.get(table, []))
         _archive(path, root, profile, sha, today)
     return rep
 
@@ -290,5 +304,6 @@ def summary(rep: ImportReport) -> str:
     return (
         f"Imported {rep.imported} FHIR bundle(s): {r['lab_results']} lab result(s), {r['conditions']} condition(s), "
         f"{r['allergies']} allerg(ies); {rep.skipped_resources} resource(s) skipped. "
-        f"{rep.already} already imported, {rep.unmatched} not matched to a profile, {rep.not_fhir} other file(s) left in inbox/."
+        f"{rep.already} already imported, {rep.unmatched} not matched to a profile, "
+        f"{rep.refused} refused, {rep.not_fhir} other file(s) left in inbox/."
     )

@@ -156,3 +156,89 @@ def test_scrubber_leaves_values_and_ordinary_words(fx):
     scrub = Scrubber.from_identities(fx.files["identities"])
     assert scrub("LDL cholesterol 112 mg/dL (<100)") == "LDL cholesterol 112 mg/dL (<100)"
     assert scrub(None) is None and scrub(5.4) == 5.4
+
+
+# ---- the mapping paths, and refusals ------------------------------------------------
+
+
+def test_observation_value_kinds_ranges_and_flags():
+    scrub = Scrubber([])
+    obs = {
+        "resourceType": "Observation",
+        "code": {"coding": [{"system": "http://loinc.org", "code": "5778-6", "display": "Color of urine"}]},
+        "effectivePeriod": {"start": "2025-04-01"},
+        "valueCodeableConcept": {"text": "yellow"},
+    }
+    assert fhir.lab_result(obs, scrub) == {
+        "analyte_raw": "Color of urine", "loinc": "5778-6", "collected_at": "2025-04-01", "value_text": "yellow", "value_raw": "yellow",
+    }
+    obs = {
+        "code": {"text": "Glucose"},
+        "valueString": "see note",
+        "referenceRange": [{"text": "70-99 fasting"}],
+        "interpretation": [{"coding": [{"code": "H"}]}],
+    }
+    item = fhir.lab_result(obs, scrub)
+    assert (item["value_text"], item["ref_text"], item["flag"]) == ("see note", "70-99 fasting", "H")
+    assert fhir.lab_result({"code": {"text": "x"}}, scrub) is None  # no value: skipped
+
+
+def test_condition_status_and_allergy_codes_and_severity():
+    scrub = Scrubber([])
+    cond = {"code": {"text": "Asthma"}, "clinicalStatus": {"coding": [{"system": "http://terminology.hl7.org/CodeSystem/condition-clinical", "code": "active"}]}}
+    assert fhir.condition(cond, scrub)["status"] == "active"
+    alg = {
+        "code": {"coding": [{"system": "http://www.nlm.nih.gov/research/umls/rxnorm", "code": "7980", "display": "penicillin G"}]},
+        "criticality": "high",
+    }
+    assert fhir.allergy(alg, scrub) == {"substance": "penicillin G", "rxcui": "7980", "severity": "high", "basis": "clinician"}
+
+
+def test_a_bundle_with_a_bom_is_read(fx):
+    (fx.data_root / "inbox" / "bom.json").write_bytes(b"\xef\xbb\xbf" + fx.files["fhir_bundle"].read_bytes())
+    assert fhir.run_import(fx.data_root, "desktop").imported == 1
+
+
+def test_a_json_file_that_isnt_json_or_is_malformed_fhir_is_left_and_the_run_goes_on(fx, run):
+    (fx.data_root / "inbox" / "a-broken.json").write_text("{not json", encoding="utf-8")
+    bundle = fhir_bundle()
+    bundle["entry"][1]["resource"]["code"]["coding"] = ["not an object"]
+    (fx.data_root / "inbox" / "b-malformed.json").write_text(json.dumps(bundle), encoding="utf-8")
+    _drop(fx, "c-good.json")
+    code, out, err = run(fx.ctx, "import")
+    assert code == 0, err
+    assert "Imported 1 FHIR bundle(s)" in out and "1 refused, 1 other file(s)" in out
+    assert "Files left in inbox/, and why" in out
+    assert (fx.data_root / "inbox" / "a-broken.json").exists() and (fx.data_root / "inbox" / "b-malformed.json").exists()
+
+
+def test_nothing_is_written_when_an_identifier_survives(fx, monkeypatch):
+    monkeypatch.setattr(fhir, "bundle_record", lambda b, d, s, m: ({"doc_id": d, "source_kind": "fhir", "notes_leak": SPOUSE}, 0))
+    _drop(fx)
+    rep = fhir.run_import(fx.data_root, "desktop")
+    assert (rep.imported, rep.refused) == (0, 1)
+    assert not any(d.get("source_kind") == "fhir" for d in _verified(fx))
+
+
+def test_a_redrop_is_archived_under_the_profile_that_owns_the_document(fx, monkeypatch):
+    _drop(fx)
+    fhir.run_import(fx.data_root, "desktop", today="2026-11-30")
+    monkeypatch.setattr(fhir, "match_profile", lambda b, i: "pb")
+    _drop(fx, "again.json")
+    assert fhir.run_import(fx.data_root, "desktop", today="2026-12-01").already == 1
+    assert not (fx.data_root / "imports" / "pb").exists()
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["SSN 123-45-6789 on file", "write to someone@example.org", "call (212) 555-0199", "MRN: AB12345",
+     "Member ID 99881234", "lives at 22 Oak Hollow Road", "Springfield, IL 62704"],
+)
+def test_detectors_catch_shapes_the_list_misses(text):
+    out = Scrubber([])(text)
+    assert MASK in out
+
+
+@pytest.mark.parametrize("text", ["Account reviewed", "Platelets 250 x10^3/uL (150-400)", "Repeat on 2025-06-14"])
+def test_detectors_leave_ordinary_text(text):
+    assert Scrubber([])(text) == text
