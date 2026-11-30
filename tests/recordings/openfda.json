@@ -1,0 +1,22 @@
+{
+  "_note": "Hand-written, synthetic label text in openFDA's shape, for tests only. Keys are the request path and its sorted query.",
+  "/drug/label.json?limit=1&search=openfda.generic_name%3A%22clopidogrel%22": {
+    "meta": {"results": {"total": 1}},
+    "results": [{
+      "effective_time": "20250101",
+      "openfda": {"generic_name": ["CLOPIDOGREL"]},
+      "boxed_warning": ["WARNING: EXAMPLE BOXED TEXT. Effectiveness depends on conversion to an active metabolite by CYP2C19. Consider another treatment in poor metabolizers."],
+      "drug_interactions": ["7 DRUG INTERACTIONS 7.1 CYP2C19 Inhibitors Avoid strong inhibitors of CYP2C19 with this drug. 7.2 Examplestatin Taking it with examplestatin raised exposure in a synthetic study. 7.3 Warfarin Bleeding risk rises with warfarin. 7.4 Repaglinide An example CYP2C8 note."],
+      "adverse_reactions": ["6 ADVERSE REACTIONS Bleeding was the most common reaction in this synthetic text."],
+      "warnings_and_cautions": ["5.1 Bleeding An example warning paragraph."],
+      "indications_and_usage": ["Not kept in the cache."]
+    }]
+  },
+  "/drug/label.json?limit=1&search=openfda.generic_name%3A%22examplestatin%22": {
+    "meta": {"results": {"total": 1}},
+    "results": [{
+      "effective_time": "20240601",
+      "drug_interactions": ["7 DRUG INTERACTIONS 7.1 Clopidogrel An example paragraph naming clopidogrel. 7.2 Gemfibrozil An example paragraph."]
+    }]
+  }
+}

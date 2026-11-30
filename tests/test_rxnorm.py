@@ -136,10 +136,16 @@ def test_rebuild_fills_pgx_rxcui_from_the_cache_alone(fx):
     assert links == {"clopidogrel": "32968", "codeine": None, "tramadol": None}
 
 
+class _NoLabels:
+    def label(self, name):
+        return {}
+
+
 def test_cli_import_refs_uses_the_client_and_prints_counts(fx, run, monkeypatch):
     confirm_settings(fx)
     client, rec = _client()
     monkeypatch.setattr(cli, "rxnav_client", lambda: client)
+    monkeypatch.setattr(cli, "label_client", lambda: _NoLabels())
     code, out, err = run(fx.ctx, "import", "--refs")
     assert code == 0, err
     assert "RxNorm: 3 name(s) resolved, 0 with no match, 0 failed" in out
