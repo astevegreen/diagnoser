@@ -55,11 +55,30 @@
       <p class="muted">No lab results were read from this document.</p>
       {% endfor %}
 
-      {% if others %}
-      <h2>Also read</h2>
-      <p class="muted">{% for t, n in others.items() %}{{ n }} {{ t | replace("_", " ") }}{% if not loop.last %}, {% endif %}{% endfor %}. These are kept as read; they are checked in a later step.</p>
-      {% if follow_ups %}<ul>{% for f in follow_ups %}<li>{{ f }}</li>{% endfor %}</ul>{% endif %}
-      {% endif %}
+      {% for group in others %}
+      <h2>{{ group.heading }}</h2>
+      {% for row in group.rows %}
+      <fieldset class="lab{% if row.checks %} flagged{% endif %}" id="{{ group.prefix }}-{{ row.i }}">
+        <legend>{{ group.heading }}, row {{ row.i + 1 }}{% if row.page %}, page {{ row.page }}{% endif %}</legend>
+        {% if row.checks %}<ul class="checks">{% for c in row.checks %}<li>{{ c }}</li>{% endfor %}</ul>{% endif %}
+        <div class="grid other">
+          {% for f in group.fields %}
+          {% set name = group.prefix ~ "-" ~ row.i ~ "-" ~ f %}
+          {% if f in long_fields %}
+          <label class="long">{{ field_labels[f] }} <textarea name="{{ name }}" rows="3">{{ row["values"][f] }}</textarea></label>
+          {% elif f == "basis" %}
+          <label>{{ field_labels[f] }} <select name="{{ name }}">
+            {% set vals = ["", "test", "clinician", "self"] %}{% if row["values"][f] not in vals %}{% set vals = vals + [row["values"][f]] %}{% endif %}{% for b in vals %}<option value="{{ b }}"{% if row["values"][f] == b %} selected{% endif %}>{{ b or "not stated" }}</option>{% endfor %}
+          </select></label>
+          {% else %}
+          <label>{{ field_labels[f] }} <input name="{{ name }}" value="{{ row["values"][f] }}"{% if f == "due_by" %} placeholder="YYYY-MM-DD"{% endif %}></label>
+          {% endif %}
+          {% endfor %}
+        </div>
+        <label class="drop"><input type="checkbox" name="{{ group.prefix }}-{{ row.i }}-drop"{% if row.drop %} checked{% endif %}> Drop this row (not on the page)</label>
+      </fieldset>
+      {% endfor %}
+      {% endfor %}
 
       <footer>
         <button type="submit" name="action" value="draft" class="secondary" accesskey="s">Save draft</button>
