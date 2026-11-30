@@ -131,7 +131,11 @@ def cmd_rebuild(ctx: Context, args, out: _Out) -> int:
     cfg = _real_data_gate(ctx, "rebuild", out)
     counts, removed = run_rebuild(ctx, cfg)
     extra = f" Removed {removed} interrupted write(s)." if removed else ""
-    out(f"Rebuilt the cache: {counts['profiles']} profile(s), {counts['documents']} document(s), {counts['events']} event(s).{extra}")
+    records = sum(n for k, n in counts.items() if k not in ("profiles", "documents", "events"))
+    out(
+        f"Rebuilt the cache: {counts['profiles']} profile(s), {counts['documents']} document(s), "
+        f"{counts['events']} event(s), {records} record(s).{extra}"
+    )
     return EXIT_OK
 
 

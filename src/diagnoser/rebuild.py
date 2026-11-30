@@ -20,8 +20,10 @@ from diagnoser.errors import UserError
 from diagnoser.inventory import Inventory, profile_of, root_owners
 from diagnoser.layout import check_layout, cleanup_our_tmp, iter_files
 from diagnoser.paths import tmp_name
+from diagnoser.records import RECORD_COLUMNS, check_document, load_records
+from diagnoser.records import SCHEMA as RECORDS_SCHEMA
 
-SCHEMA_VERSION = "m1-0"
+SCHEMA_VERSION = "m1-records"
 
 SCHEMA = """
 CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -39,9 +41,13 @@ CREATE TABLE documents (
     source_kind TEXT,
     doc_type TEXT,
     doc_date TEXT,
+    facility TEXT,
+    clinician TEXT,
     pages INTEGER,
     page_kinds TEXT,
-    status TEXT NOT NULL,
+    quality TEXT CHECK (quality IN ('good', 'poor')),
+    status TEXT NOT NULL CHECK (status IN ('inventoried', 'missing', 'staged', 'verified', 'skipped')),
+    verified_at TEXT,
     revision INTEGER,
     machine TEXT,
     extractor_version TEXT
@@ -60,12 +66,21 @@ CREATE TABLE events (
 """
 
 
+# documents columns after doc_id and profile_id, in table order.
+DOC_COLUMNS = (
+    "sha256", "root_token", "source_kind", "doc_type", "doc_date", "facility", "clinician", "pages", "page_kinds",
+    "quality", "status", "verified_at", "revision", "machine", "extractor_version",
+)
+# The fields a verified JSON sets on its document; the inventory's hash, root and page kinds stay.
+DOC_FIELDS = ("source_kind", "doc_type", "doc_date", "facility", "clinician", "pages", "quality", "verified_at", "revision", "machine", "extractor_version")
+
+
 def _canon_json(obj) -> str:
     return json.dumps(obj, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
 
 
 def build(conn: sqlite3.Connection, root: Path) -> dict[str, int]:
-    conn.executescript(SCHEMA)
+    conn.executescript(SCHEMA + RECORDS_SCHEMA)
     conn.execute("INSERT INTO meta VALUES ('schema_version', ?)", (SCHEMA_VERSION,))
 
     profiles_path = root / "private" / "profiles.toml"
@@ -89,44 +104,34 @@ def build(conn: sqlite3.Connection, root: Path) -> dict[str, int]:
             "page_kinds": json.dumps(e.page_kinds) if e.page_kinds else None,
             "status": "missing" if e.missing else "inventoried",
         }
-    verified = root / "verified"
-    for rel, path in iter_files(verified):
-        if not rel.endswith(".json"):
+    records: dict[str, dict] = {}
+    for rel, path in iter_files(root / "verified"):
+        if not rel.endswith(".json") or rel.count("/") != 1:
             continue
         profile, name = rel.split("/")
-        v = json.loads(path.read_text(encoding="utf-8"))
-        d = docs.setdefault(name[:-5], {})
-        d.update(
-            profile=profile,
-            status="verified",
-            source_kind=v.get("source_kind"),
-            doc_type=v.get("doc_type"),
-            doc_date=v.get("doc_date"),
-            pages=v.get("pages"),
-            revision=v.get("revision"),
-            machine=v.get("machine"),
-            extractor_version=v.get("extractor_version"),
-        )
+        doc_id = name[:-5]
+        try:
+            v = json.loads(path.read_text(encoding="utf-8"))
+        except json.JSONDecodeError:
+            raise UserError(f"verified document {doc_id} isn't valid JSON") from None
+        check_document(doc_id, v)
+        if doc_id in records:
+            raise UserError(f"verified document {doc_id} is in more than one profile folder")
+        records[doc_id] = v
+        d = docs.setdefault(doc_id, {})
+        d.update({k: v[k] for k in DOC_FIELDS if k in v})
+        d.update(profile=profile, status="verified")
     for doc_id in sorted(docs):
         d = docs[doc_id]
         conn.execute(
-            "INSERT INTO documents VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
-            (
-                doc_id,
-                ids.get(d.get("profile")),
-                d.get("sha256"),
-                d.get("root_token"),
-                d.get("source_kind"),
-                d.get("doc_type"),
-                d.get("doc_date"),
-                d.get("pages"),
-                d.get("page_kinds"),
-                d.get("status", "inventoried"),
-                d.get("revision"),
-                d.get("machine"),
-                d.get("extractor_version"),
-            ),
+            f"INSERT INTO documents (doc_id, profile_id, {', '.join(DOC_COLUMNS)}) VALUES ({', '.join('?' * (len(DOC_COLUMNS) + 2))})",
+            (doc_id, ids.get(d.get("profile")), *(d.get(c, "inventoried" if c == "status" else None) for c in DOC_COLUMNS)),
         )
+    n_records = dict.fromkeys(RECORD_COLUMNS, 0)
+    for doc_id in sorted(records):
+        got = load_records(conn, doc_id, ids.get(docs[doc_id]["profile"]), records[doc_id])
+        for table, n in got.items():
+            n_records[table] += n
 
     n_events = 0
     for rel, path in iter_files(root / "events"):
@@ -147,7 +152,7 @@ def build(conn: sqlite3.Connection, root: Path) -> dict[str, int]:
             )
             n_events += 1
     conn.commit()
-    return {"profiles": len(ids), "documents": len(docs), "events": n_events}
+    return {"profiles": len(ids), "documents": len(docs), "events": n_events, **n_records}
 
 
 def run_rebuild(ctx: Context, cfg: MachineConfig) -> tuple[dict[str, int], int]:

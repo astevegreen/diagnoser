@@ -491,17 +491,24 @@ def build_fixtures(base: Path, *, machine_id: str = "desktop", portable: bool = 
     (data_root / "verified" / "pa").mkdir()
     verified = {
         "doc_id": doc,
-        "source_kind": "pdf_digital",
+        "source_kind": "digital",
         "doc_type": "lab_report",
         "doc_date": "2025-03-14",
         "pages": 1,
+        "quality": "good",
         "revision": 1,
         "machine": machine_id,
         "extractor_version": "fixture",
-        "results": [
-            {"test": "hba1c", "value": 5.4, "unit": "%", "ref_low": 4.0, "ref_high": 5.6},
-            {"test": "ldl", "value": 112, "unit": "mg/dL", "ref_high": 100},
+        "verified_at": "2025-03-20T10:00:00Z",
+        "lab_results": [
+            {"page": 1, "collected_at": "2025-03-14", "analyte_raw": "Hemoglobin A1c", "value_raw": "5.4", "value_num": 5.4,
+             "unit_raw": "%", "ref_low": 4.0, "ref_high": 5.6, "ref_text": "4.0-5.6"},
+            {"page": 1, "collected_at": "2025-03-14", "analyte_raw": "LDL cholesterol", "value_raw": "112", "value_num": 112,
+             "unit_raw": "mg/dL", "ref_high": 100, "ref_text": "<100", "flag": "H"},
+            {"page": 1, "collected_at": "2025-03-14", "analyte_raw": "TSH", "value_raw": "2.1", "value_num": 2.1,
+             "unit_raw": "mIU/L", "ref_low": 0.4, "ref_high": 4.0, "ref_text": "0.4-4.0"},
         ],
+        "follow_ups": [{"page": 1, "text": "Repeat lipid panel in 3 months", "due_by": "2025-06-14"}],
     }
     (data_root / "verified" / "pa" / f"{doc}.json").write_text(json.dumps(verified, indent=2) + "\n", encoding="utf-8")
     (data_root / "staging" / "pa").mkdir()
