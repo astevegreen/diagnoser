@@ -248,7 +248,9 @@ def create_app(state: ServeState) -> FastAPI:
             response.headers["Content-Security-Policy"] = CSP
         response.headers["X-Frame-Options"] = "DENY"
         response.headers["X-Content-Type-Options"] = "nosniff"
-        response.headers["Cache-Control"] = "no-store"
+        # The bundled chart library is named by its content hash, so the browser may keep it; nothing else is cached.
+        immutable = request.url.path.startswith("/static/plotly-") and response.status_code == 200
+        response.headers["Cache-Control"] = "public, max-age=31536000, immutable" if immutable else "no-store"
         response.headers["Cross-Origin-Opener-Policy"] = "same-origin"
         response.headers["Cross-Origin-Resource-Policy"] = "same-origin"
         return response
@@ -542,6 +544,15 @@ def create_app(state: ServeState) -> FastAPI:
         except UserError as exc:
             return _render("mappings.html", 422, mode=state.mode, message=None, error=str(exc), model=_mappings_model(cfg))
         return RedirectResponse("/mappings", status_code=303)
+
+    @app.get("/static/plotly-{digest}.min.js")
+    async def plotly_js(digest: str):
+        from diagnoser import trends
+
+        body, path, _ = trends.plotly_js()
+        if path != f"/static/plotly-{digest}.min.js":
+            return PlainTextResponse("Not found.", status_code=404)
+        return Response(body, media_type="text/javascript")
 
     @app.get("/static/app.css")
     async def css():

@@ -5,10 +5,13 @@ profile at a time. A test's series is its canonical lab rows (`duplicate_of`
 empty) that have a LOINC code, a value in the standard unit and a collection
 day, so a draw reported by the vendor and by FHIR is one point.
 
-The chart is standalone Plotly HTML: the library is inlined, so it opens with
-no network. The page's CSP allows no scripts, so the chart's route sends its
-own policy, allowing exactly the scripts in that document by their hashes
-(`script_hashes`).
+The chart is Plotly HTML that loads the library once from this page's own
+`/static/plotly-<hash>.min.js` (bundled with the plotly package, so it opens
+with no network), cached by the browser because its name changes with its
+content. The page's CSP allows no scripts, so the chart's route sends its own
+policy, allowing exactly the library and the inline scripts in that document by
+their hashes (`script_hashes`); the library's tag carries the same hash as
+`integrity`. When the system is dark, the chart's CSS turns the chart dark.
 
 Nothing here says what a value means. The chart shows the values and the range
 printed with each result; reading them is the owner's and the clinician's.
@@ -21,11 +24,35 @@ import hashlib
 import re
 import sqlite3
 from collections import Counter
+from functools import lru_cache
 from html import escape
 from pathlib import Path
 
 LOINC_PATTERN = r"\d{1,7}-\d"
 _SCRIPT = re.compile(r"<script(?P<attrs>[^>]*)>(?P<body>.*?)</script>", re.S)
+
+# The chart follows the system theme with CSS alone (no script): transparent backgrounds,
+# and in dark mode the page, text and grid lines take the page's dark colours.
+CHART_CSS = """
+body { margin: 0; background: #f7f7f5; }
+@media (prefers-color-scheme: dark) {
+  body { background: #1b1c1e; }
+  .xtick text, .ytick text, .g-gtitle text, .g-xtitle text, .g-ytitle text, .legend text, .annotation text { fill: #e9e9e4 !important; }
+  .gridlayer path, .zerolinelayer path { stroke: #3a3b3e !important; }
+  .legend .bg { fill: transparent !important; }
+  .modebar-btn path { fill: #a2a29a !important; }
+}
+"""
+
+
+@lru_cache(maxsize=1)
+def plotly_js() -> tuple[bytes, str, str]:
+    """The bundled plotly.min.js: its bytes, its route, and its CSP hash source."""
+    from plotly.offline import get_plotlyjs
+
+    body = get_plotlyjs().encode("utf-8")
+    digest = hashlib.sha256(body)
+    return body, f"/static/plotly-{digest.hexdigest()[:16]}.min.js", f"sha256-{base64.b64encode(digest.digest()).decode('ascii')}"
 
 _SERIES = """
 SELECT substr(r.collected_at, 1, 10) AS day, r.value_std, r.comparator, r.ref_low_std, r.ref_high_std,
@@ -109,19 +136,27 @@ def chart_html(loinc: str, rows: list[sqlite3.Row]) -> str:
     fig.update_layout(
         title=f"{name} ({unit}) · LOINC {loinc}", xaxis_title="collection day", yaxis_title=unit,
         template="plotly_white", hovermode="closest", margin={"l": 60, "r": 20, "t": 60, "b": 50},
-        legend={"orientation": "h", "y": -0.2},
+        legend={"orientation": "h", "y": -0.2}, paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)",
     )
-    page = fig.to_html(full_html=True, include_plotlyjs=True, include_mathjax=False,
+    page = fig.to_html(full_html=True, include_plotlyjs=False, include_mathjax=False,
                        config={"displaylogo": False, "responsive": True}, div_id="chart")
-    return page.replace("<head>", f"<head><title>{escape(name)} · Diagnoser</title>", 1)
+    _, src, sri = plotly_js()
+    head = (f'<head><title>{escape(name)} · Diagnoser</title><meta name="color-scheme" content="light dark">'
+            f'<style>{CHART_CSS}</style><script src="{src}" integrity="{sri}"></script>')
+    return page.replace("<head>", head, 1)
 
 
 def script_hashes(html: str) -> list[str]:
-    """The CSP hash source of each inline script in `html`; a script with a `src` would be refused."""
+    """The CSP hash source of each script in `html`: the bundled library by its integrity hash, each inline
+    script by its body. Any other script with a `src` is refused."""
+    _, src, sri = plotly_js()
     out = []
     for m in _SCRIPT.finditer(html):
         if "src=" in m.group("attrs"):
-            raise ValueError("the chart has an external script")
+            if m.group("attrs").strip() != f'src="{src}" integrity="{sri}"' or m.group("body").strip():
+                raise ValueError("the chart has an external script")
+            out.append(f"'{sri}'")
+            continue
         digest = base64.b64encode(hashlib.sha256(m.group("body").encode("utf-8")).digest()).decode("ascii")
         out.append(f"'sha256-{digest}'")
     return out

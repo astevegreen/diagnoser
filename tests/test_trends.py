@@ -1,5 +1,7 @@
 """The M1 output on the page (PLAN §6 M1 Output): trend charts, the timeline and the open follow-ups."""
 
+import base64
+import hashlib
 import re
 
 import pytest
@@ -91,11 +93,38 @@ def test_a_profile_sees_only_its_own_documents(conn):
 # ---- the chart ---------------------------------------------------------------------
 
 
-def test_the_chart_is_one_standalone_page_with_no_external_script(conn):
+def test_the_chart_loads_only_the_bundled_library_from_this_page(conn):
     html = trends.chart_html(A1C, trends.series(conn, "pa", A1C))
     assert html.lstrip().lower().startswith("<html") or html.lstrip().lower().startswith("<!doctype")
-    assert not re.search(r"<script[^>]*\bsrc=", html) and "cdn." not in html.split("<body", 1)[1][:2000]
+    _, path, sri = trends.plotly_js()
+    assert re.findall(r'<script[^>]*\bsrc="([^"]*)"', html) == [path]
+    assert f'integrity="{sri}"' in html and "cdn." not in html and len(html) < 100_000  # the library isn't inlined
     assert "<title>Hemoglobin A1c · Diagnoser</title>" in html and "printed range, high" in html
+
+
+def test_the_chart_turns_dark_with_the_system_by_css_alone(conn):
+    html = trends.chart_html(A1C, trends.series(conn, "pa", A1C))
+    assert "@media (prefers-color-scheme: dark)" in html and 'content="light dark"' in html
+    assert "rgba(0,0,0,0)" in html  # transparent backgrounds, so the page colour shows through
+
+
+def test_the_library_is_served_once_by_its_hash_and_may_be_cached(tfx):
+    body, path, sri = trends.plotly_js()
+    r = _client(tfx).get(path)
+    assert r.status_code == 200 and r.content == body and r.headers["content-type"].startswith("text/javascript")
+    assert "immutable" in r.headers["cache-control"]
+    assert sri == "sha256-" + base64.b64encode(hashlib.sha256(r.content).digest()).decode()
+    other = _client(tfx).get("/static/plotly-0000000000000000.min.js")
+    assert other.status_code == 404 and other.headers["cache-control"] == "no-store"
+    assert _client(tfx).get("/trends").headers["cache-control"] == "no-store"
+
+
+def test_a_script_with_another_source_is_refused():
+    _, path, sri = trends.plotly_js()
+    with pytest.raises(ValueError):
+        trends.script_hashes(f'<html><script src="{path}"></script></html>')  # no integrity
+    with pytest.raises(ValueError):
+        trends.script_hashes(f'<html><script src="/static/other.js" integrity="{sri}"></script></html>')
 
 
 def test_the_chart_policy_allows_exactly_its_own_scripts(conn):
@@ -103,6 +132,7 @@ def test_the_chart_policy_allows_exactly_its_own_scripts(conn):
     csp = trends.chart_csp(html)
     hashes = re.findall(r"'sha256-[A-Za-z0-9+/=]+'", csp)
     assert hashes and hashes == trends.script_hashes(html)
+    assert f"'{trends.plotly_js()[2]}'" in csp
     assert "unsafe-eval" not in csp and "default-src 'none'" in csp and "frame-ancestors 'none'" in csp
     assert "script-src 'unsafe-inline'" not in csp
 
