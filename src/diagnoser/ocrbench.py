@@ -2,8 +2,10 @@
 
 Who does what:
 - the owner picks the pages and judges the disagreements, on the page (owner-only, so no CLI form);
-- `diagnoser ocr-bench` renders each page at 300 dpi, runs both engines with the network
-  blocked, and prints counts only.
+- `diagnoser ocr-bench` renders each page at 300 dpi, runs both engines on this machine, and
+  prints counts only. RapidOCR runs in this process with network connections refused
+  (`no_network`); Tesseract is a separate local program given a local image, which that block
+  doesn't reach.
 
 Page images, OCR words and verdicts stay in the app-data folder (`ocr-bench/`), which agents'
 file tools are denied; nothing here goes to the repo, the data root or a log.

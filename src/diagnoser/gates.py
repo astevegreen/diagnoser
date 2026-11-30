@@ -100,6 +100,11 @@ def encryption_status(ctx: Context, cfg: MachineConfig) -> EncryptionStatus:
     add(ctx.repo, "repo")
     if cfg.data_root:
         add(cfg.data_root, "data root")
+    # Real-data commands read these too (inventory, backup, and extract later), so their volumes count.
+    for token, path in sorted(cfg.raw_roots.items()):
+        add(path, f"raw root {token}")
+    if cfg.genome_reports:
+        add(cfg.genome_reports, "Genome reports")
     values = reader(sorted(roles))
     return EncryptionStatus(
         portable=cfg.portable,

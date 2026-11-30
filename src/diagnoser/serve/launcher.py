@@ -140,9 +140,15 @@ def serve(
     say: Callable[[str], None] = print,
 ) -> int:
     lock = lock_path(ctx, fixtures)
+    warning = None
+    if not fixtures:
+        # Before reopening too: a server that started while BitLocker was on is no reason to skip the check.
+        warning = gates.check_encryption(ctx, ctx.require(), what="serve")
     if try_reopen(lock):
         say("Diagnoser is already running; opened a new window.")
         return 0
+    if warning:
+        say(warning)
 
     base: Path | None = None
     if fixtures:
@@ -152,10 +158,6 @@ def serve(
         page_ctx = demo_fixtures(base).ctx
         mode = "fixtures"
     else:
-        cfg = ctx.require()
-        warning = gates.check_encryption(ctx, cfg, what="serve")
-        if warning:
-            say(warning)
         page_ctx = ctx
         mode = "real"
 

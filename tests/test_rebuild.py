@@ -39,6 +39,18 @@ def test_rebuild_cleans_our_interrupted_writes(fx):
     assert removed == 1
 
 
+def test_stray_tmp_files_are_not_read_as_events(fx):
+    """The layout check only warns about a .tmp file that isn't ours, so rebuild must step over it."""
+    run_rebuild(fx.ctx, fx.cfg)
+    clean = dump_hash(fx.ctx.cache_db)
+    events = fx.data_root / "events"
+    for p in (events / "stray.tmp", events / "pa" / "stray.tmp", events / "pa" / "2025-03" / "stray.tmp"):
+        p.write_text("{}\n", encoding="utf-8")
+    counts, _ = run_rebuild(fx.ctx, fx.cfg)
+    assert counts == {"profiles": 2, "documents": 5, "events": 2}
+    assert dump_hash(fx.ctx.cache_db) == clean
+
+
 def test_bad_event_line_is_reported_without_content(fx):
     month = fx.data_root / "events" / "pa" / "2025-03"
     (month / "desktop-2025-03-15.jsonl").write_text("{not json about Quillon\n", encoding="utf-8")

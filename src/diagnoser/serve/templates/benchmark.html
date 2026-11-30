@@ -4,7 +4,7 @@
 <header>
   <p><a href="/">← Diagnoser</a> · <a href="/inventory">Inventory</a></p>
   <h1>OCR benchmark</h1>
-  <p class="muted">Tesseract against RapidOCR, on scan pages you choose. Whichever reads the numbers better becomes the local engine that checks Gemini on scans (M1.3). The pages are read on this machine, with the network blocked.</p>
+  <p class="muted">Tesseract against RapidOCR, on scan pages you choose. Whichever reads the numbers better becomes the local engine that checks Gemini on scans (M1.3). The pages are read on this machine: RapidOCR runs with network connections blocked, and Tesseract is a local program reading a local image.</p>
   {% if mode == "fixtures" %}
   <p class="banner fixtures">Synthetic fixtures: every name and number on this page is invented. No real data is open.</p>
   {% endif %}

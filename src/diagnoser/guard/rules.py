@@ -213,6 +213,8 @@ class Generated:
     agy_group: dict
     precommit: str
     notes: list[str] = field(default_factory=list)
+    # No machine.toml: nothing says an earlier apply's deny rules are stale, so they stay.
+    keep_previous: bool = False
 
 
 def generate(ctx: Context, cfg: MachineConfig | None, python: Path | None = None) -> Generated:
@@ -220,7 +222,8 @@ def generate(ctx: Context, cfg: MachineConfig | None, python: Path | None = None
     denied = denied_set(ctx, cfg)
     notes = []
     if cfg is None:
-        notes.append("No machine.toml yet, so only the app-data folder and .local/ are denied. Run `uv run diagnoser init`.")
+        notes.append("No machine.toml yet, so only the app-data folder and .local/ are added; deny rules from an "
+                     "earlier apply stay. Run `uv run diagnoser init`.")
     if any(_GITIGNORE_SPECIAL.search(str(d.path).replace("\\", "")) for d in denied):
         notes.append("A denied path has [ ] * or ?; check the escaped Claude Code rule with /status.")
     if " " in str(python):
@@ -233,6 +236,7 @@ def generate(ctx: Context, cfg: MachineConfig | None, python: Path | None = None
         agy_group=agy_hooks_group(python),
         precommit=precommit_script(python),
         notes=notes,
+        keep_previous=cfg is None,
     )
 
 
@@ -276,7 +280,7 @@ def _applied(ctx: Context) -> dict:
 
 def merged_outputs(ctx: Context, gen: Generated) -> dict[str, dict]:
     t = Targets.for_ctx(ctx)
-    prev = _applied(ctx)
+    prev = {} if gen.keep_previous else _applied(ctx)  # rules not in prev are never removed
     return {
         "claude": merge_claude_settings(_read_json(t.claude_settings), gen.claude_rules, gen.claude_hook, prev.get("claude_deny", [])),
         "agents": merge_agy_hooks(_read_json(t.agents_hooks), gen.agy_group),
@@ -322,9 +326,12 @@ def _backup(ctx: Context, path: Path) -> None:
         dest.write_bytes(path.read_bytes())
 
 
-def _record(ctx: Context, **kw) -> None:
+def _record(ctx: Context, gen: Generated, **kw: list[str]) -> None:
     data = _applied(ctx)
-    data.update(kw)
+    for key, rules_now in kw.items():
+        # Kept rules stay on record as ours, so the next apply with a config can replace them.
+        prev = data.get(key, []) if gen.keep_previous else []
+        data[key] = prev + [r for r in rules_now if r not in prev]
     atomic_write_text(ctx.guard_dir / "applied.json", _dump(data))
 
 
@@ -338,7 +345,7 @@ def apply_project(ctx: Context, gen: Generated) -> list[str]:
     _backup(ctx, t.agents_hooks)
     atomic_write_text(t.agents_hooks, _dump(merged["agents"]))
     done.append("Antigravity: .agents/hooks.json (hook)")
-    _record(ctx, claude_deny=gen.claude_rules)
+    _record(ctx, gen, claude_deny=gen.claude_rules)
     if t.precommit.parent.is_dir():
         current = t.precommit.read_text(encoding="utf-8", errors="replace") if t.precommit.exists() else None
         if current is not None and PRECOMMIT_MARK not in current:
@@ -361,7 +368,7 @@ def apply_global(ctx: Context, gen: Generated) -> list[str]:
     _backup(ctx, t.agy_cli_settings)
     atomic_write_text(t.agy_cli_settings, _dump(merged["agy_cli"]))
     done.append("Antigravity CLI: ~/.gemini/antigravity-cli/settings.json (deny rules merged)")
-    _record(ctx, agy_deny=gen.agy_rules)
+    _record(ctx, gen, agy_deny=gen.agy_rules)
     return done
 
 
