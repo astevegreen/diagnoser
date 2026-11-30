@@ -34,3 +34,7 @@ What `.worktreeinclude` and the settings do, from the claude-code-guide answer (
 ## From the M0 and M1.0 review (29 Nov 2026)
 
 - [x] **Backup holds the whole archive in memory.** Done 30 Nov 2026 (`fix/backup-streaming`): `backup` streams a tar of each file, read in chunks, through an OS pipe into age's stream encryptor (`pyrage.encrypt_io`). The ciphertext goes to a temporary file on the destination, renamed into place only when both sides finish. No plaintext touches a disk, and memory stays at a few chunks whatever the size.
+
+## From M1.2 digital extract (30 Nov 2026)
+
+- [ ] **A known identity in a test name refuses the whole document.** `extract` scrubs free text, the facility and the clinician, but not `analyte_raw` or units, which the checks match against the page. If a known name or ID lands there, the survivor check refuses to stage the document, and the log names only the kind. Recommend the review page's "Add to scrubber" action (PLAN §4.2) also offer "drop this row", so the owner can clear it without a CLI step.
