@@ -67,6 +67,62 @@ def test_the_streamed_archive_holds_every_file_and_a_true_manifest(keyed, tmp_pa
         assert f["size"] == len(files[f["name"]]) and f["sha256"] == hashlib.sha256(files[f["name"]]).hexdigest()
 
 
+def test_a_file_that_grows_mid_read_is_cut_at_its_size_and_the_manifest_matches(tmp_path):
+    import hashlib
+    import io
+    import json
+    import tarfile
+
+    from diagnoser import backup
+
+    f = tmp_path / "growing.pdf"
+    f.write_bytes(b"a" * 100_000)
+    real_open = open
+
+    class Growing:
+        def __init__(self, fh):
+            self.fh = fh
+
+        def read(self, n=-1):
+            with real_open(f, "ab") as more:
+                more.write(b"b" * 1000)
+            return self.fh.read(n)
+
+    buf = io.BytesIO()
+    orig = backup._Hashing.__init__
+    backup._Hashing.__init__ = lambda self, fh: orig(self, Growing(fh))
+    try:
+        backup.write_tar(buf, [("raw/x/growing.pdf", f)], "desktop")
+    finally:
+        backup._Hashing.__init__ = orig
+    buf.seek(0)
+    with tarfile.open(fileobj=buf) as tar:
+        data = tar.extractfile("raw/x/growing.pdf").read()
+        manifest = json.loads(tar.extractfile("manifest.json").read())
+    assert len(data) == 100_000 and manifest["files"][0]["sha256"] == hashlib.sha256(data).hexdigest()
+
+
+def test_a_file_that_shrinks_mid_read_fails_the_backup(tmp_path):
+    import io
+
+    from diagnoser import backup
+
+    f = tmp_path / "shrinking.pdf"
+    f.write_bytes(b"a" * 100_000)
+    orig = backup._Hashing.read
+
+    def short(self, n=-1):
+        data = orig(self, n)
+        return data[: len(data) // 2]
+
+    backup._Hashing.read = short
+    try:
+        with pytest.raises(OSError):
+            backup.write_tar(io.BytesIO(), [("raw/x/shrinking.pdf", f)], "desktop")
+    finally:
+        backup._Hashing.read = orig
+
+
 def test_a_failure_mid_stream_leaves_no_archive(keyed, tmp_path):
     import pyrage
 

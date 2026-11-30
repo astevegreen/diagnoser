@@ -155,9 +155,14 @@ def encrypt_stream(produce, target: Path, recipients) -> int:
     try:
         with open(tmp, "wb") as fh:
             rfd, wfd = os.pipe()
-            worker = threading.Thread(target=run, args=(wfd,), name="backup-tar", daemon=True)
             r = os.fdopen(rfd, "rb")
-            worker.start()
+            worker = threading.Thread(target=run, args=(wfd,), name="backup-tar", daemon=True)
+            try:
+                worker.start()
+            except BaseException:
+                os.close(wfd)  # the worker never ran, so it can't close its end
+                r.close()
+                raise
             try:
                 pyrage.encrypt_io(r, fh, recipients)
             finally:
