@@ -32,7 +32,7 @@ What `.worktreeinclude` and the settings do, from the claude-code-guide answer (
 
 ## From the M0 and M1.0 review (29 Nov 2026)
 
-- [ ] **Backup holds the whole archive in memory.** `backup` (src/diagnoser/backup.py:93) builds the tar of the raw roots and the data folders in memory, then hands a second copy to `pyrage.encrypt`. That keeps plaintext off the disk, but years of scanned PDFs could exhaust memory. It would fail before writing anything, since the write is atomic. Recommend streaming the tar through an age stream encryptor once a backup passes a few GB, still without plaintext on disk.
+- [x] **Backup holds the whole archive in memory.** Done 30 Nov 2026 (`fix/backup-streaming`): `backup` streams a tar of each file, read in chunks, through an OS pipe into age's stream encryptor (`pyrage.encrypt_io`). The ciphertext goes to a temporary file on the destination, renamed into place only when both sides finish. No plaintext touches a disk, and memory stays at a few chunks whatever the size.
 
 ## From M1.2 digital extract (30 Nov 2026)
 
