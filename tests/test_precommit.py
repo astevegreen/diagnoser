@@ -67,3 +67,46 @@ def test_installed_hook_blocks_a_commit(repo, tmp_path):
     )
     assert proc.returncode != 0
     assert "labs.csv" in proc.stderr
+
+
+# ---- the CI step: the path rule alone over a change's files ---------------------------
+
+
+def test_ci_path_rule_passes_code_and_blocks_data(capsys):
+    from diagnoser.guard.precommit import ci_main
+
+    assert ci_main(b"src/diagnoser/cli.py\0tests/test_cli.py\0") == 0
+    names = "src/ok.py\0verified/pa/0123456789abcdef.json\0docs/scan.pdf\0raw/notes.txt\0Clínica/x.py\0"
+    assert ci_main(names.encode("utf-8")) == 1
+    err = capsys.readouterr().err
+    assert "verified/pa/0123456789abcdef.json: data path (verified/)" in err
+    assert "docs/scan.pdf: data file (.pdf)" in err and "raw/notes.txt: data path (raw/)" in err
+    assert "src/ok.py" not in err and "3 file(s)" in err
+
+
+def test_ci_step_runs_the_path_rule_with_two_commits_of_history():
+    from pathlib import Path
+
+    ci = (Path(__file__).parents[1] / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+    assert "fetch-depth: 2" in ci
+    assert "git diff --name-only -z --diff-filter=ACMRT HEAD^1 HEAD | uv run" in ci
+    assert "diagnoser.guard.precommit --paths" in ci
+
+
+def test_the_module_reads_paths_from_stdin_as_ci_runs_it():
+    import sys
+
+    cmd = [sys.executable, "-m", "diagnoser.guard.precommit", "--paths"]
+    blocked = subprocess.run(cmd, input=b"src/x.py\0verified/x.json\0", capture_output=True)
+    assert blocked.returncode == 1 and b"verified/x.json" in blocked.stderr
+    assert subprocess.run(cmd, input=b"src/x.py\0", capture_output=True).returncode == 0
+
+
+def test_every_tracked_file_passes_the_path_rule():
+    import subprocess
+    from pathlib import Path
+
+    from diagnoser.guard.precommit import check_paths
+
+    out = subprocess.run(["git", "ls-files", "-z"], cwd=Path(__file__).parents[1], capture_output=True, check=True).stdout
+    assert check_paths(out.decode("utf-8").split("\0")) == []
