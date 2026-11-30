@@ -93,6 +93,15 @@ def test_ci_step_runs_the_path_rule_with_two_commits_of_history():
     assert "diagnoser.guard.precommit --paths" in ci
 
 
+def test_the_module_reads_paths_from_stdin_as_ci_runs_it():
+    import sys
+
+    cmd = [sys.executable, "-m", "diagnoser.guard.precommit", "--paths"]
+    blocked = subprocess.run(cmd, input=b"src/x.py\0verified/x.json\0", capture_output=True)
+    assert blocked.returncode == 1 and b"verified/x.json" in blocked.stderr
+    assert subprocess.run(cmd, input=b"src/x.py\0", capture_output=True).returncode == 0
+
+
 def test_every_tracked_file_passes_the_path_rule():
     import subprocess
     from pathlib import Path
