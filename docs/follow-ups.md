@@ -25,7 +25,7 @@ What `.worktreeinclude` and the settings do, from the claude-code-guide answer (
 - [ ] **A Stop gate:** flashcards has none, and root decides on one verify command on 5 Dec.
 - [ ] **`worktree-guard.mjs`**: not part of this port; revisit if parallel sessions start editing the main checkout by mistake.
 - [ ] **A `.githooks` pre-push:** setting `core.hooksPath` would stop `.git/hooks/pre-commit` (the data guard) from running, and CI runs the same tests on every PR. `hookspath-ask.mjs` and the ask rules make any `core.hooksPath` change ask first.
-- [ ] **CI doesn't run the data guard.** `hookspath-ask.mjs` says a bypassed check is "still waiting in CI", but the data `pre-commit` check needs this machine's config, so CI can't run it. A bypass is caught by the reviewer and the PR's privacy check. Recommend a CI step later that runs the path rule (`precommit.path_reason`) over the PR's files.
+- [x] **CI doesn't run the data guard.** Done 30 Nov 2026 (`chore/ci-path-guard`): CI's `test` job runs the path rule (`python -m diagnoser.guard.precommit --paths`) over each change's files. The content rule still needs this machine's config, so only the hook runs it; a content bypass is caught by the reviewer and the PR's privacy check.
 
 ## From the M0 and M1.0 review (29 Nov 2026)
 

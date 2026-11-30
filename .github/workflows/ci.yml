@@ -27,6 +27,9 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
+        with:
+          # Two commits, so HEAD^1 is the base: a pull request's merge commit, or main's last commit.
+          fetch-depth: 2
 
       - name: Install uv
         uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7.6.0
@@ -38,6 +41,12 @@ jobs:
 
       - name: Install dependencies
         run: uv sync --frozen --python 3.12
+
+      # The pre-commit hook needs this machine's config, so CI runs its path rule alone over the
+      # change's files (added, copied, modified, renamed or retyped), to catch a bypassed hook.
+      - name: Data path guard
+        shell: bash
+        run: git diff --name-only -z --diff-filter=ACMRT HEAD^1 HEAD | uv run --frozen --python 3.12 python -m diagnoser.guard.precommit --paths
 
       - name: Run unit tests
         run: uv run --frozen --python 3.12 python -m pytest tests/ -v
