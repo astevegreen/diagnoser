@@ -26,6 +26,13 @@ The event kinds, each under `events/<profile>/`:
 - `regimen_stopped`: `item_id`, `date`, `precision`, `stop_reason`, `side_effect`;
 - `regimen_list_confirmed`: `date`, `items` (the item ids on the list).
 
+A dose change carries the whole new dose (amount, unit and frequency); what
+it leaves out is unknown, not carried over. The period's reason, body site,
+prescriber and source carry over unless the change names a new `source`.
+Periods of one item never overlap: a start must come after the item's last
+stop. Courses are entered in date order; an earlier course found later is
+entered before the later ones are, or as its own item.
+
 `frequency` is structured: `{"per_day": n}`, `{"every_days": n}`, `{"prn": true}`
 or `{"once": true}`, each with an optional free-text `text`.
 
@@ -70,7 +77,7 @@ COUNTS = ("regimen_items", "regimen_periods", "regimen_events_skipped")
 FLARE_DAYS = 30  # "around each flare": a month either side
 
 _ITEM_ID = re.compile(r"it-[0-9a-f]{8,32}")
-_FORMATS = {"day": re.compile(r"\d{4}-\d{2}-\d{2}"), "month": re.compile(r"\d{4}-\d{2}"), "year": re.compile(r"\d{4}")}
+_FORMATS = {"day": re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}"), "month": re.compile(r"[0-9]{4}-[0-9]{2}"), "year": re.compile(r"[0-9]{4}")}
 _MIN, _MAX = "0000-01-01", "9999-12-31"
 
 SCHEMA = f"""
@@ -230,6 +237,7 @@ class Log:
         trial = Log()
         trial.items = {k: dict(v) for k, v in self.items.items()}
         trial.open = {k: dict(v) for k, v in self.open.items()}
+        trial.periods = [dict(p) for p in self.periods]
         trial._apply(profile, ev)
 
     def _item(self, profile, ev: dict) -> dict:
@@ -263,6 +271,9 @@ class Log:
             if item["item_id"] in self.open:
                 raise Skip("the item already has an open period")
             start = check_date(ev.get("date"), ev.get("precision"))
+            last = next((p for p in reversed(self.periods) if p["item_id"] == item["item_id"]), None)
+            if last is not None and bounds(start, ev["precision"])[1] < bounds(last["stop_date"], last["stop_precision"])[0]:
+                raise Skip("the start is before the item's last stop")
             source = ev.get("source") or "self"
             if source not in SOURCES:
                 raise Skip("the source isn't self, record or reconciled")
@@ -286,6 +297,10 @@ class Log:
                 "frequency": check_frequency(ev.get("frequency")), "start_date": day, "start_precision": ev["precision"],
                 "notes": _text(ev, "notes"),
             }
+            if ev.get("source") is not None:
+                if ev["source"] not in SOURCES:
+                    raise Skip("the source isn't self, record or reconciled")
+                nxt["source"] = ev["source"]
             self._close(current, day, ev["precision"], None, False)
             self._open(nxt)
         elif kind == STOPPED:
@@ -301,7 +316,7 @@ class Log:
         elif kind == CONFIRMED:
             check_date(ev.get("date"), "day")
             items = ev.get("items") or []
-            if not isinstance(items, list) or any(self.items.get(str(i), {}).get("profile") != profile for i in items):
+            if not isinstance(items, list) or any(str(i) not in self.items or self.items[str(i)]["profile"] != profile for i in items):
                 raise Skip("the confirmed list names an item outside this profile's log")
             self.confirmed[profile] = {"date": ev["date"], "items": sorted(str(i) for i in items), "ts": ev.get("ts")}
         else:
@@ -342,7 +357,7 @@ _PERIOD_COLS = (
 def apply(conn: sqlite3.Connection) -> dict[str, int]:
     """Fill the regimen tables from the events in the cache."""
     rows = conn.execute(
-        f"SELECT profile_id, payload FROM events WHERE kind IN ({', '.join('?' * len(EVENT_KINDS))}) ORDER BY ts, day, machine, seq",
+        f"SELECT profile_id, payload FROM events WHERE kind IN ({', '.join('?' * len(EVENT_KINDS))}) ORDER BY ts, day, machine, seq, id",
         EVENT_KINDS,
     ).fetchall()
     log = replay([(pid, json.loads(payload)) for pid, payload in rows])

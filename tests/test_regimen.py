@@ -117,12 +117,29 @@ def test_regimen_near_takes_the_year_before_onset_and_each_flare(mfx, conn):
     (regimen.ADDED, {"item_id": "bad", "name": "x", "item_kind": "rx"}),
     (regimen.CHANGED, {"item_id": VITD, "date": "2025-01-01", "precision": "day", "frequency": {"per_day": 1, "prn": True}}),
     (regimen.CHANGED, {"item_id": VITD, "date": "2025-01-01", "precision": "day", "dose_amount": "a lot"}),
+    (regimen.STARTED, {"item_id": STATIN, "date": "2020", "precision": "year"}),  # overlaps the stopped course
+    (regimen.STOPPED, {"item_id": VITD, "date": "2023-02-29", "precision": "day"}),  # not a leap year
+    (regimen.STOPPED, {"item_id": VITD, "date": "２０２４", "precision": "year"}),  # digits must be ASCII
+    (regimen.CHANGED, {"item_id": VITD, "date": "2025-01-01", "precision": "day", "source": "agent"}),
 ])
 def test_an_event_that_doesnt_fit_is_skipped_and_counted(fx, kind, fields):
     _log(fx)
     _ev(fx, kind, "2026-02-01T00:00:00Z", **fields)
     counts, _ = run_rebuild(fx.ctx, fx.cfg)
     assert counts["regimen_events_skipped"] == 1 and counts["regimen_periods"] == 4
+
+
+def test_a_restart_after_the_last_stop_opens_a_new_period(fx):
+    _log(fx)
+    _ev(fx, regimen.STARTED, "2026-02-01T00:00:00Z", item_id=STATIN, date="2024-09", precision="month", dose_amount=5, dose_unit="mg")
+    _ev(fx, regimen.STOPPED, "2026-02-01T00:01:00Z", item_id=VITD, date="2024-02-29", precision="day")  # a real leap day
+    counts, _ = run_rebuild(fx.ctx, fx.cfg)
+    assert (counts["regimen_periods"], counts["regimen_events_skipped"]) == (5, 0)
+
+
+def test_regimen_near_an_onset_on_a_leap_day(mfx, conn):
+    leap = regimen.regimen_near(conn, "pa", "2024-02-29")  # the window starts 2023-02-28
+    assert _names(leap) == [("Atorvastatin", 10.0), ("Vitamin D3 + K2", 1000.0)]
 
 
 def test_another_profiles_item_cannot_be_changed(fx):
@@ -162,8 +179,9 @@ def test_list_confirmed_is_kept_per_profile():
         ("pa", {"kind": regimen.ADDED, "item_id": VITD, "name": "D3", "item_kind": "vitamin"}),
         ("pa", {"kind": regimen.CONFIRMED, "date": "2026-01-02", "items": [VITD], "ts": "t"}),
         ("pb", {"kind": regimen.CONFIRMED, "date": "2026-01-02", "items": [VITD]}),  # not pb's item
+        (None, {"kind": regimen.CONFIRMED, "date": "2026-01-02", "items": ["it-00000000000000ff"]}),  # unknown item, unknown profile
     ])
-    assert log.confirmed == {"pa": {"date": "2026-01-02", "items": [VITD], "ts": "t"}} and log.skipped == 1
+    assert log.confirmed == {"pa": {"date": "2026-01-02", "items": [VITD], "ts": "t"}} and log.skipped == 2
 
 
 def test_the_empty_tables_for_later_steps_exist(conn):

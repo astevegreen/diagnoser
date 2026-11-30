@@ -42,7 +42,7 @@ def _target(ev: dict) -> tuple[str, int] | None:
 def apply(conn: sqlite3.Connection) -> dict[str, int]:
     """Set each closed follow-up's status from the events in the cache; the last event per follow-up wins."""
     last: dict[tuple[str, int], dict] = {}
-    for (payload,) in conn.execute("SELECT payload FROM events WHERE kind = ? ORDER BY ts, day, machine, seq", (KIND,)):
+    for (payload,) in conn.execute("SELECT payload FROM events WHERE kind = ? ORDER BY ts, day, machine, seq, id", (KIND,)):
         ev = json.loads(payload)
         target = _target(ev)
         if target:
