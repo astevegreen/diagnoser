@@ -56,8 +56,10 @@ PAUSE = 0.3  # openFDA allows 240 requests a minute without a key
 # Medical: the owner fills it (docs/follow-ups.md). Empty means those sections are left out.
 BODY_SYSTEM_TERMS: dict[str, tuple[str, ...]] = {}
 
-_CYP = re.compile(r"\bCYP\s?(\d[A-Z]\d{1,2})\b", re.I)
-_SUBSECTION = re.compile(r"(?=\b\d{1,2}\.\d{1,2}\s+[A-Z])")
+# "CYP2C19", "CYP 3A4", "CYP3A" (a family), and lists such as "CYP2C9/2C19".
+_CYP = re.compile(r"\bCYP\s?(\d[A-Z]\d{0,2}(?:\s?/\s?(?:CYP)?\d[A-Z]\d{0,2})*)(?![A-Za-z0-9])", re.I)
+# A numbered subsection heading, as "7.2 Warfarin"; `_heading_starts` decides where one can start.
+_SUBSECTION = re.compile(r"(?<!\S)\d{1,2}\.\d{1,2}\s+[A-Z]")
 
 
 class Labels(Protocol):
@@ -162,11 +164,23 @@ def paragraphs(texts: list[str]) -> list[str]:
     out = []
     for text in texts:
         for line in re.split(r"\n\s*\n|\n", text):
-            for part in _SUBSECTION.split(line):
-                part = " ".join(part.split())
+            cuts = [0, *_heading_starts(line), len(line)]
+            for a, b in zip(cuts, cuts[1:]):
+                part = " ".join(line[a:b].split())
                 if part:
                     out.append(part)
     return out
+
+
+def _heading_starts(line: str) -> list[int]:
+    """Where numbered subsections start: at a sentence end or after an all-caps heading, not mid-sentence ("rose 1.5 Fold")."""
+    starts = []
+    for m in _SUBSECTION.finditer(line):
+        before = line[: m.start()].rstrip()
+        last = before.split()[-1] if before.split() else ""
+        if m.start() and (not before or before[-1] in ".:;)" or (len(last) > 1 and last.isupper())):
+            starts.append(m.start())
+    return starts
 
 
 def _cap(p: str) -> str:
@@ -179,7 +193,16 @@ def _names(text: str, terms: list[str]) -> bool:
 
 
 def _cyps(text: str) -> set[str]:
-    return {f"CYP{m.upper()}" for m in _CYP.findall(text)}
+    out = set()
+    for m in _CYP.findall(text):
+        for part in re.split(r"\s?/\s?", m.upper()):
+            out.add("CYP" + part.removeprefix("CYP"))
+    return out
+
+
+def _cyp_hit(text: str, genes: set[str]) -> bool:
+    """A named enzyme is one of the genes, or a family that holds one ("CYP3A" holds CYP3A5)."""
+    return any(g == c or (c[-1].isalpha() and g.startswith(c)) for c in _cyps(text) for g in genes)
 
 
 def excerpt(label: dict, others: list[str], cyp_genes: list[str], body_system: str | None = None) -> dict:
@@ -188,7 +211,7 @@ def excerpt(label: dict, others: list[str], cyp_genes: list[str], body_system: s
     genes = {g.upper() for g in cyp_genes if g.upper().startswith("CYP")}
     kept = []
     for p in paragraphs(label.get("drug_interactions", [])):
-        if _names(p, others) or (_cyps(p) & genes):
+        if _names(p, others) or _cyp_hit(p, genes):
             kept.append(_cap(p))
     out["drug_interactions"] = kept[:MAX_PARAGRAPHS]
     out["drug_interactions_more"] = max(0, len(kept) - MAX_PARAGRAPHS)

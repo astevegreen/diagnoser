@@ -169,3 +169,44 @@ def test_import_without_refs_fetches_no_label(fx, run, monkeypatch):
 
 def test_the_allowlist_text_is_fixed():
     assert "test name" not in cli.ALLOWLIST["label"][1]
+
+
+def test_recent_means_stopped_within_ninety_days(fx):
+    import sqlite3
+
+    from diagnoser.rebuild import build
+
+    _add(fx, "pb", "it-00000000000000c1", "Main", ["clopidogrel"])
+    _add(fx, "pb", "it-00000000000000c2", "Inside", ["examplestatin"], start="2026-01-01", stop="2026-10-15")  # 46 days before
+    _add(fx, "pb", "it-00000000000000c3", "Outside", ["warfarin"], start="2026-01-01", stop="2026-08-01")  # 121 days before
+    _add(fx, "pb", "it-00000000000000c4", "Month", ["gemfibrozil"], start="2026-01-01", stop="2026-09")  # a month stop in the window's month
+    _add(fx, "pa", "it-00000000000000c5", "Other profile", ["omeprazole"])
+    conn = sqlite3.connect(":memory:")
+    build(conn, fx.data_root)
+    ctx = labels.item_context(conn, "it-00000000000000c1", today="2026-11-30")
+    assert ctx["others"] == ["examplestatin", "gemfibrozil"]
+    assert labels.item_context(conn, "it-ffffffffffffffff") is None
+
+
+def test_cyp_families_and_lists_match():
+    para = ["7 DRUG INTERACTIONS 7.1 Strong CYP3A inhibitors raise levels. 7.2 Moderate CYP2C9/2C19 inhibitors lower them."]
+    assert len(labels.excerpt({"drug_interactions": para}, [], ["CYP3A5"])["drug_interactions"]) == 1
+    assert len(labels.excerpt({"drug_interactions": para}, [], ["CYP2C19"])["drug_interactions"]) == 1
+    assert labels.excerpt({"drug_interactions": para}, [], ["CYP2D6"])["drug_interactions"] == []
+
+
+def test_a_number_mid_sentence_doesnt_split_a_paragraph():
+    text = ["7.1 Examplestatin Exposure increased 1.5 Fold with it. 7.2 Warfarin Another one."]
+    assert labels.paragraphs(text) == ["7.1 Examplestatin Exposure increased 1.5 Fold with it.", "7.2 Warfarin Another one."]
+
+
+def test_the_label_output_scrubs_a_planted_name(fx, run):
+    planted = sorted(fx.planted)[0]
+    _add(fx, "pb", "it-00000000000000d1", f"{planted} pill", ["clopidogrel"])
+    client, _ = _client()
+    labels.refresh(fx.data_root, client, ["clopidogrel"], pause=0)
+    confirm_settings(fx)
+    run(fx.ctx, "rebuild")
+    code, out, err = run(fx.ctx, "label", "it-00000000000000d1")
+    assert code == 0, err
+    assert planted.lower() not in (out + err).lower()
