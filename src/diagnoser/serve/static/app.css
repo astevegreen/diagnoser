@@ -37,3 +37,25 @@ select { font: inherit; padding: 2px 4px; background: var(--card); color: var(--
 summary { cursor: pointer; margin-bottom: 8px; }
 footer { margin-top: 24px; display: flex; gap: 16px; align-items: center; flex-wrap: wrap; }
 footer p { margin: 0; }
+main.wide { max-width: 1400px; }
+.review { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px; align-items: start; }
+.review > section { margin: 0; }
+.pages { position: sticky; top: 8px; max-height: calc(100vh - 16px); overflow: auto; }
+.pages img { width: 100%; height: auto; border: 1px solid var(--line); background: #fff; }
+.pages figure { margin: 0 0 12px; }
+.fields input:not([type=checkbox]) { font: inherit; width: 100%; padding: 3px 6px; background: var(--card); color: var(--fg); border: 1px solid var(--line); border-radius: 4px; }
+.fields input:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
+.fields label { margin: 4px 0; }
+.pair { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+fieldset.lab { border: 1px solid var(--line); border-radius: 6px; margin: 8px 0; padding: 6px 10px 8px; }
+fieldset.lab legend { padding: 0 4px; color: var(--muted); }
+fieldset.flagged { border: 2px solid var(--warn-fg); background: var(--warn-bg); }
+fieldset.flagged legend { color: var(--warn-fg); font-weight: 600; }
+.checks { margin: 0 0 4px; padding-left: 20px; color: var(--warn-fg); }
+.grid { display: grid; grid-template-columns: 2fr 1fr 1fr 1.4fr 0.6fr 1.4fr; gap: 6px; }
+label.drop { font-size: 0.9rem; color: var(--muted); }
+@media (max-width: 900px) {
+  .review { grid-template-columns: 1fr; }
+  .pages { position: static; max-height: none; }
+  .grid { grid-template-columns: 1fr 1fr; }
+}

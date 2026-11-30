@@ -80,6 +80,16 @@
   <p><a href="/inventory">Open the inventory</a></p>
 </section>
 
+<section id="review">
+  <h2>Review</h2>
+  {% if review_waiting %}
+  <p>{{ review_waiting }} staged document(s) wait for you to verify them.</p>
+  {% else %}
+  <p class="muted">No staged documents wait for review.</p>
+  {% endif %}
+  <p><a href="/review">Open the review</a></p>
+</section>
+
 <section id="profiles">
   <h2>Profiles</h2>
   {% if profiles %}

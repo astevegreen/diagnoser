@@ -10,7 +10,8 @@ Protections, all checked on every request:
 
 Owner-only actions live here, never in the CLI:
 - confirming the agent data settings (the settings gate), and revoking that confirmation;
-- M1.0: assigning a profile to each document in a raw root that mixes people.
+- M1.0: assigning a profile to each document in a raw root that mixes people;
+- M1: reviewing and verifying staged documents (review.py), one per screen.
 
 The inventory screen shows file names, because this page is the one place
 real names may appear (PLAN §4.2).
@@ -36,7 +37,7 @@ from jinja2 import Environment, FileSystemLoader, select_autoescape
 from diagnoser import gates
 from diagnoser.config import ConfigError, Context
 from diagnoser.errors import UserError
-from diagnoser.layout import DOC_ID, check_layout
+from diagnoser.layout import DOC_ID, PROFILE, check_layout
 
 COOKIE = "diagnoser_session"
 TOKEN_TTL_SECONDS = 60
@@ -54,8 +55,11 @@ MESSAGES = {
     "noconfig": ("warn", "This machine has no config yet. Run `uv run diagnoser init <data root>` first."),
     "assigned": ("ok", "Saved. Run `uv run diagnoser inventory` again any time; it keeps these choices."),
     "unchanged": ("warn", "Nothing changed."),
+    "draft": ("ok", "Draft saved. It opens here next time, on either machine."),
+    "verified": ("ok", "Verified. The document moved to verified/; here is the next one."),
 }
 _DOC_FIELD = re.compile(rf"doc-({DOC_ID})")
+_REVIEW_DOC = re.compile(rf"({PROFILE})/({DOC_ID})")
 
 
 @dataclass
@@ -158,6 +162,7 @@ def page_model(state: ServeState) -> dict:
         cfg, cfg_error = None, str(exc)
     model: dict = {
         "mode": state.mode, "cfg": cfg, "cfg_error": cfg_error, "enc": None, "layout": None, "profiles": [], "inv": None,
+        "review_waiting": 0,
     }
     if cfg is not None:
         model["enc"] = gates.encryption_status(ctx, cfg)
@@ -165,6 +170,9 @@ def page_model(state: ServeState) -> dict:
             model["layout"] = check_layout(cfg.data_root)
             model["profiles"] = _profiles(cfg.data_root)
             model["inv"] = inventory_model(cfg, listings=False)
+            from diagnoser import review
+
+            model["review_waiting"] = len(review.queue(cfg.data_root))
     return model
 
 
@@ -316,6 +324,68 @@ def create_app(state: ServeState) -> FastAPI:
         except UserError:
             return RedirectResponse("/inventory", status_code=303)
         return RedirectResponse(f"/inventory?msg={'assigned' if changed else 'unchanged'}", status_code=303)
+
+    @app.get("/review")
+    async def review_next(msg: str = ""):
+        from diagnoser import review
+
+        cfg = _load(state)
+        q = review.queue(cfg.data_root) if cfg is not None and cfg.data_root else []
+        if q:
+            suffix = f"?msg={msg}" if msg in MESSAGES else ""
+            return RedirectResponse(f"/review/{q[0][0]}/{q[0][1]}{suffix}", status_code=303)
+        return _render("review_done.html", mode=state.mode, cfg=cfg, message=MESSAGES.get(msg))
+
+    @app.get("/review/{profile}/{doc_id}")
+    async def review_doc(profile: str, doc_id: str, msg: str = ""):
+        from diagnoser import review
+
+        cfg = _load(state)
+        if cfg is None or not cfg.data_root or not _REVIEW_DOC.fullmatch(f"{profile}/{doc_id}"):
+            return RedirectResponse("/review", status_code=303)
+        try:
+            model = review.screen(cfg.data_root, profile, doc_id)
+        except UserError:
+            return RedirectResponse("/review", status_code=303)
+        return _render("review.html", mode=state.mode, message=MESSAGES.get(msg), error=None, **model)
+
+    @app.post("/review/{profile}/{doc_id}")
+    async def review_save(profile: str, doc_id: str, request: Request):
+        from diagnoser import review
+
+        cfg = _load(state)
+        if cfg is None or not cfg.data_root or not _REVIEW_DOC.fullmatch(f"{profile}/{doc_id}"):
+            return RedirectResponse("/review", status_code=303)
+        form = {k: v for k, v in (await request.form()).multi_items() if isinstance(v, str)}
+        try:
+            if form.get("action") == "verify":
+                review.verify(cfg.data_root, profile, doc_id, form, cfg.machine_id)
+                return RedirectResponse("/review?msg=verified", status_code=303)
+            review.save_draft(cfg.data_root, profile, doc_id, form)
+        except (UserError, OSError) as exc:
+            # Keep what was typed, and show the screen again with the reason (rendered here, never put in a URL).
+            # An OSError's text can hold a path, so it gets a fixed message.
+            reason = str(exc) if isinstance(exc, UserError) else "a file couldn't be written, so nothing was verified; try again"
+            try:
+                review.save_draft(cfg.data_root, profile, doc_id, form)
+                model = review.screen(cfg.data_root, profile, doc_id)
+            except UserError:
+                return RedirectResponse("/review", status_code=303)
+            return _render("review.html", 422, mode=state.mode, message=None, error=reason, **model)
+        return RedirectResponse(f"/review/{profile}/{doc_id}?msg=draft", status_code=303)
+
+    @app.get("/review/{profile}/{doc_id}/page/{n}.png")
+    async def review_page_image(profile: str, doc_id: str, n: int):
+        from diagnoser import review
+
+        cfg = _load(state)
+        if cfg is None or not cfg.data_root or not _REVIEW_DOC.fullmatch(f"{profile}/{doc_id}") or not review.is_staged(cfg.data_root, profile, doc_id):
+            return PlainTextResponse("Not found.", status_code=404)
+        try:
+            png = review.page_png(cfg, doc_id, n)
+        except UserError as exc:
+            return PlainTextResponse(str(exc), status_code=404)
+        return Response(png, media_type="image/png")
 
     @app.get("/static/app.css")
     async def css():

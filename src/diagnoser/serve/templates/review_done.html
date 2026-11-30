@@ -1,0 +1,20 @@
+{% extends "base.html" %}
+{% block title %}Review · Diagnoser{% endblock %}
+{% block body %}
+<header>
+  <p><a href="/">← Diagnoser</a></p>
+  <h1>Review</h1>
+  {% if mode == "fixtures" %}
+  <p class="banner fixtures">Synthetic fixtures: every name and number on this page is invented. No real data is open.</p>
+  {% endif %}
+</header>
+{% if message %}<p class="banner {{ message[0] }}">{{ message[1] }}</p>{% endif %}
+<section>
+  {% if not cfg %}
+  <p class="banner warn">This machine has no config yet. Run <code>uv run diagnoser init &lt;data root&gt;</code> in a terminal.</p>
+  {% else %}
+  <p class="banner ok">Nothing is waiting: every staged document is verified.</p>
+  <p class="muted">Documents reach this screen after <code>uv run diagnoser extract</code> stages them.</p>
+  {% endif %}
+</section>
+{% endblock %}
