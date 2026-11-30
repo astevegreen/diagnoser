@@ -12,6 +12,9 @@ from diagnoser.errors import UserError
 from diagnoser.transcribe import FakeTranscriber, GeminiTranscriber, PageInput, TranscribeRequest, transcribe_cached
 
 # Pinned: change the prompt or the schema, bump PROMPT_VERSION, then update both lines.
+# A failure after only a dependency update (pydantic renders the same schema differently)
+# means re-pin under the same version: what Gemini is asked hasn't changed, and a bump
+# would pay to re-extract every document.
 PINNED = {"extract-1": "c7bd5b35e6bdff570dd6425a621bc51b8060490317d1cef571a0b356cd9e0c65"}
 
 SHA = "ab" * 32
