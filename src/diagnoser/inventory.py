@@ -575,7 +575,7 @@ def summary_lines(rep: ScanReport) -> list[str]:
             f"  Skipped: {len(rep.unreadable_files)} unreadable, {len(rep.links)} link(s), {len(rep.tmp_files)} temporary file(s)."
         )
     if rep.excludes:
-        hint = "" if rep.excluded or rep.dropped else " None matched; check the paths with diagnoser doctor."
+        hint = "" if rep.excluded or rep.dropped else " None matched; check the paths with `uv run diagnoser doctor`."
         out.append(
             f"  Excluded: {rep.excludes} path(s) in machine.toml; {rep.excluded} folder(s) or file(s) skipped, "
             f"{rep.dropped} earlier entr(ies) removed.{hint}"

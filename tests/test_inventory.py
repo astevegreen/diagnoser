@@ -240,7 +240,7 @@ def test_a_copy_outside_the_excluded_folder_keeps_the_document(fx):
 def test_an_exclude_that_matches_nothing_says_so(fx):
     fx.cfg.exclude = [fx.cfg.raw_roots["pa1"] / "no such folder"]
     lines = inventory.summary_lines(_scan(fx))
-    assert any("None matched; check the paths with diagnoser doctor." in line for line in lines)
+    assert any("None matched; check the paths with `uv run diagnoser doctor`." in line for line in lines)
 
 
 def test_an_exclude_path_must_be_absolute():
