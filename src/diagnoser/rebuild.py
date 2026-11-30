@@ -15,6 +15,7 @@ import sqlite3
 import tomllib
 from pathlib import Path
 
+from diagnoser import genome
 from diagnoser.config import Context, MachineConfig
 from diagnoser.errors import UserError
 from diagnoser.inventory import Inventory, profile_of, root_owners
@@ -23,7 +24,7 @@ from diagnoser.paths import tmp_name
 from diagnoser.records import RECORD_COLUMNS, check_document, load_records
 from diagnoser.records import SCHEMA as RECORDS_SCHEMA
 
-SCHEMA_VERSION = "m1-records"
+SCHEMA_VERSION = "m2-pgx"
 
 SCHEMA = """
 CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -80,7 +81,7 @@ def _canon_json(obj) -> str:
 
 
 def build(conn: sqlite3.Connection, root: Path) -> dict[str, int]:
-    conn.executescript(SCHEMA + RECORDS_SCHEMA)
+    conn.executescript(SCHEMA + RECORDS_SCHEMA + genome.SCHEMA)
     conn.execute("INSERT INTO meta VALUES ('schema_version', ?)", (SCHEMA_VERSION,))
 
     profiles_path = root / "private" / "profiles.toml"
@@ -132,6 +133,7 @@ def build(conn: sqlite3.Connection, root: Path) -> dict[str, int]:
         got = load_records(conn, doc_id, ids.get(docs[doc_id]["profile"]), records[doc_id])
         for table, n in got.items():
             n_records[table] += n
+    n_records |= genome.load(conn, root, ids)
 
     n_events = 0
     for rel, path in iter_files(root / "events"):
