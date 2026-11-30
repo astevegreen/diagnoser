@@ -540,8 +540,54 @@ def build_fixtures(base: Path, *, machine_id: str = "desktop", portable: bool = 
     return fx
 
 
+# What the review demo's fake transcriber "reads" from two digital fixtures. The
+# letterhead panel comes back with AST and ALT swapped, so the review screen has a
+# disagreement to show; the spouse's report comes back right.
+_DEMO_PANEL = [
+    {"page": 1, "analyte": "AST", "value": "44", "unit": "U/L", "ref_range": "10-40"},
+    {"page": 1, "analyte": "ALT", "value": "31", "unit": "U/L", "ref_range": "7-56"},
+    {"page": 1, "analyte": "Alkaline phosphatase", "value": "82", "unit": "U/L", "ref_range": "44-147"},
+    {"page": 1, "analyte": "Creatinine", "value": "0.98", "unit": "mg/dL", "ref_range": "0.74-1.35"},
+    {"page": 1, "analyte": "Glucose, fasting", "value": "91", "unit": "mg/dL", "ref_range": "70-99"},
+]
+_DEMO_LABS = [
+    {"page": 1, "analyte": "Hemoglobin A1c", "value": "5.4", "unit": "%", "ref_range": "4.0-5.6"},
+    {"page": 1, "analyte": "LDL cholesterol", "value": "112", "unit": "mg/dL", "ref_range": "<100", "flag": "H"},
+    {"page": 1, "analyte": "TSH", "value": "2.1", "unit": "mIU/L", "ref_range": "0.4-4.0"},
+]
+DEMO_RECORDINGS = {
+    "letterhead": {"doc_type": "lab_panel", "doc_date": "2025-03-14", "lab_results": _DEMO_PANEL},
+    "spouse": {"doc_type": "lab_report", "doc_date": "2025-03-14", "lab_results": _DEMO_LABS},
+}
+
+
+class _NoWordsEngine:
+    """A local OCR engine that reads nothing: the demo stages only digital PDFs, which never reach it."""
+
+    name = "no-words"
+
+    def version(self) -> str:
+        return "0"
+
+    def read(self, png) -> list:
+        return []
+
+
+def stage_review_demo(fx: Fixture) -> list[str]:
+    """Stage the demo documents through a fake transcriber, as `extract` would. Returns their doc_ids."""
+    from diagnoser import extract
+    from diagnoser.inventory import sha256_file
+    from diagnoser.transcribe import FakeTranscriber
+
+    replies = {sha256_file(fx.files[k]): v for k, v in DEMO_RECORDINGS.items()}
+    ids = [sha256_file(fx.files[k])[:16] for k in DEMO_RECORDINGS]
+    extract.run_extract(fx.cfg, FakeTranscriber(replies), ids, engine=_NoWordsEngine())
+    return ids
+
+
 def demo_fixtures(base: Path) -> Fixture:
-    """The fixtures as `serve --fixtures` shows them: inventoried, with the exports dropped into inbox/."""
+    """The fixtures as `serve --fixtures` shows them: inventoried, the exports dropped into inbox/,
+    and two documents staged for the review screen."""
     import shutil
 
     from diagnoser import inventory
@@ -551,4 +597,5 @@ def demo_fixtures(base: Path) -> Fixture:
         shutil.copy2(fx.files[key], fx.data_root / "inbox" / fx.files[key].name)
     rep = inventory.scan(fx.cfg)
     inventory.write(fx.cfg, rep.inventory)
+    stage_review_demo(fx)
     return fx
