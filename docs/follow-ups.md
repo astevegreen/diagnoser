@@ -73,3 +73,7 @@ What `.worktreeinclude` and the settings do, from the claude-code-guide answer (
 
 - [x] **RxNorm for regimen items.** Done in the same PR once `feat/regimen-schema` merged: `pending_names` includes each item's ingredients, and `rebuild` fills their `rxcui` in `rxcui_ingredients` from the cache.
 - [ ] **The first real `import --refs`** sends drug names to RxNav (PLAN §5.2 allows names only). The tests replay hand-written responses in RxNav's documented shape. Check the first real lookups resolve as expected (an ingredient to itself, a product to its ingredients) before relying on the codes.
+
+## From M2a medication strip (30 Nov 2026)
+
+- [ ] **Highlight signal-table pairs on the strip** (PLAN §5.2, M2b). `trends.SIGNALS` (LOINC to ingredient names) colours an item's bars on that test's chart; it is empty because the curated signal table, with a source cited per entry, is medical and the owner's. Fill it from that table when M2b builds it.
