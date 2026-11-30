@@ -11,6 +11,10 @@ Blocked:
 
 Synthetic fixtures are generated at test time, so nothing is exempt.
 `git commit --no-verify` skips it; that is the owner's call.
+
+CI runs the path rule alone (`--paths`, NUL-separated names on stdin) over
+each change's files, so a bypassed hook is still caught there. The content
+rule needs this machine's config, so only the hook runs it.
 """
 
 from __future__ import annotations
@@ -87,8 +91,27 @@ def check_staged(repo: Path, needles) -> list[tuple[str, str]]:
     return blocked
 
 
-def main() -> int:
+def check_paths(paths: list[str]) -> list[tuple[str, str]]:
+    """The path rule over a list of repo-relative paths: (path, reason) for each blocked one."""
+    return [(p, r) for p in paths if p and (r := path_reason(p))]
+
+
+def ci_main(stdin: bytes) -> int:
+    """`--paths`: the path rule over NUL-separated names, as `git diff --name-only -z` prints them."""
+    blocked = check_paths(stdin.decode("utf-8", errors="replace").split("\0"))
+    for path, reason in blocked:
+        sys.stderr.write(f"blocked: {path}: {reason}\n")
+    if blocked:
+        sys.stderr.write(f"The data path guard blocked {len(blocked)} file(s) (diagnoser.guard.precommit).\n")
+    return 1 if blocked else 0
+
+
+def main(argv: list[str] | None = None) -> int:
     from diagnoser.config import Context
+
+    argv = sys.argv[1:] if argv is None else argv
+    if argv == ["--paths"]:
+        return ci_main(sys.stdin.buffer.read())
 
     ctx = Context.discover()
     # git runs the hook from the top of the work tree being committed.
