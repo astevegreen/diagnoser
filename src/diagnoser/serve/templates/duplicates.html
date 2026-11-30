@@ -1,0 +1,76 @@
+{% extends "base.html" %}
+{% block title %}Duplicates · Diagnoser{% endblock %}
+{% macro result(r) -%}
+<code>{{ r.doc_id }}</code> {{ (r.source_kind or "") | replace("_", " ") }}{% if r.doc_type %}, {{ r.doc_type | replace("_", " ") }}{% endif %}: {{ r.analyte_raw }} {{ r.value_raw }} {{ r.unit_raw or "" }}
+{%- endmacro %}
+{% block body %}
+<header>
+  <p><a href="/">← Diagnoser</a></p>
+  <h1>Duplicates</h1>
+  {% if mode == "fixtures" %}
+  <p class="banner fixtures">Synthetic fixtures: every name and number on this page is invented. No real data is open.</p>
+  {% endif %}
+  {% if cache and profiles | length > 1 %}
+  <p>Profile:{% for p in profiles %} {% if p == profile %}<strong><code>{{ p }}</code></strong>{% else %}<a href="/duplicates?profile={{ p }}"><code>{{ p }}</code></a>{% endif %}{% endfor %}</p>
+  {% endif %}
+</header>
+{% if message %}<p class="banner {{ message[0] }}">{{ message[1] }}</p>{% endif %}
+{% if error %}<p class="banner fail" role="alert">Not saved: {{ error }}.</p>{% endif %}
+
+{% if not cache %}
+<section><p class="banner warn">There is no cache yet. Run <code>uv run diagnoser rebuild</code> in a terminal, then reload this page.</p></section>
+{% else %}
+<section id="groups">
+  <h2>Counted once</h2>
+  {% if groups %}
+  <p class="muted">Each group is one result that several documents carry; the trend charts draw the kept copy. As of the last rebuild.</p>
+  {% for g in groups %}
+  {% set members = [g.canonical] + g.copies %}
+  <h3>{{ g.canonical.day }} · LOINC {{ g.canonical.loinc }}</h3>
+  <ul>
+    {% for r in members %}
+    <li>{{ result(r) }}{% if loop.first %} <strong>kept</strong>{% endif %}
+      {% if not loop.first %}
+      <form method="post" action="/duplicates/{{ profile }}" class="inline">
+        <input type="hidden" name="decision" value="same"><input type="hidden" name="a" value="{{ r.ref }}">
+        {% for o in members if o.ref != r.ref %}<input type="hidden" name="b" value="{{ o.ref }}">{% endfor %}
+        <button type="submit" class="secondary">Keep this one</button>
+      </form>
+      <form method="post" action="/duplicates/{{ profile }}" class="inline">
+        <input type="hidden" name="decision" value="separate"><input type="hidden" name="a" value="{{ g.canonical.ref }}"><input type="hidden" name="b" value="{{ r.ref }}">
+        <button type="submit" class="secondary">Not the same result</button>
+      </form>
+      {% endif %}
+    </li>
+    {% endfor %}
+  </ul>
+  {% endfor %}
+  {% else %}
+  <p class="muted">No result is counted once for several documents.</p>
+  {% endif %}
+</section>
+
+<section id="near">
+  <h2>Near misses</h2>
+  {% if near %}
+  <p class="muted">The same test on the same day in two documents, counted twice: the values differ, or you kept them apart. If they are one result, keep one.</p>
+  <ul>
+    {% for a, b in near %}
+    <li>{{ a.day }} · LOINC {{ a.loinc }}<br>{{ result(a) }}<br>{{ result(b) }}<br>
+      <form method="post" action="/duplicates/{{ profile }}" class="inline">
+        <input type="hidden" name="decision" value="same"><input type="hidden" name="a" value="{{ a.ref }}"><input type="hidden" name="b" value="{{ b.ref }}">
+        <button type="submit" class="secondary">Same, keep the first</button>
+      </form>
+      <form method="post" action="/duplicates/{{ profile }}" class="inline">
+        <input type="hidden" name="decision" value="same"><input type="hidden" name="a" value="{{ b.ref }}"><input type="hidden" name="b" value="{{ a.ref }}">
+        <button type="submit" class="secondary">Same, keep the second</button>
+      </form>
+    </li>
+    {% endfor %}
+  </ul>
+  {% else %}
+  <p class="muted">None.</p>
+  {% endif %}
+</section>
+{% endif %}
+{% endblock %}

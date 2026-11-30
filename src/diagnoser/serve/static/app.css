@@ -59,3 +59,5 @@ label.drop { font-size: 0.9rem; color: var(--muted); }
   .pages { position: static; max-height: none; }
   .grid { grid-template-columns: 1fr 1fr; }
 }
+form.inline { display: inline; margin: 0; }
+form.inline button { padding: 2px 8px; font-size: 0.9rem; }

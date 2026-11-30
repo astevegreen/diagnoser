@@ -1,0 +1,151 @@
+"""The de-dup override on the page (PLAN §5.1 `duplicate_of`; an owner action, §4.5)."""
+
+import json
+import shutil
+import sqlite3
+
+import pytest
+from fastapi.testclient import TestClient
+
+from diagnoser import dedup, fhir, trends
+from diagnoser.inventory import sha256_file
+from diagnoser.rebuild import run_rebuild
+from diagnoser.serve.app import ServeState, create_app
+
+PORT = 8774
+ORIGIN = f"http://127.0.0.1:{PORT}"
+POST = {"Origin": ORIGIN}
+NOTE = "c" * 16
+A1C = "4548-4"
+
+
+@pytest.fixture
+def dfx(fx):
+    """The vendor report and its FHIR copy (A1c and LDL joined), plus a visit note with a different A1c the same day."""
+    shutil.copy2(fx.files["fhir_bundle"], fx.data_root / "inbox" / "health-records.json")
+    assert fhir.run_import(fx.data_root, "desktop", today="2026-11-30").imported == 1
+    note = {"doc_id": NOTE, "source_kind": "digital", "doc_type": "visit_note", "doc_date": "2025-03-14", "pages": 1,
+            "lab_results": [{"page": 1, "collected_at": "2025-03-14", "analyte_raw": "Hemoglobin A1c", "value_raw": "5.9",
+                             "value_num": 5.9, "unit_raw": "%"}]}
+    (fx.data_root / "verified" / "pa" / f"{NOTE}.json").write_text(json.dumps(note), encoding="utf-8")
+    run_rebuild(fx.ctx, fx.cfg)
+    return fx
+
+
+def _client(fx):
+    return TestClient(create_app(ServeState(ctx=fx.ctx, port=PORT, mode="fixtures")), base_url=ORIGIN, follow_redirects=False)
+
+
+def _vendor(fx):
+    return sha256_file(fx.files["digital"])[:16]
+
+
+def _model(fx, profile="pa"):
+    conn = trends.open_cache(fx.ctx.cache_db)
+    try:
+        return dedup.page_model(conn, profile)
+    finally:
+        conn.close()
+
+
+def _a1c_canon(fx):
+    conn = sqlite3.connect(fx.ctx.cache_db)
+    try:
+        return conn.execute(
+            "SELECT r.doc_id FROM lab_results r WHERE r.loinc = ? AND r.duplicate_of IS NULL ORDER BY r.doc_id", (A1C,)
+        ).fetchall()
+    finally:
+        conn.close()
+
+
+def _overrides(fx):
+    return [json.loads(line) for p in sorted((fx.data_root / "events" / "pa").rglob("*.jsonl"))
+            for line in p.read_text(encoding="utf-8").splitlines() if json.loads(line).get("kind") == "dedup_override"]
+
+
+def test_the_view_lists_each_joined_group_and_each_near_miss(dfx):
+    m = _model(dfx)
+    assert len(m["groups"]) == 2  # A1c and LDL
+    a1c = next(g for g in m["groups"] if g["canonical"]["loinc"] == A1C)
+    assert a1c["canonical"]["doc_id"] == _vendor(dfx) and [c["source_kind"] for c in a1c["copies"]] == ["fhir"]
+    assert {frozenset((a["doc_id"], b["doc_id"])) for a, b in m["near"]} == {frozenset((_vendor(dfx), NOTE)), frozenset((NOTE, a1c["copies"][0]["doc_id"]))}
+    assert _model(dfx, "pb") == {"groups": [], "near": []}
+
+
+def test_the_page_shows_both_with_their_controls(dfx):
+    r = _client(dfx).get("/duplicates")
+    assert r.status_code == 200 and "<script" not in r.text
+    assert "Keep this one" in r.text and "Not the same result" in r.text and "Same, keep the first" in r.text
+    assert 'href="/duplicates"' in _client(dfx).get("/").text
+
+
+def test_these_are_separate_splits_a_group_after_rebuild(dfx):
+    group = next(g for g in _model(dfx)["groups"] if g["canonical"]["loinc"] == A1C)
+    form = {"decision": "separate", "a": group["canonical"]["ref"], "b": group["copies"][0]["ref"]}
+    r = _client(dfx).post("/duplicates/pa", data=form, headers=POST)
+    assert r.status_code == 303 and "msg=dedup" in r.headers["location"]
+    (ev,) = _overrides(dfx)
+    assert ev["decision"] == "separate" and ev["a"] == {"doc_id": _vendor(dfx), "row": 0}
+    counts, _ = run_rebuild(dfx.ctx, dfx.cfg)
+    assert counts["duplicates"] == 1  # only LDL now
+    assert len(_a1c_canon(dfx)) == 3
+
+
+def test_keep_this_one_makes_another_copy_canonical(dfx):
+    group = next(g for g in _model(dfx)["groups"] if g["canonical"]["loinc"] == A1C)
+    fhir_ref = group["copies"][0]["ref"]
+    _client(dfx).post("/duplicates/pa", data={"decision": "same", "a": fhir_ref, "b": [group["canonical"]["ref"]]}, headers=POST)
+    run_rebuild(dfx.ctx, dfx.cfg)
+    canon = {d for (d,) in _a1c_canon(dfx)}
+    assert fhir_ref.split(":")[0] in canon and _vendor(dfx) not in canon
+
+
+def test_a_near_miss_can_be_joined_keeping_the_chosen_one(dfx):
+    a, b = next((a, b) for a, b in _model(dfx)["near"] if {a["doc_id"], b["doc_id"]} == {_vendor(dfx), NOTE})
+    note, vendor = (a, b) if a["doc_id"] == NOTE else (b, a)
+    _client(dfx).post("/duplicates/pa", data={"decision": "same", "a": vendor["ref"], "b": note["ref"]}, headers=POST)
+    run_rebuild(dfx.ctx, dfx.cfg)
+    assert [d for (d,) in _a1c_canon(dfx)] == [_vendor(dfx)]
+    assert _model(dfx)["near"] == []
+
+
+@pytest.mark.parametrize("form", [
+    {"decision": "merge", "a": "x", "b": "y"},
+    {"decision": "same", "a": "zz:0", "b": "zz:1"},
+    {"decision": "same"},
+])
+def test_the_page_refuses_what_it_didnt_list(dfx, form):
+    r = _client(dfx).post("/duplicates/pa", data=form, headers=POST)
+    assert r.status_code == 422 and "Not saved" in r.text and _overrides(dfx) == []
+
+
+def test_two_different_tests_cannot_be_joined(dfx):
+    ldl = next(g for g in _model(dfx)["groups"] if g["canonical"]["loinc"] != A1C)["canonical"]["ref"]
+    a1c = next(g for g in _model(dfx)["groups"] if g["canonical"]["loinc"] == A1C)["canonical"]["ref"]
+    r = _client(dfx).post("/duplicates/pa", data={"decision": "same", "a": a1c, "b": ldl}, headers=POST)
+    assert r.status_code == 422 and _overrides(dfx) == []
+
+
+def test_a_result_cannot_be_paired_with_itself(dfx):
+    ref = _model(dfx)["groups"][0]["canonical"]["ref"]
+    r = _client(dfx).post("/duplicates/pa", data={"decision": "separate", "a": ref, "b": ref}, headers=POST)
+    assert r.status_code == 422 and _overrides(dfx) == []
+
+
+def test_another_profiles_rows_are_refused(dfx):
+    ref = _model(dfx)["groups"][0]["canonical"]["ref"]
+    other = _model(dfx)["groups"][0]["copies"][0]["ref"]
+    r = _client(dfx).post("/duplicates/pb", data={"decision": "separate", "a": ref, "b": other}, headers=POST)
+    assert r.status_code == 422 and not list((dfx.data_root / "events").glob("pb/*/*.jsonl"))
+
+
+def test_override_writes_need_the_right_origin(dfx):
+    g = _model(dfx)["groups"][0]
+    r = _client(dfx).post("/duplicates/pa", data={"decision": "separate", "a": g["canonical"]["ref"], "b": g["copies"][0]["ref"]},
+                          headers={"Origin": "http://evil"})
+    assert r.status_code == 403 and _overrides(dfx) == []
+
+
+def test_without_a_cache_the_page_says_to_rebuild(fx):
+    r = _client(fx).get("/duplicates")
+    assert r.status_code == 200 and "uv run diagnoser rebuild" in r.text

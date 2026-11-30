@@ -43,14 +43,14 @@ What `.worktreeinclude` and the settings do, from the claude-code-guide answer (
 
 ## From M1 normalize (30 Nov 2026)
 
-- [ ] **The de-dup override needs its control on the page.** `rebuild` honours `dedup_override` events (`separate`, or `same` with `a` canonical; rows named by `doc_id` and position), but nothing writes them yet. The control belongs beside the trend chart, where duplicates show: two results, "not the same" or "same, keep this one".
+- [x] **The de-dup override needs its control on the page.** Done 30 Nov 2026 (`feat/dedup-override`): a Duplicates page lists each group `rebuild` joined and each near miss (same code and day, different documents, counted twice). "Keep this one", "Not the same result" and "Same, keep the first/second" append `dedup_override` events, which `rebuild` applies.
 - [ ] **The unit table covers only the fixtures' tests.** `normalize.UNITS` has four LOINC codes (A1c, LDL, TSH, CRP). Each real test the owner maps on the page needs its standard unit and factors added in a PR, or it stays "not in the table" and out of the trend's standard series.
 
 ## From M1 review page (30 Nov 2026)
 
 - [ ] **Reopen a verified document** for a correction (revision 2). The review screen verifies only staged documents; a mistake found later has no control yet. PLAN §5 keeps revisions as new files plus an event, so this is a page control and a `document_revised` event.
 - [ ] **The FHIR spot-check on the page**, once the owner picks an option in "FHIR imports skip the review screen".
-- [ ] **The de-dup override control** belongs on this page too (see "From M1 normalize").
+- [x] **The de-dup override control.** Done 30 Nov 2026 on its own Duplicates page (`feat/dedup-override`), linked from the home page.
 - [ ] **Confirm conditions, allergies, imaging and notes on the screen.** The review screen edits lab rows only; the other tables are verified as read, with a count shown. PLAN §6 M1.3 asks for every field to be confirmed against the image, so they need their own rows on the screen before the scans are reviewed.
 - [ ] **The advisory `locks/verify.lock`** (PLAN §4.4): warn when verification is running on the other machine. Not built; two machines verifying one document both try to write a verified file, and the second is refused as already verified.
 

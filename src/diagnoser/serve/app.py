@@ -11,7 +11,8 @@ Protections, all checked on every request:
 Owner-only actions live here, never in the CLI:
 - confirming the agent data settings (the settings gate), and revoking that confirmation;
 - M1.0: assigning a profile to each document in a raw root that mixes people;
-- M1: reviewing and verifying staged documents (review.py), one per screen.
+- M1: reviewing and verifying staged documents (review.py), one per screen;
+- M1: the de-dup override, on the Duplicates page (dedup.py).
 
 The inventory screen shows file names, because this page is the one place
 real names may appear (PLAN §4.2).
@@ -57,6 +58,7 @@ MESSAGES = {
     "unchanged": ("warn", "Nothing changed."),
     "draft": ("ok", "Draft saved. It opens here next time, on either machine."),
     "verified": ("ok", "Verified. The document moved to verified/; here is the next one."),
+    "dedup": ("ok", "Saved. Run `uv run diagnoser rebuild` to apply it; this page shows the cache as of the last rebuild."),
 }
 _DOC_FIELD = re.compile(rf"doc-({DOC_ID})")
 _REVIEW_DOC = re.compile(rf"({PROFILE})/({DOC_ID})")
@@ -425,6 +427,49 @@ def create_app(state: ServeState) -> FastAPI:
             return PlainTextResponse("Not found.", status_code=404)
         html = trends.chart_html(loinc, rows)
         return HTMLResponse(html, headers={"Content-Security-Policy": trends.chart_csp(html)})
+
+    def _duplicates_model(profile: str) -> dict:
+        from diagnoser import dedup, trends
+
+        conn = trends.open_cache(state.ctx.cache_db)
+        if conn is None:
+            return {"cache": False}
+        try:
+            tokens = trends.profiles(conn)
+            chosen = profile if profile in tokens else (tokens[0] if tokens else "")
+            model = dedup.page_model(conn, chosen) if chosen else {"groups": [], "near": []}
+        finally:
+            conn.close()
+        return {"cache": True, "profiles": tokens, "profile": chosen, **model}
+
+    @app.get("/duplicates")
+    async def duplicates_page(profile: str = "", msg: str = ""):
+        return _render("duplicates.html", mode=state.mode, message=MESSAGES.get(msg), error=None, **_duplicates_model(profile))
+
+    @app.post("/duplicates/{profile}")
+    async def duplicates_save(profile: str, request: Request):
+        from diagnoser import dedup, trends
+
+        cfg = _load(state)
+        conn = trends.open_cache(state.ctx.cache_db)
+        if cfg is None or not cfg.data_root or conn is None or not _PROFILE_RE.fullmatch(profile):
+            if conn is not None:
+                conn.close()
+            return RedirectResponse("/duplicates", status_code=303)
+        form = await request.form()
+        others = [v for v in form.getlist("b") if isinstance(v, str)]
+        try:
+            if profile not in trends.profiles(conn):
+                return RedirectResponse("/duplicates", status_code=303)
+            dedup.override(cfg.data_root, conn, profile, str(form.get("decision") or ""), str(form.get("a") or ""), others, cfg.machine_id)
+        except (UserError, OSError) as exc:
+            # An OSError's text can hold a path, so it gets a fixed message.
+            reason = str(exc) if isinstance(exc, UserError) else "the event file couldn't be written; try again"
+            conn.close()
+            return _render("duplicates.html", 422, mode=state.mode, message=None, error=reason, **_duplicates_model(profile))
+        finally:
+            conn.close()
+        return RedirectResponse(f"/duplicates?profile={profile}&msg=dedup", status_code=303)
 
     @app.get("/static/app.css")
     async def css():
