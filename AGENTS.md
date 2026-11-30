@@ -23,6 +23,7 @@ Diagnoser turns the owner's and the spouse's medical records into a pseudonymize
 - The remote is a private GitHub repo, `astevegreen/diagnoser`: code only, never data.
 - One branch per change from `origin/main`, `<type>/<slug>` (`feat` `fix` `chore` `docs` `test` `refactor`), in its own worktree; the main checkout may hold someone else's work. Conventional Commits, as in `git log`.
 - Land every change as a pull request into `main`, squash-merged once CI's `test` check is green.
+- After a merge, leave your worktree and branch; the daily cleanup removes merged ones.
 - Force-pushes are blocked. After a squash-merge, update a branch by merging `main` into it, never by rebasing.
 - Set work aside with a WIP commit: the stash list is shared by every worktree. Leave `docs/plans/` untracked.
 
