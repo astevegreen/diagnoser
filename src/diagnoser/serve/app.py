@@ -465,7 +465,6 @@ def create_app(state: ServeState) -> FastAPI:
         except (UserError, OSError) as exc:
             # An OSError's text can hold a path, so it gets a fixed message.
             reason = str(exc) if isinstance(exc, UserError) else "the event file couldn't be written; try again"
-            conn.close()
             return _render("duplicates.html", 422, mode=state.mode, message=None, error=reason, **_duplicates_model(profile))
         finally:
             conn.close()

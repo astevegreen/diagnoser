@@ -98,7 +98,7 @@ def override(root: Path, conn: sqlite3.Connection, profile: str, decision: str, 
     rest = [_ref(b, rows) for b in dict.fromkeys(others)]
     if not rest or any(b["ref"] == first["ref"] for b in rest):
         raise UserError("name two different results")
-    if any(b["loinc"] != first["loinc"] or b["day"] != first["day"] for b in rest):
+    if not (first["loinc"] and first["day"]) or any(b["loinc"] != first["loinc"] or b["day"] != first["day"] for b in rest):
         raise UserError("only results with the same test and day can be joined or kept apart")
     ts = now or datetime.now(timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
     for b in rest:
