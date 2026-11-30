@@ -1,0 +1,423 @@
+"""The medication and supplement log (PLAN §5.2, §6 M2a; Decision 14).
+
+The log is made of events, typed by the owner on the page (never in the CLI,
+§4.5). `rebuild` replays them, in time order, into two tables:
+
+- **`regimen_items`:** what is taken. The id is chosen when the item is added
+  (`it-<hex>`), so it is the same on every rebuild and on both machines. A
+  multi-ingredient supplement lists every ingredient; RxNorm codes are filled
+  in later (M2a RxNav).
+- **`regimen_periods`:** when, and how much. A period starts, then either a
+  dose change closes it and opens the next (so the history is kept) or a stop
+  closes it, with a reason and whether a side effect was the cause (itself
+  evidence). Period ids follow the replay order, so they are deterministic.
+
+Dates carry a precision (`day`, `month`, `year` or `unknown`): "started in
+2019" is stored as `2019` with precision `year`, never as a made-up day. A
+stop date is the first day the item was no longer taken, so a dose change on D
+closes the old period on D and opens the new one on D.
+
+The event kinds, each under `events/<profile>/`:
+
+- `regimen_item_added`: `item_id`, `name`, `item_kind`, `ingredients` (names), `form_route`;
+- `regimen_period_started`: `item_id`, `date`, `precision`, the dose (`dose_amount`,
+  `dose_unit`, `frequency`), `body_site`, `reason`, `prescriber`, `notes`, `source`;
+- `regimen_dose_changed`: `item_id`, `date`, `precision`, the new dose, `notes`;
+- `regimen_stopped`: `item_id`, `date`, `precision`, `stop_reason`, `side_effect`;
+- `regimen_list_confirmed`: `date`, `items` (the item ids on the list).
+
+`frequency` is structured: `{"per_day": n}`, `{"every_days": n}`, `{"prn": true}`
+or `{"once": true}`, each with an optional free-text `text`.
+
+An event that doesn't fit the replay (an unknown item, a second start while a
+period is open, a bad date) is skipped and counted, never guessed at; the page
+refuses such an entry before it is written.
+
+`record_med_mentions` (filled from verified documents once the extraction
+contract carries them) and `reconciliation_items` are created here empty; the
+later M2a steps fill them.
+
+Query helpers, because SQLite views can't take parameters:
+
+- `regimen_on(conn, profile, date)`: the periods that may have been active
+  on a day, each marked `certain` or not by the dates' precision.
+- `regimen_near(conn, profile, onset, flares)`: everything active, started,
+  stopped or changed in the 12 months before an onset date and around each
+  flare. M2b's `issues` table doesn't exist yet, so this takes the onset date
+  itself; `regimen_near(issue_id)` will look the dates up and call it.
+"""
+
+from __future__ import annotations
+
+import calendar
+import json
+import re
+import sqlite3
+from datetime import date as Date
+from datetime import timedelta
+
+KINDS = ("rx", "otc", "vitamin", "supplement", "other")
+PRECISIONS = ("day", "month", "year", "unknown")
+SOURCES = ("self", "record", "reconciled")
+CONTEXTS = ("med_list", "started", "stopped", "prescribed", "allergy")
+RECONCILE_KINDS = ("unlogged_mention", "rx_without_record", "dose_mismatch", "date_conflict", "proposed")
+
+ADDED, STARTED, CHANGED, STOPPED, CONFIRMED = (
+    "regimen_item_added", "regimen_period_started", "regimen_dose_changed", "regimen_stopped", "regimen_list_confirmed",
+)
+EVENT_KINDS = (ADDED, STARTED, CHANGED, STOPPED, CONFIRMED)
+COUNTS = ("regimen_items", "regimen_periods", "regimen_events_skipped")
+FLARE_DAYS = 30  # "around each flare": a month either side
+
+_ITEM_ID = re.compile(r"it-[0-9a-f]{8,32}")
+_FORMATS = {"day": re.compile(r"\d{4}-\d{2}-\d{2}"), "month": re.compile(r"\d{4}-\d{2}"), "year": re.compile(r"\d{4}")}
+_MIN, _MAX = "0000-01-01", "9999-12-31"
+
+SCHEMA = f"""
+CREATE TABLE regimen_items (
+    item_id TEXT PRIMARY KEY,
+    profile_id INTEGER REFERENCES profiles(profile_id),
+    name_entered TEXT NOT NULL,
+    kind TEXT NOT NULL CHECK (kind IN ({", ".join(f"'{k}'" for k in KINDS)})),
+    rxcui_ingredients TEXT NOT NULL,
+    form_route TEXT
+);
+CREATE TABLE regimen_periods (
+    period_id INTEGER PRIMARY KEY,
+    item_id TEXT NOT NULL REFERENCES regimen_items(item_id),
+    dose_amount REAL,
+    dose_unit TEXT,
+    frequency TEXT,
+    start_date TEXT,
+    start_precision TEXT NOT NULL CHECK (start_precision IN ({", ".join(f"'{p}'" for p in PRECISIONS)})),
+    stop_date TEXT,
+    stop_precision TEXT CHECK (stop_precision IN ({", ".join(f"'{p}'" for p in PRECISIONS)})),
+    body_site TEXT,
+    reason TEXT,
+    prescriber TEXT,
+    stop_reason TEXT,
+    stopped_for_side_effect INTEGER NOT NULL DEFAULT 0,
+    notes TEXT,
+    source TEXT NOT NULL CHECK (source IN ({", ".join(f"'{s}'" for s in SOURCES)}))
+);
+CREATE TABLE record_med_mentions (
+    id INTEGER PRIMARY KEY,
+    doc_id TEXT NOT NULL REFERENCES documents(doc_id),
+    page INTEGER,
+    doc_date TEXT,
+    name_raw TEXT NOT NULL,
+    rxcui TEXT,
+    dose_raw TEXT,
+    sig_raw TEXT,
+    context TEXT CHECK (context IN ({", ".join(f"'{c}'" for c in CONTEXTS)}))
+);
+CREATE TABLE reconciliation_items (
+    id INTEGER PRIMARY KEY,
+    profile_id INTEGER REFERENCES profiles(profile_id),
+    kind TEXT NOT NULL CHECK (kind IN ({", ".join(f"'{k}'" for k in RECONCILE_KINDS)})),
+    mention_id INTEGER REFERENCES record_med_mentions(id),
+    period_id INTEGER REFERENCES regimen_periods(period_id),
+    proposal TEXT,
+    status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'resolved')),
+    resolution TEXT,
+    resolved_at TEXT
+);
+"""
+
+
+class Skip(ValueError):
+    """An event that doesn't fit the replay; its message never holds a value."""
+
+
+# ---- dates with a precision ---------------------------------------------------------
+
+
+def check_date(value, precision) -> str | None:
+    """The stored date for a (value, precision) pair, or Skip. `unknown` stores no date."""
+    if precision not in PRECISIONS:
+        raise Skip("the date precision isn't day, month, year or unknown")
+    if precision == "unknown":
+        return None
+    text = str(value or "")
+    if not _FORMATS[precision].fullmatch(text):
+        raise Skip(f"the date doesn't match its precision ({precision})")
+    parts = [int(x) for x in text.split("-")] + [1, 1]
+    try:
+        Date(parts[0], parts[1], parts[2])
+    except ValueError:
+        raise Skip("the date isn't a real date") from None
+    return text
+
+
+def bounds(value: str | None, precision: str) -> tuple[str, str]:
+    """The earliest and latest day a date with this precision can mean."""
+    if precision == "unknown" or not value:
+        return _MIN, _MAX
+    if precision == "year":
+        return f"{value}-01-01", f"{value}-12-31"
+    if precision == "month":
+        y, m = int(value[:4]), int(value[5:7])
+        return f"{value}-01", f"{value}-{calendar.monthrange(y, m)[1]:02d}"
+    return value, value
+
+
+# ---- doses ----------------------------------------------------------------------------
+
+
+def check_frequency(freq) -> str | None:
+    """The canonical JSON for a structured frequency, or Skip."""
+    if freq in (None, {}):
+        return None
+    if not isinstance(freq, dict):
+        raise Skip("the frequency isn't structured")
+    keys = set(freq) - {"text"}
+    if len(keys) != 1:
+        raise Skip("the frequency needs exactly one of per_day, every_days, prn, once")
+    (key,) = keys
+    val = freq[key]
+    if key in ("per_day", "every_days"):
+        if isinstance(val, bool) or not isinstance(val, (int, float)) or val <= 0:
+            raise Skip(f"the frequency's {key} isn't a positive number")
+    elif key in ("prn", "once"):
+        if val is not True:
+            raise Skip(f"the frequency's {key} must be true")
+    else:
+        raise Skip("the frequency needs exactly one of per_day, every_days, prn, once")
+    if "text" in freq and not isinstance(freq["text"], str):
+        raise Skip("the frequency's text isn't text")
+    return json.dumps(freq, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
+
+
+def _amount(value):
+    if value in (None, ""):
+        return None
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or value < 0:
+        raise Skip("the dose amount isn't a number")
+    return float(value)
+
+
+def _text(ev: dict, key: str) -> str | None:
+    v = ev.get(key)
+    if v is None:
+        return None
+    if not isinstance(v, str):
+        raise Skip(f"`{key}` isn't text")
+    return " ".join(v.split()) or None
+
+
+# ---- the replay -----------------------------------------------------------------------
+
+
+class Log:
+    """The log so far, replayed from events in time order. The page uses it to check an entry before writing it."""
+
+    def __init__(self) -> None:
+        self.items: dict[str, dict] = {}
+        self.periods: list[dict] = []
+        self.open: dict[str, dict] = {}  # item_id -> its open period
+        self.confirmed: dict[object, dict] = {}  # profile -> the last list-confirmed event
+        self.skipped = 0
+
+    def apply(self, profile, ev: dict) -> None:
+        """Apply one event, or count it skipped."""
+        try:
+            self._apply(profile, ev)
+        except Skip:
+            self.skipped += 1
+
+    def check(self, profile, ev: dict) -> None:
+        """Raise Skip if the event wouldn't apply; changes nothing."""
+        trial = Log()
+        trial.items = {k: dict(v) for k, v in self.items.items()}
+        trial.open = {k: dict(v) for k, v in self.open.items()}
+        trial._apply(profile, ev)
+
+    def _item(self, profile, ev: dict) -> dict:
+        item = self.items.get(str(ev.get("item_id", "")))
+        if item is None or item["profile"] != profile:
+            raise Skip("the item isn't in this profile's log")
+        return item
+
+    def _apply(self, profile, ev: dict) -> None:
+        kind = ev.get("kind")
+        if kind == ADDED:
+            item_id = str(ev.get("item_id", ""))
+            if not _ITEM_ID.fullmatch(item_id) or item_id in self.items:
+                raise Skip("the item id is malformed or already used")
+            name = _text(ev, "name")
+            if not name:
+                raise Skip("the item has no name")
+            if ev.get("item_kind") not in KINDS:
+                raise Skip("the item kind isn't rx, otc, vitamin, supplement or other")
+            ingredients = ev.get("ingredients") or []
+            if not isinstance(ingredients, list) or not all(isinstance(i, str) and i.strip() for i in ingredients):
+                raise Skip("the ingredients aren't a list of names")
+            self.items[item_id] = {
+                "item_id": item_id, "profile": profile, "name_entered": name,
+                "kind": ev["item_kind"],
+                "rxcui_ingredients": [{"name": " ".join(i.split()), "rxcui": None} for i in ingredients],
+                "form_route": _text(ev, "form_route"),
+            }
+        elif kind == STARTED:
+            item = self._item(profile, ev)
+            if item["item_id"] in self.open:
+                raise Skip("the item already has an open period")
+            start = check_date(ev.get("date"), ev.get("precision"))
+            source = ev.get("source") or "self"
+            if source not in SOURCES:
+                raise Skip("the source isn't self, record or reconciled")
+            period = {
+                "item_id": item["item_id"], "dose_amount": _amount(ev.get("dose_amount")), "dose_unit": _text(ev, "dose_unit"),
+                "frequency": check_frequency(ev.get("frequency")), "start_date": start, "start_precision": ev["precision"],
+                "stop_date": None, "stop_precision": None, "body_site": _text(ev, "body_site"), "reason": _text(ev, "reason"),
+                "prescriber": _text(ev, "prescriber"), "stop_reason": None, "stopped_for_side_effect": 0,
+                "notes": _text(ev, "notes"), "source": source,
+            }
+            self._open(period)
+        elif kind == CHANGED:
+            item = self._item(profile, ev)
+            current = self.open.get(item["item_id"])
+            if current is None:
+                raise Skip("the item has no open period to change")
+            day = check_date(ev.get("date"), ev.get("precision"))
+            self._not_before(current, day, ev["precision"])
+            nxt = dict(current) | {
+                "dose_amount": _amount(ev.get("dose_amount")), "dose_unit": _text(ev, "dose_unit"),
+                "frequency": check_frequency(ev.get("frequency")), "start_date": day, "start_precision": ev["precision"],
+                "notes": _text(ev, "notes"),
+            }
+            self._close(current, day, ev["precision"], None, False)
+            self._open(nxt)
+        elif kind == STOPPED:
+            item = self._item(profile, ev)
+            current = self.open.get(item["item_id"])
+            if current is None:
+                raise Skip("the item has no open period to stop")
+            day = check_date(ev.get("date"), ev.get("precision"))
+            self._not_before(current, day, ev["precision"])
+            if not isinstance(ev.get("side_effect", False), bool):
+                raise Skip("`side_effect` isn't true or false")
+            self._close(current, day, ev["precision"], _text(ev, "stop_reason"), ev.get("side_effect", False))
+        elif kind == CONFIRMED:
+            check_date(ev.get("date"), "day")
+            items = ev.get("items") or []
+            if not isinstance(items, list) or any(self.items.get(str(i), {}).get("profile") != profile for i in items):
+                raise Skip("the confirmed list names an item outside this profile's log")
+            self.confirmed[profile] = {"date": ev["date"], "items": sorted(str(i) for i in items), "ts": ev.get("ts")}
+        else:
+            raise Skip("not a regimen event")
+
+    @staticmethod
+    def _not_before(current: dict, day: str | None, precision: str) -> None:
+        if bounds(day, precision)[1] < bounds(current["start_date"], current["start_precision"])[0]:
+            raise Skip("the date is before the period started")
+
+    def _open(self, period: dict) -> None:
+        self.open[period["item_id"]] = period
+        self.periods.append(period)
+
+    def _close(self, period: dict, day: str | None, precision: str, reason: str | None, side_effect: bool) -> None:
+        period.update(stop_date=day, stop_precision=precision, stop_reason=reason, stopped_for_side_effect=int(side_effect))
+        del self.open[period["item_id"]]
+
+
+def replay(events: list[tuple[object, dict]]) -> Log:
+    """Replay (profile, event) pairs, already in time order."""
+    log = Log()
+    for profile, ev in events:
+        if ev.get("kind") in EVENT_KINDS:
+            log.apply(profile, ev)
+    return log
+
+
+# ---- rebuild --------------------------------------------------------------------------
+
+
+_PERIOD_COLS = (
+    "item_id", "dose_amount", "dose_unit", "frequency", "start_date", "start_precision", "stop_date", "stop_precision",
+    "body_site", "reason", "prescriber", "stop_reason", "stopped_for_side_effect", "notes", "source",
+)
+
+
+def apply(conn: sqlite3.Connection) -> dict[str, int]:
+    """Fill the regimen tables from the events in the cache."""
+    rows = conn.execute(
+        f"SELECT profile_id, payload FROM events WHERE kind IN ({', '.join('?' * len(EVENT_KINDS))}) ORDER BY ts, day, machine, seq",
+        EVENT_KINDS,
+    ).fetchall()
+    log = replay([(pid, json.loads(payload)) for pid, payload in rows])
+    for item_id in sorted(log.items):
+        it = log.items[item_id]
+        conn.execute(
+            "INSERT INTO regimen_items VALUES (?, ?, ?, ?, ?, ?)",
+            (item_id, it["profile"], it["name_entered"], it["kind"],
+             json.dumps(it["rxcui_ingredients"], sort_keys=True, ensure_ascii=False, separators=(",", ":")), it["form_route"]),
+        )
+    for n, p in enumerate(log.periods, 1):
+        conn.execute(
+            f"INSERT INTO regimen_periods (period_id, {', '.join(_PERIOD_COLS)}) VALUES ({', '.join('?' * (len(_PERIOD_COLS) + 1))})",
+            (n, *(p[c] for c in _PERIOD_COLS)),
+        )
+    return {"regimen_items": len(log.items), "regimen_periods": len(log.periods), "regimen_events_skipped": log.skipped}
+
+
+# ---- queries --------------------------------------------------------------------------
+
+
+_QUERY = """
+SELECT p.period_id, i.item_id, i.name_entered, i.kind, i.rxcui_ingredients, i.form_route,
+       p.dose_amount, p.dose_unit, p.frequency, p.start_date, p.start_precision, p.stop_date, p.stop_precision,
+       p.body_site, p.reason, p.stop_reason, p.stopped_for_side_effect, p.source
+FROM regimen_periods p JOIN regimen_items i USING (item_id) JOIN profiles pr ON pr.profile_id = i.profile_id
+WHERE pr.token = ?
+ORDER BY p.period_id
+"""
+
+
+def _periods(conn: sqlite3.Connection, profile: str) -> list[dict]:
+    before = conn.row_factory
+    conn.row_factory = sqlite3.Row
+    try:
+        out = []
+        for r in conn.execute(_QUERY, (profile,)):
+            d = dict(r)
+            d["start_bounds"] = bounds(d["start_date"], d["start_precision"])
+            d["stop_bounds"] = bounds(d["stop_date"], d["stop_precision"]) if d["stop_precision"] else None
+            out.append(d)
+        return out
+    finally:
+        conn.row_factory = before
+
+
+def _may_overlap(p: dict, first: str, last: str) -> bool:
+    """Whether the period may have been active on some day in [first, last]."""
+    return p["start_bounds"][0] <= last and (p["stop_bounds"] is None or p["stop_bounds"][1] > first)
+
+
+def regimen_on(conn: sqlite3.Connection, profile: str, day: str) -> list[dict]:
+    """The periods that may have been active on `day` (YYYY-MM-DD).
+
+    `certain` is true only when the dates' precision settles it: a period
+    started "in 2024" may or may not have been active on 2024-03-01.
+    """
+    out = []
+    for p in _periods(conn, profile):
+        if _may_overlap(p, day, day):
+            p["certain"] = p["start_bounds"][1] <= day and (p["stop_bounds"] is None or p["stop_bounds"][0] > day)
+            out.append(p)
+    return out
+
+
+def regimen_near(conn: sqlite3.Connection, profile: str, onset: str, flares: tuple[str, ...] = ()) -> list[dict]:
+    """Every period that may touch the 12 months before `onset` (through onset), or a month either side of a flare.
+
+    A period that touches a window was active, started, stopped or changed
+    (a change opens a new period) in it.
+    """
+    d = Date.fromisoformat(onset)
+    start = d.replace(year=d.year - 1) if not (d.month == 2 and d.day == 29) else d.replace(year=d.year - 1, day=28)
+    windows = [(start.isoformat(), onset)]
+    for f in flares:
+        fd = Date.fromisoformat(f)
+        windows.append(((fd - timedelta(days=FLARE_DAYS)).isoformat(), (fd + timedelta(days=FLARE_DAYS)).isoformat()))
+    return [p for p in _periods(conn, profile) if any(_may_overlap(p, a, b) for a, b in windows)]
