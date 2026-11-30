@@ -37,7 +37,7 @@ CHART_CSS = """
 body { margin: 0; background: #f7f7f5; }
 @media (prefers-color-scheme: dark) {
   body { background: #1b1c1e; }
-  .main-svg text { fill: #e9e9e4 !important; }
+  .xtick text, .ytick text, .g-gtitle text, .g-xtitle text, .g-ytitle text, .legend text, .annotation text { fill: #e9e9e4 !important; }
   .gridlayer path, .zerolinelayer path { stroke: #3a3b3e !important; }
   .legend .bg { fill: transparent !important; }
   .modebar-btn path { fill: #a2a29a !important; }
