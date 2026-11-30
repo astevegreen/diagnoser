@@ -37,7 +37,7 @@ from fastapi import FastAPI, Request
 from fastapi.responses import HTMLResponse, PlainTextResponse, RedirectResponse, Response
 from jinja2 import Environment, FileSystemLoader, select_autoescape
 
-from diagnoser import gates
+from diagnoser import gates, verifylock
 from diagnoser.config import ConfigError, Context
 from diagnoser.errors import UserError
 from diagnoser.layout import DOC_ID, PROFILE, check_layout
@@ -359,7 +359,9 @@ def create_app(state: ServeState) -> FastAPI:
             model = review.screen(cfg.data_root, profile, doc_id)
         except UserError:
             return RedirectResponse("/review", status_code=303)
-        return _render("review.html", mode=state.mode, message=MESSAGES.get(msg), error=None, **model)
+        lock = verifylock.other(cfg.data_root, cfg.machine_id)  # read before this machine takes the lock
+        verifylock.hold(cfg.data_root, cfg.machine_id)
+        return _render("review.html", mode=state.mode, message=MESSAGES.get(msg), error=None, lock=lock, **model)
 
     @app.post("/review/{profile}/{doc_id}")
     async def review_save(profile: str, doc_id: str, request: Request):
@@ -369,6 +371,7 @@ def create_app(state: ServeState) -> FastAPI:
         if cfg is None or not cfg.data_root or not _REVIEW_DOC.fullmatch(f"{profile}/{doc_id}"):
             return RedirectResponse("/review", status_code=303)
         form = {k: v for k, v in (await request.form()).multi_items() if isinstance(v, str)}
+        verifylock.hold(cfg.data_root, cfg.machine_id)
         try:
             if form.get("action") == "verify":
                 review.verify(cfg.data_root, profile, doc_id, form, cfg.machine_id)
@@ -383,7 +386,7 @@ def create_app(state: ServeState) -> FastAPI:
                 model = review.screen(cfg.data_root, profile, doc_id)
             except UserError:
                 return RedirectResponse("/review", status_code=303)
-            return _render("review.html", 422, mode=state.mode, message=None, error=reason, **model)
+            return _render("review.html", 422, mode=state.mode, message=None, error=reason, lock=None, **model)
         return RedirectResponse(f"/review/{profile}/{doc_id}?msg=draft", status_code=303)
 
     @app.get("/review/{profile}/{doc_id}/page/{n}.png")
