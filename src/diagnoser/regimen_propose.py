@@ -127,6 +127,10 @@ def apply(conn: sqlite3.Connection) -> dict[str, int]:
             if profile_id is None or not isinstance(pid, str) or not _PROPOSAL_ID.fullmatch(pid) or pid in seen:
                 raise regimen.Skip("the proposal id is malformed or already used")
             canon = check_entry(ev.get("entry"))
+            if "doc_id" in canon and conn.execute(
+                "SELECT 1 FROM documents WHERE doc_id = ? AND profile_id = ?", (canon["doc_id"], profile_id),
+            ).fetchone() is None:
+                raise regimen.Skip("the doc_id isn't one of this profile's documents")
         except regimen.Skip:
             skipped += 1
             continue

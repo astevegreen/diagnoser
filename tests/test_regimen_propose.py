@@ -106,10 +106,12 @@ def test_rebuild_skips_a_proposal_that_doesnt_fit(pfx):
     _event(pfx, "2026-02-01T00:03:00Z", proposal_id="pr-00000000000000bb", by="agent", entry=good | {"item_kind": "drug"})
     _event(pfx, "2026-02-01T00:04:00Z", proposal_id="pr-00000000000000cc", by="agent", entry="Ibuprofen")
     _event(pfx, "2026-02-01T00:05:00Z", proposal_id="pr-00000000000000dd", by="agent", entry=good | {"dose_amount": True})
+    _event(pfx, "2026-02-01T00:06:00Z", proposal_id="pr-00000000000000ee", by="agent", entry=good | {"doc_id": "f" * 16})  # no such doc
+    _event(pfx, "2026-02-01T00:07:00Z", proposal_id="pr-00000000000000ff", by="agent", entry=good | {"doc_id": DOC})  # pa's own: kept
     conn = sqlite3.connect(":memory:")
     try:
         counts = build(conn, pfx.data_root)
-        assert (counts["regimen_proposals"], counts["regimen_proposals_skipped"]) == (1, 5)
+        assert (counts["regimen_proposals"], counts["regimen_proposals_skipped"]) == (2, 6)
         assert counts["regimen_events_skipped"] == 0  # the log's replay never sees them
     finally:
         conn.close()
