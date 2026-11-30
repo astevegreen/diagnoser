@@ -148,11 +148,15 @@ def _rule_differentials(parts, is_dir):
     return OK if len(parts) == 2 and _PROFILE.fullmatch(parts[0]) and _RUN_FILE.fullmatch(parts[1]) else BAD
 
 
+def _phone_dir(name: str) -> bool:  # imports/phone/<yyyy-mm>/, or quarantine/ for responses import refused
+    return bool(_MONTH.fullmatch(name)) or name == "quarantine"
+
+
 def _rule_imports(parts, is_dir):
     if parts[0] == "phone":
         if is_dir:
-            return OK if len(parts) == 1 or (len(parts) == 2 and _MONTH.fullmatch(parts[1])) else BAD
-        return OK if len(parts) == 3 and _MONTH.fullmatch(parts[1]) and _RESPONSE_FILE.fullmatch(parts[2]) else BAD
+            return OK if len(parts) == 1 or (len(parts) == 2 and _phone_dir(parts[1])) else BAD
+        return OK if len(parts) == 3 and _phone_dir(parts[1]) and _RESPONSE_FILE.fullmatch(parts[2]) else BAD
     if not _PROFILE.fullmatch(parts[0]):
         return BAD
     if len(parts) >= 2 and not _SLUG.fullmatch(parts[1]):
