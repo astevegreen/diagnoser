@@ -27,6 +27,16 @@ the browser's own means: Tab between fields, `accesskey` on the buttons.
   record is checked against the schema, the date format and the scrubber
   first; a typed identifier refuses the save and names only its kind.
 
+- **Reopen for a correction:** a verified document can go back through the
+  screen. Reopening copies the verified record into the staging file as the
+  record to review (prefilled, with no extract highlights: they named rows of
+  the first reading), keeps every earlier verified revision in full under
+  `revisions`, marks the staging file `reopened` and appends a
+  `document_reopened` event. Until it is verified again, `verified/` keeps the
+  current revision, so the cache doesn't change. Verify then writes revision
+  n + 1 over it (`verified/` holds one file per document, PLAN §4.4) and
+  appends `document_revised`.
+
 Page images are rendered from the raw file into memory for each request and
 never written anywhere.
 """
@@ -67,6 +77,8 @@ LONG_FIELDS = frozenset({"impression", "incidental", "text"})
 _REQUIRED = {"conditions": "label", "allergies": "substance", "notes": "text", "follow_ups": "text"}
 _BASIS = ("test", "clinician", "self")
 PAGE_DPI = 110
+REOPENED = "reopened"
+_META = ("revision", "machine", "verified_at")
 _DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
 
 CHECK_LABELS = {
@@ -103,7 +115,7 @@ def queue(root: Path) -> list[tuple[str, str]]:
                 continue
         except (OSError, ValueError):
             continue
-        if not verified_path(root, profile, doc_id).exists():
+        if data.get("status") == REOPENED or not verified_path(root, profile, doc_id).exists():
             out.append((profile, doc_id))
     return out
 
@@ -174,6 +186,7 @@ def screen(root: Path, profile: str, doc_id: str) -> dict:
         "focus": _focus(labs, others),
         "others": others, "field_labels": FIELD_LABELS, "long_fields": LONG_FIELDS,
         "has_draft": bool(draft),
+        "reopened": staging.get("reopened") if staging.get("status") == REOPENED else None,
         "position": here + 1, "total": len(q),
         "next": q[here + 1] if 0 <= here < len(q) - 1 else None,
     }
@@ -259,7 +272,7 @@ def _item_from_form(table: str, item: dict, form: dict[str, str], i: int) -> dic
     return {k: v for k, v in out.items() if v not in (None, "")}
 
 
-def verified_record(staging: dict, form: dict[str, str], machine: str, now: str) -> dict:
+def verified_record(staging: dict, form: dict[str, str], machine: str, now: str, revision: int = 1) -> dict:
     rec = dict(staging["record"])
     for f in DOC_FIELDS:
         if f in form:
@@ -271,7 +284,7 @@ def verified_record(staging: dict, form: dict[str, str], machine: str, now: str)
     for table in OTHER_TABLES:
         items = [_item_from_form(table, item, form, i) for i, item in enumerate(rec.get(table, []))]
         rec[table] = [item for item in items if item is not None]
-    rec |= {"revision": 1, "machine": machine, "verified_at": now}
+    rec |= {"revision": revision, "machine": machine, "verified_at": now}
     return {k: v for k, v in rec.items() if v not in (None, "") and v != []}
 
 
@@ -279,31 +292,86 @@ def verify(root: Path, profile: str, doc_id: str, form: dict[str, str], machine:
     """Write the verified file and the event, then mark the staging file verified (it is kept). Returns the event."""
     now = now or _now()
     staging = load(root, profile, doc_id)
-    if staging.get("status") == "verified" or verified_path(root, profile, doc_id).exists():
+    target = verified_path(root, profile, doc_id)
+    reopened = staging.get("status") == REOPENED
+    if reopened:
+        current = _read_verified(target, doc_id)
+        if current.get("revision", 1) != staging.get("reopened", {}).get("from_revision"):
+            raise UserError(f"document {doc_id} was verified again elsewhere since it was reopened; reopen it again")
+        revision = current.get("revision", 1) + 1
+    elif target.exists():
         raise UserError(f"document {doc_id} is already verified")
-    rec = verified_record(staging, form, machine, now)
+    else:
+        revision, current = 1, None
+    rec = verified_record(staging, form, machine, now, revision)
     check_document(doc_id, rec)
     scrub = Scrubber.from_identities(root / "private" / "identities.json")
     left = scrub.survivors(json.dumps(rec, ensure_ascii=False))
     if left:
         raise UserError(f"an identifier is in the fields ({', '.join(left)}); remove it, then verify")
-    target = verified_path(root, profile, doc_id)
-    if target.exists():
+    if not reopened and target.exists():
         raise UserError(f"document {doc_id} is already verified")
     target.parent.mkdir(parents=True, exist_ok=True)
+    before = target.read_text(encoding="utf-8") if reopened else None
     atomic_write_text(target, json.dumps(rec, indent=2, ensure_ascii=False, sort_keys=True) + "\n")
     event = {
-        "id": f"ev-{secrets.token_hex(8)}", "ts": now, "kind": "document_verified",
-        "doc_id": doc_id, "revision": 1, "edits": _edits(staging["record"], rec),
+        "id": f"ev-{secrets.token_hex(8)}", "ts": now, "kind": "document_revised" if reopened else "document_verified",
+        "doc_id": doc_id, "revision": revision, "edits": _edits(staging["record"], rec),
     }
     try:
         append_event(root, profile, machine, event)
     except OSError:
-        target.unlink()  # no verified file without its event; the staging file is untouched
+        # No verified file without its event; the staging file is untouched.
+        if before is None:
+            target.unlink()
+        else:
+            atomic_write_text(target, before)
         raise
     staging |= {"status": "verified", "verified_at": now}
     staging.pop("review", None)
+    staging.pop("reopened", None)
     atomic_write_text(staging_path(root, profile, doc_id), json.dumps(staging, indent=2, ensure_ascii=False, sort_keys=True) + "\n")
+    return event
+
+
+def _read_verified(path: Path, doc_id: str) -> dict:
+    try:
+        rec = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        raise UserError(f"document {doc_id} isn't verified") from None
+    if not isinstance(rec, dict):
+        raise UserError(f"document {doc_id} isn't verified")
+    return rec
+
+
+def reopen(root: Path, profile: str, doc_id: str, machine: str, now: str | None = None) -> dict:
+    """Send a verified document back through the screen for a correction. Returns the event."""
+    now = now or _now()
+    current = _read_verified(verified_path(root, profile, doc_id), doc_id)
+    path = staging_path(root, profile, doc_id)
+    try:
+        staging = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+    except (OSError, ValueError):
+        raise UserError(f"document {doc_id}'s staging file can't be read") from None
+    if staging.get("status") == REOPENED:
+        raise UserError(f"document {doc_id} is already open for a correction")
+    revision = current.get("revision", 1)
+    if not isinstance(revision, int) or revision < 1:
+        raise UserError(f"document {doc_id}'s revision isn't a whole number")
+    kept = [r for r in staging.get("revisions", []) if isinstance(r, dict)]
+    if not any(r.get("revision", 1) == revision for r in kept):
+        kept.append(current)
+    staging |= {
+        "record": {k: v for k, v in current.items() if k not in _META},
+        "status": REOPENED, "reopened": {"from_revision": revision, "at": now, "machine": machine},
+        "revisions": sorted(kept, key=lambda r: r.get("revision", 1)), "checks": [],
+    }
+    staging.pop("review", None)
+    staging.pop("verified_at", None)
+    event = {"id": f"ev-{secrets.token_hex(8)}", "ts": now, "kind": "document_reopened", "doc_id": doc_id, "revision": revision}
+    path.parent.mkdir(parents=True, exist_ok=True)
+    atomic_write_text(path, json.dumps(staging, indent=2, ensure_ascii=False, sort_keys=True) + "\n")
+    append_event(root, profile, machine, event)
     return event
 
 
