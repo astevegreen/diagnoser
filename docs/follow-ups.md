@@ -60,6 +60,6 @@ What `.worktreeinclude` and the settings do, from the claude-code-guide answer (
 
 ## From M1 trends (30 Nov 2026)
 
-- [ ] **Closing a follow-up** when a later document answers it: the trends page lists every follow-up whose status is `open`, so the demo's "repeat the lipid panel" from 2024 stays open after the 2025 panel. Closing one (`closed_by_doc`, `reason`) is an owner action on the page; it is not built yet.
+- [x] **Closing a follow-up.** Done 30 Nov 2026 (`feat/follow-up-close`): each open follow-up on the trends page has Close and Dismiss, an optional "answered by" picked from the profile's later documents, and a short reason (checked by the scrubber). The page appends a `follow_up_closed` event and drops the follow-up at once; `rebuild` sets `status`, `closed_by_doc` and `reason`, the last event winning.
 - [ ] **Chart size:** each chart page inlines Plotly (about 4.8 MB), served locally, so it opens offline. If it feels slow, serve `plotly.min.js` once from `/static` with its hash in the chart's CSP.
 - [ ] **Dark theme for the chart page:** the trends list follows the page theme, the chart is always light (`plotly_white`).
