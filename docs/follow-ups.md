@@ -81,3 +81,7 @@ What `.worktreeinclude` and the settings do, from the claude-code-guide answer (
 ## From M2a labels (30 Nov 2026)
 
 - [ ] **The first real `import --refs`** also fetches openFDA labels for each regimen ingredient (names only). The tests replay hand-written responses in openFDA's shape. Check that a real label splits into numbered paragraphs (`7.1`, `7.2`, ...) as the filter expects, and that a 404 for an unknown name is cached as "no label".
+
+## From M2a medication strip (30 Nov 2026)
+
+- [ ] **Highlight signal-table pairs on the strip** (PLAN §5.2, M2b). `trends.SIGNALS` (LOINC to ingredient names) colours an item's bars on that test's chart; it is empty because the curated signal table, with a source cited per entry, is medical and the owner's. Fill it from that table when M2b builds it.
