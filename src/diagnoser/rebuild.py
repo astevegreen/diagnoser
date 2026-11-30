@@ -130,6 +130,8 @@ def build(conn: sqlite3.Connection, root: Path) -> dict[str, int]:
 
     n_events = 0
     for rel, path in iter_files(root / "events"):
+        if not rel.endswith(".jsonl") or rel.count("/") != 2:  # only events/<profile>/<month>/<file>.jsonl is ours
+            continue
         profile, _month, name = rel.split("/")
         machine, day = name[:-6].rsplit("-", 3)[0], name[:-6][-10:]
         for seq, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):

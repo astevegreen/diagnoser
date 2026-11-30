@@ -4,7 +4,7 @@ Owner decisions and the backlog. Tick an item off, or delete it, once it is reso
 
 ## Owner decisions open
 
-- [ ] **Merging M0 and M1.0 into `main`.** `m0-skeleton` and `m1-inventory` were built before the remote, and the earlier rule was to merge only after the first real inventory. Owner deciding (29 Nov): push `main` fast-forwarded to `m1-inventory`, or as it is with M0 and M1.0 in a `held` PR.
+- [x] **Merging M0 and M1.0 into `main`.** M0 and M1.0 up to `c48ec25` reached `main` without a PR, before #1. Decided 29 Nov 2026: the owner accepted `main` as it is, with one review by the `reviewer` agent of M0 (`a2f2688..67d4f32`) and of M1.0 (`67d4f32..c48ec25`). Its fixes land as ordinary PRs. The rest of `m1-inventory` (the inventory excludes and the OCR engine pick) lands by its own PR, which waits for the owner.
 - [x] **A GitHub remote.** Decided 29 Nov 2026: a private repo, `astevegreen/diagnoser`, with a "Protect main" ruleset that requires the `test` check. It holds code only, never data. Changes land by pull request (AGENTS.md, Git).
 - [ ] **A Remote Control server for Diagnoser** (root holds it back). `.worktreeinclude` copies the guard files into worktrees made by the desktop app, `claude --worktree` and subagent `isolation: "worktree"` (documented, code.claude.com/docs/en/worktrees: "every worktree Claude Code creates with git"). For Remote Control's worktree spawn mode it isn't documented. Recommend testing it once before turning the server on: start a Remote Control worktree session, check that `.claude/settings.local.json` and `.agents/hooks.json` are there, and that the guard refuses a command naming `.local`.
 
@@ -26,3 +26,7 @@ What `.worktreeinclude` and the settings do, from the claude-code-guide answer (
 - [ ] **`worktree-guard.mjs`**: not part of this port; revisit if parallel sessions start editing the main checkout by mistake.
 - [ ] **A `.githooks` pre-push:** setting `core.hooksPath` would stop `.git/hooks/pre-commit` (the data guard) from running, and CI runs the same tests on every PR. `hookspath-ask.mjs` and the ask rules make any `core.hooksPath` change ask first.
 - [ ] **CI doesn't run the data guard.** `hookspath-ask.mjs` says a bypassed check is "still waiting in CI", but the data `pre-commit` check needs this machine's config, so CI can't run it. A bypass is caught by the reviewer and the PR's privacy check. Recommend a CI step later that runs the path rule (`precommit.path_reason`) over the PR's files.
+
+## From the M0 and M1.0 review (29 Nov 2026)
+
+- [ ] **Backup holds the whole archive in memory.** `backup` (src/diagnoser/backup.py:93) builds the tar of the raw roots and the data folders in memory, then hands a second copy to `pyrage.encrypt`. That keeps plaintext off the disk, but years of scanned PDFs could exhaust memory. It would fail before writing anything, since the write is atomic. Recommend streaming the tar through an age stream encryptor once a backup passes a few GB, still without plaintext on disk.

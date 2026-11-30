@@ -375,7 +375,7 @@ A live SQLite file in a synced folder risks torn writes and conflict copies. So 
 
 #### 5.1 Records and tracking
 - **`profiles`**`(profile_id, token, birth_year, sex)`. Display names live only in `private/profiles.toml`. There is one database for the household, with a profile switcher (owner, 10a); v1 has two profiles, the owner and the spouse.
-- **`documents`**`(doc_id, profile_id, sha256, root_token, doc_type, doc_date, facility, clinician, source_kind[digital|scan|scan_with_text_layer|fhir|genome], page_kinds, pages, quality[good|poor], status[inventoried|staged|verified|skipped], verified_at, extractor_version)`. There are no file paths, because original file names can contain names; the page resolves paths through `private/inventory.json`.
+- **`documents`**`(doc_id, profile_id, sha256, root_token, doc_type, doc_date, facility, clinician, source_kind[digital|scan|scan_with_text_layer|mixed|blank|fhir|genome], page_kinds, pages, quality[good|poor], status[inventoried|missing|staged|verified|skipped], verified_at, extractor_version)`. `mixed` means the pages are of more than one kind, `blank` that every page is blank, and `missing` that the file is no longer in any raw root. There are no file paths, because original file names can contain names; the page resolves paths through `private/inventory.json`.
 - **`lab_results`**`(id, doc_id, page, collected_at, vendor, specimen, fasting?, analyte_raw, loinc, comparator, value_raw, value_num, value_text, unit_raw, value_std, unit_std, ref_low, ref_high, ref_low_std, ref_high_std, ref_text, flag, duplicate_of?)`
   - Both the original and the normalized values are kept.
   - **De-duplication:**
