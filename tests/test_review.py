@@ -77,7 +77,7 @@ def test_verify_writes_the_verified_file_and_an_event_and_marks_staging_verified
     ev = review.verify(rfx.data_root, "pa", doc, _form(m, **{"lab-0-value_raw": "31", "lab-1-value_raw": "44", "lab-4-drop": "on"}), "desktop",
                        now="2026-11-30T10:00:00Z")
     kept = json.loads(review.staging_path(rfx.data_root, "pa", doc).read_text(encoding="utf-8"))
-    assert kept["status"] == "verified" and "med_mentions" in kept and "review" not in kept  # kept for M2a
+    assert kept["status"] == "verified" and "review" not in kept
     rec = json.loads(review.verified_path(rfx.data_root, "pa", doc).read_text(encoding="utf-8"))
     assert (rec["revision"], rec["machine"], rec["verified_at"]) == (1, "desktop", "2026-11-30T10:00:00Z")
     assert [(r["analyte_raw"], r["value_num"]) for r in rec["lab_results"]] == [("AST", 31), ("ALT", 44), ("Alkaline phosphatase", 82), ("Creatinine", 0.98)]
@@ -233,6 +233,7 @@ OTHERS = {
     "imaging_studies": [{"page": 1, "modality": "Ultrasound", "region": "thyroid", "impression": "No nodules."}],
     "notes": [{"page": 1, "section": "Comment", "text": "Fasting sample."}, {"page": 1, "text": "Lab copy."}],
     "follow_ups": [{"page": 1, "text": "Repeat TSH in six weeks.", "due_by": "2025-04-25", "status": "open"}],
+    "med_mentions": [{"page": 1, "name_raw": "Levothyroxine 50 mcg", "dose_raw": "50 mcg", "sig_raw": "once daily", "context": "med_list"}],
 }
 
 
@@ -263,7 +264,7 @@ def test_every_table_gets_editable_rows_with_its_checks(ofx):
     assert len(groups["notes"]["rows"]) == 2 and groups["follow_ups"]["rows"][0]["checks"] == ["the test name isn't on the page"]
     r = _client(ofx).get(f"/review/pa/{_id(ofx, 'letterhead')}")
     assert r.status_code == 200 and "<script" not in r.text and "Also read" not in r.text
-    for name in ("cond-0-label", "allergy-0-basis", "img-0-impression", "note-1-text", "fu-0-due_by", "fu-0-drop"):
+    for name in ("cond-0-label", "allergy-0-basis", "img-0-impression", "note-1-text", "fu-0-due_by", "fu-0-drop", "med-0-name_raw", "med-0-context"):
         assert f'name="{name}"' in r.text
     assert "<textarea" in r.text and "Repeat TSH in six weeks." in r.text
 
@@ -384,7 +385,7 @@ def test_verify_after_reopen_writes_revision_2_and_a_revised_event(vfx):
     assert (r2["revision"], r2["machine"], r2["verified_at"]) == (2, "laptop", "2026-12-01T10:00:00Z")
     assert r2["lab_results"][2]["value_raw"] == "83" and r2["lab_results"][0]["value_raw"] == "31"
     st = _staging(vfx, doc)
-    assert st["status"] == "verified" and st["revisions"] == [r1] and "reopened" not in st and "med_mentions" in st
+    assert st["status"] == "verified" and st["revisions"] == [r1] and "reopened" not in st
     assert ("pa", doc) not in review.queue(vfx.data_root)
 
 
@@ -519,3 +520,25 @@ def test_a_broken_reopen_mark_refuses_the_verify(vfx, mark):
     with pytest.raises(UserError, match="reopen it again"):
         review.verify(vfx.data_root, "pa", doc, _form(review.screen(vfx.data_root, "pa", doc)), "desktop")
     assert _verified(vfx, doc)["revision"] == 1
+
+
+def test_a_medication_row_is_edited_verified_and_reaches_the_cache(ofx):
+    doc = _id(ofx, "letterhead")
+    m = review.screen(ofx.data_root, "pa", doc)
+    form = _full_form(m, **{"med-0-sig_raw": "once daily before breakfast", "med-0-context": "started"})
+    review.verify(ofx.data_root, "pa", doc, form, "desktop", now="2026-11-30T10:00:00Z")
+    rec = json.loads(review.verified_path(ofx.data_root, "pa", doc).read_text(encoding="utf-8"))
+    assert rec["med_mentions"] == [{"page": 1, "name_raw": "Levothyroxine 50 mcg", "dose_raw": "50 mcg",
+                                    "sig_raw": "once daily before breakfast", "context": "started"}]
+    conn = sqlite3.connect(":memory:")
+    build(conn, ofx.data_root)
+    assert conn.execute("SELECT name_raw, context, doc_id FROM record_med_mentions WHERE doc_id = ?", (doc,)).fetchall() == [
+        ("Levothyroxine 50 mcg", "started", doc)]
+
+
+@pytest.mark.parametrize("change, reason", [({"med-0-context": "rumour"}, "where named is"), ({"med-0-name_raw": ""}, "no medication")])
+def test_a_bad_medication_row_is_refused(ofx, change, reason):
+    doc = _id(ofx, "letterhead")
+    form = _full_form(review.screen(ofx.data_root, "pa", doc), **change)
+    with pytest.raises(UserError, match=reason):
+        review.verify(ofx.data_root, "pa", doc, form, "desktop", now="2026-11-30T10:00:00Z")

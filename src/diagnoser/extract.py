@@ -189,6 +189,8 @@ def to_record(ex: Extraction, scrub: Scrubber) -> dict:
         "imaging_studies": [clean({"page": i.page, "modality": i.modality, "region": i.region, "impression": scrub(i.impression), "incidental": scrub(i.incidental)}) for i in ex.imaging_studies],
         "notes": [clean({"page": n.page, "section": n.section, "text": scrub(n.text)}) for n in ex.notes],
         "follow_ups": [clean({"page": f.page, "text": scrub(f.text), "due_by": f.due_by}) for f in ex.follow_ups],
+        "med_mentions": [clean({"page": m.page, "name_raw": scrub(m.name_raw), "dose_raw": scrub(m.dose_raw), "sig_raw": scrub(m.sig_raw),
+                                "context": m.context}) for m in ex.med_mentions],
     })
 
 
@@ -221,10 +223,6 @@ def stage(
         "sha256": sha256,
         "status": "staged",
         "record": record,
-        # Kept for M2a's record_med_mentions; the instructions (sig) are free text, so scrubbed.
-        "med_mentions": [
-            {k: (scrub(v) if k == "sig_raw" else v) for k, v in m.model_dump(exclude_none=True).items()} for m in extraction.med_mentions
-        ],
         "checks": [c.as_dict() for c in checks],
         **(extra or {}),
     }

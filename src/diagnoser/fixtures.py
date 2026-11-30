@@ -557,7 +557,8 @@ _DEMO_LABS = [
 ]
 DEMO_RECORDINGS = {
     "letterhead": {"doc_type": "lab_panel", "doc_date": "2025-03-14", "lab_results": _DEMO_PANEL},
-    "spouse": {"doc_type": "lab_report", "doc_date": "2025-03-14", "lab_results": _DEMO_LABS},
+    "spouse": {"doc_type": "lab_report", "doc_date": "2025-03-14", "lab_results": _DEMO_LABS,
+               "med_mentions": [{"page": 1, "name_raw": "Examplestatin 20 mg", "dose_raw": "20 mg", "sig_raw": "once daily", "context": "med_list"}]},
 }
 
 

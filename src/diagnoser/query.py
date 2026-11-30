@@ -49,11 +49,12 @@ READABLE: dict[str, tuple[str, ...]] = {
     "imaging_studies": ("id", "doc_id", "page", "modality", "region", "impression", "incidental"),
     "notes": ("doc_id", "page", "section", "text"),
     "follow_ups": ("id", "doc_id", "page", "text", "due_by", "status", "closed_by_doc", "reason"),
+    "record_med_mentions": ("id", "doc_id", "page", "doc_date", "name_raw", "rxcui", "dose_raw", "sig_raw", "context"),
     "pgx_phenotypes": ("*",),
     "pgx_drug_links": ("*",),
 }
 # The record tables `doc` prints, and the column naming the document in each.
-DOC_TABLES = ("lab_results", "conditions", "allergies", "imaging_studies", "notes", "follow_ups")
+DOC_TABLES = ("lab_results", "conditions", "allergies", "imaging_studies", "notes", "follow_ups", "record_med_mentions")
 # The order `doc` prints each table's rows in; `notes` has no id column, so it goes by page and section.
 _ORDER = {t: "id" for t in DOC_TABLES} | {"notes": "page, section"}
 
