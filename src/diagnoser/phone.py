@@ -329,7 +329,7 @@ def run_import(root: Path, machine: str) -> PhoneReport:
         rep.events += len(evs)
         if any(ev["kind"] == "phone_unmatched" for ev in evs):
             rep.queued += 1
-            rep.problems.append(f"{path.stem}: the item matched no log entry or alias; queued for the page")
+            rep.problems.append(f"{rid}: an item matched no log entry or alias; queued")
         rep.imported += 1
         seen.add(rid)
         _archive(path, root / "imports" / "phone" / month, rid)
