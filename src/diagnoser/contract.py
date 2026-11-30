@@ -17,9 +17,11 @@ from __future__ import annotations
 import hashlib
 import json
 
+from typing import Literal
+
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-PROMPT_VERSION = "extract-1"
+PROMPT_VERSION = "extract-2"
 
 
 class _Strict(BaseModel):
@@ -73,13 +75,16 @@ class FollowUpRow(_Strict):
 
 
 class MedMentionRow(_Strict):
-    """Kept in staging for M2a's `record_med_mentions`; not loaded into the cache before then."""
+    """A medication named in the document; reviewed on the screen, then loaded into `record_med_mentions` (M2a)."""
 
     page: int = Field(ge=1)
-    name_raw: str
-    dose_raw: str | None = None
-    sig_raw: str | None = None
-    context: str | None = Field(default=None, description="med_list, started, stopped, prescribed or allergy")
+    name_raw: str = Field(description="the medication's name exactly as printed, brand or generic, with its strength if printed with it")
+    dose_raw: str | None = Field(default=None, description="the dose as printed, as 20 mg or 1 tablet")
+    sig_raw: str | None = Field(default=None, description="how it is taken, as printed, as once daily at night")
+    context: Literal["med_list", "started", "stopped", "prescribed", "allergy"] | None = Field(
+        default=None,
+        description="where it is named: med_list (a list of current medications), started, stopped, prescribed, or allergy",
+    )
 
 
 class Extraction(_Strict):
@@ -106,6 +111,9 @@ Rules:
   unit and its reference range must come from the same printed row.
 - Put the reference range in ref_range, never in value.
 - Give the 1-based page number of every item.
+- One med_mentions item per medication the document names: in a medication
+  list, started, stopped or prescribed in the text, or named as an allergy.
+  Copy name, dose and instructions as printed; don't look up or expand them.
 - Leave out the patient's identity: no names, dates of birth, addresses,
   phone numbers, emails, record numbers or other identifiers, in any field.
 - Do not interpret, summarize or add medical judgement. If a field is not

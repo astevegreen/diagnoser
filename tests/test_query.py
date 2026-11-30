@@ -36,7 +36,8 @@ def qfx(fx, run):
     folder = fx.data_root / "verified" / "pa"
     note = {"doc_id": "f" * 16, "source_kind": "digital", "doc_type": "visit_note", "doc_date": "2025-04-02", "pages": 1,
             "facility": CLINIC, "clinician": CLINICIAN,
-            "notes": [{"page": 1, "section": "plan", "text": f"seen with {OWNER}, ssn {SSN}, recheck in 3 months"}]}
+            "notes": [{"page": 1, "section": "plan", "text": f"seen with {OWNER}, ssn {SSN}, recheck in 3 months"}],
+            "med_mentions": [{"page": 1, "name_raw": "Examplestatin 20 mg", "sig_raw": f"nightly, per {OWNER}", "context": "started"}]}
     (folder / f"{'f' * 16}.json").write_text(json.dumps(note), encoding="utf-8")
     confirm_settings(fx)
     code, _, err = run(fx.ctx, "rebuild")
@@ -120,6 +121,14 @@ def test_doc_scrubs_free_text(qfx, run):
     assert code == 0 and "recheck" in out and OWNER.split()[0] not in out and SSN not in out
     assert not [s for s in UNSCRUBBED if s.lower() in out.lower()]
     assert not {"facility", "clinician"} & set(json.loads(out))
+
+
+def test_doc_prints_the_medications_named(qfx, run):
+    code, out, err = run(qfx.ctx, "doc", "f" * 16)
+    assert code == 0, err
+    (m,) = json.loads(out)["record_med_mentions"]
+    assert (m["name_raw"], m["context"], m["doc_date"]) == ("Examplestatin 20 mg", "started", "2025-04-02")
+    assert OWNER.split()[0] not in m["sig_raw"]
 
 
 @pytest.mark.parametrize(("arg", "msg"), [("0" * 16, "no document"), ("NOT-AN-ID", "16 lowercase hex"), (None, "give a doc_id")])

@@ -105,6 +105,7 @@ def test_every_record_table_loads_and_rebuilds_identically(fx, no_network):
         "allergies": [{"substance": "penicillin", "reaction": "hives", "basis": "clinician", "page": 1}],
         "imaging_studies": [{"page": 1, "modality": "US", "region": "ankle", "impression": "tendon thickening"}],
         "notes": [{"page": 1, "section": "assessment", "text": "Synthetic narrative."}],
+        "med_mentions": [{"page": 1, "name_raw": "Examplestatin 20 mg", "dose_raw": "20 mg", "context": "med_list"}],
     }
     path.write_text(json.dumps(v), encoding="utf-8")
     counts, _ = run_rebuild(fx.ctx, fx.cfg)
@@ -112,6 +113,7 @@ def test_every_record_table_loads_and_rebuilds_identically(fx, no_network):
     db = fx.ctx.cache_db
     assert _rows(db, "SELECT p.token FROM conditions c JOIN profiles p USING (profile_id)") == [("pa",)]
     assert _rows(db, "SELECT p.token FROM allergies a JOIN profiles p USING (profile_id)") == [("pa",)]
+    assert _rows(db, "SELECT name_raw, doc_date, context FROM record_med_mentions") == [("Examplestatin 20 mg", v["doc_date"], "med_list")]
     first = dump_hash(db)
     run_rebuild(fx.ctx, fx.cfg)
     assert dump_hash(db) == first

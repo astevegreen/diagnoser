@@ -15,7 +15,7 @@ from diagnoser.transcribe import FakeTranscriber, GeminiTranscriber, PageInput, 
 # A failure after only a dependency update (pydantic renders the same schema differently)
 # means re-pin under the same version: what Gemini is asked hasn't changed, and a bump
 # would pay to re-extract every document.
-PINNED = {"extract-1": "c7bd5b35e6bdff570dd6425a621bc51b8060490317d1cef571a0b356cd9e0c65"}
+PINNED = {"extract-2": "c46cab77759997227762199de7554bb499f5619daea7b6133908d67df1bb31a2"}
 
 SHA = "ab" * 32
 REPLY = {
