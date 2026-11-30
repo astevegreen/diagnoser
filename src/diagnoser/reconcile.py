@@ -1,0 +1,270 @@
+"""The reconciliation queue (PLAN §5.2, §6 M2a): where the records and the medication log disagree.
+
+`rebuild` computes it into `reconciliation_items` after the log and the
+record tables are loaded (`apply`). Each row has a stable `key`, so an answer
+(an event) still finds it after the next rebuild renumbers the ids:
+
+- **`unlogged_mention`** (`unlogged_mention:<profile>:<folded name>`): a
+  record names a medication that matches no log item. One row per name and
+  profile, pointing at the latest mention, so ten letters naming the same
+  drug make one question;
+- **`rx_without_record`** (`rx_without_record:<item_id>`): a prescription in
+  the log that no record names. OTC drugs, vitamins and supplements are fine
+  without records;
+- **`dose_mismatch`** (`dose_mismatch:<doc_id>:<n>:<item_id>`, n the
+  mention's place in its document): a record gives a dose on a date when the
+  log's periods that may have been active all hold another amount (or unit);
+- **`date_conflict`** (same shape): a record lists the medication as taken
+  (`med_list`, `started`, `prescribed`) on a date when no period of the item
+  may have been active, or as stopped on a date when one certainly was;
+- **`proposed`** rows come from `regimen propose` (another module). This one
+  only gives them a key, `proposed:<proposal_id>`, and never deletes or
+  renumbers them.
+
+A mention matches an item when its folded name was linked to the item by an
+answer, or it shares an RxCUI with one of the item's ingredients, or the
+item's name or one of its ingredients appears in it as whole words
+("Examplestatin 20 mg tablet" matches the item "Examplestatin"). When several
+items match, the one whose own name appears wins, then a single-ingredient
+item, so a combination product doesn't take a plain drug's mentions. Mentions in
+an allergy context are left out.
+
+**Answers** are `reconciliation_answered` events from the Medications page
+(owner actions, §4.5): `{key, action, item_id?, reason?}`, the action one of
+`add` (a new log item made from the mention, its start marked
+`source=reconciled`), `link` (the mention is that item: an alias) or
+`dismiss` (with a reason). The latest answer
+for a key resolves its row: `status` resolved, `resolution` the action and
+reason, `resolved_at` the event's time. The page also hides rows answered
+since the last rebuild.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import sqlite3
+from pathlib import Path
+
+from diagnoser import events, regimen
+from diagnoser.rxnorm import fold
+
+ANSWERED = "reconciliation_answered"
+ACTIONS = ("add", "link", "dismiss")
+TAKEN = ("med_list", "started", "prescribed")
+_DOSE = re.compile(r"(\d{1,3}(?:,\d{3})+|\d+(?:[.,]\d+)?)\s*([A-Za-zµμ]+)?")
+# A unit and its synonyms -> (base unit, factor), so "0.5 mg" equals "500 mcg"; other units compare as text.
+_UNITS = {
+    "mg": ("mg", 1.0), "milligram": ("mg", 1.0), "milligrams": ("mg", 1.0),
+    "mcg": ("mg", 0.001), "µg": ("mg", 0.001), "μg": ("mg", 0.001), "ug": ("mg", 0.001), "microgram": ("mg", 0.001),
+    "micrograms": ("mg", 0.001), "g": ("mg", 1000.0), "gram": ("mg", 1000.0), "grams": ("mg", 1000.0),
+    "ml": ("ml", 1.0), "milliliter": ("ml", 1.0), "milliliters": ("ml", 1.0), "millilitre": ("ml", 1.0), "millilitres": ("ml", 1.0),
+}
+
+
+def _answers(conn: sqlite3.Connection) -> dict[str, dict]:
+    """key -> the latest answer (with its ts), from the events in the cache."""
+    out: dict[str, dict] = {}
+    for ts, payload in conn.execute("SELECT ts, payload FROM events WHERE kind = ? ORDER BY ts, day, machine, seq, id", (ANSWERED,)):
+        ev = json.loads(payload)
+        if isinstance(ev.get("key"), str) and ev.get("action") in ACTIONS:
+            out[ev["key"]] = ev | {"ts": ts}
+    return out
+
+
+def _words(text: str) -> str:
+    return " " + re.sub(r"[^\w]+", " ", fold(text)).strip() + " "
+
+
+def _dose(text: str | None) -> tuple[float, str | None] | None:
+    """(amount, unit) from printed text, the unit in its base when known: "1,000 mg" is 1000 mg, "500 mcg" 0.5 mg."""
+    m = _DOSE.search(text or "")
+    if not m:
+        return None
+    raw = m.group(1)
+    amount = float(raw.replace(",", "") if re.fullmatch(r"\d{1,3}(?:,\d{3})+", raw) else raw.replace(",", "."))
+    return _base(amount, m.group(2))
+
+
+def _base(amount: float, unit: str | None) -> tuple[float, str | None]:
+    unit = (unit or "").casefold() or None
+    if unit in _UNITS:
+        base, factor = _UNITS[unit]
+        return amount * factor, base
+    return amount, unit
+
+
+class _Profile:
+    """One profile's log items and periods, for matching."""
+
+    def __init__(self, conn: sqlite3.Connection, token: str, aliases: dict[str, str]):
+        self.token = token
+        self.aliases = aliases  # folded mention name -> item_id
+        self.items: dict[str, dict] = {}
+        for item_id, name, kind, raw in conn.execute(
+            "SELECT i.item_id, i.name_entered, i.kind, i.rxcui_ingredients FROM regimen_items i JOIN profiles p USING (profile_id) "
+            "WHERE p.token = ? ORDER BY i.item_id", (token,),
+        ):
+            ings = json.loads(raw)
+            self.items[item_id] = {
+                "kind": kind, "name": _words(name), "ingredients": len(ings),
+                "terms": [_words(t) for t in {name, *(i["name"] for i in ings)} if _words(t).strip()],
+                "rxcuis": {i["rxcui"] for i in ings if i.get("rxcui")},
+                "periods": [],
+            }
+        for p in regimen._periods(conn, token):
+            self.items[p["item_id"]]["periods"].append(p)
+
+    def match(self, name: str, rxcui: str | None) -> str | None:
+        """The item a mention names: a link first, then the item's own name, then a single-ingredient item, then any."""
+        linked = self.aliases.get(fold(name))
+        if linked in self.items:
+            return linked
+        words = _words(name)
+        hits = [(item_id, it) for item_id, it in self.items.items()
+                if (rxcui and rxcui in it["rxcuis"]) or any(t in words for t in it["terms"])]
+        if not hits:
+            return None
+        hits.sort(key=lambda h: (h[1]["name"] not in words, h[1]["ingredients"] > 1, h[0]))
+        return hits[0][0]
+
+
+def _same(a: tuple[float, str | None], b: tuple[float, str | None]) -> bool:
+    """Equal amounts, and the same unit when both give one."""
+    return abs(a[0] - b[0]) < 1e-9 * max(1.0, abs(a[0])) and (not a[1] or not b[1] or a[1] == b[1])
+
+
+def _conflicts(item: dict, m: dict) -> tuple[str, int | None] | None:
+    """(kind, period_id) when the mention disagrees with the item's periods, else None."""
+    day = m["doc_date"]
+    if not day or not re.fullmatch(r"\d{4}-\d{2}-\d{2}", day):
+        return None
+    periods = item["periods"]
+    may = [p for p in periods if regimen._may_overlap(p, day, day)]
+    if m["context"] in TAKEN:
+        if not may:
+            return "date_conflict", (periods[-1]["period_id"] if periods else None)
+        got = _dose(m["dose_raw"])
+        dosed = [p for p in may if p["dose_amount"] is not None]
+        if got and dosed and not any(_same(got, _base(p["dose_amount"], p["dose_unit"])) for p in dosed):
+            return "dose_mismatch", dosed[0]["period_id"]
+    elif m["context"] == "stopped":
+        sure = [p for p in may if p["start_bounds"][1] < day and (p["stop_bounds"] is None or p["stop_bounds"][0] > day)]
+        if sure:
+            return "date_conflict", sure[0]["period_id"]
+    return None
+
+
+def apply(conn: sqlite3.Connection) -> dict[str, int]:
+    """Compute the queue into reconciliation_items (after the log, the records and any proposals are loaded)."""
+    answers = _answers(conn)
+    profiles = dict(conn.execute("SELECT profile_id, token FROM profiles ORDER BY profile_id").fetchall())
+    aliases: dict[str, dict[str, str]] = {}
+    for key, a in answers.items():
+        parts = key.split(":", 2)
+        if parts[0] == "unlogged_mention" and len(parts) == 3 and a["action"] in ("add", "link") and isinstance(a.get("item_id"), str):
+            aliases.setdefault(parts[1], {})[parts[2]] = a["item_id"]
+    logs = {pid: _Profile(conn, token, aliases.get(token, {})) for pid, token in profiles.items()}
+
+    rows: list[tuple] = []  # (kind, key, profile_id, mention_id, period_id)
+    unlogged: dict[str, tuple] = {}
+    named: set[str] = set()
+    mentions = conn.execute(
+        """SELECT m.id, m.doc_id, m.doc_date, m.name_raw, m.rxcui, m.dose_raw, m.context, d.profile_id,
+                  ROW_NUMBER() OVER (PARTITION BY m.doc_id ORDER BY m.id) - 1
+           FROM record_med_mentions m JOIN documents d USING (doc_id) ORDER BY m.doc_date, m.id"""
+    ).fetchall()
+    for mid, doc_id, doc_date, name, rxcui, dose_raw, context, pid, n in mentions:
+        log = logs.get(pid)
+        if log is None or context == "allergy":
+            continue
+        item_id = log.match(name, rxcui)
+        if item_id is None:
+            key = f"unlogged_mention:{log.token}:{fold(name)}"
+            unlogged[key] = ("unlogged_mention", key, pid, mid, None)  # the latest mention wins (ordered by date)
+            continue
+        named.add(item_id)
+        hit = _conflicts(log.items[item_id], {"doc_date": doc_date, "dose_raw": dose_raw, "context": context})
+        if hit:
+            kind, period_id = hit
+            rows.append((kind, f"{kind}:{doc_id}:{n}:{item_id}", pid, mid, period_id))
+    rows += unlogged.values()
+    for pid, log in logs.items():
+        for item_id, it in log.items.items():
+            if it["kind"] == "rx" and item_id not in named:
+                rows.append(("rx_without_record", f"rx_without_record:{item_id}", pid, None,
+                             it["periods"][-1]["period_id"] if it["periods"] else None))
+    order = {k: i for i, k in enumerate(regimen.RECONCILE_KINDS)}
+    for kind, key, pid, mid, period_id in sorted(rows, key=lambda r: (order[r[0]], r[1])):
+        conn.execute(
+            "INSERT INTO reconciliation_items (profile_id, kind, mention_id, period_id, key, status) VALUES (?, ?, ?, ?, ?, 'open')",
+            (pid, kind, mid, period_id, key),
+        )
+    conn.execute(
+        "UPDATE reconciliation_items SET key = 'proposed:' || json_extract(proposal, '$.proposal_id') "
+        "WHERE kind = 'proposed' AND key IS NULL AND json_valid(proposal) AND json_extract(proposal, '$.proposal_id') IS NOT NULL"
+    )
+    for rid, key in conn.execute("SELECT id, key FROM reconciliation_items WHERE key IS NOT NULL").fetchall():
+        a = answers.get(key)
+        if a:
+            note = a["action"] + (f": {a['reason']}" if isinstance(a.get("reason"), str) and a["reason"] else "")
+            conn.execute("UPDATE reconciliation_items SET status = 'resolved', resolution = ?, resolved_at = ? WHERE id = ?",
+                         (note, a["ts"], rid))
+    n_open, n_done = conn.execute(
+        "SELECT COALESCE(SUM(status = 'open'), 0), COALESCE(SUM(status = 'resolved'), 0) FROM reconciliation_items"
+    ).fetchone()
+    return {"reconcile_open": n_open, "reconcile_resolved": n_done}
+
+
+# ---- the page ----------------------------------------------------------------------
+
+
+_LABELS = {
+    "unlogged_mention": "A record names a medication that isn't on the log",
+    "rx_without_record": "A prescription on the log that no record names",
+    "dose_mismatch": "The record's dose differs from the log's on that date",
+    "date_conflict": "The record's date doesn't fit the log's periods",
+    "proposed": "An agent proposed an entry",
+}
+
+
+def open_rows(cache_db: Path | None, root: Path, profile: str) -> list[dict]:
+    """The profile's open rows as of the last rebuild, less any answered since (read from the event files)."""
+    from diagnoser.trends import open_cache
+
+    conn = open_cache(cache_db) if cache_db else None
+    if conn is None:
+        return []
+    try:
+        cols = {r[1] for r in conn.execute("PRAGMA table_info(reconciliation_items)")}
+        if "key" not in cols:
+            return []  # a cache from before the queue: the next rebuild makes it
+        rows = conn.execute(
+            """SELECT r.kind, r.key, r.proposal, m.name_raw, m.dose_raw, m.doc_date, m.context, m.doc_id, i.name_entered, i.item_id
+               FROM reconciliation_items r JOIN profiles p USING (profile_id)
+               LEFT JOIN record_med_mentions m ON m.id = r.mention_id
+               LEFT JOIN regimen_periods per ON per.period_id = r.period_id
+               LEFT JOIN regimen_items i ON i.item_id = COALESCE(per.item_id, substr(r.key, length(r.kind) + 2))
+               WHERE p.token = ? AND r.status = 'open' AND r.key IS NOT NULL ORDER BY r.id""",
+            (profile,),
+        ).fetchall()
+    finally:
+        conn.close()
+    answered = {ev.get("key") for _, ev in events.read(root, (ANSWERED,), profile)}
+    out = []
+    for r in rows:
+        row = dict(r)
+        if row["key"] in answered:
+            continue
+        if row["kind"] in ("dose_mismatch", "date_conflict") and not row["item_id"]:
+            row["item_id"] = row["key"].rsplit(":", 1)[-1]
+        row["label"] = _LABELS.get(row["kind"], row["kind"])
+        out.append(row)
+    return out
+
+
+def answer(root: Path, profile: str, machine: str, key: str, action: str, item_id: str | None = None,
+           reason: str | None = None, ts: str | None = None) -> dict:
+    ev = events.new(ANSWERED, ts, key=key, action=action, item_id=item_id, reason=reason)
+    events.append(root, profile, machine, ev)
+    return ev

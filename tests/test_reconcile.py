@@ -1,0 +1,243 @@
+"""The reconciliation queue: computed in rebuild, answered on the Medications page (PLAN §5.2, §6 M2a, §7)."""
+
+import json
+import sqlite3
+
+import pytest
+from conftest import confirm_settings
+from fastapi.testclient import TestClient
+
+from diagnoser import events, reconcile, regimen, rxnorm
+from diagnoser.rebuild import build
+from diagnoser.serve.app import ServeState, create_app
+
+PORT = 8776
+ORIGIN = f"http://127.0.0.1:{PORT}"
+
+
+def _doc(fx, doc_id, day, *mentions, profile="pa"):
+    folder = fx.data_root / "verified" / profile
+    folder.mkdir(parents=True, exist_ok=True)
+    rec = {"doc_id": doc_id, "source_kind": "digital", "doc_type": "visit_note", "doc_date": day, "pages": 1,
+           "med_mentions": [{"page": 1, **m} for m in mentions]}
+    (folder / f"{doc_id}.json").write_text(json.dumps(rec), encoding="utf-8")
+
+
+def _item(fx, item_id, name, kind="rx", start="2026-01-05", dose=20, unit="mg", profile="pa", stop=None, ingredients=None):
+    def put(k, sec, **f):
+        events.append(fx.data_root, profile, "desktop", events.new(k, f"2026-01-01T09:{item_id[-2:]}:0{sec}Z", item_id=item_id, **f))
+
+    put(regimen.ADDED, 0, name=name, item_kind=kind, ingredients=ingredients or [name])
+    if start:
+        put(regimen.STARTED, 1, date=start, precision=_precision(start), dose_amount=dose, dose_unit=unit)
+    if stop:
+        put(regimen.STOPPED, 2, date=stop, precision=_precision(stop))
+
+
+def _precision(day):
+    return {10: "day", 7: "month", 4: "year"}[len(day)]
+
+
+def _queue(fx):
+    conn = sqlite3.connect(":memory:")
+    counts = build(conn, fx.data_root)
+    rows = conn.execute("SELECT kind, key, mention_id IS NOT NULL, status, resolution FROM reconciliation_items ORDER BY id").fetchall()
+    return conn, counts, rows
+
+
+def test_a_named_medication_without_a_log_entry_is_one_question(fx):
+    _doc(fx, "a000000000000001", "2026-02-01", {"name_raw": "Omeprazole 20 mg", "context": "med_list"})
+    _doc(fx, "a000000000000002", "2026-03-01", {"name_raw": "omeprazole  20 MG", "context": "med_list"},
+         {"name_raw": "Penicillin", "context": "allergy"})
+    conn, counts, rows = _queue(fx)
+    assert rows == [("unlogged_mention", "unlogged_mention:pa:omeprazole 20 mg", 1, "open", None)]
+    (doc,) = conn.execute("SELECT m.doc_id FROM reconciliation_items r JOIN record_med_mentions m ON m.id = r.mention_id").fetchone()
+    assert doc == "a000000000000002"  # the latest mention
+    assert counts["reconcile_open"] == 1
+
+
+def test_a_matching_record_settles_the_prescription(fx):
+    _item(fx, "it-00000000000000a1", "Examplestatin")
+    _item(fx, "it-00000000000000a2", "Fish oil", kind="supplement")
+    _doc(fx, "a000000000000001", "2026-02-01", {"name_raw": "Examplestatin 20 mg tablet", "dose_raw": "20 mg", "context": "med_list"})
+    _, _, rows = _queue(fx)
+    assert rows == []  # matched by name, same dose, inside the period; the supplement needs no record
+
+
+def test_a_prescription_no_record_names_is_queued(fx):
+    _item(fx, "it-00000000000000a1", "Examplestatin")
+    _item(fx, "it-00000000000000a2", "Pain reliever", kind="otc")
+    _, _, rows = _queue(fx)
+    assert [r[:2] for r in rows] == [("rx_without_record", "rx_without_record:it-00000000000000a1")]
+
+
+@pytest.mark.parametrize(
+    "mention, kind",
+    [
+        ({"dose_raw": "40 mg", "context": "med_list"}, "dose_mismatch"),
+        ({"dose_raw": "20 mcg", "context": "prescribed"}, "dose_mismatch"),
+        ({"dose_raw": "20 mg", "context": "stopped"}, "date_conflict"),  # the log says it ran right through
+    ],
+)
+def test_a_record_that_disagrees_on_the_same_date(fx, mention, kind):
+    _item(fx, "it-00000000000000a1", "Examplestatin")
+    _doc(fx, "a000000000000001", "2026-02-01", {"name_raw": "Examplestatin", **mention})
+    _, _, rows = _queue(fx)
+    assert [r[:2] for r in rows] == [(kind, f"{kind}:a000000000000001:0:it-00000000000000a1")]
+
+
+def test_a_record_dated_outside_every_period_conflicts(fx):
+    _item(fx, "it-00000000000000a1", "Examplestatin", start="2026-01-05", stop="2026-03-01")
+    _doc(fx, "a000000000000001", "2025-06-01", {"name_raw": "Examplestatin", "context": "med_list"})
+    _doc(fx, "a000000000000002", "2026-02-01", {"name_raw": "Examplestatin", "dose_raw": "20mg", "context": "med_list"})
+    _, _, rows = _queue(fx)
+    assert [r[:2] for r in rows] == [("date_conflict", "date_conflict:a000000000000001:0:it-00000000000000a1")]
+
+
+@pytest.mark.parametrize(
+    "start, stop, day, context, kind",
+    [
+        ("2026", None, "2026-06-01", "stopped", None),  # started some time in 2026: maybe not yet running on that day
+        ("2025-01-05", "2026-03", "2026-03-20", "med_list", None),  # stopped some time in March: maybe still running
+        ("2026-03", None, "2026-02-27", "med_list", "date_conflict"),  # before the earliest day "March" can mean
+        ("2025", "2026", "2027-01-02", "med_list", "date_conflict"),  # after the latest day "2026" can mean
+        ("2025", None, "2026-02-01", "stopped", "date_conflict"),  # certainly running by then
+    ],
+)
+def test_partial_precision_dates_conflict_only_when_certain(fx, start, stop, day, context, kind):
+    _item(fx, "it-00000000000000a1", "Examplestatin", start=start, stop=stop)
+    _doc(fx, "a000000000000001", day, {"name_raw": "Examplestatin", "context": context})
+    _, _, rows = _queue(fx)
+    assert [r[0] for r in rows] == ([kind] if kind else [])
+
+
+@pytest.mark.parametrize("printed", ["0.02 g", "20 milligrams", "20,0 mg", "20000 mcg"])
+def test_the_same_dose_in_other_words_matches(fx, printed):
+    _item(fx, "it-00000000000000a1", "Examplestatin")
+    _doc(fx, "a000000000000001", "2026-02-01", {"name_raw": "Examplestatin", "dose_raw": printed, "context": "med_list"})
+    assert _queue(fx)[2] == []
+
+
+def test_a_thousands_comma_is_not_a_decimal(fx):
+    _item(fx, "it-00000000000000a1", "Examplemet", dose=1000)
+    _doc(fx, "a000000000000001", "2026-02-01", {"name_raw": "Examplemet", "dose_raw": "1,000 mg", "context": "med_list"})
+    assert _queue(fx)[2] == []
+
+
+def test_a_plain_drug_beats_a_combination_that_holds_it(fx):
+    _item(fx, "it-0000000000000001", "Examplecet 300/30", dose=1, unit="tablet", ingredients=["codeine", "acetaminophen"])
+    _item(fx, "it-00000000000000ff", "Codeine", dose=30)
+    _doc(fx, "a000000000000001", "2026-02-01", {"name_raw": "Codeine 30 mg", "dose_raw": "30 mg", "context": "med_list"},
+         {"name_raw": "Examplecet 300/30", "context": "med_list"})
+    assert _queue(fx)[2] == []
+
+
+def test_a_shared_rxcui_matches_a_brand_name(fx):
+    _item(fx, "it-00000000000000a1", "Examplestatin")
+    rxnorm.store(fx.data_root, "Examplestatin", [{"rxcui": "990001", "name": "examplestatin"}])
+    _doc(fx, "a000000000000001", "2026-02-01", {"name_raw": "Brandex", "rxcui": "990001", "context": "med_list"})
+    _, _, rows = _queue(fx)
+    assert rows == []
+
+
+def test_answers_resolve_rows_and_a_link_makes_an_alias(fx):
+    _item(fx, "it-00000000000000a1", "Examplestatin")
+    _doc(fx, "a000000000000001", "2026-02-01", {"name_raw": "Brandex 40 mg", "dose_raw": "40 mg", "context": "med_list"},
+         {"name_raw": "Omeprazole", "context": "med_list"})
+    reconcile.answer(fx.data_root, "pa", "desktop", "unlogged_mention:pa:brandex 40 mg", "link", item_id="it-00000000000000a1",
+                     ts="2026-11-30T10:00:00Z")
+    reconcile.answer(fx.data_root, "pa", "desktop", "unlogged_mention:pa:omeprazole", "dismiss", reason="a one-off course",
+                     ts="2026-11-30T10:00:01Z")
+    _, counts, rows = _queue(fx)
+    assert ("unlogged_mention", "unlogged_mention:pa:omeprazole", 1, "resolved", "dismiss: a one-off course") in rows
+    assert [r[0] for r in rows if r[3] == "open"] == ["dose_mismatch"]  # linked: now checked against the item's dose
+    assert (counts["reconcile_open"], counts["reconcile_resolved"]) == (1, 1)
+
+
+def test_proposed_rows_keep_their_id_and_get_a_key(fx):
+    conn = sqlite3.connect(":memory:")
+    build(conn, fx.data_root)
+    conn.execute("DELETE FROM reconciliation_items")
+    conn.execute("INSERT INTO reconciliation_items (id, profile_id, kind, proposal, status) VALUES (7, 1, 'proposed', ?, 'open')",
+                 (json.dumps({"proposal_id": "pr-00ff", "name": "X"}),))
+    reconcile.apply(conn)
+    assert conn.execute("SELECT id, key, status FROM reconciliation_items WHERE kind = 'proposed'").fetchall() == [(7, "proposed:pr-00ff", "open")]
+
+
+def test_rebuild_is_deterministic_with_a_queue(fx):
+    _item(fx, "it-00000000000000a1", "Examplestatin")
+    _doc(fx, "a000000000000001", "2026-02-01", {"name_raw": "Omeprazole", "context": "med_list"}, {"name_raw": "Examplestatin", "dose_raw": "40 mg", "context": "med_list"})
+    first = _queue(fx)[2]
+    assert first == _queue(fx)[2] and len(first) == 2
+
+
+# ---- the page --------------------------------------------------------------------------
+
+
+def _client(fx):
+    return TestClient(create_app(ServeState(ctx=fx.ctx, port=PORT, mode="fixtures")), base_url=ORIGIN, follow_redirects=False)
+
+
+def _post(c, data):
+    return c.post("/medications/pa", data=data, headers={"Origin": ORIGIN})
+
+
+@pytest.fixture
+def pfx(fx, run):
+    _item(fx, "it-00000000000000a1", "Examplestatin")
+    _doc(fx, "a000000000000001", "2026-02-01", {"name_raw": "Omeprazole 20 mg", "context": "med_list"},
+         {"name_raw": "Examplestatin", "dose_raw": "40 mg", "context": "med_list"})
+    confirm_settings(fx)
+    assert run(fx.ctx, "rebuild")[0] == 0
+    return fx
+
+
+def test_the_page_lists_the_open_questions(pfx):
+    page = _client(pfx).get("/medications").text
+    assert 'id="reconcile"' in page and "Omeprazole 20 mg" in page and "dose differs" in page and "<script" not in page.lower()
+    assert 'value="reconcile_link"' in page and 'value="reconcile_add"' in page
+
+
+def test_dismiss_needs_a_reason_then_leaves_the_page(pfx):
+    c = _client(pfx)
+    key = "dose_mismatch:a000000000000001:1:it-00000000000000a1"
+    r = _post(c, {"action": "reconcile_dismiss", "key": key})
+    assert r.status_code == 422 and "give a reason" in r.text
+    r = _post(c, {"action": "reconcile_dismiss", "key": key, "reason": "the letter is wrong"})
+    assert r.status_code == 303 and "msg=rec_dismissed" in r.headers["location"]
+    assert "dose differs" not in c.get("/medications").text
+    (ev,) = [e for _, e in events.read(pfx.data_root, (reconcile.ANSWERED,), "pa")]
+    assert (ev["key"], ev["action"], ev["reason"]) == (key, "dismiss", "the letter is wrong")
+
+
+def test_add_from_a_mention_writes_the_item_and_the_answer(pfx):
+    r = _post(_client(pfx), {"action": "reconcile_add", "key": "unlogged_mention:pa:omeprazole 20 mg", "name": "Omeprazole",
+                             "item_kind": "otc", "date": "2026-01"})
+    assert r.status_code == 303 and "msg=rec_added" in r.headers["location"]
+    log = regimen.replay(events.read(pfx.data_root, regimen.EVENT_KINDS, "pa"))
+    new = next(k for k, v in log.items.items() if v["name_entered"] == "Omeprazole")
+    assert (log.open[new]["start_date"], log.open[new]["source"]) == ("2026-01", "reconciled")
+    (ev,) = [e for _, e in events.read(pfx.data_root, (reconcile.ANSWERED,), "pa")]
+    assert (ev["action"], ev["item_id"]) == ("add", new)
+
+
+def test_link_needs_an_item_of_this_profile(pfx):
+    c = _client(pfx)
+    key = "unlogged_mention:pa:omeprazole 20 mg"
+    assert _post(c, {"action": "reconcile_link", "key": key, "item_id": "it-ffffffffffffffff"}).status_code == 422
+    r = _post(c, {"action": "reconcile_link", "key": key, "item_id": "it-00000000000000a1"})
+    assert r.status_code == 303 and "msg=rec_linked" in r.headers["location"]
+
+
+@pytest.mark.parametrize(
+    "data, reason",
+    [
+        ({"action": "reconcile_dismiss", "key": "unlogged_mention:pa:nothing", "reason": "x"}, "no longer open"),
+        ({"action": "reconcile_link", "key": "dose_mismatch:a000000000000001:1:it-00000000000000a1", "item_id": "it-00000000000000a1"},
+         "only a medication a record names"),
+    ],
+)
+def test_a_question_that_isnt_open_or_doesnt_fit_is_refused(pfx, data, reason):
+    r = _post(_client(pfx), data)
+    assert r.status_code == 422 and reason in r.text
+    assert events.read(pfx.data_root, (reconcile.ANSWERED,), "pa") == []

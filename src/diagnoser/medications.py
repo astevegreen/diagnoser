@@ -17,7 +17,12 @@ The forms:
   carries the whole new dose. A stop takes a reason, and "stopped because of
   a side effect" as a choice;
 - **confirm:** the current list, as ticked boxes; only ticked items are
-  confirmed (an unticked item stays on the log until it is stopped).
+  confirmed (an unticked item stays on the log until it is stopped);
+- **reconcile:** each open row of the reconciliation queue (`reconcile.py`,
+  as of the last `rebuild`) is answered here: add the mentioned medication to
+  the log, link the mention to a log item, or dismiss the row with a reason.
+  Each answer is a `reconciliation_answered` event; the row leaves the page
+  at once and is marked resolved by the next `rebuild`.
 """
 
 from __future__ import annotations
@@ -137,10 +142,12 @@ def _write(root: Path, log: regimen.Log, profile: str, machine: str, evs: list[d
         events.append(root, profile, machine, ev)
 
 
-def act(root: Path, profile: str, form: dict, machine: str) -> str:
+def act(root: Path, profile: str, form: dict, machine: str, cache_db: Path | None = None, source: str = "self") -> str:
     """Apply one form post; returns the message key. Raises UserError with a reason the page shows."""
     log = load(root, profile)
     action = form.get("action")
+    if action in ("reconcile_add", "reconcile_link", "reconcile_dismiss"):
+        return _reconcile(root, profile, form, machine, log, cache_db)
     if action == "add":
         name = _text(form, "name", "give the item a name")
         kind = form.get("item_kind")
@@ -153,7 +160,7 @@ def act(root: Path, profile: str, form: dict, machine: str) -> str:
         if (form.get("date") or "").strip() or any(v is not None for v in dose.values()):
             day, precision = _date(form, "date", "unknown")
             evs.append(events.new(regimen.STARTED, item_id=item_id, date=day, precision=precision, reason=_text(form, "reason"),
-                                  source="self", **dose))
+                                  source=source, **dose))
         _write(root, log, profile, machine, evs)
         return "med_added"
     item_id = str(form.get("item_id") or "")
@@ -187,6 +194,33 @@ def act(root: Path, profile: str, form: dict, machine: str) -> str:
     raise UserError("unknown action")
 
 
+def _reconcile(root: Path, profile: str, form: dict, machine: str, log: regimen.Log, cache_db: Path | None) -> str:
+    from diagnoser import reconcile
+
+    key = str(form.get("key") or "")
+    row = next((r for r in reconcile.open_rows(cache_db, root, profile) if r["key"] == key), None)
+    if row is None:
+        raise UserError("that question is no longer open; reload the page")
+    action = form["action"]
+    if action == "reconcile_dismiss":
+        reason = _text(form, "reason", "give a reason to dismiss it")
+        reconcile.answer(root, profile, machine, key, "dismiss", reason=reason, ts=_stamps(root, profile, 1)[0])
+        return "rec_dismissed"
+    if row["kind"] != "unlogged_mention":
+        raise UserError("only a medication a record names can be added or linked; dismiss the others, or fix the log")
+    if action == "reconcile_link":
+        item_id = str(form.get("item_id") or "")
+        if item_id not in log.items:
+            raise UserError("pick an item from this profile's log")
+        reconcile.answer(root, profile, machine, key, "link", item_id=item_id, ts=_stamps(root, profile, 1)[0])
+        return "rec_linked"
+    act(root, profile, {**form, "action": "add"}, machine, source="reconciled")  # checks and writes the item (and its start)
+    added = load(root, profile)
+    item_id = max((k for k in added.items if k not in log.items), default=None)
+    reconcile.answer(root, profile, machine, key, "add", item_id=item_id, ts=_stamps(root, profile, 1)[0])
+    return "rec_added"
+
+
 def _dose_text(p: dict) -> str:
     import json
 
@@ -207,7 +241,9 @@ def _when(d: str | None, precision: str | None) -> str:
     return d if d else "date unknown"  # "2019" or "2019-03" already shows its precision
 
 
-def page_model(root: Path, profile: str, today: str | None = None) -> dict:
+def page_model(root: Path, profile: str, today: str | None = None, cache_db: Path | None = None) -> dict:
+    from diagnoser import reconcile
+
     log = load(root, profile)
     today = today or date.today().isoformat()
     items = {k: v for k, v in log.items.items() if v["profile"] == profile}
@@ -235,4 +271,7 @@ def page_model(root: Path, profile: str, today: str | None = None) -> dict:
         "current": current, "history": history, "not_started": not_started, "stopped": stopped,
         "confirmed": confirmed, "confirmed_age": age, "stale": age is None or age > STALE_DAYS,
         "skipped": log.skipped, "kinds": KIND_LABELS, "frequencies": [k for k in FREQUENCIES if k], "today": today,
+        "reconcile": [r | {"item_name": items.get(r["item_id"] or "", {}).get("name_entered") or r["name_entered"]}
+                      for r in reconcile.open_rows(cache_db, root, profile)],
+        "all_items": sorted(items.values(), key=lambda v: v["name_entered"].casefold()),
     }

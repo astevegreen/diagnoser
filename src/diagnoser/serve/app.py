@@ -15,7 +15,8 @@ Owner-only actions live here, never in the CLI:
 - M1: the de-dup override, on the Duplicates page (dedup.py);
 - M1: closing or dismissing a follow-up on the trends page (followups.py);
 - M1: confirming, editing or rejecting LOINC map entries (mappings.py).
-- M2a: the medication log: adding, starting, changing a dose, stopping, and confirming the current list (medications.py).
+- M2a: the medication log: adding, starting, changing a dose, stopping, and confirming the current list (medications.py),
+  and answering the reconciliation queue (reconcile.py).
 
 The inventory screen shows file names, because this page is the one place
 real names may appear (PLAN §4.2).
@@ -70,6 +71,9 @@ MESSAGES = {
     "med_changed": ("ok", "New dose saved; the history keeps the old one."),
     "med_stopped": ("ok", "Stopped. It left the current list and stays in the history."),
     "med_confirmed": ("ok", "Current list confirmed for today."),
+    "rec_added": ("ok", "Added to the log, and the question is answered."),
+    "rec_linked": ("ok", "Linked: that name now counts as this item. `uv run diagnoser rebuild` re-checks the queue."),
+    "rec_dismissed": ("ok", "Dismissed, with your reason kept."),
     "reopened": ("ok", "Reopened for a correction: the verified values are in the fields. Verify saves the next revision."),
     "revised": ("ok", "Saved as a new revision; the earlier one is kept. Run `uv run diagnoser rebuild` to update the cache."),
     "noreopen": ("warn", "That document couldn't be reopened: it isn't verified in this profile, or its files couldn't be written."),
@@ -581,7 +585,7 @@ def create_app(state: ServeState) -> FastAPI:
 
         tokens = [t for t, _ in _profiles(cfg.data_root if cfg else None)]
         chosen = profile if profile in tokens else (tokens[0] if tokens else "")
-        model = medications.page_model(cfg.data_root, chosen) if chosen else {}
+        model = medications.page_model(cfg.data_root, chosen, cache_db=state.ctx.cache_db) if chosen else {}
         return {"profiles": tokens, "profile": chosen, **model}
 
     @app.get("/medications")
@@ -602,7 +606,7 @@ def create_app(state: ServeState) -> FastAPI:
         form: dict = {k: v for k, v in raw.items() if isinstance(v, str)}
         form["items"] = [v for v in raw.getlist("items") if isinstance(v, str)]
         try:
-            msg = medications.act(cfg.data_root, profile, form, cfg.machine_id)
+            msg = medications.act(cfg.data_root, profile, form, cfg.machine_id, cache_db=state.ctx.cache_db)
         except (UserError, OSError) as exc:
             # An OSError's text can hold a path, so it gets a fixed message.
             reason = str(exc) if isinstance(exc, UserError) else "the event file couldn't be written; try again"

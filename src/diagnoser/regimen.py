@@ -42,7 +42,8 @@ refuses such an entry before it is written.
 
 `record_med_mentions` is created here and filled by `records.load_records`
 from each verified document's `med_mentions`. `reconciliation_items` is
-created empty; a later M2a step fills it.
+filled by `reconcile.apply` (and `proposed` rows by the propose step); its
+`key` keeps an answer attached to its row across rebuilds.
 
 Query helpers, because SQLite views can't take parameters:
 
@@ -127,7 +128,8 @@ CREATE TABLE reconciliation_items (
     proposal TEXT,
     status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'resolved')),
     resolution TEXT,
-    resolved_at TEXT
+    resolved_at TEXT,
+    key TEXT
 );
 """
 

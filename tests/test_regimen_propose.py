@@ -54,7 +54,7 @@ def test_a_proposal_alone_leaves_the_log_and_regimen_on_unchanged(pfx, run):
     counts, _ = run_rebuild(pfx.ctx, pfx.cfg)
     assert _log_state(pfx) == before == ([before[0][0]], before[1], [("Atorvastatin", 10.0)])
     assert (counts["regimen_proposals"], counts["regimen_proposals_skipped"]) == (1, 0)
-    (kind, status, proposal), = _rows(pfx, "SELECT kind, status, proposal FROM reconciliation_items")
+    (kind, status, proposal), = _rows(pfx, "SELECT kind, status, proposal FROM reconciliation_items WHERE kind = 'proposed'")
     proposal = json.loads(proposal)
     assert (kind, status, proposal["by"]) == ("proposed", "open", "agent")
     assert proposal["proposal_id"].startswith("pr-") and proposal["entry"] == {
@@ -65,9 +65,9 @@ def test_a_proposal_alone_leaves_the_log_and_regimen_on_unchanged(pfx, run):
 def test_the_proposal_id_is_the_same_on_every_rebuild(pfx, run):
     run(pfx.ctx, "regimen", "propose", "pa", "Ibuprofen", "--kind", "otc", "--start", "2025-03", "--stop", "2025-04")
     run_rebuild(pfx.ctx, pfx.cfg)
-    first = _rows(pfx, "SELECT proposal FROM reconciliation_items")
+    first = _rows(pfx, "SELECT proposal FROM reconciliation_items WHERE kind = 'proposed'")
     run_rebuild(pfx.ctx, pfx.cfg)
-    assert _rows(pfx, "SELECT proposal FROM reconciliation_items") == first
+    assert _rows(pfx, "SELECT proposal FROM reconciliation_items WHERE kind = 'proposed'") == first
 
 
 @pytest.mark.parametrize("argv, words", [
@@ -85,7 +85,7 @@ def test_propose_refuses_what_wouldnt_fit_and_writes_nothing(pfx, run, argv, wor
     code, _, err = run(pfx.ctx, "regimen", "propose", *argv)
     assert code == 2 and words in err
     run_rebuild(pfx.ctx, pfx.cfg)
-    assert _rows(pfx, "SELECT COUNT(*) FROM reconciliation_items") == [(0,)]
+    assert _rows(pfx, "SELECT COUNT(*) FROM reconciliation_items WHERE kind = 'proposed'") == [(0,)]
 
 
 def test_propose_needs_the_settings_gate(fx, run):
