@@ -7,13 +7,17 @@ imported twice adds nothing. What it reads:
 - `Observation` with a value: a `lab_results` row. A `valueQuantity`
   comparator (`<0.5`) is kept in `comparator` and in `value_raw`;
 - `Condition`: a `conditions` row (free-text label, optional ICD-10);
-- `AllergyIntolerance`: an `allergies` row, `basis=clinician`.
+- `AllergyIntolerance`: an `allergies` row, `basis=clinician`;
+- `MedicationStatement` and `MedicationRequest`: a `med_mentions` row (name,
+  RxCUI when coded, dose, instructions). A statement is `med_list`, or
+  `stopped` when its status says so; a request is `prescribed`.
 
 Identifiers are left out: the `Patient` resource is read only to pick the
 profile (its names and identifiers matched against `private/identities.json`)
 and is never written. Kept free text passes through the scrubber. Other
-resources (`MedicationStatement` belongs to M2a, `DiagnosticReport` adds
-nothing the observations lack) are counted as skipped.
+resources (`DiagnosticReport` adds nothing the observations lack, a
+`Medication` is read only through a statement's own text) are counted as
+skipped.
 
 After a successful import the original file moves to
 `imports/<profile>/fhir/<date>-<hash8>/`, so `inbox/` holds only what is left
@@ -51,7 +55,7 @@ class ImportReport:
     unmatched: int = 0
     not_fhir: int = 0
     refused: int = 0
-    rows: dict[str, int] = field(default_factory=lambda: {"lab_results": 0, "conditions": 0, "allergies": 0})
+    rows: dict[str, int] = field(default_factory=lambda: {"lab_results": 0, "conditions": 0, "allergies": 0, "med_mentions": 0})
     skipped_resources: int = 0
     problems: list[str] = field(default_factory=list)  # inbox-relative names, for the log only
 
@@ -150,6 +154,28 @@ def allergy(res: dict, scrub: Scrubber) -> dict | None:
     return {k: v for k, v in item.items() if v is not None}
 
 
+_STOPPED = {"stopped", "completed", "not-taken", "cancelled", "entered-in-error"}
+
+
+def med_mention(res: dict, scrub: Scrubber) -> dict | None:
+    """A MedicationStatement or MedicationRequest as a `med_mentions` item, or None without a name."""
+    concept = res.get("medicationCodeableConcept")
+    name = scrub(_label(concept) or (res.get("medicationReference") or {}).get("display"))
+    if not name:
+        return None
+    dosages = res.get("dosage") or res.get("dosageInstruction") or []
+    d = dosages[0] if dosages and isinstance(dosages[0], dict) else {}
+    rates = d.get("doseAndRate") or []
+    q = (rates[0].get("doseQuantity") or {}) if rates and isinstance(rates[0], dict) else {}
+    dose = f"{_num_text(q['value'])} {q.get('unit') or q.get('code') or ''}".strip() if q.get("value") is not None else None
+    if res.get("resourceType") == "MedicationRequest":
+        context = "prescribed"
+    else:
+        context = "stopped" if res.get("status") in _STOPPED else "med_list"
+    item = {"name_raw": name, "rxcui": _coding(concept, RXNORM), "dose_raw": dose, "sig_raw": scrub(d.get("text")), "context": context}
+    return {k: v for k, v in item.items() if v is not None}
+
+
 def _resources(bundle: dict):
     for entry in bundle.get("entry", []):
         res = entry.get("resource")
@@ -184,7 +210,7 @@ def match_profile(bundle: dict, identities: dict) -> str | None:
 
 def bundle_record(bundle: dict, doc_id: str, scrub: Scrubber, machine: str) -> tuple[dict, int]:
     """The verified document for a bundle, and how many resources it skipped."""
-    labs, conds, algs, skipped = [], [], [], 0
+    labs, conds, algs, meds, skipped = [], [], [], [], 0
     for res in _resources(bundle):
         kind = res.get("resourceType")
         item = None
@@ -197,6 +223,9 @@ def bundle_record(bundle: dict, doc_id: str, scrub: Scrubber, machine: str) -> t
         elif kind == "AllergyIntolerance":
             item = allergy(res, scrub)
             target = algs
+        elif kind in ("MedicationStatement", "MedicationRequest"):
+            item = med_mention(res, scrub)
+            target = meds
         elif kind == "Patient":
             continue
         if item is None:
@@ -215,6 +244,7 @@ def bundle_record(bundle: dict, doc_id: str, scrub: Scrubber, machine: str) -> t
         "lab_results": labs,
         "conditions": conds,
         "allergies": algs,
+        "med_mentions": meds,
     }
     return {k: v for k, v in doc.items() if v is not None}, skipped
 
@@ -303,7 +333,7 @@ def summary(rep: ImportReport) -> str:
     r = rep.rows
     return (
         f"Imported {rep.imported} FHIR bundle(s): {r['lab_results']} lab result(s), {r['conditions']} condition(s), "
-        f"{r['allergies']} allerg(ies); {rep.skipped_resources} resource(s) skipped. "
+        f"{r['allergies']} allerg(ies), {r['med_mentions']} medication mention(s); {rep.skipped_resources} resource(s) skipped. "
         f"{rep.already} already imported, {rep.unmatched} not matched to a profile, "
         f"{rep.refused} refused, {rep.not_fhir} other file(s) left in inbox/."
     )

@@ -46,8 +46,8 @@ def test_a_bundle_becomes_one_verified_fhir_document(fx, no_network):
     _drop(fx)
     rep = fhir.run_import(fx.data_root, "desktop", today="2026-11-30")
     assert (rep.imported, rep.unmatched, rep.already) == (1, 0, 0)
-    assert rep.rows == {"lab_results": 3, "conditions": 1, "allergies": 1}
-    assert rep.skipped_resources == 2  # the DiagnosticReport and the MedicationStatement (M2a)
+    assert rep.rows == {"lab_results": 3, "conditions": 1, "allergies": 1, "med_mentions": 1}
+    assert rep.skipped_resources == 1  # the DiagnosticReport
     doc = next(d for d in _verified(fx) if d["source_kind"] == "fhir")
     assert doc["doc_date"] == "2025-03-14" and doc["extractor_version"] == fhir.EXTRACTOR_VERSION
     assert doc["conditions"] == [{"label": "Achilles tendinitis", "icd10": "M76.60", "onset": "2025-02"}]

@@ -2,9 +2,11 @@
 
 A verified document is `verified/<profile>/<doc_id>.json`: the document's own
 fields at the top level, and one list per record table (`lab_results`,
-`conditions`, `allergies`, `imaging_studies`, `notes`, `follow_ups`). Each
+`conditions`, `allergies`, `imaging_studies`, `notes`, `follow_ups`,
+`med_mentions`). Each
 item holds that table's columns, less the ones the loader fills in itself
-(`id`, `doc_id`, `profile_id`). An unknown key is an error, so a typo in an
+(`id`, `doc_id`, `profile_id`; for `med_mentions`, which loads into
+`record_med_mentions`, also the document's `doc_date`). An unknown key is an error, so a typo in an
 extractor or an importer can't drop a field silently. Errors name only the
 doc_id, the table and the key, never a value.
 
@@ -30,7 +32,11 @@ RECORD_COLUMNS: dict[str, tuple[str, ...]] = {
     "imaging_studies": ("page", "modality", "region", "impression", "incidental"),
     "notes": ("page", "section", "text"),
     "follow_ups": ("page", "text", "due_by", "status", "closed_by_doc", "reason"),
+    "med_mentions": ("page", "name_raw", "rxcui", "dose_raw", "sig_raw", "context"),
 }
+# A JSON list whose table has another name; its table is created with the regimen tables (regimen.py).
+TABLE_NAMES = {"med_mentions": "record_med_mentions"}
+MED_CONTEXTS = ("med_list", "started", "stopped", "prescribed", "allergy")
 # Tables keyed to a profile as well as a document (a condition or an allergy outlives the document).
 PROFILE_TABLES = ("conditions", "allergies")
 
@@ -116,8 +122,15 @@ CREATE TABLE follow_ups (
 
 _DEFAULTS = {"follow_ups": {"status": "open"}}
 QUALITY = ("good", "poor")
-_ENUMS = {"allergies": {"basis": ("test", "clinician", "self")}, "follow_ups": {"status": ("open", "closed", "dismissed")}}
-_REQUIRED = {"lab_results": "analyte_raw", "conditions": "label", "allergies": "substance", "notes": "text", "follow_ups": "text"}
+_ENUMS = {
+    "allergies": {"basis": ("test", "clinician", "self")},
+    "follow_ups": {"status": ("open", "closed", "dismissed")},
+    "med_mentions": {"context": MED_CONTEXTS},
+}
+_REQUIRED = {
+    "lab_results": "analyte_raw", "conditions": "label", "allergies": "substance", "notes": "text", "follow_ups": "text",
+    "med_mentions": "name_raw",
+}
 
 
 def check_document(doc_id: str, v: dict) -> None:
@@ -159,11 +172,14 @@ def load_records(conn: sqlite3.Connection, doc_id: str, profile_id: int | None, 
     for table, cols in RECORD_COLUMNS.items():
         items = v.get(table, [])
         lead = ("doc_id", "profile_id") if table in PROFILE_TABLES else ("doc_id",)
+        lead_values = [doc_id, profile_id][: len(lead)]
+        if table in TABLE_NAMES:
+            lead, lead_values = ("doc_id", "doc_date"), [doc_id, v.get("doc_date")]
         names = (*lead, *cols)
-        sql = f"INSERT INTO {table} ({', '.join(names)}) VALUES ({', '.join('?' * len(names))})"
+        sql = f"INSERT INTO {TABLE_NAMES.get(table, table)} ({', '.join(names)}) VALUES ({', '.join('?' * len(names))})"
         for item in items:
             item = _DEFAULTS.get(table, {}) | {k: x for k, x in item.items() if x is not None}
-            row = [doc_id, profile_id][: len(lead)] + [_cell(item.get(c)) for c in cols]
+            row = lead_values + [_cell(item.get(c)) for c in cols]
             conn.execute(sql, row)
         counts[table] = len(items)
     return counts

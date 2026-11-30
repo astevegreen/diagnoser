@@ -40,9 +40,9 @@ An event that doesn't fit the replay (an unknown item, a second start while a
 period is open, a bad date) is skipped and counted, never guessed at; the page
 refuses such an entry before it is written.
 
-`record_med_mentions` (filled from verified documents once the extraction
-contract carries them) and `reconciliation_items` are created here empty; the
-later M2a steps fill them.
+`record_med_mentions` is created here and filled by `records.load_records`
+from each verified document's `med_mentions`. `reconciliation_items` is
+created empty; a later M2a step fills it.
 
 Query helpers, because SQLite views can't take parameters:
 

@@ -10,7 +10,7 @@ the browser's own means: Tab between fields, `accesskey` on the buttons.
   `review.draft`, so a review left halfway opens where it stopped, on either
   machine.
 - **Every field:** lab results, conditions, allergies, imaging studies,
-  notes and follow-ups each get a row of editable fields with a Drop box,
+  notes, follow-ups and the medications named each get a row of editable fields with a Drop box,
   so every field is confirmed against the image (PLAN §6 M1.3). Columns the
   owner doesn't type (`page`, a follow-up's status, a later RxCUI) are kept.
 - **Highlighted:** rows with a check from extract (the same-row check, the
@@ -23,7 +23,7 @@ the browser's own means: Tab between fields, `accesskey` on the buttons.
   machine, the time) and appends a `document_verified` event, so the document
   moves from staged to verified (`rebuild`, `extract` and the queue all let
   the verified file win). The staging file is kept, marked verified, because
-  it holds the medication mentions for M2a and the cached transcripts. The
+  it holds the cached transcripts. The
   record is checked against the schema, the date format and the scrubber
   first; a typed identifier refuses the save and names only its kind.
 
@@ -66,15 +66,18 @@ OTHER_TABLES: dict[str, tuple[str, str, tuple[str, ...]]] = {
     "imaging_studies": ("img", "Imaging studies", ("modality", "region", "impression", "incidental")),
     "notes": ("note", "Notes", ("section", "text")),
     "follow_ups": ("fu", "Follow-ups", ("text", "due_by")),
+    "med_mentions": ("med", "Medications named", ("name_raw", "dose_raw", "sig_raw", "context")),
 }
 FIELD_LABELS = {
     "label": "Condition", "icd10": "ICD-10", "status": "Status", "onset": "Onset", "substance": "Substance",
     "reaction": "Reaction", "severity": "Severity", "basis": "Basis", "modality": "Modality",
     "region": "Region", "impression": "Impression", "incidental": "Incidental finding", "section": "Section",
     "text": "Text", "due_by": "Due by",
+    "name_raw": "Medication", "dose_raw": "Dose", "sig_raw": "How taken", "context": "Where named",
 }
 LONG_FIELDS = frozenset({"impression", "incidental", "text"})
-_REQUIRED = {"conditions": "label", "allergies": "substance", "notes": "text", "follow_ups": "text"}
+_REQUIRED = {"conditions": "label", "allergies": "substance", "notes": "text", "follow_ups": "text", "med_mentions": "name_raw"}
+_CONTEXTS = ("med_list", "started", "stopped", "prescribed", "allergy")
 _BASIS = ("test", "clinician", "self")
 PAGE_DPI = 110
 REOPENED = "reopened"
@@ -269,6 +272,8 @@ def _item_from_form(table: str, item: dict, form: dict[str, str], i: int) -> dic
         raise UserError(f"{where}: the due date isn't YYYY-MM-DD")
     if out.get("basis") and out["basis"] not in _BASIS:
         raise UserError(f"{where}: the basis is test, clinician or self")
+    if out.get("context") and out["context"] not in _CONTEXTS:
+        raise UserError(f"{where}: where named is {', '.join(_CONTEXTS[:-1])} or {_CONTEXTS[-1]}")
     return {k: v for k, v in out.items() if v not in (None, "")}
 
 
