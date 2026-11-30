@@ -49,7 +49,8 @@ class RapidOCREngine:
     def version(self) -> str:
         return self.installed() or "?"
 
-    def read(self, png: Path) -> list[Word]:
+    def read(self, png: Path | bytes) -> list[Word]:
+        """The words on a page image, as a file or as PNG bytes (a real page stays off the disk)."""
         if self._ocr is None:
             from rapidocr import RapidOCR
 
@@ -57,7 +58,7 @@ class RapidOCREngine:
             self._ocr = RapidOCR(params={
                 "Global.log_level": "error", "Global.return_word_box": True, "Global.max_side_len": 4000,
             })
-        return rapid_words(self._ocr(str(png)))
+        return rapid_words(self._ocr(png if isinstance(png, bytes) else str(png)))
 
 
 def _quad_box(quad) -> Box:
