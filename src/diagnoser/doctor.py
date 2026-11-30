@@ -104,6 +104,7 @@ def run_doctor(ctx: Context) -> tuple[list[Check], str]:
             else Check("warn", "Agent data settings", "not confirmed; agent read commands refuse until the owner confirms on the page")
         )
         _check_key(checks)
+        _check_ocr(checks)
         if cfg.data_root:
             _check_data(ctx, cfg, checks, details)
 
@@ -127,6 +128,19 @@ def _check_encryption(ctx: Context, cfg: MachineConfig, checks: list[Check]) -> 
         checks.append(Check("fail", "Disk encryption", st.describe() + "; this machine is portable, so real-data commands refuse"))
     else:
         checks.append(Check("warn", "Disk encryption", st.describe() + "; accepted risk on this desktop"))
+
+
+def _check_ocr(checks: list[Check]) -> None:
+    """Both engines are needed for the M1.0 benchmark; after it, only the winner."""
+    from diagnoser import ocrbench
+
+    st = ocrbench.engine_status()
+    missing = [ocrbench.LABELS[e] for e in ocrbench.ENGINES if not st[e]]
+    if not missing:
+        checks.append(Check("ok", "OCR engines", f"RapidOCR {st['rapidocr']}, Tesseract {st['tesseract']}"))
+        return
+    hint = f"; for Tesseract run `{ocrbench.TESSERACT_INSTALL}` in your own terminal" if "Tesseract" in missing else "; run `uv sync`"
+    checks.append(Check("warn", "OCR engines", f"{', '.join(missing)} not installed{hint}"))
 
 
 def _check_key(checks: list[Check]) -> None:

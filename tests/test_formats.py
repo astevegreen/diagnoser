@@ -4,7 +4,7 @@ import json
 import shutil
 
 from diagnoser import formats
-from diagnoser.fixtures import EMAIL, MRN, OWNER, PHONE
+from diagnoser.fixtures import EMAIL, GENOME_FAKE, MRN, OWNER, PHONE, SPOUSE_FIRST
 
 
 def _text(listing):
@@ -19,10 +19,22 @@ def _no_values(text):
 def test_genome_listing_has_headers_and_keys_not_values(fx):
     listing = formats.describe_genome(fx.cfg.genome_reports)
     text = _text(listing)
-    assert listing.files == 4 and listing.headers == 2
-    assert "columns: gene | diplotype | phenotype | affected_drugs" in text
-    assert "{model, sample, scores}" in text
+    assert listing.files == 5 and listing.headers == 3
+    assert "columns: gene | diplotype | phenotype | tier | drugs | guidance | source" in text
+    assert "columns: chrom | pos | ref | alt | variant_id | rsid | gene" in text
+    assert "{sample, reference_metadata, ancestry, scores}" in text
     _no_values(text)
+
+
+def test_each_genome_report_name_is_described_once(fx):
+    reports = fx.cfg.genome_reports
+    second = reports / "sample02"
+    second.mkdir()
+    for name in GENOME_FAKE:
+        shutil.copy(reports / SPOUSE_FIRST / name, second / name)
+    listing = formats.describe_genome(reports)
+    assert listing.files == 9 and listing.headers == 3
+    assert sum("pgx_medication_card.tsv (" in line for line in listing.lines) == 1
 
 
 def test_no_genome_folder_gives_no_listing(fx):

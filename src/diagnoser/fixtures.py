@@ -298,11 +298,45 @@ def _takeout_zip(path: Path) -> None:
         zf.writestr("__MACOSX/Takeout/._Profile.json", b"\x00\x05\x16\x07")
 
 
-# Invented Genome report files: the real headers are read in M1.0 (PLAN §5.1).
+# The Genome repo's report formats (PLAN §5.1), read from its tracked source at commit 0a6070a
+# in M1.0: file names and columns are real, every value is invented. Each sample's reports sit
+# in `results/reports/<sample>/`, where <sample> is a first name.
+GENOME_PGX_COLUMNS = ["gene", "diplotype", "phenotype", "tier", "drugs", "guidance", "source"]
+GENOME_VARIANT_COLUMNS = [
+    "chrom", "pos", "ref", "alt", "variant_id", "rsid", "gene", "all_genes", "acmg_sf", "acmg_sf_version", "moi",
+    "gencc_diseases", "clinvar_id", "clinvar_category", "clnsig", "clnsigconf", "clnrevstat", "clinvar_stars", "genes",
+    "gene_primary", "clndn", "mc", "rsid_clinvar", "gt", "zygosity", "filter", "qual", "dp", "gq", "ad_ref", "ad_alt",
+    "ab", "mq", "qc_tier", "qc_notes",
+]
+GENOME_PRS_KEYS = ["sample", "reference_metadata", "ancestry", "scores"]
+
+
+def _tsv(columns: list[str], *rows: list[str]) -> str:
+    return "".join("\t".join(r) + "\n" for r in [columns, *rows])
+
+
 GENOME_FAKE = {
-    "fake_pgx_card.tsv": "gene\tdiplotype\tphenotype\taffected_drugs\nCYP2C19\t*1/*2\tIntermediate metabolizer\tclopidogrel\n",
-    "fake_risk_scores.json": json.dumps({"model": "fake-v0", "sample": OWNER, "scores": [{"trait": "LDL", "percentile": 62}]}),
-    "fake_summary.md": f"# Fake summary for {OWNER}\n",
+    "pgx_medication_card.tsv": _tsv(
+        GENOME_PGX_COLUMNS,
+        ["CYP2C19", "*1/*2", "Intermediate metabolizer", "ACTIONABLE", "clopidogrel", "Consider an alternative antiplatelet.", ""],
+        ["CYP2D6", "*1/*1", "Normal metabolizer", "NORMAL", "codeine, tramadol", "Standard dosing.", "BAM_CYRIUS"],
+    ),
+    "snp_indel_risk_or_drug.tsv": _tsv(
+        GENOME_VARIANT_COLUMNS,
+        ["chr10", "8123", "G", "A", "chr10:8123:G:A", "rs0000001", "CYP2C19", "CYP2C19", "False", "3.2", "AR", "",
+         "900001", "RISK_OR_DRUG", "drug_response", "", "reviewed_by_expert_panel", "3", "['CYP2C19']", "CYP2C19",
+         "Clopidogrel_response", "missense_variant", "rs0000001", "0/1", "het", "PASS", "99", "35", "99", "18", "17",
+         "0.49", "60", "HIGH", ""],
+    ),
+    "polygenic_risk_scores.json": json.dumps({
+        "sample": SPOUSE_FIRST,
+        "reference_metadata": {"run_date": "2026-01-02", "clinvar_date": "2025-12-01", "gencc_date": "2025-12-01",
+                               "acmg_sf_version": "3.2", "gencode_release": "v46"},
+        "ancestry": {},
+        "scores": [{"pgs_id": "PGS000000", "trait": "LDL cholesterol", "category": "lipids", "sex_scope": "both",
+                    "z_score": 0.31, "percentile": 62, "risk_tier": "average"}],
+    }),
+    "pgx_medication_card.md": f"# Medication card for {SPOUSE_FIRST}\n",
 }
 
 
@@ -392,7 +426,7 @@ def build_fixtures(base: Path, *, machine_id: str = "desktop", portable: bool = 
     (genome / SPOUSE_FIRST).mkdir()
     for name, text in GENOME_FAKE.items():
         (genome / SPOUSE_FIRST / name).write_text(text, encoding="utf-8")
-    files["genome_tsv"] = genome / SPOUSE_FIRST / "fake_pgx_card.tsv"
+    files["genome_tsv"] = genome / SPOUSE_FIRST / "pgx_medication_card.tsv"
 
     # Exports as they arrive, before the owner drops them into inbox/.
     files["fhir_bundle"] = downloads / "health-records.json"
