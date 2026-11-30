@@ -1,0 +1,160 @@
+"""`query` and `doc`: the agents' read-only view of the cache (PLAN §4.5).
+
+- **Read-only, twice over:** the cache is opened with `mode=ro` and
+  `PRAGMA query_only`, and an authorizer allows only `SELECT` and reads of the
+  tables and columns in `READABLE`. Writes, `ATTACH`, `PRAGMA` and the schema
+  tables are refused; a column left out of `READABLE` (the facility, the
+  clinician, the file hash) reads as NULL, so `SELECT *` still works.
+- **Bounded:** one statement, at most `MAX_ROWS` rows, and a step budget so a
+  runaway query stops instead of hanging.
+- **Output rule:** every cell and every error passes through the scrubber
+  (the profiles' known identifiers and the identifier patterns) before the
+  CLI's `redact()`, so a name that slipped past extraction still isn't printed.
+  SQLite's own error text quotes the query, so it is scrubbed too.
+
+`doc <doc_id>` prints one document from the cache as JSON: its readable
+columns and its rows in each record table.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import sqlite3
+from pathlib import Path
+
+from diagnoser.errors import UserError
+from diagnoser.layout import DOC_ID
+from diagnoser.scrub import Scrubber
+
+MAX_ROWS = 500
+STEP_BUDGET = 2_000_000  # progress-handler calls of 1000 VM steps each
+
+# table -> readable columns. Columns not listed read as NULL.
+READABLE: dict[str, tuple[str, ...]] = {
+    "meta": ("key", "value"),
+    "profiles": ("profile_id", "token", "birth_year", "sex"),
+    "documents": (
+        "doc_id", "profile_id", "root_token", "source_kind", "doc_type", "doc_date", "pages", "page_kinds",
+        "quality", "status", "verified_at", "revision", "machine", "extractor_version",
+    ),
+    "events": ("id", "profile_id", "machine", "day", "seq", "event_id", "ts", "kind", "payload"),
+    "lab_results": (
+        "id", "doc_id", "page", "collected_at", "vendor", "specimen", "fasting", "analyte_raw", "loinc", "comparator",
+        "value_raw", "value_num", "value_text", "unit_raw", "value_std", "unit_std", "ref_low", "ref_high",
+        "ref_low_std", "ref_high_std", "ref_text", "flag", "duplicate_of",
+    ),
+    "conditions": ("id", "profile_id", "label", "icd10", "status", "onset", "doc_id", "page"),
+    "allergies": ("id", "profile_id", "substance", "rxcui", "reaction", "severity", "basis", "doc_id", "page"),
+    "imaging_studies": ("id", "doc_id", "page", "modality", "region", "impression", "incidental"),
+    "notes": ("doc_id", "page", "section", "text"),
+    "follow_ups": ("id", "doc_id", "page", "text", "due_by", "status", "closed_by_doc", "reason"),
+    "pgx_phenotypes": ("*",),
+    "pgx_drug_links": ("*",),
+}
+# The record tables `doc` prints, and the column naming the document in each.
+DOC_TABLES = ("lab_results", "conditions", "allergies", "imaging_studies", "notes", "follow_ups")
+
+
+def _authorizer(action, arg1, arg2, _db, _trigger):
+    if action == sqlite3.SQLITE_SELECT:
+        return sqlite3.SQLITE_OK
+    if action == sqlite3.SQLITE_READ:
+        if not arg2:  # a read with no column (count(*), a CTE's rows) carries no values
+            return sqlite3.SQLITE_OK
+        cols = READABLE.get(arg1 or "")
+        if cols is None:
+            return sqlite3.SQLITE_DENY
+        return sqlite3.SQLITE_OK if "*" in cols or arg2 in cols else sqlite3.SQLITE_IGNORE
+    if action == sqlite3.SQLITE_FUNCTION:
+        return sqlite3.SQLITE_DENY if (arg2 or "").lower() in ("load_extension", "readfile", "writefile") else sqlite3.SQLITE_OK
+    if action == getattr(sqlite3, "SQLITE_RECURSIVE", 33):
+        return sqlite3.SQLITE_OK
+    return sqlite3.SQLITE_DENY
+
+
+class _Cache(sqlite3.Connection):
+    """A connection that remembers whether the step budget stopped it (SQLite then reports "not authorized")."""
+
+    stopped = False
+
+
+def open_cache(db: Path) -> _Cache:
+    if not db.exists():
+        raise UserError("there is no cache yet; run `uv run diagnoser rebuild` first")
+    conn = sqlite3.connect(f"file:{db.as_posix()}?mode=ro", uri=True, factory=_Cache)
+    conn.execute("PRAGMA query_only = ON")
+    conn.set_authorizer(_authorizer)
+    steps = [0]
+
+    def budget() -> int:
+        steps[0] += 1
+        if steps[0] > STEP_BUDGET:
+            conn.stopped = True
+            return 1
+        return 0
+
+    conn.set_progress_handler(budget, 1000)
+    return conn
+
+
+def _cell(v, scrub: Scrubber) -> str:
+    if v is None:
+        return ""
+    if isinstance(v, bytes):
+        return f"<{len(v)} bytes>"
+    return scrub(str(v)).replace("\t", " ").replace("\r", " ").replace("\n", " ")
+
+
+def run_query(db: Path, sql: str, scrub: Scrubber, limit: int = MAX_ROWS) -> tuple[list[str], list[list[str]], bool]:
+    """(column names, rows, truncated), every cell scrubbed. Errors are UserErrors with scrubbed text."""
+    limit = max(1, min(limit, MAX_ROWS))
+    conn = open_cache(db)
+    try:
+        try:
+            cur = conn.execute(sql)
+            rows = cur.fetchmany(limit + 1)
+        except (sqlite3.Warning, sqlite3.DatabaseError) as exc:
+            text = str(exc)
+            if conn.stopped or "interrupted" in text:
+                raise UserError("the query ran too long and was stopped") from None
+            if "one statement" in text:
+                raise UserError("one statement at a time") from None
+            if "not authorized" in text or "prohibited" in text:
+                raise UserError("only SELECT on the cache's tables is allowed") from None
+            raise UserError(f"the query failed: {scrub(text)}") from None
+        names = [scrub(d[0]) for d in cur.description or []]
+        return names, [[_cell(v, scrub) for v in r] for r in rows[:limit]], len(rows) > limit
+    finally:
+        conn.close()
+
+
+def document(db: Path, doc_id: str, scrub: Scrubber) -> dict:
+    """One document's readable columns and its record rows, scrubbed."""
+    if not re.fullmatch(DOC_ID, doc_id or ""):
+        raise UserError("a doc_id is 16 lowercase hex characters")
+    conn = open_cache(db)
+    conn.row_factory = sqlite3.Row
+    try:
+        cols = ", ".join(f"d.{c}" for c in READABLE["documents"] if c != "profile_id")
+        row = conn.execute(f"SELECT {cols}, p.token AS profile FROM documents d LEFT JOIN profiles p USING (profile_id) WHERE d.doc_id = ?",
+                           (doc_id,)).fetchone()
+        if row is None:
+            raise UserError(f"no document {doc_id} in the cache")
+        out = {k: _value(row[k], scrub) for k in row.keys() if row[k] is not None}
+        for table in DOC_TABLES:
+            tcols = [c for c in READABLE[table] if c not in ("doc_id", "profile_id")]
+            rows = conn.execute(f"SELECT {', '.join(tcols)} FROM {table} WHERE doc_id = ? ORDER BY rowid", (doc_id,)).fetchall()
+            if rows:
+                out[table] = [{k: _value(r[k], scrub) for k in r.keys() if r[k] is not None} for r in rows]
+        return out
+    finally:
+        conn.close()
+
+
+def _value(v, scrub: Scrubber):
+    return scrub(v) if isinstance(v, str) else v
+
+
+def dump_document(doc: dict) -> str:
+    return json.dumps(doc, indent=2, ensure_ascii=False, sort_keys=True)

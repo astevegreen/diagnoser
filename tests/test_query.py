@@ -1,0 +1,134 @@
+"""`query` and `doc`, the agents' read-only view of the cache (PLAN §4.5, §7 Leaks)."""
+
+import json
+import sqlite3
+
+import pytest
+from conftest import confirm_settings
+
+from diagnoser import query
+from diagnoser.errors import EXIT_REFUSED
+from diagnoser.fixtures import OWNER, SSN
+from diagnoser.inventory import sha256_file
+
+WRITES = [
+    "INSERT INTO meta VALUES ('x', 'y')",
+    "UPDATE lab_results SET value_raw = '0'",
+    "DELETE FROM lab_results",
+    "DROP TABLE lab_results",
+    "CREATE TABLE t (a)",
+    "ATTACH DATABASE 'other.db' AS other",
+    "PRAGMA writable_schema = ON",
+    "SELECT * FROM sqlite_master",
+    "SELECT load_extension('x')",
+]
+
+
+@pytest.fixture
+def qfx(fx, run):
+    """The fixtures with a hand-made verified note that names the owner, rebuilt, and the settings confirmed."""
+    folder = fx.data_root / "verified" / "pa"
+    note = {"doc_id": "f" * 16, "source_kind": "digital", "doc_type": "visit_note", "doc_date": "2025-04-02", "pages": 1,
+            "notes": [{"page": 1, "section": "plan", "text": f"seen with {OWNER}, ssn {SSN}, recheck in 3 months"}]}
+    (folder / f"{'f' * 16}.json").write_text(json.dumps(note), encoding="utf-8")
+    confirm_settings(fx)
+    code, _, err = run(fx.ctx, "rebuild")
+    assert code == 0, err
+    return fx
+
+
+def _vendor(fx):
+    return sha256_file(fx.files["digital"])[:16]
+
+
+def test_query_prints_the_rows_of_one_select(qfx, run):
+    code, out, err = run(qfx.ctx, "query", "SELECT analyte_raw, value_raw, loinc FROM lab_results ORDER BY id")
+    assert code == 0, err
+    lines = out.splitlines()
+    assert lines[0] == "analyte_raw\tvalue_raw\tloinc"
+    assert lines[1].split("\t") == ["Hemoglobin A1c", "5.4", "4548-4"] and len(lines) == 4
+    assert "(3 row(s))" in err
+
+
+@pytest.mark.parametrize("sql", WRITES)
+def test_query_refuses_anything_but_reading_listed_tables(qfx, run, sql):
+    before = sqlite3.connect(qfx.ctx.cache_db).execute("SELECT COUNT(*) FROM lab_results").fetchone()
+    code, out, err = run(qfx.ctx, "query", sql)
+    assert code == 2 and out == ""
+    assert sqlite3.connect(qfx.ctx.cache_db).execute("SELECT COUNT(*) FROM lab_results").fetchone() == before
+
+
+def test_one_statement_at_a_time(qfx, run):
+    code, _, err = run(qfx.ctx, "query", "SELECT 1; DELETE FROM lab_results")
+    assert code == 2 and "one statement" in err
+
+
+def test_columns_left_out_read_as_null(qfx, run):
+    code, out, _ = run(qfx.ctx, "query", f"SELECT doc_id, facility, clinician, sha256 FROM documents WHERE doc_id = '{_vendor(qfx)}'")
+    assert code == 0 and out.splitlines()[1] == f"{_vendor(qfx)}\t\t\t"
+
+
+def test_rows_are_capped(qfx, run):
+    code, out, err = run(qfx.ctx, "query", "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 900) SELECT i FROM n", "--limit", "5")
+    assert code == 0 and len(out.splitlines()) == 6 and "more not shown" in err
+
+
+def test_a_runaway_query_is_stopped(qfx, run, monkeypatch):
+    monkeypatch.setattr(query, "STEP_BUDGET", 50)
+    code, _, err = run(qfx.ctx, "query", "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n) SELECT count(*) FROM n")
+    assert code == 2 and "too long" in err
+
+
+def test_a_name_that_slipped_into_the_cache_is_scrubbed_on_the_way_out(qfx, run):
+    code, out, err = run(qfx.ctx, "query", "SELECT text FROM notes")
+    assert code == 0 and "recheck in 3 months" in out
+    assert OWNER.split()[0] not in out and SSN not in out
+
+
+def test_a_failing_query_doesnt_echo_what_it_was_given(qfx, run):
+    code, out, err = run(qfx.ctx, "query", f"SELECT {OWNER.split()[0]} FROM notes WHERE")
+    assert code == 2 and OWNER.split()[0] not in out + err
+
+
+def test_doc_prints_one_document_as_json(qfx, run):
+    code, out, err = run(qfx.ctx, "doc", _vendor(qfx))
+    assert code == 0, err
+    d = json.loads(out)
+    assert d["doc_id"] == _vendor(qfx) and d["profile"] == "pa" and d["status"] == "verified"
+    assert [r["analyte_raw"] for r in d["lab_results"]] == ["Hemoglobin A1c", "LDL cholesterol", "TSH"]
+    assert not {"facility", "clinician", "sha256", "profile_id"} & set(d)
+
+
+def test_doc_scrubs_free_text(qfx, run):
+    code, out, _ = run(qfx.ctx, "doc", "f" * 16)
+    assert code == 0 and "recheck" in out and OWNER.split()[0] not in out and SSN not in out
+
+
+@pytest.mark.parametrize(("arg", "msg"), [("0" * 16, "no document"), ("NOT-AN-ID", "16 lowercase hex"), (None, "give a doc_id")])
+def test_doc_refuses_what_isnt_a_cached_document(qfx, run, arg, msg):
+    code, _, err = run(qfx.ctx, *(["doc", arg] if arg else ["doc"]))
+    assert code == 2 and msg in err
+
+
+def test_without_a_cache_both_say_to_rebuild(fx, run):
+    confirm_settings(fx)
+    for argv in (["query", "SELECT 1"], ["doc", "0" * 16]):
+        code, _, err = run(fx.ctx, *argv)
+        assert code == 2 and "rebuild" in err
+
+
+def test_both_refuse_until_the_settings_are_confirmed(fx, run):
+    for argv in (["query", "SELECT 1"], ["doc", "0" * 16]):
+        code, _, err = run(fx.ctx, *argv)
+        assert code == EXIT_REFUSED and "model-training" in err
+
+
+def test_every_readable_table_reads_without_a_planted_string(qfx, run):
+    """The leak test over the whole cache: SELECT * from every table the authorizer allows."""
+    for table in query.READABLE:
+        code, out, err = run(qfx.ctx, "query", f"SELECT * FROM {table}", "--limit", "500")
+        assert code == 0, (table, err)
+        low = (out + err).lower()
+        for s in qfx.planted:
+            assert s.lower() not in low, (table, "a planted string was printed")
+        assert str(qfx.base).lower() not in low
