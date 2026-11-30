@@ -41,11 +41,12 @@ ALLOWLIST: dict[str, tuple[str, str]] = {
     "context": ("M2", "a profile's context for an agent (not yet available)"),
     "label": ("M2", "the drug label excerpt for one medication-log item, from the openFDA cache (--full for all of it)"),
     "map": ("M1", "propose a LOINC code for a test name; the owner confirms it on the page"),
+    "regimen": ("M2", "propose a medication-log entry for a profile; the owner confirms it on the page"),
     "brief": ("M3", "the one-page brief: show, or draft questions (not yet available)"),
 }
 
 # Which gates each stub runs before saying it isn't available yet (PLAN §4.5).
-READ_COMMANDS = ("query", "doc", "context", "label", "brief", "map")
+READ_COMMANDS = ("query", "doc", "context", "label", "brief", "map", "regimen")
 REAL_DATA_COMMANDS = ("extract", "import", *READ_COMMANDS)
 
 
@@ -127,19 +128,23 @@ def _real_data_gate(ctx: Context, what: str, out: _Out):
 
 
 def cmd_rebuild(ctx: Context, args, out: _Out) -> int:
-    from diagnoser import followups, normalize, regimen
+    from diagnoser import followups, normalize, regimen, regimen_propose
     from diagnoser.rebuild import run_rebuild
 
     cfg = _real_data_gate(ctx, "rebuild", out)
     counts, removed = run_rebuild(ctx, cfg)
     extra = f" Removed {removed} interrupted write(s)." if removed else ""
-    records = sum(n for k, n in counts.items() if k not in ("profiles", "documents", "events", *normalize.COUNTS, *followups.COUNTS, *regimen.COUNTS))
+    records = sum(n for k, n in counts.items() if k not in ("profiles", "documents", "events", *normalize.COUNTS, *followups.COUNTS, *regimen.COUNTS, *regimen_propose.COUNTS))
     out(
         f"Rebuilt the cache: {counts['profiles']} profile(s), {counts['documents']} document(s), "
         f"{counts['events']} event(s), {records} record(s).{extra}"
     )
     out(f"  {normalize.summary(counts)}")
     skipped = f", {counts['regimen_events_skipped']} log event(s) skipped" if counts.get("regimen_events_skipped") else ""
+    if counts.get("regimen_proposals"):
+        skipped += f", {counts['regimen_proposals']} agent proposal(s) waiting on the page"
+    if counts.get("regimen_proposals_skipped"):
+        skipped += f", {counts['regimen_proposals_skipped']} proposal(s) skipped"
     out(f"  Medications: {counts.get('regimen_items', 0)} item(s), {counts.get('regimen_periods', 0)} period(s){skipped}.")
     return EXIT_OK
 
@@ -331,6 +336,31 @@ def cmd_map(ctx: Context, args, out: _Out) -> int:
     return EXIT_OK
 
 
+def cmd_regimen(ctx: Context, args, out: _Out) -> int:
+    from diagnoser import regimen_propose, trends
+
+    cfg = _read_gate(ctx, "regimen propose", out)
+    start, stop = args.start, args.stop
+    entry = {
+        "name": args.name, "item_kind": args.kind, "ingredients": args.ingredient or [],
+        "dose_amount": args.dose, "dose_unit": args.unit,
+        "start": {"date": start, "precision": regimen_propose.precision_of(start)},
+        "stop": {"date": stop, "precision": regimen_propose.precision_of(stop)} if stop else None,
+        "doc_id": args.doc,
+    }
+    conn = trends.open_cache(ctx.cache_db)
+    if conn is None:
+        raise UserError("there is no cache yet; run `uv run diagnoser rebuild` first")
+    conn.row_factory = None
+    try:
+        regimen_propose.propose(cfg.data_root, conn, args.profile, entry, cfg.machine_id)
+    finally:
+        conn.close()
+    out(f"Proposed one medication-log entry under profile {args.profile}. It changes nothing until the owner confirms it on the page "
+        "(Medications); run `uv run diagnoser rebuild` to list it there.")
+    return EXIT_OK
+
+
 def cmd_label(ctx: Context, args, out: _Out) -> int:
     from diagnoser import labels, trends
     from diagnoser.scrub import Scrubber
@@ -421,6 +451,18 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("name", help="the test name as printed, quoted")
     p.add_argument("loinc", help="the proposed LOINC code, as 4548-4")
     p.add_argument("--unit", help="the unit the test is printed in, for the owner to see")
+
+    p = add("regimen", cmd_regimen)
+    p.add_argument("action", choices=("propose",))
+    p.add_argument("profile", help="the profile token, as pa")
+    p.add_argument("name", help="the medication or supplement as named in the record, quoted")
+    p.add_argument("--kind", default="other", choices=("rx", "otc", "vitamin", "supplement", "other"), help="default: other")
+    p.add_argument("--ingredient", action="append", help="an ingredient name; repeat for each one")
+    p.add_argument("--dose", type=float, help="the dose amount, as 10")
+    p.add_argument("--unit", help="the dose unit, as mg")
+    p.add_argument("--start", help="when it started: YYYY-MM-DD, YYYY-MM or YYYY (default: unknown)")
+    p.add_argument("--stop", help="the first day it was no longer taken, same forms")
+    p.add_argument("--doc", help="the doc_id of the record it was read from")
 
     p = add("label", cmd_label)
     p.add_argument("item_id", nargs="?", help="the medication-log item's id, as it-0123456789abcdef")
