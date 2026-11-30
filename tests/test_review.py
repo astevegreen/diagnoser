@@ -69,7 +69,7 @@ def test_a_draft_is_kept_and_the_screen_opens_with_it(rfx):
     assert review.queue(rfx.data_root)[0] == ("pa", doc)  # a draft is still to verify
 
 
-def test_verify_writes_the_verified_file_and_an_event_and_removes_staging(rfx):
+def test_verify_writes_the_verified_file_and_an_event_and_marks_staging_verified(rfx):
     doc = _id(rfx, "letterhead")
     m = review.screen(rfx.data_root, "pa", doc)
     ev = review.verify(rfx.data_root, "pa", doc, _form(m, **{"lab-0-value_raw": "31", "lab-1-value_raw": "44", "lab-4-drop": "on"}), "desktop",

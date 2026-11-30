@@ -362,14 +362,16 @@ def create_app(state: ServeState) -> FastAPI:
                 review.verify(cfg.data_root, profile, doc_id, form, cfg.machine_id)
                 return RedirectResponse("/review?msg=verified", status_code=303)
             review.save_draft(cfg.data_root, profile, doc_id, form)
-        except UserError as exc:
+        except (UserError, OSError) as exc:
             # Keep what was typed, and show the screen again with the reason (rendered here, never put in a URL).
+            # An OSError's text can hold a path, so it gets a fixed message.
+            reason = str(exc) if isinstance(exc, UserError) else "a file couldn't be written, so nothing was verified; try again"
             try:
                 review.save_draft(cfg.data_root, profile, doc_id, form)
                 model = review.screen(cfg.data_root, profile, doc_id)
             except UserError:
                 return RedirectResponse("/review", status_code=303)
-            return _render("review.html", 422, mode=state.mode, message=None, error=str(exc), **model)
+            return _render("review.html", 422, mode=state.mode, message=None, error=reason, **model)
         return RedirectResponse(f"/review/{profile}/{doc_id}?msg=draft", status_code=303)
 
     @app.get("/review/{profile}/{doc_id}/page/{n}.png")

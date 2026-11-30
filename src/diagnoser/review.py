@@ -200,7 +200,7 @@ def verified_record(staging: dict, form: dict[str, str], machine: str, now: str)
 
 
 def verify(root: Path, profile: str, doc_id: str, form: dict[str, str], machine: str, now: str | None = None) -> dict:
-    """Write the verified file and the event, then remove the staging file. Returns the event."""
+    """Write the verified file and the event, then mark the staging file verified (it is kept). Returns the event."""
     now = now or _now()
     staging = load(root, profile, doc_id)
     if staging.get("status") == "verified" or verified_path(root, profile, doc_id).exists():
