@@ -11,7 +11,8 @@ Protections, all checked on every request:
 Owner-only actions live here, never in the CLI:
 - confirming the agent data settings (the settings gate), and revoking that confirmation;
 - M1.0: assigning a profile to each document in a raw root that mixes people;
-- M1: reviewing and verifying staged documents (review.py), one per screen.
+- M1: reviewing and verifying staged documents (review.py), one per screen;
+- M1: confirming, editing or rejecting LOINC map entries (mappings.py).
 
 The inventory screen shows file names, because this page is the one place
 real names may appear (PLAN §4.2).
@@ -57,6 +58,8 @@ MESSAGES = {
     "unchanged": ("warn", "Nothing changed."),
     "draft": ("ok", "Draft saved. It opens here next time, on either machine."),
     "verified": ("ok", "Verified. The document moved to verified/; here is the next one."),
+    "mapped": ("ok", "Saved to the map. Run `uv run diagnoser rebuild` to fill the codes into the cache."),
+    "rejected": ("ok", "Proposal rejected. Nothing in the map changed."),
 }
 _DOC_FIELD = re.compile(rf"doc-({DOC_ID})")
 _REVIEW_DOC = re.compile(rf"({PROFILE})/({DOC_ID})")
@@ -425,6 +428,44 @@ def create_app(state: ServeState) -> FastAPI:
             return PlainTextResponse("Not found.", status_code=404)
         html = trends.chart_html(loinc, rows)
         return HTMLResponse(html, headers={"Content-Security-Policy": trends.chart_csp(html)})
+
+    def _mappings_model(cfg):
+        from diagnoser import mappings, trends
+
+        conn = trends.open_cache(state.ctx.cache_db)
+        if conn is not None:
+            conn.row_factory = None
+        try:
+            return mappings.page_model(cfg.data_root, conn)
+        finally:
+            if conn is not None:
+                conn.close()
+
+    @app.get("/mappings")
+    async def mappings_page(msg: str = ""):
+        cfg = _load(state)
+        model = _mappings_model(cfg) if cfg is not None and cfg.data_root else None
+        return _render("mappings.html", mode=state.mode, message=MESSAGES.get(msg), error=None, model=model)
+
+    @app.post("/mappings")
+    async def mappings_save(request: Request):
+        from diagnoser import mappings
+
+        cfg = _load(state)
+        if cfg is None or not cfg.data_root:
+            return RedirectResponse("/mappings", status_code=303)
+        form = await request.form()
+        key, code, action = (str(form.get(k) or "") for k in ("key", "loinc", "action"))
+        try:
+            if action == "confirm":
+                mappings.confirm(cfg.data_root, key, code, mappings.listed(_mappings_model(cfg)))
+                return RedirectResponse("/mappings?msg=mapped", status_code=303)
+            if action == "reject":
+                done = mappings.reject(cfg.data_root, key, cfg.machine_id)
+                return RedirectResponse(f"/mappings?msg={'rejected' if done else 'unchanged'}", status_code=303)
+        except UserError as exc:
+            return _render("mappings.html", 422, mode=state.mode, message=None, error=str(exc), model=_mappings_model(cfg))
+        return RedirectResponse("/mappings", status_code=303)
 
     @app.get("/static/app.css")
     async def css():

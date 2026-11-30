@@ -1,0 +1,58 @@
+{% extends "base.html" %}
+{% block title %}Mappings · Diagnoser{% endblock %}
+{% block body %}
+<header>
+  <p><a href="/">← Diagnoser</a></p>
+  <h1>Mappings</h1>
+  {% if mode == "fixtures" %}
+  <p class="banner fixtures">Synthetic fixtures: every name and number on this page is invented. No real data is open.</p>
+  {% endif %}
+</header>
+{% if message %}<p class="banner {{ message[0] }}">{{ message[1] }}</p>{% endif %}
+{% if error %}<p class="banner fail" role="alert">Not saved: {{ error }}.</p>{% endif %}
+
+{% if model is none %}
+<section><p class="banner warn">This machine has no config yet. Run <code>uv run diagnoser init &lt;data root&gt;</code> in a terminal.</p></section>
+{% else %}
+
+<section id="waiting">
+  <h2>Test names without a code</h2>
+  {% if not model.cache %}
+  <p class="banner warn">There is no cache yet. Run <code>uv run diagnoser rebuild</code> in a terminal, then reload this page.</p>
+  {% elif model.waiting %}
+  <p class="muted">Each test name in the cache with no LOINC code, as of the last rebuild. Confirm the proposed code, type another in its place, or reject the proposal. A code you save fills in after <code>uv run diagnoser rebuild</code>.</p>
+  {% for w in model.waiting %}
+  <form method="post" action="/mappings" class="maprow">
+    <input type="hidden" name="key" value="{{ w.key }}">
+    <p><strong>{{ w.name }}</strong> <span class="muted">{{ w.count }} result(s){% if w.profiles %} · {% for p in w.profiles %}<code>{{ p }}</code>{% if not loop.last %}, {% endif %}{% endfor %}{% endif %}</span></p>
+    {% if w.proposal %}
+    <p class="muted">Proposed by an agent: <code>{{ w.proposal.loinc }}</code>{% if w.proposal.unit %}, printed in {{ w.proposal.unit }}{% endif %}.</p>
+    {% endif %}
+    <label>LOINC code <input name="loinc" value="{{ w.proposal.loinc if w.proposal else '' }}" pattern="\d{1,7}-\d" size="10" required{% if loop.first %} autofocus{% endif %}></label>
+    <button type="submit" name="action" value="confirm">Save to the map</button>
+    {% if w.proposal %}<button type="submit" name="action" value="reject" class="secondary" formnovalidate>Reject the proposal</button>{% endif %}
+  </form>
+  {% endfor %}
+  {% else %}
+  <p class="banner ok">Every test name in the cache has a code.</p>
+  {% endif %}
+</section>
+
+<section id="confirmed">
+  <h2>The map</h2>
+  {% if model.confirmed %}
+  <div class="scroll">
+  <table>
+    <tr><th>Test name</th><th>LOINC</th><th>Standard unit</th></tr>
+    {% for c in model.confirmed %}
+    <tr><td>{{ c.key }}</td><td><code>{{ c.loinc }}</code></td><td>{% if c.unit %}{{ c.unit }}{% else %}<span class="muted">no standard unit yet</span>{% endif %}</td></tr>
+    {% endfor %}
+  </table>
+  </div>
+  <p class="muted">A code with no standard unit yet stays out of the trend charts until the unit table has it.</p>
+  {% else %}
+  <p class="muted">The map is empty.</p>
+  {% endif %}
+</section>
+{% endif %}
+{% endblock %}
