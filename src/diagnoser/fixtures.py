@@ -585,9 +585,39 @@ def stage_review_demo(fx: Fixture) -> list[str]:
     return ids
 
 
+# Three earlier synthetic lab reports for profile `pa`, so the trend charts have a series to draw.
+_DEMO_HISTORY = [
+    ("d000000000000001", "2023-03-10", [("Hemoglobin A1c", "5.1", "%", "4.0-5.6", 4.0, 5.6), ("LDL cholesterol", "128", "mg/dL", "<100", None, 100.0),
+                                        ("TSH", "1.8", "mIU/L", "0.4-4.0", 0.4, 4.0)]),
+    ("d000000000000002", "2023-09-12", [("Hemoglobin A1c", "5.3", "%", "4.0-5.6", 4.0, 5.6), ("LDL cholesterol", "3.1", "mmol/L", "<2.6", None, 2.6)]),
+    ("d000000000000003", "2024-03-15", [("Hemoglobin A1c", "5.6", "%", "4.0-5.6", 4.0, 5.6), ("LDL cholesterol", "104", "mg/dL", "<100", None, 100.0),
+                                        ("TSH", "2.4", "mIU/L", "0.4-4.0", 0.4, 4.0)]),
+]
+
+
+def write_demo_history(fx: Fixture) -> list[str]:
+    """Write the earlier synthetic lab reports as verified documents; one carries an open follow-up."""
+    folder = fx.data_root / "verified" / "pa"
+    folder.mkdir(parents=True, exist_ok=True)
+    for doc_id, day, labs in _DEMO_HISTORY:
+        doc = {
+            "doc_id": doc_id, "source_kind": "digital", "doc_type": "lab_report", "doc_date": day, "pages": 1,
+            "revision": 1, "machine": "desktop", "verified_at": f"{day}T12:00:00Z",
+            "lab_results": [
+                {"page": 1, "collected_at": day, "analyte_raw": a, "value_raw": v, "value_num": float(v), "unit_raw": u, "ref_text": t}
+                | ({"ref_low": lo} if lo is not None else {}) | ({"ref_high": hi} if hi is not None else {})
+                for a, v, u, t, lo, hi in labs
+            ],
+        }
+        if doc_id.endswith("3"):
+            doc["follow_ups"] = [{"page": 1, "text": "Repeat the lipid panel in six months.", "due_by": "2024-09-15"}]
+        (folder / f"{doc_id}.json").write_text(json.dumps(doc, indent=2) + "\n", encoding="utf-8")
+    return [d for d, _, _ in _DEMO_HISTORY]
+
+
 def demo_fixtures(base: Path) -> Fixture:
     """The fixtures as `serve --fixtures` shows them: inventoried, the exports dropped into inbox/,
-    and two documents staged for the review screen."""
+    two documents staged for the review screen, earlier lab reports for the trends, and the cache built."""
     import shutil
 
     from diagnoser import inventory
@@ -598,4 +628,8 @@ def demo_fixtures(base: Path) -> Fixture:
     rep = inventory.scan(fx.cfg)
     inventory.write(fx.cfg, rep.inventory)
     stage_review_demo(fx)
+    write_demo_history(fx)
+    from diagnoser.rebuild import run_rebuild
+
+    run_rebuild(fx.ctx, fx.cfg)
     return fx

@@ -60,6 +60,7 @@ MESSAGES = {
 }
 _DOC_FIELD = re.compile(rf"doc-({DOC_ID})")
 _REVIEW_DOC = re.compile(rf"({PROFILE})/({DOC_ID})")
+_PROFILE_RE = re.compile(PROFILE)
 
 
 @dataclass
@@ -235,7 +236,9 @@ def create_app(state: ServeState) -> FastAPI:
         else:
             response = await call_next(request)
         response.headers.setdefault("Referrer-Policy", "same-origin")
-        response.headers["Content-Security-Policy"] = CSP
+        # Only the chart route sends its own policy (its inline scripts, by hash); everything else gets CSP.
+        if not (request.url.path.startswith("/trends/") and "content-security-policy" in response.headers):
+            response.headers["Content-Security-Policy"] = CSP
         response.headers["X-Frame-Options"] = "DENY"
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["Cache-Control"] = "no-store"
@@ -386,6 +389,42 @@ def create_app(state: ServeState) -> FastAPI:
         except UserError as exc:
             return PlainTextResponse(str(exc), status_code=404)
         return Response(png, media_type="image/png")
+
+    @app.get("/trends")
+    async def trends_page(profile: str = ""):
+        from diagnoser import trends
+
+        conn = trends.open_cache(state.ctx.cache_db)
+        if conn is None:
+            return _render("trends.html", mode=state.mode, cache=False)
+        try:
+            tokens = trends.profiles(conn)
+            chosen = profile if profile in tokens else (tokens[0] if tokens else "")
+            model = {"tests": [], "timeline": [], "follow_ups": []}
+            if chosen:
+                model = {"tests": trends.tests(conn, chosen), "timeline": trends.timeline(conn, chosen),
+                         "follow_ups": trends.open_follow_ups(conn, chosen)}
+        finally:
+            conn.close()
+        return _render("trends.html", mode=state.mode, cache=True, profiles=tokens, profile=chosen, **model)
+
+    @app.get("/trends/{profile}/{loinc}.html")
+    async def trend_chart(profile: str, loinc: str):
+        from diagnoser import trends
+
+        if not (_PROFILE_RE.fullmatch(profile) and re.fullmatch(trends.LOINC_PATTERN, loinc)):
+            return PlainTextResponse("Not found.", status_code=404)
+        conn = trends.open_cache(state.ctx.cache_db)
+        if conn is None:
+            return PlainTextResponse("Not found.", status_code=404)
+        try:
+            rows = trends.series(conn, profile, loinc)
+        finally:
+            conn.close()
+        if not rows:
+            return PlainTextResponse("Not found.", status_code=404)
+        html = trends.chart_html(loinc, rows)
+        return HTMLResponse(html, headers={"Content-Security-Policy": trends.chart_csp(html)})
 
     @app.get("/static/app.css")
     async def css():
