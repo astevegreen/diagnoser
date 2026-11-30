@@ -1,5 +1,6 @@
 """Genome PGx import: the medication card into pgx_phenotypes and pgx_drug_links (PLAN §5.1, docs/genome-formats.md)."""
 
+import json
 import sqlite3
 
 import pytest
@@ -58,6 +59,35 @@ def test_rebuild_loads_the_newest_card(fx):
     ]
 
 
+def _set_card(fx, diplotype):
+    text = fx.files["genome_tsv"].read_text(encoding="utf-8")
+    for old in ("*1/*2", "*2/*2", "*1/*17"):
+        text = text.replace(f"CYP2C19\t{old}", f"CYP2C19\t{diplotype}")
+    fx.files["genome_tsv"].write_text(text, encoding="utf-8")
+
+
+def _cyp2c19(fx):
+    conn, _ = _cache(fx)
+    return conn.execute("SELECT diplotype FROM pgx_phenotypes WHERE gene = 'CYP2C19'").fetchone()[0]
+
+
+@pytest.mark.parametrize("days", [("2026-11-30", "2026-12-01", "2026-12-02"), ("2026-11-30",) * 3])
+def test_a_card_back_at_an_earlier_version_is_the_newest(fx, days):
+    """Genome steps 07 and 10 both write the card, so it can go A, B, then A again."""
+    for diplotype, day in zip(("*1/*2", "*2/*2", "*1/*2"), days):
+        _set_card(fx, diplotype)
+        assert genome.run_import(fx.data_root, fx.cfg.genome_reports, today=day).imported == 1
+        assert _cyp2c19(fx) == diplotype
+    assert genome.run_import(fx.data_root, fx.cfg.genome_reports, today=days[-1]).unchanged == 1
+
+
+def test_two_versions_on_one_day_load_in_import_order_not_hash_order(fx):
+    for diplotype in ("*1/*2", "*2/*2", "*1/*17", "*2/*2"):
+        _set_card(fx, diplotype)
+        genome.run_import(fx.data_root, fx.cfg.genome_reports, today="2026-11-30")
+        assert _cyp2c19(fx) == diplotype
+
+
 def test_rebuild_is_deterministic_with_a_card(fx):
     genome.run_import(fx.data_root, fx.cfg.genome_reports, today="2026-11-30")
     a, _ = _cache(fx)
@@ -86,6 +116,7 @@ def test_drugs_are_split_not_resolved(text, out):
         lambda t: t.replace("ACTIONABLE", "URGENT"),  # a tier outside the documented four
         lambda t: t.replace("Standard dosing.\tBAM_CYRIUS", "Standard dosing."),  # a short row
         lambda t: t.replace("CYP2D6", ""),  # no gene
+        lambda t: t.replace("CYP2D6", "CYP2C19"),  # a gene twice
     ],
 )
 def test_a_card_off_the_format_is_refused_without_its_values(fx, change):
@@ -111,6 +142,18 @@ def test_a_profile_without_genome_sample_imports_nothing(fx):
     toml.write_text("\n".join(l for l in toml.read_text(encoding="utf-8").splitlines() if "genome_sample" not in l) + "\n", encoding="utf-8")
     rep = genome.run_import(fx.data_root, fx.cfg.genome_reports)
     assert (rep.imported, rep.unchanged, rep.skipped) == (0, 0, {})
+
+
+@pytest.mark.parametrize("sample", ["..", "../elsewhere", "a\\b", "C:"])
+def test_a_sample_that_isnt_one_folder_name_is_skipped(fx, sample):
+    toml = fx.data_root / "private" / "profiles.toml"
+    text = "\n".join(
+        f"genome_sample = {json.dumps(sample)}" if "genome_sample" in line else line
+        for line in toml.read_text(encoding="utf-8").splitlines()
+    )
+    toml.write_text(text + "\n", encoding="utf-8")
+    rep = genome.run_import(fx.data_root, fx.cfg.genome_reports)
+    assert (rep.imported, rep.skipped) == (0, {"genome_sample isn't a plain folder name": 1})
 
 
 def test_a_card_for_an_unknown_profile_refuses_rebuild(fx):

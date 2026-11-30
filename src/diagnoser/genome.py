@@ -6,8 +6,12 @@ The file is the Genome repo's `pgx_medication_card.tsv`, one row per gene
 first names, so they live only there.
 
 - `diagnoser import` copies the card from the Genome reports folder into
-  `imports/<profile>/genome/<yyyy-mm-dd>-<sha8>/`, once per version of the file.
-- `rebuild` loads the newest copy per profile: one `pgx_phenotypes` row per gene,
+  `imports/<profile>/genome/<yyyy-mm-dd>-<sha8>/` when it differs from the
+  newest import. Each import folder holds an `import_order` file, a counter, so
+  the order of imports never depends on dates or hashes: a card that goes back
+  to an earlier version (the Genome repo's steps 07 and 10 both write it) is
+  imported again and becomes the newest.
+- `rebuild` loads the newest import per profile: one `pgx_phenotypes` row per gene,
   and one `pgx_drug_links` row per drug named in `drugs`, split on commas and
   semicolons. Drugs are not resolved to RxCUIs yet (`rxcui` stays empty); the
   Genome repo's guidance is stored as written, never reworded.
@@ -29,12 +33,15 @@ from pathlib import Path
 
 from diagnoser.errors import UserError
 from diagnoser.inventory import sha256_file
+from diagnoser.paths import atomic_write_text
 
 CARD = "pgx_medication_card.tsv"
 CARD_COLUMNS = ["gene", "diplotype", "phenotype", "tier", "drugs", "guidance", "source"]
 TIERS = ("ACTIONABLE", "MODERATE", "NORMAL", "INCOMPLETE")
 SOURCE = "genome_card"
+ORDER = "import_order"
 _IMPORT_DIR = re.compile(r"\d{4}-\d{2}-\d{2}-[0-9a-f]{8}")
+_PLAIN = re.compile(r'[^\\/:*?"<>|]+')  # one folder name, no separators
 
 SCHEMA = """
 CREATE TABLE pgx_phenotypes (
@@ -79,6 +86,8 @@ def read_card(text: str) -> list[dict[str, str]]:
             raise UserError(f"{CARD} line {n} has the wrong number of fields")
         if not row["gene"].strip():
             raise UserError(f"{CARD} line {n} has no gene")
+        if row["gene"].strip() in (r["gene"].strip() for r in rows[: n - 2]):
+            raise UserError(f"{CARD} line {n} repeats a gene; the card has one row per gene")
         if row["tier"].strip() and row["tier"].strip() not in TIERS:
             raise UserError(f"{CARD} line {n} has a tier outside {', '.join(TIERS)}")
     return [{k: v.strip() for k, v in row.items()} for row in rows]
@@ -113,6 +122,9 @@ def run_import(root: Path, reports: Path | None, today: str | None = None) -> Ge
         return rep
     today = today or date.today().isoformat()
     for profile, sample in linked.items():
+        if not _PLAIN.fullmatch(sample) or sample in (".", ".."):
+            rep.skip("genome_sample isn't a plain folder name")
+            continue
         src = reports / sample / CARD
         if not src.is_file():
             rep.skip("no medication card in the sample folder")
@@ -124,29 +136,44 @@ def run_import(root: Path, reports: Path | None, today: str | None = None) -> Ge
             continue
         sha = sha256_file(src)
         base = root / "imports" / profile / "genome"
-        if base.is_dir() and any((d / CARD).is_file() and d.name.endswith(sha[:8]) for d in base.iterdir()):
+        done = import_dirs(base)
+        if done and sha256_file(done[-1] / CARD) == sha:
             rep.unchanged += 1
             continue
-        dest = base / f"{today}-{sha[:8]}"
+        dest = base / f"{today}-{sha[:8]}"  # the same version imported twice in a day reuses its folder
         dest.mkdir(parents=True, exist_ok=True)
-        tmp = dest / f"{CARD}.partial"
-        shutil.copyfile(src, tmp)
-        tmp.replace(dest / CARD)
+        if not (dest / CARD).is_file():
+            tmp = dest / f"{CARD}.partial"
+            shutil.copyfile(src, tmp)
+            tmp.replace(dest / CARD)
+        atomic_write_text(dest / ORDER, f"{max((_order(d) for d in done), default=0) + 1}\n")
         rep.imported += 1
     return rep
 
 
+def _order(folder: Path) -> int:
+    try:
+        return int((folder / ORDER).read_text(encoding="utf-8").strip())
+    except (OSError, ValueError):
+        return 0
+
+
+def import_dirs(base: Path) -> list[Path]:
+    """A profile's Genome import folders holding a card, oldest first (by `import_order`, then name)."""
+    if not base.is_dir():
+        return []
+    dirs = [d for d in base.iterdir() if d.is_dir() and _IMPORT_DIR.fullmatch(d.name) and (d / CARD).is_file()]
+    return sorted(dirs, key=lambda d: (_order(d), d.name))
+
+
 def latest_cards(root: Path) -> dict[str, Path]:
-    """profile token -> its newest imported card (folders sort by date, then hash)."""
+    """profile token -> its newest imported card."""
     out: dict[str, Path] = {}
     imports = root / "imports"
     if not imports.is_dir():
         return out
     for profile_dir in sorted(p for p in imports.iterdir() if p.is_dir() and p.name != "phone"):
-        genome = profile_dir / "genome"
-        if not genome.is_dir():
-            continue
-        dirs = sorted(d for d in genome.iterdir() if d.is_dir() and _IMPORT_DIR.fullmatch(d.name) and (d / CARD).is_file())
+        dirs = import_dirs(profile_dir / "genome")
         if dirs:
             out[profile_dir.name] = dirs[-1] / CARD
     return out
