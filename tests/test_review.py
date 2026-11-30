@@ -74,7 +74,8 @@ def test_verify_writes_the_verified_file_and_an_event_and_removes_staging(rfx):
     m = review.screen(rfx.data_root, "pa", doc)
     ev = review.verify(rfx.data_root, "pa", doc, _form(m, **{"lab-0-value_raw": "31", "lab-1-value_raw": "44", "lab-4-drop": "on"}), "desktop",
                        now="2026-11-30T10:00:00Z")
-    assert not review.staging_path(rfx.data_root, "pa", doc).exists()
+    kept = json.loads(review.staging_path(rfx.data_root, "pa", doc).read_text(encoding="utf-8"))
+    assert kept["status"] == "verified" and "med_mentions" in kept and "review" not in kept  # kept for M2a
     rec = json.loads(review.verified_path(rfx.data_root, "pa", doc).read_text(encoding="utf-8"))
     assert (rec["revision"], rec["machine"], rec["verified_at"]) == (1, "desktop", "2026-11-30T10:00:00Z")
     assert [(r["analyte_raw"], r["value_num"]) for r in rec["lab_results"]] == [("AST", 31), ("ALT", 44), ("Alkaline phosphatase", 82), ("Creatinine", 0.98)]
@@ -169,3 +170,54 @@ def test_with_nothing_staged_the_review_says_so(fx):
 
 def test_the_home_page_counts_the_documents_waiting(rfx):
     assert "2 staged document(s) wait" in _client(rfx).get("/").text
+
+
+def test_a_re_extraction_sets_an_old_draft_aside(rfx):
+    doc = _id(rfx, "letterhead")
+    review.save_draft(rfx.data_root, "pa", doc, _form(review.screen(rfx.data_root, "pa", doc), **{"lab-0-value_raw": "999"}))
+    path = review.staging_path(rfx.data_root, "pa", doc)
+    staging = json.loads(path.read_text(encoding="utf-8"))
+    staging["record"]["lab_results"][0]["value_raw"] = "31"  # a new reading, as `extract` would stage it
+    path.write_text(json.dumps(staging), encoding="utf-8")
+    m = review.screen(rfx.data_root, "pa", doc)
+    assert not m["has_draft"] and m["labs"][0]["values"]["value_raw"] == "31"
+
+
+def test_a_verified_document_cannot_be_reopened_or_verified_again(rfx):
+    doc = _id(rfx, "letterhead")
+    form = _form(review.screen(rfx.data_root, "pa", doc))
+    review.verify(rfx.data_root, "pa", doc, form, "desktop")
+    with pytest.raises(Exception, match="already verified"):
+        review.screen(rfx.data_root, "pa", doc)
+    with pytest.raises(Exception, match="already verified"):
+        review.verify(rfx.data_root, "pa", doc, form, "desktop")
+    assert _client(rfx).get(f"/review/pa/{doc}").headers["location"] == "/review"
+
+
+@pytest.mark.parametrize("change", [{"doc_date": "14/03/2025"}, {"lab-0-collected_at": "March 14"}])
+def test_dates_must_be_year_month_day(rfx, change):
+    doc = _id(rfx, "letterhead")
+    with pytest.raises(Exception, match="YYYY-MM-DD"):
+        review.verify(rfx.data_root, "pa", doc, _form(review.screen(rfx.data_root, "pa", doc), **change), "desktop")
+
+
+def test_no_verified_file_is_left_without_its_event(rfx, monkeypatch):
+    doc = _id(rfx, "letterhead")
+
+    def full_disk(*args):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(review, "append_event", full_disk)
+    with pytest.raises(OSError):
+        review.verify(rfx.data_root, "pa", doc, _form(review.screen(rfx.data_root, "pa", doc)), "desktop")
+    assert not review.verified_path(rfx.data_root, "pa", doc).exists() and review.queue(rfx.data_root)[0] == ("pa", doc)
+
+
+def test_a_badly_named_staging_file_stays_out_of_the_queue(rfx):
+    (rfx.data_root / "staging" / "pa" / "not-a-doc.json").write_text(json.dumps({"record": {}}), encoding="utf-8")
+    assert all(d != "not-a-doc" for _, d in review.queue(rfx.data_root))
+
+
+def test_a_page_image_is_served_only_for_a_staged_document(rfx):
+    c = _client(rfx)
+    assert c.get(f"/review/pb/{_id(rfx, 'letterhead')}/page/1.png").status_code == 404  # another profile's folder

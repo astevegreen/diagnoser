@@ -12,11 +12,16 @@ the browser's own means: Tab between fields, `accesskey` on the buttons.
 - **Highlighted:** rows with a check from extract (the same-row check, the
   two engines or two passes disagreeing, a flag against the range) are
   marked and named in words.
+- **A draft belongs to one reading:** it is saved with a hash of the staged
+  record, and a re-extraction (a new record) sets an old draft aside, so the
+  screen always shows the reading its highlights checked.
 - **Verify** writes `verified/<profile>/<doc_id>.json` (revision 1, this
-  machine, the time), appends a `document_verified` event, and removes the
-  staging file, so the document moves from staged to verified. The record is
-  checked against the schema and the scrubber first; a typed identifier
-  refuses the save and names only its kind.
+  machine, the time) and appends a `document_verified` event, so the document
+  moves from staged to verified (`rebuild`, `extract` and the queue all let
+  the verified file win). The staging file is kept, marked verified, because
+  it holds the medication mentions for M2a and the cached transcripts. The
+  record is checked against the schema, the date format and the scrubber
+  first; a typed identifier refuses the save and names only its kind.
 
 Page images are rendered from the raw file into memory for each request and
 never written anywhere.
@@ -24,13 +29,16 @@ never written anywhere.
 
 from __future__ import annotations
 
+import hashlib
 import json
+import re
 import secrets
 from datetime import datetime, timezone
 from pathlib import Path
 
 from diagnoser.checks import comparator, is_number, parse_range, to_number
 from diagnoser.errors import UserError
+from diagnoser.layout import DOC_ID, PROFILE
 from diagnoser.paths import atomic_write_text
 from diagnoser.records import check_document
 from diagnoser.scrub import Scrubber
@@ -38,6 +46,7 @@ from diagnoser.scrub import Scrubber
 LAB_FIELDS = ("analyte_raw", "value_raw", "unit_raw", "ref_text", "flag", "collected_at")
 DOC_FIELDS = ("doc_type", "doc_date")
 PAGE_DPI = 110
+_DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
 
 CHECK_LABELS = {
     "page_has_no_words": "nothing could be read on this page to check against",
@@ -65,8 +74,11 @@ def queue(root: Path) -> list[tuple[str, str]]:
     out = []
     for path in sorted((root / "staging").glob("*/*.json")):
         profile, doc_id = path.parent.name, path.stem
+        if not (re.fullmatch(PROFILE, profile) and re.fullmatch(DOC_ID, doc_id)):
+            continue
         try:
-            if "record" not in json.loads(path.read_text(encoding="utf-8")):
+            data = json.loads(path.read_text(encoding="utf-8"))
+            if "record" not in data or data.get("status") == "verified":
                 continue
         except (OSError, ValueError):
             continue
@@ -83,13 +95,29 @@ def load(root: Path, profile: str, doc_id: str) -> dict:
         raise UserError(f"document {doc_id} isn't staged") from None
     if "record" not in staging:
         raise UserError(f"document {doc_id} isn't staged")
+    if staging.get("status") == "verified":
+        raise UserError(f"document {doc_id} is already verified")
     return staging
+
+
+def is_staged(root: Path, profile: str, doc_id: str) -> bool:
+    return staging_path(root, profile, doc_id).exists()
+
+
+def record_hash(record: dict) -> str:
+    return hashlib.sha256(json.dumps(record, sort_keys=True, ensure_ascii=False).encode("utf-8")).hexdigest()[:16]
+
+
+def _draft(staging: dict) -> dict:
+    """The saved draft, if it was made on this reading of the document."""
+    review = staging.get("review") or {}
+    return review.get("draft", {}) if review.get("record") == record_hash(staging["record"]) else {}
 
 
 def screen(root: Path, profile: str, doc_id: str) -> dict:
     """What the screen shows: document fields, one row per lab result with its checks, the queue position."""
     staging = load(root, profile, doc_id)
-    rec, draft = staging["record"], staging.get("review", {}).get("draft", {})
+    rec, draft = staging["record"], _draft(staging)
     checks: dict[int, list[str]] = {}
     for c in staging.get("checks", []):
         if c.get("table") == "lab_results":
@@ -130,7 +158,10 @@ def _form_values(form: dict[str, str], n_labs: int) -> dict[str, str]:
 
 def save_draft(root: Path, profile: str, doc_id: str, form: dict[str, str], now: str | None = None) -> None:
     staging = load(root, profile, doc_id)
-    staging["review"] = {"draft": _form_values(form, len(staging["record"].get("lab_results", []))), "saved_at": now or _now()}
+    staging["review"] = {
+        "draft": _form_values(form, len(staging["record"].get("lab_results", []))),
+        "record": record_hash(staging["record"]), "saved_at": now or _now(),
+    }
     atomic_write_text(staging_path(root, profile, doc_id), json.dumps(staging, indent=2, ensure_ascii=False, sort_keys=True) + "\n")
 
 
@@ -150,6 +181,8 @@ def _lab_from_form(lab: dict, form: dict[str, str], i: int) -> dict | None:
     out |= {"ref_low": low, "ref_high": high}
     if not out.get("analyte_raw"):
         raise UserError(f"lab row {i + 1} has no test name; type one or tick Drop")
+    if out.get("collected_at") and not _DATE.fullmatch(out["collected_at"]):
+        raise UserError(f"lab row {i + 1}: the collection date isn't YYYY-MM-DD")
     return {k: v for k, v in out.items() if v not in (None, "")}
 
 
@@ -158,6 +191,8 @@ def verified_record(staging: dict, form: dict[str, str], machine: str, now: str)
     for f in DOC_FIELDS:
         if f in form:
             rec[f] = form[f].strip() or None
+    if rec.get("doc_date") and not _DATE.fullmatch(rec["doc_date"]):
+        raise UserError("the document date isn't YYYY-MM-DD")
     labs = [_lab_from_form(lab, form, i) for i, lab in enumerate(rec.get("lab_results", []))]
     rec["lab_results"] = [lab for lab in labs if lab is not None]
     rec |= {"revision": 1, "machine": machine, "verified_at": now}
@@ -168,6 +203,8 @@ def verify(root: Path, profile: str, doc_id: str, form: dict[str, str], machine:
     """Write the verified file and the event, then remove the staging file. Returns the event."""
     now = now or _now()
     staging = load(root, profile, doc_id)
+    if staging.get("status") == "verified" or verified_path(root, profile, doc_id).exists():
+        raise UserError(f"document {doc_id} is already verified")
     rec = verified_record(staging, form, machine, now)
     check_document(doc_id, rec)
     scrub = Scrubber.from_identities(root / "private" / "identities.json")
@@ -183,8 +220,14 @@ def verify(root: Path, profile: str, doc_id: str, form: dict[str, str], machine:
         "id": f"ev-{secrets.token_hex(8)}", "ts": now, "kind": "document_verified",
         "doc_id": doc_id, "revision": 1, "edits": _edits(staging["record"], rec),
     }
-    append_event(root, profile, machine, event)
-    staging_path(root, profile, doc_id).unlink()
+    try:
+        append_event(root, profile, machine, event)
+    except OSError:
+        target.unlink()  # no verified file without its event; the staging file is untouched
+        raise
+    staging |= {"status": "verified", "verified_at": now}
+    staging.pop("review", None)
+    atomic_write_text(staging_path(root, profile, doc_id), json.dumps(staging, indent=2, ensure_ascii=False, sort_keys=True) + "\n")
     return event
 
 
