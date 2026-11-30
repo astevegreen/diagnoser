@@ -195,3 +195,64 @@ def test_cli_rebuild_prints_the_lab_counts_only(fx, run):
     assert "Labs: 3 mapped to LOINC by the map, 6 in standard units (0 unit(s) not in the table), 2 duplicate(s)." in out
     for s in ["Hemoglobin", "4548-4", "mg/dL", OWNER]:
         assert s not in out + err
+
+
+def _canonical(conn, doc_id):
+    ((rid, dup),) = _rows(conn, "SELECT id, duplicate_of FROM lab_results WHERE doc_id = ? AND loinc = '4548-4'", doc_id)
+    return dup or rid
+
+
+def test_separate_cannot_be_joined_around_through_a_third_copy(fx):
+    _import_fhir(fx)
+    conn, _ = _cache(fx)
+    vendor = _vendor_doc(conn)
+    fdoc = conn.execute("SELECT doc_id FROM documents WHERE source_kind = 'fhir'").fetchone()[0]
+    (a1c,) = conn.execute("SELECT value_raw FROM lab_results WHERE doc_id = ? AND loinc = '4548-4'", (vendor,)).fetchone()
+    _verified(fx, "7" * 16, [_lab("Hemoglobin A1c", a1c, "%")], doc_type="visit_note")  # agrees with both
+    _event(fx, {"id": "ev-1", "ts": "2025-03-20T09:00:00Z", "kind": "dedup_override", "decision": "separate",
+                "a": {"doc_id": vendor, "row": 0}, "b": {"doc_id": fdoc, "row": 0}})
+    conn, _ = _cache(fx)
+    assert _canonical(conn, vendor) != _canonical(conn, fdoc)
+    assert _canonical(conn, "7" * 16) in (_canonical(conn, vendor), _canonical(conn, fdoc))
+
+
+def test_rows_in_one_document_are_never_duplicates(fx):
+    _verified(fx, "8" * 16, [_lab("TSH", "2.0", "mIU/L", collected_at="2025-06-01"), _lab("TSH", "2.0", "mIU/L", collected_at="2025-06-01")])
+    _, counts = _cache(fx)
+    assert counts["duplicates"] == 0
+
+
+def test_another_profile_or_comparator_is_not_a_duplicate(fx):
+    _verified(fx, "9" * 16, [_lab("TSH", "2.0", "mIU/L", collected_at="2025-06-01"), _lab("TSH", "<2.0", "mIU/L", collected_at="2025-06-02", comparator="<")])
+    _verified(fx, "a" * 16, [_lab("TSH", "2.0", "mIU/L", collected_at="2025-06-01")], profile="pb")
+    _verified(fx, "b" * 16, [_lab("TSH", "2.0", "mIU/L", collected_at="2025-06-02")], doc_type="visit_note")
+    _, counts = _cache(fx)
+    assert counts["duplicates"] == 0
+
+
+@pytest.mark.parametrize(
+    ("first", "second"),
+    [(("LDL cholesterol", "2.9", "mmol/L"), ("LDL cholesterol", "112", "mg/dL")), (("TSH", "0.98", "mIU/L"), ("TSH", "1.0", "mIU/L"))],
+)
+def test_one_result_in_two_units_or_precisions_is_one_result(fx, first, second):
+    _verified(fx, "c" * 16, [_lab(*first, collected_at="2025-06-01")])
+    _verified(fx, "d" * 16, [_lab(*second, collected_at="2025-06-01")], doc_type="visit_note")
+    conn, counts = _cache(fx)
+    assert counts["duplicates"] == 1
+    assert _rows(conn, "SELECT doc_id FROM lab_results WHERE duplicate_of IS NOT NULL") == [("d" * 16,)]
+
+
+def test_a_map_with_two_spellings_of_one_name_is_refused():
+    with pytest.raises(UserError):
+        normalize.dump_map({"TSH": "3016-3", "tsh": "11580-8"})
+
+
+def test_apply_again_gives_the_same_cache_and_keeps_the_row_factory(fx):
+    _import_fhir(fx)
+    conn, _ = _cache(fx)
+    once = list(conn.iterdump())
+    conn.row_factory = sqlite3.Row
+    normalize.apply(conn, fx.data_root)
+    assert conn.row_factory is sqlite3.Row
+    conn.row_factory = None
+    assert list(conn.iterdump()) == once

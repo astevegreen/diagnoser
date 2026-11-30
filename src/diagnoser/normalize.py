@@ -84,6 +84,8 @@ def read_map(text: str) -> dict[str, str]:
 def dump_map(entries: dict[str, str]) -> str:
     """The map file's canonical text: `read_map(dump_map(m)) == m`, and dumping it again changes nothing."""
     clean = {analyte_key(k): v for k, v in entries.items()}
+    if len(clean) != len(entries):
+        raise UserError("two test names in the map are one name once case and punctuation are set aside")
     read_map(json.dumps(clean))  # refuse what read_map would
     return json.dumps(dict(sorted(clean.items())), indent=2, ensure_ascii=False) + "\n"
 
@@ -129,10 +131,13 @@ def _decimals(raw: str | None, value: float) -> int:
 
 
 def _same_value(a: sqlite3.Row, b: sqlite3.Row) -> bool:
-    """Equal within the rounding of the less precise reading (5.4 and 5.40, 0.98 and 1.0)."""
-    fa, fb = a["value_std"] / a["value_num"] if a["value_num"] else 1.0, b["value_std"] / b["value_num"] if b["value_num"] else 1.0
-    tol = max(0.5 * 10 ** -_decimals(a["value_raw"], a["value_num"]) * fa, 0.5 * 10 ** -_decimals(b["value_raw"], b["value_num"]) * fb)
-    return abs(a["value_std"] - b["value_std"]) <= tol + 1e-9
+    """Equal within the rounding of the less precise reading (5.4 and 5.40, 0.98 and 1.0), in standard units."""
+
+    def half_step(r: sqlite3.Row) -> float:
+        got = factor(r["loinc"], r["unit_raw"])
+        return 0.5 * 10 ** -_decimals(r["value_raw"], r["value_num"]) * (got[1] if got else 1.0)
+
+    return abs(a["value_std"] - b["value_std"]) <= max(half_step(a), half_step(b)) + 1e-9
 
 
 def _rank(row: sqlite3.Row) -> int:
@@ -162,6 +167,7 @@ def _overrides(conn: sqlite3.Connection) -> dict[frozenset, tuple[str, tuple[str
 def apply(conn: sqlite3.Connection, root: Path) -> dict[str, int]:
     """Fill `loinc`, the standard units and `duplicate_of`. Returns counts."""
     n = dict.fromkeys(COUNTS, 0)
+    conn.execute("UPDATE lab_results SET value_std = NULL, unit_std = NULL, ref_low_std = NULL, ref_high_std = NULL, duplicate_of = NULL")
     loinc_map = load_map(root)
     for rid, name in conn.execute("SELECT id, analyte_raw FROM lab_results WHERE loinc IS NULL ORDER BY id").fetchall():
         code = loinc_map.get(analyte_key(name))
@@ -189,11 +195,12 @@ def apply(conn: sqlite3.Connection, root: Path) -> dict[str, int]:
 
 
 def _dedup(conn: sqlite3.Connection) -> int:
+    before = conn.row_factory
     conn.row_factory = sqlite3.Row
     try:
         rows = conn.execute(
             """
-            SELECT r.id, r.doc_id, r.loinc, r.comparator, r.value_raw, r.value_num, r.value_std,
+            SELECT r.id, r.doc_id, r.loinc, r.comparator, r.value_raw, r.value_num, r.value_std, r.unit_raw,
                    substr(r.collected_at, 1, 10) AS day, d.profile_id, d.source_kind, d.doc_type,
                    ROW_NUMBER() OVER (PARTITION BY r.doc_id ORDER BY r.id) - 1 AS row
             FROM lab_results r JOIN documents d ON d.doc_id = r.doc_id
@@ -201,11 +208,13 @@ def _dedup(conn: sqlite3.Connection) -> int:
             """
         ).fetchall()
     finally:
-        conn.row_factory = None
+        conn.row_factory = before
     overrides = _overrides(conn)
     ref = {(r["doc_id"], r["row"]): r for r in rows}
+    apart = [tuple(ref[p]["id"] for p in pair) for pair, (d, _) in overrides.items() if d == "separate" and all(p in ref for p in pair)]
 
     parent = {r["id"]: r["id"] for r in rows}
+    members = {r["id"]: {r["id"]} for r in rows}
 
     def find(x: int) -> int:
         while parent[x] != x:
@@ -213,40 +222,46 @@ def _dedup(conn: sqlite3.Connection) -> int:
             x = parent[x]
         return x
 
-    def separate(a: sqlite3.Row, b: sqlite3.Row) -> bool:
-        o = overrides.get(frozenset(((a["doc_id"], a["row"]), (b["doc_id"], b["row"]))))
-        return o is not None and o[0] == "separate"
+    def join(a: int, b: int) -> bool:
+        """Merge two groups unless a `separate` pair would end up inside one (no joining around it through a third row)."""
+        ra, rb = find(a), find(b)
+        if ra == rb:
+            return True
+        ga, gb = members[ra], members[rb]
+        if any((x in ga and y in gb) or (x in gb and y in ga) for x, y in apart):
+            return False
+        parent[rb] = ra
+        members[ra] = ga | members.pop(rb)
+        return True
+
+    chosen: list[int] = []  # canonical ids the owner named, in event order
+    for pair, (decision, canonical) in overrides.items():
+        if decision == "same" and all(p in ref for p in pair):
+            a, b = (ref[p]["id"] for p in pair)
+            if join(a, b):
+                chosen.append(ref[canonical]["id"])
 
     groups: dict[tuple, list[sqlite3.Row]] = {}
     for r in rows:
         if r["value_std"] is not None and r["day"] and r["profile_id"] is not None:
             groups.setdefault((r["profile_id"], r["loinc"], r["day"], r["comparator"]), []).append(r)
-    for members in groups.values():
-        for i, a in enumerate(members):
-            for b in members[i + 1 :]:
-                if a["doc_id"] != b["doc_id"] and _same_value(a, b) and not separate(a, b):
-                    parent[find(b["id"])] = find(a["id"])
+    for rs in groups.values():
+        for i, a in enumerate(rs):
+            for b in rs[i + 1 :]:
+                if a["doc_id"] != b["doc_id"] and _same_value(a, b):
+                    join(a["id"], b["id"])
 
-    chosen: dict[int, int] = {}  # group root -> the canonical id the owner named
-    for pair, (decision, canonical) in overrides.items():
-        if decision != "same" or not all(p in ref for p in pair):
-            continue
-        a, b = (ref[p] for p in pair)
-        parent[find(b["id"])] = find(a["id"])
-        chosen[find(a["id"])] = ref[canonical]["id"]
-
-    by_root: dict[int, list[sqlite3.Row]] = {}
-    for r in rows:
-        by_root.setdefault(find(r["id"]), []).append(r)
+    by_id = {r["id"]: r for r in rows}
     n = 0
-    for root_id, members in sorted(by_root.items()):
-        if len(members) < 2:
+    for root_id in sorted(members):
+        group = members[root_id]
+        if len(group) < 2:
             continue
-        canon = chosen.get(root_id) or min(members, key=lambda r: (_rank(r), r["doc_id"], r["row"]))["id"]
-        for r in members:
-            if r["id"] != canon:
-                conn.execute("UPDATE lab_results SET duplicate_of = ? WHERE id = ?", (canon, r["id"]))
-                n += 1
+        named = [c for c in chosen if c in group]
+        canon = named[-1] if named else min((by_id[i] for i in group), key=lambda r: (_rank(r), r["doc_id"], r["row"]))["id"]
+        for rid in sorted(group - {canon}):
+            conn.execute("UPDATE lab_results SET duplicate_of = ? WHERE id = ?", (canon, rid))
+            n += 1
     return n
 
 
