@@ -124,7 +124,8 @@ def test_ast_and_alt_swapped_are_caught(efx):
     swapped[0]["value"], swapped[1]["value"] = "44", "31"
     extract.run_extract(efx.cfg, _fake(efx, {"letterhead": _reply(swapped)}), [_doc_id(efx, "letterhead")])
     kinds = {(c["index"], c["kind"]) for c in _staged(efx, "letterhead")["checks"]}
-    assert kinds == {(0, "value_from_other_row"), (1, "value_from_other_row")}
+    assert {(0, "value_from_other_row"), (1, "value_from_other_row")} <= kinds
+    assert (0, "out_of_range") in kinds  # ALT's 44 read as AST's is above AST's range, too
 
 
 def test_a_reference_bound_read_as_the_result_is_caught(efx):
@@ -203,7 +204,7 @@ def test_free_text_is_scrubbed_and_nothing_planted_reaches_the_record(efx):
         LABS,
         notes=[{"page": 1, "section": "header", "text": f"Patient: {OWNER}. Phone {PHONE}."}],
         follow_ups=[{"page": 1, "text": f"Call {OWNER} with results", "due_by": "2025-04-01"}],
-        med_mentions=[{"page": 1, "name": "atorvastatin", "sig_raw": f"take nightly, per {OWNER}"}],
+        med_mentions=[{"page": 1, "name_raw": "atorvastatin", "sig_raw": f"take nightly, per {OWNER}"}],
         facility="Example Diagnostics",
     )
     extract.run_extract(efx.cfg, _fake(efx, {"nfd": reply}), [_doc_id(efx, "nfd")])
@@ -212,14 +213,17 @@ def test_free_text_is_scrubbed_and_nothing_planted_reaches_the_record(efx):
     for planted in efx.planted:
         assert planted.lower() not in outside, planted
     assert s["record"]["facility"] == "Example Diagnostics"
-    assert s["med_mentions"][0]["name"] == "atorvastatin"
+    assert s["med_mentions"][0]["name_raw"] == "atorvastatin"
 
 
 def test_an_identifier_that_survives_scrubbing_stages_nothing(efx):
-    reply = _reply(LABS, notes=[{"page": 1, "text": "SSN 123-45-6789 on file"}])
-    rep = extract.run_extract(efx.cfg, _fake(efx, {"nfd": reply}), [_doc_id(efx, "nfd")])
+    # A test name isn't free text, so it isn't scrubbed; the survivor check still catches the shape.
+    labs = [dict(LABS[0], analyte="Panel 123-45-6789"), *LABS[1:]]
+    rep = extract.run_extract(efx.cfg, _fake(efx, {"nfd": _reply(labs)}), [_doc_id(efx, "nfd")])
     assert rep.staged == 0 and any("survived" in p for p in rep.problems)
-    assert not (efx.data_root / "staging" / "pa" / f"{_doc_id(efx, 'nfd')}.json").exists() or "record" not in _staged(efx, "nfd")
+    assert "123-45-6789" not in " ".join(rep.problems)
+    staged = efx.data_root / "staging" / "pa" / f"{_doc_id(efx, 'nfd')}.json"
+    assert not staged.exists() or "record" not in json.loads(staged.read_text(encoding="utf-8"))
 
 
 # ---- the CLI and the cache --------------------------------------------------------
