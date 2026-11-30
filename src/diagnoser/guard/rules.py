@@ -221,9 +221,13 @@ def generate(ctx: Context, cfg: MachineConfig | None, python: Path | None = None
     python = Path(python or sys.executable)
     denied = denied_set(ctx, cfg)
     notes = []
+    keep_previous = cfg is None or cfg.data_root is None  # no config to say an earlier rule is stale
     if cfg is None:
         notes.append("No machine.toml yet, so only the app-data folder and .local/ are added; deny rules from an "
                      "earlier apply stay. Run `uv run diagnoser init`.")
+    elif keep_previous:
+        notes.append("machine.toml has no data_root, so deny rules from an earlier apply stay. "
+                     "Run `uv run diagnoser init <data root>`.")
     if any(_GITIGNORE_SPECIAL.search(str(d.path).replace("\\", "")) for d in denied):
         notes.append("A denied path has [ ] * or ?; check the escaped Claude Code rule with /status.")
     if " " in str(python):
@@ -236,7 +240,7 @@ def generate(ctx: Context, cfg: MachineConfig | None, python: Path | None = None
         agy_group=agy_hooks_group(python),
         precommit=precommit_script(python),
         notes=notes,
-        keep_previous=cfg is None,
+        keep_previous=keep_previous,
     )
 
 
@@ -294,6 +298,8 @@ def app_rules_text(gen: Generated) -> str:
         "Antigravity App: paste these into Settings > General > Global Permissions > Deny",
         "(or Settings > Projects for this workspace), one per line. Also set",
         '"Outside of folder file access policy" to Always Deny.',
+        *(["PARTIAL: machine.toml has no data root yet, so add these lines and keep the App's",
+           "existing deny list; don't replace it."] if gen.keep_previous else []),
         "",
         *gen.agy_rules,
         "",
