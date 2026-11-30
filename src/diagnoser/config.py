@@ -130,7 +130,7 @@ class MachineConfig:
             "# the Genome reports folder, the app-data folder and .local/.",
             f"extra_denied = [{', '.join(_q(str(p)) for p in self.extra_denied)}]",
             "",
-            "# Written by the page (diagnoser serve), never by the CLI.",
+            "# Written by the page (`uv run diagnoser serve`), never by the CLI.",
             "[agent_settings]",
             f"claude_training_off = {_b(a.claude_training_off)}",
             f"antigravity_telemetry_off = {_b(a.antigravity_telemetry_off)}",
@@ -204,9 +204,9 @@ class Context:
     def require(self) -> MachineConfig:
         cfg = self.load()
         if cfg is None:
-            raise ConfigError("this machine has no config yet: run `diagnoser init <data root>` first")
+            raise ConfigError("this machine has no config yet: run `uv run diagnoser init <data root>` first")
         if cfg.data_root is None:
-            raise ConfigError("machine.toml has no data_root: run `diagnoser init <data root>`")
+            raise ConfigError("machine.toml has no data_root: run `uv run diagnoser init <data root>`")
         return cfg
 
     def save(self, cfg: MachineConfig) -> None:

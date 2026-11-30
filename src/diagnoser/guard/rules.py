@@ -220,7 +220,7 @@ def generate(ctx: Context, cfg: MachineConfig | None, python: Path | None = None
     denied = denied_set(ctx, cfg)
     notes = []
     if cfg is None:
-        notes.append("No machine.toml yet, so only the app-data folder and .local/ are denied. Run `diagnoser init`.")
+        notes.append("No machine.toml yet, so only the app-data folder and .local/ are denied. Run `uv run diagnoser init`.")
     if any(_GITIGNORE_SPECIAL.search(str(d.path).replace("\\", "")) for d in denied):
         notes.append("A denied path has [ ] * or ?; check the escaped Claude Code rule with /status.")
     if " " in str(python):
@@ -391,7 +391,7 @@ def rule_file_status(ctx: Context, gen: Generated) -> list[tuple[str, str, str]]
         )
         if missing or not hooked:
             detail = f"{len(missing)} deny rule(s) missing" + ("" if hooked else ", hook missing")
-            out.append(("fail", "Claude Code rules", detail + "; run `diagnoser guard --apply`"))
+            out.append(("fail", "Claude Code rules", detail + "; run `uv run diagnoser guard --apply`"))
         else:
             out.append(("ok", "Claude Code rules", f"{len(gen.claude_rules)} deny rules and the Bash|PowerShell hook"))
 
@@ -400,7 +400,7 @@ def rule_file_status(ctx: Context, gen: Generated) -> list[tuple[str, str, str]]
         group = (data or {}).get(GROUP, {})
         ok = (not err) and any(e.get("matcher") == "" for e in group.get("PreToolUse", []))
         how = "--apply" if path == t.agents_hooks else "--apply-global"
-        out.append(("ok", title, "PreToolUse, matcher \"\"") if ok else ("fail", title, f"missing; run `diagnoser guard {how}`"))
+        out.append(("ok", title, "PreToolUse, matcher \"\"") if ok else ("fail", title, f"missing; run `uv run diagnoser guard {how}`"))
 
     if t.agy_cli_settings.parent.is_dir():
         data, err = load(t.agy_cli_settings)
@@ -409,7 +409,7 @@ def rule_file_status(ctx: Context, gen: Generated) -> list[tuple[str, str, str]]
         out.append(
             ("ok", "Antigravity CLI rules", f"{len(gen.agy_rules)} deny rules")
             if not missing and not err
-            else ("fail", "Antigravity CLI rules", f"{len(missing)} deny rule(s) missing; run `diagnoser guard --apply-global`")
+            else ("fail", "Antigravity CLI rules", f"{len(missing)} deny rule(s) missing; run `uv run diagnoser guard --apply-global`")
         )
     else:
         out.append(("info", "Antigravity CLI rules", "the Antigravity CLI isn't set up on this machine"))
@@ -419,6 +419,6 @@ def rule_file_status(ctx: Context, gen: Generated) -> list[tuple[str, str, str]]
         out.append(
             ("ok", "pre-commit guard", "installed")
             if PRECOMMIT_MARK in text
-            else ("fail", "pre-commit guard", "not installed; run `diagnoser guard --apply`")
+            else ("fail", "pre-commit guard", "not installed; run `uv run diagnoser guard --apply`")
         )
     return out
