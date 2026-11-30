@@ -15,7 +15,7 @@ import sqlite3
 import tomllib
 from pathlib import Path
 
-from diagnoser import followups, genome, normalize
+from diagnoser import followups, genome, normalize, rxnorm
 from diagnoser.config import Context, MachineConfig
 from diagnoser.errors import UserError
 from diagnoser.inventory import Inventory, profile_of, root_owners
@@ -144,6 +144,7 @@ def build(conn: sqlite3.Connection, root: Path) -> dict[str, int]:
         for table, n in got.items():
             n_records[table] += n
     n_records |= genome.load(conn, root, ids)
+    n_records |= rxnorm.apply(conn, root)
 
     n_events = 0
     for rel, path in iter_files(root / "events"):

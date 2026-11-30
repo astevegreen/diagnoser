@@ -199,6 +199,23 @@ def cmd_extract(ctx: Context, args, out: _Out) -> int:
     return EXIT_OK
 
 
+def rxnav_client():
+    """The RxNorm client `import --refs` uses; tests replace it with one replaying recordings."""
+    from diagnoser.rxnorm import RxNavClient
+
+    return RxNavClient()
+
+
+def _fetch_refs(root: Path, out: _Out) -> None:
+    from diagnoser import rxnorm
+
+    client = rxnav_client()
+    try:
+        out(rxnorm.summary(rxnorm.refresh(root, client, rxnorm.pending_names(root))))
+    finally:
+        getattr(client, "close", lambda: None)()
+
+
 def cmd_import(ctx: Context, args, out: _Out) -> int:
     from diagnoser import fhir, genome
 
@@ -206,6 +223,8 @@ def cmd_import(ctx: Context, args, out: _Out) -> int:
     rep = fhir.run_import(cfg.data_root, cfg.machine_id)
     out(fhir.summary(rep))
     out(genome.summary(genome.run_import(cfg.data_root, cfg.genome_reports)))
+    if args.refs:
+        _fetch_refs(cfg.data_root, out)
     if rep.problems:
         log = _write_log(ctx, "import", "\n".join(rep.problems))
         out(f"Files left in inbox/, and why: .local/logs/{log}, and the page.")
@@ -331,7 +350,8 @@ def build_parser() -> argparse.ArgumentParser:
     add("doctor", cmd_doctor)
     add("rebuild", cmd_rebuild)
     add("inventory", cmd_inventory)
-    add("import", cmd_import)
+    p = add("import", cmd_import)
+    p.add_argument("--refs", action="store_true", help="also look up RxNorm ingredients for new drug names on RxNav (sends only the names)")
 
     p = add("backup", cmd_backup)
     p.add_argument("dest", nargs="?", help="an existing folder on an external disk")
