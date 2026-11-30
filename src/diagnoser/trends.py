@@ -13,6 +13,13 @@ policy, allowing exactly the library and the inline scripts in that document by
 their hashes (`script_hashes`); the library's tag carries the same hash as
 `integrity`. When the system is dark, the chart's CSS turns the chart dark.
 
+Under the chart, a medication strip draws the profile's medication periods
+(the medication log, PLAN §5.2) that may touch the chart's days, one bar per
+period on a row per item. A date known only to the month or year draws its
+uncertain span as a thin dotted line; a period still running ends at the last
+result. `SIGNALS` would highlight the items a test is known to be affected by:
+that table is medical, so it is the owner's, and it is empty.
+
 Nothing here says what a value means. The chart shows the values and the range
 printed with each result; reading them is the owner's and the clinician's.
 """
@@ -21,6 +28,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import json
 import re
 import sqlite3
 from collections import Counter
@@ -29,6 +37,10 @@ from html import escape
 from pathlib import Path
 
 LOINC_PATTERN = r"\d{1,7}-\d"
+
+# LOINC -> the ingredients whose bars are highlighted on that test's chart. The owner's table (medical); empty.
+SIGNALS: dict[str, frozenset[str]] = {}
+_BAR, _BAR_SIGNAL = "#7d8fa8", "#d9822b"
 _SCRIPT = re.compile(r"<script(?P<attrs>[^>]*)>(?P<body>.*?)</script>", re.S)
 
 # The chart follows the system theme with CSS alone (no script): transparent backgrounds,
@@ -37,7 +49,8 @@ CHART_CSS = """
 body { margin: 0; background: #f7f7f5; }
 @media (prefers-color-scheme: dark) {
   body { background: #1b1c1e; }
-  .xtick text, .ytick text, .g-gtitle text, .g-xtitle text, .g-ytitle text, .legend text, .annotation text { fill: #e9e9e4 !important; }
+  .xtick text, .ytick text, .x2tick text, .y2tick text, .g-gtitle text, .g-xtitle text, .g-ytitle text, .g-x2title text,
+  .g-y2title text, .legend text, .annotation text { fill: #e9e9e4 !important; }
   .gridlayer path, .zerolinelayer path { stroke: #3a3b3e !important; }
   .legend .bg { fill: transparent !important; }
   .modebar-btn path { fill: #a2a29a !important; }
@@ -114,30 +127,104 @@ def series(conn: sqlite3.Connection, profile: str, loinc: str) -> list[sqlite3.R
     return conn.execute(_SERIES, (profile, loinc)).fetchall()
 
 
-def chart_html(loinc: str, rows: list[sqlite3.Row]) -> str:
-    """A standalone HTML page with one Plotly chart: the values, and dashed lines for the printed range."""
+def med_periods(conn: sqlite3.Connection, profile: str, first: str, last: str) -> list[dict]:
+    """The profile's medication periods that may touch [first, last], or none in a cache from before the log."""
+    from diagnoser import regimen
+
+    try:
+        periods = regimen._periods(conn, profile)
+    except sqlite3.OperationalError:
+        return []
+    return [p for p in periods if regimen._may_overlap(p, first, last)]
+
+
+def _ingredients(period: dict) -> set[str]:
+    """The item's ingredient names, casefolded (`rxcui_ingredients` holds {name, rxcui} per ingredient)."""
+    try:
+        items = json.loads(period.get("rxcui_ingredients") or "[]")
+    except ValueError:
+        return set()
+    if not isinstance(items, list):
+        return set()
+    return {i["name"].casefold() for i in items if isinstance(i, dict) and isinstance(i.get("name"), str)}
+
+
+def _when(date: str | None, precision: str | None) -> str:
+    return "unknown" if not date or precision == "unknown" else date
+
+
+def _strip_segments(p: dict, first: str, last: str) -> list[tuple[str, str, bool]]:
+    """(from, to, certain) spans of one period, clipped to [first, last]: dotted where a date's precision leaves it open."""
+    (s_lo, s_hi), stop = p["start_bounds"], p["stop_bounds"]
+    e_lo, e_hi = stop if stop is not None else (last, last)
+    s_hi, e_lo = min(s_hi, e_hi), max(e_lo, s_lo)  # neither uncertain span reaches past the other end
+    one_day = s_lo == s_hi == e_lo == e_hi  # a dose given once: a point, not a bar
+    out = []
+    for a, b, certain in ((s_lo, s_hi, False), (s_hi, e_lo, True), (e_lo, e_hi, False)):
+        a, b = max(a, first), min(b, last)
+        if a < b or (certain and one_day and a == b):
+            out.append((a, b, certain))
+    return out
+
+
+def _add_strip(fig, loinc: str, periods: list[dict], first: str, last: str) -> None:
     import plotly.graph_objects as go
+
+    signal = {i.casefold() for i in SIGNALS.get(loinc, ())}
+    for p in periods:
+        dose = f" {p['dose_amount']:g} {p['dose_unit'] or ''}".rstrip() if p["dose_amount"] is not None else ""
+        row = p["name_entered"]
+        hover = (f"{row}{dose}<br>from {_when(p['start_date'], p['start_precision'])} to "
+                 f"{_when(p['stop_date'], p['stop_precision']) if p['stop_precision'] else 'now (still taken)'}")
+        colour = _BAR_SIGNAL if signal & _ingredients(p) else _BAR
+        for a, b, certain in _strip_segments(p, first, last):
+            fig.add_trace(go.Scatter(
+                x=[a, b], y=[row, row], mode="lines" if a < b else "markers", showlegend=False, text=[hover, hover],
+                marker={"color": colour, "size": 10, "symbol": "diamond"},
+                line={"color": colour, "width": 10 if certain else 3, "dash": "solid" if certain else "dot"},
+                hovertemplate="%{text}<extra></extra>",
+            ), row=2, col=1)
+
+
+def chart_html(loinc: str, rows: list[sqlite3.Row], periods: list[dict] = ()) -> str:
+    """A standalone HTML page with one Plotly chart: the values, dashed lines for the printed range, and the
+    medication strip under it when `periods` has any."""
+    import plotly.graph_objects as go
+    from plotly.subplots import make_subplots
 
     name, unit = _name(rows), rows[-1]["unit_std"] or ""
     days = [r["day"] for r in rows]
     symbols = {"<": "triangle-down", "<=": "triangle-down", ">": "triangle-up", ">=": "triangle-up"}
-    fig = go.Figure()
+    strip = bool(periods)
+    if strip:
+        fig = make_subplots(rows=2, cols=1, shared_xaxes=True, vertical_spacing=0.06,
+                            row_heights=[0.7, 0.3], subplot_titles=("", "medications (from the medication log)"))
+        on_chart = {"row": 1, "col": 1}
+    else:
+        fig, on_chart = go.Figure(), {}
     for label, key in (("printed range, low", "ref_low_std"), ("printed range, high", "ref_high_std")):
         ys = [r[key] for r in rows]
         if any(y is not None for y in ys):
             fig.add_trace(go.Scatter(x=days, y=ys, name=label, mode="lines", line={"dash": "dash", "width": 1, "shape": "hv"},
-                                     connectgaps=False, hoverinfo="skip"))
+                                     connectgaps=False, hoverinfo="skip"), **on_chart)
     fig.add_trace(go.Scatter(
         x=days, y=[r["value_std"] for r in rows], name=name, mode="lines+markers",
         marker={"size": 9, "symbol": [symbols.get(r["comparator"] or "", "circle") for r in rows]},
         text=[f"{_shown(r['comparator'], r['value_std'])} {unit} · {r['source_kind']} · {r['doc_id']}" for r in rows],
         hovertemplate="%{x}<br>%{text}<extra></extra>",
-    ))
+    ), **on_chart)
     fig.update_layout(
-        title=f"{name} ({unit}) · LOINC {loinc}", xaxis_title="collection day", yaxis_title=unit,
+        title=f"{name} ({unit}) · LOINC {loinc}",
         template="plotly_white", hovermode="closest", margin={"l": 60, "r": 20, "t": 60, "b": 50},
         legend={"orientation": "h", "y": -0.2}, paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)",
     )
+    if strip:
+        _add_strip(fig, loinc, list(periods), min(days), max(days))
+        fig.update_yaxes(title_text=unit, row=1, col=1)
+        fig.update_yaxes(type="category", autorange="reversed", row=2, col=1)
+        fig.update_xaxes(title_text="collection day", row=2, col=1)
+    else:
+        fig.update_layout(xaxis_title="collection day", yaxis_title=unit)
     page = fig.to_html(full_html=True, include_plotlyjs=False, include_mathjax=False,
                        config={"displaylogo": False, "responsive": True}, div_id="chart")
     _, src, sri = plotly_js()

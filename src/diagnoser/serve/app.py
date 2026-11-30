@@ -479,11 +479,13 @@ def create_app(state: ServeState) -> FastAPI:
             return PlainTextResponse("Not found.", status_code=404)
         try:
             rows = trends.series(conn, profile, loinc)
+            days = [r["day"] for r in rows]
+            periods = trends.med_periods(conn, profile, min(days), max(days)) if rows else []
         finally:
             conn.close()
         if not rows:
             return PlainTextResponse("Not found.", status_code=404)
-        html = trends.chart_html(loinc, rows)
+        html = trends.chart_html(loinc, rows, periods)
         return HTMLResponse(html, headers={"Content-Security-Policy": trends.chart_csp(html)})
 
     def _duplicates_model(profile: str) -> dict:
