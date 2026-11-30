@@ -251,6 +251,7 @@ def test_apply_again_gives_the_same_cache_and_keeps_the_row_factory(fx):
     _import_fhir(fx)
     conn, _ = _cache(fx)
     once = list(conn.iterdump())
+    conn.execute("UPDATE lab_results SET value_std = 99, unit_std = 'x', ref_low_std = 1, ref_high_std = 2, duplicate_of = id")
     conn.row_factory = sqlite3.Row
     normalize.apply(conn, fx.data_root)
     assert conn.row_factory is sqlite3.Row
