@@ -210,3 +210,20 @@ def test_the_label_output_scrubs_a_planted_name(fx, run):
     code, out, err = run(fx.ctx, "label", "it-00000000000000d1")
     assert code == 0, err
     assert planted.lower() not in (out + err).lower()
+
+
+def test_a_period_stopped_on_an_unknown_day_is_not_active(fx):
+    import sqlite3
+
+    from diagnoser.rebuild import build
+
+    _add(fx, "pb", "it-00000000000000d1", "Main", ["clopidogrel"])
+    _add(fx, "pb", "it-00000000000000d2", "Open", ["examplestatin"], start="2026-01-01")
+    _add(fx, "pb", "it-00000000000000d3", "Stopped sometime", ["warfarin"], start="2020-01-01")
+    events.append(fx.data_root, "pb", "desktop", events.new(
+        regimen.STOPPED, "2026-01-01T09:00:09Z", item_id="it-00000000000000d3", date=None, precision="unknown"))
+    conn = sqlite3.connect(":memory:")
+    build(conn, fx.data_root)
+    assert conn.execute("SELECT stop_date, stop_precision FROM regimen_periods per JOIN regimen_items USING (item_id) "
+                        "WHERE item_id = 'it-00000000000000d3'").fetchone() == (None, "unknown")  # the shape the fix reads
+    assert labels.item_context(conn, "it-00000000000000d1", today="2026-11-30")["others"] == ["examplestatin"]

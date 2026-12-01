@@ -158,6 +158,8 @@ def build(conn: sqlite3.Connection, root: Path) -> dict[str, int]:
                 ev = json.loads(line)
             except json.JSONDecodeError:
                 raise UserError(f"an events file for profile {profile} has a line that isn't JSON (line {seq})") from None
+            if not isinstance(ev, dict):
+                raise UserError(f"an events file for profile {profile} has a line that isn't a JSON object (line {seq})")
             conn.execute(
                 "INSERT INTO events (profile_id, machine, day, seq, event_id, ts, kind, payload) VALUES (?,?,?,?,?,?,?,?)",
                 (ids.get(profile), machine, day, seq, ev.get("id"), ev.get("ts"), ev.get("kind"), _canon_json(ev)),

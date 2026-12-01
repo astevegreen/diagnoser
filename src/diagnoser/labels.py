@@ -243,13 +243,14 @@ def item_context(conn, item_id: str, today: str | None = None) -> dict | None:
     ingredients = [i["name"] for i in json.loads(raw)] or [name]
     since = (date.fromisoformat(today) if today else date.today()) - timedelta(days=RECENT_DAYS)
     others: set[str] = set()
-    for other_raw, stop_date in conn.execute(
-        "SELECT i.rxcui_ingredients, per.stop_date FROM regimen_periods per JOIN regimen_items i USING (item_id) "
+    for other_raw, stop_date, stop_precision in conn.execute(
+        "SELECT i.rxcui_ingredients, per.stop_date, per.stop_precision FROM regimen_periods per JOIN regimen_items i USING (item_id) "
         "JOIN profiles p USING (profile_id) WHERE p.token = ? AND i.item_id != ?",
         (profile, item_id),
     ):
-        # Active, or stopped on or after `since`. A month or year stop date compares by its text prefix, which errs towards keeping.
-        if stop_date is None or stop_date >= since.isoformat()[: len(stop_date)]:
+        # Active (an open period has no stop precision), or stopped on or after `since`. A month or year stop date
+        # compares by its text prefix, which errs towards keeping; a stop on an unknown day (no date) isn't recent.
+        if stop_precision is None or (stop_date is not None and stop_date >= since.isoformat()[: len(stop_date)]):
             others.update(i["name"] for i in json.loads(other_raw))
     genes = [g for (g,) in conn.execute(
         "SELECT DISTINCT g.gene FROM pgx_phenotypes g JOIN profiles p USING (profile_id) WHERE p.token = ? ORDER BY g.gene", (profile,)
