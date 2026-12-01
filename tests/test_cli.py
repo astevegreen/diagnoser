@@ -36,12 +36,12 @@ def test_no_owner_only_actions_in_names_or_flags():
         assert not any(word == f or word in f.split("-") for f in flags), word
 
 
-def test_brief_actions_are_only_show_and_questions():
+def test_brief_actions_are_only_render_show_and_questions():
     parser = build_parser()
     sub = next(a for a in parser._actions if isinstance(a, argparse._SubParsersAction))
     brief = sub.choices["brief"]
     choices = next(a for a in brief._actions if a.dest == "brief_action").choices
-    assert set(choices) == {"show", "questions"}
+    assert set(choices) == {"render", "show", "questions"}
 
 
 def test_help_lists_only_allowlisted_subcommands():

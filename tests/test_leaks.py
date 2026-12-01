@@ -20,6 +20,7 @@ AGENT_CALLABLE = [
     ["doc", "0123456789abcdef"],
     ["context", "pa"],
     ["label", "hba1c"],
+    ["brief", "render", "pa"],
     ["brief", "show"],
     ["brief", "questions"],
     ["backup", "{dest}"],

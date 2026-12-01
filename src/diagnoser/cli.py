@@ -42,7 +42,7 @@ ALLOWLIST: dict[str, tuple[str, str]] = {
     "label": ("M2", "the drug label excerpt for one medication-log item, from the openFDA cache (--full for all of it)"),
     "map": ("M1", "propose a LOINC code for a test name; the owner confirms it on the page"),
     "regimen": ("M2", "propose a medication-log entry for a profile; the owner confirms it on the page"),
-    "brief": ("M3", "the one-page brief: show, or draft questions (not yet available)"),
+    "brief": ("M4", "the one-page brief: render it for a profile into exports/; show, or draft questions (not yet available)"),
 }
 
 # Which gates each stub runs before saying it isn't available yet (PLAN §4.5).
@@ -384,6 +384,20 @@ def cmd_label(ctx: Context, args, out: _Out) -> int:
     return EXIT_OK
 
 
+def cmd_brief(ctx: Context, args, out: _Out) -> int:
+    from diagnoser import brief
+
+    if args.brief_action != "render":
+        return cmd_stub(ctx, args, out)
+    cfg = _read_gate(ctx, "brief render", out)
+    if len(args.args) != 1:
+        raise UserError("give one profile token: `uv run diagnoser brief render <profile>`")
+    path, counts = brief.render(cfg, ctx.cache_db, brief.check_profile(args.args[0]))
+    out(brief.summary(args.args[0], counts))
+    out(f"Saved to {path}.")
+    return EXIT_OK
+
+
 def cmd_stub(ctx: Context, args, out: _Out) -> int:
     name = args.command
     what = f"brief {args.brief_action}" if name == "brief" else name
@@ -470,8 +484,9 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = add("context", cmd_stub)
     p.add_argument("args", nargs=argparse.REMAINDER, help=argparse.SUPPRESS)
-    p = add("brief", cmd_stub)
-    p.add_argument("brief_action", choices=("show", "questions"))
+    p = add("brief", cmd_brief)
+    p.add_argument("brief_action", choices=("render", "show", "questions"),
+                   help="render <profile>: the page and its cited pages, as a PDF in exports/")
     p.add_argument("args", nargs=argparse.REMAINDER, help=argparse.SUPPRESS)
     return parser
 

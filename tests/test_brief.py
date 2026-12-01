@@ -1,0 +1,318 @@
+"""The doctor brief (PLAN §6 M4): assembly from the cache, the HTML, the one-page PDF and the appendix."""
+
+import json
+
+import pymupdf
+import pytest
+from conftest import confirm_settings
+
+from diagnoser import brief, events, regimen, trends
+from diagnoser.errors import UserError
+from diagnoser.fixtures import write_demo_history
+from diagnoser.inventory import sha256_file
+from diagnoser.rebuild import run_rebuild
+
+TODAY = "2026-11-30"
+STATIN, VITD = "it-00000000000000a1", "it-00000000000000b2"
+HOSTILE = '<script>alert("x")</script>'
+
+
+def _ev(fx, kind, ts, profile="pa", **fields):
+    events.append(fx.data_root, profile, "desktop", events.new(kind, ts, **fields))
+
+
+def _log(fx):
+    """A statin started then stopped, and vitamin D since some time in 2019 (still taken)."""
+    _ev(fx, regimen.ADDED, "2026-01-01T09:00:00Z", item_id=STATIN, name="Examplestatin", item_kind="rx", ingredients=["examplestatin"])
+    _ev(fx, regimen.STARTED, "2026-01-01T09:01:00Z", item_id=STATIN, date="2024-01-10", precision="day", dose_amount=10, dose_unit="mg",
+        frequency={"per_day": 1}, source="self")
+    _ev(fx, regimen.STOPPED, "2026-01-01T09:02:00Z", item_id=STATIN, date="2024-09", precision="month")
+    _ev(fx, regimen.ADDED, "2026-01-01T09:03:00Z", item_id=VITD, name="Vitamin D3", item_kind="supplement", ingredients=["cholecalciferol"])
+    _ev(fx, regimen.STARTED, "2026-01-01T09:04:00Z", item_id=VITD, date="2019", precision="year", dose_amount=1000, dose_unit="IU",
+        frequency={"per_day": 1})
+
+
+def _verified(fx, doc_id, profile="pa", **lists):
+    folder = fx.data_root / "verified" / profile
+    folder.mkdir(parents=True, exist_ok=True)
+    doc = {"doc_id": doc_id, "source_kind": "digital", "doc_type": "lab_report", "doc_date": "2025-05-01", "pages": 1,
+           "revision": 1, "machine": "desktop", "verified_at": "2025-05-02T12:00:00Z", **lists}
+    (folder / f"{doc_id}.json").write_text(json.dumps(doc, indent=2) + "\n", encoding="utf-8")
+
+
+def _lab(name, value, lo=None, hi=None, flag=None, day="2025-05-01"):
+    row = {"page": 1, "collected_at": day, "analyte_raw": name, "value_raw": str(value), "value_num": float(value), "unit_raw": "U/L"}
+    if lo is not None:
+        row["ref_low"] = lo
+    if hi is not None:
+        row["ref_high"] = hi
+    if flag:
+        row["flag"] = flag
+    return row
+
+
+@pytest.fixture
+def bfx(fx):
+    write_demo_history(fx)
+    _log(fx)
+    run_rebuild(fx.ctx, fx.cfg)
+    return fx
+
+
+def _assemble(fx, profile="pa", **kw):
+    conn = trends.open_cache(fx.ctx.cache_db)
+    conn.row_factory = None
+    try:
+        return brief.assemble(conn, profile, TODAY, **kw)
+    finally:
+        conn.close()
+
+
+def _fake_pdf(html_path, pdf_path, edge=None, timeout=None):
+    """Stands in for headless Edge: a one-page PDF."""
+    doc = pymupdf.open()
+    doc.new_page().insert_text((72, 72), "brief", fontsize=11)
+    doc.save(pdf_path)
+    doc.close()
+
+
+def _vendor(fx):
+    return sha256_file(fx.files["digital"])[:16]
+
+
+# ---- assembly ----------------------------------------------------------------------------
+
+
+def test_sections_come_in_plan_order_from_the_cache(bfx):
+    b = _assemble(bfx)
+    assert b["order"] == list(brief.SECTIONS) == list(b["sections"])
+    s = b["sections"]
+
+    labs = s["labs"]["rows"]
+    assert [r["name"] for r in labs] == ["LDL cholesterol"]  # flagged H; A1c and TSH are within their ranges
+    ldl = labs[0]
+    assert (ldl["day"], ldl["value"], ldl["flag"], ldl["range"], ldl["cite"]) == ("2025-03-14", "112", "H", "<100", "A1")
+    assert ldl["prior"] == ["3.1 mmol/L (2023-09-12)", "104 mg/dL (2024-03-15)"]
+    assert s["labs"]["baseline_band"] is None
+
+    assert [(r["name"], r["dose"], r["since"]) for r in s["medications"]["rows"]] == [("Vitamin D3", "1000 IU once a day", "2019")]
+    assert s["issues"] == {"rows": [], "more": 0, "available": False, "placeholder": False}
+    assert s["allergies"]["rows"] == [] and s["allergies"]["negatives"]["available"] is False
+    for key in ("possibilities", "questions"):
+        assert s[key]["placeholder"] and s[key]["rows"] == []
+
+    loops = s["open_loops"]["rows"]
+    assert [r["due_by"] for r in loops] == ["2024-09-15", "2025-06-14"]
+    assert b["cited"] == [{"label": "A1", "doc_id": _vendor(bfx), "page": 1}, {"label": "A2", "doc_id": "d000000000000003", "page": 1}]
+    assert [r["cite"] for r in loops] == ["A2", "A1"]
+
+
+def test_a_result_outside_its_printed_range_is_listed_without_a_flag(fx):
+    _verified(fx, "e000000000000001", lab_results=[_lab("Enzyme X", 500, 30, 400), _lab("Enzyme Y", 20, 30, 400, flag="N"),
+                                                   _lab("Enzyme Z", 50, 30, 400)])
+    run_rebuild(fx.ctx, fx.cfg)
+    rows = {r["name"]: r for r in _assemble(fx)["sections"]["labs"]["rows"]}
+    assert rows["Enzyme X"]["flag"] == "out of range"
+    assert rows["Enzyme Y"]["flag"] == "out of range"  # "N" isn't a flag, but 20 is below 30
+    assert "Enzyme Z" not in rows
+
+
+def test_only_the_latest_result_of_a_test_counts(fx):
+    _verified(fx, "e000000000000001", lab_results=[_lab("Enzyme X", 500, 30, 400, day="2025-01-01"), _lab("Enzyme X", 100, 30, 400)])
+    run_rebuild(fx.ctx, fx.cfg)
+    assert "Enzyme X" not in {r["name"] for r in _assemble(fx)["sections"]["labs"]["rows"]}
+
+
+def test_sections_are_capped_and_count_the_rest(fx):
+    _verified(fx, "e000000000000001", lab_results=[_lab(f"Enzyme {i:02d}", 500, 30, 400) for i in range(brief.LIMITS["labs"] + 3)])
+    run_rebuild(fx.ctx, fx.cfg)
+    labs = _assemble(fx)["sections"]["labs"]
+    assert (len(labs["rows"]), labs["more"]) == (brief.LIMITS["labs"], 4)  # and the fixture's flagged LDL
+
+
+def test_open_loops_leave_out_follow_ups_closed_since_the_rebuild(bfx):
+    rows = _assemble(bfx, closed={("d000000000000003", 0)})["sections"]["open_loops"]["rows"]
+    assert [r["due_by"] for r in rows] == ["2025-06-14"]
+
+
+def test_the_open_loops_hook_takes_the_scanners_shape(bfx):
+    calls = []
+
+    def scanner(conn, profile, today, closed):
+        calls.append((profile, today, closed))
+        return [{"text": "Scanner loop", "due_by": None, "doc_id": _vendor(bfx), "page": 1, "extra": "kept out"}]
+
+    rows = _assemble(bfx, open_loops=scanner, closed={("x", 0)})["sections"]["open_loops"]["rows"]
+    assert calls == [("pa", TODAY, {("x", 0)})]
+    assert rows == [{"text": "Scanner loop", "due_by": None, "doc_id": _vendor(bfx), "page": 1, "cite": "A1"}]
+
+
+def test_render_reads_closures_from_the_event_files(bfx, monkeypatch):
+    monkeypatch.setattr(brief, "html_to_pdf", _fake_pdf)
+    _ev(bfx, "follow_up_closed", "2026-02-01T09:00:00Z", doc_id="d000000000000003", row=0, status="closed")
+    path, n = brief.render(bfx.cfg, bfx.ctx.cache_db, "pa", TODAY)
+    assert n["open_loops"] == 1
+    data = json.loads((path.parent / brief.INPUT).read_text(encoding="utf-8"))
+    assert [r["due_by"] for r in data["sections"]["open_loops"]["rows"]] == ["2025-06-14"]
+
+
+def test_an_unknown_or_malformed_profile_is_refused(bfx):
+    with pytest.raises(UserError, match="no profile zz"):
+        _assemble(bfx, "zz")
+    with pytest.raises(UserError, match="profile token"):
+        brief.export_dir(bfx.data_root, "../pa", TODAY)
+
+
+# ---- the HTML -----------------------------------------------------------------------------
+
+
+def test_the_html_escapes_hostile_strings(fx):
+    _ev(fx, regimen.ADDED, "2026-01-01T09:00:00Z", item_id=VITD, name=HOSTILE, item_kind="supplement")
+    _ev(fx, regimen.STARTED, "2026-01-01T09:01:00Z", item_id=VITD, date="2020", precision="year", dose_unit="<b>mg</b>")
+    _verified(fx, "e000000000000001", lab_results=[_lab('<img src=x onerror="alert(1)">', 500, 30, 400)],
+              follow_ups=[{"page": 1, "text": "</td></tr></table><script>bad()</script>"}])
+    run_rebuild(fx.ctx, fx.cfg)
+    html = brief.render_html(_assemble(fx))
+    assert "<script>" not in html and "<img" not in html and "<b>mg" not in html
+    assert "&lt;script&gt;alert(&#34;x&#34;)&lt;/script&gt;" in html
+    assert "&lt;img src=x onerror=&#34;alert(1)&#34;&gt;" in html
+    assert "default-src 'none'" in html  # the page may load nothing
+
+
+def test_an_empty_profile_renders(fx, monkeypatch):
+    run_rebuild(fx.ctx, fx.cfg)
+    b = _assemble(fx, "pb")
+    assert all(not b["sections"][k]["rows"] for k in brief.SECTIONS) and b["cited"] == []
+    html = brief.render_html(b)
+    for title in brief.TITLES.values():
+        assert title in html
+    monkeypatch.setattr(brief, "html_to_pdf", _fake_pdf)
+    path, n = brief.render(fx.cfg, fx.ctx.cache_db, "pb", TODAY)
+    assert (n["brief_pages"], n["appended"], n["not_found"]) == (1, 0, 0)
+    with pymupdf.open(path) as doc:
+        assert doc.page_count == 1
+
+
+# ---- the PDF and the appendix ---------------------------------------------------------
+
+
+def test_the_appendix_is_the_cited_pages(bfx, monkeypatch):
+    monkeypatch.setattr(brief, "html_to_pdf", _fake_pdf)
+    path, n = brief.render(bfx.cfg, bfx.ctx.cache_db, "pa", TODAY)
+    assert path == bfx.data_root / "exports" / "pa" / f"{TODAY}-brief" / "brief.pdf"
+    assert {p.name for p in path.parent.iterdir()} == {"brief.pdf", "brief.html", "brief.json"}
+    # Two pages are cited; the earlier report was never inventoried, so it has no original to append.
+    assert (n["cited"], n["appended"], n["not_found"]) == (2, 1, 1)
+    with pymupdf.open(path) as doc:
+        assert doc.page_count == 1 + n["appended"]
+        text = doc[1].get_text()
+    assert f"A1  {_vendor(bfx)} p.1" in text
+    assert "Hemoglobin A1c" in text  # the original page itself
+
+
+def test_a_changed_original_is_not_appended(bfx, monkeypatch):
+    monkeypatch.setattr(brief, "html_to_pdf", _fake_pdf)
+    with pymupdf.open() as doc:
+        doc.new_page().insert_text((72, 72), "changed since the inventory", fontsize=11)
+        doc.save(bfx.files["digital"])
+    _, n = brief.render(bfx.cfg, bfx.ctx.cache_db, "pa", TODAY)
+    assert (n["appended"], n["not_found"]) == (0, 2)
+
+
+def test_missing_edge_is_a_clean_error(tmp_path, monkeypatch):
+    monkeypatch.setattr(brief, "find_edge", lambda: None)
+    html = tmp_path / "b.html"
+    html.write_text("<p>x</p>", encoding="utf-8")
+    with pytest.raises(UserError) as exc:
+        brief.html_to_pdf(html, tmp_path / "b.pdf")
+    assert "Edge wasn't found" in str(exc.value) and str(tmp_path) not in str(exc.value)
+
+
+def _stuff(fx):
+    """More of everything than the page shows, with long names, so the caps are what keeps it to one page."""
+    long = "Extended-release combination supplement with an unusually long printed name"
+    for i in range(brief.LIMITS["medications"] + 6):
+        item = f"it-{i:016x}"
+        _ev(fx, regimen.ADDED, f"2026-01-01T09:{i:02d}:00Z", item_id=item, name=f"{long} {i}", item_kind="supplement")
+        _ev(fx, regimen.STARTED, f"2026-01-01T10:{i:02d}:00Z", item_id=item, date="2021-03", precision="month", dose_amount=500,
+            dose_unit="mg", frequency={"per_day": 2, "text": "with food, morning and evening"})
+    _verified(fx, "e000000000000001",
+              lab_results=[_lab(f"{long} test {i:02d}", 500, 30, 400) for i in range(brief.LIMITS["labs"] + 5)],
+              allergies=[{"substance": f"{long} {i}", "reaction": "rash and swelling of the hands", "severity": "moderate",
+                          "basis": "clinician", "page": 1} for i in range(brief.LIMITS["allergies"] + 3)],
+              follow_ups=[{"page": 1, "text": f"{long}: repeat in three months and compare with the earlier result {i}",
+                           "due_by": f"2026-0{1 + i % 9}-01"} for i in range(brief.LIMITS["open_loops"] + 4)])
+
+
+def _later_tables(fx, n=1):
+    """The M2b/M3 tables the brief reads once they exist (PLAN §5), added to the built cache with `n` rows each."""
+    import sqlite3
+
+    conn = sqlite3.connect(fx.ctx.cache_db)
+    conn.executescript("""
+        CREATE TABLE issues (issue_id TEXT PRIMARY KEY, profile_id INTEGER, title TEXT, body_site TEXT, onset TEXT, status TEXT);
+        CREATE TABLE issue_checkins (id INTEGER PRIMARY KEY, issue_id TEXT, ts TEXT, severity_0_10 INTEGER);
+        CREATE TABLE exclusions (excl_id INTEGER PRIMARY KEY, profile_id INTEGER, issue_id TEXT, scope TEXT, match_label TEXT,
+                                 basis TEXT, doc_id TEXT, page INTEGER, stated_at TEXT, active INTEGER);
+    """)
+    for i in range(n):
+        conn.execute("INSERT INTO issues VALUES (?, 1, ?, 'left heel, lateral side', '2025-01-10', 'active')",
+                     (f"is-{i}", f"Synthetic issue with a long descriptive title {i}"))
+        conn.executemany("INSERT INTO issue_checkins (issue_id, ts, severity_0_10) VALUES (?, ?, ?)",
+                         [(f"is-{i}", f"2025-0{m}-01", m) for m in range(1, 8)])
+        conn.execute("INSERT INTO exclusions (profile_id, issue_id, match_label, basis, doc_id, page, stated_at, active) "
+                     "VALUES (1, NULL, ?, 'test_result', ?, 1, '2025-02-01', 1)", (f"Synthetic negative {i}", _vendor(fx)))
+    conn.execute("INSERT INTO issues VALUES ('is-x', 1, 'Resolved one', NULL, '2020-01-01', 'resolved')")
+    conn.execute("INSERT INTO exclusions (profile_id, issue_id, match_label, basis, active) VALUES (1, 'is-0', 'Issue-only', 'test_result', 1)")
+    conn.commit()
+    conn.close()
+
+
+def test_issues_and_negatives_are_read_once_their_tables_exist(bfx):
+    _later_tables(bfx)
+    s = _assemble(bfx)["sections"]
+    assert [(r["title"], r["severities"]) for r in s["issues"]["rows"]] == [("Synthetic issue with a long descriptive title 0", [3, 4, 5, 6, 7])]
+    neg = s["allergies"]["negatives"]
+    assert neg["available"] and [(r["match_label"], r["cite"]) for r in neg["rows"]] == [("Synthetic negative 0", "A1")]
+
+
+@pytest.mark.skipif(brief.find_edge() is None, reason="Microsoft Edge isn't installed, so the PDF can't be printed here")
+def test_the_brief_prints_to_one_page_with_edge(bfx):
+    _stuff(bfx)
+    run_rebuild(bfx.ctx, bfx.cfg)
+    _later_tables(bfx, n=8)
+    path, n = brief.render(bfx.cfg, bfx.ctx.cache_db, "pa", TODAY)
+    assert n["brief_pages"] == 1
+    with pymupdf.open(path) as doc:
+        assert doc.page_count == 1 + n["appended"]
+        first = doc[0].get_text()
+    assert brief.TITLES["open_loops"] in first and "more not shown" in first
+
+
+# ---- the CLI ----------------------------------------------------------------------------
+
+
+def test_cli_render_prints_counts_and_the_path_token_only(bfx, run, monkeypatch):
+    monkeypatch.setattr(brief, "html_to_pdf", _fake_pdf)
+    confirm_settings(bfx)
+    code, out, err = run(bfx.ctx, "brief", "render", "pa")
+    assert code == 0, err
+    assert "Rendered the brief for profile pa: 1 lab result(s)" in out
+    assert "1 cited page(s) appended" in out
+    assert "Saved to <data root>" in out and "exports" in out
+    low = (out + err).lower()
+    for s in bfx.planted:
+        assert s.lower() not in low
+    assert str(bfx.base).lower() not in low and str(bfx.base).replace("\\", "/").lower() not in low
+
+
+@pytest.mark.parametrize("argv", [["brief", "render"], ["brief", "render", "pa", "pb"], ["brief", "render", "../pa"]])
+def test_cli_render_needs_one_profile_token(bfx, run, argv):
+    confirm_settings(bfx)
+    code, out, err = run(bfx.ctx, *argv)
+    assert code == 2 and "profile token" in err
+
+
+def test_cli_render_refuses_until_settings_are_confirmed(bfx, run):
+    code, out, err = run(bfx.ctx, "brief", "render", "pa")
+    assert code == 3 and "model-training" in err

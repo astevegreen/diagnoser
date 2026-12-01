@@ -18,6 +18,7 @@ REAL_DATA = [
     ["label"],
     ["map", "propose", "Ferritin", "2276-4"],
     ["regimen", "propose", "pa", "Ibuprofen"],
+    ["brief", "render", "pa"],
     ["brief", "show"],
     ["brief", "questions"],
 ]
