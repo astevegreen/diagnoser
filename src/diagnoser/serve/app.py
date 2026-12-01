@@ -78,8 +78,10 @@ MESSAGES = {
     "reopened": ("ok", "Reopened for a correction: the verified values are in the fields. Verify saves the next revision."),
     "revised": ("ok", "Saved as a new revision; the earlier one is kept. Run `uv run diagnoser rebuild` to update the cache."),
     "noreopen": ("warn", "That document couldn't be reopened: it isn't verified in this profile, or its files couldn't be written."),
-    "row_dropped": ("ok", "Row dropped; Restore brings it back. Run `uv run diagnoser rebuild` to leave it out of the cache."),
-    "row_restored": ("ok", "Row restored. Run `uv run diagnoser rebuild` to put it back in the cache."),
+    "row_dropped": ("ok", "Row dropped; Restore brings it back. It takes effect at the next `uv run diagnoser rebuild`; until "
+                          "then, wait to make other decisions on this document (de-dup, follow-up closures)."),
+    "row_restored": ("ok", "Row restored. It takes effect at the next `uv run diagnoser rebuild`; until then, wait to make "
+                           "other decisions on this document (de-dup, follow-up closures)."),
 }
 _DOC_FIELD = re.compile(rf"doc-({DOC_ID})")
 _REVIEW_DOC = re.compile(rf"({PROFILE})/({DOC_ID})")

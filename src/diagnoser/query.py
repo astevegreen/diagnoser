@@ -4,10 +4,11 @@
   `PRAGMA query_only`, and an authorizer allows only `SELECT` and reads of the
   tables and columns in `READABLE`. Writes, `ATTACH`, `PRAGMA` and the schema
   tables are refused; a column left out of `READABLE` (the facility, the
-  clinician, the file hash, an event's `payload`) reads as NULL, so `SELECT *`
-  still works. An event's payload carries the owner's typed text, which can
-  name someone no identities file lists; agents see each event's kind, time,
-  profile and machine only.
+  clinician, the file hash, an event's `payload`, a follow-up's closing
+  `reason`) reads as NULL, so `SELECT *` still works. The payload and the
+  reason carry the owner's typed text, which can name someone no identities
+  file lists; agents see each event's kind, time, profile and machine, and
+  each follow-up's status, only.
 - **No text transforms:** the scrubber sees only the final text, so SQL that
   splits, joins, encodes or rewrites text (`substr`, `group_concat(x, '')`,
   `hex`, `replace`, `char`, `printf`, the `||` operator...) would carry a name
@@ -57,7 +58,8 @@ READABLE: dict[str, tuple[str, ...]] = {
     "allergies": ("id", "profile_id", "substance", "rxcui", "reaction", "severity", "basis", "doc_id", "page"),
     "imaging_studies": ("id", "doc_id", "page", "modality", "region", "impression", "incidental"),
     "notes": ("doc_id", "page", "section", "text"),
-    "follow_ups": ("id", "doc_id", "page", "text", "due_by", "status", "closed_by_doc", "reason"),
+    # Not `reason`: rebuild copies it from the owner's typed closure reason, the same text as the event's payload.
+    "follow_ups": ("id", "doc_id", "page", "text", "due_by", "status", "closed_by_doc"),
     "record_med_mentions": ("id", "doc_id", "page", "doc_date", "name_raw", "rxcui", "dose_raw", "sig_raw", "context"),
     "pgx_phenotypes": ("*",),
     "pgx_drug_links": ("*",),

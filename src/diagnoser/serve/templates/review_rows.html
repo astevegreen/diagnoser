@@ -14,7 +14,7 @@
 {% if reopened %}<p class="banner warn">This document is open for a correction: drop rows there with the Drop box, then verify.</p>{% endif %}
 
 <section>
-  <p class="muted">Drop a row that isn't a real result, such as a stray line the reading picked up. The verified file keeps it, so Restore brings it back; <code>uv run diagnoser rebuild</code> applies either. A row that one of your decisions names, or that comes before one, stays where it is.</p>
+  <p class="muted">Drop a row that isn't a real result, such as a stray line the reading picked up. The verified file keeps it, so Restore brings it back. Either takes effect at the next <code>uv run diagnoser rebuild</code>; until then, wait to make other decisions on this document (de-dup, follow-up closures), since they would count its rows the old way. A row that one of your decisions names, or that comes before one, stays where it is.</p>
   {% for t in tables %}
   <h2>{{ t.heading }}</h2>
   <div class="scroll">
