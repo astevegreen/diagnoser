@@ -38,9 +38,8 @@ def _base(fx, profile="pa"):
 
 def _cache(fx):
     conn = sqlite3.connect(":memory:")
-    rebuild(conn, fx.data_root)  # profiles and the rest; the Garmin hookup into rebuild comes later
-    counts = garmin.build(conn, fx.data_root)
-    return conn, counts
+    counts = rebuild(conn, fx.data_root)
+    return conn, {k: counts[k] for k in ("garmin_activities", "biometrics_daily")}
 
 
 def _weekly(conn):

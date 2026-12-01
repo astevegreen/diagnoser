@@ -181,6 +181,60 @@ def test_an_event_line_that_isnt_an_object_is_refused_by_line(fx, line):
     assert "profile pa" in msg and "line 2" in msg and "JSON object" in msg and "Quillon" not in msg
 
 
+# ---- Garmin (garmin.py) -------------------------------------------------------------
+
+
+def _garmin_import(fx):
+    import shutil
+
+    from diagnoser import garmin
+
+    shutil.copyfile(fx.files["garmin_zip"], fx.data_root / "inbox" / "garmin-export.zip")
+    rep = garmin.run_import(fx.data_root, today="2026-11-30")
+    assert rep.imported == 1
+
+
+_GARMIN_ROWS = (
+    "SELECT p.token, COUNT(*) FROM {} JOIN profiles p USING (profile_id) GROUP BY p.token ORDER BY p.token"
+)
+
+
+def test_rebuild_fills_the_garmin_tables_once(fx, no_network):
+    _garmin_import(fx)
+    counts, _ = run_rebuild(fx.ctx, fx.cfg)
+    assert (counts["garmin_activities"], counts["biometrics_daily"]) == (6, 7 + 3 * 3)
+    db = fx.ctx.cache_db
+    acts = _rows(db, "SELECT * FROM garmin_activities ORDER BY profile_id, activity_key")
+    bio = _rows(db, "SELECT * FROM biometrics_daily ORDER BY profile_id, date, source, metric")
+    assert _rows(db, _GARMIN_ROWS.format("garmin_activities")) == [("pa", 6)]  # pb has no garmin flag: nothing
+    assert _rows(db, _GARMIN_ROWS.format("biometrics_daily")) == [("pa", 16)]
+    assert _rows(db, "SELECT SUM(activities) FROM garmin_weekly") == [(6,)]
+    first = dump_hash(db)
+    counts, _ = run_rebuild(fx.ctx, fx.cfg)
+    assert (counts["garmin_activities"], counts["biometrics_daily"]) == (6, 16)
+    assert _rows(db, "SELECT * FROM garmin_activities ORDER BY profile_id, activity_key") == acts
+    assert _rows(db, "SELECT * FROM biometrics_daily ORDER BY profile_id, date, source, metric") == bio
+    assert dump_hash(db) == first
+
+
+def test_rebuild_without_a_garmin_import_leaves_the_tables_empty(fx, no_network):
+    counts, _ = run_rebuild(fx.ctx, fx.cfg)
+    assert (counts["garmin_activities"], counts["biometrics_daily"]) == (0, 0)
+    db = fx.ctx.cache_db
+    assert _rows(db, "SELECT value FROM meta WHERE key = 'schema_version'") == [("m2b-garmin",)]
+    for table in ("garmin_activities", "garmin_weekly", "biometrics_daily"):
+        assert _rows(db, f"SELECT COUNT(*) FROM {table}") == [(0,)]
+
+
+def test_the_garmin_flag_governs_the_import_not_the_rebuild(fx):
+    """Rebuild derives the cache from the import folders; dropping the flag later doesn't drop the rows."""
+    _garmin_import(fx)
+    toml = fx.data_root / "private" / "profiles.toml"
+    toml.write_text(toml.read_text(encoding="utf-8").replace("garmin = true", "garmin = false"), encoding="utf-8")
+    run_rebuild(fx.ctx, fx.cfg)
+    assert _rows(fx.ctx.cache_db, _GARMIN_ROWS.format("garmin_activities")) == [("pa", 6)]
+
+
 def test_the_page_and_the_cache_order_same_second_events_alike(fx):
     """events.read sorts as rebuild does (ts, day, machine, seq), never by the random id."""
     import json
