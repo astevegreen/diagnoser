@@ -79,13 +79,28 @@ def _client(fx):
     return TestClient(create_app(ServeState(ctx=fx.ctx, port=PORT, mode="fixtures")), base_url=ORIGIN, follow_redirects=False)
 
 
-def test_the_screen_warns_about_another_machine_and_takes_the_lock(rfx):
+def test_the_screen_warns_about_another_machine_and_a_save_takes_the_lock(rfx):
     doc, c = _doc(rfx), _client(rfx)
     verifylock.hold(rfx.data_root, "laptop")
     page = c.get(f"/review/pa/{doc}").text
     assert "Verification may be running on <code>laptop</code>" in page and "less than a minute" in page
+    assert json.loads(verifylock.lock_path(rfx.data_root).read_text(encoding="utf-8"))["machine"] == "laptop"  # a GET only reads
+    assert c.post(f"/review/pa/{doc}", data={"action": "draft"}, headers=POST).status_code == 303
     assert json.loads(verifylock.lock_path(rfx.data_root).read_text(encoding="utf-8"))["machine"] == rfx.cfg.machine_id
     assert "Verification may be running" not in c.get(f"/review/pa/{doc}").text  # now it is ours
+
+
+def test_opening_the_screen_writes_nothing(rfx):
+    doc, c = _doc(rfx), _client(rfx)
+
+    def files():
+        return {p: p.stat().st_mtime_ns for p in rfx.data_root.rglob("*") if p.is_file()}
+
+    before = files()
+    assert c.get(f"/review/pa/{doc}").status_code == 200
+    assert c.get("/review").status_code == 303
+    assert not verifylock.lock_path(rfx.data_root).exists()
+    assert files() == before
 
 
 def test_the_warning_never_blocks_a_verify(rfx):
