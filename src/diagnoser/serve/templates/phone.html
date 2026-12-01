@@ -1,0 +1,50 @@
+{% extends "base.html" %}
+{% block title %}Phone queue · Diagnoser{% endblock %}
+{% block body %}
+<header>
+  <p><a href="/">← Diagnoser</a></p>
+  <h1>Phone queue</h1>
+  {% if mode == "fixtures" %}
+  <p class="banner fixtures">Synthetic fixtures: every name and number on this page is invented. No real data is open.</p>
+  {% endif %}
+  {% if profiles | length > 1 %}
+  <p>Profile:{% for p in profiles %} {% if p == profile %}<strong><code>{{ p }}</code></strong>{% else %}<a href="/phone?profile={{ p }}"><code>{{ p }}</code></a>{% endif %}{% endfor %}</p>
+  {% endif %}
+</header>
+{% if message %}<p class="banner {{ message[0] }}">{{ message[1] }}</p>{% endif %}
+{% if error %}<p class="banner fail" role="alert">Not saved: {{ error }}.</p>{% endif %}
+
+{% if not profile %}
+<section><p class="banner warn">No profile yet. Add one to <code>private/profiles.toml</code>, then reload this page.</p></section>
+{% else %}
+<section id="waiting">
+  <h2>Names from the phone that matched nothing</h2>
+  {% if waiting %}
+  <p class="muted">Each item name a phone entry gave that isn't on this profile's log or its aliases, with how many entries are waiting on it. Pick the item it means to save it as an alias: the waiting entries go on the log, and the next import matches the name. Or dismiss it to set those entries aside.</p>
+  {% for w in waiting %}
+  <div class="maprow">
+    <p><strong>{{ w.name }}</strong> <span class="muted">{{ w.count }} entr{{ 'y' if w.count == 1 else 'ies' }} waiting</span></p>
+    {% if w.mappable %}
+    {% if items %}
+    <form method="post" action="/phone/{{ profile }}">
+      <input type="hidden" name="action" value="map"><input type="hidden" name="key" value="{{ w.key }}">
+      <label>It is <select name="item_id">{% for it in items %}<option value="{{ it.item_id }}">{{ it.name_entered }}</option>{% endfor %}</select></label>
+      <button type="submit">Save the alias</button>
+    </form>
+    {% else %}
+    <p class="muted">This profile's log has no items yet. Add the item on the <a href="/medications?profile={{ profile }}">Medications</a> page, then come back.</p>
+    {% endif %}
+    {% endif %}
+    <form method="post" action="/phone/{{ profile }}">
+      <input type="hidden" name="action" value="dismiss"><input type="hidden" name="key" value="{{ w.key }}">
+      <label>Reason <input name="reason" size="24" placeholder="optional"></label>
+      <button type="submit" class="secondary">Dismiss</button>
+    </form>
+  </div>
+  {% endfor %}
+  {% else %}
+  <p class="banner ok">Nothing from the phone is waiting for this profile.</p>
+  {% endif %}
+</section>
+{% endif %}
+{% endblock %}
