@@ -235,10 +235,14 @@ def _fetch_refs(root: Path, out: _Out) -> None:
         getattr(client, "close", lambda: None)()
 
 
-def cmd_import(ctx: Context, args, out: _Out) -> int:
+def run_imports(ctx: Context, cfg, out) -> str | None:
+    """Every importer `import` runs, in its order, for `import` and `backup` alike (PLAN §4.4).
+
+    Prints counts only; the problems go to an import log, whose name it returns
+    (None when there were none). A hard failure raises UserError.
+    """
     from diagnoser import fhir, garmin, genome, phone
 
-    cfg = _real_data_gate(ctx, "import", out)
     gm = garmin.run_import(cfg.data_root)  # first, so its zips aren't counted as other files left in inbox/
     rep = fhir.run_import(cfg.data_root, cfg.machine_id)
     out(fhir.summary(rep))
@@ -250,6 +254,13 @@ def cmd_import(ctx: Context, args, out: _Out) -> int:
     if rep.problems or ph.problems or gm.problems:
         log = _write_log(ctx, "import", "\n".join(rep.problems + gm.problems + ph.problems))
         out(f"Files left in inbox/, and why (and phone responses quarantined or queued): .local/logs/{log}, and the page.")
+        return log
+    return None
+
+
+def cmd_import(ctx: Context, args, out: _Out) -> int:
+    cfg = _real_data_gate(ctx, "import", out)
+    run_imports(ctx, cfg, out)
     if args.refs:
         _fetch_refs(cfg.data_root, out)
     return EXIT_OK
@@ -264,7 +275,7 @@ def cmd_backup(ctx: Context, args, out: _Out) -> int:
     if not args.dest:
         raise UserError("give the destination folder, on an external disk: `uv run diagnoser backup <folder>`")
     cfg = _real_data_gate(ctx, "backup", out)
-    out(backup.run_backup(ctx, cfg, Path(args.dest)))
+    out(backup.run_backup(ctx, cfg, Path(args.dest), say=out))
     return EXIT_OK
 
 
