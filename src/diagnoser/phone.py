@@ -12,7 +12,8 @@ as `inbox/phone/<response_id>.json`:
 `response_id`:
 
 - `checkin`: one `checkin_logged` event (issue, severity, character, stiffness,
-  triggers, helped, notes). M2b reads it;
+  triggers, helped, notes). M2b reads it. An issue of "Other (type it)" takes
+  the title typed in `answers.other_issue`;
 - `new_issue`: one `issue_reported` event (issue, onset, notes). M2b reads it;
 - `med_change`: `answers.change` is `start`, `dose` or `stop`, and becomes
   `regimen_period_started`, `regimen_dose_changed` or `regimen_stopped` (the
@@ -49,8 +50,9 @@ stays valid. Events are written before the move, so an interrupted import is
 finished by the next run without a duplicate.
 
 `write_choices` refreshes `inbox/form_choices.json`, which the Apps Script reads
-on a timer to fill the dropdowns: the profile tokens, and each profile's items
-that aren't stopped.
+on a timer to fill the dropdowns: the profile tokens, each profile's items
+that aren't stopped, and each profile's active issue titles (`issues.py`), so
+a check-in names its issue the way the replay matches it.
 """
 
 from __future__ import annotations
@@ -259,6 +261,8 @@ def to_events(resp: dict, items: _Items) -> list[dict]:
     base = {"via": "phone", "response_id": resp["response_id"]}
     if section == "checkin":
         fields = {k: _text(a, k) for k in ("issue", "character", "stiffness", "triggers", "helped", "notes")}
+        if (fields["issue"] or "").casefold() == OTHER:  # "Other (type it)": the title is the typed one
+            fields["issue"] = _text(a, "other_issue")
         return [events.new("checkin_logged", ts, **base, severity=_number(a, "severity", (0, 10)), **fields)]
     if section == "new_issue":
         return [events.new("issue_reported", ts, **base, issue=_text(a, "issue", True), onset=_text(a, "onset"), notes=_text(a, "notes"))]
@@ -407,7 +411,10 @@ def write_choices(root: Path) -> Path:
     path = root / "private" / "profiles.toml"
     profiles = tomllib.loads(path.read_text(encoding="utf-8")).get("profiles", {}) if path.exists() else {}
     tokens = sorted(t for t in profiles if re.fullmatch(PROFILE, t))
-    data = {"version": VERSION, "profiles": tokens, "items": current_items(root)}
+    from diagnoser.issues import active_titles
+
+    data = {"version": VERSION, "profiles": tokens, "items": current_items(root),
+            "issues": {p: v for p, v in active_titles(root).items() if p in tokens}}
     target = root / "inbox" / "form_choices.json"
     target.parent.mkdir(parents=True, exist_ok=True)
     atomic_write_text(target, json.dumps(data, indent=2, sort_keys=True, ensure_ascii=False) + "\n")

@@ -5,7 +5,9 @@ Three steps, each its own function so tests can run them apart:
 1. **`assemble`** reads the rebuilt cache for one profile, read-only, into a
    plain dict with PLAN's sections in PLAN's order:
    - active issues and their trajectory, from `issues` and `issue_checkins`
-     (M2b; until those tables exist the section is empty);
+     (M2b, `issues.py`): each active issue's title, site, onset and status, and
+     its latest severities as numbers, oldest first. A cache from before M2b has
+     no such tables, and the section is empty;
    - abnormal or drifting labs: for each test, its latest canonical result
      when the lab flagged it or it falls outside the range printed with it.
      The band around the person's own baseline (`BASELINE_BAND`) isn't
@@ -136,7 +138,7 @@ def _issues(conn: sqlite3.Connection, profile: str) -> dict:
         return _section([], LIMITS["issues"], available=False)
     rows = _rows(
         conn,
-        """SELECT i.issue_id, i.title, i.body_site, i.onset, i.status
+        """SELECT i.issue_id, i.profile_id, i.title, i.body_site, i.onset, i.status
            FROM issues i JOIN profiles p USING (profile_id)
            WHERE p.token = ? AND COALESCE(i.status, '') NOT IN ('resolved', 'closed', 'dismissed')
            ORDER BY i.onset, i.issue_id""",
@@ -145,10 +147,12 @@ def _issues(conn: sqlite3.Connection, profile: str) -> dict:
     checkins = _has_table(conn, "issue_checkins")
     for r in rows:
         r["severities"] = []
+        pid = r.pop("profile_id")
         if checkins:
             got = conn.execute(
-                "SELECT severity_0_10 FROM issue_checkins WHERE issue_id = ? AND severity_0_10 IS NOT NULL ORDER BY ts DESC, id DESC LIMIT ?",
-                (r["issue_id"], CHECKINS_SHOWN),
+                "SELECT severity_0_10 FROM issue_checkins WHERE profile_id = ? AND issue_id = ? AND severity_0_10 IS NOT NULL "
+                "ORDER BY ts DESC, id DESC LIMIT ?",
+                (pid, r["issue_id"], CHECKINS_SHOWN),
             ).fetchall()
             r["severities"] = [s for (s,) in reversed(got)]
     return _section(rows, LIMITS["issues"])

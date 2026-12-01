@@ -15,7 +15,7 @@ import sqlite3
 import tomllib
 from pathlib import Path
 
-from diagnoser import followups, garmin, genome, normalize, reconcile, regimen, regimen_propose, rowdrop, rxnorm
+from diagnoser import followups, garmin, genome, issues, normalize, reconcile, regimen, regimen_propose, rowdrop, rxnorm
 from diagnoser.config import Context, MachineConfig
 from diagnoser.errors import UserError
 from diagnoser.inventory import Inventory, profile_of, root_owners
@@ -24,7 +24,7 @@ from diagnoser.paths import tmp_name
 from diagnoser.records import RECORD_COLUMNS, check_document, load_records
 from diagnoser.records import SCHEMA as RECORDS_SCHEMA
 
-SCHEMA_VERSION = "m2b-garmin"
+SCHEMA_VERSION = "m2b-issues"
 
 SCHEMA = """
 CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -81,7 +81,7 @@ def _canon_json(obj) -> str:
 
 
 def build(conn: sqlite3.Connection, root: Path) -> dict[str, int]:
-    conn.executescript(SCHEMA + RECORDS_SCHEMA + genome.SCHEMA + garmin.SCHEMA + regimen.SCHEMA)
+    conn.executescript(SCHEMA + RECORDS_SCHEMA + genome.SCHEMA + garmin.SCHEMA + regimen.SCHEMA + issues.SCHEMA)
     conn.execute("INSERT INTO meta VALUES ('schema_version', ?)", (SCHEMA_VERSION,))
 
     profiles_path = root / "private" / "profiles.toml"
@@ -154,8 +154,10 @@ def build(conn: sqlite3.Connection, root: Path) -> dict[str, int]:
     meds |= regimen_propose.apply(conn)  # proposals become reconciliation rows; the log itself is untouched
     refs = rxnorm.apply(conn, root)  # after the tables it fills
     queue = reconcile.apply(conn)  # last: it reads the log, the mentions and their RxCUIs
+    tracked = issues.apply(conn)  # issues, check-ins and red-flag hits; it replays the log itself
     conn.commit()
-    return {"profiles": len(ids), "documents": len(docs), "events": n_events, **n_records, **labs, **closed, **meds, **refs, **queue}
+    return {"profiles": len(ids), "documents": len(docs), "events": n_events, **n_records, **labs, **closed, **meds, **refs, **queue,
+            **tracked}
 
 
 def _load_events(conn: sqlite3.Connection, root: Path, ids: dict[str, int]) -> int:
