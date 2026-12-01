@@ -36,7 +36,8 @@ through the profile's own items (the names in its `regimen_item_added` events)
 and then `mappings/aliases.json` (`{"<profile>": {"<alias>": "<item_id>"}}`).
 A name that matches neither, including "Other (type it)", is queued as a
 `phone_unmatched` event with the response's fields; it changes nothing on its
-own. The page that resolves the queue and confirms aliases is a follow-up.
+own. The Phone queue page (`phone_queue.py`) resolves the queue: it saves an
+alias with `save_alias`, the only writer of `aliases.json`.
 
 De-duplication is by the response ID inside the file, not the file name, so
 Drive's conflict copies (`<id> (1).json`) are de-duplicated too. A response
@@ -64,10 +65,12 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from diagnoser import events
+from diagnoser.errors import UserError
 from diagnoser.layout import PROFILE, RESPONSE_ID
 from diagnoser.paths import atomic_write_text
 
 VERSION = 1
+ALIASES = ("mappings", "aliases.json")
 SECTIONS = ("checkin", "new_issue", "med_change", "confirm_list")
 CHANGES = {"start": "regimen_period_started", "dose": "regimen_dose_changed", "stop": "regimen_stopped"}
 PHONE_KINDS = ("checkin_logged", "issue_reported", "phone_unmatched", *CHANGES.values(), "regimen_list_confirmed")
@@ -190,13 +193,10 @@ class _Items:
             name, item = ev.get("name"), ev.get("item_id")
             if isinstance(name, str) and isinstance(item, str):
                 self.names.setdefault(profile, {})[name.strip().casefold()] = item
-        self.aliases: dict[str, dict[str, str]] = {}
-        raw = _load_json(root / "mappings" / "aliases.json")
-        for profile, table in (raw.items() if isinstance(raw, dict) else []):
-            if isinstance(table, dict):
-                self.aliases[profile] = {str(k).strip().casefold(): v for k, v in table.items() if isinstance(v, str)}
+        self.aliases = load_aliases(root)
+
     def resolve(self, profile: str, name: str) -> str | None:
-        key = name.strip().casefold()
+        key = fold(name)
         if key == OTHER:
             return None
         return self.names.get(profile, {}).get(key) or self.aliases.get(profile, {}).get(key)
@@ -207,6 +207,49 @@ def _load_json(path: Path):
         return json.loads(path.read_text(encoding="utf-8")) if path.exists() else None
     except (OSError, UnicodeDecodeError, json.JSONDecodeError):
         return None
+
+
+def fold(name: str) -> str:
+    """An item name as names and aliases are matched: trimmed, case set aside."""
+    return name.strip().casefold()
+
+
+def load_aliases(root: Path) -> dict[str, dict[str, str]]:
+    """profile -> {folded alias: item_id}, from mappings/aliases.json; empty when it is missing or unreadable."""
+    raw = _load_json(root.joinpath(*ALIASES))
+    out: dict[str, dict[str, str]] = {}
+    for profile, table in (raw.items() if isinstance(raw, dict) else []):
+        if isinstance(table, dict):
+            out[profile] = {fold(str(k)): v for k, v in table.items() if isinstance(v, str)}
+    return out
+
+
+def save_alias(root: Path, profile: str, name: str, item_id: str) -> bool:
+    """Save one alias under its profile (the owner's action, from the page only); False when it was already saved.
+
+    The file is rewritten whole and atomically, keys folded and sorted, so a second save of the same alias
+    changes nothing. A file that isn't a JSON object of objects is refused rather than overwritten."""
+    if not re.fullmatch(PROFILE, profile):
+        raise UserError("unknown profile")
+    key = fold(name)
+    if not key or key == OTHER:
+        raise UserError("that name can't be an alias")
+    path = root.joinpath(*ALIASES)
+    raw: dict = {}
+    if path.exists():
+        try:
+            raw = json.loads(path.read_text(encoding="utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError):
+            raise UserError("mappings/aliases.json isn't valid JSON, so nothing was saved") from None
+    if not isinstance(raw, dict) or not all(isinstance(t, dict) for t in raw.values()):
+        raise UserError("mappings/aliases.json isn't shaped as profile -> {alias: item}, so nothing was saved")
+    table = {fold(str(k)): v for k, v in raw.get(profile, {}).items()}
+    if table.get(key) == item_id and len(table) == len(raw.get(profile, {})):
+        return False
+    table[key] = item_id
+    raw[profile] = dict(sorted(table.items()))
+    atomic_write_text(path, json.dumps(raw, indent=2, sort_keys=True, ensure_ascii=False) + "\n")
+    return True
 
 
 def to_events(resp: dict, items: _Items) -> list[dict]:

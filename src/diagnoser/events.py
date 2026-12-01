@@ -41,6 +41,11 @@ def read(root: Path, kinds: tuple[str, ...], profile: str | None = None) -> list
     The order is the cache's `ORDER BY ts, day, machine, seq` (the file's day and machine, the line number),
     so the page and the cache agree on which of two same-second events came last.
     """
+    return [(who, ev) for _key, who, ev in read_keyed(root, kinds, profile)]
+
+
+def read_keyed(root: Path, kinds: tuple[str, ...], profile: str | None = None) -> list[tuple[tuple, str, dict]]:
+    """As `read`, with each event's sort key `(ts, day, machine, seq, profile)`, so a caller can place new events among them."""
     out = []
     base = root / "events"
     for rel, path in iter_files(base / profile if profile else base):
@@ -63,4 +68,4 @@ def read(root: Path, kinds: tuple[str, ...], profile: str | None = None) -> list
             if isinstance(ev, dict) and ev.get("kind") in kinds:
                 out.append(((str(ev.get("ts", "")), day, machine, seq, who), who, ev))
     out.sort(key=lambda o: o[0])
-    return [(who, ev) for _key, who, ev in out]
+    return out

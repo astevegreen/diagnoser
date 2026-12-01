@@ -16,7 +16,8 @@ Owner-only actions live here, never in the CLI:
 - M1: closing or dismissing a follow-up on the trends page (followups.py);
 - M1: confirming, editing or rejecting LOINC map entries (mappings.py).
 - M2a: the medication log: adding, starting, changing a dose, stopping, and confirming the current list (medications.py),
-  and answering the reconciliation queue (reconcile.py), confirming an agent's proposal among them.
+  and answering the reconciliation queue (reconcile.py), confirming an agent's proposal among them;
+  mapping or dismissing the phone entries whose item name matched nothing, saving aliases (phone_queue.py).
 
 The inventory screen shows file names, because this page is the one place
 real names may appear (PLAN §4.2).
@@ -78,6 +79,8 @@ MESSAGES = {
     "reopened": ("ok", "Reopened for a correction: the verified values are in the fields. Verify saves the next revision."),
     "revised": ("ok", "Saved as a new revision; the earlier one is kept. Run `uv run diagnoser rebuild` to update the cache."),
     "noreopen": ("warn", "That document couldn't be reopened: it isn't verified in this profile, or its files couldn't be written."),
+    "phone_mapped": ("ok", "Alias saved: the waiting entries are on the log, and the next import matches that name."),
+    "phone_dismissed": ("ok", "Dismissed. Those entries are set aside; the alias list is unchanged."),
 }
 _DOC_FIELD = re.compile(rf"doc-({DOC_ID})")
 _REVIEW_DOC = re.compile(rf"({PROFILE})/({DOC_ID})")
@@ -613,6 +616,36 @@ def create_app(state: ServeState) -> FastAPI:
             reason = str(exc) if isinstance(exc, UserError) else "the event file couldn't be written; try again"
             return _render("medications.html", 422, mode=state.mode, message=None, error=reason, **_medications_model(cfg, profile))
         return RedirectResponse(f"/medications?profile={profile}&msg={msg}", status_code=303)
+
+    def _phone_model(cfg, profile: str) -> dict:
+        from diagnoser import phone_queue
+
+        tokens = [t for t, _ in _profiles(cfg.data_root)]
+        chosen = profile if profile in tokens else (tokens[0] if tokens else "")
+        return {"profiles": tokens, "profile": chosen, **(phone_queue.page_model(cfg.data_root, chosen) if chosen else {})}
+
+    @app.get("/phone")
+    async def phone_page(profile: str = "", msg: str = ""):
+        cfg = _load(state)
+        if cfg is None or not cfg.data_root:
+            return RedirectResponse("/", status_code=303)
+        return _render("phone.html", mode=state.mode, message=MESSAGES.get(msg), error=None, **_phone_model(cfg, profile))
+
+    @app.post("/phone/{profile}")
+    async def phone_save(profile: str, request: Request):
+        from diagnoser import phone_queue
+
+        cfg = _load(state)
+        if cfg is None or not cfg.data_root or profile not in [t for t, _ in _profiles(cfg.data_root)]:
+            return RedirectResponse("/phone", status_code=303)
+        form = {k: v for k, v in (await request.form()).items() if isinstance(v, str)}
+        try:
+            msg = phone_queue.act(cfg.data_root, profile, form, cfg.machine_id)
+        except (UserError, OSError) as exc:
+            # An OSError's text can hold a path, so it gets a fixed message.
+            reason = str(exc) if isinstance(exc, UserError) else "a file couldn't be written; try again"
+            return _render("phone.html", 422, mode=state.mode, message=None, error=reason, **_phone_model(cfg, profile))
+        return RedirectResponse(f"/phone?profile={profile}&msg={msg}", status_code=303)
 
     @app.get("/static/plotly-{digest}.min.js")
     async def plotly_js(digest: str):
