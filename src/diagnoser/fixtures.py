@@ -16,8 +16,9 @@ Every name, number and address here is invented. The tree has:
   scanned and blank pages, a report printed on a full-page letterhead image,
   OCR text drawn under the scan image, a byte-for-byte duplicate, a phone
   photo, an encrypted PDF, a corrupt one, and files that aren't documents;
-- a fake FHIR bundle and a fake Takeout-style zip in `downloads/`, outside
-  the data root, for tests to drop into `inbox/`;
+- a fake FHIR bundle, a fake Takeout-style zip and a fake Garmin account
+  export (`garmin_export`) in `downloads/`, outside the data root, for tests
+  to drop into `inbox/`; profile `pa` has `garmin = true`;
 - fake Genome report files, with invented headers, in two sample folders,
   one named with a family first name as the real ones are;
 - planted identifiers in `private/identities.json`, in the PDFs, in file and
@@ -55,6 +56,10 @@ SPOUSE_FOLDER = "Averlyn Shared Labs"
 HOUSEHOLD_FOLDER = "Testperson Samplewood household"
 SPOUSE_FIRST = "Averlyn"  # Genome sample folders are named with family first names
 SHORTCUT_ID = "1FakeShortcutId0001"
+# The Garmin export carries the account's user name in file names and fields, and device and profile IDs.
+GARMIN_USER = "kestrelfox_trails"
+GARMIN_DEVICE_ID = "3999017342"
+GARMIN_PROFILE_ID = "88120456"
 
 PLANTED = [
     OWNER,
@@ -75,6 +80,9 @@ PLANTED = [
     HOUSEHOLD_FOLDER,
     SPOUSE_FIRST,
     SHORTCUT_ID,
+    GARMIN_USER,
+    GARMIN_DEVICE_ID,
+    GARMIN_PROFILE_ID,
     "Testperson",
     "Samplewood",
     "Larkspur",
@@ -298,6 +306,90 @@ def _takeout_zip(path: Path) -> None:
         zf.writestr("__MACOSX/Takeout/._Profile.json", b"\x00\x05\x16\x07")
 
 
+def _epoch_ms(iso_utc: str) -> int:
+    from datetime import datetime, timezone
+
+    return int(datetime.fromisoformat(iso_utc.replace("Z", "+00:00")).astimezone(timezone.utc).timestamp() * 1000)
+
+
+def garmin_activity(activity_id: int, type_key: str, start_utc: str, *, tz_hours: float = 0, duration_s: float | None = None,
+                    distance_m: float | None = None, load: float | None = None) -> dict:
+    """One activity as the export's summarizedActivities holds it (garmin.py's assumed shape): epoch-ms
+    times, the local one written as if UTC, duration in ms, distance in cm. Identifying fields included."""
+    gmt = _epoch_ms(start_utc)
+    a = {
+        "activityId": activity_id,
+        "name": f"{ADDRESS} {type_key}",
+        "activityType": type_key,
+        "sportType": type_key.upper(),
+        "startTimeGmt": gmt,
+        "startTimeLocal": gmt + int(tz_hours * 3600 * 1000),
+        "deviceId": int(GARMIN_DEVICE_ID),
+        "userProfileId": int(GARMIN_PROFILE_ID),
+        "startLatitude": 47.6062,
+        "startLongitude": -122.3321,
+        "avgHr": 141,
+        "calories": 512.0,
+    }
+    if duration_s is not None:
+        a |= {"duration": duration_s * 1000, "elapsedDuration": duration_s * 1000 + 60000, "movingDuration": duration_s * 1000 - 30000}
+    if distance_m is not None:
+        a["distance"] = distance_m * 100
+    if load is not None:
+        a["activityTrainingLoad"] = load
+    return a
+
+
+# Several weeks across a year end (2026 has 53 ISO weeks), two activity types, and an activity late on a
+# Sunday local time that is already Monday, the next ISO week, in UTC.
+GARMIN_ACTIVITIES = [
+    garmin_activity(21000000001, "running", "2026-12-21T12:00:00Z", tz_hours=-5, duration_s=3000, distance_m=10000, load=120),
+    garmin_activity(21000000002, "running", "2026-12-23T12:00:00Z", tz_hours=-5, duration_s=1600, distance_m=5000, load=60),
+    garmin_activity(21000000003, "cycling", "2026-12-26T15:00:00Z", tz_hours=-5, duration_s=3600, distance_m=30000, load=90),
+    garmin_activity(21000000004, "running", "2027-01-01T14:00:00Z", tz_hours=-5, duration_s=2500, distance_m=8000, load=100),
+    garmin_activity(21000000005, "cycling", "2027-01-04T03:00:00Z", tz_hours=-5, duration_s=1800, distance_m=15000, load=50),
+    garmin_activity(21000000006, "running", "2027-01-05T13:00:00Z", tz_hours=-5, duration_s=1800, distance_m=6000, load=70),
+]
+GARMIN_HRV = {f"2026-12-{d}": 40.0 + d - 20 for d in range(21, 28)}  # ms, one night each
+# (calendarDate, timestamp, acute, chronic, ratio); 2026-12-23 has two entries and the later one counts.
+GARMIN_LOAD = [
+    ("2026-12-21", 1798000000000, 410.0, 380.0, 1.1),
+    ("2026-12-23", 1798100000000, 400.0, 381.0, 1.0),
+    ("2026-12-23", 1798190000000, 455.0, 382.0, 1.2),
+    (_epoch_ms("2026-12-24T00:00:00Z"), 1798260000000, 470.0, 384.0, 1.2),
+]
+
+
+def garmin_export(path: Path, activities: list | None = None, *, hrv: bool = True, load: bool = True) -> Path:
+    """A synthetic Garmin "Export Your Data" zip, in the layout garmin.py assumes, with the user name in
+    file names and the profile files, as a real one has."""
+    acts = GARMIN_ACTIVITIES if activities is None else activities
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr(f"DI_CONNECT/DI-Connect-Fitness/{GARMIN_USER}_0_summarizedActivities.json",
+                    json.dumps([{"summarizedActivitiesExport": acts}]))
+        zf.writestr(f"DI_CONNECT/DI-Connect-Fitness/{GARMIN_USER}_0_personalRecord.json",
+                    json.dumps([{"personalRecords": [{"value": 1234.5, "typeId": 3}]}]))
+        zf.writestr("DI_CONNECT/DI-Connect-User/user_profile.json",
+                    json.dumps({"userName": GARMIN_USER, "emailAddress": EMAIL, "firstName": OWNER.split()[0], "lastName": OWNER.split()[1]}))
+        zf.writestr(f"DI_CONNECT/DI-Connect-Device/{GARMIN_USER}_devices.json",
+                    json.dumps([{"deviceId": int(GARMIN_DEVICE_ID), "productName": "Fake Watch 900", "serialNumber": "FAKE0000"}]))
+        if hrv:
+            zf.writestr(f"DI_CONNECT/DI-Connect-Wellness/2026-12-21_2026-12-27_{GARMIN_PROFILE_ID}_healthStatusData.json", json.dumps([
+                {"calendarDate": day, "userProfilePK": int(GARMIN_PROFILE_ID),
+                 "metrics": [{"type": "HRV", "value": v, "status": "IN_RANGE"}, {"type": "HR", "value": 52.0}]}
+                for day, v in GARMIN_HRV.items()
+            ]))
+        if load:
+            zf.writestr(f"DI_CONNECT/DI-Connect-Metrics/MetricsAcuteTrainingLoad_20261221_20261227_{GARMIN_PROFILE_ID}.json", json.dumps([
+                {"calendarDate": day, "timestamp": ts, "dailyTrainingLoadAcute": a, "dailyTrainingLoadChronic": c,
+                 "dailyAcuteChronicWorkloadRatio": r, "acwrStatus": "OPTIMAL", "deviceId": int(GARMIN_DEVICE_ID)}
+                for day, ts, a, c, r in GARMIN_LOAD
+            ]))
+        zf.writestr("DI_CONNECT/DI-Connect-Uploaded-Files/UploadedFiles_0-_Part1.zip", bytes([0x50, 0x4B, 5, 6]) + bytes(18))
+    return path
+
+
 # The Genome repo's report formats (PLAN §5.1), read from its tracked source at commit 0a6070a
 # in M1.0: file names and columns are real, every value is invented. Each sample's reports sit
 # in `results/reports/<sample>/`, where <sample> is a first name.
@@ -433,6 +525,7 @@ def build_fixtures(base: Path, *, machine_id: str = "desktop", portable: bool = 
     files["fhir_bundle"].write_text(json.dumps(fhir_bundle(), indent=2) + "\n", encoding="utf-8")
     files["takeout_zip"] = downloads / "takeout-fake.zip"
     _takeout_zip(files["takeout_zip"])
+    files["garmin_zip"] = garmin_export(downloads / "garmin-export-fake.zip")
 
     # ---- data root -------------------------------------------------------------
     private = data_root / "private"
@@ -446,6 +539,7 @@ def build_fixtures(base: Path, *, machine_id: str = "desktop", portable: bool = 
                 'raw_roots = ["pa1", "hh1"]',
                 f'emails = ["{EMAIL}"]',
                 'can_log_for = ["pa", "pb"]',
+                "garmin = true",
                 "",
                 "[profiles.pb]",
                 f'display_name = "{SPOUSE}"',
