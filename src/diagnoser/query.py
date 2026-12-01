@@ -5,6 +5,10 @@
   tables and columns in `READABLE`. Writes, `ATTACH`, `PRAGMA` and the schema
   tables are refused; a column left out of `READABLE` (the facility, the
   clinician, the file hash) reads as NULL, so `SELECT *` still works.
+- **No text transforms:** the scrubber sees only the final text, so SQL that
+  splits, joins, encodes or rewrites text (`substr`, `group_concat(x, '')`,
+  `hex`, `replace`, `char`, `printf`, the `||` operator...) would carry a name
+  past it. Functions are an allowlist (`FUNCTIONS`) and `||` is refused.
 - **Bounded:** one statement, at most `MAX_ROWS` rows, and a step budget so a
   runaway query stops instead of hanging.
 - **Output rule:** every cell and every error passes through the scrubber
@@ -53,6 +57,35 @@ READABLE: dict[str, tuple[str, ...]] = {
     "pgx_phenotypes": ("*",),
     "pgx_drug_links": ("*",),
 }
+# The SQL functions a query may call: an allowlist, because the scrubber sees only the final text. A function
+# that splits, joins, encodes or rewrites text (substr, group_concat(x, ''), hex, replace, char, printf, quote,
+# trim, lower...) turns a name into something the scrubber can't recognise. These return numbers or dates,
+# compare, or pass a whole value through unchanged.
+FUNCTIONS = frozenset({
+    # aggregates (not group_concat or string_agg: a custom separator joins parts of a name)
+    "count", "sum", "total", "avg", "min", "max",
+    # window functions: they rank rows or pass another row's whole value through
+    "row_number", "rank", "dense_rank", "percent_rank", "cume_dist", "ntile", "lag", "lead",
+    "first_value", "last_value", "nth_value",
+    # numbers
+    "abs", "round", "sign", "floor", "ceil", "ceiling", "trunc", "sqrt", "pow", "power", "exp", "ln", "log", "log2",
+    "log10", "mod",
+    # dates and times
+    "date", "time", "datetime", "julianday", "unixepoch", "strftime", "timediff",
+    # whole values and comparisons (not lower or upper: the address detectors look at letter case)
+    "coalesce", "ifnull", "nullif", "iif", "if", "typeof", "length", "like", "glob", "likely", "unlikely", "likelihood",
+    # reading an event's JSON fields, whole
+    "json_extract", "->", "->>", "json_valid", "json_type", "json_array_length",
+})
+# What the authorizer can't see: the `||` operator joins text with no function call. A string literal,
+# a quoted name or a comment may hold the two characters, so they are blanked before looking.
+_LITERALS = re.compile(r"'(?:[^']|'')*'|\"(?:[^\"]|\"\")*\"|`(?:[^`]|``)*`|\[[^\]]*\]|--[^\n]*|/\*.*?(?:\*/|\Z)", re.DOTALL)
+
+
+def _concatenates(sql: str) -> bool:
+    return "||" in _LITERALS.sub(" ", sql)
+
+
 # The record tables `doc` prints, and the column naming the document in each.
 DOC_TABLES = ("lab_results", "conditions", "allergies", "imaging_studies", "notes", "follow_ups", "record_med_mentions")
 # The order `doc` prints each table's rows in; `notes` has no id column, so it goes by page and section.
@@ -70,7 +103,7 @@ def _authorizer(action, arg1, arg2, _db, _trigger):
             return sqlite3.SQLITE_DENY
         return sqlite3.SQLITE_OK if "*" in cols or arg2 in cols else sqlite3.SQLITE_IGNORE
     if action == sqlite3.SQLITE_FUNCTION:
-        return sqlite3.SQLITE_DENY if (arg2 or "").lower() in ("load_extension", "readfile", "writefile") else sqlite3.SQLITE_OK
+        return sqlite3.SQLITE_OK if (arg2 or "").lower() in FUNCTIONS else sqlite3.SQLITE_DENY
     if action == getattr(sqlite3, "SQLITE_RECURSIVE", 33):
         return sqlite3.SQLITE_OK
     return sqlite3.SQLITE_DENY
@@ -80,6 +113,7 @@ class _Cache(sqlite3.Connection):
     """A connection that remembers whether the step budget stopped it (SQLite then reports "not authorized")."""
 
     stopped = False
+    denied_function: str | None = None
 
 
 def open_cache(db: Path) -> _Cache:
@@ -87,7 +121,14 @@ def open_cache(db: Path) -> _Cache:
         raise UserError("there is no cache yet; run `uv run diagnoser rebuild` first")
     conn = sqlite3.connect(f"file:{db.as_posix()}?mode=ro", uri=True, factory=_Cache)
     conn.execute("PRAGMA query_only = ON")
-    conn.set_authorizer(_authorizer)
+
+    def authorize(action, arg1, arg2, db, trigger):
+        got = _authorizer(action, arg1, arg2, db, trigger)
+        if action == sqlite3.SQLITE_FUNCTION and got == sqlite3.SQLITE_DENY:
+            conn.denied_function = (arg2 or "").lower()
+        return got
+
+    conn.set_authorizer(authorize)
     steps = [0]
 
     def budget() -> int:
@@ -114,6 +155,8 @@ def _cell(v, scrub: Scrubber) -> str:
 def run_query(db: Path, sql: str, scrub: Scrubber, limit: int = MAX_ROWS) -> tuple[list[str], list[list[str]], bool]:
     """(column names, rows, truncated), every cell scrubbed. Errors are UserErrors with scrubbed text."""
     limit = max(1, min(limit, MAX_ROWS))
+    if _concatenates(sql):
+        raise UserError("the || operator isn't allowed in a query: joined text could carry a name past the scrubber")
     conn = open_cache(db)
     try:
         try:
@@ -125,6 +168,11 @@ def run_query(db: Path, sql: str, scrub: Scrubber, limit: int = MAX_ROWS) -> tup
                 raise UserError("the query ran too long and was stopped") from None
             if "one statement" in text:
                 raise UserError("one statement at a time") from None
+            if conn.denied_function:
+                raise UserError(
+                    f"the function {scrub(conn.denied_function)}() isn't allowed in a query: it could rewrite text past the "
+                    "scrubber. Allowed: aggregates, window, number, date and time, comparison and JSON-reading functions"
+                ) from None
             if "not authorized" in text or "prohibited" in text:
                 raise UserError("only SELECT on the cache's tables is allowed") from None
             raise UserError(f"the query failed: {scrub(text)}") from None
