@@ -16,7 +16,7 @@ Owner-only actions live here, never in the CLI:
 - M1: closing or dismissing a follow-up on the trends page (followups.py);
 - M1: confirming, editing or rejecting LOINC map entries (mappings.py).
 - M2a: the medication log: adding, starting, changing a dose, stopping, and confirming the current list (medications.py),
-  and answering the reconciliation queue (reconcile.py).
+  and answering the reconciliation queue (reconcile.py), confirming an agent's proposal among them.
 - M2b: issues: reporting, editing, closing and reopening an issue, logging a check-in, and acknowledging a
   red-flag banner (issues.py, redflags.py).
 
@@ -76,6 +76,7 @@ MESSAGES = {
     "rec_added": ("ok", "Added to the log, and the question is answered."),
     "rec_linked": ("ok", "Linked: that name now counts as this item. `uv run diagnoser rebuild` re-checks the queue."),
     "rec_dismissed": ("ok", "Dismissed, with your reason kept."),
+    "rec_confirmed": ("ok", "Confirmed: it is on the log, marked reconciled, and the proposal is answered."),
     "issue_created": ("ok", "Issue added to the list."),
     "issue_updated": ("ok", "Issue saved; its timeline keeps the change."),
     "issue_closed": ("ok", "Issue closed. It stays below, and can be reopened."),
