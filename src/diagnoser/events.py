@@ -36,26 +36,31 @@ def append(root: Path, profile: str, machine: str, event: dict) -> Path:
 
 
 def read(root: Path, kinds: tuple[str, ...], profile: str | None = None) -> list[tuple[str, dict]]:
-    """(profile, event) for each event of these kinds in the files, by time then id. Unreadable lines are skipped."""
+    """(profile, event) for each event of these kinds in the files, in rebuild's order. Unreadable lines are skipped.
+
+    The order is the cache's `ORDER BY ts, day, machine, seq` (the file's day and machine, the line number),
+    so the page and the cache agree on which of two same-second events came last.
+    """
     out = []
     base = root / "events"
     for rel, path in iter_files(base / profile if profile else base):
         rel = f"{profile}/{rel}" if profile else rel
         if not rel.endswith(".jsonl") or rel.count("/") != 2:
             continue
-        who = rel.split("/")[0]
+        who, _month, name = rel.split("/")
         if not re.fullmatch(PROFILE, who):
             continue
+        machine, day = name[:-6].rsplit("-", 3)[0], name[:-6][-10:]  # as rebuild reads them
         try:
             text = path.read_text(encoding="utf-8")
         except (OSError, UnicodeDecodeError):
             continue  # a file Drive holds or hasn't fetched yet; rebuild reads it later
-        for line in text.splitlines():
+        for seq, line in enumerate(text.splitlines(), 1):
             try:
                 ev = json.loads(line) if line.strip() else None
             except json.JSONDecodeError:
                 continue
             if isinstance(ev, dict) and ev.get("kind") in kinds:
-                out.append((who, ev))
-    out.sort(key=lambda pe: (str(pe[1].get("ts", "")), str(pe[1].get("id", ""))))
-    return out
+                out.append(((str(ev.get("ts", "")), day, machine, seq, who), who, ev))
+    out.sort(key=lambda o: o[0])
+    return [(who, ev) for _key, who, ev in out]

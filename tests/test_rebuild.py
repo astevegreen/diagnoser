@@ -167,3 +167,40 @@ def test_a_verified_file_that_isnt_a_json_object_is_refused(fx, text, needle):
     _verified_path(fx).write_text(text, encoding="utf-8")
     with pytest.raises(UserError, match=needle):
         run_rebuild(fx.ctx, fx.cfg)
+
+
+@pytest.mark.parametrize("line", ["[1, 2]", '"a note about Quillon"', "42", "null", "true"])
+def test_an_event_line_that_isnt_an_object_is_refused_by_line(fx, line):
+    month = fx.data_root / "events" / "pa" / "2025-03"
+    month.mkdir(parents=True, exist_ok=True)
+    good = '{"id": "ev-1", "ts": "2025-03-15T00:00:00Z", "kind": "note"}'
+    (month / "desktop-2025-03-15.jsonl").write_text(f"{good}\n{line}\n", encoding="utf-8")
+    with pytest.raises(UserError) as exc:
+        run_rebuild(fx.ctx, fx.cfg)
+    msg = str(exc.value)
+    assert "profile pa" in msg and "line 2" in msg and "JSON object" in msg and "Quillon" not in msg
+
+
+def test_the_page_and_the_cache_order_same_second_events_alike(fx):
+    """events.read sorts as rebuild does (ts, day, machine, seq), never by the random id."""
+    import json
+    import sqlite3
+
+    from diagnoser import events
+    from diagnoser.rebuild import build
+
+    ts = "2026-11-30T12:00:00Z"
+    folder = fx.data_root / "events" / "pa" / "2026-11"
+    folder.mkdir(parents=True, exist_ok=True)
+    lines = [{"id": "ev-ffffffffffffffff", "ts": ts, "kind": "probe", "n": 1}, {"id": "ev-0000000000000000", "ts": ts, "kind": "probe", "n": 2}]
+    (folder / "laptop-2026-11-30.jsonl").write_text("".join(json.dumps(e) + "\n" for e in lines), encoding="utf-8")
+    (folder / "desktop-2026-11-30.jsonl").write_text(json.dumps({"id": "ev-9", "ts": ts, "kind": "probe", "n": 0}) + "\n", encoding="utf-8")
+    page = [ev["n"] for _p, ev in events.read(fx.data_root, ("probe",))]
+    conn = sqlite3.connect(":memory:")
+    try:
+        build(conn, fx.data_root)
+        cache = [json.loads(p)["n"] for (p,) in conn.execute("SELECT payload FROM events WHERE kind = 'probe' ORDER BY ts, day, machine, seq")]
+    finally:
+        conn.close()
+    assert page == cache == [0, 1, 2]
+    assert [ev["n"] for _p, ev in events.read(fx.data_root, ("probe",), "pa")] == [0, 1, 2]

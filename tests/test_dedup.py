@@ -149,3 +149,25 @@ def test_override_writes_need_the_right_origin(dfx):
 def test_without_a_cache_the_page_says_to_rebuild(fx):
     r = _client(fx).get("/duplicates")
     assert r.status_code == 200 and "uv run diagnoser rebuild" in r.text
+
+
+def _fhir_doc(fx):
+    (doc,) = [p.stem for p in (fx.data_root / "verified" / "pa").glob("*.json")
+              if not p.name.startswith("._") and json.loads(p.read_text(encoding="utf-8")).get("source_kind") == "fhir"]
+    return doc
+
+
+def test_the_last_word_on_a_pair_wins_even_when_the_pair_was_decided_first(dfx):
+    """Three "same" decisions in one second: the last names the FHIR copy, so it is canonical."""
+    vendor, copy = _vendor(dfx), _fhir_doc(dfx)
+    ts = "2026-11-30T12:00:00Z"
+    lines = [
+        {"id": "ev-3", "ts": ts, "kind": "dedup_override", "decision": "same", "a": {"doc_id": vendor, "row": 0}, "b": {"doc_id": copy, "row": 0}},
+        {"id": "ev-2", "ts": ts, "kind": "dedup_override", "decision": "same", "a": {"doc_id": NOTE, "row": 0}, "b": {"doc_id": vendor, "row": 0}},
+        {"id": "ev-1", "ts": ts, "kind": "dedup_override", "decision": "same", "a": {"doc_id": copy, "row": 0}, "b": {"doc_id": vendor, "row": 0}},
+    ]
+    folder = dfx.data_root / "events" / "pa" / "2026-11"
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "desktop-2026-11-30.jsonl").write_text("".join(json.dumps(e) + "\n" for e in lines), encoding="utf-8")
+    run_rebuild(dfx.ctx, dfx.cfg)
+    assert _a1c_canon(dfx) == [(copy,)]

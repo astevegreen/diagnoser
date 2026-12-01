@@ -9,9 +9,9 @@ The chart is Plotly HTML that loads the library once from this page's own
 `/static/plotly-<hash>.min.js` (bundled with the plotly package, so it opens
 with no network), cached by the browser because its name changes with its
 content. The page's CSP allows no scripts, so the chart's route sends its own
-policy, allowing exactly the library and the inline scripts in that document by
-their hashes (`script_hashes`); the library's tag carries the same hash as
-`integrity`. When the system is dark, the chart's CSS turns the chart dark.
+policy, allowing exactly the library and Plotly's one inline script by their
+hashes (`script_hashes`, which refuses a chart with any other script); the
+library's tag carries the same hash as `integrity`. When the system is dark, the chart's CSS turns the chart dark.
 
 Under the chart, a medication strip draws the profile's medication periods
 (the medication log, PLAN §5.2) that may touch the chart's days, one bar per
@@ -238,14 +238,28 @@ def chart_html(loinc: str, rows: list[sqlite3.Row], periods: list[dict] = ()) ->
 
 
 def script_hashes(html: str) -> list[str]:
-    """The CSP hash source of each script in `html`: the bundled library by its integrity hash, each inline
-    script by its body. Any other script with a `src` is refused."""
+    """The CSP hash sources for the chart's two scripts: the bundled library by its integrity hash, and the one
+    inline script Plotly writes (`Plotly.newPlot`) by its body.
+
+    Anything else is refused rather than hashed: another script with a `src`, a second inline script, or an
+    inline script holding a `<`. Plotly writes the figure JSON with `<`, `>` and `/` escaped (`\\u003c`...), so
+    a printed name such as `</script><script>...` stays a string inside that one script; if that escaping ever
+    failed, the injected markup would split it into more scripts, and this check refuses the chart instead of
+    allowing each piece by its hash."""
     _, src, sri = plotly_js()
+    found = list(_SCRIPT.finditer(html))
+    if len(re.findall(r"<script\b", html, re.I)) != len(found):
+        raise ValueError("the chart has a script tag that isn't one of its own")
+    library = [m for m in found if "src=" in m.group("attrs")]
+    inline = [m for m in found if "src=" not in m.group("attrs")]
+    for m in library:
+        if m.group("attrs").strip() != f'src="{src}" integrity="{sri}"' or m.group("body").strip():
+            raise ValueError("the chart has an external script")
+    if len(library) != 1 or len(inline) != 1 or "<" in inline[0].group("body"):
+        raise ValueError(f"the chart has {len(library)} library and {len(inline)} inline scripts, not 1 and 1")
     out = []
-    for m in _SCRIPT.finditer(html):
-        if "src=" in m.group("attrs"):
-            if m.group("attrs").strip() != f'src="{src}" integrity="{sri}"' or m.group("body").strip():
-                raise ValueError("the chart has an external script")
+    for m in found:
+        if m in library:
             out.append(f"'{sri}'")
             continue
         digest = base64.b64encode(hashlib.sha256(m.group("body").encode("utf-8")).digest()).decode("ascii")
