@@ -1,9 +1,14 @@
 """`diagnoser backup` (PLAN §4.4, §7 Drive)."""
 
+import json
+import shutil
+
 import pytest
 
 from diagnoser.backup import decrypt_listing, new_key, run_backup
 from diagnoser.errors import UserError
+from diagnoser.fixtures import EMAIL
+from diagnoser.layout import check_layout
 
 
 @pytest.fixture
@@ -195,14 +200,99 @@ def test_backup_leaves_out_excluded_folders(keyed, tmp_path):
     assert not any(n.startswith(f"raw/{root_token}/{rel}/") for n in names)
 
 
-def test_backup_refuses_while_inbox_holds_unimported_files(keyed, tmp_path):
+def test_backup_refuses_while_inbox_holds_files_the_import_couldnt_take(keyed, tmp_path):
     fx, cfg, _ = keyed
-    (fx.data_root / "inbox" / "Garmin export.zip").write_bytes(b"PK")
+    stray = fx.data_root / "inbox" / "Garmin export.zip"
+    stray.write_bytes(b"PK")  # not a readable zip: the import leaves it
     dest = tmp_path / "usb"
     dest.mkdir()
-    with pytest.raises(UserError, match="haven't been imported"):
+    with pytest.raises(UserError, match="left 1 file") as exc:
         run_backup(fx.ctx, cfg, dest)
+    assert "Garmin export" not in str(exc.value)
+    assert not list(dest.iterdir()) and stray.exists()
+
+
+def _drop_phone(fx, rid, email=EMAIL):
+    resp = {"version": 1, "response_id": rid, "submitted_at": "2026-11-20T14:30:00Z", "email": email,
+            "section": "checkin", "profile": "pa", "answers": {"issue": "left knee", "severity": "4"}}
+    (fx.data_root / "inbox" / "phone" / f"{rid}.json").write_text(json.dumps(resp), encoding="utf-8")
+
+
+def test_backup_imports_what_waits_in_inbox_before_archiving(keyed, tmp_path, run):
+    fx, _, secret = keyed
+    _drop_phone(fx, "r-b01")
+    shutil.copy2(fx.files["fhir_bundle"], fx.data_root / "inbox" / "health-records.json")
+    shutil.copyfile(fx.files["garmin_zip"], fx.data_root / "inbox" / "garmin-export.zip")
+    dest = tmp_path / "usb"
+    dest.mkdir()
+    code, out, err = run(fx.ctx, "backup", str(dest))
+    assert code == 0, err
+    assert "Imported 1 FHIR bundle(s)" in out and "Imported 1 phone response(s)" in out and "Wrote " in out
+    # The inbox is emptied, and the archive holds the imported results.
+    inbox = fx.data_root / "inbox"
+    assert not list(inbox.glob("*.zip")) and not (inbox / "health-records.json").exists()
+    assert not list((inbox / "phone").iterdir())
+    assert check_layout(fx.data_root).import_candidates == []
+    names = set(decrypt_listing(next(dest.iterdir()), secret))
+    assert "data/imports/phone/2026-11/r-b01.json" in names
+    assert any(n.startswith("data/events/pa/") for n in names)
+    assert any(n.startswith("data/verified/pa/") for n in names)
+    assert any(n.startswith("data/imports/pa/fhir/") and n.endswith("health-records.json") for n in names)
+    assert any(n.startswith("data/imports/pa/garmin/") and n.endswith("garmin.json") for n in names)
+    assert not any(n.startswith("data/inbox/") and n.endswith((".zip", "health-records.json", "r-b01.json")) for n in names)
+    # Counts only on the terminal.
+    low = (out + err).lower()
+    for s in [*fx.planted, EMAIL, "r-b01", "knee", "health-records", "garmin-export", str(tmp_path).lower()]:
+        assert s.lower() not in low, s
+
+
+def test_a_refused_destination_imports_nothing(keyed, tmp_path):
+    fx, cfg, _ = keyed
+    _drop_phone(fx, "r-b03")
+    waiting = fx.data_root / "inbox" / "phone" / "r-b03.json"
+
+    def snapshot():
+        return {(p.as_posix(), p.read_bytes()) for d in ("events", "imports") for p in (fx.data_root / d).rglob("*") if p.is_file()}
+
+    before = snapshot()
+    for bad in (fx.data_root / "exports", tmp_path.relative_to(tmp_path.anchor)):
+        with pytest.raises(UserError, match="destination"):
+            run_backup(fx.ctx, cfg, bad)
+    assert waiting.exists() and snapshot() == before
+
+
+def test_a_quarantined_phone_response_does_not_block_the_backup(keyed, tmp_path):
+    fx, cfg, secret = keyed
+    _drop_phone(fx, "r-b02", email="stranger@example.com")
+    dest = tmp_path / "usb"
+    dest.mkdir()
+    run_backup(fx.ctx, cfg, dest)
+    assert "data/imports/phone/quarantine/r-b02.json" in decrypt_listing(next(dest.iterdir()), secret)
+
+
+def test_an_import_that_fails_hard_refuses_the_backup(keyed, tmp_path, run):
+    fx, _, _ = keyed
+    (fx.data_root / "private" / "import_key.txt").write_text("not hex\n", encoding="utf-8")
+    shutil.copyfile(fx.files["garmin_zip"], fx.data_root / "inbox" / "garmin-export.zip")
+    dest = tmp_path / "usb"
+    dest.mkdir()
+    code, out, err = run(fx.ctx, "backup", str(dest))
+    assert code != 0
+    assert "backup refused: the import stopped" in err and "Nothing was archived" in err
     assert not list(dest.iterdir())
+    with pytest.raises(UserError, match="the import stopped"):
+        run_backup(fx.ctx, fx.ctx.load(), dest)
+    assert not list(dest.iterdir())
+
+
+def test_an_empty_inbox_still_backs_up(keyed, tmp_path, run):
+    fx, _, secret = keyed
+    dest = tmp_path / "usb"
+    dest.mkdir()
+    code, out, err = run(fx.ctx, "backup", str(dest))
+    assert code == 0, err
+    assert "Imported 0 FHIR bundle(s)" in out and "Wrote " in out
+    assert "manifest.json" in decrypt_listing(next(dest.iterdir()), secret)
 
 
 def test_backup_refuses_a_destination_inside_the_data(keyed):
