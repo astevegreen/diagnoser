@@ -33,7 +33,7 @@ Owner decisions and the backlog. Tick an item off, or delete it, once it is reso
 - [ ] **What counts as a "flare"** for `regimen_near` (medical; #55). Not wired. Options: 1. severity N points above the baseline, with N picked by the owner (recommended); 2. a flare the owner marks by hand.
 - [ ] **Stiffness in minutes** (#55). Options: 1. the Form's Stiffness question requires a number of minutes (recommended); 2. a free answer, kept only when it is a number (now).
 - [ ] **A fixed vocabulary for `character`** (medical; #55). It is free text for now. Options: 1. a fixed list the owner supplies; 2. keep free text. No recommendation: it is medical.
-- [ ] **The Form's Issue and Item dropdowns merge both profiles' titles** (#55), so each person sees the other's. Options: 1. one Form per profile; 2. accept it. No recommendation recorded.
+- [ ] **The Form's Issue and Item dropdowns merge both profiles' titles** (#55), so each person sees the other's. Options: 1. one Form per profile, or per-profile dropdown sections (recommended: each profile's titles stay separate); 2. accept it.
 
 ## Shared tooling (chore/shared-tooling, 29 Nov 2026)
 
@@ -60,8 +60,8 @@ What `.worktreeinclude` and the settings do, from the claude-code-guide answer (
 
 ## From M1.2 digital extract (30 Nov 2026)
 
-- [x] **A known identity in a test name refuses the whole document.** Done in part 1 Dec 2026 (#53): "drop this row" works on a verified document. `extract` scrubs free text, the facility and the clinician, but not `analyte_raw` or units, which the checks match against the page. If a known name or ID lands there, the survivor check refuses to stage the document, and the log names only the kind. Recommend the review page's "Add to scrubber" action (PLAN §4.2) also offer "drop this row", so the owner can clear it without a CLI step.
-  - Still open: extract still refuses to stage such a document. That case is now an owner decision ("A known identity in `analyte_raw` still blocks staging").
+- [x] **"Drop this row" for a verified document.** Done 1 Dec 2026 (#53): the owner can drop a wrong row from a verified document. It was recommended so a known identity in a test name could be cleared without a CLI step.
+- [ ] **A known identity in a test name refuses the whole document.** `extract` scrubs free text, the facility and the clinician, but not `analyte_raw` or units, which the checks match against the page. If a known name or ID lands there, the survivor check refuses to stage the document, and the log names only the kind, so the document never reaches the pages where "drop this row" works. Waits on the owner decision "A known identity in `analyte_raw` still blocks staging".
 
 ## From M1 normalize (30 Nov 2026)
 
@@ -89,7 +89,7 @@ What `.worktreeinclude` and the settings do, from the claude-code-guide answer (
 
 ## From M2a phone import (30 Nov 2026)
 
-- [x] **A page for queued phone entries and aliases.** Done 1 Dec 2026 (#54): a page lists the queued entries, maps each to an item (saving the alias) or dismisses it. `import` queues a `phone_unmatched` event when an item name matches no log entry or alias, or a ticked "current list" name no longer matches. Nothing shows them yet, and nothing writes `mappings/aliases.json`. The Medications page (`feat/regimen-page`, `feat/reconciliation`) should list them, and resolve each one by linking it to an item (saving the alias), adding a new item, or dismissing it.
+- [x] **A page for queued phone entries and aliases.** Done 1 Dec 2026 (#54): a page lists the `phone_unmatched` events `import` queues (an item name that matches no log entry or alias, or a ticked "current list" name that no longer matches), and maps each to an item, saving the alias in `mappings/aliases.json`, or dismisses it. Before it, nothing showed them and nothing wrote the aliases file.
 - [ ] **"Add a new item" from the phone queue** (#54). Not built: the page points to Medications to add the item, then map it.
 - [ ] **No page to view, change or remove a saved alias** (#54).
 - [ ] **Alias versus log-name precedence** (#54). Log names win over aliases: if the owner maps a name to item X while it matches item Y by name, the queued entry goes to X but later imports go to Y.
@@ -110,7 +110,7 @@ What `.worktreeinclude` and the settings do, from the claude-code-guide answer (
 
 ## From M2a regimen propose (30 Nov 2026)
 
-- [x] **Confirm an agent's proposal on the Medications page.** Done 1 Dec 2026 (#52). `regimen propose` rows show in the Reconcile section (item 11) with Dismiss only. Confirming one should prefill the add-item and start forms from the proposal, write the regimen events with `source = "reconciled"`, and answer the row (`reconciliation_answered`, action `confirm`, key `proposed:<proposal_id>`).
+- [x] **Confirm an agent's proposal on the Medications page.** Done 1 Dec 2026 (#52): confirming a `regimen propose` row in the Reconcile section prefills the add-item and start forms from the proposal, writes the regimen events with `source = "reconciled"`, and answers the row (`reconciliation_answered`, action `confirm`, key `proposed:<proposal_id>`). Before it, those rows had Dismiss only.
 - [ ] **`match_item` and combination products** (#52). It matches a two-ingredient proposal to a single-ingredient item, and hides the start form when that item is open; ranking or refusing such a match would tighten it. `reconcile_add` has the same two-append gap that confirm now closes.
 
 ## From the review of #9 to #41 (1 Dec 2026)
