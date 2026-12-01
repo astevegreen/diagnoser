@@ -582,15 +582,6 @@ def load(conn: sqlite3.Connection, root: Path, ids: dict[str, int]) -> dict[str,
     return {"garmin_activities": len(acts), "biometrics_daily": len(daily)}
 
 
-def build(conn: sqlite3.Connection, root: Path) -> dict[str, int]:
-    """Create the Garmin tables in a cache that already has `profiles`, and load them."""
-    conn.executescript(SCHEMA)
-    ids = {token: pid for pid, token in conn.execute("SELECT profile_id, token FROM profiles")}
-    counts = load(conn, root, ids)
-    conn.commit()
-    return counts
-
-
 def summary(rep: GarminReport) -> str:
     line = (
         f"Garmin: {rep.imported} export(s) imported, {rep.activities} activit(ies) ({rep.new_activities} new), "

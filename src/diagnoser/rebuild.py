@@ -15,7 +15,7 @@ import sqlite3
 import tomllib
 from pathlib import Path
 
-from diagnoser import followups, genome, normalize, reconcile, regimen, regimen_propose, rowdrop, rxnorm
+from diagnoser import followups, garmin, genome, normalize, reconcile, regimen, regimen_propose, rowdrop, rxnorm
 from diagnoser.config import Context, MachineConfig
 from diagnoser.errors import UserError
 from diagnoser.inventory import Inventory, profile_of, root_owners
@@ -24,7 +24,7 @@ from diagnoser.paths import tmp_name
 from diagnoser.records import RECORD_COLUMNS, check_document, load_records
 from diagnoser.records import SCHEMA as RECORDS_SCHEMA
 
-SCHEMA_VERSION = "m2a-regimen"
+SCHEMA_VERSION = "m2b-garmin"
 
 SCHEMA = """
 CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -81,7 +81,7 @@ def _canon_json(obj) -> str:
 
 
 def build(conn: sqlite3.Connection, root: Path) -> dict[str, int]:
-    conn.executescript(SCHEMA + RECORDS_SCHEMA + genome.SCHEMA + regimen.SCHEMA)
+    conn.executescript(SCHEMA + RECORDS_SCHEMA + genome.SCHEMA + garmin.SCHEMA + regimen.SCHEMA)
     conn.execute("INSERT INTO meta VALUES ('schema_version', ?)", (SCHEMA_VERSION,))
 
     profiles_path = root / "private" / "profiles.toml"
@@ -147,6 +147,7 @@ def build(conn: sqlite3.Connection, root: Path) -> dict[str, int]:
         for table, n in got.items():
             n_records[table] += n
     n_records |= genome.load(conn, root, ids)
+    n_records |= garmin.load(conn, root, ids)
     labs = normalize.apply(conn, root)
     closed = followups.apply(conn)
     meds = regimen.apply(conn)

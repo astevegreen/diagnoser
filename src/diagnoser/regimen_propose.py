@@ -3,7 +3,9 @@
 `diagnoser regimen propose` appends a `regimen_proposed` event under the
 profile. It writes nothing to the log itself: `rebuild` turns each valid
 proposal into an open `reconciliation_items` row of kind `proposed`, and only
-the owner, on the Medications page, can turn it into log entries. So a
+the owner, on the Medications page, can turn it into log entries (Confirm,
+in `medications.py`: the add and start forms filled in from the proposal,
+saved as the owner edits them, the start marked `source=reconciled`). So a
 proposal alone leaves `regimen_items`, `regimen_periods`, `regimen_on` and
 `regimen_near` unchanged.
 

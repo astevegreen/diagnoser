@@ -1,7 +1,12 @@
 """`diagnoser backup <dest>`: an age-encrypted archive on an external disk (PLAN §4.4, owner 12a).
 
-- It runs `import` first and refuses while unimported files sit in inbox/.
-  (M0 has no importers yet, so any import candidate makes it refuse.)
+- It runs the importers `import` runs first (Garmin, FHIR, Genome, phone, through
+  `cli.run_imports`), so phone responses, FHIR bundles and Garmin exports waiting
+  in inbox/ are in the archive as imported results. An import that fails hard
+  refuses the backup, with nothing archived.
+- It still refuses while files the importers couldn't take sit in inbox/ (an
+  unmatched bundle, a stray file): owner decision 12a. Responses the phone
+  importer quarantines move to imports/ and don't block it.
 - It covers the raw roots, less the `[inventory] exclude` paths (files that belong
   to no one in Diagnoser), plus private/, staging/, verified/, events/,
   differentials/, imports/, inbox/, exports/ and mappings/. The cache and
@@ -31,9 +36,21 @@ from diagnoser.layout import BACKED_UP, check_layout, iter_files
 from diagnoser.paths import is_within, tmp_name
 
 
-def import_inbox(ctx: Context, cfg: MachineConfig) -> int:
-    """Importers arrive in M1 (FHIR) and M2 (Form JSON, Garmin). Nothing to run in M0."""
-    return 0
+def _quiet(text: str = "", err: bool = False) -> None:
+    pass
+
+
+def import_inbox(ctx: Context, cfg: MachineConfig, say=_quiet) -> str | None:
+    """Run every importer `import` runs, the same code path; returns the import log's name, if one was written."""
+    from diagnoser.cli import run_imports
+
+    try:
+        return run_imports(ctx, cfg, say)
+    except UserError as exc:
+        raise UserError(
+            f"backup refused: the import stopped ({exc}). Nothing was archived; fix that, "
+            "run `uv run diagnoser import`, then back up."
+        ) from None
 
 
 def new_key(ctx: Context, stdin=None) -> str:
@@ -65,7 +82,8 @@ def _members(cfg: MachineConfig) -> list[tuple[str, Path]]:
     return out
 
 
-def run_backup(ctx: Context, cfg: MachineConfig, dest: Path) -> str:
+def run_backup(ctx: Context, cfg: MachineConfig, dest: Path, say=_quiet) -> str:
+    """Import, then archive. `say` prints the import's counts (the CLI passes its redacting printer)."""
     import pyrage
 
     if not cfg.backup_recipients:
@@ -82,12 +100,13 @@ def run_backup(ctx: Context, cfg: MachineConfig, dest: Path) -> str:
         if is_within(dest, inside):
             raise UserError(f"the destination can't be inside {label}")
 
-    import_inbox(ctx, cfg)
+    log = import_inbox(ctx, cfg, say)
     rep = check_layout(cfg.data_root)
     if rep.import_candidates:
+        why = f".local/logs/{log} and the page" if log else "the page"
         raise UserError(
-            f"backup refused: {len(rep.import_candidates)} file(s) in inbox/ haven't been imported yet. "
-            "Import them first, then back up."
+            f"backup refused: the import left {len(rep.import_candidates)} file(s) in inbox/ it couldn't take "
+            f"(why: {why}). Nothing was archived; sort them out, then back up."
         )
     if not rep.ok:
         raise UserError(f"backup refused: the data root fails the allowed-names check ({rep.summary()}). Run `uv run diagnoser doctor`.")
