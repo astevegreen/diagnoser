@@ -1,0 +1,183 @@
+"""The Phone queue page's logic (PLAN §6.1): phone entries whose item name matched nothing, and their aliases.
+
+`import` queues a `phone_unmatched` event when a Form response names an item
+that matches neither the profile's log nor its aliases, or ticks a "current
+list" name that no longer matches (phone.py). The page lists, for one profile
+at a time, each name those queued entries hold and how many hold it. Nothing
+else from a response is shown: no response ID, responder or other answer.
+
+The owner answers each name (§4.5: owner-only, so there is no CLI path):
+
+- **map** it to an item on that profile's log. The alias is saved under the
+  profile in `mappings/aliases.json` (`phone.save_alias`), so the next import
+  matches the name. Each queued entry holding the name that now resolves is
+  written as the event import would have written for it (same kind, fields,
+  `via`, `response_id` and time) plus `resolves: <queued event id>`, so
+  `rebuild` loads it as any other log event. The batch is checked against the
+  log first (`regimen.replay`): if it would make the replay skip an entry,
+  nothing is written and the page says why;
+- **dismiss** it: one `phone_dismissed` event (`entries`: the queued event
+  ids, and an optional `reason` the scrubber has checked; never the typed
+  name) sets those entries aside. Aliases are left
+  alone, so the same name sent again later is queued again. A confirm-list
+  entry is one answer, so dismissing any of its names sets the whole entry
+  aside.
+
+A queued entry is open until an event `resolves` it or a `phone_dismissed`
+lists it, so a second submit of the same form finds nothing open and writes
+nothing. Profiles never mix: only the profile's own event files are read, the
+item must be on its log, and the alias is saved under it. The typed reason,
+and a name before it is saved as an alias, pass `Scrubber.survivors`.
+"""
+
+from __future__ import annotations
+
+import math
+from pathlib import Path
+
+from diagnoser import events, medications, phone, regimen
+from diagnoser.errors import UserError
+from diagnoser.scrub import Scrubber
+
+UNMATCHED = "phone_unmatched"
+DISMISSED = "phone_dismissed"
+RESOLVING = (*phone.CHANGES.values(), regimen.CONFIRMED)
+_MAX = 200
+
+
+def _open_entries(root: Path, profile: str) -> list[dict]:
+    """The profile's queued entries that nothing has resolved or dismissed yet, oldest first."""
+    done: set[str] = set()
+    for _p, ev in events.read(root, RESOLVING, profile):
+        if isinstance(ev.get("resolves"), str):
+            done.add(ev["resolves"])
+    for _p, ev in events.read(root, (DISMISSED,), profile):
+        done.update(e for e in ev.get("entries") or [] if isinstance(e, str))
+    return [ev for _p, ev in events.read(root, (UNMATCHED,), profile) if isinstance(ev.get("id"), str) and ev["id"] not in done]
+
+
+def _all_names(ev: dict) -> list[str]:
+    raw = ev.get("item_names") if ev.get("change") == "confirm_list" else [ev.get("item_name")]
+    return [n for n in raw or [] if isinstance(n, str) and n.strip()]
+
+
+def _names(ev: dict, items: phone._Items, profile: str) -> list[str]:
+    """The names an entry waits on: those that don't resolve now (all of them if every one does, so it stays listed)."""
+    names = _all_names(ev)
+    left = [n for n in names if items.resolve(profile, n) is None]
+    return left or names
+
+
+def queue(root: Path, profile: str) -> list[dict]:
+    """Each name the profile's open entries wait on: {key (folded), name, count, mappable}, by name."""
+    items = phone._Items(root)
+    rows: dict[str, dict] = {}
+    for ev in _open_entries(root, profile):
+        for key, name in {phone.fold(n): n for n in _names(ev, items, profile)}.items():
+            row = rows.setdefault(key, {"key": key, "name": " ".join(name.split()), "count": 0, "mappable": key != phone.OTHER})
+            row["count"] += 1
+    return sorted(rows.values(), key=lambda r: r["key"])
+
+
+def _resolved(ev: dict, profile: str, items: phone._Items, key: str, item_id: str) -> dict | None:
+    """The event import would write for this entry with `key` mapped to `item_id`; None while a name still matches nothing."""
+    def pick(name: str) -> str | None:
+        return item_id if phone.fold(name) == key else items.resolve(profile, name)
+
+    base = {k: v for k, v in ev.items() if k not in ("id", "ts", "kind", "change", "item_name", "item_names")}
+    if ev.get("change") == "confirm_list":
+        ids = [pick(n) for n in _all_names(ev)]
+        if None in ids:
+            return None
+        return events.new(regimen.CONFIRMED, ev.get("ts"), **base, items=sorted(set(ids)), resolves=ev["id"])
+    kind = phone.CHANGES.get(str(ev.get("change")))
+    names = _all_names(ev)
+    item = pick(names[0]) if names else None
+    if kind is None or item is None:
+        return None
+    return events.new(kind, ev.get("ts"), **base, item_id=item, resolves=ev["id"])
+
+
+def _fits(root: Path, profile: str, batch: list[dict], machine: str) -> None:
+    """Raise UserError when the batch, placed where rebuild will order it, would make the replay skip an entry.
+
+    Rebuild orders by (ts, day, machine, seq): each new event goes at the end of this machine's file for its
+    day, so it sorts after every line already there with the same time; the sort is stable for the batch's own order."""
+    existing = events.read_keyed(root, regimen.EVENT_KINDS, profile)
+    before = regimen.replay([(who, ev) for _k, who, ev in existing]).skipped
+    added = [((str(ev.get("ts", "")), str(ev.get("ts", ""))[:10], machine, math.inf, profile), profile, ev) for ev in batch]
+    trial = [(who, ev) for _k, who, ev in sorted([*existing, *added], key=lambda o: o[0])]
+    log, reason = regimen.Log(), None
+    for p, ev in trial:
+        if reason is None and any(ev is b for b in batch):
+            try:
+                log.check(p, ev)
+            except regimen.Skip as exc:
+                reason = str(exc)
+        log.apply(p, ev)
+    if log.skipped > before:
+        why = reason or "a later entry on the log would no longer fit"
+        raise UserError(f"that phone entry doesn't fit the log as it stands ({why}); fix the log on the Medications page, or dismiss the name")
+
+
+def _scrubber(root: Path) -> Scrubber:
+    return Scrubber.from_identities(root / "private" / "identities.json")
+
+
+def map_name(root: Path, profile: str, key: str, item_id: str, machine: str) -> str:
+    """Save `key` as an alias of `item_id` and write the entries it resolves; returns the message key."""
+    log = medications.load(root, profile)
+    if item_id not in log.items or log.items[item_id]["profile"] != profile:
+        raise UserError("pick an item from this profile's log")
+    row = next((r for r in queue(root, profile) if r["key"] == key), None)
+    if row is None:
+        if phone.load_aliases(root).get(profile, {}).get(key) == item_id:
+            return "phone_mapped"  # the same form sent twice: saved the first time, nothing more is written
+        raise UserError("that name isn't waiting any more; reload the page")
+    if not row["mappable"]:
+        raise UserError("\"Other\" with no name typed can't be an alias; dismiss it")
+    if _scrubber(root).survivors(row["name"]):
+        raise UserError("that name holds an identifier, so it can't be saved as an alias; dismiss it instead")
+    items = phone._Items(root)
+    items.aliases.setdefault(profile, {})[key] = item_id  # as it will be once saved
+    holding = [ev for ev in _open_entries(root, profile) if key in {phone.fold(n) for n in _all_names(ev)}]
+    batch = [b for b in (_resolved(ev, profile, items, key, item_id) for ev in holding) if b is not None]
+    _fits(root, profile, batch, machine)
+    phone.save_alias(root, profile, key, item_id)
+    for ev in batch:  # each carries `resolves`, so a retry after a failure part-way writes only the rest
+        events.append(root, profile, machine, ev)
+    return "phone_mapped"
+
+
+def dismiss(root: Path, profile: str, key: str, reason: str | None, machine: str) -> str:
+    """Set aside every open entry waiting on `key`; returns the message key ("unchanged" when none was open)."""
+    reason = " ".join(str(reason or "").split())[:_MAX] or None
+    if reason:
+        left = _scrubber(root).survivors(reason)
+        if left:
+            raise UserError(f"an identifier is in what you typed ({', '.join(left)}); remove it, then save")
+    items = phone._Items(root)
+    ids = sorted(ev["id"] for ev in _open_entries(root, profile) if key in {phone.fold(n) for n in _names(ev, items, profile)})
+    if not ids:
+        return "unchanged"
+    events.append(root, profile, machine, events.new(DISMISSED, entries=ids, reason=reason))
+    return "phone_dismissed"
+
+
+def act(root: Path, profile: str, form: dict, machine: str) -> str:
+    key = phone.fold(str(form.get("key") or ""))
+    if not key:
+        raise UserError("pick a name from the list")
+    action = form.get("action")
+    if action == "map":
+        return map_name(root, profile, key, str(form.get("item_id") or ""), machine)
+    if action == "dismiss":
+        return dismiss(root, profile, key, form.get("reason"), machine)
+    raise UserError("unknown action")
+
+
+def page_model(root: Path, profile: str) -> dict:
+    """The names waiting for this profile, and the profile's log items to map them to."""
+    log = medications.load(root, profile)
+    items = sorted((v for v in log.items.values() if v["profile"] == profile), key=lambda v: (v["name_entered"].casefold(), v["item_id"]))
+    return {"waiting": queue(root, profile), "items": items}
