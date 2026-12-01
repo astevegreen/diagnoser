@@ -212,7 +212,7 @@ def test_the_label_output_scrubs_a_planted_name(fx, run):
     assert planted.lower() not in (out + err).lower()
 
 
-def test_a_period_stopped_on_an_unknown_day_is_not_active(fx):
+def test_a_period_stopped_on_an_unknown_day_counts_as_recent(fx):
     import sqlite3
 
     from diagnoser.rebuild import build
@@ -226,4 +226,5 @@ def test_a_period_stopped_on_an_unknown_day_is_not_active(fx):
     build(conn, fx.data_root)
     assert conn.execute("SELECT stop_date, stop_precision FROM regimen_periods per JOIN regimen_items USING (item_id) "
                         "WHERE item_id = 'it-00000000000000d3'").fetchone() == (None, "unknown")  # the shape the fix reads
-    assert labels.item_context(conn, "it-00000000000000d1", today="2026-11-30")["others"] == ["examplestatin"]
+    # Not active, but it may have stopped any day up to now, so it stays in the interaction filter as recent.
+    assert labels.item_context(conn, "it-00000000000000d1", today="2026-11-30")["others"] == ["examplestatin", "warfarin"]

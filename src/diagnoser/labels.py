@@ -248,9 +248,12 @@ def item_context(conn, item_id: str, today: str | None = None) -> dict | None:
         "JOIN profiles p USING (profile_id) WHERE p.token = ? AND i.item_id != ?",
         (profile, item_id),
     ):
-        # Active (an open period has no stop precision), or stopped on or after `since`. A month or year stop date
-        # compares by its text prefix, which errs towards keeping; a stop on an unknown day (no date) isn't recent.
-        if stop_precision is None or (stop_date is not None and stop_date >= since.isoformat()[: len(stop_date)]):
+        # Active (an open period has no stop precision), or recent: stopped on or after `since`. Both err towards
+        # keeping: a month or year stop date compares by its text prefix, and a stop on an unknown day (no date) may
+        # be any day up to now (`regimen.bounds`), so it counts as recent.
+        active = stop_precision is None
+        recent = stop_date is None or stop_date >= since.isoformat()[: len(stop_date)]
+        if active or recent:
             others.update(i["name"] for i in json.loads(other_raw))
     genes = [g for (g,) in conn.execute(
         "SELECT DISTINCT g.gene FROM pgx_phenotypes g JOIN profiles p USING (profile_id) WHERE p.token = ? ORDER BY g.gene", (profile,)
