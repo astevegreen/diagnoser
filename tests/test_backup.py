@@ -246,6 +246,21 @@ def test_backup_imports_what_waits_in_inbox_before_archiving(keyed, tmp_path, ru
         assert s.lower() not in low, s
 
 
+def test_a_refused_destination_imports_nothing(keyed, tmp_path):
+    fx, cfg, _ = keyed
+    _drop_phone(fx, "r-b03")
+    waiting = fx.data_root / "inbox" / "phone" / "r-b03.json"
+
+    def snapshot():
+        return {(p.as_posix(), p.read_bytes()) for d in ("events", "imports") for p in (fx.data_root / d).rglob("*") if p.is_file()}
+
+    before = snapshot()
+    for bad in (fx.data_root / "exports", tmp_path.relative_to(tmp_path.anchor)):
+        with pytest.raises(UserError, match="destination"):
+            run_backup(fx.ctx, cfg, bad)
+    assert waiting.exists() and snapshot() == before
+
+
 def test_a_quarantined_phone_response_does_not_block_the_backup(keyed, tmp_path):
     fx, cfg, secret = keyed
     _drop_phone(fx, "r-b02", email="stranger@example.com")
