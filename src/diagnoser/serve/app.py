@@ -12,6 +12,7 @@ Owner-only actions live here, never in the CLI:
 - confirming the agent data settings (the settings gate), and revoking that confirmation;
 - M1.0: assigning a profile to each document in a raw root that mixes people;
 - M1: reviewing and verifying staged documents (review.py), one per screen;
+- M1: dropping or restoring one row of a verified document (rowdrop.py);
 - M1: the de-dup override, on the Duplicates page (dedup.py);
 - M1: closing or dismissing a follow-up on the trends page (followups.py);
 - M1: confirming, editing or rejecting LOINC map entries (mappings.py).
@@ -77,6 +78,8 @@ MESSAGES = {
     "reopened": ("ok", "Reopened for a correction: the verified values are in the fields. Verify saves the next revision."),
     "revised": ("ok", "Saved as a new revision; the earlier one is kept. Run `uv run diagnoser rebuild` to update the cache."),
     "noreopen": ("warn", "That document couldn't be reopened: it isn't verified in this profile, or its files couldn't be written."),
+    "row_dropped": ("ok", "Row dropped; Restore brings it back. Run `uv run diagnoser rebuild` to leave it out of the cache."),
+    "row_restored": ("ok", "Row restored. Run `uv run diagnoser rebuild` to put it back in the cache."),
 }
 _DOC_FIELD = re.compile(rf"doc-({DOC_ID})")
 _REVIEW_DOC = re.compile(rf"({PROFILE})/({DOC_ID})")
@@ -418,6 +421,40 @@ def create_app(state: ServeState) -> FastAPI:
         except OSError:
             return RedirectResponse(f"/trends?profile={profile}&msg=noreopen", status_code=303)
         return RedirectResponse(f"/review/{profile}/{doc_id}?msg=reopened", status_code=303)
+
+    @app.get("/review/{profile}/{doc_id}/rows")
+    async def review_rows(profile: str, doc_id: str, msg: str = ""):
+        from diagnoser import rowdrop
+
+        cfg = _load(state)
+        try:
+            model = rowdrop.page_model(cfg.data_root, profile, doc_id) if cfg is not None and cfg.data_root else None
+        except UserError:
+            model = None
+        if model is None:
+            return RedirectResponse("/trends", status_code=303)
+        return _render("review_rows.html", mode=state.mode, message=MESSAGES.get(msg), error=None, **model)
+
+    @app.post("/review/{profile}/{doc_id}/rows")
+    async def review_rows_save(profile: str, doc_id: str, request: Request):
+        from diagnoser import rowdrop
+
+        cfg = _load(state)
+        if cfg is None or not cfg.data_root or not _REVIEW_DOC.fullmatch(f"{profile}/{doc_id}"):
+            return RedirectResponse("/trends", status_code=303)
+        form = {k: v for k, v in (await request.form()).multi_items() if isinstance(v, str)}
+        verifylock.hold(cfg.data_root, cfg.machine_id)  # as every other write to a verified document
+        try:
+            msg = rowdrop.act(cfg.data_root, profile, doc_id, form, cfg.machine_id)
+        except (UserError, OSError) as exc:
+            # An OSError's text can hold a path, so it gets a fixed message.
+            reason = str(exc) if isinstance(exc, UserError) else "the event file couldn't be written; try again"
+            try:
+                model = rowdrop.page_model(cfg.data_root, profile, doc_id)
+            except UserError:
+                return RedirectResponse("/trends", status_code=303)
+            return _render("review_rows.html", 422, mode=state.mode, message=None, error=reason, **model)
+        return RedirectResponse(f"/review/{profile}/{doc_id}/rows?msg={msg}", status_code=303)
 
     @app.get("/review/{profile}/{doc_id}/page/{n}.png")
     async def review_page_image(profile: str, doc_id: str, n: int):
