@@ -7,7 +7,7 @@ import unicodedata
 import pytest
 from conftest import confirm_settings
 
-from diagnoser import query
+from diagnoser import events, query
 from diagnoser.errors import EXIT_REFUSED
 from diagnoser.fixtures import CLINIC, OWNER, SSN
 from diagnoser.inventory import sha256_file
@@ -37,13 +37,22 @@ def qfx(fx, run):
     note = {"doc_id": "f" * 16, "source_kind": "digital", "doc_type": "visit_note", "doc_date": "2025-04-02", "pages": 1,
             "facility": CLINIC, "clinician": CLINICIAN,
             "notes": [{"page": 1, "section": "plan", "text": f"seen with {OWNER}, ssn {SSN}, recheck in 3 months"}],
-            "med_mentions": [{"page": 1, "name_raw": "Examplestatin 20 mg", "sig_raw": f"nightly, per {OWNER}", "context": "started"}]}
+            "med_mentions": [{"page": 1, "name_raw": "Examplestatin 20 mg", "sig_raw": f"nightly, per {OWNER}", "context": "started"}],
+            "follow_ups": [{"page": 1, "text": "Recheck in three months", "due_by": "2025-07-02"}]}
     (folder / f"{'f' * 16}.json").write_text(json.dumps(note), encoding="utf-8")
+    # The owner's typed reason for closing that follow-up names a clinician the identities file doesn't list: only
+    # leaving `events.payload` and `follow_ups.reason` out of READABLE keeps it in.
+    events.append(fx.data_root, "pa", "desktop", events.new("follow_up_closed", "2026-11-30T12:00:00Z", doc_id="f" * 16, row=0,
+                                                            status="closed", reason=f"asked {CLINICIAN}"))
     confirm_settings(fx)
     code, _, err = run(fx.ctx, "rebuild")
     assert code == 0, err
-    held = sqlite3.connect(fx.ctx.cache_db).execute("SELECT facility, clinician FROM documents WHERE doc_id = ?", ("f" * 16,)).fetchone()
+    conn = sqlite3.connect(fx.ctx.cache_db)
+    held = conn.execute("SELECT facility, clinician FROM documents WHERE doc_id = ?", ("f" * 16,)).fetchone()
     assert held == (CLINIC, CLINICIAN)  # the cache holds them, so the tests below would see them if they were readable
+    assert conn.execute("SELECT count(*) FROM events WHERE payload LIKE ?", (f"%{CLINICIAN}%",)).fetchone() == (1,)
+    assert conn.execute("SELECT status, reason FROM follow_ups WHERE doc_id = ?", ("f" * 16,)).fetchone() == ("closed", f"asked {CLINICIAN}")
+    conn.close()
     return fx
 
 
@@ -78,6 +87,42 @@ def test_columns_left_out_read_as_null(qfx, run, doc):
     doc_id = _vendor(qfx) if doc == "vendor" else doc
     code, out, _ = run(qfx.ctx, "query", f"SELECT doc_id, facility, clinician, sha256 FROM documents WHERE doc_id = '{doc_id}'")
     assert code == 0 and out.splitlines()[1] == f"{doc_id}\t\t\t"
+
+
+@pytest.mark.parametrize("sql", [
+    "SELECT payload FROM events",
+    "SELECT json_extract(payload, '$.reason') FROM events",
+    "SELECT payload ->> '$.reason', payload -> 'reason' FROM events",
+    "SELECT e.payload FROM events e JOIN profiles p USING (profile_id) WHERE p.token = 'pa'",
+    "SELECT * FROM events",
+    "SELECT reason FROM follow_ups",
+    "SELECT * FROM follow_ups",
+    "SELECT f.reason, f.status FROM follow_ups f JOIN documents d USING (doc_id)",
+])
+def test_an_events_payload_and_a_closing_reason_read_as_null(qfx, run, sql):
+    code, out, err = run(qfx.ctx, "query", sql)
+    assert code == 0, err
+    assert CLINICIAN.split()[-1] not in out + err and "asked" not in out
+
+
+def test_doc_leaves_out_the_closing_reason(qfx, run):
+    code, out, err = run(qfx.ctx, "doc", "f" * 16)
+    assert code == 0, err
+    (fu,) = json.loads(out)["follow_ups"]
+    assert fu["status"] == "closed" and "reason" not in fu
+    assert CLINICIAN.split()[-1] not in out + err
+
+
+def test_a_where_on_the_closing_reason_matches_nothing(qfx, run):
+    code, out, _ = run(qfx.ctx, "query", "SELECT count(*) FROM follow_ups WHERE reason IS NOT NULL")
+    assert code == 0 and out.splitlines()[1] == "0"
+
+
+def test_agents_still_see_each_events_kind_but_not_its_fields(qfx, run):
+    code, out, _ = run(qfx.ctx, "query", "SELECT kind, count(*) FROM events WHERE kind = 'follow_up_closed' GROUP BY kind")
+    assert code == 0 and out.splitlines()[1] == "follow_up_closed\t1"
+    code, out, _ = run(qfx.ctx, "query", "SELECT count(*) FROM events WHERE payload LIKE '%Brackwater%' OR payload IS NOT NULL")
+    assert code == 0 and out.splitlines()[1] == "0"
 
 
 def test_a_where_on_a_column_left_out_matches_nothing(qfx, run):

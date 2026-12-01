@@ -4,7 +4,11 @@
   `PRAGMA query_only`, and an authorizer allows only `SELECT` and reads of the
   tables and columns in `READABLE`. Writes, `ATTACH`, `PRAGMA` and the schema
   tables are refused; a column left out of `READABLE` (the facility, the
-  clinician, the file hash) reads as NULL, so `SELECT *` still works.
+  clinician, the file hash, an event's `payload`, a follow-up's closing
+  `reason`) reads as NULL, so `SELECT *` still works. The payload and the
+  reason carry the owner's typed text, which can name someone no identities
+  file lists; agents see each event's kind, time, profile and machine, and
+  each follow-up's status, only.
 - **No text transforms:** the scrubber sees only the final text, so SQL that
   splits, joins, encodes or rewrites text (`substr`, `group_concat(x, '')`,
   `hex`, `replace`, `char`, `printf`, the `||` operator...) would carry a name
@@ -46,7 +50,9 @@ READABLE: dict[str, tuple[str, ...]] = {
         "doc_id", "profile_id", "root_token", "source_kind", "doc_type", "doc_date", "pages", "page_kinds",
         "quality", "status", "verified_at", "revision", "machine", "extractor_version",
     ),
-    "events": ("id", "profile_id", "machine", "day", "seq", "event_id", "ts", "kind", "payload"),
+    # Not `payload`: it holds the owner's typed text (reasons, notes) and fields such as a prescriber or a phone
+    # response ID, which can name someone the identities file doesn't list, so the scrubber can't catch them.
+    "events": ("id", "profile_id", "machine", "day", "seq", "event_id", "ts", "kind"),
     "lab_results": (
         "id", "doc_id", "page", "collected_at", "vendor", "specimen", "fasting", "analyte_raw", "loinc", "comparator",
         "value_raw", "value_num", "value_text", "unit_raw", "value_std", "unit_std", "ref_low", "ref_high",
@@ -56,7 +62,8 @@ READABLE: dict[str, tuple[str, ...]] = {
     "allergies": ("id", "profile_id", "substance", "rxcui", "reaction", "severity", "basis", "doc_id", "page"),
     "imaging_studies": ("id", "doc_id", "page", "modality", "region", "impression", "incidental"),
     "notes": ("doc_id", "page", "section", "text"),
-    "follow_ups": ("id", "doc_id", "page", "text", "due_by", "status", "closed_by_doc", "reason"),
+    # Not `reason`: rebuild copies it from the owner's typed closure reason, the same text as the event's payload.
+    "follow_ups": ("id", "doc_id", "page", "text", "due_by", "status", "closed_by_doc"),
     "record_med_mentions": ("id", "doc_id", "page", "doc_date", "name_raw", "rxcui", "dose_raw", "sig_raw", "context"),
     "pgx_phenotypes": ("*",),
     "pgx_drug_links": ("*",),
@@ -78,7 +85,7 @@ FUNCTIONS = frozenset({
     "date", "time", "datetime", "julianday", "unixepoch", "strftime", "timediff",
     # whole values and comparisons (not lower or upper: the address detectors look at letter case)
     "coalesce", "ifnull", "nullif", "iif", "if", "typeof", "length", "like", "glob", "likely", "unlikely", "likelihood",
-    # reading an event's JSON fields, whole
+    # reading a JSON column's fields, whole (`documents.page_kinds`; `events.payload` isn't readable)
     "json_extract", "->", "->>", "json_valid", "json_type", "json_array_length",
 })
 # What the authorizer can't see: the `||` operator joins text with no function call. A string literal,
