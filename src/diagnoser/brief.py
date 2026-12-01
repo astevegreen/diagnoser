@@ -17,10 +17,11 @@ Three steps, each its own function so tests can run them apart:
    - open possibilities: an empty placeholder until M3;
    - questions: an empty placeholder until `brief questions`;
    - open loops: the open follow-ups, read from `follow_ups`, less those
-     closed in the event files since the last rebuild. The hook
-     `assemble(..., open_loops=...)` takes M5's scanner in its own shape,
-     `open_loops(conn, profile, today, closed)`, so swapping
-     `followups.open_loops` in is one argument.
+     closed in the event files since the last rebuild. `render` takes them
+     from M5's scanner, `followups.open_loops(conn, profile, today, closed)`,
+     through the hook `assemble(..., open_loops=...)`; the scanner's entries
+     carry no free text, so the text and page are read from `follow_ups`.
+     Without a hook, `assemble` reads the table itself.
 
    Each section is capped (`LIMITS`) so the page stays one page; what is left
    out is counted. Every row that came from a document page cites it, and the
@@ -48,6 +49,7 @@ import json
 import re
 import sqlite3
 import subprocess
+import sys
 import tempfile
 from collections.abc import Callable
 from datetime import date
@@ -80,12 +82,19 @@ PRIOR_SHOWN = 2  # earlier values shown beside a lab result
 # out-of-range results are listed.
 BASELINE_BAND: float | None = None
 EDGE_TIMEOUT = 120  # seconds; a cold start on a busy machine has taken over a minute
-NOT_FLAGGED = {"", "n", "normal"}
+# The flags that mark a result abnormal: HL7 v3 ObservationInterpretation's abnormal codes, and the
+# words labs print for them. An allowlist, so "N", "NEG", "ND", "Negative" or "Not detected" never count.
+# Compared case-folded, with punctuation dropped ("H*" is "h", "Critical-High" is "critical high").
+ABNORMAL_FLAGS = frozenset({
+    "h", "l", "hh", "ll", "hu", "lu", "a", "aa", "pos",
+    "high", "low", "abnormal", "critical", "critical high", "critical low", "positive",
+})
 KIND = "brief"
 PDF, HTML, INPUT = "brief.pdf", "brief.html", "brief.json"
 
 # The open-loops source, in the shape of M5's scanner (`followups.open_loops`): (cache connection,
-# profile token, today, closed (doc_id, row) pairs) -> [{"text", "due_by", "doc_id", "page"}, ...].
+# profile token, today, closed (doc_id, row) pairs) -> [{"doc_id", "row", "due_by", ...}, ...]; an entry's
+# "text" and "page", when it has none, come from its follow-up row.
 OpenLoops = Callable[[sqlite3.Connection, str, str, set[tuple[str, int]]], list[dict]]
 
 
@@ -146,7 +155,7 @@ def _issues(conn: sqlite3.Connection, profile: str) -> dict:
 
 
 def _flagged(flag: str | None) -> bool:
-    return (flag or "").strip().casefold() not in NOT_FLAGGED
+    return " ".join(re.sub(r"[^\w]+", " ", (flag or "").casefold()).split()) in ABNORMAL_FLAGS
 
 
 def _outside(r: dict) -> bool:
@@ -186,12 +195,13 @@ def _range(r: dict) -> str:
 def _labs(conn: sqlite3.Connection, profile: str, cites: _Cites) -> dict:
     rows = _rows(
         conn,
-        """SELECT r.id, r.loinc, r.analyte_raw, substr(r.collected_at, 1, 10) AS day, r.comparator, r.value_raw, r.value_num,
-                  r.value_text, r.unit_raw, r.value_std, r.unit_std, r.ref_low, r.ref_high, r.ref_low_std, r.ref_high_std,
-                  r.ref_text, r.flag, r.doc_id, r.page
+        # A result with no collection date takes its document's date, so it sorts where it belongs.
+        """SELECT r.id, r.loinc, r.analyte_raw, substr(COALESCE(NULLIF(r.collected_at, ''), d.doc_date), 1, 10) AS day,
+                  r.comparator, r.value_raw, r.value_num, r.value_text, r.unit_raw, r.value_std, r.unit_std,
+                  r.ref_low, r.ref_high, r.ref_low_std, r.ref_high_std, r.ref_text, r.flag, r.doc_id, r.page
            FROM lab_results r JOIN documents d USING (doc_id) JOIN profiles p USING (profile_id)
            WHERE p.token = ? AND r.duplicate_of IS NULL
-           ORDER BY COALESCE(r.collected_at, ''), r.id""",
+           ORDER BY COALESCE(NULLIF(r.collected_at, ''), NULLIF(d.doc_date, ''), ''), r.id""",
         (profile,),
     )
     series: dict[str, list[dict]] = {}
@@ -280,10 +290,13 @@ def open_follow_ups(conn: sqlite3.Connection, profile: str, today: str | None = 
 
 def _open_loops(conn: sqlite3.Connection, profile: str, today: str, closed: set[tuple[str, int]], cites: _Cites,
                 source: OpenLoops | None) -> dict:
-    rows = [
-        {"text": r.get("text") or "", "due_by": r.get("due_by"), "doc_id": r.get("doc_id"), "page": r.get("page")}
-        for r in (source or open_follow_ups)(conn, profile, today, closed)
-    ]
+    # The scanner's entries are pure data (doc_id, row, due_by, ...); the text and page come from `follow_ups`.
+    detail = {(r["doc_id"], r["row"]): r for r in open_follow_ups(conn, profile)}
+    rows = []
+    for r in (source or open_follow_ups)(conn, profile, today, closed):
+        d = detail.get((r.get("doc_id"), r.get("row")), {})
+        rows.append({"text": r.get("text") or d.get("text") or "", "due_by": r.get("due_by", d.get("due_by")),
+                     "doc_id": r.get("doc_id"), "page": r.get("page", d.get("page"))})
     out = _section(rows, LIMITS["open_loops"])
     for row in out["rows"]:
         row["cite"] = cites.label(row["doc_id"], row["page"])
@@ -355,6 +368,21 @@ def find_edge() -> Path | None:
     return winsys.find_edge()
 
 
+def kill_tree(proc) -> None:
+    """End a process and every process it started (on Windows, `taskkill /T /F`), then reap it."""
+    if sys.platform == "win32":
+        try:
+            subprocess.run(["taskkill", "/T", "/F", "/PID", str(proc.pid)], stdin=subprocess.DEVNULL,
+                           capture_output=True, check=False, timeout=30)
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+    try:
+        proc.kill()
+        proc.wait(timeout=10)
+    except (OSError, subprocess.TimeoutExpired):
+        pass
+
+
 def html_to_pdf(html_path: Path, pdf_path: Path, edge: Path | None = None, timeout: int = EDGE_TIMEOUT) -> None:
     """Print a local HTML file to PDF with headless Edge, in a throwaway profile. Errors name no path."""
     exe = edge or find_edge()
@@ -367,17 +395,21 @@ def html_to_pdf(html_path: Path, pdf_path: Path, edge: Path | None = None, timeo
             f"--user-data-dir={profile_dir}", "--no-pdf-header-footer", f"--print-to-pdf={pdf_path}", html_path.resolve().as_uri(),
         ]
         try:
-            subprocess.run(cmd, capture_output=True, timeout=timeout, check=False, stdin=subprocess.DEVNULL)
-        except subprocess.TimeoutExpired:
-            raise UserError(f"Edge didn't finish printing the brief within {timeout} seconds") from None
+            proc = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         except OSError:
             raise UserError("Edge couldn't be started to print the brief") from None
+        try:
+            proc.wait(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            kill_tree(proc)  # Edge's child processes hold the temporary profile open
+            raise UserError(f"Edge didn't finish printing the brief within {timeout} seconds") from None
     if not pdf_path.is_file() or pdf_path.stat().st_size == 0:
         raise UserError("Edge didn't write the brief's PDF")
 
 
 def _source_page(cfg, inventory, doc_id: str, page: int):
-    """The raw document's file, opened as a PDF, if it is where the inventory saw it and has that page; else None."""
+    """The raw document's file, opened as a PDF, if it is where the inventory saw it, opens without a password
+    and has that page; else None. May raise on a file PyMuPDF can't convert; the caller counts that as not found."""
     import pymupdf
 
     from diagnoser.extract import locate
@@ -391,6 +423,9 @@ def _source_page(cfg, inventory, doc_id: str, page: int):
     try:
         doc = pymupdf.open(path, filetype=None if entry.kind in (None, "pdf") else entry.format)
     except Exception:  # PyMuPDF's errors quote the path
+        return None
+    if doc.needs_pass:
+        doc.close()
         return None
     if not doc.is_pdf:
         converted = pymupdf.open("pdf", doc.convert_to_pdf())
@@ -413,16 +448,23 @@ def append_pages(cfg, brief_pdf: bytes, cited: list[dict]) -> tuple[bytes, int, 
     appended = missing = 0
     try:
         for c in cited:
-            src = _source_page(cfg, inventory, c["doc_id"], c["page"])
-            if src is None:
-                missing += 1
-                continue
+            before = out.page_count
+            src = None
             try:
-                out.insert_pdf(src, from_page=c["page"] - 1, to_page=c["page"] - 1)
+                src = _source_page(cfg, inventory, c["doc_id"], c["page"])
+                if src is not None:
+                    out.insert_pdf(src, from_page=c["page"] - 1, to_page=c["page"] - 1)
+                    out[-1].insert_text((12, 12), f"{c['label']}  {c['doc_id']} p.{c['page']}", fontsize=7)
+            except Exception:  # one unreadable original costs its page, not the brief; PyMuPDF's errors quote paths
+                while out.page_count > before:  # drop a page half-inserted before the error
+                    out.delete_page(-1)
             finally:
-                src.close()
-            out[-1].insert_text((12, 12), f"{c['label']}  {c['doc_id']} p.{c['page']}", fontsize=7)
-            appended += 1
+                if src is not None:
+                    src.close()
+            if out.page_count > before:
+                appended += 1
+            else:
+                missing += 1
         return out.tobytes(garbage=3, deflate=True), appended, missing
     finally:
         out.close()
@@ -436,11 +478,12 @@ def render(cfg, cache_db: Path, profile: str, today: str | None = None, open_loo
     """Assemble, render and save the brief with its appendix. Returns the PDF's path and counts."""
     import pymupdf
 
-    from diagnoser.followups import closed_in_files
+    from diagnoser import followups
     from diagnoser.trends import open_cache
 
     check_profile(profile)
-    closed = closed_in_files(cfg.data_root, profile)
+    open_loops = open_loops or followups.open_loops  # M5's scanner
+    closed = followups.closed_in_files(cfg.data_root, profile)
     conn = open_cache(cache_db)
     if conn is None:
         raise UserError("there is no cache yet; run `uv run diagnoser rebuild` first")

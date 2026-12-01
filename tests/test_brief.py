@@ -117,6 +117,56 @@ def test_a_result_outside_its_printed_range_is_listed_without_a_flag(fx):
     assert "Enzyme Z" not in rows
 
 
+def test_a_value_with_a_comparator_is_not_compared_with_its_range(fx):
+    row = _lab("Enzyme C", 5, 10, 20) | {"value_raw": "<5", "comparator": "<"}
+    _verified(fx, "e000000000000001", lab_results=[row])
+    run_rebuild(fx.ctx, fx.cfg)
+    assert "Enzyme C" not in {r["name"] for r in _assemble(fx)["sections"]["labs"]["rows"]}
+
+
+def _row(**kw):
+    base = dict.fromkeys(("comparator", "value_std", "ref_low_std", "ref_high_std", "value_num", "ref_low", "ref_high"))
+    return base | kw
+
+
+def test_standard_units_decide_when_both_are_known():
+    # Outside the printed range, inside the standard one (as a unit mix-up would leave it): standard wins.
+    assert not brief._outside(_row(value_num=5.5, ref_low=1, ref_high=5, value_std=99, ref_low_std=70, ref_high_std=100))
+    # And the reverse.
+    assert brief._outside(_row(value_num=3, ref_low=1, ref_high=5, value_std=120, ref_low_std=70, ref_high_std=100))
+    # Without standard bounds, the printed ones are used.
+    assert brief._outside(_row(value_num=5.5, ref_low=1, ref_high=5, value_std=99))
+    assert not brief._outside(_row(value_num=5.5, comparator=">", ref_high=5))
+
+
+@pytest.mark.parametrize("flag", ["H", "L", "HH", "LL", "A", "AA", "POS", "High", "low", "Abnormal", "Critical-High", "H*", " h "])
+def test_known_abnormal_flags_count(flag):
+    assert brief._flagged(flag)
+
+
+@pytest.mark.parametrize("flag", [None, "", "N", "Normal", "NEG", "Negative", "ND", "Not detected", "nonreactive", "see note"])
+def test_other_flags_do_not(flag):
+    assert not brief._flagged(flag)
+
+
+def test_flags_decide_through_the_pipeline(fx):
+    _verified(fx, "e000000000000001", lab_results=[_lab("Enzyme N", 25, 10, 40, flag="Normal"), _lab("Enzyme G", 25, 10, 40, flag="NEG"),
+                                                   _lab("Enzyme D", 25, 10, 40, flag="ND"), _lab("Enzyme H", 25, 10, 40, flag="H"),
+                                                   _lab("Enzyme L", 25, 10, 40, flag="L")])
+    run_rebuild(fx.ctx, fx.cfg)
+    rows = {r["name"]: r["flag"] for r in _assemble(fx)["sections"]["labs"]["rows"]}
+    assert {k: v for k, v in rows.items() if k.startswith("Enzyme")} == {"Enzyme H": "H", "Enzyme L": "L"}
+
+
+def test_an_undated_result_takes_its_documents_date(fx):
+    _verified(fx, "e000000000000001", lab_results=[_lab("Enzyme U", 500, 30, 400, day="2025-01-01")])
+    undated = _lab("Enzyme U", 100, 30, 400)
+    del undated["collected_at"]
+    _verified(fx, "e000000000000002", lab_results=[undated])  # its document is dated 2025-05-01, so it is the latest
+    run_rebuild(fx.ctx, fx.cfg)
+    assert "Enzyme U" not in {r["name"] for r in _assemble(fx)["sections"]["labs"]["rows"]}
+
+
 def test_only_the_latest_result_of_a_test_counts(fx):
     _verified(fx, "e000000000000001", lab_results=[_lab("Enzyme X", 500, 30, 400, day="2025-01-01"), _lab("Enzyme X", 100, 30, 400)])
     run_rebuild(fx.ctx, fx.cfg)
@@ -145,6 +195,26 @@ def test_the_open_loops_hook_takes_the_scanners_shape(bfx):
     rows = _assemble(bfx, open_loops=scanner, closed={("x", 0)})["sections"]["open_loops"]["rows"]
     assert calls == [("pa", TODAY, {("x", 0)})]
     assert rows == [{"text": "Scanner loop", "due_by": None, "doc_id": _vendor(bfx), "page": 1, "cite": "A1"}]
+
+
+def test_render_takes_open_loops_from_the_scanner(bfx, monkeypatch):
+    from diagnoser import followups
+
+    monkeypatch.setattr(brief, "html_to_pdf", _fake_pdf)
+    calls, real = [], followups.open_loops
+
+    def spy(conn, profile, today, closed=frozenset()):
+        calls.append((profile, today))
+        return real(conn, profile, today, closed)
+
+    monkeypatch.setattr(followups, "open_loops", spy)
+    path, _ = brief.render(bfx.cfg, bfx.ctx.cache_db, "pa", TODAY)
+    assert calls == [("pa", TODAY)]
+    rows = json.loads((path.parent / brief.INPUT).read_text(encoding="utf-8"))["sections"]["open_loops"]["rows"]
+    # The scanner's entries hold no text; the text and page are read from the follow-up rows.
+    assert [(r["text"], r["page"], r["cite"]) for r in rows] == [
+        ("Repeat the lipid panel in six months.", 1, "A2"), ("Repeat lipid panel in 3 months", 1, "A1"),
+    ]
 
 
 def test_render_reads_closures_from_the_event_files(bfx, monkeypatch):
@@ -217,6 +287,73 @@ def test_a_changed_original_is_not_appended(bfx, monkeypatch):
         doc.save(bfx.files["digital"])
     _, n = brief.render(bfx.cfg, bfx.ctx.cache_db, "pa", TODAY)
     assert (n["appended"], n["not_found"]) == (0, 2)
+
+
+def _cite_inventoried(fx, key, doc_id_out):
+    """Inventory fixture file `key` and cite its page 1 from an allergy in a verified document."""
+    from diagnoser.inventory import Inventory
+
+    inv_path = fx.data_root / "private" / "inventory.json"
+    inv = Inventory.load_or_empty(inv_path)
+    entry = inv.add("pa1", fx.files[key].relative_to(fx.cfg.raw_roots["pa1"]).as_posix(), sha256_file(fx.files[key]))
+    inv_path.write_text(inv.to_json(), encoding="utf-8")
+    _verified(fx, entry.doc_id, allergies=[{"substance": "Synthetic allergen", "basis": "clinician", "page": 1}])
+    doc_id_out.append(entry.doc_id)
+
+
+def test_an_encrypted_original_is_counted_not_fatal(bfx, monkeypatch):
+    monkeypatch.setattr(brief, "html_to_pdf", _fake_pdf)
+    ids = []
+    _cite_inventoried(bfx, "encrypted", ids)
+    run_rebuild(bfx.ctx, bfx.cfg)
+    path, n = brief.render(bfx.cfg, bfx.ctx.cache_db, "pa", TODAY)
+    assert ids[0] in {c["doc_id"] for c in json.loads((path.parent / brief.INPUT).read_text(encoding="utf-8"))["cited"]}
+    assert (n["cited"], n["appended"], n["not_found"]) == (3, 1, 2)
+    with pymupdf.open(path) as doc:
+        assert doc.page_count == 2
+
+
+def test_an_original_that_fails_to_insert_is_counted_not_fatal(bfx, monkeypatch):
+    monkeypatch.setattr(brief, "html_to_pdf", _fake_pdf)
+    real = brief._source_page
+
+    def broken(cfg, inventory, doc_id, page):
+        if doc_id == _vendor(bfx):
+            raise RuntimeError("cannot convert")
+        return real(cfg, inventory, doc_id, page)
+
+    monkeypatch.setattr(brief, "_source_page", broken)
+    path, n = brief.render(bfx.cfg, bfx.ctx.cache_db, "pa", TODAY)
+    assert (n["appended"], n["not_found"]) == (0, 2)
+    with pymupdf.open(path) as doc:
+        assert doc.page_count == 1
+
+
+def test_an_edge_timeout_kills_the_whole_process_tree(tmp_path, monkeypatch):
+    import subprocess
+
+    class FakeProc:
+        pid = 4242
+        killed = False
+
+        def wait(self, timeout=None):
+            if not self.killed:
+                raise subprocess.TimeoutExpired("msedge", timeout)
+            return 1
+
+        def kill(self):
+            self.killed = True
+
+    proc, ran = FakeProc(), []
+    monkeypatch.setattr(brief.subprocess, "Popen", lambda cmd, **kw: proc)
+    monkeypatch.setattr(brief.subprocess, "run", lambda cmd, **kw: ran.append(cmd))
+    monkeypatch.setattr(brief.sys, "platform", "win32")
+    html = tmp_path / "b.html"
+    html.write_text("<p>x</p>", encoding="utf-8")
+    with pytest.raises(UserError, match="within 5 seconds"):
+        brief.html_to_pdf(html, tmp_path / "b.pdf", edge=tmp_path / "msedge.exe", timeout=5)
+    assert ran == [["taskkill", "/T", "/F", "/PID", "4242"]]
+    assert proc.killed
 
 
 def test_missing_edge_is_a_clean_error(tmp_path, monkeypatch):
