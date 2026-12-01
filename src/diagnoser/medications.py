@@ -30,9 +30,10 @@ The forms:
   (and a stop when a stop date is given), the start marked
   `source=reconciled`, then the `confirm` answer. When the proposal names an
   item already on the log, the start form on that item comes first, as a
-  record's mention offers a link before a new item. A second submit of the same form writes nothing; a
-  retry after a write that failed part-way writes only the missing answer
-  (each event it wrote carries `reconciles: <key>`), never a second item.
+  record's mention offers a link before a new item. A second submit of the
+  same form writes nothing; a retry after a write that failed part-way writes
+  only the missing answer (each event it wrote carries `reconciles: <key>`),
+  never a second item.
 
 On every form, each typed free-text field (a name, ingredient, form, unit,
 frequency note, reason or note) is checked against `private/identities.json`
