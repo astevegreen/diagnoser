@@ -32,7 +32,9 @@ The forms:
   item already on the log, the start form on that item comes first, as a
   record's mention offers a link before a new item. Every typed field is
   checked against `private/identities.json` (`Scrubber.survivors`) before
-  anything is written. A second submit of the same form writes nothing.
+  anything is written. A second submit of the same form writes nothing; a
+  retry after a write that failed part-way writes only the missing answer
+  (each event it wrote carries `reconciles: <key>`), never a second item.
 """
 
 from __future__ import annotations
@@ -136,8 +138,8 @@ def _ingredients(form: dict, name: str) -> list[str]:
     return parts or [name]
 
 
-def _write(root: Path, log: regimen.Log, profile: str, machine: str, evs: list[dict]) -> None:
-    """Check each event against the log (in order), then append them all."""
+def _write(root: Path, log: regimen.Log, profile: str, machine: str, evs: list[dict], after: tuple[dict, ...] = ()) -> None:
+    """Check each event against the log (in order), then append them all, then `after` (non-log events, such as an answer)."""
     trial = regimen.replay([])
     trial.items = {k: dict(v) for k, v in log.items.items()}
     trial.open = {k: dict(v) for k, v in log.open.items()}
@@ -148,7 +150,8 @@ def _write(root: Path, log: regimen.Log, profile: str, machine: str, evs: list[d
         except regimen.Skip as exc:
             raise UserError(str(exc)) from None
         trial.apply(profile, ev)
-    for ev, ts in zip(evs, _stamps(root, profile, len(evs))):
+    batch = [*evs, *after]
+    for ev, ts in zip(batch, _stamps(root, profile, len(batch))):
         ev["ts"] = ts
         events.append(root, profile, machine, ev)
 
@@ -245,6 +248,12 @@ def _confirm(root: Path, profile: str, form: dict, machine: str, log: regimen.Lo
     from diagnoser import reconcile
     from diagnoser.scrub import Scrubber
 
+    # A retry after a write that failed part-way: an event already written for this key names the item, so only the answer is
+    # left to write, never a second item. (Each event is its own append, so the batch below can't be one atomic write.)
+    done = next((ev for _, ev in events.read(root, regimen.EVENT_KINDS, profile) if ev.get("reconciles") == key), None)
+    if done is not None:
+        reconcile.answer(root, profile, machine, key, "confirm", item_id=done.get("item_id"), ts=_stamps(root, profile, 1)[0])
+        return "rec_confirmed"
     mode = form.get("mode")
     evs, typed = [], []
     if mode == "start":
@@ -277,8 +286,10 @@ def _confirm(root: Path, profile: str, form: dict, machine: str, log: regimen.Lo
     left = Scrubber.from_identities(root / "private" / "identities.json").survivors("\n".join(t for t in typed if t))
     if left:
         raise UserError(f"an identifier is in what you typed ({', '.join(left)}); remove it, then save")
-    _write(root, log, profile, machine, evs)  # checks every event against the log before writing any
-    reconcile.answer(root, profile, machine, key, "confirm", item_id=item_id, ts=_stamps(root, profile, 1)[0])
+    for ev in evs:
+        ev["reconciles"] = key  # the replay ignores it; a retry finds the item by it
+    answer = events.new(reconcile.ANSWERED, key=key, action="confirm", item_id=item_id)
+    _write(root, log, profile, machine, evs, after=(answer,))  # checks every event before writing any, the answer last
     return "rec_confirmed"
 
 

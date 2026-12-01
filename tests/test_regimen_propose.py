@@ -207,13 +207,8 @@ def test_submit_writes_reconciled_events_and_answers_the_row(pfx, run):
 
 
 def test_a_proposal_naming_a_logged_item_starts_a_period_on_it(pfx, run):
-    for ts, kind, fields in [
-        ("2026-01-02T09:00:00Z", regimen.ADDED, {"name": "Ibuprofen", "item_kind": "otc", "ingredients": ["ibuprofen"]}),
-        ("2026-01-02T09:01:00Z", regimen.STARTED, {"date": "2023", "precision": "year"}),
-        ("2026-01-02T09:02:00Z", regimen.STOPPED, {"date": "2023-12", "precision": "month"}),
-    ]:
-        events.append(pfx.data_root, "pa", "desktop", events.new(kind, ts, item_id=IBU, **fields))
-    key = _propose(pfx, run, "Ibuprofen 200 mg", "--kind", "otc", "--dose", "200", "--unit", "mg", "--start", "2025-03")
+    _stopped_ibuprofen(pfx)
+    key =_propose(pfx, run, "Ibuprofen 200 mg", "--kind", "otc", "--dose", "200", "--unit", "mg", "--start", "2025-03")
     c = _client(pfx)
     page = c.get("/medications").text
     start = _form(page, key, "start")
@@ -279,11 +274,50 @@ def test_a_post_without_our_origin_is_refused(pfx, run, headers):
     assert events.read(pfx.data_root, regimen.EVENT_KINDS, "pa") == before and _answers(pfx) == []
 
 
-@pytest.mark.parametrize("field", ["name", "ingredients", "reason", "stop_reason", "frequency_text"])
-def test_a_typed_identifier_is_refused_by_kind(pfx, run, field):
+def _stopped_ibuprofen(fx):
+    for ts, kind, fields in [
+        ("2026-01-02T09:00:00Z", regimen.ADDED, {"name": "Ibuprofen", "item_kind": "otc", "ingredients": ["ibuprofen"]}),
+        ("2026-01-02T09:01:00Z", regimen.STARTED, {"date": "2023", "precision": "year"}),
+        ("2026-01-02T09:02:00Z", regimen.STOPPED, {"date": "2023-12", "precision": "month"}),
+    ]:
+        events.append(fx.data_root, "pa", "desktop", events.new(kind, ts, item_id=IBU, **fields))
+
+
+PERIOD_FIELDS = ("dose_unit", "reason", "stop_reason", "frequency_text")
+
+
+@pytest.mark.parametrize("mode, field", [("add", f) for f in ("name", "ingredients", "form_route", *PERIOD_FIELDS)]
+                         + [("start", f) for f in PERIOD_FIELDS])
+def test_a_typed_identifier_is_refused_by_kind(pfx, run, mode, field):
+    _stopped_ibuprofen(pfx)
     key = _propose(pfx, run, *VITD)
     data = ADD | {"key": key, field: f"from {OWNER}"} | ({"frequency": "once a day"} if field == "frequency_text" else {})
+    if mode == "start":
+        data |= {"mode": "start", "item_id": IBU}
+    before = events.read(pfx.data_root, regimen.EVENT_KINDS, "pa")
     r = _post(_client(pfx), data)
     assert r.status_code == 422 and "identifier" in r.text and "known" in r.text
     assert OWNER not in r.text.split("Not saved", 1)[1].split("</p>", 1)[0]
-    assert len(_log(pfx).items) == 1 and _answers(pfx) == []
+    assert events.read(pfx.data_root, regimen.EVENT_KINDS, "pa") == before and _answers(pfx) == []
+
+
+def test_a_retry_after_the_answer_failed_to_write_makes_no_second_item(pfx, run, monkeypatch):
+    key = _propose(pfx, run, *VITD)
+    c = _client(pfx)
+    real = events.append
+
+    def failing(root, profile, machine, ev):
+        if ev["kind"] == reconcile.ANSWERED:
+            raise OSError("the disk is full")
+        return real(root, profile, machine, ev)
+
+    monkeypatch.setattr(events, "append", failing)
+    r = _post(c, ADD | {"key": key})
+    assert r.status_code == 422 and "be written; try again" in r.text
+    assert _answers(pfx) == [] and key in c.get("/medications").text  # the log entries are in, the row is still open
+    monkeypatch.setattr(events, "append", real)
+    r = _post(c, ADD | {"key": key})
+    assert r.status_code == 303 and "msg=rec_confirmed" in r.headers["location"]
+    (new,) = [k for k, v in _log(pfx).items.items() if v["name_entered"] == "Vitamin D3"]  # one item, not two
+    assert [(e["action"], e["item_id"]) for e in _answers(pfx)] == [("confirm", new)]
+    assert len([p for p in _log(pfx).periods if p["item_id"] == new]) == 1
