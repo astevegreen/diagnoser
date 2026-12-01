@@ -38,7 +38,7 @@ MANAGED = (
 # Backed up (PLAN §4.4); the cache and refcache/ are rebuilt instead.
 BACKED_UP = ("private", "staging", "verified", "events", "differentials", "imports", "inbox", "exports", "mappings")
 
-PRIVATE_FILES = ("identities.json", "profiles.toml", "inventory.json")
+PRIVATE_FILES = ("identities.json", "profiles.toml", "inventory.json", "import_key.txt")  # import_key: garmin.py
 MAPPING_FILES = ("loinc_map.json", "aliases.json")
 
 JUNK_NAMES = {"desktop.ini", "thumbs.db", ".ds_store", "icon\r"}

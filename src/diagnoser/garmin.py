@@ -33,8 +33,12 @@ counted and skipped.
 
 Nothing else is read. The account name, `deviceId`, `userProfileId`, activity
 names, locations and the `DI-Connect-User` files are never parsed into what is
-stored, and never printed. The activity ID is stored only as a hash
-(`activity_key`), which is enough to de-duplicate.
+stored, and never printed. The activity ID is stored only as `activity_key`, an
+HMAC-SHA256 keyed with a random secret in `private/import_key.txt` (made on the
+first import, synced and backed up with `private/`), so the key can't be
+brute-forced back to the ID. Only keyed values reach `garmin.json`, so
+`rebuild` needs no secret. If the secret is lost, a later import keys the same
+activities differently and they count twice; restore it from the backup.
 
 **Which profile.** A profile with `garmin = true` in `private/profiles.toml`
 owns the export, so the account name is never needed to match it. With none, or
@@ -65,13 +69,16 @@ Output is counts only.
 from __future__ import annotations
 
 import hashlib
+import hmac
 import json
 import math
 import re
+import secrets
 import shutil
 import sqlite3
 import tomllib
 import zipfile
+import zlib
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path, PurePosixPath
@@ -85,7 +92,8 @@ EXTRACT = "garmin.json"
 ORDER = "import_order"
 EXTRACT_VERSION = 1
 PARSER = "garmin-export-1"
-MAX_MEMBER = 256 * 1024 * 1024  # bytes, uncompressed; a summary file this large isn't one
+KEY_FILE = "import_key.txt"  # in private/; layout.PRIVATE_FILES lists it
+MAX_MEMBER = 64 * 1024 * 1024  # bytes, uncompressed; a summary file this large isn't one
 
 _IMPORT_DIR = re.compile(r"\d{4}-\d{2}-\d{2}-[0-9a-f]{8}")
 _ACTIVITIES = re.compile(r"(?:^|/)DI_CONNECT/DI-Connect-Fitness/(?:[^/]*_)?summarizedActivities\.json$", re.IGNORECASE)
@@ -224,8 +232,25 @@ def iso_week(day: date) -> str:
     return f"{y}-W{w:02d}"
 
 
-def activity_key(activity_id) -> str:
-    return hashlib.sha256(f"garmin-activity:{activity_id}".encode()).hexdigest()[:16]
+_KEY_TEXT = re.compile(r"[0-9a-f]{64}")
+
+
+def import_secret(root: Path) -> bytes:
+    """The data root's secret for keying activity IDs, from private/import_key.txt; made on first use."""
+    path = root / "private" / KEY_FILE
+    if path.is_file():
+        text = path.read_text(encoding="utf-8").strip()
+        if not _KEY_TEXT.fullmatch(text):
+            raise UserError(f"private/{KEY_FILE} isn't 64 hex characters; restore it from the backup")
+        return bytes.fromhex(text)
+    key = secrets.token_bytes(32)
+    atomic_write_text(path, key.hex() + "\n")
+    return key
+
+
+def activity_key(activity_id, secret: bytes) -> str:
+    """The stored stand-in for an activity ID: keyed, so it can't be reversed without the secret."""
+    return hmac.new(secret, f"garmin-activity:{activity_id}".encode(), hashlib.sha256).hexdigest()[:32]
 
 
 def _activity_type(v) -> str:
@@ -237,7 +262,7 @@ def _activity_type(v) -> str:
     return t if _TYPE.fullmatch(t) else "other"
 
 
-def parse_activity(a) -> dict:
+def parse_activity(a, secret: bytes) -> dict:
     """One activity, reduced to the stored fields in seconds and metres; raises _Bad."""
     if not isinstance(a, dict):
         raise _Bad("an activity isn't an object")
@@ -251,7 +276,7 @@ def parse_activity(a) -> dict:
     distance = _num(a.get("distance"))
     load = _num(a.get("activityTrainingLoad"))
     out = {
-        "key": activity_key(int(str(aid).strip())),
+        "key": activity_key(int(str(aid).strip()), secret),
         "type": _activity_type(a.get("activityType")),
         "start_utc": _iso(utc) + "Z",
         "start_local": _iso(local),
@@ -316,11 +341,11 @@ class _Export:
             raise _Bad("too large")
         try:
             return json.loads(self.zf.read(info).decode("utf-8-sig"))
-        except (UnicodeDecodeError, json.JSONDecodeError, zipfile.BadZipFile, OSError, RuntimeError) as exc:
+        except (UnicodeDecodeError, json.JSONDecodeError, zipfile.BadZipFile, zlib.error, EOFError, OSError, RuntimeError) as exc:
             raise _Bad("unreadable") from exc
 
 
-def extract(zf: zipfile.ZipFile, rep: GarminReport) -> dict:
+def extract(zf: zipfile.ZipFile, rep: GarminReport, secret: bytes) -> dict:
     """The stored fields of one export, with counts added to rep."""
     ex = _Export(zf)
     acts: dict[str, dict] = {}
@@ -335,7 +360,7 @@ def extract(zf: zipfile.ZipFile, rep: GarminReport) -> dict:
             continue
         for a in items:
             try:
-                p = parse_activity(a)
+                p = parse_activity(a, secret)
             except _Bad:
                 rep.malformed += 1
                 continue
@@ -495,7 +520,7 @@ def run_import(root: Path, today: str | None = None) -> GarminReport:
                 else:
                     drop = False
                     known = _known_keys(base, profile, skip=existing)
-                    data = extract(zf, rep)
+                    data = extract(zf, rep, import_secret(root))
         except zipfile.BadZipFile:
             continue  # not a zip at all: not ours
         except OSError:
@@ -508,7 +533,8 @@ def run_import(root: Path, today: str | None = None) -> GarminReport:
         dest.mkdir(parents=True, exist_ok=True)
         others = [d for d in import_dirs(base) if d != dest]
         atomic_write_text(dest / EXTRACT, json.dumps(data, indent=1, sort_keys=True, ensure_ascii=False) + "\n")
-        atomic_write_text(dest / ORDER, f"{max((_order(d) for d in others), default=0) + 1}\n")
+        if _order(dest) == 0:  # a folder an interrupted run left keeps its place among the imports
+            atomic_write_text(dest / ORDER, f"{max((_order(d) for d in others), default=0) + 1}\n")
         target = dest / name
         n = 1
         while target.exists():

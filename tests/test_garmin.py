@@ -23,6 +23,7 @@ from diagnoser.layout import check_layout
 from diagnoser.rebuild import build as rebuild
 
 TODAY = "2026-11-30"
+SECRET = bytes(range(32))
 
 
 def _drop(fx, name="garmin-export.zip", src=None):
@@ -173,11 +174,86 @@ def test_an_interrupted_import_is_finished_by_the_next_run(fx):
     assert (folder / "garmin-export.zip").is_file()
 
 
+def test_a_redone_older_import_keeps_its_place_behind_a_newer_one(fx, tmp_path):
+    _drop(fx, "1-older.zip")
+    garmin.run_import(fx.data_root, today=TODAY)
+    (older,) = garmin.import_dirs(_base(fx))
+    shutil.move(older / "1-older.zip", fx.data_root / "inbox" / "1-older.zip")  # interrupted before the move
+    changed = [dict(a) for a in GARMIN_ACTIVITIES]
+    changed[0]["distance"] = 1_050_000
+    _drop(fx, "0-newer.zip", garmin_export(tmp_path / "newer.zip", changed))  # sorts first, so it's imported first
+    rep = garmin.run_import(fx.data_root, today="2027-01-09")
+    assert rep.imported == 2
+    assert garmin.import_dirs(_base(fx))[0] == older  # the older export keeps import_order 1
+    conn, _ = _cache(fx)
+    assert conn.execute("SELECT distance_m FROM garmin_activities WHERE start_utc = '2026-12-21T12:00:00Z'").fetchone() == (10500.0,)
+
+
+def test_a_corrupt_compressed_member_is_counted_not_fatal(fx, tmp_path):
+    path = garmin_export(tmp_path / "x.zip")
+    with zipfile.ZipFile(path) as zf:
+        info = next(i for i in zf.infolist() if "healthStatusData" in i.filename)
+    raw = bytearray(path.read_bytes())
+    name_len, extra_len = int.from_bytes(raw[info.header_offset + 26:info.header_offset + 28], "little"), int.from_bytes(
+        raw[info.header_offset + 28:info.header_offset + 30], "little")
+    start = info.header_offset + 30 + name_len + extra_len
+    raw[start:start + 4] = b"\xff\xff\xff\xff"  # an invalid deflate block: zlib.error on read
+    path.write_bytes(bytes(raw))
+    _drop(fx, src=path)
+    rep = garmin.run_import(fx.data_root, today=TODAY)
+    assert (rep.imported, rep.activities, rep.hrv_days, rep.malformed) == (1, 6, 0, 1)
+
+
+def test_a_member_over_the_size_cap_is_counted_not_read(fx, monkeypatch):
+    assert garmin.MAX_MEMBER == 64 * 1024 * 1024
+    monkeypatch.setattr(garmin, "MAX_MEMBER", 100)
+    _drop(fx)
+    rep = garmin.run_import(fx.data_root, today=TODAY)
+    assert (rep.imported, rep.activities, rep.hrv_days, rep.load_days, rep.malformed) == (1, 0, 0, 0, 3)
+
+
+# ---- activity keys --------------------------------------------------------------------
+
+
+def test_activity_keys_are_keyed_with_the_data_roots_secret(fx, tmp_path):
+    import hashlib
+
+    from diagnoser.fixtures import build_fixtures
+
+    assert garmin.activity_key(21000000001, SECRET) != garmin.activity_key(21000000001, bytes(32))
+    plain = hashlib.sha256(b"garmin-activity:21000000001").hexdigest()
+    assert not plain.startswith(garmin.activity_key(21000000001, SECRET)[:16])
+
+    keys = []
+    for f in (fx, build_fixtures(tmp_path / "other")):
+        _drop(f)
+        garmin.run_import(f.data_root, today=TODAY)
+        secret = (f.data_root / "private" / "import_key.txt").read_text(encoding="utf-8").strip()
+        assert len(secret) == 64
+        (folder,) = garmin.import_dirs(_base(f))
+        keys.append({a["key"] for a in json.loads((folder / "garmin.json").read_text(encoding="utf-8"))["activities"]})
+        assert check_layout(f.data_root).ok
+    assert len(keys[0]) == 6 and not keys[0] & keys[1]  # different secrets, different keys
+    plain_keys = {hashlib.sha256(f"garmin-activity:{a['activityId']}".encode()).hexdigest()[:k] for a in GARMIN_ACTIVITIES for k in (16, 32)}
+    assert not keys[0] & plain_keys
+
+    # The secret persists: a later import keys the same activities the same way.
+    secret = (fx.data_root / "private" / "import_key.txt").read_text(encoding="utf-8")
+    assert garmin.import_secret(fx.data_root).hex() == secret.strip()
+
+
+def test_a_damaged_secret_refuses_the_import(fx):
+    (fx.data_root / "private" / "import_key.txt").write_text("not hex\n", encoding="utf-8")
+    _drop(fx)
+    with pytest.raises(UserError, match="import_key.txt"):
+        garmin.run_import(fx.data_root, today=TODAY)
+
+
 # ---- parsing --------------------------------------------------------------------------
 
 
 def test_units_and_pace():
-    a = garmin.parse_activity(garmin_activity(1, "running", "2026-12-21T12:00:00Z", tz_hours=1, duration_s=3000, distance_m=10000))
+    a = garmin.parse_activity(garmin_activity(1, "running", "2026-12-21T12:00:00Z", tz_hours=1, duration_s=3000, distance_m=10000), SECRET)
     assert (a["duration_s"], a["distance_m"], a["moving_s"]) == (3000.0, 10000.0, 2970.0)
     assert (a["start_utc"], a["start_local"]) == ("2026-12-21T12:00:00Z", "2026-12-21T13:00:00")
     assert garmin.pace(a["duration_s"], a["distance_m"]) == 300.0  # 5:00 per km
@@ -189,14 +265,14 @@ def test_activity_type_and_timestamps_are_tolerant():
     a = garmin_activity(2, "x", "2026-12-21T12:00:00Z")
     a["activityType"] = {"typeKey": "Trail_Running", "parentTypeId": 1}
     a["startTimeGmt"], a["startTimeLocal"] = "2026-12-21 12:00:00", "2026-12-21 13:00:00.0"
-    p = garmin.parse_activity(a)
+    p = garmin.parse_activity(a, SECRET)
     assert (p["type"], p["start_utc"], p["start_local"]) == ("trail_running", "2026-12-21T12:00:00Z", "2026-12-21T13:00:00")
     a["activityType"] = "../weird type!"
-    assert garmin.parse_activity(a)["type"] == "other"
+    assert garmin.parse_activity(a, SECRET)["type"] == "other"
     del a["activityType"]
-    assert garmin.parse_activity(a)["type"] == "unknown"
+    assert garmin.parse_activity(a, SECRET)["type"] == "unknown"
     del a["startTimeLocal"]  # no local time: the UTC one stands in
-    assert garmin.parse_activity(a)["start_local"] == "2026-12-21T12:00:00"
+    assert garmin.parse_activity(a, SECRET)["start_local"] == "2026-12-21T12:00:00"
 
 
 def test_iso_weeks_across_the_year_end():
