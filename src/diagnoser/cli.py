@@ -35,7 +35,7 @@ ALLOWLIST: dict[str, tuple[str, str]] = {
     "set-gemini-key": ("M0", "store the Gemini API key in the system keyring (your own terminal only)"),
     "inventory": ("M1", "hash, count and classify the raw roots' files into private/inventory.json"),
     "extract": ("M1", "extract inventoried documents into staging/ for review on the page"),
-    "import": ("M1", "import FHIR bundles dropped in inbox/ into verified/, each profile's Genome medication card, and the phone Form's responses as events"),
+    "import": ("M1", "import FHIR bundles dropped in inbox/ into verified/, Garmin exports, each profile's Genome medication card, and the phone Form's responses as events"),
     "query": ("M1", "run one read-only SELECT on the cache; prints scrubbed rows"),
     "doc": ("M1", "one document from the cache as JSON, scrubbed"),
     "context": ("M2", "a profile's context for an agent (not yet available)"),
@@ -236,17 +236,19 @@ def _fetch_refs(root: Path, out: _Out) -> None:
 
 
 def cmd_import(ctx: Context, args, out: _Out) -> int:
-    from diagnoser import fhir, genome, phone
+    from diagnoser import fhir, garmin, genome, phone
 
     cfg = _real_data_gate(ctx, "import", out)
+    gm = garmin.run_import(cfg.data_root)  # first, so its zips aren't counted as other files left in inbox/
     rep = fhir.run_import(cfg.data_root, cfg.machine_id)
     out(fhir.summary(rep))
     out(genome.summary(genome.run_import(cfg.data_root, cfg.genome_reports)))
+    out(garmin.summary(gm))
     ph = phone.run_import(cfg.data_root, cfg.machine_id)
     out(phone.summary(ph))
     phone.write_choices(cfg.data_root)
-    if rep.problems or ph.problems:
-        log = _write_log(ctx, "import", "\n".join(rep.problems + ph.problems))
+    if rep.problems or ph.problems or gm.problems:
+        log = _write_log(ctx, "import", "\n".join(rep.problems + gm.problems + ph.problems))
         out(f"Files left in inbox/, and why (and phone responses quarantined or queued): .local/logs/{log}, and the page.")
     if args.refs:
         _fetch_refs(cfg.data_root, out)
