@@ -1,10 +1,41 @@
 {% extends "base.html" %}
 {% block title %}Medications · Diagnoser{% endblock %}
-{% macro dose_fields(prefix) -%}
-<label>Dose <input name="dose_amount" inputmode="decimal" size="6"></label>
-<label>Unit <input name="dose_unit" size="6" placeholder="mg"></label>
+{% macro dose_fields(prefix, amount="", unit="") -%}
+<label>Dose <input name="dose_amount" inputmode="decimal" size="6" value="{{ amount }}"></label>
+<label>Unit <input name="dose_unit" size="6" placeholder="mg" value="{{ unit }}"></label>
 <label>How often <select name="frequency"><option value="">(not given)</option>{% for f in frequencies %}<option value="{{ f }}">{{ f | capitalize }}</option>{% endfor %}</select></label>
 <label>Note <input name="frequency_text" size="16" placeholder="with food"></label>
+{%- endmacro %}
+{% macro period_fields(p) -%}
+<label>Started <input name="date" size="10" value="{{ p.date }}" placeholder="YYYY-MM-DD, YYYY-MM or YYYY"></label>
+{{ dose_fields("confirm", p.dose_amount, p.dose_unit) }}
+<label>Why <input name="reason" size="20"></label>
+<label>Stopped <input name="stop_date" size="10" value="{{ p.stop_date }}" placeholder="leave empty if still taken"></label>
+<label>Why it stopped <input name="stop_reason" size="20"></label>
+<label><input type="checkbox" name="side_effect" value="yes"> Stopped because of a side effect</label>
+{%- endmacro %}
+{% macro confirm_start(r) -%}
+<form method="post" action="/medications/{{ profile }}">
+  <input type="hidden" name="action" value="reconcile_confirm"><input type="hidden" name="key" value="{{ r.key }}"><input type="hidden" name="mode" value="start">
+  <fieldset><legend>Start a period on an item already on the log{% if r.match %} (it names {{ r.match_name }}){% endif %}</legend>
+    <label>Item <select name="item_id">{% for it in startable %}<option value="{{ it.item_id }}"{% if it.item_id == r.match %} selected{% endif %}>{{ it.name_entered }}</option>{% endfor %}</select></label>
+    {{ period_fields(r.prefill) }}
+    <button type="submit" class="secondary">Confirm on this item</button>
+  </fieldset>
+</form>
+{%- endmacro %}
+{% macro confirm_add(r) -%}
+<form method="post" action="/medications/{{ profile }}">
+  <input type="hidden" name="action" value="reconcile_confirm"><input type="hidden" name="key" value="{{ r.key }}"><input type="hidden" name="mode" value="add">
+  <fieldset><legend>Add it as a new item</legend>
+    <label>Name <input name="name" size="24" value="{{ r.prefill.name }}" required></label>
+    <label>Kind <select name="item_kind">{% for k, label in kinds.items() %}<option value="{{ k }}"{% if k == r.prefill.item_kind %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></label>
+    <label>Form and route <input name="form_route" size="16" placeholder="tablet, by mouth"></label>
+    <label>Ingredients <textarea name="ingredients" rows="2" cols="30">{{ r.prefill.ingredients }}</textarea></label>
+    {{ period_fields(r.prefill) }}
+    <button type="submit" class="secondary">Confirm as a new item</button>
+  </fieldset>
+</form>
 {%- endmacro %}
 {% block body %}
 <header>
@@ -84,7 +115,15 @@
   <details{% if loop.first %} open{% endif %}>
     <summary><strong>{{ r.label }}</strong>:
       {% if r.name_raw %}{{ r.name_raw }}{% if r.dose_raw %} ({{ r.dose_raw }}){% endif %}{% if r.doc_date %}, record of {{ r.doc_date }}{% endif %}{% if r.context %}, {{ r.context | replace("_", " ") }}{% endif %}{% endif %}
-      {% if r.item_name %}{% if r.name_raw %}; log: {% endif %}{{ r.item_name }}{% endif %}</summary>
+      {% if r.item_name %}{% if r.name_raw %}; log: {% endif %}{{ r.item_name }}{% endif %}
+      {% if r.prefill %}{{ r.prefill.name }} <span class="muted">({{ kinds.get(r.prefill.item_kind, r.prefill.item_kind) }}{% if r.prefill.dose_amount %}, {{ r.prefill.dose_amount }}{% if r.prefill.dose_unit %} {{ r.prefill.dose_unit }}{% endif %}{% endif %}, from {{ r.prefill.date or "date unknown" }}{% if r.prefill.stop_date %} until {{ r.prefill.stop_date }}{% endif %}{% if r.prefill.doc_id %}, read from <code>{{ r.prefill.doc_id }}</code>{% endif %})</span>{% endif %}</summary>
+    {% if r.kind == "proposed" %}
+    <p class="muted">Nothing is saved until you confirm. Check each field against the record and edit what is wrong; the start is marked as reconciled.</p>
+    {% if r.match_open %}<p class="banner warn">It names {{ r.match_name }}, which is on the current list: change its dose or stop it above, or dismiss this proposal.</p>{% endif %}
+    {% if r.match and not r.match_open %}{{ confirm_start(r) }}{% endif %}
+    {{ confirm_add(r) }}
+    {% if startable and not r.match %}{{ confirm_start(r) }}{% endif %}
+    {% endif %}
     {% if r.kind == "unlogged_mention" %}
     <form method="post" action="/medications/{{ profile }}">
       <input type="hidden" name="action" value="reconcile_add"><input type="hidden" name="key" value="{{ r.key }}">

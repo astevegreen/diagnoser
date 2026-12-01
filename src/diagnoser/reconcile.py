@@ -32,8 +32,10 @@ an allergy context are left out.
 **Answers** are `reconciliation_answered` events from the Medications page
 (owner actions, §4.5): `{key, action, item_id?, reason?}`, the action one of
 `add` (a new log item made from the mention, its start marked
-`source=reconciled`), `link` (the mention is that item: an alias) or
-`dismiss` (with a reason). The latest answer
+`source=reconciled`), `link` (the mention is that item: an alias),
+`dismiss` (with a reason), or, for a `proposed` row only, `confirm` (the
+owner saved the proposal, as proposed or edited, as log entries marked
+`source=reconciled`; `item_id` the item they went on). The latest answer
 for a key resolves its row: `status` resolved, `resolution` the action and
 reason, `resolved_at` the event's time. The page also hides rows answered
 since the last rebuild.
@@ -50,7 +52,7 @@ from diagnoser import events, regimen
 from diagnoser.rxnorm import fold
 
 ANSWERED = "reconciliation_answered"
-ACTIONS = ("add", "link", "dismiss")
+ACTIONS = ("add", "link", "dismiss", "confirm")
 TAKEN = ("med_list", "started", "prescribed")
 _DOSE = re.compile(r"(\d{1,3}(?:,\d{3})+|\d+(?:[.,]\d+)?)\s*([A-Za-zµμ]+)?")
 # A unit and its synonyms -> (base unit, factor), so "0.5 mg" equals "500 mcg"; other units compare as text.
@@ -258,9 +260,28 @@ def open_rows(cache_db: Path | None, root: Path, profile: str) -> list[dict]:
             continue
         if row["kind"] in ("dose_mismatch", "date_conflict") and not row["item_id"]:
             row["item_id"] = row["key"].rsplit(":", 1)[-1]
+        if row["kind"] == "proposed":
+            try:
+                row["entry"] = json.loads(row["proposal"])["entry"]
+            except (TypeError, ValueError, KeyError):
+                continue  # rebuild writes only valid proposals; a row without one isn't offered
+            if not isinstance(row["entry"], dict):
+                continue
         row["label"] = _LABELS.get(row["kind"], row["kind"])
         out.append(row)
     return out
+
+
+def match_item(items: dict[str, dict], entry: dict) -> str | None:
+    """The log item a proposal names, matched as a record's mention is: by whole words, the item's own name first."""
+    words = _words(" ".join([entry.get("name") or "", *(entry.get("ingredients") or [])]))
+    hits = []
+    for item_id, it in items.items():
+        name = _words(it["name_entered"])
+        terms = [t for t in {name, *(_words(i["name"]) for i in it["rxcui_ingredients"])} if t.strip()]
+        if any(t in words for t in terms):
+            hits.append((name not in words, len(it["rxcui_ingredients"]) > 1, item_id))
+    return min(hits)[2] if hits else None
 
 
 def answer(root: Path, profile: str, machine: str, key: str, action: str, item_id: str | None = None,
