@@ -17,8 +17,6 @@ Owner decisions and the backlog. Tick an item off, or delete it, once it is reso
 
 ### From the 1 Dec 2026 overnight run
 
-Items marked "#55, open" come from a PR that hadn't merged when this was written.
-
 - [ ] **Which profile owns Garmin exports** (#43). Options: 1. `garmin = true` on the owner's profile (recommended); 2. both use Garmin, which needs a per-profile split of the exports.
 - [ ] **What goes in `followups.TERMS`** (#42). It maps a panel's printed terms to LOINC codes for the follow-up scanner; empty, the scanner matches by code and printed name only. Options: 1. leave it empty for now (recommended); 2. the owner fills it.
 - [ ] **Preselecting the scanner's first suggestion** (#42). The trends page preselects the first suggested document in "answered by" (a dismissal never records it). Options: 1. keep the preselection, marked as a suggestion (recommended); 2. mark the suggestion only, with nothing preselected.
@@ -31,11 +29,11 @@ Items marked "#55, open" come from a PR that hadn't merged when this was written
 - [ ] **A malformed Genome card blocks a backup** (#50), as it blocks `import`. Options: 1. keep it (recommended: it matches "backup runs import"); 2. warn only.
 - [ ] **An unmatched FHIR bundle blocks every backup** until the owner assigns it on the page (#50). Options: 1. keep it, per PLAN 12a (recommended); 2. archive anyway, which means rewording PLAN §4.4 and §7.
 - [ ] **A known identity in `analyte_raw` still blocks staging** (#53). Extract refuses to stage the document, so it never reaches the review screen, where #53's "drop this row" works. Options: 1. stage it with that row flagged and blanked, so the owner drops it on the review screen (recommended); 2. leave it as is.
-- [ ] **The red-flag rules and banner wording** (medical; #55, open). `redflags.RULES` is empty. Options: 1. the owner supplies a table of rules and wording, coded with a test per case (recommended); 2. leave it empty until M3.
-- [ ] **What counts as a "flare"** for `regimen_near` (medical; #55, open). Not wired. Options: 1. severity N points above the baseline, with N picked by the owner (recommended); 2. a flare the owner marks by hand.
-- [ ] **Stiffness in minutes** (#55, open). Options: 1. the Form's Stiffness question requires a number of minutes (recommended); 2. a free answer, kept only when it is a number (now).
-- [ ] **A fixed vocabulary for `character`** (medical; #55, open). It is free text for now. Options: 1. a fixed list the owner supplies; 2. keep free text. No recommendation: it is medical.
-- [ ] **The Form's Issue and Item dropdowns merge both profiles' titles** (#55, open), so each person sees the other's. Options: 1. one Form per profile; 2. accept it. No recommendation recorded.
+- [ ] **The red-flag rules and banner wording** (medical; #55). `redflags.RULES` is empty. Options: 1. the owner supplies a table of rules and wording, coded with a test per case (recommended); 2. leave it empty until M3.
+- [ ] **What counts as a "flare"** for `regimen_near` (medical; #55). Not wired. Options: 1. severity N points above the baseline, with N picked by the owner (recommended); 2. a flare the owner marks by hand.
+- [ ] **Stiffness in minutes** (#55). Options: 1. the Form's Stiffness question requires a number of minutes (recommended); 2. a free answer, kept only when it is a number (now).
+- [ ] **A fixed vocabulary for `character`** (medical; #55). It is free text for now. Options: 1. a fixed list the owner supplies; 2. keep free text. No recommendation: it is medical.
+- [ ] **The Form's Issue and Item dropdowns merge both profiles' titles** (#55), so each person sees the other's. Options: 1. one Form per profile; 2. accept it. No recommendation recorded.
 
 ## Shared tooling (chore/shared-tooling, 29 Nov 2026)
 
@@ -118,7 +116,9 @@ What `.worktreeinclude` and the settings do, from the claude-code-guide answer (
 ## From the review of #9 to #41 (1 Dec 2026)
 
 - [ ] **A content fingerprint for row identity** (#44). Owner decisions (`dedup_override`, `follow_up_closed`, reconcile keys) name a row by its position. Keying them on a fingerprint of the row's content, matched in `rebuild`, would let a correction that drops rows go through.
-- [ ] **In progress (`fix/small-hardening`):** the reopen takes its lock only once it succeeds; the `_WHEN` error text names the time; `query` scrubs long integers that `CAST` or `+0` pull past `_cell`; the oracle docstring and upper-case query tests; the chart route refuses a `ValueError` cleanly; the `Scrubber.survivors` check on the Medications page's plain add, start, change and stop forms and in `reconcile_add`.
+- [x] **Small hardening.** Done 1 Dec 2026 (#56): a reopen takes the verify lock only once it succeeds; the chart route turns a `ValueError` into a 422; the collection-time message is clearer; the Medications page's add, start, change, stop, `reconcile_add` and dismiss-reason forms run the `Scrubber.survivors` check; `query` masks an integer cell that matches a known identifier's leading digits (4 or more), with the oracle docstring and upper-case query tests.
+- [ ] **Row-drop lock order** (#53). The drop-a-row path should take the verify lock as reopen now does, only after the change succeeds. Not done in #56.
+- [ ] **Leading zeros in `scrub.masks_number`** (defence in depth). A known identifier with leading zeros (`CAST('0041…' AS INTEGER)` gives 41…), or one cast to REAL with a decimal point, slips past it. Strip leading zeros both when the set is built and when a number is checked, with tests.
 
 ## From M2b Garmin (1 Dec 2026)
 
@@ -140,8 +140,10 @@ What `.worktreeinclude` and the settings do, from the claude-code-guide answer (
 - [ ] **The one-page Edge test runs only locally.** It skips where Edge is absent, which may include CI.
 - [ ] **A page route for the brief** (`serve/app.py`).
 
-## From M2b issues and check-ins (#55, open, 1 Dec 2026)
+## From M2b issues and check-ins (#55, 1 Dec 2026)
+
+- [x] **Issues and check-ins** (#55): issue and check-in events, an Issues page, and the red-flag plumbing with an empty rule list.
 
 - [ ] **The issue timeline chart** isn't built.
 - [ ] **`query.READABLE` has no issue or regimen tables.** Decide which of their columns are safe for agents.
-- [ ] **The owner redeploys `phone/Code.gs`** once #55 merges, for the Issue dropdown and its "Other (type it)" choice.
+- [ ] **The owner redeploys `phone/Code.gs`** for the Issue dropdown and its "Other (type it)" choice.
