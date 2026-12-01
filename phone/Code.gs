@@ -26,6 +26,7 @@ var KEYS = {
   'What are you logging?': 'section',
   'Profile': 'profile',
   'Issue': 'issue',
+  'Other issue (type it)': 'other_issue',
   'Severity (0-10)': 'severity',
   'Character': 'character',
   'Stiffness': 'stiffness',
@@ -145,9 +146,10 @@ function refreshChoices() {
     if (item.getTitle() === 'Item') {
       list.setChoiceValues(Object.keys(names).sort().concat(['Other (type it)']));
     }
-    // The check-in's Issue, where the Form asks it as a dropdown; the new-issue section's Issue stays a text question.
-    if (item.getTitle() === 'Issue' && Object.keys(issues).length) {
-      list.setChoiceValues(Object.keys(issues).sort());
+    // The check-in's Issue dropdown (the new-issue section's Issue stays a text question). "Other (type it)"
+    // sends the title typed in "Other issue (type it)", so a check-in can name an issue not on the list yet.
+    if (item.getTitle() === 'Issue') {
+      list.setChoiceValues(Object.keys(issues).sort().concat(['Other (type it)']));
     }
   });
   form.getItems(FormApp.ItemType.CHECKBOX).forEach(function (item) {

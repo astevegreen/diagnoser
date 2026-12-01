@@ -12,13 +12,19 @@ banner's wording. The contexts:
 
 - `checkin`: `{"profile", "issue", "checkin", "regimen"}`: the issue and the
   check-in as `issues.replay` holds them, and the medication log (a
-  `regimen.Log`) as it stood when the check-in was logged;
+  `regimen.Log`) as it stands when the check-in attaches to its issue. That is
+  when it is logged, for a check-in that names a known issue; a check-in that
+  waited (it named a title no issue had yet) is evaluated when an issue claims
+  it, against the log as it stands then. Either way the hit carries the
+  check-in's own ts and event id;
 - `regimen`: `{"profile", "issue", "event", "regimen"}`: one medication-log
   event (a start, a dose change or a stop), once for each of the profile's
   issues that was active then, with the log after the event.
 
 A hit is keyed by `<rule_id>:<event id>:<issue_id>`, so an acknowledgement
-(`red_flag_acknowledged`, with that `key`) stays attached across rebuilds.
+(`red_flag_acknowledged`, with that `key`) stays attached across rebuilds. An
+acknowledgement counts only under the hit's own profile: the same key logged
+under the other profile acknowledges nothing.
 Nothing here words or interprets anything: the banner text is the rule's own.
 """
 
@@ -60,8 +66,9 @@ def banner(rule_id: str, rules: tuple[Rule, ...] | None = None) -> str | None:
     return next((r.banner for r in (RULES if rules is None else rules) if r.rule_id == rule_id), None)
 
 
-def held(conn: sqlite3.Connection, issue_id: str) -> bool:
-    """Whether an unacknowledged hit holds this issue's differential (M3 calls this before a run)."""
+def held(conn: sqlite3.Connection, profile_id: int, issue_id: str) -> bool:
+    """Whether an unacknowledged hit holds this profile's issue's differential (M3 calls this before a run)."""
     return conn.execute(
-        "SELECT 1 FROM red_flag_hits WHERE issue_id = ? AND acknowledged_at IS NULL LIMIT 1", (issue_id,)
+        "SELECT 1 FROM red_flag_hits WHERE profile_id = ? AND issue_id = ? AND acknowledged_at IS NULL LIMIT 1",
+        (profile_id, issue_id),
     ).fetchone() is not None

@@ -12,7 +12,8 @@ as `inbox/phone/<response_id>.json`:
 `response_id`:
 
 - `checkin`: one `checkin_logged` event (issue, severity, character, stiffness,
-  triggers, helped, notes). M2b reads it;
+  triggers, helped, notes). M2b reads it. An issue of "Other (type it)" takes
+  the title typed in `answers.other_issue`;
 - `new_issue`: one `issue_reported` event (issue, onset, notes). M2b reads it;
 - `med_change`: `answers.change` is `start`, `dose` or `stop`, and becomes
   `regimen_period_started`, `regimen_dose_changed` or `regimen_stopped` (the
@@ -217,6 +218,8 @@ def to_events(resp: dict, items: _Items) -> list[dict]:
     base = {"via": "phone", "response_id": resp["response_id"]}
     if section == "checkin":
         fields = {k: _text(a, k) for k in ("issue", "character", "stiffness", "triggers", "helped", "notes")}
+        if (fields["issue"] or "").casefold() == OTHER:  # "Other (type it)": the title is the typed one
+            fields["issue"] = _text(a, "other_issue")
         return [events.new("checkin_logged", ts, **base, severity=_number(a, "severity", (0, 10)), **fields)]
     if section == "new_issue":
         return [events.new("issue_reported", ts, **base, issue=_text(a, "issue", True), onset=_text(a, "onset"), notes=_text(a, "notes"))]

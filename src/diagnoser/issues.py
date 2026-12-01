@@ -12,12 +12,16 @@ shows at once, before the next `rebuild`.
   its event's (`ev-<hex>` becomes `is-<hex>`). `status` is `active` or `closed`.
   `onset` is `YYYY-MM-DD`, `YYYY-MM` or `YYYY`, so its shape is its precision;
   a phone answer of another shape leaves it unknown (the event keeps the text).
-- **`issue_checkins`** `(id, issue_id, ts, severity_0_10, character, stiffness_min,
+- **`issue_checkins`** `(id, profile_id, issue_id, ts, severity_0_10, character, stiffness_min,
   triggers, relief, function_note, treatment, notes, source, event_id)`, ordered
   by time. `stiffness_min` holds the stiffness only when it is a number of
   minutes; any other phone answer leaves it empty (the event keeps the text).
-- **`issue_history`** `(id, issue_id, ts, change, reason, source)`: the issue's
+- **`issue_history`** `(id, profile_id, issue_id, ts, change, reason, source)`: the issue's
   own timeline: reported, updated, closed, reopened.
+
+An issue is known by `(profile_id, issue_id)`: an event under one profile never
+reaches, renames, closes or acknowledges anything of the other profile's, even
+when it carries the same id or key.
 - **`red_flag_hits`**: what `redflags.RULES` found, with the acknowledgement
   (see `redflags.py`; the rule list is the owner's and empty until supplied).
 
@@ -82,18 +86,20 @@ TIMELINE_SHOWN = 20
 
 SCHEMA = f"""
 CREATE TABLE issues (
-    issue_id TEXT PRIMARY KEY,
+    issue_id TEXT NOT NULL,
     profile_id INTEGER REFERENCES profiles(profile_id),
     title TEXT NOT NULL,
     body_site TEXT,
     onset TEXT,
     status TEXT NOT NULL CHECK (status IN ({", ".join(f"'{s}'" for s in STATUSES)})),
     notes TEXT,
-    source TEXT NOT NULL CHECK (source IN ({", ".join(f"'{s}'" for s in SOURCES)}))
+    source TEXT NOT NULL CHECK (source IN ({", ".join(f"'{s}'" for s in SOURCES)})),
+    PRIMARY KEY (profile_id, issue_id)
 );
 CREATE TABLE issue_checkins (
     id INTEGER PRIMARY KEY,
-    issue_id TEXT NOT NULL REFERENCES issues(issue_id),
+    profile_id INTEGER REFERENCES profiles(profile_id),
+    issue_id TEXT NOT NULL,
     ts TEXT NOT NULL,
     severity_0_10 INTEGER,
     character TEXT,
@@ -108,7 +114,8 @@ CREATE TABLE issue_checkins (
 );
 CREATE TABLE issue_history (
     id INTEGER PRIMARY KEY,
-    issue_id TEXT NOT NULL REFERENCES issues(issue_id),
+    profile_id INTEGER REFERENCES profiles(profile_id),
+    issue_id TEXT NOT NULL,
     ts TEXT NOT NULL,
     change TEXT NOT NULL CHECK (change IN ({", ".join(f"'{c}'" for c in CHANGES)})),
     reason TEXT,
@@ -117,7 +124,7 @@ CREATE TABLE issue_history (
 CREATE TABLE red_flag_hits (
     id INTEGER PRIMARY KEY,
     profile_id INTEGER REFERENCES profiles(profile_id),
-    issue_id TEXT REFERENCES issues(issue_id),
+    issue_id TEXT,
     rule_id TEXT NOT NULL,
     trigger TEXT NOT NULL CHECK (trigger IN ({", ".join(f"'{t}'" for t in redflags.TRIGGERS)})),
     event_id TEXT,
@@ -194,14 +201,15 @@ class Book:
     """The issues so far, replayed from events in time order. The page uses it to check an entry before writing it."""
 
     def __init__(self, rules: tuple[redflags.Rule, ...] | None = None) -> None:
-        self.issues: dict[str, dict] = {}
+        # Keyed by (profile, id): an event under one profile never reaches, or takes the id of, another profile's issue.
+        self.issues: dict[tuple[object, str], dict] = {}
         self.titles: dict[tuple[object, str], str] = {}  # (profile, casefolded title, current or earlier) -> issue_id
         self.checkins: list[dict] = []
         self.history: list[dict] = []
         self.pending: dict[tuple[object, str], list[dict]] = {}  # check-ins naming no issue yet, by (profile, title)
         self.regimen = regimen.Log()
         self.hits: list[dict] = []
-        self.acks: dict[str, str | None] = {}
+        self.acks: dict[tuple[object, str], str | None] = {}  # (profile, hit key) -> when acknowledged
         self.skipped = 0
         self.rules = rules
         self._pos = 0
@@ -221,7 +229,7 @@ class Book:
         if kind == redflags.ACK:
             k = ev.get("key")
             if isinstance(k, str) and k:
-                self.acks.setdefault(k, ev.get("ts"))
+                self.acks.setdefault((profile, k), ev.get("ts"))
             else:
                 self.skipped += 1
             return
@@ -238,8 +246,8 @@ class Book:
             raise Skip("not an issue event")
 
     def _issue(self, profile, ev: dict) -> dict:
-        issue = self.issues.get(str(ev.get("issue_id", "")))
-        if issue is None or issue["profile"] != profile:
+        issue = self.issues.get((profile, str(ev.get("issue_id", ""))))
+        if issue is None:
             raise Skip("the issue isn't on this profile's list")
         return issue
 
@@ -249,7 +257,7 @@ class Book:
             raise Skip("an issue with that title is already on this profile's list")
 
     def _note(self, issue: dict, ev: dict, change: str, reason: str | None = None) -> None:
-        self.history.append({"issue_id": issue["issue_id"], "ts": str(ev.get("ts") or ""), "change": change,
+        self.history.append({"profile": issue["profile"], "issue_id": issue["issue_id"], "ts": str(ev.get("ts") or ""), "change": change,
                              "reason": reason, "source": _source(ev), "pos": self._pos})
 
     def _apply(self, profile, ev: dict) -> None:
@@ -260,7 +268,7 @@ class Book:
                 m = _EVENT_ID.fullmatch(str(ev.get("id", "")))
                 issue_id = f"is-{m.group(1)}" if m else None
             issue_id = str(issue_id or "")
-            if not _ISSUE_ID.fullmatch(issue_id) or issue_id in self.issues:
+            if not _ISSUE_ID.fullmatch(issue_id) or (profile, issue_id) in self.issues:
                 raise Skip("the issue id is malformed or already used")
             title = _text(ev, "issue")
             if not title:
@@ -268,7 +276,7 @@ class Book:
             self._title_free(profile, title)
             issue = {"issue_id": issue_id, "profile": profile, "title": title, "body_site": _text(ev, "body_site"),
                      "onset": _onset(ev), "status": "active", "notes": _text(ev, "notes", NOTE_MAX), "source": _source(ev)}
-            self.issues[issue_id] = issue
+            self.issues[(profile, issue_id)] = issue
             self.titles[(profile, _fold(title))] = issue_id
             self._note(issue, ev, "reported")
             self._claim(profile, title, issue)
@@ -309,7 +317,7 @@ class Book:
                 if not name:
                     raise Skip("the check-in names no issue")
                 found = self.titles.get((profile, _fold(name)))
-                issue = self.issues[found] if found else None
+                issue = self.issues[(profile, found)] if found else None
             c = {
                 "issue_id": None, "name": name, "ts": str(ev.get("ts") or ""),
                 "severity_0_10": _number(ev, "severity", SEVERITY), "character": _text(ev, "character"),
@@ -330,16 +338,17 @@ class Book:
             self._attach(profile, c, issue)
 
     def _attach(self, profile, c: dict, issue: dict) -> None:
-        c["issue_id"] = issue["issue_id"]
+        """Attach a check-in and run the rules on it, against the log as it stands now; a hit carries the check-in's own ts."""
+        c["issue_id"], c["profile"] = issue["issue_id"], profile
         self.checkins.append(c)
         ctx = {"profile": profile, "issue": dict(issue), "checkin": dict(c), "regimen": self.regimen}
         for rule in redflags.evaluate("checkin", ctx, self.rules):
             self._hit(profile, rule, "checkin", c["event_id"], c["ts"], issue["issue_id"])
 
     def _regimen_flags(self, profile, ev: dict) -> None:
-        for issue_id in sorted(self.issues):
-            issue = self.issues[issue_id]
-            if issue["profile"] != profile or issue["status"] != "active":
+        for issue_id in sorted(i for p, i in self.issues if p == profile):
+            issue = self.issues[(profile, issue_id)]
+            if issue["status"] != "active":
                 continue
             ctx = {"profile": profile, "issue": dict(issue), "event": dict(ev), "regimen": self.regimen}
             for rule in redflags.evaluate("regimen", ctx, self.rules):
@@ -359,7 +368,11 @@ class Book:
         return sorted(self.checkins, key=lambda c: (c["ts"], c["pos"]))
 
     def open_hits(self, profile=None) -> list[dict]:
-        return [h for h in self.hits if h["key"] not in self.acks and (profile is None or h["profile"] == profile)]
+        return [h for h in self.hits if (h["profile"], h["key"]) not in self.acks and (profile is None or h["profile"] == profile)]
+
+    def acknowledged(self, hit: dict) -> str | None:
+        """When this hit was acknowledged, by an acknowledgement under its own profile; None if it wasn't."""
+        return self.acks.get((hit["profile"], hit["key"]))
 
 
 def replay(evs: list[tuple[object, dict]], rules: tuple[redflags.Rule, ...] | None = None) -> Book:
@@ -375,7 +388,7 @@ def replay(evs: list[tuple[object, dict]], rules: tuple[redflags.Rule, ...] | No
 
 
 _CHECKIN_COLS = (
-    "issue_id", "ts", "severity_0_10", "character", "stiffness_min", "triggers", "relief", "function_note", "treatment",
+    "profile", "issue_id", "ts", "severity_0_10", "character", "stiffness_min", "triggers", "relief", "function_note", "treatment",
     "notes", "source", "event_id",
 )
 
@@ -387,22 +400,23 @@ def apply(conn: sqlite3.Connection) -> dict[str, int]:
         REPLAY_KINDS,
     ).fetchall()
     book = replay([(pid, json.loads(payload)) for pid, payload in rows])
-    for issue_id in sorted(book.issues):
-        i = book.issues[issue_id]
+    for (profile, issue_id), i in sorted(book.issues.items(), key=lambda kv: (str(kv[0][0]), kv[0][1])):
         conn.execute("INSERT INTO issues VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-                     (issue_id, i["profile"], i["title"], i["body_site"], i["onset"], i["status"], i["notes"], i["source"]))
+                     (issue_id, profile, i["title"], i["body_site"], i["onset"], i["status"], i["notes"], i["source"]))
     checkins = book.ordered_checkins()
+    cols = ", ".join("profile_id" if k == "profile" else k for k in _CHECKIN_COLS)
     for n, c in enumerate(checkins, 1):
         conn.execute(
-            f"INSERT INTO issue_checkins (id, {', '.join(_CHECKIN_COLS)}) VALUES ({', '.join('?' * (len(_CHECKIN_COLS) + 1))})",
+            f"INSERT INTO issue_checkins (id, {cols}) VALUES ({', '.join('?' * (len(_CHECKIN_COLS) + 1))})",
             (n, *(c[k] for k in _CHECKIN_COLS)),
         )
     for n, h in enumerate(book.history, 1):
-        conn.execute("INSERT INTO issue_history VALUES (?, ?, ?, ?, ?, ?)", (n, h["issue_id"], h["ts"], h["change"], h["reason"], h["source"]))
+        conn.execute("INSERT INTO issue_history VALUES (?, ?, ?, ?, ?, ?, ?)",
+                     (n, h["profile"], h["issue_id"], h["ts"], h["change"], h["reason"], h["source"]))
     for n, h in enumerate(book.hits, 1):
         conn.execute(
             "INSERT INTO red_flag_hits VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            (n, h["profile"], h["issue_id"], h["rule_id"], h["trigger"], h["event_id"], h["ts"], h["key"], book.acks.get(h["key"])),
+            (n, h["profile"], h["issue_id"], h["rule_id"], h["trigger"], h["event_id"], h["ts"], h["key"], book.acknowledged(h)),
         )
     return {"issues": len(book.issues), "issue_checkins": len(checkins), "issue_checkins_unmatched": len(book.unmatched),
             "issue_events_skipped": book.skipped, "red_flag_hits": len(book.hits)}
@@ -481,8 +495,8 @@ def act(root: Path, profile: str, form: dict, machine: str) -> str:
         _write(root, book, profile, machine, events.new(redflags.ACK, key=k))
         return "flag_acknowledged"
     issue_id = str(form.get("issue_id") or "")
-    issue = book.issues.get(issue_id)
-    if issue is None or issue["profile"] != profile:
+    issue = book.issues.get((profile, issue_id))
+    if issue is None:
         raise UserError("that issue isn't on this profile's list" if action in ("update", "close", "reopen", "checkin") else "unknown action")
     if action == "update":
         fields = {"title": _form_text(form, "title", required="an issue needs a title"), "body_site": _form_text(form, "body_site"),

@@ -54,6 +54,19 @@ def _ev(kind, ts, **fields):
     return events.new(kind, ts, **fields)
 
 
+def _pid(conn, token):
+    return conn.execute("SELECT profile_id FROM profiles WHERE token = ?", (token,)).fetchone()[0]
+
+
+def _phone(fx, rid, profile, section, answers, at="2026-04-01T10:00:00Z"):
+    """Drop one phone response for `profile` (EMAIL may log for pa and pb) and import it."""
+    inbox = fx.data_root / "inbox" / "phone"
+    inbox.mkdir(parents=True, exist_ok=True)
+    resp = {"version": 1, "response_id": rid, "submitted_at": at, "email": EMAIL, "profile": profile, "section": section, "answers": answers}
+    (inbox / f"{rid}.json").write_text(json.dumps(resp), encoding="utf-8")
+    assert phone.run_import(fx.data_root, "desktop").imported == 1
+
+
 # ---- the page ---------------------------------------------------------------------------
 
 
@@ -86,13 +99,13 @@ def test_close_and_reopen(fx):
     iid = _issue(_book(fx), "Left heel pain")["issue_id"]
     r = _post(c, {"action": "close", "issue_id": iid, "reason": "gone for a month"})
     assert "msg=issue_closed" in r.headers["location"]
-    assert _book(fx).issues[iid]["status"] == "closed"
+    assert _book(fx).issues[("pa", iid)]["status"] == "closed"
     r = _post(c, {"action": "close", "issue_id": iid})
     assert r.status_code == 422 and "already closed" in unescape(r.text)
     r = _post(c, {"action": "reopen", "issue_id": iid, "reason": "back after a long run"})
     assert "msg=issue_reopened" in r.headers["location"]
     book = _book(fx)
-    assert book.issues[iid]["status"] == "active"
+    assert book.issues[("pa", iid)]["status"] == "active"
     assert [h["change"] for h in book.history] == ["reported", "closed", "reopened"]
     r = _post(c, {"action": "reopen", "issue_id": iid})
     assert r.status_code == 422 and "isn't closed" in unescape(r.text)
@@ -107,7 +120,7 @@ def test_update_sets_and_clears_fields_and_keeps_old_titles(fx):
     iid = _issue(_book(fx), "Left heel pain")["issue_id"]
     r = _post(c, {"action": "update", "issue_id": iid, "title": "Left Achilles", "body_site": "", "onset": "2025-02-03", "notes": ""})
     assert "msg=issue_updated" in r.headers["location"]
-    i = _book(fx).issues[iid]
+    i = _book(fx).issues[("pa", iid)]
     assert (i["title"], i["body_site"], i["onset"]) == ("Left Achilles", None, "2025-02-03")
     r = _post(c, {"action": "update", "issue_id": iid, "title": "Left Achilles", "onset": "2025-02-03"})
     assert "msg=unchanged" in r.headers["location"]
@@ -187,7 +200,7 @@ def test_identifiers_in_a_close_reason_are_refused(fx):
     iid = _issue(_book(fx), "Left heel pain")["issue_id"]
     r = _post(c, {"action": "close", "issue_id": iid, "reason": f"seen under {MRN}"})
     assert r.status_code == 422 and "an identifier is in the reason" in unescape(r.text)
-    assert _book(fx).issues[iid]["status"] == "active"
+    assert _book(fx).issues[("pa", iid)]["status"] == "active"
 
 
 def test_post_needs_the_origin_and_a_known_profile(fx):
@@ -218,6 +231,70 @@ def test_profile_isolation(fx):
     conn, counts = _cache(fx)
     assert counts["issue_checkins"] == 0 and counts["issue_events_skipped"] == 1
     assert conn.execute("SELECT p.token FROM issues i JOIN profiles p USING (profile_id)").fetchall() == [("pa",)]
+
+
+def test_a_forged_report_under_the_other_profile_keeps_the_first_profiles_issue(fx):
+    """pb reusing pa's id, even earlier in time, gets its own issue; pa's issue and its check-ins stay pa's."""
+    root = fx.data_root
+    iid = "is-00000000000000f1"
+    events.append(root, "pa", "desktop", _ev(issues.REPORTED, "2026-01-02T00:00:00Z", issue_id=iid, issue="Left heel pain"))
+    events.append(root, "pa", "desktop", _ev(issues.CHECKIN, "2026-01-03T00:00:00Z", issue_id=iid, severity=4))
+    events.append(root, "pb", "desktop", _ev(issues.REPORTED, "2026-01-01T00:00:00Z", issue_id=iid, issue="Forged"))
+    events.append(root, "pb", "desktop", _ev(issues.CLOSED, "2026-01-04T00:00:00Z", issue_id=iid))
+    conn, counts = _cache(fx)
+    assert counts["issue_events_skipped"] == 0
+    got = conn.execute("SELECT p.token, i.title, i.status FROM issues i JOIN profiles p USING (profile_id) ORDER BY p.token").fetchall()
+    assert got == [("pa", "Left heel pain", "active"), ("pb", "Forged", "closed")]
+    assert conn.execute("SELECT p.token, c.severity_0_10 FROM issue_checkins c JOIN profiles p USING (profile_id)").fetchall() == [("pa", 4)]
+    s = brief.assemble(conn, "pa", today="2026-12-01")["sections"]["issues"]
+    assert [(r["title"], r["severities"]) for r in s["rows"]] == [("Left heel pain", [4])]
+    assert _book(fx).issues[("pa", iid)]["title"] == "Left heel pain"
+
+
+def test_a_phone_checkin_under_the_other_profile_naming_a_title_stays_unmatched(fx):
+    _create(_client(fx), title="Left heel pain")
+    _phone(fx, "r-201", "pb", "checkin", {"issue": "Left heel pain", "severity": "5"})
+    assert _book(fx).checkins == [] and [u["name"] for u in _book(fx, "pb").unmatched] == ["Left heel pain"]
+    conn, counts = _cache(fx)
+    assert (counts["issue_checkins"], counts["issue_checkins_unmatched"]) == (0, 1)
+
+
+def test_a_phone_checkin_with_a_typed_issue_title(fx):
+    _create(_client(fx), title="Left heel pain")
+    _phone(fx, "r-202", "pa", "checkin", {"issue": "Other (type it)", "other_issue": "left heel pain", "severity": "2"})
+    _phone(fx, "r-203", "pa", "checkin", {"issue": "Other (type it)", "other_issue": "Right wrist", "severity": "3"},
+           at="2026-04-02T10:00:00Z")
+    book = _book(fx)
+    assert [c["severity_0_10"] for c in book.checkins] == [2]
+    assert [u["name"] for u in book.unmatched] == ["Right wrist"]
+
+
+def test_a_waiting_checkin_attaches_when_an_issue_is_renamed_to_its_title(fx):
+    c = _client(fx)
+    _phone(fx, "r-204", "pa", "checkin", {"issue": "Right knee", "severity": "6"})
+    _create(c, title="Knee")
+    iid = _issue(_book(fx), "Knee")["issue_id"]
+    assert _book(fx).checkins == []
+    r = _post(c, {"action": "update", "issue_id": iid, "title": "Right knee"})
+    assert "msg=issue_updated" in r.headers["location"]
+    book = _book(fx)
+    assert [(ck["issue_id"], ck["severity_0_10"]) for ck in book.checkins] == [(iid, 6)] and book.unmatched == []
+    conn, counts = _cache(fx)
+    assert (counts["issue_checkins"], counts["issue_checkins_unmatched"]) == (1, 0)
+
+
+def test_the_rebuild_command_prints_issue_counts_only(fx, run):
+    c = _client(fx)
+    _create(c, title="Synthetic heel title", body_site="left heel", notes="synthetic private note")
+    iid = _issue(_book(fx), "Synthetic heel title")["issue_id"]
+    _post(c, {"action": "checkin", "issue_id": iid, "severity": "3", "character": "synthetic character"})
+    _phone(fx, "r-205", "pa", "checkin", {"issue": "Synthetic waiting title", "severity": "1"})
+    code, out, err = run(fx.ctx, "rebuild")
+    assert code == 0, err
+    assert "Issues: 1 issue(s), 1 check-in(s), 1 check-in(s) naming no issue." in out
+    for leak in ("Synthetic heel title", "Synthetic waiting title", "left heel", "synthetic private note", "synthetic character",
+                 iid, SPOUSE, MRN, SSN, EMAIL):
+        assert leak not in out and leak not in err
 
 
 def test_no_cli_path_writes_issues():
@@ -288,7 +365,7 @@ def test_events_that_dont_fit_are_skipped_and_counted(fx):
     ):
         events.append(root, "pa", "desktop", ev)
     book = _book(fx)
-    assert book.skipped == 7 and list(book.issues) == [iid] and book.checkins == []
+    assert book.skipped == 7 and list(book.issues) == [("pa", iid)] and book.checkins == []
     assert "7 entries in the event files" in _client(fx).get("/issues").text
 
 
@@ -323,15 +400,34 @@ def test_a_rule_hit_shows_a_banner_until_acknowledged(fx, monkeypatch):
     page = c.get("/issues").text
     assert page.count("Synthetic banner text.") == 1
     conn, counts = _cache(fx)
-    assert counts["red_flag_hits"] == 1 and redflags.held(conn, iid)
+    assert counts["red_flag_hits"] == 1 and redflags.held(conn, _pid(conn, "pa"), iid)
     (key,) = [h["key"] for h in _book(fx).open_hits("pa")]
     assert _post(c, {"action": "ack", "key": key}, profile="pb").status_code == 422  # not pb's flag
     r = _post(c, {"action": "ack", "key": key})
     assert "msg=flag_acknowledged" in r.headers["location"]
     assert "Synthetic banner text." not in c.get("/issues").text
     conn, _ = _cache(fx)
-    assert not redflags.held(conn, iid)
+    assert not redflags.held(conn, _pid(conn, "pa"), iid)
     assert conn.execute("SELECT acknowledged_at IS NOT NULL FROM red_flag_hits").fetchall() == [(1,)]
+
+
+def test_an_acknowledgement_under_the_other_profile_acknowledges_nothing(fx, monkeypatch):
+    monkeypatch.setattr(redflags, "RULES", (SYNTHETIC,))
+    c = _client(fx)
+    _create(c)
+    iid = _issue(_book(fx), "Left heel pain")["issue_id"]
+    _post(c, {"action": "checkin", "issue_id": iid, "character": "synthetic-trigger"})
+    (key,) = [h["key"] for h in _book(fx).open_hits("pa")]
+    # A forged acknowledgement written straight into pb's events, with pa's key.
+    events.append(fx.data_root, "pb", "desktop", _ev(redflags.ACK, "2099-01-01T00:00:00Z", key=key))
+    assert [h["key"] for h in _book(fx).open_hits("pa")] == [key]
+    assert "Synthetic banner text." in c.get("/issues").text
+    conn, _ = _cache(fx)
+    assert redflags.held(conn, _pid(conn, "pa"), iid)
+    assert conn.execute("SELECT acknowledged_at FROM red_flag_hits").fetchall() == [(None,)]
+    # The cache replays both profiles together; the forged acknowledgement still only counts for pb.
+    book = issues.replay([(p, ev) for p, ev in events.read(fx.data_root, issues.REPLAY_KINDS)])
+    assert [h["key"] for h in book.open_hits("pa")] == [key]
 
 
 def test_a_medication_change_runs_the_rules_for_each_active_issue(fx, monkeypatch):
@@ -386,4 +482,4 @@ def test_phone_checkins_and_reports_flow_into_the_cache(fx):
     conn, counts = _cache(fx)
     assert counts["issues"] == 1 and counts["issue_checkins"] == 1
     assert conn.execute("SELECT i.title, i.onset, c.severity_0_10, c.stiffness_min, c.relief, c.source "
-                        "FROM issue_checkins c JOIN issues i USING (issue_id)").fetchone() == ("Left shin", "2026-03-20", 3, 15, "rest", "phone")
+                        "FROM issue_checkins c JOIN issues i USING (profile_id, issue_id)").fetchone() == ("Left shin", "2026-03-20", 3, 15, "rest", "phone")
