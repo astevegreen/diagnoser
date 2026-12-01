@@ -1,0 +1,193 @@
+"""Dropping one row of a verified document on the page (an owner decision, PLAN §4.5).
+
+A row that is wrong (a stray line the OCR picked up, a row that isn't a result)
+can be dropped from a verified document without a correction. The page appends
+a `row_dropped` event naming the row as the owner's other decisions do: by its
+document and position in the verified file, `{"doc_id", "table", "row"}`,
+because cache ids change on every rebuild. `rebuild` leaves each dropped row out
+of the cache. The verified file keeps the row, so the owner can restore it: a
+`row_dropped` event with `status: restored`; the last event per row wins.
+
+**Positions.** The owner's other decisions (de-dup decisions, follow-up
+closures, medication answers) name rows as the cache numbers them, and the
+cache skips dropped rows. So a drop or a restore that would renumber a row one
+of those decisions names is refused, the same rule a correction follows
+(`review._check_pins`), and a correction counts each dropped row as a pinned
+row (`review.pinned_rows`), since dropping an earlier row there would move the
+drop. While a document is open for a correction, its rows are dropped on the
+review screen instead (the Drop box), so this refuses.
+
+The event holds no free text: a doc_id, a table name, a position and a status.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import sqlite3
+from pathlib import Path
+
+from diagnoser import events, review
+from diagnoser.errors import UserError
+from diagnoser.layout import DOC_ID, PROFILE
+from diagnoser.records import RECORD_COLUMNS
+
+KIND = "row_dropped"
+STATUSES = ("dropped", "restored")
+TABLES = tuple(RECORD_COLUMNS)
+LAB_LABELS = {"analyte_raw": "Test", "value_raw": "Value", "unit_raw": "Unit", "ref_text": "Range", "flag": "Flag", "collected_at": "Collected"}
+_NOT_LISTED = "that row isn't one the page listed"
+
+
+def _target(ev: dict) -> tuple[str, str, int] | None:
+    """(doc_id, table, row) for a well-formed event, else None."""
+    doc_id, table, row = ev.get("doc_id"), ev.get("table"), ev.get("row")
+    if not (isinstance(doc_id, str) and re.fullmatch(DOC_ID, doc_id)) or table not in TABLES:
+        return None
+    if isinstance(row, bool) or not isinstance(row, int) or row < 0 or ev.get("status") not in STATUSES:
+        return None
+    return doc_id, table, row
+
+
+def _fold(evs) -> dict[str, dict[str, set[int]]]:
+    """doc_id -> table -> the rows dropped, from events in order (the last per row wins)."""
+    last: dict[tuple[str, str, int], str] = {}
+    for ev in evs:
+        target = _target(ev)
+        if target:
+            last[target] = ev["status"]
+    out: dict[str, dict[str, set[int]]] = {}
+    for (doc_id, table, row), status in last.items():
+        if status == "dropped":
+            out.setdefault(doc_id, {}).setdefault(table, set()).add(row)
+    return out
+
+
+def dropped(root: Path, profile: str, doc_id: str) -> dict[str, set[int]]:
+    """table -> the rows of this document the profile's event files drop, including any since the last rebuild."""
+    return _fold(ev for _who, ev in events.read(root, (KIND,), profile)).get(doc_id, {})
+
+
+def from_cache(conn: sqlite3.Connection) -> dict[tuple[int, str], dict[str, set[int]]]:
+    """(profile_id, doc_id) -> table -> dropped rows, from the events already in the cache, in rebuild's order.
+
+    An event counts only for its own profile's documents; one in a folder no profile owns counts for none."""
+    by_profile: dict[int, list[dict]] = {}
+    rows = conn.execute("SELECT profile_id, payload FROM events WHERE kind = ? ORDER BY ts, day, machine, seq, id", (KIND,))
+    for profile_id, payload in rows:
+        if profile_id is not None:
+            by_profile.setdefault(profile_id, []).append(json.loads(payload))
+    return {(pid, doc_id): tables for pid, evs in by_profile.items() for doc_id, tables in _fold(evs).items()}
+
+
+def without(record: dict, drops: dict[str, set[int]]) -> dict:
+    """The verified record with the dropped rows left out (a copy; the file is untouched)."""
+    if not drops:
+        return record
+    out = dict(record)
+    for table, rows in drops.items():
+        if isinstance(out.get(table), list):
+            out[table] = [item for i, item in enumerate(out[table]) if i not in rows]
+    return out
+
+
+def cache_row(row: int, gone: set[int]) -> int:
+    """A kept row's position as the cache numbers it: its place in the file less the dropped rows before it."""
+    return row - sum(1 for d in gone if d < row)
+
+
+def file_row(position: int, gone: set[int]) -> int:
+    """The file position of the row the cache numbers `position`: the inverse of `cache_row`."""
+    row = position
+    for d in sorted(gone):
+        if d <= row:
+            row += 1
+        else:
+            break
+    return row
+
+
+def _heading(table: str) -> str:
+    return "Lab results" if table == "lab_results" else review.OTHER_TABLES[table][1]
+
+
+def _verified(root: Path, profile: str, doc_id: str) -> dict:
+    if not (re.fullmatch(PROFILE, profile or "") and re.fullmatch(DOC_ID, doc_id or "")):
+        raise UserError(f"document {doc_id} isn't verified")
+    rec = review._read_verified(review.verified_path(root, profile, doc_id), doc_id)
+    for table in TABLES:
+        if not isinstance(rec.get(table, []), list):
+            raise UserError(f"document {doc_id}'s `{table}` isn't a list")
+    return rec
+
+
+def _reopened(root: Path, profile: str, doc_id: str) -> bool:
+    try:
+        return json.loads(review.staging_path(root, profile, doc_id).read_text(encoding="utf-8")).get("status") == review.REOPENED
+    except (OSError, ValueError, AttributeError):
+        return False
+
+
+def page_model(root: Path, profile: str, doc_id: str) -> dict:
+    """What the rows screen shows: every row of the verified document, each marked dropped or not."""
+    rec = _verified(root, profile, doc_id)
+    gone = dropped(root, profile, doc_id)
+    tables = []
+    for table, (_prefix, fields) in review._tables().items():
+        items = rec.get(table) or []
+        if not items:
+            continue
+        labels = LAB_LABELS if table == "lab_results" else review.FIELD_LABELS
+        tables.append({
+            "table": table, "heading": _heading(table), "labels": [labels.get(f, f) for f in fields],
+            "rows": [
+                {"i": i, "page": item.get("page") if isinstance(item, dict) else None,
+                 "cells": [str((item.get(f) if isinstance(item, dict) else None) or "") for f in fields],
+                 "dropped": i in gone.get(table, set())}
+                for i, item in enumerate(items)
+            ],
+        })
+    return {
+        "profile": profile, "doc_id": doc_id, "doc_date": rec.get("doc_date"), "doc_type": rec.get("doc_type"),
+        "revision": rec.get("revision", 1), "reopened": _reopened(root, profile, doc_id), "tables": tables,
+    }
+
+
+def act(root: Path, profile: str, doc_id: str, form: dict[str, str], machine: str, now: str | None = None) -> str:
+    """Drop or restore one row from the page's form. Returns the page message: row_dropped, row_restored or unchanged.
+
+    A second submit of the same choice changes nothing and appends nothing."""
+    action, table = form.get("action", ""), form.get("table", "")
+    try:
+        row = int(form.get("row", ""))
+    except ValueError:
+        raise UserError(_NOT_LISTED) from None
+    if action not in ("drop", "restore") or table not in TABLES or row < 0:
+        raise UserError(_NOT_LISTED)
+    rec = _verified(root, profile, doc_id)
+    if row >= len(rec.get(table, [])):
+        raise UserError(_NOT_LISTED)
+    if _reopened(root, profile, doc_id):
+        raise UserError(f"document {doc_id} is open for a correction; tick Drop on the review screen, or verify the correction first")
+    gone = dropped(root, profile, doc_id).get(table, set())
+    drop = action == "drop"
+    if (row in gone) == drop:
+        return "unchanged"
+    # Rows after this one move by one in the cache's numbering, so no decision may name one of them (or this one).
+    at = cache_row(row, gone - {row})
+    named = review.decision_rows(root, profile, doc_id).get(table, {})
+    moved = sorted(p for p in named if p >= at)
+    if moved:
+        counts: dict[str, int] = {}
+        for p in moved:
+            for k in named[p]:
+                counts[k] = counts.get(k, 0) + 1
+        what = ", ".join(f"{n} {review.PIN_KINDS[k]}(s)" for k, n in sorted(counts.items()))
+        heading = _heading(table).lower()
+        raise UserError(
+            f"{'dropping' if drop else 'restoring'} {heading} row {row + 1} would move your decisions ({what}) that name "
+            f"{heading} row(s) {', '.join(str(file_row(p, gone) + 1) for p in moved)} by position; it is left as it was"
+        )
+    events.append(root, profile, machine, events.new(KIND, now, doc_id=doc_id, table=table, row=row,
+                                                       status="dropped" if drop else "restored"))
+    return "row_dropped" if drop else "row_restored"
