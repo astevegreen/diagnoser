@@ -8,6 +8,7 @@ from conftest import confirm_settings
 from fastapi.testclient import TestClient
 
 from diagnoser import events, reconcile, regimen, rxnorm
+from diagnoser.fixtures import OWNER, SSN
 from diagnoser.rebuild import build
 from diagnoser.serve.app import ServeState, create_app
 
@@ -219,6 +220,22 @@ def test_add_from_a_mention_writes_the_item_and_the_answer(pfx):
     assert (log.open[new]["start_date"], log.open[new]["source"]) == ("2026-01", "reconciled")
     (ev,) = [e for _, e in events.read(pfx.data_root, (reconcile.ANSWERED,), "pa")]
     assert (ev["action"], ev["item_id"]) == ("add", new)
+
+
+@pytest.mark.parametrize("data", [
+    {"action": "reconcile_add", "key": "unlogged_mention:pa:omeprazole 20 mg", "name": f"Omeprazole for {OWNER}", "item_kind": "otc"},
+    {"action": "reconcile_add", "key": "unlogged_mention:pa:omeprazole 20 mg", "name": "Omeprazole", "item_kind": "otc",
+     "ingredients": f"Omeprazole, {SSN}"},
+    {"action": "reconcile_add", "key": "unlogged_mention:pa:omeprazole 20 mg", "name": "Omeprazole", "item_kind": "otc",
+     "date": "2026-01", "reason": f"from {OWNER}"},
+    {"action": "reconcile_dismiss", "key": "dose_mismatch:a000000000000001:1:it-00000000000000a1", "reason": f"ask {OWNER}"},
+])
+def test_an_identifier_typed_into_a_reconcile_answer_is_refused(pfx, data):
+    kinds = (*regimen.EVENT_KINDS, reconcile.ANSWERED)
+    before = events.read(pfx.data_root, kinds)
+    r = _post(_client(pfx), data)
+    assert r.status_code == 422 and "an identifier is in what you typed" in r.text
+    assert events.read(pfx.data_root, kinds) == before
 
 
 def test_link_needs_an_item_of_this_profile(pfx):

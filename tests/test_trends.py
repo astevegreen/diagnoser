@@ -206,6 +206,14 @@ def test_the_chart_route_sends_its_own_policy(tfx):
     assert r.headers["content-security-policy"] == trends.chart_csp(r.text)
 
 
+def test_a_chart_that_fails_its_script_check_is_refused_not_a_500(tfx, monkeypatch):
+    real = trends.chart_html
+    monkeypatch.setattr(trends, "chart_html", lambda *a: real(*a).replace("</body>", "<script>alert(1)</script></body>", 1))
+    r = _client(tfx).get(f"/trends/pa/{A1C}.html")
+    assert r.status_code == 422 and "script check" in r.text and "alert(1)" not in r.text
+    assert r.headers["content-security-policy"] == CSP
+
+
 @pytest.mark.parametrize("path", ["/trends/pa/4548.html", "/trends/PA/4548-4.html", "/trends/pa/0000-0.html", "/trends/pb/4548-4.html",
                                   "/trends/pa/..%2F4548-4.html"])
 def test_a_chart_that_isnt_there_is_404(tfx, path):

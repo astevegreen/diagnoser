@@ -103,6 +103,13 @@ def test_opening_the_screen_writes_nothing(rfx):
     assert files() == before
 
 
+def test_a_failed_reopen_leaves_no_lock(rfx):
+    doc, c = _doc(rfx), _client(rfx)
+    r = c.post(f"/review/pa/{doc}/reopen", headers=POST)  # staged, not verified: nothing to reopen
+    assert r.status_code == 303 and r.headers["location"] == "/trends?profile=pa&msg=noreopen"
+    assert not verifylock.lock_path(rfx.data_root).exists()
+
+
 def test_the_warning_never_blocks_a_verify(rfx):
     doc, c = _doc(rfx), _client(rfx)
     verifylock.hold(rfx.data_root, "laptop")
