@@ -16,8 +16,9 @@ The owner answers each name (§4.5: owner-only, so there is no CLI path):
   `rebuild` loads it as any other log event. The batch is checked against the
   log first (`regimen.replay`): if it would make the replay skip an entry,
   nothing is written and the page says why;
-- **dismiss** it: one `phone_dismissed` event (`name`, `entries`: the queued
-  event ids, an optional `reason`) sets those entries aside. Aliases are left
+- **dismiss** it: one `phone_dismissed` event (`entries`: the queued event
+  ids, and an optional `reason` the scrubber has checked; never the typed
+  name) sets those entries aside. Aliases are left
   alone, so the same name sent again later is queued again. A confirm-list
   entry is one answer, so dismissing any of its names sets the whole entry
   aside.
@@ -31,6 +32,7 @@ and a name before it is saved as an alias, pass `Scrubber.survivors`.
 
 from __future__ import annotations
 
+import math
 from pathlib import Path
 
 from diagnoser import events, medications, phone, regimen
@@ -96,11 +98,15 @@ def _resolved(ev: dict, profile: str, items: phone._Items, key: str, item_id: st
     return events.new(kind, ev.get("ts"), **base, item_id=item, resolves=ev["id"])
 
 
-def _fits(root: Path, profile: str, batch: list[dict]) -> None:
-    """Raise UserError when the batch, placed at its times, would make the replay skip an entry."""
-    existing = events.read(root, regimen.EVENT_KINDS, profile)
-    before = regimen.replay(existing).skipped
-    trial = sorted([*existing, *((profile, ev) for ev in batch)], key=lambda pe: str(pe[1].get("ts", "")))  # stable
+def _fits(root: Path, profile: str, batch: list[dict], machine: str) -> None:
+    """Raise UserError when the batch, placed where rebuild will order it, would make the replay skip an entry.
+
+    Rebuild orders by (ts, day, machine, seq): each new event goes at the end of this machine's file for its
+    day, so it sorts after every line already there with the same time; the sort is stable for the batch's own order."""
+    existing = events.read_keyed(root, regimen.EVENT_KINDS, profile)
+    before = regimen.replay([(who, ev) for _k, who, ev in existing]).skipped
+    added = [((str(ev.get("ts", "")), str(ev.get("ts", ""))[:10], machine, math.inf, profile), profile, ev) for ev in batch]
+    trial = [(who, ev) for _k, who, ev in sorted([*existing, *added], key=lambda o: o[0])]
     log, reason = regimen.Log(), None
     for p, ev in trial:
         if reason is None and any(ev is b for b in batch):
@@ -136,7 +142,7 @@ def map_name(root: Path, profile: str, key: str, item_id: str, machine: str) -> 
     items.aliases.setdefault(profile, {})[key] = item_id  # as it will be once saved
     holding = [ev for ev in _open_entries(root, profile) if key in {phone.fold(n) for n in _all_names(ev)}]
     batch = [b for b in (_resolved(ev, profile, items, key, item_id) for ev in holding) if b is not None]
-    _fits(root, profile, batch)
+    _fits(root, profile, batch, machine)
     phone.save_alias(root, profile, key, item_id)
     for ev in batch:  # each carries `resolves`, so a retry after a failure part-way writes only the rest
         events.append(root, profile, machine, ev)
@@ -154,7 +160,7 @@ def dismiss(root: Path, profile: str, key: str, reason: str | None, machine: str
     ids = sorted(ev["id"] for ev in _open_entries(root, profile) if key in {phone.fold(n) for n in _names(ev, items, profile)})
     if not ids:
         return "unchanged"
-    events.append(root, profile, machine, events.new(DISMISSED, name=key, entries=ids, reason=reason))
+    events.append(root, profile, machine, events.new(DISMISSED, entries=ids, reason=reason))
     return "phone_dismissed"
 
 
