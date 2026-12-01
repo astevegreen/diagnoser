@@ -142,6 +142,43 @@ def test_a_script_with_a_source_is_refused():
         trends.script_hashes('<html><script src="https://example.invalid/x.js"></script></html>')
 
 
+HOSTILE = "</script><script>alert(1)</script>"
+
+
+def _hostile_rows():
+    """One synthetic point whose printed name tries to close Plotly's script and open its own."""
+    return [{"day": "2024-01-01", "value_std": 5.1, "comparator": None, "ref_low_std": 4.0, "ref_high_std": 5.6,
+             "analyte_raw": HOSTILE, "unit_std": "%", "doc_id": "d000000000000001", "source_kind": "digital", "doc_type": "lab"}]
+
+
+def test_a_hostile_printed_name_stays_inert(conn):
+    plain = trends.script_hashes(trends.chart_html(A1C, trends.series(conn, "pa", A1C)))
+    html = trends.chart_html(A1C, _hostile_rows())
+    hashes = trends.script_hashes(html)
+    assert len(hashes) == len(plain) == 2  # the library and Plotly's one inline script, as for any chart
+    assert len(re.findall(r"<script\b", html, re.I)) == 2 and html.count("</script>") == 2
+    assert HOSTILE not in html and "alert(1)" in html  # present only escaped, inside the figure JSON or the title
+    alone = "'sha256-" + base64.b64encode(hashlib.sha256(b"alert(1)").digest()).decode() + "'"
+    assert alone not in trends.chart_csp(html)
+
+
+def test_a_chart_whose_json_escaping_failed_is_refused(monkeypatch):
+    import plotly.io._json as pjson
+
+    monkeypatch.setattr(pjson, "_safe", lambda s, _swap: s)  # as if Plotly stopped escaping `<`, `>` and `/`
+    html = trends.chart_html(A1C, _hostile_rows())
+    assert "<script>alert(1)</script>" in html  # the injected script is really there...
+    with pytest.raises(ValueError):
+        trends.chart_csp(html)  # ...and the chart gets no policy that would run it
+
+
+@pytest.mark.parametrize("extra", ["<script>alert(1)</script>", "<SCRIPT>alert(1)</SCRIPT>", "<script >x</script>"])
+def test_a_script_beyond_plotlys_own_is_refused(conn, extra):
+    html = trends.chart_html(A1C, trends.series(conn, "pa", A1C))
+    with pytest.raises(ValueError):
+        trends.script_hashes(html.replace("</body>", extra + "</body>", 1))
+
+
 # ---- the page ----------------------------------------------------------------------
 
 
