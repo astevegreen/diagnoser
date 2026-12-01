@@ -148,6 +148,28 @@ def test_open_loops_are_deterministic_whatever_the_insert_order(conn):
         other.close()
 
 
+def test_a_document_on_the_same_day_or_within_a_month_only_date_is_not_later(conn):
+    _doc(conn, "a000000000000007", 1, "2024-02-01")  # the follow-ups' own day
+    _doc(conn, "a000000000000008", 1, "2024-02")  # a month that holds that day
+    _doc(conn, "a000000000000010", 1, "2024-03", "clinic_note")  # a follow-up's document dated to the month only
+    _doc(conn, "a000000000000011", 1, "2024-03")
+    _doc(conn, "a000000000000012", 1, "2024-03-20")
+    _doc(conn, "a000000000000013", 1, "2024-04")
+    _doc(conn, "a000000000000014", 1, "2024-02-01T09:30")  # the follow-ups' own day, with a time
+    later = [d["doc_id"] for d in followups.later_documents(conn, "pa", "a000000000000002")]
+    assert not {"a000000000000007", "a000000000000008", "a000000000000014"} & set(later) and "a000000000000003" in later
+    later = [d["doc_id"] for d in followups.later_documents(conn, "pa", "a000000000000010")]
+    assert "a000000000000011" not in later and "a000000000000012" not in later
+    assert later[:2] == ["a000000000000013", "a000000000000003"]
+
+
+def test_a_two_letter_test_name_matches_by_code_only(conn):
+    _lab(conn, "a000000000000004", "PT", "5902-2")
+    _lab(conn, "a000000000000004", "Na", None)
+    assert followups.suggest(conn, "pa", "a000000000000002", "PT session and Na intake next visit.") == []
+    assert _ids(followups.suggest(conn, "pa", "a000000000000002", "Repeat 5902-2.")) == ["a000000000000004"]
+
+
 def test_the_other_profile_has_no_open_loops(conn):
     assert followups.open_loops(conn, "pb", TODAY) == []
 
@@ -180,3 +202,16 @@ def test_the_page_marks_the_suggestion_and_preselects_it(pfx):
     assert "d000000000000001" not in form  # an earlier TSH result is no answer
     lipid = page.split("Repeat the lipid panel in six months.", 1)[1].split("</form>", 1)[0]
     assert "Suggested:" not in lipid and " selected" not in lipid  # no term table, so nothing suggested
+
+
+def test_dismissing_with_the_preselected_answer_records_no_answer(pfx):
+    vendor = sha256_file(pfx.files["digital"])[:16]
+    client = TestClient(create_app(ServeState(ctx=pfx.ctx, port=PORT, mode="fixtures")), base_url=ORIGIN, follow_redirects=False)
+    form = {"doc_id": ASKS, "row": "0", "status": "dismissed", "closed_by_doc": vendor}
+    assert client.post("/trends/pa/follow-up", data=form, headers={"Origin": ORIGIN}).status_code == 303
+    run_rebuild(pfx.ctx, pfx.cfg)
+    db = sqlite3.connect(pfx.ctx.cache_db)
+    try:
+        assert db.execute("SELECT status, closed_by_doc, reason FROM follow_ups WHERE doc_id = ?", (ASKS,)).fetchone() == ("dismissed", None, None)
+    finally:
+        db.close()

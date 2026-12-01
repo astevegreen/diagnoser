@@ -41,7 +41,7 @@
 <section id="follow-ups">
   <h2>Open follow-ups</h2>
   {% if follow_ups %}
-  <p class="muted">Close a follow-up once it is done, naming the later document that answered it if there is one, or dismiss it. A suggested document is one that reports a test, or an imaging study, the follow-up names; it is only a suggestion, and the first one is chosen in the list for you to check.</p>
+  <p class="muted">Close a follow-up once it is done, naming the later document that answered it if there is one, or dismiss it. A suggested document is one that reports a test, or an imaging study, the follow-up names; it is only a suggestion, and the first one is chosen in the list for you to check. Dismiss ignores the list.</p>
   {% for f in follow_ups %}
   {% set suggested = (f.suggested or []) | map(attribute="doc_id") | list %}
   <form method="post" action="/trends/{{ profile }}/follow-up" class="fuclose">

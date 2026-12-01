@@ -78,17 +78,23 @@ def closed_in_files(root: Path, profile: str) -> set[tuple[str, int]]:
 
 
 def later_documents(conn: sqlite3.Connection, profile: str, doc_id: str) -> list[dict]:
-    """The profile's documents dated after the follow-up's own document, oldest first: the "answered by" choices."""
+    """The profile's documents dated after the follow-up's own document, oldest first: the "answered by" choices.
+
+    A date known only to the month or year is a span: a document whose date falls inside the
+    follow-up's date (or the follow-up's inside the document's), one being a prefix of the other,
+    isn't later, so the same day or month never counts."""
+    own = conn.execute("SELECT doc_date FROM documents WHERE doc_id = ?", (doc_id,)).fetchone()
+    own = (own[0] if own else None) or ""
     rows = conn.execute(
         """
         SELECT d.doc_id, d.doc_date, d.doc_type FROM documents d JOIN profiles p USING (profile_id)
-        WHERE p.token = ? AND d.doc_id != ? AND d.doc_date IS NOT NULL AND d.doc_date != ''
-          AND d.doc_date > COALESCE((SELECT doc_date FROM documents WHERE doc_id = ?), '')
+        WHERE p.token = ? AND d.doc_id != ? AND d.doc_date IS NOT NULL AND d.doc_date != '' AND d.doc_date > ?
         ORDER BY d.doc_date, d.doc_id
         """,
-        (profile, doc_id, doc_id),
+        (profile, doc_id, own),
     ).fetchall()
-    return [{"doc_id": r[0], "doc_date": r[1], "doc_type": r[2]} for r in rows]
+    return [{"doc_id": r[0], "doc_date": r[1], "doc_type": r[2]} for r in rows
+            if not own or not (r[1].startswith(own) or own.startswith(r[1]))]
 
 
 def close(root: Path, conn: sqlite3.Connection, profile: str, form: dict[str, str], machine: str, now: str | None = None) -> dict:
@@ -110,7 +116,7 @@ def close(root: Path, conn: sqlite3.Connection, profile: str, form: dict[str, st
     ).fetchone()
     if found is None or found[0] != "open" or (doc_id, row) in closed_in_files(root, profile):
         raise UserError("that follow-up isn't one the page listed")
-    by = form.get("closed_by_doc", "").strip()
+    by = form.get("closed_by_doc", "").strip() if status == "closed" else ""  # a dismissal names no answer
     if by and by not in {d["doc_id"] for d in later_documents(conn, profile, doc_id)}:
         raise UserError("the answering document must be one of this profile's later documents")
     reason = " ".join(form.get("reason", "").split())
@@ -142,10 +148,15 @@ def _words(text: str | None) -> str:
     return f" {' '.join(re.sub(r'[^0-9a-z]+', ' ', (text or '').casefold()).split())} "
 
 
-def _named(words: str, phrase: str | None) -> bool:
-    """Whether `phrase` appears in `words` (made by `_words`) as whole words; a phrase under two characters never does."""
+def _named(words: str, phrase: str | None, shortest: int = 2) -> bool:
+    """Whether `phrase` appears in `words` (made by `_words`) as whole words; a phrase under `shortest`
+    characters never does."""
     p = _words(phrase)
-    return len(p.strip()) >= 2 and p in words
+    return len(p.strip()) >= shortest and p in words
+
+
+# A printed test name this short is often an ordinary word too ("PT", "Na", "CA"); such a test matches by code only.
+MIN_TEST_NAME = 3
 
 
 def _day(value: str | None) -> date | None:
@@ -191,7 +202,8 @@ def suggest(conn: sqlite3.Connection, profile: str, doc_id: str, text: str, due_
       names a code by writing it, by writing the printed name of any of the profile's
       results that carry that code (so "repeat TSH" names TSH's code, and a later
       result printed under another name with that code still matches), or by a term
-      in `TERMS`. A result with no code matches by its printed name alone.
+      in `TERMS`. A result with no code matches by its printed name alone. A printed name
+      under `MIN_TEST_NAME` characters never matches (it is often an ordinary word).
     - **an imaging study:** one whose modality or region the follow-up names.
 
     The score is the number of distinct things matched: each LOINC code, each
@@ -209,7 +221,7 @@ def suggest(conn: sqlite3.Connection, profile: str, doc_id: str, text: str, due_
     labs, imaging = records if records is not None else _profile_records(conn, profile)
     words = _words(text)
     codes = set(_LOINC_IN_TEXT.findall(text or ""))
-    codes |= {code for _doc, code, name in labs if code and _named(words, name)}
+    codes |= {code for _doc, code, name in labs if code and _named(words, name, MIN_TEST_NAME)}
     codes |= {code for term, cs in TERMS.items() if _named(words, term) for code in cs}
     due = _day(due_by)
     out = []
@@ -221,7 +233,7 @@ def suggest(conn: sqlite3.Connection, profile: str, doc_id: str, text: str, due_
             if code and code in codes:
                 matched.add(code)
                 lab_rows += 1
-            elif not code and _named(words, name):
+            elif not code and _named(words, name, MIN_TEST_NAME):
                 uncoded.add(_words(name))
                 lab_rows += 1
         for doc, modality, region in imaging:
