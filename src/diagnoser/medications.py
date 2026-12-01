@@ -68,15 +68,15 @@ def load(root: Path, profile: str) -> regimen.Log:
     return regimen.replay(events.read(root, regimen.EVENT_KINDS, profile))
 
 
-def _stamps(root: Path, profile: str, n: int) -> list[str]:
-    """n timestamps, each after the profile's last regimen event and the one before.
+def _stamps(root: Path, profile: str, n: int, kinds: tuple[str, ...] = regimen.EVENT_KINDS) -> list[str]:
+    """n timestamps, each after the profile's last event of these kinds (the regimen's by default) and the one before.
 
     Events replay by time, then the file's day, machine and line. Two entries
     in the same second from two machines replay by machine name, not by when
     they were made, and the other machine's clock may run ahead of ours. Moving
     a stamp a second past the last one keeps them in the order made.
     """
-    last = max((str(ev.get("ts", "")) for _, ev in events.read(root, regimen.EVENT_KINDS, profile)), default="")
+    last = max((str(ev.get("ts", "")) for _, ev in events.read(root, kinds, profile)), default="")
     t = datetime.now(timezone.utc).replace(microsecond=0)
     if _iso(t) <= last:  # a stamp from a clock ahead of ours: go one second past it
         try:

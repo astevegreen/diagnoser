@@ -1,0 +1,40 @@
+{% extends "base.html" %}
+{% block title %}Rows of {{ doc_id }} · Diagnoser{% endblock %}
+{% block body %}
+<header>
+  <p><a href="/trends?profile={{ profile }}#timeline">← Trends</a></p>
+  <h1>Rows of <code>{{ doc_id }}</code></h1>
+  <p class="muted">Profile <code>{{ profile }}</code>{% if doc_date %} · {{ doc_date }}{% endif %}{% if doc_type %} · {{ doc_type | replace("_", " ") }}{% endif %} · verified, revision {{ revision }}</p>
+  {% if mode == "fixtures" %}
+  <p class="banner fixtures">Synthetic fixtures: every name and number on this page is invented. No real data is open.</p>
+  {% endif %}
+</header>
+{% if message %}<p class="banner {{ message[0] }}">{{ message[1] }}</p>{% endif %}
+{% if error %}<p class="banner fail" role="alert">Not saved: {{ error }}.</p>{% endif %}
+{% if reopened %}<p class="banner warn">This document is open for a correction: drop rows there with the Drop box, then verify.</p>{% endif %}
+
+<section>
+  <p class="muted">Drop a row that isn't a real result, such as a stray line the reading picked up. The verified file keeps it, so Restore brings it back. Either takes effect at the next <code>uv run diagnoser rebuild</code>; until then, wait to make other decisions on this document (de-dup, follow-up closures), since they would count its rows the old way. A row that one of your decisions names, or that comes before one, stays where it is.</p>
+  {% for t in tables %}
+  <h2>{{ t.heading }}</h2>
+  <div class="scroll">
+  <table>
+    <tr><th>Row</th>{% for l in t.labels %}<th>{{ l }}</th>{% endfor %}<th></th></tr>
+    {% for r in t.rows %}
+    <tr{% if r.dropped %} class="muted"{% endif %}>
+      <td>{{ r.i + 1 }}{% if r.page %}, p. {{ r.page }}{% endif %}{% if r.dropped %} · dropped{% endif %}</td>
+      {% for c in r.cells %}<td>{% if r.dropped %}<s>{{ c }}</s>{% else %}{{ c }}{% endif %}</td>{% endfor %}
+      <td>{% if not reopened %}<form method="post" class="inline" action="/review/{{ profile }}/{{ doc_id }}/rows">
+        <input type="hidden" name="table" value="{{ t.table }}">
+        <input type="hidden" name="row" value="{{ r.i }}">
+        {% if r.dropped %}<button type="submit" name="action" value="restore" class="secondary">Restore</button>{% else %}<button type="submit" name="action" value="drop" class="secondary">Drop</button>{% endif %}
+      </form>{% endif %}</td>
+    </tr>
+    {% endfor %}
+  </table>
+  </div>
+  {% else %}
+  <p class="muted">This document has no rows.</p>
+  {% endfor %}
+</section>
+{% endblock %}

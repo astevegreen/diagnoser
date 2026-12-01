@@ -15,7 +15,7 @@ import sqlite3
 import tomllib
 from pathlib import Path
 
-from diagnoser import followups, garmin, genome, normalize, reconcile, regimen, regimen_propose, rxnorm
+from diagnoser import followups, garmin, genome, issues, normalize, reconcile, regimen, regimen_propose, rowdrop, rxnorm
 from diagnoser.config import Context, MachineConfig
 from diagnoser.errors import UserError
 from diagnoser.inventory import Inventory, profile_of, root_owners
@@ -24,7 +24,7 @@ from diagnoser.paths import tmp_name
 from diagnoser.records import RECORD_COLUMNS, check_document, load_records
 from diagnoser.records import SCHEMA as RECORDS_SCHEMA
 
-SCHEMA_VERSION = "m2b-garmin"
+SCHEMA_VERSION = "m2b-issues"
 
 SCHEMA = """
 CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -81,7 +81,7 @@ def _canon_json(obj) -> str:
 
 
 def build(conn: sqlite3.Connection, root: Path) -> dict[str, int]:
-    conn.executescript(SCHEMA + RECORDS_SCHEMA + genome.SCHEMA + garmin.SCHEMA + regimen.SCHEMA)
+    conn.executescript(SCHEMA + RECORDS_SCHEMA + genome.SCHEMA + garmin.SCHEMA + regimen.SCHEMA + issues.SCHEMA)
     conn.execute("INSERT INTO meta VALUES ('schema_version', ?)", (SCHEMA_VERSION,))
 
     profiles_path = root / "private" / "profiles.toml"
@@ -138,14 +138,29 @@ def build(conn: sqlite3.Connection, root: Path) -> dict[str, int]:
             f"INSERT INTO documents (doc_id, profile_id, {', '.join(DOC_COLUMNS)}) VALUES ({', '.join('?' * (len(DOC_COLUMNS) + 2))})",
             (doc_id, ids.get(d.get("profile")), *(d.get(c, "inventoried" if c == "status" else None) for c in DOC_COLUMNS)),
         )
+    n_events = _load_events(conn, root, ids)  # first: the rows dropped on the page are events
+    drops = rowdrop.from_cache(conn)
     n_records = dict.fromkeys(RECORD_COLUMNS, 0)
     for doc_id in sorted(records):
-        got = load_records(conn, doc_id, ids.get(docs[doc_id]["profile"]), records[doc_id])
+        pid = ids.get(docs[doc_id]["profile"])
+        got = load_records(conn, doc_id, pid, rowdrop.without(records[doc_id], drops.get((pid, doc_id), {})))
         for table, n in got.items():
             n_records[table] += n
     n_records |= genome.load(conn, root, ids)
     n_records |= garmin.load(conn, root, ids)
+    labs = normalize.apply(conn, root)
+    closed = followups.apply(conn)
+    meds = regimen.apply(conn)
+    meds |= regimen_propose.apply(conn)  # proposals become reconciliation rows; the log itself is untouched
+    refs = rxnorm.apply(conn, root)  # after the tables it fills
+    queue = reconcile.apply(conn)  # last: it reads the log, the mentions and their RxCUIs
+    tracked = issues.apply(conn)  # issues, check-ins and red-flag hits; it replays the log itself
+    conn.commit()
+    return {"profiles": len(ids), "documents": len(docs), "events": n_events, **n_records, **labs, **closed, **meds, **refs, **queue,
+            **tracked}
 
+
+def _load_events(conn: sqlite3.Connection, root: Path, ids: dict[str, int]) -> int:
     n_events = 0
     for rel, path in iter_files(root / "events"):
         if not rel.endswith(".jsonl") or rel.count("/") != 2:  # only events/<profile>/<month>/<file>.jsonl is ours
@@ -166,14 +181,7 @@ def build(conn: sqlite3.Connection, root: Path) -> dict[str, int]:
                 (ids.get(profile), machine, day, seq, ev.get("id"), ev.get("ts"), ev.get("kind"), _canon_json(ev)),
             )
             n_events += 1
-    labs = normalize.apply(conn, root)
-    closed = followups.apply(conn)
-    meds = regimen.apply(conn)
-    meds |= regimen_propose.apply(conn)  # proposals become reconciliation rows; the log itself is untouched
-    refs = rxnorm.apply(conn, root)  # after the tables it fills
-    queue = reconcile.apply(conn)  # last: it reads the log, the mentions and their RxCUIs
-    conn.commit()
-    return {"profiles": len(ids), "documents": len(docs), "events": n_events, **n_records, **labs, **closed, **meds, **refs, **queue}
+    return n_events
 
 
 def run_rebuild(ctx: Context, cfg: MachineConfig) -> tuple[dict[str, int], int]:

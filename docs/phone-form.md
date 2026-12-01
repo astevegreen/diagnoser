@@ -13,7 +13,8 @@ This is the owner's job: it needs the owner's Google account. The source is `pho
    | What are you logging? | Multiple choice | `Check-in`, `New issue`, `Medication change`, `Confirm current list`; "Go to section based on answer" |
    | Profile | Dropdown | Filled by the script; start with your profile tokens |
    | **Check-in section** | | |
-   | Issue | Short answer | |
+   | Issue | Dropdown | Filled by the script with the active issue titles, ends with `Other (type it)` |
+   | Other issue (type it) | Short answer | the issue's title, when it isn't in the list |
    | Severity (0-10) | Linear scale 0–10 | |
    | Character, Stiffness, Triggers, What helped, Notes | Short answer or paragraph | |
    | **New issue section** | | |

@@ -12,12 +12,15 @@ Owner-only actions live here, never in the CLI:
 - confirming the agent data settings (the settings gate), and revoking that confirmation;
 - M1.0: assigning a profile to each document in a raw root that mixes people;
 - M1: reviewing and verifying staged documents (review.py), one per screen;
+- M1: dropping or restoring one row of a verified document (rowdrop.py);
 - M1: the de-dup override, on the Duplicates page (dedup.py);
 - M1: closing or dismissing a follow-up on the trends page (followups.py);
 - M1: confirming, editing or rejecting LOINC map entries (mappings.py).
 - M2a: the medication log: adding, starting, changing a dose, stopping, and confirming the current list (medications.py),
   and answering the reconciliation queue (reconcile.py), confirming an agent's proposal among them;
   mapping or dismissing the phone entries whose item name matched nothing, saving aliases (phone_queue.py).
+- M2b: issues: reporting, editing, closing and reopening an issue, logging a check-in, and acknowledging a
+  red-flag banner (issues.py, redflags.py).
 
 The inventory screen shows file names, because this page is the one place
 real names may appear (PLAN §4.2).
@@ -76,9 +79,19 @@ MESSAGES = {
     "rec_linked": ("ok", "Linked: that name now counts as this item. `uv run diagnoser rebuild` re-checks the queue."),
     "rec_dismissed": ("ok", "Dismissed, with your reason kept."),
     "rec_confirmed": ("ok", "Confirmed: it is on the log, marked reconciled, and the proposal is answered."),
+    "issue_created": ("ok", "Issue added to the list."),
+    "issue_updated": ("ok", "Issue saved; its timeline keeps the change."),
+    "issue_closed": ("ok", "Issue closed. It stays below, and can be reopened."),
+    "issue_reopened": ("ok", "Issue reopened."),
+    "checkin_logged": ("ok", "Check-in saved."),
+    "flag_acknowledged": ("ok", "Acknowledged."),
     "reopened": ("ok", "Reopened for a correction: the verified values are in the fields. Verify saves the next revision."),
     "revised": ("ok", "Saved as a new revision; the earlier one is kept. Run `uv run diagnoser rebuild` to update the cache."),
     "noreopen": ("warn", "That document couldn't be reopened: it isn't verified in this profile, or its files couldn't be written."),
+    "row_dropped": ("ok", "Row dropped; Restore brings it back. It takes effect at the next `uv run diagnoser rebuild`; until "
+                          "then, wait to make other decisions on this document (de-dup, follow-up closures)."),
+    "row_restored": ("ok", "Row restored. It takes effect at the next `uv run diagnoser rebuild`; until then, wait to make "
+                           "other decisions on this document (de-dup, follow-up closures)."),
     "phone_mapped": ("ok", "Alias saved: the waiting entries are on the log, and the next import matches that name."),
     "phone_dismissed": ("ok", "Dismissed. Those entries are set aside; the alias list is unchanged."),
 }
@@ -423,6 +436,40 @@ def create_app(state: ServeState) -> FastAPI:
             return RedirectResponse(f"/trends?profile={profile}&msg=noreopen", status_code=303)
         return RedirectResponse(f"/review/{profile}/{doc_id}?msg=reopened", status_code=303)
 
+    @app.get("/review/{profile}/{doc_id}/rows")
+    async def review_rows(profile: str, doc_id: str, msg: str = ""):
+        from diagnoser import rowdrop
+
+        cfg = _load(state)
+        try:
+            model = rowdrop.page_model(cfg.data_root, profile, doc_id) if cfg is not None and cfg.data_root else None
+        except UserError:
+            model = None
+        if model is None:
+            return RedirectResponse("/trends", status_code=303)
+        return _render("review_rows.html", mode=state.mode, message=MESSAGES.get(msg), error=None, **model)
+
+    @app.post("/review/{profile}/{doc_id}/rows")
+    async def review_rows_save(profile: str, doc_id: str, request: Request):
+        from diagnoser import rowdrop
+
+        cfg = _load(state)
+        if cfg is None or not cfg.data_root or not _REVIEW_DOC.fullmatch(f"{profile}/{doc_id}"):
+            return RedirectResponse("/trends", status_code=303)
+        form = {k: v for k, v in (await request.form()).multi_items() if isinstance(v, str)}
+        verifylock.hold(cfg.data_root, cfg.machine_id)  # as every other write to a verified document
+        try:
+            msg = rowdrop.act(cfg.data_root, profile, doc_id, form, cfg.machine_id)
+        except (UserError, OSError) as exc:
+            # An OSError's text can hold a path, so it gets a fixed message.
+            reason = str(exc) if isinstance(exc, UserError) else "the event file couldn't be written; try again"
+            try:
+                model = rowdrop.page_model(cfg.data_root, profile, doc_id)
+            except UserError:
+                return RedirectResponse("/trends", status_code=303)
+            return _render("review_rows.html", 422, mode=state.mode, message=None, error=reason, **model)
+        return RedirectResponse(f"/review/{profile}/{doc_id}/rows?msg={msg}", status_code=303)
+
     @app.get("/review/{profile}/{doc_id}/page/{n}.png")
     async def review_page_image(profile: str, doc_id: str, n: int):
         from diagnoser import review
@@ -616,6 +663,37 @@ def create_app(state: ServeState) -> FastAPI:
             reason = str(exc) if isinstance(exc, UserError) else "the event file couldn't be written; try again"
             return _render("medications.html", 422, mode=state.mode, message=None, error=reason, **_medications_model(cfg, profile))
         return RedirectResponse(f"/medications?profile={profile}&msg={msg}", status_code=303)
+
+    def _issues_model(cfg, profile: str) -> dict:
+        from diagnoser import issues
+
+        tokens = [t for t, _ in _profiles(cfg.data_root if cfg else None)]
+        chosen = profile if profile in tokens else (tokens[0] if tokens else "")
+        model = issues.page_model(cfg.data_root, chosen) if chosen else {}
+        return {"profiles": tokens, "profile": chosen, **model}
+
+    @app.get("/issues")
+    async def issues_page(profile: str = "", msg: str = ""):
+        cfg = _load(state)
+        if cfg is None or not cfg.data_root:
+            return RedirectResponse("/", status_code=303)
+        return _render("issues.html", mode=state.mode, message=MESSAGES.get(msg), error=None, **_issues_model(cfg, profile))
+
+    @app.post("/issues/{profile}")
+    async def issues_save(profile: str, request: Request):
+        from diagnoser import issues
+
+        cfg = _load(state)
+        if cfg is None or not cfg.data_root or profile not in [t for t, _ in _profiles(cfg.data_root)]:
+            return RedirectResponse("/issues", status_code=303)
+        form = {k: v for k, v in (await request.form()).items() if isinstance(v, str)}
+        try:
+            msg = issues.act(cfg.data_root, profile, form, cfg.machine_id)
+        except (UserError, OSError) as exc:
+            # An OSError's text can hold a path, so it gets a fixed message.
+            reason = str(exc) if isinstance(exc, UserError) else "the event file couldn't be written; try again"
+            return _render("issues.html", 422, mode=state.mode, message=None, error=reason, **_issues_model(cfg, profile))
+        return RedirectResponse(f"/issues?profile={profile}&msg={msg}", status_code=303)
 
     def _phone_model(cfg, profile: str) -> dict:
         from diagnoser import phone_queue

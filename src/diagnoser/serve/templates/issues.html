@@ -1,0 +1,148 @@
+{% extends "base.html" %}
+{% block title %}Issues · Diagnoser{% endblock %}
+{% macro issue_fields(i) -%}
+<label>Title <input name="title" size="28" required value="{{ i.title if i else '' }}"></label>
+<label>Body site <input name="body_site" size="18" value="{{ (i.body_site or '') if i else '' }}"></label>
+<label>Onset <input name="onset" size="10" placeholder="YYYY-MM-DD, YYYY-MM or YYYY" value="{{ (i.onset or '') if i else '' }}"></label>
+<label>Notes <input name="notes" size="32" value="{{ (i.notes or '') if i else '' }}"></label>
+{%- endmacro %}
+{% block body %}
+<header>
+  <p><a href="/">← Diagnoser</a></p>
+  <h1>Issues</h1>
+  {% if mode == "fixtures" %}
+  <p class="banner fixtures">Synthetic fixtures: every name and number on this page is invented. No real data is open.</p>
+  {% endif %}
+  {% if profiles | length > 1 %}
+  <p>Profile:{% for p in profiles %} {% if p == profile %}<strong><code>{{ p }}</code></strong>{% else %}<a href="/issues?profile={{ p }}"><code>{{ p }}</code></a>{% endif %}{% endfor %}</p>
+  {% endif %}
+</header>
+{% if message %}<p class="banner {{ message[0] }}">{{ message[1] }}</p>{% endif %}
+{% if error %}<p class="banner fail" role="alert">Not saved: {{ error }}.</p>{% endif %}
+
+{% if not profile %}
+<section><p class="banner warn">No profile yet. Add one to <code>private/profiles.toml</code>, then reload this page.</p></section>
+{% else %}
+{% if flags %}
+<section id="flags">
+  <h2>Red flags</h2>
+  {% for f in flags %}
+  <form method="post" action="/issues/{{ profile }}" class="banner fail">
+    <input type="hidden" name="action" value="ack"><input type="hidden" name="key" value="{{ f.key }}">
+    <p><strong>{{ f.title or "No issue" }}</strong> ({{ f.ts }}): {{ f.banner if f.banner else "rule " ~ f.rule_id ~ " (no longer listed)" }}</p>
+    <button type="submit" class="secondary">Acknowledge</button>
+  </form>
+  {% endfor %}
+</section>
+{% endif %}
+
+{% if skipped %}<p class="banner warn">{{ skipped }} entr{{ 'y' if skipped == 1 else 'ies' }} in the event files didn't fit the issues and {{ 'is' if skipped == 1 else 'are' }} left out.</p>{% endif %}
+
+<section id="active">
+  <h2>Active issues</h2>
+  {% if active %}
+  {% for a in active %}
+  {% set i = a.issue %}
+  <details{% if loop.first %} open{% endif %}>
+    <summary><strong>{{ i.title }}</strong>{% if i.body_site %}, {{ i.body_site }}{% endif %}
+      <span class="muted">since {{ i.onset or "onset unknown" }}; {{ a.checkins }} check-in{{ '' if a.checkins == 1 else 's' }}{% if a.last %}, last {{ a.last.ts[:10] }}{% if a.last.severity_0_10 is not none %} (severity {{ a.last.severity_0_10 }}){% endif %}{% endif %}</span></summary>
+    <form method="post" action="/issues/{{ profile }}">
+      <input type="hidden" name="action" value="checkin"><input type="hidden" name="issue_id" value="{{ i.issue_id }}">
+      <fieldset><legend>Check-in</legend>
+        <label>Severity ({{ severity[0] }}-{{ severity[1] }}) <input name="severity" inputmode="numeric" size="3"></label>
+        <label>Character <input name="character" size="16"></label>
+        <label>Stiffness (minutes) <input name="stiffness" inputmode="numeric" size="4"></label>
+        <label>Triggers <input name="triggers" size="16"></label>
+        <label>What helped <input name="helped" size="16"></label>
+        <label>Function <input name="function_note" size="16"></label>
+        <label>Treatment <input name="treatment" size="16"></label>
+        <label>Notes <input name="notes" size="28"></label>
+        <button type="submit">Save check-in</button>
+      </fieldset>
+    </form>
+    <details>
+      <summary>Edit or close</summary>
+      <form method="post" action="/issues/{{ profile }}">
+        <input type="hidden" name="action" value="update"><input type="hidden" name="issue_id" value="{{ i.issue_id }}">
+        <fieldset><legend>Edit</legend>{{ issue_fields(i) }} <button type="submit" class="secondary">Save</button></fieldset>
+      </form>
+      <form method="post" action="/issues/{{ profile }}">
+        <input type="hidden" name="action" value="close"><input type="hidden" name="issue_id" value="{{ i.issue_id }}">
+        <fieldset><legend>Close</legend>
+          <label>Reason <input name="reason" size="28"></label>
+          <button type="submit" class="secondary">Close it</button>
+        </fieldset>
+      </form>
+    </details>
+    {% if a.timeline %}
+    <table>
+      <thead><tr><th>When</th><th>What</th></tr></thead>
+      <tbody>
+        {% for t in a.timeline %}
+        <tr><td>{{ t.ts }}</td><td>
+          {% if t.kind == "change" %}<strong>{{ t.change }}</strong>{% if t.reason %}: {{ t.reason }}{% endif %}
+          {% else %}check-in{% if t.source == "phone" %} (phone){% endif %}:
+            {% set parts = [] %}
+            {% if t.severity_0_10 is not none %}{% set _ = parts.append("severity " ~ t.severity_0_10) %}{% endif %}
+            {% if t.character %}{% set _ = parts.append("character: " ~ t.character) %}{% endif %}
+            {% if t.stiffness_min is not none %}{% set _ = parts.append("stiffness " ~ t.stiffness_min ~ " min") %}{% endif %}
+            {% if t.triggers %}{% set _ = parts.append("triggers: " ~ t.triggers) %}{% endif %}
+            {% if t.relief %}{% set _ = parts.append("helped: " ~ t.relief) %}{% endif %}
+            {% if t.function_note %}{% set _ = parts.append("function: " ~ t.function_note) %}{% endif %}
+            {% if t.treatment %}{% set _ = parts.append("treatment: " ~ t.treatment) %}{% endif %}
+            {% if t.notes %}{% set _ = parts.append(t.notes) %}{% endif %}
+            {{ parts | join("; ") }}
+          {% endif %}</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    {% endif %}
+  </details>
+  {% endfor %}
+  {% else %}
+  <p class="muted">No active issues.</p>
+  {% endif %}
+</section>
+
+{% if unmatched %}
+<section id="unmatched">
+  <h2>Check-ins naming no issue</h2>
+  <p class="muted">Phone check-ins whose issue matches no title on this list. Add an issue with that title and they attach to it.</p>
+  {% for u in unmatched %}
+  <form method="post" action="/issues/{{ profile }}">
+    <input type="hidden" name="action" value="create"><input type="hidden" name="title" value="{{ u.name }}">
+    <p><strong>{{ u.name }}</strong> <span class="muted">{{ u.count }} check-in{{ '' if u.count == 1 else 's' }}, last {{ u.last[:10] }}</span>
+      <button type="submit" class="secondary">Add an issue with this title</button></p>
+  </form>
+  {% endfor %}
+</section>
+{% endif %}
+
+<section id="add">
+  <h2>Add an issue</h2>
+  <form method="post" action="/issues/{{ profile }}">
+    <input type="hidden" name="action" value="create">
+    <p>{{ issue_fields(none) }}</p>
+    <button type="submit">Add</button>
+  </form>
+</section>
+
+<section id="closed">
+  <h2>Closed issues</h2>
+  {% if closed %}
+  {% for a in closed %}
+  {% set i = a.issue %}
+  <form method="post" action="/issues/{{ profile }}">
+    <input type="hidden" name="action" value="reopen"><input type="hidden" name="issue_id" value="{{ i.issue_id }}">
+    <p><strong>{{ i.title }}</strong>{% if i.body_site %}, {{ i.body_site }}{% endif %}
+      <span class="muted">since {{ i.onset or "onset unknown" }}; {{ a.checkins }} check-in{{ '' if a.checkins == 1 else 's' }}</span>
+      <label>Reason <input name="reason" size="20"></label>
+      <button type="submit" class="secondary">Reopen</button></p>
+  </form>
+  {% endfor %}
+  {% else %}
+  <p class="muted">None.</p>
+  {% endif %}
+</section>
+{% endif %}
+{% endblock %}
