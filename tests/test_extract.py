@@ -217,6 +217,15 @@ def test_free_text_is_scrubbed_and_nothing_planted_reaches_the_record(efx):
     assert s["record"]["med_mentions"][0]["name_raw"] == "atorvastatin"
 
 
+def test_a_text_result_is_scrubbed_in_value_raw_too(efx):
+    labs = [*LABS, {"page": 1, "analyte": "Comment", "value": f"called {OWNER} with results", "unit": None, "ref_range": None}]
+    rep = extract.run_extract(efx.cfg, _fake(efx, {"nfd": _reply(labs)}), [_doc_id(efx, "nfd")])
+    assert rep.staged == 1, rep.problems
+    comment = _staged(efx, "nfd")["record"]["lab_results"][-1]
+    assert comment["value_raw"] == comment["value_text"] == "called [redacted] with results"
+    assert _staged(efx, "nfd")["record"]["lab_results"][0]["value_raw"] == "5.4"  # a number is never scrubbed
+
+
 def test_an_identifier_that_survives_scrubbing_stages_nothing(efx):
     # A test name isn't free text, so it isn't scrubbed; the survivor check still catches the shape.
     labs = [dict(LABS[0], analyte="Panel 123-45-6789"), *LABS[1:]]

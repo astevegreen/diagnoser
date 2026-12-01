@@ -159,3 +159,60 @@ def test_every_readable_table_reads_without_a_planted_string(qfx, run):
         for s in [*qfx.planted, *UNSCRUBBED]:
             assert s.lower() not in low, (table, "a planted string was printed")
         assert str(qfx.base).lower() not in low
+
+
+# ---- text transforms that would carry a name past the scrubber (PLAN §4.5 output rule) ---------
+
+BYPASSES = [
+    "SELECT replace(text, ' ', '_') FROM notes",
+    "SELECT hex(text) FROM notes",
+    "SELECT group_concat(text, '') FROM notes",
+    "SELECT group_concat(text) FROM notes",
+    "SELECT string_agg(text, '') FROM notes",
+    "SELECT unicode(substr(text, 10, 1)) FROM notes",
+    "SELECT substr(text, 10, 2) FROM notes",
+    "SELECT char(74, 111) FROM notes",
+    "SELECT printf('%s!', text) FROM notes",
+    "SELECT format('%s!', text) FROM notes",
+    "SELECT quote(text) FROM notes",
+    "SELECT unhex(hex(text)) FROM notes",
+    "SELECT zeroblob(4) FROM notes",
+    "SELECT instr(text, 'a') FROM notes",
+    "SELECT trim(text, 'abc') FROM notes",
+    "SELECT lower(text) FROM notes",
+    "SELECT concat(text, 'x') FROM notes",
+    "SELECT 'x' || text FROM notes",
+    "SELECT text||'x' FROM notes",
+]
+
+
+@pytest.mark.parametrize("sql", BYPASSES)
+def test_text_transforms_are_refused(qfx, run, sql):
+    code, out, err = run(qfx.ctx, "query", sql)
+    assert code == 2 and out == ""
+    assert "isn't allowed" in err
+
+
+LEGIT = [
+    "SELECT * FROM documents LIMIT 5",
+    "SELECT count(*) FROM lab_results",
+    "SELECT doc_id, count(*), min(value_num), max(value_num), avg(value_num), sum(value_num), total(value_num) FROM lab_results GROUP BY doc_id",
+    "SELECT analyte_raw, value_raw FROM lab_results WHERE collected_at >= '2025-01-01' AND date(collected_at) < date('now')",
+    "SELECT strftime('%Y-%m', collected_at) AS month, count(*) FROM lab_results GROUP BY month ORDER BY month",
+    "SELECT analyte_raw FROM lab_results WHERE analyte_raw LIKE '%a1c%' AND abs(round(value_num, 1) - 5.4) < 0.01",
+    "SELECT coalesce(loinc, 'none'), ifnull(flag, ''), typeof(value_num), length(analyte_raw) FROM lab_results",
+    "SELECT doc_id, row_number() OVER (PARTITION BY doc_id ORDER BY id) FROM lab_results",
+    "SELECT kind, json_extract(payload, '$.kind'), payload ->> '$.ts' FROM events",
+    "SELECT 'a || b' AS \"x || y\" FROM meta -- a || comment",
+]
+
+
+@pytest.mark.parametrize("sql", LEGIT)
+def test_common_queries_still_work(qfx, run, sql):
+    code, out, err = run(qfx.ctx, "query", sql)
+    assert code == 0, err
+
+
+def test_the_refusal_names_the_function_and_echoes_nothing_else(qfx, run):
+    code, out, err = run(qfx.ctx, "query", f"SELECT substr(text, 1, 3) AS {OWNER.split()[0]} FROM notes")
+    assert code == 2 and "substr()" in err and OWNER.split()[0] not in out + err

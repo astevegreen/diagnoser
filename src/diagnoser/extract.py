@@ -169,7 +169,7 @@ def to_record(ex: Extraction, scrub: Scrubber) -> dict:
             "specimen": scrub(r.specimen),
             "analyte_raw": r.analyte,
             "comparator": comparator(r.value) if is_num else None,
-            "value_raw": r.value,
+            "value_raw": r.value if is_num else scrub(r.value),  # a text result is free text, scrubbed as value_text is
             "value_num": num if is_num else None,
             "value_text": None if is_num else scrub(r.value),
             "unit_raw": r.unit,
