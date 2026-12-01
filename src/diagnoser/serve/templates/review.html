@@ -46,6 +46,7 @@
       <fieldset class="lab{% if lab.checks %} flagged{% endif %}" id="lab-{{ lab.i }}">
         <legend>Row {{ lab.i + 1 }}{% if lab.page %}, page {{ lab.page }}{% endif %}</legend>
         {% if lab.checks %}<ul class="checks">{% for c in lab.checks %}<li>{{ c }}</li>{% endfor %}</ul>{% endif %}
+        {% if lab.page_dropped %}<p class="muted">Dropped on the Rows page, so it stays out of the cache; keep it here, since dropping an earlier row would move it.</p>{% endif %}
         <div class="grid">
           <label>Test <input name="lab-{{ lab.i }}-analyte_raw" value="{{ lab["values"].analyte_raw }}"></label>
           <label>Value <input name="lab-{{ lab.i }}-value_raw" value="{{ lab["values"].value_raw }}"{% if focus == "lab-" ~ lab.i ~ "-value_raw" %} autofocus{% endif %}></label>
@@ -66,6 +67,7 @@
       <fieldset class="lab{% if row.checks %} flagged{% endif %}" id="{{ group.prefix }}-{{ row.i }}">
         <legend>{{ group.heading }}, row {{ row.i + 1 }}{% if row.page %}, page {{ row.page }}{% endif %}</legend>
         {% if row.checks %}<ul class="checks">{% for c in row.checks %}<li>{{ c }}</li>{% endfor %}</ul>{% endif %}
+        {% if row.page_dropped %}<p class="muted">Dropped on the Rows page, so it stays out of the cache; keep it here, since dropping an earlier row would move it.</p>{% endif %}
         <div class="grid other">
           {% for f in group.fields %}
           {% set name = group.prefix ~ "-" ~ row.i ~ "-" ~ f %}

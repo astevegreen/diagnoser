@@ -36,9 +36,9 @@ the browser's own means: Tab between fields, `accesskey` on the buttons.
   current revision, so the cache doesn't change. Verify then writes revision
   n + 1 over it (`verified/` holds one file per document, PLAN §4.4) and
   appends `document_revised`. The owner's decisions name rows by position
-  (de-dup decisions, follow-up closures, medication answers), so a correction
-  that drops a row at or before a row they name is refused: it would move them
-  to another row.
+  (de-dup decisions, follow-up closures, medication answers, rows dropped on
+  the page by rowdrop.py), so a correction that drops a row at or before a row
+  they name is refused: it would move them to another row.
 
 Page images are rendered from the raw file into memory for each request and
 never written anywhere.
@@ -159,6 +159,11 @@ def screen(root: Path, profile: str, doc_id: str) -> dict:
     """What the screen shows: document fields, one row per lab result with its checks, the queue position."""
     staging = load(root, profile, doc_id)
     rec, draft = staging["record"], _draft(staging)
+    gone: dict[str, set[int]] = {}
+    if staging.get("status") == REOPENED:  # rows dropped on the Rows page are in the verified record, marked here
+        from diagnoser import rowdrop
+
+        gone = rowdrop.dropped(root, profile, doc_id)
     checks: dict[tuple[str, int], list[str]] = {}
     for c in staging.get("checks", []):
         try:
@@ -174,6 +179,7 @@ def screen(root: Path, profile: str, doc_id: str) -> dict:
             out.append({
                 "i": i, "page": item.get("page"), "values": values, "drop": draft.get(f"{prefix}-{i}-drop") == "on",
                 "checks": [CHECK_LABELS.get(k, k.replace("_", " ")) for k in kinds],
+                "page_dropped": i in gone.get(table, set()),
             })
         return out
 
@@ -319,12 +325,15 @@ def verified_record(staging: dict, form: dict[str, str], machine: str, now: str,
 
 
 # The owner's decisions that name a row of a document by its position, `{doc_id, row}` (cache ids change on
-# every rebuild): event kind -> what the decision is called in a refusal.
+# every rebuild): event kind -> what the decision is called in a refusal. The first three name a row as the
+# cache numbers it; a dropped row (rowdrop.py) is named by its place in the verified file.
 PIN_KINDS = {
     "dedup_override": "de-dup decision",
     "follow_up_closed": "follow-up closure",
     "reconciliation_answered": "medication answer",
+    "row_dropped": "dropped row",
 }
+_DECISION_KINDS = ("dedup_override", "follow_up_closed", "reconciliation_answered")
 # The reconciliation keys that carry a medication row's position: `<kind>:<doc_id>:<row>:<item_id>`.
 _POSITIONAL_KEYS = ("dose_mismatch", "date_conflict")
 
@@ -340,7 +349,26 @@ def _row(value) -> int | None:
 
 
 def pinned_rows(root: Path, profile: str, doc_id: str) -> dict[str, dict[int, list[str]]]:
-    """table -> row position -> the kind of each of the owner's decisions that names that row of this document."""
+    """table -> row position in the verified file -> the kind of each of the owner's decisions that names that row.
+
+    The decisions name rows as the cache numbers them, which skips the rows dropped on the page, so their
+    positions are mapped back to the file's; each dropped row is a pinned row itself."""
+    from diagnoser import rowdrop
+
+    gone = rowdrop.dropped(root, profile, doc_id)
+    out: dict[str, dict[int, list[str]]] = {}
+    for table, rows in decision_rows(root, profile, doc_id).items():
+        for n, kinds in rows.items():
+            out.setdefault(table, {}).setdefault(rowdrop.file_row(n, gone.get(table, set())), []).extend(kinds)
+    for table, rows in gone.items():
+        for n in rows:
+            out.setdefault(table, {}).setdefault(n, []).append(rowdrop.KIND)
+    return out
+
+
+def decision_rows(root: Path, profile: str, doc_id: str) -> dict[str, dict[int, list[str]]]:
+    """table -> row position, as the cache numbers it -> the kind of each decision (de-dup, follow-up closure,
+    medication answer) that names that row of this document."""
     from diagnoser import events
 
     out: dict[str, dict[int, list[str]]] = {}
@@ -350,7 +378,7 @@ def pinned_rows(root: Path, profile: str, doc_id: str) -> dict[str, dict[int, li
         if n is not None:
             out.setdefault(table, {}).setdefault(n, []).append(kind)
 
-    for _who, ev in events.read(root, tuple(PIN_KINDS), profile):
+    for _who, ev in events.read(root, _DECISION_KINDS, profile):
         kind = ev["kind"]
         if kind == "dedup_override":
             for side in (ev.get("a"), ev.get("b")):

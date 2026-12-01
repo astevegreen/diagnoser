@@ -17,6 +17,8 @@ AGENT_CALLABLE = [
     ["import"],
     ["query", "Quillon"],
     ["query", "SELECT * FROM notes"],
+    ["query", "SELECT payload, json_extract(payload, '$.reason') FROM events"],
+    ["query", "SELECT * FROM follow_ups"],
     ["doc", "0123456789abcdef"],
     ["context", "pa"],
     ["label", "hba1c"],
