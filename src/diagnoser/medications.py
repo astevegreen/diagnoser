@@ -22,7 +22,17 @@ The forms:
   as of the last `rebuild`) is answered here: add the mentioned medication to
   the log, link the mention to a log item, or dismiss the row with a reason.
   Each answer is a `reconciliation_answered` event; the row leaves the page
-  at once and is marked resolved by the next `rebuild`.
+  at once and is marked resolved by the next `rebuild`;
+- **confirm a proposal:** an agent's `regimen propose` row carries the add
+  and start forms, filled in from the proposal (name, kind, ingredients,
+  dose, start and stop). Nothing is written until the owner submits; what
+  they submit, edited or not, is written as the add and start forms write it
+  (and a stop when a stop date is given), the start marked
+  `source=reconciled`, then the `confirm` answer. When the proposal names an
+  item already on the log, the start form on that item comes first, as a
+  record's mention offers a link before a new item. Every typed field is
+  checked against `private/identities.json` (`Scrubber.survivors`) before
+  anything is written. A second submit of the same form writes nothing.
 """
 
 from __future__ import annotations
@@ -146,7 +156,7 @@ def act(root: Path, profile: str, form: dict, machine: str, cache_db: Path | Non
     """Apply one form post; returns the message key. Raises UserError with a reason the page shows."""
     log = load(root, profile)
     action = form.get("action")
-    if action in ("reconcile_add", "reconcile_link", "reconcile_dismiss"):
+    if action in ("reconcile_add", "reconcile_link", "reconcile_dismiss", "reconcile_confirm"):
         return _reconcile(root, profile, form, machine, log, cache_db)
     if action == "add":
         name = _text(form, "name", "give the item a name")
@@ -199,15 +209,23 @@ def _reconcile(root: Path, profile: str, form: dict, machine: str, log: regimen.
 
     key = str(form.get("key") or "")
     row = next((r for r in reconcile.open_rows(cache_db, root, profile) if r["key"] == key), None)
-    if row is None:
-        raise UserError("that question is no longer open; reload the page")
     action = form["action"]
+    if row is None:
+        if action == "reconcile_confirm" and any(
+            ev.get("key") == key and ev.get("action") == "confirm" for _, ev in events.read(root, (reconcile.ANSWERED,), profile)
+        ):
+            return "rec_confirmed"  # the same form sent twice: saved the first time, nothing more is written
+        raise UserError("that question is no longer open; reload the page")
     if action == "reconcile_dismiss":
         reason = _text(form, "reason", "give a reason to dismiss it")
         reconcile.answer(root, profile, machine, key, "dismiss", reason=reason, ts=_stamps(root, profile, 1)[0])
         return "rec_dismissed"
+    if action == "reconcile_confirm":
+        if row["kind"] != "proposed":
+            raise UserError("only an agent's proposal can be confirmed; answer the others with their own forms")
+        return _confirm(root, profile, form, machine, log, key)
     if row["kind"] != "unlogged_mention":
-        raise UserError("only a medication a record names can be added or linked; dismiss the others, or fix the log")
+        raise UserError("only a medication a record names can be added or linked; confirm a proposal, dismiss the others, or fix the log")
     if action == "reconcile_link":
         item_id = str(form.get("item_id") or "")
         if item_id not in log.items:
@@ -219,6 +237,64 @@ def _reconcile(root: Path, profile: str, form: dict, machine: str, log: regimen.
     item_id = max((k for k in added.items if k not in log.items), default=None)
     reconcile.answer(root, profile, machine, key, "add", item_id=item_id, ts=_stamps(root, profile, 1)[0])
     return "rec_added"
+
+
+def _confirm(root: Path, profile: str, form: dict, machine: str, log: regimen.Log, key: str) -> str:
+    """Write what the owner submitted from a proposal's forms (mode `add` or `start`), then the `confirm` answer."""
+    from diagnoser import reconcile
+    from diagnoser.scrub import Scrubber
+
+    mode = form.get("mode")
+    evs, typed = [], []
+    if mode == "start":
+        item_id = str(form.get("item_id") or "")
+        if item_id not in log.items or log.items[item_id]["profile"] != profile:
+            raise UserError("pick an item from this profile's log")
+        if item_id in log.open:
+            raise UserError("that item is already being taken; change its dose or stop it above, or dismiss the proposal")
+    elif mode == "add":
+        name = _text(form, "name", "give the item a name")
+        kind = form.get("item_kind")
+        if kind not in regimen.KINDS:
+            raise UserError("pick what kind of item it is")
+        item_id = f"it-{secrets.token_hex(8)}"
+        ingredients, form_route = _ingredients(form, name), _text(form, "form_route")
+        evs.append(events.new(regimen.ADDED, item_id=item_id, name=name, item_kind=kind, ingredients=ingredients, form_route=form_route))
+        typed += [name, *ingredients, form_route]
+    else:
+        raise UserError("unknown action")
+    day, precision = _date(form, "date", "unknown")
+    dose, reason = _dose(form), _text(form, "reason")
+    evs.append(events.new(regimen.STARTED, item_id=item_id, date=day, precision=precision, reason=reason, source="reconciled", **dose))
+    typed += [dose["dose_unit"], (dose["frequency"] or {}).get("text"), reason]
+    if (form.get("stop_date") or "").strip():
+        stop_day, stop_precision = _date(form, "stop_date", "today")
+        stop_reason = _text(form, "stop_reason")
+        evs.append(events.new(regimen.STOPPED, item_id=item_id, date=stop_day, precision=stop_precision,
+                              stop_reason=stop_reason, side_effect=form.get("side_effect") == "yes"))
+        typed.append(stop_reason)
+    left = Scrubber.from_identities(root / "private" / "identities.json").survivors("\n".join(t for t in typed if t))
+    if left:
+        raise UserError(f"an identifier is in what you typed ({', '.join(left)}); remove it, then save")
+    _write(root, log, profile, machine, evs)  # checks every event against the log before writing any
+    reconcile.answer(root, profile, machine, key, "confirm", item_id=item_id, ts=_stamps(root, profile, 1)[0])
+    return "rec_confirmed"
+
+
+def prefill(entry: dict) -> dict:
+    """A proposal's entry as the confirm forms' starting values (text), for the owner to check and edit."""
+    start, stop = entry.get("start") or {}, entry.get("stop") or {}
+    amount = entry.get("dose_amount")
+    if isinstance(amount, (int, float)) and not isinstance(amount, bool):
+        amount = str(int(amount) if float(amount).is_integer() else amount)
+    else:
+        amount = ""
+    return {
+        "name": entry.get("name") or "", "item_kind": entry.get("item_kind") or "",
+        "ingredients": "\n".join(i for i in entry.get("ingredients") or [] if isinstance(i, str)),
+        "dose_amount": amount, "dose_unit": entry.get("dose_unit") or "",
+        "date": start.get("date") or "", "stop_date": stop.get("date") or "", "doc_id": entry.get("doc_id") or "",
+    }
 
 
 def _dose_text(p: dict) -> str:
@@ -271,7 +347,18 @@ def page_model(root: Path, profile: str, today: str | None = None, cache_db: Pat
         "current": current, "history": history, "not_started": not_started, "stopped": stopped,
         "confirmed": confirmed, "confirmed_age": age, "stale": age is None or age > STALE_DAYS,
         "skipped": log.skipped, "kinds": KIND_LABELS, "frequencies": [k for k in FREQUENCIES if k], "today": today,
-        "reconcile": [r | {"item_name": items.get(r["item_id"] or "", {}).get("name_entered") or r["name_entered"]}
-                      for r in reconcile.open_rows(cache_db, root, profile)],
+        "reconcile": [_row(r, items, log) for r in reconcile.open_rows(cache_db, root, profile)],
         "all_items": sorted(items.values(), key=lambda v: v["name_entered"].casefold()),
+        "startable": not_started + stopped,
     }
+
+
+def _row(r: dict, items: dict, log: regimen.Log) -> dict:
+    from diagnoser import reconcile
+
+    row = r | {"item_name": items.get(r["item_id"] or "", {}).get("name_entered") or r["name_entered"]}
+    if r["kind"] == "proposed":
+        match = reconcile.match_item(items, r["entry"])
+        row |= {"prefill": prefill(r["entry"]), "match": match, "match_name": items[match]["name_entered"] if match else None,
+                "match_open": match in log.open}
+    return row

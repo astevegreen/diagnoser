@@ -5,10 +5,13 @@ import sqlite3
 
 import pytest
 from conftest import confirm_settings
+from fastapi.testclient import TestClient
 
-from diagnoser import events, regimen, regimen_propose
+from diagnoser import events, reconcile, regimen, regimen_propose
 from diagnoser.cli import ALLOWLIST
+from diagnoser.fixtures import OWNER
 from diagnoser.rebuild import build, run_rebuild
+from diagnoser.serve.app import ServeState, create_app
 
 STATIN = "it-00000000000000a1"
 DOC = "e" * 16
@@ -125,3 +128,162 @@ def test_the_rebuild_summary_counts_proposals(pfx, run):
 
 def test_the_help_says_the_owner_confirms_on_the_page():
     assert "confirms it on the page" in ALLOWLIST["regimen"][1]
+
+
+# ---- confirming a proposal on the Medications page ------------------------------------
+
+PORT = 8777
+ORIGIN = f"http://127.0.0.1:{PORT}"
+IBU = "it-00000000000000b2"
+VITD = ("Vitamin D3", "--kind", "supplement", "--ingredient", "cholecalciferol", "--dose", "1000", "--unit", "IU",
+        "--start", "2019", "--stop", "2020-06", "--doc", DOC)
+ADD = {"action": "reconcile_confirm", "mode": "add", "name": "Vitamin D3", "item_kind": "supplement",
+       "ingredients": "cholecalciferol", "date": "2019", "dose_amount": "2000", "dose_unit": "IU", "stop_date": "2020-06"}
+
+
+def _client(fx):
+    return TestClient(create_app(ServeState(ctx=fx.ctx, port=PORT, mode="fixtures")), base_url=ORIGIN, follow_redirects=False)
+
+
+def _post(c, data, profile="pa", headers=None):
+    return c.post(f"/medications/{profile}", data=data, headers={"Origin": ORIGIN} if headers is None else headers)
+
+
+def _propose(fx, run, *argv, profile="pa"):
+    """Propose through the CLI, rebuild, and return the new row's key."""
+    code, _, err = run(fx.ctx, "regimen", "propose", profile, *argv)
+    assert code == 0, err
+    run_rebuild(fx.ctx, fx.cfg)
+    keys = _rows(fx, "SELECT r.key FROM reconciliation_items r JOIN profiles p USING (profile_id) "
+                     "WHERE r.kind = 'proposed' AND p.token = ? ORDER BY r.id", profile)
+    return keys[-1][0]
+
+
+def _answers(fx, profile="pa"):
+    return [ev for _, ev in events.read(fx.data_root, (reconcile.ANSWERED,), profile)]
+
+
+def _log(fx):
+    return regimen.replay(events.read(fx.data_root, regimen.EVENT_KINDS, "pa"))
+
+
+def _form(page, key, mode):
+    return page.split(f'name="key" value="{key}"><input type="hidden" name="mode" value="{mode}">', 1)[1].split("</form>", 1)[0]
+
+
+def test_confirm_shows_the_add_form_filled_in_from_the_proposal(pfx, run):
+    key = _propose(pfx, run, *VITD)
+    before = events.read(pfx.data_root, regimen.EVENT_KINDS, "pa")
+    page = _client(pfx).get("/medications").text
+    form = _form(page, key, "add")
+    for want in ('value="Vitamin D3"', '<option value="supplement" selected>', ">cholecalciferol</textarea>",
+                 'name="dose_amount" inputmode="decimal" size="6" value="1000"', 'value="IU"', 'name="date" size="10" value="2019"',
+                 'name="stop_date" size="10" value="2020-06"'):
+        assert want in form, want
+    assert f"<code>{DOC}</code>" in page and "<script" not in page.lower()
+    assert f'value="{key}"><input type="hidden" name="mode" value="start">' not in page  # nothing to start again on the log
+    assert events.read(pfx.data_root, regimen.EVENT_KINDS, "pa") == before  # showing the forms writes nothing
+
+
+def test_submit_writes_reconciled_events_and_answers_the_row(pfx, run):
+    key = _propose(pfx, run, *VITD)
+    c = _client(pfx)
+    r = _post(c, ADD | {"key": key})  # the owner corrected the dose before saving
+    assert r.status_code == 303 and "msg=rec_confirmed" in r.headers["location"]
+    log = _log(pfx)
+    new = next(k for k, v in log.items.items() if v["name_entered"] == "Vitamin D3")
+    assert (log.items[new]["kind"], [i["name"] for i in log.items[new]["rxcui_ingredients"]]) == ("supplement", ["cholecalciferol"])
+    (period,) = [p for p in log.periods if p["item_id"] == new]
+    assert (period["start_date"], period["start_precision"], period["stop_date"], period["dose_amount"], period["source"]) == (
+        "2019", "year", "2020-06", 2000.0, "reconciled")
+    (ev,) = _answers(pfx)
+    assert (ev["key"], ev["action"], ev["item_id"]) == (key, "confirm", new)
+    assert key not in c.get("/medications").text  # the row leaves the page at once
+    counts, _ = run_rebuild(pfx.ctx, pfx.cfg)
+    assert _rows(pfx, "SELECT status, resolution FROM reconciliation_items WHERE key = ?", key) == [("resolved", "confirm")]
+    assert _rows(pfx, "SELECT source, start_date, stop_date FROM regimen_periods WHERE item_id = ?", new) == [("reconciled", "2019", "2020-06")]
+    assert counts["regimen_events_skipped"] == 0
+    assert key not in c.get("/medications").text
+
+
+def test_a_proposal_naming_a_logged_item_starts_a_period_on_it(pfx, run):
+    for ts, kind, fields in [
+        ("2026-01-02T09:00:00Z", regimen.ADDED, {"name": "Ibuprofen", "item_kind": "otc", "ingredients": ["ibuprofen"]}),
+        ("2026-01-02T09:01:00Z", regimen.STARTED, {"date": "2023", "precision": "year"}),
+        ("2026-01-02T09:02:00Z", regimen.STOPPED, {"date": "2023-12", "precision": "month"}),
+    ]:
+        events.append(pfx.data_root, "pa", "desktop", events.new(kind, ts, item_id=IBU, **fields))
+    key = _propose(pfx, run, "Ibuprofen 200 mg", "--kind", "otc", "--dose", "200", "--unit", "mg", "--start", "2025-03")
+    c = _client(pfx)
+    page = c.get("/medications").text
+    start = _form(page, key, "start")
+    assert "it names Ibuprofen" in start and f'<option value="{IBU}" selected>' in start and 'value="2025-03"' in start
+    assert page.index(f'value="{key}"><input type="hidden" name="mode" value="start">') < page.index(
+        f'value="{key}"><input type="hidden" name="mode" value="add">')  # the item on the log is offered first
+    r = _post(c, {"action": "reconcile_confirm", "key": key, "mode": "start", "item_id": IBU, "date": "2025-03",
+                  "dose_amount": "200", "dose_unit": "mg"})
+    assert r.status_code == 303 and "msg=rec_confirmed" in r.headers["location"]
+    log = _log(pfx)
+    assert sorted(log.items) == [STATIN, IBU]  # no duplicate item
+    assert (log.open[IBU]["start_date"], log.open[IBU]["dose_amount"], log.open[IBU]["source"]) == ("2025-03", 200.0, "reconciled")
+    assert [(e["action"], e["item_id"]) for e in _answers(pfx)] == [("confirm", IBU)]
+
+
+def test_a_proposal_naming_an_item_being_taken_offers_no_second_start(pfx, run):
+    key = _propose(pfx, run, "Atorvastatin", "--kind", "rx", "--start", "2025-01")
+    c = _client(pfx)
+    page = c.get("/medications").text
+    assert "which is on the current list" in page and f'value="{key}"><input type="hidden" name="mode" value="start">' not in page
+    r = _post(c, {"action": "reconcile_confirm", "key": key, "mode": "start", "item_id": STATIN, "date": "2025-01"})
+    assert r.status_code == 422 and "already being taken" in r.text
+    assert _answers(pfx) == []
+
+
+def test_a_foreign_closed_or_unknown_proposal_is_refused(pfx, run):
+    c = _client(pfx)
+    theirs = _propose(pfx, run, "Ibuprofen", "--kind", "otc", profile="pb")
+    ours = _propose(pfx, run, *VITD)
+    before = events.read(pfx.data_root, regimen.EVENT_KINDS, "pa")
+    for key in (theirs, "proposed:pr-0000000000000000", ""):
+        r = _post(c, ADD | {"key": key})
+        assert r.status_code == 422 and "no longer open" in r.text
+    assert _post(c, {"action": "reconcile_dismiss", "key": ours, "reason": "already on the log"}).status_code == 303
+    r = _post(c, ADD | {"key": ours})  # dismissed, so closed
+    assert r.status_code == 422 and "no longer open" in r.text
+    assert events.read(pfx.data_root, regimen.EVENT_KINDS, "pa") == before
+    assert [e["action"] for e in _answers(pfx)] == ["dismiss"] and _answers(pfx, "pb") == []
+
+
+def test_only_a_proposal_can_be_confirmed(pfx, run):
+    _propose(pfx, run, *VITD)
+    ((key,),) = _rows(pfx, "SELECT key FROM reconciliation_items WHERE kind = 'rx_without_record'")
+    r = _post(_client(pfx), ADD | {"key": key})
+    assert r.status_code == 422 and "only an agent&#39;s proposal" in r.text
+    assert _answers(pfx) == []
+
+
+def test_a_double_submit_writes_once(pfx, run):
+    key = _propose(pfx, run, *VITD)
+    c = _client(pfx)
+    first, second = _post(c, ADD | {"key": key}), _post(c, ADD | {"key": key})
+    assert [r.status_code for r in (first, second)] == [303, 303] and "msg=rec_confirmed" in second.headers["location"]
+    assert [v["name_entered"] for v in _log(pfx).items.values()].count("Vitamin D3") == 1
+    assert len(_answers(pfx)) == 1
+
+
+@pytest.mark.parametrize("headers", [{}, {"Origin": "http://evil.example"}])
+def test_a_post_without_our_origin_is_refused(pfx, run, headers):
+    key = _propose(pfx, run, *VITD)
+    before = events.read(pfx.data_root, regimen.EVENT_KINDS, "pa")
+    assert _post(_client(pfx), ADD | {"key": key}, headers=headers).status_code == 403
+    assert events.read(pfx.data_root, regimen.EVENT_KINDS, "pa") == before and _answers(pfx) == []
+
+
+@pytest.mark.parametrize("field", ["name", "ingredients", "reason", "stop_reason", "frequency_text"])
+def test_a_typed_identifier_is_refused_by_kind(pfx, run, field):
+    key = _propose(pfx, run, *VITD)
+    data = ADD | {"key": key, field: f"from {OWNER}"} | ({"frequency": "once a day"} if field == "frequency_text" else {})
+    r = _post(_client(pfx), data)
+    assert r.status_code == 422 and "identifier" in r.text and "known" in r.text
+    assert OWNER not in r.text.split("Not saved", 1)[1].split("</p>", 1)[0]
+    assert len(_log(pfx).items) == 1 and _answers(pfx) == []

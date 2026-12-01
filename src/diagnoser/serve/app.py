@@ -16,7 +16,7 @@ Owner-only actions live here, never in the CLI:
 - M1: closing or dismissing a follow-up on the trends page (followups.py);
 - M1: confirming, editing or rejecting LOINC map entries (mappings.py).
 - M2a: the medication log: adding, starting, changing a dose, stopping, and confirming the current list (medications.py),
-  and answering the reconciliation queue (reconcile.py).
+  and answering the reconciliation queue (reconcile.py), confirming an agent's proposal among them.
 
 The inventory screen shows file names, because this page is the one place
 real names may appear (PLAN §4.2).
@@ -74,6 +74,7 @@ MESSAGES = {
     "rec_added": ("ok", "Added to the log, and the question is answered."),
     "rec_linked": ("ok", "Linked: that name now counts as this item. `uv run diagnoser rebuild` re-checks the queue."),
     "rec_dismissed": ("ok", "Dismissed, with your reason kept."),
+    "rec_confirmed": ("ok", "Confirmed: it is on the log, marked reconciled, and the proposal is answered."),
     "reopened": ("ok", "Reopened for a correction: the verified values are in the fields. Verify saves the next revision."),
     "revised": ("ok", "Saved as a new revision; the earlier one is kept. Run `uv run diagnoser rebuild` to update the cache."),
     "noreopen": ("warn", "That document couldn't be reopened: it isn't verified in this profile, or its files couldn't be written."),
