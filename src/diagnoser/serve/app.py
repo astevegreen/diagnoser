@@ -372,8 +372,7 @@ def create_app(state: ServeState) -> FastAPI:
             model = review.screen(cfg.data_root, profile, doc_id)
         except UserError:
             return RedirectResponse("/review", status_code=303)
-        lock = verifylock.other(cfg.data_root, cfg.machine_id)  # read before this machine takes the lock
-        verifylock.hold(cfg.data_root, cfg.machine_id)
+        lock = verifylock.other(cfg.data_root, cfg.machine_id)  # only read: a GET writes nothing, a save or verify takes it
         return _render("review.html", mode=state.mode, message=MESSAGES.get(msg), error=None, lock=lock, **model)
 
     @app.post("/review/{profile}/{doc_id}")
@@ -409,6 +408,7 @@ def create_app(state: ServeState) -> FastAPI:
         cfg = _load(state)
         if cfg is None or not cfg.data_root or not _REVIEW_DOC.fullmatch(f"{profile}/{doc_id}"):
             return RedirectResponse("/review", status_code=303)
+        verifylock.hold(cfg.data_root, cfg.machine_id)
         try:
             review.reopen(cfg.data_root, profile, doc_id, cfg.machine_id)
         except UserError as exc:

@@ -40,6 +40,7 @@ footer p { margin: 0; }
 main.wide { max-width: 1400px; }
 .review { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px; align-items: start; }
 .review > section { margin: 0; }
+.review.single { grid-template-columns: minmax(0, 1fr); }
 .pages { position: sticky; top: 8px; max-height: calc(100vh - 16px); overflow: auto; }
 .pages img { width: 100%; height: auto; border: 1px solid var(--line); background: #fff; }
 .pages figure { margin: 0 0 12px; }

@@ -17,7 +17,8 @@
 {% if reopened %}<p class="banner warn">Correcting revision {{ reopened.from_revision }}: Verify saves revision {{ reopened.from_revision + 1 }}, and revision {{ reopened.from_revision }} is kept. Until then the cache keeps revision {{ reopened.from_revision }}.</p>{% endif %}
 {% if has_draft and not message %}<p class="banner ok">Opened where you left off: your draft is in the fields.</p>{% endif %}
 
-<div class="review">
+<div class="review{% if not page_images %} single{% endif %}">
+  {% if page_images %}
   <section class="pages" aria-label="The document">
     {% for n in range(1, pages + 1) %}
     <figure>
@@ -26,8 +27,10 @@
     </figure>
     {% endfor %}
   </section>
+  {% endif %}
 
   <section class="fields">
+    {% if not page_images %}<p class="muted">This document came from a FHIR export, so there are no page images; check the fields against the source record.</p>{% endif %}
     <form method="post" action="/review/{{ profile }}/{{ doc_id }}">
       <h2>Document</h2>
       <div class="pair">

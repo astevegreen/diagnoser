@@ -35,7 +35,10 @@ the browser's own means: Tab between fields, `accesskey` on the buttons.
   `document_reopened` event. Until it is verified again, `verified/` keeps the
   current revision, so the cache doesn't change. Verify then writes revision
   n + 1 over it (`verified/` holds one file per document, PLAN §4.4) and
-  appends `document_revised`.
+  appends `document_revised`. The owner's decisions name rows by position
+  (de-dup decisions, follow-up closures, medication answers), so a correction
+  that drops a row at or before a row they name is refused: it would move them
+  to another row.
 
 Page images are rendered from the raw file into memory for each request and
 never written anywhere.
@@ -83,6 +86,8 @@ PAGE_DPI = 110
 REOPENED = "reopened"
 _META = ("revision", "machine", "verified_at")
 _DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
+# A collection time may carry the time of day, as a FHIR export gives it: `2025-03-14T08:10:00Z`.
+_WHEN = re.compile(r"\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:\d{2})?)?")
 
 CHECK_LABELS = {
     "page_has_no_words": "nothing could be read on this page to check against",
@@ -183,6 +188,7 @@ def screen(root: Path, profile: str, doc_id: str) -> dict:
         "profile": profile, "doc_id": doc_id,
         "doc": {f: draft.get(f, str(rec.get(f) or "")) for f in DOC_FIELDS},
         "source_kind": rec.get("source_kind"), "quality": rec.get("quality"), "pages": rec.get("pages") or 1,
+        "page_images": rec.get("source_kind") != "fhir",  # a FHIR export has no pages to render
         "labs": labs,
         "first_check": next((lab["i"] for lab in labs if lab["checks"]), None),
         "flagged": sum(1 for lab in labs if lab["checks"]) + sum(1 for g in others for r in g["rows"] if r["checks"]),
@@ -232,23 +238,42 @@ def save_draft(root: Path, profile: str, doc_id: str, form: dict[str, str], now:
     atomic_write_text(staging_path(root, profile, doc_id), json.dumps(staging, indent=2, ensure_ascii=False, sort_keys=True) + "\n")
 
 
+_VALUE_COLS = ("comparator", "value_num", "value_text")
+_RANGE_COLS = ("ref_low", "ref_high")
+
+
+def _text(v) -> str:
+    return "" if v is None else str(v).strip()
+
+
 def _lab_from_form(lab: dict, form: dict[str, str], i: int) -> dict | None:
+    """One lab row from the form. The derived columns are kept when the text they came from is unchanged.
+
+    A FHIR row carries structured bounds and a typed number, often with no range text, so recomputing
+    them from the text alone would lose them on a reopen. They are recomputed only when the owner
+    changed `value_raw` or `ref_text` (or the row never had them).
+    """
     if form.get(f"lab-{i}-drop") == "on":
         return None
-    out = {k: v for k, v in lab.items() if k not in ("comparator", "value_num", "value_text", "ref_low", "ref_high")}
+    out = {k: v for k, v in lab.items() if k not in (*_VALUE_COLS, *_RANGE_COLS)}
     for f in LAB_FIELDS:
         if f"lab-{i}-{f}" in form:
             out[f] = form[f"lab-{i}-{f}"].strip()
     value = out.get("value_raw", "")
-    if is_number(value):
+    if _text(value) == _text(lab.get("value_raw")) and any(lab.get(k) is not None for k in ("value_num", "value_text")):
+        out |= {k: lab.get(k) for k in _VALUE_COLS}
+    elif is_number(value):
         out |= {"value_num": to_number(value), "comparator": comparator(value)}
     elif value:
         out["value_text"] = value
-    low, high = parse_range(out.get("ref_text"))
-    out |= {"ref_low": low, "ref_high": high}
+    if _text(out.get("ref_text")) == _text(lab.get("ref_text")) and any(lab.get(k) is not None for k in _RANGE_COLS):
+        out |= {k: lab.get(k) for k in _RANGE_COLS}
+    else:
+        low, high = parse_range(out.get("ref_text"))
+        out |= {"ref_low": low, "ref_high": high}
     if not out.get("analyte_raw"):
         raise UserError(f"lab row {i + 1} has no test name; type one or tick Drop")
-    if out.get("collected_at") and not _DATE.fullmatch(out["collected_at"]):
+    if out.get("collected_at") and not _WHEN.fullmatch(out["collected_at"]):
         raise UserError(f"lab row {i + 1}: the collection date isn't YYYY-MM-DD")
     return {k: v for k, v in out.items() if v not in (None, "")}
 
@@ -293,6 +318,83 @@ def verified_record(staging: dict, form: dict[str, str], machine: str, now: str,
     return {k: v for k, v in rec.items() if v not in (None, "") and v != []}
 
 
+# The owner's decisions that name a row of a document by its position, `{doc_id, row}` (cache ids change on
+# every rebuild): event kind -> what the decision is called in a refusal.
+PIN_KINDS = {
+    "dedup_override": "de-dup decision",
+    "follow_up_closed": "follow-up closure",
+    "reconciliation_answered": "medication answer",
+}
+# The reconciliation keys that carry a medication row's position: `<kind>:<doc_id>:<row>:<item_id>`.
+_POSITIONAL_KEYS = ("dose_mismatch", "date_conflict")
+
+
+def _row(value) -> int | None:
+    if isinstance(value, bool):
+        return None
+    try:
+        n = int(value)
+    except (TypeError, ValueError):
+        return None
+    return n if n >= 0 else None
+
+
+def pinned_rows(root: Path, profile: str, doc_id: str) -> dict[str, dict[int, list[str]]]:
+    """table -> row position -> the kind of each of the owner's decisions that names that row of this document."""
+    from diagnoser import events
+
+    out: dict[str, dict[int, list[str]]] = {}
+
+    def pin(table: str, row, kind: str) -> None:
+        n = _row(row)
+        if n is not None:
+            out.setdefault(table, {}).setdefault(n, []).append(kind)
+
+    for _who, ev in events.read(root, tuple(PIN_KINDS), profile):
+        kind = ev["kind"]
+        if kind == "dedup_override":
+            for side in (ev.get("a"), ev.get("b")):
+                if isinstance(side, dict) and side.get("doc_id") == doc_id:
+                    pin("lab_results", side.get("row"), kind)
+        elif kind == "follow_up_closed":
+            if ev.get("doc_id") == doc_id:
+                pin("follow_ups", ev.get("row"), kind)
+        elif isinstance(ev.get("key"), str):
+            parts = ev["key"].split(":", 3)
+            if len(parts) == 4 and parts[0] in _POSITIONAL_KEYS and parts[1] == doc_id:
+                pin("med_mentions", parts[2], kind)
+    return out
+
+
+def _check_pins(root: Path, profile: str, doc_id: str, record: dict, form: dict[str, str]) -> None:
+    """Refuse a correction that drops a row at or before a row the owner's decisions name by position.
+
+    Dropping such a row would shift the later rows up, so a de-dup decision, a follow-up closure or a
+    medication answer would silently move to another row. Edits that keep every row (value fixes),
+    and drops after the last pinned row, pass. The message holds counts and row numbers only.
+    """
+    pins = pinned_rows(root, profile, doc_id)
+    for table, (prefix, _fields) in _tables().items():
+        rows = pins.get(table)
+        if not rows:
+            continue
+        last = max(rows)
+        dropped = [i for i in range(min(last + 1, len(record.get(table, [])))) if form.get(f"{prefix}-{i}-drop") == "on"]
+        if not dropped:
+            continue
+        counts: dict[str, int] = {}
+        for kinds in rows.values():
+            for k in kinds:
+                counts[k] = counts.get(k, 0) + 1
+        what = ", ".join(f"{n} {PIN_KINDS[k]}(s)" for k, n in sorted(counts.items()))
+        heading = "lab" if table == "lab_results" else OTHER_TABLES[table][1].lower()
+        raise UserError(
+            f"dropping {heading} row(s) {', '.join(str(i + 1) for i in dropped)} would move your earlier decisions "
+            f"({what}) that name {heading} row(s) {', '.join(str(i + 1) for i in sorted(rows))} by position; "
+            f"untick Drop on rows up to {last + 1}, or fix the values instead"
+        )
+
+
 def verify(root: Path, profile: str, doc_id: str, form: dict[str, str], machine: str, now: str | None = None) -> dict:
     """Write the verified file and the event, then mark the staging file verified (it is kept). Returns the event."""
     now = now or _now()
@@ -306,6 +408,7 @@ def verify(root: Path, profile: str, doc_id: str, form: dict[str, str], machine:
         if not isinstance(from_revision, int) or current.get("revision", 1) != from_revision:
             raise UserError(f"document {doc_id} was verified again elsewhere since it was reopened; reopen it again")
         revision = from_revision + 1
+        _check_pins(root, profile, doc_id, staging["record"], form)
     elif target.exists():
         raise UserError(f"document {doc_id} is already verified")
     else:

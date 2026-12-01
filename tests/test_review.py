@@ -2,12 +2,13 @@
 
 import json
 import re
+import shutil
 import sqlite3
 
 import pytest
 from fastapi.testclient import TestClient
 
-from diagnoser import inventory, review
+from diagnoser import fhir, inventory, review
 from diagnoser.errors import UserError
 from diagnoser.fixtures import DEMO_RECORDINGS, OWNER, stage_review_demo
 from diagnoser.inventory import sha256_file
@@ -542,3 +543,144 @@ def test_a_bad_medication_row_is_refused(ofx, change, reason):
     form = _full_form(review.screen(ofx.data_root, "pa", doc), **change)
     with pytest.raises(UserError, match=reason):
         review.verify(ofx.data_root, "pa", doc, form, "desktop", now="2026-11-30T10:00:00Z")
+
+
+# ---- a correction keeps what the form didn't change (FHIR bounds) ---------------------------
+
+
+@pytest.fixture
+def ffx(rfx):
+    """The FHIR bundle imported: a verified document whose lab rows carry structured bounds and no range text."""
+    shutil.copy2(rfx.files["fhir_bundle"], rfx.data_root / "inbox" / "health-records.json")
+    assert fhir.run_import(rfx.data_root, "desktop", today="2026-11-30").imported == 1
+    return rfx
+
+
+def _fhir_doc(fx):
+    (path,) = [p for p in (fx.data_root / "verified" / "pa").glob("*.json")
+               if not p.name.startswith("._") and json.loads(p.read_text(encoding="utf-8")).get("source_kind") == "fhir"]
+    return path.stem
+
+
+def _reopened_form(fx, doc, **changes):
+    review.reopen(fx.data_root, "pa", doc, "desktop", now="2026-12-01T09:00:00Z")
+    return _full_form(review.screen(fx.data_root, "pa", doc), **changes)
+
+
+def test_a_fhir_row_reopened_and_verified_unchanged_keeps_its_bounds_and_number(ffx):
+    doc = _fhir_doc(ffx)
+    before = _verified(ffx, doc)["lab_results"]
+    assert before[0]["ref_low"] == 4.0 and "ref_text" not in before[0]  # the test means something
+    review.verify(ffx.data_root, "pa", doc, _reopened_form(ffx, doc), "desktop", now="2026-12-01T10:00:00Z")
+    after = _verified(ffx, doc)["lab_results"]
+    assert after == before
+    assert (after[2]["comparator"], after[2]["value_num"]) == ("<", 0.5)
+
+
+def test_an_edited_range_or_value_is_still_recomputed(ffx):
+    doc = _fhir_doc(ffx)
+    form = _reopened_form(ffx, doc, **{"lab-0-ref_text": "4.0-6.0", "lab-2-value_raw": "0.7"})
+    review.verify(ffx.data_root, "pa", doc, form, "desktop", now="2026-12-01T10:00:00Z")
+    a1c, ldl, crp = _verified(ffx, doc)["lab_results"]
+    assert (a1c["ref_low"], a1c["ref_high"], a1c["ref_text"]) == (4.0, 6.0, "4.0-6.0")
+    assert (ldl.get("ref_low"), ldl["ref_high"]) == (None, 100)  # untouched
+    assert (crp["value_num"], crp.get("comparator"), crp["ref_high"]) == (0.7, None, 5.0)
+
+
+def test_a_fhir_document_shows_no_page_images(ffx):
+    doc = _fhir_doc(ffx)
+    review.reopen(ffx.data_root, "pa", doc, "desktop")
+    assert review.screen(ffx.data_root, "pa", doc)["page_images"] is False
+    page = _client(ffx).get(f"/review/pa/{doc}").text
+    assert "/page/1.png" not in page and 'class="review single"' in page and "FHIR export" in page
+    other = _client(ffx).get(f"/review/pa/{_id(ffx, 'letterhead')}").text
+    assert "/page/1.png" in other and "FHIR export" not in other
+
+
+# ---- a correction may not move the owner's decisions that name rows by position --------------
+
+
+def _vendor(fx):
+    return _id(fx, "digital")
+
+
+def _append(fx, event):
+    review.append_event(fx.data_root, "pa", "desktop", {"id": "ev-0000000000000001", "ts": "2026-11-30T12:00:00Z"} | event)
+
+
+def _canonical(fx, doc_ids):
+    conn = sqlite3.connect(":memory:")
+    try:
+        build(conn, fx.data_root)
+        q = ", ".join("?" * len(doc_ids))
+        return conn.execute(
+            f"SELECT doc_id, analyte_raw FROM lab_results WHERE doc_id IN ({q}) AND duplicate_of IS NULL ORDER BY doc_id, id", doc_ids
+        ).fetchall()
+    finally:
+        conn.close()
+
+
+@pytest.fixture
+def pfx(ffx):
+    """The vendor report and its FHIR copy, with the owner's "these are separate" on the two LDL rows (row 2 of each)."""
+    _append(ffx, {"kind": "dedup_override", "decision": "separate",
+                  "a": {"doc_id": _vendor(ffx), "row": 1}, "b": {"doc_id": _fhir_doc(ffx), "row": 1}})
+    return ffx
+
+
+def test_dropping_a_row_before_a_dedup_decision_is_refused(pfx):
+    doc = _vendor(pfx)
+    before = review.verified_path(pfx.data_root, "pa", doc).read_text(encoding="utf-8")
+    with pytest.raises(UserError) as err:
+        review.verify(pfx.data_root, "pa", doc, _reopened_form(pfx, doc, **{"lab-0-drop": "on"}), "desktop")
+    msg = str(err.value)
+    assert "lab row(s) 1" in msg and "1 de-dup decision(s)" in msg and "lab row(s) 2 by position" in msg
+    assert review.verified_path(pfx.data_root, "pa", doc).read_text(encoding="utf-8") == before
+    assert _staging(pfx, doc)["status"] == "reopened"  # still open, so the owner can untick Drop
+
+
+def test_dropping_the_pinned_row_itself_is_refused_and_a_later_drop_passes(pfx):
+    doc = _vendor(pfx)
+    with pytest.raises(UserError, match="by position"):
+        review.verify(pfx.data_root, "pa", doc, _reopened_form(pfx, doc, **{"lab-1-drop": "on"}), "desktop")
+    form = _full_form(review.screen(pfx.data_root, "pa", doc), **{"lab-2-drop": "on"})  # TSH, after the last pinned row
+    review.verify(pfx.data_root, "pa", doc, form, "desktop")
+    assert [lab["analyte_raw"] for lab in _verified(pfx, doc)["lab_results"]] == ["Hemoglobin A1c", "LDL cholesterol"]
+
+
+def test_a_value_fix_passes_and_the_dedup_decision_still_applies(pfx):
+    vendor, copy = _vendor(pfx), _fhir_doc(pfx)
+    before = _canonical(pfx, [vendor, copy])
+    assert (copy, "LDL cholesterol") in before and (copy, "Hemoglobin A1c") not in before  # LDL kept apart, A1c joined
+    review.verify(pfx.data_root, "pa", vendor, _reopened_form(pfx, vendor, **{"lab-2-value_raw": "2.2"}), "desktop")
+    assert _verified(pfx, vendor)["revision"] == 2
+    assert _canonical(pfx, [vendor, copy]) == before
+
+
+def test_dropping_a_closed_follow_up_is_refused(pfx):
+    doc = _vendor(pfx)
+    _append(pfx, {"kind": "follow_up_closed", "doc_id": doc, "row": 0, "status": "dismissed"})
+    with pytest.raises(UserError) as err:
+        review.verify(pfx.data_root, "pa", doc, _reopened_form(pfx, doc, **{"fu-0-drop": "on"}), "desktop")
+    assert "follow-ups row(s) 1" in str(err.value) and "1 follow-up closure(s)" in str(err.value)
+    form = _full_form(review.screen(pfx.data_root, "pa", doc), **{"fu-0-text": "Repeat lipid panel in three months"})
+    review.verify(pfx.data_root, "pa", doc, form, "desktop")  # a text fix keeps the row where it is
+
+
+def test_dropping_a_medication_row_a_reconciliation_answer_names_is_refused(ofx):
+    doc = _id(ofx, "letterhead")
+    m = review.screen(ofx.data_root, "pa", doc)
+    review.verify(ofx.data_root, "pa", doc, _full_form(m), "desktop", now="2026-11-30T10:00:00Z")
+    _append(ofx, {"kind": "reconciliation_answered", "key": f"dose_mismatch:{doc}:0:it-1", "action": "dismiss"})
+    _append(ofx, {"kind": "reconciliation_answered", "key": "unlogged_mention:pa:levothyroxine", "action": "dismiss"})
+    assert review.pinned_rows(ofx.data_root, "pa", doc) == {"med_mentions": {0: ["reconciliation_answered"]}}
+    with pytest.raises(UserError, match="1 medication answer"):
+        review.verify(ofx.data_root, "pa", doc, _reopened_form(ofx, doc, **{"med-0-drop": "on"}), "desktop")
+
+
+def test_decisions_on_other_documents_or_odd_rows_pin_nothing(pfx):
+    doc = _vendor(pfx)
+    _append(pfx, {"kind": "follow_up_closed", "doc_id": "f" * 16, "row": 0, "status": "closed"})
+    _append(pfx, {"kind": "follow_up_closed", "doc_id": doc, "row": "x", "status": "closed"})
+    _append(pfx, {"kind": "dedup_override", "decision": "same", "a": "broken", "b": {"doc_id": doc, "row": -1}})
+    assert review.pinned_rows(pfx.data_root, "pa", doc) == {"lab_results": {1: ["dedup_override"]}}

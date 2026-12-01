@@ -1,7 +1,8 @@
 """The advisory `locks/verify.lock` (PLAN §4.4, §5).
 
-The review screen writes it whenever it opens a document or saves one, with
-the machine ID and the time. When it opens a document and the lock names
+The review screen writes it whenever it saves, verifies or reopens a document,
+with the machine ID and the time; opening the screen (a GET) only reads it, so
+a page load writes nothing. When it opens a document and the lock names
 another machine from the last `FRESH` minutes, the screen says verification
 may be running there. It is only a warning and never blocks: Drive syncs
 with a lag, so the lock can be stale or late, and the real guard is that a
