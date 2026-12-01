@@ -128,13 +128,13 @@ def _real_data_gate(ctx: Context, what: str, out: _Out):
 
 
 def cmd_rebuild(ctx: Context, args, out: _Out) -> int:
-    from diagnoser import followups, normalize, regimen, regimen_propose
+    from diagnoser import followups, issues, normalize, regimen, regimen_propose
     from diagnoser.rebuild import run_rebuild
 
     cfg = _real_data_gate(ctx, "rebuild", out)
     counts, removed = run_rebuild(ctx, cfg)
     extra = f" Removed {removed} interrupted write(s)." if removed else ""
-    records = sum(n for k, n in counts.items() if k not in ("profiles", "documents", "events", *normalize.COUNTS, *followups.COUNTS, *regimen.COUNTS, *regimen_propose.COUNTS))
+    records = sum(n for k, n in counts.items() if k not in ("profiles", "documents", "events", *normalize.COUNTS, *followups.COUNTS, *regimen.COUNTS, *regimen_propose.COUNTS, *issues.COUNTS))
     out(
         f"Rebuilt the cache: {counts['profiles']} profile(s), {counts['documents']} document(s), "
         f"{counts['events']} event(s), {records} record(s).{extra}"
@@ -146,6 +146,13 @@ def cmd_rebuild(ctx: Context, args, out: _Out) -> int:
     if counts.get("regimen_proposals_skipped"):
         skipped += f", {counts['regimen_proposals_skipped']} proposal(s) skipped"
     out(f"  Medications: {counts.get('regimen_items', 0)} item(s), {counts.get('regimen_periods', 0)} period(s){skipped}.")
+    tail = "".join(
+        f", {counts[k]} {label}" for k, label in (
+            ("issue_checkins_unmatched", "check-in(s) naming no issue"), ("issue_events_skipped", "issue event(s) skipped"),
+            ("red_flag_hits", "red-flag hit(s)"),
+        ) if counts.get(k)
+    )
+    out(f"  Issues: {counts.get('issues', 0)} issue(s), {counts.get('issue_checkins', 0)} check-in(s){tail}.")
     return EXIT_OK
 
 

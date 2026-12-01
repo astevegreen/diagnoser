@@ -17,6 +17,8 @@ Owner-only actions live here, never in the CLI:
 - M1: confirming, editing or rejecting LOINC map entries (mappings.py).
 - M2a: the medication log: adding, starting, changing a dose, stopping, and confirming the current list (medications.py),
   and answering the reconciliation queue (reconcile.py).
+- M2b: issues: reporting, editing, closing and reopening an issue, logging a check-in, and acknowledging a
+  red-flag banner (issues.py, redflags.py).
 
 The inventory screen shows file names, because this page is the one place
 real names may appear (PLAN §4.2).
@@ -74,6 +76,12 @@ MESSAGES = {
     "rec_added": ("ok", "Added to the log, and the question is answered."),
     "rec_linked": ("ok", "Linked: that name now counts as this item. `uv run diagnoser rebuild` re-checks the queue."),
     "rec_dismissed": ("ok", "Dismissed, with your reason kept."),
+    "issue_created": ("ok", "Issue added to the list."),
+    "issue_updated": ("ok", "Issue saved; its timeline keeps the change."),
+    "issue_closed": ("ok", "Issue closed. It stays below, and can be reopened."),
+    "issue_reopened": ("ok", "Issue reopened."),
+    "checkin_logged": ("ok", "Check-in saved."),
+    "flag_acknowledged": ("ok", "Acknowledged."),
     "reopened": ("ok", "Reopened for a correction: the verified values are in the fields. Verify saves the next revision."),
     "revised": ("ok", "Saved as a new revision; the earlier one is kept. Run `uv run diagnoser rebuild` to update the cache."),
     "noreopen": ("warn", "That document couldn't be reopened: it isn't verified in this profile, or its files couldn't be written."),
@@ -612,6 +620,37 @@ def create_app(state: ServeState) -> FastAPI:
             reason = str(exc) if isinstance(exc, UserError) else "the event file couldn't be written; try again"
             return _render("medications.html", 422, mode=state.mode, message=None, error=reason, **_medications_model(cfg, profile))
         return RedirectResponse(f"/medications?profile={profile}&msg={msg}", status_code=303)
+
+    def _issues_model(cfg, profile: str) -> dict:
+        from diagnoser import issues
+
+        tokens = [t for t, _ in _profiles(cfg.data_root if cfg else None)]
+        chosen = profile if profile in tokens else (tokens[0] if tokens else "")
+        model = issues.page_model(cfg.data_root, chosen) if chosen else {}
+        return {"profiles": tokens, "profile": chosen, **model}
+
+    @app.get("/issues")
+    async def issues_page(profile: str = "", msg: str = ""):
+        cfg = _load(state)
+        if cfg is None or not cfg.data_root:
+            return RedirectResponse("/", status_code=303)
+        return _render("issues.html", mode=state.mode, message=MESSAGES.get(msg), error=None, **_issues_model(cfg, profile))
+
+    @app.post("/issues/{profile}")
+    async def issues_save(profile: str, request: Request):
+        from diagnoser import issues
+
+        cfg = _load(state)
+        if cfg is None or not cfg.data_root or profile not in [t for t, _ in _profiles(cfg.data_root)]:
+            return RedirectResponse("/issues", status_code=303)
+        form = {k: v for k, v in (await request.form()).items() if isinstance(v, str)}
+        try:
+            msg = issues.act(cfg.data_root, profile, form, cfg.machine_id)
+        except (UserError, OSError) as exc:
+            # An OSError's text can hold a path, so it gets a fixed message.
+            reason = str(exc) if isinstance(exc, UserError) else "the event file couldn't be written; try again"
+            return _render("issues.html", 422, mode=state.mode, message=None, error=reason, **_issues_model(cfg, profile))
+        return RedirectResponse(f"/issues?profile={profile}&msg={msg}", status_code=303)
 
     @app.get("/static/plotly-{digest}.min.js")
     async def plotly_js(digest: str):

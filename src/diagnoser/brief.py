@@ -5,7 +5,9 @@ Three steps, each its own function so tests can run them apart:
 1. **`assemble`** reads the rebuilt cache for one profile, read-only, into a
    plain dict with PLAN's sections in PLAN's order:
    - active issues and their trajectory, from `issues` and `issue_checkins`
-     (M2b; until those tables exist the section is empty);
+     (M2b, `issues.py`): each active issue's title, site, onset and status, and
+     its latest severities as numbers, oldest first. A cache from before M2b has
+     no such tables, and the section is empty;
    - abnormal or drifting labs: for each test, its latest canonical result
      when the lab flagged it or it falls outside the range printed with it.
      The band around the person's own baseline (`BASELINE_BAND`) isn't

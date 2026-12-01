@@ -96,7 +96,7 @@ def test_sections_come_in_plan_order_from_the_cache(bfx):
     assert s["labs"]["baseline_band"] is None
 
     assert [(r["name"], r["dose"], r["since"]) for r in s["medications"]["rows"]] == [("Vitamin D3", "1000 IU once a day", "2019")]
-    assert s["issues"] == {"rows": [], "more": 0, "available": False, "placeholder": False}
+    assert s["issues"] == {"rows": [], "more": 0, "available": True, "placeholder": False}  # M2b's tables, no issues yet
     assert s["allergies"]["rows"] == [] and s["allergies"]["negatives"]["available"] is False
     for key in ("possibilities", "questions"):
         assert s[key]["placeholder"] and s[key]["rows"] == []
@@ -382,24 +382,24 @@ def _stuff(fx):
 
 
 def _later_tables(fx, n=1):
-    """The M2b/M3 tables the brief reads once they exist (PLAN §5), added to the built cache with `n` rows each."""
+    """Rows in the M2b issue tables (which rebuild makes) and the M3 `exclusions` table the brief reads once it
+    exists (PLAN §5), added to the built cache with `n` rows each."""
     import sqlite3
 
     conn = sqlite3.connect(fx.ctx.cache_db)
     conn.executescript("""
-        CREATE TABLE issues (issue_id TEXT PRIMARY KEY, profile_id INTEGER, title TEXT, body_site TEXT, onset TEXT, status TEXT);
-        CREATE TABLE issue_checkins (id INTEGER PRIMARY KEY, issue_id TEXT, ts TEXT, severity_0_10 INTEGER);
         CREATE TABLE exclusions (excl_id INTEGER PRIMARY KEY, profile_id INTEGER, issue_id TEXT, scope TEXT, match_label TEXT,
                                  basis TEXT, doc_id TEXT, page INTEGER, stated_at TEXT, active INTEGER);
     """)
     for i in range(n):
-        conn.execute("INSERT INTO issues VALUES (?, 1, ?, 'left heel, lateral side', '2025-01-10', 'active')",
+        conn.execute("INSERT INTO issues (issue_id, profile_id, title, body_site, onset, status, source) "
+                     "VALUES (?, 1, ?, 'left heel, lateral side', '2025-01-10', 'active', 'page')",
                      (f"is-{i}", f"Synthetic issue with a long descriptive title {i}"))
-        conn.executemany("INSERT INTO issue_checkins (issue_id, ts, severity_0_10) VALUES (?, ?, ?)",
+        conn.executemany("INSERT INTO issue_checkins (issue_id, ts, severity_0_10, source) VALUES (?, ?, ?, 'page')",
                          [(f"is-{i}", f"2025-0{m}-01", m) for m in range(1, 8)])
         conn.execute("INSERT INTO exclusions (profile_id, issue_id, match_label, basis, doc_id, page, stated_at, active) "
                      "VALUES (1, NULL, ?, 'test_result', ?, 1, '2025-02-01', 1)", (f"Synthetic negative {i}", _vendor(fx)))
-    conn.execute("INSERT INTO issues VALUES ('is-x', 1, 'Resolved one', NULL, '2020-01-01', 'resolved')")
+    conn.execute("INSERT INTO issues (issue_id, profile_id, title, onset, status, source) VALUES ('is-x', 1, 'Closed one', '2020-01-01', 'closed', 'page')")
     conn.execute("INSERT INTO exclusions (profile_id, issue_id, match_label, basis, active) VALUES (1, 'is-0', 'Issue-only', 'test_result', 1)")
     conn.commit()
     conn.close()

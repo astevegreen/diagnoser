@@ -48,8 +48,9 @@ stays valid. Events are written before the move, so an interrupted import is
 finished by the next run without a duplicate.
 
 `write_choices` refreshes `inbox/form_choices.json`, which the Apps Script reads
-on a timer to fill the dropdowns: the profile tokens, and each profile's items
-that aren't stopped.
+on a timer to fill the dropdowns: the profile tokens, each profile's items
+that aren't stopped, and each profile's active issue titles (`issues.py`), so
+a check-in names its issue the way the replay matches it.
 """
 
 from __future__ import annotations
@@ -364,7 +365,10 @@ def write_choices(root: Path) -> Path:
     path = root / "private" / "profiles.toml"
     profiles = tomllib.loads(path.read_text(encoding="utf-8")).get("profiles", {}) if path.exists() else {}
     tokens = sorted(t for t in profiles if re.fullmatch(PROFILE, t))
-    data = {"version": VERSION, "profiles": tokens, "items": current_items(root)}
+    from diagnoser.issues import active_titles
+
+    data = {"version": VERSION, "profiles": tokens, "items": current_items(root),
+            "issues": {p: v for p, v in active_titles(root).items() if p in tokens}}
     target = root / "inbox" / "form_choices.json"
     target.parent.mkdir(parents=True, exist_ok=True)
     atomic_write_text(target, json.dumps(data, indent=2, sort_keys=True, ensure_ascii=False) + "\n")

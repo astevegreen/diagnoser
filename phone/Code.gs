@@ -5,7 +5,7 @@
  * - onFormSubmit writes each response as JSON into the Drive folder that syncs
  *   to the data root's inbox/phone/, named <response_id>.json. `diagnoser import`
  *   turns it into events.
- * - refreshChoices runs hourly and fills the Profile and Item dropdowns from
+ * - refreshChoices runs hourly and fills the Profile, Item and Issue dropdowns from
  *   inbox/form_choices.json, which `diagnoser import` writes.
  *
  * No IDs live in this file. Set these script properties (Project Settings >
@@ -122,7 +122,7 @@ function onFormSubmit(e) {
   folder.createFile(name, JSON.stringify(body, null, 2), MimeType.PLAIN_TEXT);
 }
 
-/** Fills the Profile and Item dropdowns from inbox/form_choices.json. */
+/** Fills the Profile, Item and Issue dropdowns from inbox/form_choices.json. */
 function refreshChoices() {
   var cfg = props_();
   var files = DriveApp.getFolderById(cfg.inbox).getFilesByName('form_choices.json');
@@ -133,6 +133,10 @@ function refreshChoices() {
   Object.keys(choices.items || {}).forEach(function (profile) {
     (choices.items[profile] || []).forEach(function (it) { names[it.name] = true; });
   });
+  var issues = {};
+  Object.keys(choices.issues || {}).forEach(function (profile) {
+    (choices.issues[profile] || []).forEach(function (title) { issues[title] = true; });
+  });
   form.getItems(FormApp.ItemType.LIST).forEach(function (item) {
     var list = item.asListItem();
     if (item.getTitle() === 'Profile' && choices.profiles && choices.profiles.length) {
@@ -140,6 +144,10 @@ function refreshChoices() {
     }
     if (item.getTitle() === 'Item') {
       list.setChoiceValues(Object.keys(names).sort().concat(['Other (type it)']));
+    }
+    // The check-in's Issue, where the Form asks it as a dropdown; the new-issue section's Issue stays a text question.
+    if (item.getTitle() === 'Issue' && Object.keys(issues).length) {
+      list.setChoiceValues(Object.keys(issues).sort());
     }
   });
   form.getItems(FormApp.ItemType.CHECKBOX).forEach(function (item) {
