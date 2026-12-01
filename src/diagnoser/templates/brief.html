@@ -1,0 +1,147 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>Brief {{ brief.profile }} {{ brief.generated }}</title>
+<style>
+/* One Letter page; the content box (190 x 257 mm) also fits A4. Every cell is one line, cut with an
+   ellipsis when it is too long, so a section's height is its row cap whatever the text. */
+@page { size: Letter; margin: 12mm 12mm 10mm 12mm; }
+* { box-sizing: border-box; }
+html, body { margin: 0; padding: 0; }
+body { font: 8pt/1.2 "Segoe UI", Arial, sans-serif; color: #111; width: 190mm; }
+header { display: flex; justify-content: space-between; align-items: flex-end; border-bottom: 1.5pt solid #111; padding-bottom: 2mm; margin-bottom: 2mm; }
+header .who, header .meta { white-space: nowrap; }
+header .who span { display: inline-block; width: 50mm; border-bottom: 0.5pt solid #555; margin-right: 4mm; }
+header .meta { text-align: right; color: #333; }
+section { margin: 0 0 1.8mm 0; break-inside: avoid; }
+h2 { font-size: 9pt; margin: 0 0 0.6mm 0; padding: 0.3mm 1mm; background: #e8e8e4; }
+h3 { font-size: 8pt; margin: 0.4mm 0; }
+table { width: 100%; border-collapse: collapse; table-layout: fixed; }
+th, td { text-align: left; vertical-align: top; padding: 0.2mm 1mm; border-bottom: 0.3pt solid #ccc;
+         white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+th { font-weight: 600; color: #333; }
+.empty { color: #666; padding: 0 1mm; }
+.more { color: #444; font-style: italic; padding: 0 1mm; }
+.slot { height: 10mm; border: 0.4pt dashed #999; }
+.two { display: flex; gap: 4mm; }
+.two > div { flex: 1; min-width: 0; }
+footer { color: #444; font-size: 7pt; border-top: 0.5pt solid #999; padding-top: 0.8mm; }
+</style>
+</head>
+<body>
+{% macro cols(widths) %}<colgroup>{% for w in widths %}<col style="width: {{ w }}%">{% endfor %}</colgroup>{% endmacro %}
+{% macro tail(sec) %}
+  {% if not sec.rows %}<div class="empty">&mdash;</div>{% endif %}
+  {% if sec.more %}<div class="more">+{{ sec.more }} more not shown</div>{% endif %}
+{% endmacro %}
+<header>
+  <div class="who">Name: <span>&nbsp;</span> Date of birth: <span>&nbsp;</span></div>
+  <div class="meta">Prepared by the patient &middot; {{ brief.generated }} &middot; profile {{ brief.profile }}</div>
+</header>
+
+{% set sec = s.issues %}
+<section id="issues">
+  <h2>{{ brief.titles.issues }}</h2>
+  {% if sec.rows %}
+  <table>{{ cols([35, 15, 12, 12, 26]) }}
+    <tr><th>Issue</th><th>Site</th><th>Onset</th><th>Status</th><th>Recent severity (0-10)</th></tr>
+    {% for r in sec.rows %}
+    <tr><td>{{ r.title }}</td><td>{{ r.body_site or "" }}</td><td>{{ r.onset or "" }}</td><td>{{ r.status or "" }}</td><td>{{ r.severities | join(", ") }}</td></tr>
+    {% endfor %}
+  </table>
+  {% endif %}
+  {{ tail(sec) }}
+</section>
+
+{% set sec = s.labs %}
+<section id="labs">
+  <h2>{{ brief.titles.labs }}</h2>
+  {% if sec.rows %}
+  <table>{{ cols([26, 11, 8, 8, 9, 12, 21, 5]) }}
+    <tr><th>Test</th><th>Date</th><th>Value</th><th>Unit</th><th>Range</th><th>Flag</th><th>Earlier</th><th>Page</th></tr>
+    {% for r in sec.rows %}
+    <tr><td>{{ r.name }}</td><td>{{ r.day or "" }}</td><td>{{ r.value }}</td><td>{{ r.unit }}</td><td>{{ r.range }}</td><td>{{ r.flag }}</td><td>{{ r.prior | join("; ") }}</td><td>{{ r.cite or "" }}</td></tr>
+    {% endfor %}
+  </table>
+  {% endif %}
+  {{ tail(sec) }}
+</section>
+
+{% set sec = s.medications %}
+<section id="medications">
+  <h2>{{ brief.titles.medications }}</h2>
+  {% if sec.rows %}
+  <table>{{ cols([44, 10, 34, 12]) }}
+    <tr><th>Name</th><th>Kind</th><th>Dose</th><th>Since</th></tr>
+    {% for r in sec.rows %}
+    <tr><td>{{ r.name }}</td><td>{{ r.kind }}</td><td>{{ r.dose }}</td><td>{{ r.since }}</td></tr>
+    {% endfor %}
+  </table>
+  {% endif %}
+  {{ tail(sec) }}
+  {% if sec.open_reconciliation %}<div class="more">{{ sec.open_reconciliation }} record mention(s) not yet reconciled with this list</div>{% endif %}
+</section>
+
+{% set sec = s.allergies %}
+<section id="allergies">
+  <h2>{{ brief.titles.allergies }}</h2>
+  <div class="two">
+    <div>
+      <h3>Allergies</h3>
+      {% if sec.rows %}
+      <table>{{ cols([33, 30, 14, 14, 9]) }}
+        <tr><th>Substance</th><th>Reaction</th><th>Severity</th><th>Basis</th><th>Page</th></tr>
+        {% for r in sec.rows %}
+        <tr><td>{{ r.substance }}</td><td>{{ r.reaction or "" }}</td><td>{{ r.severity or "" }}</td><td>{{ r.basis or "" }}</td><td>{{ r.cite or "" }}</td></tr>
+        {% endfor %}
+      </table>
+      {% endif %}
+      {{ tail(sec) }}
+    </div>
+    <div>
+      <h3>Test-confirmed negatives</h3>
+      {% set neg = sec.negatives %}
+      {% if neg.rows %}
+      <table>{{ cols([60, 28, 12]) }}
+        <tr><th>Ruled out</th><th>Stated</th><th>Page</th></tr>
+        {% for r in neg.rows %}
+        <tr><td>{{ r.match_label }}</td><td>{{ r.stated_at or "" }}</td><td>{{ r.cite or "" }}</td></tr>
+        {% endfor %}
+      </table>
+      {% endif %}
+      {{ tail(neg) }}
+    </div>
+  </div>
+</section>
+
+<section id="possibilities">
+  <h2>{{ brief.titles.possibilities }}</h2>
+  <div class="slot"></div>
+</section>
+
+<section id="questions">
+  <h2>{{ brief.titles.questions }}</h2>
+  <div class="slot"></div>
+</section>
+
+{% set sec = s.open_loops %}
+<section id="open_loops">
+  <h2>{{ brief.titles.open_loops }}</h2>
+  {% if sec.rows %}
+  <table>{{ cols([78, 14, 8]) }}
+    <tr><th>Follow-up</th><th>Due</th><th>Page</th></tr>
+    {% for r in sec.rows %}
+    <tr><td>{{ r.text }}</td><td>{{ r.due_by or "" }}</td><td>{{ r.cite or "" }}</td></tr>
+    {% endfor %}
+  </table>
+  {% endif %}
+  {{ tail(sec) }}
+</section>
+
+{% if brief.cited %}
+<footer>Cited pages A1&ndash;A{{ brief.cited | length }} follow, in order, where the original was found.</footer>
+{% endif %}
+</body>
+</html>
