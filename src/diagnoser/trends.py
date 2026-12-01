@@ -32,6 +32,7 @@ import json
 import re
 import sqlite3
 from collections import Counter
+from datetime import date
 from functools import lru_cache
 from html import escape
 from pathlib import Path
@@ -276,9 +277,18 @@ def timeline(conn: sqlite3.Connection, profile: str) -> list[dict]:
     return [dict(r) for r in rows]
 
 
-def open_follow_ups(conn: sqlite3.Connection, profile: str, closed: set[tuple[str, int]] = frozenset()) -> list[dict]:
+def open_follow_ups(conn: sqlite3.Connection, profile: str, closed: set[tuple[str, int]] = frozenset(),
+                    today: date | str | None = None) -> list[dict]:
     """The profile's open follow-ups, soonest due first, each with its position in its document (`row`).
-    `closed` names follow-ups closed in the event files since the last rebuild; they are left out too."""
+    `closed` names follow-ups closed in the event files since the last rebuild; they are left out too.
+
+    Each also carries the scanner's view (`followups.open_loops`): `due` and `days` from `today`
+    (the machine's date unless given), and `suggested`, the later documents that may answer it,
+    best first. The page marks them and preselects the first in the "answered by" picker; the
+    owner still closes or dismisses."""
+    from diagnoser import followups
+
+    loops = {(f["doc_id"], f["row"]): f for f in followups.open_loops(conn, profile, today or date.today(), closed)}
     rows = conn.execute(
         """
         SELECT f.text, f.due_by, f.doc_id, d.doc_date, f.row
@@ -289,4 +299,9 @@ def open_follow_ups(conn: sqlite3.Connection, profile: str, closed: set[tuple[st
         """,
         (profile,),
     ).fetchall()
-    return [dict(r) for r in rows if (r["doc_id"], r["row"]) not in closed]
+    out = []
+    for r in rows:
+        loop = loops.get((r["doc_id"], r["row"]))
+        if loop is not None:
+            out.append(dict(r) | {"due": loop["due"], "days": loop["days"], "suggested": loop["suggested"]})
+    return out
