@@ -15,6 +15,26 @@ Owner decisions and the backlog. Tick an item off, or delete it, once it is reso
 - [ ] **Clearing `query`, `doc`, `map propose` and `regimen propose` for agents on real data** (`feat/query-doc`, 30 Nov 2026; `map propose` added by `feat/map-confirm`, `regimen propose` by `feat/regimen-propose`). `map propose` reads the cache to check the test name is there, and appends a proposal event that changes nothing until you confirm it on the Mappings page. `regimen propose` appends a proposed medication-log entry (a name, kind, ingredients, dose, dates and the `doc_id` it was read from; no free text) that `rebuild` lists as an open reconciliation item; the log and `regimen_on` stay unchanged until you confirm it on the Medications page. `query` and `doc` now run, behind the settings gate and the encryption check. They read the cache through a read-only connection and a column allowlist (no facility, clinician or file hash), and scrub every cell. AGENTS.md still clears only `doctor` and `inventory`, so no agent runs them on real data yet. Options: 1. clear all four once you have run `rebuild` on real data and looked at `query "SELECT * FROM documents LIMIT 5"` yourself (recommended: you see exactly what an agent would see first); 2. clear them now; 3. keep them fixtures-only until M2.
 - [x] **Which label paragraphs an agent reads for an issue's body system** (medical; `feat/label-cache`, 30 Nov 2026). Decided 30 Nov 2026: leave `labels.BODY_SYSTEM_TERMS` empty. The excerpt of `diagnoser label <item>` keeps the boxed warning and the `drug_interactions` paragraphs that name another active or recent drug of the profile or a CYP enzyme among its PGx genes; adverse reactions and warnings stay out of it, and `--full` shows them. Revisit only if the owner asks.
 
+### From the 1 Dec 2026 overnight run
+
+- [ ] **Which profile owns Garmin exports** (#43). Options: 1. `garmin = true` on the owner's profile (recommended); 2. both use Garmin, which needs a per-profile split of the exports.
+- [ ] **What goes in `followups.TERMS`** (#42). It maps a panel's printed terms to LOINC codes for the follow-up scanner; empty, the scanner matches by code and printed name only. Options: 1. leave it empty for now (recommended); 2. the owner fills it.
+- [ ] **Preselecting the scanner's first suggestion** (#42). The trends page preselects the first suggested document in "answered by" (a dismissal never records it). Options: 1. keep the preselection, marked as a suggestion (recommended); 2. mark the suggestion only, with nothing preselected.
+- [ ] **Name and date of birth on the brief** (#47). They are blank lines for now. Options: 1. fill them at export, on the page, from `private/` (recommended); 2. keep the blank lines, filled by hand.
+- [ ] **The brief's drift band and baseline** (medical; #47). How wide the "drifting" band around a person's baseline is, and how the baseline is computed. `brief.BASELINE_BAND` stays `None` until the owner decides, so drifting values within range aren't listed. Options: 1. the owner sets the band and the baseline rule; 2. leave it off, as now. No recommendation: it is medical.
+- [ ] **The brief's label** (#47). PLAN's "Prepared by the patient" is printed. Options: 1. add "not medical advice" beside it (recommended); 2. keep PLAN's label alone.
+- [ ] **`brief render` in the CLI or on the page** (#47). PLAN §4.5 lists only `brief show` and `brief questions` for agents. Options: 1. add `render` to the §4.5 write list, or move it to the page (recommended; agents aren't cleared to run it on real data either way); 2. leave it in the CLI, off the list.
+- [ ] **"out of range" in the brief's Flag column** (#47). When the lab printed no flag, the column shows the computed text "out of range", which a reader could take for the lab's own flag. Options: 1. a separate marker for computed values, worded by the owner (recommended); 2. keep the computed text in the Flag column.
+- [ ] **Keeping the `query` allowlist strict** (#45). Text functions such as `substr`, `lower` and `upper` are denied by name. Options: 1. keep it strict (recommended); 2. allow `substr` on dates; 3. allow `lower` and `upper` once the detectors are case-insensitive.
+- [ ] **A malformed Genome card blocks a backup** (#50), as it blocks `import`. Options: 1. keep it (recommended: it matches "backup runs import"); 2. warn only.
+- [ ] **An unmatched FHIR bundle blocks every backup** until the owner assigns it on the page (#50). Options: 1. keep it, per PLAN 12a (recommended); 2. archive anyway, which means rewording PLAN §4.4 and §7.
+- [ ] **A known identity in `analyte_raw` still blocks staging** (#53). Extract refuses to stage the document, so it never reaches the review screen, where #53's "drop this row" works. Options: 1. stage it with that row flagged and blanked, so the owner drops it on the review screen (recommended); 2. leave it as is.
+- [ ] **The red-flag rules and banner wording** (medical; #55). `redflags.RULES` is empty. Options: 1. the owner supplies a table of rules and wording, coded with a test per case (recommended); 2. leave it empty until M3.
+- [ ] **What counts as a "flare"** for `regimen_near` (medical; #55). Not wired. Options: 1. severity N points above the baseline, with N picked by the owner (recommended); 2. a flare the owner marks by hand.
+- [ ] **Stiffness in minutes** (#55). Options: 1. the Form's Stiffness question requires a number of minutes (recommended); 2. a free answer, kept only when it is a number (now).
+- [ ] **A fixed vocabulary for `character`** (medical; #55). It is free text for now. Options: 1. a fixed list the owner supplies; 2. keep free text. No recommendation: it is medical.
+- [ ] **The Form's Issue and Item dropdowns merge both profiles' titles** (#55), so each person sees the other's. Options: 1. one Form per profile, or per-profile dropdown sections (recommended: each profile's titles stay separate); 2. accept it.
+
 ## Shared tooling (chore/shared-tooling, 29 Nov 2026)
 
 What `.worktreeinclude` and the settings do, from the claude-code-guide answer (code.claude.com/docs/en/worktrees, 29 Nov 2026):
@@ -40,7 +60,8 @@ What `.worktreeinclude` and the settings do, from the claude-code-guide answer (
 
 ## From M1.2 digital extract (30 Nov 2026)
 
-- [ ] **A known identity in a test name refuses the whole document.** `extract` scrubs free text, the facility and the clinician, but not `analyte_raw` or units, which the checks match against the page. If a known name or ID lands there, the survivor check refuses to stage the document, and the log names only the kind. Recommend the review page's "Add to scrubber" action (PLAN §4.2) also offer "drop this row", so the owner can clear it without a CLI step.
+- [x] **"Drop this row" for a verified document.** Done 1 Dec 2026 (#53): the owner can drop a wrong row from a verified document. It was recommended so a known identity in a test name could be cleared without a CLI step.
+- [ ] **A known identity in a test name refuses the whole document.** `extract` scrubs free text, the facility and the clinician, but not `analyte_raw` or units, which the checks match against the page. If a known name or ID lands there, the survivor check refuses to stage the document, and the log names only the kind, so the document never reaches the pages where "drop this row" works. Waits on the owner decision "A known identity in `analyte_raw` still blocks staging".
 
 ## From M1 normalize (30 Nov 2026)
 
@@ -54,10 +75,11 @@ What `.worktreeinclude` and the settings do, from the claude-code-guide answer (
 - [x] **The de-dup override control.** Done 30 Nov 2026 on its own Duplicates page (`feat/dedup-override`), linked from the home page.
 - [x] **Confirm conditions, allergies, imaging and notes on the screen.** Each table (conditions, allergies, imaging studies, notes, follow-ups) has editable rows with a Drop box on the review screen, checked against its required field, the due date format and the allergy basis; extract checks on any table are shown on its row.
 - [x] **The advisory `locks/verify.lock`** (PLAN §4.4): warn when verification is running on the other machine. Done in `feat/verify-lock`: the review screen writes the machine and time, and warns when another machine's lock is under 15 minutes old. It never blocks; the second verify of one document is still refused as already verified.
+- [ ] **The stale-cache window after a drop or correction** (#53). Until the next `rebuild`, a decision on a later row is recorded in the old numbering. Options: the pages refuse decisions on a document not rebuilt since, or decisions carry file positions.
 
 ## From M1 query and doc (30 Nov 2026)
 
-- [ ] **Free text in `events.payload`** is scrubbed for known identifiers and patterns on the way out, but an owner-typed note can name someone the identities file doesn't list (a clinician, a relative). If that matters, leave `payload` out of `READABLE` and add the event kinds' structured fields instead.
+- [x] **Free text in `events.payload`.** Done 1 Dec 2026 (#53): `payload` and `follow_ups.reason` are out of `READABLE`, since no agent reader needs them. They were scrubbed for known identifiers and patterns on the way out, but an owner-typed note could name someone the identities file doesn't list (a clinician, a relative).
 
 ## From M1 trends (30 Nov 2026)
 
@@ -67,8 +89,11 @@ What `.worktreeinclude` and the settings do, from the claude-code-guide answer (
 
 ## From M2a phone import (30 Nov 2026)
 
-- [ ] **A page for queued phone entries and aliases.** `import` queues a `phone_unmatched` event when an item name matches no log entry or alias, or a ticked "current list" name no longer matches. Nothing shows them yet, and nothing writes `mappings/aliases.json`. The Medications page (`feat/regimen-page`, `feat/reconciliation`) should list them, and resolve each one by linking it to an item (saving the alias), adding a new item, or dismissing it.
-- [ ] **`backup` doesn't run the phone import first.** `backup.import_inbox` is still the M0 stub (PLAN §4.4 says backup imports first), so phone JSON left in `inbox/phone/` isn't imported before the archive is taken. Wire it to `fhir.run_import` and `phone.run_import`.
+- [x] **A page for queued phone entries and aliases.** Done 1 Dec 2026 (#54): a page lists the `phone_unmatched` events `import` queues (an item name that matches no log entry or alias, or a ticked "current list" name that no longer matches), and maps each to an item, saving the alias in `mappings/aliases.json`, or dismisses it. Before it, nothing showed them and nothing wrote the aliases file.
+- [ ] **"Add a new item" from the phone queue** (#54). Not built: the page points to Medications to add the item, then map it.
+- [ ] **No page to view, change or remove a saved alias** (#54).
+- [ ] **Alias versus log-name precedence** (#54). Log names win over aliases: if the owner maps a name to item X while it matches item Y by name, the queued entry goes to X but later imports go to Y.
+- [x] **`backup` doesn't run the phone import first.** Done 1 Dec 2026 (#50): `backup` imports the inbox before it archives. `backup.import_inbox` was still the M0 stub (PLAN §4.4 says backup imports first), so phone JSON left in `inbox/phone/` wasn't imported before the archive was taken.
 
 ## From M2a RxNav (30 Nov 2026)
 
@@ -85,4 +110,40 @@ What `.worktreeinclude` and the settings do, from the claude-code-guide answer (
 
 ## From M2a regimen propose (30 Nov 2026)
 
-- [ ] **Confirm an agent's proposal on the Medications page.** `regimen propose` rows show in the Reconcile section (item 11) with Dismiss only. Confirming one should prefill the add-item and start forms from the proposal, write the regimen events with `source = "reconciled"`, and answer the row (`reconciliation_answered`, action `confirm`, key `proposed:<proposal_id>`).
+- [x] **Confirm an agent's proposal on the Medications page.** Done 1 Dec 2026 (#52): confirming a `regimen propose` row in the Reconcile section prefills the add-item and start forms from the proposal, writes the regimen events with `source = "reconciled"`, and answers the row (`reconciliation_answered`, action `confirm`, key `proposed:<proposal_id>`). Before it, those rows had Dismiss only.
+- [ ] **`match_item` and combination products** (#52). It matches a two-ingredient proposal to a single-ingredient item, and hides the start form when that item is open; ranking or refusing such a match would tighten it. `reconcile_add` has the same two-append gap that confirm now closes.
+
+## From the review of #9 to #41 (1 Dec 2026)
+
+- [ ] **A content fingerprint for row identity** (#44). Owner decisions (`dedup_override`, `follow_up_closed`, reconcile keys) name a row by its position. Keying them on a fingerprint of the row's content, matched in `rebuild`, would let a correction that drops rows go through.
+- [x] **Small hardening.** Done 1 Dec 2026 (#56): a reopen takes the verify lock only once it succeeds; the chart route turns a `ValueError` into a 422; the collection-time message is clearer; the Medications page's add, start, change, stop, `reconcile_add` and dismiss-reason forms run the `Scrubber.survivors` check; `query` masks an integer cell that matches a known identifier's leading digits (4 or more), with the oracle docstring and upper-case query tests.
+- [ ] **Row-drop lock order** (#53). The drop-a-row path should take the verify lock as reopen now does, only after the change succeeds. Not done in #56.
+- [ ] **Leading zeros in `scrub.masks_number`** (defence in depth). A known identifier with leading zeros (`CAST('0041…' AS INTEGER)` gives 41…), or one cast to REAL with a decimal point, slips past it. Strip leading zeros both when the set is built and when a number is checked, with tests.
+
+## From M2b Garmin (1 Dec 2026)
+
+- [x] **The Garmin import** (#43): weekly activity volume, HRV and training load from the archived exports. `rebuild` loads the Garmin tables (#51).
+- [ ] **Check the assumed export shape** (paths, fields, units) against the first real export (PLAN §9). The archived zips can be extracted again if they differ.
+- [ ] **The Garmin page and the issue timeline** that use `garmin_weekly` and `biometrics_daily`.
+- [ ] **Losing `private/import_key.txt`**, or both machines making one before Drive syncs it, counts activities twice. It is backed up with `private/`.
+- [ ] **`biometrics_daily` has a single CREATE**, in `garmin.SCHEMA`: a later Google Health or phone loader must reuse it. PLAN §5.1's `v_biometrics_daily_unified` (the per-metric preferred-source view) isn't built; it matters once a second source exists.
+
+## From M5 follow-up scanner (1 Dec 2026)
+
+- [x] **The follow-up scanner** (#42): suggested answers on the trends page and the open-loops list, which the brief uses (#47).
+- [ ] **The "US" modality** (ultrasound) can match the word "us". It only produces a suggestion.
+
+## From M4 brief (1 Dec 2026)
+
+- [x] **The doctor-brief skeleton** (#47): a one-page PDF through Edge, with an appendix of the cited pages.
+- [ ] **Long cells are cut with an ellipsis**, so a long dose can be cut off. The full text is in `brief.json` and the appendix.
+- [ ] **The one-page Edge test runs only locally.** It skips where Edge is absent, which may include CI.
+- [ ] **A page route for the brief** (`serve/app.py`).
+
+## From M2b issues and check-ins (#55, 1 Dec 2026)
+
+- [x] **Issues and check-ins** (#55): issue and check-in events, an Issues page, and the red-flag plumbing with an empty rule list.
+
+- [ ] **The issue timeline chart** isn't built.
+- [ ] **`query.READABLE` has no issue or regimen tables.** Decide which of their columns are safe for agents.
+- [ ] **The owner redeploys `phone/Code.gs`** for the Issue dropdown and its "Other (type it)" choice.
