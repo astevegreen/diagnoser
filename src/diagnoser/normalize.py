@@ -160,7 +160,9 @@ def _overrides(conn: sqlite3.Connection) -> dict[frozenset, tuple[str, tuple[str
         except (KeyError, TypeError, ValueError):
             continue
         if ev.get("decision") in ("separate", "same") and a != b:
-            out[frozenset((a, b))] = (ev["decision"], a)
+            key = frozenset((a, b))
+            out.pop(key, None)  # re-inserted, so the dict's order is the order of each pair's last word
+            out[key] = (ev["decision"], a)
     return out
 
 

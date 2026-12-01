@@ -131,3 +131,15 @@ def test_no_cli_path_confirms_a_mapping():
     sub = next(a for a in parser._actions if a.dest == "command")
     actions = next(a for a in sub.choices["map"]._actions if a.dest == "action").choices
     assert set(actions) == {"propose"}
+
+
+def test_the_latest_of_two_same_second_proposals_wins_as_in_the_cache(fx):
+    import json as _json
+
+    ts = "2026-11-30T12:00:00Z"
+    folder = fx.data_root / "events" / "pa" / "2026-11"
+    folder.mkdir(parents=True, exist_ok=True)
+    first = {"id": "ev-ffffffffffffffff", "ts": ts, "kind": "map_proposed", "key": "example test", "loinc": "4548-4"}
+    second = {"id": "ev-0000000000000000", "ts": ts, "kind": "map_proposed", "key": "example test", "loinc": "2345-7"}
+    (folder / "desktop-2026-11-30.jsonl").write_text(_json.dumps(first) + "\n" + _json.dumps(second) + "\n", encoding="utf-8")
+    assert mappings.proposals(fx.data_root)["example test"]["loinc"] == "2345-7"
