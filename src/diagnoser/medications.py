@@ -30,11 +30,13 @@ The forms:
   (and a stop when a stop date is given), the start marked
   `source=reconciled`, then the `confirm` answer. When the proposal names an
   item already on the log, the start form on that item comes first, as a
-  record's mention offers a link before a new item. Every typed field is
-  checked against `private/identities.json` (`Scrubber.survivors`) before
-  anything is written. A second submit of the same form writes nothing; a
+  record's mention offers a link before a new item. A second submit of the same form writes nothing; a
   retry after a write that failed part-way writes only the missing answer
   (each event it wrote carries `reconciles: <key>`), never a second item.
+
+On every form, each typed free-text field (a name, ingredient, form, unit,
+frequency note, reason or note) is checked against `private/identities.json`
+(`Scrubber.survivors`) before anything is written.
 """
 
 from __future__ import annotations
@@ -131,6 +133,20 @@ def _dose(form: dict) -> dict:
     return {"dose_amount": amount, "dose_unit": _text(form, "dose_unit"), "frequency": freq}
 
 
+def _dose_typed(dose: dict) -> list[str | None]:
+    """The free text a dose carries: its unit and the frequency note."""
+    return [dose["dose_unit"], (dose["frequency"] or {}).get("text")]
+
+
+def _refuse_identifiers(root: Path, typed: list[str | None]) -> None:
+    """Refuse a form whose typed text holds a known identifier or an SSN or email shape, before anything is written."""
+    from diagnoser.scrub import Scrubber
+
+    left = Scrubber.from_identities(root / "private" / "identities.json").survivors("\n".join(t for t in typed if t))
+    if left:
+        raise UserError(f"an identifier is in what you typed ({', '.join(left)}); remove it, then save")
+
+
 def _ingredients(form: dict, name: str) -> list[str]:
     raw = str(form.get("ingredients") or "")
     parts = [" ".join(p.split())[:_MAX] for p in re.split(r"[,\n;]", raw)]
@@ -168,13 +184,16 @@ def act(root: Path, profile: str, form: dict, machine: str, cache_db: Path | Non
         if kind not in regimen.KINDS:
             raise UserError("pick what kind of item it is")
         item_id = f"it-{secrets.token_hex(8)}"
-        evs = [events.new(regimen.ADDED, item_id=item_id, name=name, item_kind=kind,
-                          ingredients=_ingredients(form, name), form_route=_text(form, "form_route"))]
+        ingredients, form_route = _ingredients(form, name), _text(form, "form_route")
+        evs = [events.new(regimen.ADDED, item_id=item_id, name=name, item_kind=kind, ingredients=ingredients, form_route=form_route)]
+        typed = [name, *ingredients, form_route]
         dose = _dose(form)
         if (form.get("date") or "").strip() or any(v is not None for v in dose.values()):
             day, precision = _date(form, "date", "unknown")
-            evs.append(events.new(regimen.STARTED, item_id=item_id, date=day, precision=precision, reason=_text(form, "reason"),
-                                  source=source, **dose))
+            reason = _text(form, "reason")
+            evs.append(events.new(regimen.STARTED, item_id=item_id, date=day, precision=precision, reason=reason, source=source, **dose))
+            typed += [reason, *_dose_typed(dose)]
+        _refuse_identifiers(root, typed)
         _write(root, log, profile, machine, evs)
         return "med_added"
     item_id = str(form.get("item_id") or "")
@@ -182,8 +201,9 @@ def act(root: Path, profile: str, form: dict, machine: str, cache_db: Path | Non
         raise UserError("that item isn't on this profile's log")
     if action == "start":
         day, precision = _date(form, "date", "unknown")
-        ev = events.new(regimen.STARTED, item_id=item_id, date=day, precision=precision, reason=_text(form, "reason"),
-                        source="self", **_dose(form))
+        dose, reason = _dose(form), _text(form, "reason")
+        _refuse_identifiers(root, [reason, *_dose_typed(dose)])
+        ev = events.new(regimen.STARTED, item_id=item_id, date=day, precision=precision, reason=reason, source="self", **dose)
         _write(root, log, profile, machine, [ev])
         return "med_started"
     if action == "change":
@@ -191,13 +211,17 @@ def act(root: Path, profile: str, form: dict, machine: str, cache_db: Path | Non
         dose = _dose(form)
         if all(v is None for v in dose.values()):
             raise UserError("give the new dose")
-        ev = events.new(regimen.CHANGED, item_id=item_id, date=day, precision=precision, notes=_text(form, "notes"), **dose)
+        notes = _text(form, "notes")
+        _refuse_identifiers(root, [notes, *_dose_typed(dose)])
+        ev = events.new(regimen.CHANGED, item_id=item_id, date=day, precision=precision, notes=notes, **dose)
         _write(root, log, profile, machine, [ev])
         return "med_changed"
     if action == "stop":
         day, precision = _date(form, "date", "today")
+        stop_reason = _text(form, "stop_reason")
+        _refuse_identifiers(root, [stop_reason])
         ev = events.new(regimen.STOPPED, item_id=item_id, date=day, precision=precision,
-                        stop_reason=_text(form, "stop_reason"), side_effect=form.get("side_effect") == "yes")
+                        stop_reason=stop_reason, side_effect=form.get("side_effect") == "yes")
         _write(root, log, profile, machine, [ev])
         return "med_stopped"
     if action == "confirm":
@@ -222,6 +246,7 @@ def _reconcile(root: Path, profile: str, form: dict, machine: str, log: regimen.
         raise UserError("that question is no longer open; reload the page")
     if action == "reconcile_dismiss":
         reason = _text(form, "reason", "give a reason to dismiss it")
+        _refuse_identifiers(root, [reason])
         reconcile.answer(root, profile, machine, key, "dismiss", reason=reason, ts=_stamps(root, profile, 1)[0])
         return "rec_dismissed"
     if action == "reconcile_confirm":
@@ -246,7 +271,6 @@ def _reconcile(root: Path, profile: str, form: dict, machine: str, log: regimen.
 def _confirm(root: Path, profile: str, form: dict, machine: str, log: regimen.Log, key: str) -> str:
     """Write what the owner submitted from a proposal's forms (mode `add` or `start`), then the `confirm` answer."""
     from diagnoser import reconcile
-    from diagnoser.scrub import Scrubber
 
     # A retry after a write that failed part-way: an event already written for this key names the item, so only the answer is
     # left to write, never a second item. (Each event is its own append, so the batch below can't be one atomic write.)
@@ -276,16 +300,14 @@ def _confirm(root: Path, profile: str, form: dict, machine: str, log: regimen.Lo
     day, precision = _date(form, "date", "unknown")
     dose, reason = _dose(form), _text(form, "reason")
     evs.append(events.new(regimen.STARTED, item_id=item_id, date=day, precision=precision, reason=reason, source="reconciled", **dose))
-    typed += [dose["dose_unit"], (dose["frequency"] or {}).get("text"), reason]
+    typed += [*_dose_typed(dose), reason]
     if (form.get("stop_date") or "").strip():
         stop_day, stop_precision = _date(form, "stop_date", "today")
         stop_reason = _text(form, "stop_reason")
         evs.append(events.new(regimen.STOPPED, item_id=item_id, date=stop_day, precision=stop_precision,
                               stop_reason=stop_reason, side_effect=form.get("side_effect") == "yes"))
         typed.append(stop_reason)
-    left = Scrubber.from_identities(root / "private" / "identities.json").survivors("\n".join(t for t in typed if t))
-    if left:
-        raise UserError(f"an identifier is in what you typed ({', '.join(left)}); remove it, then save")
+    _refuse_identifiers(root, typed)
     for ev in evs:
         ev["reconciles"] = key  # the replay ignores it; a retry finds the item by it
     answer = events.new(reconcile.ANSWERED, key=key, action="confirm", item_id=item_id)

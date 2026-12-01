@@ -412,7 +412,6 @@ def create_app(state: ServeState) -> FastAPI:
         cfg = _load(state)
         if cfg is None or not cfg.data_root or not _REVIEW_DOC.fullmatch(f"{profile}/{doc_id}"):
             return RedirectResponse("/review", status_code=303)
-        verifylock.hold(cfg.data_root, cfg.machine_id)
         try:
             review.reopen(cfg.data_root, profile, doc_id, cfg.machine_id)
         except UserError as exc:
@@ -421,6 +420,7 @@ def create_app(state: ServeState) -> FastAPI:
             return RedirectResponse(f"/trends?profile={profile}&msg=noreopen", status_code=303)
         except OSError:
             return RedirectResponse(f"/trends?profile={profile}&msg=noreopen", status_code=303)
+        verifylock.hold(cfg.data_root, cfg.machine_id)  # only once the reopen succeeded: a failed one leaves no lock
         return RedirectResponse(f"/review/{profile}/{doc_id}?msg=reopened", status_code=303)
 
     @app.get("/review/{profile}/{doc_id}/page/{n}.png")
@@ -502,8 +502,13 @@ def create_app(state: ServeState) -> FastAPI:
             conn.close()
         if not rows:
             return PlainTextResponse("Not found.", status_code=404)
-        html = trends.chart_html(loinc, rows, periods)
-        return HTMLResponse(html, headers={"Content-Security-Policy": trends.chart_csp(html)})
+        try:
+            html = trends.chart_html(loinc, rows, periods)
+            csp = trends.chart_csp(html)
+        except ValueError:
+            # The chart failed its script check (trends.script_hashes): refuse it, with the page's own strict policy.
+            return PlainTextResponse("This chart can't be shown: it didn't pass the page's script check.", status_code=422)
+        return HTMLResponse(html, headers={"Content-Security-Policy": csp})
 
     def _duplicates_model(profile: str) -> dict:
         from diagnoser import dedup, trends

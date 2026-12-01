@@ -274,7 +274,7 @@ def _lab_from_form(lab: dict, form: dict[str, str], i: int) -> dict | None:
     if not out.get("analyte_raw"):
         raise UserError(f"lab row {i + 1} has no test name; type one or tick Drop")
     if out.get("collected_at") and not _WHEN.fullmatch(out["collected_at"]):
-        raise UserError(f"lab row {i + 1}: the collection date isn't YYYY-MM-DD")
+        raise UserError(f"lab row {i + 1}: the collection date isn't YYYY-MM-DD, or YYYY-MM-DDTHH:MM with a time")
     return {k: v for k, v in out.items() if v not in (None, "")}
 
 

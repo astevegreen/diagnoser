@@ -23,6 +23,9 @@ from pathlib import Path
 MASK = "[redacted]"
 FIELDS = ("names", "identifiers", "phones", "addresses", "emails")
 MIN_PART = 3  # name parts shorter than this ("Al", "Jo") would mask ordinary words
+# The shortest run the labelled-ID detector masks as an identifier ([A-Z0-9][A-Z0-9-]{3,}): a whole number with
+# fewer digits is a count or a lab value, never an identifier's leading digits (`masks_number`).
+MIN_ID_DIGITS = 4
 
 DETECTORS = {
     "ssn": re.compile(r"(?<!\d)\d{3}-\d{2}-\d{4}(?!\d)"),
@@ -45,6 +48,8 @@ class Scrubber:
         self._re = (
             re.compile("|".join(rf"(?<!\w){re.escape(t)}(?!\w)" for t in self.terms), re.IGNORECASE) if self.terms else None
         )
+        lead = (re.match(r"\d+", t) for t in self.terms)
+        self._leading_digits = {m.group() for m in lead if m and len(m.group()) >= MIN_ID_DIGITS}
 
     @classmethod
     def from_identities(cls, path: Path) -> "Scrubber":
@@ -68,6 +73,12 @@ class Scrubber:
         for rx in DETECTORS.values():
             out = rx.sub(MASK, out)
         return out
+
+    def masks_number(self, n: int) -> bool:
+        """Whether a whole number is a known identifier's leading digits, as SQL's `CAST(x AS INTEGER)` or `x+0`
+        leaves them. Only numbers of at least `MIN_ID_DIGITS` digits: shorter ones are counts and lab values."""
+        digits = str(abs(n))
+        return len(digits) >= MIN_ID_DIGITS and digits in self._leading_digits
 
     def survivors(self, text: str) -> list[str]:
         """The kinds of identifier left in `text` ("known", "ssn", "email"), never the matches."""

@@ -7,6 +7,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from diagnoser import cli, events, medications, regimen
+from diagnoser.fixtures import EMAIL, MRN, OWNER, SSN
 from diagnoser.rebuild import build
 from diagnoser.serve.app import ServeState, create_app
 
@@ -122,6 +123,37 @@ def test_a_bad_entry_is_refused_and_nothing_is_written(fx, data, reason):
     r = _post(_client(fx), data)
     assert r.status_code == 422 and reason in r.text
     assert events.read(fx.data_root, regimen.EVENT_KINDS) == []
+
+
+@pytest.mark.parametrize("field", ["name", "ingredients", "form_route", "reason", "dose_unit", "frequency_text"])
+def test_an_identifier_typed_into_the_add_form_is_refused(fx, field):
+    data = {"action": "add", "name": "Examplestatin", "item_kind": "rx", "date": "2026-01-05", "frequency": "once a day"}
+    r = _post(_client(fx), data | {field: f"see {SSN}"})
+    assert r.status_code == 422 and "an identifier is in what you typed" in r.text and SSN not in r.text
+    assert events.read(fx.data_root, regimen.EVENT_KINDS) == []
+
+
+@pytest.mark.parametrize(
+    "data",
+    [
+        {"action": "start", "reason": f"per {OWNER}"},
+        {"action": "start", "dose_amount": "1", "dose_unit": f"{MRN} mg"},
+        {"action": "start", "dose_amount": "1", "frequency": "once a day", "frequency_text": f"call {EMAIL}"},
+        {"action": "change", "dose_amount": "40", "notes": f"from {OWNER}"},
+        {"action": "change", "dose_amount": "40", "dose_unit": f"{SSN}"},
+        {"action": "stop", "stop_reason": f"told by {OWNER}"},
+    ],
+)
+def test_an_identifier_typed_into_an_item_form_is_refused(fx, data):
+    c = _client(fx)
+    _add(c, name="Started", date="2026-01-05", dose_amount="20")
+    _add(c, name="Not started")
+    log = _log(fx)
+    item = _item(log, "Not started" if data["action"] == "start" else "Started")["item_id"]
+    before = events.read(fx.data_root, regimen.EVENT_KINDS)
+    r = _post(c, data | {"item_id": item, "date": "2026-02-01"})
+    assert r.status_code == 422 and "an identifier is in what you typed" in r.text
+    assert events.read(fx.data_root, regimen.EVENT_KINDS) == before
 
 
 def test_the_log_refuses_what_the_replay_would_skip(fx):

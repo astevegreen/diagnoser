@@ -15,6 +15,10 @@
   (the profiles' known identifiers and the identifier patterns) before the
   CLI's `redact()`, so a name that slipped past extraction still isn't printed.
   SQLite's own error text quotes the query, so it is scrubbed too.
+- **Outside the threat model:** boolean and timing oracles, that is probing a
+  value with `WHERE ... LIKE 'Q%'` and reading only the row count or the time.
+  The scrubber protects what is printed, not what a query can test; the
+  columns left out of `READABLE` read as NULL, so they can't be probed.
 
 `doc <doc_id>` prints one document from the cache as JSON: its readable
 columns and its rows in each record table.
@@ -29,7 +33,7 @@ from pathlib import Path
 
 from diagnoser.errors import UserError
 from diagnoser.layout import DOC_ID
-from diagnoser.scrub import Scrubber
+from diagnoser.scrub import MASK, Scrubber
 
 MAX_ROWS = 500
 STEP_BUDGET = 2_000_000  # progress-handler calls of 1000 VM steps each
@@ -148,7 +152,12 @@ def _cell(v, scrub: Scrubber) -> str:
     if isinstance(v, bytes):
         return f"<{len(v)} bytes>"
     if isinstance(v, (int, float)):
-        return str(v)  # numbers are never scrubbed (scrub.py): a lab value is not a phone number
+        # Numbers are not scrubbed as text (scrub.py): a lab value is not a phone number. But CAST(x AS INTEGER),
+        # x+0 or round(x) turn a text column's leading digits into a number, so a whole number that is a known
+        # identifier's leading digits (long enough to be one) is masked as the text would be.
+        if (isinstance(v, int) or v.is_integer()) and scrub.masks_number(int(v)):
+            return MASK
+        return str(v)
     return scrub(str(v)).replace("\t", " ").replace("\r", " ").replace("\n", " ")
 
 

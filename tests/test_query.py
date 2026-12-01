@@ -216,3 +216,103 @@ def test_common_queries_still_work(qfx, run, sql):
 def test_the_refusal_names_the_function_and_echoes_nothing_else(qfx, run):
     code, out, err = run(qfx.ctx, "query", f"SELECT substr(text, 1, 3) AS {OWNER.split()[0]} FROM notes")
     assert code == 2 and "substr()" in err and OWNER.split()[0] not in out + err
+
+
+# ---- letter case: SQL keywords and function names are case-insensitive, so the checks must be too ---------
+
+CASED_BYPASSES = [
+    "SELECT SUBSTR(text, 10, 2) FROM notes",
+    "SELECT Hex(text) FROM notes",
+    "select Group_Concat(text, '') from notes",
+    "SeLeCt RePlAcE(text, ' ', '_') FrOm notes",
+    "SELECT PRINTF('%s!', TEXT) FROM NOTES",
+    "SELECT Lower(text) FROM notes",
+    "SELECT 'x' || TEXT FROM NOTES",
+]
+
+
+@pytest.mark.parametrize("sql", CASED_BYPASSES)
+def test_text_transforms_are_refused_in_any_letter_case(qfx, run, sql):
+    code, out, err = run(qfx.ctx, "query", sql)
+    assert code == 2 and out == "" and "isn't allowed" in err
+
+
+CASED_WRITES = [
+    "Insert Into meta Values ('x', 'y')",
+    "DELETE from LAB_RESULTS",
+    "drop TABLE lab_results",
+    "SELECT * FROM SQLITE_MASTER",
+    "Attach Database 'other.db' As other",
+    "pragma WRITABLE_SCHEMA = on",
+]
+
+
+@pytest.mark.parametrize("sql", CASED_WRITES)
+def test_writes_are_refused_in_any_letter_case(qfx, run, sql):
+    before = sqlite3.connect(qfx.ctx.cache_db).execute("SELECT COUNT(*) FROM lab_results").fetchone()
+    code, out, _ = run(qfx.ctx, "query", sql)
+    assert code == 2 and out == ""
+    assert sqlite3.connect(qfx.ctx.cache_db).execute("SELECT COUNT(*) FROM lab_results").fetchone() == before
+
+
+@pytest.mark.parametrize("sql", ["SELECT TEXT FROM NOTES", "select Text from Notes", "SeLeCt CoAlEsCe(text, '') FrOm notes"])
+def test_scrubbing_works_in_any_letter_case(qfx, run, sql):
+    code, out, err = run(qfx.ctx, "query", sql)
+    assert code == 0, err
+    assert "recheck in 3 months" in out and OWNER.split()[0] not in out and SSN not in out
+
+
+@pytest.mark.parametrize("sql", ["SELECT FACILITY, Clinician FROM DOCUMENTS", "select * from Documents"])
+def test_columns_left_out_read_as_null_in_any_letter_case(qfx, run, sql):
+    code, out, err = run(qfx.ctx, "query", sql)
+    assert code == 0, err
+    assert not [s for s in UNSCRUBBED if s.lower() in out.lower()]
+
+
+# ---- numbers made from text: CAST(x AS INTEGER), x+0 and round(x) keep a text column's leading digits ---------
+
+# Synthetic identifiers made of digits: one known whole, one known with a suffix (CAST keeps only its leading digits).
+NUMERIC_ID = "6105559876"
+SUFFIXED_ID = "40417733-9"
+
+
+@pytest.fixture
+def nfx(qfx, run):
+    """qfx plus a note whose text starts with each numeric identifier, listed in the identities file after the rebuild."""
+    doc = "e" * 16
+    note = {"doc_id": doc, "source_kind": "digital", "doc_type": "visit_note", "doc_date": "2025-05-02", "pages": 1,
+            "notes": [{"page": 1, "section": "a", "text": f"{NUMERIC_ID} on the intake form"},
+                      {"page": 1, "section": "b", "text": f"{SUFFIXED_ID} on the referral"}]}
+    (qfx.data_root / "verified" / "pa" / f"{doc}.json").write_text(json.dumps(note), encoding="utf-8")
+    code, _, err = run(qfx.ctx, "rebuild")
+    assert code == 0, err
+    path = qfx.data_root / "private" / "identities.json"
+    ids = json.loads(path.read_text(encoding="utf-8"))
+    ids["profiles"]["pa"]["identifiers"] += [NUMERIC_ID, SUFFIXED_ID]
+    path.write_text(json.dumps(ids), encoding="utf-8")
+    return qfx
+
+
+@pytest.mark.parametrize("expr", ["CAST(text AS INTEGER)", "cast(text as integer)", "text+0", "text + 0", "round(text)", "CAST(text AS REAL)"])
+def test_a_known_identifier_turned_into_a_number_is_masked(nfx, run, expr):
+    code, out, err = run(nfx.ctx, "query", f"SELECT {expr} FROM notes WHERE doc_id = '{'e' * 16}' ORDER BY section")
+    assert code == 0, err
+    assert out.splitlines()[1:] == ["[redacted]", "[redacted]"]
+    assert NUMERIC_ID not in out and SUFFIXED_ID.split("-")[0] not in out
+
+
+def test_the_text_itself_is_masked_too(nfx, run):
+    code, out, err = run(nfx.ctx, "query", f"SELECT text FROM notes WHERE doc_id = '{'e' * 16}' ORDER BY section")
+    assert code == 0, err
+    assert out.splitlines()[1:] == ["[redacted] on the intake form", "[redacted] on the referral"]
+
+
+@pytest.mark.parametrize(("sql", "want"), [
+    ("SELECT CAST(value_raw AS INTEGER) FROM lab_results WHERE analyte_raw = 'LDL cholesterol'", "112"),
+    ("SELECT unixepoch('2025-03-14')", "1741910400"),  # a long number that is no identifier
+    ("SELECT count(*) FROM lab_results", "3"),
+])
+def test_other_numbers_print_as_they_are(nfx, run, sql, want):
+    code, out, err = run(nfx.ctx, "query", sql)
+    assert code == 0, err
+    assert out.splitlines()[1] == want

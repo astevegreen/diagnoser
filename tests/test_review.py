@@ -204,6 +204,14 @@ def test_dates_must_be_year_month_day(rfx, change):
         review.verify(rfx.data_root, "pa", doc, _form(review.screen(rfx.data_root, "pa", doc), **change), "desktop")
 
 
+@pytest.mark.parametrize("when", ["March 14", "2025-03-14 09:30", "2025-03-14T9:30"])
+def test_a_bad_collection_time_says_a_time_may_follow_the_date(rfx, when):
+    doc = _id(rfx, "letterhead")
+    form = _form(review.screen(rfx.data_root, "pa", doc), **{"lab-0-collected_at": when})
+    with pytest.raises(UserError, match=r"lab row 1: the collection date isn't YYYY-MM-DD, or YYYY-MM-DDTHH:MM with a time"):
+        review.verify(rfx.data_root, "pa", doc, form, "desktop")
+
+
 def test_no_verified_file_is_left_without_its_event(rfx, monkeypatch):
     doc = _id(rfx, "letterhead")
 
