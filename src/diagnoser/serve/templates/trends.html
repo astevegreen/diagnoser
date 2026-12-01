@@ -41,15 +41,17 @@
 <section id="follow-ups">
   <h2>Open follow-ups</h2>
   {% if follow_ups %}
-  <p class="muted">Close a follow-up once it is done, naming the later document that answered it if there is one, or dismiss it.</p>
+  <p class="muted">Close a follow-up once it is done, naming the later document that answered it if there is one, or dismiss it. A suggested document is one that reports a test, or an imaging study, the follow-up names; it is only a suggestion, and the first one is chosen in the list for you to check.</p>
   {% for f in follow_ups %}
+  {% set suggested = (f.suggested or []) | map(attribute="doc_id") | list %}
   <form method="post" action="/trends/{{ profile }}/follow-up" class="fuclose">
-    <p>{{ f.text }} <span class="muted">{% if f.due_by %}by {{ f.due_by }} · {% endif %}from <code>{{ f.doc_id }}</code>{% if f.doc_date %}, {{ f.doc_date }}{% endif %}</span></p>
+    <p>{% if f.due == "overdue" %}<strong>Overdue</strong> · {% elif f.due == "due_soon" %}<strong>Due soon</strong> · {% endif %}{{ f.text }} <span class="muted">{% if f.due_by %}by {{ f.due_by }} · {% endif %}from <code>{{ f.doc_id }}</code>{% if f.doc_date %}, {{ f.doc_date }}{% endif %}</span></p>
+    {% if f.suggested %}<p class="muted">Suggested:{% for s in f.suggested %} <code>{{ s.doc_id }}</code> ({{ s.doc_date }}{% if s.labs %}, {{ s.labs }} result{{ "s" if s.labs != 1 }}{% endif %}{% if s.imaging %}, {{ s.imaging }} imaging stud{{ "ies" if s.imaging != 1 else "y" }}{% endif %}){% if not loop.last %};{% endif %}{% endfor %}</p>{% endif %}
     <input type="hidden" name="doc_id" value="{{ f.doc_id }}">
     <input type="hidden" name="row" value="{{ f.row }}">
     <label>Answered by <select name="closed_by_doc">
       <option value="">no document</option>
-      {% for d in f.later %}<option value="{{ d.doc_id }}">{{ d.doc_date }} · {{ (d.doc_type or "document") | replace("_", " ") }} · {{ d.doc_id }}</option>{% endfor %}
+      {% for d in f.later %}<option value="{{ d.doc_id }}"{% if suggested and d.doc_id == suggested[0] %} selected{% endif %}>{{ d.doc_date }} · {{ (d.doc_type or "document") | replace("_", " ") }} · {{ d.doc_id }}{% if d.doc_id in suggested %} · suggested{% endif %}</option>{% endfor %}
     </select></label>
     <label>Reason <input name="reason" maxlength="200" size="30"></label>
     <button type="submit" name="status" value="closed">Close</button>

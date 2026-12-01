@@ -9,6 +9,11 @@ rebuild (as the de-dup overrides are).
 
 The page also reads the event files, so a follow-up leaves the open list as
 soon as it is closed, before the next `rebuild`.
+
+The scanner (PLAN §6 M5) matches each open follow-up against the profile's
+later documents and suggests the ones that may answer it (`suggest`), and lists
+the open loops with their due status for the page and the brief (`open_loops`).
+It only suggests: nothing closes until the owner closes or dismisses on the page.
 """
 
 from __future__ import annotations
@@ -16,6 +21,7 @@ from __future__ import annotations
 import json
 import re
 import sqlite3
+from datetime import date
 from pathlib import Path
 
 from diagnoser import events
@@ -117,3 +123,163 @@ def close(root: Path, conn: sqlite3.Connection, profile: str, form: dict[str, st
     event = events.new(KIND, now, doc_id=doc_id, row=row, status=status, closed_by_doc=by or None, reason=reason or None)
     events.append(root, profile, machine, event)
     return event
+
+
+# ---- the scanner (PLAN §6 M5) ---------------------------------------------------------
+
+# A term a follow-up may use for a group of tests (say, a panel) -> the LOINC codes it stands for.
+# Which tests a term covers is the owner's table (medical); empty, so only names and codes match.
+TERMS: dict[str, frozenset[str]] = {}
+MAX_SUGGESTIONS = 3
+DUE_SOON_DAYS = 30
+DUE_STATUSES = ("overdue", "due_soon", "upcoming", "no_date")
+_LOINC_IN_TEXT = re.compile(r"\b\d{1,7}-\d\b")
+_PARTIAL_DATE = re.compile(r"\d{4}(?:-\d{2}(?:-\d{2})?)?")
+
+
+def _words(text: str | None) -> str:
+    """Casefolded words joined by single spaces and padded with one, so a phrase matches only whole words."""
+    return f" {' '.join(re.sub(r'[^0-9a-z]+', ' ', (text or '').casefold()).split())} "
+
+
+def _named(words: str, phrase: str | None) -> bool:
+    """Whether `phrase` appears in `words` (made by `_words`) as whole words; a phrase under two characters never does."""
+    p = _words(phrase)
+    return len(p.strip()) >= 2 and p in words
+
+
+def _day(value: str | None) -> date | None:
+    """A date, or a month or year read as its first day; None for anything else."""
+    v = (value or "").strip()[:10]
+    if not _PARTIAL_DATE.fullmatch(v):
+        return None
+    try:
+        return date.fromisoformat(v + {4: "-01-01", 7: "-01", 10: ""}[len(v)])
+    except ValueError:
+        return None
+
+
+def _profile_records(conn: sqlite3.Connection, profile: str) -> tuple[list[tuple], list[tuple]]:
+    """The profile's lab results (doc_id, loinc, printed name) and imaging studies (doc_id, modality, region)."""
+    labs = conn.execute(
+        """
+        SELECT r.doc_id, r.loinc, r.analyte_raw FROM lab_results r JOIN documents d USING (doc_id) JOIN profiles p USING (profile_id)
+        WHERE p.token = ? ORDER BY r.doc_id, r.id
+        """,
+        (profile,),
+    ).fetchall()
+    imaging = conn.execute(
+        """
+        SELECT i.doc_id, i.modality, i.region FROM imaging_studies i JOIN documents d USING (doc_id) JOIN profiles p USING (profile_id)
+        WHERE p.token = ? ORDER BY i.doc_id, i.id
+        """,
+        (profile,),
+    ).fetchall()
+    return [tuple(r) for r in labs], [tuple(r) for r in imaging]
+
+
+def suggest(conn: sqlite3.Connection, profile: str, doc_id: str, text: str, due_by: str | None = None,
+            records: tuple[list[tuple], list[tuple]] | None = None) -> list[dict]:
+    """The later documents that may answer a follow-up, best first, at most `MAX_SUGGESTIONS`.
+
+    Candidates are `later_documents`: the same profile's documents dated after the
+    follow-up's own document, so another profile's document or an earlier one is never
+    suggested. A candidate is suggested when it holds evidence, and the evidence is
+    lexical (whole words, casefolded), never a reading of what the text means:
+
+    - **a test:** a lab result in it whose LOINC code the follow-up names. The follow-up
+      names a code by writing it, by writing the printed name of any of the profile's
+      results that carry that code (so "repeat TSH" names TSH's code, and a later
+      result printed under another name with that code still matches), or by a term
+      in `TERMS`. A result with no code matches by its printed name alone.
+    - **an imaging study:** one whose modality or region the follow-up names.
+
+    The score is the number of distinct things matched: each LOINC code, each
+    uncoded test name, and for each imaging study one for its modality and one for
+    its region. Ranking: higher score first; then, with a due date, the document
+    nearest it in days either side; without one, the earliest; then date and doc_id.
+
+    Each suggestion is pure data: doc_id, date, type, the matched codes (`loinc`),
+    the counts of matched results (`labs`) and studies (`imaging`), the `score`, and
+    `days_from_due` (negative when before the due date; None without one).
+    """
+    later = later_documents(conn, profile, doc_id)
+    if not later:
+        return []
+    labs, imaging = records if records is not None else _profile_records(conn, profile)
+    words = _words(text)
+    codes = set(_LOINC_IN_TEXT.findall(text or ""))
+    codes |= {code for _doc, code, name in labs if code and _named(words, name)}
+    codes |= {code for term, cs in TERMS.items() if _named(words, term) for code in cs}
+    due = _day(due_by)
+    out = []
+    for d in later:
+        matched, uncoded, lab_rows, studies, score = set(), set(), 0, 0, 0
+        for doc, code, name in labs:
+            if doc != d["doc_id"]:
+                continue
+            if code and code in codes:
+                matched.add(code)
+                lab_rows += 1
+            elif not code and _named(words, name):
+                uncoded.add(_words(name))
+                lab_rows += 1
+        for doc, modality, region in imaging:
+            if doc != d["doc_id"]:
+                continue
+            hits = int(_named(words, modality)) + int(_named(words, region))
+            if hits:
+                studies += 1
+                score += hits
+        score += len(matched) + len(uncoded)
+        if not score:
+            continue
+        when = _day(d["doc_date"])
+        days = (when - due).days if due and when else None
+        out.append(d | {"loinc": sorted(matched), "labs": lab_rows, "imaging": studies, "score": score, "days_from_due": days})
+    out.sort(key=lambda s: (-s["score"], abs(s["days_from_due"]) if s["days_from_due"] is not None else float("inf"),
+                            s["doc_date"], s["doc_id"]))
+    return out[:MAX_SUGGESTIONS]
+
+
+def due_status(due_by: str | None, today: date | str) -> tuple[str, int | None]:
+    """(one of `DUE_STATUSES`, days until due): due soon is from today to `DUE_SOON_DAYS` ahead; a month or
+    year alone counts from its first day."""
+    due, now = _day(due_by), today if isinstance(today, date) else _day(today)
+    if due is None or now is None:
+        return "no_date", None
+    days = (due - now).days
+    return ("overdue" if days < 0 else "due_soon" if days <= DUE_SOON_DAYS else "upcoming"), days
+
+
+def open_loops(conn: sqlite3.Connection, profile: str, today: date | str,
+               closed: set[tuple[str, int]] = frozenset()) -> list[dict]:
+    """The profile's open follow-ups as the brief and the page consume them: pure data, no free text.
+
+    One entry per open follow-up (`closed` names those closed in the event files since the
+    last rebuild; they are left out): its document and position (`doc_id`, `row`), the
+    document's date, `due_by`, `due` (one of `DUE_STATUSES`), `days` until due (negative
+    when overdue) and `suggested` (see `suggest`). Ordered by due date, undated last, then
+    by the document's date, doc_id and row.
+    """
+    rows = conn.execute(
+        """
+        SELECT f.doc_id, f.row, d.doc_date, f.due_by, f.text
+        FROM (SELECT f.*, ROW_NUMBER() OVER (PARTITION BY f.doc_id ORDER BY f.id) - 1 AS row FROM follow_ups f) f
+        JOIN documents d USING (doc_id) JOIN profiles p USING (profile_id)
+        WHERE p.token = ? AND f.status = 'open'
+        ORDER BY COALESCE(f.due_by, '9999'), COALESCE(d.doc_date, ''), f.doc_id, f.row
+        """,
+        (profile,),
+    ).fetchall()
+    records = _profile_records(conn, profile)
+    out = []
+    for doc_id, row, doc_date, due_by, text in (tuple(r) for r in rows):
+        if (doc_id, row) in closed:
+            continue
+        due, days = due_status(due_by, today)
+        out.append({
+            "doc_id": doc_id, "row": row, "doc_date": doc_date, "due_by": due_by, "due": due, "days": days,
+            "suggested": suggest(conn, profile, doc_id, text, due_by, records),
+        })
+    return out
