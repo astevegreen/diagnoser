@@ -132,7 +132,7 @@ def close(root: Path, conn: sqlite3.Connection, profile: str, form: dict[str, st
     if len(reason) > MAX_REASON:
         raise UserError(f"the reason is longer than {MAX_REASON} characters")
     if reason:
-        left = Scrubber.from_identities(root / "private" / "identities.json").survivors(reason)
+        left = Scrubber.from_identities(root / "private" / "identities.json").survivors(reason, free_text=True)
         if left:
             raise UserError(f"an identifier is in the reason ({', '.join(left)}); remove it, then save")
     event = events.new(KIND, now, doc_id=doc_id, row=row, row_key=key, status=status, closed_by_doc=by or None, reason=reason or None)
