@@ -136,11 +136,16 @@ def test_a_range_printed_with_its_unit_still_lists_the_result(fx):
     assert "Enzyme Q" not in listed
 
 
-def test_a_value_with_a_comparator_is_not_compared_with_its_range(fx):
-    row = _lab("Enzyme C", 5, 10, 20) | {"value_raw": "<5", "comparator": "<"}
-    _verified(fx, "e000000000000001", lab_results=[row])
+def test_a_value_with_a_comparator_is_listed_only_when_it_must_be_outside_its_range(fx):
+    _verified(fx, "e000000000000001", lab_results=[
+        _lab("Enzyme C", 5, 10, 20) | {"value_raw": "<5", "comparator": "<"},
+        _lab("Enzyme D", 1000, 0, 400) | {"value_raw": ">1000", "comparator": ">"},
+        _lab("Enzyme E", 15, 10, 20) | {"value_raw": "<15", "comparator": "<"},  # could be 12
+        _lab("Enzyme F", 5, 10, 20) | {"value_raw": ">5", "comparator": ">"},  # could be 15
+    ])
     run_rebuild(fx.ctx, fx.cfg)
-    assert "Enzyme C" not in {r["name"] for r in _assemble(fx)["sections"]["labs"]["rows"]}
+    listed = {r["name"]: (r["value"], r["flag"]) for r in _assemble(fx)["sections"]["labs"]["rows"] if r["name"].startswith("Enzyme")}
+    assert listed == {"Enzyme C":("<5", "out of range"), "Enzyme D": (">1000", "out of range")}
 
 
 def _row(**kw):
@@ -155,7 +160,10 @@ def test_standard_units_decide_when_both_are_known():
     assert brief._outside(_row(value_num=3, ref_low=1, ref_high=5, value_std=120, ref_low_std=70, ref_high_std=100))
     # Without standard bounds, the printed ones are used.
     assert brief._outside(_row(value_num=5.5, ref_low=1, ref_high=5, value_std=99))
-    assert not brief._outside(_row(value_num=5.5, comparator=">", ref_high=5))
+    assert brief._outside(_row(value_num=5.5, comparator=">", ref_high=5))
+    assert not brief._outside(_row(value_num=5.5, comparator="<", ref_high=5))
+    assert not brief._outside(_row(value_num=5.5, comparator="ad", ref_high=5))  # a FHIR comparator with no known meaning here
+    assert brief._outside(_row(value_num=5, comparator=">", ref_high=5)) and not brief._outside(_row(value_num=5, comparator=">=", ref_high=5))
 
 
 @pytest.mark.parametrize("flag", ["H", "L", "HH", "LL", "A", "AA", "POS", "High", "low", "Abnormal", "Critical-High", "H*", " h "])
@@ -683,3 +691,15 @@ def test_the_page_says_not_medical_advice_and_blanks_without_identity(bfx):
 def test_a_hostile_name_is_escaped(bfx):
     html = brief.render_html(_assemble(bfx), {"name": HOSTILE})
     assert "<script>" not in html and "&lt;script&gt;" in html
+
+
+def test_a_medication_change_the_cache_lacks_stops_the_brief_until_rebuild(bfx):
+    from diagnoser import regimen
+
+    brief.current(bfx.data_root, bfx.ctx.cache_db, "pa", TODAY)
+    _ev(bfx, regimen.ADDED, "2026-11-20T10:00:00Z", item_id="it-000000c4", name="Newmycin", item_kind="rx", ingredients=["Newmycin"])
+    with pytest.raises(UserError, match="latest entries"):
+        brief.current(bfx.data_root, bfx.ctx.cache_db, "pa", TODAY)
+    brief.current(bfx.data_root, bfx.ctx.cache_db, "pb", TODAY)  # the other profile's brief isn't held up
+    run_rebuild(bfx.ctx, bfx.cfg)
+    assert brief.current(bfx.data_root, bfx.ctx.cache_db, "pa", TODAY)
