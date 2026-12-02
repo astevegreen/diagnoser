@@ -39,13 +39,19 @@ through `mappings/aliases.json` (`{"<profile>": {"<alias>": "<item_id>"}}`) and
 then the profile's own items (the names in its `regimen_item_added` events): an
 alias the owner saved by hand wins over an item of the same name, for a queued
 entry and for a later import alike. An alias whose item isn't on the profile's
-log is passed over. A name typed under "Other (type it)" resolves the same way,
-but its entry is checked against the log first: one the replay would skip is
-queued, so the owner sees it. A name that matches neither, or "Other" with none
-typed, is queued as a `phone_unmatched` event with the response's fields; it
-changes nothing on its own. The Phone queue page (`phone_queue.py`) resolves
+log is passed over. A name typed under "Other (type it)" resolves the same way.
+A name that matches neither, or "Other" with none typed, is queued as a
+`phone_unmatched` event with the response's fields; it changes nothing on its
+own. The Phone queue page (`phone_queue.py`) resolves
 the queue, and saves and removes aliases with `save_alias` and `remove_alias`,
 the only writers of `aliases.json`.
+
+A medication change or list whose names all match is checked against the log
+first, the responses taken in the order they were sent: one the replay would
+skip (a stop of something never started, a start of something already taken) is
+queued too, so the owner sees it. A change for an item that went on the log
+after the phone sent it is timed just after the item, or the replay would never
+take it; its `date` still holds the real day.
 
 De-duplication is by the response ID inside the file, not the file name, so
 Drive's conflict copies (`<id> (1).json`) are de-duplicated too. A response
@@ -76,9 +82,10 @@ import re
 import shutil
 import tomllib
 from dataclasses import dataclass, field
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from diagnoser import events
+from diagnoser import events, regimen
 from diagnoser.errors import UserError
 from diagnoser.layout import PROFILE, RESPONSE_ID
 from diagnoser.paths import atomic_write_text
@@ -88,7 +95,6 @@ ALIASES = ("mappings", "aliases.json")
 SECTIONS = ("checkin", "new_issue", "med_change", "confirm_list")
 CHANGES = {"start": "regimen_period_started", "dose": "regimen_dose_changed", "stop": "regimen_stopped"}
 PHONE_KINDS = ("checkin_logged", "issue_reported", "phone_unmatched", *CHANGES.values(), "regimen_list_confirmed")
-ITEM_KINDS = ("regimen_item_added", "regimen_stopped", "regimen_period_started")
 OTHER = "other (type it)"
 EMPTY_LIST = "(nothing on the list)"
 QUARANTINE = "quarantine"
@@ -217,11 +223,13 @@ class _Items:
     def __init__(self, root: Path):
         self.names: dict[str, dict[str, str]] = {}
         self.on_log: dict[str, set[str]] = {}
+        self.added: dict[tuple[str, str], str] = {}  # (profile, item) -> when it went on the log
         for profile, ev in events.read(root, ("regimen_item_added",)):
             name, item = ev.get("name"), ev.get("item_id")
             if isinstance(name, str) and isinstance(item, str):
                 self.names.setdefault(profile, {})[fold(name)] = item
                 self.on_log.setdefault(profile, set()).add(item)
+                self.added.setdefault((profile, item), str(ev.get("ts", "")))
         self.aliases = load_aliases(root)
 
     def resolve(self, profile: str, name: str) -> str | None:
@@ -236,9 +244,21 @@ class _Items:
         return saved if saved in self.on_log.get(profile, ()) else None
 
 
+    def after_added(self, profile: str, item: str, ts: str) -> str:
+        """`ts`, or a second past the item's own `regimen_item_added` when that came later: the replay needs the item first."""
+        added = self.added.get((profile, item), "")
+        if ts > added:
+            return ts
+        try:
+            t = datetime.fromisoformat(added.replace("Z", "+00:00")).astimezone(timezone.utc).replace(microsecond=0) + timedelta(seconds=1)
+        except (ValueError, OverflowError):
+            return ts
+        return t.isoformat().replace("+00:00", "Z")
+
+
 def _load_json(path: Path):
     try:
-        return json.loads(path.read_text(encoding="utf-8")) if path.exists() else None
+        return json.loads(path.read_text(encoding="utf-8-sig")) if path.exists() else None
     except (OSError, UnicodeDecodeError, json.JSONDecodeError):
         return None
 
@@ -305,7 +325,7 @@ def remove_alias(root: Path, profile: str, name: str) -> bool:
 
 
 def to_events(resp: dict, items: _Items, hold: bool = False) -> list[dict]:
-    """The events one response becomes; raises _Bad. With `hold`, a medication change is queued whatever its name matches."""
+    """The events one response becomes; raises _Bad. With `hold`, a medication change or list is queued whatever its names match."""
     a, ts, section = resp.get("answers", {}), resp["submitted_at"], resp["section"]
     day = ts[:10]
     base = {"via": "phone", "response_id": resp["response_id"]}
@@ -323,7 +343,7 @@ def to_events(resp: dict, items: _Items, hold: bool = False) -> list[dict]:
             raise _Bad("the Form showed no current list for this profile")
         ticked = [t.strip() for t in ticked if t.strip() and t.strip().casefold() != EMPTY_LIST]
         ids = [items.resolve(resp["profile"], t) for t in ticked]
-        if None in ids:  # the list the responder saw no longer matches the log: the owner sorts it out
+        if hold or None in ids:  # the list the responder saw no longer matches the log: the owner sorts it out
             return [events.new("phone_unmatched", ts, **base, change="confirm_list", date=day, item_names=ticked)]
         return [events.new("regimen_list_confirmed", ts, **base, date=day, items=sorted(set(ids)))]
     change = _text(a, "change", True)
@@ -343,7 +363,7 @@ def to_events(resp: dict, items: _Items, hold: bool = False) -> list[dict]:
     item = None if hold else items.resolve(resp["profile"], name)
     if item is None:
         return [events.new("phone_unmatched", ts, **base, change=change, item_name=name, **fields)]
-    return [events.new(CHANGES[change], ts, **base, item_id=item, **fields)]
+    return [events.new(CHANGES[change], items.after_added(resp["profile"], item, ts), **base, item_id=item, **fields)]
 
 
 def _sha(path: Path) -> str:
@@ -393,6 +413,13 @@ def _fits(root: Path, profile: str, evs: list[dict], machine: str) -> bool:
     return True
 
 
+def _sent(path: Path) -> tuple[str, str]:
+    """A response file's place in the import: when it was sent, then its name. One that can't be read goes first."""
+    raw = _load_json(path)
+    sent = raw.get("submitted_at") if isinstance(raw, dict) else None
+    return (sent if isinstance(sent, str) else "", path.name)
+
+
 def run_import(root: Path, machine: str) -> PhoneReport:
     rep = PhoneReport()
     inbox = root / "inbox" / "phone"
@@ -402,7 +429,7 @@ def run_import(root: Path, machine: str) -> PhoneReport:
     items = _Items(root)
     seen = _seen(root)
     quarantine = root / "imports" / "phone" / QUARANTINE
-    for path in sorted(inbox.glob("*.json"), key=lambda p: p.name):
+    for path in sorted(inbox.glob("*.json"), key=_sent):
         label = path.stem if re.fullmatch(RESPONSE_ID, path.stem) else "a response file"
         try:
             raw = json.loads(path.read_text(encoding="utf-8-sig"))
@@ -430,7 +457,7 @@ def run_import(root: Path, machine: str) -> PhoneReport:
             continue
         try:
             evs = to_events(resp, items)
-            if evs[0]["kind"] in CHANGES.values() and fold(str(resp["answers"]["item"])) == OTHER and not _fits(root, resp["profile"], evs, machine):
+            if evs[0]["kind"] in regimen.EVENT_KINDS and not _fits(root, resp["profile"], evs, machine):
                 evs = to_events(resp, items, hold=True)
         except _Bad as exc:
             rep.quarantined += 1
@@ -442,7 +469,7 @@ def run_import(root: Path, machine: str) -> PhoneReport:
         rep.events += len(evs)
         if any(ev["kind"] == "phone_unmatched" for ev in evs):
             rep.queued += 1
-            rep.problems.append(f"{rid}: an item matched no log entry or alias, or a typed entry doesn't fit the log; queued")
+            rep.problems.append(f"{rid}: an item matched no log entry or alias, or the entry doesn't fit the log; queued")
         rep.imported += 1
         seen.add(rid)
         _archive(path, root / "imports" / "phone" / month, rid)
@@ -450,25 +477,13 @@ def run_import(root: Path, machine: str) -> PhoneReport:
 
 
 def current_items(root: Path) -> dict[str, list[dict]]:
-    """Each profile's items that aren't stopped: [{"id", "name"}], by name."""
-    names: dict[tuple[str, str], str] = {}
-    active: dict[tuple[str, str], bool] = {}
-    for profile, ev in events.read(root, ITEM_KINDS):
-        item = ev.get("item_id")
-        if not isinstance(item, str):
-            continue
-        key = (profile, item)
-        if ev["kind"] == "regimen_item_added" and isinstance(ev.get("name"), str):
-            names[key] = ev["name"]
-            active.setdefault(key, True)
-        elif ev["kind"] == "regimen_stopped":
-            active[key] = False
-        elif ev["kind"] == "regimen_period_started":
-            active[key] = True
+    """Each profile's items on the log that aren't stopped: [{"id", "name"}], by name."""
+    log = regimen.replay(events.read(root, regimen.EVENT_KINDS))
+    started = {p["item_id"] for p in log.periods}
     out: dict[str, list[dict]] = {}
-    for (profile, item), name in names.items():
-        if active.get((profile, item)):
-            out.setdefault(profile, []).append({"id": item, "name": name})
+    for item_id, it in log.items.items():
+        if item_id in log.open or item_id not in started:
+            out.setdefault(it["profile"], []).append({"id": item_id, "name": it["name_entered"]})
     return {p: sorted(v, key=lambda i: (i["name"].casefold(), i["id"])) for p, v in sorted(out.items())}
 
 

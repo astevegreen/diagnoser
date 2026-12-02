@@ -112,7 +112,7 @@ def _resolved(ev: dict, profile: str, items: phone._Items, key: str, item_id: st
     item = pick(names[0]) if names else None
     if kind is None or item is None:
         return None
-    return events.new(kind, ev.get("ts"), **base, item_id=item, resolves=ev["id"])
+    return events.new(kind, items.after_added(profile, item, str(ev.get("ts"))), **base, item_id=item, resolves=ev["id"])
 
 
 def _fits(root: Path, profile: str, batch: list[dict], machine: str) -> None:

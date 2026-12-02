@@ -580,3 +580,29 @@ def test_an_item_added_for_a_name_with_an_old_alias_gets_the_name(fx):
     assert _post(_client(fx), NEW).status_code == 303
     [(_, added)] = [e for e in events.read(fx.data_root, (regimen.ADDED,)) if e[1]["item_id"] != ITEM]
     assert phone._Items(fx.data_root).resolve("pa", "mag glycinate") == added["item_id"]
+
+
+LATER = "2026-11-28T09:00:00Z"
+
+
+def _started(fx):
+    log = regimen.replay(events.read(fx.data_root, regimen.EVENT_KINDS, "pa"))
+    assert log.skipped == 0
+    return [(p["item_id"], p["start_date"], p["stop_date"]) for p in log.periods]
+
+
+def test_an_item_added_after_the_phone_entry_can_be_mapped(fx):
+    _queue_start(fx)
+    _drop(fx, "r-401", {"change": "stop", "item": "Other (type it)", "other": "Mag glycinate", "date": "2026-11-22"}, ts="2026-11-22T08:00:00Z")
+    assert _import(fx).queued == 1
+    _item(fx, item=FISH, name="Magnesium", ts=LATER)
+    assert _post(_client(fx), {"action": "map", "key": "mag glycinate", "item_id": FISH}).status_code == 303
+    assert _started(fx) == [(FISH, "2026-11-18", "2026-11-22")]  # the real days, whatever the order on the log
+    assert phone_queue.queue(fx.data_root, "pa") == []
+
+
+def test_an_item_added_before_the_import_takes_the_earlier_phone_entry(fx):
+    _item(fx, item=FISH, name="Mag glycinate", ts=LATER)
+    _drop(fx, "r-402", {"change": "start", "item": "Other (type it)", "other": "Mag glycinate"})  # sent before the item was added
+    assert _import(fx).queued == 0
+    assert _started(fx) == [(FISH, TS[:10], None)]
