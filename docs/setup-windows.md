@@ -1,0 +1,227 @@
+# Setting up Diagnoser on Windows
+
+From a clean Windows 11 machine to the demo, then to your own records. Steps 1 and 2 need no account and no records; stop there if you only want a look.
+
+**Personal use, not medical advice.** Diagnoser organizes your own records and lists possibilities to discuss with a clinician. It is not a medical device, and nothing it prints is a diagnosis. It is free source code that you run yourself, under the [AGPL-3.0 licence](../LICENSE): you may use, change and pass it on, and a version you pass on, or run for others over a network, must come with its source under the same licence. There is no warranty.
+
+**Platforms.** Windows 11 only. macOS is untested: the page opens in Microsoft Edge, and the disk-encryption check, the desktop shortcut and the guard rules are written for Windows. Nothing has been tried on Linux either.
+
+Type the commands in PowerShell, in the Diagnoser folder, exactly as shown. Every `diagnoser` command starts with `uv run`.
+
+## 1. Install
+
+1. Install [uv](https://docs.astral.sh/uv/) and [git](https://git-scm.com/), then close and reopen PowerShell:
+
+   ```powershell
+   winget install --id astral-sh.uv -e
+   ```
+
+   ```powershell
+   winget install --id Git.Git -e
+   ```
+
+   You don't install Python yourself: `uv` downloads Python 3.12 the first time it needs it.
+
+2. Unpack the copy you were given into a folder of its own, such as `C:\Diagnoser`. Keep it out of OneDrive, Google Drive and other synced folders: it will hold this machine's settings.
+
+3. Open PowerShell in that folder and make it a git checkout of its own. The guard's commit check and the share check need one:
+
+   ```powershell
+   git init
+   ```
+
+   ```powershell
+   git add -A
+   ```
+
+   ```powershell
+   git commit -m "Diagnoser as received"
+   ```
+
+   If git asks who you are, set `user.name` and `user.email` as it says, then commit again.
+
+4. Install the packages (a few hundred MB, the local text reader included):
+
+   ```powershell
+   uv sync
+   ```
+
+## 2. The demo
+
+```powershell
+uv run diagnoser serve --fixtures
+```
+
+The page opens in Edge with invented people and records. Try the review screen, the trends, the medications and the issues. Nothing you do there is kept, and no real record is open. Press **Stop Diagnoser** at the bottom when you are done.
+
+## 3. Before your own records
+
+1. **Encrypt the disk.** Turn on BitLocker (Windows Pro) or Device Encryption (Windows Home), and keep the recovery key in a password manager. On a laptop Diagnoser refuses to read real data while it is off; on a desktop it warns.
+2. **Ask everyone whose records you will add.** Each adult must agree, and everyone who can open the page sees every profile.
+3. **Know where the data goes:**
+   - Scanned and digital pages are sent to Google's Gemini as they are, names included, to be transcribed (step 5). Nothing is sent until you run `extract`.
+   - The names of drugs, supplements and their ingredients go to public US reference services when you run `import --refs`, and nothing else does.
+   - If you use an AI coding agent on this folder, whatever it reads goes to its maker. Step 6 limits that.
+   - Everything else stays in your data root and on this machine.
+
+## 4. Your data root and raw roots
+
+The **data root** is one folder that holds everything Diagnoser writes. The **raw roots** are the folders where your PDFs already are; they are never changed. Neither may sit inside the other, or inside the Diagnoser folder.
+
+1. Create the data root. It can be in a Google Drive folder, if you log from a phone or use two machines (set it to **Available offline**):
+
+   ```powershell
+   uv run diagnoser init "C:\Users\<you>\My Drive\Diagnoser"
+   ```
+
+   It also writes `.local\machine.toml` in the Diagnoser folder: this machine's settings, which git ignores.
+
+2. Open `.local\machine.toml` in Notepad and add your raw roots, each under a short token. Keep the quotes single, so the backslashes work:
+
+   ```toml
+   [raw_roots]
+   r1 = 'C:\Users\<you>\My Drive\Medical'
+   ```
+
+   Check that `portable` is `true` on a laptop.
+
+3. In the data root, open `private\profiles.toml`. The comments show every key. One person looks like this:
+
+   ```toml
+   [profiles.pa]
+   display_name = "Your Name"
+   birth_year = 1980
+   sex = "female"
+   raw_roots = ["r1"]
+   emails = ["you@example.com"]
+   can_log_for = ["pa"]
+   ```
+
+4. Open `private\identities.json` and list what must be removed from text: names and former names, record and insurance numbers, phones, addresses, emails. Diagnoser can only remove by name what is listed here:
+
+   ```json
+   {
+     "version": 1,
+     "profiles": {
+       "pa": {
+         "names": ["Your Name", "Your Former Name"],
+         "identifiers": ["record or member number"],
+         "phones": ["555-0100"],
+         "addresses": ["1 Example Street"],
+         "emails": ["you@example.com"]
+       }
+     }
+   }
+   ```
+
+## 5. Your own Gemini key
+
+You use your own Google account, key and bill, and you accept Google's terms yourself. Read the [Gemini API Additional Terms](https://ai.google.dev/gemini-api/terms) before you start.
+
+- **Use a paid key.** On the unpaid tier Google may use what you send to improve its products, people may read it, and the terms tell you not to send sensitive or personal information.
+- On the paid tier, what you send is not used for training, but it is logged for a limited time to detect abuse.
+- The terms require the user to be 18 or over, and don't allow the API to be used to give medical advice. Diagnoser uses Gemini only to transcribe.
+
+Create a key in [Google AI Studio](https://aistudio.google.com/) in a project with billing turned on, then store it:
+
+```powershell
+uv run diagnoser set-gemini-key
+```
+
+It asks for the key at a hidden prompt and keeps it in Windows Credential Manager, never in a file. If the machine is lost, revoke the key in AI Studio.
+
+## 6. The guard, if you use an AI agent here
+
+Skip this section if you will never open this folder in Claude Code or Antigravity. `doctor` (step 7) then keeps reporting a `fail` for the Claude Code and Antigravity rules; that is expected.
+
+1. See the rules that keep agents' file tools out of your records, then apply them. Do it again after each change to `machine.toml`:
+
+   ```powershell
+   uv run diagnoser guard
+   ```
+
+   ```powershell
+   uv run diagnoser guard --apply
+   ```
+
+   For Antigravity, also run `uv run diagnoser guard --apply-global`, set **Outside of folder file access policy** to **Always Deny**, and paste the rules from `.local\guard\antigravity-app-rules.txt` into the App.
+
+2. Turn off the agents' use of your data: Claude's model training (claude.ai, Settings, Data privacy controls) and Antigravity's **Enable Telemetry** (Settings, Account).
+3. Confirm both on the page (`uv run diagnoser serve`, **Agent data settings**). Until you do, the commands agents read with refuse to run.
+
+These are guardrails against accidents, not a security boundary.
+
+## 7. Your own records
+
+1. Check the setup. Fix every `fail`, except the agent rules of a tool you don't use; read every `warn`:
+
+   ```powershell
+   uv run diagnoser doctor
+   ```
+
+2. Count and classify your files. Nothing leaves the machine:
+
+   ```powershell
+   uv run diagnoser inventory
+   ```
+
+3. Open the page. If a raw root mixes people, assign each file to its person under **Inventory**:
+
+   ```powershell
+   uv run diagnoser serve
+   ```
+
+   `uv run diagnoser shortcut` puts an icon for this on the desktop.
+
+4. Transcribe **one** document first, by the `doc_id` the Inventory page shows. This is the step that sends pages to Google and costs money:
+
+   ```powershell
+   uv run diagnoser extract <doc_id>
+   ```
+
+   When one works, `uv run diagnoser extract --all` does the rest.
+
+5. On the page, **Review** shows each document beside what was read. Correct it and press Verify. Nothing counts until you have verified it.
+6. Build the cache that the trends and lists are drawn from. Run it again after each batch of reviews:
+
+   ```powershell
+   uv run diagnoser rebuild
+   ```
+
+7. Optional: drop FHIR bundles or a Garmin export zip into the data root's `inbox\` folder and run `uv run diagnoser import`.
+
+## 8. Logging from a phone (optional)
+
+You make your own Google Form and Apps Script, in your own account, from the source in `phone/Code.gs`. Follow [phone-form.md](phone-form.md). The data root has to be in Google Drive for this.
+
+## 9. Back up
+
+Make a key pair, and put the secret half in a password manager: without it no backup can be opened.
+
+```powershell
+uv run diagnoser backup --new-key
+```
+
+```powershell
+uv run diagnoser backup "E:\Diagnoser backups"
+```
+
+The folder must exist, on an external disk. Back up after each session of reviewing.
+
+## 10. Passing the tool on
+
+Share a `git archive` of your commit, never the folder itself: the folder holds your settings, and its history may hold more.
+
+1. Commit your changes, then look for personal strings. The command prints only counts and commit hashes, and the page (**Share check**) shows where they are:
+
+   ```powershell
+   uv run diagnoser share-check
+   ```
+
+2. With no hard fail left, and the review list read, make the copy:
+
+   ```powershell
+   git archive --format=zip -o "$HOME\Downloads\diagnoser.zip" HEAD
+   ```
+
+Whoever gets it uses their own key, their own Form and their own records, under the same licence. Get advice before sharing it beyond people you know.

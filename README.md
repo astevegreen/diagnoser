@@ -2,6 +2,8 @@
 
 A local-first, multi-profile personal health intelligence workspace that consolidates 15+ years of medical records, wearable telemetry (Garmin and Google Health ecosystems), and longitudinal symptom tracking into a verified, queryable SQLite database—powered by AI agent harnesses, deterministic Python analytics, and authoritative medical reference sources.
 
+**Set it up on Windows:** [docs/setup-windows.md](docs/setup-windows.md). For personal use; not medical advice.
+
 ---
 
 ## Why This Exists
