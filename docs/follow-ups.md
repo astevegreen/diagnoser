@@ -64,7 +64,7 @@ What `.worktreeinclude` and the settings do, from the claude-code-guide answer (
 ## From M1.2 digital extract (30 Nov 2026)
 
 - [x] **"Drop this row" for a verified document.** Done 1 Dec 2026 (#53): the owner can drop a wrong row from a verified document. It was recommended so a known identity in a test name could be cleared without a CLI step.
-- [x] **A known identity in a test name refuses the whole document.** Done 1 Dec 2026 (#60): the row is blanked and flagged instead, so the document reaches the review screen. `extract` scrubs free text, the facility and the clinician, but not `analyte_raw` or units, which the checks match against the page. If a known name or ID lands there, the survivor check refuses to stage the document, and the log names only the kind, so the document never reaches the pages where "drop this row" works. Waits on the owner decision "A known identity in `analyte_raw` still blocks staging".
+- [x] **A known identity in a test name refuses the whole document.** Done 1 Dec 2026 (#60). `extract` scrubs free text, the facility and the clinician, but not `analyte_raw` or units, which the checks match against the page. A known name or ID there used to refuse the whole document; now that row's unscrubbed fields are blanked and the row is flagged, so the document reaches the review screen and the owner drops the row.
 
 ## From M1 normalize (30 Nov 2026)
 
