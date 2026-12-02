@@ -1,0 +1,328 @@
+"""`diagnoser context <issue>`: the evidence bundle a differential works from (PLAN §5.3, steps 1 and 2).
+
+Code picks the evidence, not the model: the same records give the same bundle,
+and `context_hash` names it, so `record-differential` can tell whether the
+model worked from the records as they are. Everything comes from the cache.
+
+**Before anything is printed**, in this order:
+
+1. the cache must hold the owner's latest entries: an issue, medication or
+   ruling event the cache lacks refuses the command until `rebuild` has run,
+   so a ruling typed a minute ago is never missed;
+2. **the stale-log gate:** the profile's medication list must have been
+   confirmed within `medications.STALE_DAYS` days. Only the page and the Form
+   confirm it; nothing here does;
+3. **the red-flag hold:** the rules run again over the profile's events (as
+   they are now, with today's rule list), and an unacknowledged hit on this
+   issue refuses the command until the owner acknowledges it on the page.
+
+**What the bundle holds.** Each row a hypothesis may cite has a `ref`
+(`<table>/<id>`):
+
+- `issue` and `checkins`: the issue, its onset and every check-in;
+- `labs`: for each test, the newest `LABS_PER_TEST` results and how many there
+  are in all; `imaging` and `conditions`: all of them. Which labs matter to an
+  issue is a medical call, so nothing is left out for relevance;
+- `medications`: every item active at any time from 12 months before the onset
+  on, with all its periods; a period dated ahead counts too (the phone's dates
+  are UTC, and a year can be mistyped). An onset known to a month or year
+  counts from its first day; with no onset, every item is in. This is the list
+  `regimen_review` must cover. `not_started` items (added, no period) are in too;
+- `labels`: the filtered excerpt for each ingredient, with the note saying
+  what was filtered; an ingredient without a cached label says so;
+- `allergies`, `pgx_phenotypes`, `pgx_drug_links`;
+- `wearable`: weekly activity totals, and each daily metric's weekly mean, for
+  the 12 months before the onset and the last `RECENT_WEEKS` weeks. Flares
+  aren't marked: the threshold that defines one is the owner's and isn't set;
+- `exclusions`: the active ones, profile-wide and this issue's;
+- `signals`: the signal table's hits (the table is the owner's, and empty).
+
+The check in step 1 covers the issue, check-in, medication, red-flag and ruling
+events. Anything else (a newly verified document, a row dropped on the page, a
+mapping) is in the bundle after the next `rebuild`.
+
+**Left out:** facility, clinician, prescriber, the medication notes, and source
+file names. Every text passes the scrubber, and a number that is a known
+identifier is masked. The owner's notes and reasons on issues, check-ins,
+periods and exclusions are in, because they are the history §5.3 asks for: the
+scrubber can't catch a name there that the identities file doesn't list.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+import sqlite3
+from datetime import date, timedelta
+from pathlib import Path
+
+from diagnoser import differentials, events, issues, labels, medications, regimen, signals
+from diagnoser.errors import GateRefused, UserError
+from diagnoser.scrub import MASK, Scrubber
+
+VERSION = 1
+LABS_PER_TEST = 6
+RECENT_WEEKS = 12
+WATCHED = tuple(dict.fromkeys((*issues.REPLAY_KINDS, *differentials.EVENT_KINDS)))
+
+
+# ---- the gates ------------------------------------------------------------------------
+
+
+def find_issue(conn: sqlite3.Connection, issue_id: str, profile: str | None = None) -> tuple[int, str]:
+    """(profile_id, token) of the issue. The id is unique only within a profile, so an ambiguous one needs `--profile`."""
+    if not re.fullmatch(r"is-[0-9a-f]{8,32}", issue_id or ""):
+        raise UserError("give an issue id (`is-` and hex characters): the ids are in the Issues page's address or the owner's request")
+    rows = conn.execute("SELECT p.profile_id, p.token FROM issues i JOIN profiles p USING (profile_id) WHERE i.issue_id = ? ORDER BY p.token",
+                        (issue_id,)).fetchall()
+    if profile is not None:
+        rows = [r for r in rows if r[1] == profile]
+    if not rows:
+        raise UserError("no such issue in the cache; run `uv run diagnoser rebuild` if it is new")
+    if len(rows) > 1:
+        raise UserError("that issue id is in more than one profile; add `--profile <token>`")
+    return rows[0][0], rows[0][1]
+
+
+def check_current(conn: sqlite3.Connection, root: Path, profile_id: int, profile: str) -> None:
+    """Refuse when the cache lacks (or no longer matches) an entry in the event files."""
+    marks = ", ".join("?" * len(WATCHED))
+    cached = [json.loads(p) for (p,) in conn.execute(
+        f"SELECT payload FROM events WHERE profile_id = ? AND kind IN ({marks}) ORDER BY ts, day, machine, seq, id", (profile_id, *WATCHED))]
+    if cached != [ev for _, ev in events.read(root, WATCHED, profile)]:
+        raise UserError("the cache doesn't match the owner's latest entries; run `uv run diagnoser rebuild` and try again")
+
+
+def check_gates(root: Path, profile: str, issue_id: str, today: str) -> None:
+    """The stale-log gate and the red-flag hold. Only the page (or the Form) lifts either one."""
+    confirmed = medications.load(root, profile).confirmed.get(profile)
+    age = (date.fromisoformat(today) - date.fromisoformat(confirmed["date"])).days if confirmed else None
+    if age is None or age > medications.STALE_DAYS:
+        since = "has never been confirmed" if age is None else f"was last confirmed {age} days ago"
+        raise GateRefused(
+            f"the medication list of profile {profile} {since} (the limit is {medications.STALE_DAYS} days). "
+            "The owner confirms it on the Medications page or the phone Form; no command does."
+        )
+    if any(h["issue_id"] in (issue_id, None) for h in issues.load(root, profile).open_hits(profile)):
+        raise GateRefused("a red flag on this issue waits for the owner, who acknowledges it on the Issues page; no command does.")
+
+
+# ---- the bundle -------------------------------------------------------------------------
+
+
+def _rows(conn: sqlite3.Connection, sql: str, args: tuple, table: str | None = None, key: str = "id") -> list[dict]:
+    """Rows as dicts without empty fields; with `table`, the key column becomes the row's `ref`."""
+    cur = conn.execute(sql, args)
+    names = [d[0] for d in cur.description]
+    out = []
+    for r in cur.fetchall():
+        d = {k: v for k, v in zip(names, tuple(r)) if v is not None}
+        if table:
+            d = {"ref": f"{table}/{d.pop(key) if key == 'id' else d[key]}"} | d
+        out.append(d)
+    return out
+
+
+def window_start(onset: str | None) -> str | None:
+    """12 months before the onset's earliest possible day; None (everything) when the onset is unknown."""
+    if not onset:
+        return None
+    shape = issues.onset_shape(onset)
+    first = regimen.bounds(onset, shape)[0] if shape else None
+    return regimen.year_before(first) if first and first[:4] > "0001" else None
+
+
+def _medications(conn: sqlite3.Connection, profile_id: int, profile: str, start: str | None, today: str) -> list[dict]:
+    periods: dict[str, list[dict]] = {}
+    for p in regimen._periods(conn, profile):
+        periods.setdefault(p["item_id"], []).append(p)
+    out = []
+    for i in _rows(conn, "SELECT item_id, name_entered AS name, kind, rxcui_ingredients, form_route FROM regimen_items WHERE profile_id = ? "
+                         "ORDER BY item_id", (profile_id,), "regimen_items", "item_id"):
+        mine = periods.get(i["item_id"], [])
+        if mine and start is not None and not any(regimen._may_overlap(p, start, regimen._MAX) for p in mine):
+            continue
+        i["ingredients"] = json.loads(i.pop("rxcui_ingredients")) or [{"name": i["name"], "rxcui": None}]
+        i["active"] = any(p["stop_precision"] is None or regimen._may_overlap(p, today, today) for p in mine)
+        i["not_started"] = not mine
+        i["periods"] = [
+            {"ref": f"regimen_periods/{p['period_id']}"} | {
+                k: p[k] for k in ("dose_amount", "dose_unit", "frequency", "start_date", "start_precision", "stop_date", "stop_precision",
+                                  "body_site", "reason", "stop_reason", "source") if p[k] is not None
+            } | {"stopped_for_side_effect": bool(p["stopped_for_side_effect"])}
+            for p in mine
+        ]
+        out.append(i)
+    return out
+
+
+def _labels(conn: sqlite3.Connection, root: Path, items: list[dict], today: str) -> list[dict]:
+    out = []
+    for i in items:
+        ctx = labels.item_context(conn, i["item_id"], today)
+        for name in ctx["ingredients"]:
+            row = {"ref": f"openfda_labels/{i['item_id']}:{signals.fold(name)}", "item_id": i["item_id"], "ingredient": name}
+            label = labels.cached(root, name)
+            if label is None:
+                row |= {"status": "not_cached", "note": "The label isn't in the cache, so it wasn't read: run `uv run diagnoser import --refs`."}
+            elif not label:
+                row |= {"status": "no_label", "note": "openFDA has no label for this ingredient."}
+            else:
+                row |= {"status": "filtered"} | labels.excerpt(label, ctx["others"], ctx["genes"])
+            out.append(row)
+    return out
+
+
+def _labs(conn: sqlite3.Connection, profile_id: int) -> list[dict]:
+    rows = _rows(
+        conn,
+        """SELECT l.id, l.doc_id, l.page, l.collected_at, l.specimen, l.fasting, l.analyte_raw, l.loinc, l.comparator, l.value_raw,
+                  l.unit_raw, l.value_std, l.unit_std, l.ref_low, l.ref_high, l.ref_text, l.flag
+           FROM lab_results l JOIN documents d USING (doc_id) WHERE d.profile_id = ? AND l.duplicate_of IS NULL
+           ORDER BY l.collected_at DESC, l.id""", (profile_id,), "lab_results")
+    tests: dict[tuple, list[dict]] = {}
+    for r in rows:
+        tests.setdefault((r.get("loinc") or signals.fold(r["analyte_raw"]), r.get("specimen") or ""), []).append(r)
+    return [{"test": k[0], "results": len(v), "newest": v[:LABS_PER_TEST]} for k, v in sorted(tests.items())]
+
+
+def _week(day: str) -> str:
+    y, w, _ = date.fromisoformat(day).isocalendar()
+    return f"{y}-W{w:02d}"
+
+
+def _wearable(conn: sqlite3.Connection, profile_id: int, start: str | None, onset: str | None, today: str) -> dict:
+    recent = (date.fromisoformat(today) - timedelta(weeks=RECENT_WEEKS)).isoformat()
+    spans = [(recent, today)]
+    if start is not None:
+        spans.append((start, min(today, regimen.bounds(onset, issues.onset_shape(onset))[1])))
+
+    def within(day: str) -> bool:
+        return any(a <= day <= b for a, b in spans)
+
+    weeks = {_week(d) for (d,) in conn.execute("SELECT DISTINCT local_date FROM garmin_activities WHERE profile_id = ?", (profile_id,))
+             if within(d)}
+    activity = [
+        {"ref": f"garmin_weekly/{r['iso_week']}:{r['activity_type']}"} | r
+        for r in _rows(conn, "SELECT iso_week, activity_type, activities, duration_s, distance_m, pace_s_per_km, training_load FROM garmin_weekly "
+                             "WHERE profile_id = ? ORDER BY iso_week, activity_type", (profile_id,))
+        if r["iso_week"] in weeks
+    ]
+    means: dict[tuple, list[float]] = {}
+    for day, source, metric, value, unit in conn.execute(
+        "SELECT date, source, metric, value, unit FROM biometrics_daily WHERE profile_id = ? ORDER BY date, source, metric", (profile_id,)
+    ):
+        if within(day):
+            means.setdefault((_week(day), metric, source, unit or ""), []).append(value)
+    daily = [
+        {"ref": f"biometrics_daily/{w}:{source}:{metric}", "iso_week": w, "metric": metric, "source": source, "unit": unit,
+         "mean": round(sum(v) / len(v), 2), "days": len(v)}
+        for (w, metric, source, unit), v in sorted(means.items())
+    ]
+    return {"activity_by_week": activity, "metrics_by_week": daily,
+            "note": "Flares aren't marked: the severity that counts as a flare hasn't been set."}
+
+
+def build(conn: sqlite3.Connection, root: Path, profile_id: int, profile: str, issue_id: str, today: str,
+          table: tuple[signals.Signal, ...] | None = None) -> dict:
+    """The scrubbed bundle with its `context_hash`. No gate runs here: `context` runs them first."""
+    pid = (profile_id,)
+    both = (profile_id, issue_id)
+    (issue,) = _rows(conn, "SELECT issue_id, title, body_site, onset, status, notes FROM issues WHERE profile_id = ? AND issue_id = ?",
+                     both, "issues", "issue_id")
+    start = window_start(issue.get("onset"))
+    items = _medications(conn, profile_id, profile, start, today)
+    bundle = {
+        "version": VERSION, "profile": profile, "issue_id": issue_id, "as_of": today,
+        "person": _rows(conn, "SELECT birth_year, sex FROM profiles WHERE profile_id = ?", pid)[0],
+        "issue": issue,
+        "checkins": _rows(conn, "SELECT id, ts, severity_0_10, character, stiffness_min, triggers, relief, function_note, treatment, notes "
+                                "FROM issue_checkins WHERE profile_id = ? AND issue_id = ? ORDER BY ts, id", both, "issue_checkins"),
+        "medications": items,
+        "medications_from": start,
+        "labels": _labels(conn, root, items, today),
+        "signals": [{"ref": f"signals/{h['signal_id']}:{h['item_id']}"} | h for h in signals.hits(items, table)],
+        "labs": _labs(conn, profile_id),
+        "imaging": _rows(conn, "SELECT i.id, i.doc_id, i.page, d.doc_date, i.modality, i.region, i.impression, i.incidental FROM imaging_studies i "
+                               "JOIN documents d USING (doc_id) WHERE d.profile_id = ? ORDER BY d.doc_date, i.id", pid, "imaging_studies"),
+        "conditions": _rows(conn, "SELECT id, label, icd10, status, onset, doc_id, page FROM conditions WHERE profile_id = ? ORDER BY id",
+                            pid, "conditions"),
+        "allergies": _rows(conn, "SELECT id, substance, rxcui, reaction, severity, basis, doc_id, page FROM allergies WHERE profile_id = ? "
+                                 "ORDER BY id", pid, "allergies"),
+        "pgx_phenotypes": [
+            {"ref": f"pgx_phenotypes/{r['gene']}:{r['source']}"} | r
+            for r in _rows(conn, "SELECT gene, diplotype, phenotype, tier, source FROM pgx_phenotypes WHERE profile_id = ? "
+                                 "ORDER BY gene, source", pid)
+        ],
+        "pgx_drug_links": [
+            {"ref": f"pgx_drug_links/{n}"} | r
+            for n, r in enumerate(_rows(conn, "SELECT gene, drug_raw, rxcui, recommendation, source FROM pgx_drug_links WHERE profile_id = ? "
+                                              "ORDER BY gene, drug_raw, source, rowid", pid), 1)
+        ],
+        "genome_findings": {"status": "not_imported"},
+        "wearable": _wearable(conn, profile_id, start, issue.get("onset"), today),
+        "exclusions": [
+            r | {"profile_wide": "issue_id" not in r}
+            for r in _rows(conn, "SELECT excl_id, issue_id, scope, match_label, match_code, reason, basis, stated_at, doc_id, page FROM exclusions "
+                                 "WHERE profile_id = ? AND active = 1 AND (issue_id IS NULL OR issue_id = ?) ORDER BY stated_at, excl_id",
+                           both, "exclusions", "excl_id")
+        ],
+    }
+    bundle = _scrubbed(bundle, Scrubber.from_identities(root / "private" / "identities.json"))
+    return bundle | {"context_hash": context_hash(bundle)}
+
+
+def _scrubbed(v, scrub: Scrubber):
+    if isinstance(v, dict):
+        return {k: _scrubbed(x, scrub) for k, x in v.items()}
+    if isinstance(v, list):
+        return [_scrubbed(x, scrub) for x in v]
+    if isinstance(v, (int, float)) and not isinstance(v, bool):
+        return MASK if scrub.masks_number(v) else v
+    return scrub(v) if isinstance(v, str) else v
+
+
+def context_hash(bundle: dict) -> str:
+    body = {k: v for k, v in bundle.items() if k != "context_hash"}
+    return hashlib.sha256(json.dumps(body, sort_keys=True, ensure_ascii=False, separators=(",", ":")).encode("utf-8")).hexdigest()
+
+
+def dump(bundle: dict) -> str:
+    return json.dumps(bundle, indent=1, ensure_ascii=False, sort_keys=True)
+
+
+def refs(bundle: dict) -> dict[str, dict]:
+    """Each `ref` in the bundle and the row it names."""
+    out: dict[str, dict] = {}
+
+    def walk(v) -> None:
+        if isinstance(v, dict):
+            if "ref" in v:
+                out[v["ref"]] = v
+            for x in v.values():
+                walk(x)
+        elif isinstance(v, list):
+            for x in v:
+                walk(x)
+
+    walk(bundle)
+    return out
+
+
+def context(cache_db: Path, root: Path, issue_id: str, profile: str | None = None, today: str | None = None) -> dict:
+    """The gates, then the bundle."""
+    from diagnoser import trends
+
+    conn = trends.open_cache(cache_db)
+    if conn is None:
+        raise UserError("there is no cache yet; run `uv run diagnoser rebuild` first")
+    conn.row_factory = None
+    today = today or date.today().isoformat()
+    try:
+        pid, token = find_issue(conn, issue_id, profile)
+        check_current(conn, root, pid, token)
+        check_gates(root, token, issue_id, today)
+        return build(conn, root, pid, token, issue_id, today)
+    finally:
+        conn.close()

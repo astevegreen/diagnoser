@@ -2,10 +2,13 @@
 
 import re
 
+import dx_scenario
 import pytest
 from conftest import confirm_settings
 
+from diagnoser import issues
 from diagnoser.errors import redact
+from diagnoser.fixtures import EMAIL, MRN, OWNER, SSN
 
 AGENT_CALLABLE = [
     ["doctor"],
@@ -21,6 +24,8 @@ AGENT_CALLABLE = [
     ["query", "SELECT * FROM follow_ups"],
     ["doc", "0123456789abcdef"],
     ["context", "pa"],
+    ["context", "Quillon"],
+    ["context", dx_scenario.ISSUE],
     ["label", "hba1c"],
     ["brief", "render", "pa"],
     ["brief", "show"],
@@ -61,11 +66,16 @@ def test_no_planted_strings_in_output(fx, run, tmp_path, cmd, confirmed, monkeyp
         confirm_settings(fx)
     dest = tmp_path / "usb"
     dest.mkdir(exist_ok=True)
-    if confirmed and cmd[0] in ("query", "doc", "brief"):
+    if cmd[-1] == dx_scenario.ISSUE:
+        dx_scenario.scenario(fx)  # and the gates open, so it prints a whole bundle
+        dx_scenario.put(fx, issues.CHECKIN, dx_scenario.stamp(1), issue_id=dx_scenario.ISSUE, notes=f"{OWNER} {MRN} {SSN} {EMAIL}")
+    if confirmed and cmd[0] in ("query", "doc", "brief", "context"):
         assert run(fx.ctx, "rebuild")[0] == 0  # so they print real rows, not "no cache yet"
     argv = [a.format(root=fx.data_root, dest=dest) for a in cmd]
     code, out, err = run(fx.ctx, *argv)
     _assert_clean(fx, out + err)
+    if cmd[-1] == dx_scenario.ISSUE:
+        assert code == (0 if confirmed else 3), err
 
 
 def test_internal_errors_are_redacted_and_logged(fx, run, monkeypatch):
