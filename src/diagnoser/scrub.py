@@ -86,6 +86,15 @@ def load_identities(path: Path) -> dict:
     return data
 
 
+def refuse_proposed(root: Path, fields: dict[str, list[str | None]]) -> None:
+    """Refuse an agent's proposal when one of its texts holds an identifier or the shape of one, before it is written."""
+    scrub = Scrubber.from_identities(root / "private" / "identities.json")
+    for name, texts in fields.items():
+        left = dict.fromkeys(kind for t in texts if t for kind in scrub.survivors(t, free_text=True))
+        if left:
+            raise UserError(f"not proposed: an identifier is in the {name} ({', '.join(left)}); leave it out")
+
+
 class Scrubber:
     def __init__(self, strings: list[str]):
         terms = {unicodedata.normalize("NFC", s).strip() for s in strings if s and s.strip()}
