@@ -3,16 +3,18 @@
 - **`Supplements`** is the protocol: `ingredient(name) -> dict | None`. It
   returns the ingredient's group, `{}` when DSLD has none by that name, or None
   when the service couldn't answer (nothing is cached; the next run asks again).
-- **`DSLDClient`** is the real one. It sends only the ingredient name, as the
-  `term` of one ingredient-group lookup (`method=factsheet`, which matches the
-  groups' synonyms), never a profile, product, date or dose. Tests replace its
-  transport with made-up JSON in the documented shape; it has not been called
-  for real.
+- **`DSLDClient`** is the real one. It sends only the ingredient name as logged
+  (the item's own name when no ingredients were given), as the `term` of one
+  ingredient-group lookup (`method=factsheet`, which matches the groups'
+  synonyms), never a profile, date or logged dose. Tests replace its transport
+  with made-up JSON in the documented shape; it has not been called for real.
 - **The cache** is `refcache/dsld/<sha256 of the folded name, 32 hex>.json`. It
   keeps the group's id, name and categories, and the NIH fact sheets it links.
 
 DSLD's search is loose, so a group counts only when its name or one of its
-synonyms is the name that was asked; nothing is guessed.
+synonyms is the name that was asked. A synonym that two groups share counts for
+neither. A reply in a shape we don't know, or one cut short, is a failure, so it
+is never cached as "no group".
 
 Only the ingredients of items logged as a vitamin or a supplement are asked.
 `diagnoser import --refs` is the one fetcher, and `diagnoser label <item>`
@@ -37,11 +39,11 @@ BASE_URL = "https://api.ods.od.nih.gov/dsld/v9"
 CACHE = "dsld"
 VERSION = 1
 KINDS = ("vitamin", "supplement")
-HITS = 100  # the matching group is looked for among this many
+HITS = 1000  # the API's own default page
 MAX_PER_RUN = 100
 PAUSE = 0.5  # the API's documentation gives no limit, so go slowly
 
-THIN = "Interaction data for supplements is thin: DSLD has none, so nothing listed here doesn't mean nothing is known."
+THIN = "Interaction data for supplements is thin: DSLD has none, so an empty result here is not evidence that there are no interactions."
 
 
 class Supplements(Protocol):
@@ -121,13 +123,19 @@ class DSLDClient:
         if not isinstance(hits, list):
             return None
         docs = [h["_source"] for h in hits if isinstance(h, dict) and isinstance(h.get("_source"), dict)]
+        docs = [d for d in docs if _keep(d) and isinstance(d.get("synonyms"), list)]
         if hits and not docs:
-            return None  # not the documented shape: don't cache it as "no group"
-        for own_name in (True, False):  # a group's own name before another group's synonym
-            for doc in docs:
-                names = [doc.get("groupName")] if own_name else doc.get("synonyms")
-                if term in {fold(n) for n in _strings(names)}:
-                    return _keep(doc)
+            return None  # not the documented shape
+        for doc in docs:
+            if fold(doc["groupName"]) == term:
+                return _keep(doc)
+        found = [doc for doc in docs if term in {fold(n) for n in _strings(doc["synonyms"])}]
+        if len(found) == 1:
+            return _keep(found[0])
+        total = data.get("total")
+        total = total.get("value") if isinstance(total, dict) else total
+        if isinstance(total, int) and total > len(hits):
+            return None  # the match may be past this page
         return {}
 
     def close(self) -> None:
@@ -182,7 +190,7 @@ def render(root: Path, names: list[str]) -> str:
         if got is None:
             lines.append(f"{name}: not in the cache yet: run `uv run diagnoser import --refs`.")
         elif not got:
-            lines.append(f"{name}: DSLD has no ingredient group by this name.")
+            lines.append(f"{name}: DSLD has no single ingredient group by this name.")
         else:
             lines.append(f"{name}: {got['groupName']}" + (f" ({', '.join(got['category'])})" if got["category"] else ""))
             lines += [f"  NIH fact sheet: {s['name'] or 'untitled'} {s['link']}" for s in got["factsheets"]]

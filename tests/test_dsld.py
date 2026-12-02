@@ -67,9 +67,19 @@ def test_a_group_counts_only_by_its_own_name_or_a_synonym():
     assert client.ingredient("exampl") == {}
 
 
+def test_a_synonym_two_groups_share_is_not_guessed():
+    hits = [{"_source": {"groupId": g, "groupName": g, "synonyms": ["Sharedium"]}} for g in ("One", "Two")]
+    client, _ = _client(httpx.Response(200, json={"total": {"value": 2}, "hits": hits}))
+    assert client.ingredient("sharedium") == {}
+    assert client.ingredient("two")["groupId"] == "Two"
+
+
 @pytest.mark.parametrize("reply", [
     httpx.Response(503), httpx.Response(200, text="<html>"), httpx.Response(200, json=[]), httpx.Response(200, json={"error": "x"}),
     httpx.Response(200, json={"hits": [{"other": 1}]}),
+    httpx.Response(200, json={"hits": [{"_source": {"name": "examplium"}}]}),  # renamed fields
+    httpx.Response(200, json={"hits": [{"_source": {"groupName": "Other", "synonyms": "examplium"}}]}),
+    httpx.Response(200, json={"total": {"value": 1200}, "hits": [{"_source": {"groupName": "Other", "synonyms": []}}]}),  # cut short
 ])
 def test_a_failure_or_another_shape_is_not_cached(tmp_path, reply):
     client, _ = _client(reply)
@@ -114,12 +124,11 @@ def test_cli_import_refs_sends_only_names_and_label_prints_the_cache(fx, run, mo
     monkeypatch.setattr(cli, "rxnav_client", _Nothing)
     monkeypatch.setattr(cli, "label_client", _Nothing)
     monkeypatch.setattr(cli, "dsld_client", lambda: client)
-    monkeypatch.setattr(dsld, "PAUSE", 0)
     code, out, err = run(fx.ctx, "import", "--refs")
     assert code == 0, err
     assert "Supplements: 1 found in DSLD, 1 not found, 0 failed" in out and "examplium" not in (out + err).lower()
     assert [str(r.url) for r in sent] == [
-        f"https://api.ods.od.nih.gov/dsld/v9/ingredient-groups?method=factsheet&term={t}&size=100" for t in ("examplium", "nothingium")
+        f"https://api.ods.od.nih.gov/dsld/v9/ingredient-groups?method=factsheet&term={t}&size=1000" for t in ("examplium", "nothingium")
     ]
     for r in sent:
         assert r.method == "GET" and not r.content and r.headers["user-agent"] == "diagnoser"
@@ -127,7 +136,7 @@ def test_cli_import_refs_sends_only_names_and_label_prints_the_cache(fx, run, mo
 
     code, out, err = run(fx.ctx, "label", "it-00000000000000b1")
     assert code == 0, err
-    assert "Examplium: Examplium (mineral)" in out and SHEET in out and "Nothingium: DSLD has no ingredient group" in out
+    assert "Examplium: Examplium (mineral)" in out and SHEET in out and "Nothingium: DSLD has no single ingredient group" in out
     assert "Interaction data for supplements is thin" in out
     code, out, err = run(fx.ctx, "label", "it-00000000000000b2")
     assert code == 0 and "DSLD" not in out

@@ -39,7 +39,7 @@ ALLOWLIST: dict[str, tuple[str, str]] = {
     "query": ("M1", "run one read-only SELECT on the cache; prints scrubbed rows"),
     "doc": ("M1", "one document from the cache as JSON, scrubbed"),
     "context": ("M2", "a profile's context for an agent (not yet available)"),
-    "label": ("M2", "the drug label excerpt for one medication-log item, from the openFDA cache (--full for all of it)"),
+    "label": ("M2", "the drug label excerpt for one medication-log item, from the openFDA cache (--full for all of it), and NIH's supplement entry"),
     "map": ("M1", "propose a LOINC code for a test name; the owner confirms it on the page"),
     "regimen": ("M2", "propose a medication-log entry for a profile; the owner confirms it on the page"),
     "brief": ("M4", "the one-page brief: render it for a profile into exports/, show it pseudonymized, or draft its questions"),
