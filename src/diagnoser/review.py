@@ -49,6 +49,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import re
 import secrets
 from datetime import datetime, timezone
@@ -251,6 +252,15 @@ _VALUE_COLS = ("comparator", "value_num", "value_text")
 _RANGE_COLS = ("ref_low", "ref_high")
 
 
+def _real_date(text: str) -> bool:
+    """A date (and time) that matched its pattern and is on the calendar and the clock."""
+    try:
+        datetime.fromisoformat(text)
+    except ValueError:
+        return False
+    return True
+
+
 def _text(v) -> str:
     return "" if v is None else str(v).strip()
 
@@ -284,6 +294,10 @@ def _lab_from_form(lab: dict, form: dict[str, str], i: int) -> dict | None:
         raise UserError(f"lab row {i + 1} has no test name; type one or tick Drop")
     if out.get("collected_at") and not _WHEN.fullmatch(out["collected_at"]):
         raise UserError(f"lab row {i + 1}: the collection date isn't YYYY-MM-DD, or YYYY-MM-DDTHH:MM with a time")
+    if out.get("collected_at") and not _real_date(out["collected_at"]):
+        raise UserError(f"lab row {i + 1}: the collection date isn't a real date")
+    if any(isinstance(v, float) and not math.isfinite(v) for v in out.values()):  # JSON has no Infinity
+        raise UserError(f"lab row {i + 1}: a number is too large; type it as the page prints it")
     return {k: v for k, v in out.items() if v not in (None, "")}
 
 
@@ -304,6 +318,8 @@ def _item_from_form(table: str, item: dict, form: dict[str, str], i: int) -> dic
         raise UserError(f"{where} is empty; type what the page says or tick Drop")
     if out.get("due_by") and not _DATE.fullmatch(out["due_by"]):
         raise UserError(f"{where}: the due date isn't YYYY-MM-DD")
+    if out.get("due_by") and not _real_date(out["due_by"]):
+        raise UserError(f"{where}: the due date isn't a real date")
     if out.get("basis") and out["basis"] not in _BASIS:
         raise UserError(f"{where}: the basis is test, clinician or self")
     if out.get("context") and out["context"] not in _CONTEXTS:
@@ -318,6 +334,8 @@ def verified_record(staging: dict, form: dict[str, str], machine: str, now: str,
             rec[f] = form[f].strip() or None
     if rec.get("doc_date") and not _DATE.fullmatch(rec["doc_date"]):
         raise UserError("the document date isn't YYYY-MM-DD")
+    if rec.get("doc_date") and not _real_date(rec["doc_date"]):
+        raise UserError("the document date isn't a real date")
     labs = [_lab_from_form(lab, form, i) for i, lab in enumerate(rec.get("lab_results", []))]
     rec["lab_results"] = [lab for lab in labs if lab is not None]
     for table in OTHER_TABLES:
