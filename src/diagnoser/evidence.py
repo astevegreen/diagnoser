@@ -105,7 +105,8 @@ def check_gates(root: Path, profile: str, issue_id: str, today: str) -> None:
             "The owner confirms it on the Medications page or the phone Form; no command does."
         )
     if any(h["issue_id"] in (issue_id, None) for h in issues.load(root, profile).open_hits(profile)):
-        raise GateRefused("a red flag on this issue waits for the owner, who acknowledges it on the Issues page; no command does.")
+        raise GateRefused("a red flag on this issue, or on a check-in without an issue, waits for the owner, "
+                          "who acknowledges it on the Issues page; no command does.")
 
 
 # ---- the bundle -------------------------------------------------------------------------

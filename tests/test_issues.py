@@ -459,6 +459,10 @@ def test_a_flag_on_a_waiting_checkin_moves_to_the_issue_that_claims_it(still_fir
     iid = "is-00000000000000f1"
     book = issues.replay([waiting, ("pa", _ev(issues.REPORTED, "2026-01-02T00:00:00Z", issue_id=iid, issue="Left shin"))], (rule,))
     assert [h["issue_id"] for h in book.hits] == [iid if still_fires else None]  # one hit, never none
+    # Acknowledged before the claim: the issue's own hit is a new one, since the rule now saw the issue.
+    ack = ("pa", _ev(redflags.ACK, "2026-01-01T12:00:00Z", key=hit["key"]))
+    book = issues.replay([waiting, ack, ("pa", _ev(issues.REPORTED, "2026-01-02T00:00:00Z", issue_id=iid, issue="Left shin"))], (rule,))
+    assert [h["issue_id"] for h in book.open_hits("pa")] == ([iid] if still_fires else [])
 
 
 def test_an_acknowledgement_under_the_other_profile_acknowledges_nothing(fx, monkeypatch):
