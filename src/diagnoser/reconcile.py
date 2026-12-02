@@ -38,7 +38,10 @@ owner saved the proposal, as proposed or edited, as log entries marked
 `source=reconciled`; `item_id` the item they went on). The latest answer
 for a key resolves its row: `status` resolved, `resolution` the action and
 reason, `resolved_at` the event's time. The page also hides rows answered
-since the last rebuild.
+since the last rebuild. An answer to a `dose_mismatch` or `date_conflict` also
+carries the mention's `row_key` (rowkey.py): `rebuild` finds the mention by it
+and reads the position in the answer's `key` only in events from before row
+keys.
 """
 
 from __future__ import annotations
@@ -48,7 +51,8 @@ import re
 import sqlite3
 from pathlib import Path
 
-from diagnoser import events, regimen
+from diagnoser import events, regimen, rowkey
+from diagnoser.errors import UserError
 from diagnoser.rxnorm import fold
 
 ANSWERED = "reconciliation_answered"
@@ -64,13 +68,32 @@ _UNITS = {
 }
 
 
-def _answers(conn: sqlite3.Connection) -> dict[str, dict]:
-    """key -> the latest answer (with its ts), from the events in the cache."""
-    out: dict[str, dict] = {}
-    for ts, payload in conn.execute("SELECT ts, payload FROM events WHERE kind = ? ORDER BY ts, day, machine, seq, id", (ANSWERED,)):
+def _mention(key) -> tuple[str, str, int, str] | None:
+    """(kind, doc_id, position, item_id) of a key that names a mention by its place, else None."""
+    parts = key.split(":", 3) if isinstance(key, str) else []
+    if len(parts) != 4 or parts[0] not in regimen.POSITIONAL_KEYS or not parts[2].isdecimal():
+        return None
+    return parts[0], parts[1], int(parts[2]), parts[3]
+
+
+def _answers(conn: sqlite3.Connection) -> dict[tuple[int | None, str], dict]:
+    """(profile_id, key) -> the latest answer in that profile's events (with its ts), from the cache. The key of an
+    answer with a row key is the one its mention has now; an answer whose mention is gone is left out."""
+    out: dict[tuple[int | None, str], dict] = {}
+    mentions = rowkey.Resolver(conn, "med_mentions")
+    for pid, ts, payload in conn.execute(
+        "SELECT profile_id, ts, payload FROM events WHERE kind = ? ORDER BY ts, day, machine, seq, id", (ANSWERED,)
+    ):
         ev = json.loads(payload)
         if isinstance(ev.get("key"), str) and ev.get("action") in ACTIONS:
-            out[ev["key"]] = ev | {"ts": ts}
+            key = ev["key"]
+            if "row_key" in ev:
+                at = _mention(key)
+                n = mentions.position({"doc_id": at[1], "row_key": ev["row_key"]}, pid) if at else None
+                if n is None:
+                    continue
+                key = f"{at[0]}:{at[1]}:{n}:{at[3]}"
+            out[pid, key] = ev | {"ts": ts}
     return out
 
 
@@ -162,9 +185,10 @@ def apply(conn: sqlite3.Connection) -> dict[str, int]:
     answers = _answers(conn)
     profiles = dict(conn.execute("SELECT profile_id, token FROM profiles ORDER BY profile_id").fetchall())
     aliases: dict[str, dict[str, str]] = {}
-    for key, a in answers.items():
+    for (pid, key), a in answers.items():
         parts = key.split(":", 2)
-        if parts[0] == "unlogged_mention" and len(parts) == 3 and a["action"] in ("add", "link") and isinstance(a.get("item_id"), str):
+        if (parts[0] == "unlogged_mention" and len(parts) == 3 and parts[1] == profiles.get(pid)
+                and a["action"] in ("add", "link") and isinstance(a.get("item_id"), str)):
             aliases.setdefault(parts[1], {})[parts[2]] = a["item_id"]
     logs = {pid: _Profile(conn, token, aliases.get(token, {})) for pid, token in profiles.items()}
 
@@ -206,8 +230,8 @@ def apply(conn: sqlite3.Connection) -> dict[str, int]:
         "UPDATE reconciliation_items SET key = 'proposed:' || json_extract(proposal, '$.proposal_id') "
         "WHERE kind = 'proposed' AND key IS NULL AND json_valid(proposal) AND json_extract(proposal, '$.proposal_id') IS NOT NULL"
     )
-    for rid, key in conn.execute("SELECT id, key FROM reconciliation_items WHERE key IS NOT NULL").fetchall():
-        a = answers.get(key)
+    for rid, pid, key in conn.execute("SELECT id, profile_id, key FROM reconciliation_items WHERE key IS NOT NULL").fetchall():
+        a = answers.get((pid, key))
         if a:
             note = a["action"] + (f": {a['reason']}" if isinstance(a.get("reason"), str) and a["reason"] else "")
             conn.execute("UPDATE reconciliation_items SET status = 'resolved', resolution = ?, resolved_at = ? WHERE id = ?",
@@ -250,13 +274,22 @@ def open_rows(cache_db: Path | None, root: Path, profile: str) -> list[dict]:
                WHERE p.token = ? AND r.status = 'open' AND r.key IS NOT NULL ORDER BY r.id""",
             (profile,),
         ).fetchall()
+        keys = rowkey.by_position(conn, "med_mentions")
     finally:
         conn.close()
-    answered = {ev.get("key") for _, ev in events.read(root, (ANSWERED,), profile)}
+
+    def names(key, row_key) -> tuple:
+        """What an answer is about: a mention by its row key, where there is one, else the key as it stands."""
+        at = _mention(key) if row_key else None
+        return (at[0], at[1], row_key, at[3]) if at else (key,)
+
+    answered = {names(ev.get("key"), ev.get("row_key")) for _, ev in events.read(root, (ANSWERED,), profile)}
     out = []
     for r in rows:
         row = dict(r)
-        if row["key"] in answered:
+        at = _mention(row["key"])
+        row["row_key"] = keys.get(at[1:3]) if at else None
+        if (row["key"],) in answered or names(row["key"], row["row_key"]) in answered:
             continue
         if row["kind"] in ("dose_mismatch", "date_conflict") and not row["item_id"]:
             row["item_id"] = row["key"].rsplit(":", 1)[-1]
@@ -307,7 +340,9 @@ def match_item(items: dict[str, dict], entry: dict) -> str | None:
 
 
 def answer(root: Path, profile: str, machine: str, key: str, action: str, item_id: str | None = None,
-           reason: str | None = None, ts: str | None = None) -> dict:
-    ev = events.new(ANSWERED, ts, key=key, action=action, item_id=item_id, reason=reason)
+           reason: str | None = None, ts: str | None = None, row_key: str | None = None) -> dict:
+    if _mention(key) and row_key is None:
+        raise UserError(rowkey.STALE)  # the cache is from before row keys
+    ev = events.new(ANSWERED, ts, key=key, action=action, item_id=item_id, reason=reason, row_key=row_key)
     events.append(root, profile, machine, ev)
     return ev

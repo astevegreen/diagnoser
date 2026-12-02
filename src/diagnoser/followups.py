@@ -53,9 +53,9 @@ def apply(conn: sqlite3.Connection) -> dict[str, int]:
     """Set each closed follow-up's status from the events in the cache; the last event per follow-up wins."""
     last: dict[int, dict] = {}
     rows = rowkey.Resolver(conn, "follow_ups")
-    for (payload,) in conn.execute("SELECT payload FROM events WHERE kind = ? ORDER BY ts, day, machine, seq, id", (KIND,)):
+    for pid, payload in conn.execute("SELECT profile_id, payload FROM events WHERE kind = ? ORDER BY ts, day, machine, seq, id", (KIND,)):
         ev = json.loads(payload)
-        fid = rows.row_id(ev) if _target(ev) else None
+        fid = rows.row_id(ev, pid) if _target(ev) else None
         if fid is not None:
             last[fid] = ev
     for fid, ev in sorted(last.items()):

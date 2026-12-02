@@ -62,6 +62,7 @@ from diagnoser.layout import DOC_ID, PROFILE
 from diagnoser.paths import atomic_write_text
 from diagnoser.records import check_document
 from diagnoser.regimen import CONTEXTS as _CONTEXTS
+from diagnoser.regimen import POSITIONAL_KEYS as _POSITIONAL_KEYS
 from diagnoser.scrub import Scrubber
 
 LAB_FIELDS = ("analyte_raw", "value_raw", "unit_raw", "ref_text", "flag", "collected_at")
@@ -340,8 +341,6 @@ PIN_KINDS = {
     "row_dropped": "dropped row",
 }
 _DECISION_KINDS = ("dedup_override", "follow_up_closed", "reconciliation_answered")
-# The reconciliation keys that carry a medication row's position: `<kind>:<doc_id>:<row>:<item_id>`.
-_POSITIONAL_KEYS = ("dose_mismatch", "date_conflict")
 
 
 def _row(value) -> int | None:
@@ -389,12 +388,12 @@ def decision_rows(root: Path, profile: str, doc_id: str) -> dict[str, dict[int, 
         kind = ev["kind"]
         if kind == "dedup_override":
             for side in (ev.get("a"), ev.get("b")):
-                if isinstance(side, dict) and side.get("doc_id") == doc_id:
+                if isinstance(side, dict) and side.get("doc_id") == doc_id and "row_key" not in side:
                     pin("lab_results", side.get("row"), kind)
         elif kind == "follow_up_closed":
             if ev.get("doc_id") == doc_id and "row_key" not in ev:
                 pin("follow_ups", ev.get("row"), kind)
-        elif isinstance(ev.get("key"), str):
+        elif isinstance(ev.get("key"), str) and "row_key" not in ev:
             parts = ev["key"].split(":", 3)
             if len(parts) == 4 and parts[0] in _POSITIONAL_KEYS and parts[1] == doc_id:
                 pin("med_mentions", parts[2], kind)

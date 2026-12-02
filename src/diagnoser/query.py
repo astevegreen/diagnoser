@@ -69,6 +69,30 @@ READABLE: dict[str, tuple[str, ...]] = {
     # Not `reason`: rebuild copies it from the owner's typed closure reason, the same text as the event's payload.
     "follow_ups": ("id", "doc_id", "page", "text", "due_by", "status", "closed_by_doc"),
     "record_med_mentions": ("id", "doc_id", "page", "doc_date", "name_raw", "rxcui", "dose_raw", "sig_raw", "context"),
+    # The owner's own log: IDs, dates, numbers and closed vocabularies only. Not what the owner typed: an issue's
+    # title, site and notes, a check-in's descriptions, a medication's name, form, site, reasons and notes, and the
+    # prescriber. `frequency` can carry typed text (`text`), and `rxcui_ingredients` holds typed ingredient names. A
+    # dose amount means nothing without its unit, which is typed, so neither is here.
+    "issues": ("issue_id", "profile_id", "onset", "status", "source"),
+    "issue_checkins": ("id", "profile_id", "issue_id", "ts", "severity_0_10", "stiffness_min", "source", "event_id"),
+    "issue_history": ("id", "profile_id", "issue_id", "ts", "change", "source"),
+    "red_flag_hits": ("id", "profile_id", "issue_id", "rule_id", "trigger", "event_id", "ts", "acknowledged_at"),
+    "regimen_items": ("item_id", "profile_id", "kind"),
+    "regimen_periods": (
+        "period_id", "item_id", "start_date", "start_precision", "stop_date", "stop_precision", "stopped_for_side_effect",
+        "source",
+    ),
+    # Not `proposal`, `resolution` or `key`: they carry names, doses and the owner's typed reasons.
+    "reconciliation_items": ("id", "profile_id", "kind", "mention_id", "period_id", "status", "resolved_at"),
+    # Not `activity_key` (a keyed ID no query needs), `source_file` (the import's folder) or `activity_type`: garmin.py
+    # keeps any short name the export gives, and the scrubber doesn't see a name joined by underscores.
+    "garmin_activities": (
+        "profile_id", "start_utc", "start_local", "local_date", "iso_week", "duration_s", "moving_s",
+        "distance_m", "pace_s_per_km", "training_load",
+    ),
+    # A view over the columns above: one row per week and activity type.
+    "garmin_weekly": ("profile_id", "iso_week", "activities", "duration_s", "distance_m", "pace_s_per_km", "training_load"),
+    "biometrics_daily": ("profile_id", "date", "source", "metric", "value", "unit"),
     "pgx_phenotypes": ("*",),
     "pgx_drug_links": ("*",),
 }

@@ -9,25 +9,24 @@ with `a` canonical. This module is the page's side:
   collection day, in different documents, that are not in one group: the
   values differ, or the owner kept them apart.
 - **Writing:** "these are separate" and "these are the same, keep this one"
-  append `dedup_override` events. Rows are named by document and position,
-  `{"doc_id", "row"}`, because cache ids change on every rebuild. `rebuild`
-  applies them.
+  append `dedup_override` events. Each row is named by its document and row
+  key (rowkey.py), `{"doc_id", "row", "row_key"}`, because cache ids change on
+  every rebuild. `rebuild` applies them; `row`, the position when the owner
+  decided, names the row only in events from before row keys.
 """
 
 from __future__ import annotations
 
-import re
 import secrets
 import sqlite3
 from datetime import datetime, timezone
 from pathlib import Path
 
+from diagnoser import rowkey
 from diagnoser.errors import UserError
-from diagnoser.layout import DOC_ID
 from diagnoser.review import append_event
 
 DECISIONS = ("separate", "same")
-_REF = re.compile(rf"({DOC_ID}):(\d{{1,4}})")
 
 _ROWS = """
 SELECT r.id, r.doc_id, r.row, r.loinc, r.analyte_raw, r.value_raw, r.unit_raw, r.value_std, r.unit_std, r.comparator,
@@ -40,10 +39,14 @@ ORDER BY r.id
 
 
 def _rows(conn: sqlite3.Connection, profile: str) -> list[dict]:
+    """The profile's results. `ref` names one in the page's forms, with its row key, so a form shown before a rebuild
+    that moved the rows is refused."""
+    keys = rowkey.by_position(conn, "lab_results")
     before = conn.row_factory
     conn.row_factory = sqlite3.Row
     try:
-        return [dict(r) | {"ref": f"{r['doc_id']}:{r['row']}"} for r in conn.execute(_ROWS, (profile,))]
+        rows = [dict(r) | {"row_key": keys.get((r["doc_id"], r["row"]))} for r in conn.execute(_ROWS, (profile,))]
+        return [r | {"ref": f"{r['doc_id']}:{r['row']}:{r['row_key'] or ''}"} for r in rows]
     finally:
         conn.row_factory = before
 
@@ -82,8 +85,7 @@ def page_model(conn: sqlite3.Connection, profile: str) -> dict:
 
 
 def _ref(text: str, rows: dict[str, dict]) -> dict:
-    m = _REF.fullmatch(text or "")
-    if not m or text not in rows:
+    if text not in rows:
         raise UserError("that result isn't one the page listed")
     return rows[text]
 
@@ -100,10 +102,12 @@ def override(root: Path, conn: sqlite3.Connection, profile: str, decision: str, 
         raise UserError("name two different results")
     if not (first["loinc"] and first["day"]) or any(b["loinc"] != first["loinc"] or b["day"] != first["day"] for b in rest):
         raise UserError("only results with the same test and day can be joined or kept apart")
+    if any(r["row_key"] is None for r in (first, *rest)):
+        raise UserError(rowkey.STALE)
     ts = now or datetime.now(timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
     for b in rest:
         append_event(root, profile, machine, {
             "id": f"ev-{secrets.token_hex(8)}", "ts": ts, "kind": "dedup_override", "decision": decision,
-            "a": {"doc_id": first["doc_id"], "row": first["row"]}, "b": {"doc_id": b["doc_id"], "row": b["row"]},
+            "a": {k: first[k] for k in ("doc_id", "row", "row_key")}, "b": {k: b[k] for k in ("doc_id", "row", "row_key")},
         })
     return len(rest)

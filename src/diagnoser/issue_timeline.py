@@ -35,13 +35,12 @@ from diagnoser.issues import Book, onset_shape
 _LINE, _LOAD, _MARK = "#4a82bd", "#7d8fa8", "#4a82bd"
 LAB_ROW, IMAGING_ROW, CHECKIN_ROW = "lab results", "imaging", "check-in, no severity"
 
-# The lab chart's CSS covers axes 1 and 2; this chart can have four.
-CSS = """
-@media (prefers-color-scheme: dark) {
-  .x3tick text, .y3tick text, .x4tick text, .y4tick text, .g-x3title text, .g-y3title text, .g-x4title text,
-  .g-y4title text { fill: #e9e9e4 !important; }
-}
-"""
+
+def dark_axes(panels: int) -> str:
+    """Dark text for the axes past the second; `trends.CHART_CSS` covers the first two."""
+    names = [f".{a}{n}tick text, .g-{a}{n}title text" for n in range(3, panels + 1) for a in "xy"]
+    return f"@media (prefers-color-scheme: dark) {{ {', '.join(names)} {{ fill: #e9e9e4 !important; }} }}" if names else ""
+
 
 _LABS = """
 SELECT substr(r.collected_at, 1, 10) AS day, r.doc_id, COUNT(*) AS n
@@ -191,4 +190,4 @@ def chart_html(m: dict) -> str:
         title={"text": f"{trends.plain(title)}<br><sup>{' · '.join(notes)}</sup>"}, height=total + 150, template="plotly_white", hovermode="closest",
         margin={"l": 60, "r": 20, "t": 100, "b": 50}, paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)",
     )
-    return trends.page_html(fig, title, CSS)
+    return trends.page_html(fig, title, dark_axes(len(panels)))
