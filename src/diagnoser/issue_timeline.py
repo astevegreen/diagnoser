@@ -28,7 +28,6 @@ from __future__ import annotations
 
 import sqlite3
 from datetime import date, timedelta
-from html import escape
 
 from diagnoser import regimen, trends
 from diagnoser.issues import Book, onset_shape
@@ -122,11 +121,6 @@ def model(book: Book, conn: sqlite3.Connection | None, profile: str, issue_id: s
     return out
 
 
-def _plain(text: str) -> str:
-    """Text from the owner or a document, so that Plotly draws it as typed: it reads a few HTML tags, links among them."""
-    return escape(text, quote=False)
-
-
 def _severity_hover(c: dict) -> str:
     text = f"severity {c['severity_0_10']:g} of 10" if c["severity_0_10"] is not None else "check-in without a severity"
     return text + (f"<br>stiffness {c['stiffness_min']:g} min" if c["stiffness_min"] is not None else "")
@@ -146,7 +140,7 @@ def chart_html(m: dict) -> str:
     unrated = [c for c in m["checkins"] if c["severity_0_10"] is None]
     records = [
         (LAB_ROW, "circle", [(r["day"], f"{r['n']} result{'' if r['n'] == 1 else 's'} · {r['doc_id']}") for r in m["labs"]]),
-        (IMAGING_ROW, "square", [(r["day"], _plain(" ".join(x for x in (r["modality"], r["region"]) if x)) + f" · {r['doc_id']}") for r in m["imaging"]]),
+        (IMAGING_ROW, "square", [(r["day"], trends.plain(" ".join(x for x in (r["modality"], r["region"]) if x)) + f" · {r['doc_id']}") for r in m["imaging"]]),
         (CHECKIN_ROW, "circle-open", [(_at(c), _severity_hover(c)) for c in unrated]),
     ]
     records = [r for r in records if r[2]]
@@ -201,7 +195,7 @@ def chart_html(m: dict) -> str:
     fig.update_xaxes(type="date", range=[m["first"], (date.fromisoformat(m["last"]) + timedelta(days=2)).isoformat()], automargin=True)
     fig.update_yaxes(automargin=True)
     fig.update_layout(
-        title={"text": f"{_plain(title)}<br><sup>{' · '.join(notes)}</sup>"}, height=total + 150, template="plotly_white", hovermode="closest",
+        title={"text": f"{trends.plain(title)}<br><sup>{' · '.join(notes)}</sup>"}, height=total + 150, template="plotly_white", hovermode="closest",
         margin={"l": 60, "r": 20, "t": 100, "b": 50}, paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)",
     )
     return trends.page_html(fig, title, CSS)
