@@ -17,6 +17,8 @@ PROFILES_TEMPLATE = """\
 #
 # [profiles.pa]
 # display_name = ""
+# brief_name = ""             # the name printed on the doctor brief, if not the display name
+# birth_date = 1970-01-01     # printed on the doctor brief (a TOML date, YYYY-MM-DD)
 # birth_year = 0
 # sex = ""
 # raw_roots = ["r1"]          # tokens from .local/machine.toml [raw_roots]
