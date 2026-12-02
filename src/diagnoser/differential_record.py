@@ -223,7 +223,7 @@ def codes(text) -> tuple[set[str], set[str]]:
     """(ICD-10 codes without their dots, RxCUIs) in an exclusion's code as the owner typed it: "ICD-10: M76.6", "RxCUI 77"."""
     icds, rxcuis = set(), set()
     plain = re.sub(r"ICD[\s-]?10(?:[\s-]?CM)?", " ", unicodedata.normalize("NFKC", str(text or "")).upper())
-    for part in re.split(r"[\s,;:]+", plain):
+    for part in (x.strip(".") for x in re.split(r"[^0-9A-Z.]+", plain)):
         if ICD10.fullmatch(part):
             icds.add(part.replace(".", ""))
         elif re.fullmatch(r"0*[1-9][0-9]{0,8}", part):

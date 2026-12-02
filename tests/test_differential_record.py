@@ -317,6 +317,17 @@ def _x(scope, label, code=None):
     return {"scope": scope, "match_label": label, "match_code": code}
 
 
+@pytest.mark.parametrize("text", ["M76.-", "(M76)", "M76.", "M76/M77", "M76-M77"])
+def test_an_owners_code_is_read_in_its_common_forms(text):
+    assert "M76" in rec.codes(text)[0] and rec.codes(text)[1] == set()
+
+
+def test_a_filtered_label_section_must_be_cited():
+    b = {"signals": [], "labels": [{"ref": "l1", "item_id": "a", "boxed_warning": [], "drug_interactions": [], "adverse_reactions": ["x"]},
+                                   {"ref": "l2", "item_id": "a", "boxed_warning": [], "drug_interactions": []}]}
+    assert rec.must_cite("a", b) == {"l1"}
+
+
 @pytest.mark.parametrize("h,x,cited,expected", [
     ({"label": "A", "icd10": "M76.61"}, _x("condition", "B", "M76.6"), [], ("exact", "icd10")),
     ({"label": "A", "icd10": "M76"}, _x("condition", "B", "M76.6"), [], ("fuzzy", "icd10")),
