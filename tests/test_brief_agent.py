@@ -93,7 +93,7 @@ def test_show_never_prints_what_render_puts_in_the_pdf(leaky, run, monkeypatch):
 
 
 def test_show_masks_the_other_profiles_name_too(bfx, run):
-    (bfx.data_root / "private" / "identities.json").unlink()  # only profiles.toml knows the names now
+    (bfx.data_root / "private" / "identities.json").write_text('{"version": 1, "profiles": {}}', encoding="utf-8")  # only profiles.toml knows the names now
     _verified(bfx, "e000000000000001", follow_ups=[{"page": 1, "text": f"Ask {SPOUSE}", "due_by": "2020-01-01"}])
     run_rebuild(bfx.ctx, bfx.cfg)
     confirm_settings(bfx)
