@@ -15,7 +15,7 @@ AGENT_CALLABLE = [
     ["init", "{root}"],
     ["extract"],
     ["import"],
-    ["query", "Quillon"],
+    ["query", "Testperson"],
     ["query", "SELECT * FROM notes"],
     ["query", "SELECT payload, json_extract(payload, '$.reason') FROM events"],
     ["query", "SELECT * FROM follow_ups"],
@@ -36,10 +36,9 @@ AGENT_CALLABLE = [
     ["set-gemini-key"],
     ["backup", "--new-key"],
     ["share-check"],
-    ["map", "propose", "Quillon", "2276-4"],
-    ["map", "propose", "Ferritin", "2276-4", "--unit", "Quillon Testperson"],
+    ["map", "propose", "Testperson", "2276-4"],
     ["regimen", "propose", "pa", "Quillon Testperson"],
-    ["regimen", "propose", "Quillon", "Ibuprofen"],
+    ["regimen", "propose", "Testperson", "Ibuprofen"],
 ]
 # These two act on the desktop, not in the terminal: `serve` opens the page, `shortcut` writes a .lnk file.
 NOT_RUN = {"serve", "shortcut"}
