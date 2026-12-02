@@ -166,7 +166,8 @@ def test_the_latest_decision_wins_whichever_machine_made_it(fx, last):
     assert _queue(fx)[2] == [("unlogged_mention", "unlogged_mention:pa:omeprazole", 1, "resolved", "dismiss: late")]
 
 
-def test_an_answer_under_another_profile_changes_nothing(fx):
+@pytest.mark.parametrize("keyed", [True, False])
+def test_an_answer_under_another_profile_changes_nothing(fx, keyed):
     _item(fx, "it-00000000000000a1", "Examplestatin")
     _item(fx, "it-00000000000000a2", "Otherstatin")
     _doc(fx, "a000000000000001", "2026-02-01", {"name_raw": "Omeprazole", "context": "med_list"}, {"name_raw": "Brandex", "context": "med_list"},
@@ -177,7 +178,9 @@ def test_an_answer_under_another_profile_changes_nothing(fx):
     for _kind, key, *_ in rows:
         link = {"item_id": "it-00000000000000a1"} if key.endswith("brandex") else {}
         row_key = keys["a000000000000001", 2] if key.startswith("dose_mismatch") else None
-        reconcile.answer(fx.data_root, "pb", "desktop", key, "link" if link else "dismiss", ts="2026-11-30T10:00:00Z", row_key=row_key, **link)
+        ev = events.new(reconcile.ANSWERED, "2026-11-30T10:00:00Z", key=key, action="link" if link else "dismiss", **link,
+                        **({"row_key": row_key} if row_key and keyed else {}))
+        events.append(fx.data_root, "pb", "desktop", ev)
     assert _queue(fx)[2] == rows
 
 
