@@ -103,6 +103,8 @@ def test_a_record_dated_outside_every_period_conflicts(fx):
         ("2026-03", None, "2026-02-27", "med_list", "date_conflict"),  # before the earliest day "March" can mean
         ("2025", "2026", "2027-01-02", "med_list", "date_conflict"),  # after the latest day "2026" can mean
         ("2025", None, "2026-02-01", "stopped", "date_conflict"),  # certainly running by then
+        ("2026-03-05", None, "2026-03-05", "stopped", None),  # an earlier course may have stopped the day this one started
+        ("2026-03-05", None, "2026-03-06", "stopped", "date_conflict"),
     ],
 )
 def test_partial_precision_dates_conflict_only_when_certain(fx, start, stop, day, context, kind):

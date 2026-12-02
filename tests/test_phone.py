@@ -7,7 +7,7 @@ from contextlib import closing
 
 import pytest
 
-from diagnoser import events, phone
+from diagnoser import events, phone, regimen
 from diagnoser.fixtures import EMAIL, SPOUSE_EMAIL
 from diagnoser.layout import check_layout
 
@@ -31,9 +31,12 @@ def _drop(fx, rid, section="checkin", profile="pa", email=EMAIL, answers=None, t
     return path
 
 
-def _item(fx, profile="pa", item="it-0a1b2c3d", name="Vitamin D3"):
+def _item(fx, profile="pa", item="it-0a1b2c3d", name="Vitamin D3", started=False):
     ev = events.new("regimen_item_added", "2026-01-05T09:00:00Z", item_id=item, name=name, item_kind="vitamin", ingredients=[name])
     events.append(fx.data_root, profile, "desktop", ev)
+    if started:
+        ev = events.new("regimen_period_started", "2026-01-05T09:00:01Z", item_id=item, date="2026-01-05", precision="day")
+        events.append(fx.data_root, profile, "desktop", ev)
 
 
 def _phone_events(fx, profile=None):
@@ -147,7 +150,7 @@ def test_med_change_resolves_the_item_name(fx):
 
 
 def test_stop_records_the_reason_and_side_effect(fx):
-    _item(fx)
+    _item(fx, started=True)
     _drop(fx, "r-012", section="med_change", answers={"change": "stop", "item": "Vitamin D3", "reason": "felt queasy", "side_effect": True})
     phone.run_import(fx.data_root, "desktop")
     [(_, ev)] = _phone_events(fx)
@@ -156,7 +159,7 @@ def test_stop_records_the_reason_and_side_effect(fx):
 
 
 def test_alias_resolves(fx):
-    _item(fx)
+    _item(fx, started=True)
     (fx.data_root / "mappings" / "aliases.json").write_text(json.dumps({"pa": {"D3 drops": "it-0a1b2c3d"}}), encoding="utf-8")
     _drop(fx, "r-013", section="med_change", answers={"change": "dose", "item": "d3 drops", "dose_amount": 1000, "dose_unit": "IU"})
     phone.run_import(fx.data_root, "desktop")
@@ -261,12 +264,55 @@ def test_cli_import_prints_counts_only(fx, run):
 
 def test_choices_list_profiles_and_items_not_stopped(fx):
     _item(fx)
-    _item(fx, item="it-99aa88bb", name="Ibuprofen")
+    _item(fx, item="it-99aa88bb", name="Ibuprofen", started=True)
     events.append(fx.data_root, "pa", "desktop", events.new("regimen_stopped", "2026-02-01T09:00:00Z", item_id="it-99aa88bb", date="2026-02-01", precision="day"))
     data = json.loads(phone.write_choices(fx.data_root).read_text(encoding="utf-8"))
     assert data["profiles"] == ["pa", "pb"]
     assert data["items"] == {"pa": [{"id": "it-0a1b2c3d", "name": "Vitamin D3"}]}
     assert check_layout(fx.data_root).ok
+
+
+def test_the_form_list_matches_the_log(fx):
+    _item(fx)
+    _item(fx, item="it-99aa88bb", name="Ibuprofen", started=True)
+    for item, day in (("it-0a1b2c3d", "2026-02-01"), ("it-99aa88bb", "2025-12-01")):  # never started; before the start
+        ev = events.new("regimen_stopped", "2026-02-01T09:00:00Z", item_id=item, date=day, precision="day")
+        events.append(fx.data_root, "pa", "desktop", ev)
+    assert regimen.replay(events.read(fx.data_root, regimen.EVENT_KINDS)).skipped == 2
+    assert [i["name"] for i in phone.current_items(fx.data_root)["pa"]] == ["Ibuprofen", "Vitamin D3"]
+
+
+@pytest.mark.parametrize("started, answers", [
+    (True, {"change": "start", "date": "2026-11-18"}),  # already being taken
+    (False, {"change": "stop"}),
+    (False, {"change": "dose", "dose_amount": "5"}),
+    (True, {"change": "stop", "date": "2025-12-31"}),  # before it started
+])
+def test_a_phone_change_that_doesnt_fit_the_log_is_queued(fx, started, answers):
+    _item(fx, started=started)
+    _drop(fx, "r-040", section="med_change", answers={"item": "Vitamin D3"} | answers)
+    rep = phone.run_import(fx.data_root, "desktop")
+    assert (rep.imported, rep.queued) == (1, 1)
+    [(_, ev)] = _phone_events(fx)
+    assert (ev["kind"], ev["change"], ev["item_name"]) == ("phone_unmatched", answers["change"], "Vitamin D3")
+    assert regimen.replay(events.read(fx.data_root, regimen.EVENT_KINDS)).skipped == 0
+
+
+def test_a_list_that_names_an_item_added_later_is_queued(fx):
+    events.append(fx.data_root, "pa", "desktop", events.new("regimen_item_added", "2026-11-25T09:00:00Z", item_id="it-99aa88bb", name="Zinc", item_kind="vitamin"))
+    _drop(fx, "r-041", section="confirm_list", answers={"confirmed_items": ["Zinc"]})
+    assert phone.run_import(fx.data_root, "desktop").queued == 1
+    [(_, ev)] = _phone_events(fx)
+    assert (ev["kind"], ev["change"], ev["item_names"]) == ("phone_unmatched", "confirm_list", ["Zinc"])
+
+
+def test_one_imports_responses_are_taken_in_the_order_sent(fx):
+    _item(fx)
+    for rid, ts, change in (("r-c", TS, "start"), ("r-b", "2026-11-21T08:00:00Z", "dose"), ("r-a", "2026-11-22T08:00:00Z", "stop")):
+        _drop(fx, rid, section="med_change", answers={"change": change, "item": "Vitamin D3"}, ts=ts)
+    assert phone.run_import(fx.data_root, "desktop").queued == 0
+    log = regimen.replay(events.read(fx.data_root, regimen.EVENT_KINDS))
+    assert (len(log.periods), log.open, log.skipped) == (2, {}, 0)
 
 
 def test_bad_date_is_quarantined(fx):
