@@ -6,11 +6,11 @@ From a clean Windows 11 machine to the demo, then to your own records. Steps 1 a
 
 **Platforms.** Windows 11 only. macOS is untested: the page opens in Microsoft Edge, and the disk-encryption check, the desktop shortcut and the guard rules are written for Windows. Nothing has been tried on Linux either.
 
-Type the commands in PowerShell, in the Diagnoser folder, exactly as shown. Every `diagnoser` command starts with `uv run`.
+Type the commands in PowerShell, in the Diagnoser folder, exactly as shown. Every `diagnoser` command starts with `uv run`. `serve` keeps its window busy while the page is open: press **Stop Diagnoser** at the bottom of the page, or open a second PowerShell window in the folder, before the next command.
 
 ## 1. Install
 
-1. Install [uv](https://docs.astral.sh/uv/) and [git](https://git-scm.com/), then close and reopen PowerShell:
+1. Install [uv](https://docs.astral.sh/uv/), [git](https://git-scm.com/) and the Visual C++ runtime (the PDF and text readers need it; winget says so if you have it already), then close and reopen PowerShell:
 
    ```powershell
    winget install --id astral-sh.uv -e
@@ -18,6 +18,10 @@ Type the commands in PowerShell, in the Diagnoser folder, exactly as shown. Ever
 
    ```powershell
    winget install --id Git.Git -e
+   ```
+
+   ```powershell
+   winget install --id Microsoft.VCRedist.2015+.x64 -e
    ```
 
    You don't install Python yourself: `uv` downloads Python 3.12 the first time it needs it.
@@ -62,7 +66,8 @@ The page opens in Edge with invented people and records. Try the review screen, 
    - Scanned and digital pages are sent to Google's Gemini as they are, names included, to be transcribed (step 5). Nothing is sent until you run `extract`.
    - The names of drugs, supplements and their ingredients go to public US reference services when you run `import --refs`, and nothing else does.
    - If you use an AI coding agent on this folder, whatever it reads goes to its maker. Step 6 limits that.
-   - Everything else stays in your data root and on this machine.
+   - Your data root holds transcripts, the log and the list of names to remove, as plain files. If you put it in Google Drive (step 4), Google stores them too, and phone entries (step 8) pass through Google Forms.
+   - Everything else stays on this machine.
 
 ## 4. Your data root and raw roots
 
@@ -76,10 +81,9 @@ The **data root** is one folder that holds everything Diagnoser writes. The **ra
 
    It also writes `.local\machine.toml` in the Diagnoser folder: this machine's settings, which git ignores.
 
-2. Open `.local\machine.toml` in Notepad and add your raw roots, each under a short token. Keep the quotes single, so the backslashes work:
+2. Open `.local\machine.toml` in Notepad. It already has a `[raw_roots]` line: add your folders under it, one line each, with a short token. Don't add a second `[raw_roots]`. Keep the quotes single, so the backslashes work:
 
    ```toml
-   [raw_roots]
    r1 = 'C:\Users\<you>\My Drive\Medical'
    ```
 
@@ -130,11 +134,9 @@ uv run diagnoser set-gemini-key
 
 It asks for the key at a hidden prompt and keeps it in Windows Credential Manager, never in a file. If the machine is lost, revoke the key in AI Studio.
 
-## 6. The guard, if you use an AI agent here
+## 6. The guard and the agent settings
 
-Skip this section if you will never open this folder in Claude Code or Antigravity. `doctor` (step 7) then keeps reporting a `fail` for the Claude Code and Antigravity rules; that is expected.
-
-1. See the rules that keep agents' file tools out of your records, then apply them. Do it again after each change to `machine.toml`:
+1. Do this even if you use no AI agent: it also stops a commit that would put records into git. See the rules, which keep agents' file tools out of your records, then apply them. Do it again after each change to `machine.toml`:
 
    ```powershell
    uv run diagnoser guard
@@ -144,16 +146,16 @@ Skip this section if you will never open this folder in Claude Code or Antigravi
    uv run diagnoser guard --apply
    ```
 
-   For Antigravity, also run `uv run diagnoser guard --apply-global`, set **Outside of folder file access policy** to **Always Deny**, and paste the rules from `.local\guard\antigravity-app-rules.txt` into the App.
+   If you use Antigravity, also run `uv run diagnoser guard --apply-global`, set **Outside of folder file access policy** to **Always Deny**, and paste the rules from `.local\guard\antigravity-app-rules.txt` into the App.
 
-2. Turn off the agents' use of your data: Claude's model training (claude.ai, Settings, Data privacy controls) and Antigravity's **Enable Telemetry** (Settings, Account).
-3. Confirm both on the page (`uv run diagnoser serve`, **Agent data settings**). Until you do, the commands agents read with refuse to run.
+2. If you use an agent, turn off its use of your data: Claude's model training (claude.ai, Settings, Data privacy controls) and Antigravity's **Enable Telemetry** (Settings, Account).
+3. Confirm the settings on the page (`uv run diagnoser serve`, **Agent data settings**). Until you do, the commands that agents read with refuse to run, and so does `brief` (step 7).
 
 These are guardrails against accidents, not a security boundary.
 
 ## 7. Your own records
 
-1. Check the setup. Fix every `fail`, except the agent rules of a tool you don't use; read every `warn`:
+1. Check the setup. Fix every `fail` and read every `warn`. Without Antigravity, a `fail` on **Antigravity global hook** is expected:
 
    ```powershell
    uv run diagnoser doctor
@@ -188,7 +190,12 @@ These are guardrails against accidents, not a security boundary.
    uv run diagnoser rebuild
    ```
 
-7. Optional: drop FHIR bundles or a Garmin export zip into the data root's `inbox\` folder and run `uv run diagnoser import`.
+7. Optional: drop FHIR bundles or a Garmin export zip into the data root's `inbox\` folder, run `uv run diagnoser import`, then `rebuild` again. A Garmin export needs `garmin = true` under its person in `profiles.toml`. A FHIR bundle must carry a name or number listed in `identities.json`. What doesn't match stays in `inbox\`, the page says why, and `backup` refuses until it is dealt with.
+8. For a visit, make the one-page brief as a PDF in `exports\`, then read it on the page before you hand it over:
+
+   ```powershell
+   uv run diagnoser brief render pa
+   ```
 
 ## 8. Logging from a phone (optional)
 
@@ -218,7 +225,7 @@ Share a `git archive` of your commit, never the folder itself: the folder holds 
    uv run diagnoser share-check
    ```
 
-2. With no hard fail left, and the review list read, make the copy:
+2. With no hard fail and no "Not checked" line left, and the review list read, make the copy:
 
    ```powershell
    git archive --format=zip -o "$HOME\Downloads\diagnoser.zip" HEAD
