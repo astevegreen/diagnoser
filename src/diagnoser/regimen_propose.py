@@ -33,6 +33,7 @@ from pathlib import Path
 from diagnoser import events, regimen
 from diagnoser.errors import UserError
 from diagnoser.layout import DOC_ID
+from diagnoser.scrub import refuse_proposed
 
 PROPOSED = "regimen_proposed"
 COUNTS = ("regimen_proposals", "regimen_proposals_skipped")
@@ -104,6 +105,7 @@ def propose(root: Path, conn: sqlite3.Connection, profile: str, entry: dict, mac
         canon = check_entry(entry)
     except regimen.Skip as exc:
         raise UserError(f"not proposed: {exc}") from None
+    refuse_proposed(root, {"name": [canon["name"]], "ingredients": canon["ingredients"], "unit": [canon.get("dose_unit")]})
     doc_id = canon.get("doc_id")
     if doc_id is not None and conn.execute(
         "SELECT 1 FROM documents d JOIN profiles p ON p.profile_id = d.profile_id WHERE d.doc_id = ? AND p.token = ?",

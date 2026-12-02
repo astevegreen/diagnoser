@@ -212,6 +212,45 @@ def test_a_bad_collection_time_says_a_time_may_follow_the_date(rfx, when):
         review.verify(rfx.data_root, "pa", doc, form, "desktop")
 
 
+HUGE = "9" * 400
+
+
+@pytest.mark.parametrize(("change", "words"), [
+    ({"doc_date": "2025-99-99"}, "the document date isn't a real date"),
+    ({"doc_date": "2025-02-30"}, "the document date isn't a real date"),
+    ({"doc_date": "0000-01-01"}, "the document date isn't a real date"),
+    ({"lab-0-collected_at": "2025-99-99"}, "lab row 1: the collection date isn't a real date"),
+    ({"lab-0-collected_at": "2025-02-29T08:30"}, "lab row 1: the collection date isn't a real date"),
+    ({"lab-0-collected_at": "2025-03-14T25:61"}, "lab row 1: the collection date isn't a real date"),
+    ({"lab-1-value_raw": HUGE}, "lab row 2: a number is too large"),
+    ({"lab-1-value_raw": f"<{HUGE}"}, "lab row 2: a number is too large"),
+    ({"lab-1-ref_text": f"0-{HUGE}"}, "lab row 2: a number is too large"),
+])
+def test_an_impossible_date_or_number_is_refused(rfx, change, words):
+    doc = _id(rfx, "letterhead")
+    with pytest.raises(UserError, match=words) as exc:
+        review.verify(rfx.data_root, "pa", doc, _form(review.screen(rfx.data_root, "pa", doc), **change), "desktop")
+    assert HUGE not in str(exc.value) and not review.verified_path(rfx.data_root, "pa", doc).exists()
+
+
+def test_a_staged_number_that_isnt_one_is_refused(rfx):
+    doc = _id(rfx, "letterhead")
+    form = _form(review.screen(rfx.data_root, "pa", doc))
+    path = review.staging_path(rfx.data_root, "pa", doc)
+    staging = json.loads(path.read_text(encoding="utf-8"))
+    staging["record"]["lab_results"][0]["value_num"] = float("inf")  # kept as it is, since its text is unchanged
+    path.write_text(json.dumps(staging), encoding="utf-8")
+    with pytest.raises(UserError, match="lab row 1: a number is too large"):
+        review.verify(rfx.data_root, "pa", doc, form, "desktop")
+
+
+@pytest.mark.parametrize("when", ["2024-02-29", "2025-03-14T09:30", "2025-03-14T09:30:15.1234567Z", "2025-03-14T09:30-05:00"])
+def test_a_real_collection_time_is_kept(rfx, when):
+    doc = _id(rfx, "letterhead")
+    review.verify(rfx.data_root, "pa", doc, _form(review.screen(rfx.data_root, "pa", doc), **{"lab-0-collected_at": when}), "desktop")
+    assert json.loads(review.verified_path(rfx.data_root, "pa", doc).read_text(encoding="utf-8"))["lab_results"][0]["collected_at"] == when
+
+
 def test_no_verified_file_is_left_without_its_event(rfx, monkeypatch):
     doc = _id(rfx, "letterhead")
 
@@ -306,6 +345,7 @@ def test_dropping_every_row_of_a_table_leaves_it_out(ofx):
     ({"note-0-text": ""}, "notes row 1 has no text"),
     ({"img-0-modality": "", "img-0-region": "", "img-0-impression": ""}, "imaging studies row 1 is empty"),
     ({"fu-0-due_by": "25/04/2025"}, "the due date isn't YYYY-MM-DD"),
+    ({"fu-0-due_by": "2025-13-01"}, "the due date isn't a real date"),
     ({"allergy-0-basis": "doctor"}, "the basis is test, clinician or self"),
 ])
 def test_a_row_that_breaks_its_table_rules_is_refused(ofx, change, words):

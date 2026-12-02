@@ -55,7 +55,7 @@ from pathlib import Path
 
 from diagnoser import events, medications, phone, regimen
 from diagnoser.errors import UserError
-from diagnoser.scrub import Scrubber
+from diagnoser.scrub import MASK, Scrubber
 
 UNMATCHED = "phone_unmatched"
 DISMISSED = "phone_dismissed"
@@ -152,7 +152,7 @@ def _on_log(root: Path, profile: str, item_id: str) -> None:
 def _check_name(root: Path, row: dict) -> None:
     if not row["mappable"]:
         raise UserError("\"Other\" with no name typed can't be an alias; dismiss it")
-    if _scrubber(root).survivors(row["name"], free_text=True):
+    if MASK in row["name"] or _scrubber(root).survivors(row["name"], free_text=True):
         raise UserError("that name holds an identifier, so it can't be saved as an alias; dismiss it instead")
 
 
@@ -194,14 +194,14 @@ def add_item(root: Path, profile: str, key: str, form: dict, machine: str) -> st
     added, typed = medications.new_item(root, profile, form, own_alias=key)
     name = phone.fold(added["name"])
     same = [ev for _p, ev in events.read(root, (regimen.ADDED,), profile) if phone.fold(str(ev.get("name") or "")) == name]
-    ours = next((ev["item_id"] for ev in same if ev.get("phone_name") == key), None)  # an earlier submit of this form got this far
+    ours = next((ev["item_id"] for ev in same if phone.fold(str(ev.get("phone_name") or "")) == key), None)  # an earlier submit of this form got this far
     row = next((r for r in queue(root, profile) if r["key"] == key), None)
     if row is None:
         if ours is not None:
             return "phone_added"  # the same form sent twice: saved the first time, nothing more is written
         raise UserError("that name isn't waiting any more; reload the page")
     if ours is None:
-        half = [ev for _p, ev in events.read(root, (regimen.ADDED,), profile) if ev.get("phone_name") == key]
+        half = [ev for _p, ev in events.read(root, (regimen.ADDED,), profile) if phone.fold(str(ev.get("phone_name") or "")) == key]
         if half and half[-1]["item_id"] not in {p["item_id"] for p in medications.load(root, profile).periods}:
             raise UserError(f"that phone name already added {half[-1]['name']}; pick it as what the name means instead")
         if same:

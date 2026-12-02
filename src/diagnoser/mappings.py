@@ -26,6 +26,7 @@ from diagnoser import events, normalize
 from diagnoser.errors import UserError
 from diagnoser.paths import atomic_write_text
 from diagnoser.review import append_event
+from diagnoser.scrub import refuse_proposed
 
 KINDS = ("map_proposed", "map_rejected")
 MAX_UNIT = 20
@@ -84,6 +85,7 @@ def propose(root: Path, conn: sqlite3.Connection, name: str, loinc: str, unit: s
         raise UserError("that isn't a valid LOINC code (digits, a dash and the check digit, as 4548-4)")
     if unit is not None and (not unit.strip() or len(unit) > MAX_UNIT):
         raise UserError(f"the unit must be 1 to {MAX_UNIT} characters")
+    refuse_proposed(root, {"test name": [name, key], "unit": [unit]})
     found = unmapped(conn).get(key)
     if not found or not found["profiles"]:
         raise UserError("no lab row in the cache has that test name without a code; run `uv run diagnoser rebuild` if it is new")

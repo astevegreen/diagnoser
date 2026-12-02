@@ -49,6 +49,9 @@ own. The Phone queue page (`phone_queue.py`) resolves
 the queue, and saves and removes aliases with `save_alias` and `remove_alias`,
 the only writers of `aliases.json`.
 
+What was typed is scrubbed before it is written (PLAN §4.2). Item names are
+matched as they were sent and scrubbed only when queued.
+
 A medication change or list whose names all match is checked against the log
 first, the responses taken in the order they were sent: one the replay would
 skip (a stop of something never started, a start of something already taken) is
@@ -92,6 +95,7 @@ from diagnoser import events, regimen
 from diagnoser.errors import UserError
 from diagnoser.layout import PROFILE, RESPONSE_ID
 from diagnoser.paths import atomic_write_text
+from diagnoser.scrub import Scrubber
 
 VERSION = 1
 ALIASES = ("mappings", "aliases.json")
@@ -101,18 +105,9 @@ PHONE_KINDS = ("checkin_logged", "issue_reported", "phone_unmatched", *CHANGES.v
 OTHER = "other (type it)"
 EMPTY_LIST = "(nothing on the list)"
 QUARANTINE = "quarantine"
-
-# The Form's frequency choices, as the medication log stores them (regimen.py).
-FREQUENCIES = {
-    "once a day": {"per_day": 1},
-    "twice a day": {"per_day": 2},
-    "three times a day": {"per_day": 3},
-    "four times a day": {"per_day": 4},
-    "every other day": {"every_days": 2},
-    "once a week": {"every_days": 7},
-    "as needed": {"prn": True},
-    "once": {"once": True},
-}
+# The answers that aren't scrubbed as they come in: names that must still match the log, and choices, dates and numbers.
+# A name is scrubbed when it is queued.
+UNSCRUBBED = ("item", "other", "confirmed_items", "change", "date", "severity", "stiffness", "dose_amount", "side_effect")
 
 _TS = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z")
 _DAY = re.compile(r"\d{4}-\d{2}-\d{2}")
@@ -199,7 +194,7 @@ def _frequency(answers: dict) -> dict | None:
     raw = _text(answers, "frequency")
     if raw is None:
         return None
-    return dict(FREQUENCIES.get(raw.casefold(), {}), text=raw)
+    return dict(regimen.FREQUENCIES.get(raw.casefold(), {}), text=raw)
 
 
 def _near(local, utc_day: str) -> bool:
@@ -277,8 +272,8 @@ def _load_json(path: Path):
 
 
 def fold(name: str) -> str:
-    """An item name as names and aliases are matched: trimmed, case set aside."""
-    return name.strip().casefold()
+    """An item name as names and aliases are matched: trimmed, single spaces, case set aside."""
+    return " ".join(name.split()).casefold()
 
 
 def load_aliases(root: Path) -> dict[str, dict[str, str]]:
@@ -337,9 +332,19 @@ def remove_alias(root: Path, profile: str, name: str) -> bool:
     return True
 
 
-def to_events(resp: dict, items: _Items, hold: bool = False) -> list[dict]:
+def _scrubbed(answers: dict, scrub: Scrubber) -> dict:
+    """The answers with what was typed scrubbed (PLAN §4.2), before `_text` cuts a long one short."""
+    out = {}
+    for k, v in answers.items():
+        if k not in UNSCRUBBED and fold(str(v)) not in (OTHER, *regimen.FREQUENCIES):  # the Form's own choices
+            v = scrub(str(v) if isinstance(v, (int, float)) and not isinstance(v, bool) else v)
+        out[k] = v
+    return out
+
+
+def to_events(resp: dict, items: _Items, scrub: Scrubber, hold: bool = False) -> list[dict]:
     """The events one response becomes; raises _Bad. With `hold`, a medication change or list is queued whatever its names match."""
-    a, ts, section = resp.get("answers", {}), resp["submitted_at"], resp["section"]
+    a, ts, section = _scrubbed(resp.get("answers", {}), scrub), resp["submitted_at"], resp["section"]
     day = resp.get("local_date") or ts[:10]  # a response from before the script sent the local day has the UTC one
     base = {"via": "phone", "response_id": resp["response_id"]}
     if section == "checkin":
@@ -357,7 +362,7 @@ def to_events(resp: dict, items: _Items, hold: bool = False) -> list[dict]:
         ticked = [t.strip() for t in ticked if t.strip() and t.strip().casefold() != EMPTY_LIST]
         ids = [items.resolve(resp["profile"], t) for t in ticked]
         if hold or None in ids:  # the list the responder saw no longer matches the log: the owner sorts it out
-            return [events.new("phone_unmatched", ts, **base, change="confirm_list", date=day, item_names=ticked)]
+            return [events.new("phone_unmatched", ts, **base, change="confirm_list", date=day, item_names=[scrub(t) for t in ticked])]
         return [events.new("regimen_list_confirmed", ts, **base, date=day, items=sorted(set(ids)))]
     change = _text(a, "change", True)
     if change not in CHANGES:
@@ -371,11 +376,13 @@ def to_events(resp: dict, items: _Items, hold: bool = False) -> list[dict]:
         fields |= {"reason": _text(a, "reason"), "source": "self"}
     if change == "stop":
         fields |= {"stop_reason": _text(a, "reason"), "side_effect": bool(a.get("side_effect"))}
-    if fold(name) == OTHER:
-        name = _text(a, "other") or name
+    key = "item"
+    if fold(name) == OTHER and (typed := _text(a, "other")):
+        key, name = "other", typed
     item = None if hold else items.resolve(resp["profile"], name)
     if item is None:
-        return [events.new("phone_unmatched", ts, **base, change=change, item_name=name, **fields)]
+        shown = _text(_scrubbed({"name": a[key]}, scrub), "name")  # from the whole answer: `name` may be cut inside an identifier
+        return [events.new("phone_unmatched", ts, **base, change=change, item_name=shown, **fields)]
     return [events.new(CHANGES[change], items.after_added(resp["profile"], item, ts), **base, item_id=item, **fields)]
 
 
@@ -440,6 +447,7 @@ def run_import(root: Path, machine: str) -> PhoneReport:
         return rep
     allowed = responders(root)
     items = _Items(root)
+    scrub = None  # loaded at the first new response, so nothing else waits on the list
     seen = _seen(root)
     quarantine = root / "imports" / "phone" / QUARANTINE
     for path in sorted(inbox.glob("*.json"), key=_sent):
@@ -468,10 +476,12 @@ def run_import(root: Path, machine: str) -> PhoneReport:
             rep.problems.append(f"{rid}: quarantined, the responder may not log for that profile")
             _archive(path, quarantine, rid)
             continue
+        if scrub is None:
+            scrub = Scrubber.from_identities(root / "private" / "identities.json")
         try:
-            evs = to_events(resp, items)
+            evs = to_events(resp, items, scrub)
             if evs[0]["kind"] in regimen.EVENT_KINDS and not _fits(root, resp["profile"], evs, machine):
-                evs = to_events(resp, items, hold=True)
+                evs = to_events(resp, items, scrub, hold=True)
         except _Bad as exc:
             rep.quarantined += 1
             rep.problems.append(f"{rid}: quarantined, {exc}")

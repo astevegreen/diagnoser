@@ -62,6 +62,7 @@ It returns counts only, for the CLI.
 from __future__ import annotations
 
 import json
+import os
 import re
 import sqlite3
 import subprocess
@@ -111,6 +112,7 @@ PRIOR_SHOWN = 2  # earlier values shown beside a lab result
 # out-of-range results are listed.
 BASELINE_BAND: float | None = None
 EDGE_TIMEOUT = 120  # seconds; a cold start on a busy machine has taken over a minute
+EDGE_PROFILE = "diagnoser-edge-"  # how a throwaway profile folder's name starts
 EDGE_POLL = 0.1  # seconds between looks for the PDF
 EDGE_EXIT_WAIT = 10  # seconds for the browser to leave its profile once the PDF is written
 # The flags that mark a result abnormal: HL7 v3 ObservationInterpretation's abnormal codes, and the
@@ -454,6 +456,22 @@ def kill_tree(proc) -> None:
         pass
 
 
+def kill_profile(profile_dir: Path) -> None:
+    """End the Edge processes whose command line names this throwaway profile (Windows). Once the process that was
+    started has exited, `kill_tree` can't reach the one it handed the print to. The owner's own Edge is never matched."""
+    name = Path(profile_dir).name  # the folder's random name, as Edge may spell the rest of the path its own way
+    if sys.platform != "win32" or not name.startswith(EDGE_PROFILE):
+        return
+    script = ("Get-CimInstance Win32_Process -Filter \"Name='msedge.exe'\" | "
+              "Where-Object { $_.CommandLine -and $_.CommandLine.Contains($env:DIAGNOSER_EDGE_PROFILE) } | "
+              "ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }")
+    try:
+        subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script], stdin=subprocess.DEVNULL,
+                       capture_output=True, check=False, timeout=30, env=os.environ | {"DIAGNOSER_EDGE_PROFILE": name})
+    except (OSError, subprocess.TimeoutExpired):
+        pass
+
+
 def _pdf_complete(path: Path) -> bool:
     """Whether the PDF is there to its end: Edge writes it in one go, but a reader can still see it half written."""
     try:
@@ -488,7 +506,7 @@ def html_to_pdf(html_path: Path, pdf_path: Path, edge: Path | None = None, timeo
     exe = edge or find_edge()
     if exe is None:
         raise UserError("Microsoft Edge wasn't found, and the brief is printed to PDF with it. The HTML was written; install Edge and run again.")
-    with tempfile.TemporaryDirectory(prefix="diagnoser-edge-", ignore_cleanup_errors=True) as profile_dir:
+    with tempfile.TemporaryDirectory(prefix=EDGE_PROFILE, ignore_cleanup_errors=True) as profile_dir:
         cmd = [
             str(exe), "--headless", "--disable-gpu", "--no-first-run", "--no-default-browser-check", "--disable-extensions",
             "--disable-sync", "--disable-background-networking", "--disable-component-update", "--no-pings",
@@ -503,9 +521,12 @@ def html_to_pdf(html_path: Path, pdf_path: Path, edge: Path | None = None, timeo
             proc.wait(timeout=timeout)
         except subprocess.TimeoutExpired:
             kill_tree(proc)  # Edge's child processes hold the temporary profile open
+            kill_profile(Path(profile_dir))
             raise UserError(f"Edge didn't finish printing the brief within {timeout} seconds") from None
         if proc.returncode == 0:
             _await_pdf(pdf_path, Path(profile_dir), deadline)
+            if (Path(profile_dir) / "lockfile").exists():  # still running, and nothing else would end it
+                kill_profile(Path(profile_dir))
     if not _pdf_complete(pdf_path):
         raise UserError("Edge didn't write the brief's PDF")
 

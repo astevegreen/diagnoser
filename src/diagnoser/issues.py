@@ -42,7 +42,8 @@ that names an issue by an old title still finds it. A check-in naming no issue
 waits: when an issue with that title is reported (or renamed to it) later, the
 check-in attaches to it then; until then the page lists it as unmatched. A phone
 check-in with no issue given is listed too, with what it says, and no title ever
-claims it: which issue it belongs to is the owner's to say.
+claims it: which issue it belongs to is the owner's to say. The red-flag rules
+run on a check-in that waits too (see `redflags.py`).
 
 An event that doesn't fit the replay (an unknown issue, closing a closed issue,
 a title already used, a severity outside 0-10) is skipped and counted, never
@@ -331,21 +332,30 @@ class Book:
                 self._attach(profile, c, issue)
             else:
                 self.pending.setdefault((profile, _fold(name or "")), []).append(c)  # no title folds to ""
+                self._checkin_flags(profile, c, None)
         else:
             raise Skip("not an issue event")
 
     def _claim(self, profile, title: str, issue: dict) -> None:
         """Attach the check-ins that named this title before an issue had it."""
         for c in self.pending.pop((profile, _fold(title)), []):
+            before = len(self.hits)
             self._attach(profile, c, issue)
+            moved = {h["rule_id"] for h in self.hits[before:]}  # a flag the issue now carries isn't shown without it too
+            if moved and c["event_id"]:
+                self.hits = [h for h in self.hits if not (h["issue_id"] is None and h["profile"] == profile and h["trigger"] == "checkin"
+                                                          and h["event_id"] == c["event_id"] and h["rule_id"] in moved)]
 
     def _attach(self, profile, c: dict, issue: dict) -> None:
         """Attach a check-in and run the rules on it, against the log as it stands now; a hit carries the check-in's own ts."""
         c["issue_id"], c["profile"] = issue["issue_id"], profile
         self.checkins.append(c)
-        ctx = {"profile": profile, "issue": dict(issue), "checkin": dict(c), "regimen": self.regimen}
+        self._checkin_flags(profile, c, issue)
+
+    def _checkin_flags(self, profile, c: dict, issue: dict | None) -> None:
+        ctx = {"profile": profile, "issue": dict(issue) if issue else None, "checkin": dict(c), "regimen": self.regimen}
         for rule in redflags.evaluate("checkin", ctx, self.rules):
-            self._hit(profile, rule, "checkin", c["event_id"], c["ts"], issue["issue_id"])
+            self._hit(profile, rule, "checkin", c["event_id"], c["ts"], issue["issue_id"] if issue else None)
 
     def _regimen_flags(self, profile, ev: dict) -> None:
         for issue_id in sorted(i for p, i in self.issues if p == profile):

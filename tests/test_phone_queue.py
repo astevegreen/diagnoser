@@ -278,7 +278,7 @@ def test_a_typed_identifier_is_refused(fx):
     # a name holding an identifier is never saved as an alias
     _queue_start(fx, rid="r-111", name=f"{OWNER} pills")
     with pytest.raises(UserError, match="identifier"):
-        phone_queue.map_name(fx.data_root, "pa", phone.fold(f"{OWNER} pills"), ITEM, "desktop")
+        phone_queue.map_name(fx.data_root, "pa", "[redacted] pills", ITEM, "desktop")  # import has masked it
     assert _aliases(fx) == {}
 
 
@@ -289,7 +289,7 @@ def test_the_shape_of_an_identifier_is_refused(fx):
     assert r.status_code == 422 and "(phone)" in r.text and events.read(fx.data_root, (phone_queue.DISMISSED,)) == []
     _queue_start(fx, rid="r-111", name="pills from 77 Sample Street")
     with pytest.raises(UserError, match="identifier"):
-        phone_queue.map_name(fx.data_root, "pa", phone.fold("pills from 77 Sample Street"), ITEM, "desktop")
+        phone_queue.map_name(fx.data_root, "pa", "pills from [redacted]", ITEM, "desktop")
     assert _aliases(fx) == {}
 
 

@@ -7,8 +7,9 @@ from contextlib import closing
 
 import pytest
 
-from diagnoser import events, phone, regimen
-from diagnoser.fixtures import EMAIL, SPOUSE_EMAIL
+from diagnoser import cli, events, phone, regimen
+from diagnoser.errors import UserError
+from diagnoser.fixtures import EMAIL, MRN, OWNER, SPOUSE_EMAIL
 from diagnoser.layout import check_layout
 
 TS = "2026-11-20T14:30:00Z"
@@ -41,6 +42,24 @@ def _item(fx, profile="pa", item="it-0a1b2c3d", name="Vitamin D3", started=False
 
 def _phone_events(fx, profile=None):
     return [(p, ev) for p, ev in events.read(fx.data_root, phone.PHONE_KINDS, profile) if ev.get("via") == "phone"]
+
+
+def test_the_import_message_says_where_quarantined_responses_are(fx):
+    _drop(fx, "r-q01", email="stranger@example.com")
+    said = []
+    log = cli.run_imports(fx.ctx, fx.ctx.load(), said.append)
+    (line,) = [s for s in said if log and log in s]
+    assert "quarantined" in line and "imports/phone/quarantine/" in line and "Phone queue page" in line
+    assert "and the page" not in line  # no page lists a quarantined response
+
+
+def test_the_item_names_match_whatever_the_spacing(fx):
+    _item(fx, name="Vitamin  D3")
+    assert phone._Items(fx.data_root).resolve("pa", " vitamin d3") == "it-0a1b2c3d"
+    path = fx.data_root / "mappings" / "aliases.json"
+    path.write_text(json.dumps({"pa": {"sun  drops": "it-0a1b2c3d"}}), encoding="utf-8")  # a key saved before inner spaces were collapsed
+    assert phone._Items(fx.data_root).resolve("pa", "Sun drops") == "it-0a1b2c3d"
+    assert phone.remove_alias(fx.data_root, "pa", "sun drops") is True
 
 
 def test_checkin_becomes_an_event_and_is_archived(fx):
@@ -386,3 +405,71 @@ def test_apps_script_serves_one_form_per_profile():
     assert "profileOf_(cfg, e.source.getId())" in src
     assert "local_date: Utilities.formatDate(r.getTimestamp(), Session.getScriptTimeZone(), 'yyyy-MM-dd')" in src
     assert "'Stiffness (minutes)'" in src and "setRequired(true)" in src
+
+
+# ---- scrubbing (PLAN §4.2) ----------------------------------------------------------------
+
+_LEAK = f"{OWNER}, {MRN}, 212-555-0177"
+_LONG = "x" * 1995 + f" {OWNER}"  # cut at 2000 characters, only "Quil" of the name would be left, which nothing masks
+
+
+@pytest.mark.parametrize(("section", "answers"), [
+    ("checkin", {"issue": "left knee", "severity": "4", "character": _LEAK, "triggers": _LEAK, "helped": _LEAK, "notes": _LEAK}),
+    ("checkin", {"issue": _LEAK, "severity": "4", "notes": _LONG}),
+    ("checkin", {"issue": "Other (type it)", "other_issue": _LEAK, "notes": 2125550177}),
+    ("new_issue", {"issue": _LEAK, "onset": _LEAK, "notes": _LEAK}),
+    ("med_change", {"change": "start", "item": "Vitamin D3", "dose_amount": "1", "dose_unit": _LEAK, "frequency": _LEAK, "reason": _LEAK, "notes": _LEAK}),
+    ("med_change", {"change": "stop", "item": "Vitamin D3", "reason": _LEAK}),
+    ("med_change", {"change": "start", "item": f"{_LEAK} pills"}),
+    ("med_change", {"change": "start", "item": "Other (type it)", "other": f"{_LEAK} pills", "notes": _LEAK}),
+    ("med_change", {"change": "start", "item": _LONG}),
+    ("med_change", {"change": "start", "item": "Other (type it)", "other": _LONG}),
+    ("confirm_list", {"confirmed_items": ["Vitamin D3", f"{_LEAK} pills"]}),
+])
+def test_typed_answers_are_scrubbed_as_they_are_written(fx, section, answers):
+    identities = fx.data_root / "private" / "identities.json"
+    data = json.loads(identities.read_text(encoding="utf-8"))
+    data["profiles"]["pa"]["phones"].append("2125550177")
+    identities.write_text(json.dumps(data), encoding="utf-8")
+    _item(fx, started=answers.get("change") == "stop")
+    _drop(fx, "r-001", section, answers=answers)
+    rep = phone.run_import(fx.data_root, "desktop")
+    assert (rep.imported, rep.quarantined) == (1, 0)
+    text = "".join(p.read_text(encoding="utf-8") for p in (fx.data_root / "events").rglob("*.jsonl"))
+    assert "[redacted]" in text or _LONG in answers.values()  # there the mask itself is cut off
+    for planted in (*OWNER.split(), OWNER[:4], MRN, "0177"):
+        assert planted not in text
+
+
+def test_item_names_still_match_before_they_are_scrubbed(fx):
+    _item(fx, name=f"{OWNER} blend")  # added before the page refused a name like this
+    phone.save_alias(fx.data_root, "pa", f"{MRN} pills", "it-0a1b2c3d")
+    _drop(fx, "r-001", "med_change", answers={"change": "start", "item": f"{OWNER} blend", "notes": "ok"})
+    _drop(fx, "r-002", "confirm_list", answers={"confirmed_items": [f"{OWNER} blend"]}, ts="2026-11-21T14:30:00Z")
+    _drop(fx, "r-003", "med_change", answers={"change": "stop", "item": "Other (type it)", "other": f"{MRN} pills"}, ts="2026-11-22T14:30:00Z")
+    rep = phone.run_import(fx.data_root, "desktop")
+    assert (rep.imported, rep.queued) == (3, 0)
+    assert [ev["kind"] for _p, ev in _phone_events(fx)] == ["regimen_period_started", "regimen_list_confirmed", "regimen_stopped"]
+
+
+def test_the_forms_own_choices_are_kept_when_a_name_is_a_word_of_them(fx):
+    identities = fx.data_root / "private" / "identities.json"
+    data = json.loads(identities.read_text(encoding="utf-8"))
+    data["profiles"]["pa"]["names"].append("Other")
+    identities.write_text(json.dumps(data), encoding="utf-8")
+    _item(fx)
+    _drop(fx, "r-001", "med_change", answers={"change": "start", "item": "Vitamin D3", "frequency": "Every other day"})
+    phone.run_import(fx.data_root, "desktop")
+    assert _phone_events(fx)[0][1]["frequency"] == {"every_days": 2, "text": "Every other day"}
+    _drop(fx, "r-002", answers={"issue": "Other (type it)", "other_issue": "left knee"})
+    phone.run_import(fx.data_root, "desktop")
+    assert [ev["issue"] for _p, ev in _phone_events(fx) if ev["kind"] == "checkin_logged"] == ["left knee"]
+
+
+def test_without_a_usable_list_the_response_waits_in_the_inbox(fx):
+    (fx.data_root / "private" / "identities.json").unlink()
+    assert phone.run_import(fx.data_root, "desktop").imported == 0  # nothing to scrub, nothing refused
+    src = _drop(fx, "r-001", answers={"issue": "left knee", "severity": "4", "notes": "after stairs"})
+    with pytest.raises(UserError, match="identities.json"):
+        phone.run_import(fx.data_root, "desktop")
+    assert src.exists() and _phone_events(fx) == []
