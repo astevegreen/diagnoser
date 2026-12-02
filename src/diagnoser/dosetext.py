@@ -67,7 +67,6 @@ _NOISE = [re.compile(p) for p in (
 )]
 _TWICE = re.compile(rf"\bx\s*(?!1\b){_N}\s*{_OFTEN}")  # "20 mg x2 daily": twice, or two together
 _PARTS = re.compile(r"\bq?(?:[ap]\.?m\b|hs\b)|\b(?:morning|breakfast|noon|lunch|midday|afternoon|evening|dinner|supper|night|bedtime)")
-_AMOUNT = rf"{_N}\s*-?\s*(?:{_STRENGTH}|{_FORM})"
 _WHOLE = rf"{_N}\s*-?\s*{_STRENGTH}"
 _TOTAL = re.compile(rf"({_WHOLE})\s*(?:in\s+)?total\b|\btotal\b(?:\s+(?:daily\s+)?dose)?(?:\s+of)?[\s:=]*({_WHOLE})")
 _ONE_DOSE = re.compile(rf"{_N}\s*(?:{_FORM}|ml)\s*\($")  # "2 tablets (40 mg total) twice daily": the total of one dose
