@@ -49,6 +49,7 @@
     {% if f.suggested %}<p class="muted">Suggested:{% for s in f.suggested %} <code>{{ s.doc_id }}</code> ({{ s.doc_date }}{% if s.labs %}, {{ s.labs }} result{{ "s" if s.labs != 1 }}{% endif %}{% if s.imaging %}, {{ s.imaging }} imaging stud{{ "ies" if s.imaging != 1 else "y" }}{% endif %}){% if not loop.last %};{% endif %}{% endfor %}</p>{% endif %}
     <input type="hidden" name="doc_id" value="{{ f.doc_id }}">
     <input type="hidden" name="row" value="{{ f.row }}">
+    {% if f.row_key %}<input type="hidden" name="row_key" value="{{ f.row_key }}">{% endif %}
     <label>Answered by <select name="closed_by_doc">
       <option value="">no document</option>
       {% for d in f.later %}<option value="{{ d.doc_id }}"{% if suggested and d.doc_id == suggested[0] %} selected{% endif %}>{{ d.doc_date }} · {{ (d.doc_type or "document") | replace("_", " ") }} · {{ d.doc_id }}{% if d.doc_id in suggested %} · suggested{% endif %}</option>{% endfor %}

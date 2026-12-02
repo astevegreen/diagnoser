@@ -43,6 +43,7 @@ ALLOWLIST: dict[str, tuple[str, str]] = {
     "map": ("M1", "propose a LOINC code for a test name; the owner confirms it on the page"),
     "regimen": ("M2", "propose a medication-log entry for a profile; the owner confirms it on the page"),
     "brief": ("M4", "the one-page brief: render it for a profile into exports/; show, or draft questions (not yet available)"),
+    "share-check": ("M6", "check the copy you would share for personal strings (your own terminal only); details are on the page"),
 }
 
 # Which gates each stub runs before saying it isn't available yet (PLAN §4.5).
@@ -420,6 +421,18 @@ def cmd_brief(ctx: Context, args, out: _Out) -> int:
     return EXIT_OK
 
 
+def cmd_share_check(ctx: Context, args, out: _Out) -> int:
+    from diagnoser import share_check
+
+    # The owner's command: its counts would tell an agent whether a name or term it guessed is in the records.
+    if sys.stdin is None or not sys.stdin.isatty():
+        raise UserError("share-check runs only from your own terminal, or on the page (`uv run diagnoser serve`, then Share check)")
+    rep = share_check.run(ctx, _real_data_gate(ctx, "share-check", out))
+    for line in share_check.summary_lines(rep):
+        out(line)
+    return EXIT_OK if rep.ok else EXIT_FAIL
+
+
 def cmd_stub(ctx: Context, args, out: _Out) -> int:
     name = args.command
     what = f"brief {args.brief_action}" if name == "brief" else name
@@ -510,6 +523,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("brief_action", choices=("render", "show", "questions"),
                    help="render <profile>: the page and its cited pages, as a PDF in exports/")
     p.add_argument("args", nargs=argparse.REMAINDER, help=argparse.SUPPRESS)
+    add("share-check", cmd_share_check)
     return parser
 
 
