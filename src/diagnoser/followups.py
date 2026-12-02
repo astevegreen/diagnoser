@@ -106,10 +106,9 @@ def close(root: Path, conn: sqlite3.Connection, profile: str, form: dict[str, st
     doc_id, status = form.get("doc_id", ""), form.get("status", "")
     if not re.fullmatch(DOC_ID, doc_id) or status not in STATUSES:
         raise UserError("that follow-up isn't one the page listed")
-    try:
-        row = int(form.get("row", ""))
-    except ValueError:
-        raise UserError("that follow-up isn't one the page listed") from None
+    if not re.fullmatch(r"[0-9]{1,9}", form.get("row", "")):  # a longer number doesn't fit SQLite's integer
+        raise UserError("that follow-up isn't one the page listed")
+    row = int(form["row"])
     found = conn.execute(
         """
         SELECT f.status FROM (SELECT f.*, ROW_NUMBER() OVER (PARTITION BY f.doc_id ORDER BY f.id) - 1 AS row FROM follow_ups f) f

@@ -454,6 +454,65 @@ def test_a_correction_refuses_when_another_machine_verified_meanwhile(vfx):
     assert _verified(vfx, doc)["machine"] == "laptop"
 
 
+def test_a_correction_verified_meanwhile_can_be_reopened(vfx):
+    """What the refusal above tells the owner to do."""
+    doc = _id(vfx, "letterhead")
+    review.reopen(vfx.data_root, "pa", doc, "desktop")
+    other = _verified(vfx, doc) | {"revision": 2, "machine": "laptop"}
+    review.verified_path(vfx.data_root, "pa", doc).write_text(json.dumps(other), encoding="utf-8")
+    review.reopen(vfx.data_root, "pa", doc, "desktop")
+    assert [r["revision"] for r in _staging(vfx, doc)["revisions"]] == [1, 2]
+    ev = review.verify(vfx.data_root, "pa", doc, _form(review.screen(vfx.data_root, "pa", doc)), "desktop")
+    assert ev["revision"] == 3 and _verified(vfx, doc)["revision"] == 3
+
+
+def test_a_correction_opened_on_a_newer_revision_is_not_replaced(vfx):
+    """Drive can bring the other machine's staging file before its verified file."""
+    doc = _id(vfx, "letterhead")
+    review.reopen(vfx.data_root, "pa", doc, "desktop")
+    path = review.staging_path(vfx.data_root, "pa", doc)
+    path.write_text(json.dumps(_staging(vfx, doc) | {"reopened": {"from_revision": 2, "machine": "laptop"}}), encoding="utf-8")
+    with pytest.raises(UserError, match="already open"):
+        review.reopen(vfx.data_root, "pa", doc, "desktop")
+    assert _staging(vfx, doc)["reopened"]["from_revision"] == 2
+
+
+def _lock_staging(monkeypatch):
+    """Every write to staging/ fails; the rest work."""
+    write = review.atomic_write_text
+
+    def locked(path, text):
+        if "staging" in path.parts:
+            raise PermissionError(13, "locked", str(path))
+        write(path, text)
+
+    monkeypatch.setattr(review, "atomic_write_text", locked)
+
+
+def test_a_verify_that_cannot_mark_the_staging_file_still_counts(rfx, monkeypatch):
+    doc = _id(rfx, "letterhead")
+    form = _form(review.screen(rfx.data_root, "pa", doc))
+    _lock_staging(monkeypatch)
+    r = _client(rfx).post(f"/review/pa/{doc}", data=form | {"action": "verify"}, headers=POST)
+    assert r.headers["location"] == "/review?msg=verified"
+    assert ("pa", doc) not in review.queue(rfx.data_root) and _verified(rfx, doc)["revision"] == 1
+    assert sum(e["kind"] == "document_verified" for e in _events(rfx, "pa")) == 1
+
+
+def test_a_correction_that_cannot_mark_the_staging_file_counts_and_can_be_reopened(vfx, monkeypatch):
+    doc = _id(vfx, "letterhead")
+    review.reopen(vfx.data_root, "pa", doc, "desktop")
+    form = _form(review.screen(vfx.data_root, "pa", doc), **{"lab-2-value_raw": "83"})
+    with monkeypatch.context() as m:
+        _lock_staging(m)
+        assert review.verify(vfx.data_root, "pa", doc, form, "desktop")["revision"] == 2
+    assert _verified(vfx, doc)["lab_results"][2]["value_raw"] == "83"
+    with pytest.raises(UserError, match="reopen it again"):  # a second submit of the same form writes no third revision
+        review.verify(vfx.data_root, "pa", doc, form, "desktop")
+    review.reopen(vfx.data_root, "pa", doc, "desktop")
+    assert _staging(vfx, doc)["reopened"]["from_revision"] == 2
+
+
 def test_a_failed_event_write_puts_the_earlier_revision_back(vfx, monkeypatch):
     doc = _id(vfx, "letterhead")
     before = review.verified_path(vfx.data_root, "pa", doc).read_text(encoding="utf-8")
