@@ -105,4 +105,6 @@ def for_agents(root: Path) -> AgentScrubber:
             terms += [name, *(p for p in re.split(r"[\s,.-]+", name) if len(p) >= MIN_PART)]
         if day := birth_date(entry):
             born.append(day)
+        elif entry.get("birth_date") not in (None, ""):
+            raise UserError("a birth_date in private/profiles.toml isn't a date (YYYY-MM-DD), so it can't be masked; correct it and try again")
     return AgentScrubber(terms, born)

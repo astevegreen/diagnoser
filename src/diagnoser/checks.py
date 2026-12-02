@@ -221,6 +221,8 @@ def outside(num: float, comp: str | None, low: float | None, high: float | None)
         return "H" if high is not None and (num > high or (num == high and comp == ">")) else None
     if comp in ("<", "<="):  # the result is at most num: only ever provably low
         return "L" if low is not None and (num <= low if comp == "<" else num < low) else None
+    if comp:  # a FHIR comparator this code doesn't know
+        return None
     if high is not None and num > high:
         return "H"
     if low is not None and num < low:

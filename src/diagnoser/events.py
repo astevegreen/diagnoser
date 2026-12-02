@@ -72,6 +72,6 @@ def read_keyed(root: Path, kinds: tuple[str, ...], profile: str | None = None) -
             except json.JSONDecodeError:
                 continue
             if isinstance(ev, dict) and ev.get("kind") in kinds:
-                out.append(((str(ev.get("ts", "")), day, machine, seq, who), who, ev))
+                out.append(((str(ev.get("ts") or ""), day, machine, seq, who), who, ev))
     out.sort(key=lambda o: o[0])
     return out

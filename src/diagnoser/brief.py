@@ -579,8 +579,8 @@ def current(root: Path, cache_db: Path, profile: str, today: str | None = None, 
             limits: dict[str, int] | None = None) -> dict:
     """The brief assembled now: the cache, the closures in the event files and the newest drafted questions.
 
-    Refuses while the cache lacks one of the owner's entries (`evidence.check_current`), so a medication changed a
-    minute ago is never missing from a printed brief."""
+    Refuses while the cache lacks an entry `evidence.WATCHED` covers, so a medication changed a minute ago is never
+    missing from a printed brief. An answered reconciliation row isn't covered: the count of open ones can be behind."""
     from diagnoser import brief_agent, evidence, followups
     from diagnoser.trends import open_cache
 

@@ -587,6 +587,13 @@ def test_query_and_doc_mask_a_birth_date_and_a_name_only_in_profiles_toml(qfx, r
         assert "[redacted], born [redacted]" in out and "Quillfeather" not in out and "1979" not in out
 
 
+@pytest.mark.parametrize("value", ['"7 April 1979"', "1979-04-07T00:00:00"])
+def test_a_birth_date_that_cannot_be_masked_stops_the_output(qfx, run, value):
+    _profiles(qfx, f"birth_date = {value}")
+    code, out, err = run(qfx.ctx, "query", "SELECT text FROM notes")
+    assert code != 0 and out == "" and "birth_date" in err and "1979" not in err
+
+
 def test_without_profiles_toml_nothing_is_printed(qfx, run):
     (qfx.data_root / "private" / "profiles.toml").write_text("[profiles", encoding="utf-8")
     for args in (("query", "SELECT text FROM notes"), ("doc", "f" * 16)):

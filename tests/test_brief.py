@@ -162,6 +162,7 @@ def test_standard_units_decide_when_both_are_known():
     assert brief._outside(_row(value_num=5.5, ref_low=1, ref_high=5, value_std=99))
     assert brief._outside(_row(value_num=5.5, comparator=">", ref_high=5))
     assert not brief._outside(_row(value_num=5.5, comparator="<", ref_high=5))
+    assert not brief._outside(_row(value_num=5.5, comparator="ad", ref_high=5))  # a FHIR comparator with no known meaning here
     assert brief._outside(_row(value_num=5, comparator=">", ref_high=5)) and not brief._outside(_row(value_num=5, comparator=">=", ref_high=5))
 
 

@@ -47,7 +47,8 @@ next `rebuild`.
 file names. Every text passes the agent scrubber, and a number that is a known
 identifier is masked. The owner's notes and reasons on issues, check-ins,
 periods and exclusions are in, because they are the history §5.3 asks for: the
-scrubber can't catch a name there that the identities file doesn't list.
+scrubber can't catch a name there that neither the identities file nor
+`private/profiles.toml` lists.
 """
 
 from __future__ import annotations
@@ -207,14 +208,16 @@ def _wearable(conn: sqlite3.Connection, profile_id: int, start: str | None, onse
 
     weeks = {_week(d) for (d,) in conn.execute("SELECT DISTINCT local_date FROM garmin_activities WHERE profile_id = ?", (profile_id,))
              if within(d)}
-    activity = [
-        {"ref": f"garmin_weekly/{r['iso_week']}:{kind}"} | r | {"activity_type": kind}
-        for r in _rows(conn, "SELECT iso_week, activity_type, activities, duration_s, distance_m, pace_s_per_km, training_load FROM garmin_weekly "
-                             "WHERE profile_id = ? ORDER BY iso_week, activity_type", (profile_id,))
-        if r["iso_week"] in weeks
-        # The type is a key with underscores, which would hide a name in it from the scrubber.
-        for kind in ["other" if scrub.survivors(r["activity_type"].replace("_", " ")) else r["activity_type"]]
-    ]
+    activity, withheld = [], 0
+    for r in _rows(conn, "SELECT iso_week, activity_type, activities, duration_s, distance_m, pace_s_per_km, training_load FROM garmin_weekly "
+                         "WHERE profile_id = ? ORDER BY iso_week, activity_type", (profile_id,)):
+        if r["iso_week"] not in weeks:
+            continue
+        ref = r["activity_type"]
+        if scrub.survivors(ref.replace("_", " ")):  # the type is a key with underscores, which would hide a name in it from the scrubber
+            withheld += 1
+            ref, r["activity_type"] = f"other:withheld-{withheld}", "other"  # its own ref: the week can hold a real "other"
+        activity.append({"ref": f"garmin_weekly/{r['iso_week']}:{ref}"} | r)
     means: dict[tuple, list[float]] = {}
     for day, source, metric, value, unit in conn.execute(
         "SELECT date, source, metric, value, unit FROM biometrics_daily WHERE profile_id = ? ORDER BY date, source, metric", (profile_id,)
