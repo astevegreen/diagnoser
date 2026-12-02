@@ -120,7 +120,7 @@
   </form>
   {% endfor %}
   {% if unnamed %}
-  <p><strong>No issue given</strong> <span class="muted">sent from the phone with no issue picked or typed. Log each one again under its issue above.</span></p>
+  <p><strong>No issue given</strong> <span class="muted">sent from the phone with no issue picked or typed. Log each one again under its issue above, with its day in the notes: a check-in logged here carries today's date.</span></p>
   <ul>
     {% for t in unnamed %}<li>{{ t.ts }}: {{ checkin_text(t) }}</li>
     {% endfor %}
