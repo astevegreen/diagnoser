@@ -95,7 +95,8 @@ def for_agents(root: Path) -> AgentScrubber:
     """The identities file's scrubber, plus every profile's names and birth date from `private/profiles.toml`.
 
     Refuses when that file can't be read or isn't whole: an empty or cut-off one would mask nothing and look fine.
-    So each profile of the identities file needs its table here."""
+    So each profile of the identities file needs its table here. A file cut off inside its last table can't be told
+    from one without a `birth_date`, and passes."""
     identities = root / "private" / "identities.json"
     terms, born = list(Scrubber.from_identities(identities).terms), []
     try:
@@ -105,8 +106,8 @@ def for_agents(root: Path) -> AgentScrubber:
         raise UserError("private/profiles.toml can't be read, so nothing can be pseudonymized") from None
     if (not isinstance(profiles, dict) or not profiles or not set(load_identities(identities)["profiles"]) <= set(profiles)
             or not all(isinstance(entry, dict) and all(isinstance(entry.get(key, ""), str) for key in NAMES) for entry in profiles.values())):
-        raise UserError("private/profiles.toml doesn't have a [profiles.<token>] table for each profile with its names as text, "
-                        "so nothing can be pseudonymized")
+        raise UserError("private/profiles.toml needs a [profiles.<token>] table, with its names as text, for each profile in "
+                        "private/identities.json; without them nothing can be pseudonymized")
     for entry in profiles.values():
         for name in (entry[key] for key in NAMES if key in entry):
             terms += [name, *(p for p in re.split(r"[\s,.-]+", name) if len(p) >= MIN_PART)]
