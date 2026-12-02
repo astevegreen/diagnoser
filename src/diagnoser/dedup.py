@@ -151,9 +151,10 @@ def override(root: Path, conn: sqlite3.Connection, profile: str, decision: str, 
     if any(r["row_key"] is None for r in (first, *rest)):
         raise UserError(rowkey.STALE)
     kept_apart = _kept_apart(conn)
-    if not first["loinc"] or any(
+    undo = decision == "separate" and all(_joined(first, b) for b in rest)  # whatever code and day each row has now
+    if not undo and (not first["loinc"] or any(
             b["loinc"] != first["loinc"] or not (_same_day(first, b) or _joined(first, b) or {first["id"], b["id"]} in kept_apart)
-            for b in rest):
+            for b in rest)):
         raise UserError("only results with the same test and day can be joined or kept apart")
     ts = now or datetime.now(timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
     for b in rest:
