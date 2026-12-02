@@ -155,6 +155,17 @@ def _ingredients(form: dict, name: str) -> list[str]:
     return parts or [name]
 
 
+def new_item(form: dict) -> tuple[dict, list[str | None]]:
+    """The `regimen_item_added` event of an add form, and the text typed in it (for `_refuse_identifiers`)."""
+    name = _text(form, "name", "give the item a name")
+    kind = form.get("item_kind")
+    if kind not in regimen.KINDS:
+        raise UserError("pick what kind of item it is")
+    ingredients, form_route = _ingredients(form, name), _text(form, "form_route")
+    ev = events.new(regimen.ADDED, item_id=f"it-{secrets.token_hex(8)}", name=name, item_kind=kind, ingredients=ingredients, form_route=form_route)
+    return ev, [name, *ingredients, form_route]
+
+
 def _write(root: Path, log: regimen.Log, profile: str, machine: str, evs: list[dict], after: tuple[dict, ...] = ()) -> None:
     """Check each event against the log (in order), then append them all, then `after` (non-log events, such as an answer)."""
     trial = regimen.replay([])
@@ -180,14 +191,8 @@ def act(root: Path, profile: str, form: dict, machine: str, cache_db: Path | Non
     if action in ("reconcile_add", "reconcile_link", "reconcile_dismiss", "reconcile_confirm"):
         return _reconcile(root, profile, form, machine, log, cache_db)
     if action == "add":
-        name = _text(form, "name", "give the item a name")
-        kind = form.get("item_kind")
-        if kind not in regimen.KINDS:
-            raise UserError("pick what kind of item it is")
-        item_id = f"it-{secrets.token_hex(8)}"
-        ingredients, form_route = _ingredients(form, name), _text(form, "form_route")
-        evs = [events.new(regimen.ADDED, item_id=item_id, name=name, item_kind=kind, ingredients=ingredients, form_route=form_route)]
-        typed = [name, *ingredients, form_route]
+        added, typed = new_item(form)
+        item_id, evs = added["item_id"], [added]
         dose = _dose(form)
         if (form.get("date") or "").strip() or any(v is not None for v in dose.values()):
             day, precision = _date(form, "date", "unknown")
@@ -288,14 +293,9 @@ def _confirm(root: Path, profile: str, form: dict, machine: str, log: regimen.Lo
         if item_id in log.open:
             raise UserError("that item is already being taken; change its dose or stop it above, or dismiss the proposal")
     elif mode == "add":
-        name = _text(form, "name", "give the item a name")
-        kind = form.get("item_kind")
-        if kind not in regimen.KINDS:
-            raise UserError("pick what kind of item it is")
-        item_id = f"it-{secrets.token_hex(8)}"
-        ingredients, form_route = _ingredients(form, name), _text(form, "form_route")
-        evs.append(events.new(regimen.ADDED, item_id=item_id, name=name, item_kind=kind, ingredients=ingredients, form_route=form_route))
-        typed += [name, *ingredients, form_route]
+        added, typed = new_item(form)
+        item_id = added["item_id"]
+        evs.append(added)
     else:
         raise UserError("unknown action")
     day, precision = _date(form, "date", "unknown")

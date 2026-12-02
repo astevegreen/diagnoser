@@ -310,3 +310,188 @@ def test_no_cli_path_maps_an_alias():
     for name, (_milestone, text) in cli.ALLOWLIST.items():
         assert not re.search(r"alias|phone", name), name
         assert "alias" not in text.lower(), name
+
+
+# ---- adding a new item from the queue -----------------------------------------------------
+
+
+NEW = {"action": "add", "key": "mag glycinate", "name": "Mag glycinate", "item_kind": "supplement", "ingredients": "magnesium, glycine"}
+
+
+def test_adding_a_new_item_puts_it_and_its_entries_on_the_log(fx):
+    _queue_start(fx)
+    _drop(fx, "r-201", {"change": "dose", "item": "Other (type it)", "other": "mag glycinate", "dose_amount": "400",
+                        "dose_unit": "mg", "date": "2026-11-25"}, ts="2026-11-25T08:00:00Z")
+    _import(fx)
+    c = _client(fx)
+    assert "Add it as a new item" in c.get("/phone").text  # with no item on the log yet
+    r = _post(c, NEW)
+    assert r.headers["location"] == "/phone?profile=pa&msg=phone_added"
+    [(_, added)] = events.read(fx.data_root, (regimen.ADDED,))
+    assert (added["name"], added["item_kind"], added["ingredients"]) == ("Mag glycinate", "supplement", ["magnesium", "glycine"])
+    assert added["ts"] == "2026-11-20T14:29:59Z"  # a second before the first entry
+    assert phone_queue.queue(fx.data_root, "pa") == [] and _aliases(fx) == {}  # its own name is enough
+    conn = sqlite3.connect(":memory:")
+    counts = build(conn, fx.data_root)
+    assert (counts["regimen_periods"], counts["regimen_events_skipped"]) == (2, 0)
+    assert "Item added" in c.get(r.headers["location"]).text
+    _drop(fx, "r-202", {"change": "stop", "item": "Mag glycinate"}, ts="2026-11-28T08:00:00Z")
+    assert _import(fx).queued == 0
+
+
+def test_an_item_added_under_another_name_saves_the_alias(fx):
+    _queue_start(fx)
+    assert _post(_client(fx), NEW | {"name": "Magnesium glycinate"}).status_code == 303
+    [(_, added)] = events.read(fx.data_root, (regimen.ADDED,))
+    assert _aliases(fx) == {"pa": {"mag glycinate": added["item_id"]}}
+    [(_, started)] = events.read(fx.data_root, (regimen.STARTED,))
+    assert started["item_id"] == added["item_id"] and phone_queue.queue(fx.data_root, "pa") == []
+
+
+def test_an_item_added_for_one_name_of_a_list_predates_the_list(fx):
+    _drop(fx, "r-210", {"confirmed_items": ["Fish oil", "Zinc"]}, section="confirm_list")
+    _import(fx)
+    c = _client(fx)
+    for name in ("Fish oil", "Zinc"):  # the list itself is written with the second
+        assert events.read(fx.data_root, (regimen.CONFIRMED,)) == []
+        assert _post(c, {"action": "add", "key": name, "name": name, "item_kind": "supplement"}).status_code == 303
+    assert len(events.read(fx.data_root, (regimen.CONFIRMED,))) == 1
+    assert build(sqlite3.connect(":memory:"), fx.data_root)["regimen_events_skipped"] == 0
+
+
+def test_adding_a_name_already_on_the_log_is_refused(fx):
+    _item(fx)
+    _queue_start(fx)
+    before = _all_events(fx)
+    r = _post(_client(fx), NEW | {"name": "vitamin d3"})
+    assert r.status_code == 422 and "already on this profile" in r.text
+    assert _all_events(fx) == before and _aliases(fx) == {}
+
+
+@pytest.mark.parametrize("form, why", [({"name": ""}, "a name"), ({"item_kind": ""}, "what kind"), ({"name": f"{OWNER} pills"}, "identifier")])
+def test_an_add_form_that_isnt_right_writes_nothing(fx, form, why):
+    _queue_start(fx)
+    before = _all_events(fx)
+    r = _post(_client(fx), NEW | form)
+    assert r.status_code == 422 and why in r.text and OWNER not in r.text
+    assert _all_events(fx) == before
+
+
+def test_an_entry_that_never_fits_a_new_item_is_refused(fx):
+    _drop(fx, "r-211", {"change": "stop", "item": "Other (type it)", "other": "Mag glycinate"})  # never started
+    _import(fx)
+    before = _all_events(fx)
+    r = _post(_client(fx), NEW)
+    assert r.status_code == 422 and "no open period" in r.text and _all_events(fx) == before
+
+
+@pytest.mark.parametrize("name", ["Mag glycinate", "Magnesium glycinate"])
+def test_an_add_sent_again_adds_one_item(fx, monkeypatch, name):
+    _queue_start(fx)
+    real, calls = events.append, []
+
+    def flaky(*args, **kwargs):
+        calls.append(1)
+        if len(calls) == 2:  # the item is written, the entry's start isn't
+            raise OSError("disk went away")
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(events, "append", flaky)
+    assert _post(_client(fx), NEW | {"name": name}).status_code == 422
+    monkeypatch.setattr(events, "append", real)
+    assert len(events.read(fx.data_root, (regimen.ADDED,))) == 1 and events.read(fx.data_root, (regimen.STARTED,)) == []
+    for _ in range(2):  # a retry, then a double submit
+        assert _post(_client(fx), NEW | {"name": name}).headers["location"].endswith("msg=phone_added")
+    assert [len(events.read(fx.data_root, (k,))) for k in (regimen.ADDED, regimen.STARTED)] == [1, 1]
+    assert phone_queue.queue(fx.data_root, "pa") == []
+
+
+# ---- the saved aliases --------------------------------------------------------------------
+
+
+FISH = "it-99aa88bb"
+
+
+def _alias(fx, name="mag glycinate", item=ITEM, profile="pa"):
+    phone.save_alias(fx.data_root, profile, name, item)
+
+
+def test_an_alias_wins_over_a_log_name_for_queued_and_later_entries(fx):
+    _item(fx)
+    _queue_start(fx)  # queued while nothing on the log had the name
+    _item(fx, item=FISH, name="Mag glycinate")
+    _drop(fx, "r-301", {"change": "start", "item": "Mag glycinate", "date": "2026-11-18"}, ts="2026-11-21T08:00:00Z")
+    _import(fx)  # no alias yet: the log name is the match
+    assert [ev["item_id"] for _p, ev in events.read(fx.data_root, (regimen.STARTED,))] == [FISH]
+    c = _client(fx)
+    assert _post(c, {"action": "map", "key": "mag glycinate", "item_id": ITEM}).status_code == 303
+    _drop(fx, "r-302", {"change": "dose", "item": "Mag glycinate", "dose_amount": "400", "date": "2026-11-25"}, ts="2026-11-25T08:00:00Z")
+    _import(fx)
+    assert [ev["item_id"] for _p, ev in events.read(fx.data_root, (regimen.STARTED,))] == [ITEM, FISH]  # the queued one
+    [(_, changed)] = events.read(fx.data_root, (regimen.CHANGED,))
+    assert changed["item_id"] == ITEM  # and the later one
+    assert "wins over the log item Mag glycinate" in c.get("/phone").text
+
+
+def test_an_alias_to_an_item_off_the_log_is_passed_over(fx):
+    _item(fx)
+    _item(fx, profile="pb", item=FISH, name="Iron")
+    _alias(fx, "vitamin d3", "it-00000000")
+    _alias(fx, "ferrous", FISH)  # pb's item, under pa
+    items = phone._Items(fx.data_root)
+    assert items.resolve("pa", "Vitamin D3") == ITEM and items.resolve("pa", "ferrous") is None
+    assert "passed over" in _client(fx).get("/phone").text
+
+
+def test_the_aliases_are_listed_changed_and_removed(fx):
+    _item(fx)
+    _item(fx, item=FISH, name="Fish oil")
+    _item(fx, profile="pb", item="it-77cc66dd", name="Iron")
+    _alias(fx)
+    _alias(fx, "ferrous", "it-77cc66dd", "pb")
+    c = _client(fx)
+    text = c.get("/phone").text
+    assert "<strong>mag glycinate</strong> means Vitamin D3" in text and "ferrous" not in text and "<script" not in text.lower()
+    change = {"action": "alias_change", "key": "mag glycinate", "item_id": FISH}
+    assert _post(c, change).headers["location"].endswith("msg=phone_alias_changed")
+    assert _aliases(fx) == {"pa": {"mag glycinate": FISH}, "pb": {"ferrous": "it-77cc66dd"}}
+    assert _post(c, change).headers["location"].endswith("msg=unchanged")
+    remove = {"action": "alias_remove", "key": "mag glycinate"}
+    assert _post(c, remove).headers["location"].endswith("msg=phone_alias_removed")
+    assert _post(c, remove).headers["location"].endswith("msg=unchanged")
+    assert _aliases(fx) == {"pa": {}, "pb": {"ferrous": "it-77cc66dd"}}
+    assert "No aliases saved" in c.get("/phone").text
+    log = [(ev["alias"], ev["was"], ev.get("item_id")) for _p, ev in events.read(fx.data_root, (phone_queue.ALIAS_CHANGED,))]
+    assert log == [("mag glycinate", ITEM, FISH), ("mag glycinate", FISH, None)]
+
+
+def test_an_alias_is_only_pointed_at_this_profiles_items_and_from_the_page(fx):
+    _item(fx)
+    _item(fx, profile="pb", item="it-77cc66dd", name="Iron")
+    _alias(fx)
+    c = _client(fx)
+    for item in ("it-77cc66dd", "it-00000000", ""):
+        r = _post(c, {"action": "alias_change", "key": "mag glycinate", "item_id": item})
+        assert r.status_code == 422 and "this profile" in r.text
+    for form in ({"action": "alias_remove", "key": "mag glycinate"}, NEW):
+        assert _post(c, form, headers={}).status_code == 403
+    assert _aliases(fx) == {"pa": {"mag glycinate": ITEM}} and events.read(fx.data_root, (phone_queue.ALIAS_CHANGED,)) == []
+
+
+def test_changing_an_alias_whose_name_is_waiting_takes_the_entries_along(fx):
+    _item(fx)
+    _queue_start(fx)
+    _alias(fx, item="it-00000000")  # names nothing on the log, so the entry waits
+    assert _post(_client(fx), {"action": "alias_change", "key": "mag glycinate", "item_id": ITEM}).status_code == 303
+    assert phone_queue.queue(fx.data_root, "pa") == []
+    [(_, started)] = events.read(fx.data_root, (regimen.STARTED,))
+    assert started["item_id"] == ITEM
+
+
+def test_an_item_added_for_a_name_with_an_old_alias_gets_the_name(fx):
+    _item(fx)
+    _queue_start(fx)
+    _alias(fx)
+    assert _post(_client(fx), NEW).status_code == 303
+    [(_, added)] = [e for e in events.read(fx.data_root, (regimen.ADDED,)) if e[1]["item_id"] != ITEM]
+    assert phone._Items(fx.data_root).resolve("pa", "mag glycinate") == added["item_id"]

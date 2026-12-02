@@ -18,7 +18,8 @@ Owner-only actions live here, never in the CLI:
 - M1: confirming, editing or rejecting LOINC map entries (mappings.py).
 - M2a: the medication log: adding, starting, changing a dose, stopping, and confirming the current list (medications.py),
   and answering the reconciliation queue (reconcile.py), confirming an agent's proposal among them;
-  mapping or dismissing the phone entries whose item name matched nothing, saving aliases (phone_queue.py).
+  mapping or dismissing the phone entries whose item name matched nothing, adding items for them, and saving,
+  changing and removing aliases (phone_queue.py).
 - M2b: issues: reporting, editing, closing and reopening an issue, logging a check-in, and acknowledging a
   red-flag banner (issues.py, redflags.py).
 
@@ -93,6 +94,9 @@ MESSAGES = {
     "row_restored": ("ok", "Row restored. It takes effect at the next `uv run diagnoser rebuild`; until then, wait to make "
                            "other decisions on this document (de-dup, follow-up closures)."),
     "phone_mapped": ("ok", "Alias saved: the waiting entries are on the log, and the next import matches that name."),
+    "phone_added": ("ok", "Item added: the waiting entries are on the log, and the next import matches that name."),
+    "phone_alias_changed": ("ok", "Alias changed: the next import takes that name as the item you picked. Entries already on the log stay as they are."),
+    "phone_alias_removed": ("ok", "Alias removed: the next import matches that name to a log item of the same name, or queues it here."),
     "phone_dismissed": ("ok", "Dismissed. Those entries are set aside; the alias list is unchanged."),
 }
 _DOC_FIELD = re.compile(rf"doc-({DOC_ID})")

@@ -1,4 +1,4 @@
-"""The Phone queue page's logic (PLAN §6.1): phone entries whose item name matched nothing, and their aliases.
+"""The Phone queue page's logic (PLAN §6.1): phone entries whose item name matched nothing, and the saved aliases.
 
 `import` queues a `phone_unmatched` event when a Form response names an item
 that matches neither the profile's log nor its aliases, or ticks a "current
@@ -16,12 +16,25 @@ The owner answers each name (§4.5: owner-only, so there is no CLI path):
   `rebuild` loads it as any other log event. The batch is checked against the
   log first (`regimen.replay`): if it would make the replay skip an entry,
   nothing is written and the page says why;
+- **add** it as a new item, then map it as above. The item is added a second
+  before the first entry waiting on the name, so each of them finds it on the
+  log; they carry the start, dose or stop themselves. The alias is saved only
+  when the item gets another name, or when the name already had one. A name already on the log is refused (map to
+  that item instead), except that a retry after a write that failed part-way
+  finds the item it added (`phone_name`) and writes only the rest;
 - **dismiss** it: one `phone_dismissed` event (`entries`: the queued event
   ids, and an optional `reason` the scrubber has checked; never the typed
   name) sets those entries aside. Aliases are left
   alone, so the same name sent again later is queued again. A confirm-list
   entry is one answer, so dismissing any of its names sets the whole entry
   aside.
+
+The page also lists the profile's saved aliases, each to be pointed at another
+item or removed (`phone_alias_changed`: the alias, the item it named, and the
+new one if any). Either changes what a name means from then on; entries already
+on the log stay as they are. An alias wins over a log item of the same name
+(`phone._Items.resolve`, the one rule for queued and later entries), and the
+page says where that happens.
 
 A queued entry is open until an event `resolves` it or a `phone_dismissed`
 lists it, so a second submit of the same form finds nothing open and writes
@@ -33,6 +46,7 @@ and a name before it is saved as an alias, pass `Scrubber.survivors`.
 from __future__ import annotations
 
 import math
+from datetime import datetime, timedelta
 from pathlib import Path
 
 from diagnoser import events, medications, phone, regimen
@@ -41,6 +55,7 @@ from diagnoser.scrub import Scrubber
 
 UNMATCHED = "phone_unmatched"
 DISMISSED = "phone_dismissed"
+ALIAS_CHANGED = "phone_alias_changed"
 RESOLVING = (*phone.CHANGES.values(), regimen.CONFIRMED)
 _MAX = 200
 
@@ -124,29 +139,108 @@ def _scrubber(root: Path) -> Scrubber:
     return Scrubber.from_identities(root / "private" / "identities.json")
 
 
+def _on_log(root: Path, profile: str, item_id: str) -> None:
+    item = medications.load(root, profile).items.get(item_id)
+    if item is None or item["profile"] != profile:
+        raise UserError("pick an item from this profile's log")
+
+
+def _check_name(root: Path, row: dict) -> None:
+    if not row["mappable"]:
+        raise UserError("\"Other\" with no name typed can't be an alias; dismiss it")
+    if _scrubber(root).survivors(row["name"]):
+        raise UserError("that name holds an identifier, so it can't be saved as an alias; dismiss it instead")
+
+
+def _batch(root: Path, profile: str, key: str, item_id: str) -> tuple[list[dict], list[dict]]:
+    """The open entries holding `key`, and the events they become once it names `item_id`."""
+    items = phone._Items(root)
+    items.aliases.setdefault(profile, {})[key] = item_id  # as it will be once saved
+    holding = [ev for ev in _open_entries(root, profile) if key in {phone.fold(n) for n in _all_names(ev)}]
+    return holding, [b for b in (_resolved(ev, profile, items, key, item_id) for ev in holding) if b is not None]
+
+
 def map_name(root: Path, profile: str, key: str, item_id: str, machine: str) -> str:
     """Save `key` as an alias of `item_id` and write the entries it resolves; returns the message key."""
-    log = medications.load(root, profile)
-    if item_id not in log.items or log.items[item_id]["profile"] != profile:
-        raise UserError("pick an item from this profile's log")
+    _on_log(root, profile, item_id)
     row = next((r for r in queue(root, profile) if r["key"] == key), None)
     if row is None:
         if phone.load_aliases(root).get(profile, {}).get(key) == item_id:
             return "phone_mapped"  # the same form sent twice: saved the first time, nothing more is written
         raise UserError("that name isn't waiting any more; reload the page")
-    if not row["mappable"]:
-        raise UserError("\"Other\" with no name typed can't be an alias; dismiss it")
-    if _scrubber(root).survivors(row["name"]):
-        raise UserError("that name holds an identifier, so it can't be saved as an alias; dismiss it instead")
-    items = phone._Items(root)
-    items.aliases.setdefault(profile, {})[key] = item_id  # as it will be once saved
-    holding = [ev for ev in _open_entries(root, profile) if key in {phone.fold(n) for n in _all_names(ev)}]
-    batch = [b for b in (_resolved(ev, profile, items, key, item_id) for ev in holding) if b is not None]
+    _check_name(root, row)
+    _holding, batch = _batch(root, profile, key, item_id)
     _fits(root, profile, batch, machine)
     phone.save_alias(root, profile, key, item_id)
     for ev in batch:  # each carries `resolves`, so a retry after a failure part-way writes only the rest
         events.append(root, profile, machine, ev)
     return "phone_mapped"
+
+
+def _second_before(ts: str) -> str:
+    try:
+        t = datetime.fromisoformat(ts.replace("Z", "+00:00")) - timedelta(seconds=1)
+    except (ValueError, OverflowError):
+        raise UserError("a waiting entry's time isn't a real one, so the item can't be placed before it; dismiss the name") from None
+    return t.isoformat(timespec="seconds").replace("+00:00", "Z")
+
+
+def add_item(root: Path, profile: str, key: str, form: dict, machine: str) -> str:
+    """Put a new item on the log for `key`, then write the entries it resolves; returns the message key."""
+    added, typed = medications.new_item(form)
+    name = phone.fold(added["name"])
+    same = [ev for _p, ev in events.read(root, (regimen.ADDED,), profile) if phone.fold(str(ev.get("name") or "")) == name]
+    ours = next((ev["item_id"] for ev in same if ev.get("phone_name") == key), None)  # an earlier submit of this form got this far
+    row = next((r for r in queue(root, profile) if r["key"] == key), None)
+    if row is None:
+        if ours is not None:
+            return "phone_added"  # the same form sent twice: saved the first time, nothing more is written
+        raise UserError("that name isn't waiting any more; reload the page")
+    if ours is None:
+        if same:
+            raise UserError("an item with that name is already on this profile's log; pick it as what the phone name means instead")
+        _check_name(root, row)
+        medications._refuse_identifiers(root, typed)
+        holding, batch = _batch(root, profile, key, added["item_id"])
+        added |= {"ts": _second_before(min(ev["ts"] for ev in holding)), "phone_name": key}
+        _fits(root, profile, [added, *batch], machine)
+        events.append(root, profile, machine, added)
+        ours = added["item_id"]
+    if name != key or key in phone.load_aliases(root).get(profile, {}):  # an alias would win over the item's own name
+        map_name(root, profile, key, ours, machine)
+        return "phone_added"
+    _holding, batch = _batch(root, profile, key, ours)
+    _fits(root, profile, batch, machine)
+    for ev in batch:
+        events.append(root, profile, machine, ev)
+    return "phone_added"
+
+
+def change_alias(root: Path, profile: str, key: str, item_id: str | None, machine: str) -> str:
+    """Point a saved alias at another item, or remove it (`item_id` None); returns the message key."""
+    was = phone.load_aliases(root).get(profile, {}).get(key)
+    if was is None or was == item_id:
+        return "unchanged"  # the same form sent twice
+    if item_id is None:
+        phone.remove_alias(root, profile, key)
+    else:
+        _on_log(root, profile, item_id)
+        if any(r["key"] == key for r in queue(root, profile)):  # entries wait on the name: they go to the item too
+            map_name(root, profile, key, item_id, machine)
+        else:
+            phone.save_alias(root, profile, key, item_id)
+    events.append(root, profile, machine, events.new(ALIAS_CHANGED, alias=key, was=was, item_id=item_id))
+    return "phone_alias_removed" if item_id is None else "phone_alias_changed"
+
+
+def aliases(root: Path, profile: str) -> list[dict]:
+    """The profile's saved aliases, by name: the item each means, and the log item of the same name it wins over, if any."""
+    log = {k: v["name_entered"] for k, v in medications.load(root, profile).items.items() if v["profile"] == profile}
+    out = []
+    for key, item_id in sorted(phone.load_aliases(root).get(profile, {}).items()):
+        over = next((n for k, n in log.items() if phone.fold(n) == key and k != item_id), None)
+        out.append({"key": key, "item_id": item_id, "item_name": log.get(item_id), "over": over if item_id in log else None})
+    return out
 
 
 def dismiss(root: Path, profile: str, key: str, reason: str | None, machine: str) -> str:
@@ -171,13 +265,19 @@ def act(root: Path, profile: str, form: dict, machine: str) -> str:
     action = form.get("action")
     if action == "map":
         return map_name(root, profile, key, str(form.get("item_id") or ""), machine)
+    if action == "add":
+        return add_item(root, profile, key, form, machine)
+    if action == "alias_change":
+        return change_alias(root, profile, key, str(form.get("item_id") or ""), machine)
+    if action == "alias_remove":
+        return change_alias(root, profile, key, None, machine)
     if action == "dismiss":
         return dismiss(root, profile, key, form.get("reason"), machine)
     raise UserError("unknown action")
 
 
 def page_model(root: Path, profile: str) -> dict:
-    """The names waiting for this profile, and the profile's log items to map them to."""
+    """The names waiting for this profile, its saved aliases, and the profile's log items either can mean."""
     log = medications.load(root, profile)
     items = sorted((v for v in log.items.values() if v["profile"] == profile), key=lambda v: (v["name_entered"].casefold(), v["item_id"]))
-    return {"waiting": queue(root, profile), "items": items}
+    return {"waiting": queue(root, profile), "aliases": aliases(root, profile), "items": items, "kinds": medications.KIND_LABELS}
