@@ -445,6 +445,22 @@ def test_a_unit_stuck_to_the_value_still_counts_and_odd_commas_read_whole():
         ("<20 Units", (None, 20.0)),
         ("<0.90 index", (None, 0.9)),
         ("<120 mm Hg", (None, 120.0)),
+        (">59 mL/min/1.73", (59.0, None)),
+        (">=60 mL/min/1.73 sq m", (60.0, None)),
+        ("<100 mg/dL (calc)", (None, 100.0)),
+        ("<5.0 (calc)", (None, 5.0)),
+        ("<500 ng/mL FEU", (None, 500.0)),
+        ("<1.0 AI", (None, 1.0)),
+        ("<20 units/mL", (None, 20.0)),
+        ("<20 U", (None, 20.0)),
+        ("<30 mcg/mg Cr", (None, 30.0)),
+        ("<150 mg/24 hrs", (None, 150.0)),
+        ("<1.30 log copies/mL", (None, 1.3)),
+        ("<5 WBC/hpf", (None, 5.0)),
+        ("<15 GPL", (None, 15.0)),
+        ("<1.0 S/CO", (None, 1.0)),
+        ("<0.10 kUA/L", (None, 0.1)),
+        ("0,125-0,250", (0.125, 0.25)),
     ],
 )
 def test_ranges_with_units_and_leading_points_keep_their_scale(text, bounds):
@@ -463,7 +479,8 @@ def test_ranges_with_units_and_leading_points_keep_their_scale(text, bounds):
         # words that may make the range conditional
         "65-99 mg/dL fasting", "13.5-17.5 M", "M 13.5-17.5 F 12.0-15.5", "13.5-17.5 male/adult", "65-99 fasting/adult",
         "10-20 week/gestation", "10-20 trough/peak", "13.5-17.5 M/F", "13.5-17.5 M/12.0", "120-130/80", "65-99/100",
-        "<30 ng/mL deficient", "<100 fasting", "<150 mg/dL (desirable)", "<5 yrs 10", "<", "< negative",
+        "<30 ng/mL deficient", "<100 fasting", "<150 mg/dL (desirable)", "<5 yrs 10", "<", "< negative", "100 200-300", "450-150",
+        "<" + " " * 20000,
         "negative", "", None,
     ],
 )

@@ -221,8 +221,13 @@ def test_other_days_are_not_offered_or_joined(fx, when, day):
     _note_a1c(fx, "5.9", day)
     run_rebuild(fx.ctx, fx.cfg)
     assert _model(fx)["near"] == []
-    r = _client(fx).post("/duplicates/pa", data={"decision": "same", "a": f"{_fhir_doc(fx)}:0", "b": f"{NOTE}:0"}, headers=POST)
-    assert r.status_code == 422 and _overrides(fx) == []
+    conn = trends.open_cache(fx.ctx.cache_db)
+    try:
+        refs = {r["doc_id"]: r["ref"] for r in dedup._rows(conn, "pa") if r["loinc"] == A1C}
+    finally:
+        conn.close()
+    r = _client(fx).post("/duplicates/pa", data={"decision": "same", "a": refs[_fhir_doc(fx)], "b": refs[NOTE]}, headers=POST)
+    assert r.status_code == 422 and "same test and day" in r.text and _overrides(fx) == []
 
 
 def test_a_morning_draw_east_of_utc_is_offered_too(fx):

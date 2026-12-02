@@ -11,9 +11,11 @@ owner sees it: a question too many is better than a difference accepted.
 - **Strengths per something:** "20 mg/5 mL" and "90 mcg/puff" are a dose only
   with the amount taken: "10 mL (20 mg/5 mL)" is 10 mL and 40 mg.
 - **Several amounts:** "10-20 mg" is a range, and both ends match. A slash, or
-  a second number over four times the first ("5-325 mg"), is a combination
+  a second number over twice the first ("5-325 mg"), is a combination
   product: the first strength counts. "From 10 mg to 20 mg" after a word such
   as "increase" is 20 mg. A stated total wins, unless it may be the day's.
+- **Times of day:** "1 AM, 2 PM", "6-6-8 units" and "50/25 mg AM/PM" may be
+  several doses, so they are unclear.
 - **How often and how long** ("2x daily", "for 10 days", "#30") is left out:
   only the amount is compared.
 """
@@ -21,18 +23,20 @@ owner sees it: a question too many is better than a difference accepted.
 from __future__ import annotations
 
 import re
+import unicodedata
 from dataclasses import dataclass
 
 # A unit's base and factor, and its spellings. Other units compare as text. IU and units stay apart: the owner's call.
 _STRENGTHS = {
     ("mg", 1.0): "mg mgs milligram milligrams", ("mg", 0.001): "mcg mcgs µg μg ug microgram micrograms",
     ("mg", 1000.0): "g gm gms gram grams", ("ml", 1.0): "ml mls cc milliliter milliliters millilitre millilitres",
-    ("%", 1.0): "%", ("iu", 1.0): "iu", ("unit", 1.0): "unit units", ("meq", 1.0): "meq", ("mmol", 1.0): "mmol",
+    ("%", 1.0): "%", ("iu", 1.0): "iu", ("unit", 1.0): "u unit units", ("meq", 1.0): "meq", ("mmol", 1.0): "mmol",
+    ("tsp", 1.0): "tsp tsps teaspoon teaspoons", ("tbsp", 1.0): "tbsp tbsps tablespoon tablespoons",
 }
 _FORMS = {
     "tablet": "tab tabs tablet tablets", "capsule": "cap caps capsule capsules", "pill": "pill pills", "caplet": "caplet caplets",
     "softgel": "softgel softgels", "lozenge": "lozenge lozenges", "puff": "puff puffs", "inhalation": "inhalation inhalations",
-    "actuation": "actuation actuations", "spray": "spray sprays", "drop": "drop drops", "patch": "patch patches",
+    "actuation": "act actuation actuations", "spray": "spray sprays", "drop": "drop drops", "patch": "patch patches",
     "suppository": "suppository suppositories", "packet": "packet packets", "scoop": "scoop scoops",
     "application": "application applications", "injection": "injection injections", "vial": "vial vials", "pen": "pen pens",
     "syringe": "syringe syringes",
@@ -46,25 +50,37 @@ _FORM = "(?:" + "|".join(w for w, u in _UNITS.items() if u[2] == "form") + r")(?
 
 _N = r"\d+(?:\.\d+)?"
 _SPAN = rf"{_N}(?:\s*(?:-|to|or)\s*{_N})?"
-_TIME = r"(?:times?|min(?:ute)?s?|h(?:(?:ou)?rs?)?|d(?:ays?)?|w(?:ee)?ks?|mos?|months?|y(?:ea)?rs?|nights?|[ap]\.?m|refills?)(?![^\W\d_])"
+_TIME = r"(?:times?|min(?:ute)?s?|h(?:(?:ou)?rs?)?|d(?:ays?)?|w(?:ee)?ks?|mos?|months?|y(?:ea)?rs?|refills?)(?![^\W\d_])"
+_CLOCK = r"\d{1,2}(?::\d\d)?\s*[ap]\.?m\b"
 _OFTEN = r"(?:(?:/|\b(?:an?|per|each|every)\b)\s*(?:d|day|night|wk|week|month)|daily|nightly|weekly|monthly|bid|tid|qid)(?![^\W\d_])"
 _NOISE = [re.compile(p) for p in (
     rf"{_SPAN}\s*x\s*(?:{_OFTEN}|day\b|week\b)",  # "2x daily"
     rf"(?:/|\bper\b)\s*(?:{_N}\s*)?(?:dose\b|{_TIME})",  # "mcg/24 h"
     rf"(?:\b(?:x|for|in|at|after|over)\s+)*{_SPAN}\s*-?\s*{_TIME}",  # "x 10 days", "every 4-6 hours"
-    rf"(?:#|\b(?:disp|dispense|qty|quantity|refills?)\b)[\s:.#]*{_N}(?![\d.])(?!\s*-?\s*{_STRENGTH})(?:\s*{_FORM})?",  # "#30"
+    r"\b\d{1,2}:\d\d(?:\s*[ap]\.?m\b)?",  # "8:00 am"
+    rf"(?:\bat|@)\s*{_CLOCK}(?:[\s,&]*(?:and\s+)?{_CLOCK})*",  # "at 8 am and 8 pm", but "1 am 2 pm" may be tablets
+    rf"\b(?:x|for)\s*{_SPAN}\s*nights?\b",
+    rf"(?:#(?!\s*\d\b)|\b(?:disp|dispense|qty|quantity|refills?)\b)[\s:.#]*{_N}(?![\d.])"
+    rf"(?:\s*ml\b|(?!\s*-?\s*{_STRENGTH})(?:\s*{_FORM})?)",  # "#30", "disp 100 mL"
+    rf"\(\s*{_N}\s*ml\s*\)(?=\s*(?:\w+\s+)?(?:pen|vial|syringe|cartridge|bottle|injector)\b)",  # "100 units/mL (3 mL) pen"
     rf"\bin\s+{_SPAN}\s*(?:oz|ounces?|cups?|glass(?:es)?)\b",  # "17 g in 8 oz of water"
 )]
 _TWICE = re.compile(rf"\bx\s*(?!1\b){_N}\s*{_OFTEN}")  # "20 mg x2 daily": twice, or two together
-_MANY = re.compile(r"\b(?:twice|thrice|[btq]\.?i\.?d|[2-9]\s*(?:x|times)|(?:every|q)\s*\d+(?:\s*-\s*\d+)?\s*h)")
-_AMOUNT = rf"{_N}(?:\s*-?\s*(?:{_STRENGTH}|{_FORM}))?"
-_TOTAL = re.compile(rf"({_AMOUNT})\s*(?:in\s+)?total\b|\btotal\b(?:\s+(?:daily\s+)?dose)?(?:\s+of)?[\s:=]*({_AMOUNT})")
-_ONE_DOSE = re.compile(rf"{_FORM}\s*\($")  # "2 tablets (40 mg total) twice daily": the total of one dose
+_PARTS = re.compile(r"\bq?(?:[ap]\.?m\b|hs\b)|\b(?:morning|breakfast|noon|lunch|midday|afternoon|evening|dinner|supper|night|bedtime)")
+_AMOUNT = rf"{_N}\s*-?\s*(?:{_STRENGTH}|{_FORM})"
+_WHOLE = rf"{_N}\s*-?\s*{_STRENGTH}"
+_TOTAL = re.compile(rf"({_WHOLE})\s*(?:in\s+)?total\b|\btotal\b(?:\s+(?:daily\s+)?dose)?(?:\s+of)?[\s:=]*({_WHOLE})")
+_ONE_DOSE = re.compile(rf"{_N}\s*(?:{_FORM}|ml)\s*\($")  # "2 tablets (40 mg total) twice daily": the total of one dose
+_BARE = re.compile(rf"(?:[\W\d]|\b(?:take|by|mouth|po|orally|each|of|x|and|dose|{_STRENGTH}|{_FORM})\b)*")  # no word on how often
 _CHANGE = r"(?:increas|decreas|reduc|rais|lower|chang|adjust|switch|titrat|taper)\w*"
-_FROM_TO = re.compile(rf"\b{_CHANGE}[^\d;]*?\bfrom\s+{_AMOUNT}\s+to\s+(?=\d)")
+_FROM_TO = re.compile(rf"\b{_CHANGE}[^\d;]*?\bfrom\s+{_N}(?:\s*-?\s*(?:{_STRENGTH}|{_FORM}))?\s+to\s+(?=\d)")
+_PRODUCT = re.compile(rf"{_WHOLE}[^\d;]*?\b{_FORM}\W*take\s+(?={_WHOLE})")  # "500 mg tablet Take 1000 mg"
 _LATER = re.compile(r"\b(?:after|next|if|may|can|consider|plan|will)\b")
 # Not the dose taken now, or not one dose; and, with several amounts, doses that may differ.
 _NOT_A_DOSE = re.compile(rf"\b(?:from\s+\d|was\b|were\b|previous|former|max|exceed|divided\b|split\b|{_CHANGE}\s+by\b)|"
+                         r"\b(?:old\b|stop|discontinu|d/c\b|dc'?d?\b|held\b|hold\b|no\s+longer|times\s+\d)|"
+                         r"\b(?:doubl|tripl|couple|pair|several|few\b|halv|quarters|thirds?\b|eighths?\b|[2-9]\s+half)|"
+                         rf"\b(?:ii+|viii?|i?ss)\b|\b(?:iv|vi?|x)\s+{_FORM}|{_FORM}\s+(?:iv|vi?)\b|"  # "ii tabs"
                          r"\b(?:eleven|twelve|\w+teen|(?:twen|thir|for|fif|six|seven|eigh|nine)ty|hundred|thousand)\b")  # "twenty-five"
 _VARIES = re.compile(rf"\b(?:{_CHANGE}|alternat\w*|then|instead|up\s+to|plus)\b|\+")
 _TOKEN = re.compile(rf"({_N})(?:\s*-?\s*(?!(?:x|to|of|or|and|per|an?|the|total|each)\b)({_WORD}|%))?")
@@ -95,19 +111,26 @@ class _Amount:
 
 def _plain(text: str) -> str:
     """The text in lower case, with every number as plain digits and a decimal point."""
-    t = re.sub(r"[‐‑‒–—−]", "-", text.casefold()).replace("×", "x")
-    for sign, fraction in (("½", "1/2"), ("¼", "1/4"), ("¾", "3/4"), ("⅓", "1/3"), ("⅔", "2/3")):
-        t = t.replace(sign, f" {fraction} ")
-    t = re.sub(r"(?<![\d.,])\d{1,3}(?:,\d{3})+(?!\d)", lambda m: m[0].replace(",", ""), t)  # 1,000
+    t = re.sub(r"\s+", " ", re.sub(r"[‐‑‒–—−]", "-", text.casefold()).replace("×", "x").replace("&", " and "))
+    t = re.sub(r"[¼½¾⅐-⅞]", lambda m: f" {unicodedata.normalize('NFKC', m[0])} ", t).replace("\u2044", "/").replace("\u2215", "/")
+    t = re.sub(r"(?<![\d.,])[1-9]\d{0,2}(?:,\d{3})+(?!\d)", lambda m: m[0].replace(",", ""), t)  # 1,000
+    t = re.sub(r"(?<![\w.])([1-9]\d{0,2}) (?=000(?!\d))", r"\1", t)  # 1 000
+    if re.search(rf"(?<![\w.,/-])\d{{1,3}} \d{{3}}(?!\d)(?! ?-? ?{_STRENGTH} ?-? ?{_FORM})", t):
+        raise _Unclear  # "1 500 mg": 1500 mg, or 500 mg once
     t = re.sub(r"(?<=\d),(?=\d)", ".", t)  # 20,5
     t = re.sub(r"(?<![\w.])\.(?=\d)", "0.", t)  # .5
     t = re.sub(r"(?<=[^\W\d_])\.(?=\d)", " ", t)  # Tab.20
-    t = re.sub(r"\b(?:(?:one|a)[\s-]+)?(half|quarter)\b(?:\s+an?\b)?", lambda m: " 1/2 " if m[1] == "half" else " 1/4 ", t)
+    t = re.sub(rf"\b(?:{'|'.join(list(_DIGITS)[1:])})(?=\s+half\b)", "2", t)  # "two half tablets": unclear
+    if re.search(r"\b[2-9]\s+half\b", t):
+        raise _Unclear
+    t = re.sub(r"\b(?:(?:one|a|1)[\s-]+)?(half|quarter)\b(?:\s+an?\b)?", lambda m: " 1/2 " if m[1] == "half" else " 1/4 ", t)
     t = re.sub(rf"(?<!-)\b({'|'.join(_DIGITS)})\b", lambda m: _DIGITS[m[1]], t)
     t = re.sub(r"\b(\d+)\s*\(\s*\1\s*\)", r"\1", t)  # two (2) tablets
     t = re.sub(r"(?<![\d./])(?:(\d)(?:\s+(?:and\s+)?|-))?([1-7])/([2-8])(?![\d./])" + rf"(?!\s*-?\s*{_STRENGTH})",
                lambda m: str(int(m[1] or 0) + int(m[2]) / int(m[3])) if m[2] < m[3] else m[0], t)  # 1 1/2 tablets
-    t = re.sub(r"\b(?:[bdkt]-?\d{1,2}|(?:co-?)?q-?10|omega[\s-]?[369](?:-[369])*)\b" + rf"(?!\s*-?\s*{_STRENGTH})", " ", t)  # a name: vitamin B12
+    t = re.sub(r"\b(?:[bdkt]-?\d{1,2}|(?:co-?)?q-?10|omega[\s-]?[369](?:-[369])*|u-?[1-5]00|70/30|75/25|50/50)\b"
+               rf"(?!\s*-?\s*{_STRENGTH})", " ", t)  # a name: vitamin B12, insulin U-100
+    t = re.sub(rf"\(\s*{_N}\s*(?:mc?g\s*)?base\s*\)", " ", t)  # "108 (90 base) mcg"
     t = re.sub(r"(\d\s*(?:mg|mcg|g|ml))x(?=\s*\d)", r"\1 x ", t)  # 20mgx2
     return re.sub(r"(?<=[^\W\d_])(?=\d)", " ", re.sub(r"\*(?=\s*\d)", " x ", t))
 
@@ -140,11 +163,13 @@ def _absorb(a: _Amount, gap: str, b: _Amount) -> bool:
         raise _Unclear  # "10 mg to 20 mg": a range, or a change
     factor = b.factor if bare else a.factor
     low, high = a.numbers[0] * factor, b.values[0]
-    is_range = gap != "/" and not a.joined and low < high <= 4 * low and (bare or a.kind == "form")
+    base = a.unit or b.unit
+    is_range = gap != "/" and not a.joined and low < high <= (2 if base in ("mg", "%") else 4) * low and (bare or a.kind == "form")
     if is_range:
         a.numbers = (a.numbers[0], high / factor)
-    elif gap in ("to", "or") or a.kind == "form" or len(a.numbers) > 1 or (a.joined and gap == "-" and not b.unit):
-        raise _Unclear  # "1-0-1": morning, noon and night
+    elif gap in ("to", "or") or a.kind == "form" or len(a.numbers) > 1 or (a.joined and gap == "-" and not b.unit) or (
+            b.kind == "strength" and base not in ("mg", "%")):
+        raise _Unclear  # "1-1-2", "6-6-8 units": morning, noon and night
     elif bare and b.kind == "form" and not (gap == "-" and high > 4 * low):
         raise _Unclear
     elif bare and not a.joined and gap == "/" and b.kind == "strength" and low < high and b.numbers[0] <= 8 and high / b.factor % 1 == 0:
@@ -212,6 +237,15 @@ def _product(a: tuple[float, ...], b: tuple[float, ...], per: float = 1.0) -> tu
     return tuple(round(x * y / per, 9) for x in a for y in b)
 
 
+def _day_total(t: str, total: re.Match, whole: _Amount, tokens: list[_Amount]) -> bool:
+    """A total that differs from the doses may be the day's: not when it follows a count, or nothing says how often."""
+    if "daily" in total[0]:
+        return True
+    if _ONE_DOSE.search(t[:total.start()]):
+        return any(a.unit == whole.unit for a in tokens)
+    return not _BARE.fullmatch(t[:total.start()] + " " + t[total.end():])
+
+
 def _readings(t: str, s: _Amount, found: list[_Amount], counts: list[_Amount]) -> tuple[tuple | None, set[tuple]] | None:
     """The likely reading of a strength (None: no likely one) and all of them, none when the amount taken isn't given.
     None when it only names a concentration."""
@@ -271,31 +305,41 @@ def _doses(t: str, found: list[_Amount]) -> list[tuple[tuple[float, ...], str | 
 def read(text: str | None) -> list[tuple[tuple[float, ...], str | None]] | None:
     """One (amounts, unit) per unit the text gives its dose in, the unit in its base; a range has two amounts, either of
     which may match. Empty when the text is unclear, None when it holds no amount."""
-    t = _plain(text or "")
-    unclear = bool(_TWICE.search(t))
-    total = _TOTAL.search(t)
-    if total:
-        daily = "daily" in total[0] or re.match(rf"\s*(?:dose\s*)?{_OFTEN}", t[total.end():]) or t[:total.start()].rstrip().endswith("daily")
-        day_total = bool(daily or (_MANY.search(t) and not _ONE_DOSE.search(t[:total.start()])))
-        t = t[:total.start()] + " ; " + t[total.end():]
-    moved = _FROM_TO.sub(" ", t)
-    unclear |= moved != t and bool(_LATER.search(moved))
-    for noise in _NOISE:
-        moved = noise.sub(" ; ", moved)
-    t = moved
-    tokens = _tokens(t)
-    if unclear or _NOT_A_DOSE.search(t) or (len(tokens) > 1 and _VARIES.search(t)):
-        return []
-    if not tokens and not total:
-        return None
     try:
-        out = _doses(t, _multiply(t, _join(t, tokens)))
+        return _read(text or "")
     except _Unclear:
         return []
+
+
+def _read(text: str) -> list[tuple[tuple[float, ...], str | None]] | None:
+    if len(text) > 500:  # not a dose, and the patterns below get slow
+        raise _Unclear
+    whole_text = t = _plain(text)
+    total = _TOTAL.search(t)
+    if total:
+        t = t[:total.start()] + " ; " + t[total.end():]
+    moved = _FROM_TO.sub(" ", t)
+    if _TWICE.search(whole_text) or _NOT_A_DOSE.search(moved) or (moved != t and _LATER.search(moved)):
+        raise _Unclear
+    parts = len(_PARTS.findall(moved))
+    for noise in _NOISE:
+        moved = noise.sub(" ; ", moved)
+    t = _PRODUCT.sub(" ", moved)
+    tokens = _tokens(t)
+    if len(tokens) > 1 and _VARIES.search(t):
+        raise _Unclear
+    if not tokens and not total:
+        return None
+    if any(0 in a.numbers for a in tokens):
+        raise _Unclear  # a misread number, or "1-0-1"
+    joined = _join(t, tokens)
+    if parts > 1 and any(a.joined for a in joined):
+        raise _Unclear  # "50/25 mg am/pm"
+    out = _doses(t, _multiply(t, joined))
     if total:
         (whole,) = _tokens(total[1] or total[2])
         said = (whole.values, whole.unit)
-        if said in out or (day_total and out):  # the day's total, not one dose's: it can only agree
+        if said in out or _day_total(whole_text, total, whole, tokens):
             return [d for d in out if d == said or d[1] != whole.unit]
         out = [said, *(d for d in out if d[1] != whole.unit)]
     return out

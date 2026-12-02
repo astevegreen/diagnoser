@@ -75,6 +75,33 @@ def _accepts(text, log):
     ("disp 20 mg tablets", ["20 mg"], ["40 mg"]),
     ("K10 mEq", ["10 mEq"], ["20 mEq"]),
     ("decreased to 10 mg", ["10 mg"], ["20 mg"]),
+    ("1 & 1/2 tablets", ["1.5 tablet"], ["0.5 tablet"]),
+    ("1\u20442 tablet", ["0.5 tablet"], ["2 tablet"]),
+    ("10 mg tablet, take \u215b tablet", ["1.25 mg"], ["10 mg"]),
+    ("1 half tablet", ["0.5 tablet"], ["1.5 tablet"]),
+    ("300 mg 1 am", ["300 mg"], []),
+    ("20 mg at 8 am and 8 pm", ["20 mg"], ["160 mg"]),
+    ("20 mg x 5 nights", ["20 mg"], ["100 mg"]),
+    ("6-8 units", ["6 units", "8 units"], ["7 units"]),
+    ("5-20 mg", ["5 mg"], ["20 mg"]),  # a combination's strengths, or a range
+    ("25-100 mg 2 tablets", ["50 mg", "2 tablets"], ["25 mg", "100 mg", "200 mg"]),
+    ("20 mg tab (30 total)", [], ["30 mg", "30 tablet"]),
+    ("20 mg tablet, 2 tablets total", ["40 mg", "2 tablets"], ["20 mg"]),
+    ("1 000 mg", ["1000 mg"], ["1 mg"]),
+    ("2 500 mg tablets", ["1000 mg", "2 tablets"], ["500 mg", "2500 mg"]),
+    ("two 500 mg", ["1000 mg"], ["500 mg"]),
+    ("0,125 mg", ["0.125 mg", "125 mcg"], ["125 mg"]),
+    ("U-100 insulin 20 units", ["20 units", "20 U"], ["2000 units", "100 units"]),
+    ("U300 30 units", ["30 units"], ["9000 units"]),
+    ("10u", ["10 units"], ["10 IU"]),
+    ("insulin 70/30 20 units", ["20 units"], ["70 units", "30 units"]),
+    ("100 unit/mL (3 mL) pen, inject 10 units", ["10 units"], ["100 units", "300 units", "3 mL"]),
+    ("108 (90 base) mcg/act inhale 2 puffs", ["2 puffs"], ["108 mcg", "90 mcg"]),
+    ("500 mg tablet Take 1,000 mg by mouth 2 times daily", ["1000 mg"], ["500 mg"]),
+    ("250 mg/5 mL, take 5 mL, disp 100 mL", ["250 mg", "5 mL"], ["100 mL", "5000 mg"]),
+    ("1 tsp", ["1 teaspoon"], ["1 mL", "5 mL"]),
+    ("10 mL (2 tsp)", ["10 mL", "2 teaspoons"], ["20 mL"]),
+    ("inject 0.5 mL (50 mg total) into the skin every 7 days", ["50 mg", "0.5 mL"], ["25 mg"]),
 ])
 def test_a_dose_text_says_one_dose_per_unit(text, right, wrong):
     assert [log for log in right if not _accepts(text, log)] == []
@@ -119,12 +146,49 @@ def test_a_dose_text_says_one_dose_per_unit(text, right, wrong):
     ("previously 20 mg", ["20 mg"]),
     ("increase by 10 mg", ["10 mg"]),
     ("1-1-2", ["1 tablet", "2 tablet"]),  # morning, noon and night
+    ("5 mL (20 mg/0 mL)", ["5 mL", "20 mg"]),  # a misread number
+    ("3 puffs (90 mcg/0 puff)", ["90 mcg", "3 puffs"]),
+    ("0 mg/0 tablet 3 tablets", ["3 tablets"]),
+    ("20 mg total daily", ["20 mg"]),  # the day's total
+    ("total daily dose 40 mg", ["40 mg"]),
+    ("20 mg tablet: take 1 tablet (40 mg total)", ["20 mg", "40 mg"]),
+    ("2 half tablets", ["2.5 tablet", "1 tablet"]),
+    ("10 mg tablet, take one third tablet", ["10 mg"]),
+    ("three quarters of a 20 mg tablet", ["20 mg", "60 mg"]),
+    ("6-6-8 units before meals", ["6 units", "8 units"]),
+    ("10/8/12 units", ["10 units", "12 units"]),
+    ("10 units/8 units/12 units", ["10 units", "8 units", "12 units"]),
+    ("50/25 mg AM/PM", ["50 mg", "25 mg"]),
+    ("25 mg/50 mg am/pm", ["25 mg", "50 mg"]),
+    ("20 mg 1/0/1", ["20 mg"]),
+    ("1 500 mg", ["500 mg", "1500 mg"]),
+    ("10 500 units", ["500 units", "5000 units"]),
+    ("take 2 times 20 mg", ["20 mg", "40 mg"]),
+    ("2 tabs AM and PM (80 mg total)", ["80 mg"]),
+    ("5 mg " * 200, ["5 mg"]),  # far longer than a dose
 ])
 def test_an_unclear_dose_text_matches_nothing(text, logs):
     assert [log for log in logs if _accepts(text, log)] == []
 
 
-@pytest.mark.parametrize("text", [None, "", "as directed", "every 8 hours", "2 times daily", "#30", "vitamin B12"])
+@pytest.mark.parametrize("text", [
+    "20 mg AM and PM (40 mg total)", "20 mg morning and evening, total 40 mg", "20 mg am & hs, total 40 mg",
+    "20 mg with breakfast and dinner (40 mg total)", "20 mg, 1 tab qAM and qPM (40 mg total)", "20 mg twice (40 mg total)",
+])
+def test_the_days_total_is_not_the_dose(text):
+    assert not _accepts(text, "40 mg")
+
+
+@pytest.mark.parametrize("text", [
+    "20 mg 1 AM 2 PM", "20 mg 2 AM 2 PM", "20 mg, 1 AM / 2 PM", "20 mg 1 a.m., 2 p.m.", "20 mg 1 morning 2 nights", "20 mg x 2 am",
+    "20 mg tabs ii po qd", "20 mg ii tabs", "20 mg #2 tabs bid", "20 mg tablet, take double", "20 mg tablet, take a couple",
+    "20 mg halved", "old dose 20 mg", "stop 20 mg", "20 mg discontinued",
+])
+def test_a_count_or_a_past_dose_in_words_is_not_the_strength_alone(text):
+    assert not _accepts(text, "20 mg")
+
+
+@pytest.mark.parametrize("text", [None, "", "as directed", "every 8 hours", "2 times daily", "#30", "vitamin B12", "insulin U-100"])
 def test_a_text_without_a_dose_is_not_compared(text):
     assert dosetext.read(text) is None
 
