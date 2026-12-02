@@ -9,7 +9,8 @@ with `a` canonical. This module is the page's side:
   collection day, in different documents, that are not in one group: the
   values differ, or the owner kept them apart. The next or previous day counts
   when one side's time is in UTC (FHIR exports) and could be that day locally:
-  an evening draw west of UTC carries the next day's date.
+  an evening draw west of UTC carries the next day's date. A pair the owner
+  kept apart is listed whatever its days, so it can be joined again.
 - **Writing:** "these are separate" and "these are the same, keep this one"
   append `dedup_override` events. Rows are named by document and position,
   `{"doc_id", "row"}`, because cache ids change on every rebuild. `rebuild`
@@ -26,6 +27,7 @@ from pathlib import Path
 
 from diagnoser.errors import UserError
 from diagnoser.layout import DOC_ID
+from diagnoser.normalize import _overrides
 from diagnoser.review import append_event
 
 DECISIONS = ("separate", "same")
@@ -89,22 +91,30 @@ def _day_after(day: str) -> str:
         return day
 
 
+def _kept_apart(conn: sqlite3.Connection) -> set[frozenset[str]]:
+    """The pairs of refs whose last word is `separate`. A group joined across the UTC day can leave one on two days."""
+    return {frozenset(f"{doc}:{row}" for doc, row in pair) for pair, (decision, _) in _overrides(conn).items() if decision == "separate"}
+
+
 def near_misses(conn: sqlite3.Connection, profile: str) -> list[tuple[dict, dict]]:
-    """Pairs with the same code and day (`_same_day`) in different documents that `rebuild` left apart."""
+    """Pairs with the same code in different documents that `rebuild` left apart: of one day (`_same_day`), or kept apart by the owner."""
     rows = [r for r in _rows(conn, profile) if r["loinc"] and r["day"]]
     root = {r["id"]: r["duplicate_of"] or r["id"] for r in rows}
     by_code: dict[str, list[dict]] = {}
     for r in sorted(rows, key=lambda r: (r["day"], r["id"])):
         by_code.setdefault(r["loinc"], []).append(r)
+    kept_apart = _kept_apart(conn)
+    decided = {ref for pair in kept_apart for ref in pair}
     pairs = []
     for code in sorted(by_code):
         rs = by_code[code]
         for i, a in enumerate(rs):
-            last = _day_after(a["day"])
+            last = max(a["day"], _day_after(a["day"]))
             for b in rs[i + 1:]:
-                if b["day"] > last:
+                if b["day"] > last and a["ref"] not in decided:
                     break
-                if a["doc_id"] != b["doc_id"] and root[a["id"]] != root[b["id"]] and _same_day(a, b):
+                if a["doc_id"] != b["doc_id"] and root[a["id"]] != root[b["id"]] and (
+                        _same_day(a, b) or {a["ref"], b["ref"]} in kept_apart):
                     pairs.append((a, b))
     return pairs
 
@@ -135,7 +145,10 @@ def override(root: Path, conn: sqlite3.Connection, profile: str, decision: str, 
     rest = [_ref(b, rows) for b in dict.fromkeys(others)]
     if not rest or any(b["ref"] == first["ref"] for b in rest):
         raise UserError("name two different results")
-    if not first["loinc"] or any(b["loinc"] != first["loinc"] or not (_same_day(first, b) or _joined(first, b)) for b in rest):
+    kept_apart = _kept_apart(conn)
+    if not first["loinc"] or any(
+            b["loinc"] != first["loinc"] or not (_same_day(first, b) or _joined(first, b) or {first["ref"], b["ref"]} in kept_apart)
+            for b in rest):
         raise UserError("only results with the same test and day can be joined or kept apart")
     ts = now or datetime.now(timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
     for b in rest:

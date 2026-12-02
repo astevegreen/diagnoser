@@ -55,9 +55,11 @@ from diagnoser.rxnorm import fold
 ANSWERED = "reconciliation_answered"
 ACTIONS = ("add", "link", "dismiss", "confirm")
 TAKEN = ("med_list", "started", "prescribed")
-_FRACTION = re.compile(r"(?<![\d./])(?:(\d+)\s+)?([123])/([234])(?![\d./])")  # "1/2 tablet", "1 1/2 tablets"
+# "1/2 tablet", "1 1/2 tablets", "1-1/2 tablets", "1 and 1/2 tablets"
+_FRACTION = re.compile(r"(?<![\d./])(?:(\d)(?:\s+(?:and\s+)?|-))?([123])/([234])(?![\d./])", re.IGNORECASE)
+_THOUSANDS = r"\d{1,3}(?:,\d{3})+(?:\.\d+)?"
 # An amount (".5" is a decimal unless a word runs into it, as in "Tab.20 mg"), its unit, and a dash or slash to the next amount.
-_DOSE = re.compile(r"(\d{1,3}(?:,\d{3})+|\d+(?:[.,]\d+)?|(?<![\w.])\.\d+)(?:(?:\s*|-)([A-Za-zµμ]+|%))?(\s*[/–-]\s*(?=\.?\d))?")
+_DOSE = re.compile(rf"({_THOUSANDS}|\d+(?:[.,]\d+)?|(?<![\w.])\.\d+)(?:(?:\s*|-)([A-Za-zµμ]+|%))?(\s*[/–-]\s*(?=\.?\d))?")
 # A unit and its synonyms -> (base unit, factor), so "0.5 mg" equals "500 mcg"; other units compare as text.
 _UNITS = {
     "mg": ("mg", 1.0), "milligram": ("mg", 1.0), "milligrams": ("mg", 1.0),
@@ -90,12 +92,12 @@ def _doses(text: str | None) -> list[tuple[float, str | None]]:
     text = _FRACTION.sub(lambda m: str(int(m[1] or 0) + int(m[2]) / int(m[3])) if m[2] < m[3] else m[0], text or "")
     found = list(_DOSE.finditer(text))
     units: list[str | None] = []
-    for m in reversed(found):  # "10-20 mg": a joined amount takes the unit after it
-        units.append(m[2] or (units[-1] if m[3] and units else None))
+    for m in reversed(found):  # "10-20 mg": a joined amount takes the unit after it, when that is a known one ("1-2 puffs" is 1)
+        units.append(m[2] or (units[-1] if m[3] and units and (units[-1] or "").casefold() in _UNITS else None))
     out: list[tuple[float, str | None]] = []
     joined = True  # to an amount that counts
     for m, unit in zip(found, reversed(units)):
-        dose = _base(float(m[1].replace(",", "") if re.fullmatch(r"\d{1,3}(?:,\d{3})+", m[1]) else m[1].replace(",", ".")), unit)
+        dose = _base(float(m[1].replace(",", "") if re.fullmatch(_THOUSANDS, m[1]) else m[1].replace(",", ".")), unit)
         counts = joined or (dose[1] is not None and dose[1] not in [u for _, u in out])
         if counts:
             out.append(dose)

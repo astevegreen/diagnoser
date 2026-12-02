@@ -157,7 +157,8 @@ def test_an_evening_draw_in_utc_is_offered_as_a_near_miss(fx):
     assert counts["duplicates"] == 1 and _model(fx)["near"] == []
 
 
-def test_a_group_joined_across_the_utc_day_can_still_be_changed(fx):
+def _group_across_the_utc_day(fx):
+    """A note of 1 June, the FHIR row of 2 June in UTC and a letter of 2 June, joined by the owner. Returns the group's refs."""
     _fhir_a1c(fx, 5.9, "2025-06-02T01:10:00Z")
     _note_a1c(fx, "5.9", "2025-06-01")
     path = fx.data_root / "verified" / "pa" / f"{NOTE}.json"
@@ -166,19 +167,45 @@ def test_a_group_joined_across_the_utc_day_can_still_be_changed(fx):
     (path.parent / f"{LETTER}.json").write_text(json.dumps(letter), encoding="utf-8")
     run_rebuild(fx.ctx, fx.cfg)
     ((a, b),) = [p for p in _model(fx)["near"] if "fhir" in (p[0]["source_kind"], p[1]["source_kind"])]
-    dates = "2025-06-01 and 2025-06-02 (one time is in UTC)"
-    assert dates in _client(fx).get("/duplicates").text
+    assert "2025-06-01 and 2025-06-02" in _client(fx).get("/duplicates").text
     _client(fx).post("/duplicates/pa", data={"decision": "same", "a": a["ref"], "b": b["ref"]}, headers=POST)
     run_rebuild(fx.ctx, fx.cfg)
     (group,) = _model(fx)["groups"]
     refs = [r["ref"] for r in (group["canonical"], *group["copies"])]
     assert len(refs) == 3
+    return refs
+
+
+def test_a_group_joined_across_the_utc_day_can_still_be_changed(fx):
+    refs = _group_across_the_utc_day(fx)
     letter_ref = f"{LETTER}:0"
     r = _client(fx).post("/duplicates/pa", headers=POST,
                          data={"decision": "same", "a": letter_ref, "b": [x for x in refs if x != letter_ref]})
     assert r.status_code == 303
     run_rebuild(fx.ctx, fx.cfg)
     assert _model(fx)["groups"][0]["canonical"]["ref"] == letter_ref
+
+
+def test_two_rows_of_different_days_kept_apart_can_be_joined_again(fx):
+    _group_across_the_utc_day(fx)
+    pair = [f"{NOTE}:0", f"{LETTER}:0"]
+    for decision, size, listed in (("separate", 2, True), ("same", 3, False)):
+        r = _client(fx).post("/duplicates/pa", data={"decision": decision, "a": pair[0], "b": pair[1]}, headers=POST)
+        assert r.status_code == 303
+        run_rebuild(fx.ctx, fx.cfg)
+        model = _model(fx)
+        assert [1 + len(g["copies"]) for g in model["groups"]] == [size]
+        assert (pair in [[a["ref"], b["ref"]] for a, b in model["near"]]) is listed
+
+
+def test_a_day_in_another_shape_still_pairs_with_itself(fx):
+    _note_a1c(fx, "5.1", "20250601")
+    path = fx.data_root / "verified" / "pa" / f"{NOTE}.json"
+    letter = json.loads(path.read_text(encoding="utf-8")) | {"doc_id": LETTER}
+    letter["lab_results"][0] |= {"value_raw": "5.9", "value_num": 5.9}
+    (path.parent / f"{LETTER}.json").write_text(json.dumps(letter), encoding="utf-8")
+    run_rebuild(fx.ctx, fx.cfg)
+    assert len(_model(fx)["near"]) == 1
 
 
 @pytest.mark.parametrize("when, day", [

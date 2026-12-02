@@ -150,10 +150,24 @@ def test_a_later_number_never_matches_a_log_entry_without_a_unit(fx, printed):
 
 @pytest.mark.parametrize("printed, dose, kinds", [
     ("1/2 tablet", 0.5, []), ("1 1/2 tablet", 1.5, []), ("3/4 tablet", 0.75, []),
+    ("1-1/2 tablet", 1.5, []), ("1 and 1/2 tablet", 1.5, []), ("1-1/2 tablet", 0.5, ["dose_mismatch"]), ("1 and 1/2 tablet", 0.5, ["dose_mismatch"]),
+    ("1-1/2 tablet", 1, ["dose_mismatch"]),
     ("1/2 tablet", 2, ["dose_mismatch"]), ("1/2 tablet", 1, ["dose_mismatch"]), ("3/4 tablet", 4, ["dose_mismatch"]),
 ])
 def test_a_fraction_of_a_tablet_is_one_amount(fx, printed, dose, kinds):
     assert _dose_kinds(fx, printed, dose=dose, unit="tablet") == kinds
+
+
+@pytest.mark.parametrize("printed, dose, unit", [
+    ("1-2 puffs", 1, "puff"), ("1-2 tablets", 1, "tablet"), ("1,000-2,000 units", 1000, "IU"), ("5-325 tablet", 5, "mg"), ("500-1000 mg", 0.5, "g"),
+])
+def test_the_first_amount_of_a_range_takes_only_a_known_unit(fx, printed, dose, unit):
+    assert _dose_kinds(fx, printed, dose=dose, unit=unit) == []
+
+
+@pytest.mark.parametrize("dose, kinds", [(1000.5, []), (5, ["dose_mismatch"])])
+def test_a_thousands_comma_and_a_decimal_are_one_amount(fx, dose, kinds):
+    assert _dose_kinds(fx, "1,000.5 mg", dose=dose) == kinds
 
 
 @pytest.mark.parametrize("dose, kinds", [(4, []), (1, []), (0.25, ["dose_mismatch"])])
