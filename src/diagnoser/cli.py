@@ -136,7 +136,7 @@ def cmd_rebuild(ctx: Context, args, out: _Out) -> int:
     cfg = _real_data_gate(ctx, "rebuild", out)
     counts, removed = run_rebuild(ctx, cfg)
     extra = f" Removed {removed} interrupted write(s)." if removed else ""
-    records = sum(n for k, n in counts.items() if k not in ("profiles", "documents", "events", *normalize.COUNTS, *followups.COUNTS, *regimen.COUNTS, *regimen_propose.COUNTS, *issues.COUNTS, *differentials.COUNTS))
+    records = sum(n for k, n in counts.items() if k not in ("profiles", "documents", "events", "decisions_untraced", *normalize.COUNTS, *followups.COUNTS, *regimen.COUNTS, *regimen_propose.COUNTS, *issues.COUNTS, *differentials.COUNTS))
     out(
         f"Rebuilt the cache: {counts['profiles']} profile(s), {counts['documents']} document(s), "
         f"{counts['events']} event(s), {records} record(s).{extra}"
@@ -157,6 +157,10 @@ def cmd_rebuild(ctx: Context, args, out: _Out) -> int:
     out(f"  Issues: {counts.get('issues', 0)} issue(s), {counts.get('issue_checkins', 0)} check-in(s){tail}.")
     skipped = f", {counts['differential_events_skipped']} event(s) skipped" if counts.get("differential_events_skipped") else ""
     out(f"  Differentials: {counts.get('differential_runs', 0)} run(s), {counts.get('exclusions', 0)} exclusion(s){skipped}.")
+    if counts.get("decisions_untraced"):
+        out(f"  {counts['decisions_untraced']} decision(s) on a row that can't be found: a correction isn't synced yet, or an older version made it. "
+            "They apply to nothing, so a dropped row may be back. Sync the other machine and rebuild; if it stays, check those rows and decide again on the page. "
+            "The count can stay after that, if the correction changed the row itself.")
     return EXIT_OK
 
 
@@ -331,12 +335,12 @@ def _read_gate(ctx: Context, what: str, out: _Out):
 
 def cmd_query(ctx: Context, args, out: _Out) -> int:
     from diagnoser import query
-    from diagnoser.scrub import Scrubber
+    from diagnoser.agent_scrub import for_agents
 
     cfg = _read_gate(ctx, "query", out)
     if not args.sql:
         raise UserError('give one SELECT, quoted: `uv run diagnoser query "SELECT ..."`')
-    scrub = Scrubber.from_identities(cfg.data_root / "private" / "identities.json")
+    scrub = for_agents(cfg.data_root)
     names, rows, more = query.run_query(ctx.cache_db, args.sql, scrub, args.limit)
     out("	".join(names))
     for r in rows:
@@ -347,12 +351,12 @@ def cmd_query(ctx: Context, args, out: _Out) -> int:
 
 def cmd_doc(ctx: Context, args, out: _Out) -> int:
     from diagnoser import query
-    from diagnoser.scrub import Scrubber
+    from diagnoser.agent_scrub import for_agents
 
     cfg = _read_gate(ctx, "doc", out)
     if not args.doc_id:
         raise UserError("give a doc_id: `uv run diagnoser doc <doc_id>`")
-    scrub = Scrubber.from_identities(cfg.data_root / "private" / "identities.json")
+    scrub = for_agents(cfg.data_root)
     out(query.dump_document(query.document(ctx.cache_db, args.doc_id, scrub)))
     return EXIT_OK
 
@@ -416,7 +420,7 @@ def cmd_record_differential(ctx: Context, args, out: _Out) -> int:
 
 def cmd_label(ctx: Context, args, out: _Out) -> int:
     from diagnoser import dsld, labels, trends
-    from diagnoser.scrub import Scrubber
+    from diagnoser.agent_scrub import for_agents
 
     cfg = _read_gate(ctx, "label", out)
     if not args.item_id:
@@ -431,7 +435,7 @@ def cmd_label(ctx: Context, args, out: _Out) -> int:
         conn.close()
     if item is None:
         raise UserError("no medication-log item has that id; run `uv run diagnoser rebuild` if it was added since")
-    scrub = Scrubber.from_identities(cfg.data_root / "private" / "identities.json")
+    scrub = for_agents(cfg.data_root)
     sections = [(name, labels.cached(cfg.data_root, name)) for name in item["ingredients"]]
     text = labels.render(item, sections, args.full)
     if item["kind"] in dsld.KINDS:

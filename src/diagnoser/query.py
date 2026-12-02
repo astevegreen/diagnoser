@@ -304,6 +304,8 @@ def document(db: Path, doc_id: str, scrub: Scrubber) -> dict:
 
 
 def _value(v, scrub: Scrubber):
+    if isinstance(v, (int, float)) and not isinstance(v, bool):
+        return MASK if scrub.masks_number(v) else v  # as in `_cell`
     return scrub(v) if isinstance(v, str) else v
 
 

@@ -36,6 +36,7 @@ from dataclasses import dataclass, field
 from datetime import date
 from pathlib import Path
 
+from diagnoser.agent_scrub import birth_date
 from diagnoser.config import Context, MachineConfig
 from diagnoser.errors import UserError
 from diagnoser.guard.precommit import path_reason
@@ -174,8 +175,10 @@ def _private(root: Path, rep: Report) -> list[tuple[str, str]]:
         shown = _strings([p.get("display_name"), p.get("brief_name")])
         names += shown
         out += [(IDENTIFIER, s) for s in [*shown, *_strings(p.get("emails")), *_strings(p.get("genome_sample"))]]
-        if isinstance(p.get("birth_date"), date):
-            out += [(IDENTIFIER, s) for s in _birth_dates(p["birth_date"])]
+        if born := birth_date(p):
+            out += [(IDENTIFIER, s) for s in _birth_dates(date.fromisoformat(born))]
+        elif p.get("birth_date") is not None:
+            rep.not_checked.append("a birth date (private/profiles.toml holds one that isn't YYYY-MM-DD)")
     try:
         out.append((IDENTIFIER, (private / "import_key.txt").read_text(encoding="utf-8")))
     except (OSError, ValueError):

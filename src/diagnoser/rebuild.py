@@ -1,9 +1,9 @@
 """`diagnoser rebuild`: recreate the cache, health.sqlite, from the files (PLAN §4.4).
 
 Deterministic and offline: the same files give the same database, byte for
-byte in its SQL dump, with no network calls. M0 rebuilds the profiles,
-documents (inventory and verified) and the hand-typed events; later
-milestones add their tables here.
+byte in its SQL dump, with no network calls. It loads the profiles, the
+documents (inventory and verified) and the events first; each module's `apply`
+then fills its own tables from them, in the order `build` gives.
 """
 
 from __future__ import annotations
@@ -15,7 +15,7 @@ import sqlite3
 import tomllib
 from pathlib import Path
 
-from diagnoser import differentials, events, followups, garmin, genome, issues, normalize, reconcile, regimen, regimen_propose, rowdrop, rowkey, rxnorm
+from diagnoser import differentials, events, followups, garmin, genome, issues, normalize, reconcile, regimen, regimen_propose, rowdrop, rowkey, rxnorm, untraced
 from diagnoser.config import Context, MachineConfig
 from diagnoser.errors import UserError
 from diagnoser.inventory import Inventory, profile_of, root_owners
@@ -154,11 +154,12 @@ def build(conn: sqlite3.Connection, root: Path) -> dict[str, int]:
     meds = regimen.apply(conn)
     meds |= regimen_propose.apply(conn)  # proposals become reconciliation rows; the log itself is untouched
     refs = rxnorm.apply(conn, root)  # after the tables it fills
-    queue = reconcile.apply(conn)  # last: it reads the log, the mentions and their RxCUIs
+    queue = reconcile.apply(conn)  # after the log, the mentions and their RxCUIs, which it reads
     tracked = issues.apply(conn)  # issues, check-ins and red-flag hits; it replays the log itself
     runs = differentials.apply(conn, root, ids)  # the run files, then the page's rulings on them
+    lost = {"decisions_untraced": untraced.count(conn, records, drops)}
     conn.commit()
-    return {"profiles": len(ids), "documents": len(docs), "events": n_events, **n_records, **labs, **closed, **meds, **refs, **queue,
+    return {"profiles": len(ids), "documents": len(docs), "events": n_events, **lost, **n_records, **labs, **closed, **meds, **refs, **queue,
             **tracked, **runs}
 
 

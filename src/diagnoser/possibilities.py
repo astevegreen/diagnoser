@@ -1,0 +1,166 @@
+"""The Possibilities page: each differential run, and the owner's rulings on it (PLAN §5.3, §4.5).
+
+The page reads the run files and the event files themselves, so a new run or a
+ruling shows at once, before the next `rebuild`. The rulings are owner-only
+(`differentials.py` describes the events): "ruled out, because…" for a
+hypothesis or for anything else, withdrawing one, and a hypothesis's status.
+
+Nothing here words a medical finding: the runs show the model's text as it was
+recorded, under the plan's label, "possibilities to discuss with a clinician".
+"""
+
+from __future__ import annotations
+
+import copy
+import re
+import secrets
+from datetime import date
+from pathlib import Path
+
+from diagnoser import differential_record, evidence, events, issues
+from diagnoser import differentials as dx
+from diagnoser.errors import UserError
+from diagnoser.layout import DOC_ID
+
+RUNS_SHOWN = 20
+SCOPE_LABELS = {"hypothesis": "a possible diagnosis", "condition": "a condition", "allergen": "an allergen", "drug": "a drug",
+                "category": "a category"}
+BASIS_LABELS = {"test_result": "a test result", "clinician_statement": "a clinician's statement", "owner_experience": "own experience"}
+STATUS_LABELS = {"proposed": "proposed", "considering": "considering", "ruled_out_owner": "ruled out (own experience)",
+                 "ruled_out_clinical": "ruled out (test or clinician)", "confirmed": "confirmed", "dismissed": "dismissed"}
+# What a cited row shows beside its kind: its own fields, as recorded.
+_SHOWN = ("title", "analyte_raw", "value_raw", "unit_raw", "collected_at", "modality", "region", "impression", "doc_date", "label", "substance",
+          "reaction", "name", "ingredient", "gene", "phenotype", "drug_raw", "effect", "source", "iso_week", "activity_type", "metric", "mean", "unit",
+          "ts", "severity_0_10", "character", "stiffness_min", "start_date", "stop_date", "match_label")
+
+
+def load(root: Path, profile: str) -> tuple[list[dict], dx.Ledger]:
+    runs = dx.read_runs(root, profile)
+    return [r for _, r in runs], dx.replay(runs, events.read(root, dx.EVENT_KINDS, profile))
+
+
+def _write(root: Path, ledger: dx.Ledger, profile: str, machine: str, ev: dict) -> None:
+    from diagnoser.medications import _stamps
+
+    ev["ts"] = _stamps(root, profile, 1, dx.EVENT_KINDS)[0]
+    try:
+        copy.deepcopy(ledger)._apply(profile, ev)
+    except dx.Skip as exc:
+        raise UserError(str(exc)) from None
+    events.append(root, profile, machine, ev)
+
+
+def act(root: Path, profile: str, form: dict, machine: str) -> str:
+    """Apply one form post; returns the message key. Raises UserError with a reason the page shows."""
+    runs, ledger = load(root, profile)
+    action = form.get("action")
+    if action not in ("status", "rule_out", "withdraw"):
+        raise UserError("unknown action")
+    reason = issues._form_text(form, "reason", dx.TEXT_MAX, required="say why" if action == "rule_out" else None)
+    if action == "status":
+        issues._clean(root, {"reason": reason})
+        _write(root, ledger, profile, machine, events.new(dx.STATUS, hyp_id=str(form.get("hyp_id")), status=form.get("status"), reason=reason))
+        return "hypothesis_saved"
+    if action == "withdraw":
+        issues._clean(root, {"reason": reason})
+        _write(root, ledger, profile, machine, events.new(dx.WITHDRAWN, excl_id=str(form.get("excl_id")), reason=reason))
+        return "exclusion_withdrawn"
+    fields = {"label": issues._form_text(form, "label"), "code": issues._form_text(form, "code"), "reason": reason}
+    scope, hid = form.get("scope"), (form.get("hyp_id") or None)
+    issue_id = (form.get("issue_id") or None)
+    if hid is not None:
+        found = next(((r, h) for r in runs for n, h in enumerate(r["hypotheses"], 1) if dx.hyp_id(r["run_id"], n) == hid), None)
+        if found is None:
+            raise UserError("that possibility isn't on this profile; reload the page")
+        run, h = found
+        # Its most specific code. An RxCUI beside an ICD-10 code would rule out everything else about that drug too.
+        fields |= {"label": h["label"], "code": h.get("icd10") or h.get("rxcui")}
+        scope, issue_id = "hypothesis", None if form.get("everywhere") else run["issue_id"]
+    elif issue_id is not None and (profile, issue_id) not in issues.load(root, profile).issues:
+        raise UserError("that issue isn't on this profile's list")
+    if not fields["label"]:
+        raise UserError("say what is ruled out")
+    issues._clean(root, fields)
+    if hid is None and fields["code"]:  # one that the match can't read would never match anything
+        fields["code"] = fields["code"].upper()
+        if not (differential_record.ICD10.fullmatch(fields["code"]) or differential_record.RXCUI.fullmatch(fields["code"])):
+            raise UserError("the code isn't one ICD-10 code (as A00.0) or one RxCUI (digits only)")
+    doc_id, page = (form.get("doc_id") or "").strip() or None, issues._form_int(form, "page", "page", (1, 9999))
+    if doc_id is not None and not (re.fullmatch(DOC_ID, doc_id) and (root / "verified" / profile / f"{doc_id}.json").exists()):
+        raise UserError("that document isn't a verified one of this profile")
+    if page is not None and doc_id is None:
+        raise UserError("a page needs its document")
+    ev = events.new(dx.EXCLUDED, excl_id=f"ex-{secrets.token_hex(8)}", scope=scope, basis=form.get("basis"), issue_id=issue_id, hyp_id=hid,
+                    doc_id=doc_id, page=page, **fields)
+    _write(root, ledger, profile, machine, ev)
+    return "exclusion_added"
+
+
+# ---- what the page shows ------------------------------------------------------------------
+
+
+def _cited(ref: str, refs: dict[str, dict]) -> str:
+    """The cited row's own fields, in a line."""
+    row = refs.get(ref) or {}
+    return ", ".join(str(row[k]) for k in _SHOWN if row.get(k) not in (None, ""))
+
+
+def _hypothesis(run: dict, n: int, refs: dict, ledger: dx.Ledger, profile: str, active: list[dict]) -> dict:
+    h = run["hypotheses"][n - 1]
+    hid = dx.hyp_id(run["run_id"], n)
+    state = ledger.hypotheses[(profile, hid)]
+    sides = {d: [e | {"cited": _cited(f"{e.get('ref_table')}/{e.get('ref_id')}", refs)} for e in h["evidence"] if e["direction"] == d] for d in dx.DIRECTIONS}
+    reopened = [{k: str(m[k]) for k in ("excl_id", "reason", "stated_at", "because")} for m in h.get("reopened", [])]
+    standing = {x["excl_id"] for x in active}  # a withdrawn ruling is no longer one to match
+    may_match = [{k: str(m[k]) for k in ("excl_id", "label", "reason")} for m in h.get("may_match", []) if m["excl_id"] in standing]
+    known = {m["excl_id"] for m in (*reopened, *may_match)}
+    drugs = [d for e in sides["for"] for d in differential_record.cited_drugs(
+        e.get("ref_table"), refs.get(f"{e.get('ref_table')}/{e.get('ref_id')}"), run["context"])]
+    later = []  # ruled out since the run: shown on the older run too, never dropped
+    if not state["by"]:
+        later = [{"label": x["match_label"], "reason": x["reason"]} for x in active
+                 if x["excl_id"] not in known and x["issue_id"] in (None, run["issue_id"]) and differential_record.match(h, x, drugs)]
+    return h | {
+        "hyp_id": hid, "state": state, "status_label": STATUS_LABELS[state["status"]], "for": sides["for"], "against": sides["against"],
+        "reopened": reopened, "may_match": [*may_match, *later],
+    }
+
+
+def _run(run: dict, title: str, ledger: dx.Ledger, profile: str, active: list[dict]) -> dict:
+    refs = evidence.refs(run["context"])
+    names = {i["item_id"]: i["name"] for i in run["context"].get("medications", [])}
+    return {
+        "run": run, "title": title,
+        "hypotheses": [_hypothesis(run, n, refs, ledger, profile, active) for n in range(1, len(run["hypotheses"]) + 1)],
+        "review": [{
+            "name": names.get(r["item_id"], r["item_id"]), "considered_as_cause": r["considered_as_cause"], "why": r["why"],
+            "pgx_note": r.get("pgx_note"), "filtering_note": r["filtering_note"], "cites": [{"ref": c, "cited": _cited(c, refs)} for c in r["cites"]],
+        } for r in run["output"].get("regimen_review", [])],
+    }
+
+
+def page_model(root: Path, profile: str, everything: bool = False) -> dict:
+    """Newest run first, then what is ruled out: for the whole profile, and for one issue only."""
+    runs, ledger = load(root, profile)
+    book = issues.load(root, profile)
+    titles = {iid: i["title"] for (who, iid), i in book.issues.items() if who == profile}
+    rulings = sorted((x for (who, _), x in ledger.exclusions.items() if who == profile), key=lambda x: (x["stated_at"], x["excl_id"]), reverse=True)
+    active = [x for x in rulings if x["active"]]
+    shown = []
+    for run in reversed(runs if everything else runs[-RUNS_SHOWN:]):
+        title = titles.get(run["issue_id"], run["issue_id"])
+        try:
+            shown.append(_run(run, title, ledger, profile, active))
+        except (KeyError, TypeError, AttributeError, ValueError):  # a file edited by hand; `record-differential` writes none like it
+            shown.append({"run": run, "title": title, "broken": True})
+    for x in rulings:
+        x["issue"] = titles.get(x["issue_id"], x["issue_id"])
+    return {
+        "runs": shown, "more": len(runs) - len(shown), "skipped": ledger.skipped,
+        "everywhere": [x for x in active if x["issue_id"] is None], "one_issue": [x for x in active if x["issue_id"] is not None],
+        "withdrawn": [x for x in rulings if not x["active"]],
+        "stale": evidence.stale_log(root, profile, date.today().isoformat()),
+        "held": sorted({titles.get(h["issue_id"], "") for h in book.open_hits(profile)}),
+        "issues": sorted(titles.items(), key=lambda kv: kv[1].casefold()), "scopes": SCOPE_LABELS, "bases": BASIS_LABELS,
+        "settable": {k: STATUS_LABELS[k] for k in dx.SETTABLE},
+    }

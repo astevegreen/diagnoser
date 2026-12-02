@@ -5,7 +5,7 @@ render` fits it to one page: the assembled sections, never the name or date of b
 `render` reads and only into `brief.html` and `brief.pdf`. With a date it
 prints the `brief.json` saved in that day's `exports/` folder instead. Every
 text passes a scrubber that knows the identities file and, besides it, each
-profile's names and birth date from `private/profiles.toml` (`scrubber`), so a
+profile's names and birth date from `private/profiles.toml` (`agent_scrub`), so a
 name or birth date typed into an issue title or a follow-up isn't printed. A
 name in neither file (a relative, a clinician) that the owner typed into an
 issue or a medication does print: no list knows it.
@@ -23,104 +23,30 @@ from __future__ import annotations
 
 import json
 import re
-import tomllib
 import unicodedata
 from datetime import date
 from pathlib import Path
 
 from diagnoser import brief
+from diagnoser.agent_scrub import for_agents
 from diagnoser.errors import UserError
-from diagnoser.layout import DATE, PROFILE
+from diagnoser.layout import DATE
 from diagnoser.paths import atomic_write_text
-from diagnoser.scrub import MASK, MIN_PART, Scrubber
+from diagnoser.scrub import MASK, Scrubber
 
 DRAFT = "questions.json"
 MIN_QUESTIONS, MAX_QUESTIONS = 3, 5
 MAX_LENGTH = 200  # characters in one question
 
 
-# ---- the scrubber ----------------------------------------------------------------------
-
-
-_GAP = r"[\s,./\\_\u2010-\u2015\u2212-]"  # what may stand between the parts of a name or a date, any kind of space or dash
-_MONTHS = ("Jan(?:uary)?", "Feb(?:ruary)?", "Mar(?:ch)?", "Apr(?:il)?", "May", "June?", "July?", "Aug(?:ust)?",
-           "Sep(?:t(?:ember)?)?", "Oct(?:ober)?", "Nov(?:ember)?", "Dec(?:ember)?")
-
-
-def _birth_patterns(iso: str) -> list[str]:
-    """The birth date in any order of day, month and year, with the month as a number or a name, a two-digit year,
-    an ordinal day and any separators: 4/17/1979, 17.04.79, 17-APR-1979, April 17th, 1979, 1979-04-17T00:00, 19790417."""
-    d = date.fromisoformat(iso)
-    full, year = str(d.year), rf"(?:{d.year}|['\u2019]?{d.year % 100:02d})"
-    num, day, nth = f"0?{d.month}", f"0?{d.day}", rf"0?{d.day}(?:st|nd|rd|th)?"
-    name, of = _MONTHS[d.month - 1], rf"{_GAP}*(?:(?:of|the)\s+)?"
-    out = []
-    for order in ((num, day, "y"), (day, num, "y"), ("y", num, day)):
-        a, b, c = (full if p == "y" else p for p in order)
-        out.append(rf"(?<!\d){a}{_GAP}+{b}{_GAP}+{c}(?!\d)")
-        # With two digits for the year the separators must agree, or a reference range like 3.5-80 would match.
-        a, b, c = (f"{d.year % 100:02d}" if p == "y" else p for p in order)
-        out += [rf"(?<![\d.]){a}\s*{sep}\s*{b}\s*{sep}\s*{c}(?![\d.]\d|\d)" for sep in ("/", r"\.", r"[-\u2010-\u2015\u2212]")]
-    out += [rf"(?<!\w){name}{of}{nth}{of}{year}(?!\d)", rf"(?<!\d){nth}{of}{name}{of}{year}(?!\d)", rf"(?<!\d){year}{of}{name}{of}{nth}(?!\d)"]
-    m, dd = f"{d.month:02d}", f"{d.day:02d}"
-    return out + [rf"(?<!\d)(?:{full}{m}{dd}|{m}{dd}{full}|{dd}{m}{full})(?!\d)"]
-
-
-def _term_patterns(term: str) -> list[str]:
-    """A listed text of several words with any gaps between them, and its last word first ("Li, Jo" for "Jo Li").
-    Straight and curly apostrophes count as one."""
-    words = [re.sub(r"['\u2019]", lambda _: r"['\u2019]", re.escape(w))
-             for w in re.split(rf"{_GAP}+", unicodedata.normalize("NFC", term)) if w]
-    if not 1 <= len(words) <= 6 or len(words) == 1 and not re.search(r"['\u2019]", term):
-        return []
-    return [rf"(?<!\w){f'{_GAP}+'.join(order)}(?!\w)" for order in (words, [words[-1], *words[:-1]])]
-
-
-class BriefScrubber(Scrubber):
-    """The shared scrubber, which also masks the birth dates, and the names however they are spaced or ordered."""
-
-    def __init__(self, strings: list[str], born: list[str]):
-        super().__init__([*strings, *(b.replace("-", "") for b in born)])
-        # One alternation, the listed texts first and whole: a name or date inside a listed email or ID must not cut it short.
-        # Then the names, in any order, before their parts; a part alone would leave the short half of "Jo  Testperson".
-        whole = [t for t in self.terms if re.search(r"[@\d]", t)]
-        patterns = [rf"(?<!\w){re.escape(t)}(?!\w)" for t in whole] + [r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+"]
-        patterns += [p for t in self.terms for p in _term_patterns(t)] + [p for b in born for p in _birth_patterns(b)]
-        self._more = re.compile("|".join(patterns), re.IGNORECASE)
-
-    def __call__(self, text):
-        if isinstance(text, str):
-            text = self._more.sub(MASK, unicodedata.normalize("NFC", text))
-        return super().__call__(text)
-
-
-def scrubber(root: Path) -> BriefScrubber:
-    """The identities file's scrubber, plus every profile's names and birth date from `private/profiles.toml`."""
-    terms, born = list(Scrubber.from_identities(root / "private" / "identities.json").terms), []
-    try:
-        profiles = tomllib.loads((root / "private" / "profiles.toml").read_text(encoding="utf-8")).get("profiles", {})
-    except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError):
-        # Without the file (Drive may not have synced it) its names and birth dates can't be masked, so nothing is printed.
-        raise UserError("private/profiles.toml can't be read, so the brief can't be pseudonymized") from None
-    for token, entry in profiles.items() if isinstance(profiles, dict) else ():
-        if not isinstance(entry, dict):
-            continue
-        names = [n for key in ("brief_name", "display_name") if isinstance(n := entry.get(key), str)]
-        for name in names:
-            terms += [name, *(p for p in re.split(r"[\s,.-]+", name) if len(p) >= MIN_PART)]
-        if re.fullmatch(PROFILE, token) and (day := brief.identity(root, token).get("birth_date")):
-            born.append(day)
-    return BriefScrubber(terms, born)
-
-
 def _clean(value, scrub: Scrubber):
-    """The value with every text in it scrubbed, but not the keys, which are the assembler's own words; a whole
-    number that is a known identifier's leading digits is masked, as `query` does."""
+    """The value with every text in it scrubbed, but not the keys, which are the assembler's own words; a number
+    that is a known identifier's digits is masked, as `query` does."""
     if isinstance(value, dict):
         return {k: _clean(v, scrub) for k, v in value.items()}
     if isinstance(value, list):
         return [_clean(v, scrub) for v in value]
-    if isinstance(value, int) and not isinstance(value, bool) and scrub.masks_number(value):
+    if isinstance(value, (int, float)) and not isinstance(value, bool) and scrub.masks_number(value):
         return MASK
     return scrub(value)
 
@@ -150,7 +76,7 @@ def saved(root: Path, profile: str, day: str) -> dict:
 
 def show(root: Path, cache_db: Path, profile: str, day: str | None = None, today: str | None = None) -> str:
     """The brief as pseudonymized JSON: as it stands now, before it is fitted to one page, or the one saved on `day`."""
-    scrub = scrubber(root)
+    scrub = for_agents(root)
     brief.check_profile(profile)
     data = saved(root, profile, day) if day is not None else brief.current(root, cache_db, profile, today)
     return json.dumps(_clean(data, scrub), indent=2, ensure_ascii=False)
@@ -186,7 +112,7 @@ def draft(root: Path, cache_db: Path, profile: str, questions: list[str], today:
 
     brief.check_profile(profile)
     texts = check(questions)
-    scrub = scrubber(root)
+    scrub = for_agents(root)
     for n, text in enumerate(texts, 1):
         if scrub(text) != text:
             raise UserError(f"question {n} holds an identifier (a name, an ID, a phone, an address or a birth date); write it without")

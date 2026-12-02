@@ -52,10 +52,10 @@ from pathlib import Path
 
 from diagnoser import differentials as dx
 from diagnoser import evidence, issues, labels, regimen
+from diagnoser.agent_scrub import for_agents
 from diagnoser.errors import UserError
 from diagnoser.layout import DOC_ID
 from diagnoser.paths import atomic_write_text
-from diagnoser.scrub import Scrubber
 from diagnoser.signals import fold
 
 FILTERING_NOTE = "label sections were filtered"
@@ -118,7 +118,8 @@ def pgx_linked(item: dict, links: list[dict]) -> bool:
 
 
 def must_cite(item_id: str, bundle: dict) -> set[str]:
-    """The refs an item's review must cite: its signal hits, and its label excerpts with a boxed warning or an interaction."""
+    """The refs an item's review must cite: its signal hits, and its label excerpts that kept anything (a boxed warning, an
+    interaction, or a paragraph on the issue's body system)."""
     return {s["ref"] for s in bundle["signals"] if s["item_id"] == item_id} | {
         x["ref"] for x in bundle["labels"] if x["item_id"] == item_id and any(x.get(k) for k in ("boxed_warning", "drug_interactions", *labels.FILTERED_BY_BODY_SYSTEM))
     }
@@ -232,7 +233,7 @@ def codes(text) -> tuple[set[str], set[str]]:
 
 
 def _words(label) -> list[str]:
-    """The words of a label in order, without case, accents or punctuation."""
+    """The words of a label, sorted, without case, accents or punctuation."""
     plain = "".join(c for c in unicodedata.normalize("NFKD", str(label or "")) if not unicodedata.combining(c))
     return sorted(re.findall(r"[^\W_]+", plain.casefold()))
 
@@ -427,7 +428,7 @@ def record(cache_db: Path, root: Path, issue_id: str, output: dict, profile: str
         hypotheses = validate(output, bundle, conn, pid)
     finally:
         conn.close()
-    scrub = Scrubber.from_identities(root / "private" / "identities.json")
+    scrub = for_agents(root)
     if any(scrub.survivors(text) for text in _strings(output)):
         raise _refuse("it holds a name or an identifier; leave it out")
     run = {
