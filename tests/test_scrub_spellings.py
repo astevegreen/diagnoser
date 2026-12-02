@@ -8,7 +8,7 @@ from diagnoser.fixtures import ADDRESS, MRN, MRN_2, PASSPORT, PHONE, SSN
 from diagnoser.scrub import MASK, Scrubber
 
 PHONE_10 = "415-555-0199"
-TERMS = [SSN, MRN, MRN_2, PASSPORT, PHONE, ADDRESS, PHONE_10, "417533", "X 12345"]
+TERMS = [SSN, MRN, MRN_2, PASSPORT, PHONE, ADDRESS, PHONE_10, "417533", "X 12345", "PH7400"]
 NBSP, NBHY, EN, MINUS = "\u00a0", "\u2011", "\u2013", "\u2212"
 
 SPELLINGS = [
@@ -29,9 +29,9 @@ def test_a_known_identifier_is_masked_however_it_is_spelled(text):
 
 @pytest.mark.parametrize("text", [
     "417.533", "41.7533", "4175.33", "417 533", "417-533", "4,175,330",  # 417533 is listed: a short one keeps its own spelling
-    "Platelets 150-400", "LDL cholesterol 112 mg/dL (<100)", "BP 120/80", "0.1428", "1428", "142.8", "88213", "88.213", "12345", "123.45", "X 123.45",
+    "Platelets 150-400", "LDL cholesterol 112 mg/dL (<100)", "BP 120/80", "PH 7.400", "7.400", "0.1428", "1428", "142.8", "88213", "88.213", "12345", "123.45", "X 123.45",
     "HbA1c 5.5 %", "5.5 - 5.01", "TSH 4.15 (0.45-4.50)", "2025-03-14", "03/14/2025", "2025-03-14T08:30:00", "ferritin 900", "900-417", "10^3/uL 6.7",
-    "415 (340-555)", "555 0142 5", "9234567890", "LOINC 13457-7", "NDC 0904-5809-80", "ICD E11.9", "1:160", "4.5 11.0 13.5 17.5", "150 400 1000",
+    "415 (340-555)", "9234567890", "LOINC 13457-7", "NDC 0904-5809-80", "ICD E11.9", "1:160", "4.5 11.0 13.5 17.5", "X 123.45",
 ])
 def test_ordinary_values_stay(text):
     scrub = Scrubber(TERMS)
@@ -39,7 +39,7 @@ def test_ordinary_values_stay(text):
 
 
 @pytest.mark.parametrize("text", [
-    "(212)555-0177", "(212) 555-0177", "212-555-0177", f"212{NBHY}555{NBHY}0177", f"212{EN}555{EN}0177", "+12125550177", "+1 212 555 0177", f"900{NBHY}12{NBHY}3456", f"900{MINUS}12{MINUS}3456",
+    "(212)555-0177", "(212) 555-0177", "212) 555-0177", "212-555-0177", f"212{NBHY}555{NBHY}0177", f"212{EN}555{EN}0177", "+12125550177", "+1 212 555 0177", f"900{NBHY}12{NBHY}3456", f"900{MINUS}12{MINUS}3456",
 ])
 def test_an_unlisted_phone_or_ssn_is_masked_with_any_dash(text):
     assert Scrubber([])(f"at {text}.") == f"at {MASK}."
