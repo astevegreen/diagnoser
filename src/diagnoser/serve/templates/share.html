@@ -1,0 +1,48 @@
+{% extends "base.html" %}
+{% block title %}Share check · Diagnoser{% endblock %}
+{% macro hits(rows, commits=False) %}
+<div class="scroll">
+<table>
+  <tr>{% if commits %}<th>Commit</th>{% endif %}<th>File</th><th>Line</th><th>What it is</th><th>Found</th></tr>
+  {% for h in rows %}
+  <tr>{% if commits %}<td><code>{{ h.commit[:12] }}</code></td>{% endif %}<td>{{ h.path }}</td><td>{{ h.line or "name" }}</td><td>{{ h.kind }}</td><td>{{ h.term }}</td></tr>
+  {% endfor %}
+</table>
+</div>
+{% endmacro %}
+{% block body %}
+<header>
+  <p><a href="/">← Diagnoser</a></p>
+  <h1>Share check</h1>
+  {% if mode == "fixtures" %}
+  <p class="banner fixtures">Synthetic fixtures: every name and number on this page is invented. No real data is open.</p>
+  {% endif %}
+</header>
+{% if error %}<p class="banner fail" role="alert">Not checked: {{ error }}.</p>{% endif %}
+
+<section id="run">
+  <p>Looks for personal strings in the copy you would share (a <code>git archive</code> of HEAD), and in the git history, which that copy leaves out. It can take a minute. The result is shown here once and kept nowhere.</p>
+  <form method="post" action="/share-check"><button type="submit">Run the check</button></form>
+</section>
+
+{% if rep %}
+<section id="result">
+  <h2>HEAD {{ rep.head[:12] }}</h2>
+  <p>{{ rep.files }} file(s) in the archive, {{ rep.commits }} commit(s) of history.</p>
+  {% if rep.hard %}<p class="banner fail">{{ rep.hard | length }} hard fail(s): don't share this copy.</p>
+  {% elif rep.ok %}<p class="banner ok">No hard fails.</p>{% endif %}
+  {% for what in rep.not_checked %}<p class="banner warn">Not checked: {{ what }}.</p>{% endfor %}
+  {% if rep.hard %}{{ hits(rep.hard) }}{% endif %}
+</section>
+<section id="for-review">
+  <h2>For review</h2>
+  {% if rep.review %}<p class="muted">Many of these are ordinary words. Look for the ones that say something about a person.</p>{{ hits(rep.review) }}
+  {% else %}<p class="muted">Nothing to review.</p>{% endif %}
+</section>
+<section id="history">
+  <h2>In git history only</h2>
+  {% if rep.history %}<p class="muted">Not in the archive. A push, or a copy of the <code>.git</code> folder, would carry them. Commit messages, authors and branch names aren't checked.</p>{{ hits(rep.history, True) }}
+  {% else %}<p class="muted">No personal files in the history.</p>{% endif %}
+</section>
+{% endif %}
+{% endblock %}

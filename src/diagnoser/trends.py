@@ -310,8 +310,9 @@ def open_follow_ups(conn: sqlite3.Connection, profile: str, closed: set[tuple[st
     (the machine's date unless given), and `suggested`, the later documents that may answer it,
     best first. The page marks them and preselects the first in the "answered by" picker; the
     owner still closes or dismisses."""
-    from diagnoser import followups
+    from diagnoser import followups, rowkey
 
+    keys = rowkey.by_position(conn, "follow_ups")
     loops = {(f["doc_id"], f["row"]): f for f in followups.open_loops(conn, profile, today or date.today(), closed)}
     rows = conn.execute(
         """
@@ -327,5 +328,6 @@ def open_follow_ups(conn: sqlite3.Connection, profile: str, closed: set[tuple[st
     for r in rows:
         loop = loops.get((r["doc_id"], r["row"]))
         if loop is not None:
-            out.append(dict(r) | {"due": loop["due"], "days": loop["days"], "suggested": loop["suggested"]})
+            out.append(dict(r) | {"due": loop["due"], "days": loop["days"], "suggested": loop["suggested"],
+                                   "row_key": keys.get((r["doc_id"], r["row"]))})
     return out
