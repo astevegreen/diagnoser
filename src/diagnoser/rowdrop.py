@@ -195,7 +195,7 @@ def act(root: Path, profile: str, doc_id: str, form: dict[str, str], machine: st
     if row >= len(rec.get(table, [])):
         raise UserError(_NOT_LISTED)
     key = rowkey.keys(rec, table)[row]
-    if form.get("row_key") != key:  # the document was corrected since the page was shown
+    if form.get("row_key", key) != key:  # the document was corrected since the page was shown
         raise UserError(_NOT_LISTED)
     if _reopened(root, profile, doc_id):
         raise UserError(f"document {doc_id} is open for a correction; tick Drop on the review screen, or verify the correction first")

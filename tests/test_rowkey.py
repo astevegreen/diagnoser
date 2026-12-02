@@ -193,10 +193,10 @@ def test_a_row_key_that_names_nothing_never_falls_back_to_the_position(kfx):
 def test_the_page_sends_the_key_and_a_stale_page_is_refused(kfx):
     client = TestClient(create_app(ServeState(ctx=kfx.ctx, port=PORT, mode="fixtures")), base_url=ORIGIN, follow_redirects=False)
     rec = json.loads(review.verified_path(kfx.data_root, "pa", DOC).read_text(encoding="utf-8"))
-    key = rowkey.key(rec, "follow_ups", 3)
+    key = rowkey.keys(rec, "follow_ups")[3]
     assert f'name="row_key" value="{key}"' in client.get("/trends").text
     assert f'name="row_key" value="{key}"' in client.get(f"/review/pa/{DOC}/rows").text
-    stale = rowkey.key(rec, "follow_ups", 0)
+    stale = rowkey.keys(rec, "follow_ups")[0]
     r = client.post("/trends/pa/follow-up", data={"doc_id": DOC, "row": "3", "row_key": stale, "status": "closed"}, headers=POST)
     assert r.status_code == 422 and "isn&#39;t one the page listed" in r.text
     with pytest.raises(UserError, match="isn't one the page listed"):
