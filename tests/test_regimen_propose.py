@@ -452,6 +452,8 @@ BRAND = ("e", "Brandname", "Alphadrug")
     ([PLAIN], "Alphadrug", ["Alphadrug", "Betadrug"], None),  # named after one of its ingredients
     ([COMBO], "Duopill", ["Alphadrug", "Betadrug", "Gammadrug"], "b"),  # the same name, its ingredients listed otherwise
     ([("f", "Alphadrug / Betadrug", "Alphadrug / Betadrug")], "Duopill", ["Alphadrug", "Betadrug"], "f"),  # logged by its joined names
+    ([("f", "Alphadrug and Betadrug", "Alphadrug and Betadrug")], "Duopill", ["Betadrug", "Alphadrug"], "f"),
+    ([("f", "Alphadrug / Betadrug / Gammadrug", "Alphadrug / Betadrug / Gammadrug")], "Duopill", ["Alphadrug", "Betadrug"], None),
     ([PLAIN, COMBO], "Alphadrug / Betadrug", [], "b"),  # none listed: the fuller match
 ])
 def test_a_proposal_matches_the_same_product_only(items, name, ingredients, want):
