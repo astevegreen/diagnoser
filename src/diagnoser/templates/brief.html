@@ -5,12 +5,13 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
 <title>Brief {{ brief.profile }} {{ brief.generated }}</title>
 <style>
-/* One Letter page; the content box (190 x 257 mm) also fits A4. Every cell is one line, cut with an
-   ellipsis when it is too long, so a section's height is its row cap whatever the text. */
+/* One Letter page; the content box (190 x 257 mm) also fits A4. A medication's name and dose
+   wrap, so neither is ever cut off; every other cell is one line, cut with an ellipsis when it is too long.
+   `render` picks the type size and the row caps that keep it to one page. */
 @page { size: Letter; margin: 12mm 12mm 10mm 12mm; }
 * { box-sizing: border-box; }
 html, body { margin: 0; padding: 0; }
-body { font: 8pt/1.2 "Segoe UI", Arial, sans-serif; color: #111; width: 190mm; }
+body { font: {{ size }}pt/1.2 "Segoe UI", Arial, sans-serif; color: #111; width: 190mm; }
 header { display: flex; justify-content: space-between; align-items: flex-end; border-bottom: 1.5pt solid #111; padding-bottom: 2mm; margin-bottom: 2mm; }
 header .who, header .meta { white-space: nowrap; }
 header .who { flex: none; }
@@ -19,11 +20,12 @@ header .who span { display: inline-block; width: 45mm; border-bottom: 0.5pt soli
 header .who span.dob { width: 22mm; }
 header .meta { text-align: right; color: #333; font-size: 7pt; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 section { margin: 0 0 1.8mm 0; break-inside: avoid; }
-h2 { font-size: 9pt; margin: 0 0 0.6mm 0; padding: 0.3mm 1mm; background: #e8e8e4; }
-h3 { font-size: 8pt; margin: 0.4mm 0; }
+h2 { font-size: {{ size + 1 }}pt; margin: 0 0 0.6mm 0; padding: 0.3mm 1mm; background: #e8e8e4; }
+h3 { font-size: {{ size }}pt; margin: 0.4mm 0; }
 table { width: 100%; border-collapse: collapse; table-layout: fixed; }
 th, td { text-align: left; vertical-align: top; padding: 0.2mm 1mm; border-bottom: 0.3pt solid #ccc;
          white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+td.full { white-space: normal; overflow: visible; text-overflow: clip; overflow-wrap: anywhere; }
 th { font-weight: 600; color: #333; }
 .empty { color: #666; padding: 0 1mm; }
 .more { color: #444; font-style: italic; padding: 0 1mm; }
@@ -76,10 +78,10 @@ footer { color: #444; font-size: 7pt; border-top: 0.5pt solid #999; padding-top:
 <section id="medications">
   <h2>{{ brief.titles.medications }}</h2>
   {% if sec.rows %}
-  <table>{{ cols([44, 10, 34, 12]) }}
+  <table>{{ cols([39, 9, 41, 11]) }}
     <tr><th>Name</th><th>Kind</th><th>Dose</th><th>Since</th></tr>
     {% for r in sec.rows %}
-    <tr><td>{{ r.name }}</td><td>{{ r.kind }}</td><td>{{ r.dose }}</td><td>{{ r.since }}</td></tr>
+    <tr><td class="full">{{ r.name }}</td><td>{{ r.kind }}</td><td class="full">{{ r.dose }}</td><td>{{ r.since }}</td></tr>
     {% endfor %}
   </table>
   {% endif %}

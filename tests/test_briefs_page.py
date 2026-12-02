@@ -74,7 +74,7 @@ def test_the_briefs_need_the_session(page):
         assert client.get(path).status_code == 403
 
 
-@pytest.mark.parametrize("damage", [lambda data: b"not a pdf", lambda data: data.replace(b"/Kids", b"/Kxds")])
+@pytest.mark.parametrize("damage", [lambda data: b"not a pdf", lambda data: data.replace(b"/Pages 2 0 R", b"/Pages 9 0 R")])
 def test_an_unreadable_pdf_says_so(page, damage):
     fx, client = page
     path = brief.export_dir(fx.data_root, "pa", DAY) / brief.PDF
@@ -83,3 +83,14 @@ def test_an_unreadable_pdf_says_so(page, damage):
     assert r.status_code == 200 and "can't be read" in r.text and "<img" not in r.text
     assert client.get(f"/briefs/pa/{DAY}/page/1.png").status_code == 404
     assert client.post(f"/briefs/pa/{DAY}", headers={"Origin": ORIGIN}).status_code == 405  # read only
+
+
+def test_a_damaged_page_is_not_found_rather_than_an_error(page):
+    fx, client = page
+    path = brief.export_dir(fx.data_root, "pa", DAY) / brief.PDF
+    data = path.read_bytes()
+    broken = data.replace(b"/Kids[4 0 R", b"/Kids[2 0 R")  # the page tree holds itself: MuPDF raises its own error class
+    assert broken != data
+    path.write_bytes(broken)
+    r = client.get(f"/briefs/pa/{DAY}/page/1.png")
+    assert r.status_code == 404 and r.text == "Not found."

@@ -41,7 +41,7 @@ def pdf_path(root: Path, profile: str, day: str) -> Path | None:
 
 def page_count(path: Path) -> int | None:
     """How many pages the PDF has; None when it can't be read (a Drive placeholder, or a broken file)."""
-    import pymupdf
+    from diagnoser.pdflib import pymupdf
 
     try:
         with pymupdf.open("pdf", path.read_bytes()) as doc:
@@ -51,7 +51,7 @@ def page_count(path: Path) -> int | None:
 
 
 def page_png(path: Path, n: int) -> bytes | None:
-    import pymupdf
+    from diagnoser.pdflib import pymupdf
 
     try:
         with pymupdf.open("pdf", path.read_bytes()) as doc:

@@ -1,0 +1,74 @@
+"""Synthetic tracking for `serve --fixtures`: an issue with check-ins, medications, Garmin weeks and an imaging study.
+
+Every value is invented, and the dates are fixed, so the demo is the same on every run. `demo_fixtures` writes
+it before the cache is built; tests use it for the timeline charts.
+"""
+
+from __future__ import annotations
+
+import json
+from datetime import date, timedelta
+
+from diagnoser import events, garmin, issues, regimen
+
+ISSUE, SPOUSE_ISSUE = "is-00000000000000a1", "is-00000000000000b1"
+IMAGING_DOC = "d000000000000009"
+ITEM, ITEM_LONG = "it-00000000000000e1", "it-00000000000000e2"
+FIRST_MONDAY = date(2026, 8, 3)
+WEEKS = 16
+_SEVERITY = [6, 5, 5, None, 4, 3, 4, 2, 3, 2]
+
+
+def _events() -> list[tuple[str, dict]]:
+    out = [
+        ("pa", events.new(issues.REPORTED, "2026-08-10T16:00:00Z", issue_id=ISSUE, issue="Left heel pain", body_site="left heel", onset="2026-07")),
+        ("pb", events.new(issues.REPORTED, "2026-08-11T16:00:00Z", issue_id=SPOUSE_ISSUE, issue="Stiff shoulder", onset="2026")),
+        ("pa", events.new(regimen.ADDED, "2026-08-12T09:00:00Z", item_id=ITEM, name="Ibuprofen", item_kind="otc", ingredients=["ibuprofen"])),
+        ("pa", events.new(regimen.STARTED, "2026-08-12T09:01:00Z", item_id=ITEM, date="2026-08-12", precision="day", dose_amount=200, dose_unit="mg")),
+        ("pa", events.new(regimen.STOPPED, "2026-09-20T09:00:00Z", item_id=ITEM, date="2026-09", precision="month")),
+        ("pa", events.new(regimen.ADDED, "2026-08-12T09:02:00Z", item_id=ITEM_LONG, name="Vitamin D3", item_kind="supplement",
+                          ingredients=["cholecalciferol"])),
+        ("pa", events.new(regimen.STARTED, "2026-08-12T09:03:00Z", item_id=ITEM_LONG, date="2025", precision="year", dose_amount=1000, dose_unit="IU")),
+    ]
+    for n, severity in enumerate(_SEVERITY):
+        day = date(2026, 8, 12) + timedelta(days=11 * n)
+        out.append(("pa", events.new(issues.CHECKIN, f"{day}T18:30:00Z", issue_id=ISSUE, severity=severity, stiffness=30 - 2 * n)))
+    return out
+
+
+def garmin_extract() -> dict:
+    """`garmin.json` as an import leaves it: 16 weeks of runs and rides (one week off), HRV and load by day."""
+    acts, daily = [], []
+    for w in range(WEEKS):
+        monday = FIRST_MONDAY + timedelta(weeks=w)
+        if w != 6:  # a week off: no activity, no bar
+            for offset, kind, minutes, km, load in ((1, "running", 40 + w, 7 + w / 4, 70 + 3 * w), (5, "cycling", 75, 30 + w, 60)):
+                day = monday + timedelta(days=offset)
+                acts.append({"key": f"{w:016x}{offset:016x}", "type": kind, "start_utc": f"{day}T14:00:00Z", "start_local": f"{day}T09:00:00",
+                             "duration_s": minutes * 60.0, "moving_s": minutes * 60.0 - 30, "distance_m": km * 1000.0, "training_load": float(load)})
+        for d in range(7):
+            day = (monday + timedelta(days=d)).isoformat()
+            daily += [{"date": day, "metric": "hrv_overnight", "value": 44.0 + (w * 7 + d) % 9, "unit": "ms"},
+                      {"date": day, "metric": "training_load_acute", "value": 300.0 + 8 * w + d, "unit": None},
+                      {"date": day, "metric": "training_load_chronic", "value": 310.0 + 5 * w, "unit": None},
+                      {"date": day, "metric": "acwr", "value": 1.0, "unit": None}]
+    return {"version": garmin.EXTRACT_VERSION, "parser": garmin.PARSER, "activities": acts, "daily": daily}
+
+
+def write_demo_tracking(fx) -> None:
+    for profile, ev in _events():
+        events.append(fx.data_root, profile, "desktop", ev)
+    folder = fx.data_root / "imports" / "pa" / garmin.SOURCE / "2026-11-23-00000000"
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / garmin.EXTRACT).write_text(json.dumps(garmin_extract(), indent=1) + "\n", encoding="utf-8")
+    (folder / garmin.ORDER).write_text("1\n", encoding="utf-8")
+    doc = {
+        "doc_id": IMAGING_DOC, "source_kind": "digital", "doc_type": "imaging_report", "doc_date": "2026-09-02", "pages": 1,
+        "revision": 1, "machine": "desktop", "verified_at": "2026-09-03T12:00:00Z",
+        "imaging_studies": [{"page": 1, "modality": "XR", "region": "left heel", "impression": "No fracture.", "incidental": 0}],
+        "lab_results": [{"page": 1, "collected_at": "2026-09-02", "analyte_raw": a, "value_raw": v, "value_num": float(v), "unit_raw": u}
+                        for a, v, u in (("Hemoglobin A1c", "5.4", "%"), ("TSH", "2.0", "mIU/L"))],
+    }
+    verified = fx.data_root / "verified" / "pa"
+    verified.mkdir(parents=True, exist_ok=True)
+    (verified / f"{IMAGING_DOC}.json").write_text(json.dumps(doc, indent=2) + "\n", encoding="utf-8")

@@ -167,7 +167,7 @@ def classify_file(path: Path, kind: str, fmt: str) -> FileInfo:
     info = FileInfo(kind, fmt)
     if kind not in ("pdf", "image"):
         return info
-    import pymupdf
+    from diagnoser.pdflib import pymupdf
 
     try:
         doc = pymupdf.open(path, filetype=None if kind == "pdf" else fmt)
