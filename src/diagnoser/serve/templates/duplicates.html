@@ -53,10 +53,10 @@
 <section id="near">
   <h2>Near misses</h2>
   {% if near %}
-  <p class="muted">The same test on the same day in two documents, counted twice: the values differ, or you kept them apart. If they are one result, keep one.</p>
+  <p class="muted">The same test on the same day in two documents, counted twice: the values differ, one time is in UTC and may be the other's day where you live, or you kept them apart. If they are one result, keep one.</p>
   <ul>
     {% for a, b in near %}
-    <li>{{ a.day }} · LOINC {{ a.loinc }}<br>{{ result(a) }}<br>{{ result(b) }}<br>
+    <li>{{ a.day }}{% if b.day != a.day %} and {{ b.day }} (one time is in UTC){% endif %} · LOINC {{ a.loinc }}<br>{{ result(a) }}<br>{{ result(b) }}<br>
       <form method="post" action="/duplicates/{{ profile }}" class="inline">
         <input type="hidden" name="decision" value="same"><input type="hidden" name="a" value="{{ a.ref }}"><input type="hidden" name="b" value="{{ b.ref }}">
         <button type="submit" class="secondary">Same, keep the first</button>
