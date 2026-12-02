@@ -415,7 +415,7 @@ def create_app(state: ServeState) -> FastAPI:
         except (UserError, OSError) as exc:
             # Keep what was typed, and show the screen again with the reason (rendered here, never put in a URL).
             # An OSError's text can hold a path, so it gets a fixed message.
-            reason = str(exc) if isinstance(exc, UserError) else "a file couldn't be written, so nothing was verified; try again"
+            reason = str(exc) if isinstance(exc, UserError) else "a file couldn't be written; try again"
             try:
                 try:
                     review.save_draft(cfg.data_root, profile, doc_id, form)
