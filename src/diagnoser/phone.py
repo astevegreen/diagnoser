@@ -102,18 +102,6 @@ OTHER = "other (type it)"
 EMPTY_LIST = "(nothing on the list)"
 QUARANTINE = "quarantine"
 
-# The Form's frequency choices, as the medication log stores them (regimen.py).
-FREQUENCIES = {
-    "once a day": {"per_day": 1},
-    "twice a day": {"per_day": 2},
-    "three times a day": {"per_day": 3},
-    "four times a day": {"per_day": 4},
-    "every other day": {"every_days": 2},
-    "once a week": {"every_days": 7},
-    "as needed": {"prn": True},
-    "once": {"once": True},
-}
-
 _TS = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z")
 _DAY = re.compile(r"\d{4}-\d{2}-\d{2}")
 _TEXT_MAX = 2000
@@ -199,7 +187,7 @@ def _frequency(answers: dict) -> dict | None:
     raw = _text(answers, "frequency")
     if raw is None:
         return None
-    return dict(FREQUENCIES.get(raw.casefold(), {}), text=raw)
+    return dict(regimen.FREQUENCIES.get(raw.casefold(), {}), text=raw)
 
 
 def _near(local, utc_day: str) -> bool:
@@ -277,8 +265,8 @@ def _load_json(path: Path):
 
 
 def fold(name: str) -> str:
-    """An item name as names and aliases are matched: trimmed, case set aside."""
-    return name.strip().casefold()
+    """An item name as names and aliases are matched: trimmed, single spaces, case set aside."""
+    return " ".join(name.split()).casefold()
 
 
 def load_aliases(root: Path) -> dict[str, dict[str, str]]:

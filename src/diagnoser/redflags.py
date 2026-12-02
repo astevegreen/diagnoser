@@ -12,10 +12,13 @@ banner's wording. The contexts:
 
 - `checkin`: `{"profile", "issue", "checkin", "regimen"}`: the issue and the
   check-in as `issues.replay` holds them, and the medication log (a
-  `regimen.Log`) as it stands when the check-in attaches to its issue. That is
-  when it is logged, for a check-in that names a known issue; a check-in that
-  waited (it named a title no issue had yet) is evaluated when an issue claims
-  it, against the log as it stands then. Either way the hit carries the
+  `regimen.Log`) as it stands when the check-in is logged. **`issue` is None**
+  for a check-in that waits (it named no issue, or a title no issue has yet),
+  so a rule must allow for that; its hit has no issue, so it holds every
+  differential of the profile. When an issue claims the check-in, the rules
+  run again with that issue, against the log as it stands then, and a hit of
+  the same rule replaces the one without an issue; it needs its own
+  acknowledgement, even when the earlier one had it. Every hit carries the
   check-in's own ts and event id;
 - `regimen`: `{"profile", "issue", "event", "regimen"}`: one medication-log
   event (a start, a dose change or a stop), once for each of the profile's
@@ -67,8 +70,10 @@ def banner(rule_id: str, rules: tuple[Rule, ...] | None = None) -> str | None:
 
 
 def held(conn: sqlite3.Connection, profile_id: int, issue_id: str) -> bool:
-    """Whether an unacknowledged hit holds this profile's issue's differential (M3 calls this before a run)."""
+    """Whether an unacknowledged hit holds this profile's issue's differential (M3 calls this before a run).
+
+    A hit without an issue holds them all, as in `evidence.check_gates`."""
     return conn.execute(
-        "SELECT 1 FROM red_flag_hits WHERE profile_id = ? AND issue_id = ? AND acknowledged_at IS NULL LIMIT 1",
+        "SELECT 1 FROM red_flag_hits WHERE profile_id = ? AND (issue_id = ? OR issue_id IS NULL) AND acknowledged_at IS NULL LIMIT 1",
         (profile_id, issue_id),
     ).fetchone() is not None
