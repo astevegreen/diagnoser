@@ -23,8 +23,9 @@ model worked from the records as they are. Everything comes from the cache.
 - `labs`: for each test, the newest `LABS_PER_TEST` results and how many there
   are in all; `imaging` and `conditions`: all of them. Which labs matter to an
   issue is a medical call, so nothing is left out for relevance;
-- `medications`: every item active now or at any time from 12 months before
-  the onset until now, with all its periods. An onset known to a month or year
+- `medications`: every item active at any time from 12 months before the onset
+  on, with all its periods; a period dated ahead counts too (the phone's dates
+  are UTC, and a year can be mistyped). An onset known to a month or year
   counts from its first day; with no onset, every item is in. This is the list
   `regimen_review` must cover. `not_started` items (added, no period) are in too;
 - `labels`: the filtered excerpt for each ingredient, with the note saying
@@ -36,8 +37,14 @@ model worked from the records as they are. Everything comes from the cache.
 - `exclusions`: the active ones, profile-wide and this issue's;
 - `signals`: the signal table's hits (the table is the owner's, and empty).
 
+The check in step 1 covers the owner's typed entries, not documents: a newly
+verified one is in the bundle after the next `rebuild`.
+
 **Left out:** facility, clinician, prescriber, the medication notes, and source
-file names. Every text passes the scrubber.
+file names. Every text passes the scrubber, and a number that is a known
+identifier is masked. The owner's notes and reasons on issues, check-ins,
+periods and exclusions are in, because they are the history §5.3 asks for: the
+scrubber can't catch a name there that the identities file doesn't list.
 """
 
 from __future__ import annotations
@@ -51,7 +58,7 @@ from pathlib import Path
 
 from diagnoser import differentials, events, issues, labels, medications, regimen, signals
 from diagnoser.errors import GateRefused, UserError
-from diagnoser.scrub import Scrubber
+from diagnoser.scrub import MASK, Scrubber
 
 VERSION = 1
 LABS_PER_TEST = 6
@@ -133,7 +140,7 @@ def _medications(conn: sqlite3.Connection, profile_id: int, profile: str, start:
     for i in _rows(conn, "SELECT item_id, name_entered AS name, kind, rxcui_ingredients, form_route FROM regimen_items WHERE profile_id = ? "
                          "ORDER BY item_id", (profile_id,), "regimen_items", "item_id"):
         mine = periods.get(i["item_id"], [])
-        if mine and start is not None and not any(regimen._may_overlap(p, start, today) for p in mine):
+        if mine and start is not None and not any(regimen._may_overlap(p, start, regimen._MAX) for p in mine):
             continue
         i["ingredients"] = json.loads(i.pop("rxcui_ingredients")) or [{"name": i["name"], "rxcui": None}]
         i["active"] = any(p["stop_precision"] is None or regimen._may_overlap(p, today, today) for p in mine)
@@ -232,7 +239,7 @@ def build(conn: sqlite3.Connection, root: Path, profile_id: int, profile: str, i
         "checkins": _rows(conn, "SELECT id, ts, severity_0_10, character, stiffness_min, triggers, relief, function_note, treatment, notes "
                                 "FROM issue_checkins WHERE profile_id = ? AND issue_id = ? ORDER BY ts, id", both, "issue_checkins"),
         "medications": items,
-        "medication_window": {"from": start, "to": today},
+        "medications_from": start,
         "labels": _labels(conn, root, items, today),
         "signals": [{"ref": f"signals/{h['signal_id']}:{h['item_id']}"} | h for h in signals.hits(items, table)],
         "labs": _labs(conn, profile_id),
@@ -270,6 +277,8 @@ def _scrubbed(v, scrub: Scrubber):
         return {k: _scrubbed(x, scrub) for k, x in v.items()}
     if isinstance(v, list):
         return [_scrubbed(x, scrub) for x in v]
+    if isinstance(v, (int, float)) and not isinstance(v, bool):
+        return MASK if scrub.masks_number(v) else v
     return scrub(v) if isinstance(v, str) else v
 
 

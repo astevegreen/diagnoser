@@ -60,6 +60,66 @@ def test_an_item_added_but_not_started_is_in(dx):
     assert [i["not_started"] for i in bundle(dx)["medications"]] == [False, False, True]
 
 
+@pytest.mark.parametrize("start,stop", [(ago(-1), None), (ago(-400), None), (ago(50), ago(20))])
+def test_an_item_dated_ahead_or_started_after_the_onset_is_in(dx, start, stop):
+    add_item(dx, "it-000000a4", "Newfakol", start, stop, prescriber="Dr Unlisted Person")
+    rebuild(dx)
+    b = bundle(dx)
+    assert [i["name"] for i in b["medications"]] == ["Fakeprofen", "Oldmycin", "Newfakol"]
+    assert "Unlisted" not in json.dumps(b)
+
+
+def _record_rows(conn, pid, tag):
+    """One row per record table for a profile, every text tagged with `tag`."""
+    doc = f"{pid}" * 16
+    conn.execute("INSERT INTO documents (doc_id, profile_id, doc_date, pages, status) VALUES (?, ?, '2026-01-01', 1, 'verified')", (doc, pid))
+    conn.execute("INSERT INTO imaging_studies (doc_id, page, modality, region, impression) VALUES (?, 1, 'XR', 'heel', ?)", (doc, f"{tag} image"))
+    conn.execute("INSERT INTO conditions (profile_id, label, status, doc_id, page) VALUES (?, ?, 'active', ?, 1)", (pid, f"{tag} condition", doc))
+    conn.execute("INSERT INTO allergies (profile_id, substance, basis, doc_id, page) VALUES (?, ?, 'test', ?, 1)", (pid, f"{tag} allergen", doc))
+    conn.execute("INSERT INTO pgx_phenotypes (profile_id, gene, phenotype, source) VALUES (?, 'FAKE1', ?, 'genome_card')", (pid, f"{tag} phenotype"))
+    conn.execute("INSERT INTO pgx_drug_links (profile_id, gene, drug_raw, source) VALUES (?, 'FAKE1', ?, 'genome_card')", (pid, f"{tag} drug"))
+    conn.execute("INSERT INTO garmin_activities (profile_id, activity_key, activity_type, start_utc, start_local, local_date, iso_week, "
+                 "duration_s, distance_m, source_file) VALUES (?, ?, ?, '', '', ?, ?, 60, 100, 'x')",
+                 (pid, f"k{pid}", f"{tag} run", ago(5), evidence._week(ago(5))))
+    conn.execute("INSERT INTO biometrics_daily VALUES (?, ?, 'garmin', ?, 40, 'ms', 'x')", (pid, ago(5), f"{tag} metric"))
+    for n in range(8):
+        conn.execute("INSERT INTO lab_results (doc_id, page, collected_at, analyte_raw, value_raw) VALUES (?, 1, ?, ?, ?)",
+                     (doc, f"2026-01-0{n + 1}", f"{tag} test", f"v{n}"))
+    conn.execute("INSERT INTO lab_results (doc_id, page, collected_at, analyte_raw, value_raw, duplicate_of) "
+                 "SELECT doc_id, page, '2026-02-01', analyte_raw, 'copy', id FROM lab_results WHERE analyte_raw = ? LIMIT 1", (f"{tag} test",))
+
+
+def test_every_record_table_is_in_with_its_ref_and_only_this_profiles_rows(dx):
+    conn = evidence.sqlite3.connect(dx.ctx.cache_db)
+    _record_rows(conn, 1, "Mine")
+    _record_rows(conn, 2, "Theirs")
+    conn.commit()
+    conn.close()
+    b = bundle(dx)
+    assert "Theirs" not in json.dumps(b)
+    for key, field, table in (("imaging", "impression", "imaging_studies"), ("conditions", "label", "conditions"), ("allergies", "substance", "allergies"),
+                              ("pgx_phenotypes", "phenotype", "pgx_phenotypes"), ("pgx_drug_links", "drug_raw", "pgx_drug_links")):
+        (row,) = [r for r in b[key] if r[field].startswith("Mine")]
+        assert evidence.refs(b)[row["ref"]] is row and row["ref"].startswith(f"{table}/"), key
+    assert [r["activity_type"] for r in b["wearable"]["activity_by_week"]] == ["Mine run"]
+    assert [r["metric"] for r in b["wearable"]["metrics_by_week"]] == ["Mine metric"]
+
+
+def test_labs_are_the_newest_six_of_each_test_without_copies(dx):
+    conn = evidence.sqlite3.connect(dx.ctx.cache_db)
+    _record_rows(conn, 1, "Mine")
+    conn.commit()
+    conn.close()
+    (test,) = [t for t in bundle(dx)["labs"] if t["test"] == "mine test"]
+    assert (test["results"], [r["value_raw"] for r in test["newest"]]) == (8, ["v7", "v6", "v5", "v4", "v3", "v2"])
+
+
+def test_a_number_that_is_a_known_identifier_is_masked(dx):
+    digits = next(t for t in (MRN, SSN) if t.replace("-", "").isdigit()).replace("-", "")
+    scrub = evidence.Scrubber([digits])
+    assert evidence._scrubbed({"a": [float(digits), 5, True]}, scrub) == {"a": ["[redacted]", 5, True]}
+
+
 def test_labels_are_the_filtered_excerpts_and_say_so(dx):
     got = {x["ingredient"]: x for x in bundle(dx)["labels"]}
     assert got["Fakeprofen"]["boxed_warning"] == ["Synthetic boxed warning."]
@@ -179,6 +239,12 @@ def test_an_entry_the_cache_lacks_refuses_until_rebuild(dx):
 
 def test_the_signal_table_is_empty_until_the_owner_fills_it(dx):
     assert signals.TABLE == () and bundle(dx)["signals"] == []
+
+
+def test_a_signal_hit_is_in_the_bundle(dx, monkeypatch):
+    monkeypatch.setattr(signals, "TABLE", (signals.Signal("s1", frozenset({"oldmycin"}), "Synthetic effect", "Synthetic source"),))
+    b = bundle(dx)
+    assert [(s["ref"], s["effect"], s["source"]) for s in b["signals"]] == [("signals/s1:it-000000a2", "Synthetic effect", "Synthetic source")]
 
 
 def test_signals_match_by_name_or_code_and_need_a_source():
