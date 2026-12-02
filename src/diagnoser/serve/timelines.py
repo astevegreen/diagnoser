@@ -1,6 +1,6 @@
-"""The timeline charts' routes (PLAN §6 M2b), in their own router. Everything here only reads.
+"""The timeline charts' and the Garmin page's routes (PLAN §6 M2b), in their own router. Everything here only reads.
 
-They sit under `/trends/`, the one path whose responses may carry their own policy (app.py's `protect`):
+The charts sit under `/trends/`, the one path whose responses may carry their own policy (app.py's `protect`):
 each chart's policy allows exactly its own two scripts, by hash.
 """
 
@@ -54,5 +54,33 @@ def router(state) -> APIRouter:
         if m is None:
             return PlainTextResponse("Not found.", status_code=404)
         return _chart(lambda: issue_timeline.chart_html(m))
+
+    @r.get("/trends/{profile}/garmin/weekly.html")
+    async def garmin_chart(profile: str):
+        from diagnoser import garmin_page, trends
+
+        conn = trends.open_cache(state.ctx.cache_db) if re.fullmatch(PROFILE, profile) else None
+        if conn is None:
+            return PlainTextResponse("Not found.", status_code=404)
+        try:
+            html = garmin_page.chart_html(conn, profile)
+        finally:
+            conn.close()
+        return _chart(lambda: html) if html else PlainTextResponse("Not found.", status_code=404)
+
+    @r.get("/garmin")
+    async def garmin(profile: str = ""):
+        from diagnoser import garmin_page, trends
+        from diagnoser.serve.app import _render
+
+        conn = trends.open_cache(state.ctx.cache_db)
+        try:
+            tokens = trends.profiles(conn) if conn is not None else []
+            chosen = profile if profile in tokens else (tokens[0] if tokens else "")
+            model = garmin_page.page_model(conn, chosen)
+        finally:
+            if conn is not None:
+                conn.close()
+        return _render("garmin.html", mode=state.mode, profiles=tokens, profile=chosen, **model)
 
     return r

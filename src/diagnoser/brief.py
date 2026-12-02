@@ -30,14 +30,14 @@ Three steps, each its own function so tests can run them apart:
    cited pages are numbered A1, A2, ... in the order the brief cites them.
 2. **`render_html`** fills the Jinja template (autoescape on). The page has a
    CSP allowing no requests, and print CSS for one Letter page whose content
-   also fits A4. A medication's name and dose wrap and are never cut off; the
-   other cells are one line, cut with an ellipsis.
+   also fits A4. A medication's name and dose and a lab's flag wrap and are never
+   cut off; the other cells are one line, cut with an ellipsis.
 3. **`html_to_pdf`** prints it with headless Microsoft Edge, in a throwaway
    browser profile, and **`append_pages`** appends the cited original pages
    with PyMuPDF, found the way the review screen finds them (the inventory,
    the raw root, the file's hash).
 
-**One page:** wrapped doses make the page's height depend on the text, so
+**One page:** wrapped doses and flags make the page's height depend on the text, so
 `render` prints it, counts the pages, and while there are two or more prints
 again at the next step of `FITS`: smaller type first, then fewer rows, the
 medications last. A dose so long that no step holds it stays whole, on a
@@ -71,11 +71,13 @@ import tempfile
 import time
 import tomllib
 from collections.abc import Callable
-from datetime import date, datetime
+from datetime import date
 from pathlib import Path
 
 from jinja2 import Environment, FileSystemLoader
 
+from diagnoser.agent_scrub import birth_date
+from diagnoser.checks import outside
 from diagnoser.errors import UserError
 from diagnoser.layout import PROFILE
 from diagnoser.normalize import analyte_key
@@ -92,6 +94,8 @@ TITLES = {
     "questions": "Questions",
     "open_loops": "Open loops",
 }
+# In the Flag column when the lab printed no abnormal flag (owner's wording, 2 Dec 2026), so it never reads as the lab's own.
+COMPUTED_FLAG = "computed: outside printed range"
 # Rows shown per section (allergies and negatives share theirs), so the brief stays one page.
 LIMITS = {"issues": 4, "labs": 8, "medications": 10, "allergies": 5, "negatives": 5, "open_loops": 5}
 # What `render` tries in turn until the brief prints on one page: (type size in points, caps that replace `LIMITS`').
@@ -190,16 +194,15 @@ def _flagged(flag: str | None) -> bool:
 
 
 def _outside(r: dict) -> bool:
-    """Outside the range printed with the result (standard units where both are known). A `<` or `>` value isn't compared."""
-    if r["comparator"]:
-        return False
+    """Outside the range printed with the result (standard units where both are known). A `<` or `>` value counts only
+    when every value it allows is outside, the rule the review screen uses (`checks.outside`)."""
     if r["value_std"] is not None and (r["ref_low_std"] is not None or r["ref_high_std"] is not None):
         v, lo, hi = r["value_std"], r["ref_low_std"], r["ref_high_std"]
     elif r["value_num"] is not None:
         v, lo, hi = r["value_num"], r["ref_low"], r["ref_high"]
     else:
         return False
-    return (lo is not None and v < lo) or (hi is not None and v > hi)
+    return outside(v, r["comparator"], lo, hi) is not None
 
 
 def _value(r: dict) -> str:
@@ -241,13 +244,13 @@ def _labs(conn: sqlite3.Connection, profile: str, cites: _Cites, limits: dict[st
     listed = []
     for rs in series.values():
         last = rs[-1]
-        flagged, outside = _flagged(last["flag"]), _outside(last)
-        if not (flagged or outside):
+        flagged = _flagged(last["flag"])
+        if not (flagged or _outside(last)):
             continue
         prior = [" ".join(x for x in (_value(p), p["unit_raw"], f"({p['day']})" if p["day"] else "") if x) for p in rs[-1 - PRIOR_SHOWN:-1]]
         listed.append({
             "name": last["analyte_raw"], "day": last["day"], "value": _value(last), "unit": last["unit_raw"] or "",
-            "range": _range(last), "flag": (last["flag"] or "").strip() if flagged else "out of range",
+            "range": _range(last), "flag": (last["flag"] or "").strip() if flagged else COMPUTED_FLAG,
             "prior": prior, "doc_id": last["doc_id"], "page": last["page"],
         })
     listed.sort(key=lambda x: (x["name"] or "").casefold())
@@ -422,14 +425,8 @@ def identity(root: Path, profile: str) -> dict[str, str]:
     name = entry.get("brief_name") or entry.get("display_name")
     if isinstance(name, str) and name.strip() and len(name.strip()) <= _NAME_MAX:
         out["name"] = " ".join(name.split())
-    born = entry.get("birth_date")
-    if isinstance(born, date) and not isinstance(born, datetime):
-        out["birth_date"] = born.isoformat()
-    elif isinstance(born, str) and re.fullmatch(r"\d{4}-\d{2}-\d{2}", born.strip()):
-        try:
-            out["birth_date"] = date.fromisoformat(born.strip()).isoformat()
-        except ValueError:
-            pass  # not a real day: the line stays blank
+    if born := birth_date(entry):
+        out["birth_date"] = born
     return out
 
 
@@ -603,8 +600,11 @@ def export_dir(root: Path, profile: str, day: str) -> Path:
 
 def current(root: Path, cache_db: Path, profile: str, today: str | None = None, open_loops: OpenLoops | None = None,
             limits: dict[str, int] | None = None) -> dict:
-    """The brief assembled now: the cache, the closures in the event files and the newest drafted questions."""
-    from diagnoser import brief_agent, followups
+    """The brief assembled now: the cache, the closures in the event files and the newest drafted questions.
+
+    Refuses while the cache lacks an entry `evidence.WATCHED` covers, so a medication changed a minute ago is never
+    missing from a printed brief. An answered reconciliation row isn't covered: the count of open ones can be behind."""
+    from diagnoser import brief_agent, evidence, followups
     from diagnoser.trends import open_cache
 
     check_profile(profile)
@@ -615,6 +615,9 @@ def current(root: Path, cache_db: Path, profile: str, today: str | None = None, 
         raise UserError("there is no cache yet; run `uv run diagnoser rebuild` first")
     conn.row_factory = None
     try:
+        require_profile(conn, profile)
+        (pid,) = conn.execute("SELECT profile_id FROM profiles WHERE token = ?", (profile,)).fetchone()
+        evidence.check_current(conn, root, pid, profile)
         closed = followups.closed_in_files(root, profile, conn)
         return assemble(conn, profile, today, open_loops, closed, brief_agent.latest(root, profile, today), limits)
     finally:

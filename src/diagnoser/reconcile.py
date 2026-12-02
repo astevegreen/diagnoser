@@ -13,7 +13,10 @@ record tables are loaded (`apply`). Each row has a stable `key`, so an answer
   without records;
 - **`dose_mismatch`** (`dose_mismatch:<doc_id>:<n>:<item_id>`, n the
   mention's place in its document): a record gives a dose on a date when the
-  log's periods that may have been active all hold another amount (or unit);
+  log's periods that may have been active all hold another amount (or unit).
+  A dose said two ways ("1 tablet (20 mg)", "10-20 mg") may match by either,
+  and one that can be read two ways ("2 tablets (20 mg)") is listed
+  (dosetext.py);
 - **`date_conflict`** (same shape): a record lists the medication as taken
   (`med_list`, `started`, `prescribed`) on a date when no period of the item
   may have been active, or as stopped on a date when one certainly was;
@@ -38,7 +41,10 @@ owner saved the proposal, as proposed or edited, as log entries marked
 `source=reconciled`; `item_id` the item they went on). The latest answer
 for a key resolves its row: `status` resolved, `resolution` the action and
 reason, `resolved_at` the event's time. The page also hides rows answered
-since the last rebuild.
+since the last rebuild. An answer to a `dose_mismatch` or `date_conflict` also
+carries the mention's `row_key` (rowkey.py): `rebuild` finds the mention by it
+and reads the position in the answer's `key` only in events from before row
+keys.
 """
 
 from __future__ import annotations
@@ -48,52 +54,46 @@ import re
 import sqlite3
 from pathlib import Path
 
-from diagnoser import events, regimen
+from diagnoser import dosetext, events, regimen, rowkey
+from diagnoser.errors import UserError
 from diagnoser.rxnorm import fold
 
 ANSWERED = "reconciliation_answered"
 ACTIONS = ("add", "link", "dismiss", "confirm")
 TAKEN = ("med_list", "started", "prescribed")
-_DOSE = re.compile(r"(\d{1,3}(?:,\d{3})+|\d+(?:[.,]\d+)?)\s*([A-Za-zµμ]+)?")
-# A unit and its synonyms -> (base unit, factor), so "0.5 mg" equals "500 mcg"; other units compare as text.
-_UNITS = {
-    "mg": ("mg", 1.0), "milligram": ("mg", 1.0), "milligrams": ("mg", 1.0),
-    "mcg": ("mg", 0.001), "µg": ("mg", 0.001), "μg": ("mg", 0.001), "ug": ("mg", 0.001), "microgram": ("mg", 0.001),
-    "micrograms": ("mg", 0.001), "g": ("mg", 1000.0), "gram": ("mg", 1000.0), "grams": ("mg", 1000.0),
-    "ml": ("ml", 1.0), "milliliter": ("ml", 1.0), "milliliters": ("ml", 1.0), "millilitre": ("ml", 1.0), "millilitres": ("ml", 1.0),
-}
 
 
-def _answers(conn: sqlite3.Connection) -> dict[str, dict]:
-    """key -> the latest answer (with its ts), from the events in the cache."""
-    out: dict[str, dict] = {}
-    for ts, payload in conn.execute("SELECT ts, payload FROM events WHERE kind = ? ORDER BY ts, day, machine, seq, id", (ANSWERED,)):
+def _mention(key) -> tuple[str, str, int, str] | None:
+    """(kind, doc_id, position, item_id) of a key that names a mention by its place, else None."""
+    parts = key.split(":", 3) if isinstance(key, str) else []
+    if len(parts) != 4 or parts[0] not in regimen.POSITIONAL_KEYS or not parts[2].isdecimal():
+        return None
+    return parts[0], parts[1], int(parts[2]), parts[3]
+
+
+def _answers(conn: sqlite3.Connection) -> dict[tuple[int | None, str], dict]:
+    """(profile_id, key) -> the latest answer in that profile's events (with its ts), from the cache. The key of an
+    answer with a row key is the one its mention has now; an answer whose mention is gone is left out."""
+    out: dict[tuple[int | None, str], dict] = {}
+    mentions = rowkey.Resolver(conn, "med_mentions")
+    for pid, ts, payload in conn.execute(
+        "SELECT profile_id, ts, payload FROM events WHERE kind = ? ORDER BY ts, day, machine, seq, id", (ANSWERED,)
+    ):
         ev = json.loads(payload)
         if isinstance(ev.get("key"), str) and ev.get("action") in ACTIONS:
-            out[ev["key"]] = ev | {"ts": ts}
+            key = ev["key"]
+            if "row_key" in ev:
+                at = _mention(key)
+                n = mentions.position({"doc_id": at[1], "row_key": ev["row_key"]}, pid) if at else None
+                if n is None:
+                    continue
+                key = f"{at[0]}:{at[1]}:{n}:{at[3]}"
+            out[pid, key] = ev | {"ts": ts}
     return out
 
 
 def _words(text: str) -> str:
     return " " + re.sub(r"[^\w]+", " ", fold(text)).strip() + " "
-
-
-def _dose(text: str | None) -> tuple[float, str | None] | None:
-    """(amount, unit) from printed text, the unit in its base when known: "1,000 mg" is 1000 mg, "500 mcg" 0.5 mg."""
-    m = _DOSE.search(text or "")
-    if not m:
-        return None
-    raw = m.group(1)
-    amount = float(raw.replace(",", "") if re.fullmatch(r"\d{1,3}(?:,\d{3})+", raw) else raw.replace(",", "."))
-    return _base(amount, m.group(2))
-
-
-def _base(amount: float, unit: str | None) -> tuple[float, str | None]:
-    unit = (unit or "").casefold() or None
-    if unit in _UNITS:
-        base, factor = _UNITS[unit]
-        return amount * factor, base
-    return amount, unit
 
 
 class _Profile:
@@ -131,11 +131,6 @@ class _Profile:
         return hits[0][0]
 
 
-def _same(a: tuple[float, str | None], b: tuple[float, str | None]) -> bool:
-    """Equal amounts, and the same unit when both give one."""
-    return abs(a[0] - b[0]) < 1e-9 * max(1.0, abs(a[0])) and (not a[1] or not b[1] or a[1] == b[1])
-
-
 def _conflicts(item: dict, m: dict) -> tuple[str, int | None] | None:
     """(kind, period_id) when the mention disagrees with the item's periods, else None."""
     day = m["doc_date"]
@@ -146,9 +141,9 @@ def _conflicts(item: dict, m: dict) -> tuple[str, int | None] | None:
     if m["context"] in TAKEN:
         if not may:
             return "date_conflict", (periods[-1]["period_id"] if periods else None)
-        got = _dose(m["dose_raw"])
+        got = dosetext.read(m["dose_raw"])
         dosed = [p for p in may if p["dose_amount"] is not None]
-        if got and dosed and not any(_same(got, _base(p["dose_amount"], p["dose_unit"])) for p in dosed):
+        if got is not None and dosed and not any(dosetext.matches(got, p["dose_amount"], p["dose_unit"]) for p in dosed):
             return "dose_mismatch", dosed[0]["period_id"]
     elif m["context"] == "stopped":
         sure = [p for p in may if p["start_bounds"][1] < day and (p["stop_bounds"] is None or p["stop_bounds"][0] > day)]
@@ -162,9 +157,10 @@ def apply(conn: sqlite3.Connection) -> dict[str, int]:
     answers = _answers(conn)
     profiles = dict(conn.execute("SELECT profile_id, token FROM profiles ORDER BY profile_id").fetchall())
     aliases: dict[str, dict[str, str]] = {}
-    for key, a in answers.items():
+    for (pid, key), a in answers.items():
         parts = key.split(":", 2)
-        if parts[0] == "unlogged_mention" and len(parts) == 3 and a["action"] in ("add", "link") and isinstance(a.get("item_id"), str):
+        if (parts[0] == "unlogged_mention" and len(parts) == 3 and parts[1] == profiles.get(pid)
+                and a["action"] in ("add", "link") and isinstance(a.get("item_id"), str)):
             aliases.setdefault(parts[1], {})[parts[2]] = a["item_id"]
     logs = {pid: _Profile(conn, token, aliases.get(token, {})) for pid, token in profiles.items()}
 
@@ -206,8 +202,8 @@ def apply(conn: sqlite3.Connection) -> dict[str, int]:
         "UPDATE reconciliation_items SET key = 'proposed:' || json_extract(proposal, '$.proposal_id') "
         "WHERE kind = 'proposed' AND key IS NULL AND json_valid(proposal) AND json_extract(proposal, '$.proposal_id') IS NOT NULL"
     )
-    for rid, key in conn.execute("SELECT id, key FROM reconciliation_items WHERE key IS NOT NULL").fetchall():
-        a = answers.get(key)
+    for rid, pid, key in conn.execute("SELECT id, profile_id, key FROM reconciliation_items WHERE key IS NOT NULL").fetchall():
+        a = answers.get((pid, key))
         if a:
             note = a["action"] + (f": {a['reason']}" if isinstance(a.get("reason"), str) and a["reason"] else "")
             conn.execute("UPDATE reconciliation_items SET status = 'resolved', resolution = ?, resolved_at = ? WHERE id = ?",
@@ -250,13 +246,22 @@ def open_rows(cache_db: Path | None, root: Path, profile: str) -> list[dict]:
                WHERE p.token = ? AND r.status = 'open' AND r.key IS NOT NULL ORDER BY r.id""",
             (profile,),
         ).fetchall()
+        keys = rowkey.by_position(conn, "med_mentions")
     finally:
         conn.close()
-    answered = {ev.get("key") for _, ev in events.read(root, (ANSWERED,), profile)}
+
+    def names(key, row_key) -> tuple:
+        """What an answer is about: a mention by its row key, where there is one, else the key as it stands."""
+        at = _mention(key) if row_key else None
+        return (at[0], at[1], row_key, at[3]) if at else (key,)
+
+    answered = {names(ev.get("key"), ev.get("row_key")) for _, ev in events.read(root, (ANSWERED,), profile)}
     out = []
     for r in rows:
         row = dict(r)
-        if row["key"] in answered:
+        at = _mention(row["key"])
+        row["row_key"] = keys.get(at[1:3]) if at else None
+        if (row["key"],) in answered or names(row["key"], row["row_key"]) in answered:
             continue
         if row["kind"] in ("dose_mismatch", "date_conflict") and not row["item_id"]:
             row["item_id"] = row["key"].rsplit(":", 1)[-1]
@@ -307,7 +312,9 @@ def match_item(items: dict[str, dict], entry: dict) -> str | None:
 
 
 def answer(root: Path, profile: str, machine: str, key: str, action: str, item_id: str | None = None,
-           reason: str | None = None, ts: str | None = None) -> dict:
-    ev = events.new(ANSWERED, ts, key=key, action=action, item_id=item_id, reason=reason)
+           reason: str | None = None, ts: str | None = None, row_key: str | None = None) -> dict:
+    if _mention(key) and row_key is None:
+        raise UserError(rowkey.STALE)  # the cache is from before row keys
+    ev = events.new(ANSWERED, ts, key=key, action=action, item_id=item_id, reason=reason, row_key=row_key)
     events.append(root, profile, machine, ev)
     return ev

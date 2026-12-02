@@ -25,6 +25,7 @@ Owner-only actions live here, never in the CLI:
   changing and removing aliases (phone_queue.py).
 - M2b: issues: reporting, editing, closing and reopening an issue, logging a check-in, and acknowledging a
   red-flag banner (issues.py, redflags.py).
+- M3: possibilities: a hypothesis's status, ruling something out with a reason, and withdrawing that (possibilities.py).
 
 The inventory screen shows file names, because this page is the one place
 real names may appear (PLAN §4.2).
@@ -93,10 +94,8 @@ MESSAGES = {
     "reopened": ("ok", "Reopened for a correction: the verified values are in the fields. Verify saves the next revision."),
     "revised": ("ok", "Saved as a new revision; the earlier one is kept. Run `uv run diagnoser rebuild` to update the cache."),
     "noreopen": ("warn", "That document couldn't be reopened: it isn't verified in this profile, or its files couldn't be written."),
-    "row_dropped": ("ok", "Row dropped; Restore brings it back. It takes effect at the next `uv run diagnoser rebuild`; until "
-                          "then, wait to make other decisions on this document (de-dup, follow-up closures)."),
-    "row_restored": ("ok", "Row restored. It takes effect at the next `uv run diagnoser rebuild`; until then, wait to make "
-                           "other decisions on this document (de-dup, follow-up closures)."),
+    "row_dropped": ("ok", "Row dropped; Restore brings it back. It takes effect at the next `uv run diagnoser rebuild`."),
+    "row_restored": ("ok", "Row restored. It takes effect at the next `uv run diagnoser rebuild`."),
     "phone_mapped": ("ok", "Alias saved: the waiting entries are on the log, and the next import matches that name."),
     "phone_added": ("ok", "Item added: the waiting entries are on the log, and the next import matches that name."),
     "phone_alias_changed": ("ok", "Alias changed: the next import takes that name as the item you picked. Entries already on the log stay as they are."),
@@ -799,9 +798,10 @@ def create_app(state: ServeState) -> FastAPI:
 
     app.include_router(share_router(state, _render, _load))
 
-    from diagnoser.serve import briefs, timelines
+    from diagnoser.serve import briefs, possibilities, timelines
 
     app.include_router(briefs.router(state))
+    app.include_router(possibilities.router(state))
     app.include_router(timelines.router(state))
 
     @app.get("/static/plotly-{digest}.min.js")

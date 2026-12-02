@@ -1,12 +1,14 @@
 """Row keys (rowkey.py): an owner decision names a row by its content and follows it through drops and corrections."""
 
 import json
+import re
 import sqlite3
 
 import pytest
+from conftest import confirm_settings
 from fastapi.testclient import TestClient
 
-from diagnoser import events, followups, review, rowdrop, rowkey, trends
+from diagnoser import dedup, events, followups, medications, reconcile, regimen, review, rowdrop, rowkey, trends
 from diagnoser.errors import UserError
 from diagnoser.rebuild import dump_hash, run_rebuild
 from diagnoser.serve.app import ServeState, create_app
@@ -269,3 +271,334 @@ def test_agents_cannot_read_row_keys(kfx):
 
     with pytest.raises(UserError, match="only SELECT on the cache's tables"):
         query.run_query(kfx.ctx.cache_db, "SELECT key FROM row_keys", Scrubber([]))
+
+
+# ---- de-dup decisions ----------------------------------------------------------------------------------------
+
+OTHER = "cd" * 8
+A1C, LDL = ("Hemoglobin A1c", "4548-4", "%"), ("LDL cholesterol", "13457-7", "mg/dL")
+
+
+@pytest.fixture
+def lfx(kfx):
+    """Two documents of one day with the same A1c and LDL, so `rebuild` counts each once; a stray row comes first in DOC."""
+    def lab(name, code, unit, value):
+        return {"page": 1, "collected_at": "2025-01-10", "analyte_raw": name, "loinc": code, "value_raw": value, "value_num": float(value), "unit_raw": unit}
+
+    for doc, stray in ((DOC, [{"page": 1, "analyte_raw": "Stray line", "value_raw": "9"}]), (OTHER, [])):
+        rec = {"doc_id": doc, "source_kind": "digital", "doc_type": "lab_report", "doc_date": "2025-01-10", "pages": 1, "revision": 1,
+               "lab_results": [*stray, lab(*A1C, "5.4"), lab(*LDL, "112")]}
+        (kfx.data_root / "verified" / "pa" / f"{doc}.json").write_text(json.dumps(rec), encoding="utf-8")
+    run_rebuild(kfx.ctx, kfx.cfg)
+    return kfx
+
+
+def _joined(fx):
+    """The tests `rebuild` counts once for the two documents."""
+    conn = sqlite3.connect(fx.ctx.cache_db)
+    try:
+        return [r[0] for r in conn.execute(
+            "SELECT analyte_raw FROM lab_results WHERE duplicate_of IS NOT NULL AND doc_id IN (?, ?) ORDER BY analyte_raw", (DOC, OTHER))]
+    finally:
+        conn.close()
+
+
+def _separate(fx, test):
+    conn = trends.open_cache(fx.ctx.cache_db)
+    try:
+        g = next(g for g in dedup.groups(conn, "pa") if g["canonical"]["analyte_raw"] == test and g["canonical"]["doc_id"] in (DOC, OTHER))
+        return dedup.override(fx.data_root, conn, "pa", "separate", g["canonical"]["ref"], [g["copies"][0]["ref"]], "desktop")
+    finally:
+        conn.close()
+
+
+def test_a_dedup_decision_follows_its_row_through_a_drop_and_a_correction(lfx):
+    assert _joined(lfx) == [A1C[0], LDL[0]]
+    _separate(lfx, A1C[0])
+    _drop(lfx, "lab_results", 0)
+    run_rebuild(lfx.ctx, lfx.cfg)
+    assert _joined(lfx) == [LDL[0]]
+    _correct(lfx, **{"lab-0-drop": "on", "lab-1-ref_text": "4.0-5.6"})
+    run_rebuild(lfx.ctx, lfx.cfg)
+    assert _joined(lfx) == [LDL[0]]
+    first = dump_hash(lfx.ctx.cache_db)
+    run_rebuild(lfx.ctx, lfx.cfg)
+    assert dump_hash(lfx.ctx.cache_db) == first
+
+
+def test_a_dedup_decision_made_on_a_cache_older_than_a_correction_finds_its_row(lfx):
+    _correct(lfx, **{"lab-0-drop": "on"})
+    _separate(lfx, A1C[0])
+    run_rebuild(lfx.ctx, lfx.cfg)
+    assert _joined(lfx) == [LDL[0]]
+
+
+def test_a_dedup_decision_by_position_and_one_by_key_on_the_same_pair_the_last_wins(lfx):
+    a, b = {"doc_id": DOC, "row": 1}, {"doc_id": OTHER, "row": 0}
+    events.append(lfx.data_root, "pa", "desktop", events.new("dedup_override", "2025-02-01T12:00:00Z", decision="separate", a=a, b=b))
+    run_rebuild(lfx.ctx, lfx.cfg)
+    assert _joined(lfx) == [LDL[0]]
+    conn = trends.open_cache(lfx.ctx.cache_db)
+    pair = next(p for p in dedup.near_misses(conn, "pa") if {r["doc_id"] for r in p} == {DOC, OTHER})
+    dedup.override(lfx.data_root, conn, "pa", "same", pair[0]["ref"], [pair[1]["ref"]], "desktop")
+    conn.close()
+    run_rebuild(lfx.ctx, lfx.cfg)
+    assert _joined(lfx) == [A1C[0], LDL[0]]
+    with pytest.raises(UserError, match="1 de-dup decision"):  # the one by position still holds its row in place
+        _drop(lfx, "lab_results", 0)
+
+
+def test_a_dedup_form_from_before_a_rebuild_that_moved_the_rows_is_refused(lfx):
+    conn = trends.open_cache(lfx.ctx.cache_db)
+    g = dedup.groups(conn, "pa")[0]
+    conn.close()
+    _drop(lfx, "lab_results", 0)
+    run_rebuild(lfx.ctx, lfx.cfg)
+    conn = trends.open_cache(lfx.ctx.cache_db)
+    try:
+        refs = {r["ref"] for r in dedup._rows(conn, "pa")}
+        with pytest.raises(UserError, match="isn't one the page listed"):
+            dedup.override(lfx.data_root, conn, "pa", "separate", g["canonical"]["ref"], [g["copies"][0]["ref"]], "desktop")
+    finally:
+        conn.close()
+    assert not {g["canonical"]["ref"], g["copies"][0]["ref"]} <= refs
+
+
+def test_a_cache_from_before_row_keys_refuses_a_dedup_decision(lfx):
+    conn = sqlite3.connect(lfx.ctx.cache_db)
+    conn.execute("DROP TABLE row_keys")
+    conn.commit()
+    conn.close()
+    with pytest.raises(UserError, match="run `uv run diagnoser rebuild`"):
+        _separate(lfx, A1C[0])
+    assert events.read(lfx.data_root, ("dedup_override",)) == []
+    conn = trends.open_cache(lfx.ctx.cache_db)
+    try:
+        assert dedup.page_model(conn, "pa")["groups"]  # the page still lists
+    finally:
+        conn.close()
+
+
+# ---- medication answers --------------------------------------------------------------------------------------
+
+ITEM = "it-00000000000000a1"
+
+
+@pytest.fixture
+def mfx(kfx):
+    """A log item at 20 mg, and a document that names another medication, then this one at 40 mg and at 60 mg."""
+    for k, sec, f in ((regimen.ADDED, 0, {"name": "Examplestatin", "item_kind": "rx", "ingredients": ["Examplestatin"]}),
+                      (regimen.STARTED, 1, {"date": "2025-01-01", "precision": "day", "dose_amount": 20, "dose_unit": "mg"})):
+        events.append(kfx.data_root, "pa", "desktop", events.new(k, f"2025-01-01T09:00:0{sec}Z", item_id=ITEM, **f))
+    rec = {"doc_id": DOC, "source_kind": "digital", "doc_type": "visit_note", "doc_date": "2025-02-01", "pages": 1, "revision": 1,
+           "med_mentions": [{"page": 1, "name_raw": "Omeprazole", "context": "med_list"},
+                            *({"page": 1, "name_raw": "Examplestatin", "dose_raw": d, "context": "med_list"} for d in ("40 mg", "60 mg"))]}
+    (kfx.data_root / "verified" / "pa" / f"{DOC}.json").write_text(json.dumps(rec), encoding="utf-8")
+    run_rebuild(kfx.ctx, kfx.cfg)
+    return kfx
+
+
+def _doses(fx, status):
+    conn = sqlite3.connect(fx.ctx.cache_db)
+    try:
+        return [r[0] for r in conn.execute(
+            "SELECT m.dose_raw FROM reconciliation_items r JOIN record_med_mentions m ON m.id = r.mention_id "
+            "WHERE r.kind = 'dose_mismatch' AND r.status = ? ORDER BY m.id", (status,))]
+    finally:
+        conn.close()
+
+
+def _page_doses(fx):
+    return [r["dose_raw"] for r in reconcile.open_rows(fx.ctx.cache_db, fx.data_root, "pa") if r["kind"] == "dose_mismatch"]
+
+
+def _dismiss(fx, dose, **form):
+    row = next(r for r in reconcile.open_rows(fx.ctx.cache_db, fx.data_root, "pa") if r["dose_raw"] == dose)
+    return medications.act(fx.data_root, "pa", {"action": "reconcile_dismiss", "key": row["key"], "row_key": row["row_key"] or "",
+                                                "reason": "the letter is wrong"} | form, "desktop", cache_db=fx.ctx.cache_db)
+
+
+def test_a_medication_answer_follows_its_row_through_a_drop_and_a_correction(mfx):
+    assert _page_doses(mfx) == ["40 mg", "60 mg"]
+    _dismiss(mfx, "40 mg")
+    assert _page_doses(mfx) == ["60 mg"]
+    _drop(mfx, "med_mentions", 0)
+    run_rebuild(mfx.ctx, mfx.cfg)
+    assert (_doses(mfx, "resolved"), _doses(mfx, "open"), _page_doses(mfx)) == (["40 mg"], ["60 mg"], ["60 mg"])
+    _correct(mfx, **{"med-0-drop": "on", "med-1-dose_raw": "45 mg"})
+    run_rebuild(mfx.ctx, mfx.cfg)
+    assert (_doses(mfx, "resolved"), _doses(mfx, "open"), _page_doses(mfx)) == (["45 mg"], ["60 mg"], ["60 mg"])
+    first = dump_hash(mfx.ctx.cache_db)
+    run_rebuild(mfx.ctx, mfx.cfg)
+    assert dump_hash(mfx.ctx.cache_db) == first
+
+
+def test_a_medication_answer_made_on_a_cache_older_than_a_correction_finds_its_row(mfx):
+    _correct(mfx, **{"med-0-drop": "on"})
+    _dismiss(mfx, "40 mg")  # at position 1 in this cache, where the corrected document has 60 mg
+    run_rebuild(mfx.ctx, mfx.cfg)
+    assert (_doses(mfx, "resolved"), _page_doses(mfx)) == (["40 mg"], ["60 mg"])
+
+
+def test_a_medication_answer_by_position_applies_as_before_and_holds_rows_in_place(mfx):
+    events.append(mfx.data_root, "pa", "desktop", events.new(reconcile.ANSWERED, "2025-03-01T12:00:00Z", key=f"dose_mismatch:{DOC}:1:{ITEM}",
+                                                               action="dismiss", reason="x"))
+    run_rebuild(mfx.ctx, mfx.cfg)
+    assert (_doses(mfx, "resolved"), _page_doses(mfx)) == (["40 mg"], ["60 mg"])
+    with pytest.raises(UserError, match="1 medication answer"):
+        _drop(mfx, "med_mentions", 0)
+
+
+def test_the_medications_page_sends_the_key_and_a_form_from_before_the_rows_moved_is_refused(mfx):
+    """The 40 mg form was shown at position 1; after a drop and a rebuild that position holds 60 mg."""
+    client = TestClient(create_app(ServeState(ctx=mfx.ctx, port=PORT, mode="fixtures")), base_url=ORIGIN, follow_redirects=False)
+    page = client.get("/medications").text
+    key = f"dose_mismatch:{DOC}:1:{ITEM}"
+    (row_key,) = re.findall(rf'name="key" value="{key}"><input type="hidden" name="row_key" value="([^"]+)"', page)
+    _drop(mfx, "med_mentions", 0)
+    run_rebuild(mfx.ctx, mfx.cfg)
+    form = {"action": "reconcile_dismiss", "key": key, "reason": "x"}
+    for sent in ({"row_key": row_key}, {}):  # {}: a form from before row keys
+        r = client.post("/medications/pa", data=form | sent, headers=POST)
+        assert r.status_code == 422 and "no longer open" in r.text
+    assert events.read(mfx.data_root, (reconcile.ANSWERED,)) == []
+
+
+def test_a_medication_form_from_another_row_or_an_old_cache_is_refused(mfx):
+    with pytest.raises(UserError, match="no longer open"):
+        _dismiss(mfx, "40 mg", row_key=f"1.{'0' * 16}.0")
+    conn = sqlite3.connect(mfx.ctx.cache_db)
+    conn.execute("DROP TABLE row_keys")
+    conn.commit()
+    conn.close()
+    with pytest.raises(UserError, match="run `uv run diagnoser rebuild`"):
+        _dismiss(mfx, "40 mg")
+    assert events.read(mfx.data_root, (reconcile.ANSWERED,)) == []
+
+
+# ---- decisions whose row key can't be traced -----------------------------------------------------------------
+
+
+def _break_the_chain(fx, **changes):
+    """Correct the document, then lose the correction's event, as when it isn't synced yet or came from older code."""
+    _correct(fx, **changes)
+    for path in (fx.data_root / "events" / "pa").rglob("*.jsonl"):
+        kept = [line for line in path.read_text(encoding="utf-8").splitlines() if json.loads(line)["kind"] != rowkey.REVISED]
+        path.write_text("".join(line + "\n" for line in kept), encoding="utf-8")
+
+
+def _untraced(fx):
+    return run_rebuild(fx.ctx, fx.cfg)[0]["decisions_untraced"]
+
+
+def test_the_rebuild_summary_counts_a_drop_that_cannot_be_traced(kfx, run):
+    _drop(kfx, "lab_results", 2)
+    assert _untraced(kfx) == 0
+    _break_the_chain(kfx, **{"lab-0-value_raw": "1.5"})
+    assert _untraced(kfx) == 1 and _labs(kfx) == ["Alpha", "Beta", "Gamma"]  # the dropped row is back
+    confirm_settings(kfx)
+    code, out, _ = run(kfx.ctx, "rebuild")
+    assert code == 0 and "1 decision(s) on a row that can't be found" in out
+    _drop(kfx, "lab_results", 2)  # the owner drops it again: nothing is left to say
+    assert _untraced(kfx) == 0 and _labs(kfx) == ["Alpha", "Beta"]
+    code, out, _ = run(kfx.ctx, "rebuild")
+    assert code == 0 and "can't be found" not in out
+
+
+def test_a_decision_on_a_row_a_correction_or_a_page_drop_took_away_is_not_counted(kfx):
+    _close(kfx, 0)
+    _close(kfx, 3)
+    _correct(kfx, **{"fu-0-drop": "on"})
+    for row in (0, 1, 2):
+        _drop(kfx, "follow_ups", row)  # every row of the table is gone from the cache
+    assert _untraced(kfx) == 0
+
+
+def test_a_restore_that_cannot_be_traced_counts_only_while_a_drop_still_applies(kfx):
+    _drop(kfx, "lab_results", 2)
+    _drop(kfx, "lab_results", 2, "restore")
+    _break_the_chain(kfx, **{"lab-0-value_raw": "1.5"})
+    assert _untraced(kfx) == 0  # neither applies, so the row is there as the owner left it
+    _drop(kfx, "lab_results", 0)
+    _drop(kfx, "lab_results", 2)
+    _drop(kfx, "lab_results", 2, "restore")
+    _break_the_chain(kfx, **{"lab-1-value_raw": "2.5"})
+    assert _untraced(kfx) == 1 and _labs(kfx) == ["Alpha", "Beta", "Gamma"]  # only the drop of the first row is missed
+
+
+def test_a_lost_restore_of_a_drop_by_position_is_counted(kfx):
+    _by_position(kfx, rowdrop.KIND, table="lab_results", row=2, status="dropped")
+    _drop(kfx, "lab_results", 2, "restore")
+    assert _untraced(kfx) == 0 and _labs(kfx) == ["Alpha", "Beta", "Gamma"]
+    _break_the_chain(kfx, **{"lab-0-value_raw": "1.5"})
+    assert _untraced(kfx) == 1 and _labs(kfx) == ["Alpha", "Beta"]
+
+
+def test_a_lost_restore_made_after_an_edit_of_the_dropped_row_is_counted(kfx):
+    path = review.verified_path(kfx.data_root, "pa", DOC)
+    first = path.read_bytes()
+    _drop(kfx, "lab_results", 0)
+    rec = json.loads(first)
+    rec["revision"] = 2
+    rec["lab_results"][0]["value_raw"] = "1.5"
+    path.write_text(json.dumps(rec), encoding="utf-8")
+    key = rowkey.keys(rec, "lab_results")[0]
+    path.write_bytes(first)  # the event is synced before the corrected file
+    events.append(kfx.data_root, "pa", "laptop", events.new(
+        rowdrop.KIND, "2099-01-01T00:00:00Z", doc_id=DOC, table="lab_results", row=0, row_key=key, status="restored"))
+    assert _untraced(kfx) == 1 and _labs(kfx) == ["Beta", "Gamma"]
+
+
+def test_events_rebuild_ignores_are_not_counted_and_never_stop_it(kfx):
+    rec = json.loads(review.verified_path(kfx.data_root, "pa", DOC).read_text(encoding="utf-8"))
+    gone = f"9-{'0' * 8}.{rowkey.prints(rec['lab_results'])[0]}"
+    for kind, f in ((rowdrop.KIND, {"table": "lab_results", "status": "bogus"}), (rowdrop.KIND, {"table": "nope", "status": "dropped"}),
+                    (followups.KIND, {"status": "bogus"}), (reconcile.ANSWERED, {"key": f"dose_mismatch:{DOC}:0:x", "action": "bogus"}),
+                    (reconcile.ANSWERED, {"key": 3, "action": "dismiss"}),
+                    ("dedup_override", {"decision": "separate", "a": {"doc_id": DOC, "row": 0, "row_key": gone}, "b": None}),
+                    ("dedup_override", {"decision": "separate", "a": {"doc_id": DOC, "row": 0, "row_key": gone},
+                                        "b": {"doc_id": "ef" * 8, "row": 0, "row_key": gone}})):
+        _by_position(kfx, kind, row=0, row_key=gone, **f)
+    assert _untraced(kfx) == 0
+
+
+def test_every_kind_of_decision_is_counted_once_and_only_in_its_own_profile(lfx):
+    _separate(lfx, A1C[0])
+    rec = json.loads(review.verified_path(lfx.data_root, "pa", DOC).read_text(encoding="utf-8"))
+    rec["follow_ups"] = [{"page": 1, "text": CALL}]
+    rec["med_mentions"] = [{"page": 1, "name_raw": "Examplestatin", "context": "med_list"}]
+    gone = {t: rowkey.keys(rec, t)[0] for t in ("follow_ups", "med_mentions")}  # keys of a version the file never was
+    for profile in ("pa", "pb"):
+        for kind, f in ((followups.KIND, {"doc_id": DOC, "row": 0, "row_key": gone["follow_ups"], "status": "closed"}),
+                        (reconcile.ANSWERED, {"key": f"dose_mismatch:{DOC}:0:it-00000000000000a1", "action": "dismiss", "row_key": gone["med_mentions"]}),
+                        (reconcile.ANSWERED, {"key": "unlogged_mention:pa:omeprazole", "action": "dismiss"}),
+                        (followups.KIND, {"doc_id": DOC, "row": 0, "status": "closed"}),
+                        (followups.KIND, {"doc_id": "ef" * 8, "row": 0, "row_key": gone["follow_ups"], "status": "closed"})):
+            events.append(lfx.data_root, profile, "desktop", events.new(kind, "2025-03-01T12:00:00Z", **f))
+    assert _untraced(lfx) == 2
+    _break_the_chain(lfx, **{"lab-1-ref_text": "4.0-5.6"})
+    assert _untraced(lfx) == 3  # and the de-dup decision, whose other side still traces
+
+
+def test_a_decision_made_again_stays_cleared_when_a_known_correction_then_edits_or_drops_its_row(kfx):
+    _drop(kfx, "lab_results", 2)
+    _close(kfx, 0)
+    _break_the_chain(kfx, **{"lab-0-value_raw": "1.5"})
+    assert _untraced(kfx) == 2
+    _drop(kfx, "lab_results", 2)
+    _close(kfx, 0)
+    assert _untraced(kfx) == 0
+    _correct(kfx, **{"lab-2-value_raw": "3.5", "fu-0-drop": "on"})
+    assert _untraced(kfx) == 0 and _labs(kfx) == ["Alpha", "Beta"]
+
+
+def test_a_dedup_pair_that_lost_its_other_row_is_not_counted(lfx):
+    _separate(lfx, A1C[0])
+    _break_the_chain(lfx, **{"lab-0-value_raw": "8"})
+    assert _untraced(lfx) == 1
+    _separate(lfx, A1C[0])
+    assert _untraced(lfx) == 0
+    ev = [e for _, e in events.read(lfx.data_root, ("dedup_override",), "pa")][0]
+    other = next(s for s in (ev["a"], ev["b"]) if s["doc_id"] != DOC)
+    rowdrop.act(lfx.data_root, "pa", other["doc_id"], {"action": "drop", "table": "lab_results", "row": str(other["row"])}, "desktop")
+    assert _untraced(lfx) == 0

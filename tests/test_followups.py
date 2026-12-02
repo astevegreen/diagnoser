@@ -128,6 +128,26 @@ def test_the_last_event_wins(tfx):
     assert _row(tfx, LIPID)[0] == "closed"
 
 
+def _write(fx, profile, machine, ev):
+    folder = fx.data_root / "events" / profile / "2026-11"
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / f"{machine}-2026-11-30.jsonl").write_text(json.dumps(ev) + "\n", encoding="utf-8")
+
+
+@pytest.mark.parametrize("keyed", [True, False])
+def test_an_event_under_another_profile_changes_nothing(tfx, keyed):
+    conn = trends.open_cache(tfx.ctx.cache_db)
+    key = followups.rowkey.by_position(conn, "follow_ups")[LIPID, 0]
+    conn.close()
+    ev = followups.events.new("follow_up_closed", "2026-11-30T12:00:00Z", doc_id=LIPID, row=0, status="closed", **({"row_key": key} if keyed else {}))
+    _write(tfx, "pb", "desktop", ev)
+    counts, _ = run_rebuild(tfx.ctx, tfx.cfg)
+    assert counts["follow_ups_closed"] == 0 and _row(tfx, LIPID)[0] == "open"
+    _write(tfx, "pa", "desktop", ev)
+    run_rebuild(tfx.ctx, tfx.cfg)
+    assert _row(tfx, LIPID)[0] == "closed"  # the same event in its own profile's folder counts
+
+
 def test_a_follow_up_already_closed_cannot_be_closed_again(tfx):
     c = _client(tfx)
     assert c.post("/trends/pa/follow-up", data={"doc_id": LIPID, "row": "0", "status": "closed"}, headers=POST).status_code == 303

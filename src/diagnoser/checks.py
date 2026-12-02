@@ -27,21 +27,25 @@ from dataclasses import dataclass
 
 from diagnoser.ocr import Word
 
-# A number as labs print it: "250,000" and "1,234.5" group thousands; "0,98" is a decimal comma; ".62" is 0.62.
-_THOUSANDS = r"\d{1,3}(?:,\d{3})+(?:\.\d+)?"
+# A number as labs print it: "250,000" and "1,234.5" group thousands; "0,98" and "0,125" have a decimal comma; ".62" is 0.62.
+_THOUSANDS = r"[1-9]\d{0,2}(?:,\d{3})+(?:\.\d+)?"
 _BODY = rf"{_THOUSANDS}|\d+(?:[.,]\d+)?|\.\d+"
 _NUM = re.compile(rf"[<>≤≥]?(?:{_BODY})")
 _PUNCT = ".,:;"
 
-# The units a two-sided range may end in: "%", "mg/dL", "fL", "/HPF", "x10^3/uL". Any other ending ("fasting", "M",
+# The units a range may end in: "%", "mg/dL", "fL", "/HPF", "x10^3/uL". Any other ending ("fasting", "deficient", "M",
 # "male/adult") may make the range conditional, and a bare number ("450 103/uL", a flattened 10^3) its scale: not read.
 _TIMES = r"(?:[x×]\s*)?10(?:\^|\*|e)\d+"
-_OF = rf"(?:{_TIMES}|(?:mc|[munpfdkµμ])?(?:g|mol|iu|u|eq|osm|l)|k|m|thous(?:and)?|mill(?:ion)?|cells|copies|cfu|mm)"
-_PER = r"(?:[dcmunfµμ]?l|mm3|cumm|hpf|lpf|hr?|24\s*hr?|min|sec|d(?:ay)?|[mk]?g|m?mol|1\.73\s*m(?:\^?2|²))"
-_UNIT = rf"(?:%|fl|pg|sec(?:onds?)?|mmhg|ratio|{_TIMES}|{_OF}?(?:/{_PER})+)"
+_OF = (rf"(?:{_TIMES}|(?:mc|[munpfdkµμ])?(?:g|mol|iu|u|eq|osm|l)|k|m|thou(?:s(?:and)?)?|mill(?:ion)?|cells|"
+       r"(?:log\s+)?copies|cfu|mm|units?|eu|kua|[wr]bc)")
+_PER = r"(?:[dcmunfµμ]?l|mm3|cumm|hpf|lpf|hr?|24\s*h(?:rs?)?|min|sec|d(?:ay)?|[mk]?g|m?mol|1\.73(?:\s*(?:m(?:\^?2|²)|sq\.?\s*m))?)"
+_UNIT = (rf"(?:%(?:\s*(?:of\s+)?(?:total\s+)?(?:hgb|hb|hemoglobin))?|fl|pg|sec(?:onds?)?|mm\s?hg|ratio|index|units?|u|ai|[gma]pl|s/co|{_TIMES}|"
+         rf"{_OF}?(?:/{_PER})+(?:\s+(?:creat(?:inine)?|cr|feu|ddu))?)")
 _WHOLE = rf"((?:{_BODY})(?![.,]?\d))"
-_BETWEEN = re.compile(rf"{_WHOLE}\s*[-–]\s*{_WHOLE}[)\]]?(?:\s+|(?!\d)){_UNIT}", re.IGNORECASE)
-_BEYOND = re.compile(rf"[<>≤≥]\D*?{_WHOLE}(?!\s+\d(?!0[\^*e]\d))", re.IGNORECASE)
+_END = rf"(?:[)\]]?(?:\s+|(?!\d)){_UNIT})?(?:\s*[(\[]?calc(?:ulated)?)?"
+_BETWEEN = re.compile(rf"{_WHOLE}\s*[-–]\s*{_WHOLE}{_END}", re.IGNORECASE)
+_BEYOND = re.compile(rf"[<>≤≥]\s*(?:(?:/?\s*=|or\s*=|or\s+equal\s+to)\s*)?{_WHOLE}{_END}", re.IGNORECASE)
+_SPACED = re.compile(r"(?<![\d.,])\d{1,3}(?:\s(?!10)\d{3})+(?!\d)")  # "150 000", but not "450 103"
 
 
 @dataclass(frozen=True)
@@ -107,13 +111,18 @@ def comparator(text: str | None) -> str | None:
 
 def parse_range(text: str | None) -> tuple[float | None, float | None]:
     """`4.0-5.6` and `4.0-5.6 %` -> (4.0, 5.6); `<100` -> (None, 100); `>60` -> (60, None)."""
-    t = re.sub(r"\s*/\s*", "/", (text or "").strip().rstrip(".").strip("()[]").strip())
+    t = re.sub(r"\s+", " ", text or "").strip().rstrip(".").strip("()[]").strip()
+    t = re.sub(r" ?/ ?", "/", t)
+    t = _SPACED.sub(lambda m: re.sub(r"\s", "", m[0]), t)
+    if re.search(r"(?<![\d.,])(?:\d+,\d\d?|0,\d+)(?![\d,])", t) and re.search(rf"(?<![\d.,])(?:{_THOUSANDS})(?!\d)", t):
+        return None, None  # "0,500-1,000": a decimal comma beside a number that looks like thousands
     if t[:1] and t[0] in "<>≤≥":
-        m = re.fullmatch(rf"[<>≤≥]=?{_WHOLE}", t.replace(" ", "")) or _BEYOND.match(t)
+        m = _BEYOND.fullmatch(t)
         bound = to_number(m.group(1)) if m else None
         return (None, bound) if t[0] in "<≤" else (bound, None)
-    m = re.fullmatch(rf"{_WHOLE}[-–]{_WHOLE}", t.replace(" ", "")) or _BETWEEN.fullmatch(t)
-    return (to_number(m.group(1)), to_number(m.group(2))) if m else (None, None)
+    m = _BETWEEN.fullmatch(t)
+    low, high = (to_number(m.group(1)), to_number(m.group(2))) if m else (None, None)
+    return (low, high) if m and low <= high else (None, None)
 
 
 def _on_strict_bound(lab: dict, low: float | None, high: float | None, flag: str) -> bool:
@@ -212,13 +221,17 @@ def check_lab_rows(lab_rows: list[dict], words_by_page: dict[int, list[Word]]) -
 
 def range_flag(value: str | None, low: float | None, high: float | None) -> str | None:
     """H or L when the value falls outside the bounds; None inside, or when it can't tell."""
-    if not is_number(value):
-        return None
-    num, comp = to_number(value), comparator(value)
+    return outside(to_number(value), comparator(value), low, high) if is_number(value) else None
+
+
+def outside(num: float, comp: str | None, low: float | None, high: float | None) -> str | None:
+    """H or L when a result of `num`, with its comparator, must be outside the bounds; None inside, or when it can't tell."""
     if comp in (">", ">="):  # the result is at least num: only ever provably high
         return "H" if high is not None and (num > high or (num == high and comp == ">")) else None
     if comp in ("<", "<="):  # the result is at most num: only ever provably low
         return "L" if low is not None and (num <= low if comp == "<" else num < low) else None
+    if comp:  # a FHIR comparator this code doesn't know
+        return None
     if high is not None and num > high:
         return "H"
     if low is not None and num < low:

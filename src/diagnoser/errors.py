@@ -7,6 +7,7 @@ printed redacted; full tracebacks go to `.local/logs/`.
 
 from __future__ import annotations
 
+import itertools
 import re
 import traceback
 from datetime import datetime, timezone
@@ -65,7 +66,13 @@ def log_exception(logs_dir: Path, exc: BaseException) -> str:
     """Write the full traceback to the logs folder; return the log's file name."""
     logs_dir.mkdir(parents=True, exist_ok=True)
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
-    name = f"error-{stamp}.log"
     text = "".join(traceback.format_exception(type(exc), exc, exc.__traceback__))
-    (logs_dir / name).write_text(text, encoding="utf-8", errors="backslashreplace")  # a file name can hold a lone surrogate
+    for n in itertools.count():  # Windows' clock can give two errors one stamp
+        name = f"error-{stamp}{f'-{n}' if n else ''}.log"
+        try:
+            with open(logs_dir / name, "x", encoding="utf-8", errors="backslashreplace") as fh:  # a file name can hold a lone surrogate
+                fh.write(text)
+            break
+        except FileExistsError:
+            continue
     return name

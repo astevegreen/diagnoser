@@ -15,12 +15,14 @@ events are loaded. Files stay the source of truth; nothing here writes them.
    comparator is never touched: `<0.5` stays `<`.
 3. **De-duplication:** two rows are the same result when their profile, code,
    collection day and comparator match and `value_std` is equal within the
-   rounding of the less precise one. The canonical copy is the vendor's lab
+   rounding of the less precise one (a FHIR value has none: JSON may write 2.0
+   as 2, so its digits don't say). The canonical copy is the vendor's lab
    report, then FHIR, then a summary (a visit note, a letter); the others get
    `duplicate_of`. The owner's `dedup_override` events, made on the page, win:
-   `separate` keeps two rows apart, `same` joins them with `a` canonical.
-   Rows are named in events by document and position, `{"doc_id", "row"}`,
-   because cache ids change on every rebuild.
+   `separate` keeps two rows apart, `same` joins them with `a` canonical
+   while both have the same LOINC code.
+   Rows are named in events by document and row key (rowkey.py), because
+   cache ids change on every rebuild; older events name them by position.
 
 Output is counts only.
 """
@@ -32,6 +34,7 @@ import re
 import sqlite3
 from pathlib import Path
 
+from diagnoser import rowkey
 from diagnoser.errors import UserError
 
 MAP_PATH = ("mappings", "loinc_map.json")
@@ -137,6 +140,8 @@ def _same_value(a: sqlite3.Row, b: sqlite3.Row) -> bool:
     """Equal within the rounding of the less precise reading (5.4 and 5.40, 0.98 and 1.0), in standard units."""
 
     def half_step(r: sqlite3.Row) -> float:
+        if r["source_kind"] == "fhir":
+            return 0.0
         got = factor(r["loinc"], r["unit_raw"])
         return 0.5 * 10 ** -_decimals(r["value_raw"], r["value_num"]) * (got[1] if got else 1.0)
 
@@ -151,18 +156,16 @@ def _rank(row: sqlite3.Row) -> int:
     return 2
 
 
-def _overrides(conn: sqlite3.Connection) -> dict[frozenset, tuple[str, tuple[str, int]]]:
-    """The owner's last word on each pair: frozenset of (doc_id, row) -> (decision, canonical)."""
-    out: dict[frozenset, tuple[str, tuple[str, int]]] = {}
-    rows = conn.execute("SELECT payload FROM events WHERE kind = 'dedup_override' ORDER BY ts, day, machine, seq").fetchall()
-    for (payload,) in rows:
+def _overrides(conn: sqlite3.Connection) -> dict[frozenset, tuple[str, int]]:
+    """The owner's last word on each pair of cached rows: frozenset of ids -> (decision, canonical id)."""
+    out: dict[frozenset, tuple[str, int]] = {}
+    named = rowkey.Resolver(conn, "lab_results")
+    rows = conn.execute(
+        "SELECT profile_id, payload FROM events WHERE kind = 'dedup_override' ORDER BY ts, day, machine, seq, id").fetchall()
+    for pid, payload in rows:
         ev = json.loads(payload)
-        try:
-            a = (str(ev["a"]["doc_id"]), int(ev["a"]["row"]))
-            b = (str(ev["b"]["doc_id"]), int(ev["b"]["row"]))
-        except (KeyError, TypeError, ValueError):
-            continue
-        if ev.get("decision") in ("separate", "same") and a != b:
+        a, b = (named.row_id(ev[side], pid) if isinstance(ev.get(side), dict) else None for side in ("a", "b"))
+        if ev.get("decision") in ("separate", "same") and a is not None and b is not None and a != b:
             key = frozenset((a, b))
             out.pop(key, None)  # re-inserted, so the dict's order is the order of each pair's last word
             out[key] = (ev["decision"], a)
@@ -215,9 +218,9 @@ def _dedup(conn: sqlite3.Connection) -> int:
     finally:
         conn.row_factory = before
     overrides = _overrides(conn)
-    ref = {(r["doc_id"], r["row"]): r for r in rows}
-    apart = [tuple(ref[p]["id"] for p in pair) for pair, (d, _) in overrides.items() if d == "separate" and all(p in ref for p in pair)]
+    apart = [tuple(pair) for pair, (d, _) in overrides.items() if d == "separate"]
 
+    code = {r["id"]: r["loinc"] for r in rows}
     parent = {r["id"]: r["id"] for r in rows}
     members = {r["id"]: {r["id"]} for r in rows}
 
@@ -241,10 +244,9 @@ def _dedup(conn: sqlite3.Connection) -> int:
 
     chosen: list[int] = []  # canonical ids the owner named, in event order
     for pair, (decision, canonical) in overrides.items():
-        if decision == "same" and all(p in ref for p in pair):
-            a, b = (ref[p]["id"] for p in pair)
-            if join(a, b):
-                chosen.append(ref[canonical]["id"])
+        # Only while both have one code (a correction or the LOINC map can change it): else one hides behind another test.
+        if decision == "same" and code[canonical] and len({code[i] for i in pair}) == 1 and join(*pair):
+            chosen.append(canonical)
 
     groups: dict[tuple, list[sqlite3.Row]] = {}
     for r in rows:
