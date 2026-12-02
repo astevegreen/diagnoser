@@ -511,6 +511,87 @@ def test_the_brief_prints_to_one_page_with_edge(bfx):
         assert doc.page_count == 1 + n["appended"]
         first = doc[0].get_text()
     assert brief.TITLES["open_loops"] in first and "more not shown" in first
+    data = json.loads((path.parent / brief.INPUT).read_text(encoding="utf-8"))
+    flat = "".join(first.split())
+    for r in data["sections"]["medications"]["rows"]:  # printed whole, wrapped or not
+        assert "".join(r["dose"].split()) in flat and "".join(r["name"].split()) in flat
+
+
+LONG_DOSE = "with food, half in the morning and half in the evening, skipped on travel days; " * 2 + "END OF DOSE"
+
+
+def _long_doses(fx, n=12):
+    for i in range(n):
+        item = f"it-{i + 100:016x}"
+        _ev(fx, regimen.ADDED, f"2026-01-03T09:{i:02d}:00Z", item_id=item, name=f"Aaa item {i}", item_kind="supplement")
+        _ev(fx, regimen.STARTED, f"2026-01-03T10:{i:02d}:00Z", item_id=item, date="2021", precision="year", dose_amount=i + 1,
+            dose_unit="drop", frequency={"per_day": 2, "text": LONG_DOSE})
+    run_rebuild(fx.ctx, fx.cfg)
+
+
+@pytest.mark.skipif(brief.find_edge() is None, reason="Microsoft Edge isn't installed, so the PDF can't be printed here")
+def test_long_doses_wrap_and_the_brief_stays_one_page_with_edge(bfx):
+    _stuff(bfx)
+    _long_doses(bfx)
+    _later_tables(bfx, n=8)
+    path, n = brief.render(bfx.cfg, bfx.ctx.cache_db, "pa", TODAY)
+    assert n["brief_pages"] == 1
+    with pymupdf.open(path) as doc:
+        flat = "".join(doc[0].get_text().split())
+    rows = json.loads((path.parent / brief.INPUT).read_text(encoding="utf-8"))["sections"]["medications"]["rows"]
+    assert rows and flat.count("ENDOFDOSE") == len(rows)
+    assert all("".join(r["dose"].split()) in flat for r in rows)
+
+
+def test_only_a_medications_name_and_dose_wrap(bfx):
+    _long_doses(bfx, n=1)
+    html = brief.render_html(_assemble(bfx))
+    assert f'<td class="full">1 drop twice a day, {LONG_DOSE}</td>' in html and '<td class="full">Aaa item 0</td>' in html
+    assert html.count('class="full"') == 2 * len(_assemble(bfx)["sections"]["medications"]["rows"])
+
+
+def _pages_pdf(counts, sizes):
+    """Stands in for Edge, printing the next number of pages in `counts` each time and noting the type size."""
+    import re
+
+    left = list(counts)
+
+    def fake(html_path, pdf_path, edge=None, timeout=None):
+        sizes.append(re.search(r"font: ([\d.]+)pt/1.2", html_path.read_text(encoding="utf-8")).group(1))
+        with pymupdf.open() as doc:
+            for _ in range(left.pop(0)):
+                doc.new_page()
+            doc.save(pdf_path)
+
+    return fake
+
+
+def test_render_tightens_until_one_page(bfx, monkeypatch):
+    _verified(bfx, "e000000000000001", lab_results=[_lab(f"Enzyme {i:02d}", 500, 30, 400) for i in range(9)])
+    run_rebuild(bfx.ctx, bfx.cfg)
+    sizes = []
+    monkeypatch.setattr(brief, "html_to_pdf", _pages_pdf([2, 2, 2, 1], sizes))
+    path, n = brief.render(bfx.cfg, bfx.ctx.cache_db, "pa", TODAY)
+    assert sizes == ["8", "7.5", "7", "7"] and n["brief_pages"] == 1
+    labs = json.loads((path.parent / brief.INPUT).read_text(encoding="utf-8"))["sections"]["labs"]
+    assert (len(labs["rows"]), labs["more"]) == (6, 4)  # the saved input is what was printed, the rest counted
+    assert n["labs"] == 10 and {p.name for p in path.parent.iterdir()} == {"brief.pdf", "brief.html", "brief.json"}
+
+
+def test_a_brief_no_step_fits_stays_whole_and_says_so(bfx, monkeypatch):
+    sizes = []
+    monkeypatch.setattr(brief, "html_to_pdf", _pages_pdf([2] * len(brief.FITS), sizes))
+    _, n = brief.render(bfx.cfg, bfx.ctx.cache_db, "pa", TODAY)
+    assert n["brief_pages"] == 2 and len(sizes) == len(brief.FITS)
+    assert "2 brief page(s)" in brief.summary("pa", n)
+
+
+def test_medications_are_the_last_to_lose_rows():
+    caps = [brief.LIMITS | extra for _, extra in brief.FITS]
+    for key in brief.LIMITS:
+        assert [c[key] for c in caps] == sorted((c[key] for c in caps), reverse=True)
+    cut = [c for c in caps if c["medications"] < brief.LIMITS["medications"]]
+    assert cut and all(c[k] == brief._FEWEST[k] for c in cut for k in brief._FEWEST)
 
 
 # ---- the CLI ----------------------------------------------------------------------------
