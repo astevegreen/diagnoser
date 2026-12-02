@@ -7,7 +7,7 @@ import pymupdf
 import pytest
 from conftest import confirm_settings
 
-from diagnoser import brief, events, regimen, trends
+from diagnoser import brief, brief_agent, events, regimen, trends
 from diagnoser.errors import UserError
 from diagnoser.fixtures import write_demo_history
 from diagnoser.inventory import sha256_file
@@ -228,7 +228,7 @@ def test_render_reads_closures_from_the_event_files(bfx, monkeypatch):
 
 
 def test_an_unknown_or_malformed_profile_is_refused(bfx):
-    with pytest.raises(UserError, match="no profile zz"):
+    with pytest.raises(UserError, match="no profile with that token"):
         _assemble(bfx, "zz")
     with pytest.raises(UserError, match="profile token"):
         brief.export_dir(bfx.data_root, "../pa", TODAY)
@@ -505,6 +505,7 @@ def test_the_brief_prints_to_one_page_with_edge(bfx):
     _stuff(bfx)
     run_rebuild(bfx.ctx, bfx.cfg)
     _later_tables(bfx, n=8)
+    brief_agent.draft(bfx.data_root, bfx.ctx.cache_db, "pa", [("Is it worth asking " * 12)[:195] + f" {i}?" for i in range(5)], TODAY)
     path, n = brief.render(bfx.cfg, bfx.ctx.cache_db, "pa", TODAY)
     assert n["brief_pages"] == 1
     with pymupdf.open(path) as doc:

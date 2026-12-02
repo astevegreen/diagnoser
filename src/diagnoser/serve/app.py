@@ -500,7 +500,7 @@ def create_app(state: ServeState) -> FastAPI:
             chosen = profile if profile in tokens else (tokens[0] if tokens else "")
             model = {"tests": [], "timeline": [], "follow_ups": []}
             if chosen:
-                closed = followups.closed_in_files(cfg.data_root, chosen) if cfg is not None and cfg.data_root else set()
+                closed = followups.closed_in_files(cfg.data_root, chosen, conn) if cfg is not None and cfg.data_root else set()
                 fus = trends.open_follow_ups(conn, chosen, closed)
                 for f in fus:
                     f["later"] = followups.later_documents(conn, chosen, f["doc_id"])
@@ -735,8 +735,13 @@ def create_app(state: ServeState) -> FastAPI:
             return _render("phone.html", 422, mode=state.mode, message=None, error=reason, **_phone_model(cfg, profile))
         return RedirectResponse(f"/phone?profile={profile}&msg={msg}", status_code=303)
 
-    from diagnoser.serve import timelines
+    from diagnoser.serve.share import share_router
 
+    app.include_router(share_router(state, _render, _load))
+
+    from diagnoser.serve import briefs, timelines
+
+    app.include_router(briefs.router(state))
     app.include_router(timelines.router(state))
 
     @app.get("/static/plotly-{digest}.min.js")

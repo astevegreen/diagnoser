@@ -27,6 +27,7 @@
       <td>{% if not reopened %}<form method="post" class="inline" action="/review/{{ profile }}/{{ doc_id }}/rows">
         <input type="hidden" name="table" value="{{ t.table }}">
         <input type="hidden" name="row" value="{{ r.i }}">
+        <input type="hidden" name="row_key" value="{{ r.key }}">
         {% if r.dropped %}<button type="submit" name="action" value="restore" class="secondary">Restore</button>{% else %}<button type="submit" name="action" value="drop" class="secondary">Drop</button>{% endif %}
       </form>{% endif %}</td>
     </tr>
