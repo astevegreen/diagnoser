@@ -4,11 +4,11 @@ Identifiers are left out where a field can be dropped; free text that is kept
 (a condition label, a reaction, a note) passes through `Scrubber`, which
 replaces every listed name, identifier, phone, address and email, and each
 part of a listed name, with `[redacted]`. Matching ignores case and Unicode
-normalization form. A listed text with four digits or more also
-matches in its other spellings (`term_pattern`). Regex detectors then catch what the list misses: SSN,
-phone and email shapes, labelled IDs (MRN, Acct, Member ID, Policy), street
-addresses and a state-plus-ZIP. Numbers in lab values are never scrubbed:
-callers pass only free-text fields (PLAN §4.2).
+normalization form, and a listed text with four digits or more also matches
+in its other spellings (`term_pattern`). Regex detectors then catch what the
+list misses: SSN, phone and email shapes, labelled IDs (MRN, Acct, Member ID,
+Policy), street addresses and a state-plus-ZIP. Numbers in lab values are
+never scrubbed: callers pass only free-text fields (PLAN §4.2).
 
 `survivors` is the check after writing: it lists the kinds of known
 identifier or SSN or email shape left in a whole document, without the text.
