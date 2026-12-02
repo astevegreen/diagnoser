@@ -35,12 +35,17 @@ shaped as above. A file that can't be read yet (Drive still syncing it) stays
 in the inbox for the next run.
 
 Items are named by their label on the Form. The name resolves to an item id
-through the profile's own items (the names in its `regimen_item_added` events)
-and then `mappings/aliases.json` (`{"<profile>": {"<alias>": "<item_id>"}}`).
-A name that matches neither, including "Other (type it)", is queued as a
-`phone_unmatched` event with the response's fields; it changes nothing on its
-own. The Phone queue page (`phone_queue.py`) resolves the queue: it saves an
-alias with `save_alias`, the only writer of `aliases.json`.
+through `mappings/aliases.json` (`{"<profile>": {"<alias>": "<item_id>"}}`) and
+then the profile's own items (the names in its `regimen_item_added` events): an
+alias the owner saved by hand wins over an item of the same name, for a queued
+entry and for a later import alike. An alias whose item isn't on the profile's
+log is passed over. A name typed under "Other (type it)" resolves the same way,
+but its entry is checked against the log first: one the replay would skip is
+queued, so the owner sees it. A name that matches neither, or "Other" with none
+typed, is queued as a `phone_unmatched` event with the response's fields; it
+changes nothing on its own. The Phone queue page (`phone_queue.py`) resolves
+the queue, and saves and removes aliases with `save_alias` and `remove_alias`,
+the only writers of `aliases.json`.
 
 De-duplication is by the response ID inside the file, not the file name, so
 Drive's conflict copies (`<id> (1).json`) are de-duplicated too. A response
@@ -211,17 +216,24 @@ class _Items:
 
     def __init__(self, root: Path):
         self.names: dict[str, dict[str, str]] = {}
+        self.on_log: dict[str, set[str]] = {}
         for profile, ev in events.read(root, ("regimen_item_added",)):
             name, item = ev.get("name"), ev.get("item_id")
             if isinstance(name, str) and isinstance(item, str):
-                self.names.setdefault(profile, {})[name.strip().casefold()] = item
+                self.names.setdefault(profile, {})[fold(name)] = item
+                self.on_log.setdefault(profile, set()).add(item)
         self.aliases = load_aliases(root)
 
     def resolve(self, profile: str, name: str) -> str | None:
         key = fold(name)
         if key == OTHER:
             return None
-        return self.names.get(profile, {}).get(key) or self.aliases.get(profile, {}).get(key)
+        return self.alias(profile, name) or self.names.get(profile, {}).get(key)  # an alias is the owner's own answer, so it wins
+
+    def alias(self, profile: str, name: str) -> str | None:
+        """The item on the profile's log that the name is a saved alias of, if any."""
+        saved = self.aliases.get(profile, {}).get(fold(name))
+        return saved if saved in self.on_log.get(profile, ()) else None
 
 
 def _load_json(path: Path):
@@ -246,16 +258,10 @@ def load_aliases(root: Path) -> dict[str, dict[str, str]]:
     return out
 
 
-def save_alias(root: Path, profile: str, name: str, item_id: str) -> bool:
-    """Save one alias under its profile (the owner's action, from the page only); False when it was already saved.
-
-    The file is rewritten whole and atomically, keys folded and sorted, so a second save of the same alias
-    changes nothing. A file that isn't a JSON object of objects is refused rather than overwritten."""
+def _alias_file(root: Path, profile: str) -> tuple[dict, dict[str, str]]:
+    """aliases.json as it is, and the profile's table with folded keys; a file that isn't an object of objects is refused."""
     if not re.fullmatch(PROFILE, profile):
         raise UserError("unknown profile")
-    key = fold(name)
-    if not key or key == OTHER:
-        raise UserError("that name can't be an alias")
     path = root.joinpath(*ALIASES)
     raw: dict = {}
     if path.exists():
@@ -265,17 +271,41 @@ def save_alias(root: Path, profile: str, name: str, item_id: str) -> bool:
             raise UserError("mappings/aliases.json isn't valid JSON, so nothing was saved") from None
     if not isinstance(raw, dict) or not all(isinstance(t, dict) for t in raw.values()):
         raise UserError("mappings/aliases.json isn't shaped as profile -> {alias: item}, so nothing was saved")
-    table = {fold(str(k)): v for k, v in raw.get(profile, {}).items()}
+    return raw, {fold(str(k)): v for k, v in raw.get(profile, {}).items()}
+
+
+def _write_aliases(root: Path, raw: dict, profile: str, table: dict[str, str]) -> None:
+    raw[profile] = dict(sorted(table.items()))
+    atomic_write_text(root.joinpath(*ALIASES), json.dumps(raw, indent=2, sort_keys=True, ensure_ascii=False) + "\n")
+
+
+def save_alias(root: Path, profile: str, name: str, item_id: str) -> bool:
+    """Save one alias under its profile (the owner's action, from the page only); False when it was already saved.
+
+    The file is rewritten whole and atomically, keys folded and sorted, so a second save of the same alias
+    changes nothing. A file that isn't a JSON object of objects is refused rather than overwritten."""
+    key = fold(name)
+    if not key or key == OTHER:
+        raise UserError("that name can't be an alias")
+    raw, table = _alias_file(root, profile)
     if table.get(key) == item_id and len(table) == len(raw.get(profile, {})):
         return False
     table[key] = item_id
-    raw[profile] = dict(sorted(table.items()))
-    atomic_write_text(path, json.dumps(raw, indent=2, sort_keys=True, ensure_ascii=False) + "\n")
+    _write_aliases(root, raw, profile, table)
     return True
 
 
-def to_events(resp: dict, items: _Items) -> list[dict]:
-    """The events one response becomes; raises _Bad."""
+def remove_alias(root: Path, profile: str, name: str) -> bool:
+    """Remove one of the profile's aliases (the owner's action, from the page only); False when it wasn't saved."""
+    raw, table = _alias_file(root, profile)
+    if table.pop(fold(name), None) is None:
+        return False
+    _write_aliases(root, raw, profile, table)
+    return True
+
+
+def to_events(resp: dict, items: _Items, hold: bool = False) -> list[dict]:
+    """The events one response becomes; raises _Bad. With `hold`, a medication change is queued whatever its name matches."""
     a, ts, section = resp.get("answers", {}), resp["submitted_at"], resp["section"]
     day = ts[:10]
     base = {"via": "phone", "response_id": resp["response_id"]}
@@ -308,9 +338,11 @@ def to_events(resp: dict, items: _Items) -> list[dict]:
         fields |= {"reason": _text(a, "reason"), "source": "self"}
     if change == "stop":
         fields |= {"stop_reason": _text(a, "reason"), "side_effect": bool(a.get("side_effect"))}
-    item = items.resolve(resp["profile"], name)
+    if fold(name) == OTHER:
+        name = _text(a, "other") or name
+    item = None if hold else items.resolve(resp["profile"], name)
     if item is None:
-        return [events.new("phone_unmatched", ts, **base, change=change, item_name=_text(a, "other") or name, **fields)]
+        return [events.new("phone_unmatched", ts, **base, change=change, item_name=name, **fields)]
     return [events.new(CHANGES[change], ts, **base, item_id=item, **fields)]
 
 
@@ -350,6 +382,17 @@ def _seen(root: Path) -> set[str]:
     return ids
 
 
+def _fits(root: Path, profile: str, evs: list[dict], machine: str) -> bool:
+    """Whether the replay would take these events and still take every later one."""
+    from diagnoser import phone_queue
+
+    try:
+        phone_queue._fits(root, profile, evs, machine)
+    except UserError:
+        return False
+    return True
+
+
 def run_import(root: Path, machine: str) -> PhoneReport:
     rep = PhoneReport()
     inbox = root / "inbox" / "phone"
@@ -387,6 +430,8 @@ def run_import(root: Path, machine: str) -> PhoneReport:
             continue
         try:
             evs = to_events(resp, items)
+            if evs[0]["kind"] in CHANGES.values() and fold(str(resp["answers"]["item"])) == OTHER and not _fits(root, resp["profile"], evs, machine):
+                evs = to_events(resp, items, hold=True)
         except _Bad as exc:
             rep.quarantined += 1
             rep.problems.append(f"{rid}: quarantined, {exc}")
@@ -397,7 +442,7 @@ def run_import(root: Path, machine: str) -> PhoneReport:
         rep.events += len(evs)
         if any(ev["kind"] == "phone_unmatched" for ev in evs):
             rep.queued += 1
-            rep.problems.append(f"{rid}: an item matched no log entry or alias; queued")
+            rep.problems.append(f"{rid}: an item matched no log entry or alias, or a typed entry doesn't fit the log; queued")
         rep.imported += 1
         seen.add(rid)
         _archive(path, root / "imports" / "phone" / month, rid)
