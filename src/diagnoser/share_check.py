@@ -56,7 +56,7 @@ SOFT = frozenset({HEALTH, HEALTH_WORD, NAME_PART, RAW_NAME})
 
 _MAGIC = (b"%PDF-", b"SQLite format 3\0", b"age-encryption.org/v1", b"-----BEGIN AGE ENCRYPTED FILE-----")
 _SEP = r"(?:%20|[\W_]){0,3}"
-_DIGIT_SEP = r"[ 	().,:+-/]{0,2}"
+_DIGIT_SEP = r"[ \t().,:+/-]{0,2}"
 
 
 @dataclass(frozen=True)

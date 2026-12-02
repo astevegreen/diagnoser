@@ -88,7 +88,7 @@ def test_identifiers_only_in_profiles_toml_fail(share):
     toml = share.fx.data_root / "private" / "profiles.toml"
     text = toml.read_text(encoding="utf-8")
     toml.write_text(text.replace("[profiles.pa]", '[profiles.pa]\nbrief_name = "Thessaly Vorn"\nbirth_date = 1979-04-07', 1), encoding="utf-8")
-    share.commit({"a.md": "Thessaly Vorn\n", "b.md": "born April 7, 1979\n", "c.md": "04/07/1979\n", "d.md": "1979-04-07\n"})
+    share.commit({"a.md": "Thessaly Vorn\n", "b.md": "born April 7, 1979\n", "c.md": "04/07/1979\n", "d.md": "1979-04-07\n", "e.md": "Apr 7, 1979"})
     assert {h.path for h in share.check().hard} == {"a.md", "b.md", "c.md", "d.md", "e.md"}
 
 
