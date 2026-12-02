@@ -1,0 +1,213 @@
+"""The Garmin page and its chart (PLAN §6 M2b): weekly volume, distance and pace, then HRV and load.
+
+Read from the cache, for one profile: `garmin_weekly` (per ISO week and activity type) and the Garmin rows of
+`biometrics_daily`. Nothing is written and nothing is interpreted: a pace is the time over the distance of the
+week's activities that have both, and the acute and chronic loads and their ratio are Garmin's own numbers.
+
+- **The page** (script-free) is the table: the latest `WEEKS_SHOWN` weeks, newest first, a row per type; then the
+  same weeks' HRV (the mean of the nights that have one, and how many) and the load as of the week's last day
+  that has one. A missing value is a dash, never a zero.
+- **The chart** holds every week. The three types with the most recorded time keep a colour of their own, the rest
+  are "other types"; a tie goes by name, so the colours are the same on every open. Pace is drawn per type and
+  not for "other types", whose paces aren't comparable. A week without activities has no bar.
+"""
+
+from __future__ import annotations
+
+import sqlite3
+from datetime import date, timedelta
+
+from diagnoser import trends
+from diagnoser.garmin import SOURCE, iso_week
+from diagnoser.issue_timeline import _rows, dark_axes, monday
+
+WEEKS_SHOWN = 26
+_COLOURS = ("#338ced", "#e76624", "#00a888")  # distinct in both themes and for colour-blind readers
+_OTHER, OTHER = "#7d8fa8", "other types"
+
+_WEEKLY = """
+SELECT w.iso_week, w.activity_type, w.activities, w.duration_s, w.distance_m, w.pace_s_per_km, w.training_load
+FROM garmin_weekly w JOIN profiles p USING (profile_id)
+WHERE p.token = ? ORDER BY w.iso_week DESC, w.activity_type
+"""
+_DAILY = """
+SELECT b.date, b.metric, b.value FROM biometrics_daily b JOIN profiles p USING (profile_id)
+WHERE p.token = ? AND b.source = ? ORDER BY b.date, b.metric
+"""
+
+
+def type_name(key: str) -> str:
+    return key.replace("_", " ")
+
+
+def clock(seconds: float | None) -> str | None:
+    """A time as h:mm (a minute or more is rounded to the minute)."""
+    if seconds is None:
+        return None
+    minutes = round(seconds / 60)
+    return f"{minutes // 60}:{minutes % 60:02d}"
+
+
+def pace_text(seconds: float | None) -> str | None:
+    """A pace as m:ss per km."""
+    if seconds is None:
+        return None
+    s = round(seconds)
+    return f"{s // 60}:{s % 60:02d}"
+
+
+def weekly(conn: sqlite3.Connection, profile: str) -> list[dict]:
+    return [w | {"monday": monday(w["iso_week"])} for w in _rows(conn, _WEEKLY, profile)]
+
+
+def daily(conn: sqlite3.Connection, profile: str) -> dict[str, dict[str, float]]:
+    """metric -> {date: value}, the Garmin rows only."""
+    out: dict[str, dict[str, float]] = {}
+    for r in _rows(conn, _DAILY, profile, SOURCE):
+        out.setdefault(r["metric"], {})[r["date"]] = r["value"]
+    return out
+
+
+def _wellness(by_metric: dict[str, dict[str, float]]) -> list[dict]:
+    """One row per ISO week with any HRV or load, newest first."""
+    weeks: dict[str, dict] = {}
+    for metric, days in by_metric.items():
+        for day, value in days.items():
+            week = weeks.setdefault(iso_week(date.fromisoformat(day)), {"hrv": []})
+            if metric == "hrv_overnight":
+                week["hrv"].append(value)
+            elif day >= week.get(f"{metric}_day", ""):  # the week's last day that has one
+                week[metric], week[f"{metric}_day"] = value, day
+    out = []
+    for name, w in sorted(weeks.items(), reverse=True):
+        nights = w["hrv"]
+        out.append({"iso_week": name, "monday": monday(name), "nights": len(nights), "hrv": sum(nights) / len(nights) if nights else None,
+                    "acute": w.get("training_load_acute"), "chronic": w.get("training_load_chronic"), "acwr": w.get("acwr")})
+    return out
+
+
+def page_model(conn: sqlite3.Connection | None, profile: str) -> dict:
+    if conn is None:
+        return {"cache": False}
+    rows, wellness = weekly(conn, profile), _wellness(daily(conn, profile))
+    names = sorted({w["iso_week"] for w in rows}, reverse=True)
+    shown = set(names[:WEEKS_SHOWN])
+    activities = [w | {"type": type_name(w["activity_type"]), "time": clock(w["duration_s"]), "pace": pace_text(w["pace_s_per_km"]),
+                       "km": w["distance_m"] / 1000 if w["distance_m"] is not None else None}
+                  for w in rows if w["iso_week"] in shown]
+    return {"cache": True, "activities": activities, "wellness": wellness[:WEEKS_SHOWN], "weeks_shown": WEEKS_SHOWN,
+            "more": max(len(names), len(wellness)) > WEEKS_SHOWN, "any": bool(rows or wellness)}
+
+
+def colours(rows: list[dict]) -> dict[str, str]:
+    """The types with a colour of their own, the most recorded time first."""
+    time: dict[str, float] = {}
+    for w in rows:
+        time[w["activity_type"]] = time.get(w["activity_type"], 0) + (w["duration_s"] or 0)
+    return dict(zip(sorted(time, key=lambda t: (-time[t], t)), _COLOURS))
+
+
+def _with_gaps(days: dict[str, float]) -> tuple[list[str], list[float | None]]:
+    """The days and values, with an empty point after each run of days, so a line never crosses a gap."""
+    xs: list[str] = []
+    ys: list[float | None] = []
+    for day, value in sorted(days.items()):
+        if xs and (after := (date.fromisoformat(xs[-1]) + timedelta(days=1)).isoformat()) != day:
+            xs.append(after)
+            ys.append(None)
+        xs.append(day)
+        ys.append(value)
+    return xs, ys
+
+
+def chart_html(conn: sqlite3.Connection, profile: str) -> str | None:
+    """The standalone chart page, or None with nothing to draw; the route gives it the policy `trends.chart_csp` computes."""
+    import plotly.graph_objects as go
+    from plotly.subplots import make_subplots
+
+    rows, by_metric = weekly(conn, profile), daily(conn, profile)
+    own = colours(rows)
+    panels = []  # (title, traces)
+
+    def mid(w: dict) -> str:
+        return f"{w['monday'] + timedelta(days=3)}T12:00"  # a bar is centred on its x
+
+    legend: set[str] = set()
+
+    def first_time(name: str) -> bool:
+        new = name not in legend
+        legend.add(name)
+        return new
+
+    def bars(key: str, scale: float, unit: str) -> list:
+        sums: dict[str, dict[str, float]] = {}
+        at = {}
+        for w in rows:
+            if w[key] is not None:
+                name = type_name(w["activity_type"]) if w["activity_type"] in own else OTHER
+                week = sums.setdefault(name, {})
+                week[w["iso_week"]] = week.get(w["iso_week"], 0) + w[key] * scale
+                at[w["iso_week"]] = w
+        out = []
+        for name, colour in [*((type_name(t), c) for t, c in own.items()), (OTHER, _OTHER)]:
+            if any(sums.get(name, {}).values()):
+                weeks = sorted(sums[name])
+                out.append(go.Bar(
+                    x=[mid(at[w]) for w in weeks], y=[sums[name][w] for w in weeks], width=[6 * 86_400_000] * len(weeks), name=name,
+                    legendgroup=name, showlegend=first_time(name), marker={"color": colour, "line": {"width": 0}}, textposition="none",
+                    text=[f"{w} (from {at[w]['monday']}): {name} {sums[name][w]:.1f} {unit}" for w in weeks],
+                    hovertemplate="%{text}<extra></extra>",
+                ))
+        return out
+
+    def add(title: str, traces: list) -> None:
+        if traces:
+            panels.append((title, traces))
+
+    add("time per week (hours)", bars("duration_s", 1 / 3600, "h"))
+    add("distance per week (km)", bars("distance_m", 1 / 1000, "km"))
+    pace = []
+    for t, colour in own.items():
+        paced = sorted((w for w in rows if w["activity_type"] == t and w["pace_s_per_km"] is not None), key=lambda w: w["iso_week"])
+        if paced:
+            name = type_name(t)
+            pace.append(go.Scatter(
+                x=[mid(w) for w in paced], y=[w["pace_s_per_km"] / 60 for w in paced], mode="lines+markers", name=name, legendgroup=name,
+                showlegend=first_time(name), line={"color": colour, "width": 2}, marker={"size": 8, "color": colour},
+                text=[f"{w['iso_week']}: {name} {pace_text(w['pace_s_per_km'])} per km" for w in paced], hovertemplate="%{text}<extra></extra>",
+            ))
+    add("pace per week (minutes per km)", pace)
+    add("training load per week (Garmin)", bars("training_load", 1, "load"))
+
+    def line(metric: str, name: str, colour: str, unit: str, dash: str, legend_entry: bool):
+        xs, ys = _with_gaps(by_metric.get(metric, {}))
+        if not xs:
+            return []
+        return [go.Scatter(x=xs, y=ys, mode="lines+markers" if len(xs) < 60 else "lines", name=name, showlegend=legend_entry,
+                           line={"color": colour, "width": 2, "dash": dash}, marker={"size": 6, "color": colour}, connectgaps=False,
+                           text=[f"{name} {y:g}{unit}" if y is not None else "" for y in ys],
+                           hovertemplate="%{x}<br>%{text}<extra></extra>")]
+
+    add("overnight HRV (ms)", line("hrv_overnight", "HRV", _COLOURS[0], " ms", "solid", False))
+    add("acute and chronic load (Garmin)", [*line("training_load_acute", "acute load", _COLOURS[0], "", "solid", True),
+                                            *line("training_load_chronic", "chronic load", _OTHER, "", "dash", True)])
+    if not panels:
+        return None
+    gap, height = 46, 170
+    total = height * len(panels) + gap * (len(panels) - 1)
+    fig = make_subplots(rows=len(panels), cols=1, shared_xaxes=True, vertical_spacing=gap / total if len(panels) > 1 else 0,
+                        subplot_titles=[t for t, _ in panels])
+    for n, (title, traces) in enumerate(panels, 1):
+        for t in traces:
+            fig.add_trace(t, row=n, col=1)
+        if not title.startswith(("pace", "overnight")):
+            fig.update_yaxes(rangemode="tozero", row=n, col=1)
+    fig.update_xaxes(type="date")
+    fig.update_yaxes(automargin=True)
+    fig.update_layout(
+        title={"text": "Garmin by week<br><sup>weeks run Monday to Sunday · as of the last rebuild</sup>"}, height=total + 190, barmode="stack",
+        template="plotly_white", hovermode="closest", margin={"l": 60, "r": 20, "t": 140, "b": 50},
+        legend={"orientation": "h", "y": 1 + 30 / total, "yanchor": "bottom", "yref": "paper", "x": 0, "xanchor": "left"},
+        paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)",
+    )
+    return trends.page_html(fig, "Garmin by week", dark_axes(len(panels)))

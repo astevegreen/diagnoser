@@ -1,0 +1,61 @@
+{% extends "base.html" %}
+{% block title %}Garmin · Diagnoser{% endblock %}
+{% macro num(v, digits=0) -%}{% if v is none %}–{% else %}{{ ("%." ~ digits ~ "f") | format(v) }}{% endif %}{%- endmacro %}
+{% block body %}
+<header>
+  <p><a href="/">← Diagnoser</a></p>
+  <h1>Garmin</h1>
+  {% if mode == "fixtures" %}
+  <p class="banner fixtures">Synthetic fixtures: every name and number on this page is invented. No real data is open.</p>
+  {% endif %}
+  {% if cache and profiles | length > 1 %}
+  <p>Profile:{% for p in profiles %} {% if p == profile %}<strong><code>{{ p }}</code></strong>{% else %}<a href="/garmin?profile={{ p }}"><code>{{ p }}</code></a>{% endif %}{% endfor %}</p>
+  {% endif %}
+</header>
+
+{% if not cache %}
+<section><p class="banner warn">There is no cache yet. Run <code>uv run diagnoser rebuild</code> in a terminal, then reload this page.</p></section>
+{% elif not any %}
+<section><p class="muted">No Garmin data for this profile. Drop the "Export Your Data" zip in <code>inbox/</code>, then run <code>uv run diagnoser import</code> and <code>uv run diagnoser rebuild</code>.</p></section>
+{% else %}
+<section id="chart">
+  <p><a href="/trends/{{ profile }}/garmin/weekly.html" target="_blank" rel="noopener">Open the chart</a> <span class="muted">every week: time, distance, pace, HRV and load</span></p>
+  <p class="muted">Weeks run Monday to Sunday, by the local start date. A dash means the export had no value.{% if more %} The tables show the latest {{ weeks_shown }} weeks.{% endif %}</p>
+</section>
+
+<section id="activities">
+  <h2>Activities by week</h2>
+  {% if activities %}
+  <div class="scroll">
+  <table>
+    <tr><th>Week</th><th>From</th><th>Type</th><th>Activities</th><th>Time (h:mm)</th><th>Distance (km)</th><th>Pace (per km)</th><th>Load</th></tr>
+    {% for w in activities %}
+    {% set same = not loop.first and loop.previtem.iso_week == w.iso_week %}
+    <tr><td class="nowrap">{{ "" if same else w.iso_week }}</td><td class="nowrap">{{ "" if same else w.monday }}</td><td>{{ w.type }}</td><td>{{ w.activities }}</td>
+      <td>{{ w.time or "–" }}</td><td>{{ num(w.km, 1) }}</td><td>{{ w.pace or "–" }}</td><td>{{ num(w.training_load) }}</td></tr>
+    {% endfor %}
+  </table>
+  </div>
+  {% else %}
+  <p class="muted">No activities.</p>
+  {% endif %}
+</section>
+
+<section id="wellness">
+  <h2>HRV and load by week</h2>
+  {% if wellness %}
+  <p class="muted">HRV is the mean of the nights that have one. The loads and their ratio are Garmin's own numbers, as of the week's last day that has one.</p>
+  <div class="scroll">
+  <table>
+    <tr><th>Week</th><th>From</th><th>HRV (ms)</th><th>Nights</th><th>Acute load</th><th>Chronic load</th><th>Ratio</th></tr>
+    {% for w in wellness %}
+    <tr><td class="nowrap">{{ w.iso_week }}</td><td class="nowrap">{{ w.monday }}</td><td>{{ num(w.hrv) }}</td><td>{{ w.nights or "–" }}</td><td>{{ num(w.acute) }}</td><td>{{ num(w.chronic) }}</td><td>{{ num(w.acwr, 1) }}</td></tr>
+    {% endfor %}
+  </table>
+  </div>
+  {% else %}
+  <p class="muted">No HRV or load in the exports.</p>
+  {% endif %}
+</section>
+{% endif %}
+{% endblock %}
