@@ -335,7 +335,7 @@ def _scrubbed(answers: dict, scrub: Scrubber) -> dict:
     """The answers with what was typed scrubbed (PLAN §4.2), before `_text` cuts a long one short."""
     out = {}
     for k, v in answers.items():
-        if k not in UNSCRUBBED:
+        if k not in UNSCRUBBED and not (k == "frequency" and fold(str(v)) in FREQUENCIES):
             v = scrub(str(v) if isinstance(v, (int, float)) and not isinstance(v, bool) else v)
         out[k] = v
     return out
@@ -375,11 +375,13 @@ def to_events(resp: dict, items: _Items, scrub: Scrubber, hold: bool = False) ->
         fields |= {"reason": _text(a, "reason"), "source": "self"}
     if change == "stop":
         fields |= {"stop_reason": _text(a, "reason"), "side_effect": bool(a.get("side_effect"))}
-    if fold(name) == OTHER:
-        name = _text(a, "other") or name
+    key = "item"
+    if fold(name) == OTHER and (typed := _text(a, "other")):
+        key, name = "other", typed
     item = None if hold else items.resolve(resp["profile"], name)
     if item is None:
-        return [events.new("phone_unmatched", ts, **base, change=change, item_name=scrub(name), **fields)]
+        shown = _text(_scrubbed({"name": a[key]}, scrub), "name")  # from the whole answer: `name` may be cut inside an identifier
+        return [events.new("phone_unmatched", ts, **base, change=change, item_name=shown, **fields)]
     return [events.new(CHANGES[change], items.after_added(resp["profile"], item, ts), **base, item_id=item, **fields)]
 
 

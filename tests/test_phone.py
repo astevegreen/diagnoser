@@ -363,7 +363,7 @@ def test_apps_script_serves_one_form_per_profile():
 # ---- scrubbing (PLAN §4.2) ----------------------------------------------------------------
 
 _LEAK = f"{OWNER}, {MRN}, 212-555-0177"
-_LONG = "x" * 1990 + f" {OWNER}"  # cut at 2000 characters, the name would lose its end and slip through
+_LONG = "x" * 1995 + f" {OWNER}"  # cut at 2000 characters, only "Quil" of the name would be left, which nothing masks
 
 
 @pytest.mark.parametrize(("section", "answers"), [
@@ -375,6 +375,8 @@ _LONG = "x" * 1990 + f" {OWNER}"  # cut at 2000 characters, the name would lose 
     ("med_change", {"change": "stop", "item": "Vitamin D3", "reason": _LEAK}),
     ("med_change", {"change": "start", "item": f"{_LEAK} pills"}),
     ("med_change", {"change": "start", "item": "Other (type it)", "other": f"{_LEAK} pills", "notes": _LEAK}),
+    ("med_change", {"change": "start", "item": _LONG}),
+    ("med_change", {"change": "start", "item": "Other (type it)", "other": _LONG}),
     ("confirm_list", {"confirmed_items": ["Vitamin D3", f"{_LEAK} pills"]}),
 ])
 def test_typed_answers_are_scrubbed_as_they_are_written(fx, section, answers):
@@ -387,8 +389,8 @@ def test_typed_answers_are_scrubbed_as_they_are_written(fx, section, answers):
     rep = phone.run_import(fx.data_root, "desktop")
     assert (rep.imported, rep.quarantined) == (1, 0)
     text = "".join(p.read_text(encoding="utf-8") for p in (fx.data_root / "events").rglob("*.jsonl"))
-    assert "[redacted]" in text
-    for planted in (*OWNER.split(), MRN, "0177"):
+    assert "[redacted]" in text or _LONG in answers.values()  # there the mask itself is cut off
+    for planted in (*OWNER.split(), OWNER[:4], MRN, "0177"):
         assert planted not in text
 
 
@@ -401,6 +403,17 @@ def test_item_names_still_match_before_they_are_scrubbed(fx):
     rep = phone.run_import(fx.data_root, "desktop")
     assert (rep.imported, rep.queued) == (3, 0)
     assert [ev["kind"] for _p, ev in _phone_events(fx)] == ["regimen_period_started", "regimen_list_confirmed", "regimen_stopped"]
+
+
+def test_a_frequency_choice_is_kept_when_a_name_is_a_word_of_it(fx):
+    identities = fx.data_root / "private" / "identities.json"
+    data = json.loads(identities.read_text(encoding="utf-8"))
+    data["profiles"]["pa"]["names"].append("Other")
+    identities.write_text(json.dumps(data), encoding="utf-8")
+    _item(fx)
+    _drop(fx, "r-001", "med_change", answers={"change": "start", "item": "Vitamin D3", "frequency": "Every other day"})
+    phone.run_import(fx.data_root, "desktop")
+    assert _phone_events(fx)[0][1]["frequency"] == {"every_days": 2, "text": "Every other day"}
 
 
 def test_without_a_usable_list_the_response_waits_in_the_inbox(fx):
