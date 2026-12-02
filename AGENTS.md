@@ -4,6 +4,7 @@ Diagnoser turns the owner's and the spouse's medical records into a pseudonymize
 
 ## Commands
 - Run Python only through `uv run` (`uv run pytest`, `uv run diagnoser --help`). The system Python on PATH is a different version.
+- The full suite is `uv run pytest -n auto` (parallel, several times faster); a few test files run quicker without `-n`.
 - A fresh worktree makes its own `.venv` on the first `uv run`.
 - Tool and hook tests: `node --test tools/` (Windows `node`).
 - Handoff notes: `node tools/handoff-notes.mjs`.
