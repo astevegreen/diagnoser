@@ -84,7 +84,8 @@ def _json_shape(data: bytes) -> str:
 
 
 def _ndjson_shape(data: bytes) -> str:
-    lines = data.decode("utf-8-sig", errors="replace").splitlines()
+    # Split as bytes: a text's splitlines() also splits inside a string at U+2028, U+2029 or U+0085.
+    lines = [b.decode("utf-8", errors="replace") for b in data.removeprefix(b"\xef\xbb\xbf").splitlines()]
     objs = []
     for line in lines[:MAX_NDJSON_LINES]:
         try:
