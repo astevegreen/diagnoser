@@ -17,7 +17,9 @@ profile (its names and identifiers matched against `private/identities.json`)
 and is never written. Kept free text passes through the scrubber. Other
 resources (`DiagnosticReport` adds nothing the observations lack, a
 `Medication` is read only through a statement's own text) are counted as
-skipped.
+skipped. So is a resource its own status says never held: an observation
+`entered-in-error`, `cancelled` or only `registered`, and a condition or
+allergy whose verification is `entered-in-error` or `refuted`.
 
 After a successful import the original file moves to
 `imports/<profile>/fhir/<date>-<hash8>/`, so `inbox/` holds only what is left
@@ -39,7 +41,7 @@ from pathlib import Path
 from diagnoser.inventory import doc_id_for
 from diagnoser.layout import is_junk
 from diagnoser.paths import atomic_write_text, nfc
-from diagnoser.scrub import Scrubber
+from diagnoser.scrub import Scrubber, load_identities
 
 EXTRACTOR_VERSION = "fhir-import-1"
 LOINC = "http://loinc.org"
@@ -82,8 +84,22 @@ def _num_text(x) -> str:
     return format(x, "g") if isinstance(x, float) else str(x)
 
 
+_NO_RESULT = {"entered-in-error", "cancelled", "registered"}  # a mistake, or no result yet
+_NOT_HELD = {"entered-in-error", "refuted"}  # verificationStatus: a mistake, or ruled out
+
+
+def _not_held(res: dict) -> bool:
+    """The resource's verificationStatus says it was a mistake or was refuted."""
+    status = res.get("verificationStatus") or {}
+    if isinstance(status, str):  # before R4 a plain code
+        return status in _NOT_HELD
+    return any(c.get("code") in _NOT_HELD for c in status.get("coding", []))
+
+
 def lab_result(obs: dict, scrub: Scrubber) -> dict | None:
-    """One Observation as a `lab_results` item, or None when it carries no value."""
+    """One Observation as a `lab_results` item, or None when it carries no value or its status says there is no result."""
+    if obs.get("status") in _NO_RESULT:
+        return None
     item: dict = {
         "analyte_raw": scrub(_label(obs.get("code"))) or "unnamed observation",
         "loinc": _coding(obs.get("code"), LOINC),
@@ -124,6 +140,8 @@ def lab_result(obs: dict, scrub: Scrubber) -> dict | None:
 
 
 def condition(res: dict, scrub: Scrubber) -> dict | None:
+    if _not_held(res):
+        return None
     label = scrub(_label(res.get("code")))
     if not label:
         return None
@@ -138,6 +156,8 @@ def condition(res: dict, scrub: Scrubber) -> dict | None:
 
 
 def allergy(res: dict, scrub: Scrubber) -> dict | None:
+    if _not_held(res):
+        return None
     substance = scrub(_label(res.get("code")))
     if not substance:
         return None
@@ -281,8 +301,7 @@ def run_import(root: Path, machine: str, today: str | None = None) -> ImportRepo
     rep = ImportReport()
     inbox = root / "inbox"
     ids_path = root / "private" / "identities.json"
-    identities = json.loads(ids_path.read_text(encoding="utf-8")) if ids_path.exists() else {}
-    scrub = Scrubber.from_identities(ids_path)
+    identities = scrub = None  # loaded at the first new bundle, so nothing else waits on the list
     for path in sorted(inbox.iterdir() if inbox.is_dir() else [], key=lambda p: p.name):
         name = nfc(path.name)
         if not path.is_file() or is_junk(name) or name in SKIP_INBOX or name.lower().endswith((".gsheet", ".tmp")):
@@ -306,6 +325,8 @@ def run_import(root: Path, machine: str, today: str | None = None) -> ImportRepo
             rep.already += 1
             _archive(path, root, existing[0].parent.name, sha, today)
             continue
+        if scrub is None:
+            identities, scrub = load_identities(ids_path), Scrubber.from_identities(ids_path)
         try:
             profile = match_profile(bundle, identities)
             doc, skipped = bundle_record(bundle, doc_id, scrub, machine) if profile else (None, 0)

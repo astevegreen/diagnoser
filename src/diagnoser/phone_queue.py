@@ -1,8 +1,9 @@
-"""The Phone queue page's logic (PLAN §6.1): phone entries whose item name matched nothing, and the saved aliases.
+"""The Phone queue page's logic (PLAN §6.1): phone entries import couldn't put on the log, and the saved aliases.
 
 `import` queues a `phone_unmatched` event when a Form response names an item
 that matches neither the profile's log nor its aliases, or ticks a "current
-list" name that no longer matches (phone.py). The page lists, for one profile
+list" name that no longer matches, or sends a change or list the log can't take
+as it stands (phone.py). The page lists, for one profile
 at a time, each name those queued entries hold and how many hold it. Nothing
 else from a response is shown: no response ID, responder or other answer.
 
@@ -12,7 +13,8 @@ The owner answers each name (§4.5: owner-only, so there is no CLI path):
   profile in `mappings/aliases.json` (`phone.save_alias`), so the next import
   matches the name. Each queued entry holding the name that now resolves is
   written as the event import would have written for it (same kind, fields,
-  `via`, `response_id` and time) plus `resolves: <queued event id>`, so
+  `via`, `response_id`, and time, or just after the item when that went on the
+  log later) plus `resolves: <queued event id>`, so
   `rebuild` loads it as any other log event. The batch is checked against the
   log first (`regimen.replay`): if it would make the replay skip an entry,
   nothing is written and the page says why;
@@ -112,7 +114,7 @@ def _resolved(ev: dict, profile: str, items: phone._Items, key: str, item_id: st
     item = pick(names[0]) if names else None
     if kind is None or item is None:
         return None
-    return events.new(kind, ev.get("ts"), **base, item_id=item, resolves=ev["id"])
+    return events.new(kind, items.after_added(profile, item, str(ev.get("ts"))), **base, item_id=item, resolves=ev["id"])
 
 
 def _fits(root: Path, profile: str, batch: list[dict], machine: str) -> None:
