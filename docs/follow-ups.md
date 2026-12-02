@@ -42,6 +42,9 @@ Decided 1 Dec 2026, the owner: "I approve all the recommendations from the decis
 
 - [ ] **CI minutes** (money). The repo is private and `test` runs on `windows-latest`, whose minutes GitHub counts double against the plan. Runs added up to about 1,020 minutes from 30 Nov to 2 Dec, 16:10 UTC. An agent can't read the billing page. Options: 1. the owner looks at github.com/settings/billing first (recommended); 2. drop the run on each push to `main` (about half the minutes; two PRs merged close together would then be tested only apart); 3. leave it as it is. The runs themselves are much shorter since #94 and #99.
 - [ ] **Merging #80** (`held`): the README's Decisions move to `docs/owner`, and its examples become generic, for a copy that can be shared. Options: 1. merge (recommended); 2. keep it held.
+- [ ] **Merging #103** (`held`): the `/differential` prompt, with PLAN §5.3's wording rules. Options: 1. read it, then merge (recommended: its wording is the owner's to judge); 2. keep it held.
+- [ ] **Clearing `context`, `doc`, `label`, `rebuild` and `record-differential` for real data** (#103), so `/differential` can run on it. Options: 1. not yet: read the prompt and the Possibilities page (#101) on fixtures first (recommended); 2. clear them in AGENTS.md now.
+- [ ] **PubMed searches from `/differential`** (#103). Options: 1. none, only papers the owner gives it (recommended, the default now: a search would carry health terms out); 2. allow them, with words the owner types.
 - [ ] **How long a one-time medication counts as current** (medical). An item with the frequency `once` (an injection, say) stays current until a stop is logged. Options: 1. the owner sets a number of days per item; 2. keep it until a stop is logged (the default now). No recommendation: it is medical.
 - [ ] **Drafted questions on the brief** (#75). Options: 1. print the newest draft with its date and no expiry (recommended, the default now); 2. the owner confirms a draft on the page first; 3. drop a draft after a set number of days.
 - [ ] **Wrapping the brief's other cells** (#71): test names, values, allergies, follow-ups. Options: 1. keep the ellipsis (recommended, the default now); 2. wrap them, with fewer rows on the page.
@@ -180,12 +183,18 @@ What `.worktreeinclude` and the settings do, from the claude-code-guide answer (
 **Backlog**
 - [ ] **`rebuild` opens many small files slowly:** about 33 ms each on the loaded machine (3,686 files took 123 of 134 s). The cause isn't settled.
 - [ ] **`/trends` sends 926 KB on a large profile,** because each follow-up's picker lists every later document.
-- [ ] **A handed-off Edge that never writes the PDF isn't ended** (#62): its process id isn't known. Idea: end only the `msedge` processes whose command line names the throwaway profile.
+- [x] **A handed-off Edge that never writes the PDF isn't ended** (#62). Done in #102: only the `msedge.exe` processes whose command line holds the throwaway profile's folder name are ended.
 - [ ] **A linked folder (symlink or junction) inside a raw root is left out of the backup** with no refusal (#84).
 - [ ] **A correction whose last write fails stays in the review queue,** with its Rows page closed, until the owner clicks Correct on Trends again (#97). No data is lost. One shared "is this mark current?" check in `review.queue`, `rowdrop._reopened` and `review.reopen` would close it.
 - [ ] **A failed save goes back to `/review` without the typed values** when the staging file can't be read either (#97).
 - [ ] **With `--fixtures`, the 500 page names the machine's log folder,** but the log is in the temporary demo tree (#97).
-- [ ] **Attach a check-in without an issue to one.** The Issues page lists it (#98) and the red-flag rules read it (#104); nothing attaches it.
+- [ ] **Attach a check-in without an issue to one.** The Issues page lists it (#98) and the red-flag rules read it (#104); nothing attaches it. Logging it again under its issue fires the same rule again, so two banners need acknowledging.
+- [ ] **A hand-written check-in event without an `id` shows its flag twice** once an issue claims it (#104).
+- [ ] **Two saved aliases that differ only in inner spacing count as one** (#104): the later one in the file wins.
+- [ ] **Phone answers from before #102 stay as they were:** events already queued aren't rewritten, and raw responses in `imports/phone/` are kept as sent. A queued name that was masked can only be dismissed, and a check-in whose issue title was saved before an identifier was listed stays unmatched until the issue is renamed.
+- [ ] **Text still unchecked at verify** (#102): `conditions.onset` and the medication-mention fields are free text, and a proposal's `dose_amount` isn't checked against listed numbers. A kept draft holding an identifier makes a re-extract of that document refuse.
+- [ ] **Ruling out a possibility keeps its ICD-10 code, or its RxCUI when it has none, never both** (#101). One with only an allergen is ruled out by its label.
+- [ ] **The count of decisions that can't find their row can be too high** (#105): a lost restore counts while any row of its table is dropped, and so does a lost de-dup decision that older code made again by position.
 - [ ] **A phone entry timed a second after its item can tie with another machine's start** (#91): it is queued, and nothing is lost. A ticked list naming an item added later can only be dismissed.
 - [ ] **The alias-name refusal has no test of its own** through reconcile add or proposal confirm (#68).
 - [ ] **Printed ranges** (#92): "Hemoglobin, Whole Blood 14.1" beside "Hemoglobin A1c" still gives a false `value_from_other_row`, and a range printed in another unit than its value is compared as printed.
