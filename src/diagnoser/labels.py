@@ -234,12 +234,12 @@ def excerpt(label: dict, others: list[str], cyp_genes: list[str], body_system: s
 def item_context(conn, item_id: str, today: str | None = None) -> dict | None:
     """The item, its profile, the other active or recent ingredients, and the profile's CYP genes; None if unknown."""
     row = conn.execute(
-        "SELECT i.item_id, p.token, i.name_entered, i.rxcui_ingredients FROM regimen_items i JOIN profiles p USING (profile_id) WHERE i.item_id = ?",
+        "SELECT i.kind, p.token, i.name_entered, i.rxcui_ingredients FROM regimen_items i JOIN profiles p USING (profile_id) WHERE i.item_id = ?",
         (item_id,),
     ).fetchone()
     if row is None:
         return None
-    _, profile, name, raw = row
+    kind, profile, name, raw = row
     ingredients = [i["name"] for i in json.loads(raw)] or [name]
     since = (date.fromisoformat(today) if today else date.today()) - timedelta(days=RECENT_DAYS)
     others: set[str] = set()
@@ -258,7 +258,7 @@ def item_context(conn, item_id: str, today: str | None = None) -> dict | None:
     genes = [g for (g,) in conn.execute(
         "SELECT DISTINCT g.gene FROM pgx_phenotypes g JOIN profiles p USING (profile_id) WHERE p.token = ? ORDER BY g.gene", (profile,)
     )]
-    return {"profile": profile, "name": name, "ingredients": ingredients, "others": sorted(others - set(ingredients)), "genes": genes}
+    return {"profile": profile, "name": name, "kind": kind, "ingredients": ingredients, "others": sorted(others - set(ingredients)), "genes": genes}
 
 
 def pending_names(root: Path) -> list[str]:
