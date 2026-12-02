@@ -18,9 +18,9 @@
 <section><p class="banner warn">No profile yet. Add one to <code>private/profiles.toml</code>, then reload this page.</p></section>
 {% else %}
 <section id="waiting">
-  <h2>Names from the phone that matched nothing</h2>
+  <h2>Names from the phone that are waiting</h2>
   {% if waiting %}
-  <p class="muted">Each item name a phone entry gave that isn't on this profile's log or its aliases, with how many entries are waiting on it. Pick the item it means to save it as an alias, or add it as a new item: the waiting entries go on the log, and the next import matches the name. Or dismiss it to set those entries aside.</p>
+  <p class="muted">Each item name a phone entry gave that isn't on this profile's log or its aliases, or whose entry doesn't fit the log, with how many entries are waiting on it. Pick the item it means to save it as an alias, or add it as a new item: the waiting entries go on the log, and the next import matches the name. Or dismiss it to set those entries aside.</p>
   {% for w in waiting %}
   <div class="maprow">
     <p><strong>{{ w.name }}</strong> <span class="muted">{{ w.count }} entr{{ 'y' if w.count == 1 else 'ies' }} waiting</span></p>
