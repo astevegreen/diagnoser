@@ -85,7 +85,7 @@ def test_these_are_separate_splits_a_group_after_rebuild(dfx):
     r = _client(dfx).post("/duplicates/pa", data=form, headers=POST)
     assert r.status_code == 303 and "msg=dedup" in r.headers["location"]
     (ev,) = _overrides(dfx)
-    assert ev["decision"] == "separate" and ev["a"] == {"doc_id": _vendor(dfx), "row": 0}
+    assert ev["decision"] == "separate" and ev["a"] == {"doc_id": _vendor(dfx), "row": 0, "row_key": group["canonical"]["row_key"]}
     counts, _ = run_rebuild(dfx.ctx, dfx.cfg)
     assert counts["duplicates"] == 1  # only LDL now
     assert len(_a1c_canon(dfx)) == 3

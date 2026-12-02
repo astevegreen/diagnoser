@@ -89,10 +89,8 @@ MESSAGES = {
     "reopened": ("ok", "Reopened for a correction: the verified values are in the fields. Verify saves the next revision."),
     "revised": ("ok", "Saved as a new revision; the earlier one is kept. Run `uv run diagnoser rebuild` to update the cache."),
     "noreopen": ("warn", "That document couldn't be reopened: it isn't verified in this profile, or its files couldn't be written."),
-    "row_dropped": ("ok", "Row dropped; Restore brings it back. It takes effect at the next `uv run diagnoser rebuild`; until "
-                          "then, wait to make other decisions on this document (de-dup, follow-up closures)."),
-    "row_restored": ("ok", "Row restored. It takes effect at the next `uv run diagnoser rebuild`; until then, wait to make "
-                           "other decisions on this document (de-dup, follow-up closures)."),
+    "row_dropped": ("ok", "Row dropped; Restore brings it back. It takes effect at the next `uv run diagnoser rebuild`."),
+    "row_restored": ("ok", "Row restored. It takes effect at the next `uv run diagnoser rebuild`."),
     "phone_mapped": ("ok", "Alias saved: the waiting entries are on the log, and the next import matches that name."),
     "phone_added": ("ok", "Item added: the waiting entries are on the log, and the next import matches that name."),
     "phone_alias_changed": ("ok", "Alias changed: the next import takes that name as the item you picked. Entries already on the log stay as they are."),

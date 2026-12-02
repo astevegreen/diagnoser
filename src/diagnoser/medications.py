@@ -257,10 +257,12 @@ def _reconcile(root: Path, profile: str, form: dict, machine: str, log: regimen.
         ):
             return "rec_confirmed"  # the same form sent twice: saved the first time, nothing more is written
         raise UserError("that question is no longer open; reload the page")
+    if form.get("row_key") and form["row_key"] != row["row_key"]:  # rebuilt since the page was shown: another mention has its key
+        raise UserError("that question is no longer open; reload the page")
     if action == "reconcile_dismiss":
         reason = _text(form, "reason", "give a reason to dismiss it")
         _refuse_identifiers(root, [reason])
-        reconcile.answer(root, profile, machine, key, "dismiss", reason=reason, ts=_stamps(root, profile, 1)[0])
+        reconcile.answer(root, profile, machine, key, "dismiss", reason=reason, ts=_stamps(root, profile, 1)[0], row_key=row["row_key"])
         return "rec_dismissed"
     if action == "reconcile_confirm":
         if row["kind"] != "proposed":
