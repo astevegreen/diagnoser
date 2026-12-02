@@ -23,7 +23,7 @@ from diagnoser import __version__, gates
 from diagnoser.config import ConfigError, Context
 from diagnoser.errors import EXIT_FAIL, EXIT_OK, EXIT_USAGE, DiagnoserError, UserError, log_exception, redact
 
-# name -> (milestone, one-line help). Later milestones fill in the stubs.
+# name -> (milestone, one-line help).
 ALLOWLIST: dict[str, tuple[str, str]] = {
     "init": ("M0", "create the data-root layout and this machine's config"),
     "guard": ("M0", "generate the agents' deny rules and hooks (previews unless --apply)"),
@@ -38,7 +38,7 @@ ALLOWLIST: dict[str, tuple[str, str]] = {
     "import": ("M1", "import FHIR bundles dropped in inbox/ into verified/, Garmin exports, each profile's Genome medication card, and the phone Form's responses as events"),
     "query": ("M1", "run one read-only SELECT on the cache; prints scrubbed rows"),
     "doc": ("M1", "one document from the cache as JSON, scrubbed"),
-    "context": ("M2", "a profile's context for an agent (not yet available)"),
+    "context": ("M3", "the evidence for one issue, pseudonymized, as JSON, for a differential"),
     "label": ("M2", "the drug label excerpt for one medication-log item, from the openFDA cache (--full for all of it)"),
     "map": ("M1", "propose a LOINC code for a test name; the owner confirms it on the page"),
     "regimen": ("M2", "propose a medication-log entry for a profile; the owner confirms it on the page"),
@@ -46,7 +46,7 @@ ALLOWLIST: dict[str, tuple[str, str]] = {
     "share-check": ("M6", "check the copy you would share for personal strings (your own terminal only); details are on the page"),
 }
 
-# Which gates each stub runs before saying it isn't available yet (PLAN §4.5).
+# The commands behind the encryption check, and the ones the agent-settings gate covers too (PLAN §4.5).
 READ_COMMANDS = ("query", "doc", "context", "label", "brief", "map", "regimen")
 REAL_DATA_COMMANDS = ("extract", "import", *READ_COMMANDS)
 
@@ -441,12 +441,14 @@ def cmd_share_check(ctx: Context, args, out: _Out) -> int:
     return EXIT_OK if rep.ok else EXIT_FAIL
 
 
-def cmd_stub(ctx: Context, args, out: _Out) -> int:
-    name = args.command
-    cfg = _real_data_gate(ctx, name, out)
-    if name in READ_COMMANDS:
-        gates.require_agent_settings(cfg, what=name)
-    raise UserError(f"`{name}` arrives in {ALLOWLIST[name][0]}; M0 has nothing to run.")
+def cmd_context(ctx: Context, args, out: _Out) -> int:
+    from diagnoser import evidence
+
+    cfg = _read_gate(ctx, "context", out)
+    if not args.issue_id:
+        raise UserError("give an issue id: `uv run diagnoser context <issue_id>`")
+    out(evidence.dump(evidence.context(ctx.cache_db, cfg.data_root, args.issue_id, args.profile)))
+    return EXIT_OK
 
 
 # ---- parser and main ---------------------------------------------------------------
@@ -524,8 +526,10 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("item_id", nargs="?", help="the medication-log item's id, as it-0123456789abcdef")
     p.add_argument("--full", action="store_true", help="every cached section, unfiltered")
 
-    p = add("context", cmd_stub)
-    p.add_argument("args", nargs=argparse.REMAINDER, help=argparse.SUPPRESS)
+    p = add("context", cmd_context)
+    p.add_argument("issue_id", nargs="?", help="the issue's id, as is-0123abcd")
+    p.add_argument("--profile", help="the profile token, as pa, when two profiles have an issue with that id")
+
     p = add("brief", cmd_brief)
     p.add_argument("brief_action", choices=("render", "show", "questions"),
                    help="render <profile>: the page and its cited pages, as a PDF in exports/; show <profile> [YYYY-MM-DD]: the brief as it "

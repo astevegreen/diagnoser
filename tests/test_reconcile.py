@@ -258,3 +258,28 @@ def test_a_question_that_isnt_open_or_doesnt_fit_is_refused(pfx, data, reason):
     r = _post(_client(pfx), data)
     assert r.status_code == 422 and reason in r.text
     assert events.read(pfx.data_root, (reconcile.ANSWERED,), "pa") == []
+
+
+@pytest.mark.parametrize("n", [1, 2, 3])  # the item, its start, the answer
+def test_an_add_from_a_mention_that_failed_part_way_is_finished_by_a_retry(pfx, monkeypatch, n):
+    data = {"action": "reconcile_add", "key": "unlogged_mention:pa:omeprazole 20 mg", "name": "Omeprazole", "item_kind": "otc", "date": "2026-01"}
+    real, calls = events.append, []
+
+    def failing(*args):
+        calls.append(1)
+        if len(calls) == n:
+            raise OSError("the disk is full")
+        return real(*args)
+
+    c = _client(pfx)
+    monkeypatch.setattr(events, "append", failing)
+    assert _post(c, data).status_code == 422
+    monkeypatch.setattr(events, "append", real)
+    for _ in range(2):  # the retry, then the same form once more
+        r = _post(c, data)
+        assert r.status_code == 303 and "msg=rec_added" in r.headers["location"]
+    log = regimen.replay(events.read(pfx.data_root, regimen.EVENT_KINDS, "pa"))
+    (new,) = [k for k, v in log.items.items() if v["name_entered"] == "Omeprazole"]
+    assert [p["start_date"] for p in log.periods if p["item_id"] == new] == ["2026-01"]
+    (ev,) = [e for _, e in events.read(pfx.data_root, (reconcile.ANSWERED,), "pa")]
+    assert (ev["action"], ev["item_id"]) == ("add", new)

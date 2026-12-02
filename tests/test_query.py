@@ -514,7 +514,7 @@ def test_a_join_cannot_probe_a_column_left_out(qfx, run):
     assert out.splitlines()[1] == "0"
 
 
-@pytest.mark.parametrize(("table", "col"), [("hypotheses", "confidence_statement"), ("exclusions", "reason"), ("row_keys", "key")])
+@pytest.mark.parametrize(("table", "col"), [("hypotheses", "rationale"), ("exclusions", "reason"), ("row_keys", "key")])
 def test_a_join_cannot_read_a_table_that_is_not_listed(qfx, run, table, col):
     assert table not in query.READABLE
     code, out, _ = run(qfx.ctx, "query", f"SELECT {col} FROM {table} FULL JOIN (SELECT NULL AS {col} WHERE 0) x USING ({col})")
