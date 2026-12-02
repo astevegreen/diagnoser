@@ -221,13 +221,17 @@ def check_lab_rows(lab_rows: list[dict], words_by_page: dict[int, list[Word]]) -
 
 def range_flag(value: str | None, low: float | None, high: float | None) -> str | None:
     """H or L when the value falls outside the bounds; None inside, or when it can't tell."""
-    if not is_number(value):
-        return None
-    num, comp = to_number(value), comparator(value)
+    return outside(to_number(value), comparator(value), low, high) if is_number(value) else None
+
+
+def outside(num: float, comp: str | None, low: float | None, high: float | None) -> str | None:
+    """H or L when a result of `num`, with its comparator, must be outside the bounds; None inside, or when it can't tell."""
     if comp in (">", ">="):  # the result is at least num: only ever provably high
         return "H" if high is not None and (num > high or (num == high and comp == ">")) else None
     if comp in ("<", "<="):  # the result is at most num: only ever provably low
         return "L" if low is not None and (num <= low if comp == "<" else num < low) else None
+    if comp:  # a FHIR comparator this code doesn't know
+        return None
     if high is not None and num > high:
         return "H"
     if low is not None and num < low:

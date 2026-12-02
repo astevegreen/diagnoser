@@ -400,3 +400,20 @@ def test_new_key_saves_only_the_public_half(fx):
     secret = next(line.strip() for line in msg.splitlines() if line.strip().startswith("AGE-SECRET-KEY-"))
     toml = fx.ctx.machine_toml.read_text(encoding="utf-8")
     assert "age1" in toml and secret not in toml
+
+
+def test_the_archive_and_every_small_file_are_flushed_before_they_replace_the_old_one(keyed, tmp_path, monkeypatch):
+    from diagnoser.paths import atomic_write_text
+
+    _, cfg, _ = keyed
+    steps, replace = [], os.replace
+    monkeypatch.setattr(os, "fsync", lambda fd: steps.append("fsync"))
+    monkeypatch.setattr(os, "replace", lambda a, b: (steps.append("replace"), replace(a, b))[1])
+    atomic_write_text(tmp_path / "a.txt", "x")
+    assert steps == ["fsync", "replace"]
+    steps.clear()
+    dest = tmp_path / "usb"
+    dest.mkdir()
+    run_backup(keyed[0].ctx, cfg, dest)
+    archive = [i for i, s in enumerate(steps) if s == "replace"]
+    assert archive and all(steps[i - 1] == "fsync" for i in archive if i)

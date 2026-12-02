@@ -330,12 +330,12 @@ def _read_gate(ctx: Context, what: str, out: _Out):
 
 def cmd_query(ctx: Context, args, out: _Out) -> int:
     from diagnoser import query
-    from diagnoser.scrub import Scrubber
+    from diagnoser.agent_scrub import for_agents
 
     cfg = _read_gate(ctx, "query", out)
     if not args.sql:
         raise UserError('give one SELECT, quoted: `uv run diagnoser query "SELECT ..."`')
-    scrub = Scrubber.from_identities(cfg.data_root / "private" / "identities.json")
+    scrub = for_agents(cfg.data_root)
     names, rows, more = query.run_query(ctx.cache_db, args.sql, scrub, args.limit)
     out("	".join(names))
     for r in rows:
@@ -346,12 +346,12 @@ def cmd_query(ctx: Context, args, out: _Out) -> int:
 
 def cmd_doc(ctx: Context, args, out: _Out) -> int:
     from diagnoser import query
-    from diagnoser.scrub import Scrubber
+    from diagnoser.agent_scrub import for_agents
 
     cfg = _read_gate(ctx, "doc", out)
     if not args.doc_id:
         raise UserError("give a doc_id: `uv run diagnoser doc <doc_id>`")
-    scrub = Scrubber.from_identities(cfg.data_root / "private" / "identities.json")
+    scrub = for_agents(cfg.data_root)
     out(query.dump_document(query.document(ctx.cache_db, args.doc_id, scrub)))
     return EXIT_OK
 
@@ -415,7 +415,7 @@ def cmd_record_differential(ctx: Context, args, out: _Out) -> int:
 
 def cmd_label(ctx: Context, args, out: _Out) -> int:
     from diagnoser import dsld, labels, trends
-    from diagnoser.scrub import Scrubber
+    from diagnoser.agent_scrub import for_agents
 
     cfg = _read_gate(ctx, "label", out)
     if not args.item_id:
@@ -430,7 +430,7 @@ def cmd_label(ctx: Context, args, out: _Out) -> int:
         conn.close()
     if item is None:
         raise UserError("no medication-log item has that id; run `uv run diagnoser rebuild` if it was added since")
-    scrub = Scrubber.from_identities(cfg.data_root / "private" / "identities.json")
+    scrub = for_agents(cfg.data_root)
     sections = [(name, labels.cached(cfg.data_root, name)) for name in item["ingredients"]]
     text = labels.render(item, sections, args.full)
     if item["kind"] in dsld.KINDS:
