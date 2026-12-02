@@ -463,7 +463,8 @@ def verify(root: Path, profile: str, doc_id: str, form: dict[str, str], machine:
     if reopened:
         dropped = {t: {i for i in range(len(staging["record"].get(t, []))) if form.get(f"{prefix}-{i}-drop") == "on"}
                    for t, (prefix, _fields) in _tables().items()}
-        event["rows"] = rowkey.renames(staging["record"], rec, dropped)
+        event |= {"from": rowkey.stamp(staging["record"] | {"revision": from_revision}), "to": rowkey.stamp(rec),
+                  "rows": rowkey.renames(staging["record"], rec, dropped)}
     try:
         append_event(root, profile, machine, event)
     except OSError:

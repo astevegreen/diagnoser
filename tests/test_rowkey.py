@@ -95,19 +95,34 @@ def test_a_print_is_the_content_and_the_place_among_identical_rows():
     assert rowkey.prints([{"text": "y", "page": 1}, a])[1] == first  # its place among other rows doesn't matter
 
 
+def _revised(old, new, rows):
+    return {"kind": rowkey.REVISED, "doc_id": DOC, "from": old, "to": new, "rows": rows}
+
+
 def test_a_trace_follows_every_correction_since_the_key():
     h = [f"{c * 16}.0" for c in "abcd"]
-    history = rowkey.lineage([
-        {"kind": rowkey.REVISED, "doc_id": DOC, "revision": 2, "rows": {"notes": {h[0]: h[1]}}},
-        {"kind": rowkey.REVISED, "doc_id": DOC, "revision": 3},  # from before row keys: no rows changed place
-        {"kind": rowkey.REVISED, "doc_id": DOC, "revision": 4, "rows": {"notes": {h[1]: h[2], h[3]: None}}},
-    ])[DOC]
-    assert rowkey.trace(f"1.{h[0]}", "notes", history) == h[2]
-    assert rowkey.trace(f"2.{h[0]}", "notes", history) == h[0]  # read after that correction, so it isn't that row
-    assert rowkey.trace(f"1.{h[3]}", "notes", history) is None  # dropped
-    assert rowkey.trace(f"1.{h[0]}", "follow_ups", history) == h[0]
-    for bad in (None, 3, "", h[0], f"0.{h[0]}", f"1.{h[0]}.1", "1.zz.0"):
-        assert rowkey.trace(bad, "notes", history) is None
+    s1, s2, s3 = "1-11111111", "2-22222222", "3-33333333"
+    history = rowkey.lineage([_revised(s1, s2, {"notes": {h[0]: h[1]}}), _revised(s2, s3, {"notes": {h[1]: h[2], h[3]: None}})])[DOC]
+    assert rowkey.trace(f"{s1}.{h[0]}", "notes", history, s3) == h[2]
+    assert rowkey.trace(f"{s2}.{h[0]}", "notes", history, s3) == h[0]  # read after that correction, so it isn't that row
+    assert rowkey.trace(f"{s1}.{h[3]}", "notes", history, s3) is None  # dropped
+    assert rowkey.trace(f"{s1}.{h[0]}", "follow_ups", history, s3) == h[0]
+    assert rowkey.trace(f"{s3}.{h[0]}", "notes", history, s2) is None  # a file older than the key
+    for bad in (None, 3, "", h[0], f"0-11111111.{h[0]}", f"{s1}.{h[0]}.1", f"{s1}.zz.0", f"1.{h[0]}"):
+        assert rowkey.trace(bad, "notes", history, s3) is None
+
+
+def test_a_trace_names_nothing_when_the_corrections_do_not_lead_to_the_file():
+    h = [f"{c * 16}.0" for c in "ab"]
+    s1, mine, theirs, s3 = "1-11111111", "2-22222222", "2-33333333", "3-44444444"
+    both = [_revised(s1, mine, {"notes": {h[0]: h[1]}}), _revised(s1, theirs, {"notes": {h[0]: None}})]
+    # Two machines corrected revision 1: only the correction the file came from counts, whichever event is later.
+    for evs in (both, both[::-1]):
+        assert rowkey.trace(f"{s1}.{h[0]}", "notes", rowkey.lineage(evs)[DOC], mine) == h[1]
+        assert rowkey.trace(f"{theirs}.{h[0]}", "notes", rowkey.lineage(evs)[DOC], mine) is None
+    # A correction not synced yet, or one from code without row keys, leaves a gap: nothing, rather than a twin.
+    older = {"kind": rowkey.REVISED, "doc_id": DOC, "revision": 3}
+    assert rowkey.trace(f"{s1}.{h[0]}", "notes", rowkey.lineage([*both, older])[DOC], s3) is None
 
 
 # ---- follow-ups --------------------------------------------------------------------------------------------

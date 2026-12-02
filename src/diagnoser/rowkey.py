@@ -1,22 +1,25 @@
 """Naming a row of a verified document by its content, so an owner decision stays on its row.
 
 An event names a row by its document, its table and a **row key**,
-`<revision>.<hash>.<n>`, for example `2.9f86d081884c7d65.0`:
+`<stamp>.<hash>.<n>`, for example `2-60303ae2.9f86d081884c7d65.0`:
 
 - **hash:** the first 16 hex digits of the SHA-256 of the row as the verified
   file holds it: every column, empty ones left out, as canonical JSON.
 - **n:** which of the document's identical rows in that table, counted from 0
   in file order. Rows dropped on the page are counted too, because the file
   keeps them, so dropping or restoring a row changes no key.
-- **revision:** the document revision the key was read from. A correction
-  writes, in its `document_revised` event, what each changed row became
-  (`rows`: table -> old `<hash>.<n>` -> the new one, or null when dropped).
-  `trace` follows those from the key's revision to the current one, so a
-  decision follows its row through a value fix, and one made on a cache older
-  than the correction still finds its row.
+- **stamp:** the version of the document the key was read from: its revision
+  and the first 8 hex digits of a hash of all its rows. A correction writes, in
+  its `document_revised` event, the stamps it went `from` and `to`, and what
+  each changed row became (`rows`: table -> old `<hash>.<n>` -> the new one, or
+  null when dropped). `trace` follows those from the key's stamp to the current
+  one, so a decision follows its row through a value fix, and one made on a
+  cache older than the correction still finds its row.
 
 A key that no longer names a row applies to nothing; it never falls back to a
-position. Events from before row keys name a row by position only: they keep
+position. The same holds when the corrections don't lead from the key's stamp
+to the file on disk: one isn't synced yet, came from older code, or lost to
+another machine's correction of the same revision. Events from before row keys name a row by position only: they keep
 applying by position, and the pages still refuse a drop that would move them
 (`review.decision_rows`).
 
@@ -35,7 +38,7 @@ from collections.abc import Iterable
 from diagnoser.records import RECORD_COLUMNS, TABLE_NAMES
 
 REVISED = "document_revised"
-_KEY = re.compile(r"([1-9][0-9]{0,5})\.([0-9a-f]{16}\.[0-9]{1,5})")
+_KEY = re.compile(r"([1-9][0-9]{0,5}-[0-9a-f]{8})\.([0-9a-f]{16}\.[0-9]{1,5})")
 # The record lists whose rows have a cache id; `notes` has none, and no decision names one.
 KEYED = tuple(t for t in RECORD_COLUMNS if t != "notes")
 STALE = "the cache doesn't name its rows by content yet; run `uv run diagnoser rebuild`, then try again"
@@ -50,8 +53,8 @@ CREATE TABLE row_keys (
 );
 """
 
-# revision -> table -> old print -> new print, or None for a dropped row
-Renames = dict[int, dict[str, dict[str, str | None]]]
+# the stamp a correction led to -> the stamp it started from, and table -> old print -> new print, or None for a dropped row
+History = dict[str, tuple[str, dict[str, dict[str, str | None]]]]
 
 
 def prints(items) -> list[str]:
@@ -73,9 +76,16 @@ def revision(record: dict) -> int:
     return r if isinstance(r, int) and not isinstance(r, bool) and r >= 1 else 1
 
 
-def key(record: dict, table: str, row: int) -> str:
-    """The key of one row of a verified record, by its place in the file."""
-    return f"{revision(record)}.{prints(record.get(table))[row]}"
+def stamp(record: dict) -> str:
+    """`<revision>-<hash of every row>`: which version of the document this is."""
+    text = json.dumps([prints(record.get(t)) for t in sorted(RECORD_COLUMNS)], separators=(",", ":"))
+    return f"{revision(record)}-{hashlib.sha256(text.encode('ascii')).hexdigest()[:8]}"
+
+
+def keys(record: dict, table: str) -> list[str]:
+    """The key of each row of one table of a verified record, in file order."""
+    version = stamp(record)
+    return [f"{version}.{p}" for p in prints(record.get(table))]
 
 
 def renames(before: dict, after: dict, dropped: dict[str, set[int]]) -> dict[str, dict[str, str | None]]:
@@ -95,26 +105,33 @@ def renames(before: dict, after: dict, dropped: dict[str, set[int]]) -> dict[str
     return out
 
 
-def lineage(evs: Iterable[dict]) -> dict[str, Renames]:
-    """doc_id -> its corrections' renames, from `document_revised` events in order (the last per revision wins)."""
-    out: dict[str, Renames] = {}
+def lineage(evs: Iterable[dict]) -> dict[str, History]:
+    """doc_id -> its corrections, from `document_revised` events in order (the last per resulting stamp wins).
+
+    An event without stamps is from before row keys, so it says nothing about any row."""
+    out: dict[str, History] = {}
     for ev in evs:
-        doc_id, rev, rows = ev.get("doc_id"), ev.get("revision"), ev.get("rows")
-        if ev.get("kind") != REVISED or not isinstance(doc_id, str) or isinstance(rev, bool) or not isinstance(rev, int):
-            continue
-        tables = {t: m for t, m in rows.items() if isinstance(m, dict)} if isinstance(rows, dict) else {}
-        out.setdefault(doc_id, {})[rev] = tables
+        doc_id, old, new, rows = (ev.get(k) for k in ("doc_id", "from", "to", "rows"))
+        if ev.get("kind") == REVISED and all(isinstance(v, str) for v in (doc_id, old, new)) and isinstance(rows, dict):
+            out.setdefault(doc_id, {})[new] = (old, {t: m for t, m in rows.items() if isinstance(m, dict)})
     return out
 
 
-def trace(row_key, table: str, history: Renames) -> str | None:
-    """The print a key's row has now, after the corrections since the key's revision; None if it was dropped."""
+def trace(row_key, table: str, history: History, current: str | None) -> str | None:
+    """The print a key's row has in the version stamped `current`; None if it was dropped or the way there isn't known."""
     m = _KEY.fullmatch(row_key) if isinstance(row_key, str) else None
     if not m:
         return None
+    steps, seen = [], set()
+    while current != m.group(1):
+        if current not in history or current in seen:
+            return None
+        seen.add(current)
+        current, tables = history[current]
+        steps.append(tables)
     now: str | None = m.group(2)
-    for rev in sorted(r for r in history if r > int(m.group(1))):
-        now = history[rev].get(table, {}).get(now, now)
+    for tables in reversed(steps):
+        now = tables.get(table, {}).get(now, now)
         if not isinstance(now, str):
             return None
     return now
@@ -129,9 +146,9 @@ def store(conn: sqlite3.Connection, records: dict[str, dict], gone: dict[str, di
         for doc_id in sorted(ids):
             rec = records[doc_id]
             out = gone.get(doc_id, {}).get(table, set())
-            kept = [p for i, p in enumerate(prints(rec.get(table))) if i not in out]
+            kept = [k for i, k in enumerate(keys(rec, table)) if i not in out]
             conn.executemany("INSERT INTO row_keys VALUES (?, ?, ?, ?)",
-                             [(table, rid, doc_id, f"{revision(rec)}.{p}") for rid, p in zip(ids[doc_id], kept, strict=True)])
+                             [(table, rid, doc_id, k) for rid, k in zip(ids[doc_id], kept, strict=True)])
 
 
 def by_position(conn: sqlite3.Connection, table: str) -> dict[tuple[str, int], str]:
@@ -149,12 +166,13 @@ class Resolver:
 
     def __init__(self, conn: sqlite3.Connection, table: str):
         self._table = table
-        self._by_print, self._by_position = {}, {}
+        self._by_print, self._by_position, self._stamp = {}, {}, {}
         for doc_id, rid, n, k in conn.execute(
             "SELECT doc_id, row_id, ROW_NUMBER() OVER (PARTITION BY doc_id ORDER BY row_id) - 1, key FROM row_keys WHERE tbl = ?",
             (table,),
         ):
-            self._by_print[doc_id, k.split(".", 1)[1]] = rid
+            self._stamp[doc_id], now = k.split(".", 1)
+            self._by_print[doc_id, now] = rid
             self._by_position[doc_id, n] = rid
         owner = dict(conn.execute("SELECT doc_id, profile_id FROM documents"))
         evs = []
@@ -173,7 +191,8 @@ class Resolver:
         if not isinstance(doc_id, str):
             return None
         if "row_key" in named:
-            return self._by_print.get((doc_id, trace(named["row_key"], self._table, self._lineage.get(doc_id, {}))))
+            now = trace(named["row_key"], self._table, self._lineage.get(doc_id, {}), self._stamp.get(doc_id))
+            return self._by_print.get((doc_id, now))
         try:
             return self._by_position.get((doc_id, int(named["row"])))
         except (KeyError, TypeError, ValueError):

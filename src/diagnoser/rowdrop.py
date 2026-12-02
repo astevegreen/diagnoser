@@ -56,14 +56,17 @@ def _fold(evs: list[dict], records: dict[str, dict]) -> dict[str, dict[str, set[
     wins). A row key finds its row in `records`, the verified documents as they are now."""
     history = rowkey.lineage(evs)
     places: dict[tuple[str, str], dict[str, int]] = {}
+    stamps = {doc_id: rowkey.stamp(rec) for doc_id, rec in records.items()}
     last: dict[tuple[str, str, int], str] = {}
     for ev in evs:
         target = _target(ev) if ev.get("kind") == KIND else None
+        if target and "row_key" in ev and target[0] not in records:
+            target = None
         if target and "row_key" in ev:
             doc_id, table, _ = target
             if (doc_id, table) not in places:
-                places[doc_id, table] = {p: i for i, p in enumerate(rowkey.prints(records.get(doc_id, {}).get(table)))}
-            row = places[doc_id, table].get(rowkey.trace(ev["row_key"], table, history.get(doc_id, {})))
+                places[doc_id, table] = {p: i for i, p in enumerate(rowkey.prints(records[doc_id].get(table)))}
+            row = places[doc_id, table].get(rowkey.trace(ev["row_key"], table, history.get(doc_id, {}), stamps[doc_id]))
             target = None if row is None else (doc_id, table, row)
         if target:
             last[target] = ev["status"]
@@ -160,7 +163,7 @@ def page_model(root: Path, profile: str, doc_id: str) -> dict:
         items = rec.get(table) or []
         if not items:
             continue
-        keys = [f"{rowkey.revision(rec)}.{p}" for p in rowkey.prints(items)]
+        keys = rowkey.keys(rec, table)
         labels = LAB_LABELS if table == "lab_results" else review.FIELD_LABELS
         tables.append({
             "table": table, "heading": _heading(table), "labels": [labels.get(f, f) for f in fields],
@@ -191,8 +194,8 @@ def act(root: Path, profile: str, doc_id: str, form: dict[str, str], machine: st
     rec = _verified(root, profile, doc_id)
     if row >= len(rec.get(table, [])):
         raise UserError(_NOT_LISTED)
-    key = rowkey.key(rec, table, row)
-    if form.get("row_key", key) != key:  # the document was corrected since the page was shown
+    key = rowkey.keys(rec, table)[row]
+    if form.get("row_key") != key:  # the document was corrected since the page was shown
         raise UserError(_NOT_LISTED)
     if _reopened(root, profile, doc_id):
         raise UserError(f"document {doc_id} is open for a correction; tick Drop on the review screen, or verify the correction first")
