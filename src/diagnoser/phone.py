@@ -286,7 +286,7 @@ def _alias_file(root: Path, profile: str) -> tuple[dict, dict[str, str]]:
     raw: dict = {}
     if path.exists():
         try:
-            raw = json.loads(path.read_text(encoding="utf-8"))
+            raw = json.loads(path.read_text(encoding="utf-8-sig"))
         except (UnicodeDecodeError, json.JSONDecodeError):
             raise UserError("mappings/aliases.json isn't valid JSON, so nothing was saved") from None
     if not isinstance(raw, dict) or not all(isinstance(t, dict) for t in raw.values()):

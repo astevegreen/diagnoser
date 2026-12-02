@@ -606,3 +606,10 @@ def test_an_item_added_before_the_import_takes_the_earlier_phone_entry(fx):
     _drop(fx, "r-402", {"change": "start", "item": "Other (type it)", "other": "Mag glycinate"})  # sent before the item was added
     assert _import(fx).queued == 0
     assert _started(fx) == [(FISH, TS[:10], None)]
+
+
+def test_an_alias_file_saved_with_a_bom_is_read_and_kept(fx):
+    _item(fx)
+    (fx.data_root / "mappings" / "aliases.json").write_text(json.dumps({"pa": {"sunny": ITEM}}), encoding="utf-8-sig")
+    assert phone._Items(fx.data_root).resolve("pa", "Sunny") == ITEM
+    assert phone.save_alias(fx.data_root, "pa", "d3", ITEM) and _aliases(fx) == {"pa": {"d3": ITEM, "sunny": ITEM}}
