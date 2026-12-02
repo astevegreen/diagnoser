@@ -77,6 +77,17 @@ ADDED, STARTED, CHANGED, STOPPED, CONFIRMED = (
 )
 EVENT_KINDS = (ADDED, STARTED, CHANGED, STOPPED, CONFIRMED)
 COUNTS = ("regimen_items", "regimen_periods", "regimen_events_skipped")
+# The frequency choices of the phone Form and the Medications page, as the log stores them.
+FREQUENCIES = {
+    "once a day": {"per_day": 1},
+    "twice a day": {"per_day": 2},
+    "three times a day": {"per_day": 3},
+    "four times a day": {"per_day": 4},
+    "every other day": {"every_days": 2},
+    "once a week": {"every_days": 7},
+    "as needed": {"prn": True},
+    "once": {"once": True},
+}
 FLARE_DAYS = 30  # "around each flare": a month either side
 
 _ITEM_ID = re.compile(r"it-[0-9a-f]{8,32}")
@@ -428,8 +439,10 @@ def regimen_on(conn: sqlite3.Connection, profile: str, day: str) -> list[dict]:
 
 
 def year_before(day: str) -> str:
-    """The same day a year earlier; 28 February for a leap day."""
+    """The same day a year earlier; 28 February for a leap day. A day in year 1 has none before it, and stays."""
     d = Date.fromisoformat(day)
+    if d.year == 1:
+        return day
     return (d.replace(year=d.year - 1, day=28) if (d.month, d.day) == (2, 29) else d.replace(year=d.year - 1)).isoformat()
 
 

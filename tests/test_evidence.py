@@ -2,6 +2,8 @@
 
 import json
 import socket
+import sqlite3
+from contextlib import closing
 
 import pytest
 from conftest import confirm_settings
@@ -225,6 +227,27 @@ def test_an_open_red_flag_holds_until_the_page_acknowledges_it(dx, monkeypatch):
     issues.act(dx.data_root, "pa", {"action": "ack", "key": hit["key"]}, "desktop")
     rebuild(dx)
     assert bundle(dx)
+
+
+def test_an_open_flag_on_a_checkin_without_an_issue_holds_every_issue(dx, monkeypatch):
+    put(dx, issues.CHECKIN, stamp(0, 0), "pa", via="phone", character="synthetic-trigger")
+    monkeypatch.setattr(redflags, "RULES", (redflags.Rule(
+        "synthetic", frozenset({"checkin"}), lambda ctx: ctx["checkin"]["character"] == "synthetic-trigger", "Synthetic banner."),))
+    rebuild(dx)
+    (hit,) = issues.load(dx.data_root, "pa").open_hits("pa")
+    assert hit["issue_id"] is None
+
+    def held():
+        with closing(sqlite3.connect(dx.ctx.cache_db)) as conn:
+            (pid,) = conn.execute("SELECT profile_id FROM profiles WHERE token = 'pa'").fetchone()
+            return redflags.held(conn, pid, ISSUE)
+
+    assert held()
+    with pytest.raises(GateRefused, match="without an issue"):
+        bundle(dx)
+    issues.act(dx.data_root, "pa", {"action": "ack", "key": hit["key"]}, "desktop")
+    rebuild(dx)
+    assert not held() and bundle(dx)
 
 
 def test_an_entry_the_cache_lacks_refuses_until_rebuild(dx):

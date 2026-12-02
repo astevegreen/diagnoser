@@ -280,7 +280,8 @@ def run_imports(ctx: Context, cfg, out) -> str | None:
     phone.write_choices(cfg.data_root)
     if rep.problems or ph.problems or gm.problems:
         log = _write_log(ctx, "import", "\n".join(rep.problems + gm.problems + ph.problems))
-        out(f"Files left in inbox/, and why (and phone responses quarantined or queued): .local/logs/{log}, and the page.")
+        out(f"Files left in inbox/, and why (and phone responses quarantined or queued): .local/logs/{log}. "
+            "Queued responses are also on the Phone queue page; quarantined ones are only in imports/phone/quarantine/.")
         return log
     return None
 

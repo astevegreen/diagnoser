@@ -58,6 +58,7 @@ from pathlib import Path
 from diagnoser.checks import comparator, is_number, parse_range, to_number
 from diagnoser import rowkey
 from diagnoser.errors import UserError
+from diagnoser.events import append as append_event
 from diagnoser.layout import DOC_ID, PROFILE
 from diagnoser.paths import atomic_write_text
 from diagnoser.records import check_document
@@ -571,15 +572,6 @@ def _edits(before: dict, after: dict) -> int:
         for x, y in zip(a, b):
             n += sum(1 for f in fields if str(x.get(f) or "") != str(y.get(f) or ""))
     return n
-
-
-def append_event(root: Path, profile: str, machine: str, event: dict) -> Path:
-    day = event["ts"][:10]
-    path = root / "events" / profile / day[:7] / f"{machine}-{day}.jsonl"
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with path.open("a", encoding="utf-8", newline="\n") as f:
-        f.write(json.dumps(event, sort_keys=True, ensure_ascii=False) + "\n")
-    return path
 
 
 def page_png(cfg, doc_id: str, page: int) -> bytes:
