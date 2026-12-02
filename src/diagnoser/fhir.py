@@ -281,8 +281,7 @@ def run_import(root: Path, machine: str, today: str | None = None) -> ImportRepo
     rep = ImportReport()
     inbox = root / "inbox"
     ids_path = root / "private" / "identities.json"
-    identities = load_identities(ids_path)
-    scrub = Scrubber.from_identities(ids_path)
+    identities = scrub = None  # loaded at the first new bundle, so nothing else waits on the list
     for path in sorted(inbox.iterdir() if inbox.is_dir() else [], key=lambda p: p.name):
         name = nfc(path.name)
         if not path.is_file() or is_junk(name) or name in SKIP_INBOX or name.lower().endswith((".gsheet", ".tmp")):
@@ -306,6 +305,8 @@ def run_import(root: Path, machine: str, today: str | None = None) -> ImportRepo
             rep.already += 1
             _archive(path, root, existing[0].parent.name, sha, today)
             continue
+        if scrub is None:
+            identities, scrub = load_identities(ids_path), Scrubber.from_identities(ids_path)
         try:
             profile = match_profile(bundle, identities)
             doc, skipped = bundle_record(bundle, doc_id, scrub, machine) if profile else (None, 0)

@@ -171,11 +171,13 @@ def _check_identities(root: Path) -> Check:
     try:
         profiles = tomllib.loads((root / "private" / "profiles.toml").read_text(encoding="utf-8")).get("profiles", {})
     except (OSError, ValueError):
-        profiles = {}
+        profiles = None
     tokens = sorted({*people, *(profiles if isinstance(profiles, dict) else ())})
     bare = [t if re.fullmatch(PROFILE, t) else "(not a token)" for t in tokens if not any(n.strip() for n in people.get(t, {}).get("names", []))]
     ignored = sum(1 for person in people.values() for f in person if f not in FIELDS)
     problems = [f"no names listed for profile {t}" for t in bare]
+    if profiles is None:
+        problems.append("private/profiles.toml can't be read, so its profiles weren't checked")
     if not tokens:
         problems.append("no profiles listed")
     if ignored:

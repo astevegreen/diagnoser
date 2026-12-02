@@ -1,6 +1,7 @@
 """The scrubber itself: what it loads, what it masks and what it leaves (PLAN §4.2)."""
 
 import json
+import shutil
 
 import pytest
 from conftest import confirm_settings
@@ -43,15 +44,26 @@ def test_a_list_that_cannot_be_used_refuses(fx, what):
 
 
 @pytest.mark.parametrize("what", ["missing", "not JSON", "names as text"])
-@pytest.mark.parametrize("cmd", [["query", "SELECT 1"], ["doc", "0123456789abcdef"], ["extract", "--all"], ["import"], ["brief", "show", "pa"]])
+@pytest.mark.parametrize("cmd", [
+    ["query", "SELECT 1"], ["doc", "0123456789abcdef"], ["extract", "--all"], ["import"], ["brief", "show", "pa"],
+])
 def test_the_commands_refuse_without_the_list(fx, run, what, cmd):
     assert run(fx.ctx, "rebuild")[0] == 0
     confirm_settings(fx)
+    shutil.copy2(fx.files["fhir_bundle"], fx.data_root / "inbox")
     _break(fx, BROKEN[what])
     code, out, err = run(fx.ctx, *cmd)
     assert code == 2 and "private/identities.json" in err and not out
     assert "Testperson" not in err and "Traceback" not in err
     assert not list((fx.data_root / "staging").glob("*/*.json"))
+
+
+def test_an_import_with_no_new_bundle_needs_no_list(fx, run):
+    shutil.copy2(fx.files["fhir_bundle"], fx.data_root / "inbox")
+    assert run(fx.ctx, "import")[0] == 0  # now archived
+    shutil.copy2(fx.files["fhir_bundle"], fx.data_root / "inbox")
+    _break(fx, None)
+    assert run(fx.ctx, "import")[0] == 0
 
 
 def test_a_list_with_nobody_in_it_still_loads(tmp_path):
@@ -75,6 +87,10 @@ def test_doctor_checks_the_list(fx, monkeypatch):
     c = _doctor(fx, monkeypatch)
     assert c.status == "warn" and "no names listed for profile pb" in c.detail and "1 field(s)" in c.detail
     assert OWNER not in c.detail and SPOUSE not in c.detail and "adresses" not in c.detail
+    (fx.data_root / "private" / "profiles.toml").write_text("[", encoding="utf-8")
+    assert "profiles.toml can't be read" in _doctor(fx, monkeypatch).detail
+    path.write_text('{"version": 1, "profiles": {}}', encoding="utf-8")
+    assert "no profiles listed" in _doctor(fx, monkeypatch).detail
     _break(fx, None)
     c = _doctor(fx, monkeypatch)
     assert c.status == "fail" and "refuse" in c.detail
