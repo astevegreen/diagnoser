@@ -76,22 +76,24 @@ def _mention(key) -> tuple[str, str, int, str] | None:
     return parts[0], parts[1], int(parts[2]), parts[3]
 
 
-def _answers(conn: sqlite3.Connection) -> dict[str, dict]:
-    """key -> the latest answer (with its ts), from the events in the cache. The key of an answer with a row key is
-    the one its mention has now; an answer whose mention is gone is left out."""
-    out: dict[str, dict] = {}
+def _answers(conn: sqlite3.Connection) -> dict[tuple[int | None, str], dict]:
+    """(profile_id, key) -> the latest answer in that profile's events (with its ts), from the cache. The key of an
+    answer with a row key is the one its mention has now; an answer whose mention is gone is left out."""
+    out: dict[tuple[int | None, str], dict] = {}
     mentions = rowkey.Resolver(conn, "med_mentions")
-    for ts, payload in conn.execute("SELECT ts, payload FROM events WHERE kind = ? ORDER BY ts, day, machine, seq, id", (ANSWERED,)):
+    for pid, ts, payload in conn.execute(
+        "SELECT profile_id, ts, payload FROM events WHERE kind = ? ORDER BY ts, day, machine, seq, id", (ANSWERED,)
+    ):
         ev = json.loads(payload)
         if isinstance(ev.get("key"), str) and ev.get("action") in ACTIONS:
             key = ev["key"]
             if "row_key" in ev:
                 at = _mention(key)
-                n = mentions.position({"doc_id": at[1], "row_key": ev["row_key"]}) if at else None
+                n = mentions.position({"doc_id": at[1], "row_key": ev["row_key"]}, pid) if at else None
                 if n is None:
                     continue
                 key = f"{at[0]}:{at[1]}:{n}:{at[3]}"
-            out[key] = ev | {"ts": ts}
+            out[pid, key] = ev | {"ts": ts}
     return out
 
 
@@ -183,9 +185,10 @@ def apply(conn: sqlite3.Connection) -> dict[str, int]:
     answers = _answers(conn)
     profiles = dict(conn.execute("SELECT profile_id, token FROM profiles ORDER BY profile_id").fetchall())
     aliases: dict[str, dict[str, str]] = {}
-    for key, a in answers.items():
+    for (pid, key), a in answers.items():
         parts = key.split(":", 2)
-        if parts[0] == "unlogged_mention" and len(parts) == 3 and a["action"] in ("add", "link") and isinstance(a.get("item_id"), str):
+        if (parts[0] == "unlogged_mention" and len(parts) == 3 and parts[1] == profiles.get(pid)
+                and a["action"] in ("add", "link") and isinstance(a.get("item_id"), str)):
             aliases.setdefault(parts[1], {})[parts[2]] = a["item_id"]
     logs = {pid: _Profile(conn, token, aliases.get(token, {})) for pid, token in profiles.items()}
 
@@ -227,8 +230,8 @@ def apply(conn: sqlite3.Connection) -> dict[str, int]:
         "UPDATE reconciliation_items SET key = 'proposed:' || json_extract(proposal, '$.proposal_id') "
         "WHERE kind = 'proposed' AND key IS NULL AND json_valid(proposal) AND json_extract(proposal, '$.proposal_id') IS NOT NULL"
     )
-    for rid, key in conn.execute("SELECT id, key FROM reconciliation_items WHERE key IS NOT NULL").fetchall():
-        a = answers.get(key)
+    for rid, pid, key in conn.execute("SELECT id, profile_id, key FROM reconciliation_items WHERE key IS NOT NULL").fetchall():
+        a = answers.get((pid, key))
         if a:
             note = a["action"] + (f": {a['reason']}" if isinstance(a.get("reason"), str) and a["reason"] else "")
             conn.execute("UPDATE reconciliation_items SET status = 'resolved', resolution = ?, resolved_at = ? WHERE id = ?",

@@ -153,10 +153,11 @@ def _overrides(conn: sqlite3.Connection) -> dict[frozenset, tuple[str, int]]:
     """The owner's last word on each pair of cached rows: frozenset of ids -> (decision, canonical id)."""
     out: dict[frozenset, tuple[str, int]] = {}
     named = rowkey.Resolver(conn, "lab_results")
-    rows = conn.execute("SELECT payload FROM events WHERE kind = 'dedup_override' ORDER BY ts, day, machine, seq").fetchall()
-    for (payload,) in rows:
+    rows = conn.execute(
+        "SELECT profile_id, payload FROM events WHERE kind = 'dedup_override' ORDER BY ts, day, machine, seq, id").fetchall()
+    for pid, payload in rows:
         ev = json.loads(payload)
-        a, b = (named.row_id(ev[side]) if isinstance(ev.get(side), dict) else None for side in ("a", "b"))
+        a, b = (named.row_id(ev[side], pid) if isinstance(ev.get(side), dict) else None for side in ("a", "b"))
         if ev.get("decision") in ("separate", "same") and a is not None and b is not None and a != b:
             key = frozenset((a, b))
             out.pop(key, None)  # re-inserted, so the dict's order is the order of each pair's last word
