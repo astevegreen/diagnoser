@@ -32,7 +32,8 @@ The owner answers each name (§4.5: owner-only, so there is no CLI path):
 
 The page also lists the profile's saved aliases, each to be pointed at another
 item or removed (`phone_alias_changed`: the alias, the item it named, and the
-new one if any). Either changes what a name means from then on; entries already
+new one if any; written before the file, so a retry after a failed write
+records the change twice). Either changes what a name means from then on; entries already
 on the log stay as they are. An alias wins over a log item of the same name
 (`phone._Items.resolve`, the one rule for queued and later entries), and the
 page says where that happens.

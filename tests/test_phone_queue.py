@@ -562,6 +562,17 @@ def test_a_name_typed_under_other_resolves_at_the_next_import(fx):
     assert [ev["item_id"] for _p, ev in events.read(fx.data_root, (regimen.STARTED, regimen.STOPPED))] == [ITEM, ITEM]
 
 
+def test_a_typed_entry_that_doesnt_fit_the_log_is_queued_not_lost(fx):
+    _item(fx)
+    _drop(fx, "r-305", {"change": "stop", "item": "Other (type it)", "other": "Vitamin D3"})  # never started
+    _drop(fx, "r-306", {"change": "start", "item": "Other (type it)", "other": "Vitamin D3", "date": "2026-11-21"}, ts="2026-11-21T08:00:00Z")
+    _drop(fx, "r-307", {"change": "start", "item": "Other (type it)", "other": "Vitamin D3", "date": "2026-11-22"}, ts="2026-11-22T08:00:00Z")
+    assert _import(fx).queued == 2  # the stop, and the second start in the same import
+    assert [(w["name"], w["count"]) for w in phone_queue.queue(fx.data_root, "pa")] == [("Vitamin D3", 2)]
+    counts = build(sqlite3.connect(":memory:"), fx.data_root)
+    assert (counts["regimen_periods"], counts["regimen_events_skipped"]) == (1, 0)
+
+
 def test_an_item_added_for_a_name_with_an_old_alias_gets_the_name(fx):
     _item(fx)
     _queue_start(fx)
