@@ -573,3 +573,27 @@ def test_every_kind_of_decision_is_counted_once_and_only_in_its_own_profile(lfx)
     assert _untraced(lfx) == 2
     _break_the_chain(lfx, **{"lab-1-ref_text": "4.0-5.6"})
     assert _untraced(lfx) == 3  # and the de-dup decision, whose other side still traces
+
+
+def test_a_decision_made_again_stays_cleared_when_a_known_correction_then_edits_or_drops_its_row(kfx):
+    _drop(kfx, "lab_results", 2)
+    _close(kfx, 0)
+    _break_the_chain(kfx, **{"lab-0-value_raw": "1.5"})
+    assert _untraced(kfx) == 2
+    _drop(kfx, "lab_results", 2)
+    _close(kfx, 0)
+    assert _untraced(kfx) == 0
+    _correct(kfx, **{"lab-2-value_raw": "3.5", "fu-0-drop": "on"})
+    assert _untraced(kfx) == 0 and _labs(kfx) == ["Alpha", "Beta"]
+
+
+def test_a_dedup_pair_that_lost_its_other_row_is_not_counted(lfx):
+    _separate(lfx, A1C[0])
+    _break_the_chain(lfx, **{"lab-0-value_raw": "8"})
+    assert _untraced(lfx) == 1
+    _separate(lfx, A1C[0])
+    assert _untraced(lfx) == 0
+    ev = [e for _, e in events.read(lfx.data_root, ("dedup_override",), "pa")][0]
+    other = next(s for s in (ev["a"], ev["b"]) if s["doc_id"] != DOC)
+    rowdrop.act(lfx.data_root, "pa", other["doc_id"], {"action": "drop", "table": "lab_results", "row": str(other["row"])}, "desktop")
+    assert _untraced(lfx) == 0

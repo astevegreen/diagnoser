@@ -15,13 +15,16 @@ correction's event arrives. Not counted:
   or on a document with no verified record here;
 - a decision whose row a known correction took away, or a de-dup pair that has
   lost its other row;
-- a drop or a restore that asks for what is already so.
+- a drop or a restore that asks for what is already so, as far as the events
+  say; a lost restore of a row they never drop counts while any row of its
+  table is dropped.
 """
 
 from __future__ import annotations
 
 import json
 import sqlite3
+from itertools import product
 
 from diagnoser import followups, reconcile, rowdrop, rowkey
 
@@ -60,19 +63,22 @@ def count(conn: sqlite3.Connection, records: dict[str, dict], drops: dict[tuple[
             not isinstance(r.get("doc_id"), str) or r["doc_id"] not in records or owner.get(r["doc_id"]) != pid for r in rows
         ):
             continue
-        ids, missing, void = [], False, False
+        ids, then, missing, void = [], [], False, False  # each row by its content now, and by its content when decided
         for r in rows:
             doc_id, key = r["doc_id"], r.get("row_key")
+            then.append((doc_id, str(key).split(".", 1)[-1] if "row_key" in r else str(r.get("row"))))
             if "row_key" not in r:  # by position, from before row keys
-                ids.append((doc_id, str(r.get("row"))))
+                ids.append(then[-1])
                 void |= len(rows) == 2 and labs.row_id(r, pid) is None
             elif rowkey.leads(key, labs.history.get(doc_id, {}), stamps[doc_id]):
                 now = rowkey.trace(key, table, labs.history.get(doc_id, {}), stamps[doc_id])
                 ids.append((doc_id, now))
                 void |= now is None or (len(rows) == 2 and labs.row_id(r, pid) is None)
             else:
-                ids.append((doc_id, str(key).split(".", 1)[-1]))
+                ids.append(then[-1])
                 missing = True
+        if not missing:  # it is the last word on an earlier lost one, also when a correction has changed or dropped the row since
+            lost |= {(pid, *what, table, frozenset(p)): False for p in product(*zip(ids, then, strict=True))}
         if void:
             continue
         name = (pid, *what, table, frozenset(ids))
