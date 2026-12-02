@@ -536,7 +536,9 @@ def main(argv: list[str] | None = None, ctx: Context | None = None) -> int:
             pass
     parser = build_parser()
     try:
-        args = parser.parse_args(argv)
+        args, rest = parser.parse_known_args(argv)
+        if rest:  # never quoted, as argparse would: an unquoted question or query can hold a name
+            parser.error(f"{len(rest)} unrecognized argument(s); put quotes around a text with spaces")
     except SystemExit as exc:
         return int(exc.code or 0)
     ctx = ctx or Context.discover()

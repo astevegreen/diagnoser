@@ -227,7 +227,7 @@ def test_render_reads_closures_from_the_event_files(bfx, monkeypatch):
 
 
 def test_an_unknown_or_malformed_profile_is_refused(bfx):
-    with pytest.raises(UserError, match="no profile zz"):
+    with pytest.raises(UserError, match="no profile with that token"):
         _assemble(bfx, "zz")
     with pytest.raises(UserError, match="profile token"):
         brief.export_dir(bfx.data_root, "../pa", TODAY)

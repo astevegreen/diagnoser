@@ -13,7 +13,11 @@ from diagnoser.rebuild import run_rebuild
 
 QUESTIONS = ["Is the LDL trend worth a repeat?", "Should the vitamin D dose change?", "When is the next check due?"]
 BORN = "1979-04-17"
-BIRTH_TEXTS = ["1979-04-17", "04/17/1979", "4/17/1979", "April 17, 1979", "17 Apr 1979"]
+BIRTH_TEXTS = [
+    "1979-04-17", "04/17/1979", "4/17/1979", "04/17/79", "April 17, 1979", "17 Apr 1979", "17/04/1979", "17.04.1979", "17-04-1979",
+    "17-Apr-1979", "17-APR-1979", "17-Apr-79", "17Apr1979", "1979-04-17T00:00:00", "Apr. 17, 1979", "April 17th, 1979", "April 17,1979",
+    "17th of April 1979", "April 17 '79", "04\u00a017\u00a01979", "4 - 17 - 1979", "1979\u201104\u201117", "1979 Apr 17", "19790417", "04171979",
+]
 
 
 @pytest.fixture
@@ -96,16 +100,35 @@ def test_show_masks_the_other_profiles_name_too(bfx, run):
     assert code == 0 and "Ask [redacted]" in out and "Samplewood" not in out + err
 
 
-def test_show_refuses_when_profiles_toml_cannot_be_read(bfx, run):
+def test_the_scrubber_knows_a_short_name_in_any_order_and_leaves_other_text(bfx):
+    _profiles(bfx, f'brief_name = "Jo Li"\nbirth_date = {BORN}')
+    scrub = brief_agent.scrubber(bfx.data_root)
+    for text in ("Jo Li", "Jo  Li", "Jo\u00a0Li", "Li, Jo", "LI,JO", "li jo"):
+        assert scrub(f"seen: {text}.") == "seen: [redacted].", text
+    for text in ("Jo", "Joli", "1979-04-18", "1979", "April 1979", "4.17", "17 April 2019", "1979-04-170", "Lipid 4 of 17", "114/17/1979"):
+        assert scrub(text) == text
+
+
+def test_the_json_keys_stay_whatever_the_name(bfx, run):
+    _profiles(bfx, 'brief_name = "Label Page"')
     confirm_settings(bfx)
-    (bfx.data_root / "private" / "profiles.toml").write_text("[profiles.pa\n", encoding="utf-8")
+    code, out, _ = run(bfx.ctx, "brief", "show", "pa")
+    data = json.loads(out)
+    assert code == 0 and data["cited"] and all({"label", "doc_id", "page"} == set(c) for c in data["cited"])
+
+
+@pytest.mark.parametrize("text", ["[profiles.pa\n", None])
+def test_show_refuses_when_profiles_toml_cannot_be_read(bfx, run, text):
+    confirm_settings(bfx)
+    path = bfx.data_root / "private" / "profiles.toml"
+    path.unlink() if text is None else path.write_text(text, encoding="utf-8")
     code, out, err = run(bfx.ctx, "brief", "show", "pa")
     assert code == 2 and not out and "can't be pseudonymized" in err
 
 
 @pytest.mark.parametrize(("argv", "says"), [
     (["pa", "2020-01-01"], "no brief was rendered"), (["pa", "../../private"], "YYYY-MM-DD"), (["../pa"], "profile token"),
-    (["zz"], "no profile zz"), ([], "profile token"), (["pa", TODAY, "x"], "profile token"), (["pa", "--question", "Why?"], "questions` only"),
+    (["zz"], "no profile with that token"), ([], "profile token"), (["pa", TODAY, "x"], "profile token"), (["pa", "--question", "Why?"], "questions` only"),
 ])
 def test_show_refuses_bad_arguments(bfx, run, argv, says):
     confirm_settings(bfx)

@@ -338,7 +338,7 @@ def check_profile(profile: str) -> str:
 def require_profile(conn: sqlite3.Connection, profile: str) -> None:
     check_profile(profile)
     if conn.execute("SELECT 1 FROM profiles WHERE token = ?", (profile,)).fetchone() is None:
-        raise UserError(f"the cache has no profile {profile}; run `uv run diagnoser rebuild` if it was added since")
+        raise UserError("the cache has no profile with that token; run `uv run diagnoser rebuild` if it was added since")
 
 
 def _questions(draft: dict | None) -> dict:
