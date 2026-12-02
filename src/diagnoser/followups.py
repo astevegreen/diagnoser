@@ -21,7 +21,9 @@ from __future__ import annotations
 import json
 import re
 import sqlite3
+from collections import defaultdict
 from datetime import date
+from functools import lru_cache
 from pathlib import Path
 
 from diagnoser import events
@@ -143,6 +145,7 @@ _LOINC_IN_TEXT = re.compile(r"\b\d{1,7}-\d\b")
 _PARTIAL_DATE = re.compile(r"\d{4}(?:-\d{2}(?:-\d{2})?)?")
 
 
+@lru_cache(maxsize=4096)
 def _words(text: str | None) -> str:
     """Casefolded words joined by single spaces and padded with one, so a phrase matches only whole words."""
     return f" {' '.join(re.sub(r'[^0-9a-z]+', ' ', (text or '').casefold()).split())} "
@@ -239,21 +242,22 @@ def suggest(conn: sqlite3.Connection, profile: str, doc_id: str, text: str, due_
     codes |= {code for _doc, code, name in labs if code and _named(words, name, MIN_TEST_NAME)}
     codes |= {code for term, cs in TERMS.items() if _named(words, term) for code in cs}
     due = _day(due_by)
+    labs_in, imaging_in = defaultdict(list), defaultdict(list)
+    for doc, code, name in labs:
+        if (code in codes) if code else _named(words, name, MIN_TEST_NAME):
+            labs_in[doc].append((code, name))
+    for doc, modality, region in imaging:
+        imaging_in[doc].append((modality, region))
     out = []
     for d in later:
         matched, uncoded, lab_rows, studies, score = set(), set(), 0, 0, 0
-        for doc, code, name in labs:
-            if doc != d["doc_id"]:
-                continue
-            if code and code in codes:
+        for code, name in labs_in[d["doc_id"]]:
+            if code:
                 matched.add(code)
-                lab_rows += 1
-            elif not code and _named(words, name, MIN_TEST_NAME):
+            else:
                 uncoded.add(_words(name))
-                lab_rows += 1
-        for doc, modality, region in imaging:
-            if doc != d["doc_id"]:
-                continue
+            lab_rows += 1
+        for modality, region in imaging_in[d["doc_id"]]:
             hits = int(_names_modality(text, words, modality)) + int(_named(words, region))
             if hits:
                 studies += 1

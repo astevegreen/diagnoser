@@ -186,6 +186,14 @@ def test_a_two_letter_test_name_matches_by_code_only(conn):
     assert _ids(followups.suggest(conn, "pa", "a000000000000002", "Repeat 5902-2.")) == ["a000000000000004"]
 
 
+@pytest.mark.parametrize("code", [None, ""])
+def test_a_result_with_no_code_matches_by_its_printed_name(conn, code):
+    _lab(conn, "a000000000000004", "Synthetic analyte", code)
+    _lab(conn, "a000000000000004", "Synthetic Analyte", code)
+    got = followups.suggest(conn, "pa", "a000000000000002", "Repeat the synthetic analyte.")
+    assert [(s["doc_id"], s["loinc"], s["labs"], s["score"]) for s in got] == [("a000000000000004", [], 2, 1)]
+
+
 def test_the_other_profile_has_no_open_loops(conn):
     assert followups.open_loops(conn, "pb", TODAY) == []
 
