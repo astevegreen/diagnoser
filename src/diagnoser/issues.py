@@ -40,7 +40,9 @@ A phone event carries `via: "phone"`; the rest come from the page. A title is
 unique within a profile, counting every title an issue has had, so a check-in
 that names an issue by an old title still finds it. A check-in naming no issue
 waits: when an issue with that title is reported (or renamed to it) later, the
-check-in attaches to it then; until then the page lists it as unmatched.
+check-in attaches to it then; until then the page lists it as unmatched. A phone
+check-in with no issue given is listed too, with what it says, and no title ever
+claims it: which issue it belongs to is the owner's to say.
 
 An event that doesn't fit the replay (an unknown issue, closing a closed issue,
 a title already used, a severity outside 0-10) is skipped and counted, never
@@ -314,9 +316,9 @@ class Book:
                 issue, name = self._issue(profile, ev), None
             else:
                 name = _text(ev, "issue")
-                if not name:
+                if not name and _source(ev) != "phone":
                     raise Skip("the check-in names no issue")
-                found = self.titles.get((profile, _fold(name)))
+                found = self.titles.get((profile, _fold(name))) if name else None
                 issue = self.issues[(profile, found)] if found else None
             c = {
                 "issue_id": None, "name": name, "ts": str(ev.get("ts") or ""),
@@ -328,7 +330,7 @@ class Book:
             if issue is not None:
                 self._attach(profile, c, issue)
             else:
-                self.pending.setdefault((profile, _fold(name)), []).append(c)
+                self.pending.setdefault((profile, _fold(name or "")), []).append(c)  # no title folds to ""
         else:
             raise Skip("not an issue event")
 
@@ -439,11 +441,11 @@ def _form_text(form: dict, key: str, cap: int = TEXT_MAX, required: str | None =
 
 
 def _clean(root: Path, fields: dict[str, str | None]) -> None:
-    """Refuse free text that holds a known identifier, or an SSN or email shape (PLAN §4.2: owner-typed text)."""
+    """Refuse free text that holds a known identifier, or the shape of one (PLAN §4.2: owner-typed text)."""
     scrub = Scrubber.from_identities(root / "private" / "identities.json")
     for name, value in fields.items():
         if value:
-            left = scrub.survivors(value)
+            left = scrub.survivors(value, free_text=True)
             if left:
                 raise UserError(f"an identifier is in the {name.replace('_', ' ')} ({', '.join(left)}); remove it, then save")
 
@@ -556,6 +558,7 @@ def page_model(root: Path, profile: str) -> dict:
     flags = [h | {"banner": redflags.banner(h["rule_id"], book.rules), "title": titles.get(h["issue_id"] or "", "")}
              for h in book.open_hits(profile)]
     return {"active": out_active, "closed": out_closed, "unmatched": sorted(unmatched.values(), key=lambda u: u["name"].casefold()),
+            "unnamed": [c for c in book.unmatched if not c["name"]],
             "flags": flags, "skipped": book.skipped, "severity": SEVERITY}
 
 

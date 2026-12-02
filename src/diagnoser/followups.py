@@ -53,9 +53,9 @@ def apply(conn: sqlite3.Connection) -> dict[str, int]:
     """Set each closed follow-up's status from the events in the cache; the last event per follow-up wins."""
     last: dict[int, dict] = {}
     rows = rowkey.Resolver(conn, "follow_ups")
-    for (payload,) in conn.execute("SELECT payload FROM events WHERE kind = ? ORDER BY ts, day, machine, seq, id", (KIND,)):
+    for pid, payload in conn.execute("SELECT profile_id, payload FROM events WHERE kind = ? ORDER BY ts, day, machine, seq, id", (KIND,)):
         ev = json.loads(payload)
-        fid = rows.row_id(ev) if _target(ev) else None
+        fid = rows.row_id(ev, pid) if _target(ev) else None
         if fid is not None:
             last[fid] = ev
     for fid, ev in sorted(last.items()):
@@ -106,10 +106,9 @@ def close(root: Path, conn: sqlite3.Connection, profile: str, form: dict[str, st
     doc_id, status = form.get("doc_id", ""), form.get("status", "")
     if not re.fullmatch(DOC_ID, doc_id) or status not in STATUSES:
         raise UserError("that follow-up isn't one the page listed")
-    try:
-        row = int(form.get("row", ""))
-    except ValueError:
-        raise UserError("that follow-up isn't one the page listed") from None
+    if not re.fullmatch(r"[0-9]{1,9}", form.get("row", "")):  # a longer number doesn't fit SQLite's integer
+        raise UserError("that follow-up isn't one the page listed")
+    row = int(form["row"])
     found = conn.execute(
         """
         SELECT f.status FROM (SELECT f.*, ROW_NUMBER() OVER (PARTITION BY f.doc_id ORDER BY f.id) - 1 AS row FROM follow_ups f) f
@@ -132,7 +131,7 @@ def close(root: Path, conn: sqlite3.Connection, profile: str, form: dict[str, st
     if len(reason) > MAX_REASON:
         raise UserError(f"the reason is longer than {MAX_REASON} characters")
     if reason:
-        left = Scrubber.from_identities(root / "private" / "identities.json").survivors(reason)
+        left = Scrubber.from_identities(root / "private" / "identities.json").survivors(reason, free_text=True)
         if left:
             raise UserError(f"an identifier is in the reason ({', '.join(left)}); remove it, then save")
     event = events.new(KIND, now, doc_id=doc_id, row=row, row_key=key, status=status, closed_by_doc=by or None, reason=reason or None)

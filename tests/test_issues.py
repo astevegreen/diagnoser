@@ -269,6 +269,28 @@ def test_a_phone_checkin_with_a_typed_issue_title(fx):
     assert [u["name"] for u in book.unmatched] == ["Right wrist"]
 
 
+@pytest.mark.parametrize("answers", [{}, {"issue": "Other (type it)"}])
+def test_a_phone_checkin_with_no_issue_waits_unmatched(fx, answers):
+    c = _client(fx)
+    _create(c, title="Left heel pain")
+    _phone(fx, "r-206", "pa", "checkin", answers | {"severity": "7", "notes": "after the <stairs>"})
+    book = _book(fx)
+    assert book.checkins == [] and book.skipped == 0 and [(u["name"], u["severity_0_10"]) for u in book.unmatched] == [(None, 7)]
+    page = c.get("/issues").text
+    assert "Check-ins naming no issue" in page and "No issue given" in page
+    assert "severity 7" in page and "after the &lt;stairs&gt;" in page
+    _create(c, title="No issue given")  # a title never claims it
+    assert len(_book(fx).unmatched) == 1
+    conn, counts = _cache(fx)
+    assert (counts["issue_checkins"], counts["issue_checkins_unmatched"], counts["issue_events_skipped"]) == (0, 1, 0)
+
+
+def test_a_page_checkin_with_no_issue_is_still_skipped(fx):
+    events.append(fx.data_root, "pa", "desktop", _ev(issues.CHECKIN, "2026-01-01T08:00:00Z", severity=2))
+    book = _book(fx)
+    assert book.skipped == 1 and book.unmatched == []
+
+
 def test_a_waiting_checkin_attaches_when_an_issue_is_renamed_to_its_title(fx):
     c = _client(fx)
     _phone(fx, "r-204", "pa", "checkin", {"issue": "Right knee", "severity": "6"})

@@ -116,7 +116,7 @@ def test_reopen_needs_no_cookie_and_opens_a_fresh_token(page):
     state, client, _, opened = page
     assert client.post("/_reopen").status_code == 204
     assert client.post("/_reopen", headers={"Origin": "http://evil.example"}).status_code == 403
-    for _ in range(50):
+    for _ in range(500):  # up to 10 s: the window opens in a thread, and the machine may be busy
         if opened:
             break
         time.sleep(0.02)

@@ -212,6 +212,20 @@ def test_the_label_output_scrubs_a_planted_name(fx, run):
     assert planted.lower() not in (out + err).lower()
 
 
+def test_the_label_output_masks_a_name_and_a_birth_date_only_in_profiles_toml(fx, run):
+    from test_brief import _profiles
+
+    _profiles(fx, 'brief_name = "Zephyrine Quillfeather"\nbirth_date = 1979-04-17')
+    _add(fx, "pb", "it-00000000000000d1", "Quillfeather pill 4/17/1979", ["clopidogrel"])
+    client, _ = _client()
+    labels.refresh(fx.data_root, client, ["clopidogrel"], pause=0)
+    confirm_settings(fx)
+    run(fx.ctx, "rebuild")
+    code, out, err = run(fx.ctx, "label", "it-00000000000000d1")
+    assert code == 0, err
+    assert "[redacted] pill [redacted]" in out and "Quillfeather" not in out and "1979" not in out
+
+
 def test_a_period_stopped_on_an_unknown_day_counts_as_recent(fx):
     import sqlite3
 
