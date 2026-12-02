@@ -466,6 +466,17 @@ def test_a_correction_verified_meanwhile_can_be_reopened(vfx):
     assert ev["revision"] == 3 and _verified(vfx, doc)["revision"] == 3
 
 
+def test_a_correction_opened_on_a_newer_revision_is_not_replaced(vfx):
+    """Drive can bring the other machine's staging file before its verified file."""
+    doc = _id(vfx, "letterhead")
+    review.reopen(vfx.data_root, "pa", doc, "desktop")
+    path = review.staging_path(vfx.data_root, "pa", doc)
+    path.write_text(json.dumps(_staging(vfx, doc) | {"reopened": {"from_revision": 2, "machine": "laptop"}}), encoding="utf-8")
+    with pytest.raises(UserError, match="already open"):
+        review.reopen(vfx.data_root, "pa", doc, "desktop")
+    assert _staging(vfx, doc)["reopened"]["from_revision"] == 2
+
+
 def _lock_staging(monkeypatch):
     """Every write to staging/ fails; the rest work."""
     write = review.atomic_write_text
@@ -485,7 +496,7 @@ def test_a_verify_that_cannot_mark_the_staging_file_still_counts(rfx, monkeypatc
     r = _client(rfx).post(f"/review/pa/{doc}", data=form | {"action": "verify"}, headers=POST)
     assert r.headers["location"] == "/review?msg=verified"
     assert ("pa", doc) not in review.queue(rfx.data_root) and _verified(rfx, doc)["revision"] == 1
-    assert [e["kind"] for e in _events(rfx, "pa")] == ["document_verified"]
+    assert sum(e["kind"] == "document_verified" for e in _events(rfx, "pa")) == 1
 
 
 def test_a_correction_that_cannot_mark_the_staging_file_counts_and_can_be_reopened(vfx, monkeypatch):

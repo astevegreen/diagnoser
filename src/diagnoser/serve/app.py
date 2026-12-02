@@ -334,7 +334,8 @@ def create_app(state: ServeState) -> FastAPI:
     async def cache_unreadable(request: Request, exc: sqlite3.DatabaseError):
         state.log(exc)
         return _render("closed.html", 503, title="The cache can't be read", text=(
-            "Run `uv run diagnoser rebuild` in a terminal, then reload this page. It makes a new cache from your files."
+            "Run `uv run diagnoser rebuild` in a terminal, then reload this page. It makes a new cache from your files. "
+            "If this comes back after that, look for the newest error file in .local/logs."
         ))
 
     @app.get("/_auth")
