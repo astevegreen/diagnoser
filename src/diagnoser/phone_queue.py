@@ -55,7 +55,7 @@ from pathlib import Path
 
 from diagnoser import events, medications, phone, regimen
 from diagnoser.errors import UserError
-from diagnoser.scrub import Scrubber
+from diagnoser.scrub import MASK, Scrubber
 
 UNMATCHED = "phone_unmatched"
 DISMISSED = "phone_dismissed"
@@ -152,7 +152,7 @@ def _on_log(root: Path, profile: str, item_id: str) -> None:
 def _check_name(root: Path, row: dict) -> None:
     if not row["mappable"]:
         raise UserError("\"Other\" with no name typed can't be an alias; dismiss it")
-    if _scrubber(root).survivors(row["name"], free_text=True):
+    if MASK in row["name"] or _scrubber(root).survivors(row["name"], free_text=True):
         raise UserError("that name holds an identifier, so it can't be saved as an alias; dismiss it instead")
 
 

@@ -8,7 +8,8 @@ from contextlib import closing
 import pytest
 
 from diagnoser import events, phone, regimen
-from diagnoser.fixtures import EMAIL, SPOUSE_EMAIL
+from diagnoser.errors import UserError
+from diagnoser.fixtures import EMAIL, MRN, OWNER, SPOUSE_EMAIL
 from diagnoser.layout import check_layout
 
 TS = "2026-11-20T14:30:00Z"
@@ -357,3 +358,55 @@ def test_apps_script_serves_one_form_per_profile():
     assert "'Profile'" not in src, "the Form a response came from names its profile; no Form asks for one"
     assert "profileOf_(cfg, e.source.getId())" in src
     assert "'Stiffness (minutes)'" in src and "setRequired(true)" in src
+
+
+# ---- scrubbing (PLAN §4.2) ----------------------------------------------------------------
+
+_LEAK = f"{OWNER}, {MRN}, 212-555-0177"
+_LONG = "x" * 1990 + f" {OWNER}"  # cut at 2000 characters, the name would lose its end and slip through
+
+
+@pytest.mark.parametrize(("section", "answers"), [
+    ("checkin", {"issue": "left knee", "severity": "4", "character": _LEAK, "triggers": _LEAK, "helped": _LEAK, "notes": _LEAK}),
+    ("checkin", {"issue": _LEAK, "severity": "4", "notes": _LONG}),
+    ("checkin", {"issue": "Other (type it)", "other_issue": _LEAK, "notes": 2125550177}),
+    ("new_issue", {"issue": _LEAK, "onset": _LEAK, "notes": _LEAK}),
+    ("med_change", {"change": "start", "item": "Vitamin D3", "dose_amount": "1", "dose_unit": _LEAK, "frequency": _LEAK, "reason": _LEAK, "notes": _LEAK}),
+    ("med_change", {"change": "stop", "item": "Vitamin D3", "reason": _LEAK}),
+    ("med_change", {"change": "start", "item": f"{_LEAK} pills"}),
+    ("med_change", {"change": "start", "item": "Other (type it)", "other": f"{_LEAK} pills", "notes": _LEAK}),
+    ("confirm_list", {"confirmed_items": ["Vitamin D3", f"{_LEAK} pills"]}),
+])
+def test_typed_answers_are_scrubbed_as_they_are_written(fx, section, answers):
+    identities = fx.data_root / "private" / "identities.json"
+    data = json.loads(identities.read_text(encoding="utf-8"))
+    data["profiles"]["pa"]["phones"].append("2125550177")
+    identities.write_text(json.dumps(data), encoding="utf-8")
+    _item(fx, started=answers.get("change") == "stop")
+    _drop(fx, "r-001", section, answers=answers)
+    rep = phone.run_import(fx.data_root, "desktop")
+    assert (rep.imported, rep.quarantined) == (1, 0)
+    text = "".join(p.read_text(encoding="utf-8") for p in (fx.data_root / "events").rglob("*.jsonl"))
+    assert "[redacted]" in text
+    for planted in (*OWNER.split(), MRN, "0177"):
+        assert planted not in text
+
+
+def test_item_names_still_match_before_they_are_scrubbed(fx):
+    _item(fx, name=f"{OWNER} blend")  # added before the page refused a name like this
+    phone.save_alias(fx.data_root, "pa", f"{MRN} pills", "it-0a1b2c3d")
+    _drop(fx, "r-001", "med_change", answers={"change": "start", "item": f"{OWNER} blend", "notes": "ok"})
+    _drop(fx, "r-002", "confirm_list", answers={"confirmed_items": [f"{OWNER} blend"]}, ts="2026-11-21T14:30:00Z")
+    _drop(fx, "r-003", "med_change", answers={"change": "stop", "item": "Other (type it)", "other": f"{MRN} pills"}, ts="2026-11-22T14:30:00Z")
+    rep = phone.run_import(fx.data_root, "desktop")
+    assert (rep.imported, rep.queued) == (3, 0)
+    assert [ev["kind"] for _p, ev in _phone_events(fx)] == ["regimen_period_started", "regimen_list_confirmed", "regimen_stopped"]
+
+
+def test_without_a_usable_list_the_response_waits_in_the_inbox(fx):
+    (fx.data_root / "private" / "identities.json").unlink()
+    assert phone.run_import(fx.data_root, "desktop").imported == 0  # nothing to scrub, nothing refused
+    src = _drop(fx, "r-001", answers={"issue": "left knee", "severity": "4", "notes": "after stairs"})
+    with pytest.raises(UserError, match="identities.json"):
+        phone.run_import(fx.data_root, "desktop")
+    assert src.exists() and _phone_events(fx) == []
