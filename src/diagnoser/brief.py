@@ -67,6 +67,7 @@ import sqlite3
 import subprocess
 import sys
 import tempfile
+import time
 import tomllib
 from collections.abc import Callable
 from datetime import date, datetime
@@ -106,6 +107,8 @@ PRIOR_SHOWN = 2  # earlier values shown beside a lab result
 # out-of-range results are listed.
 BASELINE_BAND: float | None = None
 EDGE_TIMEOUT = 120  # seconds; a cold start on a busy machine has taken over a minute
+EDGE_POLL = 0.1  # seconds between looks for the PDF
+EDGE_EXIT_WAIT = 10  # seconds for the browser to leave its profile once the PDF is written
 # The flags that mark a result abnormal: HL7 v3 ObservationInterpretation's abnormal codes, and the
 # words labs print for them. An allowlist, so "N", "NEG", "ND", "Negative" or "Not detected" never count.
 # Compared case-folded, with punctuation dropped ("H*" is "h", "Critical-High" is "critical high").
@@ -454,6 +457,35 @@ def kill_tree(proc) -> None:
         pass
 
 
+def _pdf_complete(path: Path) -> bool:
+    """Whether the PDF is there to its end: Edge writes it in one go, but a reader can still see it half written."""
+    try:
+        with path.open("rb") as f:
+            f.seek(0, 2)
+            f.seek(max(0, f.tell() - 1024))
+            return b"%%EOF" in f.read()
+    except OSError:
+        return False
+
+
+def _await_pdf(pdf_path: Path, profile_dir: Path, deadline: float) -> None:
+    """Edge may hand the print to a second process and exit 0 at once, so the first one's exit doesn't mean it is done.
+
+    The browser holds `lockfile` in its profile while it runs (Windows): once that has come and gone, no PDF is coming.
+    After the PDF, wait for the browser to leave the profile, so the folder can be removed.
+    """
+    lock, seen = profile_dir / "lockfile", False
+    while not _pdf_complete(pdf_path):
+        running = lock.exists()
+        if (seen and not running) or time.monotonic() >= deadline:
+            break
+        seen = seen or running
+        time.sleep(EDGE_POLL)
+    leave_by = min(deadline, time.monotonic() + EDGE_EXIT_WAIT)
+    while lock.exists() and time.monotonic() < leave_by:
+        time.sleep(EDGE_POLL)
+
+
 def html_to_pdf(html_path: Path, pdf_path: Path, edge: Path | None = None, timeout: int = EDGE_TIMEOUT) -> None:
     """Print a local HTML file to PDF with headless Edge, in a throwaway profile. Errors name no path."""
     exe = edge or find_edge()
@@ -465,6 +497,7 @@ def html_to_pdf(html_path: Path, pdf_path: Path, edge: Path | None = None, timeo
             "--disable-sync", "--disable-background-networking", "--disable-component-update", "--no-pings",
             f"--user-data-dir={profile_dir}", "--no-pdf-header-footer", f"--print-to-pdf={pdf_path}", html_path.resolve().as_uri(),
         ]
+        deadline = time.monotonic() + timeout
         try:
             proc = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         except OSError:
@@ -474,7 +507,9 @@ def html_to_pdf(html_path: Path, pdf_path: Path, edge: Path | None = None, timeo
         except subprocess.TimeoutExpired:
             kill_tree(proc)  # Edge's child processes hold the temporary profile open
             raise UserError(f"Edge didn't finish printing the brief within {timeout} seconds") from None
-    if not pdf_path.is_file() or pdf_path.stat().st_size == 0:
+        if proc.returncode == 0:
+            _await_pdf(pdf_path, Path(profile_dir), deadline)
+    if not _pdf_complete(pdf_path):
         raise UserError("Edge didn't write the brief's PDF")
 
 
@@ -572,8 +607,10 @@ def _printed(html_path: Path) -> bytes:
         html_to_pdf(html_path, page_pdf)
         return page_pdf.read_bytes()
     finally:
-        if page_pdf.exists():
-            page_pdf.unlink()
+        try:
+            page_pdf.unlink(missing_ok=True)
+        except OSError:
+            pass  # a browser still holds it; our own `*.tmp` leftovers warn and are cleaned up (PLAN §4.4)
 
 
 def render(cfg, cache_db: Path, profile: str, today: str | None = None, open_loops: OpenLoops | None = None) -> tuple[Path, dict[str, int]]:
