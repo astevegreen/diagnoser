@@ -56,7 +56,7 @@ ANSWERED = "reconciliation_answered"
 ACTIONS = ("add", "link", "dismiss", "confirm")
 TAKEN = ("med_list", "started", "prescribed")
 # "1/2 tablet", "1 1/2 tablets", "1-1/2 tablets", "1 and 1/2 tablets"
-_FRACTION = re.compile(r"(?<![\d./])(?:(\d)(?:\s+(?:and\s+)?|-))?([123])/([234])(?![\d./])", re.IGNORECASE)
+_FRACTION = re.compile(r"(?<![\d./])(?:(\d)(?:\s+(?:and\s+)?|[-–]))?([123])/([234])(?![\d./])", re.IGNORECASE)
 _THOUSANDS = r"\d{1,3}(?:,\d{3})+(?:\.\d+)?"
 # An amount (".5" is a decimal unless a word runs into it, as in "Tab.20 mg"), its unit, and a dash or slash to the next amount.
 _DOSE = re.compile(rf"({_THOUSANDS}|\d+(?:[.,]\d+)?|(?<![\w.])\.\d+)(?:(?:\s*|-)([A-Za-zµμ]+|%))?(\s*[/–-]\s*(?=\.?\d))?")

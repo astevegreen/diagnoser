@@ -150,7 +150,7 @@ def test_a_later_number_never_matches_a_log_entry_without_a_unit(fx, printed):
 
 @pytest.mark.parametrize("printed, dose, kinds", [
     ("1/2 tablet", 0.5, []), ("1 1/2 tablet", 1.5, []), ("3/4 tablet", 0.75, []),
-    ("1-1/2 tablet", 1.5, []), ("1 and 1/2 tablet", 1.5, []), ("1-1/2 tablet", 0.5, ["dose_mismatch"]), ("1 and 1/2 tablet", 0.5, ["dose_mismatch"]),
+    ("1-1/2 tablet", 1.5, []), ("1–1/2 tablet", 1.5, []), ("1 and 1/2 tablet", 1.5, []), ("1-1/2 tablet", 0.5, ["dose_mismatch"]), ("1 and 1/2 tablet", 0.5, ["dose_mismatch"]),
     ("1-1/2 tablet", 1, ["dose_mismatch"]),
     ("1/2 tablet", 2, ["dose_mismatch"]), ("1/2 tablet", 1, ["dose_mismatch"]), ("3/4 tablet", 4, ["dose_mismatch"]),
 ])
