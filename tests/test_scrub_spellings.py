@@ -80,8 +80,8 @@ def test_a_phone_number_is_masked_whole(term, text):
 
 
 @pytest.mark.parametrize("text", [
-    "jdoe.212-555-0177@mail.example", "212-555-0177@mail.example", "jdoe.5550142@mail.example", "jdoe+4155550199@mail.example", "jdoe.417533@mail.example",
-    "4155550199@mail.example",
+    "jdoe.212-555-0177@example.org", "212-555-0177@example.org", "jdoe.5550142@example.org", "jdoe+4155550199@example.org", "jdoe.417533@example.org",
+    "4155550199@example.org",
 ])
 def test_an_email_holding_a_number_is_masked_whole(text):
     assert Scrubber([*TERMS, "41-7533"])(f"to {text}.") == f"to {MASK}."
