@@ -92,7 +92,10 @@ def dump_map(entries: dict[str, str]) -> str:
 
 def load_map(root: Path) -> dict[str, str]:
     path = root.joinpath(*MAP_PATH)
-    return read_map(path.read_text(encoding="utf-8")) if path.exists() else {}
+    try:
+        return read_map(path.read_text(encoding="utf-8")) if path.exists() else {}
+    except UnicodeDecodeError:
+        raise UserError("mappings/loinc_map.json isn't saved as UTF-8") from None
 
 
 # ---- the unit table ---------------------------------------------------------------

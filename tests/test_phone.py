@@ -316,6 +316,34 @@ def test_one_imports_responses_are_taken_in_the_order_sent(fx):
     assert (len(log.periods), log.open, log.skipped) == (2, {}, 0)
 
 
+EVENING = "2026-11-21T03:30:00Z"  # still the 20th where the phone is
+
+
+def test_a_blank_date_is_the_phones_local_day(fx):
+    _item(fx)
+    _drop(fx, "r-050", section="med_change", answers={"change": "start", "item": "Vitamin D3"}, ts=EVENING, local_date="2026-11-20")
+    _drop(fx, "r-051", section="confirm_list", answers={"confirmed_items": ["Vitamin D3"]}, ts=EVENING, local_date="2026-11-20")
+    _drop(fx, "r-052", section="med_change", answers={"change": "start", "item": "Zinc"}, ts=EVENING, local_date="2026-11-20")
+    _drop(fx, "r-053", section="med_change", answers={"change": "dose", "item": "Vitamin D3", "date": "2026-11-21"}, ts=EVENING, local_date="2026-11-20")
+    assert phone.run_import(fx.data_root, "desktop").imported == 4
+    got = {ev["response_id"]: (ev["date"], ev["ts"]) for _, ev in _phone_events(fx)}
+    assert got == {"r-050": ("2026-11-20", EVENING), "r-051": ("2026-11-20", EVENING), "r-052": ("2026-11-20", EVENING), "r-053": ("2026-11-21", EVENING)}
+
+
+def test_a_response_from_the_script_before_local_dates_keeps_the_utc_day(fx):
+    _item(fx)
+    _drop(fx, "r-054", section="med_change", answers={"change": "start", "item": "Vitamin D3"}, ts=EVENING)
+    phone.run_import(fx.data_root, "desktop")
+    [(_, ev)] = _phone_events(fx)
+    assert ev["date"] == "2026-11-21"
+
+
+@pytest.mark.parametrize("bad", ["2026-11-18", "2026-11-23", "2026-13-01", "yesterday", 20261120, ""])
+def test_a_local_date_that_isnt_the_sent_day_is_quarantined(fx, bad):
+    _drop(fx, "r-055", ts=EVENING, local_date=bad)
+    assert phone.run_import(fx.data_root, "desktop").quarantined == 1 and _phone_events(fx) == []
+
+
 def test_bad_date_is_quarantined(fx):
     _item(fx)
     _drop(fx, "r-017", section="med_change", answers={"change": "start", "item": "Vitamin D3", "date": "last week"})
@@ -357,6 +385,7 @@ def test_apps_script_serves_one_form_per_profile():
     assert "getProperty(k)" in src and "get('FORMS')" in src and "FORM_ID" not in src
     assert "'Profile'" not in src, "the Form a response came from names its profile; no Form asks for one"
     assert "profileOf_(cfg, e.source.getId())" in src
+    assert "local_date: Utilities.formatDate(r.getTimestamp(), Session.getScriptTimeZone(), 'yyyy-MM-dd')" in src
     assert "'Stiffness (minutes)'" in src and "setRequired(true)" in src
 
 

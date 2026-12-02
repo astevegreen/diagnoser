@@ -156,6 +156,8 @@ function onFormSubmit(e) {
     version: VERSION,
     response_id: r.getId(),
     submitted_at: r.getTimestamp().toISOString().replace(/\.\d+Z$/, 'Z'),
+    // the day a Date left empty means (Project Settings > Time zone)
+    local_date: Utilities.formatDate(r.getTimestamp(), Session.getScriptTimeZone(), 'yyyy-MM-dd'),
     email: r.getRespondentEmail(),
     section: section,
     profile: profile,
