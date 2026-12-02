@@ -5,7 +5,7 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
 <title>Brief {{ brief.profile }} {{ brief.generated }}</title>
 <style>
-/* One Letter page; the content box (190 x 257 mm) also fits A4. Every cell is one line, cut with an
+/* One Letter page; the content box (190 x 257 mm) also fits A4. Every table cell is one line, cut with an
    ellipsis when it is too long, so a section's height is its row cap whatever the text. */
 @page { size: Letter; margin: 12mm 12mm 10mm 12mm; }
 * { box-sizing: border-box; }
@@ -28,6 +28,9 @@ th { font-weight: 600; color: #333; }
 .empty { color: #666; padding: 0 1mm; }
 .more { color: #444; font-style: italic; padding: 0 1mm; }
 .slot { height: 10mm; border: 0.4pt dashed #999; }
+h2 small { font-weight: 400; color: #444; }
+ol { margin: 0.4mm 0; padding: 0 1mm 0 6mm; }
+li { overflow-wrap: anywhere; }
 .two { display: flex; gap: 4mm; }
 .two > div { flex: 1; min-width: 0; }
 footer { color: #444; font-size: 7pt; border-top: 0.5pt solid #999; padding-top: 0.8mm; }
@@ -124,9 +127,14 @@ footer { color: #444; font-size: 7pt; border-top: 0.5pt solid #999; padding-top:
   <div class="slot"></div>
 </section>
 
+{% set sec = s.questions %}
 <section id="questions">
-  <h2>{{ brief.titles.questions }}</h2>
+  <h2>{{ brief.titles.questions }}{% if sec.drafted %} <small>drafted {{ sec.drafted }}</small>{% endif %}</h2>
+  {% if sec.rows %}
+  <ol>{% for r in sec.rows %}<li>{{ r.text }}</li>{% endfor %}</ol>
+  {% else %}
   <div class="slot"></div>
+  {% endif %}
 </section>
 
 {% set sec = s.open_loops %}

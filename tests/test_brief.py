@@ -6,7 +6,7 @@ import pymupdf
 import pytest
 from conftest import confirm_settings
 
-from diagnoser import brief, events, regimen, trends
+from diagnoser import brief, brief_agent, events, regimen, trends
 from diagnoser.errors import UserError
 from diagnoser.fixtures import write_demo_history
 from diagnoser.inventory import sha256_file
@@ -421,7 +421,9 @@ def test_the_brief_prints_to_one_page_with_edge(bfx):
     _stuff(bfx)
     run_rebuild(bfx.ctx, bfx.cfg)
     _later_tables(bfx, n=8)
+    brief_agent.draft(bfx.data_root, bfx.ctx.cache_db, "pa", [("Is it worth asking " * 12)[:195] + f" {i}?" for i in range(5)], TODAY)
     path, n = brief.render(bfx.cfg, bfx.ctx.cache_db, "pa", TODAY)
+    import pymupdf as _p; _d=_p.open(path); print("BOTTOM", [(pg.rect.height, max((b[3] for b in pg.get_text("blocks")), default=0)) for pg in _d][:3], n)
     assert n["brief_pages"] == 1
     with pymupdf.open(path) as doc:
         assert doc.page_count == 1 + n["appended"]
