@@ -19,7 +19,8 @@ An event names a row by its document, its table and a **row key**,
 A key that no longer names a row applies to nothing; it never falls back to a
 position. The same holds when the corrections don't lead from the key's stamp
 to the file on disk: one isn't synced yet, came from older code, or lost to
-another machine's correction of the same revision. Events from before row keys name a row by position only: they keep
+another machine's correction of the same revision. `untraced.py` counts
+those, for the `rebuild` summary. Events from before row keys name a row by position only: they keep
 applying by position, and the pages still refuse a drop that would move them
 (`review.decision_rows`).
 
@@ -117,8 +118,8 @@ def lineage(evs: Iterable[dict]) -> dict[str, History]:
     return out
 
 
-def trace(row_key, table: str, history: History, current: str | None) -> str | None:
-    """The print a key's row has in the version stamped `current`; None if it was dropped or the way there isn't known."""
+def _steps(row_key, history: History, current: str | None) -> tuple[str, list[dict]] | None:
+    """The key's print, and what each correction since made of the rows, latest first; None if the way isn't known."""
     m = _KEY.fullmatch(row_key) if isinstance(row_key, str) else None
     if not m:
         return None
@@ -129,7 +130,20 @@ def trace(row_key, table: str, history: History, current: str | None) -> str | N
         seen.add(current)
         current, tables = history[current]
         steps.append(tables)
-    now: str | None = m.group(2)
+    return m.group(2), steps
+
+
+def leads(row_key, history: History, current: str | None) -> bool:
+    """Whether the corrections lead from the key to the version stamped `current`, even if one dropped the row."""
+    return _steps(row_key, history, current) is not None
+
+
+def trace(row_key, table: str, history: History, current: str | None) -> str | None:
+    """The print a key's row has in the version stamped `current`; None if it was dropped or the way there isn't known."""
+    got = _steps(row_key, history, current)
+    if got is None:
+        return None
+    now, steps = got
     for tables in reversed(steps):
         now = tables.get(table, {}).get(now, now)
         if not isinstance(now, str):
@@ -184,7 +198,7 @@ class Resolver:
             doc_id = ev.get("doc_id")
             if pid is not None and isinstance(doc_id, str) and self._owner.get(doc_id) == pid:
                 evs.append(ev)
-        self._lineage = lineage(evs)
+        self.history = lineage(evs)
 
     def position(self, named: dict, profile_id: int | None) -> int | None:
         """The place of the row `named` names among its document's rows, as the cache numbers them, or None."""
@@ -198,7 +212,7 @@ class Resolver:
         if not isinstance(doc_id, str) or profile_id is None or self._owner.get(doc_id) != profile_id:
             return None
         if "row_key" in named:
-            now = trace(named["row_key"], self._table, self._lineage.get(doc_id, {}), self._stamp.get(doc_id))
+            now = trace(named["row_key"], self._table, self.history.get(doc_id, {}), self._stamp.get(doc_id))
             return self._by_print.get((doc_id, now))
         try:
             return self._by_position.get((doc_id, int(named["row"])))

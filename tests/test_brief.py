@@ -14,6 +14,7 @@ from diagnoser.inventory import sha256_file
 from diagnoser.rebuild import run_rebuild
 
 TODAY = "2026-11-30"
+COMPUTED = "computed: outside printed range"  # the owner's wording, 2 Dec 2026
 STATIN, VITD = "it-00000000000000a1", "it-00000000000000b2"
 HOSTILE = '<script>alert("x")</script>'
 
@@ -113,8 +114,8 @@ def test_a_result_outside_its_printed_range_is_listed_without_a_flag(fx):
                                                    _lab("Enzyme Z", 50, 30, 400)])
     run_rebuild(fx.ctx, fx.cfg)
     rows = {r["name"]: r for r in _assemble(fx)["sections"]["labs"]["rows"]}
-    assert rows["Enzyme X"]["flag"] == "out of range"
-    assert rows["Enzyme Y"]["flag"] == "out of range"  # "N" isn't a flag, but 20 is below 30
+    assert rows["Enzyme X"]["flag"] == COMPUTED
+    assert rows["Enzyme Y"]["flag"] == COMPUTED  # "N" isn't a flag, but 20 is below 30
     assert "Enzyme Z" not in rows
 
 
@@ -132,7 +133,7 @@ def test_a_range_printed_with_its_unit_still_lists_the_result(fx):
     _verified(fx, "e000000000000001", lab_results=record["lab_results"])
     run_rebuild(fx.ctx, fx.cfg)
     listed = {r["name"]: (r["value"], r["flag"]) for r in _assemble(fx)["sections"]["labs"]["rows"]}
-    assert listed["Glucose"] == ("104", "out of range") and listed["Enzyme P"] == (".62", "out of range")
+    assert listed["Glucose"] == ("104", COMPUTED) and listed["Enzyme P"] == (".62", COMPUTED)
     assert "Enzyme Q" not in listed
 
 
@@ -145,7 +146,7 @@ def test_a_value_with_a_comparator_is_listed_only_when_it_must_be_outside_its_ra
     ])
     run_rebuild(fx.ctx, fx.cfg)
     listed = {r["name"]: (r["value"], r["flag"]) for r in _assemble(fx)["sections"]["labs"]["rows"] if r["name"].startswith("Enzyme")}
-    assert listed == {"Enzyme C":("<5", "out of range"), "Enzyme D": (">1000", "out of range")}
+    assert listed == {"Enzyme C":("<5", COMPUTED), "Enzyme D": (">1000", COMPUTED)}
 
 
 def _row(**kw):
@@ -595,11 +596,29 @@ def test_long_doses_wrap_and_the_brief_stays_one_page_with_edge(bfx):
     assert all("".join(r["dose"].split()) in flat for r in rows)
 
 
-def test_only_a_medications_name_and_dose_wrap(bfx):
+def test_only_a_medications_name_and_dose_and_a_labs_flag_wrap(bfx):
     _long_doses(bfx, n=1)
     html = brief.render_html(_assemble(bfx))
     assert f'<td class="full">1 drop twice a day, {LONG_DOSE}</td>' in html and '<td class="full">Aaa item 0</td>' in html
-    assert html.count('class="full"') == 2 * len(_assemble(bfx)["sections"]["medications"]["rows"])
+    s = _assemble(bfx)["sections"]
+    assert html.count('class="full"') == 2 * len(s["medications"]["rows"]) + len(s["labs"]["rows"])
+
+
+@pytest.mark.skipif(brief.find_edge() is None, reason="Microsoft Edge isn't installed, so the PDF can't be printed here")
+def test_the_computed_marker_prints_whole_on_one_page_with_edge(bfx):
+    _stuff(bfx)
+    _verified(bfx, "e000000000000002", lab_results=[_lab("Aaa computed", 500, 30, 400), _lab("Aaa printed", 500, 30, 400, flag="Critical-High")])
+    run_rebuild(bfx.ctx, bfx.cfg)
+    _later_tables(bfx, n=8)
+    path, n = brief.render(bfx.cfg, bfx.ctx.cache_db, "pa", TODAY)
+    assert n["brief_pages"] == 1
+    with pymupdf.open(path) as doc:
+        flat = "".join(doc[0].get_text().split())
+    rows = json.loads((path.parent / brief.INPUT).read_text(encoding="utf-8"))["sections"]["labs"]["rows"]
+    assert [r["flag"] for r in rows if r["name"].startswith("Aaa")] == [COMPUTED, "Critical-High"] and "Critical-High" in flat
+    computed = [r for r in rows if r["flag"] == COMPUTED]
+    assert flat.count("".join(COMPUTED.split())) == len(computed)
+    assert all(r["day"] in flat for r in rows if r["day"])  # the narrower Date column still holds a whole date
 
 
 def _pages_pdf(counts, sizes):
