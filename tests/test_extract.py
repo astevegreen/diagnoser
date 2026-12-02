@@ -479,7 +479,7 @@ def test_ranges_with_units_and_leading_points_keep_their_scale(text, bounds):
         # words that may make the range conditional
         "65-99 mg/dL fasting", "13.5-17.5 M", "M 13.5-17.5 F 12.0-15.5", "13.5-17.5 male/adult", "65-99 fasting/adult",
         "10-20 week/gestation", "10-20 trough/peak", "13.5-17.5 M/F", "13.5-17.5 M/12.0", "120-130/80", "65-99/100",
-        "<30 ng/mL deficient", "<100 fasting", "<150 mg/dL (desirable)", "<5 yrs 10", "<", "< negative", "100 200-300", "450-150",
+        "<30 ng/mL deficient", "<100 fasting", "<150 mg/dL (desirable)", "<5 yrs 10", "<", "< negative", "100 200-300", "450-150", "0,500-1,000", "0,5-1,000",
         "<" + " " * 20000,
         "negative", "", None,
     ],

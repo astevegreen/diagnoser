@@ -114,6 +114,8 @@ def parse_range(text: str | None) -> tuple[float | None, float | None]:
     t = re.sub(r"\s+", " ", text or "").strip().rstrip(".").strip("()[]").strip()
     t = re.sub(r" ?/ ?", "/", t)
     t = _SPACED.sub(lambda m: re.sub(r"\s", "", m[0]), t)
+    if re.search(r"(?<![\d.,])(?:\d+,\d\d?|0,\d+)(?![\d,])", t) and re.search(rf"(?<![\d.,])(?:{_THOUSANDS})(?!\d)", t):
+        return None, None  # "0,500-1,000": a decimal comma beside a number that looks like thousands
     if t[:1] and t[0] in "<>≤≥":
         m = _BEYOND.fullmatch(t)
         bound = to_number(m.group(1)) if m else None

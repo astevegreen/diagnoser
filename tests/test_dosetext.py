@@ -101,6 +101,11 @@ def _accepts(text, log):
     ("250 mg/5 mL, take 5 mL, disp 100 mL", ["250 mg", "5 mL"], ["100 mL", "5000 mg"]),
     ("1 tsp", ["1 teaspoon"], ["1 mL", "5 mL"]),
     ("10 mL (2 tsp)", ["10 mL", "2 teaspoons"], ["20 mL"]),
+    ("1 1/2 tsp", ["1.5 teaspoon"], ["1 tsp", "0.5 tsp"]),
+    ("2 1/2 mL", ["2.5 mL"], ["2 mL", "1 mL"]),
+    ("5 mg tablet, take 10 mg, 2 tablets", ["2 tablets"], ["20 mg", "5 mg"]),
+    ("1 250 000 units", ["1250000 units"], ["250000 units"]),
+    ("u 100 20 units", ["20 units"], ["2000 units"]),
     ("inject 0.5 mL (50 mg total) into the skin every 7 days", ["50 mg", "0.5 mL"], ["25 mg"]),
 ])
 def test_a_dose_text_says_one_dose_per_unit(text, right, wrong):
@@ -153,6 +158,16 @@ def test_a_dose_text_says_one_dose_per_unit(text, right, wrong):
     ("total daily dose 40 mg", ["40 mg"]),
     ("20 mg tablet: take 1 tablet (40 mg total)", ["20 mg", "40 mg"]),
     ("2 half tablets", ["2.5 tablet", "1 tablet"]),
+    ("two \u00bd tablets", ["2.5 tablet", "1 tablet"]),
+    ("two 1/2 tablets", ["2.5 tablet", "1 tablet"]),
+    ("2 x 5 mg tablets take 10 mg", ["20 mg", "5 mg"]),
+    ("2 x 5 mg tablets take 5 mg", ["10 mg", "5 mg"]),
+    ("50/25 mg day/night", ["50 mg", "25 mg"]),
+    ("25 mg/50 mg day/night", ["25 mg", "50 mg"]),
+    ("20 mg and 20 mg, 40 mg total", ["40 mg"]),
+    ("20 mg, 1 and 1, 40 mg total", ["40 mg"]),
+    ("4-5 mg tabs", ["4 mg", "5 mg"]),  # four of 5 mg, or a range
+    ("2-2.5 mg tabs", ["2 mg", "2.5 mg"]),
     ("10 mg tablet, take one third tablet", ["10 mg"]),
     ("three quarters of a 20 mg tablet", ["20 mg", "60 mg"]),
     ("6-6-8 units before meals", ["6 units", "8 units"]),
@@ -182,7 +197,7 @@ def test_the_days_total_is_not_the_dose(text):
 @pytest.mark.parametrize("text", [
     "20 mg 1 AM 2 PM", "20 mg 2 AM 2 PM", "20 mg, 1 AM / 2 PM", "20 mg 1 a.m., 2 p.m.", "20 mg 1 morning 2 nights", "20 mg x 2 am",
     "20 mg tabs ii po qd", "20 mg ii tabs", "20 mg #2 tabs bid", "20 mg tablet, take double", "20 mg tablet, take a couple",
-    "20 mg halved", "old dose 20 mg", "stop 20 mg", "20 mg discontinued",
+    "20 mg halved", "20 mg twice the dose", "20 mg 2 times the dose", "20 mg quadruple", "20 mg tt tabs", "TDD 20 mg", "old dose 20 mg", "stop 20 mg", "20 mg discontinued",
 ])
 def test_a_count_or_a_past_dose_in_words_is_not_the_strength_alone(text):
     assert not _accepts(text, "20 mg")
