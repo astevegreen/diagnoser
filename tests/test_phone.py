@@ -7,7 +7,7 @@ from contextlib import closing
 
 import pytest
 
-from diagnoser import events, phone, regimen
+from diagnoser import cli, events, phone, regimen
 from diagnoser.fixtures import EMAIL, SPOUSE_EMAIL
 from diagnoser.layout import check_layout
 
@@ -41,6 +41,24 @@ def _item(fx, profile="pa", item="it-0a1b2c3d", name="Vitamin D3", started=False
 
 def _phone_events(fx, profile=None):
     return [(p, ev) for p, ev in events.read(fx.data_root, phone.PHONE_KINDS, profile) if ev.get("via") == "phone"]
+
+
+def test_the_import_message_says_where_quarantined_responses_are(fx):
+    _drop(fx, "r-q01", email="stranger@example.com")
+    said = []
+    log = cli.run_imports(fx.ctx, fx.ctx.load(), said.append)
+    (line,) = [s for s in said if log and log in s]
+    assert "quarantined" in line and "imports/phone/quarantine/" in line and "Phone queue page" in line
+    assert "and the page" not in line  # no page lists a quarantined response
+
+
+def test_the_item_names_match_whatever_the_spacing(fx):
+    _item(fx, name="Vitamin  D3")
+    assert phone._Items(fx.data_root).resolve("pa", " vitamin d3") == "it-0a1b2c3d"
+    path = fx.data_root / "mappings" / "aliases.json"
+    path.write_text(json.dumps({"pa": {"sun  drops": "it-0a1b2c3d"}}), encoding="utf-8")  # a key saved before inner spaces were collapsed
+    assert phone._Items(fx.data_root).resolve("pa", "Sun drops") == "it-0a1b2c3d"
+    assert phone.remove_alias(fx.data_root, "pa", "sun drops") is True
 
 
 def test_checkin_becomes_an_event_and_is_archived(fx):

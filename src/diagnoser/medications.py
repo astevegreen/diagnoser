@@ -55,17 +55,7 @@ from diagnoser import events, regimen
 from diagnoser.errors import UserError
 
 STALE_DAYS = 30  # the stale-log gate (owner, 9a)
-FREQUENCIES = {
-    "": None,
-    "once a day": {"per_day": 1},
-    "twice a day": {"per_day": 2},
-    "three times a day": {"per_day": 3},
-    "four times a day": {"per_day": 4},
-    "every other day": {"every_days": 2},
-    "once a week": {"every_days": 7},
-    "as needed": {"prn": True},
-    "once": {"once": True},
-}
+FREQUENCIES = {"": None, **regimen.FREQUENCIES}
 KIND_LABELS = {"rx": "Prescription", "otc": "Over the counter", "vitamin": "Vitamin", "supplement": "Supplement", "other": "Other"}
 _MAX = 200
 _SHAPES = (("day", re.compile(r"\d{4}-\d{2}-\d{2}")), ("month", re.compile(r"\d{4}-\d{2}")), ("year", re.compile(r"\d{4}")))

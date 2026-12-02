@@ -69,13 +69,6 @@ def _is_day(value) -> bool:
         return False
 
 
-def _year_before(day: str) -> str:
-    d = date.fromisoformat(day)
-    if d.year == 1:
-        return day
-    return (d.replace(year=d.year - 1) if (d.month, d.day) != (2, 29) else d.replace(year=d.year - 1, day=28)).isoformat()
-
-
 def monday(iso_week: str) -> date:
     year, week = iso_week.split("-W")
     return date.fromisocalendar(int(year), int(week), 1)
@@ -88,7 +81,7 @@ def window(issue: dict, checkins: list[dict], history: list[dict], today: str) -
     starts = seen + [d for change, d in changes if change == "reported"]
     if issue["onset"] and (shape := onset_shape(issue["onset"])):
         starts.append(regimen.bounds(issue["onset"], shape)[0])
-    first = _year_before(min(starts, default=today))
+    first = regimen.year_before(min(starts, default=today))
     closings = [d for change, d in changes if change == "closed"]
     last = closings[-1] if issue["status"] == "closed" and closings else today
     return first, max([last, first, *seen])

@@ -12,11 +12,13 @@ banner's wording. The contexts:
 
 - `checkin`: `{"profile", "issue", "checkin", "regimen"}`: the issue and the
   check-in as `issues.replay` holds them, and the medication log (a
-  `regimen.Log`) as it stands when the check-in attaches to its issue. That is
-  when it is logged, for a check-in that names a known issue; a check-in that
-  waited (it named a title no issue had yet) is evaluated when an issue claims
-  it, against the log as it stands then. Either way the hit carries the
-  check-in's own ts and event id;
+  `regimen.Log`) as it stands when the check-in is logged. **`issue` is None**
+  for a check-in that waits (it named no issue, or a title no issue has yet),
+  so a rule must allow for that; its hit has no issue, and holds none's
+  differential. When an issue claims the check-in, the rules run again with
+  that issue, against the log as it stands then, and a hit of the same rule
+  replaces the one without an issue. Every hit carries the check-in's own ts
+  and event id;
 - `regimen`: `{"profile", "issue", "event", "regimen"}`: one medication-log
   event (a start, a dose change or a stop), once for each of the profile's
   issues that was active then, with the log after the event.
