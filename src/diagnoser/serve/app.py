@@ -461,7 +461,6 @@ def create_app(state: ServeState) -> FastAPI:
         if cfg is None or not cfg.data_root or not _REVIEW_DOC.fullmatch(f"{profile}/{doc_id}"):
             return RedirectResponse("/trends", status_code=303)
         form = {k: v for k, v in (await request.form()).multi_items() if isinstance(v, str)}
-        verifylock.hold(cfg.data_root, cfg.machine_id)  # as every other write to a verified document
         try:
             msg = rowdrop.act(cfg.data_root, profile, doc_id, form, cfg.machine_id)
         except (UserError, OSError) as exc:
@@ -472,6 +471,8 @@ def create_app(state: ServeState) -> FastAPI:
             except UserError:
                 return RedirectResponse("/trends", status_code=303)
             return _render("review_rows.html", 422, mode=state.mode, message=None, error=reason, **model)
+        # As every other write to a verified document, and only once the drop succeeded: a failed one leaves no lock.
+        verifylock.hold(cfg.data_root, cfg.machine_id)
         return RedirectResponse(f"/review/{profile}/{doc_id}/rows?msg={msg}", status_code=303)
 
     @app.get("/review/{profile}/{doc_id}/page/{n}.png")
@@ -733,6 +734,10 @@ def create_app(state: ServeState) -> FastAPI:
             reason = str(exc) if isinstance(exc, UserError) else "a file couldn't be written; try again"
             return _render("phone.html", 422, mode=state.mode, message=None, error=reason, **_phone_model(cfg, profile))
         return RedirectResponse(f"/phone?profile={profile}&msg={msg}", status_code=303)
+
+    from diagnoser.serve import timelines
+
+    app.include_router(timelines.router(state))
 
     @app.get("/static/plotly-{digest}.min.js")
     async def plotly_js(digest: str):
