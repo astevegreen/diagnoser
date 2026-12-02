@@ -7,10 +7,11 @@ import unicodedata
 import pytest
 from conftest import confirm_settings
 
-from diagnoser import events, query
+from diagnoser import events, issues, query, regimen
 from diagnoser.errors import EXIT_REFUSED
 from diagnoser.fixtures import CLINIC, OWNER, SSN
 from diagnoser.inventory import sha256_file
+from diagnoser.scrub import Scrubber
 
 WRITES = [
     "INSERT INTO meta VALUES ('x', 'y')",
@@ -361,3 +362,89 @@ def test_other_numbers_print_as_they_are(nfx, run, sql, want):
     code, out, err = run(nfx.ctx, "query", sql)
     assert code == 0, err
     assert out.splitlines()[1] == want
+
+
+# ---- the owner's log and Garmin: structured columns only ----------------------------------------
+
+TYPED = "Zephyrine Quillfeather"  # a name no identities file lists, in every field the owner can type
+ISSUE, ITEM = "is-00000000000000a1", "it-00000000000000a1"
+LOG_TABLES = ("issues", "issue_checkins", "issue_history", "red_flag_hits", "regimen_items", "regimen_periods",
+              "reconciliation_items", "garmin_activities", "biometrics_daily")
+
+
+@pytest.fixture
+def lfx(qfx, run):
+    """qfx with an issue, a check-in, a medication and a Garmin day, each free-text field naming someone."""
+    for sec, (kind, f) in enumerate((
+        (issues.REPORTED, {"issue_id": ISSUE, "issue": f"Heel pain {TYPED}", "body_site": TYPED, "onset": "2024-03", "notes": TYPED}),
+        (issues.CHECKIN, {"issue_id": ISSUE, "severity": 4, "stiffness": 10, "character": TYPED, "triggers": TYPED, "helped": TYPED,
+                          "function_note": TYPED, "treatment": TYPED, "notes": TYPED}),
+        (issues.CLOSED, {"issue_id": ISSUE, "reason": TYPED}),
+        (regimen.ADDED, {"item_id": ITEM, "name": f"Examplestatin {TYPED}", "item_kind": "rx", "ingredients": [TYPED], "form_route": TYPED}),
+        (regimen.STARTED, {"item_id": ITEM, "date": "2025-01", "precision": "month", "dose_amount": 20, "dose_unit": TYPED,
+                           "frequency": {"per_day": 1, "text": TYPED}, "body_site": TYPED, "reason": TYPED, "prescriber": TYPED, "notes": TYPED}),
+        (regimen.STOPPED, {"item_id": ITEM, "date": "2025-02-03", "precision": "day", "stop_reason": TYPED, "side_effect": True}),
+    )):
+        events.append(qfx.data_root, "pa", "desktop", events.new(kind, f"2026-11-30T13:00:0{sec}Z", **f))
+    code, _, err = run(qfx.ctx, "rebuild")
+    assert code == 0, err
+    conn = sqlite3.connect(qfx.ctx.cache_db)
+    pid = conn.execute("SELECT profile_id FROM profiles WHERE token = 'pa'").fetchone()[0]
+    conn.execute("INSERT INTO garmin_activities VALUES (?, 'k1', 'running', '2025-03-01T10:00:00', '2025-03-01T11:00:00', '2025-03-01', "
+                 "'2025-W09', 600, 590, 2000, 300, 41, ?)", (pid, TYPED))
+    conn.execute("INSERT INTO biometrics_daily VALUES (?, '2025-03-01', 'garmin', 'hrv_overnight', 52, 'ms', ?)", (pid, TYPED))
+    conn.execute("INSERT INTO reconciliation_items (profile_id, kind, proposal, status, resolution, key) VALUES (?, 'proposed', ?, 'open', ?, ?)",
+                 (pid, TYPED, TYPED, TYPED))
+    conn.execute("INSERT INTO red_flag_hits VALUES (1, ?, ?, 'rule-1', 'checkin', 'ev-1', '2025-03-01T11:00:00Z', ?, NULL)", (pid, ISSUE, TYPED))
+    conn.commit()
+    conn.close()
+    return qfx
+
+
+def test_agents_read_the_logs_structured_columns(lfx):
+    def rows(sql):
+        return query.run_query(lfx.ctx.cache_db, sql, Scrubber([]))[1]
+
+    assert rows("SELECT issue_id, onset, status, source FROM issues") == [[ISSUE, "2024-03", "closed", "page"]]
+    assert rows("SELECT issue_id, severity_0_10, stiffness_min FROM issue_checkins") == [[ISSUE, "4", "10"]]
+    assert rows("SELECT change FROM issue_history ORDER BY id") == [["reported"], ["closed"]]
+    assert rows("SELECT rule_id, trigger FROM red_flag_hits") == [["rule-1", "checkin"]]
+    assert rows("SELECT i.kind, p.start_date, p.start_precision, p.stop_date, p.stopped_for_side_effect FROM regimen_periods p "
+                "JOIN regimen_items i USING (item_id)") == [["rx", "2025-01", "month", "2025-02-03", "1"]]
+    assert rows("SELECT kind, status FROM reconciliation_items WHERE kind = 'proposed'") == [["proposed", "open"]]
+    assert rows("SELECT iso_week, activities, distance_m FROM garmin_weekly") == [["2025-W09", "1", "2000.0"]]
+    assert rows("SELECT metric, value, unit FROM biometrics_daily") == [["hrv_overnight", "52.0", "ms"]]
+
+
+def test_agents_never_read_what_the_owner_typed_in_the_log(lfx, run):
+    conn = sqlite3.connect(lfx.ctx.cache_db)
+    conn.row_factory = sqlite3.Row
+    for table in LOG_TABLES:
+        held = [dict(r) for r in conn.execute(f"SELECT * FROM {table}")]
+        typed = {c for r in held for c, v in r.items() if TYPED in str(v)}
+        assert typed, table  # the cache holds it, so it would show if it were readable
+        assert not typed & set(query.READABLE[table]), table
+        code, out, err = run(lfx.ctx, "query", f"SELECT * FROM {table}")
+        assert code == 0 and "quillfeather" not in (out + err).lower(), table
+    conn.close()
+
+
+def test_every_log_column_is_readable_or_left_out_by_name(lfx):
+    """A new column stays unreadable until someone puts it in one of the two lists."""
+    left_out = {
+        "issues": {"title", "body_site", "notes"},
+        "issue_checkins": {"character", "triggers", "relief", "function_note", "treatment", "notes"},
+        "issue_history": {"reason"},
+        "red_flag_hits": {"key"},
+        "regimen_items": {"name_entered", "rxcui_ingredients", "form_route"},
+        "regimen_periods": {"dose_amount", "dose_unit", "frequency", "body_site", "reason", "prescriber", "stop_reason", "notes"},
+        "reconciliation_items": {"proposal", "resolution", "key"},
+        "garmin_activities": {"activity_key", "source_file"},
+        "biometrics_daily": {"source_file"},
+    }
+    conn = sqlite3.connect(lfx.ctx.cache_db)
+    for table in LOG_TABLES:
+        cols = {r[1] for r in conn.execute(f"PRAGMA table_info({table})")}
+        assert cols - set(query.READABLE[table]) == left_out[table], table
+        assert set(query.READABLE[table]) <= cols, table
+    conn.close()
