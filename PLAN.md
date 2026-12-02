@@ -602,12 +602,12 @@ A live SQLite file in a synced folder risks torn writes and conflict copies. So 
 - **`serve --fixtures`** is the demo.
 
 #### 6.1 Logging from the phone (Decision 5; owner 8a, 2a)
-- **A Google Form pinned to the home screen** on each phone (Android and iOS). It works in any browser too. It has four sections:
-  - check-in: profile, issue, severity, character, stiffness, triggers, what helped, notes;
+- **A Google Form pinned to the home screen** on each phone (Android and iOS), one Form per profile (owner, 1 Dec 2026), so each person's dropdowns list only their own titles. It works in any browser too. It has four sections:
+  - check-in: issue, severity, character, stiffness (required, in minutes; owner, 1 Dec 2026), triggers, what helped, notes;
   - medication change: start, stop or dose change, with item, dose, frequency, date and reason;
   - new issue;
   - confirm current list.
-- **Dropdowns** for profile, issue and item, plus "Other (type it)".
+- **Dropdowns** for issue and item, plus "Other (type it)"; the Form a response came from names its profile.
   - An Apps Script trigger on a timer refreshes them from `inbox/form_choices.json`.
   - Import resolves aliases, and queues anything it can't match.
 - **An `onFormSubmit` trigger** writes each response as JSON into `inbox/phone/`. Drive syncs it, and `diagnoser import` turns it into events, de-duplicating by response ID and archiving the JSON to `imports/phone/<yyyy-mm>/`.

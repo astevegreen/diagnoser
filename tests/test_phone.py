@@ -268,3 +268,29 @@ def test_apps_script_holds_no_ids():
 
     assert not re.search(r"['\"][A-Za-z0-9_-]{25,}['\"]", src), "a Form, Sheet or folder ID belongs in script properties"
     assert "@" not in re.sub(r"@(param|returns?|type)\b", "", src), "no email addresses in the source"
+
+
+def test_stiffness_is_kept_as_whole_minutes(fx):
+    _drop(fx, "r-030", answers={"issue": "left knee", "stiffness": "15"})
+    _drop(fx, "r-031", answers={"issue": "left knee"})  # a response from before the question was required
+    rep = phone.run_import(fx.data_root, "desktop")
+    assert (rep.imported, rep.quarantined) == (2, 0)
+    got = {ev["response_id"]: ev.get("stiffness") for _, ev in _phone_events(fx)}
+    assert got == {"r-030": 15, "r-031": None}
+
+
+@pytest.mark.parametrize("stiffness", ["a while", "15.5", "-3", "12345", True])
+def test_stiffness_that_isnt_whole_minutes_is_quarantined(fx, stiffness):
+    _drop(fx, "r-032", answers={"issue": "left knee", "stiffness": stiffness})
+    rep = phone.run_import(fx.data_root, "desktop")
+    assert rep.quarantined == 1 and _phone_events(fx) == []
+
+
+def test_apps_script_serves_one_form_per_profile():
+    from pathlib import Path
+
+    src = (Path(__file__).resolve().parents[1] / "phone" / "Code.gs").read_text(encoding="utf-8")
+    assert "getProperty(k)" in src and "get('FORMS')" in src and "FORM_ID" not in src
+    assert "'Profile'" not in src, "the Form a response came from names its profile; no Form asks for one"
+    assert "profileOf_(cfg, e.source.getId())" in src
+    assert "'Stiffness (minutes)'" in src and "setRequired(true)" in src

@@ -13,13 +13,15 @@ as `inbox/phone/<response_id>.json`:
 
 - `checkin`: one `checkin_logged` event (issue, severity, character, stiffness,
   triggers, helped, notes). M2b reads it. An issue of "Other (type it)" takes
-  the title typed in `answers.other_issue`;
+  the title typed in `answers.other_issue`. Stiffness is a whole number of
+  minutes, which the Form requires (owner, 1 Dec 2026); any other answer is
+  quarantined, and an older response without one keeps it unknown;
 - `new_issue`: one `issue_reported` event (issue, onset, notes). M2b reads it;
 - `med_change`: `answers.change` is `start`, `dose` or `stop`, and becomes
   `regimen_period_started`, `regimen_dose_changed` or `regimen_stopped` (the
   medication log's event kinds, `regimen.py`) for the item it names;
-- `confirm_list`: the Form shows each profile's current list as a checkbox
-  question ("Current list (<profile>)"), and `answers.confirmed_items` holds the
+- `confirm_list`: the Form shows its profile's current list as a checkbox
+  question ("Current list"), and `answers.confirmed_items` holds the
   names the responder ticked. That becomes one `regimen_list_confirmed` event
   whose `items` are exactly those, so only what was shown and ticked is
   confirmed. If a ticked name no longer matches the log, nothing is confirmed:
@@ -49,10 +51,15 @@ Archive and quarantine names are always valid response IDs, so the data root
 stays valid. Events are written before the move, so an interrupted import is
 finished by the next run without a duplicate.
 
+There is one Form per profile (owner, 1 Dec 2026), so each person's dropdowns
+list only their own profile's titles. The script sets `profile` from the Form
+the response came from; the email check above still decides whether the
+responder may log for it.
+
 `write_choices` refreshes `inbox/form_choices.json`, which the Apps Script reads
-on a timer to fill the dropdowns: the profile tokens, each profile's items
-that aren't stopped, and each profile's active issue titles (`issues.py`), so
-a check-in names its issue the way the replay matches it.
+on a timer to fill each Form's dropdowns: the profile tokens, each profile's
+items that aren't stopped, and each profile's active issue titles
+(`issues.py`), so a check-in names its issue the way the replay matches it.
 """
 
 from __future__ import annotations
@@ -161,6 +168,19 @@ def _number(answers: dict, key: str, bounds: tuple[float, float] | None = None) 
     return int(n) if n.is_integer() else n
 
 
+def _minutes(answers: dict, key: str) -> int | None:
+    """A whole number of minutes, as the Form's stiffness question requires (owner, 1 Dec 2026); None when unanswered.
+
+    A response from before the question was required may leave it out, so a missing answer is kept as unknown;
+    an answer that isn't a whole number of minutes (up to four digits) is quarantined, never kept as text."""
+    v = answers.get(key)
+    if v is None or (isinstance(v, str) and not v.strip()):
+        return None
+    if isinstance(v, bool) or not re.fullmatch(r"\d{1,4}", str(v).strip()):
+        raise _Bad(f"answer {key} isn't a whole number of minutes")
+    return int(str(v).strip())
+
+
 def _frequency(answers: dict) -> dict | None:
     raw = _text(answers, "frequency")
     if raw is None:
@@ -260,10 +280,11 @@ def to_events(resp: dict, items: _Items) -> list[dict]:
     day = ts[:10]
     base = {"via": "phone", "response_id": resp["response_id"]}
     if section == "checkin":
-        fields = {k: _text(a, k) for k in ("issue", "character", "stiffness", "triggers", "helped", "notes")}
+        fields = {k: _text(a, k) for k in ("issue", "character", "triggers", "helped", "notes")}
         if (fields["issue"] or "").casefold() == OTHER:  # "Other (type it)": the title is the typed one
             fields["issue"] = _text(a, "other_issue")
-        return [events.new("checkin_logged", ts, **base, severity=_number(a, "severity", (0, 10)), **fields)]
+        return [events.new("checkin_logged", ts, **base, severity=_number(a, "severity", (0, 10)),
+                           stiffness=_minutes(a, "stiffness"), **fields)]
     if section == "new_issue":
         return [events.new("issue_reported", ts, **base, issue=_text(a, "issue", True), onset=_text(a, "onset"), notes=_text(a, "notes"))]
     if section == "confirm_list":

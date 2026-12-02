@@ -1,35 +1,45 @@
 /**
  * Diagnoser phone log: the Google Form's Apps Script (PLAN §6.1).
  *
- * Two triggers, both installed by setup():
- * - onFormSubmit writes each response as JSON into the Drive folder that syncs
- *   to the data root's inbox/phone/, named <response_id>.json. `diagnoser import`
- *   turns it into events.
- * - refreshChoices runs hourly and fills the Profile, Item and Issue dropdowns from
- *   inbox/form_choices.json, which `diagnoser import` writes.
+ * One Form per profile (owner, 1 Dec 2026), so each person's dropdowns list only
+ * that profile's issues and items. One script serves them all; the Form a response
+ * came from names its profile, so no Form asks for one.
+ *
+ * Two kinds of trigger, installed by setup():
+ * - onFormSubmit, one per Form, writes each response as JSON into the Drive folder
+ *   that syncs to the data root's inbox/phone/, named <response_id>.json.
+ *   `diagnoser import` turns it into events.
+ * - refreshChoices runs hourly and fills each Form's Item and Issue dropdowns and
+ *   its "Current list" from inbox/form_choices.json, which `diagnoser import` writes.
+ * setup() also makes each Form's "Stiffness (minutes)" question required, a whole
+ * number of minutes (owner, 1 Dec 2026).
  *
  * No IDs live in this file. Set these script properties (Project Settings >
  * Script properties) instead:
- *   FORM_ID          the Form's ID
+ *   FORMS            a JSON object, profile token -> that profile's Form ID,
+ *                    for example {"pa": "<form id>", "pb": "<form id>"}
  *   PHONE_FOLDER_ID  the Drive folder ID of <data root>/inbox/phone
  *   INBOX_FOLDER_ID  the Drive folder ID of <data root>/inbox
  *
- * The Form must collect verified email addresses (Settings > Responses).
+ * Each Form must collect verified email addresses (Settings > Responses).
  * Trigger failures are mailed to the script's owner by Apps Script itself
  * (set the trigger's failure notifications to "Notify me immediately").
  */
 
 var VERSION = 1;
 
+var PROFILE = /^[a-z][a-z0-9_-]*$/;
+var STIFFNESS = 'Stiffness (minutes)';
+
 // Question titles on the Form -> the answer keys `diagnoser import` reads.
 var KEYS = {
   'What are you logging?': 'section',
-  'Profile': 'profile',
   'Issue': 'issue',
   'Other issue (type it)': 'other_issue',
   'Severity (0-10)': 'severity',
   'Character': 'character',
-  'Stiffness': 'stiffness',
+  'Stiffness (minutes)': 'stiffness',
+  'Stiffness': 'stiffness',  // the title before the question became minutes
   'Triggers': 'triggers',
   'What helped': 'helped',
   'Notes': 'notes',
@@ -55,9 +65,9 @@ var SECTIONS = {
 
 var CHANGES = { 'Start': 'start', 'Dose change': 'dose', 'Stop': 'stop' };
 
-// The confirm section has one checkbox question per profile, "Current list (<profile>)",
-// whose choices refreshChoices sets to that profile's current items.
-var LIST_TITLE = /^Current list \(([a-z][a-z0-9_-]*)\)$/;
+// The confirm section's checkbox question, whose choices refreshChoices sets to the Form's
+// profile's current items.
+var LIST_TITLE = 'Current list';
 var EMPTY_LIST = '(nothing on the list)';
 
 function props_() {
@@ -67,14 +77,49 @@ function props_() {
     if (!v) throw new Error('Script property ' + k + ' is not set');
     return v;
   };
-  return { form: get('FORM_ID'), phone: get('PHONE_FOLDER_ID'), inbox: get('INBOX_FOLDER_ID') };
+  var forms = JSON.parse(get('FORMS'));
+  if (!forms || typeof forms !== 'object' || Array.isArray(forms)) {
+    throw new Error('Script property FORMS is not a JSON object of profile -> Form ID');
+  }
+  Object.keys(forms).forEach(function (profile) {
+    if (!PROFILE.test(profile) || typeof forms[profile] !== 'string' || !forms[profile]) {
+      throw new Error('Script property FORMS has a bad entry; keys are profile tokens, values Form IDs');
+    }
+  });
+  return { forms: forms, phone: get('PHONE_FOLDER_ID'), inbox: get('INBOX_FOLDER_ID') };
 }
 
-/** Run once by hand: installs both triggers. */
+/** The profile whose Form has this ID, or null. */
+function profileOf_(cfg, formId) {
+  var hit = null;
+  Object.keys(cfg.forms).forEach(function (profile) {
+    if (cfg.forms[profile] === formId) hit = profile;
+  });
+  return hit;
+}
+
+/** Makes the Form's stiffness question required: a whole number of minutes, up to four digits
+ * (`diagnoser import` refuses anything else). */
+function requireStiffness_(form) {
+  form.getItems(FormApp.ItemType.TEXT).forEach(function (item) {
+    if (item.getTitle() !== STIFFNESS) return;
+    var rule = FormApp.createTextValidation()
+      .setHelpText('A whole number of minutes, 0 if none')
+      .requireTextMatchesPattern('\\d{1,4}')
+      .build();
+    item.asTextItem().setRequired(true).setValidation(rule);
+  });
+}
+
+/** Run by hand once, and again after adding a Form to FORMS: installs the triggers. */
 function setup() {
   var cfg = props_();
   ScriptApp.getProjectTriggers().forEach(function (t) { ScriptApp.deleteTrigger(t); });
-  ScriptApp.newTrigger('onFormSubmit').forForm(FormApp.openById(cfg.form)).onFormSubmit().create();
+  Object.keys(cfg.forms).forEach(function (profile) {
+    var form = FormApp.openById(cfg.forms[profile]);
+    ScriptApp.newTrigger('onFormSubmit').forForm(form).onFormSubmit().create();
+    requireStiffness_(form);
+  });
   ScriptApp.newTrigger('refreshChoices').timeBased().everyHours(1).create();
   refreshChoices();
 }
@@ -83,13 +128,14 @@ function setup() {
 function onFormSubmit(e) {
   var cfg = props_();
   var r = e.response;
+  var profile = profileOf_(cfg, e.source.getId());
+  if (!profile) throw new Error('A response came from a Form that is not in the FORMS script property');
   var answers = {};
-  var lists = {};
+  var ticked = null;
   r.getItemResponses().forEach(function (ir) {
     var title = ir.getItem().getTitle();
-    var m = LIST_TITLE.exec(title);
-    if (m) {
-      lists[m[1]] = ir.getResponse();  // the names ticked on that profile's current list
+    if (title === LIST_TITLE) {
+      ticked = ir.getResponse();  // the names ticked on the profile's current list
       return;
     }
     var key = KEYS[title];
@@ -102,11 +148,9 @@ function onFormSubmit(e) {
     answers[key] = v;
   });
   var section = answers.section;
-  var profile = answers.profile;
   delete answers.section;
-  delete answers.profile;
-  if (section === 'confirm_list' && lists.hasOwnProperty(profile)) {
-    answers.confirmed_items = lists[profile] || [];
+  if (section === 'confirm_list' && ticked !== null) {
+    answers.confirmed_items = ticked || [];
   }
   var body = {
     version: VERSION,
@@ -123,39 +167,30 @@ function onFormSubmit(e) {
   folder.createFile(name, JSON.stringify(body, null, 2), MimeType.PLAIN_TEXT);
 }
 
-/** Fills the Profile, Item and Issue dropdowns from inbox/form_choices.json. */
+/** Fills each Form's Item and Issue dropdowns and its "Current list" from inbox/form_choices.json. */
 function refreshChoices() {
   var cfg = props_();
   var files = DriveApp.getFolderById(cfg.inbox).getFilesByName('form_choices.json');
   if (!files.hasNext()) return;
   var choices = JSON.parse(files.next().getBlob().getDataAsString());
-  var form = FormApp.openById(cfg.form);
-  var names = {};
-  Object.keys(choices.items || {}).forEach(function (profile) {
-    (choices.items[profile] || []).forEach(function (it) { names[it.name] = true; });
-  });
-  var issues = {};
-  Object.keys(choices.issues || {}).forEach(function (profile) {
-    (choices.issues[profile] || []).forEach(function (title) { issues[title] = true; });
-  });
-  form.getItems(FormApp.ItemType.LIST).forEach(function (item) {
-    var list = item.asListItem();
-    if (item.getTitle() === 'Profile' && choices.profiles && choices.profiles.length) {
-      list.setChoiceValues(choices.profiles);
-    }
-    if (item.getTitle() === 'Item') {
-      list.setChoiceValues(Object.keys(names).sort().concat(['Other (type it)']));
-    }
-    // The check-in's Issue dropdown (the new-issue section's Issue stays a text question). "Other (type it)"
-    // sends the title typed in "Other issue (type it)", so a check-in can name an issue not on the list yet.
-    if (item.getTitle() === 'Issue') {
-      list.setChoiceValues(Object.keys(issues).sort().concat(['Other (type it)']));
-    }
-  });
-  form.getItems(FormApp.ItemType.CHECKBOX).forEach(function (item) {
-    var m = LIST_TITLE.exec(item.getTitle());
-    if (!m) return;
-    var current = ((choices.items || {})[m[1]] || []).map(function (it) { return it.name; });
-    item.asCheckboxItem().setChoiceValues(current.length ? current : [EMPTY_LIST]);
+  Object.keys(cfg.forms).forEach(function (profile) {
+    var form = FormApp.openById(cfg.forms[profile]);
+    var items = ((choices.items || {})[profile] || []).map(function (it) { return it.name; });
+    var issues = ((choices.issues || {})[profile] || []).slice();
+    form.getItems(FormApp.ItemType.LIST).forEach(function (item) {
+      var list = item.asListItem();
+      if (item.getTitle() === 'Item') {
+        list.setChoiceValues(items.slice().sort().concat(['Other (type it)']));
+      }
+      // The check-in's Issue dropdown (the new-issue section's Issue stays a text question). "Other (type it)"
+      // sends the title typed in "Other issue (type it)", so a check-in can name an issue not on the list yet.
+      if (item.getTitle() === 'Issue') {
+        list.setChoiceValues(issues.sort().concat(['Other (type it)']));
+      }
+    });
+    form.getItems(FormApp.ItemType.CHECKBOX).forEach(function (item) {
+      if (item.getTitle() !== LIST_TITLE) return;
+      item.asCheckboxItem().setChoiceValues(items.length ? items : [EMPTY_LIST]);
+    });
   });
 }
