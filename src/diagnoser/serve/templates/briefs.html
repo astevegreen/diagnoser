@@ -1,0 +1,28 @@
+{% extends "base.html" %}
+{% block title %}Briefs · Diagnoser{% endblock %}
+{% block body %}
+<header>
+  <p><a href="/">← Diagnoser</a></p>
+  <h1>Briefs</h1>
+  {% if mode == "fixtures" %}
+  <p class="banner fixtures">Synthetic fixtures: every name and number on this page is invented. No real data is open.</p>
+  {% endif %}
+  {% if profiles | length > 1 %}
+  <p>Profile:{% for p in profiles %} {% if p == profile %}<strong><code>{{ p }}</code></strong>{% else %}<a href="/briefs?profile={{ p }}"><code>{{ p }}</code></a>{% endif %}{% endfor %}</p>
+  {% endif %}
+</header>
+
+<section id="briefs">
+  <h2>Rendered briefs</h2>
+  {% if days %}
+  <p class="muted">Newest first. A brief shows what the records held on its day; a second one on the same day replaces the first.</p>
+  <ul>
+    {% for d in days %}<li><a href="/briefs/{{ profile }}/{{ d }}">{{ d }}</a></li>
+    {% endfor %}
+  </ul>
+  {% else %}
+  <p class="muted">No briefs yet.</p>
+  {% endif %}
+  {% if profile %}<p class="muted">Make one in a terminal: <code>uv run diagnoser brief render {{ profile }}</code></p>{% endif %}
+</section>
+{% endblock %}

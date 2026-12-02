@@ -739,8 +739,9 @@ def create_app(state: ServeState) -> FastAPI:
 
     app.include_router(share_router(state, _render, _load))
 
-    from diagnoser.serve import timelines
+    from diagnoser.serve import briefs, timelines
 
+    app.include_router(briefs.router(state))
     app.include_router(timelines.router(state))
 
     @app.get("/static/plotly-{digest}.min.js")
