@@ -30,8 +30,8 @@ Three steps, each its own function so tests can run them apart:
    cited pages are numbered A1, A2, ... in the order the brief cites them.
 2. **`render_html`** fills the Jinja template (autoescape on). The page has a
    CSP allowing no requests, and print CSS for one Letter page whose content
-   also fits A4. A medication's name and dose wrap and are never cut off; the
-   other cells are one line, cut with an ellipsis.
+   also fits A4. A medication's name and dose and a lab's flag wrap and are never
+   cut off; the other cells are one line, cut with an ellipsis.
 3. **`html_to_pdf`** prints it with headless Microsoft Edge, in a throwaway
    browser profile, and **`append_pages`** appends the cited original pages
    with PyMuPDF, found the way the review screen finds them (the inventory,
@@ -94,6 +94,8 @@ TITLES = {
     "open_loops": "Open loops",
 }
 # Rows shown per section (allergies and negatives share theirs), so the brief stays one page.
+# In the Flag column when the lab printed no abnormal flag (owner's wording, 2 Dec 2026), so it never reads as the lab's own.
+COMPUTED_FLAG = "computed: outside printed range"
 LIMITS = {"issues": 4, "labs": 8, "medications": 10, "allergies": 5, "negatives": 5, "open_loops": 5}
 # What `render` tries in turn until the brief prints on one page: (type size in points, caps that replace `LIMITS`').
 _FEWER = {"issues": 3, "labs": 6, "allergies": 4, "negatives": 4, "open_loops": 3}
@@ -246,7 +248,7 @@ def _labs(conn: sqlite3.Connection, profile: str, cites: _Cites, limits: dict[st
         prior = [" ".join(x for x in (_value(p), p["unit_raw"], f"({p['day']})" if p["day"] else "") if x) for p in rs[-1 - PRIOR_SHOWN:-1]]
         listed.append({
             "name": last["analyte_raw"], "day": last["day"], "value": _value(last), "unit": last["unit_raw"] or "",
-            "range": _range(last), "flag": (last["flag"] or "").strip() if flagged else "out of range",
+            "range": _range(last), "flag": (last["flag"] or "").strip() if flagged else COMPUTED_FLAG,
             "prior": prior, "doc_id": last["doc_id"], "page": last["page"],
         })
     listed.sort(key=lambda x: (x["name"] or "").casefold())
