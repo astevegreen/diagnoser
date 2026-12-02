@@ -23,6 +23,8 @@ AGENT_CALLABLE = [
     ["query", "SELECT payload, json_extract(payload, '$.reason') FROM events"],
     ["query", "SELECT * FROM follow_ups"],
     ["doc", "0123456789abcdef"],
+    ["record-differential", "Quillon", "{root}"],
+    ["record-differential", "Quillon", "-"],
     ["context", "pa"],
     ["context", "Quillon"],
     ["context", dx_scenario.ISSUE],
