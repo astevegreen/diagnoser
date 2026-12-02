@@ -99,6 +99,7 @@ CHECK_LABELS = {
     "passes_disagree": "the second reading of this poor page differs",
     "flag_disagrees": "the printed flag disagrees with the range",
     "out_of_range": "outside the range with no printed flag",
+    "identity_in_row": "a name or ID was read on this row, so it was blanked; tick Drop",
 }
 
 
