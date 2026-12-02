@@ -38,9 +38,9 @@ ALLOWLIST: dict[str, tuple[str, str]] = {
     "import": ("M1", "import FHIR bundles dropped in inbox/ into verified/, Garmin exports, each profile's Genome medication card, and the phone Form's responses as events"),
     "query": ("M1", "run one read-only SELECT on the cache; prints scrubbed rows"),
     "doc": ("M1", "one document from the cache as JSON, scrubbed"),
+    "label": ("M2", "the drug label excerpt for one medication-log item, from the openFDA cache (--full for all of it), and NIH's supplement entry"),
     "context": ("M3", "the evidence for one issue, pseudonymized, as JSON, for a differential"),
     "record-differential": ("M3", "check a differential's output against the evidence, and write it as a run"),
-    "label": ("M2", "the drug label excerpt for one medication-log item, from the openFDA cache (--full for all of it)"),
     "map": ("M1", "propose a LOINC code for a test name; the owner confirms it on the page"),
     "regimen": ("M2", "propose a medication-log entry for a profile; the owner confirms it on the page"),
     "brief": ("M4", "the one-page brief: render it for a profile into exports/, show it pseudonymized, or draft its questions"),
@@ -231,8 +231,15 @@ def label_client():
     return OpenFDAClient()
 
 
+def dsld_client():
+    """The NIH supplement client `import --refs` uses; tests replace it with one replaying responses."""
+    from diagnoser.dsld import DSLDClient
+
+    return DSLDClient()
+
+
 def _fetch_refs(root: Path, out: _Out) -> None:
-    from diagnoser import labels, rxnorm
+    from diagnoser import dsld, labels, rxnorm
 
     client = rxnav_client()
     try:
@@ -242,6 +249,11 @@ def _fetch_refs(root: Path, out: _Out) -> None:
     client = label_client()
     try:
         out(labels.summary(labels.refresh(root, client, labels.pending_names(root))))
+    finally:
+        getattr(client, "close", lambda: None)()
+    client = dsld_client()
+    try:
+        out(dsld.summary(dsld.refresh(root, client, dsld.pending_names(root))))
     finally:
         getattr(client, "close", lambda: None)()
 
@@ -402,7 +414,7 @@ def cmd_record_differential(ctx: Context, args, out: _Out) -> int:
 
 
 def cmd_label(ctx: Context, args, out: _Out) -> int:
-    from diagnoser import labels, trends
+    from diagnoser import dsld, labels, trends
     from diagnoser.scrub import Scrubber
 
     cfg = _read_gate(ctx, "label", out)
@@ -420,7 +432,10 @@ def cmd_label(ctx: Context, args, out: _Out) -> int:
         raise UserError("no medication-log item has that id; run `uv run diagnoser rebuild` if it was added since")
     scrub = Scrubber.from_identities(cfg.data_root / "private" / "identities.json")
     sections = [(name, labels.cached(cfg.data_root, name)) for name in item["ingredients"]]
-    out(scrub(labels.render(item, sections, args.full)))
+    text = labels.render(item, sections, args.full)
+    if item["kind"] in dsld.KINDS:
+        text += "\n" + dsld.render(cfg.data_root, item["ingredients"])
+    out(scrub(text))
     return EXIT_OK
 
 
@@ -496,7 +511,7 @@ def build_parser() -> argparse.ArgumentParser:
     add("rebuild", cmd_rebuild)
     add("inventory", cmd_inventory)
     p = add("import", cmd_import)
-    p.add_argument("--refs", action="store_true", help="also look up new drug names on RxNav and their labels on openFDA (sends only the names)")
+    p.add_argument("--refs", action="store_true", help="also look up new names on RxNav, openFDA (labels) and NIH's DSLD (supplements); sends only the names")
 
     p = add("backup", cmd_backup)
     p.add_argument("dest", nargs="?", help="an existing folder on an external disk")

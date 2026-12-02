@@ -405,6 +405,136 @@ def test_a_unit_stuck_to_the_value_still_counts_and_odd_commas_read_whole():
     assert to_number("12,3456") == 12.3456
 
 
+@pytest.mark.parametrize(
+    ("text", "bounds"),
+    [
+        ("<.50", (None, 0.5)),
+        ("(.50-1.20)", (0.5, 1.2)),
+        (".5-.9", (0.5, 0.9)),
+        ("65-99 mg/dL", (65.0, 99.0)),
+        ("65 - 99 mg/dL", (65.0, 99.0)),
+        ("0.0-0.4%", (0.0, 0.4)),
+        ("3.5-5.3 mmol/L", (3.5, 5.3)),
+        ("80-100 fL", (80.0, 100.0)),
+        ("3.8-10.8 x10^3/uL", (3.8, 10.8)),
+        ("3.8-10.8 10*3/µL", (3.8, 10.8)),
+        ("150,000-450,000 /uL", (150000.0, 450000.0)),
+        ("> OR = 60 mL/min/1.73m2", (60.0, None)),
+        ("3.8-10.8 x 10^3/uL", (3.8, 10.8)),
+        ("(65-99) mg / dL", (65.0, 99.0)),
+        ("30-100 mIU/mL", (30.0, 100.0)),
+        ("4.5-5.9 M/uL", (4.5, 5.9)),
+        ("0-5 /HPF", (0.0, 5.0)),
+        ("60-120 mL/min/1.73m2", (60.0, 120.0)),
+        ("60-120 mL/min/1.73m².", (60.0, 120.0)),
+        ("<150 mg/dL", (None, 150.0)),
+        ("<150 10^3/uL", (None, 150.0)),
+        ("<150 x10E3/uL", (None, 150.0)),
+        ("< or equal to 5.0 mg/dL", (None, 5.0)),
+        ("≤.50", (None, 0.5)),
+        ("<1,500 ng/mL", (None, 1500.0)),
+        ("150 000-450 000", (150000.0, 450000.0)),
+    ],
+)
+def test_ranges_with_units_and_leading_points_keep_their_scale(text, bounds):
+    from diagnoser.checks import parse_range
+
+    assert parse_range(text) == bounds
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        # a number after the bound may be a flattened 10^3 or a condition: never glued on to the bound
+        "150-450 103/uL", "150-450 10 3/uL", "4.2-5.8 106/uL", "150-450 1,000/uL", "70-140 2 hr/pp", "60-100 18/yr",
+        "0.4-4.0 1st/trimester", "4.0 - 5.6 10 %", "<450 103/uL", "<0.5 10-3/uL", "<140 2 hr/pp",
+        # words that may make the range conditional
+        "65-99 mg/dL fasting", "13.5-17.5 M", "M 13.5-17.5 F 12.0-15.5", "13.5-17.5 male/adult", "65-99 fasting/adult",
+        "10-20 week/gestation", "10-20 trough/peak", "13.5-17.5 M/F", "13.5-17.5 M/12.0", "120-130/80", "65-99/100",
+        "negative", "", None,
+    ],
+)
+def test_a_range_that_may_not_mean_what_it_says_is_not_read(text):
+    from diagnoser.checks import parse_range
+
+    assert parse_range(text) == (None, None)
+
+
+def test_a_value_with_a_leading_point_is_a_number():
+    from diagnoser.checks import is_number, to_number
+
+    assert is_number(".62") and to_number(".62") == 0.62 and to_number("<.50") == 0.5
+    assert not is_number(".") and not is_number("1.2.3")
+
+
+def test_a_leading_point_on_the_page_keeps_its_scale():
+    words = {1: _row("Creatinine", ".62", "mg/dL", "(.50-1.20)") + _row("Troponin", ".04", "0.0-.9", y=40)}
+    labs = [
+        {"page": 1, "analyte": "Creatinine", "value": ".62"},
+        {"page": 1, "analyte": "Creatinine", "value": "0.62"},
+        {"page": 1, "analyte": "Creatinine", "value": "62"},  # the point lost: a hundredfold misread
+        {"page": 1, "analyte": "Creatinine", "value": "1.20"},
+        {"page": 1, "analyte": "Troponin", "value": "0.9"},
+    ]
+    assert check_lab_rows(labs, words) == [
+        Check("lab_results", 2, 1, "value_not_on_row"),
+        Check("lab_results", 3, 1, "value_is_ref_bound"),
+        Check("lab_results", 4, 1, "value_is_ref_bound"),
+    ]
+
+
+def test_dot_leaders_are_not_a_decimal_point():
+    words = {1: _row("TSH", "....2.1") + _row("AST", ".31.5", y=40)}
+    assert check_lab_rows([{"page": 1, "analyte": "TSH", "value": "2.1"}, {"page": 1, "analyte": "AST", "value": "31.5"}], words) == []
+
+
+def test_a_flag_on_a_strict_bound_agrees():
+    def check(value, ref_range, flag=None):
+        return [c.kind for c in check_flags([{"page": 1, "value": value, "ref_range": ref_range, "flag": flag}])]
+
+    for strict in ("<150", "(<150)", "< 150 mg/dL", "<150 10^3/uL"):
+        assert check("150", strict, "H") == [], strict
+    assert check("60", ">60", "L") == []
+    assert check("150", "<150", "L") == ["flag_disagrees"]
+    assert check("149", "<150", "H") == ["flag_disagrees"]
+    for inclusive in ("<=150", "</=150", "≤150", "< OR = 150", "< or equal to 150", "100-150"):
+        assert check("150", inclusive, "H") == ["flag_disagrees"], inclusive
+    assert check("<150", "<150", "H") == ["flag_disagrees"]  # below the bound, not on it
+    assert check("104", "65-99 mg/dL") == ["out_of_range"]
+
+
+def _row(*texts, y=0):
+    from diagnoser.ocr import Word
+
+    return [Word(t, 1.0, (10.0 * i, y, 10.0 * i + 8, y + 10)) for i, t in enumerate(texts)]
+
+
+@pytest.mark.parametrize("a1c_first", [True, False])
+def test_a_name_inside_a_longer_name_finds_its_own_row(a1c_first):
+    words = {1: _row("Hemoglobin", "A1c", "5.4", "%", "(4.0-5.6)", y=0 if a1c_first else 40)
+             + _row("Hemoglobin", "14.1", "g/dL", "(13.5-17.5)", y=40 if a1c_first else 0)}
+
+    def kinds(analyte, value):
+        return [c.kind for c in check_lab_rows([{"page": 1, "analyte": analyte, "value": value}], words)]
+
+    assert kinds("Hemoglobin", "14.1") == [] and kinds("Hemoglobin A1c", "5.4") == []
+    assert kinds("Hemoglobin", "5.4") == ["value_from_other_row"]
+    assert kinds("Hemoglobin", "13.5") == ["value_is_ref_bound"]
+
+
+@pytest.mark.parametrize("other", [("TSH",), ("TSH", "panel"), ("TSH", "-"), ("TSH", "0.4-4.0")])
+def test_a_row_with_the_name_and_no_result_is_not_its_row(other):
+    result = ("TSH", "serum", "final", "2.1", "mIU/L")
+    for first, second in ((other, result), (result, other)):
+        words = {1: _row(*first) + _row(*second, y=40)}
+        assert check_lab_rows([{"page": 1, "analyte": "TSH", "value": "2.1"}], words) == []
+
+
+def test_a_number_in_the_name_is_not_taken_for_the_result():
+    words = {1: _row("CA", "125", "ratio", "3") + _row("CA", "125", "12", y=40)}
+    assert check_lab_rows([{"page": 1, "analyte": "CA 125", "value": "12"}], words) == []
+
+
 def test_a_failure_traceback_goes_to_the_error_hook(efx):
     class Broken(FakeTranscriber):
         def transcribe(self, request):

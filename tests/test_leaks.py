@@ -18,7 +18,7 @@ AGENT_CALLABLE = [
     ["init", "{root}"],
     ["extract"],
     ["import"],
-    ["query", "Quillon"],
+    ["query", "Testperson"],
     ["query", "SELECT * FROM notes"],
     ["query", "SELECT payload, json_extract(payload, '$.reason') FROM events"],
     ["query", "SELECT * FROM follow_ups"],
@@ -43,7 +43,18 @@ AGENT_CALLABLE = [
     ["set-gemini-key"],
     ["backup", "--new-key"],
     ["share-check"],
+    ["map", "propose", "Testperson", "2276-4"],
+    ["regimen", "propose", "pa", "Quillon Testperson"],
+    ["regimen", "propose", "Testperson", "Ibuprofen"],
 ]
+# These two act on the desktop, not in the terminal: `serve` opens the page, `shortcut` writes a .lnk file.
+NOT_RUN = {"serve", "shortcut"}
+
+
+def test_every_allowlisted_command_is_in_the_leak_list():
+    from diagnoser.cli import ALLOWLIST
+
+    assert {c[0] for c in AGENT_CALLABLE} == set(ALLOWLIST) - NOT_RUN
 
 
 def _assert_clean(fx, text):
@@ -71,7 +82,7 @@ def test_no_planted_strings_in_output(fx, run, tmp_path, cmd, confirmed, monkeyp
     if cmd[-1] == dx_scenario.ISSUE:
         dx_scenario.scenario(fx)  # and the gates open, so it prints a whole bundle
         dx_scenario.put(fx, issues.CHECKIN, dx_scenario.stamp(1), issue_id=dx_scenario.ISSUE, notes=f"{OWNER} {MRN} {SSN} {EMAIL}")
-    if confirmed and cmd[0] in ("query", "doc", "brief", "context"):
+    if confirmed and cmd[0] in ("query", "doc", "brief", "context", "map", "regimen"):
         assert run(fx.ctx, "rebuild")[0] == 0  # so they print real rows, not "no cache yet"
     argv = [a.format(root=fx.data_root, dest=dest) for a in cmd]
     code, out, err = run(fx.ctx, *argv)

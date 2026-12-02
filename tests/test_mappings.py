@@ -53,7 +53,7 @@ def test_a_proposal_alone_changes_nothing(mfx, run):
     before = (mfx.data_root / "mappings" / "loinc_map.json").read_text(encoding="utf-8")
     code, out, err = run(mfx.ctx, "map", "propose", "Ferritin", FERRITIN, "--unit", "ng/mL")
     assert code == 0, err
-    assert "pa" in out and "Ferritin" not in out  # tokens and counts only
+    assert "pa" in out and "Ferritin" not in out and "ng/mL" not in out  # tokens and counts only
     assert (mfx.data_root / "mappings" / "loinc_map.json").read_text(encoding="utf-8") == before
     run_rebuild(mfx.ctx, mfx.cfg)
     assert _codes(mfx) == [None, None]
