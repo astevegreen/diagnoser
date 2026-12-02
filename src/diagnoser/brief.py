@@ -37,7 +37,7 @@ Three steps, each its own function so tests can run them apart:
    with PyMuPDF, found the way the review screen finds them (the inventory,
    the raw root, the file's hash).
 
-**One page:** wrapped doses make the page's height depend on the text, so
+**One page:** wrapped doses and flags make the page's height depend on the text, so
 `render` prints it, counts the pages, and while there are two or more prints
 again at the next step of `FITS`: smaller type first, then fewer rows, the
 medications last. A dose so long that no step holds it stays whole, on a
@@ -93,9 +93,9 @@ TITLES = {
     "questions": "Questions",
     "open_loops": "Open loops",
 }
-# Rows shown per section (allergies and negatives share theirs), so the brief stays one page.
 # In the Flag column when the lab printed no abnormal flag (owner's wording, 2 Dec 2026), so it never reads as the lab's own.
 COMPUTED_FLAG = "computed: outside printed range"
+# Rows shown per section (allergies and negatives share theirs), so the brief stays one page.
 LIMITS = {"issues": 4, "labs": 8, "medications": 10, "allergies": 5, "negatives": 5, "open_loops": 5}
 # What `render` tries in turn until the brief prints on one page: (type size in points, caps that replace `LIMITS`').
 _FEWER = {"issues": 3, "labs": 6, "allergies": 4, "negatives": 4, "open_loops": 3}

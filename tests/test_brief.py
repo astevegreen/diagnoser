@@ -581,8 +581,8 @@ def test_only_a_medications_name_and_dose_and_a_labs_flag_wrap(bfx):
 
 @pytest.mark.skipif(brief.find_edge() is None, reason="Microsoft Edge isn't installed, so the PDF can't be printed here")
 def test_the_computed_marker_prints_whole_on_one_page_with_edge(bfx):
-    _verified(bfx, "e000000000000001", lab_results=[_lab(f"Enzyme {i:02d}", 500, 30, 400) for i in range(9)])
     _stuff(bfx)
+    _verified(bfx, "e000000000000002", lab_results=[_lab("Aaa computed", 500, 30, 400), _lab("Aaa printed", 500, 30, 400, flag="Critical-High")])
     run_rebuild(bfx.ctx, bfx.cfg)
     _later_tables(bfx, n=8)
     path, n = brief.render(bfx.cfg, bfx.ctx.cache_db, "pa", TODAY)
@@ -590,8 +590,9 @@ def test_the_computed_marker_prints_whole_on_one_page_with_edge(bfx):
     with pymupdf.open(path) as doc:
         flat = "".join(doc[0].get_text().split())
     rows = json.loads((path.parent / brief.INPUT).read_text(encoding="utf-8"))["sections"]["labs"]["rows"]
+    assert [r["flag"] for r in rows if r["name"].startswith("Aaa")] == [COMPUTED, "Critical-High"] and "Critical-High" in flat
     computed = [r for r in rows if r["flag"] == COMPUTED]
-    assert computed and flat.count("".join(COMPUTED.split())) == len(computed)
+    assert flat.count("".join(COMPUTED.split())) == len(computed)
     assert all(r["day"] in flat for r in rows if r["day"])  # the narrower Date column still holds a whole date
 
 
