@@ -45,8 +45,34 @@ def test_an_unlisted_phone_or_ssn_is_masked_with_any_dash(text):
     assert Scrubber([])(f"at {text}.") == f"at {MASK}."
 
 
-@pytest.mark.parametrize("text", ["4155550199 x", "415.5550199", "+14155550199", "14155550199", "923456789", "923.456789", "5550142"])
+@pytest.mark.parametrize(("term", "text"), [
+    (PHONE_10, "4155550199 x"), (PHONE_10, "415.5550199"), (PHONE_10, "+14155550199"), (PHONE_10, "14155550199"), (PHONE_10, "415555 0199"),
+    (PHONE_10, "415.555.0199"), (SSN, "923456789"), (SSN, "923.456789"), (SSN, "92345 6789"), (PHONE, "5550142"),
+    ("41-7533", "417533"), ("923-4567-A", "9234567A"), ("123-456-789-B", "123456789B"), ("0417-7533 X", "04177533X"), ("00417733", "00417 733-"),
+])
 @pytest.mark.parametrize("kind", ["INTEGER", "REAL"])
-def test_other_spellings_read_as_a_number_are_masked(text, kind):
+def test_other_spellings_read_as_a_number_are_masked(term, text, kind):
+    scrub = Scrubber([term])
+    assert MASK in scrub(text)
     n = sqlite3.connect(":memory:").execute(f"SELECT CAST(? AS {kind})", (text,)).fetchone()[0]
-    assert Scrubber(TERMS).masks_number(n) or n < 1000  # fewer than four whole digits: a count or a lab value
+    assert scrub.masks_number(n) or n < 1000 and n == int(n)  # under four digits: a count or a lab value
+
+
+@pytest.mark.parametrize(("term", "numbers"), [
+    ("0000417", [417, 41.7, 4.17]), ("0004120", [412, 41.2, 4.12]), ("00-00012", [12, 1.2, 0.12, 0.012]), ("540-0000", [540, 54, 5.4, 5400, 54000]),
+    ("1200000", [120, 12, 1.2, 1200]), ("0000000", [0]), ("20251234", [2025, 20.25, 2.025]), ("41-7533", [41, 41.75, 4.175]), ("12-3456", [12, 12.3456]),
+])
+def test_numbers_that_share_a_few_digits_with_an_identifier_stay(term, numbers):
+    assert [n for n in numbers if Scrubber([term]).masks_number(n)] == []
+
+
+@pytest.mark.parametrize(("term", "text"), [("41-753", "41.753"), ("12-3456", "12.3456"), ("12345", "12.345")])
+def test_a_short_identifier_leaves_a_decimal(term, text):
+    assert Scrubber([term])(text) == text
+
+
+@pytest.mark.parametrize(("term", "text"), [
+    (PHONE, "415 555 0142"), (PHONE, "(415) 555-0142"), (PHONE, "415.555.0142"), ("+44 20 7946 0958", "+442079460958"), ("+44 20 7946 0958", "44 20 7946 0958"),
+])
+def test_a_phone_number_is_masked_whole(term, text):
+    assert Scrubber([term])(text) == MASK

@@ -15,6 +15,7 @@ identifier or SSN or email shape left in a whole document, without the text.
 
 from __future__ import annotations
 
+import itertools
 import json
 import re
 import unicodedata
@@ -54,8 +55,17 @@ def _number_key(n: int | float) -> str:
     return format(abs(float(n)), ".15g")
 
 
+def _pieces(term: str) -> tuple[list[str], bool]:
+    """A listed text cut where separators may stand, and whether it is long enough to allow them anywhere. A short one
+    is cut only at its own separators and where letters meet digits. A leading + is dropped."""
+    parts = [p for chunk in re.split(rf"{_SEP}+", term.lstrip("+")) for p in re.findall(r"\d+|\D+", chunk)]
+    loose = sum(map(str.isdigit, term)) >= MIN_LOOSE_DIGITS or sum(map(str.isalnum, term)) >= MIN_LOOSE_CHARS
+    return (list("".join(parts)) if loose else parts), loose
+
+
 def _readings(term: str) -> set[str]:
-    """The numbers (as `_number_key` spells them) SQL makes of a text starting with `term`: as INTEGER and as REAL."""
+    """The numbers (as `_number_key` spells them) SQL makes of a text starting with `term`, in its own spelling or
+    another one `term_pattern` matches: as INTEGER and as REAL."""
     m = _NUMBER.match(term)
     whole, frac = (m.group(1) or "").lstrip("0"), (m.group(2) or "").rstrip("0")
     out = set()
@@ -63,44 +73,60 @@ def _readings(term: str) -> set[str]:
         out |= {_number_key(float(whole)), _number_key(float(m.group()))}
     elif len((whole + frac).lstrip("0")) >= MIN_ID_DIGITS:
         out.add(_number_key(float(m.group())))
-    parts, digits = _parts(term)
-    if len(digits) >= MIN_LOOSE_DIGITS and "".join(parts).lstrip("+") == digits:  # its other spellings, read whole
-        whole = [digits, digits[1:]] if len(digits) == 11 and digits[0] == "1" else [digits, "1" + digits] if len(digits) == 10 else [digits]
-        out |= {_number_key(float(d)) for d in whole} | {_number_key(float(f"{d[:i]}.{d[i:]}")) for d in whole for i in range(1, len(d))}
+    parts, loose = _pieces(term)
+    lead = list(itertools.takewhile(str.isdecimal, parts))
+    if sum(map(str.isdigit, term)) < MIN_ID_DIGITS or not lead:
+        return out
+    all_digits = len(lead) == len(parts)
+    leads = [lead]
+    if loose and all_digits and len(lead) == 10:
+        leads.append(["1", *lead])
+    elif loose and all_digits and len(lead) == 11 and lead[0] == "1":
+        leads.append(lead[1:])
+    for pieces in leads:
+        digits, cuts = "".join(pieces), list(itertools.accumulate(map(len, pieces)))
+        if len(digits.lstrip("0")) >= MIN_ID_DIGITS:
+            out.add(_number_key(float(digits)))
+        # A separator ends the number early, or (a point) splits it. A long text can be broken anywhere, so a part of it
+        # needs one digit more to count, or a year or a lab value would be masked; zeros at either end don't count.
+        least = MIN_ID_DIGITS + loose
+        for n, cut in enumerate(cuts):
+            if len(digits[:cut].strip("0")) >= least:
+                out.add(_number_key(float(digits[:cut])))
+                if loose:
+                    out |= {_number_key(float(f"{digits[:c]}.{digits[c:cut]}")) for c in cuts[:n]}
     return out
-
-
-def _parts(term: str) -> tuple[list[str], str]:
-    """A listed text cut at its separators and where letters meet digits, and its digits alone."""
-    parts = [p for chunk in re.split(rf"{_SEP}+", term) for p in re.findall(r"\d+|\D+", chunk)]
-    return parts, "".join(re.findall(r"\d", term))
 
 
 def term_pattern(term: str) -> str:
     """The pattern for one listed text. One with at least `MIN_ID_DIGITS` digits also matches with its separators
-    dropped or changed; a long one also with separators between any two characters. A short one keeps its own breaks, so that "12345" never matches the lab value 123.45."""
-    parts, digits = _parts(term)
+    dropped or changed; a long one also with separators between any two characters (`_pieces`). In a short one a point
+    never stands between digits, so neither "12345" nor "12-345" matches the lab value 12.345."""
     exact = rf"(?<!\w){re.escape(term)}(?!\w)"
-    if len(digits) < MIN_ID_DIGITS:
+    if sum(map(str.isdigit, term)) < MIN_ID_DIGITS:
         return exact
-    prefix = ""
-    if len(digits) >= MIN_LOOSE_DIGITS or sum(map(str.isalnum, term)) >= MIN_LOOSE_CHARS:
-        parts = list("".join(parts))
-        if "".join(parts).lstrip("+") == digits:  # a phone number, with or without the country's 1
-            if len(digits) == 11 and digits[0] == "1":
-                parts = list(digits[1:])
-            if len(parts) == 10:
-                prefix = rf"(?:\+?1{_SEP}{{0,3}})?"
-    return rf"{exact}|(?<!\w){prefix}\(?" + rf"{_SEP}{{0,3}}".join(re.escape(p) for p in parts) + r"(?!\w)"
+    parts, loose = _pieces(term)
+    prefix = r"\+?"
+    if loose and all(map(str.isdecimal, parts)):  # a phone number, with or without the country's 1
+        if len(parts) == 11 and parts[0] == "1":
+            parts = parts[1:]
+        if len(parts) == 10:
+            prefix = rf"(?:\+?1{_SEP}{{0,3}})?"
+    out = re.escape(parts[0])
+    for left, right in itertools.pairwise(parts):
+        sep = _SEP if loose or not (left.isdecimal() and right.isdecimal()) else _SEP.replace(".", "")
+        out += rf"{sep}{{0,3}}{re.escape(right)}"
+    return rf"{exact}|(?<!\w){prefix}\(?{out}(?!\w)"
 
 
 class Scrubber:
     def __init__(self, strings: list[str]):
         terms = {unicodedata.normalize("NFC", s).strip() for s in strings if s and s.strip()}
         self.terms = sorted(terms, key=len, reverse=True)
-        self._re = (
-            re.compile("|".join(map(term_pattern, self.terms)), re.IGNORECASE) if self.terms else None
-        )
+        known = "|".join(map(term_pattern, self.terms))
+        self._re = re.compile(known, re.IGNORECASE) if known else None
+        # With the phone shape beside it, or a listed number without its area code would leave the area code behind.
+        self._mask = re.compile(f"{known}|{DETECTORS['phone'].pattern}", re.IGNORECASE) if known else None
         self._numbers = {key for t in self.terms for key in _readings(t)}
 
     @classmethod
@@ -120,8 +146,8 @@ class Scrubber:
         if not isinstance(text, str):
             return text
         out = unicodedata.normalize("NFC", text)
-        if self._re is not None:
-            out = self._re.sub(MASK, out)
+        if self._mask is not None:
+            out = self._mask.sub(MASK, out)
         for rx in DETECTORS.values():
             out = rx.sub(MASK, out)
         return out
