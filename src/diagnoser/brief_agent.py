@@ -81,10 +81,10 @@ class BriefScrubber(Scrubber):
 
     def __init__(self, strings: list[str], born: list[str]):
         super().__init__([*strings, *(b.replace("-", "") for b in born)])
-        # One alternation, the listed texts first and whole: a name or date inside a listed email or ID must not cut it short.
+        # One alternation, emails and then the listed texts first and whole: a name or date inside a listed email or ID must not cut it short.
         # Then the names, in any order, before their parts; a part alone would leave the short half of "Jo  Testperson".
         whole = [t for t in self.terms if re.search(r"[@\d]", t)]
-        patterns = [term_pattern(t) for t in whole] + [DETECTORS["phone"].pattern, r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+"]
+        patterns = [DETECTORS["email"].pattern, *map(term_pattern, whole), DETECTORS["phone"].pattern]
         patterns += [p for t in self.terms for p in _term_patterns(t)] + [p for b in born for p in _birth_patterns(b)]
         self._more = re.compile("|".join(patterns), re.IGNORECASE)
 

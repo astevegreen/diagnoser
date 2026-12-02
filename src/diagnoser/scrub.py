@@ -125,8 +125,9 @@ class Scrubber:
         self.terms = sorted(terms, key=len, reverse=True)
         known = "|".join(map(term_pattern, self.terms))
         self._re = re.compile(known, re.IGNORECASE) if known else None
-        # With the phone shape beside it, or a listed number without its area code would leave the area code behind.
-        self._mask = re.compile(f"{known}|{DETECTORS['phone'].pattern}", re.IGNORECASE) if known else None
+        # With the email and phone shapes beside the list: a listed number inside an address, or one listed without its
+        # area code, would otherwise cut the match short.
+        self._mask = re.compile(f"{DETECTORS['email'].pattern}|{known}|{DETECTORS['phone'].pattern}", re.IGNORECASE) if known else None
         self._numbers = {key for t in self.terms for key in _readings(t)}
 
     @classmethod

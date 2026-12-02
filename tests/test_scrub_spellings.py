@@ -4,6 +4,7 @@ import sqlite3
 
 import pytest
 
+from diagnoser.brief_agent import BriefScrubber
 from diagnoser.fixtures import ADDRESS, MRN, MRN_2, PASSPORT, PHONE, SSN
 from diagnoser.scrub import MASK, Scrubber
 
@@ -76,3 +77,12 @@ def test_a_short_identifier_leaves_a_decimal(term, text):
 ])
 def test_a_phone_number_is_masked_whole(term, text):
     assert Scrubber([term])(text) == MASK
+
+
+@pytest.mark.parametrize("text", [
+    "jdoe.212-555-0177@mail.example", "212-555-0177@mail.example", "jdoe.5550142@mail.example", "jdoe+4155550199@mail.example", "jdoe.417533@mail.example",
+    "4155550199@mail.example",
+])
+def test_an_email_holding_a_number_is_masked_whole(text):
+    assert Scrubber([*TERMS, "41-7533"])(f"to {text}.") == f"to {MASK}."
+    assert BriefScrubber([*TERMS, "41-7533"], [])(f"to {text}.") == f"to {MASK}."
