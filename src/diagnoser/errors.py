@@ -67,5 +67,5 @@ def log_exception(logs_dir: Path, exc: BaseException) -> str:
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
     name = f"error-{stamp}.log"
     text = "".join(traceback.format_exception(type(exc), exc, exc.__traceback__))
-    (logs_dir / name).write_text(text, encoding="utf-8")
+    (logs_dir / name).write_text(text, encoding="utf-8", errors="backslashreplace")  # a file name can hold a lone surrogate
     return name

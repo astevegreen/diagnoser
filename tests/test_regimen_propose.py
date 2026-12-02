@@ -321,3 +321,149 @@ def test_a_retry_after_the_answer_failed_to_write_makes_no_second_item(pfx, run,
     (new,) = [k for k, v in _log(pfx).items.items() if v["name_entered"] == "Vitamin D3"]  # one item, not two
     assert [(e["action"], e["item_id"]) for e in _answers(pfx)] == [("confirm", new)]
     assert len([p for p in _log(pfx).periods if p["item_id"] == new]) == 1
+
+
+def _fails_at(monkeypatch, n):
+    """The nth append of the next batch fails."""
+    real, calls = events.append, []
+
+    def failing(root, profile, machine, ev):
+        calls.append(ev)
+        if len(calls) == n:
+            raise OSError("the disk is full")
+        return real(root, profile, machine, ev)
+
+    monkeypatch.setattr(events, "append", failing)
+    return lambda: monkeypatch.setattr(events, "append", real)
+
+
+@pytest.mark.parametrize("n", [2, 3, 4])  # the start, the stop, the answer
+def test_a_retry_writes_the_start_and_stop_that_are_missing(pfx, run, monkeypatch, n):
+    key = _propose(pfx, run, *VITD)
+    c = _client(pfx)
+    form = ADD | {"key": key, "date": "2026-01-05", "stop_date": "2026-02-05"}
+    restore = _fails_at(monkeypatch, n)
+    assert _post(c, form).status_code == 422
+    restore()
+    assert _post(c, form).status_code == 303
+    (new,) = [k for k, v in _log(pfx).items.items() if v["name_entered"] == "Vitamin D3"]
+    (p,) = [p for p in _log(pfx).periods if p["item_id"] == new]
+    assert (p["start_date"], p["stop_date"], p["source"]) == ("2026-01-05", "2026-02-05", "reconciled")
+    assert [(e["action"], e["item_id"]) for e in _answers(pfx)] == [("confirm", new)]
+
+
+def test_a_retry_leaves_what_the_owner_logged_on_the_item_since(pfx, run, monkeypatch):
+    key = _propose(pfx, run, *VITD)
+    c = _client(pfx)
+    form = ADD | {"key": key, "date": "2026-01-05", "stop_date": "2026-02-05"}
+    restore = _fails_at(monkeypatch, 2)  # the item is in, its start isn't
+    assert _post(c, form).status_code == 422
+    restore()
+    (new,) = [k for k, v in _log(pfx).items.items() if v["name_entered"] == "Vitamin D3"]
+    assert _post(c, {"action": "start", "item_id": new, "date": "2026-03-01"}).status_code == 303
+    assert _post(c, form).status_code == 303
+    assert [(p["start_date"], p["stop_date"]) for p in _log(pfx).periods if p["item_id"] == new] == [("2026-03-01", None)]
+    assert len(_answers(pfx)) == 1
+
+
+def test_a_retry_of_a_start_on_a_logged_item_writes_the_answer(pfx, run, monkeypatch):
+    _stopped_ibuprofen(pfx)
+    key = _propose(pfx, run, *VITD)
+    c = _client(pfx)
+    form = ADD | {"key": key, "mode": "start", "item_id": IBU, "date": "2026-11-01", "stop_date": ""}
+    restore = _fails_at(monkeypatch, 2)
+    assert "be written; try again" in _post(c, form).text
+    restore()
+    assert _post(c, form).status_code == 303  # not "already being taken": the start is this form's own
+    assert [(e["action"], e["item_id"]) for e in _answers(pfx)] == [("confirm", IBU)]
+
+
+def _half_written(fx, run, monkeypatch, n, **form):
+    """A confirm whose nth append failed: its key and the events written so far."""
+    _stopped_ibuprofen(fx)
+    key = _propose(fx, run, *VITD)
+    restore = _fails_at(monkeypatch, n)
+    assert _post(_client(fx), ADD | {"key": key, "date": "2026-11-01", "stop_date": ""} | form).status_code == 422
+    restore()
+    return key, events.read(fx.data_root, regimen.EVENT_KINDS, "pa")
+
+
+def test_a_retry_that_picks_another_item_than_the_one_begun_is_refused(pfx, run, monkeypatch):
+    key, before = _half_written(pfx, run, monkeypatch, 2)  # the new item is in, its start isn't
+    c = _client(pfx)
+    form = ADD | {"key": key, "date": "2026-11-01", "stop_date": ""}
+    for other in ({"mode": "start", "item_id": IBU}, {"name": "Cholecalciferol"}):
+        r = _post(c, form | other)
+        assert r.status_code == 422 and "already went to Vitamin D3" in r.text
+    assert events.read(pfx.data_root, regimen.EVENT_KINDS, "pa") == before and _answers(pfx) == []
+    (new,) = [k for k, v in _log(pfx).items.items() if v["name_entered"] == "Vitamin D3"]
+    assert _post(c, form | {"mode": "start", "item_id": new}).status_code == 303  # its own start form finishes it
+    assert [p["start_date"] for p in _log(pfx).periods if p["item_id"] == new] == ["2026-11-01"]
+    assert [e["item_id"] for e in _answers(pfx)] == [new]
+
+
+def test_a_retry_that_adds_an_item_after_a_start_on_a_logged_one_is_refused(pfx, run, monkeypatch):
+    key, before = _half_written(pfx, run, monkeypatch, 2, mode="start", item_id=IBU)  # started, not answered
+    for name in ("Vitamin D3", "Ibuprofen"):
+        r = _post(_client(pfx), ADD | {"key": key, "name": name, "date": "2026-11-01", "stop_date": "2026-11-20"})
+        assert r.status_code == 422 and "already went to Ibuprofen" in r.text
+    assert events.read(pfx.data_root, regimen.EVENT_KINDS, "pa") == before and _answers(pfx) == []
+
+
+def test_a_retry_may_not_start_another_item_that_is_being_taken(pfx, run, monkeypatch):
+    key, before = _half_written(pfx, run, monkeypatch, 2)
+    assert _post(_client(pfx), {"action": "start", "item_id": IBU, "date": "2026-11-02"}).status_code == 303
+    r = _post(_client(pfx), ADD | {"key": key, "mode": "start", "item_id": IBU, "date": "2026-11-03", "stop_date": ""})
+    assert r.status_code == 422 and "already being taken" in r.text
+    assert len(events.read(pfx.data_root, regimen.EVENT_KINDS, "pa")) == len(before) + 1
+
+
+# ---- which logged item a proposal names ---------------------------------------------------
+
+
+def _log_items(*rows):
+    return {item_id: {"name_entered": name, "rxcui_ingredients": [{"name": i, "rxcui": None} for i in ings]} for item_id, name, *ings in rows}
+
+
+PLAIN = ("a", "Alphadrug", "Alphadrug")
+COMBO = ("b", "Duopill", "Alphadrug", "Betadrug")
+BRAND = ("e", "Brandname", "Alphadrug")
+
+
+@pytest.mark.parametrize("items, name, ingredients, want", [
+    ([PLAIN], "Alphadrug 20 mg", [], "a"),
+    ([PLAIN], "Alphadrug 20 mg", ["alphadrug"], "a"),
+    ([PLAIN], "Brandname", ["Alphadrug calcium"], "a"),
+    ([PLAIN], "Alphadrug / Betadrug", ["Alphadrug", "Betadrug"], None),  # a combination isn't the plain drug it holds
+    ([PLAIN], "Duopill", ["Alphadrug", "Betadrug"], None),
+    ([COMBO], "Alphadrug", ["Alphadrug"], None),  # nor the other way round
+    ([COMBO], "Alphadrug", [], None),
+    ([PLAIN, COMBO], "Other brand", ["Betadrug", "Alphadrug"], "b"),
+    ([PLAIN, COMBO], "Alphadrug", ["Alphadrug"], "a"),
+    ([COMBO], "Other brand", ["Alphadrug", "Gammadrug"], None),  # one ingredient shared
+    ([COMBO], "Other brand", ["Alphadrug", "Betadrug", "Gammadrug"], None),
+    ([("c", "Duopill", "Duopill")], "Duopill 10 mg", ["Alphadrug", "Betadrug"], "c"),  # logged by its brand, no ingredients given
+    ([("c", "Duopill", "Duopill"), COMBO[:1] + ("Elsewhere",) + COMBO[2:]], "Duopill 10 mg", ["Alphadrug", "Betadrug"], "c"),  # own name first
+    ([("a", "Alphadrug", "Alphadrug"), ("d", "Alphadrug", "Alphadrug", "Betadrug")], "alphadrug", ["Alphadrug", "Betadrug"], "d"),
+    ([PLAIN], "Zetadrug", [], None),
+    ([BRAND], "Brandname Plus", ["Alphadrug", "Betadrug"], None),  # a brand isn't its "Plus"
+    ([BRAND, COMBO], "Brandname Plus", ["Alphadrug", "Betadrug"], "b"),
+    ([BRAND], "Brandname 20 mg", ["Alphadrug"], "e"),
+    ([PLAIN], "Alphadrug", ["Alphadrug", "Betadrug"], None),  # named after one of its ingredients
+    ([COMBO], "Duopill", ["Alphadrug", "Betadrug", "Gammadrug"], "b"),  # the same name, its ingredients listed otherwise
+    ([("f", "Alphadrug / Betadrug", "Alphadrug / Betadrug")], "Duopill", ["Alphadrug", "Betadrug"], "f"),  # logged by its joined names
+    ([("f", "Alphadrug and Betadrug", "Alphadrug and Betadrug")], "Duopill", ["Betadrug", "Alphadrug"], "f"),
+    ([("f", "Alphadrug / Betadrug / Gammadrug", "Alphadrug / Betadrug / Gammadrug")], "Duopill", ["Alphadrug", "Betadrug"], None),
+    ([PLAIN, COMBO], "Alphadrug / Betadrug", [], "b"),  # none listed: the fuller match
+])
+def test_a_proposal_matches_the_same_product_only(items, name, ingredients, want):
+    assert reconcile.match_item(_log_items(*items), {"name": name, "ingredients": ingredients}) == want
+
+
+def test_a_combination_proposal_keeps_the_start_form_while_its_plain_drug_is_taken(pfx, run):
+    assert _post(_client(pfx), {"action": "add", "name": "Alphadrug", "item_kind": "rx", "date": "2026-01-05"}).status_code == 303
+    assert _post(_client(pfx), {"action": "add", "name": "Duopill", "item_kind": "rx"}).status_code == 303
+    key = _propose(pfx, run, "Alphadrug with Betadrug", "--kind", "rx", "--ingredient", "Alphadrug", "--ingredient", "Betadrug",
+                   "--start", "2026-02-01")
+    page = _client(pfx).get("/medications").text
+    assert key in page and "It names Alphadrug" not in page and _form(page, key, "start")

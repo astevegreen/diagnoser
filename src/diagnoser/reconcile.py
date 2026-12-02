@@ -303,15 +303,37 @@ def open_rows(cache_db: Path | None, root: Path, profile: str) -> list[dict]:
 
 
 def match_item(items: dict[str, dict], entry: dict) -> str | None:
-    """The log item a proposal names, matched as a record's mention is: by whole words, the item's own name first."""
-    words = _words(" ".join([entry.get("name") or "", *(entry.get("ingredients") or [])]))
+    """The log item a proposal names, by whole words, or None. An item of exactly the same name matches, unless that
+    name is just one of several ingredients the proposal lists and the item lists others or fewer. Otherwise:
+
+    - a proposal that lists several ingredients matches an item that holds the same ones: each of the item's is in
+      the proposal's words, and each of the proposal's names one of the item's. So a combination and a plain drug
+      it holds don't match, either way round, nor do a brand and its "Plus". An item added with no ingredients of
+      its own is read by its name: the proposal's brand (its "Plus" can't be told apart then), or the listed ingredients joined;
+    - a proposal that lists one ingredient, or none, matches an item whose name, or whose every ingredient, is in its words.
+
+    The same name comes first. Then, for a proposal with several ingredients, the item's own name before its
+    ingredients; for any other, the item that accounts for the most of its words."""
+    own = _words(entry.get("name") or "")
+    parts = [w for w in map(_words, entry.get("ingredients") or []) if w.strip()]
+    words = own + "".join(parts)
+    several = len(parts) > 1
     hits = []
     for item_id, it in items.items():
         name = _words(it["name_entered"])
-        terms = [t for t in {name, *(_words(i["name"]) for i in it["rxcui_ingredients"])} if t.strip()]
-        if any(t in words for t in terms):
-            hits.append((name not in words, len(it["rxcui_ingredients"]) > 1, item_id))
-    return min(hits)[2] if hits else None
+        if not name.strip():
+            continue
+        held = [w for w in (_words(i["name"]) for i in it["rxcui_ingredients"]) if w.strip()] or [name]
+        same_parts = all(h in words for h in held)
+        by_name = name in words
+        if several:
+            same_parts = same_parts and all(any(h in p for h in held) for p in parts)
+            one_part = any(name in p for p in parts)
+            by_name = not one_part and (name == own or held == [name] and (name in own or all(p in name for p in parts) and set(name.split()) <= {"and", *"".join(parts).split()}))
+        if by_name or same_parts:
+            count = max(len(held) if same_parts else 0, 1)
+            hits.append((name != own, *((not by_name, -count) if several else (-count, not by_name)), item_id))
+    return min(hits)[-1] if hits else None
 
 
 def answer(root: Path, profile: str, machine: str, key: str, action: str, item_id: str | None = None,

@@ -1,14 +1,15 @@
 """`diagnoser backup` (PLAN §4.4, §7 Drive)."""
 
 import json
+import os
 import shutil
 
 import pytest
 
-from diagnoser.backup import decrypt_listing, new_key, run_backup
+from diagnoser.backup import _members, decrypt_listing, new_key, run_backup
 from diagnoser.errors import UserError
 from diagnoser.fixtures import EMAIL
-from diagnoser.layout import check_layout
+from diagnoser.layout import LayoutReport, check_layout
 
 
 @pytest.fixture
@@ -301,6 +302,82 @@ def test_backup_refuses_a_destination_inside_the_data(keyed):
         run_backup(fx.ctx, cfg, fx.data_root / "exports")
     with pytest.raises(UserError):
         run_backup(fx.ctx, cfg, cfg.raw_roots["pa1"])
+
+
+# Written out, not read from layout.BACKED_UP, so that dropping a folder there fails here.
+@pytest.mark.parametrize("folder", ["private", "staging", "verified", "events", "differentials", "imports", "inbox", "exports", "mappings"])
+def test_every_managed_folder_is_in_the_archive(fx, folder):
+    planted = fx.data_root / folder / "sub" / "x.bin"
+    planted.parent.mkdir(parents=True, exist_ok=True)
+    planted.write_bytes(b"x")
+    assert (f"data/{folder}/sub/x.bin", planted) in _members(fx.cfg)
+
+
+def _refused(fx, cfg, tmp_path, match):
+    dest = tmp_path / "usb"
+    dest.mkdir()
+    with pytest.raises(UserError, match=match) as exc:
+        run_backup(fx.ctx, cfg, dest)
+    assert not list(dest.iterdir())
+    return str(exc.value)
+
+
+def test_an_unreachable_raw_root_refuses(keyed, tmp_path):
+    fx, cfg, _ = keyed
+    cfg.raw_roots["pb1"] = tmp_path / "unplugged"
+    assert "unplugged" not in _refused(fx, cfg, tmp_path, "raw root pb1 isn't reachable")
+
+
+@pytest.mark.parametrize("where", ["raw", "data"])
+def test_a_folder_that_cant_be_read_refuses(keyed, tmp_path, monkeypatch, where):
+    from diagnoser import backup
+
+    fx, cfg, _ = keyed
+    blocked = (cfg.raw_roots["pa1"] if where == "raw" else fx.data_root / "exports") / "Blocked by Quillon"
+    blocked.mkdir()
+    (blocked / "x.pdf").write_bytes(b"x")
+    real = os.scandir
+
+    def scandir(path="."):
+        if os.path.normcase(os.fspath(path)) == os.path.normcase(str(blocked)):
+            raise PermissionError(13, "Access is denied", str(blocked))
+        return real(path)
+
+    monkeypatch.setattr(os, "scandir", scandir)
+    monkeypatch.setattr(backup, "import_inbox", lambda ctx, cfg, say: None)
+    # The allowed-names check would stop the data folder first; the walk itself must refuse too.
+    monkeypatch.setattr(backup, "check_layout", lambda root: LayoutReport())
+    message = _refused(fx, cfg, tmp_path, "raw root pa1 couldn't be read" if where == "raw" else "exports/ couldn't be read")
+    assert "Quillon" not in message and str(fx.base) not in message
+
+
+def test_a_failing_layout_refuses(keyed, tmp_path):
+    fx, cfg, _ = keyed
+    (fx.data_root / "Quillon notes.txt").write_text("x", encoding="utf-8")
+    assert "Quillon" not in _refused(fx, cfg, tmp_path, "allowed-names check")
+
+
+def test_each_key_decrypts_the_archive(keyed, tmp_path):
+    import pyrage
+
+    fx, cfg, first = keyed
+    second = pyrage.x25519.Identity.generate()
+    cfg.backup_recipients.append(str(second.to_public()))
+    dest = tmp_path / "usb"
+    dest.mkdir()
+    run_backup(fx.ctx, cfg, dest)
+    (archive,) = dest.iterdir()
+    assert "manifest.json" in decrypt_listing(archive, first)
+    assert decrypt_listing(archive, first) == decrypt_listing(archive, str(second))
+
+
+def test_a_second_new_key_keeps_the_first(keyed):
+    from conftest import FakeTTY
+
+    fx, cfg, _ = keyed
+    new_key(fx.ctx, stdin=FakeTTY())
+    after = fx.ctx.load().backup_recipients
+    assert len(after) == 2 and after[0] == cfg.backup_recipients[0] != after[1]
 
 
 def test_backup_needs_a_key(fx, tmp_path):

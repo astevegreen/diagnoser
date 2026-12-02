@@ -293,13 +293,14 @@ def cleanup_our_tmp(root: Path, rep: LayoutReport) -> int:
     return n
 
 
-def iter_files(base: Path, exclude: list[Path] | None = None):
+def iter_files(base: Path, exclude: list[Path] | None = None, onerror=None):
     """Yield (relative posix path, absolute path) for every non-junk file below `base`, sorted.
-    A folder or file inside an `exclude` path is skipped, and an excluded folder isn't entered."""
+    A folder or file inside an `exclude` path is skipped, and an excluded folder isn't entered.
+    A folder that can't be read is skipped, unless `onerror` (called with the OSError) raises."""
     def out(path: Path) -> bool:
         return bool(exclude) and any(is_within(path, x) for x in exclude)
 
-    for dirpath, dirnames, filenames in os.walk(base):
+    for dirpath, dirnames, filenames in os.walk(base, onerror=onerror):
         dirnames[:] = sorted(d for d in dirnames if not is_junk(d) and not out(Path(dirpath) / d))
         rel_dir = Path(dirpath).relative_to(base)
         for name in sorted(filenames):
