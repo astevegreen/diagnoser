@@ -426,6 +426,7 @@ def test_a_unit_stuck_to_the_value_still_counts_and_odd_commas_read_whole():
         ("4.5-5.9 M/uL", (4.5, 5.9)),
         ("0-5 /HPF", (0.0, 5.0)),
         ("60-120 mL/min/1.73m2", (60.0, 120.0)),
+        ("60-120 mL/min/1.73m².", (60.0, 120.0)),
         ("<150 mg/dL", (None, 150.0)),
         ("<150 10^3/uL", (None, 150.0)),
         ("<150 x10E3/uL", (None, 150.0)),
@@ -496,7 +497,7 @@ def test_a_flag_on_a_strict_bound_agrees():
     assert check("60", ">60", "L") == []
     assert check("150", "<150", "L") == ["flag_disagrees"]
     assert check("149", "<150", "H") == ["flag_disagrees"]
-    for inclusive in ("<=150", "≤150", "< OR = 150", "< or equal to 150", "100-150"):
+    for inclusive in ("<=150", "</=150", "≤150", "< OR = 150", "< or equal to 150", "100-150"):
         assert check("150", inclusive, "H") == ["flag_disagrees"], inclusive
     assert check("<150", "<150", "H") == ["flag_disagrees"]  # below the bound, not on it
     assert check("104", "65-99 mg/dL") == ["out_of_range"]

@@ -37,7 +37,7 @@ _PUNCT = ".,:;"
 # "male/adult") may make the range conditional, and a bare number ("450 103/uL", a flattened 10^3) its scale: not read.
 _TIMES = r"(?:[x×]\s*)?10(?:\^|\*|e)\d+"
 _OF = rf"(?:{_TIMES}|(?:mc|[munpfdkµμ])?(?:g|mol|iu|u|eq|osm|l)|k|m|thous(?:and)?|mill(?:ion)?|cells|copies|cfu|mm)"
-_PER = r"(?:[dcmunfµμ]?l|mm3|cumm|hpf|lpf|hr?|24\s*hr?|min|sec|d(?:ay)?|[mk]?g|m?mol|1\.73\s*m\^?2)"
+_PER = r"(?:[dcmunfµμ]?l|mm3|cumm|hpf|lpf|hr?|24\s*hr?|min|sec|d(?:ay)?|[mk]?g|m?mol|1\.73\s*m(?:\^?2|²))"
 _UNIT = rf"(?:%|fl|pg|sec(?:onds?)?|mmhg|ratio|{_TIMES}|{_OF}?(?:/{_PER})+)"
 _WHOLE = rf"((?:{_BODY})(?![.,]?\d))"
 _BETWEEN = re.compile(rf"{_WHOLE}\s*[-–]\s*{_WHOLE}[)\]]?(?:\s+|(?!\d)){_UNIT}", re.IGNORECASE)
@@ -107,7 +107,7 @@ def comparator(text: str | None) -> str | None:
 
 def parse_range(text: str | None) -> tuple[float | None, float | None]:
     """`4.0-5.6` and `4.0-5.6 %` -> (4.0, 5.6); `<100` -> (None, 100); `>60` -> (60, None)."""
-    t = re.sub(r"\s*/\s*", "/", (text or "").strip().strip("()[]").strip())
+    t = re.sub(r"\s*/\s*", "/", (text or "").strip().rstrip(".").strip("()[]").strip())
     if t[:1] and t[0] in "<>≤≥":
         m = re.fullmatch(rf"[<>≤≥]=?{_WHOLE}", t.replace(" ", "")) or _BEYOND.match(t)
         bound = to_number(m.group(1)) if m else None
@@ -119,7 +119,7 @@ def parse_range(text: str | None) -> tuple[float | None, float | None]:
 def _on_strict_bound(lab: dict, low: float | None, high: float | None, flag: str) -> bool:
     """The value is the bound itself and the range excludes it: 150 flagged H against `<150`, 60 flagged L against `>60`."""
     sign, bound = ("<", high) if flag == "H" else (">", low)
-    strict = re.match(rf"[\s(\[]*{sign}(?!\s*(?:=|or\b))", lab.get("ref_range") or "", re.IGNORECASE)
+    strict = re.match(rf"[\s(\[]*{sign}(?!\s*(?:/?\s*=|or\b))", lab.get("ref_range") or "", re.IGNORECASE)
     return bool(strict) and comparator(lab["value"]) is None and to_number(lab["value"]) == bound
 
 
