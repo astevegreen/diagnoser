@@ -11,6 +11,7 @@ callers pass only free-text fields (PLAN §4.2).
 
 `survivors` is the check after writing: it lists the kinds of known
 identifier or SSN or email shape left in a whole document, without the text.
+Text the owner types gets every detector (`free_text`).
 """
 
 from __future__ import annotations
@@ -98,8 +99,9 @@ class Scrubber:
         digits (leading zeros aside) count: shorter numbers are counts and lab values."""
         return _number_key(n) in self._numbers
 
-    def survivors(self, text: str) -> list[str]:
-        """The kinds of identifier left in `text` ("known", "ssn", "email"), never the matches."""
+    def survivors(self, text: str, free_text: bool = False) -> list[str]:
+        """The kinds of identifier left in `text` ("known", "ssn", "email"), never the matches. `free_text` looks for
+        every detector's shape: for one typed field, not for a whole record, whose values would trip the others."""
         text = unicodedata.normalize("NFC", text)
         kinds = ["known"] if self._re is not None and self._re.search(text) else []
-        return kinds + [k for k in SURVIVOR_SHAPES if DETECTORS[k].search(text)]
+        return kinds + [k for k in (DETECTORS if free_text else SURVIVOR_SHAPES) if DETECTORS[k].search(text)]
