@@ -35,7 +35,9 @@ The forms:
 
 Adding from a mention and confirming a proposal write one batch, the answer
 last, each log event carrying `reconciles: <key>`. A retry after a write that
-failed part-way finds them and writes only the rest, never a second item.
+failed part-way finds them and writes only the rest, never a second item: what
+the first try wrote stands, whatever the retry's fields say. A retry that names
+another item is refused, and says which item the first try went to.
 
 On every form, each typed free-text field (a name, ingredient, form, unit,
 frequency note, reason or note) is checked against `private/identities.json`
@@ -213,11 +215,18 @@ def _write_answer(root: Path, log: regimen.Log, profile: str, machine: str, key:
     name the item, and the retry adds the rest to it. What the owner has logged on the item since stands: then only
     the answer is left to write."""
     from diagnoser import reconcile
+    from diagnoser.phone import fold
 
     written = [ev for _, ev in events.read(root, regimen.EVENT_KINDS, profile)]
     done = [ev for ev in written if ev.get("reconciles") == key]
     item_id = (done or evs)[0]["item_id"]
     if done:
+        begun = log.items[item_id]["name_entered"] if item_id in log.items else item_id
+        new = evs[0]["kind"] == regimen.ADDED
+        same = fold(evs[0]["name"]) == fold(begun) and any(ev["kind"] == regimen.ADDED for ev in done) if new else evs[0]["item_id"] == item_id
+        if not same:
+            raise UserError(f"an earlier try at this question already went to {begun}; send it again for that item, "
+                            "or dismiss the question and log the rest with the forms above")
         last = [ev for ev in written if ev.get("item_id") == item_id][-1]
         kinds = {regimen.ADDED, *(ev["kind"] for ev in done)}
         evs = [ev | {"item_id": item_id} for ev in evs if ev["kind"] not in kinds] if last in done else []
@@ -309,14 +318,14 @@ def _reconcile(root: Path, profile: str, form: dict, machine: str, log: regimen.
 
 def _confirm(root: Path, profile: str, form: dict, machine: str, log: regimen.Log, key: str) -> str:
     """Write what the owner submitted from a proposal's forms (mode `add` or `start`), then the `confirm` answer."""
-    retry = any(ev.get("reconciles") == key for _, ev in events.read(root, regimen.EVENT_KINDS, profile))
+    begun = {ev["item_id"] for _, ev in events.read(root, regimen.EVENT_KINDS, profile) if ev.get("reconciles") == key}
     mode = form.get("mode")
     evs, typed = [], []
     if mode == "start":
         item_id = str(form.get("item_id") or "")
         if item_id not in log.items or log.items[item_id]["profile"] != profile:
             raise UserError("pick an item from this profile's log")
-        if item_id in log.open and not retry:
+        if item_id in log.open and item_id not in begun:
             raise UserError("that item is already being taken; change its dose or stop it above, or dismiss the proposal")
     elif mode == "add":
         added, typed = new_item(root, profile, form)
