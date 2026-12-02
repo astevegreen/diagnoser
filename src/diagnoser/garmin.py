@@ -41,7 +41,8 @@ brute-forced back to the ID. Only keyed values reach `garmin.json`, so
 activities differently and they count twice; restore it from the backup.
 
 **Which profile.** A profile with `garmin = true` in `private/profiles.toml`
-owns the export, so the account name is never needed to match it. With none, or
+owns the export, so the account name is never needed to match it. That is
+the owner's profile only (owner, 1 Dec 2026). With none, or
 more than one, the zip stays in `inbox/` and the reason goes to the log.
 
 **Import.** A Garmin zip moves to `imports/<profile>/garmin/<yyyy-mm-dd>-<sha8>/`
