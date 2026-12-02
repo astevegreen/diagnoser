@@ -49,8 +49,9 @@ jobs:
         run: git diff --name-only -z --diff-filter=ACMRT HEAD^1 HEAD | uv run --frozen --python 3.12 python -m diagnoser.guard.precommit --paths
 
       - name: Run unit tests
-        # The tests write thousands of small files, and the runner's temp folder (D:) is faster than the default one (C:).
-        run: uv run --frozen --python 3.12 python -m pytest tests/ -v -n auto --durations=25 --basetemp "${{ runner.temp }}/pytest"
+        # `-n auto` counts physical cores (psutil is installed), and the runner reports one; `logical` counts both vCPUs.
+        # The tests write thousands of small files, so they go to the runner's temp folder (D:), not the default on C:.
+        run: uv run --frozen --python 3.12 python -m pytest tests/ -v -n logical --durations=25 --basetemp "${{ runner.temp }}/pytest"
 
       # tools/ uses import.meta.main, which needs Node 24 or later.
       - name: Set up Node 24
