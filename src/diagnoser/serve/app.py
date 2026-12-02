@@ -106,6 +106,8 @@ MESSAGES = {
 _DOC_FIELD = re.compile(rf"doc-({DOC_ID})")
 _REVIEW_DOC = re.compile(rf"({PROFILE})/({DOC_ID})")
 _PROFILE_RE = re.compile(PROFILE)
+# A lab row is six fields and an inventory row one, so a long report passes Starlette's own limit of 1000.
+MAX_FIELDS = 20_000
 
 
 @dataclass
@@ -387,7 +389,7 @@ def create_app(state: ServeState) -> FastAPI:
     async def assign_profiles(request: Request):
         from diagnoser import inventory
 
-        form = await request.form()
+        form = await request.form(max_fields=MAX_FIELDS)
         cfg = _load(state)
         if cfg is None or cfg.data_root is None:
             return RedirectResponse("/inventory?msg=noconfig", status_code=303)
@@ -434,7 +436,7 @@ def create_app(state: ServeState) -> FastAPI:
         cfg = _load(state)
         if cfg is None or not cfg.data_root or not _REVIEW_DOC.fullmatch(f"{profile}/{doc_id}"):
             return RedirectResponse("/review", status_code=303)
-        form = {k: v for k, v in (await request.form()).multi_items() if isinstance(v, str)}
+        form = {k: v for k, v in (await request.form(max_fields=MAX_FIELDS)).multi_items() if isinstance(v, str)}
         verifylock.hold(cfg.data_root, cfg.machine_id)
         try:
             if form.get("action") == "verify":
@@ -444,10 +446,14 @@ def create_app(state: ServeState) -> FastAPI:
         except (UserError, OSError) as exc:
             # Keep what was typed, and show the screen again with the reason (rendered here, never put in a URL).
             # An OSError's text can hold a path, so it gets a fixed message.
-            reason = str(exc) if isinstance(exc, UserError) else "a file couldn't be written, so nothing was verified; try again"
+            reason = str(exc) if isinstance(exc, UserError) else "a file couldn't be written; try again"
             try:
-                review.save_draft(cfg.data_root, profile, doc_id, form)
-                model = review.screen(cfg.data_root, profile, doc_id)
+                try:
+                    review.save_draft(cfg.data_root, profile, doc_id, form)
+                    model = review.screen(cfg.data_root, profile, doc_id)
+                except OSError:
+                    reason += ". The draft couldn't be saved: what you typed is only in the fields below, so keep this page open until a save works"
+                    model = review.screen(cfg.data_root, profile, doc_id, typed=form)
             except UserError:
                 return RedirectResponse("/review", status_code=303)
             return _render("review.html", 422, mode=state.mode, message=None, error=reason, lock=None, **model)
