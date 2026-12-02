@@ -14,7 +14,7 @@ record tables are loaded (`apply`). Each row has a stable `key`, so an answer
 - **`dose_mismatch`** (`dose_mismatch:<doc_id>:<n>:<item_id>`, n the
   mention's place in its document): a record gives a dose on a date when the
   log's periods that may have been active all hold another amount (or unit).
-  Of several amounts printed ("1 tablet (20 mg)") any one may be the log's;
+  A dose said two ways ("1 tablet (20 mg)", "10-20 mg") may match by either;
 - **`date_conflict`** (same shape): a record lists the medication as taken
   (`med_list`, `started`, `prescribed`) on a date when no period of the item
   may have been active, or as stopped on a date when one certainly was;
@@ -55,9 +55,9 @@ from diagnoser.rxnorm import fold
 ANSWERED = "reconciliation_answered"
 ACTIONS = ("add", "link", "dismiss", "confirm")
 TAKEN = ("med_list", "started", "prescribed")
-_DOSE = re.compile(r"(\d{1,3}(?:,\d{3})+|\d+(?:[.,]\d+)?|\.\d+)(?:[\s-]*([A-Za-zµμ]+|%))?(\s*[/–-]\s*(?=\.?\d))?")
-# Words after a number that say how often or how long, not how much: "2 times", "10 days", "20 daily".
-_NOT_UNITS = re.compile(r"x|times?|daily|(?:h|hr|hour|d|day|night|wk|week|month)s?|refills?|and|or|to|per|every|at|in|for|by|with", re.IGNORECASE)
+_FRACTION = re.compile(r"(?<![\d./])(?:(\d+)\s+)?([123])/([234])(?![\d./])")  # "1/2 tablet", "1 1/2 tablets"
+# An amount (".5" is a decimal unless a word runs into it, as in "Tab.20 mg"), its unit, and a dash or slash to the next amount.
+_DOSE = re.compile(r"(\d{1,3}(?:,\d{3})+|\d+(?:[.,]\d+)?|(?<![\w.])\.\d+)(?:(?:\s*|-)([A-Za-zµμ]+|%))?(\s*[/–-]\s*(?=\.?\d))?")
 # A unit and its synonyms -> (base unit, factor), so "0.5 mg" equals "500 mcg"; other units compare as text.
 _UNITS = {
     "mg": ("mg", 1.0), "milligram": ("mg", 1.0), "milligrams": ("mg", 1.0),
@@ -82,21 +82,25 @@ def _words(text: str) -> str:
 
 
 def _doses(text: str | None) -> list[tuple[float, str | None]]:
-    """Each (amount, unit) in printed text, the unit in its base when known: "1,000 mg" is 1000 mg, "500 mcg" 0.5 mg.
+    """The dose in printed text as (amount, unit), the unit in its base when known: "1,000 mg" is 1000 mg, "500 mcg" 0.5 mg.
 
-    In "10-20 mg" and "20/12.5 mg" both numbers are mg. A number without a unit is a dose only when no number has one,
-    and then only the first: the 20 in "40 mg #20" is a count."""
-    found: list[tuple[float, str | None]] = []
-    unit = None
-    for m in reversed(list(_DOSE.finditer(text or ""))):
-        raw, word = m.group(1), m.group(2)
-        if word and _NOT_UNITS.fullmatch(word):
-            unit = None
-        else:
-            unit = word or (unit if m.group(3) else None)
-        amount = float(raw.replace(",", "") if re.fullmatch(r"\d{1,3}(?:,\d{3})+", raw) else raw.replace(",", "."))
-        found.append(_base(amount, unit))
-    return [d for d in found if d[1]] or found[-1:]
+    The first amount, and any later one that says the same dose another way: in another unit, as in "1 tablet (20 mg)",
+    or joined by a dash or slash, as in "10-20 mg" and "20/12.5 mg", where both are mg. So the 20 in "40 mg #20" and in
+    "10 mg (was 20 mg)" isn't the dose."""
+    text = _FRACTION.sub(lambda m: str(int(m[1] or 0) + int(m[2]) / int(m[3])) if m[2] < m[3] else m[0], text or "")
+    found = list(_DOSE.finditer(text))
+    units: list[str | None] = []
+    for m in reversed(found):  # "10-20 mg": a joined amount takes the unit after it
+        units.append(m[2] or (units[-1] if m[3] and units else None))
+    out: list[tuple[float, str | None]] = []
+    joined = True  # to an amount that counts
+    for m, unit in zip(found, reversed(units)):
+        dose = _base(float(m[1].replace(",", "") if re.fullmatch(r"\d{1,3}(?:,\d{3})+", m[1]) else m[1].replace(",", ".")), unit)
+        counts = joined or (dose[1] is not None and dose[1] not in [u for _, u in out])
+        if counts:
+            out.append(dose)
+        joined = counts and bool(m[3])
+    return out
 
 
 def _base(amount: float, unit: str | None) -> tuple[float, str | None]:
@@ -159,7 +163,8 @@ def _conflicts(item: dict, m: dict) -> tuple[str, int | None] | None:
             return "date_conflict", (periods[-1]["period_id"] if periods else None)
         got = _doses(m["dose_raw"])
         dosed = [p for p in may if p["dose_amount"] is not None]
-        if got and dosed and not any(_same(g, _base(p["dose_amount"], p["dose_unit"])) for g in got for p in dosed):
+        # Any amount would match a log entry without a unit, so there only the first is compared.
+        if got and dosed and not any(_same(g, _base(p["dose_amount"], p["dose_unit"])) for p in dosed for g in (got if p["dose_unit"] else got[:1])):
             return "dose_mismatch", dosed[0]["period_id"]
     elif m["context"] == "stopped":
         sure = [p for p in may if p["start_bounds"][1] < day and (p["stop_bounds"] is None or p["stop_bounds"][0] > day)]

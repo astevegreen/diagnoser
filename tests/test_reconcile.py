@@ -119,15 +119,16 @@ def _dose_kinds(fx, printed, dose=20, unit="mg"):
 
 
 @pytest.mark.parametrize("printed", [
-    "0.02 g", "20 milligrams", "20,0 mg", "20000 mcg", ".02 g", "1 tablet (20 mg)", "20 mg (1 tablet)", "10-20 mg", "20/12.5 mg",
-    "one 20-mg tablet, 2 times daily", "20", "20 daily", "20, 2 times a day",
+    "0.02 g", "20 milligrams", "20,0 mg", "20000 mcg", ".02 g", "1 tablet (20 mg)", "20 mg (1 tablet)", "10-20 mg", "10 – 20 mg", "20/12.5 mg",
+    "12.5/20 mg", "one 20-mg tablet, 2 times daily", "20", "20, take 1 tablet daily", "20 (30 tablets)", "Tab.20 mg", "approx.20 mg",
 ])
 def test_the_same_dose_in_other_words_matches(fx, printed):
     assert _dose_kinds(fx, printed) == []
 
 
-def test_a_leading_point_is_a_decimal(fx):
-    assert _dose_kinds(fx, ".5 mg", dose=5) == ["dose_mismatch"]
+@pytest.mark.parametrize("printed", [".5 mg", "take .5 mg", "(.5 mg)", ".5-.75 mg"])
+def test_a_leading_point_is_a_decimal(fx, printed):
+    assert _dose_kinds(fx, printed, dose=5) == ["dose_mismatch"]
 
 
 def test_a_leading_point_matches_its_own_amount(fx):
@@ -135,14 +136,29 @@ def test_a_leading_point_matches_its_own_amount(fx):
 
 
 @pytest.mark.parametrize("printed", [
-    "1 tablet (40 mg)", "40 mg, 20 tablets", "40 mg #20", "40 mg x 20", "10 mg for 20 days", "40, 20 times",  # a count isn't a dose
+    "1 tablet (40 mg)", "40 mg, 20 tablets", "40 mg #20", "40 mg x 20", "10 mg for 20 days", "40, 20 times", "10 mg (was 20 mg)",
+    "10 mg daily, increase to 20 mg", "10 mg, max 20-30 mg", "approx.2 mg",  # a count, another day's dose or a limit isn't this dose
 ])
-def test_no_amount_in_the_text_is_the_logs(fx, printed):
+def test_an_amount_that_isnt_the_dose_doesnt_match(fx, printed):
     assert _dose_kinds(fx, printed) == ["dose_mismatch"]
 
 
-def test_a_length_of_time_never_matches_a_log_entry_without_a_unit(fx):
-    assert _dose_kinds(fx, "10 mg for 20 days", unit=None) == ["dose_mismatch"]
+@pytest.mark.parametrize("printed", ["10 mg for 20 days", "10 mg, 20 tablets", "10 mg #20 tabs", "10 mg 20 min before food"])
+def test_a_later_number_never_matches_a_log_entry_without_a_unit(fx, printed):
+    assert _dose_kinds(fx, printed, unit=None) == ["dose_mismatch"]
+
+
+@pytest.mark.parametrize("printed, dose, kinds", [
+    ("1/2 tablet", 0.5, []), ("1 1/2 tablet", 1.5, []), ("3/4 tablet", 0.75, []),
+    ("1/2 tablet", 2, ["dose_mismatch"]), ("1/2 tablet", 1, ["dose_mismatch"]), ("3/4 tablet", 4, ["dose_mismatch"]),
+])
+def test_a_fraction_of_a_tablet_is_one_amount(fx, printed, dose, kinds):
+    assert _dose_kinds(fx, printed, dose=dose, unit="tablet") == kinds
+
+
+@pytest.mark.parametrize("dose, kinds", [(4, []), (1, []), (0.25, ["dose_mismatch"])])
+def test_a_combination_strength_is_not_a_fraction(fx, dose, kinds):
+    assert _dose_kinds(fx, "4/1 mg", dose=dose) == kinds
 
 
 def test_a_percentage_is_an_amount_with_a_unit(fx):
