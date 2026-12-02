@@ -36,7 +36,7 @@ Decided 1 Dec 2026, the owner: "I approve all the recommendations from the decis
 - [x] **Stiffness in minutes** (#55). Decided 1 Dec 2026 (approved recommendation): `setup()` makes the Form's "Stiffness (minutes)" question required, a whole number of minutes; import quarantines any other answer, and an older response without one keeps it unknown (#58).
 - [ ] **A fixed vocabulary for `character`** (medical; #55). It is free text for now. Options: 1. a fixed list the owner supplies; 2. keep free text. No recommendation: it is medical.
 - [x] **The Form's Issue and Item dropdowns merge both profiles' titles** (#55). Decided 1 Dec 2026 (approved recommendation): one Form per profile, served by one script through the `FORMS` script property; the Form a response came from names its profile (#58).
-- [ ] **Owner: redeploy the phone Forms.** `phone/Code.gs` changed in #55 (the Issue dropdown) and #58 (one Form per profile, stiffness in minutes). Follow `docs/phone-form.md`, "Moving from the single Form", and run `uv run diagnoser import` before switching.
+- [ ] **Owner: redeploy the phone Forms.** `phone/Code.gs` changed in #55 (the Issue dropdown), #58 (one Form per profile, stiffness in minutes) and #98 (a date left empty is the phone's day: check the script's time zone; until it is redeployed, an empty date stays the UTC day). Follow `docs/phone-form.md`, "Moving from the single Form", and run `uv run diagnoser import` before switching.
 
 ### From the 2 Dec 2026 autonomous run
 
@@ -55,6 +55,7 @@ Decided 1 Dec 2026, the owner: "I approve all the recommendations from the decis
 - [ ] **The fixtures use an Achilles condition**, as the README did. Options: 1. swap it for another made-up one (recommended); 2. leave it.
 - [ ] **UTC times on imported results** (#100). A result drawn in the evening carries the next day's date in UTC, so it doesn't join its printed copy. Such pairs are listed on the Duplicates page. Options: 1. `import` converts to one time zone per profile, set in the machine config (recommended: de-dup and charts then use the local day); 2. the owner joins such pairs by hand.
 - [ ] **`<` and `>` results in the brief** (medical; `fix/reaudit-privacy`). The brief now lists a result like ">1000" or "<0.01" when every value it allows is outside its printed range, the rule the review screen uses. #47 left such results out unless the lab had flagged them. Options: 1. keep it (the default now); 2. leave them out again (one line in `brief._outside`). No recommendation: it is medical.
+- [ ] **Units on the Garmin page** (#79). Options: 1. km and min/km (recommended, the default now: what the files hold); 2. miles and min/mile.
 - [ ] **Units against IU** (medical). Reconciliation lists "10 units" against "10 IU" as a mismatch to answer. Options: 1. the owner names the ingredients for which the two are the same; 2. keep listing them (the default now). No recommendation: it is medical.
 
 ## Shared tooling (chore/shared-tooling, 29 Nov 2026)
@@ -190,6 +191,7 @@ What `.worktreeinclude` and the settings do, from the claude-code-guide answer (
 - [ ] **A failed save goes back to `/review` without the typed values** when the staging file can't be read either (#97).
 - [ ] **With `--fixtures`, the 500 page names the machine's log folder,** but the log is in the temporary demo tree (#97).
 - [ ] **Attach a check-in without an issue to one.** The Issues page lists it (#98) and the red-flag rules read it (#104); nothing attaches it. Logging it again under its issue fires the same rule again, so two banners need acknowledging.
+- [ ] **The issue timeline places phone check-ins by the UTC day** (#98): `local_date` isn't stored on check-in events.
 - [ ] **A hand-written check-in event without an `id` shows its flag twice** once an issue claims it (#104).
 - [ ] **Two saved aliases that differ only in inner spacing count as one** (#104): the later one in the file wins.
 - [ ] **Phone answers from before #102 stay as they were:** events already queued aren't rewritten, and raw responses in `imports/phone/` are kept as sent. A queued name that was masked can only be dismissed, and a check-in whose issue title was saved before an identifier was listed stays unmatched until the issue is renamed.
