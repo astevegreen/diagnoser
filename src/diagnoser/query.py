@@ -247,7 +247,7 @@ def run_query(db: Path, sql: str, scrub: Scrubber, limit: int = MAX_ROWS) -> tup
                     f"the function {scrub(conn.denied_function)}() isn't allowed in a query: it could rewrite text past the "
                     "scrubber. Allowed: aggregates, window, number, date and time, comparison and JSON-reading functions"
                 ) from None
-            if "not authorized" in text or "prohibited" in text:
+            if "not authorized" in text or "prohibited" in text or "no such table" in text:  # the copy has no other table
                 raise UserError("only SELECT on the cache's tables is allowed") from None
             raise UserError(f"the query failed: {scrub(text)}") from None
         names = [scrub(d[0]) for d in cur.description or []]
