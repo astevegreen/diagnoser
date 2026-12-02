@@ -282,7 +282,7 @@ A live SQLite file in a synced folder risks torn writes and conflict copies. So 
   - read: `query`, `doc`, `context`, `label`, `brief show`, `doctor`;
   - write: `record-differential`; `map propose` and `regimen propose`, proposals the owner confirms on the page; `brief questions`, which writes drafts.
 
-  Every write is checked against a schema. `query` opens SQLite read-only (`mode=ro`), with an authorizer that allows only reads of listed tables and views.
+  Every write is checked against a schema. `query` opens SQLite read-only (`mode=ro`) and runs the SQL on an in-memory copy of the listed tables and views it names, with left-out columns empty and text scrubbed; an authorizer that allows only reads of those is a second layer.
 - **Owner-only actions are on the token-protected page or the Form, never in the CLI.** An agent can pass any flag and run any subcommand, so anything that records the owner's own statement or lifts a gate has no CLI form. That covers:
   - confirming the current list;
   - the settings gate;

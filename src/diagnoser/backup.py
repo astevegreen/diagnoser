@@ -73,12 +73,19 @@ def new_key(ctx: Context, stdin=None) -> str:
 
 def _members(cfg: MachineConfig) -> list[tuple[str, Path]]:
     out: list[tuple[str, Path]] = []
+
+    def refuse(what: str):
+        def onerror(_exc: OSError):
+            raise UserError(f"backup refused: a folder in {what} couldn't be read. Nothing was archived.") from None
+
+        return onerror
+
     for token, root in sorted(cfg.raw_roots.items()):
         if not root.is_dir():
             raise UserError(f"backup refused: raw root {token} isn't reachable")
-        out += [(f"raw/{token}/{rel}", p) for rel, p in iter_files(root, cfg.exclude)]
+        out += [(f"raw/{token}/{rel}", p) for rel, p in iter_files(root, cfg.exclude, refuse(f"raw root {token}"))]
     for folder in BACKED_UP:
-        out += [(f"data/{folder}/{rel}", p) for rel, p in iter_files(cfg.data_root / folder)]
+        out += [(f"data/{folder}/{rel}", p) for rel, p in iter_files(cfg.data_root / folder, onerror=refuse(f"{folder}/"))]
     return out
 
 

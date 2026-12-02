@@ -8,6 +8,9 @@ Protections, all checked on every request:
 - strict headers: a CSP with no scripts at all, no framing, no caching, and a referrer
   policy that keeps the token out of any `Referer`.
 
+A request that fails shows one fixed text, with the same headers; its traceback goes to `.local/logs/`
+and nothing to the console, because it can hold a path or a file name.
+
 Owner-only actions live here, never in the CLI:
 - confirming the agent data settings (the settings gate), and revoking that confirmation;
 - M1.0: assigning a profile to each document in a raw root that mixes people;
@@ -46,7 +49,7 @@ from jinja2 import Environment, FileSystemLoader, select_autoescape
 
 from diagnoser import gates, verifylock
 from diagnoser.config import ConfigError, Context
-from diagnoser.errors import UserError
+from diagnoser.errors import UserError, log_exception
 from diagnoser.layout import DOC_ID, PROFILE, check_layout
 
 COOKIE = "diagnoser_session"
@@ -172,6 +175,20 @@ class ServeState:
         if self.opener is not None:
             self.opener(self.entry_url())
 
+    def reopen_window(self) -> None:
+        """A second launch's window, opened in its own thread, where an error would print its traceback."""
+        try:
+            self.open_window()
+        except Exception as exc:
+            self.log(exc)
+
+    def log(self, exc: Exception) -> None:
+        """The full traceback goes to `.local/logs/`, never to the console. A log that can't be written is dropped."""
+        try:
+            log_exception(self.ctx.logs_dir, exc)
+        except Exception:
+            pass
+
     def touch(self) -> None:
         self.last_activity = self.clock()
 
@@ -258,22 +275,35 @@ def inventory_model(cfg, *, listings: bool = True) -> dict:
 def create_app(state: ServeState) -> FastAPI:
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
 
-    @app.middleware("http")
-    async def protect(request: Request, call_next):
-        state.touch()
+    async def checked(request: Request, call_next) -> Response:
         if request.headers.get("host") != state.host:
             return PlainTextResponse("Wrong host.", status_code=421)
         if request.method not in ("GET", "HEAD"):
             origin = request.headers.get("origin")
             if not (origin == state.origin or (origin is None and request.url.path == "/_reopen")):
                 return PlainTextResponse("Wrong origin.", status_code=403)
-        open_paths = ("/_auth", "/_reopen")
-        if state.needs_auth and request.url.path not in open_paths and not state.valid_session(request.cookies.get(COOKIE)):
-            response = _render("closed.html", 403, title="Sign-in needed", text=(
+        open_path = request.url.path in ("/_auth", "/_reopen")
+        if state.needs_auth and not open_path and not state.valid_session(request.cookies.get(COOKIE)):
+            return _render("closed.html", 403, title="Sign-in needed", text=(
                 "Open Diagnoser from its desktop shortcut. This window has no valid session."
             ))
-        else:
-            response = await call_next(request)
+        # Only an accepted request keeps the server alive; the two open paths are accepted by their own handlers.
+        if not open_path:
+            state.touch()
+        response = await call_next(request)
+        if open_path and response.status_code < 400:
+            state.touch()
+        return response
+
+    @app.middleware("http")
+    async def protect(request: Request, call_next):
+        try:
+            response = await checked(request, call_next)
+        except Exception as exc:  # left alone, uvicorn would print the traceback and answer without the headers below
+            state.log(exc)
+            response = _render("closed.html", 500, title="Something went wrong", text=(
+                "This page couldn't be shown. For the details, look for the newest error file in .local/logs."
+            ))
         response.headers.setdefault("Referrer-Policy", "same-origin")
         # Only the chart route sends its own policy (its inline scripts, by hash); everything else gets CSP.
         if not (request.url.path.startswith("/trends/") and "content-security-policy" in response.headers):
@@ -303,7 +333,7 @@ def create_app(state: ServeState) -> FastAPI:
 
     @app.post("/_reopen")
     async def reopen():
-        threading.Thread(target=state.open_window, daemon=True).start()
+        threading.Thread(target=state.reopen_window, daemon=True).start()
         return Response(status_code=204)
 
     @app.post("/_quit")
@@ -484,6 +514,9 @@ def create_app(state: ServeState) -> FastAPI:
             png = review.page_png(cfg, doc_id, n)
         except UserError as exc:
             return PlainTextResponse(str(exc), status_code=404)
+        except Exception as exc:  # a locked file, or a damaged one: MuPDF's errors derive straight from Exception
+            state.log(exc)
+            return PlainTextResponse("This page can't be shown: its file couldn't be read.", status_code=404)
         return Response(png, media_type="image/png")
 
     def _trends_model(profile: str) -> dict:
