@@ -741,9 +741,24 @@ def write_demo_history(fx: Fixture) -> list[str]:
     return [d for d, _, _ in _DEMO_HISTORY]
 
 
+def write_demo_brief(fx: Fixture, profile: str, day: str) -> Path:
+    """A stand-in for a rendered brief: two synthetic pages where `brief render` saves its PDF (no Edge needed)."""
+    import pymupdf
+
+    from diagnoser import brief
+
+    path = brief.export_dir(fx.data_root, profile, day) / brief.PDF
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with pymupdf.open() as doc:
+        for text in (f"Synthetic brief, profile {profile}, {day}", "Synthetic cited page A1"):
+            doc.new_page(width=612, height=792).insert_text((72, 72), text, fontsize=16)
+        path.write_bytes(doc.tobytes())
+    return path
+
+
 def demo_fixtures(base: Path) -> Fixture:
     """The fixtures as `serve --fixtures` shows them: inventoried, the exports dropped into inbox/,
-    two documents staged for the review screen, earlier lab reports for the trends, and the cache built."""
+    two documents staged for the review screen, earlier lab reports for the trends, a rendered brief, and the cache built."""
     import shutil
 
     from diagnoser import inventory
@@ -755,6 +770,7 @@ def demo_fixtures(base: Path) -> Fixture:
     inventory.write(fx.cfg, rep.inventory)
     stage_review_demo(fx)
     write_demo_history(fx)
+    write_demo_brief(fx, "pa", "2024-07-01")
     from diagnoser.rebuild import run_rebuild
 
     run_rebuild(fx.ctx, fx.cfg)

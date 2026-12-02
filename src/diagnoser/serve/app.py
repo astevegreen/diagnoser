@@ -731,6 +731,10 @@ def create_app(state: ServeState) -> FastAPI:
             return _render("phone.html", 422, mode=state.mode, message=None, error=reason, **_phone_model(cfg, profile))
         return RedirectResponse(f"/phone?profile={profile}&msg={msg}", status_code=303)
 
+    from diagnoser.serve import briefs
+
+    app.include_router(briefs.router(state))
+
     @app.get("/static/plotly-{digest}.min.js")
     async def plotly_js(digest: str):
         from diagnoser import trends
