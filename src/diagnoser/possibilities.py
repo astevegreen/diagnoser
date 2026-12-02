@@ -73,7 +73,8 @@ def act(root: Path, profile: str, form: dict, machine: str) -> str:
         if found is None:
             raise UserError("that possibility isn't on this profile; reload the page")
         run, h = found
-        fields |= {"label": h["label"], "code": h.get("icd10")}
+        # Its most specific code. An RxCUI beside an ICD-10 code would rule out everything else about that drug too.
+        fields |= {"label": h["label"], "code": h.get("icd10") or h.get("rxcui")}
         scope, issue_id = "hypothesis", None if form.get("everywhere") else run["issue_id"]
     elif issue_id is not None and (profile, issue_id) not in issues.load(root, profile).issues:
         raise UserError("that issue isn't on this profile's list")
@@ -98,9 +99,9 @@ def act(root: Path, profile: str, form: dict, machine: str) -> str:
 # ---- what the page shows ------------------------------------------------------------------
 
 
-def _cited(e: dict, refs: dict[str, dict]) -> str:
+def _cited(ref: str, refs: dict[str, dict]) -> str:
     """The cited row's own fields, in a line."""
-    row = refs.get(f"{e.get('ref_table')}/{e.get('ref_id')}") or {}
+    row = refs.get(ref) or {}
     return ", ".join(str(row[k]) for k in _SHOWN if row.get(k) not in (None, ""))
 
 
@@ -108,8 +109,11 @@ def _hypothesis(run: dict, n: int, refs: dict, ledger: dx.Ledger, profile: str, 
     h = run["hypotheses"][n - 1]
     hid = dx.hyp_id(run["run_id"], n)
     state = ledger.hypotheses[(profile, hid)]
-    sides = {d: [e | {"cited": _cited(e, refs)} for e in h["evidence"] if e["direction"] == d] for d in dx.DIRECTIONS}
-    known = {m["excl_id"] for m in (*h.get("reopened", []), *h.get("may_match", []))}
+    sides = {d: [e | {"cited": _cited(f"{e.get('ref_table')}/{e.get('ref_id')}", refs)} for e in h["evidence"] if e["direction"] == d] for d in dx.DIRECTIONS}
+    reopened = [{k: str(m[k]) for k in ("excl_id", "reason", "stated_at", "because")} for m in h.get("reopened", [])]
+    standing = {x["excl_id"] for x in active}  # a withdrawn ruling is no longer one to match
+    may_match = [{k: str(m[k]) for k in ("excl_id", "label", "reason")} for m in h.get("may_match", []) if m["excl_id"] in standing]
+    known = {m["excl_id"] for m in (*reopened, *may_match)}
     drugs = [d for e in sides["for"] for d in differential_record.cited_drugs(
         e.get("ref_table"), refs.get(f"{e.get('ref_table')}/{e.get('ref_id')}"), run["context"])]
     later = []  # ruled out since the run: shown on the older run too, never dropped
@@ -118,11 +122,24 @@ def _hypothesis(run: dict, n: int, refs: dict, ledger: dx.Ledger, profile: str, 
                  if x["excl_id"] not in known and x["issue_id"] in (None, run["issue_id"]) and differential_record.match(h, x, drugs)]
     return h | {
         "hyp_id": hid, "state": state, "status_label": STATUS_LABELS[state["status"]], "for": sides["for"], "against": sides["against"],
-        "reopened": h.get("reopened", []), "may_match": [*h.get("may_match", []), *later],
+        "reopened": reopened, "may_match": [*may_match, *later],
     }
 
 
-def page_model(root: Path, profile: str) -> dict:
+def _run(run: dict, title: str, ledger: dx.Ledger, profile: str, active: list[dict]) -> dict:
+    refs = evidence.refs(run["context"])
+    names = {i["item_id"]: i["name"] for i in run["context"].get("medications", [])}
+    return {
+        "run": run, "title": title,
+        "hypotheses": [_hypothesis(run, n, refs, ledger, profile, active) for n in range(1, len(run["hypotheses"]) + 1)],
+        "review": [{
+            "name": names.get(r["item_id"], r["item_id"]), "considered_as_cause": r["considered_as_cause"], "why": r["why"],
+            "pgx_note": r.get("pgx_note"), "filtering_note": r["filtering_note"], "cites": [{"ref": c, "cited": _cited(c, refs)} for c in r["cites"]],
+        } for r in run["output"].get("regimen_review", [])],
+    }
+
+
+def page_model(root: Path, profile: str, everything: bool = False) -> dict:
     """Newest run first, then what is ruled out: for the whole profile, and for one issue only."""
     runs, ledger = load(root, profile)
     book = issues.load(root, profile)
@@ -130,18 +147,16 @@ def page_model(root: Path, profile: str) -> dict:
     rulings = sorted((x for (who, _), x in ledger.exclusions.items() if who == profile), key=lambda x: (x["stated_at"], x["excl_id"]), reverse=True)
     active = [x for x in rulings if x["active"]]
     shown = []
-    for run in reversed(runs[-RUNS_SHOWN:]):
-        refs = evidence.refs(run["context"])
-        names = {i["item_id"]: i["name"] for i in run["context"].get("medications", [])}
-        shown.append({
-            "run": run, "title": titles.get(run["issue_id"], run["issue_id"]),
-            "hypotheses": [_hypothesis(run, n, refs, ledger, profile, active) for n in range(1, len(run["hypotheses"]) + 1)],
-            "review": [r | {"name": names.get(r.get("item_id"), r.get("item_id"))} for r in run["output"].get("regimen_review", [])],
-        })
+    for run in reversed(runs if everything else runs[-RUNS_SHOWN:]):
+        title = titles.get(run["issue_id"], run["issue_id"])
+        try:
+            shown.append(_run(run, title, ledger, profile, active))
+        except (KeyError, TypeError, AttributeError, ValueError):  # a file edited by hand; `record-differential` writes none like it
+            shown.append({"run": run, "title": title, "broken": True})
     for x in rulings:
         x["issue"] = titles.get(x["issue_id"], x["issue_id"])
     return {
-        "runs": shown, "more": max(0, len(runs) - RUNS_SHOWN), "skipped": ledger.skipped,
+        "runs": shown, "more": len(runs) - len(shown), "skipped": ledger.skipped,
         "everywhere": [x for x in active if x["issue_id"] is None], "one_issue": [x for x in active if x["issue_id"] is not None],
         "withdrawn": [x for x in rulings if not x["active"]],
         "stale": evidence.stale_log(root, profile, date.today().isoformat()),

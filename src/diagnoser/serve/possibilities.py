@@ -20,23 +20,25 @@ def router(state) -> APIRouter:
 
     r = APIRouter()
 
-    def page(cfg, profile: str, status: int = 200, message=None, error=None):
+    def page(cfg, profile: str, status: int = 200, message=None, error=None, everything=False):
         tokens = [t for t, _ in _profiles(cfg.data_root)]
         chosen = profile if profile in tokens else (tokens[0] if tokens else "")
         model = {}
         if chosen:
             try:
-                model = possibilities.page_model(cfg.data_root, chosen)
+                model = possibilities.page_model(cfg.data_root, chosen, everything)
             except UserError as exc:  # a run file that doesn't fit; the message names the run and the key, never a value
                 error, model = error or str(exc), {"unreadable": True}
+            except OSError:  # its text can hold a path
+                error, model = error or "a file couldn't be read; try again", {"unreadable": True}
         return _render("possibilities.html", status, mode=state.mode, message=message, error=error, profiles=tokens, profile=chosen, **model)
 
     @r.get("/possibilities")
-    async def possibilities_page(profile: str = "", msg: str = ""):
+    async def possibilities_page(profile: str = "", msg: str = "", all: str = ""):
         cfg = _load(state)
         if cfg is None or not cfg.data_root:
             return RedirectResponse("/", status_code=303)
-        return page(cfg, profile, message=MESSAGES.get(msg))
+        return page(cfg, profile, message=MESSAGES.get(msg), everything=all == "1")
 
     @r.post("/possibilities/{profile}")
     async def possibilities_save(profile: str, request: Request):

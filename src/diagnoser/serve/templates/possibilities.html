@@ -48,6 +48,9 @@
 {% for r in runs %}
 <section class="run">
   <h2>{{ r.title }} <span class="muted">{{ r.run.ts[:10] }}, {{ r.run.model }}, prompt {{ r.run.prompt_version }}</span></h2>
+  {% if r.broken %}
+  <p class="banner fail">Run <code>{{ r.run.run_id }}</code> can't be shown: its file doesn't hold what a run holds.</p>
+  {% else %}
   {% for h in r.hypotheses %}
   <details{% if loop.index == 1 %} open{% endif %}>
     <summary><strong>{{ h.label }}</strong>{% if h.icd10 %} ({{ h.icd10 }}){% endif %} <span class="muted">{{ h.status_label }}</span></summary>
@@ -90,17 +93,18 @@
   <details class="review-list">
     <summary>Regimen review: {{ r.review | length }} item{{ '' if r.review | length == 1 else 's' }}</summary>
     <div class="scroll"><table>
-      <thead><tr><th>Item</th><th>Considered as a cause</th><th>Why</th><th>PGx</th><th>Labels</th></tr></thead>
+      <thead><tr><th>Item</th><th>Considered as a cause</th><th>Why</th><th>PGx</th><th>Labels</th><th>Sources</th></tr></thead>
       <tbody>{% for i in r.review %}
-        <tr><td>{{ i.name }}</td><td>{{ "yes" if i.considered_as_cause else "no" }}</td><td>{{ i.why }}</td><td>{{ i.pgx_note or "" }}</td><td>{{ i.filtering_note }}</td></tr>{% endfor %}
+        <tr><td>{{ i.name }}</td><td>{{ "yes" if i.considered_as_cause else "no" }}</td><td>{{ i.why }}</td><td>{{ i.pgx_note or "" }}</td><td>{{ i.filtering_note }}</td><td>{% for c in i.cites %}{{ c.ref }}{% if c.cited %} ({{ c.cited }}){% endif %}{% if not loop.last %}; {% endif %}{% endfor %}</td></tr>{% endfor %}
       </tbody>
     </table></div>
   </details>
+  {% endif %}
 </section>
 {% else %}
 <section><p class="muted">No runs yet.</p></section>
 {% endfor %}
-{% if more %}<p class="muted">{{ more }} older run{{ '' if more == 1 else 's' }} not shown.</p>{% endif %}
+{% if more %}<p class="muted">{{ more }} older run{{ '' if more == 1 else 's' }} not shown. <a href="/possibilities?profile={{ profile }}&amp;all=1">Show all</a></p>{% endif %}
 
 <section id="everywhere">
   <h2>Ruled out for the whole profile</h2>

@@ -14,6 +14,7 @@ from test_differential_record import submission
 
 from diagnoser import differentials as dxm
 from diagnoser import evidence, events, issues, redflags
+from diagnoser.errors import UserError
 from diagnoser.fixtures import OWNER
 from diagnoser.serve.app import CSP, ServeState, create_app
 
@@ -92,6 +93,7 @@ def test_a_run_shows_both_sides_its_sources_and_the_review(recorded):
     assert page.index("For symptom") < page.index("Against lab")
     assert re.search(r"document [0-9a-f]{16} p\. 1", page)
     assert "Regimen review: 2 items" in page and "Fakeprofen no Synthetic. Synthetic note. Label sections were filtered." in page
+    assert re.search(r"openfda_labels/\S+", page)
 
 
 def test_the_page_is_script_free_and_posts_need_the_origin(recorded):
@@ -196,6 +198,73 @@ def test_a_typed_code_is_kept_in_capitals(recorded):
     fx, _ = recorded
     assert post(client(fx), {"action": "rule_out", "label": "Fakeitis", "scope": "condition", "basis": "test_result", "reason": "x", "code": "m76.6"}).status_code == 303
     assert rulings(fx)[0][1]["code"] == "M76.6"
+
+
+def test_ruling_out_a_possibility_without_an_icd10_code_keeps_its_rxcui(dx):
+    from diagnoser import differential_record as rec
+
+    def again(**hyp):
+        b = evidence.context(dx.ctx.cache_db, dx.data_root, ISSUE)
+        return rec.record(dx.ctx.cache_db, dx.data_root, ISSUE, submission(b, icd10=None, rxcui="77", **hyp))[0]
+
+    first = again()
+    assert post(client(dx), {"action": "rule_out", "hyp_id": dxm.hyp_id(first["run_id"], 1), "basis": "test_result", "reason": "x"}).status_code == 303
+    rebuild(dx)
+    with pytest.raises(UserError, match="was ruled out"):
+        again(label="Unlike wording")
+
+
+def test_a_may_match_goes_when_its_ruling_is_withdrawn(dx):
+    from diagnoser import differential_record as rec
+
+    exclude(dx, label="Synthetic tendon findings", reason="Scan was clear.")
+    rebuild(dx)
+    rec.record(dx.ctx.cache_db, dx.data_root, ISSUE, submission(evidence.context(dx.ctx.cache_db, dx.data_root, ISSUE)))
+    c = client(dx)
+    assert "May match" in text(c)
+    assert post(c, {"action": "withdraw", "excl_id": "ex-00000001"}).status_code == 303
+    assert "May match" not in text(c)
+
+
+def test_older_runs_are_a_link_away(recorded, monkeypatch):
+    from diagnoser import possibilities
+
+    fx, _ = recorded
+    monkeypatch.setattr(possibilities, "RUNS_SHOWN", 1)
+    first = next((fx.data_root / "differentials" / "pa").glob("*.json"))
+    run = json.loads(first.read_text(encoding="utf-8")) | {"run_id": "20200101T000000Z-000001"}
+    run["hypotheses"][0]["label"] = "Older wording"
+    first.with_name("20200101T000000Z-000001.json").write_text(json.dumps(run), encoding="utf-8")
+    c = client(fx)
+    assert "1 older run not shown" in text(c) and "Older wording" not in text(c)
+    everything = unescape(c.get("/possibilities?profile=pa&all=1").text)
+    assert "Older wording" in everything and "not shown" not in everything
+
+
+@pytest.mark.parametrize("damage", [
+    lambda r: r["output"].update(regimen_review=["x"]), lambda r: r["output"].update(regimen_review=5),
+    lambda r: r["hypotheses"][0].update(may_match=[{}]), lambda r: r["hypotheses"][0].update(reopened=[{"excl_id": "x"}]),
+    lambda r: r["context"].update(medications=[{}])])
+def test_a_damaged_run_is_named_and_the_rest_of_the_page_stays(recorded, damage):
+    fx, _ = recorded
+    path = next((fx.data_root / "differentials" / "pa").glob("*.json"))
+    run = json.loads(path.read_text(encoding="utf-8"))
+    damage(run)
+    path.write_text(json.dumps(run), encoding="utf-8")
+    page = text(client(fx))
+    assert f"Run {run['run_id']} can't be shown" in page and "Rule something else out" in page
+
+
+def test_a_run_file_that_cannot_be_read_is_reported(recorded, monkeypatch):
+    fx, hid = recorded
+
+    def locked(*args, **kwargs):
+        raise OSError("C:/secret")
+
+    monkeypatch.setattr(dxm, "read_runs", locked)
+    c = client(fx)
+    for r in (c.get("/possibilities?profile=pa"), post(c, {"action": "status", "hyp_id": hid, "status": "considering"})):
+        assert r.status_code in (200, 422) and "try again" in r.text and "secret" not in r.text
 
 
 def test_a_stale_medication_list_is_announced(dx, monkeypatch):
