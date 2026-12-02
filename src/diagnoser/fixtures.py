@@ -165,7 +165,7 @@ def _once(make):
 
 @_once
 def _digital_pdf(path: Path, text: str) -> None:
-    import pymupdf
+    from diagnoser.pdflib import pymupdf
 
     doc = pymupdf.open()
     page = doc.new_page()
@@ -176,7 +176,7 @@ def _digital_pdf(path: Path, text: str) -> None:
 
 def _page_image(text: str, dpi: int = 100):
     """A rendered A4 page of text, as a scanner would produce it."""
-    import pymupdf
+    from diagnoser.pdflib import pymupdf
 
     src = pymupdf.open()
     sp = src.new_page()
@@ -189,7 +189,7 @@ def _page_image(text: str, dpi: int = 100):
 @_once
 def _scan_pdf(path: Path, text: str, invisible_layer: bool) -> None:
     """A page that is only an image of text; optionally with an OCR-style invisible text layer."""
-    import pymupdf
+    from diagnoser.pdflib import pymupdf
 
     doc = pymupdf.open()
     page = doc.new_page()
@@ -203,7 +203,7 @@ def _scan_pdf(path: Path, text: str, invisible_layer: bool) -> None:
 @_once
 def _packet_pdf(path: Path, text: str) -> None:
     """Three pages, as a clinic's export often is: a digital page, a scanned page, a blank page."""
-    import pymupdf
+    from diagnoser.pdflib import pymupdf
 
     doc = pymupdf.open()
     doc.new_page().insert_text((72, 72), text, fontsize=11)
@@ -216,7 +216,7 @@ def _packet_pdf(path: Path, text: str) -> None:
 @_once
 def _letterhead_pdf(path: Path, text: str) -> None:
     """Visible text printed over a full-page background image: digital, not a scan."""
-    import pymupdf
+    from diagnoser.pdflib import pymupdf
 
     doc = pymupdf.open()
     page = doc.new_page()
@@ -229,7 +229,7 @@ def _letterhead_pdf(path: Path, text: str) -> None:
 @_once
 def _ocr_under_image_pdf(path: Path, text: str) -> None:
     """OCR text drawn in the normal render mode, then hidden under the scan image."""
-    import pymupdf
+    from diagnoser.pdflib import pymupdf
 
     doc = pymupdf.open()
     page = doc.new_page()
@@ -246,7 +246,7 @@ def _photo(path: Path, text: str) -> None:
 
 @_once
 def _encrypted_pdf(path: Path, text: str) -> None:
-    import pymupdf
+    from diagnoser.pdflib import pymupdf
 
     doc = pymupdf.open()
     doc.new_page().insert_text((72, 72), text, fontsize=11)
