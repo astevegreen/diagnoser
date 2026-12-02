@@ -175,6 +175,21 @@ def test_regimen_near_an_onset_on_a_leap_day(mfx, conn):
     assert _names(leap) == [("Atorvastatin", 10.0), ("Vitamin D3 + K2", 1000.0)]
 
 
+@pytest.mark.parametrize("onset, names", [
+    ("2025", {"Atorvastatin", "Vitamin D3 + K2", "Corticosteroid injection"}),
+    ("2026-12", {"Vitamin D3 + K2"}),
+])
+def test_regimen_near_an_onset_known_to_a_month_or_year(mfx, conn, onset, names):
+    assert {n for n, _ in _names(regimen.regimen_near(conn, "pa", onset))} == names
+
+
+def test_regimen_near_a_year_takes_the_whole_year(mfx, conn):
+    """From 12 months before its first day through its last."""
+    whole = regimen.regimen_near(conn, "pa", "2025")
+    for day in ("2025-01-01", "2025-12-31"):
+        assert all(p in whole for p in regimen.regimen_near(conn, "pa", day))
+
+
 def test_another_profiles_item_cannot_be_changed(fx):
     _log(fx)
     _ev(fx, regimen.STOPPED, "2026-02-01T00:00:00Z", profile="pb", item_id=VITD, date="2025-01-01", precision="day")
