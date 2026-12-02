@@ -12,7 +12,7 @@ import pytest
 from test_extract import LABS, _doc_id, _reply, _staged, efx, no_network  # noqa: F401  (fixtures)
 
 from diagnoser import extract, ocr
-from diagnoser.fixtures import LAB_LINES, OWNER
+from diagnoser.fixtures import ADDRESS, LAB_LINES, OWNER, SPOUSE
 from diagnoser.inventory import sha256_file
 from diagnoser.ocr import Word
 from diagnoser.transcribe import FakeTranscriber
@@ -103,6 +103,44 @@ def test_an_image_document_goes_down_the_scan_path(efx):
     assert rep.staged == 1, rep.problems
     s = _staged(efx, "photo", "pb")
     assert s["record"]["source_kind"] == "scan" and s["checks"] == [] and engine.calls == 1
+
+
+def test_golden_ocr_text_under_the_scan_image(efx):
+    """Text drawn under a full-page image is a scan: the hidden text isn't sent, and the engine reads the picture."""
+    fake, engine = _fake(efx, "ocr_under_image"), FakeEngine()
+    rep = extract.run_extract(efx.cfg, fake, [_doc_id(efx, "ocr_under_image")], engine=engine)
+    assert (rep.staged, rep.poor_pages, rep.skipped) == (1, 0, {})
+    (req,) = fake.calls
+    assert [(p.page, p.text_layer) for p in req.pages] == [(1, None)] and engine.calls == 1
+    s = _staged(efx, "ocr_under_image")
+    assert s["record"]["source_kind"] == "scan_with_text_layer" and s["checks"] == []
+    assert [r["value_num"] for r in s["record"]["lab_results"]] == [5.4, 112, 2.1]
+
+
+def test_golden_scanned_referral_without_results(efx):
+    reply = _reply([], doc_type="referral", notes=[{"page": 1, "section": "body", "text": f"Referral for {OWNER}, {ADDRESS}"}])
+    engine = FakeEngine(ocr_words([f"Referral for {OWNER}", ADDRESS]))
+    rep = extract.run_extract(efx.cfg, _fake(efx, "scan", reply), [_doc_id(efx, "scan")], engine=engine)
+    assert (rep.staged, rep.lab_rows, rep.poor_pages, rep.skipped) == (1, 0, 0, {})
+    s = _staged(efx, "scan")
+    assert s["record"]["source_kind"] == "scan" and s["record"]["doc_type"] == "referral" and s["checks"] == []
+    assert s["record"].get("lab_results", []) == [] and len(s["record"]["notes"]) == 1
+    assert OWNER not in json.dumps(s["record"]) and ADDRESS not in json.dumps(s["record"])
+
+
+def test_golden_joint_visit_waits_for_a_profile_then_goes_to_that_one_alone(efx):
+    from diagnoser import inventory
+
+    doc = _doc_id(efx, "joint")
+    fake = _fake(efx, "joint", _reply([], doc_type="visit", notes=[{"page": 1, "section": "body", "text": f"{OWNER} and {SPOUSE}. No results."}]))
+    assert extract.run_extract(efx.cfg, fake, [doc]).skipped == {"no profile yet; assign it on the page": 1}
+    assert inventory.assign_profiles(efx.data_root, {doc: "pb"}) == 1
+    rep = extract.run_extract(efx.cfg, fake, [doc])
+    assert (rep.staged, rep.lab_rows) == (1, 0), rep.problems
+    s = _staged(efx, "joint", "pb")
+    assert s["profile"] == "pb" and s["record"]["source_kind"] == "digital" and s["checks"] == []
+    assert OWNER not in json.dumps(s["record"]) and SPOUSE not in json.dumps(s["record"])
+    assert not (efx.data_root / "staging" / "pa" / f"{doc}.json").exists()
 
 
 def test_the_engines_disagreeing_is_marked_and_the_page_read_twice(efx):

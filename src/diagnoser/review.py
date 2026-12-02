@@ -159,10 +159,12 @@ def _draft(staging: dict) -> dict:
     return review.get("draft", {}) if review.get("record") == record_hash(staging["record"]) else {}
 
 
-def screen(root: Path, profile: str, doc_id: str) -> dict:
-    """What the screen shows: document fields, one row per lab result with its checks, the queue position."""
+def screen(root: Path, profile: str, doc_id: str, typed: dict[str, str] | None = None) -> dict:
+    """What the screen shows: document fields, one row per lab result with its checks, the queue position.
+
+    `typed` is a submitted form that couldn't be saved; its values are shown in place of the saved draft's."""
     staging = load(root, profile, doc_id)
-    rec, draft = staging["record"], _draft(staging)
+    rec, draft = staging["record"], _draft(staging) if typed is None else _form_values(typed, staging["record"])
     gone: dict[str, set[int]] = {}
     if staging.get("status") == REOPENED:  # rows dropped on the Rows page are in the verified record, marked here
         from diagnoser import rowdrop
@@ -204,7 +206,7 @@ def screen(root: Path, profile: str, doc_id: str) -> dict:
         "flagged": sum(1 for lab in labs if lab["checks"]) + sum(1 for g in others for r in g["rows"] if r["checks"]),
         "focus": _focus(labs, others),
         "others": others, "field_labels": FIELD_LABELS, "long_fields": LONG_FIELDS,
-        "has_draft": bool(draft),
+        "has_draft": bool(draft) and typed is None,
         "reopened": staging.get("reopened") if staging.get("status") == REOPENED else None,
         "position": here + 1, "total": len(q),
         "next": q[here + 1] if 0 <= here < len(q) - 1 else None,
