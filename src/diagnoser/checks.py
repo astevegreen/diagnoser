@@ -6,7 +6,7 @@ transcriber returned:
 
 - **same row:** the test name and its value must sit on one printed row. When
   several rows hold the name ("Hemoglobin A1c", then "Hemoglobin"), its row is
-  the one with the fewest other words before its result. A value found on
+  the one with the fewest other words before a result. A value found on
   another test's row is `value_from_other_row` (AST and ALT swapped); one
   found nowhere is `value_not_on_row`.
 - **reference bound:** a value that is one of the row's reference-range
@@ -32,10 +32,16 @@ _THOUSANDS = r"\d{1,3}(?:,\d{3})+(?:\.\d+)?"
 _BODY = rf"{_THOUSANDS}|\d+(?:[.,]\d+)?|\.\d+"
 _NUM = re.compile(rf"[<>≤≥]?(?:{_BODY})")
 _PUNCT = ".,:;"
-# The unit a range may end in: "mg/dL", "%", "fL", "x10^3/uL", "10*3/uL". Any other trailing words ("fasting", "M") may
-# make the range conditional, so it isn't read.
-_UNIT = re.compile(r"(.*?\d)(?:\s*(?:%|fl|pg|sec(?:onds?)?|mmhg|ratio|[a-zµμ×%][a-zµμ×%0-9.^*]*(?:/[a-zµμ0-9.^*]+)+|(?:/[a-zµμ0-9.^*]+)+)"
-                   r"|\s+10[\^*e]\d+(?:/[a-zµμ]+)?)", re.IGNORECASE)
+
+# The units a two-sided range may end in: "%", "mg/dL", "fL", "/HPF", "x10^3/uL". Any other ending ("fasting", "M",
+# "male/adult") may make the range conditional, and a bare number ("450 103/uL", a flattened 10^3) its scale: not read.
+_TIMES = r"(?:[x×]\s*)?10(?:\^|\*|e)\d+"
+_OF = rf"(?:{_TIMES}|(?:mc|[munpfdkµμ])?(?:g|mol|iu|u|eq|osm|l)|k|m|thous(?:and)?|mill(?:ion)?|cells|copies|cfu|mm)"
+_PER = r"(?:[dcmunfµμ]?l|mm3|cumm|hpf|lpf|hr?|24\s*hr?|min|sec|d(?:ay)?|[mk]?g|m?mol|1\.73\s*m\^?2)"
+_UNIT = rf"(?:%|fl|pg|sec(?:onds?)?|mmhg|ratio|{_TIMES}|{_OF}?(?:/{_PER})+)"
+_WHOLE = rf"((?:{_BODY})(?![.,]?\d))"
+_BETWEEN = re.compile(rf"{_WHOLE}\s*[-–]\s*{_WHOLE}[)\]]?(?:\s+|(?!\d)){_UNIT}", re.IGNORECASE)
+_BEYOND = re.compile(rf"[<>≤≥]\D*?{_WHOLE}(?!\s+\d(?!0[\^*e]\d))", re.IGNORECASE)
 
 
 @dataclass(frozen=True)
@@ -101,27 +107,20 @@ def comparator(text: str | None) -> str | None:
 
 def parse_range(text: str | None) -> tuple[float | None, float | None]:
     """`4.0-5.6` and `4.0-5.6 %` -> (4.0, 5.6); `<100` -> (None, 100); `>60` -> (60, None)."""
-    t = (text or "").strip().strip("()[]").strip()
-    m = _UNIT.fullmatch(t)
-    t = (m.group(1) if m else t).replace(" ", "")
-    if not t:
-        return None, None
-    if t[0] in "<≤":
-        return None, to_number(t)
-    if t[0] in ">≥":
-        return to_number(t), None
-    m = re.fullmatch(rf"({_BODY})[-–]({_BODY})", t)
-    if m:
-        return to_number(m.group(1)), to_number(m.group(2))
-    return None, None
+    t = re.sub(r"\s*/\s*", "/", (text or "").strip().strip("()[]").strip())
+    if t[:1] and t[0] in "<>≤≥":
+        m = re.fullmatch(rf"[<>≤≥]=?{_WHOLE}", t.replace(" ", "")) or _BEYOND.match(t)
+        bound = to_number(m.group(1)) if m else None
+        return (None, bound) if t[0] in "<≤" else (bound, None)
+    m = re.fullmatch(rf"{_WHOLE}[-–]{_WHOLE}", t.replace(" ", "")) or _BETWEEN.fullmatch(t)
+    return (to_number(m.group(1)), to_number(m.group(2))) if m else (None, None)
 
 
-def _on_strict_bound(value: str | None, text: str | None, flag: str) -> bool:
+def _on_strict_bound(lab: dict, low: float | None, high: float | None, flag: str) -> bool:
     """The value is the bound itself and the range excludes it: 150 flagged H against `<150`, 60 flagged L against `>60`."""
-    t = (text or "").strip().strip("()[]").replace(" ", "").casefold()
-    if not t or t[0] != {"H": "<", "L": ">"}[flag] or re.match(r"[<>](?:or)?=", t) or comparator(value):
-        return False
-    return to_number(value) == to_number(t)
+    sign, bound = ("<", high) if flag == "H" else (">", low)
+    strict = re.match(rf"[\s(\[]*{sign}(?!\s*(?:=|or\b))", lab.get("ref_range") or "", re.IGNORECASE)
+    return bool(strict) and comparator(lab["value"]) is None and to_number(lab["value"]) == bound
 
 
 @dataclass
@@ -161,18 +160,17 @@ def _split(row: list[Word]) -> _Row:
 
 
 def _find_name(name: str, parsed: list[_Row]) -> int | None:
-    """The row the name is printed on: of several, the one with the fewest other words before its result."""
+    """The row the name is printed on: of several, one with a result and the fewest other words before it."""
     want = [_norm(t) for t in name.split()]
     if not want:
         return None
-    found: list[tuple[int, bool, int]] = []
+    found: list[tuple[bool, int, int]] = []
     for i, r in enumerate(parsed):
         for j in range(len(r.words) - len(want) + 1):
             if r.words[j : j + len(want)] == want:
                 rest = r.words[:j] + r.words[j + len(want) :]  # a number in the name ("CA 125") isn't the result
-                first = next((k for k, t in enumerate(rest) if t in r.results), len(rest))
-                others = sum(any(c.isalpha() for c in t) for t in rest[:first])
-                found.append((others, not rest, i))  # a heading that only repeats the name comes last
+                first = next((k for k, t in enumerate(rest) if t in r.results), None)  # None: a heading, or a text result
+                found.append((first is None, sum(any(c.isalpha() for c in t) for t in rest[:first]), i))
                 break
     return min(found)[2] if found else None
 
@@ -237,7 +235,7 @@ def check_flags(lab_rows: list[dict]) -> list[Check]:
             continue
         expect = range_flag(lab.get("value"), low, high)
         printed = (lab.get("flag") or "").strip().upper()[:1] or None
-        if printed in ("H", "L") and printed != expect and not _on_strict_bound(lab["value"], lab.get("ref_range"), printed):
+        if printed in ("H", "L") and printed != expect and not _on_strict_bound(lab, low, high, printed):
             found.append(Check("lab_results", i, lab["page"], "flag_disagrees"))
         elif printed is None and expect:
             found.append(Check("lab_results", i, lab["page"], "out_of_range"))
