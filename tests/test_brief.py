@@ -475,7 +475,7 @@ def test_render_fills_name_and_birth_date_into_the_page_only(bfx, monkeypatch):
     monkeypatch.setattr(brief, "html_to_pdf", _fake_pdf)
     path, _ = brief.render(bfx.cfg, bfx.ctx.cache_db, "pa", TODAY)
     html = (path.parent / brief.HTML).read_text(encoding="utf-8")
-    assert f"<span>{OWNER}</span>" in html and "<span>1979-04-17</span>" in html
+    assert f"<span>{OWNER}</span>" in html and "<span class=\"dob\">1979-04-17</span>" in html
     data = (path.parent / brief.INPUT).read_text(encoding="utf-8")
     assert OWNER not in data and "1979-04-17" not in data  # brief.json never holds them
 
@@ -493,7 +493,7 @@ def test_no_profiles_file_leaves_both_lines_blank(fx):
 def test_the_page_says_not_medical_advice_and_blanks_without_identity(bfx):
     html = brief.render_html(_assemble(bfx))
     assert "Prepared by the patient &middot; not medical advice" in html
-    assert "Name: <span>\u00a0</span>" in html and "Date of birth: <span>\u00a0</span>" in html
+    assert "Name: <span>\u00a0</span>" in html and "Date of birth: <span class=\"dob\">\u00a0</span>" in html
 
 
 def test_a_hostile_name_is_escaped(bfx):
