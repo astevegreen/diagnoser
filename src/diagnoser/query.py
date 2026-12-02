@@ -161,9 +161,12 @@ def open_copy(db: Path, sql: str, scrub: Scrubber) -> _Cache:
 
         for table, readable in READABLE.items():
             # A table the SQL reads is spelled in it, whatever the quoting; the rest needn't be copied.
-            cols = [(r[1], r[2]) for r in source.execute(f"PRAGMA table_info({table})")] if table in named else []
-            if not cols:
+            info = source.execute(f"PRAGMA table_info({table})").fetchall() if table in named else []
+            if not info:
                 continue
+            # An INTEGER PRIMARY KEY column is the rowid, so `rowid` keeps its meaning on the copy.
+            lone = sum(r[5] > 0 for r in info) == 1
+            cols = [(r[1], f"{r[2]} PRIMARY KEY" if lone and r[5] and r[2].upper() == "INTEGER" else r[2]) for r in info]
             copy.execute(f"CREATE TABLE {table} ({', '.join(f'\"{c}\" {kind}' for c, kind in cols)})")
             fields = ", ".join(f'"{c}"' if "*" in readable or c in readable else "NULL" for c, _kind in cols)
             copy.execute("BEGIN")

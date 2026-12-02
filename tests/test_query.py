@@ -450,6 +450,12 @@ def test_the_copy_holds_the_same_rows_and_types(qfx):
     cache.close()
 
 
+def test_rowid_still_names_the_key_column(qfx, run):
+    _, out, _ = run(qfx.ctx, "query", "SELECT rowid, id FROM lab_results ORDER BY rowid DESC")
+    rows = [line.split("	") for line in out.splitlines()[1:]]
+    assert [a for a, _b in rows] == [b for _a, b in rows] == ["3", "2", "1"]
+
+
 def test_a_query_that_sorts_without_end_stops_in_memory(tmp_path):
     """In its own process: SQLite's heap limit can only be lowered, and it holds for the process."""
     code = (
