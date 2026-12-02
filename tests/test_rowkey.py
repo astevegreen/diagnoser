@@ -1,6 +1,7 @@
 """Row keys (rowkey.py): an owner decision names a row by its content and follows it through drops and corrections."""
 
 import json
+import re
 import sqlite3
 
 import pytest
@@ -362,6 +363,16 @@ def test_a_dedup_form_from_before_a_rebuild_that_moved_the_rows_is_refused(lfx):
     assert not {g["canonical"]["ref"], g["copies"][0]["ref"]} <= refs
 
 
+def test_a_cache_from_before_row_keys_refuses_a_dedup_decision(lfx):
+    conn = sqlite3.connect(lfx.ctx.cache_db)
+    conn.execute("DROP TABLE row_keys")
+    conn.commit()
+    conn.close()
+    with pytest.raises(UserError, match="run `uv run diagnoser rebuild`"):
+        _separate(lfx, A1C[0])
+    assert events.read(lfx.data_root, ("dedup_override",)) == []
+
+
 # ---- medication answers --------------------------------------------------------------------------------------
 
 ITEM = "it-00000000000000a1"
@@ -430,6 +441,21 @@ def test_a_medication_answer_by_position_applies_as_before_and_holds_rows_in_pla
     assert (_doses(mfx, "resolved"), _page_doses(mfx)) == (["40 mg"], ["60 mg"])
     with pytest.raises(UserError, match="1 medication answer"):
         _drop(mfx, "med_mentions", 0)
+
+
+def test_the_medications_page_sends_the_key_and_a_form_from_before_the_rows_moved_is_refused(mfx):
+    """The 40 mg form was shown at position 1; after a drop and a rebuild that position holds 60 mg."""
+    client = TestClient(create_app(ServeState(ctx=mfx.ctx, port=PORT, mode="fixtures")), base_url=ORIGIN, follow_redirects=False)
+    page = client.get("/medications").text
+    key = f"dose_mismatch:{DOC}:1:{ITEM}"
+    (row_key,) = re.findall(rf'name="key" value="{key}"><input type="hidden" name="row_key" value="([^"]+)"', page)
+    _drop(mfx, "med_mentions", 0)
+    run_rebuild(mfx.ctx, mfx.cfg)
+    form = {"action": "reconcile_dismiss", "key": key, "reason": "x"}
+    for sent in ({"row_key": row_key}, {}):  # {}: a form from before row keys
+        r = client.post("/medications/pa", data=form | sent, headers=POST)
+        assert r.status_code == 422 and "no longer open" in r.text
+    assert events.read(mfx.data_root, (reconcile.ANSWERED,)) == []
 
 
 def test_a_medication_form_from_another_row_or_an_old_cache_is_refused(mfx):
