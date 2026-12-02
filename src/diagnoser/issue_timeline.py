@@ -1,0 +1,201 @@
+"""The issue timeline chart (PLAN §6 M2b): one issue's severity, with what else was going on under it.
+
+Panels that share one time axis, each drawn only when it has something:
+
+- **severity** (0-10) of each check-in, joined by a line; a check-in without a
+  severity is an open marker in the records panel, so it isn't lost;
+- **training load** per ISO week, Garmin's own per-activity load summed over
+  the week's activities (`garmin_weekly`), one bar from Monday to Sunday. A week
+  whose activities carry no load has no bar, which isn't the same as zero;
+- **records**: a marker per document and collection day with lab results, and
+  one per imaging study, on its document's date;
+- **medications**: the strip the lab charts have (`trends._add_strip`).
+
+The window starts 12 months before the onset (its earliest day) or the first
+check-in, whichever came first: PLAN §5.2's window for `regimen_near`. It ends
+today, or at the last check-in or the issue's last closing when it is closed.
+
+The issue and its check-ins come from the event files, as on the Issues page,
+so a check-in shows at once. The rest comes from the cache, as of the last
+`rebuild`; the chart says so. Days are the dates as stored: a check-in's is UTC.
+
+No flare is marked, and nothing here interprets: what counts as a flare is the
+owner's (medical). The markers name the document, the number of results, and
+the modality and region as printed; never an impression.
+"""
+
+from __future__ import annotations
+
+import sqlite3
+from datetime import date, timedelta
+
+from diagnoser import regimen, trends
+from diagnoser.issues import Book, onset_shape
+
+_LINE, _LOAD, _MARK = "#4a82bd", "#7d8fa8", "#4a82bd"
+LAB_ROW, IMAGING_ROW, CHECKIN_ROW = "lab results", "imaging", "check-in, no severity"
+
+# The lab chart's CSS covers axes 1 and 2; this chart can have four.
+CSS = """
+@media (prefers-color-scheme: dark) {
+  .x3tick text, .y3tick text, .x4tick text, .y4tick text, .g-x3title text, .g-y3title text, .g-x4title text,
+  .g-y4title text { fill: #e9e9e4 !important; }
+}
+"""
+
+_LABS = """
+SELECT substr(r.collected_at, 1, 10) AS day, r.doc_id, COUNT(*) AS n
+FROM lab_results r JOIN documents d USING (doc_id) JOIN profiles p USING (profile_id)
+WHERE p.token = ? AND r.duplicate_of IS NULL AND substr(r.collected_at, 1, 10) BETWEEN ? AND ?
+GROUP BY day, r.doc_id ORDER BY day, r.doc_id
+"""
+_IMAGING = """
+SELECT d.doc_date AS day, i.doc_id, i.modality, i.region
+FROM imaging_studies i JOIN documents d USING (doc_id) JOIN profiles p USING (profile_id)
+WHERE p.token = ? AND d.doc_date BETWEEN ? AND ?
+ORDER BY day, i.id
+"""
+_LOAD_SQL = """
+SELECT w.iso_week, SUM(w.training_load) AS load, SUM(w.activities) AS activities
+FROM garmin_weekly w JOIN profiles p USING (profile_id)
+WHERE p.token = ? GROUP BY w.iso_week HAVING SUM(w.training_load) IS NOT NULL ORDER BY w.iso_week
+"""
+
+
+def _is_day(value) -> bool:
+    try:
+        return len(value) == 10 and date.fromisoformat(value) is not None
+    except (TypeError, ValueError):
+        return False
+
+
+def _year_before(day: str) -> str:
+    d = date.fromisoformat(day)
+    if d.year == 1:
+        return day
+    return (d.replace(year=d.year - 1) if (d.month, d.day) != (2, 29) else d.replace(year=d.year - 1, day=28)).isoformat()
+
+
+def monday(iso_week: str) -> date:
+    year, week = iso_week.split("-W")
+    return date.fromisocalendar(int(year), int(week), 1)
+
+
+def window(issue: dict, checkins: list[dict], history: list[dict], today: str) -> tuple[str, str]:
+    """The chart's first and last day (YYYY-MM-DD)."""
+    seen = [c["ts"][:10] for c in checkins if _is_day(c["ts"][:10])]
+    changes = [(h["change"], h["ts"][:10]) for h in history if _is_day(h["ts"][:10])]
+    starts = seen + [d for change, d in changes if change == "reported"]
+    if issue["onset"] and (shape := onset_shape(issue["onset"])):
+        starts.append(regimen.bounds(issue["onset"], shape)[0])
+    first = _year_before(min(starts, default=today))
+    closings = [d for change, d in changes if change == "closed"]
+    last = closings[-1] if issue["status"] == "closed" and closings else today
+    return first, max([last, first, *seen])
+
+
+def _rows(conn: sqlite3.Connection, sql: str, *args) -> list[dict]:
+    """The query's rows, or none when the cache is from before its tables."""
+    try:
+        return [dict(r) for r in conn.execute(sql, args)]
+    except sqlite3.OperationalError:
+        return []
+
+
+def model(book: Book, conn: sqlite3.Connection | None, profile: str, issue_id: str, today: str) -> dict | None:
+    """Everything the chart draws for one issue of this profile, or None when it isn't on the profile's list."""
+    issue = book.issues.get((profile, issue_id))
+    if issue is None:
+        return None
+    checkins, history = ([r for r in rows if (r["profile"], r["issue_id"]) == (profile, issue_id)]
+                         for rows in (book.ordered_checkins(), book.history))
+    first, last = window(issue, checkins, history, today)
+    out = {"issue": issue, "checkins": [c for c in checkins if _is_day(c["ts"][:10])], "first": first, "last": last,
+           "labs": [], "imaging": [], "load": [], "periods": [], "cache": conn is not None}
+    if conn is not None:
+        out["labs"] = _rows(conn, _LABS, profile, first, last)
+        out["imaging"] = _rows(conn, _IMAGING, profile, first, last)
+        weeks = [w | {"monday": monday(w["iso_week"])} for w in _rows(conn, _LOAD_SQL, profile)]
+        out["load"] = [w for w in weeks if w["monday"].isoformat() <= last and (w["monday"] + timedelta(days=6)).isoformat() >= first]
+        out["periods"] = trends.med_periods(conn, profile, first, last)
+    return out
+
+
+def _severity_hover(c: dict) -> str:
+    text = f"severity {c['severity_0_10']:g} of 10" if c["severity_0_10"] is not None else "check-in without a severity"
+    return text + (f"<br>stiffness {c['stiffness_min']:g} min" if c["stiffness_min"] is not None else "")
+
+
+def _at(c: dict) -> str:
+    """A check-in's place on the axis: its UTC minute when it has one, else its day."""
+    return c["ts"][:16] if c["ts"][10:11] == "T" and len(c["ts"]) >= 16 else c["ts"][:10]
+
+
+def chart_html(m: dict) -> str:
+    """A standalone page with one Plotly figure; the route gives it the policy `trends.chart_csp` computes."""
+    import plotly.graph_objects as go
+    from plotly.subplots import make_subplots
+
+    rated = [c for c in m["checkins"] if c["severity_0_10"] is not None]
+    unrated = [c for c in m["checkins"] if c["severity_0_10"] is None]
+    records = [
+        (LAB_ROW, "circle", [(r["day"], f"{r['n']} result{'' if r['n'] == 1 else 's'} · {r['doc_id']}") for r in m["labs"]]),
+        (IMAGING_ROW, "square", [(r["day"], trends.plain(" ".join(x for x in (r["modality"], r["region"]) if x)) + f" · {r['doc_id']}") for r in m["imaging"]]),
+        (CHECKIN_ROW, "circle-open", [(_at(c), _severity_hover(c)) for c in unrated]),
+    ]
+    records = [r for r in records if r[2]]
+    meds = len({p["name_entered"] for p in m["periods"]})
+    panels = [("severity", "severity of each check-in (0-10)", 260)]
+    if m["load"]:
+        panels.append(("load", "training load per week (Garmin)", 130))
+    if records:
+        panels.append(("records", "records", 40 + 26 * len(records)))
+    if meds:
+        panels.append(("meds", "medications (from the medication log)", 40 + 26 * meds))
+    heights = [h for _, _, h in panels]
+    gap = 46
+    total = sum(heights) + gap * (len(panels) - 1)
+    fig = make_subplots(rows=len(panels), cols=1, shared_xaxes=True, vertical_spacing=gap / total if len(panels) > 1 else 0,
+                        row_heights=heights, subplot_titles=[t for _, t, _ in panels])
+    at = {name: n for n, (name, _, _) in enumerate(panels, 1)}
+
+    fig.add_trace(go.Scatter(
+        x=[_at(c) for c in rated], y=[c["severity_0_10"] for c in rated], mode="lines+markers", showlegend=False,
+        line={"color": _LINE, "width": 2}, marker={"size": 9, "color": _LINE}, text=[_severity_hover(c) for c in rated],
+        hovertemplate="%{x}<br>%{text}<extra></extra>",
+    ), row=1, col=1)
+    fig.update_yaxes(range=[-0.4, 10.4], dtick=2, row=1, col=1)
+    if m["load"]:
+        fig.add_trace(go.Bar(
+            # A bar is centred on its x, and spans its Monday to Sunday less a gap.
+            x=[f"{w['monday'] + timedelta(days=3)}T12:00" for w in m["load"]], y=[w["load"] for w in m["load"]],
+            width=[6 * 86_400_000] * len(m["load"]), marker={"color": _LOAD, "line": {"width": 0}}, showlegend=False,
+            text=[f"{w['iso_week']} (from {w['monday']}): load {w['load']:g}, {w['activities']} activit{'y' if w['activities'] == 1 else 'ies'}"
+                  for w in m["load"]],
+            textposition="none", hovertemplate="%{text}<extra></extra>",
+        ), row=at["load"], col=1)
+        fig.update_yaxes(rangemode="tozero", row=at["load"], col=1)
+    for label, symbol, points in records:
+        fig.add_trace(go.Scatter(
+            x=[p[0] for p in points], y=[label] * len(points), mode="markers", showlegend=False,
+            marker={"size": 11, "symbol": symbol, "color": _MARK}, text=[p[1] for p in points],
+            hovertemplate="%{x}<br>%{text}<extra></extra>",
+        ), row=at["records"], col=1)
+    if records:
+        fig.update_yaxes(type="category", autorange="reversed", row=at["records"], col=1)
+    if meds:
+        trends._add_strip(fig, "", m["periods"], m["first"], m["last"], row=at["meds"])
+        fig.update_yaxes(type="category", autorange="reversed", row=at["meds"], col=1)
+
+    notes = [f"{m['first']} to {m['last']}"]
+    if not rated:
+        notes.append("no check-in with a severity yet")
+    notes.append("load, records and medications are as of the last rebuild" if m["cache"] else "run `uv run diagnoser rebuild` for the rest")
+    title = m["issue"]["title"]
+    fig.update_xaxes(type="date", range=[m["first"], (date.fromisoformat(m["last"]) + timedelta(days=2)).isoformat()], automargin=True)
+    fig.update_yaxes(automargin=True)
+    fig.update_layout(
+        title={"text": f"{trends.plain(title)}<br><sup>{' · '.join(notes)}</sup>"}, height=total + 150, template="plotly_white", hovermode="closest",
+        margin={"l": 60, "r": 20, "t": 100, "b": 50}, paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)",
+    )
+    return trends.page_html(fig, title, CSS)

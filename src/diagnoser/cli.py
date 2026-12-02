@@ -129,13 +129,13 @@ def _real_data_gate(ctx: Context, what: str, out: _Out):
 
 
 def cmd_rebuild(ctx: Context, args, out: _Out) -> int:
-    from diagnoser import followups, issues, normalize, regimen, regimen_propose
+    from diagnoser import differentials, followups, issues, normalize, regimen, regimen_propose
     from diagnoser.rebuild import run_rebuild
 
     cfg = _real_data_gate(ctx, "rebuild", out)
     counts, removed = run_rebuild(ctx, cfg)
     extra = f" Removed {removed} interrupted write(s)." if removed else ""
-    records = sum(n for k, n in counts.items() if k not in ("profiles", "documents", "events", *normalize.COUNTS, *followups.COUNTS, *regimen.COUNTS, *regimen_propose.COUNTS, *issues.COUNTS))
+    records = sum(n for k, n in counts.items() if k not in ("profiles", "documents", "events", *normalize.COUNTS, *followups.COUNTS, *regimen.COUNTS, *regimen_propose.COUNTS, *issues.COUNTS, *differentials.COUNTS))
     out(
         f"Rebuilt the cache: {counts['profiles']} profile(s), {counts['documents']} document(s), "
         f"{counts['events']} event(s), {records} record(s).{extra}"
@@ -154,6 +154,8 @@ def cmd_rebuild(ctx: Context, args, out: _Out) -> int:
         ) if counts.get(k)
     )
     out(f"  Issues: {counts.get('issues', 0)} issue(s), {counts.get('issue_checkins', 0)} check-in(s){tail}.")
+    skipped = f", {counts['differential_events_skipped']} event(s) skipped" if counts.get("differential_events_skipped") else ""
+    out(f"  Differentials: {counts.get('differential_runs', 0)} run(s), {counts.get('exclusions', 0)} exclusion(s){skipped}.")
     return EXIT_OK
 
 

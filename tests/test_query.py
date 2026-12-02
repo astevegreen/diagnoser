@@ -11,6 +11,7 @@ from diagnoser import events, query
 from diagnoser.errors import EXIT_REFUSED
 from diagnoser.fixtures import CLINIC, OWNER, SSN
 from diagnoser.inventory import sha256_file
+from diagnoser.scrub import Scrubber
 
 WRITES = [
     "INSERT INTO meta VALUES ('x', 'y')",
@@ -350,6 +351,40 @@ def test_the_text_itself_is_masked_too(nfx, run):
     code, out, err = run(nfx.ctx, "query", f"SELECT text FROM notes WHERE doc_id = '{'e' * 16}' ORDER BY section")
     assert code == 0, err
     assert out.splitlines()[1:] == ["[redacted] on the intake form", "[redacted] on the referral"]
+
+
+@pytest.mark.parametrize(("term", "n"), [
+    ("00417733-9", 417733),  # leading zeros are gone once the text is a number
+    ("00417733-9", 417733.0),
+    ("+6105559876", 6105559876),
+    ("610.555.9876", 610.555),  # CAST AS REAL reads up to the second point
+    ("41773.25", 41773.25),
+    ("41773.25", 41773),
+    ("12345678901234567890", 12345678901234567890.0),  # more digits than a REAL keeps
+])
+def test_masks_number_reads_an_identifier_as_sql_does(term, n):
+    conn = sqlite3.connect(":memory:")
+    kind = "REAL" if isinstance(n, float) else "INTEGER"
+    assert conn.execute(f"SELECT CAST(? AS {kind})", (f"{term} on the form",)).fetchone()[0] == pytest.approx(n, rel=1e-15)
+    conn.close()
+    assert Scrubber([term]).masks_number(n) and Scrubber([term]).masks_number(-n)
+
+
+@pytest.mark.parametrize(("term", "n"), [
+    ("0041-7733", 41), ("0041-7733", 41.0), ("10.50 Example", 10.5), ("00000", 0), ("Testperson", 0), (".", 0), ("41773-9", 41774), ("41773-9", 41773.5),
+])
+def test_masks_number_leaves_counts_and_lab_values(term, n):
+    assert not Scrubber([term]).masks_number(n)
+
+
+def test_a_query_masks_an_identifier_with_leading_zeros_or_a_point(nfx, run):
+    path = nfx.data_root / "private" / "identities.json"
+    data = json.loads(path.read_text(encoding="utf-8"))
+    data["profiles"]["pa"].setdefault("identifiers", []).extend(["00417733-9", "610.555.9876"])
+    path.write_text(json.dumps(data), encoding="utf-8")
+    code, out, err = run(nfx.ctx, "query", "SELECT CAST('00417733-9' AS INTEGER), '00417733-9' + 0, CAST('610.555.9876' AS REAL)")
+    assert code == 0, err
+    assert out.splitlines()[1].split("	") == ["[redacted]"] * 3
 
 
 @pytest.mark.parametrize(("sql", "want"), [

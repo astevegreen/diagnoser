@@ -1,0 +1,58 @@
+"""The timeline charts' routes (PLAN §6 M2b), in their own router. Everything here only reads.
+
+They sit under `/trends/`, the one path whose responses may carry their own policy (app.py's `protect`):
+each chart's policy allows exactly its own two scripts, by hash.
+"""
+
+from __future__ import annotations
+
+import re
+from datetime import date
+
+from fastapi import APIRouter
+from fastapi.responses import HTMLResponse, PlainTextResponse, Response
+
+from diagnoser.config import ConfigError
+from diagnoser.layout import PROFILE
+
+
+def _chart(html_of) -> Response:
+    from diagnoser import trends
+
+    try:
+        html = html_of()
+        csp = trends.chart_csp(html)
+    except ValueError:
+        # The chart failed its script check (trends.script_hashes): refuse it, with the page's own strict policy.
+        return PlainTextResponse("This chart can't be shown: it didn't pass the page's script check.", status_code=422)
+    return HTMLResponse(html, headers={"Content-Security-Policy": csp})
+
+
+def router(state) -> APIRouter:
+    r = APIRouter()
+
+    def data_root():
+        try:
+            cfg = state.ctx.load()
+        except ConfigError:
+            return None
+        return cfg.data_root if cfg is not None else None
+
+    @r.get("/trends/{profile}/issue/{issue_id}.html")
+    async def issue_chart(profile: str, issue_id: str):
+        from diagnoser import issue_timeline, issues, trends
+
+        root = data_root()
+        if root is None or not re.fullmatch(PROFILE, profile):
+            return PlainTextResponse("Not found.", status_code=404)
+        conn = trends.open_cache(state.ctx.cache_db)
+        try:
+            m = issue_timeline.model(issues.load(root, profile), conn, profile, issue_id, date.today().isoformat())
+        finally:
+            if conn is not None:
+                conn.close()
+        if m is None:
+            return PlainTextResponse("Not found.", status_code=404)
+        return _chart(lambda: issue_timeline.chart_html(m))
+
+    return r
