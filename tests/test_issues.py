@@ -433,6 +433,38 @@ def test_a_rule_hit_shows_a_banner_until_acknowledged(fx, monkeypatch):
     assert conn.execute("SELECT acknowledged_at IS NOT NULL FROM red_flag_hits").fetchall() == [(1,)]
 
 
+def test_a_checkin_without_an_issue_runs_the_rules(fx, monkeypatch):
+    seen = []
+    rule = redflags.Rule("test-rule", frozenset({"checkin"}), lambda ctx: seen.append(ctx["issue"]) or SYNTHETIC.test(ctx), SYNTHETIC.banner)
+    monkeypatch.setattr(redflags, "RULES", (rule,))
+    events.append(fx.data_root, "pa", "desktop", _ev(issues.CHECKIN, "2026-01-01T00:00:00Z", via="phone", character="synthetic-trigger"))
+    events.append(fx.data_root, "pa", "desktop", _ev(issues.CHECKIN, "2026-01-01T00:00:01Z", via="phone", character="other"))
+    (hit,) = _book(fx).open_hits("pa")
+    assert seen == [None, None] and hit["issue_id"] is None and hit["ts"] == "2026-01-01T00:00:00Z"
+    c = _client(fx)
+    page = c.get("/issues").text
+    assert page.count("Synthetic banner text.") == 1 and "<strong>No issue</strong>" in page
+    conn, counts = _cache(fx)
+    assert counts["red_flag_hits"] == 1 and conn.execute("SELECT issue_id FROM red_flag_hits").fetchall() == [(None,)]
+    assert "msg=flag_acknowledged" in _post(c, {"action": "ack", "key": hit["key"]}).headers["location"]
+    assert _book(fx).open_hits("pa") == []
+
+
+@pytest.mark.parametrize("still_fires", [True, False])
+def test_a_flag_on_a_waiting_checkin_moves_to_the_issue_that_claims_it(still_fires):
+    rule = redflags.Rule("test-rule", frozenset({"checkin"}), lambda ctx: ctx["issue"] is None or still_fires, "Synthetic banner text.")
+    waiting = ("pa", _ev(issues.CHECKIN, "2026-01-01T00:00:00Z", via="phone", issue="Left shin", character="x"))
+    (hit,) = issues.replay([waiting], (rule,)).hits
+    assert hit["issue_id"] is None
+    iid = "is-00000000000000f1"
+    book = issues.replay([waiting, ("pa", _ev(issues.REPORTED, "2026-01-02T00:00:00Z", issue_id=iid, issue="Left shin"))], (rule,))
+    assert [h["issue_id"] for h in book.hits] == [iid if still_fires else None]  # one hit, never none
+    # Acknowledged before the claim: the issue's own hit is a new one, since the rule now saw the issue.
+    ack = ("pa", _ev(redflags.ACK, "2026-01-01T12:00:00Z", key=hit["key"]))
+    book = issues.replay([waiting, ack, ("pa", _ev(issues.REPORTED, "2026-01-02T00:00:00Z", issue_id=iid, issue="Left shin"))], (rule,))
+    assert [h["issue_id"] for h in book.open_hits("pa")] == ([iid] if still_fires else [])
+
+
 def test_an_acknowledgement_under_the_other_profile_acknowledges_nothing(fx, monkeypatch):
     monkeypatch.setattr(redflags, "RULES", (SYNTHETIC,))
     c = _client(fx)
