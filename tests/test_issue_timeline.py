@@ -1,0 +1,192 @@
+"""The issue timeline chart (PLAN §6 M2b): severity, training load, records and the medication strip on one time axis."""
+
+import sqlite3
+
+import pytest
+from fastapi.testclient import TestClient
+
+from diagnoser import events, issue_timeline, issues, trends
+from diagnoser.fixtures_tracking import IMAGING_DOC, ISSUE, SPOUSE_ISSUE, write_demo_tracking
+from diagnoser.rebuild import run_rebuild
+from diagnoser.serve.app import CSP, ServeState, create_app
+
+PORT = 8772
+ORIGIN = f"http://127.0.0.1:{PORT}"
+TODAY = "2026-12-02"
+URL = f"/trends/pa/issue/{ISSUE}.html"
+
+
+def _client(fx):
+    return TestClient(create_app(ServeState(ctx=fx.ctx, port=PORT, mode="fixtures")), base_url=ORIGIN, follow_redirects=False)
+
+
+@pytest.fixture
+def tfx(fx):
+    write_demo_tracking(fx)
+    run_rebuild(fx.ctx, fx.cfg)
+    return fx
+
+
+def _model(fx, profile="pa", issue_id=ISSUE, today=TODAY, cache=True):
+    conn = trends.open_cache(fx.ctx.cache_db) if cache else None
+    try:
+        return issue_timeline.model(issues.load(fx.data_root, profile), conn, profile, issue_id, today)
+    finally:
+        if conn is not None:
+            conn.close()
+
+
+def _add(fx, kind, ts, profile="pa", **fields):
+    events.append(fx.data_root, profile, "desktop", events.new(kind, ts, **fields))
+
+
+# ---- what it draws ------------------------------------------------------------------------
+
+
+def test_the_window_starts_a_year_before_the_onset_and_ends_today(tfx):
+    m = _model(tfx)
+    assert (m["first"], m["last"]) == ("2025-07-01", TODAY)
+
+
+def test_without_an_onset_the_window_starts_a_year_before_the_first_entry(tfx):
+    _add(tfx, issues.REPORTED, "2028-02-29T10:00:00Z", issue_id="is-00000000000000a2", issue="Sore wrist")
+    m = _model(tfx, issue_id="is-00000000000000a2", today="2028-03-05")
+    assert (m["first"], m["last"]) == ("2027-02-28", "2028-03-05")
+
+
+def test_a_closed_issue_ends_at_its_closing_or_a_later_check_in(tfx):
+    _add(tfx, issues.CLOSED, "2026-11-25T10:00:00Z", issue_id=ISSUE)
+    assert _model(tfx)["last"] == "2026-11-25"
+    _add(tfx, issues.CHECKIN, "2026-11-27T10:00:00Z", issue_id=ISSUE, severity=3)
+    assert _model(tfx)["last"] == "2026-11-27"
+    _add(tfx, issues.REOPENED, "2026-11-28T10:00:00Z", issue_id=ISSUE)
+    assert _model(tfx)["last"] == TODAY
+
+
+def test_load_is_summed_per_week_and_a_week_without_any_has_no_bar(tfx):
+    load = {w["iso_week"]: w["load"] for w in _model(tfx)["load"]}
+    assert load["2026-W32"] == 130  # a run (70) and a ride (60)
+    assert "2026-W38" not in load and len(load) == 15  # the week off
+
+
+def test_activities_without_a_load_draw_no_zero_bar(tfx):
+    conn = sqlite3.connect(tfx.ctx.cache_db)
+    conn.execute("UPDATE garmin_activities SET training_load = NULL WHERE iso_week = '2026-W32'")
+    conn.commit()
+    conn.close()
+    assert "2026-W32" not in {w["iso_week"] for w in _model(tfx)["load"]}
+
+
+def test_labs_imaging_and_periods_come_from_the_window_only(tfx):
+    m = _model(tfx)
+    assert [(r["day"], r["doc_id"], r["n"]) for r in m["labs"]] == [("2026-09-02", IMAGING_DOC, 2)]
+    assert [(r["day"], r["modality"], r["region"]) for r in m["imaging"]] == [("2026-09-02", "XR", "left heel")]
+    assert {p["name_entered"] for p in m["periods"]} == {"Ibuprofen", "Vitamin D3"}
+    spouse = _model(tfx, "pb", SPOUSE_ISSUE)
+    assert spouse["first"] < "2026-09-02" < spouse["last"]  # pa's study would fall in this window
+    assert spouse["labs"] == spouse["imaging"] == spouse["load"] == spouse["periods"] == []  # nothing of pa's
+
+
+def test_an_imaging_study_outside_the_window_is_left_out(tfx):
+    conn = sqlite3.connect(tfx.ctx.cache_db)
+    conn.execute("UPDATE documents SET doc_date = '2025-06-30' WHERE doc_id = ?", (IMAGING_DOC,))  # a day before the window
+    conn.commit()
+    conn.close()
+    assert _model(tfx)["imaging"] == []
+
+
+def test_a_medication_name_is_drawn_as_typed(tfx):
+    m = _model(tfx)
+    m["periods"] = [dict(p, name_entered="<b>Vitamin</b>") for p in m["periods"]]
+    html = issue_timeline.chart_html(m)
+    assert "&lt;b" in html
+
+
+def test_a_duplicate_lab_row_is_not_counted(tfx):
+    conn = sqlite3.connect(tfx.ctx.cache_db)
+    ids = [r[0] for r in conn.execute("SELECT id FROM lab_results WHERE doc_id = ? ORDER BY id", (IMAGING_DOC,))]
+    conn.execute("UPDATE lab_results SET duplicate_of = ? WHERE id = ?", ids)
+    conn.commit()
+    conn.close()
+    assert [r["n"] for r in _model(tfx)["labs"]] == [1]
+
+
+def test_the_chart_holds_each_panel_and_no_interpretation(tfx):
+    html = issue_timeline.chart_html(_model(tfx))
+    for text in ("severity of each check-in (0-10)", "training load per week (Garmin)", "medications (from the medication log)",
+                 "lab results", "imaging", "check-in, no severity", "XR left heel", "2 results", "severity 6 of 10", "as of the last rebuild"):
+        assert text in html, text
+    assert "No fracture" not in html and "flare" not in html.lower()
+    trends.chart_csp(html)
+    assert ".x4tick text" in html
+
+
+def test_a_new_check_in_shows_before_the_next_rebuild(tfx):
+    n = len(_model(tfx)["checkins"])
+    _add(tfx, issues.CHECKIN, "2026-12-01T10:00:00Z", issue_id=ISSUE, severity=9)
+    assert len(_model(tfx)["checkins"]) == n + 1 and "severity 9 of 10" in issue_timeline.chart_html(_model(tfx))
+
+
+def test_without_a_cache_the_severity_still_draws(tfx):
+    m = _model(tfx, cache=False)
+    html = issue_timeline.chart_html(m)
+    assert "severity 6 of 10" in html and "training load" not in html and "uv run diagnoser rebuild" in html
+
+
+def test_a_cache_from_before_the_garmin_tables_draws_the_rest(tfx):
+    conn = sqlite3.connect(tfx.ctx.cache_db)
+    conn.execute("DROP VIEW garmin_weekly")
+    conn.commit()
+    conn.close()
+    m = _model(tfx)
+    assert m["load"] == [] and m["labs"]
+
+
+def test_a_check_in_with_an_unusable_time_is_left_out_of_the_axis(tfx):
+    book = issues.load(tfx.data_root, "pa")
+    book.checkins[0]["ts"] = "yesterday"
+    m = issue_timeline.model(book, None, "pa", ISSUE, TODAY)
+    assert len(m["checkins"]) == len(book.checkins) - 1
+    issue_timeline.chart_html(m)
+
+
+def test_an_issue_with_no_check_in_still_opens(tfx):
+    html = issue_timeline.chart_html(_model(tfx, "pb", SPOUSE_ISSUE))
+    assert "no check-in with a severity yet" in html
+
+
+@pytest.mark.parametrize("title", ["</script><script>alert(1)</script>", '<a href="https://example.invalid/">x</a>'])
+def test_a_hostile_title_stays_inert(tfx, title):
+    _add(tfx, issues.UPDATED, "2026-12-01T10:00:00Z", issue_id=ISSUE, issue=title)
+    html = issue_timeline.chart_html(_model(tfx))
+    assert len(trends.script_hashes(html)) == 2 and title not in html
+    assert "\\u0026lt;" in html or "&lt;" in html
+
+
+# ---- the route ----------------------------------------------------------------------------
+
+
+def test_the_route_sends_its_own_policy(tfx):
+    r = _client(tfx).get(URL)
+    assert r.status_code == 200 and r.headers["content-security-policy"] == trends.chart_csp(r.text) != CSP
+    assert r.headers["cache-control"] == "no-store" and "Left heel pain" in r.text
+
+
+@pytest.mark.parametrize("path", [f"/trends/pb/issue/{ISSUE}.html", "/trends/pa/issue/is-ffffffffffffffff.html", f"/trends/PA/issue/{ISSUE}.html",
+                                  "/trends/pa/issue/..%2Fx.html"])
+def test_another_profiles_or_an_unknown_issue_is_404(tfx, path):
+    r = _client(tfx).get(path)
+    assert r.status_code == 404 and r.headers["content-security-policy"] == CSP
+
+
+def test_a_chart_that_fails_its_script_check_is_refused(tfx, monkeypatch):
+    monkeypatch.setattr(issue_timeline, "chart_html", lambda m: "<html><script>alert(1)</script></html>")
+    r = _client(tfx).get(URL)
+    assert r.status_code == 422 and "alert(1)" not in r.text and r.headers["content-security-policy"] == CSP
+
+
+def test_the_issues_page_links_each_chart_and_stays_script_free(tfx):
+    _add(tfx, issues.CLOSED, "2026-11-25T10:00:00Z", issue_id=SPOUSE_ISSUE, profile="pb")
+    r = _client(tfx).get("/issues")
+    assert f'href="{URL}"' in r.text and "<script" not in r.text and r.headers["content-security-policy"] == CSP
+    assert f'href="/trends/pb/issue/{SPOUSE_ISSUE}.html"' in _client(tfx).get("/issues?profile=pb").text
