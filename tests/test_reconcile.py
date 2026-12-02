@@ -122,7 +122,7 @@ def _dose_kinds(fx, printed, dose=20, unit="mg"):
 
 @pytest.mark.parametrize("printed", [
     "0.02 g", "20 milligrams", "20,0 mg", "20000 mcg", ".02 g", "1 tablet (20 mg)", "20 mg (1 tablet)", "10-20 mg", "10 – 20 mg", "20/12.5 mg",
-    "12.5/20 mg", "one 20-mg tablet, 2 times daily", "20", "20, take 1 tablet daily", "20 (30 tablets)", "Tab.20 mg", "approx.20 mg",
+    "one 20-mg tablet, 2 times daily", "20", "20, take 1 tablet daily", "Tab.20 mg", "approx.20 mg",
 ])
 def test_the_same_dose_in_other_words_matches(fx, printed):
     assert _dose_kinds(fx, printed) == []
@@ -140,6 +140,7 @@ def test_a_leading_point_matches_its_own_amount(fx):
 @pytest.mark.parametrize("printed", [
     "1 tablet (40 mg)", "40 mg, 20 tablets", "40 mg #20", "40 mg x 20", "10 mg for 20 days", "40, 20 times", "10 mg (was 20 mg)",
     "10 mg daily, increase to 20 mg", "10 mg, max 20-30 mg", "approx.2 mg",  # a count, another day's dose or a limit isn't this dose
+    "12.5/20 mg", "2 tablets (20 mg)", "20 (30 tablets)", "20 mg/5 mL",  # a combination's second strength, and unclear texts
 ])
 def test_an_amount_that_isnt_the_dose_doesnt_match(fx, printed):
     assert _dose_kinds(fx, printed) == ["dose_mismatch"]
@@ -161,9 +162,9 @@ def test_a_fraction_of_a_tablet_is_one_amount(fx, printed, dose, kinds):
 
 
 @pytest.mark.parametrize("printed, dose, unit", [
-    ("1-2 puffs", 1, "puff"), ("1-2 tablets", 1, "tablet"), ("1,000-2,000 units", 1000, "IU"), ("5-325 tablet", 5, "mg"), ("500-1000 mg", 0.5, "g"),
+    ("1-2 puffs", 1, "puff"), ("1-2 tablets", 1, "tablet"), ("1,000-2,000 units", 1000, "unit"), ("5-325 tablet", 5, "mg"), ("500-1000 mg", 0.5, "g"),
 ])
-def test_the_first_amount_of_a_range_takes_only_a_known_unit(fx, printed, dose, unit):
+def test_a_range_matches_at_its_first_amount(fx, printed, dose, unit):
     assert _dose_kinds(fx, printed, dose=dose, unit=unit) == []
 
 
@@ -172,7 +173,7 @@ def test_a_thousands_comma_and_a_decimal_are_one_amount(fx, dose, kinds):
     assert _dose_kinds(fx, "1,000.5 mg", dose=dose) == kinds
 
 
-@pytest.mark.parametrize("dose, kinds", [(4, []), (1, []), (0.25, ["dose_mismatch"])])
+@pytest.mark.parametrize("dose, kinds", [(4, []), (1, ["dose_mismatch"]), (0.25, ["dose_mismatch"])])
 def test_a_combination_strength_is_not_a_fraction(fx, dose, kinds):
     assert _dose_kinds(fx, "4/1 mg", dose=dose) == kinds
 
