@@ -54,6 +54,11 @@ DETECTORS = {
     ),
     "zip": re.compile(r"\b[A-Z]{2}\s+\d{5}(?:-\d{4})?\b"),
 }
+# The same with an SSN's and a phone number's plain spellings only: a wider match can stop short of where one of these goes.
+_PLAIN = DETECTORS | {
+    "ssn": re.compile(r"(?<!\d)\d{3}-\d{2}-\d{4}(?!\d)"),
+    "phone": re.compile(r"(?<!\d)(?:\+?1[\s.-]?)?\(?\d{3}\)?[\s.-]\d{3}[\s.-]\d{4}(?!\d)"),
+}
 # Shapes the after-write check looks for in a whole document; the others would trip on lab values.
 SURVIVOR_SHAPES = ("ssn", "email")
 
@@ -110,7 +115,7 @@ def term_pattern(term: str) -> str:
     """The pattern for one listed text. One with at least `MIN_ID_DIGITS` digits also matches with its separators
     dropped or changed; a long one also with separators between any two characters (`_pieces`). In a short one a point
     never stands between digits, so neither "12345" nor "12-345" matches the lab value 12.345."""
-    exact = rf"(?<!\w){re.escape(term)}(?!\w)"
+    exact = _exact(term)
     if sum(map(str.isdigit, term)) < MIN_ID_DIGITS:
         return exact
     parts, loose = _pieces(term)
@@ -155,6 +160,31 @@ def refuse_proposed(root: Path, fields: dict[str, list[str | None]]) -> None:
             raise UserError(f"not proposed: an identifier is in the {name} ({', '.join(left)}); leave it out")
 
 
+def _exact(term: str) -> str:
+    """The pattern for one listed text in its own spelling."""
+    return rf"(?<!\w){re.escape(term)}(?!\w)"
+
+
+def _spans(text: str, passes: list[re.Pattern]) -> list[tuple[int, int]]:
+    """The parts of `text` that masking with each pattern in turn covers, a later one seeing what an earlier one left."""
+    spans, starts, ends = [], range(len(text)), range(1, len(text) + 1)  # of `text`, for each character of `left`
+    left = text
+    for rx in passes:
+        found = list(rx.finditer(left))
+        if not found:
+            continue
+        out, s, e, at = [], [], [], 0
+        for m in found:
+            span = starts[m.start()], ends[m.end() - 1]
+            spans.append(span)
+            out += [left[at:m.start()], MASK]
+            s += [*starts[at:m.start()], *[span[0]] * len(MASK)]
+            e += [*ends[at:m.start()], *[span[1]] * len(MASK)]
+            at = m.end()
+        left, starts, ends = "".join([*out, left[at:]]), [*s, *starts[at:]], [*e, *ends[at:]]
+    return spans
+
+
 class Scrubber:
     def __init__(self, strings: list[str]):
         terms = {unicodedata.normalize("NFC", s).strip() for s in strings if s and s.strip()}
@@ -163,7 +193,11 @@ class Scrubber:
         self._re = re.compile(known, re.IGNORECASE) if known else None
         # With the email and phone shapes beside the list: a listed number inside an address, or one listed without its
         # area code, would otherwise cut the match short.
-        self._mask = re.compile(f"{DETECTORS['email'].pattern}|{known}|{DETECTORS['phone'].pattern}", re.IGNORECASE) if known else None
+        mask = re.compile(f"{DETECTORS['email'].pattern}|{known}|{DETECTORS['phone'].pattern}", re.IGNORECASE) if known else None
+        exact = re.compile("|".join(map(_exact, self.terms)), re.IGNORECASE) if known else None
+        # What either way round masks is masked: another spelling can cover part of what the listed one or a detector
+        # would have covered whole.
+        self._ways = [[*([rx] if rx else []), *shapes.values()] for rx, shapes in ((exact, _PLAIN), (mask, DETECTORS))]
         self._numbers = {key for t in self.terms for key in _readings(t)}
 
     @classmethod
@@ -181,12 +215,13 @@ class Scrubber:
     def __call__(self, text):
         if not isinstance(text, str):
             return text
-        out = unicodedata.normalize("NFC", text)
-        if self._mask is not None:
-            out = self._mask.sub(MASK, out)
-        for rx in DETECTORS.values():
-            out = rx.sub(MASK, out)
-        return out
+        text = unicodedata.normalize("NFC", text)
+        out, at = [], 0
+        for start, end in sorted(span for way in self._ways for span in _spans(text, way)):
+            if start >= at:
+                out += [text[at:start], MASK]
+            at = max(at, end)
+        return "".join([*out, text[at:]])
 
     def masks_number(self, n: int | float) -> bool:
         """Whether a number is how SQL reads a known identifier's text: `CAST(x AS INTEGER)`, `CAST(x AS REAL)` or

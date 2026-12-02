@@ -15,7 +15,7 @@ from datetime import date, datetime
 from pathlib import Path
 
 from diagnoser.errors import UserError
-from diagnoser.scrub import DETECTORS, MASK, MIN_PART, Scrubber, load_identities, term_pattern
+from diagnoser.scrub import DETECTORS, MIN_PART, Scrubber, _exact, _number_key, load_identities, term_pattern
 
 NAMES = ("brief_name", "display_name")
 
@@ -73,19 +73,18 @@ class AgentScrubber(Scrubber):
     """The shared scrubber, which also masks the birth dates, and the names however they are spaced or ordered."""
 
     def __init__(self, strings: list[str], born: list[str]):
-        super().__init__([*strings, *(b.replace("-", "") for b in born)])
+        digits = [b.replace("-", "") for b in born]
+        super().__init__([*strings, *digits])
+        self._numbers = Scrubber(strings)._numbers | {_number_key(int(d)) for d in digits}  # a birth date's first digits are a common number
         # One alternation, emails and then the listed texts first and whole: a name or date inside a listed email or ID must not cut it short.
         # Then the names, in any order, before their parts; a part alone would leave the short half of "Jo  Testperson".
         whole = [t for t in self.terms if re.search(r"[@\d]", t)]
-        first = [DETECTORS["email"].pattern, *map(term_pattern, whole)]
+        email = DETECTORS["email"].pattern
+        first = [email, *map(term_pattern, whole)]
         names = [p for t in self.terms for p in _term_patterns(t)] + [p for b in born for p in _birth_patterns(b)]
-        self._more = re.compile("|".join([*first, DETECTORS["phone"].pattern, *names]), re.IGNORECASE)
+        more = ([*map(_exact, whole), email, *names], [*first, DETECTORS["phone"].pattern, *names])
+        self._ways += [[re.compile("|".join(p), re.IGNORECASE), *way] for p, way in zip(more, self._ways, strict=True)]
         self._listed = re.compile("|".join([*first, *names]), re.IGNORECASE)  # for `survivors`: a run of results has the phone shape too
-
-    def __call__(self, text):
-        if isinstance(text, str):
-            text = self._more.sub(MASK, unicodedata.normalize("NFC", text))
-        return super().__call__(text)
 
     def survivors(self, text: str, free_text: bool = False) -> list[str]:
         kinds = super().survivors(text, free_text)

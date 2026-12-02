@@ -1,5 +1,6 @@
 """Known identifiers in other spellings, and the ordinary values that must stay (PLAN §4.2)."""
 
+import re
 import sqlite3
 
 import pytest
@@ -92,3 +93,38 @@ def test_the_agents_check_flags_a_respelled_identifier_but_not_a_run_of_results(
     scrub = AgentScrubber([*TERMS, "41-7533"], [])
     assert scrub.survivors("seen as 41 7533") == ["known"]
     assert scrub.survivors("120 135 1400") == []  # the phone shape only masks: a run of results has it too
+
+
+@pytest.mark.parametrize(("terms", "text"), [
+    # In each of these another spelling, or an email with text glued to it, covers part of what the listed one or a detector covers whole.
+    (["415 555 0199"], "jo@example.org.415 555 0199"),
+    (["1428 Larkspur Lane"], "jo@example.org-1428 Larkspur Lane"),
+    (["jo.quill@example.org"], "jo.quill@example.org.MRN 123-4567"),
+    (["123-4567"], "900-12-3456 7 Elm St"),
+    (["123-4567"], "Policy No. 88-1234 123-4567"),
+    (["12-3456"], "123456 Oak Lane"),
+    (["123-4567"], "Policy AB-1234567"),
+    (["41-7533"], "Member ID 417533-A22"),
+    ([], "+14155550199MRN 123-4567-Policy No. 88-1234"),
+])
+def test_another_spelling_never_uncovers_what_the_listed_one_and_the_detectors_mask(terms, text):
+    for scrub in (Scrubber(terms), AgentScrubber(terms, [])):
+        out = scrub(f"at {text}, then")
+        assert out.startswith("at ") and out.endswith(", then")
+        assert not re.search(r"\w", out[3:-6].replace(MASK, ""))
+
+
+def test_the_agents_scrubber_masks_a_phone_number_listed_without_its_area_code():
+    assert AgentScrubber([PHONE], [])("415 555 0142") == MASK
+
+
+@pytest.mark.parametrize("text", ["1981-11-22", "1981", "11/23", "1981 mg", "steps 19812", "198.1", "lab_results/112", "e3b0c44298fc1c14", "LOINC 13457-7"])
+def test_ordinary_values_stay_for_the_agents_beside_a_birth_date(text):
+    scrub = AgentScrubber(TERMS, ["1981-11-23"])
+    assert scrub(text) == text and not scrub.survivors(text)
+
+
+def test_only_the_whole_birth_date_is_masked_as_a_number():
+    scrub = AgentScrubber([], ["1981-11-23"])
+    assert scrub.masks_number(19811123)
+    assert [n for n in (1981, 19811, 198.11, 1.9811, 198111) if scrub.masks_number(n)] == []
