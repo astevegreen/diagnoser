@@ -405,6 +405,102 @@ def test_a_unit_stuck_to_the_value_still_counts_and_odd_commas_read_whole():
     assert to_number("12,3456") == 12.3456
 
 
+@pytest.mark.parametrize(
+    ("text", "bounds"),
+    [
+        ("<.50", (None, 0.5)),
+        ("(.50-1.20)", (0.5, 1.2)),
+        (".5-.9", (0.5, 0.9)),
+        ("65-99 mg/dL", (65.0, 99.0)),
+        ("65 - 99 mg/dL", (65.0, 99.0)),
+        ("0.0-0.4%", (0.0, 0.4)),
+        ("3.5-5.3 mmol/L", (3.5, 5.3)),
+        ("80-100 fL", (80.0, 100.0)),
+        ("3.8-10.8 x10^3/uL", (3.8, 10.8)),
+        ("3.8-10.8 10*3/µL", (3.8, 10.8)),
+        ("150,000-450,000 /uL", (150000.0, 450000.0)),
+        ("> OR = 60 mL/min/1.73m2", (60.0, None)),
+        ("65-99 mg/dL fasting", (None, None)),  # words past the unit may make the range conditional: not read
+        ("13.5-17.5 M", (None, None)),
+        ("M 13.5-17.5 F 12.0-15.5", (None, None)),
+    ],
+)
+def test_ranges_with_units_and_leading_points_keep_their_scale(text, bounds):
+    from diagnoser.checks import parse_range
+
+    assert parse_range(text) == bounds
+
+
+def test_a_value_with_a_leading_point_is_a_number():
+    from diagnoser.checks import is_number, to_number
+
+    assert is_number(".62") and to_number(".62") == 0.62 and to_number("<.50") == 0.5
+    assert not is_number(".") and not is_number("1.2.3")
+
+
+def test_a_leading_point_on_the_page_keeps_its_scale():
+    words = {1: _row("Creatinine", ".62", "mg/dL", "(.50-1.20)") + _row("Troponin", ".04", "0.0-.9", y=40)}
+    labs = [
+        {"page": 1, "analyte": "Creatinine", "value": ".62"},
+        {"page": 1, "analyte": "Creatinine", "value": "0.62"},
+        {"page": 1, "analyte": "Creatinine", "value": "62"},  # the point lost: a hundredfold misread
+        {"page": 1, "analyte": "Creatinine", "value": "1.20"},
+        {"page": 1, "analyte": "Troponin", "value": "0.9"},
+    ]
+    assert check_lab_rows(labs, words) == [
+        Check("lab_results", 2, 1, "value_not_on_row"),
+        Check("lab_results", 3, 1, "value_is_ref_bound"),
+        Check("lab_results", 4, 1, "value_is_ref_bound"),
+    ]
+
+
+def test_dot_leaders_are_not_a_decimal_point():
+    words = {1: _row("TSH", "....2.1") + _row("AST", ".31.5", y=40)}
+    assert check_lab_rows([{"page": 1, "analyte": "TSH", "value": "2.1"}, {"page": 1, "analyte": "AST", "value": "31.5"}], words) == []
+
+
+def test_a_flag_on_a_strict_bound_agrees():
+    def check(value, ref_range, flag=None):
+        return [c.kind for c in check_flags([{"page": 1, "value": value, "ref_range": ref_range, "flag": flag}])]
+
+    assert check("150", "<150", "H") == [] and check("60", ">60", "L") == [] and check("150", "<150 mg/dL", "H") == []
+    assert check("150", "<150", "L") == ["flag_disagrees"]
+    assert check("149", "<150", "H") == ["flag_disagrees"]
+    for inclusive in ("<=150", "≤150", "< OR = 150", "100-150"):
+        assert check("150", inclusive, "H") == ["flag_disagrees"], inclusive
+    assert check("<150", "<150", "H") == ["flag_disagrees"]  # below the bound, not on it
+    assert check("104", "65-99 mg/dL") == ["out_of_range"]
+
+
+def _row(*texts, y=0):
+    from diagnoser.ocr import Word
+
+    return [Word(t, 1.0, (10.0 * i, y, 10.0 * i + 8, y + 10)) for i, t in enumerate(texts)]
+
+
+@pytest.mark.parametrize("a1c_first", [True, False])
+def test_a_name_inside_a_longer_name_finds_its_own_row(a1c_first):
+    words = {1: _row("Hemoglobin", "A1c", "5.4", "%", "(4.0-5.6)", y=0 if a1c_first else 40)
+             + _row("Hemoglobin", "14.1", "g/dL", "(13.5-17.5)", y=40 if a1c_first else 0)}
+
+    def kinds(analyte, value):
+        return [c.kind for c in check_lab_rows([{"page": 1, "analyte": analyte, "value": value}], words)]
+
+    assert kinds("Hemoglobin", "14.1") == [] and kinds("Hemoglobin A1c", "5.4") == []
+    assert kinds("Hemoglobin", "5.4") == ["value_from_other_row"]
+    assert kinds("Hemoglobin", "13.5") == ["value_is_ref_bound"]
+
+
+def test_a_heading_that_repeats_the_name_is_not_its_row():
+    words = {1: _row("TSH") + _row("TSH", "2.1", "mIU/L", y=40)}
+    assert check_lab_rows([{"page": 1, "analyte": "TSH", "value": "2.1"}], words) == []
+
+
+def test_a_number_in_the_name_is_not_taken_for_the_result():
+    words = {1: _row("CA", "125", "ratio", "3") + _row("CA", "125", "12", y=40)}
+    assert check_lab_rows([{"page": 1, "analyte": "CA 125", "value": "12"}], words) == []
+
+
 def test_a_failure_traceback_goes_to_the_error_hook(efx):
     class Broken(FakeTranscriber):
         def transcribe(self, request):

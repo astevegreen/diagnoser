@@ -4,15 +4,17 @@ The words come from the PDF's text layer (digital pages) or from the local
 OCR engine (scans); both are `ocr.Word`s with boxes. For each lab row the
 transcriber returned:
 
-- **same row:** the test name and its value must sit on one printed row.
-  A value found on another test's row is `value_from_other_row` (AST and ALT
-  swapped); one found nowhere is `value_not_on_row`.
+- **same row:** the test name and its value must sit on one printed row. When
+  several rows hold the name ("Hemoglobin A1c", then "Hemoglobin"), its row is
+  the one with the fewest other words before its result. A value found on
+  another test's row is `value_from_other_row` (AST and ALT swapped); one
+  found nowhere is `value_not_on_row`.
 - **reference bound:** a value that is one of the row's reference-range
   bounds, not its result, is `value_is_ref_bound`.
 - **flags against ranges:** the value is compared with the bounds;
   `flag_disagrees` when a printed flag says otherwise, `out_of_range` when
   there is no printed flag but the value falls outside (a trigger for review,
-  not a judgement).
+  not a judgement). A printed H on a value equal to a strict `<` bound agrees.
 
 A check names the row by table, index, page and kind, never by value, so
 check lists can be printed as counts and shown on the page.
@@ -25,11 +27,15 @@ from dataclasses import dataclass
 
 from diagnoser.ocr import Word
 
-# A number as labs print it: "250,000" and "1,234.5" group thousands; "0,98" is a decimal comma.
+# A number as labs print it: "250,000" and "1,234.5" group thousands; "0,98" is a decimal comma; ".62" is 0.62.
 _THOUSANDS = r"\d{1,3}(?:,\d{3})+(?:\.\d+)?"
-_BODY = rf"{_THOUSANDS}|\d+(?:[.,]\d+)?"
+_BODY = rf"{_THOUSANDS}|\d+(?:[.,]\d+)?|\.\d+"
 _NUM = re.compile(rf"[<>≤≥]?(?:{_BODY})")
 _PUNCT = ".,:;"
+# The unit a range may end in: "mg/dL", "%", "fL", "x10^3/uL", "10*3/uL". Any other trailing words ("fasting", "M") may
+# make the range conditional, so it isn't read.
+_UNIT = re.compile(r"(.*?\d)(?:\s*(?:%|fl|pg|sec(?:onds?)?|mmhg|ratio|[a-zµμ×%][a-zµμ×%0-9.^*]*(?:/[a-zµμ0-9.^*]+)+|(?:/[a-zµμ0-9.^*]+)+)"
+                   r"|\s+10[\^*e]\d+(?:/[a-zµμ]+)?)", re.IGNORECASE)
 
 
 @dataclass(frozen=True)
@@ -60,7 +66,8 @@ def rows(words: list[Word]) -> list[list[Word]]:
 
 
 def _norm(token: str) -> str:
-    return token.strip(_PUNCT).casefold()
+    bare = token.rstrip(_PUNCT)
+    return (bare if re.match(r"\.\d+(?![\d.,])", bare) else bare.lstrip(_PUNCT)).casefold()  # ".62" keeps its point
 
 
 def to_number(text: str | None) -> float | None:
@@ -93,8 +100,10 @@ def comparator(text: str | None) -> str | None:
 
 
 def parse_range(text: str | None) -> tuple[float | None, float | None]:
-    """`4.0-5.6` -> (4.0, 5.6); `<100` -> (None, 100); `>60` -> (60, None)."""
-    t = (text or "").strip().strip("()[]").replace(" ", "")
+    """`4.0-5.6` and `4.0-5.6 %` -> (4.0, 5.6); `<100` -> (None, 100); `>60` -> (60, None)."""
+    t = (text or "").strip().strip("()[]").strip()
+    m = _UNIT.fullmatch(t)
+    t = (m.group(1) if m else t).replace(" ", "")
     if not t:
         return None, None
     if t[0] in "<≤":
@@ -105,6 +114,14 @@ def parse_range(text: str | None) -> tuple[float | None, float | None]:
     if m:
         return to_number(m.group(1)), to_number(m.group(2))
     return None, None
+
+
+def _on_strict_bound(value: str | None, text: str | None, flag: str) -> bool:
+    """The value is the bound itself and the range excludes it: 150 flagged H against `<150`, 60 flagged L against `>60`."""
+    t = (text or "").strip().strip("()[]").replace(" ", "").casefold()
+    if not t or t[0] != {"H": "<", "L": ">"}[flag] or re.match(r"[<>](?:or)?=", t) or comparator(value):
+        return False
+    return to_number(value) == to_number(t)
 
 
 @dataclass
@@ -135,7 +152,7 @@ def _split(row: list[Word]) -> _Row:
     tokens = [_norm(w.text) for w in row]
     results, bounds = [], []
     for t in _join_spaced_ranges(tokens):
-        if t.startswith("(") or t.endswith(")") or re.search(r"\d[-–]\d", t):
+        if t.startswith("(") or t.endswith(")") or re.search(r"\d[-–]\.?\d", t):
             lo, hi = parse_range(t)
             bounds += [b for b in (lo, hi) if b is not None]
         elif _RESULT.fullmatch(t):  # not a digit inside a name, as in A1c or B12
@@ -144,14 +161,20 @@ def _split(row: list[Word]) -> _Row:
 
 
 def _find_name(name: str, parsed: list[_Row]) -> int | None:
+    """The row the name is printed on: of several, the one with the fewest other words before its result."""
     want = [_norm(t) for t in name.split()]
     if not want:
         return None
+    found: list[tuple[int, bool, int]] = []
     for i, r in enumerate(parsed):
         for j in range(len(r.words) - len(want) + 1):
             if r.words[j : j + len(want)] == want:
-                return i
-    return None
+                rest = r.words[:j] + r.words[j + len(want) :]  # a number in the name ("CA 125") isn't the result
+                first = next((k for k, t in enumerate(rest) if t in r.results), len(rest))
+                others = sum(any(c.isalpha() for c in t) for t in rest[:first])
+                found.append((others, not rest, i))  # a heading that only repeats the name comes last
+                break
+    return min(found)[2] if found else None
 
 
 def _same_value(a: str, b: str) -> bool:
@@ -214,7 +237,7 @@ def check_flags(lab_rows: list[dict]) -> list[Check]:
             continue
         expect = range_flag(lab.get("value"), low, high)
         printed = (lab.get("flag") or "").strip().upper()[:1] or None
-        if printed in ("H", "L") and printed != expect:
+        if printed in ("H", "L") and printed != expect and not _on_strict_bound(lab["value"], lab.get("ref_range"), printed):
             found.append(Check("lab_results", i, lab["page"], "flag_disagrees"))
         elif printed is None and expect:
             found.append(Check("lab_results", i, lab["page"], "out_of_range"))
