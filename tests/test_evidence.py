@@ -8,7 +8,7 @@ from conftest import confirm_settings
 from test_brief import _profiles
 from dx_scenario import ISSUE, TODAY, add_item, ago, confirm_list, exclude, put, rebuild, scenario, stamp
 
-from diagnoser import cli, evidence, issues, redflags, regimen, signals
+from diagnoser import cli, events, evidence, issues, redflags, regimen, signals
 from diagnoser.errors import GateRefused, UserError
 from diagnoser.fixtures import EMAIL, MRN, OWNER, SSN
 
@@ -310,7 +310,29 @@ def test_a_decision_on_a_document_the_cache_lacks_refuses_the_bundle(dx, kind):
         evidence.context(dx.ctx.cache_db, dx.data_root, ISSUE)
 
 
-def test_a_hand_typed_event_without_a_time_does_not_refuse_the_bundle_for_ever(dx):
-    put(dx, issues.CHECKIN, None, issue_id=ISSUE, severity=1)
+def _typed(fx, *pairs):
+    """Hand-typed check-in lines, each with its own file day. `events.append` can't write these times."""
+    for n, (day, extra) in enumerate(pairs):
+        path = fx.data_root / "events" / "pa" / day[:7] / f"desktop-{day}.jsonl"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with path.open("a", encoding="utf-8", newline="\n") as f:
+            f.write(f'{{"id": "ev-typed{n}", "kind": "{issues.CHECKIN}", "issue_id": "{ISSUE}", {extra}}}\n')
+
+
+@pytest.mark.parametrize("pairs", [
+    [("2020-01-02", '"ts": null')],
+    [("2020-01-02", '"ts": null'), ("2020-01-01", '"ts": ""')],
+    [("2020-01-01", '"ts": 0'), ("2020-01-02", '"ts": ""')],
+])
+def test_an_odd_hand_typed_event_does_not_refuse_the_bundle_for_ever(dx, pairs):
+    _typed(dx, *pairs)
+    with pytest.raises(UserError, match="latest entries"):
+        evidence.context(dx.ctx.cache_db, dx.data_root, ISSUE)
     rebuild(dx)
     evidence.context(dx.ctx.cache_db, dx.data_root, ISSUE)
+
+
+def test_an_event_without_a_time_comes_first_in_the_files_as_in_the_cache(dx):
+    _typed(dx, ("2020-01-02", '"ts": null'), ("2020-01-01", '"ts": "2020-01-01T09:00:00Z"'))
+    got = [ev["id"] for _, ev in events.read(dx.data_root, (issues.CHECKIN,), "pa")]
+    assert got[:2] == ["ev-typed0", "ev-typed1"]

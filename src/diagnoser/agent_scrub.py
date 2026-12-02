@@ -15,7 +15,9 @@ from datetime import date, datetime
 from pathlib import Path
 
 from diagnoser.errors import UserError
-from diagnoser.scrub import MASK, MIN_PART, Scrubber
+from diagnoser.scrub import MASK, MIN_PART, Scrubber, load_identities
+
+NAMES = ("brief_name", "display_name")
 
 
 def birth_date(entry: dict) -> str | None:
@@ -90,18 +92,23 @@ class AgentScrubber(Scrubber):
 
 
 def for_agents(root: Path) -> AgentScrubber:
-    """The identities file's scrubber, plus every profile's names and birth date from `private/profiles.toml`."""
-    terms, born = list(Scrubber.from_identities(root / "private" / "identities.json").terms), []
+    """The identities file's scrubber, plus every profile's names and birth date from `private/profiles.toml`.
+
+    Refuses when that file can't be read or isn't whole: an empty or cut-off one would mask nothing and look fine.
+    So each profile of the identities file needs its table here."""
+    identities = root / "private" / "identities.json"
+    terms, born = list(Scrubber.from_identities(identities).terms), []
     try:
-        profiles = tomllib.loads((root / "private" / "profiles.toml").read_text(encoding="utf-8")).get("profiles", {})
+        profiles = tomllib.loads((root / "private" / "profiles.toml").read_text(encoding="utf-8")).get("profiles")
     except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError):
         # Without the file (Drive may not have synced it) its names and birth dates can't be masked, so nothing is printed.
         raise UserError("private/profiles.toml can't be read, so nothing can be pseudonymized") from None
-    for entry in profiles.values() if isinstance(profiles, dict) else ():
-        if not isinstance(entry, dict):
-            continue
-        names = [n for key in ("brief_name", "display_name") if isinstance(n := entry.get(key), str)]
-        for name in names:
+    if (not isinstance(profiles, dict) or not profiles or not set(load_identities(identities)["profiles"]) <= set(profiles)
+            or not all(isinstance(entry, dict) and all(isinstance(entry.get(key, ""), str) for key in NAMES) for entry in profiles.values())):
+        raise UserError("private/profiles.toml doesn't have a [profiles.<token>] table for each profile with its names as text, "
+                        "so nothing can be pseudonymized")
+    for entry in profiles.values():
+        for name in (entry[key] for key in NAMES if key in entry):
             terms += [name, *(p for p in re.split(r"[\s,.-]+", name) if len(p) >= MIN_PART)]
         if day := birth_date(entry):
             born.append(day)

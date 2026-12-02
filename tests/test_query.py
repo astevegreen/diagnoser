@@ -594,8 +594,17 @@ def test_a_birth_date_that_cannot_be_masked_stops_the_output(qfx, run, value):
     assert code != 0 and out == "" and "birth_date" in err and "1979" not in err
 
 
-def test_without_profiles_toml_nothing_is_printed(qfx, run):
-    (qfx.data_root / "private" / "profiles.toml").write_text("[profiles", encoding="utf-8")
+@pytest.mark.parametrize("text", [
+    "[profiles",  # not TOML
+    "",  # empty, as a file Drive hasn't filled yet
+    '[profiles.pa]\ndisplay_name = "Zephyrine"\n',  # cut off before the second profile
+    '[profile.pa]\ndisplay_name = "Zephyrine"\n[profiles.pb]\n',  # a mistyped header
+    'profiles = "x"\n',
+    '[profiles]\npa = "x"\n[profiles.pb]\n',
+    '[profiles.pa]\nbrief_name = ["Zephyrine"]\n[profiles.pb]\n',
+])
+def test_without_a_whole_profiles_toml_nothing_is_printed(qfx, run, text):
+    (qfx.data_root / "private" / "profiles.toml").write_text(text, encoding="utf-8")
     for args in (("query", "SELECT text FROM notes"), ("doc", "f" * 16)):
         code, out, err = run(qfx.ctx, *args)
-        assert code != 0 and out == "" and "profiles.toml" in err
+        assert code != 0 and out == "" and "profiles.toml" in err and "Zephyrine" not in err

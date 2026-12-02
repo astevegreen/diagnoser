@@ -91,11 +91,15 @@ def find_issue(conn: sqlite3.Connection, issue_id: str, profile: str | None = No
 
 
 def check_current(conn: sqlite3.Connection, root: Path, profile_id: int, profile: str) -> None:
-    """Refuse when the cache lacks (or no longer matches) an entry in the event files."""
+    """Refuse when the cache lacks (or no longer matches) an entry in the event files.
+
+    Compared without the order: SQLite sorts a hand-typed event's missing, empty or numeric time differently from
+    `events.read`, and the mismatch would refuse for ever, whatever `rebuild` does."""
     marks = ", ".join("?" * len(WATCHED))
     cached = [json.loads(p) for (p,) in conn.execute(
-        f"SELECT payload FROM events WHERE profile_id = ? AND kind IN ({marks}) ORDER BY ts, day, machine, seq, id", (profile_id, *WATCHED))]
-    if cached != [ev for _, ev in events.read(root, WATCHED, profile)]:
+        f"SELECT payload FROM events WHERE profile_id = ? AND kind IN ({marks})", (profile_id, *WATCHED))]
+    written = [ev for _, ev in events.read(root, WATCHED, profile)]
+    if sorted(json.dumps(ev, sort_keys=True) for ev in cached) != sorted(json.dumps(ev, sort_keys=True) for ev in written):
         raise UserError("the cache doesn't match the owner's latest entries; run `uv run diagnoser rebuild` and try again")
 
 
