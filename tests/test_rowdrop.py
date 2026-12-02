@@ -62,7 +62,7 @@ def test_a_dropped_row_leaves_the_cache_on_rebuild_and_a_restore_brings_it_back(
     page = _client(dfx).get(f"/review/pa/{D1}/rows").text
     assert "dropped" in page and 'value="restore"' in page
     done = _client(dfx).get(r.headers["location"]).text
-    assert "takes effect at the next" in done and "wait to make other decisions on this document" in done
+    assert "takes effect at the next" in done and "stay on their rows" in done
     run_rebuild(dfx.ctx, dfx.cfg)
     assert _labs(dfx, D1) == ["Hemoglobin A1c", "TSH"]
     assert review.verified_path(dfx.data_root, "pa", D1).read_text(encoding="utf-8") == before  # the file keeps the row

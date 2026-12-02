@@ -144,10 +144,11 @@ def _dose_typed(dose: dict) -> list[str | None]:
 
 
 def _refuse_identifiers(root: Path, typed: list[str | None]) -> None:
-    """Refuse a form whose typed text holds a known identifier or an SSN or email shape, before anything is written."""
+    """Refuse a form whose typed text holds a known identifier or the shape of one, before anything is written."""
     from diagnoser.scrub import Scrubber
 
-    left = Scrubber.from_identities(root / "private" / "identities.json").survivors("\n".join(t for t in typed if t))
+    scrub = Scrubber.from_identities(root / "private" / "identities.json")
+    left = dict.fromkeys(kind for t in typed if t for kind in scrub.survivors(t, free_text=True))
     if left:
         raise UserError(f"an identifier is in what you typed ({', '.join(left)}); remove it, then save")
 
@@ -293,10 +294,12 @@ def _reconcile(root: Path, profile: str, form: dict, machine: str, log: regimen.
         if sent and any(ev.get("key") == key and ev.get("action") == sent[0] for _, ev in events.read(root, (reconcile.ANSWERED,), profile)):
             return sent[1]  # the same form sent twice: saved the first time, nothing more is written
         raise UserError("that question is no longer open; reload the page")
+    if (form.get("row_key") or None) != row["row_key"]:  # rebuilt since the page was shown: another mention has its key
+        raise UserError("that question is no longer open; reload the page")
     if action == "reconcile_dismiss":
         reason = _text(form, "reason", "give a reason to dismiss it")
         _refuse_identifiers(root, [reason])
-        reconcile.answer(root, profile, machine, key, "dismiss", reason=reason, ts=_stamps(root, profile, 1)[0])
+        reconcile.answer(root, profile, machine, key, "dismiss", reason=reason, ts=_stamps(root, profile, 1)[0], row_key=row["row_key"])
         return "rec_dismissed"
     if action == "reconcile_confirm":
         if row["kind"] != "proposed":

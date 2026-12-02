@@ -7,7 +7,7 @@ import sqlite3
 import pytest
 from fastapi.testclient import TestClient
 
-from diagnoser import dedup, fhir, trends
+from diagnoser import dedup, fhir, rowkey, trends
 from diagnoser.fixtures import fhir_bundle
 from diagnoser.inventory import sha256_file
 from diagnoser.rebuild import run_rebuild
@@ -87,7 +87,7 @@ def test_these_are_separate_splits_a_group_after_rebuild(dfx):
     r = _client(dfx).post("/duplicates/pa", data=form, headers=POST)
     assert r.status_code == 303 and "msg=dedup" in r.headers["location"]
     (ev,) = _overrides(dfx)
-    assert ev["decision"] == "separate" and ev["a"] == {"doc_id": _vendor(dfx), "row": 0}
+    assert ev["decision"] == "separate" and ev["a"] == {"doc_id": _vendor(dfx), "row": 0, "row_key": group["canonical"]["row_key"]}
     counts, _ = run_rebuild(dfx.ctx, dfx.cfg)
     assert counts["duplicates"] == 1  # only LDL now
     assert len(_a1c_canon(dfx)) == 3
@@ -178,7 +178,7 @@ def _group_across_the_utc_day(fx):
 
 def test_a_group_joined_across_the_utc_day_can_still_be_changed(fx):
     refs = _group_across_the_utc_day(fx)
-    letter_ref = f"{LETTER}:0"
+    (letter_ref,) = [x for x in refs if x.startswith(f"{LETTER}:0:")]
     r = _client(fx).post("/duplicates/pa", headers=POST,
                          data={"decision": "same", "a": letter_ref, "b": [x for x in refs if x != letter_ref]})
     assert r.status_code == 303
@@ -187,8 +187,8 @@ def test_a_group_joined_across_the_utc_day_can_still_be_changed(fx):
 
 
 def test_two_rows_of_different_days_kept_apart_can_be_joined_again(fx):
-    _group_across_the_utc_day(fx)
-    pair = [f"{NOTE}:0", f"{LETTER}:0"]
+    refs = _group_across_the_utc_day(fx)
+    pair = [next(x for x in refs if x.startswith(f"{doc}:0:")) for doc in (NOTE, LETTER)]
     for decision, size, listed in (("separate", 2, True), ("same", 3, False)):
         r = _client(fx).post("/duplicates/pa", data={"decision": decision, "a": pair[0], "b": pair[1]}, headers=POST)
         assert r.status_code == 303
@@ -294,3 +294,41 @@ def test_the_last_word_on_a_pair_wins_even_when_the_pair_was_decided_first(dfx):
     (folder / "desktop-2026-11-30.jsonl").write_text("".join(json.dumps(e) + "\n" for e in lines), encoding="utf-8")
     run_rebuild(dfx.ctx, dfx.cfg)
     assert _a1c_canon(dfx) == [(copy,)]
+
+
+def _write(fx, profile, machine, *evs):
+    folder = fx.data_root / "events" / profile / "2026-11"
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / f"{machine}-2026-11-30.jsonl").write_text("".join(json.dumps(e) + "\n" for e in evs), encoding="utf-8")
+
+
+def _decision(fx, decision, ts, keyed=False):
+    """The vendor report's A1c and its FHIR copy."""
+    rows = {"a": (_vendor(fx), 0), "b": (_fhir_doc(fx), 0)}
+    conn = trends.open_cache(fx.ctx.cache_db)
+    keys = rowkey.by_position(conn, "lab_results")
+    conn.close()
+    sides = {s: {"doc_id": d, "row": n} | ({"row_key": keys[d, n]} if keyed else {}) for s, (d, n) in rows.items()}
+    return {"id": f"ev-{ts}", "ts": ts, "kind": "dedup_override", "decision": decision, **sides}
+
+
+@pytest.mark.parametrize("keyed", [True, False])
+def test_an_event_under_another_profile_changes_nothing(dfx, keyed):
+    before, ev = _a1c_canon(dfx), _decision(dfx, "separate", "2026-11-30T12:00:00Z", keyed)
+    _write(dfx, "pb", "desktop", ev)
+    run_rebuild(dfx.ctx, dfx.cfg)
+    assert _a1c_canon(dfx) == before
+    _write(dfx, "pa", "desktop", ev)
+    run_rebuild(dfx.ctx, dfx.cfg)
+    assert len(_a1c_canon(dfx)) == len(before) + 1  # the same event in its own profile's folder counts
+
+
+@pytest.mark.parametrize("last", ["desktop", "laptop"])
+def test_the_latest_decision_wins_whichever_machine_made_it(dfx, last):
+    """Files load by name, desktop first; the time decides."""
+    before = len(_a1c_canon(dfx))
+    for machine in ("desktop", "laptop"):
+        late = machine == last
+        _write(dfx, "pa", machine, _decision(dfx, "separate" if late else "same", f"2026-11-30T1{int(late)}:00:00Z"))
+    run_rebuild(dfx.ctx, dfx.cfg)
+    assert len(_a1c_canon(dfx)) == before + 1

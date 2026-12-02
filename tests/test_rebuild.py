@@ -19,6 +19,7 @@ def no_network(monkeypatch):
     monkeypatch.setattr(socket, "getaddrinfo", refuse)
 
 
+@pytest.mark.real_disk_flush
 def test_two_rebuilds_give_identical_dump_hashes(fx, no_network):
     counts, _ = run_rebuild(fx.ctx, fx.cfg)
     assert {k: counts[k] for k in ("profiles", "documents", "events")} == {"profiles": 2, "documents": 5, "events": 2}
