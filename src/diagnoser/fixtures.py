@@ -196,7 +196,7 @@ def _scan_pdf(path: Path, text: str, invisible_layer: bool) -> None:
     page.insert_image(page.rect, pixmap=_page_image(text))
     if invisible_layer:
         page.insert_text((72, 72), text, fontsize=11, render_mode=3)
-    doc.save(path)
+    doc.save(path, deflate_images=True)
     doc.close()
 
 
@@ -209,7 +209,7 @@ def _packet_pdf(path: Path, text: str) -> None:
     doc.new_page().insert_text((72, 72), text, fontsize=11)
     doc.new_page().insert_image(pymupdf.Rect(0, 0, 595, 842), pixmap=_page_image(f"Scanned page\n{ADDRESS}"))
     doc.new_page()
-    doc.save(path)
+    doc.save(path, deflate_images=True)
     doc.close()
 
 
@@ -222,7 +222,7 @@ def _letterhead_pdf(path: Path, text: str) -> None:
     page = doc.new_page()
     page.insert_image(page.rect, pixmap=_page_image("FAKE LETTERHEAD  ·  Example Diagnostics", dpi=50))
     page.insert_text((72, 140), text, fontsize=11)
-    doc.save(path)
+    doc.save(path, deflate_images=True)
     doc.close()
 
 
@@ -235,7 +235,7 @@ def _ocr_under_image_pdf(path: Path, text: str) -> None:
     page = doc.new_page()
     page.insert_text((72, 72), text, fontsize=11)
     page.insert_image(page.rect, pixmap=_page_image(text))
-    doc.save(path)
+    doc.save(path, deflate_images=True)
     doc.close()
 
 

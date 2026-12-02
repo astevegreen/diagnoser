@@ -23,6 +23,7 @@ def keyed(fx):
     return fx, cfg, str(ident)
 
 
+@pytest.mark.real_disk_flush
 def test_backup_round_trip(keyed, tmp_path):
     fx, cfg, secret = keyed
     dest = tmp_path / "usb"
