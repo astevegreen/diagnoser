@@ -112,11 +112,41 @@ def test_partial_precision_dates_conflict_only_when_certain(fx, start, stop, day
     assert [r[0] for r in rows] == ([kind] if kind else [])
 
 
-@pytest.mark.parametrize("printed", ["0.02 g", "20 milligrams", "20,0 mg", "20000 mcg"])
-def test_the_same_dose_in_other_words_matches(fx, printed):
-    _item(fx, "it-00000000000000a1", "Examplestatin")
+def _dose_kinds(fx, printed, dose=20, unit="mg"):
+    _item(fx, "it-00000000000000a1", "Examplestatin", dose=dose, unit=unit)
     _doc(fx, "a000000000000001", "2026-02-01", {"name_raw": "Examplestatin", "dose_raw": printed, "context": "med_list"})
-    assert _queue(fx)[2] == []
+    return [r[0] for r in _queue(fx)[2]]
+
+
+@pytest.mark.parametrize("printed", [
+    "0.02 g", "20 milligrams", "20,0 mg", "20000 mcg", ".02 g", "1 tablet (20 mg)", "20 mg (1 tablet)", "10-20 mg", "20/12.5 mg",
+    "one 20-mg tablet, 2 times daily", "20", "20 daily", "20, 2 times a day",
+])
+def test_the_same_dose_in_other_words_matches(fx, printed):
+    assert _dose_kinds(fx, printed) == []
+
+
+def test_a_leading_point_is_a_decimal(fx):
+    assert _dose_kinds(fx, ".5 mg", dose=5) == ["dose_mismatch"]
+
+
+def test_a_leading_point_matches_its_own_amount(fx):
+    assert _dose_kinds(fx, ".5 mg", dose=0.5) == []
+
+
+@pytest.mark.parametrize("printed", [
+    "1 tablet (40 mg)", "40 mg, 20 tablets", "40 mg #20", "40 mg x 20", "10 mg for 20 days", "40, 20 times",  # a count isn't a dose
+])
+def test_no_amount_in_the_text_is_the_logs(fx, printed):
+    assert _dose_kinds(fx, printed) == ["dose_mismatch"]
+
+
+def test_a_length_of_time_never_matches_a_log_entry_without_a_unit(fx):
+    assert _dose_kinds(fx, "10 mg for 20 days", unit=None) == ["dose_mismatch"]
+
+
+def test_a_percentage_is_an_amount_with_a_unit(fx):
+    assert _dose_kinds(fx, "1% cream, 30 g", dose=1, unit="%") == []
 
 
 def test_a_thousands_comma_is_not_a_decimal(fx):
