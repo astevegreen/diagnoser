@@ -139,7 +139,7 @@ def _birth_dates(d: date) -> list[str]:
 
 def _read(path: Path, parse, what: str) -> dict:
     try:
-        data = parse(path.read_text(encoding="utf-8"))
+        data = parse(path.read_text(encoding="utf-8-sig"))
     except FileNotFoundError:
         return {}
     except (OSError, ValueError):  # JSON, TOML and UTF-8 errors are ValueErrors
