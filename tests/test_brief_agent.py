@@ -17,6 +17,7 @@ BIRTH_TEXTS = [
     "1979-04-17", "04/17/1979", "4/17/1979", "04/17/79", "April 17, 1979", "17 Apr 1979", "17/04/1979", "17.04.1979", "17-04-1979",
     "17-Apr-1979", "17-APR-1979", "17-Apr-79", "17Apr1979", "1979-04-17T00:00:00", "Apr. 17, 1979", "April 17th, 1979", "April 17,1979",
     "17th of April 1979", "April 17 '79", "04\u00a017\u00a01979", "4 - 17 - 1979", "1979\u201104\u201117", "1979 Apr 17", "19790417", "04171979",
+    "April 17 ’79", "April 17th of 1979", "April the 17th, 1979", "1979-Apr-17T00:00", "17.04.79", "17 / 04 / 79",
 ]
 
 
@@ -106,6 +107,20 @@ def test_the_scrubber_knows_a_short_name_in_any_order_and_leaves_other_text(bfx)
     for text in ("Jo Li", "Jo  Li", "Jo\u00a0Li", "Li, Jo", "LI,JO", "li jo"):
         assert scrub(f"seen: {text}.") == "seen: [redacted].", text
     for text in ("Jo", "Joli", "1979-04-18", "1979", "April 1979", "4.17", "17 April 2019", "1979-04-170", "Lipid 4 of 17", "114/17/1979"):
+        assert scrub(text) == text
+
+
+def test_the_scrubber_masks_a_listed_email_or_id_whole_and_keeps_a_range(bfx):
+    _profiles(bfx, "brief_name = \"Jo-Li O'Wu\"\nbirth_date = 1980-03-05")
+    path = bfx.data_root / "private" / "identities.json"
+    data = json.loads(path.read_text(encoding="utf-8"))
+    person = next(iter(data["profiles"].values()))
+    person["emails"], person["identifiers"] = ["jo.li@example.com"], ["19800305-1234"]
+    path.write_text(json.dumps(data), encoding="utf-8")
+    scrub = brief_agent.scrubber(bfx.data_root)
+    for text in ("jo.li@example.com", "jo.li.owu@example.org", "19800305-1234", "Jo Li O’Wu", "O'Wu, Jo-Li", "3-5-80", "5.3.80"):
+        assert scrub(f"see {text}.") == "see [redacted].", text
+    for text in ("3.5-80", "3.5-80.2", "80-3.5", "3.5 - 80", "range 3 5 80", "1.3.5.80"):
         assert scrub(text) == text
 
 
