@@ -430,7 +430,7 @@ def run_import(root: Path, machine: str) -> PhoneReport:
             continue
         try:
             evs = to_events(resp, items)
-            if evs[0]["kind"] in CHANGES.values() and fold(resp["answers"]["item"]) == OTHER and not _fits(root, resp["profile"], evs, machine):
+            if evs[0]["kind"] in CHANGES.values() and fold(str(resp["answers"]["item"])) == OTHER and not _fits(root, resp["profile"], evs, machine):
                 evs = to_events(resp, items, hold=True)
         except _Bad as exc:
             rep.quarantined += 1
