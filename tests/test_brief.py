@@ -417,6 +417,32 @@ def test_a_handed_off_browser_that_never_starts_stops_at_the_timeout(tmp_path, m
     assert 60 <= clock[0] < 61
 
 
+def test_a_browser_that_lingers_after_the_pdf_is_waited_for_only_briefly(tmp_path, monkeypatch):
+    go, clock = _handed_off(tmp_path, monkeypatch, [
+        lambda pdf, prof: ((prof / "lockfile").write_bytes(b""), pdf.write_bytes(b"%PDF-1.4 whole %%EOF")),
+    ])
+    go()
+    assert brief.EDGE_EXIT_WAIT <= clock[0] < brief.EDGE_EXIT_WAIT + 1
+
+
+def test_a_pdf_still_held_open_keeps_the_clean_error(bfx, monkeypatch):
+    def held(html_path, pdf_path, edge=None, timeout=None):
+        pdf_path.write_bytes(b"%PDF-1.4 half")
+        raise UserError("Edge didn't write the brief's PDF")
+
+    real = Path.unlink
+
+    def unlink(self, missing_ok=False):
+        if self.suffix == ".tmp":
+            raise PermissionError(13, "in use")
+        real(self, missing_ok)
+
+    monkeypatch.setattr(brief, "html_to_pdf", held)
+    monkeypatch.setattr(Path, "unlink", unlink)
+    with pytest.raises(UserError, match="didn't write"):
+        brief.render(bfx.cfg, bfx.ctx.cache_db, "pa", TODAY)
+
+
 def test_missing_edge_is_a_clean_error(tmp_path, monkeypatch):
     monkeypatch.setattr(brief, "find_edge", lambda: None)
     html = tmp_path / "b.html"

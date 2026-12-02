@@ -579,8 +579,10 @@ def render(cfg, cache_db: Path, profile: str, today: str | None = None, open_loo
         html_to_pdf(folder / HTML, page_pdf)
         data = page_pdf.read_bytes()
     finally:
-        if page_pdf.exists():
-            page_pdf.unlink()
+        try:
+            page_pdf.unlink(missing_ok=True)
+        except OSError:
+            pass  # a browser still holds it; our own `*.tmp` leftovers warn and are cleaned up (PLAN §4.4)
     with pymupdf.open("pdf", data) as doc:
         brief_pages = doc.page_count
     data, appended, missing = append_pages(cfg, data, brief["cited"])
