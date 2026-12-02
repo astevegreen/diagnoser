@@ -145,7 +145,7 @@
     {% endif %}
     {% endif %}
     <form method="post" action="/medications/{{ profile }}">
-      <input type="hidden" name="action" value="reconcile_dismiss"><input type="hidden" name="key" value="{{ r.key }}">
+      <input type="hidden" name="action" value="reconcile_dismiss"><input type="hidden" name="key" value="{{ r.key }}">{% if r.row_key %}<input type="hidden" name="row_key" value="{{ r.row_key }}">{% endif %}
       <fieldset><legend>Dismiss</legend>
         <label>Why <input name="reason" size="28" required placeholder="a one-off course, or the record is wrong"></label>
         <button type="submit" class="secondary">Dismiss</button>

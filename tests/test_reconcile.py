@@ -157,6 +157,35 @@ def test_answers_resolve_rows_and_a_link_makes_an_alias(fx):
     assert (counts["reconcile_open"], counts["reconcile_resolved"]) == (1, 1)
 
 
+@pytest.mark.parametrize("last", ["desktop", "laptop"])
+def test_the_latest_decision_wins_whichever_machine_made_it(fx, last):
+    """Files load by name, desktop first; the time decides."""
+    _doc(fx, "a000000000000001", "2026-02-01", {"name_raw": "Omeprazole", "context": "med_list"})
+    for machine in ("desktop", "laptop"):
+        late = machine == last
+        reconcile.answer(fx.data_root, "pa", machine, "unlogged_mention:pa:omeprazole", "dismiss", reason="late" if late else "early",
+                         ts=f"2026-11-30T1{int(late)}:00:00Z")
+    assert _queue(fx)[2] == [("unlogged_mention", "unlogged_mention:pa:omeprazole", 1, "resolved", "dismiss: late")]
+
+
+@pytest.mark.parametrize("keyed", [True, False])
+def test_an_answer_under_another_profile_changes_nothing(fx, keyed):
+    _item(fx, "it-00000000000000a1", "Examplestatin")
+    _item(fx, "it-00000000000000a2", "Otherstatin")
+    _doc(fx, "a000000000000001", "2026-02-01", {"name_raw": "Omeprazole", "context": "med_list"}, {"name_raw": "Brandex", "context": "med_list"},
+         {"name_raw": "Examplestatin", "dose_raw": "40 mg", "context": "med_list"})
+    conn, _, rows = _queue(fx)
+    assert len(rows) == 4 and {r[3] for r in rows} == {"open"}
+    keys = reconcile.rowkey.by_position(conn, "med_mentions")
+    for _kind, key, *_ in rows:
+        link = {"item_id": "it-00000000000000a1"} if key.endswith("brandex") else {}
+        row_key = keys["a000000000000001", 2] if key.startswith("dose_mismatch") else None
+        ev = events.new(reconcile.ANSWERED, "2026-11-30T10:00:00Z", key=key, action="link" if link else "dismiss", **link,
+                        **({"row_key": row_key} if row_key and keyed else {}))
+        events.append(fx.data_root, "pb", "desktop", ev)
+    assert _queue(fx)[2] == rows
+
+
 def test_proposed_rows_keep_their_id_and_get_a_key(fx):
     conn = sqlite3.connect(":memory:")
     build(conn, fx.data_root)
@@ -201,12 +230,19 @@ def test_the_page_lists_the_open_questions(pfx):
     assert 'value="reconcile_link"' in page and 'value="reconcile_add"' in page
 
 
+def _dose_row(fx):
+    """The dose question's key and row key, as its form sends them."""
+    (row,) = [r for r in reconcile.open_rows(fx.ctx.cache_db, fx.data_root, "pa") if r["kind"] == "dose_mismatch"]
+    return {"key": row["key"], "row_key": row["row_key"]}
+
+
 def test_dismiss_needs_a_reason_then_leaves_the_page(pfx):
     c = _client(pfx)
     key = "dose_mismatch:a000000000000001:1:it-00000000000000a1"
-    r = _post(c, {"action": "reconcile_dismiss", "key": key})
+    form = {"action": "reconcile_dismiss"} | _dose_row(pfx)
+    r = _post(c, form)
     assert r.status_code == 422 and "give a reason" in r.text
-    r = _post(c, {"action": "reconcile_dismiss", "key": key, "reason": "the letter is wrong"})
+    r = _post(c, form | {"reason": "the letter is wrong"})
     assert r.status_code == 303 and "msg=rec_dismissed" in r.headers["location"]
     assert "dose differs" not in c.get("/medications").text
     (ev,) = [e for _, e in events.read(pfx.data_root, (reconcile.ANSWERED,), "pa")]
@@ -230,12 +266,12 @@ def test_add_from_a_mention_writes_the_item_and_the_answer(pfx):
      "ingredients": f"Omeprazole, {SSN}"},
     {"action": "reconcile_add", "key": "unlogged_mention:pa:omeprazole 20 mg", "name": "Omeprazole", "item_kind": "otc",
      "date": "2026-01", "reason": f"from {OWNER}"},
-    {"action": "reconcile_dismiss", "key": "dose_mismatch:a000000000000001:1:it-00000000000000a1", "reason": f"ask {OWNER}"},
+    {"action": "reconcile_dismiss", "reason": f"ask {OWNER}"},
 ])
 def test_an_identifier_typed_into_a_reconcile_answer_is_refused(pfx, data):
     kinds = (*regimen.EVENT_KINDS, reconcile.ANSWERED)
     before = events.read(pfx.data_root, kinds)
-    r = _post(_client(pfx), data)
+    r = _post(_client(pfx), data if "key" in data else data | _dose_row(pfx))
     assert r.status_code == 422 and "an identifier is in what you typed" in r.text
     assert events.read(pfx.data_root, kinds) == before
 
@@ -257,7 +293,7 @@ def test_link_needs_an_item_of_this_profile(pfx):
     ],
 )
 def test_a_question_that_isnt_open_or_doesnt_fit_is_refused(pfx, data, reason):
-    r = _post(_client(pfx), data)
+    r = _post(_client(pfx), data | (_dose_row(pfx) if data["key"].startswith("dose_mismatch") else {}))
     assert r.status_code == 422 and reason in r.text
     assert events.read(pfx.data_root, (reconcile.ANSWERED,), "pa") == []
 
