@@ -72,3 +72,4 @@ form.maprow { border-top: 1px solid var(--line); padding: 8px 0; }
 form.maprow p { margin: 2px 0; }
 form.maprow label { display: inline-block; margin-right: 8px; }
 form.maprow input { font: inherit; padding: 3px 6px; background: var(--card); color: var(--fg); border: 1px solid var(--line); border-radius: 4px; }
+.sheets img { display: block; width: 100%; max-width: 960px; height: auto; margin: 0 auto 12px; border: 1px solid var(--line); background: #fff; }

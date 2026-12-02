@@ -4,8 +4,9 @@ The owner closes or dismisses an open follow-up on the trends page, optionally
 naming the later document that answered it. The page appends a
 `follow_up_closed` event; `rebuild` applies the last one per follow-up to
 `status`, `closed_by_doc` and `reason`. A follow-up is named in events by its
-document and position, `{"doc_id", "row"}`, because cache ids change on every
-rebuild (as the de-dup overrides are).
+document and row key (`rowkey.py`), because cache ids change on every rebuild
+and its position can change with a correction or a dropped row. `row`, its
+position when it was closed, names it only in events from before row keys.
 
 The page also reads the event files, so a follow-up leaves the open list as
 soon as it is closed, before the next `rebuild`.
@@ -21,10 +22,12 @@ from __future__ import annotations
 import json
 import re
 import sqlite3
+from collections import defaultdict
 from datetime import date
+from functools import lru_cache
 from pathlib import Path
 
-from diagnoser import events
+from diagnoser import events, rowkey
 from diagnoser.errors import UserError
 from diagnoser.layout import DOC_ID
 from diagnoser.scrub import Scrubber
@@ -36,6 +39,7 @@ COUNTS = ("follow_ups_closed",)
 
 
 def _target(ev: dict) -> tuple[str, int] | None:
+    """(doc_id, position) for a well-formed event; the position names the follow-up only when there is no `row_key`."""
     try:
         doc_id, row = str(ev["doc_id"]), int(ev["row"])
     except (KeyError, TypeError, ValueError):
@@ -47,34 +51,34 @@ def _target(ev: dict) -> tuple[str, int] | None:
 
 def apply(conn: sqlite3.Connection) -> dict[str, int]:
     """Set each closed follow-up's status from the events in the cache; the last event per follow-up wins."""
-    last: dict[tuple[str, int], dict] = {}
+    last: dict[int, dict] = {}
+    rows = rowkey.Resolver(conn, "follow_ups")
     for (payload,) in conn.execute("SELECT payload FROM events WHERE kind = ? ORDER BY ts, day, machine, seq, id", (KIND,)):
         ev = json.loads(payload)
-        target = _target(ev)
-        if target:
-            last[target] = ev
-    ids = {
-        (doc_id, row): fid
-        for fid, doc_id, row in conn.execute(
-            "SELECT id, doc_id, ROW_NUMBER() OVER (PARTITION BY doc_id ORDER BY id) - 1 FROM follow_ups ORDER BY id"
-        )
-    }
-    n = 0
-    for target, ev in sorted(last.items()):
-        fid = ids.get(target)
-        if fid is None:
-            continue
+        fid = rows.row_id(ev) if _target(ev) else None
+        if fid is not None:
+            last[fid] = ev
+    for fid, ev in sorted(last.items()):
         conn.execute(
             "UPDATE follow_ups SET status = ?, closed_by_doc = ?, reason = ? WHERE id = ?",
             (ev["status"], ev.get("closed_by_doc") or None, ev.get("reason") or None, fid),
         )
-        n += 1
-    return {"follow_ups_closed": n}
+    return {"follow_ups_closed": len(last)}
 
 
-def closed_in_files(root: Path, profile: str) -> set[tuple[str, int]]:
-    """The follow-ups this profile's event files close, including any made since the last rebuild."""
-    return {t for _p, ev in events.read(root, (KIND,), profile) if (t := _target(ev))}
+def closed_in_files(root: Path, profile: str, conn: sqlite3.Connection) -> set[tuple[str, int]]:
+    """The follow-ups this profile's event files close, including any made since the last rebuild, as (doc_id,
+    position) in this cache. A row key the cache doesn't hold closed a row of another revision: rebuild follows it."""
+    at = {(doc_id, key): row for (doc_id, row), key in rowkey.by_position(conn, "follow_ups").items()}
+    out = set()
+    for _p, ev in events.read(root, (KIND,), profile):
+        target = _target(ev)
+        if target and "row_key" in ev:
+            row = at.get((target[0], str(ev["row_key"])))
+            target = None if row is None else (target[0], row)
+        if target:
+            out.add(target)
+    return out
 
 
 def later_documents(conn: sqlite3.Connection, profile: str, doc_id: str) -> list[dict]:
@@ -114,7 +118,12 @@ def close(root: Path, conn: sqlite3.Connection, profile: str, form: dict[str, st
         """,
         (profile, doc_id, row),
     ).fetchone()
-    if found is None or found[0] != "open" or (doc_id, row) in closed_in_files(root, profile):
+    if found is None or found[0] != "open" or (doc_id, row) in closed_in_files(root, profile, conn):
+        raise UserError("that follow-up isn't one the page listed")
+    key = rowkey.by_position(conn, "follow_ups").get((doc_id, row))
+    if key is None:
+        raise UserError(rowkey.STALE)
+    if form.get("row_key", key) != key:  # the cache was rebuilt since the page was shown, and the rows moved
         raise UserError("that follow-up isn't one the page listed")
     by = form.get("closed_by_doc", "").strip() if status == "closed" else ""  # a dismissal names no answer
     if by and by not in {d["doc_id"] for d in later_documents(conn, profile, doc_id)}:
@@ -126,7 +135,7 @@ def close(root: Path, conn: sqlite3.Connection, profile: str, form: dict[str, st
         left = Scrubber.from_identities(root / "private" / "identities.json").survivors(reason)
         if left:
             raise UserError(f"an identifier is in the reason ({', '.join(left)}); remove it, then save")
-    event = events.new(KIND, now, doc_id=doc_id, row=row, status=status, closed_by_doc=by or None, reason=reason or None)
+    event = events.new(KIND, now, doc_id=doc_id, row=row, row_key=key, status=status, closed_by_doc=by or None, reason=reason or None)
     events.append(root, profile, machine, event)
     return event
 
@@ -143,6 +152,7 @@ _LOINC_IN_TEXT = re.compile(r"\b\d{1,7}-\d\b")
 _PARTIAL_DATE = re.compile(r"\d{4}(?:-\d{2}(?:-\d{2})?)?")
 
 
+@lru_cache(maxsize=4096)
 def _words(text: str | None) -> str:
     """Casefolded words joined by single spaces and padded with one, so a phrase matches only whole words."""
     return f" {' '.join(re.sub(r'[^0-9a-z]+', ' ', (text or '').casefold()).split())} "
@@ -157,6 +167,20 @@ def _named(words: str, phrase: str | None, shortest: int = 2) -> bool:
 
 # A printed test name this short is often an ordinary word too ("PT", "Na", "CA"); such a test matches by code only.
 MIN_TEST_NAME = 3
+
+
+# Modality codes that are ordinary words in other letters ("call us", "Mr"): such a code matches only where the
+# follow-up writes it in capitals, and never in a text with no lower-case letter ("CALL US").
+CAPITALS_ONLY = frozenset({"us", "mr"})
+
+
+def _names_modality(text: str | None, words: str, modality: str | None) -> bool:
+    """Whether the follow-up's `text` (`words` made from it by `_words`) names an imaging study's modality."""
+    code = _words(modality).strip()
+    if code not in CAPITALS_ONLY:
+        return _named(words, modality)
+    text = text or ""
+    return any(c.islower() for c in text) and re.search(rf"(?<![^\W_]){code.upper()}(?![^\W_])", text) is not None
 
 
 def _day(value: str | None) -> date | None:
@@ -204,7 +228,8 @@ def suggest(conn: sqlite3.Connection, profile: str, doc_id: str, text: str, due_
       result printed under another name with that code still matches), or by a term
       in `TERMS`. A result with no code matches by its printed name alone. A printed name
       under `MIN_TEST_NAME` characters never matches (it is often an ordinary word).
-    - **an imaging study:** one whose modality or region the follow-up names.
+    - **an imaging study:** one whose modality or region the follow-up names. "US" and "MR"
+      count as a modality only in capitals (`CAPITALS_ONLY`).
 
     The score is the number of distinct things matched: each LOINC code, each
     uncoded test name, and for each imaging study one for its modality and one for
@@ -224,22 +249,23 @@ def suggest(conn: sqlite3.Connection, profile: str, doc_id: str, text: str, due_
     codes |= {code for _doc, code, name in labs if code and _named(words, name, MIN_TEST_NAME)}
     codes |= {code for term, cs in TERMS.items() if _named(words, term) for code in cs}
     due = _day(due_by)
+    labs_in, imaging_in = defaultdict(list), defaultdict(list)
+    for doc, code, name in labs:
+        if (code in codes) if code else _named(words, name, MIN_TEST_NAME):
+            labs_in[doc].append((code, name))
+    for doc, modality, region in imaging:
+        imaging_in[doc].append((modality, region))
     out = []
     for d in later:
         matched, uncoded, lab_rows, studies, score = set(), set(), 0, 0, 0
-        for doc, code, name in labs:
-            if doc != d["doc_id"]:
-                continue
-            if code and code in codes:
+        for code, name in labs_in[d["doc_id"]]:
+            if code:
                 matched.add(code)
-                lab_rows += 1
-            elif not code and _named(words, name, MIN_TEST_NAME):
+            else:
                 uncoded.add(_words(name))
-                lab_rows += 1
-        for doc, modality, region in imaging:
-            if doc != d["doc_id"]:
-                continue
-            hits = int(_named(words, modality)) + int(_named(words, region))
+            lab_rows += 1
+        for modality, region in imaging_in[d["doc_id"]]:
+            hits = int(_names_modality(text, words, modality)) + int(_named(words, region))
             if hits:
                 studies += 1
                 score += hits

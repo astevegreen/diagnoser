@@ -2,6 +2,8 @@
 
 import json
 import sqlite3
+import subprocess
+import sys
 import unicodedata
 
 import pytest
@@ -339,18 +341,56 @@ def nfx(qfx, run):
     return qfx
 
 
-@pytest.mark.parametrize("expr", ["CAST(text AS INTEGER)", "cast(text as integer)", "text+0", "text + 0", "round(text)", "CAST(text AS REAL)"])
-def test_a_known_identifier_turned_into_a_number_is_masked(nfx, run, expr):
+@pytest.mark.parametrize(("expr", "want"), [
+    ("CAST(text AS INTEGER)", "0"), ("cast(text as integer)", "0"), ("text+0", "0"), ("text + 0", "0"), ("round(text)", "0.0"),
+    ("CAST(text AS REAL)", "0.0"), ("text+1", "1"), ("text*2", "0"), ("~text", "-1"), ("datetime(text, 'unixepoch')", ""),
+    ("CASE WHEN text > '4' AND text < '7' THEN 'yes' ELSE 'no' END", "no"),  # nor can a comparison probe it
+])
+def test_no_arithmetic_reaches_a_known_identifier(nfx, run, expr, want):
+    """The query sees the text already scrubbed, so there are no leading digits to turn into a number."""
     code, out, err = run(nfx.ctx, "query", f"SELECT {expr} FROM notes WHERE doc_id = '{'e' * 16}' ORDER BY section")
     assert code == 0, err
-    assert out.splitlines()[1:] == ["[redacted]", "[redacted]"]
-    assert NUMERIC_ID not in out and SUFFIXED_ID.split("-")[0] not in out
+    assert out.splitlines()[1:] == [want, want]
 
 
 def test_the_text_itself_is_masked_too(nfx, run):
     code, out, err = run(nfx.ctx, "query", f"SELECT text FROM notes WHERE doc_id = '{'e' * 16}' ORDER BY section")
     assert code == 0, err
     assert out.splitlines()[1:] == ["[redacted] on the intake form", "[redacted] on the referral"]
+
+
+@pytest.mark.parametrize(("term", "n"), [
+    ("00417733-9", 417733),  # leading zeros are gone once the text is a number
+    ("00417733-9", 417733.0),
+    ("+6105559876", 6105559876),
+    ("610.555.9876", 610.555),  # CAST AS REAL reads up to the second point
+    ("41773.25", 41773.25),
+    ("41773.25", 41773),
+    ("12345678901234567890", 12345678901234567890.0),  # more digits than a REAL keeps
+])
+def test_masks_number_reads_an_identifier_as_sql_does(term, n):
+    conn = sqlite3.connect(":memory:")
+    kind = "REAL" if isinstance(n, float) else "INTEGER"
+    assert conn.execute(f"SELECT CAST(? AS {kind})", (f"{term} on the form",)).fetchone()[0] == pytest.approx(n, rel=1e-15)
+    conn.close()
+    assert Scrubber([term]).masks_number(n) and Scrubber([term]).masks_number(-n)
+
+
+@pytest.mark.parametrize(("term", "n"), [
+    ("0041-7733", 41), ("0041-7733", 41.0), ("10.50 Example", 10.5), ("00000", 0), ("Testperson", 0), (".", 0), ("41773-9", 41774), ("41773-9", 41773.5),
+])
+def test_masks_number_leaves_counts_and_lab_values(term, n):
+    assert not Scrubber([term]).masks_number(n)
+
+
+def test_a_query_masks_an_identifier_with_leading_zeros_or_a_point(nfx, run):
+    path = nfx.data_root / "private" / "identities.json"
+    data = json.loads(path.read_text(encoding="utf-8"))
+    data["profiles"]["pa"].setdefault("identifiers", []).extend(["00417733-9", "610.555.9876"])
+    path.write_text(json.dumps(data), encoding="utf-8")
+    code, out, err = run(nfx.ctx, "query", "SELECT CAST('00417733-9' AS INTEGER), '00417733-9' + 0, CAST('610.555.9876' AS REAL)")
+    assert code == 0, err
+    assert out.splitlines()[1].split("	") == ["[redacted]"] * 3
 
 
 @pytest.mark.parametrize(("sql", "want"), [
@@ -426,6 +466,9 @@ def test_agents_never_read_what_the_owner_typed_in_the_log(lfx, run):
         assert not typed & set(query.READABLE[table]), table
         code, out, err = run(lfx.ctx, "query", f"SELECT * FROM {table}")
         assert code == 0 and "quillfeather" not in (out + err).lower(), table
+        for col in sorted(typed):  # nor through a join, which the authorizer isn't asked about
+            code, out, err = run(lfx.ctx, "query", f"SELECT {col} FROM {table} FULL JOIN (SELECT NULL AS {col} WHERE 0) x USING ({col})")
+            assert code == 0 and not "".join(out.splitlines()[1:]).strip(), (table, col, err)
     conn.close()
 
 
@@ -448,3 +491,72 @@ def test_every_log_column_is_readable_or_left_out_by_name(lfx):
         assert cols - set(query.READABLE[table]) == left_out[table], table
         assert set(query.READABLE[table]) <= cols, table
     conn.close()
+
+
+# ---- the query runs on a copy that holds only what agents may read -------------------------------
+
+@pytest.mark.parametrize(("table", "col"), [
+    ("events", "payload"), ("documents", "clinician"), ("documents", "facility"), ("documents", "sha256"), ("follow_ups", "reason"),
+])
+@pytest.mark.parametrize("join", ["FULL", "LEFT", "INNER", "NATURAL FULL"])
+def test_a_join_on_a_column_left_out_reads_nothing(qfx, run, table, col, join):
+    """SQLite never asks the authorizer about a column named in USING."""
+    using = "" if join.startswith("NATURAL") else f"USING ({col})"
+    code, out, err = run(qfx.ctx, "query", f"SELECT {col} FROM {table} {join} JOIN (SELECT NULL AS {col} WHERE 0) x {using}")
+    assert code == 0, err
+    assert not [line for line in out.splitlines()[1:] if line.strip()]
+
+
+def test_a_join_cannot_probe_a_column_left_out(qfx, run):
+    code, out, err = run(qfx.ctx, "query", f"SELECT count(*) FROM documents JOIN (SELECT '{CLINICIAN}' AS clinician) x USING (clinician)")
+    assert code == 0, err
+    assert out.splitlines()[1] == "0"
+
+
+@pytest.mark.parametrize(("table", "col"), [("hypotheses", "confidence_statement"), ("exclusions", "reason"), ("row_keys", "key")])
+def test_a_join_cannot_read_a_table_that_is_not_listed(qfx, run, table, col):
+    assert table not in query.READABLE
+    code, out, _ = run(qfx.ctx, "query", f"SELECT {col} FROM {table} FULL JOIN (SELECT NULL AS {col} WHERE 0) x USING ({col})")
+    assert code == 2 and out == ""
+
+
+def test_a_join_on_the_schema_table_shows_only_the_copys_own_tables(qfx, run):
+    sql = "SELECT sql FROM sqlite_master FULL JOIN (SELECT NULL AS sql WHERE 0) x USING (sql)"
+    code, out, err = run(qfx.ctx, "query", f"{sql} -- events")
+    assert code == 0, err
+    assert len(out.splitlines()) == 2 and out.splitlines()[1].startswith("CREATE TABLE events")
+
+
+def test_the_copy_holds_the_same_rows_and_types(qfx):
+    """With nothing to scrub, every readable column reads as it does in the cache (the note's text has an SSN shape)."""
+    cache = sqlite3.connect(qfx.ctx.cache_db)
+    for table, readable in query.READABLE.items():
+        cols = [r[1] for r in cache.execute(f"PRAGMA table_info({table})") if "*" in readable or r[1] in readable]
+        copy = query.open_copy(qfx.ctx.cache_db, f"SELECT * FROM {table.upper()}", Scrubber([]))
+        sql = ", ".join(f"{c}, typeof({c})" for c in cols if (table, c) not in {("notes", "text")})
+        assert copy.execute(f"SELECT {sql} FROM {table}").fetchall() == cache.execute(f"SELECT {sql} FROM {table}").fetchall(), table
+        copy.close()
+    cache.close()
+
+
+def test_rowid_still_names_the_key_column(qfx, run):
+    _, out, _ = run(qfx.ctx, "query", "SELECT rowid, id FROM lab_results ORDER BY rowid DESC")
+    rows = [line.split("	") for line in out.splitlines()[1:]]
+    assert [a for a, _b in rows] == [b for _a, b in rows] == ["3", "2", "1"]
+
+
+def test_a_query_that_sorts_without_end_stops_in_memory(tmp_path):
+    """In its own process: SQLite's heap limit can only be lowered, and it holds for the process."""
+    code = (
+        "import sys; from pathlib import Path; from diagnoser import query; from diagnoser.errors import UserError; from diagnoser.scrub import Scrubber\n"
+        "query.HEAP_LIMIT = 8_000_000\n"
+        "try:\n"
+        "    query.run_query(Path(sys.argv[1]), 'WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 3000000) SELECT i FROM n ORDER BY -i', Scrubber([]))\n"
+        "except UserError as exc:\n"
+        "    print(exc)\n"
+    )
+    db = tmp_path / "cache.db"
+    sqlite3.connect(db).close()
+    db.touch()
+    got = subprocess.run([sys.executable, "-c", code, str(db)], capture_output=True, text=True, timeout=120)
+    assert got.stdout.strip() == query.TOO_LONG, got.stderr

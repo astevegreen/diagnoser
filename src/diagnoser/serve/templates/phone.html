@@ -18,9 +18,9 @@
 <section><p class="banner warn">No profile yet. Add one to <code>private/profiles.toml</code>, then reload this page.</p></section>
 {% else %}
 <section id="waiting">
-  <h2>Names from the phone that matched nothing</h2>
+  <h2>Names from the phone that are waiting</h2>
   {% if waiting %}
-  <p class="muted">Each item name a phone entry gave that isn't on this profile's log or its aliases, with how many entries are waiting on it. Pick the item it means to save it as an alias: the waiting entries go on the log, and the next import matches the name. Or dismiss it to set those entries aside.</p>
+  <p class="muted">Each item name a phone entry gave that isn't on this profile's log or its aliases, or whose entry doesn't fit the log, with how many entries are waiting on it. Pick the item it means to save it as an alias, or add it as a new item: the waiting entries go on the log, and the next import matches the name. Or dismiss it to set those entries aside.</p>
   {% for w in waiting %}
   <div class="maprow">
     <p><strong>{{ w.name }}</strong> <span class="muted">{{ w.count }} entr{{ 'y' if w.count == 1 else 'ies' }} waiting</span></p>
@@ -31,9 +31,19 @@
       <label>It is <select name="item_id">{% for it in items %}<option value="{{ it.item_id }}">{{ it.name_entered }}</option>{% endfor %}</select></label>
       <button type="submit">Save the alias</button>
     </form>
-    {% else %}
-    <p class="muted">This profile's log has no items yet. Add the item on the <a href="/medications?profile={{ profile }}">Medications</a> page, then come back.</p>
     {% endif %}
+    <details>
+      <summary>Add it as a new item</summary>
+      <form method="post" action="/phone/{{ profile }}">
+        <input type="hidden" name="action" value="add"><input type="hidden" name="key" value="{{ w.key }}">
+        <label>Name <input name="name" size="24" value="{{ w.name }}" required></label>
+        <label>Kind <select name="item_kind" required><option value="">pick one</option>{% for k, label in kinds.items() %}<option value="{{ k }}">{{ label }}</option>{% endfor %}</select></label>
+        <label>Form and route <input name="form_route" size="16" placeholder="tablet, by mouth"></label>
+        <label>Ingredients <input name="ingredients" size="30" placeholder="comma between; empty for a single drug"></label>
+        <button type="submit">Add the item</button>
+      </form>
+      <p class="muted">The start, dose or stop comes from the phone entries themselves.</p>
+    </details>
     {% endif %}
     <form method="post" action="/phone/{{ profile }}">
       <input type="hidden" name="action" value="dismiss"><input type="hidden" name="key" value="{{ w.key }}">
@@ -44,6 +54,31 @@
   {% endfor %}
   {% else %}
   <p class="banner ok">Nothing from the phone is waiting for this profile.</p>
+  {% endif %}
+</section>
+
+<section id="aliases">
+  <h2>Saved aliases</h2>
+  {% if aliases %}
+  <p class="muted">What each phone name means for this profile. An alias wins over a log item of the same name. A change or removal counts from the next import on; entries already on the log stay as they are.</p>
+  {% for a in aliases %}
+  <div class="maprow">
+    <p><strong>{{ a.key }}</strong> means {% if a.item_name %}{{ a.item_name }}{% else %}<span class="muted">an item that isn't on this profile's log, so it is passed over</span>{% endif %}{% if a.over %} <span class="tag warn">wins over the log item {{ a.over }}</span>{% endif %}</p>
+    {% if items %}
+    <form class="inline" method="post" action="/phone/{{ profile }}">
+      <input type="hidden" name="action" value="alias_change"><input type="hidden" name="key" value="{{ a.key }}">
+      <select name="item_id" aria-label="What {{ a.key }} means">{% for it in items %}<option value="{{ it.item_id }}"{% if it.item_id == a.item_id %} selected{% endif %}>{{ it.name_entered }}</option>{% endfor %}</select>
+      <button type="submit">Change</button>
+    </form>
+    {% endif %}
+    <form class="inline" method="post" action="/phone/{{ profile }}">
+      <input type="hidden" name="action" value="alias_remove"><input type="hidden" name="key" value="{{ a.key }}">
+      <button type="submit" class="secondary">Remove</button>
+    </form>
+  </div>
+  {% endfor %}
+  {% else %}
+  <p class="muted">No aliases saved for this profile.</p>
   {% endif %}
 </section>
 {% endif %}

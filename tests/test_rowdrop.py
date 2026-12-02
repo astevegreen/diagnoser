@@ -123,6 +123,11 @@ def test_a_refusal_is_shown_on_the_page(dfx):
     assert r.status_code == 422 and "isn&#39;t one the page listed" in r.text and _drops(dfx) == []
 
 
+def test_a_failed_drop_leaves_no_lock(dfx):
+    assert _post(dfx, D1, "drop", row=7).status_code == 422
+    assert not verifylock.lock_path(dfx.data_root).exists()
+
+
 def test_the_page_lists_every_row_and_the_timeline_links_to_it(dfx):
     page = _client(dfx).get(f"/review/pa/{D3}/rows").text
     assert "Lab results" in page and "Follow-ups" in page and "Repeat the lipid panel" in page
@@ -159,9 +164,9 @@ def test_a_closed_follow_up_cannot_be_dropped(dfx):
 
 
 def test_a_decision_made_after_a_drop_keeps_its_row(dfx):
-    """Drop A1c; a decision on TSH then names cache row 1, which is file row 2. Restoring A1c would move it, and a
+    """Decisions recorded by position (from before row keys). Drop A1c; a decision on TSH then names cache row 1, which is file row 2. Restoring A1c would move it, and a
     correction may not drop LDL (between the two) or the dropped row's place."""
-    rowdrop.act(dfx.data_root, "pa", D1, {"action": "drop", "table": "lab_results", "row": "0"}, "desktop")
+    _decide(dfx, {"kind": rowdrop.KIND, "doc_id": D1, "table": "lab_results", "row": 0, "status": "dropped"})  # by position
     run_rebuild(dfx.ctx, dfx.cfg)
     _decide(dfx, {"kind": "dedup_override", "decision": "separate", "a": {"doc_id": D1, "row": 1}, "b": {"doc_id": D3, "row": 2}})
     assert review.pinned_rows(dfx.data_root, "pa", D1) == {"lab_results": {0: [rowdrop.KIND], 2: ["dedup_override"]}}

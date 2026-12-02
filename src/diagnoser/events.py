@@ -35,6 +35,12 @@ def append(root: Path, profile: str, machine: str, event: dict) -> Path:
     return path
 
 
+def lines(text: str) -> list[str]:
+    """An event file's lines. Not `splitlines()`: that also splits inside a text holding U+2028, U+2029 or U+0085,
+    which JSON leaves as they are."""
+    return text.split("\n")
+
+
 def read(root: Path, kinds: tuple[str, ...], profile: str | None = None) -> list[tuple[str, dict]]:
     """(profile, event) for each event of these kinds in the files, in rebuild's order. Unreadable lines are skipped.
 
@@ -60,7 +66,7 @@ def read_keyed(root: Path, kinds: tuple[str, ...], profile: str | None = None) -
             text = path.read_text(encoding="utf-8")
         except (OSError, UnicodeDecodeError):
             continue  # a file Drive holds or hasn't fetched yet; rebuild reads it later
-        for seq, line in enumerate(text.splitlines(), 1):
+        for seq, line in enumerate(lines(text), 1):
             try:
                 ev = json.loads(line) if line.strip() else None
             except json.JSONDecodeError:
