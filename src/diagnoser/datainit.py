@@ -23,6 +23,7 @@ PROFILES_TEMPLATE = """\
 # emails = [""]                # verified Form responder emails for this person
 # can_log_for = ["pa"]         # profiles this person may log for (the owner: all)
 # genome_sample = ""           # this person's folder in the Genome reports folder, if any
+# garmin = true                # the owner's profile only: Garmin exports belong to it
 """
 
 SKELETONS = {
