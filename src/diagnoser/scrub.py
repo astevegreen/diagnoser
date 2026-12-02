@@ -26,6 +26,8 @@ MIN_PART = 3  # name parts shorter than this ("Al", "Jo") would mask ordinary wo
 # The shortest run the labelled-ID detector masks as an identifier ([A-Z0-9][A-Z0-9-]{3,}): a whole number with
 # fewer digits is a count or a lab value, never an identifier's leading digits (`masks_number`).
 MIN_ID_DIGITS = 4
+# The part of a text that SQL's CAST and arithmetic read as a number: sign, whole part, fraction, exponent.
+_NUMBER = re.compile(r"[+-]?([0-9]*)(?:\.([0-9]*))?(?:[eE][+-]?[0-9]+)?")
 
 DETECTORS = {
     "ssn": re.compile(r"(?<!\d)\d{3}-\d{2}-\d{4}(?!\d)"),
@@ -41,6 +43,23 @@ DETECTORS = {
 SURVIVOR_SHAPES = ("ssn", "email")
 
 
+def _number_key(n: int | float) -> str:
+    """One spelling per number, an integer and its REAL alike, to the 15 digits a REAL keeps exactly."""
+    return format(abs(float(n)), ".15g")
+
+
+def _readings(term: str) -> set[str]:
+    """The numbers (as `_number_key` spells them) SQL makes of a text starting with `term`: as INTEGER and as REAL."""
+    m = _NUMBER.match(term)
+    whole, frac = (m.group(1) or "").lstrip("0"), (m.group(2) or "").rstrip("0")
+    out = set()
+    if len(whole) >= MIN_ID_DIGITS:
+        out |= {_number_key(float(whole)), _number_key(float(m.group()))}
+    elif len((whole + frac).lstrip("0")) >= MIN_ID_DIGITS:
+        out.add(_number_key(float(m.group())))
+    return out
+
+
 class Scrubber:
     def __init__(self, strings: list[str]):
         terms = {unicodedata.normalize("NFC", s).strip() for s in strings if s and s.strip()}
@@ -48,8 +67,7 @@ class Scrubber:
         self._re = (
             re.compile("|".join(rf"(?<!\w){re.escape(t)}(?!\w)" for t in self.terms), re.IGNORECASE) if self.terms else None
         )
-        lead = (re.match(r"\d+", t) for t in self.terms)
-        self._leading_digits = {m.group() for m in lead if m and len(m.group()) >= MIN_ID_DIGITS}
+        self._numbers = {key for t in self.terms for key in _readings(t)}
 
     @classmethod
     def from_identities(cls, path: Path) -> "Scrubber":
@@ -74,11 +92,11 @@ class Scrubber:
             out = rx.sub(MASK, out)
         return out
 
-    def masks_number(self, n: int) -> bool:
-        """Whether a whole number is a known identifier's leading digits, as SQL's `CAST(x AS INTEGER)` or `x+0`
-        leaves them. Only numbers of at least `MIN_ID_DIGITS` digits: shorter ones are counts and lab values."""
-        digits = str(abs(n))
-        return len(digits) >= MIN_ID_DIGITS and digits in self._leading_digits
+    def masks_number(self, n: int | float) -> bool:
+        """Whether a number is how SQL reads a known identifier's text: `CAST(x AS INTEGER)`, `CAST(x AS REAL)` or
+        `x+0`, with leading zeros gone and a decimal point kept. Only identifiers of at least `MIN_ID_DIGITS`
+        digits (leading zeros aside) count: shorter numbers are counts and lab values."""
+        return _number_key(n) in self._numbers
 
     def survivors(self, text: str) -> list[str]:
         """The kinds of identifier left in `text` ("known", "ssn", "email"), never the matches."""
