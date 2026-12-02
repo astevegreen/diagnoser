@@ -13,8 +13,11 @@ html, body { margin: 0; padding: 0; }
 body { font: 8pt/1.2 "Segoe UI", Arial, sans-serif; color: #111; width: 190mm; }
 header { display: flex; justify-content: space-between; align-items: flex-end; border-bottom: 1.5pt solid #111; padding-bottom: 2mm; margin-bottom: 2mm; }
 header .who, header .meta { white-space: nowrap; }
-header .who span { display: inline-block; width: 50mm; border-bottom: 0.5pt solid #555; margin-right: 4mm; }
-header .meta { text-align: right; color: #333; }
+header .who { flex: none; }
+header .who span { display: inline-block; width: 45mm; border-bottom: 0.5pt solid #555; margin-right: 4mm;
+  overflow: hidden; text-overflow: ellipsis; vertical-align: bottom; }
+header .who span.dob { width: 22mm; }
+header .meta { text-align: right; color: #333; font-size: 7pt; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 section { margin: 0 0 1.8mm 0; break-inside: avoid; }
 h2 { font-size: 9pt; margin: 0 0 0.6mm 0; padding: 0.3mm 1mm; background: #e8e8e4; }
 h3 { font-size: 8pt; margin: 0.4mm 0; }
@@ -37,8 +40,8 @@ footer { color: #444; font-size: 7pt; border-top: 0.5pt solid #999; padding-top:
   {% if sec.more %}<div class="more">+{{ sec.more }} more not shown</div>{% endif %}
 {% endmacro %}
 <header>
-  <div class="who">Name: <span>&nbsp;</span> Date of birth: <span>&nbsp;</span></div>
-  <div class="meta">Prepared by the patient &middot; {{ brief.generated }} &middot; profile {{ brief.profile }}</div>
+  <div class="who">Name: <span>{{ who.name or " " }}</span> Date of birth: <span class="dob">{{ who.birth_date or " " }}</span></div>
+  <div class="meta">Prepared by the patient &middot; not medical advice &middot; {{ brief.generated }} &middot; profile {{ brief.profile }}</div>
 </header>
 
 {% set sec = s.issues %}
