@@ -183,6 +183,51 @@ def test_observation_value_kinds_ranges_and_flags():
     assert fhir.lab_result({"code": {"text": "x"}}, scrub) is None  # no value: skipped
 
 
+def _verification(kind, code):
+    return {"coding": [{"system": f"http://terminology.hl7.org/CodeSystem/{kind}", "code": code}]}
+
+
+def test_resources_recorded_by_mistake_are_not_imported(fx):
+    bundle = fhir_bundle()
+    by_id = {e["resource"]["id"]: e["resource"] for e in bundle["entry"]}
+
+    def add(source, rid, **fields):
+        bundle["entry"].append({"resource": by_id[source] | {"id": rid} | fields})
+
+    for status in ("entered-in-error", "cancelled", "registered"):
+        add("obs-ldl", f"obs-{status}", status=status, valueQuantity={"value": 612, "unit": "mg/dL"})
+    for status in ("entered-in-error", "refuted"):
+        add("cond-1", f"cond-{status}", code={"text": "Asthma"}, verificationStatus=_verification("condition-ver-status", status))
+        add("alg-1", f"alg-{status}", code={"text": "latex"}, verificationStatus=_verification("allergyintolerance-verification", status))
+    (fx.data_root / "inbox" / "mistakes.json").write_text(json.dumps(bundle), encoding="utf-8")
+    rep = fhir.run_import(fx.data_root, "desktop")
+    assert rep.rows == {"lab_results": 3, "conditions": 1, "allergies": 1, "med_mentions": 1}
+    assert rep.skipped_resources == 1 + 7  # the DiagnosticReport, and the seven above
+    doc = next(d for d in _verified(fx) if d["source_kind"] == "fhir")
+    assert [r["value_num"] for r in doc["lab_results"]] == [5.4, 112, 0.5]
+    assert [c["label"] for c in doc["conditions"]] == ["Achilles tendinitis"]
+    assert [a["substance"] for a in doc["allergies"]] == ["penicillin"]
+
+
+@pytest.mark.parametrize("status", ["final", "amended", "corrected", "preliminary", "unknown", None])
+def test_a_result_in_any_other_status_is_imported(status):
+    obs = {"status": status, "code": {"text": "Glucose"}, "valueQuantity": {"value": 88, "unit": "mg/dL"}}
+    assert fhir.lab_result(obs, Scrubber([]))["value_num"] == 88
+
+
+@pytest.mark.parametrize("status", ["confirmed", "unconfirmed", "provisional", "differential"])
+def test_a_diagnosis_or_allergy_not_called_a_mistake_is_imported(status):
+    scrub = Scrubber([])
+    assert fhir.condition({"code": {"text": "Asthma"}, "verificationStatus": _verification("condition-ver-status", status)}, scrub)
+    assert fhir.allergy({"code": {"text": "latex"}, "verificationStatus": _verification("allergyintolerance-verification", status)}, scrub)
+
+
+def test_a_verification_status_written_as_a_plain_code_is_read():
+    scrub = Scrubber([])  # the older FHIR shape: a code, not a CodeableConcept
+    assert fhir.condition({"code": {"text": "Asthma"}, "verificationStatus": "entered-in-error"}, scrub) is None
+    assert fhir.condition({"code": {"text": "Asthma"}, "verificationStatus": "confirmed"}, scrub) == {"label": "Asthma"}
+
+
 def test_condition_status_and_allergy_codes_and_severity():
     scrub = Scrubber([])
     cond = {"code": {"text": "Asthma"}, "clinicalStatus": {"coding": [{"system": "http://terminology.hl7.org/CodeSystem/condition-clinical", "code": "active"}]}}
