@@ -6,6 +6,18 @@
 <label>Onset <input name="onset" size="10" placeholder="YYYY-MM-DD, YYYY-MM or YYYY" value="{{ (i.onset or '') if i else '' }}"></label>
 <label>Notes <input name="notes" size="32" value="{{ (i.notes or '') if i else '' }}"></label>
 {%- endmacro %}
+{% macro checkin_text(t) -%}
+{% set parts = [] %}
+{% if t.severity_0_10 is not none %}{% set _ = parts.append("severity " ~ t.severity_0_10) %}{% endif %}
+{% if t.character %}{% set _ = parts.append("character: " ~ t.character) %}{% endif %}
+{% if t.stiffness_min is not none %}{% set _ = parts.append("stiffness " ~ t.stiffness_min ~ " min") %}{% endif %}
+{% if t.triggers %}{% set _ = parts.append("triggers: " ~ t.triggers) %}{% endif %}
+{% if t.relief %}{% set _ = parts.append("helped: " ~ t.relief) %}{% endif %}
+{% if t.function_note %}{% set _ = parts.append("function: " ~ t.function_note) %}{% endif %}
+{% if t.treatment %}{% set _ = parts.append("treatment: " ~ t.treatment) %}{% endif %}
+{% if t.notes %}{% set _ = parts.append(t.notes) %}{% endif %}
+{{ parts | join("; ") }}
+{%- endmacro %}
 {% block body %}
 <header>
   <p><a href="/">← Diagnoser</a></p>
@@ -83,16 +95,7 @@
         <tr><td>{{ t.ts }}</td><td>
           {% if t.kind == "change" %}<strong>{{ t.change }}</strong>{% if t.reason %}: {{ t.reason }}{% endif %}
           {% else %}check-in{% if t.source == "phone" %} (phone){% endif %}:
-            {% set parts = [] %}
-            {% if t.severity_0_10 is not none %}{% set _ = parts.append("severity " ~ t.severity_0_10) %}{% endif %}
-            {% if t.character %}{% set _ = parts.append("character: " ~ t.character) %}{% endif %}
-            {% if t.stiffness_min is not none %}{% set _ = parts.append("stiffness " ~ t.stiffness_min ~ " min") %}{% endif %}
-            {% if t.triggers %}{% set _ = parts.append("triggers: " ~ t.triggers) %}{% endif %}
-            {% if t.relief %}{% set _ = parts.append("helped: " ~ t.relief) %}{% endif %}
-            {% if t.function_note %}{% set _ = parts.append("function: " ~ t.function_note) %}{% endif %}
-            {% if t.treatment %}{% set _ = parts.append("treatment: " ~ t.treatment) %}{% endif %}
-            {% if t.notes %}{% set _ = parts.append(t.notes) %}{% endif %}
-            {{ parts | join("; ") }}
+            {{ checkin_text(t) }}
           {% endif %}</td></tr>
         {% endfor %}
       </tbody>
@@ -105,10 +108,10 @@
   {% endif %}
 </section>
 
-{% if unmatched %}
+{% if unmatched or unnamed %}
 <section id="unmatched">
   <h2>Check-ins naming no issue</h2>
-  <p class="muted">Phone check-ins whose issue matches no title on this list. Add an issue with that title and they attach to it.</p>
+  {% if unmatched %}<p class="muted">Phone check-ins whose issue matches no title on this list. Add an issue with that title and they attach to it.</p>{% endif %}
   {% for u in unmatched %}
   <form method="post" action="/issues/{{ profile }}">
     <input type="hidden" name="action" value="create"><input type="hidden" name="title" value="{{ u.name }}">
@@ -116,6 +119,13 @@
       <button type="submit" class="secondary">Add an issue with this title</button></p>
   </form>
   {% endfor %}
+  {% if unnamed %}
+  <p><strong>No issue given</strong> <span class="muted">sent from the phone with no issue picked or typed. Log each one again under its issue above.</span></p>
+  <ul>
+    {% for t in unnamed %}<li>{{ t.ts }}: {{ checkin_text(t) }}</li>
+    {% endfor %}
+  </ul>
+  {% endif %}
 </section>
 {% endif %}
 
