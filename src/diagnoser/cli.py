@@ -40,6 +40,7 @@ ALLOWLIST: dict[str, tuple[str, str]] = {
     "doc": ("M1", "one document from the cache as JSON, scrubbed"),
     "label": ("M2", "the drug label excerpt for one medication-log item, from the openFDA cache (--full for all of it), and NIH's supplement entry"),
     "context": ("M3", "the evidence for one issue, pseudonymized, as JSON, for a differential"),
+    "record-differential": ("M3", "check a differential's output against the evidence, and write it as a run"),
     "map": ("M1", "propose a LOINC code for a test name; the owner confirms it on the page"),
     "regimen": ("M2", "propose a medication-log entry for a profile; the owner confirms it on the page"),
     "brief": ("M4", "the one-page brief: render it for a profile into exports/, show it pseudonymized, or draft its questions"),
@@ -47,7 +48,7 @@ ALLOWLIST: dict[str, tuple[str, str]] = {
 }
 
 # The commands behind the encryption check, and the ones the agent-settings gate covers too (PLAN §4.5).
-READ_COMMANDS = ("query", "doc", "context", "label", "brief", "map", "regimen")
+READ_COMMANDS = ("query", "doc", "context", "label", "brief", "map", "regimen", "record-differential")
 REAL_DATA_COMMANDS = ("extract", "import", *READ_COMMANDS)
 
 
@@ -399,6 +400,22 @@ def cmd_regimen(ctx: Context, args, out: _Out) -> int:
     return EXIT_OK
 
 
+def cmd_record_differential(ctx: Context, args, out: _Out) -> int:
+    from diagnoser import differential_record
+
+    cfg = _read_gate(ctx, "record-differential", out)
+    if not (args.issue_id and args.output):
+        raise UserError("give an issue id and the output: `uv run diagnoser record-differential <issue_id> <file, or - for standard input>`")
+    run, cached = differential_record.record(ctx.cache_db, cfg.data_root, args.issue_id, differential_record.read_output(args.output), args.profile)
+    n = len(run["hypotheses"])
+    out(f"Recorded run {run['run_id']} for profile {run['profile']}: {n} hypothes{'is' if n == 1 else 'es'}, "
+        f"{run['validation']['regimen_items_reviewed']} medication item(s) reviewed, {run['validation']['reopened']} reopened, "
+        f"{run['validation']['may_match']} that may match something ruled out.")
+    if not cached:
+        out("The cache doesn't have it yet: run `uv run diagnoser rebuild`.")
+    return EXIT_OK
+
+
 def cmd_label(ctx: Context, args, out: _Out) -> int:
     from diagnoser import dsld, labels, trends
     from diagnoser.scrub import Scrubber
@@ -546,6 +563,11 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = add("context", cmd_context)
     p.add_argument("issue_id", nargs="?", help="the issue's id, as is-0123abcd")
+    p.add_argument("--profile", help="the profile token, as pa, when two profiles have an issue with that id")
+
+    p = add("record-differential", cmd_record_differential)
+    p.add_argument("issue_id", nargs="?", help="the issue's id, as is-0123abcd")
+    p.add_argument("output", nargs="?", help="the output's JSON file, or - for standard input")
     p.add_argument("--profile", help="the profile token, as pa, when two profiles have an issue with that id")
 
     p = add("brief", cmd_brief)

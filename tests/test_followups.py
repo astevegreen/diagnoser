@@ -107,6 +107,11 @@ def test_a_typed_identifier_in_the_reason_is_refused_by_kind(tfx):
     assert _events(tfx) == []
 
 
+def test_the_shape_of_an_identifier_in_the_reason_is_refused(tfx):
+    r = _client(tfx).post("/trends/pa/follow-up", data={"doc_id": LIPID, "row": "0", "status": "closed", "reason": "call 212-555-0177"}, headers=POST)
+    assert r.status_code == 422 and "(phone)" in r.text and _events(tfx) == []
+
+
 def test_closing_needs_the_right_origin(tfx):
     r = _client(tfx).post("/trends/pa/follow-up", data={"doc_id": LIPID, "row": "0", "status": "closed"}, headers={"Origin": "http://evil"})
     assert r.status_code == 403 and _events(tfx) == []

@@ -20,7 +20,8 @@ never a value.
 - **Evidence** always has a source: an item of the run's context
   (`ref_table`, `ref_id`) or a PubMed ID. `ref_id` names the item as the
   context did, so it resolves within the run's own file even after the records
-  change; `doc_id` and `page` are the cited page.
+  change; `doc_id` and `page` are the cited page. One table is outside the
+  context: `documents` names a verified document itself.
 
 **The event kinds**, each under `events/<profile>/`:
 

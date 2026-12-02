@@ -169,14 +169,18 @@ def root_owners(data_root: Path) -> dict[str, list[str]]:
     path = data_root / "private" / "profiles.toml"
     if not path.exists():
         return {}
+    owners: dict[str, list[str]] = {}
     try:
         profiles = tomllib.loads(path.read_text(encoding="utf-8")).get("profiles", {})
+        for token in sorted(profiles):
+            for r in profiles[token].get("raw_roots", []):
+                owners.setdefault(str(r), []).append(token)
     except tomllib.TOMLDecodeError:
         raise UserError("private/profiles.toml isn't valid TOML") from None
-    owners: dict[str, list[str]] = {}
-    for token in sorted(profiles):
-        for r in profiles[token].get("raw_roots", []):
-            owners.setdefault(str(r), []).append(token)
+    except UnicodeDecodeError:
+        raise UserError("private/profiles.toml isn't saved as UTF-8") from None
+    except (AttributeError, TypeError):
+        raise UserError("private/profiles.toml isn't a [profiles.<token>] table for each profile") from None
     return owners
 
 
