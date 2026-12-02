@@ -157,9 +157,16 @@ def _ingredients(form: dict, name: str) -> list[str]:
     return parts or [name]
 
 
-def new_item(form: dict) -> tuple[dict, list[str | None]]:
-    """The `regimen_item_added` event of an add form, and the text typed in it (for `_refuse_identifiers`)."""
+def new_item(root: Path, profile: str, form: dict, own_alias: str | None = None) -> tuple[dict, list[str | None]]:
+    """The `regimen_item_added` event of an add form, and the text typed in it (for `_refuse_identifiers`).
+
+    A name that is a saved phone alias is refused: the alias wins over an item's name, so what the phone logs for
+    the new item would go to the other one. `own_alias` is the alias the caller is about to point at the new item."""
+    from diagnoser import phone
+
     name = _text(form, "name", "give the item a name")
+    if phone.fold(name) != own_alias and phone._Items(root).alias(profile, name):
+        raise UserError("that name is a saved phone alias of another item; change or remove the alias on the Phone queue page first")
     kind = form.get("item_kind")
     if kind not in regimen.KINDS:
         raise UserError("pick what kind of item it is")
@@ -186,9 +193,9 @@ def _write(root: Path, log: regimen.Log, profile: str, machine: str, evs: list[d
         events.append(root, profile, machine, ev)
 
 
-def _add_events(form: dict, source: str) -> tuple[list[dict], list[str | None]]:
+def _add_events(root: Path, profile: str, form: dict, source: str) -> tuple[list[dict], list[str | None]]:
     """An add form's events (the item, and its start when a date or dose is given), and the text typed in it."""
-    added, typed = new_item(form)
+    added, typed = new_item(root, profile, form)
     evs = [added]
     dose = _dose(form)
     if (form.get("date") or "").strip() or any(v is not None for v in dose.values()):
@@ -226,7 +233,7 @@ def act(root: Path, profile: str, form: dict, machine: str, cache_db: Path | Non
     if action in ("reconcile_add", "reconcile_link", "reconcile_dismiss", "reconcile_confirm"):
         return _reconcile(root, profile, form, machine, log, cache_db)
     if action == "add":
-        evs, typed = _add_events(form, "self")
+        evs, typed = _add_events(root, profile, form, "self")
         _refuse_identifiers(root, typed)
         _write(root, log, profile, machine, evs)
         return "med_added"
@@ -294,7 +301,7 @@ def _reconcile(root: Path, profile: str, form: dict, machine: str, log: regimen.
             raise UserError("pick an item from this profile's log")
         reconcile.answer(root, profile, machine, key, "link", item_id=item_id, ts=_stamps(root, profile, 1)[0])
         return "rec_linked"
-    evs, typed = _add_events(form, "reconciled")
+    evs, typed = _add_events(root, profile, form, "reconciled")
     _refuse_identifiers(root, typed)
     _write_answer(root, log, profile, machine, key, "add", evs)
     return "rec_added"
@@ -312,7 +319,7 @@ def _confirm(root: Path, profile: str, form: dict, machine: str, log: regimen.Lo
         if item_id in log.open and not retry:
             raise UserError("that item is already being taken; change its dose or stop it above, or dismiss the proposal")
     elif mode == "add":
-        added, typed = new_item(form)
+        added, typed = new_item(root, profile, form)
         item_id = added["item_id"]
         evs.append(added)
     else:

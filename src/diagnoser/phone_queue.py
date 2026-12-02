@@ -19,8 +19,9 @@ The owner answers each name (§4.5: owner-only, so there is no CLI path):
 - **add** it as a new item, then map it as above. The item is added a second
   before the first entry waiting on the name, so each of them finds it on the
   log; they carry the start, dose or stop themselves. The alias is saved only
-  when the item gets another name, or when the name already had one. A name already on the log is refused (map to
-  that item instead), except that a retry after a write that failed part-way
+  when the item gets another name, or when the name already had one. A name
+  already on the log is refused (map to that item instead), and so is a name
+  that is an alias of another item. A retry after a write that failed part-way
   finds the item it added (`phone_name`) and writes only the rest;
 - **dismiss** it: one `phone_dismissed` event (`entries`: the queued event
   ids, and an optional `reason` the scrubber has checked; never the typed
@@ -31,7 +32,8 @@ The owner answers each name (§4.5: owner-only, so there is no CLI path):
 
 The page also lists the profile's saved aliases, each to be pointed at another
 item or removed (`phone_alias_changed`: the alias, the item it named, and the
-new one if any). Either changes what a name means from then on; entries already
+new one if any; written before the file, so a retry after a failed write
+records the change twice). Either changes what a name means from then on; entries already
 on the log stay as they are. An alias wins over a log item of the same name
 (`phone._Items.resolve`, the one rule for queued and later entries), and the
 page says where that happens.
@@ -187,7 +189,7 @@ def _second_before(ts: str) -> str:
 
 def add_item(root: Path, profile: str, key: str, form: dict, machine: str) -> str:
     """Put a new item on the log for `key`, then write the entries it resolves; returns the message key."""
-    added, typed = medications.new_item(form)
+    added, typed = medications.new_item(root, profile, form, own_alias=key)
     name = phone.fold(added["name"])
     same = [ev for _p, ev in events.read(root, (regimen.ADDED,), profile) if phone.fold(str(ev.get("name") or "")) == name]
     ours = next((ev["item_id"] for ev in same if ev.get("phone_name") == key), None)  # an earlier submit of this form got this far
@@ -197,6 +199,9 @@ def add_item(root: Path, profile: str, key: str, form: dict, machine: str) -> st
             return "phone_added"  # the same form sent twice: saved the first time, nothing more is written
         raise UserError("that name isn't waiting any more; reload the page")
     if ours is None:
+        half = [ev for _p, ev in events.read(root, (regimen.ADDED,), profile) if ev.get("phone_name") == key]
+        if half and half[-1]["item_id"] not in {p["item_id"] for p in medications.load(root, profile).periods}:
+            raise UserError(f"that phone name already added {half[-1]['name']}; pick it as what the name means instead")
         if same:
             raise UserError("an item with that name is already on this profile's log; pick it as what the phone name means instead")
         _check_name(root, row)
@@ -204,6 +209,7 @@ def add_item(root: Path, profile: str, key: str, form: dict, machine: str) -> st
         holding, batch = _batch(root, profile, key, added["item_id"])
         added |= {"ts": _second_before(min(ev["ts"] for ev in holding)), "phone_name": key}
         _fits(root, profile, [added, *batch], machine)
+        phone._alias_file(root, profile)  # refuses a broken file before anything is written
         events.append(root, profile, machine, added)
         ours = added["item_id"]
     if name != key or key in phone.load_aliases(root).get(profile, {}):  # an alias would win over the item's own name
@@ -221,15 +227,17 @@ def change_alias(root: Path, profile: str, key: str, item_id: str | None, machin
     was = phone.load_aliases(root).get(profile, {}).get(key)
     if was is None or was == item_id:
         return "unchanged"  # the same form sent twice
+    if item_id is not None:
+        _on_log(root, profile, item_id)
+        if any(r["key"] == key for r in queue(root, profile)):
+            raise UserError("entries are waiting on that name; pick its item in the list of waiting names, which saves the alias too")
+    phone._alias_file(root, profile)  # refuses a broken file before anything is written
+    # The event goes first: if the file then can't be written, a retry still finds the old alias and does both.
+    events.append(root, profile, machine, events.new(ALIAS_CHANGED, alias=key, was=was, item_id=item_id))
     if item_id is None:
         phone.remove_alias(root, profile, key)
     else:
-        _on_log(root, profile, item_id)
-        if any(r["key"] == key for r in queue(root, profile)):  # entries wait on the name: they go to the item too
-            map_name(root, profile, key, item_id, machine)
-        else:
-            phone.save_alias(root, profile, key, item_id)
-    events.append(root, profile, machine, events.new(ALIAS_CHANGED, alias=key, was=was, item_id=item_id))
+        phone.save_alias(root, profile, key, item_id)
     return "phone_alias_removed" if item_id is None else "phone_alias_changed"
 
 
