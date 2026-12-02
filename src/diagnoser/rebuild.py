@@ -15,7 +15,7 @@ import sqlite3
 import tomllib
 from pathlib import Path
 
-from diagnoser import differentials, followups, garmin, genome, issues, normalize, reconcile, regimen, regimen_propose, rowdrop, rxnorm
+from diagnoser import differentials, events, followups, garmin, genome, issues, normalize, reconcile, regimen, regimen_propose, rowdrop, rxnorm
 from diagnoser.config import Context, MachineConfig
 from diagnoser.errors import UserError
 from diagnoser.inventory import Inventory, profile_of, root_owners
@@ -168,7 +168,7 @@ def _load_events(conn: sqlite3.Connection, root: Path, ids: dict[str, int]) -> i
             continue
         profile, _month, name = rel.split("/")
         machine, day = name[:-6].rsplit("-", 3)[0], name[:-6][-10:]
-        for seq, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+        for seq, line in enumerate(events.lines(path.read_text(encoding="utf-8")), 1):
             if not line.strip():
                 continue
             try:
