@@ -190,7 +190,7 @@ These are guardrails against accidents, not a security boundary.
    uv run diagnoser rebuild
    ```
 
-7. Optional: drop FHIR bundles or a Garmin export zip into the data root's `inbox\` folder, run `uv run diagnoser import`, then `rebuild` again. A Garmin export needs `garmin = true` under its person in `profiles.toml`. A FHIR bundle must carry a name or number listed in `identities.json`. What doesn't match stays in `inbox\`, the page says why, and `backup` refuses until it is dealt with.
+7. Optional: drop FHIR bundles or a Garmin export zip into the data root's `inbox\` folder, run `uv run diagnoser import`, then `rebuild` again. A Garmin export needs `garmin = true` under its person in `profiles.toml`. A FHIR bundle must carry a name or number listed in `identities.json`. What doesn't match stays in `inbox\`, the import log in the Diagnoser folder under `.local` says why, and `backup` refuses until it is dealt with.
 8. For a visit, make the one-page brief as a PDF in `exports\`, then read it on the page before you hand it over:
 
    ```powershell
