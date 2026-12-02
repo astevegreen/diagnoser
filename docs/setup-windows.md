@@ -149,7 +149,7 @@ It asks for the key at a hidden prompt and keeps it in Windows Credential Manage
    If you use Antigravity, also run `uv run diagnoser guard --apply-global`, set **Outside of folder file access policy** to **Always Deny**, and paste the rules from `.local\guard\antigravity-app-rules.txt` into the App.
 
 2. If you use an agent, turn off its use of your data: Claude's model training (claude.ai, Settings, Data privacy controls) and Antigravity's **Enable Telemetry** (Settings, Account).
-3. Confirm the settings on the page (`uv run diagnoser serve`, **Agent data settings**). Until you do, the commands that agents read with refuse to run, and so does `brief` (step 7).
+3. Confirm the settings on the page (`uv run diagnoser serve`, **Agent data settings**). Until you do, the commands that agents read with refuse to run, and so does `brief` (step 7). If you use neither tool, tick both: there is nothing to turn off.
 
 These are guardrails against accidents, not a security boundary.
 
