@@ -30,6 +30,7 @@ Every name, number and address here is invented. The tree has:
 
 from __future__ import annotations
 
+import functools
 import json
 import unicodedata
 import zipfile
@@ -143,6 +144,26 @@ def _lab_text(name: str, mrn: str) -> str:
     return "\n".join([f"Patient: {name}", f"MRN: {mrn}", f"DOB on file. Phone {PHONE}", "", *LAB_LINES])
 
 
+def _once(make):
+    """`make(path, ...)` writes the file the first time; later calls with the same arguments repeat its bytes.
+
+    The tests build the same fixtures hundreds of times, and drawing the PDFs was most of that time.
+    """
+    made: dict[tuple, bytes] = {}
+
+    @functools.wraps(make)
+    def write(path: Path, *args, **kwargs) -> None:
+        key = (args, tuple(sorted(kwargs.items())))
+        if key in made:
+            path.write_bytes(made[key])
+        else:
+            make(path, *args, **kwargs)
+            made[key] = path.read_bytes()
+
+    return write
+
+
+@_once
 def _digital_pdf(path: Path, text: str) -> None:
     import pymupdf
 
@@ -165,6 +186,7 @@ def _page_image(text: str, dpi: int = 100):
     return pix
 
 
+@_once
 def _scan_pdf(path: Path, text: str, invisible_layer: bool) -> None:
     """A page that is only an image of text; optionally with an OCR-style invisible text layer."""
     import pymupdf
@@ -178,6 +200,7 @@ def _scan_pdf(path: Path, text: str, invisible_layer: bool) -> None:
     doc.close()
 
 
+@_once
 def _packet_pdf(path: Path, text: str) -> None:
     """Three pages, as a clinic's export often is: a digital page, a scanned page, a blank page."""
     import pymupdf
@@ -190,6 +213,7 @@ def _packet_pdf(path: Path, text: str) -> None:
     doc.close()
 
 
+@_once
 def _letterhead_pdf(path: Path, text: str) -> None:
     """Visible text printed over a full-page background image: digital, not a scan."""
     import pymupdf
@@ -202,6 +226,7 @@ def _letterhead_pdf(path: Path, text: str) -> None:
     doc.close()
 
 
+@_once
 def _ocr_under_image_pdf(path: Path, text: str) -> None:
     """OCR text drawn in the normal render mode, then hidden under the scan image."""
     import pymupdf
@@ -214,6 +239,12 @@ def _ocr_under_image_pdf(path: Path, text: str) -> None:
     doc.close()
 
 
+@_once
+def _photo(path: Path, text: str) -> None:
+    _page_image(text).save(str(path))
+
+
+@_once
 def _encrypted_pdf(path: Path, text: str) -> None:
     import pymupdf
 
@@ -503,7 +534,7 @@ def build_fixtures(base: Path, *, machine_id: str = "desktop", portable: bool = 
     _letterhead_pdf(files["letterhead"], "\n".join([f"Patient: {OWNER}", *PANEL_LINES]))
     _ocr_under_image_pdf(files["ocr_under_image"], owner_text)
     files["duplicate"].write_bytes(files["digital"].read_bytes())
-    _page_image(f"Lab slip for {SPOUSE}\nTSH 1.8 mIU/L").save(str(files["photo"]))
+    _photo(files["photo"], f"Lab slip for {SPOUSE}\nTSH 1.8 mIU/L")
     _digital_pdf(files["joint"], f"Joint visit\n{OWNER} and {SPOUSE}\nNo results.")
     _encrypted_pdf(files["encrypted"], f"Statement for {OWNER}")
     files["corrupt"].write_bytes(b"%PDF-1.7\n" + b"\x00 interrupted download " * 8)
