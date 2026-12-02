@@ -335,7 +335,7 @@ def _scrubbed(answers: dict, scrub: Scrubber) -> dict:
     """The answers with what was typed scrubbed (PLAN §4.2), before `_text` cuts a long one short."""
     out = {}
     for k, v in answers.items():
-        if k not in UNSCRUBBED and not (k == "frequency" and fold(str(v)) in FREQUENCIES):
+        if k not in UNSCRUBBED and fold(str(v)) not in (OTHER, *FREQUENCIES):  # the Form's own choices
             v = scrub(str(v) if isinstance(v, (int, float)) and not isinstance(v, bool) else v)
         out[k] = v
     return out

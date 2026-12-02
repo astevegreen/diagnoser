@@ -405,7 +405,7 @@ def test_item_names_still_match_before_they_are_scrubbed(fx):
     assert [ev["kind"] for _p, ev in _phone_events(fx)] == ["regimen_period_started", "regimen_list_confirmed", "regimen_stopped"]
 
 
-def test_a_frequency_choice_is_kept_when_a_name_is_a_word_of_it(fx):
+def test_the_forms_own_choices_are_kept_when_a_name_is_a_word_of_them(fx):
     identities = fx.data_root / "private" / "identities.json"
     data = json.loads(identities.read_text(encoding="utf-8"))
     data["profiles"]["pa"]["names"].append("Other")
@@ -414,6 +414,9 @@ def test_a_frequency_choice_is_kept_when_a_name_is_a_word_of_it(fx):
     _drop(fx, "r-001", "med_change", answers={"change": "start", "item": "Vitamin D3", "frequency": "Every other day"})
     phone.run_import(fx.data_root, "desktop")
     assert _phone_events(fx)[0][1]["frequency"] == {"every_days": 2, "text": "Every other day"}
+    _drop(fx, "r-002", answers={"issue": "Other (type it)", "other_issue": "left knee"})
+    phone.run_import(fx.data_root, "desktop")
+    assert [ev["issue"] for _p, ev in _phone_events(fx) if ev["kind"] == "checkin_logged"] == ["left knee"]
 
 
 def test_without_a_usable_list_the_response_waits_in_the_inbox(fx):
