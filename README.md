@@ -6,6 +6,8 @@ A local-first, multi-profile personal health intelligence workspace that consoli
 
 The rest of this page is the original proposal. What is built differs in places; the setup guide describes what is there.
 
+**Set it up on Windows:** [docs/setup-windows.md](docs/setup-windows.md). For personal use; not medical advice.
+
 ---
 
 ## Why This Exists
