@@ -12,6 +12,7 @@ callers pass only free-text fields (PLAN §4.2).
 
 `survivors` is the check after writing: it lists the kinds of known
 identifier or SSN or email shape left in a whole document, without the text.
+Text the owner types gets every detector (`free_text`).
 
 Without a usable list nothing can be scrubbed, so `load_identities` refuses a
 file that is missing, isn't JSON or has the wrong shape. An empty list, as
@@ -145,6 +146,15 @@ def load_identities(path: Path) -> dict:
     return data
 
 
+def refuse_proposed(root: Path, fields: dict[str, list[str | None]]) -> None:
+    """Refuse an agent's proposal when one of its texts holds an identifier or the shape of one, before it is written."""
+    scrub = Scrubber.from_identities(root / "private" / "identities.json")
+    for name, texts in fields.items():
+        left = dict.fromkeys(kind for t in texts if t for kind in scrub.survivors(t, free_text=True))
+        if left:
+            raise UserError(f"not proposed: an identifier is in the {name} ({', '.join(left)}); leave it out")
+
+
 class Scrubber:
     def __init__(self, strings: list[str]):
         terms = {unicodedata.normalize("NFC", s).strip() for s in strings if s and s.strip()}
@@ -184,8 +194,9 @@ class Scrubber:
         digits (leading zeros aside) count: shorter numbers are counts and lab values."""
         return _number_key(n) in self._numbers
 
-    def survivors(self, text: str) -> list[str]:
-        """The kinds of identifier left in `text` ("known", "ssn", "email"), never the matches."""
+    def survivors(self, text: str, free_text: bool = False) -> list[str]:
+        """The kinds of identifier left in `text` ("known", "ssn", "email"), never the matches. `free_text` looks for
+        every detector's shape: for one typed field, not for a whole record, whose values would trip the others."""
         text = unicodedata.normalize("NFC", text)
         kinds = ["known"] if self._re is not None and self._re.search(text) else []
-        return kinds + [k for k in SURVIVOR_SHAPES if DETECTORS[k].search(text)]
+        return kinds + [k for k in (DETECTORS if free_text else SURVIVOR_SHAPES) if DETECTORS[k].search(text)]

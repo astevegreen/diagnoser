@@ -118,6 +118,24 @@ def test_a_result_outside_its_printed_range_is_listed_without_a_flag(fx):
     assert "Enzyme Z" not in rows
 
 
+def test_a_range_printed_with_its_unit_still_lists_the_result(fx):
+    from diagnoser.extract import to_record
+    from diagnoser.scrub import Scrubber
+    from diagnoser.contract import Extraction
+
+    rows = [
+        {"page": 1, "analyte": "Glucose", "value": "104", "unit": "mg/dL", "ref_range": "65-99 mg/dL", "collected_at": "2025-05-01"},
+        {"page": 1, "analyte": "Enzyme P", "value": ".62", "unit": "U/L", "ref_range": "<.50", "collected_at": "2025-05-01"},
+        {"page": 1, "analyte": "Enzyme Q", "value": "0.2", "unit": "%", "ref_range": "0.0-0.4%", "collected_at": "2025-05-01"},
+    ]
+    record = to_record(Extraction.model_validate({"doc_type": "lab_report", "lab_results": rows}), Scrubber([]))
+    _verified(fx, "e000000000000001", lab_results=record["lab_results"])
+    run_rebuild(fx.ctx, fx.cfg)
+    listed = {r["name"]: (r["value"], r["flag"]) for r in _assemble(fx)["sections"]["labs"]["rows"]}
+    assert listed["Glucose"] == ("104", "out of range") and listed["Enzyme P"] == (".62", "out of range")
+    assert "Enzyme Q" not in listed
+
+
 def test_a_value_with_a_comparator_is_not_compared_with_its_range(fx):
     row = _lab("Enzyme C", 5, 10, 20) | {"value_raw": "<5", "comparator": "<"}
     _verified(fx, "e000000000000001", lab_results=[row])
@@ -345,7 +363,8 @@ def test_an_edge_timeout_kills_the_whole_process_tree(tmp_path, monkeypatch):
         def kill(self):
             self.killed = True
 
-    proc, ran = FakeProc(), []
+    proc, ran, profiles = FakeProc(), [], []
+    monkeypatch.setattr(brief, "kill_profile", profiles.append)  # a second process isn't in the first one's tree
     monkeypatch.setattr(brief.subprocess, "Popen", lambda cmd, **kw: proc)
     monkeypatch.setattr(brief.subprocess, "run", lambda cmd, **kw: ran.append(cmd))
     monkeypatch.setattr(brief.sys, "platform", "win32")
@@ -355,10 +374,25 @@ def test_an_edge_timeout_kills_the_whole_process_tree(tmp_path, monkeypatch):
         brief.html_to_pdf(html, tmp_path / "b.pdf", edge=tmp_path / "msedge.exe", timeout=5)
     assert ran == [["taskkill", "/T", "/F", "/PID", "4242"]]
     assert proc.killed
+    assert [Path(p).name.startswith("diagnoser-edge-") for p in profiles] == [True]
+
+
+def test_only_the_edge_processes_of_the_throwaway_profile_are_ended(monkeypatch):
+    ran = []
+    monkeypatch.setattr(brief.sys, "platform", "win32")
+    monkeypatch.setattr(brief.subprocess, "run", lambda cmd, **kw: ran.append((cmd, kw["env"]["DIAGNOSER_EDGE_PROFILE"])))
+    brief.kill_profile(Path("somewhere") / "diagnoser-edge-a1b2")
+    brief.kill_profile(Path("somewhere"))  # not one of ours: every other Edge window would match a broad name
+    (cmd, name), = ran
+    assert name == "diagnoser-edge-a1b2"
+    assert "Name='msedge.exe'" in cmd[-1] and "CommandLine.Contains($env:DIAGNOSER_EDGE_PROFILE)" in cmd[-1]
 
 
 def _handed_off(tmp_path, monkeypatch, steps):
-    """Edge whose first process exits 0 at once; `steps` then run one per poll, given the PDF path and the profile."""
+    """Edge whose first process exits 0 at once; `steps` then run one per poll, given the PDF path and the profile.
+    The profiles whose processes were ended are collected in `_handed_off.ended`."""
+    _handed_off.ended = []
+    monkeypatch.setattr(brief, "kill_profile", _handed_off.ended.append)
     class Gone:
         pid, returncode = 4242, 0
 
@@ -397,6 +431,7 @@ def test_the_pdf_is_awaited_when_edge_hands_off_to_another_process(tmp_path, mon
     ])
     go()
     assert seen == [True]
+    assert _handed_off.ended == []  # it left by itself
 
 
 def test_a_handed_off_browser_that_leaves_no_pdf_fails_without_the_full_wait(tmp_path, monkeypatch):
@@ -423,6 +458,14 @@ def test_a_browser_that_lingers_after_the_pdf_is_waited_for_only_briefly(tmp_pat
     ])
     go()
     assert brief.EDGE_EXIT_WAIT <= clock[0] < brief.EDGE_EXIT_WAIT + 1
+    assert len(_handed_off.ended) == 1
+
+
+def test_a_handed_off_browser_that_hangs_is_ended_at_the_timeout(tmp_path, monkeypatch):
+    go, clock = _handed_off(tmp_path, monkeypatch, [lambda pdf, prof: (prof / "lockfile").write_bytes(b"")])
+    with pytest.raises(UserError, match="didn't write"):
+        go()
+    assert 60 <= clock[0] < 61 and len(_handed_off.ended) == 1
 
 
 def test_a_pdf_still_held_open_keeps_the_clean_error(bfx, monkeypatch):

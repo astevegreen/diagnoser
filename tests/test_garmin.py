@@ -8,12 +8,13 @@ import zipfile
 import pytest
 from conftest import confirm_settings
 
-from diagnoser import garmin
+from diagnoser import fixtures, garmin
 from diagnoser.errors import UserError
 from diagnoser.fixtures import (
     ADDRESS,
     GARMIN_ACTIVITIES,
     GARMIN_DEVICE_ID,
+    GARMIN_LOAD,
     GARMIN_PROFILE_ID,
     GARMIN_USER,
     garmin_activity,
@@ -344,6 +345,17 @@ def test_hrv_and_training_load_go_to_biometrics_daily(fx):
         ("2026-12-24", "training_load_acute", 470.0, None, "garmin"),
         ("2026-12-24", "training_load_chronic", 384.0, None, "garmin"),
     ]
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+def test_the_latest_timestamp_wins_in_any_file_order(fx, tmp_path, monkeypatch, reverse):
+    """One day's two training-load entries: the later timestamp counts, wherever it stands in the file."""
+    monkeypatch.setattr(fixtures, "GARMIN_LOAD", GARMIN_LOAD[::-1] if reverse else GARMIN_LOAD)
+    _drop(fx, src=garmin_export(tmp_path / "export.zip"))
+    garmin.run_import(fx.data_root, today=TODAY)
+    conn, _ = _cache(fx)
+    rows = conn.execute("SELECT metric, value FROM biometrics_daily WHERE date = '2026-12-23' AND metric != 'hrv_overnight' ORDER BY metric")
+    assert rows.fetchall() == [("acwr", 1.2), ("training_load_acute", 455.0), ("training_load_chronic", 382.0)]
 
 
 def test_the_cache_is_deterministic(fx, tmp_path):

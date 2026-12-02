@@ -144,10 +144,11 @@ def _dose_typed(dose: dict) -> list[str | None]:
 
 
 def _refuse_identifiers(root: Path, typed: list[str | None]) -> None:
-    """Refuse a form whose typed text holds a known identifier or an SSN or email shape, before anything is written."""
+    """Refuse a form whose typed text holds a known identifier or the shape of one, before anything is written."""
     from diagnoser.scrub import Scrubber
 
-    left = Scrubber.from_identities(root / "private" / "identities.json").survivors("\n".join(t for t in typed if t))
+    scrub = Scrubber.from_identities(root / "private" / "identities.json")
+    left = dict.fromkeys(kind for t in typed if t for kind in scrub.survivors(t, free_text=True))
     if left:
         raise UserError(f"an identifier is in what you typed ({', '.join(left)}); remove it, then save")
 
