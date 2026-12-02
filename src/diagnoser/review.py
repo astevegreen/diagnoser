@@ -559,7 +559,7 @@ def append_event(root: Path, profile: str, machine: str, event: dict) -> Path:
 
 def page_png(cfg, doc_id: str, page: int) -> bytes:
     """One page of the raw document as a PNG, rendered in memory; refuses a file that changed since the inventory."""
-    import pymupdf
+    from diagnoser.pdflib import pymupdf
 
     from diagnoser.extract import locate
     from diagnoser.inventory import Inventory, sha256_file

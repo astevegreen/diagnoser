@@ -171,23 +171,28 @@ def _strip_segments(p: dict, first: str, last: str) -> list[tuple[str, str, bool
     return sorted(dotted)
 
 
-def _add_strip(fig, loinc: str, periods: list[dict], first: str, last: str) -> None:
+def plain(text: str) -> str:
+    """Text from the owner or a document, so that Plotly draws it as typed: it reads a few HTML tags, links among them."""
+    return escape(text, quote=False)
+
+
+def _add_strip(fig, loinc: str, periods: list[dict], first: str, last: str, row: int = 2) -> None:
     import plotly.graph_objects as go
 
     signal = {i.casefold() for i in SIGNALS.get(loinc, ())}
     for p in periods:
-        dose = f" {p['dose_amount']:g} {p['dose_unit'] or ''}".rstrip() if p["dose_amount"] is not None else ""
-        row = p["name_entered"]
-        hover = (f"{row}{dose}<br>from {_when(p['start_date'], p['start_precision'])} to "
+        dose = plain(f" {p['dose_amount']:g} {p['dose_unit'] or ''}".rstrip()) if p["dose_amount"] is not None else ""
+        name = plain(p["name_entered"])
+        hover = (f"{name}{dose}<br>from {_when(p['start_date'], p['start_precision'])} to "
                  f"{_when(p['stop_date'], p['stop_precision']) if p['stop_precision'] else 'now (still taken)'}")
         colour = _BAR_SIGNAL if signal & _ingredients(p) else _BAR
         for a, b, certain in _strip_segments(p, first, last):
             fig.add_trace(go.Scatter(
-                x=[a, b], y=[row, row], mode="lines" if a < b else "markers", showlegend=False, text=[hover, hover],
+                x=[a, b], y=[name, name], mode="lines" if a < b else "markers", showlegend=False, text=[hover, hover],
                 marker={"color": colour, "size": 10, "symbol": "diamond"},
                 line={"color": colour, "width": 10 if certain else 3, "dash": "solid" if certain else "dot"},
                 hovertemplate="%{text}<extra></extra>",
-            ), row=2, col=1)
+            ), row=row, col=1)
 
 
 def chart_html(loinc: str, rows: list[sqlite3.Row], periods: list[dict] = ()) -> str:
@@ -229,11 +234,16 @@ def chart_html(loinc: str, rows: list[sqlite3.Row], periods: list[dict] = ()) ->
         fig.update_xaxes(title_text="collection day", row=2, col=1)
     else:
         fig.update_layout(xaxis_title="collection day", yaxis_title=unit)
+    return page_html(fig, name)
+
+
+def page_html(fig, title: str, css: str = "") -> str:
+    """The figure as a standalone page: the library from this page's own route, and the dark theme by CSS alone."""
     page = fig.to_html(full_html=True, include_plotlyjs=False, include_mathjax=False,
                        config={"displaylogo": False, "responsive": True}, div_id="chart")
     _, src, sri = plotly_js()
-    head = (f'<head><title>{escape(name)} · Diagnoser</title><meta name="color-scheme" content="light dark">'
-            f'<style>{CHART_CSS}</style><script src="{src}" integrity="{sri}"></script>')
+    head = (f'<head><title>{escape(title)} · Diagnoser</title><meta name="color-scheme" content="light dark">'
+            f'<style>{CHART_CSS}{css}</style><script src="{src}" integrity="{sri}"></script>')
     return page.replace("<head>", head, 1)
 
 

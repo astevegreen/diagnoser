@@ -114,7 +114,7 @@ class ReadPages:
 
 def read_pages(path: Path, kinds: list[str], engine, filetype: str | None = None) -> ReadPages:
     """Every page that isn't blank: a digital page through its text layer, a scan through the local engine."""
-    import pymupdf
+    from diagnoser.pdflib import pymupdf
 
     out = ReadPages([], {}, set(), {})
     with pymupdf.open(path, filetype=filetype) as doc:  # an image opens by its sniffed format, as inventory read it
