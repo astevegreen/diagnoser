@@ -4,12 +4,13 @@ Read from the cache, for one profile: `garmin_weekly` (per ISO week and activity
 `biometrics_daily`. Nothing is written and nothing is interpreted: a pace is the time over the distance of the
 week's activities that have both, and the acute and chronic loads and their ratio are Garmin's own numbers.
 
-- **The page** (script-free) is the table: the latest `WEEKS_SHOWN` weeks, newest first, a row per type; then the
-  same weeks' HRV (the mean of the nights that have one, and how many) and the load as of the week's last day
+- **The page** (script-free) is two tables, each of its own latest `WEEKS_SHOWN` weeks with data, newest first:
+  the activities, a row per type; then the HRV (the mean of the nights that have one, and how many) and the load as of the week's last day
   that has one. A missing value is a dash, never a zero.
 - **The chart** holds every week. The three types with the most recorded time keep a colour of their own, the rest
   are "other types"; a tie goes by name, so the colours are the same on every open. Pace is drawn per type and
-  not for "other types", whose paces aren't comparable. A week without activities has no bar.
+  not for "other types", whose paces aren't comparable. A week without activities has no bar,
+  and no line crosses it.
 """
 
 from __future__ import annotations
@@ -24,6 +25,9 @@ from diagnoser.issue_timeline import _rows, dark_axes, monday
 WEEKS_SHOWN = 26
 _COLOURS = ("#338ced", "#e76624", "#00a888")  # distinct in both themes and for colour-blind readers
 _OTHER, OTHER = "#7d8fa8", "other types"
+
+_BARS = ("duration_s", "distance_m", "training_load")
+_LINES = ("hrv_overnight", "training_load_acute", "training_load_chronic")
 
 _WEEKLY = """
 SELECT w.iso_week, w.activity_type, w.activities, w.duration_s, w.distance_m, w.pace_s_per_km, w.training_load
@@ -89,14 +93,16 @@ def _wellness(by_metric: dict[str, dict[str, float]]) -> list[dict]:
 def page_model(conn: sqlite3.Connection | None, profile: str) -> dict:
     if conn is None:
         return {"cache": False}
-    rows, wellness = weekly(conn, profile), _wellness(daily(conn, profile))
+    rows, by_metric = weekly(conn, profile), daily(conn, profile)
+    wellness = _wellness(by_metric)
     names = sorted({w["iso_week"] for w in rows}, reverse=True)
     shown = set(names[:WEEKS_SHOWN])
     activities = [w | {"type": type_name(w["activity_type"]), "time": clock(w["duration_s"]), "pace": pace_text(w["pace_s_per_km"]),
                        "km": w["distance_m"] / 1000 if w["distance_m"] is not None else None}
                   for w in rows if w["iso_week"] in shown]
     return {"cache": True, "activities": activities, "wellness": wellness[:WEEKS_SHOWN], "weeks_shown": WEEKS_SHOWN,
-            "more": max(len(names), len(wellness)) > WEEKS_SHOWN, "any": bool(rows or wellness)}
+            "more": max(len(names), len(wellness)) > WEEKS_SHOWN, "any": bool(rows or wellness),
+            "chart": any(w[k] for w in rows for k in _BARS) or any(by_metric.get(m) for m in _LINES)}
 
 
 def colours(rows: list[dict]) -> dict[str, str]:
@@ -118,6 +124,16 @@ def _with_gaps(days: dict[str, float]) -> tuple[list[str], list[float | None]]:
         xs.append(day)
         ys.append(value)
     return xs, ys
+
+
+def _paced(rows: list[dict]) -> list[dict | None]:
+    """The weeks in order, with a None where one or more weeks are missing between two."""
+    out: list[dict | None] = []
+    for w in sorted(rows, key=lambda w: w["iso_week"]):
+        if out and w["monday"] - out[-1]["monday"] > timedelta(days=7):
+            out.append(None)
+        out.append(w)
+    return out
 
 
 def chart_html(conn: sqlite3.Connection, profile: str) -> str | None:
@@ -168,13 +184,14 @@ def chart_html(conn: sqlite3.Connection, profile: str) -> str | None:
     add("distance per week (km)", bars("distance_m", 1 / 1000, "km"))
     pace = []
     for t, colour in own.items():
-        paced = sorted((w for w in rows if w["activity_type"] == t and w["pace_s_per_km"] is not None), key=lambda w: w["iso_week"])
+        paced = _paced([w for w in rows if w["activity_type"] == t and w["pace_s_per_km"] is not None])
         if paced:
             name = type_name(t)
             pace.append(go.Scatter(
-                x=[mid(w) for w in paced], y=[w["pace_s_per_km"] / 60 for w in paced], mode="lines+markers", name=name, legendgroup=name,
+                x=[w and mid(w) for w in paced], y=[w and w["pace_s_per_km"] / 60 for w in paced], connectgaps=False, mode="lines+markers", name=name, legendgroup=name,
                 showlegend=first_time(name), line={"color": colour, "width": 2}, marker={"size": 8, "color": colour},
-                text=[f"{w['iso_week']}: {name} {pace_text(w['pace_s_per_km'])} per km" for w in paced], hovertemplate="%{text}<extra></extra>",
+                text=[f"{w['iso_week']}: {name} {pace_text(w['pace_s_per_km'])} per km" if w else "" for w in paced],
+                hovertemplate="%{text}<extra></extra>",
             ))
     add("pace per week (minutes per km)", pace)
     add("training load per week (Garmin)", bars("training_load", 1, "load"))

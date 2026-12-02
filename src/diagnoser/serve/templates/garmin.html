@@ -19,7 +19,7 @@
 <section><p class="muted">No Garmin data for this profile. Drop the "Export Your Data" zip in <code>inbox/</code>, then run <code>uv run diagnoser import</code> and <code>uv run diagnoser rebuild</code>.</p></section>
 {% else %}
 <section id="chart">
-  <p><a href="/trends/{{ profile }}/garmin/weekly.html" target="_blank" rel="noopener">Open the chart</a> <span class="muted">every week: time, distance, pace, HRV and load</span></p>
+  {% if chart %}<p><a href="/trends/{{ profile }}/garmin/weekly.html" target="_blank" rel="noopener">Open the chart</a> <span class="muted">every week: time, distance, pace, HRV and load</span></p>{% endif %}
   <p class="muted">Weeks run Monday to Sunday, by the local start date. A dash means the export had no value.{% if more %} The tables show the latest {{ weeks_shown }} weeks.{% endif %}</p>
 </section>
 

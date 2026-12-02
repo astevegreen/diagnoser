@@ -83,6 +83,14 @@ def test_missing_values_are_dashes_not_zeros(gfx):
     assert (a["time"], a["km"], a["pace"], a["training_load"]) == (None, None, None, None)
     text = _client(gfx).get("/garmin").text
     assert "<td>–</td>" in text and "No HRV or load" in text
+    assert "Open the chart" not in text  # it would have nothing to draw
+    assert _client(gfx).get("/trends/pa/garmin/weekly.html").status_code == 404
+
+
+def test_the_pace_line_stops_at_a_week_off(gfx):
+    rows = [w for w in _read(gfx, garmin_page.weekly, "pa") if w["activity_type"] == "running"]
+    weeks = [w and w["iso_week"] for w in garmin_page._paced(rows)]
+    assert weeks.count(None) == 1 and weeks[weeks.index(None) - 1:][:3] == ["2026-W37", None, "2026-W39"]
 
 
 @pytest.mark.parametrize("seconds, text", [(None, None), (0, "0:00"), (3599, "1:00"), (5400, "1:30"), (360000, "100:00")])
