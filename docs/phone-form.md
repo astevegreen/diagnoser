@@ -58,6 +58,6 @@ In `private/profiles.toml` (owner only), each profile lists its verified `emails
 
 ## 4. Check it
 
-Submit one check-in from each phone, each on its own Form, wait for Drive to sync, then run `uv run diagnoser import`. It reports the responses imported, queued (an item it couldn't match; the page that resolves these is still to come, see docs/follow-ups.md), already imported and quarantined. The JSON moves to `imports/phone/<yyyy-mm>/`.
+Submit one check-in from each phone, each on its own Form, wait for Drive to sync, then run `uv run diagnoser import`. It reports the responses imported, queued (an item it couldn't match, or a change that doesn't fit the medication log; the Phone queue page resolves these), already imported and quarantined. The JSON moves to `imports/phone/<yyyy-mm>/`.
 
 If a trigger ever fails, download the response Sheet as CSV as the fallback and tell Claude; nothing is lost while the Form keeps the responses.
