@@ -128,3 +128,7 @@ def test_only_the_whole_birth_date_is_masked_as_a_number():
     scrub = AgentScrubber([], ["1981-11-23"])
     assert scrub.masks_number(19811123)
     assert [n for n in (1981, 19811, 198.11, 1.9811, 198111) if scrub.masks_number(n)] == []
+
+
+def test_a_listed_number_next_to_a_birth_date_never_uncovers_the_year():
+    assert AgentScrubber(["123-1123"], ["1981-11-23"])("123 11/23/1981") == MASK
