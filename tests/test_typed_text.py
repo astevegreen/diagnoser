@@ -16,7 +16,7 @@ TYPED = {
     "email": "front.desk@example.org",
     "phone": "call 212-555-0177",
     "labelled_id": "MRN 7734120",
-    "street": "the clinic at 77 Sample Street",
+    "street": "at 77 Sample Street",
     "zip": "ZZ 00501",
 }
 
