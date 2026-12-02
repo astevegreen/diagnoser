@@ -273,15 +273,27 @@ def open_rows(cache_db: Path | None, root: Path, profile: str) -> list[dict]:
 
 
 def match_item(items: dict[str, dict], entry: dict) -> str | None:
-    """The log item a proposal names, matched as a record's mention is: by whole words, the item's own name first."""
-    words = _words(" ".join([entry.get("name") or "", *(entry.get("ingredients") or [])]))
+    """The log item a proposal names, by whole words, or None. An item matches when:
+
+    - its ingredients and the proposal's are the same products: each of the item's is in the proposal's words and,
+      when the proposal lists several, each of those names one of the item's. So a combination and a plain drug
+      it holds don't match, either way round;
+    - or its own name is in the proposal's, and isn't just one of the several ingredients listed.
+
+    The same name comes first, then an item's own name, then the most ingredients matched. A proposal that lists no
+    ingredients is read by its name alone."""
+    own = _words(entry.get("name") or "")
+    parts = [w for w in map(_words, entry.get("ingredients") or []) if w.strip()]
+    words = own + "".join(parts)
     hits = []
     for item_id, it in items.items():
         name = _words(it["name_entered"])
-        terms = [t for t in {name, *(_words(i["name"]) for i in it["rxcui_ingredients"])} if t.strip()]
-        if any(t in words for t in terms):
-            hits.append((name not in words, len(it["rxcui_ingredients"]) > 1, item_id))
-    return min(hits)[2] if hits else None
+        held = [w for w in (_words(i["name"]) for i in it["rxcui_ingredients"]) if w.strip()] or [name]
+        same_parts = all(h in words for h in held) and (len(parts) < 2 or all(any(h in p for h in held) for p in parts))
+        by_name = name in words if len(parts) < 2 else name in own and not any(name in p for p in parts)
+        if name.strip() and (name == own or by_name or same_parts):
+            hits.append((name != own, not by_name, -len(held) if same_parts else 0, item_id))
+    return min(hits)[-1] if hits else None
 
 
 def answer(root: Path, profile: str, machine: str, key: str, action: str, item_id: str | None = None,
