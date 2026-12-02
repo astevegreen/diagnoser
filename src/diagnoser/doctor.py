@@ -7,14 +7,17 @@ to `.local/logs/doctor-*.txt`, which only the owner reads.
 from __future__ import annotations
 
 import os
+import re
 import subprocess
+import tomllib
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 
 from diagnoser import gates, winsys
 from diagnoser.config import ConfigError, Context, MachineConfig
-from diagnoser.layout import check_layout, is_junk
+from diagnoser.errors import UserError
+from diagnoser.layout import PROFILE, check_layout, is_junk
 from diagnoser.paths import is_within
 
 MANUAL_CHECKLIST = [
@@ -156,6 +159,32 @@ def _check_key(checks: list[Check]) -> None:
     )
 
 
+def _check_identities(root: Path) -> Check:
+    """The scrubber's list: usable, names for every profile, and no field it would ignore. Tokens and counts only."""
+    from diagnoser.scrub import FIELDS, load_identities
+
+    title = "Scrubber list"
+    try:
+        people = load_identities(root / "private" / "identities.json")["profiles"]
+    except UserError as exc:
+        return Check("fail", title, f"{exc}. Commands that scrub refuse until then")
+    try:
+        profiles = tomllib.loads((root / "private" / "profiles.toml").read_text(encoding="utf-8")).get("profiles", {})
+    except (OSError, ValueError):
+        profiles = None
+    tokens = sorted({*people, *(profiles if isinstance(profiles, dict) else ())})
+    bare = [t if re.fullmatch(PROFILE, t) else "(not a token)" for t in tokens if not any(n.strip() for n in people.get(t, {}).get("names", []))]
+    ignored = sum(1 for person in people.values() for f in person if f not in FIELDS)
+    problems = [f"no names listed for profile {t}" for t in bare]
+    if profiles is None:
+        problems.append("private/profiles.toml can't be read, so its profiles weren't checked")
+    if not tokens:
+        problems.append("no profiles listed")
+    if ignored:
+        problems.append(f"{ignored} field(s) the scrubber doesn't know, so it ignores them (it reads {', '.join(FIELDS)})")
+    return Check("warn", title, "; ".join(problems)) if problems else Check("ok", title, f"names for {len(tokens)} profile(s)")
+
+
 def _check_data(ctx: Context, cfg: MachineConfig, checks: list[Check], details: list[str]) -> None:
     root = cfg.data_root
     rep = check_layout(root)
@@ -165,6 +194,8 @@ def _check_data(ctx: Context, cfg: MachineConfig, checks: list[Check], details: 
         status = "ok" if rep.ok and not (rep.warnings or rep.our_tmp) else ("fail" if not rep.ok else "warn")
         checks.append(Check(status, "Allowed names", rep.summary()))
         details += ["== Data root: allowed names ==", rep.details(), ""]
+
+        checks.append(_check_identities(root))
 
     # Drive mode and offline availability.
     places = [("data root", root)] + [(f"raw root {t}", p) for t, p in sorted(cfg.raw_roots.items())]

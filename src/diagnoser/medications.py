@@ -31,9 +31,13 @@ The forms:
   `source=reconciled`, then the `confirm` answer. When the proposal names an
   item already on the log, the start form on that item comes first, as a
   record's mention offers a link before a new item. A second submit of the
-  same form writes nothing; a retry after a write that failed part-way writes
-  only the missing answer (each event it wrote carries `reconciles: <key>`),
-  never a second item.
+  same form writes nothing.
+
+Adding from a mention and confirming a proposal write one batch, the answer
+last, each log event carrying `reconciles: <key>`. A retry after a write that
+failed part-way finds them and writes only the rest, never a second item: what
+the first try wrote stands, whatever the retry's fields say. A retry that names
+another item is refused, and says which item the first try went to.
 
 On every form, each typed free-text field (a name, ingredient, form, unit,
 frequency note, reason or note) is checked against `private/identities.json`
@@ -192,21 +196,54 @@ def _write(root: Path, log: regimen.Log, profile: str, machine: str, evs: list[d
         events.append(root, profile, machine, ev)
 
 
-def act(root: Path, profile: str, form: dict, machine: str, cache_db: Path | None = None, source: str = "self") -> str:
+def _add_events(root: Path, profile: str, form: dict, source: str) -> tuple[list[dict], list[str | None]]:
+    """An add form's events (the item, and its start when a date or dose is given), and the text typed in it."""
+    added, typed = new_item(root, profile, form)
+    evs = [added]
+    dose = _dose(form)
+    if (form.get("date") or "").strip() or any(v is not None for v in dose.values()):
+        day, precision = _date(form, "date", "unknown")
+        reason = _text(form, "reason")
+        evs.append(events.new(regimen.STARTED, item_id=added["item_id"], date=day, precision=precision, reason=reason, source=source, **dose))
+        typed += [reason, *_dose_typed(dose)]
+    return evs, typed
+
+
+def _write_answer(root: Path, log: regimen.Log, profile: str, machine: str, key: str, action: str, evs: list[dict]) -> None:
+    """Write the log events that answer `key`, then the answer, as one checked batch.
+
+    Each event is its own append, so a failure can leave only some of them: the ones already written for this key
+    name the item, and the retry adds the rest to it. What the owner has logged on the item since stands: then only
+    the answer is left to write."""
+    from diagnoser import reconcile
+    from diagnoser.phone import fold
+
+    written = [ev for _, ev in events.read(root, regimen.EVENT_KINDS, profile)]
+    done = [ev for ev in written if ev.get("reconciles") == key]
+    item_id = (done or evs)[0]["item_id"]
+    if done:
+        begun = log.items[item_id]["name_entered"] if item_id in log.items else item_id
+        new = evs[0]["kind"] == regimen.ADDED
+        same = fold(evs[0]["name"]) == fold(begun) and any(ev["kind"] == regimen.ADDED for ev in done) if new else evs[0]["item_id"] == item_id
+        if not same:
+            raise UserError(f"an earlier try at this question already went to {begun}; send it again for that item, "
+                            "or dismiss the question and log the rest with the forms above")
+        last = [ev for ev in written if ev.get("item_id") == item_id][-1]
+        kinds = {regimen.ADDED, *(ev["kind"] for ev in done)}
+        evs = [ev | {"item_id": item_id} for ev in evs if ev["kind"] not in kinds] if last in done else []
+    for ev in evs:
+        ev["reconciles"] = key  # the replay ignores it; a retry finds the item by it
+    _write(root, log, profile, machine, evs, after=(events.new(reconcile.ANSWERED, key=key, action=action, item_id=item_id),))
+
+
+def act(root: Path, profile: str, form: dict, machine: str, cache_db: Path | None = None) -> str:
     """Apply one form post; returns the message key. Raises UserError with a reason the page shows."""
     log = load(root, profile)
     action = form.get("action")
     if action in ("reconcile_add", "reconcile_link", "reconcile_dismiss", "reconcile_confirm"):
         return _reconcile(root, profile, form, machine, log, cache_db)
     if action == "add":
-        added, typed = new_item(root, profile, form)
-        item_id, evs = added["item_id"], [added]
-        dose = _dose(form)
-        if (form.get("date") or "").strip() or any(v is not None for v in dose.values()):
-            day, precision = _date(form, "date", "unknown")
-            reason = _text(form, "reason")
-            evs.append(events.new(regimen.STARTED, item_id=item_id, date=day, precision=precision, reason=reason, source=source, **dose))
-            typed += [reason, *_dose_typed(dose)]
+        evs, typed = _add_events(root, profile, form, "self")
         _refuse_identifiers(root, typed)
         _write(root, log, profile, machine, evs)
         return "med_added"
@@ -253,10 +290,9 @@ def _reconcile(root: Path, profile: str, form: dict, machine: str, log: regimen.
     row = next((r for r in reconcile.open_rows(cache_db, root, profile) if r["key"] == key), None)
     action = form["action"]
     if row is None:
-        if action == "reconcile_confirm" and any(
-            ev.get("key") == key and ev.get("action") == "confirm" for _, ev in events.read(root, (reconcile.ANSWERED,), profile)
-        ):
-            return "rec_confirmed"  # the same form sent twice: saved the first time, nothing more is written
+        sent = {"reconcile_confirm": ("confirm", "rec_confirmed"), "reconcile_add": ("add", "rec_added")}.get(action)
+        if sent and any(ev.get("key") == key and ev.get("action") == sent[0] for _, ev in events.read(root, (reconcile.ANSWERED,), profile)):
+            return sent[1]  # the same form sent twice: saved the first time, nothing more is written
         raise UserError("that question is no longer open; reload the page")
     if action == "reconcile_dismiss":
         reason = _text(form, "reason", "give a reason to dismiss it")
@@ -275,30 +311,22 @@ def _reconcile(root: Path, profile: str, form: dict, machine: str, log: regimen.
             raise UserError("pick an item from this profile's log")
         reconcile.answer(root, profile, machine, key, "link", item_id=item_id, ts=_stamps(root, profile, 1)[0])
         return "rec_linked"
-    act(root, profile, {**form, "action": "add"}, machine, source="reconciled")  # checks and writes the item (and its start)
-    added = load(root, profile)
-    item_id = max((k for k in added.items if k not in log.items), default=None)
-    reconcile.answer(root, profile, machine, key, "add", item_id=item_id, ts=_stamps(root, profile, 1)[0])
+    evs, typed = _add_events(root, profile, form, "reconciled")
+    _refuse_identifiers(root, typed)
+    _write_answer(root, log, profile, machine, key, "add", evs)
     return "rec_added"
 
 
 def _confirm(root: Path, profile: str, form: dict, machine: str, log: regimen.Log, key: str) -> str:
     """Write what the owner submitted from a proposal's forms (mode `add` or `start`), then the `confirm` answer."""
-    from diagnoser import reconcile
-
-    # A retry after a write that failed part-way: an event already written for this key names the item, so only the answer is
-    # left to write, never a second item. (Each event is its own append, so the batch below can't be one atomic write.)
-    done = next((ev for _, ev in events.read(root, regimen.EVENT_KINDS, profile) if ev.get("reconciles") == key), None)
-    if done is not None:
-        reconcile.answer(root, profile, machine, key, "confirm", item_id=done.get("item_id"), ts=_stamps(root, profile, 1)[0])
-        return "rec_confirmed"
+    begun = {ev["item_id"] for _, ev in events.read(root, regimen.EVENT_KINDS, profile) if ev.get("reconciles") == key}
     mode = form.get("mode")
     evs, typed = [], []
     if mode == "start":
         item_id = str(form.get("item_id") or "")
         if item_id not in log.items or log.items[item_id]["profile"] != profile:
             raise UserError("pick an item from this profile's log")
-        if item_id in log.open:
+        if item_id in log.open and item_id not in begun:
             raise UserError("that item is already being taken; change its dose or stop it above, or dismiss the proposal")
     elif mode == "add":
         added, typed = new_item(root, profile, form)
@@ -317,10 +345,7 @@ def _confirm(root: Path, profile: str, form: dict, machine: str, log: regimen.Lo
                               stop_reason=stop_reason, side_effect=form.get("side_effect") == "yes"))
         typed.append(stop_reason)
     _refuse_identifiers(root, typed)
-    for ev in evs:
-        ev["reconciles"] = key  # the replay ignores it; a retry finds the item by it
-    answer = events.new(reconcile.ANSWERED, key=key, action="confirm", item_id=item_id)
-    _write(root, log, profile, machine, evs, after=(answer,))  # checks every event before writing any, the answer last
+    _write_answer(root, log, profile, machine, key, "confirm", evs)
     return "rec_confirmed"
 
 

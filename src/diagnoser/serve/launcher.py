@@ -99,12 +99,22 @@ class Server:
         import uvicorn
 
         self.state, self.sock, self.lock, self.mode = state, sock, lock, mode
-        config = uvicorn.Config(create_app(state), access_log=False, log_level="warning", lifespan="off")
+        # "critical": uvicorn logs an error with its traceback, which can hold a path. The app logs its own (app.py).
+        config = uvicorn.Config(create_app(state), access_log=False, log_level="critical", lifespan="off")
         self.uv = uvicorn.Server(config)
+        self.failed: Exception | None = None
         state.shutdown = self.stop
 
     def stop(self) -> None:
         self.uv.should_exit = True
+
+    def _watch(self) -> None:
+        """`_after_start` in its thread: an error there stops the server, and `run` raises it to the caller."""
+        try:
+            self._after_start()
+        except Exception as exc:
+            self.failed = exc
+            self.stop()
 
     def _after_start(self) -> None:
         while not self.uv.started:
@@ -120,7 +130,7 @@ class Server:
             time.sleep(1.0)
 
     def run(self) -> None:
-        watcher = threading.Thread(target=self._after_start, daemon=True)
+        watcher = threading.Thread(target=self._watch, daemon=True)
         watcher.start()
         try:
             self.uv.run(sockets=[self.sock])
@@ -129,6 +139,8 @@ class Server:
             info = read_lock(self.lock)
             if info and info["pid"] == os.getpid() and info["port"] == self.state.port:
                 self.lock.unlink(missing_ok=True)
+        if self.failed is not None:
+            raise self.failed
 
 
 def serve(

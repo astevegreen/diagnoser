@@ -12,6 +12,10 @@ callers pass only free-text fields (PLAN §4.2).
 `survivors` is the check after writing: it lists the kinds of known
 identifier or SSN or email shape left in a whole document, without the text.
 Text the owner types gets every detector (`free_text`).
+
+Without a usable list nothing can be scrubbed, so `load_identities` refuses a
+file that is missing, isn't JSON or has the wrong shape. An empty list, as
+`init` writes it, loads; `doctor` warns about it.
 """
 
 from __future__ import annotations
@@ -20,6 +24,8 @@ import json
 import re
 import unicodedata
 from pathlib import Path
+
+from diagnoser.errors import UserError
 
 MASK = "[redacted]"
 FIELDS = ("names", "identifiers", "phones", "addresses", "emails")
@@ -61,6 +67,25 @@ def _readings(term: str) -> set[str]:
     return out
 
 
+def load_identities(path: Path) -> dict:
+    """`private/identities.json`, checked: {"profiles": {token: {field: [text, ...]}}}. Raises UserError, never quoting it."""
+    refuse = "so nothing can be scrubbed; restore it, then run `uv run diagnoser doctor`"
+    try:
+        data = json.loads(path.read_text(encoding="utf-8-sig"))  # some editors write a BOM
+    except FileNotFoundError:
+        raise UserError(f"private/identities.json is missing, {refuse}") from None
+    except (OSError, ValueError):  # JSON and UTF-8 errors are ValueErrors
+        raise UserError(f"private/identities.json can't be read, {refuse}") from None
+    people = data.get("profiles") if isinstance(data, dict) else None
+    if not isinstance(people, dict) or not all(
+        isinstance(person, dict) and all(
+            isinstance(person.get(f, []), list) and all(isinstance(s, str) for s in person.get(f, [])) for f in FIELDS)
+        for person in people.values()
+    ):
+        raise UserError(f"private/identities.json doesn't have the expected shape, {refuse}")
+    return data
+
+
 class Scrubber:
     def __init__(self, strings: list[str]):
         terms = {unicodedata.normalize("NFC", s).strip() for s in strings if s and s.strip()}
@@ -72,11 +97,10 @@ class Scrubber:
 
     @classmethod
     def from_identities(cls, path: Path) -> "Scrubber":
-        if not path.exists():
-            return cls([])
-        data = json.loads(path.read_text(encoding="utf-8"))
+        """The scrubber for the owner's list; UserError when the list can't be used (`load_identities`)."""
+        data = load_identities(path)
         strings: list[str] = []
-        for person in data.get("profiles", {}).values():
+        for person in data["profiles"].values():
             for field in FIELDS:
                 strings += person.get(field, [])
             for name in person.get("names", []):
