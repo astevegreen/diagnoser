@@ -4,7 +4,7 @@ import sqlite3
 
 import pytest
 
-from diagnoser.brief_agent import BriefScrubber
+from diagnoser.agent_scrub import AgentScrubber
 from diagnoser.fixtures import ADDRESS, MRN, MRN_2, PASSPORT, PHONE, SSN
 from diagnoser.scrub import MASK, Scrubber
 
@@ -85,4 +85,10 @@ def test_a_phone_number_is_masked_whole(term, text):
 ])
 def test_an_email_holding_a_number_is_masked_whole(text):
     assert Scrubber([*TERMS, "41-7533"])(f"to {text}.") == f"to {MASK}."
-    assert BriefScrubber([*TERMS, "41-7533"], [])(f"to {text}.") == f"to {MASK}."
+    assert AgentScrubber([*TERMS, "41-7533"], [])(f"to {text}.") == f"to {MASK}."
+
+
+def test_the_agents_check_flags_a_respelled_identifier_but_not_a_run_of_results():
+    scrub = AgentScrubber([*TERMS, "41-7533"], [])
+    assert scrub.survivors("seen as 41 7533") == ["known"]
+    assert scrub.survivors("120 135 1400") == []  # the phone shape only masks: a run of results has it too

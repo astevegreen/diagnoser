@@ -106,6 +106,17 @@ def test_identifiers_only_in_profiles_toml_fail(share):
     assert {h.path for h in share.check().hard} == {"a.md", "b.md", "c.md", "d.md", "e.md"}
 
 
+@pytest.mark.parametrize("value, found", [('"1979-04-07"', True), ('" 1979-04-07 "', True), ('"7 April 1979"', False), ("1979-04-07T00:00:00", False)])
+def test_a_birth_date_written_another_way_is_searched_or_named_as_not_checked(share, value, found):
+    toml = share.fx.data_root / "private" / "profiles.toml"
+    toml.write_text(toml.read_text(encoding="utf-8").replace("[profiles.pa]", f"[profiles.pa]\nbirth_date = {value}", 1), encoding="utf-8")
+    share.commit({"b.md": "born April 7, 1979\n"})
+    rep = share.check()
+    assert [h.path for h in rep.hard] == (["b.md"] if found else [])
+    assert any("birth date" in x for x in rep.not_checked) is not found
+    assert not any("1979" in x for x in rep.not_checked)
+
+
 def test_other_encodings_and_numbers_stored_whole_are_still_found(share):
     private = share.fx.data_root / "private"
     (private / "identities.json").write_text(
