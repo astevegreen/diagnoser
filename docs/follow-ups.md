@@ -1,6 +1,6 @@
 # Follow-ups
 
-Owner decisions and the backlog. Tick an item off, or delete it, once it is resolved. Decision lists hold only what needs the owner (scope, money, identity, accounts, deleting data, anything medical), each with a recommendation; a technical default an agent picks is recorded in its commit.
+Owner decisions and the backlog. Tick an item off, or delete it, once it is resolved. Decision lists hold only what needs the owner (scope, money, identity, accounts, deleting data, anything medical), each with a recommendation, except that a new medical question carries none; a technical default an agent picks is recorded in its commit.
 
 ## Owner decisions open
 
@@ -40,11 +40,11 @@ Decided 1 Dec 2026, the owner: "I approve all the recommendations from the decis
 
 ### From the 2 Dec 2026 autonomous run
 
-- [ ] **CI minutes** (money). The repo is private and `test` runs on `windows-latest`, whose minutes GitHub counts double against the plan. Runs added up to about 1,020 minutes from 30 Nov to 2 Dec, 16:10 UTC. An agent can't read the billing page. Options: 1. the owner looks at github.com/settings/billing first (recommended); 2. drop the run on each push to `main` (about half the minutes; two PRs merged close together would then be tested only apart); 3. leave it as it is. The runs themselves are much shorter since #94 and #99.
-- [ ] **#100 and #106 merged without the `held` label that CLAUDE.md's step 3 asks for.** In both, the reviewer still found a blocker after the first fix pass; each was fixed and the last pass was clean (#68 passed on its third look, so it may be a third case; the texts of #62 to #99 show no other), so the coordinator read the rule as "no blocker left" and turned auto-merge on. Options: 1. keep both merged and read them when convenient (recommended: reverting #106 would unmask the names in `profiles.toml` again); 2. revert one or both.
-- [ ] **When step 3's `held` applies.** Options: 1. as written: a blocker found after the first fix pass holds the PR, even if a later pass is clean (recommended); 2. only when the last pass still has a blocker. #108 is held under option 1.
-- [ ] **Merging #80** (`held`): the README's Decisions move to `docs/owner`, and its examples become generic, for a copy that can be shared. Options: 1. merge (recommended); 2. keep it held.
-- [ ] **Merging #103** (`held`): the `/differential` prompt, with PLAN §5.3's wording rules. Options: 1. read it, then merge (recommended: its wording is the owner's to judge); 2. keep it held.
+- [ ] **CI minutes** (money). The repo is private and `test` runs on `windows-latest`, whose minutes GitHub counts double against the plan. Runs added up to about 1,020 minutes from 30 Nov to 2 Dec, 16:10 UTC. An agent can't read the billing page. Approved 2 Dec 2026 (option 1), waiting on the owner's look. Options: 1. the owner looks at github.com/settings/billing first (recommended); 2. drop the run on each push to `main` (about half the minutes; two PRs merged close together would then be tested only apart); 3. leave it as it is. The runs themselves are much shorter since #94 and #99.
+- [x] **#100 and #106 merged without the `held` label that CLAUDE.md's step 3 asks for.** In both, the reviewer still found a blocker after the first fix pass; each was fixed and the last pass was clean (#68 passed on its third look, so it may be a third case; the texts of #62 to #99 show no other), so the coordinator read the rule as "no blocker left" and turned auto-merge on. Decided 2 Dec 2026 (approved recommendation): both stay merged, and the owner reads them when convenient. Reverting #106 would unmask the names in `profiles.toml` again.
+- [x] **When step 3's `held` applies.** Decided 2 Dec 2026 (approved recommendation): as written: a blocker found after the first fix pass holds the PR, even if a later pass is clean. #108 is held under it.
+- [x] **Merging #80**: the README's Decisions move to `docs/owner`, and its examples become generic, for a copy that can be shared. Decided 2 Dec 2026 (approved recommendation): merged.
+- [ ] **Merging #103** (`held`): the `/differential` prompt, with PLAN §5.3's wording rules. Approved 2 Dec 2026 (option 1), waiting on the owner to read and merge it. Options: 1. read it, then merge (recommended: its wording is the owner's to judge); 2. keep it held.
 - [ ] **Merging #108** (`held`): a listed identifier is masked in its other spellings too (separators dropped or changed, a phone number with or without the country's 1). Two review passes after the first fix found a blocker; both are fixed, but no review has run since the last one's missing test was added. Options: 1. ask for one more review, then read the trade-offs in its text and merge (recommended); 2. merge now; 3. keep it held.
 - [ ] **Clearing `context`, `doc`, `label`, `rebuild` and `record-differential` for real data** (#103), so `/differential` can run on it. Options: 1. not yet: read the prompt and the Possibilities page (#101) on fixtures first (recommended); 2. clear them in AGENTS.md now.
 - [ ] **PubMed searches from `/differential`** (#103). Options: 1. none, only papers the owner gives it (recommended, the default now: a search would carry health terms out); 2. allow them, with words the owner types.
@@ -60,7 +60,7 @@ Decided 1 Dec 2026, the owner: "I approve all the recommendations from the decis
 - [ ] **The fixtures use the same example condition as `main`'s README** (#80). Options: 1. swap it for an unrelated made-up one (recommended); 2. leave it.
 - [ ] **UTC times on imported results** (#100). A result drawn in the evening carries the next day's date in UTC, so it doesn't join its printed copy. Such pairs are listed on the Duplicates page. Options: 1. `import` converts to one time zone per profile, set in the machine config (recommended: de-dup and charts then use the local day); 2. the owner joins such pairs by hand.
 - [ ] **`<` and `>` results in the brief** (medical; #106). The brief now lists a result like ">1000" or "<0.01" when every value it allows is outside its printed range, the rule the review screen uses. #47 left such results out unless the lab had flagged them. Options: 1. keep it (the default now); 2. leave them out again (one line in `brief._outside`). No recommendation: it is medical.
-- [ ] **Units on the Garmin page** (#79). Options: 1. km and min/km (recommended, the default now: what the files hold); 2. miles and min/mile.
+- [x] **Units on the Garmin page** (#79). Decided 2 Dec 2026 (approved recommendation): km and min/km, what the files hold. The page already shows them.
 - [ ] **Units against IU** (medical). Reconciliation lists "10 units" against "10 IU" as a mismatch to answer. Options: 1. the owner names the ingredients for which the two are the same; 2. keep listing them (the default now). No recommendation: it is medical.
 
 ## Shared tooling (chore/shared-tooling, 29 Nov 2026)
@@ -134,7 +134,7 @@ What `.worktreeinclude` and the settings do, from the claude-code-guide answer (
 
 ## From M2a medication strip (30 Nov 2026)
 
-- [ ] **Highlight signal-table pairs on the strip** (PLAN §5.2, M2b). `trends.SIGNALS` (LOINC to ingredient names) colours an item's bars on that test's chart; it is empty because the curated signal table, with a source cited per entry, is medical and the owner's. Fill it from that table when M2b builds it.
+- [ ] **Highlight signal-table pairs on the strip** (PLAN §5.2, M2b). `trends.SIGNALS` (LOINC to ingredient names) colours an item's bars on that test's chart; it is empty because the curated signal table, with a source cited per entry, is medical and the owner's. Which table the owner fills: "Two signal tables", in the 2 Dec 2026 backlog below.
 
 ## From M2a regimen propose (30 Nov 2026)
 
