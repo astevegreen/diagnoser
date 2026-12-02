@@ -1,28 +1,30 @@
 """`query` and `doc`: the agents' read-only view of the cache (PLAN §4.5).
 
-- **Read-only, twice over:** the cache is opened with `mode=ro` and
-  `PRAGMA query_only`, and an authorizer allows only `SELECT` and reads of the
-  tables and columns in `READABLE`. Writes, `ATTACH`, `PRAGMA` and the schema
-  tables are refused; a column left out of `READABLE` (the facility, the
-  clinician, the file hash, an event's `payload`, a follow-up's closing
-  `reason`) reads as NULL, so `SELECT *` still works. The payload and the
-  reason carry the owner's typed text, which can name someone no identities
-  file lists; agents see each event's kind, time, profile and machine, and
-  each follow-up's status, only.
-- **No text transforms:** the scrubber sees only the final text, so SQL that
+- **A copy, not the cache:** `query` runs the agent's SQL on an in-memory copy of the tables it names. The copy
+  holds only the columns in `READABLE`; any other column (the facility, the clinician, the file hash, an event's
+  `payload`, a follow-up's closing `reason`) is there as NULL, so `SELECT *` still works. Text goes into the copy
+  already scrubbed, so no arithmetic, join or comparison can reach what the scrubber hides. The payload and the
+  reason carry the owner's typed text, which can name someone no identities file lists; agents see each event's
+  kind, time, profile and machine, and each follow-up's status, only.
+- **Read-only, twice over:** the cache is opened with `mode=ro` and `PRAGMA query_only`, and closed before the
+  agent's SQL runs. An authorizer, as a second layer, allows only `SELECT` and reads of what `READABLE` lists.
+  Writes, `ATTACH`, `PRAGMA` and the schema tables are refused. It can't be the only layer: SQLite never asks it
+  about a column named in `USING`.
+- **No text transforms:** the output is scrubbed too, but the scrubber sees only the final text, so SQL that
   splits, joins, encodes or rewrites text (`substr`, `group_concat(x, '')`,
   `hex`, `replace`, `char`, `printf`, the `||` operator...) would carry a name
   past it. Functions are an allowlist (`FUNCTIONS`) and `||` is refused.
 - **Bounded:** one statement, at most `MAX_ROWS` rows, and a step budget so a
-  runaway query stops instead of hanging.
+  runaway query stops instead of hanging. Sorting and temporary tables stay in memory, under `HEAP_LIMIT`
+  for the whole process, so a query can't fill the disk.
 - **Output rule:** every cell and every error passes through the scrubber
   (the profiles' known identifiers and the identifier patterns) before the
   CLI's `redact()`, so a name that slipped past extraction still isn't printed.
   SQLite's own error text quotes the query, so it is scrubbed too.
-- **Outside the threat model:** boolean and timing oracles, that is probing a
-  value with `WHERE ... LIKE 'Q%'` and reading only the row count or the time.
-  The scrubber protects what is printed, not what a query can test; the
-  columns left out of `READABLE` read as NULL, so they can't be probed.
+- **Outside the threat model:** boolean and timing oracles on text the scrubber doesn't know, that is probing a
+  value with `WHERE ... LIKE 'Q%'` and reading only the row count. Known identifiers and the columns left out
+  can't be probed, because the copy doesn't hold them. A number in a number column is copied as it is (a lab
+  value must add up) and masked only in the output, so arithmetic on it isn't caught.
 
 `doc <doc_id>` prints one document from the cache as JSON: its readable
 columns and its rows in each record table.
@@ -41,6 +43,8 @@ from diagnoser.scrub import MASK, Scrubber
 
 MAX_ROWS = 500
 STEP_BUDGET = 2_000_000  # progress-handler calls of 1000 VM steps each
+HEAP_LIMIT = 256_000_000  # bytes SQLite may hold in this process while a query runs
+TOO_LONG = "the query ran too long and was stopped"
 
 # table -> readable columns. Columns not listed read as NULL.
 READABLE: dict[str, tuple[str, ...]] = {
@@ -127,12 +131,59 @@ class _Cache(sqlite3.Connection):
     denied_function: str | None = None
 
 
-def open_cache(db: Path) -> _Cache:
+def _read_only(db: Path) -> _Cache:
     if not db.exists():
         raise UserError("there is no cache yet; run `uv run diagnoser rebuild` first")
     conn = sqlite3.connect(f"file:{db.as_posix()}?mode=ro", uri=True, factory=_Cache)
     conn.execute("PRAGMA query_only = ON")
+    return conn
 
+
+def open_cache(db: Path) -> _Cache:
+    return _guard(_read_only(db))
+
+
+def open_copy(db: Path, sql: str, scrub: Scrubber) -> _Cache:
+    """An in-memory copy of the `READABLE` tables that `sql` names: columns left out are NULL, text is scrubbed."""
+    source = _read_only(db)
+    copy = sqlite3.connect(":memory:", factory=_Cache, isolation_level=None)
+    try:
+        copy.execute("PRAGMA temp_store = MEMORY")
+        copy.execute(f"PRAGMA hard_heap_limit = {HEAP_LIMIT}")
+        named, seen = sql.lower(), {}
+
+        def clean(v):
+            if not isinstance(v, str):
+                return v
+            if v not in seen:
+                seen[v] = scrub(v)
+            return seen[v]
+
+        for table, readable in READABLE.items():
+            # A table the SQL reads is spelled in it, whatever the quoting; the rest needn't be copied.
+            info = source.execute(f"PRAGMA table_info({table})").fetchall() if table in named else []
+            if not info:
+                continue
+            # An INTEGER PRIMARY KEY column is the rowid, so `rowid` keeps its meaning on the copy.
+            lone = sum(r[5] > 0 for r in info) == 1
+            cols = [(r[1], f"{r[2]} PRIMARY KEY" if lone and r[5] and r[2].upper() == "INTEGER" else r[2]) for r in info]
+            copy.execute(f"CREATE TABLE {table} ({', '.join(f'\"{c}\" {kind}' for c, kind in cols)})")
+            fields = ", ".join(f'"{c}"' if "*" in readable or c in readable else "NULL" for c, _kind in cols)
+            copy.execute("BEGIN")
+            copy.executemany(f"INSERT INTO {table} VALUES ({', '.join('?' * len(cols))})",
+                             (tuple(clean(v) for v in row) for row in source.execute(f"SELECT {fields} FROM {table}")))
+            copy.execute("COMMIT")
+        copy.execute("PRAGMA query_only = ON")
+    except BaseException:
+        copy.close()
+        raise
+    finally:
+        source.close()
+    return _guard(copy)
+
+
+def _guard(conn: _Cache) -> _Cache:
+    """Set the authorizer and the step budget on a connection."""
     def authorize(action, arg1, arg2, db, trigger):
         got = _authorizer(action, arg1, arg2, db, trigger)
         if action == sqlite3.SQLITE_FUNCTION and got == sqlite3.SQLITE_DENY:
@@ -173,15 +224,22 @@ def run_query(db: Path, sql: str, scrub: Scrubber, limit: int = MAX_ROWS) -> tup
     limit = max(1, min(limit, MAX_ROWS))
     if _concatenates(sql):
         raise UserError("the || operator isn't allowed in a query: joined text could carry a name past the scrubber")
-    conn = open_cache(db)
+    try:
+        conn = open_copy(db, sql, scrub)
+    except MemoryError:
+        raise UserError(TOO_LONG) from None
+    except sqlite3.DatabaseError as exc:
+        raise UserError(f"the cache can't be read: {scrub(str(exc))}") from None
     try:
         try:
             cur = conn.execute(sql)
             rows = cur.fetchmany(limit + 1)
+        except MemoryError:
+            raise UserError(TOO_LONG) from None
         except (sqlite3.Warning, sqlite3.DatabaseError) as exc:
             text = str(exc)
             if conn.stopped or "interrupted" in text:
-                raise UserError("the query ran too long and was stopped") from None
+                raise UserError(TOO_LONG) from None
             if "one statement" in text:
                 raise UserError("one statement at a time") from None
             if conn.denied_function:
@@ -189,7 +247,7 @@ def run_query(db: Path, sql: str, scrub: Scrubber, limit: int = MAX_ROWS) -> tup
                     f"the function {scrub(conn.denied_function)}() isn't allowed in a query: it could rewrite text past the "
                     "scrubber. Allowed: aggregates, window, number, date and time, comparison and JSON-reading functions"
                 ) from None
-            if "not authorized" in text or "prohibited" in text:
+            if "not authorized" in text or "prohibited" in text or "no such table" in text:  # the copy has no other table
                 raise UserError("only SELECT on the cache's tables is allowed") from None
             raise UserError(f"the query failed: {scrub(text)}") from None
         names = [scrub(d[0]) for d in cur.description or []]
