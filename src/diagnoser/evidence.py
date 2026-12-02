@@ -37,8 +37,9 @@ model worked from the records as they are. Everything comes from the cache.
 - `exclusions`: the active ones, profile-wide and this issue's;
 - `signals`: the signal table's hits (the table is the owner's, and empty).
 
-The check in step 1 covers the owner's typed entries, not documents: a newly
-verified one is in the bundle after the next `rebuild`.
+The check in step 1 covers the issue, check-in, medication, red-flag and ruling
+events. Anything else (a newly verified document, a row dropped on the page, a
+mapping) is in the bundle after the next `rebuild`.
 
 **Left out:** facility, clinician, prescriber, the medication notes, and source
 file names. Every text passes the scrubber, and a number that is a known
