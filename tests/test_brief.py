@@ -1,6 +1,7 @@
 """The doctor brief (PLAN §6 M4): assembly from the cache, the HTML, the one-page PDF and the appendix."""
 
 import json
+from pathlib import Path
 
 import pymupdf
 import pytest
@@ -354,6 +355,66 @@ def test_an_edge_timeout_kills_the_whole_process_tree(tmp_path, monkeypatch):
         brief.html_to_pdf(html, tmp_path / "b.pdf", edge=tmp_path / "msedge.exe", timeout=5)
     assert ran == [["taskkill", "/T", "/F", "/PID", "4242"]]
     assert proc.killed
+
+
+def _handed_off(tmp_path, monkeypatch, steps):
+    """Edge whose first process exits 0 at once; `steps` then run one per poll, given the PDF path and the profile."""
+    class Gone:
+        pid, returncode = 4242, 0
+
+        def wait(self, timeout=None):
+            return 0
+
+    profile = []
+
+    def popen(cmd, **kw):
+        profile.append(Path(next(a for a in cmd if a.startswith("--user-data-dir=")).split("=", 1)[1]))
+        return Gone()
+
+    clock, left = [0.0], list(steps)
+
+    def sleep(seconds):
+        clock[0] += seconds
+        if left:
+            left.pop(0)(tmp_path / "b.pdf", profile[0])
+
+    monkeypatch.setattr(brief.subprocess, "Popen", popen)
+    monkeypatch.setattr(brief.time, "sleep", sleep)
+    monkeypatch.setattr(brief.time, "monotonic", lambda: clock[0])
+    html = tmp_path / "b.html"
+    html.write_text("<p>x</p>", encoding="utf-8")
+    return lambda: brief.html_to_pdf(html, tmp_path / "b.pdf", edge=tmp_path / "msedge.exe", timeout=60), clock
+
+
+def test_the_pdf_is_awaited_when_edge_hands_off_to_another_process(tmp_path, monkeypatch):
+    seen = []
+    go, _clock = _handed_off(tmp_path, monkeypatch, [
+        lambda pdf, prof: (prof / "lockfile").write_bytes(b""),
+        lambda pdf, prof: pdf.write_bytes(b"%PDF-1.4 half"),
+        lambda pdf, prof: pdf.write_bytes(b"%PDF-1.4 whole %%EOF"),
+        lambda pdf, prof: seen.append(prof.is_dir()),  # the profile stays until the browser has left it
+        lambda pdf, prof: (prof / "lockfile").unlink(),
+    ])
+    go()
+    assert seen == [True]
+
+
+def test_a_handed_off_browser_that_leaves_no_pdf_fails_without_the_full_wait(tmp_path, monkeypatch):
+    go, clock = _handed_off(tmp_path, monkeypatch, [
+        lambda pdf, prof: (prof / "lockfile").write_bytes(b""),
+        lambda pdf, prof: pdf.write_bytes(b"%PDF-1.4 half"),
+        lambda pdf, prof: (prof / "lockfile").unlink(),
+    ])
+    with pytest.raises(UserError, match="didn't write"):
+        go()
+    assert clock[0] < 5
+
+
+def test_a_handed_off_browser_that_never_starts_stops_at_the_timeout(tmp_path, monkeypatch):
+    go, clock = _handed_off(tmp_path, monkeypatch, [])
+    with pytest.raises(UserError, match="didn't write"):
+        go()
+    assert 60 <= clock[0] < 61
 
 
 def test_missing_edge_is_a_clean_error(tmp_path, monkeypatch):
