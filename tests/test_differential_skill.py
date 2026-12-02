@@ -16,7 +16,7 @@ def test_the_json_in_the_prompt_has_exactly_the_keys_the_command_takes():
     for f in (rec.validate, rec.check_review, rec.resolve, rec.check_exclusions):
         for keys in re.findall(r"_keys\(\w+, \(([^)]*)\)", inspect.getsource(f)):
             taken |= set(re.findall(r'"(\w+)"', keys))
-    assert shown | {"ref", "pmid"} == taken and len(taken) > 20
+    assert shown == taken and len(taken) > 20
 
 
 def test_the_prompt_names_every_kind_and_only_the_owner_starts_it():
