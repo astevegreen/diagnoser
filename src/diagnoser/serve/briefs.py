@@ -46,7 +46,7 @@ def page_count(path: Path) -> int | None:
     try:
         with pymupdf.open("pdf", path.read_bytes()) as doc:
             return doc.page_count
-    except (OSError, RuntimeError, ValueError):
+    except Exception:  # a damaged PDF raises MuPDF errors that derive straight from Exception
         return None
 
 
@@ -56,7 +56,7 @@ def page_png(path: Path, n: int) -> bytes | None:
     try:
         with pymupdf.open("pdf", path.read_bytes()) as doc:
             return doc[n - 1].get_pixmap(dpi=DPI).tobytes("png") if 1 <= n <= doc.page_count else None
-    except (OSError, RuntimeError, ValueError):
+    except Exception:  # a damaged PDF raises MuPDF errors that derive straight from Exception
         return None
 
 

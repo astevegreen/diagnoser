@@ -74,9 +74,11 @@ def test_the_briefs_need_the_session(page):
         assert client.get(path).status_code == 403
 
 
-def test_an_unreadable_pdf_says_so(page):
+@pytest.mark.parametrize("damage", [lambda data: b"not a pdf", lambda data: data.replace(b"/Kids", b"/Kxds")])
+def test_an_unreadable_pdf_says_so(page, damage):
     fx, client = page
-    (brief.export_dir(fx.data_root, "pa", DAY) / brief.PDF).write_bytes(b"not a pdf")
+    path = brief.export_dir(fx.data_root, "pa", DAY) / brief.PDF
+    path.write_bytes(damage(path.read_bytes()))
     r = client.get(f"/briefs/pa/{DAY}")
     assert r.status_code == 200 and "can't be read" in r.text and "<img" not in r.text
     assert client.get(f"/briefs/pa/{DAY}/page/1.png").status_code == 404
