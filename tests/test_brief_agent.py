@@ -1,0 +1,199 @@
+"""`brief show` and `brief questions`, the agents' side of the brief (PLAN §4.5, §7 Leaks)."""
+
+import json
+
+import pytest
+from conftest import confirm_settings
+from test_brief import TODAY, _ev, _fake_pdf, _lab, _log, _profiles, _verified
+
+from diagnoser import brief, brief_agent, regimen
+from diagnoser.errors import UserError
+from diagnoser.fixtures import ADDRESS, EMAIL, MRN, OWNER, PHONE, SPOUSE, SSN, write_demo_history
+from diagnoser.rebuild import run_rebuild
+
+QUESTIONS = ["Is the LDL trend worth a repeat?", "Should the vitamin D dose change?", "When is the next check due?"]
+BORN = "1979-04-17"
+BIRTH_TEXTS = ["1979-04-17", "04/17/1979", "4/17/1979", "April 17, 1979", "17 Apr 1979"]
+
+
+@pytest.fixture
+def bfx(fx):
+    write_demo_history(fx)
+    _log(fx)
+    run_rebuild(fx.ctx, fx.cfg)
+    return fx
+
+
+@pytest.fixture
+def leaky(bfx):
+    """Every free-text field the brief shows carries an identifier that slipped past earlier scrubbing, and
+    private/profiles.toml holds a printed name and birth date that identities.json doesn't list."""
+    _profiles(bfx, f'brief_name = "Zephyrine Quillfeather"\nbirth_date = {BORN}')
+    _ev(bfx, regimen.ADDED, "2026-01-02T09:00:00Z", item_id="it-00000000000000c3", name=f"{OWNER} mix", item_kind="supplement")
+    _ev(bfx, regimen.STARTED, "2026-01-02T09:01:00Z", item_id="it-00000000000000c3", date="2020", precision="year", dose_amount=1,
+        dose_unit="drop", frequency={"per_day": 1, "text": f"as {SPOUSE} says, call {PHONE}"})
+    _verified(bfx, "e000000000000001",
+              lab_results=[_lab(f"Enzyme {MRN}", 500, 30, 400)],
+              allergies=[{"substance": "Synthetic allergen", "reaction": f"seen by Zephyrine on {t}", "basis": "clinician", "page": 1}
+                         for t in BIRTH_TEXTS],
+              follow_ups=[{"page": 1, "text": f"Quillfeather of {ADDRESS}, {SSN}, {EMAIL}", "due_by": "2020-01-01"}])
+    run_rebuild(bfx.ctx, bfx.cfg)
+    import sqlite3
+
+    conn = sqlite3.connect(bfx.ctx.cache_db)
+    conn.execute("INSERT INTO issues (issue_id, profile_id, title, body_site, onset, status, source) "
+                 "VALUES ('is-1', 1, ?, 'left heel', '2025-01-10', 'active', 'page')", (f"Heel pain, {OWNER}, born {BORN}",))
+    conn.commit()
+    conn.close()
+    return bfx
+
+
+def _no_leak(fx, text):
+    low = text.lower()
+    for s in [*fx.planted, "Zephyrine", "Quillfeather", *BIRTH_TEXTS, str(fx.base), str(fx.base).replace("\\", "/")]:
+        assert s.lower() not in low, f"printed: {s!r}"
+
+
+# ---- show ----------------------------------------------------------------------------------
+
+
+def test_show_prints_the_brief_as_render_would_save_it(bfx, run, monkeypatch):
+    monkeypatch.setattr(brief, "html_to_pdf", _fake_pdf)
+    confirm_settings(bfx)
+    code, out, err = run(bfx.ctx, "brief", "show", "pa")
+    assert code == 0, err
+    shown = json.loads(out)
+    assert [r["name"] for r in shown["sections"]["labs"]["rows"]] == ["LDL cholesterol"]
+    assert not (bfx.data_root / "exports" / "pa").exists()  # show writes nothing
+    path, _ = brief.render(bfx.cfg, bfx.ctx.cache_db, "pa", shown["generated"])
+    assert json.loads((path.parent / brief.INPUT).read_text(encoding="utf-8")) == shown
+
+
+def test_show_never_prints_what_render_puts_in_the_pdf(leaky, run, monkeypatch):
+    monkeypatch.setattr(brief, "html_to_pdf", _fake_pdf)
+    confirm_settings(leaky)
+    path, _ = brief.render(leaky.cfg, leaky.ctx.cache_db, "pa", TODAY)
+    page = (path.parent / brief.HTML).read_text(encoding="utf-8")
+    for s in ("Zephyrine Quillfeather", BORN, OWNER, SPOUSE, MRN, SSN):
+        assert s in page  # the test would prove nothing if the page didn't hold them
+    for argv in (["pa"], ["pa", TODAY]):
+        code, out, err = run(leaky.ctx, "brief", "show", *argv)
+        assert code == 0, err
+        _no_leak(leaky, out + err)
+        s = json.loads(out)["sections"]
+        assert s["issues"]["rows"][0]["title"].startswith("Heel pain, [redacted]")
+        assert s["labs"]["rows"] and s["allergies"]["rows"] and s["open_loops"]["rows"]
+        labs = {r["name"]: r["value"] for r in s["labs"]["rows"]}
+        assert labs["LDL cholesterol"] == "112" and labs["Enzyme [redacted]"] == "500"  # values stay
+
+
+def test_show_masks_the_other_profiles_name_too(bfx, run):
+    (bfx.data_root / "private" / "identities.json").unlink()  # only profiles.toml knows the names now
+    _verified(bfx, "e000000000000001", follow_ups=[{"page": 1, "text": f"Ask {SPOUSE}", "due_by": "2020-01-01"}])
+    run_rebuild(bfx.ctx, bfx.cfg)
+    confirm_settings(bfx)
+    code, out, err = run(bfx.ctx, "brief", "show", "pa")
+    assert code == 0 and "Ask [redacted]" in out and "Samplewood" not in out + err
+
+
+def test_show_refuses_when_profiles_toml_cannot_be_read(bfx, run):
+    confirm_settings(bfx)
+    (bfx.data_root / "private" / "profiles.toml").write_text("[profiles.pa\n", encoding="utf-8")
+    code, out, err = run(bfx.ctx, "brief", "show", "pa")
+    assert code == 2 and not out and "can't be pseudonymized" in err
+
+
+@pytest.mark.parametrize(("argv", "says"), [
+    (["pa", "2020-01-01"], "no brief was rendered"), (["pa", "../../private"], "YYYY-MM-DD"), (["../pa"], "profile token"),
+    (["zz"], "no profile zz"), ([], "profile token"), (["pa", TODAY, "x"], "profile token"), (["pa", "--question", "Why?"], "questions` only"),
+])
+def test_show_refuses_bad_arguments(bfx, run, argv, says):
+    confirm_settings(bfx)
+    code, out, err = run(bfx.ctx, "brief", "show", *argv)
+    assert code == 2 and not out and says in err
+
+
+@pytest.mark.parametrize("text", ["{", "[]", '{"kind": "brief", "profile": "pb"}'])
+def test_show_refuses_a_saved_brief_that_is_not_one(bfx, text):
+    folder = brief.export_dir(bfx.data_root, "pa", TODAY)
+    folder.mkdir(parents=True)
+    (folder / brief.INPUT).write_text(text, encoding="utf-8")
+    with pytest.raises(UserError, match="brief.json"):
+        brief_agent.show(bfx.data_root, bfx.ctx.cache_db, "pa", TODAY)
+
+
+@pytest.mark.parametrize("argv", [["show", "pa"], ["questions", "pa", "--question", "Why?"]])
+def test_both_refuse_until_settings_are_confirmed(bfx, run, argv):
+    code, out, err = run(bfx.ctx, "brief", *argv)
+    assert code == 3 and not out and "model-training" in err
+    assert not (bfx.data_root / "exports" / "pa").exists()
+
+
+# ---- questions -------------------------------------------------------------------------------
+
+
+def _ask(qs):
+    return [a for q in qs for a in ("--question", q)]
+
+
+def test_drafted_questions_reach_the_next_brief(bfx, run, monkeypatch):
+    monkeypatch.setattr(brief, "html_to_pdf", _fake_pdf)
+    confirm_settings(bfx)
+    code, out, err = run(bfx.ctx, "brief", "questions", "pa", *_ask(QUESTIONS))
+    assert code == 0 and "Saved 3 drafted question(s) for profile pa" in out, err
+    assert not any(q in out + err for q in QUESTIONS)
+    code, out, _ = run(bfx.ctx, "brief", "show", "pa")
+    section = json.loads(out)["sections"]["questions"]
+    assert [r["text"] for r in section["rows"]] == QUESTIONS and section["placeholder"] is False
+    path, n = brief.render(bfx.cfg, bfx.ctx.cache_db, "pa", section["drafted"])
+    html = (path.parent / brief.HTML).read_text(encoding="utf-8")
+    assert n["questions"] == 3 and f"drafted {section['drafted']}" in html
+    assert [html.index(q) for q in QUESTIONS] == sorted(html.index(q) for q in QUESTIONS)
+    # The other profile's brief never takes them.
+    assert brief_agent.latest(bfx.data_root, "pb", TODAY) is None
+
+
+def test_the_newest_draft_wins_and_a_broken_one_prints_nothing(bfx):
+    for day, q in (("2026-11-01", "Old one?"), ("2026-11-20", "New one?"), ("2026-12-25", "Future one?")):
+        brief_agent.draft(bfx.data_root, bfx.ctx.cache_db, "pa", [q, *QUESTIONS], day)
+    got = brief_agent.latest(bfx.data_root, "pa", TODAY)
+    assert got == {"drafted": "2026-11-20", "questions": ["New one?", *QUESTIONS]}
+    (brief.export_dir(bfx.data_root, "pa", "2026-11-20") / brief_agent.DRAFT).write_text('{"profile": "pa", "questions": "x"}', encoding="utf-8")
+    assert brief_agent.latest(bfx.data_root, "pa", TODAY) is None
+    b = brief.current(bfx.data_root, bfx.ctx.cache_db, "pa", TODAY)
+    assert b["sections"]["questions"]["placeholder"]
+
+
+def test_a_question_is_escaped_on_the_page(bfx):
+    brief_agent.draft(bfx.data_root, bfx.ctx.cache_db, "pa", ["<script>bad()</script>?", *QUESTIONS], TODAY)
+    html = brief.render_html(brief.current(bfx.data_root, bfx.ctx.cache_db, "pa", TODAY))
+    assert "<script>" not in html and "&lt;script&gt;bad()" in html
+
+
+@pytest.mark.parametrize(("questions", "says"), [
+    ([], "3 to 5"), (QUESTIONS[:2], "3 to 5"), ([*QUESTIONS, "A?", "B?", "C?"], "3 to 5"),
+    ([*QUESTIONS, "x" * 200 + "?"], "question 4 must be"), ([*QUESTIONS, "You have a condition."], "question 4 must end"),
+    ([*QUESTIONS, QUESTIONS[0].upper()], "question 4 repeats"), ([*QUESTIONS, "Zero​width?"], "question 4 holds a control"),
+    ([*QUESTIONS, "  ? "], "question 4 must be"),
+])
+def test_the_schema_refuses(bfx, run, questions, says):
+    confirm_settings(bfx)
+    code, out, err = run(bfx.ctx, "brief", "questions", "pa", *_ask(questions))
+    assert code == 2 and not out and says in err
+    assert not (bfx.data_root / "exports" / "pa").exists()
+
+
+@pytest.mark.parametrize("bad", [OWNER, "Testperson", SPOUSE, MRN, SSN, EMAIL, ADDRESS, "(206) 555-0199", "Zephyrine", *BIRTH_TEXTS])
+def test_a_question_with_an_identifier_is_refused_unquoted(leaky, run, bad):
+    confirm_settings(leaky)
+    code, out, err = run(leaky.ctx, "brief", "questions", "pa", *_ask([*QUESTIONS, f"Is {bad} right?"]))
+    assert code == 2 and not out and "question 4 holds an identifier" in err
+    assert bad.lower() not in err.lower()
+    assert not (leaky.data_root / "exports" / "pa").exists()
+
+
+@pytest.mark.parametrize("argv", [["zz", *_ask(QUESTIONS)], _ask(QUESTIONS), ["../pa", *_ask(QUESTIONS)]])
+def test_questions_need_a_known_profile(bfx, run, argv):
+    confirm_settings(bfx)
+    code, out, err = run(bfx.ctx, "brief", "questions", *argv)
+    assert code == 2 and not out and "profile" in err
