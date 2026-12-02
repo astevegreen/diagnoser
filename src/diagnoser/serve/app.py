@@ -188,7 +188,7 @@ class ServeState:
         """The full traceback goes to `.local/logs/`, never to the console. A log that can't be written is dropped."""
         try:
             log_exception(self.ctx.logs_dir, exc)
-        except OSError:
+        except Exception:
             pass
 
     def touch(self) -> None:

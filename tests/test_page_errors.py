@@ -69,6 +69,17 @@ def test_a_failing_page_still_answers_when_the_log_cannot_be_written(fx, monkeyp
     assert _silent(capfd)
 
 
+def test_a_file_name_that_is_not_unicode_is_logged_too(fx, monkeypatch, capfd):
+    def fail(*args, **kwargs):
+        raise PermissionError(13, "locked", PLANTED + chr(0xD800))
+
+    monkeypatch.setattr(app_module, "page_model", fail)
+    _, client = _client(fx)
+    r = client.get("/")
+    assert r.status_code == 500 and _has_all(r.headers) and _silent(capfd)
+    assert len(_logs(fx)) == 1 and "planted-name" in _logs(fx)[0]
+
+
 def test_a_locked_raw_file_shows_no_path(fx, monkeypatch, capfd):
     inventory.write(fx.cfg, inventory.scan(fx.cfg).inventory)
     stage_review_demo(fx)
