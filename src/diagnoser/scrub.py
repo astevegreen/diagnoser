@@ -21,18 +21,24 @@ import unicodedata
 from pathlib import Path
 
 MASK = "[redacted]"
+_DASH = "\\-\u00ad\u2010-\u2015\u2212\ufe58\ufe63\uff0d"  # every dash, for a character class
+_SEP = rf"[\s./(){_DASH}]"  # what people put between the parts of a number
 FIELDS = ("names", "identifiers", "phones", "addresses", "emails")
 MIN_PART = 3  # name parts shorter than this ("Al", "Jo") would mask ordinary words
 # The shortest run the labelled-ID detector masks as an identifier ([A-Z0-9][A-Z0-9-]{3,}): a whole number with
 # fewer digits is a count or a lab value, never an identifier's leading digits (`masks_number`).
 MIN_ID_DIGITS = 4
+# A listed text with this many digits, or digits and letters, matches however it is broken up (`term_pattern`).
+MIN_LOOSE_DIGITS, MIN_LOOSE_CHARS = 7, 8
 # The part of a text that SQL's CAST and arithmetic read as a number: sign, whole part, fraction, exponent.
 _NUMBER = re.compile(r"[+-]?([0-9]*)(?:\.([0-9]*))?(?:[eE][+-]?[0-9]+)?")
 
 DETECTORS = {
-    "ssn": re.compile(r"(?<!\d)\d{3}-\d{2}-\d{4}(?!\d)"),
+    "ssn": re.compile(rf"(?<!\d)\d{{3}}[{_DASH}]\d{{2}}[{_DASH}]\d{{4}}(?!\d)"),
     "email": re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+"),
-    "phone": re.compile(r"(?<!\d)(?:\+?1[\s.-]?)?\(?\d{3}\)?[\s.-]\d{3}[\s.-]\d{4}(?!\d)"),
+    "phone": re.compile(
+        rf"(?<!\d)(?:\+?1[\s.{_DASH}]?)?\(?\d{{3}}(?:\)[\s.{_DASH}]?|[\s.{_DASH}])\d{{3}}[\s.{_DASH}]\d{{4}}(?!\d)|\+1\d{{10}}(?!\d)"
+    ),
     "labelled_id": re.compile(r"\b(?:MRN|Acct|Account|Member\s+ID|Policy)(?:\s*(?:No\.?|number|#))?\s*[:#]?\s*(?=[A-Z-]*\d)[A-Z0-9][A-Z0-9-]{3,}", re.IGNORECASE),
     "street": re.compile(
         r"\b\d{1,6}\s+(?:[A-Z][a-z]+\s+){1,3}(?:Street|St|Lane|Ln|Avenue|Ave|Road|Rd|Drive|Dr|Boulevard|Blvd|Court|Ct|Way|Place|Pl)\b\.?"
@@ -57,7 +63,35 @@ def _readings(term: str) -> set[str]:
         out |= {_number_key(float(whole)), _number_key(float(m.group()))}
     elif len((whole + frac).lstrip("0")) >= MIN_ID_DIGITS:
         out.add(_number_key(float(m.group())))
+    parts, digits = _parts(term)
+    if len(digits) >= MIN_LOOSE_DIGITS and "".join(parts).lstrip("+") == digits:  # its other spellings, read whole
+        whole = [digits, digits[1:]] if len(digits) == 11 and digits[0] == "1" else [digits, "1" + digits] if len(digits) == 10 else [digits]
+        out |= {_number_key(float(d)) for d in whole} | {_number_key(float(f"{d[:i]}.{d[i:]}")) for d in whole for i in range(1, len(d))}
     return out
+
+
+def _parts(term: str) -> tuple[list[str], str]:
+    """A listed text cut at its separators and where letters meet digits, and its digits alone."""
+    parts = [p for chunk in re.split(rf"{_SEP}+", term) for p in re.findall(r"\d+|\D+", chunk)]
+    return parts, "".join(re.findall(r"\d", term))
+
+
+def term_pattern(term: str) -> str:
+    """The pattern for one listed text. One with at least `MIN_ID_DIGITS` digits also matches with its separators
+    dropped or changed; a long one also with separators between any two characters. A short one keeps its own breaks, so that "12345" never matches the lab value 123.45."""
+    parts, digits = _parts(term)
+    exact = rf"(?<!\w){re.escape(term)}(?!\w)"
+    if len(digits) < MIN_ID_DIGITS:
+        return exact
+    prefix = ""
+    if len(digits) >= MIN_LOOSE_DIGITS or sum(map(str.isalnum, term)) >= MIN_LOOSE_CHARS:
+        parts = list("".join(parts))
+        if "".join(parts).lstrip("+") == digits:  # a phone number, with or without the country's 1
+            if len(digits) == 11 and digits[0] == "1":
+                parts = list(digits[1:])
+            if len(parts) == 10:
+                prefix = rf"(?:\+?1{_SEP}{{0,3}})?"
+    return rf"{exact}|(?<!\w){prefix}\(?" + rf"{_SEP}{{0,3}}".join(re.escape(p) for p in parts) + r"(?!\w)"
 
 
 class Scrubber:
@@ -65,7 +99,7 @@ class Scrubber:
         terms = {unicodedata.normalize("NFC", s).strip() for s in strings if s and s.strip()}
         self.terms = sorted(terms, key=len, reverse=True)
         self._re = (
-            re.compile("|".join(rf"(?<!\w){re.escape(t)}(?!\w)" for t in self.terms), re.IGNORECASE) if self.terms else None
+            re.compile("|".join(map(term_pattern, self.terms)), re.IGNORECASE) if self.terms else None
         )
         self._numbers = {key for t in self.terms for key in _readings(t)}
 

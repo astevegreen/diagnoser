@@ -32,7 +32,7 @@ from diagnoser import brief
 from diagnoser.errors import UserError
 from diagnoser.layout import DATE, PROFILE
 from diagnoser.paths import atomic_write_text
-from diagnoser.scrub import MASK, MIN_PART, Scrubber
+from diagnoser.scrub import MASK, MIN_PART, Scrubber, term_pattern
 
 DRAFT = "questions.json"
 MIN_QUESTIONS, MAX_QUESTIONS = 3, 5
@@ -84,7 +84,7 @@ class BriefScrubber(Scrubber):
         # One alternation, the listed texts first and whole: a name or date inside a listed email or ID must not cut it short.
         # Then the names, in any order, before their parts; a part alone would leave the short half of "Jo  Testperson".
         whole = [t for t in self.terms if re.search(r"[@\d]", t)]
-        patterns = [rf"(?<!\w){re.escape(t)}(?!\w)" for t in whole] + [r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+"]
+        patterns = [term_pattern(t) for t in whole] + [r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+"]
         patterns += [p for t in self.terms for p in _term_patterns(t)] + [p for b in born for p in _birth_patterns(b)]
         self._more = re.compile("|".join(patterns), re.IGNORECASE)
 
