@@ -17,7 +17,8 @@ Three steps, each its own function so tests can run them apart:
    - allergies, and test-confirmed negatives (profile-wide `exclusions` with
      `basis=test_result`, once that table exists);
    - open possibilities: an empty placeholder until M3;
-   - questions: an empty placeholder until `brief questions`;
+   - questions: the newest draft from `brief questions` (`brief_agent.py`), with
+     the day it was drafted; an empty placeholder without one;
    - open loops: the open follow-ups, read from `follow_ups`, less those
      closed in the event files since the last rebuild. `render` takes them
      from M5's scanner, `followups.open_loops(conn, profile, today, closed)`,
@@ -25,16 +26,22 @@ Three steps, each its own function so tests can run them apart:
      carry no free text, so the text and page are read from `follow_ups`.
      Without a hook, `assemble` reads the table itself.
 
-   Each section is capped (`LIMITS`) so the page stays one page; what is left
-   out is counted. Every row that came from a document page cites it, and the
+   Each section is capped (`LIMITS`); what is left out is counted. Every row that came from a document page cites it, and the
    cited pages are numbered A1, A2, ... in the order the brief cites them.
 2. **`render_html`** fills the Jinja template (autoescape on). The page has a
    CSP allowing no requests, and print CSS for one Letter page whose content
-   also fits A4.
+   also fits A4. A medication's name and dose wrap and are never cut off; the
+   other cells are one line, cut with an ellipsis.
 3. **`html_to_pdf`** prints it with headless Microsoft Edge, in a throwaway
    browser profile, and **`append_pages`** appends the cited original pages
    with PyMuPDF, found the way the review screen finds them (the inventory,
    the raw root, the file's hash).
+
+**One page:** wrapped doses make the page's height depend on the text, so
+`render` prints it, counts the pages, and while there are two or more prints
+again at the next step of `FITS`: smaller type first, then fewer rows, the
+medications last. A dose so long that no step holds it stays whole, on a
+second page, and the count in the summary says so.
 
 Nothing here interprets a value: the brief shows what the records and the log
 hold, and the headings are PLAN's section names. The header says "Prepared by
@@ -86,6 +93,13 @@ TITLES = {
 }
 # Rows shown per section (allergies and negatives share theirs), so the brief stays one page.
 LIMITS = {"issues": 4, "labs": 8, "medications": 10, "allergies": 5, "negatives": 5, "open_loops": 5}
+# What `render` tries in turn until the brief prints on one page: (type size in points, caps that replace `LIMITS`').
+_FEWER = {"issues": 3, "labs": 6, "allergies": 4, "negatives": 4, "open_loops": 3}
+_FEWEST = {"issues": 2, "labs": 4, "allergies": 3, "negatives": 3, "open_loops": 2}
+FITS: tuple[tuple[float, dict[str, int]], ...] = (
+    (8, {}), (7.5, {}), (7, {}), (7, _FEWER), (6.5, _FEWER), (6.5, _FEWEST),
+    (6.5, _FEWEST | {"medications": 7}), (6.5, _FEWEST | {"medications": 4}),
+)
 CHECKINS_SHOWN = 5  # the latest severities shown as an issue's trajectory
 PRIOR_SHOWN = 2  # earlier values shown beside a lab result
 # A band around the person's own baseline, for "drifting" labs (PLAN §6 M4). How wide is the
@@ -144,9 +158,9 @@ def _section(rows: list[dict], limit: int | None, available: bool = True, placeh
     return {"rows": shown, "more": len(rows) - len(shown), "available": available, "placeholder": placeholder}
 
 
-def _issues(conn: sqlite3.Connection, profile: str) -> dict:
+def _issues(conn: sqlite3.Connection, profile: str, limits: dict[str, int]) -> dict:
     if not _has_table(conn, "issues"):
-        return _section([], LIMITS["issues"], available=False)
+        return _section([], limits["issues"], available=False)
     rows = _rows(
         conn,
         """SELECT i.issue_id, i.profile_id, i.title, i.body_site, i.onset, i.status
@@ -166,7 +180,7 @@ def _issues(conn: sqlite3.Connection, profile: str) -> dict:
                 (pid, r["issue_id"], CHECKINS_SHOWN),
             ).fetchall()
             r["severities"] = [s for (s,) in reversed(got)]
-    return _section(rows, LIMITS["issues"])
+    return _section(rows, limits["issues"])
 
 
 def _flagged(flag: str | None) -> bool:
@@ -207,7 +221,7 @@ def _range(r: dict) -> str:
     return ""
 
 
-def _labs(conn: sqlite3.Connection, profile: str, cites: _Cites) -> dict:
+def _labs(conn: sqlite3.Connection, profile: str, cites: _Cites, limits: dict[str, int]) -> dict:
     rows = _rows(
         conn,
         # A result with no collection date takes its document's date, so it sorts where it belongs.
@@ -235,23 +249,23 @@ def _labs(conn: sqlite3.Connection, profile: str, cites: _Cites) -> dict:
             "prior": prior, "doc_id": last["doc_id"], "page": last["page"],
         })
     listed.sort(key=lambda x: (x["name"] or "").casefold())
-    out = _section(listed, LIMITS["labs"])
+    out = _section(listed, limits["labs"])
     for row in out["rows"]:
         row["cite"] = cites.label(row["doc_id"], row["page"])
     out["baseline_band"] = BASELINE_BAND
     return out
 
 
-def _medications(conn: sqlite3.Connection, profile: str) -> dict:
+def _medications(conn: sqlite3.Connection, profile: str, limits: dict[str, int]) -> dict:
     from diagnoser import regimen
     from diagnoser.medications import _dose_text
 
     if not _has_table(conn, "regimen_periods"):
-        return _section([], LIMITS["medications"], available=False) | {"open_reconciliation": 0}
+        return _section([], limits["medications"], available=False) | {"open_reconciliation": 0}
     current = [p for p in regimen._periods(conn, profile) if not p["stop_precision"]]
     current.sort(key=lambda p: (p["name_entered"] or "").casefold())
     rows = [{"name": p["name_entered"], "kind": p["kind"], "dose": _dose_text(p), "since": p["start_date"] or "date unknown"} for p in current]
-    out = _section(rows, LIMITS["medications"])
+    out = _section(rows, limits["medications"])
     n = 0
     if _has_table(conn, "reconciliation_items"):
         (n,) = conn.execute(
@@ -262,14 +276,14 @@ def _medications(conn: sqlite3.Connection, profile: str) -> dict:
     return out
 
 
-def _allergies(conn: sqlite3.Connection, profile: str, cites: _Cites) -> dict:
+def _allergies(conn: sqlite3.Connection, profile: str, cites: _Cites, limits: dict[str, int]) -> dict:
     rows = _rows(
         conn,
         """SELECT a.substance, a.reaction, a.severity, a.basis, a.doc_id, a.page
            FROM allergies a JOIN profiles p USING (profile_id) WHERE p.token = ? ORDER BY a.substance COLLATE NOCASE, a.id""",
         (profile,),
     )
-    out = _section(rows, LIMITS["allergies"])
+    out = _section(rows, limits["allergies"])
     negatives = []
     if _has_table(conn, "exclusions"):
         negatives = _rows(
@@ -280,7 +294,7 @@ def _allergies(conn: sqlite3.Connection, profile: str, cites: _Cites) -> dict:
                ORDER BY e.match_label COLLATE NOCASE, e.excl_id""",
             (profile,),
         )
-    neg = _section(negatives, LIMITS["negatives"], available=_has_table(conn, "exclusions"))
+    neg = _section(negatives, limits["negatives"], available=_has_table(conn, "exclusions"))
     for row in [*out["rows"], *neg["rows"]]:
         row["cite"] = cites.label(row["doc_id"], row["page"])
     out["negatives"] = neg
@@ -304,7 +318,7 @@ def open_follow_ups(conn: sqlite3.Connection, profile: str, today: str | None = 
 
 
 def _open_loops(conn: sqlite3.Connection, profile: str, today: str, closed: set[tuple[str, int]], cites: _Cites,
-                source: OpenLoops | None) -> dict:
+                source: OpenLoops | None, limits: dict[str, int]) -> dict:
     # The scanner's entries are pure data (doc_id, row, due_by, ...); the text and page come from `follow_ups`.
     detail = {(r["doc_id"], r["row"]): r for r in open_follow_ups(conn, profile)}
     rows = []
@@ -312,7 +326,7 @@ def _open_loops(conn: sqlite3.Connection, profile: str, today: str, closed: set[
         d = detail.get((r.get("doc_id"), r.get("row")), {})
         rows.append({"text": r.get("text") or d.get("text") or "", "due_by": r.get("due_by", d.get("due_by")),
                      "doc_id": r.get("doc_id"), "page": r.get("page", d.get("page"))})
-    out = _section(rows, LIMITS["open_loops"])
+    out = _section(rows, limits["open_loops"])
     for row in out["rows"]:
         row["cite"] = cites.label(row["doc_id"], row["page"])
     return out
@@ -324,23 +338,36 @@ def check_profile(profile: str) -> str:
     return profile
 
 
-def assemble(conn: sqlite3.Connection, profile: str, today: str | None = None, open_loops: OpenLoops | None = None,
-             closed: set[tuple[str, int]] = frozenset()) -> dict:
-    """The brief's content for one profile, from the cache. `open_loops` is the hook for M5's scanner;
-    `closed` names follow-ups closed in the event files since the last rebuild."""
+def require_profile(conn: sqlite3.Connection, profile: str) -> None:
     check_profile(profile)
     if conn.execute("SELECT 1 FROM profiles WHERE token = ?", (profile,)).fetchone() is None:
-        raise UserError(f"the cache has no profile {profile}; run `uv run diagnoser rebuild` if it was added since")
+        raise UserError("the cache has no profile with that token; run `uv run diagnoser rebuild` if it was added since")
+
+
+def _questions(draft: dict | None) -> dict:
+    """The drafted questions (`brief_agent.latest`), in priority order; a placeholder without a draft."""
+    if draft is None:
+        return _section([], None, placeholder=True)
+    return _section([{"text": q} for q in draft["questions"]], None) | {"drafted": draft["drafted"]}
+
+
+def assemble(conn: sqlite3.Connection, profile: str, today: str | None = None, open_loops: OpenLoops | None = None,
+             closed: set[tuple[str, int]] = frozenset(), questions: dict | None = None, limits: dict[str, int] | None = None) -> dict:
+    """The brief's content for one profile, from the cache. `open_loops` is the hook for M5's scanner;
+    `closed` names follow-ups closed in the event files since the last rebuild; `questions` is the latest draft;
+    `limits` replaces some of `LIMITS`."""
+    limits = LIMITS | (limits or {})
+    require_profile(conn, profile)
     today = today or date.today().isoformat()
     cites = _Cites()
     sections = {
-        "issues": _issues(conn, profile),
-        "labs": _labs(conn, profile, cites),
-        "medications": _medications(conn, profile),
-        "allergies": _allergies(conn, profile, cites),
+        "issues": _issues(conn, profile, limits),
+        "labs": _labs(conn, profile, cites, limits),
+        "medications": _medications(conn, profile, limits),
+        "allergies": _allergies(conn, profile, cites, limits),
         "possibilities": _section([], None, placeholder=True),  # M3: hypotheses marked "considering"
-        "questions": _section([], None, placeholder=True),  # `brief questions` drafts these
-        "open_loops": _open_loops(conn, profile, today, closed, cites, open_loops),
+        "questions": _questions(questions),
+        "open_loops": _open_loops(conn, profile, today, closed, cites, open_loops, limits),
     }
     return {
         "kind": KIND,
@@ -361,6 +388,7 @@ def counts(brief: dict) -> dict[str, int]:
         "medications": len(s["medications"]["rows"]) + s["medications"]["more"],
         "allergies": len(s["allergies"]["rows"]) + s["allergies"]["more"],
         "negatives": len(s["allergies"]["negatives"]["rows"]) + s["allergies"]["negatives"]["more"],
+        "questions": len(s["questions"]["rows"]),
         "open_loops": len(s["open_loops"]["rows"]) + s["open_loops"]["more"],
         "cited": len(brief["cited"]),
     }
@@ -403,9 +431,9 @@ def identity(root: Path, profile: str) -> dict[str, str]:
     return out
 
 
-def render_html(brief: dict, who: dict[str, str] | None = None) -> str:
-    """The page. `who` (from `identity`) fills the name and date of birth; without it they are blank lines."""
-    return _env().get_template("brief.html").render(brief=brief, s=brief["sections"], who=who or {})
+def render_html(brief: dict, who: dict[str, str] | None = None, size: float = FITS[0][0]) -> str:
+    """The page, in type of `size` points. `who` (from `identity`) fills the name and date of birth; without it they are blank lines."""
+    return _env().get_template("brief.html").render(brief=brief, s=brief["sections"], who=who or {}, size=size)
 
 
 def find_edge() -> Path | None:
@@ -488,7 +516,7 @@ def html_to_pdf(html_path: Path, pdf_path: Path, edge: Path | None = None, timeo
 def _source_page(cfg, inventory, doc_id: str, page: int):
     """The raw document's file, opened as a PDF, if it is where the inventory saw it, opens without a password
     and has that page; else None. May raise on a file PyMuPDF can't convert; the caller counts that as not found."""
-    import pymupdf
+    from diagnoser.pdflib import pymupdf
 
     from diagnoser.extract import locate
     from diagnoser.inventory import sha256_file
@@ -517,7 +545,7 @@ def _source_page(cfg, inventory, doc_id: str, page: int):
 
 def append_pages(cfg, brief_pdf: bytes, cited: list[dict]) -> tuple[bytes, int, int]:
     """The brief with each cited original page appended and stamped with its label: (pdf, appended, not found)."""
-    import pymupdf
+    from diagnoser.pdflib import pymupdf
 
     from diagnoser.inventory import Inventory
 
@@ -552,39 +580,56 @@ def export_dir(root: Path, profile: str, day: str) -> Path:
     return root / "exports" / check_profile(profile) / f"{day}-{KIND}"
 
 
-def render(cfg, cache_db: Path, profile: str, today: str | None = None, open_loops: OpenLoops | None = None) -> tuple[Path, dict[str, int]]:
-    """Assemble, render and save the brief with its appendix. Returns the PDF's path and counts."""
-    import pymupdf
-
-    from diagnoser import followups
+def current(root: Path, cache_db: Path, profile: str, today: str | None = None, open_loops: OpenLoops | None = None,
+            limits: dict[str, int] | None = None) -> dict:
+    """The brief assembled now: the cache, the closures in the event files and the newest drafted questions."""
+    from diagnoser import brief_agent, followups
     from diagnoser.trends import open_cache
 
     check_profile(profile)
+    today = today or date.today().isoformat()
     open_loops = open_loops or followups.open_loops  # M5's scanner
-    closed = followups.closed_in_files(cfg.data_root, profile)
     conn = open_cache(cache_db)
     if conn is None:
         raise UserError("there is no cache yet; run `uv run diagnoser rebuild` first")
     conn.row_factory = None
     try:
-        brief = assemble(conn, profile, today, open_loops, closed)
+        closed = followups.closed_in_files(root, profile, conn)
+        return assemble(conn, profile, today, open_loops, closed, brief_agent.latest(root, profile, today), limits)
     finally:
         conn.close()
-    folder = export_dir(cfg.data_root, profile, brief["generated"])
-    folder.mkdir(parents=True, exist_ok=True)
-    atomic_write_text(folder / INPUT, json.dumps(brief, indent=2, sort_keys=True, ensure_ascii=False) + "\n")
-    atomic_write_text(folder / HTML, render_html(brief, identity(cfg.data_root, profile)))  # brief.json stays without them
-    page_pdf = tmp_name(folder / PDF)
+
+
+def _printed(html_path: Path) -> bytes:
+    """The HTML file printed to PDF by Edge, as bytes; the working file is removed."""
+    page_pdf = tmp_name(html_path.with_name(PDF))
     try:
-        html_to_pdf(folder / HTML, page_pdf)
-        data = page_pdf.read_bytes()
+        html_to_pdf(html_path, page_pdf)
+        return page_pdf.read_bytes()
     finally:
         try:
             page_pdf.unlink(missing_ok=True)
         except OSError:
             pass  # a browser still holds it; our own `*.tmp` leftovers warn and are cleaned up (PLAN §4.4)
-    with pymupdf.open("pdf", data) as doc:
-        brief_pages = doc.page_count
+
+
+def render(cfg, cache_db: Path, profile: str, today: str | None = None, open_loops: OpenLoops | None = None) -> tuple[Path, dict[str, int]]:
+    """Assemble, render and save the brief with its appendix. Returns the PDF's path and counts."""
+    from diagnoser.pdflib import pymupdf
+
+    today = today or date.today().isoformat()
+    folder = export_dir(cfg.data_root, profile, today)
+    who = identity(cfg.data_root, profile)  # into the HTML only: brief.json stays without it
+    for size, limits in FITS:
+        brief = current(cfg.data_root, cache_db, profile, today, open_loops, limits)
+        folder.mkdir(parents=True, exist_ok=True)
+        atomic_write_text(folder / INPUT, json.dumps(brief, indent=2, sort_keys=True, ensure_ascii=False) + "\n")
+        atomic_write_text(folder / HTML, render_html(brief, who, size))
+        data = _printed(folder / HTML)
+        with pymupdf.open("pdf", data) as doc:
+            brief_pages = doc.page_count
+        if brief_pages == 1:
+            break
     data, appended, missing = append_pages(cfg, data, brief["cited"])
     atomic_write_bytes(folder / PDF, data)
     return folder / PDF, counts(brief) | {"brief_pages": brief_pages, "appended": appended, "not_found": missing}
@@ -593,7 +638,7 @@ def render(cfg, cache_db: Path, profile: str, today: str | None = None, open_loo
 def summary(profile: str, n: dict[str, int]) -> str:
     return (
         f"Rendered the brief for profile {profile}: {n['labs']} lab result(s), {n['medications']} medication(s), "
-        f"{n['allergies']} allerg(ies), {n['negatives']} negative(s), {n['issues']} issue(s), {n['open_loops']} open loop(s); "
+        f"{n['allergies']} allerg(ies), {n['negatives']} negative(s), {n['issues']} issue(s), {n['questions']} question(s), {n['open_loops']} open loop(s); "
         f"{n['brief_pages']} brief page(s) and {n['appended']} cited page(s) appended"
         + (f", {n['not_found']} cited page(s) not found where the inventory saw them" if n["not_found"] else "")
         + "."

@@ -2,6 +2,8 @@
 
 import json
 import socket
+import sqlite3
+from contextlib import closing
 
 import pytest
 
@@ -48,6 +50,21 @@ def test_checkin_becomes_an_event_and_is_archived(fx):
     assert not src.exists()
     assert (fx.data_root / "imports" / "phone" / "2026-11" / "r-001.json").exists()
     assert check_layout(fx.data_root).ok
+
+
+@pytest.mark.parametrize("mark", ["\u2028", "\u2029", "\x85", "\r\n", "\x0b", "\x1c"], ids=ascii)
+def test_a_unicode_line_separator_in_a_note_survives_rebuild(fx, mark):
+    from diagnoser.rebuild import run_rebuild
+
+    note = f"line one{mark}line two"
+    _drop(fx, "r-001", answers={"issue": "left knee", "severity": "4", "notes": note})
+    phone.run_import(fx.data_root, "desktop")
+    [(_profile, ev)] = _phone_events(fx)
+    assert ev["notes"] == note
+    run_rebuild(fx.ctx, fx.cfg)
+    with closing(sqlite3.connect(fx.ctx.cache_db)) as conn:
+        [(payload,)] = conn.execute("SELECT payload FROM events WHERE kind = 'checkin_logged' AND payload LIKE '%r-001%'")
+    assert json.loads(payload)["notes"] == note
 
 
 def test_same_response_twice_adds_nothing(fx):

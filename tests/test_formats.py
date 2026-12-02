@@ -3,6 +3,8 @@
 import json
 import shutil
 
+import pytest
+
 from diagnoser import formats
 from diagnoser.fixtures import EMAIL, GENOME_FAKE, MRN, OWNER, PHONE, SPOUSE_FIRST
 
@@ -61,6 +63,13 @@ def test_a_takeout_zip_is_listed_by_folder(fx):
     assert "{name, email, height_cm}" in text
     assert "__MACOSX" not in text
     _no_values(text)
+
+
+@pytest.mark.parametrize("mark", ["\u2028", "\u2029", "\x85"], ids=ascii)
+def test_ndjson_with_a_line_separator_inside_a_string(mark):
+    line = json.dumps({"resourceType": "Observation", "note": f"a{mark}b"}, ensure_ascii=False)
+    got = formats._ndjson_shape(b"\xef\xbb\xbf" + f"{line}\r\n{line}\n".encode())
+    assert got.startswith("2 line(s)") and "Observation 2" in got
 
 
 def test_ndjson_and_a_folder_export(fx):
