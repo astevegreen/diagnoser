@@ -6,9 +6,9 @@ model worked from the records as they are. Everything comes from the cache.
 
 **Before anything is printed**, in this order:
 
-1. the cache must hold the owner's latest entries: an issue, medication or
-   ruling event the cache lacks refuses the command until `rebuild` has run,
-   so a ruling typed a minute ago is never missed;
+1. the cache must hold the owner's latest entries: an issue, medication,
+   ruling or document event the cache lacks refuses the command until
+   `rebuild` has run, so a ruling typed a minute ago is never missed;
 2. **the stale-log gate:** the profile's medication list must have been
    confirmed within `medications.STALE_DAYS` days. Only the page and the Form
    confirm it; nothing here does;
@@ -38,11 +38,13 @@ model worked from the records as they are. Everything comes from the cache.
 - `signals`: the signal table's hits (the table is the owner's, and empty).
 
 The check in step 1 covers the issue, check-in, medication, red-flag and ruling
-events. Anything else (a newly verified document, a row dropped on the page, a
-mapping) is in the bundle after the next `rebuild`.
+events, and the ones that change which document rows count: a document
+verified or corrected, a row dropped or restored, a de-dup decision. Anything
+else (a mapping, a file written without an event) is in the bundle after the
+next `rebuild`.
 
 **Left out:** facility, clinician, prescriber, the medication notes, and source
-file names. Every text passes the scrubber, and a number that is a known
+file names. Every text passes the agent scrubber, and a number that is a known
 identifier is masked. The owner's notes and reasons on issues, check-ins,
 periods and exclusions are in, because they are the history §5.3 asks for: the
 scrubber can't catch a name there that the identities file doesn't list.
@@ -57,14 +59,16 @@ import sqlite3
 from datetime import date, timedelta
 from pathlib import Path
 
-from diagnoser import differentials, events, issues, labels, medications, regimen, signals
+from diagnoser import differentials, events, issues, labels, medications, regimen, rowdrop, rowkey, signals
+from diagnoser.agent_scrub import for_agents
 from diagnoser.errors import GateRefused, UserError
 from diagnoser.scrub import MASK, Scrubber
 
 VERSION = 1
 LABS_PER_TEST = 6
 RECENT_WEEKS = 12
-WATCHED = tuple(dict.fromkeys((*issues.REPLAY_KINDS, *differentials.EVENT_KINDS)))
+DOCUMENT_KINDS = ("document_verified", rowkey.REVISED, rowdrop.KIND, "dedup_override")  # each changes which rows the cache holds
+WATCHED = tuple(dict.fromkeys((*issues.REPLAY_KINDS, *differentials.EVENT_KINDS, *DOCUMENT_KINDS)))
 
 
 # ---- the gates ------------------------------------------------------------------------
@@ -192,7 +196,7 @@ def _week(day: str) -> str:
     return f"{y}-W{w:02d}"
 
 
-def _wearable(conn: sqlite3.Connection, profile_id: int, start: str | None, onset: str | None, today: str) -> dict:
+def _wearable(conn: sqlite3.Connection, profile_id: int, start: str | None, onset: str | None, today: str, scrub: Scrubber) -> dict:
     recent = (date.fromisoformat(today) - timedelta(weeks=RECENT_WEEKS)).isoformat()
     spans = [(recent, today)]
     if start is not None:
@@ -204,10 +208,12 @@ def _wearable(conn: sqlite3.Connection, profile_id: int, start: str | None, onse
     weeks = {_week(d) for (d,) in conn.execute("SELECT DISTINCT local_date FROM garmin_activities WHERE profile_id = ?", (profile_id,))
              if within(d)}
     activity = [
-        {"ref": f"garmin_weekly/{r['iso_week']}:{r['activity_type']}"} | r
+        {"ref": f"garmin_weekly/{r['iso_week']}:{kind}"} | r | {"activity_type": kind}
         for r in _rows(conn, "SELECT iso_week, activity_type, activities, duration_s, distance_m, pace_s_per_km, training_load FROM garmin_weekly "
                              "WHERE profile_id = ? ORDER BY iso_week, activity_type", (profile_id,))
         if r["iso_week"] in weeks
+        # The type is a key with underscores, which would hide a name in it from the scrubber.
+        for kind in ["other" if scrub.survivors(r["activity_type"].replace("_", " ")) else r["activity_type"]]
     ]
     means: dict[tuple, list[float]] = {}
     for day, source, metric, value, unit in conn.execute(
@@ -227,6 +233,7 @@ def _wearable(conn: sqlite3.Connection, profile_id: int, start: str | None, onse
 def build(conn: sqlite3.Connection, root: Path, profile_id: int, profile: str, issue_id: str, today: str,
           table: tuple[signals.Signal, ...] | None = None) -> dict:
     """The scrubbed bundle with its `context_hash`. No gate runs here: `context` runs them first."""
+    scrub = for_agents(root)
     pid = (profile_id,)
     both = (profile_id, issue_id)
     (issue,) = _rows(conn, "SELECT issue_id, title, body_site, onset, status, notes FROM issues WHERE profile_id = ? AND issue_id = ?",
@@ -261,7 +268,7 @@ def build(conn: sqlite3.Connection, root: Path, profile_id: int, profile: str, i
                                               "ORDER BY gene, drug_raw, source, rowid", pid), 1)
         ],
         "genome_findings": {"status": "not_imported"},
-        "wearable": _wearable(conn, profile_id, start, issue.get("onset"), today),
+        "wearable": _wearable(conn, profile_id, start, issue.get("onset"), today, scrub),
         "exclusions": [
             r | {"profile_wide": "issue_id" not in r}
             for r in _rows(conn, "SELECT excl_id, issue_id, scope, match_label, match_code, reason, basis, stated_at, doc_id, page FROM exclusions "
@@ -269,7 +276,7 @@ def build(conn: sqlite3.Connection, root: Path, profile_id: int, profile: str, i
                            both, "exclusions", "excl_id")
         ],
     }
-    bundle = _scrubbed(bundle, Scrubber.from_identities(root / "private" / "identities.json"))
+    bundle = _scrubbed(bundle, scrub)
     return bundle | {"context_hash": context_hash(bundle)}
 
 

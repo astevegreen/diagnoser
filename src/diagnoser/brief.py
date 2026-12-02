@@ -70,11 +70,13 @@ import tempfile
 import time
 import tomllib
 from collections.abc import Callable
-from datetime import date, datetime
+from datetime import date
 from pathlib import Path
 
 from jinja2 import Environment, FileSystemLoader
 
+from diagnoser.agent_scrub import birth_date
+from diagnoser.checks import outside
 from diagnoser.errors import UserError
 from diagnoser.layout import PROFILE
 from diagnoser.normalize import analyte_key
@@ -188,16 +190,15 @@ def _flagged(flag: str | None) -> bool:
 
 
 def _outside(r: dict) -> bool:
-    """Outside the range printed with the result (standard units where both are known). A `<` or `>` value isn't compared."""
-    if r["comparator"]:
-        return False
+    """Outside the range printed with the result (standard units where both are known). A `<` or `>` value counts only
+    when every value it allows is outside, the rule the review screen uses (`checks.outside`)."""
     if r["value_std"] is not None and (r["ref_low_std"] is not None or r["ref_high_std"] is not None):
         v, lo, hi = r["value_std"], r["ref_low_std"], r["ref_high_std"]
     elif r["value_num"] is not None:
         v, lo, hi = r["value_num"], r["ref_low"], r["ref_high"]
     else:
         return False
-    return (lo is not None and v < lo) or (hi is not None and v > hi)
+    return outside(v, r["comparator"], lo, hi) is not None
 
 
 def _value(r: dict) -> str:
@@ -239,8 +240,8 @@ def _labs(conn: sqlite3.Connection, profile: str, cites: _Cites, limits: dict[st
     listed = []
     for rs in series.values():
         last = rs[-1]
-        flagged, outside = _flagged(last["flag"]), _outside(last)
-        if not (flagged or outside):
+        flagged = _flagged(last["flag"])
+        if not (flagged or _outside(last)):
             continue
         prior = [" ".join(x for x in (_value(p), p["unit_raw"], f"({p['day']})" if p["day"] else "") if x) for p in rs[-1 - PRIOR_SHOWN:-1]]
         listed.append({
@@ -420,14 +421,8 @@ def identity(root: Path, profile: str) -> dict[str, str]:
     name = entry.get("brief_name") or entry.get("display_name")
     if isinstance(name, str) and name.strip() and len(name.strip()) <= _NAME_MAX:
         out["name"] = " ".join(name.split())
-    born = entry.get("birth_date")
-    if isinstance(born, date) and not isinstance(born, datetime):
-        out["birth_date"] = born.isoformat()
-    elif isinstance(born, str) and re.fullmatch(r"\d{4}-\d{2}-\d{2}", born.strip()):
-        try:
-            out["birth_date"] = date.fromisoformat(born.strip()).isoformat()
-        except ValueError:
-            pass  # not a real day: the line stays blank
+    if born := birth_date(entry):
+        out["birth_date"] = born
     return out
 
 
@@ -582,8 +577,11 @@ def export_dir(root: Path, profile: str, day: str) -> Path:
 
 def current(root: Path, cache_db: Path, profile: str, today: str | None = None, open_loops: OpenLoops | None = None,
             limits: dict[str, int] | None = None) -> dict:
-    """The brief assembled now: the cache, the closures in the event files and the newest drafted questions."""
-    from diagnoser import brief_agent, followups
+    """The brief assembled now: the cache, the closures in the event files and the newest drafted questions.
+
+    Refuses while the cache lacks one of the owner's entries (`evidence.check_current`), so a medication changed a
+    minute ago is never missing from a printed brief."""
+    from diagnoser import brief_agent, evidence, followups
     from diagnoser.trends import open_cache
 
     check_profile(profile)
@@ -594,6 +592,9 @@ def current(root: Path, cache_db: Path, profile: str, today: str | None = None, 
         raise UserError("there is no cache yet; run `uv run diagnoser rebuild` first")
     conn.row_factory = None
     try:
+        require_profile(conn, profile)
+        (pid,) = conn.execute("SELECT profile_id FROM profiles WHERE token = ?", (profile,)).fetchone()
+        evidence.check_current(conn, root, pid, profile)
         closed = followups.closed_in_files(root, profile, conn)
         return assemble(conn, profile, today, open_loops, closed, brief_agent.latest(root, profile, today), limits)
     finally:

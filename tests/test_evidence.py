@@ -5,6 +5,7 @@ import socket
 
 import pytest
 from conftest import confirm_settings
+from test_brief import _profiles
 from dx_scenario import ISSUE, TODAY, add_item, ago, confirm_list, exclude, put, rebuild, scenario, stamp
 
 from diagnoser import cli, evidence, issues, redflags, regimen, signals
@@ -276,3 +277,34 @@ def test_a_wrong_issue_is_refused_without_echo(dx, run, argv):
     confirm_settings(dx)
     code, out, err = run(dx.ctx, "context", *argv)
     assert code == 2 and not out and "Quillon" not in err
+
+
+def test_a_birth_date_and_a_name_only_in_profiles_toml_are_masked(dx):
+    _profiles(dx, 'brief_name = "Zephyrine Quillfeather"\nbirth_date = 1979-04-17')
+    put(dx, issues.UPDATED, stamp(1, 6), issue_id=ISSUE, notes="Quillfeather, Zephyrine, born April 17th, 1979 (4/17/79)")
+    rebuild(dx)
+    b = bundle(dx)
+    assert b["issue"]["notes"].count("[redacted]") == 3
+    assert not any(s in json.dumps(b) for s in ("Quillfeather", "Zephyrine", "April 17", "4/17/79"))
+
+
+def test_a_name_in_an_activity_type_is_not_printed(dx):
+    first, last = OWNER.lower().split()
+    conn = evidence.sqlite3.connect(dx.ctx.cache_db)
+    for n, kind in enumerate((f"{first}_{last}_run", "trail_running")):
+        conn.execute("INSERT INTO garmin_activities (profile_id, activity_key, activity_type, start_utc, start_local, local_date, iso_week, "
+                     "duration_s, distance_m, source_file) VALUES (1, ?, ?, '', '', ?, ?, 60, 100, 'x')",
+                     (f"k{n}", kind, ago(5), evidence._week(ago(5))))
+    conn.commit()
+    conn.close()
+    rows = bundle(dx)["wearable"]["activity_by_week"]
+    assert {r["activity_type"] for r in rows} == {"other", "trail_running"}
+    assert {r["ref"].rsplit(":", 1)[1] for r in rows} == {"other", "trail_running"}
+
+
+@pytest.mark.parametrize("kind", ["row_dropped", "document_revised", "document_verified", "dedup_override"])
+def test_a_decision_on_a_document_the_cache_lacks_refuses_the_bundle(dx, kind):
+    evidence.context(dx.ctx.cache_db, dx.data_root, ISSUE)
+    put(dx, kind, stamp(0, 0), doc_id="e" * 16, status="dropped", table="lab_results", row=0)
+    with pytest.raises(UserError, match="latest entries"):
+        evidence.context(dx.ctx.cache_db, dx.data_root, ISSUE)

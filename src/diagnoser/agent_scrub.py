@@ -1,0 +1,108 @@
+"""The scrubber for what an agent reads: `query`, `doc`, `label`, `context`, `record-differential`, `brief show` and `brief questions`.
+
+It knows the identities file (`scrub.Scrubber`) and, besides it, each profile's
+names and birth date from `private/profiles.toml`: text the owner typed into an
+issue, a check-in or a medication can hold either, and the identities file has
+no birth date. A name in neither file (a relative, a clinician) isn't caught.
+"""
+
+from __future__ import annotations
+
+import re
+import tomllib
+import unicodedata
+from datetime import date, datetime
+from pathlib import Path
+
+from diagnoser.errors import UserError
+from diagnoser.scrub import MASK, MIN_PART, Scrubber
+
+
+def birth_date(entry: dict) -> str | None:
+    """A profile's `birth_date` as YYYY-MM-DD, from a TOML date or a string; None when it is missing or malformed."""
+    born = entry.get("birth_date")
+    if isinstance(born, datetime):
+        return None
+    if isinstance(born, date):
+        return born.isoformat()
+    if isinstance(born, str) and re.fullmatch(r"\d{4}-\d{2}-\d{2}", born.strip()):
+        try:
+            return date.fromisoformat(born.strip()).isoformat()
+        except ValueError:
+            return None
+    return None
+
+
+_GAP = r"[\s,./\\_\u2010-\u2015\u2212-]"  # what may stand between the parts of a name or a date, any kind of space or dash
+_MONTHS = ("Jan(?:uary)?", "Feb(?:ruary)?", "Mar(?:ch)?", "Apr(?:il)?", "May", "June?", "July?", "Aug(?:ust)?",
+           "Sep(?:t(?:ember)?)?", "Oct(?:ober)?", "Nov(?:ember)?", "Dec(?:ember)?")
+
+
+def _birth_patterns(iso: str) -> list[str]:
+    """The birth date in any order of day, month and year, with the month as a number or a name, a two-digit year,
+    an ordinal day and any separators: 4/17/1979, 17.04.79, 17-APR-1979, April 17th, 1979, 1979-04-17T00:00, 19790417."""
+    d = date.fromisoformat(iso)
+    full, year = str(d.year), rf"(?:{d.year}|['\u2019]?{d.year % 100:02d})"
+    num, day, nth = f"0?{d.month}", f"0?{d.day}", rf"0?{d.day}(?:st|nd|rd|th)?"
+    name, of = _MONTHS[d.month - 1], rf"{_GAP}*(?:(?:of|the)\s+)?"
+    out = []
+    for order in ((num, day, "y"), (day, num, "y"), ("y", num, day)):
+        a, b, c = (full if p == "y" else p for p in order)
+        out.append(rf"(?<!\d){a}{_GAP}+{b}{_GAP}+{c}(?!\d)")
+        # With two digits for the year the separators must agree, or a reference range like 3.5-80 would match.
+        a, b, c = (f"{d.year % 100:02d}" if p == "y" else p for p in order)
+        out += [rf"(?<![\d.]){a}\s*{sep}\s*{b}\s*{sep}\s*{c}(?![\d.]\d|\d)" for sep in ("/", r"\.", r"[-\u2010-\u2015\u2212]")]
+    out += [rf"(?<!\w){name}{of}{nth}{of}{year}(?!\d)", rf"(?<!\d){nth}{of}{name}{of}{year}(?!\d)", rf"(?<!\d){year}{of}{name}{of}{nth}(?!\d)"]
+    m, dd = f"{d.month:02d}", f"{d.day:02d}"
+    return out + [rf"(?<!\d)(?:{full}{m}{dd}|{m}{dd}{full}|{dd}{m}{full})(?!\d)"]
+
+
+def _term_patterns(term: str) -> list[str]:
+    """A listed text of several words with any gaps between them, and its last word first ("Li, Jo" for "Jo Li").
+    Straight and curly apostrophes count as one."""
+    words = [re.sub(r"['\u2019]", lambda _: r"['\u2019]", re.escape(w))
+             for w in re.split(rf"{_GAP}+", unicodedata.normalize("NFC", term)) if w]
+    if not 1 <= len(words) <= 6 or len(words) == 1 and not re.search(r"['\u2019]", term):
+        return []
+    return [rf"(?<!\w){f'{_GAP}+'.join(order)}(?!\w)" for order in (words, [words[-1], *words[:-1]])]
+
+
+class AgentScrubber(Scrubber):
+    """The shared scrubber, which also masks the birth dates, and the names however they are spaced or ordered."""
+
+    def __init__(self, strings: list[str], born: list[str]):
+        super().__init__([*strings, *(b.replace("-", "") for b in born)])
+        # One alternation, the listed texts first and whole: a name or date inside a listed email or ID must not cut it short.
+        # Then the names, in any order, before their parts; a part alone would leave the short half of "Jo  Testperson".
+        whole = [t for t in self.terms if re.search(r"[@\d]", t)]
+        patterns = [rf"(?<!\w){re.escape(t)}(?!\w)" for t in whole] + [r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+"]
+        patterns += [p for t in self.terms for p in _term_patterns(t)] + [p for b in born for p in _birth_patterns(b)]
+        self._more = re.compile("|".join(patterns), re.IGNORECASE)
+
+    def __call__(self, text):
+        if isinstance(text, str):
+            text = self._more.sub(MASK, unicodedata.normalize("NFC", text))
+        return super().__call__(text)
+
+    def survivors(self, text: str, free_text: bool = False) -> list[str]:
+        kinds = super().survivors(text, free_text)
+        return kinds or (["known"] if self._more.search(unicodedata.normalize("NFC", text)) else [])
+
+
+def for_agents(root: Path) -> AgentScrubber:
+    """The identities file's scrubber, plus every profile's names and birth date from `private/profiles.toml`."""
+    terms, born = list(Scrubber.from_identities(root / "private" / "identities.json").terms), []
+    try:
+        profiles = tomllib.loads((root / "private" / "profiles.toml").read_text(encoding="utf-8")).get("profiles", {})
+    except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError):
+        # Without the file (Drive may not have synced it) its names and birth dates can't be masked, so nothing is printed.
+        raise UserError("private/profiles.toml can't be read, so nothing can be pseudonymized") from None
+    for entry in profiles.values() if isinstance(profiles, dict) else ():
+        if not isinstance(entry, dict):
+            continue
+        names = [n for key in ("brief_name", "display_name") if isinstance(n := entry.get(key), str)]
+        for name in names:
+            terms += [name, *(p for p in re.split(r"[\s,.-]+", name) if len(p) >= MIN_PART)]
+        if day := birth_date(entry):
+            born.append(day)
+    return AgentScrubber(terms, born)

@@ -7,6 +7,7 @@ import sqlite3
 
 import pytest
 from conftest import confirm_settings
+from test_brief import _profiles
 from dx_scenario import ISSUE, TODAY, add_item, ago, confirm_list, exclude, put, rebuild, scenario, stamp
 
 from diagnoser import differential_record as rec
@@ -429,3 +430,10 @@ def test_the_stale_gate_refuses_the_command(fx, run, tmp_path):
     confirm_list(fx, days=0)
     rebuild(fx)
     assert run(fx.ctx, "record-differential", ISSUE, str(path))[0] == 0
+
+
+@pytest.mark.parametrize("text", ["born 17 Apr 1979", "seen by Quillfeather, Zephyrine"])
+def test_a_birth_date_or_a_name_only_in_profiles_toml_is_refused(dx, text):
+    _profiles(dx, 'brief_name = "Zephyrine Quillfeather"\nbirth_date = 1979-04-17')
+    message = refused(dx, submission(bundle(dx), rationale=text), "a name or an identifier")
+    assert text not in message

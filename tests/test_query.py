@@ -8,6 +8,7 @@ import unicodedata
 
 import pytest
 from conftest import confirm_settings
+from test_brief import _profiles
 
 from diagnoser import events, query
 from diagnoser.errors import EXIT_REFUSED
@@ -471,3 +472,33 @@ def test_a_query_that_sorts_without_end_stops_in_memory(tmp_path):
     db.touch()
     got = subprocess.run([sys.executable, "-c", code, str(db)], capture_output=True, text=True, timeout=120)
     assert got.stdout.strip() == query.TOO_LONG, got.stderr
+
+
+def test_doc_masks_a_known_identifier_in_a_number_column(qfx):
+    conn = sqlite3.connect(qfx.ctx.cache_db)
+    (doc,) = conn.execute("SELECT doc_id FROM lab_results WHERE value_num IS NOT NULL LIMIT 1").fetchone()
+    conn.execute("UPDATE lab_results SET value_num = ? WHERE doc_id = ?", (float(NUMERIC_ID), doc))
+    conn.commit()
+    conn.close()
+    got = query.document(qfx.ctx.cache_db, doc, Scrubber([NUMERIC_ID]))
+    assert {r["value_num"] for r in got["lab_results"]} == {"[redacted]"}
+    assert {r["page"] for r in got["lab_results"]} == {1}
+
+
+def test_query_and_doc_mask_a_birth_date_and_a_name_only_in_profiles_toml(qfx, run):
+    _profiles(qfx, 'brief_name = "Zephyrine Quillfeather"\nbirth_date = "1979-04-17"')
+    conn = sqlite3.connect(qfx.ctx.cache_db)
+    conn.execute("UPDATE notes SET text = 'Quillfeather, born 04/17/1979' WHERE doc_id = ?", ("f" * 16,))
+    conn.commit()
+    conn.close()
+    for args in (("query", "SELECT text FROM notes"), ("doc", "f" * 16)):
+        code, out, err = run(qfx.ctx, *args)
+        assert code == 0, err
+        assert "[redacted], born [redacted]" in out and "Quillfeather" not in out and "1979" not in out
+
+
+def test_without_profiles_toml_nothing_is_printed(qfx, run):
+    (qfx.data_root / "private" / "profiles.toml").write_text("[profiles", encoding="utf-8")
+    for args in (("query", "SELECT text FROM notes"), ("doc", "f" * 16)):
+        code, out, err = run(qfx.ctx, *args)
+        assert code != 0 and out == "" and "profiles.toml" in err
