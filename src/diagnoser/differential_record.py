@@ -17,7 +17,7 @@ the place (a position or an id), never a value:
 - **`regimen_review` covers every item** of the bundle's `medications`, once
   each: `considered_as_cause` (true or false) and `why`; `cites` with the refs
   it rests on, which must include every signal hit on the item and every one of
-  its label excerpts that holds a boxed warning or an interaction; a `pgx_note`
+  its label excerpts that holds a boxed warning, an interaction or a filtered section; a `pgx_note`
   when a PGx drug link names one of its ingredients; and a `filtering_note`
   that says `FILTERING_NOTE`.
 - **Each hypothesis has evidence for and against, and every piece resolves:**
@@ -26,10 +26,10 @@ the place (a position or an id), never a value:
   fit the table (`KIND_TABLES`). A PubMed ID is checked for its shape only:
   nothing here goes online.
 - **Nothing ruled out returns unmarked.** Each hypothesis is compared with each
-  active exclusion (see `match`): the codes first (ICD-10, RxCUI, the allergen's
-  normalized name), then the label. A match needs a `reopens` entry for that
-  exclusion and "for" evidence dated after the day it was stated; evidence with
-  no date (a label, a signal, a paper) doesn't count. A fuzzy match is never
+  active exclusion (see `match`): by code (ICD-10, RxCUI), by name (the label,
+  the allergen), then by likeness. A match needs a `reopens` entry for that
+  exclusion and "for" evidence dated after the day it was stated, up to `as_of`;
+  evidence with no date (a label, a signal, a paper) doesn't count. A fuzzy match is never
   refused or dropped: it is kept in the run as `may_match`, with the reason,
   and the page shows it.
 - **No identifier** known to the scrubber is in the output.
@@ -46,11 +46,12 @@ import re
 import secrets
 import sqlite3
 import sys
+import unicodedata
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 from diagnoser import differentials as dx
-from diagnoser import evidence, issues, regimen
+from diagnoser import evidence, issues, labels, regimen
 from diagnoser.errors import UserError
 from diagnoser.layout import DOC_ID
 from diagnoser.paths import atomic_write_text
@@ -60,6 +61,10 @@ from diagnoser.signals import fold
 FILTERING_NOTE = "label sections were filtered"
 MAX_AGE_DAYS = 2
 MAX_BYTES = 2_000_000
+MAX_DEPTH = 12  # how deep the output's JSON may nest; the form above needs 6
+MAX_PAGE = 9999
+ICD10 = re.compile(r"[A-Z][0-9][0-9A-Z](?:\.?[0-9A-Z]{1,4})?", re.ASCII)
+RXCUI = re.compile(r"[1-9][0-9]{0,8}", re.ASCII)
 FUZZY = 0.8  # difflib's ratio from which two labels may name the same thing
 _MEDS = {"regimen_items", "regimen_periods", "openfda_labels", "signals"}
 KIND_TABLES = {
@@ -115,7 +120,7 @@ def pgx_linked(item: dict, links: list[dict]) -> bool:
 def must_cite(item_id: str, bundle: dict) -> set[str]:
     """The refs an item's review must cite: its signal hits, and its label excerpts with a boxed warning or an interaction."""
     return {s["ref"] for s in bundle["signals"] if s["item_id"] == item_id} | {
-        x["ref"] for x in bundle["labels"] if x["item_id"] == item_id and (x.get("boxed_warning") or x.get("drug_interactions"))
+        x["ref"] for x in bundle["labels"] if x["item_id"] == item_id and any(x.get(k) for k in ("boxed_warning", "drug_interactions", *labels.FILTERED_BY_BODY_SYSTEM))
     }
 
 
@@ -144,7 +149,7 @@ def check_review(output: dict, bundle: dict, refs: dict[str, dict]) -> None:
             _text(r, "pgx_note", at)
         else:
             _text(r, "pgx_note", at, required=False)
-        if FILTERING_NOTE not in fold(r.get("filtering_note") or ""):
+        if FILTERING_NOTE not in fold(_text(r, "filtering_note", at, required=False) or ""):
             raise _refuse(f"{at} doesn't state that {FILTERING_NOTE} (`filtering_note`)")
     left = sorted(set(items) - seen)
     if left:
@@ -182,6 +187,8 @@ def resolve(e: dict, at: str, refs: dict[str, dict], conn: sqlite3.Connection, p
         row = refs.get(ref)
         if row is None:
             raise _refuse(f"{at} cites something that isn't in the context")
+        if table == "openfda_labels" and row["status"] != "filtered":
+            raise _refuse(f"{at} cites a label that wasn't read")
     return out | {"ref_table": table, "ref_id": ref_id, "doc_id": row.get("doc_id"), "page": row.get("page")}, row
 
 
@@ -190,7 +197,7 @@ def _document(conn: sqlite3.Connection, profile_id: int, doc_id: str, page, at: 
                        (doc_id, profile_id)).fetchone() if re.fullmatch(DOC_ID, doc_id) else None
     if got is None:
         raise _refuse(f"{at} cites a document that isn't a verified one of this profile")
-    if not isinstance(page, int) or isinstance(page, bool) or page < 1 or (got[1] is not None and page > got[1]):
+    if not isinstance(page, int) or isinstance(page, bool) or not 1 <= page <= (got[1] or MAX_PAGE):
         raise _refuse(f"{at} cites a page the document doesn't have")
     return {"doc_id": doc_id, "page": page, "doc_date": got[0]}
 
@@ -212,64 +219,91 @@ def evidence_date(table: str | None, row: dict | None) -> str | None:
 # ---- what was ruled out --------------------------------------------------------------------
 
 
-def _code(v) -> str:
-    return re.sub(r"[^0-9A-Z]", "", str(v or "").upper())
+def codes(text) -> tuple[set[str], set[str]]:
+    """(ICD-10 codes without their dots, RxCUIs) in an exclusion's code as the owner typed it: "ICD-10: M76.6", "RxCUI 77"."""
+    icds, rxcuis = set(), set()
+    plain = re.sub(r"ICD[\s-]?10(?:[\s-]?CM)?", " ", unicodedata.normalize("NFKC", str(text or "")).upper())
+    for part in re.split(r"[\s,;:]+", plain):
+        if ICD10.fullmatch(part):
+            icds.add(part.replace(".", ""))
+        elif re.fullmatch(r"0*[1-9][0-9]{0,8}", part):
+            rxcuis.add(part.lstrip("0"))
+    return icds, rxcuis
 
 
-def _words(label: str) -> list[str]:
-    return re.findall(r"[^\W_]+", fold(label))
+def _words(label) -> list[str]:
+    """The words of a label in order, without case, accents or punctuation."""
+    plain = "".join(c for c in unicodedata.normalize("NFKD", str(label or "")) if not unicodedata.combining(c))
+    return sorted(re.findall(r"[^\W_]+", plain.casefold()))
 
 
-def match(h: dict, x: dict, cited: list[dict]) -> tuple[str, str] | None:
+def _alike(a: list[str], b: list[str]) -> bool:
+    return bool(a and b) and (
+        set(a) <= set(b) or set(b) <= set(a) or difflib.SequenceMatcher(None, " ".join(a), " ".join(b)).ratio() >= FUZZY
+    )
+
+
+def cited_drugs(table: str | None, row: dict | None, bundle: dict) -> list[dict]:
+    """The drugs or allergens (`{"name", "rxcui"}`) a cited row is about: the whole item for a period, a label or a signal."""
+    if row is None:
+        return []
+    if table == "allergies":
+        return [{"name": row["substance"], "rxcui": row.get("rxcui")}]
+    for item in bundle["medications"]:
+        if row.get("item_id") == item["item_id"] or any(p["ref"] == row.get("ref") for p in item["periods"]):
+            return [{"name": item["name"], "rxcui": None}, *item["ingredients"]]
+    return []
+
+
+def match(h: dict, x: dict, drugs: list[dict]) -> tuple[str, str] | None:
     """How a hypothesis matches an exclusion: ("exact", how), ("fuzzy", how) or None.
 
-    Exact: the ICD-10 code is the excluded one or below it; the RxCUI or the
-    allergen's name is the excluded one; the label is the same words. Fuzzy:
-    the ICD-10 code is above the excluded one; a "for" item it cites holds an
-    excluded drug; the labels share all the words of one, or nearly all the
-    letters (`FUZZY`).
+    Every exact route comes first. Exact: the ICD-10 code is an excluded one or
+    below it; the RxCUI is an excluded one; the label or the allergen is the
+    same words, in any order. Fuzzy: the ICD-10 code is above an excluded one;
+    a "for" item it cites is about an excluded drug or allergen (`drugs`); the
+    label or the allergen shares all the words of one, or nearly all the
+    letters (`FUZZY`). The exclusion's scope doesn't narrow this.
     """
-    scope, code, label = x["scope"], x.get("match_code"), x["match_label"]
-    if code and scope in ("hypothesis", "condition", "category"):
-        mine, theirs = _code(h.get("icd10")), _code(code)
-        if mine and theirs and mine.startswith(theirs):
-            return "exact", "icd10"
-        if mine and theirs.startswith(mine):
-            return "fuzzy", "icd10"
-    if code and scope in ("drug", "allergen") and h.get("rxcui") and str(h["rxcui"]) == str(code):
+    icds, rxcuis = codes(x.get("match_code"))
+    icd = str(h.get("icd10") or "").replace(".", "")
+    theirs = _words(x["match_label"])
+    if icd and any(icd.startswith(c) for c in icds):
+        return "exact", "icd10"
+    if h.get("rxcui") in rxcuis:
         return "exact", "rxcui"
-    a, b = _words(h["label"]), _words(label)
-    if scope in ("drug", "allergen") and h.get("allergen") and _words(h["allergen"]) == b:
-        return "exact", "allergen"
-    if a and a == b:
-        return "exact", "label"
-    if scope in ("drug", "allergen"):
-        for row in cited:
-            for i in row.get("ingredients", []) if isinstance(row.get("ingredients"), list) else []:
-                if (code and str(i.get("rxcui")) == str(code)) or _words(i["name"]) == b:
-                    return "fuzzy", "cited_medication"
-    if a and b and (set(a) <= set(b) or set(b) <= set(a) or difflib.SequenceMatcher(None, " ".join(sorted(a)), " ".join(sorted(b))).ratio() >= FUZZY):
-        return "fuzzy", "label"
+    for key in ("label", "allergen"):
+        if theirs and _words(h.get(key)) == theirs:
+            return "exact", key
+    if icd and any(c.startswith(icd) for c in icds):
+        return "fuzzy", "icd10"
+    if x["scope"] in ("drug", "allergen") or rxcuis:
+        if any((d.get("rxcui") and str(d["rxcui"]) in rxcuis) or _alike(_words(d["name"]), theirs) for d in drugs):
+            return "fuzzy", "cited_drug"
+    for key in ("label", "allergen"):
+        if _alike(_words(h.get(key)), theirs):
+            return "fuzzy", key
     return None
 
 
-def check_exclusions(h: dict, stored: list[dict], rows: list[dict | None], exclusions: list[dict], at: str) -> tuple[list[dict], list[dict]]:
+def check_exclusions(h: dict, stored: list[dict], rows: list[dict | None], bundle: dict, at: str) -> tuple[list[dict], list[dict]]:
     """(reopened, may_match) for one hypothesis; refuses a ruled-out one that comes back without newer evidence."""
+    exclusions = bundle["exclusions"]
     claimed: dict[str, str] = {}
     for n, r in enumerate(_list(h, "reopens", at), 1):
         _keys(r, ("excl_id", "because"), f"{at}, reopens {n}")
         claimed[str(r.get("excl_id"))] = _text(r, "because", f"{at}, reopens {n}")
     if set(claimed) - {x["excl_id"] for x in exclusions}:
         raise _refuse(f"{at} reopens something that isn't ruled out")
-    cited = [r for e, r in zip(stored, rows) if r is not None and e["direction"] == "for"]
+    drugs = [d for e, r in zip(stored, rows) if e["direction"] == "for" for d in cited_drugs(e["ref_table"], r, bundle)]
     reopened, may_match = [], []
     for x in exclusions:
-        got = match(h, x, cited)
+        got = match(h, x, drugs)
         if got is None and x["excl_id"] not in claimed:
             continue
         newer = [
             f"{e['ref_table']}/{e['ref_id']}" for e, r in zip(stored, rows)
-            if e["direction"] == "for" and (evidence_date(e["ref_table"], r) or "") > x["stated_at"][:10]
+            if e["direction"] == "for" and x["stated_at"][:10] < (evidence_date(e["ref_table"], r) or "") <= bundle["as_of"]
         ]
         shown = {"excl_id": x["excl_id"], "label": x["match_label"], "reason": x["reason"], "stated_at": x["stated_at"],
                  "profile_wide": x["profile_wide"], "how": got[1] if got else "stated"}
@@ -302,6 +336,10 @@ def validate(output: dict, bundle: dict, conn: sqlite3.Connection, profile_id: i
         _keys(h, ("label", "icd10", "rxcui", "allergen", "rationale", "confirm_or_refute_by", "evidence", "reopens"), at)
         kept = {k: _text(h, k, at) for k in ("label", "rationale", "confirm_or_refute_by")}
         kept |= {k: _text(h, k, at, required=False) for k in ("icd10", "rxcui", "allergen")}
+        if kept["icd10"] is not None and not ICD10.fullmatch(kept["icd10"]):
+            raise _refuse(f"{at}: `icd10` isn't one ICD-10 code, as A00.0")
+        if kept["rxcui"] is not None and not RXCUI.fullmatch(kept["rxcui"]):
+            raise _refuse(f"{at}: `rxcui` isn't one RxCUI, digits only")
         stored, rows = [], []
         for m, e in enumerate(_list(h, "evidence", at), 1):
             s, row = resolve(e, f"{at}, evidence {m}", refs, conn, profile_id)
@@ -310,9 +348,21 @@ def validate(output: dict, bundle: dict, conn: sqlite3.Connection, profile_id: i
         for direction in dx.DIRECTIONS:
             if not any(s["direction"] == direction for s in stored):
                 raise _refuse(f"{at} has no evidence {direction} it")
-        reopened, may_match = check_exclusions(kept | {"reopens": h.get("reopens", [])}, stored, rows, bundle["exclusions"], at)
+        reopened, may_match = check_exclusions(kept | {"reopens": h.get("reopens", [])}, stored, rows, bundle, at)
         out.append(kept | {"evidence": stored, "reopened": reopened, "may_match": may_match})
     return out
+
+
+def _not_json(_name: str):
+    raise ValueError("NaN and Infinity aren't JSON")
+
+
+def _depth(v) -> int:
+    deep, level = 0, [v]
+    while level:
+        deep += 1
+        level = [x for y in level if isinstance(y, (dict, list)) for x in (y.values() if isinstance(y, dict) else y)]
+    return deep
 
 
 def read_output(source: str) -> dict:
@@ -325,13 +375,16 @@ def read_output(source: str) -> dict:
                 raw = f.read(MAX_BYTES + 1)
         if len(raw) > MAX_BYTES:
             raise UserError("the output is too large")
-        v = json.loads(raw.decode("utf-8-sig"))
+        v = json.loads(raw.decode("utf-8-sig"), parse_constant=_not_json)
+        json.dumps(v, ensure_ascii=False).encode("utf-8")  # half a surrogate pair is valid JSON, but no file can hold it
     except OSError:
         raise UserError("the output file can't be read") from None
-    except ValueError:  # not UTF-8, or not JSON
+    except (ValueError, RecursionError):  # not UTF-8, not JSON, or nested without end
         raise UserError("the output isn't valid JSON") from None
     if not isinstance(v, dict):
         raise UserError("the output isn't a JSON object")
+    if _depth(v) > MAX_DEPTH:
+        raise UserError("the output nests too deep")
     return v
 
 
