@@ -160,9 +160,9 @@ def _cell(v, scrub: Scrubber) -> str:
         return f"<{len(v)} bytes>"
     if isinstance(v, (int, float)):
         # Numbers are not scrubbed as text (scrub.py): a lab value is not a phone number. But CAST(x AS INTEGER),
-        # x+0 or round(x) turn a text column's leading digits into a number, so a whole number that is a known
+        # x+0 or round(x) turn a text column's leading digits into a number, so a number that is a known
         # identifier's leading digits (long enough to be one) is masked as the text would be.
-        if (isinstance(v, int) or v.is_integer()) and scrub.masks_number(int(v)):
+        if scrub.masks_number(v):
             return MASK
         return str(v)
     return scrub(str(v)).replace("\t", " ").replace("\r", " ").replace("\n", " ")

@@ -516,7 +516,7 @@ def html_to_pdf(html_path: Path, pdf_path: Path, edge: Path | None = None, timeo
 def _source_page(cfg, inventory, doc_id: str, page: int):
     """The raw document's file, opened as a PDF, if it is where the inventory saw it, opens without a password
     and has that page; else None. May raise on a file PyMuPDF can't convert; the caller counts that as not found."""
-    import pymupdf
+    from diagnoser.pdflib import pymupdf
 
     from diagnoser.extract import locate
     from diagnoser.inventory import sha256_file
@@ -545,7 +545,7 @@ def _source_page(cfg, inventory, doc_id: str, page: int):
 
 def append_pages(cfg, brief_pdf: bytes, cited: list[dict]) -> tuple[bytes, int, int]:
     """The brief with each cited original page appended and stamped with its label: (pdf, appended, not found)."""
-    import pymupdf
+    from diagnoser.pdflib import pymupdf
 
     from diagnoser.inventory import Inventory
 
@@ -615,7 +615,7 @@ def _printed(html_path: Path) -> bytes:
 
 def render(cfg, cache_db: Path, profile: str, today: str | None = None, open_loops: OpenLoops | None = None) -> tuple[Path, dict[str, int]]:
     """Assemble, render and save the brief with its appendix. Returns the PDF's path and counts."""
-    import pymupdf
+    from diagnoser.pdflib import pymupdf
 
     today = today or date.today().isoformat()
     folder = export_dir(cfg.data_root, profile, today)

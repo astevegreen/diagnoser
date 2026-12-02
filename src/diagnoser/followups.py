@@ -159,6 +159,20 @@ def _named(words: str, phrase: str | None, shortest: int = 2) -> bool:
 MIN_TEST_NAME = 3
 
 
+# Modality codes that are ordinary words in other letters ("call us", "Mr"): such a code matches only where the
+# follow-up writes it in capitals, and never in a text with no lower-case letter ("CALL US").
+CAPITALS_ONLY = frozenset({"us", "mr"})
+
+
+def _names_modality(text: str | None, words: str, modality: str | None) -> bool:
+    """Whether the follow-up's `text` (`words` made from it by `_words`) names an imaging study's modality."""
+    code = _words(modality).strip()
+    if code not in CAPITALS_ONLY:
+        return _named(words, modality)
+    text = text or ""
+    return any(c.islower() for c in text) and re.search(rf"(?<![^\W_]){code.upper()}(?![^\W_])", text) is not None
+
+
 def _day(value: str | None) -> date | None:
     """A date, or a month or year read as its first day; None for anything else."""
     v = (value or "").strip()[:10]
@@ -204,7 +218,8 @@ def suggest(conn: sqlite3.Connection, profile: str, doc_id: str, text: str, due_
       result printed under another name with that code still matches), or by a term
       in `TERMS`. A result with no code matches by its printed name alone. A printed name
       under `MIN_TEST_NAME` characters never matches (it is often an ordinary word).
-    - **an imaging study:** one whose modality or region the follow-up names.
+    - **an imaging study:** one whose modality or region the follow-up names. "US" and "MR"
+      count as a modality only in capitals (`CAPITALS_ONLY`).
 
     The score is the number of distinct things matched: each LOINC code, each
     uncoded test name, and for each imaging study one for its modality and one for
@@ -239,7 +254,7 @@ def suggest(conn: sqlite3.Connection, profile: str, doc_id: str, text: str, due_
         for doc, modality, region in imaging:
             if doc != d["doc_id"]:
                 continue
-            hits = int(_named(words, modality)) + int(_named(words, region))
+            hits = int(_names_modality(text, words, modality)) + int(_named(words, region))
             if hits:
                 studies += 1
                 score += hits
