@@ -712,7 +712,8 @@ def write_demo_history(fx: Fixture) -> list[str]:
 
 def demo_fixtures(base: Path) -> Fixture:
     """The fixtures as `serve --fixtures` shows them: inventoried, the exports dropped into inbox/,
-    two documents staged for the review screen, earlier lab reports for the trends, and the cache built."""
+    two documents staged for the review screen, earlier lab reports for the trends,
+    an issue with check-ins and Garmin weeks (fixtures_tracking.py), and the cache built."""
     import shutil
 
     from diagnoser import inventory
@@ -724,7 +725,10 @@ def demo_fixtures(base: Path) -> Fixture:
     inventory.write(fx.cfg, rep.inventory)
     stage_review_demo(fx)
     write_demo_history(fx)
+    from diagnoser.fixtures_tracking import write_demo_tracking
     from diagnoser.rebuild import run_rebuild
+
+    write_demo_tracking(fx)
 
     run_rebuild(fx.ctx, fx.cfg)
     return fx
