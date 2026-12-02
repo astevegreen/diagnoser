@@ -439,11 +439,11 @@ def _form_text(form: dict, key: str, cap: int = TEXT_MAX, required: str | None =
 
 
 def _clean(root: Path, fields: dict[str, str | None]) -> None:
-    """Refuse free text that holds a known identifier, or an SSN or email shape (PLAN §4.2: owner-typed text)."""
+    """Refuse free text that holds a known identifier, or the shape of one (PLAN §4.2: owner-typed text)."""
     scrub = Scrubber.from_identities(root / "private" / "identities.json")
     for name, value in fields.items():
         if value:
-            left = scrub.survivors(value)
+            left = scrub.survivors(value, free_text=True)
             if left:
                 raise UserError(f"an identifier is in the {name.replace('_', ' ')} ({', '.join(left)}); remove it, then save")
 
