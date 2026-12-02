@@ -36,7 +36,19 @@ AGENT_CALLABLE = [
     ["set-gemini-key"],
     ["backup", "--new-key"],
     ["share-check"],
+    ["map", "propose", "Quillon", "2276-4"],
+    ["map", "propose", "Ferritin", "2276-4", "--unit", "Quillon Testperson"],
+    ["regimen", "propose", "pa", "Quillon Testperson"],
+    ["regimen", "propose", "Quillon", "Ibuprofen"],
 ]
+# These two act on the desktop, not in the terminal: `serve` opens the page, `shortcut` writes a .lnk file.
+NOT_RUN = {"serve", "shortcut"}
+
+
+def test_every_allowlisted_command_is_in_the_leak_list():
+    from diagnoser.cli import ALLOWLIST
+
+    assert {c[0] for c in AGENT_CALLABLE} == set(ALLOWLIST) - NOT_RUN
 
 
 def _assert_clean(fx, text):
@@ -61,7 +73,7 @@ def test_no_planted_strings_in_output(fx, run, tmp_path, cmd, confirmed, monkeyp
         confirm_settings(fx)
     dest = tmp_path / "usb"
     dest.mkdir(exist_ok=True)
-    if confirmed and cmd[0] in ("query", "doc", "brief"):
+    if confirmed and cmd[0] in ("query", "doc", "brief", "map", "regimen"):
         assert run(fx.ctx, "rebuild")[0] == 0  # so they print real rows, not "no cache yet"
     argv = [a.format(root=fx.data_root, dest=dest) for a in cmd]
     code, out, err = run(fx.ctx, *argv)

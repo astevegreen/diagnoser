@@ -104,6 +104,39 @@ def test_regimen_near_takes_the_year_before_onset_and_each_flare(mfx, conn):
     assert ("Atorvastatin", 10.0) in _names(flare) and ("Atorvastatin", 20.0) not in _names(flare)
 
 
+@pytest.mark.parametrize("day, sure", [
+    ("2024-01-09", {}),
+    ("2024-01-10", {10.0: True}),  # the first day
+    ("2024-05-31", {10.0: True}),
+    ("2024-06-01", {20.0: True}),  # the day of the dose change belongs to the new dose
+    ("2024-08-31", {20.0: True}),  # the last day before "September" can mean a stop
+    ("2024-09-01", {20.0: False}),
+    ("2024-09-29", {20.0: False}),
+    ("2024-09-30", {}),
+])
+def test_certain_on_the_first_and_last_day(mfx, conn, day, sure):
+    got = {p["dose_amount"]: p["certain"] for p in regimen.regimen_on(conn, "pa", day) if p["item_id"] == STATIN}
+    assert got == sure
+
+
+def test_certain_from_the_last_day_a_year_can_mean(mfx, conn):
+    assert [p["certain"] for p in regimen.regimen_on(conn, "pa", "2019-01-01")] == [False]
+    assert [p["certain"] for p in regimen.regimen_on(conn, "pa", "2019-12-30")] == [False]
+    assert [p["certain"] for p in regimen.regimen_on(conn, "pa", "2019-12-31")] == [True]
+
+
+@pytest.mark.parametrize("flare, near", [("2023-12-11", True), ("2023-12-10", False)])
+def test_a_start_within_a_month_after_a_flare_is_near_it(mfx, conn, flare, near):
+    """Started 2024-01-10, 30 or 31 days after the flare; the onset's own year ended long before."""
+    got = _names(regimen.regimen_near(conn, "pa", "2021-06-01", flares=(flare,)))
+    assert (("Atorvastatin", 10.0) in got) is near and ("Vitamin D3 + K2", 1000.0) in got
+
+
+@pytest.mark.parametrize("month, last", [("2023-02", 28), ("2024-02", 29), ("2024-04", 30), ("2024-12", 31)])
+def test_month_bounds(month, last):
+    assert regimen.bounds(month, "month") == (f"{month}-01", f"{month}-{last}")
+
+
 @pytest.mark.parametrize("kind, fields", [
     (regimen.STARTED, {"item_id": "it-00000000000000ff", "date": "2024-01-01", "precision": "day"}),  # no such item
     (regimen.STARTED, {"item_id": VITD, "date": "2024-01-01", "precision": "day"}),  # already open
