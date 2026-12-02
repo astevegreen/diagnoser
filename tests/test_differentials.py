@@ -104,7 +104,8 @@ EV = ("hypotheses", 0, "evidence", 0)
     (("model",), " "), (("context",), []), (("output",), None), (("validation",), None), (("hypotheses",), {}), (("hypotheses", 0), "Quillon"),
     (("hypotheses", 0, "label"), None), (("hypotheses", 0, "rationale"), ""), (("hypotheses", 0, "confirm_or_refute_by"), None),
     (("hypotheses", 0, "icd10"), 5), (("hypotheses", 0, "evidence"), None), ((*EV, "direction"), "Quillon"), ((*EV, "kind"), "Quillon"),
-    ((*EV, "ref_id"), None), ((*EV, "doc_id"), "Quillon"), ((*EV, "page"), 0), ((*EV, "page"), True), ((*EV, "note"), 3),
+    ((*EV, "ref_id"), None), ((*EV, "ref_id"), 5), ((*EV, "pmid"), {"a": 1}), ((*EV, "pmid"), "Quillon"),
+    (("hypotheses", 0, "evidence", 1, "pmid"), None), (("hypotheses", 0, "evidence", 1, "ref_table"), "Quillon"), ((*EV, "doc_id"), "Quillon"), ((*EV, "page"), 0), ((*EV, "page"), True), ((*EV, "note"), 3),
 ])
 def test_a_run_file_that_does_not_fit_stops_rebuild_without_a_value(fx, path, value):
     run = _broken(path, value)
@@ -167,6 +168,21 @@ def test_a_ruled_out_hypothesis_stays_so_until_the_exclusion_is_withdrawn(fx):
     add(fx, dx.WITHDRAWN, "2026-03-04T10:00:00Z", excl_id="ex-00000001", reason="Wrong.")
     assert status(fx) == "considering"
     assert cache(fx)[0].execute("SELECT active FROM exclusions").fetchone()[0] == 0
+
+
+@pytest.mark.parametrize("first,left", [("ex-00000001", "ruled_out_clinical"), ("ex-00000002", "ruled_out_owner")])
+def test_two_rulings_on_one_hypothesis_both_stand(fx, first, left):
+    """Each machine may write one before Drive syncs; the run file syncing must not delete either."""
+    exclude(fx, hyp_id=f"{RUN}-1", basis="owner_experience")
+    exclude(fx, "ex-00000002", "2026-03-03T10:00:00Z", hyp_id=f"{RUN}-1")
+    assert cache(fx)[1]["exclusions"] == 2
+    write(fx)
+    _, counts = cache(fx)
+    assert (counts["exclusions"], counts["differential_events_skipped"], status(fx)) == (2, 0, "ruled_out_clinical")
+    add(fx, dx.WITHDRAWN, "2026-03-04T10:00:00Z", excl_id=first)
+    assert status(fx) == left
+    add(fx, dx.WITHDRAWN, "2026-03-05T10:00:00Z", excl_id={"ex-00000001": "ex-00000002"}.get(first, "ex-00000001"))
+    assert status(fx) == "proposed"
 
 
 def test_ruled_out_is_not_a_status_one_can_set(fx):

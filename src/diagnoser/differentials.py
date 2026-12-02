@@ -30,9 +30,11 @@ never a value.
   one it is a dismissal for that issue only. With a `hyp_id` the same event
   also marks that hypothesis ruled out (`ruled_out_owner` for
   `basis=owner_experience`, else `ruled_out_clinical`), so the two can't come
-  apart. `stated_at` is the event's time;
-- `exclusion_withdrawn`: `excl_id`, `reason`. A hypothesis that exclusion had
-  ruled out returns to the status it had before;
+  apart. Several may name one hypothesis (two machines, before Drive syncs):
+  each stands, and the newest active one gives the status. `stated_at` is the
+  event's time;
+- `exclusion_withdrawn`: `excl_id`, `reason`. When the last active exclusion on
+  a hypothesis is withdrawn, it returns to the status it had before;
 - `hypothesis_status`: `hyp_id`, `status` (`proposed`, `considering`,
   `confirmed` or `dismissed`), `reason`. "Ruled out" comes only with an
   exclusion, and a hypothesis under an active one keeps it until the exclusion
@@ -178,7 +180,14 @@ def check_run(profile: str, run_id: str, v) -> dict:
             at_e = f"{at}, evidence {m}"
             if not isinstance(e, dict) or e.get("direction") not in DIRECTIONS or e.get("kind") not in EVIDENCE_KINDS:
                 raise bad(f"{at_e} has no known direction and kind")
-            if not ((_str(e.get("ref_table")) and _str(e.get("ref_id"))) or _PMID.fullmatch(str(e.get("pmid")))):
+            for key in ("ref_table", "ref_id"):
+                if e.get(key) is not None and not _str(e[key]):
+                    raise bad(f"{at_e}: `{key}` isn't text")
+            if (e.get("ref_table") is None) != (e.get("ref_id") is None):
+                raise bad(f"{at_e} has half a source")
+            if e.get("pmid") is not None and not (isinstance(e["pmid"], str) and _PMID.fullmatch(e["pmid"])):
+                raise bad(f"{at_e}: `pmid` is malformed")
+            if e.get("ref_table") is None and e.get("pmid") is None:
                 raise bad(f"{at_e} has no source")
             if e.get("doc_id") is not None and not re.fullmatch(DOC_ID, str(e["doc_id"])):
                 raise bad(f"{at_e}: `doc_id` is malformed")
@@ -239,7 +248,7 @@ class Ledger:
         for profile, run in runs:
             for n in range(1, len(run["hypotheses"]) + 1):
                 self.hypotheses[(profile, hyp_id(run["run_id"], n))] = {"status": "proposed", "reason": None, "ts": run["ts"],
-                                                                        "by": None, "before": None}
+                                                                        "by": [], "before": None}  # by: the active exclusions on it
 
     def apply(self, profile, ev: dict) -> None:
         try:
@@ -257,8 +266,9 @@ class Ledger:
                 raise Skip("that exclusion isn't active on this profile")
             x["withdrawn_reason"], x["withdrawn_at"], x["active"] = _text(ev, "reason"), ts, False
             for (who, _), h in self.hypotheses.items():
-                if who == profile and h["by"] == x["excl_id"]:
-                    h.update(h["before"], by=None, before=None)
+                if who == profile and x["excl_id"] in h["by"]:
+                    h["by"].remove(x["excl_id"])
+                    self._settle(profile, h)
         elif kind == STATUS:
             h = self.hypotheses.get((profile, str(ev.get("hyp_id"))))
             if h is None:
@@ -286,19 +296,25 @@ class Ledger:
             raise Skip("the doc_id is malformed")
         if page is not None and not _page(page):
             raise Skip("the page isn't a page number")
-        h = self.hypotheses.get((profile, str(ev.get("hyp_id")))) if ev.get("hyp_id") is not None else None
-        if h is not None and h["by"]:
-            raise Skip("that hypothesis is already ruled out")
         x = {
             "excl_id": excl_id, "profile": profile, "issue_id": issue_id, "scope": ev["scope"], "match_label": _text(ev, "label", True),
             "match_code": _text(ev, "code"), "reason": _text(ev, "reason", True), "basis": ev["basis"], "doc_id": doc_id, "page": page,
             "stated_at": ts, "active": True, "withdrawn_at": None, "withdrawn_reason": None,
         }
         self.exclusions[(profile, excl_id)] = x
+        h = self.hypotheses.get((profile, str(ev.get("hyp_id")))) if ev.get("hyp_id") is not None else None
         if h is not None:
-            before = {k: h[k] for k in ("status", "reason", "ts")}
-            status = "ruled_out_owner" if x["basis"] == "owner_experience" else "ruled_out_clinical"
-            h.update(status=status, reason=x["reason"], ts=ts, by=excl_id, before=before)
+            h["before"] = h["before"] or {k: h[k] for k in ("status", "reason", "ts")}
+            h["by"].append(excl_id)
+            self._settle(profile, h)
+
+    def _settle(self, profile, h: dict) -> None:
+        """The status the newest active exclusion gives, or, with none left, the one from before the first."""
+        if not h["by"]:
+            h.update(h["before"], before=None)
+            return
+        x = self.exclusions[(profile, h["by"][-1])]
+        h.update(status="ruled_out_owner" if x["basis"] == "owner_experience" else "ruled_out_clinical", reason=x["reason"], ts=x["stated_at"])
 
 
 def replay(runs: list[tuple[object, dict]], evs: list[tuple[object, dict]]) -> Ledger:
