@@ -471,7 +471,7 @@ A live SQLite file in a synced folder risks torn writes and conflict copies. So 
 - **No dosing or stop/start advice.** A suspected side effect becomes "ask your prescriber about X".
 - **Not a medical device:**
   - personal, non-commercial use;
-  - the brief is labelled as prepared by the patient;
+  - the brief is labelled as prepared by the patient and "not medical advice" (owner, 1 Dec 2026), with the name and date of birth filled in at export from `private/profiles.toml`;
   - the shared copy is free AGPL source code that each person runs on their own records with their own key, with no hosted service, branding or claims, and labelled "not medical advice" (§8, risk 16).
 
 ### 6. Milestones (each usable on its own)

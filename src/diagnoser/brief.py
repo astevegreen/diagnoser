@@ -37,8 +37,15 @@ Three steps, each its own function so tests can run them apart:
    the raw root, the file's hash).
 
 Nothing here interprets a value: the brief shows what the records and the log
-hold, and the headings are PLAN's section names. The name and date of birth
-are blank lines on the page (filling them at export is the owner's call).
+hold, and the headings are PLAN's section names. The header says "Prepared by
+the patient" and "not medical advice" (owner, 1 Dec 2026).
+
+**Name and date of birth** (owner, 1 Dec 2026) are filled in at export, from
+the profile's entry in `private/profiles.toml`: `brief_name` (or, without it,
+`display_name`) and `birth_date` (`YYYY-MM-DD`). Only `render` reads them, and
+only into `brief.html` and `brief.pdf`; `brief.json`, `assemble` and the
+command output never hold them. A key that is missing or malformed leaves its
+blank line, to fill by hand.
 
 `render` writes `exports/<profile>/<yyyy-mm-dd>-brief/`: `brief.json` (the
 assembled input), `brief.html` and `brief.pdf` (the page plus the appendix).
@@ -53,8 +60,9 @@ import sqlite3
 import subprocess
 import sys
 import tempfile
+import tomllib
 from collections.abc import Callable
-from datetime import date
+from datetime import date, datetime
 from pathlib import Path
 
 from jinja2 import Environment, FileSystemLoader
@@ -362,8 +370,39 @@ def _env() -> Environment:
     return Environment(loader=FileSystemLoader(TEMPLATES), autoescape=True, trim_blocks=True, lstrip_blocks=True)
 
 
-def render_html(brief: dict) -> str:
-    return _env().get_template("brief.html").render(brief=brief, s=brief["sections"])
+_NAME_MAX = 120
+
+
+def identity(root: Path, profile: str) -> dict[str, str]:
+    """The name and date of birth printed on the brief, from private/profiles.toml (owner, 1 Dec 2026).
+
+    `brief_name`, or `display_name` without it, and `birth_date` as YYYY-MM-DD (a TOML date or a string).
+    A value that is missing or malformed is left out, so its line stays blank. Never logged or printed."""
+    path = root / "private" / "profiles.toml"
+    try:
+        entry = tomllib.loads(path.read_text(encoding="utf-8")).get("profiles", {}).get(check_profile(profile), {})
+    except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError):
+        return {}
+    if not isinstance(entry, dict):
+        return {}
+    out: dict[str, str] = {}
+    name = entry.get("brief_name") or entry.get("display_name")
+    if isinstance(name, str) and name.strip() and len(name.strip()) <= _NAME_MAX:
+        out["name"] = " ".join(name.split())
+    born = entry.get("birth_date")
+    if isinstance(born, date) and not isinstance(born, datetime):
+        out["birth_date"] = born.isoformat()
+    elif isinstance(born, str) and re.fullmatch(r"\d{4}-\d{2}-\d{2}", born.strip()):
+        try:
+            out["birth_date"] = date.fromisoformat(born.strip()).isoformat()
+        except ValueError:
+            pass  # not a real day: the line stays blank
+    return out
+
+
+def render_html(brief: dict, who: dict[str, str] | None = None) -> str:
+    """The page. `who` (from `identity`) fills the name and date of birth; without it they are blank lines."""
+    return _env().get_template("brief.html").render(brief=brief, s=brief["sections"], who=who or {})
 
 
 def find_edge() -> Path | None:
@@ -499,7 +538,7 @@ def render(cfg, cache_db: Path, profile: str, today: str | None = None, open_loo
     folder = export_dir(cfg.data_root, profile, brief["generated"])
     folder.mkdir(parents=True, exist_ok=True)
     atomic_write_text(folder / INPUT, json.dumps(brief, indent=2, sort_keys=True, ensure_ascii=False) + "\n")
-    atomic_write_text(folder / HTML, render_html(brief))
+    atomic_write_text(folder / HTML, render_html(brief, identity(cfg.data_root, profile)))  # brief.json stays without them
     page_pdf = tmp_name(folder / PDF)
     try:
         html_to_pdf(folder / HTML, page_pdf)

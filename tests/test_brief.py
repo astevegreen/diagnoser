@@ -456,3 +456,46 @@ def test_cli_render_needs_one_profile_token(bfx, run, argv):
 def test_cli_render_refuses_until_settings_are_confirmed(bfx, run):
     code, out, err = run(bfx.ctx, "brief", "render", "pa")
     assert code == 3 and "model-training" in err
+
+
+# ---- name, date of birth and label (owner, 1 Dec 2026) ----------------------------------------
+
+
+def _profiles(fx, pa_extra: str) -> None:
+    path = fx.data_root / "private" / "profiles.toml"
+    text = path.read_text(encoding="utf-8").replace("[profiles.pb]", "", 1)
+    head, _, tail = text.partition("\n\n")
+    path.write_text(head + "\n" + pa_extra + "\n\n[profiles.pb]" + tail, encoding="utf-8")
+
+
+def test_render_fills_name_and_birth_date_into_the_page_only(bfx, monkeypatch):
+    from diagnoser.fixtures import OWNER
+
+    _profiles(bfx, "birth_date = 1979-04-17")
+    monkeypatch.setattr(brief, "html_to_pdf", _fake_pdf)
+    path, _ = brief.render(bfx.cfg, bfx.ctx.cache_db, "pa", TODAY)
+    html = (path.parent / brief.HTML).read_text(encoding="utf-8")
+    assert f"<span>{OWNER}</span>" in html and "<span>1979-04-17</span>" in html
+    data = (path.parent / brief.INPUT).read_text(encoding="utf-8")
+    assert OWNER not in data and "1979-04-17" not in data  # brief.json never holds them
+
+
+def test_brief_name_wins_and_a_bad_birth_date_stays_blank(bfx):
+    _profiles(bfx, 'brief_name = "Quillon  Q.  Testperson"\nbirth_date = "1979-02-30"')
+    assert brief.identity(bfx.data_root, "pa") == {"name": "Quillon Q. Testperson"}
+
+
+def test_no_profiles_file_leaves_both_lines_blank(fx):
+    (fx.data_root / "private" / "profiles.toml").unlink()
+    assert brief.identity(fx.data_root, "pa") == {}
+
+
+def test_the_page_says_not_medical_advice_and_blanks_without_identity(bfx):
+    html = brief.render_html(_assemble(bfx))
+    assert "Prepared by the patient &middot; not medical advice" in html
+    assert "Name: <span>\u00a0</span>" in html and "Date of birth: <span>\u00a0</span>" in html
+
+
+def test_a_hostile_name_is_escaped(bfx):
+    html = brief.render_html(_assemble(bfx), {"name": HOSTILE})
+    assert "<script>" not in html and "&lt;script&gt;" in html
