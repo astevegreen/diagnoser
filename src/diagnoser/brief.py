@@ -589,12 +589,12 @@ def current(root: Path, cache_db: Path, profile: str, today: str | None = None, 
     check_profile(profile)
     today = today or date.today().isoformat()
     open_loops = open_loops or followups.open_loops  # M5's scanner
-    closed = followups.closed_in_files(root, profile)
     conn = open_cache(cache_db)
     if conn is None:
         raise UserError("there is no cache yet; run `uv run diagnoser rebuild` first")
     conn.row_factory = None
     try:
+        closed = followups.closed_in_files(root, profile, conn)
         return assemble(conn, profile, today, open_loops, closed, brief_agent.latest(root, profile, today), limits)
     finally:
         conn.close()

@@ -35,6 +35,7 @@ AGENT_CALLABLE = [
     ["backup"],
     ["set-gemini-key"],
     ["backup", "--new-key"],
+    ["share-check"],
 ]
 
 
