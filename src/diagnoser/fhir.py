@@ -39,7 +39,7 @@ from pathlib import Path
 from diagnoser.inventory import doc_id_for
 from diagnoser.layout import is_junk
 from diagnoser.paths import atomic_write_text, nfc
-from diagnoser.scrub import Scrubber
+from diagnoser.scrub import Scrubber, load_identities
 
 EXTRACTOR_VERSION = "fhir-import-1"
 LOINC = "http://loinc.org"
@@ -281,7 +281,7 @@ def run_import(root: Path, machine: str, today: str | None = None) -> ImportRepo
     rep = ImportReport()
     inbox = root / "inbox"
     ids_path = root / "private" / "identities.json"
-    identities = json.loads(ids_path.read_text(encoding="utf-8")) if ids_path.exists() else {}
+    identities = load_identities(ids_path)
     scrub = Scrubber.from_identities(ids_path)
     for path in sorted(inbox.iterdir() if inbox.is_dir() else [], key=lambda p: p.name):
         name = nfc(path.name)
