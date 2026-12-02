@@ -1,9 +1,15 @@
 """A machine.toml that is malformed or can't be read gives a ConfigError with a fixed text, never a traceback."""
 
+import io
+import json
+import sys
+from types import SimpleNamespace
+
 import pytest
 from fastapi.testclient import TestClient
 
-from diagnoser.config import ConfigError
+from diagnoser.config import ConfigError, Context
+from diagnoser.guard import hook
 from diagnoser.serve.app import ServeState, create_app
 
 BAD_CONFIGS = {
@@ -30,6 +36,17 @@ def test_a_malformed_machine_toml_is_reported_without_a_traceback(fx, run, data)
         assert "Traceback" not in out + stderr and "planted" not in out + stderr and "internal error" not in out + stderr
 
 
+def test_the_guard_hook_denies_every_call_on_a_malformed_machine_toml(fx, monkeypatch, capsys):
+    call = json.dumps({"tool_input": {"command": "git status"}, "cwd": str(fx.ctx.repo)}).encode()
+    monkeypatch.setattr(Context, "discover", classmethod(lambda cls: fx.ctx))
+    monkeypatch.setattr(sys, "stdin", SimpleNamespace(buffer=io.BytesIO(call)))
+    assert hook.main(["claude"]) == 0  # the same call passes while the config is good
+    fx.ctx.machine_toml.write_bytes(BAD_CONFIGS["utf-16"])
+    monkeypatch.setattr(sys, "stdin", SimpleNamespace(buffer=io.BytesIO(call)))
+    assert hook.main(["claude"]) == 2
+    assert "ConfigError" in capsys.readouterr().err
+
+
 def test_a_machine_toml_that_cannot_be_read_is_reported(fx, run):
     fx.ctx.machine_toml.unlink()
     fx.ctx.machine_toml.mkdir()  # opening a folder raises PermissionError on Windows, as a locked file does
@@ -46,7 +63,7 @@ def test_the_page_shows_a_malformed_machine_toml(fx):
     assert r.status_code == 200 and "UTF-8" in r.text
 
 
-def test_a_confirmation_date_typed_without_quotes_can_still_be_revoked(fx):
+def test_a_confirmation_date_typed_without_quotes_survives_a_save(fx):
     toml = fx.ctx.machine_toml.read_text(encoding="utf-8")
     fx.ctx.machine_toml.write_text(toml.replace("# confirmed_at = ''", "confirmed_at = 2026-11-29"), encoding="utf-8")
     cfg = fx.ctx.load()
