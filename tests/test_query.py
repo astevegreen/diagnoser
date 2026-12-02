@@ -409,7 +409,7 @@ def test_other_numbers_print_as_they_are(nfx, run, sql, want):
 TYPED = "Zephyrine Quillfeather"  # a name no identities file lists, in every field the owner can type
 ISSUE, ITEM = "is-00000000000000a1", "it-00000000000000a1"
 LOG_TABLES = ("issues", "issue_checkins", "issue_history", "red_flag_hits", "regimen_items", "regimen_periods",
-              "reconciliation_items", "garmin_activities", "biometrics_daily")
+              "reconciliation_items", "garmin_activities", "garmin_weekly", "biometrics_daily")
 
 
 @pytest.fixture
@@ -430,7 +430,7 @@ def lfx(qfx, run):
     assert code == 0, err
     conn = sqlite3.connect(qfx.ctx.cache_db)
     pid = conn.execute("SELECT profile_id FROM profiles WHERE token = 'pa'").fetchone()[0]
-    conn.execute("INSERT INTO garmin_activities VALUES (?, 'k1', 'running', '2025-03-01T10:00:00', '2025-03-01T11:00:00', '2025-03-01', "
+    conn.execute("INSERT INTO garmin_activities VALUES (?, 'k1', 'run_with_zephyrine_quillfeather', '2025-03-01T10:00:00', '2025-03-01T11:00:00', '2025-03-01', "
                  "'2025-W09', 600, 590, 2000, 300, 41, ?)", (pid, TYPED))
     conn.execute("INSERT INTO biometrics_daily VALUES (?, '2025-03-01', 'garmin', 'hrv_overnight', 52, 'ms', ?)", (pid, TYPED))
     conn.execute("INSERT INTO reconciliation_items (profile_id, kind, proposal, status, resolution, key) VALUES (?, 'proposed', ?, 'open', ?, ?)",
@@ -461,7 +461,7 @@ def test_agents_never_read_what_the_owner_typed_in_the_log(lfx, run):
     conn.row_factory = sqlite3.Row
     for table in LOG_TABLES:
         held = [dict(r) for r in conn.execute(f"SELECT * FROM {table}")]
-        typed = {c for r in held for c, v in r.items() if TYPED in str(v)}
+        typed = {c for r in held for c, v in r.items() if "quillfeather" in str(v).lower()}
         assert typed, table  # the cache holds it, so it would show if it were readable
         assert not typed & set(query.READABLE[table]), table
         code, out, err = run(lfx.ctx, "query", f"SELECT * FROM {table}")
@@ -482,7 +482,8 @@ def test_every_log_column_is_readable_or_left_out_by_name(lfx):
         "regimen_items": {"name_entered", "rxcui_ingredients", "form_route"},
         "regimen_periods": {"dose_amount", "dose_unit", "frequency", "body_site", "reason", "prescriber", "stop_reason", "notes"},
         "reconciliation_items": {"proposal", "resolution", "key"},
-        "garmin_activities": {"activity_key", "source_file"},
+        "garmin_activities": {"activity_key", "activity_type", "source_file"},
+        "garmin_weekly": {"activity_type"},
         "biometrics_daily": {"source_file"},
     }
     conn = sqlite3.connect(lfx.ctx.cache_db)

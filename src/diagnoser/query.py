@@ -84,12 +84,14 @@ READABLE: dict[str, tuple[str, ...]] = {
     ),
     # Not `proposal`, `resolution` or `key`: they carry names, doses and the owner's typed reasons.
     "reconciliation_items": ("id", "profile_id", "kind", "mention_id", "period_id", "status", "resolved_at"),
-    # Not `activity_key` (a keyed ID no query needs) or `source_file` (the import's folder).
+    # Not `activity_key` (a keyed ID no query needs), `source_file` (the import's folder) or `activity_type`: garmin.py
+    # keeps any short name the export gives, and the scrubber doesn't see a name joined by underscores.
     "garmin_activities": (
-        "profile_id", "activity_type", "start_utc", "start_local", "local_date", "iso_week", "duration_s", "moving_s",
+        "profile_id", "start_utc", "start_local", "local_date", "iso_week", "duration_s", "moving_s",
         "distance_m", "pace_s_per_km", "training_load",
     ),
-    "garmin_weekly": ("*",),  # a view over the columns above
+    # A view over the columns above: one row per week and activity type.
+    "garmin_weekly": ("profile_id", "iso_week", "activities", "duration_s", "distance_m", "pace_s_per_km", "training_load"),
     "biometrics_daily": ("profile_id", "date", "source", "metric", "value", "unit"),
     "pgx_phenotypes": ("*",),
     "pgx_drug_links": ("*",),
