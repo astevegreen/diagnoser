@@ -67,10 +67,22 @@ class MachineConfig:
             raw = tomllib.loads(text)
         except tomllib.TOMLDecodeError as exc:
             raise ConfigError(f"machine.toml isn't valid TOML ({exc.args[0] if exc.args else 'parse error'})") from None
+        try:
+            cfg = cls._from_tables(raw)
+        except (AttributeError, TypeError):  # the value itself isn't quoted: it can be a path or a name
+            raise ConfigError(
+                "machine.toml has a value of the wrong kind: each section is a [table], each path and raw root a text in quotes, "
+                "and each list of paths is in [square brackets]"
+            ) from None
+        cfg.validate()
+        return cfg
+
+    @classmethod
+    def _from_tables(cls, raw: dict) -> "MachineConfig":
         machine = raw.get("machine", {})
         paths = raw.get("paths", {})
         agent = raw.get("agent_settings", {})
-        cfg = cls(
+        return cls(
             machine_id=str(machine.get("id", "desktop")),
             portable=bool(machine.get("portable", False)),
             data_root=_opt_path(paths.get("data_root")),
@@ -81,12 +93,10 @@ class MachineConfig:
             agent_settings=AgentSettings(
                 claude_training_off=bool(agent.get("claude_training_off", False)),
                 antigravity_telemetry_off=bool(agent.get("antigravity_telemetry_off", False)),
-                confirmed_at=agent.get("confirmed_at") or None,
+                confirmed_at=str(agent.get("confirmed_at") or "") or None,
             ),
             backup_recipients=[str(r) for r in raw.get("backup", {}).get("recipients", [])],
         )
-        cfg.validate()
-        return cfg
 
     def validate(self) -> None:
         if not MACHINE_ID_RE.match(self.machine_id):
@@ -206,6 +216,10 @@ class Context:
             text = self.machine_toml.read_text(encoding="utf-8")
         except FileNotFoundError:
             return None
+        except UnicodeDecodeError:
+            raise ConfigError("machine.toml isn't saved as UTF-8: open it in a text editor and save it with that encoding") from None
+        except OSError:
+            raise ConfigError("machine.toml can't be read: close any program that has it open, and try again") from None
         return MachineConfig.from_toml(text)
 
     def require(self) -> MachineConfig:
