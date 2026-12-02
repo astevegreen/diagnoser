@@ -69,6 +69,22 @@ def test_a_later_lab_of_the_same_test_is_suggested_nearest_the_due_date_first(co
     assert got[0]["loinc"] == [TSH] and got[0]["labs"] == 1 and got[0]["days_from_due"] == -11
 
 
+@pytest.mark.parametrize(("modality", "text", "named"), [
+    ("US", "Call us in two weeks.", False), ("US", "Contact Us for results", False), ("US", "CALL US IN TWO WEEKS", False),
+    ("US", "Repeat US in 6 months", True), ("US", "Follow-up: US/Doppler, then call", True), ("US", "Bring the USB stick", False),
+    ("us", "Repeat US in 6 months", True), ("US", None, False), ("MR", "Seen by Mr Example", False), ("MR", "Repeat MR of the knee", True),
+    ("Ultrasound", "repeat ultrasound", True), ("MRI", "repeat mri", True), ("CT", "REPEAT CT", True), (None, "Call us", False),
+])
+def test_us_and_mr_match_only_as_codes(modality, text, named):
+    assert followups._names_modality(text, followups._words(text), modality) is named
+
+
+def test_call_us_suggests_no_ultrasound(conn):
+    conn.execute("INSERT INTO imaging_studies (doc_id, modality, region) VALUES ('a000000000000005', 'US', 'abdomen')")
+    assert followups.suggest(conn, "pa", "a000000000000001", "Call us if it returns.") == []
+    assert _ids(followups.suggest(conn, "pa", "a000000000000001", "Repeat US if it returns.")) == ["a000000000000005"]
+
+
 def test_later_imaging_of_the_named_modality_and_region_is_suggested(conn):
     got = followups.suggest(conn, "pa", "a000000000000002", "Repeat the knee MRI.", "2024-08-01")
     assert _ids(got) == ["a000000000000005", "a000000000000006"]  # modality and region beat region alone

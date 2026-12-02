@@ -466,5 +466,6 @@ def test_serve_fixtures_shows_an_inventoried_demo(tmp_path, bitlocker):
     assert conn is not None  # the demo builds the cache, so /trends has a series to show
     try:
         assert {t["loinc"] for t in trends.tests(conn, "pa")} >= {"4548-4", "13457-7"}
+        assert conn.execute("SELECT COUNT(*) FROM garmin_weekly").fetchone()[0]  # and the tracking demo: the issue timeline's load
     finally:
         conn.close()

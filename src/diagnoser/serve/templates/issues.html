@@ -46,6 +46,7 @@
   <details{% if loop.first %} open{% endif %}>
     <summary><strong>{{ i.title }}</strong>{% if i.body_site %}, {{ i.body_site }}{% endif %}
       <span class="muted">since {{ i.onset or "onset unknown" }}; {{ a.checkins }} check-in{{ '' if a.checkins == 1 else 's' }}{% if a.last %}, last {{ a.last.ts[:10] }}{% if a.last.severity_0_10 is not none %} (severity {{ a.last.severity_0_10 }}){% endif %}{% endif %}</span></summary>
+    <p><a href="/trends/{{ profile }}/issue/{{ i.issue_id }}.html" target="_blank" rel="noopener">Timeline chart</a> <span class="muted">severity, training load, medications, and markers for labs and imaging</span></p>
     <form method="post" action="/issues/{{ profile }}">
       <input type="hidden" name="action" value="checkin"><input type="hidden" name="issue_id" value="{{ i.issue_id }}">
       <fieldset><legend>Check-in</legend>
@@ -136,6 +137,7 @@
     <input type="hidden" name="action" value="reopen"><input type="hidden" name="issue_id" value="{{ i.issue_id }}">
     <p><strong>{{ i.title }}</strong>{% if i.body_site %}, {{ i.body_site }}{% endif %}
       <span class="muted">since {{ i.onset or "onset unknown" }}; {{ a.checkins }} check-in{{ '' if a.checkins == 1 else 's' }}</span>
+      <a href="/trends/{{ profile }}/issue/{{ i.issue_id }}.html" target="_blank" rel="noopener">Timeline chart</a>
       <label>Reason <input name="reason" size="20"></label>
       <button type="submit" class="secondary">Reopen</button></p>
   </form>
