@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 import io
+import os
 import sys
 
 import pytest
 
-from diagnoser import gates
+from diagnoser import gates, rebuild
 from diagnoser.fixtures import build_fixtures
 
 windows_only = pytest.mark.skipif(sys.platform != "win32", reason="Windows only")
@@ -37,6 +38,24 @@ def fx(tmp_path, bitlocker):
 @pytest.fixture
 def portable_fx(tmp_path, bitlocker):
     return build_fixtures(tmp_path / "fx", machine_id="laptop", portable=True)
+
+
+@pytest.fixture(autouse=True)
+def no_disk_flush(request, monkeypatch):
+    """Don't wait for the disk: the flushes only matter after a power cut, and they took most of the suite's time.
+    The cache's schema runs as one transaction per statement, so each `run_rebuild` waited for every one of them.
+    What is written, and in which order, stays the same. `real_disk_flush` tests keep the real flushes."""
+    if request.node.get_closest_marker("real_disk_flush"):
+        return
+    monkeypatch.setattr(os, "fsync", lambda fd: None)
+    build = rebuild.build
+
+    def build_unflushed(conn, root):
+        conn.execute("PRAGMA synchronous = OFF")
+        conn.execute("PRAGMA journal_mode = MEMORY")  # neither setting is stored in the file
+        return build(conn, root)
+
+    monkeypatch.setattr(rebuild, "build", build_unflushed)
 
 
 @pytest.fixture

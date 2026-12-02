@@ -45,8 +45,13 @@ There is one Form per profile (owner, 1 Dec 2026), so each person's Issue and It
    - `FORMS`: a JSON object of profile token to that profile's Form ID (from each edit URL, between `/d/` and `/edit`), such as `{"pa": "<id>", "pb": "<id>"}`. Delete the old `FORM_ID` property if it is there;
    - `PHONE_FOLDER_ID`: the Drive folder ID of `Diagnoser/inbox/phone`;
    - `INBOX_FOLDER_ID`: the Drive folder ID of `Diagnoser/inbox`.
+   Check **Project Settings > Time zone** is yours: a Date left empty means the day there.
 3. Run `setup` once from the editor and grant the permissions it asks for (Forms, Drive, triggers). Run it again after adding a Form to `FORMS`.
 4. **Triggers:** for each trigger (one `onFormSubmit` per Form, and `refreshChoices`), set failure notifications to **Notify me immediately**.
+
+### Updating the script
+
+When `phone/Code.gs` changes in the repo, replace the script's code with it and save; the triggers keep running. `setup` need only run again when a Form is added, or when the change says so. Responses from an older script still import (without `local_date`, an empty Date is the UTC day).
 
 ### Moving from the single Form
 

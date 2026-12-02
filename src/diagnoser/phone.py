@@ -4,8 +4,11 @@ The Form's `onFormSubmit` trigger (Apps Script in `phone/`) writes each response
 as `inbox/phone/<response_id>.json`:
 
     {"version": 1, "response_id": "...", "submitted_at": "2026-11-30T12:00:00Z",
-     "email": "<the verified responder email>", "section": "...",
+     "local_date": "2026-11-30", "email": "<the verified responder email>", "section": "...",
      "profile": "<profile token>", "answers": {...}}
+
+`local_date` is the day in the script's time zone: what a date left empty means.
+A response from an older script has none, and takes the UTC day.
 
 `section` is one of the Form's four sections, and each becomes events under
 `events/<profile>/`, timed at `submitted_at`, carrying `via: "phone"` and the
@@ -85,7 +88,7 @@ import re
 import shutil
 import tomllib
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 from diagnoser import events, regimen
@@ -206,6 +209,14 @@ def _frequency(answers: dict) -> dict | None:
     return dict(FREQUENCIES.get(raw.casefold(), {}), text=raw)
 
 
+def _near(local, utc_day: str) -> bool:
+    """Whether `local` is a date within a day of the UTC one, as any time zone's is."""
+    try:
+        return bool(_DAY.fullmatch(local)) and abs(date.fromisoformat(local) - date.fromisoformat(utc_day)) <= timedelta(days=1)
+    except (TypeError, ValueError):
+        return False
+
+
 def parse(obj) -> dict:
     """The response, checked; raises _Bad."""
     if not isinstance(obj, dict) or obj.get("version") != VERSION:
@@ -221,6 +232,8 @@ def parse(obj) -> dict:
         raise _Bad("unknown section")
     if not isinstance(obj.get("answers", {}), dict):
         raise _Bad("answers isn't an object")
+    if "local_date" in obj and not _near(obj["local_date"], obj["submitted_at"][:10]):
+        raise _Bad("local_date isn't the day it was submitted")
     return obj
 
 
@@ -344,7 +357,7 @@ def _scrubbed(answers: dict, scrub: Scrubber) -> dict:
 def to_events(resp: dict, items: _Items, scrub: Scrubber, hold: bool = False) -> list[dict]:
     """The events one response becomes; raises _Bad. With `hold`, a medication change or list is queued whatever its names match."""
     a, ts, section = _scrubbed(resp.get("answers", {}), scrub), resp["submitted_at"], resp["section"]
-    day = ts[:10]
+    day = resp.get("local_date") or ts[:10]  # a response from before the script sent the local day has the UTC one
     base = {"via": "phone", "response_id": resp["response_id"]}
     if section == "checkin":
         fields = {k: _text(a, k) for k in ("issue", "character", "triggers", "helped", "notes")}

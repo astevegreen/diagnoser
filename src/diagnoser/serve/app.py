@@ -35,6 +35,7 @@ from __future__ import annotations
 import hmac
 import re
 import secrets
+import sqlite3
 import threading
 import time
 import tomllib
@@ -109,6 +110,11 @@ _PROFILE_RE = re.compile(PROFILE)
 MAX_FIELDS = 20_000
 
 
+def _same(ours: str, theirs: str) -> bool:
+    """Compared as bytes: `compare_digest` refuses a text that isn't ASCII, which a request can send."""
+    return hmac.compare_digest(ours.encode("utf-8"), theirs.encode("utf-8", "replace"))
+
+
 @dataclass
 class ServeState:
     ctx: Context
@@ -152,7 +158,7 @@ class ServeState:
         if not token:
             return False
         with self._lock:
-            match = next((t for t in self.tokens if hmac.compare_digest(t, token)), None)
+            match = next((t for t in self.tokens if _same(t, token)), None)
             if match is None:
                 return False
             expires = self.tokens.pop(match)
@@ -168,7 +174,7 @@ class ServeState:
         if not sid:
             return False
         with self._lock:
-            return any(hmac.compare_digest(s, sid) for s in self.sessions)
+            return any(_same(s, sid) for s in self.sessions)
 
     def entry_url(self) -> str:
         if not self.needs_auth:
@@ -210,9 +216,9 @@ def _profiles(root: Path | None) -> list[tuple[str, str]]:
     path = root / "private" / "profiles.toml"
     try:
         data = tomllib.loads(path.read_text(encoding="utf-8"))
-    except (OSError, tomllib.TOMLDecodeError):
+        return [(t, str(p.get("display_name", ""))) for t, p in sorted(data.get("profiles", {}).items())]
+    except (OSError, ValueError, AttributeError):  # not TOML, not UTF-8 or the wrong shape: the front page says so (inventory_model)
         return []
-    return [(t, str(p.get("display_name", ""))) for t, p in sorted(data.get("profiles", {}).items())]
 
 
 def page_model(state: ServeState) -> dict:
@@ -320,6 +326,19 @@ def create_app(state: ServeState) -> FastAPI:
         response.headers["Cross-Origin-Opener-Policy"] = "same-origin"
         response.headers["Cross-Origin-Resource-Policy"] = "same-origin"
         return response
+
+    @app.exception_handler(UserError)
+    async def owner_can_fix(request: Request, exc: UserError):
+        """A file the owner keeps by hand is malformed, and the route had nothing to show without it. The text is safe to show."""
+        return _render("closed.html", 422, title="This page can't be shown", text=f"{exc}.")
+
+    @app.exception_handler(sqlite3.DatabaseError)
+    async def cache_unreadable(request: Request, exc: sqlite3.DatabaseError):
+        state.log(exc)
+        return _render("closed.html", 503, title="The cache can't be read", text=(
+            "Run `uv run diagnoser rebuild` in a terminal, then reload this page. It makes a new cache from your files. "
+            "If this comes back after that, look for the newest error file in .local/logs."
+        ))
 
     @app.get("/_auth")
     async def auth(request: Request, t: str = ""):
@@ -676,8 +695,10 @@ def create_app(state: ServeState) -> FastAPI:
             if action == "reject":
                 done = mappings.reject(cfg.data_root, key, cfg.machine_id)
                 return RedirectResponse(f"/mappings?msg={'rejected' if done else 'unchanged'}", status_code=303)
-        except UserError as exc:
-            return _render("mappings.html", 422, mode=state.mode, message=None, error=str(exc), model=_mappings_model(cfg))
+        except (UserError, OSError) as exc:
+            # An OSError's text can hold a path, so it gets a fixed message.
+            reason = str(exc) if isinstance(exc, UserError) else "a file couldn't be written; try again"
+            return _render("mappings.html", 422, mode=state.mode, message=None, error=reason, model=_mappings_model(cfg))
         return RedirectResponse("/mappings", status_code=303)
 
     def _medications_model(cfg, profile: str) -> dict:

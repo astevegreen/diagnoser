@@ -497,7 +497,10 @@ def verify(root: Path, profile: str, doc_id: str, form: dict[str, str], machine:
     staging |= {"status": "verified", "verified_at": now}
     staging.pop("review", None)
     staging.pop("reopened", None)
-    atomic_write_text(staging_path(root, profile, doc_id), json.dumps(staging, indent=2, ensure_ascii=False, sort_keys=True) + "\n")
+    try:
+        atomic_write_text(staging_path(root, profile, doc_id), json.dumps(staging, indent=2, ensure_ascii=False, sort_keys=True) + "\n")
+    except OSError:
+        pass  # the verified file and its event are saved, so it is verified; a correction's old mark is stale, and `reopen` replaces it
     return event
 
 
@@ -523,11 +526,14 @@ def reopen(root: Path, profile: str, doc_id: str, machine: str, now: str | None 
         raise UserError(f"document {doc_id}'s staging file can't be read") from None
     if not isinstance(staging, dict):
         raise UserError(f"document {doc_id}'s staging file can't be read")
-    if staging.get("status") == REOPENED:
-        raise UserError(f"document {doc_id} is already open for a correction")
     revision = current.get("revision", 1)
     if not isinstance(revision, int) or revision < 1:
         raise UserError(f"document {doc_id}'s revision isn't a whole number")
+    mark = staging.get("reopened")
+    opened = mark.get("from_revision") if isinstance(mark, dict) else None
+    # A mark for an earlier revision is stale (verified elsewhere since, or the staging file couldn't be marked): `verify` refuses it.
+    if staging.get("status") == REOPENED and isinstance(opened, int) and opened >= revision:
+        raise UserError(f"document {doc_id} is already open for a correction")
     earlier = staging.get("revisions")
     kept = [r for r in earlier if isinstance(r, dict)] if isinstance(earlier, list) else []
     if not any(r.get("revision", 1) == revision for r in kept):
