@@ -157,8 +157,9 @@ def build(conn: sqlite3.Connection, root: Path) -> dict[str, int]:
     queue = reconcile.apply(conn)  # last: it reads the log, the mentions and their RxCUIs
     tracked = issues.apply(conn)  # issues, check-ins and red-flag hits; it replays the log itself
     runs = differentials.apply(conn, root, ids)  # the run files, then the page's rulings on them
+    lost = {"decisions_untraced": rowkey.untraced(conn, records)}
     conn.commit()
-    return {"profiles": len(ids), "documents": len(docs), "events": n_events, **n_records, **labs, **closed, **meds, **refs, **queue,
+    return {"profiles": len(ids), "documents": len(docs), "events": n_events, **lost, **n_records, **labs, **closed, **meds, **refs, **queue,
             **tracked, **runs}
 
 

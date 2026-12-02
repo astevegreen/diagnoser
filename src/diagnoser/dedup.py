@@ -90,6 +90,11 @@ def _ref(text: str, rows: dict[str, dict]) -> dict:
     return rows[text]
 
 
+def _joined(a: dict, b: dict) -> bool:
+    """Already one result, whatever code and day each has now."""
+    return (a["duplicate_of"] or a["id"]) == (b["duplicate_of"] or b["id"])
+
+
 def override(root: Path, conn: sqlite3.Connection, profile: str, decision: str, a: str, others: list[str], machine: str,
              now: str | None = None) -> int:
     """Append one `dedup_override` event per pair (a, b) for b in `others`. Returns how many were written."""
@@ -100,7 +105,8 @@ def override(root: Path, conn: sqlite3.Connection, profile: str, decision: str, 
     rest = [_ref(b, rows) for b in dict.fromkeys(others)]
     if not rest or any(b["ref"] == first["ref"] for b in rest):
         raise UserError("name two different results")
-    if not (first["loinc"] and first["day"]) or any(b["loinc"] != first["loinc"] or b["day"] != first["day"] for b in rest):
+    undo = decision == "separate" and all(_joined(first, b) for b in rest)
+    if not undo and (not (first["loinc"] and first["day"]) or any(b["loinc"] != first["loinc"] or b["day"] != first["day"] for b in rest)):
         raise UserError("only results with the same test and day can be joined or kept apart")
     if any(r["row_key"] is None for r in (first, *rest)):
         raise UserError(rowkey.STALE)
