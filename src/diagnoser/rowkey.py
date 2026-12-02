@@ -166,7 +166,7 @@ class Resolver:
 
     def __init__(self, conn: sqlite3.Connection, table: str):
         self._table = table
-        self._by_print, self._by_position, self._stamp = {}, {}, {}
+        self._by_print, self._by_position, self._stamp, self._position = {}, {}, {}, {}
         for doc_id, rid, n, k in conn.execute(
             "SELECT doc_id, row_id, ROW_NUMBER() OVER (PARTITION BY doc_id ORDER BY row_id) - 1, key FROM row_keys WHERE tbl = ?",
             (table,),
@@ -174,21 +174,28 @@ class Resolver:
             self._stamp[doc_id], now = k.split(".", 1)
             self._by_print[doc_id, now] = rid
             self._by_position[doc_id, n] = rid
-        owner = dict(conn.execute("SELECT doc_id, profile_id FROM documents"))
+            self._position[rid] = n
+        self._owner = dict(conn.execute("SELECT doc_id, profile_id FROM documents"))
         evs = []
         for pid, payload in conn.execute(
             "SELECT profile_id, payload FROM events WHERE kind = ? ORDER BY ts, day, machine, seq, id", (REVISED,)
         ):
             ev = json.loads(payload)
             doc_id = ev.get("doc_id")
-            if pid is not None and isinstance(doc_id, str) and owner.get(doc_id) == pid:
+            if pid is not None and isinstance(doc_id, str) and self._owner.get(doc_id) == pid:
                 evs.append(ev)
         self._lineage = lineage(evs)
 
-    def row_id(self, named: dict) -> int | None:
-        """The cache id of the row `named` (`doc_id` with `row_key`, or with `row` alone) names, or None."""
+    def position(self, named: dict, profile_id: int | None) -> int | None:
+        """The place of the row `named` names among its document's rows, as the cache numbers them, or None."""
+        return self._position.get(self.row_id(named, profile_id))
+
+    def row_id(self, named: dict, profile_id: int | None) -> int | None:
+        """The cache id of the row `named` (`doc_id` with `row_key`, or with `row` alone) names, or None.
+
+        `profile_id` is the event's: an event counts only for its own profile's documents."""
         doc_id = named.get("doc_id")
-        if not isinstance(doc_id, str):
+        if not isinstance(doc_id, str) or profile_id is None or self._owner.get(doc_id) != profile_id:
             return None
         if "row_key" in named:
             now = trace(named["row_key"], self._table, self._lineage.get(doc_id, {}), self._stamp.get(doc_id))

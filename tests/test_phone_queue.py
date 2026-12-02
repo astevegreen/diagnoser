@@ -282,6 +282,17 @@ def test_a_typed_identifier_is_refused(fx):
     assert _aliases(fx) == {}
 
 
+def test_the_shape_of_an_identifier_is_refused(fx):
+    _item(fx)
+    _queue_start(fx)
+    r = _post(_client(fx), {"action": "dismiss", "key": "mag glycinate", "reason": "call 212-555-0177"})
+    assert r.status_code == 422 and "(phone)" in r.text and events.read(fx.data_root, (phone_queue.DISMISSED,)) == []
+    _queue_start(fx, rid="r-111", name="pills from 77 Sample Street")
+    with pytest.raises(UserError, match="identifier"):
+        phone_queue.map_name(fx.data_root, "pa", phone.fold("pills from 77 Sample Street"), ITEM, "desktop")
+    assert _aliases(fx) == {}
+
+
 def test_other_with_no_name_can_only_be_dismissed(fx):
     _item(fx)
     _drop(fx, "r-112", {"change": "start", "item": "Other (type it)"})
