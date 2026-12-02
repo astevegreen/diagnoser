@@ -39,8 +39,8 @@ through `mappings/aliases.json` (`{"<profile>": {"<alias>": "<item_id>"}}`) and
 then the profile's own items (the names in its `regimen_item_added` events): an
 alias the owner saved by hand wins over an item of the same name, for a queued
 entry and for a later import alike. An alias whose item isn't on the profile's
-log is passed over. A name that matches neither, including "Other (type it)",
-is queued as a `phone_unmatched` event with the response's fields; it changes
+log is passed over. A name typed under "Other (type it)" resolves the same way.
+A name that matches neither, or "Other" with none typed, is queued as a `phone_unmatched` event with the response's fields; it changes
 nothing on its own. The Phone queue page (`phone_queue.py`) resolves the queue,
 and saves and removes aliases with `save_alias` and `remove_alias`, the only writers of
 `aliases.json`.
@@ -226,8 +226,12 @@ class _Items:
         key = fold(name)
         if key == OTHER:
             return None
-        saved = self.aliases.get(profile, {}).get(key)  # the owner's own answer, so it wins over a name
-        return saved if saved in self.on_log.get(profile, ()) else self.names.get(profile, {}).get(key)
+        return self.alias(profile, name) or self.names.get(profile, {}).get(key)  # an alias is the owner's own answer, so it wins
+
+    def alias(self, profile: str, name: str) -> str | None:
+        """The item on the profile's log that the name is a saved alias of, if any."""
+        saved = self.aliases.get(profile, {}).get(fold(name))
+        return saved if saved in self.on_log.get(profile, ()) else None
 
 
 def _load_json(path: Path):
@@ -332,9 +336,11 @@ def to_events(resp: dict, items: _Items) -> list[dict]:
         fields |= {"reason": _text(a, "reason"), "source": "self"}
     if change == "stop":
         fields |= {"stop_reason": _text(a, "reason"), "side_effect": bool(a.get("side_effect"))}
+    if fold(name) == OTHER:
+        name = _text(a, "other") or name
     item = items.resolve(resp["profile"], name)
     if item is None:
-        return [events.new("phone_unmatched", ts, **base, change=change, item_name=_text(a, "other") or name, **fields)]
+        return [events.new("phone_unmatched", ts, **base, change=change, item_name=name, **fields)]
     return [events.new(CHANGES[change], ts, **base, item_id=item, **fields)]
 
 

@@ -155,9 +155,16 @@ def _ingredients(form: dict, name: str) -> list[str]:
     return parts or [name]
 
 
-def new_item(form: dict) -> tuple[dict, list[str | None]]:
-    """The `regimen_item_added` event of an add form, and the text typed in it (for `_refuse_identifiers`)."""
+def new_item(root: Path, profile: str, form: dict, own_alias: str | None = None) -> tuple[dict, list[str | None]]:
+    """The `regimen_item_added` event of an add form, and the text typed in it (for `_refuse_identifiers`).
+
+    A name that is a saved phone alias is refused: the alias wins over an item's name, so what the phone logs for
+    the new item would go to the other one. `own_alias` is the alias the caller is about to point at the new item."""
+    from diagnoser import phone
+
     name = _text(form, "name", "give the item a name")
+    if phone.fold(name) != own_alias and phone._Items(root).alias(profile, name):
+        raise UserError("that name is a saved phone alias of another item; change or remove the alias on the Phone queue page first")
     kind = form.get("item_kind")
     if kind not in regimen.KINDS:
         raise UserError("pick what kind of item it is")
@@ -191,7 +198,7 @@ def act(root: Path, profile: str, form: dict, machine: str, cache_db: Path | Non
     if action in ("reconcile_add", "reconcile_link", "reconcile_dismiss", "reconcile_confirm"):
         return _reconcile(root, profile, form, machine, log, cache_db)
     if action == "add":
-        added, typed = new_item(form)
+        added, typed = new_item(root, profile, form)
         item_id, evs = added["item_id"], [added]
         dose = _dose(form)
         if (form.get("date") or "").strip() or any(v is not None for v in dose.values()):
@@ -293,7 +300,7 @@ def _confirm(root: Path, profile: str, form: dict, machine: str, log: regimen.Lo
         if item_id in log.open:
             raise UserError("that item is already being taken; change its dose or stop it above, or dismiss the proposal")
     elif mode == "add":
-        added, typed = new_item(form)
+        added, typed = new_item(root, profile, form)
         item_id = added["item_id"]
         evs.append(added)
     else:

@@ -478,14 +478,88 @@ def test_an_alias_is_only_pointed_at_this_profiles_items_and_from_the_page(fx):
     assert _aliases(fx) == {"pa": {"mag glycinate": ITEM}} and events.read(fx.data_root, (phone_queue.ALIAS_CHANGED,)) == []
 
 
-def test_changing_an_alias_whose_name_is_waiting_takes_the_entries_along(fx):
+def test_an_alias_whose_name_is_waiting_is_changed_in_the_queue(fx):
     _item(fx)
     _queue_start(fx)
     _alias(fx, item="it-00000000")  # names nothing on the log, so the entry waits
-    assert _post(_client(fx), {"action": "alias_change", "key": "mag glycinate", "item_id": ITEM}).status_code == 303
-    assert phone_queue.queue(fx.data_root, "pa") == []
-    [(_, started)] = events.read(fx.data_root, (regimen.STARTED,))
-    assert started["item_id"] == ITEM
+    r = _post(_client(fx), {"action": "alias_change", "key": "mag glycinate", "item_id": ITEM})
+    assert r.status_code == 422 and "waiting on that name" in r.text
+    assert _aliases(fx) == {"pa": {"mag glycinate": "it-00000000"}} and events.read(fx.data_root, (phone_queue.ALIAS_CHANGED,)) == []
+
+
+@pytest.mark.parametrize("action", ["alias_change", "alias_remove"])
+def test_an_alias_change_that_failed_part_way_is_finished_by_a_retry(fx, monkeypatch, action):
+    _item(fx)
+    _item(fx, item=FISH, name="Fish oil")
+    _alias(fx)
+    real = phone._write_aliases
+
+    def failing(*args):
+        raise OSError("disk went away")
+
+    monkeypatch.setattr(phone, "_write_aliases", failing)
+    form = {"action": action, "key": "mag glycinate", "item_id": FISH}
+    assert _post(_client(fx), form).status_code == 422
+    monkeypatch.setattr(phone, "_write_aliases", real)
+    assert _post(_client(fx), form).status_code == 303
+    assert _aliases(fx) == {"pa": {"mag glycinate": FISH} if action == "alias_change" else {}}
+    assert events.read(fx.data_root, (phone_queue.ALIAS_CHANGED,))
+
+
+def test_a_new_item_may_not_take_a_name_that_is_another_items_alias(fx):
+    _item(fx)
+    _alias(fx, "magnesium")
+    _queue_start(fx)
+    c = _client(fx)
+    before = _all_events(fx)
+    r = _post(c, NEW | {"name": "Magnesium"})
+    assert r.status_code == 422 and "saved phone alias" in r.text
+    r = c.post("/medications/pa", data={"action": "add", "name": "Magnesium", "item_kind": "vitamin"}, headers=POST)
+    assert r.status_code == 422 and "saved phone alias" in r.text
+    assert _all_events(fx) == before and _aliases(fx) == {"pa": {"magnesium": ITEM}}
+
+
+@pytest.mark.parametrize("other, why", [(f"{OWNER} pills", "identifier"), (None, "no name typed")])
+def test_a_phone_name_that_cant_be_an_alias_adds_no_item(fx, other, why):
+    _drop(fx, "r-212", {"change": "start", "item": "Other (type it)"} | ({"other": other} if other else {}))
+    _import(fx)
+    before = _all_events(fx)
+    [w] = phone_queue.queue(fx.data_root, "pa")
+    with pytest.raises(UserError, match=why):
+        phone_queue.add_item(fx.data_root, "pa", w["key"], {"name": "Magnesium", "item_kind": "vitamin"}, "desktop")
+    assert _all_events(fx) == before and _aliases(fx) == {}
+
+
+def test_a_broken_alias_file_refuses_before_anything_is_written(fx):
+    _queue_start(fx)
+    (fx.data_root / "mappings" / "aliases.json").write_text("{not json", encoding="utf-8")
+    before = _all_events(fx)
+    r = _post(_client(fx), NEW | {"name": "Magnesium glycinate"})
+    assert r.status_code == 422 and "valid JSON" in r.text and _all_events(fx) == before
+
+
+def test_an_add_sent_again_under_another_name_adds_no_second_item(fx, monkeypatch):
+    _queue_start(fx)
+    real = phone.save_alias
+
+    def failing(*args):
+        raise OSError("disk went away")
+
+    monkeypatch.setattr(phone, "save_alias", failing)
+    assert _post(_client(fx), NEW | {"name": "Magnesium glycinate"}).status_code == 422
+    monkeypatch.setattr(phone, "save_alias", real)
+    r = _post(_client(fx), NEW)  # the page shows the phone's name again
+    assert r.status_code == 422 and "already added Magnesium glycinate" in r.text
+    assert len(events.read(fx.data_root, (regimen.ADDED,))) == 1
+
+
+def test_a_name_typed_under_other_resolves_at_the_next_import(fx):
+    _item(fx)
+    _alias(fx)
+    _drop(fx, "r-303", {"change": "start", "item": "Other (type it)", "other": "Mag Glycinate", "date": "2026-11-18"})
+    _drop(fx, "r-304", {"change": "stop", "item": "Other (type it)", "other": "vitamin d3"}, ts="2026-11-25T08:00:00Z")
+    assert _import(fx).queued == 0
+    assert [ev["item_id"] for _p, ev in events.read(fx.data_root, (regimen.STARTED, regimen.STOPPED))] == [ITEM, ITEM]
 
 
 def test_an_item_added_for_a_name_with_an_old_alias_gets_the_name(fx):
