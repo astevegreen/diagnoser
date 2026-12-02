@@ -171,13 +171,18 @@ def _strip_segments(p: dict, first: str, last: str) -> list[tuple[str, str, bool
     return sorted(dotted)
 
 
+def plain(text: str) -> str:
+    """Text from the owner or a document, so that Plotly draws it as typed: it reads a few HTML tags, links among them."""
+    return escape(text, quote=False)
+
+
 def _add_strip(fig, loinc: str, periods: list[dict], first: str, last: str, row: int = 2) -> None:
     import plotly.graph_objects as go
 
     signal = {i.casefold() for i in SIGNALS.get(loinc, ())}
     for p in periods:
-        dose = f" {p['dose_amount']:g} {p['dose_unit'] or ''}".rstrip() if p["dose_amount"] is not None else ""
-        name = p["name_entered"]
+        dose = plain(f" {p['dose_amount']:g} {p['dose_unit'] or ''}".rstrip()) if p["dose_amount"] is not None else ""
+        name = plain(p["name_entered"])
         hover = (f"{name}{dose}<br>from {_when(p['start_date'], p['start_precision'])} to "
                  f"{_when(p['stop_date'], p['stop_precision']) if p['stop_precision'] else 'now (still taken)'}")
         colour = _BAR_SIGNAL if signal & _ingredients(p) else _BAR

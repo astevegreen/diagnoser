@@ -82,9 +82,25 @@ def test_labs_imaging_and_periods_come_from_the_window_only(tfx):
     assert [(r["day"], r["doc_id"], r["n"]) for r in m["labs"]] == [("2026-09-02", IMAGING_DOC, 2)]
     assert [(r["day"], r["modality"], r["region"]) for r in m["imaging"]] == [("2026-09-02", "XR", "left heel")]
     assert {p["name_entered"] for p in m["periods"]} == {"Ibuprofen", "Vitamin D3"}
-    _add(tfx, issues.CLOSED, "2026-08-20T10:00:00Z", issue_id=SPOUSE_ISSUE, profile="pb")
     spouse = _model(tfx, "pb", SPOUSE_ISSUE)
+    assert spouse["first"] < "2026-09-02" < spouse["last"]  # pa's study would fall in this window
     assert spouse["labs"] == spouse["imaging"] == spouse["load"] == spouse["periods"] == []  # nothing of pa's
+
+
+def test_an_imaging_study_outside_the_window_is_left_out(tfx):
+    conn = sqlite3.connect(tfx.ctx.cache_db)
+    conn.execute("UPDATE documents SET doc_date = '2025-06-30' WHERE doc_id = ?", (IMAGING_DOC,))  # a day before the window
+    conn.commit()
+    conn.close()
+    assert _model(tfx)["imaging"] == []
+
+
+def test_a_medication_name_is_drawn_as_typed(tfx):
+    m = _model(tfx)
+    m["periods"] = [dict(p, name_entered="<b>Vitamin</b>") for p in m["periods"]]
+    html = issue_timeline.chart_html(m)
+    assert "&lt;b" in html
+    assert "\u003cb\u003eVitamin" not in html and "<b>Vitamin" not in html
 
 
 def test_a_duplicate_lab_row_is_not_counted(tfx):
