@@ -47,6 +47,8 @@ Decided 1 Dec 2026, the owner: "I approve all the recommendations from the decis
 - [ ] **Merging #103** (`held`): the `/differential` prompt, with PLAN §5.3's wording rules. Options: 1. read it, then merge (recommended: its wording is the owner's to judge); 2. keep it held.
 - [ ] **Clearing `context`, `doc`, `label`, `rebuild` and `record-differential` for real data** (#103), so `/differential` can run on it. Options: 1. not yet: read the prompt and the Possibilities page (#101) on fixtures first (recommended); 2. clear them in AGENTS.md now.
 - [ ] **PubMed searches from `/differential`** (#103). Options: 1. none, only papers the owner gives it (recommended, the default now: a search would carry health terms out); 2. allow them, with words the owner types.
+- [ ] **What reopens something ruled out** (medical; #95). Options: 1. anything dated after the ruling, check-ins included (the default now); 2. only a test, imaging or a document. No recommendation: it is medical.
+- [ ] **Which labs a differential sees** (medical; #85). Options: 1. the newest six results of every test, unfiltered (the default now); 2. relevance rules the owner supplies. No recommendation: it is medical.
 - [ ] **How long a one-time medication counts as current** (medical). An item with the frequency `once` (an injection, say) stays current until a stop is logged. Options: 1. the owner sets a number of days per item; 2. keep it until a stop is logged (the default now). No recommendation: it is medical.
 - [ ] **Drafted questions on the brief** (#75). Options: 1. print the newest draft with its date and no expiry (recommended, the default now); 2. the owner confirms a draft on the page first; 3. drop a draft after a set number of days.
 - [ ] **Wrapping the brief's other cells** (#71): test names, values, allergies, follow-ups. Options: 1. keep the ellipsis (recommended, the default now); 2. wrap them, with fewer rows on the page.
@@ -213,6 +215,8 @@ What `.worktreeinclude` and the settings do, from the claude-code-guide answer (
 - [ ] **Printed ranges** (#92): "Hemoglobin, Whole Blood 14.1" beside "Hemoglobin A1c" still gives a false `value_from_other_row`, and a range printed in another unit than its value is compared as printed.
 - [ ] **`context` sends every test's newest six results** (#85): which labs matter to an issue is a medical call. Flares aren't marked (the owner's N), genome findings aren't imported, and the owner's typed notes are in the bundle, so a name in neither `identities.json` nor `profiles.toml` isn't caught.
 - [ ] **An allowlist of Garmin activity types** in `garmin.py`, at import and at load (#90). `query` leaves `activity_type` out until then; `context` shows one that hides a name as "other".
+- [ ] **The `/differential` prompt has never been run with a model** (#103): only its structure and the commands around it are tested, on synthetic data.
+- [ ] **`context`'s medication window is wider than PLAN's** (#85): it also takes items changed after the issue began. A context older than two days can't be recorded (#95).
 - [ ] **Two signal tables:** a differential reads `signals.TABLE`; the strip's highlight reads `trends.SIGNALS`. Both are empty; the owner's table should fill one, and the other read it.
 - [ ] **`brief show` can still print** a name in neither file, a short name without its middle initial, and a date like `04 17 79` (#75).
 - [ ] **The slow tests left alone** (#99): real Edge, RapidOCR and BitLocker runs, `test_share_check.py`'s git processes, and the 60 or so small files each fixture build writes.
