@@ -15,7 +15,8 @@ events are loaded. Files stay the source of truth; nothing here writes them.
    comparator is never touched: `<0.5` stays `<`.
 3. **De-duplication:** two rows are the same result when their profile, code,
    collection day and comparator match and `value_std` is equal within the
-   rounding of the less precise one. The canonical copy is the vendor's lab
+   rounding of the less precise one (a FHIR value has none: JSON may write 2.0
+   as 2, so its digits don't say). The canonical copy is the vendor's lab
    report, then FHIR, then a summary (a visit note, a letter); the others get
    `duplicate_of`. The owner's `dedup_override` events, made on the page, win:
    `separate` keeps two rows apart, `same` joins them with `a` canonical
@@ -139,6 +140,8 @@ def _same_value(a: sqlite3.Row, b: sqlite3.Row) -> bool:
     """Equal within the rounding of the less precise reading (5.4 and 5.40, 0.98 and 1.0), in standard units."""
 
     def half_step(r: sqlite3.Row) -> float:
+        if r["source_kind"] == "fhir":
+            return 0.0
         got = factor(r["loinc"], r["unit_raw"])
         return 0.5 * 10 ** -_decimals(r["value_raw"], r["value_num"]) * (got[1] if got else 1.0)
 

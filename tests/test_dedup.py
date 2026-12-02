@@ -9,6 +9,7 @@ from fastapi.testclient import TestClient
 
 from diagnoser import dedup, fhir, rowkey, trends
 from diagnoser.errors import UserError
+from diagnoser.fixtures import fhir_bundle
 from diagnoser.inventory import sha256_file
 from diagnoser.rebuild import run_rebuild
 from diagnoser.serve.app import ServeState, create_app
@@ -17,6 +18,7 @@ PORT = 8774
 ORIGIN = f"http://127.0.0.1:{PORT}"
 POST = {"Origin": ORIGIN}
 NOTE = "c" * 16
+LETTER = "d" * 16
 A1C = "4548-4"
 
 
@@ -108,6 +110,132 @@ def test_a_near_miss_can_be_joined_keeping_the_chosen_one(dfx):
     run_rebuild(dfx.ctx, dfx.cfg)
     assert [d for (d,) in _a1c_canon(dfx)] == [_vendor(dfx)]
     assert _model(dfx)["near"] == []
+
+
+def _fhir_a1c(fx, value, when):
+    """The fixture bundle with only its A1c, at another value and time."""
+    bundle = fhir_bundle()
+    bundle["entry"] = [e for e in bundle["entry"] if e["resource"]["id"] in ("pat-1", "obs-a1c")]
+    obs = bundle["entry"][1]["resource"]
+    obs["effectiveDateTime"] = when
+    obs["valueQuantity"] = obs["valueQuantity"] | {"value": value}
+    (fx.data_root / "inbox" / "one.json").write_text(json.dumps(bundle), encoding="utf-8")
+    assert fhir.run_import(fx.data_root, "desktop", today="2026-11-30").imported == 1
+
+
+def _note_a1c(fx, value, day):
+    note = {"doc_id": NOTE, "source_kind": "digital", "doc_type": "visit_note", "doc_date": day[:10], "pages": 1,
+            "lab_results": [{"page": 1, "collected_at": day, "analyte_raw": "Hemoglobin A1c", "value_raw": value,
+                             "value_num": float(value), "unit_raw": "%"}]}
+    (fx.data_root / "verified" / "pa" / f"{NOTE}.json").write_text(json.dumps(note), encoding="utf-8")
+
+
+def test_a_whole_number_from_fhir_does_not_absorb_a_different_value(fx):
+    _fhir_a1c(fx, 6.0, "2025-06-01T08:10:00Z")  # kept as "6": FHIR doesn't say how it was rounded
+    _note_a1c(fx, "5.6", "2025-06-01")
+    counts, _ = run_rebuild(fx.ctx, fx.cfg)
+    assert counts["duplicates"] == 0
+    assert [{a["value_raw"], b["value_raw"]} for a, b in _model(fx)["near"]] == [{"6", "5.6"}]
+
+
+def test_the_same_value_from_fhir_is_still_one_result(fx):
+    _fhir_a1c(fx, 6.0, "2025-06-01T08:10:00Z")
+    _note_a1c(fx, "6.0", "2025-06-01")
+    counts, _ = run_rebuild(fx.ctx, fx.cfg)
+    assert counts["duplicates"] == 1 and _model(fx)["near"] == []
+
+
+def test_an_evening_draw_in_utc_is_offered_as_a_near_miss(fx):
+    _fhir_a1c(fx, 5.9, "2025-06-02T01:10:00Z")  # the evening of 1 June, west of UTC
+    _note_a1c(fx, "5.9", "2025-06-01")
+    counts, _ = run_rebuild(fx.ctx, fx.cfg)
+    assert counts["duplicates"] == 0  # the owner decides; nothing is joined across days
+    ((a, b),) = _model(fx)["near"]
+    assert {a["day"], b["day"]} == {"2025-06-01", "2025-06-02"}
+    r = _client(fx).post("/duplicates/pa", data={"decision": "same", "a": a["ref"], "b": b["ref"]}, headers=POST)
+    assert r.status_code == 303
+    counts, _ = run_rebuild(fx.ctx, fx.cfg)
+    assert counts["duplicates"] == 1 and _model(fx)["near"] == []
+
+
+def _group_across_the_utc_day(fx):
+    """A note of 1 June, the FHIR row of 2 June in UTC and a letter of 2 June, joined by the owner. Returns the group's refs."""
+    _fhir_a1c(fx, 5.9, "2025-06-02T01:10:00Z")
+    _note_a1c(fx, "5.9", "2025-06-01")
+    path = fx.data_root / "verified" / "pa" / f"{NOTE}.json"
+    letter = json.loads(path.read_text(encoding="utf-8")) | {"doc_id": LETTER}
+    letter["lab_results"][0]["collected_at"] = "2025-06-02"  # joined to the FHIR row by its day
+    (path.parent / f"{LETTER}.json").write_text(json.dumps(letter), encoding="utf-8")
+    run_rebuild(fx.ctx, fx.cfg)
+    ((a, b),) = [p for p in _model(fx)["near"] if "fhir" in (p[0]["source_kind"], p[1]["source_kind"])]
+    assert "2025-06-01 and 2025-06-02" in _client(fx).get("/duplicates").text
+    _client(fx).post("/duplicates/pa", data={"decision": "same", "a": a["ref"], "b": b["ref"]}, headers=POST)
+    run_rebuild(fx.ctx, fx.cfg)
+    (group,) = _model(fx)["groups"]
+    refs = [r["ref"] for r in (group["canonical"], *group["copies"])]
+    assert len(refs) == 3
+    return refs
+
+
+def test_a_group_joined_across_the_utc_day_can_still_be_changed(fx):
+    refs = _group_across_the_utc_day(fx)
+    (letter_ref,) = [x for x in refs if x.startswith(f"{LETTER}:0:")]
+    r = _client(fx).post("/duplicates/pa", headers=POST,
+                         data={"decision": "same", "a": letter_ref, "b": [x for x in refs if x != letter_ref]})
+    assert r.status_code == 303
+    run_rebuild(fx.ctx, fx.cfg)
+    assert _model(fx)["groups"][0]["canonical"]["ref"] == letter_ref
+
+
+def test_two_rows_of_different_days_kept_apart_can_be_joined_again(fx):
+    refs = _group_across_the_utc_day(fx)
+    pair = [next(x for x in refs if x.startswith(f"{doc}:0:")) for doc in (NOTE, LETTER)]
+    for decision, size, listed in (("separate", 2, True), ("same", 3, False)):
+        r = _client(fx).post("/duplicates/pa", data={"decision": decision, "a": pair[0], "b": pair[1]}, headers=POST)
+        assert r.status_code == 303
+        run_rebuild(fx.ctx, fx.cfg)
+        model = _model(fx)
+        assert [1 + len(g["copies"]) for g in model["groups"]] == [size]
+        assert (pair in [[a["ref"], b["ref"]] for a, b in model["near"]]) is listed
+
+
+def test_a_day_in_another_shape_still_pairs_with_itself(fx):
+    _note_a1c(fx, "5.1", "20250601")
+    path = fx.data_root / "verified" / "pa" / f"{NOTE}.json"
+    letter = json.loads(path.read_text(encoding="utf-8")) | {"doc_id": LETTER}
+    letter["lab_results"][0] |= {"value_raw": "5.9", "value_num": 5.9}
+    (path.parent / f"{LETTER}.json").write_text(json.dumps(letter), encoding="utf-8")
+    run_rebuild(fx.ctx, fx.cfg)
+    assert len(_model(fx)["near"]) == 1
+
+
+@pytest.mark.parametrize("when, day", [
+    ("2025-06-02T01:10:00-05:00", "2025-06-01"),  # a local time: its day is the day
+    ("2025-06-02", "2025-06-01"),  # a date
+    ("2025-06-03T01:10:00Z", "2025-06-01"),  # two days away
+    ("2025-06-02T15:10:00Z", "2025-06-01"),  # 2 June wherever the draw was
+    ("2025-06-02T01:10:00Z", "2025-06-03"),  # 2 June or earlier
+    ("2025-06-02T01:10:00Z", "2025-06-01T20:10:00Z"),  # both in UTC: two draws
+])
+def test_other_days_are_not_offered_or_joined(fx, when, day):
+    _fhir_a1c(fx, 5.9, when)
+    _note_a1c(fx, "5.9", day)
+    run_rebuild(fx.ctx, fx.cfg)
+    assert _model(fx)["near"] == []
+    conn = trends.open_cache(fx.ctx.cache_db)
+    try:
+        refs = {r["doc_id"]: r["ref"] for r in dedup._rows(conn, "pa") if r["loinc"] == A1C}
+    finally:
+        conn.close()
+    r = _client(fx).post("/duplicates/pa", data={"decision": "same", "a": refs[_fhir_doc(fx)], "b": refs[NOTE]}, headers=POST)
+    assert r.status_code == 422 and "same test and day" in r.text and _overrides(fx) == []
+
+
+def test_a_morning_draw_east_of_utc_is_offered_too(fx):
+    _fhir_a1c(fx, 5.9, "2025-06-02T22:10:00+00:00")  # the morning of 3 June, east of UTC
+    _note_a1c(fx, "5.9", "2025-06-03")
+    run_rebuild(fx.ctx, fx.cfg)
+    assert len(_model(fx)["near"]) == 1
 
 
 @pytest.mark.parametrize("form", [
@@ -253,8 +381,6 @@ def test_a_joined_result_can_be_separated_even_when_its_day_has_changed(dfx):
     try:
         (g,) = [g for g in dedup.groups(conn, "pa") if NOTE in {r["doc_id"] for r in g["copies"]}]
         copy = next(r for r in g["copies"] if r["doc_id"] == NOTE)
-        with pytest.raises(UserError, match="same test and day"):
-            dedup.override(dfx.data_root, conn, "pa", "same", copy["ref"], [g["canonical"]["ref"]], "desktop")
         assert dedup.override(dfx.data_root, conn, "pa", "separate", g["canonical"]["ref"], [copy["ref"]], "desktop") == 1
     finally:
         conn.close()
@@ -273,6 +399,8 @@ def test_a_joined_result_of_another_test_can_be_separated_whatever_its_code(dfx)
         try:
             (g,) = [g for g in dedup.groups(conn, "pa") if NOTE in {r["doc_id"] for r in g["copies"]}]
             copy = next(r for r in g["copies"] if r["doc_id"] == NOTE)
+            with pytest.raises(UserError, match="same test and day"):
+                dedup.override(dfx.data_root, conn, "pa", "same", copy["ref"], [g["canonical"]["ref"]], "desktop")
             assert dedup.override(dfx.data_root, conn, "pa", "separate", g["canonical"]["ref"], [copy["ref"]], "desktop") == 1
         finally:
             conn.close()

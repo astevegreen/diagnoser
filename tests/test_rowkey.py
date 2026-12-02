@@ -372,6 +372,11 @@ def test_a_cache_from_before_row_keys_refuses_a_dedup_decision(lfx):
     with pytest.raises(UserError, match="run `uv run diagnoser rebuild`"):
         _separate(lfx, A1C[0])
     assert events.read(lfx.data_root, ("dedup_override",)) == []
+    conn = trends.open_cache(lfx.ctx.cache_db)
+    try:
+        assert dedup.page_model(conn, "pa")["groups"]  # the page still lists
+    finally:
+        conn.close()
 
 
 # ---- medication answers --------------------------------------------------------------------------------------

@@ -107,6 +107,29 @@ def test_a_unit_conversion_also_converts_the_reference_bounds(fx):
     assert unit == "mg/dL" and value == pytest.approx(2.9 * 38.67) and high == pytest.approx(2.6 * 38.67) and low is None
 
 
+# (LOINC, unit as the table keys it) -> the standard unit, and a value of 2 with the range 1-3 in it.
+# Written out, not computed from the table: a changed factor has to be changed here too.
+CONVERTED = {
+    ("4548-4", "%"): ("%", 2.0, 1.0, 3.0),
+    ("13457-7", "mg/dl"): ("mg/dL", 2.0, 1.0, 3.0),
+    ("13457-7", "mmol/l"): ("mg/dL", 77.34, 38.67, 116.01),
+    ("3016-3", "miu/l"): ("mIU/L", 2.0, 1.0, 3.0),
+    ("3016-3", "uiu/ml"): ("mIU/L", 2.0, 1.0, 3.0),
+    ("3016-3", "mu/l"): ("mIU/L", 2.0, 1.0, 3.0),
+    ("1988-5", "mg/l"): ("mg/L", 2.0, 1.0, 3.0),
+    ("1988-5", "mg/dl"): ("mg/L", 20.0, 10.0, 30.0),
+}
+
+
+@pytest.mark.parametrize(("loinc", "unit"), sorted({(c, u) for c, (_, factors) in normalize.UNITS.items() for u in factors} | set(CONVERTED)))
+def test_every_unit_factor_converts_value_and_both_bounds(fx, loinc, unit):
+    assert (loinc, unit) in CONVERTED, "a unit new to the table needs its expected values here"
+    _verified(fx, "e" * 16, [_lab("Any name", "2", unit, loinc=loinc, ref_low=1, ref_high=3)])
+    conn, _ = _cache(fx)
+    ((std, *numbers),) = _rows(conn, "SELECT unit_std, value_std, ref_low_std, ref_high_std FROM lab_results WHERE doc_id = ?", "e" * 16)
+    assert (std, *numbers) == (CONVERTED[loinc, unit][0], *map(pytest.approx, CONVERTED[loinc, unit][1:]))
+
+
 def test_spellings_of_one_unit_are_one_unit(fx):
     _verified(fx, "3" * 16, [_lab("TSH", "2.0", "µIU/mL", collected_at="2025-06-01"), _lab("TSH", "2.2", "uIU/ml", collected_at="2025-07-01")])
     conn, _ = _cache(fx)
