@@ -425,15 +425,21 @@ def regimen_on(conn: sqlite3.Connection, profile: str, day: str) -> list[dict]:
     return out
 
 
+def year_before(day: str) -> str:
+    """The same day a year earlier; 28 February for a leap day."""
+    d = Date.fromisoformat(day)
+    return (d.replace(year=d.year - 1, day=28) if (d.month, d.day) == (2, 29) else d.replace(year=d.year - 1)).isoformat()
+
+
 def regimen_near(conn: sqlite3.Connection, profile: str, onset: str, flares: tuple[str, ...] = ()) -> list[dict]:
     """Every period that may touch the 12 months before `onset` (through onset), or a month either side of a flare.
 
     A period that touches a window was active, started, stopped or changed
-    (a change opens a new period) in it.
+    (a change opens a new period) in it. An onset known to a month or a year
+    (`2019-03`, `2019`) counts from its first day to its last.
     """
-    d = Date.fromisoformat(onset)
-    start = d.replace(year=d.year - 1) if not (d.month == 2 and d.day == 29) else d.replace(year=d.year - 1, day=28)
-    windows = [(start.isoformat(), onset)]
+    first, last = bounds(onset, {4: "year", 7: "month"}.get(len(onset), "day"))
+    windows = [(year_before(first), last)]
     for f in flares:
         fd = Date.fromisoformat(f)
         windows.append(((fd - timedelta(days=FLARE_DAYS)).isoformat(), (fd + timedelta(days=FLARE_DAYS)).isoformat()))
