@@ -24,6 +24,13 @@ For each inventoried document it extracts:
 4. the result is written to `staging/<profile>/<doc_id>.json`: the
    transcripts, a `record` in the verified format (records.py) with its free
    text scrubbed, the medication mentions kept for M2a, and the checks.
+   A lab row's test name, unit, value, flag and date aren't free text, so
+   they aren't scrubbed: the checks match them against the page. When one
+   still holds a known identity or an identifier's shape, that row's fields
+   are blanked and the row is flagged `identity_in_row` (owner, 1 Dec 2026),
+   so the document reaches the review screen, where the owner drops the row
+   (a row without a test name can't be verified). Anything else that
+   survives scrubbing still stages nothing.
 
 Nothing is verified here: the owner verifies on the page (M1 review), which
 moves the record to `verified/`. Output is counts only.
@@ -51,6 +58,9 @@ DIGITAL_DPI = 150  # the page image beside the text layer; the text layer carrie
 SCAN_DPI = 200  # the scan image the transcriber reads (PLAN §6 M1.3: 200-300 dpi)
 POOR_CONF = 0.80  # a scan page whose words the local engine reads below this, on average, is poor
 POOR_WORDS = 3  # ... or one where it reads fewer words than this
+IDENTITY_IN_ROW = "identity_in_row"
+# A lab row's fields that aren't scrubbed, because the checks match them against the page.
+UNSCRUBBED_LAB_FIELDS = ("analyte_raw", "unit_raw", "value_raw", "value_num", "comparator", "flag", "collected_at")
 DOUBT = {"engines_disagree", "value_from_other_row", "value_is_ref_bound", "test_name_not_on_page", "page_has_no_words"}
 SECOND_PASS_HINT = (
     "Second reading. These pages read poorly the first time. Transcribe them again from the image alone, "
@@ -194,6 +204,20 @@ def to_record(ex: Extraction, scrub: Scrubber) -> dict:
     })
 
 
+def blank_identity_rows(record: dict, scrub: Scrubber) -> list[Check]:
+    """Blank each lab row whose unscrubbed fields still hold an identifier, and flag it for the owner to drop.
+
+    The row keeps its page, its range and its scrubbed text; the fields in UNSCRUBBED_LAB_FIELDS are removed."""
+    flagged = []
+    for i, row in enumerate(record.get("lab_results", [])):
+        raw = json.dumps({k: row.get(k) for k in UNSCRUBBED_LAB_FIELDS}, ensure_ascii=False)
+        if scrub.survivors(raw):
+            for k in UNSCRUBBED_LAB_FIELDS:
+                row.pop(k, None)
+            flagged.append(Check("lab_results", i, row.get("page", 0), IDENTITY_IN_ROW))
+    return flagged
+
+
 def stage(
     staging_path: Path,
     *,
@@ -217,6 +241,7 @@ def stage(
         "pages": pages,
         "extractor_version": f"{PROMPT_VERSION}+{model}",
     } | ({"quality": quality} if quality else {})
+    checks = [*checks, *blank_identity_rows(record, scrub)]
     staging |= {
         "doc_id": doc_id,
         "profile": profile,

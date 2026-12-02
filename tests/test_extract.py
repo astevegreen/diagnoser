@@ -226,14 +226,46 @@ def test_a_text_result_is_scrubbed_in_value_raw_too(efx):
     assert _staged(efx, "nfd")["record"]["lab_results"][0]["value_raw"] == "5.4"  # a number is never scrubbed
 
 
-def test_an_identifier_that_survives_scrubbing_stages_nothing(efx):
-    # A test name isn't free text, so it isn't scrubbed; the survivor check still catches the shape.
-    labs = [dict(LABS[0], analyte="Panel 123-45-6789"), *LABS[1:]]
+@pytest.mark.parametrize("field, value", [("analyte", "Panel 123-45-6789"), ("analyte", f"{OWNER} panel"), ("unit", f"per {OWNER}")])
+def test_an_identifier_in_a_lab_row_blanks_and_flags_that_row(efx, field, value):
+    # A test name or unit isn't free text, so it isn't scrubbed; the row is blanked and flagged instead (owner, 1 Dec 2026).
+    labs = [dict(LABS[0], **{field: value}), *LABS[1:]]
     rep = extract.run_extract(efx.cfg, _fake(efx, {"nfd": _reply(labs)}), [_doc_id(efx, "nfd")])
+    assert rep.staged == 1, rep.problems
+    staged = _staged(efx, "nfd")
+    row = staged["record"]["lab_results"][0]
+    assert not {"analyte_raw", "unit_raw", "value_raw", "value_num"} & row.keys() and row["page"] == 1
+    assert {"table": "lab_results", "index": 0, "page": 1, "kind": "identity_in_row"} in staged["checks"]
+    assert staged["record"]["lab_results"][1]["analyte_raw"] == LABS[1]["analyte"]  # the other rows are untouched
+    outside = json.dumps({k: v for k, v in staged.items() if k != "transcripts"}).lower()
+    assert "123-45-6789" not in outside and OWNER.lower() not in outside
+
+
+def test_a_flagged_row_must_be_dropped_before_verifying(efx):
+    from diagnoser import review
+    from diagnoser.errors import UserError
+
+    labs = [dict(LABS[0], analyte="Panel 123-45-6789"), *LABS[1:]]
+    doc = _doc_id(efx, "nfd")
+    extract.run_extract(efx.cfg, _fake(efx, {"nfd": _reply(labs)}), [doc])
+    m = review.screen(efx.data_root, "pa", doc)
+    assert m["first_check"] == 0 and any("tick Drop" in c for c in m["labs"][0]["checks"])
+    form = {f: m["doc"][f] for f in review.DOC_FIELDS}
+    for lab in m["labs"]:
+        form |= {f"lab-{lab['i']}-{f}": v for f, v in lab["values"].items()}
+    with pytest.raises(UserError, match="no test name"):
+        review.verify(efx.data_root, "pa", doc, form, "desktop")
+    review.verify(efx.data_root, "pa", doc, form | {"lab-0-drop": "on"}, "desktop")
+    verified = json.loads(review.verified_path(efx.data_root, "pa", doc).read_text(encoding="utf-8"))
+    assert len(verified["lab_results"]) == len(LABS) - 1
+
+
+def test_an_identifier_outside_a_lab_row_still_stages_nothing(efx):
+    # Free text is scrubbed; an identifier that survives anywhere but a lab row's unscrubbed fields refuses the document.
+    rep = extract.run_extract(efx.cfg, _fake(efx, {"nfd": _reply(LABS, imaging_studies=[
+        {"page": 1, "modality": "XR", "region": "Panel 123-45-6789"}])}), [_doc_id(efx, "nfd")])
     assert rep.staged == 0 and any("survived" in p for p in rep.problems)
     assert "123-45-6789" not in " ".join(rep.problems)
-    staged = efx.data_root / "staging" / "pa" / f"{_doc_id(efx, 'nfd')}.json"
-    assert not staged.exists() or "record" not in json.loads(staged.read_text(encoding="utf-8"))
 
 
 # ---- the CLI and the cache --------------------------------------------------------
@@ -312,8 +344,8 @@ def test_a_transcript_cache_alone_is_not_staged(efx):
 
     from diagnoser.rebuild import build
 
-    labs = [dict(LABS[0], analyte="Panel 123-45-6789"), *LABS[1:]]
-    extract.run_extract(efx.cfg, _fake(efx, {"nfd": _reply(labs)}), [_doc_id(efx, "nfd")])  # refused after caching
+    reply = _reply(LABS, imaging_studies=[{"page": 1, "modality": "XR", "region": "Panel 123-45-6789"}])
+    extract.run_extract(efx.cfg, _fake(efx, {"nfd": reply}), [_doc_id(efx, "nfd")])  # refused after caching
     assert not extract.is_staged(efx.data_root, _doc_id(efx, "nfd"))
     conn = sqlite3.connect(":memory:")
     build(conn, efx.data_root)
