@@ -35,10 +35,11 @@ the browser's own means: Tab between fields, `accesskey` on the buttons.
   `document_reopened` event. Until it is verified again, `verified/` keeps the
   current revision, so the cache doesn't change. Verify then writes revision
   n + 1 over it (`verified/` holds one file per document, PLAN §4.4) and
-  appends `document_revised`. The owner's decisions name rows by position
-  (de-dup decisions, follow-up closures, medication answers, rows dropped on
-  the page by rowdrop.py), so a correction that drops a row at or before a row
-  they name is refused: it would move them to another row.
+  appends `document_revised`, with what each changed row became (`rows`), so a
+  decision named by row key (rowkey.py) follows its row. A decision recorded
+  by position (every one from before row keys) can't follow, so a correction
+  that drops a row at or before a row one of those names is refused: it would
+  move them to another row.
 
 Page images are rendered from the raw file into memory for each request and
 never written anywhere.
@@ -54,6 +55,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from diagnoser.checks import comparator, is_number, parse_range, to_number
+from diagnoser import rowkey
 from diagnoser.errors import UserError
 from diagnoser.layout import DOC_ID, PROFILE
 from diagnoser.paths import atomic_write_text
@@ -325,8 +327,8 @@ def verified_record(staging: dict, form: dict[str, str], machine: str, now: str,
     return {k: v for k, v in rec.items() if v not in (None, "") and v != []}
 
 
-# The owner's decisions that name a row of a document by its position, `{doc_id, row}` (cache ids change on
-# every rebuild): event kind -> what the decision is called in a refusal. The first three name a row as the
+# The owner's decisions that may name a row of a document by its position, `{doc_id, row}` (cache ids change on
+# every rebuild); one with a `row_key` doesn't, and pins nothing. Event kind -> what the decision is called in a refusal. The first three name a row as the
 # cache numbers it; a dropped row (rowdrop.py) is named by its place in the verified file.
 PIN_KINDS = {
     "dedup_override": "de-dup decision",
@@ -353,7 +355,8 @@ def pinned_rows(root: Path, profile: str, doc_id: str) -> dict[str, dict[int, li
     """table -> row position in the verified file -> the kind of each of the owner's decisions that names that row.
 
     The decisions name rows as the cache numbers them, which skips the rows dropped on the page, so their
-    positions are mapped back to the file's; each dropped row is a pinned row itself."""
+    positions are mapped back to the file's; each row dropped by position is a pinned row itself. Decisions named by
+    row key aren't here: they follow their row."""
     from diagnoser import rowdrop
 
     gone = rowdrop.dropped(root, profile, doc_id)
@@ -361,7 +364,7 @@ def pinned_rows(root: Path, profile: str, doc_id: str) -> dict[str, dict[int, li
     for table, rows in decision_rows(root, profile, doc_id).items():
         for n, kinds in rows.items():
             out.setdefault(table, {}).setdefault(rowdrop.file_row(n, gone.get(table, set())), []).extend(kinds)
-    for table, rows in gone.items():
+    for table, rows in rowdrop.dropped_by_position(root, profile, doc_id).items():
         for n in rows:
             out.setdefault(table, {}).setdefault(n, []).append(rowdrop.KIND)
     return out
@@ -369,7 +372,7 @@ def pinned_rows(root: Path, profile: str, doc_id: str) -> dict[str, dict[int, li
 
 def decision_rows(root: Path, profile: str, doc_id: str) -> dict[str, dict[int, list[str]]]:
     """table -> row position, as the cache numbers it -> the kind of each decision (de-dup, follow-up closure,
-    medication answer) that names that row of this document."""
+    medication answer) that names that row of this document by position (those with a `row_key` are left out)."""
     from diagnoser import events
 
     out: dict[str, dict[int, list[str]]] = {}
@@ -386,7 +389,7 @@ def decision_rows(root: Path, profile: str, doc_id: str) -> dict[str, dict[int, 
                 if isinstance(side, dict) and side.get("doc_id") == doc_id:
                     pin("lab_results", side.get("row"), kind)
         elif kind == "follow_up_closed":
-            if ev.get("doc_id") == doc_id:
+            if ev.get("doc_id") == doc_id and "row_key" not in ev:
                 pin("follow_ups", ev.get("row"), kind)
         elif isinstance(ev.get("key"), str):
             parts = ev["key"].split(":", 3)
@@ -457,6 +460,10 @@ def verify(root: Path, profile: str, doc_id: str, form: dict[str, str], machine:
         "id": f"ev-{secrets.token_hex(8)}", "ts": now, "kind": "document_revised" if reopened else "document_verified",
         "doc_id": doc_id, "revision": revision, "edits": _edits(staging["record"], rec),
     }
+    if reopened:
+        dropped = {t: {i for i in range(len(staging["record"].get(t, []))) if form.get(f"{prefix}-{i}-drop") == "on"}
+                   for t, (prefix, _fields) in _tables().items()}
+        event["rows"] = rowkey.renames(staging["record"], rec, dropped)
     try:
         append_event(root, profile, machine, event)
     except OSError:

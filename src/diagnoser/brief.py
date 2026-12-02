@@ -526,12 +526,12 @@ def render(cfg, cache_db: Path, profile: str, today: str | None = None, open_loo
 
     check_profile(profile)
     open_loops = open_loops or followups.open_loops  # M5's scanner
-    closed = followups.closed_in_files(cfg.data_root, profile)
     conn = open_cache(cache_db)
     if conn is None:
         raise UserError("there is no cache yet; run `uv run diagnoser rebuild` first")
     conn.row_factory = None
     try:
+        closed = followups.closed_in_files(cfg.data_root, profile, conn)
         brief = assemble(conn, profile, today, open_loops, closed)
     finally:
         conn.close()
