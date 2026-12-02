@@ -41,7 +41,7 @@
 </section>
 <section id="history">
   <h2>In git history only</h2>
-  {% if rep.history %}<p class="muted">Not in the archive. A push, or a copy of the <code>.git</code> folder, would carry them.</p>{{ hits(rep.history, True) }}
+  {% if rep.history %}<p class="muted">Not in the archive. A push, or a copy of the <code>.git</code> folder, would carry them. Commit messages, authors and branch names aren't checked.</p>{{ hits(rep.history, True) }}
   {% else %}<p class="muted">No personal files in the history.</p>{% endif %}
 </section>
 {% endif %}

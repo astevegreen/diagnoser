@@ -9,14 +9,15 @@ The share is a `git archive` of HEAD, so that is what this reads, in memory, fil
   allergens), each whole and word by word; single parts of a listed name; names of raw files and folders; and
   files that aren't text. Ordinary words land here, so the owner judges them.
 - **History:** the same hard-fail strings and data files in every commit of every branch, where the archive
-  doesn't have them. A `git archive` leaves history behind; a push or a copied `.git` folder carries it.
+  doesn't have them. Commit messages, authors and branch names aren't read. A `git archive` leaves history behind; a push or a copied `.git` folder carries it.
 
 A check that could not be made (no identities listed, no cache, a shallow clone) is reported as not checked,
 and the result is then never clean. The command prints only counts and commit hashes. Paths, lines and
 terms are on the page, which runs the check again: nothing is written to disk.
 
-Matching ignores case and Unicode form, and lets the separators in a string vary: `A B`, `a_b`, `A%20B` and a
-name wrapped over two lines are one string, as are the slash forms of a path and the spellings of a number.
+Matching ignores case and Unicode form, and lets the separators in a string vary (none, or up to three of
+anything that isn't a letter or digit): `A B`, `a_b`, `A%20B` and a name wrapped over two lines are one string,
+as are the slash forms of a path and the groupings of a number. A string's own spelling always matches.
 """
 
 from __future__ import annotations
@@ -38,6 +39,7 @@ from pathlib import Path
 from diagnoser.config import Context, MachineConfig
 from diagnoser.errors import UserError
 from diagnoser.guard.precommit import path_reason
+from diagnoser.layout import DATE, MACHINE
 from diagnoser.scrub import MIN_PART
 
 # Planning docs that `.gitattributes` keeps out of the archive. Listed here too, so a lost line there is caught.
@@ -56,7 +58,6 @@ SOFT = frozenset({HEALTH, HEALTH_WORD, NAME_PART, RAW_NAME})
 
 _MAGIC = (b"%PDF-", b"SQLite format 3\0", b"age-encryption.org/v1", b"-----BEGIN AGE ENCRYPTED FILE-----")
 _SEP = r"(?:%20|[\W_]){0,3}"
-_DIGIT_SEP = r"[ \t().,:+/-]{0,2}"
 
 
 @dataclass(frozen=True)
@@ -106,13 +107,15 @@ def needle(kind: str, text: str) -> Needle | None:
     if len(joined) < 2:
         return None
     digits = sum(c.isdigit() for c in joined)
-    if digits >= 5 and digits * 2 > len(joined):  # a phone, SSN or record number: any grouping, letters may touch it
-        body, anchor = _DIGIT_SEP.join(re.escape(c) for c in joined), ""
-        rx = rf"(?<!\d){body}(?!\d)"
+    if digits >= 5 and digits * 2 > len(joined):  # a phone, SSN or record number: any grouping
+        body, anchor = _SEP.join(re.escape(c) for c in joined), ""
+        edge = r"\d"  # letters may touch it
     else:
         body, anchor = _SEP.join(re.escape(t) for t in tokens), max(tokens, key=len).lower()
-        rx = rf"(?<![^\W_]){body}(?![^\W_])"
-    return Needle(kind, text, re.compile(rx, re.IGNORECASE), anchor)
+        # Digits may touch a longer string (`zoquill2`); a short one would then match inside hashes.
+        edge = r"[^\W\d_]" if len(joined) >= 6 and joined.isalpha() else r"[^\W_]"
+    literal = re.escape(text)  # separators longer or odder than _SEP allows
+    return Needle(kind, text, re.compile(rf"(?<!{edge})(?:{body}|{literal})(?!{edge})", re.IGNORECASE), anchor)
 
 
 def _strings(value) -> list[str]:
@@ -177,6 +180,10 @@ def _private(root: Path, rep: Report) -> list[tuple[str, str]]:
         out.append((IDENTIFIER, (private / "import_key.txt").read_text(encoding="utf-8")))
     except (OSError, ValueError):
         pass
+    for n in names:  # `Last, First`, and first and last without what is between
+        words = re.findall(r"[^\W_]+", n)
+        if len(words) > 1:
+            out += [(IDENTIFIER, f"{words[-1]} {words[0]}"), (IDENTIFIER, f"{words[0]} {words[-1]}")]
     out += [(NAME_PART, part) for n in names for part in re.split(r"[\s,.-]+", n) if len(part) >= MIN_PART]
     documents = _read(private / "inventory.json", json.loads, "private/inventory.json").get("documents")
     for entry in documents.values() if isinstance(documents, dict) else []:
@@ -192,7 +199,8 @@ def _machine(ctx: Context, cfg: MachineConfig, user: str | None, computer: str |
     out = [(MACHINE_VALUE, s) for s in _strings({k: v for k, v in raw.items() if k != "machine"})]
     ids = {cfg.machine_id}
     for path in (cfg.data_root / "events").glob("*/*/*.jsonl"):  # `<machine>-<yyyy-mm-dd>.jsonl`, from every machine
-        ids.add(path.stem[:-11])
+        if m := re.match(rf"({MACHINE})-{DATE}", path.name):
+            ids.add(m.group(1))
     out += [(MACHINE_NAME, m) for m in sorted(ids - DEFAULT_MACHINE_IDS)]
     out += [(MACHINE_NAME, computer or ""), (USER_NAME, user or ""), (HOME, str(ctx.home))]
     out += [(RAW_NAME, p.name) for p in cfg.raw_roots.values() if len(p.name) >= MIN_FILE_STEM]

@@ -69,19 +69,33 @@ def test_a_clean_copy_passes(share):
 # ---- hard fails ---------------------------------------------------------------------
 
 
-@pytest.mark.parametrize(
-    "text",
-    [
+def test_every_identifier_and_display_name_fails(share):
+    """As listed, and in the other spellings a file could hold; one file each, so one miss shows."""
+    spellings = [
         fixtures.OWNER, fixtures.OWNER_FORMER, fixtures.SPOUSE, fixtures.SPOUSE_FIRST, fixtures.SSN, fixtures.MRN, fixtures.MRN_2,
         fixtures.PHONE, fixtures.ADDRESS, fixtures.EMAIL, fixtures.SPOUSE_EMAIL, fixtures.PASSPORT,
-        "quillon_testperson", "Quillon\nTestperson", "quillon%20testperson", "923 45 6789", "id923456789x", "555.0142", "zz88213",
-    ],
-)
-def test_every_identifier_and_display_name_fails(share, text):
-    share.commit({"docs/a.md": f"first line\nsee {text} here\n"})
+        "quillon_testperson", "Quillon\nTestperson", "quillon%20testperson", "quillontestperson2", "Testperson, Quillon",
+        "923 45 6789", "923_45_6789", "923\u201145\u20116789", "923\u00a045\u00a06789", "923 - 45 - 6789", "923-45-\n6789", "id923456789x",
+        "555.0142", "zz88213",
+    ]
+    files = {f"docs/{i}.md": f"first line\nsee {text} here\n" for i, text in enumerate(spellings)}
+    share.commit(files)
     rep = share.check()
-    assert (share_check.IDENTIFIER, "docs/a.md") in _found(rep.hard) and not rep.ok
-    assert {h.line for h in rep.hard} == {2}
+    hits = [h for h in rep.hard if h.kind == share_check.IDENTIFIER]
+    assert {h.path for h in hits} == set(files) and {h.line for h in hits} == {2} and not rep.ok
+
+
+@pytest.mark.parametrize(
+    "text", ["MRN_4417093", "MRN #4417093", "A*4417093", "4417093|22", "(000)  555  -  0142", "D:\\20232024", "000\u2013555\u20130142", "+1 (000) 555-0142",
+             "O'Quill -- -- Zo", "\\\\srv\\share 1\\x"],
+)
+def test_a_string_always_matches_its_own_spelling(text):
+    n = share_check.needle("k", text)
+    assert share_check._search([n], "a", f"x {text} y".encode())
+
+
+def test_a_short_string_does_not_match_inside_a_word_or_a_hash():
+    assert not share_check._search([share_check.needle("k", "Abe")], "a", b"label 9abe4 babel")
 
 
 def test_identifiers_only_in_profiles_toml_fail(share):
@@ -128,7 +142,7 @@ def test_user_name_home_path_and_machine_names_fail(share):
     cfg = share.fx.ctx.load()
     cfg.machine_id = "glimmerbox"
     share.fx.ctx.save(cfg)
-    other = share.fx.data_root / "events" / "pa" / "2026-11" / "attic-pc-2026-11-30.jsonl"
+    other = share.fx.data_root / "events" / "pa" / "2026-11" / "attic-pc-2026-11-30 (1).jsonl"
     other.parent.mkdir(parents=True, exist_ok=True)
     other.write_text("", encoding="utf-8")
     share.commit({
