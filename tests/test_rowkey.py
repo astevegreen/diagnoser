@@ -140,6 +140,14 @@ def test_a_closure_follows_its_row_through_a_correction_that_drops_and_edits_row
     assert dump_hash(kfx.ctx.cache_db) == first
 
 
+def test_a_closure_follows_its_row_through_two_corrections_in_a_row(kfx):
+    _close(kfx, 3)
+    _correct(kfx, **{"fu-0-drop": "on", "fu-3-text": "Book a visit in June"})
+    _correct(kfx, **{"fu-0-drop": "on", "fu-2-text": "Book a visit in July"})
+    run_rebuild(kfx.ctx, kfx.cfg)
+    assert _status(kfx) == [(PANEL, "open"), ("Book a visit in July", "dismissed")]
+
+
 def test_closing_one_of_two_identical_rows_leaves_the_other_open(kfx):
     _close(kfx, 1)
     _correct(kfx, **{"fu-1-drop": "on"})  # the closed one goes; its twin isn't the one that was closed
