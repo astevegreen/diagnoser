@@ -69,6 +69,8 @@ PRECISIONS = ("day", "month", "year", "unknown")
 SOURCES = ("self", "record", "reconciled")
 CONTEXTS = ("med_list", "started", "stopped", "prescribed", "allergy")
 RECONCILE_KINDS = ("unlogged_mention", "rx_without_record", "dose_mismatch", "date_conflict", "proposed")
+# The kinds whose key carries a mention's position in its document: `<kind>:<doc_id>:<row>:<item_id>`.
+POSITIONAL_KEYS = ("dose_mismatch", "date_conflict")
 
 ADDED, STARTED, CHANGED, STOPPED, CONFIRMED = (
     "regimen_item_added", "regimen_period_started", "regimen_dose_changed", "regimen_stopped", "regimen_list_confirmed",
