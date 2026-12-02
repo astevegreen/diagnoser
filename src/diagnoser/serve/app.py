@@ -25,6 +25,7 @@ Owner-only actions live here, never in the CLI:
   changing and removing aliases (phone_queue.py).
 - M2b: issues: reporting, editing, closing and reopening an issue, logging a check-in, and acknowledging a
   red-flag banner (issues.py, redflags.py).
+- M3: possibilities: a hypothesis's status, ruling something out with a reason, and withdrawing that (possibilities.py).
 
 The inventory screen shows file names, because this page is the one place
 real names may appear (PLAN §4.2).
@@ -772,9 +773,10 @@ def create_app(state: ServeState) -> FastAPI:
 
     app.include_router(share_router(state, _render, _load))
 
-    from diagnoser.serve import briefs, timelines
+    from diagnoser.serve import briefs, possibilities, timelines
 
     app.include_router(briefs.router(state))
+    app.include_router(possibilities.router(state))
     app.include_router(timelines.router(state))
 
     @app.get("/static/plotly-{digest}.min.js")

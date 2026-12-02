@@ -1,0 +1,54 @@
+"""The routes of the Possibilities page (possibilities.py). `create_app`'s middleware guards them like every other."""
+
+from __future__ import annotations
+
+from fastapi import APIRouter, Request
+from fastapi.responses import RedirectResponse
+
+from diagnoser import possibilities
+from diagnoser.errors import UserError
+
+MESSAGES = {
+    "hypothesis_saved": ("ok", "Saved."),
+    "exclusion_added": ("ok", "Ruled out, with your reason kept. The next run sees it after `uv run diagnoser rebuild`."),
+    "exclusion_withdrawn": ("ok", "Withdrawn. It stays on the list below, with both dates."),
+}
+
+
+def router(state) -> APIRouter:
+    from diagnoser.serve.app import _load, _profiles, _render
+
+    r = APIRouter()
+
+    def page(cfg, profile: str, status: int = 200, message=None, error=None):
+        tokens = [t for t, _ in _profiles(cfg.data_root)]
+        chosen = profile if profile in tokens else (tokens[0] if tokens else "")
+        model = {}
+        if chosen:
+            try:
+                model = possibilities.page_model(cfg.data_root, chosen)
+            except UserError as exc:  # a run file that doesn't fit; the message names the run and the key, never a value
+                error, model = error or str(exc), {"unreadable": True}
+        return _render("possibilities.html", status, mode=state.mode, message=message, error=error, profiles=tokens, profile=chosen, **model)
+
+    @r.get("/possibilities")
+    async def possibilities_page(profile: str = "", msg: str = ""):
+        cfg = _load(state)
+        if cfg is None or not cfg.data_root:
+            return RedirectResponse("/", status_code=303)
+        return page(cfg, profile, message=MESSAGES.get(msg))
+
+    @r.post("/possibilities/{profile}")
+    async def possibilities_save(profile: str, request: Request):
+        cfg = _load(state)
+        if cfg is None or not cfg.data_root or profile not in [t for t, _ in _profiles(cfg.data_root)]:
+            return RedirectResponse("/possibilities", status_code=303)
+        form = {k: v for k, v in (await request.form()).items() if isinstance(v, str)}
+        try:
+            msg = possibilities.act(cfg.data_root, profile, form, cfg.machine_id)
+        except (UserError, OSError) as exc:
+            # An OSError's text can hold a path, so it gets a fixed message.
+            return page(cfg, profile, 422, error=str(exc) if isinstance(exc, UserError) else "the event file couldn't be written; try again")
+        return RedirectResponse(f"/possibilities?profile={profile}&msg={msg}", status_code=303)
+
+    return r

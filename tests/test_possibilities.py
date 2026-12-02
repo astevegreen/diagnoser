@@ -1,0 +1,232 @@
+"""The Possibilities page, and the whole path: context -> JSON -> record-differential -> rebuild -> page (PLAN §5.3, §7)."""
+
+import json
+import re
+import socket
+import sqlite3
+from html import unescape
+
+import pytest
+from conftest import confirm_settings
+from dx_scenario import ISSUE, exclude, rebuild, scenario
+from fastapi.testclient import TestClient
+from test_differential_record import submission
+
+from diagnoser import differentials as dxm
+from diagnoser import evidence, events, issues, redflags
+from diagnoser.fixtures import OWNER
+from diagnoser.serve.app import CSP, ServeState, create_app
+
+PORT = 8777
+ORIGIN = f"http://127.0.0.1:{PORT}"
+POST = {"Origin": ORIGIN}
+
+
+def client(fx):
+    return TestClient(create_app(ServeState(ctx=fx.ctx, port=PORT, mode="fixtures")), base_url=ORIGIN, follow_redirects=False)
+
+
+def post(c, data, profile="pa", headers=POST):
+    return c.post(f"/possibilities/{profile}", data=data, headers=headers)
+
+
+def text(c, profile="pa"):
+    r = c.get(f"/possibilities?profile={profile}")
+    assert r.status_code == 200
+    return " ".join(unescape(re.sub(r"<[^>]+>", " ", r.text)).split())
+
+
+def section(c, anchor):
+    html = c.get("/possibilities?profile=pa").text
+    return html.split(f'id="{anchor}"', 1)[1].split("</section>", 1)[0]
+
+
+def rulings(fx):
+    return events.read(fx.data_root, dxm.EVENT_KINDS)
+
+
+@pytest.fixture
+def dx(fx):
+    scenario(fx)
+    rebuild(fx)
+    return fx
+
+
+@pytest.fixture
+def recorded(dx):
+    """A run on the scenario; gives (fixture, hyp_id)."""
+    from diagnoser import differential_record as rec
+
+    b = evidence.context(dx.ctx.cache_db, dx.data_root, ISSUE)
+    run, _ = rec.record(dx.ctx.cache_db, dx.data_root, ISSUE, submission(b))
+    return dx, dxm.hyp_id(run["run_id"], 1)
+
+
+def test_the_whole_path_on_synthetic_data(dx, run, tmp_path, monkeypatch):
+    def refuse(*args, **kwargs):
+        raise AssertionError("tried to open a network connection")
+
+    monkeypatch.setattr(socket, "create_connection", refuse)
+    confirm_settings(dx)
+    code, out, err = run(dx.ctx, "context", ISSUE)
+    assert code == 0, err
+    path = tmp_path / "output.json"
+    path.write_text(json.dumps(submission(json.loads(out))), encoding="utf-8")
+    code, out, err = run(dx.ctx, "record-differential", ISSUE, str(path))
+    assert code == 0, err
+    dx.ctx.cache_db.unlink()
+    code, out, err = run(dx.ctx, "rebuild")
+    assert code == 0 and "Differentials: 1 run(s)" in out
+    conn = sqlite3.connect(dx.ctx.cache_db)
+    assert conn.execute("SELECT label, status FROM hypotheses").fetchall() == [("Synthetic tendon finding", "proposed")]
+    conn.close()
+    page = text(client(dx))
+    assert "Possibilities to discuss with a clinician" in page and "Not medical advice" in page
+    assert "Synthetic tendon finding (Z99.9) proposed" in page
+
+
+def test_a_run_shows_both_sides_its_sources_and_the_review(recorded):
+    fx, _ = recorded
+    page = text(client(fx))
+    assert "Left heel pain" in page
+    assert page.index("For symptom") < page.index("Against lab")
+    assert re.search(r"document [0-9a-f]{16} p\. 1", page)
+    assert "Regimen review: 2 items" in page and "Fakeprofen no Synthetic. Synthetic note. Label sections were filtered." in page
+
+
+def test_the_page_is_script_free_and_posts_need_the_origin(recorded):
+    fx, hid = recorded
+    c = client(fx)
+    r = c.get("/possibilities")
+    assert "<script" not in r.text and r.headers["content-security-policy"] == CSP
+    assert 'href="/possibilities"' in c.get("/").text
+    for headers in ({}, {"Origin": "http://evil.example"}):
+        assert post(c, {"action": "status", "hyp_id": hid, "status": "considering"}, headers=headers).status_code == 403
+    assert not rulings(fx)
+
+
+def test_a_status_is_saved_as_an_event_and_survives_rebuild(recorded):
+    fx, hid = recorded
+    c = client(fx)
+    r = post(c, {"action": "status", "hyp_id": hid, "status": "considering", "reason": "Worth asking"})
+    assert r.status_code == 303 and "msg=hypothesis_saved" in r.headers["location"]
+    assert "(Z99.9) considering" in text(c) and "Worth asking" in text(c)
+    rebuild(fx)
+    conn = sqlite3.connect(fx.ctx.cache_db)
+    assert conn.execute("SELECT status FROM hypotheses").fetchall() == [("considering",)]
+    conn.close()
+
+
+def test_ruling_out_a_possibility_then_withdrawing_it(recorded):
+    fx, hid = recorded
+    c = client(fx)
+    assert post(c, {"action": "rule_out", "hyp_id": hid, "basis": "owner_experience", "reason": ""}).status_code == 422
+    assert post(c, {"action": "rule_out", "hyp_id": hid, "basis": "owner_experience", "reason": "Tried it."}).status_code == 303
+    page = text(c)
+    assert "Ruled out, because: Tried it." in page and "ruled out (own experience)" in page
+    assert "Synthetic tendon finding" in section(c, "one-issue") and "Synthetic tendon finding" not in section(c, "everywhere")
+    ((_, ev),) = rulings(fx)
+    assert (ev["issue_id"], ev["code"], ev["scope"]) == (ISSUE, "Z99.9", "hypothesis")
+    assert post(c, {"action": "status", "hyp_id": hid, "status": "confirmed"}).status_code == 422
+    assert post(c, {"action": "withdraw", "excl_id": ev["excl_id"], "reason": "Wrong"}).status_code == 303
+    assert "(Z99.9) proposed" in text(c) and "Wrong" in section(c, "withdrawn")
+    assert post(c, {"action": "withdraw", "excl_id": ev["excl_id"]}).status_code == 422
+
+
+def test_profile_wide_and_issue_rulings_are_shown_apart(recorded):
+    fx, hid = recorded
+    c = client(fx)
+    doc = next((fx.data_root / "verified" / "pa").glob("[0-9a-f]*.json")).stem
+    assert post(c, {"action": "rule_out", "label": "Fakeol", "scope": "allergen", "basis": "test_result", "reason": "Tested.", "issue_id": "",
+                    "doc_id": doc, "page": "1"}).status_code == 303
+    assert post(c, {"action": "rule_out", "label": "Fakeitis", "scope": "condition", "basis": "clinician_statement", "reason": "Said so.",
+                    "issue_id": ISSUE}).status_code == 303
+    assert post(c, {"action": "rule_out", "hyp_id": hid, "basis": "test_result", "reason": "Scan.", "everywhere": "on"}).status_code == 303
+    wide, one = section(c, "everywhere"), section(c, "one-issue")
+    assert "Fakeol" in wide and doc in wide and "Synthetic tendon finding" in wide and "Fakeitis" not in wide
+    assert "Fakeitis" in one and "Left heel pain" in one and "Fakeol" not in one
+
+
+@pytest.mark.parametrize("form", [
+    {"label": ""}, {"scope": "other"}, {"basis": "guess"}, {"issue_id": "is-00ffffff"}, {"doc_id": "0000000000000000"}, {"doc_id": "../x"}, {"page": "1"},
+    {"page": "x"}, {"hyp_id": "nope"}, {"action": "nope"}, {"reason": f"{OWNER} said"}, {"label": OWNER}, {"code": OWNER},
+    {"code": "sore heel"}, {"code": "Z99 Z98"}])
+def test_a_ruling_that_does_not_fit_is_refused_and_not_written(recorded, form):
+    fx, _ = recorded
+    good = {"action": "rule_out", "label": "Fakeol", "scope": "allergen", "basis": "test_result", "reason": "Tested."}
+    r = post(client(fx), good | form)
+    assert r.status_code == 422 and "Not saved" in r.text and not rulings(fx)
+
+
+def test_a_fuzzy_match_and_a_reopening_are_shown(dx):
+    from diagnoser import differential_record as rec
+
+    exclude(dx, label="Synthetic tendon findings", reason="Scan was clear.")
+    exclude(dx, "ex-00000002", label="Synthetic tendon finding", reason="Test was negative.")
+    rebuild(dx)
+    b = evidence.context(dx.ctx.cache_db, dx.data_root, ISSUE)
+    rec.record(dx.ctx.cache_db, dx.data_root, ISSUE, submission(b, reopens=[{"excl_id": "ex-00000002", "because": "a new check-in"}]))
+    page = text(client(dx))
+    assert "May match something you ruled out: Synthetic tendon findings (Scan was clear.)" in page
+    assert re.search(r"Previously ruled out \(Test was negative\., [0-9-]{10}\), reopened because of a new check-in", page)
+
+
+def test_a_ruling_made_after_the_run_marks_the_older_run_too(recorded):
+    fx, _ = recorded
+    exclude(fx, label="Synthetic tendon finding", reason="Later test.")
+    assert "May match something you ruled out: Synthetic tendon finding (Later test.)" in text(client(fx))
+
+
+def test_a_drug_ruled_out_after_the_run_marks_the_possibility_that_cites_it(dx):
+    from diagnoser import differential_record as rec
+
+    b = evidence.context(dx.ctx.cache_db, dx.data_root, ISSUE)
+    (item,) = [i for i in b["medications"] if i["name"] == "Fakeprofen"]
+    out = submission(b)
+    out["hypotheses"][0]["evidence"].append({"direction": "for", "kind": "regimen", "ref": item["periods"][0]["ref"]})
+    rec.record(dx.ctx.cache_db, dx.data_root, ISSUE, out)
+    c = client(dx)
+    assert "May match" not in text(c)
+    assert post(c, {"action": "rule_out", "label": "Fakeprofen", "scope": "drug", "basis": "owner_experience", "reason": "Stopped it.",
+                    "code": ""}).status_code == 303
+    assert "May match something you ruled out: Fakeprofen (Stopped it.)" in text(c)
+
+
+def test_a_typed_code_is_kept_in_capitals(recorded):
+    fx, _ = recorded
+    assert post(client(fx), {"action": "rule_out", "label": "Fakeitis", "scope": "condition", "basis": "test_result", "reason": "x", "code": "m76.6"}).status_code == 303
+    assert rulings(fx)[0][1]["code"] == "M76.6"
+
+
+def test_a_stale_medication_list_is_announced(dx, monkeypatch):
+    from diagnoser import medications
+
+    assert "No new run" not in text(client(dx))
+    monkeypatch.setattr(medications, "STALE_DAYS", -1)
+    assert re.search("No new run: the medication list of profile pa was last confirmed [0-9] days ago", text(client(dx)))
+
+
+def test_a_red_flag_hold_is_announced_until_acknowledged(dx, monkeypatch):
+    monkeypatch.setattr(redflags, "RULES", (redflags.Rule("r", frozenset({"checkin"}), lambda ctx: ctx["checkin"]["severity_0_10"] == 6, "b"),))
+    c = client(dx)
+    assert "A red flag holds Left heel pain" in text(c)
+    (hit,) = issues.load(dx.data_root, "pa").open_hits("pa")
+    assert c.post("/issues/pa", data={"action": "ack", "key": hit["key"]}, headers=POST).status_code == 303
+    assert "A red flag holds" not in text(c)
+
+
+def test_one_profile_never_shows_or_rules_on_the_others_runs(recorded):
+    fx, hid = recorded
+    c = client(fx)
+    assert "Synthetic tendon finding" not in text(c, "pb")
+    assert post(c, {"action": "status", "hyp_id": hid, "status": "dismissed"}, profile="pb").status_code == 422
+    assert post(c, {"action": "rule_out", "hyp_id": hid, "basis": "test_result", "reason": "x"}, profile="pb").status_code == 422
+    assert not rulings(fx)
+
+
+def test_a_run_file_that_does_not_fit_is_reported_without_a_value(recorded):
+    fx, hid = recorded
+    path = next((fx.data_root / "differentials" / "pa").glob("*.json"))
+    path.write_text('{"version": 1, "run_id": "Quillon"}', encoding="utf-8")
+    r = client(fx).get("/possibilities?profile=pa")
+    assert r.status_code == 200 and "Can't be shown" in unescape(r.text) and "Quillon" not in r.text

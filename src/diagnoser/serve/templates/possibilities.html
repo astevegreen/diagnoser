@@ -1,0 +1,135 @@
+{% extends "base.html" %}
+{% block title %}Possibilities · Diagnoser{% endblock %}
+{% macro options(choices) -%}{% for k, v in choices.items() %}<option value="{{ k }}">{{ v }}</option>{% endfor %}{%- endmacro %}
+{% macro source(e) -%}
+{% if e.pmid %}PubMed {{ e.pmid }}{% else %}{{ e.ref_table }}{% endif %}{% if e.doc_id %}, document <code>{{ e.doc_id }}</code>{% if e.page %} p. {{ e.page }}{% endif %}{% endif %}
+{%- endmacro %}
+{% macro evidence(rows) -%}
+<ul>{% for e in rows %}
+  <li><strong>{{ e.kind.replace("_", " ") }}</strong>{% if e.cited %}: {{ e.cited }}{% endif %}{% if e.note %}. {{ e.note }}{% endif %} <span class="muted">({{ source(e) }})</span></li>{% endfor %}
+</ul>
+{%- endmacro %}
+{% macro ruling(x) -%}
+<li><strong>{{ x.match_label }}</strong>{% if x.match_code %} ({{ x.match_code }}){% endif %}: {{ x.reason }}
+  <span class="muted">{{ scopes[x.scope] }}, from {{ bases[x.basis] }}, {{ x.stated_at[:10] }}{% if x.doc_id %}, document <code>{{ x.doc_id }}</code>{% if x.page %} p. {{ x.page }}{% endif %}{% endif %}{% if x.issue_id %}; issue: {{ x.issue }}{% endif %}</span>
+  {% if x.active %}
+  <details><summary>Withdraw</summary>
+    <form method="post" action="/possibilities/{{ profile }}">
+      <input type="hidden" name="action" value="withdraw"><input type="hidden" name="excl_id" value="{{ x.excl_id }}">
+      <label>Reason <input name="reason" size="28"></label> <button type="submit" class="secondary">Withdraw it</button>
+    </form></details>
+  {% else %}<span class="muted">Withdrawn {{ x.withdrawn_at[:10] }}{% if x.withdrawn_reason %}: {{ x.withdrawn_reason }}{% endif %}</span>{% endif %}
+</li>
+{%- endmacro %}
+{% block body %}
+<header>
+  <p><a href="/">← Diagnoser</a></p>
+  <h1>Possibilities to discuss with a clinician</h1>
+  <p class="banner warn">Not medical advice.</p>
+  {% if mode == "fixtures" %}
+  <p class="banner fixtures">Synthetic fixtures: every name and number on this page is invented. No real data is open.</p>
+  {% endif %}
+  {% if profiles | length > 1 %}
+  <p>Profile:{% for p in profiles %} {% if p == profile %}<strong><code>{{ p }}</code></strong>{% else %}<a href="/possibilities?profile={{ p }}"><code>{{ p }}</code></a>{% endif %}{% endfor %}</p>
+  {% endif %}
+</header>
+{% if message %}<p class="banner {{ message[0] }}">{{ message[1] }}</p>{% endif %}
+{% if error %}<p class="banner fail" role="alert">{{ "Can't be shown" if unreadable else "Not saved" }}: {{ error }}.</p>{% endif %}
+
+{% if not profile %}
+<section><p class="banner warn">No profile yet. Add one to <code>private/profiles.toml</code>, then reload this page.</p></section>
+{% elif not unreadable %}
+{% for t in held %}
+<p class="banner fail">A red flag holds {{ t or "this profile" }}: no run for it until you acknowledge the flag on the <a href="/issues?profile={{ profile }}">Issues page</a>.</p>
+{% endfor %}
+{% if stale %}<p class="banner warn">No new run: {{ stale }}. Confirm it on the <a href="/medications?profile={{ profile }}">Medications page</a>.</p>{% endif %}
+{% if skipped %}<p class="banner warn">{{ skipped }} entr{{ 'y' if skipped == 1 else 'ies' }} in the event files didn't fit and {{ 'is' if skipped == 1 else 'are' }} left out.</p>{% endif %}
+
+{% for r in runs %}
+<section class="run">
+  <h2>{{ r.title }} <span class="muted">{{ r.run.ts[:10] }}, {{ r.run.model }}, prompt {{ r.run.prompt_version }}</span></h2>
+  {% for h in r.hypotheses %}
+  <details{% if loop.index == 1 %} open{% endif %}>
+    <summary><strong>{{ h.label }}</strong>{% if h.icd10 %} ({{ h.icd10 }}){% endif %} <span class="muted">{{ h.status_label }}</span></summary>
+    {% for m in h.reopened %}
+    <p class="banner warn">Previously ruled out ({{ m.reason }}, {{ m.stated_at[:10] }}), reopened because of {{ m.because }}</p>
+    {% endfor %}
+    {% for m in h.may_match %}
+    <p class="banner warn">May match something you ruled out: {{ m.label }} ({{ m.reason }})</p>
+    {% endfor %}
+    {% if h.state.by %}<p class="banner warn">Ruled out, because: {{ h.state.reason }}</p>{% elif h.state.reason %}<p class="muted">{{ h.state.reason }}</p>{% endif %}
+    <p>{{ h.rationale }}</p>
+    <h3>For</h3>{{ evidence(h.for) }}
+    <h3>Against</h3>{{ evidence(h.against) }}
+    <p><strong>Would confirm or refute it:</strong> {{ h.confirm_or_refute_by }}</p>
+    {% if not h.state.by %}
+    <form method="post" action="/possibilities/{{ profile }}">
+      <input type="hidden" name="action" value="status"><input type="hidden" name="hyp_id" value="{{ h.hyp_id }}">
+      <fieldset><legend>Status</legend>
+        <label>Mark as <select name="status">{% for k, v in settable.items() %}<option value="{{ k }}"{% if k == h.state.status %} selected{% endif %}>{{ v }}</option>{% endfor %}</select></label>
+        <label>Reason <input name="reason" size="28"></label>
+        <button type="submit" class="secondary">Save</button>
+      </fieldset>
+    </form>
+    <form method="post" action="/possibilities/{{ profile }}">
+      <input type="hidden" name="action" value="rule_out"><input type="hidden" name="hyp_id" value="{{ h.hyp_id }}">
+      <fieldset><legend>Ruled out, because…</legend>
+        <label>Reason <input name="reason" size="36" required></label>
+        <label>From <select name="basis">{{ options(bases) }}</select></label>
+        <label>Document <input name="doc_id" size="16"></label>
+        <label>Page <input name="page" inputmode="numeric" size="4"></label>
+        <label><input type="checkbox" name="everywhere"> For the whole profile, not only this issue</label>
+        <button type="submit" class="secondary">Rule it out</button>
+      </fieldset>
+    </form>
+    {% endif %}
+  </details>
+  {% else %}
+  <p class="muted">This run names no possibilities.</p>
+  {% endfor %}
+  <details class="review-list">
+    <summary>Regimen review: {{ r.review | length }} item{{ '' if r.review | length == 1 else 's' }}</summary>
+    <div class="scroll"><table>
+      <thead><tr><th>Item</th><th>Considered as a cause</th><th>Why</th><th>PGx</th><th>Labels</th></tr></thead>
+      <tbody>{% for i in r.review %}
+        <tr><td>{{ i.name }}</td><td>{{ "yes" if i.considered_as_cause else "no" }}</td><td>{{ i.why }}</td><td>{{ i.pgx_note or "" }}</td><td>{{ i.filtering_note }}</td></tr>{% endfor %}
+      </tbody>
+    </table></div>
+  </details>
+</section>
+{% else %}
+<section><p class="muted">No runs yet.</p></section>
+{% endfor %}
+{% if more %}<p class="muted">{{ more }} older run{{ '' if more == 1 else 's' }} not shown.</p>{% endif %}
+
+<section id="everywhere">
+  <h2>Ruled out for the whole profile</h2>
+  {% if everywhere %}<ul>{% for x in everywhere %}{{ ruling(x) }}{% endfor %}</ul>{% else %}<p class="muted">Nothing.</p>{% endif %}
+</section>
+<section id="one-issue">
+  <h2>Ruled out for one issue only</h2>
+  {% if one_issue %}<ul>{% for x in one_issue %}{{ ruling(x) }}{% endfor %}</ul>{% else %}<p class="muted">Nothing.</p>{% endif %}
+</section>
+{% if withdrawn %}
+<section id="withdrawn">
+  <h2>Withdrawn</h2>
+  <ul>{% for x in withdrawn %}{{ ruling(x) }}{% endfor %}</ul>
+</section>
+{% endif %}
+<section id="add">
+  <h2>Rule something else out</h2>
+  <form method="post" action="/possibilities/{{ profile }}">
+    <input type="hidden" name="action" value="rule_out">
+    <label>What <input name="label" size="28" required></label>
+    <label>It is <select name="scope">{% for k, v in scopes.items() if k != "hypothesis" %}<option value="{{ k }}">{{ v }}</option>{% endfor %}</select></label>
+    <label>Code (ICD-10 or RxCUI) <input name="code" size="10"></label>
+    <label>For <select name="issue_id"><option value="">the whole profile</option>{% for k, v in issues %}<option value="{{ k }}">{{ v }} only</option>{% endfor %}</select></label>
+    <label>Ruled out, because <input name="reason" size="36" required></label>
+    <label>From <select name="basis">{{ options(bases) }}</select></label>
+    <label>Document <input name="doc_id" size="16"></label>
+    <label>Page <input name="page" inputmode="numeric" size="4"></label>
+    <button type="submit">Add</button>
+  </form>
+</section>
+{% endif %}
+{% endblock %}

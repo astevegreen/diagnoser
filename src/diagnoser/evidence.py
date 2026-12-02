@@ -94,14 +94,22 @@ def check_current(conn: sqlite3.Connection, root: Path, profile_id: int, profile
         raise UserError("the cache doesn't match the owner's latest entries; run `uv run diagnoser rebuild` and try again")
 
 
-def check_gates(root: Path, profile: str, issue_id: str, today: str) -> None:
-    """The stale-log gate and the red-flag hold. Only the page (or the Form) lifts either one."""
+def stale_log(root: Path, profile: str, today: str) -> str | None:
+    """Why the medication list is too old for a run, or None when it isn't."""
     confirmed = medications.load(root, profile).confirmed.get(profile)
     age = (date.fromisoformat(today) - date.fromisoformat(confirmed["date"])).days if confirmed else None
-    if age is None or age > medications.STALE_DAYS:
-        since = "has never been confirmed" if age is None else f"was last confirmed {age} days ago"
+    if age is not None and age <= medications.STALE_DAYS:
+        return None
+    since = "has never been confirmed" if age is None else f"was last confirmed {age} days ago"
+    return f"the medication list of profile {profile} {since} (the limit is {medications.STALE_DAYS} days)"
+
+
+def check_gates(root: Path, profile: str, issue_id: str, today: str) -> None:
+    """The stale-log gate and the red-flag hold. Only the page (or the Form) lifts either one."""
+    stale = stale_log(root, profile, today)
+    if stale:
         raise GateRefused(
-            f"the medication list of profile {profile} {since} (the limit is {medications.STALE_DAYS} days). "
+            f"{stale}. "
             "The owner confirms it on the Medications page or the phone Form; no command does."
         )
     if any(h["issue_id"] in (issue_id, None) for h in issues.load(root, profile).open_hits(profile)):
