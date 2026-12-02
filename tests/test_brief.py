@@ -118,6 +118,24 @@ def test_a_result_outside_its_printed_range_is_listed_without_a_flag(fx):
     assert "Enzyme Z" not in rows
 
 
+def test_a_range_printed_with_its_unit_still_lists_the_result(fx):
+    from diagnoser.extract import to_record
+    from diagnoser.scrub import Scrubber
+    from diagnoser.contract import Extraction
+
+    rows = [
+        {"page": 1, "analyte": "Glucose", "value": "104", "unit": "mg/dL", "ref_range": "65-99 mg/dL", "collected_at": "2025-05-01"},
+        {"page": 1, "analyte": "Enzyme P", "value": ".62", "unit": "U/L", "ref_range": "<.50", "collected_at": "2025-05-01"},
+        {"page": 1, "analyte": "Enzyme Q", "value": "0.2", "unit": "%", "ref_range": "0.0-0.4%", "collected_at": "2025-05-01"},
+    ]
+    record = to_record(Extraction.model_validate({"doc_type": "lab_report", "lab_results": rows}), Scrubber([]))
+    _verified(fx, "e000000000000001", lab_results=record["lab_results"])
+    run_rebuild(fx.ctx, fx.cfg)
+    listed = {r["name"]: (r["value"], r["flag"]) for r in _assemble(fx)["sections"]["labs"]["rows"]}
+    assert listed["Glucose"] == ("104", "out of range") and listed["Enzyme P"] == (".62", "out of range")
+    assert "Enzyme Q" not in listed
+
+
 def test_a_value_with_a_comparator_is_not_compared_with_its_range(fx):
     row = _lab("Enzyme C", 5, 10, 20) | {"value_raw": "<5", "comparator": "<"}
     _verified(fx, "e000000000000001", lab_results=[row])
