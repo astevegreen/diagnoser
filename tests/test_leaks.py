@@ -24,7 +24,13 @@ AGENT_CALLABLE = [
     ["label", "hba1c"],
     ["brief", "render", "pa"],
     ["brief", "show"],
+    ["brief", "show", "pa"],
+    ["brief", "show", "Quillon"],
+    ["brief", "show", "quillon"],
     ["brief", "questions"],
+    ["brief", "questions", "pa", "--question", "Is Quillon Testperson well?", "--question", "B?", "--question", "C?"],
+    ["brief", "questions", "pa", "--question", "Is", "Quillon", "Testperson", "--well"],
+    ["brief", "show", "pa", "--Quillon", "Testperson"],
     ["backup", "{dest}"],
     ["backup"],
     ["set-gemini-key"],
@@ -55,7 +61,7 @@ def test_no_planted_strings_in_output(fx, run, tmp_path, cmd, confirmed, monkeyp
         confirm_settings(fx)
     dest = tmp_path / "usb"
     dest.mkdir(exist_ok=True)
-    if confirmed and cmd[0] in ("query", "doc"):
+    if confirmed and cmd[0] in ("query", "doc", "brief"):
         assert run(fx.ctx, "rebuild")[0] == 0  # so they print real rows, not "no cache yet"
     argv = [a.format(root=fx.data_root, dest=dest) for a in cmd]
     code, out, err = run(fx.ctx, *argv)

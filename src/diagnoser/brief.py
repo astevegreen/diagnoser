@@ -17,7 +17,8 @@ Three steps, each its own function so tests can run them apart:
    - allergies, and test-confirmed negatives (profile-wide `exclusions` with
      `basis=test_result`, once that table exists);
    - open possibilities: an empty placeholder until M3;
-   - questions: an empty placeholder until `brief questions`;
+   - questions: the newest draft from `brief questions` (`brief_agent.py`), with
+     the day it was drafted; an empty placeholder without one;
    - open loops: the open follow-ups, read from `follow_ups`, less those
      closed in the event files since the last rebuild. `render` takes them
      from M5's scanner, `followups.open_loops(conn, profile, today, closed)`,
@@ -337,14 +338,26 @@ def check_profile(profile: str) -> str:
     return profile
 
 
-def assemble(conn: sqlite3.Connection, profile: str, today: str | None = None, open_loops: OpenLoops | None = None,
-             closed: set[tuple[str, int]] = frozenset(), limits: dict[str, int] | None = None) -> dict:
-    """The brief's content for one profile, from the cache. `open_loops` is the hook for M5's scanner;
-    `closed` names follow-ups closed in the event files since the last rebuild; `limits` replaces some of `LIMITS`."""
-    limits = LIMITS | (limits or {})
+def require_profile(conn: sqlite3.Connection, profile: str) -> None:
     check_profile(profile)
     if conn.execute("SELECT 1 FROM profiles WHERE token = ?", (profile,)).fetchone() is None:
-        raise UserError(f"the cache has no profile {profile}; run `uv run diagnoser rebuild` if it was added since")
+        raise UserError("the cache has no profile with that token; run `uv run diagnoser rebuild` if it was added since")
+
+
+def _questions(draft: dict | None) -> dict:
+    """The drafted questions (`brief_agent.latest`), in priority order; a placeholder without a draft."""
+    if draft is None:
+        return _section([], None, placeholder=True)
+    return _section([{"text": q} for q in draft["questions"]], None) | {"drafted": draft["drafted"]}
+
+
+def assemble(conn: sqlite3.Connection, profile: str, today: str | None = None, open_loops: OpenLoops | None = None,
+             closed: set[tuple[str, int]] = frozenset(), questions: dict | None = None, limits: dict[str, int] | None = None) -> dict:
+    """The brief's content for one profile, from the cache. `open_loops` is the hook for M5's scanner;
+    `closed` names follow-ups closed in the event files since the last rebuild; `questions` is the latest draft;
+    `limits` replaces some of `LIMITS`."""
+    limits = LIMITS | (limits or {})
+    require_profile(conn, profile)
     today = today or date.today().isoformat()
     cites = _Cites()
     sections = {
@@ -353,7 +366,7 @@ def assemble(conn: sqlite3.Connection, profile: str, today: str | None = None, o
         "medications": _medications(conn, profile, limits),
         "allergies": _allergies(conn, profile, cites, limits),
         "possibilities": _section([], None, placeholder=True),  # M3: hypotheses marked "considering"
-        "questions": _section([], None, placeholder=True),  # `brief questions` drafts these
+        "questions": _questions(questions),
         "open_loops": _open_loops(conn, profile, today, closed, cites, open_loops, limits),
     }
     return {
@@ -375,6 +388,7 @@ def counts(brief: dict) -> dict[str, int]:
         "medications": len(s["medications"]["rows"]) + s["medications"]["more"],
         "allergies": len(s["allergies"]["rows"]) + s["allergies"]["more"],
         "negatives": len(s["allergies"]["negatives"]["rows"]) + s["allergies"]["negatives"]["more"],
+        "questions": len(s["questions"]["rows"]),
         "open_loops": len(s["open_loops"]["rows"]) + s["open_loops"]["more"],
         "cited": len(brief["cited"]),
     }
@@ -566,6 +580,26 @@ def export_dir(root: Path, profile: str, day: str) -> Path:
     return root / "exports" / check_profile(profile) / f"{day}-{KIND}"
 
 
+def current(root: Path, cache_db: Path, profile: str, today: str | None = None, open_loops: OpenLoops | None = None,
+            limits: dict[str, int] | None = None) -> dict:
+    """The brief assembled now: the cache, the closures in the event files and the newest drafted questions."""
+    from diagnoser import brief_agent, followups
+    from diagnoser.trends import open_cache
+
+    check_profile(profile)
+    today = today or date.today().isoformat()
+    open_loops = open_loops or followups.open_loops  # M5's scanner
+    conn = open_cache(cache_db)
+    if conn is None:
+        raise UserError("there is no cache yet; run `uv run diagnoser rebuild` first")
+    conn.row_factory = None
+    try:
+        closed = followups.closed_in_files(root, profile, conn)
+        return assemble(conn, profile, today, open_loops, closed, brief_agent.latest(root, profile, today), limits)
+    finally:
+        conn.close()
+
+
 def _printed(html_path: Path) -> bytes:
     """The HTML file printed to PDF by Edge, as bytes; the working file is removed."""
     page_pdf = tmp_name(html_path.with_name(PDF))
@@ -583,32 +617,19 @@ def render(cfg, cache_db: Path, profile: str, today: str | None = None, open_loo
     """Assemble, render and save the brief with its appendix. Returns the PDF's path and counts."""
     from diagnoser.pdflib import pymupdf
 
-    from diagnoser import followups
-    from diagnoser.trends import open_cache
-
-    check_profile(profile)
-    open_loops = open_loops or followups.open_loops  # M5's scanner
     today = today or date.today().isoformat()
     folder = export_dir(cfg.data_root, profile, today)
     who = identity(cfg.data_root, profile)  # into the HTML only: brief.json stays without it
-    conn = open_cache(cache_db)
-    if conn is None:
-        raise UserError("there is no cache yet; run `uv run diagnoser rebuild` first")
-    conn.row_factory = None
-    try:
-        closed = followups.closed_in_files(cfg.data_root, profile, conn)
-        for size, limits in FITS:
-            brief = assemble(conn, profile, today, open_loops, closed, limits)
-            folder.mkdir(parents=True, exist_ok=True)
-            atomic_write_text(folder / INPUT, json.dumps(brief, indent=2, sort_keys=True, ensure_ascii=False) + "\n")
-            atomic_write_text(folder / HTML, render_html(brief, who, size))
-            data = _printed(folder / HTML)
-            with pymupdf.open("pdf", data) as doc:
-                brief_pages = doc.page_count
-            if brief_pages == 1:
-                break
-    finally:
-        conn.close()
+    for size, limits in FITS:
+        brief = current(cfg.data_root, cache_db, profile, today, open_loops, limits)
+        folder.mkdir(parents=True, exist_ok=True)
+        atomic_write_text(folder / INPUT, json.dumps(brief, indent=2, sort_keys=True, ensure_ascii=False) + "\n")
+        atomic_write_text(folder / HTML, render_html(brief, who, size))
+        data = _printed(folder / HTML)
+        with pymupdf.open("pdf", data) as doc:
+            brief_pages = doc.page_count
+        if brief_pages == 1:
+            break
     data, appended, missing = append_pages(cfg, data, brief["cited"])
     atomic_write_bytes(folder / PDF, data)
     return folder / PDF, counts(brief) | {"brief_pages": brief_pages, "appended": appended, "not_found": missing}
@@ -617,7 +638,7 @@ def render(cfg, cache_db: Path, profile: str, today: str | None = None, open_loo
 def summary(profile: str, n: dict[str, int]) -> str:
     return (
         f"Rendered the brief for profile {profile}: {n['labs']} lab result(s), {n['medications']} medication(s), "
-        f"{n['allergies']} allerg(ies), {n['negatives']} negative(s), {n['issues']} issue(s), {n['open_loops']} open loop(s); "
+        f"{n['allergies']} allerg(ies), {n['negatives']} negative(s), {n['issues']} issue(s), {n['questions']} question(s), {n['open_loops']} open loop(s); "
         f"{n['brief_pages']} brief page(s) and {n['appended']} cited page(s) appended"
         + (f", {n['not_found']} cited page(s) not found where the inventory saw them" if n["not_found"] else "")
         + "."

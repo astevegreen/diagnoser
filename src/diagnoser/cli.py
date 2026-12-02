@@ -42,7 +42,7 @@ ALLOWLIST: dict[str, tuple[str, str]] = {
     "label": ("M2", "the drug label excerpt for one medication-log item, from the openFDA cache (--full for all of it)"),
     "map": ("M1", "propose a LOINC code for a test name; the owner confirms it on the page"),
     "regimen": ("M2", "propose a medication-log entry for a profile; the owner confirms it on the page"),
-    "brief": ("M4", "the one-page brief: render it for a profile into exports/; show, or draft questions (not yet available)"),
+    "brief": ("M4", "the one-page brief: render it for a profile into exports/, show it pseudonymized, or draft its questions"),
     "share-check": ("M6", "check the copy you would share for personal strings (your own terminal only); details are on the page"),
 }
 
@@ -408,16 +408,24 @@ def cmd_label(ctx: Context, args, out: _Out) -> int:
 
 
 def cmd_brief(ctx: Context, args, out: _Out) -> int:
-    from diagnoser import brief
+    from diagnoser import brief, brief_agent
 
-    if args.brief_action != "render":
-        return cmd_stub(ctx, args, out)
-    cfg = _read_gate(ctx, "brief render", out)
-    if len(args.args) != 1:
-        raise UserError("give one profile token: `uv run diagnoser brief render <profile>`")
-    path, counts = brief.render(cfg, ctx.cache_db, brief.check_profile(args.args[0]))
-    out(brief.summary(args.args[0], counts))
-    out(f"Saved to {path}.")
+    action = args.brief_action
+    cfg = _read_gate(ctx, f"brief {action}", out)
+    if action != "questions" and args.question:
+        raise UserError("--question goes with `brief questions` only")
+    if not args.args or len(args.args) > (2 if action == "show" else 1):
+        raise UserError(f"give one profile token: `uv run diagnoser brief {action} <profile>{' [YYYY-MM-DD]' if action == 'show' else ''}`")
+    profile = brief.check_profile(args.args[0])
+    if action == "show":
+        out(brief_agent.show(cfg.data_root, ctx.cache_db, profile, *args.args[1:]))
+    elif action == "questions":
+        n = brief_agent.draft(cfg.data_root, ctx.cache_db, profile, args.question or [])
+        out(f"Saved {n} drafted question(s) for profile {profile}. The next brief prints them, with today's date as the drafting day.")
+    else:
+        path, counts = brief.render(cfg, ctx.cache_db, profile)
+        out(brief.summary(profile, counts))
+        out(f"Saved to {path}.")
     return EXIT_OK
 
 
@@ -435,11 +443,10 @@ def cmd_share_check(ctx: Context, args, out: _Out) -> int:
 
 def cmd_stub(ctx: Context, args, out: _Out) -> int:
     name = args.command
-    what = f"brief {args.brief_action}" if name == "brief" else name
-    cfg = _real_data_gate(ctx, what, out)
-    if name in READ_COMMANDS and not (name == "brief" and args.brief_action == "questions"):
-        gates.require_agent_settings(cfg, what=what)
-    raise UserError(f"`{what}` arrives in {ALLOWLIST[name][0]}; M0 has nothing to run.")
+    cfg = _real_data_gate(ctx, name, out)
+    if name in READ_COMMANDS:
+        gates.require_agent_settings(cfg, what=name)
+    raise UserError(f"`{name}` arrives in {ALLOWLIST[name][0]}; M0 has nothing to run.")
 
 
 # ---- parser and main ---------------------------------------------------------------
@@ -521,8 +528,10 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("args", nargs=argparse.REMAINDER, help=argparse.SUPPRESS)
     p = add("brief", cmd_brief)
     p.add_argument("brief_action", choices=("render", "show", "questions"),
-                   help="render <profile>: the page and its cited pages, as a PDF in exports/")
-    p.add_argument("args", nargs=argparse.REMAINDER, help=argparse.SUPPRESS)
+                   help="render <profile>: the page and its cited pages, as a PDF in exports/; show <profile> [YYYY-MM-DD]: the brief as it "
+                        "stands now, or as saved that day, as scrubbed JSON; questions <profile> --question ...: draft its questions")
+    p.add_argument("args", nargs="*", metavar="profile", help="the profile token, as pa")
+    p.add_argument("--question", action="append", help="one question for the clinician; repeat for 3 to 5, most important first")
     add("share-check", cmd_share_check)
     return parser
 
@@ -543,7 +552,9 @@ def main(argv: list[str] | None = None, ctx: Context | None = None) -> int:
             pass
     parser = build_parser()
     try:
-        args = parser.parse_args(argv)
+        args, rest = parser.parse_known_args(argv)
+        if rest:  # never quoted, as argparse would: an unquoted question or query can hold a name
+            parser.error(f"{len(rest)} unrecognized argument(s); put quotes around a text with spaces")
     except SystemExit as exc:
         return int(exc.code or 0)
     ctx = ctx or Context.discover()
