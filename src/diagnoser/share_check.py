@@ -1,0 +1,394 @@
+"""`diagnoser share-check`: is the copy of the tool safe to hand to someone else (PLAN §6 M6, §7)?
+
+The share is a `git archive` of HEAD, so that is what this reads, in memory, file names included:
+
+- **Hard fails:** every identifier and display name in `private/`, the values in `.local/machine.toml`, the
+  Windows user name and home path, the machine names, data files, and any planning doc that should be
+  `export-ignore`d.
+- **For review:** health terms from the owner's own cache (issue titles, condition labels, regimen items,
+  allergens), each whole and word by word; single parts of a listed name; names of raw files and folders; and
+  files that aren't text. Ordinary words land here, so the owner judges them.
+- **History:** the same hard-fail strings and data files in every commit of every branch, where the archive
+  doesn't have them. A `git archive` leaves history behind; a push or a copied `.git` folder carries it.
+
+A check that could not be made (no identities listed, no cache, a shallow clone) is reported as not checked,
+and the result is then never clean. The command prints only counts and commit hashes. Paths, lines and
+terms are on the page, which runs the check again: nothing is written to disk.
+
+Matching ignores case and Unicode form, and lets the separators in a string vary: `A B`, `a_b`, `A%20B` and a
+name wrapped over two lines are one string, as are the slash forms of a path and the spellings of a number.
+"""
+
+from __future__ import annotations
+
+import io
+import json
+import os
+import re
+import sqlite3
+import subprocess
+import tarfile
+import tomllib
+import unicodedata
+from collections import Counter
+from dataclasses import dataclass, field
+from datetime import date
+from pathlib import Path
+
+from diagnoser.config import Context, MachineConfig
+from diagnoser.errors import UserError
+from diagnoser.guard.precommit import path_reason
+from diagnoser.scrub import MIN_PART
+
+# Planning docs that `.gitattributes` keeps out of the archive. Listed here too, so a lost line there is caught.
+PLANNING = ("plan.md", "docs/plans", "docs/owner")
+# What `init` names a machine by default; these say nothing about whose it is.
+DEFAULT_MACHINE_IDS = frozenset({"desktop", "laptop"})
+MIN_WORD = 5  # a health term is also looked for word by word, from this length up
+MIN_FILE_STEM = 8
+
+IDENTIFIER, MACHINE_VALUE = "identifier or display name from private/", "value from machine.toml"
+USER_NAME, HOME, MACHINE_NAME = "Windows user name", "home path", "machine name"
+DATA_FILE, PLANNING_DOC = "data file", "planning doc that should be export-ignored"
+HEALTH, HEALTH_WORD = "health term", "one word of a health term"
+NAME_PART, RAW_NAME, BINARY = "part of a listed name", "raw file or folder name", "file that isn't text"
+SOFT = frozenset({HEALTH, HEALTH_WORD, NAME_PART, RAW_NAME})
+
+_MAGIC = (b"%PDF-", b"SQLite format 3\0", b"age-encryption.org/v1", b"-----BEGIN AGE ENCRYPTED FILE-----")
+_SEP = r"(?:%20|[\W_]){0,3}"
+_DIGIT_SEP = r"[ 	().,:+-/]{0,2}"
+
+
+@dataclass(frozen=True)
+class Needle:
+    kind: str
+    term: str
+    regex: re.Pattern
+    anchor: str  # lowercase text any match contains, checked first because it is much faster ("" for none)
+
+
+@dataclass(frozen=True)
+class Hit:
+    kind: str
+    term: str  # shown on the page only
+    path: str
+    line: int | None = None
+    commit: str | None = None
+
+
+@dataclass
+class Report:
+    head: str
+    files: int = 0
+    commits: int = 0
+    hard: list[Hit] = field(default_factory=list)
+    review: list[Hit] = field(default_factory=list)
+    history: list[Hit] = field(default_factory=list)
+    not_checked: list[str] = field(default_factory=list)
+
+    @property
+    def ok(self) -> bool:
+        return not (self.hard or self.not_checked)
+
+    @property
+    def history_commits(self) -> list[str]:
+        return list(dict.fromkeys(h.commit for h in self.history))
+
+
+# ---- what to look for --------------------------------------------------------------
+
+
+def needle(kind: str, text: str) -> Needle | None:
+    """A matcher for one string, or None when it has nothing to match (blank, or a single character)."""
+    text = unicodedata.normalize("NFC", text).strip()
+    tokens = re.findall(r"[^\W_]+", text)
+    joined = "".join(tokens)
+    if len(joined) < 2:
+        return None
+    digits = sum(c.isdigit() for c in joined)
+    if digits >= 5 and digits * 2 > len(joined):  # a phone, SSN or record number: any grouping, letters may touch it
+        body, anchor = _DIGIT_SEP.join(re.escape(c) for c in joined), ""
+        rx = rf"(?<!\d){body}(?!\d)"
+    else:
+        body, anchor = _SEP.join(re.escape(t) for t in tokens), max(tokens, key=len).lower()
+        rx = rf"(?<![^\W_]){body}(?![^\W_])"
+    return Needle(kind, text, re.compile(rx, re.IGNORECASE), anchor)
+
+
+def _strings(value) -> list[str]:
+    """Every string (and date) below a JSON or TOML value, keys excluded; a number counts as its digits."""
+    if isinstance(value, str):
+        return [value] if value.strip() else []
+    if isinstance(value, date):
+        return [value.isoformat()]
+    if isinstance(value, int) and not isinstance(value, bool):
+        return [str(value)]
+    if isinstance(value, dict):
+        value = list(value.values())
+    return [s for v in value for s in _strings(v)] if isinstance(value, list) else []
+
+
+def _birth_dates(d: date) -> list[str]:
+    month = f"{d:%B}"
+    return [d.isoformat(), f"{d.month}/{d.day}/{d.year}", f"{d.month:02}/{d.day:02}/{d.year}", f"{d.month:02}/{d.day:02}/{d:%y}",
+            f"{month} {d.day}, {d.year}", f"{d.day} {month} {d.year}", f"{month[:3]} {d.day}, {d.year}", f"{d.day} {month[:3]} {d.year}"]
+
+
+def _read(path: Path, parse, what: str) -> dict:
+    try:
+        data = parse(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return {}
+    except (OSError, ValueError):  # JSON, TOML and UTF-8 errors are ValueErrors
+        raise UserError(f"{what} can't be read, so the check can't run") from None
+    if not isinstance(data, dict):
+        raise UserError(f"{what} doesn't have the expected shape, so the check can't run")
+    return data
+
+
+def _private(root: Path, rep: Report) -> list[tuple[str, str]]:
+    out: list[tuple[str, str]] = []
+    private = root / "private"
+    names: list[str] = []
+    people = _read(private / "identities.json", json.loads, "private/identities.json").get("profiles")
+    if not isinstance(people, dict) or not _strings(people):
+        rep.not_checked.append("identifiers (private/identities.json lists none)")
+        people = {}
+    for person in people.values():
+        out += [(IDENTIFIER, s) for s in _strings(person)]
+        if isinstance(person, dict):
+            names += _strings(person.get("names"))
+            # The street line alone identifies, without the town after it.
+            out += [(IDENTIFIER, re.split(r"[,\n]", a)[0]) for a in _strings(person.get("addresses")) if re.match(r"\s*\d", a)]
+            # A number is written with or without its country code.
+            numbers = [re.sub(r"\D", "", p) for p in _strings(person.get("phones"))]
+            out += [(IDENTIFIER, n[1:]) for n in numbers if len(n) == 11 and n[0] == "1"]
+    profiles = _read(private / "profiles.toml", tomllib.loads, "private/profiles.toml").get("profiles")
+    if not isinstance(profiles, dict) or not profiles:
+        rep.not_checked.append("display names (private/profiles.toml lists none)")
+        profiles = {}
+    for p in profiles.values():
+        shown = _strings([p.get("display_name"), p.get("brief_name")])
+        names += shown
+        out += [(IDENTIFIER, s) for s in [*shown, *_strings(p.get("emails")), *_strings(p.get("genome_sample"))]]
+        if isinstance(p.get("birth_date"), date):
+            out += [(IDENTIFIER, s) for s in _birth_dates(p["birth_date"])]
+    try:
+        out.append((IDENTIFIER, (private / "import_key.txt").read_text(encoding="utf-8")))
+    except (OSError, ValueError):
+        pass
+    out += [(NAME_PART, part) for n in names for part in re.split(r"[\s,.-]+", n) if len(part) >= MIN_PART]
+    documents = _read(private / "inventory.json", json.loads, "private/inventory.json").get("documents")
+    for entry in documents.values() if isinstance(documents, dict) else []:
+        for part in str(entry.get("path", "") if isinstance(entry, dict) else "").split("/"):
+            stem = part.rsplit(".", 1)[0]
+            if len(stem) >= MIN_FILE_STEM:
+                out.append((RAW_NAME, stem))
+    return out
+
+
+def _machine(ctx: Context, cfg: MachineConfig, user: str | None, computer: str | None) -> list[tuple[str, str]]:
+    raw = _read(ctx.machine_toml, tomllib.loads, "machine.toml")
+    out = [(MACHINE_VALUE, s) for s in _strings({k: v for k, v in raw.items() if k != "machine"})]
+    ids = {cfg.machine_id}
+    for path in (cfg.data_root / "events").glob("*/*/*.jsonl"):  # `<machine>-<yyyy-mm-dd>.jsonl`, from every machine
+        ids.add(path.stem[:-11])
+    out += [(MACHINE_NAME, m) for m in sorted(ids - DEFAULT_MACHINE_IDS)]
+    out += [(MACHINE_NAME, computer or ""), (USER_NAME, user or ""), (HOME, str(ctx.home))]
+    out += [(RAW_NAME, p.name) for p in cfg.raw_roots.values() if len(p.name) >= MIN_FILE_STEM]
+    return out
+
+
+def _health(ctx: Context, rep: Report) -> list[tuple[str, str]]:
+    from diagnoser import trends
+
+    terms: list[str] = []
+    conn = None
+    try:
+        conn = trends.open_cache(ctx.cache_db)
+        if conn is None:
+            rep.not_checked.append("health terms (no cache: run `uv run diagnoser rebuild`)")
+            return []
+        for sql in ("SELECT title FROM issues", "SELECT label FROM conditions", "SELECT substance FROM allergies",
+                    "SELECT name_entered FROM regimen_items"):
+            terms += [r[0] for r in conn.execute(sql) if isinstance(r[0], str)]
+        for r in conn.execute("SELECT rxcui_ingredients FROM regimen_items"):
+            terms += [i["name"] for i in json.loads(r[0]) if isinstance(i.get("name"), str)]
+    except (sqlite3.Error, ValueError, TypeError, AttributeError):
+        rep.not_checked.append("health terms (the cache can't be read: run `uv run diagnoser rebuild`)")
+        return []
+    finally:
+        if conn is not None:
+            conn.close()
+    whole = {" ".join(t.split()) for t in terms}
+    words = {w for t in whole for w in re.findall(r"[^\W\d_]+", t) if len(w) >= MIN_WORD} - whole
+    return [(HEALTH, t) for t in sorted(whole)] + [(HEALTH_WORD, w) for w in sorted(words)]
+
+
+def _needles(pairs: list[tuple[str, str]]) -> list[Needle]:
+    """One needle per distinct string. When two kinds name it, a hard-fail kind wins."""
+    out: dict[str, Needle] = {}
+    for kind, text in sorted(pairs, key=lambda p: p[0] in SOFT):
+        n = needle(kind, text)
+        if n is not None:
+            out.setdefault(n.regex.pattern.lower(), n)
+    return list(out.values())
+
+
+# ---- reading git ------------------------------------------------------------------
+
+
+def _git(repo: Path, *args: str, stdin: bytes | None = None) -> bytes:
+    try:
+        proc = subprocess.run(["git", "-C", str(repo), *args], input=stdin, capture_output=True)
+    except OSError:
+        raise UserError("git can't be run, so the check can't run") from None
+    if proc.returncode:  # git's own message can hold a path
+        raise UserError(f"git {args[0]} failed, so the check can't run: it needs a git checkout with at least one commit")
+    return proc.stdout
+
+
+def _archive(repo: Path) -> dict[str, bytes]:
+    """Every file the share would hold, by path. A link's content is its target."""
+    with tarfile.open(fileobj=io.BytesIO(_git(repo, "archive", "--format=tar", "HEAD"))) as tar:
+        return {m.name: (tar.extractfile(m).read() if m.isfile() else m.linkname.encode("utf-8"))
+                for m in tar.getmembers() if not m.isdir()}
+
+
+def _history(repo: Path) -> list[tuple[str, str, str]]:
+    """(commit, path, blob) for each version of a file any commit of any branch added or changed, newest first."""
+    commits = _git(repo, "rev-list", "--all", "HEAD")
+    raw = _git(repo, "diff-tree", "--stdin", "-r", "-m", "--root", "--no-renames", "--no-abbrev", "-z", stdin=commits)
+    out: list[tuple[str, str, str]] = []
+    commit, tokens = "", iter(raw.decode("utf-8", errors="replace").split("\0"))
+    for tok in tokens:
+        tok = tok.strip("\n")
+        if tok.startswith(":"):
+            _old_mode, mode, _old, blob, _status = tok[1:].split(" ")
+            path = next(tokens)
+            if mode not in ("000000", "160000"):  # a deletion, or a submodule
+                out.append((commit, path, blob))
+        elif tok:
+            commit = tok.split()[0]
+    return list(dict.fromkeys(out))
+
+
+def _blobs(repo: Path, ids: list[str]):
+    """Yield (id, content), a few hundred at a time."""
+    for i in range(0, len(ids), 300):
+        chunk = ids[i : i + 300]
+        out, at = _git(repo, "cat-file", "--batch", stdin="".join(f"{b}\n" for b in chunk).encode()), 0
+        for blob in chunk:
+            end = out.index(b"\n", at)
+            header = out[at:end].split()
+            if len(header) != 3:
+                raise UserError("git history has an object that can't be read, so the check can't run")
+            size = int(header[2])
+            yield blob, out[end + 1 : end + 1 + size]
+            at = end + 1 + size + 1
+
+
+# ---- searching --------------------------------------------------------------------
+
+
+def texts(data: bytes) -> list[str]:
+    """The readings of a file's bytes to search: UTF-8, and those that also apply (UTF-16, cp1252, \\uXXXX escapes)."""
+    out = [data.decode("utf-8", errors="ignore")]
+    if b"\0" in data:
+        out += [data[off:].decode(enc, errors="ignore") for enc in ("utf-16-le", "utf-16-be") for off in (0, 1)]
+    elif len(out[0].encode("utf-8")) != len(data):
+        out.append(data.decode("cp1252", errors="ignore"))
+    if "\\u" in out[0]:
+        out.append(re.sub(r"\\u([0-9a-fA-F]{4})", lambda m: chr(int(m.group(1), 16)), out[0]))
+    return [unicodedata.normalize("NFC", t) for t in out]
+
+
+def _search(needles: list[Needle], path: str, data: bytes, commit: str | None = None) -> list[Hit]:
+    """One hit per needle and line, and per needle in the file's own name (line None)."""
+    hits: dict[Hit, None] = {}
+    name = unicodedata.normalize("NFC", path)
+    for text, in_name in [(name, True), *((t, False) for t in texts(data))]:
+        low = text.lower()
+        for n in needles:
+            if n.anchor in low:
+                for m in n.regex.finditer(text):
+                    hits[Hit(n.kind, n.term, path, None if in_name else text.count("\n", 0, m.start()) + 1, commit)] = None
+    return list(hits)
+
+
+def _data_file(path: str, data: bytes, commit: str | None = None) -> list[Hit]:
+    reason = path_reason(path) or ("data file, by its content" if data.startswith(_MAGIC) else None)
+    return [Hit(DATA_FILE, reason, path, commit=commit)] if reason else []
+
+
+def _is_planning(path: str) -> bool:
+    low = path.lower()
+    return any(low == p or low.startswith(p + "/") for p in PLANNING)
+
+
+def run(ctx: Context, cfg: MachineConfig, *, user: str | None = None, computer: str | None = None) -> Report:
+    """The whole check. `user` and `computer` default to this Windows session's."""
+    repo = ctx.repo
+    top = _git(repo, "rev-parse", "--show-toplevel").decode("utf-8", errors="replace").strip()
+    if not os.path.samefile(top, repo):
+        raise UserError("Diagnoser isn't running from the top of its own git checkout, so there is no share to check")
+    rep = Report(head=_git(repo, "rev-parse", "HEAD").decode().strip())
+    if _git(repo, "rev-parse", "--is-shallow-repository").strip() == b"true":
+        rep.not_checked.append("all of the history (this is a shallow clone)")
+
+    user = user or os.environ.get("USERNAME") or ctx.home.name
+    computer = computer or os.environ.get("COMPUTERNAME")
+    needles = _needles(_private(cfg.data_root, rep) + _machine(ctx, cfg, user, computer) + _health(ctx, rep))
+    hard_needles = [n for n in needles if n.kind not in SOFT]
+
+    files = _archive(repo)
+    rep.files = len(files)
+    for path, data in sorted(files.items()):
+        for h in _search(needles, path, data):
+            (rep.review if h.kind in SOFT else rep.hard).append(h)
+        data_file = _data_file(path, data)
+        rep.hard += data_file
+        if b"\0" in data and not data_file:
+            rep.review.append(Hit(BINARY, "searched only as plain text", path))
+        if _is_planning(path):
+            rep.hard.append(Hit(PLANNING_DOC, "it should be export-ignored", path))
+
+    # A version the archive holds is judged above; any other that a commit holds is history.
+    shared = set()
+    for row in _git(repo, "ls-tree", "-r", "-z", "HEAD").decode("utf-8", errors="replace").split("\0"):
+        if row:
+            meta, path = row.split("\t", 1)
+            if path in files:
+                shared.add((path, meta.split()[2]))
+    versions = _history(repo)
+    order = {c: i for i, c in enumerate(dict.fromkeys(c for c, _, _ in versions))}
+    rep.commits = len(order)
+    where: dict[str, list[tuple[str, str]]] = {}
+    for commit, path, blob in versions:
+        if (path, blob) not in shared:
+            where.setdefault(blob, []).append((commit, path))
+    for blob, data in _blobs(repo, list(where)):
+        for commit, path in where[blob]:
+            rep.history += _search(hard_needles, path, data, commit) + _data_file(path, data, commit)
+    rep.history.sort(key=lambda h: (order[h.commit], h.path, h.line or 0))
+    return rep
+
+
+def summary_lines(rep: Report) -> list[str]:
+    """What the command prints: counts, kinds and commit hashes, never a path or a term."""
+
+    def counts(hits: list[Hit]) -> list[str]:
+        files: dict[str, set[str]] = {}
+        for h in hits:
+            files.setdefault(h.kind, set()).add(h.path)
+        n = Counter(h.kind for h in hits)
+        return [f"  {kind}: {n[kind]} in {len(files[kind])} file(s)" for kind in sorted(n)]
+
+    out = [f"Checked the git archive of HEAD {rep.head[:12]}: {rep.files} file(s), and {rep.commits} commit(s) of history."]
+    out += [f"Hard fails: {len(rep.hard)}.", *counts(rep.hard), f"For review: {len(rep.review)}.", *counts(rep.review)]
+    personal = {(h.commit, h.path) for h in rep.history}
+    out.append(f"History only: {len(personal)} personal file version(s), in {len(rep.history_commits)} commit(s).")
+    out += [f"  {c[:12]}" for c in rep.history_commits]
+    out += [f"Not checked: {what}." for what in rep.not_checked]
+    out.append("Files, lines and terms are on the page only: `uv run diagnoser serve`, then Share check.")
+    return out

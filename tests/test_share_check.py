@@ -1,0 +1,329 @@
+"""share-check: what must not be in the copy, what to review, and what history holds (PLAN §6 M6, §7 Share check).
+
+Every repo here is made in tmp_path, from the synthetic fixtures' identities and cache.
+"""
+
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+from conftest import FakeTTY
+from fastapi.testclient import TestClient
+
+from diagnoser import fixtures, share_check
+from diagnoser.errors import UserError
+from diagnoser.serve.app import ServeState, create_app
+
+REPO = Path(__file__).resolve().parents[1]
+USER, COMPUTER = "zorvexuser", "QUIXBOX-77"
+
+
+def _git(repo, *args):
+    proc = subprocess.run(["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@example.com", *args], check=True, capture_output=True)
+    return proc.stdout.decode().strip()
+
+
+class Share:
+    """The fixture machine's repo as a git checkout, with a rebuilt cache to take health terms from."""
+
+    def __init__(self, fx):
+        self.fx, self.repo = fx, fx.ctx.repo
+        _git(self.repo, "init", "-q")
+        shutil.copy(REPO / ".gitattributes", self.repo / ".gitattributes")
+        self.commit({"src/ok.py": "print('hello')\n"})
+
+    def commit(self, files: dict, remove=()):
+        for rel, text in files.items():
+            path = self.repo / rel
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(text if isinstance(text, bytes) else text.encode("utf-8"))
+        if files:
+            _git(self.repo, "add", "-f", ".gitattributes", *files)
+        if remove:
+            _git(self.repo, "rm", "-q", *remove)
+        _git(self.repo, "commit", "-qm", "x", "--no-verify", "--allow-empty")
+        return _git(self.repo, "rev-parse", "HEAD")
+
+    def check(self):
+        return share_check.run(self.fx.ctx, self.fx.ctx.load(), user=USER, computer=COMPUTER)
+
+
+@pytest.fixture
+def share(fx, run):
+    assert run(fx.ctx, "rebuild")[0] == 0
+    return Share(fx)
+
+
+def _found(hits):
+    return {(h.kind, h.path) for h in hits}
+
+
+def test_a_clean_copy_passes(share):
+    rep = share.check()
+    assert (rep.hard, rep.review, rep.history, rep.not_checked) == ([], [], [], [])
+    assert rep.ok and rep.files == 2
+
+
+# ---- hard fails ---------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        fixtures.OWNER, fixtures.OWNER_FORMER, fixtures.SPOUSE, fixtures.SPOUSE_FIRST, fixtures.SSN, fixtures.MRN, fixtures.MRN_2,
+        fixtures.PHONE, fixtures.ADDRESS, fixtures.EMAIL, fixtures.SPOUSE_EMAIL, fixtures.PASSPORT,
+        "quillon_testperson", "Quillon\nTestperson", "quillon%20testperson", "923 45 6789", "id923456789x", "555.0142", "zz88213",
+    ],
+)
+def test_every_identifier_and_display_name_fails(share, text):
+    share.commit({"docs/a.md": f"first line\nsee {text} here\n"})
+    rep = share.check()
+    assert (share_check.IDENTIFIER, "docs/a.md") in _found(rep.hard) and not rep.ok
+    assert {h.line for h in rep.hard} == {2}
+
+
+def test_identifiers_only_in_profiles_toml_fail(share):
+    toml = share.fx.data_root / "private" / "profiles.toml"
+    text = toml.read_text(encoding="utf-8")
+    toml.write_text(text.replace("[profiles.pa]", '[profiles.pa]\nbrief_name = "Thessaly Vorn"\nbirth_date = 1979-04-07', 1), encoding="utf-8")
+    share.commit({"a.md": "Thessaly Vorn\n", "b.md": "born April 7, 1979\n", "c.md": "04/07/1979\n", "d.md": "1979-04-07\n"})
+    assert {h.path for h in share.check().hard} == {"a.md", "b.md", "c.md", "d.md", "e.md"}
+
+
+def test_other_encodings_and_numbers_stored_whole_are_still_found(share):
+    private = share.fx.data_root / "private"
+    (private / "identities.json").write_text(
+        '{"profiles": {"pa": {"names": ["Zoë Quillfeather"], "identifiers": [4417093], "phones": ["+1 212 555 0187"],'
+        ' "addresses": ["77 Larkmoor Row, Sampleton, ZZ 00000"]}}}', encoding="utf-8")
+    (private / "import_key.txt").write_text("0f0f0f0f0f0f0f0f0f0f\n", encoding="utf-8")
+    share.commit({
+        "utf16.txt": "Zoë Quillfeather".encode("utf-16"), "cp1252.txt": "Zoë Quillfeather".encode("cp1252"),
+        "escaped.json": '"Zo\\u00eb Quillfeather"', "nfd.txt": "Zoë Quillfeather", "number.txt": "4417093",
+        "phone.txt": "(212) 555-0187", "street.txt": "77 Larkmoor Row", "key.txt": "0f0f0f0f0f0f0f0f0f0f",
+        "zoë quillfeather.txt": "x",
+    })
+    hits = [h for h in share.check().hard if h.kind == share_check.IDENTIFIER]
+    assert {h.path for h in hits} == {
+        "utf16.txt", "cp1252.txt", "escaped.json", "nfd.txt", "number.txt", "phone.txt", "street.txt", "key.txt", "zoë quillfeather.txt"}
+    assert [h.line for h in hits if h.path == "zoë quillfeather.txt"] == [None]
+
+
+def test_every_machine_toml_value_fails(share):
+    cfg = share.fx.ctx.load()
+    cfg.extra_denied = [share.fx.base / "extra denied"]
+    cfg.exclude = [share.fx.base / "skipped here"]
+    cfg.backup_recipients = ["age1examplerecipient"]
+    cfg.agent_settings.confirmed_at = "2026-11-29T12:34:56+00:00"
+    share.fx.ctx.save(cfg)
+    values = [cfg.data_root, cfg.genome_reports, *cfg.raw_roots.values(), *cfg.extra_denied, *cfg.exclude]
+    files = {f"v{i}.md": f"see {str(v).replace(chr(92), '/')}/x\n" for i, v in enumerate(values)}
+    files |= {"age.md": "age1examplerecipient", "ts.md": "2026-11-29T12:34:56+00:00", "escaped.py": repr(str(cfg.data_root))}
+    share.commit(files)
+    assert {p for k, p in _found(share.check().hard) if k == share_check.MACHINE_VALUE} == set(files)
+
+
+def test_user_name_home_path_and_machine_names_fail(share):
+    cfg = share.fx.ctx.load()
+    cfg.machine_id = "glimmerbox"
+    share.fx.ctx.save(cfg)
+    other = share.fx.data_root / "events" / "pa" / "2026-11" / "attic-pc-2026-11-30.jsonl"
+    other.parent.mkdir(parents=True, exist_ok=True)
+    other.write_text("", encoding="utf-8")
+    share.commit({
+        "user.md": f"ask {USER}", "home.md": str(share.fx.ctx.home), "box.md": "quixbox-77", "id.md": "on glimmerbox", "other.md": "attic-pc",
+        "default.md": "the desktop and the laptop",
+    })
+    found = _found(share.check().hard)
+    assert {
+        (share_check.USER_NAME, "user.md"), (share_check.HOME, "home.md"), (share_check.MACHINE_NAME, "box.md"),
+        (share_check.MACHINE_NAME, "id.md"), (share_check.MACHINE_NAME, "other.md"),
+    } == found
+
+
+def test_data_files_and_local_fail(share):
+    share.commit({
+        "labs.pdf": b"%PDF-1.7", "renamed.txt": b"%PDF-1.7", ".local/machine2.toml": "x", "verified/pa/x.json": "{}",
+        "cache.bin": b"SQLite format 3\0", ".claude/settings.local.json": "{}",
+    })
+    rep = share.check()
+    assert {p for k, p in _found(rep.hard) if k == share_check.DATA_FILE} == {
+        "labs.pdf", "renamed.txt", ".local/machine2.toml", "verified/pa/x.json", "cache.bin", ".claude/settings.local.json"}
+
+
+def test_planning_docs_stay_out_of_the_archive_and_fail_if_they_get_in(share):
+    share.commit({"PLAN.md": "p\n", "docs/plans/a.md": "p\n", "docs/owner/b.md": "p\n", "docs/plans-kept.md": "p\n"})
+    rep = share.check()
+    assert rep.ok and rep.files == 3
+    share.commit({".gitattributes": "# no export-ignore lines\n"})
+    assert _found(share.check().hard) == {(share_check.PLANNING_DOC, p) for p in ("PLAN.md", "docs/plans/a.md", "docs/owner/b.md")}
+
+
+def test_it_reads_the_commit_not_the_working_folder(share):
+    (share.repo / "untracked.md").write_text(fixtures.OWNER, encoding="utf-8")
+    (share.repo / "src" / "ok.py").write_text(fixtures.OWNER, encoding="utf-8")
+    assert share.check().ok
+
+
+# ---- for review ---------------------------------------------------------------------
+
+
+def test_health_terms_from_the_cache_are_listed_for_review(share):
+    import sqlite3
+
+    with sqlite3.connect(share.fx.ctx.cache_db) as conn:
+        pid = conn.execute("SELECT min(profile_id) FROM profiles").fetchone()[0]
+        for table, column, value in (
+            ("issues", "title", "Left glorbosis flare"), ("conditions", "label", "Wibblitis, chronic"), ("allergies", "substance", "Snarkberry"),
+            ("regimen_items", "name_entered", "Fenwidol 20"),
+        ):
+            _insert(conn, table, column, value, pid)
+        conn.execute("UPDATE regimen_items SET rxcui_ingredients = ?", ('[{"name": "quandrine", "rxcui": "1"}]',))
+    share.commit({
+        "issue.md": "a left glorbosis flare", "word.md": "glorbosis", "condition.md": "wibblitis chronic", "allergen.md": "snarkberry",
+        "item.md": "Fenwidol 20", "ingredient.md": "Quandrine", "fine.md": "left",
+    })
+    rep = share.check()
+    assert rep.ok  # for the owner to judge, never a hard fail
+    whole = {p for k, p in _found(rep.review) if k == share_check.HEALTH}
+    assert whole == {"issue.md", "condition.md", "allergen.md", "item.md", "ingredient.md"}
+    assert (share_check.HEALTH_WORD, "word.md") in _found(rep.review)
+    assert not any(p == "fine.md" for _, p in _found(rep.review))
+
+
+def _insert(conn, table, column, value, pid):
+    """One row with `value` in `column`, and a filler in every other column that may not be empty."""
+    row = {}
+    for _, name, kind, notnull, default, pk in conn.execute(f"PRAGMA table_info({table})"):
+        if name == column:
+            row[name] = value
+        elif name == "profile_id":
+            row[name] = pid
+        elif (notnull and default is None) or pk:
+            row[name] = 900 if "INT" in kind.upper() else "[]"
+    conn.execute("PRAGMA ignore_check_constraints = ON")
+    conn.execute(f"INSERT INTO {table} ({', '.join(row)}) VALUES ({', '.join('?' * len(row))})", list(row.values()))
+
+
+def test_name_parts_raw_file_names_and_binaries_are_for_review(share):
+    share.commit({"part.md": "Testperson", "raw.md": "open Scanned referral now", "folder.md": fixtures.HOUSEHOLD_FOLDER, "x.bin": b"\x00\x01"})
+    rep = share.check()
+    assert rep.ok
+    assert {(share_check.NAME_PART, "part.md"), (share_check.RAW_NAME, "raw.md"), (share_check.RAW_NAME, "folder.md"),
+            (share_check.BINARY, "x.bin")} <= _found(rep.review)
+
+
+# ---- history --------------------------------------------------------------------------
+
+
+def test_an_identifier_only_in_an_old_commit_is_listed_under_history(share):
+    planted = share.commit({"src/ok.py": f"# {fixtures.OWNER}\n"})
+    share.commit({"src/ok.py": "print('hello')\n"})
+    rep = share.check()
+    assert rep.ok
+    assert [(h.kind, h.path, h.line, h.commit) for h in rep.history] == [(share_check.IDENTIFIER, "src/ok.py", 1, planted)]
+
+
+def test_deleted_data_files_other_branches_and_merges_are_history_too(share):
+    main = _git(share.repo, "branch", "--show-current")
+    added = share.commit({"old.pdf": b"%PDF-1.7"})
+    share.commit({}, remove=["old.pdf"])
+    _git(share.repo, "switch", "-qc", "side")
+    side = share.commit({"side.md": fixtures.SSN})
+    share.commit({}, remove=["side.md"])
+    _git(share.repo, "switch", "-q", main)
+    share.commit({"b.md": "x"})
+    _git(share.repo, "merge", "-q", "--no-ff", "--no-commit", "side")
+    merged = share.commit({"evil.md": fixtures.PASSPORT})  # added by the merge commit itself
+    share.commit({}, remove=["evil.md"])
+    rep = share.check()
+    assert rep.ok
+    assert {(h.path, h.commit) for h in rep.history} == {("old.pdf", added), ("side.md", side), ("evil.md", merged)}
+
+
+def test_a_planning_doc_in_the_repo_is_history_not_a_hard_fail(share):
+    commit = share.commit({"PLAN.md": fixtures.OWNER})
+    rep = share.check()
+    assert rep.ok and [(h.path, h.commit) for h in rep.history] == [("PLAN.md", commit)]
+
+
+# ---- never clean by accident ------------------------------------------------------------
+
+
+def test_what_could_not_be_checked_is_never_clean(share):
+    private = share.fx.data_root / "private"
+    share.fx.ctx.cache_db.unlink()
+    (private / "identities.json").write_text('{"version": 1, "profiles": {}}', encoding="utf-8")
+    (private / "profiles.toml").write_text("", encoding="utf-8")
+    (share.repo / ".git" / "shallow").write_text(_git(share.repo, "rev-parse", "HEAD") + "\n", encoding="utf-8")
+    rep = share.check()
+    assert not rep.hard and not rep.ok
+    assert [n.split(" (")[0] for n in rep.not_checked] == ["all of the history", "identifiers", "display names", "health terms"]
+
+
+def test_unreadable_private_files_and_a_missing_checkout_stop_it(share, fx):
+    (fx.data_root / "private" / "identities.json").write_text("{", encoding="utf-8")
+    with pytest.raises(UserError, match="identities.json"):
+        share.check()
+    nested = share.repo / "inner"
+    nested.mkdir()
+    fx.ctx.repo = nested
+    with pytest.raises(UserError, match="top of its own git checkout"):
+        share.check()
+
+
+# ---- output and the page ----------------------------------------------------------------
+
+
+def _plant(share):
+    old = share.commit({"notes Averlyn.md": "\n".join(fixtures.PLANTED) + f"\n{USER} {COMPUTER} {share.fx.data_root}\npenicillin\n"})
+    return old, share.commit({"src/ok.py": "x = 1\n"}, remove=["notes Averlyn.md"]), share.commit({"again.md": "\n".join(fixtures.PLANTED)})
+
+
+def test_the_command_prints_only_counts_and_commit_hashes(share, run, monkeypatch):
+    old, _, head = _plant(share)
+    monkeypatch.setenv("USERNAME", USER)
+    monkeypatch.setenv("COMPUTERNAME", COMPUTER)
+    monkeypatch.setattr(sys, "stdin", FakeTTY())
+    code, out, err = run(share.fx.ctx, "share-check")
+    assert code == 1
+    assert old[:12] in out and head[:12] in out and "in 1 commit(s)" in out
+    low = (out + err).lower()
+    for s in [*share.fx.planted, USER, COMPUTER, str(share.fx.base), "penicillin", "again.md", ".md", "src/"]:
+        assert s.lower() not in low, s
+
+
+def test_the_command_runs_only_in_a_terminal(share, run, monkeypatch):
+    import io
+
+    monkeypatch.setattr(share_check, "run", lambda *a, **k: pytest.fail("it ran"))
+    monkeypatch.setattr(sys, "stdin", io.StringIO(""))
+    code, out, err = run(share.fx.ctx, "share-check")
+    assert code == 2 and "your own terminal" in err
+
+
+def test_the_command_refuses_on_a_portable_machine_without_bitlocker(portable_fx, run, monkeypatch):
+    monkeypatch.setattr(sys, "stdin", FakeTTY())
+    assert run(portable_fx.ctx, "share-check")[0] == 3
+
+
+def test_the_page_shows_the_details_and_keeps_nothing(share):
+    old, *_ = _plant(share)
+    origin = "http://127.0.0.1:54321"
+    client = TestClient(create_app(ServeState(ctx=share.fx.ctx, port=54321, mode="fixtures")), base_url=origin, follow_redirects=False)
+    before = {p: p.stat().st_mtime_ns for p in share.fx.base.rglob("*") if p.is_file() and ".git" not in p.parts}
+    assert client.post("/share-check").status_code == 403  # no Origin
+    r = client.post("/share-check", headers={"Origin": origin})
+    assert r.status_code == 200 and "<script" not in r.text
+    assert fixtures.OWNER in r.text and "again.md" in r.text and "notes Averlyn.md" in r.text and old[:12] in r.text
+    assert fixtures.OWNER not in client.get("/share-check").text
+    assert 'href="/share-check"' in client.get("/").text
+    assert before == {p: p.stat().st_mtime_ns for p in share.fx.base.rglob("*") if p.is_file() and ".git" not in p.parts}
+
+
+def test_the_page_says_why_it_cannot_run(fx):
+    origin = "http://127.0.0.1:54321"
+    client = TestClient(create_app(ServeState(ctx=fx.ctx, port=54321, mode="fixtures")), base_url=origin)
+    r = client.post("/share-check", headers={"Origin": origin})
+    assert r.status_code == 422 and "Not checked" in r.text and str(fx.base) not in r.text
