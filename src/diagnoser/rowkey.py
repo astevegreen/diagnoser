@@ -19,8 +19,8 @@ An event names a row by its document, its table and a **row key**,
 A key that no longer names a row applies to nothing; it never falls back to a
 position. The same holds when the corrections don't lead from the key's stamp
 to the file on disk: one isn't synced yet, came from older code, or lost to
-another machine's correction of the same revision. `untraced` counts those, for
-the `rebuild` summary. Events from before row keys name a row by position only: they keep
+another machine's correction of the same revision. `untraced.py` counts
+those, for the `rebuild` summary. Events from before row keys name a row by position only: they keep
 applying by position, and the pages still refuse a drop that would move them
 (`review.decision_rows`).
 
@@ -133,6 +133,11 @@ def _steps(row_key, history: History, current: str | None) -> tuple[str, list[di
     return m.group(2), steps
 
 
+def leads(row_key, history: History, current: str | None) -> bool:
+    """Whether the corrections lead from the key to the version stamped `current`, even if one dropped the row."""
+    return _steps(row_key, history, current) is not None
+
+
 def trace(row_key, table: str, history: History, current: str | None) -> str | None:
     """The print a key's row has in the version stamped `current`; None if it was dropped or the way there isn't known."""
     got = _steps(row_key, history, current)
@@ -158,54 +163,6 @@ def store(conn: sqlite3.Connection, records: dict[str, dict], gone: dict[str, di
             kept = [k for i, k in enumerate(keys(rec, table)) if i not in out]
             conn.executemany("INSERT INTO row_keys VALUES (?, ?, ?, ?)",
                              [(table, rid, doc_id, k) for rid, k in zip(ids[doc_id], kept, strict=True)])
-
-
-def _named(ev: dict) -> tuple[tuple, list[tuple[str, object]]]:
-    """What a decision is about, and the (doc_id, row key) pairs it names. Deciding on the same content again is the same decision."""
-    def row(side: dict) -> tuple:
-        key = side.get("row_key")
-        return str(side.get("doc_id")), str(key).split(".", 1)[-1]
-
-    kind = ev.get("kind")
-    if kind == "dedup_override":
-        sides = [s for s in (ev.get("a"), ev.get("b")) if isinstance(s, dict)]
-        return (kind, frozenset(map(row, sides))), [(s.get("doc_id"), s["row_key"]) for s in sides if "row_key" in s]
-    if kind == "reconciliation_answered":  # `<kind>:<doc_id>:<row>:<item_id>` when it names a row
-        parts = (str(ev.get("key")).split(":", 3) + [""] * 4)[:4]
-        ev, about = ev | {"doc_id": parts[1]}, (parts[0], parts[3])
-    else:
-        about = (ev.get("table"),)
-    return (kind, *map(str, about), row(ev)), [(ev.get("doc_id"), ev["row_key"])] if "row_key" in ev else []
-
-
-DECISIONS = ("row_dropped", "follow_up_closed", "dedup_override", "reconciliation_answered")
-
-
-def untraced(conn: sqlite3.Connection, records: dict[str, dict]) -> int:
-    """How many of the owner's decisions apply to nothing because the corrections don't lead from a row key to the file.
-
-    Not counted: a decision whose row a correction or the page dropped, one on a document that isn't verified here,
-    one made again since on the same content, and a restore of a drop that doesn't apply either."""
-    history, stamps = Resolver(conn, "lab_results").history, {}
-    owner = dict(conn.execute("SELECT doc_id, profile_id FROM documents"))
-    last: dict[tuple, bool] = {}  # decision -> whether its last word is lost
-    applied: set[tuple] = set()
-    for pid, payload in conn.execute(
-        f"SELECT profile_id, payload FROM events WHERE kind IN ({', '.join('?' * len(DECISIONS))}) ORDER BY ts, day, machine, seq, id", DECISIONS
-    ):
-        ev = json.loads(payload)
-        what, rows = _named(ev)
-        rows = [(d, k) for d, k in rows if isinstance(d, str) and d in records and pid is not None and owner.get(d) == pid]
-        if not rows:
-            continue
-        for d, _k in rows:
-            if d not in stamps:
-                stamps[d] = stamp(records[d])
-        lost = any(_steps(k, history.get(d, {}), stamps[d]) is None for d, k in rows)
-        last[pid, *what] = lost and (ev.get("status") != "restored" or (pid, *what) in applied)
-        if not lost:
-            applied.add((pid, *what))
-    return sum(last.values())
 
 
 def by_position(conn: sqlite3.Connection, table: str) -> dict[tuple[str, int], str]:

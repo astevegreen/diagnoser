@@ -260,3 +260,30 @@ def test_a_joined_result_can_be_separated_even_when_its_day_has_changed(dfx):
         conn.close()
     run_rebuild(dfx.ctx, dfx.cfg)
     assert not _hidden(dfx)
+
+
+def test_a_joined_result_of_another_test_can_be_separated_whatever_its_code(dfx):
+    _same(dfx)  # a cache from before joins stopped with the code
+    for code in ("13457-7", None):
+        conn = sqlite3.connect(dfx.ctx.cache_db)
+        conn.execute("UPDATE lab_results SET loinc = ? WHERE doc_id = ?", (code, NOTE))
+        conn.commit()
+        conn.close()
+        conn = trends.open_cache(dfx.ctx.cache_db)
+        try:
+            (g,) = [g for g in dedup.groups(conn, "pa") if NOTE in {r["doc_id"] for r in g["copies"]}]
+            copy = next(r for r in g["copies"] if r["doc_id"] == NOTE)
+            assert dedup.override(dfx.data_root, conn, "pa", "separate", g["canonical"]["ref"], [copy["ref"]], "desktop") == 1
+        finally:
+            conn.close()
+
+
+def test_a_same_decision_stops_when_neither_row_has_a_code_any_more(dfx):
+    _same(dfx)
+    for doc in (NOTE, _vendor(dfx)):
+        path = dfx.data_root / "verified" / "pa" / f"{doc}.json"
+        rec = json.loads(path.read_text(encoding="utf-8"))
+        rec["lab_results"][0] |= {"analyte_raw": f"Unmapped {doc[0]}", "loinc": None}
+        path.write_text(json.dumps(rec), encoding="utf-8")
+    run_rebuild(dfx.ctx, dfx.cfg)
+    assert not _hidden(dfx)

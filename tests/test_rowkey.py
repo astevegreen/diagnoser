@@ -514,6 +514,47 @@ def test_a_restore_that_cannot_be_traced_counts_only_while_a_drop_still_applies(
     _drop(kfx, "lab_results", 2, "restore")
     _break_the_chain(kfx, **{"lab-0-value_raw": "1.5"})
     assert _untraced(kfx) == 0  # neither applies, so the row is there as the owner left it
+    _drop(kfx, "lab_results", 0)
+    _drop(kfx, "lab_results", 2)
+    _drop(kfx, "lab_results", 2, "restore")
+    _break_the_chain(kfx, **{"lab-1-value_raw": "2.5"})
+    assert _untraced(kfx) == 1 and _labs(kfx) == ["Alpha", "Beta", "Gamma"]  # only the drop of the first row is missed
+
+
+def test_a_lost_restore_of_a_drop_by_position_is_counted(kfx):
+    _by_position(kfx, rowdrop.KIND, table="lab_results", row=2, status="dropped")
+    _drop(kfx, "lab_results", 2, "restore")
+    assert _untraced(kfx) == 0 and _labs(kfx) == ["Alpha", "Beta", "Gamma"]
+    _break_the_chain(kfx, **{"lab-0-value_raw": "1.5"})
+    assert _untraced(kfx) == 1 and _labs(kfx) == ["Alpha", "Beta"]
+
+
+def test_a_lost_restore_made_after_an_edit_of_the_dropped_row_is_counted(kfx):
+    path = review.verified_path(kfx.data_root, "pa", DOC)
+    first = path.read_bytes()
+    _drop(kfx, "lab_results", 0)
+    rec = json.loads(first)
+    rec["revision"] = 2
+    rec["lab_results"][0]["value_raw"] = "1.5"
+    path.write_text(json.dumps(rec), encoding="utf-8")
+    key = rowkey.keys(rec, "lab_results")[0]
+    path.write_bytes(first)  # the event is synced before the corrected file
+    events.append(kfx.data_root, "pa", "laptop", events.new(
+        rowdrop.KIND, "2099-01-01T00:00:00Z", doc_id=DOC, table="lab_results", row=0, row_key=key, status="restored"))
+    assert _untraced(kfx) == 1 and _labs(kfx) == ["Beta", "Gamma"]
+
+
+def test_events_rebuild_ignores_are_not_counted_and_never_stop_it(kfx):
+    rec = json.loads(review.verified_path(kfx.data_root, "pa", DOC).read_text(encoding="utf-8"))
+    gone = f"9-{'0' * 8}.{rowkey.prints(rec['lab_results'])[0]}"
+    for kind, f in ((rowdrop.KIND, {"table": "lab_results", "status": "bogus"}), (rowdrop.KIND, {"table": "nope", "status": "dropped"}),
+                    (followups.KIND, {"status": "bogus"}), (reconcile.ANSWERED, {"key": f"dose_mismatch:{DOC}:0:x", "action": "bogus"}),
+                    (reconcile.ANSWERED, {"key": 3, "action": "dismiss"}),
+                    ("dedup_override", {"decision": "separate", "a": {"doc_id": DOC, "row": 0, "row_key": gone}, "b": None}),
+                    ("dedup_override", {"decision": "separate", "a": {"doc_id": DOC, "row": 0, "row_key": gone},
+                                        "b": {"doc_id": "ef" * 8, "row": 0, "row_key": gone}})):
+        _by_position(kfx, kind, row=0, row_key=gone, **f)
+    assert _untraced(kfx) == 0
 
 
 def test_every_kind_of_decision_is_counted_once_and_only_in_its_own_profile(lfx):

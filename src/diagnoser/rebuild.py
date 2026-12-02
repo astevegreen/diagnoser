@@ -15,7 +15,7 @@ import sqlite3
 import tomllib
 from pathlib import Path
 
-from diagnoser import differentials, events, followups, garmin, genome, issues, normalize, reconcile, regimen, regimen_propose, rowdrop, rowkey, rxnorm
+from diagnoser import differentials, events, followups, garmin, genome, issues, normalize, reconcile, regimen, regimen_propose, rowdrop, rowkey, rxnorm, untraced
 from diagnoser.config import Context, MachineConfig
 from diagnoser.errors import UserError
 from diagnoser.inventory import Inventory, profile_of, root_owners
@@ -157,7 +157,7 @@ def build(conn: sqlite3.Connection, root: Path) -> dict[str, int]:
     queue = reconcile.apply(conn)  # last: it reads the log, the mentions and their RxCUIs
     tracked = issues.apply(conn)  # issues, check-ins and red-flag hits; it replays the log itself
     runs = differentials.apply(conn, root, ids)  # the run files, then the page's rulings on them
-    lost = {"decisions_untraced": rowkey.untraced(conn, records)}
+    lost = {"decisions_untraced": untraced.count(conn, records, drops)}
     conn.commit()
     return {"profiles": len(ids), "documents": len(docs), "events": n_events, **lost, **n_records, **labs, **closed, **meds, **refs, **queue,
             **tracked, **runs}

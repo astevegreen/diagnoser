@@ -159,7 +159,8 @@ def cmd_rebuild(ctx: Context, args, out: _Out) -> int:
     out(f"  Differentials: {counts.get('differential_runs', 0)} run(s), {counts.get('exclusions', 0)} exclusion(s){skipped}.")
     if counts.get("decisions_untraced"):
         out(f"  {counts['decisions_untraced']} decision(s) on a row that can't be found: a correction isn't synced yet, or an older version made it. "
-            "They apply to nothing, so a dropped row may be back. Sync the other machine and rebuild; if it stays, decide again on the page.")
+            "They apply to nothing, so a dropped row may be back. Sync the other machine and rebuild; if it stays, check those rows and decide again on the page. "
+            "The count can stay after that, if the correction changed the row itself.")
     return EXIT_OK
 
 
