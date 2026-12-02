@@ -232,8 +232,8 @@ def stage(
     model: str,
     quality: str | None = None,
     extra: dict | None = None,
-) -> None:
-    """Write the staging file, keeping its transcripts and review progress."""
+) -> list[Check]:
+    """Write the staging file, keeping its transcripts and review progress. Returns the rows it blanked, as checks."""
     staging = json.loads(staging_path.read_text(encoding="utf-8")) if staging_path.exists() else {}
     record = to_record(extraction, scrub) | {
         "doc_id": doc_id,
@@ -241,7 +241,8 @@ def stage(
         "pages": pages,
         "extractor_version": f"{PROMPT_VERSION}+{model}",
     } | ({"quality": quality} if quality else {})
-    checks = [*checks, *blank_identity_rows(record, scrub)]
+    blanked = blank_identity_rows(record, scrub)
+    checks = [*checks, *blanked]
     staging |= {
         "doc_id": doc_id,
         "profile": profile,
@@ -256,6 +257,7 @@ def stage(
         raise UserError(f"document {doc_id}: an identifier survived scrubbing ({', '.join(left)}); nothing staged")
     staging_path.parent.mkdir(parents=True, exist_ok=True)
     atomic_write_text(staging_path, json.dumps(staging, indent=2, ensure_ascii=False, sort_keys=True) + "\n")
+    return blanked
 
 
 def extract_document(
@@ -278,7 +280,7 @@ def extract_document(
             transcriber, TranscribeRequest(entry.sha256, again, hint=SECOND_PASS_HINT), staging_path, slot="second", pages=poor
         )
         found += compare_passes(rows, [r.model_dump() for r in second.lab_results], poor)
-    stage(
+    found += stage(
         staging_path, doc_id=entry.doc_id, profile=profile, sha256=entry.sha256, source_kind=entry.source_kind or DIGITAL,
         pages=entry.pages or len(entry.page_kinds), extraction=ex, checks=found, scrub=scrub, model=transcriber.model,
         quality="poor" if poor else "good", extra=extra,

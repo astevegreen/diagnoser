@@ -231,7 +231,7 @@ def test_an_identifier_in_a_lab_row_blanks_and_flags_that_row(efx, field, value)
     # A test name or unit isn't free text, so it isn't scrubbed; the row is blanked and flagged instead (owner, 1 Dec 2026).
     labs = [dict(LABS[0], **{field: value}), *LABS[1:]]
     rep = extract.run_extract(efx.cfg, _fake(efx, {"nfd": _reply(labs)}), [_doc_id(efx, "nfd")])
-    assert rep.staged == 1, rep.problems
+    assert rep.staged == 1 and rep.checks.get("identity_in_row") == 1, rep.problems  # the summary counts it
     staged = _staged(efx, "nfd")
     row = staged["record"]["lab_results"][0]
     assert not {"analyte_raw", "unit_raw", "value_raw", "value_num"} & row.keys() and row["page"] == 1
