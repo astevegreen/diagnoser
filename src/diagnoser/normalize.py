@@ -19,7 +19,8 @@ events are loaded. Files stay the source of truth; nothing here writes them.
    as 2, so its digits don't say). The canonical copy is the vendor's lab
    report, then FHIR, then a summary (a visit note, a letter); the others get
    `duplicate_of`. The owner's `dedup_override` events, made on the page, win:
-   `separate` keeps two rows apart, `same` joins them with `a` canonical.
+   `separate` keeps two rows apart, `same` joins them with `a` canonical
+   while both have the same LOINC code.
    Rows are named in events by document and row key (rowkey.py), because
    cache ids change on every rebuild; older events name them by position.
 
@@ -219,6 +220,7 @@ def _dedup(conn: sqlite3.Connection) -> int:
     overrides = _overrides(conn)
     apart = [tuple(pair) for pair, (d, _) in overrides.items() if d == "separate"]
 
+    code = {r["id"]: r["loinc"] for r in rows}
     parent = {r["id"]: r["id"] for r in rows}
     members = {r["id"]: {r["id"]} for r in rows}
 
@@ -242,7 +244,8 @@ def _dedup(conn: sqlite3.Connection) -> int:
 
     chosen: list[int] = []  # canonical ids the owner named, in event order
     for pair, (decision, canonical) in overrides.items():
-        if decision == "same" and join(*pair):
+        # Only while both have one code (a correction or the LOINC map can change it): else one hides behind another test.
+        if decision == "same" and code[canonical] and len({code[i] for i in pair}) == 1 and join(*pair):
             chosen.append(canonical)
 
     groups: dict[tuple, list[sqlite3.Row]] = {}

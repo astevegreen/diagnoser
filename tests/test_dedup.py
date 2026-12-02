@@ -8,6 +8,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from diagnoser import dedup, fhir, rowkey, trends
+from diagnoser.errors import UserError
 from diagnoser.fixtures import fhir_bundle
 from diagnoser.inventory import sha256_file
 from diagnoser.rebuild import run_rebuild
@@ -337,3 +338,80 @@ def test_the_latest_decision_wins_whichever_machine_made_it(dfx, last):
         _write(dfx, "pa", machine, _decision(dfx, "separate" if late else "same", f"2026-11-30T1{int(late)}:00:00Z"))
     run_rebuild(dfx.ctx, dfx.cfg)
     assert len(_a1c_canon(dfx)) == before + 1
+
+
+def _recode(fx, **lab):
+    path = fx.data_root / "verified" / "pa" / f"{NOTE}.json"
+    rec = json.loads(path.read_text(encoding="utf-8"))
+    rec["lab_results"][0] |= lab
+    path.write_text(json.dumps(rec), encoding="utf-8")
+
+
+def _same(fx):
+    """The note's A1c counted as the vendor's, named by position so a rewritten file keeps the decision."""
+    _write(fx, "pa", "desktop", {"id": "ev-1", "ts": "2026-11-30T12:00:00Z", "kind": "dedup_override", "decision": "same",
+                                 "a": {"doc_id": _vendor(fx), "row": 0}, "b": {"doc_id": NOTE, "row": 0}})
+    run_rebuild(fx.ctx, fx.cfg)
+    assert _hidden(fx) is True
+
+
+def _hidden(fx):
+    conn = sqlite3.connect(fx.ctx.cache_db)
+    try:
+        return conn.execute("SELECT duplicate_of IS NOT NULL FROM lab_results WHERE doc_id = ?", (NOTE,)).fetchone()[0] == 1
+    finally:
+        conn.close()
+
+
+def test_a_same_decision_stops_when_the_rows_are_no_longer_the_same_test(dfx):
+    _same(dfx)
+    _recode(dfx, analyte_raw="LDL cholesterol", loinc="13457-7")
+    run_rebuild(dfx.ctx, dfx.cfg)
+    assert not _hidden(dfx)
+    _recode(dfx, analyte_raw="Hemoglobin A1c", loinc=A1C)
+    run_rebuild(dfx.ctx, dfx.cfg)
+    assert _hidden(dfx)  # the decision is still there; it applies again
+
+
+def test_a_joined_result_can_be_separated_even_when_its_day_has_changed(dfx):
+    _same(dfx)
+    _recode(dfx, collected_at="2025-03-20")
+    run_rebuild(dfx.ctx, dfx.cfg)
+    conn = trends.open_cache(dfx.ctx.cache_db)
+    try:
+        (g,) = [g for g in dedup.groups(conn, "pa") if NOTE in {r["doc_id"] for r in g["copies"]}]
+        copy = next(r for r in g["copies"] if r["doc_id"] == NOTE)
+        assert dedup.override(dfx.data_root, conn, "pa", "separate", g["canonical"]["ref"], [copy["ref"]], "desktop") == 1
+    finally:
+        conn.close()
+    run_rebuild(dfx.ctx, dfx.cfg)
+    assert not _hidden(dfx)
+
+
+def test_a_joined_result_of_another_test_can_be_separated_whatever_its_code(dfx):
+    _same(dfx)  # a cache from before joins stopped with the code
+    for code in ("13457-7", None):
+        conn = sqlite3.connect(dfx.ctx.cache_db)
+        conn.execute("UPDATE lab_results SET loinc = ? WHERE doc_id = ?", (code, NOTE))
+        conn.commit()
+        conn.close()
+        conn = trends.open_cache(dfx.ctx.cache_db)
+        try:
+            (g,) = [g for g in dedup.groups(conn, "pa") if NOTE in {r["doc_id"] for r in g["copies"]}]
+            copy = next(r for r in g["copies"] if r["doc_id"] == NOTE)
+            with pytest.raises(UserError, match="same test and day"):
+                dedup.override(dfx.data_root, conn, "pa", "same", copy["ref"], [g["canonical"]["ref"]], "desktop")
+            assert dedup.override(dfx.data_root, conn, "pa", "separate", g["canonical"]["ref"], [copy["ref"]], "desktop") == 1
+        finally:
+            conn.close()
+
+
+def test_a_same_decision_stops_when_neither_row_has_a_code_any_more(dfx):
+    _same(dfx)
+    for doc in (NOTE, _vendor(dfx)):
+        path = dfx.data_root / "verified" / "pa" / f"{doc}.json"
+        rec = json.loads(path.read_text(encoding="utf-8"))
+        rec["lab_results"][0] |= {"analyte_raw": f"Unmapped {doc[0]}", "loinc": None}
+        path.write_text(json.dumps(rec), encoding="utf-8")
+    run_rebuild(dfx.ctx, dfx.cfg)
+    assert not _hidden(dfx)
