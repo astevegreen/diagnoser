@@ -13,6 +13,10 @@ the browser's own means: Tab between fields, `accesskey` on the buttons.
   notes, follow-ups and the medications named each get a row of editable fields with a Drop box,
   so every field is confirmed against the image (PLAN §6 M1.3). Columns the
   owner doesn't type (`page`, a follow-up's status, a later RxCUI) are kept.
+- **Collection date:** a lab row whose report prints no date of its own opens
+  with the document's date, marked as such, for the owner to change or clear
+  (owner, 3 Dec 2026). Only what the form sends is saved. A correction isn't
+  prefilled: an empty date there is what the owner verified.
 - **Highlighted:** rows with a check from extract (the same-row check, the
   two engines or two passes disagreeing, a flag against the range) are
   marked and named in words.
@@ -155,6 +159,15 @@ def record_hash(record: dict) -> str:
     return hashlib.sha256(json.dumps(record, sort_keys=True, ensure_ascii=False).encode("utf-8")).hexdigest()[:16]
 
 
+def _prefilled(staging: dict) -> dict:
+    """The staged record as the screen offers it: a lab row with no collection date takes the document's date."""
+    rec = staging["record"]
+    day = rec.get("doc_date")
+    if staging.get("status") == REOPENED or not (isinstance(day, str) and _DATE.fullmatch(day) and _real_date(day)):
+        return rec
+    return rec | {"lab_results": [lab if lab.get("collected_at") else lab | {"collected_at": day} for lab in rec.get("lab_results", [])]}
+
+
 def _draft(staging: dict) -> dict:
     """The saved draft, if it was made on this reading of the document."""
     review = staging.get("review") or {}
@@ -166,7 +179,7 @@ def screen(root: Path, profile: str, doc_id: str, typed: dict[str, str] | None =
 
     `typed` is a submitted form that couldn't be saved; its values are shown in place of the saved draft's."""
     staging = load(root, profile, doc_id)
-    rec, draft = staging["record"], _draft(staging) if typed is None else _form_values(typed, staging["record"])
+    rec, draft = _prefilled(staging), _draft(staging) if typed is None else _form_values(typed, staging["record"])
     gone: dict[str, set[int]] = {}
     if staging.get("status") == REOPENED:  # rows dropped on the Rows page are in the verified record, marked here
         from diagnoser import rowdrop
@@ -192,6 +205,9 @@ def screen(root: Path, profile: str, doc_id: str, typed: dict[str, str] | None =
         return out
 
     labs = rows("lab_results", "lab", LAB_FIELDS)
+    for lab, staged in zip(labs, staging["record"].get("lab_results", [])):
+        offered = rec["lab_results"][lab["i"]].get("collected_at")
+        lab["date_from_doc"] = bool(offered) and not staged.get("collected_at") and lab["values"]["collected_at"] == offered
     others = [
         {"table": t, "prefix": prefix, "heading": heading, "fields": fields, "rows": rows(t, prefix, fields)}
         for t, (prefix, heading, fields) in OTHER_TABLES.items() if rec.get(t)
@@ -478,7 +494,7 @@ def verify(root: Path, profile: str, doc_id: str, form: dict[str, str], machine:
     atomic_write_text(target, json.dumps(rec, indent=2, ensure_ascii=False, sort_keys=True) + "\n")
     event = {
         "id": f"ev-{secrets.token_hex(8)}", "ts": now, "kind": "document_revised" if reopened else "document_verified",
-        "doc_id": doc_id, "revision": revision, "edits": _edits(staging["record"], rec),
+        "doc_id": doc_id, "revision": revision, "edits": _edits(_prefilled(staging), rec),
     }
     if reopened:
         dropped = {t: {i for i in range(len(staging["record"].get(t, []))) if form.get(f"{prefix}-{i}-drop") == "on"}
