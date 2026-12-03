@@ -55,6 +55,7 @@
           <label>Flag <input name="lab-{{ lab.i }}-flag" value="{{ lab["values"].flag }}" size="3"></label>
           <label>Collected <input name="lab-{{ lab.i }}-collected_at" value="{{ lab["values"].collected_at }}" placeholder="YYYY-MM-DD"></label>
         </div>
+        {% if lab.date_from_doc %}<p class="muted">No collection date was read on this row, so Collected holds the document's date. Change or clear it if that isn't the day of the draw; changing the document's date above doesn't change it.</p>{% endif %}
         <label class="drop"><input type="checkbox" name="lab-{{ lab.i }}-drop"{% if lab.drop %} checked{% endif %}> Drop this row (not a result)</label>
       </fieldset>
       {% else %}
