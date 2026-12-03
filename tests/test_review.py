@@ -244,6 +244,60 @@ def test_a_staged_number_that_isnt_one_is_refused(rfx):
         review.verify(rfx.data_root, "pa", doc, form, "desktop")
 
 
+def _set_record(fx, doc, *, collected=None, **changes):
+    """Edit the staged letterhead record: document fields, and row 0's collection date (the other rows have none)."""
+    path = review.staging_path(fx.data_root, "pa", doc)
+    st = json.loads(path.read_text(encoding="utf-8"))
+    st["record"] |= changes
+    for lab in st["record"]["lab_results"]:
+        lab.pop("collected_at", None)
+    if collected:
+        st["record"]["lab_results"][0]["collected_at"] = collected
+    path.write_text(json.dumps(st), encoding="utf-8")
+
+
+def test_a_row_without_a_collection_date_opens_with_the_documents(rfx):
+    doc = _id(rfx, "letterhead")
+    _set_record(rfx, doc, collected="2025-03-12", doc_date="2025-03-14")
+    m = review.screen(rfx.data_root, "pa", doc)
+    assert [lab["values"]["collected_at"] for lab in m["labs"]] == ["2025-03-12"] + ["2025-03-14"] * 4
+    assert [lab["date_from_doc"] for lab in m["labs"]] == [False] + [True] * 4
+    assert _client(rfx).get(f"/review/pa/{doc}").text.count("Collected holds the document's date") == 4
+    ev = review.verify(rfx.data_root, "pa", doc, _form(m, **{"lab-1-collected_at": "", "lab-2-collected_at": "2025-03-13"}), "desktop")
+    labs = json.loads(review.verified_path(rfx.data_root, "pa", doc).read_text(encoding="utf-8"))["lab_results"]
+    assert [r.get("collected_at") for r in labs] == ["2025-03-12", None, "2025-03-13", "2025-03-14", "2025-03-14"]
+    assert ev["edits"] == 2  # taking the offered date isn't an edit; clearing or changing it is
+
+
+def test_a_cleared_collection_date_stays_cleared_in_a_draft_and_a_correction(rfx):
+    doc = _id(rfx, "letterhead")
+    _set_record(rfx, doc, doc_date="2025-03-14")
+    form = _form(review.screen(rfx.data_root, "pa", doc), **{"lab-0-collected_at": ""})
+    review.save_draft(rfx.data_root, "pa", doc, form)
+    lab = review.screen(rfx.data_root, "pa", doc)["labs"][0]
+    assert (lab["values"]["collected_at"], lab["date_from_doc"]) == ("", False)
+    review.verify(rfx.data_root, "pa", doc, form, "desktop")
+    review.reopen(rfx.data_root, "pa", doc, "desktop")
+    lab = review.screen(rfx.data_root, "pa", doc)["labs"][0]
+    assert (lab["values"]["collected_at"], lab["date_from_doc"]) == ("", False)
+
+
+def test_a_date_the_form_never_sent_is_not_saved(rfx):
+    doc = _id(rfx, "letterhead")
+    _set_record(rfx, doc, doc_date="2025-03-14")
+    review.verify(rfx.data_root, "pa", doc, {}, "desktop")
+    labs = json.loads(review.verified_path(rfx.data_root, "pa", doc).read_text(encoding="utf-8"))["lab_results"]
+    assert not any("collected_at" in r for r in labs)
+
+
+@pytest.mark.parametrize("day", [None, "March 2025", "2025-02-30"])
+def test_a_document_without_a_real_date_prefills_nothing(rfx, day):
+    doc = _id(rfx, "letterhead")
+    _set_record(rfx, doc, doc_date=day)
+    m = review.screen(rfx.data_root, "pa", doc)
+    assert {(lab["values"]["collected_at"], lab["date_from_doc"]) for lab in m["labs"]} == {("", False)}
+
+
 @pytest.mark.parametrize("when", ["2024-02-29", "2025-03-14T09:30", "2025-03-14T09:30:15.1234567Z", "2025-03-14T09:30-05:00"])
 def test_a_real_collection_time_is_kept(rfx, when):
     doc = _id(rfx, "letterhead")
