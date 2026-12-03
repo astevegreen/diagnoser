@@ -15,6 +15,7 @@ Owner-only actions live here, never in the CLI:
 - confirming the agent data settings (the settings gate), and revoking that confirmation;
 - M1.0: assigning a profile to each document in a raw root that mixes people;
 - M1: reviewing and verifying staged documents (review.py), one per screen;
+- M1: the spot check of FHIR imports (spotcheck.py);
 - M1: dropping or restoring one row of a verified document (rowdrop.py);
 - M1: the de-dup override, on the Duplicates page (dedup.py);
 - M1: closing or dismissing a follow-up on the trends page (followups.py);
@@ -798,10 +799,11 @@ def create_app(state: ServeState) -> FastAPI:
 
     app.include_router(share_router(state, _render, _load))
 
-    from diagnoser.serve import briefs, possibilities, timelines
+    from diagnoser.serve import briefs, possibilities, spotcheck, timelines
 
     app.include_router(briefs.router(state))
     app.include_router(possibilities.router(state))
+    app.include_router(spotcheck.router(state))
     app.include_router(timelines.router(state))
 
     @app.get("/static/plotly-{digest}.min.js")

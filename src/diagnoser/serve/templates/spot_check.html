@@ -1,0 +1,55 @@
+{% extends "base.html" %}
+{% block title %}Spot check · Diagnoser{% endblock %}
+{% block body %}
+<header>
+  <p><a href="/">← Diagnoser</a></p>
+  <h1>Spot check of imported health records</h1>
+  {% if mode == "fixtures" %}
+  <p class="banner fixtures">Synthetic fixtures: every name and number on this page is invented. No real data is open.</p>
+  {% endif %}
+</header>
+{% if message %}<p class="banner {{ message[0] }}">{{ message[1] }}</p>{% endif %}
+{% if error %}<p class="banner fail" role="alert">Not saved: {{ error }}.</p>{% endif %}
+{% if unreadable %}<p class="banner warn">{{ unreadable }} verified file(s) couldn't be read, so this list may be incomplete.</p>{% endif %}
+
+<section>
+  <p class="muted">FHIR imports skip the review screen, because their values are already structured. Compare each sample with the source: the health-records app, the portal or the lab's own report. The rest of the document isn't checked here.</p>
+</section>
+
+{% for d in waiting %}
+<section id="doc-{{ d.doc_id }}">
+  <h2><code>{{ d.doc_id }}</code></h2>
+  <p class="muted">Profile <code>{{ d.profile }}</code>{% if d.doc_date %} · {{ d.doc_date }}{% endif %} · {{ d.rows }} of {{ d.total }} row(s) sampled</p>
+  {% if d.reopened %}<p class="banner warn">This document is open for a correction. Verify <a href="/review/{{ d.profile }}/{{ d.doc_id }}">the correction</a> first; its new version then gets its own sample.</p>{% endif %}
+  {% for t in d.tables %}
+  <h3>{{ t.heading }}, {{ t.rows | length }} of {{ t.of }}</h3>
+  <div class="scroll">
+  <table>
+    <tr><th>Row</th>{% for l in t.labels %}<th>{{ l }}</th>{% endfor %}</tr>
+    {% for r in t.rows %}<tr><td>{{ r.i + 1 }}</td>{% for c in r.cells %}<td>{{ c }}</td>{% endfor %}</tr>
+    {% endfor %}
+  </table>
+  </div>
+  {% else %}
+  <p class="muted">This document has no rows to check.</p>
+  {% endfor %}
+  {% if not d.reopened %}
+  <form method="post" class="inline" action="/spot-check/{{ d.profile }}/{{ d.doc_id }}">
+    <input type="hidden" name="seen" value="{{ d.seen }}">
+    <button type="submit">These rows match</button>
+  </form>
+  <form method="post" class="inline" action="/review/{{ d.profile }}/{{ d.doc_id }}/reopen"><button type="submit" class="secondary">Correct a value</button></form>
+  {% endif %}
+  <a href="/review/{{ d.profile }}/{{ d.doc_id }}/rows">All rows, or drop one</a>
+</section>
+{% else %}
+<section><p class="banner ok">No FHIR import waits for a spot check.</p></section>
+{% endfor %}
+
+{% if done %}
+<section>
+  <h2>Checked</h2>
+  <ul>{% for d in done %}<li><code>{{ d.doc_id }}</code>, profile <code>{{ d.profile }}</code>{% if d.doc_date %}, {{ d.doc_date }}{% endif %}: checked {{ d.at }}</li>{% endfor %}</ul>
+</section>
+{% endif %}
+{% endblock %}
