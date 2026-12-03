@@ -13,7 +13,8 @@ of its rows against the source record instead.
   text and changes nothing in the cache.
 - **A wrong row** is dropped on the Rows page or fixed with Correct. A
   correction makes a new version, which waits for its own check, on a new
-  sample.
+  sample. Dropping or restoring a row doesn't make a new version, so a document
+  already checked stays checked.
 """
 
 from __future__ import annotations

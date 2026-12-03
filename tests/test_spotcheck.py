@@ -130,3 +130,35 @@ def test_the_page_shows_the_sample_and_saves_the_check(sfx):
     html = c.get("/spot-check?msg=spot_checked").text
     assert "No FHIR import waits" in html and "checked 20" in html
     assert 'href="/spot-check"' in c.get("/").text
+
+
+def test_the_page_links_to_an_open_correction_and_offers_no_confirm(sfx):
+    doc = _one(sfx)
+    review.reopen(sfx.data_root, doc["profile"], doc["doc_id"], "desktop", now="2026-12-03T11:00:00Z")
+    html = _client(sfx).get("/spot-check").text
+    assert "open for a correction" in html and f'href="/review/{doc["profile"]}/{doc["doc_id"]}"' in html
+    assert "These rows match" not in html
+
+
+def test_a_failed_event_write_shows_a_fixed_message(sfx, monkeypatch):
+    doc = _one(sfx)
+
+    def full_disk(*args):
+        raise OSError("disk full: C:/secret/path")
+
+    monkeypatch.setattr(events, "append", full_disk)
+    r = _client(sfx).post(f"/spot-check/{doc['profile']}/{doc['doc_id']}", data={"seen": doc["seen"]}, headers=POST)
+    assert r.status_code == 422 and "couldn&#39;t be written" in r.text and "secret" not in r.text
+
+
+@pytest.mark.parametrize("row, shown", [
+    ({}, ""), ({"ref_low": 4.0}, "from 4.0"), ({"ref_high": 5.6}, "up to 5.6"), ({"ref_low": 0, "ref_high": 5.6}, "0 to 5.6")])
+def test_ranges_with_one_bound_or_none(row, shown):
+    assert spotcheck._range(row) == shown
+
+
+def test_without_a_data_root_the_page_goes_home(sfx, monkeypatch):
+    monkeypatch.setattr("diagnoser.serve.app._load", lambda state: None)
+    c = _client(sfx)
+    for r in (c.get("/spot-check"), c.post("/spot-check/pa/" + "0" * 16, data={"seen": "x"}, headers=POST)):
+        assert (r.status_code, r.headers["location"]) == (303, "/")
