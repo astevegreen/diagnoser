@@ -209,7 +209,8 @@ def _document(conn: sqlite3.Connection, profile_id: int, doc_id: str, e: dict, a
     doc_date, pages, lines, kind = got
     page, line, end = e.get("page"), e.get("line"), e.get("line_end")
     if kind in LINE_KINDS:
-        if page is not None or not _whole(line) or end is not None and (not _whole(end) or end < line)                 or lines is not None and max(line, end or line) > lines:
+        bad_run = end is not None and (not _whole(end) or not _whole(line) or end < line)
+        if page is not None or not _whole(line) or bad_run or lines is not None and max(line, end or line) > lines:
             raise _refuse(f"{at} cites lines the document doesn't have")
         return {"doc_id": doc_id, "page": None, "line": line, "line_end": end if end != line else None, "doc_date": doc_date}
     if line is not None or end is not None or not _whole(page) or not page <= (pages or MAX_PAGE):

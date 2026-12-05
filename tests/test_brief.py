@@ -675,7 +675,7 @@ def test_cli_render_prints_counts_and_the_path_token_only(bfx, run, monkeypatch)
     code, out, err = run(bfx.ctx, "brief", "render", "pa")
     assert code == 0, err
     assert "Rendered the brief for profile pa: 1 lab result(s)" in out
-    assert "1 cited page(s) appended" in out
+    assert "1 cited page(s) or document lines appended" in out
     assert "Saved to <data root>" in out and "exports" in out
     low = (out + err).lower()
     for s in bfx.planted:

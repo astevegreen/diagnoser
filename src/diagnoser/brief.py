@@ -740,8 +740,8 @@ def summary(profile: str, n: dict[str, int]) -> str:
     return (
         f"Rendered the brief for profile {profile}: {n['labs']} lab result(s), {n['medications']} medication(s), "
         f"{n['allergies']} allerg(ies), {n['negatives']} negative(s), {n['issues']} issue(s), {n['questions']} question(s), {n['open_loops']} open loop(s); "
-        f"{n['brief_pages']} brief page(s) and {n['appended']} cited page(s) appended"
-        + (f", {n['not_found']} cited page(s) not found where the inventory saw them" if n["not_found"] else "")
+        f"{n['brief_pages']} brief page(s) and {n['appended']} cited page(s) or document lines appended"
+        + (f", {n['not_found']} cited page(s) or document lines not found where the inventory saw them" if n["not_found"] else "")
         + "."
     )
 

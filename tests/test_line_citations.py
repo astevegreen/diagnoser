@@ -216,3 +216,100 @@ def test_a_changed_file_or_a_table_is_not_found(tmp_path, case):
         f.write_bytes(b"something else\n")
     _, appended, missing = brief.append_pages(cfg, _blank_pdf(), [{"label": "A1", "doc_id": "d" * 16, "lines": [[1, 1]]}])
     assert (appended, missing) == (0, 1)
+
+
+# ---- review follow-ups: a differential's lines end to end, and the lines each reader selects ----------------------
+
+
+def _line_run():
+    from test_differentials import DOC as RUN_DOC
+    from test_differentials import make_run
+
+    run = make_run()
+    run["hypotheses"][0]["evidence"][0] = {"direction": "for", "kind": "lab", "ref_table": "documents", "ref_id": RUN_DOC,
+                                           "doc_id": RUN_DOC, "line": 12, "line_end": 14, "note": "n"}
+    return run
+
+
+def test_a_runs_line_evidence_reaches_the_cache(fx):
+    from test_differentials import write
+
+    write(fx, _line_run())
+    conn, _ = cache(fx)
+    assert [tuple(r) for r in conn.execute("SELECT page, line, line_end FROM hypothesis_evidence WHERE ref_table = 'documents'")] == [
+        (None, 12, 14)]
+
+
+@pytest.mark.parametrize("bad", [{"line_end": 11}, {"line": 0}, {"line": "12"}, {"line": None}, {"page": 2}])
+def test_a_run_with_malformed_lines_is_refused(fx, bad):
+    from test_differentials import write
+
+    run = _line_run()
+    run["hypotheses"][0]["evidence"][0] |= bad
+    write(fx, run)
+    with pytest.raises(UserError, match="evidence 1"):
+        cache(fx)
+
+
+def test_an_exclusion_citing_a_page_and_a_line_is_skipped(fx):
+    exclude(fx, doc_id=DOC, page=2, line=3)
+    assert cache(fx)[1]["differential_events_skipped"] == 1
+
+
+def test_the_review_screen_labels_a_staged_text_documents_lines(fx):
+    from diagnoser import inventory, review
+    from diagnoser.fixtures import stage_review_demo
+
+    inventory.write(fx.cfg, inventory.scan(fx.cfg).inventory)
+    stage_review_demo(fx)
+    path = next(p for p in (fx.data_root / "staging" / "pa").glob("*.json") if "record" in json.loads(p.read_text(encoding="utf-8")))
+    staged = json.loads(path.read_text(encoding="utf-8"))
+    rec_ = staged["record"]
+    rec_ |= {"source_kind": "text", "lines": 40, "pages": None}
+    rec_["lab_results"] = [{k: x for k, x in r.items() if k != "page"} | {"line": 4 + n} for n, r in enumerate(rec_.get("lab_results", []))]
+    rec_["lab_results"][0]["line_end"] = 6
+    path.write_text(json.dumps(staged), encoding="utf-8")
+    labs = review.screen(fx.data_root, "pa", path.stem)["labs"]
+    assert labs and labs[0]["place"] == "lines 4-6" and all(r["place"].startswith("line") for r in labs)
+
+
+def _with_line_rows(fx):
+    doc_id = _as_text(fx)
+    path = fx.data_root / "verified" / "pa" / f"{doc_id}.json"
+    v = json.loads(path.read_text(encoding="utf-8"))
+    v |= {"allergies": [{"substance": "penicillin", "basis": "clinician", "line": 20, "line_end": 21}],
+          "conditions": [{"label": "Synthetic condition", "line": 22}],
+          "imaging_studies": [{"modality": "US", "region": "ankle", "line": 23}]}
+    path.write_text(json.dumps(v), encoding="utf-8")
+    run_rebuild(fx.ctx, fx.cfg)
+    return doc_id
+
+
+def test_the_brief_cites_an_allergys_lines(fx):
+    from diagnoser.trends import open_cache
+
+    doc_id = _with_line_rows(fx)
+    conn = open_cache(fx.ctx.cache_db)
+    try:
+        cites = brief._Cites()
+        rows = brief._allergies(conn, "pa", cites, brief.LIMITS)["rows"]
+    finally:
+        conn.close()
+    assert [r["cite"] for r in rows] == ["A1, lines 20-21"] and cites.cited()[0]["doc_id"] == doc_id
+
+
+def test_the_evidence_bundle_gives_each_rows_lines(fx):
+    from dx_scenario import ISSUE, scenario
+
+    from diagnoser import evidence
+
+    scenario(fx)
+    _with_line_rows(fx)
+    conn = sqlite3.connect(fx.ctx.cache_db)
+    try:
+        b = evidence.build(conn, fx.data_root, 1, "pa", ISSUE, "2026-12-05")
+    finally:
+        conn.close()
+    assert [(r.get("line"), r.get("line_end")) for r in b["allergies"]] == [(20, 21)]
+    assert [(r.get("line"), r.get("line_end")) for r in b["conditions"]] == [(22, None)]
+    assert [(r.get("line"), r.get("line_end")) for r in b["imaging"]] == [(23, None)]

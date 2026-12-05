@@ -212,6 +212,8 @@ def check_run(profile: str, run_id: str, v) -> dict:
                 raise bad(f"{at_e}: `page` isn't a page number")
             if (why := _bad_lines(e)) is not None:
                 raise bad(f"{at_e}: the line {why}")
+            if e.get("page") is not None and e.get("line") is not None:
+                raise bad(f"{at_e} cites both a page and a line")
             if e.get("note") is not None and not isinstance(e["note"], str):
                 raise bad(f"{at_e}: `note` isn't text")
     return v
@@ -319,6 +321,8 @@ class Ledger:
             raise Skip("the lines aren't a line or a run of lines")
         if ev.get("line") is not None and doc_id is None:
             raise Skip("a line needs its document")
+        if page is not None and ev.get("line") is not None:
+            raise Skip("the exclusion cites both a page and a line")
         x = {
             "excl_id": excl_id, "profile": profile, "issue_id": issue_id, "scope": ev["scope"], "match_label": _text(ev, "label", True),
             "match_code": _text(ev, "code"), "reason": _text(ev, "reason", True), "basis": ev["basis"], "doc_id": doc_id, "page": page,
