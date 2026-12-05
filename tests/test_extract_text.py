@@ -12,7 +12,7 @@ import pytest
 from diagnoser import contract, extract, inventory, review, textdoc
 from diagnoser.contract import TEXT_PROMPT_VERSION, TextExtraction, validate_text
 from diagnoser.errors import UserError
-from diagnoser.fixtures import ADDRESS, MRN, OWNER, PHONE
+from diagnoser.fixtures import ADDRESS, EMAIL, MRN, OWNER, PHONE
 from diagnoser.inventory import sha256_file
 from diagnoser.transcribe import FakeTranscriber, GeminiTranscriber, TranscribeRequest
 
@@ -247,3 +247,55 @@ def test_gemini_gets_the_numbered_lines_alone_under_the_text_schema():
         GeminiTranscriber(client=SimpleNamespace(models=models)).transcribe(
             TranscribeRequest("ab" * 32, (), prompt_version="extract-2", text="1: x")
         )
+
+
+def test_a_listed_email_is_masked(fx):
+    masker = textdoc.Masker.from_identities(fx.files["identities"])
+    assert masker(f"Reply to {EMAIL} please") == "Reply to [redacted] please"
+
+
+def test_a_text_over_the_byte_limit_is_skipped(note, monkeypatch):
+    monkeypatch.setattr(textdoc, "MAX_BYTES", 100)
+    rep, fake = _run(note)
+    assert rep.staged == 0 and fake.calls == []
+    assert list(rep.skipped) == ["over 3,000 lines or 0 KB; split it"]
+
+
+def test_two_values_swapped_on_one_line_are_caught():
+    rows = {"lab_results": [{"line": 1, "analyte": "AST", "value": "44"}, {"line": 1, "analyte": "ALT", "value": "31"}]}
+    found, _ = textdoc.check_text(rows, ["AST 31 U/L, ALT 44 U/L"])
+    assert sorted((c.index, c.kind) for c in found) == [(0, "value_not_next_to_name"), (1, "value_not_next_to_name")]
+
+
+def test_a_date_read_as_a_value_is_flagged():
+    rows = {"lab_results": [{"line": 1, "analyte": "A1c", "value": "2025-03-14"}]}
+    found, _ = textdoc.check_text(rows, ["A1c 2025-03-14 5.4"])
+    assert [c.kind for c in found] == ["value_not_next_to_name"]
+
+
+def test_ranges_and_titers_are_not_dates():
+    rows = {"lab_results": [{"line": 1, "analyte": "Cholesterol", "value": "200", "ref_range": "0.0-200"},
+                            {"line": 2, "analyte": "ANA titer", "value": "1:40"}]}
+    found, uncited = textdoc.check_text(rows, ["Cholesterol 200 (0.0-200)", "ANA titer 1:40", "Repeat titer 1:80"])
+    assert found == [] and uncited == [3]
+
+
+def test_crlf_and_decomposed_text_keep_the_inventorys_line_numbers(fx):
+    path = fx.cfg.raw_roots["pa1"] / "windows note.txt"
+    cr, lf = chr(13), chr(10)
+    path.write_bytes(f"Cafe{chr(0x301)} visit{cr}{lf}{cr}{lf}TSH 2.1{cr}Weight 82{cr}{lf}".encode("utf-8"))
+    entries = inventory.scan(fx.cfg).inventory
+    inventory.write(fx.cfg, entries)
+    sha = sha256_file(path)
+    assert entries.entries[sha[:16]].lines == 4
+    lines, _ = textdoc.read_lines(path)
+    assert lines == ["Café visit", "", "TSH 2.1", "Weight 82"]
+    reply = {"doc_type": "visit_note", "lab_results": [{"line": 3, "analyte": "TSH", "value": "2.1"}]}
+    rep = extract.run_extract(fx.cfg, FakeTranscriber({sha: reply}), [sha[:16]])
+    assert rep.staged == 1 and rep.uncited_lines == 1, rep.problems
+    assert "By route: 0 PDF or image, 1 Markdown or text." in "\n".join(extract.summary(rep))
+
+
+def test_a_text_documents_page_image_is_refused(note):
+    with pytest.raises(UserError, match="lines, not pages"):
+        review.page_png(note.fx.cfg, note.doc_id, 1)

@@ -604,6 +604,8 @@ def page_png(cfg, doc_id: str, page: int) -> bytes:
     from diagnoser.inventory import Inventory, sha256_file
 
     entry = Inventory.load_or_empty(cfg.data_root / "private" / "inventory.json").entries.get(doc_id)
+    if entry is not None and entry.kind in LINE_KINDS:
+        raise UserError(f"document {doc_id} has lines, not pages")
     base = cfg.raw_roots.get(entry.root) if entry else None
     path = locate(base, entry.path) if base else None
     if path is None or sha256_file(path) != entry.sha256:

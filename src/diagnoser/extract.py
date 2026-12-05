@@ -79,6 +79,7 @@ EXTRACTABLE = (DIGITAL, SCAN, SCAN_TEXT, "mixed")
 @dataclass
 class ExtractReport:
     staged: int = 0
+    text_staged: int = 0  # of `staged`, the Markdown and text documents (route B)
     cached: int = 0
     lab_rows: int = 0
     poor_pages: int = 0
@@ -332,6 +333,7 @@ def extract_text_document(
         version=f"{TEXT_PROMPT_VERSION}+{textdoc.CONVERTER_VERSION}+{transcriber.model}",
     )
     rep.staged += 1
+    rep.text_staged += 1
     rep.cached += int(cached)
     rep.lab_rows += len(rows["lab_results"])
     rep.uncited_lines += len(uncited)
@@ -419,6 +421,8 @@ def run_extract(cfg, transcriber: Transcriber, doc_ids: list[str] | None = None,
 
 def summary(rep: ExtractReport) -> list[str]:
     lines = [f"Staged {rep.staged} document(s) ({rep.cached} from the cache), {rep.lab_rows} lab row(s)."]
+    if rep.staged:
+        lines.append(f"  By route: {rep.staged - rep.text_staged} PDF or image, {rep.text_staged} Markdown or text.")
     if rep.poor_pages:
         lines.append(f"  {rep.poor_pages} poor scan page(s) extracted twice.")
     if rep.uncited_lines:
