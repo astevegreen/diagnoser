@@ -222,7 +222,8 @@ def test_the_open_loops_hook_takes_the_scanners_shape(bfx):
 
     rows = _assemble(bfx, open_loops=scanner, closed={("x", 0)})["sections"]["open_loops"]["rows"]
     assert calls == [("pa", TODAY, {("x", 0)})]
-    assert rows == [{"text": "Scanner loop", "due_by": None, "doc_id": _vendor(bfx), "page": 1, "cite": "A1"}]
+    assert rows == [{"text": "Scanner loop", "due_by": None, "doc_id": _vendor(bfx), "page": 1, "line": None, "line_end": None,
+                     "cite": "A1"}]
 
 
 def test_render_takes_open_loops_from_the_scanner(bfx, monkeypatch):

@@ -26,7 +26,8 @@ never a value.
 **The event kinds**, each under `events/<profile>/`:
 
 - `exclusion_added`: `excl_id` (`ex-<hex>`), `scope`, `label`, `basis`,
-  `reason`, and optionally `code`, `issue_id`, `doc_id`, `page`, and `hyp_id`.
+  `reason`, and optionally `code`, `issue_id`, `doc_id`, `page` or `line` (with
+  `line_end` for a run of lines), and `hyp_id`.
   Without an `issue_id` it is a durable negative for the whole profile; with
   one it is a dismissal for that issue only. With a `hyp_id` the same event
   also marks that hypothesis ruled out (`ruled_out_owner` for
@@ -147,6 +148,17 @@ def _page(v) -> bool:
     return isinstance(v, int) and not isinstance(v, bool) and v >= 1
 
 
+def _bad_lines(v: dict) -> str | None:
+    """Why a `line`/`line_end` pair is malformed, or None: whole numbers from 1, `line_end` only with `line` and
+    never below it."""
+    line, end = v.get("line"), v.get("line_end")
+    if line is not None and not _page(line) or end is not None and not _page(end):
+        return "isn't a line number"
+    if end is not None and (line is None or end < line):
+        return "has a `line_end` without a `line` or below it"
+    return None
+
+
 def check_run(profile: str, run_id: str, v) -> dict:
     """The run, or a UserError naming the run and the key that doesn't fit, never a value."""
     def bad(what: str) -> UserError:
@@ -198,6 +210,8 @@ def check_run(profile: str, run_id: str, v) -> dict:
                 raise bad(f"{at_e}: `doc_id` is malformed")
             if e.get("page") is not None and not _page(e["page"]):
                 raise bad(f"{at_e}: `page` isn't a page number")
+            if (why := _bad_lines(e)) is not None:
+                raise bad(f"{at_e}: the line {why}")
             if e.get("note") is not None and not isinstance(e["note"], str):
                 raise bad(f"{at_e}: `note` isn't text")
     return v
@@ -301,10 +315,14 @@ class Ledger:
             raise Skip("the doc_id is malformed")
         if page is not None and not _page(page):
             raise Skip("the page isn't a page number")
+        if _bad_lines(ev) is not None:
+            raise Skip("the lines aren't a line or a run of lines")
+        if ev.get("line") is not None and doc_id is None:
+            raise Skip("a line needs its document")
         x = {
             "excl_id": excl_id, "profile": profile, "issue_id": issue_id, "scope": ev["scope"], "match_label": _text(ev, "label", True),
             "match_code": _text(ev, "code"), "reason": _text(ev, "reason", True), "basis": ev["basis"], "doc_id": doc_id, "page": page,
-            "stated_at": ts, "active": True, "withdrawn_at": None, "withdrawn_reason": None,
+            "line": ev.get("line"), "line_end": ev.get("line_end"), "stated_at": ts, "active": True, "withdrawn_at": None, "withdrawn_reason": None,
         }
         self.exclusions[(profile, excl_id)] = x
         h = self.hypotheses.get((profile, str(ev.get("hyp_id")))) if ev.get("hyp_id") is not None else None
@@ -345,9 +363,10 @@ def insert_run(conn: sqlite3.Connection, profile_id: int, run: dict, statuses: d
                       (statuses or {}).get(hid, "proposed"), h["rationale"], h["confirm_or_refute_by"]))
         for e in h["evidence"]:
             conn.execute(
-                "INSERT INTO hypothesis_evidence (hyp_id, direction, kind, ref_table, ref_id, doc_id, page, pmid, note) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                (hid, e["direction"], e["kind"], *(e.get(k) for k in ("ref_table", "ref_id", "doc_id", "page", "pmid", "note"))),
+                "INSERT INTO hypothesis_evidence (hyp_id, direction, kind, ref_table, ref_id, doc_id, page, line, line_end, pmid, note) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (hid, e["direction"], e["kind"],
+                 *(e.get(k) for k in ("ref_table", "ref_id", "doc_id", "page", "line", "line_end", "pmid", "note"))),
             )
 
 
@@ -369,11 +388,12 @@ def apply(conn: sqlite3.Connection, root: Path, ids: dict[str, int]) -> dict[str
     statuses = {hid: h["status"] for (_, hid), h in ledger.hypotheses.items()}
     for pid, run in runs:
         insert_run(conn, pid, run, statuses)
-    cols = ("excl_id", "profile", "issue_id", "scope", "match_label", "match_code", "reason", "basis", "doc_id", "page", "stated_at")
+    cols = ("excl_id", "profile", "issue_id", "scope", "match_label", "match_code", "reason", "basis", "doc_id", "page", "line", "line_end",
+            "stated_at")
     for _, x in sorted(ledger.exclusions.items()):
-        conn.execute(  # `line` and `line_end` stay empty until the page and `record-differential` cite lines (M1.4 S2b)
-            "INSERT INTO exclusions (excl_id, profile_id, issue_id, scope, match_label, match_code, reason, basis, doc_id, page, stated_at, "
-            "active) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        conn.execute(
+            "INSERT INTO exclusions (excl_id, profile_id, issue_id, scope, match_label, match_code, reason, basis, doc_id, page, line, "
+            "line_end, stated_at, active) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (*(x[c] for c in cols), int(x["active"])),
         )
     (evidence,) = conn.execute("SELECT COUNT(*) FROM hypothesis_evidence").fetchone()

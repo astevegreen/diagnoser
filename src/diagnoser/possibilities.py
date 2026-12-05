@@ -12,15 +12,18 @@ recorded, under the plan's label, "possibilities to discuss with a clinician".
 from __future__ import annotations
 
 import copy
+import json
 import re
 import secrets
 from datetime import date
 from pathlib import Path
 
-from diagnoser import differential_record, evidence, events, issues
+from diagnoser import differential_record, evidence, events, issues, place
 from diagnoser import differentials as dx
 from diagnoser.errors import UserError
+from diagnoser.inventory import Inventory
 from diagnoser.layout import DOC_ID
+from diagnoser.pages import LINE_KINDS
 
 RUNS_SHOWN = 20
 SCOPE_LABELS = {"hypothesis": "a possible diagnosis", "condition": "a condition", "allergen": "an allergen", "drug": "a drug",
@@ -88,12 +91,40 @@ def act(root: Path, profile: str, form: dict, machine: str) -> str:
     doc_id, page = (form.get("doc_id") or "").strip() or None, issues._form_int(form, "page", "page", (1, 9999))
     if doc_id is not None and not (re.fullmatch(DOC_ID, doc_id) and (root / "verified" / profile / f"{doc_id}.json").exists()):
         raise UserError("that document isn't a verified one of this profile")
-    if page is not None and doc_id is None:
-        raise UserError("a page needs its document")
+    try:
+        line, line_end = place.parse_lines(form.get("lines"))
+    except ValueError:
+        raise UserError("the lines aren't a line number or a run such as 12-14") from None
+    if (page is not None or line is not None) and doc_id is None:
+        raise UserError("a page or a line needs its document")
+    if page is not None and line is not None:
+        raise UserError("give a page or lines, not both")
+    if doc_id is not None:
+        _check_place(root, profile, doc_id, page, line, line_end)
+    at = {"page": page} if line is None else {"line": line} | ({"line_end": line_end} if line_end else {})
     ev = events.new(dx.EXCLUDED, excl_id=f"ex-{secrets.token_hex(8)}", scope=scope, basis=form.get("basis"), issue_id=issue_id, hyp_id=hid,
-                    doc_id=doc_id, page=page, **fields)
+                    doc_id=doc_id, **at, **fields)
     _write(root, ledger, profile, machine, ev)
     return "exclusion_added"
+
+
+def _check_place(root: Path, profile: str, doc_id: str, page: int | None, line: int | None, line_end: int | None) -> None:
+    """Lines only for a text or tabular document, within its lines; a page only for one that has pages."""
+    try:
+        rec = json.loads((root / "verified" / profile / f"{doc_id}.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        raise UserError("that document isn't a verified one of this profile") from None
+    kind = rec.get("source_kind") if isinstance(rec, dict) else None
+    if kind in LINE_KINDS and page is not None:
+        raise UserError("that document has lines, not pages")
+    if line is not None and kind not in LINE_KINDS:
+        raise UserError("that document has pages, not lines")
+    lines = rec.get("lines") if line is not None else None
+    if lines is None and line is not None:
+        entry = Inventory.load_or_empty(root / "private" / "inventory.json").entries.get(doc_id)
+        lines = entry.lines if entry else None
+    if isinstance(lines, int) and line is not None and max(line, line_end or line) > lines:
+        raise UserError(f"that document has {lines} line(s)")
 
 
 # ---- what the page shows ------------------------------------------------------------------

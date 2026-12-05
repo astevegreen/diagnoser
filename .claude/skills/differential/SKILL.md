@@ -6,7 +6,7 @@ disable-model-invocation: true
 ---
 # Differential
 
-Prompt version `differential-1`. PLAN.md §5.3 says what a run holds; `src/diagnoser/differential_record.py`
+Prompt version `differential-2`. PLAN.md §5.3 says what a run holds; `src/diagnoser/differential_record.py`
 enforces the lines marked (checked) and refuses the whole output when one fails.
 
 The bundle is pseudonymized health data. It stays in this conversation and in the one output file: none of it goes
@@ -44,7 +44,8 @@ Done when the entries and the items match one to one.
 Each has a `label`, a `rationale`, what would confirm or refute it (`confirm_or_refute_by`), and evidence **for and
 against**, each piece with a source (checked):
 
-- a `ref` from the bundle, or `documents/<doc_id>` with a `page` number. `KIND_TABLES` in `differential_record.py` lists
+- a `ref` from the bundle, or `documents/<doc_id>` with a `page` number, or for a text or tabular document (a
+  `source_kind` of `text` or `tabular`) a `line`, with `line_end` for a run of lines. `KIND_TABLES` in `differential_record.py` lists
   the tables each `kind` may cite. Of the labels, only one with status `filtered` is evidence (checked);
 - `kind: literature` with a `pmid`, only for a paper the owner gave you.
 
@@ -71,7 +72,7 @@ Write one JSON object to a file in your scratchpad folder, outside the repo:
  "model", "prompt_version",          your model id, and the version above
  "regimen_review": [{"item_id", "considered_as_cause", "why", "cites", "pgx_note", "filtering_note"}],
  "hypotheses": [{"label", "icd10", "rxcui", "allergen", "rationale", "confirm_or_refute_by",
-                 "evidence": [{"direction", "kind", "ref" or "pmid", "page", "note"}],
+                 "evidence": [{"direction", "kind", "ref" or "pmid", "page" or "line" + "line_end", "note"}],
                  "reopens": [{"excl_id", "because"}]}]}
 ```
 

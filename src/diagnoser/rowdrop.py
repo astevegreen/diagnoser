@@ -32,6 +32,7 @@ from pathlib import Path
 from diagnoser import events, review, rowkey
 from diagnoser.errors import UserError
 from diagnoser.layout import DOC_ID, PROFILE
+from diagnoser.place import place
 from diagnoser.records import RECORD_COLUMNS
 
 KIND = "row_dropped"
@@ -169,6 +170,7 @@ def page_model(root: Path, profile: str, doc_id: str) -> dict:
             "table": table, "heading": _heading(table), "labels": [labels.get(f, f) for f in fields],
             "rows": [
                 {"i": i, "key": keys[i], "page": item.get("page") if isinstance(item, dict) else None,
+                 "place": place(item) if isinstance(item, dict) else "",
                  "cells": [str((item.get(f) if isinstance(item, dict) else None) or "") for f in fields],
                  "dropped": i in gone.get(table, set())}
                 for i, item in enumerate(items)

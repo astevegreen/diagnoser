@@ -54,6 +54,7 @@ from diagnoser import gates, verifylock
 from diagnoser.config import ConfigError, Context
 from diagnoser.errors import UserError, log_exception
 from diagnoser.layout import DOC_ID, PROFILE, check_layout
+from diagnoser.place import place
 
 COOKIE = "diagnoser_session"
 TOKEN_TTL_SECONDS = 60
@@ -61,6 +62,7 @@ IDLE_MINUTES = 240
 
 HERE = Path(__file__).parent
 _env = Environment(loader=FileSystemLoader(HERE / "templates"), autoescape=select_autoescape(["html"]))
+_env.filters["place"] = place  # a row's page or lines, one label on every screen
 
 CSP = "default-src 'none'; style-src 'self'; img-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"
 

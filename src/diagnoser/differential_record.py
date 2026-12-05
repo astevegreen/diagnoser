@@ -5,7 +5,7 @@ The model submits one JSON object:
     {"context_hash", "as_of", "model", "prompt_version",
      "regimen_review": [{"item_id", "considered_as_cause", "why", "cites", "pgx_note", "filtering_note"}],
      "hypotheses": [{"label", "icd10", "rxcui", "allergen", "rationale", "confirm_or_refute_by",
-                     "evidence": [{"direction", "kind", "ref" | "pmid", "page", "note"}],
+                     "evidence": [{"direction", "kind", "ref" | "pmid", "page" | "line" (+ "line_end"), "note"}],
                      "reopens": [{"excl_id", "because"}]}]}
 
 **The checks, all in code.** Any failure refuses the whole submission, naming
@@ -21,8 +21,9 @@ the place (a position or an id), never a value:
   when a PGx drug link names one of its ingredients; and a `filtering_note`
   that says `FILTERING_NOTE`.
 - **Each hypothesis has evidence for and against, and every piece resolves:**
-  a `ref` of the bundle, or `documents/<doc_id>` with a `page` of one of the
-  profile's verified documents, or (kind `literature`) a `pmid`. The kind must
+  a `ref` of the bundle, or `documents/<doc_id>` of one of the profile's
+  verified documents with a `page` it has, or, for a text or tabular document,
+  a `line` (and `line_end`) within its `lines`, or (kind `literature`) a `pmid`. The kind must
   fit the table (`KIND_TABLES`). A PubMed ID is checked for its shape only:
   nothing here goes online.
 - **Nothing ruled out returns unmarked.** Each hypothesis is compared with each
@@ -55,6 +56,7 @@ from diagnoser import evidence, issues, labels, regimen
 from diagnoser.agent_scrub import for_agents
 from diagnoser.errors import UserError
 from diagnoser.layout import DOC_ID
+from diagnoser.pages import LINE_KINDS
 from diagnoser.paths import atomic_write_text
 from diagnoser.signals import fold
 
@@ -162,12 +164,13 @@ def check_review(output: dict, bundle: dict, refs: dict[str, dict]) -> None:
 
 def resolve(e: dict, at: str, refs: dict[str, dict], conn: sqlite3.Connection, profile_id: int) -> tuple[dict, dict | None]:
     """(the evidence as the run stores it, the row it cites). Refuses what doesn't resolve."""
-    _keys(e, ("direction", "kind", "ref", "pmid", "page", "note"), at)
+    _keys(e, ("direction", "kind", "ref", "pmid", "page", "line", "line_end", "note"), at)
     if e.get("direction") not in dx.DIRECTIONS:
         raise _refuse(f"{at}: `direction` isn't for or against")
     if e.get("kind") not in dx.EVIDENCE_KINDS:
         raise _refuse(f"{at}: `kind` isn't a known one")
-    out = {"direction": e["direction"], "kind": e["kind"], "ref_table": None, "ref_id": None, "doc_id": None, "page": None, "pmid": None,
+    out = {"direction": e["direction"], "kind": e["kind"], "ref_table": None, "ref_id": None, "doc_id": None, "page": None,
+           "line": None, "line_end": None, "pmid": None,
            "note": _text(e, "note", at, required=False)}
     if e["kind"] == "literature":
         pmid = str(e.get("pmid") or "")
@@ -183,24 +186,35 @@ def resolve(e: dict, at: str, refs: dict[str, dict], conn: sqlite3.Connection, p
     if table not in KIND_TABLES[e["kind"]]:
         raise _refuse(f"{at}: the source isn't one for its `kind`")
     if table == "documents":
-        row = _document(conn, profile_id, ref_id, e.get("page"), at)
+        row = _document(conn, profile_id, ref_id, e, at)
     else:
         row = refs.get(ref)
         if row is None:
             raise _refuse(f"{at} cites something that isn't in the context")
         if table == "openfda_labels" and row["status"] != "filtered":
             raise _refuse(f"{at} cites a label that wasn't read")
-    return out | {"ref_table": table, "ref_id": ref_id, "doc_id": row.get("doc_id"), "page": row.get("page")}, row
+    return out | {"ref_table": table, "ref_id": ref_id, **{k: row.get(k) for k in ("doc_id", "page", "line", "line_end")}}, row
 
 
-def _document(conn: sqlite3.Connection, profile_id: int, doc_id: str, page, at: str) -> dict:
-    got = conn.execute("SELECT doc_date, pages FROM documents WHERE doc_id = ? AND profile_id = ? AND status = 'verified'",
+def _whole(v) -> bool:
+    return isinstance(v, int) and not isinstance(v, bool) and v >= 1
+
+
+def _document(conn: sqlite3.Connection, profile_id: int, doc_id: str, e: dict, at: str) -> dict:
+    """A document cited by place: a page it has, or for a text or tabular one a line or run of lines within its lines."""
+    got = conn.execute("SELECT doc_date, pages, lines, source_kind FROM documents WHERE doc_id = ? AND profile_id = ? AND status = 'verified'",
                        (doc_id, profile_id)).fetchone() if re.fullmatch(DOC_ID, doc_id) else None
     if got is None:
         raise _refuse(f"{at} cites a document that isn't a verified one of this profile")
-    if not isinstance(page, int) or isinstance(page, bool) or not 1 <= page <= (got[1] or MAX_PAGE):
+    doc_date, pages, lines, kind = got
+    page, line, end = e.get("page"), e.get("line"), e.get("line_end")
+    if kind in LINE_KINDS:
+        if page is not None or not _whole(line) or end is not None and (not _whole(end) or end < line)                 or lines is not None and max(line, end or line) > lines:
+            raise _refuse(f"{at} cites lines the document doesn't have")
+        return {"doc_id": doc_id, "page": None, "line": line, "line_end": end if end != line else None, "doc_date": doc_date}
+    if line is not None or end is not None or not _whole(page) or not page <= (pages or MAX_PAGE):
         raise _refuse(f"{at} cites a page the document doesn't have")
-    return {"doc_id": doc_id, "page": page, "doc_date": got[0]}
+    return {"doc_id": doc_id, "page": page, "line": None, "line_end": None, "doc_date": doc_date}
 
 
 def evidence_date(table: str | None, row: dict | None) -> str | None:

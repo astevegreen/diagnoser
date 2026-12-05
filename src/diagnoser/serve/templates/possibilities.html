@@ -2,7 +2,7 @@
 {% block title %}Possibilities · Diagnoser{% endblock %}
 {% macro options(choices) -%}{% for k, v in choices.items() %}<option value="{{ k }}">{{ v }}</option>{% endfor %}{%- endmacro %}
 {% macro source(e) -%}
-{% if e.pmid %}PubMed {{ e.pmid }}{% else %}{{ e.ref_table }}{% endif %}{% if e.doc_id %}, document <code>{{ e.doc_id }}</code>{% if e.page %} p. {{ e.page }}{% endif %}{% endif %}
+{% if e.pmid %}PubMed {{ e.pmid }}{% else %}{{ e.ref_table }}{% endif %}{% if e.doc_id %}, document <code>{{ e.doc_id }}</code>{% if e | place %}, {{ e | place }}{% endif %}{% endif %}
 {%- endmacro %}
 {% macro evidence(rows) -%}
 <ul>{% for e in rows %}
@@ -11,7 +11,7 @@
 {%- endmacro %}
 {% macro ruling(x) -%}
 <li><strong>{{ x.match_label }}</strong>{% if x.match_code %} ({{ x.match_code }}){% endif %}: {{ x.reason }}
-  <span class="muted">{{ scopes[x.scope] }}, from {{ bases[x.basis] }}, {{ x.stated_at[:10] }}{% if x.doc_id %}, document <code>{{ x.doc_id }}</code>{% if x.page %} p. {{ x.page }}{% endif %}{% endif %}{% if x.issue_id %}; issue: {{ x.issue }}{% endif %}</span>
+  <span class="muted">{{ scopes[x.scope] }}, from {{ bases[x.basis] }}, {{ x.stated_at[:10] }}{% if x.doc_id %}, document <code>{{ x.doc_id }}</code>{% if x | place %}, {{ x | place }}{% endif %}{% endif %}{% if x.issue_id %}; issue: {{ x.issue }}{% endif %}</span>
   {% if x.active %}
   <details><summary>Withdraw</summary>
     <form method="post" action="/possibilities/{{ profile }}">
@@ -81,6 +81,7 @@
         <label>From <select name="basis">{{ options(bases) }}</select></label>
         <label>Document <input name="doc_id" size="16"></label>
         <label>Page <input name="page" inputmode="numeric" size="4"></label>
+        <label>or lines <input name="lines" size="7" placeholder="12-14"></label>
         <label><input type="checkbox" name="everywhere"> For the whole profile, not only this issue</label>
         <button type="submit" class="secondary">Rule it out</button>
       </fieldset>
@@ -132,6 +133,7 @@
     <label>From <select name="basis">{{ options(bases) }}</select></label>
     <label>Document <input name="doc_id" size="16"></label>
     <label>Page <input name="page" inputmode="numeric" size="4"></label>
+    <label>or lines <input name="lines" size="7" placeholder="12-14"></label>
     <button type="submit">Add</button>
   </form>
 </section>
