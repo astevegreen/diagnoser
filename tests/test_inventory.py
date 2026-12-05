@@ -15,7 +15,7 @@ from diagnoser.config import ConfigError, MachineConfig
 from diagnoser.errors import UserError
 from diagnoser.fixtures import EMAIL, INVENTORY_CASES, OWNER, SPOUSE_FIRST
 from diagnoser.inventory import Inventory, assign_profiles, needs_profile, scan, totals, write
-from diagnoser.pages import classify_file, sniff
+from diagnoser.pages import CLASSIFIER_VERSION, classify_file, sniff
 from diagnoser.paths import is_within, rel_key
 
 
@@ -58,7 +58,7 @@ def test_every_case_is_found_and_classified(fx, key):
     else:
         assert e.page_kinds == kinds
         assert e.pages == (len(kinds) if kinds else None)
-    assert e.classifier == "c1"
+    assert e.classifier == CLASSIFIER_VERSION
 
 
 def test_scans_with_a_text_layer_take_the_scan_route(fx):
@@ -138,7 +138,7 @@ def test_the_m0_inventory_is_upgraded_in_place(fx):
     _scan(fx)
     after = Inventory.load(_inv_path(fx))
     assert set(before.entries) <= set(after.entries)
-    assert all(e.classifier == "c1" for e in after.entries.values())
+    assert all(e.classifier == CLASSIFIER_VERSION for e in after.entries.values())
     assert json.loads(_inv_path(fx).read_text(encoding="utf-8"))["version"] == 2
 
 

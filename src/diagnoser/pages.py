@@ -1,8 +1,14 @@
 """What a raw file is, and what kind each of its pages is (PLAN §6 M1.0, §3).
 
 File kinds come from the first bytes, not the extension: `pdf`, `image` or
-`other`. PDF and image pages are classified with PyMuPDF's draw log, which
-lists text, images and paths in drawing order:
+`other`. A machine-readable record (PLAN §6.4) is the one exception: a file
+whose bytes are no PDF or image, hold no NUL byte (unless a UTF-16 BOM starts
+them) and whose extension is `.csv` or `.tsv` is `tabular`, and `.md`,
+`.markdown` or `.txt` is `text`. It has lines instead of pages. HTML and DOCX
+stay `other` until their converters exist.
+
+PDF and image pages are classified with PyMuPDF's draw log, which lists text,
+images and paths in drawing order:
 
 - `digital`: visible text, which goes to the text-layer path (M1.2);
 - `scan`: the page is an image (or only drawings) with no usable text;
@@ -25,7 +31,17 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from pathlib import Path
 
-CLASSIFIER_VERSION = "c1"
+from diagnoser.textfile import count_lines, decode, has_utf16_bom
+
+# c2 adds `tabular` and `text`; a c1 PDF or image is classified the same, so only c1 `other` files are re-read.
+CLASSIFIER_VERSION = "c2"
+
+PDF, IMAGE, OTHER = "pdf", "image", "other"
+TABULAR, TEXT = "tabular", "text"
+LINE_KINDS = (TABULAR, TEXT)  # documents that have lines, not pages
+PAGE_FILE_KINDS = (PDF, IMAGE)
+DOCUMENT_KINDS = (*PAGE_FILE_KINDS, *LINE_KINDS)
+LINE_FORMATS = {"csv": TABULAR, "tsv": TABULAR, "md": TEXT, "markdown": TEXT, "txt": TEXT}
 
 DIGITAL, SCAN, SCAN_TEXT, BLANK = "digital", "scan", "scan_with_text_layer", "blank"
 PAGE_KINDS = (DIGITAL, SCAN, SCAN_TEXT, BLANK)
@@ -60,7 +76,7 @@ _HEIF_BRANDS = (b"heic", b"heix", b"hevc", b"heim", b"heis", b"mif1", b"msf1", b
 
 
 def sniff(path: Path) -> tuple[str, str]:
-    """(kind, format): kind is pdf, image or other; format is a short lowercase label."""
+    """(kind, format): kind is pdf, image, tabular, text or other; format is a short lowercase label."""
     with open(path, "rb") as fh:
         head = fh.read(1024)
     if b"%PDF-" in head:
@@ -73,7 +89,10 @@ def sniff(path: Path) -> tuple[str, str]:
     if head[4:8] == b"ftyp" and head[8:12] in _HEIF_BRANDS:
         return "image", "heic"
     ext = path.suffix.lower().lstrip(".")
-    return "other", ext if ext.isalnum() and len(ext) <= 8 else "none"
+    fmt = ext if ext.isalnum() and len(ext) <= 8 else "none"
+    if fmt in LINE_FORMATS and (has_utf16_bom(head) or b"\x00" not in head):
+        return LINE_FORMATS[fmt], fmt
+    return OTHER, fmt
 
 
 @dataclass
@@ -83,6 +102,7 @@ class FileInfo:
     pages: int | None = None
     page_kinds: list[str] = field(default_factory=list)
     problem: str | None = None
+    lines: int | None = None  # a tabular or text document's line count
 
     @property
     def source_kind(self) -> str | None:
@@ -90,8 +110,10 @@ class FileInfo:
 
 
 def source_kind(kind: str, page_kinds: list[str]) -> str | None:
-    """The document's route: digital, scan, scan_with_text_layer, mixed, or None if it has no pages."""
-    if kind not in ("pdf", "image"):
+    """The document's route: digital, scan, scan_with_text_layer, mixed, tabular, text, or None."""
+    if kind in LINE_KINDS:
+        return kind
+    if kind not in PAGE_FILE_KINDS:
         return None
     kinds = {k for k in page_kinds if k != BLANK}
     if not kinds:
@@ -163,9 +185,17 @@ def classify_page(page) -> str:
 
 
 def classify_file(path: Path, kind: str, fmt: str) -> FileInfo:
-    """Count and classify the pages of a PDF or image. Never raises for a bad file."""
+    """Count and classify the pages of a PDF or image, or a text file's lines. Never raises for a bad file."""
     info = FileInfo(kind, fmt)
-    if kind not in ("pdf", "image"):
+    if kind in LINE_KINDS:
+        try:
+            text, _encoding = decode(path.read_bytes())
+        except (OSError, UnicodeDecodeError):  # no allowed encoding fits: never guessed with replacements
+            info.problem = UNREADABLE
+        else:
+            info.lines = count_lines(text)
+        return info
+    if kind not in PAGE_FILE_KINDS:
         return info
     from diagnoser.pdflib import pymupdf
 
