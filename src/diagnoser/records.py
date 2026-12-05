@@ -151,8 +151,10 @@ _REQUIRED = {
 }
 
 
-def check_document(doc_id: str, v: dict) -> None:
-    """Refuse a verified JSON with a key the schema doesn't know, or an item missing its required field."""
+def check_document(doc_id: str, v: dict, known: dict | None = None) -> None:
+    """Refuse a verified JSON with a key the schema doesn't know, or an item missing its required field.
+
+    `known` holds what the inventory says of the document (`source_kind`, `lines`); the JSON's own values win."""
     if not isinstance(v, dict):
         raise UserError(f"verified document {doc_id} isn't a JSON object")
     for key in v:
@@ -164,9 +166,11 @@ def check_document(doc_id: str, v: dict) -> None:
         raise UserError(f"verified document {doc_id}: `quality` isn't one of {', '.join(QUALITY)}")
     if v.get("doc_id") not in (None, doc_id):
         raise UserError(f"verified document {doc_id} names a different doc_id inside")
-    kind = v.get("source_kind")
-    if v.get("lines") is not None and not _count(v["lines"], 0):
-        raise UserError(f"verified document {doc_id}: `lines` isn't a whole number of 0 or more")
+    known = known or {}
+    kind = v.get("source_kind") or known.get("source_kind")
+    lines = v["lines"] if v.get("lines") is not None else known.get("lines")
+    if v.get("lines") is not None and (not _count(v["lines"], 0) or kind in PAGED_KINDS or kind == "fhir"):
+        raise UserError(f"verified document {doc_id}: `lines` is for a text or tabular document and is a whole number of 0 or more")
     if v.get("authored_by") is not None and (kind != TEXT or v["authored_by"] not in AUTHORS):
         raise UserError(f"verified document {doc_id}: `authored_by` is for a text document and is one of {', '.join(AUTHORS)}")
     if v.get("mapping") is not None and (kind != TABULAR or not isinstance(v["mapping"], str) or not v["mapping"]):
@@ -189,7 +193,7 @@ def check_document(doc_id: str, v: dict) -> None:
             need = _REQUIRED.get(table)
             if need and item.get(need) in (None, ""):
                 raise UserError(f"verified document {doc_id}: {table} item {n} has no `{need}`")
-            _check_place(doc_id, kind, v.get("lines"), f"{table} item {n}", item)
+            _check_place(doc_id, kind, lines, f"{table} item {n}", item)
 
 
 def _count(value, least: int) -> bool:

@@ -89,11 +89,11 @@ def _first_lab(v):
         (lambda v: _first_lab(v).update(line="10"), "`line` isn't a whole number of 1 or more"),
         (lambda v: _first_lab(v).update(line=True), "`line` isn't a whole number of 1 or more"),
         (lambda v: _first_lab(v).update(line_end=41), "cites a line past the document's 40"),
-        (lambda v: v.update(lines=-1), "`lines` isn't a whole number"),
+        (lambda v: v.update(lines=-1), "`lines` is for a text or tabular document"),
         (lambda v: v.update(authored_by="someone"), "`authored_by` is for a text document"),
         (lambda v: v.update(mapping="examplelab.toml"), "`mapping` is for a tabular document"),
-        (lambda v: v.update(source_kind="digital"), "cites a line in a digital document"),
-        (lambda v: v.update(source_kind="fhir"), "cites a line in a FHIR document"),
+        (lambda v: v.update(source_kind="digital", lines=None), "cites a line in a digital document"),
+        (lambda v: v.update(source_kind="fhir", lines=None), "cites a line in a FHIR document"),
         (lambda v: v.update(source_kind="tabular", authored_by="self"), "`authored_by` is for a text document"),
     ],
 )
@@ -142,3 +142,40 @@ def test_the_database_refuses_a_line_end_without_a_line(fx, table):
         assert "line_end IS NULL OR (line IS NOT NULL AND line_end >= line)" in check
     finally:
         conn.close()
+
+
+def test_a_fhir_row_with_a_page_still_loads(fx):
+    """Deliberate: FHIR rows cite no line, but a page written before lines is still accepted."""
+    path, v = _verified(fx)
+    path.write_text(json.dumps(v | {"source_kind": "fhir"}), encoding="utf-8")
+    run_rebuild(fx.ctx, fx.cfg)
+    assert set(_rows(fx.ctx.cache_db, "SELECT page, line FROM lab_results")) == {(1, None)}
+
+
+def test_lines_on_a_pdf_is_refused(fx):
+    path, v = _verified(fx)
+    path.write_text(json.dumps(v | {"lines": 12}), encoding="utf-8")
+    with pytest.raises(UserError, match="`lines` is for a text or tabular document"):
+        run_rebuild(fx.ctx, fx.cfg)
+
+
+def test_the_inventory_kind_and_line_count_apply_when_the_json_leaves_them_out(fx):
+    inv_path = fx.data_root / "private" / "inventory.json"
+    inv = json.loads(inv_path.read_text(encoding="utf-8"))
+    path, v = _verified(fx)
+    entry = inv["documents"][v["doc_id"]]
+    entry |= {"kind": "text", "format": "md", "lines": 11}
+    entry.pop("pages", None)
+    entry.pop("page_kinds", None)
+    inv_path.write_text(json.dumps(inv), encoding="utf-8")
+    v = _as_text(v)
+    del v["source_kind"], v["lines"]
+    path.write_text(json.dumps(v), encoding="utf-8")
+    with pytest.raises(UserError, match="cites a line past the document's 11"):
+        run_rebuild(fx.ctx, fx.cfg)
+    v["lab_results"][0]["line_end"] = None
+    v["follow_ups"][0]["line"] = 11
+    v["lab_results"][0]["page"] = 1
+    path.write_text(json.dumps(v), encoding="utf-8")
+    with pytest.raises(UserError, match="cites a page in a text document"):
+        run_rebuild(fx.ctx, fx.cfg)

@@ -130,7 +130,7 @@ def build(conn: sqlite3.Connection, root: Path) -> dict[str, int]:
             v = json.loads(path.read_text(encoding="utf-8"))
         except json.JSONDecodeError:
             raise UserError(f"verified document {doc_id} isn't valid JSON") from None
-        check_document(doc_id, v)
+        check_document(doc_id, v, docs.get(doc_id))
         if doc_id in records:
             raise UserError(f"verified document {doc_id} is in more than one profile folder")
         records[doc_id] = v
