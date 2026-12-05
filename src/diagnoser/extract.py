@@ -32,6 +32,12 @@ For each inventoried document it extracts:
    (a row without a test name can't be verified). Anything else that
    survives scrubbing still stages nothing.
 
+A Markdown or plain-text document (PLAN §6.4 route B) takes another way:
+its numbered lines, with the listed identities masked, go to the transcriber
+as text alone, under the text contract, and its rows cite lines; the checks
+read those lines (textdoc.py). Staging, the identity-row blanking and the
+scrub are the same. A table (route A) waits for its importer.
+
 Nothing is verified here: the owner verifies on the page (M1 review), which
 moves the record to `verified/`. Output is counts only.
 """
@@ -43,13 +49,14 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from diagnoser.checks import Check, check_flags, check_lab_rows, comparator, is_number, parse_range, to_number
-from diagnoser.contract import PROMPT_VERSION, Extraction
+from diagnoser import textdoc
+from diagnoser.contract import PROMPT_VERSION, TEXT_PROMPT_VERSION, Extraction, TextExtraction
 from diagnoser.errors import UserError
 from diagnoser.inventory import Inventory, profile_of, root_owners, sha256_file
 from diagnoser import ocr
 from diagnoser.checks import _norm, _same_value
 from diagnoser.ocr import Word
-from diagnoser.pages import BLANK, DIGITAL, LINE_KINDS, SCAN, SCAN_TEXT
+from diagnoser.pages import BLANK, DIGITAL, SCAN, SCAN_TEXT, TABULAR, TEXT
 from diagnoser.paths import atomic_write_text, nfc, rel_key
 from diagnoser.scrub import Scrubber
 from diagnoser.transcribe import PageInput, Transcriber, TranscribeRequest, transcribe_cached
@@ -75,6 +82,7 @@ class ExtractReport:
     cached: int = 0
     lab_rows: int = 0
     poor_pages: int = 0
+    uncited_lines: int = 0  # lines of text documents holding a number that no row cites
     checks: dict[str, int] = field(default_factory=dict)
     skipped: dict[str, int] = field(default_factory=dict)  # reason -> count
     problems: list[str] = field(default_factory=list)  # doc_id: reason, for the log
@@ -162,7 +170,14 @@ def compare_passes(first: list[dict], second: list[dict], pages: list[int]) -> l
     ]
 
 
-def to_record(ex: Extraction, scrub: Scrubber) -> dict:
+def _at(item) -> dict:
+    """Where a row is: a PDF's page, or a text document's line and, for a run, its last line."""
+    if hasattr(item, "page"):
+        return {"page": item.page}
+    return {"line": item.line, "line_end": item.line_end if item.line_end not in (None, item.line) else None}
+
+
+def to_record(ex: Extraction | TextExtraction, scrub: Scrubber) -> dict:
     """The extraction in the verified format, with free text scrubbed (PLAN §4.2)."""
 
     def clean(d: dict) -> dict:
@@ -174,7 +189,7 @@ def to_record(ex: Extraction, scrub: Scrubber) -> dict:
         is_num = is_number(r.value)
         low, high = parse_range(r.ref_range)
         labs.append(clean({
-            "page": r.page,
+            **_at(r),
             "collected_at": r.collected_at,
             "specimen": scrub(r.specimen),
             "analyte_raw": r.analyte,
@@ -194,12 +209,12 @@ def to_record(ex: Extraction, scrub: Scrubber) -> dict:
         "facility": scrub(ex.facility),  # a known identity here would otherwise refuse the whole document
         "clinician": scrub(ex.clinician),
         "lab_results": labs,
-        "conditions": [clean({"page": c.page, "label": scrub(c.label), "icd10": c.icd10, "status": c.status, "onset": c.onset}) for c in ex.conditions],
-        "allergies": [clean({"page": a.page, "substance": scrub(a.substance), "reaction": scrub(a.reaction), "severity": a.severity, "basis": "clinician"}) for a in ex.allergies],
-        "imaging_studies": [clean({"page": i.page, "modality": i.modality, "region": i.region, "impression": scrub(i.impression), "incidental": scrub(i.incidental)}) for i in ex.imaging_studies],
-        "notes": [clean({"page": n.page, "section": n.section, "text": scrub(n.text)}) for n in ex.notes],
-        "follow_ups": [clean({"page": f.page, "text": scrub(f.text), "due_by": f.due_by}) for f in ex.follow_ups],
-        "med_mentions": [clean({"page": m.page, "name_raw": scrub(m.name_raw), "dose_raw": scrub(m.dose_raw), "sig_raw": scrub(m.sig_raw),
+        "conditions": [clean({**_at(c), "label": scrub(c.label), "icd10": c.icd10, "status": c.status, "onset": c.onset}) for c in ex.conditions],
+        "allergies": [clean({**_at(a), "substance": scrub(a.substance), "reaction": scrub(a.reaction), "severity": a.severity, "basis": "clinician"}) for a in ex.allergies],
+        "imaging_studies": [clean({**_at(i), "modality": i.modality, "region": i.region, "impression": scrub(i.impression), "incidental": scrub(i.incidental)}) for i in ex.imaging_studies],
+        "notes": [clean({**_at(n), "section": n.section, "text": scrub(n.text)}) for n in ex.notes],
+        "follow_ups": [clean({**_at(f), "text": scrub(f.text), "due_by": f.due_by}) for f in ex.follow_ups],
+        "med_mentions": [clean({**_at(m), "name_raw": scrub(m.name_raw), "dose_raw": scrub(m.dose_raw), "sig_raw": scrub(m.sig_raw),
                                 "context": m.context}) for m in ex.med_mentions],
     })
 
@@ -214,7 +229,7 @@ def blank_identity_rows(record: dict, scrub: Scrubber) -> list[Check]:
         if scrub.survivors(raw):
             for k in UNSCRUBBED_LAB_FIELDS:
                 row.pop(k, None)
-            flagged.append(Check("lab_results", i, row.get("page", 0), IDENTITY_IN_ROW))
+            flagged.append(Check("lab_results", i, row.get("page", 0), IDENTITY_IN_ROW, line=row.get("line")))
     return flagged
 
 
@@ -225,21 +240,25 @@ def stage(
     profile: str,
     sha256: str,
     source_kind: str,
-    pages: int,
-    extraction: Extraction,
+    pages: int | None,
+    extraction: Extraction | TextExtraction,
     checks: list[Check],
     scrub: Scrubber,
     model: str,
     quality: str | None = None,
     extra: dict | None = None,
+    lines: int | None = None,
+    version: str | None = None,
 ) -> list[Check]:
-    """Write the staging file, keeping its transcripts and review progress. Returns the rows it blanked, as checks."""
+    """Write the staging file, keeping its transcripts and review progress. Returns the rows it blanked, as checks.
+
+    A paged document gives `pages`; a text document gives `lines` and its own `version` instead."""
     staging = json.loads(staging_path.read_text(encoding="utf-8")) if staging_path.exists() else {}
     record = to_record(extraction, scrub) | {
         "doc_id": doc_id,
         "source_kind": source_kind,
-        "pages": pages,
-        "extractor_version": f"{PROMPT_VERSION}+{model}",
+        **({"pages": pages} if pages is not None else {"lines": lines}),
+        "extractor_version": version or f"{PROMPT_VERSION}+{model}",
     } | ({"quality": quality} if quality else {})
     blanked = blank_identity_rows(record, scrub)
     checks = [*checks, *blanked]
@@ -293,6 +312,35 @@ def extract_document(
         rep.checks[c.kind] = rep.checks.get(c.kind, 0) + 1
 
 
+def extract_text_document(
+    path: Path, entry, profile: str, root: Path, transcriber: Transcriber, scrub: Scrubber, masker: textdoc.Masker, rep: ExtractReport
+) -> None:
+    """A Markdown or plain-text document: its masked, numbered lines to the transcriber, its rows checked against them."""
+    lines, encoding = textdoc.read_lines(path)
+    masked = [masker(line) for line in lines]
+    staging_path = root / "staging" / profile / f"{entry.doc_id}.json"
+    request = TranscribeRequest(
+        entry.sha256, (), prompt_version=TEXT_PROMPT_VERSION, text=textdoc.numbered(masked), converter=textdoc.CONVERTER_VERSION
+    )
+    ex, cached = transcribe_cached(transcriber, request, staging_path)
+    rows = {t: [r.model_dump() for r in getattr(ex, t)] for t in textdoc.TABLES}
+    found, uncited = textdoc.check_text(rows, masked)
+    extra = {"converter": textdoc.CONVERTER_VERSION, "encoding": encoding, "uncited_lines": uncited}
+    found += stage(
+        staging_path, doc_id=entry.doc_id, profile=profile, sha256=entry.sha256, source_kind=TEXT, pages=None,
+        extraction=ex, checks=found, scrub=scrub, model=transcriber.model, extra=extra, lines=len(lines),
+        version=f"{TEXT_PROMPT_VERSION}+{textdoc.CONVERTER_VERSION}+{transcriber.model}",
+    )
+    rep.staged += 1
+    rep.cached += int(cached)
+    rep.lab_rows += len(rows["lab_results"])
+    rep.uncited_lines += len(uncited)
+    if encoding == "cp1252":  # shown on the review screen: the characters may not be what was written
+        rep.checks["decoded_as_windows_1252"] = rep.checks.get("decoded_as_windows_1252", 0) + 1
+    for c in found:
+        rep.checks[c.kind] = rep.checks.get(c.kind, 0) + 1
+
+
 def is_staged(root: Path, doc_id: str) -> bool:
     """A staging file holding a record (a transcript cache alone isn't a staged document)."""
     for path in (root / "staging").glob(f"*/{doc_id}.json"):
@@ -320,6 +368,7 @@ def run_extract(cfg, transcriber: Transcriber, doc_ids: list[str] | None = None,
     inv = Inventory.load_or_empty(root / "private" / "inventory.json")
     owners = root_owners(root)
     scrub = Scrubber.from_identities(root / "private" / "identities.json")
+    masker = textdoc.Masker.from_identities(root / "private" / "identities.json")
     wanted = doc_ids if doc_ids else sorted(inv.entries)
     for doc_id in wanted:
         entry = inv.entries.get(doc_id)
@@ -335,10 +384,10 @@ def run_extract(cfg, transcriber: Transcriber, doc_ids: list[str] | None = None,
         if entry.missing or entry.problem or not entry.is_document:
             rep.skip(doc_id, "not a readable document")
             continue
-        if entry.source_kind in LINE_KINDS:  # never sent to Gemini as pages (PLAN §6.4)
-            rep.skip(doc_id, "a table or text file; its importer isn't built yet (M1.4)")
+        if entry.source_kind == TABULAR:  # never sent to Gemini (PLAN §6.4 route A)
+            rep.skip(doc_id, "a table; its importer isn't built yet (M1.4)")
             continue
-        if entry.source_kind not in EXTRACTABLE:
+        if entry.source_kind not in (*EXTRACTABLE, TEXT):
             rep.skip(doc_id, "every page is blank" if entry.source_kind == BLANK else "pages not classified; run the inventory again")
             continue
         profile = profile_of(entry, owners)
@@ -354,7 +403,10 @@ def run_extract(cfg, transcriber: Transcriber, doc_ids: list[str] | None = None,
             rep.skip(doc_id, "file changed since the inventory; run the inventory again")
             continue
         try:
-            extract_document(path, entry, profile, root, transcriber, scrub, engine, rep)
+            if entry.source_kind == TEXT:
+                extract_text_document(path, entry, profile, root, transcriber, scrub, masker, rep)
+            else:
+                extract_document(path, entry, profile, root, transcriber, scrub, engine, rep)
         except UserError as exc:
             rep.skip(doc_id, str(exc))
         except AssertionError:  # the tests' network and client guards must stop the run
@@ -369,6 +421,8 @@ def summary(rep: ExtractReport) -> list[str]:
     lines = [f"Staged {rep.staged} document(s) ({rep.cached} from the cache), {rep.lab_rows} lab row(s)."]
     if rep.poor_pages:
         lines.append(f"  {rep.poor_pages} poor scan page(s) extracted twice.")
+    if rep.uncited_lines:
+        lines.append(f"  {rep.uncited_lines} line(s) of text documents hold a number that no row cites.")
     if rep.checks:
         lines.append("  Checks for review: " + ", ".join(f"{n} {k.replace('_', ' ')}" for k, n in sorted(rep.checks.items())) + ".")
     if rep.skipped:

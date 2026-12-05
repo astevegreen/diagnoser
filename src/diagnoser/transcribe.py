@@ -24,7 +24,9 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Protocol
 
-from diagnoser.contract import PROMPT, PROMPT_VERSION, Extraction, validate
+from diagnoser.contract import (
+    PROMPT, PROMPT_VERSION, TEXT_PROMPT, TEXT_PROMPT_VERSION, Extraction, TextExtraction, validate, validate_text,
+)
 from diagnoser.errors import UserError
 from diagnoser.paths import atomic_write_text
 
@@ -44,6 +46,12 @@ class TranscribeRequest:
     pages: tuple[PageInput, ...]
     prompt_version: str = PROMPT_VERSION
     hint: str | None = None  # an extra instruction, such as "second pass of a poor page"
+    text: str | None = None  # a text document's numbered, masked lines, sent alone (PLAN §6.4 route B)
+    converter: str | None = None  # the version of what made `text`; part of the cache key
+
+    @property
+    def expected_version(self) -> str:
+        return TEXT_PROMPT_VERSION if self.text is not None else PROMPT_VERSION
 
 
 class Transcriber(Protocol):
@@ -95,20 +103,22 @@ class GeminiTranscriber:
             self._client = _make_client(key)
         return self._client
 
-    def config(self):
+    def config(self, text: bool = False):
         from google.genai import types
 
         # Inline only: no tools (no grounding), no cached_content, no File API.
         return types.GenerateContentConfig(
-            system_instruction=PROMPT,
+            system_instruction=TEXT_PROMPT if text else PROMPT,
             response_mime_type="application/json",
-            response_schema=Extraction,
+            response_schema=TextExtraction if text else Extraction,
             temperature=0,
         )
 
     def contents(self, request: TranscribeRequest) -> list:
         from google.genai import types
 
+        if request.text is not None:  # route B: the numbered lines alone, no image
+            return [types.Part.from_text(text="The document's lines, numbered:\n" + request.text)]
         parts = []
         for p in request.pages:
             parts.append(types.Part.from_text(text=f"Page {p.page}."))
@@ -120,9 +130,11 @@ class GeminiTranscriber:
         return parts
 
     def transcribe(self, request: TranscribeRequest) -> dict:
-        if request.prompt_version != PROMPT_VERSION:
-            raise UserError(f"this build sends prompt {PROMPT_VERSION}, not {request.prompt_version}")
-        resp = self._get_client().models.generate_content(model=self.model, contents=self.contents(request), config=self.config())
+        if request.prompt_version != request.expected_version:
+            raise UserError(f"this build sends prompt {request.expected_version}, not {request.prompt_version}")
+        resp = self._get_client().models.generate_content(
+            model=self.model, contents=self.contents(request), config=self.config(request.text is not None)
+        )
         try:
             return json.loads(resp.text)
         except (TypeError, json.JSONDecodeError):
@@ -140,6 +152,7 @@ def _cached(staging: dict, request: TranscribeRequest, model: str, slot: str, pa
         and entry.get("prompt_version") == request.prompt_version
         and entry.get("model") == model
         and entry.get("pages") == pages
+        and entry.get("converter") == request.converter
     ):
         return entry["reply"]
     return None
@@ -147,7 +160,7 @@ def _cached(staging: dict, request: TranscribeRequest, model: str, slot: str, pa
 
 def transcribe_cached(
     transcriber: Transcriber, request: TranscribeRequest, staging_path: Path, slot: str = "main", pages: list[int] | None = None
-) -> tuple[Extraction, bool]:
+) -> tuple[Extraction | TextExtraction, bool]:
     """The validated extraction for a document, from the staging file's cache or the transcriber.
 
     `slot` names the pass ("main", or "second" for a poor page extracted twice);
@@ -155,18 +168,19 @@ def transcribe_cached(
     Returns the extraction and whether it came from the cache. Other keys in the
     staging file (checks, review progress) are kept.
     """
+    check = validate_text if request.text is not None else validate
     staging = json.loads(staging_path.read_text(encoding="utf-8")) if staging_path.exists() else {}
     reply = _cached(staging, request, transcriber.model, slot, pages)
     if reply is not None:
-        return validate(reply), True
+        return check(reply), True
     reply = transcriber.transcribe(request)
-    extraction = validate(reply)
+    extraction = check(reply)
     staging.setdefault("transcripts", {})[slot] = {
         "sha256": request.sha256,
         "prompt_version": request.prompt_version,
         "model": transcriber.model,
         "reply": reply,
-    } | ({"pages": pages} if pages is not None else {})
+    } | ({"pages": pages} if pages is not None else {}) | ({"converter": request.converter} if request.converter else {})
     staging_path.parent.mkdir(parents=True, exist_ok=True)
     atomic_write_text(staging_path, json.dumps(staging, indent=2, ensure_ascii=False, sort_keys=True) + "\n")
     return extraction, False

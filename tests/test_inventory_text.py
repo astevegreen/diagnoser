@@ -281,13 +281,14 @@ class _Refuse(Transcriber):
     model = "refuse"
 
     def transcribe(self, request):
-        raise AssertionError("a table or text file reached the transcriber")
+        raise AssertionError("a table reached the transcriber")
 
 
-def test_extract_skips_tables_and_text(tfx):
+def test_extract_skips_tables(tfx):
+    """Text goes through route B since S3 (tests/test_extract_text.py); a table waits for route A."""
     rep = _scan(tfx)
-    ids = [_at(rep, n).doc_id for n in ("lab export.csv", "lab export.tsv", "visit note.md", "plain note.txt")]
+    ids = [_at(rep, n).doc_id for n in ("lab export.csv", "lab export.tsv")]
     out = extract.run_extract(tfx.cfg, _Refuse(), ids)
     assert out.staged == 0
-    assert out.skipped == {"a table or text file; its importer isn't built yet (M1.4)": 4}
+    assert out.skipped == {"a table; its importer isn't built yet (M1.4)": 2}
     assert not any((tfx.data_root / "staging").rglob(f"{ids[0]}*"))

@@ -1,0 +1,216 @@
+"""Route B of PLAN §6.4: a Markdown or plain-text document read as numbered lines.
+
+- **Converter.** `read_lines` decodes the file (textfile.py: a BOM decides, else
+  strict UTF-8, else Windows-1252), makes it NFC with LF line breaks and splits
+  it into lines, numbered from 1 as `inventory` counted them. `CONVERTER_VERSION`
+  names this step and is part of the extraction cache key.
+- **Masking.** Before anything leaves the machine, `Masker` replaces the listed
+  identities of every profile, line by line, with `[redacted]`: names of two
+  words or more, addresses, emails, and identifiers and phones of six
+  characters or more. A single-word name is never masked, since it would mask
+  ordinary words.
+- **Checks.** Each row's cited lines are read as one run of words with
+  Markdown's marks removed, and dates are never taken as results:
+  - a lab row's test name must be there (`test_name_not_on_lines`), and its
+    value must be the first result after the name (`value_not_next_to_name`),
+    not a reference bound on those lines (`value_is_ref_bound`) and not a
+    result from another line (`value_from_other_line`). When the lines print
+    no range, the row's own `ref_range` gives the bounds, and a value equal to
+    one of them that appears only once on the lines is `value_is_ref_bound`.
+    A value without digits must follow its name;
+  - a free-text item needs 80% of its words on its lines (`text_not_on_lines`);
+  - a row citing a line the document doesn't have is `line_not_in_document`;
+  - `uncited_lines` lists the lines holding a number that no row cites.
+
+The checks compare against the masked lines, the text the transcriber saw.
+A check names a row by table, index and line, never by its text.
+"""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass
+from pathlib import Path
+
+from diagnoser.checks import Check, _join_spaced_ranges, _norm, _same_value, check_flags, parse_range, to_number
+from diagnoser.errors import UserError
+from diagnoser.scrub import MASK, load_identities, term_pattern
+from diagnoser.textfile import decode, normalize
+
+CONVERTER_VERSION = "text-1"
+MAX_LINES = 3000  # a longer text is skipped with "split it" (PLAN §6.4)
+MAX_BYTES = 300_000
+MIN_MASKED = 6  # identifiers and phones shorter than this would mask lab values
+FREE_TEXT_SHARE = 0.8  # of a free-text item's words that must be on its lines
+
+# The free-text fields of each table, checked against their lines.
+FREE_TEXT = {
+    "conditions": ("label",),
+    "allergies": ("substance", "reaction"),
+    "imaging_studies": ("impression", "incidental"),
+    "notes": ("text",),
+    "follow_ups": ("text",),
+    "med_mentions": ("name_raw", "dose_raw", "sig_raw"),
+}
+TABLES = ("lab_results", *FREE_TEXT)
+
+# A date or a time, in the shapes notes are written in; never a result.
+_DATE = re.compile(
+    r"\(?(?:\d{4}[-/.]\d{1,2}[-/.]\d{1,2}|\d{1,2}[-/.]\d{1,2}[-/.]\d{2,4}|\d{1,2}/\d{4}|\d{1,2}:\d{2}(?::\d{2})?(?:am|pm)?)\)?[.,;:]?",
+    re.IGNORECASE,
+)
+# A whole token that is a result: a number, maybe with a flag or a unit stuck on ("112h", "5.4%"), not a digit in a name.
+_RESULT = re.compile(r"[<>≤≥]?(?:[1-9]\d{0,2}(?:,\d{3})+(?:\.\d+)?|\d+(?:[.,]\d+)?|\.\d+)(?:[hl*]|[a-zµ%/][a-zµ%/0-9.^]*)?")
+_MARKS = re.compile(r"[*_`#|~]+|^\s*>+|^\s*[-+]\s+(?:\[[ xX]\]\s+)?|^\s*\d+[.)]\s+")
+
+
+def read_lines(path: Path) -> tuple[list[str], str]:
+    """The document's lines and the encoding that decoded it. Raises UserError for a file too large or not text."""
+    try:
+        size = path.stat().st_size
+    except OSError:
+        raise UserError("the file can't be read; run the inventory again") from None
+    if size > MAX_BYTES:
+        raise UserError(f"over {MAX_LINES:,} lines or {MAX_BYTES // 1000} KB; split it")
+    try:
+        text, encoding = decode(path.read_bytes())
+    except UnicodeDecodeError:
+        raise UserError("its bytes don't decode as UTF-8, UTF-16 or Windows-1252") from None
+    t = normalize(text)
+    lines = (t[:-1] if t.endswith("\n") else t).split("\n") if t else []
+    if len(lines) > MAX_LINES:
+        raise UserError(f"over {MAX_LINES:,} lines or {MAX_BYTES // 1000} KB; split it")
+    if not any(line.strip() for line in lines):
+        raise UserError("the text is empty")
+    return lines, encoding
+
+
+class Masker:
+    """Masks the listed identities a text document may hold before it is sent (PLAN §6.4)."""
+
+    def __init__(self, terms: list[str]):
+        self.terms = sorted({t.strip() for t in terms if t and t.strip()}, key=len, reverse=True)
+        self._re = re.compile("|".join(map(term_pattern, self.terms)), re.IGNORECASE) if self.terms else None
+
+    @classmethod
+    def from_identities(cls, path: Path) -> "Masker":
+        terms: list[str] = []
+        for person in load_identities(path)["profiles"].values():
+            terms += [n for n in person.get("names", []) if len(n.split()) >= 2]
+            terms += person.get("addresses", []) + person.get("emails", [])
+            terms += [t for f in ("identifiers", "phones") for t in person.get(f, []) if len(t.strip()) >= MIN_MASKED]
+        return cls(terms)
+
+    def __call__(self, line: str) -> str:
+        return self._re.sub(MASK, line) if self._re else line
+
+
+def numbered(lines: list[str]) -> str:
+    """The lines as the transcriber reads them: `<n>: <line>`."""
+    return "\n".join(f"{n}: {line}" for n, line in enumerate(lines, 1))
+
+
+# ---- the checks ---------------------------------------------------------------------
+
+
+@dataclass
+class _Token:
+    word: str  # normalized
+    kind: str  # result, range, date or word
+    bounds: tuple[float, ...] = ()
+
+
+def _tokens(text: str) -> list[_Token]:
+    bare = " ".join(_MARKS.sub(" ", part) for part in text.split("\n"))
+    out = []
+    for t in _join_spaced_ranges([_norm(w) for w in bare.split()]):
+        if not t:
+            continue
+        if _DATE.fullmatch(t):
+            out.append(_Token(t, "date"))
+        elif t.startswith("(") or t.endswith(")") or re.search(r"\d[-–]\.?\d", t):
+            lo, hi = parse_range(t)
+            found = tuple(b for b in (lo, hi) if b is not None)
+            out.append(_Token(t, "range", found) if found else _Token(t.strip("()[]"), "result" if _RESULT.fullmatch(t.strip("()[]")) else "word"))
+        elif _RESULT.fullmatch(t):
+            out.append(_Token(t, "result"))
+        else:
+            out.append(_Token(t, "word"))
+    return out
+
+
+def _run(lines: list[str], row: dict) -> str | None:
+    """The text of a row's lines, or None when they aren't in the document."""
+    first, last = row["line"], row.get("line_end") or row["line"]
+    if first > len(lines) or last > len(lines) or last < first:
+        return None
+    return "\n".join(lines[first - 1 : last])
+
+
+def _find(seq: list[str], want: list[str]) -> int | None:
+    """Where `want` starts in `seq`, or None."""
+    for j in range(len(seq) - len(want) + 1):
+        if seq[j : j + len(want)] == want:
+            return j
+    return None
+
+
+def _lab_check(row: dict, run: str, elsewhere: list[_Token]) -> str | None:
+    toks = _tokens(run)
+    words = [t.word for t in toks]
+    want = [t.word for t in _tokens(row["analyte"])]
+    at = _find(words, want) if want else None
+    if at is None:
+        return "test_name_not_on_lines"
+    after = toks[at + len(want):]
+    value = row["value"]
+    if not re.search(r"\d", value):
+        said = [t.word for t in _tokens(value)]
+        return None if said and _find([t.word for t in after], said) is not None else "value_not_next_to_name"
+    first = next((t for t in after if t.kind == "result"), None)
+    num = to_number(value)
+    printed = [b for t in toks if t.kind == "range" for b in t.bounds]
+    if first is not None and _same_value(value, first.word):
+        if not printed and num is not None:
+            low, high = parse_range(row.get("ref_range"))
+            seen = sum(1 for t in toks if t.kind == "result" and _same_value(value, t.word))
+            if num in (low, high) and seen == 1:
+                return "value_is_ref_bound"
+        return None
+    if num is not None and num in printed:
+        return "value_is_ref_bound"
+    if any(t.kind == "result" and _same_value(value, t.word) for t in elsewhere):
+        return "value_from_other_line"
+    return "value_not_next_to_name"
+
+
+def _words(text: str) -> list[str]:
+    return re.findall(r"\w+", _MARKS.sub(" ", text).casefold())
+
+
+def check_text(rows: dict[str, list[dict]], lines: list[str]) -> tuple[list[Check], list[int]]:
+    """The checks on every row against its lines, and the lines holding a number that no row cites."""
+    found: list[Check] = []
+    cited: set[int] = set()
+    per_line = [_tokens(line) for line in lines]
+    for table in TABLES:
+        for i, row in enumerate(rows.get(table, [])):
+            run = _run(lines, row)
+            if run is None:
+                found.append(Check(table, i, 0, "line_not_in_document", line=row["line"]))
+                continue
+            span = range(row["line"], (row.get("line_end") or row["line"]) + 1)
+            cited.update(span)
+            if table == "lab_results":
+                elsewhere = [t for n, toks in enumerate(per_line, 1) if n not in span for t in toks]
+                kind = _lab_check(row, run, elsewhere)
+            else:
+                said = [w for f in FREE_TEXT[table] for w in _words(row.get(f) or "")]
+                have = set(_words(run))
+                kind = "text_not_on_lines" if said and sum(w in have for w in said) < FREE_TEXT_SHARE * len(said) else None
+            if kind:
+                found.append(Check(table, i, 0, kind, line=row["line"]))
+    labs = rows.get("lab_results", [])
+    found += [Check(c.table, c.index, 0, c.kind, line=labs[c.index]["line"]) for c in check_flags([r | {"page": 0} for r in labs])]
+    uncited = [n for n, toks in enumerate(per_line, 1) if n not in cited and any(t.kind in ("result", "range") for t in toks)]
+    return found, uncited

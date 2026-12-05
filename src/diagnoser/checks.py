@@ -52,11 +52,14 @@ _SPACED = re.compile(r"(?<![\d.,])\d{1,3}(?:\s(?!10)\d{3})+(?!\d)")  # "150 000"
 class Check:
     table: str
     index: int
-    page: int
+    page: int  # 0 for a row of a text document, which cites `line` instead
     kind: str
+    line: int | None = None
 
     def as_dict(self) -> dict:
-        return {"table": self.table, "index": self.index, "page": self.page, "kind": self.kind}
+        return {"table": self.table, "index": self.index, "page": self.page, "kind": self.kind} | (
+            {"line": self.line} if self.line is not None else {}
+        )
 
 
 def rows(words: list[Word]) -> list[list[Word]]:
