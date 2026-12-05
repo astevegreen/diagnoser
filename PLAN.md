@@ -300,7 +300,7 @@ A live SQLite file in a synced folder risks torn writes and conflict copies. So 
   - Before any agent reads health data on a machine, the owner confirms on the page that two settings are off:
     - Claude's model-training setting (claude.ai/settings/data-privacy-controls). The owner is on Pro, a consumer plan, so it applies.
     - Antigravity's Settings → Account → Enable Telemetry.
-  - Until then, `query`, `doc`, `context`, `label` and `brief show` refuse to run on that machine.
+  - Until then, every agent command in the two lists above except `doctor` refuses to run on that machine: the read commands, and the write commands too, since each reads the cache or real files to check what it writes.
   - Facts:
     - On a consumer plan, Claude trains on Claude Code data while that setting is on. Retention is 5 years with it on, 30 days with it off.
     - Enable Telemetry shares interaction logs "to improve models". It is always off for business accounts.
@@ -377,18 +377,20 @@ A live SQLite file in a synced folder risks torn writes and conflict copies. So 
 
 #### 5.1 Records and tracking
 - **`profiles`**`(profile_id, token, birth_year, sex)`. Display names live only in `private/profiles.toml`. There is one database for the household, with a profile switcher (owner, 10a); v1 has two profiles, the owner and the spouse.
-- **`documents`**`(doc_id, profile_id, sha256, root_token, doc_type, doc_date, facility, clinician, source_kind[digital|scan|scan_with_text_layer|mixed|blank|fhir|genome], page_kinds, pages, quality[good|poor], status[inventoried|missing|staged|verified|skipped], verified_at, extractor_version)`. `mixed` means the pages are of more than one kind, `blank` that every page is blank, and `missing` that the file is no longer in any raw root. There are no file paths, because original file names can contain names; the page resolves paths through `private/inventory.json`.
-- **`lab_results`**`(id, doc_id, page, collected_at, vendor, specimen, fasting?, analyte_raw, loinc, comparator, value_raw, value_num, value_text, unit_raw, value_std, unit_std, ref_low, ref_high, ref_low_std, ref_high_std, ref_text, flag, duplicate_of?)`
+- **`documents`**`(doc_id, profile_id, sha256, root_token, doc_type, doc_date, facility, clinician, source_kind[digital|scan|scan_with_text_layer|mixed|blank|fhir|genome|tabular|text], page_kinds, pages, lines, mapping, authored_by[provider|self], quality[good|poor], status[inventoried|missing|staged|verified|skipped], verified_at, extractor_version)`. `mixed` means the pages are of more than one kind, `blank` that every page is blank, and `missing` that the file is no longer in any raw root. `tabular` is a lab table read through a mapping and `text` a note structured from its text (§6.4): `lines` counts their lines, `mapping` names a tabular document's mapping, and `authored_by` says whether a clinic or lab or the owner wrote a text document. There are no file paths, because original file names can contain names; the page resolves paths through `private/inventory.json`.
+- **`lab_results`**`(id, doc_id, page, line, line_end, collected_at, vendor, specimen, fasting?, analyte_raw, loinc, comparator, value_raw, value_num, value_text, unit_raw, value_std, unit_std, ref_low, ref_high, ref_low_std, ref_high_std, ref_text, flag, duplicate_of?)`
   - Both the original and the normalized values are kept.
   - **De-duplication:**
     - Two results are candidates when profile, LOINC code and collection day match, and `value_std` is equal within rounding.
-    - The canonical copy is the vendor's lab report, then FHIR, then summaries.
+    - The canonical copy is the vendor's printed lab report, then FHIR, then a mapped lab table, then everything else, notes in Markdown or text included; `source_kind` decides before `doc_type` (§6.4).
+    - A row with no code or no standard value (a "Negative", say) joins another only within one mapping's cumulative exports: the same `mapping`, test name, printed value and unit, and the same non-empty collection time.
     - `rebuild` decides automatically; the owner's overrides are events.
 - **`conditions`**`(id, profile_id, label, icd10?, status, onset, doc_id, page)`
 - **`allergies`**`(id, profile_id, substance, rxcui?, reaction, severity, basis[test|clinician|self], doc_id?, page?)`
 - **`imaging_studies`**`(id, doc_id, page, modality, region, impression, incidental)`. There is no radiation-dose registry.
 - **`notes`**`(doc_id, page, section, text)`: narrative text, scrubbed, for search and citation.
 - **`follow_ups`**`(id, doc_id, page, text, due_by, status[open|closed|dismissed], closed_by_doc, reason)`. These are captured during M1 extraction; the owner's closures are events.
+- **Locations.** Every record table above, `record_med_mentions`, `hypothesis_evidence` and `exclusions` carry `line` and `line_end` (1-based, inclusive) beside `page`. Rows of a `text` or `tabular` document cite lines and no page, FHIR rows neither, page-based rows a page and no line, and `line_end` comes only with `line` and never below it (§6.4).
 - **`issues`**`(issue_id, profile_id, title, body_site, onset, status)`
 - **`issue_checkins`**`(id, issue_id, ts, severity_0_10, character, stiffness_min, triggers, relief, function_note, treatment, source)`
 - **`biometrics_daily`**`(profile_id, date, source, metric, value, unit, source_file)`, with primary key `(profile_id, date, source, metric)`. A view picks the preferred source for each metric, so Garmin and Google Health aren't counted twice. The owner picks that source per metric on the page; the other source's value is kept and shown where the two differ by more than a set gap, and nothing is averaged (owner, 4 Dec 2026).
@@ -433,8 +435,8 @@ A live SQLite file in a synced folder risks torn writes and conflict copies. So 
 #### 5.3 Possible diagnoses (Decision 2)
 - **`differential_runs`**`(run_id, profile_id, issue_id, ts, model, prompt_version, context_hash)`, mirrored from `differentials/<run_id>.json`; `rebuild` reads the files.
 - **`hypotheses`**`(hyp_id, run_id, profile_id, issue_id?, label, icd10?, status[proposed|considering|ruled_out_owner|ruled_out_clinical|confirmed|dismissed], rationale, confirm_or_refute_by)`. Status changes are events, made on the page.
-- **`hypothesis_evidence`**`(id, hyp_id, direction[for|against], kind[lab|symptom|imaging|regimen|pgx|genome|wearable|literature|owner_statement], ref_table, ref_id, doc_id?, page?, pmid?, note)`. Evidence without a source is rejected.
-- **`exclusions`**`(excl_id, profile_id, issue_id?, scope[hypothesis|condition|allergen|drug|category], match_label, match_code?, reason, basis[test_result|clinician_statement|owner_experience], doc_id?, page?, stated_at, active)`, made on the page.
+- **`hypothesis_evidence`**`(id, hyp_id, direction[for|against], kind[lab|symptom|imaging|regimen|pgx|genome|wearable|literature|owner_statement], ref_table, ref_id, doc_id?, page?, line?, line_end?, pmid?, note)`. Evidence without a source is rejected.
+- **`exclusions`**`(excl_id, profile_id, issue_id?, scope[hypothesis|condition|allergen|drug|category], match_label, match_code?, reason, basis[test_result|clinician_statement|owner_experience], doc_id?, page?, line?, line_end?, stated_at, active)`, made on the page.
   - With `issue_id` empty, it is a durable negative for the whole profile, used by every issue.
   - With an `issue_id`, it is a dismissal for that issue only.
   - The page shows the two separately.
@@ -523,6 +525,7 @@ A live SQLite file in a synced folder risks torn writes and conflict copies. So 
   - every field is confirmed against the image;
   - disagreements are highlighted;
   - poor pages are extracted twice.
+- **M1.4 Machine-readable records (§6.4):** CSV and TSV lab exports read through a mapping file, with no model; Markdown and plain text structured by Gemini from the text alone; both cite lines instead of pages. HTML and DOCX follow only if the inventory counts any.
 - **Sizing (about 100–200 pages):**
   - one document per screen, keyboard-driven and resumable, with no job system;
   - review works on either machine;
@@ -651,6 +654,7 @@ Wearables and trackers beyond Garmin (Google Health, Whoop, Mira and the like) c
 - **A mapping file per source and profile,** `mappings/sources/<profile>/<source>.toml`:
   - the wide layout (one row per day, a column per metric) names the date column and its format, and each metric's column and unit;
   - the long layout (one reading per row) names the date, metric, value and unit columns. An export the owner reshapes by hand uses it;
+  - the labs layout (one lab result per row) reads a lab export in a raw root into `lab_results` (§6.4);
   - `per_day` (`first`, `last`, `min`, `max` or `mean`) is for a source with several readings in a day. Without it, a second reading on one day is an error;
   - the date is taken as printed and cut to its day, with no time-zone conversion. For readings that cross midnight (sleep, recovery), the mapping names the column that holds the day the owner wants.
 - **A dropped file is matched to its mapping by its header row,** never by its file name: a CSV in `inbox/` whose header holds every column one mapping names is imported with it. A file that matches no mapping, or more than one (both profiles on the same platform, say), stays in `inbox/`; the page lists it with its header row, and the owner assigns it there.
@@ -661,8 +665,52 @@ Wearables and trackers beyond Garmin (Google Health, Whoop, Mira and the like) c
   - archives the file to `imports/<profile>/<source>/<yyyy-mm-dd>-<sha8>/`, so the same file twice adds nothing. Where two exports of one source hold the same day, the later import wins, ordered by an `import_order` counter in each import folder, as Garmin and Genome do, so `rebuild` stays deterministic.
 - **Two sources for one metric** follow the preferred-source rule (§5.1).
 - **A vendor's composite score** (recovery, strain, readiness) may be mapped, as a metric named for the vendor. It is charted, but `context` doesn't offer it as a measurement, because its formula is the vendor's.
-- **Agents propose, the owner confirms.** `diagnoser source headers` prints the header rows of the unmatched files in `inbox/`, numbered and through `redact()`, never file names or values. `diagnoser source propose` appends a proposed mapping as an event; the owner confirms it on the page, and the page writes the file.
+- **Agents propose, the owner confirms.** `diagnoser source headers` prints, numbered, the header row of each unmatched file in `inbox/` and of each unmatched lab table in a raw root (by `doc_id`): only a line shaped like a header, each cell through `for_agents`, never file names or values (§6.4). `diagnoser source propose` appends a proposed mapping as an event; the owner confirms it on the page, and the page writes the file.
 - **No code per platform.** Garmin's importer stays, because its export is a zip of several JSON files. Google Health's wearable data (M2c) is the first mapping file. The importer reads a CSV dropped in `inbox/`, not an archive: where a platform exports a zip (Google Takeout, say), the owner takes the CSV out of it and drops that. Files only: live sync stays out of v1.
+
+#### 6.4 Machine-readable records (M1.4; agreed 4 Dec 2026)
+Records that already come machine-readable (lab exports, Markdown notes and the like) come in as they are, never printed to PDF and scanned. The design was agreed with Antigravity over agent-bridge on 4 Dec 2026, and the owner answered its questions the same day.
+- **Formats.**
+  - CSV and TSV: read through a mapping file, with no model (route A).
+  - Markdown (`.md`, `.markdown`) and plain text (`.txt`): structured by Gemini from the text alone, with no image (route B).
+  - HTML (`.html`, `.htm`) and DOCX: route B after a converter from the standard library, each built only if the inventory counts such files. Until then they stay `other`, so raw tags never reach Gemini.
+  - Not in v1: XLSX and XLS (save as "CSV UTF-8" from Excel), JSON that isn't FHIR, C-CDA XML, single FHIR resources and NDJSON, RTF, ODT and Pages. A `.txt` that holds a table goes through route B unless renamed `.tsv`.
+- **Where they enter** (owner, 4 Dec 2026): the raw roots, through `inventory`, like PDFs; nothing is moved. `inbox/` stays for §6.3's wearable and tracker files, and a lab table dropped there is listed with "put it in a records folder". Before the first `extract`, the owner excludes files that aren't records (a README, a to-do list) with `[inventory] exclude`.
+- **Route A, a lab table.** A third mapping layout, `labs`, beside §6.3's wide and long ones, in the same `mappings/sources/<profile>/<source>.toml`, confirmed the same way after a preview of its first 10 parsed rows beside their cells.
+  - It names the test, value and collection-date columns, which are required, and optionally the unit, range (or low and high), flag, specimen and LOINC columns; plus `delimiter`, `decimal`, `date_format` (two-digit years refused), `encoding`, `footer_lines` and a constant `vendor`.
+  - A file is matched by its header row, the first of its first 20 lines that holds every named column, and only against the mappings of its own profile. Lines above the header (often a patient banner) and columns the mapping doesn't name are never stored or shown.
+  - Numbers are parsed by the mapping's `decimal`, which takes the other mark only as three-digit grouping; any other value with digits is `value_not_a_number` and kept as text.
+  - One `lab_results` row per line, citing that line. The document is `source_kind=tabular`, `doc_type=lab_export`, dated by its latest collection day, with `mapping` and an `extractor_version` that names the mapping file's hash. A missing column, bytes that don't decode, a row of the wrong width or an unreadable date refuses the whole file.
+  - Review (owner, 4 Dec 2026): every file is staged. The first file under a new or changed mapping, any file where a check fired, and any reopened document get the full screen: a read-only table with each row's line, its checks and a drop box, since a wrong value means a wrong mapping, fixed there and re-extracted. One input per row keeps a cumulative export of thousands of rows under the page's limit of 20,000 form fields. Other files get a spot check of 10 rows sampled by hash. Nothing is verified without the owner's click.
+- **Route B, text.** A versioned converter gives the document's text, and its numbered lines go to Gemini as text only. Listed identities are masked line by line first: names of two words or more, addresses, emails, and identifiers and phones of six characters or more, never a single-word name. A second schema, `TextExtraction`, cites `line` and `line_end` in place of `page`, under its own prompt version, and the cache key adds the converter version. Then the digital-PDF path: identity rows blanked, the checks, staging, and review beside the numbered text. A text over 3,000 lines or 300 KB is skipped with "split it".
+- **Who wrote a text document** (owner, 4 Dec 2026). The review screen asks for every text document, with nothing selected, "written by a clinic or lab" (`provider`) or "written by me" (`self`), and won't verify without a choice; a saved draft keeps it.
+  - `self` makes each of the document's allergies `basis=self`. `provider` keeps the basis the owner picked, except that a `self` left by an earlier "me" goes back to `clinician`.
+  - Agents see the field through `doc` and `query`, and `context` marks the rows that come from the owner's notes.
+  - Lab values found only in the owner's notes go into the trends and the brief, marked as the owner's: "your note" in the chart's hover text, with a hollow point; beside the citation in the brief; and on the appended page's stamp. The wording is the owner's.
+- **Checks.**
+  - Route A: the refusals above, `value_not_a_number`, `flag_disagrees` and `out_of_range`, a collection day in the future or before the birth year, `identity_in_row`, and a file decoded as Windows-1252. Any of them sends the file to the full screen.
+  - Route B reads each row's cited lines as one run of words, with Markdown's marks removed and dates never taken as results. The test name must be there, and the value must be the first result after it (`value_not_next_to_name`), not a reference bound and not from another line. When the lines print no range, the row's own `ref_range` gives the bounds, and a value equal to one of them that appears only once is flagged; a value without digits must follow its name. A free-text item needs 80% of its words on its lines. Lines holding a number that no row cites are listed. There is no second reading: every value is checked against the exact text.
+- **De-dup** follows §5.1: a mapped table ranks below FHIR, the lab's own coded export, and a text document ranks with the summaries whatever its `doc_type`, because its format can't say whether a lab wrote it. Rows of both round as printed, as a PDF's do. A cumulative export repeats earlier rows, hence §5.1's join within one mapping for rows the LOINC grouping doesn't cover.
+- **Lines instead of pages.**
+  - Rows of `text` and `tabular` documents cite `line`/`line_end` (§5.1), and every screen uses one label for a row's place ("page 3", "lines 12-14").
+  - The review screen shows the numbered text or the table, rendered per request from the raw file after the hash check, with a banner instead of the source if the file is missing or changed.
+  - Differential evidence and exclusions may cite lines, checked against `documents.lines`.
+  - The brief cites lines under one label per document and appends the cited lines, rendered as text or as a table of the mapped columns, never the raw cells, on as many pages as they need.
+- **Privacy.**
+  - `source headers` prints, for each unmatched file in `inbox/` and each unmatched table in a raw root (by `doc_id`), only the first line shaped like a header: at least three cells hold letters and the rest are empty or punctuation; no cell is long or only digits; `survivors` flags no cell and not the cells joined; and the next two non-blank lines have the same width and each holds a digit. Each cell goes through `for_agents`. A file with no such line prints "no header found".
+  - Encodings: a BOM decides, else strict UTF-8, else Windows-1252 with a check on the review screen; never `errors="replace"`. Text is made NFC and its line breaks LF before lines are counted.
+  - The HTML and DOCX converters fetch nothing; DOCX is read with a bounded read, and no external entity is resolved.
+  - `.docx`, `.xlsx`, `.xls`, `.rtf` and `.odt` join the pre-commit hook's data extensions.
+  - `extract` prints counts per route and skip reasons, never file names or line contents.
+- **Steps, one PR each:**
+  1. S1, the inventory: the new formats become documents, and every format is counted.
+  2. S2a, line storage; S2b, line citations on the screens, in differentials and in the brief.
+  3. S3, Markdown and text, with "who wrote it".
+  4. S4, mapped lab tables, with §6.3's mapping core.
+  5. S5, de-dup.
+  6. S6, HTML, and S7, DOCX, each only if S1 counts such files.
+
+  Running `extract` on real text or tables waits for the owner.
 
 ### 7. Tests (synthetic fixtures only; no real data in the repo; run on Windows)
 - **Fixtures:**
@@ -724,7 +772,7 @@ Wearables and trackers beyond Garmin (Google Health, Whoop, Mira and the like) c
 - **Leaks:**
   - run against the fixtures, no agent-callable command prints a planted string in stdout or stderr;
   - the CLI has no owner-only actions (a test checks the subcommands against an allowlist);
-  - the read commands refuse to run on a machine where the settings gate isn't confirmed.
+  - every agent command but `doctor`, read or write, refuses to run on a machine where the settings gate isn't confirmed.
 - **The page:**
   - requests without the cookie are refused;
   - a token works once and expires;
@@ -751,6 +799,16 @@ Wearables and trackers beyond Garmin (Google Health, Whoop, Mira and the like) c
   - a later export wins a day an earlier one held, and the preferred-source view picks one of two sources;
   - `source headers` prints no file name and no value;
   - `source propose` writes only an event, checked against a schema, never a mapping file, and a proposed mapping imports nothing until the owner confirms it on the page.
+- **Machine-readable records (§6.4), on synthetic CSVs and texts generated in code:**
+  - the inventory makes `.csv`, `.tsv`, `.md`, `.markdown` and `.txt` files documents, leaves HTML and DOCX `other`, and counts every format with no file name;
+  - a lab CSV with a BOM, `;` and decimal commas, and a TSV in Windows-1252, import with their mappings; each refusal stages nothing; a planted banner above the header and an unnamed "patient name" column never reach staging, the page or the output;
+  - a later file under a confirmed mapping with no checks gets the spot check, a reopened one the full screen, and a 5,000-row file verifies within the 20,000-field form limit;
+  - a Markdown note reaches Gemini as text, with no image and no planted multi-word name; two values swapped on a line or across lines, a date, an earlier value or a bound read as the result, and a paraphrase are caught; the cache is reused until the prompt or converter version changes;
+  - a text row with a `page`, a PDF row with a `line`, and a `line_end` without `line` or below it each fail; existing row keys don't change; a verified FHIR document still loads;
+  - the brief cites text and table rows and appends their rendered lines; `record-differential` refuses lines outside the document;
+  - verify refuses a text document with no "who wrote it"; "me" makes each allergy `self`, and a `test` basis survives "a clinic or lab"; a draft keeps the choice; a lab value from the owner's note is in the trend and in the brief, marked as the owner's;
+  - the same draw in a vendor PDF, FHIR and a mapped CSV is counted once, with the PDF canonical; two cumulative CSVs of one source join an uncoded result; rows of two sources with the same strings don't join;
+  - `extract`, `source headers` and `source propose` print no planted string and no file name; `source headers` on a file with a banner prints only the header row.
 - **Share check:**
   - a planted identifier is found in the archive;
   - a planted identifier found only in an old commit is listed under history;
@@ -868,7 +926,7 @@ Wearables and trackers beyond Garmin (Google Health, Whoop, Mira and the like) c
 1. M0 on the desktop.
 2. M0 on the laptop, when the owner adds it and BitLocker is on.
 3. M1.0 and the OCR benchmark.
-4. M1.1–M1.3.
+4. M1.1–M1.3, then M1.4 (§6.4), planned 4 Dec 2026.
 5. M2a.
 6. M2b.
 7. M3, possible diagnoses.
