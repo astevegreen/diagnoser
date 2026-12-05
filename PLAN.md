@@ -391,7 +391,7 @@ A live SQLite file in a synced folder risks torn writes and conflict copies. So 
 - **`follow_ups`**`(id, doc_id, page, text, due_by, status[open|closed|dismissed], closed_by_doc, reason)`. These are captured during M1 extraction; the owner's closures are events.
 - **`issues`**`(issue_id, profile_id, title, body_site, onset, status)`
 - **`issue_checkins`**`(id, issue_id, ts, severity_0_10, character, stiffness_min, triggers, relief, function_note, treatment, source)`
-- **`biometrics_daily`**`(profile_id, date, source, metric, value, unit, source_file)`, with primary key `(profile_id, date, source, metric)`. A view picks the preferred source for each metric, so Garmin and Google Health aren't counted twice.
+- **`biometrics_daily`**`(profile_id, date, source, metric, value, unit, source_file)`, with primary key `(profile_id, date, source, metric)`. A view picks the preferred source for each metric, so Garmin and Google Health aren't counted twice. The owner picks that source per metric on the page; the other source's value is kept and shown where the two differ by more than a set gap, and nothing is averaged (owner, 4 Dec 2026).
 - **Genome (Decision 10).** Structured TSV and JSON files are imported directly; Markdown and PDF reports are kept as reference documents (`source_kind=genome`).
   - `genome_findings(id, profile_id, report_doc_id, category, gene, variant, rsid?, genotype, genome_build?, clinical_significance?, interpretation, evidence_level, report_version?)`. The columns are final only after M1.0 reads the file headers.
   - `pgx_phenotypes(profile_id, gene, diplotype, phenotype, source)`.
