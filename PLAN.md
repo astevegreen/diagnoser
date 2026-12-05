@@ -300,7 +300,7 @@ A live SQLite file in a synced folder risks torn writes and conflict copies. So 
   - Before any agent reads health data on a machine, the owner confirms on the page that two settings are off:
     - Claude's model-training setting (claude.ai/settings/data-privacy-controls). The owner is on Pro, a consumer plan, so it applies.
     - Antigravity's Settings → Account → Enable Telemetry.
-  - Until then, `query`, `doc`, `context`, `label`, `brief show`, `source headers` and `source propose` refuse to run on that machine.
+  - Until then, every agent command in the two lists above except `doctor` refuses to run on that machine: the read commands, and the write commands too, since each reads the cache or real files to check what it writes.
   - Facts:
     - On a consumer plan, Claude trains on Claude Code data while that setting is on. Retention is 5 years with it on, 30 days with it off.
     - Enable Telemetry shares interaction logs "to improve models". It is always off for business accounts.
@@ -681,7 +681,7 @@ Records that already come machine-readable (lab exports, Markdown notes and the 
   - A file is matched by its header row, the first of its first 20 lines that holds every named column, and only against the mappings of its own profile. Lines above the header (often a patient banner) and columns the mapping doesn't name are never stored or shown.
   - Numbers are parsed by the mapping's `decimal`, which takes the other mark only as three-digit grouping; any other value with digits is `value_not_a_number` and kept as text.
   - One `lab_results` row per line, citing that line. The document is `source_kind=tabular`, `doc_type=lab_export`, dated by its latest collection day, with `mapping` and an `extractor_version` that names the mapping file's hash. A missing column, bytes that don't decode, a row of the wrong width or an unreadable date refuses the whole file.
-  - Review (owner, 4 Dec 2026): every file is staged. The first file under a new or changed mapping, any file where a check fired, and any reopened document get the full screen: a read-only table with each row's line, its checks and a drop box, since a wrong value means a wrong mapping, fixed there and re-extracted. Other files get a spot check of 10 rows sampled by hash. Nothing is verified without the owner's click.
+  - Review (owner, 4 Dec 2026): every file is staged. The first file under a new or changed mapping, any file where a check fired, and any reopened document get the full screen: a read-only table with each row's line, its checks and a drop box, since a wrong value means a wrong mapping, fixed there and re-extracted. One input per row keeps a cumulative export of thousands of rows under the page's limit of 20,000 form fields. Other files get a spot check of 10 rows sampled by hash. Nothing is verified without the owner's click.
 - **Route B, text.** A versioned converter gives the document's text, and its numbered lines go to Gemini as text only. Listed identities are masked line by line first: names of two words or more, addresses, emails, and identifiers and phones of six characters or more, never a single-word name. A second schema, `TextExtraction`, cites `line` and `line_end` in place of `page`, under its own prompt version, and the cache key adds the converter version. Then the digital-PDF path: identity rows blanked, the checks, staging, and review beside the numbered text. A text over 3,000 lines or 300 KB is skipped with "split it".
 - **Who wrote a text document** (owner, 4 Dec 2026). The review screen asks for every text document, with nothing selected, "written by a clinic or lab" (`provider`) or "written by me" (`self`), and won't verify without a choice; a saved draft keeps it.
   - `self` makes each of the document's allergies `basis=self`. `provider` keeps the basis the owner picked, except that a `self` left by an earlier "me" goes back to `clinician`.
@@ -689,7 +689,8 @@ Records that already come machine-readable (lab exports, Markdown notes and the 
   - Lab values found only in the owner's notes go into the trends and the brief, marked as the owner's: "your note" in the chart's hover text, with a hollow point; beside the citation in the brief; and on the appended page's stamp. The wording is the owner's.
 - **Checks.**
   - Route A: the refusals above, `value_not_a_number`, `flag_disagrees` and `out_of_range`, a collection day in the future or before the birth year, `identity_in_row`, and a file decoded as Windows-1252. Any of them sends the file to the full screen.
-  - Route B reads each row's cited lines as one run of words, with Markdown's marks removed and dates never taken as results. The test name must be there, and the value must be the first result after it (`value_not_next_to_name`), not a reference bound and not from another line; a value without digits must follow its name. A free-text item needs 80% of its words on its lines. Lines holding a number that no row cites are listed. There is no second reading: every value is checked against the exact text.
+  - Route B reads each row's cited lines as one run of words, with Markdown's marks removed and dates never taken as results. The test name must be there, and the value must be the first result after it (`value_not_next_to_name`), not a reference bound and not from another line. When the lines print no range, the row's own `ref_range` gives the bounds, and a value equal to one of them that appears only once is flagged; a value without digits must follow its name. A free-text item needs 80% of its words on its lines. Lines holding a number that no row cites are listed. There is no second reading: every value is checked against the exact text.
+- **De-dup** follows §5.1: a mapped table ranks below FHIR, the lab's own coded export, and a text document ranks with the summaries whatever its `doc_type`, because its format can't say whether a lab wrote it. Rows of both round as printed, as a PDF's do. A cumulative export repeats earlier rows, hence §5.1's join within one mapping for rows the LOINC grouping doesn't cover.
 - **Lines instead of pages.**
   - Rows of `text` and `tabular` documents cite `line`/`line_end` (§5.1), and every screen uses one label for a row's place ("page 3", "lines 12-14").
   - The review screen shows the numbered text or the table, rendered per request from the raw file after the hash check, with a banner instead of the source if the file is missing or changed.
@@ -771,7 +772,7 @@ Records that already come machine-readable (lab exports, Markdown notes and the 
 - **Leaks:**
   - run against the fixtures, no agent-callable command prints a planted string in stdout or stderr;
   - the CLI has no owner-only actions (a test checks the subcommands against an allowlist);
-  - the read commands refuse to run on a machine where the settings gate isn't confirmed.
+  - every agent command but `doctor`, read or write, refuses to run on a machine where the settings gate isn't confirmed.
 - **The page:**
   - requests without the cookie are refused;
   - a token works once and expires;
@@ -801,7 +802,7 @@ Records that already come machine-readable (lab exports, Markdown notes and the 
 - **Machine-readable records (§6.4), on synthetic CSVs and texts generated in code:**
   - the inventory makes `.csv`, `.tsv`, `.md`, `.markdown` and `.txt` files documents, leaves HTML and DOCX `other`, and counts every format with no file name;
   - a lab CSV with a BOM, `;` and decimal commas, and a TSV in Windows-1252, import with their mappings; each refusal stages nothing; a planted banner above the header and an unnamed "patient name" column never reach staging, the page or the output;
-  - a later file under a confirmed mapping with no checks gets the spot check, a reopened one the full screen, and a 5,000-row file verifies within the form limit;
+  - a later file under a confirmed mapping with no checks gets the spot check, a reopened one the full screen, and a 5,000-row file verifies within the 20,000-field form limit;
   - a Markdown note reaches Gemini as text, with no image and no planted multi-word name; two values swapped on a line or across lines, a date, an earlier value or a bound read as the result, and a paraphrase are caught; the cache is reused until the prompt or converter version changes;
   - a text row with a `page`, a PDF row with a `line`, and a `line_end` without `line` or below it each fail; existing row keys don't change; a verified FHIR document still loads;
   - the brief cites text and table rows and appends their rendered lines; `record-differential` refuses lines outside the document;
