@@ -230,14 +230,14 @@ A live SQLite file in a synced folder risks torn writes and conflict copies. So 
 | `…/verified/<profile>/<doc_id>.json` (+ `.md`) | **Source of truth** after review. Written atomically, with `revision` and `machine`. | verification | through `diagnoser` only |
 | `…/events/<profile>/<yyyy-mm>/<machine>-<yyyy-mm-dd>.jsonl` | Everything typed by hand: check-ins, medication-log entries, list confirmations, exclusions, hypothesis status, reconciliation answers, red-flag acknowledgements, follow-up closures, de-dup overrides, agents' proposals. Append-only; each machine writes only its own files. | the page, importers, the propose commands (proposals only) | through `diagnoser` only |
 | `…/differentials/<profile>/<run_id>.json` | One immutable file per run: metadata, the pseudonymized context bundle, the model's output, the validation result, hypotheses and evidence. Written atomically before the database. | `record-differential` | through `diagnoser` only |
-| `…/imports/<profile>/<source>/<yyyy-mm-dd>-<sha8>/` and `…/imports/phone/<yyyy-mm>/` | Garmin, Google Health and Genome files; archived phone JSON | `diagnoser import` | denied |
+| `…/imports/<profile>/<source>/<yyyy-mm-dd>-<sha8>/` and `…/imports/phone/<yyyy-mm>/` | Garmin, Google Health and Genome files, and other sources' CSVs (§6.3); archived phone JSON | `diagnoser import` | denied |
 | `…/inbox/` | The drop zone: phone JSON in `phone/`, `form_choices.json`, the Form's response Sheet (a `.gsheet` pointer, not row data), new exports | the phones, the owner, the tool | denied |
 | `…/exports/<profile>/<yyyy-mm-dd>-<kind>/` | Rendered briefs, plus their input JSON (selected items, drafted questions) | the brief | `brief show` only (pseudonymized) |
-| `…/mappings/` | Owner-confirmed LOINC mappings and phone aliases | the page (agents propose) | through `diagnoser` only |
+| `…/mappings/` | Owner-confirmed LOINC mappings, phone aliases and source mapping files (§6.3) | the page (agents propose) | through `diagnoser` only |
 | `…/refcache/` | openFDA, RxNav, DSLD and PubMed responses (re-fetchable) | the reference fetchers | through `diagnoser` only |
 | `…/locks/` | An advisory `verify.lock` | verification | — |
 | App-data folder | `health.sqlite`, the cache. `rebuild` recreates it deterministically, with no network calls, from verified, events, differentials, imports, mappings and the repo's seed tables. RxCUIs are resolved when an entry is written, and stored with it. Also `edge-profile/`, the page's dedicated browser profile, which holds its session cookie. | `rebuild`, `serve` | **denied**; read-only through `diagnoser query` only |
-| Repo `C:\Antigravity\Diagnoser` | Code, the Apps Script source, `LICENSE` (AGPL-3.0), and generic seed tables: LOINC seed, unit table, red-flag rules, drug-signal table, CPIC table. Planning docs (`PLAN.md`, `docs/plans/`, `docs/owner/`) are `export-ignore`. **No personal data in what is shared, and no owner paths, IDs or keys in code** (owner, 3c). Synced by git through a private GitHub repo (owner, 29 Nov 2026). | developers | read |
+| Repo `C:\Antigravity\Diagnoser` | Code, the Apps Script source, `LICENSE` (AGPL-3.0), and generic seed tables: LOINC seed, unit table, red-flag rules, drug-signal table, CPIC table, biometric metric table (§6.3). Planning docs (`PLAN.md`, `docs/plans/`, `docs/owner/`) are `export-ignore`. **No personal data in what is shared, and no owner paths, IDs or keys in code** (owner, 3c). Synced by git through a private GitHub repo (owner, 29 Nov 2026). | developers | read |
 | `.local/` (git-ignored) | `machine.toml`: data root, raw-root mount paths, machine ID, `portable`, the Genome reports folder where present, the agent-data-settings confirmation. `serve.lock`: port and PID, no secret. `logs/`: full tracebacks. | the owner, the page, the tool | denied |
 
 **Rules:**
@@ -249,7 +249,7 @@ A live SQLite file in a synced folder risks torn writes and conflict copies. So 
   - `differentials/`: `<run_id>.json`;
   - `imports/`: `<profile>/<source>/<yyyy-mm-dd>-<sha8>/` and `phone/<yyyy-mm>/`;
   - `exports/`: `<profile>/<yyyy-mm-dd>-<kind>/`;
-  - `mappings/`: `loinc_map.json`, `aliases.json` (fixed in M0);
+  - `mappings/`: `loinc_map.json`, `aliases.json` (fixed in M0), and `sources/<profile>/<source>.toml` (§6.3);
   - `inbox/`: `phone/<response_id>.json`, `form_choices.json` and the response Sheet's `.gsheet`. Anything else there is an import candidate;
   - `locks/`: `*.lock`;
   - `refcache/`: `<source>/<sha>.json`. A mismatch here only warns, because it can be re-fetched.
@@ -279,8 +279,8 @@ A live SQLite file in a synced folder risks torn writes and conflict copies. So 
 
 #### 4.5 Agent guards: guardrails against accidental reads, not a security boundary
 - **Agents touch Diagnoser data only through `diagnoser` subcommands:**
-  - read: `query`, `doc`, `context`, `label`, `brief show`, `doctor`;
-  - write: `record-differential`; `map propose` and `regimen propose`, proposals the owner confirms on the page; `brief questions`, which writes drafts.
+  - read: `query`, `doc`, `context`, `label`, `brief show`, `doctor`, `source headers`;
+  - write: `record-differential`; `map propose`, `regimen propose` and `source propose`, proposals the owner confirms on the page; `brief questions`, which writes drafts.
 
   Every write is checked against a schema. `query` opens SQLite read-only (`mode=ro`) and runs the SQL on an in-memory copy of the listed tables and views it names, with left-out columns empty and text scrubbed; an authorizer that allows only reads of those is a second layer.
 - **Owner-only actions are on the token-protected page or the Form, never in the CLI.** An agent can pass any flag and run any subcommand, so anything that records the owner's own statement or lifts a gate has no CLI form. That covers:
@@ -551,7 +551,7 @@ A live SQLite file in a synced folder risks torn writes and conflict copies. So 
   - red flags;
   - the Garmin import: weekly volume, distance and pace from activities first, then HRV and load if the export has them;
   - the issue timeline: severity, load, the medication strip, and markers for labs and imaging.
-- **M2c:** Google Health wearable data once its format is known, and Genome reports beyond PGx.
+- **M2c:** the general importer for other health-data sources (§6.3), with Google Health's wearable data, once its format is known, as its first mapping file; and Genome reports beyond PGx.
 
 **M3: possible diagnoses (Decision 2; before the brief, owner 1b).**
 - §5.3 in full, including the page for "ruled out, because…", "considering" and red-flag acknowledgement.
@@ -645,6 +645,25 @@ A live SQLite file in a synced folder risks torn writes and conflict copies. So 
   - the OLDCARTS state machine.
 - **Other:** SNOMED, local inference, PDF redaction, and the README's full pseudonymized pipeline (owner, 2a).
 
+#### 6.3 Other health-data sources: one importer, a mapping file per source (owner, 4 Dec 2026)
+Wearables and trackers beyond Garmin (Google Health, Whoop, Mira and the like) come in through one general importer, never code for each platform. The structure is the owner's job: each source gets a short mapping file, written once and confirmed on the page.
+- **The metric table,** a seed table in the repo: each metric's name, its standard unit and the units it converts from (`weight` in kg, `resting_hr` in bpm, `hrv_rmssd` in ms, `sleep_min`, a hormone reading). Adding a metric is a one-line change with a test.
+- **A mapping file per source and profile,** `mappings/sources/<profile>/<source>.toml`:
+  - the wide layout (one row per day, a column per metric) names the date column and its format, and each metric's column and unit;
+  - the long layout (one reading per row) names the date, metric, value and unit columns. An export the owner reshapes by hand uses it;
+  - `per_day` (`first`, `last`, `min`, `max` or `mean`) is for a source with several readings in a day. Without it, a second reading on one day is an error;
+  - the date is taken as printed and cut to its day, with no time-zone conversion. For readings that cross midnight (sleep, recovery), the mapping names the column that holds the day the owner wants.
+- **A dropped file is matched to its mapping by its header row,** never by its file name: a CSV in `inbox/` whose header holds every column one mapping names is imported with it. A file that matches no mapping, or more than one (both profiles on the same platform, say), stays in `inbox/`; the page lists it with its header row, and the owner assigns it there.
+- **The import:**
+  - reads only the columns the mapping names, never account names or emails;
+  - converts units through the metric table, and writes `biometrics_daily` rows under the mapping's `source`;
+  - refuses the whole file, printing counts, on an unknown metric or unit, an unreadable date, a value that isn't a number, or two readings on one day without `per_day`. Nothing is half-imported;
+  - archives the file to `imports/<profile>/<source>/<yyyy-mm-dd>-<sha8>/`, so the same file twice adds nothing. Where two exports of one source hold the same day, the later import wins.
+- **Two sources for one metric** follow the preferred-source rule (§5.1).
+- **A vendor's composite score** (recovery, strain, readiness) may be mapped, as a metric named for the vendor. It is charted, but `context` doesn't offer it as a measurement, because its formula is the vendor's.
+- **Agents propose, the owner confirms.** `diagnoser source headers` prints the header rows of the unmatched files in `inbox/`, numbered and through `redact()`, never file names or values. `diagnoser source propose` appends a proposed mapping as an event; the owner confirms it on the page, and the page writes the file.
+- **No code per platform.** Garmin's importer stays, because its export is a zip of several JSON files. Google Health's wearable data (M2c) is the first mapping file. Files only: live sync stays out of v1.
+
 ### 7. Tests (synthetic fixtures only; no real data in the repo; run on Windows)
 - **Fixtures:**
   - a fake patient with planted names, former names, old addresses, a second MRN, and SSN-shaped strings;
@@ -724,6 +743,13 @@ A live SQLite file in a synced folder risks torn writes and conflict copies. So 
   - an unknown responder is quarantined;
   - the spouse's email can't log for the owner's profile;
   - aliases resolve, and anything unmatched is queued.
+- **Other health-data sources (§6.3), on synthetic CSVs:**
+  - a wide and a long file import, with unit conversion through the metric table;
+  - each refusal (unknown metric or unit, unreadable date, a non-number, two readings in a day without `per_day`) leaves no rows;
+  - a file matching no mapping or two stays in `inbox/`;
+  - columns the mapping doesn't name are never read;
+  - a later export wins a day an earlier one held, and the preferred-source view picks one of two sources;
+  - `source headers` prints no file name and no value.
 - **Share check:**
   - a planted identifier is found in the archive;
   - a planted identifier found only in an old commit is listed under history;

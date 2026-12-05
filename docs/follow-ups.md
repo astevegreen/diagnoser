@@ -63,6 +63,12 @@ Decided 1 Dec 2026, the owner: "I approve all the recommendations from the decis
 - [x] **Units on the Garmin page** (#79). Decided 2 Dec 2026 (approved recommendation): km and min/km, since the files are metric. The page already shows them.
 - [ ] **Units against IU** (medical). Reconciliation lists "10 units" against "10 IU" as a mismatch to answer. Options: 1. the owner names the ingredients for which the two are the same; 2. keep listing them (the default now). No recommendation: it is medical.
 
+### From the 4 Dec 2026 design talk
+
+- [x] **Other health-data sources** (Whoop, Mira, Google Health and the like). Decided 4 Dec 2026: one general importer, with a mapping file per source that the owner writes once and confirms on the page, and no code per platform. Written into PLAN §6.3 and M2c; built with M2c, when a second wearable source is first needed.
+- [ ] **Which metrics go in the metric table** (PLAN §6.3), and their standard units, when the first mapping file is written. Options: 1. only what the first source's mapping needs, adding more as each source arrives (recommended: no metric nobody imports); 2. a broad list up front.
+- [ ] **Apple Health** (asked 4 Dec 2026, not answered). Its `export.xml` isn't a CSV, and its clinical records are single FHIR resources the FHIR import skips. Options: 1. not for now: export PDFs from the portals instead (recommended); 2. add it to the backlog, starting with the layout of one real export.
+
 ## Shared tooling (chore/shared-tooling, 29 Nov 2026)
 
 What `.worktreeinclude` and the settings do, from the claude-code-guide answer (code.claude.com/docs/en/worktrees, 29 Nov 2026):
