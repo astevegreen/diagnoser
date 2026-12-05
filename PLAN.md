@@ -705,7 +705,7 @@ Records that already come machine-readable (lab exports, Markdown notes and the 
 - **Steps, one PR each:**
   1. S1, the inventory: the new formats become documents, and every format is counted.
   2. S2a, line storage; S2b, line citations on the screens, in differentials and in the brief.
-  3. S3, Markdown and text, with "who wrote it".
+  3. S3, Markdown and text, with "who wrote it": S3a, the extraction route (numbered lines, masking, `TextExtraction`, the checks, staging; a text document stays staged); S3b, the review screen with the numbered text and "who wrote it", and the markings for agents, trends and the brief.
   4. S4, mapped lab tables, with §6.3's mapping core.
   5. S5, de-dup.
   6. S6, HTML, and S7, DOCX, each only if S1 counts such files.

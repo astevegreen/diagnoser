@@ -1,0 +1,301 @@
+"""`extract` on Markdown and plain text, route B of PLAN §6.4 (step S3a).
+
+Every note here is written by the test into a raw root; the transcriber is a
+fake keyed by file hash. The checks run against the note's own lines.
+"""
+
+import json
+from types import SimpleNamespace
+
+import pytest
+
+from diagnoser import contract, extract, inventory, review, textdoc
+from diagnoser.contract import TEXT_PROMPT_VERSION, TextExtraction, validate_text
+from diagnoser.errors import UserError
+from diagnoser.fixtures import ADDRESS, EMAIL, MRN, OWNER, PHONE
+from diagnoser.inventory import sha256_file
+from diagnoser.transcribe import FakeTranscriber, GeminiTranscriber, TranscribeRequest
+
+# Pinned like the PDF contract (tests/test_contract.py): change the text prompt or schema, bump TEXT_PROMPT_VERSION.
+PINNED = {"text-1": "864463abf4c8b351de8c40c81700f8b46fbc0e919249284917e191073c84ab2b"}
+
+NOTE = "\n".join([
+    "# Visit summary",  # 1
+    f"Patient: {OWNER}, {ADDRESS}, phone {PHONE}, {MRN}",  # 2
+    "Quillon came in on 2025-03-14.",  # 3: a single-word name, never masked
+    "",  # 4
+    "| Test | Result | Range |",  # 5
+    "|---|---|---|",  # 6
+    "| **Hemoglobin A1c** | 5.4 % | (4.0-5.6) |",  # 7
+    "| TSH | 2.1 mIU/L | 0.4-4.0 |",  # 8
+    "- LDL cholesterol: 112 mg/dL H",  # 9
+    "Urine protein: negative",  # 10
+    "Allergy: penicillin, causes hives.",  # 11
+    "Ferritin",  # 12
+    "38 ng/mL",  # 13
+    "Weight 82 kg.",  # 14: a number no row cites
+]) + "\n"
+
+ROWS = {
+    "doc_type": "visit_note",
+    "doc_date": "2025-03-14",
+    "lab_results": [
+        {"line": 7, "analyte": "Hemoglobin A1c", "value": "5.4", "unit": "%", "ref_range": "4.0-5.6"},
+        {"line": 8, "analyte": "TSH", "value": "2.1", "unit": "mIU/L", "ref_range": "0.4-4.0"},
+        {"line": 9, "analyte": "LDL cholesterol", "value": "112", "unit": "mg/dL", "flag": "H"},
+        {"line": 10, "analyte": "Urine protein", "value": "negative"},
+        {"line": 12, "line_end": 13, "analyte": "Ferritin", "value": "38", "unit": "ng/mL"},
+    ],
+    "allergies": [{"line": 11, "substance": "penicillin", "reaction": "hives"}],
+}
+
+
+@pytest.fixture
+def note(fx):
+    """A note in raw root pa1, inventoried."""
+    path = fx.cfg.raw_roots["pa1"] / "notes" / "visit.md"
+    path.parent.mkdir()
+    path.write_text(NOTE, encoding="utf-8", newline="\n")
+    inventory.write(fx.cfg, inventory.scan(fx.cfg).inventory)
+    return SimpleNamespace(fx=fx, path=path, sha=sha256_file(path), doc_id=sha256_file(path)[:16])
+
+
+def _run(n, reply=ROWS, model="fake"):
+    fake = FakeTranscriber({n.sha: reply}, model=model)
+    return extract.run_extract(n.fx.cfg, fake, [n.doc_id]), fake
+
+
+def _staged(n):
+    return json.loads((n.fx.data_root / "staging" / "pa" / f"{n.doc_id}.json").read_text(encoding="utf-8"))
+
+
+def _kinds(n):
+    return sorted((c["table"], c["index"], c["kind"]) for c in _staged(n)["checks"])
+
+
+def test_the_text_contract_is_pinned_to_its_version():
+    assert PINNED.get(TEXT_PROMPT_VERSION) == contract.text_contract_hash(), "bump TEXT_PROMPT_VERSION and re-pin"
+
+
+def test_text_rows_cite_lines_and_never_a_page():
+    ok = validate_text(ROWS)
+    assert ok.lab_results[4].line_end == 13
+    for bad in ({"page": 1, "analyte": "x", "value": "1"}, {"line": 0, "analyte": "x", "value": "1"}):
+        with pytest.raises(UserError, match="text extraction contract"):
+            validate_text({"doc_type": "x", "lab_results": [bad]})
+
+
+def test_a_note_is_staged_with_its_rows_citing_lines(note):
+    rep, fake = _run(note)
+    assert (rep.staged, rep.skipped) == (1, {}), rep.problems
+    s = _staged(note)
+    rec = s["record"]
+    assert rec["source_kind"] == "text" and rec["lines"] == 14 and "pages" not in rec
+    assert rec["extractor_version"] == "text-1+text-1+fake"
+    assert s["converter"] == "text-1" and s["encoding"] == "utf-8"
+    a1c, tsh, ldl, protein, ferritin = rec["lab_results"]
+    assert (a1c["line"], a1c["value_num"], a1c["ref_low"], a1c["ref_high"]) == (7, 5.4, 4.0, 5.6)
+    assert "line_end" not in a1c and "page" not in a1c
+    assert (ferritin["line"], ferritin["line_end"]) == (12, 13)
+    assert protein["value_text"] == "negative"
+    assert rec["allergies"] == [{"line": 11, "substance": "penicillin", "reaction": "hives", "basis": "clinician"}]
+    assert s["checks"] == [] and s["uncited_lines"] == [14]
+    assert rep.uncited_lines == 1 and "1 line(s) of text documents" in "\n".join(extract.summary(rep))
+    from diagnoser.records import check_document
+
+    check_document(note.doc_id, rec)
+
+
+def test_the_listed_identities_are_masked_before_the_text_is_sent(note):
+    _, fake = _run(note)
+    (call,) = fake.calls
+    assert call.pages == () and call.prompt_version == "text-1" and call.converter == "text-1"
+    sent = call.text
+    for listed in (OWNER, ADDRESS, PHONE, MRN):
+        assert listed not in sent
+    assert "2: Patient: [redacted], [redacted], phone [redacted], [redacted]" in sent
+    assert "3: Quillon came in on 2025-03-14." in sent  # a single-word name stays: it would mask ordinary words
+    assert sent.splitlines()[6] == "7: | **Hemoglobin A1c** | 5.4 % | (4.0-5.6) |"
+
+
+def test_short_identifiers_and_single_word_names_are_not_masked(tmp_path):
+    path = tmp_path / "identities.json"
+    person = {"names": ["Quillon Testperson", "Quillon"], "identifiers": ["12345", "ZXQ900417"], "phones": ["0142"]}
+    path.write_text(json.dumps({"profiles": {"pa": person}}), encoding="utf-8")
+    masker = textdoc.Masker.from_identities(path)
+    assert masker("A1c 12345, 0142 for Quillon Testperson (ZXQ900417); Quillon") == "A1c 12345, 0142 for [redacted] [redacted]); Quillon"  # the pattern takes an opening bracket, as the scrubber does
+
+
+def test_the_cache_holds_until_the_converter_changes(note, monkeypatch):
+    _run(note)
+    rep, fake = _run(note)
+    assert rep.cached == 1 and fake.calls == []
+    monkeypatch.setattr(textdoc, "CONVERTER_VERSION", "text-2")
+    rep, fake = _run(note)
+    assert rep.cached == 0 and len(fake.calls) == 1
+    assert _staged(note)["transcripts"]["main"]["converter"] == "text-2"
+
+
+@pytest.mark.parametrize(
+    ("change", "expected"),
+    [
+        (lambda r: r["lab_results"][1].update(value="4.0"), ("lab_results", 1, "value_is_ref_bound")),
+        (lambda r: r["lab_results"][1].update(value="5.4"), ("lab_results", 1, "value_from_other_line")),
+        (lambda r: r["lab_results"][1].update(value="7.7"), ("lab_results", 1, "value_not_next_to_name")),
+        (lambda r: r["lab_results"][1].update(analyte="Free T4"), ("lab_results", 1, "test_name_not_on_lines")),
+        (lambda r: r["lab_results"][3].update(value="positive"), ("lab_results", 3, "value_not_next_to_name")),
+        (lambda r: r["lab_results"][4].update(line_end=None), ("lab_results", 4, "value_from_other_line")),
+        (lambda r: r["lab_results"][1].update(line=40), ("lab_results", 1, "line_not_in_document")),
+        (lambda r: r["allergies"][0].update(reaction="anaphylaxis and swelling"), ("allergies", 0, "text_not_on_lines")),
+    ],
+)
+def test_the_checks_catch_misreads(note, change, expected):
+    reply = json.loads(json.dumps(ROWS))
+    change(reply)
+    rep, _ = _run(note, reply)
+    assert rep.staged == 1, rep.problems
+    assert expected in _kinds(note)
+    assert all("line" in c for c in _staged(note)["checks"])
+
+
+def test_a_bound_from_the_rows_own_range_is_flagged_when_the_lines_print_none(note):
+    reply = json.loads(json.dumps(ROWS))
+    reply["lab_results"][2].update(value="112", ref_range="<112")  # line 9 prints no range
+    _run(note, reply)
+    assert ("lab_results", 2, "value_is_ref_bound") in _kinds(note)
+
+
+def test_flags_are_checked_against_the_ranges(note):
+    reply = json.loads(json.dumps(ROWS))
+    reply["lab_results"][0]["flag"] = "H"  # 5.4 in 4.0-5.6
+    _run(note, reply)
+    assert ("lab_results", 0, "flag_disagrees") in _kinds(note)
+
+
+def test_a_date_is_never_taken_as_a_result():
+    rows = {"lab_results": [{"line": 1, "analyte": "A1c", "value": "5.4"}]}
+    found, uncited = textdoc.check_text(rows, ["A1c 03/14/2025 5.4", "Seen 2025-03-14"])
+    assert found == [] and uncited == []
+
+
+def test_an_identity_in_a_lab_row_is_blanked_and_flagged(note):
+    reply = json.loads(json.dumps(ROWS))
+    reply["lab_results"][1]["specimen"] = "serum"
+    reply["lab_results"][1]["analyte"] = f"TSH {MRN}"
+    rep, _ = _run(note, reply)
+    assert rep.staged == 1, rep.problems
+    row = _staged(note)["record"]["lab_results"][1]
+    assert "analyte_raw" not in row and row["line"] == 8
+    assert ("lab_results", 1, "identity_in_row") in _kinds(note)
+
+
+def test_a_long_text_is_skipped_with_split_it(note, monkeypatch):
+    monkeypatch.setattr(textdoc, "MAX_LINES", 10)
+    rep, fake = _run(note)
+    assert rep.staged == 0 and fake.calls == []
+    assert list(rep.skipped) == ["over 10 lines or 300 KB; split it"]
+
+
+def test_a_windows_1252_note_is_read_and_counted(fx):
+    path = fx.cfg.raw_roots["pa1"] / "old note.txt"
+    path.write_bytes("Café visit\nTSH 2.1\n".encode("cp1252"))
+    inventory.write(fx.cfg, inventory.scan(fx.cfg).inventory)
+    sha = sha256_file(path)
+    reply = {"doc_type": "visit_note", "lab_results": [{"line": 2, "analyte": "TSH", "value": "2.1"}]}
+    rep = extract.run_extract(fx.cfg, FakeTranscriber({sha: reply}), [sha[:16]])
+    assert rep.staged == 1, rep.problems
+    assert rep.checks == {"decoded_as_windows_1252": 1}
+    s = json.loads((fx.data_root / "staging" / "pa" / f"{sha[:16]}.json").read_text(encoding="utf-8"))
+    assert s["encoding"] == "cp1252"
+
+
+def test_a_table_still_waits_for_its_importer(fx):
+    path = fx.cfg.raw_roots["pa1"] / "export.csv"
+    path.write_text("test,result\nTSH,2.1\n", encoding="utf-8")
+    inventory.write(fx.cfg, inventory.scan(fx.cfg).inventory)
+    rep = extract.run_extract(fx.cfg, FakeTranscriber({}), [sha256_file(path)[:16]])
+    assert rep.skipped == {"a table; its importer isn't built yet (M1.4)": 1}
+
+
+def test_a_staged_text_document_waits_for_its_review_screen(note):
+    _run(note)
+    screen = review.screen(note.fx.data_root, "pa", note.doc_id)
+    assert screen["page_images"] is False
+    with pytest.raises(UserError, match="S3b"):
+        review.verify(note.fx.data_root, "pa", note.doc_id, {}, "desktop")
+    assert not (note.fx.data_root / "verified" / "pa" / f"{note.doc_id}.json").exists()
+
+
+def test_gemini_gets_the_numbered_lines_alone_under_the_text_schema():
+    class Models:
+        calls = []
+
+        def generate_content(self, **kwargs):
+            self.calls.append(kwargs)
+            return SimpleNamespace(text=json.dumps(ROWS))
+
+    models = Models()
+    req = TranscribeRequest("ab" * 32, (), prompt_version="text-1", text="1: TSH 2.1", converter="text-1")
+    out = GeminiTranscriber(model="gemini-test", client=SimpleNamespace(models=models)).transcribe(req)
+    assert out == ROWS
+    (call,) = models.calls
+    assert call["config"].response_schema is TextExtraction and call["config"].tools is None
+    assert call["config"].system_instruction == contract.TEXT_PROMPT
+    (part,) = call["contents"]
+    assert part.inline_data is None and part.text.endswith("1: TSH 2.1")
+    with pytest.raises(UserError, match="prompt"):
+        GeminiTranscriber(client=SimpleNamespace(models=models)).transcribe(
+            TranscribeRequest("ab" * 32, (), prompt_version="extract-2", text="1: x")
+        )
+
+
+def test_a_listed_email_is_masked(fx):
+    masker = textdoc.Masker.from_identities(fx.files["identities"])
+    assert masker(f"Reply to {EMAIL} please") == "Reply to [redacted] please"
+
+
+def test_a_text_over_the_byte_limit_is_skipped(note, monkeypatch):
+    monkeypatch.setattr(textdoc, "MAX_BYTES", 100)
+    rep, fake = _run(note)
+    assert rep.staged == 0 and fake.calls == []
+    assert list(rep.skipped) == ["over 3,000 lines or 0 KB; split it"]
+
+
+def test_two_values_swapped_on_one_line_are_caught():
+    rows = {"lab_results": [{"line": 1, "analyte": "AST", "value": "44"}, {"line": 1, "analyte": "ALT", "value": "31"}]}
+    found, _ = textdoc.check_text(rows, ["AST 31 U/L, ALT 44 U/L"])
+    assert sorted((c.index, c.kind) for c in found) == [(0, "value_not_next_to_name"), (1, "value_not_next_to_name")]
+
+
+def test_a_date_read_as_a_value_is_flagged():
+    rows = {"lab_results": [{"line": 1, "analyte": "A1c", "value": "2025-03-14"}]}
+    found, _ = textdoc.check_text(rows, ["A1c 2025-03-14 5.4"])
+    assert [c.kind for c in found] == ["value_not_next_to_name"]
+
+
+def test_ranges_and_titers_are_not_dates():
+    rows = {"lab_results": [{"line": 1, "analyte": "Cholesterol", "value": "200", "ref_range": "0.0-200"},
+                            {"line": 2, "analyte": "ANA titer", "value": "1:40"}]}
+    found, uncited = textdoc.check_text(rows, ["Cholesterol 200 (0.0-200)", "ANA titer 1:40", "Repeat titer 1:80"])
+    assert found == [] and uncited == [3]
+
+
+def test_crlf_and_decomposed_text_keep_the_inventorys_line_numbers(fx):
+    path = fx.cfg.raw_roots["pa1"] / "windows note.txt"
+    cr, lf = chr(13), chr(10)
+    path.write_bytes(f"Cafe{chr(0x301)} visit{cr}{lf}{cr}{lf}TSH 2.1{cr}Weight 82{cr}{lf}".encode("utf-8"))
+    entries = inventory.scan(fx.cfg).inventory
+    inventory.write(fx.cfg, entries)
+    sha = sha256_file(path)
+    assert entries.entries[sha[:16]].lines == 4
+    lines, _ = textdoc.read_lines(path)
+    assert lines == ["Café visit", "", "TSH 2.1", "Weight 82"]
+    reply = {"doc_type": "visit_note", "lab_results": [{"line": 3, "analyte": "TSH", "value": "2.1"}]}
+    rep = extract.run_extract(fx.cfg, FakeTranscriber({sha: reply}), [sha[:16]])
+    assert rep.staged == 1 and rep.uncited_lines == 1, rep.problems
+    assert "By route: 0 PDF or image, 1 Markdown or text." in "\n".join(extract.summary(rep))
+
+
+def test_a_text_documents_page_image_is_refused(note):
+    with pytest.raises(UserError, match="lines, not pages"):
+        review.page_png(note.fx.cfg, note.doc_id, 1)

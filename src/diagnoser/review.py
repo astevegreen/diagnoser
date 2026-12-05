@@ -64,6 +64,7 @@ from diagnoser import rowkey
 from diagnoser.errors import UserError
 from diagnoser.events import append as append_event
 from diagnoser.layout import DOC_ID, PROFILE
+from diagnoser.pages import LINE_KINDS
 from diagnoser.paths import atomic_write_text
 from diagnoser.place import place
 from diagnoser.records import check_document
@@ -219,7 +220,8 @@ def screen(root: Path, profile: str, doc_id: str, typed: dict[str, str] | None =
         "profile": profile, "doc_id": doc_id,
         "doc": {f: draft.get(f, str(rec.get(f) or "")) for f in DOC_FIELDS},
         "source_kind": rec.get("source_kind"), "quality": rec.get("quality"), "pages": rec.get("pages") or 1,
-        "page_images": rec.get("source_kind") != "fhir",  # a FHIR export has no pages to render
+        # A FHIR export has no pages to render; a text or table has lines, shown from S3b on (PLAN §6.4).
+        "page_images": rec.get("source_kind") not in ("fhir", *LINE_KINDS),
         "labs": labs,
         "first_check": next((lab["i"] for lab in labs if lab["checks"]), None),
         "flagged": sum(1 for lab in labs if lab["checks"]) + sum(1 for g in others for r in g["rows"] if r["checks"]),
@@ -482,6 +484,9 @@ def verify(root: Path, profile: str, doc_id: str, form: dict[str, str], machine:
         raise UserError(f"document {doc_id} is already verified")
     else:
         revision, current = 1, None
+    if staging.get("record", {}).get("source_kind") in LINE_KINDS:
+        # Its screen shows the numbered text and asks who wrote it (PLAN §6.4); until then it stays staged.
+        raise UserError(f"document {doc_id} is a text or table; its review screen isn't built yet (M1.4 S3b)")
     rec = verified_record(staging, form, machine, now, revision)
     check_document(doc_id, rec)
     scrub = Scrubber.from_identities(root / "private" / "identities.json")
@@ -599,6 +604,8 @@ def page_png(cfg, doc_id: str, page: int) -> bytes:
     from diagnoser.inventory import Inventory, sha256_file
 
     entry = Inventory.load_or_empty(cfg.data_root / "private" / "inventory.json").entries.get(doc_id)
+    if entry is not None and entry.kind in LINE_KINDS:
+        raise UserError(f"document {doc_id} has lines, not pages")
     base = cfg.raw_roots.get(entry.root) if entry else None
     path = locate(base, entry.path) if base else None
     if path is None or sha256_file(path) != entry.sha256:
