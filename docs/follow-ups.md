@@ -70,6 +70,10 @@ Decided 1 Dec 2026, the owner: "I approve all the recommendations from the decis
 - [ ] **Apple Health** (asked 4 Dec 2026, not answered). Its `export.xml` isn't a CSV, and its clinical records are single FHIR resources the FHIR import skips. Options: 1. not for now: export PDFs from the portals instead (recommended); 2. add it to the backlog, starting with the layout of one real export.
 - [x] **Machine-readable records** (lab CSVs and TSVs, Markdown and plain-text notes; HTML and DOCX later). Decided 4 Dec 2026: they come in as they are, never printed to PDF and scanned; the plan was agreed with Antigravity over agent-bridge. The owner's answers: they go in the raw roots; a mapped lab table gets the full review for the first file under a new or changed mapping, for any file where a check fired and for any reopened document, and a 10-row spot check otherwise; each text document is marked written by a clinic or lab, or by the owner; and lab values found only in the owner's notes go into the trends and the brief, marked as the owner's (medical, the owner's call). Written into PLAN §6.4 and M1.4; built in its steps S1 to S7.
 
+### Pipeline speedups (4 Dec 2026)
+
+- [x] **Docs-only fast path in CI** (item H of the merge-latency report; the owner approved "A-F and H"). A pull request that changes only notes (Markdown or text under `docs/`, or Markdown at the root, apart from CLAUDE.md, AGENTS.md and docs that a test reads) skips pytest and the tool tests. The data path guard still runs on every change, and pushes to main run everything. Landed in #118; this entry was the proof PR.
+
 ## Shared tooling (chore/shared-tooling, 29 Nov 2026)
 
 What `.worktreeinclude` and the settings do, from the claude-code-guide answer (code.claude.com/docs/en/worktrees, 29 Nov 2026):
