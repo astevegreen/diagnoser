@@ -49,7 +49,7 @@ from diagnoser.inventory import Inventory, profile_of, root_owners, sha256_file
 from diagnoser import ocr
 from diagnoser.checks import _norm, _same_value
 from diagnoser.ocr import Word
-from diagnoser.pages import BLANK, DIGITAL, SCAN, SCAN_TEXT
+from diagnoser.pages import BLANK, DIGITAL, LINE_KINDS, SCAN, SCAN_TEXT
 from diagnoser.paths import atomic_write_text, nfc, rel_key
 from diagnoser.scrub import Scrubber
 from diagnoser.transcribe import PageInput, Transcriber, TranscribeRequest, transcribe_cached
@@ -334,6 +334,9 @@ def run_extract(cfg, transcriber: Transcriber, doc_ids: list[str] | None = None,
             continue
         if entry.missing or entry.problem or not entry.is_document:
             rep.skip(doc_id, "not a readable document")
+            continue
+        if entry.source_kind in LINE_KINDS:  # never sent to Gemini as pages (PLAN §6.4)
+            rep.skip(doc_id, "a table or text file; its importer isn't built yet (M1.4)")
             continue
         if entry.source_kind not in EXTRACTABLE:
             rep.skip(doc_id, "every page is blank" if entry.source_kind == BLANK else "pages not classified; run the inventory again")

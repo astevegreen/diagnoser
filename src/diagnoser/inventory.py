@@ -3,7 +3,8 @@
 Each document is keyed by `doc_id` (the first 16 hex digits of its SHA-256)
 and records its raw root token, its path relative to that root, the hash, and
 what M1.0 learns about it: kind and format, page count, and each page's kind
-(digital, scan, scan with a text layer, blank).
+(digital, scan, scan with a text layer, blank). A tabular or text document
+(PLAN §6.4) has a line count instead of pages.
 
 Rules (PLAN §4.4):
 - paths are relative to their raw root, use '/', and are NFC-normalized, and
@@ -38,7 +39,20 @@ from pathlib import Path
 from diagnoser.config import MachineConfig
 from diagnoser.errors import UserError
 from diagnoser.layout import OUR_TMP, check_layout, is_junk
-from diagnoser.pages import BLANK, CLASSIFIER_VERSION, DIGITAL, PAGE_KINDS, SCAN, SCAN_TEXT, classify_file, sniff, source_kind
+from diagnoser.pages import (
+    BLANK,
+    CLASSIFIER_VERSION,
+    DIGITAL,
+    DOCUMENT_KINDS,
+    LINE_KINDS,
+    PAGE_FILE_KINDS,
+    PAGE_KINDS,
+    SCAN,
+    SCAN_TEXT,
+    classify_file,
+    sniff,
+    source_kind,
+)
 from diagnoser.paths import atomic_write_text, is_within, nfc, rel_key
 
 VERSION = 2
@@ -65,11 +79,12 @@ class Entry:
     path: str
     sha256: str
     size: int | None = None
-    kind: str | None = None  # pdf, image or other
+    kind: str | None = None  # pdf, image, tabular, text or other
     format: str | None = None
     pages: int | None = None
     page_kinds: list[str] = field(default_factory=list)
     problem: str | None = None  # encrypted or unreadable
+    lines: int | None = None  # a tabular or text document's line count
     classifier: str | None = None
     copies: list[tuple[str, str]] = field(default_factory=list)
     profile: str | None = None  # the owner's choice on the page, for a mixed raw root
@@ -85,7 +100,7 @@ class Entry:
 
     @property
     def is_document(self) -> bool:
-        return self.kind in ("pdf", "image")
+        return self.kind in DOCUMENT_KINDS
 
     @classmethod
     def from_json(cls, doc_id: str, v: dict) -> "Entry":
@@ -100,6 +115,7 @@ class Entry:
             pages=v.get("pages"),
             page_kinds=list(v.get("page_kinds", [])),
             problem=v.get("problem"),
+            lines=v.get("lines"),
             classifier=v.get("classifier"),
             copies=sorted((c["root"], rel_key(c["path"])) for c in v.get("copies", [])),
             profile=v.get("profile"),
@@ -108,7 +124,7 @@ class Entry:
 
     def to_json(self) -> dict:
         out: dict = {"root": self.root, "path": self.path, "sha256": self.sha256}
-        for key in ("size", "kind", "format", "pages", "problem", "classifier", "profile"):
+        for key in ("size", "kind", "format", "pages", "problem", "lines", "classifier", "profile"):
             value = getattr(self, key)
             if value is not None:
                 out[key] = value
@@ -376,16 +392,21 @@ def scan(cfg: MachineConfig, *, classify: bool = True) -> ScanReport:
     if classify:
         for doc_id, hits in sorted(hits_by_doc.items()):
             e = entries[doc_id]
-            if e.classifier == CLASSIFIER_VERSION and e.kind is not None:
+            if e.kind is not None and e.classifier == CLASSIFIER_VERSION:
+                continue
+            if e.kind in PAGE_FILE_KINDS and e.classifier is not None:
+                # The new kinds change only what `other` files are, so a PDF or image is never read again.
+                e.classifier = CLASSIFIER_VERSION
                 continue
             try:
                 kind, fmt = sniff(hits[0].path)
             except OSError:
                 e.kind, e.format, e.problem = "other", "none", "unreadable"
+                e.pages, e.page_kinds, e.lines = None, [], None
             else:
                 info = classify_file(hits[0].path, kind, fmt)
-                e.kind, e.format, e.pages, e.page_kinds, e.problem = (
-                    info.kind, info.format, info.pages, info.page_kinds, info.problem,
+                e.kind, e.format, e.pages, e.page_kinds, e.problem, e.lines = (
+                    info.kind, info.format, info.pages, info.page_kinds, info.problem, info.lines,
                 )
             e.classifier = CLASSIFIER_VERSION
             rep.classified += 1
@@ -470,15 +491,20 @@ class Totals:
     documents: int = 0
     pages: int = 0
     by_kind: dict[str, int] = field(default_factory=lambda: {k: 0 for k in PAGE_KINDS})
+    lines: int = 0
     other_files: int = 0
     problems: dict[str, int] = field(default_factory=dict)
+    by_format: dict[str, int] = field(default_factory=dict)  # every file, documents and others, by format
 
     def add(self, e: Entry) -> None:
+        fmt = e.format or "none"
+        self.by_format[fmt] = self.by_format.get(fmt, 0) + 1
         if not e.is_document:
             self.other_files += 1
         else:
             self.documents += 1
             self.pages += e.pages or 0
+            self.lines += e.lines or 0
             for k in e.page_kinds:
                 self.by_kind[k] = self.by_kind.get(k, 0) + 1
         if e.problem:
@@ -486,10 +512,19 @@ class Totals:
 
     def line(self) -> str:
         kinds = ", ".join(f"{self.by_kind.get(k, 0)} {KIND_LABELS[k]}" for k in PAGE_KINDS)
-        text = f"{self.documents} document(s), {self.pages} page(s) ({kinds}); {self.other_files} other file(s)"
+        text = f"{self.documents} document(s), {self.pages} page(s) ({kinds})"
+        if self.lines:
+            text += f", {self.lines} line(s) of text and tables"
+        text += f"; {self.other_files} other file(s)"
         if self.problems:
             text += "; " + ", ".join(f"{n} {p}" for p, n in sorted(self.problems.items()))
+        if self.by_format:
+            text += "; by format: " + self.formats()
         return text
+
+    def formats(self) -> str:
+        """`3 csv, 12 pdf, 1 xml`: every format, `other` ones included, never a file name."""
+        return ", ".join(f"{n} {f}" for f, n in sorted(self.by_format.items()))
 
 
 UNASSIGNED = ""  # the totals key for documents with no profile yet
@@ -511,6 +546,8 @@ def needs_profile(inv: Inventory, owners: dict[str, list[str]]) -> list[Entry]:
 def kinds_brief(e: Entry) -> str:
     if not e.is_document:
         return e.format or "other"
+    if e.kind in LINE_KINDS:
+        return f"{e.format}, " + (f"{e.lines} line(s)" if e.lines is not None else "lines unknown")
     counts = {k: e.page_kinds.count(k) for k in PAGE_KINDS if k in e.page_kinds}
     pages = f"{e.pages} page(s)" if e.pages is not None else "pages unknown"
     kinds = ", ".join(f"{n} {KIND_LABELS[k]}" for k, n in counts.items())

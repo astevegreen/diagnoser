@@ -27,19 +27,21 @@
   {% endif %}
   <div class="scroll">
   <table>
-    <tr><th>Profile</th><th>Documents</th><th>Pages</th>{% for k, label in inv.kind_labels.items() %}<th>{{ label | capitalize }}</th>{% endfor %}<th>Other files</th><th>Problems</th></tr>
+    <tr><th>Profile</th><th>Documents</th><th>Pages</th>{% for k, label in inv.kind_labels.items() %}<th>{{ label | capitalize }}</th>{% endfor %}<th>Lines</th><th>Other files</th><th>Problems</th><th>By format</th></tr>
     {% for profile, t in inv.totals.items() %}
     <tr>
       <td>{% if profile %}<code>{{ profile }}</code> {{ inv.names.get(profile, "") }}{% else %}<strong>No profile yet</strong>{% endif %}</td>
       <td>{{ t.documents }}</td><td>{{ t.pages }}</td>
       {% for k in inv.kind_labels %}<td>{{ t.by_kind.get(k, 0) }}</td>{% endfor %}
+      <td>{{ t.lines }}</td>
       <td>{{ t.other_files }}</td>
       <td>{% for p, n in t.problems | dictsort %}{{ n }} {{ p }}{% if not loop.last %}, {% endif %}{% endfor %}</td>
+      <td>{{ t.formats() }}</td>
     </tr>
     {% endfor %}
   </table>
   </div>
-  <p class="muted">Digital pages go to the text-layer path (M1.2). Scans, including those with a text layer, go to the scan path (M1.3).</p>
+  <p class="muted">Digital pages go to the text-layer path (M1.2). Scans, including those with a text layer, go to the scan path (M1.3). Tables (CSV, TSV) and text (Markdown, plain text) count lines, not pages, and wait for their importer (M1.4); HTML and Word files stay other files until theirs exists.</p>
   {% endif %}
 </section>
 
