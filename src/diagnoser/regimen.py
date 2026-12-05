@@ -125,6 +125,8 @@ CREATE TABLE record_med_mentions (
     id INTEGER PRIMARY KEY,
     doc_id TEXT NOT NULL REFERENCES documents(doc_id),
     page INTEGER,
+    line INTEGER CHECK (line >= 1),
+    line_end INTEGER CHECK (line_end IS NULL OR (line IS NOT NULL AND line_end >= line)),
     doc_date TEXT,
     name_raw TEXT NOT NULL,
     rxcui TEXT,

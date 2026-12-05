@@ -110,6 +110,8 @@ CREATE TABLE hypothesis_evidence (
     ref_id TEXT,
     doc_id TEXT,
     page INTEGER,
+    line INTEGER CHECK (line >= 1),
+    line_end INTEGER CHECK (line_end IS NULL OR (line IS NOT NULL AND line_end >= line)),
     pmid TEXT,
     note TEXT,
     CHECK ((ref_table IS NOT NULL AND ref_id IS NOT NULL) OR pmid IS NOT NULL)
@@ -125,6 +127,8 @@ CREATE TABLE exclusions (
     basis TEXT NOT NULL CHECK (basis IN ({_in(BASES)})),
     doc_id TEXT,
     page INTEGER,
+    line INTEGER CHECK (line >= 1),
+    line_end INTEGER CHECK (line_end IS NULL OR (line IS NOT NULL AND line_end >= line)),
     stated_at TEXT NOT NULL,
     active INTEGER NOT NULL CHECK (active IN (0, 1)),
     PRIMARY KEY (profile_id, excl_id)
@@ -367,7 +371,11 @@ def apply(conn: sqlite3.Connection, root: Path, ids: dict[str, int]) -> dict[str
         insert_run(conn, pid, run, statuses)
     cols = ("excl_id", "profile", "issue_id", "scope", "match_label", "match_code", "reason", "basis", "doc_id", "page", "stated_at")
     for _, x in sorted(ledger.exclusions.items()):
-        conn.execute("INSERT INTO exclusions VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", (*(x[c] for c in cols), int(x["active"])))
+        conn.execute(  # `line` and `line_end` stay empty until the page and `record-differential` cite lines (M1.4 S2b)
+            "INSERT INTO exclusions (excl_id, profile_id, issue_id, scope, match_label, match_code, reason, basis, doc_id, page, stated_at, "
+            "active) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (*(x[c] for c in cols), int(x["active"])),
+        )
     (evidence,) = conn.execute("SELECT COUNT(*) FROM hypothesis_evidence").fetchone()
     return {"differential_runs": len(runs), "hypotheses": len(statuses), "hypothesis_evidence": evidence,
             "exclusions": len(ledger.exclusions), "differential_events_skipped": ledger.skipped}

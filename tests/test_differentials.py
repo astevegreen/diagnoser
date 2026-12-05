@@ -195,7 +195,7 @@ def test_an_exclusion_keeps_its_fields(fx):
     exclude(fx, code="Z00.0", doc_id=DOC, page=3, issue_id=ISSUE)
     row = dict(cache(fx)[0].execute("SELECT * FROM exclusions").fetchone())
     assert row == {"excl_id": "ex-00000001", "profile_id": 1, "issue_id": ISSUE, "scope": "condition", "match_label": "Synthetic condition one",
-                   "match_code": "Z00.0", "reason": "Tested.", "basis": "test_result", "doc_id": DOC, "page": 3,
+                   "match_code": "Z00.0", "reason": "Tested.", "basis": "test_result", "doc_id": DOC, "page": 3, "line": None, "line_end": None,
                    "stated_at": "2026-03-02T10:00:00Z", "active": 1}
 
 

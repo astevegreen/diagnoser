@@ -24,7 +24,7 @@ from diagnoser.paths import tmp_name
 from diagnoser.records import RECORD_COLUMNS, check_document, load_records
 from diagnoser.records import SCHEMA as RECORDS_SCHEMA
 
-SCHEMA_VERSION = "m3-rowkeys"
+SCHEMA_VERSION = "m1.4-lines"
 
 SCHEMA = """
 CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -46,6 +46,9 @@ CREATE TABLE documents (
     clinician TEXT,
     pages INTEGER,
     page_kinds TEXT,
+    lines INTEGER,
+    mapping TEXT,
+    authored_by TEXT CHECK (authored_by IN ('provider', 'self')),
     quality TEXT CHECK (quality IN ('good', 'poor')),
     status TEXT NOT NULL CHECK (status IN ('inventoried', 'missing', 'staged', 'verified', 'skipped')),
     verified_at TEXT,
@@ -70,10 +73,11 @@ CREATE TABLE events (
 # documents columns after doc_id and profile_id, in table order.
 DOC_COLUMNS = (
     "sha256", "root_token", "source_kind", "doc_type", "doc_date", "facility", "clinician", "pages", "page_kinds",
-    "quality", "status", "verified_at", "revision", "machine", "extractor_version",
+    "lines", "mapping", "authored_by", "quality", "status", "verified_at", "revision", "machine", "extractor_version",
 )
 # The fields a verified JSON sets on its document; the inventory's hash, root and page kinds stay.
-DOC_FIELDS = ("source_kind", "doc_type", "doc_date", "facility", "clinician", "pages", "quality", "verified_at", "revision", "machine", "extractor_version")
+DOC_FIELDS = (
+    "source_kind", "doc_type", "doc_date", "facility", "clinician", "pages", "lines", "mapping", "authored_by", "quality", "verified_at", "revision", "machine", "extractor_version")
 
 
 def _canon_json(obj) -> str:
@@ -102,6 +106,7 @@ def build(conn: sqlite3.Connection, root: Path) -> dict[str, int]:
             "root_token": e.root,
             "source_kind": e.source_kind,
             "pages": e.pages,
+            "lines": e.lines,
             "page_kinds": json.dumps(e.page_kinds) if e.page_kinds else None,
             "status": "missing" if e.missing else "inventoried",
         }
@@ -125,7 +130,7 @@ def build(conn: sqlite3.Connection, root: Path) -> dict[str, int]:
             v = json.loads(path.read_text(encoding="utf-8"))
         except json.JSONDecodeError:
             raise UserError(f"verified document {doc_id} isn't valid JSON") from None
-        check_document(doc_id, v)
+        check_document(doc_id, v, docs.get(doc_id))
         if doc_id in records:
             raise UserError(f"verified document {doc_id} is in more than one profile folder")
         records[doc_id] = v
