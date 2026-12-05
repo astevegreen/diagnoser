@@ -52,23 +52,23 @@ READABLE: dict[str, tuple[str, ...]] = {
     "profiles": ("profile_id", "token", "birth_year", "sex"),
     "documents": (
         "doc_id", "profile_id", "root_token", "source_kind", "doc_type", "doc_date", "pages", "page_kinds",
-        "quality", "status", "verified_at", "revision", "machine", "extractor_version",
+        "lines", "mapping", "authored_by", "quality", "status", "verified_at", "revision", "machine", "extractor_version",
     ),
     # Not `payload`: it holds the owner's typed text (reasons, notes) and fields such as a prescriber or a phone
     # response ID, which can name someone the identities file doesn't list, so the scrubber can't catch them.
     "events": ("id", "profile_id", "machine", "day", "seq", "event_id", "ts", "kind"),
     "lab_results": (
-        "id", "doc_id", "page", "collected_at", "vendor", "specimen", "fasting", "analyte_raw", "loinc", "comparator",
+        "id", "doc_id", "page", "line", "line_end", "collected_at", "vendor", "specimen", "fasting", "analyte_raw", "loinc", "comparator",
         "value_raw", "value_num", "value_text", "unit_raw", "value_std", "unit_std", "ref_low", "ref_high",
         "ref_low_std", "ref_high_std", "ref_text", "flag", "duplicate_of",
     ),
-    "conditions": ("id", "profile_id", "label", "icd10", "status", "onset", "doc_id", "page"),
-    "allergies": ("id", "profile_id", "substance", "rxcui", "reaction", "severity", "basis", "doc_id", "page"),
-    "imaging_studies": ("id", "doc_id", "page", "modality", "region", "impression", "incidental"),
-    "notes": ("doc_id", "page", "section", "text"),
+    "conditions": ("id", "profile_id", "label", "icd10", "status", "onset", "doc_id", "page", "line", "line_end"),
+    "allergies": ("id", "profile_id", "substance", "rxcui", "reaction", "severity", "basis", "doc_id", "page", "line", "line_end"),
+    "imaging_studies": ("id", "doc_id", "page", "line", "line_end", "modality", "region", "impression", "incidental"),
+    "notes": ("doc_id", "page", "line", "line_end", "section", "text"),
     # Not `reason`: rebuild copies it from the owner's typed closure reason, the same text as the event's payload.
-    "follow_ups": ("id", "doc_id", "page", "text", "due_by", "status", "closed_by_doc"),
-    "record_med_mentions": ("id", "doc_id", "page", "doc_date", "name_raw", "rxcui", "dose_raw", "sig_raw", "context"),
+    "follow_ups": ("id", "doc_id", "page", "line", "line_end", "text", "due_by", "status", "closed_by_doc"),
+    "record_med_mentions": ("id", "doc_id", "page", "line", "line_end", "doc_date", "name_raw", "rxcui", "dose_raw", "sig_raw", "context"),
     # The owner's own log: IDs, dates, numbers and closed vocabularies only. Not what the owner typed: an issue's
     # title, site and notes, a check-in's descriptions, a medication's name, form, site, reasons and notes, and the
     # prescriber. `frequency` can carry typed text (`text`), and `rxcui_ingredients` holds typed ingredient names. A

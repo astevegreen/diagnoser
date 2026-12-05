@@ -19,21 +19,27 @@ from __future__ import annotations
 import sqlite3
 
 from diagnoser.errors import UserError
+from diagnoser.pages import DIGITAL, LINE_KINDS, SCAN, SCAN_TEXT, TABULAR, TEXT
 from diagnoser.regimen import CONTEXTS
+
+# Documents whose rows cite a page; `blank` has no rows to cite.
+PAGED_KINDS = (DIGITAL, SCAN, SCAN_TEXT, "mixed")
+# Who wrote a text document (PLAN §6.4): a clinic or lab, or the owner.
+AUTHORS = ("provider", "self")
 
 # table -> the columns a verified JSON item may carry, in table order.
 RECORD_COLUMNS: dict[str, tuple[str, ...]] = {
     "lab_results": (
-        "page", "collected_at", "vendor", "specimen", "fasting", "analyte_raw", "loinc", "comparator",
+        "page", "line", "line_end", "collected_at", "vendor", "specimen", "fasting", "analyte_raw", "loinc", "comparator",
         "value_raw", "value_num", "value_text", "unit_raw", "value_std", "unit_std",
         "ref_low", "ref_high", "ref_low_std", "ref_high_std", "ref_text", "flag", "duplicate_of",
     ),
-    "conditions": ("label", "icd10", "status", "onset", "page"),
-    "allergies": ("substance", "rxcui", "reaction", "severity", "basis", "page"),
-    "imaging_studies": ("page", "modality", "region", "impression", "incidental"),
-    "notes": ("page", "section", "text"),
-    "follow_ups": ("page", "text", "due_by", "status", "closed_by_doc", "reason"),
-    "med_mentions": ("page", "name_raw", "rxcui", "dose_raw", "sig_raw", "context"),
+    "conditions": ("label", "icd10", "status", "onset", "page", "line", "line_end"),
+    "allergies": ("substance", "rxcui", "reaction", "severity", "basis", "page", "line", "line_end"),
+    "imaging_studies": ("page", "line", "line_end", "modality", "region", "impression", "incidental"),
+    "notes": ("page", "line", "line_end", "section", "text"),
+    "follow_ups": ("page", "line", "line_end", "text", "due_by", "status", "closed_by_doc", "reason"),
+    "med_mentions": ("page", "line", "line_end", "name_raw", "rxcui", "dose_raw", "sig_raw", "context"),
 }
 # A JSON list whose table has another name; its table is created with the regimen tables (regimen.py).
 TABLE_NAMES = {"med_mentions": "record_med_mentions"}
@@ -42,8 +48,8 @@ PROFILE_TABLES = ("conditions", "allergies")
 
 # The document fields a verified JSON may carry beside the record lists.
 DOCUMENT_KEYS = (
-    "doc_id", "source_kind", "doc_type", "doc_date", "facility", "clinician", "pages", "quality",
-    "revision", "machine", "extractor_version", "verified_at",
+    "doc_id", "source_kind", "doc_type", "doc_date", "facility", "clinician", "pages", "lines", "mapping", "authored_by",
+    "quality", "revision", "machine", "extractor_version", "verified_at",
 )
 
 SCHEMA = """
@@ -51,6 +57,8 @@ CREATE TABLE lab_results (
     id INTEGER PRIMARY KEY,
     doc_id TEXT NOT NULL REFERENCES documents(doc_id),
     page INTEGER,
+    line INTEGER CHECK (line >= 1),
+    line_end INTEGER CHECK (line_end IS NULL OR (line IS NOT NULL AND line_end >= line)),
     collected_at TEXT,
     vendor TEXT,
     specimen TEXT,
@@ -80,7 +88,9 @@ CREATE TABLE conditions (
     status TEXT,
     onset TEXT,
     doc_id TEXT REFERENCES documents(doc_id),
-    page INTEGER
+    page INTEGER,
+    line INTEGER CHECK (line >= 1),
+    line_end INTEGER CHECK (line_end IS NULL OR (line IS NOT NULL AND line_end >= line))
 );
 CREATE TABLE allergies (
     id INTEGER PRIMARY KEY,
@@ -91,12 +101,16 @@ CREATE TABLE allergies (
     severity TEXT,
     basis TEXT CHECK (basis IN ('test', 'clinician', 'self')),
     doc_id TEXT REFERENCES documents(doc_id),
-    page INTEGER
+    page INTEGER,
+    line INTEGER CHECK (line >= 1),
+    line_end INTEGER CHECK (line_end IS NULL OR (line IS NOT NULL AND line_end >= line))
 );
 CREATE TABLE imaging_studies (
     id INTEGER PRIMARY KEY,
     doc_id TEXT NOT NULL REFERENCES documents(doc_id),
     page INTEGER,
+    line INTEGER CHECK (line >= 1),
+    line_end INTEGER CHECK (line_end IS NULL OR (line IS NOT NULL AND line_end >= line)),
     modality TEXT,
     region TEXT,
     impression TEXT,
@@ -105,6 +119,8 @@ CREATE TABLE imaging_studies (
 CREATE TABLE notes (
     doc_id TEXT NOT NULL REFERENCES documents(doc_id),
     page INTEGER,
+    line INTEGER CHECK (line >= 1),
+    line_end INTEGER CHECK (line_end IS NULL OR (line IS NOT NULL AND line_end >= line)),
     section TEXT,
     text TEXT NOT NULL
 );
@@ -112,6 +128,8 @@ CREATE TABLE follow_ups (
     id INTEGER PRIMARY KEY,
     doc_id TEXT NOT NULL REFERENCES documents(doc_id),
     page INTEGER,
+    line INTEGER CHECK (line >= 1),
+    line_end INTEGER CHECK (line_end IS NULL OR (line IS NOT NULL AND line_end >= line)),
     text TEXT NOT NULL,
     due_by TEXT,
     status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'closed', 'dismissed')),
@@ -146,6 +164,13 @@ def check_document(doc_id: str, v: dict) -> None:
         raise UserError(f"verified document {doc_id}: `quality` isn't one of {', '.join(QUALITY)}")
     if v.get("doc_id") not in (None, doc_id):
         raise UserError(f"verified document {doc_id} names a different doc_id inside")
+    kind = v.get("source_kind")
+    if v.get("lines") is not None and not _count(v["lines"], 0):
+        raise UserError(f"verified document {doc_id}: `lines` isn't a whole number of 0 or more")
+    if v.get("authored_by") is not None and (kind != TEXT or v["authored_by"] not in AUTHORS):
+        raise UserError(f"verified document {doc_id}: `authored_by` is for a text document and is one of {', '.join(AUTHORS)}")
+    if v.get("mapping") is not None and (kind != TABULAR or not isinstance(v["mapping"], str) or not v["mapping"]):
+        raise UserError(f"verified document {doc_id}: `mapping` is for a tabular document and names its mapping")
     for table, cols in RECORD_COLUMNS.items():
         items = v.get(table, [])
         if not isinstance(items, list):
@@ -164,6 +189,30 @@ def check_document(doc_id: str, v: dict) -> None:
             need = _REQUIRED.get(table)
             if need and item.get(need) in (None, ""):
                 raise UserError(f"verified document {doc_id}: {table} item {n} has no `{need}`")
+            _check_place(doc_id, kind, v.get("lines"), f"{table} item {n}", item)
+
+
+def _count(value, least: int) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool) and value >= least
+
+
+def _check_place(doc_id: str, kind, lines, at: str, item: dict) -> None:
+    """A row's place (PLAN §5.1): a text or tabular document's rows cite lines and no page, a PDF's rows a page and
+    no line, FHIR rows no line; `line_end` comes only with `line` and never below it, nor past the document's lines."""
+    page, line, end = item.get("page"), item.get("line"), item.get("line_end")
+    for key, value in (("page", page), ("line", line), ("line_end", end)):
+        if value is not None and not _count(value, 1):
+            raise UserError(f"verified document {doc_id}: {at} `{key}` isn't a whole number of 1 or more")
+    if end is not None and (line is None or end < line):
+        raise UserError(f"verified document {doc_id}: {at} has a `line_end` without a `line` or below it")
+    if kind in LINE_KINDS and page is not None:
+        raise UserError(f"verified document {doc_id}: {at} cites a page in a {kind} document, which has lines")
+    if kind in PAGED_KINDS and line is not None:
+        raise UserError(f"verified document {doc_id}: {at} cites a line in a {kind} document, which has pages")
+    if kind == "fhir" and line is not None:  # FHIR rows cite neither; a page is still accepted, as it was before lines
+        raise UserError(f"verified document {doc_id}: {at} cites a line in a FHIR document, which has none")
+    if lines is not None and line is not None and max(line, end or line) > lines:
+        raise UserError(f"verified document {doc_id}: {at} cites a line past the document's {lines}")
 
 
 def load_records(conn: sqlite3.Connection, doc_id: str, profile_id: int | None, v: dict) -> dict[str, int]:
