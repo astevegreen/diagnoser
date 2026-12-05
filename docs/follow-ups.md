@@ -68,6 +68,7 @@ Decided 1 Dec 2026, the owner: "I approve all the recommendations from the decis
 - [x] **Other health-data sources** (Whoop, Mira, Google Health and the like). Decided 4 Dec 2026: one general importer, with a mapping file per source that the owner writes once and confirms on the page, and no code per platform. Written into PLAN §6.3 and M2c; built with M2c, when a second wearable source is first needed.
 - [ ] **Which metrics go in the metric table** (PLAN §6.3), and their standard units, when the first mapping file is written. Options: 1. only what the first source's mapping needs, adding more as each source arrives (recommended: no metric nobody imports); 2. a broad list up front.
 - [ ] **Apple Health** (asked 4 Dec 2026, not answered). Its `export.xml` isn't a CSV, and its clinical records are single FHIR resources the FHIR import skips. Options: 1. not for now: export PDFs from the portals instead (recommended); 2. add it to the backlog, starting with the layout of one real export.
+- [x] **Machine-readable records** (lab CSVs and TSVs, Markdown and plain-text notes; HTML and DOCX later). Decided 4 Dec 2026: they come in as they are, never printed to PDF and scanned; the plan was agreed with Antigravity over agent-bridge. The owner's answers: they go in the raw roots; a mapped lab table gets the full review for the first file under a mapping and for any file where a check fired, a 10-row spot check otherwise; each text document is marked written by a clinic or lab, or by the owner; and lab values found only in the owner's notes go into the trends and the brief, marked as the owner's (medical, the owner's call). Written into PLAN §6.4 and M1.4; built in its steps S1 to S7.
 
 ## Shared tooling (chore/shared-tooling, 29 Nov 2026)
 
@@ -229,3 +230,10 @@ What `.worktreeinclude` and the settings do, from the claude-code-guide answer (
 - [ ] **Two signal tables:** a differential reads `signals.TABLE`; the strip's highlight reads `trends.SIGNALS`. Both are empty; the owner's table should fill one, and the other read it.
 - [ ] **`brief show` can still print** a name in neither file, a short name without its middle initial, and a date like `04 17 79` (#75).
 - [ ] **The slow tests left alone** (#99): real Edge, RapidOCR and BitLocker runs, `test_share_check.py`'s git processes, and the 60 or so small files each fixture build writes.
+
+## From the machine-readable records plan (4 Dec 2026)
+
+Found while planning PLAN §6.4; not part of it.
+- [ ] **A FHIR document has no page check in evidence:** `record-differential` accepts any page from 1 to 9999 when evidence cites one (`differential_record.py:201`, `MAX_PAGE` at `differential_record.py:65`), since a FHIR document has no `pages`, and the brief can't cite FHIR rows at all (`brief.py:153-154`). Line citations don't change that.
+- [ ] **The PDF check misses a bound printed in its own column.** §6.4's text check takes a row's bounds from its `ref_range` when its lines show no range, and flags a value equal to one of them that appears only once. Printed reports with separate low and high columns would gain from the same rule.
+- [ ] **The PDF check flags a printed result without digits.** A "Negative" alone on its row is `value_not_on_row`, because only numbers count as results (`checks.py:156`, `checks.py:210-218`; checked on a synthetic row). §6.4's text check has a branch for a value without digits that would fit here too.
