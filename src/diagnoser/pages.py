@@ -31,7 +31,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from diagnoser.textfile import count_lines, decode, has_utf16_bom
+from diagnoser.textfile import Binary, count_file_lines, has_utf16_bom
 
 # c2 adds `tabular` and `text`; a c1 PDF or image is classified the same, so only c1 `other` files are re-read.
 CLASSIFIER_VERSION = "c2"
@@ -189,11 +189,11 @@ def classify_file(path: Path, kind: str, fmt: str) -> FileInfo:
     info = FileInfo(kind, fmt)
     if kind in LINE_KINDS:
         try:
-            text, _encoding = decode(path.read_bytes())
+            info.lines = count_file_lines(path)
+        except Binary:  # a NUL past the first block: not text after all
+            info.kind = OTHER
         except (OSError, UnicodeDecodeError):  # no allowed encoding fits: never guessed with replacements
             info.problem = UNREADABLE
-        else:
-            info.lines = count_lines(text)
         return info
     if kind not in PAGE_FILE_KINDS:
         return info

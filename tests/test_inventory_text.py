@@ -165,6 +165,25 @@ def test_crlf_and_lone_cr_line_counts(tmp_path, data, lines):
     assert count_lines(data.decode()) == lines
 
 
+def test_a_nul_past_the_first_kilobyte_still_makes_it_other(tmp_path):
+    path = tmp_path / "export.csv"
+    path.write_bytes(TABLE.encode() * 200 + b"\x00\x01\x02 binary tail")
+    assert sniff(path) == ("tabular", "csv")  # the head looks like text
+    info = classify_file(path, "tabular", "csv")
+    assert (info.kind, info.lines, info.problem) == ("other", None, None)
+
+
+@pytest.mark.parametrize("prefix", [b"", b"\xef\xbb\xbf"])
+def test_a_crlf_across_a_read_block_counts_once(tmp_path, monkeypatch, prefix):
+    import diagnoser.textfile as textfile
+
+    monkeypatch.setattr(textfile, "_BLOCK", 4)
+    data = prefix + b"ab\r\ncd\r\r\nef\rg\xc3\xa9h\n"  # é split across blocks too
+    path = tmp_path / "note.txt"
+    path.write_bytes(data)
+    assert textfile.count_file_lines(path) == count_lines(data.decode("utf-8-sig")) == 5
+
+
 def test_only_line_breaks_split_lines():
     assert count_lines("a\x0cb\x0bc d\x1ce\n") == 1  # str.splitlines would say 5
 
