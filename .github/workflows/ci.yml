@@ -31,6 +31,21 @@ jobs:
           # Two commits, so HEAD^1 is the base: a pull request's merge commit, or main's last commit.
           fetch-depth: 2
 
+      # tools/ uses import.meta.main, which needs Node 24 or later.
+      - name: Set up Node 24
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24
+
+      # Docs-only fast path (owner, 4 Dec 2026): a pull request that changes only notes skips pytest and the tool
+      # tests, so `test` still reports a pass. Pushes to main always run everything. The data path guard below runs
+      # on every change. --no-renames lists a rename's old path too, so code moved into docs/ is not a docs-only change.
+      - name: Classify change
+        id: changes
+        if: github.event_name == 'pull_request'
+        shell: bash
+        run: git diff --name-only --no-renames -z HEAD^1 HEAD | node tools/ci-docs-only.mjs | tee -a "$GITHUB_OUTPUT"
+
       - name: Install uv
         uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:
@@ -49,16 +64,12 @@ jobs:
         run: git diff --name-only -z --diff-filter=ACMRT HEAD^1 HEAD | uv run --frozen --python 3.12 python -m diagnoser.guard.precommit --paths
 
       - name: Run unit tests
+        if: steps.changes.outputs.docs_only != 'true'
         # `-n auto` counts physical cores (psutil is installed), and the runner reports one; `logical` counts both vCPUs.
         # The tests write thousands of small files, so they go to the runner's temp folder (D:), not the default on C:.
         run: uv run --frozen --python 3.12 python -m pytest tests/ -v -n logical --durations=25 --basetemp "${{ runner.temp }}/pytest"
 
-      # tools/ uses import.meta.main, which needs Node 24 or later.
-      - name: Set up Node 24
-        uses: actions/setup-node@v7
-        with:
-          node-version: 24
-
       - name: Run tool and hook tests
+        if: steps.changes.outputs.docs_only != 'true'
         # Node 24 reads a bare folder as a module path, so name the test files; node expands the glob.
         run: node --test "tools/**/*.test.mjs"

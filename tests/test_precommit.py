@@ -93,6 +93,18 @@ def test_ci_step_runs_the_path_rule_with_two_commits_of_history():
     assert "diagnoser.guard.precommit --paths" in ci
 
 
+def test_ci_runs_the_path_rule_on_every_change_even_docs_only():
+    """The docs-only fast path skips the test steps, never the guard (owner, 4 Dec 2026)."""
+    from pathlib import Path
+
+    ci = (Path(__file__).parents[1] / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+    guard = ci.split("- name: Data path guard", 1)[1].split("- name:", 1)[0]
+    assert "if:" not in guard
+    assert ci.count("if: steps.changes.outputs.docs_only != 'true'") == 2
+    classify = ci.split("- name: Classify change", 1)[1].split("- name:", 1)[0]
+    assert "if: github.event_name == 'pull_request'" in classify  # pushes to main always run everything
+
+
 def test_the_module_reads_paths_from_stdin_as_ci_runs_it():
     import sys
 
