@@ -289,7 +289,7 @@ A live SQLite file in a synced folder risks torn writes and conflict copies. So 
   - acknowledging a red-flag banner;
   - "ruled out, because…" and hypothesis status;
   - reconciliation answers;
-  - mapping confirmations, including source mapping files and assigning a dropped file to one (§6.3);
+  - mapping confirmations, including source mapping files and assigning a dropped file to one of their tables (§6.3);
   - follow-up closures;
   - de-dup overrides;
   - medication-log entries.
@@ -651,13 +651,13 @@ A live SQLite file in a synced folder risks torn writes and conflict copies. So 
 #### 6.3 Other health-data sources: one importer, a mapping file per source (owner, 4 Dec 2026)
 Wearables and trackers beyond Garmin (Google Health, Whoop, Mira and the like) come in through one general importer, never code for each platform. The structure is the owner's job: each source gets a short mapping file, written once and confirmed on the page.
 - **The metric table,** a seed table in the repo: each metric's name, its standard unit and the units it converts from (`weight` in kg, `resting_hr` in bpm, `hrv_rmssd` in ms, `sleep_min`, a hormone reading). Adding a metric is a one-line change with a test.
-- **A mapping file per source and profile,** `mappings/sources/<profile>/<source>.toml`:
+- **A mapping file per source and profile,** `mappings/sources/<profile>/<source>.toml`, holding one table for each file shape the source exports. A source that splits its export into several CSVs (one for weight and one for blood pressure, say) gets several tables in its one file. Each table has its own layout and columns, and every table writes under the file's `source`. The layouts:
   - the wide layout (one row per day, a column per metric) names the date column and its format, and each metric's column and unit;
   - the long layout (one reading per row) names the date, metric, value and unit columns. An export the owner reshapes by hand uses it;
   - the labs layout (one lab result per row) reads a lab export in a raw root into `lab_results` (§6.4);
   - `per_day` (`first`, `last`, `min`, `max` or `mean`) is for a source with several readings in a day. Without it, a second reading on one day is an error;
   - the date is taken as printed and cut to its day, with no time-zone conversion. For readings that cross midnight (sleep, recovery), the mapping names the column that holds the day the owner wants.
-- **A dropped file is matched to its mapping by its header row,** never by its file name: a CSV in `inbox/` whose header holds every column one mapping names is imported with it. A file that matches no mapping, or more than one (both profiles on the same platform, say), stays in `inbox/`; the page lists it with its header row, and the owner assigns it there.
+- **A dropped file is matched to a table by its header row,** never by its file name. The header row is the first of the file's first 20 lines that holds every column one table names, so a vendor's metadata line or banner above it doesn't block the match. Lines above the header are never stored or shown; the labs layout (§6.4) uses the same rule. A CSV in `inbox/` that matches exactly one table is imported with it. A file that matches no table, or more than one (both profiles on the same platform, say), stays in `inbox/`; the page lists it with its header row, and the owner assigns it there.
 - **The import:**
   - reads only the columns the mapping names, never account names or emails;
   - converts units through the metric table, and writes `biometrics_daily` rows under the mapping's `source`;
@@ -794,7 +794,9 @@ Records that already come machine-readable (lab exports, Markdown notes and the 
 - **Other health-data sources (§6.3), on synthetic CSVs:**
   - a wide and a long file import, with unit conversion through the metric table;
   - each refusal (unknown metric or unit, unreadable date, a non-number, two readings in a day without `per_day`) leaves no rows;
-  - a file matching no mapping or two stays in `inbox/`;
+  - a file matching no table or two stays in `inbox/`;
+  - a mapping file with two tables imports two differently shaped CSVs from one source, both under that source;
+  - a header row below a metadata line, within the first 20 lines, still matches, and the line above it is never stored; a header on line 21 matches nothing;
   - columns the mapping doesn't name are never read;
   - a later export wins a day an earlier one held, and the preferred-source view picks one of two sources;
   - `source headers` prints no file name and no value;
