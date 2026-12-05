@@ -187,6 +187,7 @@ What `.worktreeinclude` and the settings do, from the claude-code-guide answer (
 - [ ] **The Briefs page's PDF link under the strict CSP:** the page images work; in the app's browser pane the PDF link opened a blank tab. Try it in Edge.
 
 **Backlog**
+- [ ] **Local MedGemma 2 backend for v2** (owner, 4 Dec 2026: deferred past v1). Evaluate Google's MedGemma 2 (E4B / 26B MoE, e.g. via Ollama) as an optional local backend for `diagnoser extract` (keeping raw PDFs off cloud APIs) and offline `/differential` runs, plus potential 2D medical imaging later. Blocked on v1 finishing, checking desktop GPU/RAM headroom and quantized extraction accuracy, and keeping HAI-DEF weights out of the AGPL-3.0 share kit.
 - [ ] **Set `genome_sample` on the page** (owner, 3 Dec 2026: later), beside the other profile settings. It is edited by hand in `private/profiles.toml` until then.
 - [ ] **`rebuild` opens many small files slowly:** about 33 ms each on the loaded machine (3,686 files took 123 of 134 s). The cause isn't settled.
 - [ ] **`/trends` sends 926 KB on a large profile,** because each follow-up's picker lists every later document.
