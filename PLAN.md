@@ -289,7 +289,7 @@ A live SQLite file in a synced folder risks torn writes and conflict copies. So 
   - acknowledging a red-flag banner;
   - "ruled out, because…" and hypothesis status;
   - reconciliation answers;
-  - mapping confirmations;
+  - mapping confirmations, including source mapping files and assigning a dropped file to one (§6.3);
   - follow-up closures;
   - de-dup overrides;
   - medication-log entries.
@@ -658,11 +658,11 @@ Wearables and trackers beyond Garmin (Google Health, Whoop, Mira and the like) c
   - reads only the columns the mapping names, never account names or emails;
   - converts units through the metric table, and writes `biometrics_daily` rows under the mapping's `source`;
   - refuses the whole file, printing counts, on an unknown metric or unit, an unreadable date, a value that isn't a number, or two readings on one day without `per_day`. Nothing is half-imported;
-  - archives the file to `imports/<profile>/<source>/<yyyy-mm-dd>-<sha8>/`, so the same file twice adds nothing. Where two exports of one source hold the same day, the later import wins.
+  - archives the file to `imports/<profile>/<source>/<yyyy-mm-dd>-<sha8>/`, so the same file twice adds nothing. Where two exports of one source hold the same day, the later import wins, ordered by an `import_order` counter in each import folder, as Garmin and Genome do, so `rebuild` stays deterministic.
 - **Two sources for one metric** follow the preferred-source rule (§5.1).
 - **A vendor's composite score** (recovery, strain, readiness) may be mapped, as a metric named for the vendor. It is charted, but `context` doesn't offer it as a measurement, because its formula is the vendor's.
 - **Agents propose, the owner confirms.** `diagnoser source headers` prints the header rows of the unmatched files in `inbox/`, numbered and through `redact()`, never file names or values. `diagnoser source propose` appends a proposed mapping as an event; the owner confirms it on the page, and the page writes the file.
-- **No code per platform.** Garmin's importer stays, because its export is a zip of several JSON files. Google Health's wearable data (M2c) is the first mapping file. Files only: live sync stays out of v1.
+- **No code per platform.** Garmin's importer stays, because its export is a zip of several JSON files. Google Health's wearable data (M2c) is the first mapping file. The importer reads a CSV dropped in `inbox/`, not an archive: where a platform exports a zip (Google Takeout, say), the owner takes the CSV out of it and drops that. Files only: live sync stays out of v1.
 
 ### 7. Tests (synthetic fixtures only; no real data in the repo; run on Windows)
 - **Fixtures:**
@@ -749,7 +749,8 @@ Wearables and trackers beyond Garmin (Google Health, Whoop, Mira and the like) c
   - a file matching no mapping or two stays in `inbox/`;
   - columns the mapping doesn't name are never read;
   - a later export wins a day an earlier one held, and the preferred-source view picks one of two sources;
-  - `source headers` prints no file name and no value.
+  - `source headers` prints no file name and no value;
+  - `source propose` writes only an event, checked against a schema, never a mapping file, and a proposed mapping imports nothing until the owner confirms it on the page.
 - **Share check:**
   - a planted identifier is found in the archive;
   - a planted identifier found only in an old commit is listed under history;
