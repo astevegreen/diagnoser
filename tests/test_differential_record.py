@@ -177,11 +177,11 @@ def test_only_this_profiles_verified_documents_are_citable(dx):
     conn.commit()
     for doc in ("1" * 16, "2" * 16):
         with pytest.raises(UserError, match="isn't a verified one"):
-            rec._document(conn, 1, doc, 1, "x")
-    assert rec._document(conn, 1, "3" * 16, 1, "x")["doc_date"] == "2026-01"
+            rec._document(conn, 1, doc, {"page": 1}, "x")
+    assert rec._document(conn, 1, "3" * 16, {"page": 1}, "x")["doc_date"] == "2026-01"
     for page in (0, 10**20, True, "1", None):  # no page count is known for this one
         with pytest.raises(UserError, match="page the document"):
-            rec._document(conn, 1, "3" * 16, page, "x")
+            rec._document(conn, 1, "3" * 16, {"page": page}, "x")
     conn.close()
 
 

@@ -65,6 +65,7 @@ from diagnoser.errors import UserError
 from diagnoser.events import append as append_event
 from diagnoser.layout import DOC_ID, PROFILE
 from diagnoser.paths import atomic_write_text
+from diagnoser.place import place
 from diagnoser.records import check_document
 from diagnoser.regimen import CONTEXTS as _CONTEXTS
 from diagnoser.regimen import POSITIONAL_KEYS as _POSITIONAL_KEYS
@@ -198,7 +199,7 @@ def screen(root: Path, profile: str, doc_id: str, typed: dict[str, str] | None =
             values = {f: draft.get(f"{prefix}-{i}-{f}", "" if item.get(f) is None else str(item[f])) for f in fields}
             kinds = sorted(set(checks.get((table, i), [])))
             out.append({
-                "i": i, "page": item.get("page"), "values": values, "drop": draft.get(f"{prefix}-{i}-drop") == "on",
+                "i": i, "page": item.get("page"), "place": place(item), "values": values, "drop": draft.get(f"{prefix}-{i}-drop") == "on",
                 "checks": [CHECK_LABELS.get(k, k.replace("_", " ")) for k in kinds],
                 "page_dropped": i in gone.get(table, set()),
             })

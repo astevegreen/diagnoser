@@ -222,7 +222,8 @@ def test_the_open_loops_hook_takes_the_scanners_shape(bfx):
 
     rows = _assemble(bfx, open_loops=scanner, closed={("x", 0)})["sections"]["open_loops"]["rows"]
     assert calls == [("pa", TODAY, {("x", 0)})]
-    assert rows == [{"text": "Scanner loop", "due_by": None, "doc_id": _vendor(bfx), "page": 1, "cite": "A1"}]
+    assert rows == [{"text": "Scanner loop", "due_by": None, "doc_id": _vendor(bfx), "page": 1, "line": None, "line_end": None,
+                     "cite": "A1"}]
 
 
 def test_render_takes_open_loops_from_the_scanner(bfx, monkeypatch):
@@ -674,7 +675,7 @@ def test_cli_render_prints_counts_and_the_path_token_only(bfx, run, monkeypatch)
     code, out, err = run(bfx.ctx, "brief", "render", "pa")
     assert code == 0, err
     assert "Rendered the brief for profile pa: 1 lab result(s)" in out
-    assert "1 cited page(s) appended" in out
+    assert "1 cited page(s) or document lines appended" in out
     assert "Saved to <data root>" in out and "exports" in out
     low = (out + err).lower()
     for s in bfx.planted:

@@ -44,7 +44,7 @@
       {% endif %}
       {% for lab in labs %}
       <fieldset class="lab{% if lab.checks %} flagged{% endif %}" id="lab-{{ lab.i }}">
-        <legend>Row {{ lab.i + 1 }}{% if lab.page %}, page {{ lab.page }}{% endif %}</legend>
+        <legend>Row {{ lab.i + 1 }}{% if lab.place %}, {{ lab.place }}{% endif %}</legend>
         {% if lab.checks %}<ul class="checks">{% for c in lab.checks %}<li>{{ c }}</li>{% endfor %}</ul>{% endif %}
         {% if lab.page_dropped %}<p class="muted">Dropped on the Rows page, so it stays out of the cache; keep it here, since dropping an earlier row would move it.</p>{% endif %}
         <div class="grid">
@@ -66,7 +66,7 @@
       <h2>{{ group.heading }}</h2>
       {% for row in group.rows %}
       <fieldset class="lab{% if row.checks %} flagged{% endif %}" id="{{ group.prefix }}-{{ row.i }}">
-        <legend>{{ group.heading }}, row {{ row.i + 1 }}{% if row.page %}, page {{ row.page }}{% endif %}</legend>
+        <legend>{{ group.heading }}, row {{ row.i + 1 }}{% if row.place %}, {{ row.place }}{% endif %}</legend>
         {% if row.checks %}<ul class="checks">{% for c in row.checks %}<li>{{ c }}</li>{% endfor %}</ul>{% endif %}
         {% if row.page_dropped %}<p class="muted">Dropped on the Rows page, so it stays out of the cache; keep it here, since dropping an earlier row would move it.</p>{% endif %}
         <div class="grid other">
