@@ -289,7 +289,7 @@ A live SQLite file in a synced folder risks torn writes and conflict copies. So 
   - acknowledging a red-flag banner;
   - "ruled out, because…" and hypothesis status;
   - reconciliation answers;
-  - mapping confirmations, including source mapping files and assigning a dropped file to one (§6.3);
+  - mapping confirmations, including source mapping files and assigning a dropped file to one of their tables (§6.3);
   - follow-up closures;
   - de-dup overrides;
   - medication-log entries.
@@ -377,13 +377,13 @@ A live SQLite file in a synced folder risks torn writes and conflict copies. So 
 
 #### 5.1 Records and tracking
 - **`profiles`**`(profile_id, token, birth_year, sex)`. Display names live only in `private/profiles.toml`. There is one database for the household, with a profile switcher (owner, 10a); v1 has two profiles, the owner and the spouse.
-- **`documents`**`(doc_id, profile_id, sha256, root_token, doc_type, doc_date, facility, clinician, source_kind[digital|scan|scan_with_text_layer|mixed|blank|fhir|genome|tabular|text], page_kinds, pages, lines, mapping, authored_by[provider|self], quality[good|poor], status[inventoried|missing|staged|verified|skipped], verified_at, extractor_version)`. `mixed` means the pages are of more than one kind, `blank` that every page is blank, and `missing` that the file is no longer in any raw root. `tabular` is a lab table read through a mapping and `text` a note structured from its text (§6.4): `lines` counts their lines, `mapping` names a tabular document's mapping, and `authored_by` says whether a clinic or lab or the owner wrote a text document. There are no file paths, because original file names can contain names; the page resolves paths through `private/inventory.json`.
+- **`documents`**`(doc_id, profile_id, sha256, root_token, doc_type, doc_date, facility, clinician, source_kind[digital|scan|scan_with_text_layer|mixed|blank|fhir|genome|tabular|text], page_kinds, pages, lines, mapping, authored_by[provider|self], quality[good|poor], status[inventoried|missing|staged|verified|skipped], verified_at, extractor_version)`. `mixed` means the pages are of more than one kind, `blank` that every page is blank, and `missing` that the file is no longer in any raw root. `tabular` is a lab table read through a mapping and `text` a note structured from its text (§6.4): `lines` counts their lines, `mapping` names a tabular document's mapping file and the table in it that read the document, and `authored_by` says whether a clinic or lab or the owner wrote a text document. There are no file paths, because original file names can contain names; the page resolves paths through `private/inventory.json`.
 - **`lab_results`**`(id, doc_id, page, line, line_end, collected_at, vendor, specimen, fasting?, analyte_raw, loinc, comparator, value_raw, value_num, value_text, unit_raw, value_std, unit_std, ref_low, ref_high, ref_low_std, ref_high_std, ref_text, flag, duplicate_of?)`
   - Both the original and the normalized values are kept.
   - **De-duplication:**
     - Two results are candidates when profile, LOINC code and collection day match, and `value_std` is equal within rounding.
     - The canonical copy is the vendor's printed lab report, then FHIR, then a mapped lab table, then everything else, notes in Markdown or text included; `source_kind` decides before `doc_type` (§6.4).
-    - A row with no code or no standard value (a "Negative", say) joins another only within one mapping's cumulative exports: the same `mapping`, test name, printed value and unit, and the same non-empty collection time.
+    - A row with no code or no standard value (a "Negative", say) joins another only within one table's cumulative exports: the same `mapping` (file and table), test name, printed value and unit, and the same non-empty collection time.
     - `rebuild` decides automatically; the owner's overrides are events.
 - **`conditions`**`(id, profile_id, label, icd10?, status, onset, doc_id, page)`
 - **`allergies`**`(id, profile_id, substance, rxcui?, reaction, severity, basis[test|clinician|self], doc_id?, page?)`
@@ -651,13 +651,13 @@ A live SQLite file in a synced folder risks torn writes and conflict copies. So 
 #### 6.3 Other health-data sources: one importer, a mapping file per source (owner, 4 Dec 2026)
 Wearables and trackers beyond Garmin (Google Health, Whoop, Mira and the like) come in through one general importer, never code for each platform. The structure is the owner's job: each source gets a short mapping file, written once and confirmed on the page.
 - **The metric table,** a seed table in the repo: each metric's name, its standard unit and the units it converts from (`weight` in kg, `resting_hr` in bpm, `hrv_rmssd` in ms, `sleep_min`, a hormone reading). Adding a metric is a one-line change with a test.
-- **A mapping file per source and profile,** `mappings/sources/<profile>/<source>.toml`:
+- **A mapping file per source and profile,** `mappings/sources/<profile>/<source>.toml`, holding one table for each file shape the source exports. A source that splits its export into several CSVs (one for weight and one for blood pressure, say) gets several tables in its one file. Each table has its own layout and columns, and every table writes under the file's `source`. The layouts:
   - the wide layout (one row per day, a column per metric) names the date column and its format, and each metric's column and unit;
   - the long layout (one reading per row) names the date, metric, value and unit columns. An export the owner reshapes by hand uses it;
   - the labs layout (one lab result per row) reads a lab export in a raw root into `lab_results` (§6.4);
   - `per_day` (`first`, `last`, `min`, `max` or `mean`) is for a source with several readings in a day. Without it, a second reading on one day is an error;
   - the date is taken as printed and cut to its day, with no time-zone conversion. For readings that cross midnight (sleep, recovery), the mapping names the column that holds the day the owner wants.
-- **A dropped file is matched to its mapping by its header row,** never by its file name: a CSV in `inbox/` whose header holds every column one mapping names is imported with it. A file that matches no mapping, or more than one (both profiles on the same platform, say), stays in `inbox/`; the page lists it with its header row, and the owner assigns it there.
+- **A dropped file is matched to a table by its header row,** never by its file name. The header row is the first of the file's first 20 lines that holds every column one table names, so a vendor's metadata line or banner above it doesn't block the match. Lines above the header are never stored or shown; the labs layout (§6.4) uses the same rule. A CSV in `inbox/` that matches exactly one table is imported with it. A file that matches no table, or more than one (both profiles on the same platform, say), stays in `inbox/`; the page lists it with its header row, and the owner assigns it there.
 - **The import:**
   - reads only the columns the mapping names, never account names or emails;
   - converts units through the metric table, and writes `biometrics_daily` rows under the mapping's `source`;
@@ -690,7 +690,7 @@ Records that already come machine-readable (lab exports, Markdown notes and the 
 - **Checks.**
   - Route A: the refusals above, `value_not_a_number`, `flag_disagrees` and `out_of_range`, a collection day in the future or before the birth year, `identity_in_row`, and a file decoded as Windows-1252. Any of them sends the file to the full screen.
   - Route B reads each row's cited lines as one run of words, with Markdown's marks removed and dates never taken as results. The test name must be there, and the value must be the first result after it (`value_not_next_to_name`), not a reference bound and not from another line. When the lines print no range, the row's own `ref_range` gives the bounds, and a value equal to one of them that appears only once is flagged; a value without digits must follow its name. A free-text item needs 80% of its words on its lines. Lines holding a number that no row cites are listed. There is no second reading: every value is checked against the exact text.
-- **De-dup** follows §5.1: a mapped table ranks below FHIR, the lab's own coded export, and a text document ranks with the summaries whatever its `doc_type`, because its format can't say whether a lab wrote it. Rows of both round as printed, as a PDF's do. A cumulative export repeats earlier rows, hence §5.1's join within one mapping for rows the LOINC grouping doesn't cover.
+- **De-dup** follows §5.1: a mapped table ranks below FHIR, the lab's own coded export, and a text document ranks with the summaries whatever its `doc_type`, because its format can't say whether a lab wrote it. Rows of both round as printed, as a PDF's do. A cumulative export repeats earlier rows, hence §5.1's join within one mapping table for rows the LOINC grouping doesn't cover.
 - **Lines instead of pages.**
   - Rows of `text` and `tabular` documents cite `line`/`line_end` (§5.1), and every screen uses one label for a row's place ("page 3", "lines 12-14").
   - The review screen shows the numbered text or the table, rendered per request from the raw file after the hash check, with a banner instead of the source if the file is missing or changed.
@@ -794,7 +794,9 @@ Records that already come machine-readable (lab exports, Markdown notes and the 
 - **Other health-data sources (§6.3), on synthetic CSVs:**
   - a wide and a long file import, with unit conversion through the metric table;
   - each refusal (unknown metric or unit, unreadable date, a non-number, two readings in a day without `per_day`) leaves no rows;
-  - a file matching no mapping or two stays in `inbox/`;
+  - a file matching no table or two stays in `inbox/`;
+  - a mapping file with two tables imports two differently shaped CSVs from one source, both under that source;
+  - a header row below a metadata line, within the first 20 lines, still matches, and the line above it is never stored; a header on line 21 matches nothing;
   - columns the mapping doesn't name are never read;
   - a later export wins a day an earlier one held, and the preferred-source view picks one of two sources;
   - `source headers` prints no file name and no value;
