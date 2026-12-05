@@ -101,6 +101,8 @@ def test_ci_runs_the_path_rule_on_every_change_even_docs_only():
     guard = ci.split("- name: Data path guard", 1)[1].split("- name:", 1)[0]
     assert "if:" not in guard
     assert ci.count("if: steps.changes.outputs.docs_only != 'true'") == 2
+    classify = ci.split("- name: Classify change", 1)[1].split("- name:", 1)[0]
+    assert "if: github.event_name == 'pull_request'" in classify  # pushes to main always run everything
 
 
 def test_the_module_reads_paths_from_stdin_as_ci_runs_it():
