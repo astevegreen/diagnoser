@@ -1,0 +1,408 @@
+"""Tests for the guided Setup page, live checklist, and plain-English forms."""
+
+from __future__ import annotations
+
+import json
+import tomllib
+import types
+
+import pytest
+from fastapi.testclient import TestClient
+
+from diagnoser import inventory, issues, keystore, medications, rebuild, review, scrub, setup_page
+from diagnoser.errors import UserError
+from diagnoser.serve.app import ServeState, create_app
+
+PORT = 54322
+ORIGIN = f"http://127.0.0.1:{PORT}"
+POST = {"Origin": ORIGIN}
+FAKE_KEY = "AIzaSYNTHETICkey0123456789abcdef"
+
+
+@pytest.fixture
+def fake_keyring(monkeypatch):
+    store: dict[tuple[str, str], str] = {}
+
+    class FakeBackend:
+        pass
+
+    kr = types.SimpleNamespace(
+        get_password=lambda s, a: store.get((s, a)),
+        set_password=lambda s, a, v: store.__setitem__((s, a), v),
+        get_keyring=lambda: FakeBackend(),
+    )
+    monkeypatch.setattr(keystore, "_keyring", lambda: kr)
+    return store
+
+
+def _make_client(fx, mode: str = "real"):
+    state = ServeState(ctx=fx.ctx, port=PORT, mode=mode)
+    client = TestClient(create_app(state), base_url=ORIGIN, follow_redirects=False)
+    if mode == "real":
+        r = client.get("/_auth", params={"t": state.new_token()})
+        assert r.status_code == 302
+    return state, client
+
+
+def test_setup_page_renders_and_home_banner_shows_progress(fx, fake_keyring):
+    # Clear identities so step 1 is incomplete
+    id_path = fx.data_root / "private" / "identities.json"
+    id_path.write_text(json.dumps({"version": 1, "profiles": {"pa": {"names": []}, "pb": {"names": []}}}), encoding="utf-8")
+
+    _, client = _make_client(fx, mode="real")
+
+    home = client.get("/")
+    assert home.status_code == 200
+    assert "Setup progress:" in home.text
+    assert 'href="/setup"' in home.text
+    assert "Fill in your privacy list" in home.text
+
+    page = client.get("/setup")
+    assert page.status_code == 200
+    assert "Setup checklist" in page.text
+    assert "Next step" in page.text
+    assert "<script" not in page.text
+    assert "default-src 'none'" in page.headers["content-security-policy"]
+    assert 'type="password"' in page.text
+    assert 'autocomplete="off"' in page.text
+
+
+def test_checklist_progression_from_incomplete_to_complete(fx, fake_keyring):
+    root = fx.data_root
+    # Start with a clean, incomplete state on every step:
+    # 1. Empty identities
+    (root / "private" / "identities.json").write_text(
+        json.dumps({"version": 1, "profiles": {"pa": {"names": []}, "pb": {"names": []}}}),
+        encoding="utf-8",
+    )
+    # 2. Empty inventory
+    (root / "private" / "inventory.json").write_text(
+        json.dumps({"version": 2, "documents": {}}),
+        encoding="utf-8",
+    )
+    # 3. Clear verified & staging & events & cache
+    for folder in ("verified", "staging", "events"):
+        target = root / folder
+        if target.is_dir():
+            for p in target.rglob("*"):
+                if p.is_file():
+                    p.unlink()
+    if fx.ctx.cache_db.exists():
+        fx.ctx.cache_db.unlink()
+
+    state, client = _make_client(fx, mode="real")
+    s0 = setup_page.build_checklist(state, fx.ctx.load())
+    by_id = lambda s: {step.id: step for step in s.steps}
+
+    assert not by_id(s0)["identities"].done
+    assert s0.next_step is not None and s0.next_step.id == "identities"
+    assert by_id(s0)["profiles"].done  # fixtures profiles already have display_name + 1 garmin
+    assert not by_id(s0)["gemini_key"].done
+    assert not by_id(s0)["agent_settings"].done
+    assert not by_id(s0)["inventory"].done
+    assert not by_id(s0)["extract_review"].done
+    assert not by_id(s0)["import_rebuild"].done
+    assert not by_id(s0)["meds_issues"].done
+
+    # Complete step 1: identities for both profiles
+    for tok, name in (("pa", "Synth Alpha"), ("pb", "Synth Beta")):
+        r = client.post("/setup/identities", data={"profile": tok, "names": name}, headers=POST)
+        assert r.status_code == 303
+    s1 = setup_page.build_checklist(state, fx.ctx.load())
+    assert by_id(s1)["identities"].done
+    assert s1.next_step is not None and s1.next_step.id == "gemini_key"
+
+    # Complete step 3: Gemini key
+    r = client.post("/setup/gemini-key", data={"gemini_key": FAKE_KEY}, headers=POST)
+    assert r.status_code == 303
+    s2 = setup_page.build_checklist(state, fx.ctx.load())
+    assert by_id(s2)["gemini_key"].done
+    assert s2.next_step is not None and s2.next_step.id == "agent_settings"
+
+    # Complete step 4: agent privacy settings
+    r = client.post(
+        "/settings/agent-data",
+        data={"claude_training_off": "on", "antigravity_telemetry_off": "on"},
+        headers=POST,
+    )
+    assert r.status_code == 303
+    s3 = setup_page.build_checklist(state, fx.ctx.load())
+    assert by_id(s3)["agent_settings"].done
+    assert s3.next_step is not None and s3.next_step.id == "inventory"
+
+    # Complete step 5: scan inventory and assign any mixed-root files
+    cfg = fx.ctx.load()
+    rep = inventory.scan(cfg)
+    inventory.write(cfg, rep.inventory)
+    inv = inventory.Inventory.load_or_empty(root / "private" / "inventory.json")
+    owners = inventory.root_owners(root)
+    pending = inventory.needs_profile(inv, owners)
+    if pending:
+        inventory.assign_profiles(root, {e.doc_id: "pa" for e in pending})
+    s4 = setup_page.build_checklist(state, cfg)
+    assert by_id(s4)["inventory"].done
+
+    # Complete step 7: verified document with no staged queue
+    vdir = root / "verified" / "pa"
+    vdir.mkdir(parents=True, exist_ok=True)
+    (vdir / "1111111111111111.json").write_text(
+        json.dumps({
+            "doc_id": "1111111111111111",
+            "source_kind": "digital",
+            "doc_type": "lab_report",
+            "doc_date": "2026-01-10",
+            "pages": 1,
+            "revision": 1,
+            "machine": "desktop",
+            "verified_at": "2026-01-10T00:00:00Z",
+        }),
+        encoding="utf-8",
+    )
+    assert not review.queue(root)
+    s5 = setup_page.build_checklist(state, cfg)
+    assert by_id(s5)["extract_review"].done
+
+    # Complete step 8: rebuild cache (with empty inbox)
+    rebuild.run_rebuild(fx.ctx, cfg)
+    s6 = setup_page.build_checklist(state, cfg)
+    assert by_id(s6)["import_rebuild"].done
+
+    # Complete step 9: confirm medications + add an issue
+    medications.act(root, "pa", {"action": "confirm", "items": []}, cfg.machine_id)
+    issues.act(root, "pa", {"action": "create", "title": "Knee ache"}, cfg.machine_id)
+    s7 = setup_page.build_checklist(state, cfg)
+    assert by_id(s7)["meds_issues"].done
+    assert not s7.incomplete
+    assert s7.done_count == s7.total_count
+
+
+def test_save_identities_cleans_dedups_roundtrips_and_preserves_other_profiles(fx, fake_keyring):
+    _, client = _make_client(fx, mode="real")
+    id_path = fx.data_root / "private" / "identities.json"
+    before = scrub.load_identities(id_path)
+    pb_before = before["profiles"]["pb"]
+
+    r = client.post(
+        "/setup/identities",
+        data={
+            "profile": "pa",
+            "names": "  Synth One  \n\nSynth Two\nSynth One\n   ",
+            "identifiers": "MRN-111\n\nMRN-222\nMRN-111",
+            "phones": "555-0100\n",
+            "addresses": "100 Oak Way\n\n100 Oak Way",
+            "emails": "one@example.com\ntwo@example.com",
+        },
+        headers=POST,
+    )
+    assert r.status_code == 303
+    assert "msg=identities_saved" in r.headers["location"]
+
+    after = scrub.load_identities(id_path)
+    assert after["profiles"]["pa"]["names"] == ["Synth One", "Synth Two"]
+    assert after["profiles"]["pa"]["identifiers"] == ["MRN-111", "MRN-222"]
+    assert after["profiles"]["pa"]["phones"] == ["555-0100"]
+    assert after["profiles"]["pa"]["addresses"] == ["100 Oak Way"]
+    assert after["profiles"]["pa"]["emails"] == ["one@example.com", "two@example.com"]
+    # Other profile is untouched
+    assert after["profiles"]["pb"] == pb_before
+
+
+def test_save_profiles_validates_birth_date_garmin_uniqueness_and_preserves_keys(fx, fake_keyring):
+    _, client = _make_client(fx, mode="real")
+    prof_path = fx.data_root / "private" / "profiles.toml"
+    before = tomllib.loads(prof_path.read_text(encoding="utf-8"))
+    pa_roots_before = before["profiles"]["pa"]["raw_roots"]
+    pa_emails_before = before["profiles"]["pa"].get("emails")
+
+    # Invalid birth_date rejected (422)
+    r_bad_date = client.post(
+        "/setup/profiles",
+        data={"profile": "pa", "display_name": "Synth Owner", "birth_date": "1980-02-30", "garmin": "on"},
+        headers=POST,
+    )
+    assert r_bad_date.status_code == 422
+    assert "real calendar date" in r_bad_date.text
+
+    # Invalid birth_date format rejected (422)
+    r_bad_fmt = client.post(
+        "/setup/profiles",
+        data={"profile": "pa", "display_name": "Synth Owner", "birth_date": "05/14/1980", "garmin": "on"},
+        headers=POST,
+    )
+    assert r_bad_fmt.status_code == 422
+
+    # Two profiles with garmin = true rejected (pa already has garmin = true in fixtures)
+    r_two_garmin = client.post(
+        "/setup/profiles",
+        data={"profile": "pb", "display_name": "Synth Spouse", "garmin": "on"},
+        headers=POST,
+    )
+    assert r_two_garmin.status_code == 422
+    assert "Only one profile can own Garmin exports" in r_two_garmin.text
+
+    # Valid save updates display_name, birth_date, genome_sample, garmin and preserves raw_roots/emails
+    r_ok = client.post(
+        "/setup/profiles",
+        data={
+            "profile": "pa",
+            "display_name": "Synth Updated",
+            "birth_date": "1981-04-12",
+            "genome_sample": "sample_pa",
+            "garmin": "on",
+        },
+        headers=POST,
+    )
+    assert r_ok.status_code == 303
+    after = tomllib.loads(prof_path.read_text(encoding="utf-8"))
+    pa = after["profiles"]["pa"]
+    assert pa["display_name"] == "Synth Updated"
+    assert pa["birth_date"].isoformat() == "1981-04-12"
+    assert pa["genome_sample"] == "sample_pa"
+    assert pa["garmin"] is True
+    assert pa["raw_roots"] == pa_roots_before
+    assert pa.get("emails") == pa_emails_before
+
+    # Unchecking garmin on pa then allows checking garmin on pb
+    r_uncheck = client.post(
+        "/setup/profiles",
+        data={"profile": "pa", "display_name": "Synth Updated", "birth_date": ""},
+        headers=POST,
+    )
+    assert r_uncheck.status_code == 303
+    after2 = tomllib.loads(prof_path.read_text(encoding="utf-8"))
+    assert "garmin" not in after2["profiles"]["pa"]
+    assert "birth_date" not in after2["profiles"]["pa"]
+
+    r_pb_garmin = client.post(
+        "/setup/profiles",
+        data={"profile": "pb", "display_name": "Synth Spouse", "garmin": "on"},
+        headers=POST,
+    )
+    assert r_pb_garmin.status_code == 303
+    after3 = tomllib.loads(prof_path.read_text(encoding="utf-8"))
+    assert after3["profiles"]["pb"]["garmin"] is True
+
+
+def test_gemini_key_form_real_mode_stores_valid_rejects_bad_never_echoes(fx, fake_keyring):
+    _, client = _make_client(fx, mode="real")
+
+    # Bad key (too short) rejected and never echoed
+    bad_key = "short_key_123"
+    r_bad = client.post("/setup/gemini-key", data={"gemini_key": bad_key}, headers=POST)
+    assert r_bad.status_code == 422
+    assert bad_key not in r_bad.text
+    assert not fake_keyring
+
+    # Bad key (contains whitespace) rejected and never echoed
+    ws_key = "AIzaSYNTHETIC key 0123456789"
+    r_ws = client.post("/setup/gemini-key", data={"gemini_key": ws_key}, headers=POST)
+    assert r_ws.status_code == 422
+    assert ws_key not in r_ws.text
+    assert not fake_keyring
+
+    # Valid key stored via keyring and never echoed in redirect or subsequent GET
+    r_ok = client.post("/setup/gemini-key", data={"gemini_key": FAKE_KEY}, headers=POST)
+    assert r_ok.status_code == 303
+    assert FAKE_KEY not in r_ok.headers["location"]
+    assert fake_keyring[(keystore.SERVICE, keystore.ACCOUNT)] == FAKE_KEY
+
+    after = client.get("/setup?msg=gemini_key_saved")
+    assert after.status_code == 200
+    assert FAKE_KEY not in after.text
+    assert "saved in Windows Credential Manager" in after.text
+
+
+def test_gemini_key_form_fixtures_mode_does_not_touch_real_keyring(fx, monkeypatch):
+    def explode(*args, **kwargs):
+        raise AssertionError("fixtures mode must never touch keyring")
+
+    kr = types.SimpleNamespace(get_password=explode, set_password=explode, get_keyring=explode)
+    monkeypatch.setattr(keystore, "_keyring", lambda: kr)
+
+    state, client = _make_client(fx, mode="fixtures")
+    assert client.get("/setup").status_code == 200
+
+    # Bad key still rejected without touching keyring
+    r_bad = client.post("/setup/gemini-key", data={"gemini_key": "tiny"}, headers=POST)
+    assert r_bad.status_code == 422
+    assert not state.demo_gemini_key_set
+
+    # Valid key stored only in ServeState memory for the demo session
+    r_ok = client.post("/setup/gemini-key", data={"gemini_key": FAKE_KEY}, headers=POST)
+    assert r_ok.status_code == 303
+    assert "msg=gemini_key_demo" in r_ok.headers["location"]
+    assert state.demo_gemini_key_set is True
+    assert FAKE_KEY not in client.get("/setup").text
+
+
+def test_setup_post_routes_refuse_missing_or_wrong_origin(fx, fake_keyring):
+    _, client = _make_client(fx, mode="real")
+    routes = [
+        ("/setup/identities", {"profile": "pa", "names": "Synth"}),
+        ("/setup/profiles", {"profile": "pa", "display_name": "Synth"}),
+        ("/setup/gemini-key", {"gemini_key": FAKE_KEY}),
+    ]
+    for path, data in routes:
+        assert client.post(path, data=data).status_code == 403
+        assert client.post(path, data=data, headers={"Origin": "null"}).status_code == 403
+        assert client.post(path, data=data, headers={"Origin": "http://evil.example"}).status_code == 403
+
+
+def test_store_gemini_key_helper_validates_and_stores(fake_keyring):
+    with pytest.raises(UserError):
+        keystore.store_gemini_key("too_short")
+    with pytest.raises(UserError):
+        keystore.store_gemini_key("has spaces and is definitely long enough")
+    msg = keystore.store_gemini_key(FAKE_KEY)
+    assert fake_keyring[(keystore.SERVICE, keystore.ACCOUNT)] == FAKE_KEY
+    assert FAKE_KEY not in msg
+
+
+def test_checklist_optional_key_for_csv_only_and_unmatched_csv_step(fx, fake_keyring):
+    root = fx.data_root
+    # Tabular-only inventory (no PDF/image/text files)
+    (root / "private" / "inventory.json").write_text(
+        json.dumps({
+            "version": 2,
+            "documents": {
+                "aaaaaaaaaaaaaaaa": {
+                    "root": "pa1",
+                    "path": "labs.csv",
+                    "sha256": "a" * 64,
+                    "kind": "tabular",
+                    "format": "csv",
+                    "lines": 10,
+                }
+            },
+        }),
+        encoding="utf-8",
+    )
+    # Drop an unmatched CSV in inbox/
+    (root / "inbox" / "unmatched.csv").write_text("Test,Result,Date\nTSH,2.1,2026-01-01\n", encoding="utf-8")
+
+    state, _ = _make_client(fx, mode="real")
+    s = setup_page.build_checklist(state, fx.ctx.load())
+    by_id = {step.id: step for step in s.steps}
+
+    assert by_id["gemini_key"].done is True
+    assert by_id["gemini_key"].optional is True
+    assert "Optional" in by_id["gemini_key"].status_text
+
+    assert by_id["sources"].done is False
+    assert "spreadsheet" in by_id["sources"].status_text.lower()
+
+
+def test_save_profile_handles_eof_without_trailing_newline(fx, fake_keyring):
+    prof_path = fx.data_root / "private" / "profiles.toml"
+    prof_path.write_text(prof_path.read_text(encoding="utf-8").rstrip("\r\n"), encoding="utf-8")
+
+    _, client = _make_client(fx, mode="real")
+    r = client.post(
+        "/setup/profiles",
+        data={"profile": "pb", "display_name": "Synth Spouse Updated", "birth_date": "1982-09-03"},
+        headers=POST,
+    )
+    assert r.status_code == 303
+    after = tomllib.loads(prof_path.read_text(encoding="utf-8"))
+    assert after["profiles"]["pb"]["display_name"] == "Synth Spouse Updated"
+    assert after["profiles"]["pb"]["birth_date"].isoformat() == "1982-09-03"

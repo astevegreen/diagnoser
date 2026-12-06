@@ -1,0 +1,166 @@
+{% extends "base.html" %}
+{% block title %}Setup — Diagnoser{% endblock %}
+{% block body %}
+<header>
+  <p><a href="/">&larr; Back to Diagnoser home</a></p>
+  <h1>Setup</h1>
+  {% if mode == "fixtures" %}
+  <p class="banner fixtures">Synthetic fixtures: every name and number on this page is invented. No real data is open.</p>
+  {% endif %}
+  <p class="muted">Follow these steps in order to finish setting up Diagnoser on this computer.</p>
+</header>
+
+{% if message %}<p class="banner {{ message[0] }}" role="status">{{ message[1] }}</p>{% endif %}
+{% if error %}<p class="banner fail" role="alert">{{ error }}</p>{% endif %}
+
+{% if cfg_error %}
+<section><h2>Machine setup</h2><p class="banner fail">{{ cfg_error }}</p></section>
+{% elif not cfg or not cfg.data_root %}
+<section><h2>Machine setup</h2><p class="banner warn">This computer isn't connected to a data folder yet. Run <code>uv run diagnoser init &lt;data root&gt;</code> in a terminal first.</p></section>
+{% else %}
+
+{% if checklist %}
+<section id="checklist" aria-labelledby="checklist-heading">
+  <h2 id="checklist-heading">Setup checklist</h2>
+  <div class="setup-progress">
+    <p><strong>{{ checklist.done_count }} of {{ checklist.total_count }} steps done</strong>
+      {% if checklist.next_step %}
+      — Next step: {{ checklist.next_step.title }}
+      {% else %}
+      — All setup steps are complete!
+      {% endif %}
+    </p>
+    <progress value="{{ checklist.done_count }}" max="{{ checklist.total_count }}">{{ checklist.done_count }} of {{ checklist.total_count }}</progress>
+  </div>
+
+  <ol class="setup-list">
+    {% for step in checklist.steps %}
+    <li class="setup-step {% if step.done %}step-done{% elif step.is_next %}step-next{% else %}step-todo{% endif %}"{% if step.is_next %} aria-current="step"{% endif %}>
+      <div class="setup-step-head">
+        <span class="step-badge {% if step.done %}ok{% elif step.is_next %}warn{% endif %}" aria-hidden="true">
+          {% if step.done %}&#10003;{% else %}{{ step.number }}{% endif %}
+        </span>
+        <div class="setup-step-body">
+          <p class="setup-step-title">
+            <strong>{{ step.number }}. {{ step.title }}</strong>
+            {% if step.done %}<span class="tag ok">Done{% if step.optional %} (optional){% endif %}</span>{% endif %}
+            {% if step.is_next %}<span class="tag warn">Next step</span>{% endif %}
+          </p>
+          <p class="muted">{{ step.status_text }}</p>
+          {% if step.commands %}
+          <div class="setup-commands">
+            {% for cmd in step.commands %}
+            <pre class="cmd"><code>{{ cmd }}</code></pre>
+            {% endfor %}
+          </div>
+          {% endif %}
+          {% if step.action_href or step.secondary_href %}
+          <p class="setup-actions">
+            {% if step.action_href %}<a href="{{ step.action_href }}">{{ step.action_label }}</a>{% endif %}
+            {% if step.action_href and step.secondary_href %} &middot; {% endif %}
+            {% if step.secondary_href %}<a href="{{ step.secondary_href }}">{{ step.secondary_label }}</a>{% endif %}
+          </p>
+          {% endif %}
+        </div>
+      </div>
+    </li>
+    {% endfor %}
+  </ol>
+</section>
+{% endif %}
+
+<section id="identities" aria-labelledby="identities-heading">
+  <h2 id="identities-heading">1. Privacy list</h2>
+  <p class="muted">List personal details to remove automatically before any AI tool sees your medical records. Put one entry per line; blank lines are ignored.</p>
+  {% if identities_error %}
+  <p class="banner fail">{{ identities_error }}</p>
+  {% endif %}
+  {% if identities_forms %}
+    {% for person in identities_forms %}
+    <form method="post" action="/setup/identities" class="setup-form fields" aria-labelledby="id-heading-{{ person.token }}">
+      <input type="hidden" name="profile" value="{{ person.token }}">
+      <fieldset class="setup-fieldset">
+        <legend id="id-heading-{{ person.token }}">{{ person.display_name }} (<code>{{ person.token }}</code>)</legend>
+        {% for field_key, field_label, field_hint in identity_fields %}
+        <div class="form-group">
+          <label for="id-{{ person.token }}-{{ field_key }}">{{ field_label }}</label>
+          <textarea id="id-{{ person.token }}-{{ field_key }}" name="{{ field_key }}" rows="3" aria-describedby="hint-{{ person.token }}-{{ field_key }}">{{ person.values[field_key] }}</textarea>
+          <span id="hint-{{ person.token }}-{{ field_key }}" class="muted hint">{{ field_hint }}</span>
+        </div>
+        {% endfor %}
+        <button type="submit">Save privacy list for {{ person.display_name }}</button>
+      </fieldset>
+    </form>
+    {% endfor %}
+  {% else %}
+  <p class="muted">No profiles found yet.</p>
+  {% endif %}
+</section>
+
+<section id="profiles" aria-labelledby="profiles-heading">
+  <h2 id="profiles-heading">2. Profile settings</h2>
+  <p class="muted">Set each person's display name, optional birth date, Garmin ownership (at most one person), and optional Genome sample folder name.</p>
+  {% if profiles_error %}
+  <p class="banner fail">{{ profiles_error }}</p>
+  {% endif %}
+  {% if profiles %}
+    {% for p in profiles %}
+    <form method="post" action="/setup/profiles" class="setup-form fields" aria-labelledby="prof-heading-{{ p.token }}">
+      <input type="hidden" name="profile" value="{{ p.token }}">
+      <fieldset class="setup-fieldset">
+        <legend id="prof-heading-{{ p.token }}">{{ p.display_name or p.token }} (<code>{{ p.token }}</code>)</legend>
+        <div class="form-group">
+          <label for="prof-{{ p.token }}-display-name">Display name <span aria-hidden="true">*</span></label>
+          <input type="text" id="prof-{{ p.token }}-display-name" name="display_name" value="{{ p.display_name }}" required autocomplete="name">
+        </div>
+        <div class="form-group">
+          <label for="prof-{{ p.token }}-birth-date">Birth date (optional)</label>
+          <input type="text" id="prof-{{ p.token }}-birth-date" name="birth_date" value="{{ p.birth_date }}" pattern="\d{4}-\d{2}-\d{2}" placeholder="YYYY-MM-DD" aria-describedby="hint-{{ p.token }}-birth-date">
+          <span id="hint-{{ p.token }}-birth-date" class="muted hint">Use YYYY-MM-DD format (for example, 1980-05-14), or leave blank.</span>
+        </div>
+        <div class="form-group">
+          <label for="prof-{{ p.token }}-genome-sample">Genome sample folder (optional)</label>
+          <input type="text" id="prof-{{ p.token }}-genome-sample" name="genome_sample" value="{{ p.genome_sample }}" autocorrect="off" autocapitalize="none" spellcheck="false" aria-describedby="hint-{{ p.token }}-genome-sample">
+          <span id="hint-{{ p.token }}-genome-sample" class="muted hint">Plain folder name inside your Genome reports folder, or leave blank.</span>
+        </div>
+        <div class="form-group checkbox-row">
+          <input type="checkbox" id="prof-{{ p.token }}-garmin" name="garmin" value="on"{% if p.garmin %} checked{% endif %}>
+          <label for="prof-{{ p.token }}-garmin">This person owns the Garmin exports (only one profile may be checked)</label>
+        </div>
+        <button type="submit">Save profile settings</button>
+      </fieldset>
+    </form>
+    {% endfor %}
+  {% else %}
+  <p class="muted">No profiles found yet.</p>
+  {% endif %}
+</section>
+
+<section id="gemini-key" aria-labelledby="gemini-key-heading">
+  <h2 id="gemini-key-heading">3. AI reader key (Gemini API key)</h2>
+  {% if has_gemini_key %}
+    {% if mode == "fixtures" %}
+    <p class="banner ok">An AI reader key is set for this demo session (your real Windows Credential Manager was not modified).</p>
+    {% else %}
+    <p class="banner ok">Your AI reader key is saved in Windows Credential Manager. You can paste a new key below to replace it.</p>
+    {% endif %}
+  {% elif gemini_key_error %}
+  <p class="banner warn">{{ gemini_key_error }}</p>
+  {% else %}
+  <p class="muted">Paste your Gemini API key from Google AI Studio. It is stored only in your computer's password vault and is never shown again or written to any file.</p>
+  {% endif %}
+  {% if mode == "fixtures" %}
+  <p class="banner fixtures">Demo mode: submitting a key here stores it only in memory for this demo session and never writes to Windows Credential Manager.</p>
+  {% endif %}
+  <form method="post" action="/setup/gemini-key" class="setup-form fields" aria-labelledby="gemini-key-heading">
+    <div class="form-group">
+      <label for="gemini-key-input">Gemini API key</label>
+      <input type="password" id="gemini-key-input" name="gemini_key" autocomplete="off" minlength="20" required aria-describedby="gemini-key-hint">
+      <span id="gemini-key-hint" class="muted hint">At least 20 characters with no spaces.</span>
+    </div>
+    <button type="submit">Save AI reader key</button>
+  </form>
+</section>
+
+{% endif %}
+{% endblock %}

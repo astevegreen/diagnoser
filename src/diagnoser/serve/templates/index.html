@@ -16,6 +16,18 @@
 <section><h2>Machine config</h2><p class="banner warn">This machine has no config yet. Run <code>uv run diagnoser init &lt;data root&gt;</code> in a terminal.</p></section>
 {% else %}
 
+{% if setup and setup.incomplete %}
+<p class="banner warn setup-home-banner">
+  <strong>Setup progress: {{ setup.done_count }} of {{ setup.total_count }} done</strong>
+  &mdash; Next: {{ setup.next_step.title }}.
+  <a href="/setup">Open Setup</a>
+</p>
+{% elif setup %}
+<p class="muted"><a href="/setup">Setup checklist &amp; settings</a> ({{ setup.done_count }} of {{ setup.total_count }} done)</p>
+{% else %}
+<p class="muted"><a href="/setup">Setup checklist &amp; settings</a></p>
+{% endif %}
+
 <section id="agent-data">
   <h2>Agent data settings</h2>
   {% if cfg.agent_settings.confirmed %}

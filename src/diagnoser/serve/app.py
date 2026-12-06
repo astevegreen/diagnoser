@@ -108,6 +108,10 @@ MESSAGES = {
     "phone_alias_changed": ("ok", "Alias changed: the next import takes that name as the item you picked. Entries already on the log stay as they are."),
     "phone_alias_removed": ("ok", "Alias removed: the next import matches that name to a log item of the same name, or queues it here."),
     "phone_dismissed": ("ok", "Dismissed. Those entries are set aside; the alias list is unchanged."),
+    "identities_saved": ("ok", "Privacy list saved."),
+    "setup_profile_saved": ("ok", "Profile settings saved."),
+    "gemini_key_saved": ("ok", "AI reader key saved in your Windows password vault."),
+    "gemini_key_demo": ("ok", "AI reader key saved for this demo session only. Your real Windows password vault was not touched."),
 }
 _DOC_FIELD = re.compile(rf"doc-({DOC_ID})")
 _REVIEW_DOC = re.compile(rf"({PROFILE})/({DOC_ID})")
@@ -132,6 +136,7 @@ class ServeState:
     shutdown: Callable[[], None] | None = None
     tokens: dict[str, float] = field(default_factory=dict)
     sessions: set[str] = field(default_factory=set)
+    demo_gemini_key_set: bool = False
     last_activity: float = 0.0
     _lock: threading.Lock = field(default_factory=threading.Lock)
 
@@ -239,7 +244,7 @@ def page_model(state: ServeState) -> dict:
         cfg, cfg_error = None, str(exc)
     model: dict = {
         "mode": state.mode, "cfg": cfg, "cfg_error": cfg_error, "enc": None, "layout": None, "profiles": [], "inv": None,
-        "review_waiting": 0,
+        "review_waiting": 0, "setup": None,
     }
     if cfg is not None:
         model["enc"] = gates.encryption_status(ctx, cfg)
@@ -247,9 +252,10 @@ def page_model(state: ServeState) -> dict:
             model["layout"] = check_layout(cfg.data_root)
             model["profiles"] = _profiles(cfg.data_root)
             model["inv"] = inventory_model(cfg, listings=False)
-            from diagnoser import review
+            from diagnoser import review, setup_page
 
             model["review_waiting"] = len(review.queue(cfg.data_root))
+            model["setup"] = setup_page.build_checklist(state, cfg)
     return model
 
 
@@ -861,8 +867,10 @@ def create_app(state: ServeState) -> FastAPI:
             return _render("phone.html", 422, mode=state.mode, message=None, error=reason, **_phone_model(cfg, profile))
         return RedirectResponse(f"/phone?profile={profile}&msg={msg}", status_code=303)
 
+    from diagnoser.serve.setup import setup_router
     from diagnoser.serve.share import share_router
 
+    app.include_router(setup_router(state, _render, _load, MESSAGES))
     app.include_router(share_router(state, _render, _load))
 
     from diagnoser.serve import briefs, possibilities, spotcheck, timelines

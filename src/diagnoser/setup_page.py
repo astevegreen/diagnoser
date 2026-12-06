@@ -1,0 +1,684 @@
+"""Guided, plain-English Setup page logic (checklist + forms).
+
+Every checklist item is computed live from actual files, config, keyring, and
+cache — there is no separate wizard state file. Forms write atomically with
+`atomic_write_text`, validate before and after saving, and never echo secrets.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import tomllib
+from dataclasses import dataclass, field
+from datetime import date
+from pathlib import Path
+from typing import Any
+
+from diagnoser import (
+    extract,
+    genome,
+    inventory,
+    issues,
+    keystore,
+    layout,
+    medications,
+    pages,
+    review,
+    scrub,
+    sources,
+    trends,
+)
+from diagnoser.config import ConfigError, MachineConfig
+from diagnoser.errors import UserError
+from diagnoser.paths import atomic_write_text
+
+_PROFILE_RE = re.compile(layout.PROFILE)
+_DATE_RE = re.compile(r"\d{4}-\d{2}-\d{2}")
+_MANAGED_PROFILE_KEYS = ("display_name", "birth_date", "garmin", "genome_sample")
+_MANAGED_KEY_RE = re.compile(r"^\s*(?:display_name|birth_date|garmin|genome_sample)\s*=")
+
+IDENTITY_FIELD_META: tuple[tuple[str, str, str], ...] = (
+    ("names", "Names", "Full names, former names, and nicknames (one per line)."),
+    ("identifiers", "ID numbers", "Medical record numbers, SSN, policy or member IDs (one per line)."),
+    ("phones", "Phone numbers", "Mobile, home, or work phone numbers (one per line)."),
+    ("addresses", "Addresses", "Street addresses or past addresses (one per line)."),
+    ("emails", "Email addresses", "Personal or work email addresses (one per line)."),
+)
+
+
+@dataclass
+class SetupStep:
+    id: str
+    number: int
+    title: str
+    done: bool
+    status_text: str
+    is_next: bool = False
+    optional: bool = False
+    action_href: str | None = None
+    action_label: str | None = None
+    secondary_href: str | None = None
+    secondary_label: str | None = None
+    commands: list[str] = field(default_factory=list)
+
+
+@dataclass
+class SetupSummary:
+    steps: list[SetupStep]
+    done_count: int
+    total_count: int
+    next_step: SetupStep | None
+
+    @property
+    def incomplete(self) -> bool:
+        return self.next_step is not None
+
+
+def _load_profiles_raw(root: Path) -> tuple[dict[str, dict[str, Any]], str | None]:
+    path = root / "private" / "profiles.toml"
+    if not path.exists():
+        return {}, None
+    try:
+        data = tomllib.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError):
+        return {}, "Your profile settings file couldn't be read."
+    raw = data.get("profiles")
+    if raw is None:
+        return {}, None
+    if not isinstance(raw, dict):
+        return {}, "Your profile settings file has an unexpected format."
+    out: dict[str, dict[str, Any]] = {}
+    for tok, entry in sorted(raw.items()):
+        if isinstance(entry, dict):
+            out[tok] = entry
+    return out, None
+
+
+def _birth_date_str(value: Any) -> str:
+    if isinstance(value, date):
+        return value.isoformat()
+    if isinstance(value, str):
+        return value.strip()
+    return ""
+
+
+def _load_identities_raw(root: Path) -> tuple[dict[str, dict[str, list[str]]], str | None]:
+    path = root / "private" / "identities.json"
+    if not path.exists():
+        return {}, None
+    try:
+        data = scrub.load_identities(path)
+    except UserError as exc:
+        return {}, str(exc)
+    return data.get("profiles", {}), None
+
+
+def _has_gemini_key(state: Any) -> tuple[bool, str | None]:
+    if getattr(state, "mode", "real") == "fixtures":
+        return bool(getattr(state, "demo_gemini_key_set", False)), None
+    try:
+        return keystore.has_gemini_key(), None
+    except Exception as exc:
+        return False, f"System password vault unavailable ({type(exc).__name__})."
+
+
+def _unmatched_tabular_counts(cfg: MachineConfig, inv: inventory.Inventory, owners: dict[str, list[str]]) -> tuple[int, int]:
+    """Return (unmatched_file_count, pending_proposal_count) without failing on empty identities."""
+    root = cfg.data_root
+    if root is None:
+        return 0, 0
+    try:
+        tables = sources.load_all_tables(root)
+    except (UserError, OSError):
+        tables = []
+    try:
+        pending = len(sources.pending_proposals(root))
+    except (UserError, OSError):
+        pending = 0
+
+    by_profile: dict[str, list[sources.SourceTable]] = {}
+    for tbl in tables:
+        by_profile.setdefault(tbl.profile, []).append(tbl)
+
+    unmatched = 0
+    inbox = root / "inbox"
+    if inbox.is_dir():
+        for p in sorted(inbox.iterdir()):
+            if p.is_file() and p.suffix.lower() in (".csv", ".tsv"):
+                if not any(sources.matches_file(p, t) for t in tables):
+                    unmatched += 1
+
+    for entry in inv.entries.values():
+        if entry.missing or entry.kind != pages.TABULAR:
+            continue
+        prof = inventory.profile_of(entry, owners)
+        if not prof:
+            continue
+        base = cfg.raw_roots.get(entry.root)
+        path = extract.locate(base, entry.path) if base else None
+        if path is None:
+            continue
+        ptables = [t for t in by_profile.get(prof, []) if t.layout == "labs"]
+        if sum(1 for t in ptables if sources.matches_file(path, t)) != 1:
+            unmatched += 1
+
+    return unmatched, pending
+
+
+def _verified_count(root: Path) -> int:
+    vroot = root / "verified"
+    if not vroot.is_dir():
+        return 0
+    total = 0
+    for prof_dir in vroot.iterdir():
+        if not prof_dir.is_dir() or layout.is_junk(prof_dir.name):
+            continue
+        for f in prof_dir.iterdir():
+            if f.is_file() and f.suffix == ".json" and not layout.is_junk(f.name):
+                total += 1
+    return total
+
+
+def _cache_ready(cache_db: Path) -> bool:
+    conn = trends.open_cache(cache_db)
+    if conn is None:
+        return False
+    try:
+        conn.execute("SELECT 1 FROM profiles LIMIT 1").fetchone()
+        return True
+    except Exception:
+        return False
+    finally:
+        conn.close()
+
+
+def build_checklist(state: Any, cfg: MachineConfig) -> SetupSummary:
+    """Compute the live 9-step setup checklist directly from current state."""
+    root = cfg.data_root
+    if root is None:
+        return SetupSummary(steps=[], done_count=0, total_count=0, next_step=None)
+
+    profiles_data, profiles_err = _load_profiles_raw(root)
+    identities_data, identities_err = _load_identities_raw(root)
+    all_tokens = sorted({*profiles_data, *identities_data})
+
+    # Inventory state (shared across steps 3, 5, 6, 7)
+    try:
+        inv = inventory.Inventory.load_or_empty(root / "private" / "inventory.json")
+        owners = inventory.root_owners(root)
+        inv_err = None
+    except UserError as exc:
+        inv = inventory.Inventory()
+        owners = {}
+        inv_err = str(exc)
+
+    active_entries = [e for e in inv.entries.values() if not e.missing]
+    active_count = len(active_entries)
+    pending_profiles = len(inventory.needs_profile(inv, owners)) if inv_err is None else 0
+    ai_doc_count = sum(1 for e in active_entries if e.kind in (pages.PDF, pages.IMAGE, pages.TEXT))
+    tabular_count = sum(1 for e in active_entries if e.kind == pages.TABULAR)
+
+    steps: list[SetupStep] = []
+
+    # 1. Privacy list
+    if identities_err:
+        id_done = False
+        id_status = f"Needs attention: {identities_err}."
+    elif not all_tokens:
+        id_done = False
+        id_status = "Add at least one person's name so personal details are scrubbed before any AI tool reads your records."
+    else:
+        missing_names = [
+            t for t in all_tokens
+            if not any(n.strip() for n in identities_data.get(t, {}).get("names", []))
+        ]
+        if missing_names:
+            id_done = False
+            id_status = f"Add at least one name for {', '.join(missing_names)} so personal details can be scrubbed."
+        else:
+            id_done = True
+            id_status = f"Privacy list has names for all {len(all_tokens)} profile(s)."
+    steps.append(SetupStep(
+        id="identities",
+        number=1,
+        title="Fill in your privacy list",
+        done=id_done,
+        status_text=id_status,
+        action_href="#identities",
+        action_label="Edit privacy list",
+    ))
+
+    # 2. Profile settings
+    if profiles_err:
+        prof_done = False
+        prof_status = profiles_err
+    elif not profiles_data:
+        prof_done = False
+        prof_status = "No profiles found yet. Add profiles in your data folder first."
+    else:
+        missing_display = [t for t, p in profiles_data.items() if not str(p.get("display_name") or "").strip()]
+        garmin_owners = [t for t, p in profiles_data.items() if p.get("garmin") is True]
+        if missing_display:
+            prof_done = False
+            prof_status = f"Add a display name for {', '.join(missing_display)}."
+        elif len(garmin_owners) > 1:
+            prof_done = False
+            prof_status = f"Only one profile can own Garmin exports (currently {', '.join(garmin_owners)})."
+        else:
+            prof_done = True
+            garmin_note = f" Garmin owner: {garmin_owners[0]}." if garmin_owners else " No Garmin owner selected (optional)."
+            prof_status = f"Display names set for all {len(profiles_data)} profile(s).{garmin_note}"
+    steps.append(SetupStep(
+        id="profiles",
+        number=2,
+        title="Check profile settings",
+        done=prof_done,
+        status_text=prof_status,
+        action_href="#profiles",
+        action_label="Edit profile settings",
+    ))
+
+    # 3. AI reader key (Gemini API key)
+    has_key, key_err = _has_gemini_key(state)
+    no_ai_files = active_count > 0 and ai_doc_count == 0
+    if has_key:
+        key_done = True
+        key_optional = False
+        if getattr(state, "mode", "real") == "fixtures":
+            key_status = "Saved for this demo session only (your real password vault is untouched)."
+        else:
+            key_status = "Saved securely in your Windows password vault."
+    elif no_ai_files:
+        key_done = True
+        key_optional = True
+        key_status = "Optional — none of your scanned files are PDFs, images, or text notes yet, so you can skip this for now."
+    else:
+        key_done = False
+        key_optional = False
+        key_status = key_err or "Add your Gemini API key so Diagnoser can read PDFs, scans, and notes. (Optional if you only have spreadsheet files.)"
+    steps.append(SetupStep(
+        id="gemini_key",
+        number=3,
+        title="Add your AI reader key",
+        done=key_done,
+        optional=key_optional,
+        status_text=key_status,
+        action_href="#gemini-key",
+        action_label="Update key" if has_key else "Add key",
+    ))
+
+    # 4. Agent privacy settings confirmed
+    agent_done = bool(cfg.agent_settings.confirmed)
+    agent_status = (
+        f"Confirmed on {cfg.agent_settings.confirmed_at}."
+        if agent_done
+        else "Confirm that AI training and telemetry are turned off before using AI read tools."
+    )
+    steps.append(SetupStep(
+        id="agent_settings",
+        number=4,
+        title="Confirm AI privacy settings",
+        done=agent_done,
+        status_text=agent_status,
+        action_href="/#agent-data",
+        action_label="Review on home page" if agent_done else "Confirm on home page",
+    ))
+
+    # 5. Scan record folders
+    if inv_err:
+        inv_done = False
+        inv_status = f"Could not read the folder scan yet: {inv_err}."
+        inv_label = "Open inventory"
+    elif active_count == 0:
+        inv_done = False
+        inv_status = "No record folders scanned yet. Run the command below in a terminal to scan your folders."
+        inv_label = "Open inventory"
+    elif pending_profiles > 0:
+        inv_done = False
+        inv_status = f"Found {active_count} file(s), and {pending_profiles} file(s) from a shared folder need a person assigned."
+        inv_label = "Assign profiles"
+    else:
+        inv_done = True
+        inv_status = f"Scanned {active_count} file(s) across your record folders."
+        inv_label = "View inventory"
+    steps.append(SetupStep(
+        id="inventory",
+        number=5,
+        title="Scan your record folders",
+        done=inv_done,
+        status_text=inv_status,
+        action_href="/inventory",
+        action_label=inv_label,
+        commands=["uv run diagnoser inventory"],
+    ))
+
+    # 6. Map CSV columns
+    unmatched_csv, pending_proposals = _unmatched_tabular_counts(cfg, inv, owners)
+    if unmatched_csv == 0 and pending_proposals == 0:
+        csv_done = True
+        csv_optional = tabular_count == 0
+        csv_status = (
+            "No spreadsheet files need column mapping."
+            if tabular_count == 0
+            else f"All {tabular_count} spreadsheet file(s) have matching column mappings."
+        )
+    else:
+        csv_done = False
+        csv_optional = False
+        parts = []
+        if unmatched_csv:
+            parts.append(f"{unmatched_csv} spreadsheet file(s) need column mapping")
+        if pending_proposals:
+            parts.append(f"{pending_proposals} proposed mapping(s) waiting for confirmation")
+        csv_status = "; ".join(parts).capitalize() + "."
+    steps.append(SetupStep(
+        id="sources",
+        number=6,
+        title="Map spreadsheet columns",
+        done=csv_done,
+        optional=csv_optional,
+        status_text=csv_status,
+        action_href="/sources",
+        action_label="Open column mappings",
+    ))
+
+    # 7. Extract & review records
+    staged_count = len(review.queue(root))
+    verified_count = _verified_count(root)
+    extract_done = staged_count == 0 and verified_count > 0
+    if staged_count > 0:
+        extract_status = f"{staged_count} extracted record(s) waiting for your review ({verified_count} verified so far)."
+        extract_label = "Review records"
+    elif verified_count > 0:
+        extract_status = f"{verified_count} record(s) verified and none waiting for review."
+        extract_label = "Open review"
+    else:
+        extract_status = "No records extracted and verified yet. Run the extract command below, then review each record."
+        extract_label = "Open review"
+    steps.append(SetupStep(
+        id="extract_review",
+        number=7,
+        title="Extract and review records",
+        done=extract_done,
+        status_text=extract_status,
+        action_href="/review",
+        action_label=extract_label,
+        commands=["uv run diagnoser extract"],
+    ))
+
+    # 8. Import Garmin / inbox & update database
+    rep = layout.check_layout(root)
+    inbox_waiting = len(rep.import_candidates)
+    cache_ok = _cache_ready(state.ctx.cache_db)
+    import_done = cache_ok and inbox_waiting == 0
+    status_bits = []
+    if inbox_waiting:
+        status_bits.append(f"{inbox_waiting} file(s) waiting in your inbox folder to be imported")
+    else:
+        status_bits.append("Inbox folder is clear")
+    if cache_ok:
+        status_bits.append("local database is ready")
+    else:
+        status_bits.append("local database has not been built yet")
+    import_status = "; ".join(status_bits).capitalize() + "."
+    steps.append(SetupStep(
+        id="import_rebuild",
+        number=8,
+        title="Import inbox files and update database",
+        done=import_done,
+        status_text=import_status,
+        commands=["uv run diagnoser import", "uv run diagnoser rebuild"],
+    ))
+
+    # 9. Confirm current medications & add an issue
+    meds_confirmed = False
+    issue_count = 0
+    for tok in all_tokens:
+        try:
+            log = medications.load(root, tok)
+            if log.confirmed.get(tok):
+                meds_confirmed = True
+        except (UserError, OSError):
+            pass
+        try:
+            book = issues.load(root, tok)
+            issue_count += len(book.issues)
+        except (UserError, OSError):
+            pass
+    has_issue = issue_count > 0
+    meds_issues_done = meds_confirmed and has_issue
+    if meds_issues_done:
+        mi_status = f"Current medications confirmed and {issue_count} health issue(s) recorded."
+    elif meds_confirmed:
+        mi_status = "Current medications confirmed. Add at least one health issue to track."
+    elif has_issue:
+        mi_status = f"{issue_count} health issue(s) recorded. Confirm your current medication list."
+    else:
+        mi_status = "Confirm your current medications and add at least one health issue to track."
+    steps.append(SetupStep(
+        id="meds_issues",
+        number=9,
+        title="Confirm medications and add an issue",
+        done=meds_issues_done,
+        status_text=mi_status,
+        action_href="/medications",
+        action_label="Open medications",
+        secondary_href="/issues",
+        secondary_label="Open issues",
+    ))
+
+    next_step = next((s for s in steps if not s.done), None)
+    if next_step is not None:
+        next_step.is_next = True
+
+    done_count = sum(1 for s in steps if s.done)
+    return SetupSummary(
+        steps=steps,
+        done_count=done_count,
+        total_count=len(steps),
+        next_step=next_step,
+    )
+
+
+def page_model(state: Any) -> dict[str, Any]:
+    """Full view model for GET /setup."""
+    try:
+        cfg, cfg_error = state.ctx.load(), None
+    except ConfigError as exc:
+        cfg, cfg_error = None, str(exc)
+
+    if cfg is None or cfg.data_root is None:
+        return {
+            "mode": state.mode,
+            "cfg": cfg,
+            "cfg_error": cfg_error,
+            "checklist": None,
+            "profiles": [],
+            "identities_forms": [],
+            "identity_fields": IDENTITY_FIELD_META,
+            "has_gemini_key": False,
+            "gemini_key_error": None,
+        }
+
+    root = cfg.data_root
+    checklist = build_checklist(state, cfg)
+    profiles_data, profiles_err = _load_profiles_raw(root)
+    identities_data, identities_err = _load_identities_raw(root)
+    all_tokens = sorted({*profiles_data, *identities_data})
+
+    profile_rows = []
+    for tok, p in profiles_data.items():
+        profile_rows.append({
+            "token": tok,
+            "display_name": str(p.get("display_name") or ""),
+            "birth_date": _birth_date_str(p.get("birth_date")),
+            "garmin": p.get("garmin") is True,
+            "genome_sample": str(p.get("genome_sample") or ""),
+        })
+
+    identities_forms = []
+    for tok in all_tokens:
+        entry = identities_data.get(tok, {})
+        display = str(profiles_data.get(tok, {}).get("display_name") or tok)
+        values = {
+            f: "\n".join(entry.get(f, []))
+            for f in scrub.FIELDS
+        }
+        identities_forms.append({
+            "token": tok,
+            "display_name": display,
+            "values": values,
+        })
+
+    has_key, key_err = _has_gemini_key(state)
+
+    return {
+        "mode": state.mode,
+        "cfg": cfg,
+        "cfg_error": cfg_error,
+        "checklist": checklist,
+        "profiles": profile_rows,
+        "profiles_error": profiles_err,
+        "identities_forms": identities_forms,
+        "identities_error": identities_err,
+        "identity_fields": IDENTITY_FIELD_META,
+        "has_gemini_key": has_key,
+        "gemini_key_error": key_err,
+    }
+
+
+def _clean_lines(raw: str) -> list[str]:
+    """Split text into non-empty stripped lines, deduplicated while preserving order."""
+    out: list[str] = []
+    seen: set[str] = set()
+    for line in (raw or "").splitlines():
+        item = line.strip()
+        if item and item not in seen:
+            seen.add(item)
+            out.append(item)
+    return out
+
+
+def save_identities(root: Path, profile: str, form: dict[str, str]) -> None:
+    """Update one profile's 5 scrub.FIELDS in private/identities.json atomically."""
+    if not _PROFILE_RE.fullmatch(profile or ""):
+        raise UserError("Invalid profile token.")
+
+    path = root / "private" / "identities.json"
+    if path.exists():
+        data = scrub.load_identities(path)
+    else:
+        data = {"version": 1, "profiles": {}}
+
+    profiles_map = dict(data.get("profiles", {}))
+    existing = dict(profiles_map.get(profile, {}))
+    updated: dict[str, Any] = {k: v for k, v in existing.items() if k not in scrub.FIELDS}
+    for f in scrub.FIELDS:
+        updated[f] = _clean_lines(form.get(f, ""))
+
+    profiles_map[profile] = updated
+    new_data = dict(data)
+    new_data["profiles"] = profiles_map
+
+    # Validate shape before writing
+    payload = json.dumps(new_data, indent=2, ensure_ascii=False) + "\n"
+    parsed = json.loads(payload)
+    if not isinstance(parsed.get("profiles"), dict):
+        raise UserError("Could not build a valid privacy list.")
+
+    path.parent.mkdir(parents=True, exist_ok=True)
+    atomic_write_text(path, payload)
+
+    # Re-validate after save
+    scrub.load_identities(path)
+
+
+def save_profile(root: Path, profile: str, form: dict[str, str]) -> None:
+    """Update display_name, birth_date, garmin, and genome_sample in private/profiles.toml."""
+    if not _PROFILE_RE.fullmatch(profile or ""):
+        raise UserError("Invalid profile token.")
+
+    display_name = (form.get("display_name") or "").strip()
+    if not display_name:
+        raise UserError("Enter a display name for this profile.")
+
+    birth_raw = (form.get("birth_date") or "").strip()
+    if birth_raw:
+        if not _DATE_RE.fullmatch(birth_raw):
+            raise UserError("Birth date must be in YYYY-MM-DD format (for example, 1980-05-14).")
+        try:
+            date.fromisoformat(birth_raw)
+        except ValueError:
+            raise UserError("That birth date isn't a real calendar date.") from None
+
+    garmin_checked = str(form.get("garmin") or "").strip().lower() in ("on", "true", "1", "yes")
+
+    sample = (form.get("genome_sample") or "").strip()
+    if sample and (not genome._PLAIN.fullmatch(sample) or sample in (".", "..")):
+        raise UserError("Genome sample must be a plain folder name (no slashes or dots).")
+
+    path = root / "private" / "profiles.toml"
+    try:
+        text = path.read_text(encoding="utf-8")
+        data = tomllib.loads(text)
+    except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError):
+        raise UserError("Your profile settings file couldn't be read.") from None
+
+    all_profiles = data.get("profiles") or {}
+    if profile not in all_profiles:
+        raise UserError(f"Profile {profile} isn't in your profile settings file.")
+
+    if garmin_checked:
+        other_garmin = [
+            tok for tok, entry in sorted(all_profiles.items())
+            if tok != profile and isinstance(entry, dict) and entry.get("garmin") is True
+        ]
+        if other_garmin:
+            raise UserError(
+                f"Only one profile can own Garmin exports (currently {', '.join(other_garmin)}). "
+                "Uncheck Garmin on that profile first."
+            )
+
+    lines = text.splitlines(keepends=True)
+    header = f"[profiles.{profile}]"
+    start = next((i for i, ln in enumerate(lines) if ln.strip() == header), None)
+    if start is None:
+        raise UserError(f"Section {header} isn't in your profile settings file.")
+    end = next((i for i in range(start + 1, len(lines)) if lines[i].lstrip().startswith("[")), len(lines))
+
+    eol = "\r\n" if lines[start].endswith("\r\n") else "\n"
+    body = [ln for ln in lines[start + 1 : end] if not _MANAGED_KEY_RE.match(ln)]
+
+    insert_lines = [f"display_name = {json.dumps(display_name, ensure_ascii=False)}{eol}"]
+    if birth_raw:
+        insert_lines.append(f"birth_date = {birth_raw}{eol}")
+    if garmin_checked:
+        insert_lines.append(f"garmin = true{eol}")
+    if sample:
+        insert_lines.append(f"genome_sample = {json.dumps(sample, ensure_ascii=False)}{eol}")
+
+    at = len(body)
+    while at > 0 and not body[at - 1].strip():
+        at -= 1
+    if at > 0 and not body[at - 1].endswith(("\n", "\r")):
+        body[at - 1] += eol
+    body[at:at] = insert_lines
+
+    new_text = "".join([*lines[: start + 1], *body, *lines[end:]])
+    try:
+        tomllib.loads(new_text)
+    except tomllib.TOMLDecodeError:
+        raise UserError("Updated profile settings were not valid; nothing was saved.") from None
+
+    atomic_write_text(path, new_text)
+
+
+def save_gemini_key(state: Any, raw_key: str) -> str:
+    """Validate and save the Gemini API key. Never touches real keyring in fixtures mode."""
+    clean = keystore._validate_gemini_key(raw_key)
+    if getattr(state, "mode", "real") == "fixtures":
+        state.demo_gemini_key_set = True
+        return "gemini_key_demo"
+    keystore.store_gemini_key(clean)
+    return "gemini_key_saved"
