@@ -44,6 +44,8 @@ AGENT_CALLABLE = [
     ["backup", "--new-key"],
     ["share-check"],
     ["map", "propose", "Testperson", "2276-4"],
+    ["source", "headers"],
+    ["source", "propose", "pa", "quest-labs", "--spec", '{{"layout":"labs","test":"Quillon","value":"Val","collected_at":"Date","date_format":"%Y-%m-%d"}}'],
     ["regimen", "propose", "pa", "Quillon Testperson"],
     ["regimen", "propose", "Testperson", "Ibuprofen"],
 ]

@@ -45,6 +45,7 @@ moves the record to `verified/`. Output is counts only.
 from __future__ import annotations
 
 import json
+import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -80,6 +81,7 @@ EXTRACTABLE = (DIGITAL, SCAN, SCAN_TEXT, "mixed")
 class ExtractReport:
     staged: int = 0
     text_staged: int = 0  # of `staged`, the Markdown and text documents (route B)
+    tabular_staged: int = 0  # of `staged`, the mapped lab tables (route A)
     cached: int = 0
     lab_rows: int = 0
     poor_pages: int = 0
@@ -242,33 +244,35 @@ def stage(
     sha256: str,
     source_kind: str,
     pages: int | None,
-    extraction: Extraction | TextExtraction,
+    extraction: Extraction | TextExtraction | None = None,
     checks: list[Check],
     scrub: Scrubber,
-    model: str,
+    model: str = "",
     quality: str | None = None,
     extra: dict | None = None,
     lines: int | None = None,
     version: str | None = None,
+    record: dict | None = None,
 ) -> list[Check]:
     """Write the staging file, keeping its transcripts and review progress. Returns the rows it blanked, as checks.
 
-    A paged document gives `pages`; a text document gives `lines` and its own `version` instead."""
+    A paged document gives `pages`; a text or tabular document gives `lines` and its own `version` instead."""
     staging = json.loads(staging_path.read_text(encoding="utf-8")) if staging_path.exists() else {}
-    record = to_record(extraction, scrub) | {
+    base_record = dict(record) if record is not None else to_record(extraction, scrub)
+    full_record = base_record | {
         "doc_id": doc_id,
         "source_kind": source_kind,
         **({"pages": pages} if pages is not None else {"lines": lines}),
         "extractor_version": version or f"{PROMPT_VERSION}+{model}",
     } | ({"quality": quality} if quality else {})
-    blanked = blank_identity_rows(record, scrub)
+    blanked = blank_identity_rows(full_record, scrub)
     checks = [*checks, *blanked]
     staging |= {
         "doc_id": doc_id,
         "profile": profile,
         "sha256": sha256,
         "status": "staged",
-        "record": record,
+        "record": full_record,
         "checks": [c.as_dict() for c in checks],
         **(extra or {}),
     }
@@ -309,6 +313,54 @@ def extract_document(
     rep.cached += int(cached)
     rep.lab_rows += len(rows)
     rep.poor_pages += len(poor)
+    for c in found:
+        rep.checks[c.kind] = rep.checks.get(c.kind, 0) + 1
+
+
+def _birth_year(root: Path, profile: str) -> int | None:
+    try:
+        data = tomllib.loads((root / "private" / "profiles.toml").read_text(encoding="utf-8"))
+        yr = data.get("profiles", {}).get(profile, {}).get("birth_year")
+        return yr if isinstance(yr, int) and not isinstance(yr, bool) else None
+    except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError):
+        return None
+
+
+def extract_tabular_document(path: Path, entry, profile: str, root: Path, scrub: Scrubber, rep: ExtractReport) -> None:
+    """A CSV or TSV lab export matched to a `labs` mapping of its own profile (route A, never sent to Gemini)."""
+    from diagnoser import sources
+
+    tables = [t for t in sources.load_profile_tables(root, profile, layout="labs") if sources.matches_file(path, t)]
+    if not tables:
+        raise UserError("no matching source mapping")
+    if len(tables) > 1:
+        raise UserError("matches more than one source mapping")
+    tbl = tables[0]
+    rows, found, encoding, total_lines, latest_day = sources.parse_labs_file(path, tbl, birth_year=_birth_year(root, profile))
+    for r in rows:
+        if r.get("specimen"):
+            r["specimen"] = scrub(r["specimen"])
+        if r.get("value_text"):
+            r["value_text"] = scrub(r["value_text"])
+        if r.get("ref_text"):
+            r["ref_text"] = scrub(r["ref_text"])
+    record = {
+        "doc_type": "lab_export",
+        "doc_date": latest_day,
+        "mapping": tbl.mapping_id,
+        "lab_results": rows,
+    }
+    staging_path = root / "staging" / profile / f"{entry.doc_id}.json"
+    found += stage(
+        staging_path, doc_id=entry.doc_id, profile=profile, sha256=entry.sha256, source_kind=TABULAR, pages=None,
+        record=record, checks=found, scrub=scrub, lines=total_lines, version=f"tabular-{tbl.mapping_hash}",
+        extra={"encoding": encoding},
+    )
+    rep.staged += 1
+    rep.tabular_staged += 1
+    rep.lab_rows += len(rows)
+    if encoding == "cp1252":
+        rep.checks["decoded_as_windows_1252"] = rep.checks.get("decoded_as_windows_1252", 0) + 1
     for c in found:
         rep.checks[c.kind] = rep.checks.get(c.kind, 0) + 1
 
@@ -386,10 +438,7 @@ def run_extract(cfg, transcriber: Transcriber, doc_ids: list[str] | None = None,
         if entry.missing or entry.problem or not entry.is_document:
             rep.skip(doc_id, "not a readable document")
             continue
-        if entry.source_kind == TABULAR:  # never sent to Gemini (PLAN §6.4 route A)
-            rep.skip(doc_id, "a table; its importer isn't built yet (M1.4)")
-            continue
-        if entry.source_kind not in (*EXTRACTABLE, TEXT):
+        if entry.source_kind not in (*EXTRACTABLE, TEXT, TABULAR):
             rep.skip(doc_id, "every page is blank" if entry.source_kind == BLANK else "pages not classified; run the inventory again")
             continue
         profile = profile_of(entry, owners)
@@ -407,6 +456,8 @@ def run_extract(cfg, transcriber: Transcriber, doc_ids: list[str] | None = None,
         try:
             if entry.source_kind == TEXT:
                 extract_text_document(path, entry, profile, root, transcriber, scrub, masker, rep)
+            elif entry.source_kind == TABULAR:
+                extract_tabular_document(path, entry, profile, root, scrub, rep)
             else:
                 extract_document(path, entry, profile, root, transcriber, scrub, engine, rep)
         except UserError as exc:
@@ -422,7 +473,9 @@ def run_extract(cfg, transcriber: Transcriber, doc_ids: list[str] | None = None,
 def summary(rep: ExtractReport) -> list[str]:
     lines = [f"Staged {rep.staged} document(s) ({rep.cached} from the cache), {rep.lab_rows} lab row(s)."]
     if rep.staged:
-        lines.append(f"  By route: {rep.staged - rep.text_staged} PDF or image, {rep.text_staged} Markdown or text.")
+        pdf_n = rep.staged - rep.text_staged - rep.tabular_staged
+        tail = f", {rep.tabular_staged} mapped table" if rep.tabular_staged else ""
+        lines.append(f"  By route: {pdf_n} PDF or image, {rep.text_staged} Markdown or text{tail}.")
     if rep.poor_pages:
         lines.append(f"  {rep.poor_pages} poor scan page(s) extracted twice.")
     if rep.uncited_lines:

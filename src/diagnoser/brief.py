@@ -645,9 +645,44 @@ def text_pages(label: str, doc_id: str, lines: list[str], runs: list[list[int]],
     return ["\n".join([stamp, "", *body[k:k + per]]) for k in range(0, max(len(body), 1), per)]
 
 
+def _tabular_rows(root: Path, doc_id: str) -> list[dict] | None:
+    """The mapped lab rows of a verified tabular document, never the raw CSV/TSV cells."""
+    for path in sorted((root / "verified").glob(f"*/{doc_id}.json")):
+        try:
+            rec = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if isinstance(rec, dict) and rec.get("source_kind") == "tabular":
+            return [r for r in rec.get("lab_results", []) if isinstance(r, dict)]
+    return None
+
+
+def tabular_pages(label: str, doc_id: str, rows: list[dict], runs: list[list[int]]) -> list[str]:
+    """The cited lines of a mapped lab table, rendered from its mapped columns only."""
+    import textwrap
+
+    cited_rows = [r for r in rows if any(a <= (r.get("line") or 0) <= b for a, b in runs)]
+    body: list[str] = ["Line  Test                 Value       Unit      Range          Flag  Collected"]
+    body.append("-" * len(body[0]))
+    for r in cited_rows:
+        line_s = f"{r.get('line', ''):>4}"
+        test_s = str(r.get("analyte_raw") or "")[:20].ljust(20)
+        val_s = str(r.get("value_raw") or "")[:10].ljust(10)
+        unit_s = str(r.get("unit_raw") or "")[:8].ljust(8)
+        rng_s = str(r.get("ref_text") or "")[:13].ljust(13)
+        flg_s = str(r.get("flag") or "")[:4].ljust(4)
+        col_s = str(r.get("collected_at") or "")[:10]
+        row_txt = f"{line_s}  {test_s} {val_s}  {unit_s}  {rng_s}  {flg_s}  {col_s}".rstrip()
+        parts = textwrap.wrap(row_txt, _TEXT_WIDTH, drop_whitespace=False) or [""]
+        body.extend(parts)
+    stamp = f"{label}  {doc_id} lines {_runs_label(runs)}"
+    per = _TEXT_LINES - 2
+    return ["\n".join([stamp, "", *body[k:k + per]]) for k in range(0, max(len(body), 1), per)]
+
+
 def append_pages(cfg, brief_pdf: bytes, cited: list[dict]) -> tuple[bytes, int, int]:
-    """The brief with each cited original page appended and stamped with its label, and each cited text document's
-    lines appended as numbered text: (pdf, appended, not found)."""
+    """The brief with each cited original page appended and stamped with its label, and each cited text or tabular
+    document's lines appended: (pdf, appended, not found)."""
     from diagnoser.pdflib import pymupdf
 
     from diagnoser.inventory import Inventory
@@ -661,8 +696,14 @@ def append_pages(cfg, brief_pdf: bytes, cited: list[dict]) -> tuple[bytes, int, 
             src = None
             try:
                 if "lines" in c:
-                    got = _source_lines(cfg, inventory, c["doc_id"])
-                    for text in text_pages(c["label"], c["doc_id"], got, c["lines"], c.get("authored_by")) if got is not None else []:
+                    entry = inventory.entries.get(c["doc_id"])
+                    if entry is not None and entry.kind == "tabular":
+                        trows = _tabular_rows(cfg.data_root, c["doc_id"])
+                        pages_text = tabular_pages(c["label"], c["doc_id"], trows, c["lines"]) if trows is not None else []
+                    else:
+                        got = _source_lines(cfg, inventory, c["doc_id"])
+                        pages_text = text_pages(c["label"], c["doc_id"], got, c["lines"], c.get("authored_by")) if got is not None else []
+                    for text in pages_text:
                         page = out.new_page(width=_TEXT_PAGE[0], height=_TEXT_PAGE[1])
                         page.insert_text((36, 40), text, fontname=_TEXT_FONT, fontsize=_TEXT_SIZE)
                 else:

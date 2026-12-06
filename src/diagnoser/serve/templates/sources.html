@@ -1,0 +1,84 @@
+{% extends "base.html" %}
+{% block title %}Source mappings · Diagnoser{% endblock %}
+{% block body %}
+<header>
+  <p><a href="/">← Diagnoser</a> · <a href="/mappings">LOINC mappings</a></p>
+  <h1>Source mappings</h1>
+  {% if mode == "fixtures" %}
+  <p class="banner fixtures">Synthetic fixtures: every name and number on this page is invented. No real data is open.</p>
+  {% endif %}
+</header>
+{% if message %}<p class="banner {{ message[0] }}">{{ message[1] }}</p>{% endif %}
+{% if error %}<p class="banner fail" role="alert">Not saved: {{ error }}.</p>{% endif %}
+
+{% if model is none %}
+<section><p class="banner warn">This machine has no config yet. Run <code>uv run diagnoser init &lt;data root&gt;</code> in a terminal.</p></section>
+{% else %}
+
+{% if model.inbox_labs %}
+<section id="inbox-labs">
+  <h2>Lab tables in inbox/</h2>
+  <p class="banner warn">Lab exports belong in a records folder (raw root), not <code>inbox/</code>:</p>
+  <ul>
+    {% for item in model.inbox_labs %}
+    <li><code>{{ item.label }}</code> — {{ item.note }}</li>
+    {% endfor %}
+  </ul>
+</section>
+{% endif %}
+
+<section id="pending">
+  <h2>Proposed source mappings</h2>
+  {% if model.proposals %}
+  {% for p in model.proposals %}
+  <div class="maprow">
+    <p><strong><code>{{ p.profile }}/{{ p.source }}</code></strong> <span class="muted">proposed {{ p.ts[:10] }}</span></p>
+    {% if p.preview %}
+    <p class="muted">First {{ p.preview | length }} parsed row(s):</p>
+    <div class="scroll">
+    <table>
+      <tr><th>Line</th><th>Test</th><th>Value</th><th>Unit</th><th>Range</th><th>Flag</th><th>Collected</th></tr>
+      {% for r in p.preview %}
+      <tr>
+        <td>{{ r.line }}</td>
+        <td>{{ r.analyte_raw }}</td>
+        <td>{{ r.value_raw }}</td>
+        <td>{{ r.unit_raw or "" }}</td>
+        <td>{{ r.ref_text or "" }}</td>
+        <td>{{ r.flag or "" }}</td>
+        <td>{{ r.collected_at }}</td>
+      </tr>
+      {% endfor %}
+    </table>
+    </div>
+    {% else %}
+    <p class="muted">No matching file in the raw roots yet to preview.</p>
+    {% endif %}
+    <form method="post" action="/sources" class="inline">
+      <input type="hidden" name="profile" value="{{ p.profile }}">
+      <input type="hidden" name="source" value="{{ p.source }}">
+      <button type="submit" name="action" value="confirm">Confirm mapping</button>
+      <button type="submit" name="action" value="reject" class="secondary">Reject</button>
+    </form>
+  </div>
+  {% endfor %}
+  {% else %}
+  <p class="muted">No proposed source mappings waiting.</p>
+  {% endif %}
+</section>
+
+<section id="confirmed">
+  <h2>Confirmed source mappings</h2>
+  {% if model.confirmed %}
+  <table>
+    <tr><th>Profile</th><th>Source</th><th>Table</th><th>Layout</th></tr>
+    {% for t in model.confirmed %}
+    <tr><td><code>{{ t.profile }}</code></td><td><code>{{ t.source }}</code></td><td>{{ t.name }}</td><td>{{ t.layout }}</td></tr>
+    {% endfor %}
+  </table>
+  {% else %}
+  <p class="muted">No source mappings saved yet.</p>
+  {% endif %}
+</section>
+{% endif %}
+{% endblock %}

@@ -79,6 +79,8 @@ MESSAGES = {
     "fu_closed": ("ok", "Saved. The follow-up left the open list; `uv run diagnoser rebuild` records it in the cache."),
     "mapped": ("ok", "Saved to the map. Run `uv run diagnoser rebuild` to fill the codes into the cache."),
     "rejected": ("ok", "Proposal rejected. Nothing in the map changed."),
+    "source_confirmed": ("ok", "Source mapping saved. Run `uv run diagnoser extract` to stage matching tables."),
+    "source_rejected": ("ok", "Source mapping proposal rejected."),
     "med_added": ("ok", "Added to the log."),
     "med_started": ("ok", "Started. It is on the current list."),
     "med_changed": ("ok", "New dose saved; the history keeps the old one."),
@@ -674,6 +676,40 @@ def create_app(state: ServeState) -> FastAPI:
         finally:
             if conn is not None:
                 conn.close()
+
+    def _sources_model(cfg) -> dict:
+        from diagnoser import sources
+
+        proposals = []
+        for p in sources.pending_proposals(cfg.data_root):
+            proposals.append(p | {"preview": sources.preview_proposal(cfg, p["profile"], p["source"], p["spec"])})
+        return {
+            "proposals": proposals,
+            "confirmed": sources.load_all_tables(cfg.data_root),
+            "inbox_labs": sources.inbox_lab_tables(cfg.data_root),
+        }
+
+    @app.get("/sources")
+    async def sources_page(msg: str = ""):
+        cfg = _load(state)
+        model = _sources_model(cfg) if cfg is not None and cfg.data_root else None
+        return _render("sources.html", mode=state.mode, message=MESSAGES.get(msg), error=None, model=model)
+
+    @app.post("/sources")
+    async def sources_save(request: Request):
+        from diagnoser import sources
+
+        cfg = _load(state)
+        if cfg is None or not cfg.data_root:
+            return RedirectResponse("/sources", status_code=303)
+        form = await request.form()
+        profile, source, action = (str(form.get(k) or "") for k in ("profile", "source", "action"))
+        try:
+            res = sources.confirm_proposal(cfg.data_root, profile, source, action, cfg.machine_id)
+            return RedirectResponse(f"/sources?msg=source_{res}", status_code=303)
+        except (UserError, OSError) as exc:
+            reason = str(exc) if isinstance(exc, UserError) else "a file couldn't be written; try again"
+            return _render("sources.html", 422, mode=state.mode, message=None, error=reason, model=_sources_model(cfg))
 
     @app.get("/mappings")
     async def mappings_page(msg: str = ""):

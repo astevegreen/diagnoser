@@ -183,7 +183,16 @@ def _rule_exports(parts, is_dir):
 
 
 def _rule_mappings(parts, is_dir):
-    return OK if not is_dir and len(parts) == 1 and parts[0] in MAPPING_FILES else BAD
+    if len(parts) == 1:
+        if is_dir:
+            return OK if parts[0] == "sources" else BAD
+        return OK if parts[0] in MAPPING_FILES else BAD
+    if parts[0] == "sources":
+        if len(parts) == 2:
+            return OK if is_dir and _PROFILE.fullmatch(parts[1]) else BAD
+        if len(parts) == 3:
+            return OK if not is_dir and _PROFILE.fullmatch(parts[1]) and parts[2].endswith(".toml") and _SLUG.fullmatch(parts[2][:-5]) else BAD
+    return BAD
 
 
 def _rule_inbox(parts, is_dir):

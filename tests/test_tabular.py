@@ -1,0 +1,230 @@
+"""M1.4 S4: mapped lab tables (PLAN §6.3 mapping core + §6.4 route A)."""
+
+import json
+from types import SimpleNamespace
+
+import pytest
+from starlette.testclient import TestClient
+
+from diagnoser import brief, extract, inventory, rebuild, review, sources
+from diagnoser.errors import UserError
+from diagnoser.fixtures import OWNER
+from diagnoser.guard.precommit import path_reason
+from diagnoser.inventory import sha256_file
+from diagnoser.layout import check_layout
+from diagnoser.pdflib import pymupdf
+from diagnoser.scrub import Scrubber
+from diagnoser.serve.app import ServeState, create_app
+from diagnoser.transcribe import FakeTranscriber
+
+LAB_CSV = "\n".join([
+    "Patient Export Banner (ignored)",
+    "Generated 2025-03-15",
+    "Test Name,Result,Units,Ref Range,Flag,Collected,Extra Secret",
+    "Hemoglobin A1c,5.4,%,4.0-5.6,,2025-03-14,raw-secret-1",
+    "LDL cholesterol,155,mg/dL,0-130,H,2025-03-14,raw-secret-2",
+    "Urine protein,Negative,,,N,2025-03-14,raw-secret-3",
+]) + "\n"
+
+LAB_SPEC = {
+    "layout": "labs",
+    "test": "Test Name",
+    "value": "Result",
+    "collected_at": "Collected",
+    "unit": "Units",
+    "range": "Ref Range",
+    "flag": "Flag",
+    "date_format": "%Y-%m-%d",
+    "vendor": "Synthetic Lab",
+}
+
+
+def _client(fx):
+    return TestClient(create_app(ServeState(ctx=fx.ctx, port=8765, mode="fixtures")), base_url="http://127.0.0.1:8765")
+
+
+def test_layout_and_precommit_cover_source_mappings_and_new_data_extensions(fx):
+    p = fx.data_root / "mappings" / "sources" / "pa" / "quest.toml"
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text('source = "quest"\n', encoding="utf-8")
+    rep = check_layout(fx.data_root)
+    assert rep.ok, rep.details()
+
+    bad = fx.data_root / "mappings" / "sources" / "pa" / "not-valid.txt"
+    bad.write_text("x", encoding="utf-8")
+    assert not check_layout(fx.data_root).ok
+
+    for ext in (".docx", ".xlsx", ".xls", ".rtf", ".odt"):
+        assert path_reason(f"notes/report{ext}") == f"data file ({ext})"
+
+
+def test_mapping_validation_refuses_two_digit_years_and_supports_wide_long():
+    with pytest.raises(UserError, match="%Y"):
+        sources.validate_table_spec(LAB_SPEC | {"date_format": "%m/%d/%y"})
+
+    wide = sources.validate_table_spec({
+        "layout": "wide",
+        "date": "Day",
+        "date_format": "%Y-%m-%d",
+        "per_day": "mean",
+        "metrics": {"Weight": "kg"},
+    })
+    assert wide["layout"] == "wide"
+
+    long = sources.validate_table_spec({
+        "layout": "long",
+        "date": "Day",
+        "date_format": "%Y-%m-%d",
+        "metric": "Metric",
+        "value": "Val",
+        "unit": "Unit",
+    })
+    assert long["layout"] == "long"
+
+
+def test_header_privacy_heuristic_and_unmatched_headers(fx):
+    inbox_csv = fx.data_root / "inbox" / "unmatched.csv"
+    inbox_csv.write_text(LAB_CSV, encoding="utf-8")
+
+    # Header with an owner name is rejected by survivors.
+    bad_csv = fx.data_root / "inbox" / "named.csv"
+    bad_csv.write_text(f"{OWNER},Test,Result,Date\n1,A1c,5.4,2025-03-14\n2,TSH,2.1,2025-03-14\n", encoding="utf-8")
+
+    # No two digit-bearing data rows following -> no header found.
+    nodata_csv = fx.data_root / "inbox" / "nodata.csv"
+    nodata_csv.write_text("Test,Result,Date\nA1c,Negative,unknown\n", encoding="utf-8")
+
+    scrub = Scrubber.from_identities(fx.files["identities"])
+    assert sources.header_for_file(inbox_csv, scrub) == [
+        "Test Name", "Result", "Units", "Ref Range", "Flag", "Collected", "Extra Secret"
+    ]
+    assert sources.header_for_file(bad_csv, scrub) is None
+    assert sources.header_for_file(nodata_csv, scrub) is None
+
+    res = sources.unmatched_headers(fx.cfg, scrub)
+    assert len(res["inbox"]) == 3
+    assert res["inbox"][0]["label"] == "inbox #1"
+
+
+def test_propose_preview_confirm_extract_review_and_brief_appendix(fx):
+    csv_path = fx.cfg.raw_roots["pa1"] / "labs" / "export.csv"
+    csv_path.parent.mkdir(parents=True, exist_ok=True)
+    csv_path.write_text(LAB_CSV, encoding="utf-8")
+    inventory.write(fx.cfg, inventory.scan(fx.cfg).inventory)
+    doc_id = sha256_file(csv_path)[:16]
+
+    # Propose via sources.propose
+    sources.propose(fx.data_root, "pa", "synlab", LAB_SPEC, "desktop")
+    client = _client(fx)
+    resp = client.get("/sources")
+    assert resp.status_code == 200
+    assert "pa/synlab" in resp.text
+    assert "Hemoglobin A1c" in resp.text
+    assert "raw-secret-1" not in resp.text  # unmapped columns never shown
+
+    # Confirm on the page
+    resp = client.post(
+        "/sources",
+        data={"profile": "pa", "source": "synlab", "action": "confirm"},
+        headers={"Origin": "http://127.0.0.1:8765"},
+        follow_redirects=False,
+    )
+    assert resp.status_code == 303
+    assert (fx.data_root / "mappings" / "sources" / "pa" / "synlab.toml").exists()
+
+    # Extract Route A (never calls Gemini)
+    rep = extract.run_extract(fx.cfg, FakeTranscriber({}), [doc_id])
+    assert rep.staged == 1 and rep.tabular_staged == 1 and rep.lab_rows == 3, rep.problems
+    staged = json.loads((fx.data_root / "staging" / "pa" / f"{doc_id}.json").read_text(encoding="utf-8"))
+    assert staged["record"]["source_kind"] == "tabular"
+    assert staged["record"]["doc_type"] == "lab_export"
+    assert staged["record"]["doc_date"] == "2025-03-14"
+    assert staged["record"]["mapping"] == "synlab/synlab"
+    assert staged["record"]["extractor_version"].startswith("tabular-")
+    assert "raw-secret-1" not in json.dumps(staged)
+
+    # First file under mapping gets full read-only review (1 checkbox per row)
+    r_resp = client.get(f"/review/pa/{doc_id}")
+    assert r_resp.status_code == 200
+    assert "Full table review" in r_resp.text
+    assert 'name="lab-0-drop"' in r_resp.text
+    assert 'name="lab-0-value_raw"' not in r_resp.text
+
+    # Verify and rebuild
+    review.verify(fx.data_root, "pa", doc_id, {}, "desktop")
+    rebuild.run_rebuild(fx.ctx, fx.cfg)
+
+    # Brief appendix renders mapped columns only, never raw CSV cells
+    doc = pymupdf.open()
+    doc.new_page()
+    blank_pdf = doc.tobytes()
+    doc.close()
+    appended_pdf, appended, missing = brief.append_pages(
+        fx.cfg, blank_pdf, [{"label": "A1", "doc_id": doc_id, "lines": [[5, 5]]}]
+    )
+    assert appended == 1 and missing == 0
+    out_doc = pymupdf.open("pdf", appended_pdf)
+    try:
+        txt = out_doc[1].get_text()
+        assert "LDL cholesterol" in txt and "155" in txt
+        assert "raw-secret-2" not in txt
+    finally:
+        out_doc.close()
+
+
+def test_second_clean_tabular_file_gets_10_row_spot_check(fx):
+    sources.propose(fx.data_root, "pa", "synlab", LAB_SPEC, "desktop")
+    sources.confirm_proposal(fx.data_root, "pa", "synlab", "confirm", "desktop")
+
+    def make_csv(name: str, n: int, offset: int) -> str:
+        lines = ["Test Name,Result,Units,Ref Range,Flag,Collected"]
+        for i in range(n):
+            lines.append(f"Test {i},{offset + i}.5,mg/dL,0-100,,2025-03-14")
+        p = fx.cfg.raw_roots["pa1"] / "labs" / name
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        return sha256_file(p)[:16]
+
+    d1 = make_csv("first.csv", 15, 10)
+    d2 = make_csv("second.csv", 15, 30)
+    inventory.write(fx.cfg, inventory.scan(fx.cfg).inventory)
+    rep = extract.run_extract(fx.cfg, FakeTranscriber({}), [d1, d2])
+    assert rep.tabular_staged == 2
+
+    s1 = review.screen(fx.data_root, "pa", d1, cfg=fx.cfg)
+    assert s1["tabular_full"] is True and len(s1["labs"]) == 15
+    review.verify(fx.data_root, "pa", d1, {}, "desktop")
+
+    s2 = review.screen(fx.data_root, "pa", d2, cfg=fx.cfg)
+    assert s2["tabular_full"] is False and len(s2["labs"]) == 10
+
+
+def test_tabular_decimal_comma_and_refusals(fx, tmp_path):
+    spec = LAB_SPEC | {"decimal": ",", "delimiter": ";", "low": "Low", "high": "High"}
+    spec.pop("range")
+    sources.propose(fx.data_root, "pa", "eurolab", spec, "desktop")
+    sources.confirm_proposal(fx.data_root, "pa", "eurolab", "confirm", "desktop")
+
+    p = fx.cfg.raw_roots["pa1"] / "labs" / "euro.csv"
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(
+        "Test Name;Result;Units;Low;High;Flag;Collected\n"
+        "Glucose;1.234,5;mg/dL;70,0;100,0;H;2025-03-14\n"
+        "BadNum;12.34;mg/dL;0;50;;2025-03-14\n",
+        encoding="utf-8",
+    )
+    inventory.write(fx.cfg, inventory.scan(fx.cfg).inventory)
+    doc_id = sha256_file(p)[:16]
+    rep = extract.run_extract(fx.cfg, FakeTranscriber({}), [doc_id])
+    assert rep.staged == 1
+    staged = json.loads((fx.data_root / "staging" / "pa" / f"{doc_id}.json").read_text(encoding="utf-8"))
+    assert staged["record"]["lab_results"][0]["value_num"] == 1234.5
+    assert staged["record"]["lab_results"][0]["ref_low"] == 70.0
+    assert any(c["kind"] == "value_not_a_number" and c["index"] == 1 for c in staged["checks"])
+
+    # Wrong width row refuses the whole file
+    bad = tmp_path / "bad_width.csv"
+    bad.write_text("Test Name;Result;Units;Low;High;Flag;Collected\nGlucose;5,0\n", encoding="utf-8")
+    tbl = sources.load_profile_tables(fx.data_root, "pa", layout="labs")[0]
+    with pytest.raises(UserError, match="cell"):
+        sources.parse_labs_file(bad, tbl)

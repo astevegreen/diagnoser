@@ -15,6 +15,7 @@ available yet; 3 a gate refused.
 from __future__ import annotations
 
 import argparse
+import json
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
@@ -42,13 +43,14 @@ ALLOWLIST: dict[str, tuple[str, str]] = {
     "context": ("M3", "the evidence for one issue, pseudonymized, as JSON, for a differential"),
     "record-differential": ("M3", "check a differential's output against the evidence, and write it as a run"),
     "map": ("M1", "propose a LOINC code for a test name; the owner confirms it on the page"),
+    "source": ("M1", "inspect unmatched table headers or propose a source mapping; the owner confirms it on the page"),
     "regimen": ("M2", "propose a medication-log entry for a profile; the owner confirms it on the page"),
     "brief": ("M4", "the one-page brief: render it for a profile into exports/, show it pseudonymized, or draft its questions"),
     "share-check": ("M6", "check the copy you would share for personal strings (your own terminal only); details are on the page"),
 }
 
 # The commands behind the encryption check, and the ones the agent-settings gate covers too (PLAN §4.5).
-READ_COMMANDS = ("query", "doc", "context", "label", "brief", "map", "regimen", "record-differential")
+READ_COMMANDS = ("query", "doc", "context", "label", "brief", "map", "source", "regimen", "record-differential")
 REAL_DATA_COMMANDS = ("extract", "import", *READ_COMMANDS)
 
 
@@ -377,6 +379,42 @@ def cmd_map(ctx: Context, args, out: _Out) -> int:
     return EXIT_OK
 
 
+def cmd_source(ctx: Context, args, out: _Out) -> int:
+    from diagnoser import sources
+
+    if args.source_action == "headers":
+        cfg = _read_gate(ctx, "source headers", out)
+        res = sources.unmatched_headers(cfg)
+        if not res["inbox"] and not res["tabular"]:
+            out("No unmatched CSV or TSV files in inbox/ or raw roots.")
+            return EXIT_OK
+        for item in res["inbox"]:
+            if item["headers"] is None:
+                out(f"{item['label']}: no header found")
+            else:
+                cols = ", ".join(f"{i}: {c}" for i, c in enumerate(item["headers"], 1))
+                out(f"{item['label']}: {cols}")
+        for item in res["tabular"]:
+            if item["headers"] is None:
+                out(f"{item['doc_id']} ({item['profile']}): no header found")
+            else:
+                cols = ", ".join(f"{i}: {c}" for i, c in enumerate(item["headers"], 1))
+                out(f"{item['doc_id']} ({item['profile']}): {cols}")
+        return EXIT_OK
+
+    cfg = _read_gate(ctx, "source propose", out)
+    if not args.profile or not args.name or not args.spec:
+        raise UserError("give `uv run diagnoser source propose <profile> <source> --spec <json>`")
+    raw = sys.stdin.read() if args.spec == "-" else args.spec
+    try:
+        spec = json.loads(raw)
+    except json.JSONDecodeError:
+        raise UserError("the mapping spec isn't valid JSON") from None
+    sources.propose(cfg.data_root, args.profile, args.name, spec, cfg.machine_id)
+    out(f"Proposed source mapping {args.name} for profile {args.profile}. It changes nothing until the owner confirms it on the page (Sources).")
+    return EXIT_OK
+
+
 def cmd_regimen(ctx: Context, args, out: _Out) -> int:
     from diagnoser import regimen_propose, trends
 
@@ -546,6 +584,12 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("name", help="the test name as printed, quoted")
     p.add_argument("loinc", help="the proposed LOINC code, as 4548-4")
     p.add_argument("--unit", help="the unit the test is printed in, for the owner to see")
+
+    p = add("source", cmd_source)
+    p.add_argument("source_action", choices=("headers", "propose"))
+    p.add_argument("profile", nargs="?", help="the profile token, as pa")
+    p.add_argument("name", nargs="?", help="the source slug, as quest-labs")
+    p.add_argument("--spec", help="the mapping JSON, or - for standard input")
 
     p = add("regimen", cmd_regimen)
     p.add_argument("action", choices=("propose",))

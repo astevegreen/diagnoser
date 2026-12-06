@@ -290,5 +290,5 @@ def test_extract_skips_tables(tfx):
     ids = [_at(rep, n).doc_id for n in ("lab export.csv", "lab export.tsv")]
     out = extract.run_extract(tfx.cfg, _Refuse(), ids)
     assert out.staged == 0
-    assert out.skipped == {"a table; its importer isn't built yet (M1.4)": 2}
+    assert out.skipped == {"no matching source mapping": 2}
     assert not any((tfx.data_root / "staging").rglob(f"{ids[0]}*"))

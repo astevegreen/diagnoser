@@ -111,6 +111,8 @@ CHECK_LABELS = {
     "value_not_next_to_name": "the value isn't the first result after the test name",
     "text_not_on_lines": "the text doesn't match those lines",
     "line_not_in_document": "the cited line isn't in the document",
+    "value_not_a_number": "the value has digits but isn't a number under this mapping's decimal mark",
+    "bad_collection_date": "the collection date is in the future or before the birth year",
     "engines_disagree": "the local OCR reads a different value on this row",
     "passes_disagree": "the second reading of this poor page differs",
     "flag_disagrees": "the printed flag disagrees with the range",
@@ -202,6 +204,41 @@ def source_lines(cfg, doc_id: str, expected_sha256: str | None = None) -> tuple[
     return (text[:-1].split("\n") if text.endswith("\n") else text.split("\n")), None
 
 
+def _has_verified_mapping(root: Path, profile: str, mapping: str | None, version: str | None) -> bool:
+    if not mapping or not version:
+        return False
+    vdir = root / "verified" / profile
+    if not vdir.is_dir():
+        return False
+    for p in vdir.glob("*.json"):
+        try:
+            rec = json.loads(p.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if isinstance(rec, dict) and rec.get("mapping") == mapping and rec.get("extractor_version") == version:
+            return True
+    return False
+
+
+def _tabular_labs(root: Path, profile: str, doc_id: str, staging: dict, labs: list[dict]) -> tuple[bool, list[dict]]:
+    """Full table for first/checked/reopened tabular docs, else deterministic 10-row hash sample."""
+    rec = staging["record"]
+    is_full = (
+        staging.get("status") == REOPENED
+        or bool(staging.get("checks"))
+        or staging.get("encoding") == "cp1252"
+        or not _has_verified_mapping(root, profile, rec.get("mapping"), rec.get("extractor_version"))
+    )
+    if is_full or len(labs) <= 10:
+        return is_full, labs
+    picked = sorted(
+        labs,
+        key=lambda r: hashlib.sha256(f"{doc_id}:{r['i']}:{r['values'].get('analyte_raw', '')}".encode("utf-8")).hexdigest(),
+    )[:10]
+    picked.sort(key=lambda r: r["i"])
+    return False, picked
+
+
 def screen(root: Path, profile: str, doc_id: str, typed: dict[str, str] | None = None, cfg=None) -> dict:
     """What the screen shows: document fields, one row per lab result with its checks, the queue position.
 
@@ -242,6 +279,9 @@ def screen(root: Path, profile: str, doc_id: str, typed: dict[str, str] | None =
     ]
     q = queue(root)
     here = q.index((profile, doc_id)) if (profile, doc_id) in q else -1
+    tabular_full = False
+    if rec.get("source_kind") == TABULAR:
+        tabular_full, labs = _tabular_labs(root, profile, doc_id, staging, labs)
     text_lines, source_issue = source_lines(cfg, doc_id, staging.get("sha256")) if rec.get("source_kind") == TEXT and cfg is not None else (
         (None, "The source file isn't available here, so its lines can't be shown.") if rec.get("source_kind") == TEXT else (None, None)
     )
@@ -250,6 +290,7 @@ def screen(root: Path, profile: str, doc_id: str, typed: dict[str, str] | None =
         "doc": {f: draft.get(f, str(rec.get(f) or "")) for f in DOC_FIELDS},
         "source_kind": rec.get("source_kind"), "quality": rec.get("quality"),
         "pages": rec.get("pages") or 1, "lines": rec.get("lines") or 0,
+        "tabular_full": tabular_full, "mapping": rec.get("mapping"),
         # A FHIR export has no pages to render; a text document shows numbered lines.
         "page_images": rec.get("source_kind") not in ("fhir", *LINE_KINDS),
         "text_lines": text_lines, "source_issue": source_issue,
@@ -533,9 +574,6 @@ def verify(root: Path, profile: str, doc_id: str, form: dict[str, str], machine:
         raise UserError(f"document {doc_id} is already verified")
     else:
         revision, current = 1, None
-    if staging.get("record", {}).get("source_kind") == TABULAR:
-        # Its screen shows the table and asks for confirmation (PLAN §6.4 S4); until then it stays staged.
-        raise UserError(f"document {doc_id} is a table; its review screen isn't built yet (M1.4 S4)")
     rec = verified_record(staging, form, machine, now, revision)
     check_document(doc_id, rec)
     scrub = Scrubber.from_identities(root / "private" / "identities.json")
