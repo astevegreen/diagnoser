@@ -589,3 +589,13 @@ def test_a_failure_traceback_goes_to_the_error_hook(efx):
     rep = extract.run_extract(efx.cfg, Broken({}), [_doc_id(efx, "nfd")], on_error=lambda exc: seen.append(exc) or "error-1.log")
     assert isinstance(seen[0], KeyError)
     assert list(rep.skipped) == ["failed (KeyError, traceback in error-1.log); run it again by doc_id"]
+
+
+def test_hemoglobin_whole_blood_beside_a1c_and_unit_mismatched_range():
+    from diagnoser.checks import check_flags, check_lab_rows
+
+    words = {1: _row("Hemoglobin,", "Whole", "Blood", "14.1", "g/dL", "(13.5-17.5)", y=0)
+             + _row("Hemoglobin", "A1c", "5.4", "%", "(4.0-5.6)", y=40)}
+    labs = [{"analyte": "Hemoglobin", "value": "14.1", "page": 1}, {"analyte": "Hemoglobin A1c", "value": "5.4", "page": 1}]
+    assert check_lab_rows(labs, words) == []
+    assert check_flags([{"page": 1, "value": "5.0", "unit": "mmol/L", "ref_range": "70-100 mg/dL", "flag": None}]) == []

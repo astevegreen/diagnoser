@@ -168,9 +168,9 @@ def _named(words: str, phrase: str | None, shortest: int = 2) -> bool:
 MIN_TEST_NAME = 3
 
 
-# Modality codes that are ordinary words in other letters ("call us", "Mr"): such a code matches only where the
+# Modality codes that are ordinary words in other letters ("call us", "Mr", "pet"): such a code matches only where the
 # follow-up writes it in capitals, and never in a text with no lower-case letter ("CALL US").
-CAPITALS_ONLY = frozenset({"us", "mr"})
+CAPITALS_ONLY = frozenset({"us", "mr", "pet"})
 
 
 def _names_modality(text: str | None, words: str, modality: str | None) -> bool:

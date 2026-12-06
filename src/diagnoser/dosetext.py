@@ -60,7 +60,7 @@ _NOISE = [re.compile(p) for p in (
     r"\b\d{1,2}:\d\d(?:\s*[ap]\.?m\b)?",  # "8:00 am"
     rf"(?:\bat|@)\s*{_CLOCK}(?:[\s,&]*(?:and\s+)?{_CLOCK})*",  # "at 8 am and 8 pm", but "1 am 2 pm" may be tablets
     rf"\b(?:x|for)\s*{_SPAN}\s*nights?\b",
-    r"\b(?:type|stage|grade|class)\s+\d\b(?![./-])",  # "for type 2 diabetes"
+    rf"\b(?:type|stage|grade|class)\s+{_SPAN}\b(?![./-])",  # "for type 2 diabetes", "class 2 to 3"
     rf"(?:#(?!\s*\d\b)|\b(?:disp|dispense|qty|quantity|refills?)\b)[\s:.#]*{_N}(?![\d.])"
     rf"(?:\s*ml\b|(?!\s*-?\s*{_STRENGTH})(?:\s*{_FORM})?)",  # "#30", "disp 100 mL"
     rf"\(\s*{_N}\s*ml\s*\)(?=\s*(?:\w+\s+)?(?:pen|vial|syringe|cartridge|bottle|injector)\b)",  # "100 units/mL (3 mL) pen"
@@ -74,7 +74,7 @@ _ONE_DOSE = re.compile(rf"{_N}\s*(?:{_FORM}|ml)\s*\($")  # "2 tablets (40 mg tot
 _BARE = re.compile(rf"(?:[\W\d]|\b(?:take|by|mouth|po|orally|each|of|x|dose|{_STRENGTH}|{_FORM})\b)*")  # no word on how often
 _CHANGE = r"(?:increas|decreas|reduc|rais|lower|chang|adjust|switch|titrat|taper)\w*"
 _FROM_TO = re.compile(rf"\b{_CHANGE}[^\d;]*?\bfrom\s+{_N}(?:\s*-?\s*(?:{_STRENGTH}|{_FORM}))?\s+to\s+(?=\d)")
-_TABLETS = re.compile(rf"(?<![\d.,/-])([1-8])\s*-\s*({_N})\s*-?\s*{_STRENGTH}\s*-?\s*{_FORM}")
+_TABLETS = re.compile(rf"(?<![\d.,/-])([1-8])\s*-\s*({_N})\s*-?\s*{_STRENGTH}\s*-?\s*({_FORM})")
 _PRODUCT = re.compile(rf"{_WHOLE}[^\d;]*?\b{_FORM}\W*take\s+(?={_WHOLE})")  # "500 mg tablet Take 1000 mg"
 _LATER = re.compile(r"\b(?:after|next|if|may|can|consider|plan|will)\b")
 # Not the dose taken now, or not one dose; and, with several amounts, doses that may differ.
@@ -124,8 +124,9 @@ def _plain(text: str) -> str:
     t = re.sub(rf"\b(?:{'|'.join(list(_DIGITS)[1:])})(?=\s+half\b)", "2", t)
     if re.search(rf"\b[2-9]\s+half\b|\b(?:{'|'.join(_DIGITS)})\s+[1-7]/[2-8]\b", t):
         raise _Unclear  # "two half tablets"
-    if any(int(m[1]) <= float(m[2]) <= 2 * int(m[1]) for m in _TABLETS.finditer(t)):
-        raise _Unclear  # "4-5 mg tabs": four, or a range
+    if any(int(m[1]) <= float(m[2]) <= 2 * int(m[1]) or (float(m[2]) < int(m[1]) and (m[3].endswith("s") or " - " in m[0]))
+           for m in _TABLETS.finditer(t)):
+        raise _Unclear  # "4-5 mg tabs", "6 - 2.5 mg tablets": tablet count or range
     t = re.sub(r"\b(?:(?:one|a|1)[\s-]+)?(half|quarter)\b(?:\s+an?\b)?", lambda m: " 1/2 " if m[1] == "half" else " 1/4 ", t)
     t = re.sub(rf"(?<!-)\b({'|'.join(_DIGITS)})\b", lambda m: _DIGITS[m[1]], t)
     t = re.sub(r"\b(\d+)\s*\(\s*\1\s*\)", r"\1", t)  # two (2) tablets

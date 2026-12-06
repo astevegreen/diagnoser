@@ -172,3 +172,8 @@ def test_an_unwritable_event_file_shows_a_fixed_reason(tfx, monkeypatch):
     monkeypatch.setattr(followups.events, "append", fail)
     r = _client(tfx).post("/trends/pa/follow-up", data={"doc_id": LIPID, "row": "0", "row_key": rk, "status": "closed"}, headers=POST)
     assert r.status_code == 422 and "be written" in r.text and "somewhere" not in r.text
+
+
+def test_pet_modality_matches_uppercase_only():
+    assert followups._names_modality("Repeat PET scan", followups._words("Repeat PET scan"), "PET")
+    assert not followups._names_modality("Avoid pet dander", followups._words("Avoid pet dander"), "PET")

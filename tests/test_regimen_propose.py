@@ -455,6 +455,7 @@ BRAND = ("e", "Brandname", "Alphadrug")
     ([("f", "Alphadrug and Betadrug", "Alphadrug and Betadrug")], "Duopill", ["Betadrug", "Alphadrug"], "f"),
     ([("f", "Alphadrug / Betadrug / Gammadrug", "Alphadrug / Betadrug / Gammadrug")], "Duopill", ["Alphadrug", "Betadrug"], None),
     ([PLAIN, COMBO], "Alphadrug / Betadrug", [], "b"),  # none listed: the fuller match
+    ([("e", "Brandname", "Brandname")], "Brandname Plus", ["Alphadrug", "Betadrug"], None),
 ])
 def test_a_proposal_matches_the_same_product_only(items, name, ingredients, want):
     assert reconcile.match_item(_log_items(*items), {"name": name, "ingredients": ingredients}) == want

@@ -42,7 +42,7 @@ _PER = r"(?:[dcmunfµμ]?l|mm3|cumm|hpf|lpf|hr?|24\s*h(?:rs?)?|min|sec|d(?:ay)?|
 _UNIT = (rf"(?:%(?:\s*(?:of\s+)?(?:total\s+)?(?:hgb|hb|hemoglobin))?|fl|pg|sec(?:onds?)?|mm\s?hg|ratio|index|units?|u|ai|[gma]pl|s/co|{_TIMES}|"
          rf"{_OF}?(?:/{_PER})+(?:\s+(?:creat(?:inine)?|cr|feu|ddu))?)")
 _WHOLE = rf"((?:{_BODY})(?![.,]?\d))"
-_END = rf"(?:[)\]]?(?:\s+|(?!\d)){_UNIT})?(?:\s*[(\[]?calc(?:ulated)?)?"
+_END = rf"(?:[)\]]?(?:\s+|(?!\d))({_UNIT}))?(?:\s*[(\[]?calc(?:ulated)?)?"
 _BETWEEN = re.compile(rf"{_WHOLE}\s*[-–]\s*{_WHOLE}{_END}", re.IGNORECASE)
 _BEYOND = re.compile(rf"[<>≤≥]\s*(?:(?:/?\s*=|or\s*=|or\s+equal\s+to)\s*)?{_WHOLE}{_END}", re.IGNORECASE)
 _SPACED = re.compile(r"(?<![\d.,])\d{1,3}(?:\s(?!10)\d{3})+(?!\d)")  # "150 000", but not "450 103"
@@ -112,11 +112,15 @@ def comparator(text: str | None) -> str | None:
     return None
 
 
-def parse_range(text: str | None) -> tuple[float | None, float | None]:
-    """`4.0-5.6` and `4.0-5.6 %` -> (4.0, 5.6); `<100` -> (None, 100); `>60` -> (60, None)."""
+def _clean_range(text: str | None) -> str:
     t = re.sub(r"\s+", " ", text or "").strip().rstrip(".").strip("()[]").strip()
     t = re.sub(r" ?/ ?", "/", t)
-    t = _SPACED.sub(lambda m: re.sub(r"\s", "", m[0]), t)
+    return _SPACED.sub(lambda m: re.sub(r"\s", "", m[0]), t)
+
+
+def parse_range(text: str | None) -> tuple[float | None, float | None]:
+    """`4.0-5.6` and `4.0-5.6 %` -> (4.0, 5.6); `<100` -> (None, 100); `>60` -> (60, None)."""
+    t = _clean_range(text)
     if re.search(r"(?<![\d.,])(?:\d+,\d\d?|0,\d+)(?![\d,])", t) and re.search(rf"(?<![\d.,])(?:{_THOUSANDS})(?!\d)", t):
         return None, None  # "0,500-1,000": a decimal comma beside a number that looks like thousands
     if t[:1] and t[0] in "<>≤≥":
@@ -126,6 +130,17 @@ def parse_range(text: str | None) -> tuple[float | None, float | None]:
     m = _BETWEEN.fullmatch(t)
     low, high = (to_number(m.group(1)), to_number(m.group(2))) if m else (None, None)
     return (low, high) if m and low <= high else (None, None)
+
+
+def range_unit(text: str | None) -> str | None:
+    t = _clean_range(text)
+    m = (_BEYOND if t[:1] in "<>≤≥" else _BETWEEN).fullmatch(t)
+    return m.group(len(m.groups())) if m else None
+
+
+def _unit_key(u: str | None) -> str:
+    s = re.sub(r"\s+", "", u or "").casefold().replace("μ", "u").replace("µ", "u")
+    return "%" if s.startswith("%") else s
 
 
 def _on_strict_bound(lab: dict, low: float | None, high: float | None, flag: str) -> bool:
@@ -140,6 +155,7 @@ class _Row:
     words: list[str]  # normalized tokens
     results: list[str]  # tokens outside parentheses that hold a number
     bounds: list[float]  # numbers inside the row's reference range
+    raw: list[str] = ()  # original word texts, aligned with `words`
 
 
 def _join_spaced_ranges(tokens: list[str]) -> list[str]:
@@ -168,23 +184,24 @@ def _split(row: list[Word]) -> _Row:
             bounds += [b for b in (lo, hi) if b is not None]
         elif _RESULT.fullmatch(t):  # not a digit inside a name, as in A1c or B12
             results.append(t)
-    return _Row(tokens, results, bounds)
+    return _Row(tokens, results, bounds, [w.text for w in row])
 
 
 def _find_name(name: str, parsed: list[_Row]) -> int | None:
-    """The row the name is printed on: of several, one with a result and the fewest other words before it."""
+    """The row the name is printed on: of several, one with a result, a comma-qualified match before an unqualified longer name, and the fewest other words before it."""
     want = [_norm(t) for t in name.split()]
     if not want:
         return None
-    found: list[tuple[bool, int, int]] = []
+    found: list[tuple[bool, bool, int, int]] = []
     for i, r in enumerate(parsed):
         for j in range(len(r.words) - len(want) + 1):
             if r.words[j : j + len(want)] == want:
                 rest = r.words[:j] + r.words[j + len(want) :]  # a number in the name ("CA 125") isn't the result
                 first = next((k for k, t in enumerate(rest) if t in r.results), None)  # None: a heading, or a text result
-                found.append((first is None, sum(any(c.isalpha() for c in t) for t in rest[:first]), i))
+                comma_after = bool(r.raw) and r.raw[j + len(want) - 1].endswith(",")
+                found.append((first is None, not comma_after, sum(any(c.isalpha() for c in t) for t in rest[:first]), i))
                 break
-    return min(found)[2] if found else None
+    return min(found)[3] if found else None
 
 
 def _same_value(a: str, b: str) -> bool:
@@ -261,6 +278,9 @@ def check_flags(lab_rows: list[dict]) -> list[Check]:
     for i, lab in enumerate(lab_rows):
         low, high = parse_range(lab.get("ref_range"))
         if not is_number(lab.get("value")) or (low is None and high is None):
+            continue
+        vu, ru = _unit_key(lab.get("unit") or lab.get("unit_raw")), _unit_key(range_unit(lab.get("ref_range")))
+        if vu and ru and vu != ru:
             continue
         expect = range_flag(lab.get("value"), low, high)
         printed = (lab.get("flag") or "").strip().upper()[:1] or None
