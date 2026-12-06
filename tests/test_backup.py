@@ -417,3 +417,16 @@ def test_the_archive_and_every_small_file_are_flushed_before_they_replace_the_ol
     run_backup(keyed[0].ctx, cfg, dest)
     archive = [i for i, s in enumerate(steps) if s == "replace"]
     assert archive and all(steps[i - 1] == "fsync" for i in archive if i)
+
+
+def test_backup_refuses_symlink_or_junction_inside_raw_root(keyed, tmp_path, monkeypatch):
+    from pathlib import Path
+
+    fx, cfg, _ = keyed
+    target_dir = cfg.raw_roots["pa1"] / "linked"
+    target_dir.mkdir(exist_ok=True)
+    monkeypatch.setattr(Path, "is_junction", lambda self: self == target_dir)
+    dest = tmp_path / "usb"
+    dest.mkdir()
+    with pytest.raises(UserError, match="symlink or junction"):
+        run_backup(fx.ctx, cfg, dest)

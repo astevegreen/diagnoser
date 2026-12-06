@@ -649,7 +649,15 @@ def verify(root: Path, profile: str, doc_id: str, form: dict[str, str], machine:
     rec = verified_record(staging, form, machine, now, revision)
     check_document(doc_id, rec)
     scrub = Scrubber.from_identities(root / "private" / "identities.json")
-    left = scrub.survivors(json.dumps(rec, ensure_ascii=False))
+    left = list(scrub.survivors(json.dumps(rec, ensure_ascii=False)))
+    free_fields = [c.get("onset") for c in rec.get("conditions", [])] + [
+        m.get(k) for m in rec.get("med_mentions", []) for k in ("name_raw", "dose_raw", "sig_raw", "context")
+    ]
+    for val in free_fields:
+        if isinstance(val, str) and val:
+            for kind in scrub.survivors(val, free_text=True):
+                if kind not in left:
+                    left.append(kind)
     if left:
         raise UserError(f"an identifier is in the fields ({', '.join(left)}); remove it, then verify")
     if not reopened and target.exists():

@@ -242,3 +242,13 @@ def test_a_known_identifier_read_as_a_decimal_is_masked():
 
     assert brief_agent._clean({"a": [6105559876.0, 6105559876, 5.5, True]}, Scrubber(["6105559876"])) == {
         "a": ["[redacted]", "[redacted]", 5.5, True]}
+
+
+def test_dose_after_day_month_is_not_masked_as_birth_date_and_space_dates_are():
+    from diagnoser.agent_scrub import AgentScrubber
+
+    s = AgentScrubber(["Jo A. Testperson"], ["1980-05-06", "1979-04-17"])
+    assert s("take 6 May 80 mg daily") == "take 6 May 80 mg daily"
+    assert s("born 6 May 80 in clinic") == "born [redacted] in clinic"
+    assert s("born 04 17 79") == "born [redacted]"
+    assert s("Jo Testperson and Testperson, Jo") == "[redacted] and [redacted]"

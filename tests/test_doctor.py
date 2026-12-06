@@ -111,3 +111,13 @@ def test_online_only_files_are_counted(fx, monkeypatch):
 
     monkeypatch.setattr(doctor.os, "stat", lambda p, **kw: FakeStat(real_stat(p, **kw)))
     assert doctor.online_only_count(fx.cfg.raw_roots["pb1"]) == 1
+
+
+def test_doctor_identities_matches_agent_scrub_on_profiles_toml(fx):
+    toml = fx.data_root / "private" / "profiles.toml"
+    toml.write_text("", encoding="utf-8")
+    c = doctor._check_identities(fx.data_root)
+    assert c.status == "fail" and "profiles.toml" in c.detail
+    toml.write_text('[profiles.pa]\ndisplay_name = "Owner"\n', encoding="utf-8")
+    c2 = doctor._check_identities(fx.data_root)
+    assert c2.status == "fail" and "profiles.toml" in c2.detail

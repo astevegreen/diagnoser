@@ -26,7 +26,8 @@ def _doc(fx, doc_id, day, *mentions, profile="pa"):
 
 def _item(fx, item_id, name, kind="rx", start="2026-01-05", dose=20, unit="mg", profile="pa", stop=None, ingredients=None):
     def put(k, sec, **f):
-        events.append(fx.data_root, profile, "desktop", events.new(k, f"2026-01-01T09:{item_id[-2:]}:0{sec}Z", item_id=item_id, **f))
+        events.append(fx.data_root, profile, "desktop",
+                      events.new(k, f"2026-01-01T09:{int(item_id[-2:], 16) % 60:02d}:0{sec}Z", item_id=item_id, **f))
 
     put(regimen.ADDED, 0, name=name, item_kind=kind, ingredients=ingredients or [name])
     if start:

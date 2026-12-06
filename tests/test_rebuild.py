@@ -259,3 +259,30 @@ def test_the_page_and_the_cache_order_same_second_events_alike(fx):
         conn.close()
     assert page == cache == [0, 1, 2]
     assert [ev["n"] for _p, ev in events.read(fx.data_root, ("probe",), "pa")] == [0, 1, 2]
+
+
+def test_events_in_unknown_profile_folder_are_ignored(fx):
+    import json
+
+    folder = fx.data_root / "events" / "pz" / "2026-11"
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "desktop-2026-11-30.jsonl").write_text(
+        json.dumps({"id": "ev-0000000000000001", "ts": "2026-11-30T12:00:00Z", "kind": "probe"}) + "\n",
+        encoding="utf-8",
+    )
+    counts, _ = run_rebuild(fx.ctx, fx.cfg)
+    assert counts["events"] == 2
+
+
+@pytest.mark.parametrize("bad", [
+    {"id": "ev-0000000000000001", "ts": {"bad": 1}, "kind": "probe"},
+    {"id": ["bad"], "ts": "2026-11-30T12:00:00Z", "kind": "probe"},
+])
+def test_malformed_event_ts_or_id_is_refused(fx, bad):
+    import json
+
+    folder = fx.data_root / "events" / "pa" / "2026-11"
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "desktop-2026-11-30.jsonl").write_text(json.dumps(bad) + "\n", encoding="utf-8")
+    with pytest.raises(UserError, match="malformed event time or id"):
+        run_rebuild(fx.ctx, fx.cfg)

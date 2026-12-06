@@ -76,8 +76,8 @@ def act(root: Path, profile: str, form: dict, machine: str) -> str:
         if found is None:
             raise UserError("that possibility isn't on this profile; reload the page")
         run, h = found
-        # Its most specific code. An RxCUI beside an ICD-10 code would rule out everything else about that drug too.
-        fields |= {"label": h["label"], "code": h.get("icd10") or h.get("rxcui")}
+        codes = [c for c in (h.get("icd10"), h.get("rxcui")) if c]
+        fields |= {"label": h["label"], "code": " ".join(codes) if codes else None}
         scope, issue_id = "hypothesis", None if form.get("everywhere") else run["issue_id"]
     elif issue_id is not None and (profile, issue_id) not in issues.load(root, profile).issues:
         raise UserError("that issue isn't on this profile's list")

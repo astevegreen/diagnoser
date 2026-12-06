@@ -845,3 +845,26 @@ def test_decisions_on_other_documents_or_odd_rows_pin_nothing(pfx):
     _append(pfx, {"kind": "follow_up_closed", "doc_id": doc, "row": "x", "status": "closed"})
     _append(pfx, {"kind": "dedup_override", "decision": "same", "a": "broken", "b": {"doc_id": doc, "row": -1}})
     assert review.pinned_rows(pfx.data_root, "pa", doc) == {"lab_results": {1: ["dedup_override"]}}
+
+
+def test_verify_refuses_free_text_identifier_in_condition_onset_and_med_mention(fx):
+    doc = "a" * 16
+    staging = {
+        "doc_id": doc, "status": "staged",
+        "record": {
+            "doc_id": doc, "source_kind": "pdf_text", "doc_type": "visit_note", "doc_date": "2026-01-15", "pages": 1,
+            "conditions": [{"label": "Asthma", "onset": "see 555-0199"}],
+            "med_mentions": [{"page": 1, "name_raw": "Albuterol", "dose_raw": "90 mcg", "sig_raw": "call 555-0199", "context": "med_list"}],
+        },
+    }
+    p = fx.data_root / "staging" / "pa" / f"{doc}.json"
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(json.dumps(staging), encoding="utf-8")
+    with pytest.raises(UserError, match="identifier"):
+        review.verify(fx.data_root, "pa", doc, {"cond-0-label": "Asthma", "cond-0-onset": "see 555-555-0199"}, "desktop")
+    with pytest.raises(UserError, match="identifier"):
+        review.verify(fx.data_root, "pa", doc, {
+            "cond-0-label": "Asthma", "cond-0-onset": "childhood",
+            "med-0-name_raw": "Albuterol", "med-0-dose_raw": "90 mcg",
+            "med-0-sig_raw": "email a@example.com", "med-0-context": "med_list",
+        }, "desktop")

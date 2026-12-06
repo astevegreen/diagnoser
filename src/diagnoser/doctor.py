@@ -163,21 +163,23 @@ def _check_identities(root: Path) -> Check:
     """The scrubber's list: usable, names for every profile, and no field it would ignore. Tokens and counts only."""
     from diagnoser.scrub import FIELDS, load_identities
 
+    from diagnoser.agent_scrub import for_agents
+
     title = "Scrubber list"
     try:
         people = load_identities(root / "private" / "identities.json")["profiles"]
     except UserError as exc:
         return Check("fail", title, f"{exc}. Commands that scrub refuse until then")
     try:
-        profiles = tomllib.loads((root / "private" / "profiles.toml").read_text(encoding="utf-8")).get("profiles", {})
-    except (OSError, ValueError):
-        profiles = None
-    tokens = sorted({*people, *(profiles if isinstance(profiles, dict) else ())})
+        for_agents(root)
+    except UserError as exc:
+        prefix = "no profiles listed; " if not people else ""
+        return Check("fail", title, f"{prefix}{exc}. Commands that scrub refuse until then")
+    profiles = tomllib.loads((root / "private" / "profiles.toml").read_text(encoding="utf-8")).get("profiles", {})
+    tokens = sorted({*people, *profiles})
     bare = [t if re.fullmatch(PROFILE, t) else "(not a token)" for t in tokens if not any(n.strip() for n in people.get(t, {}).get("names", []))]
     ignored = sum(1 for person in people.values() for f in person if f not in FIELDS)
     problems = [f"no names listed for profile {t}" for t in bare]
-    if profiles is None:
-        problems.append("private/profiles.toml can't be read, so its profiles weren't checked")
     if not tokens:
         problems.append("no profiles listed")
     if ignored:
