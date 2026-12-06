@@ -151,7 +151,7 @@ What `.worktreeinclude` and the settings do, from the claude-code-guide answer (
 
 - [x] **Confirm an agent's proposal on the Medications page.** Done 1 Dec 2026 (#52): confirming a `regimen propose` row in the Reconcile section prefills the add-item and start forms from the proposal, writes the regimen events with `source = "reconciled"`, and answers the row (`reconciliation_answered`, action `confirm`, key `proposed:<proposal_id>`). Before it, those rows had Dismiss only.
 - [x] **`match_item` and combination products.** Done 2 Dec 2026 (#81): a proposal matches the same product only, and a `reconcile_add` that stopped halfway finishes on retry.
-- [ ] **A brand logged with its ingredients box empty still matches its "Plus"** (#81): the stored item can't be told from a brand plus a strength. The owner can still use the add form.
+- [x] **A brand logged with its ingredients box empty still matches its "Plus"** (#81): the stored item can't be told from a brand plus a strength. The owner can still use the add form. Done: `reconcile.match_item` refuses matching a brand without `"Plus"` against a `"Plus"` proposal when multiple ingredients are listed.
 
 ## From the review of #9 to #41 (1 Dec 2026)
 
@@ -173,7 +173,7 @@ What `.worktreeinclude` and the settings do, from the claude-code-guide answer (
 
 - [x] **The follow-up scanner** (#42): suggested answers on the trends page and the open-loops list, which the brief uses (#47).
 - [x] **The "US" modality.** Done 2 Dec 2026 (#65): it no longer matches the word "us".
-- [ ] **"PET" can match the word "pet"** in the follow-up scanner (#65). It only produces a suggestion.
+- [x] **"PET" can match the word "pet"** in the follow-up scanner (#65). It only produces a suggestion. Done: `"pet"` added to `followups.CAPITALS_ONLY`.
 
 ## From M4 brief (1 Dec 2026)
 
@@ -220,13 +220,13 @@ What `.worktreeinclude` and the settings do, from the claude-code-guide answer (
 - [x] **Event times and IDs have no shape check** in `_load_events` (#90). Done: `rebuild._read_events_file` validates event `ts` and `id` shapes and refuses non-scalar values.
 - [ ] **A phone entry timed a second after its item can tie with another machine's start** (#91): it is queued, and nothing is lost. A ticked list naming an item added later can only be dismissed.
 - [x] **The alias-name refusal has no test of its own** through reconcile add or proposal confirm (#68). Done: added tests in `tests/test_reconcile.py` and `tests/test_regimen_propose.py`.
-- [ ] **Printed doses still read wrongly** (#100): "6 - 2.5 mg tablets" also reads as 6 mg, and "class 2 to 3 25 mg" as 75 mg. Each matches only if the log holds that very number. Frequency isn't compared.
+- [x] **Printed doses still read wrongly** (#100): "6 - 2.5 mg tablets" also reads as 6 mg, and "class 2 to 3 25 mg" as 75 mg. Each matches only if the log holds that very number. Frequency isn't compared. Done: `dosetext` now strips `class 2 to 3` spans as noise and marks `"6 - 2.5 mg tablets"` unclear rather than reading `6 mg`.
 - [ ] **More dose texts and ranges are left to the owner, by design** (#100): a strength alone ("40 mg/0.4 mL"), "2 tablets (20 mg)" and "1 tablet every 6 hours, max 4 a day" are listed as mismatches, and "<200 mg/dL (desirable)" gives no bound.
 - [ ] **Trade-offs of the identifier spellings** (#108; the numbers are made up): a listed "12-345" leaves 12.345, which could be a lab value (agent commands mask it, as before); 8 digits that match a birth date with odd separators can be masked; part of a longer ID can stay beside a masked respelling ("[redacted]-01"); a respelling SQL reads as an exponent is missed, as before; a run of results whose digits match a listed ID of 7 digits or more can be masked; and a number that equals the first 5 or more digits of a long ID (a phone number also with the country's 1 in front) is masked, with the point in any place (a listed 415-555-0199 masks a step count of 41555 or 14155, and 415.55).
 - [x] **`doctor` doesn't check `profiles.toml` as the agent commands do** (#106): with an empty file, or one missing a profile, "Scrubber list" can say ok while `query`, `doc`, `label`, `context` and `brief show` refuse. A group key in `identities.json` that isn't a profile (relatives, say) makes them refuse too. Done: `doctor._check_identities` runs `agent_scrub.for_agents` and fails whenever it refuses.
 - [x] **The brief's count of open reconciliation rows can be behind** until `rebuild` (#106). Done: `brief.current` computes the live open count via `reconcile.open_rows_conn`.
 - [x] **A dose can look like a birth date** (#106): with a birth date of 6 May 1980, "6 May 80 mg" prints as "[redacted] mg". It needs the exact day, month and two-digit year side by side. Done: `agent_scrub._birth_patterns` avoids matching a two-digit year followed by a dose unit.
-- [ ] **Printed ranges** (#92): "Hemoglobin, Whole Blood 14.1" beside "Hemoglobin A1c" still gives a false `value_from_other_row`, and a range printed in another unit than its value is compared as printed.
+- [x] **Printed ranges** (#92): "Hemoglobin, Whole Blood 14.1" beside "Hemoglobin A1c" still gives a false `value_from_other_row`, and a range printed in another unit than its value is compared as printed. Done: `checks._find_name` prefers comma-qualified matches over longer unqualified names, and `checks.check_flags` skips unit-mismatched ranges.
 - [ ] **`context` sends every test's newest six results** (#85): which labs matter to an issue is a medical call. Flares aren't marked (the owner's N), genome findings aren't imported, and the owner's typed notes are in the bundle, so a name in neither `identities.json` nor `profiles.toml` isn't caught.
 - [ ] **An allowlist of Garmin activity types** in `garmin.py`, at import and at load (#90). `query` leaves `activity_type` out until then; `context` shows one that hides a name as "other".
 - [ ] **The `/differential` prompt has never been run with a model** (#103): only its structure and the commands around it are tested, on synthetic data.

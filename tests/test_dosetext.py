@@ -224,3 +224,8 @@ def test_a_text_without_a_dose_is_not_compared(text):
 def test_a_log_entry_without_a_unit_is_compared_with_the_first_dose_only():
     assert _accepts("2 tablets (20 mg each)", "2") and not _accepts("2 tablets (20 mg each)", "40")
     assert _accepts("20 mg", "20") and not _accepts("20 mg, 2 tablets", "20")
+
+
+def test_tablet_count_dash_and_class_span_do_not_misread():
+    assert not _accepts("6 - 2.5 mg tablets", "6 mg")
+    assert _accepts("class 2 to 3 25 mg", "25 mg") and not _accepts("class 2 to 3 25 mg", "75 mg")

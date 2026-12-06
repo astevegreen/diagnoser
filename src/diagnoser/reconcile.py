@@ -294,7 +294,7 @@ def match_item(items: dict[str, dict], entry: dict) -> str | None:
     - a proposal that lists several ingredients matches an item that holds the same ones: each of the item's is in
       the proposal's words, and each of the proposal's names one of the item's. So a combination and a plain drug
       it holds don't match, either way round, nor do a brand and its "Plus". An item added with no ingredients of
-      its own is read by its name: the proposal's brand (its "Plus" can't be told apart then), or the listed ingredients joined;
+      its own is read by its name: the proposal's brand (without matching a `"Plus"` proposal), or the listed ingredients joined;
     - a proposal that lists one ingredient, or none, matches an item whose name, or whose every ingredient, is in its words.
 
     The same name comes first. Then, for a proposal with several ingredients, the item's own name before its
@@ -314,7 +314,11 @@ def match_item(items: dict[str, dict], entry: dict) -> str | None:
         if several:
             same_parts = same_parts and all(any(h in p for h in held) for p in parts)
             one_part = any(name in p for p in parts)
-            by_name = not one_part and (name == own or held == [name] and (name in own or all(p in name for p in parts) and set(name.split()) <= {"and", *"".join(parts).split()}))
+            plus_mismatch = "plus" in own.split() and "plus" not in name.split()
+            by_name = not one_part and (
+                name == own
+                or held == [name] and ((name in own and not plus_mismatch) or all(p in name for p in parts) and set(name.split()) <= {"and", *"".join(parts).split()})
+            )
         if by_name or same_parts:
             count = max(len(held) if same_parts else 0, 1)
             hits.append((name != own, *((not by_name, -count) if several else (-count, not by_name)), item_id))
