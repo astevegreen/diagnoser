@@ -367,7 +367,9 @@ def _open_loops(conn: sqlite3.Connection, profile: str, today: str, closed: set[
     for r in (source or open_follow_ups)(conn, profile, today, closed):
         d = detail.get((r.get("doc_id"), r.get("row")), {})
         rows.append({"text": r.get("text") or d.get("text") or "", "due_by": r.get("due_by", d.get("due_by")),
-                     "doc_id": r.get("doc_id"), **{k: r.get(k, d.get(k)) for k in ("page", "line", "line_end")}})
+                     "doc_id": r.get("doc_id"), **{k: r.get(k, d.get(k)) for k in ("page", "line", "line_end")},
+                     **({"authored_by": r.get("authored_by", d.get("authored_by"))}
+                        if r.get("authored_by", d.get("authored_by")) is not None else {})})
     out = _section(rows, limits["open_loops"])
     for row in out["rows"]:
         row["cite"] = cites.label(row)
