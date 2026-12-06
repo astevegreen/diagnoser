@@ -214,7 +214,7 @@ def test_a_table_still_waits_for_its_importer(fx):
     path.write_text("test,result\nTSH,2.1\n", encoding="utf-8")
     inventory.write(fx.cfg, inventory.scan(fx.cfg).inventory)
     rep = extract.run_extract(fx.cfg, FakeTranscriber({}), [sha256_file(path)[:16]])
-    assert rep.skipped == {"a table; its importer isn't built yet (M1.4)": 1}
+    assert rep.skipped == {"no matching source mapping": 1}
 
 
 def test_a_staged_text_document_waits_for_its_review_screen(note):

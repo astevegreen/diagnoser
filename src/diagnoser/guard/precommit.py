@@ -27,7 +27,10 @@ from pathlib import Path, PurePosixPath
 
 from diagnoser.layout import MANAGED
 
-DATA_EXTENSIONS = (".pdf", ".sqlite", ".sqlite3", ".db", ".csv", ".jsonl", ".tsv", ".gsheet", ".age", ".fit", ".tcx", ".gpx")
+DATA_EXTENSIONS = (
+    ".pdf", ".sqlite", ".sqlite3", ".db", ".csv", ".jsonl", ".tsv", ".gsheet", ".age", ".fit", ".tcx", ".gpx",
+    ".docx", ".xlsx", ".xls", ".rtf", ".odt",
+)
 DATA_DIRS = frozenset(MANAGED) | {".local", "raw"}
 MACHINE_FILES = frozenset({".claude/settings.local.json", ".agents/hooks.json"})
 

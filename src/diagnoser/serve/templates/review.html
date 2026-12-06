@@ -40,9 +40,39 @@
 
   <section class="fields">
     {% if source_kind == "fhir" %}<p class="muted">This document came from a FHIR export, so there are no page images; check the fields against the source record.</p>{% endif %}
+    {% if source_kind == "tabular" %}
+    <p class="banner {{ 'warn' if tabular_full else 'ok' }}">{% if tabular_full %}Full table review (mapping <code>{{ mapping }}</code>): check every row and tick Drop for any bad row, or fix the mapping and re-extract.{% else %}10-row spot check (mapping <code>{{ mapping }}</code>): if a value is wrong, fix the mapping and re-extract.{% endif %}</p>
+    {% endif %}
     {% if encoding == "cp1252" %}<p class="banner warn">This file was decoded as Windows-1252 rather than UTF-8; check accented characters and units.</p>{% endif %}
     {% if uncited_lines %}<p class="banner warn">Lines holding a number that no row cites: {{ uncited_lines | join(", ") }}.</p>{% endif %}
     <form method="post" action="/review/{{ profile }}/{{ doc_id }}">
+      {% if source_kind == "tabular" %}
+      <p class="muted">Type: <code>{{ doc.doc_type }}</code> · Date: <code>{{ doc.doc_date }}</code></p>
+      <h2>Lab results</h2>
+      {% if flagged %}
+      <p class="banner warn">{{ flagged }} row(s) need a look.</p>
+      {% endif %}
+      <div class="scroll">
+      <table>
+        <tr><th>Where</th><th>Test</th><th>Value</th><th>Unit</th><th>Range</th><th>Flag</th><th>Collected</th><th>Drop</th></tr>
+        {% for lab in labs %}
+        <tr{% if lab.checks %} class="warn"{% endif %}>
+          <td class="nowrap">{{ lab.place }}</td>
+          <td>{{ lab["values"].analyte_raw }}</td>
+          <td>{{ lab["values"].value_raw }}</td>
+          <td>{{ lab["values"].unit_raw }}</td>
+          <td>{{ lab["values"].ref_text }}</td>
+          <td>{{ lab["values"].flag }}</td>
+          <td class="nowrap">{{ lab["values"].collected_at }}</td>
+          <td><input type="checkbox" name="lab-{{ lab.i }}-drop"{% if lab.drop %} checked{% endif %}></td>
+        </tr>
+        {% if lab.checks %}
+        <tr class="warn"><td colspan="8">{% for c in lab.checks %}{{ c }}{% if not loop.last %}; {% endif %}{% endfor %}</td></tr>
+        {% endif %}
+        {% endfor %}
+      </table>
+      </div>
+      {% else %}
       <h2>Document</h2>
       <div class="pair">
         <label>Type <input name="doc_type" value="{{ doc.doc_type }}"></label>
@@ -79,6 +109,7 @@
       {% else %}
       <p class="muted">No lab results were read from this document.</p>
       {% endfor %}
+      {% endif %}
 
       {% for group in others %}
       <h2>{{ group.heading }}</h2>
