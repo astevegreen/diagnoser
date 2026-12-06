@@ -34,6 +34,26 @@ def backend_name() -> str:
     return type(kr).__name__
 
 
+def _validate_gemini_key(raw: str) -> str:
+    from diagnoser.errors import UserError
+
+    key = (raw or "").strip()
+    if len(key) < 20 or any(c.isspace() for c in key):
+        raise UserError("That doesn't look like an API key, so nothing was stored.")
+    return key
+
+
+def store_gemini_key(key: str) -> str:
+    """Validate and store a Gemini API key in the system keyring. Never echo the key."""
+    clean = _validate_gemini_key(key)
+    _keyring().set_password(SERVICE, ACCOUNT, clean)
+    return (
+        "Stored the Gemini API key in the system keyring "
+        f"({backend_name()}, service '{SERVICE}'). It is never printed or written to a file. "
+        "If this machine is lost, rotate the key in Google AI Studio."
+    )
+
+
 def set_gemini_key(stdin=None, prompt=getpass.getpass) -> str:
     from diagnoser.errors import UserError
 
@@ -43,14 +63,7 @@ def set_gemini_key(stdin=None, prompt=getpass.getpass) -> str:
             "set-gemini-key reads the key only from your own terminal, at a hidden prompt. "
             "Run `uv run diagnoser set-gemini-key` there."
         )
-    key = prompt("Gemini API key (hidden): ").strip()
-    if len(key) < 20 or any(c.isspace() for c in key):
-        raise UserError("That doesn't look like an API key, so nothing was stored.")
+    key = _validate_gemini_key(prompt("Gemini API key (hidden): "))
     if prompt("Paste it again to confirm (hidden): ").strip() != key:
         raise UserError("The two entries differ, so nothing was stored.")
-    _keyring().set_password(SERVICE, ACCOUNT, key)
-    return (
-        "Stored the Gemini API key in the system keyring "
-        f"({backend_name()}, service '{SERVICE}'). It is never printed or written to a file. "
-        "If this machine is lost, rotate the key in Google AI Studio."
-    )
+    return store_gemini_key(key)
