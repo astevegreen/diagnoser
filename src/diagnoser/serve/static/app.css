@@ -45,7 +45,8 @@ main.wide { max-width: 1400px; }
 .pages { position: sticky; top: 8px; max-height: calc(100vh - 16px); overflow: auto; }
 .pages img { width: 100%; height: auto; border: 1px solid var(--line); background: #fff; }
 .pages figure { margin: 0 0 12px; }
-.fields input:not([type=checkbox]), .fields select, .fields textarea { font: inherit; width: 100%; padding: 3px 6px; background: var(--card); color: var(--fg); border: 1px solid var(--line); border-radius: 4px; }
+.fields input:not([type=checkbox]):not([type=radio]), .fields select, .fields textarea { font: inherit; width: 100%; padding: 3px 6px; background: var(--card); color: var(--fg); border: 1px solid var(--line); border-radius: 4px; }
+.fields input[type=radio] { margin-right: 8px; }
 .fields input:focus, .fields select:focus, .fields textarea:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
 .fields label { margin: 4px 0; }
 .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }

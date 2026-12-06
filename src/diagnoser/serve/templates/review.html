@@ -5,7 +5,7 @@
 <header>
   <p><a href="/">← Diagnoser</a></p>
   <h1>Review <code>{{ doc_id }}</code></h1>
-  <p class="muted">Profile <code>{{ profile }}</code> · {{ source_kind | replace("_", " ") }}{% if quality and source_kind != "digital" %}, {{ quality }} reading{% endif %} · {{ pages }} page(s) · document {{ position }} of {{ total }} to verify</p>
+  <p class="muted">Profile <code>{{ profile }}</code> · {{ source_kind | replace("_", " ") }}{% if quality and source_kind != "digital" %}, {{ quality }} reading{% endif %} · {% if source_kind in ("text", "tabular") %}{{ lines }} line(s){% else %}{{ pages }} page(s){% endif %} · document {{ position }} of {{ total }} to verify</p>
   {% if mode == "fixtures" %}
   <p class="banner fixtures">Synthetic fixtures: every name and number on this page is invented. No real data is open.</p>
   {% endif %}
@@ -17,7 +17,7 @@
 {% if reopened %}<p class="banner warn">Correcting revision {{ reopened.from_revision }}: Verify saves revision {{ reopened.from_revision + 1 }}, and revision {{ reopened.from_revision }} is kept. Until then the cache keeps revision {{ reopened.from_revision }}.</p>{% endif %}
 {% if has_draft and not message %}<p class="banner ok">Opened where you left off: your draft is in the fields.</p>{% endif %}
 
-<div class="review{% if not page_images %} single{% endif %}">
+<div class="review{% if not page_images and source_kind != 'text' %} single{% endif %}">
   {% if page_images %}
   <section class="pages" aria-label="The document">
     {% for n in range(1, pages + 1) %}
@@ -27,16 +27,34 @@
     </figure>
     {% endfor %}
   </section>
+  {% elif source_kind == "text" %}
+  <section class="pages" aria-label="The document">
+    {% if text_lines is not none %}
+    <pre class="numbered">{% for line in text_lines %}{{ "%4d" | format(loop.index) }}  {{ line }}
+{% endfor %}</pre>
+    {% else %}
+    <p class="banner warn">{{ source_issue }}</p>
+    {% endif %}
+  </section>
   {% endif %}
 
   <section class="fields">
-    {% if not page_images %}<p class="muted">This document came from a FHIR export, so there are no page images; check the fields against the source record.</p>{% endif %}
+    {% if source_kind == "fhir" %}<p class="muted">This document came from a FHIR export, so there are no page images; check the fields against the source record.</p>{% endif %}
+    {% if encoding == "cp1252" %}<p class="banner warn">This file was decoded as Windows-1252 rather than UTF-8; check accented characters and units.</p>{% endif %}
+    {% if uncited_lines %}<p class="banner warn">Lines holding a number that no row cites: {{ uncited_lines | join(", ") }}.</p>{% endif %}
     <form method="post" action="/review/{{ profile }}/{{ doc_id }}">
       <h2>Document</h2>
       <div class="pair">
         <label>Type <input name="doc_type" value="{{ doc.doc_type }}"></label>
         <label>Date <input name="doc_date" value="{{ doc.doc_date }}" placeholder="YYYY-MM-DD"></label>
       </div>
+      {% if source_kind == "text" %}
+      <fieldset class="lab">
+        <legend>Who wrote this document? (required)</legend>
+        <label><input type="radio" name="authored_by" value="provider"{% if doc.authored_by == "provider" %} checked{% endif %}> Written by a clinic or lab</label>
+        <label><input type="radio" name="authored_by" value="self"{% if doc.authored_by == "self" %} checked{% endif %}> Written by me</label>
+      </fieldset>
+      {% endif %}
 
       <h2>Lab results</h2>
       {% if flagged %}

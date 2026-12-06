@@ -161,28 +161,36 @@ class _Cites:
     def __init__(self) -> None:
         self.keys: list[tuple[str, int | None]] = []  # (doc_id, page), or (doc_id, None) for a document's lines
         self.runs: dict[str, list[tuple[int, int]]] = {}
+        self.authored: dict[str, str] = {}
 
     def label(self, row: dict) -> str | None:
         doc_id, page, line = row.get("doc_id"), _whole(row.get("page")), _whole(row.get("line"))
         if not doc_id or (page is None and line is None):
             return None
+        if row.get("authored_by") == "self":
+            self.authored[doc_id] = "self"
         key = (doc_id, None if line is not None else page)
         if key not in self.keys:
             self.keys.append(key)
         label = f"A{self.keys.index(key) + 1}"
+        note = " (your note)" if row.get("authored_by") == "self" else ""
         if line is None:
-            return label
+            return f"{label}{note}"
         run = (line, max(_whole(row.get("line_end")) or line, line))
         if run not in self.runs.setdefault(doc_id, []):
             self.runs[doc_id].append(run)
-        return f"{label}, {place(row)}"
+        return f"{label}, {place(row)}{note}"
 
     def cited(self) -> list[dict]:
-        return [
-            {"label": f"A{i}", "doc_id": d, "page": p} if p is not None
-            else {"label": f"A{i}", "doc_id": d, "lines": [list(r) for r in sorted(self.runs[d])]}
-            for i, (d, p) in enumerate(self.keys, 1)
-        ]
+        out = []
+        for i, (d, p) in enumerate(self.keys, 1):
+            entry = {"label": f"A{i}", "doc_id": d, "page": p} if p is not None else {
+                "label": f"A{i}", "doc_id": d, "lines": [list(r) for r in sorted(self.runs[d])],
+            }
+            if d in self.authored:
+                entry["authored_by"] = self.authored[d]
+            out.append(entry)
+        return out
 
 
 def _section(rows: list[dict], limit: int | None, available: bool = True, placeholder: bool = False) -> dict:
@@ -258,7 +266,8 @@ def _labs(conn: sqlite3.Connection, profile: str, cites: _Cites, limits: dict[st
         # A result with no collection date takes its document's date, so it sorts where it belongs.
         """SELECT r.id, r.loinc, r.analyte_raw, substr(COALESCE(NULLIF(r.collected_at, ''), d.doc_date), 1, 10) AS day,
                   r.comparator, r.value_raw, r.value_num, r.value_text, r.unit_raw, r.value_std, r.unit_std,
-                  r.ref_low, r.ref_high, r.ref_low_std, r.ref_high_std, r.ref_text, r.flag, r.doc_id, r.page, r.line, r.line_end
+                  r.ref_low, r.ref_high, r.ref_low_std, r.ref_high_std, r.ref_text, r.flag, r.doc_id, r.page, r.line, r.line_end,
+                  d.authored_by
            FROM lab_results r JOIN documents d USING (doc_id) JOIN profiles p USING (profile_id)
            WHERE p.token = ? AND r.duplicate_of IS NULL
            ORDER BY COALESCE(NULLIF(r.collected_at, ''), NULLIF(d.doc_date, ''), ''), r.id""",
@@ -278,6 +287,7 @@ def _labs(conn: sqlite3.Connection, profile: str, cites: _Cites, limits: dict[st
             "name": last["analyte_raw"], "day": last["day"], "value": _value(last), "unit": last["unit_raw"] or "",
             "range": _range(last), "flag": (last["flag"] or "").strip() if flagged else COMPUTED_FLAG,
             "prior": prior, "doc_id": last["doc_id"], "page": last["page"], "line": last["line"], "line_end": last["line_end"],
+            "authored_by": last["authored_by"],
         })
     listed.sort(key=lambda x: (x["name"] or "").casefold())
     out = _section(listed, limits["labs"])
@@ -310,8 +320,9 @@ def _medications(conn: sqlite3.Connection, profile: str, limits: dict[str, int])
 def _allergies(conn: sqlite3.Connection, profile: str, cites: _Cites, limits: dict[str, int]) -> dict:
     rows = _rows(
         conn,
-        """SELECT a.substance, a.reaction, a.severity, a.basis, a.doc_id, a.page, a.line, a.line_end
-           FROM allergies a JOIN profiles p USING (profile_id) WHERE p.token = ? ORDER BY a.substance COLLATE NOCASE, a.id""",
+        """SELECT a.substance, a.reaction, a.severity, a.basis, a.doc_id, a.page, a.line, a.line_end, d.authored_by
+           FROM allergies a LEFT JOIN documents d USING (doc_id) JOIN profiles p USING (profile_id)
+           WHERE p.token = ? ORDER BY a.substance COLLATE NOCASE, a.id""",
         (profile,),
     )
     out = _section(rows, limits["allergies"])
@@ -338,7 +349,7 @@ def open_follow_ups(conn: sqlite3.Connection, profile: str, today: str | None = 
     (doc_id, position in its document). `today` is unused: it is there so M5's scanner can take this one's place."""
     rows = _rows(
         conn,
-        """SELECT f.text, f.due_by, f.doc_id, f.page, f.line, f.line_end, f.row
+        """SELECT f.text, f.due_by, f.doc_id, f.page, f.line, f.line_end, f.row, d.authored_by
            FROM (SELECT f.*, ROW_NUMBER() OVER (PARTITION BY f.doc_id ORDER BY f.id) - 1 AS row FROM follow_ups f) f
            JOIN documents d USING (doc_id) JOIN profiles p USING (profile_id)
            WHERE p.token = ? AND f.status = 'open'
@@ -356,7 +367,9 @@ def _open_loops(conn: sqlite3.Connection, profile: str, today: str, closed: set[
     for r in (source or open_follow_ups)(conn, profile, today, closed):
         d = detail.get((r.get("doc_id"), r.get("row")), {})
         rows.append({"text": r.get("text") or d.get("text") or "", "due_by": r.get("due_by", d.get("due_by")),
-                     "doc_id": r.get("doc_id"), **{k: r.get(k, d.get(k)) for k in ("page", "line", "line_end")}})
+                     "doc_id": r.get("doc_id"), **{k: r.get(k, d.get(k)) for k in ("page", "line", "line_end")},
+                     **({"authored_by": r.get("authored_by", d.get("authored_by"))}
+                        if r.get("authored_by", d.get("authored_by")) is not None else {})})
     out = _section(rows, limits["open_loops"])
     for row in out["rows"]:
         row["cite"] = cites.label(row)
@@ -612,7 +625,7 @@ def _runs_label(runs: list[list[int]]) -> str:
     return ", ".join(str(a) if a == b else f"{a}-{b}" for a, b in runs)
 
 
-def text_pages(label: str, doc_id: str, lines: list[str], runs: list[list[int]]) -> list[str]:
+def text_pages(label: str, doc_id: str, lines: list[str], runs: list[list[int]], authored_by: str | None = None) -> list[str]:
     """The cited runs of a text document as numbered lines, wrapped and split into pages; each page starts with the
     label's stamp. A run past the end of the file stops at its last line."""
     import textwrap
@@ -626,7 +639,8 @@ def text_pages(label: str, doc_id: str, lines: list[str], runs: list[list[int]])
             prefix = f"{i:>{width}}  "
             parts = textwrap.wrap(lines[i - 1].expandtabs(4), _TEXT_WIDTH - len(prefix), drop_whitespace=False) or [""]
             body += [prefix + parts[0], *(" " * len(prefix) + p for p in parts[1:])]
-    stamp = f"{label}  {doc_id} lines {_runs_label(runs)}"
+    note = " (your note)" if authored_by == "self" else ""
+    stamp = f"{label}  {doc_id} lines {_runs_label(runs)}{note}"
     per = _TEXT_LINES - 2
     return ["\n".join([stamp, "", *body[k:k + per]]) for k in range(0, max(len(body), 1), per)]
 
@@ -648,7 +662,7 @@ def append_pages(cfg, brief_pdf: bytes, cited: list[dict]) -> tuple[bytes, int, 
             try:
                 if "lines" in c:
                     got = _source_lines(cfg, inventory, c["doc_id"])
-                    for text in text_pages(c["label"], c["doc_id"], got, c["lines"]) if got is not None else []:
+                    for text in text_pages(c["label"], c["doc_id"], got, c["lines"], c.get("authored_by")) if got is not None else []:
                         page = out.new_page(width=_TEXT_PAGE[0], height=_TEXT_PAGE[1])
                         page.insert_text((36, 40), text, fontname=_TEXT_FONT, fontsize=_TEXT_SIZE)
                 else:
