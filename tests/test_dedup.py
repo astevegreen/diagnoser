@@ -415,3 +415,88 @@ def test_a_same_decision_stops_when_neither_row_has_a_code_any_more(dfx):
         path.write_text(json.dumps(rec), encoding="utf-8")
     run_rebuild(dfx.ctx, dfx.cfg)
     assert not _hidden(dfx)
+
+
+def _write_verified(fx, doc_id: str, rec: dict) -> None:
+    p = fx.data_root / "verified" / "pa" / f"{doc_id}.json"
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(json.dumps({"doc_id": doc_id, "revision": 1, "machine": "desktop", "verified_at": "2026-01-01T00:00:00Z", **rec}), encoding="utf-8")
+
+
+def test_s5_ranking_tabular_below_fhir_and_text_with_summaries(fx):
+    _fhir_a1c(fx, 5.4, "2025-06-01T08:00:00Z")
+    fhir_id = _fhir_doc(fx)
+    tab_id = "aa" * 8
+    txt_id = "bb" * 8
+    _write_verified(fx, tab_id, {
+        "source_kind": "tabular", "doc_type": "lab_export", "doc_date": "2025-06-01", "lines": 5, "mapping": "synlab/synlab",
+        "lab_results": [{"line": 2, "collected_at": "2025-06-01", "analyte_raw": "Hemoglobin A1c", "loinc": A1C,
+                         "value_raw": "5.4", "value_num": 5.4, "unit_raw": "%"}],
+    })
+    _write_verified(fx, txt_id, {
+        "source_kind": "text", "doc_type": "lab_report", "doc_date": "2025-06-01", "lines": 5, "authored_by": "provider",
+        "lab_results": [{"line": 2, "collected_at": "2025-06-01", "analyte_raw": "Hemoglobin A1c", "loinc": A1C,
+                         "value_raw": "5.4", "value_num": 5.4, "unit_raw": "%"}],
+    })
+    run_rebuild(fx.ctx, fx.cfg)
+    g = next(g for g in _model(fx)["groups"] if g["canonical"]["doc_id"] == fhir_id)
+    copy_ids = {c["doc_id"] for c in g["copies"]}
+    assert {tab_id, txt_id}.issubset(copy_ids)
+
+    # Without FHIR, tabular ranks above text even when text says doc_type=lab_report
+    (fx.data_root / "verified" / "pa" / f"{fhir_id}.json").unlink()
+    run_rebuild(fx.ctx, fx.cfg)
+    g2 = next(g for g in _model(fx)["groups"] if tab_id in {g["canonical"]["doc_id"], *(c["doc_id"] for c in g["copies"])})
+    assert g2["canonical"]["doc_id"] == tab_id
+    assert txt_id in {c["doc_id"] for c in g2["copies"]}
+
+
+def test_s5_tabular_and_text_round_as_printed_and_cumulative_exports_join_without_loinc(fx):
+    # Printed rounding: tabular 5.4 joins text 5.42, while 5.40 stays apart from 5.42
+    t1, x1 = "cc" * 8, "dd" * 8
+    _write_verified(fx, t1, {
+        "source_kind": "tabular", "doc_type": "lab_export", "doc_date": "2025-07-01", "lines": 5, "mapping": "synlab/synlab",
+        "lab_results": [{"line": 2, "collected_at": "2025-07-01", "analyte_raw": "Hemoglobin A1c", "loinc": A1C,
+                         "value_raw": "5.4", "value_num": 5.4, "unit_raw": "%"}],
+    })
+    _write_verified(fx, x1, {
+        "source_kind": "text", "doc_type": "visit_note", "doc_date": "2025-07-01", "lines": 5, "authored_by": "provider",
+        "lab_results": [{"line": 2, "collected_at": "2025-07-01", "analyte_raw": "Hemoglobin A1c", "loinc": A1C,
+                         "value_raw": "5.42", "value_num": 5.42, "unit_raw": "%"}],
+    })
+    run_rebuild(fx.ctx, fx.cfg)
+    assert any(g["canonical"]["doc_id"] == t1 and any(c["doc_id"] == x1 for c in g["copies"]) for g in _model(fx)["groups"])
+
+    # Cumulative exports under one mapping join repeated rows even without LOINC; another mapping stays separate
+    c1, c2, c3 = "11" * 8, "22" * 8, "33" * 8
+    _write_verified(fx, c1, {
+        "source_kind": "tabular", "doc_type": "lab_export", "doc_date": "2025-08-01", "lines": 5, "mapping": "quest/labs",
+        "lab_results": [
+            {"line": 2, "collected_at": "2025-08-01", "analyte_raw": "Unmapped Test", "value_raw": "42", "value_num": 42.0, "unit_raw": "U/L"},
+            {"line": 3, "collected_at": "2025-08-01", "analyte_raw": "Urine Screen", "value_raw": "Negative", "value_text": "Negative"},
+        ],
+    })
+    _write_verified(fx, c2, {
+        "source_kind": "tabular", "doc_type": "lab_export", "doc_date": "2025-08-05", "lines": 5, "mapping": "quest/labs",
+        "lab_results": [
+            {"line": 2, "collected_at": "2025-08-01", "analyte_raw": "Unmapped Test", "value_raw": "42", "value_num": 42.0, "unit_raw": "U/L"},
+            {"line": 3, "collected_at": "2025-08-01", "analyte_raw": "Urine Screen", "value_raw": "Negative", "value_text": "Negative"},
+        ],
+    })
+    _write_verified(fx, c3, {
+        "source_kind": "tabular", "doc_type": "lab_export", "doc_date": "2025-08-05", "lines": 5, "mapping": "other/labs",
+        "lab_results": [
+            {"line": 2, "collected_at": "2025-08-01", "analyte_raw": "Unmapped Test", "value_raw": "42", "value_num": 42.0, "unit_raw": "U/L"},
+        ],
+    })
+    run_rebuild(fx.ctx, fx.cfg)
+    conn = trends.open_cache(fx.ctx.cache_db)
+    try:
+        rows = conn.execute("SELECT doc_id, analyte_raw, duplicate_of FROM lab_results WHERE doc_id IN (?, ?, ?) ORDER BY doc_id, id", (c1, c2, c3)).fetchall()
+        by_doc = {(d, a): dup for d, a, dup in rows}
+        assert by_doc[(c1, "Unmapped Test")] is None
+        assert by_doc[(c2, "Unmapped Test")] is not None
+        assert by_doc[(c2, "Urine Screen")] is not None
+        assert by_doc[(c3, "Unmapped Test")] is None  # different mapping stays separate
+    finally:
+        conn.close()
