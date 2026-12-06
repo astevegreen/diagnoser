@@ -37,10 +37,11 @@ from functools import lru_cache
 from html import escape
 from pathlib import Path
 
+from diagnoser import signals
+
 LOINC_PATTERN = r"\d{1,7}-\d"
 
-# LOINC -> the ingredients whose bars are highlighted on that test's chart. The owner's table (medical); empty.
-SIGNALS: dict[str, frozenset[str]] = {}
+# The owner's curated signal table lives in signals.TABLE (empty until supplied).
 _BAR, _BAR_SIGNAL = "#7d8fa8", "#d9822b"
 _SCRIPT = re.compile(r"<script(?P<attrs>[^>]*)>(?P<body>.*?)</script>", re.S)
 
@@ -179,7 +180,7 @@ def plain(text: str) -> str:
 def _add_strip(fig, loinc: str, periods: list[dict], first: str, last: str, row: int = 2) -> None:
     import plotly.graph_objects as go
 
-    signal = {i.casefold() for i in SIGNALS.get(loinc, ())}
+    signal = {signals.fold(i) for s in signals.TABLE if loinc in s.loincs for i in s.ingredients}
     for p in periods:
         dose = plain(f" {p['dose_amount']:g} {p['dose_unit'] or ''}".rstrip()) if p["dose_amount"] is not None else ""
         name = plain(p["name_entered"])

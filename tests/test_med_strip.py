@@ -64,7 +64,9 @@ def test_the_chart_has_a_strip_with_a_bar_per_period(conn):
     assert "Atorvastatin 10 mg" in html and "Atorvastatin 20 mg" in html and "Vitamin D3 1000 IU" in html
     assert "Old course" not in html
     assert "from 2019 to now (still taken)" in html and "from 2024-06-01 to 2024-09" in html
-    assert trends.SIGNALS == {} and trends._BAR_SIGNAL not in html  # the owner's table is empty: nothing highlighted
+    from diagnoser import signals
+
+    assert signals.TABLE == () and trends._BAR_SIGNAL not in html  # the owner's table is empty: nothing highlighted
     assert ".x2tick text, .y2tick text" in html  # the strip's axes turn dark with the chart
     trends.chart_csp(html)  # still only its own scripts
 
@@ -75,7 +77,9 @@ def test_without_periods_the_chart_is_as_before(conn):
 
 
 def test_a_signal_entry_highlights_its_ingredient(conn, monkeypatch):
-    monkeypatch.setitem(trends.SIGNALS, A1C, frozenset({"Atorvastatin"}))
+    from diagnoser import signals
+
+    monkeypatch.setattr(signals, "TABLE", (signals.Signal("sig-1", frozenset({"Atorvastatin"}), "raises A1c", "synthetic", loincs=frozenset({A1C})),))
     assert trends._BAR_SIGNAL in _chart(conn)
 
 

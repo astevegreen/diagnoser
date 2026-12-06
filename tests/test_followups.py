@@ -55,7 +55,7 @@ def test_the_answering_choices_are_the_profiles_later_documents(tfx):
 
 
 def test_closing_with_an_answer_drops_it_at_once_and_rebuild_records_it(tfx):
-    form = {"doc_id": LIPID, "row": "0", "status": "closed", "closed_by_doc": _vendor(tfx), "reason": "repeated in March"}
+    form = {"doc_id": LIPID, "row": "0", "row_key": _rk(tfx, LIPID), "status": "closed", "closed_by_doc": _vendor(tfx), "reason": "repeated in March"}
     r = _client(tfx).post("/trends/pa/follow-up", data=form, headers=POST)
     assert r.status_code == 303 and "msg=fu_closed" in r.headers["location"]
     (ev,) = _events(tfx)
@@ -69,15 +69,23 @@ def test_closing_with_an_answer_drops_it_at_once_and_rebuild_records_it(tfx):
     assert "Repeat the lipid panel" not in _client(tfx).get("/trends").text
 
 
+def _rk(tfx, doc_id: str, row: int = 0) -> str:
+    conn = trends.open_cache(tfx.ctx.cache_db)
+    try:
+        return followups.rowkey.by_position(conn, "follow_ups").get((doc_id, row), "")
+    finally:
+        conn.close()
+
+
 def test_dismissing_needs_no_document(tfx):
-    r = _client(tfx).post("/trends/pa/follow-up", data={"doc_id": _vendor(tfx), "row": "0", "status": "dismissed"}, headers=POST)
+    r = _client(tfx).post("/trends/pa/follow-up", data={"doc_id": _vendor(tfx), "row": "0", "row_key": _rk(tfx, _vendor(tfx)), "status": "dismissed"}, headers=POST)
     assert r.status_code == 303
     run_rebuild(tfx.ctx, tfx.cfg)
     assert _row(tfx, _vendor(tfx)) == ("dismissed", None, None)
 
 
 def test_two_rebuilds_with_a_closure_give_the_same_cache(tfx):
-    _client(tfx).post("/trends/pa/follow-up", data={"doc_id": LIPID, "row": "0", "status": "closed"}, headers=POST)
+    _client(tfx).post("/trends/pa/follow-up", data={"doc_id": LIPID, "row": "0", "row_key": _rk(tfx, LIPID), "status": "closed"}, headers=POST)
     run_rebuild(tfx.ctx, tfx.cfg)
     first = dump_hash(tfx.ctx.cache_db)
     run_rebuild(tfx.ctx, tfx.cfg)
@@ -90,36 +98,36 @@ def test_two_rebuilds_with_a_closure_give_the_same_cache(tfx):
     {"reason": "x" * 201},
 ])
 def test_the_page_refuses_what_it_didnt_offer(tfx, change):
-    form = {"doc_id": LIPID, "row": "0", "status": "closed"} | change
+    form = {"doc_id": LIPID, "row": "0", "row_key": _rk(tfx, LIPID), "status": "closed"} | change
     r = _client(tfx).post("/trends/pa/follow-up", data=form, headers=POST)
     assert r.status_code == 422 and "Not saved" in r.text
     assert _events(tfx) == []
 
 
 def test_another_profiles_follow_up_is_refused(tfx):
-    r = _client(tfx).post("/trends/pb/follow-up", data={"doc_id": LIPID, "row": "0", "status": "closed"}, headers=POST)
+    r = _client(tfx).post("/trends/pb/follow-up", data={"doc_id": LIPID, "row": "0", "row_key": _rk(tfx, LIPID), "status": "closed"}, headers=POST)
     assert r.status_code == 422 and _events(tfx) == []
 
 
 def test_a_typed_identifier_in_the_reason_is_refused_by_kind(tfx):
-    r = _client(tfx).post("/trends/pa/follow-up", data={"doc_id": LIPID, "row": "0", "status": "closed", "reason": f"asked {OWNER}"}, headers=POST)
+    r = _client(tfx).post("/trends/pa/follow-up", data={"doc_id": LIPID, "row": "0", "row_key": _rk(tfx, LIPID), "status": "closed", "reason": f"asked {OWNER}"}, headers=POST)
     assert r.status_code == 422 and "known" in r.text and OWNER not in r.text.split("Not saved", 1)[1].split("</p>", 1)[0]
     assert _events(tfx) == []
 
 
 def test_the_shape_of_an_identifier_in_the_reason_is_refused(tfx):
-    r = _client(tfx).post("/trends/pa/follow-up", data={"doc_id": LIPID, "row": "0", "status": "closed", "reason": "call 212-555-0177"}, headers=POST)
+    r = _client(tfx).post("/trends/pa/follow-up", data={"doc_id": LIPID, "row": "0", "row_key": _rk(tfx, LIPID), "status": "closed", "reason": "call 212-555-0177"}, headers=POST)
     assert r.status_code == 422 and "(phone)" in r.text and _events(tfx) == []
 
 
 def test_closing_needs_the_right_origin(tfx):
-    r = _client(tfx).post("/trends/pa/follow-up", data={"doc_id": LIPID, "row": "0", "status": "closed"}, headers={"Origin": "http://evil"})
+    r = _client(tfx).post("/trends/pa/follow-up", data={"doc_id": LIPID, "row": "0", "row_key": _rk(tfx, LIPID), "status": "closed"}, headers={"Origin": "http://evil"})
     assert r.status_code == 403 and _events(tfx) == []
 
 
 def test_the_last_event_wins(tfx):
     c = _client(tfx)
-    c.post("/trends/pa/follow-up", data={"doc_id": LIPID, "row": "0", "status": "dismissed"}, headers=POST)
+    c.post("/trends/pa/follow-up", data={"doc_id": LIPID, "row": "0", "row_key": _rk(tfx, LIPID), "status": "dismissed"}, headers=POST)
     folder = next((tfx.data_root / "events" / "pa").rglob("*.jsonl"))
     later = followups.events.new("follow_up_closed", "2999-01-01T00:00:00Z", doc_id=LIPID, row=0, status="closed")
     with folder.open("a", encoding="utf-8") as f:
@@ -150,8 +158,9 @@ def test_an_event_under_another_profile_changes_nothing(tfx, keyed):
 
 def test_a_follow_up_already_closed_cannot_be_closed_again(tfx):
     c = _client(tfx)
-    assert c.post("/trends/pa/follow-up", data={"doc_id": LIPID, "row": "0", "status": "closed"}, headers=POST).status_code == 303
-    assert c.post("/trends/pa/follow-up", data={"doc_id": LIPID, "row": "0", "status": "dismissed"}, headers=POST).status_code == 422
+    rk = _rk(tfx, LIPID)
+    assert c.post("/trends/pa/follow-up", data={"doc_id": LIPID, "row": "0", "row_key": rk, "status": "closed"}, headers=POST).status_code == 303
+    assert c.post("/trends/pa/follow-up", data={"doc_id": LIPID, "row": "0", "row_key": rk, "status": "dismissed"}, headers=POST).status_code == 422
     assert len(_events(tfx)) == 1
 
 
@@ -159,6 +168,7 @@ def test_an_unwritable_event_file_shows_a_fixed_reason(tfx, monkeypatch):
     def fail(*a, **k):
         raise OSError("C:/somewhere/private")
 
+    rk = _rk(tfx, LIPID)
     monkeypatch.setattr(followups.events, "append", fail)
-    r = _client(tfx).post("/trends/pa/follow-up", data={"doc_id": LIPID, "row": "0", "status": "closed"}, headers=POST)
+    r = _client(tfx).post("/trends/pa/follow-up", data={"doc_id": LIPID, "row": "0", "row_key": rk, "status": "closed"}, headers=POST)
     assert r.status_code == 422 and "be written" in r.text and "somewhere" not in r.text

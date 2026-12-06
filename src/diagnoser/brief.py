@@ -297,7 +297,7 @@ def _labs(conn: sqlite3.Connection, profile: str, cites: _Cites, limits: dict[st
     return out
 
 
-def _medications(conn: sqlite3.Connection, profile: str, limits: dict[str, int]) -> dict:
+def _medications(conn: sqlite3.Connection, profile: str, limits: dict[str, int], open_reconciliation: int | None = None) -> dict:
     from diagnoser import regimen
     from diagnoser.medications import _dose_text
 
@@ -307,8 +307,8 @@ def _medications(conn: sqlite3.Connection, profile: str, limits: dict[str, int])
     current.sort(key=lambda p: (p["name_entered"] or "").casefold())
     rows = [{"name": p["name_entered"], "kind": p["kind"], "dose": _dose_text(p), "since": p["start_date"] or "date unknown"} for p in current]
     out = _section(rows, limits["medications"])
-    n = 0
-    if _has_table(conn, "reconciliation_items"):
+    n = open_reconciliation or 0
+    if open_reconciliation is None and _has_table(conn, "reconciliation_items"):
         (n,) = conn.execute(
             "SELECT COUNT(*) FROM reconciliation_items r JOIN profiles p USING (profile_id) WHERE p.token = ? AND r.status = 'open'",
             (profile,),
@@ -396,7 +396,8 @@ def _questions(draft: dict | None) -> dict:
 
 
 def assemble(conn: sqlite3.Connection, profile: str, today: str | None = None, open_loops: OpenLoops | None = None,
-             closed: set[tuple[str, int]] = frozenset(), questions: dict | None = None, limits: dict[str, int] | None = None) -> dict:
+             closed: set[tuple[str, int]] = frozenset(), questions: dict | None = None, limits: dict[str, int] | None = None,
+             open_reconciliation: int | None = None) -> dict:
     """The brief's content for one profile, from the cache. `open_loops` is the hook for M5's scanner;
     `closed` names follow-ups closed in the event files since the last rebuild; `questions` is the latest draft;
     `limits` replaces some of `LIMITS`."""
@@ -407,7 +408,7 @@ def assemble(conn: sqlite3.Connection, profile: str, today: str | None = None, o
     sections = {
         "issues": _issues(conn, profile, limits),
         "labs": _labs(conn, profile, cites, limits),
-        "medications": _medications(conn, profile, limits),
+        "medications": _medications(conn, profile, limits, open_reconciliation),
         "allergies": _allergies(conn, profile, cites, limits),
         "possibilities": _section([], None, placeholder=True),  # M3: hypotheses marked "considering"
         "questions": _questions(questions),
@@ -735,8 +736,8 @@ def current(root: Path, cache_db: Path, profile: str, today: str | None = None, 
     """The brief assembled now: the cache, the closures in the event files and the newest drafted questions.
 
     Refuses while the cache lacks an entry `evidence.WATCHED` covers, so a medication changed a minute ago is never
-    missing from a printed brief. An answered reconciliation row isn't covered: the count of open ones can be behind."""
-    from diagnoser import brief_agent, evidence, followups
+    missing from a printed brief. Open reconciliation rows are counted from the cache plus answered events."""
+    from diagnoser import brief_agent, evidence, followups, reconcile
     from diagnoser.trends import open_cache
 
     check_profile(profile)
@@ -751,7 +752,8 @@ def current(root: Path, cache_db: Path, profile: str, today: str | None = None, 
         (pid,) = conn.execute("SELECT profile_id FROM profiles WHERE token = ?", (profile,)).fetchone()
         evidence.check_current(conn, root, pid, profile)
         closed = followups.closed_in_files(root, profile, conn)
-        return assemble(conn, profile, today, open_loops, closed, brief_agent.latest(root, profile, today), limits)
+        open_rec = len(reconcile.open_rows_conn(conn, root, profile))
+        return assemble(conn, profile, today, open_loops, closed, brief_agent.latest(root, profile, today), limits, open_rec)
     finally:
         conn.close()
 

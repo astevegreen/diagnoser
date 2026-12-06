@@ -149,10 +149,7 @@ def _verified(root: Path, profile: str, doc_id: str) -> dict:
 
 
 def _reopened(root: Path, profile: str, doc_id: str) -> bool:
-    try:
-        return json.loads(review.staging_path(root, profile, doc_id).read_text(encoding="utf-8")).get("status") == review.REOPENED
-    except (OSError, ValueError, AttributeError):
-        return False
+    return review.is_reopened_current(root, profile, doc_id)
 
 
 def page_model(root: Path, profile: str, doc_id: str) -> dict:

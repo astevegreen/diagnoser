@@ -155,8 +155,20 @@
   <h2>Profiles</h2>
   {% if profiles %}
   <table>
-    <tr><th>Token</th><th>Name</th></tr>
-    {% for token, name in profiles %}<tr><td><code>{{ token }}</code></td><td>{{ name }}</td></tr>{% endfor %}
+    <tr><th>Token</th><th>Name</th><th>Genome sample</th></tr>
+    {% for token, name in profiles %}
+    <tr>
+      <td><code>{{ token }}</code></td>
+      <td>{{ name }}</td>
+      <td>
+        <form method="post" action="/settings/profile" class="inline">
+          <input type="hidden" name="profile" value="{{ token }}">
+          <input name="genome_sample" value="{{ (genome_samples or {}).get(token, '') }}" placeholder="folder name" size="14">
+          <button type="submit">Save</button>
+        </form>
+      </td>
+    </tr>
+    {% endfor %}
   </table>
   {% else %}
   <p class="muted">No profiles yet. Add them to <code>private/profiles.toml</code> in the data root.</p>
