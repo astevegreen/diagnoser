@@ -228,3 +228,58 @@ def test_tabular_decimal_comma_and_refusals(fx, tmp_path):
     tbl = sources.load_profile_tables(fx.data_root, "pa", layout="labs")[0]
     with pytest.raises(UserError, match="cell"):
         sources.parse_labs_file(bad, tbl)
+
+
+def test_bad_collection_date_cp1252_inbox_notice_reject_and_cli(fx, monkeypatch):
+    from diagnoser import cli, gates
+
+    monkeypatch.setattr(gates, "check_encryption", lambda *a, **k: None)
+    sources.propose(fx.data_root, "pa", "synlab", LAB_SPEC, "desktop")
+    client = _client(fx)
+
+    # Reject proposal via POST /sources
+    r_rej = client.post(
+        "/sources",
+        data={"profile": "pa", "source": "synlab", "action": "reject"},
+        headers={"Origin": "http://127.0.0.1:8765"},
+        follow_redirects=False,
+    )
+    assert r_rej.status_code == 303 and "source_rejected" in r_rej.headers["location"]
+    assert sources.pending_proposals(fx.data_root) == []
+
+    # Propose via CLI (with agent settings confirmed)
+    from conftest import confirm_settings
+
+    confirm_settings(fx)
+    assert cli.main(["source", "propose", "pa", "synlab", "--spec", json.dumps(LAB_SPEC)], ctx=fx.ctx) == 0
+    sources.confirm_proposal(fx.data_root, "pa", "synlab", "confirm", "desktop")
+
+    # Lab table dropped in inbox/ shows "put it in a records folder"
+    (fx.data_root / "inbox" / "drop.csv").write_text(LAB_CSV, encoding="utf-8")
+    assert sources.inbox_lab_tables(fx.data_root) == [{"label": "inbox #1", "note": "put it in a records folder"}]
+    assert "put it in a records folder" in client.get("/sources").text
+
+    # Future collection date & cp1252 trigger full review even after an earlier verified file
+    first = fx.cfg.raw_roots["pa1"] / "labs" / "first.csv"
+    first.parent.mkdir(parents=True, exist_ok=True)
+    first.write_text(LAB_CSV, encoding="utf-8")
+    second = fx.cfg.raw_roots["pa1"] / "labs" / "cp1252.csv"
+    second.write_bytes((
+        "Test Name,Result,Units,Ref Range,Flag,Collected\n"
+        "Café A1c,5.4,%,4.0-5.6,,2099-01-01\n"
+    ).encode("cp1252"))
+    inventory.write(fx.cfg, inventory.scan(fx.cfg).inventory)
+    d1, d2 = sha256_file(first)[:16], sha256_file(second)[:16]
+    extract.run_extract(fx.cfg, FakeTranscriber({}), [d1, d2])
+    review.verify(fx.data_root, "pa", d1, {}, "desktop")
+
+    staged2 = json.loads((fx.data_root / "staging" / "pa" / f"{d2}.json").read_text(encoding="utf-8"))
+    assert staged2["encoding"] == "cp1252"
+    assert any(c["kind"] == "bad_collection_date" for c in staged2["checks"])
+    assert review.screen(fx.data_root, "pa", d2, cfg=fx.cfg)["tabular_full"] is True
+
+    # CLI `source headers` on an unmatched file in raw root
+    unmatched = fx.cfg.raw_roots["pa1"] / "labs" / "other.csv"
+    unmatched.write_text("ColA,ColB,ColC\n1,2,3\n4,5,6\n", encoding="utf-8")
+    inventory.write(fx.cfg, inventory.scan(fx.cfg).inventory)
+    assert cli.main(["source", "headers"], ctx=fx.ctx) == 0
