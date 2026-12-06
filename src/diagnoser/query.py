@@ -74,7 +74,7 @@ READABLE: dict[str, tuple[str, ...]] = {
     # prescriber. `frequency` can carry typed text (`text`), and `rxcui_ingredients` holds typed ingredient names. A
     # dose amount means nothing without its unit, which is typed, so neither is here.
     "issues": ("issue_id", "profile_id", "onset", "status", "source"),
-    "issue_checkins": ("id", "profile_id", "issue_id", "ts", "severity_0_10", "stiffness_min", "source", "event_id"),
+    "issue_checkins": ("id", "profile_id", "issue_id", "ts", "local_date", "severity_0_10", "stiffness_min", "source", "event_id"),
     "issue_history": ("id", "profile_id", "issue_id", "ts", "change", "source"),
     "red_flag_hits": ("id", "profile_id", "issue_id", "rule_id", "trigger", "event_id", "ts", "acknowledged_at"),
     "regimen_items": ("item_id", "profile_id", "kind"),

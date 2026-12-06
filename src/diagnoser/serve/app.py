@@ -96,6 +96,7 @@ MESSAGES = {
     "issue_closed": ("ok", "Issue closed. It stays below, and can be reopened."),
     "issue_reopened": ("ok", "Issue reopened."),
     "checkin_logged": ("ok", "Check-in saved."),
+    "checkin_attached": ("ok", "Check-in attached to the issue."),
     "flag_acknowledged": ("ok", "Acknowledged."),
     "reopened": ("ok", "Reopened for a correction: the verified values are in the fields. Verify saves the next revision."),
     "revised": ("ok", "Saved as a new revision; the earlier one is kept. Run `uv run diagnoser rebuild` to update the cache."),

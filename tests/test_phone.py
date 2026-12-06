@@ -62,6 +62,14 @@ def test_the_item_names_match_whatever_the_spacing(fx):
     assert phone.remove_alias(fx.data_root, "pa", "sun drops") is True
 
 
+def test_duplicate_saved_aliases_differing_only_in_inner_spacing_later_wins(fx):
+    path = fx.data_root / "mappings" / "aliases.json"
+    path.write_text('{"pa": {"sun  drops": "it-11111111", "sun drops": "it-22222222"}}', encoding="utf-8")
+    assert phone.load_aliases(fx.data_root)["pa"] == {"sun drops": "it-22222222"}
+    assert phone.save_alias(fx.data_root, "pa", "sun drops", "it-22222222") is True
+    assert json.loads(path.read_text(encoding="utf-8")) == {"pa": {"sun drops": "it-22222222"}}
+
+
 def test_checkin_becomes_an_event_and_is_archived(fx):
     src = _drop(fx, "r-001", answers={"issue": "left knee", "severity": "4", "notes": "after stairs"})
     rep = phone.run_import(fx.data_root, "desktop")

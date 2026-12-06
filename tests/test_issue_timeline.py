@@ -190,3 +190,11 @@ def test_the_issues_page_links_each_chart_and_stays_script_free(tfx):
     r = _client(tfx).get("/issues")
     assert f'href="{URL}"' in r.text and "<script" not in r.text and r.headers["content-security-policy"] == CSP
     assert f'href="/trends/pb/issue/{SPOUSE_ISSUE}.html"' in _client(tfx).get("/issues?profile=pb").text
+
+
+def test_timeline_uses_local_date_when_different_from_utc(tfx):
+    c = {"profile": "pa", "issue_id": ISSUE, "ts": "2026-03-02T03:30:00Z", "local_date": "2026-03-01",
+         "severity_0_10": 5, "stiffness_min": None}
+    assert issue_timeline._at(c) == "2026-03-01"
+    first, last = issue_timeline.window({"onset": None, "status": "active"}, [c], [], "2026-03-02")
+    assert (first, last) == ("2025-03-01", "2026-03-02")

@@ -351,7 +351,7 @@ def to_events(resp: dict, items: _Items, scrub: Scrubber, hold: bool = False) ->
         fields = {k: _text(a, k) for k in ("issue", "character", "triggers", "helped", "notes")}
         if (fields["issue"] or "").casefold() == OTHER:  # "Other (type it)": the title is the typed one
             fields["issue"] = _text(a, "other_issue")
-        return [events.new("checkin_logged", ts, **base, severity=_number(a, "severity", (0, 10)),
+        return [events.new("checkin_logged", ts, **base, local_date=day, severity=_number(a, "severity", (0, 10)),
                            stiffness=_minutes(a, "stiffness"), **fields)]
     if section == "new_issue":
         return [events.new("issue_reported", ts, **base, issue=_text(a, "issue", True), onset=_text(a, "onset"), notes=_text(a, "notes"))]

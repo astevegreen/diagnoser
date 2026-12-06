@@ -537,3 +537,35 @@ def test_phone_checkins_and_reports_flow_into_the_cache(fx):
     assert counts["issues"] == 1 and counts["issue_checkins"] == 1
     assert conn.execute("SELECT i.title, i.onset, c.severity_0_10, c.stiffness_min, c.relief, c.source "
                         "FROM issue_checkins c JOIN issues i USING (profile_id, issue_id)").fetchone() == ("Left shin", "2026-03-20", 3, 15, "rest", "phone")
+
+
+def test_attach_orphan_checkin_moves_it_to_the_issue_and_dedups_flag(fx):
+    rules = (redflags.Rule("high_sev", ("checkin",), lambda ctx: (ctx["checkin"].get("severity_0_10") or 0) >= 8, "High severity"),)
+    events.append(fx.data_root, "pa", "desktop", events.new(issues.REPORTED, "2026-03-01T10:00:00Z", issue_id="is-aaaa1111", issue="Knee"))
+    orphan = events.new(issues.CHECKIN, "2026-03-02T10:00:00Z", via="phone", severity=9, local_date="2026-03-01", notes="bad night")
+    events.append(fx.data_root, "pa", "desktop", orphan)
+
+    book_before = issues.replay(events.read(fx.data_root, issues.REPLAY_KINDS, "pa"), rules)
+    assert len(book_before.unmatched) == 1 and len(book_before.open_hits("pa")) == 1
+    assert book_before.open_hits("pa")[0]["issue_id"] is None
+
+    c = _client(fx)
+    assert 'value="attach_checkin"' in c.get("/issues").text
+    r = _post(c, {"action": "attach_checkin", "checkin_id": orphan["id"], "issue_id": "is-aaaa1111"})
+    assert r.status_code == 303 and "msg=checkin_attached" in r.headers["location"]
+
+    book_after = issues.replay(events.read(fx.data_root, issues.REPLAY_KINDS, "pa"), rules)
+    assert book_after.unmatched == []
+    assert len(book_after.checkins) == 1 and book_after.checkins[0]["issue_id"] == "is-aaaa1111"
+    assert book_after.checkins[0]["local_date"] == "2026-03-01"
+    assert [(h["issue_id"], h["rule_id"]) for h in book_after.open_hits("pa")] == [("is-aaaa1111", "high_sev")]
+
+
+def test_handwritten_checkin_without_id_dedups_flag_on_claim(fx):
+    rules = (redflags.Rule("high_sev", ("checkin",), lambda ctx: (ctx["checkin"].get("severity_0_10") or 0) >= 8, "High severity"),)
+    evs = [
+        ("pa", {"kind": issues.CHECKIN, "ts": "2026-03-01T10:00:00Z", "issue": "Wrist", "severity": 9}),
+        ("pa", {"kind": issues.REPORTED, "ts": "2026-03-02T10:00:00Z", "issue_id": "is-bbbb2222", "issue": "Wrist"}),
+    ]
+    book = issues.replay(evs, rules)
+    assert [(h["issue_id"], h["rule_id"]) for h in book.open_hits("pa")] == [("is-bbbb2222", "high_sev")]
