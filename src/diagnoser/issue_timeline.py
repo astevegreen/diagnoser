@@ -17,7 +17,8 @@ today, or at the last check-in or the issue's last closing when it is closed.
 
 The issue and its check-ins come from the event files, as on the Issues page,
 so a check-in shows at once. The rest comes from the cache, as of the last
-`rebuild`; the chart says so. Days are the dates as stored: a check-in's is UTC.
+`rebuild`; the chart says so. Days are each check-in's `local_date` when stored,
+falling back to its UTC day.
 
 No flare is marked, and nothing here interprets: what counts as a flare is the
 owner's (medical). The markers name the document, the number of results, and
@@ -73,9 +74,15 @@ def monday(iso_week: str) -> date:
     return date.fromisocalendar(int(year), int(week), 1)
 
 
+def _day(c: dict) -> str:
+    """The check-in's local day when stored, falling back to its UTC day."""
+    local = c.get("local_date")
+    return local if _is_day(local) else c["ts"][:10]
+
+
 def window(issue: dict, checkins: list[dict], history: list[dict], today: str) -> tuple[str, str]:
     """The chart's first and last day (YYYY-MM-DD)."""
-    seen = [c["ts"][:10] for c in checkins if _is_day(c["ts"][:10])]
+    seen = [_day(c) for c in checkins if _is_day(_day(c))]
     changes = [(h["change"], h["ts"][:10]) for h in history if _is_day(h["ts"][:10])]
     starts = seen + [d for change, d in changes if change == "reported"]
     if issue["onset"] and (shape := onset_shape(issue["onset"])):
@@ -102,7 +109,7 @@ def model(book: Book, conn: sqlite3.Connection | None, profile: str, issue_id: s
     checkins, history = ([r for r in rows if (r["profile"], r["issue_id"]) == (profile, issue_id)]
                          for rows in (book.ordered_checkins(), book.history))
     first, last = window(issue, checkins, history, today)
-    out = {"issue": issue, "checkins": [c for c in checkins if _is_day(c["ts"][:10])], "first": first, "last": last,
+    out = {"issue": issue, "checkins": [c for c in checkins if _is_day(_day(c))], "first": first, "last": last,
            "labs": [], "imaging": [], "load": [], "periods": [], "cache": conn is not None}
     if conn is not None:
         out["labs"] = _rows(conn, _LABS, profile, first, last)
@@ -119,8 +126,11 @@ def _severity_hover(c: dict) -> str:
 
 
 def _at(c: dict) -> str:
-    """A check-in's place on the axis: its UTC minute when it has one, else its day."""
-    return c["ts"][:16] if c["ts"][10:11] == "T" and len(c["ts"]) >= 16 else c["ts"][:10]
+    """A check-in's place on the axis: `local_date` when stored and different from UTC, else its UTC minute or day."""
+    day = _day(c)
+    if _is_day(c.get("local_date")) and day != c["ts"][:10]:
+        return day
+    return c["ts"][:16] if c["ts"][10:11] == "T" and len(c["ts"]) >= 16 else day
 
 
 def chart_html(m: dict) -> str:

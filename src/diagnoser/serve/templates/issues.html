@@ -120,9 +120,20 @@
   </form>
   {% endfor %}
   {% if unnamed %}
-  <p><strong>No issue given</strong> <span class="muted">sent from the phone with no issue picked or typed. Log each one again under its issue above, with its day in the notes: a check-in logged here carries today's date.</span></p>
+  <p><strong>No issue given</strong> <span class="muted">sent from the phone with no issue picked or typed. Attach one to an existing issue below, or log it again under its issue above.</span></p>
   <ul>
-    {% for t in unnamed %}<li>{{ t.ts }}: {{ checkin_text(t) }}</li>
+    {% for t in unnamed %}<li>{{ t.ts }}: {{ checkin_text(t) }}
+      {% if t.event_id and issues %}
+      <form method="post" action="/issues/{{ profile }}" class="inline">
+        <input type="hidden" name="action" value="attach_checkin">
+        <input type="hidden" name="checkin_id" value="{{ t.event_id }}">
+        <select name="issue_id" aria-label="Attach to issue">
+          {% for i in issues %}<option value="{{ i.issue_id }}">{{ i.title }}{% if i.status == 'closed' %} (closed){% endif %}</option>{% endfor %}
+        </select>
+        <button type="submit" class="secondary">Attach</button>
+      </form>
+      {% endif %}
+    </li>
     {% endfor %}
   </ul>
   {% endif %}

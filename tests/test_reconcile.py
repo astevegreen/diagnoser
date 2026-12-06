@@ -382,3 +382,16 @@ def test_an_add_from_a_mention_that_failed_part_way_is_finished_by_a_retry(pfx, 
     assert [p["start_date"] for p in log.periods if p["item_id"] == new] == ["2026-01"]
     (ev,) = [e for _, e in events.read(pfx.data_root, (reconcile.ANSWERED,), "pa")]
     assert (ev["action"], ev["item_id"]) == ("add", new)
+
+
+def test_reconcile_add_refuses_saved_phone_alias_name(pfx):
+    from diagnoser import phone
+
+    events.append(pfx.data_root, "pa", "desktop",
+                  events.new(regimen.ADDED, "2026-01-01T00:00:00Z", item_id="it-existing", name="Existing", item_kind="otc"))
+    phone.save_alias(pfx.data_root, "pa", "Omeprazole", "it-existing")
+    before = events.read(pfx.data_root, regimen.EVENT_KINDS + (reconcile.ANSWERED,), "pa")
+    r = _post(_client(pfx), {"action": "reconcile_add", "key": "unlogged_mention:pa:omeprazole 20 mg",
+                             "name": "Omeprazole", "item_kind": "otc"})
+    assert r.status_code == 422 and "saved phone alias" in r.text
+    assert events.read(pfx.data_root, regimen.EVENT_KINDS + (reconcile.ANSWERED,), "pa") == before

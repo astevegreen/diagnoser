@@ -61,6 +61,7 @@ import json
 import re
 import secrets
 import sqlite3
+from datetime import date
 from pathlib import Path
 
 from diagnoser import events, redflags, regimen
@@ -70,10 +71,10 @@ from diagnoser.scrub import Scrubber
 STATUSES = ("active", "closed")
 SOURCES = ("page", "phone")
 CHANGES = ("reported", "updated", "closed", "reopened")
-REPORTED, UPDATED, CLOSED, REOPENED, CHECKIN = (
-    "issue_reported", "issue_updated", "issue_closed", "issue_reopened", "checkin_logged",
+REPORTED, UPDATED, CLOSED, REOPENED, CHECKIN, CHECKIN_ATTACHED = (
+    "issue_reported", "issue_updated", "issue_closed", "issue_reopened", "checkin_logged", "checkin_attached",
 )
-ISSUE_KINDS = (REPORTED, UPDATED, CLOSED, REOPENED, CHECKIN)
+ISSUE_KINDS = (REPORTED, UPDATED, CLOSED, REOPENED, CHECKIN, CHECKIN_ATTACHED)
 # Everything the replay reads: the issues, the medication log (the red flags' context and triggers), the acknowledgements.
 REPLAY_KINDS = (*ISSUE_KINDS, *regimen.EVENT_KINDS, redflags.ACK)
 REGIMEN_TRIGGERS = (regimen.STARTED, regimen.CHANGED, regimen.STOPPED)
@@ -113,7 +114,8 @@ CREATE TABLE issue_checkins (
     treatment TEXT,
     notes TEXT,
     source TEXT NOT NULL CHECK (source IN ({", ".join(f"'{s}'" for s in SOURCES)})),
-    event_id TEXT
+    event_id TEXT,
+    local_date TEXT
 );
 CREATE TABLE issue_history (
     id INTEGER PRIMARY KEY,
@@ -169,6 +171,11 @@ def onset_shape(value: str | None) -> str | None:
 def _onset(ev: dict) -> str | None:
     v = _text(ev, "onset")
     return v if v and onset_shape(v) else None
+
+
+def _local_date(ev: dict) -> str | None:
+    v = _text(ev, "local_date")
+    return v if v and onset_shape(v) == "day" else None
 
 
 def _number(ev: dict, key: str, bounds: tuple[float, float] | None = None, lenient: bool = False):
@@ -323,6 +330,7 @@ class Book:
                 issue = self.issues[(profile, found)] if found else None
             c = {
                 "issue_id": None, "name": name, "ts": str(ev.get("ts") or ""),
+                "local_date": _local_date(ev),
                 "severity_0_10": _number(ev, "severity", SEVERITY), "character": _text(ev, "character"),
                 "stiffness_min": _number(ev, "stiffness", lenient=True), "triggers": _text(ev, "triggers"),
                 "relief": _text(ev, "helped"), "function_note": _text(ev, "function_note"), "treatment": _text(ev, "treatment"),
@@ -333,18 +341,53 @@ class Book:
             else:
                 self.pending.setdefault((profile, _fold(name or "")), []).append(c)  # no title folds to ""
                 self._checkin_flags(profile, c, None)
+        elif kind == CHECKIN_ATTACHED:
+            issue = self._issue(profile, ev)
+            checkin_id = str(ev.get("checkin_id") or "").strip()
+            found: tuple[tuple[object, str], dict] | None = None
+            if checkin_id:
+                for k, cs in self.pending.items():
+                    if k[0] != profile:
+                        continue
+                    for c in cs:
+                        if c.get("event_id") == checkin_id:
+                            found = (k, c)
+                            break
+                    if found:
+                        break
+            if found is None:
+                raise Skip("that check-in isn't waiting for an issue")
+            key_bucket, c = found
+            self.pending[key_bucket].remove(c)
+            if not self.pending[key_bucket]:
+                del self.pending[key_bucket]
+            before = len(self.hits)
+            self._attach(profile, c, issue)
+            self._dedup_claimed_hits(profile, c, {h["rule_id"] for h in self.hits[before:]})
         else:
             raise Skip("not an issue event")
+
+    def _dedup_claimed_hits(self, profile, c: dict, moved: set[str]) -> None:
+        """Drop open no-issue red-flag hits that were just re-raised on the claiming issue."""
+        if not moved:
+            return
+        cid = c.get("event_id") or ""
+        self.hits = [
+            h for h in self.hits
+            if not (
+                h["issue_id"] is None and h["profile"] == profile and h["trigger"] == "checkin"
+                and h["rule_id"] in moved
+                and (h["event_id"] or "") == cid
+                and (cid or h["ts"] == c["ts"])
+            )
+        ]
 
     def _claim(self, profile, title: str, issue: dict) -> None:
         """Attach the check-ins that named this title before an issue had it."""
         for c in self.pending.pop((profile, _fold(title)), []):
             before = len(self.hits)
             self._attach(profile, c, issue)
-            moved = {h["rule_id"] for h in self.hits[before:]}  # a flag the issue now carries isn't shown without it too
-            if moved and c["event_id"]:
-                self.hits = [h for h in self.hits if not (h["issue_id"] is None and h["profile"] == profile and h["trigger"] == "checkin"
-                                                          and h["event_id"] == c["event_id"] and h["rule_id"] in moved)]
+            self._dedup_claimed_hits(profile, c, {h["rule_id"] for h in self.hits[before:]})
 
     def _attach(self, profile, c: dict, issue: dict) -> None:
         """Attach a check-in and run the rules on it, against the log as it stands now; a hit carries the check-in's own ts."""
@@ -401,7 +444,7 @@ def replay(evs: list[tuple[object, dict]], rules: tuple[redflags.Rule, ...] | No
 
 _CHECKIN_COLS = (
     "profile", "issue_id", "ts", "severity_0_10", "character", "stiffness_min", "triggers", "relief", "function_note", "treatment",
-    "notes", "source", "event_id",
+    "notes", "source", "event_id", "local_date",
 )
 
 
@@ -509,7 +552,8 @@ def act(root: Path, profile: str, form: dict, machine: str) -> str:
     issue_id = str(form.get("issue_id") or "")
     issue = book.issues.get((profile, issue_id))
     if issue is None:
-        raise UserError("that issue isn't on this profile's list" if action in ("update", "close", "reopen", "checkin") else "unknown action")
+        raise UserError("that issue isn't on this profile's list"
+                        if action in ("update", "close", "reopen", "checkin", "attach_checkin") else "unknown action")
     if action == "update":
         fields = {"title": _form_text(form, "title", required="an issue needs a title"), "body_site": _form_text(form, "body_site"),
                   "notes": _form_text(form, "notes", NOTE_MAX)}
@@ -535,9 +579,16 @@ def act(root: Path, profile: str, form: dict, machine: str) -> str:
         if severity is None and stiffness is None and not any(fields.values()):
             raise UserError("fill in at least one field of the check-in")
         _clean(root, fields)
-        ev = events.new(CHECKIN, issue_id=issue_id, severity=severity, stiffness=stiffness, **fields)
+        ev = events.new(CHECKIN, issue_id=issue_id, local_date=date.today().isoformat(),
+                        severity=severity, stiffness=stiffness, **fields)
         _write(root, book, profile, machine, ev)
         return "checkin_logged"
+    if action == "attach_checkin":
+        checkin_id = str(form.get("checkin_id") or "").strip()
+        if not checkin_id or not any(c.get("event_id") == checkin_id for c in book.unmatched):
+            raise UserError("that check-in isn't waiting for an issue; reload the page")
+        _write(root, book, profile, machine, events.new(CHECKIN_ATTACHED, issue_id=issue_id, checkin_id=checkin_id))
+        return "checkin_attached"
     raise UserError("unknown action")
 
 
@@ -567,7 +618,9 @@ def page_model(root: Path, profile: str) -> dict:
             u["last"] = max(u["last"], c["ts"])
     flags = [h | {"banner": redflags.banner(h["rule_id"], book.rules), "title": titles.get(h["issue_id"] or "", "")}
              for h in book.open_hits(profile)]
-    return {"active": out_active, "closed": out_closed, "unmatched": sorted(unmatched.values(), key=lambda u: u["name"].casefold()),
+    return {"active": out_active, "closed": out_closed,
+            "issues": [{"issue_id": i["issue_id"], "title": i["title"], "status": i["status"]} for i in mine],
+            "unmatched": sorted(unmatched.values(), key=lambda u: u["name"].casefold()),
             "unnamed": [c for c in book.unmatched if not c["name"]],
             "flags": flags, "skipped": book.skipped, "severity": SEVERITY}
 

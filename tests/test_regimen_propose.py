@@ -467,3 +467,15 @@ def test_a_combination_proposal_keeps_the_start_form_while_its_plain_drug_is_tak
                    "--start", "2026-02-01")
     page = _client(pfx).get("/medications").text
     assert key in page and "It names Alphadrug" not in page and _form(page, key, "start")
+
+
+def test_reconcile_confirm_refuses_saved_phone_alias_name(pfx, run):
+    from diagnoser import phone
+
+    _stopped_ibuprofen(pfx)
+    key = _propose(pfx, run, *VITD)
+    phone.save_alias(pfx.data_root, "pa", "Vitamin D3", IBU)
+    before = events.read(pfx.data_root, regimen.EVENT_KINDS, "pa")
+    r = _post(_client(pfx), ADD | {"key": key})
+    assert r.status_code == 422 and "saved phone alias" in r.text
+    assert events.read(pfx.data_root, regimen.EVENT_KINDS, "pa") == before and _answers(pfx) == []
