@@ -249,3 +249,17 @@ def test_errors_are_redacted_and_never_expose_paths_names_or_keys(fx, fake_keyri
     assert fixtures.OWNER not in alert_err
     assert "newest error file" in alert_err
     assert list(fx.ctx.logs_dir.glob("error-*.log"))
+
+
+def test_extract_in_fixtures_mode_refuses_live_gemini_and_keyring(fx, monkeypatch):
+    def explode(*args, **kwargs):
+        raise AssertionError("fixtures mode must never construct GeminiTranscriber or touch keyring")
+
+    monkeypatch.setattr(cli, "make_transcriber", explode)
+    kr = types.SimpleNamespace(get_password=explode, set_password=explode, get_keyring=explode)
+    monkeypatch.setattr(keystore, "_keyring", lambda: kr)
+
+    _, client = _make_client(fx, mode="fixtures")
+    r = client.post("/setup/run/extract", headers=POST)
+    assert r.status_code == 422
+    assert "Demo mode never calls the live Gemini API" in r.text
