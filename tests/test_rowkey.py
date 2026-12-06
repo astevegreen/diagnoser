@@ -52,7 +52,9 @@ def _labs(fx):
 def _close(fx, row, **form):
     conn = trends.open_cache(fx.ctx.cache_db)
     try:
-        return followups.close(fx.data_root, conn, "pa", {"doc_id": DOC, "row": str(row), "status": "dismissed"} | form, "desktop")
+        key = rowkey.by_position(conn, "follow_ups").get((DOC, row))
+        base = {"doc_id": DOC, "row": str(row), "status": "dismissed"} | ({"row_key": key} if key else {})
+        return followups.close(fx.data_root, conn, "pa", base | form, "desktop")
     finally:
         conn.close()
 

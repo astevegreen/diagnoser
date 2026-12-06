@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import csv
 import io
+import json
 import re
 import shutil
 import sqlite3
@@ -109,6 +110,43 @@ def samples(root: Path) -> dict[str, str]:
     path = root / "private" / "profiles.toml"
     profiles = tomllib.loads(path.read_text(encoding="utf-8")).get("profiles", {}) if path.exists() else {}
     return {tok: p["genome_sample"] for tok, p in sorted(profiles.items()) if isinstance(p.get("genome_sample"), str) and p["genome_sample"]}
+
+
+def set_sample(root: Path, profile: str, sample: str) -> None:
+    """Set or clear `genome_sample` for `profile` in private/profiles.toml."""
+    from diagnoser.layout import PROFILE
+    from diagnoser.paths import atomic_write_text
+
+    if not re.fullmatch(PROFILE, profile or ""):
+        raise UserError("invalid profile token")
+    sample = sample.strip()
+    if sample and (not _PLAIN.fullmatch(sample) or sample in (".", "..")):
+        raise UserError("genome_sample must be a plain folder name")
+    path = root / "private" / "profiles.toml"
+    try:
+        text = path.read_text(encoding="utf-8")
+        data = tomllib.loads(text)
+    except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError):
+        raise UserError("private/profiles.toml can't be read") from None
+    if profile not in (data.get("profiles") or {}):
+        raise UserError(f"profile {profile} isn't in private/profiles.toml")
+
+    lines = text.splitlines(keepends=True)
+    header = f"[profiles.{profile}]"
+    start = next((i for i, ln in enumerate(lines) if ln.strip() == header), None)
+    if start is None:
+        raise UserError(f"section {header} isn't in private/profiles.toml")
+    end = next((i for i in range(start + 1, len(lines)) if lines[i].lstrip().startswith("[")), len(lines))
+    body = [ln for ln in lines[start + 1 : end] if not re.match(r"^\s*genome_sample\s*=", ln)]
+    if sample:
+        eol = "\r\n" if lines[start].endswith("\r\n") else "\n"
+        insert = f"genome_sample = {json.dumps(sample, ensure_ascii=False)}{eol}"
+        at = len(body)
+        while at > 0 and not body[at - 1].strip():
+            at -= 1
+        body.insert(at, insert)
+    new_text = "".join([*lines[: start + 1], *body, *lines[end:]])
+    atomic_write_text(path, new_text)
 
 
 def run_import(root: Path, reports: Path | None, today: str | None = None) -> GenomeReport:

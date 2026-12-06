@@ -231,7 +231,14 @@ def test_the_page_marks_the_suggestion_and_preselects_it(pfx):
 def test_dismissing_with_the_preselected_answer_records_no_answer(pfx):
     vendor = sha256_file(pfx.files["digital"])[:16]
     client = TestClient(create_app(ServeState(ctx=pfx.ctx, port=PORT, mode="fixtures")), base_url=ORIGIN, follow_redirects=False)
-    form = {"doc_id": ASKS, "row": "0", "status": "dismissed", "closed_by_doc": vendor}
+    from diagnoser import rowkey, trends
+
+    conn = trends.open_cache(pfx.ctx.cache_db)
+    try:
+        rk = rowkey.by_position(conn, "follow_ups")[ASKS, 0]
+    finally:
+        conn.close()
+    form = {"doc_id": ASKS, "row": "0", "row_key": rk, "status": "dismissed", "closed_by_doc": vendor}
     assert client.post("/trends/pa/follow-up", data=form, headers={"Origin": ORIGIN}).status_code == 303
     run_rebuild(pfx.ctx, pfx.cfg)
     db = sqlite3.connect(pfx.ctx.cache_db)

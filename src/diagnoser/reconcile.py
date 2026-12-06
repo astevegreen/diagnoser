@@ -226,17 +226,14 @@ _LABELS = {
 }
 
 
-def open_rows(cache_db: Path | None, root: Path, profile: str) -> list[dict]:
-    """The profile's open rows as of the last rebuild, less any answered since (read from the event files)."""
-    from diagnoser.trends import open_cache
-
-    conn = open_cache(cache_db) if cache_db else None
-    if conn is None:
-        return []
+def open_rows_conn(conn: sqlite3.Connection, root: Path, profile: str) -> list[dict]:
+    """The profile's open rows on an open cache connection, less any answered since (read from the event files)."""
+    cols = {r[1] for r in conn.execute("PRAGMA table_info(reconciliation_items)")}
+    if "key" not in cols:
+        return []  # a cache from before the queue: the next rebuild makes it
+    before = conn.row_factory
+    conn.row_factory = sqlite3.Row
     try:
-        cols = {r[1] for r in conn.execute("PRAGMA table_info(reconciliation_items)")}
-        if "key" not in cols:
-            return []  # a cache from before the queue: the next rebuild makes it
         rows = conn.execute(
             """SELECT r.kind, r.key, r.proposal, m.name_raw, m.dose_raw, m.doc_date, m.context, m.doc_id, i.name_entered, i.item_id
                FROM reconciliation_items r JOIN profiles p USING (profile_id)
@@ -248,7 +245,7 @@ def open_rows(cache_db: Path | None, root: Path, profile: str) -> list[dict]:
         ).fetchall()
         keys = rowkey.by_position(conn, "med_mentions")
     finally:
-        conn.close()
+        conn.row_factory = before
 
     def names(key, row_key) -> tuple:
         """What an answer is about: a mention by its row key, where there is one, else the key as it stands."""
@@ -275,6 +272,19 @@ def open_rows(cache_db: Path | None, root: Path, profile: str) -> list[dict]:
         row["label"] = _LABELS.get(row["kind"], row["kind"])
         out.append(row)
     return out
+
+
+def open_rows(cache_db: Path | None, root: Path, profile: str) -> list[dict]:
+    """The profile's open rows as of the last rebuild, less any answered since (read from the event files)."""
+    from diagnoser.trends import open_cache
+
+    conn = open_cache(cache_db) if cache_db else None
+    if conn is None:
+        return []
+    try:
+        return open_rows_conn(conn, root, profile)
+    finally:
+        conn.close()
 
 
 def match_item(items: dict[str, dict], entry: dict) -> str | None:

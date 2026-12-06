@@ -129,6 +129,28 @@ def verified_path(root: Path, profile: str, doc_id: str) -> Path:
     return root / "verified" / profile / f"{doc_id}.json"
 
 
+def is_reopened_current(root: Path, profile: str, doc_id: str, staging: dict | None = None) -> bool:
+    """Whether `staging` holds a current reopen mark (its `from_revision` matches or exceeds the verified file's)."""
+    if staging is None:
+        try:
+            staging = json.loads(staging_path(root, profile, doc_id).read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return False
+    if not isinstance(staging, dict) or staging.get("status") != REOPENED:
+        return False
+    vpath = verified_path(root, profile, doc_id)
+    if not vpath.exists():
+        return True
+    try:
+        current = _read_verified(vpath, doc_id)
+    except UserError:
+        return False
+    rev = current.get("revision", 1)
+    mark = staging.get("reopened")
+    opened = mark.get("from_revision") if isinstance(mark, dict) else None
+    return isinstance(rev, int) and isinstance(opened, int) and not isinstance(opened, bool) and opened >= rev
+
+
 def queue(root: Path) -> list[tuple[str, str]]:
     """(profile, doc_id) of each staged document still to verify, in order."""
     out = []
@@ -142,7 +164,7 @@ def queue(root: Path) -> list[tuple[str, str]]:
                 continue
         except (OSError, ValueError):
             continue
-        if data.get("status") == REOPENED or not verified_path(root, profile, doc_id).exists():
+        if is_reopened_current(root, profile, doc_id, data) or not verified_path(root, profile, doc_id).exists():
             out.append((profile, doc_id))
     return out
 
@@ -305,6 +327,56 @@ def screen(root: Path, profile: str, doc_id: str, typed: dict[str, str] | None =
         "reopened": staging.get("reopened") if staging.get("status") == REOPENED else None,
         "position": here + 1, "total": len(q),
         "next": q[here + 1] if 0 <= here < len(q) - 1 else None,
+    }
+
+
+def fallback_screen(profile: str, doc_id: str, form: dict[str, str]) -> dict:
+    """Reconstruct a review screen model from submitted form values alone when the staging file can't be read."""
+    def _indices(prefix: str) -> list[int]:
+        found = set()
+        pat = re.compile(rf"^{re.escape(prefix)}-(\d+)-")
+        for k in form:
+            m = pat.match(k)
+            if m:
+                found.add(int(m.group(1)))
+        return sorted(found)
+
+    labs = [
+        {
+            "i": i, "page": None, "place": "",
+            "values": {f: form.get(f"lab-{i}-{f}", "") for f in LAB_FIELDS},
+            "drop": form.get(f"lab-{i}-drop") == "on",
+            "checks": [], "page_dropped": False, "date_from_doc": False,
+        }
+        for i in _indices("lab")
+    ]
+    others = []
+    for table, (prefix, heading, fields) in OTHER_TABLES.items():
+        idxs = _indices(prefix)
+        if not idxs:
+            continue
+        others.append({
+            "table": table, "prefix": prefix, "heading": heading, "fields": fields,
+            "rows": [
+                {
+                    "i": i, "page": None, "place": "",
+                    "values": {f: form.get(f"{prefix}-{i}-{f}", "") for f in fields},
+                    "drop": form.get(f"{prefix}-{i}-drop") == "on",
+                    "checks": [], "page_dropped": False,
+                }
+                for i in idxs
+            ],
+        })
+    return {
+        "profile": profile, "doc_id": doc_id,
+        "doc": {f: form.get(f, "") for f in DOC_FIELDS},
+        "source_kind": "digital", "quality": None,
+        "pages": 1, "lines": 0, "tabular_full": False, "mapping": None,
+        "page_images": False, "text_lines": None, "source_issue": None,
+        "uncited_lines": [], "encoding": None,
+        "labs": labs, "first_check": None, "flagged": 0, "focus": None,
+        "others": others, "field_labels": FIELD_LABELS, "long_fields": LONG_FIELDS,
+        "has_draft": False, "reopened": None, "position": 0, "total": 0, "next": None,
     }
 
 
@@ -638,10 +710,8 @@ def reopen(root: Path, profile: str, doc_id: str, machine: str, now: str | None 
     revision = current.get("revision", 1)
     if not isinstance(revision, int) or revision < 1:
         raise UserError(f"document {doc_id}'s revision isn't a whole number")
-    mark = staging.get("reopened")
-    opened = mark.get("from_revision") if isinstance(mark, dict) else None
     # A mark for an earlier revision is stale (verified elsewhere since, or the staging file couldn't be marked): `verify` refuses it.
-    if staging.get("status") == REOPENED and isinstance(opened, int) and opened >= revision:
+    if is_reopened_current(root, profile, doc_id, staging):
         raise UserError(f"document {doc_id} is already open for a correction")
     earlier = staging.get("revisions")
     kept = [r for r in earlier if isinstance(r, dict)] if isinstance(earlier, list) else []

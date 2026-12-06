@@ -68,6 +68,7 @@ CSP = "default-src 'none'; style-src 'self'; img-src 'self'; form-action 'self';
 
 MESSAGES = {
     "confirmed": ("ok", "Confirmed. The agent read commands can now run on this machine."),
+    "profile_saved": ("ok", "Profile settings saved."),
     "revoked": ("warn", "Confirmation removed. The agent read commands refuse again on this machine."),
     "both": ("warn", "Tick both boxes, after checking both settings, to confirm."),
     "noconfig": ("warn", "This machine has no config yet. Run `uv run diagnoser init <data root>` first."),
@@ -225,6 +226,10 @@ def _profiles(root: Path | None) -> list[tuple[str, str]]:
         return []
 
 
+def _logs_hint(state: ServeState) -> str:
+    return f"the demo log folder ({state.ctx.logs_dir})" if state.mode == "fixtures" else ("." + "local/logs")
+
+
 def page_model(state: ServeState) -> dict:
     ctx = state.ctx
     try:
@@ -316,7 +321,7 @@ def create_app(state: ServeState) -> FastAPI:
         except Exception as exc:  # left alone, uvicorn would print the traceback and answer without the headers below
             state.log(exc)
             response = _render("closed.html", 500, title="Something went wrong", text=(
-                "This page couldn't be shown. For the details, look for the newest error file in .local/logs."
+                f"This page couldn't be shown. For the details, look for the newest error file in {_logs_hint(state)}."
             ))
         response.headers.setdefault("Referrer-Policy", "same-origin")
         # Only the chart route sends its own policy (its inline scripts, by hash); everything else gets CSP.
@@ -341,7 +346,7 @@ def create_app(state: ServeState) -> FastAPI:
         state.log(exc)
         return _render("closed.html", 503, title="The cache can't be read", text=(
             "Run `uv run diagnoser rebuild` in a terminal, then reload this page. It makes a new cache from your files. "
-            "If this comes back after that, look for the newest error file in .local/logs."
+            f"If this comes back after that, look for the newest error file in {_logs_hint(state)}."
         ))
 
     @app.get("/_auth")
@@ -371,8 +376,31 @@ def create_app(state: ServeState) -> FastAPI:
 
     @app.get("/")
     async def index(msg: str = ""):
+        from diagnoser import genome
+
         model = page_model(state)
-        return _render("index.html", message=MESSAGES.get(msg), **model)
+        cfg = model.get("cfg")
+        try:
+            samples = genome.samples(cfg.data_root) if cfg is not None and cfg.data_root else {}
+        except (OSError, ValueError, AttributeError):
+            samples = {}
+        return _render("index.html", message=MESSAGES.get(msg), genome_samples=samples, **model)
+
+    @app.post("/settings/profile")
+    async def save_profile_settings(request: Request):
+        from diagnoser import genome
+
+        cfg = _load(state)
+        if cfg is None or not cfg.data_root:
+            return RedirectResponse("/", status_code=303)
+        form = await request.form()
+        profile = str(form.get("profile") or "")
+        sample = str(form.get("genome_sample") or "")
+        try:
+            genome.set_sample(cfg.data_root, profile, sample)
+        except UserError as exc:
+            return _render("closed.html", 422, title="Not saved", text=f"{exc}.")
+        return RedirectResponse("/?msg=profile_saved", status_code=303)
 
     @app.post("/settings/agent-data")
     async def confirm_agent_data(request: Request):
@@ -477,7 +505,8 @@ def create_app(state: ServeState) -> FastAPI:
                     reason += ". The draft couldn't be saved: what you typed is only in the fields below, so keep this page open until a save works"
                     model = review.screen(cfg.data_root, profile, doc_id, typed=form, cfg=cfg)
             except UserError:
-                return RedirectResponse("/review", status_code=303)
+                reason += ". The staging file couldn't be read: what you typed is only in the fields below, so keep this page open until a save works"
+                model = review.fallback_screen(profile, doc_id, form)
             return _render("review.html", 422, mode=state.mode, message=None, error=reason, lock=None, **model)
         return RedirectResponse(f"/review/{profile}/{doc_id}?msg=draft", status_code=303)
 
