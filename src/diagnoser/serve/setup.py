@@ -1,4 +1,4 @@
-"""Thin FastAPI router for the guided Setup page (`/setup`)."""
+"""Thin FastAPI router for the guided Setup page (`/setup`) and its pipeline actions."""
 
 from __future__ import annotations
 
@@ -6,19 +6,48 @@ from fastapi import APIRouter, Request
 from fastapi.responses import RedirectResponse
 
 from diagnoser import setup_page
-from diagnoser.errors import UserError
+from diagnoser.errors import GateRefused, UserError
+
+
+def _logs_hint(state) -> str:
+    return f"the demo log folder ({state.ctx.logs_dir})" if state.mode == "fixtures" else ("." + "local/logs")
 
 
 def setup_router(state, render, load, messages: dict[str, tuple[str, str]]) -> APIRouter:
     router = APIRouter()
 
-    def _page(status: int = 200, msg: str = "", error: str | None = None):
+    def _page(status: int = 200, msg: str = "", error: str | None = None, notice: tuple[str, str] | None = None):
         model = setup_page.page_model(state)
-        return render("setup.html", status, message=messages.get(msg), error=error, **model)
+        banner = notice if notice is not None else messages.get(msg)
+        return render("setup.html", status, message=banner, error=error, **model)
+
+    def _run_action(action_fn):
+        cfg = load(state)
+        if cfg is None or cfg.data_root is None:
+            return RedirectResponse("/setup?msg=noconfig", status_code=303)
+        if not state.run_lock.acquire(blocking=False):
+            return _page(409, error="Another setup task is already running. Wait a moment and try again.")
+        try:
+            summary = action_fn(state, cfg)
+        except GateRefused as exc:
+            return _page(403, error=setup_page.redact_message(state.ctx, cfg, str(exc)))
+        except UserError as exc:
+            return _page(422, error=setup_page.redact_message(state.ctx, cfg, str(exc)))
+        except Exception as exc:
+            state.log(exc)
+            return _page(
+                500,
+                error=f"That setup task couldn't finish. For details, look for the newest error file in {_logs_hint(state)}.",
+            )
+        finally:
+            state.run_lock.release()
+        state.set_setup_notice("ok", setup_page.redact_message(state.ctx, cfg, summary))
+        return RedirectResponse("/setup", status_code=303)
 
     @router.get("/setup")
     async def setup_get(msg: str = ""):
-        return _page(msg=msg)
+        notice = state.pop_setup_notice()
+        return _page(msg=msg, notice=notice)
 
     @router.post("/setup/identities")
     async def setup_identities(request: Request):
@@ -31,7 +60,7 @@ def setup_router(state, render, load, messages: dict[str, tuple[str, str]]) -> A
         try:
             setup_page.save_identities(cfg.data_root, profile, form)
         except (UserError, OSError) as exc:
-            reason = str(exc) if isinstance(exc, UserError) else "The privacy list couldn't be saved; try again."
+            reason = setup_page.redact_message(state.ctx, cfg, str(exc)) if isinstance(exc, UserError) else "The privacy list couldn't be saved; try again."
             return _page(422, error=reason)
         return RedirectResponse("/setup?msg=identities_saved#identities", status_code=303)
 
@@ -46,7 +75,7 @@ def setup_router(state, render, load, messages: dict[str, tuple[str, str]]) -> A
         try:
             setup_page.save_profile(cfg.data_root, profile, form)
         except (UserError, OSError) as exc:
-            reason = str(exc) if isinstance(exc, UserError) else "Profile settings couldn't be saved; try again."
+            reason = setup_page.redact_message(state.ctx, cfg, str(exc)) if isinstance(exc, UserError) else "Profile settings couldn't be saved; try again."
             return _page(422, error=reason)
         return RedirectResponse("/setup?msg=setup_profile_saved#profiles", status_code=303)
 
@@ -60,10 +89,48 @@ def setup_router(state, render, load, messages: dict[str, tuple[str, str]]) -> A
         try:
             msg_code = setup_page.save_gemini_key(state, key)
         except UserError as exc:
-            return _page(422, error=str(exc))
+            return _page(422, error=setup_page.redact_message(state.ctx, cfg, str(exc)))
         except Exception as exc:
             state.log(exc)
             return _page(422, error="The key couldn't be saved to the system password vault; try again.")
         return RedirectResponse(f"/setup?msg={msg_code}#gemini-key", status_code=303)
+
+    @router.post("/setup/run/inventory")
+    def setup_run_inventory():
+        return _run_action(setup_page.run_inventory_action)
+
+    @router.post("/setup/run/import")
+    def setup_run_import():
+        return _run_action(setup_page.run_import_action)
+
+    @router.post("/setup/run/rebuild")
+    def setup_run_rebuild():
+        return _run_action(setup_page.run_rebuild_action)
+
+    @router.get("/setup/run/extract")
+    def setup_extract_preview():
+        cfg = load(state)
+        if cfg is None or cfg.data_root is None:
+            return RedirectResponse("/setup?msg=noconfig", status_code=303)
+        has_key, _ = setup_page._has_gemini_key(state)
+        try:
+            preview = setup_page.preview_extract(cfg)
+            error = None
+        except UserError as exc:
+            preview = None
+            error = setup_page.redact_message(state.ctx, cfg, str(exc))
+        return render(
+            "setup_extract.html",
+            200,
+            mode=state.mode,
+            cfg=cfg,
+            preview=preview,
+            has_gemini_key=has_key,
+            error=error,
+        )
+
+    @router.post("/setup/run/extract")
+    def setup_run_extract():
+        return _run_action(setup_page.run_extract_action)
 
     return router

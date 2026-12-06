@@ -16,7 +16,11 @@ from pathlib import Path
 from typing import Any
 
 from diagnoser import (
+    cli,
     extract,
+    fhir,
+    garmin,
+    gates,
     genome,
     inventory,
     issues,
@@ -24,19 +28,22 @@ from diagnoser import (
     layout,
     medications,
     pages,
+    phone,
+    rebuild,
     review,
     scrub,
     sources,
     trends,
 )
-from diagnoser.config import ConfigError, MachineConfig
-from diagnoser.errors import UserError
+from diagnoser.config import ConfigError, Context, MachineConfig
+from diagnoser.errors import UserError, log_exception, redact
 from diagnoser.paths import atomic_write_text
 
 _PROFILE_RE = re.compile(layout.PROFILE)
 _DATE_RE = re.compile(r"\d{4}-\d{2}-\d{2}")
 _MANAGED_PROFILE_KEYS = ("display_name", "birth_date", "garmin", "genome_sample")
 _MANAGED_KEY_RE = re.compile(r"^\s*(?:display_name|birth_date|garmin|genome_sample)\s*=")
+_API_KEY_RE = re.compile(r"AIza[A-Za-z0-9_-]{10,}")
 
 IDENTITY_FIELD_META: tuple[tuple[str, str, str], ...] = (
     ("names", "Names", "Full names, former names, and nicknames (one per line)."),
@@ -45,6 +52,14 @@ IDENTITY_FIELD_META: tuple[tuple[str, str, str], ...] = (
     ("addresses", "Addresses", "Street addresses or past addresses (one per line)."),
     ("emails", "Email addresses", "Personal or work email addresses (one per line)."),
 )
+
+
+@dataclass
+class StepButton:
+    label: str
+    href: str
+    method: str = "post"  # "post" or "get"
+    secondary: bool = False
 
 
 @dataclass
@@ -60,7 +75,30 @@ class SetupStep:
     action_label: str | None = None
     secondary_href: str | None = None
     secondary_label: str | None = None
+    buttons: list[StepButton] = field(default_factory=list)
     commands: list[str] = field(default_factory=list)
+
+
+@dataclass
+class ExtractPreview:
+    ready_pdf: int = 0
+    ready_text: int = 0
+    ready_csv: int = 0
+    unmapped_csv: int = 0
+    already_done: int = 0
+    skipped: dict[str, int] = field(default_factory=dict)
+
+    @property
+    def uses_gemini_count(self) -> int:
+        return self.ready_pdf + self.ready_text
+
+    @property
+    def total_ready(self) -> int:
+        return self.ready_pdf + self.ready_text + self.ready_csv
+
+    @property
+    def total_skipped(self) -> int:
+        return self.unmapped_csv + sum(self.skipped.values())
 
 
 @dataclass
@@ -332,7 +370,7 @@ def build_checklist(state: Any, cfg: MachineConfig) -> SetupSummary:
         inv_label = "Open inventory"
     elif active_count == 0:
         inv_done = False
-        inv_status = "No record folders scanned yet. Run the command below in a terminal to scan your folders."
+        inv_status = "No record folders scanned yet. Click Scan record folders to list your files."
         inv_label = "Open inventory"
     elif pending_profiles > 0:
         inv_done = False
@@ -350,7 +388,7 @@ def build_checklist(state: Any, cfg: MachineConfig) -> SetupSummary:
         status_text=inv_status,
         action_href="/inventory",
         action_label=inv_label,
-        commands=["uv run diagnoser inventory"],
+        buttons=[StepButton("Scan record folders", "/setup/run/inventory", "post")],
     ))
 
     # 6. Map CSV columns
@@ -394,7 +432,7 @@ def build_checklist(state: Any, cfg: MachineConfig) -> SetupSummary:
         extract_status = f"{verified_count} record(s) verified and none waiting for review."
         extract_label = "Open review"
     else:
-        extract_status = "No records extracted and verified yet. Run the extract command below, then review each record."
+        extract_status = "No records extracted and verified yet. Click Extract new files to preview and run extraction, then review each record."
         extract_label = "Open review"
     steps.append(SetupStep(
         id="extract_review",
@@ -404,7 +442,7 @@ def build_checklist(state: Any, cfg: MachineConfig) -> SetupSummary:
         status_text=extract_status,
         action_href="/review",
         action_label=extract_label,
-        commands=["uv run diagnoser extract"],
+        buttons=[StepButton("Extract new files", "/setup/run/extract", "get")],
     ))
 
     # 8. Import Garmin / inbox & update database
@@ -428,7 +466,10 @@ def build_checklist(state: Any, cfg: MachineConfig) -> SetupSummary:
         title="Import inbox files and update database",
         done=import_done,
         status_text=import_status,
-        commands=["uv run diagnoser import", "uv run diagnoser rebuild"],
+        buttons=[
+            StepButton("Import inbox & Garmin", "/setup/run/import", "post"),
+            StepButton("Update database", "/setup/run/rebuild", "post", secondary=True),
+        ],
     ))
 
     # 9. Confirm current medications & add an issue
@@ -682,3 +723,156 @@ def save_gemini_key(state: Any, raw_key: str) -> str:
         return "gemini_key_demo"
     keystore.store_gemini_key(clean)
     return "gemini_key_saved"
+
+
+def redact_message(ctx: Context, cfg: MachineConfig | None, text: str) -> str:
+    """Redact file paths, API keys, and listed personal identifiers from any message shown in HTML."""
+    out = redact(str(text or ""), ctx.path_labels(cfg))
+    out = _API_KEY_RE.sub("[redacted-key]", out)
+    if cfg is not None and cfg.data_root is not None:
+        id_path = cfg.data_root / "private" / "identities.json"
+        if id_path.exists():
+            try:
+                scrubber = scrub.Scrubber.from_identities(id_path)
+                out = scrubber(out)
+            except (UserError, OSError):
+                pass
+    return out
+
+
+def _write_action_log(logs_dir: Path, prefix: str, text: str) -> None:
+    try:
+        from datetime import datetime, timezone
+
+        logs_dir.mkdir(parents=True, exist_ok=True)
+        stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+        (logs_dir / f"{prefix}-{stamp}.log").write_text(text.rstrip() + "\n", encoding="utf-8")
+    except OSError:
+        pass
+
+
+def preview_extract(cfg: MachineConfig) -> ExtractPreview:
+    """Read-only preview of unextracted files ready for extraction, plus skipped/unmapped counts."""
+    root = cfg.data_root
+    preview = ExtractPreview()
+    if root is None:
+        return preview
+
+    inv = inventory.Inventory.load_or_empty(root / "private" / "inventory.json")
+    owners = inventory.root_owners(root)
+    try:
+        tables = sources.load_all_tables(root)
+    except (UserError, OSError):
+        tables = []
+
+    by_profile: dict[str, list[sources.SourceTable]] = {}
+    for tbl in tables:
+        by_profile.setdefault(tbl.profile, []).append(tbl)
+
+    def _skip(reason: str) -> None:
+        preview.skipped[reason] = preview.skipped.get(reason, 0) + 1
+
+    for doc_id, entry in sorted(inv.entries.items()):
+        if any((root / "verified").glob(f"*/{doc_id}.json")) or extract.is_staged(root, doc_id):
+            preview.already_done += 1
+            continue
+        if entry.missing or entry.problem or not entry.is_document:
+            _skip("unreadable or missing")
+            continue
+        if entry.source_kind not in (*extract.EXTRACTABLE, pages.TEXT, pages.TABULAR):
+            _skip("blank or unclassified")
+            continue
+        prof = inventory.profile_of(entry, owners)
+        if prof is None:
+            _skip("needs a profile assigned")
+            continue
+        base = cfg.raw_roots.get(entry.root)
+        path = extract.locate(base, entry.path) if base else None
+        if path is None:
+            _skip("file not found on this machine")
+            continue
+        if entry.source_kind == pages.TEXT:
+            preview.ready_text += 1
+        elif entry.source_kind == pages.TABULAR:
+            ptables = [t for t in by_profile.get(prof, []) if t.layout == "labs"]
+            if sum(1 for t in ptables if sources.matches_file(path, t)) == 1:
+                preview.ready_csv += 1
+            else:
+                preview.unmapped_csv += 1
+        else:
+            preview.ready_pdf += 1
+
+    return preview
+
+
+def run_inventory_action(state: Any, cfg: MachineConfig) -> str:
+    """Run inventory scan and return a plain-English counts-only summary."""
+    gates.check_encryption(state.ctx, cfg, what="Scan record folders")
+    if not cfg.raw_roots:
+        raise UserError("No record folders are configured in your machine settings yet.")
+    rep = inventory.scan(cfg)
+    inventory.write(cfg, rep.inventory)
+    _write_action_log(state.ctx.logs_dir, "inventory", inventory.details(rep))
+
+    total = sum(1 for e in rep.inventory.entries.values() if not e.missing)
+    pending = len(inventory.needs_profile(rep.inventory, rep.owners))
+    parts = [f"Scanned {total} file(s) ({rep.new} new, {rep.newly_missing} missing)."]
+    if pending:
+        parts.append(f"{pending} file(s) from a shared folder need a person assigned.")
+    return " ".join(parts)
+
+
+def run_import_action(state: Any, cfg: MachineConfig) -> str:
+    """Run Garmin, FHIR, Genome, and phone imports and return plain-English counts."""
+    gates.check_encryption(state.ctx, cfg, what="Import inbox files")
+    root = cfg.data_root
+    assert root is not None
+    gm = garmin.run_import(root)
+    fh = fhir.run_import(root, cfg.machine_id)
+    ge = genome.run_import(root, cfg.genome_reports)
+    ph = phone.run_import(root, cfg.machine_id)
+    phone.write_choices(root)
+
+    problems = fh.problems + gm.problems + ph.problems
+    if problems:
+        _write_action_log(state.ctx.logs_dir, "import", "\n".join(problems))
+
+    msg = (
+        f"Import complete: {gm.imported} Garmin export(s), {fh.imported} FHIR bundle(s), "
+        f"{ge.imported} Genome card(s), and {ph.imported} phone check-in(s) imported."
+    )
+    if problems:
+        msg += f" {len(problems)} item(s) could not be imported; check the log folder for details."
+    return msg
+
+
+def run_rebuild_action(state: Any, cfg: MachineConfig) -> str:
+    """Rebuild the local SQLite database and return plain-English counts."""
+    gates.check_encryption(state.ctx, cfg, what="Update database")
+    counts, _removed = rebuild.run_rebuild(state.ctx, cfg)
+    return (
+        f"Database updated: {counts.get('profiles', 0)} profile(s), "
+        f"{counts.get('documents', 0)} document(s), "
+        f"{counts.get('regimen_items', 0)} medication(s), and "
+        f"{counts.get('issues', 0)} health issue(s)."
+    )
+
+
+def run_extract_action(state: Any, cfg: MachineConfig, transcriber=None) -> str:
+    """Extract all pending documents and return plain-English counts."""
+    gates.check_encryption(state.ctx, cfg, what="Extract new files")
+    tr = transcriber if transcriber is not None else cli.make_transcriber()
+    rep = extract.run_extract(
+        cfg,
+        tr,
+        None,
+        on_error=lambda exc: log_exception(state.ctx.logs_dir, exc),
+    )
+    if rep.problems:
+        _write_action_log(state.ctx.logs_dir, "extract", "\n".join(rep.problems))
+
+    skipped_count = sum(rep.skipped.values())
+    msg = f"Extracted {rep.staged} file(s) ({rep.lab_rows} lab row(s)) ready for your review."
+    if skipped_count:
+        msg += f" {skipped_count} file(s) skipped."
+    return msg

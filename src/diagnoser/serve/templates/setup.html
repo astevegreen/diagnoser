@@ -47,6 +47,19 @@
             {% if step.is_next %}<span class="tag warn">Next step</span>{% endif %}
           </p>
           <p class="muted">{{ step.status_text }}</p>
+          {% if step.buttons %}
+          <div class="setup-btn-row">
+            {% for btn in step.buttons %}
+              {% if btn.method == "post" %}
+              <form method="post" action="{{ btn.href }}" class="inline">
+                <button type="submit"{% if btn.secondary %} class="secondary"{% endif %}>{{ btn.label }}</button>
+              </form>
+              {% else %}
+              <a href="{{ btn.href }}" class="btn-link{% if btn.secondary %} secondary{% endif %}">{{ btn.label }}</a>
+              {% endif %}
+            {% endfor %}
+          </div>
+          {% endif %}
           {% if step.commands %}
           <div class="setup-commands">
             {% for cmd in step.commands %}

@@ -87,6 +87,11 @@ form.maprow input { font: inherit; padding: 3px 6px; background: var(--card); co
 .setup-step-body p { margin: 4px 0; }
 .setup-commands { margin: 6px 0; }
 .setup-commands pre.cmd { margin: 4px 0; padding: 6px 10px; user-select: all; }
+.setup-btn-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 8px 0; }
+.setup-btn-row form.inline button { padding: 6px 14px; font-size: inherit; }
+a.btn-link { display: inline-block; padding: 6px 14px; border-radius: 6px; border: 1px solid var(--accent); background: var(--accent); color: var(--bg); text-decoration: none; font: inherit; }
+a.btn-link.secondary { background: transparent; color: var(--accent); }
+a.btn-link:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .setup-actions { margin-top: 6px; }
 .setup-form { margin: 12px 0; }
 .setup-fieldset { border: 1px solid var(--line); border-radius: 6px; padding: 12px 14px; margin: 0; }
