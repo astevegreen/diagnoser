@@ -356,3 +356,53 @@ def test_store_gemini_key_helper_validates_and_stores(fake_keyring):
     msg = keystore.store_gemini_key(FAKE_KEY)
     assert fake_keyring[(keystore.SERVICE, keystore.ACCOUNT)] == FAKE_KEY
     assert FAKE_KEY not in msg
+
+
+def test_checklist_optional_key_for_csv_only_and_unmatched_csv_step(fx, fake_keyring):
+    root = fx.data_root
+    # Tabular-only inventory (no PDF/image/text files)
+    (root / "private" / "inventory.json").write_text(
+        json.dumps({
+            "version": 2,
+            "documents": {
+                "aaaaaaaaaaaaaaaa": {
+                    "root": "pa1",
+                    "path": "labs.csv",
+                    "sha256": "a" * 64,
+                    "kind": "tabular",
+                    "format": "csv",
+                    "lines": 10,
+                }
+            },
+        }),
+        encoding="utf-8",
+    )
+    # Drop an unmatched CSV in inbox/
+    (root / "inbox" / "unmatched.csv").write_text("Test,Result,Date\nTSH,2.1,2026-01-01\n", encoding="utf-8")
+
+    state, _ = _make_client(fx, mode="real")
+    s = setup_page.build_checklist(state, fx.ctx.load())
+    by_id = {step.id: step for step in s.steps}
+
+    assert by_id["gemini_key"].done is True
+    assert by_id["gemini_key"].optional is True
+    assert "Optional" in by_id["gemini_key"].status_text
+
+    assert by_id["sources"].done is False
+    assert "spreadsheet" in by_id["sources"].status_text.lower()
+
+
+def test_save_profile_handles_eof_without_trailing_newline(fx, fake_keyring):
+    prof_path = fx.data_root / "private" / "profiles.toml"
+    prof_path.write_text(prof_path.read_text(encoding="utf-8").rstrip("\r\n"), encoding="utf-8")
+
+    _, client = _make_client(fx, mode="real")
+    r = client.post(
+        "/setup/profiles",
+        data={"profile": "pb", "display_name": "Synth Spouse Updated", "birth_date": "1982-09-03"},
+        headers=POST,
+    )
+    assert r.status_code == 303
+    after = tomllib.loads(prof_path.read_text(encoding="utf-8"))
+    assert after["profiles"]["pb"]["display_name"] == "Synth Spouse Updated"
+    assert after["profiles"]["pb"]["birth_date"].isoformat() == "1982-09-03"

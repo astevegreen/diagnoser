@@ -481,17 +481,6 @@ def build_checklist(state: Any, cfg: MachineConfig) -> SetupSummary:
     )
 
 
-def summary(state: Any) -> SetupSummary | None:
-    """Short checklist summary for the home page banner, or None if unconfigured."""
-    try:
-        cfg = state.ctx.load()
-    except ConfigError:
-        return None
-    if cfg is None or cfg.data_root is None:
-        return None
-    return build_checklist(state, cfg)
-
-
 def page_model(state: Any) -> dict[str, Any]:
     """Full view model for GET /setup."""
     try:
@@ -672,6 +661,8 @@ def save_profile(root: Path, profile: str, form: dict[str, str]) -> None:
     at = len(body)
     while at > 0 and not body[at - 1].strip():
         at -= 1
+    if at > 0 and not body[at - 1].endswith(("\n", "\r")):
+        body[at - 1] += eol
     body[at:at] = insert_lines
 
     new_text = "".join([*lines[: start + 1], *body, *lines[end:]])
