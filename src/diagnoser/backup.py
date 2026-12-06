@@ -80,9 +80,30 @@ def _members(cfg: MachineConfig) -> list[tuple[str, Path]]:
 
         return onerror
 
+    def refuse_links(root: Path, token: str) -> None:
+        if os.path.islink(root) or root.is_junction():
+            raise UserError(f"backup refused: raw root {token} is a symlink or junction. Nothing was archived.")
+        for dirpath, dirnames, filenames in os.walk(root, onerror=refuse(f"raw root {token}")):
+            kept = []
+            for d in dirnames:
+                p = Path(dirpath) / d
+                if any(is_within(p, x) for x in cfg.exclude):
+                    continue
+                if os.path.islink(p) or p.is_junction():
+                    raise UserError(f"backup refused: raw root {token} contains a symlink or junction. Nothing was archived.")
+                kept.append(d)
+            dirnames[:] = kept
+            for f in filenames:
+                p = Path(dirpath) / f
+                if any(is_within(p, x) for x in cfg.exclude):
+                    continue
+                if os.path.islink(p):
+                    raise UserError(f"backup refused: raw root {token} contains a symlink. Nothing was archived.")
+
     for token, root in sorted(cfg.raw_roots.items()):
         if not root.is_dir():
             raise UserError(f"backup refused: raw root {token} isn't reachable")
+        refuse_links(root, token)
         out += [(f"raw/{token}/{rel}", p) for rel, p in iter_files(root, cfg.exclude, refuse(f"raw root {token}"))]
     for folder in BACKED_UP:
         out += [(f"data/{folder}/{rel}", p) for rel, p in iter_files(cfg.data_root / folder, onerror=refuse(f"{folder}/"))]

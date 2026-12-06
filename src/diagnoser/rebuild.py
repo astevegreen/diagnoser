@@ -106,6 +106,17 @@ def _read_verified(item: tuple[str, Path]) -> tuple[str, dict]:
     return rel, v
 
 
+def _bad_shape(ev: dict) -> bool:
+    eid, ets, kind = ev.get("id"), ev.get("ts"), ev.get("kind")
+    if eid is not None and not isinstance(eid, str):
+        return True
+    if ets is not None and (isinstance(ets, bool) or not isinstance(ets, (str, int, float))):
+        return True
+    if kind is not None and not isinstance(kind, str):
+        return True
+    return False
+
+
 def _read_events_file(item: tuple[str, Path]) -> tuple[str, list[dict]]:
     rel, path = item
     profile = rel.split("/")[0]
@@ -119,6 +130,8 @@ def _read_events_file(item: tuple[str, Path]) -> tuple[str, list[dict]]:
             raise UserError(f"an events file for profile {profile} has a line that isn't JSON (line {seq})") from None
         if not isinstance(ev, dict):
             raise UserError(f"an events file for profile {profile} has a line that isn't a JSON object (line {seq})")
+        if _bad_shape(ev):
+            raise UserError(f"an events file for profile {profile} has a malformed event time or id (line {seq})")
         out.append((seq, ev))
     return rel, out
 
@@ -206,8 +219,10 @@ def _load_events(conn: sqlite3.Connection, root: Path, ids: dict[str, int]) -> i
     with ThreadPoolExecutor(max_workers=8) as pool:
         for rel, parsed in pool.map(_read_events_file, event_files):
             profile, _month, name = rel.split("/")
-            machine, day = name[:-6].rsplit("-", 3)[0], name[:-6][-10:]
             pid = ids.get(profile)
+            if pid is None:
+                continue
+            machine, day = name[:-6].rsplit("-", 3)[0], name[:-6][-10:]
             for seq, ev in parsed:
                 rows.append((pid, machine, day, seq, ev.get("id"), ev.get("ts"), ev.get("kind"), _canon_json(ev)))
     if rows:

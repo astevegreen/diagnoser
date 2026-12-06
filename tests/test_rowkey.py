@@ -604,3 +604,16 @@ def test_a_dedup_pair_that_lost_its_other_row_is_not_counted(lfx):
     other = next(s for s in (ev["a"], ev["b"]) if s["doc_id"] != DOC)
     rowdrop.act(lfx.data_root, "pa", other["doc_id"], {"action": "drop", "table": "lab_results", "row": str(other["row"])}, "desktop")
     assert _untraced(lfx) == 0
+
+
+def test_a_lost_dedup_decision_is_cleared_by_a_positional_decision_on_the_same_row(lfx):
+    _separate(lfx, A1C[0])
+    _break_the_chain(lfx, **{"lab-0-value_raw": "8"})
+    assert _untraced(lfx) == 1
+    ev = [e for _, e in events.read(lfx.data_root, ("dedup_override",), "pa")][0]
+    events.append(lfx.data_root, "pa", "desktop", events.new(
+        "dedup_override", "2099-01-01T00:00:00Z", decision="separate",
+        a={"doc_id": ev["a"]["doc_id"], "row": ev["a"]["row"]},
+        b={"doc_id": ev["b"]["doc_id"], "row": ev["b"]["row"]},
+    ))
+    assert _untraced(lfx) == 0

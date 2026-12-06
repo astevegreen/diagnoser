@@ -479,3 +479,13 @@ def test_reconcile_confirm_refuses_saved_phone_alias_name(pfx, run):
     r = _post(_client(pfx), ADD | {"key": key})
     assert r.status_code == 422 and "saved phone alias" in r.text
     assert events.read(pfx.data_root, regimen.EVENT_KINDS, "pa") == before and _answers(pfx) == []
+
+
+def test_propose_refuses_dose_amount_matching_listed_number(pfx, run):
+    ident = pfx.data_root / "private" / "identities.json"
+    data = json.loads(ident.read_text(encoding="utf-8"))
+    data["profiles"]["pa"]["identifiers"] = ["41555"]
+    ident.write_text(json.dumps(data), encoding="utf-8")
+    code, out, err = run(pfx.ctx, "regimen", "propose", "pa", "Vitamin D3", "--kind", "supplement",
+                         "--dose", "41555", "--unit", "IU", "--start", "2026-01")
+    assert code != 0 and "dose_amount" in err and not out

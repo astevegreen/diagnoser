@@ -40,33 +40,44 @@ _MONTHS = ("Jan(?:uary)?", "Feb(?:ruary)?", "Mar(?:ch)?", "Apr(?:il)?", "May", "
            "Sep(?:t(?:ember)?)?", "Oct(?:ober)?", "Nov(?:ember)?", "Dec(?:ember)?")
 
 
+_DOSE_UNIT_AFTER = r"(?!\s*(?:(?:m?cg|[µu]g|kg|mg|m?l|iu|m?eq|mmol|units?|tab(?:let)?s?|cap(?:sule)?s?)\b|%))"
+
+
 def _birth_patterns(iso: str) -> list[str]:
     """The birth date in any order of day, month and year, with the month as a number or a name, a two-digit year,
     an ordinal day and any separators: 4/17/1979, 17.04.79, 17-APR-1979, April 17th, 1979, 1979-04-17T00:00, 19790417."""
     d = date.fromisoformat(iso)
-    full, year = str(d.year), rf"(?:{d.year}|['\u2019]?{d.year % 100:02d})"
+    full, two = str(d.year), f"{d.year % 100:02d}"
+    year = rf"(?:{full}|['\u2019]{two}|(?<!\d){two}{_DOSE_UNIT_AFTER})"
     num, day, nth = f"0?{d.month}", f"0?{d.day}", rf"0?{d.day}(?:st|nd|rd|th)?"
     name, of = _MONTHS[d.month - 1], rf"{_GAP}*(?:(?:of|the)\s+)?"
     out = []
+    m, dd = f"{d.month:02d}", f"{d.day:02d}"
     for order in ((num, day, "y"), (day, num, "y"), ("y", num, day)):
         a, b, c = (full if p == "y" else p for p in order)
         out.append(rf"(?<!\d){a}{_GAP}+{b}{_GAP}+{c}(?!\d)")
         # With two digits for the year the separators must agree, or a reference range like 3.5-80 would match.
-        a, b, c = (f"{d.year % 100:02d}" if p == "y" else p for p in order)
-        out += [rf"(?<![\d.]){a}\s*{sep}\s*{b}\s*{sep}\s*{c}(?![\d.]\d|\d)" for sep in ("/", r"\.", r"[-\u2010-\u2015\u2212]")]
+        a, b, c = (two if p == "y" else p for p in order)
+        tail = _DOSE_UNIT_AFTER if order[2] == "y" else ""
+        for sep in ("/", r"\.", r"[-\u2010-\u2015\u2212]"):
+            out.append(rf"(?<![\d.]){a}\s*{sep}\s*{b}\s*{sep}\s*{c}(?![\d.]\d|\d){tail}")
+        sa, sb, sc = (two if p == "y" else (m if p == num else dd) for p in order)
+        out.append(rf"(?<![\d.]){sa} +{sb} +{sc}(?![\d.]\d|\d){tail}")
     out += [rf"(?<!\w){name}{of}{nth}{of}{year}(?!\d)", rf"(?<!\d){nth}{of}{name}{of}{year}(?!\d)", rf"(?<!\d){year}{of}{name}{of}{nth}(?!\d)"]
-    m, dd = f"{d.month:02d}", f"{d.day:02d}"
     return out + [rf"(?<!\d)(?:{full}{m}{dd}|{m}{dd}{full}|{dd}{m}{full})(?!\d)"]
 
 
 def _term_patterns(term: str) -> list[str]:
     """A listed text of several words with any gaps between them, and its last word first ("Li, Jo" for "Jo Li").
     Straight and curly apostrophes count as one."""
-    words = [re.sub(r"['\u2019]", lambda _: r"['\u2019]", re.escape(w))
-             for w in re.split(rf"{_GAP}+", unicodedata.normalize("NFC", term)) if w]
+    raw_words = [w for w in re.split(rf"{_GAP}+", unicodedata.normalize("NFC", term)) if w]
+    words = [re.sub(r"['\u2019]", lambda _: r"['\u2019]", re.escape(w)) for w in raw_words]
     if not 1 <= len(words) <= 6 or len(words) == 1 and not re.search(r"['\u2019]", term):
         return []
-    return [rf"(?<!\w){f'{_GAP}+'.join(order)}(?!\w)" for order in (words, [words[-1], *words[:-1]])]
+    orders = [words, [words[-1], *words[:-1]]]
+    if len(words) >= 3 and any(len(w) == 1 for w in raw_words[1:-1]):
+        orders += [[words[0], words[-1]], [words[-1], words[0]]]
+    return [rf"(?<!\w){f'{_GAP}+'.join(order)}(?!\w)" for order in orders]
 
 
 class AgentScrubber(Scrubber):

@@ -52,6 +52,7 @@ def count(conn: sqlite3.Connection, records: dict[str, dict], drops: dict[tuple[
     labs = rowkey.Resolver(conn, "lab_results")
     owner = dict(conn.execute("SELECT doc_id, profile_id FROM documents"))
     stamps = {doc_id: rowkey.stamp(rec) for doc_id, rec in records.items()}
+    prints = {doc_id: rowkey.prints(rec.get("lab_results", [])) for doc_id, rec in records.items()}
     lost: dict[tuple, bool] = {}  # decision -> whether its last word is lost
     in_force: dict[tuple, str] = {}  # a row's drop status as `rebuild` applies it
     for pid, payload in conn.execute(
@@ -68,7 +69,12 @@ def count(conn: sqlite3.Connection, records: dict[str, dict], drops: dict[tuple[
             doc_id, key = r["doc_id"], r.get("row_key")
             then.append((doc_id, str(key).split(".", 1)[-1] if "row_key" in r else str(r.get("row"))))
             if "row_key" not in r:  # by position, from before row keys
-                ids.append(then[-1])
+                if ev["kind"] == DEDUP and isinstance(r.get("row"), int) and r["row"] >= 0:
+                    f_idx = rowdrop.file_row(r["row"], drops.get((pid, doc_id), {}).get("lab_results", set()))
+                    fp = prints[doc_id][f_idx] if f_idx < len(prints[doc_id]) else None
+                    ids.append((doc_id, fp) if fp is not None else then[-1])
+                else:
+                    ids.append(then[-1])
                 void |= len(rows) == 2 and labs.row_id(r, pid) is None
             elif rowkey.leads(key, labs.history.get(doc_id, {}), stamps[doc_id]):
                 now = rowkey.trace(key, table, labs.history.get(doc_id, {}), stamps[doc_id])

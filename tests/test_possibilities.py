@@ -299,3 +299,23 @@ def test_a_run_file_that_does_not_fit_is_reported_without_a_value(recorded):
     path.write_text('{"version": 1, "run_id": "Quillon"}', encoding="utf-8")
     r = client(fx).get("/possibilities?profile=pa")
     assert r.status_code == 200 and "Can't be shown" in unescape(r.text) and "Quillon" not in r.text
+
+
+def test_rule_out_keeps_both_icd10_and_rxcui(recorded):
+    fx, _hid = recorded
+    path = next((fx.data_root / "differentials" / "pa").glob("*.json"))
+    run_rec = json.loads(path.read_text(encoding="utf-8"))
+    base = dict(run_rec["hypotheses"][0])
+    run_rec["hypotheses"].append(base | {"label": "Drug-induced rash", "icd10": "L27.0", "rxcui": "12345"})
+    run_rec["hypotheses"].append(base | {"label": "Peanut allergy", "icd10": None, "rxcui": None, "allergen": "peanut"})
+    path.write_text(json.dumps(run_rec), encoding="utf-8")
+    hid_both = f"{run_rec['run_id']}-{len(run_rec['hypotheses']) - 1}"
+    hid_all = f"{run_rec['run_id']}-{len(run_rec['hypotheses'])}"
+    c = client(fx)
+    r1 = post(c, {"action": "rule_out", "hyp_id": hid_both, "basis": "clinician_statement", "reason": "ruled out"})
+    assert r1.status_code == 303, r1.text
+    r2 = post(c, {"action": "rule_out", "hyp_id": hid_all, "basis": "owner_experience", "reason": "tolerated"})
+    assert r2.status_code == 303, r2.text
+    rs = [ev for _p, ev in rulings(fx)]
+    assert rs[0]["label"] == "Drug-induced rash" and rs[0]["code"] == "L27.0 12345"
+    assert rs[1]["label"] == "Peanut allergy" and "code" not in rs[1]
