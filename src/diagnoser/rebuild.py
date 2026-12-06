@@ -13,6 +13,7 @@ import json
 import os
 import sqlite3
 import tomllib
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from diagnoser import differentials, events, followups, garmin, genome, issues, normalize, reconcile, regimen, regimen_propose, rowdrop, rowkey, rxnorm, untraced
@@ -84,6 +85,44 @@ def _canon_json(obj) -> str:
     return json.dumps(obj, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
 
 
+def _read_staging(item: tuple[str, Path]) -> tuple[str, bool]:
+    rel, path = item
+    raw = path.read_bytes()
+    if b'"record"' not in raw:
+        return rel, False
+    try:
+        return rel, "record" in json.loads(raw)
+    except (ValueError, TypeError):
+        return rel, False
+
+
+def _read_verified(item: tuple[str, Path]) -> tuple[str, dict]:
+    rel, path = item
+    doc_id = rel.split("/")[1][:-5]
+    try:
+        v = json.loads(path.read_bytes())
+    except (ValueError, UnicodeDecodeError):
+        raise UserError(f"verified document {doc_id} isn't valid JSON") from None
+    return rel, v
+
+
+def _read_events_file(item: tuple[str, Path]) -> tuple[str, list[dict]]:
+    rel, path = item
+    profile = rel.split("/")[0]
+    out: list[dict] = []
+    for seq, line in enumerate(events.lines(path.read_text(encoding="utf-8")), 1):
+        if not line.strip():
+            continue
+        try:
+            ev = json.loads(line)
+        except json.JSONDecodeError:
+            raise UserError(f"an events file for profile {profile} has a line that isn't JSON (line {seq})") from None
+        if not isinstance(ev, dict):
+            raise UserError(f"an events file for profile {profile} has a line that isn't a JSON object (line {seq})")
+        out.append((seq, ev))
+    return rel, out
+
+
 def build(conn: sqlite3.Connection, root: Path) -> dict[str, int]:
     conn.executescript(SCHEMA + RECORDS_SCHEMA + genome.SCHEMA + garmin.SCHEMA + regimen.SCHEMA + issues.SCHEMA + differentials.SCHEMA + rowkey.SCHEMA)
     conn.execute("INSERT INTO meta VALUES ('schema_version', ?)", (SCHEMA_VERSION,))
@@ -110,39 +149,32 @@ def build(conn: sqlite3.Connection, root: Path) -> dict[str, int]:
             "page_kinds": json.dumps(e.page_kinds) if e.page_kinds else None,
             "status": "missing" if e.missing else "inventoried",
         }
-    for rel, path in iter_files(root / "staging"):  # extracted, waiting for review on the page
-        if not rel.endswith(".json") or rel.count("/") != 1:
-            continue
-        try:
-            staged = "record" in json.loads(path.read_text(encoding="utf-8"))  # a transcript cache alone isn't staged
-        except (ValueError, TypeError):
-            staged = False
-        if staged:
+    staging_files = [(rel, p) for rel, p in iter_files(root / "staging") if rel.endswith(".json") and rel.count("/") == 1]
+    verified_files = [(rel, p) for rel, p in iter_files(root / "verified") if rel.endswith(".json") and rel.count("/") == 1]
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        for rel, staged in pool.map(_read_staging, staging_files):
+            if staged:
+                profile, name = rel.split("/")
+                docs.setdefault(name[:-5], {}).update(profile=profile, status="staged")
+        records: dict[str, dict] = {}
+        for rel, v in pool.map(_read_verified, verified_files):
             profile, name = rel.split("/")
-            docs.setdefault(name[:-5], {}).update(profile=profile, status="staged")
-    records: dict[str, dict] = {}
-    for rel, path in iter_files(root / "verified"):
-        if not rel.endswith(".json") or rel.count("/") != 1:
-            continue
-        profile, name = rel.split("/")
-        doc_id = name[:-5]
-        try:
-            v = json.loads(path.read_text(encoding="utf-8"))
-        except json.JSONDecodeError:
-            raise UserError(f"verified document {doc_id} isn't valid JSON") from None
-        check_document(doc_id, v, docs.get(doc_id))
-        if doc_id in records:
-            raise UserError(f"verified document {doc_id} is in more than one profile folder")
-        records[doc_id] = v
-        d = docs.setdefault(doc_id, {})
-        d.update({k: v[k] for k in DOC_FIELDS if k in v})
-        d.update(profile=profile, status="verified")
-    for doc_id in sorted(docs):
-        d = docs[doc_id]
-        conn.execute(
-            f"INSERT INTO documents (doc_id, profile_id, {', '.join(DOC_COLUMNS)}) VALUES ({', '.join('?' * (len(DOC_COLUMNS) + 2))})",
-            (doc_id, ids.get(d.get("profile")), *(d.get(c, "inventoried" if c == "status" else None) for c in DOC_COLUMNS)),
-        )
+            doc_id = name[:-5]
+            check_document(doc_id, v, docs.get(doc_id))
+            if doc_id in records:
+                raise UserError(f"verified document {doc_id} is in more than one profile folder")
+            records[doc_id] = v
+            d = docs.setdefault(doc_id, {})
+            d.update({k: v[k] for k in DOC_FIELDS if k in v})
+            d.update(profile=profile, status="verified")
+    doc_rows = [
+        (doc_id, ids.get(docs[doc_id].get("profile")), *(docs[doc_id].get(c, "inventoried" if c == "status" else None) for c in DOC_COLUMNS))
+        for doc_id in sorted(docs)
+    ]
+    conn.executemany(
+        f"INSERT INTO documents (doc_id, profile_id, {', '.join(DOC_COLUMNS)}) VALUES ({', '.join('?' * (len(DOC_COLUMNS) + 2))})",
+        doc_rows,
+    )
     n_events = _load_events(conn, root, ids)  # first: the rows dropped on the page are events
     drops = rowdrop.from_cache(conn, records)
     n_records = dict.fromkeys(RECORD_COLUMNS, 0)
@@ -169,27 +201,21 @@ def build(conn: sqlite3.Connection, root: Path) -> dict[str, int]:
 
 
 def _load_events(conn: sqlite3.Connection, root: Path, ids: dict[str, int]) -> int:
-    n_events = 0
-    for rel, path in iter_files(root / "events"):
-        if not rel.endswith(".jsonl") or rel.count("/") != 2:  # only events/<profile>/<month>/<file>.jsonl is ours
-            continue
-        profile, _month, name = rel.split("/")
-        machine, day = name[:-6].rsplit("-", 3)[0], name[:-6][-10:]
-        for seq, line in enumerate(events.lines(path.read_text(encoding="utf-8")), 1):
-            if not line.strip():
-                continue
-            try:
-                ev = json.loads(line)
-            except json.JSONDecodeError:
-                raise UserError(f"an events file for profile {profile} has a line that isn't JSON (line {seq})") from None
-            if not isinstance(ev, dict):
-                raise UserError(f"an events file for profile {profile} has a line that isn't a JSON object (line {seq})")
-            conn.execute(
-                "INSERT INTO events (profile_id, machine, day, seq, event_id, ts, kind, payload) VALUES (?,?,?,?,?,?,?,?)",
-                (ids.get(profile), machine, day, seq, ev.get("id"), ev.get("ts"), ev.get("kind"), _canon_json(ev)),
-            )
-            n_events += 1
-    return n_events
+    event_files = [(rel, p) for rel, p in iter_files(root / "events") if rel.endswith(".jsonl") and rel.count("/") == 2]
+    rows = []
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        for rel, parsed in pool.map(_read_events_file, event_files):
+            profile, _month, name = rel.split("/")
+            machine, day = name[:-6].rsplit("-", 3)[0], name[:-6][-10:]
+            pid = ids.get(profile)
+            for seq, ev in parsed:
+                rows.append((pid, machine, day, seq, ev.get("id"), ev.get("ts"), ev.get("kind"), _canon_json(ev)))
+    if rows:
+        conn.executemany(
+            "INSERT INTO events (profile_id, machine, day, seq, event_id, ts, kind, payload) VALUES (?,?,?,?,?,?,?,?)",
+            rows,
+        )
+    return len(rows)
 
 
 def run_rebuild(ctx: Context, cfg: MachineConfig) -> tuple[dict[str, int], int]:
@@ -204,6 +230,8 @@ def run_rebuild(ctx: Context, cfg: MachineConfig) -> tuple[dict[str, int], int]:
     try:
         conn = sqlite3.connect(tmp)
         try:
+            conn.execute("PRAGMA synchronous = OFF")
+            conn.execute("PRAGMA journal_mode = MEMORY")
             counts = build(conn, root)
         finally:
             conn.close()

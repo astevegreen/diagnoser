@@ -52,8 +52,8 @@
     {% if f.row_key %}<input type="hidden" name="row_key" value="{{ f.row_key }}">{% endif %}
     <label>Answered by <select name="closed_by_doc">
       <option value="">no document</option>
-      {% for d in f.later %}<option value="{{ d.doc_id }}"{% if suggested and d.doc_id == suggested[0] %} selected{% endif %}>{{ d.doc_date }} · {{ (d.doc_type or "document") | replace("_", " ") }} · {{ d.doc_id }}{% if d.doc_id in suggested %} · suggested{% endif %}</option>{% endfor %}
-    </select></label>
+      {% for s in f.suggested or [] %}<option value="{{ s.doc_id }}"{% if loop.first %} selected{% endif %}>{{ s.doc_date }} · {{ (s.doc_type or "document") | replace("_", " ") }} · {{ s.doc_id }} · suggested</option>{% endfor %}
+    </select> <input name="closed_by_doc_other" list="later-docs" placeholder="or doc_id" size="16"></label>
     <label>Reason <input name="reason" maxlength="200" size="30"></label>
     <button type="submit" name="status" value="closed">Close</button>
     <button type="submit" name="status" value="dismissed" class="secondary">Dismiss</button>
@@ -84,5 +84,10 @@
   <p class="muted">No dated documents yet.</p>
   {% endif %}
 </section>
+{% if timeline %}
+<datalist id="later-docs">
+  {% for d in timeline %}<option value="{{ d.doc_id }}">{{ d.doc_date }} · {{ (d.doc_type or "document") | replace("_", " ") }}</option>{% endfor %}
+</datalist>
+{% endif %}
 {% endif %}
 {% endblock %}

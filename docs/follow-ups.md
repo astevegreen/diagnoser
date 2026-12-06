@@ -200,8 +200,8 @@ What `.worktreeinclude` and the settings do, from the claude-code-guide answer (
 
 **Backlog**
 - [x] **Set `genome_sample` on the page** (owner, 3 Dec 2026: later), beside the other profile settings. Done: `/settings/profile` on the home page edits `genome_sample` in `private/profiles.toml`.
-- [ ] **`rebuild` opens many small files slowly:** about 33 ms each on the loaded machine (3,686 files took 123 of 134 s). The cause isn't settled.
-- [ ] **`/trends` sends 926 KB on a large profile,** because each follow-up's picker lists every later document.
+- [x] **`rebuild` opens many small files slowly:** about 33 ms each on the loaded machine (3,686 files took 123 of 134 s). Done: `rebuild` reads staging, verified, and event files in parallel, batches document/event inserts, and uses `PRAGMA synchronous = OFF` + `journal_mode = MEMORY` on the temporary build database before atomic rename.
+- [x] **`/trends` sends 926 KB on a large profile,** because each follow-up's picker lists every later document. Done: each follow-up's `<select>` lists only its suggested documents while a single shared `<datalist id="later-docs">` supplies all dated documents once.
 - [x] **A handed-off Edge that never writes the PDF isn't ended** (#62). Done in #102: only the `msedge.exe` processes whose command line holds the throwaway profile's folder name are ended.
 - [ ] **A linked folder (symlink or junction) inside a raw root is left out of the backup** with no refusal (#84).
 - [x] **A correction whose last write fails stays in the review queue,** with its Rows page closed, until the owner clicks Correct on Trends again (#97). Done: `review.is_reopened_current` is shared by `review.queue`, `rowdrop._reopened`, and `review.reopen`.

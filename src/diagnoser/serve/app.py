@@ -593,8 +593,6 @@ def create_app(state: ServeState) -> FastAPI:
             if chosen:
                 closed = followups.closed_in_files(cfg.data_root, chosen, conn) if cfg is not None and cfg.data_root else set()
                 fus = trends.open_follow_ups(conn, chosen, closed)
-                for f in fus:
-                    f["later"] = followups.later_documents(conn, chosen, f["doc_id"])
                 model = {"tests": trends.tests(conn, chosen), "timeline": trends.timeline(conn, chosen), "follow_ups": fus}
         finally:
             conn.close()

@@ -124,7 +124,7 @@ def close(root: Path, conn: sqlite3.Connection, profile: str, form: dict[str, st
         raise UserError(rowkey.STALE)
     if (form.get("row_key") or None) != key:  # missing or rebuilt since the page was shown, and the rows moved
         raise UserError("that follow-up isn't one the page listed")
-    by = form.get("closed_by_doc", "").strip() if status == "closed" else ""  # a dismissal names no answer
+    by = (form.get("closed_by_doc_other", "").strip() or form.get("closed_by_doc", "").strip()) if status == "closed" else ""  # a dismissal names no answer
     if by and by not in {d["doc_id"] for d in later_documents(conn, profile, doc_id)}:
         raise UserError("the answering document must be one of this profile's later documents")
     reason = " ".join(form.get("reason", "").split())
