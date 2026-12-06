@@ -149,11 +149,16 @@ def _same_value(a: sqlite3.Row, b: sqlite3.Row) -> bool:
 
 
 def _rank(row: sqlite3.Row) -> int:
-    if row["source_kind"] == "fhir":
+    kind = row["source_kind"]
+    if kind == "fhir":
         return 1
+    if kind == "tabular":
+        return 2
+    if kind == "text":
+        return 3
     if (row["doc_type"] or "").startswith("lab_"):
         return 0
-    return 2
+    return 3
 
 
 def _overrides(conn: sqlite3.Connection) -> dict[frozenset, tuple[str, int]]:
@@ -208,8 +213,9 @@ def _dedup(conn: sqlite3.Connection) -> int:
     try:
         rows = conn.execute(
             """
-            SELECT r.id, r.doc_id, r.loinc, r.comparator, r.value_raw, r.value_num, r.value_std, r.unit_raw,
-                   substr(r.collected_at, 1, 10) AS day, d.profile_id, d.source_kind, d.doc_type,
+            SELECT r.id, r.doc_id, r.loinc, r.analyte_raw, r.comparator, r.value_raw, r.value_num, r.value_text,
+                   r.value_std, r.unit_raw, substr(r.collected_at, 1, 10) AS day,
+                   d.profile_id, d.source_kind, d.doc_type, d.mapping,
                    ROW_NUMBER() OVER (PARTITION BY r.doc_id ORDER BY r.id) - 1 AS row
             FROM lab_results r JOIN documents d ON d.doc_id = r.doc_id
             ORDER BY r.id
@@ -257,6 +263,27 @@ def _dedup(conn: sqlite3.Connection) -> int:
             for b in rs[i + 1 :]:
                 if a["doc_id"] != b["doc_id"] and _same_value(a, b):
                     join(a["id"], b["id"])
+
+    # Cumulative exports from one mapping table repeat earlier rows, even when a test has no LOINC code yet.
+    cum: dict[tuple, list[sqlite3.Row]] = {}
+    for r in rows:
+        if r["mapping"] and r["day"] and r["profile_id"] is not None:
+            key = (r["profile_id"], r["mapping"], analyte_key(r["analyte_raw"]), r["day"], r["comparator"], unit_key(r["unit_raw"]))
+            cum.setdefault(key, []).append(r)
+    for rs in cum.values():
+        for i, a in enumerate(rs):
+            for b in rs[i + 1 :]:
+                if a["doc_id"] == b["doc_id"]:
+                    continue
+                if a["value_num"] is not None and b["value_num"] is not None:
+                    tol = max(0.5 * 10 ** -_decimals(a["value_raw"], a["value_num"]), 0.5 * 10 ** -_decimals(b["value_raw"], b["value_num"]))
+                    if abs(a["value_num"] - b["value_num"]) <= tol + 1e-9:
+                        join(a["id"], b["id"])
+                elif a["value_num"] is None and b["value_num"] is None:
+                    ta = (a["value_text"] or a["value_raw"] or "").strip()
+                    tb = (b["value_text"] or b["value_raw"] or "").strip()
+                    if ta and ta == tb:
+                        join(a["id"], b["id"])
 
     by_id = {r["id"]: r for r in rows}
     n = 0
