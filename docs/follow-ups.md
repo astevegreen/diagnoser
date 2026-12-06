@@ -238,6 +238,6 @@ What `.worktreeinclude` and the settings do, from the claude-code-guide answer (
 ## From the machine-readable records plan (4 Dec 2026)
 
 Found while planning PLAN §6.4; not part of it.
-- [ ] **A FHIR document has no page check in evidence:** `record-differential` accepts any page from 1 to 9999 when evidence cites one (`differential_record.py:201`, `MAX_PAGE` at `differential_record.py:65`), since a FHIR document has no `pages`, and the brief can't cite FHIR rows at all (`brief.py:153-154`). Line citations don't change that.
-- [ ] **The PDF check misses a bound printed in its own column.** §6.4's text check takes a row's bounds from its `ref_range` when its lines show no range, and flags a value equal to one of them that appears only once. Printed reports with separate low and high columns would gain from the same rule.
-- [ ] **The PDF check flags a printed result without digits.** A "Negative" alone on its row is `value_not_on_row`, because only numbers count as results (`checks.py:156`, `checks.py:210-218`; checked on a synthetic row). §6.4's text check has a branch for a value without digits that would fit here too.
+- [x] **A FHIR document has no page check in evidence:** `record-differential` now refuses page citations on FHIR documents (`differential_record.py`).
+- [x] **The PDF check misses a bound printed in its own column.** `check_lab_rows` now checks `ref_range` bounds when a row has no inline range and flags a single-occurrence value equal to a bound (`checks.py`).
+- [x] **The PDF check flags a printed result without digits.** `check_lab_rows` now matches non-digit printed results (such as `"Negative"`) on the row (`checks.py`).

@@ -194,6 +194,10 @@ def _same_value(a: str, b: str) -> bool:
     return na is not None and na == nb and comparator(a) == comparator(b)
 
 
+def _has_phrase(words: list[str], phrase: list[str]) -> bool:
+    return bool(phrase) and any(words[j : j + len(phrase)] == phrase for j in range(len(words) - len(phrase) + 1))
+
+
 def check_lab_rows(lab_rows: list[dict], words_by_page: dict[int, list[Word]]) -> list[Check]:
     """Same-row and reference-bound checks for transcribed rows (`analyte`, `value`, `page`)."""
     found: list[Check] = []
@@ -210,9 +214,18 @@ def check_lab_rows(lab_rows: list[dict], words_by_page: dict[int, list[Word]]) -
             continue
         row = parsed[at]
         value = lab["value"]
-        if any(_same_value(value, t) for t in row.results):
+        if not re.search(r"\d", value):
+            if not _has_phrase(row.words, [_norm(w) for w in value.split()]):
+                found.append(Check("lab_results", i, page, "value_not_on_row"))
             continue
         num = to_number(value)
+        if any(_same_value(value, t) for t in row.results):
+            if not row.bounds and num is not None:
+                low, high = parse_range(lab.get("ref_range"))
+                seen = sum(1 for t in row.results if _same_value(value, t))
+                if num in (low, high) and seen == 1:
+                    found.append(Check("lab_results", i, page, "value_is_ref_bound"))
+            continue
         if num is not None and num in row.bounds:
             found.append(Check("lab_results", i, page, "value_is_ref_bound"))
         elif any(any(_same_value(value, t) for t in r.results) for k, r in enumerate(parsed) if k != at):

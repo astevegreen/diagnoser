@@ -437,3 +437,16 @@ def test_a_birth_date_or_a_name_only_in_profiles_toml_is_refused(dx, text):
     _profiles(dx, 'brief_name = "Zephyrine Quillfeather"\nbirth_date = 1979-04-17')
     message = refused(dx, submission(bundle(dx), rationale=text), "a name or an identifier")
     assert text not in message
+
+
+def test_fhir_document_refuses_page_citation(dx):
+    fhir_doc = "cc" * 8
+    p = dx.data_root / "verified" / "pa" / f"{fhir_doc}.json"
+    p.write_text(json.dumps({
+        "doc_id": fhir_doc, "source_kind": "fhir", "doc_type": "lab_report", "doc_date": "2026-01-01",
+        "revision": 1, "machine": "desktop", "verified_at": "2026-01-01T00:00:00Z",
+    }), encoding="utf-8")
+    rebuild(dx)
+    out = submission(bundle(dx))
+    out["hypotheses"][0]["evidence"].append({"direction": "for", "kind": "lab", "ref": f"documents/{fhir_doc}", "page": 1})
+    refused(dx, out, "FHIR document")
