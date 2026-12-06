@@ -213,6 +213,10 @@ def _document(conn: sqlite3.Connection, profile_id: int, doc_id: str, e: dict, a
         if page is not None or not _whole(line) or bad_run or lines is not None and max(line, end or line) > lines:
             raise _refuse(f"{at} cites lines the document doesn't have")
         return {"doc_id": doc_id, "page": None, "line": line, "line_end": end if end != line else None, "doc_date": doc_date}
+    if kind == "fhir":
+        if page is not None or line is not None or end is not None:
+            raise _refuse(f"{at} cites a page or line in a FHIR document, which has none")
+        return {"doc_id": doc_id, "page": None, "line": None, "line_end": None, "doc_date": doc_date}
     if line is not None or end is not None or not _whole(page) or not page <= (pages or MAX_PAGE):
         raise _refuse(f"{at} cites a page the document doesn't have")
     return {"doc_id": doc_id, "page": page, "line": None, "line_end": None, "doc_date": doc_date}

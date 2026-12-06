@@ -565,6 +565,21 @@ def test_a_number_in_the_name_is_not_taken_for_the_result():
     assert check_lab_rows([{"page": 1, "analyte": "CA 125", "value": "12"}], words) == []
 
 
+def test_separate_bound_columns_and_non_digit_results_in_pdf_check():
+    words = {1: _row("TSH", "4.0", "0.4", "4.0") + _row("Ferritin", "4.0", "0.4", y=40) + _row("Urine", "protein", "Negative", y=80)}
+    # TSH prints 4.0 twice (result and high-bound column) -> ok
+    assert check_lab_rows([{"page": 1, "analyte": "TSH", "value": "4.0", "ref_range": "0.4-4.0"}], words) == []
+    # Ferritin prints 4.0 only once, matching ref_range bound -> value_is_ref_bound
+    assert check_lab_rows([{"page": 1, "analyte": "Ferritin", "value": "4.0", "ref_range": "0.4-4.0"}], words) == [
+        Check("lab_results", 0, 1, "value_is_ref_bound")
+    ]
+    # Non-digit result "Negative" on the row passes; missing "Positive" flags value_not_on_row
+    assert check_lab_rows([{"page": 1, "analyte": "Urine protein", "value": "Negative"}], words) == []
+    assert check_lab_rows([{"page": 1, "analyte": "Urine protein", "value": "Positive"}], words) == [
+        Check("lab_results", 0, 1, "value_not_on_row")
+    ]
+
+
 def test_a_failure_traceback_goes_to_the_error_hook(efx):
     class Broken(FakeTranscriber):
         def transcribe(self, request):
