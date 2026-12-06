@@ -70,7 +70,7 @@ def plotly_js() -> tuple[bytes, str, str]:
 
 _SERIES = """
 SELECT substr(r.collected_at, 1, 10) AS day, r.value_std, r.comparator, r.ref_low_std, r.ref_high_std,
-       r.analyte_raw, r.unit_std, r.doc_id, d.source_kind, d.doc_type
+       r.analyte_raw, r.unit_std, r.doc_id, d.source_kind, d.doc_type, d.authored_by
 FROM lab_results r JOIN documents d USING (doc_id) JOIN profiles p USING (profile_id)
 WHERE p.token = ? AND r.loinc = ? AND r.duplicate_of IS NULL AND r.value_std IS NOT NULL
   AND r.collected_at IS NOT NULL AND r.collected_at != ''
@@ -216,10 +216,24 @@ def chart_html(loinc: str, rows: list[sqlite3.Row], periods: list[dict] = ()) ->
         if any(y is not None for y in ys):
             fig.add_trace(go.Scatter(x=days, y=ys, name=label, mode="lines", line={"dash": "dash", "width": 1, "shape": "hv"},
                                      connectgaps=False, hoverinfo="skip"), **on_chart)
+    def _is_self(r) -> bool:
+        try:
+            return r["authored_by"] == "self"
+        except (KeyError, IndexError):
+            return False
+
+    def _marker_symbol(r) -> str:
+        base = symbols.get(r["comparator"] or "", "circle")
+        return f"{base}-open" if _is_self(r) else base
+
+    def _point_text(r) -> str:
+        tail = " · your note" if _is_self(r) else ""
+        return f"{_shown(r['comparator'], r['value_std'])} {unit} · {r['source_kind']} · {r['doc_id']}{tail}"
+
     fig.add_trace(go.Scatter(
         x=days, y=[r["value_std"] for r in rows], name=name, mode="lines+markers",
-        marker={"size": 9, "symbol": [symbols.get(r["comparator"] or "", "circle") for r in rows]},
-        text=[f"{_shown(r['comparator'], r['value_std'])} {unit} · {r['source_kind']} · {r['doc_id']}" for r in rows],
+        marker={"size": 9, "symbol": [_marker_symbol(r) for r in rows]},
+        text=[_point_text(r) for r in rows],
         hovertemplate="%{x}<br>%{text}<extra></extra>",
     ), **on_chart)
     fig.update_layout(

@@ -443,7 +443,7 @@ def create_app(state: ServeState) -> FastAPI:
         if cfg is None or not cfg.data_root or not _REVIEW_DOC.fullmatch(f"{profile}/{doc_id}"):
             return RedirectResponse("/review", status_code=303)
         try:
-            model = review.screen(cfg.data_root, profile, doc_id)
+            model = review.screen(cfg.data_root, profile, doc_id, cfg=cfg)
         except UserError:
             return RedirectResponse("/review", status_code=303)
         lock = verifylock.other(cfg.data_root, cfg.machine_id)  # only read: a GET writes nothing, a save or verify takes it
@@ -470,10 +470,10 @@ def create_app(state: ServeState) -> FastAPI:
             try:
                 try:
                     review.save_draft(cfg.data_root, profile, doc_id, form)
-                    model = review.screen(cfg.data_root, profile, doc_id)
+                    model = review.screen(cfg.data_root, profile, doc_id, cfg=cfg)
                 except OSError:
                     reason += ". The draft couldn't be saved: what you typed is only in the fields below, so keep this page open until a save works"
-                    model = review.screen(cfg.data_root, profile, doc_id, typed=form)
+                    model = review.screen(cfg.data_root, profile, doc_id, typed=form, cfg=cfg)
             except UserError:
                 return RedirectResponse("/review", status_code=303)
             return _render("review.html", 422, mode=state.mode, message=None, error=reason, lock=None, **model)

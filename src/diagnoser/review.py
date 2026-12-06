@@ -64,16 +64,16 @@ from diagnoser import rowkey
 from diagnoser.errors import UserError
 from diagnoser.events import append as append_event
 from diagnoser.layout import DOC_ID, PROFILE
-from diagnoser.pages import LINE_KINDS
+from diagnoser.pages import DIGITAL, LINE_KINDS, TABULAR, TEXT
 from diagnoser.paths import atomic_write_text
 from diagnoser.place import place
-from diagnoser.records import check_document
+from diagnoser.records import AUTHORS, check_document
 from diagnoser.regimen import CONTEXTS as _CONTEXTS
 from diagnoser.regimen import POSITIONAL_KEYS as _POSITIONAL_KEYS
 from diagnoser.scrub import Scrubber
 
 LAB_FIELDS = ("analyte_raw", "value_raw", "unit_raw", "ref_text", "flag", "collected_at")
-DOC_FIELDS = ("doc_type", "doc_date")
+DOC_FIELDS = ("doc_type", "doc_date", "authored_by")
 # table -> (form prefix, heading, the fields the owner confirms). A form key is `<prefix>-<row>-<field>`.
 OTHER_TABLES: dict[str, tuple[str, str, tuple[str, ...]]] = {
     "conditions": ("cond", "Conditions", ("label", "icd10", "status", "onset")),
@@ -103,9 +103,14 @@ _WHEN = re.compile(r"\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[
 CHECK_LABELS = {
     "page_has_no_words": "nothing could be read on this page to check against",
     "test_name_not_on_page": "the test name isn't on the page",
+    "test_name_not_on_lines": "the test name isn't on those lines",
     "value_is_ref_bound": "the value is a reference-range bound, not the result",
     "value_from_other_row": "the value sits on another test's row",
+    "value_from_other_line": "the value sits on another line",
     "value_not_on_row": "the value isn't on this test's row",
+    "value_not_next_to_name": "the value isn't the first result after the test name",
+    "text_not_on_lines": "the text doesn't match those lines",
+    "line_not_in_document": "the cited line isn't in the document",
     "engines_disagree": "the local OCR reads a different value on this row",
     "passes_disagree": "the second reading of this poor page differs",
     "flag_disagrees": "the printed flag disagrees with the range",
@@ -176,7 +181,28 @@ def _draft(staging: dict) -> dict:
     return review.get("draft", {}) if review.get("record") == record_hash(staging["record"]) else {}
 
 
-def screen(root: Path, profile: str, doc_id: str, typed: dict[str, str] | None = None) -> dict:
+def source_lines(cfg, doc_id: str, expected_sha256: str | None = None) -> tuple[list[str] | None, str | None]:
+    """A text document's numbered lines, read per request after the hash check; else (None, reason)."""
+    from diagnoser.extract import locate
+    from diagnoser.inventory import Inventory, sha256_file
+    from diagnoser.textfile import decode, normalize
+
+    entry = Inventory.load_or_empty(cfg.data_root / "private" / "inventory.json").entries.get(doc_id)
+    base = cfg.raw_roots.get(entry.root) if entry else None
+    path = locate(base, entry.path) if base else None
+    if path is None or entry.kind != TEXT:
+        return None, "The source file isn't where the inventory saw it, so its lines can't be shown."
+    want = expected_sha256 or entry.sha256
+    if sha256_file(path) != want:
+        return None, "The source file changed since the inventory saw it, so its lines aren't shown."
+    try:
+        text = normalize(decode(path.read_bytes())[0])
+    except (OSError, UnicodeDecodeError):
+        return None, "The source file couldn't be read, so its lines can't be shown."
+    return (text[:-1].split("\n") if text.endswith("\n") else text.split("\n")), None
+
+
+def screen(root: Path, profile: str, doc_id: str, typed: dict[str, str] | None = None, cfg=None) -> dict:
     """What the screen shows: document fields, one row per lab result with its checks, the queue position.
 
     `typed` is a submitted form that couldn't be saved; its values are shown in place of the saved draft's."""
@@ -216,12 +242,19 @@ def screen(root: Path, profile: str, doc_id: str, typed: dict[str, str] | None =
     ]
     q = queue(root)
     here = q.index((profile, doc_id)) if (profile, doc_id) in q else -1
+    text_lines, source_issue = source_lines(cfg, doc_id, staging.get("sha256")) if rec.get("source_kind") == TEXT and cfg is not None else (
+        (None, "The source file isn't available here, so its lines can't be shown.") if rec.get("source_kind") == TEXT else (None, None)
+    )
     return {
         "profile": profile, "doc_id": doc_id,
         "doc": {f: draft.get(f, str(rec.get(f) or "")) for f in DOC_FIELDS},
-        "source_kind": rec.get("source_kind"), "quality": rec.get("quality"), "pages": rec.get("pages") or 1,
-        # A FHIR export has no pages to render; a text or table has lines, shown from S3b on (PLAN §6.4).
+        "source_kind": rec.get("source_kind"), "quality": rec.get("quality"),
+        "pages": rec.get("pages") or 1, "lines": rec.get("lines") or 0,
+        # A FHIR export has no pages to render; a text document shows numbered lines.
         "page_images": rec.get("source_kind") not in ("fhir", *LINE_KINDS),
+        "text_lines": text_lines, "source_issue": source_issue,
+        "uncited_lines": staging.get("uncited_lines") or [],
+        "encoding": staging.get("encoding"),
         "labs": labs,
         "first_check": next((lab["i"] for lab in labs if lab["checks"]), None),
         "flagged": sum(1 for lab in labs if lab["checks"]) + sum(1 for g in others for r in g["rows"] if r["checks"]),
@@ -352,9 +385,17 @@ def _item_from_form(table: str, item: dict, form: dict[str, str], i: int) -> dic
 
 def verified_record(staging: dict, form: dict[str, str], machine: str, now: str, revision: int = 1) -> dict:
     rec = dict(staging["record"])
-    for f in DOC_FIELDS:
+    for f in ("doc_type", "doc_date"):
         if f in form:
             rec[f] = form[f].strip() or None
+    if rec.get("source_kind") == TEXT:
+        author = (form["authored_by"] if "authored_by" in form else rec.get("authored_by")) or ""
+        author = author.strip()
+        if author not in AUTHORS:
+            raise UserError("pick who wrote this text document (written by a clinic or lab, or written by me)")
+        rec["authored_by"] = author
+    else:
+        rec.pop("authored_by", None)
     if rec.get("doc_date") and not _DATE.fullmatch(rec["doc_date"]):
         raise UserError("the document date isn't YYYY-MM-DD")
     if rec.get("doc_date") and not _real_date(rec["doc_date"]):
@@ -364,6 +405,14 @@ def verified_record(staging: dict, form: dict[str, str], machine: str, now: str,
     for table in OTHER_TABLES:
         items = [_item_from_form(table, item, form, i) for i, item in enumerate(rec.get(table, []))]
         rec[table] = [item for item in items if item is not None]
+    if rec.get("source_kind") == TEXT:
+        if rec["authored_by"] == "self":
+            for item in rec["allergies"]:
+                item["basis"] = "self"
+        elif rec["authored_by"] == "provider" and staging["record"].get("authored_by") == "self":
+            for item in rec["allergies"]:
+                if item.get("basis") == "self":
+                    item["basis"] = "clinician"
     rec |= {"revision": revision, "machine": machine, "verified_at": now}
     return {k: v for k, v in rec.items() if v not in (None, "") and v != []}
 
@@ -484,9 +533,9 @@ def verify(root: Path, profile: str, doc_id: str, form: dict[str, str], machine:
         raise UserError(f"document {doc_id} is already verified")
     else:
         revision, current = 1, None
-    if staging.get("record", {}).get("source_kind") in LINE_KINDS:
-        # Its screen shows the numbered text and asks who wrote it (PLAN §6.4); until then it stays staged.
-        raise UserError(f"document {doc_id} is a text or table; its review screen isn't built yet (M1.4 S3b)")
+    if staging.get("record", {}).get("source_kind") == TABULAR:
+        # Its screen shows the table and asks for confirmation (PLAN §6.4 S4); until then it stays staged.
+        raise UserError(f"document {doc_id} is a table; its review screen isn't built yet (M1.4 S4)")
     rec = verified_record(staging, form, machine, now, revision)
     check_document(doc_id, rec)
     scrub = Scrubber.from_identities(root / "private" / "identities.json")

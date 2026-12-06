@@ -221,7 +221,7 @@ def test_a_staged_text_document_waits_for_its_review_screen(note):
     _run(note)
     screen = review.screen(note.fx.data_root, "pa", note.doc_id)
     assert screen["page_images"] is False
-    with pytest.raises(UserError, match="S3b"):
+    with pytest.raises(UserError, match="who wrote"):
         review.verify(note.fx.data_root, "pa", note.doc_id, {}, "desktop")
     assert not (note.fx.data_root / "verified" / "pa" / f"{note.doc_id}.json").exists()
 

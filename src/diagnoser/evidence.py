@@ -195,7 +195,7 @@ def _labels(conn: sqlite3.Connection, root: Path, items: list[dict], today: str)
 def _labs(conn: sqlite3.Connection, profile_id: int) -> list[dict]:
     rows = _rows(
         conn,
-        """SELECT l.id, l.doc_id, l.page, l.line, l.line_end, l.collected_at, l.specimen, l.fasting, l.analyte_raw, l.loinc, l.comparator, l.value_raw,
+        """SELECT l.id, l.doc_id, l.page, l.line, l.line_end, d.authored_by, l.collected_at, l.specimen, l.fasting, l.analyte_raw, l.loinc, l.comparator, l.value_raw,
                   l.unit_raw, l.value_std, l.unit_std, l.ref_low, l.ref_high, l.ref_text, l.flag
            FROM lab_results l JOIN documents d USING (doc_id) WHERE d.profile_id = ? AND l.duplicate_of IS NULL
            ORDER BY l.collected_at DESC, l.id""", (profile_id,), "lab_results")
@@ -267,12 +267,13 @@ def build(conn: sqlite3.Connection, root: Path, profile_id: int, profile: str, i
         "labels": _labels(conn, root, items, today),
         "signals": [{"ref": f"signals/{h['signal_id']}:{h['item_id']}"} | h for h in signals.hits(items, table)],
         "labs": _labs(conn, profile_id),
-        "imaging": _rows(conn, "SELECT i.id, i.doc_id, i.page, i.line, i.line_end, d.doc_date, i.modality, i.region, i.impression, i.incidental FROM imaging_studies i "
+        "imaging": _rows(conn, "SELECT i.id, i.doc_id, i.page, i.line, i.line_end, d.authored_by, d.doc_date, i.modality, i.region, i.impression, i.incidental FROM imaging_studies i "
                                "JOIN documents d USING (doc_id) WHERE d.profile_id = ? ORDER BY d.doc_date, i.id", pid, "imaging_studies"),
-        "conditions": _rows(conn, "SELECT id, label, icd10, status, onset, doc_id, page, line, line_end FROM conditions WHERE profile_id = ? ORDER BY id",
+        "conditions": _rows(conn, "SELECT c.id, c.label, c.icd10, c.status, c.onset, c.doc_id, c.page, c.line, c.line_end, d.authored_by FROM conditions c "
+                                  "LEFT JOIN documents d USING (doc_id) WHERE c.profile_id = ? ORDER BY c.id",
                             pid, "conditions"),
-        "allergies": _rows(conn, "SELECT id, substance, rxcui, reaction, severity, basis, doc_id, page, line, line_end FROM allergies WHERE profile_id = ? "
-                                 "ORDER BY id", pid, "allergies"),
+        "allergies": _rows(conn, "SELECT a.id, a.substance, a.rxcui, a.reaction, a.severity, a.basis, a.doc_id, a.page, a.line, a.line_end, d.authored_by FROM allergies a "
+                                 "LEFT JOIN documents d USING (doc_id) WHERE a.profile_id = ? ORDER BY a.id", pid, "allergies"),
         "pgx_phenotypes": [
             {"ref": f"pgx_phenotypes/{r['gene']}:{r['source']}"} | r
             for r in _rows(conn, "SELECT gene, diplotype, phenotype, tier, source FROM pgx_phenotypes WHERE profile_id = ? "
@@ -287,8 +288,9 @@ def build(conn: sqlite3.Connection, root: Path, profile_id: int, profile: str, i
         "wearable": _wearable(conn, profile_id, start, issue.get("onset"), today, scrub),
         "exclusions": [
             r | {"profile_wide": "issue_id" not in r}
-            for r in _rows(conn, "SELECT excl_id, issue_id, scope, match_label, match_code, reason, basis, stated_at, doc_id, page, line, line_end FROM exclusions "
-                                 "WHERE profile_id = ? AND active = 1 AND (issue_id IS NULL OR issue_id = ?) ORDER BY stated_at, excl_id",
+            for r in _rows(conn, "SELECT e.excl_id, e.issue_id, e.scope, e.match_label, e.match_code, e.reason, e.basis, e.stated_at, e.doc_id, e.page, e.line, e.line_end, d.authored_by "
+                                 "FROM exclusions e LEFT JOIN documents d USING (doc_id) "
+                                 "WHERE e.profile_id = ? AND e.active = 1 AND (e.issue_id IS NULL OR e.issue_id = ?) ORDER BY e.stated_at, e.excl_id",
                            both, "exclusions", "excl_id")
         ],
     }
