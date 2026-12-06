@@ -413,7 +413,7 @@ def test_a_same_decision_stops_when_neither_row_has_a_code_any_more(dfx):
         rec = json.loads(path.read_text(encoding="utf-8"))
         rec["lab_results"][0] |= {"analyte_raw": f"Unmapped {doc[0]}", "loinc": None}
         path.write_text(json.dumps(rec), encoding="utf-8")
-    run_rebuild(dfx.ctx, fx.cfg if False else dfx.cfg)
+    run_rebuild(dfx.ctx, dfx.cfg)
     assert not _hidden(dfx)
 
 
