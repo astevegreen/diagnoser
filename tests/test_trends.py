@@ -241,4 +241,5 @@ def test_without_a_cache_the_page_says_to_rebuild(fx):
 
 
 def test_the_home_page_links_the_trends(tfx):
-    assert 'href="/trends"' in _client(tfx).get("/").text
+    home = _client(tfx).get("/").text
+    assert 'href="/trends"' in home or 'href="/trends?' in home

@@ -24,16 +24,95 @@ import hashlib
 import io
 import json
 import os
+import re
 import sys
 import tarfile
 import threading
-from datetime import date
+from datetime import date, datetime, timezone
 from pathlib import Path
 
 from diagnoser.config import Context, MachineConfig
 from diagnoser.errors import UserError
 from diagnoser.layout import BACKED_UP, check_layout, iter_files
-from diagnoser.paths import is_excluded_path, is_within, tmp_name
+from diagnoser.paths import atomic_write_text, is_excluded_path, is_within, tmp_name
+
+STATUS_FILE = "backup_status.json"
+
+
+def record_backup_status(ctx: Context, cfg: MachineConfig, files_count: int, size_bytes: int) -> dict:
+    """Record the latest backup summary under `.local/` (never inside `data_root`, never any destination path)."""
+    now = datetime.now(timezone.utc).replace(microsecond=0)
+    status = {
+        "last_backup_at": now.isoformat().replace("+00:00", "Z"),
+        "last_backup_date": now.date().isoformat(),
+        "machine": cfg.machine_id,
+        "files": int(files_count),
+        "size_bytes": int(size_bytes),
+    }
+    ctx.local.mkdir(parents=True, exist_ok=True)
+    atomic_write_text(ctx.local / STATUS_FILE, json.dumps(status, indent=2) + "\n")
+    return status
+
+
+def _parse_backup_date(raw_date: object, raw_at: object) -> tuple[str, str] | None:
+    date_str = ""
+    at_str = ""
+    if raw_at is not None:
+        if not isinstance(raw_at, str) or not raw_at.strip():
+            return None
+        try:
+            parsed_at = datetime.fromisoformat(raw_at.strip().replace("Z", "+00:00"))
+        except ValueError:
+            return None
+        at_str = raw_at.strip()
+        date_str = parsed_at.date().isoformat()
+    if raw_date is not None:
+        if not isinstance(raw_date, str) or not re.fullmatch(r"\d{4}-\d{2}-\d{2}", raw_date.strip()):
+            return None
+        try:
+            date.fromisoformat(raw_date.strip())
+        except ValueError:
+            return None
+        date_str = raw_date.strip()
+    if not date_str:
+        return None
+    return date_str, at_str
+
+
+def _non_neg_int(value: object, default: int = 0) -> int | None:
+    if value is None:
+        return default
+    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+        return None
+    return value
+
+
+def last_status(ctx: Context) -> dict | None:
+    """Read `.local/backup_status.json` safely, returning None when missing or malformed."""
+    path = ctx.local / STATUS_FILE
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, ValueError):
+        return None
+    if not isinstance(data, dict):
+        return None
+    parsed = _parse_backup_date(data.get("last_backup_date"), data.get("last_backup_at"))
+    if parsed is None:
+        return None
+    files_count = _non_neg_int(data.get("files"))
+    size_bytes = _non_neg_int(data.get("size_bytes"))
+    machine = data.get("machine")
+    if files_count is None or size_bytes is None or (machine is not None and not isinstance(machine, str)):
+        return None
+    date_str, at_str = parsed
+    return {
+        **data,
+        "last_backup_date": date_str,
+        "last_backup_at": at_str,
+        "machine": machine or "",
+        "files": files_count,
+        "size_bytes": size_bytes,
+    }
 
 
 def _quiet(text: str = "", err: bool = False) -> None:
@@ -152,6 +231,7 @@ def run_backup(ctx: Context, cfg: MachineConfig, dest: Path, say=_quiet) -> str:
     while target.exists():
         target, n = dest / f"{stem}-{n}.tar.age", n + 1
     size = encrypt_stream(lambda out: write_tar(out, members, cfg.machine_id), target, recipients)
+    record_backup_status(ctx, cfg, len(members), size)
     return f"Wrote {target.name}: {len(members)} files, {size / 1_000_000:.1f} MB, encrypted to {len(recipients)} key(s)."
 
 

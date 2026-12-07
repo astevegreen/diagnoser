@@ -34,7 +34,8 @@ def test_the_list_holds_the_profiles_rendered_briefs_newest_first(page):
     assert "2026-12-02" not in html and "2026-10-10" not in html and "notes" not in html
     assert "/briefs/pb/2026-10-10" in client.get("/briefs", params={"profile": "pb"}).text
     assert client.get("/briefs", params={"profile": "../private"}).status_code == 200  # an unknown token shows the first profile
-    assert 'href="/briefs"' in client.get("/").text
+    home = client.get("/").text
+    assert 'href="/briefs"' in home or 'href="/briefs?' in home
 
 
 def test_no_briefs_yet(page):
