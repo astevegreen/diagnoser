@@ -163,7 +163,8 @@ What `.worktreeinclude` and the settings do, from the claude-code-guide answer (
 ## From M2b Garmin (1 Dec 2026)
 
 - [x] **The Garmin import** (#43): weekly activity volume, HRV and training load from the archived exports. `rebuild` loads the Garmin tables (#51).
-- [ ] **Check the assumed export shape** (paths, fields, units) against the first real export (PLAN §9). The archived zips can be extracted again if they differ.
+- [x] **Check the assumed export shape** (paths, fields, units) against the first real export (PLAN §9). Done 7 Dec 2026: the owner's full export imported with the activity count matching Garmin Connect, no malformed records, and HRV and training load found.
+- [ ] **Units on a real export:** the owner checks on the Garmin page that weekly distance, time and pace look right (centimetres and milliseconds converted to km and min/km). The archived zip can be extracted again if they don't.
 - [x] **The Garmin page and the issue timeline.** Done 2 Dec 2026 (#67, #79).
 - [ ] **Losing `private/import_key.txt`**, or both machines making one before Drive syncs it, counts activities twice. It is backed up with `private/`.
 - [ ] **`biometrics_daily` has a single CREATE**, in `garmin.SCHEMA`: a later Google Health or phone loader must reuse it. PLAN §5.1's `v_biometrics_daily_unified` (the per-metric preferred-source view) isn't built; it matters once a second source exists.

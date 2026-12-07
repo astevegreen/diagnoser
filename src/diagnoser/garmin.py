@@ -1,12 +1,14 @@
 """`diagnoser import`, the Garmin side: the account data export into weekly activity volume, HRV and load (PLAN §6 M2b).
 
-The input is Garmin Connect's "Export Your Data" zip, dropped in `inbox/`. No
-real export has been read yet (PLAN §9, "which Garmin export it is"), so the
-shape below is assumed from Garmin's documented layout and is tolerant: unknown
-files and fields are ignored, missing files are counted, malformed records are
-counted and skipped.
+The input is Garmin Connect's "Export Your Data" zip, dropped in `inbox/` as
+it comes, unrelated folders and all. The shape below was taken from Garmin's
+documented layout and confirmed on a real full export (7 Dec 2026, PLAN §9):
+the activity count matched Garmin Connect's, no record was skipped, and HRV
+and training load were found. Parsing stays tolerant: unknown files and fields
+are ignored, missing files are counted, malformed records are counted and
+skipped.
 
-**Assumed shape** (paths inside the zip; `<acct>` is the account's user name):
+**Shape** (paths inside the zip; `<acct>` is the account's user name):
 
 - Activities: `DI_CONNECT/DI-Connect-Fitness/<acct>_<n>_summarizedActivities.json`,
   one or more parts. Each holds `[{"summarizedActivitiesExport": [<activity>, ...]}]`
