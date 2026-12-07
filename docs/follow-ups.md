@@ -241,3 +241,15 @@ Found while planning PLAN §6.4; not part of it.
 - [x] **A FHIR document has no page check in evidence:** `record-differential` now refuses page citations on FHIR documents (`differential_record.py`).
 - [x] **The PDF check misses a bound printed in its own column.** `check_lab_rows` now checks `ref_range` bounds when a row has no inline range and flags a single-occurrence value equal to a bound (`checks.py`).
 - [x] **The PDF check flags a printed result without digits.** `check_lab_rows` now matches non-digit printed results (such as `"Negative"`) on the row (`checks.py`).
+
+## Guided setup UX and inline help (6 Dec 2026)
+
+- [ ] **Detailed inline instructions throughout `/setup` and `/setup/run/extract`.** Every field and step should clearly tell a non-technical user what they do and do not need to include, with short synthetic examples and expandable "What gets matched automatically?" help:
+  - **Names:** no need for capitalization, punctuation, or word-order variants (entering `"First Middle Last"` automatically matches individual 3+ letter parts); only add nicknames, former/maiden names, or alternate spellings; remind users they can also catch misses later on `/review`.
+  - **ID numbers & phones:** for 7+ digits (or 8+ letters/digits), dashes/spaces/formatting don't matter and 10-digit US phones match with or without `1`/`+1`; for shorter IDs, keep printed dashes; note built-in detectors for SSN, email, phone, and labelled IDs (`MRN`, `Member ID`, `Policy`).
+  - **Addresses, emails, Gemini key (when optional vs. required), and local-only `.md` notes vs. Gemini extraction:** plain-English explanations beside each control so users never have to guess.
+- [ ] **Major UX redesign of the guided setup flow.** Apply modern onboarding best practices (without adding a heavy JS build) to make `/setup` feel calm, obvious, and low-friction:
+  - Progressive disclosure (focused current-step view or collapsible completed/future steps instead of one long wall of forms).
+  - Clear visual progress indicator, concise scannable microcopy, and forgiving inline validation with helpful error guidance.
+  - Clear "Why we ask this" privacy explanations, sensible defaults, and immediate feedback after every save or action.
+
