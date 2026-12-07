@@ -902,7 +902,7 @@ Records that already come machine-readable (lab exports, Markdown notes and the 
   - Google Health Takeout: its folders, and whether each metric is CSV or JSON;
   - the in-app medical-records export: FHIR or PDF;
   - whether Garmin data reaches Google Health through Health Connect;
-  - which Garmin export it is;
+  - which Garmin export it is: the full account export ("Export Your Data"), whose layout matched `garmin.py` on a real import (7 Dec 2026);
   - the Genome file headers.
 - **Machines (settled in M0):**
   - the laptop's Windows edition, which decides BitLocker or Device Encryption;
