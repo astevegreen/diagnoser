@@ -126,7 +126,7 @@
   {% endif %}
   {% if skipped %}<p class="banner warn">{{ skipped }} entr{{ 'y' if skipped == 1 else 'ies' }} in the event files didn't fit the log and {{ 'is' if skipped == 1 else 'are' }} left out.</p>{% endif %}
   {% if current %}
-  <form method="post" action="/medications/{{ profile }}">
+  <form id="confirm" method="post" action="/medications/{{ profile }}">
     <input type="hidden" name="action" value="confirm">
     <ul>
       {% for c in current %}
@@ -138,7 +138,7 @@
     <span class="muted">Untick anything you no longer take, then stop it below.</span>
   </form>
   {% else %}
-  <form method="post" action="/medications/{{ profile }}">
+  <form id="confirm" method="post" action="/medications/{{ profile }}">
     <input type="hidden" name="action" value="confirm">
     <p class="muted">Nothing is being taken.</p>
     <button type="submit" accesskey="c">Confirm: nothing is being taken</button>

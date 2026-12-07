@@ -17,10 +17,11 @@ from __future__ import annotations
 
 import os
 import re
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from diagnoser.paths import is_within, nfc
+from diagnoser.paths import is_excluded_path, is_within, nfc
 
 MANAGED = (
     "private",
@@ -302,18 +303,24 @@ def cleanup_our_tmp(root: Path, rep: LayoutReport) -> int:
     return n
 
 
-def iter_files(base: Path, exclude: list[Path] | None = None, onerror=None):
+def iter_files(base: Path, exclude: list[Path] | None = None, onerror=None, exclude_patterns: Sequence[str] = ()):
     """Yield (relative posix path, absolute path) for every non-junk file below `base`, sorted.
-    A folder or file inside an `exclude` path is skipped, and an excluded folder isn't entered.
+    A folder or file matching `exclude` or `exclude_patterns` is skipped, and an excluded folder isn't entered.
     A folder that can't be read is skipped, unless `onerror` (called with the OSError) raises."""
-    def out(path: Path) -> bool:
-        return bool(exclude) and any(is_within(path, x) for x in exclude)
+    ex = exclude or []
+
+    def _rel(rel_dir: Path, name: str) -> str:
+        r = (rel_dir / name).as_posix()
+        return r[2:] if r.startswith("./") else r
 
     for dirpath, dirnames, filenames in os.walk(base, onerror=onerror):
-        dirnames[:] = sorted(d for d in dirnames if not is_junk(d) and not out(Path(dirpath) / d))
         rel_dir = Path(dirpath).relative_to(base)
+        dirnames[:] = sorted(
+            d for d in dirnames
+            if not is_junk(d) and not is_excluded_path(Path(dirpath) / d, ex, exclude_patterns, rel=_rel(rel_dir, d))
+        )
         for name in sorted(filenames):
-            if is_junk(name) or out(Path(dirpath) / name):
+            rel = _rel(rel_dir, name)
+            if is_junk(name) or is_excluded_path(Path(dirpath) / name, ex, exclude_patterns, rel=rel):
                 continue
-            rel = (rel_dir / name).as_posix()
-            yield (rel[2:] if rel.startswith("./") else rel), Path(dirpath) / name
+            yield rel, Path(dirpath) / name

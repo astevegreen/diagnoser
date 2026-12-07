@@ -141,7 +141,8 @@ def test_the_page_is_script_free_and_links_the_chart(gfx):
     r = c.get("/garmin")
     assert r.status_code == 200 and r.headers["content-security-policy"] == CSP and "<script" not in r.text
     assert f'href="{CHART}"' in r.text and "2026-W47" in r.text
-    assert 'href="/garmin"' in c.get("/").text
+    home = c.get("/").text
+    assert 'href="/garmin"' in home or 'href="/garmin?' in home
 
 
 def test_the_chart_sends_its_own_policy(gfx):

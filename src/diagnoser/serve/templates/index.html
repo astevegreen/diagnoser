@@ -1,11 +1,14 @@
 {% extends "base.html" %}
+{% block main_attrs %} class="dashboard-main"{% endblock %}
 {% block body %}
 <header>
   <h1>Diagnoser</h1>
   {% if mode == "fixtures" %}
   <p class="banner fixtures">Synthetic fixtures: every name and number on this page is invented. No real data is open.</p>
   {% endif %}
-  {% if cfg %}<p class="muted">Machine <code>{{ cfg.machine_id }}</code>{% if cfg.portable %}, portable{% endif %}</p>{% endif %}
+  {% if cfg %}
+  <p class="muted">{% if nav and nav.active_profile %}Dashboard for <strong>{{ nav.active_profile.display_name }}</strong> (<code>{{ nav.active_profile.token }}</code>) &middot; {% endif %}Machine <code>{{ cfg.machine_id }}</code>{% if cfg.portable %}, portable{% endif %}</p>
+  {% endif %}
 </header>
 
 {% if message %}<p class="banner {{ message[0] }}">{{ message[1] }}</p>{% endif %}
@@ -28,164 +31,316 @@
 <p class="muted"><a href="/setup">Setup checklist &amp; settings</a></p>
 {% endif %}
 
-<section id="agent-data">
-  <h2>Agent data settings</h2>
-  {% if cfg.agent_settings.confirmed %}
-  <p class="banner ok">Confirmed on {{ cfg.agent_settings.confirmed_at }}. The agent read commands may run on this machine.</p>
-  <form method="post" action="/settings/agent-data/revoke">
-    <button type="submit" class="secondary">Remove the confirmation</button>
-  </form>
-  {% else %}
-  <p>Until you confirm both settings below, <code>query</code>, <code>doc</code>, <code>context</code>, <code>label</code> and <code>brief show</code> refuse to run on this machine.</p>
-  <form method="post" action="/settings/agent-data">
-    <label><input type="checkbox" name="claude_training_off">
-      Claude's model-training setting is off (claude.ai/settings/data-privacy-controls).</label>
-    <label><input type="checkbox" name="antigravity_telemetry_off">
-      Antigravity's Enable Telemetry is off (Settings, Account, Enable Telemetry).</label>
-    <button type="submit">Confirm both are off</button>
-  </form>
-  <p class="muted">Only this page can record the confirmation; there is no command for it.</p>
-  {% endif %}
-</section>
+{% if not cfg.agent_settings.confirmed %}
+<p class="banner warn">
+  <strong>Agent data settings need confirmation:</strong> Until you confirm both AI privacy settings, agent read commands refuse to run on this machine.
+  <a href="#agent-data">Confirm below</a>
+</p>
+{% endif %}
 
-<section id="encryption">
-  <h2>Disk encryption</h2>
-  {% if enc.ok %}
-  <p class="banner ok">BitLocker reports on for every volume Diagnoser uses.</p>
-  {% elif cfg.portable %}
-  <p class="banner fail">This machine is portable and BitLocker reports off, so commands that read real data refuse.</p>
-  {% else %}
-  <p class="banner warn">BitLocker reports off. On this desktop that's an accepted risk, so Diagnoser only warns.</p>
-  {% endif %}
-  <table>
-    <tr><th>Volume</th><th>Used for</th><th>BitLocker</th></tr>
-    {% for v in enc.volumes %}
-    <tr><td>{{ v.drive }}</td><td>{{ v.roles | join(", ") }}</td><td>{{ v.state }}{% if v.value is not none %} ({{ v.value }}){% endif %}</td></tr>
-    {% endfor %}
-  </table>
-</section>
+{% if enc and cfg.portable and not enc.ok %}
+<p class="banner fail">
+  <strong>Disk encryption is off:</strong> This machine is portable and BitLocker reports off, so commands that read real data refuse.
+  <a href="#encryption">See details</a>
+</p>
+{% endif %}
 
-<section id="layout">
-  <h2>Data root</h2>
-  {% if layout is none %}
-  <p class="banner warn">No data root configured.</p>
-  {% elif layout.root_missing %}
-  <p class="banner fail">The data root doesn't exist on this machine. Is Drive syncing it?</p>
-  {% else %}
-  <p class="banner {{ 'ok' if layout.ok and not layout.warnings and not layout.our_tmp else ('fail' if not layout.ok else 'warn') }}">{{ layout.summary() }}</p>
-  {% if not layout.ok or layout.warnings or layout.import_candidates %}
-  <pre>{{ layout.details() }}</pre>
-  {% endif %}
-  {% endif %}
-</section>
+<div class="dashboard-grid" aria-label="Dashboard">
+  <article class="dash-card" id="dash-issues">
+    <header class="dash-card-head">
+      <h2>Active issues</h2>
+      {% if dash.open_flags_count %}
+      <span class="badge fail">{{ dash.open_flags_count }} red flag{{ '' if dash.open_flags_count == 1 else 's' }}</span>
+      {% elif active_profile %}
+      <span class="badge">{{ dash.active_issues | length }} active</span>
+      {% endif %}
+    </header>
+    {% if not active_profile %}
+    <p class="muted">Add a profile in <code>private/profiles.toml</code> to track issues.</p>
+    {% elif dash.active_issues %}
+    <div class="dash-card-body">
+      {% if dash.open_flags_count %}
+      <p class="banner fail">{{ dash.open_flags_count }} open red flag{{ '' if dash.open_flags_count == 1 else 's' }} waiting to be acknowledged.</p>
+      {% endif %}
+      <ul class="dash-list">
+        {% for issue in dash.active_issues[:4] %}
+        <li>
+          <div>
+            <strong>{{ issue.title }}</strong>{% if issue.body_site %} <span class="muted">({{ issue.body_site }})</span>{% endif %}
+            <div class="muted dash-meta">
+              {% if issue.last_date %}Last check-in {{ issue.last_date }}{% if issue.last_severity is not none %} &middot; severity {{ issue.last_severity }}/10{% endif %}{% else %}No check-ins yet{% endif %}
+            </div>
+          </div>
+          <a href="{{ issue.checkin_href }}" class="dash-inline-cta">Check in</a>
+        </li>
+        {% endfor %}
+      </ul>
+      {% if dash.active_issues | length > 4 %}
+      <p class="muted">and {{ (dash.active_issues | length) - 4 }} more active issue{{ '' if (dash.active_issues | length) - 4 == 1 else 's' }}.</p>
+      {% endif %}
+    </div>
+    {% else %}
+    <p class="muted">No active issues recorded for this profile.</p>
+    {% endif %}
+    <footer>
+      {% if active_profile and dash.active_issues %}
+      <a href="{{ dash.active_issues[0].checkin_href }}" class="btn-link">Log a check-in</a>
+      <a href="/issues?profile={{ active_profile }}#active">All issues</a>
+      {% elif active_profile %}
+      <a href="/issues?profile={{ active_profile }}#add" class="btn-link secondary">Add an issue</a>
+      <a href="/issues?profile={{ active_profile }}#active">Open issues</a>
+      {% endif %}
+    </footer>
+  </article>
 
-<section id="inventory">
-  <h2>Inventory</h2>
-  {% if inv is none or inv.error %}
-  <p class="banner fail">{{ inv.error if inv else "No data root configured." }}</p>
-  {% elif not inv.count %}
-  <p class="muted">Nothing inventoried yet. Add raw roots, then run <code>uv run diagnoser inventory</code>.</p>
-  {% else %}
-  <p>{{ inv.count }} file(s){% for profile, t in inv.totals.items() if profile %}; <code>{{ profile }}</code> {{ t.documents }} document(s), {{ t.pages }} page(s){% endfor %}.</p>
-  {% if inv.pending %}<p class="banner warn">{{ inv.pending }} file(s) need a profile.</p>{% endif %}
-  {% endif %}
-  <p><a href="/inventory">Open the inventory</a></p>
-</section>
+  <article class="dash-card" id="dash-medications">
+    <header class="dash-card-head">
+      <h2>Medications</h2>
+      {% if active_profile %}
+      {% if dash.meds_stale %}
+      <span class="badge warn">Confirmation due</span>
+      {% else %}
+      <span class="badge ok">Confirmed</span>
+      {% endif %}
+      {% endif %}
+    </header>
+    {% if not active_profile %}
+    <p class="muted">Add a profile in <code>private/profiles.toml</code> to track medications.</p>
+    {% else %}
+    <div class="dash-card-body">
+      <p><strong>{{ dash.meds_current_count }}</strong> item{{ '' if dash.meds_current_count == 1 else 's' }} currently taken.</p>
+      {% if dash.meds_confirmed_date %}
+      <p class="{{ 'banner warn' if dash.meds_stale else 'muted' }}">
+        Last confirmed {{ dash.meds_confirmed_date }} ({{ dash.meds_confirmed_age }} day{{ '' if dash.meds_confirmed_age == 1 else 's' }} ago).
+        {% if dash.meds_stale %}Due for monthly confirmation.{% endif %}
+      </p>
+      {% else %}
+      <p class="banner warn">Never confirmed yet. Confirm your current medication list.</p>
+      {% endif %}
+      {% if dash.meds_reconcile_count %}
+      <p>{{ dash.meds_reconcile_count }} item{{ '' if dash.meds_reconcile_count == 1 else 's' }} waiting to reconcile.</p>
+      {% endif %}
+    </div>
+    {% endif %}
+    <footer>
+      {% if active_profile %}
+      <a href="/medications?profile={{ active_profile }}#confirm" class="btn-link{% if not dash.meds_stale %} secondary{% endif %}">{{ 'Confirm medication list' if dash.meds_stale else 'Review medications' }}</a>
+      {% if dash.meds_reconcile_count %}
+      <a href="/medications?profile={{ active_profile }}#reconcile">Reconcile ({{ dash.meds_reconcile_count }})</a>
+      {% endif %}
+      {% endif %}
+    </footer>
+  </article>
 
-<section id="review">
-  <h2>Review</h2>
-  {% if review_waiting %}
-  <p>{{ review_waiting }} staged document(s) wait for you to verify them.</p>
-  {% else %}
-  <p class="muted">No staged documents wait for review.</p>
-  {% endif %}
-  <p><a href="/review">Open the review</a></p>
-  <p><a href="/spot-check">Spot-check imported health records (FHIR)</a></p>
-</section>
+  <article class="dash-card" id="dash-followups">
+    <header class="dash-card-head">
+      <h2>Open follow-ups</h2>
+      {% if active_profile and dash.cache_ready %}
+      {% if dash.follow_ups_overdue_count %}
+      <span class="badge fail">{{ dash.follow_ups_overdue_count }} overdue</span>
+      {% elif dash.follow_ups_due_soon_count %}
+      <span class="badge warn">{{ dash.follow_ups_due_soon_count }} due soon</span>
+      {% elif dash.follow_ups_open_count %}
+      <span class="badge">{{ dash.follow_ups_open_count }} open</span>
+      {% else %}
+      <span class="badge ok">None open</span>
+      {% endif %}
+      {% endif %}
+    </header>
+    {% if not active_profile %}
+    <p class="muted">Add a profile in <code>private/profiles.toml</code> to view follow-ups.</p>
+    {% elif not dash.cache_ready %}
+    <p class="muted">Local database cache is not ready yet. Run <code>uv run diagnoser rebuild</code> or click Update database on <a href="/setup">Setup</a>.</p>
+    {% elif dash.follow_ups_open_count %}
+    <div class="dash-card-body">
+      <p>
+        <strong>{{ dash.follow_ups_open_count }}</strong> open
+        {%- if dash.follow_ups_overdue_count %}, {{ dash.follow_ups_overdue_count }} overdue{% endif %}
+        {%- if dash.follow_ups_due_soon_count %}, {{ dash.follow_ups_due_soon_count }} due soon{% endif %}.
+      </p>
+      <ul class="dash-list">
+        {% for f in dash.follow_ups_preview %}
+        <li>
+          <div>
+            {{ f.text }}
+            <div class="muted dash-meta">
+              {% if f.due == "overdue" %}Overdue{% if f.due_by %} ({{ f.due_by }}){% endif %}
+              {% elif f.due == "due_soon" %}Due soon{% if f.due_by %} ({{ f.due_by }}){% endif %}
+              {% elif f.due_by %}Due {{ f.due_by }}
+              {% else %}No due date{% endif %}
+            </div>
+          </div>
+        </li>
+        {% endfor %}
+      </ul>
+    </div>
+    {% else %}
+    <p class="muted">No open follow-ups.</p>
+    {% endif %}
+    <footer>
+      {% if active_profile %}
+      <a href="/trends?profile={{ active_profile }}#follow-ups" class="btn-link secondary">Open follow-ups</a>
+      {% endif %}
+    </footer>
+  </article>
 
-<section id="trends">
-  <h2>Trends</h2>
-  <p class="muted">A chart per test, the timeline of documents, and the open follow-ups, from the cache that <code>uv run diagnoser rebuild</code> makes.</p>
-  <p><a href="/trends">Open the trends</a></p>
-</section>
+  <article class="dash-card" id="dash-records">
+    <header class="dash-card-head">
+      <h2>Records to review</h2>
+      {% set total_waiting = dash.review_waiting + dash.spot_check_waiting + dash.inv_pending %}
+      {% if total_waiting %}
+      <span class="badge warn">{{ total_waiting }} waiting</span>
+      {% else %}
+      <span class="badge ok">Caught up</span>
+      {% endif %}
+    </header>
+    <div class="dash-card-body">
+      {% if dash.review_waiting %}
+      <p>{{ dash.review_waiting }} staged document(s) wait for you to verify them{% if active_profile and dash.review_waiting_profile != dash.review_waiting %} ({{ dash.review_waiting_profile }} for <code>{{ active_profile }}</code>){% endif %}.</p>
+      {% else %}
+      <p class="muted">No staged documents wait for review.</p>
+      {% endif %}
+      {% if dash.spot_check_waiting %}
+      <p>{{ dash.spot_check_waiting }} imported FHIR record{{ '' if dash.spot_check_waiting == 1 else 's' }} wait{{ 's' if dash.spot_check_waiting == 1 else '' }} for spot-check.</p>
+      {% endif %}
+      {% if dash.inv_pending %}
+      <p class="banner warn">{{ dash.inv_pending }} file(s) need a profile assigned.</p>
+      {% endif %}
+    </div>
+    <footer>
+      <a href="/review" class="btn-link{% if not dash.review_waiting %} secondary{% endif %}">{{ 'Review records' if dash.review_waiting else 'Open review' }}</a>
+      <a href="/spot-check">Spot-check{% if dash.spot_check_waiting %} ({{ dash.spot_check_waiting }}){% endif %}</a>
+      {% if dash.inv_pending %}
+      <a href="/inventory#assign">Assign profiles ({{ dash.inv_pending }})</a>
+      {% endif %}
+    </footer>
+  </article>
 
-<section id="duplicates">
-  <h2>Duplicates</h2>
-  <p class="muted">Results that <code>rebuild</code> counted once because several documents carry them, and near misses: the same test and day counted twice, because the values differ or you kept them apart. Say where it got it wrong.</p>
-  <p><a href="/duplicates">Open the duplicates</a></p>
-</section>
+  <article class="dash-card" id="dash-backup">
+    <header class="dash-card-head">
+      <h2>Backup status</h2>
+      {% if dash.last_backup %}
+      <span class="badge {{ 'warn' if dash.days_ago is not none and dash.days_ago > 30 else 'ok' }}">
+        {% if dash.days_ago == 0 %}Today{% elif dash.days_ago == 1 %}1 day ago{% elif dash.days_ago is not none %}{{ dash.days_ago }} days ago{% else %}Recorded{% endif %}
+      </span>
+      {% elif dash.backup_key_set %}
+      <span class="badge warn">Not backed up</span>
+      {% else %}
+      <span class="badge warn">No key</span>
+      {% endif %}
+    </header>
+    <div class="dash-card-body">
+      {% if dash.last_backup %}
+      <p>
+        <strong>Last backed up</strong>
+        {% if dash.days_ago == 0 %}today{% elif dash.days_ago == 1 %}1 day ago{% elif dash.days_ago is not none %}{{ dash.days_ago }} days ago{% endif %}{% if dash.last_backup.last_backup_date %} ({{ dash.last_backup.last_backup_date }}){% endif %}.
+      </p>
+      <p class="muted">{{ dash.last_backup.files }} file(s), {{ "%.1f"|format((dash.last_backup.size_bytes or 0) / 1000000) }} MB{% if dash.last_backup.machine %} from <code>{{ dash.last_backup.machine }}</code>{% endif %}.</p>
+      {% elif dash.backup_key_set %}
+      <p class="muted">Backup key is set, but no backup has been recorded on this machine yet.</p>
+      <p class="muted">Run <code>uv run diagnoser backup &lt;external folder&gt;</code> in a terminal.</p>
+      {% else %}
+      <p class="banner warn">No backup key set yet.</p>
+      <p class="muted">Run <code>uv run diagnoser backup --new-key</code> in your own terminal first.</p>
+      {% endif %}
+    </div>
+    <footer>
+      <a href="/setup" class="btn-link secondary">Setup &amp; settings</a>
+    </footer>
+  </article>
+</div>
 
-<section id="mappings">
-  <h2>Mappings</h2>
-  <p class="muted">Confirm the LOINC code for each test name, so its results join the trend charts. Agents may propose codes; only this page saves them.</p>
-  <p><a href="/mappings">Open the mappings</a> · <a href="/sources">Source mappings</a></p>
-</section>
+<details id="machine-status" class="machine-status"{% if not cfg.agent_settings.confirmed or (inv and inv.error) or (layout and (layout.root_missing or not layout.ok)) or msg_key in ('confirmed', 'revoked', 'both', 'profile_saved') %} open{% endif %}>
+  <summary>Machine, encryption &amp; system status</summary>
 
-<section id="medications">
-  <h2>Medications</h2>
-  <p class="muted">The medication and supplement log for each profile: what is taken now, every dose before, and when the list was last confirmed.</p>
-  <p><a href="/medications">Open the medications</a></p>
-</section>
+  <section id="agent-data">
+    <h2>Agent data settings</h2>
+    {% if cfg.agent_settings.confirmed %}
+    <p class="banner ok">Confirmed on {{ cfg.agent_settings.confirmed_at }}. The agent read commands may run on this machine.</p>
+    <form method="post" action="/settings/agent-data/revoke">
+      <button type="submit" class="secondary">Remove the confirmation</button>
+    </form>
+    {% else %}
+    <p>Until you confirm both settings below, <code>query</code>, <code>doc</code>, <code>context</code>, <code>label</code> and <code>brief show</code> refuse to run on this machine.</p>
+    <form method="post" action="/settings/agent-data">
+      <label><input type="checkbox" name="claude_training_off">
+        Claude's model-training setting is off (claude.ai/settings/data-privacy-controls).</label>
+      <label><input type="checkbox" name="antigravity_telemetry_off">
+        Antigravity's Enable Telemetry is off (Settings, Account, Enable Telemetry).</label>
+      <button type="submit">Confirm both are off</button>
+    </form>
+    <p class="muted">Only this page can record the confirmation; there is no command for it.</p>
+    {% endif %}
+  </section>
 
-<section id="issues">
-  <h2>Issues</h2>
-  <p class="muted">Each profile's issues, their check-ins from this page and the phone, and when each was opened, changed and closed.</p>
-  <p><a href="/issues">Open the issues</a></p>
-</section>
+  <section id="encryption">
+    <h2>Disk encryption</h2>
+    {% if enc.ok %}
+    <p class="banner ok">BitLocker reports on for every volume Diagnoser uses.</p>
+    {% elif cfg.portable %}
+    <p class="banner fail">This machine is portable and BitLocker reports off, so commands that read real data refuse.</p>
+    {% else %}
+    <p class="banner warn">BitLocker reports off. On this desktop that's an accepted risk, so Diagnoser only warns.</p>
+    {% endif %}
+    <table>
+      <tr><th>Volume</th><th>Used for</th><th>BitLocker</th></tr>
+      {% for v in enc.volumes %}
+      <tr><td>{{ v.drive }}</td><td>{{ v.roles | join(", ") }}</td><td>{{ v.state }}{% if v.value is not none %} ({{ v.value }}){% endif %}</td></tr>
+      {% endfor %}
+    </table>
+  </section>
 
-<section id="garmin">
-  <h2>Garmin</h2>
-  <p class="muted">Weekly time, distance and pace from the Garmin exports, with HRV and training load.</p>
-  <p><a href="/garmin">Open the Garmin page</a></p>
-</section>
+  <section id="layout">
+    <h2>Data root</h2>
+    {% if layout is none %}
+    <p class="banner warn">No data root configured.</p>
+    {% elif layout.root_missing %}
+    <p class="banner fail">The data root doesn't exist on this machine. Is Drive syncing it?</p>
+    {% else %}
+    <p class="banner {{ 'ok' if layout.ok and not layout.warnings and not layout.our_tmp else ('fail' if not layout.ok else 'warn') }}">{{ layout.summary() }}</p>
+    {% if not layout.ok or layout.warnings or layout.import_candidates %}
+    <pre>{{ layout.details() }}</pre>
+    {% endif %}
+    {% endif %}
+  </section>
 
-<section id="phone">
-  <h2>Phone queue</h2>
-  <p class="muted">Phone entries whose item name matched nothing on the log, or that don't fit it: say which item each name means (saved as an alias), or dismiss it.</p>
-  <p><a href="/phone">Open the phone queue</a></p>
-</section>
+  <section id="inventory">
+    <h2>Inventory</h2>
+    {% if inv is none or inv.error %}
+    <p class="banner fail">{{ inv.error if inv else "No data root configured." }}</p>
+    {% elif not inv.count %}
+    <p class="muted">Nothing inventoried yet. Add raw roots, then run <code>uv run diagnoser inventory</code>.</p>
+    {% else %}
+    <p>{{ inv.count }} file(s){% for profile, t in inv.totals.items() if profile %}; <code>{{ profile }}</code> {{ t.documents }} document(s), {{ t.pages }} page(s){% endfor %}.</p>
+    {% if inv.pending %}<p class="banner warn">{{ inv.pending }} file(s) need a profile.</p>{% endif %}
+    {% endif %}
+    <p><a href="/inventory">Open the inventory</a></p>
+  </section>
 
-<section id="briefs">
-  <h2>Briefs</h2>
-  <p class="muted">The one-page briefs that <code>uv run diagnoser brief render</code> made for each profile, with their cited pages.</p>
-  <p><a href="/briefs">Open the briefs</a></p>
-</section>
-
-<section id="possibilities">
-  <h2>Possibilities</h2>
-  <p class="muted">Possibilities to discuss with a clinician, from each recorded run, and what you have ruled out. Not medical advice.</p>
-  <p><a href="/possibilities">Open the possibilities</a></p>
-</section>
-
-<section id="share">
-  <h2>Share check</h2>
-  <p class="muted">Before you give anyone a copy of the tool: look for names, paths and health terms in it.</p>
-  <p><a href="/share-check">Open the share check</a></p>
-</section>
-
-<section id="profiles">
-  <h2>Profiles</h2>
-  {% if profiles %}
-  <table>
-    <tr><th>Token</th><th>Name</th><th>Genome sample</th></tr>
-    {% for token, name in profiles %}
-    <tr>
-      <td><code>{{ token }}</code></td>
-      <td>{{ name }}</td>
-      <td>
-        <form method="post" action="/settings/profile" class="inline">
-          <input type="hidden" name="profile" value="{{ token }}">
-          <input name="genome_sample" value="{{ (genome_samples or {}).get(token, '') }}" placeholder="folder name" size="14">
-          <button type="submit">Save</button>
-        </form>
-      </td>
-    </tr>
-    {% endfor %}
-  </table>
-  {% else %}
-  <p class="muted">No profiles yet. Add them to <code>private/profiles.toml</code> in the data root.</p>
-  {% endif %}
-</section>
+  <section id="profiles">
+    <h2>Profiles</h2>
+    {% if profiles %}
+    <table>
+      <tr><th>Token</th><th>Name</th><th>Genome sample</th></tr>
+      {% for token, name in profiles %}
+      <tr>
+        <td><code>{{ token }}</code></td>
+        <td>{{ name }}</td>
+        <td>
+          <form method="post" action="/settings/profile" class="inline">
+            <input type="hidden" name="profile" value="{{ token }}">
+            <input name="genome_sample" value="{{ (genome_samples or {}).get(token, '') }}" placeholder="folder name" size="14">
+            <button type="submit">Save</button>
+          </form>
+        </td>
+      </tr>
+      {% endfor %}
+    </table>
+    {% else %}
+    <p class="muted">No profiles yet. Add them to <code>private/profiles.toml</code> in the data root.</p>
+    {% endif %}
+  </section>
+</details>
 {% endif %}
 
 <footer>

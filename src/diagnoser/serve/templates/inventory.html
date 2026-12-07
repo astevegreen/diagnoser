@@ -41,8 +41,37 @@
   </table>
   </div>
   <p class="muted">Digital pages go to the text-layer path (M1.2). Scans, including those with a text layer, go to the scan path (M1.3). Tables (CSV, TSV) and text (Markdown, plain text) count lines, not pages, and wait for their importer (M1.4); HTML and Word files stay other files until theirs exists.</p>
+  {% if inv.web_assets_count %}
+  <p class="muted">{{ inv.web_assets_count }} web asset file(s) (.js, .css, .map, fonts) were skipped automatically.</p>
+  {% endif %}
   {% endif %}
 </section>
+
+{% if inv.folders %}
+<section id="folders" aria-labelledby="folders-heading">
+  <h2 id="folders-heading">Folders seen</h2>
+  <p class="muted">Summary of active files grouped by folder before extracting anything.</p>
+  <div class="scroll">
+  <table>
+    <tr><th>Root</th><th>Folder</th><th>Total</th><th>PDFs &amp; images</th><th>Text notes</th><th>Tables</th><th>Web assets</th><th>Other</th><th>Problems</th><th>Profile</th></tr>
+    {% for f in inv.folders %}
+    <tr>
+      <td><code>{{ f.root }}</code></td>
+      <td>{{ f.folder }}</td>
+      <td>{{ f.total }}</td>
+      <td>{{ f.pdf_image }}</td>
+      <td>{{ f.markdown_text }}</td>
+      <td>{{ f.tabular }}</td>
+      <td>{{ f.web_assets }}</td>
+      <td>{{ f.other_docs }}</td>
+      <td>{{ f.problems or "—" }}</td>
+      <td>{% if f.profiles %}{% for p in f.profiles %}<code>{{ p }}</code>{% if not loop.last %}, {% endif %}{% endfor %}{% else %}—{% endif %}</td>
+    </tr>
+    {% endfor %}
+  </table>
+  </div>
+</section>
+{% endif %}
 
 {% if inv.mixed %}
 <section id="assign">
@@ -98,10 +127,38 @@
 {% endif %}
 
 {% if inv.missing %}
-<section id="missing">
-  <h2>Missing</h2>
-  <p class="banner warn">{{ inv.missing | length }} document(s) weren't found in any scanned root. Moved files are re-linked by their hash on the next run.</p>
-  <ul>{% for r in inv.missing %}<li><code>{{ r.e.doc_id }}</code> last seen at <code>{{ r.e.root }}</code> {{ r.e.path }}</li>{% endfor %}</ul>
+<section id="missing" aria-labelledby="missing-heading">
+  <h2 id="missing-heading">Missing</h2>
+  <p class="muted">{{ inv.missing | length }} file(s) weren't found in the last scan. Moved files are re-linked automatically by hash; if you deleted them intentionally, you can forget them below.</p>
+  <form method="post" action="/inventory/forget-missing" class="forget-all-form">
+    <input type="hidden" name="scope" value="all">
+    <button type="submit" class="secondary">Forget all missing files</button>
+  </form>
+  {% for g in inv.missing_groups %}
+  <div class="missing-folder-group">
+    <div class="missing-folder-head">
+      <strong><code>{{ g.root }}</code> {{ g.folder }}</strong>
+      <span class="muted">({{ g.entries | length }} file(s))</span>
+      <form method="post" action="/inventory/forget-missing" class="inline">
+        <input type="hidden" name="scope" value="folder">
+        <input type="hidden" name="root" value="{{ g.root }}">
+        <input type="hidden" name="folder" value="{{ g.folder }}">
+        <button type="submit" class="secondary">Forget this folder</button>
+      </form>
+    </div>
+    <ul>
+      {% for r in g.entries %}
+      <li>
+        <code>{{ r.e.doc_id }}</code> {{ r.e.path }}
+        <form method="post" action="/inventory/forget-missing" class="inline">
+          <input type="hidden" name="doc_id" value="{{ r.e.doc_id }}">
+          <button type="submit" class="secondary">Forget</button>
+        </form>
+      </li>
+      {% endfor %}
+    </ul>
+  </div>
+  {% endfor %}
 </section>
 {% endif %}
 

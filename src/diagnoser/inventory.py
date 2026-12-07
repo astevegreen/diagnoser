@@ -33,8 +33,9 @@ import hashlib
 import json
 import os
 import tomllib
+from collections.abc import Sequence
 from dataclasses import dataclass, field
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 from diagnoser.config import MachineConfig
 from diagnoser.errors import UserError
@@ -49,11 +50,14 @@ from diagnoser.pages import (
     PAGE_KINDS,
     SCAN,
     SCAN_TEXT,
+    TABULAR,
+    TEXT,
     classify_file,
+    is_web_asset,
     sniff,
     source_kind,
 )
-from diagnoser.paths import atomic_write_text, is_within, nfc, rel_key
+from diagnoser.paths import atomic_write_text, is_excluded_path, is_within, nfc, rel_key
 
 VERSION = 2
 
@@ -249,11 +253,24 @@ class ScanReport:
         return [e for e in self.inventory.entries.values() if e.missing]
 
 
-def is_excluded(path: Path | str, exclude: list[Path]) -> bool:
-    return any(is_within(path, x) for x in exclude)
+def is_excluded(
+    path: Path | str,
+    exclude: Sequence[Path] = (),
+    exclude_patterns: Sequence[str] = (),
+    *,
+    rel: str | None = None,
+) -> bool:
+    return is_excluded_path(path, exclude, exclude_patterns, rel=rel)
 
 
-def _walk(base: Path, token: str, rep: ScanReport, prefix: str = "", exclude: list[Path] | None = None):
+def _walk(
+    base: Path,
+    token: str,
+    rep: ScanReport,
+    prefix: str = "",
+    exclude: Sequence[Path] | None = None,
+    exclude_patterns: Sequence[str] = (),
+):
     exclude = exclude or []
     try:
         entries = sorted(os.scandir(base), key=lambda d: d.name)
@@ -265,15 +282,15 @@ def _walk(base: Path, token: str, rep: ScanReport, prefix: str = "", exclude: li
         if is_junk(name):
             rep.ignored += 1
             continue
-        if exclude and is_excluded(d.path, exclude):
+        rel = f"{prefix}/{name}" if prefix else name
+        if (exclude or exclude_patterns) and is_excluded(d.path, exclude, exclude_patterns, rel=rel):
             rep.excluded += 1  # never walked or read
             continue
-        rel = f"{prefix}/{name}" if prefix else name
         if d.is_symlink() or d.is_junction():
             rep.links.append((token, rel))
             continue
         if d.is_dir(follow_symlinks=False):
-            yield from _walk(Path(d.path), token, rep, rel, exclude)
+            yield from _walk(Path(d.path), token, rep, rel, exclude, exclude_patterns)
             continue
         if name.lower().endswith(".tmp") or OUR_TMP.fullmatch(name):
             rep.tmp_files.append((token, rel))
@@ -313,12 +330,12 @@ def scan(cfg: MachineConfig, *, classify: bool = True) -> ScanReport:
     inv_path = root / "private" / "inventory.json"
     old = Inventory.load_or_empty(inv_path)
     owners = root_owners(root)
-    rep = ScanReport(inventory=Inventory(), owners=owners, excludes=len(cfg.exclude))
+    rep = ScanReport(inventory=Inventory(), owners=owners, excludes=len(cfg.exclude) + len(cfg.exclude_patterns))
     rep.not_mounted = sorted(set(owners) - set(cfg.raw_roots))
 
     def loc_excluded(loc: tuple[str, str]) -> bool:
         base = cfg.raw_roots.get(loc[0])
-        return base is not None and is_excluded(base / loc[1], cfg.exclude)
+        return base is not None and is_excluded(base / loc[1], cfg.exclude, cfg.exclude_patterns, rel=loc[1])
 
     found: dict[str, list[Hit]] = {}
     for token, base in sorted(cfg.raw_roots.items()):
@@ -326,7 +343,7 @@ def scan(cfg: MachineConfig, *, classify: bool = True) -> ScanReport:
             rep.unavailable.append(token)
             continue
         rep.scanned.append(token)
-        for rel, path in _walk(base, token, rep, exclude=cfg.exclude):
+        for rel, path in _walk(base, token, rep, exclude=cfg.exclude, exclude_patterns=cfg.exclude_patterns):
             try:
                 sha = sha256_file(path)
                 size = path.stat().st_size
@@ -342,7 +359,7 @@ def scan(cfg: MachineConfig, *, classify: bool = True) -> ScanReport:
     excluded_only: dict[str, Entry] = {}
     for doc_id, e in old.entries.items():
         previous[doc_id] = ((e.root, e.path), e.missing)
-        if cfg.exclude:
+        if cfg.exclude or cfg.exclude_patterns:
             kept = [loc for loc in e.locations if not loc_excluded(loc)]
             if not kept:
                 # Excluded, not missing: it leaves the inventory, unless the same file turns up elsewhere.
@@ -462,6 +479,91 @@ def locate(cfg: MachineConfig, e: Entry) -> Path | None:
     return None
 
 
+def folder_of(rel_path: str) -> str:
+    parent = PurePosixPath(rel_key(rel_path)).parent.as_posix()
+    return "(top folder)" if parent in ("", ".") else parent
+
+
+def folder_summary(inv: Inventory, owners: dict[str, list[str]]) -> list[dict]:
+    """Group active (non-missing) entries by (root, folder) with document and web-asset counts."""
+    groups: dict[tuple[str, str], dict] = {}
+    for e in inv.entries.values():
+        if e.missing:
+            continue
+        folder = folder_of(e.path)
+        key = (e.root, folder)
+        g = groups.get(key)
+        if g is None:
+            g = groups[key] = {
+                "root": e.root,
+                "folder": folder,
+                "total": 0,
+                "pdf_image": 0,
+                "markdown_text": 0,
+                "tabular": 0,
+                "web_assets": 0,
+                "other_docs": 0,
+                "problems": 0,
+                "profiles": set(),
+            }
+        g["total"] += 1
+        if e.kind in PAGE_FILE_KINDS:
+            g["pdf_image"] += 1
+        elif e.kind == TEXT:
+            g["markdown_text"] += 1
+        elif e.kind == TABULAR:
+            g["tabular"] += 1
+        elif is_web_asset(e.kind, e.format):
+            g["web_assets"] += 1
+        else:
+            g["other_docs"] += 1
+        if e.problem:
+            g["problems"] += 1
+        prof = profile_of(e, owners)
+        if prof:
+            g["profiles"].add(prof)
+    out = []
+    for (_, _), g in sorted(groups.items(), key=lambda kv: (kv[0][0], "" if kv[0][1] == "(top folder)" else kv[0][1])):
+        g["profiles"] = sorted(g["profiles"])
+        out.append(g)
+    return out
+
+
+def forget_missing(
+    data_root: Path,
+    *,
+    root_token: str = "",
+    folder: str = "",
+    doc_ids: list[str] | None = None,
+    all_missing: bool = False,
+) -> int:
+    """Remove ONLY missing=True entries matching the selector from private/inventory.json."""
+    path = data_root / "private" / "inventory.json"
+    inv = Inventory.load_or_empty(path)
+    if not inv.entries:
+        return 0
+    wanted_ids = set(doc_ids) if doc_ids is not None else None
+    norm_folder = "(top folder)" if folder == "." else folder
+    to_remove: list[str] = []
+    for doc_id, e in inv.entries.items():
+        if not e.missing:
+            continue
+        if all_missing:
+            to_remove.append(doc_id)
+        elif wanted_ids is not None:
+            if doc_id in wanted_ids:
+                to_remove.append(doc_id)
+        elif root_token and e.root == root_token:
+            if not norm_folder or folder_of(e.path) == norm_folder:
+                to_remove.append(doc_id)
+    if not to_remove:
+        return 0
+    for doc_id in to_remove:
+        del inv.entries[doc_id]
+    atomic_write_text(path, inv.to_json())
+    return len(to_remove)
+
+
 def assign_profiles(data_root: Path, choices: dict[str, str | None]) -> int:
     """The page's action: set (or clear, with None) the profile of documents in mixed raw roots."""
     path = data_root / "private" / "inventory.json"
@@ -540,7 +642,10 @@ def totals(inv: Inventory, owners: dict[str, list[str]]) -> dict[str, Totals]:
 
 
 def needs_profile(inv: Inventory, owners: dict[str, list[str]]) -> list[Entry]:
-    return [e for e in inv.entries.values() if not e.missing and profile_of(e, owners) is None]
+    return [
+        e for e in inv.entries.values()
+        if not e.missing and not is_web_asset(e.kind, e.format) and profile_of(e, owners) is None
+    ]
 
 
 def kinds_brief(e: Entry) -> str:
