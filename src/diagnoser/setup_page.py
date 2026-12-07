@@ -858,23 +858,27 @@ def run_rebuild_action(state: Any, cfg: MachineConfig) -> str:
     )
 
 
-def run_extract_action(state: Any, cfg: MachineConfig, transcriber=None) -> str:
+def run_extract_action(state: Any, cfg: MachineConfig, transcriber=None, *, text_as_note: bool = False) -> str:
     """Extract all pending documents and return plain-English counts."""
     gates.check_encryption(state.ctx, cfg, what="Extract new files")
+    preview = preview_extract(cfg)
+    needs_gemini = preview.ready_pdf > 0 or (preview.ready_text > 0 and not text_as_note)
     if transcriber is None:
-        if getattr(state, "mode", "real") == "fixtures":
+        if getattr(state, "mode", "real") == "fixtures" and not (text_as_note and preview.ready_pdf == 0 and preview.ready_text > 0):
             raise UserError(
                 "Demo mode never calls the live Gemini API or reads your real password vault. "
                 "Start Diagnoser normally when you're ready to extract your own files."
             )
-        tr = cli.make_transcriber()
+        tr = cli.make_transcriber() if needs_gemini else None
     else:
         tr = transcriber
+    extra = {"text_as_note": True} if text_as_note else {}
     rep = extract.run_extract(
         cfg,
         tr,
         None,
         on_error=lambda exc: log_exception(state.ctx.logs_dir, exc),
+        **extra,
     )
     if rep.problems:
         _write_action_log(state.ctx.logs_dir, "extract", "\n".join(rep.problems))
