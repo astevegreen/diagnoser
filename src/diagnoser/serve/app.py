@@ -48,6 +48,7 @@ from datetime import datetime, timezone
 from functools import lru_cache
 from pathlib import Path
 from typing import Callable
+from urllib.parse import urlsplit
 
 from fastapi import FastAPI, Request
 from fastapi.responses import HTMLResponse, PlainTextResponse, RedirectResponse, Response
@@ -61,8 +62,27 @@ from diagnoser.layout import DOC_ID, PROFILE, check_layout
 from diagnoser.place import place
 
 COOKIE = "diagnoser_session"
+PROFILE_COOKIE = "diagnoser_profile"
 TOKEN_TTL_SECONDS = 60
 IDLE_MINUTES = 240
+
+PROFILE_SCOPED_PATHS = frozenset({
+    "/issues",
+    "/medications",
+    "/trends",
+    "/duplicates",
+    "/possibilities",
+    "/briefs",
+    "/garmin",
+    "/phone",
+})
+
+NAV_GROUPS = (
+    ("Home", (("/", "Home"),)),
+    ("Records", (("/review", "Review"), ("/trends", "Trends"), ("/duplicates", "Duplicates"), ("/spot-check", "Spot-check"), ("/inventory", "Inventory"))),
+    ("Health", (("/issues", "Issues"), ("/medications", "Medications"), ("/garmin", "Garmin"), ("/possibilities", "Possibilities"), ("/briefs", "Briefs"))),
+    ("Settings", (("/setup", "Setup"), ("/mappings", "LOINC map"), ("/sources", "Source map"), ("/phone", "Phone queue"), ("/share-check", "Share check"))),
+)
 
 HERE = Path(__file__).parent
 _env = Environment(loader=FileSystemLoader(HERE / "templates"), autoescape=select_autoescape(["html"]))
@@ -253,7 +273,138 @@ class ServeState:
 
 
 def _render(name: str, status: int = 200, *, headers: dict[str, str] | None = None, **ctx) -> HTMLResponse:
+    ctx.setdefault("nav", None)
     return HTMLResponse(_env.get_template(name).render(**ctx), status_code=status, headers=headers)
+
+
+def _set_profile_cookie(response: Response, token: str) -> None:
+    response.set_cookie(PROFILE_COOKIE, token, httponly=True, samesite="strict", path="/")
+
+
+def _resolve_profile(request: Request | None, valid_tokens: list[str], explicit: str = "") -> str:
+    if explicit and explicit in valid_tokens:
+        return explicit
+    if request is not None:
+        cookie = request.cookies.get(PROFILE_COOKIE)
+        if cookie and cookie in valid_tokens:
+            return cookie
+    return valid_tokens[0] if valid_tokens else ""
+
+
+def _nav_item_active(req_path: str, item_path: str) -> bool:
+    if item_path == "/":
+        return req_path == "/"
+    return req_path == item_path or req_path.startswith(item_path + "/")
+
+
+_POST_ONLY_PREFIXES = (
+    ("/issues/", "/issues"),
+    ("/medications/", "/medications"),
+    ("/phone/", "/phone"),
+    ("/trends/", "/trends"),
+    ("/duplicates/", "/duplicates"),
+    ("/possibilities/", "/possibilities"),
+    ("/spot-check/", "/spot-check"),
+    ("/settings/", "/"),
+    ("/inventory/", "/inventory"),
+    ("/profile/", "/"),
+)
+_SETUP_POST_ONLY = frozenset({
+    "/setup/identities",
+    "/setup/profiles",
+    "/setup/gemini-key",
+    "/setup/run/inventory",
+    "/setup/run/import",
+    "/setup/run/rebuild",
+})
+
+
+def _canonical_get_path(path: str) -> str:
+    if path in _SETUP_POST_ONLY:
+        return "/setup"
+    if path.startswith("/review/") and (path.endswith("/dismiss") or path.endswith("/reopen")):
+        return "/review"
+    for prefix, target in _POST_ONLY_PREFIXES:
+        if path.startswith(prefix):
+            return target
+    return path
+
+
+def _safe_switch_target(raw_next: str, profile: str) -> str:
+    if not raw_next or any(ord(c) < 32 or ord(c) == 127 for c in raw_next):
+        return "/"
+    if not raw_next.startswith("/") or raw_next.startswith("//") or raw_next.startswith("/\\"):
+        return "/"
+    parsed = urlsplit(raw_next)
+    if parsed.scheme or parsed.netloc:
+        return "/"
+    path = parsed.path or "/"
+    if not path.startswith("/") or path.startswith("//") or path.startswith("/\\"):
+        return "/"
+    path = _canonical_get_path(path)
+    if path.startswith("/review/"):
+        return "/review"
+    if path.startswith("/briefs/"):
+        return f"/briefs?profile={profile}"
+    if path in PROFILE_SCOPED_PATHS:
+        return f"{path}?profile={profile}"
+    return path
+
+
+def build_nav_context(
+    state: ServeState,
+    request: Request | None,
+    cfg: MachineConfig | None = None,
+    active_profile: str = "",
+) -> dict:
+    try:
+        if cfg is None:
+            cfg = _load(state)
+        profiles_list = _profiles(cfg.data_root) if cfg is not None and cfg.data_root else []
+    except (ConfigError, OSError, tomllib.TOMLDecodeError, ValueError, AttributeError):
+        profiles_list = []
+
+    tokens = [t for t, _ in profiles_list]
+    if active_profile and active_profile in tokens:
+        resolved = active_profile
+    else:
+        resolved = _resolve_profile(request, tokens)
+
+    profiles_meta = [
+        {
+            "token": tok,
+            "display_name": name or tok,
+            "slot": idx % 4,
+            "active": tok == resolved,
+        }
+        for idx, (tok, name) in enumerate(profiles_list)
+    ]
+    active_obj = next((p for p in profiles_meta if p["active"]), None)
+    req_path = request.url.path if request is not None else "/"
+    nav_path = _canonical_get_path(req_path)
+    if nav_path in PROFILE_SCOPED_PATHS and active_obj is not None:
+        current_path = f"{nav_path}?profile={active_obj['token']}"
+    else:
+        current_path = nav_path
+
+    nav_groups = []
+    for group_label, items in NAV_GROUPS:
+        group_items = []
+        for path, label in items:
+            href = f"{path}?profile={active_obj['token']}" if (path in PROFILE_SCOPED_PATHS and active_obj is not None) else path
+            group_items.append({
+                "label": label,
+                "href": href,
+                "active": _nav_item_active(req_path, path),
+            })
+        nav_groups.append({"label": group_label, "items": group_items})
+
+    return {
+        "current_path": current_path,
+        "profiles_meta": profiles_meta,
+        "active_profile": active_obj,
+        "nav_groups": nav_groups,
+    }
 
 
 def _profiles(root: Path | None) -> list[tuple[str, str]]:
@@ -390,7 +541,7 @@ def create_app(state: ServeState) -> FastAPI:
                 return PlainTextResponse("Wrong origin.", status_code=403)
         open_path = request.url.path in ("/_auth", "/_reopen")
         if state.needs_auth and not open_path and not state.valid_session(request.cookies.get(COOKIE)):
-            return _render("closed.html", 403, title="Sign-in needed", text=(
+            return _render("closed.html", 403, nav=None, title="Sign-in needed", text=(
                 "Open Diagnoser from its desktop shortcut. This window has no valid session."
             ))
         # Only an accepted request keeps the server alive; the two open paths are accepted by their own handlers.
@@ -407,7 +558,7 @@ def create_app(state: ServeState) -> FastAPI:
             response = await checked(request, call_next)
         except Exception as exc:  # left alone, uvicorn would print the traceback and answer without the headers below
             state.log(exc)
-            response = _render("closed.html", 500, title="Something went wrong", text=(
+            response = _render("closed.html", 500, nav=None, title="Something went wrong", text=(
                 f"This page couldn't be shown. For the details, look for the newest error file in {_logs_hint(state)}."
             ))
         response.headers.setdefault("Referrer-Policy", "same-origin")
@@ -432,12 +583,12 @@ def create_app(state: ServeState) -> FastAPI:
     @app.exception_handler(UserError)
     async def owner_can_fix(request: Request, exc: UserError):
         """A file the owner keeps by hand is malformed, and the route had nothing to show without it. The text is safe to show."""
-        return _render("closed.html", 422, title="This page can't be shown", text=f"{exc}.")
+        return _render("closed.html", 422, nav=None, title="This page can't be shown", text=f"{exc}.")
 
     @app.exception_handler(sqlite3.DatabaseError)
     async def cache_unreadable(request: Request, exc: sqlite3.DatabaseError):
         state.log(exc)
-        return _render("closed.html", 503, title="The cache can't be read", text=(
+        return _render("closed.html", 503, nav=None, title="The cache can't be read", text=(
             "Run `uv run diagnoser rebuild` in a terminal, then reload this page. It makes a new cache from your files. "
             f"If this comes back after that, look for the newest error file in {_logs_hint(state)}."
         ))
@@ -450,7 +601,7 @@ def create_app(state: ServeState) -> FastAPI:
         elif state.valid_session(request.cookies.get(COOKIE)):
             response = RedirectResponse("/", status_code=302)
         else:
-            response = _render("closed.html", 403, title="Link expired", text=(
+            response = _render("closed.html", 403, nav=None, title="Link expired", text=(
                 "This link works once, within a minute. Open Diagnoser from its desktop shortcut again."
             ))
         response.headers["Referrer-Policy"] = "no-referrer"
@@ -465,19 +616,44 @@ def create_app(state: ServeState) -> FastAPI:
     async def quit_():
         if state.shutdown is not None:
             threading.Timer(0.2, state.shutdown).start()
-        return _render("closed.html", title="Stopped", text="Diagnoser has stopped. You can close this window.")
+        return _render("closed.html", nav=None, title="Stopped", text="Diagnoser has stopped. You can close this window.")
+
+    @app.post("/profile/switch")
+    async def switch_profile(request: Request):
+        form = await request.form()
+        profile = str(form.get("profile") or "")
+        raw_next = str(form.get("next") or "/")
+        cfg = _load(state)
+        tokens = [t for t, _ in _profiles(cfg.data_root)] if cfg is not None and cfg.data_root else []
+        if profile not in tokens:
+            return RedirectResponse("/", status_code=303)
+        target = _safe_switch_target(raw_next, profile)
+        resp = RedirectResponse(target, status_code=303)
+        _set_profile_cookie(resp, profile)
+        return resp
 
     @app.get("/")
-    async def index(msg: str = ""):
+    async def index(request: Request, msg: str = "", profile: str = ""):
         from diagnoser import genome
 
         model = page_model(state)
         cfg = model.get("cfg")
+        tokens = [t for t, _ in model["profiles"]]
+        active = _resolve_profile(request, tokens, profile)
         try:
             samples = genome.samples(cfg.data_root) if cfg is not None and cfg.data_root else {}
         except (OSError, ValueError, AttributeError):
             samples = {}
-        return _render("index.html", message=MESSAGES.get(msg), genome_samples=samples, **model)
+        resp = _render(
+            "index.html",
+            message=MESSAGES.get(msg),
+            genome_samples=samples,
+            nav=build_nav_context(state, request, cfg, active),
+            **model,
+        )
+        if profile and profile in tokens:
+            _set_profile_cookie(resp, profile)
+        return resp
 
     @app.post("/settings/profile")
     async def save_profile_settings(request: Request):
@@ -492,7 +668,7 @@ def create_app(state: ServeState) -> FastAPI:
         try:
             genome.set_sample(cfg.data_root, profile, sample)
         except UserError as exc:
-            return _render("closed.html", 422, title="Not saved", text=f"{exc}.")
+            return _render("closed.html", 422, nav=None, title="Not saved", text=f"{exc}.")
         return RedirectResponse("/?msg=profile_saved", status_code=303)
 
     @app.post("/settings/agent-data")
@@ -521,12 +697,12 @@ def create_app(state: ServeState) -> FastAPI:
         return RedirectResponse("/?msg=revoked", status_code=303)
 
     @app.get("/inventory")
-    async def inventory_page(msg: str = ""):
+    async def inventory_page(request: Request, msg: str = ""):
         cfg = _load(state)
         model = {"mode": state.mode, "cfg": cfg, "inv": None}
         if cfg is not None and cfg.data_root:
             model["inv"] = inventory_model(cfg)
-        return _render("inventory.html", message=MESSAGES.get(msg), **model)
+        return _render("inventory.html", message=MESSAGES.get(msg), nav=build_nav_context(state, request, cfg), **model)
 
     @app.post("/inventory/assign")
     async def assign_profiles(request: Request):
@@ -548,7 +724,7 @@ def create_app(state: ServeState) -> FastAPI:
         return RedirectResponse(f"/inventory?msg={'assigned' if changed else 'unchanged'}", status_code=303)
 
     @app.get("/review")
-    async def review_queue_page(msg: str = ""):
+    async def review_queue_page(request: Request, msg: str = ""):
         from diagnoser import review
 
         cfg = _load(state)
@@ -559,6 +735,7 @@ def create_app(state: ServeState) -> FastAPI:
             else {"verified": 0, "waiting": 0, "total": 0, "skipped": 0}
         )
         notice = state.pop_rebuild_notice()
+        nav = build_nav_context(state, request, cfg)
         if items:
             return _render(
                 "review_queue.html",
@@ -569,6 +746,7 @@ def create_app(state: ServeState) -> FastAPI:
                 message=MESSAGES.get(msg),
                 rebuild_notice=notice,
                 error=None,
+                nav=nav,
             )
         return _render(
             "review_done.html",
@@ -578,6 +756,7 @@ def create_app(state: ServeState) -> FastAPI:
             message=MESSAGES.get(msg),
             rebuild_notice=notice,
             error=None,
+            nav=nav,
         )
 
     @app.get("/review/next")
@@ -592,7 +771,7 @@ def create_app(state: ServeState) -> FastAPI:
         return RedirectResponse(f"/review{suffix}", status_code=303)
 
     @app.get("/review/{profile}/{doc_id}")
-    async def review_doc(profile: str, doc_id: str, msg: str = ""):
+    async def review_doc(request: Request, profile: str, doc_id: str, msg: str = ""):
         from diagnoser import review
 
         cfg = _load(state)
@@ -610,6 +789,7 @@ def create_app(state: ServeState) -> FastAPI:
             rebuild_notice=state.pop_rebuild_notice(),
             error=None,
             lock=lock,
+            nav=build_nav_context(state, request, cfg, profile),
             **model,
         )
 
@@ -650,7 +830,16 @@ def create_app(state: ServeState) -> FastAPI:
             except UserError:
                 reason += ". The staging file couldn't be read: what you typed is only in the fields below, so keep this page open until a save works"
                 model = review.fallback_screen(profile, doc_id, form)
-            return _render("review.html", 422, mode=state.mode, message=None, error=reason, lock=None, **model)
+            return _render(
+                "review.html",
+                422,
+                mode=state.mode,
+                message=None,
+                error=reason,
+                lock=None,
+                nav=build_nav_context(state, request, cfg, profile),
+                **model,
+            )
         return RedirectResponse(f"/review/{profile}/{doc_id}?msg=draft", status_code=303)
 
     @app.post("/review/{profile}/{doc_id}/dismiss")
@@ -681,6 +870,7 @@ def create_app(state: ServeState) -> FastAPI:
                 message=None,
                 rebuild_notice=None,
                 error=reason,
+                nav=build_nav_context(state, request, cfg, profile),
             )
         _auto_rebuild(state, cfg)
         return RedirectResponse("/review?msg=dismissed", status_code=303)
@@ -704,7 +894,7 @@ def create_app(state: ServeState) -> FastAPI:
         return RedirectResponse(f"/review/{profile}/{doc_id}?msg=reopened", status_code=303)
 
     @app.get("/review/{profile}/{doc_id}/rows")
-    async def review_rows(profile: str, doc_id: str, msg: str = ""):
+    async def review_rows(request: Request, profile: str, doc_id: str, msg: str = ""):
         from diagnoser import rowdrop
 
         cfg = _load(state)
@@ -714,7 +904,14 @@ def create_app(state: ServeState) -> FastAPI:
             model = None
         if model is None:
             return RedirectResponse("/trends", status_code=303)
-        return _render("review_rows.html", mode=state.mode, message=MESSAGES.get(msg), error=None, **model)
+        return _render(
+            "review_rows.html",
+            mode=state.mode,
+            message=MESSAGES.get(msg),
+            error=None,
+            nav=build_nav_context(state, request, cfg, profile),
+            **model,
+        )
 
     @app.post("/review/{profile}/{doc_id}/rows")
     async def review_rows_save(profile: str, doc_id: str, request: Request):
@@ -733,7 +930,15 @@ def create_app(state: ServeState) -> FastAPI:
                 model = rowdrop.page_model(cfg.data_root, profile, doc_id)
             except UserError:
                 return RedirectResponse("/trends", status_code=303)
-            return _render("review_rows.html", 422, mode=state.mode, message=None, error=reason, **model)
+            return _render(
+                "review_rows.html",
+                422,
+                mode=state.mode,
+                message=None,
+                error=reason,
+                nav=build_nav_context(state, request, cfg, profile),
+                **model,
+            )
         # As every other write to a verified document, and only once the drop succeeded: a failed one leaves no lock.
         verifylock.hold(cfg.data_root, cfg.machine_id)
         return RedirectResponse(f"/review/{profile}/{doc_id}/rows?msg={msg}", status_code=303)
@@ -754,7 +959,7 @@ def create_app(state: ServeState) -> FastAPI:
             return PlainTextResponse("This page can't be shown: its file couldn't be read.", status_code=404)
         return Response(png, media_type="image/png")
 
-    def _trends_model(profile: str) -> dict:
+    def _trends_model(request: Request | None, profile: str) -> dict:
         from diagnoser import followups, trends
 
         conn = trends.open_cache(state.ctx.cache_db)
@@ -763,7 +968,7 @@ def create_app(state: ServeState) -> FastAPI:
         cfg = _load(state)
         try:
             tokens = trends.profiles(conn)
-            chosen = profile if profile in tokens else (tokens[0] if tokens else "")
+            chosen = _resolve_profile(request, tokens, profile)
             model = {"tests": [], "timeline": [], "follow_ups": []}
             if chosen:
                 closed = followups.closed_in_files(cfg.data_root, chosen, conn) if cfg is not None and cfg.data_root else set()
@@ -774,8 +979,20 @@ def create_app(state: ServeState) -> FastAPI:
         return {"cache": True, "profiles": tokens, "profile": chosen, **model}
 
     @app.get("/trends")
-    async def trends_page(profile: str = "", msg: str = ""):
-        return _render("trends.html", mode=state.mode, message=MESSAGES.get(msg), error=None, **_trends_model(profile))
+    async def trends_page(request: Request, profile: str = "", msg: str = ""):
+        model = _trends_model(request, profile)
+        cfg = _load(state)
+        resp = _render(
+            "trends.html",
+            mode=state.mode,
+            message=MESSAGES.get(msg),
+            error=None,
+            nav=build_nav_context(state, request, cfg, model.get("profile", "")),
+            **model,
+        )
+        if profile and profile in model.get("profiles", []):
+            _set_profile_cookie(resp, profile)
+        return resp
 
     @app.post("/trends/{profile}/follow-up")
     async def follow_up_close(profile: str, request: Request):
@@ -796,7 +1013,16 @@ def create_app(state: ServeState) -> FastAPI:
             # An OSError's text can hold a path, so it gets a fixed message.
             reason = str(exc) if isinstance(exc, UserError) else "the event file couldn't be written; try again"
             conn.close()
-            return _render("trends.html", 422, mode=state.mode, message=None, error=reason, **_trends_model(profile))
+            model = _trends_model(request, profile)
+            return _render(
+                "trends.html",
+                422,
+                mode=state.mode,
+                message=None,
+                error=reason,
+                nav=build_nav_context(state, request, cfg, model.get("profile", profile)),
+                **model,
+            )
         finally:
             conn.close()
         return RedirectResponse(f"/trends?profile={profile}&msg=fu_closed#follow-ups", status_code=303)
@@ -826,7 +1052,7 @@ def create_app(state: ServeState) -> FastAPI:
             return PlainTextResponse("This chart can't be shown: it didn't pass the page's script check.", status_code=422)
         return HTMLResponse(html, headers={"Content-Security-Policy": csp})
 
-    def _duplicates_model(profile: str) -> dict:
+    def _duplicates_model(request: Request | None, profile: str) -> dict:
         from diagnoser import dedup, trends
 
         conn = trends.open_cache(state.ctx.cache_db)
@@ -834,15 +1060,27 @@ def create_app(state: ServeState) -> FastAPI:
             return {"cache": False}
         try:
             tokens = trends.profiles(conn)
-            chosen = profile if profile in tokens else (tokens[0] if tokens else "")
+            chosen = _resolve_profile(request, tokens, profile)
             model = dedup.page_model(conn, chosen) if chosen else {"groups": [], "near": []}
         finally:
             conn.close()
         return {"cache": True, "profiles": tokens, "profile": chosen, **model}
 
     @app.get("/duplicates")
-    async def duplicates_page(profile: str = "", msg: str = ""):
-        return _render("duplicates.html", mode=state.mode, message=MESSAGES.get(msg), error=None, **_duplicates_model(profile))
+    async def duplicates_page(request: Request, profile: str = "", msg: str = ""):
+        model = _duplicates_model(request, profile)
+        cfg = _load(state)
+        resp = _render(
+            "duplicates.html",
+            mode=state.mode,
+            message=MESSAGES.get(msg),
+            error=None,
+            nav=build_nav_context(state, request, cfg, model.get("profile", "")),
+            **model,
+        )
+        if profile and profile in model.get("profiles", []):
+            _set_profile_cookie(resp, profile)
+        return resp
 
     @app.post("/duplicates/{profile}")
     async def duplicates_save(profile: str, request: Request):
@@ -863,7 +1101,16 @@ def create_app(state: ServeState) -> FastAPI:
         except (UserError, OSError) as exc:
             # An OSError's text can hold a path, so it gets a fixed message.
             reason = str(exc) if isinstance(exc, UserError) else "the event file couldn't be written; try again"
-            return _render("duplicates.html", 422, mode=state.mode, message=None, error=reason, **_duplicates_model(profile))
+            model = _duplicates_model(request, profile)
+            return _render(
+                "duplicates.html",
+                422,
+                mode=state.mode,
+                message=None,
+                error=reason,
+                nav=build_nav_context(state, request, cfg, model.get("profile", profile)),
+                **model,
+            )
         finally:
             conn.close()
         return RedirectResponse(f"/duplicates?profile={profile}&msg=dedup", status_code=303)
@@ -892,10 +1139,17 @@ def create_app(state: ServeState) -> FastAPI:
         }
 
     @app.get("/sources")
-    async def sources_page(msg: str = ""):
+    async def sources_page(request: Request, msg: str = ""):
         cfg = _load(state)
         model = _sources_model(cfg) if cfg is not None and cfg.data_root else None
-        return _render("sources.html", mode=state.mode, message=MESSAGES.get(msg), error=None, model=model)
+        return _render(
+            "sources.html",
+            mode=state.mode,
+            message=MESSAGES.get(msg),
+            error=None,
+            model=model,
+            nav=build_nav_context(state, request, cfg),
+        )
 
     @app.post("/sources")
     async def sources_save(request: Request):
@@ -911,13 +1165,28 @@ def create_app(state: ServeState) -> FastAPI:
             return RedirectResponse(f"/sources?msg=source_{res}", status_code=303)
         except (UserError, OSError) as exc:
             reason = str(exc) if isinstance(exc, UserError) else "a file couldn't be written; try again"
-            return _render("sources.html", 422, mode=state.mode, message=None, error=reason, model=_sources_model(cfg))
+            return _render(
+                "sources.html",
+                422,
+                mode=state.mode,
+                message=None,
+                error=reason,
+                model=_sources_model(cfg),
+                nav=build_nav_context(state, request, cfg),
+            )
 
     @app.get("/mappings")
-    async def mappings_page(msg: str = ""):
+    async def mappings_page(request: Request, msg: str = ""):
         cfg = _load(state)
         model = _mappings_model(cfg) if cfg is not None and cfg.data_root else None
-        return _render("mappings.html", mode=state.mode, message=MESSAGES.get(msg), error=None, model=model)
+        return _render(
+            "mappings.html",
+            mode=state.mode,
+            message=MESSAGES.get(msg),
+            error=None,
+            model=model,
+            nav=build_nav_context(state, request, cfg),
+        )
 
     @app.post("/mappings")
     async def mappings_save(request: Request):
@@ -938,23 +1207,32 @@ def create_app(state: ServeState) -> FastAPI:
         except (UserError, OSError) as exc:
             # An OSError's text can hold a path, so it gets a fixed message.
             reason = str(exc) if isinstance(exc, UserError) else "a file couldn't be written; try again"
-            return _render("mappings.html", 422, mode=state.mode, message=None, error=reason, model=_mappings_model(cfg))
+            return _render(
+                "mappings.html",
+                422,
+                mode=state.mode,
+                message=None,
+                error=reason,
+                model=_mappings_model(cfg),
+                nav=build_nav_context(state, request, cfg),
+            )
         return RedirectResponse("/mappings", status_code=303)
 
-    def _medications_model(cfg, profile: str) -> dict:
+    def _medications_model(request: Request | None, cfg, profile: str) -> dict:
         from diagnoser import medications
 
         tokens = [t for t, _ in _profiles(cfg.data_root if cfg else None)]
-        chosen = profile if profile in tokens else (tokens[0] if tokens else "")
+        chosen = _resolve_profile(request, tokens, profile)
         model = medications.page_model(cfg.data_root, chosen, cache_db=state.ctx.cache_db) if chosen else {}
         return {"profiles": tokens, "profile": chosen, **model}
 
     @app.get("/medications")
-    async def medications_page(profile: str = "", msg: str = ""):
+    async def medications_page(request: Request, profile: str = "", msg: str = ""):
         cfg = _load(state)
         if cfg is None or not cfg.data_root:
             return RedirectResponse("/", status_code=303)
-        return _render(
+        model = _medications_model(request, cfg, profile)
+        resp = _render(
             "medications.html",
             headers={"Content-Security-Policy": SCRIPT_CSP},
             mode=state.mode,
@@ -962,8 +1240,12 @@ def create_app(state: ServeState) -> FastAPI:
             rebuild_notice=state.pop_rebuild_notice(),
             error=None,
             enhance_sri=_enhance_integrity(),
-            **_medications_model(cfg, profile),
+            nav=build_nav_context(state, request, cfg, model.get("profile", "")),
+            **model,
         )
+        if profile and profile in model.get("profiles", []):
+            _set_profile_cookie(resp, profile)
+        return resp
 
     @app.post("/medications/{profile}")
     async def medications_save(profile: str, request: Request):
@@ -980,6 +1262,7 @@ def create_app(state: ServeState) -> FastAPI:
         except (UserError, OSError) as exc:
             # An OSError's text can hold a path, so it gets a fixed message.
             reason = str(exc) if isinstance(exc, UserError) else "the event file couldn't be written; try again"
+            model = _medications_model(request, cfg, profile)
             return _render(
                 "medications.html",
                 422,
@@ -988,25 +1271,27 @@ def create_app(state: ServeState) -> FastAPI:
                 message=None,
                 error=reason,
                 enhance_sri=_enhance_integrity(),
-                **_medications_model(cfg, profile),
+                nav=build_nav_context(state, request, cfg, model.get("profile", profile)),
+                **model,
             )
         _auto_rebuild(state, cfg)
         return RedirectResponse(f"/medications?profile={profile}&msg={msg}", status_code=303)
 
-    def _issues_model(cfg, profile: str) -> dict:
+    def _issues_model(request: Request | None, cfg, profile: str) -> dict:
         from diagnoser import issues
 
         tokens = [t for t, _ in _profiles(cfg.data_root if cfg else None)]
-        chosen = profile if profile in tokens else (tokens[0] if tokens else "")
+        chosen = _resolve_profile(request, tokens, profile)
         model = issues.page_model(cfg.data_root, chosen) if chosen else {}
         return {"profiles": tokens, "profile": chosen, **model}
 
     @app.get("/issues")
-    async def issues_page(profile: str = "", msg: str = ""):
+    async def issues_page(request: Request, profile: str = "", msg: str = ""):
         cfg = _load(state)
         if cfg is None or not cfg.data_root:
             return RedirectResponse("/", status_code=303)
-        return _render(
+        model = _issues_model(request, cfg, profile)
+        resp = _render(
             "issues.html",
             headers={"Content-Security-Policy": SCRIPT_CSP},
             mode=state.mode,
@@ -1014,8 +1299,12 @@ def create_app(state: ServeState) -> FastAPI:
             rebuild_notice=state.pop_rebuild_notice(),
             error=None,
             enhance_sri=_enhance_integrity(),
-            **_issues_model(cfg, profile),
+            nav=build_nav_context(state, request, cfg, model.get("profile", "")),
+            **model,
         )
+        if profile and profile in model.get("profiles", []):
+            _set_profile_cookie(resp, profile)
+        return resp
 
     @app.post("/issues/{profile}")
     async def issues_save(profile: str, request: Request):
@@ -1030,6 +1319,7 @@ def create_app(state: ServeState) -> FastAPI:
         except (UserError, OSError) as exc:
             # An OSError's text can hold a path, so it gets a fixed message.
             reason = str(exc) if isinstance(exc, UserError) else "the event file couldn't be written; try again"
+            model = _issues_model(request, cfg, profile)
             return _render(
                 "issues.html",
                 422,
@@ -1038,25 +1328,37 @@ def create_app(state: ServeState) -> FastAPI:
                 message=None,
                 error=reason,
                 enhance_sri=_enhance_integrity(),
-                **_issues_model(cfg, profile),
+                nav=build_nav_context(state, request, cfg, model.get("profile", profile)),
+                **model,
             )
         if msg != "unchanged":
             _auto_rebuild(state, cfg)
         return RedirectResponse(f"/issues?profile={profile}&msg={msg}", status_code=303)
 
-    def _phone_model(cfg, profile: str) -> dict:
+    def _phone_model(request: Request | None, cfg, profile: str) -> dict:
         from diagnoser import phone_queue
 
         tokens = [t for t, _ in _profiles(cfg.data_root)]
-        chosen = profile if profile in tokens else (tokens[0] if tokens else "")
+        chosen = _resolve_profile(request, tokens, profile)
         return {"profiles": tokens, "profile": chosen, **(phone_queue.page_model(cfg.data_root, chosen) if chosen else {})}
 
     @app.get("/phone")
-    async def phone_page(profile: str = "", msg: str = ""):
+    async def phone_page(request: Request, profile: str = "", msg: str = ""):
         cfg = _load(state)
         if cfg is None or not cfg.data_root:
             return RedirectResponse("/", status_code=303)
-        return _render("phone.html", mode=state.mode, message=MESSAGES.get(msg), error=None, **_phone_model(cfg, profile))
+        model = _phone_model(request, cfg, profile)
+        resp = _render(
+            "phone.html",
+            mode=state.mode,
+            message=MESSAGES.get(msg),
+            error=None,
+            nav=build_nav_context(state, request, cfg, model.get("profile", "")),
+            **model,
+        )
+        if profile and profile in model.get("profiles", []):
+            _set_profile_cookie(resp, profile)
+        return resp
 
     @app.post("/phone/{profile}")
     async def phone_save(profile: str, request: Request):
@@ -1071,7 +1373,16 @@ def create_app(state: ServeState) -> FastAPI:
         except (UserError, OSError) as exc:
             # An OSError's text can hold a path, so it gets a fixed message.
             reason = str(exc) if isinstance(exc, UserError) else "a file couldn't be written; try again"
-            return _render("phone.html", 422, mode=state.mode, message=None, error=reason, **_phone_model(cfg, profile))
+            model = _phone_model(request, cfg, profile)
+            return _render(
+                "phone.html",
+                422,
+                mode=state.mode,
+                message=None,
+                error=reason,
+                nav=build_nav_context(state, request, cfg, model.get("profile", profile)),
+                **model,
+            )
         return RedirectResponse(f"/phone?profile={profile}&msg={msg}", status_code=303)
 
     from diagnoser.serve.setup import setup_router

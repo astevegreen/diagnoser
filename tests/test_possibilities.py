@@ -298,7 +298,8 @@ def test_a_run_file_that_does_not_fit_is_reported_without_a_value(recorded):
     path = next((fx.data_root / "differentials" / "pa").glob("*.json"))
     path.write_text('{"version": 1, "run_id": "Quillon"}', encoding="utf-8")
     r = client(fx).get("/possibilities?profile=pa")
-    assert r.status_code == 200 and "Can't be shown" in unescape(r.text) and "Quillon" not in r.text
+    main = unescape(r.text).split("<main", 1)[1]
+    assert r.status_code == 200 and "Can't be shown" in main and "Quillon" not in main
 
 
 def test_rule_out_keeps_both_icd10_and_rxcui(recorded):

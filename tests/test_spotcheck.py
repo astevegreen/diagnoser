@@ -120,7 +120,7 @@ def test_an_unreadable_verified_file_is_counted(sfx):
 def test_the_page_shows_the_sample_and_saves_the_check(sfx):
     c, doc = _client(sfx), _one(sfx)
     html = c.get("/spot-check").text
-    assert doc["doc_id"] in html and "These rows match" in html and OWNER not in html
+    assert doc["doc_id"] in html and "These rows match" in html and OWNER not in html.split("<main", 1)[1]
     url = f"/spot-check/{doc['profile']}/{doc['doc_id']}"
     assert c.post(url, data={"seen": doc["seen"]}).status_code == 403  # no Origin
     assert c.post(url, data={"seen": "stale"}, headers=POST).status_code == 422

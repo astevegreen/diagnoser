@@ -15,19 +15,27 @@ MESSAGES = {
 
 
 def router(state) -> APIRouter:
-    from diagnoser.serve.app import _load, _render
+    from diagnoser.serve.app import _load, _render, build_nav_context
 
     r = APIRouter()
 
-    def page(cfg, status: int = 200, message=None, error=None):
-        return _render("spot_check.html", status, mode=state.mode, message=message, error=error, **spotcheck.page_model(cfg.data_root))
+    def page(request: Request, cfg, status: int = 200, message=None, error=None):
+        return _render(
+            "spot_check.html",
+            status,
+            mode=state.mode,
+            message=message,
+            error=error,
+            nav=build_nav_context(state, request, cfg),
+            **spotcheck.page_model(cfg.data_root),
+        )
 
     @r.get("/spot-check")
-    async def spot_check_page(msg: str = ""):
+    async def spot_check_page(request: Request, msg: str = ""):
         cfg = _load(state)
         if cfg is None or not cfg.data_root:
             return RedirectResponse("/", status_code=303)
-        return page(cfg, message=MESSAGES.get(msg))
+        return page(request, cfg, message=MESSAGES.get(msg))
 
     @r.post("/spot-check/{profile}/{doc_id}")
     async def spot_check_save(profile: str, doc_id: str, request: Request):
@@ -39,7 +47,7 @@ def router(state) -> APIRouter:
             msg = spotcheck.confirm(cfg.data_root, profile, doc_id, seen if isinstance(seen, str) else "", cfg.machine_id)
         except (UserError, OSError) as exc:
             # An OSError's text can hold a path, so it gets a fixed message.
-            return page(cfg, 422, error=str(exc) if isinstance(exc, UserError) else "the event file couldn't be written; try again")
+            return page(request, cfg, 422, error=str(exc) if isinstance(exc, UserError) else "the event file couldn't be written; try again")
         return RedirectResponse(f"/spot-check?msg={msg}", status_code=303)
 
     return r

@@ -16,13 +16,13 @@ MESSAGES = {
 
 
 def router(state) -> APIRouter:
-    from diagnoser.serve.app import _load, _profiles, _render
+    from diagnoser.serve.app import _load, _profiles, _render, _resolve_profile, _set_profile_cookie, build_nav_context
 
     r = APIRouter()
 
-    def page(cfg, profile: str, status: int = 200, message=None, error=None, everything=False):
+    def page(request: Request, cfg, profile: str, status: int = 200, message=None, error=None, everything=False):
         tokens = [t for t, _ in _profiles(cfg.data_root)]
-        chosen = profile if profile in tokens else (tokens[0] if tokens else "")
+        chosen = _resolve_profile(request, tokens, profile)
         model = {}
         if chosen:
             try:
@@ -31,14 +31,28 @@ def router(state) -> APIRouter:
                 error, model = error or str(exc), {"unreadable": True}
             except OSError:  # its text can hold a path
                 error, model = error or "a file couldn't be read; try again", {"unreadable": True}
-        return _render("possibilities.html", status, mode=state.mode, message=message, error=error, profiles=tokens, profile=chosen, **model)
+        return _render(
+            "possibilities.html",
+            status,
+            mode=state.mode,
+            message=message,
+            error=error,
+            profiles=tokens,
+            profile=chosen,
+            nav=build_nav_context(state, request, cfg, chosen),
+            **model,
+        )
 
     @r.get("/possibilities")
-    async def possibilities_page(profile: str = "", msg: str = "", all: str = ""):
+    async def possibilities_page(request: Request, profile: str = "", msg: str = "", all: str = ""):
         cfg = _load(state)
         if cfg is None or not cfg.data_root:
             return RedirectResponse("/", status_code=303)
-        return page(cfg, profile, message=MESSAGES.get(msg), everything=all == "1")
+        tokens = [t for t, _ in _profiles(cfg.data_root)]
+        resp = page(request, cfg, profile, message=MESSAGES.get(msg), everything=all == "1")
+        if profile and profile in tokens:
+            _set_profile_cookie(resp, profile)
+        return resp
 
     @r.post("/possibilities/{profile}")
     async def possibilities_save(profile: str, request: Request):
@@ -50,7 +64,7 @@ def router(state) -> APIRouter:
             msg = possibilities.act(cfg.data_root, profile, form, cfg.machine_id)
         except (UserError, OSError) as exc:
             # An OSError's text can hold a path, so it gets a fixed message.
-            return page(cfg, profile, 422, error=str(exc) if isinstance(exc, UserError) else "the event file couldn't be written; try again")
+            return page(request, cfg, profile, 422, error=str(exc) if isinstance(exc, UserError) else "the event file couldn't be written; try again")
         return RedirectResponse(f"/possibilities?profile={profile}&msg={msg}", status_code=303)
 
     return r

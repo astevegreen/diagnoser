@@ -263,17 +263,18 @@ def test_the_page_shows_no_planted_identifier(fx):
     _drop(fx, "r-planted-417", {"change": "start", "item": "Other (type it)", "other": "Mag glycinate",
                                 "notes": f"{OWNER} {SSN}", "reason": f"asked {OWNER}"})
     _import(fx)
-    text = _client(fx).get("/phone").text
-    assert "Mag glycinate" in text
+    main = _client(fx).get("/phone").text.split("<main", 1)[1]
+    assert "Mag glycinate" in main
     for s in [*PLANTED, "r-planted-417", "2026-11-20"]:
-        assert s not in text, s
+        assert s not in main, s
 
 
 def test_a_typed_identifier_is_refused(fx):
     _item(fx)
     _queue_start(fx)
     r = _post(_client(fx), {"action": "dismiss", "key": "mag glycinate", "reason": f"from {OWNER}"})
-    assert r.status_code == 422 and "known" in r.text and OWNER not in r.text
+    main = r.text.split("<main", 1)[1]
+    assert r.status_code == 422 and "known" in main and OWNER not in main
     assert events.read(fx.data_root, (phone_queue.DISMISSED,)) == []
     # a name holding an identifier is never saved as an alias
     _queue_start(fx, rid="r-111", name=f"{OWNER} pills")
@@ -384,7 +385,8 @@ def test_an_add_form_that_isnt_right_writes_nothing(fx, form, why):
     _queue_start(fx)
     before = _all_events(fx)
     r = _post(_client(fx), NEW | form)
-    assert r.status_code == 422 and why in r.text and OWNER not in r.text
+    main = r.text.split("<main", 1)[1]
+    assert r.status_code == 422 and why in main and OWNER not in main
     assert _all_events(fx) == before
 
 
