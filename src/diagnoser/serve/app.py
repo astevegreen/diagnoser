@@ -34,6 +34,8 @@ real names may appear (PLAN §4.2).
 
 from __future__ import annotations
 
+import base64
+import hashlib
 import hmac
 import re
 import secrets
@@ -43,6 +45,7 @@ import time
 import tomllib
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
+from functools import lru_cache
 from pathlib import Path
 from typing import Callable
 
@@ -67,6 +70,7 @@ _env.filters["place"] = place  # a row's page or lines, one label on every scree
 _env.filters["is_iso_day"] = is_iso_day
 
 CSP = "default-src 'none'; style-src 'self'; img-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"
+SCRIPT_CSP = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"
 
 MESSAGES = {
     "confirmed": ("ok", "Confirmed. The agent read commands can now run on this machine."),
@@ -118,8 +122,15 @@ MESSAGES = {
 _DOC_FIELD = re.compile(rf"doc-({DOC_ID})")
 _REVIEW_DOC = re.compile(rf"({PROFILE})/({DOC_ID})")
 _PROFILE_RE = re.compile(PROFILE)
+_SCRIPT_PAGE_PATH = re.compile(rf"/(?:medications|issues)(?:/{PROFILE})?")
 # A lab row is six fields and an inventory row one, so a long report passes Starlette's own limit of 1000.
 MAX_FIELDS = 20_000
+
+
+@lru_cache(maxsize=1)
+def _enhance_integrity() -> str:
+    body = (HERE / "static" / "enhance.js").read_bytes()
+    return f"sha256-{base64.b64encode(hashlib.sha256(body).digest()).decode('ascii')}"
 
 
 def _same(ours: str, theirs: str) -> bool:
@@ -240,8 +251,8 @@ class ServeState:
         return self.clock() - self.last_activity > self.idle_seconds
 
 
-def _render(name: str, status: int = 200, **ctx) -> HTMLResponse:
-    return HTMLResponse(_env.get_template(name).render(**ctx), status_code=status)
+def _render(name: str, status: int = 200, *, headers: dict[str, str] | None = None, **ctx) -> HTMLResponse:
+    return HTMLResponse(_env.get_template(name).render(**ctx), status_code=status, headers=headers)
 
 
 def _profiles(root: Path | None) -> list[tuple[str, str]]:
@@ -399,8 +410,14 @@ def create_app(state: ServeState) -> FastAPI:
                 f"This page couldn't be shown. For the details, look for the newest error file in {_logs_hint(state)}."
             ))
         response.headers.setdefault("Referrer-Policy", "same-origin")
-        # Only the chart route sends its own policy (its inline scripts, by hash); everything else gets CSP.
-        if not (request.url.path.startswith("/trends/") and "content-security-policy" in response.headers):
+        # Only chart routes (by script hash) and progressive-enhancement form pages (SCRIPT_CSP) keep their own CSP; everything else gets strict CSP.
+        keep_trends_csp = request.url.path.startswith("/trends/") and "content-security-policy" in response.headers
+        keep_script_csp = (
+            response.status_code in (200, 422)
+            and _SCRIPT_PAGE_PATH.fullmatch(request.url.path) is not None
+            and response.headers.get("content-security-policy") == SCRIPT_CSP
+        )
+        if not (keep_trends_csp or keep_script_csp):
             response.headers["Content-Security-Policy"] = CSP
         response.headers["X-Frame-Options"] = "DENY"
         response.headers["X-Content-Type-Options"] = "nosniff"
@@ -871,10 +888,12 @@ def create_app(state: ServeState) -> FastAPI:
             return RedirectResponse("/", status_code=303)
         return _render(
             "medications.html",
+            headers={"Content-Security-Policy": SCRIPT_CSP},
             mode=state.mode,
             message=MESSAGES.get(msg),
             rebuild_notice=state.pop_rebuild_notice(),
             error=None,
+            enhance_sri=_enhance_integrity(),
             **_medications_model(cfg, profile),
         )
 
@@ -893,7 +912,16 @@ def create_app(state: ServeState) -> FastAPI:
         except (UserError, OSError) as exc:
             # An OSError's text can hold a path, so it gets a fixed message.
             reason = str(exc) if isinstance(exc, UserError) else "the event file couldn't be written; try again"
-            return _render("medications.html", 422, mode=state.mode, message=None, error=reason, **_medications_model(cfg, profile))
+            return _render(
+                "medications.html",
+                422,
+                headers={"Content-Security-Policy": SCRIPT_CSP},
+                mode=state.mode,
+                message=None,
+                error=reason,
+                enhance_sri=_enhance_integrity(),
+                **_medications_model(cfg, profile),
+            )
         _auto_rebuild(state, cfg)
         return RedirectResponse(f"/medications?profile={profile}&msg={msg}", status_code=303)
 
@@ -912,10 +940,12 @@ def create_app(state: ServeState) -> FastAPI:
             return RedirectResponse("/", status_code=303)
         return _render(
             "issues.html",
+            headers={"Content-Security-Policy": SCRIPT_CSP},
             mode=state.mode,
             message=MESSAGES.get(msg),
             rebuild_notice=state.pop_rebuild_notice(),
             error=None,
+            enhance_sri=_enhance_integrity(),
             **_issues_model(cfg, profile),
         )
 
@@ -932,7 +962,16 @@ def create_app(state: ServeState) -> FastAPI:
         except (UserError, OSError) as exc:
             # An OSError's text can hold a path, so it gets a fixed message.
             reason = str(exc) if isinstance(exc, UserError) else "the event file couldn't be written; try again"
-            return _render("issues.html", 422, mode=state.mode, message=None, error=reason, **_issues_model(cfg, profile))
+            return _render(
+                "issues.html",
+                422,
+                headers={"Content-Security-Policy": SCRIPT_CSP},
+                mode=state.mode,
+                message=None,
+                error=reason,
+                enhance_sri=_enhance_integrity(),
+                **_issues_model(cfg, profile),
+            )
         if msg != "unchanged":
             _auto_rebuild(state, cfg)
         return RedirectResponse(f"/issues?profile={profile}&msg={msg}", status_code=303)
@@ -992,6 +1031,10 @@ def create_app(state: ServeState) -> FastAPI:
     @app.get("/static/app.css")
     async def css():
         return Response((HERE / "static" / "app.css").read_bytes(), media_type="text/css")
+
+    @app.get("/static/enhance.js")
+    async def enhance_js():
+        return Response((HERE / "static" / "enhance.js").read_bytes(), media_type="text/javascript")
 
     return app
 

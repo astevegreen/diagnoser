@@ -74,7 +74,8 @@ def test_the_page_renders_for_each_profile(fx):
     c = _client(fx)
     r = c.get("/issues")
     assert r.status_code == 200 and "Issues" in unescape(r.text) and "No active issues" in unescape(r.text)
-    assert "<script" not in unescape(r.text).lower()
+    scripts = re.findall(r"<script\b[^>]*>.*?</script>", r.text, re.I | re.S)
+    assert len(scripts) == 1 and 'src="/static/enhance.js"' in scripts[0] and 'integrity="sha256-' in scripts[0]
     assert c.get("/issues?profile=pb").status_code == 200
     assert 'href="/issues"' in c.get("/").text
 
