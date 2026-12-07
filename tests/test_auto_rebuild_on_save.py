@@ -80,15 +80,15 @@ def test_review_verify_auto_rebuilds_and_draft_does_not(fx, monkeypatch):
     assert not rfx.ctx.cache_db.exists()
     assert "Database refreshed." not in c.get(r_draft.headers["location"]).text
 
-    # Verify save runs rebuild automatically and preserves 303 -> /review?msg=verified -> /review/pb/{doc2}?msg=verified
+    # Verify save runs rebuild automatically and redirects -> /review/next?msg=verified -> /review/pb/{doc2}?msg=verified
     r_verify = c.post(f"/review/pa/{doc1}", data=form | {"action": "verify"}, headers=POST)
     assert r_verify.status_code == 303
-    assert r_verify.headers["location"] == "/review?msg=verified"
+    assert r_verify.headers["location"] == "/review/next?msg=verified"
     assert calls == [True]
     assert rfx.ctx.cache_db.exists()
     assert _query_one(rfx.ctx.cache_db, "SELECT status FROM documents WHERE doc_id = ?", (doc1,)) == ("verified",)
 
-    # Intermediate redirect GET /review?msg=verified must NOT pop rebuild_notice
+    # Intermediate redirect GET /review/next?msg=verified must NOT pop rebuild_notice
     r_next = c.get(r_verify.headers["location"])
     assert r_next.status_code == 303
     assert r_next.headers["location"] == f"/review/pb/{doc2}?msg=verified"
@@ -233,7 +233,7 @@ def test_review_verify_with_busy_lock_preserves_warn_banner_across_redirect(fx):
         state.run_lock.release()
 
     assert r.status_code == 303
-    assert r.headers["location"] == "/review?msg=verified"
+    assert r.headers["location"] == "/review/next?msg=verified"
     assert review.verified_path(rfx.data_root, "pa", doc1).exists()
     assert not rfx.ctx.cache_db.exists()
 

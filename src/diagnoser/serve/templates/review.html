@@ -3,9 +3,13 @@
 {% block main_attrs %} class="wide"{% endblock %}
 {% block body %}
 <header>
-  <p><a href="/">← Diagnoser</a></p>
+  <p><a href="/">← Diagnoser</a> · <a href="/review">Review queue</a></p>
   <h1>Review <code>{{ doc_id }}</code></h1>
   <p class="muted">Profile <code>{{ profile }}</code> · {{ source_kind | replace("_", " ") }}{% if quality and source_kind != "digital" %}, {{ quality }} reading{% endif %} · {% if source_kind in ("text", "tabular") %}{{ lines }} line(s){% else %}{{ pages }} page(s){% endif %} · document {{ position }} of {{ total }} to verify</p>
+  {% if progress and progress.total > 0 %}
+  <p class="progress-note muted">{{ progress.verified }} of {{ progress.total }} verified — you can stop anytime{% if progress.skipped %} ({{ progress.skipped }} dismissed){% endif %}.</p>
+  <progress class="review-progress" value="{{ progress.verified }}" max="{{ progress.total }}">{{ progress.verified }} of {{ progress.total }}</progress>
+  {% endif %}
   {% if mode == "fixtures" %}
   <p class="banner fixtures">Synthetic fixtures: every name and number on this page is invented. No real data is open.</p>
   {% endif %}
@@ -31,8 +35,15 @@
   {% elif source_kind == "text" %}
   <section class="pages" aria-label="The document">
     {% if text_lines is not none %}
-    <pre class="numbered">{% for line in text_lines %}{{ "%4d" | format(loop.index) }}  {{ line }}
-{% endfor %}</pre>
+    <div class="doc-pane-tabs">
+      <input type="radio" id="tab-formatted" name="doc-view-tab" class="tab-radio visually-hidden" checked>
+      <label for="tab-formatted" class="tab-label">Formatted view</label>
+      <input type="radio" id="tab-raw" name="doc-view-tab" class="tab-radio visually-hidden">
+      <label for="tab-raw" class="tab-label">Raw numbered lines</label>
+      <div class="tab-panel md-view">{{ rendered_markdown }}</div>
+      <div class="tab-panel raw-view"><pre class="numbered">{% for line in text_lines %}{{ "%4d" | format(loop.index) }}  {{ line }}
+{% endfor %}</pre></div>
+    </div>
     {% else %}
     <p class="banner warn">{{ source_issue }}</p>
     {% endif %}
@@ -159,6 +170,9 @@
       <footer>
         <button type="submit" name="action" value="draft" class="secondary" accesskey="s">Save draft</button>
         <button type="submit" name="action" value="verify" accesskey="v">Verify</button>
+        {% if not reopened %}
+        <button type="submit" name="action" value="dismiss" class="secondary" formnovalidate>Dismiss / Not a health record</button>
+        {% endif %}
         {% if next %}<a href="/review/{{ next[0] }}/{{ next[1] }}" accesskey="n">Skip to the next document</a>{% endif %}
       </footer>
       <p class="muted">Keys: Tab moves between fields; Alt+S saves a draft, Alt+V verifies{% if next %}, Alt+N skips{% endif %}. Enter saves a draft, never verifies.</p>

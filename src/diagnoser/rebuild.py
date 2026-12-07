@@ -85,15 +85,18 @@ def _canon_json(obj) -> str:
     return json.dumps(obj, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
 
 
-def _read_staging(item: tuple[str, Path]) -> tuple[str, bool]:
+def _read_staging(item: tuple[str, Path]) -> tuple[str, str | None]:
     rel, path = item
     raw = path.read_bytes()
     if b'"record"' not in raw:
-        return rel, False
+        return rel, None
     try:
-        return rel, "record" in json.loads(raw)
+        data = json.loads(raw)
     except (ValueError, TypeError):
-        return rel, False
+        return rel, None
+    if not isinstance(data, dict) or "record" not in data:
+        return rel, None
+    return rel, "skipped" if data.get("status") == "skipped" else "staged"
 
 
 def _read_verified(item: tuple[str, Path]) -> tuple[str, dict]:
@@ -165,10 +168,10 @@ def build(conn: sqlite3.Connection, root: Path) -> dict[str, int]:
     staging_files = [(rel, p) for rel, p in iter_files(root / "staging") if rel.endswith(".json") and rel.count("/") == 1]
     verified_files = [(rel, p) for rel, p in iter_files(root / "verified") if rel.endswith(".json") and rel.count("/") == 1]
     with ThreadPoolExecutor(max_workers=8) as pool:
-        for rel, staged in pool.map(_read_staging, staging_files):
-            if staged:
+        for rel, status in pool.map(_read_staging, staging_files):
+            if status:
                 profile, name = rel.split("/")
-                docs.setdefault(name[:-5], {}).update(profile=profile, status="staged")
+                docs.setdefault(name[:-5], {}).update(profile=profile, status=status)
         records: dict[str, dict] = {}
         for rel, v in pool.map(_read_verified, verified_files):
             profile, name = rel.split("/")

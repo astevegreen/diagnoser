@@ -98,7 +98,8 @@ def test_opening_the_screen_writes_nothing(rfx):
 
     before = files()
     assert c.get(f"/review/pa/{doc}").status_code == 200
-    assert c.get("/review").status_code == 303
+    assert c.get("/review").status_code == 200
+    assert c.get("/review/next").status_code == 303
     assert not verifylock.lock_path(rfx.data_root).exists()
     assert files() == before
 
@@ -119,6 +120,6 @@ def test_the_warning_never_blocks_a_verify(rfx):
         form |= {f"lab-{lab['i']}-{f}": v for f, v in lab["values"].items()}
     verifylock.hold(rfx.data_root, "laptop")  # the other machine touches it again
     r = c.post(f"/review/pa/{doc}", data=form | {"lab-0-value_raw": "31", "lab-1-value_raw": "44", "action": "verify"}, headers=POST)
-    assert r.status_code == 303 and r.headers["location"] == "/review?msg=verified"
+    assert r.status_code == 303 and r.headers["location"] == "/review/next?msg=verified"
     assert review.verified_path(rfx.data_root, "pa", doc).exists()
     assert json.loads(verifylock.lock_path(rfx.data_root).read_text(encoding="utf-8"))["machine"] == rfx.cfg.machine_id

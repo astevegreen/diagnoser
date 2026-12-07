@@ -10,6 +10,13 @@
 </header>
 {% if message %}<p class="banner {{ message[0] }}">{{ message[1] }}</p>{% endif %}
 {% if rebuild_notice %}<p class="banner {{ rebuild_notice[0] }}" role="status">{{ rebuild_notice[1] }}</p>{% endif %}
+{% if error %}<p class="banner fail" role="alert">{{ error }}</p>{% endif %}
+{% if progress and progress.total > 0 %}
+<p class="progress-note muted">{{ progress.verified }} of {{ progress.total }} verified — you can stop anytime{% if progress.skipped %} ({{ progress.skipped }} dismissed){% endif %}.</p>
+<progress class="review-progress" value="{{ progress.verified }}" max="{{ progress.total }}">{{ progress.verified }} of {{ progress.total }}</progress>
+{% elif progress and progress.skipped > 0 %}
+<p class="progress-note muted">0 waiting ({{ progress.skipped }} dismissed).</p>
+{% endif %}
 <section>
   {% if not cfg %}
   <p class="banner warn">This machine has no config yet. Run <code>uv run diagnoser init &lt;data root&gt;</code> in a terminal.</p>
