@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import fnmatch
 import os
 import secrets
 import unicodedata
-from pathlib import Path
+from collections.abc import Sequence
+from pathlib import Path, PurePosixPath
 
 
 def nfc(s: str) -> str:
@@ -28,6 +30,48 @@ def is_within(child: Path | str, parent: Path | str) -> bool:
     """True if `child` is `parent` or inside it (case-insensitive on Windows, NFC)."""
     c, p = _canon(child), _canon(parent)
     return c == p or c.startswith(p + os.sep)
+
+
+def is_exclude_pattern(value: str) -> bool:
+    return "*" in value or "?" in value
+
+
+def _norm_glob(s: str) -> str:
+    out = nfc(s).replace("\\", "/")
+    return out.casefold() if os.name == "nt" else out
+
+
+def matches_exclude_pattern(path: Path | str, pattern: str, *, rel: str | None = None) -> bool:
+    pat = nfc(pattern).strip()
+    if not pat:
+        return False
+    if Path(pat).is_absolute():
+        pat_abs_norm = _norm_glob(os.path.abspath(pat))
+        full_norm = _norm_glob(os.path.abspath(nfc(str(path))))
+        return fnmatch.fnmatchcase(full_norm, pat_abs_norm)
+    if "/" in pat or "\\" in pat or ":" in pat:
+        if rel is None:
+            return False
+        pat_rel_norm = _norm_glob(rel_key(pat))
+        rel_norm = _norm_glob(rel_key(rel))
+        return fnmatch.fnmatchcase(rel_norm, pat_rel_norm)
+    target = rel_key(rel) if rel is not None else str(path)
+    name = PurePosixPath(target).name if "/" in target else Path(target).name
+    return fnmatch.fnmatchcase(_norm_glob(name), _norm_glob(pat))
+
+
+def is_excluded_path(
+    path: Path | str,
+    exclude: Sequence[Path] = (),
+    exclude_patterns: Sequence[str] = (),
+    *,
+    rel: str | None = None,
+) -> bool:
+    if exclude and any(is_within(path, x) for x in exclude):
+        return True
+    if exclude_patterns and any(matches_exclude_pattern(path, pat, rel=rel) for pat in exclude_patterns):
+        return True
+    return False
 
 
 def tmp_name(final: Path) -> Path:

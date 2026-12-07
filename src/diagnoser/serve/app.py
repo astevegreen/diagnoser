@@ -139,6 +139,8 @@ MESSAGES = {
     "setup_profile_saved": ("ok", "Profile settings saved."),
     "gemini_key_saved": ("ok", "AI reader key saved in your Windows password vault."),
     "gemini_key_demo": ("ok", "AI reader key saved for this demo session only. Your real Windows password vault was not touched."),
+    "excludes_saved": ("ok", "Folder and pattern exclusions saved."),
+    "missing_forgotten": ("ok", "Removed those missing file entries from the inventory."),
 }
 _DOC_FIELD = re.compile(rf"doc-({DOC_ID})")
 _REVIEW_DOC = re.compile(rf"({PROFILE})/({DOC_ID})")
@@ -313,6 +315,7 @@ _SETUP_POST_ONLY = frozenset({
     "/setup/identities",
     "/setup/profiles",
     "/setup/gemini-key",
+    "/setup/excludes",
     "/setup/run/inventory",
     "/setup/run/import",
     "/setup/run/rebuild",
@@ -492,7 +495,7 @@ def page_model(state: ServeState) -> dict:
 
 def inventory_model(cfg, *, listings: bool = True) -> dict:
     """The inventory as the page shows it: totals, the documents needing a profile, every file."""
-    from diagnoser import formats, inventory
+    from diagnoser import formats, inventory, pages
 
     root = cfg.data_root
     try:
@@ -509,8 +512,24 @@ def inventory_model(cfg, *, listings: bool = True) -> dict:
             "profile": profile,
             "kinds": inventory.kinds_brief(e),
             "choices": owners.get(e.root, []) if len(owners.get(e.root, [])) >= 2 else [],
+            "web_asset": pages.is_web_asset(e.kind, e.format),
         })
     rows.sort(key=lambda r: (r["profile"] or "", r["e"].root, r["e"].path))
+    active_rows = [r for r in rows if not r["e"].missing]
+    doc_rows = [r for r in active_rows if not r["web_asset"]]
+    web_asset_rows = [r for r in active_rows if r["web_asset"]]
+    missing_rows = [r for r in rows if r["e"].missing]
+    missing_by_folder: dict[tuple[str, str], list[dict]] = {}
+    for r in missing_rows:
+        folder = inventory.folder_of(r["e"].path)
+        missing_by_folder.setdefault((r["e"].root, folder), []).append(r)
+    missing_groups = [
+        {"root": root_tok, "folder": folder, "entries": items}
+        for (root_tok, folder), items in sorted(
+            missing_by_folder.items(),
+            key=lambda kv: (kv[0][0], "" if kv[0][1] == "(top folder)" else kv[0][1]),
+        )
+    ]
     model = {
         "error": None,
         "count": len(inv.entries),
@@ -518,14 +537,19 @@ def inventory_model(cfg, *, listings: bool = True) -> dict:
         "totals": inventory.totals(inv, owners),
         "kind_labels": inventory.KIND_LABELS,
         "names": names,
-        "rows": [r for r in rows if not r["e"].missing],
-        "mixed": [r for r in rows if r["choices"] and not r["e"].missing],
+        "rows": doc_rows,
+        "web_assets_count": len(web_asset_rows),
+        "folders": inventory.folder_summary(inv, owners),
+        "mixed": [r for r in doc_rows if r["choices"]],
         "pending": len(inventory.needs_profile(inv, owners)),
-        "missing": [r for r in rows if r["e"].missing],
+        "missing": missing_rows,
+        "missing_groups": missing_groups,
         "listings": [],
     }
     if listings:
-        model["listings"] = [x for x in [formats.describe_genome(cfg.genome_reports, cfg.exclude), *formats.describe_inbox(root)] if x]
+        model["listings"] = [
+            x for x in [formats.describe_genome(cfg.genome_reports, cfg.exclude, cfg.exclude_patterns), *formats.describe_inbox(root)] if x
+        ]
     return model
 
 
@@ -722,6 +746,31 @@ def create_app(state: ServeState) -> FastAPI:
         except UserError:
             return RedirectResponse("/inventory", status_code=303)
         return RedirectResponse(f"/inventory?msg={'assigned' if changed else 'unchanged'}", status_code=303)
+
+    @app.post("/inventory/forget-missing")
+    async def forget_missing_files(request: Request):
+        from diagnoser import inventory
+
+        form = await request.form()
+        cfg = _load(state)
+        if cfg is None or cfg.data_root is None:
+            return RedirectResponse("/inventory?msg=noconfig", status_code=303)
+        scope = str(form.get("scope") or "")
+        root_token = str(form.get("root") or "")
+        folder = str(form.get("folder") or "")
+        doc_id = str(form.get("doc_id") or "")
+        try:
+            if scope == "all":
+                removed = inventory.forget_missing(cfg.data_root, all_missing=True)
+            elif scope == "folder" and root_token and folder:
+                removed = inventory.forget_missing(cfg.data_root, root_token=root_token, folder=folder)
+            elif doc_id:
+                removed = inventory.forget_missing(cfg.data_root, doc_ids=[doc_id])
+            else:
+                removed = 0
+        except (UserError, OSError):
+            return RedirectResponse("/inventory?msg=unchanged#missing", status_code=303)
+        return RedirectResponse(f"/inventory?msg={'missing_forgotten' if removed else 'unchanged'}#missing", status_code=303)
 
     @app.get("/review")
     async def review_queue_page(request: Request, msg: str = ""):
