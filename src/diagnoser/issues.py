@@ -65,6 +65,7 @@ from datetime import date
 from pathlib import Path
 
 from diagnoser import events, redflags, regimen
+from diagnoser.dates import normalize_compact_date, resolve_date_form
 from diagnoser.errors import UserError
 from diagnoser.scrub import Scrubber
 
@@ -504,10 +505,13 @@ def _clean(root: Path, fields: dict[str, str | None]) -> None:
 
 
 def _form_onset(form: dict) -> str | None:
-    v = (form.get("onset") or "").strip()
-    if v and not onset_shape(v):
+    raw = resolve_date_form(form, "onset")
+    if not raw:
+        return None
+    v = normalize_compact_date(raw) or ""
+    if not onset_shape(v):
         raise UserError("type the onset as YYYY-MM-DD, YYYY-MM or YYYY")
-    return v or None
+    return v
 
 
 def _form_int(form: dict, key: str, label: str, bounds: tuple[int, int] | None = None) -> int | None:
