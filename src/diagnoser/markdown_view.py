@@ -12,7 +12,9 @@ from __future__ import annotations
 import html
 import re
 
-from markupsafe import Markup
+from markupsafe import Markup, escape
+
+_PILL_HTML = '<mark class="redacted-pill">[redacted]</mark>'
 
 _FENCE_RE = re.compile(r"^\s{0,3}```")
 _HR_RE = re.compile(r"^\s{0,3}(?:(?:-\s*){3,}|(?:\*\s*){3,}|(?:_\s*){3,})$")
@@ -23,7 +25,7 @@ _OL_RE = re.compile(r"^\s{0,3}\d+[.)]\s+(.*)$")
 _TABLE_SEP_CELL_RE = re.compile(r"^:?-{1,}:?$")
 
 _CODE_SPAN_RE = re.compile(r"(`+)(.+?)\1")
-_LINK_RE = re.compile(r"\[([^\[\]]+)\]\(([^)\r\n]+)\)")
+_LINK_RE = re.compile(r"\[((?:[^\[\]]|\[redacted\])+)\]\(([^)\r\n]+)\)")
 _SAFE_URL_RE = re.compile(r"^https?://[^\s<>\"']+$", re.IGNORECASE)
 _BOLD_STAR_RE = re.compile(r"\*\*(?!\s)(.+?)(?<!\s)\*\*")
 _BOLD_UNDER_RE = re.compile(r"(?<!\w)__(?!\s)(.+?)(?<!\s)__(?!\w)")
@@ -71,6 +73,16 @@ def _format_emphasis(escaped: str) -> str:
     return out
 
 
+def _highlight_escaped(escaped: str) -> str:
+    return escaped.replace("[redacted]", _PILL_HTML)
+
+
+def highlight_redacted_text(text: str) -> Markup:
+    """Escape plain text for HTML and wrap literal ``[redacted]`` markers in a highlight pill."""
+    clean = "" if text is None else str(text)
+    return Markup(str(escape(clean)).replace("[redacted]", _PILL_HTML))
+
+
 def _render_inline(text: str) -> str:
     clean = text.replace("\x00", "")
     code_tokens: dict[str, str] = {}
@@ -78,7 +90,7 @@ def _render_inline(text: str) -> str:
 
     def _stash_code(m: re.Match[str]) -> str:
         tok = f"\x00CODE{len(code_tokens)}\x00"
-        code_tokens[tok] = f"<code>{html.escape(m.group(2), quote=True)}</code>"
+        code_tokens[tok] = f"<code>{_highlight_escaped(html.escape(m.group(2), quote=True))}</code>"
         return tok
 
     step1 = _CODE_SPAN_RE.sub(_stash_code, clean)
@@ -88,17 +100,17 @@ def _render_inline(text: str) -> str:
         url_raw = m.group(2)
         url_stripped = url_raw.strip()
         tok = f"\x00LINK{len(link_tokens)}\x00"
-        safe_label = _format_emphasis(html.escape(label_raw, quote=True))
+        safe_label = _highlight_escaped(_format_emphasis(html.escape(label_raw, quote=True)))
         if _SAFE_URL_RE.fullmatch(url_stripped):
             safe_url = html.escape(url_stripped, quote=True)
             link_tokens[tok] = f'<a href="{safe_url}" target="_blank" rel="noopener noreferrer">{safe_label}</a>'
         else:
-            safe_url_text = html.escape(url_raw, quote=True)
+            safe_url_text = _highlight_escaped(html.escape(url_raw, quote=True))
             link_tokens[tok] = f"[{safe_label}]({safe_url_text})"
         return tok
 
     step2 = _LINK_RE.sub(_stash_link, step1)
-    out = _format_emphasis(html.escape(step2, quote=True))
+    out = _highlight_escaped(_format_emphasis(html.escape(step2, quote=True)))
 
     for tok, replacement in link_tokens.items():
         out = out.replace(tok, replacement)
@@ -139,7 +151,7 @@ def _render_blocks(lines: list[str]) -> str:
                 i += 1
             if i < n and _FENCE_RE.match(lines[i]):
                 i += 1
-            escaped_code = html.escape("\n".join(code_lines), quote=True)
+            escaped_code = _highlight_escaped(html.escape("\n".join(code_lines), quote=True))
             parts.append(f"<pre><code>{escaped_code}</code></pre>")
             continue
 

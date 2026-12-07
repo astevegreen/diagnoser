@@ -54,7 +54,7 @@ from fastapi import FastAPI, Request
 from fastapi.responses import HTMLResponse, PlainTextResponse, RedirectResponse, Response
 from jinja2 import Environment, FileSystemLoader, select_autoescape
 
-from diagnoser import gates, verifylock
+from diagnoser import gates, markdown_view, verifylock
 from diagnoser.config import ConfigError, Context, MachineConfig
 from diagnoser.dates import is_iso_day
 from diagnoser.errors import GateRefused, UserError, log_exception
@@ -88,6 +88,7 @@ HERE = Path(__file__).parent
 _env = Environment(loader=FileSystemLoader(HERE / "templates"), autoescape=select_autoescape(["html"]))
 _env.filters["place"] = place  # a row's page or lines, one label on every screen
 _env.filters["is_iso_day"] = is_iso_day
+_env.filters["highlight_redacted"] = markdown_view.highlight_redacted_text
 
 CSP = "default-src 'none'; style-src 'self'; img-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"
 SCRIPT_CSP = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"
@@ -136,6 +137,7 @@ MESSAGES = {
     "phone_alias_removed": ("ok", "Alias removed: the next import matches that name to a log item of the same name, or queues it here."),
     "phone_dismissed": ("ok", "Dismissed. Those entries are set aside; the alias list is unchanged."),
     "identities_saved": ("ok", "Privacy list saved."),
+    "masked_saved": ("ok", "Privacy list updated."),
     "setup_profile_saved": ("ok", "Profile settings saved."),
     "gemini_key_saved": ("ok", "AI reader key saved in your Windows password vault."),
     "gemini_key_demo": ("ok", "AI reader key saved for this demo session only. Your real Windows password vault was not touched."),
@@ -322,7 +324,7 @@ _SETUP_POST_ONLY = frozenset({
 def _canonical_get_path(path: str) -> str:
     if path in _SETUP_POST_ONLY:
         return "/setup"
-    if path.startswith("/review/") and (path.endswith("/dismiss") or path.endswith("/reopen")):
+    if path.startswith("/review/") and (path.endswith("/dismiss") or path.endswith("/reopen") or path.endswith("/mask")):
         return "/review"
     for prefix, target in _POST_ONLY_PREFIXES:
         if path.startswith(prefix):
@@ -841,6 +843,71 @@ def create_app(state: ServeState) -> FastAPI:
                 **model,
             )
         return RedirectResponse(f"/review/{profile}/{doc_id}?msg=draft", status_code=303)
+
+    @app.post("/review/{profile}/{doc_id}/mask")
+    async def review_mask(profile: str, doc_id: str, request: Request):
+        from diagnoser import review
+
+        cfg = _load(state)
+        if cfg is None or not cfg.data_root or not _REVIEW_DOC.fullmatch(f"{profile}/{doc_id}"):
+            return RedirectResponse("/review", status_code=303)
+        form = {k: v for k, v in (await request.form()).multi_items() if isinstance(v, str)}
+        term = form.get("term", "")
+        field = form.get("field", "")
+        verifylock.hold(cfg.data_root, cfg.machine_id)
+        try:
+            res = review.mask_and_rescrub(cfg.data_root, profile, term, field, cfg.machine_id)
+        except (UserError, OSError) as exc:
+            if isinstance(exc, OSError):
+                state.log(exc)
+            reason = str(exc) if isinstance(exc, UserError) else "the privacy list or a record couldn't be updated; try again"
+            try:
+                model = review.screen(cfg.data_root, profile, doc_id, cfg=cfg)
+            except UserError:
+                return _render("closed.html", 422, nav=None, title="Not updated", text=reason)
+            return _render(
+                "review.html",
+                422,
+                mode=state.mode,
+                message=None,
+                rebuild_notice=None,
+                error=reason,
+                lock=None,
+                nav=build_nav_context(state, request, cfg, profile),
+                **model,
+            )
+        counts_msg = (
+            f"Added to privacy list and re-scrubbed {res['staged_updated']} staged and "
+            f"{res['verified_updated']} verified record(s)."
+        )
+        if res["verified_updated"] > 0:
+            _auto_rebuild(state, cfg)
+            rb = state.pop_rebuild_notice()
+            if rb and rb[0] == "warn":
+                state.set_rebuild_notice("warn", f"{counts_msg} {rb[1]}")
+            else:
+                state.set_rebuild_notice("ok", f"{counts_msg} Database refreshed.")
+        else:
+            state.set_rebuild_notice("ok", counts_msg)
+        return RedirectResponse(f"/review/{profile}/{doc_id}?msg=masked_saved", status_code=303)
+
+    @app.get("/review/{profile}/{doc_id}/ai-view")
+    async def review_ai_view(request: Request, profile: str, doc_id: str):
+        from diagnoser import review
+
+        cfg = _load(state)
+        if cfg is None or not cfg.data_root or not _REVIEW_DOC.fullmatch(f"{profile}/{doc_id}"):
+            return PlainTextResponse("Not found.", status_code=404)
+        try:
+            model = review.ai_preview(cfg.data_root, state.ctx.cache_db, profile, doc_id)
+        except FileNotFoundError:
+            return PlainTextResponse("Not found.", status_code=404)
+        return _render(
+            "review_ai.html",
+            mode=state.mode,
+            nav=build_nav_context(state, request, cfg, profile),
+            **model,
+        )
 
     @app.post("/review/{profile}/{doc_id}/dismiss")
     async def review_dismiss(profile: str, doc_id: str, request: Request):

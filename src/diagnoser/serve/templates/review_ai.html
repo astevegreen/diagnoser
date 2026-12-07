@@ -1,0 +1,40 @@
+{% extends "base.html" %}
+{% block title %}What AI sees · {{ doc_id }} · Diagnoser{% endblock %}
+{% block body %}
+<header>
+  <p><a href="/trends?profile={{ profile }}#timeline">← Trends</a> · <a href="/review/{{ profile }}/{{ doc_id }}/rows">Rows</a>{% if reopened %} · <a href="/review/{{ profile }}/{{ doc_id }}">Back to review</a>{% endif %}</p>
+  <h1>What AI sees for <code>{{ doc_id }}</code></h1>
+  <p class="muted">Profile <code>{{ profile }}</code>{% if doc_date %} · {{ doc_date }}{% endif %}{% if doc_type %} · {{ doc_type | replace("_", " ") }}{% endif %} · verified, revision {{ revision }}</p>
+  {% if mode == "fixtures" %}
+  <p class="banner fixtures">Synthetic fixtures: every name and number on this page is invented. No real data is open.</p>
+  {% endif %}
+</header>
+
+{% if redacted_count > 0 %}
+<p class="banner ok redaction-summary"><mark class="redacted-pill">[redacted]</mark> {{ redacted_count }} personal detail(s) masked in what AI commands see for this record.</p>
+{% endif %}
+
+{% if cache_stale or not from_cache %}
+<p class="banner warn">Showing the live preview from the verified record{% if cache_stale %} (the local cache has un-rebuilt changes){% endif %}. Run <code>uv run diagnoser rebuild</code> or save a change to refresh the cache.</p>
+{% endif %}
+
+<section>
+  <h2>What AI commands see</h2>
+  <p class="muted">This is the exact scrubbed projection returned to AI read commands (such as <code>uv run diagnoser doc {{ doc_id }}</code> and <code>uv run diagnoser query</code>) after applying your privacy list, profile names/birth dates, column allowlist, and dropped rows.</p>
+  <pre class="ai-json">{{ json_text | highlight_redacted }}</pre>
+</section>
+
+<section>
+  <h2>What stays hidden from AI</h2>
+  <p class="muted">These fields and rows are kept out of AI-readable columns and never sent to AI commands:</p>
+  <table>
+    <tr><th>Field</th><th>Status</th></tr>
+    {% for item in hidden_fields %}
+    <tr>
+      <td><strong>{{ item.label }}</strong></td>
+      <td>{{ item.detail }}</td>
+    </tr>
+    {% endfor %}
+  </table>
+</section>
+{% endblock %}
