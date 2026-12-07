@@ -128,8 +128,12 @@
         </div>
         <div class="form-group">
           <label for="prof-{{ p.token }}-birth-date">Birth date (optional)</label>
+          {% if not p.birth_date or (p.birth_date | is_iso_day) %}
+          <input type="date" id="prof-{{ p.token }}-birth-date" name="birth_date" value="{{ p.birth_date }}" aria-describedby="hint-{{ p.token }}-birth-date">
+          {% else %}
           <input type="text" id="prof-{{ p.token }}-birth-date" name="birth_date" value="{{ p.birth_date }}" pattern="\d{4}-\d{2}-\d{2}" placeholder="YYYY-MM-DD" aria-describedby="hint-{{ p.token }}-birth-date">
-          <span id="hint-{{ p.token }}-birth-date" class="muted hint">Use YYYY-MM-DD format (for example, 1980-05-14), or leave blank.</span>
+          {% endif %}
+          <span id="hint-{{ p.token }}-birth-date" class="muted hint">Pick a date on the calendar or enter YYYY-MM-DD (for example, 1980-05-14), or leave blank.</span>
         </div>
         <div class="form-group">
           <label for="prof-{{ p.token }}-genome-sample">Genome sample folder (optional)</label>

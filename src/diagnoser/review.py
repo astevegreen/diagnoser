@@ -61,6 +61,7 @@ from pathlib import Path
 
 from diagnoser.checks import comparator, is_number, parse_range, to_number
 from diagnoser import rowkey
+from diagnoser.dates import normalize_compact_date, normalize_valid_compact_date, resolve_date_form
 from diagnoser.errors import UserError
 from diagnoser.events import append as append_event
 from diagnoser.layout import DOC_ID, PROFILE
@@ -93,6 +94,27 @@ FIELD_LABELS = {
 LONG_FIELDS = frozenset({"impression", "incidental", "text"})
 _REQUIRED = {"conditions": "label", "allergies": "substance", "notes": "text", "follow_ups": "text", "med_mentions": "name_raw"}
 _BASIS = ("test", "clinician", "self")
+DOC_TYPES: tuple[tuple[str, str], ...] = (
+    ("lab_report", "Lab report"),
+    ("lab_panel", "Lab panel"),
+    ("visit_note", "Visit note"),
+    ("imaging_report", "Imaging report"),
+    ("referral", "Referral"),
+    ("letter", "Letter"),
+    ("personal_note", "Personal note"),
+    ("lab_export", "Lab export"),
+    ("fhir_bundle", "FHIR bundle"),
+    ("other", "Other"),
+)
+_DOC_TYPE_CODES = frozenset(k for k, _ in DOC_TYPES)
+CONTEXT_LABELS: tuple[tuple[str, str], ...] = (
+    ("med_list", "Medication list"),
+    ("started", "Started"),
+    ("stopped", "Stopped"),
+    ("prescribed", "Prescribed"),
+    ("allergy", "Allergy"),
+)
+_CONTEXT_CODES = frozenset(_CONTEXTS)
 PAGE_DPI = 110
 REOPENED = "reopened"
 _META = ("revision", "machine", "verified_at")
@@ -192,7 +214,23 @@ def record_hash(record: dict) -> str:
 
 def _prefilled(staging: dict) -> dict:
     """The staged record as the screen offers it: a lab row with no collection date takes the document's date."""
-    rec = staging["record"]
+    rec = dict(staging["record"])
+    if isinstance(rec.get("doc_date"), str):
+        rec["doc_date"] = normalize_valid_compact_date(rec["doc_date"])
+    if rec.get("lab_results"):
+        rec["lab_results"] = [
+            lab | {"collected_at": normalize_valid_compact_date(lab["collected_at"])}
+            if isinstance(lab.get("collected_at"), str)
+            else lab
+            for lab in rec["lab_results"]
+        ]
+    if rec.get("follow_ups"):
+        rec["follow_ups"] = [
+            fu | {"due_by": normalize_valid_compact_date(fu["due_by"])}
+            if isinstance(fu.get("due_by"), str)
+            else fu
+            for fu in rec["follow_ups"]
+        ]
     day = rec.get("doc_date")
     if staging.get("status") == REOPENED or not (isinstance(day, str) and _DATE.fullmatch(day) and _real_date(day)):
         return rec
@@ -282,7 +320,12 @@ def screen(root: Path, profile: str, doc_id: str, typed: dict[str, str] | None =
     def rows(table: str, prefix: str, fields: tuple[str, ...]) -> list[dict]:
         out = []
         for i, item in enumerate(rec.get(table, [])):
-            values = {f: draft.get(f"{prefix}-{i}-{f}", "" if item.get(f) is None else str(item[f])) for f in fields}
+            values = {}
+            for f in fields:
+                raw_val = draft.get(f"{prefix}-{i}-{f}", "" if item.get(f) is None else str(item[f]))
+                if (table == "lab_results" and f == "collected_at") or (table == "follow_ups" and f == "due_by"):
+                    raw_val = normalize_valid_compact_date(raw_val) or ""
+                values[f] = raw_val
             kinds = sorted(set(checks.get((table, i), [])))
             out.append({
                 "i": i, "page": item.get("page"), "place": place(item), "values": values, "drop": draft.get(f"{prefix}-{i}-drop") == "on",
@@ -307,9 +350,13 @@ def screen(root: Path, profile: str, doc_id: str, typed: dict[str, str] | None =
     text_lines, source_issue = source_lines(cfg, doc_id, staging.get("sha256")) if rec.get("source_kind") == TEXT and cfg is not None else (
         (None, "The source file isn't available here, so its lines can't be shown.") if rec.get("source_kind") == TEXT else (None, None)
     )
+    doc_vals = {f: draft.get(f, str(rec.get(f) or "")) for f in DOC_FIELDS}
+    doc_vals["doc_date"] = normalize_valid_compact_date(doc_vals["doc_date"]) or ""
     return {
         "profile": profile, "doc_id": doc_id,
-        "doc": {f: draft.get(f, str(rec.get(f) or "")) for f in DOC_FIELDS},
+        "doc": doc_vals,
+        "doc_types": DOC_TYPES, "doc_type_codes": _DOC_TYPE_CODES,
+        "context_labels": CONTEXT_LABELS, "context_codes": _CONTEXT_CODES,
         "source_kind": rec.get("source_kind"), "quality": rec.get("quality"),
         "pages": rec.get("pages") or 1, "lines": rec.get("lines") or 0,
         "tabular_full": tabular_full, "mapping": rec.get("mapping"),
@@ -360,7 +407,15 @@ def fallback_screen(profile: str, doc_id: str, form: dict[str, str]) -> dict:
             "rows": [
                 {
                     "i": i, "page": None, "place": "",
-                    "values": {f: form.get(f"{prefix}-{i}-{f}", "") for f in fields},
+                    "values": {
+                        f: (
+                            resolve_date_form(form, f"{prefix}-{i}-{f}")
+                            if table == "conditions" and f == "onset"
+                            and (f"{prefix}-{i}-{f}" in form or f"{prefix}-{i}-{f}_partial" in form)
+                            else form.get(f"{prefix}-{i}-{f}", "")
+                        )
+                        for f in fields
+                    },
                     "drop": form.get(f"{prefix}-{i}-drop") == "on",
                     "checks": [], "page_dropped": False,
                 }
@@ -370,6 +425,8 @@ def fallback_screen(profile: str, doc_id: str, form: dict[str, str]) -> dict:
     return {
         "profile": profile, "doc_id": doc_id,
         "doc": {f: form.get(f, "") for f in DOC_FIELDS},
+        "doc_types": DOC_TYPES, "doc_type_codes": _DOC_TYPE_CODES,
+        "context_labels": CONTEXT_LABELS, "context_codes": _CONTEXT_CODES,
         "source_kind": "digital", "quality": None,
         "pages": 1, "lines": 0, "tabular_full": False, "mapping": None,
         "page_images": False, "text_lines": None, "source_issue": None,
@@ -403,7 +460,10 @@ def _form_values(form: dict[str, str], record: dict) -> dict[str, str]:
         for i in range(len(record.get(table, []))):
             for f in (*fields, "drop"):
                 key = f"{prefix}-{i}-{f}"
-                if key in form:
+                if table == "conditions" and f == "onset":
+                    if key in form or f"{key}_partial" in form:
+                        keep[key] = resolve_date_form(form, key)
+                elif key in form:
                     keep[key] = form[key]
     return keep
 
@@ -446,7 +506,12 @@ def _lab_from_form(lab: dict, form: dict[str, str], i: int) -> dict | None:
     out = {k: v for k, v in lab.items() if k not in (*_VALUE_COLS, *_RANGE_COLS)}
     for f in LAB_FIELDS:
         if f"lab-{i}-{f}" in form:
-            out[f] = form[f"lab-{i}-{f}"].strip()
+            val = form[f"lab-{i}-{f}"].strip()
+            if f == "collected_at":
+                val = normalize_compact_date(val) or ""
+            out[f] = val
+    if isinstance(out.get("collected_at"), str) and out["collected_at"]:
+        out["collected_at"] = normalize_compact_date(out["collected_at"]) or ""
     value = out.get("value_raw", "")
     if _text(value) == _text(lab.get("value_raw")) and any(lab.get(k) is not None for k in ("value_num", "value_text")):
         out |= {k: lab.get(k) for k in _VALUE_COLS}
@@ -477,8 +542,17 @@ def _item_from_form(table: str, item: dict, form: dict[str, str], i: int) -> dic
     out = dict(item)
     for f in fields:
         key = f"{prefix}-{i}-{f}"
-        if key in form:
-            out[f] = form[key].strip() if f in LONG_FIELDS else " ".join(form[key].split())
+        if table == "conditions" and f == "onset":
+            if key in form or f"{key}_partial" in form:
+                val = " ".join(resolve_date_form(form, key).split())
+                out[f] = normalize_valid_compact_date(val) or ""
+        elif key in form:
+            val = form[key].strip() if f in LONG_FIELDS else " ".join(form[key].split())
+            if f == "due_by":
+                val = normalize_compact_date(val) or ""
+            out[f] = val
+    if table == "follow_ups" and isinstance(out.get("due_by"), str) and out["due_by"]:
+        out["due_by"] = normalize_compact_date(out["due_by"]) or ""
     where = f"{heading.lower()} row {i + 1}"
     need = _REQUIRED.get(table)
     if need and not out.get(need):
@@ -500,7 +574,12 @@ def verified_record(staging: dict, form: dict[str, str], machine: str, now: str,
     rec = dict(staging["record"])
     for f in ("doc_type", "doc_date"):
         if f in form:
-            rec[f] = form[f].strip() or None
+            val = form[f].strip()
+            if f == "doc_date":
+                val = normalize_compact_date(val) or ""
+            rec[f] = val or None
+    if isinstance(rec.get("doc_date"), str) and rec["doc_date"]:
+        rec["doc_date"] = normalize_compact_date(rec["doc_date"]) or None
     if rec.get("source_kind") == TEXT:
         author = (form["authored_by"] if "authored_by" in form else rec.get("authored_by")) or ""
         author = author.strip()

@@ -75,8 +75,12 @@
       {% else %}
       <h2>Document</h2>
       <div class="pair">
-        <label>Type <input name="doc_type" value="{{ doc.doc_type }}"></label>
-        <label>Date <input name="doc_date" value="{{ doc.doc_date }}" placeholder="YYYY-MM-DD"></label>
+        <label>Type <select name="doc_type">
+          {% if not doc.doc_type %}<option value="" selected>(not set)</option>{% endif %}
+          {% for val, label in doc_types %}<option value="{{ val }}"{% if doc.doc_type == val %} selected{% endif %}>{{ label }}</option>{% endfor %}
+          {% if doc.doc_type and doc.doc_type not in doc_type_codes %}<option value="{{ doc.doc_type }}" selected>{{ doc.doc_type }}</option>{% endif %}
+        </select></label>
+        <label>Date {% if not doc.doc_date or (doc.doc_date | is_iso_day) %}<input type="date" name="doc_date" value="{{ doc.doc_date }}">{% else %}<input type="text" name="doc_date" value="{{ doc.doc_date }}" placeholder="YYYY-MM-DD">{% endif %}</label>
       </div>
       {% if source_kind == "text" %}
       <fieldset class="lab">
@@ -101,7 +105,8 @@
           <label>Unit <input name="lab-{{ lab.i }}-unit_raw" value="{{ lab["values"].unit_raw }}"></label>
           <label>Range <input name="lab-{{ lab.i }}-ref_text" value="{{ lab["values"].ref_text }}"></label>
           <label>Flag <input name="lab-{{ lab.i }}-flag" value="{{ lab["values"].flag }}" size="3"></label>
-          <label>Collected <input name="lab-{{ lab.i }}-collected_at" value="{{ lab["values"].collected_at }}" placeholder="YYYY-MM-DD"></label>
+          {% set cv = lab["values"].collected_at %}
+          <label>Collected {% if not cv or (cv | is_iso_day) %}<input type="date" name="lab-{{ lab.i }}-collected_at" value="{{ cv }}">{% else %}<input type="text" name="lab-{{ lab.i }}-collected_at" value="{{ cv }}" placeholder="YYYY-MM-DD">{% endif %}</label>
         </div>
         {% if lab.date_from_doc %}<p class="muted">No collection date was read on this row, so Collected holds the document's date as it was read. Change or clear it if that isn't the day of the draw; changing the document's date above doesn't change it.</p>{% endif %}
         <label class="drop"><input type="checkbox" name="lab-{{ lab.i }}-drop"{% if lab.drop %} checked{% endif %}> Drop this row (not a result)</label>
@@ -127,8 +132,21 @@
           <label>{{ field_labels[f] }} <select name="{{ name }}"{% if name == focus %} autofocus{% endif %}>
             {% set vals = ["", "test", "clinician", "self"] %}{% if row["values"][f] not in vals %}{% set vals = vals + [row["values"][f]] %}{% endif %}{% for b in vals %}<option value="{{ b }}"{% if row["values"][f] == b %} selected{% endif %}>{{ b or "not stated" }}</option>{% endfor %}
           </select></label>
+          {% elif f == "context" %}
+          <label>{{ field_labels[f] }} <select name="{{ name }}"{% if name == focus %} autofocus{% endif %}>
+            <option value=""{% if not row["values"][f] %} selected{% endif %}>not stated</option>
+            {% for val, label in context_labels %}<option value="{{ val }}"{% if row["values"][f] == val %} selected{% endif %}>{{ label }}</option>{% endfor %}
+            {% if row["values"][f] and row["values"][f] not in context_codes %}<option value="{{ row["values"][f] }}" selected>{{ row["values"][f] }}</option>{% endif %}
+          </select></label>
+          {% elif f == "due_by" %}
+          {% set fv = row["values"][f] %}
+          <label>{{ field_labels[f] }} {% if not fv or (fv | is_iso_day) %}<input type="date" name="{{ name }}" value="{{ fv }}"{% if name == focus %} autofocus{% endif %}>{% else %}<input type="text" name="{{ name }}" value="{{ fv }}" placeholder="YYYY-MM-DD"{% if name == focus %} autofocus{% endif %}>{% endif %}</label>
+          {% elif f == "onset" %}
+          {% set ov = row["values"][f] %}
+          {% set is_day = ov and (ov | is_iso_day) %}
+          <label>{{ field_labels[f] }} <input type="date" name="{{ name }}" value="{{ ov if is_day else '' }}"{% if name == focus %} autofocus{% endif %}> <input type="text" name="{{ name }}_partial" value="{{ ov if ov and not is_day else '' }}" placeholder="or YYYY-MM / YYYY / text"><input type="hidden" name="{{ name }}_was_partial" value="{{ ov if ov and not is_day else '' }}"></label>
           {% else %}
-          <label>{{ field_labels[f] }} <input name="{{ name }}" value="{{ row["values"][f] }}"{% if name == focus %} autofocus{% endif %}{% if f == "due_by" %} placeholder="YYYY-MM-DD"{% endif %}></label>
+          <label>{{ field_labels[f] }} <input name="{{ name }}" value="{{ row["values"][f] }}"{% if name == focus %} autofocus{% endif %}></label>
           {% endif %}
           {% endfor %}
         </div>

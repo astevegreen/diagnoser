@@ -52,13 +52,14 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 from diagnoser import events, regimen
+from diagnoser.dates import normalize_compact_date, resolve_date_form
 from diagnoser.errors import UserError
 
 STALE_DAYS = 30  # the stale-log gate (owner, 9a)
 FREQUENCIES = {"": None, **regimen.FREQUENCIES}
 KIND_LABELS = {"rx": "Prescription", "otc": "Over the counter", "vitamin": "Vitamin", "supplement": "Supplement", "other": "Other"}
 _MAX = 200
-_SHAPES = (("day", re.compile(r"\d{4}-\d{2}-\d{2}")), ("month", re.compile(r"\d{4}-\d{2}")), ("year", re.compile(r"\d{4}")))
+_SHAPES = (("day", re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")), ("month", re.compile(r"[0-9]{4}-[0-9]{2}")), ("year", re.compile(r"[0-9]{4}")))
 
 
 def load(root: Path, profile: str) -> regimen.Log:
@@ -95,12 +96,17 @@ def _text(form: dict, key: str, required: str | None = None) -> str | None:
 
 
 def _date(form: dict, key: str, empty: str) -> tuple[str | None, str]:
-    """(date, precision) from a typed date; `empty` is "unknown" or "today"."""
-    v = (form.get(key) or "").strip()
-    if not v:
+    """(date, precision) from a typed or picker date; `empty` is "unknown" or "today"."""
+    raw = resolve_date_form(form, key)
+    if not raw:
         return (None, "unknown") if empty == "unknown" else (date.today().isoformat(), "day")
+    v = normalize_compact_date(raw) or ""
     for precision, shape in _SHAPES:
         if shape.fullmatch(v):
+            try:
+                regimen.check_date(v, precision)
+            except regimen.Skip:
+                raise UserError("the date isn't a real date") from None
             return v, precision
     raise UserError("type the date as YYYY-MM-DD, YYYY-MM or YYYY")
 
@@ -191,7 +197,7 @@ def _add_events(root: Path, profile: str, form: dict, source: str) -> tuple[list
     added, typed = new_item(root, profile, form)
     evs = [added]
     dose = _dose(form)
-    if (form.get("date") or "").strip() or any(v is not None for v in dose.values()):
+    if resolve_date_form(form, "date") or any(v is not None for v in dose.values()):
         day, precision = _date(form, "date", "unknown")
         reason = _text(form, "reason")
         evs.append(events.new(regimen.STARTED, item_id=added["item_id"], date=day, precision=precision, reason=reason, source=source, **dose))
@@ -330,7 +336,7 @@ def _confirm(root: Path, profile: str, form: dict, machine: str, log: regimen.Lo
     dose, reason = _dose(form), _text(form, "reason")
     evs.append(events.new(regimen.STARTED, item_id=item_id, date=day, precision=precision, reason=reason, source="reconciled", **dose))
     typed += [*_dose_typed(dose), reason]
-    if (form.get("stop_date") or "").strip():
+    if resolve_date_form(form, "stop_date"):
         stop_day, stop_precision = _date(form, "stop_date", "today")
         stop_reason = _text(form, "stop_reason")
         evs.append(events.new(regimen.STOPPED, item_id=item_id, date=stop_day, precision=stop_precision,

@@ -177,8 +177,9 @@ def test_confirm_shows_the_add_form_filled_in_from_the_proposal(pfx, run):
     page = _client(pfx).get("/medications").text
     form = _form(page, key, "add")
     for want in ('value="Vitamin D3"', '<option value="supplement" selected>', ">cholecalciferol</textarea>",
-                 'name="dose_amount" inputmode="decimal" size="6" value="1000"', 'value="IU"', 'name="date" size="10" value="2019"',
-                 'name="stop_date" size="10" value="2020-06"'):
+                 'name="dose_amount" inputmode="decimal" size="6" value="1000"', 'value="IU"',
+                 '<input type="date" name="date" value="">', 'name="date_partial" size="10" value="2019"',
+                 '<input type="date" name="stop_date" value="">', 'name="stop_date_partial" size="10" value="2020-06"'):
         assert want in form, want
     assert f"<code>{DOC}</code>" in page and "<script" not in page.lower()
     assert f'value="{key}"><input type="hidden" name="mode" value="start">' not in page  # nothing to start again on the log

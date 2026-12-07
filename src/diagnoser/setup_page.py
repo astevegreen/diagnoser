@@ -36,6 +36,7 @@ from diagnoser import (
     trends,
 )
 from diagnoser.config import ConfigError, Context, MachineConfig
+from diagnoser.dates import normalize_compact_date, normalize_valid_compact_date
 from diagnoser.errors import UserError, log_exception, redact
 from diagnoser.paths import atomic_write_text
 
@@ -137,7 +138,7 @@ def _birth_date_str(value: Any) -> str:
     if isinstance(value, date):
         return value.isoformat()
     if isinstance(value, str):
-        return value.strip()
+        return normalize_valid_compact_date(value.strip()) or ""
     return ""
 
 
@@ -644,7 +645,7 @@ def save_profile(root: Path, profile: str, form: dict[str, str]) -> None:
     if not display_name:
         raise UserError("Enter a display name for this profile.")
 
-    birth_raw = (form.get("birth_date") or "").strip()
+    birth_raw = normalize_compact_date(form.get("birth_date")) or ""
     if birth_raw:
         if not _DATE_RE.fullmatch(birth_raw):
             raise UserError("Birth date must be in YYYY-MM-DD format (for example, 1980-05-14).")
