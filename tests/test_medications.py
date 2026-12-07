@@ -44,7 +44,9 @@ def test_the_page_renders_for_each_profile(fx):
     r = c.get("/medications")
     assert r.status_code == 200 and "Medications" in r.text and "never been confirmed" in r.text
     assert c.get("/medications?profile=pb").status_code == 200
-    assert "<script" not in r.text.lower()
+    assert re.findall(r"<script\b[^>]*>.*?</script>", r.text, re.I | re.S) == [
+        '<script src="/static/enhance.js" integrity="' + re.search(r'integrity="(sha256-[^"]+)"', r.text).group(1) + '" defer></script>'
+    ]
     assert 'href="/medications"' in c.get("/").text
 
 
