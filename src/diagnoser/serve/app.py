@@ -137,8 +137,10 @@ class ServeState:
     tokens: dict[str, float] = field(default_factory=dict)
     sessions: set[str] = field(default_factory=set)
     demo_gemini_key_set: bool = False
+    setup_notice: tuple[str, str] | None = None
     last_activity: float = 0.0
     _lock: threading.Lock = field(default_factory=threading.Lock)
+    run_lock: threading.Lock = field(default_factory=threading.Lock)
 
     def __post_init__(self) -> None:
         self.last_activity = self.clock()
@@ -209,6 +211,15 @@ class ServeState:
             log_exception(self.ctx.logs_dir, exc)
         except Exception:
             pass
+
+    def set_setup_notice(self, level: str, text: str) -> None:
+        with self._lock:
+            self.setup_notice = (level, text)
+
+    def pop_setup_notice(self) -> tuple[str, str] | None:
+        with self._lock:
+            notice, self.setup_notice = self.setup_notice, None
+            return notice
 
     def touch(self) -> None:
         self.last_activity = self.clock()

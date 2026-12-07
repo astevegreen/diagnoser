@@ -1,0 +1,74 @@
+{% extends "base.html" %}
+{% block title %}Extract New Files — Setup — Diagnoser{% endblock %}
+{% block body %}
+<header>
+  <p><a href="/setup">&larr; Back to Setup</a></p>
+  <h1>Extract new files</h1>
+  {% if mode == "fixtures" %}
+  <p class="banner fixtures">Synthetic fixtures: every name and number on this page is invented. No real data is open.</p>
+  {% endif %}
+  <p class="muted">Review what is ready before starting extraction. Nothing is sent until you confirm below.</p>
+</header>
+
+{% if error %}<p class="banner fail" role="alert">{{ error }}</p>{% endif %}
+
+{% if preview %}
+<section aria-labelledby="extract-preview-heading">
+  <h2 id="extract-preview-heading">Ready to extract</h2>
+  <table>
+    <tr><th>File type</th><th>Count</th><th>How it is read</th></tr>
+    <tr>
+      <td>PDFs and scanned images</td>
+      <td><strong>{{ preview.ready_pdf }}</strong></td>
+      <td>Uses the Gemini AI reader</td>
+    </tr>
+    <tr>
+      <td>Markdown and text notes</td>
+      <td><strong>{{ preview.ready_text }}</strong></td>
+      <td>Uses the Gemini AI reader (personal details masked first)</td>
+    </tr>
+    <tr>
+      <td>Mapped spreadsheet files (CSV/TSV)</td>
+      <td><strong>{{ preview.ready_csv }}</strong></td>
+      <td>Read locally on this computer (no AI API used)</td>
+    </tr>
+  </table>
+
+  {% if preview.uses_gemini_count %}
+  <p class="banner warn">
+    <strong>AI reader note:</strong> {{ preview.uses_gemini_count }} file(s) (PDFs, images, or text notes) will be sent to the Gemini API using your saved key.
+    {% if not has_gemini_key %}
+    Your AI reader key is not saved yet &mdash; <a href="/setup#gemini-key">add it on Setup</a> before extracting these files.
+    {% endif %}
+  </p>
+  {% endif %}
+
+  {% if preview.unmapped_csv or preview.skipped %}
+  <h3>Will be skipped for now</h3>
+  <ul>
+    {% if preview.unmapped_csv %}
+    <li><strong>{{ preview.unmapped_csv }}</strong> spreadsheet file(s) without a column mapping yet &mdash; <a href="/sources">map columns</a>.</li>
+    {% endif %}
+    {% for reason, count in preview.skipped.items() %}
+    <li><strong>{{ count }}</strong> file(s): {{ reason }}.</li>
+    {% endfor %}
+  </ul>
+  {% endif %}
+
+  {% if preview.already_done %}
+  <p class="muted">{{ preview.already_done }} file(s) are already extracted or verified and won't be re-run.</p>
+  {% endif %}
+
+  <div class="setup-btn-row">
+    {% if preview.total_ready %}
+    <form method="post" action="/setup/run/extract" class="inline" aria-labelledby="extract-preview-heading">
+      <button type="submit">Confirm &amp; Extract</button>
+    </form>
+    {% else %}
+    <p class="banner ok">No new files are waiting to be extracted. <a href="/review">Open review</a></p>
+    {% endif %}
+    <a href="/setup" class="secondary-link">Cancel and go back</a>
+  </div>
+</section>
+{% endif %}
+{% endblock %}
