@@ -10,7 +10,7 @@ Diagnoser turns the owner's and the spouse's medical records into a pseudonymize
 - Handoff notes: `node tools/handoff-notes.mjs`.
 
 ## Privacy (hard rules)
-- **Reach real data only through `diagnoser` subcommands**, and only the ones the owner has cleared (`doctor` and `inventory`, counts only). The file tools and the shell never open:
+- **Reach real data only through `diagnoser` subcommands**, and only the ones the owner has cleared: `doctor` and `inventory` (counts only), plus the scrubbed read/proposal commands (`query`, `doc`, `context`, `label`, `brief show`, `map propose`, `regimen propose`; cleared 6 Dec 2026 after owner preview). The file tools and the shell never open:
   - `.local/` (machine config, logs, guard previews);
   - the data root (`My Drive\Diagnoser`), the raw roots, and anything else under My Drive or `G:\`;
   - the app-data folder (`%LOCALAPPDATA%\Diagnoser`);
@@ -41,7 +41,7 @@ End every task with:
 
 ## What waits on the owner
 - A PR labelled `held`, and the merge of M0 and M1.0 (`m0-skeleton`, `m1-inventory`) into `main`. Other PRs merge by the flow in CLAUDE.md.
-- Running any command on real data beyond `doctor` and `inventory`, starting with `extract`.
+- Running any write/ingest command on real data (`extract`, `import`, `rebuild`, `backup`, `record-differential`); only `doctor`, `inventory`, and the scrubbed read/proposal commands listed under Privacy are cleared.
 - Anything medical or interpretive: what a result, diagnosis or brief means and how it is worded.
 - System and security settings (BitLocker, the global Antigravity config, the App's deny rules): say how, and let the owner do it.
 - Scope beyond `PLAN.md`, money, identity and accounts, and deleting data or history.
