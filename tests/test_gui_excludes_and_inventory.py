@@ -109,8 +109,10 @@ def test_glob_patterns_skip_files_in_scan_layout_genome_backup_and_doctor(fx, mo
     cfg.exclude_patterns = ["exports/*.pdf", "exports/*.md", "*.json"]
     fx.ctx.save(cfg)
 
-    # 1. is_excluded handles filename-only, relative subpath, and absolute globs
+    # 1. is_excluded handles filename-only, relative subpath, backslash, case-insensitive, and absolute globs
     assert inventory.is_excluded(pa1 / "exports" / "notes.md", [], ["exports/*.md"], rel="exports/notes.md")
+    assert inventory.is_excluded(pa1 / "exports" / "notes.md", [], ["exports\\*.MD"], rel="exports/notes.md")
+    assert inventory.is_excluded(pa1 / "exports" / "summary.pdf", [], ["*.PDF"], rel="exports/summary.pdf")
     assert not inventory.is_excluded(pa1 / "keep.md", [], ["exports/*.md"], rel="keep.md")
     assert inventory.is_excluded(pa1 / "keep.md", [], ["*.md"], rel="keep.md")
     abs_glob = (pa1 / "exports" / "*.pdf").as_posix()
@@ -435,3 +437,105 @@ def test_fixtures_mode_smoke_setup_excludes_and_inventory(tmp_path):
 
     r_forget = c.post("/inventory/forget-missing", data={"scope": "all"}, headers=POST)
     assert r_forget.status_code == 303
+
+
+def test_unauthenticated_posts_rejected_and_nested_dedup_and_top_folder_forget(fx, fake_keyring):
+    pa1 = fx.cfg.raw_roots["pa1"]
+    (pa1 / "subA" / "nested").mkdir(parents=True, exist_ok=True)
+    top_missing_1 = pa1 / "gone_top_1.pdf"
+    top_missing_2 = pa1 / "gone_top_2.pdf"
+    top_missing_1.write_bytes(fx.files["digital"].read_bytes() + b"\n%top1")
+    top_missing_2.write_bytes(fx.files["digital"].read_bytes() + b"\n%top2")
+
+    rep0 = inventory.scan(fx.cfg)
+    inventory.write(fx.cfg, rep0.inventory)
+    id_top_1 = rep0.inventory.lookup("pa1", "gone_top_1.pdf").doc_id
+    id_top_2 = rep0.inventory.lookup("pa1", "gone_top_2.pdf").doc_id
+
+    top_missing_1.unlink()
+    top_missing_2.unlink()
+    rep1 = inventory.scan(fx.cfg)
+    inventory.write(fx.cfg, rep1.inventory)
+
+    # Unauthenticated client in real mode (even with valid Origin) gets 403 on both new POST routes
+    state = ServeState(ctx=fx.ctx, port=PORT, mode="real")
+    unauth = TestClient(create_app(state), base_url=ORIGIN, follow_redirects=False)
+    assert unauth.post("/setup/excludes", data={"custom_excludes": "*.tmp"}, headers=POST).status_code == 403
+    assert unauth.post("/inventory/forget-missing", data={"scope": "all"}, headers=POST).status_code == 403
+
+    _, client = _make_client(fx, mode="real")
+
+    # Selecting both parent and nested subfolder deduplicates to the parent folder
+    r_dedup = client.post(
+        "/setup/excludes",
+        data={"exclude_folder": ["pa1:subA", "pa1:subA/nested"]},
+        headers=POST,
+    )
+    assert r_dedup.status_code == 303
+    saved = fx.ctx.load()
+    assert saved.exclude == [pa1 / "subA"]
+    assert saved.exclude_patterns == []
+
+    # doctor reports only path excludes when exclude_patterns is empty
+    checks, _ = doctor.run_doctor(fx.ctx)
+    by_title = {c.title: c for c in checks}
+    assert by_title["Inventory excludes"].status == "ok"
+    assert "pattern(s)" not in by_title["Inventory excludes"].detail
+
+    # Forget single missing file by doc_id, then remaining top-folder missing file by folder="(top folder)"
+    r_one = client.post("/inventory/forget-missing", data={"doc_id": id_top_1}, headers=POST)
+    assert r_one.status_code == 303
+    assert r_one.headers["location"] == "/inventory?msg=missing_forgotten#missing"
+    inv_mid = inventory.Inventory.load(fx.data_root / "private" / "inventory.json")
+    assert id_top_1 not in inv_mid.entries
+    assert id_top_2 in inv_mid.entries
+
+    r_top = client.post(
+        "/inventory/forget-missing",
+        data={"scope": "folder", "root": "pa1", "folder": "(top folder)"},
+        headers=POST,
+    )
+    assert r_top.status_code == 303
+    assert r_top.headers["location"] == "/inventory?msg=missing_forgotten#missing"
+    inv_after = inventory.Inventory.load(fx.data_root / "private" / "inventory.json")
+    assert id_top_2 not in inv_after.entries
+
+
+def test_doctor_reports_nfc_excluded_nfd_folder_as_ok(fx, fake_keyring, monkeypatch):
+    import unicodedata
+
+    monkeypatch.setattr(keystore, "has_gemini_key", lambda: False)
+    nfd_dir = fx.files["nfd"].parent
+    assert unicodedata.is_normalized("NFD", nfd_dir.name)
+
+    # Create a nested NFD subfolder too so mixed NFC/NFD multi-segment lookup is also covered
+    nfd_nested = nfd_dir / unicodedata.normalize("NFD", "Subcarpeta Ñandú")
+    nfd_nested.mkdir(exist_ok=True)
+
+    _, client = _make_client(fx, mode="real")
+    nfc_rel = unicodedata.normalize("NFC", nfd_dir.name)
+    nfc_nested_rel = f"{nfc_rel}/{unicodedata.normalize('NFC', 'Subcarpeta Ñandú')}"
+
+    r = client.post(
+        "/setup/excludes",
+        data={"exclude_folder": [f"pa1:{nfc_rel}"]},
+        headers=POST,
+    )
+    assert r.status_code == 303
+
+    checks, _ = doctor.run_doctor(fx.ctx)
+    by_title = {c.title: c for c in checks}
+    assert by_title["Inventory excludes"].status == "ok"
+    assert by_title["Inventory excludes"].detail == "1 path(s), skipped by the inventory and backup"
+
+    # Also verify nested NFD subfolder selected as NFC resolves cleanly in doctor
+    r2 = client.post(
+        "/setup/excludes",
+        data={"exclude_folder": [f"pa1:{nfc_nested_rel}"]},
+        headers=POST,
+    )
+    assert r2.status_code == 303
+    checks2, _ = doctor.run_doctor(fx.ctx)
+    by_title2 = {c.title: c for c in checks2}
+    assert by_title2["Inventory excludes"].status == "ok"
+    assert by_title2["Inventory excludes"].detail == "1 path(s), skipped by the inventory and backup"
