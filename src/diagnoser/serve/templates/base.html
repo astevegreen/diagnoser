@@ -8,7 +8,44 @@
 <link rel="stylesheet" href="/static/app.css">
 {% block scripts %}{% endblock %}
 </head>
-<body>
+<body{% if nav and nav.active_profile %} data-profile-slot="{{ nav.active_profile.slot }}"{% endif %}>
+{% if nav %}
+<header class="site-header">
+  <div class="site-header-top">
+    <a href="/" class="brand">Diagnoser</a>
+    {% if nav.active_profile %}
+    <div class="profile-bar" aria-label="Active profile">
+      <span class="profile-badge" data-slot="{{ nav.active_profile.slot }}">
+        <span class="profile-label">Profile:</span>
+        <strong>{{ nav.active_profile.display_name }}</strong>
+        <code>{{ nav.active_profile.token }}</code>
+      </span>
+      {% if nav.profiles_meta | length > 1 %}
+      <form method="post" action="/profile/switch" class="profile-switcher" aria-label="Switch profile">
+        <input type="hidden" name="next" value="{{ nav.current_path }}">
+        <span class="profile-switch-label muted">Switch:</span>
+        {% for p in nav.profiles_meta %}
+        <button type="submit" name="profile" value="{{ p.token }}" class="profile-btn{% if p.active %} active{% endif %}" data-slot="{{ p.slot }}"{% if p.active %} aria-pressed="true"{% endif %}>{{ p.display_name }} ({{ p.token }})</button>
+        {% endfor %}
+      </form>
+      {% endif %}
+    </div>
+    {% endif %}
+  </div>
+  <nav class="top-nav" aria-label="Main navigation">
+    {% for group in nav.nav_groups %}
+    <div class="nav-group">
+      <span class="nav-group-label">{{ group.label }}</span>
+      <ul class="nav-links">
+        {% for item in group["items"] %}
+        <li><a href="{{ item.href }}"{% if item.active %} class="nav-active" aria-current="page"{% endif %}>{{ item.label }}</a></li>
+        {% endfor %}
+      </ul>
+    </div>
+    {% endfor %}
+  </nav>
+</header>
+{% endif %}
 <main{% block main_attrs %}{% endblock %}>
 {% block body %}{% endblock %}
 </main>

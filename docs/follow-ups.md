@@ -254,7 +254,7 @@ Informed by real first-time owner onboarding and trial analysis. Keep the stack 
 - [x] **Review queue & bulk workflow improvements.** Add a queue list view before opening record #1 (filename, date, type, PDF vs. Markdown, sort newest-first, spot duplicates), a **"Dismiss / Not a health record"** button on `/review`, a clean rendered Markdown viewer (with a raw-lines toggle), and a calm partial-progress indicator (e.g., *"6 of 45 verified — you can stop anytime"*) so partial review doesn't look broken or unfinished.
 
 ### Phase 2 — Guided Setup, Navigation & Privacy Confidence
-- [ ] **Top navigation bar and persistent profile switcher.** Replace the bare `← Diagnoser` link with grouped top navigation (**Home**, **Records**, **Health**, **Settings**) and an always-visible profile switcher with distinct per-person color accents so household members never log under the wrong profile.
+- [x] **Top navigation bar and persistent profile switcher.** Replace the bare `← Diagnoser` link with grouped top navigation (**Home**, **Records**, **Health**, **Settings**) and an always-visible profile switcher with distinct per-person color accents so household members never log under the wrong profile.
 - [ ] **Action-oriented Home Dashboard.** Show active issues, a quick "Log a check-in" button, medications due for monthly confirmation, open follow-ups, and backup status instead of a technical link list.
 - [ ] **Zero hand-edited config files (excludes, missing files, folder summary).**
   - **GUI folder-exclude picker on `/setup`:** list subfolders inside configured raw roots with checkboxes (plus optional custom path entries) so users manage `[inventory] exclude` in the browser without editing TOML.

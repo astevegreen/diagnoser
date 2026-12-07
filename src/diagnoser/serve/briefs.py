@@ -13,7 +13,7 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Request
 from fastapi.responses import PlainTextResponse, Response
 
 from diagnoser import brief
@@ -61,7 +61,7 @@ def page_png(path: Path, n: int) -> bytes | None:
 
 
 def router(state) -> APIRouter:
-    from diagnoser.serve.app import _load, _profiles, _render
+    from diagnoser.serve.app import _load, _profiles, _render, _resolve_profile, _set_profile_cookie, build_nav_context
 
     r = APIRouter()
 
@@ -73,19 +73,38 @@ def router(state) -> APIRouter:
         return PlainTextResponse("Not found.", status_code=404)
 
     @r.get("/briefs")
-    async def briefs_page(profile: str = ""):
-        base = root()
+    async def briefs_page(request: Request, profile: str = ""):
+        cfg = _load(state)
+        base = cfg.data_root if cfg is not None and cfg.data_root else None
         tokens = [t for t, _ in _profiles(base)]
-        chosen = profile if profile in tokens else (tokens[0] if tokens else "")
-        return _render("briefs.html", mode=state.mode, profiles=tokens, profile=chosen, days=days(base, chosen) if base else [])
+        chosen = _resolve_profile(request, tokens, profile)
+        resp = _render(
+            "briefs.html",
+            mode=state.mode,
+            profiles=tokens,
+            profile=chosen,
+            days=days(base, chosen) if base else [],
+            nav=build_nav_context(state, request, cfg, chosen),
+        )
+        if profile and profile in tokens:
+            _set_profile_cookie(resp, profile)
+        return resp
 
     @r.get("/briefs/{profile}/{day}")
-    async def brief_page(profile: str, day: str):
-        base = root()
+    async def brief_page(request: Request, profile: str, day: str):
+        cfg = _load(state)
+        base = cfg.data_root if cfg is not None and cfg.data_root else None
         path = pdf_path(base, profile, day) if base else None
         if path is None:
             return missing()
-        return _render("brief_view.html", mode=state.mode, profile=profile, day=day, pages=page_count(path))
+        return _render(
+            "brief_view.html",
+            mode=state.mode,
+            profile=profile,
+            day=day,
+            pages=page_count(path),
+            nav=build_nav_context(state, request, cfg, profile),
+        )
 
     @r.get("/briefs/{profile}/{day}/page/{n}.png")
     async def brief_image(profile: str, day: str, n: int):

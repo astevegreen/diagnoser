@@ -3,7 +3,7 @@
 {% block main_attrs %} class="wide"{% endblock %}
 {% block body %}
 <header>
-  <p><a href="/">← Diagnoser</a> · <a href="/review">Review queue</a></p>
+  <p><a href="/review">← Review queue</a></p>
   <h1>Review <code>{{ doc_id }}</code></h1>
   <p class="muted">Profile <code>{{ profile }}</code> · {{ source_kind | replace("_", " ") }}{% if quality and source_kind != "digital" %}, {{ quality }} reading{% endif %} · {% if source_kind in ("text", "tabular") %}{{ lines }} line(s){% else %}{{ pages }} page(s){% endif %} · document {{ position }} of {{ total }} to verify</p>
   {% if progress and progress.total > 0 %}

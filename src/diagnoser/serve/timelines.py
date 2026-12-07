@@ -9,7 +9,7 @@ from __future__ import annotations
 import re
 from datetime import date
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Request
 from fastapi.responses import HTMLResponse, PlainTextResponse, Response
 
 from diagnoser.config import ConfigError
@@ -69,18 +69,29 @@ def router(state) -> APIRouter:
         return _chart(lambda: html) if html else PlainTextResponse("Not found.", status_code=404)
 
     @r.get("/garmin")
-    async def garmin(profile: str = ""):
+    async def garmin(request: Request, profile: str = ""):
         from diagnoser import garmin_page, trends
-        from diagnoser.serve.app import _render
+        from diagnoser.serve.app import _load, _render, _resolve_profile, _set_profile_cookie, build_nav_context
 
         conn = trends.open_cache(state.ctx.cache_db)
         try:
             tokens = trends.profiles(conn) if conn is not None else []
-            chosen = profile if profile in tokens else (tokens[0] if tokens else "")
+            chosen = _resolve_profile(request, tokens, profile)
             model = garmin_page.page_model(conn, chosen)
         finally:
             if conn is not None:
                 conn.close()
-        return _render("garmin.html", mode=state.mode, profiles=tokens, profile=chosen, **model)
+        cfg = _load(state)
+        resp = _render(
+            "garmin.html",
+            mode=state.mode,
+            profiles=tokens,
+            profile=chosen,
+            nav=build_nav_context(state, request, cfg, chosen),
+            **model,
+        )
+        if profile and profile in tokens:
+            _set_profile_cookie(resp, profile)
+        return resp
 
     return r

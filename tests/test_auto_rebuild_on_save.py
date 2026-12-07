@@ -298,10 +298,11 @@ def test_auto_rebuild_handles_failures_safely_without_leaking_paths_or_failing_s
     page = c.get(r.headers["location"])
     assert page.status_code == 200
     body = unescape(page.text)
+    main = body.split("<main", 1)[1]
     assert '<p class="banner warn" role="status">' in page.text
     assert expected_fragment in body
     assert secret_path not in body
-    assert fixtures.OWNER not in body
+    assert fixtures.OWNER not in main
     if should_log:
         assert "secret_cache.sqlite" not in body
 
