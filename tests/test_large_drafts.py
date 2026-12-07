@@ -52,7 +52,7 @@ def test_a_report_of_200_rows_can_be_saved_and_verified(fx, client, doc):
     assert (r.status_code, r.headers.get("location")) == (303, f"/review/pa/{doc}?msg=draft")
     assert review.screen(fx.data_root, "pa", doc)["labs"][-1]["values"]["analyte_raw"] == "Synthetic last"
     r = client.post(f"/review/pa/{doc}", data=form | {"action": "verify"}, headers=POST)
-    assert (r.status_code, r.headers.get("location")) == (303, "/review?msg=verified")
+    assert (r.status_code, r.headers.get("location")) == (303, "/review/next?msg=verified")
     labs = json.loads(review.verified_path(fx.data_root, "pa", doc).read_text(encoding="utf-8"))["lab_results"]
     assert len(labs) == ROWS and labs[-1]["analyte_raw"] == "Synthetic last"
 

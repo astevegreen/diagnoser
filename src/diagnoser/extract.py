@@ -277,6 +277,8 @@ def stage(
         "checks": [c.as_dict() for c in checks],
         **(extra or {}),
     }
+    staging.pop("dismissed_at", None)
+    staging.pop("dismissed_machine", None)
     left = scrub.survivors(json.dumps({k: v for k, v in staging.items() if k != "transcripts"}, ensure_ascii=False))
     if left:
         raise UserError(f"document {doc_id}: an identifier survived scrubbing ({', '.join(left)}); nothing staged")

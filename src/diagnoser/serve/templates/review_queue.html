@@ -1,0 +1,70 @@
+{% extends "base.html" %}
+{% block title %}Review queue · Diagnoser{% endblock %}
+{% block main_attrs %} class="wide"{% endblock %}
+{% block body %}
+<header>
+  <p><a href="/">← Diagnoser</a></p>
+  <h1>Review queue</h1>
+  {% if mode == "fixtures" %}
+  <p class="banner fixtures">Synthetic fixtures: every name and number on this page is invented. No real data is open.</p>
+  {% endif %}
+</header>
+
+{% if message %}<p class="banner {{ message[0] }}">{{ message[1] }}</p>{% endif %}
+{% if rebuild_notice %}<p class="banner {{ rebuild_notice[0] }}" role="status">{{ rebuild_notice[1] }}</p>{% endif %}
+{% if error %}<p class="banner fail" role="alert">{{ error }}</p>{% endif %}
+
+{% if progress and progress.total > 0 %}
+<p class="progress-note muted">{{ progress.verified }} of {{ progress.total }} verified — you can stop anytime{% if progress.skipped %} ({{ progress.skipped }} dismissed){% endif %}.</p>
+<progress class="review-progress" value="{{ progress.verified }}" max="{{ progress.total }}">{{ progress.verified }} of {{ progress.total }}</progress>
+{% endif %}
+
+<section>
+  <p><a href="/review/next" class="btn-link">Start reviewing</a></p>
+  <div class="scroll">
+    <table class="queue-table">
+      <thead>
+        <tr>
+          <th>Date</th>
+          <th>Document</th>
+          <th>Profile</th>
+          <th>Type</th>
+          <th>Format</th>
+          <th>Status</th>
+          <th>Action</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for item in items %}
+        <tr>
+          <td class="nowrap">{{ item.doc_date or "—" }}</td>
+          <td>{% if item.filename != item.doc_id %}{{ item.filename }}<br>{% endif %}<code>{{ item.doc_id }}</code></td>
+          <td><code>{{ item.profile }}</code></td>
+          <td>{{ (item.doc_type or "not set") | replace("_", " ") }}</td>
+          <td class="nowrap">
+            <span class="tag">{{ item.kind_badge }}</span>
+            <span class="muted">{% if item.source_kind in ("text", "tabular") %}{{ item.lines }} line(s){% else %}{{ item.pages }} page(s){% endif %}</span>
+          </td>
+          <td>
+            {% if item.reopened %}<span class="tag warn">Correction</span>{% endif %}
+            {% if item.has_draft %}<span class="tag ok">Draft saved</span>{% endif %}
+            {% if item.flagged %}<span class="tag warn">{{ item.flagged }} check(s)</span>{% endif %}
+            {% if item.possible_duplicate %}<span class="tag warn">Possible duplicate</span>{% endif %}
+          </td>
+          <td class="nowrap">
+            <div class="queue-actions">
+              <a href="/review/{{ item.profile }}/{{ item.doc_id }}">Review</a>
+              {% if not item.reopened %}
+              <form method="post" action="/review/{{ item.profile }}/{{ item.doc_id }}/dismiss" class="inline">
+                <button type="submit" class="secondary">Dismiss</button>
+              </form>
+              {% endif %}
+            </div>
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+{% endblock %}

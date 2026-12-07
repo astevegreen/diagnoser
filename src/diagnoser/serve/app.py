@@ -78,6 +78,7 @@ MESSAGES = {
     "unchanged": ("warn", "Nothing changed."),
     "draft": ("ok", "Draft saved. It opens here next time, on either machine."),
     "verified": ("ok", "Verified. The document moved to verified/; here is the next one."),
+    "dismissed": ("ok", "Dismissed from the review queue. The original file was left untouched."),
     "dedup": ("ok", "Saved. Run `uv run diagnoser rebuild` to apply it; this page shows the cache as of the last rebuild."),
     "fu_closed": ("ok", "Saved. The follow-up left the open list; `uv run diagnoser rebuild` records it in the cache."),
     "mapped": ("ok", "Saved to the map. Run `uv run diagnoser rebuild` to fill the codes into the cache."),
@@ -530,21 +531,48 @@ def create_app(state: ServeState) -> FastAPI:
         return RedirectResponse(f"/inventory?msg={'assigned' if changed else 'unchanged'}", status_code=303)
 
     @app.get("/review")
+    async def review_queue_page(msg: str = ""):
+        from diagnoser import review
+
+        cfg = _load(state)
+        items = review.queue_items(cfg.data_root) if cfg is not None and cfg.data_root else []
+        progress = (
+            review.progress_counts(cfg.data_root)
+            if cfg is not None and cfg.data_root
+            else {"verified": 0, "waiting": 0, "total": 0, "skipped": 0}
+        )
+        notice = state.pop_rebuild_notice()
+        if items:
+            return _render(
+                "review_queue.html",
+                mode=state.mode,
+                cfg=cfg,
+                items=items,
+                progress=progress,
+                message=MESSAGES.get(msg),
+                rebuild_notice=notice,
+                error=None,
+            )
+        return _render(
+            "review_done.html",
+            mode=state.mode,
+            cfg=cfg,
+            progress=progress,
+            message=MESSAGES.get(msg),
+            rebuild_notice=notice,
+            error=None,
+        )
+
+    @app.get("/review/next")
     async def review_next(msg: str = ""):
         from diagnoser import review
 
         cfg = _load(state)
         q = review.queue(cfg.data_root) if cfg is not None and cfg.data_root else []
+        suffix = f"?msg={msg}" if msg in MESSAGES else ""
         if q:
-            suffix = f"?msg={msg}" if msg in MESSAGES else ""
             return RedirectResponse(f"/review/{q[0][0]}/{q[0][1]}{suffix}", status_code=303)
-        return _render(
-            "review_done.html",
-            mode=state.mode,
-            cfg=cfg,
-            message=MESSAGES.get(msg),
-            rebuild_notice=state.pop_rebuild_notice(),
-        )
+        return RedirectResponse(f"/review{suffix}", status_code=303)
 
     @app.get("/review/{profile}/{doc_id}")
     async def review_doc(profile: str, doc_id: str, msg: str = ""):
@@ -578,10 +606,18 @@ def create_app(state: ServeState) -> FastAPI:
         form = {k: v for k, v in (await request.form(max_fields=MAX_FIELDS)).multi_items() if isinstance(v, str)}
         verifylock.hold(cfg.data_root, cfg.machine_id)
         try:
-            if form.get("action") == "verify":
+            action = form.get("action")
+            if action == "verify":
                 ev = review.verify(cfg.data_root, profile, doc_id, form, cfg.machine_id)
                 _auto_rebuild(state, cfg)
-                return RedirectResponse(f"/review?msg={'revised' if ev['revision'] > 1 else 'verified'}", status_code=303)
+                msg_key = "revised" if ev["revision"] > 1 else "verified"
+                target = f"/review/next?msg={msg_key}" if review.queue(cfg.data_root) else f"/review?msg={msg_key}"
+                return RedirectResponse(target, status_code=303)
+            if action == "dismiss":
+                review.dismiss(cfg.data_root, profile, doc_id, cfg.machine_id, reason=form.get("reason", ""))
+                _auto_rebuild(state, cfg)
+                target = "/review/next?msg=dismissed" if review.queue(cfg.data_root) else "/review?msg=dismissed"
+                return RedirectResponse(target, status_code=303)
             review.save_draft(cfg.data_root, profile, doc_id, form)
         except (UserError, OSError) as exc:
             # Keep what was typed, and show the screen again with the reason (rendered here, never put in a URL).
@@ -599,6 +635,38 @@ def create_app(state: ServeState) -> FastAPI:
                 model = review.fallback_screen(profile, doc_id, form)
             return _render("review.html", 422, mode=state.mode, message=None, error=reason, lock=None, **model)
         return RedirectResponse(f"/review/{profile}/{doc_id}?msg=draft", status_code=303)
+
+    @app.post("/review/{profile}/{doc_id}/dismiss")
+    async def review_dismiss(profile: str, doc_id: str, request: Request):
+        from diagnoser import review
+
+        cfg = _load(state)
+        if cfg is None or not cfg.data_root or not _REVIEW_DOC.fullmatch(f"{profile}/{doc_id}"):
+            return RedirectResponse("/review", status_code=303)
+        form = {k: v for k, v in (await request.form()).multi_items() if isinstance(v, str)}
+        verifylock.hold(cfg.data_root, cfg.machine_id)
+        try:
+            review.dismiss(cfg.data_root, profile, doc_id, cfg.machine_id, reason=form.get("reason", ""))
+        except (UserError, OSError) as exc:
+            if isinstance(exc, OSError):
+                state.log(exc)
+            reason = str(exc) if isinstance(exc, UserError) else "the staging file couldn't be updated; try again"
+            items = review.queue_items(cfg.data_root)
+            progress = review.progress_counts(cfg.data_root)
+            tpl = "review_queue.html" if items else "review_done.html"
+            return _render(
+                tpl,
+                422,
+                mode=state.mode,
+                cfg=cfg,
+                items=items,
+                progress=progress,
+                message=None,
+                rebuild_notice=None,
+                error=reason,
+            )
+        _auto_rebuild(state, cfg)
+        return RedirectResponse("/review?msg=dismissed", status_code=303)
 
     @app.post("/review/{profile}/{doc_id}/reopen")
     async def review_reopen(profile: str, doc_id: str):

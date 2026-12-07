@@ -121,7 +121,9 @@ def test_a_page_image_is_rendered_in_memory(rfx):
 
 def test_review_opens_the_first_document_and_shows_it(rfx):
     c, doc = _client(rfx), _id(rfx, "letterhead")
-    r = c.get("/review")
+    q_page = c.get("/review")
+    assert q_page.status_code == 200 and f'/review/pa/{doc}' in q_page.text and 'href="/review/next"' in q_page.text
+    r = c.get("/review/next")
     assert r.status_code == 303 and r.headers["location"] == f"/review/pa/{doc}"
     page = c.get(f"/review/pa/{doc}").text
     assert f'src="/review/pa/{doc}/page/1.png"' in page
@@ -140,8 +142,8 @@ def test_posting_saves_a_draft_or_verifies_and_moves_on(rfx):
     assert r.headers["location"] == f"/review/pa/{doc}?msg=draft"
     assert "Draft saved" in c.get(r.headers["location"]).text
     r = c.post(f"/review/pa/{doc}", data=form | {"action": "verify"}, headers=POST)
-    assert r.headers["location"] == "/review?msg=verified"
-    assert c.get("/review?msg=verified").headers["location"] == f"/review/pb/{_id(rfx, 'spouse')}?msg=verified"
+    assert r.headers["location"] == "/review/next?msg=verified"
+    assert c.get("/review/next?msg=verified").headers["location"] == f"/review/pb/{_id(rfx, 'spouse')}?msg=verified"
     assert review.verified_path(rfx.data_root, "pa", doc).exists()
 
 
@@ -588,7 +590,7 @@ def test_a_verify_that_cannot_mark_the_staging_file_still_counts(rfx, monkeypatc
     form = _form(review.screen(rfx.data_root, "pa", doc))
     _lock_staging(monkeypatch)
     r = _client(rfx).post(f"/review/pa/{doc}", data=form | {"action": "verify"}, headers=POST)
-    assert r.headers["location"] == "/review?msg=verified"
+    assert r.headers["location"] == "/review/next?msg=verified"
     assert ("pa", doc) not in review.queue(rfx.data_root) and _verified(rfx, doc)["revision"] == 1
     assert sum(e["kind"] == "document_verified" for e in _events(rfx, "pa")) == 1
 

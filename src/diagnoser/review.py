@@ -60,11 +60,12 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from diagnoser.checks import comparator, is_number, parse_range, to_number
-from diagnoser import rowkey
-from diagnoser.dates import normalize_compact_date, normalize_valid_compact_date, resolve_date_form
+from diagnoser import markdown_view, rowkey
+from diagnoser.dates import is_iso_day, normalize_compact_date, normalize_valid_compact_date, resolve_date_form
 from diagnoser.errors import UserError
 from diagnoser.events import append as append_event
-from diagnoser.layout import DOC_ID, PROFILE
+from diagnoser.inventory import Inventory
+from diagnoser.layout import DOC_ID, PROFILE, is_junk
 from diagnoser.pages import DIGITAL, LINE_KINDS, TABULAR, TEXT
 from diagnoser.paths import atomic_write_text
 from diagnoser.place import place
@@ -173,22 +174,142 @@ def is_reopened_current(root: Path, profile: str, doc_id: str, staging: dict | N
     return isinstance(rev, int) and isinstance(opened, int) and not isinstance(opened, bool) and opened >= rev
 
 
-def queue(root: Path) -> list[tuple[str, str]]:
-    """(profile, doc_id) of each staged document still to verify, in order."""
-    out = []
-    for path in sorted((root / "staging").glob("*/*.json")):
+_KIND_BADGES = {
+    "digital": "PDF / image",
+    "scan": "PDF / image",
+    "scan_with_text_layer": "PDF / image",
+    "mixed": "PDF / image",
+    "text": "Markdown / text",
+    "tabular": "Spreadsheet",
+    "fhir": "FHIR",
+}
+
+
+def _waiting_items(root: Path) -> list[tuple[str, str, dict]]:
+    """Waiting `(profile, doc_id, staging)` entries sorted newest-first, tie-broken by `(profile, doc_id)`."""
+    raw: list[tuple[str, str, str, dict]] = []
+    sroot = root / "staging"
+    if not sroot.is_dir():
+        return []
+    for path in sorted(sroot.glob("*/*.json")):
         profile, doc_id = path.parent.name, path.stem
         if not (re.fullmatch(PROFILE, profile) and re.fullmatch(DOC_ID, doc_id)):
             continue
         try:
             data = json.loads(path.read_text(encoding="utf-8"))
-            if "record" not in data or data.get("status") == "verified":
-                continue
         except (OSError, ValueError):
             continue
+        if not isinstance(data, dict) or "record" not in data or data.get("status") in ("verified", "skipped"):
+            continue
         if is_reopened_current(root, profile, doc_id, data) or not verified_path(root, profile, doc_id).exists():
-            out.append((profile, doc_id))
+            rec = data["record"]
+            doc_date = normalize_valid_compact_date(str(rec.get("doc_date") or "").strip()) or ""
+            raw.append((profile, doc_id, doc_date, data))
+    raw.sort(key=lambda it: (it[0], it[1]))
+    raw.sort(key=lambda it: (is_iso_day(it[2]), it[2]), reverse=True)
+    return [(profile, doc_id, data) for profile, doc_id, _doc_date, data in raw]
+
+
+def queue(root: Path) -> list[tuple[str, str]]:
+    """(profile, doc_id) of each staged document still to verify, newest-first."""
+    return [(profile, doc_id) for profile, doc_id, _data in _waiting_items(root)]
+
+
+def queue_items(root: Path) -> list[dict]:
+    """Queue entries with display metadata and duplicate hints for the review queue page."""
+    waiting = _waiting_items(root)
+    inv = Inventory.load_or_empty(root / "private" / "inventory.json")
+    type_counts: dict[tuple[str, str, str], int] = {}
+    stem_counts: dict[tuple[str, str, str], int] = {}
+    rows: list[tuple[dict, object, str]] = []
+    for profile, doc_id, staging in waiting:
+        rec = staging["record"]
+        entry = inv.entries.get(doc_id)
+        inv_name = Path(entry.path).name if entry and entry.path else ""
+        filename = inv_name or doc_id
+        doc_date = normalize_valid_compact_date(str(rec.get("doc_date") or "").strip()) or ""
+        doc_type = str(rec.get("doc_type") or "").strip()
+        source_kind = str(rec.get("source_kind") or "").strip()
+        kind_badge = _KIND_BADGES.get(source_kind, source_kind.replace("_", " ") if source_kind else "Document")
+        reopened = is_reopened_current(root, profile, doc_id, staging)
+        item = {
+            "profile": profile,
+            "doc_id": doc_id,
+            "filename": filename,
+            "doc_date": doc_date,
+            "doc_type": doc_type,
+            "source_kind": source_kind,
+            "kind_badge": kind_badge,
+            "pages": rec.get("pages") or 0,
+            "lines": rec.get("lines") or 0,
+            "flagged": len(staging.get("checks", [])),
+            "reopened": reopened,
+            "has_draft": bool(_draft(staging)),
+            "possible_duplicate": False,
+        }
+        if profile and doc_date and doc_type:
+            tk = (profile, doc_date, doc_type)
+            type_counts[tk] = type_counts.get(tk, 0) + 1
+        stem = Path(inv_name).stem.lower() if inv_name else ""
+        if profile and doc_date and stem:
+            sk = (profile, doc_date, stem)
+            stem_counts[sk] = stem_counts.get(sk, 0) + 1
+        rows.append((item, entry, stem))
+
+    out: list[dict] = []
+    for item, entry, stem in rows:
+        p, d, t = item["profile"], item["doc_date"], item["doc_type"]
+        dup_copies = bool(entry and entry.copies)
+        dup_type = bool(p and d and t and type_counts.get((p, d, t), 0) >= 2)
+        dup_stem = bool(p and d and stem and stem_counts.get((p, d, stem), 0) >= 2)
+        item["possible_duplicate"] = dup_copies or dup_type or dup_stem
+        out.append(item)
     return out
+
+
+def progress_counts(root: Path) -> dict[str, int]:
+    """Counts of verified, waiting, total (never double-counting reopened docs), and dismissed documents."""
+    waiting_list = queue(root)
+    waiting_set = set(waiting_list)
+    waiting = len(waiting_list)
+
+    verified_only = 0
+    vroot = root / "verified"
+    if vroot.is_dir():
+        for prof_dir in vroot.iterdir():
+            if not prof_dir.is_dir() or is_junk(prof_dir.name) or not re.fullmatch(PROFILE, prof_dir.name):
+                continue
+            for f in prof_dir.iterdir():
+                if f.is_file() and f.suffix == ".json" and not is_junk(f.name) and re.fullmatch(DOC_ID, f.stem):
+                    if (prof_dir.name, f.stem) not in waiting_set:
+                        verified_only += 1
+
+    skipped = 0
+    sroot = root / "staging"
+    if sroot.is_dir():
+        for prof_dir in sroot.iterdir():
+            if not prof_dir.is_dir() or is_junk(prof_dir.name) or not re.fullmatch(PROFILE, prof_dir.name):
+                continue
+            for f in prof_dir.iterdir():
+                if f.is_file() and f.suffix == ".json" and not is_junk(f.name) and re.fullmatch(DOC_ID, f.stem):
+                    try:
+                        data = json.loads(f.read_text(encoding="utf-8"))
+                    except (OSError, ValueError):
+                        continue
+                    if (
+                        isinstance(data, dict)
+                        and "record" in data
+                        and data.get("status") == "skipped"
+                        and not verified_path(root, prof_dir.name, f.stem).exists()
+                    ):
+                        skipped += 1
+
+    return {
+        "verified": verified_only,
+        "waiting": waiting,
+        "total": verified_only + waiting,
+        "skipped": skipped,
+    }
 
 
 def load(root: Path, profile: str, doc_id: str) -> dict:
@@ -201,6 +322,8 @@ def load(root: Path, profile: str, doc_id: str) -> dict:
         raise UserError(f"document {doc_id} isn't staged")
     if staging.get("status") == "verified":
         raise UserError(f"document {doc_id} is already verified")
+    if staging.get("status") == "skipped":
+        raise UserError(f"document {doc_id} was dismissed")
     return staging
 
 
@@ -350,6 +473,7 @@ def screen(root: Path, profile: str, doc_id: str, typed: dict[str, str] | None =
     text_lines, source_issue = source_lines(cfg, doc_id, staging.get("sha256")) if rec.get("source_kind") == TEXT and cfg is not None else (
         (None, "The source file isn't available here, so its lines can't be shown.") if rec.get("source_kind") == TEXT else (None, None)
     )
+    rendered_markdown = markdown_view.render_markdown(text_lines) if rec.get("source_kind") == TEXT and text_lines is not None else None
     doc_vals = {f: draft.get(f, str(rec.get(f) or "")) for f in DOC_FIELDS}
     doc_vals["doc_date"] = normalize_valid_compact_date(doc_vals["doc_date"]) or ""
     return {
@@ -362,7 +486,7 @@ def screen(root: Path, profile: str, doc_id: str, typed: dict[str, str] | None =
         "tabular_full": tabular_full, "mapping": rec.get("mapping"),
         # A FHIR export has no pages to render; a text document shows numbered lines.
         "page_images": rec.get("source_kind") not in ("fhir", *LINE_KINDS),
-        "text_lines": text_lines, "source_issue": source_issue,
+        "text_lines": text_lines, "rendered_markdown": rendered_markdown, "source_issue": source_issue,
         "uncited_lines": staging.get("uncited_lines") or [],
         "encoding": staging.get("encoding"),
         "labs": labs,
@@ -374,6 +498,7 @@ def screen(root: Path, profile: str, doc_id: str, typed: dict[str, str] | None =
         "reopened": staging.get("reopened") if staging.get("status") == REOPENED else None,
         "position": here + 1, "total": len(q),
         "next": q[here + 1] if 0 <= here < len(q) - 1 else None,
+        "progress": progress_counts(root),
     }
 
 
@@ -429,11 +554,12 @@ def fallback_screen(profile: str, doc_id: str, form: dict[str, str]) -> dict:
         "context_labels": CONTEXT_LABELS, "context_codes": _CONTEXT_CODES,
         "source_kind": "digital", "quality": None,
         "pages": 1, "lines": 0, "tabular_full": False, "mapping": None,
-        "page_images": False, "text_lines": None, "source_issue": None,
+        "page_images": False, "text_lines": None, "rendered_markdown": None, "source_issue": None,
         "uncited_lines": [], "encoding": None,
         "labs": labs, "first_check": None, "flagged": 0, "focus": None,
         "others": others, "field_labels": FIELD_LABELS, "long_fields": LONG_FIELDS,
         "has_draft": False, "reopened": None, "position": 0, "total": 0, "next": None,
+        "progress": {"verified": 0, "waiting": 0, "total": 0, "skipped": 0},
     }
 
 
@@ -822,6 +948,43 @@ def reopen(root: Path, profile: str, doc_id: str, machine: str, now: str | None 
             path.unlink()
         else:
             atomic_write_text(path, before)
+        raise
+    return event
+
+
+def dismiss(root: Path, profile: str, doc_id: str, machine: str, reason: str = "", now: str | None = None) -> dict:
+    """Mark a staged document skipped so it leaves the review queue without touching its raw file."""
+    now = now or _now()
+    staging = load(root, profile, doc_id)
+    if staging.get("status") == REOPENED or verified_path(root, profile, doc_id).exists():
+        raise UserError("this document is already verified; finish or cancel the correction instead")
+    clean_reason = " ".join((reason or "").split())[:200]
+    if clean_reason:
+        scrub = Scrubber.from_identities(root / "private" / "identities.json")
+        left = scrub.survivors(clean_reason, free_text=True)
+        if left:
+            raise UserError(f"an identifier is in the dismiss reason ({', '.join(left)}); remove it, then dismiss")
+    path = staging_path(root, profile, doc_id)
+    before = path.read_text(encoding="utf-8")
+    event = {
+        "id": f"ev-{secrets.token_hex(8)}",
+        "ts": now,
+        "kind": "document_dismissed",
+        "doc_id": doc_id,
+    }
+    if clean_reason:
+        event["reason"] = clean_reason
+    staging |= {
+        "status": "skipped",
+        "dismissed_at": now,
+        "dismissed_machine": machine,
+    }
+    staging.pop("review", None)
+    atomic_write_text(path, json.dumps(staging, indent=2, ensure_ascii=False, sort_keys=True) + "\n")
+    try:
+        append_event(root, profile, machine, event)
+    except OSError:
+        atomic_write_text(path, before)
         raise
     return event
 

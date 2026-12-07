@@ -423,11 +423,15 @@ def build_checklist(state: Any, cfg: MachineConfig) -> SetupSummary:
     ))
 
     # 7. Extract & review records
-    staged_count = len(review.queue(root))
-    verified_count = _verified_count(root)
+    counts = review.progress_counts(root)
+    staged_count = counts["waiting"]
+    verified_count = counts["verified"]
     extract_done = staged_count == 0 and verified_count > 0
     if staged_count > 0:
-        extract_status = f"{staged_count} extracted record(s) waiting for your review ({verified_count} verified so far)."
+        extract_status = (
+            f"{verified_count} of {counts['total']} verified — you can stop anytime "
+            f"({staged_count} waiting for review)."
+        )
         extract_label = "Review records"
     elif verified_count > 0:
         extract_status = f"{verified_count} record(s) verified and none waiting for review."

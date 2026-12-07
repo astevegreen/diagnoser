@@ -103,3 +103,28 @@ a.btn-link:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px
 .form-group.checkbox-row input[type=checkbox] { margin: 0; width: 18px; height: 18px; accent-color: var(--accent); }
 .form-group.checkbox-row label { font-weight: 400; }
 .fields input:focus-visible, .fields select:focus-visible, .fields textarea:focus-visible, button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.progress-note { margin: 8px 0 4px; }
+progress.review-progress { width: 100%; max-width: 420px; height: 8px; accent-color: var(--accent); display: block; margin-bottom: 12px; }
+.visually-hidden { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
+.doc-pane-tabs { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.tab-label { order: 0; display: inline-block; padding: 5px 12px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--fg); cursor: pointer; font-size: 0.9rem; }
+.tab-radio:checked + .tab-label { background: var(--accent); color: var(--bg); border-color: var(--accent); font-weight: 600; }
+.tab-radio:focus-visible + .tab-label { outline: 2px solid var(--accent); outline-offset: 2px; }
+.tab-panel { order: 1; flex-basis: 100%; width: 100%; display: none; margin-top: 8px; }
+#tab-formatted:checked ~ .md-view { display: block; }
+#tab-raw:checked ~ .raw-view { display: block; }
+.md-view { border: 1px solid var(--line); border-radius: 6px; padding: 12px 14px; background: var(--card); }
+.md-view h1, .md-view h2, .md-view h3, .md-view h4, .md-view h5, .md-view h6 { margin: 12px 0 6px; }
+.md-view h1:first-child, .md-view h2:first-child, .md-view h3:first-child { margin-top: 0; }
+.md-view p { margin: 6px 0; }
+.md-view ul, .md-view ol { margin: 6px 0; padding-left: 22px; }
+.md-view blockquote { margin: 8px 0; padding: 4px 12px; border-left: 3px solid var(--line); color: var(--muted); }
+.md-view table { border-collapse: collapse; width: 100%; margin: 8px 0; font-size: 0.92rem; }
+.md-view th, .md-view td { border: 1px solid var(--line); padding: 4px 8px; text-align: left; }
+.md-view th { background: var(--bg); }
+.md-view hr { border: 0; border-top: 1px solid var(--line); margin: 12px 0; }
+.md-view code { background: var(--bg); padding: 1px 4px; border-radius: 4px; font-size: 0.88em; }
+.md-view pre { background: var(--bg); padding: 8px 10px; border-radius: 6px; overflow-x: auto; }
+.md-view pre code { background: transparent; padding: 0; }
+.queue-table td, .queue-table th { vertical-align: middle; }
+.queue-actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
