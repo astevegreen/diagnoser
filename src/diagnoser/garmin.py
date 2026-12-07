@@ -3,10 +3,10 @@
 The input is Garmin Connect's "Export Your Data" zip, dropped in `inbox/` as
 it comes, unrelated folders and all. The shape below was taken from Garmin's
 documented layout and confirmed on a real full export (7 Dec 2026, PLAN §9):
-the activity count matched Garmin Connect's, no record was skipped, and HRV
-and training load were found. Parsing stays tolerant: unknown files and fields
-are ignored, missing files are counted, malformed records are counted and
-skipped.
+the activity count matched Garmin Connect's, no malformed record was skipped,
+and HRV and training load were found. Parsing stays tolerant: unknown files and
+fields are ignored, missing files are counted, malformed records are counted
+and skipped.
 
 **Shape** (paths inside the zip; `<acct>` is the account's user name):
 
@@ -179,7 +179,7 @@ class GarminReport:
 
 
 class _Bad(ValueError):
-    """One record isn't shaped as the export is assumed to be."""
+    """One record isn't shaped as the export is."""
 
 
 # ---- parsing ----------------------------------------------------------------------
