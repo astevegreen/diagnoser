@@ -365,6 +365,31 @@ def extract_tabular_document(path: Path, entry, profile: str, root: Path, scrub:
         rep.checks[c.kind] = rep.checks.get(c.kind, 0) + 1
 
 
+def extract_text_as_note(
+    path: Path, entry, profile: str, root: Path, scrub: Scrubber, rep: ExtractReport
+) -> None:
+    """A Markdown or plain-text document stored locally as one scrubbed note, without calling Gemini."""
+    lines, encoding = textdoc.read_lines(path)
+    scrubbed = scrub("\n".join(lines))
+    note: dict = {"line": 1, "section": "full_text", "text": scrubbed}
+    if len(lines) > 1:
+        note["line_end"] = len(lines)
+    record = {"doc_type": "other", "notes": [note]}
+    staging_path = root / "staging" / profile / f"{entry.doc_id}.json"
+    extra = {"converter": textdoc.CONVERTER_VERSION, "encoding": encoding, "uncited_lines": []}
+    found = stage(
+        staging_path, doc_id=entry.doc_id, profile=profile, sha256=entry.sha256, source_kind=TEXT, pages=None,
+        record=record, checks=[], scrub=scrub, extra=extra, lines=len(lines),
+        version=f"text-note-{textdoc.CONVERTER_VERSION}",
+    )
+    rep.staged += 1
+    rep.text_staged += 1
+    if encoding == "cp1252":
+        rep.checks["decoded_as_windows_1252"] = rep.checks.get("decoded_as_windows_1252", 0) + 1
+    for c in found:
+        rep.checks[c.kind] = rep.checks.get(c.kind, 0) + 1
+
+
 def extract_text_document(
     path: Path, entry, profile: str, root: Path, transcriber: Transcriber, scrub: Scrubber, masker: textdoc.Masker, rep: ExtractReport
 ) -> None:
@@ -411,10 +436,13 @@ def make_engine():
     return ocr.RapidOCREngine()
 
 
-def run_extract(cfg, transcriber: Transcriber, doc_ids: list[str] | None = None, on_error=None, engine=None) -> ExtractReport:
+def run_extract(
+    cfg, transcriber: Transcriber | None, doc_ids: list[str] | None = None, on_error=None, engine=None, *, text_as_note: bool = False
+) -> ExtractReport:
     """Extract the given documents (again, if already staged), or every inventoried one not yet staged or verified.
 
     `engine` is the local OCR engine for scans: RapidOCR unless a test hands in another.
+    With `text_as_note=True`, Markdown and plain-text files are staged locally as scrubbed notes without calling Gemini.
     """
     root = cfg.data_root
     engine = engine or make_engine()
@@ -455,10 +483,17 @@ def run_extract(cfg, transcriber: Transcriber, doc_ids: list[str] | None = None,
             continue
         try:
             if entry.source_kind == TEXT:
-                extract_text_document(path, entry, profile, root, transcriber, scrub, masker, rep)
+                if text_as_note:
+                    extract_text_as_note(path, entry, profile, root, scrub, rep)
+                else:
+                    if transcriber is None:
+                        raise UserError("a Gemini API key is needed to structure Markdown and text files (or use --text-as-note)")
+                    extract_text_document(path, entry, profile, root, transcriber, scrub, masker, rep)
             elif entry.source_kind == TABULAR:
                 extract_tabular_document(path, entry, profile, root, scrub, rep)
             else:
+                if transcriber is None:
+                    raise UserError("a Gemini API key is needed for PDFs and scanned images")
                 extract_document(path, entry, profile, root, transcriber, scrub, engine, rep)
         except UserError as exc:
             rep.skip(doc_id, str(exc))

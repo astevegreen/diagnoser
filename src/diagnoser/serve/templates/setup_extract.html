@@ -59,16 +59,25 @@
   <p class="muted">{{ preview.already_done }} file(s) are already extracted or verified and won't be re-run.</p>
   {% endif %}
 
-  <div class="setup-btn-row">
-    {% if preview.total_ready %}
-    <form method="post" action="/setup/run/extract" class="inline" aria-labelledby="extract-preview-heading">
-      <button type="submit">Confirm &amp; Extract</button>
-    </form>
-    {% else %}
-    <p class="banner ok">No new files are waiting to be extracted. <a href="/review">Open review</a></p>
+  {% if preview.total_ready %}
+  <form method="post" action="/setup/run/extract" aria-labelledby="extract-preview-heading">
+    {% if preview.ready_text %}
+    <div class="form-group checkbox-row">
+      <input type="checkbox" id="extract-text-as-note" name="text_as_note" value="1"{% if not has_gemini_key %} checked{% endif %}>
+      <label for="extract-text-as-note">Store Markdown and text files locally as scrubbed notes (no Gemini AI call; no automatic lab-row extraction)</label>
+    </div>
     {% endif %}
+    <div class="setup-btn-row">
+      <button type="submit">Confirm &amp; Extract</button>
+      <a href="/setup" class="secondary-link">Cancel and go back</a>
+    </div>
+  </form>
+  {% else %}
+  <div class="setup-btn-row">
+    <p class="banner ok">No new files are waiting to be extracted. <a href="/review">Open review</a></p>
     <a href="/setup" class="secondary-link">Cancel and go back</a>
   </div>
+  {% endif %}
 </section>
 {% endif %}
 {% endblock %}

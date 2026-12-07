@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, Form, Request
 from fastapi.responses import RedirectResponse
 
 from diagnoser import setup_page
@@ -130,7 +130,8 @@ def setup_router(state, render, load, messages: dict[str, tuple[str, str]]) -> A
         )
 
     @router.post("/setup/run/extract")
-    def setup_run_extract():
-        return _run_action(setup_page.run_extract_action)
+    def setup_run_extract(text_as_note: str = Form("")):
+        local_note = text_as_note == "1"
+        return _run_action(lambda s, c: setup_page.run_extract_action(s, c, text_as_note=local_note))
 
     return router
