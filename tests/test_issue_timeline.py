@@ -1,5 +1,6 @@
 """The issue timeline chart (PLAN §6 M2b): severity, training load, records and the medication strip on one time axis."""
 
+import re
 import sqlite3
 
 import pytest
@@ -8,7 +9,7 @@ from fastapi.testclient import TestClient
 from diagnoser import events, issue_timeline, issues, trends
 from diagnoser.fixtures_tracking import IMAGING_DOC, ISSUE, SPOUSE_ISSUE, write_demo_tracking
 from diagnoser.rebuild import run_rebuild
-from diagnoser.serve.app import CSP, ServeState, create_app
+from diagnoser.serve.app import CSP, SCRIPT_CSP, ServeState, create_app
 
 PORT = 8772
 ORIGIN = f"http://127.0.0.1:{PORT}"
@@ -188,7 +189,8 @@ def test_a_chart_that_fails_its_script_check_is_refused(tfx, monkeypatch):
 def test_the_issues_page_links_each_chart_and_stays_script_free(tfx):
     _add(tfx, issues.CLOSED, "2026-11-25T10:00:00Z", issue_id=SPOUSE_ISSUE, profile="pb")
     r = _client(tfx).get("/issues")
-    assert f'href="{URL}"' in r.text and "<script" not in r.text and r.headers["content-security-policy"] == CSP
+    scripts = re.findall(r"<script\b[^>]*>.*?</script>", r.text, re.I | re.S)
+    assert f'href="{URL}"' in r.text and len(scripts) == 1 and 'src="/static/enhance.js"' in scripts[0] and r.headers["content-security-policy"] == SCRIPT_CSP
     assert f'href="/trends/pb/issue/{SPOUSE_ISSUE}.html"' in _client(tfx).get("/issues?profile=pb").text
 
 

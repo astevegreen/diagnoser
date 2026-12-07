@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import tomllib
 from datetime import date
 
@@ -375,7 +376,7 @@ def test_review_fallback_screen_handles_paired_onset(fx):
 def test_medications_date_pickers_compact_and_partial_dates(fx):
     c = _client(fx)
     page = c.get("/medications").text
-    assert '<input type="date" name="date" value="">' in page
+    assert re.search(r'<input type="date"[^>]*name="date" value=""', page)
     assert 'name="date_partial"' in page
     assert 'name="date_was_partial"' in page
 
@@ -444,7 +445,7 @@ def test_issues_date_pickers_compact_and_partial_preservation(fx):
     c = _client(fx)
     # Empty create form has paired date + partial inputs
     page0 = c.get("/issues").text
-    assert '<input type="date" name="onset" value="">' in page0
+    assert re.search(r'<input type="date"[^>]*name="onset" value=""', page0)
     assert 'name="onset_partial"' in page0
     assert 'name="onset_was_partial"' in page0
 
@@ -457,7 +458,7 @@ def test_issues_date_pickers_compact_and_partial_preservation(fx):
 
     # Edit form prefills ISO day into <input type="date">
     page1 = c.get("/issues").text
-    assert '<input type="date" name="onset" value="2025-03-14">' in page1
+    assert re.search(r'<input type="date"[^>]*name="onset" value="2025-03-14"', page1)
 
     # Update to partial onset via onset_partial
     r2 = c.post("/issues/pa", data={

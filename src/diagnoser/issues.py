@@ -578,7 +578,7 @@ def act(root: Path, profile: str, form: dict, machine: str) -> str:
     if action == "checkin":
         fields = {k: _form_text(form, k, NOTE_MAX if k == "notes" else TEXT_MAX)
                   for k in ("character", "triggers", "helped", "function_note", "treatment", "notes")}
-        severity = _form_int(form, "severity", "severity", SEVERITY)
+        severity = None if form.get("severity_omit") == "1" else _form_int(form, "severity", "severity", SEVERITY)
         stiffness = _form_int(form, "stiffness", "stiffness (minutes)")
         if severity is None and stiffness is None and not any(fields.values()):
             raise UserError("fill in at least one field of the check-in")

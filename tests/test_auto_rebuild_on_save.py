@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import sqlite3
 from html import unescape
 
@@ -12,7 +13,7 @@ from diagnoser import fixtures, inventory, issues, medications, rebuild, review
 from diagnoser.errors import UserError
 from diagnoser.fixtures import stage_review_demo
 from diagnoser.inventory import sha256_file
-from diagnoser.serve.app import CSP, MESSAGES, ServeState, create_app
+from diagnoser.serve.app import CSP, MESSAGES, SCRIPT_CSP, ServeState, create_app
 
 PORT = 8779
 ORIGIN = f"http://127.0.0.1:{PORT}"
@@ -144,8 +145,9 @@ def test_medications_save_auto_rebuilds_cache_and_pops_banner(fx):
 
     page = c.get(r.headers["location"])
     assert page.status_code == 200
-    assert page.headers["content-security-policy"] == CSP
-    assert "<script" not in page.text
+    assert page.headers["content-security-policy"] == SCRIPT_CSP
+    scripts = re.findall(r"<script\b[^>]*>.*?</script>", page.text, re.I | re.S)
+    assert len(scripts) == 1 and 'src="/static/enhance.js"' in scripts[0]
     assert '<p class="banner ok" role="status">Database refreshed.</p>' in page.text
     assert "Database refreshed." not in c.get("/medications?profile=pa").text
 

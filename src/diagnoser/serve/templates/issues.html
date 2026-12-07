@@ -1,12 +1,31 @@
 {% extends "base.html" %}
 {% block title %}Issues · Diagnoser{% endblock %}
-{% macro issue_fields(i) -%}
+{% block scripts %}
+{% if enhance_sri %}<script src="/static/enhance.js" integrity="{{ enhance_sri }}" defer></script>{% endif %}
+{% endblock %}
+{% macro issue_fields(i, id_prefix) -%}
 {% set ov = (i.onset or '') if i else '' %}
 {% set is_day = ov and (ov | is_iso_day) %}
-<label>Title <input name="title" size="28" required value="{{ i.title if i else '' }}"></label>
-<label>Body site <input name="body_site" size="18" value="{{ (i.body_site or '') if i else '' }}"></label>
-<label>Onset <input type="date" name="onset" value="{{ ov if is_day else '' }}"> <input type="text" name="onset_partial" size="10" placeholder="or YYYY-MM / YYYY" value="{{ ov if ov and not is_day else '' }}"><input type="hidden" name="onset_was_partial" value="{{ ov if ov and not is_day else '' }}"></label>
-<label>Notes <input name="notes" size="32" value="{{ (i.notes or '') if i else '' }}"></label>
+<div class="form-group">
+  <label for="{{ id_prefix }}-title">What is this health issue called? <span aria-hidden="true">*</span></label>
+  <input id="{{ id_prefix }}-title" name="title" size="28" required value="{{ i.title if i else '' }}" placeholder="e.g., Left Achilles tendinitis" aria-describedby="{{ id_prefix }}-title-hint">
+  <span class="muted hint" id="{{ id_prefix }}-title-hint">Use a short, clear name you will recognize later.</span>
+</div>
+<div class="form-group">
+  <label for="{{ id_prefix }}-body_site">Where in your body?</label>
+  <input id="{{ id_prefix }}-body_site" name="body_site" size="18" value="{{ (i.body_site or '') if i else '' }}" placeholder="e.g., left heel, lower back" aria-describedby="{{ id_prefix }}-body_site-hint">
+  <span class="muted hint" id="{{ id_prefix }}-body_site-hint">Optional side and location.</span>
+</div>
+<div class="form-group">
+  <label for="{{ id_prefix }}-onset">When did it first start?</label>
+  <div class="date-pair"><input type="date" id="{{ id_prefix }}-onset" name="onset" value="{{ ov if is_day else '' }}" aria-describedby="{{ id_prefix }}-onset-hint"> <input type="text" id="{{ id_prefix }}-onset_partial" name="onset_partial" size="10" placeholder="or YYYY-MM / YYYY" value="{{ ov if ov and not is_day else '' }}" aria-label="Approximate start month or year" aria-describedby="{{ id_prefix }}-onset-hint"><input type="hidden" name="onset_was_partial" value="{{ ov if ov and not is_day else '' }}"></div>
+  <span class="muted hint" id="{{ id_prefix }}-onset-hint">Pick a date, or type YYYY-MM or YYYY if you only know the month or year.</span>
+</div>
+<div class="form-group">
+  <label for="{{ id_prefix }}-notes">Background notes</label>
+  <input id="{{ id_prefix }}-notes" name="notes" size="32" value="{{ (i.notes or '') if i else '' }}" placeholder="Optional context, e.g., started after switching shoes" aria-describedby="{{ id_prefix }}-notes-hint">
+  <span class="muted hint" id="{{ id_prefix }}-notes-hint">Optional extra background for this issue.</span>
+</div>
 {%- endmacro %}
 {% macro checkin_text(t) -%}
 {% set parts = [] %}
@@ -64,15 +83,62 @@
     <p><a href="/trends/{{ profile }}/issue/{{ i.issue_id }}.html" target="_blank" rel="noopener">Timeline chart</a> <span class="muted">severity, training load, medications, and markers for labs and imaging</span></p>
     <form method="post" action="/issues/{{ profile }}">
       <input type="hidden" name="action" value="checkin"><input type="hidden" name="issue_id" value="{{ i.issue_id }}">
-      <fieldset><legend>Check-in</legend>
-        <label>Severity ({{ severity[0] }}-{{ severity[1] }}) <input name="severity" inputmode="numeric" size="3"></label>
-        <label>Character <input name="character" size="16"></label>
-        <label>Stiffness (minutes) <input name="stiffness" inputmode="numeric" size="4"></label>
-        <label>Triggers <input name="triggers" size="16"></label>
-        <label>What helped <input name="helped" size="16"></label>
-        <label>Function <input name="function_note" size="16"></label>
-        <label>Treatment <input name="treatment" size="16"></label>
-        <label>Notes <input name="notes" size="28"></label>
+      <fieldset><legend>Log a check-in</legend>
+        <div class="severity-control">
+          <div class="severity-header">
+            <label for="chk-{{ i.issue_id }}-severity">How bad is it right now? ({{ severity[0] }}–{{ severity[1] }})</label>
+            <output class="severity-output" id="chk-{{ i.issue_id }}-severity-out" for="chk-{{ i.issue_id }}-severity">0 — None</output>
+          </div>
+          <input type="range" id="chk-{{ i.issue_id }}-severity" name="severity" min="{{ severity[0] }}" max="{{ severity[1] }}" step="1" value="0" data-range-output="chk-{{ i.issue_id }}-severity-out" aria-describedby="chk-{{ i.issue_id }}-severity-hint">
+          <div class="severity-anchors" aria-hidden="true"><span>0 None</span><span>3 Mild</span><span>5 Moderate</span><span>7 Severe</span><span>10 Worst</span></div>
+          <span class="muted hint" id="chk-{{ i.issue_id }}-severity-hint">Slide from 0 (no symptoms) to 10 (worst imaginable), or tick below to skip rating.</span>
+          <label class="checkbox-row" for="chk-{{ i.issue_id }}-severity_omit"><input type="checkbox" id="chk-{{ i.issue_id }}-severity_omit" name="severity_omit" value="1" data-omit-range="chk-{{ i.issue_id }}-severity"> Skip pain/symptom rating for this check-in</label>
+        </div>
+        <div class="form-group">
+          <label for="chk-{{ i.issue_id }}-character">What does it feel like? (character)</label>
+          <input id="chk-{{ i.issue_id }}-character" name="character" size="28" placeholder="e.g., dull ache, sharp" aria-describedby="chk-{{ i.issue_id }}-character-hint">
+          <span class="muted hint" id="chk-{{ i.issue_id }}-character-hint">Describe the sensation in your own words, or tap options below (for example: dull ache, sharp, throbbing, burning).</span>
+          <div class="chip-row" role="group" aria-label="Common sensations">
+            {% for chip in ("dull ache", "sharp", "throbbing", "burning", "tight", "stiff", "tingling") %}
+            <button type="button" class="chip" data-chip-target="chk-{{ i.issue_id }}-character" data-chip-mode="append" data-chip-value="{{ chip }}">{{ chip }}</button>
+            {% endfor %}
+          </div>
+        </div>
+        <div class="form-group">
+          <label for="chk-{{ i.issue_id }}-stiffness">Morning stiffness (minutes)</label>
+          <input id="chk-{{ i.issue_id }}-stiffness" name="stiffness" inputmode="numeric" size="6" placeholder="e.g., 20" aria-describedby="chk-{{ i.issue_id }}-stiffness-hint">
+          <span class="muted hint" id="chk-{{ i.issue_id }}-stiffness-hint">How many minutes until it loosens up? Leave blank if none.</span>
+        </div>
+        <div class="form-group">
+          <label for="chk-{{ i.issue_id }}-triggers">What seemed to trigger or worsen it?</label>
+          <input id="chk-{{ i.issue_id }}-triggers" name="triggers" size="28" placeholder="e.g., long walk, stairs, cold weather" aria-describedby="chk-{{ i.issue_id }}-triggers-hint">
+          <span class="muted hint" id="chk-{{ i.issue_id }}-triggers-hint">Tap common triggers below or type your own.</span>
+          <div class="chip-row" role="group" aria-label="Common triggers">
+            {% for chip in ("running", "walking", "stairs", "standing", "sitting", "weather", "stress", "poor sleep") %}
+            <button type="button" class="chip" data-chip-target="chk-{{ i.issue_id }}-triggers" data-chip-mode="append" data-chip-value="{{ chip }}">{{ chip }}</button>
+            {% endfor %}
+          </div>
+        </div>
+        <div class="form-group">
+          <label for="chk-{{ i.issue_id }}-helped">What helped?</label>
+          <input id="chk-{{ i.issue_id }}-helped" name="helped" size="28" placeholder="e.g., rest, ice, stretching" aria-describedby="chk-{{ i.issue_id }}-helped-hint">
+          <span class="muted hint" id="chk-{{ i.issue_id }}-helped-hint">Anything that eased it or gave relief.</span>
+        </div>
+        <div class="form-group">
+          <label for="chk-{{ i.issue_id }}-function_note">What is harder to do?</label>
+          <input id="chk-{{ i.issue_id }}-function_note" name="function_note" size="28" placeholder="e.g., climbing stairs, sleeping on that side" aria-describedby="chk-{{ i.issue_id }}-function_note-hint">
+          <span class="muted hint" id="chk-{{ i.issue_id }}-function_note-hint">Everyday tasks affected right now.</span>
+        </div>
+        <div class="form-group">
+          <label for="chk-{{ i.issue_id }}-treatment">What did you try for it?</label>
+          <input id="chk-{{ i.issue_id }}-treatment" name="treatment" size="28" placeholder="e.g., ibuprofen, brace, heat" aria-describedby="chk-{{ i.issue_id }}-treatment-hint">
+          <span class="muted hint" id="chk-{{ i.issue_id }}-treatment-hint">Medications, exercises, or home care you tried.</span>
+        </div>
+        <div class="form-group">
+          <label for="chk-{{ i.issue_id }}-notes">Other notes</label>
+          <input id="chk-{{ i.issue_id }}-notes" name="notes" size="32" placeholder="Optional extra details" aria-describedby="chk-{{ i.issue_id }}-notes-hint">
+          <span class="muted hint" id="chk-{{ i.issue_id }}-notes-hint">Optional extra context for this check-in.</span>
+        </div>
         <button type="submit">Save check-in</button>
       </fieldset>
     </form>
@@ -80,12 +146,16 @@
       <summary>Edit or close</summary>
       <form method="post" action="/issues/{{ profile }}">
         <input type="hidden" name="action" value="update"><input type="hidden" name="issue_id" value="{{ i.issue_id }}">
-        <fieldset><legend>Edit</legend>{{ issue_fields(i) }} <button type="submit" class="secondary">Save</button></fieldset>
+        <fieldset><legend>Edit issue details</legend>{{ issue_fields(i, "edit-" ~ i.issue_id) }} <button type="submit" class="secondary">Save</button></fieldset>
       </form>
       <form method="post" action="/issues/{{ profile }}">
         <input type="hidden" name="action" value="close"><input type="hidden" name="issue_id" value="{{ i.issue_id }}">
-        <fieldset><legend>Close</legend>
-          <label>Reason <input name="reason" size="28"></label>
+        <fieldset><legend>Mark as resolved / close</legend>
+          <div class="form-group">
+            <label for="close-{{ i.issue_id }}-reason">Why are you closing it? (optional)</label>
+            <input id="close-{{ i.issue_id }}-reason" name="reason" size="28" placeholder="e.g., pain gone for a month" aria-describedby="close-{{ i.issue_id }}-reason-hint">
+            <span class="muted hint" id="close-{{ i.issue_id }}-reason-hint">You can reopen it later if it comes back.</span>
+          </div>
           <button type="submit" class="secondary">Close it</button>
         </fieldset>
       </form>
@@ -147,7 +217,7 @@
   <h2>Add an issue</h2>
   <form method="post" action="/issues/{{ profile }}">
     <input type="hidden" name="action" value="create">
-    <p>{{ issue_fields(none) }}</p>
+    {{ issue_fields(none, "add") }}
     <button type="submit">Add</button>
   </form>
 </section>
@@ -161,9 +231,12 @@
     <input type="hidden" name="action" value="reopen"><input type="hidden" name="issue_id" value="{{ i.issue_id }}">
     <p><strong>{{ i.title }}</strong>{% if i.body_site %}, {{ i.body_site }}{% endif %}
       <span class="muted">since {{ i.onset or "onset unknown" }}; {{ a.checkins }} check-in{{ '' if a.checkins == 1 else 's' }}</span>
-      <a href="/trends/{{ profile }}/issue/{{ i.issue_id }}.html" target="_blank" rel="noopener">Timeline chart</a>
-      <label>Reason <input name="reason" size="20"></label>
-      <button type="submit" class="secondary">Reopen</button></p>
+      <a href="/trends/{{ profile }}/issue/{{ i.issue_id }}.html" target="_blank" rel="noopener">Timeline chart</a></p>
+    <div class="form-group">
+      <label for="reopen-{{ i.issue_id }}-reason">Why are you reopening it? (optional)</label>
+      <input id="reopen-{{ i.issue_id }}-reason" name="reason" size="24" placeholder="e.g., returned after a long run">
+    </div>
+    <button type="submit" class="secondary">Reopen</button>
   </form>
   {% endfor %}
   {% else %}

@@ -1,6 +1,7 @@
 """The reconciliation queue: computed in rebuild, answered on the Medications page (PLAN §5.2, §6 M2a, §7)."""
 
 import json
+import re
 import sqlite3
 
 import pytest
@@ -288,7 +289,9 @@ def pfx(fx, run):
 
 def test_the_page_lists_the_open_questions(pfx):
     page = _client(pfx).get("/medications").text
-    assert 'id="reconcile"' in page and "Omeprazole 20 mg" in page and "dose differs" in page and "<script" not in page.lower()
+    assert 'id="reconcile"' in page and "Omeprazole 20 mg" in page and "dose differs" in page
+    scripts = re.findall(r"<script\b[^>]*>.*?</script>", page, re.I | re.S)
+    assert len(scripts) == 1 and 'src="/static/enhance.js"' in scripts[0] and 'integrity="sha256-' in scripts[0]
     assert 'value="reconcile_link"' in page and 'value="reconcile_add"' in page
 
 

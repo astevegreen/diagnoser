@@ -1,42 +1,101 @@
 {% extends "base.html" %}
 {% block title %}Medications · Diagnoser{% endblock %}
-{% macro date_pair(name, val="", partial_placeholder="or YYYY-MM / YYYY") -%}
+{% block scripts %}
+{% if enhance_sri %}<script src="/static/enhance.js" integrity="{{ enhance_sri }}" defer></script>{% endif %}
+{% endblock %}
+{% macro date_pair(uid, name, val="", partial_placeholder="or YYYY-MM / YYYY", hint_id="") -%}
 {% set is_day = val and (val | is_iso_day) %}
-<input type="date" name="{{ name }}" value="{{ val if is_day else '' }}"> <input type="text" name="{{ name }}_partial" size="10" value="{{ val if val and not is_day else '' }}" placeholder="{{ partial_placeholder }}"><input type="hidden" name="{{ name }}_was_partial" value="{{ val if val and not is_day else '' }}">
+<div class="date-pair"><input type="date" id="{{ uid }}-{{ name }}" name="{{ name }}" value="{{ val if is_day else '' }}"{% if hint_id %} aria-describedby="{{ hint_id }}"{% endif %}> <input type="text" id="{{ uid }}-{{ name }}_partial" name="{{ name }}_partial" size="10" value="{{ val if val and not is_day else '' }}" placeholder="{{ partial_placeholder }}" aria-label="Approximate month or year"{% if hint_id %} aria-describedby="{{ hint_id }}"{% endif %}><input type="hidden" name="{{ name }}_was_partial" value="{{ val if val and not is_day else '' }}"></div>
 {%- endmacro %}
-{% macro dose_fields(prefix, amount="", unit="") -%}
-<label>Dose <input name="dose_amount" inputmode="decimal" size="6" value="{{ amount }}"></label>
-<label>Unit <input name="dose_unit" size="6" placeholder="mg" value="{{ unit }}"></label>
-<label>How often <select name="frequency"><option value="">(not given)</option>{% for f in frequencies %}<option value="{{ f }}">{{ f | capitalize }}</option>{% endfor %}</select></label>
-<label>Note <input name="frequency_text" size="16" placeholder="with food"></label>
+{% macro dose_fields(uid, amount="", unit="") -%}
+<div class="form-group">
+  <label for="{{ uid }}-dose_amount">Dose amount</label>
+  <input id="{{ uid }}-dose_amount" name="dose_amount" inputmode="decimal" size="8" value="{{ amount }}" placeholder="e.g., 20" aria-describedby="{{ uid }}-dose_amount-hint">
+  <span class="muted hint" id="{{ uid }}-dose_amount-hint">Number only (for example, 20 or 0.5).</span>
+</div>
+<div class="form-group">
+  <label for="{{ uid }}-dose_unit">Unit</label>
+  <input id="{{ uid }}-dose_unit" name="dose_unit" size="8" placeholder="e.g., mg" value="{{ unit }}" aria-describedby="{{ uid }}-dose_unit-hint">
+  <div class="chip-row" role="group" aria-label="Common dose units">
+    {% for u in ("mg", "mcg", "IU", "mL") %}
+    <button type="button" class="chip" data-chip-target="{{ uid }}-dose_unit" data-chip-mode="replace" data-chip-value="{{ u }}">{{ u }}</button>
+    {% endfor %}
+  </div>
+  <span class="muted hint" id="{{ uid }}-dose_unit-hint">Tap a common unit above or type another (for example, drops or puffs).</span>
+</div>
+<div class="form-group">
+  <label for="{{ uid }}-frequency">How often</label>
+  <select id="{{ uid }}-frequency" name="frequency" aria-describedby="{{ uid }}-frequency-hint"><option value="">(not given)</option>{% for f in frequencies %}<option value="{{ f }}">{{ f | capitalize }}</option>{% endfor %}</select>
+  <span class="muted hint" id="{{ uid }}-frequency-hint">How many times a day you take it.</span>
+</div>
+<div class="form-group">
+  <label for="{{ uid }}-frequency_text">Timing note (optional)</label>
+  <input id="{{ uid }}-frequency_text" name="frequency_text" size="20" placeholder="e.g., with food, at bedtime" aria-describedby="{{ uid }}-frequency_text-hint">
+  <span class="muted hint" id="{{ uid }}-frequency_text-hint">Pick a frequency above first if adding a timing note.</span>
+</div>
 {%- endmacro %}
-{% macro period_fields(p) -%}
-<label>Started {{ date_pair("date", p.date) }}</label>
-{{ dose_fields("confirm", p.dose_amount, p.dose_unit) }}
-<label>Why <input name="reason" size="20"></label>
-<label>Stopped {{ date_pair("stop_date", p.stop_date, "or YYYY-MM / YYYY (empty if still taken)") }}</label>
-<label>Why it stopped <input name="stop_reason" size="20"></label>
-<label><input type="checkbox" name="side_effect" value="yes"> Stopped because of a side effect</label>
+{% macro period_fields(uid, p) -%}
+<div class="form-group">
+  <label for="{{ uid }}-date">When did you start?</label>
+  {{ date_pair(uid, "date", p.date, hint_id=uid ~ "-date-hint") }}
+  <span class="muted hint" id="{{ uid }}-date-hint">Pick a date, or type YYYY-MM or YYYY if you only know the month or year.</span>
+</div>
+{{ dose_fields(uid, p.dose_amount, p.dose_unit) }}
+<div class="form-group">
+  <label for="{{ uid }}-reason">Why you take it (optional)</label>
+  <input id="{{ uid }}-reason" name="reason" size="24" placeholder="e.g., cholesterol, headache" aria-describedby="{{ uid }}-reason-hint">
+  <span class="muted hint" id="{{ uid }}-reason-hint">Optional reason for starting.</span>
+</div>
+<div class="form-group">
+  <label for="{{ uid }}-stop_date">When did you stop? (leave empty if still taken)</label>
+  {{ date_pair(uid, "stop_date", p.stop_date, "or YYYY-MM / YYYY (empty if still taken)", hint_id=uid ~ "-stop_date-hint") }}
+  <span class="muted hint" id="{{ uid }}-stop_date-hint">Pick a stop date, or type YYYY-MM or YYYY.</span>
+</div>
+<div class="form-group">
+  <label for="{{ uid }}-stop_reason">Why you stopped (optional)</label>
+  <input id="{{ uid }}-stop_reason" name="stop_reason" size="24" placeholder="e.g., finished course, switched" aria-describedby="{{ uid }}-stop_reason-hint">
+  <span class="muted hint" id="{{ uid }}-stop_reason-hint">Optional reason for stopping.</span>
+</div>
+<label class="checkbox-row" for="{{ uid }}-side_effect"><input type="checkbox" id="{{ uid }}-side_effect" name="side_effect" value="yes"> Stopped because of a side effect</label>
 {%- endmacro %}
 {% macro confirm_start(r) -%}
+{% set uid = "rec-start-" ~ r.key %}
 <form method="post" action="/medications/{{ profile }}">
   <input type="hidden" name="action" value="reconcile_confirm"><input type="hidden" name="key" value="{{ r.key }}"><input type="hidden" name="mode" value="start">
   <fieldset><legend>Start a period on an item already on the log{% if r.match %} (it names {{ r.match_name }}){% endif %}</legend>
-    <label>Item <select name="item_id">{% for it in startable %}<option value="{{ it.item_id }}"{% if it.item_id == r.match %} selected{% endif %}>{{ it.name_entered }}</option>{% endfor %}</select></label>
-    {{ period_fields(r.prefill) }}
+    <div class="form-group">
+      <label for="{{ uid }}-item_id">Item</label>
+      <select id="{{ uid }}-item_id" name="item_id">{% for it in startable %}<option value="{{ it.item_id }}"{% if it.item_id == r.match %} selected{% endif %}>{{ it.name_entered }}</option>{% endfor %}</select>
+    </div>
+    {{ period_fields(uid, r.prefill) }}
     <button type="submit" class="secondary">Confirm on this item</button>
   </fieldset>
 </form>
 {%- endmacro %}
 {% macro confirm_add(r) -%}
+{% set uid = "rec-add-" ~ r.key %}
 <form method="post" action="/medications/{{ profile }}">
   <input type="hidden" name="action" value="reconcile_confirm"><input type="hidden" name="key" value="{{ r.key }}"><input type="hidden" name="mode" value="add">
   <fieldset><legend>Add it as a new item</legend>
-    <label>Name <input name="name" size="24" value="{{ r.prefill.name }}" required></label>
-    <label>Kind <select name="item_kind">{% for k, label in kinds.items() %}<option value="{{ k }}"{% if k == r.prefill.item_kind %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></label>
-    <label>Form and route <input name="form_route" size="16" placeholder="tablet, by mouth"></label>
-    <label>Ingredients <textarea name="ingredients" rows="2" cols="30">{{ r.prefill.ingredients }}</textarea></label>
-    {{ period_fields(r.prefill) }}
+    <div class="form-group">
+      <label for="{{ uid }}-name">Medication or supplement name <span aria-hidden="true">*</span></label>
+      <input id="{{ uid }}-name" name="name" size="24" value="{{ r.prefill.name }}" required placeholder="e.g., Vitamin D3">
+    </div>
+    <div class="form-group">
+      <label for="{{ uid }}-item_kind">Type of item</label>
+      <select id="{{ uid }}-item_kind" name="item_kind">{% for k, label in kinds.items() %}<option value="{{ k }}"{% if k == r.prefill.item_kind %} selected{% endif %}>{{ label }}</option>{% endfor %}</select>
+    </div>
+    <div class="form-group">
+      <label for="{{ uid }}-form_route">Form &amp; how you take it</label>
+      <input id="{{ uid }}-form_route" name="form_route" size="20" placeholder="e.g., tablet, by mouth" aria-describedby="{{ uid }}-form_route-hint">
+      <span class="muted hint" id="{{ uid }}-form_route-hint">Optional form and route (for example, capsule, cream, drops).</span>
+    </div>
+    <div class="form-group">
+      <label for="{{ uid }}-ingredients">Active ingredients (optional)</label>
+      <textarea id="{{ uid }}-ingredients" name="ingredients" rows="2" cols="30" placeholder="e.g., Vitamin D3" aria-describedby="{{ uid }}-ingredients-hint">{{ r.prefill.ingredients }}</textarea>
+      <span class="muted hint" id="{{ uid }}-ingredients-hint">Only for multi-ingredient supplements (one per line). Leave blank for a single drug.</span>
+    </div>
+    {{ period_fields(uid, r.prefill) }}
     <button type="submit" class="secondary">Confirm as a new item</button>
   </fieldset>
 </form>
@@ -60,7 +119,7 @@
 <section><p class="banner warn">No profile yet. Add one to <code>private/profiles.toml</code>, then reload this page.</p></section>
 {% else %}
 <section id="current">
-  <h2>Current list</h2>
+  <h2>Currently taking</h2>
   {% if confirmed %}
   <p class="{{ 'banner warn' if stale else 'muted' }}">Last confirmed {{ confirmed.date }} ({{ confirmed_age }} day{{ '' if confirmed_age == 1 else 's' }} ago).{% if stale %} It is more than 30 days old: confirm it again (agent runs will refuse a list this stale once that gate lands).{% endif %}</p>
   {% else %}
@@ -88,23 +147,37 @@
   {% endif %}
 
   {% for c in current %}
-  <details>
+  <details class="med-card">
     <summary>{{ c.item.name_entered }}: change the dose or stop</summary>
     <form method="post" action="/medications/{{ profile }}">
       <input type="hidden" name="action" value="change"><input type="hidden" name="item_id" value="{{ c.item.item_id }}">
       <fieldset><legend>New dose (the whole dose, from this date)</legend>
-        {{ dose_fields("change") }}
-        <label>From {{ date_pair("date", today) }}</label>
-        <label>Why <input name="notes" size="20"></label>
+        {{ dose_fields("change-" ~ c.item.item_id) }}
+        <div class="form-group">
+          <label for="change-{{ c.item.item_id }}-date">From date</label>
+          {{ date_pair("change-" ~ c.item.item_id, "date", today, hint_id="change-" ~ c.item.item_id ~ "-date-hint") }}
+          <span class="muted hint" id="change-{{ c.item.item_id }}-date-hint">Pick a date, or type YYYY-MM or YYYY.</span>
+        </div>
+        <div class="form-group">
+          <label for="change-{{ c.item.item_id }}-notes">Reason for change (optional)</label>
+          <input id="change-{{ c.item.item_id }}-notes" name="notes" size="24" placeholder="e.g., dose adjusted after lab test">
+        </div>
         <button type="submit" class="secondary">Save the new dose</button>
       </fieldset>
     </form>
     <form method="post" action="/medications/{{ profile }}">
       <input type="hidden" name="action" value="stop"><input type="hidden" name="item_id" value="{{ c.item.item_id }}">
       <fieldset><legend>Stop</legend>
-        <label>Last taken before {{ date_pair("date", today) }}</label>
-        <label>Reason <input name="stop_reason" size="24"></label>
-        <label><input type="checkbox" name="side_effect" value="yes"> Stopped because of a side effect</label>
+        <div class="form-group">
+          <label for="stop-{{ c.item.item_id }}-date">Last taken before</label>
+          {{ date_pair("stop-" ~ c.item.item_id, "date", today, hint_id="stop-" ~ c.item.item_id ~ "-date-hint") }}
+          <span class="muted hint" id="stop-{{ c.item.item_id }}-date-hint">Pick a date, or type YYYY-MM or YYYY.</span>
+        </div>
+        <div class="form-group">
+          <label for="stop-{{ c.item.item_id }}-stop_reason">Why you stopped (optional)</label>
+          <input id="stop-{{ c.item.item_id }}-stop_reason" name="stop_reason" size="24" placeholder="e.g., finished course, muscle aches">
+        </div>
+        <label class="checkbox-row" for="stop-{{ c.item.item_id }}-side_effect"><input type="checkbox" id="stop-{{ c.item.item_id }}-side_effect" name="side_effect" value="yes"> Stopped because of a side effect</label>
         <button type="submit" class="secondary">Stop it</button>
       </fieldset>
     </form>
@@ -130,12 +203,22 @@
     {% if startable and not r.match %}{{ confirm_start(r) }}{% endif %}
     {% endif %}
     {% if r.kind == "unlogged_mention" %}
+    {% set u_uid = "rec-unlogged-" ~ r.key %}
     <form method="post" action="/medications/{{ profile }}">
       <input type="hidden" name="action" value="reconcile_add"><input type="hidden" name="key" value="{{ r.key }}">
       <fieldset><legend>Add it to the log</legend>
-        <label>Name <input name="name" size="24" value="{{ r.name_raw }}" required></label>
-        <label>Kind <select name="item_kind">{% for k, label in kinds.items() %}<option value="{{ k }}">{{ label }}</option>{% endfor %}</select></label>
-        <label>Started {{ date_pair("date") }}</label>
+        <div class="form-group">
+          <label for="{{ u_uid }}-name">Medication or supplement name <span aria-hidden="true">*</span></label>
+          <input id="{{ u_uid }}-name" name="name" size="24" value="{{ r.name_raw }}" required>
+        </div>
+        <div class="form-group">
+          <label for="{{ u_uid }}-item_kind">Type of item</label>
+          <select id="{{ u_uid }}-item_kind" name="item_kind">{% for k, label in kinds.items() %}<option value="{{ k }}">{{ label }}</option>{% endfor %}</select>
+        </div>
+        <div class="form-group">
+          <label for="{{ u_uid }}-date">When did you start?</label>
+          {{ date_pair(u_uid, "date") }}
+        </div>
         <button type="submit" class="secondary">Add</button>
       </fieldset>
     </form>
@@ -143,7 +226,10 @@
     <form method="post" action="/medications/{{ profile }}">
       <input type="hidden" name="action" value="reconcile_link"><input type="hidden" name="key" value="{{ r.key }}">
       <fieldset><legend>It is already on the log as</legend>
-        <select name="item_id">{% for it in all_items %}<option value="{{ it.item_id }}">{{ it.name_entered }}</option>{% endfor %}</select>
+        <div class="form-group">
+          <label for="{{ u_uid }}-link-item_id">Matching item on your log</label>
+          <select id="{{ u_uid }}-link-item_id" name="item_id">{% for it in all_items %}<option value="{{ it.item_id }}">{{ it.name_entered }}</option>{% endfor %}</select>
+        </div>
         <button type="submit" class="secondary">Link</button>
       </fieldset>
     </form>
@@ -152,7 +238,10 @@
     <form method="post" action="/medications/{{ profile }}">
       <input type="hidden" name="action" value="reconcile_dismiss"><input type="hidden" name="key" value="{{ r.key }}">{% if r.row_key %}<input type="hidden" name="row_key" value="{{ r.row_key }}">{% endif %}
       <fieldset><legend>Dismiss</legend>
-        <label>Why <input name="reason" size="28" required placeholder="a one-off course, or the record is wrong"></label>
+        <div class="form-group">
+          <label for="rec-dismiss-{{ r.key }}-reason">Why are you dismissing this? <span aria-hidden="true">*</span></label>
+          <input id="rec-dismiss-{{ r.key }}-reason" name="reason" size="28" required placeholder="e.g., one-off course, or the record is wrong">
+        </div>
         <button type="submit" class="secondary">Dismiss</button>
       </fieldset>
     </form>
@@ -167,52 +256,87 @@
   <h2>Add an item</h2>
   <form method="post" action="/medications/{{ profile }}">
     <input type="hidden" name="action" value="add">
-    <p><label>Name <input name="name" size="28" required autofocus accesskey="n"></label>
-      <label>Kind <select name="item_kind" required>{% for k, label in kinds.items() %}<option value="{{ k }}">{{ label }}</option>{% endfor %}</select></label>
-      <label>Form and route <input name="form_route" size="16" placeholder="tablet, by mouth"></label></p>
-    <p><label>Ingredients <textarea name="ingredients" rows="2" cols="40" placeholder="one per line, for a multi-ingredient supplement; leave empty for a single drug"></textarea></label></p>
+    <div class="form-group">
+      <label for="add-name">Medication or supplement name <span aria-hidden="true">*</span></label>
+      <input id="add-name" name="name" size="28" required autofocus accesskey="n" placeholder="e.g., Atorvastatin" aria-describedby="add-name-hint">
+      <span class="muted hint" id="add-name-hint">Brand or generic name as you know it.</span>
+    </div>
+    <div class="form-group">
+      <label for="add-item_kind">Type of item <span aria-hidden="true">*</span></label>
+      <select id="add-item_kind" name="item_kind" required>{% for k, label in kinds.items() %}<option value="{{ k }}">{{ label }}</option>{% endfor %}</select>
+    </div>
+    <div class="form-group">
+      <label for="add-form_route">Form &amp; how you take it</label>
+      <input id="add-form_route" name="form_route" size="20" placeholder="e.g., tablet, by mouth" aria-describedby="add-form_route-hint">
+      <span class="muted hint" id="add-form_route-hint">Optional form and route (for example, capsule, cream, drops).</span>
+    </div>
+    <div class="form-group">
+      <label for="add-ingredients">Active ingredients (optional)</label>
+      <textarea id="add-ingredients" name="ingredients" rows="2" cols="40" placeholder="e.g., Vitamin D3&#10;Magnesium" aria-describedby="add-ingredients-hint"></textarea>
+      <span class="muted hint" id="add-ingredients-hint">Only for multi-ingredient supplements (one per line). Leave blank for a single drug.</span>
+    </div>
     <fieldset><legend>Started (optional: leave the date and dose empty to add it without a start)</legend>
-      <label>On {{ date_pair("date") }}</label>
+      <div class="form-group">
+        <label for="add-date">When did you start?</label>
+        {{ date_pair("add", "date", hint_id="add-date-hint") }}
+        <span class="muted hint" id="add-date-hint">Pick a date, or type YYYY-MM or YYYY if you only know the month or year.</span>
+      </div>
       {{ dose_fields("add") }}
-      <label>Why <input name="reason" size="20"></label>
+      <div class="form-group">
+        <label for="add-reason">Why you take it (optional)</label>
+        <input id="add-reason" name="reason" size="24" placeholder="e.g., cholesterol, vitamin D" aria-describedby="add-reason-hint">
+        <span class="muted hint" id="add-reason-hint">Optional reason for starting.</span>
+      </div>
     </fieldset>
     <button type="submit">Add</button>
   </form>
 </section>
 
-{% if not_started or stopped %}
-<section id="start">
-  <h2>Start again, or for the first time</h2>
-  {% for it in not_started + stopped %}
-  <form method="post" action="/medications/{{ profile }}">
-    <input type="hidden" name="action" value="start"><input type="hidden" name="item_id" value="{{ it.item_id }}">
-    <fieldset><legend>{{ it.name_entered }}{% if it in stopped %} <span class="muted">(stopped)</span>{% endif %}</legend>
-      <label>On {{ date_pair("date", today) }}</label>
-      {{ dose_fields("start") }}
-      <label>Why <input name="reason" size="20"></label>
-      <button type="submit" class="secondary">Start</button>
-    </fieldset>
-  </form>
-  {% endfor %}
-</section>
-{% endif %}
-
-<section id="history">
-  <h2>History</h2>
-  {% if history %}
-  <table>
-    <thead><tr><th>Item</th><th>Dose</th><th>From</th><th>Until</th><th>Why it ended</th></tr></thead>
-    <tbody>
-      {% for h in history %}
-      <tr><td>{{ h.name }}</td><td>{{ h.dose }}</td><td>{{ h.start }}</td><td>{{ h.stop or "now" }}</td>
-        <td>{% if h.side_effect %}<strong>side effect</strong>{% if h.stop_reason %}: {% endif %}{% endif %}{{ h.stop_reason or "" }}</td></tr>
-      {% endfor %}
-    </tbody>
-  </table>
-  <p class="muted">A dose change ends one row and starts the next, so the history keeps every dose.</p>
-  {% else %}
-  <p class="muted">Nothing logged yet.</p>
+<section id="past" class="past-meds">
+  <h2>Past medications</h2>
+  {% if not_started or stopped %}
+  <div id="start">
+    <h3>Start again, or for the first time</h3>
+    <p class="muted">Stopped medications you took in the past, or items added without a start date yet.</p>
+    {% for it in not_started + stopped %}
+    {% set s_uid = "start-" ~ it.item_id %}
+    <form method="post" action="/medications/{{ profile }}">
+      <input type="hidden" name="action" value="start"><input type="hidden" name="item_id" value="{{ it.item_id }}">
+      <fieldset><legend>{{ it.name_entered }}{% if it in stopped %} <span class="muted">(stopped earlier — past medication)</span>{% else %} <span class="muted">(not started yet)</span>{% endif %}</legend>
+        <div class="form-group">
+          <label for="{{ s_uid }}-date">When did you start?</label>
+          {{ date_pair(s_uid, "date", today, hint_id=s_uid ~ "-date-hint") }}
+          <span class="muted hint" id="{{ s_uid }}-date-hint">Pick a date, or type YYYY-MM or YYYY.</span>
+        </div>
+        {{ dose_fields(s_uid) }}
+        <div class="form-group">
+          <label for="{{ s_uid }}-reason">Why you take it (optional)</label>
+          <input id="{{ s_uid }}-reason" name="reason" size="24" placeholder="e.g., symptom flare">
+        </div>
+        <button type="submit" class="secondary">Start</button>
+      </fieldset>
+    </form>
+    {% endfor %}
+  </div>
   {% endif %}
+
+  <div id="history">
+    <h3>Dose &amp; medication history</h3>
+    {% if history %}
+    <table>
+      <thead><tr><th>Item</th><th>Dose</th><th>From</th><th>Until</th><th>Why it ended</th></tr></thead>
+      <tbody>
+        {% for h in history %}
+        <tr><td>{{ h.name }}</td><td>{{ h.dose }}</td><td>{{ h.start }}</td><td>{{ h.stop or "now" }}</td>
+          <td>{% if h.side_effect %}<strong>side effect</strong>{% if h.stop_reason %}: {% endif %}{% endif %}{{ h.stop_reason or "" }}</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    <p class="muted">A dose change ends one row and starts the next, so the history keeps every dose.</p>
+    {% else %}
+    <p class="muted">Nothing logged yet.</p>
+    {% endif %}
+  </div>
 </section>
 {% endif %}
 {% endblock %}
