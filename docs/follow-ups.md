@@ -250,8 +250,11 @@ Found while planning PLAN §6.4; not part of it.
   - **Addresses, emails, Gemini key (when optional vs. required), and local-only `.md` notes vs. Gemini extraction:** plain-English explanations beside each control so users never have to guess.
   - **Genome sample folder:** clearly note that it takes only the single subfolder name inside the Genome reports directory (e.g., `Alex`), not a full path or raw genomic data.
 - [ ] **GUI folder-exclude picker on `/setup`.** List subfolders inside the configured raw roots with checkboxes (plus optional custom path entries) so users can manage `[inventory] exclude` in machine config from the browser without hand-editing TOML syntax.
-- [ ] **Major UX redesign of the guided setup flow.** Apply modern onboarding best practices (without adding a heavy JS build) to make `/setup` feel calm, obvious, and low-friction:
-  - Progressive disclosure (focused current-step view or collapsible completed/future steps instead of one long wall of forms).
-  - Clear visual progress indicator, concise scannable microcopy, and forgiving inline validation with helpful error guidance.
-  - Clear "Why we ask this" privacy explanations, sensible defaults, and immediate feedback after every save or action.
+- [ ] **GUI "Forget missing files" / per-folder dismiss on `/inventory`.** Let users clear intentionally deleted files (or dismiss an entire deleted subfolder, e.g. exported web-report assets) with a button on `/inventory` instead of hand-editing excludes. Also avoid alarming users over non-document web assets (`.js`, `.css`, `.map`, font files) in the Missing banner.
+- [ ] **Major UX redesign of the guided setup flow.** Apply modern onboarding best practices (without adding a heavy JS build) informed by real first-time owner onboarding feedback:
+  - **Zero hand-edited config files:** every everyday setup choice (privacy list, profiles, folder exclusions, dismissing deleted files, API key) should happen through plain-English browser controls — never raw TOML/JSON syntax, quotes, or backslashes.
+  - **Show what the app sees before acting:** after scanning, show a clear, grouped folder summary (not just a flat count) so users can immediately verify which folders belong to whom before extracting anything.
+  - **Proactive inline guidance:** answer common questions right beside each field (name/ID normalization rules, subfolder-name-only syntax, when an AI key is optional, and a clear "paste only here, never in chat" reminder beside secret inputs).
+  - **Calm, low-alarm status language:** distinguish harmless informational notices (e.g., intentionally deleted or non-record files) from real action-required warnings.
+  - **Progressive disclosure:** focused current-step view or collapsible completed/future steps instead of one long wall of forms, with a clear visual progress indicator, scannable microcopy, sensible defaults, and forgiving inline validation.
 
