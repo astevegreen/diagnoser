@@ -78,6 +78,27 @@
     </li>
     {% endfor %}
   </ol>
+  {% if folder_summary %}
+  <details class="folder-summary-details">
+    <summary>Folders seen in last scan ({{ folder_summary | length }} folder(s)) &mdash; <a href="/inventory#folders">View full folder summary</a></summary>
+    <div class="scroll">
+    <table>
+      <tr><th>Root</th><th>Folder</th><th>Total</th><th>PDFs &amp; images</th><th>Text notes</th><th>Tables</th><th>Web assets</th></tr>
+      {% for f in folder_summary %}
+      <tr>
+        <td><code>{{ f.root }}</code></td>
+        <td>{{ f.folder }}</td>
+        <td>{{ f.total }}</td>
+        <td>{{ f.pdf_image }}</td>
+        <td>{{ f.markdown_text }}</td>
+        <td>{{ f.tabular }}</td>
+        <td>{{ f.web_assets }}</td>
+      </tr>
+      {% endfor %}
+    </table>
+    </div>
+  </details>
+  {% endif %}
 </section>
 {% endif %}
 
@@ -175,6 +196,36 @@
       <span id="gemini-key-hint" class="muted hint">At least 20 characters with no spaces.</span>
     </div>
     <button type="submit">Save AI reader key</button>
+  </form>
+</section>
+
+<section id="excludes" aria-labelledby="excludes-heading">
+  <h2 id="excludes-heading">4. Folders &amp; file types to skip (optional)</h2>
+  <p class="muted">Choose subfolders or file patterns (such as <code>*.pdf</code> or <code>exports/*.md</code>) that Diagnoser should skip during scans and backups.</p>
+  <form method="post" action="/setup/excludes" class="setup-form fields" aria-labelledby="excludes-heading">
+    {% if exclude_subfolders %}
+      {% for root_token, items in exclude_subfolders | groupby("root") %}
+      <fieldset class="setup-fieldset exclude-group">
+        <legend>Record folder <code>{{ root_token }}</code></legend>
+        <div class="exclude-tree">
+        {% for item in items %}
+          <label class="checkbox-row{% if item.depth == 2 %} exclude-depth-2{% endif %}" for="ex-{{ item.root }}-{{ loop.index }}">
+            <input type="checkbox" id="ex-{{ item.root }}-{{ loop.index }}" name="exclude_folder" value="{{ item.value }}"{% if item.checked %} checked{% endif %}>
+            <span><code>{{ item.rel }}</code></span>
+          </label>
+        {% endfor %}
+        </div>
+      </fieldset>
+      {% endfor %}
+    {% else %}
+    <p class="muted">No subfolders found inside your configured record folders yet.</p>
+    {% endif %}
+    <div class="form-group">
+      <label for="custom-excludes">Extra paths or file patterns to skip (optional)</label>
+      <textarea id="custom-excludes" name="custom_excludes" rows="3" aria-describedby="custom-excludes-hint" placeholder="*.pdf&#10;exports/*.md">{{ custom_excludes }}</textarea>
+      <span id="custom-excludes-hint" class="muted hint">One per line: glob patterns like <code>*.pdf</code> or <code>sub/*.md</code>, or full folder/file paths.</span>
+    </div>
+    <button type="submit">Save exclusions</button>
   </form>
 </section>
 

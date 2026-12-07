@@ -17,11 +17,12 @@ import csv
 import io
 import json
 import zipfile
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 
 from diagnoser.layout import is_junk, iter_files
-from diagnoser.paths import is_within, nfc
+from diagnoser.paths import is_excluded_path, nfc
 
 MAX_JSON_BYTES = 20 << 20
 MAX_KEYS = 40
@@ -145,9 +146,9 @@ def _from_entries(listing: Listing, entries, *, by_name: bool = False) -> Listin
     return listing
 
 
-def _folder_entries(base: Path, exclude: list[Path] | None = None):
-    for rel, path in iter_files(base):
-        if exclude and any(is_within(path, x) for x in exclude):
+def _folder_entries(base: Path, exclude: list[Path] | None = None, exclude_patterns: Sequence[str] = ()):
+    for rel, path in iter_files(base, exclude, exclude_patterns=exclude_patterns):
+        if is_excluded_path(path, exclude or (), exclude_patterns, rel=rel):
             continue  # [inventory] exclude: another person's files are never read
 
         def read(n, p=path):
@@ -175,10 +176,14 @@ def describe_folder(title: str, base: Path) -> Listing:
     return _from_entries(Listing(title), _folder_entries(base))
 
 
-def describe_genome(reports: Path | None, exclude: list[Path] | None = None) -> Listing | None:
+def describe_genome(
+    reports: Path | None,
+    exclude: list[Path] | None = None,
+    exclude_patterns: Sequence[str] = (),
+) -> Listing | None:
     if reports is None or not reports.is_dir():
         return None
-    return _from_entries(Listing("Genome reports"), _folder_entries(reports, exclude), by_name=True)
+    return _from_entries(Listing("Genome reports"), _folder_entries(reports, exclude, exclude_patterns), by_name=True)
 
 
 def describe_inbox(data_root: Path) -> list[Listing]:

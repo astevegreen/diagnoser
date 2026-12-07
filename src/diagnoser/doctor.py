@@ -229,7 +229,7 @@ def _check_data(ctx: Context, cfg: MachineConfig, checks: list[Check], details: 
     checks.append(Check("fail", "Folder containment", "; ".join(bad)) if bad else Check("ok", "Folder containment", "no managed folder inside a raw root"))
 
     # [inventory] exclude: each path should be inside a raw root or the Genome reports folder.
-    if cfg.exclude:
+    if cfg.exclude or cfg.exclude_patterns:
         homes = [*cfg.raw_roots.values(), *([cfg.genome_reports] if cfg.genome_reports else [])]
         outside = sum(1 for x in cfg.exclude if not any(is_within(x, h) for h in homes))
         absent = sum(1 for x in cfg.exclude if not x.exists())
@@ -238,11 +238,17 @@ def _check_data(ctx: Context, cfg: MachineConfig, checks: list[Check], details: 
             problems.append(f"{outside} outside every raw root and the Genome reports, so they do nothing")
         if absent:
             problems.append(f"{absent} not on this machine")
-        n = len(cfg.exclude)
+        n_paths, n_pats = len(cfg.exclude), len(cfg.exclude_patterns)
+        if n_paths and n_pats:
+            head = f"{n_paths} path(s), {n_pats} pattern(s)"
+        elif n_pats:
+            head = f"{n_pats} pattern(s)"
+        else:
+            head = f"{n_paths} path(s)"
         checks.append(
-            Check("warn", "Inventory excludes", f"{n} path(s): " + "; ".join(problems))
+            Check("warn", "Inventory excludes", f"{head}: " + "; ".join(problems))
             if problems
-            else Check("ok", "Inventory excludes", f"{n} path(s), skipped by the inventory and backup")
+            else Check("ok", "Inventory excludes", f"{head}, skipped by the inventory and backup")
         )
 
 

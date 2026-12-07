@@ -42,6 +42,11 @@ LINE_KINDS = (TABULAR, TEXT)  # documents that have lines, not pages
 PAGE_FILE_KINDS = (PDF, IMAGE)
 DOCUMENT_KINDS = (*PAGE_FILE_KINDS, *LINE_KINDS)
 LINE_FORMATS = {"csv": TABULAR, "tsv": TABULAR, "md": TEXT, "markdown": TEXT, "txt": TEXT}
+WEB_ASSET_FORMATS = frozenset({"js", "mjs", "css", "map", "woff", "woff2", "ttf", "otf", "eot", "ico", "svg"})
+
+
+def is_web_asset(kind: str | None, fmt: str | None) -> bool:
+    return kind not in DOCUMENT_KINDS and (fmt or "") in WEB_ASSET_FORMATS
 
 DIGITAL, SCAN, SCAN_TEXT, BLANK = "digital", "scan", "scan_with_text_layer", "blank"
 PAGE_KINDS = (DIGITAL, SCAN, SCAN_TEXT, BLANK)

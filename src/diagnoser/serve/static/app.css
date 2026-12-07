@@ -236,3 +236,10 @@ progress.review-progress { width: 100%; max-width: 420px; height: 8px; accent-co
   .site-header-top { flex-direction: column; align-items: flex-start; }
   .top-nav { flex-direction: column; align-items: flex-start; gap: 6px; }
 }
+.folder-summary-details { margin-top: 14px; }
+.exclude-group { margin-bottom: 12px; }
+.exclude-tree { display: flex; flex-direction: column; gap: 2px; }
+.exclude-depth-2 { padding-left: 24px; }
+.forget-all-form { margin: 8px 0 12px; }
+.missing-folder-group { border-top: 1px solid var(--line); padding-top: 10px; margin-top: 10px; }
+.missing-folder-head { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 6px; }

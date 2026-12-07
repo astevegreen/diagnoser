@@ -256,7 +256,7 @@ Informed by real first-time owner onboarding and trial analysis. Keep the stack 
 ### Phase 2 — Guided Setup, Navigation & Privacy Confidence
 - [x] **Top navigation bar and persistent profile switcher.** Replace the bare `← Diagnoser` link with grouped top navigation (**Home**, **Records**, **Health**, **Settings**) and an always-visible profile switcher with distinct per-person color accents so household members never log under the wrong profile.
 - [ ] **Action-oriented Home Dashboard.** Show active issues, a quick "Log a check-in" button, medications due for monthly confirmation, open follow-ups, and backup status instead of a technical link list.
-- [ ] **Zero hand-edited config files (excludes, missing files, folder summary).**
+- [x] **Zero hand-edited config files (excludes, missing files, folder summary).**
   - **GUI folder-exclude picker on `/setup`:** list subfolders inside configured raw roots with checkboxes (plus optional custom path entries) so users manage `[inventory] exclude` in the browser without editing TOML.
   - **Extension/glob patterns in `[inventory] exclude`:** support excluding by extension or pattern (e.g., `*.pdf` or `*.md`) when source PDFs and exported Markdown copies live in the same folder.
   - **GUI "Forget missing files" / per-folder dismiss on `/inventory`:** let users clear intentionally deleted files or dismiss a deleted subfolder (and avoid alarming over non-document web assets like `.js`, `.css`, `.map`, fonts).

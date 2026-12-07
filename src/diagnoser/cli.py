@@ -186,7 +186,7 @@ def cmd_inventory(ctx: Context, args, out: _Out) -> int:
         out(line)
 
     text = inventory.details(rep)
-    listings = [x for x in [formats.describe_genome(cfg.genome_reports, cfg.exclude), *formats.describe_inbox(cfg.data_root)] if x]
+    listings = [x for x in [formats.describe_genome(cfg.genome_reports, cfg.exclude, cfg.exclude_patterns), *formats.describe_inbox(cfg.data_root)] if x]
     for listing in listings:
         text += f"\n{listing.title}:\n" + "\n".join(listing.lines) + "\n"
     genome = next((x for x in listings if x.title == "Genome reports"), None)
