@@ -34,7 +34,7 @@ from pathlib import Path
 from diagnoser.config import Context, MachineConfig
 from diagnoser.errors import UserError
 from diagnoser.layout import BACKED_UP, check_layout, iter_files
-from diagnoser.paths import atomic_write_text, is_within, tmp_name
+from diagnoser.paths import atomic_write_text, is_excluded_path, is_within, tmp_name
 
 STATUS_FILE = "backup_status.json"
 
@@ -163,10 +163,13 @@ def _members(cfg: MachineConfig) -> list[tuple[str, Path]]:
         if os.path.islink(root) or root.is_junction():
             raise UserError(f"backup refused: raw root {token} is a symlink or junction. Nothing was archived.")
         for dirpath, dirnames, filenames in os.walk(root, onerror=refuse(f"raw root {token}")):
+            rel_dir = Path(dirpath).relative_to(root)
+            rel_prefix = "" if rel_dir == Path(".") else rel_dir.as_posix()
             kept = []
             for d in dirnames:
                 p = Path(dirpath) / d
-                if any(is_within(p, x) for x in cfg.exclude):
+                d_rel = f"{rel_prefix}/{d}" if rel_prefix else d
+                if is_excluded_path(p, cfg.exclude, cfg.exclude_patterns, rel=d_rel):
                     continue
                 if os.path.islink(p) or p.is_junction():
                     raise UserError(f"backup refused: raw root {token} contains a symlink or junction. Nothing was archived.")
@@ -174,7 +177,8 @@ def _members(cfg: MachineConfig) -> list[tuple[str, Path]]:
             dirnames[:] = kept
             for f in filenames:
                 p = Path(dirpath) / f
-                if any(is_within(p, x) for x in cfg.exclude):
+                f_rel = f"{rel_prefix}/{f}" if rel_prefix else f
+                if is_excluded_path(p, cfg.exclude, cfg.exclude_patterns, rel=f_rel):
                     continue
                 if os.path.islink(p):
                     raise UserError(f"backup refused: raw root {token} contains a symlink. Nothing was archived.")
@@ -183,7 +187,10 @@ def _members(cfg: MachineConfig) -> list[tuple[str, Path]]:
         if not root.is_dir():
             raise UserError(f"backup refused: raw root {token} isn't reachable")
         refuse_links(root, token)
-        out += [(f"raw/{token}/{rel}", p) for rel, p in iter_files(root, cfg.exclude, refuse(f"raw root {token}"))]
+        out += [
+            (f"raw/{token}/{rel}", p)
+            for rel, p in iter_files(root, cfg.exclude, refuse(f"raw root {token}"), exclude_patterns=cfg.exclude_patterns)
+        ]
     for folder in BACKED_UP:
         out += [(f"data/{folder}/{rel}", p) for rel, p in iter_files(cfg.data_root / folder, onerror=refuse(f"{folder}/"))]
     return out

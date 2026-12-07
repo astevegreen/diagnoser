@@ -105,6 +105,21 @@ def setup_router(state, render, load, messages: dict[str, tuple[str, str]]) -> A
             return _page(request, 422, error="The key couldn't be saved to the system password vault; try again.")
         return RedirectResponse(f"/setup?msg={msg_code}#gemini-key", status_code=303)
 
+    @router.post("/setup/excludes")
+    async def setup_excludes(request: Request):
+        cfg = load(state)
+        if cfg is None or cfg.data_root is None:
+            return RedirectResponse("/setup?msg=noconfig", status_code=303)
+        raw = await request.form()
+        folder_values = [v for v in raw.getlist("exclude_folder") if isinstance(v, str)]
+        custom_text = str(raw.get("custom_excludes") or "")
+        try:
+            setup_page.save_excludes(state.ctx, cfg, folder_values, custom_text)
+        except (UserError, OSError) as exc:
+            reason = setup_page.redact_message(state.ctx, cfg, str(exc)) if isinstance(exc, UserError) else "Exclusions couldn't be saved; try again."
+            return _page(request, 422, error=reason)
+        return RedirectResponse("/setup?msg=excludes_saved#excludes", status_code=303)
+
     @router.post("/setup/run/inventory")
     def setup_run_inventory(request: Request):
         return _run_action(request, setup_page.run_inventory_action)

@@ -18,7 +18,7 @@ from diagnoser import gates, winsys
 from diagnoser.config import ConfigError, Context, MachineConfig
 from diagnoser.errors import UserError
 from diagnoser.layout import PROFILE, check_layout, is_junk
-from diagnoser.paths import is_within
+from diagnoser.paths import is_within, nfc
 
 MANUAL_CHECKLIST = [
     "Claude Code: run /status in a session opened on this repo, and check that every deny rule is listed, "
@@ -187,6 +187,31 @@ def _check_identities(root: Path) -> Check:
     return Check("warn", title, "; ".join(problems)) if problems else Check("ok", title, f"names for {len(tokens)} profile(s)")
 
 
+def _exists_nfc(path: Path) -> bool:
+    """Check whether `path` exists on disk, tolerating NFC/NFD normalization differences in path segments."""
+    if path.exists():
+        return True
+    missing_parts: list[str] = []
+    cur = path
+    while not cur.exists():
+        parent = cur.parent
+        if parent == cur:
+            return False
+        missing_parts.append(cur.name)
+        cur = parent
+    for part in reversed(missing_parts):
+        want = os.path.normcase(nfc(part))
+        try:
+            names = os.listdir(cur)
+        except OSError:
+            return False
+        match = next((n for n in names if os.path.normcase(nfc(n)) == want), None)
+        if match is None:
+            return False
+        cur = cur / match
+    return cur.exists()
+
+
 def _check_data(ctx: Context, cfg: MachineConfig, checks: list[Check], details: list[str]) -> None:
     root = cfg.data_root
     rep = check_layout(root)
@@ -229,20 +254,26 @@ def _check_data(ctx: Context, cfg: MachineConfig, checks: list[Check], details: 
     checks.append(Check("fail", "Folder containment", "; ".join(bad)) if bad else Check("ok", "Folder containment", "no managed folder inside a raw root"))
 
     # [inventory] exclude: each path should be inside a raw root or the Genome reports folder.
-    if cfg.exclude:
+    if cfg.exclude or cfg.exclude_patterns:
         homes = [*cfg.raw_roots.values(), *([cfg.genome_reports] if cfg.genome_reports else [])]
         outside = sum(1 for x in cfg.exclude if not any(is_within(x, h) for h in homes))
-        absent = sum(1 for x in cfg.exclude if not x.exists())
+        absent = sum(1 for x in cfg.exclude if not _exists_nfc(x))
         problems = []
         if outside:
             problems.append(f"{outside} outside every raw root and the Genome reports, so they do nothing")
         if absent:
             problems.append(f"{absent} not on this machine")
-        n = len(cfg.exclude)
+        n_paths, n_pats = len(cfg.exclude), len(cfg.exclude_patterns)
+        if n_paths and n_pats:
+            head = f"{n_paths} path(s), {n_pats} pattern(s)"
+        elif n_pats:
+            head = f"{n_pats} pattern(s)"
+        else:
+            head = f"{n_paths} path(s)"
         checks.append(
-            Check("warn", "Inventory excludes", f"{n} path(s): " + "; ".join(problems))
+            Check("warn", "Inventory excludes", f"{head}: " + "; ".join(problems))
             if problems
-            else Check("ok", "Inventory excludes", f"{n} path(s), skipped by the inventory and backup")
+            else Check("ok", "Inventory excludes", f"{head}, skipped by the inventory and backup")
         )
 
 

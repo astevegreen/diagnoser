@@ -8,11 +8,12 @@ cache — there is no separate wizard state file. Forms write atomically with
 from __future__ import annotations
 
 import json
+import os
 import re
 import tomllib
 from dataclasses import dataclass, field
 from datetime import date
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any
 
 from diagnoser import (
@@ -35,10 +36,10 @@ from diagnoser import (
     sources,
     trends,
 )
-from diagnoser.config import ConfigError, Context, MachineConfig
+from diagnoser.config import ConfigError, Context, MachineConfig, validate_exclude_pattern
 from diagnoser.dates import normalize_compact_date, normalize_valid_compact_date
 from diagnoser.errors import UserError, log_exception, redact
-from diagnoser.paths import atomic_write_text
+from diagnoser.paths import _canon, atomic_write_text, is_exclude_pattern, is_within, nfc
 
 _PROFILE_RE = re.compile(layout.PROFILE)
 _DATE_RE = re.compile(r"\d{4}-\d{2}-\d{2}")
@@ -87,6 +88,7 @@ class ExtractPreview:
     ready_csv: int = 0
     unmapped_csv: int = 0
     already_done: int = 0
+    web_assets: int = 0
     skipped: dict[str, int] = field(default_factory=dict)
 
     @property
@@ -527,6 +529,140 @@ def build_checklist(state: Any, cfg: MachineConfig) -> SetupSummary:
     )
 
 
+def _scan_subfolders(base: Path, limit: int = 200) -> list[tuple[str, int, Path]]:
+    if not base.is_dir():
+        return []
+    depth1: list[tuple[str, Path]] = []
+    try:
+        entries1 = sorted(os.scandir(base), key=lambda d: nfc(d.name).casefold())
+    except OSError:
+        return []
+    for d in entries1:
+        name = nfc(d.name)
+        p = Path(d.path)
+        if layout.is_junk(name) or d.is_symlink() or d.is_junction() or p.is_symlink() or p.is_junction():
+            continue
+        if d.is_dir(follow_symlinks=False):
+            depth1.append((name, p))
+            if len(depth1) >= limit:
+                break
+    collected: list[tuple[str, int, Path]] = [(rel, 1, p) for rel, p in depth1]
+    remaining = limit - len(collected)
+    if remaining > 0:
+        for rel1, p1 in depth1:
+            if remaining <= 0:
+                break
+            try:
+                entries2 = sorted(os.scandir(p1), key=lambda d: nfc(d.name).casefold())
+            except OSError:
+                continue
+            for d in entries2:
+                name2 = nfc(d.name)
+                p2 = Path(d.path)
+                if layout.is_junk(name2) or d.is_symlink() or d.is_junction() or p2.is_symlink() or p2.is_junction():
+                    continue
+                if d.is_dir(follow_symlinks=False):
+                    collected.append((f"{rel1}/{name2}", 2, p2))
+                    remaining -= 1
+                    if remaining <= 0:
+                        break
+    collected.sort(key=lambda item: item[0].casefold())
+    return collected
+
+
+def raw_root_subfolders(cfg: MachineConfig) -> list[dict[str, Any]]:
+    """List subfolders (depth <= 2, max 200 per root) across configured raw roots."""
+    out: list[dict[str, Any]] = []
+    for token, base in sorted(cfg.raw_roots.items()):
+        for rel, depth, subpath in _scan_subfolders(base):
+            out.append({
+                "root": token,
+                "rel": rel,
+                "depth": depth,
+                "value": f"{token}:{rel}",
+                "path": subpath,
+                "checked": any(is_within(subpath, ex) for ex in cfg.exclude),
+            })
+    return out
+
+
+def custom_excludes_text(cfg: MachineConfig, subfolders: list[dict[str, Any]]) -> str:
+    checkbox_canon = {_canon(item["path"]) for item in subfolders}
+    custom_paths = [str(p) for p in cfg.exclude if _canon(p) not in checkbox_canon]
+    return "\n".join([*custom_paths, *cfg.exclude_patterns])
+
+
+def save_excludes(ctx: Context, cfg: MachineConfig, folder_values: list[str], custom_text: str) -> MachineConfig:
+    """Validate and save GUI folder checkboxes + custom paths/glob patterns to machine.toml."""
+    selected_folders: list[Path] = []
+    for raw_val in folder_values:
+        val = (raw_val or "").strip()
+        if ":" not in val:
+            raise UserError("Invalid folder selection.")
+        token, rel = val.split(":", 1)
+        if token not in cfg.raw_roots:
+            raise UserError("Unknown record folder token in selection.")
+        rel_clean = nfc(rel).replace("\\", "/").strip("/")
+        if not rel_clean or any(ord(c) < 32 or ord(c) == 127 for c in rel_clean) or ".." in PurePosixPath(rel_clean).parts:
+            raise UserError("Invalid folder path in selection.")
+        base = cfg.raw_roots[token]
+        target = base / rel_clean
+        if not is_within(target, base) or _canon(target) == _canon(base):
+            raise UserError("Selected folder must sit inside a configured record folder.")
+        selected_folders.append(target)
+
+    dedup_folders: list[Path] = []
+    seen_folders: set[str] = set()
+    for p in selected_folders:
+        c = _canon(p)
+        if c not in seen_folders:
+            seen_folders.add(c)
+            dedup_folders.append(p)
+    kept_folders = [
+        p for p in dedup_folders
+        if not any(_canon(p) != _canon(other) and is_within(p, other) for other in dedup_folders)
+    ]
+
+    custom_paths: list[Path] = []
+    patterns: list[str] = []
+    for line in (custom_text or "").splitlines():
+        item = line.strip()
+        if not item:
+            continue
+        if any(ord(c) < 32 or ord(c) == 127 for c in item):
+            raise UserError("Custom exclude entries cannot contain control characters.")
+        if is_exclude_pattern(item):
+            try:
+                patterns.append(validate_exclude_pattern(item))
+            except ConfigError as exc:
+                raise UserError(str(exc)) from None
+        else:
+            p = Path(item)
+            if not p.is_absolute():
+                raise UserError("Each custom exclude must be an absolute path or a glob pattern containing '*' or '?'.")
+            custom_paths.append(p)
+
+    new_exclude: list[Path] = []
+    seen_paths: set[str] = set()
+    for p in [*kept_folders, *custom_paths]:
+        c = _canon(p)
+        if c not in seen_paths:
+            seen_paths.add(c)
+            new_exclude.append(p)
+
+    new_patterns: list[str] = []
+    seen_pats: set[str] = set()
+    for pat in patterns:
+        if pat not in seen_pats:
+            seen_pats.add(pat)
+            new_patterns.append(pat)
+
+    cfg.exclude = new_exclude
+    cfg.exclude_patterns = new_patterns
+    ctx.save(cfg)
+    return cfg
+
+
 def page_model(state: Any) -> dict[str, Any]:
     """Full view model for GET /setup."""
     try:
@@ -545,6 +681,9 @@ def page_model(state: Any) -> dict[str, Any]:
             "identity_fields": IDENTITY_FIELD_META,
             "has_gemini_key": False,
             "gemini_key_error": None,
+            "exclude_subfolders": [],
+            "custom_excludes": "",
+            "folder_summary": [],
         }
 
     root = cfg.data_root
@@ -578,6 +717,14 @@ def page_model(state: Any) -> dict[str, Any]:
         })
 
     has_key, key_err = _has_gemini_key(state)
+    subfolders = raw_root_subfolders(cfg)
+    custom_excludes = custom_excludes_text(cfg, subfolders)
+    try:
+        inv = inventory.Inventory.load_or_empty(root / "private" / "inventory.json")
+        owners = inventory.root_owners(root)
+        folder_rows = inventory.folder_summary(inv, owners)
+    except UserError:
+        folder_rows = []
 
     return {
         "mode": state.mode,
@@ -591,6 +738,9 @@ def page_model(state: Any) -> dict[str, Any]:
         "identity_fields": IDENTITY_FIELD_META,
         "has_gemini_key": has_key,
         "gemini_key_error": key_err,
+        "exclude_subfolders": subfolders,
+        "custom_excludes": custom_excludes,
+        "folder_summary": folder_rows,
     }
 
 
@@ -780,6 +930,9 @@ def preview_extract(cfg: MachineConfig) -> ExtractPreview:
     for doc_id, entry in sorted(inv.entries.items()):
         if any((root / "verified").glob(f"*/{doc_id}.json")) or extract.is_staged(root, doc_id):
             preview.already_done += 1
+            continue
+        if not entry.missing and not entry.problem and pages.is_web_asset(entry.kind, entry.format):
+            preview.web_assets += 1
             continue
         if entry.missing or entry.problem or not entry.is_document:
             _skip("unreadable or missing")

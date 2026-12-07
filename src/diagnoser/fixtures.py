@@ -345,7 +345,7 @@ def _epoch_ms(iso_utc: str) -> int:
 
 def garmin_activity(activity_id: int, type_key: str, start_utc: str, *, tz_hours: float = 0, duration_s: float | None = None,
                     distance_m: float | None = None, load: float | None = None) -> dict:
-    """One activity as the export's summarizedActivities holds it (garmin.py's assumed shape): epoch-ms
+    """One activity as the export's summarizedActivities holds it (garmin.py's shape): epoch-ms
     times, the local one written as if UTC, duration in ms, distance in cm. Identifying fields included."""
     gmt = _epoch_ms(start_utc)
     a = {

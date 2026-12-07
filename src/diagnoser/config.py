@@ -15,6 +15,8 @@ import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from diagnoser.paths import is_exclude_pattern, nfc
+
 APP_NAME = "Diagnoser"
 MACHINE_ID_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,31}$")
 ROOT_TOKEN_RE = re.compile(r"^[a-z][a-z0-9_-]{0,31}$")
@@ -57,6 +59,7 @@ class MachineConfig:
     raw_roots: dict[str, Path] = field(default_factory=dict)
     extra_denied: list[Path] = field(default_factory=list)
     exclude: list[Path] = field(default_factory=list)  # inside a raw root; the inventory skips them
+    exclude_patterns: list[str] = field(default_factory=list)  # glob patterns (* or ?) in [inventory] exclude
     agent_settings: AgentSettings = field(default_factory=AgentSettings)
     backup_recipients: list[str] = field(default_factory=list)
 
@@ -82,6 +85,18 @@ class MachineConfig:
         machine = raw.get("machine", {})
         paths = raw.get("paths", {})
         agent = raw.get("agent_settings", {})
+        raw_excludes = raw.get("inventory", {}).get("exclude", [])
+        if not isinstance(raw_excludes, list):
+            raise TypeError("exclude must be a list")
+        exclude: list[Path] = []
+        exclude_patterns: list[str] = []
+        for item in raw_excludes:
+            if not isinstance(item, str):
+                raise TypeError("exclude entry must be a string")
+            if is_exclude_pattern(item):
+                exclude_patterns.append(validate_exclude_pattern(item))
+            else:
+                exclude.append(Path(item))
         return cls(
             machine_id=str(machine.get("id", "desktop")),
             portable=bool(machine.get("portable", False)),
@@ -89,7 +104,8 @@ class MachineConfig:
             genome_reports=_opt_path(paths.get("genome_reports")),
             raw_roots={str(k): Path(v) for k, v in raw.get("raw_roots", {}).items()},
             extra_denied=[Path(p) for p in raw.get("guard", {}).get("extra_denied", [])],
-            exclude=[Path(p) for p in raw.get("inventory", {}).get("exclude", [])],
+            exclude=exclude,
+            exclude_patterns=exclude_patterns,
             agent_settings=AgentSettings(
                 claude_training_off=bool(agent.get("claude_training_off", False)),
                 antigravity_telemetry_off=bool(agent.get("antigravity_telemetry_off", False)),
@@ -107,6 +123,8 @@ class MachineConfig:
         for p in [self.data_root, self.genome_reports, *self.raw_roots.values(), *self.extra_denied, *self.exclude]:
             if p is not None and not p.is_absolute():
                 raise ConfigError("every path in machine.toml must be absolute")
+        for pat in self.exclude_patterns:
+            validate_exclude_pattern(pat)
 
     def to_toml(self) -> str:
         a = self.agent_settings
@@ -135,12 +153,13 @@ class MachineConfig:
             "[raw_roots]",
         ]
         lines += [f"{token} = {_q(str(path))}" for token, path in sorted(self.raw_roots.items())]
+        all_excludes = [*(str(p) for p in self.exclude), *self.exclude_patterns]
         lines += [
             "",
             "[inventory]",
-            "# Folders or files inside a raw root that the inventory and backup skip, such as another",
-            "# person's files. Their earlier entries are dropped; remove a path to bring them back.",
-            f"exclude = [{', '.join(_q(str(p)) for p in self.exclude)}]",
+            "# Folders, files, or glob patterns (*.pdf, sub/*.md) inside a raw root that the inventory and",
+            "# backup skip. Earlier entries are dropped; remove an item to bring them back.",
+            f"exclude = [{', '.join(_q(x) for x in all_excludes)}]",
             "",
             "[guard]",
             "# More folders to deny to agents' file tools, on top of the data root, raw roots,",
@@ -161,6 +180,19 @@ class MachineConfig:
             "",
         ]
         return "\n".join(lines)
+
+
+def validate_exclude_pattern(raw: str) -> str:
+    if not isinstance(raw, str):
+        raise ConfigError("machine.toml exclude pattern must be a string")
+    pat = nfc(raw).strip()
+    if not pat or not is_exclude_pattern(pat):
+        raise ConfigError("machine.toml exclude pattern must be non-empty and contain '*' or '?'")
+    if any(ord(c) < 32 or ord(c) == 127 for c in pat):
+        raise ConfigError("machine.toml exclude pattern contains invalid control characters")
+    if ".." in [part for part in pat.replace("\\", "/").split("/") if part]:
+        raise ConfigError("machine.toml exclude pattern cannot contain '..'")
+    return pat
 
 
 def _opt_path(value: object) -> Path | None:
