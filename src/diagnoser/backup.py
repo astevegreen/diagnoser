@@ -24,6 +24,7 @@ import hashlib
 import io
 import json
 import os
+import re
 import sys
 import tarfile
 import threading
@@ -53,6 +54,39 @@ def record_backup_status(ctx: Context, cfg: MachineConfig, files_count: int, siz
     return status
 
 
+def _parse_backup_date(raw_date: object, raw_at: object) -> tuple[str, str] | None:
+    date_str = ""
+    at_str = ""
+    if raw_at is not None:
+        if not isinstance(raw_at, str) or not raw_at.strip():
+            return None
+        try:
+            parsed_at = datetime.fromisoformat(raw_at.strip().replace("Z", "+00:00"))
+        except ValueError:
+            return None
+        at_str = raw_at.strip()
+        date_str = parsed_at.date().isoformat()
+    if raw_date is not None:
+        if not isinstance(raw_date, str) or not re.fullmatch(r"\d{4}-\d{2}-\d{2}", raw_date.strip()):
+            return None
+        try:
+            date.fromisoformat(raw_date.strip())
+        except ValueError:
+            return None
+        date_str = raw_date.strip()
+    if not date_str:
+        return None
+    return date_str, at_str
+
+
+def _non_neg_int(value: object, default: int = 0) -> int | None:
+    if value is None:
+        return default
+    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+        return None
+    return value
+
+
 def last_status(ctx: Context) -> dict | None:
     """Read `.local/backup_status.json` safely, returning None when missing or malformed."""
     path = ctx.local / STATUS_FILE
@@ -62,9 +96,23 @@ def last_status(ctx: Context) -> dict | None:
         return None
     if not isinstance(data, dict):
         return None
-    if not isinstance(data.get("last_backup_date"), str) and not isinstance(data.get("last_backup_at"), str):
+    parsed = _parse_backup_date(data.get("last_backup_date"), data.get("last_backup_at"))
+    if parsed is None:
         return None
-    return data
+    files_count = _non_neg_int(data.get("files"))
+    size_bytes = _non_neg_int(data.get("size_bytes"))
+    machine = data.get("machine")
+    if files_count is None or size_bytes is None or (machine is not None and not isinstance(machine, str)):
+        return None
+    date_str, at_str = parsed
+    return {
+        **data,
+        "last_backup_date": date_str,
+        "last_backup_at": at_str,
+        "machine": machine or "",
+        "files": files_count,
+        "size_bytes": size_bytes,
+    }
 
 
 def _quiet(text: str = "", err: bool = False) -> None:

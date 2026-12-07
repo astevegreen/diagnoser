@@ -233,10 +233,9 @@
       {% if dash.last_backup %}
       <p>
         <strong>Last backed up</strong>
-        {% if dash.days_ago == 0 %}today{% elif dash.days_ago == 1 %}1 day ago{% elif dash.days_ago is not none %}{{ dash.days_ago }} days ago{% endif %}
-        ({{ dash.last_backup.last_backup_date }}).
+        {% if dash.days_ago == 0 %}today{% elif dash.days_ago == 1 %}1 day ago{% elif dash.days_ago is not none %}{{ dash.days_ago }} days ago{% endif %}{% if dash.last_backup.last_backup_date %} ({{ dash.last_backup.last_backup_date }}){% endif %}.
       </p>
-      <p class="muted">{{ dash.last_backup.files }} file(s), {{ "%.1f"|format((dash.last_backup.size_bytes or 0) / 1000000) }} MB from <code>{{ dash.last_backup.machine }}</code>.</p>
+      <p class="muted">{{ dash.last_backup.files }} file(s), {{ "%.1f"|format((dash.last_backup.size_bytes or 0) / 1000000) }} MB{% if dash.last_backup.machine %} from <code>{{ dash.last_backup.machine }}</code>{% endif %}.</p>
       {% elif dash.backup_key_set %}
       <p class="muted">Backup key is set, but no backup has been recorded on this machine yet.</p>
       <p class="muted">Run <code>uv run diagnoser backup &lt;external folder&gt;</code> in a terminal.</p>

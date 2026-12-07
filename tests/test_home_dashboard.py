@@ -295,3 +295,44 @@ def test_fixtures_mode_dashboard_smoke(tmp_path):
     assert r_pb.status_code == 200
     assert "Stiff shoulder" in r_pb.text
     assert "Left heel pain" not in r_pb.text
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {"last_backup_date": "2026-12-01", "files": "three", "size_bytes": 100},
+        {"last_backup_date": "2026-12-01", "files": 3, "size_bytes": "big"},
+        {"last_backup_date": "2026-12-01", "files": [1], "size_bytes": 100},
+        {"last_backup_date": "2026-12-01", "files": True, "size_bytes": 100},
+        {"last_backup_date": "2026-12-01", "files": -2, "size_bytes": 100},
+        {"last_backup_date": "not-a-date", "last_backup_at": "nope", "files": 3, "size_bytes": 100},
+        {"last_backup_date": "2026-13-45", "files": 3, "size_bytes": 100},
+    ],
+)
+def test_corrupt_backup_status_fields_degrade_calmly(fx, monkeypatch, payload):
+    status_path = fx.ctx.local / "backup_status.json"
+    status_path.parent.mkdir(parents=True, exist_ok=True)
+    status_path.write_text(json.dumps(payload), encoding="utf-8")
+
+    assert backup.last_status(fx.ctx) is None
+
+    _, c = _client(fx)
+    r = c.get("/")
+    assert r.status_code == 200
+    assert "Last backed up" not in r.text
+    assert "()" not in r.text
+    assert "No backup key set yet" in r.text
+
+    # Also verify dashboard._backup_summary handles bad field types if last_status is mocked directly
+    monkeypatch.setattr(backup, "last_status", lambda _ctx: payload)
+    r2 = c.get("/")
+    assert r2.status_code == 200
+    assert "()" not in r2.text
+    if payload["last_backup_date"] == "2026-12-01":
+        assert "Last backed up" in r2.text
+        expected_files = payload["files"] if isinstance(payload["files"], int) and not isinstance(payload["files"], bool) and payload["files"] >= 0 else 0
+        assert f"{expected_files} file(s)," in r2.text
+    else:
+        assert "Last backed up" not in r2.text
+        assert "No backup key set yet" in r2.text
+

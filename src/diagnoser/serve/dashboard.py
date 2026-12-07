@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+import re
 import sqlite3
 from collections import Counter
-from datetime import date
+from datetime import date, datetime
 from typing import Any
 
 from diagnoser import backup, followups, inventory, issues, medications, review, spotcheck, trends
@@ -12,24 +13,44 @@ from diagnoser.config import MachineConfig
 from diagnoser.errors import UserError
 
 
+def _safe_non_neg_int(value: object) -> int:
+    if isinstance(value, bool):
+        return 0
+    if isinstance(value, int):
+        return max(0, value)
+    return 0
+
+
 def _backup_summary(ctx, cfg: MachineConfig | None) -> dict[str, Any]:
     raw = backup.last_status(ctx)
     last_b: dict[str, Any] | None = None
     days_ago: int | None = None
-    if raw is not None:
-        raw_date = str(raw.get("last_backup_date") or str(raw.get("last_backup_at") or "")[:10])
-        try:
-            days_ago = max(0, (date.today() - date.fromisoformat(raw_date)).days)
-        except ValueError:
-            days_ago = None
+    if isinstance(raw, dict):
+        raw_date_val = raw.get("last_backup_date")
+        raw_at_val = raw.get("last_backup_at")
+        raw_date = raw_date_val.strip() if isinstance(raw_date_val, str) else ""
+        if not raw_date and isinstance(raw_at_val, str):
+            try:
+                raw_date = datetime.fromisoformat(raw_at_val.strip().replace("Z", "+00:00")).date().isoformat()
+            except ValueError:
+                raw_date = ""
+        if re.fullmatch(r"\d{4}-\d{2}-\d{2}", raw_date):
+            try:
+                days_ago = max(0, (date.today() - date.fromisoformat(raw_date)).days)
+            except ValueError:
+                days_ago = None
+                raw_date = ""
+        else:
             raw_date = ""
-        last_b = {
-            "last_backup_at": str(raw.get("last_backup_at") or ""),
-            "last_backup_date": raw_date,
-            "machine": str(raw.get("machine") or ""),
-            "files": int(raw.get("files") or 0),
-            "size_bytes": int(raw.get("size_bytes") or 0),
-        }
+        if raw_date:
+            machine_val = raw.get("machine")
+            last_b = {
+                "last_backup_at": raw_at_val.strip() if isinstance(raw_at_val, str) else "",
+                "last_backup_date": raw_date,
+                "machine": machine_val if isinstance(machine_val, str) else "",
+                "files": _safe_non_neg_int(raw.get("files")),
+                "size_bytes": _safe_non_neg_int(raw.get("size_bytes")),
+            }
     return {
         "backup_key_set": bool(cfg.backup_recipients) if cfg is not None else False,
         "last_backup": last_b,
