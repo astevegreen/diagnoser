@@ -635,6 +635,7 @@ def create_app(state: ServeState) -> FastAPI:
     @app.get("/")
     async def index(request: Request, msg: str = "", profile: str = ""):
         from diagnoser import genome
+        from diagnoser.serve import dashboard
 
         model = page_model(state)
         cfg = model.get("cfg")
@@ -644,10 +645,14 @@ def create_app(state: ServeState) -> FastAPI:
             samples = genome.samples(cfg.data_root) if cfg is not None and cfg.data_root else {}
         except (OSError, ValueError, AttributeError):
             samples = {}
+        dash = dashboard.build_model(state, cfg, active, inv=model.get("inv"))
         resp = _render(
             "index.html",
             message=MESSAGES.get(msg),
+            msg_key=msg,
             genome_samples=samples,
+            dash=dash,
+            active_profile=active,
             nav=build_nav_context(state, request, cfg, active),
             **model,
         )

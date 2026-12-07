@@ -27,13 +27,44 @@ import os
 import sys
 import tarfile
 import threading
-from datetime import date
+from datetime import date, datetime, timezone
 from pathlib import Path
 
 from diagnoser.config import Context, MachineConfig
 from diagnoser.errors import UserError
 from diagnoser.layout import BACKED_UP, check_layout, iter_files
-from diagnoser.paths import is_within, tmp_name
+from diagnoser.paths import atomic_write_text, is_within, tmp_name
+
+STATUS_FILE = "backup_status.json"
+
+
+def record_backup_status(ctx: Context, cfg: MachineConfig, files_count: int, size_bytes: int) -> dict:
+    """Record the latest backup summary under `.local/` (never inside `data_root`, never any destination path)."""
+    now = datetime.now(timezone.utc).replace(microsecond=0)
+    status = {
+        "last_backup_at": now.isoformat().replace("+00:00", "Z"),
+        "last_backup_date": now.date().isoformat(),
+        "machine": cfg.machine_id,
+        "files": int(files_count),
+        "size_bytes": int(size_bytes),
+    }
+    ctx.local.mkdir(parents=True, exist_ok=True)
+    atomic_write_text(ctx.local / STATUS_FILE, json.dumps(status, indent=2) + "\n")
+    return status
+
+
+def last_status(ctx: Context) -> dict | None:
+    """Read `.local/backup_status.json` safely, returning None when missing or malformed."""
+    path = ctx.local / STATUS_FILE
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, ValueError):
+        return None
+    if not isinstance(data, dict):
+        return None
+    if not isinstance(data.get("last_backup_date"), str) and not isinstance(data.get("last_backup_at"), str):
+        return None
+    return data
 
 
 def _quiet(text: str = "", err: bool = False) -> None:
@@ -145,6 +176,7 @@ def run_backup(ctx: Context, cfg: MachineConfig, dest: Path, say=_quiet) -> str:
     while target.exists():
         target, n = dest / f"{stem}-{n}.tar.age", n + 1
     size = encrypt_stream(lambda out: write_tar(out, members, cfg.machine_id), target, recipients)
+    record_backup_status(ctx, cfg, len(members), size)
     return f"Wrote {target.name}: {len(members)} files, {size / 1_000_000:.1f} MB, encrypted to {len(recipients)} key(s)."
 
 

@@ -1,0 +1,297 @@
+"""Tests for the action-oriented Home Dashboard and backup status tracking (Phase 2 PR 2)."""
+
+from __future__ import annotations
+
+import json
+import re
+from datetime import date, timedelta
+
+import pytest
+from fastapi.testclient import TestClient
+
+from diagnoser import backup, events, inventory, issues, medications, rebuild, regimen
+from diagnoser.fixtures import demo_fixtures, stage_review_demo, write_demo_history
+from diagnoser.fixtures_tracking import ISSUE as DEMO_ISSUE, write_demo_tracking
+from diagnoser.layout import check_layout
+from diagnoser.serve import dashboard
+from diagnoser.serve.app import CSP, ServeState, create_app
+
+PORT = 54332
+ORIGIN = f"http://127.0.0.1:{PORT}"
+POST = {"Origin": ORIGIN}
+
+
+def _client(fx, mode: str = "real"):
+    state = ServeState(ctx=fx.ctx, port=PORT, mode=mode)
+    c = TestClient(create_app(state), base_url=ORIGIN, follow_redirects=False)
+    if mode == "real":
+        assert c.get("/_auth", params={"t": state.new_token()}).status_code == 302
+    return state, c
+
+
+def _write_verified_doc(root, profile: str, doc_id: str, doc_date: str, follow_ups: list[dict] | None = None, source_kind: str = "digital") -> None:
+    vdir = root / "verified" / profile
+    vdir.mkdir(parents=True, exist_ok=True)
+    doc = {
+        "doc_id": doc_id,
+        "source_kind": source_kind,
+        "doc_type": "visit_note",
+        "doc_date": doc_date,
+        "pages": 1,
+        "revision": 1,
+        "machine": "desktop",
+        "verified_at": f"{doc_date}T10:00:00Z",
+    }
+    if follow_ups:
+        doc["follow_ups"] = follow_ups
+    if source_kind == "fhir":
+        doc["lab_results"] = [
+            {"page": 1, "analyte_raw": "TSH", "value_raw": "2.1", "value_num": 2.1, "unit_raw": "mIU/L"}
+        ]
+    (vdir / f"{doc_id}.json").write_text(json.dumps(doc, indent=2) + "\n", encoding="utf-8")
+
+
+def test_dashboard_cards_and_anchors(fx):
+    root = fx.data_root
+    today = date.today()
+    overdue_day = (today - timedelta(days=10)).isoformat()
+    soon_day = (today + timedelta(days=5)).isoformat()
+    later_day = (today + timedelta(days=90)).isoformat()
+    old_confirm = (today - timedelta(days=45)).isoformat()
+
+    # Active issues + check-in for pa
+    issues.act(root, "pa", {"action": "create", "title": "Right knee stiffness", "body_site": "right knee"}, "desktop")
+    pa_book = issues.load(root, "pa")
+    pa_issue_id = next(iter(pa_book.issues.values()))["issue_id"]
+    issues.act(root, "pa", {"action": "checkin", "issue_id": pa_issue_id, "severity": "4", "character": "tight"}, "desktop")
+
+    # Medications: 1 current item + stale (>30 days) confirmation
+    medications.act(root, "pa", {"action": "add", "name": "SynthVitamin", "item_kind": "vitamin", "date": "2026-01-10", "dose_amount": "10", "dose_unit": "mg"}, "desktop")
+    events.append(root, "pa", "desktop", events.new(regimen.CONFIRMED, f"{old_confirm}T10:00:00Z", date=old_confirm, items=[]))
+
+    # Open follow-ups (4 open -> preview shows top 3 soonest due: 1 overdue, 1 due soon, 2 upcoming)
+    _write_verified_doc(
+        root,
+        "pa",
+        "aaaa1111bbbb2222",
+        "2026-10-01",
+        follow_ups=[
+            {"page": 1, "text": "Repeat TSH panel", "due_by": overdue_day, "status": "open"},
+            {"page": 1, "text": "Follow-up lipid check", "due_by": soon_day, "status": "open"},
+            {"page": 1, "text": "Annual eye exam", "due_by": later_day, "status": "open"},
+            {"page": 1, "text": "Dental cleaning note", "due_by": None, "status": "open"},
+        ],
+    )
+    # 1 FHIR doc waiting for spot-check
+    _write_verified_doc(root, "pa", "cccc3333dddd4444", "2026-10-02", source_kind="fhir")
+
+    # 2 staged docs waiting for review + mixed-root inventory pending
+    inventory.write(fx.cfg, inventory.scan(fx.cfg).inventory)
+    stage_review_demo(fx)
+
+    rebuild.run_rebuild(fx.ctx, fx.cfg)
+
+    state, c = _client(fx)
+    r = c.get("/")
+    assert r.status_code == 200
+    assert r.headers["content-security-policy"] == CSP
+    assert "<script" not in r.text.lower()
+
+    # Dashboard grid & all 5 cards present
+    assert 'class="dashboard-grid"' in r.text
+    for card_id in ("dash-issues", "dash-medications", "dash-followups", "dash-records", "dash-backup"):
+        assert f'id="{card_id}"' in r.text
+
+    # Active issues + quick "Log a check-in" CTA + matching anchor on /issues
+    assert "Right knee stiffness" in r.text
+    assert "Log a check-in" in r.text
+    assert f'/issues?profile=pa#checkin-{pa_issue_id}' in r.text
+    r_iss = c.get("/issues?profile=pa")
+    assert r_iss.status_code == 200
+    assert len(re.findall(rf'id="checkin-{re.escape(pa_issue_id)}"', r_iss.text)) == 1
+
+    # Medications confirmation due + CTA + matching #confirm anchor on /medications
+    assert "Confirmation due" in r.text
+    assert "Due for monthly confirmation" in r.text
+    assert '/medications?profile=pa#confirm' in r.text
+    r_med = c.get("/medications?profile=pa")
+    assert r_med.status_code == 200 and 'id="confirm"' in r_med.text
+
+    # Confirm medications now -> dashboard switches to Confirmed / fresh
+    assert c.post("/medications/pa", data={"action": "confirm", "items": []}, headers=POST).status_code == 303
+    r_fresh = c.get("/")
+    assert "Confirmed" in r_fresh.text and "0 days ago" in r_fresh.text
+    assert "Due for monthly confirmation" not in r_fresh.text
+
+    # Open follow-ups counts & top 3 preview (fx already seeds 1 overdue follow-up from 2025-06-14)
+    assert "2 overdue" in r.text and "1 due soon" in r.text
+    assert "Repeat lipid panel in 3 months" in r.text
+    assert "Repeat TSH panel" in r.text
+    assert "Follow-up lipid check" in r.text
+    assert "Annual eye exam" not in r.text  # 4th item excluded from top-3 preview
+    assert "Dental cleaning note" not in r.text  # 5th item excluded from top-3 preview
+    assert '/trends?profile=pa#follow-ups' in r.text
+
+    # Records waiting (review, spot-check, inventory assign)
+    assert "2 staged document(s) wait" in r.text
+    assert "1 imported FHIR record waits for spot-check" in r.text
+    assert 'href="/review"' in r.text
+    assert 'href="/spot-check"' in r.text
+    assert 'href="/inventory#assign"' in r.text
+
+    # Collapsible machine status preserves existing sections
+    assert '<details id="machine-status"' in r.text
+    for sec in ("agent-data", "encryption", "layout", "inventory", "profiles"):
+        assert f'id="{sec}"' in r.text
+    assert "Open the inventory" in r.text
+
+
+def test_dashboard_profile_switching_isolates_health_items(fx):
+    root = fx.data_root
+    issues.act(root, "pa", {"action": "create", "title": "Alpha Heel Issue"}, "desktop")
+    issues.act(root, "pb", {"action": "create", "title": "Beta Shoulder Issue"}, "desktop")
+    medications.act(root, "pa", {"action": "add", "name": "AlphaMed", "item_kind": "rx", "date": "2026-02-01"}, "desktop")
+    medications.act(root, "pb", {"action": "add", "name": "BetaMed", "item_kind": "supplement", "date": "2026-02-01"}, "desktop")
+    medications.act(root, "pb", {"action": "add", "name": "BetaMedTwo", "item_kind": "otc", "date": "2026-02-02"}, "desktop")
+    _write_verified_doc(root, "pa", "aaaa000011112222", "2026-10-05", follow_ups=[{"page": 1, "text": "Alpha follow up task", "status": "open"}])
+    _write_verified_doc(root, "pb", "bbbb000011112222", "2026-10-05", follow_ups=[{"page": 1, "text": "Beta follow up task", "status": "open"}])
+    rebuild.run_rebuild(fx.ctx, fx.cfg)
+
+    _, c = _client(fx)
+
+    r_pa = c.get("/")
+    assert r_pa.status_code == 200
+    assert "Alpha Heel Issue" in r_pa.text and "Beta Shoulder Issue" not in r_pa.text
+    assert "Alpha follow up task" in r_pa.text and "Beta follow up task" not in r_pa.text
+    assert "<strong>1</strong> item currently taken." in r_pa.text
+
+    # Switch via POST /profile/switch
+    r_sw = c.post("/profile/switch", data={"profile": "pb", "next": "/"}, headers=POST)
+    assert r_sw.status_code == 303 and r_sw.headers["location"] == "/"
+
+    r_pb = c.get("/")
+    assert r_pb.status_code == 200
+    assert "Beta Shoulder Issue" in r_pb.text and "Alpha Heel Issue" not in r_pb.text
+    assert "Beta follow up task" in r_pb.text and "Alpha follow up task" not in r_pb.text
+    assert "<strong>2</strong> items currently taken." in r_pb.text
+    assert '/issues?profile=pb#checkin-' in r_pb.text
+    assert '/medications?profile=pb#confirm' in r_pb.text
+    assert '/trends?profile=pb#follow-ups' in r_pb.text
+
+    # Explicit ?profile=pa overrides cookie
+    r_pa2 = c.get("/?profile=pa")
+    assert r_pa2.status_code == 200
+    assert "Alpha Heel Issue" in r_pa2.text and "Beta Shoulder Issue" not in r_pa2.text
+
+
+def test_backup_status_recorded_under_local_without_leaking_dest_path(fx, tmp_path):
+    import pyrage
+
+    ident = pyrage.x25519.Identity.generate()
+    cfg = fx.ctx.load()
+    cfg.backup_recipients = [str(ident.to_public())]
+    fx.ctx.save(cfg)
+
+    state, c = _client(fx)
+    r_before = c.get("/")
+    assert r_before.status_code == 200
+    assert "no backup has been recorded on this machine yet" in r_before.text
+    assert backup.last_status(fx.ctx) is None
+
+    dest = tmp_path / "ExternalUSBDrive" / "SecretMountName"
+    dest.mkdir(parents=True)
+    backup.run_backup(fx.ctx, cfg, dest)
+
+    status_path = fx.ctx.local / "backup_status.json"
+    assert status_path.is_file()
+    assert not (fx.data_root / "backup_status.json").exists()
+    assert not (fx.data_root / "private" / "backup_status.json").exists()
+    assert check_layout(fx.data_root).ok
+
+    raw = status_path.read_text(encoding="utf-8")
+    assert "ExternalUSBDrive" not in raw and "SecretMountName" not in raw and str(dest) not in raw
+    parsed = backup.last_status(fx.ctx)
+    assert parsed is not None
+    assert parsed["last_backup_date"] == date.today().isoformat()
+    assert parsed["machine"] == cfg.machine_id
+    assert isinstance(parsed["files"], int) and parsed["files"] > 0
+    assert isinstance(parsed["size_bytes"], int) and parsed["size_bytes"] > 0
+
+    r_after = c.get("/")
+    assert r_after.status_code == 200
+    assert "Last backed up" in r_after.text
+    assert "today" in r_after.text
+    assert "ExternalUSBDrive" not in r_after.text and "SecretMountName" not in r_after.text
+
+    # Corrupt backup_status.json degrades calmly
+    status_path.write_text("{broken json", encoding="utf-8")
+    assert backup.last_status(fx.ctx) is None
+    assert c.get("/").status_code == 200
+
+
+@pytest.mark.parametrize("damage", ["not_db", "truncated"])
+def test_corrupt_cache_db_degrades_calmly_on_home_and_allows_rebuild(fx, damage):
+    write_demo_history(fx)
+    issues.act(fx.data_root, "pa", {"action": "create", "title": "Calm Fallback Issue"}, "desktop")
+    rebuild.run_rebuild(fx.ctx, fx.cfg)
+
+    db = fx.ctx.cache_db
+    db.write_bytes(b"not a database " * 400 if damage == "not_db" else db.read_bytes()[:8192])
+
+    state, c = _client(fx)
+    r = c.get("/")
+    assert r.status_code == 200
+    assert r.headers["content-security-policy"] == CSP
+    assert "Calm Fallback Issue" in r.text
+    assert "Local database cache is not ready yet" in r.text
+
+    m = dashboard.build_model(state, fx.cfg, "pa")
+    assert m["cache_ready"] is False
+    assert m["follow_ups_open_count"] == 0
+
+    # Rebuild replaces the damaged cache cleanly (no leaked open SQLite handle on Windows)
+    rebuild.run_rebuild(fx.ctx, fx.cfg)
+    assert c.get("/").status_code == 200
+    m2 = dashboard.build_model(state, fx.cfg, "pa")
+    assert m2["cache_ready"] is True
+
+
+def test_machine_status_collapses_once_agent_settings_confirmed(fx):
+    state, c = _client(fx)
+    r_unconfirmed = c.get("/")
+    assert r_unconfirmed.status_code == 200
+    assert "Agent data settings need confirmation" in r_unconfirmed.text
+    assert re.search(r'<details id="machine-status"[^>]*\bopen\b', r_unconfirmed.text)
+
+    assert c.post(
+        "/settings/agent-data",
+        data={"claude_training_off": "on", "antigravity_telemetry_off": "on"},
+        headers=POST,
+    ).status_code == 303
+
+    r_confirmed = c.get("/")
+    assert r_confirmed.status_code == 200
+    assert "Agent data settings need confirmation" not in r_confirmed.text
+    assert '<details id="machine-status" class="machine-status">' in r_confirmed.text
+
+
+def test_fixtures_mode_dashboard_smoke(tmp_path):
+    dfx = demo_fixtures(tmp_path)
+    state = ServeState(ctx=dfx.ctx, port=PORT, mode="fixtures")
+    c = TestClient(create_app(state), base_url=ORIGIN, follow_redirects=False)
+
+    r = c.get("/")
+    assert r.status_code == 200
+    assert r.headers["content-security-policy"] == CSP
+    assert "<script" not in r.text.lower()
+    assert 'class="dashboard-grid"' in r.text
+    assert "Left heel pain" in r.text
+    assert "Log a check-in" in r.text
+    assert f'/issues?profile=pa#checkin-{DEMO_ISSUE}' in r.text
+    assert "Repeat the lipid panel" in r.text
+
+    # Switch to spouse profile pb
+    r_pb = c.get("/?profile=pb")
+    assert r_pb.status_code == 200
+    assert "Stiff shoulder" in r_pb.text
+    assert "Left heel pain" not in r_pb.text

@@ -101,7 +101,8 @@ def test_the_page_is_script_free_and_posts_need_the_origin(recorded):
     c = client(fx)
     r = c.get("/possibilities")
     assert "<script" not in r.text and r.headers["content-security-policy"] == CSP
-    assert 'href="/possibilities"' in c.get("/").text
+    home = c.get("/").text
+    assert 'href="/possibilities"' in home or 'href="/possibilities?' in home
     for headers in ({}, {"Origin": "http://evil.example"}):
         assert post(c, {"action": "status", "hyp_id": hid, "status": "considering"}, headers=headers).status_code == 403
     assert not rulings(fx)

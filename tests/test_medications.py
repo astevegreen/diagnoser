@@ -47,7 +47,8 @@ def test_the_page_renders_for_each_profile(fx):
     assert re.findall(r"<script\b[^>]*>.*?</script>", r.text, re.I | re.S) == [
         '<script src="/static/enhance.js" integrity="' + re.search(r'integrity="(sha256-[^"]+)"', r.text).group(1) + '" defer></script>'
     ]
-    assert 'href="/medications"' in c.get("/").text
+    home = c.get("/").text
+    assert 'href="/medications"' in home or 'href="/medications?' in home
 
 
 def test_add_and_start_in_one_step(fx):

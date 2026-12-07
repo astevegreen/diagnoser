@@ -77,7 +77,8 @@ def test_the_page_renders_for_each_profile(fx):
     scripts = re.findall(r"<script\b[^>]*>.*?</script>", r.text, re.I | re.S)
     assert len(scripts) == 1 and 'src="/static/enhance.js"' in scripts[0] and 'integrity="sha256-' in scripts[0]
     assert c.get("/issues?profile=pb").status_code == 200
-    assert 'href="/issues"' in c.get("/").text
+    home = c.get("/").text
+    assert 'href="/issues"' in home or 'href="/issues?' in home
 
 
 def test_create_checkin_and_timeline(fx):
