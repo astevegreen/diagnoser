@@ -9,6 +9,7 @@
   {% endif %}
 </header>
 {% if message %}<p class="banner {{ message[0] }}">{{ message[1] }}</p>{% endif %}
+{% if rebuild_notice %}<p class="banner {{ rebuild_notice[0] }}" role="status">{{ rebuild_notice[1] }}</p>{% endif %}
 <section>
   {% if not cfg %}
   <p class="banner warn">This machine has no config yet. Run <code>uv run diagnoser init &lt;data root&gt;</code> in a terminal.</p>

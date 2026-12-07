@@ -51,8 +51,8 @@ from fastapi.responses import HTMLResponse, PlainTextResponse, RedirectResponse,
 from jinja2 import Environment, FileSystemLoader, select_autoescape
 
 from diagnoser import gates, verifylock
-from diagnoser.config import ConfigError, Context
-from diagnoser.errors import UserError, log_exception
+from diagnoser.config import ConfigError, Context, MachineConfig
+from diagnoser.errors import GateRefused, UserError, log_exception
 from diagnoser.layout import DOC_ID, PROFILE, check_layout
 from diagnoser.place import place
 
@@ -88,7 +88,7 @@ MESSAGES = {
     "med_stopped": ("ok", "Stopped. It left the current list and stays in the history."),
     "med_confirmed": ("ok", "Current list confirmed for today."),
     "rec_added": ("ok", "Added to the log, and the question is answered."),
-    "rec_linked": ("ok", "Linked: that name now counts as this item. `uv run diagnoser rebuild` re-checks the queue."),
+    "rec_linked": ("ok", "Linked: that name now counts as this item."),
     "rec_dismissed": ("ok", "Dismissed, with your reason kept."),
     "rec_confirmed": ("ok", "Confirmed: it is on the log, marked reconciled, and the proposal is answered."),
     "issue_created": ("ok", "Issue added to the list."),
@@ -99,7 +99,7 @@ MESSAGES = {
     "checkin_attached": ("ok", "Check-in attached to the issue."),
     "flag_acknowledged": ("ok", "Acknowledged."),
     "reopened": ("ok", "Reopened for a correction: the verified values are in the fields. Verify saves the next revision."),
-    "revised": ("ok", "Saved as a new revision; the earlier one is kept. Run `uv run diagnoser rebuild` to update the cache."),
+    "revised": ("ok", "Saved as a new revision; the earlier one is kept."),
     "noreopen": ("warn", "That document couldn't be reopened: it isn't verified in this profile, or its files couldn't be written."),
     "row_dropped": ("ok", "Row dropped; Restore brings it back. It takes effect at the next `uv run diagnoser rebuild`."),
     "row_restored": ("ok", "Row restored. It takes effect at the next `uv run diagnoser rebuild`."),
@@ -138,6 +138,7 @@ class ServeState:
     sessions: set[str] = field(default_factory=set)
     demo_gemini_key_set: bool = False
     setup_notice: tuple[str, str] | None = None
+    rebuild_notice: tuple[str, str] | None = None
     last_activity: float = 0.0
     _lock: threading.Lock = field(default_factory=threading.Lock)
     run_lock: threading.Lock = field(default_factory=threading.Lock)
@@ -221,6 +222,15 @@ class ServeState:
             notice, self.setup_notice = self.setup_notice, None
             return notice
 
+    def set_rebuild_notice(self, level: str, text: str) -> None:
+        with self._lock:
+            self.rebuild_notice = (level, text)
+
+    def pop_rebuild_notice(self) -> tuple[str, str] | None:
+        with self._lock:
+            notice, self.rebuild_notice = self.rebuild_notice, None
+            return notice
+
     def touch(self) -> None:
         self.last_activity = self.clock()
 
@@ -245,6 +255,51 @@ def _profiles(root: Path | None) -> list[tuple[str, str]]:
 
 def _logs_hint(state: ServeState) -> str:
     return f"the demo log folder ({state.ctx.logs_dir})" if state.mode == "fixtures" else ("." + "local/logs")
+
+
+def _auto_rebuild(state: ServeState, cfg: MachineConfig) -> None:
+    """Refresh health.sqlite after an owner save without ever failing or rolling back the save."""
+    from diagnoser import rebuild, setup_page
+
+    if not state.run_lock.acquire(blocking=False):
+        state.set_rebuild_notice(
+            "warn",
+            "Saved, but the database refresh was skipped because another setup task is running. "
+            "Click Update database on Setup when it finishes.",
+        )
+        return
+    try:
+        gates.check_encryption(state.ctx, cfg, what="Update database")
+        rebuild.run_rebuild(state.ctx, cfg)
+    except GateRefused as exc:
+        state.set_rebuild_notice(
+            "warn",
+            f"Saved, but the database refresh was skipped ({setup_page.redact_message(state.ctx, cfg, str(exc))}).",
+        )
+    except UserError as exc:
+        state.set_rebuild_notice(
+            "warn",
+            f"Saved, but the database refresh failed ({setup_page.redact_message(state.ctx, cfg, str(exc))}). "
+            "Open Setup to check and retry.",
+        )
+    except (sqlite3.DatabaseError, OSError) as exc:
+        state.log(exc)
+        state.set_rebuild_notice(
+            "warn",
+            "Saved, but the local database couldn't be refreshed right now. "
+            "Your change is safe; click Update database on Setup to retry.",
+        )
+    except Exception as exc:
+        state.log(exc)
+        state.set_rebuild_notice(
+            "warn",
+            "Saved, but the database refresh couldn't finish. "
+            "Your change is safe; click Update database on Setup to retry.",
+        )
+    else:
+        state.set_rebuild_notice("ok", "Database refreshed.")
+    finally:
+        state.run_lock.release()
 
 
 def page_model(state: ServeState) -> dict:
@@ -481,7 +536,13 @@ def create_app(state: ServeState) -> FastAPI:
         if q:
             suffix = f"?msg={msg}" if msg in MESSAGES else ""
             return RedirectResponse(f"/review/{q[0][0]}/{q[0][1]}{suffix}", status_code=303)
-        return _render("review_done.html", mode=state.mode, cfg=cfg, message=MESSAGES.get(msg))
+        return _render(
+            "review_done.html",
+            mode=state.mode,
+            cfg=cfg,
+            message=MESSAGES.get(msg),
+            rebuild_notice=state.pop_rebuild_notice(),
+        )
 
     @app.get("/review/{profile}/{doc_id}")
     async def review_doc(profile: str, doc_id: str, msg: str = ""):
@@ -495,7 +556,15 @@ def create_app(state: ServeState) -> FastAPI:
         except UserError:
             return RedirectResponse("/review", status_code=303)
         lock = verifylock.other(cfg.data_root, cfg.machine_id)  # only read: a GET writes nothing, a save or verify takes it
-        return _render("review.html", mode=state.mode, message=MESSAGES.get(msg), error=None, lock=lock, **model)
+        return _render(
+            "review.html",
+            mode=state.mode,
+            message=MESSAGES.get(msg),
+            rebuild_notice=state.pop_rebuild_notice(),
+            error=None,
+            lock=lock,
+            **model,
+        )
 
     @app.post("/review/{profile}/{doc_id}")
     async def review_save(profile: str, doc_id: str, request: Request):
@@ -509,6 +578,7 @@ def create_app(state: ServeState) -> FastAPI:
         try:
             if form.get("action") == "verify":
                 ev = review.verify(cfg.data_root, profile, doc_id, form, cfg.machine_id)
+                _auto_rebuild(state, cfg)
                 return RedirectResponse(f"/review?msg={'revised' if ev['revision'] > 1 else 'verified'}", status_code=303)
             review.save_draft(cfg.data_root, profile, doc_id, form)
         except (UserError, OSError) as exc:
@@ -797,7 +867,14 @@ def create_app(state: ServeState) -> FastAPI:
         cfg = _load(state)
         if cfg is None or not cfg.data_root:
             return RedirectResponse("/", status_code=303)
-        return _render("medications.html", mode=state.mode, message=MESSAGES.get(msg), error=None, **_medications_model(cfg, profile))
+        return _render(
+            "medications.html",
+            mode=state.mode,
+            message=MESSAGES.get(msg),
+            rebuild_notice=state.pop_rebuild_notice(),
+            error=None,
+            **_medications_model(cfg, profile),
+        )
 
     @app.post("/medications/{profile}")
     async def medications_save(profile: str, request: Request):
@@ -815,6 +892,7 @@ def create_app(state: ServeState) -> FastAPI:
             # An OSError's text can hold a path, so it gets a fixed message.
             reason = str(exc) if isinstance(exc, UserError) else "the event file couldn't be written; try again"
             return _render("medications.html", 422, mode=state.mode, message=None, error=reason, **_medications_model(cfg, profile))
+        _auto_rebuild(state, cfg)
         return RedirectResponse(f"/medications?profile={profile}&msg={msg}", status_code=303)
 
     def _issues_model(cfg, profile: str) -> dict:
@@ -830,7 +908,14 @@ def create_app(state: ServeState) -> FastAPI:
         cfg = _load(state)
         if cfg is None or not cfg.data_root:
             return RedirectResponse("/", status_code=303)
-        return _render("issues.html", mode=state.mode, message=MESSAGES.get(msg), error=None, **_issues_model(cfg, profile))
+        return _render(
+            "issues.html",
+            mode=state.mode,
+            message=MESSAGES.get(msg),
+            rebuild_notice=state.pop_rebuild_notice(),
+            error=None,
+            **_issues_model(cfg, profile),
+        )
 
     @app.post("/issues/{profile}")
     async def issues_save(profile: str, request: Request):
@@ -846,6 +931,8 @@ def create_app(state: ServeState) -> FastAPI:
             # An OSError's text can hold a path, so it gets a fixed message.
             reason = str(exc) if isinstance(exc, UserError) else "the event file couldn't be written; try again"
             return _render("issues.html", 422, mode=state.mode, message=None, error=reason, **_issues_model(cfg, profile))
+        if msg != "unchanged":
+            _auto_rebuild(state, cfg)
         return RedirectResponse(f"/issues?profile={profile}&msg={msg}", status_code=303)
 
     def _phone_model(cfg, profile: str) -> dict:
