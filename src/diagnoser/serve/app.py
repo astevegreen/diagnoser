@@ -52,6 +52,7 @@ from jinja2 import Environment, FileSystemLoader, select_autoescape
 
 from diagnoser import gates, verifylock
 from diagnoser.config import ConfigError, Context, MachineConfig
+from diagnoser.dates import is_iso_day
 from diagnoser.errors import GateRefused, UserError, log_exception
 from diagnoser.layout import DOC_ID, PROFILE, check_layout
 from diagnoser.place import place
@@ -63,6 +64,7 @@ IDLE_MINUTES = 240
 HERE = Path(__file__).parent
 _env = Environment(loader=FileSystemLoader(HERE / "templates"), autoescape=select_autoescape(["html"]))
 _env.filters["place"] = place  # a row's page or lines, one label on every screen
+_env.filters["is_iso_day"] = is_iso_day
 
 CSP = "default-src 'none'; style-src 'self'; img-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"
 

@@ -52,6 +52,7 @@ from pathlib import Path
 from diagnoser.checks import Check, check_flags, check_lab_rows, comparator, is_number, parse_range, to_number
 from diagnoser import textdoc
 from diagnoser.contract import PROMPT_VERSION, TEXT_PROMPT_VERSION, Extraction, TextExtraction
+from diagnoser.dates import detect_doc_date, normalize_valid_compact_date
 from diagnoser.errors import UserError
 from diagnoser.inventory import Inventory, profile_of, root_owners, sha256_file
 from diagnoser import ocr
@@ -193,7 +194,7 @@ def to_record(ex: Extraction | TextExtraction, scrub: Scrubber) -> dict:
         low, high = parse_range(r.ref_range)
         labs.append(clean({
             **_at(r),
-            "collected_at": r.collected_at,
+            "collected_at": normalize_valid_compact_date(r.collected_at),
             "specimen": scrub(r.specimen),
             "analyte_raw": r.analyte,
             "comparator": comparator(r.value) if is_num else None,
@@ -208,7 +209,7 @@ def to_record(ex: Extraction | TextExtraction, scrub: Scrubber) -> dict:
         }))
     return clean({
         "doc_type": ex.doc_type,
-        "doc_date": ex.doc_date,
+        "doc_date": normalize_valid_compact_date(ex.doc_date),
         "facility": scrub(ex.facility),  # a known identity here would otherwise refuse the whole document
         "clinician": scrub(ex.clinician),
         "lab_results": labs,
@@ -216,7 +217,7 @@ def to_record(ex: Extraction | TextExtraction, scrub: Scrubber) -> dict:
         "allergies": [clean({**_at(a), "substance": scrub(a.substance), "reaction": scrub(a.reaction), "severity": a.severity, "basis": "clinician"}) for a in ex.allergies],
         "imaging_studies": [clean({**_at(i), "modality": i.modality, "region": i.region, "impression": scrub(i.impression), "incidental": scrub(i.incidental)}) for i in ex.imaging_studies],
         "notes": [clean({**_at(n), "section": n.section, "text": scrub(n.text)}) for n in ex.notes],
-        "follow_ups": [clean({**_at(f), "text": scrub(f.text), "due_by": f.due_by}) for f in ex.follow_ups],
+        "follow_ups": [clean({**_at(f), "text": scrub(f.text), "due_by": normalize_valid_compact_date(f.due_by)}) for f in ex.follow_ups],
         "med_mentions": [clean({**_at(m), "name_raw": scrub(m.name_raw), "dose_raw": scrub(m.dose_raw), "sig_raw": scrub(m.sig_raw),
                                 "context": m.context}) for m in ex.med_mentions],
     })
@@ -304,10 +305,16 @@ def extract_document(
             transcriber, TranscribeRequest(entry.sha256, again, hint=SECOND_PASS_HINT), staging_path, slot="second", pages=poor
         )
         found += compare_passes(rows, [r.model_dump() for r in second.lab_results], poor)
+    rec = to_record(ex, scrub)
+    if not rec.get("doc_date"):
+        header_lines = read.inputs[0].text_layer.splitlines() if read.inputs and read.inputs[0].text_layer else None
+        detected = detect_doc_date(entry.path, header_lines, scrub=scrub)
+        if detected:
+            rec["doc_date"] = detected
     found += stage(
         staging_path, doc_id=entry.doc_id, profile=profile, sha256=entry.sha256, source_kind=entry.source_kind or DIGITAL,
         pages=entry.pages or len(entry.page_kinds), extraction=ex, checks=found, scrub=scrub, model=transcriber.model,
-        quality="poor" if poor else "good", extra=extra,
+        quality="poor" if poor else "good", extra=extra, record=rec,
     )
     rep.staged += 1
     rep.cached += int(cached)
@@ -374,7 +381,10 @@ def extract_text_as_note(
     note: dict = {"line": 1, "section": "full_text", "text": scrubbed}
     if len(lines) > 1:
         note["line_end"] = len(lines)
-    record = {"doc_type": "other", "notes": [note]}
+    record: dict = {"doc_type": "other", "notes": [note]}
+    detected = detect_doc_date(entry.path, scrubbed.split("\n")[:15], scrub=scrub)
+    if detected:
+        record["doc_date"] = detected
     staging_path = root / "staging" / profile / f"{entry.doc_id}.json"
     extra = {"converter": textdoc.CONVERTER_VERSION, "encoding": encoding, "uncited_lines": []}
     found = stage(
@@ -404,10 +414,15 @@ def extract_text_document(
     rows = {t: [r.model_dump() for r in getattr(ex, t)] for t in textdoc.TABLES}
     found, uncited = textdoc.check_text(rows, masked)
     extra = {"converter": textdoc.CONVERTER_VERSION, "encoding": encoding, "uncited_lines": uncited}
+    rec = to_record(ex, scrub)
+    if not rec.get("doc_date"):
+        detected = detect_doc_date(entry.path, masked[:15], scrub=scrub)
+        if detected:
+            rec["doc_date"] = detected
     found += stage(
         staging_path, doc_id=entry.doc_id, profile=profile, sha256=entry.sha256, source_kind=TEXT, pages=None,
         extraction=ex, checks=found, scrub=scrub, model=transcriber.model, extra=extra, lines=len(lines),
-        version=f"{TEXT_PROMPT_VERSION}+{textdoc.CONVERTER_VERSION}+{transcriber.model}",
+        version=f"{TEXT_PROMPT_VERSION}+{textdoc.CONVERTER_VERSION}+{transcriber.model}", record=rec,
     )
     rep.staged += 1
     rep.text_staged += 1

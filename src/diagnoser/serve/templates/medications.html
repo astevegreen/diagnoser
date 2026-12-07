@@ -1,5 +1,9 @@
 {% extends "base.html" %}
 {% block title %}Medications · Diagnoser{% endblock %}
+{% macro date_pair(name, val="", partial_placeholder="or YYYY-MM / YYYY") -%}
+{% set is_day = val and (val | is_iso_day) %}
+<input type="date" name="{{ name }}" value="{{ val if is_day else '' }}"> <input type="text" name="{{ name }}_partial" size="10" value="{{ val if val and not is_day else '' }}" placeholder="{{ partial_placeholder }}"><input type="hidden" name="{{ name }}_was_partial" value="{{ val if val and not is_day else '' }}">
+{%- endmacro %}
 {% macro dose_fields(prefix, amount="", unit="") -%}
 <label>Dose <input name="dose_amount" inputmode="decimal" size="6" value="{{ amount }}"></label>
 <label>Unit <input name="dose_unit" size="6" placeholder="mg" value="{{ unit }}"></label>
@@ -7,10 +11,10 @@
 <label>Note <input name="frequency_text" size="16" placeholder="with food"></label>
 {%- endmacro %}
 {% macro period_fields(p) -%}
-<label>Started <input name="date" size="10" value="{{ p.date }}" placeholder="YYYY-MM-DD, YYYY-MM or YYYY"></label>
+<label>Started {{ date_pair("date", p.date) }}</label>
 {{ dose_fields("confirm", p.dose_amount, p.dose_unit) }}
 <label>Why <input name="reason" size="20"></label>
-<label>Stopped <input name="stop_date" size="10" value="{{ p.stop_date }}" placeholder="leave empty if still taken"></label>
+<label>Stopped {{ date_pair("stop_date", p.stop_date, "or YYYY-MM / YYYY (empty if still taken)") }}</label>
 <label>Why it stopped <input name="stop_reason" size="20"></label>
 <label><input type="checkbox" name="side_effect" value="yes"> Stopped because of a side effect</label>
 {%- endmacro %}
@@ -90,7 +94,7 @@
       <input type="hidden" name="action" value="change"><input type="hidden" name="item_id" value="{{ c.item.item_id }}">
       <fieldset><legend>New dose (the whole dose, from this date)</legend>
         {{ dose_fields("change") }}
-        <label>From <input name="date" value="{{ today }}" size="10" placeholder="YYYY-MM-DD"></label>
+        <label>From {{ date_pair("date", today) }}</label>
         <label>Why <input name="notes" size="20"></label>
         <button type="submit" class="secondary">Save the new dose</button>
       </fieldset>
@@ -98,7 +102,7 @@
     <form method="post" action="/medications/{{ profile }}">
       <input type="hidden" name="action" value="stop"><input type="hidden" name="item_id" value="{{ c.item.item_id }}">
       <fieldset><legend>Stop</legend>
-        <label>Last taken before <input name="date" value="{{ today }}" size="10" placeholder="YYYY-MM-DD"></label>
+        <label>Last taken before {{ date_pair("date", today) }}</label>
         <label>Reason <input name="stop_reason" size="24"></label>
         <label><input type="checkbox" name="side_effect" value="yes"> Stopped because of a side effect</label>
         <button type="submit" class="secondary">Stop it</button>
@@ -131,7 +135,7 @@
       <fieldset><legend>Add it to the log</legend>
         <label>Name <input name="name" size="24" value="{{ r.name_raw }}" required></label>
         <label>Kind <select name="item_kind">{% for k, label in kinds.items() %}<option value="{{ k }}">{{ label }}</option>{% endfor %}</select></label>
-        <label>Started <input name="date" size="10" placeholder="YYYY-MM-DD, YYYY-MM or YYYY"></label>
+        <label>Started {{ date_pair("date") }}</label>
         <button type="submit" class="secondary">Add</button>
       </fieldset>
     </form>
@@ -168,7 +172,7 @@
       <label>Form and route <input name="form_route" size="16" placeholder="tablet, by mouth"></label></p>
     <p><label>Ingredients <textarea name="ingredients" rows="2" cols="40" placeholder="one per line, for a multi-ingredient supplement; leave empty for a single drug"></textarea></label></p>
     <fieldset><legend>Started (optional: leave the date and dose empty to add it without a start)</legend>
-      <label>On <input name="date" size="10" placeholder="YYYY-MM-DD, YYYY-MM or YYYY"></label>
+      <label>On {{ date_pair("date") }}</label>
       {{ dose_fields("add") }}
       <label>Why <input name="reason" size="20"></label>
     </fieldset>
@@ -183,7 +187,7 @@
   <form method="post" action="/medications/{{ profile }}">
     <input type="hidden" name="action" value="start"><input type="hidden" name="item_id" value="{{ it.item_id }}">
     <fieldset><legend>{{ it.name_entered }}{% if it in stopped %} <span class="muted">(stopped)</span>{% endif %}</legend>
-      <label>On <input name="date" value="{{ today }}" size="10" placeholder="YYYY-MM-DD"></label>
+      <label>On {{ date_pair("date", today) }}</label>
       {{ dose_fields("start") }}
       <label>Why <input name="reason" size="20"></label>
       <button type="submit" class="secondary">Start</button>

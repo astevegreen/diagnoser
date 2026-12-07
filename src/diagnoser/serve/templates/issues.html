@@ -1,9 +1,11 @@
 {% extends "base.html" %}
 {% block title %}Issues · Diagnoser{% endblock %}
 {% macro issue_fields(i) -%}
+{% set ov = (i.onset or '') if i else '' %}
+{% set is_day = ov and (ov | is_iso_day) %}
 <label>Title <input name="title" size="28" required value="{{ i.title if i else '' }}"></label>
 <label>Body site <input name="body_site" size="18" value="{{ (i.body_site or '') if i else '' }}"></label>
-<label>Onset <input name="onset" size="10" placeholder="YYYY-MM-DD, YYYY-MM or YYYY" value="{{ (i.onset or '') if i else '' }}"></label>
+<label>Onset <input type="date" name="onset" value="{{ ov if is_day else '' }}"> <input type="text" name="onset_partial" size="10" placeholder="or YYYY-MM / YYYY" value="{{ ov if ov and not is_day else '' }}"><input type="hidden" name="onset_was_partial" value="{{ ov if ov and not is_day else '' }}"></label>
 <label>Notes <input name="notes" size="32" value="{{ (i.notes or '') if i else '' }}"></label>
 {%- endmacro %}
 {% macro checkin_text(t) -%}
