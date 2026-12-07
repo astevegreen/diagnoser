@@ -1045,6 +1045,31 @@ def page_png(cfg, doc_id: str, page: int) -> bytes:
         return doc[page - 1].get_pixmap(dpi=PAGE_DPI).tobytes("png")
 
 
+class PartialMaskError(UserError):
+    """Raised when a pinned verified document blocks auto-drop after other records were updated."""
+
+    def __init__(self, message: str, *, staged_updated: int = 0, verified_updated: int = 0) -> None:
+        super().__init__(message)
+        self.staged_updated = staged_updated
+        self.verified_updated = verified_updated
+
+
+def _remap_lab_draft(draft: dict, drop_indices: set[int]) -> dict:
+    """Drop `lab-<i>-*` entries in `drop_indices` and shift later lab row indices down to match."""
+    remapped: dict = {}
+    for k, v in draft.items():
+        m = re.match(r"^lab-(\d+)-(.+)$", k)
+        if m:
+            idx = int(m.group(1))
+            if idx in drop_indices:
+                continue
+            new_idx = idx - sum(1 for d in drop_indices if d < idx)
+            remapped[f"lab-{new_idx}-{m.group(2)}"] = v
+        else:
+            remapped[k] = v
+    return remapped
+
+
 def _scrub_record_fields(record: dict, scrubber: Scrubber) -> dict:
     """Return a deep copy of `record` with all free-text fields re-scrubbed via `scrubber`."""
     out = copy.deepcopy(record)
@@ -1276,14 +1301,18 @@ def mask_and_rescrub(
                     st["revisions"] = sorted(kept, key=lambda r: r.get("revision", 1))
                     if st.get("status") == REOPENED and isinstance(st.get("reopened"), dict):
                         st["reopened"]["from_revision"] = revision
-                        if drop_indices and not _draft(st):
+                        if drop_indices:
+                            had_draft = bool(_draft(st))
                             st["record"] = {k: v for k, v in after.items() if k not in _META}
                             st["checks"] = []
+                            if had_draft and isinstance(st.get("review"), dict) and isinstance(st["review"].get("draft"), dict):
+                                st["review"]["draft"] = _remap_lab_draft(st["review"]["draft"], drop_indices)
+                                st["review"]["record"] = record_hash(st["record"])
                     atomic_write_text(spath, json.dumps(st, indent=2, ensure_ascii=False, sort_keys=True) + "\n")
             verified_updated += 1
 
     if pin_error is not None:
-        raise UserError(pin_error)
+        raise PartialMaskError(pin_error, staged_updated=staged_updated, verified_updated=verified_updated)
     return {"staged_updated": staged_updated, "verified_updated": verified_updated}
 
 

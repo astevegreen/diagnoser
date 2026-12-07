@@ -334,6 +334,111 @@ def test_mask_and_rescrub_blocks_auto_drop_when_verified_lab_row_is_pinned(fx):
     assert review.verified_path(fx.data_root, "pa", doc_pinned).read_text(encoding="utf-8") == before
 
 
+def test_mask_and_rescrub_reopened_doc_with_active_draft_remaps_lab_rows_and_preserves_page_dropped_lineage(fx):
+    alias = "Vesperin"
+    doc_id = "d100000000000001"
+    _write_verified(
+        fx,
+        "pa",
+        doc_id,
+        {
+            "lab_results": [
+                {"page": 1, "analyte_raw": f"{alias} Assay", "value_raw": "5.0", "value_num": 5.0},
+                {"page": 1, "analyte_raw": "TSH", "value_raw": "2.1", "value_num": 2.1, "unit_raw": "mIU/L"},
+            ],
+        },
+    )
+    # Row-key drop on row 1 (TSH) before reopening
+    assert rowdrop.act(fx.data_root, "pa", doc_id, {"action": "drop", "table": "lab_results", "row": "1"}, "desktop") == "row_dropped"
+    review.reopen(fx.data_root, "pa", doc_id, "desktop")
+    # Save an active draft touching row 0 and row 1
+    review.save_draft(
+        fx.data_root,
+        "pa",
+        doc_id,
+        {
+            "doc_type": "visit_note",
+            "doc_date": "2025-03-14",
+            "lab-0-analyte_raw": f"{alias} Assay",
+            "lab-0-value_raw": "5.0",
+            "lab-1-analyte_raw": "TSH",
+            "lab-1-value_raw": "2.2",
+            "lab-1-unit_raw": "mIU/L",
+        },
+    )
+
+    res = review.mask_and_rescrub(fx.data_root, "pa", alias, "names", "desktop")
+    assert res["verified_updated"] == 1
+
+    # Screen keeps active draft remapped to index 0 and page_dropped aligned on TSH
+    scr = review.screen(fx.data_root, "pa", doc_id)
+    assert scr["has_draft"] is True
+    assert len(scr["labs"]) == 1
+    assert scr["labs"][0]["values"]["analyte_raw"] == "TSH"
+    assert scr["labs"][0]["values"]["value_raw"] == "2.2"
+    assert scr["labs"][0]["page_dropped"] is True
+    assert rowdrop.dropped(fx.data_root, "pa", doc_id) == {"lab_results": {0}}
+
+    # Verifying the reopened doc preserves revision lineage and row_dropped on TSH
+    review.verify(
+        fx.data_root,
+        "pa",
+        doc_id,
+        {
+            "doc_type": "visit_note",
+            "doc_date": "2025-03-14",
+            "lab-0-analyte_raw": "TSH",
+            "lab-0-value_raw": "2.2",
+            "lab-0-unit_raw": "mIU/L",
+        },
+        "desktop",
+    )
+    ver = json.loads(review.verified_path(fx.data_root, "pa", doc_id).read_text(encoding="utf-8"))
+    assert ver["revision"] == 3
+    assert rowdrop.dropped(fx.data_root, "pa", doc_id) == {"lab_results": {0}}
+
+
+def test_post_mask_auto_rebuilds_unpinned_verified_doc_even_when_another_doc_hits_pin_error(fx):
+    inventory.write(fx.cfg, inventory.scan(fx.cfg).inventory)
+    stage_review_demo(fx)
+    doc_staged = sha256_file(fx.files["letterhead"])[:16]
+    alias = "Zephralon"
+    doc_a = "f100000000000001"
+    doc_b = "f200000000000002"
+
+    _write_verified(fx, "pa", doc_a, {"notes": [{"page": 1, "section": "Note", "text": f"Unpinned {alias}"}]})
+    _write_verified(
+        fx,
+        "pa",
+        doc_b,
+        {
+            "lab_results": [
+                {"page": 1, "analyte_raw": f"{alias} Panel", "value_raw": "3.1", "value_num": 3.1},
+                {"page": 1, "analyte_raw": "TSH", "value_raw": "2.2", "value_num": 2.2},
+            ],
+        },
+    )
+    events.append(
+        fx.data_root,
+        "pa",
+        "desktop",
+        events.new("dedup_override", decision="separate", a={"doc_id": doc_b, "row": 1}, b={"doc_id": "e" * 16, "row": 0}),
+    )
+    rebuild.run_rebuild(fx.ctx, fx.cfg)
+    assert _query_one(fx.ctx.cache_db, "SELECT text FROM notes WHERE doc_id = ?", (doc_a,)) == (f"Unpinned {alias}",)
+
+    _, c = _client(fx, mode="fixtures")
+    r = c.post(f"/review/pa/{doc_staged}/mask", data={"term": alias, "field": "names"}, headers=POST)
+    assert r.status_code == 422
+    assert "Reopen the record to correct it manually" in r.text
+    assert alias not in r.text
+    # doc_b was left unchanged, while doc_a was updated AND cache_db was refreshed
+    assert json.loads(review.verified_path(fx.data_root, "pa", doc_b).read_text(encoding="utf-8"))["revision"] == 1
+    assert json.loads(review.verified_path(fx.data_root, "pa", doc_a).read_text(encoding="utf-8"))["notes"][0]["text"] == "Unpinned [redacted]"
+    assert _query_one(fx.ctx.cache_db, "SELECT text FROM notes WHERE doc_id = ?", (doc_a,)) == ("Unpinned [redacted]",)
+    assert "Database refreshed." in r.text
+
+
 def test_post_mask_route_security_auto_rebuild_and_zero_term_leak(fx):
     inventory.write(fx.cfg, inventory.scan(fx.cfg).inventory)
     stage_review_demo(fx)

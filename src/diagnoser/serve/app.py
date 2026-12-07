@@ -860,6 +860,12 @@ def create_app(state: ServeState) -> FastAPI:
         except (UserError, OSError) as exc:
             if isinstance(exc, OSError):
                 state.log(exc)
+            verified_updated = getattr(exc, "verified_updated", 0)
+            if verified_updated > 0:
+                _auto_rebuild(state, cfg)
+                rebuild_notice = state.pop_rebuild_notice()
+            else:
+                rebuild_notice = None
             reason = str(exc) if isinstance(exc, UserError) else "the privacy list or a record couldn't be updated; try again"
             try:
                 model = review.screen(cfg.data_root, profile, doc_id, cfg=cfg)
@@ -870,7 +876,7 @@ def create_app(state: ServeState) -> FastAPI:
                 422,
                 mode=state.mode,
                 message=None,
-                rebuild_notice=None,
+                rebuild_notice=rebuild_notice,
                 error=reason,
                 lock=None,
                 nav=build_nav_context(state, request, cfg, profile),
