@@ -248,6 +248,8 @@ Found while planning PLAN §6.4; not part of it.
   - **Names:** no need for capitalization, punctuation, or word-order variants (entering `"First Middle Last"` automatically matches individual 3+ letter parts); only add nicknames, former/maiden names, or alternate spellings; remind users they can also catch misses later on `/review`.
   - **ID numbers & phones:** for 7+ digits (or 8+ letters/digits), dashes/spaces/formatting don't matter and 10-digit US phones match with or without `1`/`+1`; for shorter IDs, keep printed dashes; note built-in detectors for SSN, email, phone, and labelled IDs (`MRN`, `Member ID`, `Policy`).
   - **Addresses, emails, Gemini key (when optional vs. required), and local-only `.md` notes vs. Gemini extraction:** plain-English explanations beside each control so users never have to guess.
+  - **Genome sample folder:** clearly note that it takes only the single subfolder name inside the Genome reports directory (e.g., `Alex`), not a full path or raw genomic data.
+- [ ] **GUI folder-exclude picker on `/setup`.** List subfolders inside the configured raw roots with checkboxes (plus optional custom path entries) so users can manage `[inventory] exclude` in machine config from the browser without hand-editing TOML syntax.
 - [ ] **Major UX redesign of the guided setup flow.** Apply modern onboarding best practices (without adding a heavy JS build) to make `/setup` feel calm, obvious, and low-friction:
   - Progressive disclosure (focused current-step view or collapsible completed/future steps instead of one long wall of forms).
   - Clear visual progress indicator, concise scannable microcopy, and forgiving inline validation with helpful error guidance.
