@@ -105,6 +105,15 @@ def test_detect_doc_date_skips_dob_and_scrubbed_and_invalid():
     assert dates.detect_doc_date("20250314_note.md", ["Header 1985-07-04"], scrub=scrub) is None
 
 
+def test_detect_doc_date_scrubs_underscore_delimited_tokens_with_real_scrubber():
+    from diagnoser.scrub import Scrubber
+
+    scrub = Scrubber(["19820719"])
+    assert dates.detect_doc_date("19820719_visit.md", scrub=scrub) is None
+    assert dates.detect_doc_date("visit.md", ["ref_19820719_header"], scrub=scrub) is None
+    assert dates.detect_doc_date("19820719_20250314_visit.md", scrub=scrub) == "2025-03-14"
+
+
 # ---- extract.py compact date normalization & auto-detection -----------------------------------
 
 

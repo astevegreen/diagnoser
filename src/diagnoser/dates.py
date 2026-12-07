@@ -88,6 +88,12 @@ def _find_valid_date(text: str) -> str | None:
     return None
 
 
+def _scrub_candidate(text: str, scrub: Callable[[str], str] | None) -> str:
+    if scrub is None:
+        return text
+    return scrub(scrub(text).replace("_", " "))
+
+
 def detect_doc_date(
     filename: str | None,
     lines: list[str] | None = None,
@@ -101,7 +107,7 @@ def detect_doc_date(
         for raw_line in lines[:15]:
             if not raw_line:
                 continue
-            text = scrub(raw_line) if scrub is not None else raw_line
+            text = _scrub_candidate(raw_line, scrub)
             if _DOB_RE.search(text):
                 continue
             found = _find_valid_date(text)
@@ -112,7 +118,7 @@ def detect_doc_date(
         base = Path(filename).name
         candidates = [base] if base == filename else [base, filename]
         for part in candidates:
-            text = scrub(part) if scrub is not None else part
+            text = _scrub_candidate(part, scrub)
             if _DOB_RE.search(text):
                 continue
             found = _find_valid_date(text)
