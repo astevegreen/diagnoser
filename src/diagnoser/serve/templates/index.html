@@ -238,13 +238,18 @@
       <p class="muted">{{ dash.last_backup.files }} file(s), {{ "%.1f"|format((dash.last_backup.size_bytes or 0) / 1000000) }} MB{% if dash.last_backup.machine %} from <code>{{ dash.last_backup.machine }}</code>{% endif %}.</p>
       {% elif dash.backup_key_set %}
       <p class="muted">Backup key is set, but no backup has been recorded on this machine yet.</p>
-      <p class="muted">Run <code>uv run diagnoser backup &lt;external folder&gt;</code> in a terminal.</p>
+      <p class="muted">Choose an external folder under <a href="/setup#backup">Setup, Backup</a> and run the first one there; after that it runs from here in one click.</p>
       {% else %}
       <p class="banner warn">No backup key set yet.</p>
       <p class="muted">Run <code>uv run diagnoser backup --new-key</code> in your own terminal first.</p>
       {% endif %}
     </div>
     <footer>
+      {% if dash.backup_dest_saved %}
+      <form method="post" action="/setup/run/backup" class="inline" id="dash-backup-run">
+        <button type="submit">Run encrypted backup</button>
+      </form>
+      {% endif %}
       <a href="/setup" class="btn-link secondary">Setup &amp; settings</a>
     </footer>
   </article>

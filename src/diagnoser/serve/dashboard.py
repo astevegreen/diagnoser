@@ -65,6 +65,8 @@ def _backup_summary(ctx, cfg: MachineConfig | None) -> dict[str, Any]:
         "backup_key_set": bool(cfg.backup_recipients) if cfg is not None else False,
         "last_backup": last_b,
         "days_ago": days_ago,
+        # Only whether a folder is remembered: the path itself never reaches the page.
+        "backup_dest_saved": bool(cfg is not None and cfg.backup_recipients and cfg.backup_destination),
     }
 
 

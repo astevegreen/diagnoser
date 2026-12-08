@@ -145,6 +145,7 @@ MESSAGES = {
     "identities_saved": ("ok", "Privacy list saved."),
     "masked_saved": ("ok", "Privacy list updated."),
     "setup_profile_saved": ("ok", "Profile settings saved."),
+    "profile_added": ("ok", "New person added. Next, fill in their privacy list below so their names and details are removed before any AI tool sees their records."),
     "gemini_key_saved": ("ok", "AI reader key saved in your Windows password vault."),
     "gemini_key_demo": ("ok", "AI reader key saved for this demo session only. Your real Windows password vault was not touched."),
     "excludes_saved": ("ok", "Folder and pattern exclusions saved."),
@@ -329,6 +330,7 @@ _POST_ONLY_PREFIXES = (
 _SETUP_POST_ONLY = frozenset({
     "/setup/identities",
     "/setup/profiles",
+    "/setup/profiles/add",
     "/setup/gemini-key",
     "/setup/excludes",
     "/setup/run/inventory",

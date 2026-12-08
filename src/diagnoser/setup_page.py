@@ -963,6 +963,157 @@ def save_profile(root: Path, profile: str, form: dict[str, str]) -> None:
     atomic_write_text(path, new_text)
 
 
+_EMAIL_RE = re.compile(r"[^@\s]+@[^@\s]+\.[^@\s]+")
+_CAN_LOG_RE = re.compile(r"^\s*can_log_for\s*=")
+
+
+class ProfileAddedError(UserError):
+    """The profile was written but its privacy list entry was not."""
+
+    def __init__(self, token: str) -> None:
+        super().__init__(
+            "The new person was added, but their privacy list couldn't be started. "
+            "Fill it in under Privacy list; don't add them again."
+        )
+        self.token = token
+
+
+def next_profile_token(existing: set[str]) -> str:
+    """The first unused token in pa, pb, ... pz, then p1, p2, ..."""
+    for c in "abcdefghijklmnopqrstuvwxyz":
+        if f"p{c}" not in existing:
+            return f"p{c}"
+    n = 1
+    while f"p{n}" in existing:
+        n += 1
+    return f"p{n}"
+
+
+def add_profile(root: Path, cfg: MachineConfig, form: Any) -> str:
+    """Append a new person to private/profiles.toml and return its token.
+
+    `form` maps field names to a string, or to a list of strings for the
+    repeated checkboxes `raw_roots` and `logged_by`. The new person logs for
+    themself; each profile ticked under `logged_by` may also log for them on
+    the phone Form. The privacy list gets an empty entry for the new token.
+    """
+    def one(key: str) -> str:
+        v = form.get(key, "")
+        return (v[0] if v else "") if isinstance(v, list) else str(v or "")
+
+    def many(key: str) -> list[str]:
+        v = form.get(key, [])
+        return [str(x) for x in v] if isinstance(v, list) else ([str(v)] if v else [])
+
+    display_name = one("display_name").strip()
+    if not display_name:
+        raise UserError("Enter a display name for the new person.")
+
+    birth_raw = normalize_compact_date(one("birth_date")) or ""
+    if birth_raw:
+        if not _DATE_RE.fullmatch(birth_raw):
+            raise UserError("Birth date must be in YYYY-MM-DD format (for example, 1980-05-14).")
+        try:
+            date.fromisoformat(birth_raw)
+        except ValueError:
+            raise UserError("That birth date isn't a real calendar date.") from None
+
+    emails = _clean_lines(one("emails"))
+    bad = [e for e in emails if not _EMAIL_RE.fullmatch(e)]
+    if bad:
+        raise UserError("Each phone Form email must be a full email address with an @ and a domain, one per line.")
+
+    roots = sorted(set(many("raw_roots")))
+    unknown_roots = [r for r in roots if r not in cfg.raw_roots]
+    if unknown_roots:
+        raise UserError("Pick records folders from the list; one of them isn't set up on this machine.")
+
+    path = root / "private" / "profiles.toml"
+    try:
+        text = path.read_text(encoding="utf-8") if path.exists() else ""
+        data = tomllib.loads(text)
+    except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError):
+        raise UserError("Your profile settings file couldn't be read.") from None
+    all_profiles = data.get("profiles") or {}
+    if not isinstance(all_profiles, dict):
+        raise UserError("Your profile settings file couldn't be read.")
+
+    taken = {
+        str(e).strip().lower()
+        for entry in all_profiles.values() if isinstance(entry, dict)
+        for e in (entry.get("emails") or []) if isinstance(e, str)
+    }
+    if any(e.lower() in taken for e in emails):
+        raise UserError(
+            "One of those emails already belongs to someone else's profile. Each person needs their own "
+            "phone Form email; tick them under who may log instead."
+        )
+
+    logged_by = sorted(set(many("logged_by")))
+    if any(t not in all_profiles for t in logged_by):
+        raise UserError("Pick who may log for this person from the list of existing people.")
+
+    token = next_profile_token(set(all_profiles))
+    eol = "\r\n" if "\r\n" in text else "\n"
+    lines = text.splitlines(keepends=True)
+
+    # Let each ticked profile log for the new one: rewrite its can_log_for line.
+    for owner in logged_by:
+        header = f"[profiles.{owner}]"
+        start = next((i for i, ln in enumerate(lines) if ln.strip() == header), None)
+        if start is None:
+            raise UserError(f"Section {header} isn't in your profile settings file.")
+        end = next((i for i in range(start + 1, len(lines)) if lines[i].lstrip().startswith("[")), len(lines))
+        current = all_profiles[owner].get("can_log_for", [owner]) if isinstance(all_profiles[owner], dict) else [owner]
+        allowed = [t for t in current if isinstance(t, str)] if isinstance(current, list) else [owner]
+        if token not in allowed:
+            allowed.append(token)
+        new_line = f"can_log_for = {json.dumps(allowed)}{eol}"
+        at = next((i for i in range(start + 1, end) if _CAN_LOG_RE.match(lines[i])), None)
+        if at is not None:
+            lines[at] = new_line
+        else:
+            lines.insert(start + 1, new_line)
+
+    section = [
+        f"[profiles.{token}]",
+        f"display_name = {json.dumps(display_name, ensure_ascii=False)}",
+    ]
+    if birth_raw:
+        section.append(f"birth_date = {birth_raw}")
+    section += [
+        f"raw_roots = {json.dumps(roots)}",
+        f"emails = {json.dumps(emails, ensure_ascii=False)}",
+        f"can_log_for = {json.dumps([token])}",
+    ]
+    head = "".join(lines)
+    if head and not head.endswith(("\n", "\r")):
+        head += eol
+    if head.strip():
+        head += eol
+    new_text = head + eol.join(section) + eol
+    try:
+        parsed = tomllib.loads(new_text)
+    except tomllib.TOMLDecodeError:
+        raise UserError("The new profile settings were not valid; nothing was saved.") from None
+    if token not in (parsed.get("profiles") or {}):
+        raise UserError("The new profile settings were not valid; nothing was saved.")
+
+    path.parent.mkdir(parents=True, exist_ok=True)
+    atomic_write_text(path, new_text)
+
+    try:
+        ids = root / "private" / "identities.json"
+        known = scrub.load_identities(ids).get("profiles", {}) if ids.exists() else {}
+        if token not in known:
+            save_identities(root, token, {})
+    except (OSError, UserError) as exc:
+        # The person is saved; only their empty privacy list entry is missing, and
+        # the privacy list form lists them anyway. Retrying would add them twice.
+        raise ProfileAddedError(token) from exc
+    return token
+
+
 def save_gemini_key(state: Any, raw_key: str) -> str:
     """Validate and save the Gemini API key. Never touches real keyring in fixtures mode."""
     clean = keystore._validate_gemini_key(raw_key)
@@ -1289,9 +1440,14 @@ def validate_backup_dest(ctx: Context, cfg: MachineConfig, raw_dest: str) -> Pat
     if not cfg.backup_recipients:
         raise UserError("No backup key yet. Run `uv run diagnoser backup --new-key` in your own terminal first.")
     cleaned = (raw_dest or "").strip()
+    saved = not cleaned and cfg.backup_destination is not None  # the home page's one-click backup sends no folder
+    if saved:
+        cleaned = str(cfg.backup_destination)
     if not cleaned:
         raise UserError("Enter an existing destination folder on an external disk.")
     dest = Path(cleaned)
+    if saved and not dest.is_dir():
+        raise UserError("The backup folder used last time isn't there. Plug in the external disk, or enter a folder in Setup.")
     if not dest.is_absolute() or not dest.is_dir():
         raise UserError("Enter an existing absolute folder path on an external disk.")
     for label, inside in (
@@ -1499,4 +1655,20 @@ def run_backup_action(
         extra["on_progress"] = on_progress
     if cancel is not None:
         extra["cancel"] = cancel
-    return backup.run_backup(state.ctx, cfg, dest, **extra)
+    summary = backup.run_backup(state.ctx, cfg, dest, **extra)
+    remember_backup_dest(state.ctx, dest)
+    return summary
+
+
+def remember_backup_dest(ctx: Context, dest: Path) -> None:
+    """Keep the folder a backup just wrote to in machine.toml, so the home page can run the next one in one click.
+
+    Re-reads the config so a setting changed while the backup ran isn't overwritten; a failed save only costs the shortcut."""
+    try:
+        cfg = ctx.load()
+        if cfg is None or cfg.backup_destination == dest:
+            return
+        cfg.backup_destination = dest
+        ctx.save(cfg)
+    except (OSError, ConfigError):
+        pass

@@ -16,9 +16,15 @@ There is one Form per profile (owner, 1 Dec 2026), so each person's Issue and It
    | **Check-in section** | | |
    | Issue | Dropdown | Filled by the script with the active issue titles, ends with `Other (type it)` |
    | Other issue (type it) | Short answer | the issue's title, when it isn't in the list |
-   | Severity (0-10) | Linear scale 0–10 | |
-   | Stiffness (minutes) | Short answer | `setup` makes it required, a whole number of minutes (owner, 1 Dec 2026); 0 if none |
-   | Character, Triggers, What helped, Notes | Short answer or paragraph | |
+   | How bad is it right now? (0–10) | Linear scale 0–10 | |
+   | What does it feel like? (character) | Checkboxes, with **Other** on | The script fills the choices: the same words as the desktop chips |
+   | Morning stiffness (minutes) | Short answer | `setup` makes it required, a whole number of minutes (owner, 1 Dec 2026); 0 if none |
+   | What seemed to trigger or worsen it? | Checkboxes, with **Other** on | The script fills the choices, as above |
+   | What helped? | Short answer | |
+   | What is harder to do? | Short answer | |
+   | What did you try for it? | Short answer | |
+   | Other notes | Paragraph | |
+
    | **New issue section** | | |
    | Issue | Short answer | required |
    | When did it start? | Short answer | |
@@ -36,6 +42,8 @@ There is one Form per profile (owner, 1 Dec 2026), so each person's Issue and It
    | **Confirm current list section** | | |
    | Current list | Checkboxes | Filled by the script with the Form's profile's current items. Tick what is still taken; only ticked items are confirmed |
 
+   The Check-in questions are the desktop Check-in screen's own, in its order (`src/diagnoser/checkin_form.py`). A Form with the older titles (`Severity (0-10)`, `Character`, `Stiffness (minutes)`, `Triggers`, `What helped`, `Notes`) still imports; running `setup` again retitles those questions to the ones above.
+
 4. Pin each person's own Form link to their phone's home screen (Android: Chrome menu > Add to Home screen; iOS: Safari share > Add to Home Screen).
 
 ## 2. Add the script
@@ -51,7 +59,9 @@ There is one Form per profile (owner, 1 Dec 2026), so each person's Issue and It
 
 ### Updating the script
 
-When `phone/Code.gs` changes in the repo, replace the script's code with it and save; the triggers keep running. `setup` need only run again when a Form is added, or when the change says so. Responses from an older script still import (without `local_date`, an empty Date is the UTC day).
+When `phone/Code.gs` changes in the repo, replace the script's code with it and save; the triggers keep running. `setup` need only run again when a Form is added, or when the change says so.
+
+**Phase 3 (Dec 2026) says so:** run `setup` once after updating. It retitles each Form's check-in questions to the desktop's wording. Then, in each Form, change **What does it feel like? (character)** and **What seemed to trigger or worsen it?** to **Checkboxes** with **Other** on, and add **What is harder to do?** and **What did you try for it?** as short answers after **What helped?** (Apps Script can't change a question's type). The hourly `refreshChoices` fills the checkbox choices. Responses from an older script still import (without `local_date`, an empty Date is the UTC day).
 
 ### Moving from the single Form
 
@@ -59,7 +69,7 @@ If you deployed the earlier single Form: make it the first profile's Form, delet
 
 ## 3. Say who may log for whom
 
-In `private/profiles.toml` (owner only), each profile lists its verified `emails` and the profiles it `can_log_for`. The spouse logs for their own profile, and the owner for both. A response from any other email, or for a profile that email may not log for, is quarantined in `imports/phone/quarantine/` and writes nothing.
+In `private/profiles.toml` (owner only), each profile lists its verified `emails` and the profiles it `can_log_for`. To add the spouse or someone else, use **Setup > Profile settings > Add another person** on the page: it writes their emails and who may log for them. The spouse logs for their own profile, and the owner for both. A response from any other email, or for a profile that email may not log for, is quarantined in `imports/phone/quarantine/` and writes nothing.
 
 ## 4. Check it
 

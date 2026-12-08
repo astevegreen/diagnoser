@@ -15,7 +15,9 @@ A response from an older script has none, and takes the UTC day.
 `response_id`:
 
 - `checkin`: one `checkin_logged` event (issue, severity, character, stiffness,
-  triggers, helped, notes). M2b reads it. An issue of "Other (type it)" takes
+  triggers, helped, function_note, treatment, notes), the desktop check-in's own
+  fields (`checkin_form.py`). M2b reads it. Character and triggers may come as a
+  list (checkbox questions), joined by ", " as the page's chips write them. An issue of "Other (type it)" takes
   the title typed in `answers.other_issue`. Stiffness is a whole number of
   minutes, which the Form requires (owner, 1 Dec 2026); any other answer is
   quarantined, and an older response without one keeps it unknown;
@@ -91,7 +93,7 @@ from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
-from diagnoser import events, regimen
+from diagnoser import checkin_form, events, regimen
 from diagnoser.errors import UserError
 from diagnoser.layout import PROFILE, RESPONSE_ID
 from diagnoser.paths import atomic_write_text
@@ -108,6 +110,7 @@ QUARANTINE = "quarantine"
 # The answers that aren't scrubbed as they come in: names that must still match the log, and choices, dates and numbers.
 # A name is scrubbed when it is queued.
 UNSCRUBBED = ("item", "other", "confirmed_items", "change", "date", "severity", "stiffness", "dose_amount", "side_effect")
+JOINED = ("character", "triggers")  # checkbox questions on a Form set up after Phase 3; an older Form sends text
 
 _TS = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z")
 _DAY = re.compile(r"\d{4}-\d{2}-\d{2}")
@@ -336,6 +339,8 @@ def _scrubbed(answers: dict, scrub: Scrubber) -> dict:
     """The answers with what was typed scrubbed (PLAN §4.2), before `_text` cuts a long one short."""
     out = {}
     for k, v in answers.items():
+        if k in JOINED and isinstance(v, list):  # a checkbox question: the ticked choices, as the page writes them
+            v = ", ".join(str(x).strip() for x in v if str(x).strip())
         if k not in UNSCRUBBED and fold(str(v)) not in (OTHER, *regimen.FREQUENCIES):  # the Form's own choices
             v = scrub(str(v) if isinstance(v, (int, float)) and not isinstance(v, bool) else v)
         out[k] = v
@@ -348,7 +353,7 @@ def to_events(resp: dict, items: _Items, scrub: Scrubber, hold: bool = False) ->
     day = resp.get("local_date") or ts[:10]  # a response from before the script sent the local day has the UTC one
     base = {"via": "phone", "response_id": resp["response_id"]}
     if section == "checkin":
-        fields = {k: _text(a, k) for k in ("issue", "character", "triggers", "helped", "notes")}
+        fields = {k: _text(a, k) for k in ("issue", "character", "triggers", "helped", "function_note", "treatment", "notes")}
         if (fields["issue"] or "").casefold() == OTHER:  # "Other (type it)": the title is the typed one
             fields["issue"] = _text(a, "other_issue")
         return [events.new("checkin_logged", ts, **base, local_date=day, severity=_number(a, "severity", (0, 10)),
@@ -518,7 +523,8 @@ def write_choices(root: Path) -> Path:
     from diagnoser.issues import active_titles
 
     data = {"version": VERSION, "profiles": tokens, "items": current_items(root),
-            "issues": {p: v for p, v in active_titles(root).items() if p in tokens}}
+            "issues": {p: v for p, v in active_titles(root).items() if p in tokens},
+            "checkin": checkin_form.choices_payload()}  # the Form's check-in labels and checkbox choices
     target = root / "inbox" / "form_choices.json"
     target.parent.mkdir(parents=True, exist_ok=True)
     atomic_write_text(target, json.dumps(data, indent=2, sort_keys=True, ensure_ascii=False) + "\n")

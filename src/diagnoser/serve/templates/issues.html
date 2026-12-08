@@ -104,7 +104,7 @@
         </div>
         <div class="severity-control">
           <div class="severity-header">
-            <label for="chk-{{ i.issue_id }}-severity">How bad is it right now? ({{ severity[0] }}–{{ severity[1] }})</label>
+            <label for="chk-{{ i.issue_id }}-severity">{{ q.severity.label }}</label>
             <output class="severity-output" id="chk-{{ i.issue_id }}-severity-out" for="chk-{{ i.issue_id }}-severity">0 — None</output>
           </div>
           <input type="range" id="chk-{{ i.issue_id }}-severity" name="severity" min="{{ severity[0] }}" max="{{ severity[1] }}" step="1" value="0" data-range-output="chk-{{ i.issue_id }}-severity-out" aria-describedby="chk-{{ i.issue_id }}-severity-hint">
@@ -113,47 +113,47 @@
           <label class="checkbox-row" for="chk-{{ i.issue_id }}-severity_omit"><input type="checkbox" id="chk-{{ i.issue_id }}-severity_omit" name="severity_omit" value="1" data-omit-range="chk-{{ i.issue_id }}-severity"> Skip pain/symptom rating for this check-in</label>
         </div>
         <div class="form-group">
-          <label for="chk-{{ i.issue_id }}-character">What does it feel like? (character)</label>
+          <label for="chk-{{ i.issue_id }}-character">{{ q.character.label }}</label>
           <input id="chk-{{ i.issue_id }}-character" name="character" size="28" placeholder="e.g., dull ache, sharp" aria-describedby="chk-{{ i.issue_id }}-character-hint">
           <span class="muted hint" id="chk-{{ i.issue_id }}-character-hint">Describe the sensation in your own words, or tap options below (for example: dull ache, sharp, throbbing, burning).</span>
           <div class="chip-row" role="group" aria-label="Common sensations">
-            {% for chip in ("dull ache", "sharp", "throbbing", "burning", "tight", "stiff", "tingling") %}
+            {% for chip in q.character.choices %}
             <button type="button" class="chip" data-chip-target="chk-{{ i.issue_id }}-character" data-chip-mode="append" data-chip-value="{{ chip }}">{{ chip }}</button>
             {% endfor %}
           </div>
         </div>
         <div class="form-group">
-          <label for="chk-{{ i.issue_id }}-stiffness">Morning stiffness (minutes)</label>
+          <label for="chk-{{ i.issue_id }}-stiffness">{{ q.stiffness.label }}</label>
           <input id="chk-{{ i.issue_id }}-stiffness" name="stiffness" inputmode="numeric" size="6" placeholder="e.g., 20" aria-describedby="chk-{{ i.issue_id }}-stiffness-hint">
           <span class="muted hint" id="chk-{{ i.issue_id }}-stiffness-hint">How many minutes until it loosens up? Leave blank if none.</span>
         </div>
         <div class="form-group">
-          <label for="chk-{{ i.issue_id }}-triggers">What seemed to trigger or worsen it?</label>
+          <label for="chk-{{ i.issue_id }}-triggers">{{ q.triggers.label }}</label>
           <input id="chk-{{ i.issue_id }}-triggers" name="triggers" size="28" placeholder="e.g., long walk, stairs, cold weather" aria-describedby="chk-{{ i.issue_id }}-triggers-hint">
           <span class="muted hint" id="chk-{{ i.issue_id }}-triggers-hint">Tap common triggers below or type your own.</span>
           <div class="chip-row" role="group" aria-label="Common triggers">
-            {% for chip in ("running", "walking", "stairs", "standing", "sitting", "weather", "stress", "poor sleep") %}
+            {% for chip in q.triggers.choices %}
             <button type="button" class="chip" data-chip-target="chk-{{ i.issue_id }}-triggers" data-chip-mode="append" data-chip-value="{{ chip }}">{{ chip }}</button>
             {% endfor %}
           </div>
         </div>
         <div class="form-group">
-          <label for="chk-{{ i.issue_id }}-helped">What helped?</label>
+          <label for="chk-{{ i.issue_id }}-helped">{{ q.helped.label }}</label>
           <input id="chk-{{ i.issue_id }}-helped" name="helped" size="28" placeholder="e.g., rest, ice, stretching" aria-describedby="chk-{{ i.issue_id }}-helped-hint">
           <span class="muted hint" id="chk-{{ i.issue_id }}-helped-hint">Anything that eased it or gave relief.</span>
         </div>
         <div class="form-group">
-          <label for="chk-{{ i.issue_id }}-function_note">What is harder to do?</label>
+          <label for="chk-{{ i.issue_id }}-function_note">{{ q.function_note.label }}</label>
           <input id="chk-{{ i.issue_id }}-function_note" name="function_note" size="28" placeholder="e.g., climbing stairs, sleeping on that side" aria-describedby="chk-{{ i.issue_id }}-function_note-hint">
           <span class="muted hint" id="chk-{{ i.issue_id }}-function_note-hint">Everyday tasks affected right now.</span>
         </div>
         <div class="form-group">
-          <label for="chk-{{ i.issue_id }}-treatment">What did you try for it?</label>
+          <label for="chk-{{ i.issue_id }}-treatment">{{ q.treatment.label }}</label>
           <input id="chk-{{ i.issue_id }}-treatment" name="treatment" size="28" placeholder="e.g., ibuprofen, brace, heat" aria-describedby="chk-{{ i.issue_id }}-treatment-hint">
           <span class="muted hint" id="chk-{{ i.issue_id }}-treatment-hint">Medications, exercises, or home care you tried.</span>
         </div>
         <div class="form-group">
-          <label for="chk-{{ i.issue_id }}-notes">Other notes</label>
+          <label for="chk-{{ i.issue_id }}-notes">{{ q.notes.label }}</label>
           <input id="chk-{{ i.issue_id }}-notes" name="notes" size="32" placeholder="Optional extra details" aria-describedby="chk-{{ i.issue_id }}-notes-hint">
           <span class="muted hint" id="chk-{{ i.issue_id }}-notes-hint">Optional extra context for this check-in.</span>
         </div>
