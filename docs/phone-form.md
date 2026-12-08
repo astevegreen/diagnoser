@@ -68,7 +68,7 @@ If you deployed the earlier single Form: make it the first profile's Form, delet
 
 ## 3. Say who may log for whom
 
-In `private/profiles.toml` (owner only), each profile lists its verified `emails` and the profiles it `can_log_for`. The spouse logs for their own profile, and the owner for both. A response from any other email, or for a profile that email may not log for, is quarantined in `imports/phone/quarantine/` and writes nothing.
+In `private/profiles.toml` (owner only), each profile lists its verified `emails` and the profiles it `can_log_for`. To add the spouse or someone else, use **Setup > Profile settings > Add another person** on the page: it writes their emails and who may log for them. The spouse logs for their own profile, and the owner for both. A response from any other email, or for a profile that email may not log for, is quarantined in `imports/phone/quarantine/` and writes nothing.
 
 ## 4. Check it
 
