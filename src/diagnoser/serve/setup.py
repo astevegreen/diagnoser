@@ -130,7 +130,9 @@ def setup_router(state, render, load, messages: dict[str, tuple[str, str]]) -> A
     @router.get("/setup")
     async def setup_get(request: Request, msg: str = ""):
         notice = state.pop_setup_notice()
-        return _page(request, msg=msg, notice=notice)
+        # After adding a person, open the privacy list so their names go in next.
+        section = "identities" if msg == "profile_added" else None
+        return _page(request, msg=msg, notice=notice, active_section=section)
 
     @router.post("/setup/identities")
     async def setup_identities(request: Request):
@@ -169,6 +171,30 @@ def setup_router(state, render, load, messages: dict[str, tuple[str, str]]) -> A
                 fixes = [setup_page.FixAction("Open Profile settings", "/setup#profiles")]
             return _page(request, 422, error=reason, error_fixes=fixes, active_section="profiles")
         return RedirectResponse("/setup?msg=setup_profile_saved#profiles", status_code=303)
+
+    @router.post("/setup/profiles/add")
+    async def setup_profiles_add(request: Request):
+        cfg = load(state)
+        if cfg is None or cfg.data_root is None:
+            return RedirectResponse("/setup?msg=noconfig", status_code=303)
+        raw = await request.form()
+        form: dict[str, object] = {
+            k: [v for v in raw.getlist(k) if isinstance(v, str)] for k in ("raw_roots", "logged_by")
+        }
+        for k in ("display_name", "birth_date", "emails"):
+            v = raw.get(k)
+            form[k] = v if isinstance(v, str) else ""
+        try:
+            setup_page.add_profile(cfg.data_root, cfg, form)
+        except (UserError, OSError) as exc:
+            if isinstance(exc, UserError):
+                reason, fixes = setup_page.explain_error(state.ctx, cfg, str(exc), action="profiles")
+            else:
+                state.log(exc)
+                reason = "The new person couldn't be saved; try again."
+                fixes = [setup_page.FixAction("Open Profile settings", "/setup#add-person")]
+            return _page(request, 422, error=reason, error_fixes=fixes, active_section="profiles")
+        return RedirectResponse("/setup?msg=profile_added#identities", status_code=303)
 
     @router.post("/setup/gemini-key")
     async def setup_gemini_key(request: Request):
