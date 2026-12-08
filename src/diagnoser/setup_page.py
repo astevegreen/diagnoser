@@ -1093,7 +1093,7 @@ def suggest_notice_fixes(text: str) -> list[FixAction]:
         _add(FixAction("Assign profiles on Inventory", "/inventory#assign"))
     if "source map" in low or "column mapping" in low:
         _add(FixAction("Open column mappings", "/sources"))
-    if "ai reader key" in low or "gemini" in low:
+    if "add an ai reader key" in low or (("ai reader key" in low or "gemini" in low) and "saved" not in low):
         _add(FixAction("Add AI reader key", "/setup#gemini-key"))
     if "phone queue" in low:
         _add(FixAction("Open Phone queue", "/phone"))

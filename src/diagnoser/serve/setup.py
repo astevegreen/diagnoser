@@ -54,7 +54,7 @@ def setup_router(state, render, load, messages: dict[str, tuple[str, str]]) -> A
         computed_notice_fixes = (
             notice_fixes
             if notice_fixes is not None
-            else (setup_page.suggest_notice_fixes(banner[1]) if banner is not None else [])
+            else (setup_page.suggest_notice_fixes(notice[1]) if notice is not None else [])
         )
         headers, enhance_sri = _script_props(request, status)
         return render(

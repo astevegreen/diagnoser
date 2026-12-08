@@ -435,3 +435,15 @@ def test_fixtures_mode_smoke_setup_help_and_extract(tmp_path):
     assert r_ext.headers["content-security-policy"] == SCRIPT_CSP
     _assert_only_enhance_script(r_ext.text)
     _assert_unique_ids_and_refs(r_ext.text)
+
+
+def test_static_key_saved_confirmation_does_not_show_add_key_fix_button(fx, fake_keyring):
+    assert setup_page.suggest_notice_fixes("AI reader key saved in your Windows password vault.") == []
+    assert setup_page.suggest_notice_fixes("AI reader key saved for this demo session only. Your real Windows password vault was not touched.") == []
+
+    _, client = _make_client(fx, mode="real")
+    for msg_code in ("gemini_key_saved", "gemini_key_demo"):
+        r = client.get(f"/setup?msg={msg_code}")
+        assert r.status_code == 200
+        assert "Add AI reader key" not in r.text
+        assert 'class="error-fixes"' not in r.text
