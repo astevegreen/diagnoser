@@ -261,7 +261,8 @@ def build(conn: sqlite3.Connection, root: Path, profile_id: int, profile: str, i
         "person": _rows(conn, "SELECT birth_year, sex FROM profiles WHERE profile_id = ?", pid)[0],
         "issue": issue,
         "checkins": _rows(conn, "SELECT id, ts, severity_0_10, character, stiffness_min, triggers, relief, function_note, treatment, notes "
-                                "FROM issue_checkins WHERE profile_id = ? AND issue_id = ? ORDER BY ts, id", both, "issue_checkins"),
+                                "FROM issue_checkins WHERE profile_id = ? AND issue_id = ? "
+                                "ORDER BY COALESCE(local_date, substr(ts, 1, 10)), ts, id", both, "issue_checkins"),
         "medications": items,
         "medications_from": start,
         "labels": _labels(conn, root, items, today),
