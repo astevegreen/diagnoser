@@ -10,6 +10,7 @@ from fastapi.testclient import TestClient
 
 from diagnoser import layout, phone, scrub, setup_page
 from diagnoser.errors import UserError
+from diagnoser.fixtures import SPOUSE_EMAIL
 from diagnoser.serve.app import ServeState, create_app
 from test_phone import _drop, _phone_events
 
@@ -91,6 +92,7 @@ def test_the_new_person_cannot_log_for_others(fx):
     ({"display_name": "X", "emails": "not-an-email"}, "full email address"),
     ({"display_name": "X", "raw_roots": ["zz9"]}, "records folders"),
     ({"display_name": "X", "logged_by": ["pz"]}, "existing people"),
+    ({"display_name": "X", "emails": SPOUSE_EMAIL.upper()}, "already belongs"),
 ])
 def test_bad_input_is_refused_and_nothing_is_written(fx, form, says):
     path = fx.data_root / "private" / "profiles.toml"
@@ -117,3 +119,13 @@ def test_a_crlf_file_with_no_can_log_for_gets_one(fx):
     profiles = _profiles(fx)
     assert profiles["pb"]["can_log_for"] == ["pb", "pc"]  # it defaulted to itself, and keeps that
     assert profiles["pc"]["emails"] == [] and profiles["pc"]["raw_roots"] == []
+
+
+def test_a_failed_privacy_list_says_the_person_was_added(fx, monkeypatch):
+    def boom(*_a, **_k):
+        raise OSError("disk")
+    monkeypatch.setattr(setup_page, "save_identities", boom)
+    client = _client(fx)
+    r = client.post("/setup/profiles/add", headers=POST, data={"display_name": "Third Person"})
+    assert r.status_code == 422 and "don't add them again" in unescape(r.text)
+    assert "pc" in _profiles(fx)

@@ -25,7 +25,6 @@ There is one Form per profile (owner, 1 Dec 2026), so each person's Issue and It
    | What did you try for it? | Short answer | |
    | Other notes | Paragraph | |
 
-   These are the desktop Check-in screen's own questions, in its order (`src/diagnoser/checkin_form.py`). A Form with the older titles (`Severity (0-10)`, `Character`, `Stiffness (minutes)`, `Triggers`, `What helped`, `Notes`) still imports; running `setup` again retitles those questions to the ones above.
    | **New issue section** | | |
    | Issue | Short answer | required |
    | When did it start? | Short answer | |
@@ -42,6 +41,8 @@ There is one Form per profile (owner, 1 Dec 2026), so each person's Issue and It
    | Stopped because of a side effect | Multiple choice | `Yes`, `No` |
    | **Confirm current list section** | | |
    | Current list | Checkboxes | Filled by the script with the Form's profile's current items. Tick what is still taken; only ticked items are confirmed |
+
+   The Check-in questions are the desktop Check-in screen's own, in its order (`src/diagnoser/checkin_form.py`). A Form with the older titles (`Severity (0-10)`, `Character`, `Stiffness (minutes)`, `Triggers`, `What helped`, `Notes`) still imports; running `setup` again retitles those questions to the ones above.
 
 4. Pin each person's own Form link to their phone's home screen (Android: Chrome menu > Add to Home screen; iOS: Safari share > Add to Home Screen).
 

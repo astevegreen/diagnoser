@@ -967,6 +967,17 @@ _EMAIL_RE = re.compile(r"[^@\s]+@[^@\s]+\.[^@\s]+")
 _CAN_LOG_RE = re.compile(r"^\s*can_log_for\s*=")
 
 
+class ProfileAddedError(UserError):
+    """The profile was written but its privacy list entry was not."""
+
+    def __init__(self, token: str) -> None:
+        super().__init__(
+            "The new person was added, but their privacy list couldn't be started. "
+            "Fill it in under Privacy list; don't add them again."
+        )
+        self.token = token
+
+
 def next_profile_token(existing: set[str]) -> str:
     """The first unused token in pa, pb, ... pz, then p1, p2, ..."""
     for c in "abcdefghijklmnopqrstuvwxyz":
@@ -1027,6 +1038,17 @@ def add_profile(root: Path, cfg: MachineConfig, form: Any) -> str:
     if not isinstance(all_profiles, dict):
         raise UserError("Your profile settings file couldn't be read.")
 
+    taken = {
+        str(e).strip().lower()
+        for entry in all_profiles.values() if isinstance(entry, dict)
+        for e in (entry.get("emails") or []) if isinstance(e, str)
+    }
+    if any(e.lower() in taken for e in emails):
+        raise UserError(
+            "One of those emails already belongs to someone else's profile. Each person needs their own "
+            "phone Form email; tick them under who may log instead."
+        )
+
     logged_by = sorted(set(many("logged_by")))
     if any(t not in all_profiles for t in logged_by):
         raise UserError("Pick who may log for this person from the list of existing people.")
@@ -1080,10 +1102,15 @@ def add_profile(root: Path, cfg: MachineConfig, form: Any) -> str:
     path.parent.mkdir(parents=True, exist_ok=True)
     atomic_write_text(path, new_text)
 
-    ids = root / "private" / "identities.json"
-    known = scrub.load_identities(ids).get("profiles", {}) if ids.exists() else {}
-    if token not in known:
-        save_identities(root, token, {})
+    try:
+        ids = root / "private" / "identities.json"
+        known = scrub.load_identities(ids).get("profiles", {}) if ids.exists() else {}
+        if token not in known:
+            save_identities(root, token, {})
+    except (OSError, UserError) as exc:
+        # The person is saved; only their empty privacy list entry is missing, and
+        # the privacy list form lists them anyway. Retrying would add them twice.
+        raise ProfileAddedError(token) from exc
     return token
 
 

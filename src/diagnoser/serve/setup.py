@@ -186,6 +186,9 @@ def setup_router(state, render, load, messages: dict[str, tuple[str, str]]) -> A
             form[k] = v if isinstance(v, str) else ""
         try:
             setup_page.add_profile(cfg.data_root, cfg, form)
+        except setup_page.ProfileAddedError as exc:
+            state.log(exc.__cause__ or exc)
+            return _page(request, 422, error=str(exc), active_section="identities")
         except (UserError, OSError) as exc:
             if isinstance(exc, UserError):
                 reason, fixes = setup_page.explain_error(state.ctx, cfg, str(exc), action="profiles")
