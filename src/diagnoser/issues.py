@@ -67,7 +67,7 @@ import sqlite3
 from datetime import date
 from pathlib import Path
 
-from diagnoser import events, redflags, regimen
+from diagnoser import checkin_form, events, redflags, regimen
 from diagnoser.dates import normalize_compact_date, resolve_date_form
 from diagnoser.errors import UserError
 from diagnoser.scrub import Scrubber
@@ -711,7 +711,8 @@ def page_model(root: Path, profile: str) -> dict:
             "unmatched": sorted(unmatched.values(), key=lambda u: u["name"].casefold()),
             "unnamed": [c for c in book.unmatched if not c["name"]],
             "flags": flags, "skipped": book.skipped, "severity": SEVERITY,
-            "today": date.today().isoformat(), "backdate_min": date.fromordinal(date.today().toordinal() - BACKDATE_DAYS).isoformat()}
+            "today": date.today().isoformat(), "backdate_min": date.fromordinal(date.today().toordinal() - BACKDATE_DAYS).isoformat(),
+            "q": checkin_form.BY_KEY}  # the check-in's labels and choices, shared with the phone Form
 
 
 def active_titles(root: Path) -> dict[str, list[str]]:

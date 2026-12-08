@@ -62,6 +62,7 @@ class MachineConfig:
     exclude_patterns: list[str] = field(default_factory=list)  # glob patterns (* or ?) in [inventory] exclude
     agent_settings: AgentSettings = field(default_factory=AgentSettings)
     backup_recipients: list[str] = field(default_factory=list)
+    backup_destination: Path | None = None  # the last folder a page backup wrote to, for the home page's one-click backup
 
     # ---- TOML ---------------------------------------------------------------
     @classmethod
@@ -112,6 +113,7 @@ class MachineConfig:
                 confirmed_at=str(agent.get("confirmed_at") or "") or None,
             ),
             backup_recipients=[str(r) for r in raw.get("backup", {}).get("recipients", [])],
+            backup_destination=_opt_path(raw.get("backup", {}).get("destination")),
         )
 
     def validate(self) -> None:
@@ -177,6 +179,8 @@ class MachineConfig:
             "[backup]",
             "# age public keys (age1...). The matching secret keys live in a password manager.",
             f"recipients = [{', '.join(_q(r) for r in self.backup_recipients)}]",
+            "# The external folder the last page backup wrote to; the home page's Run encrypted backup uses it.",
+            f"destination = {_q(str(self.backup_destination))}" if self.backup_destination else "# destination = ''",
             "",
         ]
         return "\n".join(lines)
@@ -281,4 +285,6 @@ class Context:
                 labels[str(path)] = f"raw root {token}"
             for i, path in enumerate(cfg.extra_denied, 1):
                 labels[str(path)] = f"denied path {i}"
+            if cfg.backup_destination:
+                labels[str(cfg.backup_destination)] = "backup destination"
         return labels

@@ -11,8 +11,10 @@
  *   `diagnoser import` turns it into events.
  * - refreshChoices runs hourly and fills each Form's Item and Issue dropdowns and
  *   its "Current list" from inbox/form_choices.json, which `diagnoser import` writes.
- * setup() also makes each Form's "Stiffness (minutes)" question required, a whole
- * number of minutes (owner, 1 Dec 2026).
+ * setup() also retitles each Form's older check-in questions to the desktop Check-in
+ * screen's wording, and makes "Morning stiffness (minutes)" required, a whole number
+ * of minutes (owner, 1 Dec 2026). refreshChoices fills the check-in's checkbox
+ * questions (character, triggers) with the desktop chips' words.
  *
  * No IDs live in this file. Set these script properties (Project Settings >
  * Script properties) instead:
@@ -29,13 +31,23 @@
 var VERSION = 1;
 
 var PROFILE = /^[a-z][a-z0-9_-]*$/;
-var STIFFNESS = 'Stiffness (minutes)';
+var STIFFNESS = 'Morning stiffness (minutes)';
 
-// Question titles on the Form -> the answer keys `diagnoser import` reads.
+// Question titles on the Form -> the answer keys `diagnoser import` reads. The check-in's titles
+// are the desktop Check-in screen's own (src/diagnoser/checkin_form.py; a test keeps them equal).
 var KEYS = {
   'What are you logging?': 'section',
   'Issue': 'issue',
   'Other issue (type it)': 'other_issue',
+  'How bad is it right now? (0–10)': 'severity',
+  'What does it feel like? (character)': 'character',
+  'Morning stiffness (minutes)': 'stiffness',
+  'What seemed to trigger or worsen it?': 'triggers',
+  'What helped?': 'helped',
+  'What is harder to do?': 'function_note',
+  'What did you try for it?': 'treatment',
+  'Other notes': 'notes',
+  // Older titles, so a Form not yet retitled by setup() still imports.
   'Severity (0-10)': 'severity',
   'Character': 'character',
   'Stiffness (minutes)': 'stiffness',
@@ -64,6 +76,20 @@ var SECTIONS = {
 };
 
 var CHANGES = { 'Start': 'start', 'Dose change': 'dose', 'Stop': 'stop' };
+
+// setup() retitles a check-in question from its older title to the desktop's. "Notes" is left
+// alone: the New issue section has a question of that title too.
+var RETITLE = {
+  'Severity (0-10)': 'How bad is it right now? (0–10)',
+  'Character': 'What does it feel like? (character)',
+  'Stiffness (minutes)': 'Morning stiffness (minutes)',
+  'Stiffness': 'Morning stiffness (minutes)',
+  'Triggers': 'What seemed to trigger or worsen it?',
+  'What helped': 'What helped?'
+};
+
+// Checkbox answers that import as one text, the ticked choices joined as the desktop chips write them.
+var JOINED = { character: true, triggers: true };
 
 // The confirm section's checkbox question, whose choices refreshChoices sets to the Form's
 // profile's current items.
@@ -111,6 +137,14 @@ function requireStiffness_(form) {
   });
 }
 
+/** Retitles the Form's older check-in questions to the desktop Check-in screen's wording. */
+function retitle_(form) {
+  form.getItems().forEach(function (item) {
+    var title = RETITLE[item.getTitle()];
+    if (title) item.setTitle(title);
+  });
+}
+
 /** Run by hand once, and again after adding a Form to FORMS: installs the triggers. */
 function setup() {
   var cfg = props_();
@@ -118,6 +152,7 @@ function setup() {
   Object.keys(cfg.forms).forEach(function (profile) {
     var form = FormApp.openById(cfg.forms[profile]);
     ScriptApp.newTrigger('onFormSubmit').forForm(form).onFormSubmit().create();
+    retitle_(form);
     requireStiffness_(form);
   });
   ScriptApp.newTrigger('refreshChoices').timeBased().everyHours(1).create();
@@ -144,6 +179,7 @@ function onFormSubmit(e) {
     if (key === 'section') v = SECTIONS[v] || v;
     if (key === 'change') v = CHANGES[v] || v;
     if (key === 'side_effect') v = (v === 'Yes');
+    if (JOINED[key] && Array.isArray(v)) v = v.join(', ');
     if (key === 'date' && v) v = String(v).slice(0, 10);  // date questions answer yyyy-mm-dd
     answers[key] = v;
   });
@@ -190,9 +226,20 @@ function refreshChoices() {
         list.setChoiceValues(issues.sort().concat(['Other (type it)']));
       }
     });
+    // The check-in's checkbox questions take the desktop chips' words; "Other" stays for anything else.
+    var checkin = choices.checkin || {};
+    var byTitle = {};
+    Object.keys(checkin.choices || {}).forEach(function (key) {
+      var label = (checkin.labels || {})[key];
+      if (label) byTitle[label] = checkin.choices[key];
+    });
     form.getItems(FormApp.ItemType.CHECKBOX).forEach(function (item) {
-      if (item.getTitle() !== LIST_TITLE) return;
-      item.asCheckboxItem().setChoiceValues(items.length ? items : [EMPTY_LIST]);
+      var title = item.getTitle();
+      if (title === LIST_TITLE) {
+        item.asCheckboxItem().setChoiceValues(items.length ? items : [EMPTY_LIST]);
+      } else if (byTitle[title] && byTitle[title].length) {
+        item.asCheckboxItem().setChoiceValues(byTitle[title]).showOtherOption(true);
+      }
     });
   });
 }

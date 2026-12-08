@@ -251,6 +251,52 @@
     {% else %}
     <p class="muted">No profiles found yet.</p>
     {% endif %}
+    <details id="add-person" class="setup-disclosure add-person">
+      <summary class="setup-disclosure-summary"><h3>Add another person</h3></summary>
+      <p class="muted">Add someone else in the household, such as a spouse, so their records and check-ins stay separate. Three steps: say who they are here, then fill in their privacy list, then share the phone Form with them.</p>
+      <form method="post" action="/setup/profiles/add" class="setup-form fields" aria-labelledby="add-person-legend">
+        <fieldset class="setup-fieldset">
+          <legend id="add-person-legend">New person</legend>
+          <div class="form-group">
+            <label for="add-display-name">Display name <span aria-hidden="true">*</span></label>
+            <input type="text" id="add-display-name" name="display_name" required autocomplete="off" aria-describedby="hint-add-display-name">
+            <span id="hint-add-display-name" class="muted hint">Shown only on this local page, never in command output.</span>
+          </div>
+          <div class="form-group">
+            <label for="add-birth-date">Birth date (optional)</label>
+            <input type="date" id="add-birth-date" name="birth_date">
+          </div>
+          <div class="form-group">
+            <label for="add-emails">Phone Form emails (optional)</label>
+            <textarea id="add-emails" name="emails" rows="2" autocorrect="off" autocapitalize="none" spellcheck="false" aria-describedby="hint-add-emails"></textarea>
+            <span id="hint-add-emails" class="muted hint">The Google account email(s) they will use to send check-ins from the phone Form, one per line.</span>
+          </div>
+          {% if cfg and cfg.raw_roots %}
+          <fieldset class="setup-fieldset nested">
+            <legend>Which records folders hold their records?</legend>
+            {% for tok in cfg.raw_roots | sort %}
+            <div class="form-group checkbox-row">
+              <input type="checkbox" id="add-root-{{ tok }}" name="raw_roots" value="{{ tok }}">
+              <label for="add-root-{{ tok }}">Records folder <code>{{ tok }}</code></label>
+            </div>
+            {% endfor %}
+          </fieldset>
+          {% endif %}
+          {% if profiles %}
+          <fieldset class="setup-fieldset nested">
+            <legend>Who else may log check-ins for them on the phone?</legend>
+            {% for p in profiles %}
+            <div class="form-group checkbox-row">
+              <input type="checkbox" id="add-logged-by-{{ p.token }}" name="logged_by" value="{{ p.token }}">
+              <label for="add-logged-by-{{ p.token }}">{{ p.display_name or p.token }} (<code>{{ p.token }}</code>)</label>
+            </div>
+            {% endfor %}
+          </fieldset>
+          {% endif %}
+          <button type="submit">Add person</button>
+        </fieldset>
+      </form>
+    </details>
   </details>
 </section>
 
@@ -347,7 +393,7 @@
       <div class="form-group">
         <label for="backup-dest">External backup folder</label>
         <input type="text" id="backup-dest" name="backup_dest" value="" placeholder="e.g., E:\DiagnoserBackups" autocomplete="off" aria-describedby="backup-dest-hint">
-        <span id="backup-dest-hint" class="muted hint">Enter the full folder path on an external drive. Inbox files are imported first, then an age-encrypted archive is written.</span>
+        <span id="backup-dest-hint" class="muted hint">Enter the full folder path on an external drive. Inbox files are imported first, then an age-encrypted archive is written.{% if cfg.backup_destination %} Leave it empty to use the folder from last time; the home page's Run encrypted backup uses it too.{% endif %}</span>
       </div>
       <button type="submit">Run encrypted backup</button>
     </form>
