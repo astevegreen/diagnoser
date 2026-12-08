@@ -375,3 +375,11 @@ def test_wearable_metrics_follow_the_preferred_source_and_leave_vendor_scores_ou
     conn.commit()
     conn.close()
     assert metrics() == [("steps", "fit", 5000), ("weight", "scale", 79)]
+
+
+def test_a_back_dated_checkin_takes_its_days_place_in_the_bundle(dx):
+    put(dx, issues.CHECKIN, stamp(1), issue_id=ISSUE, severity=8, local_date=ago(30))  # logged yesterday, about a month ago
+    rebuild(dx)
+    got = [(c["severity_0_10"], c.get("local_date")) for c in bundle(dx)["checkins"]]
+    assert [s for s, _d in got] == [5, 8, 6]
+    assert got[1][1] == ago(30)

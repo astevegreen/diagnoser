@@ -704,7 +704,8 @@ def page_model(root: Path, profile: str) -> dict:
     out_active, out_closed = [], []
     for i in mine:
         cs = [c for c in book.ordered_checkins() if c["issue_id"] == i["issue_id"]]
-        row = {"issue": i, "checkins": len(cs), "last": cs[-1] if cs else None, "timeline": _timeline(book, i["issue_id"])}
+        row = {"issue": i, "checkins": len(cs), "last": cs[-1] if cs else None, "last_day": day_of(cs[-1]) if cs else None,
+               "timeline": _timeline(book, i["issue_id"])}
         (out_active if i["status"] == "active" else out_closed).append(row)
     unmatched: dict[str, dict] = {}
     for c in book.unmatched:
