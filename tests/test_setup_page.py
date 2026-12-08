@@ -11,7 +11,7 @@ from fastapi.testclient import TestClient
 
 from diagnoser import inventory, issues, keystore, medications, rebuild, review, scrub, setup_page
 from diagnoser.errors import UserError
-from diagnoser.serve.app import ServeState, create_app
+from diagnoser.serve.app import SCRIPT_CSP, ServeState, _enhance_integrity, create_app
 
 PORT = 54322
 ORIGIN = f"http://127.0.0.1:{PORT}"
@@ -61,8 +61,8 @@ def test_setup_page_renders_and_home_banner_shows_progress(fx, fake_keyring):
     assert page.status_code == 200
     assert "Setup checklist" in page.text
     assert "Next step" in page.text
-    assert "<script" not in page.text
-    assert "default-src 'none'" in page.headers["content-security-policy"]
+    assert page.headers["content-security-policy"] == SCRIPT_CSP
+    assert f'src="/static/enhance.js" integrity="{_enhance_integrity()}"' in page.text
     assert 'type="password"' in page.text
     assert 'autocomplete="off"' in page.text
 

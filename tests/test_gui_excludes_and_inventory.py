@@ -13,7 +13,7 @@ from fastapi.testclient import TestClient
 from diagnoser import backup, doctor, formats, inventory, keystore, layout, pages, setup_page
 from diagnoser.config import ConfigError, MachineConfig
 from diagnoser.fixtures import SPOUSE_FIRST, demo_fixtures
-from diagnoser.serve.app import CSP, ServeState, create_app
+from diagnoser.serve.app import CSP, SCRIPT_CSP, ServeState, _enhance_integrity, create_app
 
 PORT = 54341
 ORIGIN = f"http://127.0.0.1:{PORT}"
@@ -224,11 +224,11 @@ def test_setup_excludes_post_updates_config_preserves_other_sections_and_validat
 
     _, client = _make_client(fx, mode="real")
 
-    # GET /setup renders checkboxes, custom_excludes (containing depth-3 path), strict CSP, valid IDs
+    # GET /setup renders checkboxes, custom_excludes (containing depth-3 path), SCRIPT_CSP + enhance.js, valid IDs
     get_resp = client.get("/setup")
     assert get_resp.status_code == 200
-    assert get_resp.headers["content-security-policy"] == CSP
-    assert "<script" not in get_resp.text.lower()
+    assert get_resp.headers["content-security-policy"] == SCRIPT_CSP
+    assert f'src="/static/enhance.js" integrity="{_enhance_integrity()}"' in get_resp.text
     _assert_unique_ids_and_refs(get_resp.text)
     assert 'action="/setup/excludes"' in get_resp.text
     assert 'value="pa1:subA"' in get_resp.text
@@ -419,8 +419,8 @@ def test_fixtures_mode_smoke_setup_excludes_and_inventory(tmp_path):
 
     r_setup = c.get("/setup")
     assert r_setup.status_code == 200
-    assert r_setup.headers["content-security-policy"] == CSP
-    assert "<script" not in r_setup.text.lower()
+    assert r_setup.headers["content-security-policy"] == SCRIPT_CSP
+    assert f'src="/static/enhance.js" integrity="{_enhance_integrity()}"' in r_setup.text
     assert 'action="/setup/excludes"' in r_setup.text
     _assert_unique_ids_and_refs(r_setup.text)
 

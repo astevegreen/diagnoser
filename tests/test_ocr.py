@@ -1,6 +1,7 @@
 """The local OCR engine (PLAN §3): RapidOCR, offline, and the numbers it finds."""
 
 import socket
+import threading
 
 import pytest
 
@@ -41,7 +42,58 @@ def test_the_network_is_blocked_while_the_engine_runs():
             socket.create_connection(("192.0.2.1", 9))
         with pytest.raises(ocr.NetworkBlocked):
             socket.socket().connect(("192.0.2.1", 9))
+        with pytest.raises(ocr.NetworkBlocked):
+            socket.socket().connect_ex(("192.0.2.1", 9))
+        with pytest.raises(ocr.NetworkBlocked):
+            socket.getaddrinfo("127.0.0.1", 80)
     assert socket.create_connection is before
+
+
+def test_no_network_is_thread_scoped_for_concurrent_threads():
+    before_connect = socket.socket.connect
+    before_create = socket.create_connection
+    entered = threading.Event()
+    release = threading.Event()
+    worker_errors: list[BaseException] = []
+
+    def ocr_worker():
+        try:
+            with ocr.no_network():
+                entered.set()
+                with pytest.raises(ocr.NetworkBlocked):
+                    socket.create_connection(("192.0.2.1", 9))
+                with pytest.raises(ocr.NetworkBlocked):
+                    socket.getaddrinfo("127.0.0.1", 80)
+                with pytest.raises(ocr.NetworkBlocked):
+                    socket.socket().connect(("192.0.2.1", 9))
+                with pytest.raises(ocr.NetworkBlocked):
+                    socket.socket().connect_ex(("192.0.2.1", 9))
+                assert release.wait(timeout=5.0)
+        except BaseException as exc:
+            worker_errors.append(exc)
+            entered.set()
+
+    t = threading.Thread(target=ocr_worker, daemon=True)
+    t.start()
+    try:
+        assert entered.wait(timeout=5.0)
+        # This thread is NOT inside ocr.no_network(), so getaddrinfo and socketpair work normally
+        infos = socket.getaddrinfo("127.0.0.1", 0, type=socket.SOCK_STREAM)
+        assert infos
+        s1, s2 = socket.socketpair()
+        try:
+            s1.sendall(b"ping")
+            assert s2.recv(4) == b"ping"
+        finally:
+            s1.close()
+            s2.close()
+    finally:
+        release.set()
+        t.join(timeout=5.0)
+
+    assert not worker_errors
+    assert socket.socket.connect is before_connect
+    assert socket.create_connection is before_create
 
 
 def test_doctor_reports_the_engine(monkeypatch):

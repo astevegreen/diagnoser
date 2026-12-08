@@ -10,6 +10,7 @@ from __future__ import annotations
 import contextlib
 import re
 import socket
+import threading
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Iterator
@@ -92,22 +93,65 @@ class NetworkBlocked(RuntimeError):
     pass
 
 
+_net_lock = threading.Lock()
+_net_refcount = 0
+_net_saved: tuple | None = None
+_net_local = threading.local()
+
+
+def _thread_blocked() -> bool:
+    return getattr(_net_local, "depth", 0) > 0
+
+
 @contextlib.contextmanager
 def no_network() -> Iterator[None]:
-    """The engine runs on real pages offline: any socket connection in this process fails."""
+    """The engine runs on real pages offline: any socket connection on this thread fails."""
+    global _net_refcount, _net_saved
 
-    def refuse(*a, **k):
-        raise NetworkBlocked("the OCR engine tried to use the network")
+    with _net_lock:
+        if _net_refcount == 0:
+            orig_connect = socket.socket.connect
+            orig_connect_ex = socket.socket.connect_ex
+            orig_create_connection = socket.create_connection
+            orig_getaddrinfo = socket.getaddrinfo
+            _net_saved = (orig_connect, orig_connect_ex, orig_create_connection, orig_getaddrinfo)
 
-    saved = (socket.socket.connect, socket.socket.connect_ex, socket.create_connection, socket.getaddrinfo)
-    socket.socket.connect = refuse  # type: ignore[method-assign]
-    socket.socket.connect_ex = refuse  # type: ignore[method-assign]
-    socket.create_connection = refuse  # type: ignore[assignment]
-    socket.getaddrinfo = refuse  # type: ignore[assignment]
+            def _guarded_connect(self, *args, **kwargs):
+                if _thread_blocked():
+                    raise NetworkBlocked("the OCR engine tried to use the network")
+                return orig_connect(self, *args, **kwargs)
+
+            def _guarded_connect_ex(self, *args, **kwargs):
+                if _thread_blocked():
+                    raise NetworkBlocked("the OCR engine tried to use the network")
+                return orig_connect_ex(self, *args, **kwargs)
+
+            def _guarded_create_connection(*args, **kwargs):
+                if _thread_blocked():
+                    raise NetworkBlocked("the OCR engine tried to use the network")
+                return orig_create_connection(*args, **kwargs)
+
+            def _guarded_getaddrinfo(*args, **kwargs):
+                if _thread_blocked():
+                    raise NetworkBlocked("the OCR engine tried to use the network")
+                return orig_getaddrinfo(*args, **kwargs)
+
+            socket.socket.connect = _guarded_connect  # type: ignore[method-assign]
+            socket.socket.connect_ex = _guarded_connect_ex  # type: ignore[method-assign]
+            socket.create_connection = _guarded_create_connection  # type: ignore[assignment]
+            socket.getaddrinfo = _guarded_getaddrinfo  # type: ignore[assignment]
+        _net_refcount += 1
+
+    _net_local.depth = getattr(_net_local, "depth", 0) + 1
     try:
         yield
     finally:
-        socket.socket.connect, socket.socket.connect_ex, socket.create_connection, socket.getaddrinfo = saved  # type: ignore[method-assign]
+        _net_local.depth = max(0, getattr(_net_local, "depth", 1) - 1)
+        with _net_lock:
+            _net_refcount -= 1
+            if _net_refcount == 0 and _net_saved is not None:
+                socket.socket.connect, socket.socket.connect_ex, socket.create_connection, socket.getaddrinfo = _net_saved  # type: ignore[method-assign]
+                _net_saved = None
 
 
 @dataclass(frozen=True)

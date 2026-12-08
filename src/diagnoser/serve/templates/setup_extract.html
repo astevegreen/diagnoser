@@ -1,5 +1,8 @@
 {% extends "base.html" %}
 {% block title %}Extract New Files — Setup — Diagnoser{% endblock %}
+{% block scripts %}
+{% if enhance_sri %}<script src="/static/enhance.js" integrity="{{ enhance_sri }}" defer></script>{% endif %}
+{% endblock %}
 {% block body %}
 <header>
   <p><a href="/setup">&larr; Back to Setup</a></p>
@@ -60,7 +63,27 @@
   {% endif %}
 
   {% if preview.total_ready %}
-  <form method="post" action="/setup/run/extract" aria-labelledby="extract-preview-heading">
+  <form method="post" action="/setup/run/extract" data-async-task-action="/setup/tasks/extract" class="setup-form fields" aria-labelledby="extract-preview-heading">
+    <div class="form-group">
+      <label for="extract-file-type">File type to extract</label>
+      <select id="extract-file-type" name="file_type" aria-describedby="extract-file-type-hint">
+        <option value="all" selected>All ready files</option>
+        <option value="text">Markdown &amp; text notes only</option>
+        <option value="pdf">PDFs &amp; scanned images only</option>
+        <option value="csv">Mapped spreadsheets only</option>
+      </select>
+      <span id="extract-file-type-hint" class="muted hint">Filter by file type if you want to extract notes or spreadsheets without waiting on PDFs.</span>
+    </div>
+    <div class="form-group">
+      <label for="extract-batch-limit">Batch size</label>
+      <select id="extract-batch-limit" name="batch_limit" aria-describedby="extract-batch-limit-hint">
+        <option value="" selected>All matching files</option>
+        <option value="3">3 files (test batch)</option>
+        <option value="5">5 files (test batch)</option>
+        <option value="10">10 files</option>
+      </select>
+      <span id="extract-batch-limit-hint" class="muted hint">Run a small test batch first or process all matching files.</span>
+    </div>
     {% if preview.ready_text %}
     <div class="form-group checkbox-row">
       <input type="checkbox" id="extract-text-as-note" name="text_as_note" value="1"{% if not has_gemini_key %} checked{% endif %}>

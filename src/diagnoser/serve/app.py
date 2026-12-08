@@ -47,8 +47,11 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from functools import lru_cache
 from pathlib import Path
-from typing import Callable
+from typing import TYPE_CHECKING, Callable
 from urllib.parse import urlsplit
+
+if TYPE_CHECKING:
+    from diagnoser.serve.tasks import TaskState
 
 from fastapi import FastAPI, Request
 from fastapi.responses import HTMLResponse, PlainTextResponse, RedirectResponse, Response
@@ -147,7 +150,7 @@ MESSAGES = {
 _DOC_FIELD = re.compile(rf"doc-({DOC_ID})")
 _REVIEW_DOC = re.compile(rf"({PROFILE})/({DOC_ID})")
 _PROFILE_RE = re.compile(PROFILE)
-_SCRIPT_PAGE_PATH = re.compile(rf"/(?:medications|issues)(?:/{PROFILE})?")
+_SCRIPT_PAGE_PATH = re.compile(rf"/(?:medications|issues)(?:/{PROFILE})?|/setup(?:/run/extract|/tasks/[0-9a-f]{{16}})?")
 # A lab row is six fields and an inventory row one, so a long report passes Starlette's own limit of 1000.
 MAX_FIELDS = 20_000
 
@@ -178,6 +181,7 @@ class ServeState:
     setup_notice: tuple[str, str] | None = None
     rebuild_notice: tuple[str, str] | None = None
     last_activity: float = 0.0
+    tasks: dict[str, TaskState] = field(default_factory=dict)
     _lock: threading.Lock = field(default_factory=threading.Lock)
     run_lock: threading.Lock = field(default_factory=threading.Lock)
 
@@ -321,12 +325,21 @@ _SETUP_POST_ONLY = frozenset({
     "/setup/run/inventory",
     "/setup/run/import",
     "/setup/run/rebuild",
+    "/setup/run/backup",
+    "/setup/tasks/inventory",
+    "/setup/tasks/extract",
+    "/setup/tasks/import",
+    "/setup/tasks/backup",
 })
 
 
 def _canonical_get_path(path: str) -> str:
     if path in _SETUP_POST_ONLY:
         return "/setup"
+    if path.startswith("/setup/tasks/") and path.endswith("/cancel"):
+        base = path[: -len("/cancel")]
+        tid = base.rsplit("/", 1)[-1]
+        return base if re.fullmatch(r"[0-9a-f]{16}", tid) else "/setup"
     if path.startswith("/review/") and (path.endswith("/dismiss") or path.endswith("/reopen") or path.endswith("/mask")):
         return "/review"
     for prefix, target in _POST_ONLY_PREFIXES:

@@ -1,5 +1,8 @@
 {% extends "base.html" %}
 {% block title %}Setup — Diagnoser{% endblock %}
+{% block scripts %}
+{% if enhance_sri %}<script src="/static/enhance.js" integrity="{{ enhance_sri }}" defer></script>{% endif %}
+{% endblock %}
 {% block body %}
 <header>
   <h1>Setup</h1>
@@ -50,7 +53,7 @@
           <div class="setup-btn-row">
             {% for btn in step.buttons %}
               {% if btn.method == "post" %}
-              <form method="post" action="{{ btn.href }}" class="inline">
+              <form method="post" action="{{ btn.href }}"{% if btn.href in ("/setup/run/inventory", "/setup/run/import") %} data-async-task-action="{{ btn.href.replace('/setup/run/', '/setup/tasks/') }}"{% endif %} class="inline">
                 <button type="submit"{% if btn.secondary %} class="secondary"{% endif %}>{{ btn.label }}</button>
               </form>
               {% else %}
@@ -226,6 +229,27 @@
       <span id="custom-excludes-hint" class="muted hint">One per line: glob patterns like <code>*.pdf</code> or <code>sub/*.md</code>, or full folder/file paths.</span>
     </div>
     <button type="submit">Save exclusions</button>
+  </form>
+</section>
+
+<section id="backup" aria-labelledby="backup-heading">
+  <h2 id="backup-heading">5. Encrypted backup (optional)</h2>
+  {% if backup_status %}
+  <p class="banner ok">Last backed up on <strong>{{ backup_status.last_backup_date }}</strong> ({{ backup_status.files }} file(s)).</p>
+  {% endif %}
+  {% if not cfg.backup_recipients %}
+  <p class="banner warn">No backup key yet. Run <code>uv run diagnoser backup --new-key</code> in your own terminal first so you can save the secret recovery key safely.</p>
+  {% endif %}
+  {% if mode == "fixtures" %}
+  <p class="banner fixtures">Demo mode: encrypted backups to disk are disabled in synthetic fixtures.</p>
+  {% endif %}
+  <form method="post" action="/setup/run/backup" data-async-task-action="/setup/tasks/backup" class="setup-form fields" aria-labelledby="backup-heading">
+    <div class="form-group">
+      <label for="backup-dest">External backup folder</label>
+      <input type="text" id="backup-dest" name="backup_dest" value="" placeholder="e.g., E:\DiagnoserBackups" autocomplete="off" aria-describedby="backup-dest-hint">
+      <span id="backup-dest-hint" class="muted hint">Enter the full folder path on an external drive. Inbox files are imported first, then an age-encrypted archive is written.</span>
+    </div>
+    <button type="submit">Run encrypted backup</button>
   </form>
 </section>
 
