@@ -50,6 +50,20 @@
   {% endif %}
 </header>
 {% if message %}<p class="banner {{ message[0] }}">{{ message[1] }}</p>{% endif %}
+{% if undo_checkin %}
+<form method="post" action="/issues/{{ profile }}" class="undo-bar" aria-label="Undo">
+  <input type="hidden" name="checkin_id" value="{{ undo_checkin }}">
+  {% if undo_restores %}
+  <input type="hidden" name="action" value="restore_checkin">
+  <span>Removed the wrong one?</span>
+  <button type="submit" class="secondary">Bring it back</button>
+  {% else %}
+  <input type="hidden" name="action" value="remove_checkin">
+  <span>Wrong issue or wrong date?</span>
+  <button type="submit" class="secondary">Undo this check-in</button>
+  {% endif %}
+</form>
+{% endif %}
 {% if rebuild_notice %}<p class="banner {{ rebuild_notice[0] }}" role="status">{{ rebuild_notice[1] }}</p>{% endif %}
 {% if error %}<p class="banner fail" role="alert">Not saved: {{ error }}.</p>{% endif %}
 
@@ -83,6 +97,11 @@
     <form id="checkin-{{ i.issue_id }}" method="post" action="/issues/{{ profile }}">
       <input type="hidden" name="action" value="checkin"><input type="hidden" name="issue_id" value="{{ i.issue_id }}">
       <fieldset><legend>Log a check-in</legend>
+        <div class="form-group">
+          <label for="chk-{{ i.issue_id }}-date">When was this?</label>
+          <input type="date" id="chk-{{ i.issue_id }}-date" name="checkin_date" value="{{ today }}" min="{{ backdate_min }}" max="{{ today }}" aria-describedby="chk-{{ i.issue_id }}-date-hint">
+          <span class="muted hint" id="chk-{{ i.issue_id }}-date-hint">Today unless you are catching up on an earlier day (up to a month back).</span>
+        </div>
         <div class="severity-control">
           <div class="severity-header">
             <label for="chk-{{ i.issue_id }}-severity">How bad is it right now? ({{ severity[0] }}–{{ severity[1] }})</label>
@@ -164,10 +183,16 @@
       <thead><tr><th>When</th><th>What</th></tr></thead>
       <tbody>
         {% for t in a.timeline %}
-        <tr><td>{{ t.ts }}</td><td>
+        <tr><td>{{ t.local_date or t.ts }}</td><td>
           {% if t.kind == "change" %}<strong>{{ t.change }}</strong>{% if t.reason %}: {{ t.reason }}{% endif %}
           {% else %}check-in{% if t.source == "phone" %} (phone){% endif %}:
             {{ checkin_text(t) }}
+            {% if t.event_id %}
+            <form method="post" action="/issues/{{ profile }}" class="inline row-undo">
+              <input type="hidden" name="action" value="remove_checkin"><input type="hidden" name="checkin_id" value="{{ t.event_id }}">
+              <button type="submit" class="secondary" aria-label="Remove this check-in from {{ t.local_date or t.ts[:10] }}">Remove</button>
+            </form>
+            {% endif %}
           {% endif %}</td></tr>
         {% endfor %}
       </tbody>
@@ -203,6 +228,12 @@
           {% for i in issues %}<option value="{{ i.issue_id }}">{{ i.title }}{% if i.status == 'closed' %} (closed){% endif %}</option>{% endfor %}
         </select>
         <button type="submit" class="secondary">Attach</button>
+      </form>
+      {% endif %}
+      {% if t.event_id %}
+      <form method="post" action="/issues/{{ profile }}" class="inline row-undo">
+        <input type="hidden" name="action" value="remove_checkin"><input type="hidden" name="checkin_id" value="{{ t.event_id }}">
+        <button type="submit" class="secondary" aria-label="Remove this check-in from {{ t.local_date or t.ts[:10] }}">Remove</button>
       </form>
       {% endif %}
     </li>

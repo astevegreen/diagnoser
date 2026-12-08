@@ -1,0 +1,7 @@
+{# Undo for a dismissal: the banner's own button restores the document (review.restore). #}
+{% if undo %}
+<form method="post" action="/review/{{ undo }}/restore" class="undo-bar" aria-label="Undo the dismissal">
+  <span>Dismissed by mistake?</span>
+  <button type="submit" class="secondary">Undo</button>
+</form>
+{% endif %}

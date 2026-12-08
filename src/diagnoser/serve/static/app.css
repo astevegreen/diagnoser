@@ -304,6 +304,12 @@ summary.setup-disclosure-summary > h2 { display: inline; margin: 0 8px 0 0; font
 .secret-input-row input { flex: 1 1 260px; min-width: 0; }
 .secret-safety-note { font-size: 0.88rem; font-weight: 600; color: var(--fg); }
 .error-fixes { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 6px 0 12px; }
+.undo-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin: -2px 0 10px; padding: 6px 12px; border: 1px dashed var(--line); border-radius: 6px; background: var(--card); }
+.undo-bar button { padding: 3px 12px; }
+.dismissed-list { margin: 16px 0; border: 1px solid var(--line); border-radius: 8px; padding: 10px 16px; background: var(--card); }
+.dismissed-list > summary { font-weight: 600; margin-bottom: 0; }
+.dismissed-list[open] > summary { margin-bottom: 8px; }
+form.row-undo button { padding: 0 8px; font-size: 0.8rem; margin-left: 6px; }
 
 /* ---- Phase 3: one look across every page ---------------------------------- */
 /* Status colours, the same four everywhere. "step" is the setup notices' level. */
