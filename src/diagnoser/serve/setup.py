@@ -7,7 +7,7 @@ import threading
 from fastapi import APIRouter, Form, Request
 from fastapi.responses import JSONResponse, RedirectResponse
 
-from diagnoser import cli, gates, setup_page
+from diagnoser import cli, gates, keystore, setup_page, transcribe
 from diagnoser.errors import GateRefused, UserError
 from diagnoser.serve import tasks
 
@@ -37,9 +37,25 @@ def setup_router(state, render, load, messages: dict[str, tuple[str, str]]) -> A
             return {"Content-Security-Policy": SCRIPT_CSP}, _enhance_integrity()
         return None, None
 
-    def _page(request: Request, status: int = 200, msg: str = "", error: str | None = None, notice: tuple[str, str] | None = None):
-        model = setup_page.page_model(state)
+    def _page(
+        request: Request,
+        status: int = 200,
+        msg: str = "",
+        error: str | None = None,
+        notice: tuple[str, str] | None = None,
+        *,
+        error_fixes: list[setup_page.FixAction] | None = None,
+        notice_fixes: list[setup_page.FixAction] | None = None,
+        active_section: str | None = None,
+    ):
+        inferred_section = active_section or (setup_page.section_from_fixes(error_fixes) if error_fixes else None)
+        model = setup_page.page_model(state, active_section=inferred_section)
         banner = notice if notice is not None else messages.get(msg)
+        computed_notice_fixes = (
+            notice_fixes
+            if notice_fixes is not None
+            else (setup_page.suggest_notice_fixes(notice[1]) if notice is not None else [])
+        )
         headers, enhance_sri = _script_props(request, status)
         return render(
             "setup.html",
@@ -47,29 +63,64 @@ def setup_router(state, render, load, messages: dict[str, tuple[str, str]]) -> A
             headers=headers,
             enhance_sri=enhance_sri,
             message=banner,
+            notice_fixes=computed_notice_fixes,
             error=error,
+            error_fixes=error_fixes or [],
             nav=build_nav_context(state, request, model.get("cfg")),
             **model,
         )
 
-    def _run_action(request: Request, action_fn, *, extra_labels: dict[str, str] | None = None):
+    def _run_action(
+        request: Request,
+        action_fn,
+        *,
+        action: str = "",
+        extra_labels: dict[str, str] | None = None,
+        active_section: str | None = None,
+    ):
         cfg = load(state)
         if cfg is None or cfg.data_root is None:
             return RedirectResponse("/setup?msg=noconfig", status_code=303)
         if not state.run_lock.acquire(blocking=False):
-            return _page(request, 409, error="Another setup task is already running. Wait a moment and try again.")
+            return _page(
+                request,
+                409,
+                error="Another setup task is already running. Wait a moment and try again.",
+                error_fixes=setup_page.suggest_fixes("already running", action=action, status_code=409),
+                active_section=active_section,
+            )
         try:
             summary = action_fn(state, cfg)
         except GateRefused as exc:
-            return _page(request, 403, error=setup_page.redact_message(state.ctx, cfg, str(exc), extra_labels=extra_labels))
+            plain, fixes = setup_page.explain_error(
+                state.ctx,
+                cfg,
+                str(exc),
+                extra_labels=extra_labels,
+                action=action,
+                status_code=403,
+                is_fixtures=(state.mode == "fixtures"),
+            )
+            return _page(request, 403, error=plain, error_fixes=fixes, active_section=active_section)
         except UserError as exc:
-            return _page(request, 422, error=setup_page.redact_message(state.ctx, cfg, str(exc), extra_labels=extra_labels))
+            plain, fixes = setup_page.explain_error(
+                state.ctx,
+                cfg,
+                str(exc),
+                extra_labels=extra_labels,
+                action=action,
+                status_code=422,
+                is_fixtures=(state.mode == "fixtures"),
+            )
+            return _page(request, 422, error=plain, error_fixes=fixes, active_section=active_section)
         except Exception as exc:
             state.log(exc)
             return _page(
                 request,
                 500,
                 error=f"That setup task couldn't finish. For details, look for the newest error file in {_logs_hint(state)}.",
+                error_fixes=[setup_page.FixAction("Back to Setup", "/setup")],
+                active_section=active_section,
             )
         finally:
             state.run_lock.release()
@@ -92,8 +143,12 @@ def setup_router(state, render, load, messages: dict[str, tuple[str, str]]) -> A
         try:
             setup_page.save_identities(cfg.data_root, profile, form)
         except (UserError, OSError) as exc:
-            reason = setup_page.redact_message(state.ctx, cfg, str(exc)) if isinstance(exc, UserError) else "The privacy list couldn't be saved; try again."
-            return _page(request, 422, error=reason)
+            if isinstance(exc, UserError):
+                reason, fixes = setup_page.explain_error(state.ctx, cfg, str(exc), action="identities")
+            else:
+                reason = "The privacy list couldn't be saved; try again."
+                fixes = [setup_page.FixAction("Open Privacy list", "/setup#identities")]
+            return _page(request, 422, error=reason, error_fixes=fixes, active_section="identities")
         return RedirectResponse("/setup?msg=identities_saved#identities", status_code=303)
 
     @router.post("/setup/profiles")
@@ -107,8 +162,12 @@ def setup_router(state, render, load, messages: dict[str, tuple[str, str]]) -> A
         try:
             setup_page.save_profile(cfg.data_root, profile, form)
         except (UserError, OSError) as exc:
-            reason = setup_page.redact_message(state.ctx, cfg, str(exc)) if isinstance(exc, UserError) else "Profile settings couldn't be saved; try again."
-            return _page(request, 422, error=reason)
+            if isinstance(exc, UserError):
+                reason, fixes = setup_page.explain_error(state.ctx, cfg, str(exc), action="profiles")
+            else:
+                reason = "Profile settings couldn't be saved; try again."
+                fixes = [setup_page.FixAction("Open Profile settings", "/setup#profiles")]
+            return _page(request, 422, error=reason, error_fixes=fixes, active_section="profiles")
         return RedirectResponse("/setup?msg=setup_profile_saved#profiles", status_code=303)
 
     @router.post("/setup/gemini-key")
@@ -121,10 +180,17 @@ def setup_router(state, render, load, messages: dict[str, tuple[str, str]]) -> A
         try:
             msg_code = setup_page.save_gemini_key(state, key)
         except UserError as exc:
-            return _page(request, 422, error=setup_page.redact_message(state.ctx, cfg, str(exc)))
+            reason, fixes = setup_page.explain_error(state.ctx, cfg, str(exc), action="gemini_key")
+            return _page(request, 422, error=reason, error_fixes=fixes, active_section="gemini_key")
         except Exception as exc:
             state.log(exc)
-            return _page(request, 422, error="The key couldn't be saved to the system password vault; try again.")
+            return _page(
+                request,
+                422,
+                error="The key couldn't be saved to the system password vault; try again.",
+                error_fixes=[setup_page.FixAction("Check AI reader key", "/setup#gemini-key")],
+                active_section="gemini_key",
+            )
         return RedirectResponse(f"/setup?msg={msg_code}#gemini-key", status_code=303)
 
     @router.post("/setup/excludes")
@@ -138,21 +204,25 @@ def setup_router(state, render, load, messages: dict[str, tuple[str, str]]) -> A
         try:
             setup_page.save_excludes(state.ctx, cfg, folder_values, custom_text)
         except (UserError, OSError) as exc:
-            reason = setup_page.redact_message(state.ctx, cfg, str(exc)) if isinstance(exc, UserError) else "Exclusions couldn't be saved; try again."
-            return _page(request, 422, error=reason)
+            if isinstance(exc, UserError):
+                reason, fixes = setup_page.explain_error(state.ctx, cfg, str(exc), action="excludes")
+            else:
+                reason = "Exclusions couldn't be saved; try again."
+                fixes = [setup_page.FixAction("Check Skip folders & patterns", "/setup#excludes")]
+            return _page(request, 422, error=reason, error_fixes=fixes, active_section="excludes")
         return RedirectResponse("/setup?msg=excludes_saved#excludes", status_code=303)
 
     @router.post("/setup/run/inventory")
     def setup_run_inventory(request: Request):
-        return _run_action(request, setup_page.run_inventory_action)
+        return _run_action(request, setup_page.run_inventory_action, action="inventory")
 
     @router.post("/setup/run/import")
     def setup_run_import(request: Request):
-        return _run_action(request, setup_page.run_import_action)
+        return _run_action(request, setup_page.run_import_action, action="import")
 
     @router.post("/setup/run/rebuild")
     def setup_run_rebuild(request: Request):
-        return _run_action(request, setup_page.run_rebuild_action)
+        return _run_action(request, setup_page.run_rebuild_action, action="rebuild")
 
     @router.get("/setup/run/extract")
     def setup_extract_preview(request: Request):
@@ -163,9 +233,16 @@ def setup_router(state, render, load, messages: dict[str, tuple[str, str]]) -> A
         try:
             preview = setup_page.preview_extract(cfg)
             error = None
+            error_fixes: list[setup_page.FixAction] = []
         except UserError as exc:
             preview = None
-            error = setup_page.redact_message(state.ctx, cfg, str(exc))
+            error, error_fixes = setup_page.explain_error(
+                state.ctx,
+                cfg,
+                str(exc),
+                action="extract",
+                is_fixtures=(state.mode == "fixtures"),
+            )
         headers, enhance_sri = _script_props(request, 200)
         return render(
             "setup_extract.html",
@@ -177,6 +254,7 @@ def setup_router(state, render, load, messages: dict[str, tuple[str, str]]) -> A
             preview=preview,
             has_gemini_key=has_key,
             error=error,
+            error_fixes=error_fixes,
             nav=build_nav_context(state, request, cfg),
         )
 
@@ -193,7 +271,7 @@ def setup_router(state, render, load, messages: dict[str, tuple[str, str]]) -> A
             limit = setup_page.parse_batch_limit(batch_limit)
             return setup_page.run_extract_action(s, c, text_as_note=local_note, file_type=file_type, batch_limit=limit)
 
-        return _run_action(request, _do)
+        return _run_action(request, _do, action="extract")
 
     @router.post("/setup/run/backup")
     def setup_run_backup(request: Request, backup_dest: str = Form("")):
@@ -202,7 +280,9 @@ def setup_router(state, render, load, messages: dict[str, tuple[str, str]]) -> A
         return _run_action(
             request,
             lambda s, c: setup_page.run_backup_action(s, c, backup_dest),
+            action="backup",
             extra_labels=extra_labels,
+            active_section="backup",
         )
 
     @router.post("/setup/tasks/{action}")
@@ -232,13 +312,26 @@ def setup_router(state, render, load, messages: dict[str, tuple[str, str]]) -> A
         extra_labels = {cleaned_dest: "backup destination"} if action == "backup" and len(cleaned_dest) >= 3 else None
         redact = lambda text: setup_page.redact_message(state.ctx, cfg, text, extra_labels=extra_labels)
 
-        def _err(status_code: int, message: str):
+        def _err(status_code: int, message: str, fixes: list[setup_page.FixAction] | None = None):
             if wants_json:
-                return JSONResponse({"error": message}, status_code=status_code)
-            return _page(request, status_code, error=message)
+                payload: dict[str, object] = {"error": message}
+                if fixes:
+                    payload["fixes"] = [{"label": f.label, "href": f.href, "method": f.method} for f in fixes]
+                return JSONResponse(payload, status_code=status_code)
+            return _page(
+                request,
+                status_code,
+                error=message,
+                error_fixes=fixes,
+                active_section="backup" if action == "backup" else None,
+            )
 
         if not state.run_lock.acquire(blocking=False):
-            return _err(409, "Another setup task is already running. Wait a moment and try again.")
+            return _err(
+                409,
+                "Another setup task is already running. Wait a moment and try again.",
+                setup_page.suggest_fixes("already running", action=action, status_code=409),
+            )
 
         limit: int | None = None
         tr = None
@@ -264,6 +357,8 @@ def setup_router(state, render, load, messages: dict[str, tuple[str, str]]) -> A
                         "Start Diagnoser normally when you're ready to extract your own files."
                     )
                 tr = cli.make_transcriber() if needs_gemini else None
+                if isinstance(tr, transcribe.GeminiTranscriber) and tr._client is None and not keystore.has_gemini_key():
+                    raise UserError("no Gemini API key is stored; the owner runs `uv run diagnoser set-gemini-key` in their own terminal")
             elif action == "backup":
                 if getattr(state, "mode", "real") == "fixtures":
                     raise UserError(
@@ -274,14 +369,36 @@ def setup_router(state, render, load, messages: dict[str, tuple[str, str]]) -> A
                 dest_path = setup_page.validate_backup_dest(state.ctx, cfg, backup_dest)
         except GateRefused as exc:
             state.run_lock.release()
-            return _err(403, redact(str(exc)))
+            plain, fixes = setup_page.explain_error(
+                state.ctx,
+                cfg,
+                str(exc),
+                extra_labels=extra_labels,
+                action=action,
+                status_code=403,
+                is_fixtures=(state.mode == "fixtures"),
+            )
+            return _err(403, plain, fixes)
         except UserError as exc:
             state.run_lock.release()
-            return _err(422, redact(str(exc)))
+            plain, fixes = setup_page.explain_error(
+                state.ctx,
+                cfg,
+                str(exc),
+                extra_labels=extra_labels,
+                action=action,
+                status_code=422,
+                is_fixtures=(state.mode == "fixtures"),
+            )
+            return _err(422, plain, fixes)
         except Exception as exc:
             state.run_lock.release()
             state.log(exc)
-            return _err(500, f"That setup task couldn't finish. For details, look for the newest error file in {_logs_hint(state)}.")
+            return _err(
+                500,
+                f"That setup task couldn't finish. For details, look for the newest error file in {_logs_hint(state)}.",
+                [setup_page.FixAction("Back to Setup", "/setup")],
+            )
 
         unit, label = _TASK_LABELS[action]
         task = tasks.create_task(state, action, unit=unit, label=label)
@@ -318,9 +435,27 @@ def setup_router(state, render, load, messages: dict[str, tuple[str, str]]) -> A
                 msg = str(exc).strip() or "Cancelled."
                 tasks.finish_task(state, task.task_id, status="cancelled", summary=redact(msg))
             except GateRefused as exc:
-                tasks.finish_task(state, task.task_id, status="failed", error=redact(str(exc)))
+                plain, _fixes = setup_page.explain_error(
+                    state.ctx,
+                    cfg,
+                    str(exc),
+                    extra_labels=extra_labels,
+                    action=action,
+                    status_code=403,
+                    is_fixtures=(state.mode == "fixtures"),
+                )
+                tasks.finish_task(state, task.task_id, status="failed", error=plain)
             except UserError as exc:
-                tasks.finish_task(state, task.task_id, status="failed", error=redact(str(exc)))
+                plain, _fixes = setup_page.explain_error(
+                    state.ctx,
+                    cfg,
+                    str(exc),
+                    extra_labels=extra_labels,
+                    action=action,
+                    status_code=422,
+                    is_fixtures=(state.mode == "fixtures"),
+                )
+                tasks.finish_task(state, task.task_id, status="failed", error=plain)
             except Exception as exc:
                 state.log(exc)
                 tasks.finish_task(

@@ -13,7 +13,16 @@
   <p class="muted">Review what is ready before starting extraction. Nothing is sent until you confirm below.</p>
 </header>
 
-{% if error %}<p class="banner fail" role="alert">{{ error }}</p>{% endif %}
+{% if error %}
+<p class="banner fail" role="alert">{{ error }}</p>
+{% if error_fixes %}
+<div class="error-fixes">
+  {% for fix in error_fixes %}
+  <a href="{{ fix.href }}" class="btn-link secondary">{{ fix.label }}</a>
+  {% endfor %}
+</div>
+{% endif %}
+{% endif %}
 
 {% if preview %}
 <section aria-labelledby="extract-preview-heading">
@@ -38,10 +47,12 @@
   </table>
 
   {% if preview.uses_gemini_count %}
-  <p class="banner warn">
-    <strong>AI reader note:</strong> {{ preview.uses_gemini_count }} file(s) (PDFs, images, or text notes) will be sent to the Gemini API using your saved key.
+  <p class="banner {% if not has_gemini_key %}warn{% else %}calm{% endif %}">
+    <strong>AI reader note:</strong> {{ preview.uses_gemini_count }} file(s) (PDFs, images, or text notes) can use the Gemini API.
     {% if not has_gemini_key %}
-    Your AI reader key is not saved yet &mdash; <a href="/setup#gemini-key">add it on Setup</a> before extracting these files.
+    Your AI reader key is not saved yet &mdash; <a href="/setup#gemini-key">add it on Setup</a> before extracting PDFs or scans, or extract spreadsheets / local scrubbed notes below without a key.
+    {% else %}
+    Mapped spreadsheets and local scrubbed notes stay on this computer without calling Gemini.
     {% endif %}
   </p>
   {% endif %}
@@ -72,7 +83,7 @@
         <option value="pdf">PDFs &amp; scanned images only</option>
         <option value="csv">Mapped spreadsheets only</option>
       </select>
-      <span id="extract-file-type-hint" class="muted hint">Filter by file type if you want to extract notes or spreadsheets without waiting on PDFs.</span>
+      <span id="extract-file-type-hint" class="muted hint">Choose <strong>Mapped spreadsheets only</strong> or <strong>Markdown &amp; text notes only</strong> (with the local-note checkbox below) to run without Gemini; PDFs and scanned images always use the Gemini AI reader.</span>
     </div>
     <div class="form-group">
       <label for="extract-batch-limit">Batch size</label>
@@ -82,12 +93,15 @@
         <option value="5">5 files (test batch)</option>
         <option value="10">10 files</option>
       </select>
-      <span id="extract-batch-limit-hint" class="muted hint">Run a small test batch first or process all matching files.</span>
+      <span id="extract-batch-limit-hint" class="muted hint">Start with a 3- or 5-file test batch to check how results look on Review before extracting everything.</span>
     </div>
     {% if preview.ready_text %}
-    <div class="form-group checkbox-row">
-      <input type="checkbox" id="extract-text-as-note" name="text_as_note" value="1"{% if not has_gemini_key %} checked{% endif %}>
-      <label for="extract-text-as-note">Store Markdown and text files locally as scrubbed notes (no Gemini AI call; no automatic lab-row extraction)</label>
+    <div class="form-group">
+      <div class="checkbox-row">
+        <input type="checkbox" id="extract-text-as-note" name="text_as_note" value="1"{% if not has_gemini_key %} checked{% endif %}>
+        <label for="extract-text-as-note">Store Markdown and text files locally as scrubbed notes (no Gemini AI call; no automatic lab-row extraction)</label>
+      </div>
+      <span id="extract-text-as-note-hint" class="muted hint">Checked: scrubs your privacy list and saves each note locally without calling Gemini. Unchecked: sends masked numbered lines to Gemini to extract structured lab rows, conditions, and medications for Review.</span>
     </div>
     {% endif %}
     <div class="setup-btn-row">
