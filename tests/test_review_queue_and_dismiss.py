@@ -217,7 +217,6 @@ def test_dismiss_marks_skipped_appends_event_keeps_raw_and_blocks_load(fx):
     assert st["dismissed_machine"] == "desktop"
     assert "review" not in st
     assert st["dismissed_review"]  # kept for Restore
-    assert st["dismissed_from"] == "staged"
     assert "record" in st
     assert fx.files["letterhead"].read_bytes() == raw_bytes
     assert ("pa", doc) not in review.queue(fx.data_root)

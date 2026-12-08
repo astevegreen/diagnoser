@@ -230,6 +230,12 @@
         <button type="submit" class="secondary">Attach</button>
       </form>
       {% endif %}
+      {% if t.event_id %}
+      <form method="post" action="/issues/{{ profile }}" class="inline row-undo">
+        <input type="hidden" name="action" value="remove_checkin"><input type="hidden" name="checkin_id" value="{{ t.event_id }}">
+        <button type="submit" class="secondary" aria-label="Remove this check-in from {{ t.local_date or t.ts[:10] }}">Remove</button>
+      </form>
+      {% endif %}
     </li>
     {% endfor %}
   </ul>

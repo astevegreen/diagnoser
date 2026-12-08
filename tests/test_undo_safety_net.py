@@ -244,3 +244,25 @@ def test_a_waiting_checkin_restored_after_its_title_was_taken_joins_the_issue(fx
     book = issues.load(fx.data_root, "pa")
     assert book.unmatched == []
     assert [(x["event_id"], x["issue_id"]) for x in book.checkins] == [(ev_id, _issue_id(fx, "Right ankle"))]
+
+
+def test_a_restored_checkin_that_joins_an_issue_moves_its_red_flag_hit_there(fx, monkeypatch):
+    monkeypatch.setattr(redflags, "RULES", (redflags.Rule("r1", frozenset({"checkin"}), lambda ctx: True, "b"),))
+    ev_id = _phone_checkin(fx, "Right ankle")
+    assert [(h["event_id"], h["issue_id"]) for h in issues.load(fx.data_root, "pa").hits] == [(ev_id, None)]
+    issues.act(fx.data_root, "pa", {"action": "remove_checkin", "checkin_id": ev_id}, "desktop")
+    _issue(_client(fx), "Right ankle")
+    issues.act(fx.data_root, "pa", {"action": "restore_checkin", "checkin_id": ev_id}, "desktop")
+    iid = _issue_id(fx, "Right ankle")
+    assert [(h["event_id"], h["issue_id"]) for h in issues.load(fx.data_root, "pa").hits] == [(ev_id, iid)]
+
+
+def test_each_checkin_row_has_a_remove_button(fx):
+    c = _client(fx)
+    _issue(c)
+    issues.act(fx.data_root, "pa", {"action": "checkin", "issue_id": _issue_id(fx), "severity": "4"}, "desktop")
+    attached = issues.load(fx.data_root, "pa").checkins[0]["event_id"]
+    unnamed = _phone_checkin(fx, "")
+    page = c.get("/issues", params={"profile": "pa"}).text
+    for ev_id in (attached, unnamed):
+        assert f'name="action" value="remove_checkin"><input type="hidden" name="checkin_id" value="{ev_id}">' in page

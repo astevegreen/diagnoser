@@ -1000,7 +1000,6 @@ def dismiss(root: Path, profile: str, doc_id: str, machine: str, reason: str = "
         "status": "skipped",
         "dismissed_at": now,
         "dismissed_machine": machine,
-        "dismissed_from": staging.get("status") or "staged",
     }
     if "review" in staging:  # kept so Restore brings the draft back (`restore`)
         staging["dismissed_review"] = staging.pop("review")
@@ -1029,7 +1028,6 @@ def restore(root: Path, profile: str, doc_id: str, machine: str, now: str | None
     if verified_path(root, profile, doc_id).exists():
         raise UserError("this document is already verified")
     before = path.read_text(encoding="utf-8")
-    staging.pop("dismissed_from", None)
     staging["status"] = "staged"  # a reopened correction can't be dismissed (`dismiss`), so it was staged
     for k in ("dismissed_at", "dismissed_machine"):
         staging.pop(k, None)

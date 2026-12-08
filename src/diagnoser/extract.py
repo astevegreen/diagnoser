@@ -280,7 +280,6 @@ def stage(
     }
     staging.pop("dismissed_at", None)
     staging.pop("dismissed_machine", None)
-    staging.pop("dismissed_from", None)
     staging.pop("dismissed_review", None)
     left = scrub.survivors(json.dumps({k: v for k, v in staging.items() if k != "transcripts"}, ensure_ascii=False))
     if left:
