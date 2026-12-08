@@ -400,3 +400,8 @@ details.review-list > summary { font-weight: 600; }
   main, main.wide { max-width: none; padding: 0; }
   section, .dash-card { box-shadow: none; border-color: #bbb; break-inside: avoid; }
 }
+/* Setup's Add another person: a disclosure inside Profile settings. */
+details.add-person { margin-top: var(--space-4); border-top: 1px solid var(--line); padding-top: var(--space-3); }
+summary.setup-disclosure-summary > h3 { display: inline; margin: 0; font-size: 1rem; }
+.setup-fieldset.nested { margin: 0 0 var(--space-3); padding: var(--space-2) var(--space-3); }
+.setup-fieldset.nested legend { font-weight: 500; }
