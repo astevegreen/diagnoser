@@ -1,7 +1,11 @@
 """The Briefs page (PLAN §4.5): a profile's rendered briefs, newest first, and one of them page by page.
 
-Read only: `uv run diagnoser brief render` makes a brief, and this page shows
-what it saved in `exports/<profile>/<yyyy-mm-dd>-brief/`. A brief's pages are
+The page previews today's brief in the browser (`/briefs/<profile>/preview`), with
+a box per section to leave it out, and Save as PDF renders it as
+`uv run diagnoser brief render` does (Edge, then the cited pages appended), saved
+in `exports/<profile>/<yyyy-mm-dd>-brief/`. The preview is the brief's own page,
+served under `PREVIEW_CSP`: it has inline styles, and one script of ours (the Print
+button) checked by its hash. A brief's pages are
 drawn as images from its `brief.pdf`, so the page shows exactly what was
 printed and the strict policy stays as it is (`brief.html` has inline styles,
 which that policy refuses). The PDF itself opens from a link. The name and
@@ -10,17 +14,42 @@ date of birth are on it, as on every page of the owner's own here.
 
 from __future__ import annotations
 
+import base64
+import hashlib
 import re
+from datetime import date
+from functools import lru_cache
 from pathlib import Path
 
 from fastapi import APIRouter, Request
-from fastapi.responses import PlainTextResponse, Response
+from fastapi.responses import HTMLResponse, PlainTextResponse, RedirectResponse, Response
 
 from diagnoser import brief
+from diagnoser.errors import UserError
 from diagnoser.layout import DATE, PROFILE
 
 DPI = 130
 _FOLDER = re.compile(rf"({DATE})-{brief.KIND}")
+_HERE = Path(__file__).resolve().parent
+PREVIEW_PATH = re.compile(rf"/briefs/{PROFILE}/preview")
+PREVIEW_CSP = (
+    "default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; img-src 'self'; form-action 'self'; "
+    "frame-ancestors 'none'; base-uri 'none'"
+)
+
+
+@lru_cache(maxsize=1)
+def preview_js() -> tuple[bytes, str]:
+    body = (_HERE / "static" / "brief-preview.js").read_bytes()
+    return body, f"sha256-{base64.b64encode(hashlib.sha256(body).digest()).decode('ascii')}"
+
+
+def hidden_from(form_values: dict[str, list[str]]) -> tuple[str, ...]:
+    """The sections to leave out: the preview's toggles send the ticked ones as `show` (with `picked`), Save as PDF sends `hide`."""
+    if form_values.get("picked"):
+        shown = set(form_values.get("show", []))
+        return brief.hidden_sections(n for n in brief.SECTIONS if n not in shown)
+    return brief.hidden_sections(form_values.get("hide", []))
 
 
 def days(root: Path, profile: str) -> list[str]:
@@ -84,14 +113,63 @@ def router(state) -> APIRouter:
             profiles=tokens,
             profile=chosen,
             days=days(base, chosen) if base else [],
+            sections=[(n, brief.TITLES[n]) for n in brief.SECTIONS],
+            error=None,
             nav=build_nav_context(state, request, cfg, chosen),
         )
         if profile and profile in tokens:
             _set_profile_cookie(resp, profile)
         return resp
 
+    def tokens_of(cfg) -> list[str]:
+        return [t for t, _ in _profiles(cfg.data_root if cfg is not None and cfg.data_root else None)]
+
+    @r.get("/briefs/{profile}/preview")
+    def brief_preview(request: Request, profile: str):
+        cfg = _load(state)
+        if cfg is None or not cfg.data_root or profile not in tokens_of(cfg):
+            return missing()
+        q = request.query_params
+        hidden = hidden_from({k: q.getlist(k) for k in ("show", "hide", "picked")})
+        made = brief.current(cfg.data_root, state.ctx.cache_db, profile, hidden=hidden)  # a UserError is shown by the app's handler
+        html = brief.render_html(made, brief.identity(cfg.data_root, profile), preview={"script_sri": preview_js()[1]})
+        return HTMLResponse(html, headers={"Content-Security-Policy": PREVIEW_CSP})
+
+    @r.post("/briefs/{profile}/render")
+    async def brief_render(request: Request, profile: str):
+        from starlette.concurrency import run_in_threadpool
+
+        cfg = _load(state)
+        if cfg is None or not cfg.data_root or profile not in tokens_of(cfg):
+            return missing()
+        form = await request.form()
+        hidden = hidden_from({k: [v for v in form.getlist(k) if isinstance(v, str)] for k in ("show", "hide", "picked")})
+        today = date.today().isoformat()  # one day for the folder and the redirect, even across midnight
+
+        def failed(why: str):
+            return _render(
+                "briefs.html",
+                422,
+                mode=state.mode,
+                profiles=tokens_of(cfg),
+                profile=profile,
+                days=days(cfg.data_root, profile),
+                sections=[(n, brief.TITLES[n]) for n in brief.SECTIONS],
+                error=f"The brief couldn't be saved: {why}",
+                nav=build_nav_context(state, request, cfg, profile),
+            )
+
+        try:
+            await run_in_threadpool(brief.render, cfg, state.ctx.cache_db, profile, today, None, hidden)
+        except UserError as exc:
+            return failed(f"{exc}.")
+        except OSError as exc:
+            state.log(exc)
+            return failed("a file couldn't be written. Try again.")
+        return RedirectResponse(f"/briefs/{profile}/{today}?saved=1", status_code=303)
+
     @r.get("/briefs/{profile}/{day}")
-    async def brief_page(request: Request, profile: str, day: str):
+    async def brief_page(request: Request, profile: str, day: str, saved: str = ""):
         cfg = _load(state)
         base = cfg.data_root if cfg is not None and cfg.data_root else None
         path = pdf_path(base, profile, day) if base else None
@@ -103,6 +181,7 @@ def router(state) -> APIRouter:
             profile=profile,
             day=day,
             pages=page_count(path),
+            saved=saved == "1",
             nav=build_nav_context(state, request, cfg, profile),
         )
 
@@ -114,7 +193,7 @@ def router(state) -> APIRouter:
         return Response(png, media_type="image/png") if png else missing()
 
     @r.get("/briefs/{profile}/{day}/brief.pdf")
-    async def brief_file(profile: str, day: str):
+    async def brief_file(profile: str, day: str, download: str = ""):
         base = root()
         path = pdf_path(base, profile, day) if base else None
         try:
@@ -123,6 +202,11 @@ def router(state) -> APIRouter:
             data = None
         if not data:
             return missing()
-        return Response(data, media_type="application/pdf", headers={"Content-Disposition": f'inline; filename="{profile}-{day}-brief.pdf"'})
+        how = "attachment" if download == "1" else "inline"
+        return Response(data, media_type="application/pdf", headers={"Content-Disposition": f'{how}; filename="{profile}-{day}-brief.pdf"'})
+
+    @r.get("/static/brief-preview.js")
+    async def brief_preview_script():
+        return Response(preview_js()[0], media_type="text/javascript")
 
     return r
