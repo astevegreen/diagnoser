@@ -377,7 +377,14 @@ details.review-list > summary { font-weight: 600; }
   table { display: block; overflow-x: auto; max-width: 100%; }
   .profile-bar { width: 100%; }
   .site-header-top, .top-nav { padding-inline: var(--space-3); }
-  .nav-links a { padding: 6px 10px; }
+  /* Each nav group stays one row that scrolls sideways, so the header is short. */
+  .top-nav { gap: 2px; padding-bottom: var(--space-2); }
+  .nav-group { flex-wrap: nowrap; width: 100%; overflow-x: auto; scrollbar-width: thin; }
+  .nav-group-label { flex: 0 0 4.6rem; }
+  .nav-links { flex-wrap: nowrap; }
+  .nav-links a { padding: 6px 10px; white-space: nowrap; }
+  .profile-switcher { gap: 4px; }
+  .profile-switch-label { display: none; }
   button, a.btn-link { min-height: 36px; }
   form.inline button { min-height: 32px; }
   .setup-btn-row, .queue-actions, .error-fixes { gap: var(--space-2); }
