@@ -10,18 +10,40 @@
   <p>Profile:{% for p in profiles %} {% if p == profile %}<strong><code>{{ p }}</code></strong>{% else %}<a href="/briefs?profile={{ p }}"><code>{{ p }}</code></a>{% endif %}{% endfor %}</p>
   {% endif %}
 </header>
+{% if error %}<p class="banner fail" role="alert">{{ error }}</p>{% endif %}
+
+{% if profile %}
+<section id="make">
+  <h2>Today's brief</h2>
+  <p class="muted">See the one-page brief in your browser before you save it. Untick a section to leave it out of both the preview and the PDF.</p>
+  <form method="get" action="/briefs/{{ profile }}/preview" class="brief-sections">
+    <fieldset>
+      <legend>Sections</legend>
+      {% for name, title in sections %}
+      <label class="checkbox-row"><input type="checkbox" name="show" value="{{ name }}" checked> {{ title }}</label>
+      {% endfor %}
+    </fieldset>
+    <input type="hidden" name="picked" value="1">
+    <div class="setup-btn-row">
+      <button type="submit">Preview the brief</button>
+      <button type="submit" class="secondary" formmethod="post" formaction="/briefs/{{ profile }}/render">Save as PDF</button>
+    </div>
+    <p class="muted hint">Save as PDF prints the brief with Microsoft Edge, adds the cited pages after it, and keeps it in the list below. It can take a minute.</p>
+  </form>
+</section>
+{% endif %}
 
 <section id="briefs">
-  <h2>Rendered briefs</h2>
+  <h2>Saved briefs</h2>
   {% if days %}
   <p class="muted">Newest first. A brief shows what the records held on its day; a second one on the same day replaces the first.</p>
-  <ul>
-    {% for d in days %}<li><a href="/briefs/{{ profile }}/{{ d }}">{{ d }}</a></li>
+  <ul class="dash-list">
+    {% for d in days %}<li><a href="/briefs/{{ profile }}/{{ d }}">{{ d }}</a>
+      <span><a href="/briefs/{{ profile }}/{{ d }}/brief.pdf?download=1" download>Download PDF</a></span></li>
     {% endfor %}
   </ul>
   {% else %}
   <p class="muted">No briefs yet.</p>
   {% endif %}
-  {% if profile %}<p class="muted">Make one in a terminal: <code>uv run diagnoser brief render {{ profile }}</code></p>{% endif %}
 </section>
 {% endblock %}

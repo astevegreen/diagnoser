@@ -395,25 +395,39 @@ def _questions(draft: dict | None) -> dict:
     return _section([{"text": q} for q in draft["questions"]], None) | {"drafted": draft["drafted"]}
 
 
+def hidden_sections(values) -> tuple[str, ...]:
+    """The sections to leave out, from a form's `hide` values: known names only, in the brief's order."""
+    asked = {str(v) for v in (values or ())}
+    return tuple(name for name in SECTIONS if name in asked)
+
+
 def assemble(conn: sqlite3.Connection, profile: str, today: str | None = None, open_loops: OpenLoops | None = None,
              closed: set[tuple[str, int]] = frozenset(), questions: dict | None = None, limits: dict[str, int] | None = None,
-             open_reconciliation: int | None = None) -> dict:
+             open_reconciliation: int | None = None, hidden: tuple[str, ...] = ()) -> dict:
     """The brief's content for one profile, from the cache. `open_loops` is the hook for M5's scanner;
     `closed` names follow-ups closed in the event files since the last rebuild; `questions` is the latest draft;
-    `limits` replaces some of `LIMITS`."""
+    `limits` replaces some of `LIMITS`; `hidden` names sections the owner left out, which are neither printed nor cited."""
     limits = LIMITS | (limits or {})
     require_profile(conn, profile)
     today = today or date.today().isoformat()
+    hidden = hidden_sections(hidden)
     cites = _Cites()
+    unused = _Cites()  # a hidden section cites into this one, so its pages are neither labelled nor appended
+
+    def c(name: str) -> _Cites:
+        return unused if name in hidden else cites
+
     sections = {
         "issues": _issues(conn, profile, limits),
-        "labs": _labs(conn, profile, cites, limits),
+        "labs": _labs(conn, profile, c("labs"), limits),
         "medications": _medications(conn, profile, limits, open_reconciliation),
-        "allergies": _allergies(conn, profile, cites, limits),
+        "allergies": _allergies(conn, profile, c("allergies"), limits),
         "possibilities": _section([], None, placeholder=True),  # M3: hypotheses marked "considering"
         "questions": _questions(questions),
-        "open_loops": _open_loops(conn, profile, today, closed, cites, open_loops, limits),
+        "open_loops": _open_loops(conn, profile, today, closed, c("open_loops"), open_loops, limits),
     }
+    for name in hidden:  # left out: no rows, so `brief.json` holds no labels pointing at pages that weren't appended
+        sections[name] = _emptied(sections[name]) | {"hidden": True}
     return {
         "kind": KIND,
         "profile": profile,
@@ -421,8 +435,19 @@ def assemble(conn: sqlite3.Connection, profile: str, today: str | None = None, o
         "order": list(SECTIONS),
         "titles": dict(TITLES),
         "sections": sections,
+        "hidden": list(hidden),
         "cited": cites.cited(),
     }
+
+
+def _emptied(section: dict) -> dict:
+    """The section with the same keys and no rows, its nested sections (allergies' negatives) too."""
+    out = {k: (_emptied(v) if isinstance(v, dict) and "rows" in v else v) for k, v in section.items()}
+    if "rows" in out:
+        out["rows"] = []
+    if "more" in out:
+        out["more"] = 0
+    return out
 
 
 def counts(brief: dict) -> dict[str, int]:
@@ -470,9 +495,13 @@ def identity(root: Path, profile: str) -> dict[str, str]:
     return out
 
 
-def render_html(brief: dict, who: dict[str, str] | None = None, size: float = FITS[0][0]) -> str:
-    """The page, in type of `size` points. `who` (from `identity`) fills the name and date of birth; without it they are blank lines."""
-    return _env().get_template("brief.html").render(brief=brief, s=brief["sections"], who=who or {}, size=size)
+def render_html(brief: dict, who: dict[str, str] | None = None, size: float = FITS[0][0], preview: dict | None = None) -> str:
+    """The page, in type of `size` points. `who` (from `identity`) fills the name and date of birth; without it they are blank lines.
+
+    `preview` (the page's Briefs preview) adds a toolbar that never prints, and drops the file's own policy for the page's."""
+    return _env().get_template("brief.html").render(
+        brief=brief, s=brief["sections"], who=who or {}, size=size, hidden=brief.get("hidden", []), preview=preview,
+    )
 
 
 def find_edge() -> Path | None:
@@ -732,7 +761,7 @@ def export_dir(root: Path, profile: str, day: str) -> Path:
 
 
 def current(root: Path, cache_db: Path, profile: str, today: str | None = None, open_loops: OpenLoops | None = None,
-            limits: dict[str, int] | None = None) -> dict:
+            limits: dict[str, int] | None = None, hidden: tuple[str, ...] = ()) -> dict:
     """The brief assembled now: the cache, the closures in the event files and the newest drafted questions.
 
     Refuses while the cache lacks an entry `evidence.WATCHED` covers, so a medication changed a minute ago is never
@@ -753,7 +782,7 @@ def current(root: Path, cache_db: Path, profile: str, today: str | None = None, 
         evidence.check_current(conn, root, pid, profile)
         closed = followups.closed_in_files(root, profile, conn)
         open_rec = len(reconcile.open_rows_conn(conn, root, profile))
-        return assemble(conn, profile, today, open_loops, closed, brief_agent.latest(root, profile, today), limits, open_rec)
+        return assemble(conn, profile, today, open_loops, closed, brief_agent.latest(root, profile, today), limits, open_rec, hidden)
     finally:
         conn.close()
 
@@ -771,15 +800,16 @@ def _printed(html_path: Path) -> bytes:
             pass  # a browser still holds it; our own `*.tmp` leftovers warn and are cleaned up (PLAN §4.4)
 
 
-def render(cfg, cache_db: Path, profile: str, today: str | None = None, open_loops: OpenLoops | None = None) -> tuple[Path, dict[str, int]]:
-    """Assemble, render and save the brief with its appendix. Returns the PDF's path and counts."""
+def render(cfg, cache_db: Path, profile: str, today: str | None = None, open_loops: OpenLoops | None = None,
+           hidden: tuple[str, ...] = ()) -> tuple[Path, dict[str, int]]:
+    """Assemble, render and save the brief with its appendix, less the `hidden` sections. Returns the PDF's path and counts."""
     from diagnoser.pdflib import pymupdf
 
     today = today or date.today().isoformat()
     folder = export_dir(cfg.data_root, profile, today)
     who = identity(cfg.data_root, profile)  # into the HTML only: brief.json stays without it
     for size, limits in FITS:
-        brief = current(cfg.data_root, cache_db, profile, today, open_loops, limits)
+        brief = current(cfg.data_root, cache_db, profile, today, open_loops, limits, hidden)
         folder.mkdir(parents=True, exist_ok=True)
         atomic_write_text(folder / INPUT, json.dumps(brief, indent=2, sort_keys=True, ensure_ascii=False) + "\n")
         atomic_write_text(folder / HTML, render_html(brief, who, size))
