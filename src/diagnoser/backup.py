@@ -35,6 +35,7 @@ from diagnoser.config import Context, MachineConfig
 from diagnoser.errors import UserError
 from diagnoser.layout import BACKED_UP, check_layout, iter_files
 from diagnoser.paths import atomic_write_text, is_excluded_path, is_within, tmp_name
+from diagnoser.serve.tasks import TaskCancelled
 
 STATUS_FILE = "backup_status.json"
 
@@ -196,7 +197,15 @@ def _members(cfg: MachineConfig) -> list[tuple[str, Path]]:
     return out
 
 
-def run_backup(ctx: Context, cfg: MachineConfig, dest: Path, say=_quiet) -> str:
+def run_backup(
+    ctx: Context,
+    cfg: MachineConfig,
+    dest: Path,
+    say=_quiet,
+    *,
+    on_progress=None,
+    cancel=None,
+) -> str:
     """Import, then archive. `say` prints the import's counts (the CLI passes its redacting printer)."""
     import pyrage
 
@@ -214,7 +223,12 @@ def run_backup(ctx: Context, cfg: MachineConfig, dest: Path, say=_quiet) -> str:
         if is_within(dest, inside):
             raise UserError(f"the destination can't be inside {label}")
 
+    if cancel is not None and cancel.is_set():
+        raise TaskCancelled("Backup cancelled.")
+
     log = import_inbox(ctx, cfg, say)
+    if cancel is not None and cancel.is_set():
+        raise TaskCancelled("Backup cancelled.")
     rep = check_layout(cfg.data_root)
     if rep.import_candidates:
         why = f".local/logs/{log} and the page" if log else "the page"
@@ -226,11 +240,20 @@ def run_backup(ctx: Context, cfg: MachineConfig, dest: Path, say=_quiet) -> str:
         raise UserError(f"backup refused: the data root fails the allowed-names check ({rep.summary()}). Run `uv run diagnoser doctor`.")
 
     members = _members(cfg)
+    if cancel is not None and cancel.is_set():
+        raise TaskCancelled("Backup cancelled.")
+    if on_progress is not None:
+        on_progress(0, len(members))
+
     stem = f"diagnoser-backup-{date.today().isoformat()}-{cfg.machine_id}"
     target, n = dest / f"{stem}.tar.age", 2
     while target.exists():
         target, n = dest / f"{stem}-{n}.tar.age", n + 1
-    size = encrypt_stream(lambda out: write_tar(out, members, cfg.machine_id), target, recipients)
+    size = encrypt_stream(
+        lambda out: write_tar(out, members, cfg.machine_id, on_progress=on_progress, cancel=cancel),
+        target,
+        recipients,
+    )
     record_backup_status(ctx, cfg, len(members), size)
     return f"Wrote {target.name}: {len(members)} files, {size / 1_000_000:.1f} MB, encrypted to {len(recipients)} key(s)."
 
@@ -248,11 +271,21 @@ class _Hashing:
         return data
 
 
-def write_tar(out, members: list[tuple[str, Path]], machine_id: str) -> None:
+def write_tar(
+    out,
+    members: list[tuple[str, Path]],
+    machine_id: str,
+    *,
+    on_progress=None,
+    cancel=None,
+) -> None:
     """The archive as a tar stream into `out`, each file read in chunks; the manifest goes last."""
     manifest = {"format": 1, "created": date.today().isoformat(), "machine": machine_id, "files": []}
+    total = len(members)
     with tarfile.open(fileobj=out, mode="w|", format=tarfile.PAX_FORMAT) as tar:
-        for arcname, path in members:
+        for idx, (arcname, path) in enumerate(members, start=1):
+            if cancel is not None and cancel.is_set():
+                raise TaskCancelled("Backup cancelled.")
             with open(path, "rb") as fh:
                 st = os.fstat(fh.fileno())
                 info = tarfile.TarInfo(arcname)
@@ -260,6 +293,10 @@ def write_tar(out, members: list[tuple[str, Path]], machine_id: str) -> None:
                 src = _Hashing(fh)
                 tar.addfile(info, src)
             manifest["files"].append({"name": arcname, "size": st.st_size, "sha256": src.sha.hexdigest()})
+            if on_progress is not None:
+                on_progress(idx, total)
+        if cancel is not None and cancel.is_set():
+            raise TaskCancelled("Backup cancelled.")
         mbytes = json.dumps(manifest, indent=1, ensure_ascii=False).encode("utf-8")
         info = tarfile.TarInfo("manifest.json")
         info.size = len(mbytes)

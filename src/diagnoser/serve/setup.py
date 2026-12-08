@@ -2,35 +2,57 @@
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Form, Request
-from fastapi.responses import RedirectResponse
+import threading
 
-from diagnoser import setup_page
+from fastapi import APIRouter, Form, Request
+from fastapi.responses import JSONResponse, RedirectResponse
+
+from diagnoser import cli, gates, setup_page
 from diagnoser.errors import GateRefused, UserError
+from diagnoser.serve import tasks
+
+_TASK_LABELS = {
+    "inventory": ("file", "Scan record folders"),
+    "extract": ("file", "Extract new files"),
+    "import": ("step", "Import inbox & Garmin"),
+    "backup": ("file", "Encrypted backup"),
+}
 
 
 def _logs_hint(state) -> str:
     return f"the demo log folder ({state.ctx.logs_dir})" if state.mode == "fixtures" else ("." + "local/logs")
 
 
+def _wants_json(request: Request) -> bool:
+    return "application/json" in (request.headers.get("accept") or "").lower()
+
+
 def setup_router(state, render, load, messages: dict[str, tuple[str, str]]) -> APIRouter:
-    from diagnoser.serve.app import build_nav_context
+    from diagnoser.serve.app import SCRIPT_CSP, _SCRIPT_PAGE_PATH, _enhance_integrity, build_nav_context
 
     router = APIRouter()
+
+    def _script_props(request: Request, status: int) -> tuple[dict[str, str] | None, str | None]:
+        if status in (200, 422) and _SCRIPT_PAGE_PATH.fullmatch(request.url.path) is not None:
+            return {"Content-Security-Policy": SCRIPT_CSP}, _enhance_integrity()
+        return None, None
 
     def _page(request: Request, status: int = 200, msg: str = "", error: str | None = None, notice: tuple[str, str] | None = None):
         model = setup_page.page_model(state)
         banner = notice if notice is not None else messages.get(msg)
+        headers, enhance_sri = _script_props(request, status)
         return render(
             "setup.html",
             status,
+            headers=headers,
+            enhance_sri=enhance_sri,
             message=banner,
             error=error,
             nav=build_nav_context(state, request, model.get("cfg")),
             **model,
         )
 
-    def _run_action(request: Request, action_fn):
+    def _run_action(request: Request, action_fn, *, extra_labels: dict[str, str] | None = None):
         cfg = load(state)
         if cfg is None or cfg.data_root is None:
             return RedirectResponse("/setup?msg=noconfig", status_code=303)
@@ -39,9 +61,9 @@ def setup_router(state, render, load, messages: dict[str, tuple[str, str]]) -> A
         try:
             summary = action_fn(state, cfg)
         except GateRefused as exc:
-            return _page(request, 403, error=setup_page.redact_message(state.ctx, cfg, str(exc)))
+            return _page(request, 403, error=setup_page.redact_message(state.ctx, cfg, str(exc), extra_labels=extra_labels))
         except UserError as exc:
-            return _page(request, 422, error=setup_page.redact_message(state.ctx, cfg, str(exc)))
+            return _page(request, 422, error=setup_page.redact_message(state.ctx, cfg, str(exc), extra_labels=extra_labels))
         except Exception as exc:
             state.log(exc)
             return _page(
@@ -51,7 +73,7 @@ def setup_router(state, render, load, messages: dict[str, tuple[str, str]]) -> A
             )
         finally:
             state.run_lock.release()
-        state.set_setup_notice("ok", setup_page.redact_message(state.ctx, cfg, summary))
+        state.set_setup_notice("ok", setup_page.redact_message(state.ctx, cfg, summary, extra_labels=extra_labels))
         return RedirectResponse("/setup", status_code=303)
 
     @router.get("/setup")
@@ -144,9 +166,12 @@ def setup_router(state, render, load, messages: dict[str, tuple[str, str]]) -> A
         except UserError as exc:
             preview = None
             error = setup_page.redact_message(state.ctx, cfg, str(exc))
+        headers, enhance_sri = _script_props(request, 200)
         return render(
             "setup_extract.html",
             200,
+            headers=headers,
+            enhance_sri=enhance_sri,
             mode=state.mode,
             cfg=cfg,
             preview=preview,
@@ -156,8 +181,227 @@ def setup_router(state, render, load, messages: dict[str, tuple[str, str]]) -> A
         )
 
     @router.post("/setup/run/extract")
-    def setup_run_extract(request: Request, text_as_note: str = Form("")):
+    def setup_run_extract(
+        request: Request,
+        text_as_note: str = Form(""),
+        file_type: str = Form("all"),
+        batch_limit: str = Form(""),
+    ):
         local_note = text_as_note == "1"
-        return _run_action(request, lambda s, c: setup_page.run_extract_action(s, c, text_as_note=local_note))
+
+        def _do(s, c):
+            limit = setup_page.parse_batch_limit(batch_limit)
+            return setup_page.run_extract_action(s, c, text_as_note=local_note, file_type=file_type, batch_limit=limit)
+
+        return _run_action(request, _do)
+
+    @router.post("/setup/run/backup")
+    def setup_run_backup(request: Request, backup_dest: str = Form("")):
+        cleaned = (backup_dest or "").strip()
+        extra_labels = {cleaned: "backup destination"} if len(cleaned) >= 3 else None
+        return _run_action(
+            request,
+            lambda s, c: setup_page.run_backup_action(s, c, backup_dest),
+            extra_labels=extra_labels,
+        )
+
+    @router.post("/setup/tasks/{action}")
+    async def setup_start_task(request: Request, action: str):
+        wants_json = _wants_json(request)
+        if action not in tasks.TASK_ACTIONS:
+            if wants_json:
+                return JSONResponse({"error": "Unknown task action."}, status_code=404)
+            return render("closed.html", 404, nav=build_nav_context(state, request, load(state)), title="Not found", text="Unknown setup task.")
+
+        form = await request.form()
+        file_type = str(form.get("file_type") or "all")
+        batch_limit_raw = str(form.get("batch_limit") or "")
+        text_as_note = str(form.get("text_as_note") or "") == "1"
+        backup_dest = str(form.get("backup_dest") or "")
+
+        cfg = load(state)
+        if cfg is None or cfg.data_root is None:
+            if wants_json:
+                return JSONResponse(
+                    {"error": "This machine has no config yet. Run `uv run diagnoser init <data root>` first."},
+                    status_code=422,
+                )
+            return RedirectResponse("/setup?msg=noconfig", status_code=303)
+
+        cleaned_dest = backup_dest.strip()
+        extra_labels = {cleaned_dest: "backup destination"} if action == "backup" and len(cleaned_dest) >= 3 else None
+        redact = lambda text: setup_page.redact_message(state.ctx, cfg, text, extra_labels=extra_labels)
+
+        def _err(status_code: int, message: str):
+            if wants_json:
+                return JSONResponse({"error": message}, status_code=status_code)
+            return _page(request, status_code, error=message)
+
+        if not state.run_lock.acquire(blocking=False):
+            return _err(409, "Another setup task is already running. Wait a moment and try again.")
+
+        limit: int | None = None
+        tr = None
+        dest_path = None
+        try:
+            if action == "inventory":
+                gates.check_encryption(state.ctx, cfg, what="Scan record folders")
+                if not cfg.raw_roots:
+                    raise UserError("No record folders are configured in your machine settings yet.")
+            elif action == "import":
+                gates.check_encryption(state.ctx, cfg, what="Import inbox files")
+            elif action == "extract":
+                gates.check_encryption(state.ctx, cfg, what="Extract new files")
+                limit = setup_page.parse_batch_limit(batch_limit_raw)
+                _doc_ids, preview = setup_page.select_extract_candidates(cfg, file_type=file_type, batch_limit=limit)
+                needs_gemini = preview.ready_pdf > 0 or (preview.ready_text > 0 and not text_as_note)
+                if getattr(state, "mode", "real") == "fixtures" and (
+                    needs_gemini
+                    or not setup_page.is_fixtures_extract_allowed(file_type, preview, text_as_note=text_as_note)
+                ):
+                    raise UserError(
+                        "Demo mode never calls the live Gemini API or reads your real password vault. "
+                        "Start Diagnoser normally when you're ready to extract your own files."
+                    )
+                tr = cli.make_transcriber() if needs_gemini else None
+            elif action == "backup":
+                if getattr(state, "mode", "real") == "fixtures":
+                    raise UserError(
+                        "Demo mode cannot write an encrypted backup to disk. "
+                        "Start Diagnoser normally when you're ready to back up your own records."
+                    )
+                gates.check_encryption(state.ctx, cfg, what="Run encrypted backup")
+                dest_path = setup_page.validate_backup_dest(state.ctx, cfg, backup_dest)
+        except GateRefused as exc:
+            state.run_lock.release()
+            return _err(403, redact(str(exc)))
+        except UserError as exc:
+            state.run_lock.release()
+            return _err(422, redact(str(exc)))
+        except Exception as exc:
+            state.run_lock.release()
+            state.log(exc)
+            return _err(500, f"That setup task couldn't finish. For details, look for the newest error file in {_logs_hint(state)}.")
+
+        unit, label = _TASK_LABELS[action]
+        task = tasks.create_task(state, action, unit=unit, label=label)
+
+        def _worker() -> None:
+            def _on_progress(done: int, total: int) -> None:
+                tasks.update_progress(state, task.task_id, done, total)
+
+            try:
+                if action == "inventory":
+                    summary = setup_page.run_inventory_action(state, cfg, on_progress=_on_progress, cancel=task.cancel_event)
+                elif action == "import":
+                    summary = setup_page.run_import_action(state, cfg, on_progress=_on_progress, cancel=task.cancel_event)
+                elif action == "extract":
+                    summary = setup_page.run_extract_action(
+                        state,
+                        cfg,
+                        tr,
+                        text_as_note=text_as_note,
+                        file_type=file_type,
+                        batch_limit=limit,
+                        on_progress=_on_progress,
+                        cancel=task.cancel_event,
+                    )
+                else:
+                    summary = setup_page.run_backup_action(
+                        state,
+                        cfg,
+                        str(dest_path),
+                        on_progress=_on_progress,
+                        cancel=task.cancel_event,
+                    )
+            except tasks.TaskCancelled as exc:
+                msg = str(exc).strip() or "Cancelled."
+                tasks.finish_task(state, task.task_id, status="cancelled", summary=redact(msg))
+            except GateRefused as exc:
+                tasks.finish_task(state, task.task_id, status="failed", error=redact(str(exc)))
+            except UserError as exc:
+                tasks.finish_task(state, task.task_id, status="failed", error=redact(str(exc)))
+            except Exception as exc:
+                state.log(exc)
+                tasks.finish_task(
+                    state,
+                    task.task_id,
+                    status="failed",
+                    error=f"That setup task couldn't finish. For details, look for the newest error file in {_logs_hint(state)}.",
+                )
+            else:
+                tasks.finish_task(state, task.task_id, status="completed", summary=redact(summary))
+            finally:
+                state.run_lock.release()
+
+        thread = threading.Thread(target=_worker, name=f"diagnoser-task-{action}", daemon=True)
+        try:
+            thread.start()
+        except Exception:
+            tasks.finish_task(state, task.task_id, status="failed", error="Could not start background task.")
+            state.run_lock.release()
+            raise
+
+        if wants_json:
+            return JSONResponse(
+                {
+                    "task_id": task.task_id,
+                    "status_url": f"/setup/tasks/{task.task_id}/status",
+                    "cancel_url": f"/setup/tasks/{task.task_id}/cancel",
+                },
+                status_code=202,
+            )
+        return RedirectResponse(f"/setup/tasks/{task.task_id}", status_code=303)
+
+    @router.get("/setup/tasks/{task_id}")
+    async def setup_task_page(request: Request, task_id: str):
+        cfg = load(state)
+        redact = lambda text: setup_page.redact_message(state.ctx, cfg, text)
+        snap = tasks.snapshot_task(state, task_id, redact)
+        if snap is None:
+            return render(
+                "closed.html",
+                404,
+                nav=build_nav_context(state, request, cfg),
+                title="Task not found",
+                text="That setup task wasn't found.",
+            )
+        headers, enhance_sri = _script_props(request, 200)
+        return render(
+            "setup_task.html",
+            200,
+            headers=headers,
+            enhance_sri=enhance_sri,
+            mode=state.mode,
+            task=snap,
+            nav=build_nav_context(state, request, cfg),
+        )
+
+    @router.get("/setup/tasks/{task_id}/status")
+    async def setup_task_status(task_id: str):
+        cfg = load(state)
+        redact = lambda text: setup_page.redact_message(state.ctx, cfg, text)
+        snap = tasks.snapshot_task(state, task_id, redact)
+        if snap is None:
+            return JSONResponse({"error": "Task not found."}, status_code=404)
+        return JSONResponse(snap)
+
+    @router.post("/setup/tasks/{task_id}/cancel")
+    async def setup_task_cancel(request: Request, task_id: str):
+        wants_json = _wants_json(request)
+        task = tasks.cancel_task(state, task_id)
+        if task is None:
+            if wants_json:
+                return JSONResponse({"error": "Task not found."}, status_code=404)
+            return render(
+                "closed.html",
+                404,
+                nav=build_nav_context(state, request, load(state)),
+                title="Task not found",
+                text="That setup task wasn't found.",
+            )
+        if wants_json:
+            return JSONResponse({"ok": True, "status": task.status})
+        return RedirectResponse(f"/setup/tasks/{task_id}", status_code=303)
 
     return router

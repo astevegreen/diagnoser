@@ -58,6 +58,7 @@ from diagnoser.pages import (
     source_kind,
 )
 from diagnoser.paths import atomic_write_text, is_excluded_path, is_within, nfc, rel_key
+from diagnoser.serve.tasks import TaskCancelled
 
 VERSION = 2
 
@@ -323,9 +324,11 @@ def _check_roots(cfg: MachineConfig) -> None:
             )
 
 
-def scan(cfg: MachineConfig, *, classify: bool = True) -> ScanReport:
+def scan(cfg: MachineConfig, *, classify: bool = True, on_progress=None, cancel=None) -> ScanReport:
     """Walk this machine's raw roots and return the merged inventory (not yet written)."""
     _check_roots(cfg)
+    if cancel is not None and cancel.is_set():
+        raise TaskCancelled("Inventory scan cancelled.")
     root = cfg.data_root
     inv_path = root / "private" / "inventory.json"
     old = Inventory.load_or_empty(inv_path)
@@ -337,21 +340,35 @@ def scan(cfg: MachineConfig, *, classify: bool = True) -> ScanReport:
         base = cfg.raw_roots.get(loc[0])
         return base is not None and is_excluded(base / loc[1], cfg.exclude, cfg.exclude_patterns, rel=loc[1])
 
-    found: dict[str, list[Hit]] = {}
+    candidates: list[tuple[str, str, Path]] = []
     for token, base in sorted(cfg.raw_roots.items()):
         if not base.is_dir():
             rep.unavailable.append(token)
             continue
         rep.scanned.append(token)
         for rel, path in _walk(base, token, rep, exclude=cfg.exclude, exclude_patterns=cfg.exclude_patterns):
-            try:
-                sha = sha256_file(path)
-                size = path.stat().st_size
-            except OSError:
-                rep.unreadable_files.append((token, rel))
-                continue
+            if cancel is not None and cancel.is_set():
+                raise TaskCancelled("Inventory scan cancelled.")
+            candidates.append((token, rel, path))
+
+    total = len(candidates)
+    if on_progress is not None:
+        on_progress(0, total)
+
+    found: dict[str, list[Hit]] = {}
+    for idx, (token, rel, path) in enumerate(candidates, start=1):
+        if cancel is not None and cancel.is_set():
+            raise TaskCancelled("Inventory scan cancelled.")
+        try:
+            sha = sha256_file(path)
+            size = path.stat().st_size
+        except OSError:
+            rep.unreadable_files.append((token, rel))
+        else:
             rep.files += 1
             found.setdefault(sha, []).append(Hit(token, rel_key(rel), path, size))
+        if on_progress is not None:
+            on_progress(idx, total)
 
     scanned = set(rep.scanned)
     entries: dict[str, Entry] = {}
@@ -408,6 +425,8 @@ def scan(cfg: MachineConfig, *, classify: bool = True) -> ScanReport:
 
     if classify:
         for doc_id, hits in sorted(hits_by_doc.items()):
+            if cancel is not None and cancel.is_set():
+                raise TaskCancelled("Inventory scan cancelled.")
             e = entries[doc_id]
             if e.kind is not None and e.classifier == CLASSIFIER_VERSION:
                 continue

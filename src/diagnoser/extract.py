@@ -90,6 +90,7 @@ class ExtractReport:
     checks: dict[str, int] = field(default_factory=dict)
     skipped: dict[str, int] = field(default_factory=dict)  # reason -> count
     problems: list[str] = field(default_factory=list)  # doc_id: reason, for the log
+    cancelled: bool = False
 
     def skip(self, doc_id: str, reason: str) -> None:
         self.skipped[reason] = self.skipped.get(reason, 0) + 1
@@ -453,8 +454,32 @@ def make_engine():
     return ocr.RapidOCREngine()
 
 
+def _matches_file_types(entry, file_types) -> bool:
+    wanted = {str(t).strip().lower() for t in file_types if str(t).strip()}
+    if not wanted or "all" in wanted:
+        return True
+    sk = entry.source_kind
+    if ("pdf" in wanted or "image" in wanted) and sk in EXTRACTABLE:
+        return True
+    if "text" in wanted and sk == TEXT:
+        return True
+    if ("csv" in wanted or "tabular" in wanted) and sk == TABULAR:
+        return True
+    return sk in wanted
+
+
 def run_extract(
-    cfg, transcriber: Transcriber | None, doc_ids: list[str] | None = None, on_error=None, engine=None, *, text_as_note: bool = False
+    cfg,
+    transcriber: Transcriber | None,
+    doc_ids: list[str] | None = None,
+    on_error=None,
+    engine=None,
+    *,
+    text_as_note: bool = False,
+    file_types=None,
+    limit: int | None = None,
+    on_progress=None,
+    cancel=None,
 ) -> ExtractReport:
     """Extract the given documents (again, if already staged), or every inventoried one not yet staged or verified.
 
@@ -468,57 +493,82 @@ def run_extract(
     owners = root_owners(root)
     scrub = Scrubber.from_identities(root / "private" / "identities.json")
     masker = textdoc.Masker.from_identities(root / "private" / "identities.json")
-    wanted = doc_ids if doc_ids else sorted(inv.entries)
-    for doc_id in wanted:
+    wanted = list(doc_ids) if doc_ids is not None else sorted(inv.entries)
+    if doc_ids is None and (file_types is not None or limit is not None):
+        ready = []
+        for d in wanted:
+            entry = inv.entries.get(d)
+            if (
+                entry is None
+                or entry.missing
+                or entry.problem
+                or not entry.is_document
+                or entry.source_kind not in (*EXTRACTABLE, TEXT, TABULAR)
+                or any((root / "verified").glob(f"*/{d}.json"))
+                or is_staged(root, d)
+            ):
+                continue
+            ready.append(d)
+        wanted = ready
+    if file_types is not None:
+        wanted = [d for d in wanted if (e := inv.entries.get(d)) is not None and _matches_file_types(e, file_types)]
+    if limit is not None:
+        if limit < 0:
+            raise UserError("Extract batch limit must be positive.")
+        wanted = wanted[:limit]
+
+    total = len(wanted)
+    if on_progress is not None:
+        on_progress(0, total)
+
+    for idx, doc_id in enumerate(wanted):
+        if cancel is not None and cancel.is_set():
+            rep.cancelled = True
+            break
         entry = inv.entries.get(doc_id)
         if entry is None:
             rep.skip(doc_id, "not in the inventory")
-            continue
-        if any((root / "verified").glob(f"*/{doc_id}.json")):
+        elif any((root / "verified").glob(f"*/{doc_id}.json")):
             rep.skip(doc_id, "already verified")
-            continue
-        if not doc_ids and is_staged(root, doc_id):
+        elif not doc_ids and is_staged(root, doc_id):
             rep.skip(doc_id, "already staged; name it to extract again")
-            continue
-        if entry.missing or entry.problem or not entry.is_document:
+        elif entry.missing or entry.problem or not entry.is_document:
             rep.skip(doc_id, "not a readable document")
-            continue
-        if entry.source_kind not in (*EXTRACTABLE, TEXT, TABULAR):
+        elif entry.source_kind not in (*EXTRACTABLE, TEXT, TABULAR):
             rep.skip(doc_id, "every page is blank" if entry.source_kind == BLANK else "pages not classified; run the inventory again")
-            continue
-        profile = profile_of(entry, owners)
-        if profile is None:
+        elif (profile := profile_of(entry, owners)) is None:
             rep.skip(doc_id, "no profile yet; assign it on the page")
-            continue
-        base = cfg.raw_roots.get(entry.root)
-        path = locate(base, entry.path) if base else None
-        if path is None:
-            rep.skip(doc_id, "file not found; run the inventory again")
-            continue
-        if sha256_file(path) != entry.sha256:
-            rep.skip(doc_id, "file changed since the inventory; run the inventory again")
-            continue
-        try:
-            if entry.source_kind == TEXT:
-                if text_as_note:
-                    extract_text_as_note(path, entry, profile, root, scrub, rep)
-                else:
-                    if transcriber is None:
-                        raise UserError("a Gemini API key is needed to structure Markdown and text files (or use --text-as-note)")
-                    extract_text_document(path, entry, profile, root, transcriber, scrub, masker, rep)
-            elif entry.source_kind == TABULAR:
-                extract_tabular_document(path, entry, profile, root, scrub, rep)
+        else:
+            base = cfg.raw_roots.get(entry.root)
+            path = locate(base, entry.path) if base else None
+            if path is None:
+                rep.skip(doc_id, "file not found; run the inventory again")
+            elif sha256_file(path) != entry.sha256:
+                rep.skip(doc_id, "file changed since the inventory; run the inventory again")
             else:
-                if transcriber is None:
-                    raise UserError("a Gemini API key is needed for PDFs and scanned images")
-                extract_document(path, entry, profile, root, transcriber, scrub, engine, rep)
-        except UserError as exc:
-            rep.skip(doc_id, str(exc))
-        except AssertionError:  # the tests' network and client guards must stop the run
-            raise
-        except Exception as exc:  # an API, network or PDF failure skips this document, not the run
-            log = f", traceback in {on_error(exc)}" if on_error else ""
-            rep.skip(doc_id, f"failed ({type(exc).__name__}{log}); run it again by doc_id")
+                try:
+                    if entry.source_kind == TEXT:
+                        if text_as_note:
+                            extract_text_as_note(path, entry, profile, root, scrub, rep)
+                        else:
+                            if transcriber is None:
+                                raise UserError("a Gemini API key is needed to structure Markdown and text files (or use --text-as-note)")
+                            extract_text_document(path, entry, profile, root, transcriber, scrub, masker, rep)
+                    elif entry.source_kind == TABULAR:
+                        extract_tabular_document(path, entry, profile, root, scrub, rep)
+                    else:
+                        if transcriber is None:
+                            raise UserError("a Gemini API key is needed for PDFs and scanned images")
+                        extract_document(path, entry, profile, root, transcriber, scrub, engine, rep)
+                except UserError as exc:
+                    rep.skip(doc_id, str(exc))
+                except AssertionError:  # the tests' network and client guards must stop the run
+                    raise
+                except Exception as exc:  # an API, network or PDF failure skips this document, not the run
+                    log = f", traceback in {on_error(exc)}" if on_error else ""
+                    rep.skip(doc_id, f"failed ({type(exc).__name__}{log}); run it again by doc_id")
+        if on_progress is not None:
+            on_progress(idx + 1, total)
     return rep
 
 

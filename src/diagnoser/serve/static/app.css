@@ -263,3 +263,8 @@ main.dashboard-main { max-width: 1040px; }
 .forget-all-form { margin: 8px 0 12px; }
 .missing-folder-group { border-top: 1px solid var(--line); padding-top: 10px; margin-top: 10px; }
 .missing-folder-head { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 6px; }
+.task-live-region { margin-top: 10px; }
+.task-live-card { border: 1px solid var(--line); border-radius: 6px; padding: 10px 12px; background: var(--bg); }
+.task-progress-text { margin: 0 0 6px; }
+.task-progress-bar { width: 100%; height: 10px; accent-color: var(--accent); display: block; margin-bottom: 8px; }
+.task-cancel-form { margin: 8px 0; }

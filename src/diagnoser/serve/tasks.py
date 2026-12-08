@@ -1,0 +1,132 @@
+"""Background task state, progress tracking, and cooperative cancellation for `/setup`."""
+
+from __future__ import annotations
+
+import re
+import secrets
+import threading
+import time
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from typing import Any
+
+TASK_ID_RE = re.compile(r"^[0-9a-f]{16}$")
+TASK_ACTIONS = frozenset({"inventory", "extract", "import", "backup"})
+_MAX_RETAINED_TASKS = 50
+
+
+class TaskCancelled(Exception):
+    """Raised by a long-running setup action when the owner cancels it."""
+
+
+@dataclass
+class TaskState:
+    task_id: str
+    kind: str  # "inventory" | "extract" | "import" | "backup"
+    status: str = "running"  # "running" | "completed" | "cancelled" | "failed"
+    done: int = 0
+    total: int = 0
+    unit: str = "file"  # "file" | "step"
+    label: str = ""
+    summary: str = ""
+    error: str = ""
+    cancel_event: threading.Event = field(default_factory=threading.Event)
+    started_at: float = field(default_factory=time.monotonic)
+
+    def progress_text(self) -> str:
+        noun = "file" if self.unit == "file" else "step"
+        unit_word = noun if self.total == 1 else f"{noun}s"
+        return f"{self.done} of {self.total} {unit_word} done"
+
+    def to_dict(self, redact_fn: Callable[[str], str] | None = None) -> dict[str, Any]:
+        def _red(text: str) -> str:
+            return redact_fn(text) if (redact_fn is not None and text) else text
+
+        return {
+            "task_id": self.task_id,
+            "kind": self.kind,
+            "status": self.status,
+            "done": self.done,
+            "total": self.total,
+            "unit": self.unit,
+            "label": _red(self.label),
+            "progress_text": _red(self.progress_text()),
+            "message": _red(self.summary),
+            "error": _red(self.error),
+            "cancelling": self.status == "running" and self.cancel_event.is_set(),
+        }
+
+
+def create_task(state: Any, kind: str, *, unit: str = "file", label: str = "") -> TaskState:
+    """Create and register a new TaskState under `state._lock`."""
+    task = TaskState(
+        task_id=secrets.token_hex(8),
+        kind=kind,
+        unit=unit,
+        label=label,
+        started_at=state.clock(),
+    )
+    with state._lock:
+        if len(state.tasks) >= _MAX_RETAINED_TASKS:
+            finished = [tid for tid, t in state.tasks.items() if t.status != "running"]
+            for tid in finished[: len(state.tasks) - (_MAX_RETAINED_TASKS - 1)]:
+                del state.tasks[tid]
+        state.tasks[task.task_id] = task
+    state.touch()
+    return task
+
+
+def get_task(state: Any, task_id: str) -> TaskState | None:
+    if not TASK_ID_RE.fullmatch(task_id or ""):
+        return None
+    with state._lock:
+        return state.tasks.get(task_id)
+
+
+def update_progress(state: Any, task_id: str, done: int, total: int) -> None:
+    with state._lock:
+        task = state.tasks.get(task_id)
+        if task is not None:
+            task.done = max(0, int(done))
+            task.total = max(0, int(total))
+    state.touch()
+
+
+def finish_task(state: Any, task_id: str, *, status: str, summary: str = "", error: str = "") -> None:
+    with state._lock:
+        task = state.tasks.get(task_id)
+        if task is not None:
+            task.status = status
+            task.summary = summary
+            task.error = error
+            if status == "completed" and task.total > 0 and task.done < task.total:
+                task.done = task.total
+    state.touch()
+
+
+def cancel_task(state: Any, task_id: str) -> TaskState | None:
+    if not TASK_ID_RE.fullmatch(task_id or ""):
+        return None
+    with state._lock:
+        task = state.tasks.get(task_id)
+        if task is None:
+            return None
+        if task.status == "running":
+            task.cancel_event.set()
+        return task
+
+
+def snapshot_task(
+    state: Any,
+    task_id: str,
+    redact_fn: Callable[[str], str] | None = None,
+) -> dict[str, Any] | None:
+    if not TASK_ID_RE.fullmatch(task_id or ""):
+        return None
+    with state._lock:
+        task = state.tasks.get(task_id)
+        if task is None:
+            return None
+        snap = task.to_dict(redact_fn)
+    state.touch()
+    return snap

@@ -87,11 +87,220 @@
     input.dispatchEvent(new Event("input", { bubbles: true }));
   }
 
+  function makeBanner(level, text) {
+    var p = document.createElement("p");
+    p.className = "banner " + level;
+    p.setAttribute("role", level === "fail" ? "alert" : "status");
+    p.textContent = text;
+    return p;
+  }
+
+  function setFormButtonsDisabled(form, disabled) {
+    var buttons = form.querySelectorAll('button[type="submit"]');
+    for (var i = 0; i < buttons.length; i += 1) {
+      buttons[i].disabled = disabled;
+    }
+  }
+
+  function ensureLiveRegion(form) {
+    var anchor = form.closest(".setup-btn-row") || form;
+    var next = anchor.nextElementSibling;
+    if (next && next.classList.contains("task-live-region")) {
+      return next;
+    }
+    var region = document.createElement("div");
+    region.className = "task-live-region";
+    region.setAttribute("aria-live", "polite");
+    anchor.parentNode.insertBefore(region, anchor.nextSibling);
+    return region;
+  }
+
+  function pollTaskStatus(statusUrl, onUpdate) {
+    window.setTimeout(function () {
+      fetch(statusUrl, {
+        method: "GET",
+        headers: { Accept: "application/json" },
+        credentials: "same-origin",
+      })
+        .then(function (res) {
+          if (!res.ok) {
+            throw new Error("Status request failed.");
+          }
+          return res.json();
+        })
+        .then(function (st) {
+          var keepPolling = onUpdate(st);
+          if (keepPolling) {
+            pollTaskStatus(statusUrl, onUpdate);
+          }
+        })
+        .catch(function () {
+          onUpdate({
+            status: "failed",
+            error: "Lost connection while checking task progress.",
+          });
+        });
+    }, 600);
+  }
+
+  function handleAsyncTaskForm(form) {
+    var actionUrl = form.dataset.asyncTaskAction;
+    if (!actionUrl) {
+      return;
+    }
+    var region = ensureLiveRegion(form);
+    region.replaceChildren(makeBanner("warn", "Starting task\u2026"));
+    setFormButtonsDisabled(form, true);
+
+    var body = new URLSearchParams(new FormData(form));
+    fetch(actionUrl, {
+      method: "POST",
+      body: body,
+      headers: { Accept: "application/json" },
+      credentials: "same-origin",
+    })
+      .then(function (res) {
+        return res.json().then(function (data) {
+          return { ok: res.ok, data: data };
+        });
+      })
+      .then(function (resp) {
+        if (!resp.ok) {
+          region.replaceChildren(makeBanner("fail", (resp.data && resp.data.error) || "Could not start task."));
+          setFormButtonsDisabled(form, false);
+          return;
+        }
+        var info = resp.data;
+        var card = document.createElement("div");
+        card.className = "task-live-card";
+
+        var textEl = document.createElement("p");
+        textEl.className = "task-progress-text";
+        textEl.textContent = "0 of 0 files done";
+        card.appendChild(textEl);
+
+        var bar = document.createElement("progress");
+        bar.className = "task-progress-bar";
+        bar.value = 0;
+        bar.max = 1;
+        card.appendChild(bar);
+
+        var resultBox = document.createElement("div");
+        card.appendChild(resultBox);
+
+        var actions = document.createElement("div");
+        actions.className = "setup-btn-row";
+
+        var cancelBtn = document.createElement("button");
+        cancelBtn.type = "button";
+        cancelBtn.className = "secondary";
+        cancelBtn.textContent = "Cancel";
+        cancelBtn.addEventListener("click", function () {
+          cancelBtn.disabled = true;
+          resultBox.replaceChildren(makeBanner("warn", "Stopping after the current item finishes\u2026"));
+          fetch(info.cancel_url, {
+            method: "POST",
+            headers: { Accept: "application/json" },
+            credentials: "same-origin",
+          }).catch(function () {
+            cancelBtn.disabled = false;
+          });
+        });
+        actions.appendChild(cancelBtn);
+
+        var pageLink = document.createElement("a");
+        pageLink.href = "/setup/tasks/" + info.task_id;
+        pageLink.className = "muted";
+        pageLink.textContent = "Open status page";
+        actions.appendChild(pageLink);
+
+        card.appendChild(actions);
+        region.replaceChildren(card);
+
+        pollTaskStatus(info.status_url, function (st) {
+          if (st.progress_text) {
+            textEl.textContent = st.progress_text;
+          }
+          if (typeof st.total === "number" && st.total > 0) {
+            bar.max = st.total;
+            bar.value = typeof st.done === "number" ? st.done : 0;
+          }
+          if (st.status === "running") {
+            if (st.cancelling) {
+              cancelBtn.disabled = true;
+            }
+            return true;
+          }
+          if (cancelBtn.parentNode) {
+            cancelBtn.parentNode.removeChild(cancelBtn);
+          }
+          setFormButtonsDisabled(form, false);
+          if (st.status === "completed") {
+            resultBox.replaceChildren(makeBanner("ok", st.message || "Done."));
+          } else if (st.status === "cancelled") {
+            resultBox.replaceChildren(makeBanner("warn", st.message || "Cancelled."));
+          } else {
+            resultBox.replaceChildren(makeBanner("fail", st.error || "The task could not finish."));
+          }
+          return false;
+        });
+      })
+      .catch(function () {
+        region.replaceChildren(makeBanner("fail", "Could not start the task."));
+        setFormButtonsDisabled(form, false);
+      });
+  }
+
+  function initTaskPage() {
+    var card = document.querySelector('[data-task-status="running"][data-status-url]');
+    if (!card) {
+      return;
+    }
+    var statusUrl = card.dataset.statusUrl;
+    var textEl = document.getElementById("task-progress-text");
+    var bar = document.getElementById("task-progress-bar");
+    var resultBox = document.getElementById("task-result-region");
+    var cancelForm = card.querySelector("form[data-task-cancel-form]");
+
+    pollTaskStatus(statusUrl, function (st) {
+      if (textEl && st.progress_text) {
+        var strong = document.createElement("strong");
+        strong.textContent = st.progress_text;
+        textEl.replaceChildren(strong);
+      }
+      if (bar && typeof st.total === "number" && st.total > 0) {
+        bar.max = st.total;
+        bar.value = typeof st.done === "number" ? st.done : 0;
+      }
+      if (st.status === "running") {
+        if (st.cancelling && cancelForm) {
+          setFormButtonsDisabled(cancelForm, true);
+        }
+        return true;
+      }
+      card.dataset.taskStatus = st.status;
+      if (cancelForm && cancelForm.parentNode) {
+        cancelForm.parentNode.removeChild(cancelForm);
+      }
+      if (resultBox) {
+        if (st.status === "completed") {
+          resultBox.replaceChildren(makeBanner("ok", st.message || "Done."));
+        } else if (st.status === "cancelled") {
+          resultBox.replaceChildren(makeBanner("warn", st.message || "Cancelled."));
+        } else {
+          resultBox.replaceChildren(makeBanner("fail", st.error || "The task could not finish."));
+        }
+      }
+      return false;
+    });
+  }
+
   function init() {
     var sliders = document.querySelectorAll('input[type="range"][data-range-output]');
     for (var i = 0; i < sliders.length; i += 1) {
       syncRange(sliders[i], false);
     }
+    initTaskPage();
   }
 
   document.addEventListener("click", function (event) {
@@ -102,6 +311,33 @@
     var btn = target.closest("button[data-chip-target]");
     if (btn) {
       applyChip(btn);
+    }
+  });
+
+  document.addEventListener("submit", function (event) {
+    var form = event.target;
+    if (!form || typeof form.matches !== "function") {
+      return;
+    }
+    if (form.matches("form[data-async-task-action]")) {
+      event.preventDefault();
+      handleAsyncTaskForm(form);
+      return;
+    }
+    if (form.matches("form[data-task-cancel-form]")) {
+      event.preventDefault();
+      setFormButtonsDisabled(form, true);
+      var resultBox = document.getElementById("task-result-region");
+      if (resultBox) {
+        resultBox.replaceChildren(makeBanner("warn", "Stopping after the current item finishes\u2026"));
+      }
+      fetch(form.action, {
+        method: "POST",
+        headers: { Accept: "application/json" },
+        credentials: "same-origin",
+      }).catch(function () {
+        setFormButtonsDisabled(form, false);
+      });
     }
   });
 

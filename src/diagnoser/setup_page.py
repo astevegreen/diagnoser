@@ -17,6 +17,7 @@ from pathlib import Path, PurePosixPath
 from typing import Any
 
 from diagnoser import (
+    backup,
     cli,
     extract,
     fhir,
@@ -40,6 +41,7 @@ from diagnoser.config import ConfigError, Context, MachineConfig, validate_exclu
 from diagnoser.dates import normalize_compact_date, normalize_valid_compact_date
 from diagnoser.errors import UserError, log_exception, redact
 from diagnoser.paths import _canon, atomic_write_text, is_exclude_pattern, is_within, nfc
+from diagnoser.serve.tasks import TaskCancelled
 
 _PROFILE_RE = re.compile(layout.PROFILE)
 _DATE_RE = re.compile(r"\d{4}-\d{2}-\d{2}")
@@ -684,6 +686,7 @@ def page_model(state: Any) -> dict[str, Any]:
             "exclude_subfolders": [],
             "custom_excludes": "",
             "folder_summary": [],
+            "backup_status": None,
         }
 
     root = cfg.data_root
@@ -741,6 +744,7 @@ def page_model(state: Any) -> dict[str, Any]:
         "exclude_subfolders": subfolders,
         "custom_excludes": custom_excludes,
         "folder_summary": folder_rows,
+        "backup_status": backup.last_status(state.ctx),
     }
 
 
@@ -880,9 +884,18 @@ def save_gemini_key(state: Any, raw_key: str) -> str:
     return "gemini_key_saved"
 
 
-def redact_message(ctx: Context, cfg: MachineConfig | None, text: str) -> str:
+def redact_message(
+    ctx: Context,
+    cfg: MachineConfig | None,
+    text: str,
+    *,
+    extra_labels: dict[str, str] | None = None,
+) -> str:
     """Redact file paths, API keys, and listed personal identifiers from any message shown in HTML."""
-    out = redact(str(text or ""), ctx.path_labels(cfg))
+    labels = ctx.path_labels(cfg)
+    if extra_labels:
+        labels = {**labels, **extra_labels}
+    out = redact(str(text or ""), labels)
     out = _API_KEY_RE.sub("[redacted-key]", out)
     if cfg is not None and cfg.data_root is not None:
         id_path = cfg.data_root / "private" / "identities.json"
@@ -906,12 +919,44 @@ def _write_action_log(logs_dir: Path, prefix: str, text: str) -> None:
         pass
 
 
-def preview_extract(cfg: MachineConfig) -> ExtractPreview:
-    """Read-only preview of unextracted files ready for extraction, plus skipped/unmapped counts."""
+VALID_EXTRACT_TYPES = frozenset({"all", "pdf", "text", "csv"})
+
+
+def parse_batch_limit(raw: str | int | None) -> int | None:
+    if raw is None:
+        return None
+    if isinstance(raw, int):
+        if isinstance(raw, bool) or raw <= 0:
+            raise UserError("Batch limit must be a positive whole number.")
+        return raw
+    cleaned = str(raw).strip()
+    if not cleaned:
+        return None
+    try:
+        val = int(cleaned)
+    except ValueError:
+        raise UserError("Batch limit must be a positive whole number.") from None
+    if val <= 0:
+        raise UserError("Batch limit must be a positive whole number.")
+    return val
+
+
+def select_extract_candidates(
+    cfg: MachineConfig,
+    *,
+    file_type: str = "all",
+    batch_limit: int | None = None,
+) -> tuple[list[str] | None, ExtractPreview]:
+    """Select filtered/limited ready document IDs and compute the matching ExtractPreview."""
+    if file_type not in VALID_EXTRACT_TYPES:
+        raise UserError("Unknown extract file type filter.")
+    if batch_limit is not None and (isinstance(batch_limit, bool) or not isinstance(batch_limit, int) or batch_limit <= 0):
+        raise UserError("Batch limit must be a positive whole number.")
+
     root = cfg.data_root
     preview = ExtractPreview()
     if root is None:
-        return preview
+        return ([] if (file_type != "all" or batch_limit is not None) else None), preview
 
     inv = inventory.Inventory.load_or_empty(root / "private" / "inventory.json")
     owners = inventory.root_owners(root)
@@ -927,6 +972,7 @@ def preview_extract(cfg: MachineConfig) -> ExtractPreview:
     def _skip(reason: str) -> None:
         preview.skipped[reason] = preview.skipped.get(reason, 0) + 1
 
+    ready_items: list[tuple[str, str]] = []
     for doc_id, entry in sorted(inv.entries.items()):
         if any((root / "verified").glob(f"*/{doc_id}.json")) or extract.is_staged(root, doc_id):
             preview.already_done += 1
@@ -951,24 +997,74 @@ def preview_extract(cfg: MachineConfig) -> ExtractPreview:
             continue
         if entry.source_kind == pages.TEXT:
             preview.ready_text += 1
+            ready_items.append((doc_id, "text"))
         elif entry.source_kind == pages.TABULAR:
             ptables = [t for t in by_profile.get(prof, []) if t.layout == "labs"]
             if sum(1 for t in ptables if sources.matches_file(path, t)) == 1:
                 preview.ready_csv += 1
+                ready_items.append((doc_id, "csv"))
             else:
                 preview.unmapped_csv += 1
         else:
             preview.ready_pdf += 1
+            ready_items.append((doc_id, "pdf"))
 
+    if file_type == "all" and batch_limit is None:
+        return None, preview
+
+    filtered = [(doc_id, cat) for doc_id, cat in ready_items if file_type == "all" or cat == file_type]
+    if batch_limit is not None:
+        filtered = filtered[:batch_limit]
+
+    batch_preview = ExtractPreview(
+        ready_pdf=sum(1 for _, cat in filtered if cat == "pdf"),
+        ready_text=sum(1 for _, cat in filtered if cat == "text"),
+        ready_csv=sum(1 for _, cat in filtered if cat == "csv"),
+        unmapped_csv=preview.unmapped_csv,
+        already_done=preview.already_done,
+        web_assets=preview.web_assets,
+        skipped=dict(preview.skipped),
+    )
+    return [doc_id for doc_id, _ in filtered], batch_preview
+
+
+def preview_extract(cfg: MachineConfig) -> ExtractPreview:
+    """Read-only preview of unextracted files ready for extraction, plus skipped/unmapped counts."""
+    _, preview = select_extract_candidates(cfg)
     return preview
 
 
-def run_inventory_action(state: Any, cfg: MachineConfig) -> str:
+def validate_backup_dest(ctx: Context, cfg: MachineConfig, raw_dest: str) -> Path:
+    if not cfg.backup_recipients:
+        raise UserError("No backup key yet. Run `uv run diagnoser backup --new-key` in your own terminal first.")
+    cleaned = (raw_dest or "").strip()
+    if not cleaned:
+        raise UserError("Enter an existing destination folder on an external disk.")
+    dest = Path(cleaned)
+    if not dest.is_absolute() or not dest.is_dir():
+        raise UserError("Enter an existing absolute folder path on an external disk.")
+    for label, inside in (
+        ("the data root", cfg.data_root),
+        ("the repo", ctx.repo),
+        ("the app-data folder", ctx.app_data),
+        *((f"raw root {t}", p) for t, p in cfg.raw_roots.items()),
+    ):
+        if inside is not None and is_within(dest, inside):
+            raise UserError(f"The destination can't be inside {label}.")
+    return dest
+
+
+def run_inventory_action(state: Any, cfg: MachineConfig, *, on_progress=None, cancel=None) -> str:
     """Run inventory scan and return a plain-English counts-only summary."""
     gates.check_encryption(state.ctx, cfg, what="Scan record folders")
     if not cfg.raw_roots:
         raise UserError("No record folders are configured in your machine settings yet.")
-    rep = inventory.scan(cfg)
+    extra: dict[str, Any] = {}
+    if on_progress is not None:
+        extra["on_progress"] = on_progress
+    if cancel is not None:
+        extra["cancel"] = cancel
+    rep = inventory.scan(cfg, **extra)
     inventory.write(cfg, rep.inventory)
     _write_action_log(state.ctx.logs_dir, "inventory", inventory.details(rep))
 
@@ -980,16 +1076,39 @@ def run_inventory_action(state: Any, cfg: MachineConfig) -> str:
     return " ".join(parts)
 
 
-def run_import_action(state: Any, cfg: MachineConfig) -> str:
+def run_import_action(state: Any, cfg: MachineConfig, *, on_progress=None, cancel=None) -> str:
     """Run Garmin, FHIR, Genome, and phone imports and return plain-English counts."""
     gates.check_encryption(state.ctx, cfg, what="Import inbox files")
     root = cfg.data_root
     assert root is not None
+    total_steps = 4
+    if on_progress is not None:
+        on_progress(0, total_steps)
+
+    def _check_cancel(done_steps: int) -> None:
+        if cancel is not None and cancel.is_set():
+            raise TaskCancelled(f"Import cancelled after {done_steps} of {total_steps} step(s).")
+
+    _check_cancel(0)
     gm = garmin.run_import(root)
+    if on_progress is not None:
+        on_progress(1, total_steps)
+
+    _check_cancel(1)
     fh = fhir.run_import(root, cfg.machine_id)
+    if on_progress is not None:
+        on_progress(2, total_steps)
+
+    _check_cancel(2)
     ge = genome.run_import(root, cfg.genome_reports)
+    if on_progress is not None:
+        on_progress(3, total_steps)
+
+    _check_cancel(3)
     ph = phone.run_import(root, cfg.machine_id)
     phone.write_choices(root)
+    if on_progress is not None:
+        on_progress(4, total_steps)
 
     problems = fh.problems + gm.problems + ph.problems
     if problems:
@@ -1016,13 +1135,41 @@ def run_rebuild_action(state: Any, cfg: MachineConfig) -> str:
     )
 
 
-def run_extract_action(state: Any, cfg: MachineConfig, transcriber=None, *, text_as_note: bool = False) -> str:
-    """Extract all pending documents and return plain-English counts."""
+def is_fixtures_extract_allowed(
+    file_type: str,
+    preview: ExtractPreview,
+    *,
+    text_as_note: bool,
+) -> bool:
+    """In --fixtures mode, only explicitly local-only batches (CSVs, or text notes with text_as_note) are allowed."""
+    if file_type == "csv":
+        return preview.ready_pdf == 0 and preview.ready_text == 0
+    if text_as_note and file_type == "text":
+        return preview.ready_pdf == 0
+    if text_as_note and preview.ready_pdf == 0 and preview.ready_text > 0:
+        return True
+    return False
+
+
+def run_extract_action(
+    state: Any,
+    cfg: MachineConfig,
+    transcriber=None,
+    *,
+    text_as_note: bool = False,
+    file_type: str = "all",
+    batch_limit: int | None = None,
+    on_progress=None,
+    cancel=None,
+) -> str:
+    """Extract pending documents (optionally filtered/limited) and return plain-English counts."""
     gates.check_encryption(state.ctx, cfg, what="Extract new files")
-    preview = preview_extract(cfg)
+    doc_ids, preview = select_extract_candidates(cfg, file_type=file_type, batch_limit=batch_limit)
     needs_gemini = preview.ready_pdf > 0 or (preview.ready_text > 0 and not text_as_note)
     if transcriber is None:
-        if getattr(state, "mode", "real") == "fixtures" and not (text_as_note and preview.ready_pdf == 0 and preview.ready_text > 0):
+        if getattr(state, "mode", "real") == "fixtures" and (
+            needs_gemini or not is_fixtures_extract_allowed(file_type, preview, text_as_note=text_as_note)
+        ):
             raise UserError(
                 "Demo mode never calls the live Gemini API or reads your real password vault. "
                 "Start Diagnoser normally when you're ready to extract your own files."
@@ -1030,19 +1177,54 @@ def run_extract_action(state: Any, cfg: MachineConfig, transcriber=None, *, text
         tr = cli.make_transcriber() if needs_gemini else None
     else:
         tr = transcriber
-    extra = {"text_as_note": True} if text_as_note else {}
+    extra: dict[str, Any] = {}
+    if text_as_note:
+        extra["text_as_note"] = True
+    if on_progress is not None:
+        extra["on_progress"] = on_progress
+    if cancel is not None:
+        extra["cancel"] = cancel
     rep = extract.run_extract(
         cfg,
         tr,
-        None,
+        doc_ids,
         on_error=lambda exc: log_exception(state.ctx.logs_dir, exc),
         **extra,
     )
     if rep.problems:
         _write_action_log(state.ctx.logs_dir, "extract", "\n".join(rep.problems))
 
+    if getattr(rep, "cancelled", False):
+        raise TaskCancelled(
+            f"Extract cancelled after staging {rep.staged} file(s) ({rep.lab_rows} lab row(s))."
+        )
+
     skipped_count = sum(rep.skipped.values())
     msg = f"Extracted {rep.staged} file(s) ({rep.lab_rows} lab row(s)) ready for your review."
     if skipped_count:
         msg += f" {skipped_count} file(s) skipped."
     return msg
+
+
+def run_backup_action(
+    state: Any,
+    cfg: MachineConfig,
+    backup_dest: str,
+    *,
+    on_progress=None,
+    cancel=None,
+) -> str:
+    """Run encrypted backup to `backup_dest` and return plain-English summary."""
+    if getattr(state, "mode", "real") == "fixtures":
+        raise UserError(
+            "Demo mode cannot write an encrypted backup to disk. "
+            "Start Diagnoser normally when you're ready to back up your own records."
+        )
+    gates.check_encryption(state.ctx, cfg, what="Run encrypted backup")
+    dest = validate_backup_dest(state.ctx, cfg, backup_dest)
+    extra: dict[str, Any] = {}
+    if on_progress is not None:
+        extra["on_progress"] = on_progress
+    if cancel is not None:
+        extra["cancel"] = cancel
+    return backup.run_backup(state.ctx, cfg, dest, **extra)

@@ -60,9 +60,9 @@ def test_grouped_nav_renders_on_all_primary_routes_with_strict_csp(fx):
     for path, active_label in top_routes:
         r = c.get(path)
         assert r.status_code == 200, path
-        expected_csp = SCRIPT_CSP if path in ("/medications", "/issues") else CSP
+        expected_csp = SCRIPT_CSP if path in ("/medications", "/issues", "/setup") else CSP
         assert r.headers["content-security-policy"] == expected_csp, path
-        if path not in ("/medications", "/issues"):
+        if path not in ("/medications", "/issues", "/setup"):
             assert "<script" not in r.text.lower(), path
         for group in ("Home", "Records", "Health", "Settings"):
             assert f'<span class="nav-group-label">{group}</span>' in r.text, (path, group)

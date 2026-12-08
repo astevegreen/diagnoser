@@ -1,0 +1,39 @@
+{% extends "base.html" %}
+{% block title %}{{ task.label or "Setup Task" }} — Diagnoser{% endblock %}
+{% block scripts %}
+{% if task.status == "running" %}<noscript><meta http-equiv="refresh" content="2"></noscript>{% endif %}
+{% if enhance_sri %}<script src="/static/enhance.js" integrity="{{ enhance_sri }}" defer></script>{% endif %}
+{% endblock %}
+{% block body %}
+<header>
+  <p><a href="/setup">&larr; Back to Setup</a></p>
+  <h1>{{ task.label or "Setup task" }}</h1>
+  {% if mode == "fixtures" %}
+  <p class="banner fixtures">Synthetic fixtures: every name and number on this page is invented. No real data is open.</p>
+  {% endif %}
+</header>
+
+<section class="task-status-card" data-task-id="{{ task.task_id }}" data-task-status="{{ task.status }}" data-status-url="/setup/tasks/{{ task.task_id }}/status" aria-live="polite">
+  <p id="task-progress-text" class="task-progress-text"><strong>{{ task.progress_text }}</strong></p>
+  <progress id="task-progress-bar" class="task-progress-bar" value="{{ task.done }}" max="{{ task.total if task.total > 0 else 1 }}">{{ task.progress_text }}</progress>
+  <div id="task-result-region">
+    {% if task.status == "completed" %}
+    <p class="banner ok" role="status">{{ task.message or "Done." }}</p>
+    {% elif task.status == "cancelled" %}
+    <p class="banner warn" role="status">{{ task.message or "Cancelled." }}</p>
+    {% elif task.status == "failed" %}
+    <p class="banner fail" role="alert">{{ task.error or "The task could not finish." }}</p>
+    {% elif task.cancelling %}
+    <p class="banner warn" role="status">Stopping after the current item finishes&hellip;</p>
+    {% endif %}
+  </div>
+  {% if task.status == "running" %}
+  <form method="post" action="/setup/tasks/{{ task.task_id }}/cancel" data-task-cancel-form="1" class="task-cancel-form">
+    <div class="setup-btn-row">
+      <button type="submit" class="secondary"{% if task.cancelling %} disabled{% endif %}>Cancel</button>
+    </div>
+  </form>
+  {% endif %}
+  <p class="setup-actions"><a href="/setup">Return to Setup</a></p>
+</section>
+{% endblock %}

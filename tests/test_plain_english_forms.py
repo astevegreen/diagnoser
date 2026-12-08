@@ -87,8 +87,8 @@ def test_script_csp_is_scoped_only_to_medications_and_issues_200_and_422(fx):
     doc_id = sha256_file(fx.files["letterhead"])[:16]
     _, c = _client(fx)
 
-    # /medications and /issues GET 200 use SCRIPT_CSP + external enhance.js
-    for path in ("/medications", "/issues"):
+    # /medications, /issues, /setup, and /setup/run/extract GET 200 use SCRIPT_CSP + external enhance.js
+    for path in ("/medications", "/issues", "/setup", "/setup/run/extract"):
         r = c.get(path)
         assert r.status_code == 200
         assert r.headers["content-security-policy"] == SCRIPT_CSP
@@ -106,7 +106,7 @@ def test_script_csp_is_scoped_only_to_medications_and_issues_200_and_422(fx):
     _assert_only_enhance_script(r_iss_422.text)
 
     # All other HTML pages retain strict CSP (no script-src) and zero <script> tags
-    for other in ("/", "/setup", "/review", f"/review/pa/{doc_id}", "/trends", "/duplicates", "/mappings", "/sources", "/phone", "/briefs", "/possibilities", "/garmin"):
+    for other in ("/", "/review", f"/review/pa/{doc_id}", "/trends", "/duplicates", "/mappings", "/sources", "/phone", "/briefs", "/possibilities", "/garmin", "/inventory", "/spot-check"):
         r = c.get(other)
         assert r.status_code in (200, 303), (other, r.status_code)
         assert r.headers["content-security-policy"] == CSP, other
@@ -117,19 +117,19 @@ def test_script_csp_is_scoped_only_to_medications_and_issues_200_and_422(fx):
 def test_strict_csp_on_errors_and_spoofed_routes_even_on_script_paths(fx, monkeypatch):
     _, c = _client(fx)
 
-    # 421 Wrong host on /medications and /issues -> strict CSP
-    for path in ("/medications", "/issues"):
+    # 421 Wrong host on script-enabled pages -> strict CSP
+    for path in ("/medications", "/issues", "/setup", "/setup/run/extract"):
         r_host = c.get(path, headers={"Host": "evil.example"})
         assert r_host.status_code == 421 and r_host.headers["content-security-policy"] == CSP
 
-    # 403 Wrong origin on POST /medications/pa and POST /issues/pa -> strict CSP
-    for path in ("/medications/pa", "/issues/pa"):
+    # 403 Wrong origin on POST /medications/pa, /issues/pa, and /setup/tasks/inventory -> strict CSP
+    for path in ("/medications/pa", "/issues/pa", "/setup/tasks/inventory"):
         r_origin = c.post(path, data={"action": "add"})
         assert r_origin.status_code == 403 and r_origin.headers["content-security-policy"] == CSP
 
     # 403 missing session cookie in real mode -> strict CSP
     _, real_c = _client(fx, mode="real")
-    for path in ("/medications", "/issues"):
+    for path in ("/medications", "/issues", "/setup", "/setup/run/extract"):
         r_auth = real_c.get(path)
         assert r_auth.status_code == 403 and r_auth.headers["content-security-policy"] == CSP
 
