@@ -16,7 +16,7 @@ and skipped.
   too). The fields read from an activity:
   - `activityId`: number (or digit string), required;
   - `activityType`: the type key (`"running"`, `"cycling"`, `"lap_swimming"`, ...),
-    or an object with `typeKey`;
+    or an object with `typeKey`; a key not in `ACTIVITY_TYPES` is stored as `"other"`;
   - `startTimeGmt`: epoch milliseconds, UTC, required;
   - `startTimeLocal`: epoch milliseconds of the local wall-clock time, written
     as if it were UTC (when it is missing, the UTC time is used);
@@ -104,7 +104,36 @@ _HEALTH_STATUS = re.compile(r"(?:^|/)DI_CONNECT/DI-Connect-Wellness/[^/]*healthS
 _HRV_FILE = re.compile(r"(?:^|/)DI_CONNECT/DI-Connect-(?:Wellness|Metrics)/[^/]*hrv[^/]*\.json$", re.IGNORECASE)
 _LOAD_FILE = re.compile(r"(?:^|/)DI_CONNECT/DI-Connect-Metrics/[^/]*AcuteTrainingLoad[^/]*\.json$", re.IGNORECASE)
 _DI_CONNECT = re.compile(r"(?:^|/)DI_CONNECT/", re.IGNORECASE)
-_TYPE = re.compile(r"[a-z0-9_]{1,48}")
+# Garmin Connect's activity type keys. Anything else is stored as "other": an export may carry a custom or
+# misspelt key, and a name joined by underscores would slip past the scrubber, so only listed keys reach
+# the cache, `query` and `context`. Add a key here when the Garmin page shows a real one as "other".
+ACTIVITY_TYPES = frozenset({
+    # running
+    "running", "street_running", "track_running", "trail_running", "treadmill_running", "indoor_running",
+    "virtual_run", "ultra_run", "obstacle_run",
+    # cycling
+    "cycling", "road_biking", "mountain_biking", "gravel_cycling", "indoor_cycling", "virtual_ride", "e_bike_fitness",
+    "e_bike_mountain", "recumbent_cycling", "bmx", "cyclocross", "track_cycling", "hand_cycling", "indoor_hand_cycling",
+    # walking and hiking
+    "walking", "casual_walking", "speed_walking", "indoor_walking", "hiking", "rucking", "mountaineering",
+    # swimming
+    "swimming", "lap_swimming", "open_water_swimming",
+    # gym and fitness
+    "fitness_equipment", "strength_training", "cardio", "elliptical", "stair_climbing", "indoor_rowing",
+    "floor_climbing", "hiit", "yoga", "pilates", "breathwork", "indoor_climbing", "bouldering", "jump_rope",
+    "mobility",
+    # water
+    "rowing", "paddling", "stand_up_paddleboarding", "kayaking", "surfing", "kiteboarding", "windsurfing", "sailing",
+    "whitewater_rafting",
+    # winter
+    "resort_skiing", "resort_snowboarding", "backcountry_skiing", "backcountry_snowboarding", "cross_country_skiing",
+    "skate_skiing", "snowshoeing", "skating", "inline_skating",
+    # other sports
+    "golf", "tennis", "pickleball", "padel", "badminton", "squash", "table_tennis", "racquetball", "soccer",
+    "basketball", "volleyball", "rock_climbing", "boxing", "mixed_martial_arts", "dance", "disc_golf",
+    "horseback_riding", "hunting", "fishing", "multi_sport", "triathlon", "duathlon", "transition", "meditation",
+    "other", "unknown",
+})
 _DAY = re.compile(r"\d{4}-\d{2}-\d{2}")
 _TS_TEXT = re.compile(r"(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2}:\d{2})(?:\.\d+)?Z?")
 
@@ -251,8 +280,12 @@ def _activity_type(v) -> str:
         v = v.get("typeKey")
     if not isinstance(v, str) or not v.strip():
         return "unknown"
-    t = v.strip().lower().replace(" ", "_")
-    return t if _TYPE.fullmatch(t) else "other"
+    return allowed_type(v.strip().lower().replace(" ", "_"))
+
+
+def allowed_type(t: str) -> str:
+    """The key if Garmin lists it (ACTIVITY_TYPES), else "other"."""
+    return t if t in ACTIVITY_TYPES else "other"
 
 
 def parse_activity(a, secret: bytes) -> dict:
@@ -563,7 +596,7 @@ def load(conn: sqlite3.Connection, root: Path, ids: dict[str, int]) -> dict[str,
         conn.execute(
             "INSERT INTO garmin_activities (profile_id, activity_key, activity_type, start_utc, start_local, local_date, iso_week, "
             "duration_s, moving_s, distance_m, pace_s_per_km, training_load, source_file) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
-            (ids[profile], key, a["type"], a["start_utc"], a["start_local"], local.date().isoformat(), iso_week(local.date()),
+            (ids[profile], key, allowed_type(a["type"]), a["start_utc"], a["start_local"], local.date().isoformat(), iso_week(local.date()),
              a.get("duration_s"), a.get("moving_s"), a.get("distance_m"), pace(a.get("duration_s"), a.get("distance_m")),
              a.get("training_load"), f"{SOURCE}/{folder}"),
         )

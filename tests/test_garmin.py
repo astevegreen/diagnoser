@@ -269,6 +269,8 @@ def test_activity_type_and_timestamps_are_tolerant():
     assert (p["type"], p["start_utc"], p["start_local"]) == ("trail_running", "2026-12-21T12:00:00Z", "2026-12-21T13:00:00")
     a["activityType"] = "../weird type!"
     assert garmin.parse_activity(a, SECRET)["type"] == "other"
+    a["activityType"] = "Mine_Morning_Loop"  # short and well formed, but not a Garmin key: it could hold a name
+    assert garmin.parse_activity(a, SECRET)["type"] == "other"
     del a["activityType"]
     assert garmin.parse_activity(a, SECRET)["type"] == "unknown"
     del a["startTimeLocal"]  # no local time: the UTC one stands in
@@ -374,6 +376,20 @@ def test_an_import_for_an_unknown_profile_refuses_the_rebuild(fx):
     (fx.data_root / "imports" / "pa").rename(fx.data_root / "imports" / "pz")
     with pytest.raises(UserError, match="profile pz"):
         _cache(fx)
+
+
+def test_an_unlisted_type_in_an_older_extract_loads_as_other(fx):
+    """Extracts written before the allowlist kept any short key; the load applies the list again."""
+    _drop(fx)
+    garmin.run_import(fx.data_root, today=TODAY)
+    (folder,) = garmin.import_dirs(_base(fx))
+    path = folder / "garmin.json"
+    data = json.loads(path.read_text(encoding="utf-8"))
+    data["activities"][0]["type"] = "mine_morning_loop"
+    path.write_text(json.dumps(data), encoding="utf-8")
+    conn, _ = _cache(fx)
+    types = {t for (t,) in conn.execute("SELECT DISTINCT activity_type FROM garmin_activities")}
+    assert types == {"other", "running", "cycling"}
 
 
 def test_a_corrupt_extract_refuses_the_rebuild(fx):
