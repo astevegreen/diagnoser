@@ -160,6 +160,16 @@ def test_a_hidden_section_saves_no_rows(page):
     assert _assemble(fx)["sections"]["labs"]["rows"], "the demo history has labs to leave out"
 
 
+@pytest.mark.parametrize("name", brief.SECTIONS)
+def test_any_one_section_can_be_left_out_of_the_saved_pdf(page, monkeypatch, name):
+    fx, client = page
+    monkeypatch.setattr(brief, "html_to_pdf", _fake_pdf)
+    r = client.post("/briefs/pa/render", data={"hide": [name]}, headers=POST)
+    assert r.status_code == 303, r.text[:300]
+    saved = (fx.data_root / "exports" / "pa" / f"{date.today().isoformat()}-brief" / brief.HTML).read_text(encoding="utf-8")
+    assert _h2(name) not in saved
+
+
 def test_save_as_pdf_is_refused_on_an_unencrypted_portable_machine(page, monkeypatch):
     fx, client = page
     monkeypatch.setattr(brief, "html_to_pdf", _fake_pdf)

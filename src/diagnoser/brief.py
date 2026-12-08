@@ -427,7 +427,7 @@ def assemble(conn: sqlite3.Connection, profile: str, today: str | None = None, o
         "open_loops": _open_loops(conn, profile, today, closed, c("open_loops"), open_loops, limits),
     }
     for name in hidden:  # left out: no rows, so `brief.json` holds no labels pointing at pages that weren't appended
-        sections[name] = _section([], None) | {"hidden": True}
+        sections[name] = _emptied(sections[name]) | {"hidden": True}
     return {
         "kind": KIND,
         "profile": profile,
@@ -438,6 +438,16 @@ def assemble(conn: sqlite3.Connection, profile: str, today: str | None = None, o
         "hidden": list(hidden),
         "cited": cites.cited(),
     }
+
+
+def _emptied(section: dict) -> dict:
+    """The section with the same keys and no rows, its nested sections (allergies' negatives) too."""
+    out = {k: (_emptied(v) if isinstance(v, dict) and "rows" in v else v) for k, v in section.items()}
+    if "rows" in out:
+        out["rows"] = []
+    if "more" in out:
+        out["more"] = 0
+    return out
 
 
 def counts(brief: dict) -> dict[str, int]:
