@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+{% if not preview %}<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">{% endif %}
 <title>Brief {{ brief.profile }} {{ brief.generated }}</title>
 <style>
 /* One Letter page; the content box (190 x 257 mm) also fits A4. A medication's name and dose
@@ -36,9 +36,45 @@ li { overflow-wrap: anywhere; }
 .two { display: flex; gap: 4mm; }
 .two > div { flex: 1; min-width: 0; }
 footer { color: #444; font-size: 7pt; border-top: 0.5pt solid #999; padding-top: 0.8mm; }
+{% if preview %}
+/* The page's preview only: a toolbar above the sheet, never printed. */
+@media screen {
+  html { background: #d9d9d4; }
+  body { margin: 0 auto 24px; background: #fff; padding: 12mm; width: calc(190mm + 24mm); box-shadow: 0 1px 6px rgba(0,0,0,.25); }
+}
+.preview-bar { font: 10pt/1.4 "Segoe UI", Arial, sans-serif; background: #f7f7f5; color: #1d1d1b; border: 1px solid #d9d9d2; border-radius: 6px;
+  padding: 8px 12px; margin: 0 0 8mm; display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; }
+.preview-bar a { color: #2f5d8a; }
+.preview-bar form { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: center; margin: 0; }
+.preview-bar label { white-space: nowrap; }
+.preview-bar button { font: inherit; padding: 3px 12px; border-radius: 6px; border: 1px solid #2f5d8a; background: #2f5d8a; color: #fff; cursor: pointer; }
+.preview-bar button.secondary { background: transparent; color: #2f5d8a; }
+.preview-bar .note { color: #555; flex-basis: 100%; }
+@media print { .preview-bar { display: none; } }
+{% endif %}
 </style>
+{% if preview and preview.script_sri %}<script src="/static/brief-preview.js" integrity="{{ preview.script_sri }}" defer></script>{% endif %}
 </head>
 <body>
+{% if preview %}
+<nav class="preview-bar" aria-label="Brief preview">
+  <a href="/briefs?profile={{ brief.profile }}">&larr; Briefs</a>
+  <form method="get" action="/briefs/{{ brief.profile }}/preview" aria-label="Sections to show">
+    <span>Show:</span>
+    {% for name in brief.order %}
+    <label><input type="checkbox" name="show" value="{{ name }}"{% if name not in hidden %} checked{% endif %}> {{ brief.titles[name] }}</label>
+    {% endfor %}
+    <input type="hidden" name="picked" value="1">
+    <button type="submit" class="secondary">Update preview</button>
+  </form>
+  <button type="button" class="secondary" data-print hidden>Print</button>
+  <form method="post" action="/briefs/{{ brief.profile }}/render">
+    {% for name in hidden %}<input type="hidden" name="hide" value="{{ name }}">{% endfor %}
+    <button type="submit">Save as PDF</button>
+  </form>
+  <span class="note">This is today's brief as it would print. Save as PDF adds the cited pages after it and keeps a copy under Briefs; Print (or Ctrl+P) prints this page only.</span>
+</nav>
+{% endif %}
 {% macro cols(widths) %}<colgroup>{% for w in widths %}<col style="width: {{ w }}%">{% endfor %}</colgroup>{% endmacro %}
 {% macro tail(sec) %}
   {% if not sec.rows %}<div class="empty">&mdash;</div>{% endif %}
@@ -49,6 +85,7 @@ footer { color: #444; font-size: 7pt; border-top: 0.5pt solid #999; padding-top:
   <div class="meta">Prepared by the patient &middot; not medical advice &middot; {{ brief.generated }} &middot; profile {{ brief.profile }}</div>
 </header>
 
+{% if "issues" not in hidden %}
 {% set sec = s.issues %}
 <section id="issues">
   <h2>{{ brief.titles.issues }}</h2>
@@ -62,7 +99,9 @@ footer { color: #444; font-size: 7pt; border-top: 0.5pt solid #999; padding-top:
   {% endif %}
   {{ tail(sec) }}
 </section>
+{% endif %}
 
+{% if "labs" not in hidden %}
 {% set sec = s.labs %}
 <section id="labs">
   <h2>{{ brief.titles.labs }}</h2>
@@ -76,7 +115,9 @@ footer { color: #444; font-size: 7pt; border-top: 0.5pt solid #999; padding-top:
   {% endif %}
   {{ tail(sec) }}
 </section>
+{% endif %}
 
+{% if "medications" not in hidden %}
 {% set sec = s.medications %}
 <section id="medications">
   <h2>{{ brief.titles.medications }}</h2>
@@ -91,7 +132,9 @@ footer { color: #444; font-size: 7pt; border-top: 0.5pt solid #999; padding-top:
   {{ tail(sec) }}
   {% if sec.open_reconciliation %}<div class="more">{{ sec.open_reconciliation }} record mention(s) not yet reconciled with this list</div>{% endif %}
 </section>
+{% endif %}
 
+{% if "allergies" not in hidden %}
 {% set sec = s.allergies %}
 <section id="allergies">
   <h2>{{ brief.titles.allergies }}</h2>
@@ -123,12 +166,16 @@ footer { color: #444; font-size: 7pt; border-top: 0.5pt solid #999; padding-top:
     </div>
   </div>
 </section>
+{% endif %}
 
+{% if "possibilities" not in hidden %}
 <section id="possibilities">
   <h2>{{ brief.titles.possibilities }}</h2>
   <div class="slot"></div>
 </section>
+{% endif %}
 
+{% if "questions" not in hidden %}
 {% set sec = s.questions %}
 <section id="questions">
   <h2>{{ brief.titles.questions }}{% if sec.drafted %} <small>drafted {{ sec.drafted }}</small>{% endif %}</h2>
@@ -138,7 +185,9 @@ footer { color: #444; font-size: 7pt; border-top: 0.5pt solid #999; padding-top:
   <div class="slot"></div>
   {% endif %}
 </section>
+{% endif %}
 
+{% if "open_loops" not in hidden %}
 {% set sec = s.open_loops %}
 <section id="open_loops">
   <h2>{{ brief.titles.open_loops }}</h2>
@@ -152,6 +201,7 @@ footer { color: #444; font-size: 7pt; border-top: 0.5pt solid #999; padding-top:
   {% endif %}
   {{ tail(sec) }}
 </section>
+{% endif %}
 
 {% if brief.cited %}
 <footer>Cited pages and lines A1&ndash;A{{ brief.cited | length }} follow, in order, where the original was found.</footer>
