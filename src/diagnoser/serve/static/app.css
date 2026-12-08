@@ -338,7 +338,8 @@ section > :last-child { margin-bottom: 0; }
 /* Buttons and links that act like them. */
 button:hover:not(:disabled), a.btn-link:hover { background: var(--accent-hover); border-color: var(--accent-hover); }
 button.secondary:hover:not(:disabled), a.btn-link.secondary:hover, button.chip:hover:not(:disabled) { background: var(--info-bg); color: var(--accent); }
-.profile-btn:hover:not(.active) { background: var(--profile-bg); }
+.profile-btn:hover:not(.active):not(:disabled) { background: var(--profile-bg); border-color: var(--profile-accent); }
+.profile-btn.active:hover:not(:disabled) { background: var(--profile-accent); border-color: var(--profile-accent); }
 button:disabled { opacity: 0.55; cursor: not-allowed; }
 button.danger { background: transparent; color: var(--fail-fg); border-color: var(--fail-line); }
 button.danger:hover:not(:disabled) { background: var(--fail-bg); color: var(--fail-fg); border-color: var(--fail-fg); }
@@ -375,6 +376,7 @@ details.review-list > summary { font-weight: 600; }
   .dashboard-grid { grid-template-columns: minmax(0, 1fr); gap: var(--space-3); }
   /* Tables scroll inside their card rather than widening the page. */
   table { display: block; overflow-x: auto; max-width: 100%; }
+  table > tbody, table > thead { display: table; width: 100%; }
   .profile-bar { width: 100%; }
   .site-header-top, .top-nav { padding-inline: var(--space-3); }
   /* Each nav group stays one row that scrolls sideways, so the header is short. */

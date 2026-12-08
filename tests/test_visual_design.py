@@ -5,10 +5,16 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-from diagnoser.serve import app, possibilities, spotcheck
+import pytest
+from fastapi.testclient import TestClient
+
+from diagnoser.serve import app, dashboard, possibilities, spotcheck
+from diagnoser.serve.app import ServeState, create_app
 
 CSS = (Path(app.__file__).parent / "static" / "app.css").read_text(encoding="utf-8")
 TEMPLATES = Path(app.__file__).parent / "templates"
+PORT = 54371
+ORIGIN = f"http://127.0.0.1:{PORT}"
 
 
 def _root_blocks() -> tuple[set[str], set[str]]:
@@ -53,5 +59,49 @@ def test_narrow_and_half_screen_layouts_exist():
 def test_templates_take_colours_from_the_stylesheet():
     for page in TEMPLATES.glob("*.html"):
         text = page.read_text(encoding="utf-8")
-        assert "<style" not in text or page.name == "brief_view.html", page.name
+        assert "<style" not in text, page.name
         assert not re.search(r'style="[^"]*(?:color|background)', text), page.name
+
+
+def _home_with(fx, monkeypatch, **overrides):
+    real = dashboard.build_model
+
+    def build(*a, **k):
+        return real(*a, **k) | overrides
+
+    monkeypatch.setattr(dashboard, "build_model", build)
+    state = ServeState(ctx=fx.ctx, port=PORT, mode="real")
+    client = TestClient(create_app(state), base_url=ORIGIN, follow_redirects=False)
+    assert client.get("/_auth", params={"t": state.new_token()}).status_code == 302
+    return client.get("/").text
+
+
+def _card_class(html: str, card_id: str) -> str:
+    return re.search(rf'<article class="([^"]*)" id="{card_id}">', html).group(1)
+
+
+def test_cards_that_need_attention_carry_their_status(fx, monkeypatch):
+    html = _home_with(fx, monkeypatch, open_flags_count=2, cache_ready=True, follow_ups_overdue_count=1,
+                      follow_ups_open_count=1, review_waiting=3, meds_stale=True, last_backup=None)
+    assert "status-fail" in _card_class(html, "dash-issues")
+    assert "status-fail" in _card_class(html, "dash-followups")
+    assert "status-warn" in _card_class(html, "dash-records")
+    assert "status-warn" in _card_class(html, "dash-medications")
+    assert "status-warn" in _card_class(html, "dash-backup")
+
+
+def test_calm_cards_carry_no_status_and_counts_are_blue(fx, monkeypatch):
+    html = _home_with(fx, monkeypatch, open_flags_count=0, cache_ready=True, follow_ups_overdue_count=0,
+                      follow_ups_due_soon_count=0, follow_ups_open_count=2, review_waiting=0,
+                      spot_check_waiting=0, inv_pending=0, meds_stale=False,
+                      last_backup={"last_backup_date": "2026-12-01"}, days_ago=6)
+    for card in ("dash-issues", "dash-medications", "dash-followups", "dash-records", "dash-backup"):
+        assert "status-" not in _card_class(html, card), card
+    assert '<span class="badge info">2 open</span>' in html
+    assert re.search(r'<span class="badge info">\d+ active</span>', html)
+
+
+@pytest.mark.parametrize("days, warn", [(31, True), (30, False)])
+def test_an_old_backup_turns_the_card_amber(fx, monkeypatch, days, warn):
+    html = _home_with(fx, monkeypatch, last_backup={"last_backup_date": "2026-11-01"}, days_ago=days)
+    assert ("status-warn" in _card_class(html, "dash-backup")) is warn
