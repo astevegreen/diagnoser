@@ -414,3 +414,15 @@ def test_an_unreadable_mapping_stops_only_the_wearable_import(fx):
     rep = wearables.run_import(fx.data_root, today=TODAY)
     assert (rep.imported, rep.unmatched, src.exists()) == (0, 1, True)
     assert "needs `metric` and `unit`" in rep.problems[0]
+
+
+def test_an_unreadable_picks_file_holds_only_the_waiting_files(fx):
+    two = _drop(fx, GOOD)
+    _confirm(fx, "pa")
+    _confirm(fx, "pb")
+    picks = fx.data_root / "private" / wearables.ASSIGNMENTS
+    picks.write_text("{", encoding="utf-8")
+    rep = wearables.run_import(fx.data_root, today=TODAY)
+    assert (rep.ambiguous, rep.imported, two.exists()) == (1, 0, True)
+    assert any(wearables.ASSIGNMENTS in p for p in rep.problems)
+    assert picks.read_text(encoding="utf-8") == "{"  # left for the owner, not overwritten
