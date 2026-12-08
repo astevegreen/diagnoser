@@ -35,6 +35,7 @@ from diagnoser import (
     review,
     scrub,
     sources,
+    transcribe,
     trends,
 )
 from diagnoser.config import ConfigError, Context, MachineConfig, validate_exclude_pattern
@@ -50,12 +51,39 @@ _MANAGED_KEY_RE = re.compile(r"^\s*(?:display_name|birth_date|garmin|genome_samp
 _API_KEY_RE = re.compile(r"AIza[A-Za-z0-9_-]{10,}")
 
 IDENTITY_FIELD_META: tuple[tuple[str, str, str], ...] = (
-    ("names", "Names", "Full names, former names, and nicknames (one per line)."),
-    ("identifiers", "ID numbers", "Medical record numbers, SSN, policy or member IDs (one per line)."),
-    ("phones", "Phone numbers", "Mobile, home, or work phone numbers (one per line)."),
-    ("addresses", "Addresses", "Street addresses or past addresses (one per line)."),
-    ("emails", "Email addresses", "Personal or work email addresses (one per line)."),
+    (
+        "names",
+        "Names",
+        "Full names, former names, and nicknames (one per line). Matching ignores upper/lowercase and word order (each 3+ letter word matches on its own), so you don't need \"Last, First\" or uppercase variants.",
+    ),
+    (
+        "identifiers",
+        "ID numbers",
+        "Medical record numbers, SSN, policy, or member IDs (one per line). IDs with 7+ digits ignore spaces, dashes, and punctuation; built-in detectors also catch SSNs and labelled IDs (MRN, Acct, Member ID, Policy).",
+    ),
+    (
+        "phones",
+        "Phone numbers",
+        "Mobile, home, or work phone numbers (one per line). 10-digit US numbers ignore spaces, dashes, parentheses, and a leading +1; a built-in phone detector also catches formatted phone numbers.",
+    ),
+    (
+        "addresses",
+        "Addresses",
+        "Street addresses or past addresses (one per line). Built-in detectors also catch common street addresses and state + ZIP codes.",
+    ),
+    (
+        "emails",
+        "Email addresses",
+        "Personal or work email addresses (one per line). A built-in email shape detector also catches email addresses automatically.",
+    ),
 )
+
+
+@dataclass(frozen=True)
+class FixAction:
+    label: str
+    href: str
+    method: str = "get"
 
 
 @dataclass
@@ -335,11 +363,13 @@ def build_checklist(state: Any, cfg: MachineConfig) -> SetupSummary:
     elif no_ai_files:
         key_done = True
         key_optional = True
-        key_status = "Optional — none of your scanned files are PDFs, images, or text notes yet, so you can skip this for now."
+        key_status = "Optional — none of your scanned files are PDFs, images, or text notes yet, so local mode is ready without a key."
     else:
         key_done = False
         key_optional = False
-        key_status = key_err or "Add your Gemini API key so Diagnoser can read PDFs, scans, and notes. (Optional if you only have spreadsheet files.)"
+        key_status = key_err or (
+            "Optional for spreadsheets and local scrubbed notes; add your Gemini API key if you want AI to read PDFs, scans, or structure text notes."
+        )
     steps.append(SetupStep(
         id="gemini_key",
         number=3,
@@ -402,7 +432,7 @@ def build_checklist(state: Any, cfg: MachineConfig) -> SetupSummary:
         csv_done = True
         csv_optional = tabular_count == 0
         csv_status = (
-            "No spreadsheet files need column mapping."
+            "Optional — no spreadsheet files found yet."
             if tabular_count == 0
             else f"All {tabular_count} spreadsheet file(s) have matching column mappings."
         )
@@ -665,7 +695,7 @@ def save_excludes(ctx: Context, cfg: MachineConfig, folder_values: list[str], cu
     return cfg
 
 
-def page_model(state: Any) -> dict[str, Any]:
+def page_model(state: Any, *, active_section: str | None = None) -> dict[str, Any]:
     """Full view model for GET /setup."""
     try:
         cfg, cfg_error = state.ctx.load(), None
@@ -683,10 +713,14 @@ def page_model(state: Any) -> dict[str, Any]:
             "identity_fields": IDENTITY_FIELD_META,
             "has_gemini_key": False,
             "gemini_key_error": None,
+            "gemini_step_optional": False,
             "exclude_subfolders": [],
             "custom_excludes": "",
             "folder_summary": [],
             "backup_status": None,
+            "disclosure_open": {},
+            "section_badges": {},
+            "active_section": active_section,
         }
 
     root = cfg.data_root
@@ -729,6 +763,57 @@ def page_model(state: Any) -> dict[str, Any]:
     except UserError:
         folder_rows = []
 
+    backup_status = backup.last_status(state.ctx)
+    steps_by_id = {s.id: s for s in checklist.steps}
+    next_id = checklist.next_step.id if checklist.next_step is not None else None
+    gemini_step_optional = bool(steps_by_id.get("gemini_key") and steps_by_id["gemini_key"].optional)
+
+    show_next = active_section is None
+    disclosure_open = {
+        "identities": bool(identities_err or active_section == "identities" or (show_next and next_id == "identities")),
+        "profiles": bool(profiles_err or active_section == "profiles" or (show_next and next_id == "profiles")),
+        "gemini_key": bool(key_err or active_section == "gemini_key" or (show_next and next_id == "gemini_key")),
+        "excludes": bool(active_section == "excludes"),
+        "backup": bool(active_section == "backup"),
+    }
+
+    def _badge(level: str, label: str) -> dict[str, str]:
+        return {"level": level, "label": label}
+
+    id_step = steps_by_id.get("identities")
+    prof_step = steps_by_id.get("profiles")
+    excl_count = len(cfg.exclude) + len(cfg.exclude_patterns)
+    section_badges = {
+        "identities": (
+            _badge("warn", "Needs attention") if identities_err
+            else _badge("ok", "Done") if (id_step and id_step.done)
+            else _badge("warn", "Next step") if next_id == "identities"
+            else _badge("calm", "To do")
+        ),
+        "profiles": (
+            _badge("warn", "Needs attention") if profiles_err
+            else _badge("ok", "Done") if (prof_step and prof_step.done)
+            else _badge("warn", "Next step") if next_id == "profiles"
+            else _badge("calm", "To check")
+        ),
+        "gemini_key": (
+            _badge("ok", "Saved") if has_key
+            else _badge("warn", "Vault unavailable") if key_err
+            else _badge("calm", "Optional — local mode ready") if gemini_step_optional
+            else _badge("warn", "Next step") if next_id == "gemini_key"
+            else _badge("calm", "Optional for local CSVs/notes")
+        ),
+        "excludes": (
+            _badge("ok", f"{excl_count} exclusion(s) active") if excl_count
+            else _badge("calm", "Optional")
+        ),
+        "backup": (
+            _badge("ok", f"Last backed up {backup_status['last_backup_date']}") if backup_status
+            else _badge("calm", "Ready (optional)") if cfg.backup_recipients
+            else _badge("calm", "Optional — key not set yet")
+        ),
+    }
+
     return {
         "mode": state.mode,
         "cfg": cfg,
@@ -741,10 +826,14 @@ def page_model(state: Any) -> dict[str, Any]:
         "identity_fields": IDENTITY_FIELD_META,
         "has_gemini_key": has_key,
         "gemini_key_error": key_err,
+        "gemini_step_optional": gemini_step_optional,
         "exclude_subfolders": subfolders,
         "custom_excludes": custom_excludes,
         "folder_summary": folder_rows,
-        "backup_status": backup.last_status(state.ctx),
+        "backup_status": backup_status,
+        "disclosure_open": disclosure_open,
+        "section_badges": section_badges,
+        "active_section": active_section,
     }
 
 
@@ -906,6 +995,168 @@ def redact_message(
             except (UserError, OSError):
                 pass
     return out
+
+
+_SECTION_ANCHORS: tuple[tuple[str, str], ...] = (
+    ("#identities", "identities"),
+    ("#profiles", "profiles"),
+    ("#gemini-key", "gemini_key"),
+    ("#excludes", "excludes"),
+    ("#backup", "backup"),
+)
+
+
+def section_from_fixes(fixes: list[FixAction]) -> str | None:
+    """Infer a Setup disclosure section to expand from a list of FixAction links."""
+    for fix in fixes:
+        for anchor, section in _SECTION_ANCHORS:
+            if fix.href.endswith(anchor):
+                return section
+    return None
+
+
+def suggest_fixes(
+    text: str,
+    *,
+    action: str = "",
+    status_code: int = 422,
+    is_fixtures: bool = False,
+) -> list[FixAction]:
+    """Map a redacted error or partial-run message to direct, plain-English FixAction links."""
+    low = (text or "").lower()
+
+    if status_code == 500 or "newest error file" in low:
+        return [FixAction("Back to Setup", "/setup")]
+    if status_code == 409 or "already running" in low:
+        return [FixAction("Refresh Setup", "/setup")]
+    if "bitlocker" in low:
+        return [
+            FixAction("Check disk encryption", "/#encryption"),
+            FixAction("Back to Setup", "/setup"),
+        ]
+    if "demo mode" in low:
+        if action == "extract" or "extract" in low:
+            return [
+                FixAction("Extract local notes or spreadsheets", "/setup/run/extract"),
+                FixAction("Back to Setup", "/setup"),
+            ]
+        return [FixAction("Back to Setup", "/setup")]
+    if "no gemini api key" in low or "gemini api key is needed" in low or "ai reader (gemini) key" in low or ("api key" in low and "need" in low):
+        if is_fixtures:
+            return [
+                FixAction("Extract local notes or spreadsheets", "/setup/run/extract"),
+                FixAction("Back to Setup", "/setup"),
+            ]
+        return [
+            FixAction("Add AI reader key", "/setup#gemini-key"),
+            FixAction("Extract local notes or spreadsheets", "/setup/run/extract"),
+        ]
+    if ("telemetry" in low and "model-training" in low) or ("agent" in low and ("privacy settings" in low or "confirmed" in low)):
+        return [FixAction("Confirm AI privacy settings", "/#agent-data")]
+    if "no record folders" in low or "no [raw_roots]" in low:
+        return [FixAction("Check machine status", "/#layout")]
+    if "no backup key" in low or "backup --new-key" in low or "backup encryption key" in low:
+        return [FixAction("Back to Backup settings", "/setup#backup")]
+    if action == "backup" or "backup folder" in low or "external disk" in low:
+        return [FixAction("Check Backup folder", "/setup#backup")]
+    if "source mapping" in low or "column mapping" in low or "unmapped" in low or "source map" in low:
+        return [FixAction("Open column mappings", "/sources")]
+    if "assign" in low and ("profile" in low or "person" in low or "inventory" in low) or "needs a profile" in low or "no profile yet" in low:
+        return [FixAction("Assign profiles on Inventory", "/inventory#assign")]
+    if "phone queue" in low or "phone check-in" in low:
+        return [FixAction("Open Phone queue", "/phone")]
+    if "identities.json" in low or "privacy list" in low:
+        return [FixAction("Open Privacy list", "/setup#identities")]
+    if "profiles.toml" in low or "profile settings" in low or "genome sample" in low or "birth date" in low or "garmin" in low:
+        return [FixAction("Open Profile settings", "/setup#profiles")]
+    if "doesn't look like an api key" in low or "password vault" in low or action == "gemini_key":
+        return [FixAction("Check AI reader key", "/setup#gemini-key")]
+    if "exclude" in low or "glob pattern" in low or action == "excludes":
+        return [FixAction("Check Skip folders & patterns", "/setup#excludes")]
+    if "batch limit" in low or action == "extract":
+        return [FixAction("Back to Extract preview", "/setup/run/extract")]
+    return []
+
+
+def suggest_notice_fixes(text: str) -> list[FixAction]:
+    """Suggest direct next-step links only when a notice mentions partial/actionable issues."""
+    low = (text or "").lower()
+    fixes: list[FixAction] = []
+    seen: set[str] = set()
+
+    def _add(fix: FixAction) -> None:
+        if fix.href not in seen:
+            seen.add(fix.href)
+            fixes.append(fix)
+
+    if "inventory" in low and ("assign" in low or "need a person" in low or "fhir" in low):
+        _add(FixAction("Assign profiles on Inventory", "/inventory#assign"))
+    if "source map" in low or "column mapping" in low:
+        _add(FixAction("Open column mappings", "/sources"))
+    if "ai reader key" in low or "gemini" in low:
+        _add(FixAction("Add AI reader key", "/setup#gemini-key"))
+    if "phone queue" in low:
+        _add(FixAction("Open Phone queue", "/phone"))
+    if "profile settings" in low:
+        _add(FixAction("Check Profile settings", "/setup#profiles"))
+    if "scan record folders" in low:
+        _add(FixAction("Scan record folders", "/setup#checklist"))
+    if "ready for your review" in low and "extracted 0 file" not in low:
+        _add(FixAction("Open Review", "/review"))
+    return fixes
+
+
+def explain_error(
+    ctx: Context,
+    cfg: MachineConfig | None,
+    text: str,
+    *,
+    extra_labels: dict[str, str] | None = None,
+    action: str = "",
+    status_code: int = 422,
+    is_fixtures: bool = False,
+) -> tuple[str, list[FixAction]]:
+    """Redact an error and translate recoverable gate/setup errors into plain English + FixActions."""
+    redacted = redact_message(ctx, cfg, text, extra_labels=extra_labels)
+    low = redacted.lower()
+
+    plain = redacted
+    if status_code == 409 or "already running" in low:
+        plain = "Another setup task is already running. Wait a moment and try again."
+    elif "bitlocker" in low:
+        plain = redacted
+    elif "no gemini api key" in low or "gemini api key is needed" in low or ("api key" in low and "need" in low):
+        plain = (
+            "No AI reader (Gemini) key is saved yet. Add your key under AI reader key on Setup, "
+            "or extract mapped spreadsheets and local scrubbed notes without a key."
+        )
+    elif ("telemetry" in low and "model-training" in low) or ("agent" in low and ("privacy settings" in low or "confirmed" in low)):
+        plain = (
+            "AI privacy settings are not confirmed on this computer yet. "
+            "Confirm that AI training and telemetry are turned off on the Home page first."
+        )
+    elif "no record folders" in low or "no [raw_roots]" in low:
+        plain = (
+            "No record folders are set up on this computer yet. Check machine status on the Home page "
+            "or run `uv run diagnoser doctor` in a terminal."
+        )
+    elif "no backup key" in low or "backup --new-key" in low:
+        plain = (
+            "No backup encryption key is set up yet. Run `uv run diagnoser backup --new-key` in your own terminal "
+            "to create a key and save the secret recovery key safely."
+        )
+    elif "identities.json" in low and "restore it" in low:
+        plain = (
+            "Your privacy list file is missing or unreadable, so records cannot be scrubbed yet. "
+            "Open the Privacy list section on Setup to save entries, or restore private/identities.json."
+        )
+    elif "no matching source mapping" in low:
+        plain = "That spreadsheet doesn't have a confirmed column mapping yet. Open Source map to confirm its columns."
+    elif "no profile yet" in low:
+        plain = "Some files from a shared folder need a person assigned first. Open Inventory to assign each file."
+
+    fixes = suggest_fixes(plain, action=action, status_code=status_code, is_fixtures=is_fixtures)
+    return plain, fixes
 
 
 def _write_action_log(logs_dir: Path, prefix: str, text: str) -> None:
@@ -1119,7 +1370,14 @@ def run_import_action(state: Any, cfg: MachineConfig, *, on_progress=None, cance
         f"{ge.imported} Genome card(s), and {ph.imported} phone check-in(s) imported."
     )
     if problems:
-        msg += f" {len(problems)} item(s) could not be imported; check the log folder for details."
+        hints: list[str] = []
+        if fh.problems:
+            hints.append(f"{len(fh.problems)} FHIR bundle(s) could not be imported (check Inventory or your inbox)")
+        if gm.problems:
+            hints.append(f"{len(gm.problems)} Garmin export(s) could not be imported (check Garmin owner under Profile settings)")
+        if ph.problems:
+            hints.append(f"{len(ph.problems)} phone check-in(s) need attention on Phone queue")
+        msg += " " + "; ".join(hints) + "."
     return msg
 
 
@@ -1175,6 +1433,8 @@ def run_extract_action(
                 "Start Diagnoser normally when you're ready to extract your own files."
             )
         tr = cli.make_transcriber() if needs_gemini else None
+        if isinstance(tr, transcribe.GeminiTranscriber) and tr._client is None and not keystore.has_gemini_key():
+            raise UserError("no Gemini API key is stored; the owner runs `uv run diagnoser set-gemini-key` in their own terminal")
     else:
         tr = transcriber
     extra: dict[str, Any] = {}
@@ -1203,6 +1463,18 @@ def run_extract_action(
     msg = f"Extracted {rep.staged} file(s) ({rep.lab_rows} lab row(s)) ready for your review."
     if skipped_count:
         msg += f" {skipped_count} file(s) skipped."
+        hints: list[str] = []
+        reasons = " ".join(rep.skipped).lower()
+        if "no profile" in reasons:
+            hints.append("Some skipped files need a person assigned on Inventory")
+        if "source mapping" in reasons:
+            hints.append("Some spreadsheets need column mapping on Source map")
+        if "gemini api key" in reasons:
+            hints.append("Add an AI reader key on Setup (or extract text files as local scrubbed notes)")
+        if "file not found" in reasons or "file changed" in reasons or "not classified" in reasons:
+            hints.append("Run Scan record folders again to refresh changed files")
+        if hints:
+            msg += " " + "; ".join(hints) + "."
     return msg
 
 

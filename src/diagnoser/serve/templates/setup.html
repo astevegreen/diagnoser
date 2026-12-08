@@ -12,8 +12,32 @@
   <p class="muted">Follow these steps in order to finish setting up Diagnoser on this computer.</p>
 </header>
 
-{% if message %}<p class="banner {{ message[0] }}" role="status">{{ message[1] }}</p>{% endif %}
-{% if error %}<p class="banner fail" role="alert">{{ error }}</p>{% endif %}
+{% if message %}
+<p class="banner {{ message[0] }}" role="status">{{ message[1] }}</p>
+{% if notice_fixes %}
+<div class="error-fixes">
+  {% for fix in notice_fixes %}
+  <a href="{{ fix.href }}" class="btn-link secondary">{{ fix.label }}</a>
+  {% endfor %}
+</div>
+{% endif %}
+{% endif %}
+{% if error %}
+<p class="banner fail" role="alert">{{ error }}</p>
+{% if error_fixes %}
+<div class="error-fixes">
+  {% for fix in error_fixes %}
+    {% if fix.method == "post" %}
+    <form method="post" action="{{ fix.href }}" class="inline">
+      <button type="submit" class="secondary">{{ fix.label }}</button>
+    </form>
+    {% else %}
+    <a href="{{ fix.href }}" class="btn-link secondary">{{ fix.label }}</a>
+    {% endif %}
+  {% endfor %}
+</div>
+{% endif %}
+{% endif %}
 
 {% if cfg_error %}
 <section><h2>Machine setup</h2><p class="banner fail">{{ cfg_error }}</p></section>
@@ -35,52 +59,92 @@
     <progress value="{{ checklist.done_count }}" max="{{ checklist.total_count }}">{{ checklist.done_count }} of {{ checklist.total_count }}</progress>
   </div>
 
-  <ol class="setup-list">
-    {% for step in checklist.steps %}
-    <li class="setup-step {% if step.done %}step-done{% elif step.is_next %}step-next{% else %}step-todo{% endif %}"{% if step.is_next %} aria-current="step"{% endif %}>
-      <div class="setup-step-head">
-        <span class="step-badge {% if step.done %}ok{% elif step.is_next %}warn{% endif %}" aria-hidden="true">
-          {% if step.done %}&#10003;{% else %}{{ step.number }}{% endif %}
-        </span>
-        <div class="setup-step-body">
-          <p class="setup-step-title">
-            <strong>{{ step.number }}. {{ step.title }}</strong>
-            {% if step.done %}<span class="tag ok">Done{% if step.optional %} (optional){% endif %}</span>{% endif %}
-            {% if step.is_next %}<span class="tag warn">Next step</span>{% endif %}
-          </p>
-          <p class="muted">{{ step.status_text }}</p>
-          {% if step.buttons %}
-          <div class="setup-btn-row">
-            {% for btn in step.buttons %}
-              {% if btn.method == "post" %}
-              <form method="post" action="{{ btn.href }}"{% if btn.href in ("/setup/run/inventory", "/setup/run/import") %} data-async-task-action="{{ btn.href.replace('/setup/run/', '/setup/tasks/') }}"{% endif %} class="inline">
-                <button type="submit"{% if btn.secondary %} class="secondary"{% endif %}>{{ btn.label }}</button>
-              </form>
+  {% if checklist.next_step %}
+  {% set ns = checklist.next_step %}
+  <div class="next-step-card" aria-labelledby="next-step-heading">
+    <div class="next-step-head">
+      <span class="badge warn">Next step</span>
+      <h3 id="next-step-heading">{{ ns.number }}. {{ ns.title }}</h3>
+    </div>
+    <p>{{ ns.status_text }}</p>
+    <div class="setup-btn-row">
+      {% if ns.buttons %}
+        {% for btn in ns.buttons %}
+          {% if btn.method == "post" %}
+          <form method="post" action="{{ btn.href }}"{% if btn.href in ("/setup/run/inventory", "/setup/run/import") %} data-async-task-action="{{ btn.href.replace('/setup/run/', '/setup/tasks/') }}"{% endif %} class="inline">
+            <button type="submit"{% if btn.secondary %} class="secondary"{% endif %}>{{ btn.label }}</button>
+          </form>
+          {% else %}
+          <a href="{{ btn.href }}" class="btn-link{% if btn.secondary %} secondary{% endif %}">{{ btn.label }}</a>
+          {% endif %}
+        {% endfor %}
+      {% endif %}
+      {% if ns.action_href %}
+      <a href="{{ ns.action_href }}" class="btn-link{% if ns.buttons %} secondary{% endif %}">{{ ns.action_label }}</a>
+      {% endif %}
+      {% if ns.secondary_href %}
+      <a href="{{ ns.secondary_href }}" class="btn-link secondary">{{ ns.secondary_label }}</a>
+      {% endif %}
+    </div>
+  </div>
+  {% else %}
+  <p class="banner ok">All {{ checklist.total_count }} setup steps are complete.</p>
+  {% endif %}
+
+  <details class="setup-steps-details">
+    <summary>All {{ checklist.total_count }} setup steps ({{ checklist.done_count }} done)</summary>
+    <ol class="setup-list">
+      {% for step in checklist.steps %}
+      <li class="setup-step {% if step.done %}step-done{% elif step.is_next %}step-next{% else %}step-todo{% endif %}"{% if step.is_next %} aria-current="step"{% endif %}>
+        <div class="setup-step-head">
+          <span class="step-badge {% if step.done %}ok{% elif step.is_next %}warn{% endif %}" aria-hidden="true">
+            {% if step.done %}&#10003;{% else %}{{ step.number }}{% endif %}
+          </span>
+          <div class="setup-step-body">
+            <p class="setup-step-title">
+              <strong>{{ step.number }}. {{ step.title }}</strong>
+              {% if step.done %}
+              <span class="badge {% if step.optional %}calm{% else %}ok{% endif %}">{% if step.optional %}Optional — skipped for now{% else %}Done{% endif %}</span>
+              {% elif step.is_next %}
+              <span class="badge warn">Next step</span>
               {% else %}
-              <a href="{{ btn.href }}" class="btn-link{% if btn.secondary %} secondary{% endif %}">{{ btn.label }}</a>
+              <span class="badge calm">{% if step.optional %}Optional{% else %}Later{% endif %}</span>
               {% endif %}
-            {% endfor %}
+            </p>
+            <p class="muted">{{ step.status_text }}</p>
+            {% if step.buttons %}
+            <div class="setup-btn-row">
+              {% for btn in step.buttons %}
+                {% if btn.method == "post" %}
+                <form method="post" action="{{ btn.href }}"{% if btn.href in ("/setup/run/inventory", "/setup/run/import") %} data-async-task-action="{{ btn.href.replace('/setup/run/', '/setup/tasks/') }}"{% endif %} class="inline">
+                  <button type="submit"{% if btn.secondary %} class="secondary"{% endif %}>{{ btn.label }}</button>
+                </form>
+                {% else %}
+                <a href="{{ btn.href }}" class="btn-link{% if btn.secondary %} secondary{% endif %}">{{ btn.label }}</a>
+                {% endif %}
+              {% endfor %}
+            </div>
+            {% endif %}
+            {% if step.commands %}
+            <div class="setup-commands">
+              {% for cmd in step.commands %}
+              <pre class="cmd"><code>{{ cmd }}</code></pre>
+              {% endfor %}
+            </div>
+            {% endif %}
+            {% if step.action_href or step.secondary_href %}
+            <p class="setup-actions">
+              {% if step.action_href %}<a href="{{ step.action_href }}">{{ step.action_label }}</a>{% endif %}
+              {% if step.action_href and step.secondary_href %} &middot; {% endif %}
+              {% if step.secondary_href %}<a href="{{ step.secondary_href }}">{{ step.secondary_label }}</a>{% endif %}
+            </p>
+            {% endif %}
           </div>
-          {% endif %}
-          {% if step.commands %}
-          <div class="setup-commands">
-            {% for cmd in step.commands %}
-            <pre class="cmd"><code>{{ cmd }}</code></pre>
-            {% endfor %}
-          </div>
-          {% endif %}
-          {% if step.action_href or step.secondary_href %}
-          <p class="setup-actions">
-            {% if step.action_href %}<a href="{{ step.action_href }}">{{ step.action_label }}</a>{% endif %}
-            {% if step.action_href and step.secondary_href %} &middot; {% endif %}
-            {% if step.secondary_href %}<a href="{{ step.secondary_href }}">{{ step.secondary_label }}</a>{% endif %}
-          </p>
-          {% endif %}
         </div>
-      </div>
-    </li>
-    {% endfor %}
-  </ol>
+      </li>
+      {% endfor %}
+    </ol>
+  </details>
   {% if folder_summary %}
   <details class="folder-summary-details">
     <summary>Folders seen in last scan ({{ folder_summary | length }} folder(s)) &mdash; <a href="/inventory#folders">View full folder summary</a></summary>
@@ -105,152 +169,189 @@
 </section>
 {% endif %}
 
-<section id="identities" aria-labelledby="identities-heading">
-  <h2 id="identities-heading">1. Privacy list</h2>
-  <p class="muted">List personal details to remove automatically before any AI tool sees your medical records. Put one entry per line; blank lines are ignored.</p>
-  {% if identities_error %}
-  <p class="banner fail">{{ identities_error }}</p>
-  {% endif %}
-  {% if identities_forms %}
-    {% for person in identities_forms %}
-    <form method="post" action="/setup/identities" class="setup-form fields" aria-labelledby="id-heading-{{ person.token }}">
-      <input type="hidden" name="profile" value="{{ person.token }}">
-      <fieldset class="setup-fieldset">
-        <legend id="id-heading-{{ person.token }}">{{ person.display_name }} (<code>{{ person.token }}</code>)</legend>
-        {% for field_key, field_label, field_hint in identity_fields %}
-        <div class="form-group">
-          <label for="id-{{ person.token }}-{{ field_key }}">{{ field_label }}</label>
-          <textarea id="id-{{ person.token }}-{{ field_key }}" name="{{ field_key }}" rows="3" aria-describedby="hint-{{ person.token }}-{{ field_key }}">{{ person.values[field_key] }}</textarea>
-          <span id="hint-{{ person.token }}-{{ field_key }}" class="muted hint">{{ field_hint }}</span>
-        </div>
-        {% endfor %}
-        <button type="submit">Save privacy list for {{ person.display_name }}</button>
-      </fieldset>
-    </form>
-    {% endfor %}
-  {% else %}
-  <p class="muted">No profiles found yet.</p>
-  {% endif %}
-</section>
-
-<section id="profiles" aria-labelledby="profiles-heading">
-  <h2 id="profiles-heading">2. Profile settings</h2>
-  <p class="muted">Set each person's display name, optional birth date, Garmin ownership (at most one person), and optional Genome sample folder name.</p>
-  {% if profiles_error %}
-  <p class="banner fail">{{ profiles_error }}</p>
-  {% endif %}
-  {% if profiles %}
-    {% for p in profiles %}
-    <form method="post" action="/setup/profiles" class="setup-form fields" aria-labelledby="prof-heading-{{ p.token }}">
-      <input type="hidden" name="profile" value="{{ p.token }}">
-      <fieldset class="setup-fieldset">
-        <legend id="prof-heading-{{ p.token }}">{{ p.display_name or p.token }} (<code>{{ p.token }}</code>)</legend>
-        <div class="form-group">
-          <label for="prof-{{ p.token }}-display-name">Display name <span aria-hidden="true">*</span></label>
-          <input type="text" id="prof-{{ p.token }}-display-name" name="display_name" value="{{ p.display_name }}" required autocomplete="name">
-        </div>
-        <div class="form-group">
-          <label for="prof-{{ p.token }}-birth-date">Birth date (optional)</label>
-          {% if not p.birth_date or (p.birth_date | is_iso_day) %}
-          <input type="date" id="prof-{{ p.token }}-birth-date" name="birth_date" value="{{ p.birth_date }}" aria-describedby="hint-{{ p.token }}-birth-date">
-          {% else %}
-          <input type="text" id="prof-{{ p.token }}-birth-date" name="birth_date" value="{{ p.birth_date }}" pattern="\d{4}-\d{2}-\d{2}" placeholder="YYYY-MM-DD" aria-describedby="hint-{{ p.token }}-birth-date">
-          {% endif %}
-          <span id="hint-{{ p.token }}-birth-date" class="muted hint">Pick a date on the calendar or enter YYYY-MM-DD (for example, 1980-05-14), or leave blank.</span>
-        </div>
-        <div class="form-group">
-          <label for="prof-{{ p.token }}-genome-sample">Genome sample folder (optional)</label>
-          <input type="text" id="prof-{{ p.token }}-genome-sample" name="genome_sample" value="{{ p.genome_sample }}" autocorrect="off" autocapitalize="none" spellcheck="false" aria-describedby="hint-{{ p.token }}-genome-sample">
-          <span id="hint-{{ p.token }}-genome-sample" class="muted hint">Plain folder name inside your Genome reports folder, or leave blank.</span>
-        </div>
-        <div class="form-group checkbox-row">
-          <input type="checkbox" id="prof-{{ p.token }}-garmin" name="garmin" value="on"{% if p.garmin %} checked{% endif %}>
-          <label for="prof-{{ p.token }}-garmin">This person owns the Garmin exports (only one profile may be checked)</label>
-        </div>
-        <button type="submit">Save profile settings</button>
-      </fieldset>
-    </form>
-    {% endfor %}
-  {% else %}
-  <p class="muted">No profiles found yet.</p>
-  {% endif %}
-</section>
-
-<section id="gemini-key" aria-labelledby="gemini-key-heading">
-  <h2 id="gemini-key-heading">3. AI reader key (Gemini API key)</h2>
-  {% if has_gemini_key %}
-    {% if mode == "fixtures" %}
-    <p class="banner ok">An AI reader key is set for this demo session (your real Windows Credential Manager was not modified).</p>
-    {% else %}
-    <p class="banner ok">Your AI reader key is saved in Windows Credential Manager. You can paste a new key below to replace it.</p>
+<section id="identities" class="setup-section" aria-labelledby="identities-heading">
+  <details class="setup-disclosure"{% if disclosure_open.identities %} open{% endif %}>
+    <summary class="setup-disclosure-summary">
+      <h2 id="identities-heading">1. Privacy list</h2>
+      {% if section_badges.identities %}
+      <span class="badge {{ section_badges.identities.level }}">{{ section_badges.identities.label }}</span>
+      {% endif %}
+    </summary>
+    <p class="muted">List personal details to remove automatically before any AI tool sees your medical records. Put one entry per line; blank lines are ignored.</p>
+    {% if identities_error %}
+    <p class="banner fail">{{ identities_error }}</p>
     {% endif %}
-  {% elif gemini_key_error %}
-  <p class="banner warn">{{ gemini_key_error }}</p>
-  {% else %}
-  <p class="muted">Paste your Gemini API key from Google AI Studio. It is stored only in your computer's password vault and is never shown again or written to any file.</p>
-  {% endif %}
-  {% if mode == "fixtures" %}
-  <p class="banner fixtures">Demo mode: submitting a key here stores it only in memory for this demo session and never writes to Windows Credential Manager.</p>
-  {% endif %}
-  <form method="post" action="/setup/gemini-key" class="setup-form fields" aria-labelledby="gemini-key-heading">
-    <div class="form-group">
-      <label for="gemini-key-input">Gemini API key</label>
-      <input type="password" id="gemini-key-input" name="gemini_key" autocomplete="off" minlength="20" required aria-describedby="gemini-key-hint">
-      <span id="gemini-key-hint" class="muted hint">At least 20 characters with no spaces.</span>
-    </div>
-    <button type="submit">Save AI reader key</button>
-  </form>
-</section>
-
-<section id="excludes" aria-labelledby="excludes-heading">
-  <h2 id="excludes-heading">4. Folders &amp; file types to skip (optional)</h2>
-  <p class="muted">Choose subfolders or file patterns (such as <code>*.pdf</code> or <code>exports/*.md</code>) that Diagnoser should skip during scans and backups.</p>
-  <form method="post" action="/setup/excludes" class="setup-form fields" aria-labelledby="excludes-heading">
-    {% if exclude_subfolders %}
-      {% for root_token, items in exclude_subfolders | groupby("root") %}
-      <fieldset class="setup-fieldset exclude-group">
-        <legend>Record folder <code>{{ root_token }}</code></legend>
-        <div class="exclude-tree">
-        {% for item in items %}
-          <label class="checkbox-row{% if item.depth == 2 %} exclude-depth-2{% endif %}" for="ex-{{ item.root }}-{{ loop.index }}">
-            <input type="checkbox" id="ex-{{ item.root }}-{{ loop.index }}" name="exclude_folder" value="{{ item.value }}"{% if item.checked %} checked{% endif %}>
-            <span><code>{{ item.rel }}</code></span>
-          </label>
-        {% endfor %}
-        </div>
-      </fieldset>
+    {% if identities_forms %}
+      {% for person in identities_forms %}
+      <form method="post" action="/setup/identities" class="setup-form fields" aria-labelledby="id-heading-{{ person.token }}">
+        <input type="hidden" name="profile" value="{{ person.token }}">
+        <fieldset class="setup-fieldset">
+          <legend id="id-heading-{{ person.token }}">{{ person.display_name }} (<code>{{ person.token }}</code>)</legend>
+          {% for field_key, field_label, field_hint in identity_fields %}
+          <div class="form-group">
+            <label for="id-{{ person.token }}-{{ field_key }}">{{ field_label }}</label>
+            <textarea id="id-{{ person.token }}-{{ field_key }}" name="{{ field_key }}" rows="3" aria-describedby="hint-{{ person.token }}-{{ field_key }}">{{ person.values[field_key] }}</textarea>
+            <span id="hint-{{ person.token }}-{{ field_key }}" class="muted hint">{{ field_hint }}</span>
+          </div>
+          {% endfor %}
+          <button type="submit">Save privacy list for {{ person.display_name }}</button>
+        </fieldset>
+      </form>
       {% endfor %}
     {% else %}
-    <p class="muted">No subfolders found inside your configured record folders yet.</p>
+    <p class="muted">No profiles found yet.</p>
     {% endif %}
-    <div class="form-group">
-      <label for="custom-excludes">Extra paths or file patterns to skip (optional)</label>
-      <textarea id="custom-excludes" name="custom_excludes" rows="3" aria-describedby="custom-excludes-hint" placeholder="*.pdf&#10;exports/*.md">{{ custom_excludes }}</textarea>
-      <span id="custom-excludes-hint" class="muted hint">One per line: glob patterns like <code>*.pdf</code> or <code>sub/*.md</code>, or full folder/file paths.</span>
-    </div>
-    <button type="submit">Save exclusions</button>
-  </form>
+  </details>
 </section>
 
-<section id="backup" aria-labelledby="backup-heading">
-  <h2 id="backup-heading">5. Encrypted backup (optional)</h2>
-  {% if backup_status %}
-  <p class="banner ok">Last backed up on <strong>{{ backup_status.last_backup_date }}</strong> ({{ backup_status.files }} file(s)).</p>
-  {% endif %}
-  {% if not cfg.backup_recipients %}
-  <p class="banner warn">No backup key yet. Run <code>uv run diagnoser backup --new-key</code> in your own terminal first so you can save the secret recovery key safely.</p>
-  {% endif %}
-  {% if mode == "fixtures" %}
-  <p class="banner fixtures">Demo mode: encrypted backups to disk are disabled in synthetic fixtures.</p>
-  {% endif %}
-  <form method="post" action="/setup/run/backup" data-async-task-action="/setup/tasks/backup" class="setup-form fields" aria-labelledby="backup-heading">
-    <div class="form-group">
-      <label for="backup-dest">External backup folder</label>
-      <input type="text" id="backup-dest" name="backup_dest" value="" placeholder="e.g., E:\DiagnoserBackups" autocomplete="off" aria-describedby="backup-dest-hint">
-      <span id="backup-dest-hint" class="muted hint">Enter the full folder path on an external drive. Inbox files are imported first, then an age-encrypted archive is written.</span>
-    </div>
-    <button type="submit">Run encrypted backup</button>
-  </form>
+<section id="profiles" class="setup-section" aria-labelledby="profiles-heading">
+  <details class="setup-disclosure"{% if disclosure_open.profiles %} open{% endif %}>
+    <summary class="setup-disclosure-summary">
+      <h2 id="profiles-heading">2. Profile settings</h2>
+      {% if section_badges.profiles %}
+      <span class="badge {{ section_badges.profiles.level }}">{{ section_badges.profiles.label }}</span>
+      {% endif %}
+    </summary>
+    <p class="muted">Set each person's display name, optional birth date, Garmin ownership (at most one person), and optional Genome sample folder name.</p>
+    {% if profiles_error %}
+    <p class="banner fail">{{ profiles_error }}</p>
+    {% endif %}
+    {% if profiles %}
+      {% for p in profiles %}
+      <form method="post" action="/setup/profiles" class="setup-form fields" aria-labelledby="prof-heading-{{ p.token }}">
+        <input type="hidden" name="profile" value="{{ p.token }}">
+        <fieldset class="setup-fieldset">
+          <legend id="prof-heading-{{ p.token }}">{{ p.display_name or p.token }} (<code>{{ p.token }}</code>)</legend>
+          <div class="form-group">
+            <label for="prof-{{ p.token }}-display-name">Display name <span aria-hidden="true">*</span></label>
+            <input type="text" id="prof-{{ p.token }}-display-name" name="display_name" value="{{ p.display_name }}" required autocomplete="name">
+          </div>
+          <div class="form-group">
+            <label for="prof-{{ p.token }}-birth-date">Birth date (optional)</label>
+            {% if not p.birth_date or (p.birth_date | is_iso_day) %}
+            <input type="date" id="prof-{{ p.token }}-birth-date" name="birth_date" value="{{ p.birth_date }}" aria-describedby="hint-{{ p.token }}-birth-date">
+            {% else %}
+            <input type="text" id="prof-{{ p.token }}-birth-date" name="birth_date" value="{{ p.birth_date }}" pattern="\d{4}-\d{2}-\d{2}" placeholder="YYYY-MM-DD" aria-describedby="hint-{{ p.token }}-birth-date">
+            {% endif %}
+            <span id="hint-{{ p.token }}-birth-date" class="muted hint">Pick a date on the calendar or enter YYYY-MM-DD (for example, 1980-05-14), or leave blank.</span>
+          </div>
+          <div class="form-group">
+            <label for="prof-{{ p.token }}-genome-sample">Genome sample folder (optional)</label>
+            <input type="text" id="prof-{{ p.token }}-genome-sample" name="genome_sample" value="{{ p.genome_sample }}" autocorrect="off" autocapitalize="none" spellcheck="false" aria-describedby="hint-{{ p.token }}-genome-sample">
+            <span id="hint-{{ p.token }}-genome-sample" class="muted hint">Folder name only inside your Genome reports folder (for example, <code>Alex</code>) &mdash; never a full path or slashes (<code>/</code> or <code>\</code>). Leave blank if unused.</span>
+          </div>
+          <div class="form-group checkbox-row">
+            <input type="checkbox" id="prof-{{ p.token }}-garmin" name="garmin" value="on"{% if p.garmin %} checked{% endif %}>
+            <label for="prof-{{ p.token }}-garmin">This person owns the Garmin exports (only one profile may be checked)</label>
+          </div>
+          <button type="submit">Save profile settings</button>
+        </fieldset>
+      </form>
+      {% endfor %}
+    {% else %}
+    <p class="muted">No profiles found yet.</p>
+    {% endif %}
+  </details>
+</section>
+
+<section id="gemini-key" class="setup-section" aria-labelledby="gemini-key-heading">
+  <details class="setup-disclosure"{% if disclosure_open.gemini_key %} open{% endif %}>
+    <summary class="setup-disclosure-summary">
+      <h2 id="gemini-key-heading">3. AI reader key (Gemini API key)</h2>
+      {% if section_badges.gemini_key %}
+      <span class="badge {{ section_badges.gemini_key.level }}">{{ section_badges.gemini_key.label }}</span>
+      {% endif %}
+    </summary>
+    {% if has_gemini_key %}
+      {% if mode == "fixtures" %}
+      <p class="banner ok">An AI reader key is set for this demo session (your real Windows Credential Manager was not modified).</p>
+      {% else %}
+      <p class="banner ok">Your AI reader key is saved in Windows Credential Manager. You can paste a new key below to replace it.</p>
+      {% endif %}
+    {% elif gemini_key_error %}
+    <p class="banner warn">{{ gemini_key_error }}</p>
+    {% endif %}
+    <p class="muted"><strong>Required vs. optional:</strong> Required only when extracting <strong>PDFs, scanned images, or AI-structured text notes</strong>. Optional if you only import CSV/TSV lab spreadsheets, FHIR/Garmin/Genome exports, or save Markdown and plain-text files locally as scrubbed notes.</p>
+    {% if mode == "fixtures" %}
+    <p class="banner fixtures">Demo mode: submitting a key here stores it only in memory for this demo session and never writes to Windows Credential Manager.</p>
+    {% endif %}
+    <form method="post" action="/setup/gemini-key" class="setup-form fields" aria-labelledby="gemini-key-heading">
+      <div class="form-group">
+        <label for="gemini-key-input">Gemini API key</label>
+        <div class="secret-input-row">
+          <input type="password" id="gemini-key-input" name="gemini_key" autocomplete="off" minlength="20" required aria-describedby="gemini-key-hint gemini-key-safety">
+          <span id="gemini-key-safety" class="secret-safety-note">Paste only here, never in chat.</span>
+        </div>
+        <span id="gemini-key-hint" class="muted hint">At least 20 characters with no spaces from Google AI Studio. Stored only in your computer's password vault and never shown again or written to any file.</span>
+      </div>
+      <button type="submit">Save AI reader key</button>
+    </form>
+  </details>
+</section>
+
+<section id="excludes" class="setup-section" aria-labelledby="excludes-heading">
+  <details class="setup-disclosure"{% if disclosure_open.excludes %} open{% endif %}>
+    <summary class="setup-disclosure-summary">
+      <h2 id="excludes-heading">4. Folders &amp; file types to skip (optional)</h2>
+      {% if section_badges.excludes %}
+      <span class="badge {{ section_badges.excludes.level }}">{{ section_badges.excludes.label }}</span>
+      {% endif %}
+    </summary>
+    <p class="muted">Choose subfolders or file patterns (such as <code>*.pdf</code> or <code>exports/*.md</code>) that Diagnoser should skip during scans and backups.</p>
+    <form method="post" action="/setup/excludes" class="setup-form fields" aria-labelledby="excludes-heading">
+      {% if exclude_subfolders %}
+        {% for root_token, items in exclude_subfolders | groupby("root") %}
+        <fieldset class="setup-fieldset exclude-group">
+          <legend>Record folder <code>{{ root_token }}</code></legend>
+          <div class="exclude-tree">
+          {% for item in items %}
+            <label class="checkbox-row{% if item.depth == 2 %} exclude-depth-2{% endif %}" for="ex-{{ item.root }}-{{ loop.index }}">
+              <input type="checkbox" id="ex-{{ item.root }}-{{ loop.index }}" name="exclude_folder" value="{{ item.value }}"{% if item.checked %} checked{% endif %}>
+              <span><code>{{ item.rel }}</code></span>
+            </label>
+          {% endfor %}
+          </div>
+        </fieldset>
+        {% endfor %}
+      {% else %}
+      <p class="muted">No subfolders found inside your configured record folders yet.</p>
+      {% endif %}
+      <div class="form-group">
+        <label for="custom-excludes">Extra paths or file patterns to skip (optional)</label>
+        <textarea id="custom-excludes" name="custom_excludes" rows="3" aria-describedby="custom-excludes-hint" placeholder="*.pdf&#10;exports/*.md">{{ custom_excludes }}</textarea>
+        <span id="custom-excludes-hint" class="muted hint">One per line: glob patterns like <code>*.pdf</code> or <code>sub/*.md</code>, or full folder/file paths.</span>
+      </div>
+      <button type="submit">Save exclusions</button>
+    </form>
+  </details>
+</section>
+
+<section id="backup" class="setup-section" aria-labelledby="backup-heading">
+  <details class="setup-disclosure"{% if disclosure_open.backup %} open{% endif %}>
+    <summary class="setup-disclosure-summary">
+      <h2 id="backup-heading">5. Encrypted backup (optional)</h2>
+      {% if section_badges.backup %}
+      <span class="badge {{ section_badges.backup.level }}">{{ section_badges.backup.label }}</span>
+      {% endif %}
+    </summary>
+    {% if backup_status %}
+    <p class="banner ok">Last backed up on <strong>{{ backup_status.last_backup_date }}</strong> ({{ backup_status.files }} file(s)).</p>
+    {% endif %}
+    {% if not cfg.backup_recipients %}
+    <p class="banner calm">Optional: no backup key on this machine yet. When you are ready, run <code>uv run diagnoser backup --new-key</code> in your own terminal first so you can save the secret recovery key safely.</p>
+    {% endif %}
+    {% if mode == "fixtures" %}
+    <p class="banner fixtures">Demo mode: encrypted backups to disk are disabled in synthetic fixtures.</p>
+    {% endif %}
+    <form method="post" action="/setup/run/backup" data-async-task-action="/setup/tasks/backup" class="setup-form fields" aria-labelledby="backup-heading">
+      <div class="form-group">
+        <label for="backup-dest">External backup folder</label>
+        <input type="text" id="backup-dest" name="backup_dest" value="" placeholder="e.g., E:\DiagnoserBackups" autocomplete="off" aria-describedby="backup-dest-hint">
+        <span id="backup-dest-hint" class="muted hint">Enter the full folder path on an external drive. Inbox files are imported first, then an age-encrypted archive is written.</span>
+      </div>
+      <button type="submit">Run encrypted backup</button>
+    </form>
+  </details>
 </section>
 
 {% endif %}
