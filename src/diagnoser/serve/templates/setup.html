@@ -347,7 +347,7 @@
       <div class="form-group">
         <label for="backup-dest">External backup folder</label>
         <input type="text" id="backup-dest" name="backup_dest" value="" placeholder="e.g., E:\DiagnoserBackups" autocomplete="off" aria-describedby="backup-dest-hint">
-        <span id="backup-dest-hint" class="muted hint">Enter the full folder path on an external drive. Inbox files are imported first, then an age-encrypted archive is written.</span>
+        <span id="backup-dest-hint" class="muted hint">Enter the full folder path on an external drive. Inbox files are imported first, then an age-encrypted archive is written.{% if cfg.backup_destination %} Leave it empty to use the folder from last time; the home page's Run encrypted backup uses it too.{% endif %}</span>
       </div>
       <button type="submit">Run encrypted backup</button>
     </form>

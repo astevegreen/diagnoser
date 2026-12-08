@@ -1289,9 +1289,14 @@ def validate_backup_dest(ctx: Context, cfg: MachineConfig, raw_dest: str) -> Pat
     if not cfg.backup_recipients:
         raise UserError("No backup key yet. Run `uv run diagnoser backup --new-key` in your own terminal first.")
     cleaned = (raw_dest or "").strip()
+    saved = not cleaned and cfg.backup_destination is not None  # the home page's one-click backup sends no folder
+    if saved:
+        cleaned = str(cfg.backup_destination)
     if not cleaned:
         raise UserError("Enter an existing destination folder on an external disk.")
     dest = Path(cleaned)
+    if saved and not dest.is_dir():
+        raise UserError("The backup folder used last time isn't there. Plug in the external disk, or enter a folder in Setup.")
     if not dest.is_absolute() or not dest.is_dir():
         raise UserError("Enter an existing absolute folder path on an external disk.")
     for label, inside in (
@@ -1499,4 +1504,20 @@ def run_backup_action(
         extra["on_progress"] = on_progress
     if cancel is not None:
         extra["cancel"] = cancel
-    return backup.run_backup(state.ctx, cfg, dest, **extra)
+    summary = backup.run_backup(state.ctx, cfg, dest, **extra)
+    remember_backup_dest(state.ctx, dest)
+    return summary
+
+
+def remember_backup_dest(ctx: Context, dest: Path) -> None:
+    """Keep the folder a backup just wrote to in machine.toml, so the home page can run the next one in one click.
+
+    Re-reads the config so a setting changed while the backup ran isn't overwritten; a failed save only costs the shortcut."""
+    try:
+        cfg = ctx.load()
+        if cfg is None or cfg.backup_destination == dest:
+            return
+        cfg.backup_destination = dest
+        ctx.save(cfg)
+    except (OSError, ConfigError):
+        pass
