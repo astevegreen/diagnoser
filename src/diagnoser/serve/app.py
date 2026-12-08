@@ -610,7 +610,14 @@ def create_app(state: ServeState) -> FastAPI:
             and _SCRIPT_PAGE_PATH.fullmatch(request.url.path) is not None
             and response.headers.get("content-security-policy") == SCRIPT_CSP
         )
-        if not (keep_trends_csp or keep_script_csp):
+        from diagnoser.serve import briefs as _briefs
+
+        keep_brief_csp = (
+            response.status_code == 200
+            and _briefs.PREVIEW_PATH.fullmatch(request.url.path) is not None
+            and response.headers.get("content-security-policy") == _briefs.PREVIEW_CSP
+        )
+        if not (keep_trends_csp or keep_script_csp or keep_brief_csp):
             response.headers["Content-Security-Policy"] = CSP
         response.headers["X-Frame-Options"] = "DENY"
         response.headers["X-Content-Type-Options"] = "nosniff"
