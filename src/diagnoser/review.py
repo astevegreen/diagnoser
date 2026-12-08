@@ -51,11 +51,15 @@ never written anywhere.
 
 from __future__ import annotations
 
+import copy
 import hashlib
 import json
 import math
 import re
 import secrets
+import sqlite3
+import tomllib
+import unicodedata
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -72,7 +76,7 @@ from diagnoser.place import place
 from diagnoser.records import AUTHORS, check_document
 from diagnoser.regimen import CONTEXTS as _CONTEXTS
 from diagnoser.regimen import POSITIONAL_KEYS as _POSITIONAL_KEYS
-from diagnoser.scrub import Scrubber
+from diagnoser.scrub import FIELDS as SCRUB_FIELDS, MASK, Scrubber, load_identities
 
 LAB_FIELDS = ("analyte_raw", "value_raw", "unit_raw", "ref_text", "flag", "collected_at")
 DOC_FIELDS = ("doc_type", "doc_date", "authored_by")
@@ -422,6 +426,21 @@ def _tabular_labs(root: Path, profile: str, doc_id: str, staging: dict, labs: li
     return False, picked
 
 
+def _count_redacted_in_record(record: dict) -> int:
+    count = 0
+    for key in ("facility", "clinician"):
+        val = record.get(key)
+        if isinstance(val, str):
+            count += val.count(MASK)
+    for table in ("lab_results", "conditions", "allergies", "imaging_studies", "notes", "follow_ups", "med_mentions"):
+        for item in record.get(table, []) or []:
+            if isinstance(item, dict):
+                for val in item.values():
+                    if isinstance(val, str):
+                        count += val.count(MASK)
+    return count
+
+
 def screen(root: Path, profile: str, doc_id: str, typed: dict[str, str] | None = None, cfg=None) -> dict:
     """What the screen shows: document fields, one row per lab result with its checks, the queue position.
 
@@ -474,6 +493,8 @@ def screen(root: Path, profile: str, doc_id: str, typed: dict[str, str] | None =
         (None, "The source file isn't available here, so its lines can't be shown.") if rec.get("source_kind") == TEXT else (None, None)
     )
     rendered_markdown = markdown_view.render_markdown(text_lines) if rec.get("source_kind") == TEXT and text_lines is not None else None
+    text_redacted = sum(line.count(MASK) for line in text_lines) if text_lines else 0
+    redacted_count = max(_count_redacted_in_record(staging["record"]), text_redacted)
     doc_vals = {f: draft.get(f, str(rec.get(f) or "")) for f in DOC_FIELDS}
     doc_vals["doc_date"] = normalize_valid_compact_date(doc_vals["doc_date"]) or ""
     return {
@@ -487,8 +508,8 @@ def screen(root: Path, profile: str, doc_id: str, typed: dict[str, str] | None =
         # A FHIR export has no pages to render; a text document shows numbered lines.
         "page_images": rec.get("source_kind") not in ("fhir", *LINE_KINDS),
         "text_lines": text_lines, "rendered_markdown": rendered_markdown, "source_issue": source_issue,
-        "uncited_lines": staging.get("uncited_lines") or [],
-        "encoding": staging.get("encoding"),
+        "redacted_count": redacted_count,
+        "uncited_lines": staging.get("uncited_lines") or [], "encoding": staging.get("encoding"),
         "labs": labs,
         "first_check": next((lab["i"] for lab in labs if lab["checks"]), None),
         "flagged": sum(1 for lab in labs if lab["checks"]) + sum(1 for g in others for r in g["rows"] if r["checks"]),
@@ -555,6 +576,7 @@ def fallback_screen(profile: str, doc_id: str, form: dict[str, str]) -> dict:
         "source_kind": "digital", "quality": None,
         "pages": 1, "lines": 0, "tabular_full": False, "mapping": None,
         "page_images": False, "text_lines": None, "rendered_markdown": None, "source_issue": None,
+        "redacted_count": 0,
         "uncited_lines": [], "encoding": None,
         "labs": labs, "first_check": None, "flagged": 0, "focus": None,
         "others": others, "field_labels": FIELD_LABELS, "long_fields": LONG_FIELDS,
@@ -1021,6 +1043,422 @@ def page_png(cfg, doc_id: str, page: int) -> bytes:
         if not 1 <= page <= doc.page_count:
             raise UserError(f"document {doc_id} has no page {page}")
         return doc[page - 1].get_pixmap(dpi=PAGE_DPI).tobytes("png")
+
+
+class PartialMaskError(UserError):
+    """Raised when a pinned verified document blocks auto-drop after other records were updated."""
+
+    def __init__(self, message: str, *, staged_updated: int = 0, verified_updated: int = 0) -> None:
+        super().__init__(message)
+        self.staged_updated = staged_updated
+        self.verified_updated = verified_updated
+
+
+def _remap_lab_draft(draft: dict, drop_indices: set[int]) -> dict:
+    """Drop `lab-<i>-*` entries in `drop_indices` and shift later lab row indices down to match."""
+    remapped: dict = {}
+    for k, v in draft.items():
+        m = re.match(r"^lab-(\d+)-(.+)$", k)
+        if m:
+            idx = int(m.group(1))
+            if idx in drop_indices:
+                continue
+            new_idx = idx - sum(1 for d in drop_indices if d < idx)
+            remapped[f"lab-{new_idx}-{m.group(2)}"] = v
+        else:
+            remapped[k] = v
+    return remapped
+
+
+def _scrub_record_fields(record: dict, scrubber: Scrubber) -> dict:
+    """Return a deep copy of `record` with all free-text fields re-scrubbed via `scrubber`."""
+    out = copy.deepcopy(record)
+    for key in ("facility", "clinician"):
+        if isinstance(out.get(key), str):
+            out[key] = scrubber(out[key])
+    for row in out.get("lab_results", []) or []:
+        if not isinstance(row, dict):
+            continue
+        for key in ("specimen", "ref_text", "vendor", "value_text"):
+            if isinstance(row.get(key), str):
+                row[key] = scrubber(row[key])
+        if row.get("value_num") is None and isinstance(row.get("value_raw"), str) and not is_number(row["value_raw"]):
+            row["value_raw"] = scrubber(row["value_raw"])
+    for row in out.get("conditions", []) or []:
+        if not isinstance(row, dict):
+            continue
+        if isinstance(row.get("label"), str):
+            row["label"] = scrubber(row["label"])
+        if isinstance(row.get("onset"), str) and not is_iso_day(row["onset"]):
+            row["onset"] = scrubber(row["onset"])
+    for row in out.get("allergies", []) or []:
+        if not isinstance(row, dict):
+            continue
+        for key in ("substance", "reaction"):
+            if isinstance(row.get(key), str):
+                row[key] = scrubber(row[key])
+    for row in out.get("imaging_studies", []) or []:
+        if not isinstance(row, dict):
+            continue
+        for key in ("impression", "incidental"):
+            if isinstance(row.get(key), str):
+                row[key] = scrubber(row[key])
+    for row in out.get("notes", []) or []:
+        if isinstance(row, dict) and isinstance(row.get("text"), str):
+            row["text"] = scrubber(row["text"])
+    for row in out.get("follow_ups", []) or []:
+        if not isinstance(row, dict):
+            continue
+        for key in ("text", "reason"):
+            if isinstance(row.get(key), str):
+                row[key] = scrubber(row[key])
+    for row in out.get("med_mentions", []) or []:
+        if not isinstance(row, dict):
+            continue
+        for key in ("name_raw", "dose_raw", "sig_raw"):
+            if isinstance(row.get(key), str):
+                row[key] = scrubber(row[key])
+    return out
+
+
+def mask_and_rescrub(
+    root: Path, profile: str, term: str, field: str, machine: str, now: str | None = None
+) -> dict[str, int]:
+    """Add `term` under `profile`/`field` in `private/identities.json` and re-scrub staged and verified records."""
+    from diagnoser import extract
+
+    now = now or _now()
+    if not re.fullmatch(PROFILE, profile or ""):
+        raise UserError("Invalid profile token.")
+    id_path = root / "private" / "identities.json"
+    data = load_identities(id_path)
+    known_profiles = set(data["profiles"])
+    p_path = root / "private" / "profiles.toml"
+    if p_path.exists():
+        try:
+            pdata = tomllib.loads(p_path.read_text(encoding="utf-8")).get("profiles") or {}
+            if isinstance(pdata, dict):
+                known_profiles.update(pdata)
+        except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError):
+            pass
+    if profile not in known_profiles:
+        raise UserError(f"Profile {profile} isn't configured.")
+    if field not in SCRUB_FIELDS:
+        raise UserError("Choose what kind of detail to mask.")
+    clean_term = unicodedata.normalize("NFC", term or "").strip()
+    if "\n" in clean_term or "\r" in clean_term:
+        raise UserError("Enter a single word or phrase on one line.")
+    if len(clean_term) < 2:
+        raise UserError("Enter at least 2 characters to mask.")
+    if clean_term.casefold() == MASK:
+        raise UserError("That marker is already redacted.")
+
+    profiles_map = dict(data["profiles"])
+    existing_profile = profiles_map.get(profile, {})
+    person: dict = {k: v for k, v in existing_profile.items() if k not in SCRUB_FIELDS}
+    for f in SCRUB_FIELDS:
+        person[f] = list(existing_profile.get(f, []))
+    existing_norm = {unicodedata.normalize("NFC", s).strip() for s in person[field]}
+    if clean_term not in existing_norm:
+        person[field].append(clean_term)
+        profiles_map[profile] = person
+        new_data = dict(data)
+        new_data["profiles"] = profiles_map
+        atomic_write_text(id_path, json.dumps(new_data, indent=2, ensure_ascii=False) + "\n")
+
+    scrubber = Scrubber.from_identities(id_path)
+
+    staged_updated = 0
+    sroot = root / "staging"
+    if sroot.is_dir():
+        for path in sorted(sroot.glob("*/*.json")):
+            p, d = path.parent.name, path.stem
+            if not (re.fullmatch(PROFILE, p) and re.fullmatch(DOC_ID, d)):
+                continue
+            try:
+                staging = json.loads(path.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                continue
+            if not isinstance(staging, dict) or not isinstance(staging.get("record"), dict):
+                continue
+            if staging.get("status") == "verified":
+                continue
+            old_hash = record_hash(staging["record"])
+            new_rec = _scrub_record_fields(staging["record"], scrubber)
+            blanked_checks = extract.blank_identity_rows(new_rec, scrubber)
+            blanked_indices = {c.index for c in blanked_checks}
+            changed = new_rec != staging["record"]
+            if blanked_checks:
+                existing_checks = list(staging.get("checks") or [])
+                existing_keys = {
+                    (c.get("table"), c.get("index"), c.get("kind"))
+                    for c in existing_checks
+                    if isinstance(c, dict)
+                }
+                for c in blanked_checks:
+                    cd = c.as_dict()
+                    if (cd.get("table"), cd.get("index"), cd.get("kind")) not in existing_keys:
+                        existing_checks.append(cd)
+                        changed = True
+                staging["checks"] = existing_checks
+            staging["record"] = new_rec
+            rev_obj = staging.get("review")
+            if isinstance(rev_obj, dict) and isinstance(rev_obj.get("draft"), dict):
+                was_current = rev_obj.get("record") == old_hash
+                new_draft: dict = {}
+                for k, v in rev_obj["draft"].items():
+                    if isinstance(v, str):
+                        m = re.match(r"^lab-(\d+)-(.+)$", k)
+                        if m and int(m.group(1)) in blanked_indices and m.group(2) in extract.UNSCRUBBED_LAB_FIELDS:
+                            new_draft[k] = ""
+                        else:
+                            new_draft[k] = scrubber(v)
+                    else:
+                        new_draft[k] = v
+                if new_draft != rev_obj["draft"]:
+                    rev_obj["draft"] = new_draft
+                    changed = True
+                if was_current:
+                    new_hash = record_hash(new_rec)
+                    if rev_obj.get("record") != new_hash:
+                        rev_obj["record"] = new_hash
+                        changed = True
+            if changed:
+                atomic_write_text(path, json.dumps(staging, indent=2, ensure_ascii=False, sort_keys=True) + "\n")
+                if staging.get("status") != "skipped":
+                    staged_updated += 1
+
+    verified_updated = 0
+    pin_error: str | None = None
+    vroot = root / "verified"
+    if vroot.is_dir():
+        for vpath in sorted(vroot.glob("*/*.json")):
+            p, d = vpath.parent.name, vpath.stem
+            if not (re.fullmatch(PROFILE, p) and re.fullmatch(DOC_ID, d)):
+                continue
+            try:
+                before = _read_verified(vpath, d)
+            except UserError:
+                continue
+            after_base = _scrub_record_fields(before, scrubber)
+            probe = copy.deepcopy(after_base)
+            blanked = extract.blank_identity_rows(probe, scrubber)
+            drop_indices = {c.index for c in blanked}
+            if not drop_indices and after_base == before:
+                continue
+            if drop_indices:
+                drop_form = {f"lab-{i}-drop": "on" for i in drop_indices}
+                try:
+                    _check_pins(root, p, d, before, drop_form)
+                except UserError as exc:
+                    if pin_error is None:
+                        pin_error = (
+                            f"Added to privacy list, but verified document {d} couldn't be updated automatically: "
+                            f"{exc}. Reopen the record to correct it manually."
+                        )
+                    continue
+                kept_labs = [row for i, row in enumerate(after_base.get("lab_results", [])) if i not in drop_indices]
+                if kept_labs:
+                    after_base["lab_results"] = kept_labs
+                else:
+                    after_base.pop("lab_results", None)
+            prev_rev = before.get("revision", 1)
+            revision = (prev_rev if isinstance(prev_rev, int) and not isinstance(prev_rev, bool) else 1) + 1
+            after = {k: v for k, v in after_base.items() if v not in (None, "") and v != []}
+            after |= {"revision": revision, "machine": machine, "verified_at": now}
+            check_document(d, after)
+            before_text = vpath.read_text(encoding="utf-8")
+            atomic_write_text(vpath, json.dumps(after, indent=2, ensure_ascii=False, sort_keys=True) + "\n")
+            dropped_map = {"lab_results": drop_indices} if drop_indices else {}
+            event = {
+                "id": f"ev-{secrets.token_hex(8)}",
+                "ts": now,
+                "kind": "document_revised",
+                "doc_id": d,
+                "revision": revision,
+                "edits": _edits(before, after),
+                "from": rowkey.stamp(before),
+                "to": rowkey.stamp(after),
+                "rows": rowkey.renames(before, after, dropped_map),
+            }
+            try:
+                append_event(root, p, machine, event)
+            except OSError:
+                atomic_write_text(vpath, before_text)
+                raise
+
+            spath = staging_path(root, p, d)
+            if spath.exists():
+                try:
+                    st = json.loads(spath.read_text(encoding="utf-8"))
+                except (OSError, ValueError):
+                    st = None
+                if isinstance(st, dict):
+                    earlier = st.get("revisions")
+                    kept = [r for r in earlier if isinstance(r, dict)] if isinstance(earlier, list) else []
+                    if not any(r.get("revision", 1) == before.get("revision", 1) for r in kept):
+                        kept.append(before)
+                    st["revisions"] = sorted(kept, key=lambda r: r.get("revision", 1))
+                    if st.get("status") == REOPENED and isinstance(st.get("reopened"), dict):
+                        st["reopened"]["from_revision"] = revision
+                        if drop_indices:
+                            had_draft = bool(_draft(st))
+                            st["record"] = {k: v for k, v in after.items() if k not in _META}
+                            st["checks"] = []
+                            if had_draft and isinstance(st.get("review"), dict) and isinstance(st["review"].get("draft"), dict):
+                                st["review"]["draft"] = _remap_lab_draft(st["review"]["draft"], drop_indices)
+                                st["review"]["record"] = record_hash(st["record"])
+                    atomic_write_text(spath, json.dumps(st, indent=2, ensure_ascii=False, sort_keys=True) + "\n")
+            verified_updated += 1
+
+    if pin_error is not None:
+        raise PartialMaskError(pin_error, staged_updated=staged_updated, verified_updated=verified_updated)
+    return {"staged_updated": staged_updated, "verified_updated": verified_updated}
+
+
+def _project_verified_for_ai(
+    rec: dict, profile: str, doc_id: str, drops: dict[str, set[int]], inv_entry, scrubber: Scrubber
+) -> dict:
+    from diagnoser import query, rowdrop
+
+    clean_rec = rowdrop.without(rec, drops)
+    doc_meta = {
+        "doc_id": doc_id,
+        "profile": profile,
+        "status": "verified",
+        "root_token": inv_entry.root if inv_entry else None,
+        "page_kinds": json.dumps(inv_entry.page_kinds) if inv_entry and inv_entry.page_kinds else None,
+    }
+    out: dict = {}
+    for col in (*query.READABLE["documents"], "profile"):
+        if col == "profile_id":
+            continue
+        val = doc_meta[col] if col in doc_meta else clean_rec.get(col)
+        if val is not None:
+            out[col] = query._value(val, scrubber)
+    for table in query.DOC_TABLES:
+        json_table = "med_mentions" if table == "record_med_mentions" else table
+        items = clean_rec.get(json_table) or []
+        if not items:
+            continue
+        tcols = [c for c in query.READABLE[table] if c not in ("doc_id", "profile_id")]
+        projected = []
+        for item in items:
+            if not isinstance(item, dict):
+                continue
+            row_src = dict(item)
+            if table == "follow_ups" and "status" not in row_src:
+                row_src["status"] = "open"
+            if table == "record_med_mentions" and clean_rec.get("doc_date") is not None:
+                row_src["doc_date"] = clean_rec.get("doc_date")
+            row_out = {c: query._value(row_src[c], scrubber) for c in tcols if row_src.get(c) is not None}
+            if row_out:
+                projected.append(row_out)
+        if projected:
+            out[table] = projected
+    return out
+
+
+def ai_preview(data_root: Path, cache_db: Path, profile: str, doc_id: str) -> dict:
+    """Return the exact AI-visible JSON projection and hidden-field summary for a verified document."""
+    from diagnoser import agent_scrub, query, rowdrop, trends
+
+    if not (re.fullmatch(PROFILE, profile or "") and re.fullmatch(DOC_ID, doc_id or "")):
+        raise FileNotFoundError(f"verified document {doc_id} not found")
+    vpath = verified_path(data_root, profile, doc_id)
+    if not vpath.is_file():
+        raise FileNotFoundError(f"verified document {doc_id} not found")
+    rec = _read_verified(vpath, doc_id)
+    scrubber = agent_scrub.for_agents(data_root)
+    drops = rowdrop.dropped(data_root, profile, doc_id)
+    inv_entry = Inventory.load_or_empty(data_root / "private" / "inventory.json").entries.get(doc_id)
+
+    doc: dict | None = None
+    from_cache = False
+    cache_stale = False
+    if cache_db.exists():
+        try:
+            conn = trends.open_cache(cache_db)
+            if conn is not None:
+                conn.row_factory = None
+                try:
+                    row = conn.execute(
+                        "SELECT d.profile_id, d.status, d.revision FROM documents d JOIN profiles p USING (profile_id) "
+                        "WHERE d.doc_id = ? AND p.token = ?",
+                        (doc_id, profile),
+                    ).fetchone()
+                    if row is not None and row[1] == "verified" and row[2] == rec.get("revision", 1):
+                        cached_drops = rowdrop.from_cache(conn, {doc_id: rec}).get((row[0], doc_id), {})
+                        if cached_drops == drops:
+                            doc = query.document(cache_db, doc_id, scrubber)
+                            from_cache = True
+                        else:
+                            cache_stale = True
+                    else:
+                        cache_stale = True
+                finally:
+                    conn.close()
+        except (sqlite3.DatabaseError, UserError):
+            doc = None
+            cache_stale = True
+
+    if doc is None:
+        doc = _project_verified_for_ai(rec, profile, doc_id, drops, inv_entry, scrubber)
+
+    json_text = query.dump_document(doc)
+    dropped_count = sum(len(s) for s in drops.values())
+    hidden_fields = [
+        {
+            "name": "facility",
+            "label": "Facility",
+            "present": bool(rec.get("facility")),
+            "detail": "Present on record, hidden from AI" if rec.get("facility") else "Not present on record",
+        },
+        {
+            "name": "clinician",
+            "label": "Clinician",
+            "present": bool(rec.get("clinician")),
+            "detail": "Present on record, hidden from AI" if rec.get("clinician") else "Not present on record",
+        },
+        {
+            "name": "sha256",
+            "label": "File hash (sha256)",
+            "present": bool(inv_entry and inv_entry.sha256),
+            "detail": "Stored in inventory/cache, hidden from AI" if (inv_entry and inv_entry.sha256) else "Not present",
+        },
+        {
+            "name": "raw_path",
+            "label": "Raw file path & filename",
+            "present": bool(inv_entry and inv_entry.path),
+            "detail": "Kept only in private inventory, never sent to AI" if (inv_entry and inv_entry.path) else "Not present",
+        },
+        {
+            "name": "dropped_rows",
+            "label": "Dropped rows",
+            "present": dropped_count > 0,
+            "detail": f"{dropped_count} row(s) excluded from AI view" if dropped_count else "0 dropped rows",
+        },
+        {
+            "name": "follow_up_reason",
+            "label": "Follow-up closure reasons",
+            "present": any(isinstance(f, dict) and f.get("reason") for f in rec.get("follow_ups", [])),
+            "detail": "Excluded from AI-readable follow_ups columns",
+        },
+    ]
+    return {
+        "profile": profile,
+        "doc_id": doc_id,
+        "doc": doc,
+        "json_text": json_text,
+        "revision": rec.get("revision", 1),
+        "doc_date": rec.get("doc_date"),
+        "doc_type": rec.get("doc_type"),
+        "from_cache": from_cache,
+        "cache_stale": cache_stale,
+        "reopened": is_reopened_current(data_root, profile, doc_id),
+        "redacted_count": json_text.count(MASK),
+        "hidden_fields": hidden_fields,
+    }
 
 
 def _now() -> str:
