@@ -67,7 +67,7 @@ def test_mapping_validation_refuses_two_digit_years_and_supports_wide_long():
         "date": "Day",
         "date_format": "%Y-%m-%d",
         "per_day": "mean",
-        "metrics": {"Weight": "kg"},
+        "metrics": {"Weight": {"metric": "weight", "unit": "kg"}},
     })
     assert wide["layout"] == "wide"
 

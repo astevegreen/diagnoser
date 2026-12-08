@@ -19,6 +19,7 @@ from dataclasses import dataclass
 from datetime import date, datetime, timezone
 from pathlib import Path
 
+from diagnoser import biometrics
 from diagnoser.agent_scrub import for_agents
 from diagnoser.checks import Check, check_flags, parse_range
 from diagnoser.errors import UserError
@@ -37,6 +38,8 @@ HEADER_SCAN_LINES = 20
 MAX_HEADER_CELL = 60
 PER_DAY = ("first", "last", "min", "max", "mean")
 LAYOUTS = ("labs", "wide", "long")
+DAILY_LAYOUTS = ("wide", "long")
+RESERVED_SOURCES = frozenset({"garmin", "fhir", "genome", "genome-card", "phone"})  # imports/<profile>/<name>/ of the other importers
 _ENCODINGS = ("auto", UTF8, UTF16, CP1252)
 _DELIMITERS = (",", "\t", ";", "|")
 
@@ -60,7 +63,7 @@ class SourceTable:
                     cols.append(self.spec[opt])
             return tuple(cols)
         if self.layout == "wide":
-            return tuple([self.spec["date"], *self.spec["metrics"].keys()])
+            return (self.spec["date"], *self.spec["metrics"].keys())
         return (self.spec["date"], self.spec["metric"], self.spec["value"], self.spec["unit"])
 
 
@@ -73,6 +76,8 @@ def mapping_path(root: Path, profile: str, source: str) -> Path:
         raise UserError("invalid profile token")
     if not re.fullmatch(SLUG, source or ""):
         raise UserError("source name must be a lowercase slug (letters, digits, hyphens)")
+    if source in RESERVED_SOURCES:
+        raise UserError(f"{source!r} is the name of a built-in importer; pick another source name")
     return root / "mappings" / "sources" / profile / f"{source}.toml"
 
 
@@ -81,6 +86,28 @@ def _check_date_format(fmt: str) -> None:
         raise UserError("`date_format` is required")
     if "%y" in fmt:
         raise UserError("`date_format` must use a 4-digit year (%Y), never %y")
+
+
+def _metric_spec(column, m) -> dict:
+    """A wide table's column entry: `{metric, unit}`, or `{metric, unit, vendor = true}` for a vendor's score."""
+    if not isinstance(column, str) or not column.strip():
+        raise UserError("a metric column name must be a non-empty string")
+    if not isinstance(m, dict) or not isinstance(m.get("metric"), str) or not isinstance(m.get("unit"), str):
+        raise UserError(f"metric column {column!r} needs `metric` and `unit`, as {{ metric = \"weight\", unit = \"kg\" }}")
+    extra = set(m) - {"metric", "unit", "vendor"}
+    if extra:
+        raise UserError(f"metric column {column!r} has unknown key(s): {', '.join(sorted(extra))}")
+    vendor = m.get("vendor", False)
+    if not isinstance(vendor, bool):
+        raise UserError("`vendor` must be true or false")
+    name, unit = m["metric"].strip(), m["unit"].strip()
+    if vendor:
+        if not re.fullmatch(biometrics.METRIC_NAME, name):
+            raise UserError("a vendor score's `metric` must be lowercase letters, digits and underscores")
+        biometrics.check_vendor_unit(unit)
+        return {"metric": name, "unit": unit, "vendor": True}
+    biometrics.check_metric(name, unit)
+    return {"metric": name, "unit": unit}
 
 
 def validate_table_spec(spec: dict) -> dict:
@@ -124,15 +151,28 @@ def validate_table_spec(spec: dict) -> dict:
     elif layout == "wide":
         if not isinstance(out.get("date"), str) or not out["date"].strip():
             raise UserError("wide mapping requires `date` column")
+        out["date"] = out["date"].strip()
         metrics = out.get("metrics")
         if not isinstance(metrics, dict) or not metrics:
             raise UserError("wide mapping requires `metrics` table")
+        out["metrics"] = {col.strip(): _metric_spec(col, m) for col, m in metrics.items()}
+        if out["date"] in out["metrics"]:
+            raise UserError("the date column can't also be a metric column")
         if out.get("per_day") is not None and out["per_day"] not in PER_DAY:
             raise UserError(f"`per_day` must be one of {', '.join(PER_DAY)}")
     elif layout == "long":
         for req in ("date", "metric", "value", "unit"):
             if not isinstance(out.get(req), str) or not out[req].strip():
                 raise UserError(f"long mapping requires `{req}` column")
+            out[req] = out[req].strip()
+        names = out.get("metric_names")
+        if names is not None:
+            if not isinstance(names, dict) or not names:
+                raise UserError("`metric_names` must be a non-empty table of the file's names to metrics")
+            for given, metric in names.items():
+                if not isinstance(given, str) or not given.strip() or metric not in biometrics.METRICS:
+                    raise UserError(f"`metric_names` maps {given!r} to an unknown metric; the known ones are {', '.join(sorted(biometrics.METRICS))}")
+            out["metric_names"] = {k.strip(): v for k, v in names.items()}
         if out.get("per_day") is not None and out["per_day"] not in PER_DAY:
             raise UserError(f"`per_day` must be one of {', '.join(PER_DAY)}")
     return out
@@ -528,6 +568,8 @@ def pending_proposals(root: Path) -> list[dict]:
 
 
 def _toml_val(v) -> str:
+    if isinstance(v, dict):
+        return "{ " + ", ".join(f"{k} = {_toml_val(x)}" for k, x in sorted(v.items())) + " }"
     if isinstance(v, bool):
         return "true" if v else "false"
     if isinstance(v, int):
@@ -541,13 +583,17 @@ def _dump_toml(source: str, spec: dict) -> str:
     for name, tbl in tables.items():
         lines.append(f"[tables.{name}]")
         for k, v in sorted(tbl.items()):
-            if k == "metrics" and isinstance(v, dict):
+            if k in ("metrics", "metric_names") and isinstance(v, dict):
                 continue
             lines.append(f"{k} = {_toml_val(v)}")
         if isinstance(tbl.get("metrics"), dict):
             lines.append(f"[tables.{name}.metrics]")
             for mk, mv in sorted(tbl["metrics"].items()):
-                lines.append(f"{json.dumps(mk)} = {_toml_val(mv)}")
+                lines.append(f"{json.dumps(mk, ensure_ascii=False)} = {_toml_val(mv)}")
+        if isinstance(tbl.get("metric_names"), dict):
+            lines.append(f"[tables.{name}.metric_names]")
+            for mk, mv in sorted(tbl["metric_names"].items()):
+                lines.append(f"{json.dumps(mk, ensure_ascii=False)} = {_toml_val(mv)}")
         lines.append("")
     return "\n".join(lines)
 

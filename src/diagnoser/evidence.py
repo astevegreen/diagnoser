@@ -60,7 +60,7 @@ import sqlite3
 from datetime import date, timedelta
 from pathlib import Path
 
-from diagnoser import differentials, events, issues, labels, medications, regimen, rowdrop, rowkey, signals
+from diagnoser import biometrics, differentials, events, issues, labels, medications, regimen, rowdrop, rowkey, signals
 from diagnoser.agent_scrub import for_agents
 from diagnoser.errors import GateRefused, UserError
 from diagnoser.scrub import MASK, Scrubber
@@ -233,9 +233,9 @@ def _wearable(conn: sqlite3.Connection, profile_id: int, start: str | None, onse
         activity.append({"ref": f"garmin_weekly/{r['iso_week']}:{ref}"} | r)
     means: dict[tuple, list[float]] = {}
     for day, source, metric, value, unit in conn.execute(
-        "SELECT date, source, metric, value, unit FROM biometrics_daily WHERE profile_id = ? ORDER BY date, source, metric", (profile_id,)
+        "SELECT date, source, metric, value, unit FROM v_biometrics_daily_unified WHERE profile_id = ? ORDER BY date, source, metric", (profile_id,)
     ):
-        if within(day):
+        if within(day) and not biometrics.is_vendor(metric):  # the preferred source only; a vendor's score isn't a measurement
             means.setdefault((_week(day), metric, source, unit or ""), []).append(value)
     daily = [
         {"ref": f"biometrics_daily/{w}:{source}:{metric}", "iso_week": w, "metric": metric, "source": source, "unit": unit,

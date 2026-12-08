@@ -114,7 +114,8 @@ MESSAGES = {
     "fu_closed": ("ok", "Saved. The follow-up left the open list; `uv run diagnoser rebuild` records it in the cache."),
     "mapped": ("ok", "Saved to the map. Run `uv run diagnoser rebuild` to fill the codes into the cache."),
     "rejected": ("ok", "Proposal rejected. Nothing in the map changed."),
-    "source_confirmed": ("ok", "Source mapping saved. Run `uv run diagnoser extract` to stage matching tables."),
+    "source_confirmed": ("ok", "Source mapping saved. Run `uv run diagnoser import` for wearable files in inbox/, or `uv run diagnoser extract` for lab tables in a records folder."),
+    "source_picked": ("ok", "Preferred source saved."),
     "source_rejected": ("ok", "Source mapping proposal rejected."),
     "med_added": ("ok", "Added to the log."),
     "med_started": ("ok", "Started. It is on the current list."),
@@ -1324,29 +1325,47 @@ def create_app(state: ServeState) -> FastAPI:
                 conn.close()
 
     def _sources_model(cfg) -> dict:
-        from diagnoser import sources
+        from diagnoser import biometrics, sources, trends, wearables
 
+        root = cfg.data_root
         proposals = []
-        for p in sources.pending_proposals(cfg.data_root):
-            proposals.append(p | {"preview": sources.preview_proposal(cfg, p["profile"], p["source"], p["spec"])})
+        for p in sources.pending_proposals(root):
+            try:
+                daily = wearables.preview(root, sources._tables_from_data(p["profile"], p["source"], p["spec"]))
+            except UserError as exc:
+                daily = {"error": str(exc)}
+            proposals.append(p | {"preview": sources.preview_proposal(cfg, p["profile"], p["source"], p["spec"]), "daily": daily})
+        picks = []
+        conn = trends.open_cache(state.ctx.cache_db)
+        try:
+            for token in trends.profiles(conn) if conn is not None else []:
+                picks.extend({"profile": token} | m for m in biometrics.sources_by_metric(conn, token))
+        finally:
+            if conn is not None:
+                conn.close()
         return {
             "proposals": proposals,
-            "confirmed": sources.load_all_tables(cfg.data_root),
-            "inbox_labs": sources.inbox_lab_tables(cfg.data_root),
+            "confirmed": sources.load_all_tables(root),
+            "inbox_labs": sources.inbox_lab_tables(root),
+            "wearable_inbox": wearables.inbox_status(root),
+            "picks": picks,
         }
+
+    def _sources_render(request: Request, cfg, status: int = 200, message=None, error=None):
+        return _render(
+            "sources.html",
+            status,
+            mode=state.mode,
+            message=message,
+            error=error,
+            model=_sources_model(cfg) if cfg is not None and cfg.data_root else None,
+            rebuild_notice=state.pop_rebuild_notice(),
+            nav=build_nav_context(state, request, cfg),
+        )
 
     @app.get("/sources")
     async def sources_page(request: Request, msg: str = ""):
-        cfg = _load(state)
-        model = _sources_model(cfg) if cfg is not None and cfg.data_root else None
-        return _render(
-            "sources.html",
-            mode=state.mode,
-            message=MESSAGES.get(msg),
-            error=None,
-            model=model,
-            nav=build_nav_context(state, request, cfg),
-        )
+        return _sources_render(request, _load(state), message=MESSAGES.get(msg))
 
     @app.post("/sources")
     async def sources_save(request: Request):
@@ -1362,15 +1381,37 @@ def create_app(state: ServeState) -> FastAPI:
             return RedirectResponse(f"/sources?msg=source_{res}", status_code=303)
         except (UserError, OSError) as exc:
             reason = str(exc) if isinstance(exc, UserError) else "a file couldn't be written; try again"
-            return _render(
-                "sources.html",
-                422,
-                mode=state.mode,
-                message=None,
-                error=reason,
-                model=_sources_model(cfg),
-                nav=build_nav_context(state, request, cfg),
-            )
+            return _sources_render(request, cfg, 422, error=reason)
+
+    def _held_sources(profile: str, metric: str) -> set[str]:
+        from diagnoser import biometrics, trends
+
+        conn = trends.open_cache(state.ctx.cache_db)
+        if conn is None:
+            return set()
+        try:
+            return {s for m in biometrics.sources_by_metric(conn, profile) if m["metric"] == metric for s in m["sources"]}
+        finally:
+            conn.close()
+
+    @app.post("/sources/pick")
+    async def sources_pick(request: Request):
+        from diagnoser import biometrics
+
+        cfg = _load(state)
+        if cfg is None or not cfg.data_root:
+            return RedirectResponse("/sources", status_code=303)
+        form = await request.form()
+        profile, metric, source = (str(form.get(k) or "") for k in ("profile", "metric", "source"))
+        try:
+            if source and source not in _held_sources(profile, metric):
+                raise UserError("that source holds no values for this metric (as of the last rebuild)")
+            biometrics.pick(cfg.data_root, profile, metric, source, cfg.machine_id)
+        except (UserError, OSError) as exc:
+            reason = str(exc) if isinstance(exc, UserError) else "a file couldn't be written; try again"
+            return _sources_render(request, cfg, 422, error=reason)
+        _auto_rebuild(state, cfg)
+        return RedirectResponse("/sources?msg=source_picked#picks", status_code=303)
 
     @app.get("/mappings")
     async def mappings_page(request: Request, msg: str = ""):
