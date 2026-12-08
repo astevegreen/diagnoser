@@ -1383,6 +1383,17 @@ def create_app(state: ServeState) -> FastAPI:
             reason = str(exc) if isinstance(exc, UserError) else "a file couldn't be written; try again"
             return _sources_render(request, cfg, 422, error=reason)
 
+    def _held_sources(profile: str, metric: str) -> set[str]:
+        from diagnoser import biometrics, trends
+
+        conn = trends.open_cache(state.ctx.cache_db)
+        if conn is None:
+            return set()
+        try:
+            return {s for m in biometrics.sources_by_metric(conn, profile) if m["metric"] == metric for s in m["sources"]}
+        finally:
+            conn.close()
+
     @app.post("/sources/pick")
     async def sources_pick(request: Request):
         from diagnoser import biometrics
@@ -1393,6 +1404,8 @@ def create_app(state: ServeState) -> FastAPI:
         form = await request.form()
         profile, metric, source = (str(form.get(k) or "") for k in ("profile", "metric", "source"))
         try:
+            if source and source not in _held_sources(profile, metric):
+                raise UserError("that source holds no values for this metric (as of the last rebuild)")
             biometrics.pick(cfg.data_root, profile, metric, source, cfg.machine_id)
         except (UserError, OSError) as exc:
             reason = str(exc) if isinstance(exc, UserError) else "a file couldn't be written; try again"

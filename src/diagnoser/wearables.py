@@ -223,8 +223,14 @@ def run_import(root: Path, today: str | None = None) -> WearableReport:
     files = inbox_files(root)
     if not files:
         return rep
-    tables = daily_tables(root)
-    labs = [t for t in load_all_tables(root) if t.layout == "labs"]
+    try:
+        every = load_all_tables(root)
+    except UserError as exc:  # a mapping file that no longer reads stops this importer only, not the others in the run
+        rep.problems.append(f"wearable files left in inbox/: {exc}")
+        rep.unmatched += len(files)
+        return rep
+    tables = [t for t in every if t.layout in DAILY_LAYOUTS]
+    labs = [t for t in every if t.layout == "labs"]
     for path in files:
         name = nfc(path.name)
         hits = [t for t in tables if matches_file(path, t)]

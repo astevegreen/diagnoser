@@ -608,3 +608,13 @@ def test_without_a_whole_profiles_toml_nothing_is_printed(qfx, run, text):
     for args in (("query", "SELECT text FROM notes"), ("doc", "f" * 16)):
         code, out, err = run(qfx.ctx, *args)
         assert code != 0 and out == "" and "profiles.toml" in err and "Zephyrine" not in err
+
+
+def test_the_unified_wearable_view_is_readable_without_its_source_file(qfx, run):
+    conn = sqlite3.connect(qfx.ctx.cache_db)
+    conn.execute("INSERT INTO biometrics_daily VALUES (1, '2026-11-02', 'fit', 'steps', 5000, 'count', 'fit/2026-12-08-0000aaaa')")
+    conn.commit()
+    conn.close()
+    code, out, err = run(qfx.ctx, "query", "SELECT date, source, metric, value, source_file FROM v_biometrics_daily_unified WHERE metric = 'steps'")
+    assert code == 0, err
+    assert out.splitlines()[1].split("\t") == ["2026-11-02", "fit", "steps", "5000.0", ""]

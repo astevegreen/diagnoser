@@ -359,3 +359,19 @@ def test_an_event_without_a_time_comes_first_in_the_files_as_in_the_cache(dx):
     _typed(dx, ("2020-01-02", '"ts": null'), ("2020-01-01", '"ts": "2020-01-01T09:00:00Z"'))
     got = [ev["id"] for _, ev in events.read(dx.data_root, (issues.CHECKIN,), "pa")]
     assert got[:2] == ["ev-typed0", "ev-typed1"]
+
+
+def test_wearable_metrics_follow_the_preferred_source_and_leave_vendor_scores_out(dx):
+    conn = evidence.sqlite3.connect(dx.ctx.cache_db)
+    for source, metric, value in (("fit", "weight", 80), ("scale", "weight", 79), ("fit", "fit:heart_points", 30), ("fit", "steps", 5000)):
+        conn.execute("INSERT INTO biometrics_daily VALUES (1, ?, ?, ?, ?, '', 'x')", (ago(5), source, metric, value))
+    conn.commit()
+
+    def metrics():
+        return sorted((r["metric"], r["source"], r["mean"]) for r in bundle(dx)["wearable"]["metrics_by_week"])
+
+    assert metrics() == [("steps", "fit", 5000)]  # two sources and no pick: weight is left out; a vendor score never comes in
+    conn.execute("INSERT INTO biometric_source_pick VALUES (1, 'weight', 'scale')")
+    conn.commit()
+    conn.close()
+    assert metrics() == [("steps", "fit", 5000), ("weight", "scale", 79)]

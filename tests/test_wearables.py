@@ -334,3 +334,24 @@ def test_picking_a_source_on_the_page_logs_it_and_refreshes_the_cache(fx):
 def test_a_bad_pick_is_refused_on_the_page(fx):
     r = _client(fx).post("/sources/pick", data={"profile": "pa", "metric": "x;y", "source": "fit"}, headers={"Origin": ORIGIN})
     assert r.status_code == 422 and "Not saved" in r.text
+
+
+def test_a_pick_of_a_source_without_the_metric_is_refused_on_the_page(fx):
+    _confirm(fx)
+    _drop(fx, GOOD)
+    wearables.run_import(fx.data_root, today=TODAY)
+    _garmin_weight(fx, "2026-11-02", 79.0)
+    run_rebuild(fx.ctx, fx.cfg)
+    r = _client(fx).post("/sources/pick", data={"profile": "pa", "metric": "weight", "source": "other"}, headers={"Origin": ORIGIN})
+    assert r.status_code == 422 and "holds no values" in r.text
+    assert list(events.read(fx.data_root, (biometrics.PICK_KIND,))) == []
+
+
+def test_an_unreadable_mapping_stops_only_the_wearable_import(fx):
+    path = sources.mapping_path(fx.data_root, "pa", "fit")
+    path.parent.mkdir(parents=True)
+    path.write_text('[tables.daily]\nlayout = "wide"\ndate = "Date"\ndate_format = "%Y-%m-%d"\n[tables.daily.metrics]\n"Weight" = "kg"\n', encoding="utf-8")
+    src = _drop(fx, GOOD)
+    rep = wearables.run_import(fx.data_root, today=TODAY)
+    assert (rep.imported, rep.unmatched, src.exists()) == (0, 1, True)
+    assert "needs `metric` and `unit`" in rep.problems[0]

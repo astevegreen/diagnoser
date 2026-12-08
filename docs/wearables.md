@@ -44,7 +44,7 @@ The first time only, a source needs a mapping: which column is the date and whic
 Run `uv run diagnoser import`, then `uv run diagnoser rebuild`.
 
 - A file that matches exactly one mapping is imported and moved to `imports/<profile>/fit/<date>-<hash>/`. Importing the same file again adds nothing. A later export that repeats a day replaces that day's values.
-- An unreadable date, a value that isn't a number, or two rows for one day (without `"per_day"` in the mapping) refuses the whole file. It stays in `inbox/`, and the import log gives counts only.
+- An unreadable date, a value that isn't a number, or two rows for one day (without `"per_day"` in the mapping) refuses the whole file. It stays in `inbox/`. The terminal prints counts only; the import log in `.local/logs/` names the file and the mapping, with counts of what was wrong and never the values.
 - An empty cell is no reading, never a zero.
 
 The weekly means appear on the **Garmin** page under "Other daily measurements".
