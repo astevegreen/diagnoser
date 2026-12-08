@@ -208,7 +208,7 @@ What `.worktreeinclude` and the settings do, from the claude-code-guide answer (
 
 - [x] **The doctor-brief skeleton** (#47): a one-page PDF through Edge, with an appendix of the cited pages.
 - [x] **Long cells are cut with an ellipsis.** Done 2 Dec 2026 (#71) for a medication's name and dose: they wrap, and the brief still fits one page. The other cells keep the ellipsis (an owner question above).
-- [ ] **The one-page Edge test runs only locally.** It skips where Edge is absent, which may include CI.
+- [x] **The one-page Edge test runs only locally.** Checked 8 Dec 2026: CI's Windows runner has Edge, and its log shows all three `*_with_edge` tests run (14 to 21 s each). They now skip only off CI (`CI` unset), so a runner without Edge fails instead of skipping (`test/edge-required-in-ci`).
 - [x] **A page route for the brief.** Done 2 Dec 2026 (#76): a Briefs page lists a profile's rendered briefs and shows one.
 
 ## From M2b issues and check-ins (#55, 1 Dec 2026)

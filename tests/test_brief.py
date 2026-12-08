@@ -1,6 +1,7 @@
 """The doctor brief (PLAN §6 M4): assembly from the cache, the HTML, the one-page PDF and the appendix."""
 
 import json
+import os
 from pathlib import Path
 
 import pymupdf
@@ -553,7 +554,14 @@ def test_issues_and_negatives_are_read_once_their_tables_exist(bfx):
     assert neg["available"] and [(r["match_label"], r["cite"]) for r in neg["rows"]] == [("Synthetic negative 0", "A1")]
 
 
-@pytest.mark.skipif(brief.find_edge() is None, reason="Microsoft Edge isn't installed, so the PDF can't be printed here")
+# Skipped where Edge is absent, except on CI (GitHub sets CI=true), whose Windows runner has Edge: there a
+# missing Edge fails the run instead of silently dropping the one-page checks.
+NEEDS_EDGE = pytest.mark.skipif(
+    brief.find_edge() is None and not os.environ.get("CI"), reason="Microsoft Edge isn't installed, so the PDF can't be printed here"
+)
+
+
+@NEEDS_EDGE
 def test_the_brief_prints_to_one_page_with_edge(bfx):
     _stuff(bfx)
     run_rebuild(bfx.ctx, bfx.cfg)
@@ -583,7 +591,7 @@ def _long_doses(fx, n=12):
     run_rebuild(fx.ctx, fx.cfg)
 
 
-@pytest.mark.skipif(brief.find_edge() is None, reason="Microsoft Edge isn't installed, so the PDF can't be printed here")
+@NEEDS_EDGE
 def test_long_doses_wrap_and_the_brief_stays_one_page_with_edge(bfx):
     _stuff(bfx)
     _long_doses(bfx)
@@ -605,7 +613,7 @@ def test_only_a_medications_name_and_dose_and_a_labs_flag_wrap(bfx):
     assert html.count('class="full"') == 2 * len(s["medications"]["rows"]) + len(s["labs"]["rows"])
 
 
-@pytest.mark.skipif(brief.find_edge() is None, reason="Microsoft Edge isn't installed, so the PDF can't be printed here")
+@NEEDS_EDGE
 def test_the_computed_marker_prints_whole_on_one_page_with_edge(bfx):
     _stuff(bfx)
     _verified(bfx, "e000000000000002", lab_results=[_lab("Aaa computed", 500, 30, 400), _lab("Aaa printed", 500, 30, 400, flag="Critical-High")])
