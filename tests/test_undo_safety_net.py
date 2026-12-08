@@ -10,7 +10,7 @@ from html import unescape
 import pytest
 from fastapi.testclient import TestClient
 
-from diagnoser import events, inventory, issues, review
+from diagnoser import events, inventory, issues, redflags, review
 from diagnoser.errors import UserError
 from diagnoser.fixtures import stage_review_demo
 from diagnoser.inventory import sha256_file
@@ -191,3 +191,56 @@ def test_a_checkin_date_out_of_bounds_is_refused(delta, why):
 def test_an_empty_checkin_date_is_today():
     assert issues._checkin_day({}, date(2026, 12, 7)) == "2026-12-07"
     assert issues._checkin_day({"checkin_date": "20261205"}, date(2026, 12, 7)) == "2026-12-05"
+
+
+def test_a_term_masked_while_dismissed_is_gone_from_the_restored_draft(fx):
+    doc = _staged(fx)
+    review.save_draft(fx.data_root, "pa", doc, {"doc_type": "other", "authored_by": "Dr Zoravex"})
+    assert "Zoravex" in review.staging_path(fx.data_root, "pa", doc).read_text(encoding="utf-8")
+    review.dismiss(fx.data_root, "pa", doc, "desktop")
+    review.mask_and_rescrub(fx.data_root, "pa", "Zoravex", "names", "desktop")
+    review.restore(fx.data_root, "pa", doc, "desktop")
+    st = json.loads(review.staging_path(fx.data_root, "pa", doc).read_text(encoding="utf-8"))
+    assert "Zoravex" not in json.dumps(st["review"]["draft"])
+    assert st["review"]["record"] == review.record_hash(st["record"])
+
+
+def test_a_removed_checkin_takes_its_red_flag_hit_and_brings_it_back(fx, monkeypatch):
+    monkeypatch.setattr(redflags, "RULES", (redflags.Rule("r1", frozenset({"checkin"}), lambda ctx: True, "b"),))
+    c = _client(fx)
+    _issue(c)
+    iid = _issue_id(fx)
+    issues.act(fx.data_root, "pa", {"action": "checkin", "issue_id": iid, "severity": "4"}, "desktop")
+    book = issues.load(fx.data_root, "pa")
+    ev_id = book.checkins[0]["event_id"]
+    assert [h["event_id"] for h in book.hits] == [ev_id]
+
+    issues.act(fx.data_root, "pa", {"action": "remove_checkin", "checkin_id": ev_id}, "desktop")
+    assert issues.load(fx.data_root, "pa").hits == []
+    issues.act(fx.data_root, "pa", {"action": "restore_checkin", "checkin_id": ev_id}, "desktop")
+    assert [h["event_id"] for h in issues.load(fx.data_root, "pa").hits] == [ev_id]
+
+
+def _phone_checkin(fx, title):
+    ev = events.new(issues.CHECKIN, "2026-12-01T10:00:00Z", via="phone", issue=title, severity=3)
+    events.append(fx.data_root, "pa", "desktop", ev)
+    return ev["id"]
+
+
+def test_a_waiting_checkin_can_be_removed_and_brought_back(fx):
+    ev_id = _phone_checkin(fx, "Right ankle")
+    assert [x["event_id"] for x in issues.load(fx.data_root, "pa").unmatched] == [ev_id]
+    issues.act(fx.data_root, "pa", {"action": "remove_checkin", "checkin_id": ev_id}, "desktop")
+    assert issues.load(fx.data_root, "pa").unmatched == []
+    issues.act(fx.data_root, "pa", {"action": "restore_checkin", "checkin_id": ev_id}, "desktop")
+    assert [x["event_id"] for x in issues.load(fx.data_root, "pa").unmatched] == [ev_id]
+
+
+def test_a_waiting_checkin_restored_after_its_title_was_taken_joins_the_issue(fx):
+    ev_id = _phone_checkin(fx, "Right ankle")
+    issues.act(fx.data_root, "pa", {"action": "remove_checkin", "checkin_id": ev_id}, "desktop")
+    _issue(_client(fx), "Right ankle")
+    issues.act(fx.data_root, "pa", {"action": "restore_checkin", "checkin_id": ev_id}, "desktop")
+    book = issues.load(fx.data_root, "pa")
+    assert book.unmatched == []
+    assert [(x["event_id"], x["issue_id"]) for x in book.checkins] == [(ev_id, _issue_id(fx, "Right ankle"))]

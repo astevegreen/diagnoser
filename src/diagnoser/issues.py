@@ -395,11 +395,17 @@ class Book:
             if taken is None:
                 raise Skip("that check-in wasn't removed")
             c, where, hits = taken
+            self.hits.extend(hits)
+            # A waiting check-in whose title an issue took while it was removed joins that issue now.
+            found = self.titles.get(where) if where is not None and where[1] else None
             if where is None:
                 self.checkins.append(c)
+            elif found and (profile, found) in self.issues:
+                before = len(self.hits)
+                self._attach(profile, c, self.issues[(profile, found)])
+                self._dedup_claimed_hits(profile, c, {h["rule_id"] for h in self.hits[before:]})
             else:
                 self.pending.setdefault(where, []).append(c)
-            self.hits.extend(hits)
         else:
             raise Skip("not an issue event")
 

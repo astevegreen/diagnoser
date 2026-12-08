@@ -1267,8 +1267,12 @@ def mask_and_rescrub(
                         changed = True
                 staging["checks"] = existing_checks
             staging["record"] = new_rec
-            rev_obj = staging.get("review")
-            if isinstance(rev_obj, dict) and isinstance(rev_obj.get("draft"), dict):
+            # A dismissed document keeps its draft under "dismissed_review" so
+            # Restore can bring it back; it must be rescrubbed like a live one.
+            for rev_key in ("review", "dismissed_review"):
+                rev_obj = staging.get(rev_key)
+                if not (isinstance(rev_obj, dict) and isinstance(rev_obj.get("draft"), dict)):
+                    continue
                 was_current = rev_obj.get("record") == old_hash
                 new_draft: dict = {}
                 for k, v in rev_obj["draft"].items():
