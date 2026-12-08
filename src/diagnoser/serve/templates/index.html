@@ -46,13 +46,13 @@
 {% endif %}
 
 <div class="dashboard-grid" aria-label="Dashboard">
-  <article class="dash-card" id="dash-issues">
+  <article class="dash-card{% if dash.open_flags_count %} status-fail{% endif %}" id="dash-issues">
     <header class="dash-card-head">
       <h2>Active issues</h2>
       {% if dash.open_flags_count %}
       <span class="badge fail">{{ dash.open_flags_count }} red flag{{ '' if dash.open_flags_count == 1 else 's' }}</span>
       {% elif active_profile %}
-      <span class="badge">{{ dash.active_issues | length }} active</span>
+      <span class="badge info">{{ dash.active_issues | length }} active</span>
       {% endif %}
     </header>
     {% if not active_profile %}
@@ -93,7 +93,7 @@
     </footer>
   </article>
 
-  <article class="dash-card" id="dash-medications">
+  <article class="dash-card{% if active_profile and dash.meds_stale %} status-warn{% endif %}" id="dash-medications">
     <header class="dash-card-head">
       <h2>Medications</h2>
       {% if active_profile %}
@@ -132,7 +132,7 @@
     </footer>
   </article>
 
-  <article class="dash-card" id="dash-followups">
+  <article class="dash-card{% if active_profile and dash.cache_ready %}{% if dash.follow_ups_overdue_count %} status-fail{% elif dash.follow_ups_due_soon_count %} status-warn{% endif %}{% endif %}" id="dash-followups">
     <header class="dash-card-head">
       <h2>Open follow-ups</h2>
       {% if active_profile and dash.cache_ready %}
@@ -141,7 +141,7 @@
       {% elif dash.follow_ups_due_soon_count %}
       <span class="badge warn">{{ dash.follow_ups_due_soon_count }} due soon</span>
       {% elif dash.follow_ups_open_count %}
-      <span class="badge">{{ dash.follow_ups_open_count }} open</span>
+      <span class="badge info">{{ dash.follow_ups_open_count }} open</span>
       {% else %}
       <span class="badge ok">None open</span>
       {% endif %}
@@ -184,7 +184,7 @@
     </footer>
   </article>
 
-  <article class="dash-card" id="dash-records">
+  <article class="dash-card{% if dash.review_waiting + dash.spot_check_waiting + dash.inv_pending %} status-warn{% endif %}" id="dash-records">
     <header class="dash-card-head">
       <h2>Records to review</h2>
       {% set total_waiting = dash.review_waiting + dash.spot_check_waiting + dash.inv_pending %}
@@ -216,7 +216,7 @@
     </footer>
   </article>
 
-  <article class="dash-card" id="dash-backup">
+  <article class="dash-card{% if not dash.last_backup or (dash.days_ago is not none and dash.days_ago > 30) %} status-warn{% endif %}" id="dash-backup">
     <header class="dash-card-head">
       <h2>Backup status</h2>
       {% if dash.last_backup %}

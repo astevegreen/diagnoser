@@ -1,16 +1,28 @@
+/* Design tokens. Status colours: ok = green, warn = amber, info = blue, fail = red;
+   calm is the neutral grey. Every page reads these, so light and dark stay in step. */
 :root {
   color-scheme: light dark;
   --bg: #f7f7f5; --fg: #1d1d1b; --muted: #66665f; --placeholder: #73736b; --line: #d9d9d2; --card: #ffffff;
-  --ok-bg: #e6f2e8; --ok-fg: #1d5a2b; --warn-bg: #fbf1dc; --warn-fg: #6b4a00;
-  --fail-bg: #f8e1df; --fail-fg: #7a1f17; --accent: #2f5d8a;
+  --ok-bg: #e6f2e8; --ok-fg: #1d5a2b; --ok-line: #9cc9a6;
+  --warn-bg: #fbf1dc; --warn-fg: #6b4a00; --warn-line: #e0be6b;
+  --info-bg: #e5eef8; --info-fg: #1f4a75; --info-line: #9dbbdc;
+  --fail-bg: #f8e1df; --fail-fg: #7a1f17; --fail-line: #e3a49c;
+  --accent: #2f5d8a; --accent-hover: #244a6f; --on-accent: #ffffff;
   --pill-bg: #fff3cd; --pill-fg: #5c3d00; --pill-border: #e0be6b;
+  --space-1: 4px; --space-2: 8px; --space-3: 12px; --space-4: 16px; --space-5: 24px;
+  --radius-sm: 6px; --radius: 10px;
+  --shadow: 0 1px 2px rgba(20, 20, 15, 0.06), 0 1px 1px rgba(20, 20, 15, 0.03);
 }
 @media (prefers-color-scheme: dark) {
   :root {
     --bg: #1b1c1e; --fg: #e9e9e4; --muted: #a2a29a; --placeholder: #8e8e86; --line: #3a3b3e; --card: #232427;
-    --ok-bg: #1e3324; --ok-fg: #a9dcb4; --warn-bg: #3a3020; --warn-fg: #f0d394;
-    --fail-bg: #3e2220; --fail-fg: #f2b3ab; --accent: #8db8e3;
+    --ok-bg: #1e3324; --ok-fg: #a9dcb4; --ok-line: #3d6b49;
+    --warn-bg: #3a3020; --warn-fg: #f0d394; --warn-line: #7a6232;
+    --info-bg: #1d2b3a; --info-fg: #a9cdf0; --info-line: #3f5f80;
+    --fail-bg: #3e2220; --fail-fg: #f2b3ab; --fail-line: #7d3e37;
+    --accent: #8db8e3; --accent-hover: #a9cbee; --on-accent: #10202f;
     --pill-bg: #463718; --pill-fg: #f7dc94; --pill-border: #9a7c38;
+    --shadow: none;
   }
 }
 * { box-sizing: border-box; }
@@ -26,7 +38,7 @@ section { background: var(--card); border: 1px solid var(--line); border-radius:
 .fail { background: var(--fail-bg); color: var(--fail-fg); }
 label { display: block; margin: 8px 0; }
 input[type=checkbox] { margin-right: 8px; }
-button { font: inherit; padding: 6px 14px; border-radius: 6px; border: 1px solid var(--accent); background: var(--accent); color: var(--bg); cursor: pointer; }
+button { font: inherit; padding: 6px 14px; border-radius: var(--radius-sm); border: 1px solid var(--accent); background: var(--accent); color: var(--on-accent); cursor: pointer; }
 button.secondary { background: transparent; color: var(--accent); }
 table { border-collapse: collapse; width: 100%; }
 th, td { text-align: left; padding: 4px 8px; border-bottom: 1px solid var(--line); }
@@ -92,7 +104,7 @@ form.maprow input { font: inherit; padding: 3px 6px; background: var(--card); co
 .setup-commands pre.cmd { margin: 4px 0; padding: 6px 10px; user-select: all; }
 .setup-btn-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 8px 0; }
 .setup-btn-row form.inline button { padding: 6px 14px; font-size: inherit; }
-a.btn-link { display: inline-block; padding: 6px 14px; border-radius: 6px; border: 1px solid var(--accent); background: var(--accent); color: var(--bg); text-decoration: none; font: inherit; }
+a.btn-link { display: inline-block; padding: 6px 14px; border-radius: var(--radius-sm); border: 1px solid var(--accent); background: var(--accent); color: var(--on-accent); text-decoration: none; font: inherit; }
 a.btn-link.secondary { background: transparent; color: var(--accent); }
 a.btn-link:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .setup-actions { margin-top: 6px; }
@@ -185,7 +197,7 @@ progress.review-progress { width: 100%; max-width: 420px; height: 8px; accent-co
 .visually-hidden { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
 .doc-pane-tabs { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
 .tab-label { order: 0; display: inline-block; padding: 5px 12px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--fg); cursor: pointer; font-size: 0.9rem; }
-.tab-radio:checked + .tab-label { background: var(--accent); color: var(--bg); border-color: var(--accent); font-weight: 600; }
+.tab-radio:checked + .tab-label { background: var(--accent); color: var(--on-accent); border-color: var(--accent); font-weight: 600; }
 .tab-radio:focus-visible + .tab-label { outline: 2px solid var(--accent); outline-offset: 2px; }
 .tab-panel { order: 1; flex-basis: 100%; width: 100%; display: none; margin-top: 8px; }
 #tab-formatted:checked ~ .md-view { display: block; }
@@ -226,7 +238,7 @@ progress.review-progress { width: 100%; max-width: 420px; height: 8px; accent-co
 .profile-switcher { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 0; }
 .profile-switch-label { font-size: 0.85rem; }
 .profile-btn { padding: 3px 10px; font-size: 0.88rem; border-radius: 999px; border: 1px solid var(--profile-accent); background: transparent; color: var(--profile-accent); }
-.profile-btn.active { background: var(--profile-accent); color: var(--bg); font-weight: 600; }
+.profile-btn.active { background: var(--profile-accent); color: var(--on-accent); font-weight: 600; }
 .top-nav { max-width: 1400px; margin: 0 auto; padding: 4px 16px 10px; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 18px; }
 .nav-group { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; }
 .nav-group-label { font-size: 0.78rem; font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); margin-right: 2px; }
@@ -292,3 +304,86 @@ summary.setup-disclosure-summary > h2 { display: inline; margin: 0 8px 0 0; font
 .secret-input-row input { flex: 1 1 260px; min-width: 0; }
 .secret-safety-note { font-size: 0.88rem; font-weight: 600; color: var(--fg); }
 .error-fixes { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 6px 0 12px; }
+
+/* ---- Phase 3: one look across every page ---------------------------------- */
+/* Status colours, the same four everywhere. "step" is the setup notices' level. */
+.info, .step { background: var(--info-bg); color: var(--info-fg); }
+.banner { border: 1px solid transparent; line-height: 1.45; }
+.banner.ok { border-color: var(--ok-line); }
+.banner.warn, .banner.fixtures { border-color: var(--warn-line); }
+.banner.info, .banner.step { border-color: var(--info-line); }
+.banner.fail { border-color: var(--fail-line); }
+.badge.info { background: var(--info-bg); color: var(--info-fg); border-color: transparent; }
+.dash-card.status-ok { border-inline-start: 4px solid var(--ok-line); }
+.dash-card.status-warn { border-inline-start: 4px solid var(--warn-line); }
+.dash-card.status-info { border-inline-start: 4px solid var(--info-line); }
+.dash-card.status-fail { border-inline-start: 4px solid var(--fail-line); }
+
+/* Cards: one radius, padding and shadow. */
+section, .dash-card, .machine-status, .task-status-card { border-radius: var(--radius); box-shadow: var(--shadow); }
+section section, .dash-card section { box-shadow: none; }
+.med-card, .setup-step, .task-live-card, .mask-box, .next-step-card, .md-view { border-radius: var(--radius-sm); }
+.task-status-card { background: var(--card); border: 1px solid var(--line); padding: var(--space-4); margin: var(--space-4) 0; }
+main > h1 + p, main > h1 + .muted { margin-top: 0; }
+main > h1 { margin-bottom: var(--space-2); }
+section > h2:first-child, section > header:first-child h2 { margin-top: 0; }
+section > :last-child { margin-bottom: 0; }
+
+/* Buttons and links that act like them. */
+button:hover:not(:disabled), a.btn-link:hover { background: var(--accent-hover); border-color: var(--accent-hover); }
+button.secondary:hover:not(:disabled), a.btn-link.secondary:hover, button.chip:hover:not(:disabled) { background: var(--info-bg); color: var(--accent); }
+.profile-btn:hover:not(.active) { background: var(--profile-bg); }
+button:disabled { opacity: 0.55; cursor: not-allowed; }
+button.danger { background: transparent; color: var(--fail-fg); border-color: var(--fail-line); }
+button.danger:hover:not(:disabled) { background: var(--fail-bg); color: var(--fail-fg); border-color: var(--fail-fg); }
+a.secondary-link { display: inline-block; padding: 6px 4px; }
+
+/* Form controls look alike on every page, inside .fields or not. :where keeps
+   the page-specific rules above in charge of size and layout. */
+:where(input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=file]), textarea, select) {
+  font: inherit; color: var(--fg); background: var(--card); border: 1px solid var(--line); border-radius: 4px; padding: 3px 6px; max-width: 100%;
+}
+:where(input, textarea, select):disabled { opacity: 0.6; }
+:where(input[type=checkbox], input[type=radio]) { accent-color: var(--accent); }
+
+/* Pages, figures and wide content never push the page sideways. */
+img, svg, video, canvas { max-width: 100%; }
+img { height: auto; }
+td, th { overflow-wrap: anywhere; }
+td code, li code, p code { overflow-wrap: anywhere; }
+pre.numbered { overflow-x: auto; white-space: pre; }
+details.review-list > summary { font-weight: 600; }
+.brief-sections fieldset { border: 1px solid var(--line); border-radius: var(--radius-sm); }
+
+/* Half screen: a 1280px display split in two is about 640px wide. */
+@media (max-width: 960px) {
+  main, main.wide, main.dashboard-main { padding-inline: var(--space-3); }
+  .grid { grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr)); }
+}
+@media (max-width: 640px) {
+  body { font-size: 15px; }
+  main { padding: var(--space-4) var(--space-3) 40px; }
+  h1 { font-size: 1.35rem; }
+  section, .dash-card, .task-status-card { padding: var(--space-3); margin: var(--space-3) 0; }
+  .pair, .grid, .grid.other { grid-template-columns: minmax(0, 1fr); }
+  .dashboard-grid { grid-template-columns: minmax(0, 1fr); gap: var(--space-3); }
+  /* Tables scroll inside their card rather than widening the page. */
+  table { display: block; overflow-x: auto; max-width: 100%; }
+  .profile-bar { width: 100%; }
+  .site-header-top, .top-nav { padding-inline: var(--space-3); }
+  .nav-links a { padding: 6px 10px; }
+  button, a.btn-link { min-height: 36px; }
+  form.inline button { min-height: 32px; }
+  .setup-btn-row, .queue-actions, .error-fixes { gap: var(--space-2); }
+  .dash-list li { flex-wrap: wrap; }
+  .setup-fieldset { padding: var(--space-2) var(--space-3); }
+  .secret-input-row input { flex-basis: 100%; }
+}
+
+/* Printing a page (the brief preview prints itself) drops the chrome. */
+@media print {
+  .site-header, .top-nav, .profile-switcher, form.inline, .error-fixes { display: none !important; }
+  body { background: #fff; color: #000; }
+  main, main.wide { max-width: none; padding: 0; }
+  section, .dash-card { box-shadow: none; border-color: #bbb; break-inside: avoid; }
+}
