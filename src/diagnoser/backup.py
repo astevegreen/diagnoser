@@ -44,7 +44,7 @@ def record_backup_status(ctx: Context, cfg: MachineConfig, files_count: int, siz
     now = datetime.now(timezone.utc).replace(microsecond=0)
     status = {
         "last_backup_at": now.isoformat().replace("+00:00", "Z"),
-        "last_backup_date": now.date().isoformat(),
+        "last_backup_date": now.astimezone().date().isoformat(),
         "machine": cfg.machine_id,
         "files": int(files_count),
         "size_bytes": int(size_bytes),
@@ -65,7 +65,8 @@ def _parse_backup_date(raw_date: object, raw_at: object) -> tuple[str, str] | No
         except ValueError:
             return None
         at_str = raw_at.strip()
-        date_str = parsed_at.date().isoformat()
+        local_at = parsed_at.astimezone() if parsed_at.tzinfo is not None else parsed_at
+        date_str = local_at.date().isoformat()
     if raw_date is not None:
         if not isinstance(raw_date, str) or not re.fullmatch(r"\d{4}-\d{2}-\d{2}", raw_date.strip()):
             return None

@@ -29,14 +29,24 @@ def _backup_summary(ctx, cfg: MachineConfig | None) -> dict[str, Any]:
         raw_date_val = raw.get("last_backup_date")
         raw_at_val = raw.get("last_backup_at")
         raw_date = raw_date_val.strip() if isinstance(raw_date_val, str) else ""
-        if not raw_date and isinstance(raw_at_val, str):
+        parsed_at: datetime | None = None
+        if isinstance(raw_at_val, str) and raw_at_val.strip():
             try:
-                raw_date = datetime.fromisoformat(raw_at_val.strip().replace("Z", "+00:00")).date().isoformat()
+                parsed_at = datetime.fromisoformat(raw_at_val.strip().replace("Z", "+00:00"))
             except ValueError:
-                raw_date = ""
+                parsed_at = None
+        if not raw_date and parsed_at is not None:
+            local_at = parsed_at.astimezone() if parsed_at.tzinfo is not None else parsed_at
+            raw_date = local_at.date().isoformat()
         if re.fullmatch(r"\d{4}-\d{2}-\d{2}", raw_date):
             try:
-                days_ago = max(0, (date.today() - date.fromisoformat(raw_date)).days)
+                fallback_date = date.fromisoformat(raw_date)
+                backup_local_date = (
+                    parsed_at.astimezone().date()
+                    if parsed_at is not None and parsed_at.tzinfo is not None
+                    else fallback_date
+                )
+                days_ago = max(0, (date.today() - backup_local_date).days)
             except ValueError:
                 days_ago = None
                 raw_date = ""

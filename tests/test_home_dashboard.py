@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import re
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 
 import pytest
 from fastapi.testclient import TestClient
@@ -200,7 +200,9 @@ def test_backup_status_recorded_under_local_without_leaking_dest_path(fx, tmp_pa
 
     dest = tmp_path / "ExternalUSBDrive" / "SecretMountName"
     dest.mkdir(parents=True)
+    before_date = date.today().isoformat()
     backup.run_backup(fx.ctx, cfg, dest)
+    after_date = date.today().isoformat()
 
     status_path = fx.ctx.local / "backup_status.json"
     assert status_path.is_file()
@@ -212,7 +214,7 @@ def test_backup_status_recorded_under_local_without_leaking_dest_path(fx, tmp_pa
     assert "ExternalUSBDrive" not in raw and "SecretMountName" not in raw and str(dest) not in raw
     parsed = backup.last_status(fx.ctx)
     assert parsed is not None
-    assert parsed["last_backup_date"] == date.today().isoformat()
+    assert parsed["last_backup_date"] in {before_date, after_date}
     assert parsed["machine"] == cfg.machine_id
     assert isinstance(parsed["files"], int) and parsed["files"] > 0
     assert isinstance(parsed["size_bytes"], int) and parsed["size_bytes"] > 0
@@ -227,6 +229,128 @@ def test_backup_status_recorded_under_local_without_leaking_dest_path(fx, tmp_pa
     status_path.write_text("{broken json", encoding="utf-8")
     assert backup.last_status(fx.ctx) is None
     assert c.get("/").status_code == 200
+
+
+def test_backup_status_uses_local_date_across_utc_midnight(fx, monkeypatch):
+    # Real clock check: last_backup_at (tz-aware) takes precedence over a tomorrow last_backup_date
+    status_path = fx.ctx.local / "backup_status.json"
+    status_path.parent.mkdir(parents=True, exist_ok=True)
+    now_utc = datetime.now(timezone.utc).replace(microsecond=0)
+    local_today = now_utc.astimezone().date()
+    status_path.write_text(
+        json.dumps(
+            {
+                "last_backup_at": now_utc.isoformat().replace("+00:00", "Z"),
+                "last_backup_date": (local_today + timedelta(days=1)).isoformat(),
+                "machine": fx.cfg.machine_id,
+                "files": 4,
+                "size_bytes": 2048,
+            }
+        ),
+        encoding="utf-8",
+    )
+    summary = dashboard._backup_summary(fx.ctx, fx.cfg)
+    assert summary["days_ago"] == 0
+
+    _, c = _client(fx)
+    r = c.get("/")
+    assert r.status_code == 200
+    assert "today" in r.text
+
+    # Deterministic UTC-vs-local evening check (19:06 EST = 2026-12-07 local / 2026-12-08T00:06:00Z UTC)
+    est = timezone(timedelta(hours=-5))
+
+    class FakeDatetime(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            base = cls(2026, 12, 8, 0, 6, 0, tzinfo=timezone.utc)
+            return base if tz is None else base.astimezone(tz)
+
+        @classmethod
+        def fromisoformat(cls, date_string):
+            dt = datetime.fromisoformat(date_string)
+            return cls(
+                dt.year,
+                dt.month,
+                dt.day,
+                dt.hour,
+                dt.minute,
+                dt.second,
+                dt.microsecond,
+                tzinfo=dt.tzinfo,
+                fold=dt.fold,
+            )
+
+        def astimezone(self, tz=None):
+            converted = super().astimezone(est if tz is None else tz)
+            return FakeDatetime(
+                converted.year,
+                converted.month,
+                converted.day,
+                converted.hour,
+                converted.minute,
+                converted.second,
+                converted.microsecond,
+                tzinfo=converted.tzinfo,
+                fold=converted.fold,
+            )
+
+        def replace(self, *args, **kwargs):
+            replaced = super().replace(*args, **kwargs)
+            return FakeDatetime(
+                replaced.year,
+                replaced.month,
+                replaced.day,
+                replaced.hour,
+                replaced.minute,
+                replaced.second,
+                replaced.microsecond,
+                tzinfo=replaced.tzinfo,
+                fold=replaced.fold,
+            )
+
+    class FakeDate(date):
+        @classmethod
+        def today(cls):
+            return cls(2026, 12, 7)
+
+    monkeypatch.setattr(backup, "datetime", FakeDatetime)
+    monkeypatch.setattr(dashboard, "datetime", FakeDatetime)
+    monkeypatch.setattr(dashboard, "date", FakeDate)
+
+    recorded = backup.record_backup_status(fx.ctx, fx.cfg, 12, 4096)
+    assert recorded["last_backup_at"] == "2026-12-08T00:06:00Z"
+    assert recorded["last_backup_date"] == "2026-12-07"
+
+    # Legacy status with UTC date ("2026-12-08") but accurate UTC timestamp still shows "today" (days_ago == 0)
+    status_path.write_text(
+        json.dumps(
+            {
+                "last_backup_at": "2026-12-08T00:06:00Z",
+                "last_backup_date": "2026-12-08",
+                "machine": fx.cfg.machine_id,
+                "files": 12,
+                "size_bytes": 4096,
+            }
+        ),
+        encoding="utf-8",
+    )
+    summary_est = dashboard._backup_summary(fx.ctx, fx.cfg)
+    assert summary_est["days_ago"] == 0
+    r_est = c.get("/")
+    assert r_est.status_code == 200
+    assert "Today" in r_est.text
+    assert "today (2026-12-08)" in r_est.text
+
+    # Status with only last_backup_at resolves local date in last_status()
+    status_path.write_text(
+        json.dumps({"last_backup_at": "2026-12-08T00:06:00Z", "machine": fx.cfg.machine_id, "files": 12, "size_bytes": 4096}),
+        encoding="utf-8",
+    )
+    parsed_only_at = backup.last_status(fx.ctx)
+    assert parsed_only_at is not None
+    assert parsed_only_at["last_backup_date"] == "2026-12-07"
+    assert dashboard._backup_summary(fx.ctx, fx.cfg)["days_ago"] == 0
 
 
 @pytest.mark.parametrize("damage", ["not_db", "truncated"])
