@@ -93,6 +93,8 @@ READABLE: dict[str, tuple[str, ...]] = {
     # A view over the columns above: one row per week and activity type.
     "garmin_weekly": ("profile_id", "iso_week", "activities", "duration_s", "distance_m", "pace_s_per_km", "training_load"),
     "biometrics_daily": ("profile_id", "date", "source", "metric", "value", "unit"),
+    # A view over the rows above: the preferred source per metric (PLAN §5.1).
+    "v_biometrics_daily_unified": ("profile_id", "date", "source", "metric", "value", "unit"),
     "pgx_phenotypes": ("*",),
     "pgx_drug_links": ("*",),
 }

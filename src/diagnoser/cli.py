@@ -36,7 +36,7 @@ ALLOWLIST: dict[str, tuple[str, str]] = {
     "set-gemini-key": ("M0", "store the Gemini API key in the system keyring (your own terminal only)"),
     "inventory": ("M1", "hash, count and classify the raw roots' files into private/inventory.json"),
     "extract": ("M1", "extract inventoried documents into staging/ for review on the page"),
-    "import": ("M1", "import FHIR bundles dropped in inbox/ into verified/, Garmin exports, each profile's Genome medication card, and the phone Form's responses as events"),
+    "import": ("M1", "import FHIR bundles dropped in inbox/ into verified/, Garmin exports, wearable CSVs that match a saved source mapping, each profile's Genome medication card, and the phone Form's responses as events"),
     "query": ("M1", "run one read-only SELECT on the cache; prints scrubbed rows"),
     "doc": ("M1", "one document from the cache as JSON, scrubbed"),
     "label": ("M2", "the drug label excerpt for one medication-log item, from the openFDA cache (--full for all of it), and NIH's supplement entry"),
@@ -273,18 +273,20 @@ def run_imports(ctx: Context, cfg, out) -> str | None:
     Prints counts only; the problems go to an import log, whose name it returns
     (None when there were none). A hard failure raises UserError.
     """
-    from diagnoser import fhir, garmin, genome, phone
+    from diagnoser import fhir, garmin, genome, phone, wearables
 
     gm = garmin.run_import(cfg.data_root)  # first, so its zips aren't counted as other files left in inbox/
+    wr = wearables.run_import(cfg.data_root)  # before FHIR too, so the CSVs it takes aren't counted as left over
     rep = fhir.run_import(cfg.data_root, cfg.machine_id)
     out(fhir.summary(rep))
     out(genome.summary(genome.run_import(cfg.data_root, cfg.genome_reports)))
     out(garmin.summary(gm))
+    out(wearables.summary(wr))
     ph = phone.run_import(cfg.data_root, cfg.machine_id)
     out(phone.summary(ph))
     phone.write_choices(cfg.data_root)
-    if rep.problems or ph.problems or gm.problems:
-        log = _write_log(ctx, "import", "\n".join(rep.problems + gm.problems + ph.problems))
+    if rep.problems or ph.problems or gm.problems or wr.problems:
+        log = _write_log(ctx, "import", "\n".join(rep.problems + gm.problems + wr.problems + ph.problems))
         out(f"Files left in inbox/, and why (and phone responses quarantined or queued): .local/logs/{log}. "
             "Queued responses are also on the Phone queue page; quarantined ones are only in imports/phone/quarantine/.")
         return log

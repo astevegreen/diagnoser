@@ -18,7 +18,8 @@ from __future__ import annotations
 import sqlite3
 from datetime import date, timedelta
 
-from diagnoser import trends
+from diagnoser import biometrics, trends
+from diagnoser.garmin import METRICS as GARMIN_METRICS
 from diagnoser.garmin import SOURCE, iso_week
 from diagnoser.issue_timeline import _rows, dark_axes, monday
 
@@ -38,6 +39,34 @@ _DAILY = """
 SELECT b.date, b.metric, b.value FROM biometrics_daily b JOIN profiles p USING (profile_id)
 WHERE p.token = ? AND b.source = ? ORDER BY b.date, b.metric
 """
+
+
+_MEASURED = """
+SELECT b.date, b.source, b.metric, b.value, b.unit FROM v_biometrics_daily_unified b JOIN profiles p USING (profile_id)
+WHERE p.token = ? ORDER BY b.date, b.metric
+"""
+
+
+def measurements(conn: sqlite3.Connection, profile: str) -> dict:
+    """Weekly means of the other daily measurements (mapped wearables), from the preferred source of each metric.
+
+    Garmin's own HRV and load are in the table above, so they are left out here. A metric two sources hold with
+    no pick isn't in the view: it is listed for the Source map page instead.
+    """
+    weeks: dict[str, dict[str, list[float]]] = {}
+    metrics: dict[str, tuple[str, str]] = {}  # metric -> (unit, source)
+    for r in _rows(conn, _MEASURED, profile):
+        if r["source"] == SOURCE and r["metric"] in GARMIN_METRICS:
+            continue
+        weeks.setdefault(iso_week(date.fromisoformat(r["date"])), {}).setdefault(r["metric"], []).append(r["value"])
+        metrics[r["metric"]] = (r["unit"] or "", r["source"])
+    columns = [{"metric": m, "label": biometrics.label(m), "unit": u, "source": s, "vendor": biometrics.is_vendor(m)}
+               for m, (u, s) in sorted(metrics.items())]
+    rows = [{"iso_week": w, "monday": monday(w),
+             "values": [(sum(v) / len(v), len(v)) if (v := by.get(c["metric"])) else None for c in columns]}
+            for w, by in sorted(weeks.items(), reverse=True)[:WEEKS_SHOWN]]
+    unpicked = [m["label"] for m in biometrics.sources_by_metric(conn, profile) if not m["pick"]]
+    return {"columns": columns, "rows": rows, "unpicked": unpicked}
 
 
 def type_name(key: str) -> str:
@@ -101,6 +130,7 @@ def page_model(conn: sqlite3.Connection | None, profile: str) -> dict:
                        "km": w["distance_m"] / 1000 if w["distance_m"] is not None else None}
                   for w in rows if w["iso_week"] in shown]
     return {"cache": True, "activities": activities, "wellness": wellness[:WEEKS_SHOWN], "weeks_shown": WEEKS_SHOWN,
+            "measured": measurements(conn, profile),
             "more": max(len(names), len(wellness)) > WEEKS_SHOWN, "any": bool(rows or wellness),
             "chart": any(w[k] for w in rows for k in _BARS) or any(by_metric.get(m) for m in _LINES)}
 

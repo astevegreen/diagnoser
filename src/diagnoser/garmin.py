@@ -148,17 +148,7 @@ SELECT
     SUM(training_load) AS training_load
 FROM garmin_activities
 GROUP BY profile_id, iso_week, activity_type;
-CREATE TABLE biometrics_daily (
-    profile_id INTEGER NOT NULL REFERENCES profiles(profile_id),
-    date TEXT NOT NULL,
-    source TEXT NOT NULL,
-    metric TEXT NOT NULL,
-    value REAL NOT NULL,
-    unit TEXT,
-    source_file TEXT,
-    PRIMARY KEY (profile_id, date, source, metric)
-);
-"""
+"""  # biometrics_daily, which Garmin also fills, is in biometrics.SCHEMA
 
 
 @dataclass

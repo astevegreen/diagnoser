@@ -57,4 +57,26 @@
   {% endif %}
 </section>
 {% endif %}
+{% if cache %}
+<section id="measured">
+  <h2>Other daily measurements by week</h2>
+  {% if measured.unpicked %}
+  <p class="banner warn">Held from more than one source with none preferred, so not shown: {{ measured.unpicked | join(", ") }}. Pick a source on the <a href="/sources#picks">Source map</a> page.</p>
+  {% endif %}
+  {% if measured.rows %}
+  <p class="muted">The mean of the days that have a value (how many days in brackets), from each metric's preferred source, in standard units. A score marked "vendor" is the vendor's own formula.</p>
+  <div class="scroll">
+  <table>
+    <tr><th>Week</th><th>From</th>{% for c in measured.columns %}<th>{{ c.label }}{% if c.unit %} ({{ c.unit }}){% endif %}<br><span class="muted">{{ c.source }}{% if c.vendor %} · vendor{% endif %}</span></th>{% endfor %}</tr>
+    {% for w in measured.rows %}
+    <tr><td class="nowrap">{{ w.iso_week }}</td><td class="nowrap">{{ w.monday }}</td>
+      {% for v in w["values"] %}<td>{% if v is none %}–{% else %}{{ num(v[0], 1) }} <span class="muted">({{ v[1] }})</span>{% endif %}</td>{% endfor %}</tr>
+    {% endfor %}
+  </table>
+  </div>
+  {% else %}
+  <p class="muted">None yet. Drop a wearable's CSV (Google Fit's daily summary, say) in <code>inbox/</code>; once its source mapping is confirmed on the <a href="/sources">Source map</a> page, run <code>uv run diagnoser import</code> and <code>uv run diagnoser rebuild</code>.</p>
+  {% endif %}
+</section>
+{% endif %}
 {% endblock %}
