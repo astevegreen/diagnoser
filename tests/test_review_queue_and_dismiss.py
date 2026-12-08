@@ -216,6 +216,8 @@ def test_dismiss_marks_skipped_appends_event_keeps_raw_and_blocks_load(fx):
     assert st["dismissed_at"] == "2026-12-06T12:00:00Z"
     assert st["dismissed_machine"] == "desktop"
     assert "review" not in st
+    assert st["dismissed_review"]  # kept for Restore
+    assert st["dismissed_from"] == "staged"
     assert "record" in st
     assert fx.files["letterhead"].read_bytes() == raw_bytes
     assert ("pa", doc) not in review.queue(fx.data_root)
@@ -308,7 +310,7 @@ def test_review_queue_dismiss_and_auto_rebuild_flow(fx):
     # Inline dismiss from queue triggers auto-rebuild and redirects to /review?msg=dismissed
     r_dis = c.post(f"/review/pa/{doc1}/dismiss", headers=POST)
     assert r_dis.status_code == 303
-    assert r_dis.headers["location"] == "/review?msg=dismissed"
+    assert r_dis.headers["location"] == f"/review?msg=dismissed&undo=pa/{doc1}"
     assert _query_one(fx.ctx.cache_db, "SELECT status FROM documents WHERE doc_id = ?", (doc1,)) == ("skipped",)
 
     after = c.get(r_dis.headers["location"])
@@ -325,7 +327,7 @@ def test_review_queue_dismiss_and_auto_rebuild_flow(fx):
 
     r_last = c.post(f"/review/pb/{doc2}", data={"action": "dismiss"}, headers=POST)
     assert r_last.status_code == 303
-    assert r_last.headers["location"] == "/review?msg=dismissed"
+    assert r_last.headers["location"] == f"/review?msg=dismissed&undo=pb/{doc2}"
     done = c.get(r_last.headers["location"])
     assert done.status_code == 200
     assert "Nothing is waiting" in done.text
@@ -345,10 +347,10 @@ def test_review_page_dismiss_advances_to_next_when_queue_non_empty(fx):
 
     r = c.post(f"/review/pa/{doc1}", data={"action": "dismiss"}, headers=POST)
     assert r.status_code == 303
-    assert r.headers["location"] == "/review/next?msg=dismissed"
+    assert r.headers["location"] == f"/review/next?msg=dismissed&undo=pa/{doc1}"
     r_next = c.get(r.headers["location"])
     assert r_next.status_code == 303
-    assert r_next.headers["location"] == f"/review/pb/{doc2}?msg=dismissed"
+    assert r_next.headers["location"] == f"/review/pb/{doc2}?msg=dismissed&undo=pa/{doc1}"
 
     # rebuild_notice preserved across /review/next and popped on /review/pb/{doc2}
     page = c.get(r_next.headers["location"])

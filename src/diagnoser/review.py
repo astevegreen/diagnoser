@@ -1000,8 +1000,10 @@ def dismiss(root: Path, profile: str, doc_id: str, machine: str, reason: str = "
         "status": "skipped",
         "dismissed_at": now,
         "dismissed_machine": machine,
+        "dismissed_from": staging.get("status") or "staged",
     }
-    staging.pop("review", None)
+    if "review" in staging:  # kept so Restore brings the draft back (`restore`)
+        staging["dismissed_review"] = staging.pop("review")
     atomic_write_text(path, json.dumps(staging, indent=2, ensure_ascii=False, sort_keys=True) + "\n")
     try:
         append_event(root, profile, machine, event)
@@ -1009,6 +1011,69 @@ def dismiss(root: Path, profile: str, doc_id: str, machine: str, reason: str = "
         atomic_write_text(path, before)
         raise
     return event
+
+
+DISMISSED_SHOWN = 20
+
+
+def restore(root: Path, profile: str, doc_id: str, machine: str, now: str | None = None) -> dict:
+    """Undo a dismissal: the document goes back to the review queue with its draft, and a `document_restored` event is appended."""
+    now = now or _now()
+    path = staging_path(root, profile, doc_id)
+    try:
+        staging = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        raise UserError(f"document {doc_id} isn't staged") from None
+    if not isinstance(staging, dict) or "record" not in staging or staging.get("status") != "skipped":
+        raise UserError("that document isn't dismissed; reload the page")
+    if verified_path(root, profile, doc_id).exists():
+        raise UserError("this document is already verified")
+    before = path.read_text(encoding="utf-8")
+    staging.pop("dismissed_from", None)
+    staging["status"] = "staged"  # a reopened correction can't be dismissed (`dismiss`), so it was staged
+    for k in ("dismissed_at", "dismissed_machine"):
+        staging.pop(k, None)
+    if "dismissed_review" in staging:
+        staging["review"] = staging.pop("dismissed_review")
+    event = {"id": f"ev-{secrets.token_hex(8)}", "ts": now, "kind": "document_restored", "doc_id": doc_id}
+    atomic_write_text(path, json.dumps(staging, indent=2, ensure_ascii=False, sort_keys=True) + "\n")
+    try:
+        append_event(root, profile, machine, event)
+    except OSError:
+        atomic_write_text(path, before)
+        raise
+    return event
+
+
+def dismissed_items(root: Path, limit: int = DISMISSED_SHOWN) -> list[dict]:
+    """The dismissed documents, newest dismissal first, for the Review page's Restore list: ids, dates and the file name only."""
+    sroot = root / "staging"
+    if not sroot.is_dir():
+        return []
+    inv = Inventory.load_or_empty(root / "private" / "inventory.json")
+    out: list[dict] = []
+    for path in sroot.glob("*/*.json"):
+        profile, doc_id = path.parent.name, path.stem
+        if not (re.fullmatch(PROFILE, profile) and re.fullmatch(DOC_ID, doc_id)) or is_junk(path.name):
+            continue
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if not isinstance(data, dict) or "record" not in data or data.get("status") != "skipped":
+            continue
+        if verified_path(root, profile, doc_id).exists():
+            continue
+        rec = data["record"] if isinstance(data["record"], dict) else {}
+        out.append({
+            "profile": profile,
+            "doc_id": doc_id,
+            "filename": Path(e.path).name if (e := inv.entries.get(doc_id)) and e.path else doc_id,
+            "doc_date": normalize_valid_compact_date(str(rec.get("doc_date") or "").strip()) or "",
+            "dismissed_at": str(data.get("dismissed_at") or ""),
+        })
+    out.sort(key=lambda d: (d["dismissed_at"], d["profile"], d["doc_id"]), reverse=True)
+    return out[:limit]
 
 
 def _edits(before: dict, after: dict) -> int:

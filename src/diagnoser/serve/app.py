@@ -107,6 +107,9 @@ MESSAGES = {
     "draft": ("ok", "Draft saved. It opens here next time, on either machine."),
     "verified": ("ok", "Verified. The document moved to verified/; here is the next one."),
     "dismissed": ("ok", "Dismissed from the review queue. The original file was left untouched."),
+    "restored": ("ok", "Restored: the document is back in the review queue, with any draft you had."),
+    "checkin_removed": ("ok", "Check-in removed. Its entry stays in the event files, marked removed."),
+    "checkin_restored": ("ok", "Check-in brought back."),
     "dedup": ("ok", "Saved. Run `uv run diagnoser rebuild` to apply it; this page shows the cache as of the last rebuild."),
     "fu_closed": ("ok", "Saved. The follow-up left the open list; `uv run diagnoser rebuild` records it in the cache."),
     "mapped": ("ok", "Saved to the map. Run `uv run diagnoser rebuild` to fill the codes into the cache."),
@@ -150,6 +153,7 @@ MESSAGES = {
 _DOC_FIELD = re.compile(rf"doc-({DOC_ID})")
 _REVIEW_DOC = re.compile(rf"({PROFILE})/({DOC_ID})")
 _PROFILE_RE = re.compile(PROFILE)
+_EVENT_ID_RE = re.compile(r"ev-[0-9a-f]{8,32}")
 _SCRIPT_PAGE_PATH = re.compile(rf"/(?:medications|issues)(?:/{PROFILE})?|/setup(?:/run/extract|/tasks/[0-9a-f]{{16}})?")
 # A lab row is six fields and an inventory row one, so a long report passes Starlette's own limit of 1000.
 MAX_FIELDS = 20_000
@@ -278,6 +282,11 @@ class ServeState:
 
     def idle(self) -> bool:
         return self.clock() - self.last_activity > self.idle_seconds
+
+
+def _undo_doc(raw: str) -> str:
+    """A `profile/doc_id` to offer Undo for, from the query string; anything else is dropped."""
+    return raw if _REVIEW_DOC.fullmatch(raw or "") else ""
 
 
 def _render(name: str, status: int = 200, *, headers: dict[str, str] | None = None, **ctx) -> HTMLResponse:
@@ -793,11 +802,12 @@ def create_app(state: ServeState) -> FastAPI:
         return RedirectResponse(f"/inventory?msg={'missing_forgotten' if removed else 'unchanged'}#missing", status_code=303)
 
     @app.get("/review")
-    async def review_queue_page(request: Request, msg: str = ""):
+    async def review_queue_page(request: Request, msg: str = "", undo: str = ""):
         from diagnoser import review
 
         cfg = _load(state)
         items = review.queue_items(cfg.data_root) if cfg is not None and cfg.data_root else []
+        dismissed = review.dismissed_items(cfg.data_root) if cfg is not None and cfg.data_root else []
         progress = (
             review.progress_counts(cfg.data_root)
             if cfg is not None and cfg.data_root
@@ -816,6 +826,8 @@ def create_app(state: ServeState) -> FastAPI:
                 rebuild_notice=notice,
                 error=None,
                 nav=nav,
+                dismissed=dismissed,
+                undo=_undo_doc(undo) if msg == "dismissed" else "",
             )
         return _render(
             "review_done.html",
@@ -826,21 +838,25 @@ def create_app(state: ServeState) -> FastAPI:
             rebuild_notice=notice,
             error=None,
             nav=nav,
+            dismissed=dismissed,
+            undo=_undo_doc(undo) if msg == "dismissed" else "",
         )
 
     @app.get("/review/next")
-    async def review_next(msg: str = ""):
+    async def review_next(msg: str = "", undo: str = ""):
         from diagnoser import review
 
         cfg = _load(state)
         q = review.queue(cfg.data_root) if cfg is not None and cfg.data_root else []
         suffix = f"?msg={msg}" if msg in MESSAGES else ""
+        if suffix and msg == "dismissed" and _undo_doc(undo):
+            suffix += f"&undo={undo}"
         if q:
             return RedirectResponse(f"/review/{q[0][0]}/{q[0][1]}{suffix}", status_code=303)
         return RedirectResponse(f"/review{suffix}", status_code=303)
 
     @app.get("/review/{profile}/{doc_id}")
-    async def review_doc(request: Request, profile: str, doc_id: str, msg: str = ""):
+    async def review_doc(request: Request, profile: str, doc_id: str, msg: str = "", undo: str = ""):
         from diagnoser import review
 
         cfg = _load(state)
@@ -859,6 +875,7 @@ def create_app(state: ServeState) -> FastAPI:
             error=None,
             lock=lock,
             nav=build_nav_context(state, request, cfg, profile),
+            undo=_undo_doc(undo) if msg == "dismissed" else "",
             **model,
         )
 
@@ -882,8 +899,8 @@ def create_app(state: ServeState) -> FastAPI:
             if action == "dismiss":
                 review.dismiss(cfg.data_root, profile, doc_id, cfg.machine_id, reason=form.get("reason", ""))
                 _auto_rebuild(state, cfg)
-                target = "/review/next?msg=dismissed" if review.queue(cfg.data_root) else "/review?msg=dismissed"
-                return RedirectResponse(target, status_code=303)
+                target = "/review/next" if review.queue(cfg.data_root) else "/review"
+                return RedirectResponse(f"{target}?msg=dismissed&undo={profile}/{doc_id}", status_code=303)
             review.save_draft(cfg.data_root, profile, doc_id, form)
         except (UserError, OSError) as exc:
             # Keep what was typed, and show the screen again with the reason (rendered here, never put in a URL).
@@ -1013,7 +1030,38 @@ def create_app(state: ServeState) -> FastAPI:
                 nav=build_nav_context(state, request, cfg, profile),
             )
         _auto_rebuild(state, cfg)
-        return RedirectResponse("/review?msg=dismissed", status_code=303)
+        return RedirectResponse(f"/review?msg=dismissed&undo={profile}/{doc_id}", status_code=303)
+
+    @app.post("/review/{profile}/{doc_id}/restore")
+    async def review_restore(profile: str, doc_id: str, request: Request):
+        from diagnoser import review
+
+        cfg = _load(state)
+        if cfg is None or not cfg.data_root or not _REVIEW_DOC.fullmatch(f"{profile}/{doc_id}"):
+            return RedirectResponse("/review", status_code=303)
+        try:
+            review.restore(cfg.data_root, profile, doc_id, cfg.machine_id)
+        except (UserError, OSError) as exc:
+            if isinstance(exc, OSError):
+                state.log(exc)
+            reason = str(exc) if isinstance(exc, UserError) else "the staging file couldn't be updated; try again"
+            items = review.queue_items(cfg.data_root)
+            return _render(
+                "review_queue.html" if items else "review_done.html",
+                422,
+                mode=state.mode,
+                cfg=cfg,
+                items=items,
+                progress=review.progress_counts(cfg.data_root),
+                message=None,
+                rebuild_notice=None,
+                error=reason,
+                nav=build_nav_context(state, request, cfg, profile),
+                dismissed=review.dismissed_items(cfg.data_root),
+                undo="",
+            )
+        _auto_rebuild(state, cfg)
+        return RedirectResponse(f"/review/{profile}/{doc_id}?msg=restored", status_code=303)
 
     @app.post("/review/{profile}/{doc_id}/reopen")
     async def review_reopen(profile: str, doc_id: str):
@@ -1426,11 +1474,12 @@ def create_app(state: ServeState) -> FastAPI:
         return {"profiles": tokens, "profile": chosen, **model}
 
     @app.get("/issues")
-    async def issues_page(request: Request, profile: str = "", msg: str = ""):
+    async def issues_page(request: Request, profile: str = "", msg: str = "", undo: str = ""):
         cfg = _load(state)
         if cfg is None or not cfg.data_root:
             return RedirectResponse("/", status_code=303)
         model = _issues_model(request, cfg, profile)
+        undo_checkin = undo if msg in ("checkin_logged", "checkin_removed") and _EVENT_ID_RE.fullmatch(undo or "") else ""
         resp = _render(
             "issues.html",
             headers={"Content-Security-Policy": SCRIPT_CSP},
@@ -1440,6 +1489,8 @@ def create_app(state: ServeState) -> FastAPI:
             error=None,
             enhance_sri=_enhance_integrity(),
             nav=build_nav_context(state, request, cfg, model.get("profile", "")),
+            undo_checkin=undo_checkin,
+            undo_restores=msg == "checkin_removed",
             **model,
         )
         if profile and profile in model.get("profiles", []):
@@ -1454,8 +1505,9 @@ def create_app(state: ServeState) -> FastAPI:
         if cfg is None or not cfg.data_root or profile not in [t for t, _ in _profiles(cfg.data_root)]:
             return RedirectResponse("/issues", status_code=303)
         form = {k: v for k, v in (await request.form()).items() if isinstance(v, str)}
+        written: list[dict] = []
         try:
-            msg = issues.act(cfg.data_root, profile, form, cfg.machine_id)
+            msg = issues.act(cfg.data_root, profile, form, cfg.machine_id, written)
         except (UserError, OSError) as exc:
             # An OSError's text can hold a path, so it gets a fixed message.
             reason = str(exc) if isinstance(exc, UserError) else "the event file couldn't be written; try again"
@@ -1473,7 +1525,13 @@ def create_app(state: ServeState) -> FastAPI:
             )
         if msg != "unchanged":
             _auto_rebuild(state, cfg)
-        return RedirectResponse(f"/issues?profile={profile}&msg={msg}", status_code=303)
+        if msg == "checkin_logged" and written:
+            undo = f"&undo={written[0]['id']}"
+        elif msg == "checkin_removed" and written:
+            undo = f"&undo={written[0]['checkin_id']}"
+        else:
+            undo = ""
+        return RedirectResponse(f"/issues?profile={profile}&msg={msg}{undo}", status_code=303)
 
     def _phone_model(request: Request | None, cfg, profile: str) -> dict:
         from diagnoser import phone_queue

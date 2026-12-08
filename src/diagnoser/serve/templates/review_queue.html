@@ -10,6 +10,7 @@
 </header>
 
 {% if message %}<p class="banner {{ message[0] }}">{{ message[1] }}</p>{% endif %}
+{% include "_undo.html" %}
 {% if rebuild_notice %}<p class="banner {{ rebuild_notice[0] }}" role="status">{{ rebuild_notice[1] }}</p>{% endif %}
 {% if error %}<p class="banner fail" role="alert">{{ error }}</p>{% endif %}
 
@@ -66,4 +67,5 @@
     </table>
   </div>
 </section>
+{% include "_dismissed.html" %}
 {% endblock %}

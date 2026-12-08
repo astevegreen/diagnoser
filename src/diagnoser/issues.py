@@ -34,6 +34,9 @@ The event kinds, each under `events/<profile>/`:
 - `checkin_logged`: `issue_id`, or `issue` (a title, as the phone names it), then
   `severity` (0-10), `character`, `stiffness`, `triggers`, `helped`, `function_note`,
   `treatment`, `notes`;
+- `checkin_retracted`: `checkin_id` (the check-in's event id): the owner's Undo. The
+  check-in leaves the tables and its red-flag hits go with it; the event file keeps both;
+- `checkin_restored`: `checkin_id`: undoes a `checkin_retracted`, putting the check-in and its hits back;
 - `red_flag_acknowledged`: `key`.
 
 A phone event carries `via: "phone"`; the rest come from the page. A title is
@@ -72,10 +75,11 @@ from diagnoser.scrub import Scrubber
 STATUSES = ("active", "closed")
 SOURCES = ("page", "phone")
 CHANGES = ("reported", "updated", "closed", "reopened")
-REPORTED, UPDATED, CLOSED, REOPENED, CHECKIN, CHECKIN_ATTACHED = (
-    "issue_reported", "issue_updated", "issue_closed", "issue_reopened", "checkin_logged", "checkin_attached",
+REPORTED, UPDATED, CLOSED, REOPENED, CHECKIN, CHECKIN_ATTACHED, CHECKIN_RETRACTED = (
+    "issue_reported", "issue_updated", "issue_closed", "issue_reopened", "checkin_logged", "checkin_attached", "checkin_retracted",
 )
-ISSUE_KINDS = (REPORTED, UPDATED, CLOSED, REOPENED, CHECKIN, CHECKIN_ATTACHED)
+CHECKIN_RESTORED = "checkin_restored"
+ISSUE_KINDS = (REPORTED, UPDATED, CLOSED, REOPENED, CHECKIN, CHECKIN_ATTACHED, CHECKIN_RETRACTED, CHECKIN_RESTORED)
 # Everything the replay reads: the issues, the medication log (the red flags' context and triggers), the acknowledgements.
 REPLAY_KINDS = (*ISSUE_KINDS, *regimen.EVENT_KINDS, redflags.ACK)
 REGIMEN_TRIGGERS = (regimen.STARTED, regimen.CHANGED, regimen.STOPPED)
@@ -88,6 +92,7 @@ TEXT_MAX = 200
 NOTE_MAX = 1000
 SEVERITY = (0, 10)
 TIMELINE_SHOWN = 20
+BACKDATE_DAYS = 31  # how far back the page lets a check-in be dated
 
 SCHEMA = f"""
 CREATE TABLE issues (
@@ -222,6 +227,8 @@ class Book:
         self.hits: list[dict] = []
         self.acks: dict[tuple[object, str], str | None] = {}  # (profile, hit key) -> when acknowledged
         self.skipped = 0
+        # (profile, check-in id) -> (the check-in, its pending key or None when attached, its hits): what Undo took out
+        self.retracted: dict[tuple[object, str], tuple[dict, tuple[object, str] | None, list[dict]]] = {}
         self.rules = rules
         self._pos = 0
 
@@ -365,8 +372,48 @@ class Book:
             before = len(self.hits)
             self._attach(profile, c, issue)
             self._dedup_claimed_hits(profile, c, {h["rule_id"] for h in self.hits[before:]})
+        elif kind == CHECKIN_RETRACTED:
+            checkin_id = str(ev.get("checkin_id") or "").strip()
+            c = self.find_checkin(profile, checkin_id) if checkin_id else None
+            if c is None:
+                raise Skip("that check-in isn't on this profile's list")
+            where = None
+            if c in self.checkins:
+                self.checkins.remove(c)
+            for k, cs in list(self.pending.items()):
+                if c in cs:
+                    where = k
+                    cs.remove(c)
+                    if not cs:
+                        del self.pending[k]
+            mine = [h for h in self.hits if h["profile"] == profile and h["trigger"] == "checkin" and h["event_id"] == checkin_id]
+            self.hits = [h for h in self.hits if h not in mine]
+            self.retracted[(profile, checkin_id)] = (c, where, mine)
+        elif kind == CHECKIN_RESTORED:
+            checkin_id = str(ev.get("checkin_id") or "").strip()
+            taken = self.retracted.pop((profile, checkin_id), None)
+            if taken is None:
+                raise Skip("that check-in wasn't removed")
+            c, where, hits = taken
+            if where is None:
+                self.checkins.append(c)
+            else:
+                self.pending.setdefault(where, []).append(c)
+            self.hits.extend(hits)
         else:
             raise Skip("not an issue event")
+
+    def find_checkin(self, profile, checkin_id: str) -> dict | None:
+        """A check-in of this profile, attached or waiting, by its event id."""
+        for c in self.checkins:
+            if c.get("profile") == profile and c.get("event_id") == checkin_id:
+                return c
+        for (p, _title), cs in self.pending.items():
+            if p == profile:
+                for c in cs:
+                    if c.get("event_id") == checkin_id:
+                        return c
+        return None
 
     def _dedup_claimed_hits(self, profile, c: dict, moved: set[str]) -> None:
         """Drop open no-issue red-flag hits that were just re-raised on the claiming issue."""
@@ -523,7 +570,24 @@ def _form_int(form: dict, key: str, label: str, bounds: tuple[int, int] | None =
     return int(v)
 
 
-def _write(root: Path, book: Book, profile: str, machine: str, ev: dict) -> None:
+def _checkin_day(form: dict, today: date | None = None) -> str:
+    """The day a check-in is about: today, or a day the owner picked within the last `BACKDATE_DAYS`."""
+    today = today or date.today()
+    raw = normalize_compact_date(str(form.get("checkin_date") or "").strip()) or ""
+    if not raw:
+        return today.isoformat()
+    try:
+        day = date.fromisoformat(raw)
+    except ValueError:
+        raise UserError("the check-in date isn't a real date; pick one, or leave it for today") from None
+    if day > today:
+        raise UserError("the check-in date is in the future")
+    if (today - day).days > BACKDATE_DAYS:
+        raise UserError(f"a check-in can be dated at most {BACKDATE_DAYS} days back")
+    return day.isoformat()
+
+
+def _write(root: Path, book: Book, profile: str, machine: str, out: list[dict], ev: dict) -> None:
     from diagnoser.medications import _stamps
 
     try:
@@ -532,10 +596,12 @@ def _write(root: Path, book: Book, profile: str, machine: str, ev: dict) -> None
         raise UserError(str(exc)) from None
     ev["ts"] = _stamps(root, profile, 1, REPLAY_KINDS)[0]
     events.append(root, profile, machine, ev)
+    out.append(ev)
 
 
-def act(root: Path, profile: str, form: dict, machine: str) -> str:
-    """Apply one form post; returns the message key. Raises UserError with a reason the page shows."""
+def act(root: Path, profile: str, form: dict, machine: str, written: list[dict] | None = None) -> str:
+    """Apply one form post; returns the message key, and puts the event written in `written`. Raises UserError with a reason the page shows."""
+    out: list[dict] = written if written is not None else []
     book = load(root, profile)
     action = form.get("action")
     if action == "create":
@@ -545,13 +611,25 @@ def act(root: Path, profile: str, form: dict, machine: str) -> str:
         _clean(root, fields)
         ev = events.new(REPORTED, issue_id=f"is-{secrets.token_hex(8)}", issue=fields["title"], body_site=fields["body_site"],
                         onset=onset, notes=fields["notes"])
-        _write(root, book, profile, machine, ev)
+        _write(root, book, profile, machine, out, ev)
         return "issue_created"
+    if action == "remove_checkin":
+        checkin_id = str(form.get("checkin_id") or "").strip()
+        if not checkin_id or book.find_checkin(profile, checkin_id) is None:
+            raise UserError("that check-in isn't on this profile's list; reload the page")
+        _write(root, book, profile, machine, out, events.new(CHECKIN_RETRACTED, checkin_id=checkin_id))
+        return "checkin_removed"
+    if action == "restore_checkin":
+        checkin_id = str(form.get("checkin_id") or "").strip()
+        if (profile, checkin_id) not in book.retracted:
+            raise UserError("that check-in wasn't removed; reload the page")
+        _write(root, book, profile, machine, out, events.new(CHECKIN_RESTORED, checkin_id=checkin_id))
+        return "checkin_restored"
     if action == "ack":
         k = str(form.get("key") or "")
         if k not in {h["key"] for h in book.open_hits(profile)}:
             raise UserError("that red flag isn't open on this profile; reload the page")
-        _write(root, book, profile, machine, events.new(redflags.ACK, key=k))
+        _write(root, book, profile, machine, out, events.new(redflags.ACK, key=k))
         return "flag_acknowledged"
     issue_id = str(form.get("issue_id") or "")
     issue = book.issues.get((profile, issue_id))
@@ -568,12 +646,12 @@ def act(root: Path, profile: str, form: dict, machine: str) -> str:
         changed = {k: (v or "") for k, v in new.items() if v != old[k]}
         if not changed:
             return "unchanged"
-        _write(root, book, profile, machine, events.new(UPDATED, issue_id=issue_id, **changed))
+        _write(root, book, profile, machine, out, events.new(UPDATED, issue_id=issue_id, **changed))
         return "issue_updated"
     if action in ("close", "reopen"):
         reason = _form_text(form, "reason")
         _clean(root, {"reason": reason})
-        _write(root, book, profile, machine, events.new(CLOSED if action == "close" else REOPENED, issue_id=issue_id, reason=reason))
+        _write(root, book, profile, machine, out, events.new(CLOSED if action == "close" else REOPENED, issue_id=issue_id, reason=reason))
         return "issue_closed" if action == "close" else "issue_reopened"
     if action == "checkin":
         fields = {k: _form_text(form, k, NOTE_MAX if k == "notes" else TEXT_MAX)
@@ -583,15 +661,15 @@ def act(root: Path, profile: str, form: dict, machine: str) -> str:
         if severity is None and stiffness is None and not any(fields.values()):
             raise UserError("fill in at least one field of the check-in")
         _clean(root, fields)
-        ev = events.new(CHECKIN, issue_id=issue_id, local_date=date.today().isoformat(),
+        ev = events.new(CHECKIN, issue_id=issue_id, local_date=_checkin_day(form),
                         severity=severity, stiffness=stiffness, **fields)
-        _write(root, book, profile, machine, ev)
+        _write(root, book, profile, machine, out, ev)
         return "checkin_logged"
     if action == "attach_checkin":
         checkin_id = str(form.get("checkin_id") or "").strip()
         if not checkin_id or not any(c.get("event_id") == checkin_id for c in book.unmatched):
             raise UserError("that check-in isn't waiting for an issue; reload the page")
-        _write(root, book, profile, machine, events.new(CHECKIN_ATTACHED, issue_id=issue_id, checkin_id=checkin_id))
+        _write(root, book, profile, machine, out, events.new(CHECKIN_ATTACHED, issue_id=issue_id, checkin_id=checkin_id))
         return "checkin_attached"
     raise UserError("unknown action")
 
@@ -626,7 +704,8 @@ def page_model(root: Path, profile: str) -> dict:
             "issues": [{"issue_id": i["issue_id"], "title": i["title"], "status": i["status"]} for i in mine],
             "unmatched": sorted(unmatched.values(), key=lambda u: u["name"].casefold()),
             "unnamed": [c for c in book.unmatched if not c["name"]],
-            "flags": flags, "skipped": book.skipped, "severity": SEVERITY}
+            "flags": flags, "skipped": book.skipped, "severity": SEVERITY,
+            "today": date.today().isoformat(), "backdate_min": date.fromordinal(date.today().toordinal() - BACKDATE_DAYS).isoformat()}
 
 
 def active_titles(root: Path) -> dict[str, list[str]]:
