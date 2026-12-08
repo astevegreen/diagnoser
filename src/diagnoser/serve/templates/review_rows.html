@@ -2,7 +2,7 @@
 {% block title %}Rows of {{ doc_id }} · Diagnoser{% endblock %}
 {% block body %}
 <header>
-  <p><a href="/trends?profile={{ profile }}#timeline">← Trends</a></p>
+  <p><a href="/trends?profile={{ profile }}#timeline">← Trends</a> · <a href="/review/{{ profile }}/{{ doc_id }}/ai-view">See what AI sees</a></p>
   <h1>Rows of <code>{{ doc_id }}</code></h1>
   <p class="muted">Profile <code>{{ profile }}</code>{% if doc_date %} · {{ doc_date }}{% endif %}{% if doc_type %} · {{ doc_type | replace("_", " ") }}{% endif %} · verified, revision {{ revision }}</p>
   {% if mode == "fixtures" %}
