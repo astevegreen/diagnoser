@@ -184,6 +184,14 @@ def _local_date(ev: dict) -> str | None:
     return v if v and onset_shape(v) == "day" else None
 
 
+def day_of(row: dict) -> str:
+    """The day a check-in is about (its `local_date`, which may be back-dated), else the UTC day it was logged.
+
+    Check-ins and the timeline sort by this day first and by `ts` second, so a back-dated check-in takes its
+    place in the history instead of reading as the newest (owner, 8 Dec 2026)."""
+    return row.get("local_date") or str(row.get("ts") or "")[:10]
+
+
 def _number(ev: dict, key: str, bounds: tuple[float, float] | None = None, lenient: bool = False):
     """A non-negative number from the event, or None. Not a number, or out of range, is a Skip; None when `lenient`."""
     v = ev.get(key)
@@ -474,7 +482,7 @@ class Book:
         return [c for _k, cs in sorted(self.pending.items(), key=lambda kv: (str(kv[0][0]), kv[0][1])) for c in cs]
 
     def ordered_checkins(self) -> list[dict]:
-        return sorted(self.checkins, key=lambda c: (c["ts"], c["pos"]))
+        return sorted(self.checkins, key=lambda c: (day_of(c), c["ts"], c["pos"]))
 
     def open_hits(self, profile=None) -> list[dict]:
         return [h for h in self.hits if (h["profile"], h["key"]) not in self.acks and (profile is None or h["profile"] == profile)]
@@ -684,7 +692,7 @@ def _timeline(book: Book, issue_id: str) -> list[dict]:
     """The issue's history and check-ins, newest first, at most `TIMELINE_SHOWN`."""
     rows = [{"kind": "change", **h} for h in book.history if h["issue_id"] == issue_id]
     rows += [{"kind": "checkin", **c} for c in book.checkins if c["issue_id"] == issue_id]
-    rows.sort(key=lambda r: (r["ts"], r["pos"]), reverse=True)
+    rows.sort(key=lambda r: (day_of(r), r["ts"], r["pos"]), reverse=True)
     return rows[:TIMELINE_SHOWN]
 
 
@@ -696,7 +704,8 @@ def page_model(root: Path, profile: str) -> dict:
     out_active, out_closed = [], []
     for i in mine:
         cs = [c for c in book.ordered_checkins() if c["issue_id"] == i["issue_id"]]
-        row = {"issue": i, "checkins": len(cs), "last": cs[-1] if cs else None, "timeline": _timeline(book, i["issue_id"])}
+        row = {"issue": i, "checkins": len(cs), "last": cs[-1] if cs else None, "last_day": day_of(cs[-1]) if cs else None,
+               "timeline": _timeline(book, i["issue_id"])}
         (out_active if i["status"] == "active" else out_closed).append(row)
     unmatched: dict[str, dict] = {}
     for c in book.unmatched:

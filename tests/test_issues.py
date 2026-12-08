@@ -571,3 +571,22 @@ def test_handwritten_checkin_without_id_dedups_flag_on_claim(fx):
     ]
     book = issues.replay(evs, rules)
     assert [(h["issue_id"], h["rule_id"]) for h in book.open_hits("pa")] == [("is-bbbb2222", "high_sev")]
+
+
+def test_a_back_dated_checkin_takes_its_days_place(fx):
+    """Check-ins sort by the day they are about, then by when they were logged (owner, 8 Dec 2026)."""
+    iid = "is-aaaa1111"
+    for ev in (
+        _ev(issues.REPORTED, "2026-03-01T09:00:00Z", issue_id=iid, issue="Knee"),
+        _ev(issues.CHECKIN, "2026-03-05T10:00:00Z", issue_id=iid, severity=3, local_date="2026-03-05"),
+        _ev(issues.CHECKIN, "2026-03-06T10:00:00Z", issue_id=iid, severity=9, local_date="2026-03-02"),  # logged late
+        _ev(issues.CHECKIN, "2026-03-06T11:00:00Z", issue_id=iid, severity=5),  # no local_date: its logged day
+    ):
+        events.append(fx.data_root, "pa", "desktop", ev)
+    book = _book(fx)
+    assert [c["severity_0_10"] for c in book.ordered_checkins()] == [9, 3, 5]
+    assert [r["severity_0_10"] for r in issues._timeline(book, iid) if r["kind"] == "checkin"] == [5, 3, 9]
+    conn, _ = _cache(fx)
+    assert [s for (s,) in conn.execute("SELECT severity_0_10 FROM issue_checkins ORDER BY id")] == [9, 3, 5]
+    (row,) = brief.assemble(conn, "pa", today="2026-03-10")["sections"]["issues"]["rows"]
+    assert row["severities"] == [9, 3, 5]  # oldest to newest: the brief's trail ends on the current state
