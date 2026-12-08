@@ -211,7 +211,46 @@ def test_a_file_no_mapping_or_two_mappings_match_stays_in_the_inbox(fx):
     _confirm(fx, "pb")
     rep = wearables.run_import(fx.data_root, today=TODAY)
     assert (rep.ambiguous, rep.imported, src.exists()) == (1, 0, True)
-    assert "matches 2 mappings" in rep.problems[0]
+    assert "matches more than one mapping and none is picked" in rep.problems[0]
+
+
+def test_the_owners_pick_imports_a_file_two_mappings_match(fx):
+    src = _drop(fx, GOOD)
+    _confirm(fx, "pa")
+    _confirm(fx, "pb")
+    sha = wearables._sha256(src)
+    (choice,) = [m for m in wearables.inbox_status(fx.data_root)[0]["matches"] if m.startswith("pb/")]
+    assert wearables.assign(fx.data_root, sha, choice) == "assigned"
+    assert wearables.assign(fx.data_root, sha, choice) == "unchanged"
+    rep = wearables.run_import(fx.data_root, today=TODAY)
+    assert (rep.imported, rep.ambiguous, src.exists()) == (1, 0, False)
+    assert (fx.data_root / "imports" / "pb" / "fit").is_dir() and not (fx.data_root / "imports" / "pa").exists()
+    assert wearables.assignments(fx.data_root) == {}  # the pick is dropped once the file is archived
+
+
+def test_a_pick_names_only_a_mapping_that_matches_a_waiting_file(fx):
+    src = _drop(fx, GOOD)
+    _confirm(fx, "pa")
+    sha = wearables._sha256(src)
+    with pytest.raises(UserError, match="fewer than two"):
+        wearables.assign(fx.data_root, sha, "pa/x")
+    _confirm(fx, "pb")
+    with pytest.raises(UserError, match="doesn't match"):
+        wearables.assign(fx.data_root, sha, "pc/fit")
+    with pytest.raises(UserError, match="invalid file reference"):
+        wearables.assign(fx.data_root, "../x", "")
+    with pytest.raises(UserError, match="no longer in inbox"):
+        wearables.assign(fx.data_root, "0" * 64, "")
+    assert wearables.assignments(fx.data_root) == {}
+
+
+def test_a_stale_pick_leaves_the_file_waiting(fx):
+    src = _drop(fx, GOOD)
+    _confirm(fx, "pa")
+    _confirm(fx, "pb")
+    (fx.data_root / "private" / wearables.ASSIGNMENTS).write_text(json.dumps({wearables._sha256(src): "pc/fit"}), encoding="utf-8")
+    rep = wearables.run_import(fx.data_root, today=TODAY)
+    assert (rep.ambiguous, rep.imported, src.exists()) == (1, 0, True)
 
 
 # ---- the cache and the preferred source -------------------------------------------------------
@@ -329,6 +368,26 @@ def test_picking_a_source_on_the_page_logs_it_and_refreshes_the_cache(fx):
     garmin = c.get("/garmin?profile=pa").text
     assert 'id="measured"' in garmin and "Held from more than one source" not in garmin
     assert "weight (kg)" in garmin
+
+
+def test_the_owner_picks_a_mapping_for_a_file_two_match_on_the_page(fx):
+    src = _drop(fx, GOOD)
+    _confirm(fx, "pa")
+    _confirm(fx, "pb")
+    c = _client(fx)
+    page = c.get("/sources").text
+    assert 'action="/sources/assign"' in page and "Not decided" in page
+    sha = wearables._sha256(src)
+    (choice,) = [m for m in wearables.inbox_status(fx.data_root)[0]["matches"] if m.startswith("pa/")]
+    assert c.post("/sources/assign", data={"file": sha, "choice": choice}).status_code == 403  # no Origin
+    r = c.post("/sources/assign", data={"file": sha, "choice": choice}, headers={"Origin": ORIGIN})
+    assert r.status_code == 303 and "msg=wearable_assigned" in r.headers["location"]
+    assert wearables.assignments(fx.data_root) == {sha: choice}
+    assert f'value="{choice}" selected' in c.get("/sources").text
+    r = c.post("/sources/assign", data={"file": sha, "choice": "pz/nope"}, headers={"Origin": ORIGIN})
+    assert r.status_code == 422 and "doesn&#39;t match" in r.text
+    r = c.post("/sources/assign", data={"file": sha, "choice": ""}, headers={"Origin": ORIGIN})
+    assert "msg=wearable_cleared" in r.headers["location"] and wearables.assignments(fx.data_root) == {}
 
 
 def test_a_bad_pick_is_refused_on_the_page(fx):
