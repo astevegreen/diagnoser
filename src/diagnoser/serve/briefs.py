@@ -24,8 +24,8 @@ from pathlib import Path
 from fastapi import APIRouter, Request
 from fastapi.responses import HTMLResponse, PlainTextResponse, RedirectResponse, Response
 
-from diagnoser import brief
-from diagnoser.errors import UserError
+from diagnoser import brief, gates
+from diagnoser.errors import GateRefused, UserError
 from diagnoser.layout import DATE, PROFILE
 
 DPI = 130
@@ -160,12 +160,21 @@ def router(state) -> APIRouter:
             )
 
         try:
+            # The brief carries the name and date of birth, so the encryption check runs as for `brief render`.
+            gates.check_encryption(state.ctx, cfg, what="Save the brief")
+        except GateRefused as exc:
+            return failed(f"{exc}.")
+        if not state.run_lock.acquire(blocking=False):  # not while Update database or a setup task writes
+            return failed("another task is running. Wait a moment and try again.")
+        try:
             await run_in_threadpool(brief.render, cfg, state.ctx.cache_db, profile, today, None, hidden)
         except UserError as exc:
             return failed(f"{exc}.")
         except OSError as exc:
             state.log(exc)
             return failed("a file couldn't be written. Try again.")
+        finally:
+            state.run_lock.release()
         return RedirectResponse(f"/briefs/{profile}/{today}?saved=1", status_code=303)
 
     @r.get("/briefs/{profile}/{day}")

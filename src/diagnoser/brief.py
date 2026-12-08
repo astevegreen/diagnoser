@@ -426,6 +426,8 @@ def assemble(conn: sqlite3.Connection, profile: str, today: str | None = None, o
         "questions": _questions(questions),
         "open_loops": _open_loops(conn, profile, today, closed, c("open_loops"), open_loops, limits),
     }
+    for name in hidden:  # left out: no rows, so `brief.json` holds no labels pointing at pages that weren't appended
+        sections[name] = _section([], None) | {"hidden": True}
     return {
         "kind": KIND,
         "profile": profile,

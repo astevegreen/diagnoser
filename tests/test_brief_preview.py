@@ -6,11 +6,12 @@ import pymupdf
 import pytest
 from fastapi.testclient import TestClient
 
-from diagnoser import brief, trends
+from diagnoser import brief, gates, trends
+from diagnoser.errors import GateRefused, UserError
 from diagnoser.fixtures import write_demo_history
 from diagnoser.rebuild import run_rebuild
 from diagnoser.serve import briefs
-from diagnoser.serve.app import ServeState, create_app
+from diagnoser.serve.app import CSP, ServeState, create_app
 
 PORT = 54331
 ORIGIN = f"http://127.0.0.1:{PORT}"
@@ -150,3 +151,42 @@ def test_an_unknown_profile_has_no_preview(page, path):
     _, client = page
     assert client.get(path).status_code == 404
     assert client.post(path.replace("preview", "render"), headers=POST).status_code == 404
+
+
+def test_a_hidden_section_saves_no_rows(page):
+    fx, _ = page
+    cut = _assemble(fx, hidden=("labs",))
+    assert cut["sections"]["labs"]["rows"] == [] and cut["sections"]["labs"]["hidden"] is True
+    assert _assemble(fx)["sections"]["labs"]["rows"], "the demo history has labs to leave out"
+
+
+def test_save_as_pdf_is_refused_on_an_unencrypted_portable_machine(page, monkeypatch):
+    fx, client = page
+    monkeypatch.setattr(brief, "html_to_pdf", _fake_pdf)
+
+    def refuse(*_a, what, **_k):
+        raise GateRefused(f"{what} refused: this machine is marked portable, and BitLocker reports C: off")
+
+    monkeypatch.setattr(gates, "check_encryption", refuse)
+    r = client.post("/briefs/pa/render", data={}, headers=POST)
+    assert r.status_code == 422 and "Save the brief refused" in r.text
+    assert not (fx.data_root / "exports" / "pa" / f"{date.today().isoformat()}-brief").exists()
+
+
+def test_save_as_pdf_needs_the_pages_origin(page, monkeypatch):
+    fx, client = page
+    monkeypatch.setattr(brief, "html_to_pdf", _fake_pdf)
+    assert client.post("/briefs/pa/render", data={}).status_code == 403
+    assert not (fx.data_root / "exports" / "pa").exists()
+
+
+def test_a_preview_that_fails_keeps_the_strict_policy(page, monkeypatch):
+    _, client = page
+
+    def stale(*_a, **_k):
+        raise UserError("the cache is behind the event files; run Update database first")
+
+    monkeypatch.setattr(brief, "current", stale)
+    r = client.get("/briefs/pa/preview")
+    assert r.status_code == 422 and r.headers["content-security-policy"] == CSP
+    assert client.get("/briefs").headers["content-security-policy"] == CSP
