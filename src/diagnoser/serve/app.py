@@ -114,6 +114,9 @@ MESSAGES = {
     "fu_closed": ("ok", "Saved. The follow-up left the open list; `uv run diagnoser rebuild` records it in the cache."),
     "mapped": ("ok", "Saved to the map. Run `uv run diagnoser rebuild` to fill the codes into the cache."),
     "rejected": ("ok", "Proposal rejected. Nothing in the map changed."),
+    "wearable_assigned": ("ok", "Saved. The next `uv run diagnoser import` imports the file with the mapping you picked."),
+    "wearable_cleared": ("ok", "Pick cleared. The file stays in inbox/ until you pick a mapping."),
+    "wearable_unchanged": ("warn", "Nothing changed."),
     "source_confirmed": ("ok", "Source mapping saved. Run `uv run diagnoser import` for wearable files in inbox/, or `uv run diagnoser extract` for lab tables in a records folder."),
     "source_picked": ("ok", "Preferred source saved."),
     "source_rejected": ("ok", "Source mapping proposal rejected."),
@@ -1382,6 +1385,22 @@ def create_app(state: ServeState) -> FastAPI:
         except (UserError, OSError) as exc:
             reason = str(exc) if isinstance(exc, UserError) else "a file couldn't be written; try again"
             return _sources_render(request, cfg, 422, error=reason)
+
+    @app.post("/sources/assign")
+    async def sources_assign(request: Request):
+        from diagnoser import wearables
+
+        cfg = _load(state)
+        if cfg is None or not cfg.data_root:
+            return RedirectResponse("/sources", status_code=303)
+        form = await request.form()
+        sha, choice = (str(form.get(k) or "") for k in ("file", "choice"))
+        try:
+            res = wearables.assign(cfg.data_root, sha, choice)
+        except (UserError, OSError) as exc:
+            reason = str(exc) if isinstance(exc, UserError) else "a file couldn't be read or written; try again"
+            return _sources_render(request, cfg, 422, error=reason)
+        return RedirectResponse(f"/sources?msg=wearable_{res}#wearable-inbox", status_code=303)
 
     def _held_sources(profile: str, metric: str) -> set[str]:
         from diagnoser import biometrics, trends

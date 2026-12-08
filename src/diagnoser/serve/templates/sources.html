@@ -31,14 +31,23 @@
 {% if model.wearable_inbox %}
 <section id="wearable-inbox">
   <h2>Wearable files waiting in inbox/</h2>
-  <p class="muted">A file is imported by <code>uv run diagnoser import</code> once exactly one confirmed mapping matches its header row. Ask an agent to propose a mapping from the header (<code>uv run diagnoser source headers</code>), then confirm it here.</p>
+  <p class="muted">A file is imported by <code>uv run diagnoser import</code> once exactly one confirmed mapping matches its header row, or once you pick one where several match. Ask an agent to propose a mapping from the header (<code>uv run diagnoser source headers</code>), then confirm it here.</p>
   <div class="scroll">
   <table>
     <tr><th>File</th><th>Header row</th><th>Matches</th></tr>
     {% for f in model.wearable_inbox %}
     <tr><td class="nowrap"><code>{{ f.label }}</code></td>
       <td>{% if f.headers %}{{ f.headers | join(" · ") }}{% else %}<span class="muted">no header found</span>{% endif %}</td>
-      <td>{% if not f.matches %}<span class="muted">no mapping yet</span>{% elif f.matches | length == 1 %}<code>{{ f.matches[0] }}</code>: imported at the next <code>import</code>{% else %}<span class="banner warn">{{ f.matches | length }} mappings ({{ f.matches | join(", ") }}): left in inbox/ until only one matches</span>{% endif %}</td></tr>
+      <td>{% if not f.matches %}<span class="muted">no mapping yet</span>{% elif f.matches | length == 1 %}<code>{{ f.matches[0] }}</code>: imported at the next <code>import</code>{% else %}<span class="banner warn">{{ f.matches | length }} mappings match: pick the one that imports it</span>
+        {% if f.sha %}<form method="post" action="/sources/assign" class="inline">
+          <input type="hidden" name="file" value="{{ f.sha }}">
+          <select name="choice" aria-label="Mapping for {{ f.label }}">
+            <option value="">Not decided</option>
+            {% for m in f.matches %}<option value="{{ m }}"{% if m == f.picked %} selected{% endif %}>{{ m }}</option>{% endfor %}
+          </select>
+          <button type="submit">Save</button>
+        </form>
+        {% if f.picked %}<span class="muted"><code>{{ f.picked }}</code>: imported at the next <code>import</code></span>{% endif %}{% endif %}{% endif %}</td></tr>
     {% endfor %}
   </table>
   </div>

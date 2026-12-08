@@ -7,6 +7,8 @@ row, never by its file name. There is no code per platform: the mapping names th
 - **Matching.** The header row is the first of the file's first 20 lines that holds every column one table names.
   A file that matches exactly one table is imported with it. A file that matches none, or more than one (both
   profiles mapping the same platform, say), stays in `inbox/`; the Source map page lists it with its header row.
+  For a file two or more tables match, the owner picks one there; the pick is kept by the file's SHA-256 in
+  `private/wearable_assignments.json` and the next import uses it (and drops the pick once the file is archived).
 - **Reading.** Only the date column and the columns the mapping names are read; the rest of the row (an
   account name, a location) is never parsed. The date is taken as printed and cut to its day, with no time-zone
   conversion. An empty cell is no reading. Units are converted through `biometrics.METRICS`; a vendor score is
@@ -58,6 +60,8 @@ from diagnoser.sources import (
 EXTRACT = "daily.json"
 ORDER = "import_order"
 EXTRACT_VERSION = 1
+ASSIGNMENTS = "wearable_assignments.json"
+_SHA = re.compile(r"[0-9a-f]{64}")
 _IMPORT_DIR = re.compile(r"\d{4}-\d{2}-\d{2}-[0-9a-f]{8}")
 _SUFFIXES = (".csv", ".tsv")
 
@@ -216,6 +220,57 @@ def inbox_files(root: Path) -> list[Path]:
             if p.is_file() and not is_junk(nfc(p.name)) and p.suffix.lower() in _SUFFIXES]
 
 
+def _assignments_path(root: Path) -> Path:
+    return root / "private" / ASSIGNMENTS
+
+
+def assignments(root: Path) -> dict[str, str]:
+    """The owner's picks for files two or more tables match: file SHA-256 to `<profile>/<mapping_id>`."""
+    try:
+        data = json.loads(_assignments_path(root).read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return {}
+    except (OSError, ValueError) as exc:
+        raise UserError(f"private/{ASSIGNMENTS} can't be read") from exc
+    if not isinstance(data, dict):
+        raise UserError(f"private/{ASSIGNMENTS} isn't an object")
+    return {k: v for k, v in data.items() if isinstance(k, str) and _SHA.fullmatch(k) and isinstance(v, str)}
+
+
+def _write_assignments(root: Path, data: dict[str, str]) -> None:
+    atomic_write_text(_assignments_path(root), json.dumps(dict(sorted(data.items())), indent=1) + "\n")
+
+
+def _label(t: SourceTable) -> str:
+    return f"{t.profile}/{t.mapping_id}"
+
+
+def assign(root: Path, sha: str, choice: str) -> str:
+    """Record which matching table imports the inbox file with this SHA-256 (an empty choice clears the pick).
+
+    Only a file in inbox/ that two or more tables match, and only one of those tables, can be picked."""
+    if not _SHA.fullmatch(sha or ""):
+        raise UserError("invalid file reference")
+    tables = daily_tables(root)
+    path = next((p for p in inbox_files(root) if _sha256(p) == sha), None)
+    if path is None:
+        raise UserError("that file is no longer in inbox/")
+    hits = [_label(t) for t in tables if matches_file(path, t)]
+    if len(hits) < 2:
+        raise UserError("that file doesn't need a pick: fewer than two mappings match it")
+    if choice and choice not in hits:
+        raise UserError("that mapping doesn't match the file")
+    data = assignments(root)
+    if data.get(sha, "") == choice:
+        return "unchanged"
+    if choice:
+        data[sha] = choice
+    else:
+        data.pop(sha, None)
+    _write_assignments(root, data)
+    return "assigned" if choice else "cleared"
+
+
 def run_import(root: Path, today: str | None = None) -> WearableReport:
     """Import every CSV/TSV in inbox/ that matches exactly one wide or long table."""
     today = today or date.today().isoformat()
@@ -231,6 +286,12 @@ def run_import(root: Path, today: str | None = None) -> WearableReport:
         return rep
     tables = [t for t in every if t.layout in DAILY_LAYOUTS]
     labs = [t for t in every if t.layout == "labs"]
+    try:
+        picks = assignments(root)
+    except UserError as exc:  # unreadable picks: the files they name stay in inbox/, the rest import
+        rep.problems.append(str(exc))
+        picks = {}
+    done: list[str] = []
     for path in files:
         name = nfc(path.name)
         hits = [t for t in tables if matches_file(path, t)]
@@ -239,21 +300,24 @@ def run_import(root: Path, today: str | None = None) -> WearableReport:
                 rep.unmatched += 1
                 rep.problems.append(f"{name}: matches no wearable mapping; left in inbox/ (see the Source map page)")
             continue
-        if len(hits) > 1:
-            rep.ambiguous += 1
-            rep.problems.append(f"{name}: matches {len(hits)} mappings ({', '.join(f'{t.profile}/{t.mapping_id}' for t in hits)}); left in inbox/")
-            continue
-        table = hits[0]
         try:
             sha = _sha256(path)
         except OSError:
             rep.problems.append(f"{name}: not readable yet; left in inbox/ for the next run")
             continue
+        if len(hits) > 1:
+            hits = [t for t in hits if _label(t) == picks.get(sha)]
+            if len(hits) != 1:
+                rep.ambiguous += 1
+                rep.problems.append(f"{name}: matches more than one mapping and none is picked; left in inbox/ (pick one on the Source map page)")
+                continue
+        table = hits[0]
         base = root / "imports" / table.profile / table.source
         existing = next((d for d in sorted(base.glob(f"*-{sha[:8]}")) if d.is_dir()), None) if base.is_dir() else None
         if existing is not None and _archived(existing, sha):
             rep.already += 1
             path.unlink()  # an identical copy is already archived: nothing is lost
+            done.append(sha)
             continue
         try:
             rows = parse_file(path, table)
@@ -278,6 +342,9 @@ def run_import(root: Path, today: str | None = None) -> WearableReport:
         shutil.move(path, target)
         rep.imported += 1
         rep.readings += len(rows)
+        done.append(sha)
+    if any(sha in picks for sha in done):
+        _write_assignments(root, {k: v for k, v in picks.items() if k not in done})
     return rep
 
 
@@ -331,11 +398,23 @@ def inbox_status(root: Path) -> list[dict]:
     labs = [t for t in load_all_tables(root) if t.layout == "labs"]
     scrub = Scrubber.from_identities(root / "private" / "identities.json")
     out = []
+    try:
+        picks = assignments(root)
+    except UserError:
+        picks = {}
     for idx, path in enumerate(inbox_files(root), 1):
         if any(matches_file(path, t) for t in labs):
             continue
-        out.append({"label": f"inbox #{idx}", "headers": header_for_file(path, scrub),
-                    "matches": [f"{t.profile}/{t.mapping_id}" for t in tables if matches_file(path, t)]})
+        row = {"label": f"inbox #{idx}", "headers": header_for_file(path, scrub),
+               "matches": [_label(t) for t in tables if matches_file(path, t)]}
+        if len(row["matches"]) > 1:
+            try:
+                row["sha"] = _sha256(path)
+            except OSError:
+                pass
+            else:
+                row["picked"] = picks.get(row["sha"], "") if picks.get(row["sha"]) in row["matches"] else ""
+        out.append(row)
     return out
 
 
