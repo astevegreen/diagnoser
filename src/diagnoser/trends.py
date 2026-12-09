@@ -17,8 +17,8 @@ Under the chart, a medication strip draws the profile's medication periods
 (the medication log, PLAN §5.2) that may touch the chart's days, one bar per
 period on a row per item. A date known only to the month or year draws its
 uncertain span as a thin dotted line; a period still running ends at the last
-result. `SIGNALS` would highlight the items a test is known to be affected by:
-that table is medical, so it is the owner's, and it is empty.
+result. `signals.TABLE` would highlight the items a test is known to be affected
+by: that table is medical, so it is the owner's, and it is empty.
 
 Nothing here says what a value means. The chart shows the values and the range
 printed with each result; reading them is the owner's and the clinician's.
