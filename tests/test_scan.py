@@ -236,6 +236,7 @@ def test_the_local_engine_runs_offline(efx):
 
 
 @pytest.mark.skipif(ocr.RapidOCREngine.installed() is None, reason="RapidOCR not installed")
+@pytest.mark.slow
 def test_rapidocr_confirms_a_correct_transcription_of_a_synthetic_scan(efx):
     fake = _fake(efx, "scan_text_layer")
     rep = extract.run_extract(efx.cfg, fake, [_doc_id(efx, "scan_text_layer")], engine=ocr.RapidOCREngine())

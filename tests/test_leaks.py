@@ -71,7 +71,9 @@ def _assert_clean(fx, text):
 
 
 @pytest.mark.parametrize("confirmed", [False, True])
-@pytest.mark.parametrize("cmd", AGENT_CALLABLE, ids=lambda c: " ".join(c))
+# `brief render` prints with real Edge where it is installed: seconds, so it runs last under -n.
+@pytest.mark.parametrize("cmd", [pytest.param(c, marks=pytest.mark.slow) if c[:2] == ["brief", "render"] else c for c in AGENT_CALLABLE],
+                         ids=lambda c: " ".join(c))
 def test_no_planted_strings_in_output(fx, run, tmp_path, cmd, confirmed, monkeypatch):
     import io
     import sys

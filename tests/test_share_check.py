@@ -7,9 +7,10 @@ import shutil
 import subprocess
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
-from conftest import FakeTTY
+from conftest import FakeTTY, FileTree
 from fastapi.testclient import TestClient
 
 from diagnoser import fixtures, share_check
@@ -31,11 +32,17 @@ def _git(repo, *args):
 class Share:
     """The fixture machine's repo as a git checkout, with a rebuilt cache to take health terms from."""
 
-    def __init__(self, fx):
+    def __init__(self, fx, start):
+        """`start` is the first commit's checkout, `_first_commit`, written into the fixture repo."""
         self.fx, self.repo = fx, fx.ctx.repo
-        _git(self.repo, "init", "-q")
-        shutil.copy(REPO / ".gitattributes", self.repo / ".gitattributes")
-        self.commit({"src/ok.py": "print('hello')\n"})
+        start.write(self.repo)
+
+    @classmethod
+    def first_commit(cls, repo):
+        """A new repo with this repo's .gitattributes and one source file, committed."""
+        _git(repo, "init", "-q")
+        shutil.copy(REPO / ".gitattributes", repo / ".gitattributes")
+        cls.commit(SimpleNamespace(repo=repo), {"src/ok.py": "print('hello')\n"})
 
     def commit(self, files: dict, remove=()):
         for rel, text in files.items():
@@ -53,10 +60,19 @@ class Share:
         return share_check.run(self.fx.ctx, self.fx.ctx.load(), user=USER, computer=COMPUTER)
 
 
+@pytest.fixture(scope="module")
+def _first_commit(tmp_path_factory):
+    """The first commit made once, and its checkout and .git written into each test's repo: four git processes
+    a test fewer. The fixture repo holds only .local/, which the first commit leaves alone."""
+    repo = tmp_path_factory.mktemp("share-start")
+    Share.first_commit(repo)
+    return FileTree(repo)
+
+
 @pytest.fixture
-def share(fx, run):
+def share(fx, run, _first_commit):
     assert run(fx.ctx, "rebuild")[0] == 0
-    return Share(fx)
+    return Share(fx, _first_commit)
 
 
 def _found(hits):

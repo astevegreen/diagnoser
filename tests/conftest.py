@@ -2,14 +2,18 @@
 
 from __future__ import annotations
 
+import copy
+import dataclasses
 import io
 import os
 import sys
+from pathlib import Path
 
 import pytest
 
 from diagnoser import gates, rebuild
-from diagnoser.fixtures import build_fixtures
+from diagnoser.config import Context
+from diagnoser.fixtures import Fixture, build_fixtures
 
 windows_only = pytest.mark.skipif(sys.platform != "win32", reason="Windows only")
 
@@ -30,14 +34,81 @@ def bitlocker(monkeypatch):
     return set_value
 
 
-@pytest.fixture
-def fx(tmp_path, bitlocker):
-    return build_fixtures(tmp_path / "fx")
+class FileTree:
+    """A folder's files and empty-or-leaf folders, held in memory, to write again elsewhere."""
+
+    def __init__(self, base: Path, skip=()):
+        self.base, self.dirs, self.files = base, [], []
+        for root, dirs, files in os.walk(base):
+            here = Path(root)
+            if not dirs:
+                self.dirs.append(here.relative_to(base))
+            for name in files:
+                if here / name not in skip:
+                    self.files.append((here.relative_to(base) / name, (here / name).read_bytes()))
+
+    def write(self, base: Path) -> None:
+        for rel in self.dirs:
+            os.makedirs(base / rel, exist_ok=True)
+        for rel, data in self.files:
+            with open(base / rel, "wb") as f:
+                f.write(data)
+
+
+def _rebase(value, old: Path, new: Path):
+    if isinstance(value, Path):
+        return new / value.relative_to(old) if value.is_relative_to(old) else value
+    if isinstance(value, dict):
+        return {k: _rebase(v, old, new) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_rebase(v, old, new) for v in value]
+    return value
+
+
+class _FixtureTemplate:
+    """`build_fixtures` once per worker, then its tree written again for each test.
+
+    Building wrote each file through the app's own writers (atomic replace, a hash of each raw PDF, a mkdir per
+    level); writing the finished tree back takes about half the time, and file creation was most of a test's setup.
+    The tree is the same bytes, folders and names; machine.toml is saved from the config with its paths moved,
+    as `build_fixtures` saves it. Each test gets its own copy of the config, and of `files`."""
+
+    def __init__(self, base: Path, **kwargs):
+        with pytest.MonkeyPatch.context() as mp:
+            mp.setattr(os, "fsync", lambda fd: None)
+            self.fx = build_fixtures(base, **kwargs)
+        self.tree = FileTree(base, skip={self.fx.ctx.machine_toml})
+
+    def write(self, base: Path) -> Fixture:
+        old = self.fx.base
+        self.tree.write(base)
+        cfg = copy.deepcopy(self.fx.cfg)
+        for f in dataclasses.fields(cfg):
+            setattr(cfg, f.name, _rebase(getattr(cfg, f.name), old, base))
+        ctx = Context(repo=base / "repo", app_data=base / "appdata", home=base / "home")
+        ctx.save(cfg)
+        return Fixture(base=base, ctx=ctx, cfg=cfg, files=_rebase(self.fx.files, old, base))
+
+
+# Session-scoped, so each template is built before any test's own fixtures and monkeypatches are in place.
+@pytest.fixture(scope="session")
+def _fx_template(tmp_path_factory):
+    return _FixtureTemplate(tmp_path_factory.mktemp("fx-template") / "fx")
+
+
+@pytest.fixture(scope="session")
+def _portable_fx_template(tmp_path_factory):
+    return _FixtureTemplate(tmp_path_factory.mktemp("fx-template") / "fx", machine_id="laptop", portable=True)
 
 
 @pytest.fixture
-def portable_fx(tmp_path, bitlocker):
-    return build_fixtures(tmp_path / "fx", machine_id="laptop", portable=True)
+def fx(tmp_path, bitlocker, _fx_template):
+    return _fx_template.write(tmp_path / "fx")
+
+
+@pytest.fixture
+def portable_fx(tmp_path, bitlocker, _portable_fx_template):
+    return _portable_fx_template.write(tmp_path / "fx")
 
 
 @pytest.fixture(autouse=True)
@@ -119,3 +190,17 @@ def fast_local_engine(monkeypatch):
     from diagnoser import extract
 
     monkeypatch.setattr(extract, "make_engine", _NoWordsEngine)
+
+
+def pytest_collection_modifyitems(config, items):
+    """Under xdist, run the `slow` tests last.
+
+    Each starts a real program (Edge, RapidOCR, a Python process) that slows down several times over while the
+    other workers keep the machine busy: in file order, three real-Edge prints took three minutes on one worker and
+    set the suite's wall time. Last, they run as the other workers finish. Every worker sorts the same way, as
+    xdist requires; a run without `-n` keeps file order."""
+    if int(os.environ.get("PYTEST_XDIST_WORKER_COUNT") or 1) < 2:
+        return
+    slow = [item for item in items if item.get_closest_marker("slow")]
+    items[:] = [item for item in items if not item.get_closest_marker("slow")] + slow
+

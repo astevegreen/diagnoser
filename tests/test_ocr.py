@@ -109,6 +109,7 @@ def test_doctor_reports_the_engine(monkeypatch):
 
 
 @pytest.mark.skipif(ocr.RapidOCREngine.installed() is None, reason="RapidOCR not installed")
+@pytest.mark.slow
 def test_rapidocr_reads_a_synthetic_scan_offline(fx, tmp_path):
     import pymupdf
 
