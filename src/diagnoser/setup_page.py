@@ -1502,7 +1502,7 @@ def run_import_action(state: Any, cfg: MachineConfig, *, on_progress=None, cance
         on_progress(1, total_steps)
 
     _check_cancel(1)
-    fh = fhir.run_import(root, cfg.machine_id)
+    fh = fhir.run_import(root, cfg.machine_id, zones={p: cfg.zone(p) for p in cfg.time_zones})
     if on_progress is not None:
         on_progress(2, total_steps)
 

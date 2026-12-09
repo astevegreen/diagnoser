@@ -12,6 +12,13 @@ imported twice adds nothing. What it reads:
   RxCUI when coded, dose, instructions). A statement is `med_list`, or
   `stopped` when its status says so; a request is `prescribed`.
 
+A time with a zone (`2025-03-15T02:00:00Z`) is written in the profile's
+time zone, with its offset (`2025-03-14T21:00:00-05:00`), so the first ten
+characters are the local day that de-dup, the trend charts and the brief read:
+an evening draw then joins its printed copy. The zone is the profile's entry in
+machine.toml's `[time_zones]`, or this machine's own. A date, or a time
+without a zone, is kept as written.
+
 Identifiers are left out: the `Patient` resource is read only to pick the
 profile (its names and identifiers matched against `private/identities.json`)
 and is never written. Kept free text passes through the scrubber. Other
@@ -33,9 +40,10 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import shutil
 from dataclasses import dataclass, field
-from datetime import date
+from datetime import date, datetime, tzinfo
 from pathlib import Path
 
 from diagnoser.inventory import doc_id_for
@@ -78,6 +86,19 @@ def _label(concept: dict | None) -> str | None:
         if c.get("display"):
             return c["display"]
     return None
+
+
+_ZONED = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:\d{2})")
+
+
+def local_time(value, tz: tzinfo | None):
+    """A FHIR dateTime with a zone, in `tz` (None: this machine's zone) with its offset; anything else as it was."""
+    if not isinstance(value, str) or not _ZONED.fullmatch(value):
+        return value
+    try:
+        return datetime.fromisoformat(value.replace("Z", "+00:00")).astimezone(tz).isoformat()
+    except (ValueError, OverflowError, OSError):  # out of range for this machine's clock
+        return value
 
 
 def _num_text(x) -> str:
@@ -233,8 +254,8 @@ def match_profile(bundle: dict, identities: dict) -> str | None:
     return hits.pop() if len(hits) == 1 else None
 
 
-def bundle_record(bundle: dict, doc_id: str, scrub: Scrubber, machine: str) -> tuple[dict, int]:
-    """The verified document for a bundle, and how many resources it skipped."""
+def bundle_record(bundle: dict, doc_id: str, scrub: Scrubber, machine: str, tz: tzinfo | None = None) -> tuple[dict, int]:
+    """The verified document for a bundle, and how many resources it skipped. Times are written in `tz` (`local_time`)."""
     labs, conds, algs, meds, skipped = [], [], [], [], 0
     for res in _resources(bundle):
         kind = res.get("resourceType")
@@ -256,6 +277,9 @@ def bundle_record(bundle: dict, doc_id: str, scrub: Scrubber, machine: str) -> t
         if item is None:
             skipped += 1
         else:
+            for key in ("collected_at", "onset"):
+                if key in item:
+                    item[key] = local_time(item[key], tz)
             target.append(item)
     dates = sorted(x["collected_at"][:10] for x in labs if x.get("collected_at"))
     doc = {
@@ -296,8 +320,10 @@ def _archive(src: Path, root: Path, profile: str, sha: str, today: str) -> None:
     shutil.move(src, dest)
 
 
-def run_import(root: Path, machine: str, today: str | None = None) -> ImportReport:
+def run_import(root: Path, machine: str, today: str | None = None, zones: dict[str, tzinfo | None] | None = None) -> ImportReport:
+    """Import every bundle in the inbox. `zones` gives a profile's time zone; one not in it uses this machine's."""
     today = today or date.today().isoformat()
+    zones = zones or {}
     rep = ImportReport()
     inbox = root / "inbox"
     ids_path = root / "private" / "identities.json"
@@ -329,7 +355,7 @@ def run_import(root: Path, machine: str, today: str | None = None) -> ImportRepo
             identities, scrub = load_identities(ids_path), Scrubber.from_identities(ids_path)
         try:
             profile = match_profile(bundle, identities)
-            doc, skipped = bundle_record(bundle, doc_id, scrub, machine) if profile else (None, 0)
+            doc, skipped = bundle_record(bundle, doc_id, scrub, machine, zones.get(profile)) if profile else (None, 0)
         except (AttributeError, TypeError, KeyError):
             rep.refused += 1
             rep.problems.append(f"{name}: a resource isn't shaped as FHIR R4 expects")

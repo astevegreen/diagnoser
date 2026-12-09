@@ -20,7 +20,24 @@ BAD_CONFIGS = {
     "raw_roots is a list": b'raw_roots = ["planted"]\n',
     "extra_denied is a number": b"[guard]\nextra_denied = 5\n",
     "exclude holds a number": b"[inventory]\nexclude = [5]\n",
+    "time zone is unknown": b'[time_zones]\npa = "Planted/Nowhere"\n',
+    "time zone is a number": b"[time_zones]\npa = 5\n",
+    "time_zones is a text": b'time_zones = "planted"\n',
+    "time zone key isn't a token": b'[time_zones]\nPlanted = "UTC"\n',
 }
+
+
+def test_each_profiles_time_zone_is_read_and_written_back():
+    from datetime import timezone
+
+    from diagnoser.config import MachineConfig
+
+    cfg = MachineConfig.from_toml('[time_zones]\npa = "America/New_York"\npb = " Europe/London "\n')
+    assert cfg.time_zones == {"pa": "America/New_York", "pb": "Europe/London"}
+    assert cfg.zone("pa").key == "America/New_York" and cfg.zone("pc") is None  # not listed: this machine's zone
+    assert MachineConfig.from_toml(cfg.to_toml()).time_zones == cfg.time_zones  # the page's rewrite keeps them
+    assert MachineConfig.from_toml(MachineConfig().to_toml()).time_zones == {}
+    assert MachineConfig.from_toml('[time_zones]\npa = "UTC"\n').zone("pa").utcoffset(None) == timezone.utc.utcoffset(None)
 
 
 @pytest.mark.parametrize("data", BAD_CONFIGS.values(), ids=BAD_CONFIGS.keys())

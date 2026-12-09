@@ -277,7 +277,7 @@ def run_imports(ctx: Context, cfg, out) -> str | None:
 
     gm = garmin.run_import(cfg.data_root)  # first, so its zips aren't counted as other files left in inbox/
     wr = wearables.run_import(cfg.data_root)  # before FHIR too, so the CSVs it takes aren't counted as left over
-    rep = fhir.run_import(cfg.data_root, cfg.machine_id)
+    rep = fhir.run_import(cfg.data_root, cfg.machine_id, zones={p: cfg.zone(p) for p in cfg.time_zones})
     out(fhir.summary(rep))
     out(genome.summary(genome.run_import(cfg.data_root, cfg.genome_reports)))
     out(garmin.summary(gm))

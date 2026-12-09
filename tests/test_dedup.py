@@ -3,6 +3,8 @@
 import json
 import shutil
 import sqlite3
+from datetime import timezone
+from zoneinfo import ZoneInfo
 
 import pytest
 from fastapi.testclient import TestClient
@@ -113,15 +115,16 @@ def test_a_near_miss_can_be_joined_keeping_the_chosen_one(dfx):
     assert _model(dfx)["near"] == []
 
 
-def _fhir_a1c(fx, value, when):
-    """The fixture bundle with only its A1c, at another value and time."""
+def _fhir_a1c(fx, value, when, zone=timezone.utc):
+    """The fixture bundle with only its A1c, at another value and time. Its times stay in UTC unless `zone` is given:
+    a profile set to UTC, or a bundle imported before `import` wrote times in the profile's zone."""
     bundle = fhir_bundle()
     bundle["entry"] = [e for e in bundle["entry"] if e["resource"]["id"] in ("pat-1", "obs-a1c")]
     obs = bundle["entry"][1]["resource"]
     obs["effectiveDateTime"] = when
     obs["valueQuantity"] = obs["valueQuantity"] | {"value": value}
     (fx.data_root / "inbox" / "one.json").write_text(json.dumps(bundle), encoding="utf-8")
-    assert fhir.run_import(fx.data_root, "desktop", today="2026-11-30").imported == 1
+    assert fhir.run_import(fx.data_root, "desktop", today="2026-11-30", zones={"pa": zone}).imported == 1
 
 
 def _note_a1c(fx, value, day):
@@ -144,6 +147,31 @@ def test_the_same_value_from_fhir_is_still_one_result(fx):
     _note_a1c(fx, "6.0", "2025-06-01")
     counts, _ = run_rebuild(fx.ctx, fx.cfg)
     assert counts["duplicates"] == 1 and _model(fx)["near"] == []
+
+
+def test_an_evening_draw_in_the_profiles_zone_joins_its_printed_copy(fx):
+    """Drawn at 21:00 in New York, which is the next day in UTC: imported in the profile's zone, it keeps its own day."""
+    _fhir_a1c(fx, 5.9, "2025-01-16T02:00:00Z", zone=ZoneInfo("America/New_York"))
+    assert _fhir_rows(fx) == [("2025-01-15T21:00:00-05:00",)]
+    _note_a1c(fx, "5.9", "2025-01-15")
+    counts, _ = run_rebuild(fx.ctx, fx.cfg)
+    assert counts["duplicates"] == 1 and _model(fx)["near"] == []  # joined by rebuild, nothing for the owner to do
+    conn = trends.open_cache(fx.ctx.cache_db)
+    try:
+        days = [r["day"] for r in conn.execute(trends._SERIES, ("pa", A1C))]
+        assert days.count("2025-01-15") == 1 and "2025-01-16" not in days  # one point, on the local day
+    finally:
+        conn.close()
+
+
+def _fhir_rows(fx):
+    run_rebuild(fx.ctx, fx.cfg)
+    conn = sqlite3.connect(fx.ctx.cache_db)
+    try:
+        return conn.execute("SELECT r.collected_at FROM lab_results r JOIN documents d USING (doc_id) "
+                            "WHERE d.source_kind = 'fhir' AND r.loinc = ?", (A1C,)).fetchall()
+    finally:
+        conn.close()
 
 
 def test_an_evening_draw_in_utc_is_offered_as_a_near_miss(fx):
@@ -210,16 +238,16 @@ def test_a_day_in_another_shape_still_pairs_with_itself(fx):
     assert len(_model(fx)["near"]) == 1
 
 
-@pytest.mark.parametrize("when, day", [
-    ("2025-06-02T01:10:00-05:00", "2025-06-01"),  # a local time: its day is the day
-    ("2025-06-02", "2025-06-01"),  # a date
-    ("2025-06-03T01:10:00Z", "2025-06-01"),  # two days away
-    ("2025-06-02T15:10:00Z", "2025-06-01"),  # 2 June wherever the draw was
-    ("2025-06-02T01:10:00Z", "2025-06-03"),  # 2 June or earlier
-    ("2025-06-02T01:10:00Z", "2025-06-01T20:10:00Z"),  # both in UTC: two draws
+@pytest.mark.parametrize("when, day, zone", [
+    ("2025-06-02T01:10:00-05:00", "2025-06-01", ZoneInfo("America/Chicago")),  # a local time: its day is the day
+    ("2025-06-02", "2025-06-01", timezone.utc),  # a date
+    ("2025-06-03T01:10:00Z", "2025-06-01", timezone.utc),  # two days away
+    ("2025-06-02T15:10:00Z", "2025-06-01", timezone.utc),  # 2 June wherever the draw was
+    ("2025-06-02T01:10:00Z", "2025-06-03", timezone.utc),  # 2 June or earlier
+    ("2025-06-02T01:10:00Z", "2025-06-01T20:10:00Z", timezone.utc),  # both in UTC: two draws
 ])
-def test_other_days_are_not_offered_or_joined(fx, when, day):
-    _fhir_a1c(fx, 5.9, when)
+def test_other_days_are_not_offered_or_joined(fx, when, day, zone):
+    _fhir_a1c(fx, 5.9, when, zone)
     _note_a1c(fx, "5.9", day)
     run_rebuild(fx.ctx, fx.cfg)
     assert _model(fx)["near"] == []
