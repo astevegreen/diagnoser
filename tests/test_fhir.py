@@ -4,6 +4,8 @@ import json
 import shutil
 import socket
 import sqlite3
+from datetime import datetime
+from zoneinfo import ZoneInfo
 
 import pytest
 
@@ -52,6 +54,43 @@ def test_a_bundle_becomes_one_verified_fhir_document(fx, no_network):
     assert doc["doc_date"] == "2025-03-14" and doc["extractor_version"] == fhir.EXTRACTOR_VERSION
     assert doc["conditions"] == [{"label": "Achilles tendinitis", "icd10": "M76.60", "onset": "2025-02"}]
     assert doc["allergies"] == [{"substance": "penicillin", "reaction": "hives", "basis": "clinician"}]
+
+
+NEW_YORK = ZoneInfo("America/New_York")
+
+
+@pytest.mark.parametrize("value, expected", [
+    ("2025-01-16T02:00:00Z", "2025-01-15T21:00:00-05:00"),  # 21:00 local, the next day in UTC
+    ("2025-07-16T01:00:00+00:00", "2025-07-15T21:00:00-04:00"),  # summer time
+    ("2025-01-16T09:30:00+01:00", "2025-01-16T03:30:00-05:00"),  # another zone's offset
+    ("2025-01-16T02:00Z", "2025-01-15T21:00:00-05:00"),  # no seconds
+    ("2025-01-16T02:00:00.250Z", "2025-01-15T21:00:00.250000-05:00"),
+    ("2025-01-16", "2025-01-16"),  # a date has no time to convert
+    ("2025-01", "2025-01"),
+    ("2025-01-16T02:00:00", "2025-01-16T02:00:00"),  # no zone: taken as written
+    ("not a time", "not a time"),
+    (None, None),
+])
+def test_a_time_with_a_zone_is_written_in_the_profiles_zone(value, expected):
+    assert fhir.local_time(value, NEW_YORK) == expected
+
+
+def test_without_a_zone_set_this_machines_zone_is_used():
+    assert fhir.local_time("2025-01-16T02:00:00Z", None) == datetime.fromisoformat("2025-01-16T02:00:00+00:00").astimezone().isoformat()
+
+
+def test_import_writes_times_in_the_profiles_zone(fx):
+    bundle = fhir_bundle()
+    for e in bundle["entry"]:
+        if e["resource"]["resourceType"] == "Observation":
+            e["resource"]["effectiveDateTime"] = "2025-01-16T02:00:00Z"
+        if e["resource"]["resourceType"] == "Condition":
+            e["resource"]["onsetDateTime"] = "2024-12-01T03:00:00Z"
+    (fx.data_root / "inbox" / "evening.json").write_text(json.dumps(bundle), encoding="utf-8")
+    assert fhir.run_import(fx.data_root, "desktop", zones={"pa": NEW_YORK, "pb": None}).imported == 1
+    (doc,) = (d for d in _verified(fx) if d["source_kind"] == "fhir")
+    assert {r["collected_at"] for r in doc["lab_results"]} == {"2025-01-15T21:00:00-05:00"}
+    assert doc["doc_date"] == "2025-01-15" and doc["conditions"][0]["onset"] == "2024-11-30T22:00:00-05:00"
 
 
 def test_a_comparator_is_kept(fx):

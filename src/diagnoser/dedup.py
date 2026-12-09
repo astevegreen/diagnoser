@@ -7,9 +7,12 @@ with `a` canonical. This module is the page's side:
 - **Groups:** each set of rows `rebuild` joined, canonical first.
 - **Near misses:** two rows of one profile with the same LOINC code and
   collection day, in different documents, that are not in one group: the
-  values differ, or the owner kept them apart. The next or previous day counts
-  when one side's time is in UTC (FHIR exports) and could be that day locally:
-  an evening draw west of UTC carries the next day's date. A pair the owner
+  values differ, or the owner kept them apart. `import` writes FHIR times in
+  the profile's zone (fhir.py), so an evening draw has its own day and is
+  joined. The next or previous day still counts when one side's time is in
+  UTC and could be that day locally (a profile set to UTC, or a bundle
+  imported before the zones): an evening draw west of UTC then carries the
+  next day's date. A pair the owner
   kept apart is listed whatever its days, so it can be joined again.
 - **Writing:** "these are separate" and "these are the same, keep this one"
   append `dedup_override` events. Each row is named by its document and row

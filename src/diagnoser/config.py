@@ -3,8 +3,8 @@
 Nothing here hard-codes a path: the repo root comes from this file's location,
 the app-data folder from platformdirs (`%LOCALAPPDATA%\\Diagnoser` on Windows),
 and everything else from machine.toml, which the owner edits by hand (raw
-roots, extra denied paths) or the page writes (the agent-data-settings
-confirmation). There is deliberately no CLI flag or environment variable that
+roots, extra denied paths, each profile's time zone) or the page writes (the
+agent-data-settings confirmation). There is deliberately no CLI flag or environment variable that
 points Diagnoser at a different config.
 """
 
@@ -13,7 +13,9 @@ from __future__ import annotations
 import re
 import tomllib
 from dataclasses import dataclass, field
+from datetime import tzinfo
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 from diagnoser.paths import is_exclude_pattern, nfc
 
@@ -63,6 +65,12 @@ class MachineConfig:
     agent_settings: AgentSettings = field(default_factory=AgentSettings)
     backup_recipients: list[str] = field(default_factory=list)
     backup_destination: Path | None = None  # the last folder a page backup wrote to, for the home page's one-click backup
+    time_zones: dict[str, str] = field(default_factory=dict)  # profile token -> IANA zone name; `import` writes times in it
+
+    def zone(self, profile: str) -> tzinfo | None:
+        """The zone `import` writes the profile's times in; None means this machine's own zone."""
+        name = self.time_zones.get(profile)
+        return ZoneInfo(name) if name else None
 
     # ---- TOML ---------------------------------------------------------------
     @classmethod
@@ -87,6 +95,9 @@ class MachineConfig:
         paths = raw.get("paths", {})
         agent = raw.get("agent_settings", {})
         raw_excludes = raw.get("inventory", {}).get("exclude", [])
+        zones = raw.get("time_zones", {})
+        if not all(isinstance(v, str) for v in zones.values()):
+            raise TypeError("each time zone must be a string")
         if not isinstance(raw_excludes, list):
             raise TypeError("exclude must be a list")
         exclude: list[Path] = []
@@ -114,6 +125,7 @@ class MachineConfig:
             ),
             backup_recipients=[str(r) for r in raw.get("backup", {}).get("recipients", [])],
             backup_destination=_opt_path(raw.get("backup", {}).get("destination")),
+            time_zones={str(k): v.strip() for k, v in zones.items()},
         )
 
     def validate(self) -> None:
@@ -127,6 +139,15 @@ class MachineConfig:
                 raise ConfigError("every path in machine.toml must be absolute")
         for pat in self.exclude_patterns:
             validate_exclude_pattern(pat)
+        for token, name in self.time_zones.items():
+            if not ROOT_TOKEN_RE.match(token):
+                raise ConfigError("machine.toml has a [time_zones] key that isn't a profile token, such as 'pa'")
+            try:
+                ZoneInfo(name)
+            except (KeyError, ValueError, OSError):
+                raise ConfigError(
+                    "machine.toml has a [time_zones] entry that isn't a time zone Diagnoser knows: use a name such as \"America/New_York\" or \"Europe/London\""
+                ) from None
 
     def to_toml(self) -> str:
         a = self.agent_settings
@@ -182,7 +203,12 @@ class MachineConfig:
             "# The external folder the last page backup wrote to; the home page's Run encrypted backup uses it.",
             f"destination = {_q(str(self.backup_destination))}" if self.backup_destination else "# destination = ''",
             "",
+            "# Each profile's time zone, by token, such as pa = \"America/New_York\". `import` writes a FHIR result's time",
+            "# in it, so an evening draw keeps its own day. A profile not listed uses this machine's zone.",
+            "[time_zones]",
         ]
+        lines += [f"{token} = {_q(name)}" for token, name in sorted(self.time_zones.items())]
+        lines += [""]
         return "\n".join(lines)
 
 
