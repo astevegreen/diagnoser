@@ -18,7 +18,7 @@ import secrets
 from datetime import date
 from pathlib import Path
 
-from diagnoser import differential_record, evidence, events, issues, place
+from diagnoser import differential_record, evidence, events, issues, literature, place
 from diagnoser import differentials as dx
 from diagnoser.errors import UserError
 from diagnoser.inventory import Inventory
@@ -26,6 +26,7 @@ from diagnoser.layout import DOC_ID
 from diagnoser.pages import LINE_KINDS
 
 RUNS_SHOWN = 20
+SEARCHES_SHOWN = 50
 SCOPE_LABELS = {"hypothesis": "a possible diagnosis", "condition": "a condition", "allergen": "an allergen", "drug": "a drug",
                 "category": "a category"}
 BASIS_LABELS = {"test_result": "a test result", "clinician_statement": "a clinician's statement", "owner_experience": "own experience"}
@@ -167,6 +168,8 @@ def _run(run: dict, title: str, ledger: dx.Ledger, profile: str, active: list[di
             "name": names.get(r["item_id"], r["item_id"]), "considered_as_cause": r["considered_as_cause"], "why": r["why"],
             "pgx_note": r.get("pgx_note"), "filtering_note": r["filtering_note"], "cites": [{"ref": c, "cited": _cited(c, refs)} for c in r["cites"]],
         } for r in run["output"].get("regimen_review", [])],
+        "searches": [s for s in run.get("searches", []) if isinstance(s, dict)],
+        "owner_papers": [str(p) for p in run.get("owner_papers", [])],
     }
 
 
@@ -186,6 +189,9 @@ def page_model(root: Path, profile: str, everything: bool = False) -> dict:
             shown.append({"run": run, "title": title, "broken": True})
     for x in rulings:
         x["issue"] = titles.get(x["issue_id"], x["issue_id"])
+    used = {s.get("search_id"): r["run_id"] for r in runs for s in r.get("searches", []) if isinstance(s, dict)}
+    sent = [s | {"issue": titles.get(s["issue_id"], s["issue_id"]), "run_id": used.get(s["search_id"])}
+            for s in reversed(literature.searches(root, profile))]
     return {
         "runs": shown, "more": len(runs) - len(shown), "skipped": ledger.skipped,
         "everywhere": [x for x in active if x["issue_id"] is None], "one_issue": [x for x in active if x["issue_id"] is not None],
@@ -194,4 +200,5 @@ def page_model(root: Path, profile: str, everything: bool = False) -> dict:
         "held": sorted({titles.get(h["issue_id"], "") for h in book.open_hits(profile)}),
         "issues": sorted(titles.items(), key=lambda kv: kv[1].casefold()), "scopes": SCOPE_LABELS, "bases": BASIS_LABELS,
         "settable": {k: STATUS_LABELS[k] for k in dx.SETTABLE},
+        "searches": sent[:SEARCHES_SHOWN], "searches_more": max(0, len(sent) - SEARCHES_SHOWN),
     }

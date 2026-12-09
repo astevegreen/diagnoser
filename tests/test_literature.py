@@ -1,0 +1,291 @@
+"""The guarded PubMed search for `/differential` (PLAN §6 M3, §3; the owner's rules of 8 Dec 2026).
+
+No test reaches NCBI: the client's transport replays hand-written replies in E-utilities' documented JSON shape
+(`esearch` and `esummary` with `retmode=json`), and a socket guard fails any test that tries.
+"""
+
+import json
+import socket
+from datetime import date, timedelta
+
+import httpx
+import pytest
+from conftest import confirm_settings
+from dx_scenario import ISSUE, TODAY, put, rebuild, scenario, stamp
+from test_differential_record import submission
+
+from diagnoser import differential_record as rec
+from diagnoser import events, evidence, issues, literature, possibilities
+from diagnoser.errors import UserError
+from diagnoser.fixtures import EMAIL, OWNER
+
+ESEARCH = {
+    "header": {"type": "esearch", "version": "0.3"},
+    "esearchresult": {"count": "57", "retmax": "2", "retstart": "0", "idlist": ["31000001", "31000002"],
+                      "translationset": [], "querytranslation": "synthetic"},
+}
+ESUMMARY = {
+    "header": {"type": "esummary", "version": "0.3"},
+    "result": {
+        "uids": ["31000001", "31000002"],
+        "31000001": {"uid": "31000001", "pubdate": "2019 Mar", "source": "J Synth Med", "title": "A synthetic study of glimmer findings."},
+        "31000002": {"uid": "31000002", "pubdate": "2021", "source": "Synth Rev", "title": "Fakeprofen and glimmer: a synthetic review."},
+    },
+}
+
+
+@pytest.fixture(autouse=True)
+def no_network(monkeypatch):
+    def refuse(*args, **kwargs):
+        raise AssertionError("tried to open a network connection")
+
+    # Not socket.connect: the page's test client makes a local socket pair on Windows.
+    monkeypatch.setattr(socket, "create_connection", refuse)
+    monkeypatch.setattr(socket, "getaddrinfo", refuse)
+
+
+class Replay:
+    """An httpx transport that answers like E-utilities and keeps every request it was sent."""
+
+    def __init__(self, status=200, search=ESEARCH):
+        self.requests: list[httpx.Request] = []
+        self.status, self.search = status, search
+
+    def __call__(self, request: httpx.Request) -> httpx.Response:
+        self.requests.append(request)
+        if self.status != 200:
+            return httpx.Response(self.status)
+        if request.url.path.endswith("/esearch.fcgi"):
+            return httpx.Response(200, json=self.search)
+        if request.url.path.endswith("/esummary.fcgi"):
+            return httpx.Response(200, json=ESUMMARY)
+        return httpx.Response(404)
+
+
+def client(status=200, search=ESEARCH):
+    rep = Replay(status, search)
+    return literature.EUtilsClient(transport=httpx.MockTransport(rep)), rep
+
+
+@pytest.fixture
+def dx(fx):
+    scenario(fx)
+    rebuild(fx)
+    return fx
+
+
+def bundle(fx, today=TODAY):
+    return evidence.context(fx.ctx.cache_db, fx.data_root, ISSUE, today=today)
+
+
+def search(fx, b, label="Synthetic glimmer finding", status=200, **parts):
+    c, rep = client(status)
+    got = literature.search(fx.data_root, "pa", ISSUE, b, literature.terms(b, label, **parts), "desktop", c)
+    return got, rep
+
+
+# ---- what a query may hold ------------------------------------------------------------------
+
+
+def test_a_query_is_built_from_the_context_names_only(dx):
+    b = bundle(dx)
+    parts = literature.terms(b, "Synthetic (glimmer) finding OR [tiab]*", ingredients=["fakeprofen"], tests=["4548-4"])
+    assert parts["ingredients"] == ["Fakeprofen"] and parts["tests"] == ["Hemoglobin A1c"]  # the records' own names
+    # Lower case, so no word is an operator; no brackets, quotes or wildcards, so no field tag or group of the model's.
+    assert literature.query(parts) == "(synthetic glimmer finding or tiab) AND (fakeprofen) AND (hemoglobin a1c)"
+
+
+@pytest.mark.parametrize(("parts", "why"), [
+    ({"label": ""}, "label"),
+    ({"label": "Glimmer finding since 2024"}, "year or a date"),
+    ({"label": "Glimmer finding from 3/12"}, "year or a date"),
+    ({"label": "x" * 101}, "longer than"),
+    ({"ingredients": ["Notamedicine"]}, "isn't one of the context's medication ingredients"),
+    ({"ingredients": ["Fakeprofen"] * 4}, "at most 3"),
+    ({"tests": ["Glucose"]}, "LOINC-coded lab tests"),
+    ({"icd10": "Z99.9"}, "no condition in the context"),
+])
+def test_anything_outside_the_rules_is_refused(dx, parts, why):
+    with pytest.raises(UserError, match=why):
+        literature.terms(bundle(dx), **({"label": "Synthetic glimmer finding"} | parts))
+
+
+def test_an_icd10_code_searches_by_the_name_the_records_give_it():
+    b = {"conditions": [{"label": "Synthetic zindle condition", "icd10": "Z99.9"}], "medications": [], "labs": []}
+    parts = literature.terms(b, "Glimmer finding", icd10="z999")
+    assert parts["icd10_name"] == "Synthetic zindle condition"
+    assert literature.query(parts) == "((glimmer finding) OR (synthetic zindle condition))"
+
+
+@pytest.mark.parametrize("label", [OWNER, f"Glimmer {OWNER.split()[-1]}", f"Glimmer {EMAIL}"])
+def test_a_query_with_anything_masked_is_never_sent(dx, label):
+    b = bundle(dx)
+    c, rep = client()
+    with pytest.raises(UserError, match="name or an identifier"):
+        literature.search(dx.data_root, "pa", ISSUE, b, literature.terms(b, label), "desktop", c)
+    assert rep.requests == [] and events.read(dx.data_root, literature.EVENT_KINDS) == []
+
+
+# ---- what leaves the machine, and what is recorded -------------------------------------------------
+
+
+def test_a_search_sends_only_the_query_and_a_tool_name_and_is_recorded(dx):
+    b = bundle(dx)
+    got, rep = search(dx, b, ingredients=["Fakeprofen"])
+    assert [r.url.path.rsplit("/", 1)[1] for r in rep.requests] == ["esearch.fcgi", "esummary.fcgi"]
+    first, second = (dict(r.url.params) for r in rep.requests)
+    assert first == {"db": "pubmed", "term": "(synthetic glimmer finding) AND (fakeprofen)", "retmax": "20", "retmode": "json",
+                     "sort": "relevance", "tool": "diagnoser"}
+    assert second == {"db": "pubmed", "id": "31000001,31000002", "retmode": "json", "tool": "diagnoser"}
+    for r in rep.requests:  # no email, key, account or cookie
+        assert not {"email", "api_key"} & set(r.url.params) and "cookie" not in r.headers
+        assert r.headers["user-agent"] == "diagnoser"
+    ((who, ev),) = events.read(dx.data_root, (literature.SEARCHED,))
+    assert who == "pa" and ev["query"] == first["term"] and ev["pmids"] == ["31000001", "31000002"] and ev["count"] == 57
+    assert (ev["issue_id"], ev["context_hash"], ev["sent"], ev["failed"]) == (ISSUE, b["context_hash"], True, False)
+    assert got["papers"][1] == {"pmid": "31000002", "title": "Fakeprofen and glimmer: a synthetic review.", "journal": "Synth Rev", "year": "2021"}
+
+
+def test_a_repeated_search_is_answered_from_the_cache_and_still_recorded(dx):
+    b = bundle(dx)
+    search(dx, b)
+    got, rep = search(dx, b)
+    assert rep.requests == [] and got["sent"] is False and got["pmids"] == ["31000001", "31000002"]
+    assert len(events.read(dx.data_root, (literature.SEARCHED,))) == 2
+    assert len(list((dx.data_root / "refcache" / "pubmed").glob("*.json"))) == 1
+
+
+def test_an_old_cache_entry_is_asked_again(dx):
+    b = bundle(dx)
+    term = literature.query(literature.terms(b, "Synthetic glimmer finding"))
+    old = (date.today() - timedelta(days=literature.CACHE_DAYS + 1)).isoformat()
+    literature.store(dx.data_root, term, {"count": 1, "pmids": ["1"], "papers": {}}, old)
+    _, rep = search(dx, b)
+    assert len(rep.requests) == 2
+
+
+def test_a_query_that_got_no_answer_is_recorded_as_sent(dx):
+    got, rep = search(dx, bundle(dx), status=503)
+    assert len(rep.requests) == 1 and (got["sent"], got["failed"], got["pmids"]) == (True, True, [])
+    assert not (dx.data_root / "refcache" / "pubmed").exists()
+
+
+def test_an_esearch_error_reply_is_no_answer():
+    c, _ = client(search={"esearchresult": {"ERROR": "Invalid query"}})
+    assert c.search("synthetic") is None
+
+
+# ---- record-differential takes only papers from a search or from the owner -------------------------
+
+
+def literature_evidence(b, pmid):
+    out = submission(b)
+    out["hypotheses"][0]["evidence"].append({"direction": "for", "kind": "literature", "pmid": pmid})
+    return out
+
+
+def test_a_run_cites_a_paper_its_search_returned_and_keeps_the_search(dx):
+    b = bundle(dx)
+    with pytest.raises(UserError, match="no recorded search"):
+        rec.record(dx.ctx.cache_db, dx.data_root, ISSUE, literature_evidence(b, "31000002"))
+    search(dx, b)
+    run, _ = rec.record(dx.ctx.cache_db, dx.data_root, ISSUE, literature_evidence(b, "31000002"))
+    assert (run["hypotheses"][0]["evidence"][-1]["pmid"], run["hypotheses"][0]["evidence"][-1]["found_by"]) == ("31000002", "search")
+    ((s),) = run["searches"]
+    assert s["query"] == "(synthetic glimmer finding)" and s["pmids"] == ["31000001", "31000002"]
+    with pytest.raises(UserError, match="no recorded search"):  # returned nothing like it
+        rec.record(dx.ctx.cache_db, dx.data_root, ISSUE, literature_evidence(b, "31000003"))
+
+
+def test_a_search_on_another_bundle_or_issue_doesnt_count(dx):
+    b = bundle(dx)
+    put(dx, literature.SEARCHED, stamp(1), search_id="ls-" + "1" * 16, issue_id=ISSUE, context_hash="0" * 64, query="x", pmids=["31000002"])
+    put(dx, literature.SEARCHED, stamp(1), search_id="ls-" + "2" * 16, issue_id="is-99999999", context_hash=b["context_hash"], query="x",
+        pmids=["31000002"])
+    put(dx, literature.GIVEN, stamp(1), issue_id="is-99999999", pmid="31000002")  # the owner gave it for another issue
+    with pytest.raises(UserError, match="no recorded search"):
+        rec.record(dx.ctx.cache_db, dx.data_root, ISSUE, literature_evidence(b, "31000002"))
+
+
+# ---- the owner's papers, on the Issues page -----------------------------------------------------------
+
+
+def test_the_owner_lists_and_removes_papers_on_the_issue(dx):
+    act = lambda **form: issues.act(dx.data_root, "pa", {"issue_id": ISSUE} | form, "desktop")  # noqa: E731
+    assert act(action="add_papers", pmids="PMID: 12345678, 23456789;12345678") == "papers_added"
+    assert act(action="add_papers", pmids="12345678") == "unchanged"
+    assert literature.owner_papers(dx.data_root, "pa") == {ISSUE: ["12345678", "23456789"]}
+    assert act(action="remove_paper", pmid="12345678") == "paper_removed"
+    assert literature.owner_papers(dx.data_root, "pa") == {ISSUE: ["23456789"]}
+    for form, why in (({"action": "add_papers", "pmids": "12a"}, "number of up to nine digits"), ({"action": "add_papers", "pmids": " "}, "give a PubMed ID"),
+                      ({"action": "remove_paper", "pmid": "12345678"}, "isn't on this issue's list"),
+                      ({"action": "add_papers", "pmids": "1", "issue_id": "is-99999999"}, "isn't on this profile's list")):
+        with pytest.raises(UserError, match=why):
+            act(**form)
+    b = bundle(dx)
+    run, _ = rec.record(dx.ctx.cache_db, dx.data_root, ISSUE, literature_evidence(b, "23456789"))
+    assert run["owner_papers"] == ["23456789"] and run["hypotheses"][0]["evidence"][-1]["found_by"] == "owner"
+    with pytest.raises(UserError, match="no recorded search"):  # taken off the list
+        rec.record(dx.ctx.cache_db, dx.data_root, ISSUE, literature_evidence(b, "12345678"))
+
+
+def test_the_issues_page_lists_the_papers_and_takes_new_ones(dx):
+    from test_possibilities import POST
+    from test_possibilities import client as page_client
+
+    c = page_client(dx)
+    r = c.post("/issues/pa", data={"action": "add_papers", "issue_id": ISSUE, "pmids": "12345678"}, headers=POST)
+    assert r.status_code == 303 and "msg=papers_added" in r.headers["location"]
+    html = c.get("/issues?profile=pa").text
+    assert "Papers you gave for a differential" in html and "PubMed 12345678" in html
+
+
+# ---- the Possibilities page shows what left the machine --------------------------------------------
+
+
+def test_the_page_shows_every_search_and_the_runs_that_used_them(dx):
+    b = bundle(dx)
+    search(dx, b, ingredients=["Fakeprofen"])
+    run, _ = rec.record(dx.ctx.cache_db, dx.data_root, ISSUE, literature_evidence(b, "31000001"))
+    search(dx, b)  # after the run: no run used it
+    model = possibilities.page_model(dx.data_root, "pa")
+    newest, oldest = model["searches"]
+    assert oldest["query"] == "(synthetic glimmer finding) AND (fakeprofen)" and oldest["run_id"] == run["run_id"]
+    assert newest["run_id"] is None and newest["issue"] == "Left zindle pain"
+    (shown,) = model["runs"]
+    assert [s["query"] for s in shown["searches"]] == [oldest["query"]]
+    from test_possibilities import client as page_client
+    from test_possibilities import section
+
+    c = page_client(dx)
+    sent = section(c, "pubmed")
+    assert "(synthetic glimmer finding) AND (fakeprofen)" in sent and "31000001, 31000002" in sent and "no run recorded from it" in sent
+    assert "PubMed 31000001, from a search below" in c.get("/possibilities?profile=pa").text
+
+
+# ---- the command ------------------------------------------------------------------------------
+
+
+def test_the_command_searches_from_the_context_it_names(dx, run, monkeypatch):
+    rep = Replay()
+    real = literature.EUtilsClient
+    monkeypatch.setattr(literature, "EUtilsClient", lambda: real(transport=httpx.MockTransport(rep)))
+    confirm_settings(dx)
+    code, out, err = run(dx.ctx, "context", ISSUE)
+    h = json.loads(out)["context_hash"]
+    code, out, err = run(dx.ctx, "literature", ISSUE, "--context", h, "--label", "Synthetic glimmer finding", "--test", "TSH")
+    assert code == 0, err
+    got = json.loads(out)
+    assert got["query"] == "(synthetic glimmer finding) AND (tsh)" and [p["pmid"] for p in got["papers"]] == ["31000001", "31000002"]
+    assert len(rep.requests) == 2
+    code, out, err = run(dx.ctx, "literature", ISSUE, "--context", "f" * 64, "--label", "Synthetic glimmer finding")
+    assert code == 2 and "run `context` again" in err and len(rep.requests) == 2
+    code, out, err = run(dx.ctx, "literature", ISSUE, "--context", h, "--label", OWNER)
+    assert code == 2 and "wasn't sent" in err and len(rep.requests) == 2 and OWNER not in out + err
+
+
+def test_a_context_from_yesterday_still_names_its_bundle(dx):
+    yesterday = (date.today() - timedelta(days=1)).isoformat()
+    h = bundle(dx, yesterday)["context_hash"]
+    token, b = literature.context_for(dx.ctx.cache_db, dx.data_root, ISSUE, h)
+    assert token == "pa" and b["as_of"] == yesterday

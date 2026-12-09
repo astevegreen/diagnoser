@@ -41,6 +41,7 @@ ALLOWLIST: dict[str, tuple[str, str]] = {
     "doc": ("M1", "one document from the cache as JSON, scrubbed"),
     "label": ("M2", "the drug label excerpt for one medication-log item, from the openFDA cache (--full for all of it), and NIH's supplement entry"),
     "context": ("M3", "the evidence for one issue, pseudonymized, as JSON, for a differential"),
+    "literature": ("M3", "search PubMed for a differential, with a query built only from the context's names, and record what was sent"),
     "record-differential": ("M3", "check a differential's output against the evidence, and write it as a run"),
     "map": ("M1", "propose a LOINC code for a test name; the owner confirms it on the page"),
     "source": ("M1", "inspect unmatched table headers or propose a source mapping; the owner confirms it on the page"),
@@ -50,7 +51,7 @@ ALLOWLIST: dict[str, tuple[str, str]] = {
 }
 
 # The commands behind the encryption check, and the ones the agent-settings gate covers too (PLAN §4.5).
-READ_COMMANDS = ("query", "doc", "context", "label", "brief", "map", "source", "regimen", "record-differential")
+READ_COMMANDS = ("query", "doc", "context", "label", "brief", "map", "source", "regimen", "literature", "record-differential")
 REAL_DATA_COMMANDS = ("extract", "import", *READ_COMMANDS)
 
 
@@ -461,6 +462,22 @@ def cmd_record_differential(ctx: Context, args, out: _Out) -> int:
     return EXIT_OK
 
 
+def cmd_literature(ctx: Context, args, out: _Out) -> int:
+    from diagnoser import literature
+
+    cfg = _read_gate(ctx, "literature", out)
+    if not args.issue_id:
+        raise UserError('give an issue id: `uv run diagnoser literature <issue_id> --context <context_hash> --label "..."`')
+    token, bundle = literature.context_for(ctx.cache_db, cfg.data_root, args.issue_id, args.context, args.profile)
+    parts = literature.terms(bundle, args.label, args.icd10, args.ingredient, args.test)
+    found = literature.search(cfg.data_root, token, args.issue_id, bundle, parts, cfg.machine_id)
+    shown = {k: found[k] for k in ("search_id", "query", "count", "sent", "failed", "papers")}
+    out(json.dumps(shown, indent=1, ensure_ascii=False))
+    if found["failed"]:
+        out("PubMed didn't answer. The query was sent and is recorded; try again later.", err=True)
+    return EXIT_OK
+
+
 def cmd_label(ctx: Context, args, out: _Out) -> int:
     from diagnoser import dsld, labels, trends
     from diagnoser.agent_scrub import for_agents
@@ -615,6 +632,15 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = add("context", cmd_context)
     p.add_argument("issue_id", nargs="?", help="the issue's id, as is-0123abcd")
+    p.add_argument("--profile", help="the profile token, as pa, when two profiles have an issue with that id")
+
+    p = add("literature", cmd_literature)
+    p.add_argument("issue_id", nargs="?", help="the issue's id, as is-0123abcd")
+    p.add_argument("--context", help="the bundle's context_hash, from `uv run diagnoser context`")
+    p.add_argument("--label", help="the hypothesis's label, quoted: the condition's name only")
+    p.add_argument("--icd10", help="the hypothesis's ICD-10 code; the search uses the name a condition in the context gives it")
+    p.add_argument("--ingredient", action="append", help="an ingredient of the context's medications; repeat for each, at most 3")
+    p.add_argument("--test", action="append", help="a LOINC-coded test of the context's labs, by code or printed name; repeat, at most 3")
     p.add_argument("--profile", help="the profile token, as pa, when two profiles have an issue with that id")
 
     p = add("record-differential", cmd_record_differential)

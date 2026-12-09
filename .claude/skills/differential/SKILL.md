@@ -6,16 +6,18 @@ disable-model-invocation: true
 ---
 # Differential
 
-Prompt version `differential-2`. PLAN.md §5.3 says what a run holds; `src/diagnoser/differential_record.py`
+Prompt version `differential-3`. PLAN.md §5.3 says what a run holds; `src/diagnoser/differential_record.py`
 enforces the lines marked (checked) and refuses the whole output when one fails.
 
 The bundle is pseudonymized health data. It stays in this conversation and in the one output file: none of it goes
-into code, notes, commits, PRs, web searches or other services.
+into code, notes, commits, PRs, web searches or other services. The one way out is `uv run diagnoser literature` (step 3), which
+builds its query in code from names alone and records what it sent.
 
 ## 1. Read the evidence
 
 First check AGENTS.md: on real data, the owner must have cleared `context`, `doc`, `label`, `rebuild` and
-`record-differential`. When one isn't cleared, tell the owner which and stop.
+`record-differential`. When one isn't cleared, tell the owner which and stop. `literature` needs clearing too: until it
+is, search nothing and cite only papers the owner gave.
 
 Run `uv run diagnoser context <issue_id>`, with `--profile` when it asks.
 
@@ -47,7 +49,21 @@ against**, each piece with a source (checked):
 - a `ref` from the bundle, or `documents/<doc_id>` with a `page` number, or for a text or tabular document (a
   `source_kind` of `text` or `tabular`) a `line`, with `line_end` for a run of lines. `KIND_TABLES` in `differential_record.py` lists
   the tables each `kind` may cite. Of the labels, only one with status `filtered` is evidence (checked);
-- `kind: literature` with a `pmid`, only for a paper the owner gave you.
+- `kind: literature` with a `pmid` (checked): one that a `literature` search on this bundle returned, or one the owner
+  listed for the issue on the Issues page ("Papers you gave"). A paper you remember but no search returned is not
+  evidence.
+
+**Searching PubMed.** `uv run diagnoser literature <issue_id> --context <context_hash> --label "<the hypothesis's label>"`,
+with up to three `--ingredient <name>` (ingredients of `medications`) and `--test <LOINC code or name>` (tests of
+`labs` with a LOINC code), and `--icd10 <code>` when a condition in `conditions` carries that code.
+
+- It prints the query it sent, the PMIDs and their titles. A title is a pointer, not a finding: say only what the
+  title says, and in `note` that it rests on the title.
+- The label is the condition's name only: nothing from check-ins, notes, dates or places, which the command refuses or
+  can't take. A refusal names the part; correct it, or search without it. A query the privacy check would mask is
+  never sent: leave that word out.
+- Every search is recorded and shown to the owner on the Possibilities page, sent or not. Search only for
+  hypotheses you write, a few queries each.
 
 Codes, so that exclusions can match: `icd10`, one code as `"A00.0"`; `rxcui`, a string of digits as `"123"`, and
 `allergen`, when the hypothesis is about a drug or an allergen.

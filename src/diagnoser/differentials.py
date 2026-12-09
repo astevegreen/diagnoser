@@ -10,7 +10,10 @@ files first, then replays the events over them, in time order.
 `issue_id`, `ts`, `model`, `prompt_version`, `context_hash`), the
 pseudonymized `context`, the model's `output` as submitted, the `validation`
 result, and `hypotheses`: each with `label`, `rationale`,
-`confirm_or_refute_by`, an optional `icd10`, and its `evidence`. The tables
+`confirm_or_refute_by`, an optional `icd10`, and its `evidence`. A run
+recorded since the PubMed search also holds `searches` (each search on its
+issue and bundle: the query sent and the PMIDs returned, `literature.py`) and
+`owner_papers` (the PMIDs the owner had listed for the issue). The tables
 come from `hypotheses`; the rest of the file is there for the page and for
 audit. A file that doesn't fit stops `rebuild` with its run_id and the key,
 never a value.
@@ -18,7 +21,8 @@ never a value.
 - **`hyp_id`** is `<run_id>-<n>`, n counting from 1 in the file, so an event
   that names it stays attached across rebuilds.
 - **Evidence** always has a source: an item of the run's context
-  (`ref_table`, `ref_id`) or a PubMed ID. `ref_id` names the item as the
+  (`ref_table`, `ref_id`) or a PubMed ID, with `found_by` (`search` or
+  `owner`) in runs since the PubMed search. `ref_id` names the item as the
   context did, so it resolves within the run's own file even after the records
   change; `doc_id` and `page` are the cited page. One table is outside the
   context: `documents` names a verified document itself.
@@ -182,6 +186,12 @@ def check_run(profile: str, run_id: str, v) -> dict:
             raise bad(f"`{key}` isn't an object")
     if not isinstance(v.get("hypotheses"), list):
         raise bad("`hypotheses` isn't a list")
+    for key in ("searches", "owner_papers"):  # absent in runs from before the PubMed search
+        if key in v and not isinstance(v[key], list):
+            raise bad(f"`{key}` isn't a list")
+    for n, s in enumerate(v.get("searches", []), 1):
+        if not isinstance(s, dict) or not isinstance(s.get("query"), str) or not isinstance(s.get("pmids"), list):
+            raise bad(f"search {n} has no query and PMIDs")
     for n, h in enumerate(v["hypotheses"], 1):
         at = f"hypothesis {n}"
         if not isinstance(h, dict):
