@@ -153,8 +153,11 @@ def test_the_engines_disagreeing_is_marked_and_the_page_read_twice(efx):
     assert s["record"]["quality"] == "poor" and s["poor_pages"] == [1]
     first, second = fake.calls
     assert first.hint is None and second.hint == extract.SECOND_PASS_HINT
+    assert first.media_resolution is None and second.media_resolution == "MEDIA_RESOLUTION_ULTRA_HIGH"
     assert [p.page for p in second.pages] == [1]
     assert s["transcripts"]["second"]["pages"] == [1]
+    assert s["transcripts"]["second"]["media_resolution"] == "MEDIA_RESOLUTION_ULTRA_HIGH"
+    assert "media_resolution" not in s["transcripts"]["main"]
     assert not any(c["kind"] == "passes_disagree" for c in s["checks"])  # both passes read 5.4
 
 
@@ -185,6 +188,18 @@ def test_both_passes_come_from_the_cache_the_second_time(efx):
     extract.run_extract(efx.cfg, fake, [doc], engine=engine)
     rep = extract.run_extract(efx.cfg, fake, [doc], engine=engine)
     assert (len(fake.calls), rep.cached, rep.poor_pages) == (2, 1, 1)
+
+
+def test_a_changed_second_pass_resolution_reads_that_pass_again(efx, monkeypatch):
+    fake = _fake(efx, "scan_text_layer")
+    doc = _doc_id(efx, "scan_text_layer")
+    engine = FakeEngine(ocr_words(conf=0.5))
+    extract.run_extract(efx.cfg, fake, [doc], engine=engine)
+    monkeypatch.setattr(extract, "SECOND_PASS_RESOLUTION", "MEDIA_RESOLUTION_HIGH")
+    rep = extract.run_extract(efx.cfg, fake, [doc], engine=engine)
+    assert (len(fake.calls), rep.cached) == (3, 1)  # the first pass from the cache, the second read again
+    assert fake.calls[-1].media_resolution == "MEDIA_RESOLUTION_HIGH"
+    assert _staged(efx, "scan_text_layer")["transcripts"]["second"]["media_resolution"] == "MEDIA_RESOLUTION_HIGH"
 
 
 def test_a_packet_reads_its_digital_page_by_text_layer_and_its_scan_by_engine(efx):

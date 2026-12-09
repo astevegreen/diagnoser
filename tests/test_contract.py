@@ -144,6 +144,25 @@ def test_gemini_sends_inline_with_no_tools_caching_or_files(no_network):
     kinds = [("image" if p.inline_data else "text") for p in call["contents"]]
     assert kinds == ["text", "image", "text"]
     assert all(p.file_data is None for p in call["contents"])  # nothing by File API reference
+    assert all(p.media_resolution is None for p in call["contents"])  # the model's default resolution
+
+
+def test_gemini_sends_the_requested_resolution_on_every_image_and_nothing_else(no_network):
+    from google.genai import models as genai_models
+
+    models = FakeModels(json.dumps(REPLY))
+    req = TranscribeRequest(
+        sha256=SHA, pages=_request().pages * 2, hint="again", media_resolution="MEDIA_RESOLUTION_ULTRA_HIGH"
+    )
+    GeminiTranscriber(client=SimpleNamespace(models=models)).transcribe(req)
+    (call,) = models.calls
+    images = [p for p in call["contents"] if p.inline_data]
+    assert len(images) == 2
+    assert all(p.media_resolution.level == "MEDIA_RESOLUTION_ULTRA_HIGH" for p in images)
+    assert all(p.media_resolution is None for p in call["contents"] if not p.inline_data)
+    # what google-genai sends to the Developer API for an image part
+    wire = genai_models._Part_to_mldev(images[0].model_dump(exclude_none=True))
+    assert wire["mediaResolution"]["level"] == "MEDIA_RESOLUTION_ULTRA_HIGH"
 
 
 def test_gemini_reply_that_isnt_json_is_refused():

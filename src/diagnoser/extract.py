@@ -75,6 +75,8 @@ SECOND_PASS_HINT = (
     "Second reading. These pages read poorly the first time. Transcribe them again from the image alone, "
     "character by character, and leave a field out rather than guess."
 )
+# The second reading sends its pages at the highest image level (owner, 8 Dec 2026); the first keeps the default.
+SECOND_PASS_RESOLUTION = "MEDIA_RESOLUTION_ULTRA_HIGH"
 EXTRACTABLE = (DIGITAL, SCAN, SCAN_TEXT, "mixed")
 
 
@@ -306,7 +308,8 @@ def extract_document(
     if poor:
         again = tuple(p for p in read.inputs if p.page in poor)
         second, _ = transcribe_cached(
-            transcriber, TranscribeRequest(entry.sha256, again, hint=SECOND_PASS_HINT), staging_path, slot="second", pages=poor
+            transcriber, TranscribeRequest(entry.sha256, again, hint=SECOND_PASS_HINT, media_resolution=SECOND_PASS_RESOLUTION),
+            staging_path, slot="second", pages=poor,
         )
         found += compare_passes(rows, [r.model_dump() for r in second.lab_results], poor)
     rec = to_record(ex, scrub)
