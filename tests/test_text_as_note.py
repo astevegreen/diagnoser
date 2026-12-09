@@ -45,7 +45,7 @@ def test_text_as_note_stages_scrubbed_note_without_gemini_and_rebuilds(fx):
     pa1 = cfg.raw_roots["pa1"]
     md = pa1 / "visit_notes.md"
     md.write_text(
-        f"# Visit summary\nPatient: {fixtures.OWNER}\nEmail: {fixtures.EMAIL}\nAchilles stiffness improved.\n",
+        f"# Visit summary\nPatient: {fixtures.OWNER}\nEmail: {fixtures.EMAIL}\nZindle stiffness improved.\n",
         encoding="utf-8",
     )
     rep_inv = inventory.scan(cfg)
@@ -69,7 +69,7 @@ def test_text_as_note_stages_scrubbed_note_without_gemini_and_rebuilds(fx):
     assert note["line"] == 1
     assert note["line_end"] == 4
     assert note["section"] == "full_text"
-    assert "Achilles stiffness improved." in note["text"]
+    assert "Zindle stiffness improved." in note["text"]
     assert fixtures.OWNER not in note["text"]
     assert fixtures.EMAIL not in note["text"]
     assert "[redacted]" in note["text"]
@@ -85,7 +85,7 @@ def test_text_as_note_stages_scrubbed_note_without_gemini_and_rebuilds(fx):
     rows = conn.execute("SELECT line, line_end, section, text FROM notes WHERE doc_id = ?", (doc_id,)).fetchall()
     assert len(rows) == 1
     assert rows[0][:3] == (1, 4, "full_text")
-    assert "Achilles stiffness improved." in rows[0][3]
+    assert "Zindle stiffness improved." in rows[0][3]
     assert fixtures.OWNER not in rows[0][3]
 
 

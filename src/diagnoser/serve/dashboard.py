@@ -116,7 +116,7 @@ def build_model(state: Any, cfg: MachineConfig | None, active_profile: str, *, i
                 "body_site": i.get("body_site"),
                 "onset": i.get("onset"),
                 "checkins": entry.get("checkins", 0),
-                "last_date": last["ts"][:10] if last and last.get("ts") else None,
+                "last_date": issues.day_of(last) if last and last.get("ts") else None,
                 "last_severity": last.get("severity_0_10") if last else None,
                 "checkin_href": f"/issues?profile={active_profile}#checkin-{i['issue_id']}",
             })

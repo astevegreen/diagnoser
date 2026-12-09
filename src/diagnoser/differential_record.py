@@ -240,7 +240,7 @@ def evidence_date(table: str | None, row: dict | None) -> str | None:
 
 
 def codes(text) -> tuple[set[str], set[str]]:
-    """(ICD-10 codes without their dots, RxCUIs) in an exclusion's code as the owner typed it: "ICD-10: M76.6", "RxCUI 77"."""
+    """(ICD-10 codes without their dots, RxCUIs) in an exclusion's code as the owner typed it: "ICD-10: K99.6", "RxCUI 77"."""
     icds, rxcuis = set(), set()
     plain = re.sub(r"ICD[\s-]?10(?:[\s-]?CM)?", " ", unicodedata.normalize("NFKC", str(text or "")).upper())
     for part in (x.strip(".") for x in re.split(r"[^0-9A-Z.]+", plain)):
