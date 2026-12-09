@@ -34,7 +34,7 @@ def _issue(book, title):
     return next(i for i in book.issues.values() if i["title"] == title)
 
 
-def _create(c, title="Left heel pain", profile="pa", **extra):
+def _create(c, title="Left zindle pain", profile="pa", **extra):
     r = _post(c, {"action": "create", "title": title} | extra, profile=profile)
     assert r.status_code == 303 and "msg=issue_created" in r.headers["location"], r.text
     return r
@@ -83,22 +83,22 @@ def test_the_page_renders_for_each_profile(fx):
 
 def test_create_checkin_and_timeline(fx):
     c = _client(fx)
-    _create(c, body_site="left heel", onset="2025-01", notes="worse in the morning")
-    i = _issue(_book(fx), "Left heel pain")
-    assert (i["body_site"], i["onset"], i["status"], i["source"]) == ("left heel", "2025-01", "active", "page")
+    _create(c, body_site="left zindle", onset="2025-01", notes="worse in the morning")
+    i = _issue(_book(fx), "Left zindle pain")
+    assert (i["body_site"], i["onset"], i["status"], i["source"]) == ("left zindle", "2025-01", "active", "page")
     r = _post(c, {"action": "checkin", "issue_id": i["issue_id"], "severity": "4", "stiffness": "20", "character": "ache",
                   "helped": "ice", "treatment": "rest", "function_note": "stairs slow"})
     assert "msg=checkin_logged" in r.headers["location"]
     (ck,) = _book(fx).checkins
     assert (ck["severity_0_10"], ck["stiffness_min"], ck["relief"], ck["treatment"], ck["function_note"]) == (4, 20, "ice", "rest", "stairs slow")
     page = c.get("/issues").text
-    assert "Left heel pain" in page and "severity 4" in page and "helped: ice" in page and "1 check-in," in page
+    assert "Left zindle pain" in page and "severity 4" in page and "helped: ice" in page and "1 check-in," in page
 
 
 def test_close_and_reopen(fx):
     c = _client(fx)
     _create(c)
-    iid = _issue(_book(fx), "Left heel pain")["issue_id"]
+    iid = _issue(_book(fx), "Left zindle pain")["issue_id"]
     r = _post(c, {"action": "close", "issue_id": iid, "reason": "gone for a month"})
     assert "msg=issue_closed" in r.headers["location"]
     assert _book(fx).issues[("pa", iid)]["status"] == "closed"
@@ -118,16 +118,16 @@ def test_close_and_reopen(fx):
 
 def test_update_sets_and_clears_fields_and_keeps_old_titles(fx):
     c = _client(fx)
-    _create(c, body_site="left heel", onset="2025")
-    iid = _issue(_book(fx), "Left heel pain")["issue_id"]
-    r = _post(c, {"action": "update", "issue_id": iid, "title": "Left Achilles", "body_site": "", "onset": "2025-02-03", "notes": ""})
+    _create(c, body_site="left zindle", onset="2025")
+    iid = _issue(_book(fx), "Left zindle pain")["issue_id"]
+    r = _post(c, {"action": "update", "issue_id": iid, "title": "Left zindle", "body_site": "", "onset": "2025-02-03", "notes": ""})
     assert "msg=issue_updated" in r.headers["location"]
     i = _book(fx).issues[("pa", iid)]
-    assert (i["title"], i["body_site"], i["onset"]) == ("Left Achilles", None, "2025-02-03")
-    r = _post(c, {"action": "update", "issue_id": iid, "title": "Left Achilles", "onset": "2025-02-03"})
+    assert (i["title"], i["body_site"], i["onset"]) == ("Left zindle", None, "2025-02-03")
+    r = _post(c, {"action": "update", "issue_id": iid, "title": "Left zindle", "onset": "2025-02-03"})
     assert "msg=unchanged" in r.headers["location"]
     # A phone check-in that still names the old title finds the issue.
-    events.append(fx.data_root, "pa", "desktop", _ev(issues.CHECKIN, "2099-01-01T00:00:00Z", via="phone", issue="left heel pain", severity=3))
+    events.append(fx.data_root, "pa", "desktop", _ev(issues.CHECKIN, "2099-01-01T00:00:00Z", via="phone", issue="left zindle pain", severity=3))
     assert [c_["issue_id"] for c_ in _book(fx).checkins] == [iid]
 
 
@@ -154,7 +154,7 @@ def test_a_bad_entry_is_refused_and_nothing_is_written(fx, data, reason):
 def test_a_checkin_severity_outside_the_scale_is_refused(fx, severity):
     c = _client(fx)
     _create(c)
-    iid = _issue(_book(fx), "Left heel pain")["issue_id"]
+    iid = _issue(_book(fx), "Left zindle pain")["issue_id"]
     r = _post(c, {"action": "checkin", "issue_id": iid, "severity": severity})
     assert r.status_code == 422 and "whole number from 0 to 10" in unescape(r.text)
     assert _book(fx).checkins == []
@@ -163,7 +163,7 @@ def test_a_checkin_severity_outside_the_scale_is_refused(fx, severity):
 def test_an_empty_checkin_is_refused(fx):
     c = _client(fx)
     _create(c)
-    iid = _issue(_book(fx), "Left heel pain")["issue_id"]
+    iid = _issue(_book(fx), "Left zindle pain")["issue_id"]
     r = _post(c, {"action": "checkin", "issue_id": iid})
     assert r.status_code == 422 and "at least one field" in unescape(r.text)
 
@@ -171,15 +171,15 @@ def test_an_empty_checkin_is_refused(fx):
 def test_a_duplicate_title_is_refused(fx):
     c = _client(fx)
     _create(c)
-    r = _post(c, {"action": "create", "title": "left HEEL pain"})
+    r = _post(c, {"action": "create", "title": "left ZINDLE pain"})
     assert r.status_code == 422 and "already on this profile's list" in unescape(r.text)
-    _create(c, title="Left heel pain", profile="pb")  # another profile may use the same title
+    _create(c, title="Left zindle pain", profile="pb")  # another profile may use the same title
 
 
 @pytest.mark.parametrize("field", ["title", "body_site", "notes"])
 @pytest.mark.parametrize("planted", [SPOUSE, MRN, SSN, EMAIL])
 def test_identifiers_in_free_text_are_refused(fx, field, planted):
-    data = {"action": "create", "title": "Left heel pain"} | {field: f"seen with {planted} today"}
+    data = {"action": "create", "title": "Left zindle pain"} | {field: f"seen with {planted} today"}
     r = _post(_client(fx), data)
     assert r.status_code == 422 and "an identifier is in the" in unescape(r.text)
     assert planted not in unescape(r.text).split("Not saved:")[1].split("</p>")[0]
@@ -190,7 +190,7 @@ def test_identifiers_in_free_text_are_refused(fx, field, planted):
 def test_identifiers_in_checkin_text_are_refused(fx, field):
     c = _client(fx)
     _create(c)
-    iid = _issue(_book(fx), "Left heel pain")["issue_id"]
+    iid = _issue(_book(fx), "Left zindle pain")["issue_id"]
     r = _post(c, {"action": "checkin", "issue_id": iid, "severity": "2", field: f"call {SPOUSE}"})
     assert r.status_code == 422 and "an identifier is in the" in unescape(r.text)
     assert _book(fx).checkins == []
@@ -199,7 +199,7 @@ def test_identifiers_in_checkin_text_are_refused(fx, field):
 def test_identifiers_in_a_close_reason_are_refused(fx):
     c = _client(fx)
     _create(c)
-    iid = _issue(_book(fx), "Left heel pain")["issue_id"]
+    iid = _issue(_book(fx), "Left zindle pain")["issue_id"]
     r = _post(c, {"action": "close", "issue_id": iid, "reason": f"seen under {MRN}"})
     assert r.status_code == 422 and "an identifier is in the reason" in unescape(r.text)
     assert _book(fx).issues[("pa", iid)]["status"] == "active"
@@ -220,13 +220,13 @@ def test_post_needs_the_origin_and_a_known_profile(fx):
 
 def test_profile_isolation(fx):
     c = _client(fx)
-    _create(c, title="Left heel pain")
-    iid = _issue(_book(fx), "Left heel pain")["issue_id"]
+    _create(c, title="Left zindle pain")
+    iid = _issue(_book(fx), "Left zindle pain")["issue_id"]
     for data in ({"action": "checkin", "issue_id": iid, "severity": "3"}, {"action": "close", "issue_id": iid},
                  {"action": "update", "issue_id": iid, "title": "Mine now"}):
         r = _post(c, data, profile="pb")
         assert r.status_code == 422 and "isn't on this profile" in unescape(r.text)
-    assert "Left heel pain" not in c.get("/issues?profile=pb").text
+    assert "Left zindle pain" not in c.get("/issues?profile=pb").text
     assert _book(fx, "pb").issues == {}
     # In the cache, a forged event under pb that names pa's issue is skipped, not applied.
     events.append(fx.data_root, "pb", "desktop", _ev(issues.CHECKIN, "2099-01-01T00:00:00Z", issue_id=iid, severity=9))
@@ -239,31 +239,31 @@ def test_a_forged_report_under_the_other_profile_keeps_the_first_profiles_issue(
     """pb reusing pa's id, even earlier in time, gets its own issue; pa's issue and its check-ins stay pa's."""
     root = fx.data_root
     iid = "is-00000000000000f1"
-    events.append(root, "pa", "desktop", _ev(issues.REPORTED, "2026-01-02T00:00:00Z", issue_id=iid, issue="Left heel pain"))
+    events.append(root, "pa", "desktop", _ev(issues.REPORTED, "2026-01-02T00:00:00Z", issue_id=iid, issue="Left zindle pain"))
     events.append(root, "pa", "desktop", _ev(issues.CHECKIN, "2026-01-03T00:00:00Z", issue_id=iid, severity=4))
     events.append(root, "pb", "desktop", _ev(issues.REPORTED, "2026-01-01T00:00:00Z", issue_id=iid, issue="Forged"))
     events.append(root, "pb", "desktop", _ev(issues.CLOSED, "2026-01-04T00:00:00Z", issue_id=iid))
     conn, counts = _cache(fx)
     assert counts["issue_events_skipped"] == 0
     got = conn.execute("SELECT p.token, i.title, i.status FROM issues i JOIN profiles p USING (profile_id) ORDER BY p.token").fetchall()
-    assert got == [("pa", "Left heel pain", "active"), ("pb", "Forged", "closed")]
+    assert got == [("pa", "Left zindle pain", "active"), ("pb", "Forged", "closed")]
     assert conn.execute("SELECT p.token, c.severity_0_10 FROM issue_checkins c JOIN profiles p USING (profile_id)").fetchall() == [("pa", 4)]
     s = brief.assemble(conn, "pa", today="2026-12-01")["sections"]["issues"]
-    assert [(r["title"], r["severities"]) for r in s["rows"]] == [("Left heel pain", [4])]
-    assert _book(fx).issues[("pa", iid)]["title"] == "Left heel pain"
+    assert [(r["title"], r["severities"]) for r in s["rows"]] == [("Left zindle pain", [4])]
+    assert _book(fx).issues[("pa", iid)]["title"] == "Left zindle pain"
 
 
 def test_a_phone_checkin_under_the_other_profile_naming_a_title_stays_unmatched(fx):
-    _create(_client(fx), title="Left heel pain")
-    _phone(fx, "r-201", "pb", "checkin", {"issue": "Left heel pain", "severity": "5"})
-    assert _book(fx).checkins == [] and [u["name"] for u in _book(fx, "pb").unmatched] == ["Left heel pain"]
+    _create(_client(fx), title="Left zindle pain")
+    _phone(fx, "r-201", "pb", "checkin", {"issue": "Left zindle pain", "severity": "5"})
+    assert _book(fx).checkins == [] and [u["name"] for u in _book(fx, "pb").unmatched] == ["Left zindle pain"]
     conn, counts = _cache(fx)
     assert (counts["issue_checkins"], counts["issue_checkins_unmatched"]) == (0, 1)
 
 
 def test_a_phone_checkin_with_a_typed_issue_title(fx):
-    _create(_client(fx), title="Left heel pain")
-    _phone(fx, "r-202", "pa", "checkin", {"issue": "Other (type it)", "other_issue": "left heel pain", "severity": "2"})
+    _create(_client(fx), title="Left zindle pain")
+    _phone(fx, "r-202", "pa", "checkin", {"issue": "Other (type it)", "other_issue": "left zindle pain", "severity": "2"})
     _phone(fx, "r-203", "pa", "checkin", {"issue": "Other (type it)", "other_issue": "Right wrist", "severity": "3"},
            at="2026-04-02T10:00:00Z")
     book = _book(fx)
@@ -274,7 +274,7 @@ def test_a_phone_checkin_with_a_typed_issue_title(fx):
 @pytest.mark.parametrize("answers", [{}, {"issue": "Other (type it)"}])
 def test_a_phone_checkin_with_no_issue_waits_unmatched(fx, answers):
     c = _client(fx)
-    _create(c, title="Left heel pain")
+    _create(c, title="Left zindle pain")
     _phone(fx, "r-206", "pa", "checkin", answers | {"severity": "7", "notes": "after the <stairs>"})
     book = _book(fx)
     assert book.checkins == [] and book.skipped == 0 and [(u["name"], u["severity_0_10"]) for u in book.unmatched] == [(None, 7)]
@@ -309,14 +309,14 @@ def test_a_waiting_checkin_attaches_when_an_issue_is_renamed_to_its_title(fx):
 
 def test_the_rebuild_command_prints_issue_counts_only(fx, run):
     c = _client(fx)
-    _create(c, title="Synthetic heel title", body_site="left heel", notes="synthetic private note")
-    iid = _issue(_book(fx), "Synthetic heel title")["issue_id"]
+    _create(c, title="Synthetic zindle title", body_site="left zindle", notes="synthetic private note")
+    iid = _issue(_book(fx), "Synthetic zindle title")["issue_id"]
     _post(c, {"action": "checkin", "issue_id": iid, "severity": "3", "character": "synthetic character"})
     _phone(fx, "r-205", "pa", "checkin", {"issue": "Synthetic waiting title", "severity": "1"})
     code, out, err = run(fx.ctx, "rebuild")
     assert code == 0, err
     assert "Issues: 1 issue(s), 1 check-in(s), 1 check-in(s) naming no issue." in out
-    for leak in ("Synthetic heel title", "Synthetic waiting title", "left heel", "synthetic private note", "synthetic character",
+    for leak in ("Synthetic zindle title", "Synthetic waiting title", "left zindle", "synthetic private note", "synthetic character",
                  iid, SPOUSE, MRN, SSN, EMAIL):
         assert leak not in out and leak not in err
 
@@ -332,12 +332,12 @@ def _scripted(fx):
     """A history typed on the page and sent from the phone, out of file order across two machines."""
     root = fx.data_root
     iid = "is-00000000000000a1"
-    events.append(root, "pa", "laptop", _ev(issues.REPORTED, "2026-01-02T08:00:00Z", issue_id=iid, issue="Left heel pain", onset="2025-12"))
+    events.append(root, "pa", "laptop", _ev(issues.REPORTED, "2026-01-02T08:00:00Z", issue_id=iid, issue="Left zindle pain", onset="2025-12"))
     events.append(root, "pa", "desktop", _ev(issues.CHECKIN, "2026-01-03T08:00:00Z", issue_id=iid, severity=5))
     events.append(root, "pa", "laptop", _ev(issues.CHECKIN, "2026-01-01T08:00:00Z", via="phone", issue="Right knee", severity=2))
     events.append(root, "pa", "desktop", _ev(issues.CLOSED, "2026-02-01T08:00:00Z", issue_id=iid))
     events.append(root, "pa", "desktop", _ev(issues.REOPENED, "2026-03-01T08:00:00Z", issue_id=iid))
-    events.append(root, "pa", "laptop", _ev(issues.CHECKIN, "2026-03-02T08:00:00Z", via="phone", issue="left heel pain", severity=6, stiffness="a while"))
+    events.append(root, "pa", "laptop", _ev(issues.CHECKIN, "2026-03-02T08:00:00Z", via="phone", issue="left zindle pain", severity=6, stiffness="a while"))
     events.append(root, "pb", "desktop", _ev(issues.REPORTED, "2026-01-05T08:00:00Z", via="phone", issue="Rash"))
     return iid
 
@@ -378,9 +378,9 @@ def test_events_that_dont_fit_are_skipped_and_counted(fx):
     root = fx.data_root
     iid = "is-00000000000000b2"
     for ev in (
-        _ev(issues.REPORTED, "2026-01-01T00:00:00Z", issue_id=iid, issue="Heel"),
+        _ev(issues.REPORTED, "2026-01-01T00:00:00Z", issue_id=iid, issue="Zindle"),
         _ev(issues.REPORTED, "2026-01-01T00:00:01Z", issue_id=iid, issue="Again"),  # id reused
-        _ev(issues.REPORTED, "2026-01-01T00:00:02Z", issue_id="is-00000000000000b3", issue="heel"),  # title taken
+        _ev(issues.REPORTED, "2026-01-01T00:00:02Z", issue_id="is-00000000000000b3", issue="zindle"),  # title taken
         _ev(issues.REPORTED, "2026-01-01T00:00:03Z", issue_id="bad", issue="Bad id"),
         _ev(issues.REOPENED, "2026-01-01T00:00:04Z", issue_id=iid),  # not closed
         _ev(issues.CHECKIN, "2026-01-01T00:00:05Z", issue_id=iid, severity=12),  # off the scale
@@ -418,7 +418,7 @@ def test_a_rule_hit_shows_a_banner_until_acknowledged(fx, monkeypatch):
     monkeypatch.setattr(redflags, "RULES", (SYNTHETIC,))
     c = _client(fx)
     _create(c)
-    iid = _issue(_book(fx), "Left heel pain")["issue_id"]
+    iid = _issue(_book(fx), "Left zindle pain")["issue_id"]
     _post(c, {"action": "checkin", "issue_id": iid, "character": "synthetic-trigger"})
     _post(c, {"action": "checkin", "issue_id": iid, "character": "other"})
     page = c.get("/issues").text
@@ -471,7 +471,7 @@ def test_an_acknowledgement_under_the_other_profile_acknowledges_nothing(fx, mon
     monkeypatch.setattr(redflags, "RULES", (SYNTHETIC,))
     c = _client(fx)
     _create(c)
-    iid = _issue(_book(fx), "Left heel pain")["issue_id"]
+    iid = _issue(_book(fx), "Left zindle pain")["issue_id"]
     _post(c, {"action": "checkin", "issue_id": iid, "character": "synthetic-trigger"})
     (key,) = [h["key"] for h in _book(fx).open_hits("pa")]
     # A forged acknowledgement written straight into pb's events, with pa's key.
@@ -510,10 +510,10 @@ def test_the_brief_lists_active_issues_with_their_severities(fx):
     conn, _ = _cache(fx)
     s = brief.assemble(conn, "pa", today="2026-12-01")["sections"]["issues"]
     assert [(r["issue_id"], r["title"], r["onset"], r["status"], r["severities"]) for r in s["rows"]] == [
-        (iid, "Left heel pain", "2025-12", "active", [5, 6])
+        (iid, "Left zindle pain", "2025-12", "active", [5, 6])
     ]
     html = brief.render_html(brief.assemble(conn, "pa", today="2026-12-01"))
-    assert "Left heel pain" in html and "Old one" not in html
+    assert "Left zindle pain" in html and "Old one" not in html
 
 
 def test_form_choices_list_active_issue_titles(fx):
@@ -521,7 +521,7 @@ def test_form_choices_list_active_issue_titles(fx):
     events.append(fx.data_root, "pa", "desktop", _ev(issues.REPORTED, "2026-01-02T09:00:00Z", issue_id="is-00000000000000e1", issue="Closed one"))
     events.append(fx.data_root, "pa", "desktop", _ev(issues.CLOSED, "2026-01-03T09:00:00Z", issue_id="is-00000000000000e1"))
     data = json.loads(phone.write_choices(fx.data_root).read_text(encoding="utf-8"))
-    assert data["issues"] == {"pa": ["Left heel pain"], "pb": ["Rash"]}
+    assert data["issues"] == {"pa": ["Left zindle pain"], "pb": ["Rash"]}
 
 
 def test_phone_checkins_and_reports_flow_into_the_cache(fx):

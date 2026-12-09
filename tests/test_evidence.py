@@ -37,7 +37,7 @@ def dx(fx):
 
 def test_the_bundle_holds_the_issue_its_history_and_the_records(dx):
     b = bundle(dx)
-    assert (b["profile"], b["issue"]["title"], b["issue"]["onset"]) == ("pa", "Left heel pain", ago(100))
+    assert (b["profile"], b["issue"]["title"], b["issue"]["onset"]) == ("pa", "Left zindle pain", ago(100))
     assert [c.get("severity_0_10") for c in b["checkins"]] == [5, 6]
     assert b["labs"] and all(t["newest"][0]["ref"].startswith("lab_results/") for t in b["labs"])
     assert len(evidence.refs(b)) > 5
@@ -76,7 +76,7 @@ def _record_rows(conn, pid, tag):
     """One row per record table for a profile, every text tagged with `tag`."""
     doc = f"{pid}" * 16
     conn.execute("INSERT INTO documents (doc_id, profile_id, doc_date, pages, status) VALUES (?, ?, '2026-01-01', 1, 'verified')", (doc, pid))
-    conn.execute("INSERT INTO imaging_studies (doc_id, page, modality, region, impression) VALUES (?, 1, 'XR', 'heel', ?)", (doc, f"{tag} image"))
+    conn.execute("INSERT INTO imaging_studies (doc_id, page, modality, region, impression) VALUES (?, 1, 'XR', 'zindle', ?)", (doc, f"{tag} image"))
     conn.execute("INSERT INTO conditions (profile_id, label, status, doc_id, page) VALUES (?, ?, 'active', ?, 1)", (pid, f"{tag} condition", doc))
     conn.execute("INSERT INTO allergies (profile_id, substance, basis, doc_id, page) VALUES (?, ?, 'test', ?, 1)", (pid, f"{tag} allergen", doc))
     conn.execute("INSERT INTO pgx_phenotypes (profile_id, gene, phenotype, source) VALUES (?, 'FAKE1', ?, 'genome_card')", (pid, f"{tag} phenotype"))
@@ -199,7 +199,7 @@ def test_the_stale_log_gate_blocks_after_30_days(fx):
 
 
 def test_a_list_never_confirmed_blocks(fx, run):
-    put(fx, issues.REPORTED, stamp(90), issue_id=ISSUE, issue="Left heel pain")
+    put(fx, issues.REPORTED, stamp(90), issue_id=ISSUE, issue="Left zindle pain")
     rebuild(fx)
     confirm_settings(fx)
     code, out, err = run(fx.ctx, "context", ISSUE)

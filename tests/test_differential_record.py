@@ -47,7 +47,7 @@ def submission(b, **hyp):
             for i in b["medications"]
         ],
         "hypotheses": [{
-            "label": "Synthetic tendon finding", "icd10": "Z99.9", "rationale": "Synthetic.", "confirm_or_refute_by": "A synthetic test.",
+            "label": "Synthetic glimmer finding", "icd10": "Z99.9", "rationale": "Synthetic.", "confirm_or_refute_by": "A synthetic test.",
             "evidence": [
                 {"direction": "for", "kind": "symptom", "ref": b["checkins"][-1]["ref"]},
                 {"direction": "against", "kind": "lab", "ref": b["labs"][0]["newest"][0]["ref"], "note": "Synthetic."},
@@ -222,11 +222,11 @@ def test_literature_and_a_documents_page_resolve(dx):
 # ---- what was ruled out ---------------------------------------------------------------------
 
 
-LABEL = "Synthetic tendon finding"
-FUZZY_LABEL = "Synthetic tendon findings"
+LABEL = "Synthetic glimmer finding"
+FUZZY_LABEL = "Synthetic glimmer findings"
 
 
-@pytest.mark.parametrize("ruling", [{"label": "synthetic  TENDON finding"}, {"label": "Something else", "code": "Z99.9"}, {"label": "Else", "code": "z99"},
+@pytest.mark.parametrize("ruling", [{"label": "synthetic  GLIMMER finding"}, {"label": "Something else", "code": "Z99.9"}, {"label": "Else", "code": "z99"},
                                     {"label": LABEL, "issue_id": ISSUE}])
 def test_a_ruled_out_label_or_code_never_returns_without_newer_evidence(dx, ruling):
     exclude(dx, days=20, **ruling)
@@ -250,12 +250,12 @@ def test_evidence_of_the_same_day_is_not_newer(dx):
 
 
 def test_a_broader_code_does_not_hide_the_same_label(dx):
-    exclude(dx, label=LABEL, code="M76.6")
+    exclude(dx, label=LABEL, code="K99.6")
     rebuild(dx)
-    refused(dx, submission(bundle(dx), icd10="M76"), "was ruled out")
+    refused(dx, submission(bundle(dx), icd10="K99"), "was ruled out")
 
 
-@pytest.mark.parametrize("change", [{"icd10": "ICD-10: M76.6"}, {"icd10": "S86.0, M76.6"}, {"icd10": "\u041c76.6"}, {"icd10": "M"}, {"icd10": "m76.6"},
+@pytest.mark.parametrize("change", [{"icd10": "ICD-10: K99.6"}, {"icd10": "K97.0, K99.6"}, {"icd10": "К99.6"}, {"icd10": "M"}, {"icd10": "k99.6"},
                                     {"rxcui": "RxCUI 77"}, {"rxcui": "077"}, {"rxcui": "\u0667\u0667"}, {"rxcui": 77}])
 def test_a_code_in_another_form_is_refused(dx, change):
     refused(dx, submission(bundle(dx), **change), "icd10|rxcui")
@@ -318,9 +318,9 @@ def _x(scope, label, code=None):
     return {"scope": scope, "match_label": label, "match_code": code}
 
 
-@pytest.mark.parametrize("text", ["M76.-", "(M76)", "M76.", "M76/M77", "M76-M77"])
+@pytest.mark.parametrize("text", ["K99.-", "(K99)", "K99.", "K99/K98", "K99-K98"])
 def test_an_owners_code_is_read_in_its_common_forms(text):
-    assert "M76" in rec.codes(text)[0] and rec.codes(text)[1] == set()
+    assert "K99" in rec.codes(text)[0] and rec.codes(text)[1] == set()
 
 
 def test_a_filtered_label_section_must_be_cited():
@@ -330,25 +330,25 @@ def test_a_filtered_label_section_must_be_cited():
 
 
 @pytest.mark.parametrize("h,x,cited,expected", [
-    ({"label": "A", "icd10": "M76.61"}, _x("condition", "B", "M76.6"), [], ("exact", "icd10")),
-    ({"label": "A", "icd10": "M76"}, _x("condition", "B", "M76.6"), [], ("fuzzy", "icd10")),
-    ({"label": "A", "icd10": "M77"}, _x("condition", "B", "M76.6"), [], None),
+    ({"label": "A", "icd10": "K99.61"}, _x("condition", "B", "K99.6"), [], ("exact", "icd10")),
+    ({"label": "A", "icd10": "K99"}, _x("condition", "B", "K99.6"), [], ("fuzzy", "icd10")),
+    ({"label": "A", "icd10": "K98"}, _x("condition", "B", "K99.6"), [], None),
     ({"label": "A", "rxcui": "77"}, _x("drug", "B", "77"), [], ("exact", "rxcui")),
     ({"label": "A", "allergen": "Fake-Pollen"}, _x("allergen", "fake pollen"), [], ("exact", "allergen")),
     ({"label": "Reaction"}, _x("drug", "Fakeprofen"), [{"name": "fakeprofen"}], ("fuzzy", "cited_drug")),
     ({"label": "Reaction"}, _x("drug", "B", "77"), [{"name": "z", "rxcui": "77"}], ("fuzzy", "cited_drug")),
-    ({"label": "Chronic fakeitis of the heel"}, _x("condition", "Fakeitis"), [], ("fuzzy", "label")),
+    ({"label": "Chronic fakeitis of the zindle"}, _x("condition", "Fakeitis"), [], ("fuzzy", "label")),
     ({"label": "Fakeitis"}, _x("condition", "Otherosis"), [], None),
-    ({"label": "A", "icd10": "M766"}, _x("condition", "B", "ICD-10: M76.6"), [], ("exact", "icd10")),
-    ({"label": "A", "icd10": "M76.6"}, _x("category", "B", "S86.0; M76"), [], ("exact", "icd10")),
-    ({"label": "A", "rxcui": "10"}, _x("condition", "B", "ICD 10 M76.6"), [], None),
+    ({"label": "A", "icd10": "K996"}, _x("condition", "B", "ICD-10: K99.6"), [], ("exact", "icd10")),
+    ({"label": "A", "icd10": "K99.6"}, _x("category", "B", "K97.0; K99"), [], ("exact", "icd10")),
+    ({"label": "A", "rxcui": "10"}, _x("condition", "B", "ICD 10 K99.6"), [], None),
     ({"label": "A", "icd10": "Z88.0"}, _x("allergen", "B", "Z88.0"), [], ("exact", "icd10")),
     ({"label": "A", "rxcui": "77"}, _x("category", "B", "RxCUI 077"), [], ("exact", "rxcui")),
     ({"label": "A", "allergen": "fake dander"}, _x("allergen", "Fake"), [], ("fuzzy", "allergen")),
     ({"label": "A", "allergen": "fakepollens"}, _x("allergen", "Fakepollen"), [], ("fuzzy", "allergen")),
     ({"label": "Fakee\u0301 disease"}, _x("condition", "Fake\u00e9 disease"), [], ("exact", "label")),
     ({"label": "Fakee disease"}, _x("condition", "Fake\u00e9 disease"), [], ("exact", "label")),
-    ({"label": "Fakeitis, heel"}, _x("condition", "Heel fakeitis"), [], ("exact", "label")),
+    ({"label": "Fakeitis, zindle"}, _x("condition", "Zindle fakeitis"), [], ("exact", "label")),
     ({"label": "A"}, _x("allergen", "Fakeate"), [{"name": "Fakeate", "rxcui": None}], ("fuzzy", "cited_drug")),
 ])
 def test_matching_goes_by_code_first_then_by_label(h, x, cited, expected):

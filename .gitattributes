@@ -4,3 +4,5 @@ docs/plans export-ignore
 docs/plans/** export-ignore
 docs/owner export-ignore
 docs/owner/** export-ignore
+# The working list of open decisions is about this household's setup (#70).
+docs/follow-ups.md export-ignore

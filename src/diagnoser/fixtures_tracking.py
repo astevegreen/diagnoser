@@ -21,7 +21,7 @@ _SEVERITY = [6, 5, 5, None, 4, 3, 4, 2, 3, 2]
 
 def _events() -> list[tuple[str, dict]]:
     out = [
-        ("pa", events.new(issues.REPORTED, "2026-08-10T16:00:00Z", issue_id=ISSUE, issue="Left heel pain", body_site="left heel", onset="2026-07")),
+        ("pa", events.new(issues.REPORTED, "2026-08-10T16:00:00Z", issue_id=ISSUE, issue="Left zindle pain", body_site="left zindle", onset="2026-07")),
         ("pb", events.new(issues.REPORTED, "2026-08-11T16:00:00Z", issue_id=SPOUSE_ISSUE, issue="Stiff shoulder", onset="2026")),
         ("pa", events.new(regimen.ADDED, "2026-08-12T09:00:00Z", item_id=ITEM, name="Ibuprofen", item_kind="otc", ingredients=["ibuprofen"])),
         ("pa", events.new(regimen.STARTED, "2026-08-12T09:01:00Z", item_id=ITEM, date="2026-08-12", precision="day", dose_amount=200, dose_unit="mg")),
@@ -65,7 +65,7 @@ def write_demo_tracking(fx) -> None:
     doc = {
         "doc_id": IMAGING_DOC, "source_kind": "digital", "doc_type": "imaging_report", "doc_date": "2026-09-02", "pages": 1,
         "revision": 1, "machine": "desktop", "verified_at": "2026-09-03T12:00:00Z",
-        "imaging_studies": [{"page": 1, "modality": "XR", "region": "left heel", "impression": "No fracture.", "incidental": 0}],
+        "imaging_studies": [{"page": 1, "modality": "XR", "region": "left zindle", "impression": "No fracture.", "incidental": 0}],
         "lab_results": [{"page": 1, "collected_at": "2026-09-02", "analyte_raw": a, "value_raw": v, "value_num": float(v), "unit_raw": u}
                         for a, v, u in (("Hemoglobin A1c", "5.4", "%"), ("TSH", "2.0", "mIU/L"))],
     }

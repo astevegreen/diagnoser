@@ -50,7 +50,7 @@ def test_a_bundle_becomes_one_verified_fhir_document(fx, no_network):
     assert rep.skipped_resources == 1  # the DiagnosticReport
     doc = next(d for d in _verified(fx) if d["source_kind"] == "fhir")
     assert doc["doc_date"] == "2025-03-14" and doc["extractor_version"] == fhir.EXTRACTOR_VERSION
-    assert doc["conditions"] == [{"label": "Achilles tendinitis", "icd10": "M76.60", "onset": "2025-02"}]
+    assert doc["conditions"] == [{"label": "Zindlewort syndrome", "icd10": "K99.60", "onset": "2025-02"}]
     assert doc["allergies"] == [{"substance": "penicillin", "reaction": "hives", "basis": "clinician"}]
 
 
@@ -93,7 +93,7 @@ def test_no_identifier_reaches_the_verified_file(fx):
     for e in bundle["entry"]:
         r = e["resource"]
         if r["resourceType"] == "Condition":
-            r["code"]["text"] = f"Achilles tendinitis, per note for {OWNER} at {ADDRESS}"
+            r["code"]["text"] = f"Zindlewort syndrome, per note for {OWNER} at {ADDRESS}"
         if r["resourceType"] == "AllergyIntolerance":
             r["reaction"][0]["manifestation"][0]["text"] = f"hives (chart {MRN})"
     (fx.data_root / "inbox" / "planted.json").write_text(json.dumps(bundle), encoding="utf-8")
@@ -101,7 +101,7 @@ def test_no_identifier_reaches_the_verified_file(fx):
     text = "\n".join(p.read_text(encoding="utf-8") for p in (fx.data_root / "verified").rglob("[0-9a-f]*.json")).lower()
     for s in fx.planted:
         assert s.lower() not in text, s
-    assert "achilles tendinitis" in text and MASK.lower() in text
+    assert "zindlewort syndrome" in text and MASK.lower() in text
 
 
 def test_a_patient_matching_no_profile_stays_in_the_inbox(fx):
@@ -205,7 +205,7 @@ def test_resources_recorded_by_mistake_are_not_imported(fx):
     assert rep.skipped_resources == 1 + 7  # the DiagnosticReport, and the seven above
     doc = next(d for d in _verified(fx) if d["source_kind"] == "fhir")
     assert [r["value_num"] for r in doc["lab_results"]] == [5.4, 112, 0.5]
-    assert [c["label"] for c in doc["conditions"]] == ["Achilles tendinitis"]
+    assert [c["label"] for c in doc["conditions"]] == ["Zindlewort syndrome"]
     assert [a["substance"] for a in doc["allergies"]] == ["penicillin"]
 
 

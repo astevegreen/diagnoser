@@ -32,7 +32,7 @@ def _log(fx):
         frequency={"per_day": 1, "text": "with breakfast"})
     _ev(fx, regimen.ADDED, "2026-01-01T09:06:00Z", item_id=INJ, name="Corticosteroid injection", item_kind="rx")
     _ev(fx, regimen.STARTED, "2026-01-01T09:07:00Z", item_id=INJ, date="2025-02-03", precision="day", frequency={"once": True},
-        body_site="left heel", stop_reason=None)
+        body_site="left zindle", stop_reason=None)
     _ev(fx, regimen.STOPPED, "2026-01-01T09:08:00Z", item_id=INJ, date="2025-02-04", precision="day")
 
 

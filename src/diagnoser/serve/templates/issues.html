@@ -8,12 +8,12 @@
 {% set is_day = ov and (ov | is_iso_day) %}
 <div class="form-group">
   <label for="{{ id_prefix }}-title">What is this health issue called? <span aria-hidden="true">*</span></label>
-  <input id="{{ id_prefix }}-title" name="title" size="28" required value="{{ i.title if i else '' }}" placeholder="e.g., Left Achilles tendinitis" aria-describedby="{{ id_prefix }}-title-hint">
+  <input id="{{ id_prefix }}-title" name="title" size="28" required value="{{ i.title if i else '' }}" placeholder="e.g., Recurring joint pain" aria-describedby="{{ id_prefix }}-title-hint">
   <span class="muted hint" id="{{ id_prefix }}-title-hint">Use a short, clear name you will recognize later.</span>
 </div>
 <div class="form-group">
   <label for="{{ id_prefix }}-body_site">Where in your body?</label>
-  <input id="{{ id_prefix }}-body_site" name="body_site" size="18" value="{{ (i.body_site or '') if i else '' }}" placeholder="e.g., left heel, lower back" aria-describedby="{{ id_prefix }}-body_site-hint">
+  <input id="{{ id_prefix }}-body_site" name="body_site" size="18" value="{{ (i.body_site or '') if i else '' }}" placeholder="e.g., left knee, lower back" aria-describedby="{{ id_prefix }}-body_site-hint">
   <span class="muted hint" id="{{ id_prefix }}-body_site-hint">Optional side and location.</span>
 </div>
 <div class="form-group">
