@@ -59,16 +59,19 @@ def _run(code, path):
     return proc.stdout + proc.stderr
 
 
+@pytest.mark.slow
 def test_a_damaged_pdfs_text_never_reaches_the_console(damaged):
     assert WORD in _run(BARE, damaged)  # the file does make MuPDF quote it
     assert _run(READ, damaged) == ""
 
 
+@pytest.mark.slow
 def test_inventory_prints_nothing_from_a_damaged_pdf(damaged):
     out = _run(INVENTORY, damaged)
     assert out and WORD not in out and "MuPDF" not in out
 
 
+@pytest.mark.slow
 def test_pymupdfs_own_messages_are_off(damaged):
     assert _run(ITS_OWN, damaged) == ""
     assert WORD in _run(CONVERT.format(imports="import pymupdf"), damaged)

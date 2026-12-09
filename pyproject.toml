@@ -42,7 +42,11 @@ packages = ["src/diagnoser"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-q"
-markers = ["real_disk_flush: keep the disk flushes that tests/conftest.py otherwise turns off"]
+markers = [
+    "real_disk_flush: keep the disk flushes that tests/conftest.py otherwise turns off",
+    "slow: runs a real program (Edge, RapidOCR, a Python process) for seconds; under -n these run last",
+    "edge: prints with real Edge; under -n these take turns across workers",
+]
 filterwarnings = [
     # Starlette's TestClient still works with httpx; the notice is upstream's.
     "ignore:Using `httpx` with `starlette.testclient` is deprecated",
