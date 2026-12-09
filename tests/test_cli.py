@@ -61,3 +61,16 @@ def test_unknown_subcommand_is_a_usage_error(run, tmp_path):
     ctx = Context(repo=tmp_path / "r", app_data=tmp_path / "a", home=tmp_path / "h")
     code, _, _ = run(ctx, "confirm-settings")
     assert code == 2
+
+
+def test_version_flag_matches_pyproject(capsys):
+    import tomllib
+    from pathlib import Path
+
+    from diagnoser import __version__
+    from diagnoser.cli import main
+
+    project = tomllib.loads((Path(__file__).parent.parent / "pyproject.toml").read_text(encoding="utf-8"))
+    assert __version__ == project["project"]["version"]
+    assert main(["--version"]) == 0
+    assert capsys.readouterr().out.strip() == f"diagnoser {__version__}"

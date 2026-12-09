@@ -1,7 +1,7 @@
 [project]
 name = "diagnoser"
-version = "0.0.1"
-description = "Local-first personal health records: verified extraction, a medication log and clinician briefs (M0: skeleton and guards)."
+version = "0.9.0"
+description = "Local-first personal health records: verified extraction, a medication log, wearable trends, possible diagnoses and clinician briefs."
 readme = "README.md"
 license = "AGPL-3.0-only"
 requires-python = ">=3.12,<3.13"
