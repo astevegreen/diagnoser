@@ -11,7 +11,7 @@ from test_brief import _profiles
 from dx_scenario import ISSUE, TODAY, add_item, ago, confirm_list, exclude, put, rebuild, scenario, stamp
 
 from diagnoser import differential_record as rec
-from diagnoser import evidence, issues, redflags, signals
+from diagnoser import evidence, issues, literature, redflags, signals
 from diagnoser.errors import GateRefused, UserError
 from diagnoser.fixtures import OWNER
 from diagnoser.rebuild import dump_hash
@@ -210,6 +210,7 @@ def test_literature_and_a_documents_page_resolve(dx):
     conn = sqlite3.connect(dx.ctx.cache_db)
     doc, pages = conn.execute("SELECT doc_id, pages FROM documents WHERE status = 'verified' AND profile_id = 1").fetchone()
     conn.close()
+    put(dx, literature.GIVEN, stamp(1), issue_id=ISSUE, pmid="1234567")  # a paper the owner gave
     out = submission(bundle(dx))
     out["hypotheses"][0]["evidence"] += [{"direction": "for", "kind": "literature", "pmid": "1234567"},
                                          {"direction": "for", "kind": "imaging", "ref": f"documents/{doc}", "page": 999}]
@@ -217,6 +218,7 @@ def test_literature_and_a_documents_page_resolve(dx):
     out["hypotheses"][0]["evidence"][-1]["page"] = 1
     run, _ = record(dx, out)
     assert [(e["pmid"], e["doc_id"], e["page"]) for e in run["hypotheses"][0]["evidence"][2:]] == [("1234567", None, None), (None, doc, 1)]
+    assert run["hypotheses"][0]["evidence"][2]["found_by"] == "owner" and run["owner_papers"] == ["1234567"] and run["searches"] == []
 
 
 # ---- what was ruled out ---------------------------------------------------------------------
@@ -230,6 +232,7 @@ FUZZY_LABEL = "Synthetic glimmer findings"
                                     {"label": LABEL, "issue_id": ISSUE}])
 def test_a_ruled_out_label_or_code_never_returns_without_newer_evidence(dx, ruling):
     exclude(dx, days=20, **ruling)
+    put(dx, literature.GIVEN, stamp(1), issue_id=ISSUE, pmid="123")
     rebuild(dx)
     b = bundle(dx)
     refused(dx, submission(b), "was ruled out")

@@ -24,8 +24,9 @@ the place (a position or an id), never a value:
   a `ref` of the bundle, or `documents/<doc_id>` of one of the profile's
   verified documents with a `page` it has, or, for a text or tabular document,
   a `line` (and `line_end`) within its `lines`, or (kind `literature`) a `pmid`. The kind must
-  fit the table (`KIND_TABLES`). A PubMed ID is checked for its shape only:
-  nothing here goes online.
+  fit the table (`KIND_TABLES`). A PubMed ID must be one that a recorded search
+  on this issue and this bundle returned (`uv run diagnoser literature`), or one the owner
+  listed for the issue on the Issues page (`literature.py`); nothing here goes online.
 - **Nothing ruled out returns unmarked.** Each hypothesis is compared with each
   active exclusion (see `match`): by code (ICD-10, RxCUI), by name (the label,
   the allergen), then by likeness. A match needs a `reopens` entry for that
@@ -52,7 +53,7 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 from diagnoser import differentials as dx
-from diagnoser import evidence, issues, labels, regimen
+from diagnoser import evidence, issues, labels, literature, regimen
 from diagnoser.agent_scrub import for_agents
 from diagnoser.errors import UserError
 from diagnoser.layout import DOC_ID
@@ -162,8 +163,11 @@ def check_review(output: dict, bundle: dict, refs: dict[str, dict]) -> None:
 # ---- the evidence -----------------------------------------------------------------------
 
 
-def resolve(e: dict, at: str, refs: dict[str, dict], conn: sqlite3.Connection, profile_id: int) -> tuple[dict, dict | None]:
-    """(the evidence as the run stores it, the row it cites). Refuses what doesn't resolve."""
+def resolve(e: dict, at: str, refs: dict[str, dict], conn: sqlite3.Connection, profile_id: int,
+            papers: dict[str, str] | None = None) -> tuple[dict, dict | None]:
+    """(the evidence as the run stores it, the row it cites). Refuses what doesn't resolve.
+
+    `papers` maps each PMID the run may cite to how it was found: `search` or `owner`."""
     _keys(e, ("direction", "kind", "ref", "pmid", "page", "line", "line_end", "note"), at)
     if e.get("direction") not in dx.DIRECTIONS:
         raise _refuse(f"{at}: `direction` isn't for or against")
@@ -176,7 +180,11 @@ def resolve(e: dict, at: str, refs: dict[str, dict], conn: sqlite3.Connection, p
         pmid = str(e.get("pmid") or "")
         if not re.fullmatch(r"[1-9]\d{0,8}", pmid) or e.get("ref") is not None:
             raise _refuse(f"{at} has no PubMed ID")
-        return out | {"pmid": pmid}, None
+        found_by = (papers or {}).get(pmid)
+        if found_by is None:
+            raise _refuse(f"{at} cites a paper that no recorded search for this context returned and the owner didn't give; "
+                          "run `uv run diagnoser literature` or leave it out")
+        return out | {"pmid": pmid, "found_by": found_by}, None
     ref = e.get("ref")
     if not isinstance(ref, str) or "/" not in ref:
         raise _refuse(f"{at} has no source (`ref`)")
@@ -341,7 +349,7 @@ def check_exclusions(h: dict, stored: list[dict], rows: list[dict | None], bundl
 # ---- the command ---------------------------------------------------------------------------
 
 
-def validate(output: dict, bundle: dict, conn: sqlite3.Connection, profile_id: int) -> list[dict]:
+def validate(output: dict, bundle: dict, conn: sqlite3.Connection, profile_id: int, papers: dict[str, str] | None = None) -> list[dict]:
     """The hypotheses as the run stores them, or a UserError naming the first thing that doesn't fit."""
     _keys(output, ("context_hash", "as_of", "model", "prompt_version", "regimen_review", "hypotheses"), "the output")
     for key in ("model", "prompt_version"):
@@ -362,7 +370,7 @@ def validate(output: dict, bundle: dict, conn: sqlite3.Connection, profile_id: i
             raise _refuse(f"{at}: `rxcui` isn't one RxCUI, digits only")
         stored, rows = [], []
         for m, e in enumerate(_list(h, "evidence", at), 1):
-            s, row = resolve(e, f"{at}, evidence {m}", refs, conn, profile_id)
+            s, row = resolve(e, f"{at}, evidence {m}", refs, conn, profile_id, papers)
             stored.append(s)
             rows.append(row)
         for direction in dx.DIRECTIONS:
@@ -444,7 +452,10 @@ def record(cache_db: Path, root: Path, issue_id: str, output: dict, profile: str
         bundle = evidence.build(conn, root, pid, token, issue_id, _as_of(output, today))
         if output.get("context_hash") != bundle["context_hash"]:
             raise _refuse("`context_hash` isn't the records' as they are now; run `context` again and work from that")
-        hypotheses = validate(output, bundle, conn, pid)
+        searches = literature.searches(root, token, issue_id, bundle["context_hash"])
+        given = literature.owner_papers(root, token).get(issue_id, [])
+        papers = {p: "search" for s in searches for p in s["pmids"]} | {p: "owner" for p in given}
+        hypotheses = validate(output, bundle, conn, pid, papers)
     finally:
         conn.close()
     scrub = for_agents(root)
@@ -457,6 +468,7 @@ def record(cache_db: Path, root: Path, issue_id: str, output: dict, profile: str
         "validation": {"passed": True, "regimen_items_reviewed": len(bundle["medications"]),
                        "reopened": sum(len(h["reopened"]) for h in hypotheses), "may_match": sum(len(h["may_match"]) for h in hypotheses)},
         "hypotheses": hypotheses,
+        "searches": searches, "owner_papers": given,
     }
     dx.check_run(token, run["run_id"], run)  # what rebuild will check
     path = root / dx.FOLDER / token / f"{run['run_id']}.json"

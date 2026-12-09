@@ -2,7 +2,7 @@
 {% block title %}Possibilities · Diagnoser{% endblock %}
 {% macro options(choices) -%}{% for k, v in choices.items() %}<option value="{{ k }}">{{ v }}</option>{% endfor %}{%- endmacro %}
 {% macro source(e) -%}
-{% if e.pmid %}PubMed {{ e.pmid }}{% else %}{{ e.ref_table }}{% endif %}{% if e.doc_id %}, document <code>{{ e.doc_id }}</code>{% if e | place %}, {{ e | place }}{% endif %}{% endif %}
+{% if e.pmid %}PubMed {{ e.pmid }}{% if e.found_by == "owner" %}, a paper you gave{% elif e.found_by == "search" %}, from a search below{% endif %}{% else %}{{ e.ref_table }}{% endif %}{% if e.doc_id %}, document <code>{{ e.doc_id }}</code>{% if e | place %}, {{ e | place }}{% endif %}{% endif %}
 {%- endmacro %}
 {% macro evidence(rows) -%}
 <ul>{% for e in rows %}
@@ -19,6 +19,14 @@
       <label>Reason <input name="reason" size="28"></label> <button type="submit" class="secondary">Withdraw it</button>
     </form></details>
   {% else %}<span class="muted">Withdrawn {{ x.withdrawn_at[:10] }}{% if x.withdrawn_reason %}: {{ x.withdrawn_reason }}{% endif %}</span>{% endif %}
+</li>
+{%- endmacro %}
+{% macro search_row(s, whose=False) -%}
+<li><code>{{ s.query }}</code>
+  <span class="muted">{{ (s.ts or "")[:10] }}, {% if s.failed %}sent, no answer{% elif s.sent %}sent{% else %}answered from the cache (sent earlier){% endif %};
+  {{ s.pmids | length }} PMID{{ '' if s.pmids | length == 1 else 's' }}{% if s.count is not none and s.count > s.pmids | length %} of {{ s.count }} found{% endif %}</span>
+  {% if s.pmids %}<br><span class="muted">{{ s.pmids | join(", ") }}</span>{% endif %}
+  {% if whose %}<br><span class="muted">Issue: {{ s.issue }}{% if s.run_id %}; used by run <code>{{ s.run_id }}</code>{% else %}; no run recorded from it{% endif %}</span>{% endif %}
 </li>
 {%- endmacro %}
 {% block body %}
@@ -99,6 +107,11 @@
       </tbody>
     </table></div>
   </details>
+  <details class="review-list">
+    <summary>Sent to PubMed for this run: {{ r.searches | length }} search{{ '' if r.searches | length == 1 else 'es' }}{% if r.owner_papers %}; {{ r.owner_papers | length }} paper{{ '' if r.owner_papers | length == 1 else 's' }} you gave{% endif %}</summary>
+    {% if r.searches %}<ul>{% for s in r.searches %}{{ search_row(s) }}{% endfor %}</ul>{% else %}<p class="muted">No search is recorded for this run.</p>{% endif %}
+    {% if r.owner_papers %}<p>Papers you gave: {{ r.owner_papers | join(", ") }}</p>{% endif %}
+  </details>
   {% endif %}
 </section>
 {% else %}
@@ -113,6 +126,13 @@
 <section id="one-issue">
   <h2>Ruled out for one issue only</h2>
   {% if one_issue %}<ul>{% for x in one_issue %}{{ ruling(x) }}{% endfor %}</ul>{% else %}<p class="muted">Nothing.</p>{% endif %}
+</section>
+<section id="pubmed">
+  <h2>Sent to PubMed</h2>
+  <p class="muted">Every search a differential made, newest first: exactly the text that left this machine, and the PubMed IDs that came back. A search goes out only with names from the records (condition, ingredients, LOINC tests) and the possibility's label, and never with anything the privacy check masks.</p>
+  {% if searches %}<ul>{% for s in searches %}{{ search_row(s, True) }}{% endfor %}</ul>
+  {% if searches_more %}<p class="muted">{{ searches_more }} older search{{ '' if searches_more == 1 else 'es' }} not shown.</p>{% endif %}
+  {% else %}<p class="muted">Nothing has been sent.</p>{% endif %}
 </section>
 {% if withdrawn %}
 <section id="withdrawn">
