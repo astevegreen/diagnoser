@@ -16,7 +16,7 @@ import tomllib
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from diagnoser import biometrics, differentials, events, followups, garmin, genome, issues, normalize, reconcile, regimen, regimen_propose, rowdrop, rowkey, rxnorm, untraced, wearables
+from diagnoser import biometrics, differentials, events, followups, garmin, genome, genome_reports, issues, normalize, reconcile, regimen, regimen_propose, rowdrop, rowkey, rxnorm, untraced, wearables
 from diagnoser.config import Context, MachineConfig
 from diagnoser.errors import UserError
 from diagnoser.inventory import Inventory, profile_of, root_owners
@@ -140,7 +140,7 @@ def _read_events_file(item: tuple[str, Path]) -> tuple[str, list[dict]]:
 
 
 def build(conn: sqlite3.Connection, root: Path) -> dict[str, int]:
-    conn.executescript(SCHEMA + RECORDS_SCHEMA + genome.SCHEMA + garmin.SCHEMA + biometrics.SCHEMA + regimen.SCHEMA + issues.SCHEMA + differentials.SCHEMA + rowkey.SCHEMA)
+    conn.executescript(SCHEMA + RECORDS_SCHEMA + genome.SCHEMA + genome_reports.SCHEMA + garmin.SCHEMA + biometrics.SCHEMA + regimen.SCHEMA + issues.SCHEMA + differentials.SCHEMA + rowkey.SCHEMA)
     conn.execute("INSERT INTO meta VALUES ('schema_version', ?)", (SCHEMA_VERSION,))
 
     profiles_path = root / "private" / "profiles.toml"
@@ -201,6 +201,7 @@ def build(conn: sqlite3.Connection, root: Path) -> dict[str, int]:
             n_records[table] += n
     rowkey.store(conn, records, {doc_id: drops.get((ids.get(docs[doc_id]["profile"]), doc_id), {}) for doc_id in records})
     n_records |= genome.load(conn, root, ids)
+    n_records |= genome_reports.load(conn, root, ids)
     n_records |= garmin.load(conn, root, ids)
     n_records |= wearables.load(conn, root, ids)
     picks = biometrics.apply(conn)  # after the log, which holds the owner's picks

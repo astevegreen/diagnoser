@@ -48,6 +48,7 @@ def test_grouped_nav_renders_on_all_primary_routes_with_strict_csp(fx):
         ("/issues", "Issues"),
         ("/medications", "Medications"),
         ("/garmin", "Garmin"),
+        ("/genome", "Genome"),
         ("/possibilities", "Possibilities"),
         ("/briefs", "Briefs"),
         ("/setup", "Setup"),

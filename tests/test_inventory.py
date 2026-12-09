@@ -249,7 +249,7 @@ def test_an_exclude_path_must_be_absolute():
 
 
 def test_the_genome_listing_skips_an_excluded_sample(fx):
-    assert formats.describe_genome(fx.cfg.genome_reports).files == 5
+    assert formats.describe_genome(fx.cfg.genome_reports).files == 9
     assert formats.describe_genome(fx.cfg.genome_reports, [fx.cfg.genome_reports / SPOUSE_FIRST]).files == 1
 
 
@@ -318,7 +318,7 @@ def test_the_command_prints_counts_and_tokens_only(fx, run):
     _assert_clean(fx, out + err)
     assert "pa: 9 document(s), 9 page(s)" in out
     assert "No profile yet: 2 file(s), because raw root hh1 is listed by pa, pb" in out
-    assert "Genome reports: 5 file(s), 3 header(s)" in out and "inbox/: 2 export(s) listed" in out
+    assert "Genome reports: 9 file(s), 7 header(s)" in out and "inbox/: 2 export(s) listed" in out
     log = next(fx.ctx.logs_dir.glob("inventory-*.txt")).read_text(encoding="utf-8")
     assert f"{OWNER} packet.pdf" in log and "FHIR Bundle (collection)" in log
     assert "columns: gene | diplotype | phenotype | tier | drugs | guidance | source" in log
