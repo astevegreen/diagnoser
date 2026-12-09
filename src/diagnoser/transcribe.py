@@ -14,7 +14,7 @@
 The cache lives in the staging file, `staging/<profile>/<doc_id>.json`, as the
 plan's storage table says, so review resumes on either machine and a second
 machine never pays for the same extraction. A cached reply is reused only
-when the file hash, the prompt version and the model all match.
+when the file hash, the prompt version, the model and the image resolution all match.
 """
 
 from __future__ import annotations
@@ -30,7 +30,7 @@ from diagnoser.contract import (
 from diagnoser.errors import UserError
 from diagnoser.paths import atomic_write_text
 
-DEFAULT_MODEL = "gemini-2.5-flash"
+DEFAULT_MODEL = "gemini-4-hydrogen"  # owner, 8 Dec 2026: both passes; a poor page is re-sent at a higher resolution
 
 
 @dataclass(frozen=True)
@@ -48,6 +48,8 @@ class TranscribeRequest:
     hint: str | None = None  # an extra instruction, such as "second pass of a poor page"
     text: str | None = None  # a text document's numbered, masked lines, sent alone (PLAN §6.4 route B)
     converter: str | None = None  # the version of what made `text`; part of the cache key
+    # A google-genai PartMediaResolutionLevel for every page image; None keeps the model's default. Part of the cache key.
+    media_resolution: str | None = None
 
     @property
     def expected_version(self) -> str:
@@ -119,10 +121,11 @@ class GeminiTranscriber:
 
         if request.text is not None:  # route B: the numbered lines alone, no image
             return [types.Part.from_text(text="The document's lines, numbered:\n" + request.text)]
+        resolution = types.PartMediaResolution(level=request.media_resolution) if request.media_resolution else None
         parts = []
         for p in request.pages:
             parts.append(types.Part.from_text(text=f"Page {p.page}."))
-            parts.append(types.Part.from_bytes(data=p.image_png, mime_type="image/png"))
+            parts.append(types.Part.from_bytes(data=p.image_png, mime_type="image/png", media_resolution=resolution))
             if p.text_layer:
                 parts.append(types.Part.from_text(text=f"Text layer of page {p.page}:\n{p.text_layer}"))
         if request.hint:
@@ -153,6 +156,7 @@ def _cached(staging: dict, request: TranscribeRequest, model: str, slot: str, pa
         and entry.get("model") == model
         and entry.get("pages") == pages
         and entry.get("converter") == request.converter
+        and entry.get("media_resolution") == request.media_resolution
     ):
         return entry["reply"]
     return None
@@ -180,7 +184,9 @@ def transcribe_cached(
         "prompt_version": request.prompt_version,
         "model": transcriber.model,
         "reply": reply,
-    } | ({"pages": pages} if pages is not None else {}) | ({"converter": request.converter} if request.converter else {})
+    } | ({"pages": pages} if pages is not None else {}) | ({"converter": request.converter} if request.converter else {}) | (
+        {"media_resolution": request.media_resolution} if request.media_resolution else {}
+    )
     staging_path.parent.mkdir(parents=True, exist_ok=True)
     atomic_write_text(staging_path, json.dumps(staging, indent=2, ensure_ascii=False, sort_keys=True) + "\n")
     return extraction, False
