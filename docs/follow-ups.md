@@ -38,7 +38,7 @@ Decided 1 Dec 2026, the owner: "I approve all the recommendations from the decis
 - [x] **Stiffness in minutes** (#55). Decided 1 Dec 2026 (approved recommendation): `setup()` makes the Form's "Stiffness (minutes)" question required, a whole number of minutes; import quarantines any other answer, and an older response without one keeps it unknown (#58).
 - [ ] **A fixed vocabulary for `character`** (medical; #55). It is free text for now. Options: 1. a fixed list the owner supplies; 2. keep free text. No recommendation: it is medical.
 - [x] **The Form's Issue and Item dropdowns merge both profiles' titles** (#55). Decided 1 Dec 2026 (approved recommendation): one Form per profile, served by one script through the `FORMS` script property; the Form a response came from names its profile (#58).
-- [ ] **Owner: redeploy the phone Forms.** `phone/Code.gs` changed in #55 (the Issue dropdown), #58 (one Form per profile, stiffness in minutes) and #98 (a date left empty is the phone's day: check the script's time zone; until it is redeployed, an empty date stays the UTC day). Follow `docs/phone-form.md`, "Moving from the single Form", and run `uv run diagnoser import` before switching.
+- [ ] **Owner: redeploy the phone Forms.** `phone/Code.gs` changed in #55 (the Issue dropdown), #58 (one Form per profile, stiffness in minutes) and #98 (a date left empty is the phone's day: check the script's time zone; until it is redeployed, an empty date stays the UTC day). Follow `docs/phone-form.md`, "Moving from the single Form", and run `uv run diagnoser import` before switching. The Phase 3 update (`docs/phone-form.md`, Phase 3 update) also needs the new `Code.gs` pasted in: run `setup`, turn Character and Triggers into Checkboxes with Other, and add the two new questions.
 
 ### From the 2 Dec 2026 autonomous run
 
@@ -115,12 +115,12 @@ What `.worktreeinclude` and the settings do, from the claude-code-guide answer (
 
 ### Left out, and why
 - [x] **GitHub pieces, added with the private repo (29 Nov):** CI (`test`, on Windows), Dependabot and its auto-merge workflow, the PR template, the `held` label. Still out: Sonar (part of the second look the owner turned off) and a tracked `pr-watch.mjs` (the owner's user-level CLAUDE.md runs it).
-- [ ] **No Antigravity second look** (owner, 29 Nov): `agy.mjs`, `gemini-audit.mjs`, `second-look*`, `rails.mjs`, `GEMINI.md` and `.agents/rules` stay out. The plan was agreed with Antigravity over agent-bridge, and its usage is nearly spent.
-- [ ] **`quick-check.mjs`** (JS lint on edit): Diagnoser's code is Python, and the `tools/` copies are tracked byte-for-byte from the other repos.
-- [ ] **`env-check.mjs`**: `uv run diagnoser doctor` covers the machine checks.
-- [ ] **A Stop gate:** flashcards has none, and root decides on one verify command on 5 Dec.
-- [ ] **`worktree-guard.mjs`**: not part of this port; revisit if parallel sessions start editing the main checkout by mistake.
-- [ ] **A `.githooks` pre-push:** setting `core.hooksPath` would stop `.git/hooks/pre-commit` (the data guard) from running, and CI runs the same tests on every PR. `hookspath-ask.mjs` and the ask rules make any `core.hooksPath` change ask first.
+- **No Antigravity second look** (owner, 29 Nov): `agy.mjs`, `gemini-audit.mjs`, `second-look*`, `rails.mjs`, `GEMINI.md` and `.agents/rules` stay out. The plan was agreed with Antigravity over agent-bridge, and its usage is nearly spent.
+- **`quick-check.mjs`** (JS lint on edit): Diagnoser's code is Python, and the `tools/` copies are tracked byte-for-byte from the other repos.
+- **`env-check.mjs`**: `uv run diagnoser doctor` covers the machine checks.
+- **A Stop gate:** flashcards has none. Root's decision on one verify command was due 5 Dec and that date has passed; only the `handoff-nudge` Stop hook exists (`.claude/settings.json`). Revisit if the other repos adopt a verify gate.
+- **`worktree-guard.mjs`**: not part of this port; revisit if parallel sessions start editing the main checkout by mistake.
+- **A `.githooks` pre-push:** setting `core.hooksPath` would stop `.git/hooks/pre-commit` (the data guard) from running, and CI runs the same tests on every PR. `hookspath-ask.mjs` and the ask rules make any `core.hooksPath` change ask first.
 - [x] **CI doesn't run the data guard.** Done 30 Nov 2026 (`chore/ci-path-guard`): CI's `test` job runs the path rule (`python -m diagnoser.guard.precommit --paths`) over each change's files. The content rule still needs this machine's config, so only the hook runs it; a content bypass is caught by the reviewer and the PR's privacy check.
 
 ## From the M0 and M1.0 review (29 Nov 2026)
@@ -175,7 +175,7 @@ What `.worktreeinclude` and the settings do, from the claude-code-guide answer (
 
 ## From M2a medication strip (30 Nov 2026)
 
-- [ ] **Highlight signal-table pairs on the strip** (PLAN §5.2, M2b). `trends.SIGNALS` (LOINC to ingredient names) colours an item's bars on that test's chart; it is empty because the curated signal table, with a source cited per entry, is medical and the owner's. Which table the owner fills: "Two signal tables", in the 2 Dec 2026 backlog below.
+- [ ] **Highlight signal-table pairs on the strip** (PLAN §5.2, M2b). The strip reads `signals.TABLE` (LOINC codes to ingredient names, `trends.py`) to colour an item's bars on that test's chart; the code is done, and the table is empty because the owner's curated entries, with a source cited per entry, are medical and still to come. Which table the owner fills: "Two signal tables", in the 2 Dec 2026 backlog below.
 
 ## From M2a regimen propose (30 Nov 2026)
 
@@ -304,5 +304,4 @@ Informed by real first-time owner onboarding and trial analysis. Keep the stack 
   - [x] A back-dated check-in still sorts by when it was logged (`ts`), so the timeline, the brief and evidence list it as the newest. Decided 8 Dec 2026 (owner, option 1) and built in `fix/checkin-order-by-day`: check-ins sort by the day they are about (`local_date`, else the logged UTC day), then by `ts`, on the timeline, in the cache, the brief's severity trail and the evidence bundle (`issues.day_of`).
 - [x] **Doctor Brief preview & one-click export.** Preview the one-page brief directly in the browser with section toggles and one-click PDF download/print. Done: Briefs has "Today's brief" with a box per section, Preview (the brief itself, with a Print button) and Save as PDF (rendered as `brief render` does, the unticked sections neither printed nor cited); a saved brief has Download PDF.
 - [x] **Household, Phone Form, and Backup polish.** Align Google Form phone check-in labels and symptom choices 1-to-1 with the desktop Check-in screen, add a guided **"Add another person"** flow for spouse onboarding, and show a **"Last backed up X days ago"** badge with a one-click **Run encrypted backup** button. Done: the desktop Check-in and the phone Form share one list of labels and choices (`checkin_form.py`; Character and Triggers become tick boxes on the Form, two new short answers, and `setup` retitles older questions, see `docs/phone-form.md`); Setup has Add another person (next free token, phone emails, records folders, who may log for them, then the privacy list); the home backup card has Run encrypted backup once a page backup has remembered its folder.
-  - [ ] The owner updates the phone Form: paste the new `Code.gs`, run `setup`, turn Character and Triggers into Checkboxes with Other, and add the two new questions (`docs/phone-form.md`, Phase 3 update).
 
