@@ -7,7 +7,6 @@ import dataclasses
 import io
 import os
 import sys
-import time
 from pathlib import Path
 
 import pytest
@@ -205,29 +204,3 @@ def pytest_collection_modifyitems(config, items):
     slow = [item for item in items if item.get_closest_marker("slow")]
     items[:] = [item for item in items if not item.get_closest_marker("slow")] + slow
 
-
-@pytest.fixture(autouse=True)
-def one_edge_at_a_time(request, tmp_path_factory):
-    """`edge` tests take turns across xdist workers: two headless Edges at once took several times as long each.
-
-    The lock file is in this run's own folder, which every worker shares and no other run uses. A worker killed
-    while holding it delays the others by EDGE_LOCK_WAIT at most: then they go ahead together."""
-    if not (request.node.get_closest_marker("edge") and os.environ.get("PYTEST_XDIST_WORKER")):
-        yield
-        return
-    lock = tmp_path_factory.getbasetemp().parent / "edge.lock"
-    fd, give_up = None, time.monotonic() + EDGE_LOCK_WAIT
-    while fd is None and time.monotonic() < give_up:
-        try:
-            fd = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
-        except FileExistsError:
-            time.sleep(0.1)
-    try:
-        yield
-    finally:
-        if fd is not None:
-            os.close(fd)
-            lock.unlink()
-
-
-EDGE_LOCK_WAIT = 300  # seconds

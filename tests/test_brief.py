@@ -563,7 +563,6 @@ NEEDS_EDGE = pytest.mark.skipif(
 
 @NEEDS_EDGE
 @pytest.mark.slow
-@pytest.mark.edge
 def test_the_brief_prints_to_one_page_with_edge(bfx):
     _stuff(bfx)
     run_rebuild(bfx.ctx, bfx.cfg)
@@ -595,7 +594,6 @@ def _long_doses(fx, n=12):
 
 @NEEDS_EDGE
 @pytest.mark.slow
-@pytest.mark.edge
 def test_long_doses_wrap_and_the_brief_stays_one_page_with_edge(bfx):
     _stuff(bfx)
     _long_doses(bfx)
@@ -619,7 +617,6 @@ def test_only_a_medications_name_and_dose_and_a_labs_flag_wrap(bfx):
 
 @NEEDS_EDGE
 @pytest.mark.slow
-@pytest.mark.edge
 def test_the_computed_marker_prints_whole_on_one_page_with_edge(bfx):
     _stuff(bfx)
     _verified(bfx, "e000000000000002", lab_results=[_lab("Aaa computed", 500, 30, 400), _lab("Aaa printed", 500, 30, 400, flag="Critical-High")])
