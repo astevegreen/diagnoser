@@ -440,7 +440,6 @@ def record(cache_db: Path, root: Path, issue_id: str, output: dict, profile: str
     from diagnoser import trends
 
     now = (now or datetime.now(timezone.utc)).replace(microsecond=0)
-    today = now.astimezone().date().isoformat()
     conn = trends.open_cache(cache_db)
     if conn is None:
         raise UserError("there is no cache yet; run `uv run diagnoser rebuild` first")
@@ -448,21 +447,31 @@ def record(cache_db: Path, root: Path, issue_id: str, output: dict, profile: str
     try:
         pid, token = evidence.find_issue(conn, issue_id, profile)
         evidence.check_current(conn, root, pid, token)
-        evidence.check_gates(root, token, issue_id, today)
-        bundle = evidence.build(conn, root, pid, token, issue_id, _as_of(output, today))
-        if output.get("context_hash") != bundle["context_hash"]:
-            raise _refuse("`context_hash` isn't the records' as they are now; run `context` again and work from that")
-        searches = literature.searches(root, token, issue_id, bundle["context_hash"])
-        given = literature.owner_papers(root, token).get(issue_id, [])
-        papers = {p: "search" for s in searches for p in s["pmids"]} | {p: "owner" for p in given}
-        hypotheses = validate(output, bundle, conn, pid, papers)
+        evidence.check_gates(root, token, issue_id, now.astimezone().date().isoformat())
+        run = make_run(conn, root, pid, token, issue_id, output, now)
     finally:
         conn.close()
+    write_run(root, run)
+    return run, _insert(cache_db, pid, run)
+
+
+def make_run(conn: sqlite3.Connection, root: Path, profile_id: int, profile: str, issue_id: str, output: dict, now: datetime) -> dict:
+    """The run for this output, checked against the records as of `now`. No gate runs here: `record` runs them
+    first, and `serve --fixtures` builds its demo run with this on a fixed day (fixtures_differential.py)."""
+    now = now.replace(microsecond=0)
+    today = now.astimezone().date().isoformat()
+    bundle = evidence.build(conn, root, profile_id, profile, issue_id, _as_of(output, today))
+    if output.get("context_hash") != bundle["context_hash"]:
+        raise _refuse("`context_hash` isn't the records' as they are now; run `context` again and work from that")
+    searches = literature.searches(root, profile, issue_id, bundle["context_hash"])
+    given = literature.owner_papers(root, profile).get(issue_id, [])
+    papers = {p: "search" for s in searches for p in s["pmids"]} | {p: "owner" for p in given}
+    hypotheses = validate(output, bundle, conn, profile_id, papers)
     scrub = for_agents(root)
     if any(scrub.survivors(text) for text in _strings(output)):
         raise _refuse("it holds a name or an identifier; leave it out")
     run = {
-        "version": dx.VERSION, "run_id": f"{now.astimezone(timezone.utc):%Y%m%dT%H%M%SZ}-{secrets.token_hex(3)}", "profile": token,
+        "version": dx.VERSION, "run_id": f"{now.astimezone(timezone.utc):%Y%m%dT%H%M%SZ}-{secrets.token_hex(3)}", "profile": profile,
         "issue_id": issue_id, "ts": now.astimezone(timezone.utc).isoformat().replace("+00:00", "Z"), "model": output["model"].strip(),
         "prompt_version": output["prompt_version"].strip(), "context_hash": bundle["context_hash"], "context": bundle, "output": output,
         "validation": {"passed": True, "regimen_items_reviewed": len(bundle["medications"]),
@@ -470,11 +479,16 @@ def record(cache_db: Path, root: Path, issue_id: str, output: dict, profile: str
         "hypotheses": hypotheses,
         "searches": searches, "owner_papers": given,
     }
-    dx.check_run(token, run["run_id"], run)  # what rebuild will check
-    path = root / dx.FOLDER / token / f"{run['run_id']}.json"
+    dx.check_run(profile, run["run_id"], run)  # what rebuild will check
+    return run
+
+
+def write_run(root: Path, run: dict) -> Path:
+    """Write the run file, atomically."""
+    path = root / dx.FOLDER / run["profile"] / f"{run['run_id']}.json"
     path.parent.mkdir(parents=True, exist_ok=True)
     atomic_write_text(path, json.dumps(run, indent=2, sort_keys=True, ensure_ascii=False) + "\n")
-    return run, _insert(cache_db, pid, run)
+    return path
 
 
 def _insert(cache_db: Path, profile_id: int, run: dict) -> bool:
