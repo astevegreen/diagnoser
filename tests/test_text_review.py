@@ -120,7 +120,7 @@ def test_self_text_marked_in_doc_query_context_trends_and_brief(staged_text):
     review.verify(root, "pa", doc_id, {"authored_by": "self", "lab-0-collected_at": "2026-09-15"}, "desktop")
     events.append(root, "pa", "desktop", {
         "id": "ev-0000000000000001", "ts": "2026-01-01T00:00:00Z",
-        "kind": "issue_reported", "issue_id": "is-00000001", "issue": "Left heel pain",
+        "kind": "issue_reported", "issue_id": "is-00000001", "issue": "Left zindle pain",
     })
     rebuild.run_rebuild(fx.ctx, fx.cfg)
 

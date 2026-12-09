@@ -216,7 +216,7 @@ def _issues(conn: sqlite3.Connection, profile: str, limits: dict[str, int]) -> d
         if checkins:
             got = conn.execute(
                 "SELECT severity_0_10 FROM issue_checkins WHERE profile_id = ? AND issue_id = ? AND severity_0_10 IS NOT NULL "
-                "ORDER BY ts DESC, id DESC LIMIT ?",
+                "ORDER BY COALESCE(local_date, substr(ts, 1, 10)) DESC, ts DESC, id DESC LIMIT ?",  # issues.day_of
                 (pid, r["issue_id"], CHECKINS_SHOWN),
             ).fetchall()
             r["severities"] = [s for (s,) in reversed(got)]

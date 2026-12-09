@@ -8,12 +8,12 @@
 {% set is_day = ov and (ov | is_iso_day) %}
 <div class="form-group">
   <label for="{{ id_prefix }}-title">What is this health issue called? <span aria-hidden="true">*</span></label>
-  <input id="{{ id_prefix }}-title" name="title" size="28" required value="{{ i.title if i else '' }}" placeholder="e.g., Left Achilles tendinitis" aria-describedby="{{ id_prefix }}-title-hint">
+  <input id="{{ id_prefix }}-title" name="title" size="28" required value="{{ i.title if i else '' }}" placeholder="e.g., Recurring joint pain" aria-describedby="{{ id_prefix }}-title-hint">
   <span class="muted hint" id="{{ id_prefix }}-title-hint">Use a short, clear name you will recognize later.</span>
 </div>
 <div class="form-group">
   <label for="{{ id_prefix }}-body_site">Where in your body?</label>
-  <input id="{{ id_prefix }}-body_site" name="body_site" size="18" value="{{ (i.body_site or '') if i else '' }}" placeholder="e.g., left heel, lower back" aria-describedby="{{ id_prefix }}-body_site-hint">
+  <input id="{{ id_prefix }}-body_site" name="body_site" size="18" value="{{ (i.body_site or '') if i else '' }}" placeholder="e.g., left knee, lower back" aria-describedby="{{ id_prefix }}-body_site-hint">
   <span class="muted hint" id="{{ id_prefix }}-body_site-hint">Optional side and location.</span>
 </div>
 <div class="form-group">
@@ -92,7 +92,7 @@
   {% set i = a.issue %}
   <details{% if loop.first %} open{% endif %}>
     <summary><strong>{{ i.title }}</strong>{% if i.body_site %}, {{ i.body_site }}{% endif %}
-      <span class="muted">since {{ i.onset or "onset unknown" }}; {{ a.checkins }} check-in{{ '' if a.checkins == 1 else 's' }}{% if a.last %}, last {{ a.last.ts[:10] }}{% if a.last.severity_0_10 is not none %} (severity {{ a.last.severity_0_10 }}){% endif %}{% endif %}</span></summary>
+      <span class="muted">since {{ i.onset or "onset unknown" }}; {{ a.checkins }} check-in{{ '' if a.checkins == 1 else 's' }}{% if a.last %}, last {{ a.last_day }}{% if a.last.severity_0_10 is not none %} (severity {{ a.last.severity_0_10 }}){% endif %}{% endif %}</span></summary>
     <p><a href="/trends/{{ profile }}/issue/{{ i.issue_id }}.html" target="_blank" rel="noopener">Timeline chart</a> <span class="muted">severity, training load, medications, and markers for labs and imaging</span></p>
     <form id="checkin-{{ i.issue_id }}" method="post" action="/issues/{{ profile }}">
       <input type="hidden" name="action" value="checkin"><input type="hidden" name="issue_id" value="{{ i.issue_id }}">

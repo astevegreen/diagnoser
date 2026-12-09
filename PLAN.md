@@ -597,7 +597,7 @@ A live SQLite file in a synced folder risks torn writes and conflict copies. So 
     - the machine names;
     - data files;
     - any export-ignored file in the archive.
-  - **For review:** health terms from the owner's own database (issue titles, condition labels, regimen items, allergens).
+  - **For review:** health terms from the owner's own database (issue titles, condition labels, regimen items, allergens, and the labels of suspected and ruled-out conditions: `hypotheses.label`, `exclusions.match_label`).
   - **History:** it lists personal files that exist in git history.
 
   It prints only counts and commit hashes; the details are on the page.

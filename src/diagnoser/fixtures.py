@@ -304,7 +304,7 @@ def fhir_bundle() -> dict:
         {
             "resourceType": "Condition",
             "id": "cond-1",
-            "code": {"coding": [{"system": "http://hl7.org/fhir/sid/icd-10-cm", "code": "M76.60"}], "text": "Achilles tendinitis"},
+            "code": {"coding": [{"system": "http://hl7.org/fhir/sid/icd-10-cm", "code": "K99.60"}], "text": "Zindlewort syndrome"},
             "subject": {"reference": "Patient/pat-1"},
             "onsetDateTime": "2025-02",
         },

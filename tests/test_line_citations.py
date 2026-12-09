@@ -279,7 +279,7 @@ def _with_line_rows(fx):
     v = json.loads(path.read_text(encoding="utf-8"))
     v |= {"allergies": [{"substance": "penicillin", "basis": "clinician", "line": 20, "line_end": 21}],
           "conditions": [{"label": "Synthetic condition", "line": 22}],
-          "imaging_studies": [{"modality": "US", "region": "ankle", "line": 23}]}
+          "imaging_studies": [{"modality": "US", "region": "zindle", "line": 23}]}
     path.write_text(json.dumps(v), encoding="utf-8")
     run_rebuild(fx.ctx, fx.cfg)
     return doc_id

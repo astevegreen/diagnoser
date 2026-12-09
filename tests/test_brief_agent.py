@@ -47,7 +47,7 @@ def leaky(bfx):
 
     conn = sqlite3.connect(bfx.ctx.cache_db)
     conn.execute("INSERT INTO issues (issue_id, profile_id, title, body_site, onset, status, source) "
-                 "VALUES ('is-1', 1, ?, 'left heel', '2025-01-10', 'active', 'page')", (f"Heel pain, {OWNER}, born {BORN}",))
+                 "VALUES ('is-1', 1, ?, 'left zindle', '2025-01-10', 'active', 'page')", (f"Zindle pain, {OWNER}, born {BORN}",))
     conn.commit()
     conn.close()
     return bfx
@@ -86,7 +86,7 @@ def test_show_never_prints_what_render_puts_in_the_pdf(leaky, run, monkeypatch):
         assert code == 0, err
         _no_leak(leaky, out + err)
         s = json.loads(out)["sections"]
-        assert s["issues"]["rows"][0]["title"].startswith("Heel pain, [redacted]")
+        assert s["issues"]["rows"][0]["title"].startswith("Zindle pain, [redacted]")
         assert s["labs"]["rows"] and s["allergies"]["rows"] and s["open_loops"]["rows"]
         labs = {r["name"]: r["value"] for r in s["labs"]["rows"]}
         assert labs["LDL cholesterol"] == "112" and labs["Enzyme [redacted]"] == "500"  # values stay

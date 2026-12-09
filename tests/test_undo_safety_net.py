@@ -102,12 +102,12 @@ def test_the_dismissed_banner_offers_undo_and_the_list_offers_restore(fx):
 # ---- check-ins ----------------------------------------------------------------------------
 
 
-def _issue(c, title="Left heel pain"):
+def _issue(c, title="Left zindle pain"):
     r = c.post("/issues/pa", data={"action": "create", "title": title}, headers=POST)
     assert "msg=issue_created" in r.headers["location"]
 
 
-def _issue_id(fx, title="Left heel pain"):
+def _issue_id(fx, title="Left zindle pain"):
     return next(i["issue_id"] for i in issues.load(fx.data_root, "pa").issues.values() if i["title"] == title)
 
 
@@ -228,7 +228,7 @@ def _phone_checkin(fx, title):
 
 
 def test_a_waiting_checkin_can_be_removed_and_brought_back(fx):
-    ev_id = _phone_checkin(fx, "Right ankle")
+    ev_id = _phone_checkin(fx, "Right zindle")
     assert [x["event_id"] for x in issues.load(fx.data_root, "pa").unmatched] == [ev_id]
     issues.act(fx.data_root, "pa", {"action": "remove_checkin", "checkin_id": ev_id}, "desktop")
     assert issues.load(fx.data_root, "pa").unmatched == []
@@ -237,23 +237,23 @@ def test_a_waiting_checkin_can_be_removed_and_brought_back(fx):
 
 
 def test_a_waiting_checkin_restored_after_its_title_was_taken_joins_the_issue(fx):
-    ev_id = _phone_checkin(fx, "Right ankle")
+    ev_id = _phone_checkin(fx, "Right zindle")
     issues.act(fx.data_root, "pa", {"action": "remove_checkin", "checkin_id": ev_id}, "desktop")
-    _issue(_client(fx), "Right ankle")
+    _issue(_client(fx), "Right zindle")
     issues.act(fx.data_root, "pa", {"action": "restore_checkin", "checkin_id": ev_id}, "desktop")
     book = issues.load(fx.data_root, "pa")
     assert book.unmatched == []
-    assert [(x["event_id"], x["issue_id"]) for x in book.checkins] == [(ev_id, _issue_id(fx, "Right ankle"))]
+    assert [(x["event_id"], x["issue_id"]) for x in book.checkins] == [(ev_id, _issue_id(fx, "Right zindle"))]
 
 
 def test_a_restored_checkin_that_joins_an_issue_moves_its_red_flag_hit_there(fx, monkeypatch):
     monkeypatch.setattr(redflags, "RULES", (redflags.Rule("r1", frozenset({"checkin"}), lambda ctx: True, "b"),))
-    ev_id = _phone_checkin(fx, "Right ankle")
+    ev_id = _phone_checkin(fx, "Right zindle")
     assert [(h["event_id"], h["issue_id"]) for h in issues.load(fx.data_root, "pa").hits] == [(ev_id, None)]
     issues.act(fx.data_root, "pa", {"action": "remove_checkin", "checkin_id": ev_id}, "desktop")
-    _issue(_client(fx), "Right ankle")
+    _issue(_client(fx), "Right zindle")
     issues.act(fx.data_root, "pa", {"action": "restore_checkin", "checkin_id": ev_id}, "desktop")
-    iid = _issue_id(fx, "Right ankle")
+    iid = _issue_id(fx, "Right zindle")
     assert [(h["event_id"], h["issue_id"]) for h in issues.load(fx.data_root, "pa").hits] == [(ev_id, iid)]
 
 
