@@ -4,6 +4,7 @@ import json
 import socket
 import sqlite3
 from contextlib import closing
+from datetime import date, timedelta
 
 import pytest
 from conftest import confirm_settings
@@ -49,9 +50,10 @@ def test_every_active_item_and_every_one_in_the_window_is_in(dx):
     assert b["medications"][1]["periods"][0]["stop_reason"] == "Finished"
 
 
-@pytest.mark.parametrize("onset,names", [("", {"Fakeprofen", "Oldmycin", "Ancientol"}), ("2002", {"Fakeprofen", "Oldmycin", "Ancientol"}),
-                                         ("2003-06", {"Fakeprofen", "Oldmycin"})])
-def test_a_vague_onset_errs_towards_including(dx, onset, names):
+@pytest.mark.parametrize("onset,names", [("", {"Fakeprofen", "Oldmycin", "Ancientol"}), ("2002", {"Fakeprofen", "Ancientol"}),
+                                         ("2003-01", {"Fakeprofen", "Ancientol"}), ("2003-06", {"Fakeprofen"})])
+def test_a_vague_onset_counts_from_its_first_day_to_its_last(dx, onset, names):
+    """Oldmycin ended long after these onsets and isn't active, so only an unknown onset takes it."""
     put(dx, issues.UPDATED, stamp(1, 6), issue_id=ISSUE, onset=onset)
     rebuild(dx)
     assert {i["name"] for i in bundle(dx)["medications"]} == names
@@ -63,13 +65,51 @@ def test_an_item_added_but_not_started_is_in(dx):
     assert [i["not_started"] for i in bundle(dx)["medications"]] == [False, False, True]
 
 
-@pytest.mark.parametrize("start,stop", [(ago(-1), None), (ago(-400), None), (ago(50), ago(20))])
-def test_an_item_dated_ahead_or_started_after_the_onset_is_in(dx, start, stop):
+@pytest.mark.parametrize("start,stop", [(ago(-1), None), (ago(-400), None), (ago(50), None)])
+def test_an_item_active_now_is_in_even_when_dated_ahead_or_started_after_the_onset(dx, start, stop):
     add_item(dx, "it-000000a4", "Newfakol", start, stop, prescriber="Dr Unlisted Person")
     rebuild(dx)
     b = bundle(dx)
-    assert [i["name"] for i in b["medications"]] == ["Fakeprofen", "Oldmycin", "Newfakol"]
+    assert [(i["name"], i["active"]) for i in b["medications"]] == [("Fakeprofen", True), ("Oldmycin", False), ("Newfakol", True)]
     assert "Unlisted" not in json.dumps(b)
+
+
+# The scenario's onset is ago(100): the window runs from a year before it through it.
+FIRST = regimen.year_before(ago(100))
+
+
+def _days_from(day: str, n: int) -> str:
+    return (date.fromisoformat(day) + timedelta(days=n)).isoformat()
+
+
+@pytest.mark.parametrize("start,stop,inside", [
+    (ago(800), FIRST, True),                     # stopped on the window's first day
+    (ago(800), _days_from(FIRST, -1), False),    # stopped the day before it
+    (ago(100), ago(20), True),                   # started on the onset day, stopped since
+    (ago(99), ago(20), False),                   # started the day after the onset, stopped since
+    (ago(800), ago(700), False),                 # over long before the window
+    (ago(30), ago(-30), True),                   # active today
+    (ago(30), TODAY, False),                     # began after the onset and stopped today: not active now
+])
+def test_the_medication_window_is_a_year_before_the_onset_through_it_plus_what_is_active(dx, start, stop, inside):
+    add_item(dx, "it-000000a4", "Newfakol", start, stop)
+    rebuild(dx)
+    b = bundle(dx)
+    assert ("Newfakol" in [i["name"] for i in b["medications"]]) is inside
+    assert (b["medications_from"], b["medications_through"]) == (FIRST, ago(100))
+
+
+@pytest.mark.parametrize("start,changed,inside", [(ago(800), FIRST, True), (ago(99), ago(60), False)])
+def test_a_dose_change_counts_only_inside_the_window(dx, start, changed, inside):
+    """Changed on the window's first day: in. Started and changed after the onset, stopped since: out."""
+    add_item(dx, "it-000000a4", "Newfakol", start)
+    put(dx, regimen.CHANGED, stamp(3, 2), item_id="it-000000a4", date=changed, precision="day", dose_amount=2)
+    put(dx, regimen.STOPPED, stamp(3, 3), item_id="it-000000a4", date=ago(20), precision="day", stop_reason="Finished")
+    rebuild(dx)
+    items = {i["name"]: i for i in bundle(dx)["medications"]}
+    assert ("Newfakol" in items) is inside
+    if inside:
+        assert [p.get("dose_amount") for p in items["Newfakol"]["periods"]] == [1, 2]
 
 
 def _record_rows(conn, pid, tag):
