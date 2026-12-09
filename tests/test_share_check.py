@@ -223,7 +223,7 @@ def test_health_terms_from_the_cache_are_listed_for_review(share):
 
 
 @pytest.mark.parametrize(("table", "column", "label"), [
-    ("hypotheses", "label", "Suspected zindlewort syndrome"),  # a suspected condition
+    ("hypotheses", "label", "Suspected plorvish syndrome"),  # a suspected condition
     ("exclusions", "match_label", "Ruled-out quorvane palsy"),  # a ruled-out one
 ])
 def test_differential_labels_are_listed_for_review(share, table, column, label):

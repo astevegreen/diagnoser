@@ -255,7 +255,7 @@ def test_a_broader_code_does_not_hide_the_same_label(dx):
     refused(dx, submission(bundle(dx), icd10="K99"), "was ruled out")
 
 
-@pytest.mark.parametrize("change", [{"icd10": "ICD-10: K99.6"}, {"icd10": "K97.0, K99.6"}, {"icd10": "\041a99.6"}, {"icd10": "M"}, {"icd10": "k99.6"},
+@pytest.mark.parametrize("change", [{"icd10": "ICD-10: K99.6"}, {"icd10": "K97.0, K99.6"}, {"icd10": "К99.6"}, {"icd10": "M"}, {"icd10": "k99.6"},
                                     {"rxcui": "RxCUI 77"}, {"rxcui": "077"}, {"rxcui": "\u0667\u0667"}, {"rxcui": 77}])
 def test_a_code_in_another_form_is_refused(dx, change):
     refused(dx, submission(bundle(dx), **change), "icd10|rxcui")
