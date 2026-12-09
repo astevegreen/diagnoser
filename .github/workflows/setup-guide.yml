@@ -119,6 +119,8 @@ jobs:
             if ($proc.ExitCode -ne 0) { throw "serve exited with $($proc.ExitCode)" }
           } finally {
             if (-not $proc.HasExited) { Stop-Process -Id $proc.Id -Force }
+            # uv is only the launcher: if the server outlived Stop, end it by the PID in its lock file too.
+            if (Test-Path $lock) { Stop-Process -Id (Get-Content $lock -Raw | ConvertFrom-Json).pid -Force -ErrorAction SilentlyContinue }
             Get-Content $out, $err -ErrorAction SilentlyContinue
           }
 
@@ -182,18 +184,25 @@ jobs:
           uv run diagnoser guard --apply
           if ($LASTEXITCODE -ne 0) { throw "guard --apply exited $LASTEXITCODE" }
 
-      # Guide step 7.1. The code sets the exit code (doctor.format_report): 0 with no `fail`, 1 with any. A fresh machine
-      # with no Antigravity has two `fail` lines the guide calls expected (the Antigravity global hook and CLI rules), so exit 1 passes only when
-      # those are the only `fail` lines; any other exit code, or any other `fail`, is a real problem. Warnings are expected.
+      # Guide step 7.1. The code sets the exit code (doctor.format_report): 0 with no `fail`, 1 with any. But cli.main also
+      # returns 1 for a crash, printing only "internal error" and no report. So exit 1 passes only with a whole report:
+      # the header, a summary line, and a failure count equal to the `fail` lines the guide calls expected. A fresh
+      # machine with no Antigravity has one (the Antigravity global hook); warnings are expected.
       - name: Doctor (guide step 7.1)
         run: |
           $text = (uv run diagnoser doctor 2>&1 | Out-String)
           $code = $LASTEXITCODE
           Write-Host $text
           if ($code -notin 0, 1) { throw "doctor exited $code" }
-          if ($text -match 'Traceback') { throw 'doctor printed a traceback' }
-          $fails = @($text -split "`r?`n" | Where-Object { $_ -match '^\s*\[fail\]' -and $_ -notmatch 'Antigravity (global hook|CLI rules)' })
-          if ($fails.Count -gt 0) { throw "unexpected doctor failure(s):`n$($fails -join "`n")" }
+          if ($text -match 'internal error|Traceback') { throw 'doctor crashed' }
+          if ($text -notmatch '(?m)^Diagnoser doctor\s*$') { throw 'doctor printed no report header' }
+          $summary = [regex]::Match($text, '(?m)^(\d+) failure\(s\), (\d+) warning\(s\)\.')
+          if (-not $summary.Success) { throw 'doctor printed no summary line' }
+          $failLines = @($text -split "`r?`n" | Where-Object { $_ -match '^\s*\[fail\]' })
+          $unexpected = @($failLines | Where-Object { $_ -notmatch 'Antigravity global hook' })
+          if ($unexpected.Count -gt 0) { throw "unexpected doctor failure(s):`n$($unexpected -join "`n")" }
+          if ([int]$summary.Groups[1].Value -ne $failLines.Count) { throw "summary says $($summary.Groups[1].Value) failure(s), report lists $($failLines.Count)" }
+          if (($code -eq 1) -and ($failLines.Count -eq 0)) { throw 'doctor exited 1 with no failure listed' }
           # The runner ends a pwsh step with the last native exit code, so clear the expected 1.
           $global:LASTEXITCODE = 0
 
