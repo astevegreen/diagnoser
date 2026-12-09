@@ -152,6 +152,13 @@ def test_medications_save_auto_rebuilds_cache_and_pops_banner(fx):
     assert "Database refreshed." not in c.get("/medications?profile=pa").text
 
 
+def test_medications_page_opens_at_the_top(fx):
+    """No autofocus: it scrolled every visit down past the current list to the add form (Alt+N still reaches it)."""
+    _, c = _client(fx)
+    page = c.get("/medications?profile=pa").text
+    assert "autofocus" not in page and 'id="add-name"' in page and 'accesskey="n"' in page
+
+
 def test_issues_save_auto_rebuilds_on_change_and_skips_on_unchanged(fx, monkeypatch):
     if fx.ctx.cache_db.exists():
         fx.ctx.cache_db.unlink()

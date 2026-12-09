@@ -356,7 +356,8 @@ a.secondary-link { display: inline-block; padding: 6px 4px; }
 /* Pages, figures and wide content never push the page sideways. */
 img, svg, video, canvas { max-width: 100%; }
 img { height: auto; }
-td, th { overflow-wrap: anywhere; }
+/* break-word, not anywhere: anywhere lets a column shrink below its longest word ("Activitie s"). */
+td, th { overflow-wrap: break-word; }
 td code, li code, p code { overflow-wrap: anywhere; }
 pre.numbered { overflow-x: auto; white-space: pre; }
 details.review-list > summary { font-weight: 600; }
