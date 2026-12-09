@@ -12,7 +12,9 @@ with `a` canonical. This module is the page's side:
   joined. The next or previous day still counts when one side's time is in
   UTC and could be that day locally (a profile set to UTC, or a bundle
   imported before the zones): an evening draw west of UTC then carries the
-  next day's date. A pair the owner
+  next day's date. A zone at UTC+0 in winter (Europe/London) writes `+00:00`
+  too, so its rows get these offers as well; they are only offers, never
+  joined without the owner. A pair the owner
   kept apart is listed whatever its days, so it can be joined again.
 - **Writing:** "these are separate" and "these are the same, keep this one"
   append `dedup_override` events. Each row is named by its document and row

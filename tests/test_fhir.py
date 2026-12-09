@@ -181,6 +181,21 @@ def test_cli_import_prints_counts_only(fx, run):
         assert s.lower() not in (out + err).lower()
 
 
+def test_cli_import_uses_the_profiles_zone_from_machine_toml(fx, run):
+    cfg = fx.ctx.load()
+    cfg.time_zones = {"pa": "Asia/Tokyo"}  # far from this machine and CI, so a dropped setting shows
+    fx.ctx.machine_toml.write_text(cfg.to_toml(), encoding="utf-8")
+    bundle = fhir_bundle()
+    for e in bundle["entry"]:
+        if e["resource"]["resourceType"] == "Observation":
+            e["resource"]["effectiveDateTime"] = "2025-01-16T13:00:00Z"  # 22:00 in Tokyo
+    (fx.data_root / "inbox" / "evening.json").write_text(json.dumps(bundle), encoding="utf-8")
+    code, out, err = run(fx.ctx, "import")
+    assert code == 0, err
+    (doc,) = (d for d in _verified(fx) if d["source_kind"] == "fhir")
+    assert {r["collected_at"] for r in doc["lab_results"]} == {"2025-01-16T22:00:00+09:00"}
+
+
 # ---- the scrubber ---------------------------------------------------------------
 
 
