@@ -162,10 +162,22 @@ def test_a_hostile_printed_name_stays_inert(conn):
     assert alone not in trends.chart_csp(html)
 
 
+def test_a_printed_name_with_markup_is_drawn_as_typed():
+    """Plotly reads a few tags in titles, legends and hover text, links among them: a document's name is escaped first."""
+    link = '<a href="https://example.invalid/">x</a>'
+    rows = [_hostile_rows()[0] | {"analyte_raw": link, "unit_std": "<b>%</b>"}]
+    html = trends.chart_html(A1C, rows)
+    assert len(trends.script_hashes(html)) == 2
+    assert "\\u003ca href" not in html and "\\u003cb\\u003e" not in html  # no tag reaches the figure JSON...
+    figure = html.replace("\\u0026", "&")  # whether Plotly also escapes `&` depends on its version
+    assert '"name":"&lt;a href' in figure and '"text":"&lt;a href' in figure and '"text":"&lt;b&gt;%' in figure  # ...only its text
+
+
 def test_a_chart_whose_json_escaping_failed_is_refused(monkeypatch):
     import plotly.io._json as pjson
 
     monkeypatch.setattr(pjson, "_safe", lambda s, _swap: s)  # as if Plotly stopped escaping `<`, `>` and `/`
+    monkeypatch.setattr(trends, "plain", lambda s: s)  # and the printed name went in unescaped
     html = trends.chart_html(A1C, _hostile_rows())
     assert "<script>alert(1)</script>" in html  # the injected script is really there...
     with pytest.raises(ValueError):

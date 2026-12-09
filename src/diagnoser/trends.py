@@ -203,6 +203,7 @@ def chart_html(loinc: str, rows: list[sqlite3.Row], periods: list[dict] = ()) ->
     from plotly.subplots import make_subplots
 
     name, unit = _name(rows), rows[-1]["unit_std"] or ""
+    shown, shown_unit = plain(name), plain(unit)  # a printed name is the document's text: Plotly would read tags in it
     days = [r["day"] for r in rows]
     symbols = {"<": "triangle-down", "<=": "triangle-down", ">": "triangle-up", ">=": "triangle-up"}
     strip = bool(periods)
@@ -229,26 +230,26 @@ def chart_html(loinc: str, rows: list[sqlite3.Row], periods: list[dict] = ()) ->
 
     def _point_text(r) -> str:
         tail = " · your note" if _is_self(r) else ""
-        return f"{_shown(r['comparator'], r['value_std'])} {unit} · {r['source_kind']} · {r['doc_id']}{tail}"
+        return f"{_shown(r['comparator'], r['value_std'])} {shown_unit} · {r['source_kind']} · {r['doc_id']}{tail}"
 
     fig.add_trace(go.Scatter(
-        x=days, y=[r["value_std"] for r in rows], name=name, mode="lines+markers",
+        x=days, y=[r["value_std"] for r in rows], name=shown, mode="lines+markers",
         marker={"size": 9, "symbol": [_marker_symbol(r) for r in rows]},
         text=[_point_text(r) for r in rows],
         hovertemplate="%{x}<br>%{text}<extra></extra>",
     ), **on_chart)
     fig.update_layout(
-        title=f"{name} ({unit}) · LOINC {loinc}",
+        title=f"{shown} ({shown_unit}) · LOINC {loinc}",
         template="plotly_white", hovermode="closest", margin={"l": 60, "r": 20, "t": 60, "b": 50},
         legend={"orientation": "h", "y": -0.2}, paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)",
     )
     if strip:
         _add_strip(fig, loinc, list(periods), min(days), max(days))
-        fig.update_yaxes(title_text=unit, row=1, col=1)
+        fig.update_yaxes(title_text=shown_unit, row=1, col=1)
         fig.update_yaxes(type="category", autorange="reversed", row=2, col=1)
         fig.update_xaxes(title_text="collection day", row=2, col=1)
     else:
-        fig.update_layout(xaxis_title="collection day", yaxis_title=unit)
+        fig.update_layout(xaxis_title="collection day", yaxis_title=shown_unit)
     return page_html(fig, name)
 
 

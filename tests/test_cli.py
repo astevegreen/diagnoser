@@ -24,6 +24,16 @@ def _all_options(parser):
                 yield from _all_options(sub)
 
 
+def _all_choices(parser):
+    """The fixed words a positional takes (`map propose`, `source headers`, `brief show`), in every subcommand."""
+    for action in parser._actions:
+        if isinstance(action, argparse._SubParsersAction):
+            for sub in action.choices.values():
+                yield from _all_choices(sub)
+        elif not action.option_strings and action.choices:
+            yield from (str(c) for c in action.choices)
+
+
 def test_subcommands_are_exactly_the_allowlist():
     assert subcommands() == set(ALLOWLIST)
 
@@ -34,6 +44,14 @@ def test_no_owner_only_actions_in_names_or_flags():
     for word in FORBIDDEN:
         assert not any(word == n or word in n.split("-") for n in names), word
         assert not any(word == f or word in f.split("-") for f in flags), word
+
+
+def test_no_owner_only_actions_in_a_subcommands_own_actions():
+    """A second word such as `map confirm` would be an owner-only action as surely as a subcommand of that name."""
+    choices = set(_all_choices(build_parser()))
+    assert {"propose", "headers", "render", "show", "questions"} <= choices  # the walk reaches every subcommand
+    for word in FORBIDDEN:
+        assert not any(word == c or word in c.split("-") for c in choices), word
 
 
 def test_brief_actions_are_only_render_show_and_questions():
