@@ -103,14 +103,116 @@ def load_map(root: Path) -> dict[str, str]:
 
 # ---- the unit table ---------------------------------------------------------------
 # One standard unit per LOINC code, and the factor from each unit it is printed in
-# (value_std = value * factor). Only the tests the synthetic fixtures carry; real
-# entries are added with the owner's map, one test at a time.
+# (value_std = value * factor), keyed by `unit_key`. Unit conversions only: no
+# reference ranges, no flags.
+#
+# Codes: the serum/plasma (or whole-blood, for the CBC) code US labs report, checked
+# against the LOINC table (NLM Clinical Tables LOINC search, Dec 2026). As for LDL, one
+# entry per mass code: a result printed in molar units converts into it, rather than a
+# second entry for the separate molar code.
+# Standard unit: the conventional US unit. Factors: from molar mass (IUPAC atomic
+# weights), the molar mass named beside each entry; they agree with the published
+# SI conversion table (Young DS, "Implementation of SI units for clinical laboratory
+# data", Ann Intern Med 1987;106:114-129, as reprinted in the AMA Manual of Style),
+# which tests/test_normalize.py checks entry by entry.
+
+_PER_UL_THOUSANDS = {  # 10^3/uL = 10^9/L; cells/uL is a thousandth of it
+    **dict.fromkeys(("10^3/ul", "10*3/ul", "x10^3/ul", "x10*3/ul", "x10e3/ul", "10e3/ul", "x10(3)/ul", "k/ul", "k/mcl", "thou/ul", "thousand/ul"), 1.0),
+    **dict.fromkeys(("10^9/l", "10*9/l", "x10^9/l", "x10*9/l", "x10e9/l", "10e9/l", "giga/l"), 1.0),
+    **dict.fromkeys(("/ul", "cells/ul", "/mcl", "cells/mcl"), 0.001),
+}
+_PER_UL_MILLIONS = {  # 10^6/uL = 10^12/L
+    **dict.fromkeys(("10^6/ul", "10*6/ul", "x10^6/ul", "x10*6/ul", "x10e6/ul", "10e6/ul", "x10(6)/ul", "m/ul", "m/mcl", "mil/ul", "million/ul"), 1.0),
+    **dict.fromkeys(("10^12/l", "10*12/l", "x10^12/l", "x10*12/l", "x10e12/l", "10e12/l", "tera/l"), 1.0),
+}
+_PERCENT = {"%": 1.0}
+_G_DL = {"g/dl": 1.0, "g/l": 0.1}
+_ENZYME = {"u/l": 1.0, "iu/l": 1.0, "ukat/l": 60.0}  # 1 ukat = 1 umol/s = 60 umol/min = 60 U
+_MMOL_L = {"mmol/l": 1.0, "meq/l": 1.0}  # monovalent ions: 1 mEq = 1 mmol
+_CHOLESTEROL = {"mg/dl": 1.0, "mmol/l": 38.67}  # cholesterol 386.65 g/mol (Young: mg/dL x 0.02586 = mmol/L)
+_EGFR = dict.fromkeys(("ml/min/1.73m2", "ml/min/1.73m^2", "ml/min/1.73m²", "ml/min/{1.73_m2}", "ml/min/1.73sqm"), 1.0)
+_ESR = {"mm/h": 1.0, "mm/hr": 1.0}
 
 UNITS: dict[str, tuple[str, dict[str, float]]] = {
+    # The fixtures' four.
     "4548-4": ("%", {"%": 1.0}),  # hemoglobin A1c (NGSP); mmol/mol is affine, not a factor
-    "13457-7": ("mg/dL", {"mg/dl": 1.0, "mmol/l": 38.67}),  # LDL cholesterol
+    "13457-7": ("mg/dL", _CHOLESTEROL),  # LDL cholesterol, calculated
     "3016-3": ("mIU/L", {"miu/l": 1.0, "uiu/ml": 1.0, "mu/l": 1.0}),  # TSH
     "1988-5": ("mg/L", {"mg/l": 1.0, "mg/dl": 10.0}),  # C reactive protein
+    # CBC (whole blood, automated count).
+    "6690-2": ("10^3/uL", _PER_UL_THOUSANDS),  # WBC
+    "789-8": ("10^6/uL", _PER_UL_MILLIONS),  # RBC
+    "718-7": ("g/dL", {**_G_DL, "mmol/l": 1.6114}),  # hemoglobin; per Hb monomer, 16114.5 g/mol (Young: g/dL x 0.6206 = mmol/L)
+    "4544-3": ("%", {"%": 1.0, "l/l": 100.0}),  # hematocrit
+    "787-2": ("fL", {"fl": 1.0, "um3": 1.0}),  # MCV
+    "785-6": ("pg", {"pg": 1.0, "fmol": 16.1145}),  # MCH; per Hb monomer, 16114.5 g/mol
+    "786-4": ("g/dL", {**_G_DL, "mmol/l": 1.6114}),  # MCHC; per Hb monomer
+    "788-0": ("%", _PERCENT),  # RDW (CV); RDW-SD in fL has no current code of its own and stays for review
+    "777-3": ("10^3/uL", _PER_UL_THOUSANDS),  # platelets
+    "751-8": ("10^3/uL", _PER_UL_THOUSANDS),  # neutrophils, absolute
+    "731-0": ("10^3/uL", _PER_UL_THOUSANDS),  # lymphocytes, absolute
+    "742-7": ("10^3/uL", _PER_UL_THOUSANDS),  # monocytes, absolute
+    "711-2": ("10^3/uL", _PER_UL_THOUSANDS),  # eosinophils, absolute
+    "704-7": ("10^3/uL", _PER_UL_THOUSANDS),  # basophils, absolute
+    "770-8": ("%", _PERCENT),  # neutrophils, % of leukocytes
+    "736-9": ("%", _PERCENT),  # lymphocytes, %
+    "5905-5": ("%", _PERCENT),  # monocytes, %
+    "713-8": ("%", _PERCENT),  # eosinophils, %
+    "706-2": ("%", _PERCENT),  # basophils, %
+    # CMP.
+    "2345-7": ("mg/dL", {"mg/dl": 1.0, "mmol/l": 18.016}),  # glucose, 180.16 g/mol (Young: x 0.05551)
+    "3094-0": ("mg/dL", {"mg/dl": 1.0, "mmol/l": 2.8014}),  # urea nitrogen; mmol/L of urea carries 2 N, 28.014 g/mol (Young: x 0.357)
+    "2160-0": ("mg/dL", {"mg/dl": 1.0, "umol/l": 0.011312, "mmol/l": 11.312}),  # creatinine, 113.12 g/mol (Young: x 88.4)
+    "98979-8": ("mL/min/1.73m2", _EGFR),  # eGFR, CKD-EPI 2021
+    "62238-1": ("mL/min/1.73m2", _EGFR),  # eGFR, CKD-EPI 2009
+    "33914-3": ("mL/min/1.73m2", _EGFR),  # eGFR, MDRD
+    "48642-3": ("mL/min/1.73m2", _EGFR),  # eGFR, MDRD, older race-split code
+    "48643-1": ("mL/min/1.73m2", _EGFR),  # eGFR, MDRD, older race-split code
+    "2951-2": ("mmol/L", _MMOL_L),  # sodium
+    "2823-3": ("mmol/L", _MMOL_L),  # potassium
+    "2075-0": ("mmol/L", _MMOL_L),  # chloride
+    "2028-9": ("mmol/L", _MMOL_L),  # carbon dioxide, total
+    "1963-8": ("mmol/L", _MMOL_L),  # bicarbonate
+    "17861-6": ("mg/dL", {"mg/dl": 1.0, "mmol/l": 4.0078}),  # calcium, 40.078 g/mol (Young: x 0.2495)
+    "2885-2": ("g/dL", _G_DL),  # total protein
+    "1751-7": ("g/dL", _G_DL),  # albumin
+    "10834-0": ("g/dL", _G_DL),  # globulin, calculated
+    "1759-0": ("ratio", {"": 1.0, "ratio": 1.0, "{ratio}": 1.0}),  # albumin/globulin, a mass ratio with no unit
+    "1975-2": ("mg/dL", {"mg/dl": 1.0, "umol/l": 0.058466}),  # bilirubin, total, 584.66 g/mol (Young: x 17.10)
+    "6768-6": ("U/L", _ENZYME),  # alkaline phosphatase
+    "1920-8": ("U/L", _ENZYME),  # AST
+    "1742-6": ("U/L", _ENZYME),  # ALT
+    # Lipid panel (LDL above).
+    "2093-3": ("mg/dL", _CHOLESTEROL),  # cholesterol, total
+    "2085-9": ("mg/dL", _CHOLESTEROL),  # HDL cholesterol
+    "43396-1": ("mg/dL", _CHOLESTEROL),  # non-HDL cholesterol
+    "13458-5": ("mg/dL", _CHOLESTEROL),  # VLDL cholesterol, calculated
+    "18262-6": ("mg/dL", _CHOLESTEROL),  # LDL cholesterol, direct assay
+    "2571-8": ("mg/dL", {"mg/dl": 1.0, "mmol/l": 88.57}),  # triglycerides, as triolein 885.4 g/mol (Young: x 0.01129)
+    # Thyroid. T4 776.87 g/mol, T3 650.98 g/mol.
+    "3024-7": ("ng/dL", {"ng/dl": 1.0, "ng/l": 0.1, "pg/ml": 0.1, "pmol/l": 0.077687}),  # free T4 (Young: x 12.87)
+    "3051-0": ("pg/mL", {"pg/ml": 1.0, "ng/l": 1.0, "pmol/l": 0.65098}),  # free T3 (Young: x 1.536)
+    "3026-2": ("ug/dL", {"ug/dl": 1.0, "ug/l": 0.1, "nmol/l": 0.077687}),  # T4, total (Young: x 12.87)
+    "3053-6": ("ng/dL", {"ng/dl": 1.0, "ng/ml": 100.0, "nmol/l": 65.098}),  # T3, total (Young: x 0.01536)
+    # Iron studies. Iron 55.845 g/mol.
+    "2498-4": ("ug/dL", {"ug/dl": 1.0, "umol/l": 5.5845}),  # iron (Young: x 0.1791)
+    "2500-7": ("ug/dL", {"ug/dl": 1.0, "umol/l": 5.5845}),  # iron binding capacity, total (TIBC)
+    "2276-4": ("ng/mL", {"ng/ml": 1.0, "ug/l": 1.0}),  # ferritin; pmol/L is rare and left out
+    "2502-3": ("%", _PERCENT),  # iron saturation (transferrin saturation)
+    # Vitamins.
+    "62292-8": ("ng/mL", {"ng/ml": 1.0, "ug/l": 1.0, "nmol/l": 0.40064}),  # 25-OH vitamin D2+D3, as D3 400.64 g/mol (x 2.496)
+    "1989-3": ("ng/mL", {"ng/ml": 1.0, "ug/l": 1.0, "nmol/l": 0.40064}),  # 25-OH vitamin D3, 400.64 g/mol
+    "2132-9": ("pg/mL", {"pg/ml": 1.0, "ng/l": 1.0, "pmol/l": 1.3554}),  # vitamin B12, cyanocobalamin 1355.4 g/mol (Young: x 0.7378)
+    "2284-8": ("ng/mL", {"ng/ml": 1.0, "ug/l": 1.0, "nmol/l": 0.44140}),  # folate, folic acid 441.40 g/mol (Young: x 2.266)
+    # Other chemistry.
+    "19123-9": ("mg/dL", {"mg/dl": 1.0, "mmol/l": 2.4305, "meq/l": 1.21525}),  # magnesium, 24.305 g/mol, divalent (Young: x 0.4114)
+    "2777-1": ("mg/dL", {"mg/dl": 1.0, "mmol/l": 3.0974}),  # phosphate, as phosphorus 30.974 g/mol (Young: x 0.3229)
+    "3084-1": ("mg/dL", {"mg/dl": 1.0, "umol/l": 0.016811, "mmol/l": 16.811}),  # urate, 168.11 g/mol (Young: x 59.48)
+    # Insulin: pmol/L is left out; the factor to uIU/mL is 6.00 or 6.945 by convention, and a guess would bend the trend.
+    "20448-7": ("uIU/mL", {"uiu/ml": 1.0, "miu/l": 1.0, "mu/l": 1.0}),
+    "30522-7": ("mg/L", {"mg/l": 1.0, "mg/dl": 10.0}),  # C reactive protein, high sensitivity: its own series, apart from 1988-5
+    "30341-2": ("mm/h", _ESR),  # ESR
+    "4537-7": ("mm/h", _ESR),  # ESR, Westergren
 }
 
 

@@ -121,13 +121,201 @@ CONVERTED = {
 }
 
 
-@pytest.mark.parametrize(("loinc", "unit"), sorted({(c, u) for c, (_, factors) in normalize.UNITS.items() for u in factors} | set(CONVERTED)))
-def test_every_unit_factor_converts_value_and_both_bounds(fx, loinc, unit):
-    assert (loinc, unit) in CONVERTED, "a unit new to the table needs its expected values here"
+@pytest.mark.parametrize(("loinc", "unit"), sorted(CONVERTED))
+def test_unit_factors_convert_value_and_both_bounds_through_rebuild(fx, loinc, unit):
+    # Through a whole rebuild for the fixtures' four; every other entry is checked by the table tests below.
+    assert unit in normalize.UNITS[loinc][1]
     _verified(fx, "e" * 16, [_lab("Any name", "2", unit, loinc=loinc, ref_low=1, ref_high=3)])
     conn, _ = _cache(fx)
     ((std, *numbers),) = _rows(conn, "SELECT unit_std, value_std, ref_low_std, ref_high_std FROM lab_results WHERE doc_id = ?", "e" * 16)
     assert (std, *numbers) == (CONVERTED[loinc, unit][0], *map(pytest.approx, CONVERTED[loinc, unit][1:]))
+
+
+def test_a_new_entry_converts_through_rebuild_too(fx):
+    _verified(fx, "7" * 16, [_lab("Glucose", "5.5", "mmol/L", loinc="2345-7", ref_low=3.9, ref_high=5.6)])
+    conn, _ = _cache(fx)
+    ((std, value, low, high),) = _rows(conn, "SELECT unit_std, value_std, ref_low_std, ref_high_std FROM lab_results WHERE doc_id = ?", "7" * 16)
+    assert std == "mg/dL" and value == pytest.approx(99.09, rel=1e-3) and low == pytest.approx(70.26, rel=1e-3) and high == pytest.approx(100.9, rel=1e-3)
+
+
+# One known value per entry (more where it has several units), in the unit printed and in the standard unit.
+# Written out from the published SI conversion factors (Young DS, Ann Intern Med 1987;106:114-129, as in the
+# AMA Manual of Style), not from the table: a wrong factor in the table fails here.
+# (LOINC, value as printed, unit as the table keys it, value in the standard unit)
+KNOWN = [
+    ("4548-4", 6.5, "%", 6.5),
+    ("13457-7", 2.586, "mmol/l", 100.0),  # x 0.02586
+    ("3016-3", 2.0, "uiu/ml", 2.0),
+    ("1988-5", 0.5, "mg/dl", 5.0),
+    # CBC
+    ("6690-2", 6500, "cells/ul", 6.5),
+    ("6690-2", 6.5, "10^9/l", 6.5),
+    ("789-8", 4.8, "10^12/l", 4.8),
+    ("718-7", 8.688, "mmol/l", 14.0),  # x 0.6206
+    ("718-7", 140, "g/l", 14.0),
+    ("4544-3", 0.42, "l/l", 42.0),
+    ("787-2", 90, "um3", 90),
+    ("785-6", 1.8618, "fmol", 30.0),  # x 0.06206
+    ("786-4", 21.10, "mmol/l", 34.0),  # x 0.6206
+    ("788-0", 13.0, "%", 13.0),
+    ("777-3", 250, "10^9/l", 250),
+    ("777-3", 250, "k/ul", 250),
+    ("751-8", 3500, "cells/ul", 3.5),
+    ("731-0", 2000, "/ul", 2.0),
+    ("742-7", 500, "cells/ul", 0.5),
+    ("711-2", 0.2, "10*9/l", 0.2),
+    ("704-7", 50, "cells/ul", 0.05),
+    ("770-8", 60, "%", 60),
+    ("736-9", 30, "%", 30),
+    ("5905-5", 7, "%", 7),
+    ("713-8", 2, "%", 2),
+    ("706-2", 1, "%", 1),
+    # CMP
+    ("2345-7", 5.551, "mmol/l", 100.0),  # x 0.05551
+    ("3094-0", 4.998, "mmol/l", 14.0),  # x 0.357 (urea)
+    ("2160-0", 88.4, "umol/l", 1.0),  # x 88.4
+    ("2160-0", 0.0884, "mmol/l", 1.0),
+    ("98979-8", 90, "ml/min/1.73m2", 90),
+    ("62238-1", 90, "ml/min/{1.73_m2}", 90),
+    ("33914-3", 60, "ml/min/1.73m2", 60),
+    ("48642-3", 60, "ml/min/1.73m2", 60),
+    ("48643-1", 60, "ml/min/1.73m2", 60),
+    ("2951-2", 140, "meq/l", 140),
+    ("2823-3", 4.0, "meq/l", 4.0),
+    ("2075-0", 102, "meq/l", 102),
+    ("2028-9", 25, "meq/l", 25),
+    ("1963-8", 25, "meq/l", 25),
+    ("17861-6", 2.495, "mmol/l", 10.0),  # x 0.2495
+    ("2885-2", 70, "g/l", 7.0),
+    ("1751-7", 40, "g/l", 4.0),
+    ("10834-0", 30, "g/l", 3.0),
+    ("1759-0", 1.5, "", 1.5),
+    ("1975-2", 17.10, "umol/l", 1.0),  # x 17.10
+    ("6768-6", 0.5, "ukat/l", 30.0),  # x 0.01667
+    ("1920-8", 0.5, "ukat/l", 30.0),
+    ("1742-6", 0.5, "ukat/l", 30.0),
+    # lipids
+    ("2093-3", 5.172, "mmol/l", 200.0),  # x 0.02586
+    ("2085-9", 1.293, "mmol/l", 50.0),
+    ("43396-1", 3.879, "mmol/l", 150.0),
+    ("13458-5", 0.7758, "mmol/l", 30.0),
+    ("18262-6", 2.586, "mmol/l", 100.0),
+    ("2571-8", 1.6935, "mmol/l", 150.0),  # x 0.01129
+    # thyroid
+    ("3024-7", 16.09, "pmol/l", 1.25),  # x 12.87
+    ("3024-7", 12.5, "pg/ml", 1.25),
+    ("3051-0", 4.608, "pmol/l", 3.0),  # x 1.536
+    ("3026-2", 102.96, "nmol/l", 8.0),  # x 12.87
+    ("3053-6", 1.8432, "nmol/l", 120.0),  # x 0.01536
+    ("3053-6", 1.2, "ng/ml", 120.0),
+    # iron studies
+    ("2498-4", 17.91, "umol/l", 100.0),  # x 0.1791
+    ("2500-7", 62.685, "umol/l", 350.0),
+    ("2276-4", 50, "ug/l", 50),
+    ("2502-3", 30, "%", 30),
+    # vitamins
+    ("62292-8", 74.88, "nmol/l", 30.0),  # x 2.496
+    ("1989-3", 49.92, "nmol/l", 20.0),
+    ("2132-9", 295.12, "pmol/l", 400.0),  # x 0.7378
+    ("2284-8", 22.66, "nmol/l", 10.0),  # x 2.266
+    # other chemistry
+    ("19123-9", 0.8228, "mmol/l", 2.0),  # x 0.4114
+    ("19123-9", 1.6456, "meq/l", 2.0),
+    ("2777-1", 1.1624, "mmol/l", 3.6),  # x 0.3229
+    ("3084-1", 356.88, "umol/l", 6.0),  # x 59.48
+    ("3084-1", 0.35688, "mmol/l", 6.0),
+    ("20448-7", 10, "miu/l", 10),
+    ("30522-7", 0.1, "mg/dl", 1.0),
+    ("30341-2", 15, "mm/hr", 15),
+    ("4537-7", 15, "mm/h", 15),
+]
+
+
+def test_every_entry_has_a_known_value():
+    assert {code for code, *_ in KNOWN} == set(normalize.UNITS)
+
+
+@pytest.mark.parametrize(("loinc", "printed", "unit", "std"), KNOWN)
+def test_a_known_value_converts_both_ways(loinc, printed, unit, std):
+    got = normalize.factor(loinc, unit)
+    assert got is not None and got[0] == normalize.UNITS[loinc][0]
+    f = got[1]
+    assert printed * f == pytest.approx(std, rel=2e-3)  # into the standard unit
+    assert std / f == pytest.approx(printed, rel=2e-3)  # and back
+
+
+@pytest.mark.parametrize("loinc", sorted(normalize.UNITS))
+def test_each_entry_is_a_valid_code_whose_standard_unit_is_its_own_identity(loinc):
+    std, factors = normalize.UNITS[loinc]
+    assert normalize.loinc_ok(loinc)
+    assert factors[normalize.unit_key(std)] == 1.0
+    assert all(k == normalize.unit_key(k) for k in factors), "keys are written as unit_key writes them"
+    assert all(f > 0 and f == f and f != float("inf") for f in factors.values())
+
+
+# Each unit as (dimension, size in a base unit), so every pair of units in one entry can be checked against
+# the others: g/L, mol/L, eq/L, cells/L, a fraction, mol/s per L (katal), and units with no conversion.
+_DIM = {
+    **{u: ("g/L", s) for u, s in {"g/dl": 10, "g/l": 1, "mg/dl": 1e-2, "mg/l": 1e-3, "ug/dl": 1e-5, "ug/l": 1e-6, "ng/ml": 1e-6,
+                                  "ng/dl": 1e-8, "ng/l": 1e-9, "pg/ml": 1e-9}.items()},
+    **{u: ("mol/L", s) for u, s in {"mmol/l": 1e-3, "umol/l": 1e-6, "nmol/l": 1e-9, "pmol/l": 1e-12}.items()},
+    "meq/l": ("eq/L", 1e-3),
+    **{u: ("cells/L", 1e9) for u in ("10^3/ul", "10*3/ul", "x10^3/ul", "x10*3/ul", "x10e3/ul", "10e3/ul", "x10(3)/ul", "k/ul", "k/mcl",
+                                     "thou/ul", "thousand/ul", "10^9/l", "10*9/l", "x10^9/l", "x10*9/l", "x10e9/l", "10e9/l", "giga/l")},
+    **{u: ("cells/L", 1e6) for u in ("/ul", "cells/ul", "/mcl", "cells/mcl")},
+    **{u: ("cells/L", 1e12) for u in ("10^6/ul", "10*6/ul", "x10^6/ul", "x10*6/ul", "x10e6/ul", "10e6/ul", "x10(6)/ul", "m/ul", "m/mcl",
+                                      "mil/ul", "million/ul", "10^12/l", "10*12/l", "x10^12/l", "x10*12/l", "x10e12/l", "10e12/l", "tera/l")},
+    "%": ("fraction", 0.01), "l/l": ("fraction", 1),
+    "fl": ("L", 1e-15), "um3": ("L", 1e-15),
+    "pg": ("g", 1e-12), "fmol": ("mol", 1e-15),
+    "u/l": ("kat/L", 1e-6 / 60), "iu/l": ("kat/L", 1e-6 / 60), "ukat/l": ("kat/L", 1e-6),  # 1 U = 1 umol/min
+    "miu/l": ("IU/L", 1e-3), "mu/l": ("IU/L", 1e-3), "uiu/ml": ("IU/L", 1e-3),
+    **{u: ("mL/min/1.73m2", 1) for u in ("ml/min/1.73m2", "ml/min/1.73m^2", "ml/min/1.73m²", "ml/min/{1.73_m2}", "ml/min/1.73sqm")},
+    "mm/h": ("mm/h", 1), "mm/hr": ("mm/h", 1),
+    "": ("ratio", 1), "ratio": ("ratio", 1), "{ratio}": ("ratio", 1),
+}
+# g/mol (IUPAC atomic weights; molecular formula sums), and the charge for mEq. Typed here apart from the table.
+_MOLAR = {
+    "13457-7": 386.65, "2093-3": 386.65, "2085-9": 386.65, "43396-1": 386.65, "13458-5": 386.65, "18262-6": 386.65,  # C27H46O
+    "2571-8": 885.43,  # triolein C57H104O6
+    "718-7": 16114.5, "786-4": 16114.5, "785-6": 16114.5,  # hemoglobin per monomer (tetramer 64458 / 4)
+    "2345-7": 180.156,  # C6H12O6
+    "3094-0": 28.014,  # urea N2: two N per urea
+    "2160-0": 113.12,  # C4H7N3O
+    "17861-6": 40.078,  # Ca
+    "1975-2": 584.66,  # C33H36N4O6
+    "3024-7": 776.87, "3026-2": 776.87,  # C15H11I4NO4
+    "3051-0": 650.98, "3053-6": 650.98,  # C15H12I3NO4
+    "2498-4": 55.845, "2500-7": 55.845,  # Fe
+    "62292-8": 400.64, "1989-3": 400.64,  # 25-OH D3, C27H44O2
+    "2132-9": 1355.37,  # C63H88CoN14O14P
+    "2284-8": 441.40,  # C19H19N7O6
+    "19123-9": 24.305,  # Mg
+    "2777-1": 30.974,  # P
+    "3084-1": 168.11,  # C5H4N4O3
+}
+_CHARGE = {"19123-9": 2}
+
+
+def _expected_factor(loinc, unit, std):
+    """The factor from `unit` to `std`, worked out from the dimensions above and the analyte's molar mass."""
+    (du, su), (ds, ss) = _DIM[unit], _DIM[normalize.unit_key(std)]
+    if du == "eq/L":  # equivalents to moles
+        du, su = "mol/L", su / _CHARGE.get(loinc, 1)
+    if du == ds:
+        return su / ss
+    grams = {("mol/L", "g/L"), ("mol", "g")}
+    if (du, ds) in grams:
+        return su * _MOLAR[loinc] / ss
+    if (ds, du) in grams:
+        return su / _MOLAR[loinc] / ss
+    raise AssertionError(f"{unit} doesn't convert to {std}")
+
+
+@pytest.mark.parametrize(("loinc", "unit"), sorted((c, u) for c, (_, factors) in normalize.UNITS.items() for u in factors))
+def test_every_factor_agrees_with_its_dimensions_and_molar_mass(loinc, unit):
+    std, factors = normalize.UNITS[loinc]
+    assert factors[unit] == pytest.approx(_expected_factor(loinc, unit, std), rel=1e-3)
 
 
 def test_spellings_of_one_unit_are_one_unit(fx):
