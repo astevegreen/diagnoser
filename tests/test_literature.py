@@ -117,6 +117,14 @@ def test_an_icd10_code_searches_by_the_name_the_records_give_it():
     assert literature.query(parts) == "((glimmer finding) OR (synthetic zindle condition))"
 
 
+def test_a_date_in_a_records_name_is_never_sent(dx):
+    b = bundle(dx) | {"conditions": [{"label": "Synthetic zindle condition 2019", "icd10": "Z99.9"}]}
+    c, rep = client()
+    with pytest.raises(UserError, match="year or a date"):
+        literature.search(dx.data_root, "pa", ISSUE, b, literature.terms(b, "Glimmer", icd10="Z99.9"), "desktop", c)
+    assert rep.requests == [] and events.read(dx.data_root, literature.EVENT_KINDS) == []
+
+
 @pytest.mark.parametrize("label", [OWNER, f"Glimmer {OWNER.split()[-1]}", f"Glimmer {EMAIL}"])
 def test_a_query_with_anything_masked_is_never_sent(dx, label):
     b = bundle(dx)
@@ -205,6 +213,17 @@ def test_a_search_on_another_bundle_or_issue_doesnt_count(dx):
     put(dx, literature.GIVEN, stamp(1), issue_id="is-99999999", pmid="31000002")  # the owner gave it for another issue
     with pytest.raises(UserError, match="no recorded search"):
         rec.record(dx.ctx.cache_db, dx.data_root, ISSUE, literature_evidence(b, "31000002"))
+
+
+@pytest.mark.parametrize(("key", "value", "why"), [("searches", {}, "`searches` isn't a list"), ("owner_papers", "1", "`owner_papers` isn't a list"),
+                                                   ("searches", [{"query": "x"}], "search 1 has no query and PMIDs")])
+def test_a_run_file_with_malformed_searches_is_refused(dx, key, value, why):
+    from diagnoser import differentials as dxm
+
+    run, _ = rec.record(dx.ctx.cache_db, dx.data_root, ISSUE, submission(bundle(dx)))
+    dxm.check_run("pa", run["run_id"], run)
+    with pytest.raises(UserError, match=why):
+        dxm.check_run("pa", run["run_id"], run | {key: value})
 
 
 # ---- the owner's papers, on the Issues page -----------------------------------------------------------

@@ -259,6 +259,8 @@ def search(root: Path, profile: str, issue_id: str, bundle: dict, parts: dict, m
     """Send one checked query (or answer it from the cache), record it, and return the event with the papers' titles."""
     today = today or date.today().isoformat()
     term = query(parts)
+    if _DATE_SHAPE.search(term):  # the records' own names too: a condition named with its year
+        raise UserError("the search holds a year or a date, so it wasn't sent; search without that part")
     check_scrubbed(root, term)
     reply, sent, failed = cached(root, term, today), False, False
     if reply is None:
