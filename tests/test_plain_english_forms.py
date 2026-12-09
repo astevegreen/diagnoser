@@ -188,7 +188,7 @@ def test_app_css_has_placeholder_contrast_tokens_chips_and_separate_slider_fallb
 
 def test_issues_plain_english_labels_hints_slider_chips_and_unique_ids(fx):
     _, c = _client(fx)
-    for title in ("Left heel pain", "Right knee stiffness"):
+    for title in ("Left zindle pain", "Right knee stiffness"):
         r = c.post("/issues/pa", data={"action": "create", "title": title, "onset": "2026-01"}, headers=POST)
         assert r.status_code == 303
 
@@ -233,7 +233,7 @@ def test_issues_plain_english_labels_hints_slider_chips_and_unique_ids(fx):
 
 def test_checkin_severity_omit_and_no_js_submission(fx):
     _, c = _client(fx)
-    assert c.post("/issues/pa", data={"action": "create", "title": "Left heel pain"}, headers=POST).status_code == 303
+    assert c.post("/issues/pa", data={"action": "create", "title": "Left zindle pain"}, headers=POST).status_code == 303
     iid = next(iter(issues.load(fx.data_root, "pa").issues.values()))["issue_id"]
 
     # Browser submits slider default "0" or "5" with severity_omit="1" and another field -> severity stored as None

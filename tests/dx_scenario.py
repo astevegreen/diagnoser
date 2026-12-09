@@ -43,7 +43,7 @@ def exclude(fx, excl="ex-00000001", days=20, profile="pa", **over):
 
 def scenario(fx):
     """Profile pa: one issue since 100 days ago, two check-ins, two reviewable items, one too old, a label with an interaction."""
-    put(fx, issues.REPORTED, stamp(90), issue_id=ISSUE, issue="Left heel pain", body_site="left heel", onset=ago(100))
+    put(fx, issues.REPORTED, stamp(90), issue_id=ISSUE, issue="Left zindle pain", body_site="left zindle", onset=ago(100))
     put(fx, issues.CHECKIN, stamp(60), issue_id=ISSUE, severity=5, character="burning")
     put(fx, issues.CHECKIN, stamp(2, 8), issue_id=ISSUE, severity=6)
     add_item(fx, "it-000000a1", "Fakeprofen", ago(200))

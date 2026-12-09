@@ -148,7 +148,7 @@ def test_dashboard_cards_and_anchors(fx):
 
 def test_dashboard_profile_switching_isolates_health_items(fx):
     root = fx.data_root
-    issues.act(root, "pa", {"action": "create", "title": "Alpha Heel Issue"}, "desktop")
+    issues.act(root, "pa", {"action": "create", "title": "Alpha Zindle Issue"}, "desktop")
     issues.act(root, "pb", {"action": "create", "title": "Beta Shoulder Issue"}, "desktop")
     medications.act(root, "pa", {"action": "add", "name": "AlphaMed", "item_kind": "rx", "date": "2026-02-01"}, "desktop")
     medications.act(root, "pb", {"action": "add", "name": "BetaMed", "item_kind": "supplement", "date": "2026-02-01"}, "desktop")
@@ -161,7 +161,7 @@ def test_dashboard_profile_switching_isolates_health_items(fx):
 
     r_pa = c.get("/")
     assert r_pa.status_code == 200
-    assert "Alpha Heel Issue" in r_pa.text and "Beta Shoulder Issue" not in r_pa.text
+    assert "Alpha Zindle Issue" in r_pa.text and "Beta Shoulder Issue" not in r_pa.text
     assert "Alpha follow up task" in r_pa.text and "Beta follow up task" not in r_pa.text
     assert "<strong>1</strong> item currently taken." in r_pa.text
 
@@ -171,7 +171,7 @@ def test_dashboard_profile_switching_isolates_health_items(fx):
 
     r_pb = c.get("/")
     assert r_pb.status_code == 200
-    assert "Beta Shoulder Issue" in r_pb.text and "Alpha Heel Issue" not in r_pb.text
+    assert "Beta Shoulder Issue" in r_pb.text and "Alpha Zindle Issue" not in r_pb.text
     assert "Beta follow up task" in r_pb.text and "Alpha follow up task" not in r_pb.text
     assert "<strong>2</strong> items currently taken." in r_pb.text
     assert '/issues?profile=pb#checkin-' in r_pb.text
@@ -181,7 +181,7 @@ def test_dashboard_profile_switching_isolates_health_items(fx):
     # Explicit ?profile=pa overrides cookie
     r_pa2 = c.get("/?profile=pa")
     assert r_pa2.status_code == 200
-    assert "Alpha Heel Issue" in r_pa2.text and "Beta Shoulder Issue" not in r_pa2.text
+    assert "Alpha Zindle Issue" in r_pa2.text and "Beta Shoulder Issue" not in r_pa2.text
 
 
 def test_backup_status_recorded_under_local_without_leaking_dest_path(fx, tmp_path):
@@ -409,7 +409,7 @@ def test_fixtures_mode_dashboard_smoke(tmp_path):
     assert r.headers["content-security-policy"] == CSP
     assert "<script" not in r.text.lower()
     assert 'class="dashboard-grid"' in r.text
-    assert "Left heel pain" in r.text
+    assert "Left zindle pain" in r.text
     assert "Log a check-in" in r.text
     assert f'/issues?profile=pa#checkin-{DEMO_ISSUE}' in r.text
     assert "Repeat the lipid panel" in r.text
@@ -418,7 +418,7 @@ def test_fixtures_mode_dashboard_smoke(tmp_path):
     r_pb = c.get("/?profile=pb")
     assert r_pb.status_code == 200
     assert "Stiff shoulder" in r_pb.text
-    assert "Left heel pain" not in r_pb.text
+    assert "Left zindle pain" not in r_pb.text
 
 
 @pytest.mark.parametrize(

@@ -81,7 +81,7 @@ def test_activities_without_a_load_draw_no_zero_bar(tfx):
 def test_labs_imaging_and_periods_come_from_the_window_only(tfx):
     m = _model(tfx)
     assert [(r["day"], r["doc_id"], r["n"]) for r in m["labs"]] == [("2026-09-02", IMAGING_DOC, 2)]
-    assert [(r["day"], r["modality"], r["region"]) for r in m["imaging"]] == [("2026-09-02", "XR", "left heel")]
+    assert [(r["day"], r["modality"], r["region"]) for r in m["imaging"]] == [("2026-09-02", "XR", "left zindle")]
     assert {p["name_entered"] for p in m["periods"]} == {"Ibuprofen", "Vitamin D3"}
     spouse = _model(tfx, "pb", SPOUSE_ISSUE)
     assert spouse["first"] < "2026-09-02" < spouse["last"]  # pa's study would fall in this window
@@ -115,7 +115,7 @@ def test_a_duplicate_lab_row_is_not_counted(tfx):
 def test_the_chart_holds_each_panel_and_no_interpretation(tfx):
     html = issue_timeline.chart_html(_model(tfx))
     for text in ("severity of each check-in (0-10)", "training load per week (Garmin)", "medications (from the medication log)",
-                 "lab results", "imaging", "check-in, no severity", "XR left heel", "2 results", "severity 6 of 10", "as of the last rebuild"):
+                 "lab results", "imaging", "check-in, no severity", "XR left zindle", "2 results", "severity 6 of 10", "as of the last rebuild"):
         assert text in html, text
     assert "No fracture" not in html and "flare" not in html.lower()
     trends.chart_csp(html)
@@ -170,7 +170,7 @@ def test_a_hostile_title_stays_inert(tfx, title):
 def test_the_route_sends_its_own_policy(tfx):
     r = _client(tfx).get(URL)
     assert r.status_code == 200 and r.headers["content-security-policy"] == trends.chart_csp(r.text) != CSP
-    assert r.headers["cache-control"] == "no-store" and "Left heel pain" in r.text
+    assert r.headers["cache-control"] == "no-store" and "Left zindle pain" in r.text
 
 
 @pytest.mark.parametrize("path", [f"/trends/pb/issue/{ISSUE}.html", "/trends/pa/issue/is-ffffffffffffffff.html", f"/trends/PA/issue/{ISSUE}.html",

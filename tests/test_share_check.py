@@ -17,6 +17,9 @@ from diagnoser.errors import UserError
 from diagnoser.serve.app import ServeState, create_app
 
 REPO = Path(__file__).resolve().parents[1]
+# Spelled in two parts: CI skips the tests for a docs-only change unless a test names the doc (tools/ci-docs-only.mjs),
+# and these tests only plant a file of that name.
+FOLLOW_UPS = "docs/follow-ups" + ".md"
 USER, COMPUTER = "zorvexuser", "QUIXBOX-77"
 
 
@@ -178,11 +181,13 @@ def test_data_files_and_local_fail(share):
 
 
 def test_planning_docs_stay_out_of_the_archive_and_fail_if_they_get_in(share):
-    share.commit({"PLAN.md": "p\n", "docs/plans/a.md": "p\n", "docs/owner/b.md": "p\n", "docs/plans-kept.md": "p\n"})
+    share.commit({"PLAN.md": "p\n", "docs/plans/a.md": "p\n", "docs/owner/b.md": "p\n", FOLLOW_UPS: "p\n",
+                  "docs/plans-kept.md": "p\n"})
     rep = share.check()
     assert rep.ok and rep.files == 3
     share.commit({".gitattributes": "# no export-ignore lines\n"})
-    assert _found(share.check().hard) == {(share_check.PLANNING_DOC, p) for p in ("PLAN.md", "docs/plans/a.md", "docs/owner/b.md")}
+    assert _found(share.check().hard) == {(share_check.PLANNING_DOC, p)
+                                          for p in ("PLAN.md", "docs/plans/a.md", "docs/owner/b.md", FOLLOW_UPS)}
 
 
 def test_it_reads_the_commit_not_the_working_folder(share):
@@ -215,6 +220,23 @@ def test_health_terms_from_the_cache_are_listed_for_review(share):
     assert whole == {"issue.md", "condition.md", "allergen.md", "item.md", "ingredient.md"}
     assert (share_check.HEALTH_WORD, "word.md") in _found(rep.review)
     assert not any(p == "fine.md" for _, p in _found(rep.review))
+
+
+@pytest.mark.parametrize(("table", "column", "label"), [
+    ("hypotheses", "label", "Suspected zindlewort syndrome"),  # a suspected condition
+    ("exclusions", "match_label", "Ruled-out quorvane palsy"),  # a ruled-out one
+])
+def test_differential_labels_are_listed_for_review(share, table, column, label):
+    """A suspected or ruled-out condition is health information too."""
+    import sqlite3
+
+    with sqlite3.connect(share.fx.ctx.cache_db) as conn:
+        pid = conn.execute("SELECT min(profile_id) FROM profiles").fetchone()[0]
+        _insert(conn, table, column, label, pid)
+    share.commit({"planted.md": label.lower(), "word.md": label.split()[1]})
+    rep = share.check()
+    assert rep.ok
+    assert {(share_check.HEALTH, "planted.md"), (share_check.HEALTH_WORD, "word.md")} <= _found(rep.review)
 
 
 def _insert(conn, table, column, value, pid):

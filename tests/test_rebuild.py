@@ -102,9 +102,9 @@ def test_every_record_table_loads_and_rebuilds_identically(fx, no_network):
     path = _verified_path(fx)
     v = json.loads(path.read_text(encoding="utf-8"))
     v |= {
-        "conditions": [{"label": "Achilles tendinitis", "icd10": "M76.60", "status": "active", "onset": "2025-02", "page": 1}],
+        "conditions": [{"label": "Zindlewort syndrome", "icd10": "K99.60", "status": "active", "onset": "2025-02", "page": 1}],
         "allergies": [{"substance": "penicillin", "reaction": "hives", "basis": "clinician", "page": 1}],
-        "imaging_studies": [{"page": 1, "modality": "US", "region": "ankle", "impression": "tendon thickening"}],
+        "imaging_studies": [{"page": 1, "modality": "US", "region": "foot", "impression": "synthetic shimmer"}],
         "notes": [{"page": 1, "section": "assessment", "text": "Synthetic narrative."}],
         "med_mentions": [{"page": 1, "name_raw": "Examplestatin 20 mg", "dose_raw": "20 mg", "context": "med_list"}],
     }

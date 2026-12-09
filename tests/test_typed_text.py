@@ -33,7 +33,7 @@ def test_there_is_a_case_for_every_detector():
 def test_an_issue_note_is_refused(fx, kind):
     before = _files(fx)
     with pytest.raises(UserError, match=rf"in the notes \({kind}\)") as exc:
-        issues.act(fx.data_root, "pa", {"action": "create", "title": "Heel pain", "notes": TYPED[kind]}, "desktop")
+        issues.act(fx.data_root, "pa", {"action": "create", "title": "Zindle pain", "notes": TYPED[kind]}, "desktop")
     assert TYPED[kind] not in str(exc.value) and _files(fx) == before
 
 
@@ -50,7 +50,7 @@ def test_a_medication_reason_is_refused(fx, kind):
     "Vitamin D3 5000 IU daily", "2 capsules, 400 mg", "Worse since 2025-03-14, 7/10", "BP 118/76 and pulse 64", "Took 1000 mg at 08:30, then 500 mg", "saw Dr after 3 weeks",
 ])
 def test_ordinary_notes_are_saved(fx, text):
-    assert issues.act(fx.data_root, "pa", {"action": "create", "title": "Heel pain", "notes": text}, "desktop") == "issue_created"
+    assert issues.act(fx.data_root, "pa", {"action": "create", "title": "Zindle pain", "notes": text}, "desktop") == "issue_created"
     assert text in {ev.get("notes") for _, ev in events.read(fx.data_root, (issues.REPORTED,), "pa")}
 
 

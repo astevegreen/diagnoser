@@ -417,7 +417,7 @@ LOG_TABLES = ("issues", "issue_checkins", "issue_history", "red_flag_hits", "reg
 def lfx(qfx, run):
     """qfx with an issue, a check-in, a medication and a Garmin day, each free-text field naming someone."""
     for sec, (kind, f) in enumerate((
-        (issues.REPORTED, {"issue_id": ISSUE, "issue": f"Heel pain {TYPED}", "body_site": TYPED, "onset": "2024-03", "notes": TYPED}),
+        (issues.REPORTED, {"issue_id": ISSUE, "issue": f"Zindle pain {TYPED}", "body_site": TYPED, "onset": "2024-03", "notes": TYPED}),
         (issues.CHECKIN, {"issue_id": ISSUE, "severity": 4, "stiffness": 10, "character": TYPED, "triggers": TYPED, "helped": TYPED,
                           "function_note": TYPED, "treatment": TYPED, "notes": TYPED}),
         (issues.CLOSED, {"issue_id": ISSUE, "reason": TYPED}),

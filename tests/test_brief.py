@@ -529,7 +529,7 @@ def _later_tables(fx, n=1):
     conn = sqlite3.connect(fx.ctx.cache_db)
     for i in range(n):
         conn.execute("INSERT INTO issues (issue_id, profile_id, title, body_site, onset, status, source) "
-                     "VALUES (?, 1, ?, 'left heel, lateral side', '2025-01-10', 'active', 'page')",
+                     "VALUES (?, 1, ?, 'left zindle, lateral side', '2025-01-10', 'active', 'page')",
                      (f"is-{i}", f"Synthetic issue with a long descriptive title {i}"))
         conn.executemany("INSERT INTO issue_checkins (profile_id, issue_id, ts, severity_0_10, source) VALUES (1, ?, ?, ?, 'page')",
                          [(f"is-{i}", f"2025-0{m}-01", m) for m in range(1, 8)])

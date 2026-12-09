@@ -6,7 +6,7 @@ The share is a `git archive` of HEAD, so that is what this reads, in memory, fil
   Windows user name and home path, the machine names, data files, and any planning doc that should be
   `export-ignore`d.
 - **For review:** health terms from the owner's own cache (issue titles, condition labels, regimen items,
-  allergens), each whole and word by word; single parts of a listed name; names of raw files and folders; and
+  allergens, suspected and ruled-out conditions), each whole and word by word; single parts of a listed name; names of raw files and folders; and
   files that aren't text. Ordinary words land here, so the owner judges them.
 - **History:** the same hard-fail strings and data files in every commit of every branch, where the archive
   doesn't have them. Commit messages, authors and branch names aren't read. A `git archive` leaves history behind; a push or a copied `.git` folder carries it.
@@ -44,7 +44,7 @@ from diagnoser.layout import DATE, MACHINE
 from diagnoser.scrub import MIN_PART
 
 # Planning docs that `.gitattributes` keeps out of the archive. Listed here too, so a lost line there is caught.
-PLANNING = ("plan.md", "docs/plans", "docs/owner")
+PLANNING = ("plan.md", "docs/plans", "docs/owner", "docs/follow-ups.md")
 # What `init` names a machine by default; these say nothing about whose it is.
 DEFAULT_MACHINE_IDS = frozenset({"desktop", "laptop"})
 MIN_WORD = 5  # a health term is also looked for word by word, from this length up
@@ -221,7 +221,8 @@ def _health(ctx: Context, rep: Report) -> list[tuple[str, str]]:
             rep.not_checked.append("health terms (no cache: run `uv run diagnoser rebuild`)")
             return []
         for sql in ("SELECT title FROM issues", "SELECT label FROM conditions", "SELECT substance FROM allergies",
-                    "SELECT name_entered FROM regimen_items"):
+                    "SELECT name_entered FROM regimen_items", "SELECT label FROM hypotheses",
+                    "SELECT match_label FROM exclusions"):
             terms += [r[0] for r in conn.execute(sql) if isinstance(r[0], str)]
         for r in conn.execute("SELECT rxcui_ingredients FROM regimen_items"):
             terms += [i["name"] for i in json.loads(r[0]) if isinstance(i.get("name"), str)]

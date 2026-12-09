@@ -159,12 +159,12 @@ def test_issues_save_auto_rebuilds_on_change_and_skips_on_unchanged(fx, monkeypa
 
     r = c.post(
         "/issues/pa",
-        data={"action": "create", "title": "Left heel pain", "body_site": "left heel", "onset": "2026-01"},
+        data={"action": "create", "title": "Left zindle pain", "body_site": "left zindle", "onset": "2026-01"},
         headers=POST,
     )
     assert r.status_code == 303
     assert r.headers["location"] == "/issues?profile=pa&msg=issue_created"
-    iid = _query_one(fx.ctx.cache_db, "SELECT issue_id FROM issues WHERE title = 'Left heel pain'")[0]
+    iid = _query_one(fx.ctx.cache_db, "SELECT issue_id FROM issues WHERE title = 'Left zindle pain'")[0]
     assert '<p class="banner ok" role="status">Database refreshed.</p>' in c.get(r.headers["location"]).text
 
     r_chk = c.post(
@@ -181,7 +181,7 @@ def test_issues_save_auto_rebuilds_on_change_and_skips_on_unchanged(fx, monkeypa
     monkeypatch.setattr(rebuild, "run_rebuild", lambda ctx, cfg: calls.append(True))
     r_same = c.post(
         "/issues/pa",
-        data={"action": "update", "issue_id": iid, "title": "Left heel pain", "body_site": "left heel", "onset": "2026-01"},
+        data={"action": "update", "issue_id": iid, "title": "Left zindle pain", "body_site": "left zindle", "onset": "2026-01"},
         headers=POST,
     )
     assert r_same.status_code == 303
@@ -250,12 +250,12 @@ def test_auto_rebuild_handles_gate_refused_without_rolling_back_save(portable_fx
     bitlocker(2)  # BitLocker off on portable machine -> GateRefused
     _, c = _client(portable_fx)
 
-    r = c.post("/issues/pa", data={"action": "create", "title": "Right ankle pain"}, headers=POST)
+    r = c.post("/issues/pa", data={"action": "create", "title": "Right zindle pain"}, headers=POST)
     assert r.status_code == 303
     assert r.headers["location"] == "/issues?profile=pa&msg=issue_created"
 
     # Issue event was saved and never rolled back
-    assert any(i["title"] == "Right ankle pain" for i in issues.load(portable_fx.data_root, "pa").issues.values())
+    assert any(i["title"] == "Right zindle pain" for i in issues.load(portable_fx.data_root, "pa").issues.values())
     assert not portable_fx.ctx.cache_db.exists()
 
     page = c.get(r.headers["location"])

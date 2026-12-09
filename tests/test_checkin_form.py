@@ -46,7 +46,7 @@ def test_the_stiffness_question_setup_requires_is_the_desktop_one():
 def test_the_desktop_checkin_shows_the_shared_labels_and_choices(fx):
     state = ServeState(ctx=fx.ctx, port=PORT, mode="fixtures")
     c = TestClient(create_app(state), base_url=ORIGIN, follow_redirects=False)
-    c.post("/issues/pa", data={"action": "create", "title": "Left heel pain"}, headers={"Origin": ORIGIN})
+    c.post("/issues/pa", data={"action": "create", "title": "Left zindle pain"}, headers={"Origin": ORIGIN})
     page = unescape(c.get("/issues", params={"profile": "pa"}).text)
     for q in checkin_form.QUESTIONS:
         assert q.label in page

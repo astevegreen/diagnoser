@@ -8,6 +8,9 @@ import tarfile
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
+# Spelled in two parts: CI skips the tests for a docs-only change unless a test names the doc (tools/ci-docs-only.mjs),
+# and this test only plants a file of that name.
+FOLLOW_UPS = "docs/follow-ups" + ".md"
 
 
 def _git(repo, *args):
@@ -20,7 +23,8 @@ def test_export_ignore_keeps_plans_out_of_git_archive(tmp_path):
     repo.mkdir()
     _git(repo, "init", "-q")
     shutil.copy(REPO / ".gitattributes", repo / ".gitattributes")
-    for rel in ("README.md", "PLAN.md", "docs/plans/handoff.md", "docs/owner/notes.md", "docs/user/setup.md", "src/x.py"):
+    for rel in ("README.md", "PLAN.md", "docs/plans/handoff.md", "docs/owner/notes.md", FOLLOW_UPS,
+                "docs/user/setup.md", "src/x.py"):
         (repo / rel).parent.mkdir(parents=True, exist_ok=True)
         (repo / rel).write_text("x\n", encoding="utf-8")
     _git(repo, "add", "-A")
@@ -30,7 +34,7 @@ def test_export_ignore_keeps_plans_out_of_git_archive(tmp_path):
     with tarfile.open(out) as tar:
         names = set(tar.getnames())
     assert {"README.md", "docs/user/setup.md", "src/x.py"} <= names
-    assert not any(n == "PLAN.md" or n.startswith(("docs/plans", "docs/owner")) for n in names)
+    assert not any(n in ("PLAN.md", FOLLOW_UPS) or n.startswith(("docs/plans", "docs/owner")) for n in names)
 
 
 def test_gitignore_covers_machine_files():
