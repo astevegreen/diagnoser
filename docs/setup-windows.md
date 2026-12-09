@@ -155,7 +155,7 @@ These are guardrails against accidents, not a security boundary.
 
 ## 7. Your own records
 
-1. Check the setup. Fix every `fail` and read every `warn`. Without Antigravity, a `fail` on **Antigravity global hook** is expected:
+1. Check the setup. Fix every `fail` and read every `warn`. Without Antigravity, a `fail` on **Antigravity global hook** and one on **Antigravity CLI rules** are expected:
 
    ```powershell
    uv run diagnoser doctor
