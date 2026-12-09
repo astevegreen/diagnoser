@@ -264,7 +264,8 @@ What `.worktreeinclude` and the settings do, from the claude-code-guide answer (
 - [ ] **`context`'s medication window is wider than PLAN's** (#85): it also takes items changed after the issue began. A context older than two days can't be recorded (#95).
 - [x] **Two signal tables:** a differential reads `signals.TABLE`; the strip's highlight reads `trends.SIGNALS`. Done: `trends._add_strip` now reads `signals.TABLE` (still empty until the owner supplies entries).
 - [x] **`brief show` can still print** a name in neither file, a short name without its middle initial, and a date like `04 17 79` (#75). Done: `agent_scrub` now matches space-separated two-digit-year dates and names with a dropped middle initial (names in neither file remain an owner-documented boundary).
-- [ ] **The slow tests left alone** (#99): real Edge, RapidOCR and BitLocker runs, `test_share_check.py`'s git processes, and the 60 or so small files each fixture build writes.
+- [x] **The slow tests left alone** (#99): real Edge, RapidOCR and BitLocker runs, `test_share_check.py`'s git processes, and the 60 or so small files each fixture build writes. Done: #176; source-side items measured, no gain worth the change.
+- [ ] **A Microsoft Defender exclusion for the pytest temp folder** (a security setting, so the owner's call). Options: 1. leave Defender as it is (recommended: tests are fast enough after #176, and an exclusion weakens scanning of a folder that holds synthetic fixtures only, but still a folder); 2. the owner adds an exclusion for the pytest base temp folder only.
 
 ## From the machine-readable records plan (4 Dec 2026)
 
