@@ -10,7 +10,7 @@ Diagnoser turns the owner's and the spouse's medical records into a pseudonymize
 - Handoff notes: `node tools/handoff-notes.mjs`.
 
 ## Privacy (hard rules)
-- **Reach real data only through `diagnoser` subcommands**, and only the ones the owner has cleared: `doctor` and `inventory` (counts only), plus the scrubbed read/proposal commands (`query`, `doc`, `context`, `label`, `brief show`, `map propose`, `regimen propose`; cleared 6 Dec 2026 after owner preview). The file tools and the shell never open:
+- **Reach real data only through `diagnoser` subcommands**, and only the ones the owner has cleared: `doctor` and `inventory` (counts only), plus the scrubbed read/proposal commands (`query`, `doc`, `context`, `label`, `brief show`, `map propose`, `regimen propose`, `source headers`, `source propose`; cleared 6 and 8 Dec 2026 after owner previews). The file tools and the shell never open:
   - `.local/` (machine config, logs, guard previews);
   - the data root (`My Drive\Diagnoser`), the raw roots, and anything else under My Drive or `G:\`;
   - the app-data folder (`%LOCALAPPDATA%\Diagnoser`);
