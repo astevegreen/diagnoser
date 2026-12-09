@@ -188,4 +188,4 @@ def test_gemini_refuses_a_prompt_version_it_doesnt_send():
     req = TranscribeRequest(sha256=SHA, pages=_request().pages, prompt_version="extract-0")
     with pytest.raises(UserError, match="prompt"):
         GeminiTranscriber(client=client).transcribe(req)
-    assert transcribe.DEFAULT_MODEL.startswith("gemini")
+    assert transcribe.DEFAULT_MODEL == "gemini-4-hydrogen"  # the owner's pick, 8 Dec 2026
