@@ -16,6 +16,7 @@ REAL_DATA = [
     ["doc"],
     ["context"],
     ["record-differential"],
+    ["literature"],
     ["label"],
     ["map", "propose", "Ferritin", "2276-4"],
     ["regimen", "propose", "pa", "Ibuprofen"],
@@ -78,7 +79,7 @@ def test_serve_fixtures_runs_either_way(portable_fx, monkeypatch):
 
 @pytest.mark.parametrize(
     ("cmd", "after"),
-    [(["query"], "give one SELECT"), (["doc"], "give a doc_id"), (["context"], "give an issue id"), (["record-differential"], "give an issue id"), (["label"], "give a medication-log item id"), (["brief", "show"], "give one profile token")],
+    [(["query"], "give one SELECT"), (["doc"], "give a doc_id"), (["context"], "give an issue id"), (["record-differential"], "give an issue id"), (["literature"], "give an issue id"), (["label"], "give a medication-log item id"), (["brief", "show"], "give one profile token")],
     ids=lambda c: " ".join(c) if isinstance(c, list) else "",
 )
 def test_read_commands_refuse_until_settings_are_confirmed(fx, run, cmd, after):

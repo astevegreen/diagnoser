@@ -649,7 +649,16 @@ def act(root: Path, profile: str, form: dict, machine: str, written: list[dict] 
     issue = book.issues.get((profile, issue_id))
     if issue is None:
         raise UserError("that issue isn't on this profile's list"
-                        if action in ("update", "close", "reopen", "checkin", "attach_checkin") else "unknown action")
+                        if action in ("update", "close", "reopen", "checkin", "attach_checkin", "add_papers", "remove_paper") else "unknown action")
+    if action == "add_papers":  # the PubMed IDs of papers the owner gave for a differential (literature.py)
+        from diagnoser import literature
+
+        return "papers_added" if literature.add_papers(root, profile, issue_id, form.get("pmids"), machine) else "unchanged"
+    if action == "remove_paper":
+        from diagnoser import literature
+
+        literature.remove_paper(root, profile, issue_id, str(form.get("pmid") or "").strip(), machine)
+        return "paper_removed"
     if action == "update":
         fields = {"title": _form_text(form, "title", required="an issue needs a title"), "body_site": _form_text(form, "body_site"),
                   "notes": _form_text(form, "notes", NOTE_MAX)}
@@ -697,7 +706,10 @@ def _timeline(book: Book, issue_id: str) -> list[dict]:
 
 
 def page_model(root: Path, profile: str) -> dict:
+    from diagnoser import literature
+
     book = load(root, profile)
+    papers = literature.owner_papers(root, profile)
     mine = [i for i in book.issues.values() if i["profile"] == profile]
     mine.sort(key=lambda i: (i["title"].casefold(), i["issue_id"]))
     titles = {i["issue_id"]: i["title"] for i in mine}
@@ -705,7 +717,7 @@ def page_model(root: Path, profile: str) -> dict:
     for i in mine:
         cs = [c for c in book.ordered_checkins() if c["issue_id"] == i["issue_id"]]
         row = {"issue": i, "checkins": len(cs), "last": cs[-1] if cs else None, "last_day": day_of(cs[-1]) if cs else None,
-               "timeline": _timeline(book, i["issue_id"])}
+               "timeline": _timeline(book, i["issue_id"]), "papers": papers.get(i["issue_id"], [])}
         (out_active if i["status"] == "active" else out_closed).append(row)
     unmatched: dict[str, dict] = {}
     for c in book.unmatched:

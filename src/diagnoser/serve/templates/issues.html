@@ -178,6 +178,29 @@
         </fieldset>
       </form>
     </details>
+    <details>
+      <summary>Papers you gave for a differential{% if a.papers %}: {{ a.papers | length }}{% endif %}</summary>
+      <p class="muted">A possibility may cite a paper only when a PubMed search returned it, or when it is listed here.</p>
+      {% if a.papers %}
+      <ul>{% for p in a.papers %}
+        <li>PubMed {{ p }}
+          <form method="post" action="/issues/{{ profile }}" class="inline">
+            <input type="hidden" name="action" value="remove_paper"><input type="hidden" name="issue_id" value="{{ i.issue_id }}"><input type="hidden" name="pmid" value="{{ p }}">
+            <button type="submit" class="secondary" aria-label="Take PubMed {{ p }} off the list">Remove</button>
+          </form>
+        </li>{% endfor %}
+      </ul>
+      {% endif %}
+      <form method="post" action="/issues/{{ profile }}">
+        <input type="hidden" name="action" value="add_papers"><input type="hidden" name="issue_id" value="{{ i.issue_id }}">
+        <div class="form-group">
+          <label for="papers-{{ i.issue_id }}">PubMed IDs</label>
+          <input id="papers-{{ i.issue_id }}" name="pmids" size="28" inputmode="numeric" placeholder="e.g., 12345678, 23456789" aria-describedby="papers-{{ i.issue_id }}-hint">
+          <span class="muted hint" id="papers-{{ i.issue_id }}-hint">The number on the paper's PubMed page; separate several with commas.</span>
+        </div>
+        <button type="submit" class="secondary">Add</button>
+      </form>
+    </details>
     {% if a.timeline %}
     <table>
       <thead><tr><th>When</th><th>What</th></tr></thead>

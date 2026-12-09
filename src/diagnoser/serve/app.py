@@ -135,6 +135,8 @@ MESSAGES = {
     "issue_reopened": ("ok", "Issue reopened."),
     "checkin_logged": ("ok", "Check-in saved."),
     "checkin_attached": ("ok", "Check-in attached to the issue."),
+    "papers_added": ("ok", "Paper saved: a differential on this issue may cite it."),
+    "paper_removed": ("ok", "Paper taken off the list; runs already recorded keep it."),
     "flag_acknowledged": ("ok", "Acknowledged."),
     "reopened": ("ok", "Reopened for a correction: the verified values are in the fields. Verify saves the next revision."),
     "revised": ("ok", "Saved as a new revision; the earlier one is kept."),

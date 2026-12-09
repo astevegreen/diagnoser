@@ -228,7 +228,7 @@ A live SQLite file in a synced folder risks torn writes and conflict copies. So 
 | `<root>/private/` | `identities.json`; `profiles.toml` (token → display name, raw roots, verified emails allowed to log); `inventory.json` (`doc_id` → root, relative path, SHA-256) | the page and the inventory | denied |
 | `…/staging/<profile>/<doc_id>.json` | The extraction, cached Gemini response, scrub highlights and review progress, so review resumes on either machine | extraction and verification | denied |
 | `…/verified/<profile>/<doc_id>.json` (+ `.md`) | **Source of truth** after review. Written atomically, with `revision` and `machine`. | verification | through `diagnoser` only |
-| `…/events/<profile>/<yyyy-mm>/<machine>-<yyyy-mm-dd>.jsonl` | Everything typed by hand: check-ins, medication-log entries, list confirmations, exclusions, hypothesis status, reconciliation answers, red-flag acknowledgements, follow-up closures, de-dup overrides, agents' proposals. Append-only; each machine writes only its own files. | the page, importers, the propose commands (proposals only) | through `diagnoser` only |
+| `…/events/<profile>/<yyyy-mm>/<machine>-<yyyy-mm-dd>.jsonl` | Everything typed by hand: check-ins, medication-log entries, list confirmations, exclusions, hypothesis status, reconciliation answers, red-flag acknowledgements, follow-up closures, de-dup overrides, agents' proposals, the PubMed searches sent and the papers the owner gave. Append-only; each machine writes only its own files. | the page, importers, the propose commands (proposals only) | through `diagnoser` only |
 | `…/differentials/<profile>/<run_id>.json` | One immutable file per run: metadata, the pseudonymized context bundle, the model's output, the validation result, hypotheses and evidence. Written atomically before the database. | `record-differential` | through `diagnoser` only |
 | `…/imports/<profile>/<source>/<yyyy-mm-dd>-<sha8>/` and `…/imports/phone/<yyyy-mm>/` | Garmin, Google Health and Genome files, and other sources' CSVs (§6.3); archived phone JSON | `diagnoser import` | denied |
 | `…/inbox/` | The drop zone: phone JSON in `phone/`, `form_choices.json`, the Form's response Sheet (a `.gsheet` pointer, not row data), new exports | the phones, the owner, the tool | denied |
@@ -280,7 +280,7 @@ A live SQLite file in a synced folder risks torn writes and conflict copies. So 
 #### 4.5 Agent guards: guardrails against accidental reads, not a security boundary
 - **Agents touch Diagnoser data only through `diagnoser` subcommands:**
   - read: `query`, `doc`, `context`, `label`, `brief show`, `doctor`, `source headers`;
-  - write: `record-differential`; `map propose`, `regimen propose` and `source propose`, proposals the owner confirms on the page; `brief questions`, which writes drafts.
+  - write: `record-differential`; `literature`, which sends a query built from names only and records it (§5.3); `map propose`, `regimen propose` and `source propose`, proposals the owner confirms on the page; `brief questions`, which writes drafts.
 
   Every write is checked against a schema. `query` opens SQLite read-only (`mode=ro`) and runs the SQL on an in-memory copy of the listed tables and views it names, with left-out columns empty and text scrubbed; an authorizer that allows only reads of those is a second layer.
 - **Owner-only actions are on the token-protected page or the Form, never in the CLI.** An agent can pass any flag and run any subcommand, so anything that records the owner's own statement or lifts a gate has no CLI form. That covers:
@@ -442,7 +442,7 @@ A live SQLite file in a synced folder risks torn writes and conflict copies. So 
   - The page shows the two separately.
   - Profile-wide exclusions with `basis=test_result` are the brief's test-confirmed negatives (owner, 13a).
 
-**How a run works.** `/differential <issue>` runs `diagnoser context <issue>`, then `diagnoser record-differential`.
+**How a run works.** `/differential <issue>` runs `diagnoser context <issue>`, then any `diagnoser literature` searches, then `diagnoser record-differential`.
 1. **`context` builds the evidence bundle in code:**
    - the issue's check-in history and onset;
    - relevant labs and imaging;
@@ -558,7 +558,7 @@ A live SQLite file in a synced folder risks torn writes and conflict copies. So 
 
 **M3: possible diagnoses (Decision 2; before the brief, owner 1b).**
 - §5.3 in full, including the page for "ruled out, because…", "considering" and red-flag acknowledgement.
-- PubMed supplies literature evidence; only search terms are sent.
+- PubMed supplies literature evidence; only search terms are sent. `diagnoser literature` builds each query in code from the hypothesis's label and the context's ICD-10 condition names, ingredient names and LOINC test names, never notes, check-ins, dates or places; refuses one the agents' scrubber would mask; sends a tool name and no email or account; caches replies in `refcache/pubmed/`; and records every search (the query and the PMIDs) as an event, which the run copies and the Possibilities page shows. `literature` evidence must cite a PMID a recorded search on the run's bundle returned, or one the owner listed on the issue's page (owner, 8 Dec 2026).
 - The page shows each run with its evidence for and against, its regimen review and any red-flag banner, labelled "possibilities to discuss with a clinician".
 
 **M4: the doctor brief (b).**
