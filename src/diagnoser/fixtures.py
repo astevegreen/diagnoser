@@ -759,7 +759,8 @@ def write_demo_brief(fx: Fixture, profile: str, day: str) -> Path:
 def demo_fixtures(base: Path) -> Fixture:
     """The fixtures as `serve --fixtures` shows them: inventoried, the exports dropped into inbox/,
     two documents staged for the review screen, earlier lab reports for the trends,
-    an issue with check-ins and Garmin weeks (fixtures_tracking.py), a rendered brief, and the cache built."""
+    an issue with check-ins and Garmin weeks (fixtures_tracking.py), a rendered brief, a PubMed search and a recorded
+    differential on that issue (fixtures_differential.py), and the cache built."""
     import shutil
 
     from diagnoser import inventory
@@ -777,5 +778,9 @@ def demo_fixtures(base: Path) -> Fixture:
 
     write_demo_tracking(fx)
 
+    run_rebuild(fx.ctx, fx.cfg)
+    from diagnoser.fixtures_differential import write_demo_differential
+
+    write_demo_differential(fx)  # it reads the cache, so the cache is built again to hold the run
     run_rebuild(fx.ctx, fx.cfg)
     return fx
