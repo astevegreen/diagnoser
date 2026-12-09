@@ -9,12 +9,8 @@
       "Edit(/.claude/settings.local.json)",
       "Edit(/tools/hooks/hookspath-ask.mjs)",
       "Edit(/src/diagnoser/guard/**)",
-      "Bash(git commit *--no-verify*)",
-      "Bash(git remote add *)",
-      "Bash(git remote set-url *)",
-      "PowerShell(git commit *--no-verify*)",
-      "PowerShell(git remote add *)",
-      "PowerShell(git remote set-url *)"
+      "Bash(git push *--no-verify*)",
+      "PowerShell(git push *--no-verify*)"
     ],
     "deny": [
       "Read(./.local/**)",
@@ -31,6 +27,8 @@
       "Bash(git clean *)",
       "Bash(git filter-branch *)",
       "Bash(git filter-repo *)",
+      "Bash(git remote add *)",
+      "Bash(git remote set-url *)",
       "Bash(git remote remove *)",
       "Bash(git remote rename *)",
       "Bash(gh repo edit *)",
@@ -45,6 +43,8 @@
       "PowerShell(git clean *)",
       "PowerShell(git filter-branch *)",
       "PowerShell(git filter-repo *)",
+      "PowerShell(git remote add *)",
+      "PowerShell(git remote set-url *)",
       "PowerShell(git remote remove *)",
       "PowerShell(git remote rename *)",
       "PowerShell(gh repo edit *)",
