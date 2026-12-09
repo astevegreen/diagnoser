@@ -175,7 +175,7 @@ What `.worktreeinclude` and the settings do, from the claude-code-guide answer (
 
 ## From M2a medication strip (30 Nov 2026)
 
-- [ ] **Highlight signal-table pairs on the strip** (PLAN §5.2, M2b). The strip reads `signals.TABLE` (LOINC codes to ingredient names, `trends.py`) to colour an item's bars on that test's chart; the code is done, and the table is empty because the owner's curated entries, with a source cited per entry, are medical and still to come. Which table the owner fills: "Two signal tables", in the 2 Dec 2026 backlog below.
+- [ ] **Highlight signal-table pairs on the strip** (PLAN §5.2, M2b). The strip (`trends.py`) reads `signals.TABLE` (`signals.py`, LOINC codes to ingredient names) to colour an item's bars on that test's chart; the code is done, and the table is empty because the owner's curated entries, with a source cited per entry, are medical and still to come. Which table the owner fills: "Two signal tables", in the 2 Dec 2026 backlog below.
 
 ## From M2a regimen propose (30 Nov 2026)
 
