@@ -133,20 +133,16 @@ def test_a_5000_row_file_verifies_within_the_form_field_limit(fx):
     others = [a["name"] for _tag, a in controls if a.get("type") != "checkbox"]
     assert set(others) <= {"action"}  # no per-value inputs on the full table
 
-    # The largest form the screen can send: every Drop ticked but the first row's.
-    form = {"action": "verify"} | {name: "on" for name in drops[1:]}
+    # The largest form the screen can send, every Drop ticked but the first row's, is read and saved whole.
+    form = {"action": "draft"} | {name: "on" for name in drops[1:]}
     assert len(form) == ROWS
     r = client.post(f"/review/pa/{doc}", data=form, headers=POST)
-    assert r.status_code == 303 and "msg=verified" in r.headers["location"], r.text
-    rec = json.loads(review.verified_path(fx.data_root, "pa", doc).read_text(encoding="utf-8"))
-    assert [lab["analyte_raw"] for lab in rec["lab_results"]] == ["Synthetic test 0"]
+    assert r.status_code == 303 and "msg=draft" in r.headers["location"], r.text
+    saved = review.screen(fx.data_root, "pa", doc, cfg=fx.cfg)["labs"]
+    assert [lab["i"] for lab in saved if not lab["drop"]] == [0]
 
-
-def test_a_5000_row_file_verifies_whole(fx):
-    _confirm(fx)
-    doc = _lab_file(fx, "cumulative.csv", _clean_rows(ROWS, 0))
-    _extract(fx, doc)
-    r = _client(fx).post(f"/review/pa/{doc}", data={"action": "verify"}, headers=POST)
+    # Verify with every Drop unticked again: all 5,000 rows are verified.
+    r = client.post(f"/review/pa/{doc}", data={"action": "verify"}, headers=POST)
     assert r.status_code == 303 and "msg=verified" in r.headers["location"], r.text
     rec = json.loads(review.verified_path(fx.data_root, "pa", doc).read_text(encoding="utf-8"))
     assert len(rec["lab_results"]) == ROWS
