@@ -50,8 +50,11 @@ model worked from the records as they are. Everything comes from the cache.
   a count of the rest), with the imported set's date and hash; or says that none is imported. Nothing is picked
   for relevance;
 - `wearable`: weekly activity totals, and each daily metric's weekly mean, for
-  the 12 months before the onset and the last `RECENT_WEEKS` weeks. Flares
-  aren't marked: the threshold that defines one is the owner's and isn't set;
+  the 12 months before the onset and the last `RECENT_WEEKS` weeks. A week's
+  `differs` lists the days another source's value was outside its limits of
+  agreement with the preferred source's (`biometrics.beside`), both values
+  given: the days only, so the bundle stays small. Flares aren't marked: the
+  threshold that defines one is the owner's and isn't set;
 - `exclusions`: the active ones, profile-wide and this issue's;
 - `signals`: the signal table's hits (the table is the owner's, and empty).
 
@@ -84,7 +87,7 @@ from diagnoser.agent_scrub import for_agents
 from diagnoser.errors import GateRefused, UserError
 from diagnoser.scrub import MASK, Scrubber
 
-VERSION = 2  # 2: the issue's body system, `history`, `checkins_note` (10 Dec 2026)
+VERSION = 3  # 2: the issue's body system, `history`, `checkins_note`; 3: a weekly metric's `differs` (10 Dec 2026)
 SCHEMA_VERSION = "m1.4-history"  # the cache layout this bundle reads; `rebuild.SCHEMA_VERSION` must equal it
 LABS_PER_TEST = 6
 CHECKINS_NOTE = ("A check-in field left empty wasn't recorded that day; it doesn't mean the symptom was absent. "
@@ -93,6 +96,10 @@ HISTORY_NOTE = ("`answers` are the owner's own statements: an answer of \"no\" i
                 "Every question in `not_answered`, `open_questions` and `declined` is unknown: never read it as a no. "
                 "Never ask a `declined` question again.")
 RECENT_WEEKS = 12
+WEARABLE_NOTE = ("Flares aren't marked: the severity that counts as a flare hasn't been set. "
+                 "A weekly metric's `differs` lists each day another source's `other_value` was outside its usual agreement "
+                 "with the preferred source's `value` (robust limits of agreement on their percentage difference, over every day "
+                 f"both reported); a metric with fewer than {biometrics.MIN_PAIRED_DAYS} such days isn't compared, so has no `differs`.")
 DOCUMENT_KINDS = ("document_verified", rowkey.REVISED, rowdrop.KIND, "dedup_override")  # each changes which rows the cache holds
 WATCHED = tuple(dict.fromkeys((*issues.REPLAY_KINDS, *differentials.EVENT_KINDS, *DOCUMENT_KINDS)))
 
@@ -247,7 +254,8 @@ def _week(day: str) -> str:
     return f"{y}-W{w:02d}"
 
 
-def _wearable(conn: sqlite3.Connection, profile_id: int, start: str | None, onset: str | None, today: str, scrub: Scrubber) -> dict:
+def _wearable(conn: sqlite3.Connection, profile_id: int, profile: str, start: str | None, onset: str | None, today: str,
+              scrub: Scrubber) -> dict:
     recent = (date.fromisoformat(today) - timedelta(weeks=RECENT_WEEKS)).isoformat()
     spans = [(recent, today)]
     if start is not None:
@@ -274,13 +282,19 @@ def _wearable(conn: sqlite3.Connection, profile_id: int, start: str | None, onse
     ):
         if within(day) and not biometrics.is_vendor(metric):  # the preferred source only; a vendor's score isn't a measurement
             means.setdefault((_week(day), metric, source, unit or ""), []).append(value)
+    differs: dict[tuple[str, str], list[dict]] = {}  # (week, metric) -> the days another source's value is beside the pick
+    for a in biometrics.beside(conn, profile):
+        for day, d in a["days"].items():
+            if within(day):
+                differs.setdefault((_week(day), a["metric"]), []).append(
+                    {"date": day, "value": d["value"], "other_source": a["source"], "other_value": d["other"]})
     daily = [
         {"ref": f"biometrics_daily/{w}:{source}:{metric}", "iso_week": w, "metric": metric, "source": source, "unit": unit,
          "mean": round(sum(v) / len(v), 2), "days": len(v)}
+        | ({"differs": sorted(f, key=lambda d: (d["date"], d["other_source"]))} if (f := differs.get((w, metric))) else {})
         for (w, metric, source, unit), v in sorted(means.items())
     ]
-    return {"activity_by_week": activity, "metrics_by_week": daily,
-            "note": "Flares aren't marked: the severity that counts as a flare hasn't been set."}
+    return {"activity_by_week": activity, "metrics_by_week": daily, "note": WEARABLE_NOTE}
 
 
 def build(conn: sqlite3.Connection, root: Path, profile_id: int, profile: str, issue_id: str, today: str,
@@ -327,7 +341,7 @@ def build(conn: sqlite3.Connection, root: Path, profile_id: int, profile: str, i
                                               "ORDER BY gene, drug_raw, source, rowid", pid), 1)
         ],
         "genome_findings": genome_reports.findings(conn, profile_id, scrub),
-        "wearable": _wearable(conn, profile_id, start, issue.get("onset"), today, scrub),
+        "wearable": _wearable(conn, profile_id, profile, start, issue.get("onset"), today, scrub),
         "exclusions": [
             r | {"profile_wide": "issue_id" not in r}
             for r in _rows(conn, "SELECT e.excl_id, e.issue_id, e.scope, e.match_label, e.match_code, e.reason, e.basis, e.stated_at, e.doc_id, e.page, e.line, e.line_end, d.authored_by "
