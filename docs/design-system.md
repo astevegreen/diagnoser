@@ -135,6 +135,8 @@ One style each, by class, so templates only choose:
   `.attention-text`, `.attention-action`), most serious first. It replaces stacked banners.
 - **KPI**: `.kpi-line`, whose first `strong` is the figure in `--text-kpi` and whose text is its context
   ("1 item currently taken"); `.kpi` for a bare figure.
+- **Segmented**: `.segmented`, a pill of two or three choices: `button`s with `aria-pressed` (the appearance
+  control), or plain links with `aria-current` when the choice is a view in the URL (Trends' range view).
 - **Toolbar**: `.toolbar` above a list: where things stand (`.toolbar-progress`) on the left, the action on the right.
 - **Empty state**: `.empty-state` (`.ok` when empty is good news): a dot, `.empty-state-title`, and one line on what
   would fill it. For "nothing here yet", not for an error.
@@ -175,6 +177,9 @@ The Plotly chart pages open in their own tab without `app.css`; `trends.chart_cs
 background colours over its own: the light set, then the dark set always (Dark), never (Light), or under
 `prefers-color-scheme: dark` (Auto). Each chart route reads the cookie and writes the same
 `<meta name="color-scheme">`. The charts use this palette's canvas, ink and hairline values.
+A chart's set-range view adds a head above the plot (`trends.view_header`): a two-way switch of plain links and,
+while the database lacks a set-range decision, a warn banner; `trends.header_css` styles it from copies of these
+tokens (`_HEAD_LIGHT`, `_HEAD_DARK`).
 
 ## 7. Adding a page or a section
 
