@@ -37,15 +37,6 @@ _LINE, _LOAD, _MARK = "#4a82bd", "#7d8fa8", "#4a82bd"
 LAB_ROW, IMAGING_ROW, CHECKIN_ROW = "lab results", "imaging", "check-in, no severity"
 
 
-def dark_axes(panels: int) -> str:
-    """The page's text colours for the axes past the second, light and dark; `trends.CHART_CSS` covers the first two."""
-    names = ", ".join(f".{a}{n}tick text, .g-{a}{n}title text" for n in range(3, panels + 1) for a in "xy")
-    if not names:
-        return ""
-    return (f"{names} {{ fill: #565c64 !important; }} "
-            f"@media (prefers-color-scheme: dark) {{ {names} {{ fill: #a9a7a1 !important; }} }}")
-
-
 _LABS = """
 SELECT substr(r.collected_at, 1, 10) AS day, r.doc_id, COUNT(*) AS n
 FROM lab_results r JOIN documents d USING (doc_id) JOIN profiles p USING (profile_id)
@@ -136,8 +127,9 @@ def _at(c: dict) -> str:
     return c["ts"][:16] if c["ts"][10:11] == "T" and len(c["ts"]) >= 16 else day
 
 
-def chart_html(m: dict) -> str:
-    """A standalone page with one Plotly figure; the route gives it the policy `trends.chart_csp` computes."""
+def chart_html(m: dict, theme: str = "") -> str:
+    """A standalone page with one Plotly figure; the route gives it the policy `trends.chart_csp` computes.
+    `theme` is the Appearance pick (`trends.chart_css`)."""
     import plotly.graph_objects as go
     from plotly.subplots import make_subplots
 
@@ -203,4 +195,4 @@ def chart_html(m: dict) -> str:
         title={"text": f"{trends.plain(title)}<br><sup>{' · '.join(notes)}</sup>"}, height=total + 150, template="plotly_white", hovermode="closest",
         margin={"l": 60, "r": 20, "t": 100, "b": 50}, paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)",
     )
-    return trends.page_html(fig, title, dark_axes(len(panels)))
+    return trends.page_html(fig, title, theme=theme, panels=len(panels))

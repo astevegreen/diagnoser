@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="referrer" content="same-origin">
-<meta name="color-scheme" content="{{ nav.theme if nav and nav.theme else 'light dark' }}">
+<meta name="color-scheme" content="{{ theme or (nav and nav.theme) or 'light dark' }}">
 <title>{% block title %}Diagnoser{% endblock %}</title>
 <link rel="stylesheet" href="/static/app.css">
 {% block scripts %}{% endblock %}

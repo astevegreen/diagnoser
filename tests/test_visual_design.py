@@ -130,6 +130,15 @@ def test_templates_take_colours_from_the_stylesheet():
         assert not re.search(r'style="[^"]*(?:color|background)', text), page.name
 
 
+@pytest.mark.parametrize("name", ["briefs", "duplicates", "garmin", "genome", "inventory", "issues", "mappings", "medications",
+                                  "phone", "review_queue", "share", "sources", "spot_check", "trends"])
+def test_each_nav_page_opens_with_a_one_line_intro(name):
+    """docs/design-system.md §7: the page head carries a `.page-lede` saying what the page is for."""
+    text = (TEMPLATES / f"{name}.html").read_text(encoding="utf-8")
+    head = re.search(r'<header class="page-head">(.*?)</header>', text, re.S)
+    assert head and head.group(1).count('<p class="page-lede">') == 1, name
+
+
 def _home_with(fx, monkeypatch, **overrides):
     real = dashboard.build_model
 

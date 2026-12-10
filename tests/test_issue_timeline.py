@@ -180,8 +180,18 @@ def test_another_profiles_or_an_unknown_issue_is_404(tfx, path):
     assert r.status_code == 404 and r.headers["content-security-policy"] == CSP
 
 
+def test_the_chart_follows_the_appearance_pick(tfx):
+    from diagnoser.serve.app import THEME_COOKIE
+
+    c = _client(tfx)
+    c.cookies.set(THEME_COOKIE, "light")
+    r = c.get(URL)
+    assert r.status_code == 200 and '<meta name="color-scheme" content="light">' in r.text
+    assert "prefers-color-scheme" not in r.text and "#111214" not in r.text  # no dark set, even when Windows is dark
+
+
 def test_a_chart_that_fails_its_script_check_is_refused(tfx, monkeypatch):
-    monkeypatch.setattr(issue_timeline, "chart_html", lambda m: "<html><script>alert(1)</script></html>")
+    monkeypatch.setattr(issue_timeline, "chart_html", lambda m, theme="": "<html><script>alert(1)</script></html>")
     r = _client(tfx).get(URL)
     assert r.status_code == 422 and "alert(1)" not in r.text and r.headers["content-security-policy"] == CSP
 

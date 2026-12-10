@@ -301,8 +301,16 @@ def _undo_doc(raw: str) -> str:
 
 
 def _render(name: str, status: int = 200, *, headers: dict[str, str] | None = None, **ctx) -> HTMLResponse:
+    """A page from its template. `theme` (base.html's colour scheme) comes from the shell's nav, or is given
+    directly for a page without the shell (`_closed`)."""
     ctx.setdefault("nav", None)
+    ctx.setdefault("theme", (ctx["nav"] or {}).get("theme", ""))
     return HTMLResponse(_env.get_template(name).render(**ctx), status_code=status, headers=headers)
+
+
+def _closed(request: Request | None, status: int, title: str, text: str) -> HTMLResponse:
+    """A page without the shell (sign-in needed, an error, stopped), in the owner's Appearance pick."""
+    return _render("closed.html", status, nav=None, theme=_theme(request), title=title, text=text)
 
 
 def _set_profile_cookie(response: Response, token: str) -> None:
@@ -608,7 +616,7 @@ def create_app(state: ServeState) -> FastAPI:
                 return PlainTextResponse("Wrong origin.", status_code=403)
         open_path = request.url.path in ("/_auth", "/_reopen")
         if state.needs_auth and not open_path and not state.valid_session(request.cookies.get(COOKIE)):
-            return _render("closed.html", 403, nav=None, title="Sign-in needed", text=(
+            return _closed(request, 403, "Sign-in needed", (
                 "Open Diagnoser from its desktop shortcut. This window has no valid session."
             ))
         # Only an accepted request keeps the server alive; the two open paths are accepted by their own handlers.
@@ -625,7 +633,7 @@ def create_app(state: ServeState) -> FastAPI:
             response = await checked(request, call_next)
         except Exception as exc:  # left alone, uvicorn would print the traceback and answer without the headers below
             state.log(exc)
-            response = _render("closed.html", 500, nav=None, title="Something went wrong", text=(
+            response = _closed(request, 500, "Something went wrong", (
                 f"This page couldn't be shown. For the details, look for the newest error file in {_logs_hint(state)}."
             ))
         response.headers.setdefault("Referrer-Policy", "same-origin")
@@ -657,12 +665,12 @@ def create_app(state: ServeState) -> FastAPI:
     @app.exception_handler(UserError)
     async def owner_can_fix(request: Request, exc: UserError):
         """A file the owner keeps by hand is malformed, and the route had nothing to show without it. The text is safe to show."""
-        return _render("closed.html", 422, nav=None, title="This page can't be shown", text=f"{exc}.")
+        return _closed(request, 422, "This page can't be shown", f"{exc}.")
 
     @app.exception_handler(sqlite3.DatabaseError)
     async def cache_unreadable(request: Request, exc: sqlite3.DatabaseError):
         state.log(exc)
-        return _render("closed.html", 503, nav=None, title="The cache can't be read", text=(
+        return _closed(request, 503, "The cache can't be read", (
             "Run `uv run diagnoser rebuild` in a terminal, then reload this page. It makes a new cache from your files. "
             f"If this comes back after that, look for the newest error file in {_logs_hint(state)}."
         ))
@@ -675,7 +683,7 @@ def create_app(state: ServeState) -> FastAPI:
         elif state.valid_session(request.cookies.get(COOKIE)):
             response = RedirectResponse("/", status_code=302)
         else:
-            response = _render("closed.html", 403, nav=None, title="Link expired", text=(
+            response = _closed(request, 403, "Link expired", (
                 "This link works once, within a minute. Open Diagnoser from its desktop shortcut again."
             ))
         response.headers["Referrer-Policy"] = "no-referrer"
@@ -687,10 +695,10 @@ def create_app(state: ServeState) -> FastAPI:
         return Response(status_code=204)
 
     @app.post("/_quit")
-    async def quit_():
+    async def quit_(request: Request):
         if state.shutdown is not None:
             threading.Timer(0.2, state.shutdown).start()
-        return _render("closed.html", nav=None, title="Stopped", text="Diagnoser has stopped. You can close this window.")
+        return _closed(request, 200, "Stopped", "Diagnoser has stopped. You can close this window.")
 
     @app.post("/profile/switch")
     async def switch_profile(request: Request):
@@ -771,7 +779,7 @@ def create_app(state: ServeState) -> FastAPI:
         try:
             genome.set_sample(cfg.data_root, profile, sample)
         except UserError as exc:
-            return _render("closed.html", 422, nav=None, title="Not saved", text=f"{exc}.")
+            return _closed(request, 422, "Not saved", f"{exc}.")
         return RedirectResponse("/?msg=profile_saved", status_code=303)
 
     @app.post("/settings/agent-data")
@@ -1004,7 +1012,7 @@ def create_app(state: ServeState) -> FastAPI:
             try:
                 model = review.screen(cfg.data_root, profile, doc_id, cfg=cfg)
             except UserError:
-                return _render("closed.html", 422, nav=None, title="Not updated", text=reason)
+                return _closed(request, 422, "Not updated", reason)
             return _render(
                 "review.html",
                 422,
@@ -1266,7 +1274,7 @@ def create_app(state: ServeState) -> FastAPI:
         return RedirectResponse(f"/trends?profile={profile}&msg=fu_closed#follow-ups", status_code=303)
 
     @app.get("/trends/{profile}/{loinc}.html")
-    async def trend_chart(profile: str, loinc: str):
+    async def trend_chart(request: Request, profile: str, loinc: str):
         from diagnoser import trends
 
         if not (_PROFILE_RE.fullmatch(profile) and re.fullmatch(trends.LOINC_PATTERN, loinc)):
@@ -1283,7 +1291,7 @@ def create_app(state: ServeState) -> FastAPI:
         if not rows:
             return PlainTextResponse("Not found.", status_code=404)
         try:
-            html = trends.chart_html(loinc, rows, periods)
+            html = trends.chart_html(loinc, rows, periods, theme=_theme(request))
             csp = trends.chart_csp(html)
         except ValueError:
             # The chart failed its script check (trends.script_hashes): refuse it, with the page's own strict policy.

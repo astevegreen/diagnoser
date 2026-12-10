@@ -108,6 +108,42 @@ def test_the_chart_turns_dark_with_the_system_by_css_alone(conn):
     assert "rgba(0,0,0,0)" in html  # transparent backgrounds, so the page colour shows through
 
 
+DARK_CANVAS, LIGHT_CANVAS = "background: #111214", "background: #f5f3ee"
+
+
+@pytest.mark.parametrize("theme, scheme, light, dark, media", [
+    ("", "light dark", True, True, True),  # Auto: Windows decides
+    ("dark", "dark", True, True, False),  # the dark set always, after the light one
+    ("light", "light", True, False, False),  # never the dark set, even when Windows is dark
+    ("<script>", "light dark", True, True, True),  # anything else counts as Auto and is never echoed
+])
+def test_the_chart_follows_the_appearance_pick(conn, theme, scheme, light, dark, media):
+    html = trends.chart_html(A1C, trends.series(conn, "pa", A1C), theme=theme)
+    assert f'<meta name="color-scheme" content="{scheme}">' in html
+    assert (LIGHT_CANVAS in html, DARK_CANVAS in html, "prefers-color-scheme" in html) == (light, dark, media)
+    assert html.split("</head>", 1)[0].count("<script") == 1  # the library alone: an unknown pick is never echoed
+    if dark and not media:
+        assert html.index(DARK_CANVAS) > html.index(LIGHT_CANVAS)
+
+
+def test_the_chart_css_names_every_panels_axes():
+    css = trends.chart_css("dark", panels=4)
+    assert ".x4tick text" in css and ".g-y4title text" in css and ".x5tick" not in css
+    assert ".xtick text" in trends.chart_css() and ".x2tick text" in trends.chart_css() and ".x3tick" not in trends.chart_css()
+
+
+@pytest.mark.parametrize("pick, scheme", [("dark", "dark"), ("light", "light"), ("", "light dark")])
+def test_the_chart_route_reads_the_appearance_cookie(tfx, pick, scheme):
+    from diagnoser.serve.app import THEME_COOKIE
+
+    c = _client(tfx)
+    if pick:
+        c.cookies.set(THEME_COOKIE, pick)
+    r = c.get(f"/trends/pa/{A1C}.html")
+    assert r.status_code == 200 and f'<meta name="color-scheme" content="{scheme}">' in r.text
+    assert r.headers["content-security-policy"] == trends.chart_csp(r.text)
+
+
 def test_the_library_is_served_once_by_its_hash_and_may_be_cached(tfx):
     body, path, sri = trends.plotly_js()
     r = _client(tfx).get(path)
@@ -220,7 +256,7 @@ def test_the_chart_route_sends_its_own_policy(tfx):
 
 def test_a_chart_that_fails_its_script_check_is_refused_not_a_500(tfx, monkeypatch):
     real = trends.chart_html
-    monkeypatch.setattr(trends, "chart_html", lambda *a: real(*a).replace("</body>", "<script>alert(1)</script></body>", 1))
+    monkeypatch.setattr(trends, "chart_html", lambda *a, **kw: real(*a, **kw).replace("</body>", "<script>alert(1)</script></body>", 1))
     r = _client(tfx).get(f"/trends/pa/{A1C}.html")
     assert r.status_code == 422 and "script check" in r.text and "alert(1)" not in r.text
     assert r.headers["content-security-policy"] == CSP

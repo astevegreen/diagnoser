@@ -170,9 +170,11 @@ Auto) and returns to the same page. The server writes the choice into `<meta nam
 `:root:has(meta[name=color-scheme][content=dark])` sets `color-scheme`, so every `light-dark()` follows.
 No script, no flash.
 
-Two places still follow Windows only: pages without the shell (the closed page, errors), and the Plotly
-chart pages, which open in their own tab and theme themselves with `prefers-color-scheme` in
-`trends.CHART_CSS`. The charts use this palette's canvas, ink and hairline values.
+Pages without the shell (the closed page, errors, Stopped) take the pick too: `_closed` passes it as `theme`.
+The Plotly chart pages open in their own tab without `app.css`; `trends.chart_css` sets Plotly's text, grid and
+background colours over its own: the light set, then the dark set always (Dark), never (Light), or under
+`prefers-color-scheme: dark` (Auto). Each chart route reads the cookie and writes the same
+`<meta name="color-scheme">`. The charts use this palette's canvas, ink and hairline values.
 
 ## 7. Adding a page or a section
 
