@@ -1,7 +1,11 @@
-"""Drafted set ranges (PLAN §6.5, M1): a row the owner could accept is refused unless it is well formed, sourced,
-in its test's standard unit and in the owner's vocabularies. Synthetic numbers and sources only."""
+"""Drafted set ranges (PLAN §6.5, M1 and M4): a row the owner could accept is refused unless it is well formed,
+sourced, in its test's standard unit and in the owner's vocabularies; and the drafted table (M4) has a row for every
+code in the unit table. The rows' tests are structural only: which numbers a source states is checked in review,
+not here. Synthetic numbers and sources elsewhere."""
 
 import dataclasses
+import re
+from itertools import combinations
 
 import pytest
 
@@ -129,8 +133,72 @@ def test_ages_sex_fasting_and_bound_rules_are_well_formed(change):
         draft(**change)
 
 
-def test_the_table_is_empty_until_drafted_and_every_row_is_valid_and_unique():
-    assert range_drafts.DRAFTS == ()  # drafted from public sources in its own step
-    assert all(isinstance(d, Draft) for d in range_drafts.DRAFTS)
+# ---- the drafted table (M4) ------------------------------------------------------------------------------------
+
+_BANDS = ("age-1-2", "age-2-5", "age-5-8", "age-8-12", "male-12-15", "male-15-18", "male-18-up", "female-12-15",
+          "female-15-18", "female-18-up")
+_SLUGS = {  # every draft's id, pinned: an id that changes is a new draft, and the owner's acceptance of it is lost
+    "4548-4": ("ada-2026",), "2345-7": ("ada-2026-fasting",),
+    "13457-7": ("acc-aha-2026",), "18262-6": ("acc-aha-2026",), "43396-1": ("nhlbi-2024",),
+    "2085-9": ("nhlbi-2024-male", "nhlbi-2024-female"),
+    "2093-3": ("ncep-atp3-2001-fasting",), "2571-8": ("ncep-atp3-2001-fasting",),
+    "718-7": tuple(f"cdc-1998-{b}" for b in _BANDS), "4544-3": tuple(f"cdc-1998-{b}" for b in _BANDS),
+    **{code: ("nkf-2026",) for code in ("98979-8", "62238-1", "33914-3", "48642-3", "48643-1")},
+    "1742-6": ("acg-2017",), "1920-8": ("acg-2017",), "6768-6": ("acg-2017",),
+    "62292-8": ("iom-2011",), "30522-7": ("aha-2026",),
+}
+_PINNED = {f"rd-{code}-{slug}" for code, slugs in _SLUGS.items() for slug in slugs} | {
+    f"rd-{code}-clsi-ep28" for code in normalize.UNITS if code not in _SLUGS}
+
+
+def test_every_drafted_row_is_valid_as_the_page_would_record_it():
+    assert range_drafts.DRAFTS and all(isinstance(d, Draft) for d in range_drafts.DRAFTS)
+    for d in range_drafts.DRAFTS:
+        assert set_ranges.check_range(range_drafts.accepted(d))["range_id"] == d.draft_id, d.draft_id
+        assert d.locator.strip() and d.note.strip() and d.region == "US", d.draft_id
+        assert d.pregnancy is None and d.menopause is None  # the owner's vocabularies are empty
+
+
+def test_every_code_in_the_unit_table_has_a_row_and_a_name():
+    assert {d.loinc for d in range_drafts.DRAFTS} == set(normalize.UNITS)  # never fewer: a tailored list would leak
+    assert set(range_drafts.NAMES) == set(normalize.UNITS)
+    assert all(name.strip() and name.isprintable() for name in range_drafts.NAMES.values())
+
+
+def test_every_source_url_is_http_or_https():
+    for d in range_drafts.DRAFTS:
+        assert re.fullmatch(r"https?://\S+", d.source_url), d.draft_id
+
+
+def test_the_draft_ids_are_unique_and_stable():
     ids = [d.draft_id for d in range_drafts.DRAFTS]
     assert len(ids) == len(set(ids))
+    assert set(ids) == _PINNED
+
+
+def test_no_two_rows_of_a_test_share_their_conditions_or_could_meet_one_reading():
+    """So a profile can hold every row of a test at once: `set_ranges.accept` refuses two that overlap."""
+    keys = [(d.loinc, *(getattr(d, k) for k in set_ranges.CONDITION_KEYS)) for d in range_drafts.DRAFTS]
+    assert len(keys) == len(set(keys))
+    payloads = [set_ranges.check_range(range_drafts.accepted(d)) for d in range_drafts.DRAFTS]
+    clashes = [(a["range_id"], b["range_id"]) for a, b in combinations(payloads, 2) if set_ranges.overlaps(a, b)]
+    assert clashes == []
+
+
+def test_the_numberless_kinds_carry_no_numbers_and_the_others_do():
+    for d in range_drafts.DRAFTS:
+        numbered = d.low is not None or d.high is not None
+        assert numbered == (d.kind not in set_ranges.NUMBERLESS_KINDS), d.draft_id
+
+
+def test_a_test_name_is_not_part_of_a_draft_so_renaming_one_keeps_its_hash(monkeypatch):
+    """`draft_hash` covers every field, so a new field would mark every accepted range "changed since": the fields
+    are pinned, and the page's plain names live apart in `NAMES`."""
+    assert tuple(f.name for f in dataclasses.fields(Draft)) == (
+        "draft_id", "loinc", "unit", "low", "high", "low_inclusive", "high_inclusive", "kind", "age_min", "age_max",
+        "sex", "pregnancy", "menopause", "fasting", "region", "body", "document", "source_year", "source_url",
+        "locator", "note")
+    d = range_drafts.DRAFTS[0]
+    before = range_drafts.draft_hash(d)
+    monkeypatch.setitem(range_drafts.NAMES, d.loinc, "Synthetic new name")
+    assert range_drafts.draft_hash(d) == before

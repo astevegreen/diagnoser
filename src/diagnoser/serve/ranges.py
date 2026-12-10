@@ -109,15 +109,16 @@ def _fits(draft: range_drafts.Draft, sex: str | None) -> bool:
 
 
 def _names(conn: sqlite3.Connection | None) -> dict[str, str]:
-    """Each LOINC code's most common printed name in the cache, so a test reads as the lab prints it."""
+    """Each LOINC code's most common printed name in the cache, so a test reads as the lab prints it; a code the
+    records lack takes its plain name from `range_drafts.NAMES`."""
     if conn is None:
-        return {}
+        return dict(range_drafts.NAMES)
     counts: dict[str, Counter] = {}
     for loinc, name, n in conn.execute(
         "SELECT loinc, analyte_raw, COUNT(*) FROM lab_results WHERE loinc IS NOT NULL GROUP BY loinc, analyte_raw"
     ):
         counts.setdefault(loinc, Counter())[name] += n
-    return {loinc: max(c.items(), key=lambda kv: (kv[1], kv[0]))[0] for loinc, c in counts.items()}
+    return range_drafts.NAMES | {loinc: max(c.items(), key=lambda kv: (kv[1], kv[0]))[0] for loinc, c in counts.items()}
 
 
 def fasting_draws(conn: sqlite3.Connection | None, token: str, decided: sr.Decisions) -> list[dict]:
@@ -191,7 +192,7 @@ def page_model(state, cfg) -> dict:
         cache = "none" if conn is None else ("stale" if sr.stale(conn, root, tokens) else "current")
         draws = {t: fasting_draws(conn, t, decided[t]) for t in tokens}
     except (sqlite3.Error, UserError):  # a cache of another layout, or a profile token stale() refuses
-        names, cache, draws = {}, "stale", {t: fasting_draws(None, t, decided[t]) for t in tokens}
+        names, cache, draws = dict(range_drafts.NAMES), "stale", {t: fasting_draws(None, t, decided[t]) for t in tokens}
     finally:
         if conn is not None:
             conn.close()

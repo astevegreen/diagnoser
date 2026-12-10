@@ -102,7 +102,8 @@ def ticked(html: str, prefix: str, d: Draft) -> dict[str, bool]:
 # ---- the page and its empty states ----------------------------------------------------------------------------
 
 
-def test_empty_states_say_what_would_fill_them(fx):
+def test_empty_states_say_what_would_fill_them(fx, drafts):
+    drafts()  # an empty table
     r = client(fx).get("/ranges")
     assert r.status_code == 200 and r.headers["content-security-policy"] == CSP and "<script" not in r.text.lower()
     assert 'class="nav-active" aria-current="page">Set ranges</a>' in r.text
@@ -113,6 +114,18 @@ def test_empty_states_say_what_would_fill_them(fx):
     assert 'action="/ranges/condition"' not in r.text and 'name="value"' not in r.text  # no form, no free text
     assert "No draw needs a fasting mark" in text
     assert "A birth date or sex changed on" in text and "counts from the next Update database" in text
+
+
+def test_the_drafted_table_shows_every_draft_under_a_plain_name_with_its_source(fx):
+    """The real table (M4): each draft can be accepted, and a test the records don't hold still reads by name."""
+    html = client(fx).get("/ranges").text
+    text = unescape(html)
+    assert "No drafted ranges yet" not in text
+    for d in range_drafts.DRAFTS:
+        assert f'id="draft-{d.draft_id}"' in html and f'<a href="{d.source_url}" rel="noopener noreferrer"' in html
+    for code in normalize.UNITS:  # named by the records where they hold the test, else by `NAMES`
+        assert re.search(rf'<h3 id="test-{re.escape(code)}">[^<]+ <span class="muted">LOINC {re.escape(code)},', html), code
+    assert f'{range_drafts.NAMES[OTHER]} <span class="muted">LOINC {OTHER},' in html  # a test the fixtures lack
 
 
 def test_the_banner_says_when_the_database_lacks_a_decision(fx, drafts):
