@@ -1,7 +1,9 @@
 """The Briefs page (PLAN §4.5): a profile's rendered briefs, newest first, and one of them page by page.
 
 The page previews today's brief in the browser (`/briefs/<profile>/preview`), with
-a box per section to leave it out, and Save as PDF renders it as
+a box per section to leave it out and, once the owner's words for its verdicts are
+in (`brief.set_view_ready`), a choice of the labs' ranges (`view`: as printed, or
+the owner's set range); Save as PDF renders it as
 `uv run diagnoser brief render` does (Edge, then the cited pages appended), saved
 in `exports/<profile>/<yyyy-mm-dd>-brief/`. The preview is the brief's own page,
 served under `PREVIEW_CSP`: it has inline styles, and one script of ours (the Print
@@ -114,6 +116,7 @@ def router(state) -> APIRouter:
             profile=chosen,
             days=days(base, chosen) if base else [],
             sections=[(n, brief.TITLES[n]) for n in brief.SECTIONS],
+            offer_set=brief.set_view_ready(),
             error=None,
             nav=build_nav_context(state, request, cfg, chosen),
         )
@@ -131,7 +134,10 @@ def router(state) -> APIRouter:
             return missing()
         q = request.query_params
         hidden = hidden_from({k: q.getlist(k) for k in ("show", "hide", "picked")})
-        made = brief.current(cfg.data_root, state.ctx.cache_db, profile, hidden=hidden)  # a UserError is shown by the app's handler
+        # A UserError (the set view before the owner's words, a cache to rebuild) is shown by the app's handler. A set
+        # view the cache is behind on shows a banner here, where the PDF is refused.
+        made = brief.current(cfg.data_root, state.ctx.cache_db, profile, hidden=hidden, view=brief.check_view(q.get("view")),
+                             stale_ok=True)
         html = brief.render_html(made, brief.identity(cfg.data_root, profile), preview={"script_sri": preview_js()[1]})
         return HTMLResponse(html, headers={"Content-Security-Policy": PREVIEW_CSP})
 
@@ -144,6 +150,7 @@ def router(state) -> APIRouter:
             return missing()
         form = await request.form()
         hidden = hidden_from({k: [v for v in form.getlist(k) if isinstance(v, str)] for k in ("show", "hide", "picked")})
+        asked = form.get("view")
         today = date.today().isoformat()  # one day for the folder and the redirect, even across midnight
 
         def failed(why: str):
@@ -155,10 +162,15 @@ def router(state) -> APIRouter:
                 profile=profile,
                 days=days(cfg.data_root, profile),
                 sections=[(n, brief.TITLES[n]) for n in brief.SECTIONS],
+                offer_set=brief.set_view_ready(),
                 error=f"The brief couldn't be saved: {why}",
                 nav=build_nav_context(state, request, cfg, profile),
             )
 
+        try:
+            view = brief.check_view(asked if isinstance(asked, str) else None)
+        except UserError as exc:
+            return failed(f"{exc}.")
         try:
             # The brief carries the name and date of birth, so the encryption check runs as for `brief render`.
             gates.check_encryption(state.ctx, cfg, what="Save the brief")
@@ -167,7 +179,7 @@ def router(state) -> APIRouter:
         if not state.run_lock.acquire(blocking=False):  # not while Update database or a setup task writes
             return failed("another task is running. Wait a moment and try again.")
         try:
-            await run_in_threadpool(brief.render, cfg, state.ctx.cache_db, profile, today, None, hidden)
+            await run_in_threadpool(brief.render, cfg, state.ctx.cache_db, profile, today, None, hidden, view)
         except UserError as exc:
             return failed(f"{exc}.")
         except OSError as exc:
