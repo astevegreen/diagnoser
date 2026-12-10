@@ -46,16 +46,23 @@ _BAR, _BAR_SIGNAL = "#7d8fa8", "#d9822b"
 _SCRIPT = re.compile(r"<script(?P<attrs>[^>]*)>(?P<body>.*?)</script>", re.S)
 
 # The chart follows the system theme with CSS alone (no script): transparent backgrounds,
-# and in dark mode the page, text and grid lines take the page's dark colours.
+# and in dark mode the page, text and grid lines take the page's dark colours. The colours are
+# the page's own tokens (static/app.css: --canvas, --ink, --line), so a chart opened in its own
+# tab looks like the page it came from.
 CHART_CSS = """
-body { margin: 0; background: #f7f7f5; }
+body { margin: 0; background: #f5f3ee; font-family: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif; }
+.xtick text, .ytick text, .x2tick text, .y2tick text, .g-xtitle text, .g-ytitle text, .g-x2title text,
+.g-y2title text, .legend text, .annotation text { fill: #565c64 !important; }
+.g-gtitle text { fill: #1b1f24 !important; }
+.gridlayer path, .zerolinelayer path { stroke: #e2ded6 !important; }
 @media (prefers-color-scheme: dark) {
-  body { background: #1b1c1e; }
-  .xtick text, .ytick text, .x2tick text, .y2tick text, .g-gtitle text, .g-xtitle text, .g-ytitle text, .g-x2title text,
-  .g-y2title text, .legend text, .annotation text { fill: #e9e9e4 !important; }
-  .gridlayer path, .zerolinelayer path { stroke: #3a3b3e !important; }
+  body { background: #111214; }
+  .xtick text, .ytick text, .x2tick text, .y2tick text, .g-xtitle text, .g-ytitle text, .g-x2title text,
+  .g-y2title text, .legend text, .annotation text { fill: #a9a7a1 !important; }
+  .g-gtitle text { fill: #eceae5 !important; }
+  .gridlayer path, .zerolinelayer path { stroke: #2a2b30 !important; }
   .legend .bg { fill: transparent !important; }
-  .modebar-btn path { fill: #a2a29a !important; }
+  .modebar-btn path { fill: #8d8b86 !important; }
 }
 """
 

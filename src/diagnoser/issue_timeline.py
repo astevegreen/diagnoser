@@ -38,9 +38,12 @@ LAB_ROW, IMAGING_ROW, CHECKIN_ROW = "lab results", "imaging", "check-in, no seve
 
 
 def dark_axes(panels: int) -> str:
-    """Dark text for the axes past the second; `trends.CHART_CSS` covers the first two."""
-    names = [f".{a}{n}tick text, .g-{a}{n}title text" for n in range(3, panels + 1) for a in "xy"]
-    return f"@media (prefers-color-scheme: dark) {{ {', '.join(names)} {{ fill: #e9e9e4 !important; }} }}" if names else ""
+    """The page's text colours for the axes past the second, light and dark; `trends.CHART_CSS` covers the first two."""
+    names = ", ".join(f".{a}{n}tick text, .g-{a}{n}title text" for n in range(3, panels + 1) for a in "xy")
+    if not names:
+        return ""
+    return (f"{names} {{ fill: #565c64 !important; }} "
+            f"@media (prefers-color-scheme: dark) {{ {names} {{ fill: #a9a7a1 !important; }} }}")
 
 
 _LABS = """

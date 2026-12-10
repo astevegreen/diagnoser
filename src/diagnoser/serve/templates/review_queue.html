@@ -2,8 +2,9 @@
 {% block title %}Review queue · Diagnoser{% endblock %}
 {% block main_attrs %} class="wide"{% endblock %}
 {% block body %}
-<header>
+<header class="page-head">
   <h1>Review queue</h1>
+  <p class="page-lede">Check what was read from each record against the original before it counts. Work through them in any order.</p>
   {% if mode == "fixtures" %}
   <p class="banner fixtures">Synthetic fixtures: every name and number on this page is invented. No real data is open.</p>
   {% endif %}
@@ -14,13 +15,16 @@
 {% if rebuild_notice %}<p class="banner {{ rebuild_notice[0] }}" role="status">{{ rebuild_notice[1] }}</p>{% endif %}
 {% if error %}<p class="banner fail" role="alert">{{ error }}</p>{% endif %}
 
-{% if progress and progress.total > 0 %}
-<p class="progress-note muted">{{ progress.verified }} of {{ progress.total }} verified — you can stop anytime{% if progress.skipped %} ({{ progress.skipped }} dismissed){% endif %}.</p>
-<progress class="review-progress" value="{{ progress.verified }}" max="{{ progress.total }}">{{ progress.verified }} of {{ progress.total }}</progress>
-{% endif %}
-
 <section>
-  <p><a href="/review/next" class="btn-link">Start reviewing</a></p>
+  <div class="toolbar">
+    {% if progress and progress.total > 0 %}
+    <div class="toolbar-progress">
+      <p class="progress-note muted">{{ progress.verified }} of {{ progress.total }} verified — you can stop anytime{% if progress.skipped %} ({{ progress.skipped }} dismissed){% endif %}.</p>
+      <progress class="review-progress" value="{{ progress.verified }}" max="{{ progress.total }}">{{ progress.verified }} of {{ progress.total }}</progress>
+    </div>
+    {% endif %}
+    <a href="/review/next" class="btn-link">Start reviewing</a>
+  </div>
   <div class="scroll">
     <table class="queue-table">
       <thead>

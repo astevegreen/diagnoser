@@ -9,9 +9,6 @@
   {% if mode == "fixtures" %}
   <p class="banner fixtures">Synthetic fixtures: every name and number on this page is invented. No real data is open.</p>
   {% endif %}
-  {% if cache and profiles | length > 1 %}
-  <p>Profile:{% for p in profiles %} {% if p == profile %}<strong><code>{{ p }}</code></strong>{% else %}<a href="/duplicates?profile={{ p }}"><code>{{ p }}</code></a>{% endif %}{% endfor %}</p>
-  {% endif %}
 </header>
 {% if message %}<p class="banner {{ message[0] }}">{{ message[1] }}</p>{% endif %}
 {% if error %}<p class="banner fail" role="alert">Not saved: {{ error }}.</p>{% endif %}

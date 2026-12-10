@@ -48,7 +48,7 @@ from datetime import datetime, timezone
 from functools import lru_cache
 from pathlib import Path
 from typing import TYPE_CHECKING, Callable
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 
 if TYPE_CHECKING:
     from diagnoser.serve.tasks import TaskState
@@ -66,6 +66,8 @@ from diagnoser.place import place
 
 COOKIE = "diagnoser_session"
 PROFILE_COOKIE = "diagnoser_profile"
+THEME_COOKIE = "diagnoser_theme"  # "light" or "dark"; no cookie means follow Windows
+THEMES = ("light", "dark")
 TOKEN_TTL_SECONDS = 60
 IDLE_MINUTES = 240
 
@@ -83,8 +85,9 @@ PROFILE_SCOPED_PATHS = frozenset({
 
 NAV_GROUPS = (
     ("Home", (("/", "Home"),)),
-    ("Records", (("/review", "Review"), ("/trends", "Trends"), ("/duplicates", "Duplicates"), ("/spot-check", "Spot-check"), ("/inventory", "Inventory"))),
-    ("Health", (("/issues", "Issues"), ("/medications", "Medications"), ("/garmin", "Garmin"), ("/genome", "Genome"), ("/possibilities", "Possibilities"), ("/briefs", "Briefs"))),
+    # What the records say first; the work of getting records in second.
+    ("Health", (("/issues", "Issues"), ("/medications", "Medications"), ("/trends", "Trends"), ("/briefs", "Briefs"), ("/possibilities", "Possibilities"), ("/garmin", "Garmin"), ("/genome", "Genome"))),
+    ("Records", (("/review", "Review"), ("/spot-check", "Spot-check"), ("/duplicates", "Duplicates"), ("/inventory", "Inventory"))),
     ("Settings", (("/setup", "Setup"), ("/mappings", "LOINC map"), ("/sources", "Source map"), ("/phone", "Phone queue"), ("/share-check", "Share check"))),
 )
 
@@ -306,6 +309,12 @@ def _set_profile_cookie(response: Response, token: str) -> None:
     response.set_cookie(PROFILE_COOKIE, token, httponly=True, samesite="strict", path="/")
 
 
+def _theme(request: Request | None) -> str:
+    """The page's colour scheme: "light" or "dark" from the owner's pick, or "" to follow Windows."""
+    value = request.cookies.get(THEME_COOKIE, "") if request is not None else ""
+    return value if value in THEMES else ""
+
+
 def _resolve_profile(request: Request | None, valid_tokens: list[str], explicit: str = "") -> str:
     if explicit and explicit in valid_tokens:
         return explicit
@@ -440,6 +449,7 @@ def build_nav_context(
         "profiles_meta": profiles_meta,
         "active_profile": active_obj,
         "nav_groups": nav_groups,
+        "theme": _theme(request),
     }
 
 
@@ -694,6 +704,30 @@ def create_app(state: ServeState) -> FastAPI:
         target = _safe_switch_target(raw_next, profile)
         resp = RedirectResponse(target, status_code=303)
         _set_profile_cookie(resp, profile)
+        return resp
+
+    @app.post("/settings/theme")
+    async def set_theme(request: Request):
+        """Appearance only: a cookie the page reads for its colour scheme. No data, config or profile changes."""
+        form = await request.form()
+        theme = str(form.get("theme") or "")
+        raw_next = str(form.get("next") or "/")
+        try:
+            cfg = _load(state)
+            tokens = [t for t, _ in _profiles(cfg.data_root)] if cfg is not None and cfg.data_root else []
+        except (ConfigError, OSError, tomllib.TOMLDecodeError, ValueError, AttributeError):
+            tokens = []
+        try:
+            asked = (parse_qs(urlsplit(raw_next).query).get("profile") or [""])[0]
+        except ValueError:  # a malformed path such as "//[x"; _safe_switch_target sends it home
+            asked = ""
+        profile = _resolve_profile(request, tokens, asked)
+        target = _safe_switch_target(raw_next, profile)
+        resp = RedirectResponse(target if profile else target.split("?", 1)[0], status_code=303)
+        if theme in THEMES:
+            resp.set_cookie(THEME_COOKIE, theme, max_age=400 * 24 * 3600, httponly=True, samesite="strict", path="/")
+        else:
+            resp.delete_cookie(THEME_COOKIE, path="/", httponly=True, samesite="strict")
         return resp
 
     @app.get("/")

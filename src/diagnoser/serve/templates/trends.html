@@ -1,13 +1,11 @@
 {% extends "base.html" %}
 {% block title %}Trends · Diagnoser{% endblock %}
 {% block body %}
-<header>
+<header class="page-head">
   <h1>Trends</h1>
+  <p class="page-lede">Each test over time, the follow-ups your records ask for, and every dated document in order.</p>
   {% if mode == "fixtures" %}
   <p class="banner fixtures">Synthetic fixtures: every name and number on this page is invented. No real data is open.</p>
-  {% endif %}
-  {% if cache and profiles | length > 1 %}
-  <p>Profile:{% for p in profiles %} {% if p == profile %}<strong><code>{{ p }}</code></strong>{% else %}<a href="/trends?profile={{ p }}"><code>{{ p }}</code></a>{% endif %}{% endfor %}</p>
   {% endif %}
 </header>
 {% if message %}<p class="banner {{ message[0] }}">{{ message[1] }}</p>{% endif %}

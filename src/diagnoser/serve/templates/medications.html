@@ -101,13 +101,11 @@
 </form>
 {%- endmacro %}
 {% block body %}
-<header>
+<header class="page-head">
   <h1>Medications</h1>
+  <p class="page-lede">What is taken now, at what dose, since when. Confirm the list when it is right; the history keeps every dose that came before.</p>
   {% if mode == "fixtures" %}
   <p class="banner fixtures">Synthetic fixtures: every name and number on this page is invented. No real data is open.</p>
-  {% endif %}
-  {% if profiles | length > 1 %}
-  <p>Profile:{% for p in profiles %} {% if p == profile %}<strong><code>{{ p }}</code></strong>{% else %}<a href="/medications?profile={{ p }}"><code>{{ p }}</code></a>{% endif %}{% endfor %}</p>
   {% endif %}
 </header>
 {% if message %}<p class="banner {{ message[0] }}">{{ message[1] }}</p>{% endif %}
@@ -120,22 +118,24 @@
 <section id="current">
   <h2>Currently taking</h2>
   {% if confirmed %}
-  <p class="{{ 'banner warn' if stale else 'muted' }}">Last confirmed {{ confirmed.date }} ({{ confirmed_age }} day{{ '' if confirmed_age == 1 else 's' }} ago).{% if stale %} It is more than 30 days old: confirm it again (agent runs will refuse a list this stale once that gate lands).{% endif %}</p>
+  <p class="{{ 'dash-note warn' if stale else 'dash-note ok' }}">Last confirmed {{ confirmed.date }} ({{ confirmed_age }} day{{ '' if confirmed_age == 1 else 's' }} ago).{% if stale %} It is more than 30 days old: confirm it again (agent runs will refuse a list this stale once that gate lands).{% endif %}</p>
   {% else %}
-  <p class="banner warn">This list has never been confirmed. Confirm it below once it is right.</p>
+  <p class="dash-note warn">This list has never been confirmed. Confirm it below once it is right.</p>
   {% endif %}
   {% if skipped %}<p class="banner warn">{{ skipped }} entr{{ 'y' if skipped == 1 else 'ies' }} in the event files didn't fit the log and {{ 'is' if skipped == 1 else 'are' }} left out.</p>{% endif %}
   {% if current %}
   <form id="confirm" method="post" action="/medications/{{ profile }}">
     <input type="hidden" name="action" value="confirm">
-    <ul>
+    <ul class="med-list">
       {% for c in current %}
       <li><label><input type="checkbox" name="items" value="{{ c.item.item_id }}" checked> <strong>{{ c.item.name_entered }}</strong></label>
-        <span class="muted">{{ kinds[c.item.kind] }}{% if c.item.form_route %}, {{ c.item.form_route }}{% endif %}</span>: {{ c.dose }}, since {{ c.since }}</li>
+        <span class="muted">{{ kinds[c.item.kind] }}{% if c.item.form_route %}, {{ c.item.form_route }}{% endif %}</span>: <span class="tabular">{{ c.dose }}</span>, since {{ c.since }}</li>
       {% endfor %}
     </ul>
-    <button type="submit" accesskey="c">Confirm current list</button>
-    <span class="muted">Untick anything you no longer take, then stop it below.</span>
+    <div class="form-actions">
+      <button type="submit" accesskey="c">Confirm current list</button>
+      <span class="muted">Untick anything you no longer take, then stop it below.</span>
+    </div>
   </form>
   {% else %}
   <form id="confirm" method="post" action="/medications/{{ profile }}">
@@ -189,7 +189,7 @@
   {% if reconcile %}
   <p class="muted">Where the records and the log disagree, as of the last <code>rebuild</code>. Answer each one; fixing the log above works too, and the next rebuild re-checks.</p>
   {% for r in reconcile %}
-  <details{% if loop.first %} open{% endif %}>
+  <details class="issue"{% if loop.first %} open{% endif %}>
     <summary><strong>{{ r.label }}</strong>:
       {% if r.name_raw %}{{ r.name_raw }}{% if r.dose_raw %} ({{ r.dose_raw }}){% endif %}{% if r.doc_date %}, record of {{ r.doc_date }}{% endif %}{% if r.context %}, {{ r.context | replace("_", " ") }}{% endif %}{% endif %}
       {% if r.item_name %}{% if r.name_raw %}; log: {% endif %}{{ r.item_name }}{% endif %}
@@ -264,6 +264,8 @@
       <label for="add-item_kind">Type of item <span aria-hidden="true">*</span></label>
       <select id="add-item_kind" name="item_kind" required>{% for k, label in kinds.items() %}<option value="{{ k }}">{{ label }}</option>{% endfor %}</select>
     </div>
+    <details class="more-fields">
+    <summary>More detail <span class="muted">(optional: form, route, ingredients)</span></summary>
     <div class="form-group">
       <label for="add-form_route">Form &amp; how you take it</label>
       <input id="add-form_route" name="form_route" size="20" placeholder="e.g., tablet, by mouth" aria-describedby="add-form_route-hint">
@@ -274,6 +276,7 @@
       <textarea id="add-ingredients" name="ingredients" rows="2" cols="40" placeholder="e.g., Vitamin D3&#10;Magnesium" aria-describedby="add-ingredients-hint"></textarea>
       <span class="muted hint" id="add-ingredients-hint">Only for multi-ingredient supplements (one per line). Leave blank for a single drug.</span>
     </div>
+    </details>
     <fieldset><legend>Started (optional: leave the date and dose empty to add it without a start)</legend>
       <div class="form-group">
         <label for="add-date">When did you start?</label>
