@@ -7,7 +7,12 @@ Three steps, each its own function so tests can run them apart:
    - active issues and their trajectory, from `issues` and `issue_checkins`
      (M2b, `issues.py`): each active issue's title, site, onset and status, and
      its latest severities as numbers, oldest first. A cache from before M2b has
-     no such tables, and the section is empty;
+     no such tables, and the section is empty. Under each issue, its history
+     answers from `issue_answers` (`_history`): the answered questions in the
+     order the Issues page asks them, each under its clinical term, with the
+     owner's typed detail; "not sure" is left out, as unknown as a question
+     nobody answered, and so are the clarifying questions an agent asked. A "no"
+     is printed: it is a pertinent negative a clinician wants;
    - abnormal or drifting labs: for each test, its latest canonical result
      when the lab flagged it or it falls outside the range printed with it.
      The band around the person's own baseline (`BASELINE_BAND`) isn't
@@ -32,8 +37,9 @@ Three steps, each its own function so tests can run them apart:
    the brief cites from it.
 2. **`render_html`** fills the Jinja template (autoescape on). The page has a
    CSP allowing no requests, and print CSS for one Letter page whose content
-   also fits A4. A medication's name and dose and a lab's flag wrap and are never
-   cut off; the other cells are one line, cut with an ellipsis.
+   also fits A4. A medication's name and dose, a lab's flag and an issue's
+   history line wrap and are never cut off; the other cells are one line, cut
+   with an ellipsis.
 3. **`html_to_pdf`** prints it with headless Microsoft Edge, in a throwaway
    browser profile, and **`append_pages`** appends the cited original pages
    with PyMuPDF, found the way the review screen finds them (the inventory,
@@ -81,6 +87,7 @@ from pathlib import Path
 
 from jinja2 import Environment, FileSystemLoader
 
+from diagnoser import history_form
 from diagnoser.agent_scrub import birth_date
 from diagnoser.checks import outside
 from diagnoser.errors import UserError
@@ -102,11 +109,14 @@ TITLES = {
 }
 # In the Flag column when the lab printed no abnormal flag (owner's wording, 2 Dec 2026), so it never reads as the lab's own.
 COMPUTED_FLAG = "computed: outside printed range"
-# Rows shown per section (allergies and negatives share theirs), so the brief stays one page.
-LIMITS = {"issues": 4, "labs": 8, "medications": 10, "allergies": 5, "negatives": 5, "open_loops": 5}
+# Every history answer an issue can have: no body system asks more questions than this.
+HISTORY_ALL = max(len(history_form.questions_for(k)) for k in (None, *history_form.BY_KEY))
+# Rows shown per section (allergies and negatives share theirs), so the brief stays one page; `history` is the
+# answers shown under each issue, the first ones in the Issues page's order.
+LIMITS = {"issues": 4, "history": HISTORY_ALL, "labs": 8, "medications": 10, "allergies": 5, "negatives": 5, "open_loops": 5}
 # What `render` tries in turn until the brief prints on one page: (type size in points, caps that replace `LIMITS`').
-_FEWER = {"issues": 3, "labs": 6, "allergies": 4, "negatives": 4, "open_loops": 3}
-_FEWEST = {"issues": 2, "labs": 4, "allergies": 3, "negatives": 3, "open_loops": 2}
+_FEWER = {"issues": 3, "history": 12, "labs": 6, "allergies": 4, "negatives": 4, "open_loops": 3}
+_FEWEST = {"issues": 2, "history": 6, "labs": 4, "allergies": 3, "negatives": 3, "open_loops": 2}
 FITS: tuple[tuple[float, dict[str, int]], ...] = (
     (8, {}), (7.5, {}), (7, {}), (7, _FEWER), (6.5, _FEWER), (6.5, _FEWEST),
     (6.5, _FEWEST | {"medications": 7}), (6.5, _FEWEST | {"medications": 4}),
@@ -148,6 +158,10 @@ def _rows(conn: sqlite3.Connection, sql: str, args: tuple = ()) -> list[dict]:
     cur = conn.execute(sql, args)
     names = [d[0] for d in cur.description]
     return [dict(zip(names, r)) for r in cur.fetchall()]
+
+
+def _has_column(conn: sqlite3.Connection, table: str, name: str) -> bool:
+    return any(r[1] == name for r in conn.execute(f"PRAGMA table_info({table})"))
 
 
 def _whole(v) -> int | None:
@@ -198,21 +212,42 @@ def _section(rows: list[dict], limit: int | None, available: bool = True, placeh
     return {"rows": shown, "more": len(rows) - len(shown), "available": available, "placeholder": placeholder}
 
 
+def _history(conn: sqlite3.Connection | None, pid: int, issue_id: str, system: str | None, cap: int) -> dict:
+    """An issue's history answers as the brief prints them: the first `cap` known ones in the page's order, grouped into
+    the questions with other choices ("laterality: left"), the yeses and the noes, and how many more weren't shown.
+    "Not sure" is left out, being as unknown as a question nobody answered. `conn` is None for a cache without answers."""
+    got = {} if conn is None else {a["key"]: a for a in _rows(
+        conn, "SELECT key, question, answer, detail, term FROM issue_answers WHERE profile_id = ? AND issue_id = ? AND source = 'history'",
+        (pid, issue_id))}
+    known = [a for a in history_form.answered(system, got) if a["answer"] != history_form.NOT_SURE]
+    shown = known[:cap]
+    yes_no = [a for a in shown if a["yes_no"] and a["answer"] in ("yes", "no")]
+    return {
+        "choices": [{"label": a["label"], "answer": a["answer"], "detail": a["detail"]} for a in shown if a not in yes_no],
+        "yes": [{"label": a["label"], "detail": a["detail"]} for a in yes_no if a["answer"] == "yes"],
+        "no": [{"label": a["label"], "detail": a["detail"]} for a in yes_no if a["answer"] == "no"],
+        "more": len(known) - len(shown),
+    }
+
+
 def _issues(conn: sqlite3.Connection, profile: str, limits: dict[str, int]) -> dict:
     if not _has_table(conn, "issues"):
         return _section([], limits["issues"], available=False)
+    system = "i.body_system" if _has_column(conn, "issues", "body_system") else "NULL"  # a cache from before the history
     rows = _rows(
         conn,
-        """SELECT i.issue_id, i.profile_id, i.title, i.body_site, i.onset, i.status
+        f"""SELECT i.issue_id, i.profile_id, i.title, i.body_site, i.onset, i.status, {system} AS body_system
            FROM issues i JOIN profiles p USING (profile_id)
            WHERE p.token = ? AND COALESCE(i.status, '') NOT IN ('resolved', 'closed', 'dismissed')
            ORDER BY i.onset, i.issue_id""",
         (profile,),
     )
     checkins = _has_table(conn, "issue_checkins")
+    answers = conn if _has_table(conn, "issue_answers") else None
     for r in rows:
         r["severities"] = []
         pid = r.pop("profile_id")
+        r["history"] = _history(answers, pid, r["issue_id"], r.pop("body_system"), limits["history"])
         if checkins:
             got = conn.execute(
                 "SELECT severity_0_10 FROM issue_checkins WHERE profile_id = ? AND issue_id = ? AND severity_0_10 IS NOT NULL "

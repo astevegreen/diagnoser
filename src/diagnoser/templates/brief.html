@@ -5,8 +5,8 @@
 {% if not preview %}<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">{% endif %}
 <title>Brief {{ brief.profile }} {{ brief.generated }}</title>
 <style>
-/* One Letter page; the content box (190 x 257 mm) also fits A4. A medication's name and dose
-   and a lab's flag wrap, so none is ever cut off; the questions wrap too; every other cell is one line, cut with an ellipsis when it is too long.
+/* One Letter page; the content box (190 x 257 mm) also fits A4. A medication's name and dose,
+   a lab's flag and an issue's history line wrap, so none is ever cut off; the questions wrap too; every other cell is one line, cut with an ellipsis when it is too long.
    `render` picks the type size and the row caps that keep it to one page. */
 @page { size: Letter; margin: 12mm 12mm 10mm 12mm; }
 * { box-sizing: border-box; }
@@ -26,6 +26,8 @@ table { width: 100%; border-collapse: collapse; table-layout: fixed; }
 th, td { text-align: left; vertical-align: top; padding: 0.2mm 1mm; border-bottom: 0.3pt solid #ccc;
          white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 td.full { white-space: normal; overflow: visible; text-overflow: clip; overflow-wrap: anywhere; }
+tr.history td { color: #333; padding-left: 4mm; }
+tr.history b { font-weight: 600; }
 th { font-weight: 600; color: #333; }
 .empty { color: #666; padding: 0 1mm; }
 .more { color: #444; font-style: italic; padding: 0 1mm; }
@@ -75,6 +77,7 @@ footer { color: #444; font-size: 7pt; border-top: 0.5pt solid #999; padding-top:
   <span class="note">This is today's brief as it would print. Save as PDF adds the cited pages after it and keeps a copy under Briefs; Print (or Ctrl+P) prints this page only.</span>
 </nav>
 {% endif %}
+{% macro said(a) %}{{ a.label }}{% if a.answer %}: {{ a.answer }}{% endif %}{% if a.detail %} ({{ a.detail }}){% endif %}{% endmacro %}
 {% macro cols(widths) %}<colgroup>{% for w in widths %}<col style="width: {{ w }}%">{% endfor %}</colgroup>{% endmacro %}
 {% macro tail(sec) %}
   {% if not sec.rows %}<div class="empty">&mdash;</div>{% endif %}
@@ -94,6 +97,14 @@ footer { color: #444; font-size: 7pt; border-top: 0.5pt solid #999; padding-top:
     <tr><th>Issue</th><th>Site</th><th>Onset</th><th>Status</th><th>Recent severity (0-10)</th></tr>
     {% for r in sec.rows %}
     <tr><td>{{ r.title }}</td><td>{{ r.body_site or "" }}</td><td>{{ r.onset or "" }}</td><td>{{ r.status or "" }}</td><td>{{ r.severities | join(", ") }}</td></tr>
+    {% set h = r.history %}
+    {% if h and (h.choices or h.yes or h.no) %}
+    <tr class="history"><td colspan="5" class="full"><b>History:</b>
+      {%- for a in h.choices %} {{ said(a) }}{{ ";" if not loop.last }}{% endfor %}
+      {%- if h.yes %}{{ " &middot;" | safe if h.choices }} Yes: {% for a in h.yes %}{{ said(a) }}{{ "; " if not loop.last }}{% endfor %}{% endif %}
+      {%- if h.no %}{{ " &middot;" | safe if h.choices or h.yes }} No: {% for a in h.no %}{{ said(a) }}{{ "; " if not loop.last }}{% endfor %}{% endif %}
+      {%- if h.more %} &middot; +{{ h.more }} more not shown{% endif %}</td></tr>
+    {% endif %}
     {% endfor %}
   </table>
   {% endif %}

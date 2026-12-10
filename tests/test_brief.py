@@ -8,7 +8,7 @@ import pymupdf
 import pytest
 from conftest import confirm_settings
 
-from diagnoser import brief, brief_agent, events, regimen, trends
+from diagnoser import brief, brief_agent, events, history_form, issues, regimen, trends
 from diagnoser.errors import UserError
 from diagnoser.fixtures import write_demo_history
 from diagnoser.inventory import sha256_file
@@ -539,6 +539,12 @@ def _later_tables(fx, n=1):
         conn.execute("INSERT INTO exclusions (excl_id, profile_id, scope, match_label, reason, basis, doc_id, page, stated_at, active) "
                      "VALUES (?, 1, 'condition', ?, 'Synthetic reason', 'test_result', ?, 1, '2025-02-01', 1)",
                      (f"ex-{i}", f"Synthetic negative {i}", _vendor(fx)))
+        # Every question an issue without a body system asks, answered, with a typed detail where one is asked for.
+        conn.executemany(
+            "INSERT INTO issue_answers (profile_id, issue_id, key, question, answer, detail, answered_at, source, term) "
+            "VALUES (1, ?, ?, ?, ?, ?, '2025-01-11T09:00:00Z', 'history', ?)",
+            [(f"is-{i}", q.key, q.text, "yes" if q.choices == history_form.YES_NO else q.choices[0],
+              "a synthetic detail the owner typed, long enough to wrap" if q.detail else None, q.term) for q in history_form.COMMON])
     conn.execute("INSERT INTO issues (issue_id, profile_id, title, onset, status, source) VALUES ('is-x', 1, 'Closed one', '2020-01-01', 'closed', 'page')")
     conn.execute("INSERT INTO exclusions (excl_id, profile_id, issue_id, scope, match_label, reason, basis, stated_at, active) "
                  "VALUES ('ex-x', 1, 'is-0', 'condition', 'Issue-only', 'Synthetic reason', 'test_result', '2025-02-01', 1)")
@@ -552,6 +558,67 @@ def test_issues_and_negatives_are_read_once_their_tables_exist(bfx):
     assert [(r["title"], r["severities"]) for r in s["issues"]["rows"]] == [("Synthetic issue with a long descriptive title 0", [3, 4, 5, 6, 7])]
     neg = s["allergies"]["negatives"]
     assert neg["available"] and [(r["match_label"], r["cite"]) for r in neg["rows"]] == [("Synthetic negative 0", "A1")]
+
+
+HISTORY_ISSUE = "is-00000000000000d1"
+
+
+def _history(fx):
+    """A joint issue whose history holds a choice, a yes with its detail, noes, a "not sure", and another system's question."""
+    _ev(fx, issues.REPORTED, "2026-02-01T09:00:00Z", issue_id=HISTORY_ISSUE, issue="Sore zindle", onset="2026-01", body_system="msk")
+    _ev(fx, issues.ANSWERED, "2026-02-01T09:05:00Z", issue_id=HISTORY_ISSUE, answers={
+        "side": {"question": "Which side is it on?", "answer": "left"},
+        "spread": {"question": "Does it spread to, or move to, anywhere else?", "answer": "yes", "detail": "down the shin"},
+        "night": {"question": "Does it wake you at night?", "answer": "no"},
+        "fever": {"question": "Have you had a fever, chills or sweats with it?", "answer": history_form.NOT_SURE},
+        "msk_swelling": {"question": "Is there swelling?", "answer": "no"},
+        "skin_itch": {"question": "Is it itchy?", "answer": "yes"},  # the joint system doesn't ask it
+    })
+    run_rebuild(fx.ctx, fx.cfg)
+
+
+def test_history_answers_print_under_their_issue(bfx):
+    _history(bfx)
+    [row] = [r for r in _assemble(bfx)["sections"]["issues"]["rows"] if r["issue_id"] == HISTORY_ISSUE]
+    assert row["history"] == {
+        "choices": [{"label": "laterality", "answer": "left", "detail": None}],
+        "yes": [{"label": "radiation", "detail": "down the shin"}],
+        "no": [{"label": "nocturnal symptoms", "detail": None}, {"label": "swelling or effusion", "detail": None}],
+        "more": 0,
+    }
+    html = brief.render_html(_assemble(bfx))
+    assert ('<tr class="history"><td colspan="5" class="full"><b>History:</b> laterality: left &middot; Yes: radiation (down the shin) '
+            "&middot; No: nocturnal symptoms; swelling or effusion</td></tr>") in html
+    assert "constitutional" not in html and "pruritus" not in html  # "not sure", and a question the system doesn't ask
+
+
+def test_history_answers_are_capped_in_the_pages_order(bfx):
+    _history(bfx)
+    [row] = [r for r in _assemble(bfx, limits={"history": 2})["sections"]["issues"]["rows"] if r["issue_id"] == HISTORY_ISSUE]
+    assert (row["history"]["choices"], row["history"]["no"], row["history"]["more"]) == (
+        [{"label": "laterality", "answer": "left", "detail": None}], [], 2)
+    assert "+2 more not shown" in brief.render_html(_assemble(bfx, limits={"history": 2}))
+
+
+def test_a_cache_without_answers_prints_its_issues_without_a_history(bfx):
+    import sqlite3
+
+    _history(bfx)
+    conn = sqlite3.connect(bfx.ctx.cache_db)
+    conn.execute("DROP TABLE issue_answers")
+    conn.commit()
+    conn.close()
+    s = _assemble(bfx)["sections"]["issues"]
+    assert [r["title"] for r in s["rows"]] == ["Sore zindle"] and "History:" not in brief.render_html(_assemble(bfx))
+
+
+def test_a_hostile_history_detail_is_escaped(bfx):
+    _history(bfx)
+    _ev(bfx, issues.ANSWERED, "2026-02-02T09:00:00Z", issue_id=HISTORY_ISSUE,
+        answers={"start_event": {"question": "Did anything happen?", "answer": "yes", "detail": HOSTILE}})
+    run_rebuild(bfx.ctx, bfx.cfg)
+    html = brief.render_html(_assemble(bfx))
+    assert HOSTILE not in html and "&lt;script&gt;" in html
 
 
 # Skipped where Edge is absent, except on CI (GitHub sets CI=true), whose Windows runner has Edge: there a
@@ -573,7 +640,7 @@ def test_the_brief_prints_to_one_page_with_edge(bfx):
     with pymupdf.open(path) as doc:
         assert doc.page_count == 1 + n["appended"]
         first = doc[0].get_text()
-    assert brief.TITLES["open_loops"] in first and "more not shown" in first
+    assert brief.TITLES["open_loops"] in first and "more not shown" in first and "History:" in first
     data = json.loads((path.parent / brief.INPUT).read_text(encoding="utf-8"))
     flat = "".join(first.split())
     for r in data["sections"]["medications"]["rows"]:  # printed whole, wrapped or not

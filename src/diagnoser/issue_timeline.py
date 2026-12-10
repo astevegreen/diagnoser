@@ -8,14 +8,18 @@ Panels that share one time axis, each drawn only when it has something:
   the week's activities (`garmin_weekly`), one bar from Monday to Sunday. A week
   whose activities carry no load has no bar, which isn't the same as zero;
 - **records**: a marker per document and collection day with lab results, and
-  one per imaging study, on its document's date;
+  one per imaging study, on its document's date; and one per save of the
+  issue's history answers, at the time it was saved, listing the answers from
+  that save still current (an answer changed later moves to that later save)
+  under their clinical terms, "not sure" included, as the Issues page asks
+  them (`history_form.answered`);
 - **medications**: the strip the lab charts have (`trends._add_strip`).
 
 The window starts 12 months before the onset (its earliest day) or the first
 check-in, whichever came first: PLAN §5.2's window for `regimen_near`. It ends
 today, or at the last check-in or the issue's last closing when it is closed.
 
-The issue and its check-ins come from the event files, as on the Issues page,
+The issue, its check-ins and its history answers come from the event files, as on the Issues page,
 so a check-in shows at once. The rest comes from the cache, as of the last
 `rebuild`; the chart says so. Days are each check-in's `local_date` when stored,
 falling back to its UTC day.
@@ -30,11 +34,11 @@ from __future__ import annotations
 import sqlite3
 from datetime import date, timedelta
 
-from diagnoser import regimen, trends
+from diagnoser import history_form, regimen, trends
 from diagnoser.issues import Book, onset_shape
 
 _LINE, _LOAD, _MARK = "#4a82bd", "#7d8fa8", "#4a82bd"
-LAB_ROW, IMAGING_ROW, CHECKIN_ROW = "lab results", "imaging", "check-in, no severity"
+LAB_ROW, IMAGING_ROW, CHECKIN_ROW, HISTORY_ROW = "lab results", "imaging", "check-in, no severity", "history answers"
 
 
 _LABS = """
@@ -87,6 +91,18 @@ def window(issue: dict, checkins: list[dict], history: list[dict], today: str) -
     return first, max([last, first, *seen])
 
 
+def _answers(book: Book, profile: str, issue: dict) -> list[dict]:
+    """The issue's current history answers, one entry per save: `{"ts", "answers"}` in time order, each answer as
+    `history_form.answered` gives it."""
+    mine = book.answers.get((profile, issue["issue_id"]), {})
+    saves: dict[str, list[dict]] = {}
+    for a in history_form.answered(issue.get("body_system"), mine):
+        ts = str(mine[a["key"]].get("answered_at") or "")
+        if _is_day(ts[:10]):
+            saves.setdefault(ts, []).append(a)
+    return [{"ts": ts, "answers": saves[ts]} for ts in sorted(saves)]
+
+
 def _rows(conn: sqlite3.Connection, sql: str, *args) -> list[dict]:
     """The query's rows, or none when the cache is from before its tables."""
     try:
@@ -104,7 +120,7 @@ def model(book: Book, conn: sqlite3.Connection | None, profile: str, issue_id: s
                          for rows in (book.ordered_checkins(), book.history))
     first, last = window(issue, checkins, history, today)
     out = {"issue": issue, "checkins": [c for c in checkins if _is_day(_day(c))], "first": first, "last": last,
-           "labs": [], "imaging": [], "load": [], "periods": [], "cache": conn is not None}
+           "answers": _answers(book, profile, issue), "labs": [], "imaging": [], "load": [], "periods": [], "cache": conn is not None}
     if conn is not None:
         out["labs"] = _rows(conn, _LABS, profile, first, last)
         out["imaging"] = _rows(conn, _IMAGING, profile, first, last)
@@ -119,12 +135,27 @@ def _severity_hover(c: dict) -> str:
     return text + (f"<br>stiffness {c['stiffness_min']:g} min" if c["stiffness_min"] is not None else "")
 
 
+def _said(a: dict) -> str:
+    """One history answer as the hover lists it: its clinical term, the answer, and the owner's detail."""
+    return trends.plain(f"{a['label']}: {a['answer']}" + (f" ({a['detail']})" if a["detail"] else ""))
+
+
+def _answers_hover(save: dict) -> str:
+    n = len(save["answers"])
+    return f"{n} history answer{'' if n == 1 else 's'}<br>" + "<br>".join(_said(a) for a in save["answers"])
+
+
+def _when(ts: str) -> str:
+    """An event time's place on the axis: its UTC minute, or its day."""
+    return ts[:16] if ts[10:11] == "T" and len(ts) >= 16 else ts[:10]
+
+
 def _at(c: dict) -> str:
     """A check-in's place on the axis: `local_date` when stored and different from UTC, else its UTC minute or day."""
     day = _day(c)
     if _is_day(c.get("local_date")) and day != c["ts"][:10]:
         return day
-    return c["ts"][:16] if c["ts"][10:11] == "T" and len(c["ts"]) >= 16 else day
+    return _when(c["ts"])
 
 
 def chart_html(m: dict, theme: str = "") -> str:
@@ -139,6 +170,7 @@ def chart_html(m: dict, theme: str = "") -> str:
         (LAB_ROW, "circle", [(r["day"], f"{r['n']} result{'' if r['n'] == 1 else 's'} · {r['doc_id']}") for r in m["labs"]]),
         (IMAGING_ROW, "square", [(r["day"], trends.plain(" ".join(x for x in (r["modality"], r["region"]) if x)) + f" · {r['doc_id']}") for r in m["imaging"]]),
         (CHECKIN_ROW, "circle-open", [(_at(c), _severity_hover(c)) for c in unrated]),
+        (HISTORY_ROW, "diamond", [(_when(s["ts"]), _answers_hover(s)) for s in m["answers"]]),
     ]
     records = [r for r in records if r[2]]
     meds = len({p["name_entered"] for p in m["periods"]})
