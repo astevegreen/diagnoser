@@ -91,9 +91,18 @@ def test_confirming_on_the_page_fills_loinc_after_a_rebuild(mfx):
     assert normalize.read_map(text)["ferritin"] == FERRITIN and text == normalize.dump_map(normalize.read_map(text))
     page = _client(mfx).get("/mappings").text
     assert 'value="ferritin"' not in page  # confirmed since the rebuild, so no longer waiting
-    assert "no standard unit yet" in page  # ferritin isn't in the unit table
+    assert f"<td><code>{FERRITIN}</code></td><td>ng/mL</td>" in page  # ferritin's standard unit, from the unit table
     run_rebuild(mfx.ctx, mfx.cfg)
     assert _codes(mfx) == [FERRITIN, FERRITIN]
+
+
+def test_a_confirmed_code_the_unit_table_lacks_says_so(mfx):
+    ldh = "2532-0"  # lactate dehydrogenase: a valid code with no unit table entry
+    assert normalize.loinc_ok(ldh) and ldh not in normalize.UNITS
+    r = _client(mfx).post("/mappings", data={"key": "ferritin", "loinc": ldh, "action": "confirm"}, headers=POST)
+    assert r.status_code == 303
+    page = _client(mfx).get("/mappings").text
+    assert f"<td><code>{ldh}</code></td><td><span class=\"muted\">no standard unit yet</span></td>" in page
 
 
 def test_the_page_refuses_a_malformed_code(mfx):
