@@ -721,6 +721,14 @@ Records that already come machine-readable (lab exports, Markdown notes and the 
 
   Running `extract` on real text or tables waits for the owner.
 
+#### 6.5 A second range view, "My set range" (owner, 8 Dec 2026; go-ahead 10 Dec 2026)
+Today every result is judged against the range printed with it. A second view judges every result of a test, past ones included, against one range the owner set from current guidance. The owner's answers of 8 Dec 2026 are in `docs/follow-ups.md` ("A second range view"); the owner gave the go-ahead on 10 Dec 2026. It is scope beyond the milestones above.
+- **Drafts.** An agent drafts a starter table (`range_drafts.DRAFTS`) from official US guideline bodies and US lab-standards bodies: the numbers, the bound rule and the citation (body, document, year, URL, locator), never guideline text, so §6.2's cut of guideline snapshots stands. A draft counts only once the owner accepts or changes it for a profile on the page; accepted ranges are per-profile events that copy the numbers.
+- **Two clocks.** A reading is judged against today's accepted range, applied to the person as they were on the collection day: the age then (`birth_date` read to the month, else `birth_year`), sex, pregnancy, menopause and fasting. Replacing a range re-judges past readings; the printed view never changes.
+- **Never a guess.** A variable not known for the day gives "can't judge (missing: …)". A test with no LOINC code or standard unit, no set range, a range kept as printed, a changed standard unit, two overlapping ranges or no date falls back to the printed range, marked with the reason.
+- **The owner's words.** The ranges, the pregnancy and menopause vocabularies and the brief's marker words are medical and the owner's; the code holds them empty until supplied.
+- **Steps, one PR each:** M1 the pure model (`set_ranges.py`, `range_drafts.py`); M2 the events, cache tables and rebuild; M3 the owner's `/ranges` page and `sex` on Setup; M4 the drafted table; M5 the charts' toggle; M6 the brief's toggle; M7 what agents see, with no age, age band or birth month.
+
 ### 7. Tests (synthetic fixtures only; no real data in the repo; run on Windows)
 - **Fixtures:**
   - a fake patient with planted names, former names, old addresses, a second MRN, and SSN-shaped strings;
