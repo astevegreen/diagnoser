@@ -405,10 +405,11 @@ A live SQLite file in a synced folder risks torn writes and conflict copies. So 
 
 #### 5.2 Medication and supplement log (Decision 14): required context
 - **`regimen_items`**`(item_id, profile_id, name_entered, kind[rx|otc|vitamin|supplement|other], rxcui_ingredients JSON, form_route)`. A multi-ingredient supplement lists every ingredient.
-- **`regimen_periods`**`(period_id, item_id, dose_amount, dose_unit, frequency, start_date, start_precision[day|month|year|unknown], stop_date?, stop_precision, body_site?, reason, prescriber?, stop_reason?, notes, source[self|record|reconciled])`.
+- **`regimen_periods`**`(period_id, item_id, dose_amount, dose_unit, frequency, start_date, start_precision[day|month|year|unknown], stop_date?, stop_precision, body_site?, reason, prescriber?, stop_reason?, notes, source[self|record|reconciled], planned_ranges?)`.
   - `frequency` is structured (times per day, every N days, `prn`, `once` for an injection), plus free text.
   - A dose change closes one period and opens the next, so the history is kept.
   - "Stopped because of a side effect" is recorded, and is itself evidence.
+  - **Planned dates** (owner, 10 Dec 2026). When adding an item, or later on the page, the owner may give the date ranges they expect to take it. It then counts as current only inside them: a gap is a time it isn't taken, and after the last planned day it counts as stopped, unless a stop was logged earlier. For a `once` item, the range is how long it counts as current. Without ranges nothing changes. The plan is an event (`regimen_planned`) that the owner can change or extend; the periods are cut to it, and `planned_ranges` holds it.
 - **`record_med_mentions`**`(id, doc_id, page, doc_date, name_raw, rxcui, dose_raw, sig_raw, context[med_list|started|stopped|prescribed|allergy])`, extracted in M1.
 - **`reconciliation_items`**`(id, profile_id, kind, mention_id?, period_id?, proposal?, status[open|resolved], resolution, resolved_at)`. The kinds:
   - a record mentions a drug that has no log entry;

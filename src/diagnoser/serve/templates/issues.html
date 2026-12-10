@@ -165,9 +165,9 @@
         <div class="form-group">
           <label for="chk-{{ i.issue_id }}-character">{{ q.character.label }}</label>
           <input id="chk-{{ i.issue_id }}-character" name="character" size="28" placeholder="e.g., {{ a.checkin.character[:2] | join(', ') }}" aria-describedby="chk-{{ i.issue_id }}-character-hint">
-          <span class="muted hint" id="chk-{{ i.issue_id }}-character-hint">Describe it in your own words, or tap the suggestions below.</span>
-          <div class="chip-row" role="group" aria-label="Common sensations">
-            {% for chip in a.checkin.character %}
+          <span class="muted hint" id="chk-{{ i.issue_id }}-character-hint">{% if a.own_words.character %}Your words from earlier check-ins come first, then common ones. {% endif %}Describe it in your own words, or tap the suggestions below.</span>
+          <div class="chip-row" role="group" aria-label="{{ 'Your earlier words, then common sensations' if a.own_words.character else 'Common sensations' }}">
+            {% for chip in a.chips.character %}
             <button type="button" class="chip" data-chip-target="chk-{{ i.issue_id }}-character" data-chip-mode="append" data-chip-value="{{ chip }}">{{ chip }}</button>
             {% endfor %}
           </div>
@@ -184,9 +184,9 @@
         <div class="form-group">
           <label for="chk-{{ i.issue_id }}-triggers">{{ q.triggers.label }}</label>
           <input id="chk-{{ i.issue_id }}-triggers" name="triggers" size="28" placeholder="e.g., {{ a.checkin.triggers[:2] | join(', ') }}" aria-describedby="chk-{{ i.issue_id }}-triggers-hint">
-          <span class="muted hint" id="chk-{{ i.issue_id }}-triggers-hint">Tap common triggers below or type your own.</span>
-          <div class="chip-row" role="group" aria-label="Common triggers">
-            {% for chip in a.checkin.triggers %}
+          <span class="muted hint" id="chk-{{ i.issue_id }}-triggers-hint">{% if a.own_words.triggers %}Your words from earlier check-ins come first, then common ones. {% endif %}Tap common triggers below or type your own.</span>
+          <div class="chip-row" role="group" aria-label="{{ 'Your earlier words, then common triggers' if a.own_words.triggers else 'Common triggers' }}">
+            {% for chip in a.chips.triggers %}
             <button type="button" class="chip" data-chip-target="chk-{{ i.issue_id }}-triggers" data-chip-mode="append" data-chip-value="{{ chip }}">{{ chip }}</button>
             {% endfor %}
           </div>
