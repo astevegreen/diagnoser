@@ -67,14 +67,24 @@ footer { color: #444; font-size: 7pt; border-top: 0.5pt solid #999; padding-top:
     <label><input type="checkbox" name="show" value="{{ name }}"{% if name not in hidden %} checked{% endif %}> {{ brief.titles[name] }}</label>
     {% endfor %}
     <input type="hidden" name="picked" value="1">
+    {% if offer_set %}
+    <span role="radiogroup" aria-label="Ranges for the labs">Ranges:
+      <label><input type="radio" name="view" value="printed"{% if view != "set" %} checked{% endif %}> As printed by each lab</label>
+      <label><input type="radio" name="view" value="set"{% if view == "set" %} checked{% endif %}> My set range</label>
+    </span>
+    {% endif %}
     <button type="submit" class="secondary">Update preview</button>
   </form>
   <button type="button" class="secondary" data-print hidden>Print</button>
   <form method="post" action="/briefs/{{ brief.profile }}/render">
     {% for name in hidden %}<input type="hidden" name="hide" value="{{ name }}">{% endfor %}
+    <input type="hidden" name="view" value="{{ view }}">
     <button type="submit">Save as PDF</button>
   </form>
   <span class="note">This is today's brief as it would print. Save as PDF adds the cited pages after it and keeps a copy under Briefs; Print (or Ctrl+P) prints this page only.</span>
+  {% if brief.range_stale %}
+  <span class="note stale" role="status">The database doesn't hold every set-range decision yet, so the set ranges here may be out of date, and Save as PDF is refused in this view. Run Update database on <a href="/setup">Setup</a>, then update the preview.</span>
+  {% endif %}
 </nav>
 {% endif %}
 {% macro said(a) %}{{ a.label }}{% if a.answer %}: {{ a.answer }}{% endif %}{% if a.detail %} ({{ a.detail }}){% endif %}{% endmacro %}
@@ -115,12 +125,14 @@ footer { color: #444; font-size: 7pt; border-top: 0.5pt solid #999; padding-top:
 {% if "labs" not in hidden %}
 {% set sec = s.labs %}
 <section id="labs">
-  <h2>{{ brief.titles.labs }}</h2>
+  {# The heading says which range the labs are judged against (`brief.ranges_line`). In the set-range view the Range
+     cell wraps too, so its source key and the † are never cut off. #}
+  <h2>{{ brief.titles.labs }} <small>{{ ranges }}</small></h2>
   {% if sec.rows %}
   <table>{{ cols([21, 10, 8, 8, 9, 16, 18, 10]) }}
     <tr><th>Test</th><th>Date</th><th>Value</th><th>Unit</th><th>Range</th><th>Flag</th><th>Earlier</th><th>Page</th></tr>
     {% for r in sec.rows %}
-    <tr><td>{{ r.name }}</td><td>{{ r.day or "" }}</td><td>{{ r.value }}</td><td>{{ r.unit }}</td><td>{{ r.range }}</td><td class="full">{{ r.flag }}</td><td>{{ r.prior | join("; ") }}</td><td>{{ r.cite or "" }}</td></tr>
+    <tr><td>{{ r.name }}</td><td>{{ r.day or "" }}</td><td>{{ r.value }}</td><td>{{ r.unit }}</td><td{% if view == "set" %} class="full"{% endif %}>{{ r.range }}</td><td class="full">{{ r.flag }}</td><td>{{ r.prior | join("; ") }}</td><td>{{ r.cite or "" }}</td></tr>
     {% endfor %}
   </table>
   {% endif %}

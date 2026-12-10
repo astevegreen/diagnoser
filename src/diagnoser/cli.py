@@ -529,16 +529,18 @@ def cmd_brief(ctx: Context, args, out: _Out) -> int:
     cfg = _read_gate(ctx, f"brief {action}", out)
     if action != "questions" and args.question:
         raise UserError("--question goes with `brief questions` only")
+    if action == "questions" and args.view is not None:
+        raise UserError("--view goes with `brief render` and `brief show` only")
     if not args.args or len(args.args) > (2 if action == "show" else 1):
         raise UserError(f"give one profile token: `uv run diagnoser brief {action} <profile>{' [YYYY-MM-DD]' if action == 'show' else ''}`")
     profile = brief.check_profile(args.args[0])
     if action == "show":
-        out(brief_agent.show(cfg.data_root, ctx.cache_db, profile, *args.args[1:]))
+        out(brief_agent.show(cfg.data_root, ctx.cache_db, profile, *args.args[1:], view=args.view))
     elif action == "questions":
         n = brief_agent.draft(cfg.data_root, ctx.cache_db, profile, args.question or [])
         out(f"Saved {n} drafted question(s) for profile {profile}. The next brief prints them, with today's date as the drafting day.")
     else:
-        path, counts = brief.render(cfg, ctx.cache_db, profile)
+        path, counts = brief.render(cfg, ctx.cache_db, profile, view=brief.check_view(args.view))
         out(brief.summary(profile, counts))
         out(f"Saved to {path}.")
     return EXIT_OK
@@ -673,10 +675,14 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = add("brief", cmd_brief)
     p.add_argument("brief_action", choices=("render", "show", "questions"),
-                   help="render <profile>: the page and its cited pages, as a PDF in exports/; show <profile> [YYYY-MM-DD]: the brief as it "
-                        "stands now, or as saved that day, as scrubbed JSON; questions <profile> --question ...: draft its questions")
+                   help="render <profile> [--view set]: the page and its cited pages, as a PDF in exports/; show <profile> "
+                        "[YYYY-MM-DD]: the brief as it stands now, or as saved that day, as scrubbed JSON, in the printed "
+                        "view only for now; questions <profile> --question ...: draft its questions")
     p.add_argument("args", nargs="*", metavar="profile", help="the profile token, as pa")
     p.add_argument("--question", action="append", help="one question for the clinician; repeat for 3 to 5, most important first")
+    p.add_argument("--view", choices=("printed", "set"),
+                   help="render: the labs against the range printed by each lab (the default) or your set range; show "
+                        "refuses the set view for now, and a saved brief keeps the view it was rendered in")
     add("share-check", cmd_share_check)
     return parser
 

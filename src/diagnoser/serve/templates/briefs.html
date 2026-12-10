@@ -21,6 +21,17 @@
       <label class="checkbox-row"><input type="checkbox" name="show" value="{{ name }}" checked> {{ title }}</label>
       {% endfor %}
     </fieldset>
+    {% if offer_set %}
+    <fieldset class="qa">
+      <legend>Ranges for the labs</legend>
+      <div class="qa-choices">
+        <label><input type="radio" name="view" value="printed" checked> As printed by each lab</label>
+        <label><input type="radio" name="view" value="set"> My set range</label>
+      </div>
+    </fieldset>
+    {% else %}
+    <input type="hidden" name="view" value="printed">
+    {% endif %}
     <input type="hidden" name="picked" value="1">
     <div class="setup-btn-row">
       <button type="submit">Preview the brief</button>
