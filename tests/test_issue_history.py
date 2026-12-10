@@ -65,6 +65,15 @@ def test_an_issue_without_a_body_system_gets_the_common_questions_and_the_joint_
     assert history_form.checkin_system(None).stiffness and not history_form.checkin_system("gut").stiffness
 
 
+def test_the_mind_and_the_whole_body_skip_where_in_the_body_and_only_skip_common_questions():
+    common = {q.key for q in history_form.COMMON}
+    for s in history_form.SYSTEMS:
+        assert set(s.skip) <= common
+    keys = [q.key for q in history_form.questions_for("mind")]
+    assert "side" not in keys and "spread" not in keys and "start" in keys and "mind_high" in keys
+    assert "side" in [q.key for q in history_form.questions_for("nerves")]
+
+
 def test_checkin_choices_merge_the_systems_each_once():
     merged = history_form.checkin_choices(["gut", None, "gut"])
     gut, msk = history_form.BY_KEY["gut"], history_form.BY_KEY["msk"]
@@ -117,6 +126,17 @@ def test_an_issue_keeps_its_body_system_and_the_page_asks_its_questions(fx):
         assert q.text in page and f'name="a:{q.key}"' in page
     assert "(dysphagia)" in page  # the clinical term beside its question
     assert 'data-chip-value="cramping"' in page and f'id="chk-{iid}-stiffness"' not in page  # a gut check-in: no stiffness
+
+
+def test_a_mind_issue_shows_the_crisis_line_its_own_questions_and_no_side(fx):
+    c = _client(fx)
+    iid = _create(c, fx, "Low and on edge", "mind")
+    page = unescape(c.get("/issues", params={"profile": "pa"}).text)
+    assert history_form.BY_KEY["mind"].crisis in page and "988" in page
+    assert 'name="a:mind_panic"' in page and "(hypomanic symptoms)" in page
+    assert f'id="h-{iid}-side' not in page and 'data-chip-value="on edge"' in page
+    _create(c, fx, "Upper belly ache", "gut")
+    assert unescape(c.get("/issues", params={"profile": "pa"}).text).count("988") == 1  # only on the mind issue
 
 
 def test_an_issue_without_a_body_system_keeps_the_joint_checkin_and_is_asked_to_pick_one(fx):

@@ -6,9 +6,11 @@ how it started, whether it wakes them at night. Every history question has "not 
 question left unanswered counts as not asked, never as a no: a differential may cite an answer, and only a
 "no" someone gave is a negative.
 
-The questions are grouped by body system. Everyone answers `COMMON`; an issue whose body system is set also
-gets that system's own questions. An issue with no body system (every issue reported before this list
-existed) keeps the joint-and-tendon check-in it had, stiffness included, until one is picked.
+The questions are grouped by body system. Everyone answers `COMMON`, less the ones the system `skip`s (where
+in the body, for the mind or the whole body); an issue whose body system is set also gets that system's own
+questions. An issue with no body system (every issue reported before this list existed) keeps the
+joint-and-tendon check-in it had, stiffness included, until one is picked. A system with `crisis` shows that
+line on the issue, on the page, at all times.
 
 Each question may carry `term`, the clinical word for what it asks, which the page shows beside it so the
 owner learns the vocabulary a clinician uses. The wording of every question, choice and term is medical, and
@@ -42,6 +44,8 @@ class System:
     triggers: tuple[str, ...]  # the check-in's "What seemed to trigger or worsen it?" suggestions
     stiffness: bool  # whether the check-in asks for morning stiffness
     questions: tuple[Question, ...]
+    skip: tuple[str, ...] = ()  # keys of `COMMON` questions that don't fit this system
+    crisis: str | None = None  # a line the page shows on every issue of this system
 
 
 COMMON = (
@@ -88,12 +92,13 @@ SYSTEMS = (
         ),
     ),
     System(
-        "nerves", "Head, nerves or dizziness",
-        ("throbbing", "pressing or tight band", "stabbing", "spinning", "lightheaded", "numb", "pins and needles", "weak"),
+        "nerves", "Brain and nerves: head, dizziness, numbness or memory",
+        ("throbbing", "pressing or tight band", "stabbing", "spinning", "lightheaded", "numb", "pins and needles", "weak", "shaky", "foggy"),
         ("screens or reading", "bright light", "missed meal", "poor sleep", "stress", "alcohol", "turning the head", "standing up quickly"),
         False,
         (
-            Question("nerve_main", "Which fits it best?", ("headache", "dizziness", "numbness or tingling", "weakness", "something else", NOT_SURE)),
+            Question("nerve_main", "Which fits it best?", ("headache", "dizziness", "numbness or tingling", "weakness", "memory or thinking",
+                                                           "shaking or movements", "blackouts or spells", "something else", NOT_SURE)),
             Question("nerve_dizzy", "If you are dizzy, what is it like?",
                      ("the room spins", "about to faint", "unsteady on my feet", "lightheaded or foggy", "I'm not dizzy", NOT_SURE),
                      term="vertigo, presyncope, disequilibrium or lightheadedness"),
@@ -106,7 +111,46 @@ SYSTEMS = (
             Question("nerve_position", "Is it brought on by turning your head, or by rolling over in bed?", term="positional"),
             Question("nerve_focal", "Have you had trouble speaking, a drooping face, or double vision?", term="focal neurological symptoms"),
             Question("nerve_ear", "Is there ringing, fullness or hearing loss in an ear?", term="tinnitus, aural fullness or hearing loss"),
+            Question("nerve_vision", "Have you lost part or all of the sight in one or both eyes, even for a few minutes?", term="visual loss"),
+            Question("nerve_thinking", "Have you had new trouble remembering, finding words, or thinking clearly?",
+                     ("remembering", "finding words", "thinking clearly or confusion", "more than one of these", "none of these", NOT_SURE),
+                     term="cognitive symptoms"),
+            Question("nerve_tremor", "Is there shaking, or a movement you can't control?", detail="where, and when?",
+                     term="tremor or involuntary movements"),
+            Question("nerve_blackout", "Have you blacked out, had a fit, or lost time you can't account for?", detail="what happened?",
+                     term="loss of consciousness or seizure"),
+            Question("nerve_walking", "Has your walking or balance changed, or do you trip or drop things more than before?",
+                     term="gait or coordination"),
         ),
+    ),
+    System(
+        "mind", "Mind: mood, worry, stress or focus",
+        ("low", "flat", "anxious", "on edge", "panicky", "irritable", "foggy", "restless"),
+        ("poor sleep", "stress", "work", "being alone", "crowds", "alcohol", "caffeine", "time of day"),
+        False,
+        (
+            Question("mind_main", "Which fits it best?",
+                     ("low or flat mood", "worry or nervousness", "sudden waves of fear", "hard to concentrate", "mood swings",
+                      "something else", NOT_SURE)),
+            Question("mind_interest", "Have you lost interest or pleasure in things you usually enjoy?", term="anhedonia"),
+            Question("mind_worry", "Do you worry about many things, more than you can stop?", term="excessive worry"),
+            Question("mind_panic", "Do you have sudden waves of fear, with a racing heart, sweating or shaking, that peak within minutes?",
+                     term="panic attacks"),
+            Question("mind_high", "Have you had spells of several days with unusually high energy, little need for sleep, or racing thoughts?",
+                     term="hypomanic symptoms"),
+            Question("mind_sleep", "Has your sleep changed?", ("sleeping less", "sleeping more", "broken sleep", "no change", NOT_SURE),
+                     term="sleep change"),
+            Question("mind_focus", "Is it hard to concentrate or to make decisions?", term="poor concentration"),
+            Question("mind_event", "Did a loss, a hard event or a big change come before it?", detail="what?", term="precipitating stressor"),
+            Question("mind_substances", "Has your use of alcohol, caffeine, cannabis or other substances changed?", detail="how?",
+                     term="substance use"),
+            Question("mind_daily", "Is it getting in the way of work, home life or time with others?", term="functional impairment"),
+            Question("mind_noticed", "Has anyone close to you noticed a change in you?", detail="what did they notice?",
+                     term="observed change"),
+        ),
+        skip=("side", "spread"),
+        crisis=("If you have thoughts of harming yourself or of ending your life, get help now: call or text 988 in the US or Canada, "
+                "or call your local emergency number."),
     ),
     System(
         "gut", "Stomach or bowels",
@@ -200,6 +244,7 @@ SYSTEMS = (
             Question("gen_thirst", "Are you much thirstier, or passing much more urine, than usual?", term="polydipsia or polyuria"),
             Question("gen_mood", "Have you felt low, or lost interest in things, for two weeks or more?", term="low mood"),
         ),
+        skip=("side", "spread"),
     ),
     System(
         "other", "Something else",
@@ -226,9 +271,11 @@ def checkin_system(key: str | None) -> System:
 
 
 def questions_for(key: str | None) -> tuple[Question, ...]:
-    """The history an issue asks: `COMMON`, then its body system's own questions."""
+    """The history an issue asks: `COMMON` less what its body system skips, then the system's own questions."""
     s = system(key)
-    return COMMON + (s.questions if s else ())
+    if s is None:
+        return COMMON
+    return tuple(q for q in COMMON if q.key not in s.skip) + s.questions
 
 
 def key_of_label(label) -> str | None:

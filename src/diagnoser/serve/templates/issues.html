@@ -114,6 +114,7 @@
     <summary><strong>{{ i.title }}</strong>{% if i.body_site %}, {{ i.body_site }}{% endif %}
       <span class="muted">since {{ i.onset or "onset unknown" }}; {{ a.checkins }} check-in{{ '' if a.checkins == 1 else 's' }}{% if a.last %}, last {{ a.last_day }}{% if a.last.severity_0_10 is not none %} (severity {{ a.last.severity_0_10 }}){% endif %}{% endif %}{% for k in a.asks if k.open %}{% if loop.first %}; <strong>questions waiting</strong>{% endif %}{% endfor %}</span></summary>
     <p class="issue-chart"><a href="/trends/{{ profile }}/issue/{{ i.issue_id }}.html" target="_blank" rel="noopener">Timeline chart</a> <span class="muted">severity, training load, medications, and markers for labs and imaging</span></p>
+    {% if a.system and a.system.crisis %}<p class="banner warn">{{ a.system.crisis }}</p>{% endif %}
     {% if not a.system %}<p class="banner warn">Pick which part of the body this is about, under <em>Edit or close</em>, to get history questions and check-in suggestions that fit it.</p>{% endif %}
     {% for k in a.asks %}
     <div class="asks">
