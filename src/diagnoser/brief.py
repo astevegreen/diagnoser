@@ -346,10 +346,12 @@ def _labs(conn: sqlite3.Connection, profile: str, cites: _Cites, limits: dict[st
     """The latest result of each test that the view lists, with the set view's sources as `range_sources` (S1, S2, ...
     in the order the shown rows first cite them, so a shorter list cites fewer)."""
     set_view = view == "set"
-    try:
-        rows = _rows(conn, _SET_LABS if set_view else _LABS, (profile,))
-    except sqlite3.OperationalError:  # no such table: a cache from before the set ranges
-        raise UserError("the cache was built before the set ranges; run `uv run diagnoser rebuild` and try again") from None
+    if not set_view:
+        rows = _rows(conn, _LABS, (profile,))
+    elif not (_has_table(conn, "set_range_verdicts") and _has_table(conn, "set_ranges")):
+        raise UserError("the cache was built before the set ranges; run `uv run diagnoser rebuild` and try again")
+    else:
+        rows = _rows(conn, _SET_LABS, (profile,))
     series: dict[str, list[dict]] = {}
     for r in rows:
         series.setdefault(r["loinc"] or f"name:{analyte_key(r['analyte_raw'])}", []).append(r)
