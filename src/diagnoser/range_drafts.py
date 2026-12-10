@@ -13,6 +13,9 @@ in its test's standard unit, with its conditions in the owner's vocabularies (`s
 
 from __future__ import annotations
 
+import dataclasses
+import hashlib
+import json
 import math
 import re
 from dataclasses import dataclass
@@ -100,3 +103,28 @@ def _number(x: object) -> bool:
 
 
 DRAFTS: tuple[Draft, ...] = ()  # drafted from public sources in its own step, reviewed in a pull request
+
+CHANGEABLE = ("low", "high", "low_inclusive", "high_inclusive")  # what the owner may change as a draft is accepted
+
+
+def draft_hash(draft: Draft) -> str:
+    """A short hash of every field of the draft. The accepted range's event keeps it, so the page can say the draft
+    changed since."""
+    body = json.dumps(dataclasses.asdict(draft), sort_keys=True, ensure_ascii=False, separators=(",", ":"))
+    return hashlib.sha256(body.encode("utf-8")).hexdigest()[:16]
+
+
+def accepted(draft: Draft, **changes: float | bool | None) -> dict:
+    """The range `set_ranges.accept` records for a draft: as written, or with the owner's numbers and bound rules
+    (`CHANGEABLE`). It keeps the draft's id, conditions and citation, the draft's hash, and whether the owner changed
+    it, so it is labelled "changed by you"."""
+    if set(changes) - set(CHANGEABLE):
+        raise ValueError(f"only a draft's {', '.join(CHANGEABLE)} can be changed as it is accepted")
+    values = {k: changes.get(k, getattr(draft, k)) for k in CHANGEABLE}
+    return {
+        "range_id": draft.draft_id, "based_on": draft.draft_id, "draft_hash": draft_hash(draft),
+        "loinc": draft.loinc, "unit": draft.unit, **values, "kind": draft.kind,
+        "conditions": {k: getattr(draft, k) for k in set_ranges.CONDITION_KEYS},
+        "body": draft.body, "document": draft.document, "source_year": draft.source_year, "source_url": draft.source_url,
+        "changed": any(values[k] != getattr(draft, k) for k in CHANGEABLE),
+    }
