@@ -113,6 +113,11 @@ Decided 1 Dec 2026, the owner: "I approve all the recommendations from the decis
   - **A variable not known for that day:** no verdict, shown as "can't judge (missing: …)", never a guess.
   - **Age:** worked out from a birth month and year per profile, entered on the page and kept in the private data, never in code, tests or the repo. `private/profiles.toml` already holds an optional `birth_date`, set on the setup page and used by the brief's header and the scrubbers (`agent_scrub`, `share_check`), so this may need no new input; whether to reuse it, read to the month, is a technical choice at build time.
   - **Limits known up front:** only tests mapped to LOINC with a known standard unit can take a set range, and a test without one falls back to the printed range, marked. Some tests have no single current range: risk-based targets such as LDL, or method-dependent ranges such as some enzymes. The draft says so for each, and the owner decides.
+  - **The plan** (10 Dec 2026) is in seven milestones, M1 to M7; it is kept outside the repo, and its open questions for the owner are listed below as they come up.
+  - **M1 built** (`feat/set-range-judge`, 10 Dec 2026): the pure model, `set_ranges.py` and `range_drafts.py`, with no cache, page or CLI; PLAN §6.5. Nothing on the page changes yet. The pregnancy and menopause vocabularies stay empty for the owner, and `DRAFTS` is empty until M4.
+  - [ ] **No fasting test code can be judged yet.** `FASTING_LOINCS` is empty: none of the 70 unit-table codes names fasting. A fasting code needs a unit-table entry first; until then fasting comes only from the owner's mark on a draw. Technical; for M4 or later.
+  - [ ] **"Not pregnant" or "pre-menopause" is a period of its own.** A day that no pregnancy or menopause period surely covers is "can't judge (missing: …)", so the vocabulary needs a value for those states, entered as a period (medical, the owner's).
+  - [ ] **A male profile is never asked about menopause either.** M1 rules out ranges conditioned on pregnancy or menopause for a male profile (`set_ranges.FEMALE_ONLY`). Options: 1. keep both (recommended: the question can't apply); 2. pregnancy only.
 
 ### Wearable CSV import (M2c, 8 Dec 2026)
 
