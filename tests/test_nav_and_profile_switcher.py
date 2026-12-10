@@ -330,7 +330,7 @@ def test_appearance_pick_sets_the_page_colour_scheme_and_returns_to_the_page(fx)
 
 def test_appearance_pick_only_returns_to_this_page(fx):
     _, c = _client(fx)
-    for bad_next in ("https://evil.example/", "//evil.example", "/\\evil", "javascript:alert(1)", "", "\n/x"):
+    for bad_next in ("https://evil.example/", "//evil.example", "/\\evil", "javascript:alert(1)", "", "\n/x", "//[x"):
         r = c.post("/settings/theme", data={"theme": "dark", "next": bad_next}, headers=POST)
         assert r.status_code == 303 and r.headers["location"] == "/", bad_next
     # A profile in the return path is kept only when it is a real one; a POST-only path lands on its page.

@@ -717,7 +717,10 @@ def create_app(state: ServeState) -> FastAPI:
             tokens = [t for t, _ in _profiles(cfg.data_root)] if cfg is not None and cfg.data_root else []
         except (ConfigError, OSError, tomllib.TOMLDecodeError, ValueError, AttributeError):
             tokens = []
-        asked = (parse_qs(urlsplit(raw_next).query).get("profile") or [""])[0]
+        try:
+            asked = (parse_qs(urlsplit(raw_next).query).get("profile") or [""])[0]
+        except ValueError:  # a malformed path such as "//[x"; _safe_switch_target sends it home
+            asked = ""
         profile = _resolve_profile(request, tokens, asked)
         target = _safe_switch_target(raw_next, profile)
         resp = RedirectResponse(target if profile else target.split("?", 1)[0], status_code=303)
