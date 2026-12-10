@@ -1215,13 +1215,27 @@ def create_app(state: ServeState) -> FastAPI:
             return PlainTextResponse("This page can't be shown: its file couldn't be read.", status_code=404)
         return Response(png, media_type="image/png")
 
-    def _trends_model(request: Request | None, profile: str) -> dict:
+    def _set_view_stale(conn: sqlite3.Connection, profile: str) -> bool:
+        """Whether the set view says the cache may be out of date (`set_ranges.stale`): also when the decisions
+        can't be read to compare."""
+        from diagnoser import set_ranges
+
+        cfg = _load(state)
+        if cfg is None or not cfg.data_root:
+            return True
+        try:
+            return set_ranges.stale(conn, cfg.data_root, [profile])
+        except (UserError, OSError, ValueError):
+            return True
+
+    def _trends_model(request: Request | None, profile: str, view: str = "printed") -> dict:
         from diagnoser import followups, trends
 
         conn = trends.open_cache(state.ctx.cache_db)
         if conn is None:
             return {"cache": False}
         cfg = _load(state)
+        view = trends.check_view(view)
         try:
             tokens = trends.profiles(conn)
             chosen = _resolve_profile(request, tokens, profile)
@@ -1230,13 +1244,15 @@ def create_app(state: ServeState) -> FastAPI:
                 closed = followups.closed_in_files(cfg.data_root, chosen, conn) if cfg is not None and cfg.data_root else set()
                 fus = trends.open_follow_ups(conn, chosen, closed)
                 model = {"tests": trends.tests(conn, chosen), "timeline": trends.timeline(conn, chosen), "follow_ups": fus}
+                if view == "set":
+                    model |= {"set_stale": _set_view_stale(conn, chosen), "set_count": trends.set_range_count(conn, chosen)}
         finally:
             conn.close()
-        return {"cache": True, "profiles": tokens, "profile": chosen, **model}
+        return {"cache": True, "profiles": tokens, "profile": chosen, "view": view, **model}
 
     @app.get("/trends")
-    async def trends_page(request: Request, profile: str = "", msg: str = ""):
-        model = _trends_model(request, profile)
+    async def trends_page(request: Request, profile: str = "", msg: str = "", view: str = ""):
+        model = _trends_model(request, profile, view)
         cfg = _load(state)
         resp = _render(
             "trends.html",
@@ -1284,24 +1300,30 @@ def create_app(state: ServeState) -> FastAPI:
         return RedirectResponse(f"/trends?profile={profile}&msg=fu_closed#follow-ups", status_code=303)
 
     @app.get("/trends/{profile}/{loinc}.html")
-    async def trend_chart(request: Request, profile: str, loinc: str):
+    async def trend_chart(request: Request, profile: str, loinc: str, view: str = ""):
+        """One test's chart. `view=set` draws the owner's set range, with a switch and the stale banner above it;
+        any other `view` is the printed view, the page exactly as it was before the set view existed."""
         from diagnoser import trends
 
         if not (_PROFILE_RE.fullmatch(profile) and re.fullmatch(trends.LOINC_PATTERN, loinc)):
             return PlainTextResponse("Not found.", status_code=404)
+        view = trends.check_view(view)
         conn = trends.open_cache(state.ctx.cache_db)
         if conn is None:
             return PlainTextResponse("Not found.", status_code=404)
+        header = ""
         try:
-            rows = trends.series(conn, profile, loinc)
+            rows = trends.series(conn, profile, loinc, view)
             days = [r["day"] for r in rows]
             periods = trends.med_periods(conn, profile, min(days), max(days)) if rows else []
+            if rows and view == "set":
+                header = trends.view_header(profile, loinc, view, stale=_set_view_stale(conn, profile))
         finally:
             conn.close()
         if not rows:
             return PlainTextResponse("Not found.", status_code=404)
         try:
-            html = trends.chart_html(loinc, rows, periods, theme=_theme(request))
+            html = trends.chart_html(loinc, rows, periods, theme=_theme(request), view=view, header_html=header)
             csp = trends.chart_csp(html)
         except ValueError:
             # The chart failed its script check (trends.script_hashes): refuse it, with the page's own strict policy.

@@ -130,6 +130,11 @@ Decided 1 Dec 2026, the owner: "I approve all the recommendations from the decis
   - [ ] **The page's wording** (the owner's call). Lines such as "no numbers: the lab's printed range stands", "age under 50", "accepted …; the draft has changed since", and the empty state's "an official US guideline or lab-standards body" are neutral by design; say if any should read differently.
   - [ ] **`Draft` has no test-name field** (technical, for M4). The page names a test by the records' most common printed name across profiles, or by its LOINC code; M4 could give each draft a neutral name. M4's table test should also assert each `source_url` is http(s): accept refuses another scheme and the page never links one.
   - [ ] **"Keep the lab's printed range" is one button per profile per test** (small). It gets long with many tests; one form with profile ticks would be shorter.
+  - **M5 built** (`feat/set-range-charts`, 10 Dec 2026): a "Range on the charts" switch on Trends (Lab's printed range or My set range, plain links, no cookie). The set view draws your set range as steps with the source and year in every hover, breaks where a reading can't be judged or keeps the lab's printed range (drawn dotted), and shows a banner while the database is out of date. The printed chart is unchanged, byte for byte.
+  - [ ] **The set view is lost on a round trip** (small, technical). Closing a follow-up and the profile switcher both return Trends to the printed view; carry `view` through both if the choice should stick.
+  - [ ] **The printed chart page has no switch to the set view** (technical). It stays byte for byte as before; Trends and the set chart carry the switch. Adding one means re-recording the golden in `tests/test_trends_set_view.py`.
+  - [ ] **Verdict words on the set-view charts** (the owner's, with `SET_FLAG_WORDS`, 9b.6). The hover never says within, above or below; the steps show where a value sits. Say if the hover should carry your words once you supply them.
+  - [ ] **The set view's colours and its "no set range yet" banner** (the owner's look). Values blue, set range green, the printed fallback grey and dotted; Trends in the set view says when a person has no accepted set range and links to Set ranges. Either is easy to change or drop.
 
 ### Wearable CSV import (M2c, 8 Dec 2026)
 

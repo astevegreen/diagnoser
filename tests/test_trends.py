@@ -233,7 +233,7 @@ def test_a_script_beyond_plotlys_own_is_refused(conn, extra):
 def test_the_trends_page_lists_tests_timeline_and_follow_ups(tfx):
     r = _client(tfx).get("/trends")
     assert r.status_code == 200 and r.headers["content-security-policy"] == CSP
-    assert f'href="/trends/pa/{A1C}.html"' in r.text
+    assert f'href="/trends/pa/{A1C}.html?view=printed"' in r.text  # the printed view, the default (test_trends_set_view.py)
     assert "Repeat the lipid panel in six months." in r.text and "d000000000000002" in r.text
     assert "<script" not in r.text
 
