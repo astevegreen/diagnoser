@@ -332,13 +332,16 @@ def _labs(conn: sqlite3.Connection, profile: str, cites: _Cites, limits: dict[st
     return out
 
 
-def _medications(conn: sqlite3.Connection, profile: str, limits: dict[str, int], open_reconciliation: int | None = None) -> dict:
+def _medications(conn: sqlite3.Connection, profile: str, limits: dict[str, int], open_reconciliation: int | None = None,
+                 today: str | None = None) -> dict:
+    """The current medications: open periods, and a planned course only inside its planned dates (`regimen.current`)."""
     from diagnoser import regimen
     from diagnoser.medications import _dose_text
 
     if not _has_table(conn, "regimen_periods"):
         return _section([], limits["medications"], available=False) | {"open_reconciliation": 0}
-    current = [p for p in regimen._periods(conn, profile) if not p["stop_precision"]]
+    today = today or date.today().isoformat()
+    current = [p for p in regimen._periods(conn, profile) if regimen.current(p, today)]
     current.sort(key=lambda p: (p["name_entered"] or "").casefold())
     rows = [{"name": p["name_entered"], "kind": p["kind"], "dose": _dose_text(p), "since": p["start_date"] or "date unknown"} for p in current]
     out = _section(rows, limits["medications"])
@@ -455,7 +458,7 @@ def assemble(conn: sqlite3.Connection, profile: str, today: str | None = None, o
     sections = {
         "issues": _issues(conn, profile, limits),
         "labs": _labs(conn, profile, c("labs"), limits),
-        "medications": _medications(conn, profile, limits, open_reconciliation),
+        "medications": _medications(conn, profile, limits, open_reconciliation, today),
         "allergies": _allergies(conn, profile, c("allergies"), limits),
         "possibilities": _section([], None, placeholder=True),  # M3: hypotheses marked "considering"
         "questions": _questions(questions),

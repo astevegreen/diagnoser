@@ -10,14 +10,22 @@ The forms:
 
 - **add:** name, kind, ingredients (one per line or comma; the name itself when
   left empty), form and route. If a start date or dose is given too, the item
-  is started in the same step;
+  is started in the same step; so it is with planned dates (from–to rows,
+  days only), which start it on the first planned day when no start date is
+  given, then write the plan (`regimen_planned`);
+- **plan:** per item being taken (current, planned for later, or whose plan
+  has ended): its planned dates, replaced as a whole; empty rows take them
+  away. Inside them it counts as current, in a gap or before them it is
+  listed as planned, and after the last day it counts as stopped and can be
+  started again (`Log.state`);
 - **start, change dose, stop:** per item. A date is typed as `YYYY-MM-DD`,
   `YYYY-MM` or `YYYY`, and its precision follows from the shape; left empty
   it is "unknown" for a start and today for a change or stop. A dose change
   carries the whole new dose. A stop takes a reason, and "stopped because of
   a side effect" as a choice;
-- **confirm:** the current list, as ticked boxes; only ticked items are
-  confirmed (an unticked item stays on the log until it is stopped);
+- **confirm:** the current list, as ticked boxes; only ticked items that
+  are current today are confirmed (an unticked item stays on the log until
+  it is stopped);
 - **reconcile:** each open row of the reconciliation queue (`reconcile.py`,
   as of the last `rebuild`) is answered here: add the mentioned medication to
   the log, link the mention to a log item, or dismiss the row with a reason.
@@ -65,6 +73,8 @@ FREQUENCIES = {"": None, **regimen.FREQUENCIES}
 KIND_LABELS = {"rx": "Prescription", "otc": "Over the counter", "vitamin": "Vitamin", "supplement": "Supplement", "other": "Other"}
 _MAX = 200
 _SHAPES = (("day", re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")), ("month", re.compile(r"[0-9]{4}-[0-9]{2}")), ("year", re.compile(r"[0-9]{4}")))
+_RANGE_KEY = re.compile(r"plan_(?:from|to)_([1-9][0-9]{0,3})")  # a planned range's row on the add and plan forms
+PLAN_BLANK_ROWS = 2  # empty range rows a plan form offers after the saved ones (3 on the add form)
 
 
 def load(root: Path, profile: str) -> regimen.Log:
@@ -181,10 +191,7 @@ def new_item(root: Path, profile: str, form: dict, own_alias: str | None = None)
 
 def _write(root: Path, log: regimen.Log, profile: str, machine: str, evs: list[dict], after: tuple[dict, ...] = ()) -> None:
     """Check each event against the log (in order), then append them all, then `after` (non-log events, such as an answer)."""
-    trial = regimen.replay([])
-    trial.items = {k: dict(v) for k, v in log.items.items()}
-    trial.open = {k: dict(v) for k, v in log.open.items()}
-    trial.periods = [dict(p) for p in log.periods]
+    trial = log.copy()
     for ev in evs:
         try:
             trial.check(profile, ev)
@@ -197,16 +204,46 @@ def _write(root: Path, log: regimen.Log, profile: str, machine: str, evs: list[d
         events.append(root, profile, machine, ev)
 
 
+def _ranges(form: dict) -> list[dict]:
+    """The planned ranges a form gives (`plan_from_<n>`, `plan_to_<n>`; the filled rows, in date order), as
+    `regimen_planned` stores them. An empty list when none is filled."""
+    rows = sorted({int(m[1]) for k, v in form.items() if (m := _RANGE_KEY.fullmatch(k)) and isinstance(v, str) and v.strip()})
+    if len(rows) > regimen.MAX_RANGES:
+        raise UserError(f"give at most {regimen.MAX_RANGES} planned ranges")
+    out = []
+    for n in rows:
+        pair = [normalize_compact_date(str(form.get(f"plan_{end}_{n}") or "")) for end in ("from", "to")]
+        if not all(pair):
+            raise UserError("give each planned range its first and its last day")
+        for v in pair:
+            try:
+                regimen.check_date(v, "day")
+            except regimen.Skip:
+                raise UserError("type each planned day as YYYY-MM-DD") from None
+        out.append({"from": pair[0], "to": pair[1]})
+    out.sort(key=lambda r: (r["from"], r["to"]))
+    try:
+        regimen.check_ranges(out)
+    except regimen.Skip as exc:
+        raise UserError(str(exc)) from None
+    return out
+
+
 def _add_events(root: Path, profile: str, form: dict, source: str) -> tuple[list[dict], list[str | None]]:
-    """An add form's events (the item, and its start when a date or dose is given), and the text typed in it."""
+    """An add form's events (the item; its start when a date, dose or planned range is given; its planned ranges),
+    and the text typed in it. With planned ranges and no start date, it starts on the first planned day."""
     added, typed = new_item(root, profile, form)
     evs = [added]
-    dose = _dose(form)
-    if resolve_date_form(form, "date") or any(v is not None for v in dose.values()):
+    dose, ranges = _dose(form), _ranges(form)
+    if resolve_date_form(form, "date") or any(v is not None for v in dose.values()) or ranges:
         day, precision = _date(form, "date", "unknown")
+        if precision == "unknown" and ranges:
+            day, precision = ranges[0]["from"], "day"
         reason = _text(form, "reason")
         evs.append(events.new(regimen.STARTED, item_id=added["item_id"], date=day, precision=precision, reason=reason, source=source, **dose))
         typed += [reason, *_dose_typed(dose)]
+    if ranges:
+        evs.append(events.new(regimen.PLANNED, item_id=added["item_id"], ranges=ranges))
     return evs, typed
 
 
@@ -251,8 +288,14 @@ def act(root: Path, profile: str, form: dict, machine: str, cache_db: Path | Non
         _write(root, log, profile, machine, evs)
         return "med_added"
     item_id = str(form.get("item_id") or "")
-    if action in ("start", "change", "stop") and item_id not in log.items:
+    if action in ("start", "change", "stop", "plan") and item_id not in log.items:
         raise UserError("that item isn't on this profile's log")
+    if action == "plan":
+        if item_id not in log.open:
+            raise UserError("that item isn't being taken; start it, with its planned dates, first")
+        ranges = _ranges(form)
+        _write(root, log, profile, machine, [events.new(regimen.PLANNED, item_id=item_id, ranges=ranges)])
+        return "med_planned" if ranges else "med_plan_cleared"
     if action == "start":
         day, precision = _date(form, "date", "unknown")
         dose, reason = _dose(form), _text(form, "reason")
@@ -279,7 +322,8 @@ def act(root: Path, profile: str, form: dict, machine: str, cache_db: Path | Non
         _write(root, log, profile, machine, [ev])
         return "med_stopped"
     if action == "confirm":
-        ticked = sorted({i for i in form.get("items", []) if i in log.open})
+        today = date.today().isoformat()
+        ticked = sorted({i for i in form.get("items", []) if log.state(i, today)[0] == "current"})
         ev = events.new(regimen.CONFIRMED, date=date.today().isoformat(), items=ticked)
         _write(root, log, profile, machine, [ev])
         return "med_confirmed"
@@ -361,7 +405,7 @@ def _confirm(root: Path, profile: str, form: dict, machine: str, log: regimen.Lo
         item_id = str(form.get("item_id") or "")
         if item_id not in log.items or log.items[item_id]["profile"] != profile:
             raise UserError("pick an item from this profile's log")
-        if item_id in log.open and item_id not in begun:
+        if log.state(item_id, date.today().isoformat())[0] in ("current", "planned") and item_id not in begun:
             raise UserError("that item is already being taken; change its dose or stop it above, or dismiss the proposal")
     elif mode == "add":
         added, typed = new_item(root, profile, form)
@@ -426,12 +470,22 @@ def page_model(root: Path, profile: str, today: str | None = None, cache_db: Pat
     log = load(root, profile)
     today = today or date.today().isoformat()
     items = {k: v for k, v in log.items.items() if v["profile"] == profile}
-    current = []
-    for item_id, period in sorted(log.open.items(), key=lambda kv: items.get(kv[0], {}).get("name_entered", "").casefold()):
-        if item_id in items:
-            current.append({"item": items[item_id], "since": _when(period["start_date"], period["start_precision"]), "dose": _dose_text(period)})
+    by_name = sorted(log.open, key=lambda k: (items.get(k, {}).get("name_entered", "").casefold(), k))
+    states = {k: log.state(k, today) for k in by_name if k in items}
+    current, planned, ended = [], [], {}
+    for item_id, (state, piece) in states.items():
+        plan = _plan(log, item_id)
+        if state == "current":
+            current.append({"item": items[item_id], "since": _when(piece["start_date"], piece["start_precision"]), "dose": _dose_text(piece),
+                            "until": regimen.planned_last_day(piece), "plan": plan})
+        elif state == "planned":
+            planned.append({"item": items[item_id], "next": piece and piece["start_date"], "dose": _dose_text(piece or log.open[item_id]),
+                            "plan": plan})
+        else:
+            ended[item_id] = {"last": plan[-1]["last"], "plan": plan}
     history = []
-    newest_first = sorted(log.periods, key=lambda p: regimen.bounds(p["start_date"], p["start_precision"])[0], reverse=True)
+    pieces = log.effective()
+    newest_first = sorted(pieces, key=lambda p: regimen.bounds(p["start_date"], p["start_precision"])[0], reverse=True)
     for p in newest_first:
         if p["item_id"] not in items:
             continue
@@ -440,29 +494,36 @@ def page_model(root: Path, profile: str, today: str | None = None, cache_db: Pat
             "start": _when(p["start_date"], p["start_precision"]),
             "stop": _when(p["stop_date"], p["stop_precision"]) if p["stop_precision"] else None,
             "stop_reason": p["stop_reason"], "side_effect": bool(p["stopped_for_side_effect"]),
+            "planned": regimen.planned_last_day(p) is not None,
         })
     with_periods = {p["item_id"] for p in log.periods}
     not_started = sorted((v for k, v in items.items() if k not in with_periods), key=lambda v: v["name_entered"].casefold())
-    stopped = sorted((v for k, v in items.items() if k in with_periods and k not in log.open), key=lambda v: v["name_entered"].casefold())
+    stopped = sorted((v for k, v in items.items() if k in with_periods and (k not in log.open or k in ended)),
+                     key=lambda v: v["name_entered"].casefold())
     confirmed = log.confirmed.get(profile)
     age = (date.fromisoformat(today) - date.fromisoformat(confirmed["date"])).days if confirmed else None
     return {
-        "current": current, "history": history, "not_started": not_started, "stopped": stopped,
+        "current": current, "planned": planned, "ended": ended, "history": history, "not_started": not_started, "stopped": stopped,
         "confirmed": confirmed, "confirmed_age": age, "stale": age is None or age > STALE_DAYS,
         "skipped": log.skipped, "kinds": KIND_LABELS, "frequencies": [k for k in FREQUENCIES if k], "today": today,
-        "reconcile": [_row(r, items, log) for r in reconcile.open_rows(cache_db, root, profile)],
+        "reconcile": [_row(r, items, log, today) for r in reconcile.open_rows(cache_db, root, profile)],
         "units_iu": sorted(reconcile.units_iu_now(root, profile).values(), key=str.casefold),
         "all_items": sorted(items.values(), key=lambda v: v["name_entered"].casefold()),
-        "startable": not_started + stopped,
+        "startable": not_started + stopped, "plan_blank_rows": PLAN_BLANK_ROWS,
     }
 
 
-def _row(r: dict, items: dict, log: regimen.Log) -> dict:
+def _plan(log: regimen.Log, item_id: str) -> list[dict]:
+    """The open course's planned ranges, as the page shows them: [{"first", "last"}] (empty without a plan)."""
+    return [{"first": a, "last": b} for a, b in log.plan(item_id)]
+
+
+def _row(r: dict, items: dict, log: regimen.Log, today: str) -> dict:
     from diagnoser import reconcile
 
     row = r | {"item_name": items.get(r["item_id"] or "", {}).get("name_entered") or r["name_entered"]}
     if r["kind"] == "proposed":
         match = reconcile.match_item(items, r["entry"])
         row |= {"prefill": prefill(r["entry"]), "match": match, "match_name": items[match]["name_entered"] if match else None,
-                "match_open": match in log.open}
+                "match_open": match is not None and log.state(match, today)[0] in ("current", "planned")}
     return row
