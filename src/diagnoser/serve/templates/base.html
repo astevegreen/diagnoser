@@ -4,18 +4,22 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="referrer" content="same-origin">
+<meta name="color-scheme" content="{{ nav.theme if nav and nav.theme else 'light dark' }}">
 <title>{% block title %}Diagnoser{% endblock %}</title>
 <link rel="stylesheet" href="/static/app.css">
 {% block scripts %}{% endblock %}
 </head>
 <body{% if nav and nav.active_profile %} data-profile-slot="{{ nav.active_profile.slot }}"{% endif %}>
 {% if nav %}
+<a class="skip-link" href="#main">Skip to content</a>
 <header class="site-header">
   <div class="site-header-top">
     <a href="/" class="brand">Diagnoser</a>
     {% if nav.active_profile %}
+    {% set who = nav.active_profile.display_name.split() %}
     <div class="profile-bar" aria-label="Active profile">
       <span class="profile-badge" data-slot="{{ nav.active_profile.slot }}">
+        <span class="profile-avatar" aria-hidden="true">{{ ((who[0][:1] if who else nav.active_profile.token[:1]) ~ (who[1][:1] if who | length > 1 else '')) | upper }}</span>
         <span class="profile-label">Profile:</span>
         <strong>{{ nav.active_profile.display_name }}</strong>
         <code>{{ nav.active_profile.token }}</code>
@@ -23,30 +27,42 @@
       {% if nav.profiles_meta | length > 1 %}
       <form method="post" action="/profile/switch" class="profile-switcher" aria-label="Switch profile">
         <input type="hidden" name="next" value="{{ nav.current_path }}">
-        <span class="profile-switch-label muted">Switch:</span>
+        <span class="profile-switch-label muted">Switch to</span>
         {% for p in nav.profiles_meta %}
-        <button type="submit" name="profile" value="{{ p.token }}" class="profile-btn{% if p.active %} active{% endif %}" data-slot="{{ p.slot }}"{% if p.active %} aria-pressed="true"{% endif %}>{{ p.display_name }} ({{ p.token }})</button>
+        <button type="submit" name="profile" value="{{ p.token }}" class="profile-btn{% if p.active %} active{% endif %}" data-slot="{{ p.slot }}"{% if p.active %} aria-pressed="true"{% endif %} aria-label="{{ p.display_name }} ({{ p.token }})"><span class="profile-btn-name">{{ p.display_name }}</span> <span class="profile-btn-token">{{ p.token }}</span></button>
         {% endfor %}
       </form>
       {% endif %}
     </div>
     {% endif %}
+    <button type="button" class="nav-toggle" popovertarget="site-menu"><span class="nav-toggle-icon" aria-hidden="true"></span>Menu</button>
   </div>
-  <nav class="top-nav" aria-label="Main navigation">
-    {% for group in nav.nav_groups %}
-    <div class="nav-group">
-      <span class="nav-group-label">{{ group.label }}</span>
-      <ul class="nav-links">
-        {% for item in group["items"] %}
-        <li><a href="{{ item.href }}"{% if item.active %} class="nav-active" aria-current="page"{% endif %}>{{ item.label }}</a></li>
+  <div id="site-menu" class="site-menu" popover>
+    <nav class="top-nav" aria-label="Main navigation">
+      {% for group in nav.nav_groups %}
+      <div class="nav-group">
+        <span class="nav-group-label">{{ group.label }}</span>
+        <ul class="nav-links">
+          {% for item in group["items"] %}
+          <li><a href="{{ item.href }}"{% if item.active %} class="nav-active" aria-current="page"{% endif %}>{{ item.label }}</a></li>
+          {% endfor %}
+        </ul>
+      </div>
+      {% endfor %}
+    </nav>
+    <form method="post" action="/settings/theme" class="theme-form" aria-label="Appearance">
+      <input type="hidden" name="next" value="{{ nav.current_path }}">
+      <span class="theme-label" id="theme-label">Appearance</span>
+      <span class="segmented" role="group" aria-labelledby="theme-label">
+        {% for value, label in (("system", "Auto"), ("light", "Light"), ("dark", "Dark")) %}
+        <button type="submit" name="theme" value="{{ value }}" aria-pressed="{{ 'true' if (nav.theme or 'system') == value else 'false' }}">{{ label }}</button>
         {% endfor %}
-      </ul>
-    </div>
-    {% endfor %}
-  </nav>
+      </span>
+    </form>
+  </div>
 </header>
 {% endif %}
-<main{% block main_attrs %}{% endblock %}>
+<main id="main"{% block main_attrs %}{% endblock %}>
 {% block body %}{% endblock %}
 </main>
 </body>

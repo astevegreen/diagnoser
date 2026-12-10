@@ -1,13 +1,11 @@
 {% extends "base.html" %}
 {% block title %}Briefs · Diagnoser{% endblock %}
 {% block body %}
-<header>
+<header class="page-head">
   <h1>Briefs</h1>
+  <p class="page-lede">A one-page brief of the records: preview it, choose its sections, then save it as a PDF.</p>
   {% if mode == "fixtures" %}
   <p class="banner fixtures">Synthetic fixtures: every name and number on this page is invented. No real data is open.</p>
-  {% endif %}
-  {% if profiles | length > 1 %}
-  <p>Profile:{% for p in profiles %} {% if p == profile %}<strong><code>{{ p }}</code></strong>{% else %}<a href="/briefs?profile={{ p }}"><code>{{ p }}</code></a>{% endif %}{% endfor %}</p>
   {% endif %}
 </header>
 {% if error %}<p class="banner fail" role="alert">{{ error }}</p>{% endif %}

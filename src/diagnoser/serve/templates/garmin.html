@@ -2,20 +2,18 @@
 {% block title %}Garmin · Diagnoser{% endblock %}
 {% macro num(v, digits=0) -%}{% if v is none %}–{% else %}{{ ("%." ~ digits ~ "f") | format(v) }}{% endif %}{%- endmacro %}
 {% block body %}
-<header>
+<header class="page-head">
   <h1>Garmin</h1>
+  <p class="page-lede">Training and daily measurements from the Garmin export, week by week.</p>
   {% if mode == "fixtures" %}
   <p class="banner fixtures">Synthetic fixtures: every name and number on this page is invented. No real data is open.</p>
-  {% endif %}
-  {% if cache and profiles | length > 1 %}
-  <p>Profile:{% for p in profiles %} {% if p == profile %}<strong><code>{{ p }}</code></strong>{% else %}<a href="/garmin?profile={{ p }}"><code>{{ p }}</code></a>{% endif %}{% endfor %}</p>
   {% endif %}
 </header>
 
 {% if not cache %}
 <section><p class="banner warn">There is no cache yet. Run <code>uv run diagnoser rebuild</code> in a terminal, then reload this page.</p></section>
 {% elif not any %}
-<section><p class="muted">No Garmin data for this profile. Drop the "Export Your Data" zip in <code>inbox/</code>, then run <code>uv run diagnoser import</code> and <code>uv run diagnoser rebuild</code>.</p></section>
+<section><div class="empty-state"><p class="empty-state-title">No Garmin data for this profile yet.</p><p class="muted">Drop the "Export Your Data" zip in <code>inbox/</code>, then run <code>uv run diagnoser import</code> and <code>uv run diagnoser rebuild</code>.</p></div></section>
 {% else %}
 <section id="chart">
   {% if chart %}<p><a href="/trends/{{ profile }}/garmin/weekly.html" target="_blank" rel="noopener">Open the chart</a> <span class="muted">every week: time, distance, pace, HRV and load</span></p>{% endif %}

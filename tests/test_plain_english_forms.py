@@ -163,13 +163,10 @@ def test_strict_csp_on_errors_and_spoofed_routes_even_on_script_paths(fx, monkey
 def test_app_css_has_placeholder_contrast_tokens_chips_and_separate_slider_fallback():
     css = APP_CSS.read_text(encoding="utf-8")
     assert "color-scheme: light dark;" in css
-    assert "--placeholder: #73736b;" in css
-    assert "--placeholder: #8e8e86;" in css
-    assert "input::placeholder, textarea::placeholder" in css
-    assert "font-style: italic;" in css
+    # Placeholders take the faintest ink, which test_visual_design holds to 4.5:1 on every field surface.
+    assert "input::placeholder, textarea::placeholder { color: var(--ink-3);" in css
     assert ".chip-row" in css
-    assert "button.chip" in css
-    assert "min-height: 32px;" in css
+    assert re.search(r"button\.chip \{[^}]*min-block-size: 32px;", css)
     assert ".severity-control" in css
     assert "accent-color: var(--accent);" in css
     assert "@supports not (accent-color: var(--accent))" in css

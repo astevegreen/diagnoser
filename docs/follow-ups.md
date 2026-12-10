@@ -26,6 +26,12 @@ Owner decisions and the backlog. Tick an item off, or delete it, once it is reso
 - [ ] **The owner-only word test doesn't yield a nested subparser's own names** (#180 review): fine while `cli.py` has one `add_subparsers`; also yield `action.choices.keys()` in `tests/test_cli.py` `_all_choices` if a sub-subparser is ever added.
 - [ ] **Local MedGemma 2 backend for v2** (owner, 4 Dec 2026: deferred past v1; from #114). Evaluate Google's MedGemma 2 (E4B / 26B MoE, e.g. via Ollama) as an optional local backend for `diagnoser extract` (keeping raw PDFs off cloud APIs) and offline `/differential` runs, plus potential 2D medical imaging later. Blocked on v1 finishing, checking desktop GPU/RAM headroom and quantized extraction accuracy, and keeping HAI-DEF weights out of the AGPL-3.0 share kit.
 
+### From the page design pass (9 Dec 2026, `feat/page-design-system`)
+
+- [ ] **Chart pages ignore the Appearance pick.** The Plotly pages open in their own tab and switch colours with `prefers-color-scheme` (`trends.CHART_CSS`, `issue_timeline.dark_axes`), so a page set to Dark next to a Light Windows shows a light chart. Fix: have the chart routes read `diagnoser_theme` and write the scheme into the chart page, with the CSS keyed on it as `app.css` does.
+- [ ] **Pages without the shell follow Windows only** (the closed page, error pages): they render no `nav`, so the theme meta stays `light dark`. Pass the theme to them if it ever matters.
+- [ ] **One-line intros on the remaining pages.** Inventory, Duplicates, Spot-check, Phone queue, Share check and the two maps have the shared styling but no `.page-lede`; add one when a page is next touched (`docs/design-system.md` §7).
+
 ### From the 1 Dec 2026 overnight run
 
 Decided 1 Dec 2026, the owner: "I approve all the recommendations from the decisions for owner." That covered the newest ten of this list, as summarised for the owner (the usage-push summary, question 13). Four of them needed the owner's own input. The out-of-range marker's wording came on 2 Dec 2026. The owner is researching the other three before answering, so they stay off: the red-flag rules, the flare threshold N, and the drift band with the `character` vocabulary. The other items here weren't in that summary and stay open.

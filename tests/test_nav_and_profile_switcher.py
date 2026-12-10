@@ -299,3 +299,52 @@ def test_post_only_routes_canonicalize_current_path_and_switch_targets(fx):
         assert r.status_code == 303 and r.headers["location"] == expected_get, post_path
         r_get = c.get(r.headers["location"])
         assert r_get.status_code == 200, (post_path, r.headers["location"])
+
+
+def test_appearance_pick_sets_the_page_colour_scheme_and_returns_to_the_page(fx):
+    from diagnoser.serve.app import THEME_COOKIE
+
+    _, c = _client(fx)
+    r0 = c.get("/trends")
+    assert '<meta name="color-scheme" content="light dark">' in r0.text  # Auto follows Windows
+    assert 'action="/settings/theme"' in r0.text and 'value="system" aria-pressed="true"' in r0.text
+
+    r = c.post("/settings/theme", data={"theme": "dark", "next": "/trends?profile=pb"}, headers=POST)
+    assert r.status_code == 303 and r.headers["location"] == "/trends?profile=pb"
+    cookie = r.headers["set-cookie"]
+    assert f"{THEME_COOKIE}=dark" in cookie and "HttpOnly" in cookie and "SameSite=strict" in cookie
+    page = c.get("/trends").text
+    assert '<meta name="color-scheme" content="dark">' in page and 'value="dark" aria-pressed="true"' in page
+
+    c.post("/settings/theme", data={"theme": "light", "next": "/"}, headers=POST)
+    assert '<meta name="color-scheme" content="light">' in c.get("/").text
+
+    # Auto clears the pick; anything unknown counts as Auto and is never echoed.
+    r_auto = c.post("/settings/theme", data={"theme": "system", "next": "/setup"}, headers=POST)
+    assert r_auto.headers["location"] == "/setup" and f'{THEME_COOKIE}=""' in r_auto.headers["set-cookie"]
+    assert '<meta name="color-scheme" content="light dark">' in c.get("/").text
+    c.cookies.set(THEME_COOKIE, "<script>")
+    page = c.get("/").text
+    assert '<meta name="color-scheme" content="light dark">' in page and "<script>" not in page
+
+
+def test_appearance_pick_only_returns_to_this_page(fx):
+    _, c = _client(fx)
+    for bad_next in ("https://evil.example/", "//evil.example", "/\\evil", "javascript:alert(1)", "", "\n/x"):
+        r = c.post("/settings/theme", data={"theme": "dark", "next": bad_next}, headers=POST)
+        assert r.status_code == 303 and r.headers["location"] == "/", bad_next
+    # A profile in the return path is kept only when it is a real one; a POST-only path lands on its page.
+    assert c.post("/settings/theme", data={"theme": "dark", "next": "/issues?profile=zz"}, headers=POST).headers["location"] == "/issues?profile=pa"
+    assert c.post("/settings/theme", data={"theme": "dark", "next": "/review/pa/0123456789abcdef"}, headers=POST).headers["location"] == "/review"
+    assert c.post("/settings/theme", data={"theme": "dark", "next": "/settings/theme"}, headers=POST).headers["location"] == "/"
+    # Like every POST, a foreign Origin is refused.
+    assert c.post("/settings/theme", data={"theme": "dark", "next": "/"}, headers={"Origin": "https://evil.example"}).status_code == 403
+
+
+def test_nav_puts_health_before_records(fx):
+    state = ServeState(ctx=fx.ctx, port=PORT, mode="fixtures")
+    nav = build_nav_context(state, None, cfg=fx.cfg)
+    assert [g["label"] for g in nav["nav_groups"]] == ["Home", "Health", "Records", "Settings"]
+    labels = {g["label"]: [i["label"] for i in g["items"]] for g in nav["nav_groups"]}
+    assert labels["Health"][:3] == ["Issues", "Medications", "Trends"]
+    assert sum(len(v) for v in labels.values()) == 17  # every page is still in the nav

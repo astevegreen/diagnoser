@@ -1,13 +1,13 @@
 {% extends "base.html" %}
 {% block main_attrs %} class="dashboard-main"{% endblock %}
 {% block body %}
-<header>
-  <h1>Diagnoser</h1>
+<header class="page-head">
+  <h1>Overview</h1>
+  {% if cfg %}
+  <p class="page-subtitle">{% if nav and nav.active_profile %}Dashboard for <strong>{{ nav.active_profile.display_name }}</strong> (<code>{{ nav.active_profile.token }}</code>) &middot; {% endif %}Machine <code>{{ cfg.machine_id }}</code>{% if cfg.portable %}, portable{% endif %}{% if setup and not setup.incomplete %} &middot; <a href="/setup">Setup checklist &amp; settings</a> ({{ setup.done_count }} of {{ setup.total_count }} done){% elif not setup %} &middot; <a href="/setup">Setup checklist &amp; settings</a>{% endif %}</p>
+  {% endif %}
   {% if mode == "fixtures" %}
   <p class="banner fixtures">Synthetic fixtures: every name and number on this page is invented. No real data is open.</p>
-  {% endif %}
-  {% if cfg %}
-  <p class="muted">{% if nav and nav.active_profile %}Dashboard for <strong>{{ nav.active_profile.display_name }}</strong> (<code>{{ nav.active_profile.token }}</code>) &middot; {% endif %}Machine <code>{{ cfg.machine_id }}</code>{% if cfg.portable %}, portable{% endif %}</p>
   {% endif %}
 </header>
 
@@ -19,30 +19,32 @@
 <section><h2>Machine config</h2><p class="banner warn">This machine has no config yet. Run <code>uv run diagnoser init &lt;data root&gt;</code> in a terminal.</p></section>
 {% else %}
 
-{% if setup and setup.incomplete %}
-<p class="banner warn setup-home-banner">
-  <strong>Setup progress: {{ setup.done_count }} of {{ setup.total_count }} done</strong>
-  &mdash; Next: {{ setup.next_step.title }}.
-  <a href="/setup">Open Setup</a>
-</p>
-{% elif setup %}
-<p class="muted"><a href="/setup">Setup checklist &amp; settings</a> ({{ setup.done_count }} of {{ setup.total_count }} done)</p>
-{% else %}
-<p class="muted"><a href="/setup">Setup checklist &amp; settings</a></p>
-{% endif %}
-
-{% if not cfg.agent_settings.confirmed %}
-<p class="banner warn">
-  <strong>Agent data settings need confirmation:</strong> Until you confirm both AI privacy settings, agent read commands refuse to run on this machine.
-  <a href="#agent-data">Confirm below</a>
-</p>
-{% endif %}
-
-{% if enc and cfg.portable and not enc.ok %}
-<p class="banner fail">
-  <strong>Disk encryption is off:</strong> This machine is portable and BitLocker reports off, so commands that read real data refuse.
-  <a href="#encryption">See details</a>
-</p>
+{% set encryption_off = enc and cfg.portable and not enc.ok %}
+{% if (setup and setup.incomplete) or not cfg.agent_settings.confirmed or encryption_off %}
+<ul class="attention" aria-label="Needs your attention">
+  {% if encryption_off %}
+  <li>
+    <span class="attention-dot fail" aria-hidden="true"></span>
+    <span class="attention-text"><strong>Disk encryption is off:</strong> <span>This machine is portable and BitLocker reports off, so commands that read real data refuse.</span></span>
+    <a class="attention-action" href="#encryption">See details</a>
+  </li>
+  {% endif %}
+  {% if not cfg.agent_settings.confirmed %}
+  <li>
+    <span class="attention-dot warn" aria-hidden="true"></span>
+    <span class="attention-text"><strong>Agent data settings need confirmation:</strong> <span>Until you confirm both AI privacy settings, agent read commands refuse to run on this machine.</span></span>
+    <a class="attention-action" href="#agent-data">Confirm below</a>
+  </li>
+  {% endif %}
+  {% if setup and setup.incomplete %}
+  <li class="setup-home-banner">
+    <span class="attention-dot info" aria-hidden="true"></span>
+    <span class="attention-text"><strong>Setup progress: {{ setup.done_count }} of {{ setup.total_count }} done</strong> <span>Next: {{ setup.next_step.title }}.</span></span>
+    <progress class="attention-progress" max="{{ setup.total_count }}" value="{{ setup.done_count }}" aria-label="Setup progress">{{ setup.done_count }} of {{ setup.total_count }}</progress>
+    <a class="attention-action" href="/setup">Open Setup</a>
+  </li>
+  {% endif %}
+</ul>
 {% endif %}
 
 <div class="dashboard-grid" aria-label="Dashboard">
@@ -60,7 +62,7 @@
     {% elif dash.active_issues %}
     <div class="dash-card-body">
       {% if dash.open_flags_count %}
-      <p class="banner fail">{{ dash.open_flags_count }} open red flag{{ '' if dash.open_flags_count == 1 else 's' }} waiting to be acknowledged.</p>
+      <p class="dash-note fail">{{ dash.open_flags_count }} open red flag{{ '' if dash.open_flags_count == 1 else 's' }} waiting to be acknowledged.</p>
       {% endif %}
       <ul class="dash-list">
         {% for issue in dash.active_issues[:4] %}
@@ -108,14 +110,14 @@
     <p class="muted">Add a profile in <code>private/profiles.toml</code> to track medications.</p>
     {% else %}
     <div class="dash-card-body">
-      <p><strong>{{ dash.meds_current_count }}</strong> item{{ '' if dash.meds_current_count == 1 else 's' }} currently taken.</p>
+      <p class="kpi-line"><strong>{{ dash.meds_current_count }}</strong> item{{ '' if dash.meds_current_count == 1 else 's' }} currently taken.</p>
       {% if dash.meds_confirmed_date %}
-      <p class="{{ 'banner warn' if dash.meds_stale else 'muted' }}">
+      <p class="{{ 'dash-note warn' if dash.meds_stale else 'muted' }}">
         Last confirmed {{ dash.meds_confirmed_date }} ({{ dash.meds_confirmed_age }} day{{ '' if dash.meds_confirmed_age == 1 else 's' }} ago).
         {% if dash.meds_stale %}Due for monthly confirmation.{% endif %}
       </p>
       {% else %}
-      <p class="banner warn">Never confirmed yet. Confirm your current medication list.</p>
+      <p class="dash-note warn">Never confirmed yet. Confirm your current medication list.</p>
       {% endif %}
       {% if dash.meds_reconcile_count %}
       <p>{{ dash.meds_reconcile_count }} item{{ '' if dash.meds_reconcile_count == 1 else 's' }} waiting to reconcile.</p>
@@ -153,7 +155,7 @@
     <p class="muted">Local database cache is not ready yet. Run <code>uv run diagnoser rebuild</code> or click Update database on <a href="/setup">Setup</a>.</p>
     {% elif dash.follow_ups_open_count %}
     <div class="dash-card-body">
-      <p>
+      <p class="kpi-line">
         <strong>{{ dash.follow_ups_open_count }}</strong> open
         {%- if dash.follow_ups_overdue_count %}, {{ dash.follow_ups_overdue_count }} overdue{% endif %}
         {%- if dash.follow_ups_due_soon_count %}, {{ dash.follow_ups_due_soon_count }} due soon{% endif %}.
@@ -204,7 +206,7 @@
       <p>{{ dash.spot_check_waiting }} imported FHIR record{{ '' if dash.spot_check_waiting == 1 else 's' }} wait{{ 's' if dash.spot_check_waiting == 1 else '' }} for spot-check.</p>
       {% endif %}
       {% if dash.inv_pending %}
-      <p class="banner warn">{{ dash.inv_pending }} file(s) need a profile assigned.</p>
+      <p class="dash-note warn">{{ dash.inv_pending }} file(s) need a profile assigned.</p>
       {% endif %}
     </div>
     <footer>
@@ -240,7 +242,7 @@
       <p class="muted">Backup key is set, but no backup has been recorded on this machine yet.</p>
       <p class="muted">Choose an external folder under <a href="/setup#backup">Setup, Backup</a> and run the first one there; after that it runs from here in one click.</p>
       {% else %}
-      <p class="banner warn">No backup key set yet.</p>
+      <p class="dash-note warn">No backup key set yet.</p>
       <p class="muted">Run <code>uv run diagnoser backup --new-key</code> in your own terminal first.</p>
       {% endif %}
     </div>

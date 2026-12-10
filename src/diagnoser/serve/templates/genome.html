@@ -1,20 +1,18 @@
 {% extends "base.html" %}
 {% block title %}Genome · Diagnoser{% endblock %}
 {% block body %}
-<header>
+<header class="page-head">
   <h1>Genome</h1>
+  <p class="page-lede">The reports from the Genome project for this profile, each as written in its file.</p>
   {% if mode == "fixtures" %}
   <p class="banner fixtures">Synthetic fixtures: every name and number on this page is invented. No real data is open.</p>
-  {% endif %}
-  {% if cache and profiles | length > 1 %}
-  <p>Profile:{% for p in profiles %} {% if p == profile %}<strong><code>{{ p }}</code></strong>{% else %}<a href="/genome?profile={{ p }}"><code>{{ p }}</code></a>{% endif %}{% endfor %}</p>
   {% endif %}
 </header>
 
 {% if not cache %}
 <section><p class="banner warn">There is no cache yet. Run <code>uv run diagnoser rebuild</code> in a terminal, then reload this page.</p></section>
 {% elif not sections %}
-<section><p class="muted">No Genome reports for this profile. Set the profile's Genome sample folder on the Home page, then run <code>uv run diagnoser import</code> and <code>uv run diagnoser rebuild</code>.</p></section>
+<section><div class="empty-state"><p class="empty-state-title">No Genome reports for this profile yet.</p><p class="muted">Set the profile's Genome sample folder on the Home page, then run <code>uv run diagnoser import</code> and <code>uv run diagnoser rebuild</code>.</p></div></section>
 {% else %}
 <section>
   <p class="muted">Each table is one report file from the Genome repo, under its own column names, with its values as written, in the file's order.</p>

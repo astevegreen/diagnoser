@@ -17,11 +17,29 @@ PORT = 54371
 ORIGIN = f"http://127.0.0.1:{PORT}"
 
 
-def _root_blocks() -> tuple[set[str], set[str]]:
-    light = re.search(r"^:root \{(.*?)^\}", CSS, re.S | re.M).group(1)
-    dark = re.search(r"@media \(prefers-color-scheme: dark\) \{\s*:root \{(.*?)\}", CSS, re.S).group(1)
-    names = lambda block: set(re.findall(r"(--[a-z0-9-]+)\s*:", block))  # noqa: E731
-    return names(light), names(dark)
+def _tokens(block: str) -> dict[str, str]:
+    block = re.sub(r"/\*.*?\*/", "", block, flags=re.S)
+    return dict(re.findall(r"(--[a-z0-9-]+)\s*:\s*([^;]+);", block))
+
+
+ROOT = _tokens(re.search(r"^:root \{(.*?)^\}", CSS, re.S | re.M).group(1))
+
+
+def _pair(value: str) -> tuple[str, str]:
+    """The light and dark halves of a `light-dark(#light, #dark)` token."""
+    m = re.fullmatch(r"light-dark\((#[0-9a-f]{6}), (#[0-9a-f]{6})\)", value.strip())
+    assert m, value
+    return m.group(1), m.group(2)
+
+
+def _contrast(a: str, b: str) -> float:
+    def lum(hex_: str) -> float:
+        rgb = [int(hex_[i:i + 2], 16) / 255 for i in (1, 3, 5)]
+        lin = [c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4 for c in rgb]
+        return 0.2126 * lin[0] + 0.7152 * lin[1] + 0.0722 * lin[2]
+
+    hi, lo = sorted((lum(a), lum(b)), reverse=True)
+    return (hi + 0.05) / (lo + 0.05)
 
 
 def test_every_variable_the_css_reads_is_defined():
@@ -30,10 +48,50 @@ def test_every_variable_the_css_reads_is_defined():
     assert used <= defined, sorted(used - defined)
 
 
-def test_dark_mode_sets_every_colour_light_mode_sets():
-    light, dark = _root_blocks()
-    colours = {n for n in light if not n.startswith(("--space-", "--radius"))}
-    assert colours <= dark, sorted(colours - dark)
+def test_every_colour_token_carries_a_light_and_a_dark_value():
+    colours = {n: v for n, v in ROOT.items() if re.search(r"#[0-9a-f]{3,8}\b|rgb\(", v)}
+    assert len(colours) > 20
+    for name, value in colours.items():
+        assert "light-dark(" in value, name
+    # The page's Light / Dark pick (a <meta> the server writes) wins over Windows.
+    for scheme in ("light", "dark"):
+        assert f':root:has(> head > meta[name="color-scheme"][content="{scheme}"]) {{ color-scheme: {scheme}; }}' in CSS
+
+
+TEXT_PAIRS = [
+    ("--ink", "--canvas"), ("--ink", "--surface"), ("--ink", "--surface-2"),
+    ("--ink-2", "--canvas"), ("--ink-2", "--surface"), ("--ink-2", "--surface-2"),
+    ("--ink-3", "--surface"), ("--ink-3", "--surface-2"),
+    ("--accent", "--canvas"), ("--accent", "--surface"), ("--accent", "--accent-soft"), ("--accent-hover", "--surface"),
+    ("--on-accent", "--accent"), ("--on-accent", "--accent-hover"),
+    ("--ok-fg", "--ok-bg"), ("--warn-fg", "--warn-bg"), ("--fail-fg", "--fail-bg"), ("--info-fg", "--info-bg"),
+    ("--pill-fg", "--pill-bg"),
+]
+
+
+@pytest.mark.parametrize("fg, bg", TEXT_PAIRS)
+def test_text_colours_meet_wcag_aa_in_light_and_dark(fg, bg):
+    for half, scheme in enumerate(("light", "dark")):
+        ratio = _contrast(_pair(ROOT[fg])[half], _pair(ROOT[bg])[half])
+        assert ratio >= 4.5, (fg, bg, scheme, round(ratio, 2))
+
+
+@pytest.mark.parametrize("status", ["ok", "warn", "fail", "info"])
+def test_status_marks_stand_out_from_the_card(status):
+    # Dots and rules carry meaning without text, so they need 3:1 (WCAG 1.4.11).
+    for half, scheme in enumerate(("light", "dark")):
+        ratio = _contrast(_pair(ROOT[f"--{status}-solid"])[half], _pair(ROOT["--surface"])[half])
+        assert ratio >= 3, (status, scheme, round(ratio, 2))
+
+
+def test_profile_colours_are_readable_on_their_own_tint():
+    slots = re.findall(r'\[data-profile-slot="\d"\], \[data-slot="\d"\] \{([^}]*)\}', CSS)
+    assert len(slots) == 4
+    for block in slots:
+        tokens = _tokens(block)
+        for half in (0, 1):
+            ratio = _contrast(_pair(tokens["--profile-accent"])[half], _pair(tokens["--profile-soft"])[half])
+            assert ratio >= 4.5, (block, half, round(ratio, 2))
 
 
 def test_the_four_status_colours_exist_for_banners_and_badges():
