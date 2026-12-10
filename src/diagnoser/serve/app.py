@@ -134,6 +134,8 @@ MESSAGES = {
     "rec_linked": ("ok", "Linked: that name now counts as this item."),
     "rec_dismissed": ("ok", "Dismissed, with your reason kept."),
     "rec_confirmed": ("ok", "Confirmed: it is on the log, marked reconciled, and the proposal is answered."),
+    "units_iu_named": ("ok", "Saved: units and IU now count as the same for that ingredient, so its doses that differed only by them match."),
+    "units_iu_undone": ("ok", "Undone: units and IU count as different again for that ingredient; its dose questions come back after Update database on Setup."),
     "issue_created": ("ok", "Issue added to the list."),
     "issue_updated": ("ok", "Issue saved; its timeline keeps the change."),
     "issue_closed": ("ok", "Issue closed. It stays below, and can be reopened."),
