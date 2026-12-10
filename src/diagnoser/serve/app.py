@@ -25,7 +25,8 @@ Owner-only actions live here, never in the CLI:
   mapping or dismissing the phone entries whose item name matched nothing, adding items for them, and saving,
   changing and removing aliases (phone_queue.py).
 - M2b: issues: reporting, editing, closing and reopening an issue, logging a check-in, and acknowledging a
-  red-flag banner (issues.py, redflags.py).
+  red-flag banner (issues.py, redflags.py); which labs an issue's differential sees (every test or the ones the
+  owner ticks, and how many of each test's newest results).
 - M3: possibilities: a hypothesis's status, ruling something out with a reason, and withdrawing that (possibilities.py).
 
 The inventory screen shows file names, because this page is the one place
@@ -143,6 +144,7 @@ MESSAGES = {
     "checkin_attached": ("ok", "Check-in attached to the issue."),
     "answers_saved": ("ok", "Answers saved. The next differential on this issue reads them."),
     "ask_dismissed": ("ok", "Set aside: the differential won't ask those questions again."),
+    "labs_chosen": ("ok", "Saved. The next differential on this issue sees the labs you chose, and is told what you chose."),
     "papers_added": ("ok", "Paper saved: a differential on this issue may cite it."),
     "paper_removed": ("ok", "Paper taken off the list; runs already recorded keep it."),
     "flag_acknowledged": ("ok", "Acknowledged."),
@@ -1588,7 +1590,7 @@ def create_app(state: ServeState) -> FastAPI:
 
         tokens = [t for t, _ in _profiles(cfg.data_root if cfg else None)]
         chosen = _resolve_profile(request, tokens, profile)
-        model = issues.page_model(cfg.data_root, chosen) if chosen else {}
+        model = issues.page_model(cfg.data_root, chosen, cache_db=state.ctx.cache_db) if chosen else {}
         return {"profiles": tokens, "profile": chosen, **model}
 
     @app.get("/issues")
@@ -1622,10 +1624,12 @@ def create_app(state: ServeState) -> FastAPI:
         cfg = _load(state)
         if cfg is None or not cfg.data_root or profile not in [t for t, _ in _profiles(cfg.data_root)]:
             return RedirectResponse("/issues", status_code=303)
-        form = {k: v for k, v in (await request.form()).items() if isinstance(v, str)}
+        raw = await request.form()
+        form: dict = {k: v for k, v in raw.items() if isinstance(v, str)}
+        form["tests"] = [v for v in raw.getlist("tests") if isinstance(v, str)]  # a lab pick's ticks
         written: list[dict] = []
         try:
-            msg = issues.act(cfg.data_root, profile, form, cfg.machine_id, written)
+            msg = issues.act(cfg.data_root, profile, form, cfg.machine_id, written, cache_db=state.ctx.cache_db)
         except (UserError, OSError) as exc:
             # An OSError's text can hold a path, so it gets a fixed message.
             reason = str(exc) if isinstance(exc, UserError) else "the event file couldn't be written; try again"

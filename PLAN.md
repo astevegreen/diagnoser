@@ -395,7 +395,8 @@ A live SQLite file in a synced folder risks torn writes and conflict copies. So 
 - **`issue_checkins`**`(id, issue_id, ts, severity_0_10, character, stiffness_min, triggers, relief, function_note, treatment, source)`
 - **`issue_answers`**`(id, profile_id, issue_id, key, question, answer, detail?, answered_at, source[history|clarify], ask_id?, term?)`: the owner's latest answer to each history or clarifying question, made on the Issues page. Answers are "yes", "no", "not sure" or one of the question's listed choices, so a "no" is a recorded pertinent negative and an unanswered question stays unknown (owner, 10 Dec 2026).
 - **`clarify_questions`**`(id, profile_id, issue_id, ask_id, n, question, choices, term, asked_at, status[open|answered|declined])`: questions an agent asked through `diagnoser clarify` (§5.3).
-- **`biometrics_daily`**`(profile_id, date, source, metric, value, unit, source_file)`, with primary key `(profile_id, date, source, metric)`. A view picks the preferred source for each metric, so Garmin and Google Health aren't counted twice. The owner picks that source per metric on the page; the other source's value is kept and shown where the two differ by more than a set gap, and nothing is averaged (owner, 4 Dec 2026).
+- **`issue_labs`**`(profile_id, issue_id, scope[every|picked], per_test, tests?, chosen_at)`: which labs the issue's differential sees, chosen on the Issues page (owner, 10 Dec 2026): every test, or only the tests the owner ticks (a clinician's guidance or the owner's own knowledge says which matter), the newest `per_test` results of each. An issue without a row sees every test, the newest six of each.
+- **`biometrics_daily`**`(profile_id, date, source, metric, value, unit, source_file)`, with primary key `(profile_id, date, source, metric)`. A view picks the preferred source for each metric, so Garmin and Google Health aren't counted twice. The owner picks that source per metric on the page; the other source's value is kept, and nothing is averaged (owner, 4 Dec 2026). It is shown beside the pick on a day the two differ by more than they usually do, by one rule for every metric rather than a gap per metric (owner, 10 Dec 2026): robust Bland–Altman limits of agreement on the percentage difference `100 × (other − pick) / mean`, the median ± 1.96 × 1.4826 × the median absolute deviation over every day both sources report, judged once there are 14 such days (`biometrics.beside`). A steady offset between two devices isn't flagged.
 - **Genome (Decision 10).** Structured TSV and JSON files are imported directly; Markdown and PDF reports are kept as reference documents (`source_kind=genome`).
   - `genome_findings(id, profile_id, report_doc_id, category, gene, variant, rsid?, genotype, genome_build?, clinical_significance?, interpretation, evidence_level, report_version?)`. The columns are final only after M1.0 reads the file headers.
   - `pgx_phenotypes(profile_id, gene, diplotype, phenotype, source)`.
@@ -449,7 +450,8 @@ A live SQLite file in a synced folder risks torn writes and conflict copies. So 
 1. **`context` builds the evidence bundle in code:**
    - the issue's check-in history and onset;
    - the issue's `history`: the owner's answers (citable as `symptom` or `owner_statement`), the history questions still unanswered, and the clarifying questions waiting or set aside, which are unknown, never a no;
-   - relevant labs and imaging;
+   - labs as the owner chose for the issue (`issue_labs`): every test, or only the tests the owner picked, the newest X results of each (six unless the owner set X); the bundle says which applied, X, and how many tests a pick left out, so a run knows when the owner filtered;
+   - imaging;
    - **every active medication item, and every item that changed in the 12 months before onset**;
    - allergies, PGx phenotypes and drug links, and relevant genome findings;
    - wearable load around flares;
@@ -721,6 +723,14 @@ Records that already come machine-readable (lab exports, Markdown notes and the 
   6. S6, HTML, and S7, DOCX, each only if S1 counts such files.
 
   Running `extract` on real text or tables waits for the owner.
+
+#### 6.5 A second range view, "My set range" (owner, 8 Dec 2026; go-ahead 10 Dec 2026)
+Today every result is judged against the range printed with it. A second view judges every result of a test, past ones included, against one range the owner set from current guidance. The owner's answers of 8 Dec 2026 are in `docs/follow-ups.md` ("A second range view"); the owner gave the go-ahead on 10 Dec 2026. It is scope beyond the milestones above.
+- **Drafts.** An agent drafts a starter table (`range_drafts.DRAFTS`) from official US guideline bodies and US lab-standards bodies: the numbers, the bound rule and the citation (body, document, year, URL, locator), never guideline text, so §6.2's cut of guideline snapshots stands. A draft counts only once the owner accepts or changes it for a profile on the page; accepted ranges are per-profile events that copy the numbers.
+- **Two clocks.** A reading is judged against today's accepted range, applied to the person as they were on the collection day: the age then (`birth_date` read to the month, else `birth_year`), sex, pregnancy, menopause and fasting. Replacing a range re-judges past readings; the printed view never changes.
+- **Never a guess.** A variable not known for the day gives "can't judge (missing: …)". A test with no LOINC code or standard unit, no set range, a range kept as printed, a changed standard unit, two overlapping ranges or no date falls back to the printed range, marked with the reason.
+- **The owner's words.** The ranges, the pregnancy and menopause vocabularies and the brief's marker words are medical and the owner's; the code holds them empty until supplied.
+- **Steps, one PR each:** M1 the pure model (`set_ranges.py`, `range_drafts.py`); M2 the events, cache tables and rebuild; M3 the owner's `/ranges` page and `sex` on Setup; M4 the drafted table; M5 the charts' toggle; M6 the brief's toggle; M7 what agents see, with no age, age band or birth month.
 
 ### 7. Tests (synthetic fixtures only; no real data in the repo; run on Windows)
 - **Fixtures:**

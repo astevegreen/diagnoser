@@ -5,6 +5,7 @@ All notable changes to Diagnoser are listed here, in the style of [Keep a Change
 ## [Unreleased]
 
 - Agents see the Genome reports beyond the PGx card: `context` lists their findings with citable refs (curated columns, values as written), and `query` reads every row.
+- Per issue, the owner chooses on the Issues page which labs a differential sees: every test or only the tests they tick, and how many of each test's newest results (six until changed). `context` follows the choice and says which applied.
 
 ## [0.9.0] - 2026-12-09
 
