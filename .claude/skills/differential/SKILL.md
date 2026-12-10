@@ -6,7 +6,7 @@ disable-model-invocation: true
 ---
 # Differential
 
-Prompt version `differential-5`. PLAN.md §5.3 says what a run holds; `src/diagnoser/differential_record.py`
+Prompt version `differential-6`. PLAN.md §5.3 says what a run holds; `src/diagnoser/differential_record.py`
 enforces the lines marked (checked) and refuses the whole output when one fails.
 
 The bundle is pseudonymized health data. It stays in this conversation and in the one output file: none of it goes
@@ -32,6 +32,9 @@ Run `uv run diagnoser context <issue_id>`, with `--profile` when it asks.
   tests not shown, and `per_test`, how many of each test's newest results `labs` holds. A test missing from `labs`
   after a pick is unknown, never normal. When one would tell the leading possibilities apart, name it in your report
   to the owner, who can widen the choice on the Issues page.
+- Each result in `labs` carries `set_range`, its verdict against the range the owner set for the test, read as
+  `set_range_note` says. Where you lean on one, say it is against the owner's set range, so it never reads as the
+  lab's flag.
 - `uv run diagnoser doc <doc_id>` shows one cited document; `uv run diagnoser label <item_id> --full` a whole label.
 - `genome_findings` lists at most 50 rows per report and per variant bucket; `left_out` counts the rest. `query`
   reads them (the `genome_*` tables), but only a row the bundle lists can be cited.
