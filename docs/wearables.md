@@ -52,3 +52,12 @@ The weekly means appear on the **Garmin** page under "Other daily measurements".
 ## 4. Two sources for one metric
 
 When two sources hold the same metric, Garmin and Fit say, both values are kept, and the metric is left out of the charts and `context` until you pick a preferred source on **Source map** (Metrics from more than one source). Nothing is averaged. You can change or clear the pick at any time.
+
+Once a metric has a pick, the other source's value is shown beside it on a day the two differ by more than they usually do. The rule is the same for every metric, so there is no gap to set:
+
+- each day both sources report, the difference is `100 × (other − pick) / their mean`, in percent;
+- the usual difference runs from the median of those days' differences minus 1.96 robust standard deviations (1.4826 × the median absolute deviation) to the median plus the same: robust Bland–Altman limits of agreement. A device that always reads a little higher moves the median, so it isn't flagged for that, and a few odd days don't widen the range enough to hide themselves;
+- a day outside that range is listed under its week's mean on the **Garmin** page, with both values and the difference, and in `context` as the week's `differs`;
+- with fewer than 14 days both sources reported, nothing is shown beside the pick, and the Garmin page says how many there are so far.
+
+If one source copies the other (Fit reading Garmin's steps through Health Connect, say), most days match exactly and the usual difference is 0 % to 0 %, so any day that differs at all is listed.
