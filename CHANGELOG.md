@@ -4,10 +4,10 @@ All notable changes to Diagnoser are listed here, in the style of [Keep a Change
 
 ## [0.9.0] - 2026-12-09
 
-Release candidate: every planned milestone except the Genome work beyond pharmacogenomics (M2c) is built and tested on synthetic data. 1.0.0 follows the first end-to-end run on real records.
+Release candidate: every planned milestone is built and tested on synthetic data. 1.0.0 follows the first end-to-end run on real records.
 
 ### M0: guards, doctor and backup
-- A privacy guard keeps agents and the shell away from real data; the command line offers only cleared, scrubbed commands.
+- A privacy guard keeps agents and the shell away from real data; the command line offers only an allowlist of commands, whose output is redacted to profile tokens, document IDs and counts; owner-only actions live on the page.
 - `doctor` checks the machine, the data folder and the OCR engine, and says in plain English what to fix.
 - Encrypted one-click backup, with the inbox imported before it is archived.
 - A local page with a guided Setup, a dashboard, grouped navigation and a profile switcher.
@@ -15,15 +15,15 @@ Release candidate: every planned milestone except the Genome work beyond pharmac
 ### M1: records
 - Inventory of the raw folders: counts, page classes, profile assignment, excludes and forget-missing.
 - FHIR bundle import, with imported times kept in each profile's time zone.
-- Digital PDF extraction and scan extraction (local OCR, second pass on poor pages), staged for review.
+- PDF and scan extraction: pages are transcribed by Gemini (paid tier, transcription only), numbers on scans are checked by a local OCR engine, and poor scan pages are re-sent at the highest resolution; results are staged for review.
 - A review screen beside the original pages: confirm tables, drop a wrong row, reopen a verified document, redact names.
 - Markdown and text documents, with line citations; mapped lab tables from other sources; de-duplication with an override page.
-- Normalization to LOINC and standard units through a hand-confirmed map; RxNorm ingredients.
+- Normalization to LOINC and standard units through a hand-confirmed map, with unit conversions for the common panels (CBC, CMP and eGFR, lipids, thyroid, iron studies, vitamins); RxNorm ingredients.
 - Trend charts per test, a timeline, medication strips under each chart, and a spot-check of imported records.
 
 ### M2: medications, phone and wearables
 - A medication log with reconciliation against the records, and agent proposals the owner confirms.
-- Pharmacogenomic medication cards from a Genome export.
+- Pharmacogenomic medication cards from a Genome export, and the export's other tabular reports listed on a Genome page as written.
 - Openly sourced drug labels and supplement ingredient lookup, cached.
 - A phone Form per profile, imported as events; unmatched entries can be mapped on a page.
 - Issues and check-ins with red-flag plumbing, and an issue timeline chart.
@@ -49,7 +49,5 @@ Release candidate: every planned milestone except the Genome work beyond pharmac
 - Plain-English labels, sliders and chips, inline help and fixes for common errors.
 - Live task progress with cancel controls, date pickers, and half-screen and phone layouts.
 - A fixture demo (`serve --fixtures`) with a sample differential and search.
-- A faster parallel test suite.
+- A faster parallel test suite, and a weekly CI run that follows the Windows setup guide on a clean machine.
 
-### Not yet
-- M2c: reading the Genome export beyond pharmacogenomics is in progress.

@@ -6,7 +6,7 @@ A local-first, multi-profile personal health intelligence workspace that consoli
 
 ## Status
 
-Version 0.9.0 is a release candidate (see [CHANGELOG.md](CHANGELOG.md)). Working today: inventory and import of records, FHIR import, digital and scanned PDF extraction with a review screen, normalized lab trends, a medication log, a phone Form, Garmin and wearable CSV import, issue tracking, possible-diagnosis support with guarded literature search, a doctor brief, a follow-up scanner, backup, and a share check. Reading a Genome export beyond pharmacogenomics (M2c) is still in progress. 1.0.0 follows the first end-to-end run on real records. Setup: [docs/setup-windows.md](docs/setup-windows.md).
+Version 0.9.0 is a release candidate (see [CHANGELOG.md](CHANGELOG.md)). Working today: inventory and import of records, FHIR import, digital and scanned PDF extraction with a review screen, normalized lab trends, a medication log, a phone Form, Garmin and wearable CSV import, issue tracking, possible-diagnosis support with guarded literature search, a doctor brief, a follow-up scanner, backup, and a share check. The Genome export's pharmacogenomic card and other tabular reports are listed as written. 1.0.0 follows the first end-to-end run on real records. Setup: [docs/setup-windows.md](docs/setup-windows.md).
 
 The rest of this page is the original proposal. What is built differs in places; the setup guide describes what is there.
 
