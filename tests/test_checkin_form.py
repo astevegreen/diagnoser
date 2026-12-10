@@ -39,6 +39,14 @@ def test_setup_retitles_older_questions_only_to_desktop_labels():
     assert all(old in keys for old in retitle), "a Form not yet retitled still imports"
 
 
+def test_a_form_with_the_old_body_system_title_still_imports_and_gets_its_choices():
+    keys = _js_object("KEYS")
+    assert keys.get("What is it about?") == keys.get("Which part of the body is it about?") == "body_system"
+    assert "var BODY_SYSTEM = 'What is it about?';" in CODE_GS
+    assert "var BODY_SYSTEM_BEFORE = 'Which part of the body is it about?';" in CODE_GS
+    assert "item.getTitle() === BODY_SYSTEM || item.getTitle() === BODY_SYSTEM_BEFORE" in CODE_GS
+
+
 def test_the_stiffness_question_setup_requires_is_the_desktop_one():
     assert f"var STIFFNESS = '{checkin_form.BY_KEY['stiffness'].label}';" in CODE_GS
 
