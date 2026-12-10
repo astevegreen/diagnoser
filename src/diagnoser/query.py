@@ -8,7 +8,8 @@
   kind, time, profile and machine, and each follow-up's status, only.
 - **My set range (PLAN §6.5):** agents read the accepted ranges (`set_ranges`), never the verdicts, the tests kept
   on the printed range, or the pregnancy and menopause periods (`set_range_verdicts`, `set_range_printed`,
-  `range_conditions`): `context` gives each reading's verdict, judged without a birth month or a period. A range
+  `range_conditions`): `context` gives each reading's verdict (`set_ranges.for_agents`: the owner's own, but judged
+  without a period on a test with a pregnancy or menopause range). A range
   conditioned on pregnancy or menopause isn't copied at all, and every set-range decision's event reads as one kind
   (`SET_RANGE_DECISION`): a decision's day still shows, but not whether it was a period, a fasting mark, a
   withdrawal or a kept test (`COPIED_AS`, `ROWS_LEFT_OUT`).

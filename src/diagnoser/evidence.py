@@ -38,9 +38,10 @@ model worked from the records as they are. Everything comes from the cache.
   pick `left_out`, so a run knows when the owner filtered. A pick names a test by
   its key (`lab_tests`) and still matches it by its printed name or LOINC code, so
   a test mapped to a code after the pick stays in. Each result carries its `set_range`, its verdict against the
-  range the owner set for the test (PLAN §6.5), as `set_ranges.for_agents` gives it: judged from `person` alone,
-  so never by a birth month or a pregnancy or menopause period, and with no range id, age band or condition;
-  `set_range_note` says how to read it. `imaging` and `conditions`: all of them;
+  range the owner set for the test (PLAN §6.5), as `set_ranges.for_agents` gives it: the owner's own verdict
+  (their choice, 10 Dec 2026), except that a test with a range conditioned on pregnancy or menopause is judged
+  from `person` alone, so no verdict dates a period; never a range id, age band or condition. `set_range_note`
+  says how to read it. `imaging` and `conditions`: all of them;
 - `medications`: every item active as of the bundle's day, and every item
   active, started, stopped or changed from 12 months before the onset through
   the onset (PLAN §5.3, with §5.2's `regimen_near` for what "changed" covers),
@@ -102,7 +103,7 @@ from diagnoser.agent_scrub import for_agents
 from diagnoser.errors import GateRefused, UserError
 from diagnoser.scrub import MASK, Scrubber
 
-VERSION = 6  # 2: the issue's body system, `history`, `checkins_note`; 3: a weekly metric's `differs`; 4: `labs_choice`; 5: a period's `planned_ranges`; 6: a lab result's `set_range` and `set_range_note` (10 Dec 2026)
+VERSION = 7  # 2: the issue's body system, `history`, `checkins_note`; 3: a weekly metric's `differs`; 4: `labs_choice`; 5: a period's `planned_ranges`; 6: a lab result's `set_range` and `set_range_note`; 7: `set_range` is the owner's own verdict (both 10 Dec 2026)
 SCHEMA_VERSION = "m1.5-set-ranges"  # the cache layout this bundle reads; `rebuild.SCHEMA_VERSION` must equal it
 LABS_PER_TEST = issues.LABS_PER_TEST  # the newest results of each test when the owner hasn't chosen
 LABS_NOTE = {
@@ -117,9 +118,11 @@ SET_RANGE_NOTE = (
     "given as below or above a number, not provably outside); `cant_judge`, with `missing` naming what would settle it; or "
     "`printed`: no set range applies, `printed_reason` says why, and the lab's printed range stands. A verdict that names a "
     "range gives its `kind`, `body` and `source_year`, `changed` when the owner changed its numbers, and its bounds in the "
-    "result's `unit_std` unless the range has an age band. Here a verdict is worked out from `person` alone: a result from the "
-    "year the person reached a band's edge age is `cant_judge` for the `birth month`, and a range that depends on pregnancy "
-    "or menopause is never judged, even where the owner's own view judges them. A `cant_judge` is unknown, never normal."
+    "result's `unit_std`. A verdict is the owner's own, judged with the person's age on the collection day: one in the birth "
+    "month of the year the person reached a band's edge age is `cant_judge` for the `exact age`. The exception is a "
+    "test with a range that depends on pregnancy or menopause: its results are worked out from `person` alone, so one from "
+    "the year the person reached a band's edge age is `cant_judge` for the `birth month`, a band's bounds aren't given, and "
+    "the conditioned range is never judged, even where the owner's own view judges it. A `cant_judge` is unknown, never normal."
 )
 CHECKINS_NOTE = ("A check-in field left empty wasn't recorded that day; it doesn't mean the symptom was absent. "
                  "Cite a check-in only for what it says.")

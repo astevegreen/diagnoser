@@ -81,10 +81,10 @@ def show(root: Path, cache_db: Path, profile: str, day: str | None = None, today
          view: str | None = None) -> str:
     """The brief as pseudonymized JSON: as it stands now, before it is fitted to one page, or the one saved on `day`.
 
-    Only in the printed range view. The set view's stored verdicts would tell an agent what the brief's reader may
-    know but an agent may not: "missing: exact age" only in the birth month, verdicts either side of an age-band edge,
-    a pregnancy or menopause period's dates. So `view=set`, and a saved brief rendered in it, are refused until the
-    agents' own verdicts (worked out again from the birth year, sex and fasting marks only) are wired in."""
+    Only in the printed range view. The set view reads the stored verdicts, which on a test with a pregnancy or
+    menopause range would tell an agent the period's dates; agents get verdicts only through `set_ranges.for_agents`,
+    which judges such a test without a period. So `view=set`, and a saved brief rendered in it, are refused until the
+    brief takes its verdicts for agents from `for_agents`."""
     scrub = for_agents(root)
     brief.check_profile(profile)
     if day is not None and view is not None:
