@@ -129,6 +129,8 @@ MESSAGES = {
     "med_changed": ("ok", "New dose saved; the history keeps the old one."),
     "med_stopped": ("ok", "Stopped. It left the current list and stays in the history."),
     "med_confirmed": ("ok", "Current list confirmed for today."),
+    "med_planned": ("ok", "Planned dates saved. The item counts as current only inside them."),
+    "med_plan_cleared": ("ok", "Planned dates taken away. The item counts as current until it is stopped."),
     "rec_added": ("ok", "Added to the log, and the question is answered."),
     "rec_linked": ("ok", "Linked: that name now counts as this item."),
     "rec_dismissed": ("ok", "Dismissed, with your reason kept."),

@@ -41,7 +41,10 @@ model worked from the records as they are. Everything comes from the cache.
   phone's dates are UTC, and a year can be mistyped). An onset known to a
   month or year counts from its first day to its last; with no onset, every
   item is in. This is the list `regimen_review` must cover. `not_started`
-  items (added, no period) are in too;
+  items (added, no period) are in too. A period of a course the owner gave
+  planned dates is cut to them (`regimen` docstring) and carries them as
+  `planned_ranges`: a stop on the day after a range's last day is the plan's
+  end, not a logged stop, and a piece dated ahead isn't active;
 - `labels`: the filtered excerpt for each ingredient, with the note saying
   what was filtered; an ingredient without a cached label says so;
 - `allergies`, `pgx_phenotypes`, `pgx_drug_links`;
@@ -84,8 +87,8 @@ from diagnoser.agent_scrub import for_agents
 from diagnoser.errors import GateRefused, UserError
 from diagnoser.scrub import MASK, Scrubber
 
-VERSION = 2  # 2: the issue's body system, `history`, `checkins_note` (10 Dec 2026)
-SCHEMA_VERSION = "m1.4-history"  # the cache layout this bundle reads; `rebuild.SCHEMA_VERSION` must equal it
+VERSION = 3  # 2: the issue's body system, `history`, `checkins_note`; 3: a period's `planned_ranges` (10 Dec 2026)
+SCHEMA_VERSION = "m1.4-planned"  # the cache layout this bundle reads; `rebuild.SCHEMA_VERSION` must equal it
 LABS_PER_TEST = 6
 CHECKINS_NOTE = ("A check-in field left empty wasn't recorded that day; it doesn't mean the symptom was absent. "
                  "Cite a check-in only for what it says.")
@@ -206,6 +209,7 @@ def _medications(conn: sqlite3.Connection, profile_id: int, profile: str, span: 
                 k: p[k] for k in ("dose_amount", "dose_unit", "frequency", "start_date", "start_precision", "stop_date", "stop_precision",
                                   "body_site", "reason", "stop_reason", "source") if p[k] is not None
             } | {"stopped_for_side_effect": bool(p["stopped_for_side_effect"])}
+            | ({"planned_ranges": json.loads(p["planned_ranges"])} if p["planned_ranges"] else {})
             for p in mine
         ]
         out.append(i)

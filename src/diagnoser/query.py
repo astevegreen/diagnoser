@@ -85,7 +85,7 @@ READABLE: dict[str, tuple[str, ...]] = {
     "regimen_items": ("item_id", "profile_id", "kind"),
     "regimen_periods": (
         "period_id", "item_id", "start_date", "start_precision", "stop_date", "stop_precision", "stopped_for_side_effect",
-        "source",
+        "source", "planned_ranges",  # dates only: the replay keeps a plan of YYYY-MM-DD days and nothing else
     ),
     # Not `proposal`, `resolution` or `key`: they carry names, doses and the owner's typed reasons.
     "reconciliation_items": ("id", "profile_id", "kind", "mention_id", "period_id", "status", "resolved_at"),

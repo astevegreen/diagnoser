@@ -203,7 +203,8 @@ def _add_strip(fig, loinc: str, periods: list[dict], first: str, last: str, row:
         dose = plain(f" {p['dose_amount']:g} {p['dose_unit'] or ''}".rstrip()) if p["dose_amount"] is not None else ""
         name = plain(p["name_entered"])
         hover = (f"{name}{dose}<br>from {_when(p['start_date'], p['start_precision'])} to "
-                 f"{_when(p['stop_date'], p['stop_precision']) if p['stop_precision'] else 'now (still taken)'}")
+                 f"{_when(p['stop_date'], p['stop_precision']) if p['stop_precision'] else 'now (still taken)'}"
+                 f"{' (as planned)' if p.get('planned_ranges') else ''}")
         colour = _BAR_SIGNAL if signal & _ingredients(p) else _BAR
         for a, b, certain in _strip_segments(p, first, last):
             fig.add_trace(go.Scatter(

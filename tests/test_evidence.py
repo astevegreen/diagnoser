@@ -112,6 +112,20 @@ def test_a_dose_change_counts_only_inside_the_window(dx, start, changed, inside)
         assert [p.get("dose_amount") for p in items["Newfakol"]["periods"]] == [1, 2]
 
 
+@pytest.mark.parametrize("last, active", [(ago(-10), True), (ago(1), False)])
+def test_a_planned_course_is_active_only_inside_its_dates_and_carries_them(dx, last, active):
+    """Started after the onset: in while today is inside its planned dates; once they have ended, it is out like a stop."""
+    add_item(dx, "it-000000a4", "Newfakol", ago(30))
+    put(dx, regimen.PLANNED, stamp(3, 5), item_id="it-000000a4", ranges=[{"from": ago(30), "to": last}])
+    rebuild(dx)
+    items = {i["name"]: i for i in bundle(dx)["medications"]}
+    assert ("Newfakol" in items) is active
+    if active:
+        [p] = items["Newfakol"]["periods"]
+        assert items["Newfakol"]["active"] and p["planned_ranges"] == [{"from": ago(30), "to": last}]
+        assert (p["stop_date"], p["stop_precision"]) == (ago(-11), "day")
+
+
 def _record_rows(conn, pid, tag):
     """One row per record table for a profile, every text tagged with `tag`."""
     doc = f"{pid}" * 16

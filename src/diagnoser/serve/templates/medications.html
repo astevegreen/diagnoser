@@ -34,6 +34,31 @@
   <span class="muted hint" id="{{ uid }}-frequency_text-hint">Pick a frequency above first if adding a timing note.</span>
 </div>
 {%- endmacro %}
+{% macro range_rows(uid, plan, blank) -%}
+{% for n in range(1, (plan | length) + blank + 1) %}
+{% set r = plan[n - 1] if n <= (plan | length) else none %}
+<div class="form-group range-row" role="group" aria-label="Planned range {{ n }}">
+  <label for="{{ uid }}-plan_from_{{ n }}">From</label>
+  <input type="date" id="{{ uid }}-plan_from_{{ n }}" name="plan_from_{{ n }}" value="{{ r.first if r else '' }}" aria-describedby="{{ uid }}-plan-hint">
+  <label for="{{ uid }}-plan_to_{{ n }}">To (the last day)</label>
+  <input type="date" id="{{ uid }}-plan_to_{{ n }}" name="plan_to_{{ n }}" value="{{ r.last if r else '' }}" aria-describedby="{{ uid }}-plan-hint">
+</div>
+{% endfor %}
+{%- endmacro %}
+{% macro plan_text(plan) -%}
+{% for r in plan %}{{ r.first }} to {{ r.last }}{% if not loop.last %}; {% endif %}{% endfor %}
+{%- endmacro %}
+{% macro plan_form(item_id, plan, legend) -%}
+{% set p_uid = "plan-" ~ item_id %}
+<form method="post" action="/medications/{{ profile }}">
+  <input type="hidden" name="action" value="plan"><input type="hidden" name="item_id" value="{{ item_id }}">
+  <fieldset><legend>{{ legend }}</legend>
+    <p class="muted hint" id="{{ p_uid }}-plan-hint">The days you expect to take it, first to last. It counts as current only inside them: a gap between two ranges is a time it isn't taken, and after the last day it counts as stopped. Change or add rows to extend; empty every row to take the planned dates away.</p>
+    {{ range_rows(p_uid, plan, plan_blank_rows) }}
+    <button type="submit" class="secondary">Save the planned dates</button>
+  </fieldset>
+</form>
+{%- endmacro %}
 {% macro period_fields(uid, p) -%}
 <div class="form-group">
   <label for="{{ uid }}-date">When did you start?</label>
@@ -129,7 +154,8 @@
     <ul class="med-list">
       {% for c in current %}
       <li><label><input type="checkbox" name="items" value="{{ c.item.item_id }}" checked> <strong>{{ c.item.name_entered }}</strong></label>
-        <span class="muted">{{ kinds[c.item.kind] }}{% if c.item.form_route %}, {{ c.item.form_route }}{% endif %}</span>: <span class="tabular">{{ c.dose }}</span>, since {{ c.since }}</li>
+        <span class="muted">{{ kinds[c.item.kind] }}{% if c.item.form_route %}, {{ c.item.form_route }}{% endif %}</span>: <span class="tabular">{{ c.dose }}</span>, since {{ c.since }}{% if c.until %}, until {{ c.until }}{% endif %}
+        {% if c.plan %}<br><span class="muted">Planned dates: {{ plan_text(c.plan) }}</span>{% endif %}</li>
       {% endfor %}
     </ul>
     <div class="form-actions">
@@ -145,9 +171,22 @@
   </form>
   {% endif %}
 
-  {% for c in current %}
+  {% if planned %}
+  <div id="planned">
+    <h3>Planned, not taken today</h3>
+    <p class="muted">Items whose planned dates leave today out: before their first day, or in a gap between two ranges. They count as current again on their next planned day.</p>
+    <ul class="med-list">
+      {% for c in planned %}
+      <li><strong>{{ c.item.name_entered }}</strong> <span class="muted">{{ kinds[c.item.kind] }}</span>: <span class="tabular">{{ c.dose }}</span>{% if c.next %}, next from {{ c.next }}{% endif %}
+        <br><span class="muted">Planned dates: {{ plan_text(c.plan) }}</span></li>
+      {% endfor %}
+    </ul>
+  </div>
+  {% endif %}
+
+  {% for c in current + planned %}
   <details class="med-card">
-    <summary>{{ c.item.name_entered }}: change the dose or stop</summary>
+    <summary>{{ c.item.name_entered }}: change the dose, stop, or plan the dates</summary>
     <form method="post" action="/medications/{{ profile }}">
       <input type="hidden" name="action" value="change"><input type="hidden" name="item_id" value="{{ c.item.item_id }}">
       <fieldset><legend>New dose (the whole dose, from this date)</legend>
@@ -180,6 +219,7 @@
         <button type="submit" class="secondary">Stop it</button>
       </fieldset>
     </form>
+    {{ plan_form(c.item.item_id, c.plan, "Planned dates" if c.plan else "Planned dates (optional)") }}
   </details>
   {% endfor %}
 </section>
@@ -290,6 +330,11 @@
         <span class="muted hint" id="add-reason-hint">Optional reason for starting.</span>
       </div>
     </fieldset>
+    <details class="more-fields">
+    <summary>Planned dates <span class="muted">(optional: the days you expect to take it)</span></summary>
+    <p class="muted hint" id="add-plan-hint">One row per stretch, first to last day. It counts as current only inside them: a gap between two rows is a time it isn't taken, and after the last day it counts as stopped. For a one-time dose, such as an injection, the row says how long it counts. Without a start date, it starts on the first planned day. You can change or extend them later.</p>
+    {{ range_rows("add", [], 3) }}
+    </details>
     <button type="submit">Add</button>
   </form>
 </section>
@@ -304,7 +349,7 @@
     {% set s_uid = "start-" ~ it.item_id %}
     <form method="post" action="/medications/{{ profile }}">
       <input type="hidden" name="action" value="start"><input type="hidden" name="item_id" value="{{ it.item_id }}">
-      <fieldset><legend>{{ it.name_entered }}{% if it in stopped %} <span class="muted">(stopped earlier — past medication)</span>{% else %} <span class="muted">(not started yet)</span>{% endif %}</legend>
+      <fieldset><legend>{{ it.name_entered }}{% if it.item_id in ended %} <span class="muted">(planned dates ended {{ ended[it.item_id].last }})</span>{% elif it in stopped %} <span class="muted">(stopped earlier — past medication)</span>{% else %} <span class="muted">(not started yet)</span>{% endif %}</legend>
         <div class="form-group">
           <label for="{{ s_uid }}-date">When did you start?</label>
           {{ date_pair(s_uid, "date", today, hint_id=s_uid ~ "-date-hint") }}
@@ -318,6 +363,7 @@
         <button type="submit" class="secondary">Start</button>
       </fieldset>
     </form>
+    {% if it.item_id in ended %}{{ plan_form(it.item_id, ended[it.item_id].plan, "Or extend its planned dates (" ~ plan_text(ended[it.item_id].plan) ~ ")") }}{% endif %}
     {% endfor %}
   </div>
   {% endif %}
@@ -330,11 +376,11 @@
       <tbody>
         {% for h in history %}
         <tr><td>{{ h.name }}</td><td>{{ h.dose }}</td><td>{{ h.start }}</td><td>{{ h.stop or "now" }}</td>
-          <td>{% if h.side_effect %}<strong>side effect</strong>{% if h.stop_reason %}: {% endif %}{% endif %}{{ h.stop_reason or "" }}</td></tr>
+          <td>{% if h.side_effect %}<strong>side effect</strong>{% if h.stop_reason %}: {% endif %}{% endif %}{{ h.stop_reason or ("planned dates" if h.planned and not h.side_effect else "") }}</td></tr>
         {% endfor %}
       </tbody>
     </table>
-    <p class="muted">A dose change ends one row and starts the next, so the history keeps every dose.</p>
+    <p class="muted">A dose change ends one row and starts the next, so the history keeps every dose. An item with planned dates has a row per planned range, ending on the day after its last day.</p>
     {% else %}
     <p class="muted">Nothing logged yet.</p>
     {% endif %}
