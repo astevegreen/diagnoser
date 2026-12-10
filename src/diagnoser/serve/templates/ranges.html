@@ -83,6 +83,8 @@
           </div>
           <label class="checkbox-row" for="chg-{{ d.id }}-high-inclusive"><input type="checkbox" id="chg-{{ d.id }}-high-inclusive" name="high_inclusive" value="1"{% if d.high_inclusive %} checked{% endif %}> The high itself is inside the range</label>
           <p class="muted hint" id="chg-{{ d.id }}-hint">Leave one side empty for a range open on that side. The conditions and the source stay the draft's; the range is marked as changed by you.</p>
+        </fieldset>
+        <fieldset><legend>Accept with these numbers for</legend>
           {{ ticks("chg", d) }}
           <button type="submit" class="secondary">Accept with these numbers</button>
         </fieldset>
@@ -121,7 +123,7 @@
         {% if a.changed %}<br><span class="badge info">changed by you</span>{% endif %}
         {% if a.draft_moved %}<br><span class="badge warn">the draft has changed since</span>{% endif %}
         {% if a.draft_gone %}<br><span class="badge warn">the draft is no longer in the table</span>{% endif %}</td>
-      <td><form method="post" action="/ranges/withdraw" class="inline"><input type="hidden" name="profile" value="{{ p.token }}"><input type="hidden" name="range_id" value="{{ a.range_id }}"><button type="submit" class="ghost">Withdraw</button></form></td>
+      <td><form method="post" action="/ranges/withdraw" class="inline"><input type="hidden" name="profile" value="{{ p.token }}"><input type="hidden" name="range_id" value="{{ a.range_id }}"><button type="submit" class="ghost" aria-label="Withdraw {{ a.name or ('LOINC ' ~ a.loinc) }} for {{ p.name }}">Withdraw</button></form></td>
     </tr>
     {% endfor %}
   </table>
@@ -157,7 +159,7 @@
       <td>{{ x.variable }}: {{ x.value }}</td>
       <td>{{ x.start }}</td>
       <td>{% if x.end_precision is none %}no end yet{% elif x.end_precision == "unknown" %}ended, date not known{% else %}{{ x.end }}{% endif %}</td>
-      <td><form method="post" action="/ranges/condition" class="inline"><input type="hidden" name="profile" value="{{ p.token }}"><input type="hidden" name="action" value="remove"><input type="hidden" name="target" value="{{ x.event_id }}"><button type="submit" class="ghost">Remove</button></form></td>
+      <td><form method="post" action="/ranges/condition" class="inline"><input type="hidden" name="profile" value="{{ p.token }}"><input type="hidden" name="action" value="remove"><input type="hidden" name="target" value="{{ x.event_id }}"><button type="submit" class="ghost" aria-label="Remove the {{ x.variable }} period from {{ x.start }} for {{ p.name }}">Remove</button></form></td>
     </tr>
     {% endfor %}
   </table>
@@ -221,7 +223,7 @@
       <td>{% if w.mark is none %}not marked{% elif w.mark %}fasting{% else %}not fasting{% endif %}</td>
       <td class="queue-actions">
         {% for value, label in (("yes", "Fasting"), ("no", "Not fasting"), ("clear", "Clear the mark")) %}
-        <form method="post" action="/ranges/fasting" class="inline"><input type="hidden" name="profile" value="{{ p.token }}"><input type="hidden" name="doc_id" value="{{ w.doc_id }}"><input type="hidden" name="day" value="{{ w.day }}"><input type="hidden" name="fasting" value="{{ value }}"><button type="submit" class="{{ 'ghost' if value == 'clear' else 'secondary' }}">{{ label }}</button></form>
+        <form method="post" action="/ranges/fasting" class="inline"><input type="hidden" name="profile" value="{{ p.token }}"><input type="hidden" name="doc_id" value="{{ w.doc_id }}"><input type="hidden" name="day" value="{{ w.day }}"><input type="hidden" name="fasting" value="{{ value }}"><button type="submit" class="{{ 'ghost' if value == 'clear' else 'secondary' }}" aria-label="{{ label }}: the draw of {{ w.day }} for {{ p.name }}">{{ label }}</button></form>
         {% endfor %}
       </td>
     </tr>

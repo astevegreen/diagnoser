@@ -347,8 +347,17 @@ def router(state) -> APIRouter:
             )
         for t in picked:  # every profile is checked before any is written, so a refusal writes nothing
             sr.check_accept(cfg.data_root, t, rng)
+        done: list[str] = []
         for t in picked:
-            sr.accept(cfg.data_root, t, cfg.machine_id, rng)
+            try:
+                sr.accept(cfg.data_root, t, cfg.machine_id, rng)
+            except OSError:
+                if not done:
+                    raise
+                raise UserError(  # a write failed part way: say which profiles were saved, never the error's text
+                    f"saved for {', '.join(done)} only: the event file couldn't be written for the rest; try again for them"
+                ) from None
+            done.append(t)
         return ("range_changed" if rng["changed"] else "range_accepted"), f"draft-{draft.draft_id}"
 
     def withdraw(cfg, form, tokens):

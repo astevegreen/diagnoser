@@ -82,14 +82,14 @@ def refused(r, words: str) -> None:
     assert words in unescape(re.search(r'<p class="banner fail" role="alert">(.*?)</p>', r.text).group(1))
 
 
-def add_doc(fx, doc_id: str, day: str, profile: str = "pb", loinc: str = TEST) -> None:
+def add_doc(fx, doc_id: str, day: str, profile: str = "pb", loinc: str = TEST, analyte: str = "Synthetic ratio") -> None:
     """A verified lab document with one synthetic result."""
     folder = fx.data_root / "verified" / profile
     folder.mkdir(parents=True, exist_ok=True)
     doc = {"doc_id": doc_id, "source_kind": "digital", "doc_type": "lab_report", "doc_date": day, "pages": 1,
            "quality": "good", "revision": 1, "machine": "desktop", "extractor_version": "fixture",
            "verified_at": "2025-01-01T00:00:00Z",
-           "lab_results": [{"page": 1, "analyte_raw": "Synthetic ratio", "loinc": loinc, "value_raw": "15",
+           "lab_results": [{"page": 1, "analyte_raw": analyte, "loinc": loinc, "value_raw": "15",
                             "value_num": 15.0, "unit_raw": normalize.UNITS[loinc][0], "collected_at": day}]}
     (folder / f"{doc_id}.json").write_text(json.dumps(doc), encoding="utf-8")
 
@@ -150,6 +150,16 @@ def test_hostile_strings_are_escaped(fx, drafts, owner_words, monkeypatch):
     assert "<script>p</script>" not in r.text and "<script>m</script>" not in r.text
     assert "&lt;script&gt;alert(1)&lt;/script&gt;" in r.text
     assert "javascript:" not in r.text  # a source address is a link only when it is http or https
+
+
+def test_a_hostile_test_name_from_the_records_is_escaped(fx, drafts):
+    d, = drafts(draft())
+    add_doc(fx, DOC, "2024-09-15", analyte='Ratio "><script>x</script>')
+    rebuild.run_rebuild(fx.ctx, fx.cfg)
+    c = client(fx)
+    assert c.post("/ranges/accept", data={"draft_id": d.draft_id, "profiles": ["pb"]}, headers=POST).status_code == 303
+    html = c.get("/ranges").text
+    assert "<script>x</script>" not in html and "&lt;script&gt;x&lt;/script&gt;" in html
 
 
 # ---- accept and change ----------------------------------------------------------------------------------------
@@ -431,6 +441,21 @@ def test_an_unwritable_event_file_is_reported_without_its_path(fx, drafts, rebui
     r = client(fx).post("/ranges/accept", data={"draft_id": d.draft_id, "profiles": ["pb"]}, headers=POST)
     refused(r, "the event file couldn't be written; try again")
     assert str(fx.data_root) not in r.text and rebuilds == []
+
+
+def test_a_write_that_fails_part_way_names_the_profiles_saved(fx, drafts, rebuilds, monkeypatch):
+    d, = drafts(draft())
+    real = events.append
+
+    def second_fails(root, profile, *a, **k):
+        if profile == "pb":
+            raise OSError(f"denied: {fx.data_root}")
+        return real(root, profile, *a, **k)
+
+    monkeypatch.setattr(events, "append", second_fails)
+    r = client(fx).post("/ranges/accept", data={"draft_id": d.draft_id, "profiles": ["pa", "pb"]}, headers=POST)
+    refused(r, "saved for pa only: the event file couldn't be written for the rest; try again for them")
+    assert str(fx.data_root) not in r.text and len(written(fx, "pa")) == 1 and written(fx, "pb") == []
 
 
 # ---- no other way in ----------------------------------------------------------------------------------------------
