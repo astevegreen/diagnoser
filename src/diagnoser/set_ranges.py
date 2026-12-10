@@ -24,10 +24,10 @@ The owner's decisions, and the cache:
   read from the profiles as `rebuild` parsed them and never stored: only the verdicts are.
 - **`stale`** says the cache lacks a decision, as `context` refuses then (`evidence.WATCHED`).
 
-What agents see (`for_agents`, read by `context`): each reading judged again from what the bundle already says
-of the person, the cache's `birth_year` and `sex`, with no birth month and no pregnancy or menopause period. No
-verdict an agent reads can then turn on a birth month or a period, so none can place either; the owner's own views
-keep the stored verdicts.
+What agents see (`for_agents`, read by `context`): each reading's stored verdict, as the owner's own views have
+it (the owner's choice, 10 Dec 2026, knowing a run of verdicts near an age band's edge can place the birth month).
+A test with a range conditioned on pregnancy or menopause is the exception: its readings are judged again from the
+cache's `birth_year` and `sex` with no period, so no verdict an agent reads can date a period.
 
 **Two clocks.** Today's accepted range is applied to the person as they were on the collection day, so a
 reading never changes verdict because the person is older now; replacing a range re-judges past readings.
@@ -874,25 +874,27 @@ def _record_fasting(x: Any) -> bool | None:
 
 # ---- what agents see -----------------------------------------------------------------------------------------
 
-_TABLES = ("set_ranges", "set_range_printed")  # what `for_agents` reads beside the lab rows; a cache from before M2 has neither
+_TABLES = ("set_ranges", "set_range_printed", "set_range_verdicts")  # what `for_agents` reads beside the lab rows; a cache from before M2 has none
 
 
 def for_agents(conn: sqlite3.Connection, profile_id: int) -> dict[int, dict]:
     """Each of the profile's canonical lab rows' verdict as agents see it, by the row's id (`context`'s `set_range`).
 
-    Judged as `apply` judges, from the same tables, but the person is what the bundle already shows of them:
-    the cache's `birth_year` alone (never the birth month) and `sex`, with no pregnancy or menopause period.
-    The owner's stored verdict could turn on either, and a run of readings either side of the change would place
-    it: a reading in the birth month is the only one that can't be judged for want of the exact age, and a period
-    is where a conditioned range starts to apply. So here a reading in the year the person crossed an age band's
-    edge is `cant_judge` for the `birth month`, one with no birth year in the cache for the `birth year`, and a
-    range conditioned on pregnancy or menopause is never settled (`missing` names the variable on every reading of
-    the test, never its value or when). Fasting is as the cache has it (`lab_results.fasting`, which agents read).
+    The owner's stored verdict (`set_range_verdicts`), judged with the exact age on the collection day: the
+    owner chose this on 10 Dec 2026, knowing that a reading in the birth month near a band's edge reads `cant_judge`
+    for the `exact age` and so places the month. The one exception is a test with a range conditioned on pregnancy
+    or menopause, where a period is where the range starts to apply, so a run of stored verdicts would date it. Its
+    readings are judged as `apply` judges but from what the bundle already shows of the person: the cache's
+    `birth_year` alone and `sex`, with no period. A reading in the year the person crossed an age band's edge is then
+    `cant_judge` for the `birth month`, one with no birth year in the cache for the `birth year`, and the conditioned
+    range is never settled (`missing` names the variable on every reading of the test, never its value or when).
+    Fasting is as the cache has it (`lab_results.fasting`, which agents read).
 
     Each verdict is `status`, then `missing` or `printed_reason`; a verdict that names a range adds its `kind`,
     `body`, `source_year` and `changed` (true when the owner changed the numbers), and its bounds (`low`, `high`,
-    `low_inclusive`, `high_inclusive`, in the reading's `unit_std`) only when it has no age condition. Never the
-    range's id, age band, sex or other conditions. A cache from before the set ranges judges with none accepted."""
+    `low_inclusive`, `high_inclusive`, in the reading's `unit_std`), which a test judged again shows only for a range
+    with no age condition. Never the range's id, age band, sex or other conditions. A cache from before the set
+    ranges judges with none accepted."""
     present = {n for (n,) in conn.execute(
         f"SELECT name FROM sqlite_master WHERE type = 'table' AND name IN ({', '.join('?' * len(_TABLES))})", _TABLES)}
     cur = conn.cursor()
@@ -908,18 +910,26 @@ def for_agents(conn: sqlite3.Connection, profile_id: int) -> dict[int, dict]:
     birth = birth_of({"birth_year": person[0]}) if person else None  # the year alone, as `context`'s `person` shows it
     sex = person[1] if person else None
     by_id = {r["range_id"]: r for r in held}
+    stored = {lab: Verdict(status, range_id, tuple(json.loads(missing)) if missing else (), reason)
+              for lab, status, range_id, missing, reason in conn.execute(
+                  "SELECT lab_result_id, status, range_id, missing, printed_reason FROM set_range_verdicts WHERE profile_id = ?",
+                  (profile_id,))} if "set_range_verdicts" in present else {}
+    periods = {r["loinc"] for r in held if r["pregnancy"] is not None or r["menopause"] is not None}
     out = {}
     for row in cur.execute(
         """SELECT l.id, l.loinc, l.value_num, l.value_std, l.unit_std, l.comparator, l.fasting, l.collected_at, d.doc_date
            FROM lab_results l JOIN documents d USING (doc_id) WHERE d.profile_id = ? AND l.duplicate_of IS NULL ORDER BY l.id""",
         (profile_id,),
     ).fetchall():
+        if row["loinc"] not in periods and row["id"] in stored:  # the owner's own verdict
+            out[row["id"]] = _as_agents_see(stored[row["id"]], by_id, banded_bounds=True)
+            continue
         variables = variables_on(draw_day(row["collected_at"], row["doc_date"]), birth, sex, (), _record_fasting(row["fasting"]))
         out[row["id"]] = _as_agents_see(judge(row, ranges.get(row["loinc"], ()), kept, variables), by_id)
     return out
 
 
-def _as_agents_see(v: Verdict, ranges: Mapping[str, Mapping[str, Any]]) -> dict:
+def _as_agents_see(v: Verdict, ranges: Mapping[str, Mapping[str, Any]], banded_bounds: bool = False) -> dict:
     shown: dict[str, Any] = {"status": v.status}
     if v.missing:
         shown["missing"] = list(v.missing)
@@ -929,7 +939,7 @@ def _as_agents_see(v: Verdict, ranges: Mapping[str, Mapping[str, Any]]) -> dict:
     if r is None:
         return shown
     shown |= {"kind": r["kind"], "body": r["body"], "source_year": r["source_year"], "changed": bool(r["changed"])}
-    if r["age_min"] is None and r["age_max"] is None:  # a band's bounds would say which band the age fell in
+    if banded_bounds or (r["age_min"] is None and r["age_max"] is None):  # judged again, a band's bounds would say which band the age fell in
         for end in ("low", "high"):
             if r[end] is not None:
                 shown |= {end: r[end], f"{end}_inclusive": bool(r[f"{end}_inclusive"])}

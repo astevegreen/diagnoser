@@ -1,8 +1,10 @@
-"""What agents see of set ranges (PLAN §6.5, M7): `context` gives each lab result its verdict, judged from the
-birth year alone and with no pregnancy or menopause period, and `query` reads the accepted ranges but not the
-verdicts, the periods or the kept tests. Synthetic numbers, dates and vocabulary only: no range here is a real
+"""What agents see of set ranges (PLAN §6.5, M7): `context` gives each lab result the owner's own verdict (the
+owner's choice, 10 Dec 2026), except that a test with a range conditioned on pregnancy or menopause is judged from
+the birth year alone and with no period; `query` reads the accepted ranges but not the verdicts, the periods or the
+kept tests. Synthetic numbers, dates and vocabulary only: no range here is a real
 reference range, and the pregnancy and menopause values are made up."""
 
+import json
 import sqlite3
 
 import pytest
@@ -81,7 +83,7 @@ def test_each_result_carries_its_verdict_and_the_ranges_source(ax):
     add_doc(ax, DOC_A, [("2024-03-10", 15.0), ("2024-06-10", 25.0), ("2024-09-10", 20.0)])
     accept(ax, rng("rg-0000000a", 10.0, 20.0, high_inclusive=False))
     b = context(ax)
-    assert b["version"] == evidence.VERSION == 6 and b["set_range_note"] == evidence.SET_RANGE_NOTE
+    assert b["version"] == evidence.VERSION == 7 and b["set_range_note"] == evidence.SET_RANGE_NOTE
     bounds = {"low": 10.0, "low_inclusive": True, "high": 20.0, "high_inclusive": False}
     assert shown(b) == [{"status": s} | SOURCE | bounds for s in ("within", "above", "above")]  # 20 is outside "<20"
     assert "rg-0000000a" not in evidence.dump(b)
@@ -105,23 +107,25 @@ def test_a_numberless_range_and_the_owners_numbers_say_so(ax):
     assert draft.draft_id not in evidence.dump(b)
 
 
-def test_an_age_banded_range_carries_no_bounds_band_or_id(ax):
+def test_an_age_banded_range_carries_its_bounds_but_no_band_or_id(ax):
     """pb, born 1981: 33 or 34 in 2015, 42 or 43 in 2024, inside the band either way."""
     add_doc(ax, DOC_A, [("2015-09-10", 15.0), ("2024-09-10", 25.0)])
     draft = Draft(f"rd-{TEST}-synthetic-30-60", TEST, UNIT, 10.0, 20.0, age_min=30, age_max=60, **CITE)
     accept(ax, range_drafts.accepted(draft))
     b = context(ax)
-    assert shown(b) == [{"status": "within"} | SOURCE, {"status": "above"} | SOURCE]
+    bounds = {"low": 10.0, "low_inclusive": True, "high": 20.0, "high_inclusive": True}
+    assert shown(b) == [{"status": "within"} | SOURCE | bounds, {"status": "above"} | SOURCE | bounds]
     text = evidence.dump(b)
-    assert draft.draft_id not in text and "age_min" not in text and "age_max" not in text and '"high": 20' not in text
+    assert draft.draft_id not in text and "age_min" not in text and "age_max" not in text
 
 
-# ---- no birth month ------------------------------------------------------------------------------------------
+# ---- the owner's own verdicts --------------------------------------------------------------------------------
 
 
-def test_no_birth_month_reaches_context_or_query(ax, run, born):
-    """Two bands meet at 43. pb was born in 1981, so turned 43 in 2024: the year alone can't say which band a 2024
-    reading falls in, and the owner's verdicts, which know the month, differ by it. What agents read doesn't."""
+def test_agents_get_the_owners_own_verdicts_and_query_holds_no_birth_month(ax, run, born):
+    """Two bands meet at 43. pb was born in 1981, so turned 43 in 2024: the owner's verdicts, which know the month,
+    differ by it, and agents get them as they are (the owner's choice). `query` still reads the same whatever the
+    month: the cache holds no birth month, and the verdicts can't be queried."""
     add_doc(ax, DOC_A, [("2023-09-15", 19.0), ("2024-02-10", 19.0), ("2024-09-15", 19.0), ("2025-09-15", 19.0)])
     accept(ax, rng("rg-0000000a", 10.0, 20.0, conditions={"age_max": 43}), minute=0)
     accept(ax, rng("rg-0000000b", 12.0, 18.0, conditions={"age_min": 43}), minute=1)
@@ -135,24 +139,38 @@ def test_no_birth_month_reaches_context_or_query(ax, run, born):
             code, out, err = run(ax.ctx, "query", f"SELECT * FROM {table}", "--limit", "500")
             assert code == 0, err
             outputs.append(out)
-        seen.append(outputs)
+        seen.append(outputs[1:])
         owners.append([s for _, s, _ in stored(ax)])
-        assert "exact age" not in outputs[0]
-        assert [s.get("missing") or s["status"] for s in shown(b)] == ["within", ["birth month"], ["birth month"], "above"]
+        assert [(s["status"], s.get("missing")) for s in shown(b)] == [
+            (status, json.loads(missing) if missing else None) for _, status, missing in stored(ax)]
     assert owners == [["within", "cant_judge", "cant_judge", "above"],  # the year alone
                       ["within", "cant_judge", "above", "above"],  # February: the birth month itself can't be judged
                       ["within", "within", "within", "above"]]  # November: still 42 in September
     assert seen[0] == seen[1] == seen[2]
 
 
-def test_with_no_birth_year_in_the_cache_an_age_band_is_never_settled(ax, born):
-    """The Setup page sets `birth_date`, but `person` shows only `birth_year`: agents get no year from the verdicts."""
+def test_with_only_a_birth_date_agents_still_get_the_owners_verdict(ax, born):
+    """The Setup page sets `birth_date`, and `person` shows only `birth_year`: the owner's verdict comes through."""
     add_doc(ax, DOC_A, [("2015-09-10", 15.0)])
     accept(ax, rng("rg-0000000a", conditions={"age_min": 30, "age_max": 60}))
     born("birth_date = 1981-02-03")
     b = context(ax)
     assert "birth_year" not in b["person"] and [s for _, s, _ in stored(ax)] == ["within"]
-    assert shown(b) == [{"status": "cant_judge", "missing": ["birth year"]}]
+    assert shown(b) == [{"status": "within"} | SOURCE | {"low": 10.0, "low_inclusive": True, "high": 20.0,
+                                                          "high_inclusive": True}]
+
+
+def test_a_test_with_a_pregnancy_range_is_judged_from_the_birth_year_alone(ax, born, vocab):
+    """Beside a pregnancy-conditioned range, the age-banded one is judged again with no birth month and no band's
+    bounds, so a run of the test's verdicts can't date a period."""
+    add_doc(ax, DOC_A, [("2024-09-15", 19.0)])
+    accept(ax, rng("rg-0000000a", 10.0, 20.0, conditions={"age_max": 43}), minute=0)
+    accept(ax, rng("rg-0000000b", 12.0, 18.0, conditions={"age_min": 43, "pregnancy": PREGNANT}), minute=1)
+    born("birth_year = 1981\nbirth_date = 1981-11-20")
+    b = context(ax)
+    assert [s for _, s, _ in stored(ax)] == ["within"]  # the owner's: still 42 in September
+    (seen,) = shown(b)
+    assert seen["status"] == "cant_judge" and "birth month" in seen["missing"] and "low" not in seen
 
 
 # ---- no pregnancy or menopause -------------------------------------------------------------------------------
@@ -250,8 +268,8 @@ def test_every_set_ranges_column_is_readable_or_left_out_by_name(ax):
 # ---- versions and older caches -------------------------------------------------------------------------------
 
 
-def test_the_bundle_is_version_6_and_reads_the_layout_rebuild_writes():
-    assert evidence.VERSION == 6
+def test_the_bundle_is_version_7_and_reads_the_layout_rebuild_writes():
+    assert evidence.VERSION == 7
     assert evidence.SCHEMA_VERSION == rebuild.SCHEMA_VERSION
 
 
@@ -271,6 +289,6 @@ def test_a_cache_from_before_set_ranges_still_gives_a_valid_bundle(ax, run):
     b = evidence.build(conn, ax.data_root, pid, "pb", ISSUE_B, TODAY)  # as `record-differential` and `literature` build it
     conn.close()
     assert shown(b) == [{"status": "printed", "printed_reason": "no_set_range"}]
-    assert b["version"] == 6 and b["context_hash"] == evidence.context_hash(b)
+    assert b["version"] == 7 and b["context_hash"] == evidence.context_hash(b)
     code, out, _ = run(ax.ctx, "query", "SELECT * FROM set_ranges")
     assert code == 2 and out == ""
