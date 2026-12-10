@@ -283,6 +283,17 @@ def test_an_activity_type_with_markup_is_drawn_as_text(gfx):
     assert "&lt;a href=x&gt;band" in html  # ...only its text (Plotly writes the slash as \\/)
 
 
+def test_a_copied_source_reads_0_percent_unsigned_and_a_marked_up_one_is_escaped(gfx):
+    _sql(gfx, "INSERT INTO biometrics_daily SELECT profile_id, date, 'copy-band', metric, value, unit, source_file "
+              "FROM biometrics_daily WHERE source = 'demo-band' AND metric = 'steps'",
+         "INSERT INTO biometric_source_pick SELECT profile_id, 'steps', 'demo-band' FROM profiles WHERE token = 'pa'")
+    assert "usual difference 0.0 % to 0.0 %" in _client(gfx).get("/garmin").text
+    _sql(gfx, f"UPDATE biometrics_daily SET source = '{MARKUP}' WHERE source = 'copy-band'",
+         f"UPDATE biometrics_daily SET value = value * 1.5 WHERE source = '{MARKUP}' AND date IN {ODD}")
+    page = _client(gfx).get("/garmin").text
+    assert MARKUP not in page and "steps, &lt;a href=x&gt;band&lt;/a&gt; beside demo-band" in page
+
+
 def test_a_source_or_metric_with_markup_is_drawn_as_text(gfx):
     _sql(gfx, f"UPDATE biometrics_daily SET source = '{MARKUP}' WHERE source = 'demo-band'")
     html = _read(gfx, garmin_page.measured_chart_html, "pa")

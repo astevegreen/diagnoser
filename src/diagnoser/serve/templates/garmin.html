@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% block title %}Garmin · Diagnoser{% endblock %}
 {% macro num(v, digits=0) -%}{% if v is none %}–{% else %}{{ ("%." ~ digits ~ "f") | format(v) }}{% endif %}{%- endmacro %}
-{% macro pct(v) -%}{{ "%+.1f" | format(v) }} %{%- endmacro %}
+{% macro pct(v) -%}{% if ("%.1f" | format(v)) in ("0.0", "-0.0") %}0.0{% else %}{{ "%+.1f" | format(v) }}{% endif %} %{%- endmacro %}
 {% block body %}
 <header class="page-head">
   <h1>Garmin</h1>
