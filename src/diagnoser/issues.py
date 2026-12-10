@@ -529,6 +529,11 @@ class Book:
             else:
                 raise Skip("an answer's key isn't a question's")
             answer = _text(a, "answer", history_form.ANSWER_MAX)
+            if asked and answer:
+                if answer not in q["choices"]:
+                    raise Skip("that answer isn't one of the clarifying question's choices")
+                if ask["dismissed"] and key not in self.answers.get((profile, issue["issue_id"]), {}):
+                    raise Skip("that clarifying question was set aside")
             sets[key] = {"key": key, **base, "answer": answer, "detail": _text(a, "detail"), "answered_at": ts} if answer else None
         mine = self.answers.setdefault((profile, issue["issue_id"]), {})
         for key, a in sets.items():

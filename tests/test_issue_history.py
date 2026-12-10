@@ -94,6 +94,8 @@ def test_asked_questions_get_yes_no_and_not_sure_last():
     ([{"question": "Is it worse after a meal?", "why": "x", "hint": "y"}], "a key"),
     ([{"question": "Is it worse after a meal?", "why": "x"}, {"question": "is it WORSE after a meal?", "why": "y"}], "repeats"),
     ([{"question": "Is it worse after a meal?", "why": "x", "choices": ["only one"]}], "2 to"),
+    ([{"question": "Is it worse after a meal?", "why": "x", "choices": ["only one", "not sure"]}], "2 to"),
+    ([{"question": "Is it worse after a meal?", "why": "x", "choices": [f"c{k}" for k in range(9)]}], "2 to 8 choices"),
     ([{"question": "Is it worse after a meal?", "why": "x", "choices": ["a", "A"]}], "repeats"),
     ([{"question": "Is it worse​ after a meal?", "why": "x"}], "control or invisible"),
 ])
@@ -177,6 +179,21 @@ def test_the_replay_skips_answers_that_dont_fit(fx):
             book.check("pa", events.new(issues.ANSWERED, issue_id=iid, answers=answers))
     with pytest.raises(issues.Skip):
         book.check("pa", events.new(issues.ASKED, ask_id="ask-00000000000000c1", issue_id=iid, by="owner", questions=_asked(1)))
+
+
+def test_the_replay_holds_clarify_answers_to_their_choices_and_to_a_set_aside(fx):
+    iid, ask = "is-00000000000000d1", "ask-00000000000000c1"
+    book = issues.replay([
+        ("pa", events.new(issues.REPORTED, "2026-01-01T00:00:00Z", issue_id=iid, issue="X")),
+        ("pa", events.new(issues.ASKED, "2026-01-02T00:00:00Z", ask_id=ask, issue_id=iid, by="agent", questions=history_form.check_asked(_asked(2)))),
+        ("pa", events.new(issues.ANSWERED, "2026-01-03T00:00:00Z", issue_id=iid, answers={f"{ask}/1": {"answer": "yes"}})),
+        ("pa", events.new(issues.ASK_DISMISSED, "2026-01-04T00:00:00Z", ask_id=ask, issue_id=iid)),
+    ])
+    for answers in ({f"{ask}/1": {"answer": "maybe"}}, {f"{ask}/2": {"answer": "no"}}):
+        with pytest.raises(issues.Skip):
+            book.check("pa", events.new(issues.ANSWERED, issue_id=iid, answers=answers))
+    book.check("pa", events.new(issues.ANSWERED, issue_id=iid, answers={f"{ask}/1": {"answer": "no"}}))  # an answered one can change
+    book.check("pa", events.new(issues.ANSWERED, issue_id=iid, answers={f"{ask}/2": {"answer": ""}}))
 
 
 # ---- the clarifying questions --------------------------------------------------------------------

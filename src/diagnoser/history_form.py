@@ -291,9 +291,10 @@ def check_asked(questions) -> list[dict]:
                 if c.casefold() in (o.casefold() for o in choices):
                     raise ValueError(f"{at}, choice {m} repeats an earlier one")
                 choices.append(c)
-            choices = [c for c in choices if c.casefold() != NOT_SURE] + [NOT_SURE]
-            if len(choices) < 3:
-                raise ValueError(f"{at}: give at least 2 choices besides \"{NOT_SURE}\"")
+            others = [c for c in choices if c.casefold() != NOT_SURE]
+            if not 2 <= len(others) <= CHOICES_MAX:
+                raise ValueError(f"{at}: give 2 to {CHOICES_MAX} choices besides \"{NOT_SURE}\", or none for yes / no")
+            choices = [*others, NOT_SURE]
         out.append({"n": n, "question": text, "choices": choices, "why": _plain(q.get("why"), f"{at}'s `why`", WHY_MAX),
                     **({"term": t} if (t := _plain(q.get("term"), f"{at}'s `term`", TERM_MAX, required=False)) else {})})
     return out
