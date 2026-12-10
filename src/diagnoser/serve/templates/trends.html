@@ -15,7 +15,7 @@
 <section><p class="banner warn">There is no cache yet. Run <code>uv run diagnoser rebuild</code> in a terminal, then reload this page.</p></section>
 {% else %}
 
-<section id="tests">
+<section id="tests" {{ tour("trend-tests") }}>
   <h2>Tests</h2>
   {% if tests %}
   <div class="toolbar">

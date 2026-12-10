@@ -140,7 +140,7 @@
 {% if not profile %}
 <section><p class="banner warn">No profile yet. Add one to <code>private/profiles.toml</code>, then reload this page.</p></section>
 {% else %}
-<section id="current">
+<section id="current" {{ tour("med-current") }}>
   <h2>Currently taking</h2>
   {% if confirmed %}
   <p class="{{ 'dash-note warn' if stale else 'dash-note ok' }}">Last confirmed {{ confirmed.date }} ({{ confirmed_age }} day{{ '' if confirmed_age == 1 else 's' }} ago).{% if stale %} It is more than 30 days old: confirm it again (agent runs will refuse a list this stale once that gate lands).{% endif %}</p>
@@ -149,7 +149,7 @@
   {% endif %}
   {% if skipped %}<p class="banner warn">{{ skipped }} entr{{ 'y' if skipped == 1 else 'ies' }} in the event files didn't fit the log and {{ 'is' if skipped == 1 else 'are' }} left out.</p>{% endif %}
   {% if current %}
-  <form id="confirm" method="post" action="/medications/{{ profile }}">
+  <form id="confirm" method="post" action="/medications/{{ profile }}" {{ tour("med-confirm") }}>
     <input type="hidden" name="action" value="confirm">
     <ul class="med-list">
       {% for c in current %}
@@ -164,7 +164,7 @@
     </div>
   </form>
   {% else %}
-  <form id="confirm" method="post" action="/medications/{{ profile }}">
+  <form id="confirm" method="post" action="/medications/{{ profile }}" {{ tour("med-confirm") }}>
     <input type="hidden" name="action" value="confirm">
     <p class="muted">Nothing is being taken.</p>
     <button type="submit" accesskey="c">Confirm: nothing is being taken</button>

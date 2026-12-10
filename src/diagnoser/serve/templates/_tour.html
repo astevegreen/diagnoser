@@ -1,0 +1,32 @@
+{# The tour's panel (serve/tour.py), on the demo only. Its text comes from tour_steps.toml. #}
+<aside class="tour-panel" id="tour-panel" aria-labelledby="tour-title" data-tour-panel>
+  <p class="tour-over"><span>Tour</span> <span class="muted">{{ tp.chapter }} &middot; step {{ tp.n }} of {{ tp.total }}</span></p>
+  <progress class="tour-progress" max="{{ tp.total }}" value="{{ tp.n }}" aria-label="Tour progress">{{ tp.n }} of {{ tp.total }}</progress>
+  {% if tp.just_done %}<p class="dash-note ok tour-done" role="status">{{ tp.just_done }}</p>{% endif %}
+  <h2 class="tour-title" id="tour-title" tabindex="-1">{{ tp.step.title }}</h2>
+  <div class="tour-text">
+    {% for para in tp.step.text %}<p>{{ para | tour_rich }}</p>{% endfor %}
+  </div>
+  {% if not tp.here %}
+  <p class="tour-away">This step is on the <strong>{{ tp.page_label }}</strong> page.</p>
+  <p><a class="btn-link" href="{{ tp.url }}">Take me there</a></p>
+  {% elif tp.step.do %}
+  <p class="tour-do"><span class="badge info">Your turn</span> {{ tp.step.do | tour_rich }}</p>
+  {% endif %}
+  <div class="tour-actions">
+    <form method="post" action="/tour/back" class="inline">
+      <button type="submit" class="ghost"{% if tp.first %} disabled{% endif %}>Back</button>
+    </form>
+    <form method="post" action="/tour/next" class="inline">
+      <input type="hidden" name="step" value="{{ tp.step.key }}">
+      {% if tp.step.wait %}
+      <button type="submit" class="secondary">Skip this step</button>
+      {% else %}
+      <button type="submit">{{ "Finish" if tp.last else "Next" }}</button>
+      {% endif %}
+    </form>
+    <form method="post" action="/tour/leave" class="inline tour-leave">
+      <button type="submit" class="ghost">Leave the tour</button>
+    </form>
+  </div>
+</aside>

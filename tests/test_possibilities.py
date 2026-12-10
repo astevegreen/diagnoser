@@ -120,6 +120,18 @@ def test_a_status_is_saved_as_an_event_and_survives_rebuild(recorded):
     conn.close()
 
 
+def test_a_save_refreshes_the_database_so_the_brief_still_opens(recorded):
+    fx, hid = recorded
+    c = client(fx)
+    assert post(c, {"action": "status", "hyp_id": hid, "status": "considering"}).status_code == 303
+    assert "Database refreshed." in text(c)  # shown here, not on whichever page opens next
+    assert "Database refreshed." not in c.get("/issues?profile=pa").text
+    conn = sqlite3.connect(fx.ctx.cache_db)
+    assert conn.execute("SELECT status FROM hypotheses").fetchall() == [("considering",)]  # no rebuild by hand
+    conn.close()
+    assert c.get("/briefs/pa/preview").status_code == 200
+
+
 def test_ruling_out_a_possibility_then_withdrawing_it(recorded):
     fx, hid = recorded
     c = client(fx)

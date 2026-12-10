@@ -188,3 +188,5 @@ tokens (`_HEAD_LIGHT`, `_HEAD_DARK`).
   `tests/test_visual_design.py`'s contrast list; never a hex value in a template.
 - Put the summary first and the forms behind `<details>`; show an `.empty-state` when there is nothing yet.
 - Status comes from the server as `ok` / `warn` / `info` / `fail`; the stylesheet decides how it looks.
+- A new sidebar page goes in the guided tour or in its `[skip]` list (`docs/tour.md`); an element a tour step points at
+  keeps its `{{ tour("name") }}` marker through a redesign.

@@ -8,7 +8,10 @@
   app-data folder, which agents' file tools are denied, so the cookie lives
   where no agent's browser runs.
 - `--fixtures` builds the synthetic tree in a temporary folder, serves it with
-  no token or gates, and deletes it on exit.
+  no token or gates, and deletes it on exit. `--tour` opens it at the guided
+  tour (serve/tour.py), which builds a fresh copy each time it starts.
+- The real page's Take the tour runs `serve --fixtures --tour` as a program of
+  its own (`spawn_tour`), so the demo never shares a process with real data.
 """
 
 from __future__ import annotations
@@ -18,6 +21,7 @@ import os
 import shutil
 import socket
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -49,15 +53,17 @@ def read_lock(path: Path) -> dict | None:
         return None
 
 
-def try_reopen(path: Path, timeout: float = 3.0) -> bool:
-    """Ask a running server to open a new window. False if there's none (a stale lock is removed)."""
+def try_reopen(path: Path, timeout: float = 3.0, to: str = "") -> bool:
+    """Ask a running server to open a new window (at the tour, with `to="tour"`). False if there's none (a stale
+    lock is removed)."""
     info = read_lock(path)
     if info is None:
         return False
     if not winsys.process_alive(info["pid"]):
         path.unlink(missing_ok=True)
         return False
-    req = urllib.request.Request(f"http://127.0.0.1:{info['port']}/_reopen", data=b"", method="POST")
+    query = "?to=tour" if to == "tour" else ""
+    req = urllib.request.Request(f"http://127.0.0.1:{info['port']}/_reopen{query}", data=b"", method="POST")
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))  # never via a proxy
     try:
         with opener.open(req, timeout=timeout) as resp:
@@ -85,6 +91,23 @@ def edge_opener(ctx: Context, fixtures: bool, edge: Path | None = None) -> Calla
     return open_window
 
 
+def spawn_tour(ctx: Context) -> None:
+    """Start the demo window at the tour: `serve --fixtures --tour`, without a console window. A demo already
+    running opens a new window at the tour instead."""
+    from diagnoser.shortcut import pythonw
+
+    flags = getattr(subprocess, "CREATE_NO_WINDOW", 0) | getattr(subprocess, "DETACHED_PROCESS", 0)
+    subprocess.Popen(
+        [str(pythonw()), "-I", "-m", "diagnoser", "serve", "--fixtures", "--tour"],
+        cwd=str(ctx.repo),
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        close_fds=True,
+        creationflags=flags if sys.platform == "win32" else 0,
+    )
+
+
 def bind_local(port: int = 0) -> socket.socket:
     sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     sock.bind(("127.0.0.1", port))
@@ -95,10 +118,10 @@ def bind_local(port: int = 0) -> socket.socket:
 class Server:
     """A uvicorn server on 127.0.0.1 with the lock file and the idle timeout."""
 
-    def __init__(self, state: ServeState, sock: socket.socket, lock: Path, mode: str):
+    def __init__(self, state: ServeState, sock: socket.socket, lock: Path, mode: str, start: str = "/"):
         import uvicorn
 
-        self.state, self.sock, self.lock, self.mode = state, sock, lock, mode
+        self.state, self.sock, self.lock, self.mode, self.start = state, sock, lock, mode, start
         # "critical": uvicorn logs an error with its traceback, which can hold a path. The app logs its own (app.py).
         config = uvicorn.Config(create_app(state), access_log=False, log_level="critical", lifespan="off")
         self.uv = uvicorn.Server(config)
@@ -122,7 +145,7 @@ class Server:
                 return
             time.sleep(0.05)
         atomic_write_text(self.lock, json.dumps({"port": self.state.port, "pid": os.getpid(), "mode": self.mode}) + "\n")
-        self.state.open_window()
+        self.state.open_window(self.start)
         while not self.uv.should_exit:
             if self.state.idle():
                 self.stop()
@@ -150,13 +173,15 @@ def serve(
     opener_factory: Callable[[Context, bool], Callable[[str], None]] = edge_opener,
     idle_minutes: float = IDLE_MINUTES,
     say: Callable[[str], None] = print,
+    tour: bool = False,
+    tour_spawner: Callable[[Context], None] = spawn_tour,
 ) -> int:
     lock = lock_path(ctx, fixtures)
     warning = None
     if not fixtures:
         # Before reopening too: a server that started while BitLocker was on is no reason to skip the check.
         warning = gates.check_encryption(ctx, ctx.require(), what="serve")
-    if try_reopen(lock):
+    if try_reopen(lock, to="tour" if tour and fixtures else ""):
         say("Diagnoser is already running; opened a new window.")
         return 0
     if warning:
@@ -173,17 +198,24 @@ def serve(
         page_ctx = ctx
         mode = "real"
 
+    state: ServeState | None = None
     try:
         opener = opener_factory(ctx, fixtures)
         sock = bind_local()
         state = ServeState(ctx=page_ctx, port=sock.getsockname()[1], mode=mode, opener=opener, idle_seconds=idle_minutes * 60)
+        if fixtures:
+            state.demo_base = base  # the tour swaps in a fresh copy; the one served at the end is deleted below
+        else:
+            state.launch_tour = lambda: tour_spawner(ctx)
         ctx.local.mkdir(parents=True, exist_ok=True)
         say(
             f"Diagnoser page open in Edge{' (synthetic fixtures)' if fixtures else ''}, on port {state.port}. "
             "Stop it from the page; it also stops after four hours without use."
         )
-        Server(state, sock, lock, mode).run()
+        Server(state, sock, lock, mode, start="/tour" if tour and fixtures else "/").run()
     finally:
         if base is not None:
             shutil.rmtree(base, ignore_errors=True)
+            if state is not None and state.demo_base not in (None, base):
+                shutil.rmtree(state.demo_base, ignore_errors=True)
     return 0

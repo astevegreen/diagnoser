@@ -323,7 +323,9 @@ def cmd_backup(ctx: Context, args, out: _Out) -> int:
 def cmd_serve(ctx: Context, args, out: _Out) -> int:
     from diagnoser.serve.launcher import serve
 
-    return serve(ctx, fixtures=args.fixtures, say=out)
+    if args.tour and not args.fixtures:
+        raise UserError("the tour runs on the demo data: `uv run diagnoser serve --fixtures --tour`")
+    return serve(ctx, fixtures=args.fixtures, say=out, tour=args.tour)
 
 
 def cmd_shortcut(ctx: Context, args, out: _Out) -> int:
@@ -604,6 +606,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = add("serve", cmd_serve)
     p.add_argument("--fixtures", action="store_true", help="serve synthetic fixtures instead of real data")
+    p.add_argument("--tour", action="store_true", help="with --fixtures: open at the guided tour")
 
     p = add("shortcut", cmd_shortcut)
     p.add_argument("--dest", help="the folder for the shortcut (default: the desktop)")

@@ -38,6 +38,7 @@
   {% endif %}
 </header>
 {% if message %}<p class="banner {{ message[0] }}">{{ message[1] }}</p>{% endif %}
+{% if rebuild_notice %}<p class="banner {{ rebuild_notice[0] }}" role="status">{{ rebuild_notice[1] }}</p>{% endif %}
 {% if error %}<p class="banner fail" role="alert">{{ "Can't be shown" if unreadable else "Not saved" }}: {{ error }}.</p>{% endif %}
 
 {% if not profile %}
@@ -50,13 +51,14 @@
 {% if skipped %}<p class="banner warn">{{ skipped }} entr{{ 'y' if skipped == 1 else 'ies' }} in the event files didn't fit and {{ 'is' if skipped == 1 else 'are' }} left out.</p>{% endif %}
 
 {% for r in runs %}
+{% set first_run = loop.first %}
 <section class="run">
   <h2>{{ r.title }} <span class="muted">{{ r.run.ts[:10] }}, {{ r.run.model }}, prompt {{ r.run.prompt_version }}</span></h2>
   {% if r.broken %}
   <p class="banner fail">Run <code>{{ r.run.run_id }}</code> can't be shown: its file doesn't hold what a run holds.</p>
   {% else %}
   {% for h in r.hypotheses %}
-  <details{% if loop.index == 1 %} open{% endif %}>
+  <details{% if loop.index == 1 %} open{% if first_run %} {{ tour("possibility") }}{% endif %}{% endif %}>
     <summary><strong>{{ h.label }}</strong>{% if h.icd10 %} ({{ h.icd10 }}){% endif %} <span class="muted">{{ h.status_label }}</span></summary>
     {% for m in h.reopened %}
     <p class="banner warn">Previously ruled out ({{ m.reason }}, {{ m.stated_at[:10] }}), reopened because of {{ m.because }}</p>
@@ -70,7 +72,7 @@
     <h3>Against</h3>{{ evidence(h.against) }}
     <p><strong>Would confirm or refute it:</strong> {{ h.confirm_or_refute_by }}</p>
     {% if not h.state.by %}
-    <form method="post" action="/possibilities/{{ profile }}">
+    <form method="post" action="/possibilities/{{ profile }}"{% if loop.index == 1 and first_run %} {{ tour("possibility-status") }}{% endif %}>
       <input type="hidden" name="action" value="status"><input type="hidden" name="hyp_id" value="{{ h.hyp_id }}">
       <fieldset><legend>Status</legend>
         <label>Mark as <select name="status">{% for k, v in settable.items() %}<option value="{{ k }}"{% if k == h.state.status %} selected{% endif %}>{{ v }}</option>{% endfor %}</select></label>
