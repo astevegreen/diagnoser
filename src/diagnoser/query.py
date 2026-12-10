@@ -10,7 +10,8 @@
   on the printed range, or the pregnancy and menopause periods (`set_range_verdicts`, `set_range_printed`,
   `range_conditions`): `context` gives each reading's verdict, judged without a birth month or a period. A range
   conditioned on pregnancy or menopause isn't copied at all, and every set-range decision's event reads as one kind
-  (`SET_RANGE_DECISION`), so neither a period nor the day it was entered shows (`COPIED_AS`, `ROWS_LEFT_OUT`).
+  (`SET_RANGE_DECISION`): a decision's day still shows, but not whether it was a period, a fasting mark, a
+  withdrawal or a kept test (`COPIED_AS`, `ROWS_LEFT_OUT`).
 - **Read-only, twice over:** the cache is opened with `mode=ro` and `PRAGMA query_only`, and closed before the
   agent's SQL runs. An authorizer, as a second layer, allows only `SELECT` and reads of what `READABLE` lists.
   Writes, `ATTACH`, `PRAGMA` and the schema tables are refused. It can't be the only layer: SQLite never asks it
