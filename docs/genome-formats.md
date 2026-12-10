@@ -55,7 +55,7 @@ Every path is under `results/reports/<sample>/` unless noted otherwise. The fixt
 
 ## Versions and the genome build
 - **No genome build field.** No file has a genome build column or key. GRCh38 shows up only in header text and prose, so `genome_build` stays empty unless the importer is told otherwise.
-- **`reference_metadata`** is in the JSON files only: `run_date, clinvar_date, gencc_date, gencode_release, acmg_sf_version`. Import it with the findings as their `report_version`.
+- **`reference_metadata`** is in the JSON files only: `run_date, clinvar_date, gencc_date, gencode_release, acmg_sf_version`. Import it with the findings as their `report_version`. Until the JSON files are imported, the version the cache records (`genome_report_sets`, which `context` shows) is the import folder's date and hash.
 - **Snapshots** live under `data/snapshots/<label>/<run_date>.json`. Git ignores `data/`, so ask the owner before reading them. They carry `meta.git_commit`, `pharmcat_version` and `schema_version`.
 
 ## Reference documents

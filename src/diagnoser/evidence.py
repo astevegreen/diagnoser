@@ -36,6 +36,10 @@ model worked from the records as they are. Everything comes from the cache.
 - `labels`: the filtered excerpt for each ingredient, with the note saying
   what was filtered; an ingredient without a cached label says so;
 - `allergies`, `pgx_phenotypes`, `pgx_drug_links`;
+- `genome_findings`: the Genome reports beyond the PGx card, as `genome_reports.findings` lists them (a curated
+  set of columns, values as written, at most `genome_reports.LISTED` rows per report and per variant bucket with
+  a count of the rest), with the imported set's date and hash; or says that none is imported. Nothing is picked
+  for relevance;
 - `wearable`: weekly activity totals, and each daily metric's weekly mean, for
   the 12 months before the onset and the last `RECENT_WEEKS` weeks. Flares
   aren't marked: the threshold that defines one is the owner's and isn't set;
@@ -65,7 +69,7 @@ import sqlite3
 from datetime import date, timedelta
 from pathlib import Path
 
-from diagnoser import biometrics, differentials, events, issues, labels, medications, regimen, rowdrop, rowkey, signals
+from diagnoser import biometrics, differentials, events, genome_reports, issues, labels, medications, regimen, rowdrop, rowkey, signals
 from diagnoser.agent_scrub import for_agents
 from diagnoser.errors import GateRefused, UserError
 from diagnoser.scrub import MASK, Scrubber
@@ -298,7 +302,7 @@ def build(conn: sqlite3.Connection, root: Path, profile_id: int, profile: str, i
             for n, r in enumerate(_rows(conn, "SELECT gene, drug_raw, rxcui, recommendation, source FROM pgx_drug_links WHERE profile_id = ? "
                                               "ORDER BY gene, drug_raw, source, rowid", pid), 1)
         ],
-        "genome_findings": {"status": "not_imported"},
+        "genome_findings": genome_reports.findings(conn, profile_id, scrub),
         "wearable": _wearable(conn, profile_id, start, issue.get("onset"), today, scrub),
         "exclusions": [
             r | {"profile_wide": "issue_id" not in r}

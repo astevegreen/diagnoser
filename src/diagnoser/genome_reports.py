@@ -12,8 +12,16 @@ documented, and the JSON files, which repeat the TSVs' rows, are left for later.
   the rows of the last good one. A report that is no longer in the sample folder drops out of the next version.
 - `rebuild` loads the newest folder per profile into one cache table per report kind, every value as the report
   prints it (stripped of surrounding spaces; empty is NULL). Nothing is reworded, ranked or interpreted.
-- The `/genome` page lists them (`page_model`). The tables are not in `query.READABLE` and not in the `context`
-  bundle: what agents see of the genome is the owner's decision.
+  `genome_report_sets` records which version that is: the folder's date and hash, its `import_order`, and which
+  reports it holds.
+- The `/genome` page lists them (`page_model`), every column.
+- **Agents see them** (the owner, 9 Dec 2026: genomic findings help consider or rule out explanations, and the
+  reports don't identify anyone by themselves). `AGENT_COLUMNS` is what they read, a curated subset per table
+  without the QC and reference columns. `query` reads every row (`query.READABLE`); the `context` bundle lists
+  them under `genome_findings` (`findings`), at most `LISTED` rows per report and per variant bucket in file order,
+  each with a `ref` that a differential can cite: `<table>/<line>`, or `genome_variants/<bucket>:<line>`, the line
+  being the row's record number in its file. Text passes `agent_text`, the scrubber with one more step: a listed
+  name joined to other words by underscores would otherwise get past it.
 
 Output is counts only.
 """
@@ -80,6 +88,34 @@ REPORTS = (
 )
 TABLES = tuple(dict.fromkeys(r.table for r in REPORTS))
 _BY_FILE = {r.file: r for r in REPORTS}
+SETS = "genome_report_sets"  # one row per profile: the version of the set that `rebuild` loaded
+
+# What agents read of each table, besides `profile_id`, `line` and the variants' `bucket`: the findings, without the
+# coordinates, read depths, quality scores, reference IDs or the PRS's per-superpopulation run.
+AGENT_COLUMNS: dict[str, tuple[str, ...]] = {
+    "genome_pharmcat_crosscheck": (
+        "gene", "card_diplotype", "card_phenotype", "pharmcat_diplotype", "pharmcat_phenotype", "pharmcat_activity_score", "status", "note",
+    ),
+    "genome_variants": (
+        "gene", "variant_id", "rsid", "zygosity", "gt", "moi", "acmg_sf", "clinvar_category", "clnsig", "clinvar_stars", "clndn",
+        "gencc_diseases", "mc", "qc_tier",
+    ),
+    "genome_carrier_enriched": (
+        "primary_bucket", "gene", "variant_id", "gnomad_af", "gnomad_popmax_af", "gnomad_hom", "pLI", "LOEUF", "artifact_flag", "artifact_reason",
+    ),
+    "genome_targeted_markers": ("category", "gene", "rsid", "status", "gt", "description"),
+    "genome_polygenic_scores": (
+        "pgs_id", "trait", "category", "sex_scope", "match_pct", "ref_superpop", "z_score", "percentile", "risk_tier", "note",
+    ),
+}
+# The bundle's key for each table.
+BUNDLE_KEYS = {
+    "genome_pharmcat_crosscheck": "pharmcat_crosscheck", "genome_variants": "variants", "genome_carrier_enriched": "carrier_enriched",
+    "genome_targeted_markers": "targeted_markers", "genome_polygenic_scores": "polygenic_scores",
+}
+# Rows the bundle lists per report, and per variant bucket, in file order: a technical bound on its size (the
+# risk-or-drug and conflicting buckets can run to hundreds of rows). `left_out` counts the rest; `query` reads them all.
+LISTED = 50
 
 
 def _q(name: str) -> str:
@@ -96,7 +132,19 @@ SCHEMA = "".join(
     + ",\n".join(f"    {_q(c)} {'INTEGER NOT NULL' if c == 'line' else 'TEXT'}" for c in _table_columns(t))
     + "\n);\n"
     for t in TABLES
-)
+) + f"""CREATE TABLE {SETS} (
+    profile_id INTEGER PRIMARY KEY REFERENCES profiles(profile_id),
+    imported_on TEXT NOT NULL,
+    report_set TEXT NOT NULL,
+    import_order INTEGER NOT NULL,
+    reports TEXT NOT NULL
+);
+"""
+
+
+def report_key(report: Report) -> str:
+    """How `genome_report_sets.reports` names a report: a variant file by its bucket, the others by table."""
+    return f"genome_variants/{report.bucket}" if report.bucket else report.table
 
 
 def read_report(report: Report, text: str) -> list[dict]:
@@ -202,6 +250,9 @@ def load(conn: sqlite3.Connection, root: Path, ids: dict[str, int]) -> dict[str,
     for profile, folder in latest(root).items():
         if profile not in ids:
             raise UserError(f"imports/ holds Genome reports for profile {profile}, which profiles.toml doesn't list")
+        held = [report_key(r) for r in REPORTS if (folder / r.file).is_file()]
+        conn.execute(f"INSERT INTO {SETS} VALUES (?, ?, ?, ?, ?)",
+                     (ids[profile], folder.name[:10], folder.name[11:], _order(folder), json.dumps(held)))
         for report in REPORTS:
             path = folder / report.file
             if not path.is_file():
@@ -213,6 +264,58 @@ def load(conn: sqlite3.Connection, root: Path, ids: dict[str, int]) -> dict[str,
                 conn.execute(sql, (ids[profile], *(values[c] for c in cols)))
                 n[report.table] += 1
     return n
+
+
+# ---- what agents read ------------------------------------------------------------------------------
+
+
+def agent_text(scrub, v):
+    """`v` through the scrubber, with its underscores read as spaces when a listed name hides behind them ("x_Name_y")."""
+    if not isinstance(v, str):
+        return v
+    out = scrub(v)
+    if "_" in out and scrub.survivors(out.replace("_", " ")):
+        out = scrub(out.replace("_", " "))
+    return out
+
+
+def _listing(conn: sqlite3.Connection, table: str, where: str, args: tuple, ref, scrub) -> dict:
+    cols = AGENT_COLUMNS[table]
+    rows = conn.execute(f"SELECT line, {', '.join(map(_q, cols))} FROM {table} WHERE {where} ORDER BY line", args).fetchall()
+    listed = [{"ref": ref(r[0])} | {c: agent_text(scrub, v) for c, v in zip(cols, tuple(r)[1:]) if v is not None} for r in rows[:LISTED]]
+    return {"rows": len(rows), "listed": listed, "left_out": max(0, len(rows) - LISTED)}
+
+
+def findings(conn: sqlite3.Connection, profile_id: int, scrub) -> dict:
+    """The profile's Genome reports for the `context` bundle: `AGENT_COLUMNS`, values as written, `LISTED` rows a report.
+
+    A report the imported set doesn't hold says `not_in_set`; one it holds without rows (an empty bucket) lists none."""
+    if not all(_has(conn, t) for t in (*TABLES, SETS)):
+        return {"status": "cache_out_of_date", "note": "The cache predates the Genome reports' tables: run `uv run diagnoser rebuild`."}
+    got = conn.execute(f"SELECT imported_on, report_set, import_order, reports FROM {SETS} WHERE profile_id = ?", (profile_id,)).fetchone()
+    if got is None:
+        return {"status": "not_imported", "note": "No Genome reports are imported for this profile."}
+    imported_on, report_set, order, reports = tuple(got)
+    held = set(json.loads(reports))
+    out: dict = {
+        "status": "imported", "imported_on": imported_on, "report_set": report_set, "import_order": order, "listed_per_report": LISTED,
+        "note": (f"Values as the Genome reports print them. Each report, and each variant bucket, lists at most {LISTED} rows in file "
+                 "order; `left_out` counts the rest, and `uv run diagnoser query` reads every row of these tables (a ref's last part "
+                 "is the row's `line`). `not_in_set`: the imported set has no such report."),
+    }
+    for report in REPORTS:
+        key, b = BUNDLE_KEYS[report.table], report.bucket
+        if report_key(report) not in held:
+            section: dict = {"status": "not_in_set"}
+        elif b:
+            section = _listing(conn, report.table, "profile_id = ? AND bucket = ?", (profile_id, b), lambda n, b=b: f"genome_variants/{b}:{n}", scrub)
+        else:
+            section = _listing(conn, report.table, "profile_id = ?", (profile_id,), lambda n, t=report.table: f"{t}/{n}", scrub)
+        if b:
+            out.setdefault(key, {})[b] = section
+        else:
+            out[key] = section
+    return out
 
 
 # ---- the page ---------------------------------------------------------------------------------------

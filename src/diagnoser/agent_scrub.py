@@ -1,9 +1,10 @@
 """The scrubber for what an agent reads: `query`, `doc`, `label`, `context`, `literature` (the query it would send), `record-differential`, `brief show` and `brief questions`.
 
 It knows the identities file (`scrub.Scrubber`) and, besides it, each profile's
-names and birth date from `private/profiles.toml`: text the owner typed into an
-issue, a check-in or a medication can hold either, and the identities file has
-no birth date. A name in neither file (a relative, a clinician) isn't caught.
+names, birth date and Genome sample folder (a first name) from
+`private/profiles.toml`: text the owner typed into an issue, a check-in or a
+medication can hold any of them, a Genome report's note the folder name, and
+the identities file has no birth date. A name in neither file (a relative, a clinician) isn't caught.
 """
 
 from __future__ import annotations
@@ -103,7 +104,7 @@ class AgentScrubber(Scrubber):
 
 
 def for_agents(root: Path) -> AgentScrubber:
-    """The identities file's scrubber, plus every profile's names and birth date from `private/profiles.toml`.
+    """The identities file's scrubber, plus every profile's names, birth date and Genome sample from `private/profiles.toml`.
 
     Refuses when that file can't be read or isn't whole: an empty or cut-off one would mask nothing and look fine.
     So each profile of the identities file needs its table here. A file cut off inside its last table can't be told
@@ -122,6 +123,8 @@ def for_agents(root: Path) -> AgentScrubber:
     for entry in profiles.values():
         for name in (entry[key] for key in NAMES if key in entry):
             terms += [name, *(p for p in re.split(r"[\s,.-]+", name) if len(p) >= MIN_PART)]
+        if isinstance(entry.get("genome_sample"), str):  # the Genome sample folder is named after a first name
+            terms.append(entry["genome_sample"])
         if day := birth_date(entry):
             born.append(day)
         elif entry.get("birth_date") not in (None, ""):

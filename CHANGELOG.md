@@ -2,6 +2,10 @@
 
 All notable changes to Diagnoser are listed here, in the style of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased]
+
+- Agents see the Genome reports beyond the PGx card: `context` lists their findings with citable refs (curated columns, values as written), and `query` reads every row.
+
 ## [0.9.0] - 2026-12-09
 
 Release candidate: every planned milestone is built and tested on synthetic data. 1.0.0 follows the first end-to-end run on real records.
