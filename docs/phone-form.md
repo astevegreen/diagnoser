@@ -17,7 +17,7 @@ There is one Form per profile (owner, 1 Dec 2026), so each person's Issue and It
    | Issue | Dropdown | Filled by the script with the active issue titles, ends with `Other (type it)` |
    | Other issue (type it) | Short answer | the issue's title, when it isn't in the list |
    | How bad is it right now? (0–10) | Linear scale 0–10 | |
-   | What does it feel like? (character) | Checkboxes, with **Other** on | The script fills the choices: the desktop chips of the body systems of this profile's active issues |
+   | What does it feel like? (character) | Checkboxes, with **Other** on | The script fills the choices: this profile's own most used words from its active issues' check-ins (up to 8, any with an identifier left out), then the desktop chips of those issues' body systems |
    | Morning stiffness (minutes) | Short answer | `setup` makes it required, a whole number of minutes (owner, 1 Dec 2026); 0 if none, or if the issue isn't a joint or muscle one |
    | What seemed to trigger or worsen it? | Checkboxes, with **Other** on | The script fills the choices, as above |
    | What helped? | Short answer | |

@@ -82,6 +82,10 @@ responder may log for it.
 on a timer to fill each Form's dropdowns: the profile tokens, each profile's
 items that aren't stopped, and each profile's active issue titles
 (`issues.py`), so a check-in names its issue the way the replay matches it.
+Its check-in choices start with the profile's own most used words
+(`issues.active_words`), screened like text typed on the page: a word with a
+listed identifier or the shape of one is left out, a masked one too, and every
+word when `identities.json` can't be used (`_own_words`).
 """
 
 from __future__ import annotations
@@ -520,6 +524,19 @@ def current_items(root: Path) -> dict[str, list[dict]]:
     return {p: sorted(v, key=lambda i: (i["name"].casefold(), i["id"])) for p, v in sorted(out.items())}
 
 
+def _own_words(root: Path, tokens: list[str]) -> dict[str, dict[str, list[str]]]:
+    """Each profile's own check-in words for its Form, screened as text typed on the page is (`issues._clean`, #102): a
+    word with a listed identifier or the shape of one is left out (`past_words` leaves out a masked one), and every
+    word when the identities list can't be used."""
+    try:
+        scrub = Scrubber.from_identities(root / "private" / "identities.json")
+    except UserError:
+        return {}
+    from diagnoser.issues import active_words
+
+    return {p: v for p, v in active_words(root, keep=lambda w: not scrub.survivors(w, free_text=True)).items() if p in tokens}
+
+
 def write_choices(root: Path) -> Path:
     """Refresh inbox/form_choices.json for the Form's dropdowns."""
     path = root / "private" / "profiles.toml"
@@ -529,7 +546,8 @@ def write_choices(root: Path) -> Path:
 
     data = {"version": VERSION, "profiles": tokens, "items": current_items(root),
             "issues": {p: v for p, v in active_titles(root).items() if p in tokens},
-            "checkin": checkin_form.choices_payload({p: v for p, v in active_systems(root).items() if p in tokens}),
+            "checkin": checkin_form.choices_payload({p: v for p, v in active_systems(root).items() if p in tokens},
+                                                    _own_words(root, tokens)),
             "body_systems": [s.label for s in history_form.SYSTEMS]}  # the New issue section's choices
     target = root / "inbox" / "form_choices.json"
     target.parent.mkdir(parents=True, exist_ok=True)
