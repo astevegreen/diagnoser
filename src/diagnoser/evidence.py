@@ -23,11 +23,16 @@ model worked from the records as they are. Everything comes from the cache.
 - `labs`: for each test, the newest `LABS_PER_TEST` results and how many there
   are in all; `imaging` and `conditions`: all of them. Which labs matter to an
   issue is a medical call, so nothing is left out for relevance;
-- `medications`: every item active at any time from 12 months before the onset
-  on, with all its periods; a period dated ahead counts too (the phone's dates
-  are UTC, and a year can be mistyped). An onset known to a month or year
-  counts from its first day; with no onset, every item is in. This is the list
-  `regimen_review` must cover. `not_started` items (added, no period) are in too;
+- `medications`: every item active as of the bundle's day, and every item
+  active, started, stopped or changed from 12 months before the onset through
+  the onset (PLAN §5.3, with §5.2's `regimen_near` for what "changed" covers),
+  with all its periods. Both ends count: a stop on the window's first day or a
+  start on the onset day is in. An item that only began or ended after the
+  onset and isn't active now is out. An open period dated ahead is active (the
+  phone's dates are UTC, and a year can be mistyped). An onset known to a
+  month or year counts from its first day to its last; with no onset, every
+  item is in. This is the list `regimen_review` must cover. `not_started`
+  items (added, no period) are in too;
 - `labels`: the filtered excerpt for each ingredient, with the note saying
   what was filtered; an ingredient without a cached label says so;
 - `allergies`, `pgx_phenotypes`, `pgx_drug_links`;
@@ -142,16 +147,21 @@ def _rows(conn: sqlite3.Connection, sql: str, args: tuple, table: str | None = N
     return out
 
 
-def window_start(onset: str | None) -> str | None:
-    """12 months before the onset's earliest possible day; None (everything) when the onset is unknown."""
-    if not onset:
+def window(onset: str | None) -> tuple[str, str] | None:
+    """(12 months before the onset's earliest possible day, its latest); None (everything) when the onset is unknown."""
+    shape = issues.onset_shape(onset) if onset else None
+    if not shape:
         return None
-    shape = issues.onset_shape(onset)
-    first = regimen.bounds(onset, shape)[0] if shape else None
-    return regimen.year_before(first) if first and first[:4] > "0001" else None
+    first, last = regimen.bounds(onset, shape)
+    return (regimen.year_before(first), last) if first[:4] > "0001" else None
 
 
-def _medications(conn: sqlite3.Connection, profile_id: int, profile: str, start: str | None, today: str) -> list[dict]:
+def _touches(p: dict, first: str, last: str) -> bool:
+    """Whether the period may have been active, started or stopped on some day in [first, last]: a stop on `first` counts."""
+    return p["start_bounds"][0] <= last and (p["stop_bounds"] is None or p["stop_bounds"][1] >= first)
+
+
+def _medications(conn: sqlite3.Connection, profile_id: int, profile: str, span: tuple[str, str] | None, today: str) -> list[dict]:
     periods: dict[str, list[dict]] = {}
     for p in regimen._periods(conn, profile):
         periods.setdefault(p["item_id"], []).append(p)
@@ -159,10 +169,11 @@ def _medications(conn: sqlite3.Connection, profile_id: int, profile: str, start:
     for i in _rows(conn, "SELECT item_id, name_entered AS name, kind, rxcui_ingredients, form_route FROM regimen_items WHERE profile_id = ? "
                          "ORDER BY item_id", (profile_id,), "regimen_items", "item_id"):
         mine = periods.get(i["item_id"], [])
-        if mine and start is not None and not any(regimen._may_overlap(p, start, regimen._MAX) for p in mine):
+        active = any(p["stop_precision"] is None or regimen._may_overlap(p, today, today) for p in mine)
+        if mine and span is not None and not active and not any(_touches(p, *span) for p in mine):
             continue
         i["ingredients"] = json.loads(i.pop("rxcui_ingredients")) or [{"name": i["name"], "rxcui": None}]
-        i["active"] = any(p["stop_precision"] is None or regimen._may_overlap(p, today, today) for p in mine)
+        i["active"] = active
         i["not_started"] = not mine
         i["periods"] = [
             {"ref": f"regimen_periods/{p['period_id']}"} | {
@@ -254,8 +265,9 @@ def build(conn: sqlite3.Connection, root: Path, profile_id: int, profile: str, i
     both = (profile_id, issue_id)
     (issue,) = _rows(conn, "SELECT issue_id, title, body_site, onset, status, notes FROM issues WHERE profile_id = ? AND issue_id = ?",
                      both, "issues", "issue_id")
-    start = window_start(issue.get("onset"))
-    items = _medications(conn, profile_id, profile, start, today)
+    span = window(issue.get("onset"))
+    start = span[0] if span else None
+    items = _medications(conn, profile_id, profile, span, today)
     bundle = {
         "version": VERSION, "profile": profile, "issue_id": issue_id, "as_of": today,
         "person": _rows(conn, "SELECT birth_year, sex FROM profiles WHERE profile_id = ?", pid)[0],
@@ -265,6 +277,7 @@ def build(conn: sqlite3.Connection, root: Path, profile_id: int, profile: str, i
                                 "ORDER BY COALESCE(local_date, substr(ts, 1, 10)), ts, id", both, "issue_checkins"),
         "medications": items,
         "medications_from": start,
+        "medications_through": span[1] if span else None,
         "labels": _labels(conn, root, items, today),
         "signals": [{"ref": f"signals/{h['signal_id']}:{h['item_id']}"} | h for h in signals.hits(items, table)],
         "labs": _labs(conn, profile_id),

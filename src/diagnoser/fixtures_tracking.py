@@ -21,7 +21,7 @@ _SEVERITY = [6, 5, 5, None, 4, 3, 4, 2, 3, 2]
 
 def _events() -> list[tuple[str, dict]]:
     out = [
-        ("pa", events.new(issues.REPORTED, "2026-08-10T16:00:00Z", issue_id=ISSUE, issue="Left zindle pain", body_site="left zindle", onset="2026-07")),
+        ("pa", events.new(issues.REPORTED, "2026-08-10T16:00:00Z", issue_id=ISSUE, issue="Left zindle pain", body_site="left zindle", onset="2026-08")),
         ("pb", events.new(issues.REPORTED, "2026-08-11T16:00:00Z", issue_id=SPOUSE_ISSUE, issue="Stiff shoulder", onset="2026")),
         ("pa", events.new(regimen.ADDED, "2026-08-12T09:00:00Z", item_id=ITEM, name="Ibuprofen", item_kind="otc", ingredients=["ibuprofen"])),
         ("pa", events.new(regimen.STARTED, "2026-08-12T09:01:00Z", item_id=ITEM, date="2026-08-12", precision="day", dose_amount=200, dose_unit="mg")),

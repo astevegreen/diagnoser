@@ -46,7 +46,7 @@ def _add(fx, kind, ts, profile="pa", **fields):
 
 def test_the_window_starts_a_year_before_the_onset_and_ends_today(tfx):
     m = _model(tfx)
-    assert (m["first"], m["last"]) == ("2025-07-01", TODAY)
+    assert (m["first"], m["last"]) == ("2025-08-01", TODAY)
 
 
 def test_without_an_onset_the_window_starts_a_year_before_the_first_entry(tfx):

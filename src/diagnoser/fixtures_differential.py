@@ -47,7 +47,7 @@ def demo_output(context_hash: str) -> dict:
         "context_hash": context_hash, "as_of": DAY, "model": "demo-model", "prompt_version": "demo-1",
         "regimen_review": [
             {"item_id": ITEM, "considered_as_cause": False, "cites": ["regimen_periods/1"], "filtering_note": filtering,
-             "why": "Synthetic: started after the pain began, and stopped since."},
+             "why": "Synthetic: started in the month the pain began, and stopped since."},
             {"item_id": ITEM_LONG, "considered_as_cause": False, "cites": ["regimen_periods/2"], "filtering_note": filtering,
              "why": "Synthetic: taken since before the pain began, at the same dose."},
         ],
