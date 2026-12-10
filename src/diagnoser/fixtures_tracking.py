@@ -1,4 +1,5 @@
-"""Synthetic tracking for `serve --fixtures`: an issue with check-ins, medications, Garmin weeks and an imaging study.
+"""Synthetic tracking for `serve --fixtures`: an issue with check-ins, medications, Garmin weeks, a mapped wearable's
+daily readings and an imaging study.
 
 Every value is invented, and the dates are fixed, so the demo is the same on every run. `demo_fixtures` writes
 it before the cache is built; tests use it for the timeline charts.
@@ -9,13 +10,14 @@ from __future__ import annotations
 import json
 from datetime import date, timedelta
 
-from diagnoser import events, garmin, issues, regimen
+from diagnoser import events, garmin, issues, regimen, wearables
 
 ISSUE, SPOUSE_ISSUE = "is-00000000000000a1", "is-00000000000000b1"
 IMAGING_DOC = "d000000000000009"
 ITEM, ITEM_LONG = "it-00000000000000e1", "it-00000000000000e2"
 FIRST_MONDAY = date(2026, 8, 3)
 WEEKS = 16
+BAND = "demo-band"  # a mapped wearable, as `diagnoser import` leaves one
 _SEVERITY = [6, 5, 5, None, 4, 3, 4, 2, 3, 2]
 
 
@@ -55,6 +57,19 @@ def garmin_extract() -> dict:
     return {"version": garmin.EXTRACT_VERSION, "parser": garmin.PARSER, "activities": acts, "daily": daily}
 
 
+def band_extract() -> dict:
+    """`daily.json` of a mapped wearable: resting heart rate, sleep and steps over the Garmin weeks, a few days missing."""
+    rows = []
+    for n in range(WEEKS * 7):
+        if n % 17 == 5:  # a day the band wasn't worn: no reading, so the line breaks
+            continue
+        day = (FIRST_MONDAY + timedelta(days=n)).isoformat()
+        rows += [{"date": day, "metric": "resting_hr", "value": 58.0 + n % 5 - n // 28, "unit": "bpm"},
+                 {"date": day, "metric": "sleep_min", "value": 400.0 + (n * 37) % 90, "unit": "min"},
+                 {"date": day, "metric": "steps", "value": 6000.0 + (n * 911) % 5000, "unit": "count"}]
+    return {"version": wearables.EXTRACT_VERSION, "source": BAND, "table": "daily", "mapping_hash": "0" * 64, "rows": rows}
+
+
 def write_demo_tracking(fx) -> None:
     for profile, ev in _events():
         events.append(fx.data_root, profile, "desktop", ev)
@@ -62,6 +77,10 @@ def write_demo_tracking(fx) -> None:
     folder.mkdir(parents=True, exist_ok=True)
     (folder / garmin.EXTRACT).write_text(json.dumps(garmin_extract(), indent=1) + "\n", encoding="utf-8")
     (folder / garmin.ORDER).write_text("1\n", encoding="utf-8")
+    band = fx.data_root / "imports" / "pa" / BAND / "2026-11-23-00000001"
+    band.mkdir(parents=True, exist_ok=True)
+    (band / wearables.EXTRACT).write_text(json.dumps(band_extract(), indent=1) + "\n", encoding="utf-8")
+    (band / wearables.ORDER).write_text("1\n", encoding="utf-8")
     doc = {
         "doc_id": IMAGING_DOC, "source_kind": "digital", "doc_type": "imaging_report", "doc_date": "2026-09-02", "pages": 1,
         "revision": 1, "machine": "desktop", "verified_at": "2026-09-03T12:00:00Z",

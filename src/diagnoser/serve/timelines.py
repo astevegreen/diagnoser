@@ -55,18 +55,29 @@ def router(state) -> APIRouter:
             return PlainTextResponse("Not found.", status_code=404)
         return _chart(lambda: issue_timeline.chart_html(m))
 
-    @r.get("/trends/{profile}/garmin/weekly.html")
-    async def garmin_chart(profile: str):
-        from diagnoser import garmin_page, trends
+    def _garmin_chart(profile: str, html_of) -> Response:
+        from diagnoser import trends
 
         conn = trends.open_cache(state.ctx.cache_db) if re.fullmatch(PROFILE, profile) else None
         if conn is None:
             return PlainTextResponse("Not found.", status_code=404)
         try:
-            html = garmin_page.chart_html(conn, profile)
+            html = html_of(conn, profile)
         finally:
             conn.close()
         return _chart(lambda: html) if html else PlainTextResponse("Not found.", status_code=404)
+
+    @r.get("/trends/{profile}/garmin/weekly.html")
+    async def garmin_chart(profile: str):
+        from diagnoser import garmin_page
+
+        return _garmin_chart(profile, garmin_page.chart_html)
+
+    @r.get("/trends/{profile}/garmin/measured.html")
+    async def measured_chart(profile: str):
+        from diagnoser import garmin_page
+
+        return _garmin_chart(profile, garmin_page.measured_chart_html)
 
     @r.get("/garmin")
     async def garmin(request: Request, profile: str = ""):
