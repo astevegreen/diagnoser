@@ -37,7 +37,10 @@ model worked from the records as they are. Everything comes from the cache.
   owner does. `labs_choice` says which applied, `per_test`, and how many tests a
   pick `left_out`, so a run knows when the owner filtered. A pick names a test by
   its key (`lab_tests`) and still matches it by its printed name or LOINC code, so
-  a test mapped to a code after the pick stays in. `imaging` and `conditions`: all of them;
+  a test mapped to a code after the pick stays in. Each result carries its `set_range`, its verdict against the
+  range the owner set for the test (PLAN §6.5), as `set_ranges.for_agents` gives it: judged from `person` alone,
+  so never by a birth month or a pregnancy or menopause period, and with no range id, age band or condition;
+  `set_range_note` says how to read it. `imaging` and `conditions`: all of them;
 - `medications`: every item active as of the bundle's day, and every item
   active, started, stopped or changed from 12 months before the onset through
   the onset (PLAN §5.3, with §5.2's `regimen_near` for what "changed" covers),
@@ -99,7 +102,7 @@ from diagnoser.agent_scrub import for_agents
 from diagnoser.errors import GateRefused, UserError
 from diagnoser.scrub import MASK, Scrubber
 
-VERSION = 5  # 2: the issue's body system, `history`, `checkins_note`; 3: a weekly metric's `differs`; 4: `labs_choice`; 5: a period's `planned_ranges` (10 Dec 2026)
+VERSION = 6  # 2: the issue's body system, `history`, `checkins_note`; 3: a weekly metric's `differs`; 4: `labs_choice`; 5: a period's `planned_ranges`; 6: a lab result's `set_range` and `set_range_note` (10 Dec 2026)
 SCHEMA_VERSION = "m1.5-set-ranges"  # the cache layout this bundle reads; `rebuild.SCHEMA_VERSION` must equal it
 LABS_PER_TEST = issues.LABS_PER_TEST  # the newest results of each test when the owner hasn't chosen
 LABS_NOTE = {
@@ -108,6 +111,16 @@ LABS_NOTE = {
                      "results, and `left_out` other tests with results in the records aren't shown. A test missing from `labs` may "
                      "have been done: never read its absence as normal or as not done."),
 }
+SET_RANGE_NOTE = (
+    "Each lab result's `set_range` is its verdict against the range the owner set for the test (\"My set range\"), beside the "
+    "lab's printed range and flag, never instead of them. `status` is `within`, `above` or `below`; `not_outside` (a value "
+    "given as below or above a number, not provably outside); `cant_judge`, with `missing` naming what would settle it; or "
+    "`printed`: no set range applies, `printed_reason` says why, and the lab's printed range stands. A verdict that names a "
+    "range gives its `kind`, `body` and `source_year`, `changed` when the owner changed its numbers, and its bounds in the "
+    "result's `unit_std` unless the range has an age band. Here a verdict is worked out from `person` alone: a result from the "
+    "year the person reached a band's edge age is `cant_judge` for the `birth month`, and a range that depends on pregnancy "
+    "or menopause is never judged, even where the owner's own view judges them. A `cant_judge` is unknown, never normal."
+)
 CHECKINS_NOTE = ("A check-in field left empty wasn't recorded that day; it doesn't mean the symptom was absent. "
                  "Cite a check-in only for what it says.")
 HISTORY_NOTE = ("`answers` are the owner's own statements: an answer of \"no\" is a pertinent negative, \"not sure\" is unknown. "
@@ -283,14 +296,16 @@ def lab_choice(conn: sqlite3.Connection, profile_id: int, issue_id: str) -> dict
 
 
 def _labs(conn: sqlite3.Connection, profile_id: int, choice: dict) -> tuple[list[dict], dict]:
-    """Each test's newest `per_test` results and how many in all, only the picked tests for a pick; and `labs_choice`."""
+    """Each test's newest `per_test` results, each with its `set_range`, and how many in all, only the picked tests
+    for a pick; and `labs_choice`."""
     picked = set(choice["tests"] or ()) if choice["scope"] == "picked" else None
+    verdicts = {f"lab_results/{i}": v for i, v in set_ranges.for_agents(conn, profile_id).items()}
     out, left_out = [], 0
     for k, v in sorted(_lab_groups(conn, profile_id).items()):
         if picked is not None and not picked & _names(k[0], v):
             left_out += 1
             continue
-        out.append({"test": k[0], "results": len(v), "newest": v[:choice["per_test"]]})
+        out.append({"test": k[0], "results": len(v), "newest": [r | {"set_range": verdicts[r["ref"]]} for r in v[:choice["per_test"]]]})
     shown = "every_test" if picked is None else "owner_picked"
     return out, {"tests": shown, "per_test": choice["per_test"], "left_out": left_out, "note": LABS_NOTE[shown]}
 
@@ -401,6 +416,7 @@ def build(conn: sqlite3.Connection, root: Path, profile_id: int, profile: str, i
         "signals": [{"ref": f"signals/{h['signal_id']}:{h['item_id']}"} | h for h in signals.hits(items, table)],
         "labs": labs,
         "labs_choice": labs_choice,
+        "set_range_note": SET_RANGE_NOTE,
         "imaging": _rows(conn, "SELECT i.id, i.doc_id, i.page, i.line, i.line_end, d.authored_by, d.doc_date, i.modality, i.region, i.impression, i.incidental FROM imaging_studies i "
                                "JOIN documents d USING (doc_id) WHERE d.profile_id = ? ORDER BY d.doc_date, i.id", pid, "imaging_studies"),
         "conditions": _rows(conn, "SELECT c.id, c.label, c.icd10, c.status, c.onset, c.doc_id, c.page, c.line, c.line_end, d.authored_by FROM conditions c "
