@@ -395,6 +395,7 @@ A live SQLite file in a synced folder risks torn writes and conflict copies. So 
 - **`issue_checkins`**`(id, issue_id, ts, severity_0_10, character, stiffness_min, triggers, relief, function_note, treatment, source)`
 - **`issue_answers`**`(id, profile_id, issue_id, key, question, answer, detail?, answered_at, source[history|clarify], ask_id?, term?)`: the owner's latest answer to each history or clarifying question, made on the Issues page. Answers are "yes", "no", "not sure" or one of the question's listed choices, so a "no" is a recorded pertinent negative and an unanswered question stays unknown (owner, 10 Dec 2026).
 - **`clarify_questions`**`(id, profile_id, issue_id, ask_id, n, question, choices, term, asked_at, status[open|answered|declined])`: questions an agent asked through `diagnoser clarify` (§5.3).
+- **`issue_labs`**`(profile_id, issue_id, scope[every|picked], per_test, tests?, chosen_at)`: which labs the issue's differential sees, chosen on the Issues page (owner, 10 Dec 2026): every test, or only the tests the owner ticks (a clinician's guidance or the owner's own knowledge says which matter), the newest `per_test` results of each. An issue without a row sees every test, the newest six of each.
 - **`biometrics_daily`**`(profile_id, date, source, metric, value, unit, source_file)`, with primary key `(profile_id, date, source, metric)`. A view picks the preferred source for each metric, so Garmin and Google Health aren't counted twice. The owner picks that source per metric on the page; the other source's value is kept and shown where the two differ by more than a set gap, and nothing is averaged (owner, 4 Dec 2026).
 - **Genome (Decision 10).** Structured TSV and JSON files are imported directly; Markdown and PDF reports are kept as reference documents (`source_kind=genome`).
   - `genome_findings(id, profile_id, report_doc_id, category, gene, variant, rsid?, genotype, genome_build?, clinical_significance?, interpretation, evidence_level, report_version?)`. The columns are final only after M1.0 reads the file headers.
@@ -448,7 +449,8 @@ A live SQLite file in a synced folder risks torn writes and conflict copies. So 
 1. **`context` builds the evidence bundle in code:**
    - the issue's check-in history and onset;
    - the issue's `history`: the owner's answers (citable as `symptom` or `owner_statement`), the history questions still unanswered, and the clarifying questions waiting or set aside, which are unknown, never a no;
-   - relevant labs and imaging;
+   - labs as the owner chose for the issue (`issue_labs`): every test, or only the tests the owner picked, the newest X results of each (six unless the owner set X); the bundle says which applied, X, and how many tests a pick left out, so a run knows when the owner filtered;
+   - imaging;
    - **every active medication item, and every item that changed in the 12 months before onset**;
    - allergies, PGx phenotypes and drug links, and relevant genome findings;
    - wearable load around flares;

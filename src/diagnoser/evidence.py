@@ -29,9 +29,15 @@ model worked from the records as they are. Everything comes from the cache.
   the ones the owner set aside (`declined`), none of them citable: an
   unanswered question is unknown, never a no. A run asks no `declined`
   question again;
-- `labs`: for each test, the newest `LABS_PER_TEST` results and how many there
-  are in all; `imaging` and `conditions`: all of them. Which labs matter to an
-  issue is a medical call, so nothing is left out for relevance;
+- `labs`: for each test, its newest results and how many there are in all, as the
+  owner chose for the issue on the Issues page (owner, 10 Dec 2026): every test, or
+  only the tests the owner picked, the newest `per_test` of each. An issue with no
+  choice gets every test, the newest `LABS_PER_TEST` of each. Which labs matter to
+  an issue is a medical call, so code leaves nothing out for relevance; only the
+  owner does. `labs_choice` says which applied, `per_test`, and how many tests a
+  pick `left_out`, so a run knows when the owner filtered. A pick names a test by
+  its key (`lab_tests`) and still matches it by its printed name or LOINC code, so
+  a test mapped to a code after the pick stays in. `imaging` and `conditions`: all of them;
 - `medications`: every item active as of the bundle's day, and every item
   active, started, stopped or changed from 12 months before the onset through
   the onset (PLAN §5.3, with §5.2's `regimen_near` for what "changed" covers),
@@ -75,6 +81,7 @@ import hashlib
 import json
 import re
 import sqlite3
+from collections import Counter
 from datetime import date, timedelta
 from pathlib import Path
 
@@ -84,9 +91,15 @@ from diagnoser.agent_scrub import for_agents
 from diagnoser.errors import GateRefused, UserError
 from diagnoser.scrub import MASK, Scrubber
 
-VERSION = 2  # 2: the issue's body system, `history`, `checkins_note` (10 Dec 2026)
-SCHEMA_VERSION = "m1.4-history"  # the cache layout this bundle reads; `rebuild.SCHEMA_VERSION` must equal it
-LABS_PER_TEST = 6
+VERSION = 3  # 2: the issue's body system, `history`, `checkins_note`; 3: `labs_choice` (10 Dec 2026)
+SCHEMA_VERSION = "m1.4-lab-choice"  # the cache layout this bundle reads; `rebuild.SCHEMA_VERSION` must equal it
+LABS_PER_TEST = issues.LABS_PER_TEST  # the newest results of each test when the owner hasn't chosen
+LABS_NOTE = {
+    "every_test": "Every test in the records is in `labs`, each with its newest `per_test` results; `results` counts them all.",
+    "owner_picked": ("The owner picked the tests that count for this issue: `labs` holds only those, each with its newest `per_test` "
+                     "results, and `left_out` other tests with results in the records aren't shown. A test missing from `labs` may "
+                     "have been done: never read its absence as normal or as not done."),
+}
 CHECKINS_NOTE = ("A check-in field left empty wasn't recorded that day; it doesn't mean the symptom was absent. "
                  "Cite a check-in only for what it says.")
 HISTORY_NOTE = ("`answers` are the owner's own statements: an answer of \"no\" is a pertinent negative, \"not sure\" is unknown. "
@@ -229,17 +242,74 @@ def _labels(conn: sqlite3.Connection, root: Path, items: list[dict], today: str)
     return out
 
 
-def _labs(conn: sqlite3.Connection, profile_id: int) -> list[dict]:
+def _lab_groups(conn: sqlite3.Connection, profile_id: int) -> dict[tuple[str, str], list[dict]]:
+    """The profile's lab results without copies, newest first, by (test, specimen): the test is the LOINC code, else the printed name casefolded."""
     rows = _rows(
         conn,
         """SELECT l.id, l.doc_id, l.page, l.line, l.line_end, d.authored_by, l.collected_at, l.specimen, l.fasting, l.analyte_raw, l.loinc, l.comparator, l.value_raw,
                   l.unit_raw, l.value_std, l.unit_std, l.ref_low, l.ref_high, l.ref_text, l.flag
            FROM lab_results l JOIN documents d USING (doc_id) WHERE d.profile_id = ? AND l.duplicate_of IS NULL
            ORDER BY l.collected_at DESC, l.id""", (profile_id,), "lab_results")
-    tests: dict[tuple, list[dict]] = {}
+    tests: dict[tuple[str, str], list[dict]] = {}
     for r in rows:
         tests.setdefault((r.get("loinc") or signals.fold(r["analyte_raw"]), r.get("specimen") or ""), []).append(r)
-    return [{"test": k[0], "results": len(v), "newest": v[:LABS_PER_TEST]} for k, v in sorted(tests.items())]
+    return tests
+
+
+def _names(test: str, rows: list[dict]) -> set[str]:
+    """Every key a pick may name a test by: its own, each printed name, each LOINC code (`issues.lab_key`)."""
+    return {issues.lab_key(str(n)) for n in (test, *(r.get("analyte_raw") for r in rows), *(r.get("loinc") for r in rows)) if n}
+
+
+def lab_choice(conn: sqlite3.Connection, profile_id: int, issue_id: str) -> dict:
+    """The owner's choice of labs for the issue (`issues.issue_labs`): `scope`, `per_test`, `tests`; every test when none is set."""
+    row = conn.execute("SELECT scope, per_test, tests FROM issue_labs WHERE profile_id = ? AND issue_id = ?", (profile_id, issue_id)).fetchone()
+    if row is None:
+        return {"scope": "every", "per_test": LABS_PER_TEST, "tests": None}
+    return {"scope": row[0], "per_test": row[1], "tests": json.loads(row[2]) if row[2] else None}
+
+
+def _labs(conn: sqlite3.Connection, profile_id: int, choice: dict) -> tuple[list[dict], dict]:
+    """Each test's newest `per_test` results and how many in all, only the picked tests for a pick; and `labs_choice`."""
+    picked = set(choice["tests"] or ()) if choice["scope"] == "picked" else None
+    out, left_out = [], 0
+    for k, v in sorted(_lab_groups(conn, profile_id).items()):
+        if picked is not None and not picked & _names(k[0], v):
+            left_out += 1
+            continue
+        out.append({"test": k[0], "results": len(v), "newest": v[:choice["per_test"]]})
+    shown = "every_test" if picked is None else "owner_picked"
+    return out, {"tests": shown, "per_test": choice["per_test"], "left_out": left_out, "note": LABS_NOTE[shown]}
+
+
+def lab_tests(conn: sqlite3.Connection, profile_id: int) -> list[dict]:
+    """The profile's tests for the owner's pick on the Issues page, one per test as `labs` names it (`test`), with `key`
+    (what a pick stores), `name` (its most common printed name), `results`, `last` (its newest day) and `names` (every
+    key a pick may name it by). Sorted by name."""
+    by: dict[str, list[dict]] = {}
+    for (test, _specimen), rows in _lab_groups(conn, profile_id).items():
+        by.setdefault(test, []).extend(rows)
+    out = [{"test": test, "key": issues.lab_key(str(test)), "name": Counter(str(r.get("analyte_raw") or test) for r in rows).most_common(1)[0][0],
+            "results": len(rows), "last": max(str(r.get("collected_at") or "")[:10] for r in rows), "names": _names(test, rows)}
+           for test, rows in by.items()]
+    return sorted(out, key=lambda t: (t["name"].casefold(), t["key"]))
+
+
+def cached_lab_tests(cache_db: Path | None, profile: str) -> list[dict] | None:
+    """`lab_tests` of a profile from the cache; None when there is no cache, or one this version can't read."""
+    from diagnoser import trends
+
+    conn = trends.open_cache(cache_db) if cache_db else None
+    if conn is None:
+        return None
+    conn.row_factory = None
+    try:
+        row = conn.execute("SELECT profile_id FROM profiles WHERE token = ?", (profile,)).fetchone()
+        return lab_tests(conn, row[0]) if row else []
+    except sqlite3.Error:
+        return None
+    finally:
+        conn.close()
 
 
 def _week(day: str) -> str:
@@ -294,6 +364,7 @@ def build(conn: sqlite3.Connection, root: Path, profile_id: int, profile: str, i
     span = window(issue.get("onset"))
     start = span[0] if span else None
     items = _medications(conn, profile_id, profile, span, today)
+    labs, labs_choice = _labs(conn, profile_id, lab_choice(conn, profile_id, issue_id))
     bundle = {
         "version": VERSION, "profile": profile, "issue_id": issue_id, "as_of": today,
         "person": _rows(conn, "SELECT birth_year, sex FROM profiles WHERE profile_id = ?", pid)[0],
@@ -308,7 +379,8 @@ def build(conn: sqlite3.Connection, root: Path, profile_id: int, profile: str, i
         "medications_through": span[1] if span else None,
         "labels": _labels(conn, root, items, today),
         "signals": [{"ref": f"signals/{h['signal_id']}:{h['item_id']}"} | h for h in signals.hits(items, table)],
-        "labs": _labs(conn, profile_id),
+        "labs": labs,
+        "labs_choice": labs_choice,
         "imaging": _rows(conn, "SELECT i.id, i.doc_id, i.page, i.line, i.line_end, d.authored_by, d.doc_date, i.modality, i.region, i.impression, i.incidental FROM imaging_studies i "
                                "JOIN documents d USING (doc_id) WHERE d.profile_id = ? ORDER BY d.doc_date, i.id", pid, "imaging_studies"),
         "conditions": _rows(conn, "SELECT c.id, c.label, c.icd10, c.status, c.onset, c.doc_id, c.page, c.line, c.line_end, d.authored_by FROM conditions c "
