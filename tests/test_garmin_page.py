@@ -163,3 +163,55 @@ def test_without_a_cache_or_with_an_older_one(fx, gfx):
     gfx.ctx.cache_db.unlink()
     c = _client(gfx)
     assert "uv run diagnoser rebuild" in c.get("/garmin").text and c.get(CHART).status_code == 404
+
+
+# ---- the other daily measurements ---------------------------------------------------------
+
+MEASURED = "/trends/pa/garmin/measured.html"
+DOT = "\\u00b7"  # "\u00b7" as Plotly writes it in the figure's JSON
+
+
+def test_the_measured_chart_has_a_panel_per_mapped_metric(gfx):
+    html = _read(gfx, garmin_page.measured_chart_html, "pa")
+    for text in (f"resting heart rate (bpm) {DOT} demo-band", f"sleep (min) {DOT} demo-band", f"steps (count) {DOT} demo-band",
+                 "as of the last rebuild"):
+        assert text in html, text
+    assert "overnight HRV" not in html and "acute load" not in html  # Garmin's own are on the other chart
+    trends.chart_csp(html)
+    assert ".x3tick text" in html and ".y3tick text" in html  # every panel turns dark
+
+
+def test_a_metric_two_sources_hold_stays_out_until_one_is_picked(gfx):
+    _sql(gfx, "INSERT INTO biometrics_daily SELECT profile_id, date, 'other-band', metric, value + 1, unit, source_file "
+              "FROM biometrics_daily WHERE metric = 'steps'")
+    html = _read(gfx, garmin_page.measured_chart_html, "pa")
+    assert "steps (count)" not in html and "resting heart rate (bpm)" in html
+    _sql(gfx, "INSERT INTO biometric_source_pick SELECT profile_id, 'steps', 'other-band' FROM profiles WHERE token = 'pa'")
+    assert f"steps (count) {DOT} other-band" in _read(gfx, garmin_page.measured_chart_html, "pa")
+
+
+def test_the_page_links_the_measured_chart_which_sends_its_own_policy(gfx):
+    c = _client(gfx)
+    page = c.get("/garmin")
+    assert page.headers["content-security-policy"] == CSP and "<script" not in page.text
+    assert f'href="{MEASURED}"' in page.text
+    r = c.get(MEASURED)
+    assert r.status_code == 200 and r.headers["content-security-policy"] == trends.chart_csp(r.text) != CSP
+    assert "cdn" not in r.text.lower() and "https://" not in r.text.split("<body", 1)[0]  # the library comes from this page's own route
+
+
+def test_without_measurements_there_is_no_chart_and_a_calm_note(gfx):
+    _sql(gfx, "DELETE FROM biometrics_daily WHERE source != 'garmin'")
+    assert _read(gfx, garmin_page.measured_chart_html, "pa") is None
+    c = _client(gfx)
+    page = c.get("/garmin")
+    assert page.status_code == 200 and page.headers["content-security-policy"] == CSP
+    assert MEASURED not in page.text and "None yet" in page.text
+    assert c.get(MEASURED).status_code == 404
+
+
+def test_the_measured_chart_is_for_this_profile_only(gfx):
+    c = _client(gfx)
+    assert MEASURED.replace("/pa/", "/pb/") not in c.get("/garmin?profile=pb").text
+    for path in ("/trends/pb/garmin/measured.html", "/trends/zz/garmin/measured.html", "/trends/PA/garmin/measured.html"):
+        assert c.get(path).status_code == 404

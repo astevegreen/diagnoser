@@ -63,6 +63,7 @@
   {% if measured.unpicked %}
   <p class="banner warn">Held from more than one source with none preferred, so not shown: {{ measured.unpicked | join(", ") }}. Pick a source on the <a href="/sources#picks">Source map</a> page.</p>
   {% endif %}
+  {% if measured.chart %}<p><a href="/trends/{{ profile }}/garmin/measured.html" target="_blank" rel="noopener">Open the chart</a> <span class="muted">every day: a line per metric, one panel each, since their units differ</span></p>{% endif %}
   {% if measured.rows %}
   <p class="muted">The mean of the days that have a value (how many days in brackets), from each metric's preferred source, in standard units. A score marked "vendor" is the vendor's own formula.</p>
   <div class="scroll">

@@ -11,6 +11,9 @@ week's activities that have both, and the acute and chronic loads and their rati
   are "other types"; a tie goes by name, so the colours are the same on every open. Pace is drawn per type and
   not for "other types", whose paces aren't comparable. A week without activities has no bar,
   and no line crosses it.
+- **The measurements chart** draws the other daily measurements (mapped wearables, `measured_series`): a panel
+  per metric, because their units differ, on one shared date axis, with a line of each day's value from the
+  metric's preferred source. A metric two sources hold with no pick isn't in the unified view, so it isn't drawn.
 """
 
 from __future__ import annotations
@@ -47,26 +50,35 @@ WHERE p.token = ? ORDER BY b.date, b.metric
 """
 
 
-def measurements(conn: sqlite3.Connection, profile: str) -> dict:
-    """Weekly means of the other daily measurements (mapped wearables), from the preferred source of each metric.
+def measured_series(conn: sqlite3.Connection, profile: str) -> list[dict]:
+    """The other daily measurements (mapped wearables), a series per metric from its preferred source, by metric name.
 
-    Garmin's own HRV and load are in the table above, so they are left out here. A metric two sources hold with
-    no pick isn't in the view: it is listed for the Source map page instead.
+    Garmin's own HRV and load are in the tables and chart above, so they are left out here. A metric two sources
+    hold with no pick isn't in the view: it is listed for the Source map page instead.
     """
-    weeks: dict[str, dict[str, list[float]]] = {}
-    metrics: dict[str, tuple[str, str]] = {}  # metric -> (unit, source)
+    series: dict[str, dict] = {}
     for r in _rows(conn, _MEASURED, profile):
         if r["source"] == SOURCE and r["metric"] in GARMIN_METRICS:
             continue
-        weeks.setdefault(iso_week(date.fromisoformat(r["date"])), {}).setdefault(r["metric"], []).append(r["value"])
-        metrics[r["metric"]] = (r["unit"] or "", r["source"])
-    columns = [{"metric": m, "label": biometrics.label(m), "unit": u, "source": s, "vendor": biometrics.is_vendor(m)}
-               for m, (u, s) in sorted(metrics.items())]
+        s = series.setdefault(r["metric"], {"metric": r["metric"], "label": biometrics.label(r["metric"]), "unit": r["unit"] or "",
+                                            "source": r["source"], "vendor": biometrics.is_vendor(r["metric"]), "days": {}})
+        s["days"][r["date"]] = r["value"]
+    return [series[m] for m in sorted(series)]
+
+
+def measurements(conn: sqlite3.Connection, profile: str) -> dict:
+    """Weekly means of the other daily measurements (`measured_series`), and whether there is a chart of them."""
+    series = measured_series(conn, profile)
+    weeks: dict[str, dict[str, list[float]]] = {}
+    for s in series:
+        for day, value in s["days"].items():
+            weeks.setdefault(iso_week(date.fromisoformat(day)), {}).setdefault(s["metric"], []).append(value)
+    columns = [{k: s[k] for k in ("metric", "label", "unit", "source", "vendor")} for s in series]
     rows = [{"iso_week": w, "monday": monday(w),
              "values": [(sum(v) / len(v), len(v)) if (v := by.get(c["metric"])) else None for c in columns]}
             for w, by in sorted(weeks.items(), reverse=True)[:WEEKS_SHOWN]]
     unpicked = [m["label"] for m in biometrics.sources_by_metric(conn, profile) if not m["pick"]]
-    return {"columns": columns, "rows": rows, "unpicked": unpicked}
+    return {"columns": columns, "rows": rows, "unpicked": unpicked, "chart": bool(series)}
 
 
 def type_name(key: str) -> str:
@@ -258,3 +270,43 @@ def chart_html(conn: sqlite3.Connection, profile: str) -> str | None:
         paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)",
     )
     return trends.page_html(fig, "Garmin by week", dark_axes(len(panels)))
+
+
+def measured_chart_html(conn: sqlite3.Connection, profile: str) -> str | None:
+    """The standalone chart of the other daily measurements, one panel per metric, or None with nothing to draw.
+
+    A panel each, because the units differ (kg, bpm, steps): one axis would flatten all but the largest. The
+    panels share the date axis, so a change in one lines up with the others. The route gives it the policy
+    `trends.chart_csp` computes.
+    """
+    import plotly.graph_objects as go
+    from plotly.subplots import make_subplots
+
+    series = measured_series(conn, profile)
+    if not series:
+        return None
+    titles = []
+    for s in series:
+        unit = f" ({s['unit']})" if s["unit"] else ""
+        titles.append(trends.plain(f"{s['label']}{unit} · {s['source']}{' · vendor score' if s['vendor'] else ''}"))
+    gap, height = 46, 150
+    total = height * len(series) + gap * (len(series) - 1)
+    fig = make_subplots(rows=len(series), cols=1, shared_xaxes=True, vertical_spacing=gap / total if len(series) > 1 else 0,
+                        subplot_titles=titles)
+    for n, s in enumerate(series, 1):
+        xs, ys = _with_gaps(s["days"])
+        colour = _COLOURS[(n - 1) % len(_COLOURS)]
+        name, unit = trends.plain(s["label"]), f" {s['unit']}" if s["unit"] else ""
+        fig.add_trace(go.Scatter(
+            x=xs, y=ys, mode="lines+markers" if len(s["days"]) < 60 else "lines", name=name, showlegend=False, connectgaps=False,
+            line={"color": colour, "width": 2}, marker={"size": 6, "color": colour},
+            text=[f"{name} {y:g}{trends.plain(unit)}" if y is not None else "" for y in ys], hovertemplate="%{x}<br>%{text}<extra></extra>",
+        ), row=n, col=1)
+    fig.update_xaxes(type="date")
+    fig.update_yaxes(automargin=True)
+    fig.update_layout(
+        title={"text": "Other daily measurements<br><sup>a line per metric, from its preferred source, in standard units · as of the last rebuild</sup>"},
+        height=total + 150, template="plotly_white", hovermode="closest", margin={"l": 60, "r": 20, "t": 110, "b": 50},
+        paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)",
+    )
+    return trends.page_html(fig, "Other daily measurements", dark_axes(len(series)))
