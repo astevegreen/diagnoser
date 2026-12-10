@@ -1,0 +1,240 @@
+{% extends "base.html" %}
+{% block title %}Set ranges · Diagnoser{% endblock %}
+{% macro date_pair(uid, name, hint_id) -%}
+<div class="date-pair"><input type="date" id="{{ uid }}-{{ name }}" name="{{ name }}" aria-describedby="{{ hint_id }}"> <input type="text" id="{{ uid }}-{{ name }}_partial" name="{{ name }}_partial" size="10" placeholder="or YYYY-MM / YYYY" aria-label="Approximate month or year" aria-describedby="{{ hint_id }}"><input type="hidden" name="{{ name }}_was_partial" value=""></div>
+{%- endmacro %}
+{% macro source_line(s) -%}
+{{ s.body }}, {{ s.document }}, {{ s.year }}{% if s.locator %}, {{ s.locator }}{% endif %}{% if s.url %} (<a href="{{ s.url }}" rel="noopener noreferrer" target="_blank">open the source</a>){% endif %}
+{%- endmacro %}
+{% macro test_label(x, unit=True) -%}
+{% if x.name %}{{ x.name }} <span class="muted">LOINC {{ x.loinc }}{% if unit %}, {{ x.unit }}{% endif %}</span>{% else %}LOINC {{ x.loinc }}{% if unit %} <span class="muted">{{ x.unit }}</span>{% endif %}{% endif %}
+{%- endmacro %}
+{% macro ticks(prefix, d) -%}
+{% for p in d.profiles %}
+<label class="checkbox-row" for="{{ prefix }}-{{ d.id }}-{{ p.token }}"><input type="checkbox" id="{{ prefix }}-{{ d.id }}-{{ p.token }}" name="profiles" value="{{ p.token }}"{% if p.ticked %} checked{% endif %}> {{ p.name }} (<code>{{ p.token }}</code>)</label>
+{% endfor %}
+{%- endmacro %}
+{% block body %}
+<header class="page-head">
+  <h1>Set ranges</h1>
+  <p class="page-lede">Choose, for each person, the published range each test's results are compared with. A test without one keeps the lab's printed range.</p>
+  {% if mode == "fixtures" %}
+  <p class="banner fixtures">Synthetic fixtures: every name and number on this page is invented. No real data is open.</p>
+  {% endif %}
+</header>
+{% if message %}<p class="banner {{ message[0] }}">{{ message[1] }}</p>{% endif %}
+{% if rebuild_notice %}<p class="banner {{ rebuild_notice[0] }}" role="status">{{ rebuild_notice[1] }}</p>{% endif %}
+{% if error %}<p class="banner fail" role="alert">Not saved: {{ error }}.</p>{% endif %}
+{% if cache == "none" %}
+<p class="banner info" id="cache-state">No database yet. Each decision here is saved as you make it and counts once you run Update database on <a href="/setup">Setup</a>.</p>
+{% elif cache == "stale" %}
+<p class="banner warn" id="cache-state" role="status">The database doesn't hold every decision on this page yet. Run Update database on <a href="/setup">Setup</a>.</p>
+{% endif %}
+{% if unreadable %}<p class="banner warn">{{ unreadable | capitalize }}.</p>{% endif %}
+<p class="muted" id="setup-note">A birth date or sex changed on <a href="/setup#profiles">Setup</a> counts from the next Update database; this page can't tell whether one has run since.</p>
+
+{% if not people %}
+<section>
+  <div class="empty-state">
+    <p class="empty-state-title">No profiles yet</p>
+    <p>Add the people on <a href="/setup#profiles">Setup</a> first.</p>
+  </div>
+</section>
+{% else %}
+
+<section id="drafts">
+  <h2>Drafted ranges</h2>
+  {% if not groups %}
+  <div class="empty-state">
+    <p class="empty-state-title">No drafted ranges yet</p>
+    <p>A table of ranges, each from an official US guideline or lab-standards body with its source and year, comes in a later step. Until you accept one, every result is compared with the lab's printed range, as it is now.</p>
+  </div>
+  {% else %}
+  <p class="muted">Each draft gives its numbers, bound rule and conditions as its source states them. Accept it as written for the ticked profiles, or change its numbers first. A profile is ticked in advance where the draft's sex condition fits the sex set on Setup; change the ticks as you like.</p>
+  {% for g in groups %}
+  <h3 id="test-{{ g.loinc }}">{{ test_label(g) }}</h3>
+  {% for d in g.drafts %}
+  <details class="med-card" id="draft-{{ d.id }}">
+    <summary><strong>{{ d.numbers }}{% if not d.numberless %} {{ g.unit }}{% endif %}</strong> · {{ d.conditions }} · {{ d.source.body }}, {{ d.source.year }}
+      {% for p in d.profiles %}<span class="badge {{ p.status[0] }}">{{ p.name }}: {{ p.status[1] }}</span> {% endfor %}</summary>
+    <p class="muted">Kind: {{ d.kind }}. Source: {{ source_line(d.source) }}.</p>
+    {% if d.note %}<p class="muted">Note: {{ d.note }}</p>{% endif %}
+    <form method="post" action="/ranges/accept">
+      <input type="hidden" name="draft_id" value="{{ d.id }}">
+      <fieldset><legend>Accept as written for</legend>
+        {{ ticks("acc", d) }}
+        <button type="submit">Accept</button>
+      </fieldset>
+    </form>
+    {% if not d.numberless %}
+    <details class="sub">
+      <summary>Change the numbers, then accept</summary>
+      <form method="post" action="/ranges/change">
+        <input type="hidden" name="draft_id" value="{{ d.id }}">
+        <fieldset><legend>Your numbers, in {{ g.unit }}</legend>
+          <div class="form-group">
+            <label for="chg-{{ d.id }}-low">Low</label>
+            <input id="chg-{{ d.id }}-low" name="low" inputmode="decimal" size="10" value="{{ d.low }}" aria-describedby="chg-{{ d.id }}-hint">
+          </div>
+          <label class="checkbox-row" for="chg-{{ d.id }}-low-inclusive"><input type="checkbox" id="chg-{{ d.id }}-low-inclusive" name="low_inclusive" value="1"{% if d.low_inclusive %} checked{% endif %}> The low itself is inside the range</label>
+          <div class="form-group">
+            <label for="chg-{{ d.id }}-high">High</label>
+            <input id="chg-{{ d.id }}-high" name="high" inputmode="decimal" size="10" value="{{ d.high }}" aria-describedby="chg-{{ d.id }}-hint">
+          </div>
+          <label class="checkbox-row" for="chg-{{ d.id }}-high-inclusive"><input type="checkbox" id="chg-{{ d.id }}-high-inclusive" name="high_inclusive" value="1"{% if d.high_inclusive %} checked{% endif %}> The high itself is inside the range</label>
+          <p class="muted hint" id="chg-{{ d.id }}-hint">Leave one side empty for a range open on that side. The conditions and the source stay the draft's; the range is marked as changed by you.</p>
+          {{ ticks("chg", d) }}
+          <button type="submit" class="secondary">Accept with these numbers</button>
+        </fieldset>
+      </form>
+    </details>
+    {% endif %}
+  </details>
+  {% endfor %}
+  <div class="form-actions">
+    {% for p in g.printed %}
+    <form method="post" action="/ranges/printed" class="inline">
+      <input type="hidden" name="profile" value="{{ p.token }}"><input type="hidden" name="loinc" value="{{ g.loinc }}"><input type="hidden" name="unit" value="{{ g.unit }}"><input type="hidden" name="on" value="{{ '0' if p.on else '1' }}">
+      <button type="submit" class="secondary">{% if p.on %}Stop keeping the lab's printed range for {{ p.name }}{% else %}Keep the lab's printed range for {{ p.name }}{% endif %}</button>
+    </form>
+    {% endfor %}
+  </div>
+  {% endfor %}
+  {% endif %}
+</section>
+
+<section id="accepted">
+  <h2>Accepted ranges</h2>
+  {% for p in people %}
+  <h3 id="accepted-{{ p.token }}">{{ p.name }} <span class="muted"><code>{{ p.token }}</code></span></h3>
+  {% if p.accepted %}
+  <div class="scroll">
+  <table>
+    <tr><th>Test</th><th>Range</th><th>Conditions</th><th>Source</th><th>Accepted</th><th><span class="visually-hidden">Action</span></th></tr>
+    {% for a in p.accepted %}
+    <tr>
+      <td>{{ test_label(a, unit=False) }}</td>
+      <td>{{ a.numbers }}{% if not a.numberless %} {{ a.unit }}{% endif %}<br><span class="muted">{{ a.kind }}</span></td>
+      <td>{{ a.conditions }}</td>
+      <td>{{ source_line(a.source) }}</td>
+      <td class="nowrap">{{ a.day }}
+        {% if a.changed %}<br><span class="badge info">changed by you</span>{% endif %}
+        {% if a.draft_moved %}<br><span class="badge warn">the draft has changed since</span>{% endif %}
+        {% if a.draft_gone %}<br><span class="badge warn">the draft is no longer in the table</span>{% endif %}</td>
+      <td><form method="post" action="/ranges/withdraw" class="inline"><input type="hidden" name="profile" value="{{ p.token }}"><input type="hidden" name="range_id" value="{{ a.range_id }}"><button type="submit" class="ghost">Withdraw</button></form></td>
+    </tr>
+    {% endfor %}
+  </table>
+  </div>
+  {% else %}
+  <p class="muted">None yet: each test is compared with the lab's printed range.</p>
+  {% endif %}
+  <div id="printed-{{ p.token }}">
+  {% if p.printed %}
+  <p>Tests kept on the lab's printed range:</p>
+  <ul class="med-list">
+    {% for x in p.printed %}
+    <li>{{ test_label(x) }}
+      <form method="post" action="/ranges/printed" class="inline"><input type="hidden" name="profile" value="{{ p.token }}"><input type="hidden" name="loinc" value="{{ x.loinc }}"><input type="hidden" name="unit" value="{{ x.unit }}"><input type="hidden" name="on" value="0"><button type="submit" class="ghost">Stop keeping it</button></form></li>
+    {% endfor %}
+  </ul>
+  {% endif %}
+  </div>
+  {% endfor %}
+</section>
+
+<section id="periods">
+  <h2>Pregnancy and menopause periods</h2>
+  <p class="muted">A range with a pregnancy or menopause condition applies on the days a period here covers. Profiles whose sex is male on Setup aren't asked.</p>
+  {% for p in people if p.sex != "male" %}
+  <h3 id="periods-{{ p.token }}">{{ p.name }} <span class="muted"><code>{{ p.token }}</code></span></h3>
+  {% if p.periods %}
+  <div class="scroll">
+  <table>
+    <tr><th>Period</th><th>From</th><th>To</th><th><span class="visually-hidden">Action</span></th></tr>
+    {% for x in p.periods %}
+    <tr>
+      <td>{{ x.variable }}: {{ x.value }}</td>
+      <td>{{ x.start }}</td>
+      <td>{% if x.end_precision is none %}no end yet{% elif x.end_precision == "unknown" %}ended, date not known{% else %}{{ x.end }}{% endif %}</td>
+      <td><form method="post" action="/ranges/condition" class="inline"><input type="hidden" name="profile" value="{{ p.token }}"><input type="hidden" name="action" value="remove"><input type="hidden" name="target" value="{{ x.event_id }}"><button type="submit" class="ghost">Remove</button></form></td>
+    </tr>
+    {% endfor %}
+  </table>
+  </div>
+  {% else %}
+  <p class="muted">No periods recorded.</p>
+  {% endif %}
+  {% for variable, values in vocabularies.items() %}
+  {% if not values %}
+  <p class="muted">No {{ variable }} values yet, so there is nothing to enter: the list of values comes in a later step.</p>
+  {% else %}
+  <details class="sub">
+    <summary>Add a {{ variable }} period</summary>
+    <form method="post" action="/ranges/condition">
+      <input type="hidden" name="profile" value="{{ p.token }}"><input type="hidden" name="action" value="add"><input type="hidden" name="variable" value="{{ variable }}">
+      <fieldset><legend>{{ variable | capitalize }} period</legend>
+        <div class="form-group">
+          <label for="per-{{ p.token }}-{{ variable }}-value">Value</label>
+          <select id="per-{{ p.token }}-{{ variable }}-value" name="value" required>
+            {% for v in values %}<option value="{{ v }}">{{ v }}</option>{% endfor %}
+          </select>
+        </div>
+        <div class="form-group">
+          <label for="per-{{ p.token }}-{{ variable }}-start">From</label>
+          {{ date_pair("per-" ~ p.token ~ "-" ~ variable, "start", "per-" ~ p.token ~ "-" ~ variable ~ "-hint") }}
+        </div>
+        <div class="form-group">
+          <label for="per-{{ p.token }}-{{ variable }}-end">To (leave empty if it hasn't ended)</label>
+          {{ date_pair("per-" ~ p.token ~ "-" ~ variable, "end", "per-" ~ p.token ~ "-" ~ variable ~ "-hint") }}
+        </div>
+        <label class="checkbox-row" for="per-{{ p.token }}-{{ variable }}-end-unknown"><input type="checkbox" id="per-{{ p.token }}-{{ variable }}-end-unknown" name="end_unknown" value="1"> It has ended, on a date not known</label>
+        <p class="muted hint" id="per-{{ p.token }}-{{ variable }}-hint">Pick a date, or type YYYY-MM or YYYY.</p>
+        <button type="submit" class="secondary">Save the period</button>
+      </fieldset>
+    </form>
+  </details>
+  {% endif %}
+  {% endfor %}
+  {% endfor %}
+</section>
+
+<section id="fasting">
+  <h2>Fasting, per draw</h2>
+  {% if not any_fasting_condition and not (people | selectattr("draws") | list) %}
+  <div class="empty-state">
+    <p class="empty-state-title">No draw needs a fasting mark</p>
+    <p>A draw is listed here once a range with a fasting condition is accepted for its test.</p>
+  </div>
+  {% else %}
+  {% for p in people %}
+  <h3 id="fasting-{{ p.token }}">{{ p.name }} <span class="muted"><code>{{ p.token }}</code></span></h3>
+  {% if p.draws %}
+  <div class="scroll">
+  <table>
+    <tr><th>Day</th><th>Document</th><th>Tests</th><th>Mark</th><th><span class="visually-hidden">Actions</span></th></tr>
+    {% for w in p.draws %}
+    <tr>
+      <td class="nowrap">{{ w.day }}</td>
+      <td><code>{{ w.doc_id }}</code></td>
+      <td>{{ w.tests | join(", ") }}</td>
+      <td>{% if w.mark is none %}not marked{% elif w.mark %}fasting{% else %}not fasting{% endif %}</td>
+      <td class="queue-actions">
+        {% for value, label in (("yes", "Fasting"), ("no", "Not fasting"), ("clear", "Clear the mark")) %}
+        <form method="post" action="/ranges/fasting" class="inline"><input type="hidden" name="profile" value="{{ p.token }}"><input type="hidden" name="doc_id" value="{{ w.doc_id }}"><input type="hidden" name="day" value="{{ w.day }}"><input type="hidden" name="fasting" value="{{ value }}"><button type="submit" class="{{ 'ghost' if value == 'clear' else 'secondary' }}">{{ label }}</button></form>
+        {% endfor %}
+      </td>
+    </tr>
+    {% endfor %}
+  </table>
+  </div>
+  {% elif cache == "none" %}
+  <p class="muted">No database yet, so the draws can't be listed.</p>
+  {% else %}
+  <p class="muted">No draw needs a mark: no range accepted for this profile has a fasting condition.</p>
+  {% endif %}
+  {% endfor %}
+  {% endif %}
+</section>
+{% endif %}
+{% endblock %}

@@ -162,7 +162,7 @@ def setup_router(state, render, load, messages: dict[str, tuple[str, str]]) -> A
         form = {k: v for k, v in raw.items() if isinstance(v, str)}
         profile = form.get("profile", "")
         try:
-            setup_page.save_profile(cfg.data_root, profile, form)
+            ranges_inputs_changed = setup_page.save_profile(cfg.data_root, profile, form)
         except (UserError, OSError) as exc:
             if isinstance(exc, UserError):
                 reason, fixes = setup_page.explain_error(state.ctx, cfg, str(exc), action="profiles")
@@ -170,7 +170,8 @@ def setup_router(state, render, load, messages: dict[str, tuple[str, str]]) -> A
                 reason = "Profile settings couldn't be saved; try again."
                 fixes = [setup_page.FixAction("Open Profile settings", "/setup#profiles")]
             return _page(request, 422, error=reason, error_fixes=fixes, active_section="profiles")
-        return RedirectResponse("/setup?msg=setup_profile_saved#profiles", status_code=303)
+        msg = "setup_profile_saved_ranges" if ranges_inputs_changed else "setup_profile_saved"
+        return RedirectResponse(f"/setup?msg={msg}#profiles", status_code=303)
 
     @router.post("/setup/profiles/add")
     async def setup_profiles_add(request: Request):
@@ -181,7 +182,7 @@ def setup_router(state, render, load, messages: dict[str, tuple[str, str]]) -> A
         form: dict[str, object] = {
             k: [v for v in raw.getlist(k) if isinstance(v, str)] for k in ("raw_roots", "logged_by")
         }
-        for k in ("display_name", "birth_date", "emails"):
+        for k in ("display_name", "birth_date", "sex", "emails"):
             v = raw.get(k)
             form[k] = v if isinstance(v, str) else ""
         try:

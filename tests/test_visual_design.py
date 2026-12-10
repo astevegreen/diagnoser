@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from diagnoser.serve import app, dashboard, possibilities, spotcheck
+from diagnoser.serve import app, dashboard, possibilities, ranges, spotcheck
 from diagnoser.serve.app import ServeState, create_app
 
 CSS = (Path(app.__file__).parent / "static" / "app.css").read_text(encoding="utf-8")
@@ -102,7 +102,7 @@ def test_the_four_status_colours_exist_for_banners_and_badges():
 
 
 def test_every_message_level_has_a_style():
-    levels = {lvl for table in (app.MESSAGES, possibilities.MESSAGES, spotcheck.MESSAGES) for lvl, _text in table.values()}
+    levels = {lvl for table in (app.MESSAGES, possibilities.MESSAGES, ranges.MESSAGES, spotcheck.MESSAGES) for lvl, _text in table.values()}
     for level in levels:
         assert re.search(rf"(^|[\s,]){re.escape('.' + level)}\b", CSS, re.M), level
 
@@ -131,7 +131,7 @@ def test_templates_take_colours_from_the_stylesheet():
 
 
 @pytest.mark.parametrize("name", ["briefs", "duplicates", "garmin", "genome", "inventory", "issues", "mappings", "medications",
-                                  "phone", "review_queue", "share", "sources", "spot_check", "trends"])
+                                  "phone", "ranges", "review_queue", "share", "sources", "spot_check", "trends"])
 def test_each_nav_page_opens_with_a_one_line_intro(name):
     """docs/design-system.md §7: the page head carries a `.page-lede` saying what the page is for."""
     text = (TEMPLATES / f"{name}.html").read_text(encoding="utf-8")

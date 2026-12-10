@@ -34,6 +34,7 @@ from diagnoser import (
     rebuild,
     review,
     scrub,
+    set_ranges,
     sources,
     transcribe,
     trends,
@@ -46,8 +47,9 @@ from diagnoser.serve.tasks import TaskCancelled
 
 _PROFILE_RE = re.compile(layout.PROFILE)
 _DATE_RE = re.compile(r"\d{4}-\d{2}-\d{2}")
-_MANAGED_PROFILE_KEYS = ("display_name", "birth_date", "garmin", "genome_sample")
-_MANAGED_KEY_RE = re.compile(r"^\s*(?:display_name|birth_date|garmin|genome_sample)\s*=")
+_MANAGED_PROFILE_KEYS = ("display_name", "birth_date", "sex", "garmin", "genome_sample")
+_MANAGED_KEY_RE = re.compile(r"^\s*(?:display_name|birth_date|sex|garmin|genome_sample)\s*=")
+_SEX_KEY_RE = re.compile(r"^\s*sex\s*=")
 _API_KEY_RE = re.compile(r"AIza[A-Za-z0-9_-]{10,}")
 
 IDENTITY_FIELD_META: tuple[tuple[str, str, str], ...] = (
@@ -172,6 +174,22 @@ def _birth_date_str(value: Any) -> str:
     if isinstance(value, str):
         return normalize_valid_compact_date(value.strip()) or ""
     return ""
+
+
+def _sex_field(value: Any) -> str:
+    """The Setup form's `sex`: one of `set_ranges.SEXES`, or "" for not set."""
+    sex = str(value or "").strip().casefold()
+    if sex and sex not in set_ranges.SEXES:
+        raise UserError("Sex must be female, male or not set.")
+    return sex
+
+
+def _sex_other(entry: dict[str, Any]) -> str:
+    """A `sex` value written by hand that isn't one of `set_ranges.SEXES` (so nothing reads it), else ""."""
+    raw = entry.get("sex")
+    if raw in (None, "") or set_ranges.sex_of(entry):
+        return ""
+    return str(raw).strip()[:40]
 
 
 def _load_identities_raw(root: Path) -> tuple[dict[str, dict[str, list[str]]], str | None]:
@@ -735,6 +753,8 @@ def page_model(state: Any, *, active_section: str | None = None) -> dict[str, An
             "token": tok,
             "display_name": str(p.get("display_name") or ""),
             "birth_date": _birth_date_str(p.get("birth_date")),
+            "sex": set_ranges.sex_of(p) or "",
+            "sex_other": _sex_other(p),
             "garmin": p.get("garmin") is True,
             "genome_sample": str(p.get("genome_sample") or ""),
         })
@@ -821,6 +841,7 @@ def page_model(state: Any, *, active_section: str | None = None) -> dict[str, An
         "checklist": checklist,
         "profiles": profile_rows,
         "profiles_error": profiles_err,
+        "sexes": set_ranges.SEXES,
         "identities_forms": identities_forms,
         "identities_error": identities_err,
         "identity_fields": IDENTITY_FIELD_META,
@@ -883,8 +904,11 @@ def save_identities(root: Path, profile: str, form: dict[str, str]) -> None:
     scrub.load_identities(path)
 
 
-def save_profile(root: Path, profile: str, form: dict[str, str]) -> None:
-    """Update display_name, birth_date, garmin, and genome_sample in private/profiles.toml."""
+def save_profile(root: Path, profile: str, form: dict[str, str]) -> bool:
+    """Update display_name, birth_date, sex, garmin, and genome_sample in private/profiles.toml.
+
+    A form without a `sex` field leaves the file's `sex` as it is. Returns whether the birth date or the sex changed:
+    My set range reads them at the next rebuild."""
     if not _PROFILE_RE.fullmatch(profile or ""):
         raise UserError("Invalid profile token.")
 
@@ -900,6 +924,9 @@ def save_profile(root: Path, profile: str, form: dict[str, str]) -> None:
             date.fromisoformat(birth_raw)
         except ValueError:
             raise UserError("That birth date isn't a real calendar date.") from None
+
+    sex_given = "sex" in form
+    sex = _sex_field(form.get("sex"))
 
     garmin_checked = str(form.get("garmin") or "").strip().lower() in ("on", "true", "1", "yes")
 
@@ -917,6 +944,8 @@ def save_profile(root: Path, profile: str, form: dict[str, str]) -> None:
     all_profiles = data.get("profiles") or {}
     if profile not in all_profiles:
         raise UserError(f"Profile {profile} isn't in your profile settings file.")
+    entry = all_profiles[profile] if isinstance(all_profiles[profile], dict) else {}
+    old_birth, old_sex = _birth_date_str(entry.get("birth_date")), set_ranges.sex_of(entry) or ""
 
     if garmin_checked:
         other_garmin = [
@@ -937,11 +966,13 @@ def save_profile(root: Path, profile: str, form: dict[str, str]) -> None:
     end = next((i for i in range(start + 1, len(lines)) if lines[i].lstrip().startswith("[")), len(lines))
 
     eol = "\r\n" if lines[start].endswith("\r\n") else "\n"
-    body = [ln for ln in lines[start + 1 : end] if not _MANAGED_KEY_RE.match(ln)]
+    body = [ln for ln in lines[start + 1 : end] if not _MANAGED_KEY_RE.match(ln) or (not sex_given and _SEX_KEY_RE.match(ln))]
 
     insert_lines = [f"display_name = {json.dumps(display_name, ensure_ascii=False)}{eol}"]
     if birth_raw:
         insert_lines.append(f"birth_date = {birth_raw}{eol}")
+    if sex_given and sex:
+        insert_lines.append(f"sex = {json.dumps(sex)}{eol}")
     if garmin_checked:
         insert_lines.append(f"garmin = true{eol}")
     if sample:
@@ -961,6 +992,7 @@ def save_profile(root: Path, profile: str, form: dict[str, str]) -> None:
         raise UserError("Updated profile settings were not valid; nothing was saved.") from None
 
     atomic_write_text(path, new_text)
+    return birth_raw != old_birth or (sex_given and sex != old_sex)
 
 
 _EMAIL_RE = re.compile(r"[^@\s]+@[^@\s]+\.[^@\s]+")
@@ -1017,6 +1049,8 @@ def add_profile(root: Path, cfg: MachineConfig, form: Any) -> str:
             date.fromisoformat(birth_raw)
         except ValueError:
             raise UserError("That birth date isn't a real calendar date.") from None
+
+    sex = _sex_field(one("sex"))
 
     emails = _clean_lines(one("emails"))
     bad = [e for e in emails if not _EMAIL_RE.fullmatch(e)]
@@ -1081,6 +1115,8 @@ def add_profile(root: Path, cfg: MachineConfig, form: Any) -> str:
     ]
     if birth_raw:
         section.append(f"birth_date = {birth_raw}")
+    if sex:
+        section.append(f"sex = {json.dumps(sex)}")
     section += [
         f"raw_roots = {json.dumps(roots)}",
         f"emails = {json.dumps(emails, ensure_ascii=False)}",

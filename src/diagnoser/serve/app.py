@@ -89,7 +89,7 @@ NAV_GROUPS = (
     # What the records say first; the work of getting records in second.
     ("Health", (("/issues", "Issues"), ("/medications", "Medications"), ("/trends", "Trends"), ("/briefs", "Briefs"), ("/possibilities", "Possibilities"), ("/garmin", "Garmin"), ("/genome", "Genome"))),
     ("Records", (("/review", "Review"), ("/spot-check", "Spot-check"), ("/duplicates", "Duplicates"), ("/inventory", "Inventory"))),
-    ("Settings", (("/setup", "Setup"), ("/mappings", "LOINC map"), ("/sources", "Source map"), ("/phone", "Phone queue"), ("/share-check", "Share check"))),
+    ("Settings", (("/setup", "Setup"), ("/mappings", "LOINC map"), ("/ranges", "Set ranges"), ("/sources", "Source map"), ("/phone", "Phone queue"), ("/share-check", "Share check"))),
 )
 
 HERE = Path(__file__).parent
@@ -163,6 +163,7 @@ MESSAGES = {
     "identities_saved": ("ok", "Privacy list saved."),
     "masked_saved": ("ok", "Privacy list updated."),
     "setup_profile_saved": ("ok", "Profile settings saved."),
+    "setup_profile_saved_ranges": ("ok", "Profile settings saved. My set range uses the new birth date or sex from the next Update database."),
     "profile_added": ("ok", "New person added. Next, fill in their privacy list below so their names and details are removed before any AI tool sees their records."),
     "gemini_key_saved": ("ok", "AI reader key saved in your Windows password vault."),
     "gemini_key_demo": ("ok", "AI reader key saved for this demo session only. Your real Windows password vault was not touched."),
@@ -355,6 +356,7 @@ _POST_ONLY_PREFIXES = (
     ("/duplicates/", "/duplicates"),
     ("/possibilities/", "/possibilities"),
     ("/spot-check/", "/spot-check"),
+    ("/ranges/", "/ranges"),
     ("/settings/", "/"),
     ("/inventory/", "/inventory"),
     ("/profile/", "/"),
@@ -1713,13 +1715,14 @@ def create_app(state: ServeState) -> FastAPI:
     app.include_router(setup_router(state, _render, _load, MESSAGES))
     app.include_router(share_router(state, _render, _load))
 
-    from diagnoser.serve import briefs, genome, possibilities, spotcheck, timelines
+    from diagnoser.serve import briefs, genome, possibilities, ranges, spotcheck, timelines
 
     app.include_router(briefs.router(state))
     app.include_router(possibilities.router(state))
     app.include_router(spotcheck.router(state))
     app.include_router(timelines.router(state))
     app.include_router(genome.router(state))
+    app.include_router(ranges.router(state))
 
     @app.get("/static/plotly-{digest}.min.js")
     async def plotly_js(digest: str):
