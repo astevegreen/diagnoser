@@ -56,6 +56,15 @@ def test_narrow_and_half_screen_layouts_exist():
     assert "@media print" in CSS
 
 
+def test_table_columns_keep_whole_words_but_paths_still_wrap():
+    # `anywhere` on every cell let a column shrink below its longest word ("Activitie s");
+    # long unbroken tokens (codes, file paths) keep it so they don't widen their table.
+    assert "td, th { overflow-wrap: break-word; }" in CSS
+    assert re.search(r"td code, li code, p code, \.path \{ overflow-wrap: anywhere; \}", CSS)
+    for name in ("inventory.html", "review_queue.html", "share.html"):
+        assert 'class="path"' in (TEMPLATES / name).read_text(encoding="utf-8"), name
+
+
 def test_templates_take_colours_from_the_stylesheet():
     for page in TEMPLATES.glob("*.html"):
         text = page.read_text(encoding="utf-8")

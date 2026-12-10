@@ -38,7 +38,7 @@
         {% for item in items %}
         <tr>
           <td class="nowrap">{{ item.doc_date or "—" }}</td>
-          <td>{% if item.filename != item.doc_id %}{{ item.filename }}<br>{% endif %}<code>{{ item.doc_id }}</code></td>
+          <td>{% if item.filename != item.doc_id %}<span class="path">{{ item.filename }}</span><br>{% endif %}<code>{{ item.doc_id }}</code></td>
           <td><code>{{ item.profile }}</code></td>
           <td>{{ (item.doc_type or "not set") | replace("_", " ") }}</td>
           <td class="nowrap">

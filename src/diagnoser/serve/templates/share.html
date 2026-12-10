@@ -5,7 +5,7 @@
 <table>
   <tr>{% if commits %}<th>Commit</th>{% endif %}<th>File</th><th>Line</th><th>What it is</th><th>Found</th></tr>
   {% for h in rows %}
-  <tr>{% if commits %}<td><code>{{ h.commit[:12] }}</code></td>{% endif %}<td>{{ h.path }}</td><td>{{ h.line or "name" }}</td><td>{{ h.kind }}</td><td>{{ h.term }}</td></tr>
+  <tr>{% if commits %}<td><code>{{ h.commit[:12] }}</code></td>{% endif %}<td class="path">{{ h.path }}</td><td>{{ h.line or "name" }}</td><td>{{ h.kind }}</td><td>{{ h.term }}</td></tr>
   {% endfor %}
 </table>
 </div>

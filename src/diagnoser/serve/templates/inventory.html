@@ -83,7 +83,7 @@
       <tr><th>File</th><th>Pages</th><th>Profile</th></tr>
       {% for r in inv.mixed %}
       <tr>
-        <td><code>{{ r.e.root }}</code> {{ r.e.path }}</td>
+        <td><code>{{ r.e.root }}</code> <span class="path">{{ r.e.path }}</span></td>
         <td>{{ r.kinds }}</td>
         <td>
           <select name="doc-{{ r.e.doc_id }}" aria-label="Profile for {{ r.e.path }}">
@@ -115,7 +115,7 @@
       <tr>
         <td><code>{{ r.e.doc_id }}</code></td>
         <td>{% if r.profile %}<code>{{ r.profile }}</code>{% else %}—{% endif %}</td>
-        <td><code>{{ r.e.root }}</code> {{ r.e.path }}
+        <td><code>{{ r.e.root }}</code> <span class="path">{{ r.e.path }}</span>
           {% for root, path in r.e.copies %}<br><span class="muted">also at <code>{{ root }}</code> {{ path }}</span>{% endfor %}</td>
         <td>{{ r.kinds }}{% if r.e.problem %} <span class="banner fail tag">{{ r.e.problem }}</span>{% endif %}</td>
       </tr>
@@ -149,7 +149,7 @@
     <ul>
       {% for r in g.entries %}
       <li>
-        <code>{{ r.e.doc_id }}</code> {{ r.e.path }}
+        <code>{{ r.e.doc_id }}</code> <span class="path">{{ r.e.path }}</span>
         <form method="post" action="/inventory/forget-missing" class="inline">
           <input type="hidden" name="doc_id" value="{{ r.e.doc_id }}">
           <button type="submit" class="secondary">Forget</button>
