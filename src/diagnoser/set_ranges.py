@@ -187,9 +187,20 @@ def _day(day: str | date | None) -> str | None:
     return text if is_iso_day(text) else None
 
 
+def draw_day(collected_at: Any, doc_date: Any) -> str | None:
+    """A reading's day, as the verdicts and the fasting marks name its draw: its collection day, else its document's
+    date (YYYY-MM-DD), else None."""
+    return _day(collected_at) or _day(doc_date)
+
+
 def _sex(sex: str | None) -> str | None:
     value = str(sex or "").strip().casefold()
     return value if value in SEXES else None
+
+
+def sex_of(entry: Mapping[str, Any]) -> str | None:
+    """A profiles.toml entry's `sex`, as the verdicts read it: one of `SEXES`, else None (not known)."""
+    return _sex(entry.get("sex"))
 
 
 def _covering(periods: list[Mapping[str, Any]], variable: str, day: str | None) -> str | None:
@@ -574,18 +585,25 @@ def _write(root: Path, profile: str, machine: str, ev: dict) -> dict:
 # doesn't fit before anything is written, and returns the event. A decision counts from the next rebuild.
 
 
-def accept(root: Path, profile: str, machine: str, rng: Mapping[str, Any], ts: str | None = None) -> dict:
-    """Accept, change or re-accept a range for one profile (`check_range`; `range_drafts.accepted` makes one from
-    a draft). The event copies every value, so a later edit of the draft never changes the range. Re-accepting a
-    range_id replaces it; a range that could apply to the same reading as another the profile holds for the test
-    (`overlaps`) is refused, naming the other."""
+def check_accept(root: Path, profile: str, rng: Mapping[str, Any]) -> dict:
+    """The payload `accept` would record for one profile, or UserError: `check_range`, and no overlap with another
+    range the profile holds for the test. The page checks every profile it was asked for before writing any."""
     _profile(profile)
     payload = check_range(rng)
     held = decisions_now(root, profile).ranges
     clash = sorted(rid for rid, r in held.items() if rid != payload["range_id"] and overlaps(payload, r))
     if clash:
-        raise UserError(f"that range overlaps {', '.join(clash)} for the same test: "
-                        "narrow its conditions, or withdraw the other first")
+        raise UserError(f"that range could apply to the same reading as {', '.join(clash)}, already accepted for the "
+                        "same test: withdraw that one first")
+    return payload
+
+
+def accept(root: Path, profile: str, machine: str, rng: Mapping[str, Any], ts: str | None = None) -> dict:
+    """Accept, change or re-accept a range for one profile (`check_range`; `range_drafts.accepted` makes one from
+    a draft). The event copies every value, so a later edit of the draft never changes the range. Re-accepting a
+    range_id replaces it; a range that could apply to the same reading as another the profile holds for the test
+    (`overlaps`) is refused, naming the other (`check_accept`)."""
+    payload = check_accept(root, profile, rng)
     return _write(root, profile, machine, events.new(ACCEPTED, ts) | _event_fields(payload))
 
 
@@ -823,7 +841,7 @@ def apply(conn: sqlite3.Connection, births: Mapping[int, tuple[int, int | None] 
     filled, verdicts = [], []
     for row in labs:
         pid = row["profile_id"]
-        day = _day(row["collected_at"]) or _day(row["doc_date"])
+        day = draw_day(row["collected_at"], row["doc_date"])
         mark = decided[pid].fasting.get((row["doc_id"], day)) if pid in decided and day else None
         if mark is not None:
             filled.append((int(mark), row["id"]))

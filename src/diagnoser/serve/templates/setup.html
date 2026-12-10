@@ -212,7 +212,7 @@
       <span class="badge {{ section_badges.profiles.level }}">{{ section_badges.profiles.label }}</span>
       {% endif %}
     </summary>
-    <p class="muted">Set each person's display name, optional birth date, Garmin ownership (at most one person), and optional Genome sample folder name.</p>
+    <p class="muted">Set each person's display name, optional birth date and sex, Garmin ownership (at most one person), and optional Genome sample folder name.</p>
     {% if profiles_error %}
     <p class="banner fail">{{ profiles_error }}</p>
     {% endif %}
@@ -234,6 +234,14 @@
             <input type="text" id="prof-{{ p.token }}-birth-date" name="birth_date" value="{{ p.birth_date }}" pattern="\d{4}-\d{2}-\d{2}" placeholder="YYYY-MM-DD" aria-describedby="hint-{{ p.token }}-birth-date">
             {% endif %}
             <span id="hint-{{ p.token }}-birth-date" class="muted hint">Pick a date on the calendar or enter YYYY-MM-DD (for example, 1980-05-14), or leave blank.</span>
+          </div>
+          <div class="form-group">
+            <label for="prof-{{ p.token }}-sex">Sex (optional)</label>
+            <select id="prof-{{ p.token }}-sex" name="sex" aria-describedby="hint-{{ p.token }}-sex">
+              <option value=""{% if not p.sex %} selected{% endif %}>Not set</option>
+              {% for s in sexes %}<option value="{{ s }}"{% if p.sex == s %} selected{% endif %}>{{ s | capitalize }}</option>{% endfor %}
+            </select>
+            <span id="hint-{{ p.token }}-sex" class="muted hint">Used by My set range to pick which accepted ranges apply. A change here counts from the next Update database.{% if p.sex_other %} The file holds <code>{{ p.sex_other }}</code>, which nothing reads; saving replaces it.{% endif %}</span>
           </div>
           <div class="form-group">
             <label for="prof-{{ p.token }}-genome-sample">Genome sample folder (optional)</label>
@@ -265,6 +273,13 @@
           <div class="form-group">
             <label for="add-birth-date">Birth date (optional)</label>
             <input type="date" id="add-birth-date" name="birth_date">
+          </div>
+          <div class="form-group">
+            <label for="add-sex">Sex (optional)</label>
+            <select id="add-sex" name="sex">
+              <option value="" selected>Not set</option>
+              {% for s in sexes %}<option value="{{ s }}">{{ s | capitalize }}</option>{% endfor %}
+            </select>
           </div>
           <div class="form-group">
             <label for="add-emails">Phone Form emails (optional)</label>
