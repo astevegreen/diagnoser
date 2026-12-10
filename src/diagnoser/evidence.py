@@ -68,10 +68,12 @@ model worked from the records as they are. Everything comes from the cache.
 - `signals`: the signal table's hits (the table is the owner's, and empty).
 
 The check in step 1 covers the issue, check-in, medication, red-flag and ruling
-events, and the ones that change which document rows count: a document
-verified or corrected, a row dropped or restored, a de-dup decision. Anything
-else (a mapping, a file written without an event) is in the bundle after the
-next `rebuild`.
+events, the ones that change which document rows count (a document verified or
+corrected, a row dropped or restored, a de-dup decision), and the set-range
+decisions that change how a lab result is judged (`set_ranges.EVENT_KINDS`: a
+range accepted, changed or withdrawn, a test kept on its printed range, a
+pregnancy or menopause period, a fasting mark). Anything else (a mapping, a
+file written without an event) is in the bundle after the next `rebuild`.
 
 **Left out:** facility, clinician, prescriber, the medication notes, and source
 file names. Every text passes the agent scrubber, and a number that is a known
@@ -92,13 +94,13 @@ from datetime import date, timedelta
 from pathlib import Path
 
 from diagnoser import (biometrics, differentials, events, genome_reports, history_form, issues, labels, medications, regimen, rowdrop,
-                       rowkey, signals)
+                       rowkey, set_ranges, signals)
 from diagnoser.agent_scrub import for_agents
 from diagnoser.errors import GateRefused, UserError
 from diagnoser.scrub import MASK, Scrubber
 
 VERSION = 5  # 2: the issue's body system, `history`, `checkins_note`; 3: a weekly metric's `differs`; 4: `labs_choice`; 5: a period's `planned_ranges` (10 Dec 2026)
-SCHEMA_VERSION = "m1.4-planned"  # the cache layout this bundle reads; `rebuild.SCHEMA_VERSION` must equal it
+SCHEMA_VERSION = "m1.5-set-ranges"  # the cache layout this bundle reads; `rebuild.SCHEMA_VERSION` must equal it
 LABS_PER_TEST = issues.LABS_PER_TEST  # the newest results of each test when the owner hasn't chosen
 LABS_NOTE = {
     "every_test": "Every test in the records is in `labs`, each with its newest `per_test` results; `results` counts them all.",
@@ -117,7 +119,7 @@ WEARABLE_NOTE = ("Flares aren't marked: the severity that counts as a flare hasn
                  "with the preferred source's `value` (robust limits of agreement on their percentage difference, over every day "
                  f"both reported); a metric with fewer than {biometrics.MIN_PAIRED_DAYS} such days isn't compared, so has no `differs`.")
 DOCUMENT_KINDS = ("document_verified", rowkey.REVISED, rowdrop.KIND, "dedup_override")  # each changes which rows the cache holds
-WATCHED = tuple(dict.fromkeys((*issues.REPLAY_KINDS, *differentials.EVENT_KINDS, *DOCUMENT_KINDS)))
+WATCHED = tuple(dict.fromkeys((*issues.REPLAY_KINDS, *differentials.EVENT_KINDS, *DOCUMENT_KINDS, *set_ranges.EVENT_KINDS)))
 
 
 # ---- the gates ------------------------------------------------------------------------

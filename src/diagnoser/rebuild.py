@@ -16,7 +16,8 @@ import tomllib
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from diagnoser import biometrics, differentials, events, followups, garmin, genome, genome_reports, issues, normalize, reconcile, regimen, regimen_propose, rowdrop, rowkey, rxnorm, untraced, wearables
+from diagnoser import (biometrics, differentials, events, followups, garmin, genome, genome_reports, issues, normalize, reconcile, regimen,
+                       regimen_propose, rowdrop, rowkey, rxnorm, set_ranges, untraced, wearables)
 from diagnoser.config import Context, MachineConfig
 from diagnoser.errors import UserError
 from diagnoser.inventory import Inventory, profile_of, root_owners
@@ -25,7 +26,7 @@ from diagnoser.paths import tmp_name
 from diagnoser.records import RECORD_COLUMNS, check_document, load_records
 from diagnoser.records import SCHEMA as RECORDS_SCHEMA
 
-SCHEMA_VERSION = "m1.4-planned"  # `evidence.SCHEMA_VERSION` must equal it: a context refuses an older cache
+SCHEMA_VERSION = "m1.5-set-ranges"  # `evidence.SCHEMA_VERSION` must equal it: a context refuses an older cache
 
 SCHEMA = """
 CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -140,7 +141,8 @@ def _read_events_file(item: tuple[str, Path]) -> tuple[str, list[dict]]:
 
 
 def build(conn: sqlite3.Connection, root: Path) -> dict[str, int]:
-    conn.executescript(SCHEMA + RECORDS_SCHEMA + genome.SCHEMA + genome_reports.SCHEMA + garmin.SCHEMA + biometrics.SCHEMA + regimen.SCHEMA + issues.SCHEMA + differentials.SCHEMA + rowkey.SCHEMA)
+    conn.executescript(SCHEMA + RECORDS_SCHEMA + genome.SCHEMA + genome_reports.SCHEMA + garmin.SCHEMA + biometrics.SCHEMA + regimen.SCHEMA + issues.SCHEMA + differentials.SCHEMA + rowkey.SCHEMA
+                       + set_ranges.SCHEMA)
     conn.execute("INSERT INTO meta VALUES ('schema_version', ?)", (SCHEMA_VERSION,))
 
     profiles_path = root / "private" / "profiles.toml"
@@ -150,6 +152,7 @@ def build(conn: sqlite3.Connection, root: Path) -> dict[str, int]:
         p = profiles[token]
         ids[token] = i
         conn.execute("INSERT INTO profiles VALUES (?, ?, ?, ?)", (i, token, p.get("birth_year"), p.get("sex")))
+    births = {ids[token]: set_ranges.birth_of(profiles[token]) for token in ids}  # read here, never stored
     owners = root_owners(root)
 
     docs: dict[str, dict] = {}
@@ -206,6 +209,7 @@ def build(conn: sqlite3.Connection, root: Path) -> dict[str, int]:
     n_records |= wearables.load(conn, root, ids)
     picks = biometrics.apply(conn)  # after the log, which holds the owner's picks
     labs = normalize.apply(conn, root)
+    ranges = set_ranges.apply(conn, births)  # after the standard values and the de-dup, which it judges
     closed = followups.apply(conn)
     meds = regimen.apply(conn)
     meds |= regimen_propose.apply(conn)  # proposals become reconciliation rows; the log itself is untouched
@@ -216,7 +220,7 @@ def build(conn: sqlite3.Connection, root: Path) -> dict[str, int]:
     lost = {"decisions_untraced": untraced.count(conn, records, drops)}
     conn.commit()
     return {"profiles": len(ids), "documents": len(docs), "events": n_events, **lost, **n_records, **labs, **closed, **meds, **refs, **queue,
-            **tracked, **runs, **picks}
+            **tracked, **runs, **picks, **ranges}
 
 
 def _load_events(conn: sqlite3.Connection, root: Path, ids: dict[str, int]) -> int:
