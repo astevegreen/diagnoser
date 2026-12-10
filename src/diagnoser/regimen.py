@@ -565,11 +565,16 @@ ORDER BY p.period_id
 
 
 def _periods(conn: sqlite3.Connection, profile: str) -> list[dict]:
+    """A profile's periods. A cache built before planned ranges has no `planned_ranges` column: it reads as no plan,
+    so the brief and the page work as before until the next rebuild."""
+    query = _QUERY
+    if not any(r[1] == "planned_ranges" for r in conn.execute("PRAGMA table_info(regimen_periods)")):
+        query = query.replace("p.planned_ranges", "NULL AS planned_ranges")
     before = conn.row_factory
     conn.row_factory = sqlite3.Row
     try:
         out = []
-        for r in conn.execute(_QUERY, (profile,)):
+        for r in conn.execute(query, (profile,)):
             d = dict(r)
             d["start_bounds"] = bounds(d["start_date"], d["start_precision"])
             d["stop_bounds"] = bounds(d["stop_date"], d["stop_precision"]) if d["stop_precision"] else None

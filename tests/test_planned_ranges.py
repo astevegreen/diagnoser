@@ -233,6 +233,19 @@ def test_the_brief_lists_only_what_is_current_today(conn):
     assert [(r["name"], r["since"]) for r in meds["rows"]] == [("Exampleject", day(5)), ("Examplestatin", day(-400))]
 
 
+def test_a_cache_from_before_planned_ranges_still_makes_a_brief(pfx):
+    c = sqlite3.connect(pfx.ctx.cache_db)
+    c.execute("ALTER TABLE regimen_periods DROP COLUMN planned_ranges")
+    c.commit()
+    c.close()
+    c = trends.open_cache(pfx.ctx.cache_db)
+    try:
+        assert "Examplestatin" in [r["name"] for r in brief._medications(c, P, brief.LIMITS, 0, day(0))["rows"]]
+        assert all(p["planned_ranges"] is None for p in regimen._periods(c, P))
+    finally:
+        c.close()
+
+
 def test_the_chart_strip_draws_each_planned_piece(conn):
     periods = trends.med_periods(conn, P, day(-25), day(-5))
     assert sorted((p["name_entered"], p["start_date"], p["stop_date"]) for p in periods) == [
