@@ -213,6 +213,13 @@ button.profile-btn.active { display: none; }
 }
 .segmented button:hover:not(:disabled) { background: var(--surface-3); color: var(--ink); }
 .segmented button[aria-pressed="true"] { background: var(--surface); color: var(--ink); box-shadow: 0 0 0 1px var(--line), var(--shadow-1); }
+/* The same control made of links, for a choice that is a page of its own (Trends' range view). */
+.segmented a {
+  display: inline-flex; align-items: center; min-height: 26px; padding: 0 10px; border-radius: 6px; color: var(--ink-2);
+  font-size: var(--text-xs); font-weight: 500; text-decoration: none;
+}
+.segmented a:hover { background: var(--surface-3); color: var(--ink); }
+.segmented a[aria-current] { background: var(--surface); color: var(--ink); box-shadow: 0 0 0 1px var(--line), var(--shadow-1); }
 
 .nav-toggle {
   margin-inline-start: auto; min-height: 34px; padding: 0 12px; gap: 8px; background: transparent; color: var(--ink);

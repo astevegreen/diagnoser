@@ -18,13 +18,29 @@
 <section id="tests">
   <h2>Tests</h2>
   {% if tests %}
+  <div class="toolbar">
+    <span class="muted" id="range-view-label">Range on the charts</span>
+    <nav class="segmented" aria-labelledby="range-view-label">
+      <a href="/trends?profile={{ profile }}&amp;view=printed#tests"{% if view != "set" %} aria-current="page"{% endif %}>Lab's printed range</a>
+      <a href="/trends?profile={{ profile }}&amp;view=set#tests"{% if view == "set" %} aria-current="page"{% endif %}>My set range</a>
+    </nav>
+  </div>
+  {% if view == "set" %}
+  {% if set_stale %}
+  <p class="banner warn" id="set-stale" role="status">The database doesn't hold every set-range decision yet, so these charts may be out of date. Run Update database on <a href="/setup">Setup</a>, then reload.</p>
+  {% elif set_count == 0 %}
+  <p class="banner info" id="set-none">No set range is accepted for this person yet, so each chart draws the lab's printed range, dotted. Accept one on <a href="/ranges">Set ranges</a>.</p>
+  {% endif %}
+  <p class="muted">Each chart opens on its own page: the values in the standard unit, and your set range as solid steps, each point naming the range's source and year. Where no set range applies, the lab's printed range is dotted and the point says why; a reading that can't be judged leaves a gap, and its point says what is missing. A copy of one result in several documents is one point.</p>
+  {% else %}
   <p class="muted">Each chart opens on its own page: the values in the standard unit, and the range printed with each result as dashed lines. A copy of one result in several documents is one point.</p>
+  {% endif %}
   <div class="scroll">
   <table>
     <tr><th>Test</th><th>Unit</th><th>Results</th><th>From</th><th>To</th><th>Latest</th></tr>
     {% for t in tests %}
     <tr>
-      <td><a href="/trends/{{ profile }}/{{ t.loinc }}.html" target="_blank" rel="noopener">{{ t.name }}</a> <span class="muted">{{ t.loinc }}</span></td>
+      <td><a href="/trends/{{ profile }}/{{ t.loinc }}.html?view={{ view }}" target="_blank" rel="noopener">{{ t.name }}</a> <span class="muted">{{ t.loinc }}</span></td>
       <td>{{ t.unit }}</td><td>{{ t.points }}</td><td>{{ t.first }}</td><td>{{ t.last }}</td><td>{{ t.latest }}</td>
     </tr>
     {% endfor %}
