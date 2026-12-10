@@ -39,7 +39,12 @@ The forms:
   `source=reconciled`, then the `confirm` answer. When the proposal names an
   item already on the log, the start form on that item comes first, as a
   record's mention offers a link before a new item. A second submit of the
-  same form writes nothing.
+  same form writes nothing;
+- **units against IU:** a dose question that differs by units against IU
+  alone offers "Units and IU are the same for <ingredient>", one per
+  ingredient of the item not yet named. Each is a `reconciliation_units_iu`
+  event (reconcile.py); the list of names below the questions has an undo
+  for each. A second submit of the same naming writes nothing.
 
 Adding from a mention and confirming a proposal write one batch, the answer
 last, each log event carrying `reconciles: <key>`. A retry after a write that
@@ -275,6 +280,8 @@ def act(root: Path, profile: str, form: dict, machine: str, cache_db: Path | Non
     action = form.get("action")
     if action in ("reconcile_add", "reconcile_link", "reconcile_dismiss", "reconcile_confirm"):
         return _reconcile(root, profile, form, machine, log, cache_db)
+    if action in ("units_iu_same", "units_iu_undo"):
+        return _units_iu(root, profile, form, machine, cache_db)
     if action == "add":
         evs, typed = _add_events(root, profile, form, "self")
         _refuse_identifiers(root, typed)
@@ -357,6 +364,36 @@ def _reconcile(root: Path, profile: str, form: dict, machine: str, log: regimen.
     _refuse_identifiers(root, typed)
     _write_answer(root, log, profile, machine, key, "add", evs)
     return "rec_added"
+
+
+def _units_iu(root: Path, profile: str, form: dict, machine: str, cache_db: Path | None) -> str:
+    """Name an ingredient for which units and IU are the same, from a dose question that differs by them alone; or undo
+    a naming from the page's list."""
+    from diagnoser import reconcile
+    from diagnoser.rxnorm import fold
+
+    ingredient = " ".join(str(form.get("ingredient") or "").split())
+    named = reconcile.units_iu_now(root, profile)
+    if form["action"] == "units_iu_undo":
+        if fold(ingredient) not in named:
+            evs = (ev for _, ev in events.read(root, (reconcile.UNITS_IU,), profile))
+            if ingredient and reconcile.units_iu_undone(evs, ingredient):
+                return "units_iu_undone"  # the same Undo sent twice: undone the first time, nothing more is written
+            raise UserError("that ingredient isn't on the list of names; reload the page")
+        name, same, msg = named[fold(ingredient)], False, "units_iu_undone"
+    else:
+        if fold(ingredient) in named:
+            return "units_iu_named"  # the same form sent twice: saved the first time, nothing more is written
+        key = str(form.get("key") or "")
+        row = next((r for r in reconcile.open_rows(cache_db, root, profile) if r["key"] == key), None)
+        if row is None or (form.get("row_key") or None) != row["row_key"]:
+            raise UserError("that question is no longer open; reload the page")
+        offered = {fold(n): n for n in row.get("units_iu") or []}
+        if fold(ingredient) not in offered:
+            raise UserError("units and IU can be named the same only from a dose question that differs by them alone, for one of its item's ingredients")
+        name, same, msg = offered[fold(ingredient)], True, "units_iu_named"
+    reconcile.name_units_iu(root, profile, machine, name, same, ts=_stamps(root, profile, 1, (reconcile.UNITS_IU,))[0])
+    return msg
 
 
 def _confirm(root: Path, profile: str, form: dict, machine: str, log: regimen.Log, key: str) -> str:
@@ -470,6 +507,7 @@ def page_model(root: Path, profile: str, today: str | None = None, cache_db: Pat
         "confirmed": confirmed, "confirmed_age": age, "stale": age is None or age > STALE_DAYS,
         "skipped": log.skipped, "kinds": KIND_LABELS, "frequencies": [k for k in FREQUENCIES if k], "today": today,
         "reconcile": [_row(r, items, log, today) for r in reconcile.open_rows(cache_db, root, profile)],
+        "units_iu": sorted(reconcile.units_iu_now(root, profile).values(), key=str.casefold),
         "all_items": sorted(items.values(), key=lambda v: v["name_entered"].casefold()),
         "startable": not_started + stopped, "plan_blank_rows": PLAN_BLANK_ROWS,
     }

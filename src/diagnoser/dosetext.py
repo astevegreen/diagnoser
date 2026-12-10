@@ -26,7 +26,8 @@ import re
 import unicodedata
 from dataclasses import dataclass
 
-# A unit's base and factor, and its spellings. Other units compare as text. IU and units stay apart: the owner's call.
+# A unit's base and factor, and its spellings. Other units compare as text. IU and units stay apart, except for the
+# ingredients the owner names (`matches`, units_are_iu).
 _STRENGTHS = {
     ("mg", 1.0): "mg mgs milligram milligrams", ("mg", 0.001): "mcg mcgs µg μg ug microgram micrograms",
     ("mg", 1000.0): "g gm gms gram grams", ("ml", 1.0): "ml mls cc milliliter milliliters millilitre millilitres",
@@ -357,10 +358,15 @@ def _read(text: str) -> list[tuple[tuple[float, ...], str | None]] | None:
     return out
 
 
-def matches(stated: list[tuple[tuple[float, ...], str | None]], amount: float, unit: str | None) -> bool:
+def matches(stated: list[tuple[tuple[float, ...], str | None]], amount: float, unit: str | None, units_are_iu: bool = False) -> bool:
     """A stated dose is the log's: an equal amount, and the same unit when both give one. Any amount would match a log
-    entry without a unit, so there only the first is compared."""
+    entry without a unit, so there only the first is compared. `units_are_iu` counts units and IU as one unit: the
+    owner names the ingredients for which they are (reconcile.py)."""
     unit = (unit or "").casefold().strip(" .") or None
     base, factor, _ = _UNITS.get(unit, (unit, 1.0, ""))
-    return any(abs(v - amount * factor) < 1e-9 * max(1.0, abs(v)) and (not u or not base or u == base)
+
+    def same(u):
+        return "iu" if units_are_iu and u == "unit" else u
+
+    return any(abs(v - amount * factor) < 1e-9 * max(1.0, abs(v)) and (not u or not base or same(u) == same(base))
                for values, u in (stated if base else stated[:1]) for v in values)

@@ -288,7 +288,7 @@ A live SQLite file in a synced folder risks torn writes and conflict copies. So 
   - the settings gate;
   - acknowledging a red-flag banner;
   - "ruled out, because…" and hypothesis status;
-  - reconciliation answers;
+  - reconciliation answers, and naming the ingredients for which units and IU are the same;
   - mapping confirmations, including source mapping files and assigning a dropped file to one of their tables (§6.3);
   - follow-up closures;
   - de-dup overrides;
@@ -413,7 +413,7 @@ A live SQLite file in a synced folder risks torn writes and conflict copies. So 
 - **`reconciliation_items`**`(id, profile_id, kind, mention_id?, period_id?, proposal?, status[open|resolved], resolution, resolved_at)`. The kinds:
   - a record mentions a drug that has no log entry;
   - an Rx in the log appears in no record (OTC drugs and supplements are fine without records);
-  - doses don't match;
+  - doses don't match. Units and IU are different units, except for the ingredients the owner names on the page as having them the same; a multi-ingredient item needs each of its ingredients named (owner, 10 Dec 2026);
   - dates conflict;
   - an agent's proposed entry, from `regimen propose`. It changes nothing until the owner confirms it.
 

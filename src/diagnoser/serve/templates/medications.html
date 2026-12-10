@@ -274,6 +274,15 @@
     </form>
     {% endif %}
     {% endif %}
+    {% if r.units_iu %}
+    <form method="post" action="/medications/{{ profile }}">
+      <input type="hidden" name="action" value="units_iu_same"><input type="hidden" name="key" value="{{ r.key }}">{% if r.row_key %}<input type="hidden" name="row_key" value="{{ r.row_key }}">{% endif %}
+      <fieldset><legend>The doses differ only by units against IU</legend>
+        <p class="muted">If units and IU are the same for an ingredient, name it: its dose questions that differ only by them leave the list, here and after each refresh. The list of names below can undo it.{% if r.units_iu_several %} {{ r.item_name }} lists several ingredients, so its doses count as the same only once each of them is named.{% endif %}</p>
+        {% for n in r.units_iu %}<button type="submit" name="ingredient" value="{{ n }}" class="secondary">Units and IU are the same for {{ n }}</button> {% endfor %}
+      </fieldset>
+    </form>
+    {% endif %}
     <form method="post" action="/medications/{{ profile }}">
       <input type="hidden" name="action" value="reconcile_dismiss"><input type="hidden" name="key" value="{{ r.key }}">{% if r.row_key %}<input type="hidden" name="row_key" value="{{ r.row_key }}">{% endif %}
       <fieldset><legend>Dismiss</legend>
@@ -288,6 +297,20 @@
   {% endfor %}
   {% else %}
   <p class="muted">Nothing to reconcile as of the last <code>rebuild</code>.</p>
+  {% endif %}
+  {% if units_iu %}
+  <div id="units-iu">
+    <h3>Units and IU are the same for</h3>
+    <p class="muted">You named these, so a dose in units matches one in IU for them. For every other ingredient the two stay different. An item with several ingredients needs each of them named.</p>
+    <ul class="med-list">
+      {% for n in units_iu %}
+      <li><strong>{{ n }}</strong> <form method="post" action="/medications/{{ profile }}" class="inline">
+        <input type="hidden" name="action" value="units_iu_undo"><input type="hidden" name="ingredient" value="{{ n }}">
+        <button type="submit" class="secondary" aria-label="Undo: units and IU are the same for {{ n }}">Undo</button>
+      </form></li>
+      {% endfor %}
+    </ul>
+  </div>
   {% endif %}
 </section>
 
