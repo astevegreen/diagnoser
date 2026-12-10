@@ -123,6 +123,9 @@ Decided 1 Dec 2026, the owner: "I approve all the recommendations from the decis
   - [ ] **No fasting test code can be judged yet.** `FASTING_LOINCS` is empty: none of the 70 unit-table codes names fasting. A fasting code needs a unit-table entry first; until then fasting comes only from the owner's mark on a draw. Technical; for M4 or later.
   - [ ] **"Not pregnant" or "pre-menopause" is a period of its own.** A day that no pregnancy or menopause period surely covers is "can't judge (missing: …)", so the vocabulary needs a value for those states, entered as a period (medical, the owner's).
   - [ ] **A male profile is never asked about menopause either.** M1 rules out ranges conditioned on pregnancy or menopause for a male profile (`set_ranges.FEMALE_ONLY`). Options: 1. keep both (recommended: the question can't apply); 2. pregnancy only.
+  - **M2 built** (`feat/set-range-events`, 10 Dec 2026): the owner's accepts, withdrawals, kept-printed tests, condition periods and fasting marks are per-profile events, replayed at rebuild into `set_ranges`, `set_range_printed`, `range_conditions` and `set_range_verdicts`; no birth month or age is stored, only verdicts. No page writes them yet (M3), and `context` refuses after one until a rebuild.
+  - [ ] **A change of birth date or sex in Setup isn't seen as stale** (technical, for M3). The cache holds no birth month to compare, so `set_ranges.stale` can't tell; the verdicts follow at the next rebuild. M3's page should say so, or offer a rebuild after Setup edits.
+  - [ ] **Agents can see that a condition or fasting event exists** (technical, for M7). `query` reads `events.kind`, so a `range_condition_set` or `draw_fasting_set` row shows its kind and time, not its contents. Decide in M7 whether to hide those kinds from the agent view.
 
 ### Wearable CSV import (M2c, 8 Dec 2026)
 
