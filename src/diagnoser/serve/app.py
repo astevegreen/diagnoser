@@ -77,13 +77,14 @@ PROFILE_SCOPED_PATHS = frozenset({
     "/possibilities",
     "/briefs",
     "/garmin",
+    "/genome",
     "/phone",
 })
 
 NAV_GROUPS = (
     ("Home", (("/", "Home"),)),
     ("Records", (("/review", "Review"), ("/trends", "Trends"), ("/duplicates", "Duplicates"), ("/spot-check", "Spot-check"), ("/inventory", "Inventory"))),
-    ("Health", (("/issues", "Issues"), ("/medications", "Medications"), ("/garmin", "Garmin"), ("/possibilities", "Possibilities"), ("/briefs", "Briefs"))),
+    ("Health", (("/issues", "Issues"), ("/medications", "Medications"), ("/garmin", "Garmin"), ("/genome", "Genome"), ("/possibilities", "Possibilities"), ("/briefs", "Briefs"))),
     ("Settings", (("/setup", "Setup"), ("/mappings", "LOINC map"), ("/sources", "Source map"), ("/phone", "Phone queue"), ("/share-check", "Share check"))),
 )
 
@@ -1660,12 +1661,13 @@ def create_app(state: ServeState) -> FastAPI:
     app.include_router(setup_router(state, _render, _load, MESSAGES))
     app.include_router(share_router(state, _render, _load))
 
-    from diagnoser.serve import briefs, possibilities, spotcheck, timelines
+    from diagnoser.serve import briefs, genome, possibilities, spotcheck, timelines
 
     app.include_router(briefs.router(state))
     app.include_router(possibilities.router(state))
     app.include_router(spotcheck.router(state))
     app.include_router(timelines.router(state))
+    app.include_router(genome.router(state))
 
     @app.get("/static/plotly-{digest}.min.js")
     async def plotly_js(digest: str):

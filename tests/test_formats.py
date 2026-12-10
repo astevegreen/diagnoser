@@ -21,7 +21,7 @@ def _no_values(text):
 def test_genome_listing_has_headers_and_keys_not_values(fx):
     listing = formats.describe_genome(fx.cfg.genome_reports)
     text = _text(listing)
-    assert listing.files == 5 and listing.headers == 3
+    assert listing.files == 9 and listing.headers == 7
     assert "columns: gene | diplotype | phenotype | tier | drugs | guidance | source" in text
     assert "columns: chrom | pos | ref | alt | variant_id | rsid | gene" in text
     assert "{sample, reference_metadata, ancestry, scores}" in text
@@ -35,7 +35,7 @@ def test_each_genome_report_name_is_described_once(fx):
     for name in GENOME_FAKE:
         shutil.copy(reports / SPOUSE_FIRST / name, second / name)
     listing = formats.describe_genome(reports)
-    assert listing.files == 9 and listing.headers == 3
+    assert listing.files == 17 and listing.headers == 7
     assert sum("pgx_medication_card.tsv (" in line for line in listing.lines) == 1
 
 

@@ -39,7 +39,7 @@ MAX_HEADER_CELL = 60
 PER_DAY = ("first", "last", "min", "max", "mean")
 LAYOUTS = ("labs", "wide", "long")
 DAILY_LAYOUTS = ("wide", "long")
-RESERVED_SOURCES = frozenset({"garmin", "fhir", "genome", "genome-card", "phone"})  # imports/<profile>/<name>/ of the other importers
+RESERVED_SOURCES = frozenset({"garmin", "fhir", "genome", "genome-card", "genome-reports", "phone"})  # imports/<profile>/<name>/ of the other importers
 _ENCODINGS = ("auto", UTF8, UTF16, CP1252)
 _DELIMITERS = (",", "\t", ";", "|")
 

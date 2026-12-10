@@ -17,6 +17,8 @@ first names, so they live only there.
   drug resolves to exactly one ingredient, and stays empty otherwise; the
   Genome repo's guidance is stored as written, never reworded.
 
+The other tabular reports are imported in the same pass, by `genome_reports.import_sample`.
+
 Output is counts only.
 """
 
@@ -33,6 +35,7 @@ from dataclasses import dataclass, field
 from datetime import date
 from pathlib import Path
 
+from diagnoser import genome_reports
 from diagnoser.errors import UserError
 from diagnoser.inventory import sha256_file
 from diagnoser.paths import atomic_write_text
@@ -71,6 +74,8 @@ CREATE TABLE pgx_drug_links (
 class GenomeReport:
     imported: int = 0
     unchanged: int = 0
+    reports_imported: int = 0  # versions of the other reports (genome_reports)
+    reports_unchanged: int = 0
     skipped: dict[str, int] = field(default_factory=dict)
 
     def skip(self, reason: str) -> None:
@@ -164,30 +169,35 @@ def run_import(root: Path, reports: Path | None, today: str | None = None) -> Ge
         if not _PLAIN.fullmatch(sample) or sample in (".", ".."):
             rep.skip("genome_sample isn't a plain folder name")
             continue
-        src = reports / sample / CARD
-        if not src.is_file():
-            rep.skip("no medication card in the sample folder")
-            continue
-        try:
-            read_card(src.read_text(encoding="utf-8"))
-        except (UserError, UnicodeDecodeError):
-            rep.skip("the medication card doesn't match the documented format")
-            continue
-        sha = sha256_file(src)
-        base = root / "imports" / profile / "genome"
-        done = import_dirs(base)
-        if done and sha256_file(done[-1] / CARD) == sha:
-            rep.unchanged += 1
-            continue
-        dest = base / f"{today}-{sha[:8]}"  # the same version imported twice in a day reuses its folder
-        dest.mkdir(parents=True, exist_ok=True)
-        if not (dest / CARD).is_file():
-            tmp = dest / f"{CARD}.partial"
-            shutil.copyfile(src, tmp)
-            tmp.replace(dest / CARD)
-        atomic_write_text(dest / ORDER, f"{max((_order(d) for d in done), default=0) + 1}\n")
-        rep.imported += 1
+        _import_card(root, profile, reports / sample / CARD, today, rep)
+        if (reports / sample).is_dir():
+            genome_reports.import_sample(root, profile, reports / sample, today, rep)
     return rep
+
+
+def _import_card(root: Path, profile: str, src: Path, today: str, rep: GenomeReport) -> None:
+    if not src.is_file():
+        rep.skip("no medication card in the sample folder")
+        return
+    try:
+        read_card(src.read_text(encoding="utf-8"))
+    except (UserError, UnicodeDecodeError):
+        rep.skip("the medication card doesn't match the documented format")
+        return
+    sha = sha256_file(src)
+    base = root / "imports" / profile / "genome"
+    done = import_dirs(base)
+    if done and sha256_file(done[-1] / CARD) == sha:
+        rep.unchanged += 1
+        return
+    dest = base / f"{today}-{sha[:8]}"  # the same version imported twice in a day reuses its folder
+    dest.mkdir(parents=True, exist_ok=True)
+    if not (dest / CARD).is_file():
+        tmp = dest / f"{CARD}.partial"
+        shutil.copyfile(src, tmp)
+        tmp.replace(dest / CARD)
+    atomic_write_text(dest / ORDER, f"{max((_order(d) for d in done), default=0) + 1}\n")
+    rep.imported += 1
 
 
 def _order(folder: Path) -> int:
@@ -241,6 +251,8 @@ def load(conn: sqlite3.Connection, root: Path, ids: dict[str, int]) -> dict[str,
 
 def summary(rep: GenomeReport) -> str:
     line = f"Genome: {rep.imported} medication card(s) imported, {rep.unchanged} unchanged."
+    if rep.reports_imported or rep.reports_unchanged:
+        line += f" Other reports: {rep.reports_imported} version(s) imported, {rep.reports_unchanged} unchanged."
     if rep.skipped:
         line += " Skipped: " + ", ".join(f"{n} ({k})" for k, n in sorted(rep.skipped.items())) + "."
     return line

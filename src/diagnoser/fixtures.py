@@ -432,6 +432,26 @@ GENOME_VARIANT_COLUMNS = [
     "ab", "mq", "qc_tier", "qc_notes",
 ]
 GENOME_PRS_KEYS = ["sample", "reference_metadata", "ancestry", "scores"]
+GENOME_CROSSCHECK_COLUMNS = [
+    "gene", "card_diplotype", "card_phenotype", "pharmcat_diplotype", "pharmcat_phenotype", "pharmcat_activity_score",
+    "pharmcat_missing_positions", "note", "status",
+]
+GENOME_ENRICHED_COLUMNS = [
+    *GENOME_VARIANT_COLUMNS, "primary_bucket", "gnomad_af", "gnomad_popmax_af", "gnomad_popmax_pop", "gnomad_hom",
+    "gnomad_source", "gnomad_status", "gene_name", "ensembl_id", "pLI", "LOEUF", "artifact_flag", "artifact_reason",
+]
+GENOME_MARKER_COLUMNS = ["category", "gene", "rsid", "locus", "status", "gt", "dp", "gq", "ab", "filter", "description"]
+# `pct_<superpop>…` is a run of columns, one per reference superpopulation; two stand in for it here.
+GENOME_PRS_COLUMNS = [
+    "pgs_id", "trait", "category", "sex_scope", "n_total_pgs", "n_matched_1000g", "match_pct", "personal_nonref_snps",
+    "raw_score", "ref_superpop", "z_score", "percentile", "risk_tier", "pct_EUR", "pct_AFR", "note",
+]
+_GENOME_VARIANT_ROW = [
+    "chr10", "8123", "G", "A", "chr10:8123:G:A", "rs0000001", "CYP2C19", "CYP2C19", "False", "3.2", "AR", "",
+    "900001", "RISK_OR_DRUG", "drug_response", "", "reviewed_by_expert_panel", "3", "['CYP2C19']", "CYP2C19",
+    "Clopidogrel_response", "missense_variant", "rs0000001", "0/1", "het", "PASS", "99", "35", "99", "18", "17",
+    "0.49", "60", "HIGH", "",
+]
 
 
 def _tsv(columns: list[str], *rows: list[str]) -> str:
@@ -444,12 +464,24 @@ GENOME_FAKE = {
         ["CYP2C19", "*1/*2", "Intermediate metabolizer", "ACTIONABLE", "clopidogrel", "Consider an alternative antiplatelet.", ""],
         ["CYP2D6", "*1/*1", "Normal metabolizer", "NORMAL", "codeine, tramadol", "Standard dosing.", "BAM_CYRIUS"],
     ),
-    "snp_indel_risk_or_drug.tsv": _tsv(
-        GENOME_VARIANT_COLUMNS,
-        ["chr10", "8123", "G", "A", "chr10:8123:G:A", "rs0000001", "CYP2C19", "CYP2C19", "False", "3.2", "AR", "",
-         "900001", "RISK_OR_DRUG", "drug_response", "", "reviewed_by_expert_panel", "3", "['CYP2C19']", "CYP2C19",
-         "Clopidogrel_response", "missense_variant", "rs0000001", "0/1", "het", "PASS", "99", "35", "99", "18", "17",
-         "0.49", "60", "HIGH", ""],
+    "snp_indel_risk_or_drug.tsv": _tsv(GENOME_VARIANT_COLUMNS, _GENOME_VARIANT_ROW),
+    "carrier_screening_plp_enriched.tsv": _tsv(
+        GENOME_ENRICHED_COLUMNS,
+        [*_GENOME_VARIANT_ROW, "risk_or_drug", "0.012", "0.031", "eas", "0", "fixture", "ok", "CYP2C19", "ENSG00000000001",
+         "0.0", "1.4", "False", ""],
+    ),
+    "pharmcat_crosscheck.tsv": _tsv(
+        GENOME_CROSSCHECK_COLUMNS,
+        ["CYP2C19", "*1/*2", "Intermediate metabolizer", "*1/*2", "Intermediate Metabolizer", "", "0", "", "MATCH"],
+    ),
+    "targeted_markers.tsv": _tsv(
+        GENOME_MARKER_COLUMNS,
+        ["pgx", "CYP2C19", "rs0000002", "chr10:9001", "called", "0/0", "31", "99", "0.0", "PASS", "Invented marker"],
+    ),
+    "polygenic_risk_scores.tsv": _tsv(
+        GENOME_PRS_COLUMNS,
+        ["PGS000000", "LDL cholesterol", "lipids", "both", "100", "95", "95.0", "40", "0.12", "EUR", "0.31", "62",
+         "average", "60", "64", ""],
     ),
     "polygenic_risk_scores.json": json.dumps({
         "sample": SPOUSE_FIRST,
