@@ -1,4 +1,4 @@
-"""The scrubber for what an agent reads: `query`, `doc`, `label`, `context`, `literature` (the query it would send), `record-differential`, `brief show` and `brief questions`.
+"""The scrubber for what an agent reads: `query`, `doc`, `label`, `context`, `literature` (the query it would send), `record-differential`, `clarify`, `brief show` and `brief questions`.
 
 It knows the identities file (`scrub.Scrubber`) and, besides it, each profile's
 names, birth date and Genome sample folder (a first name) from

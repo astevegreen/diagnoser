@@ -6,7 +6,8 @@ Issues page or sent from the phone Form (`phone.py` writes `issue_reported` and
 order, into these tables; the page replays the event files itself, so an entry
 shows at once, before the next `rebuild`.
 
-- **`issues`** `(issue_id, profile_id, title, body_site, onset, status, notes, source)`.
+- **`issues`** `(issue_id, profile_id, title, body_site, onset, status, notes, source, body_system)`.
+  `body_system` is a key of `history_form.SYSTEMS`, or empty when nobody picked one.
   The id is chosen when the issue is reported (`is-<hex>`), so it is the same on
   every rebuild and on both machines. A phone report carries no id; its id is
   its event's (`ev-<hex>` becomes `is-<hex>`). `status` is `active` or `closed`.
@@ -18,6 +19,14 @@ shows at once, before the next `rebuild`.
   minutes; any other phone answer leaves it empty (the event keeps the text).
 - **`issue_history`** `(id, profile_id, issue_id, ts, change, reason, source)`: the issue's
   own timeline: reported, updated, closed, reopened.
+- **`issue_answers`** `(id, profile_id, issue_id, key, question, answer, detail, answered_at,
+  source, ask_id, term)`: the owner's answers to the issue's history questions
+  (`source` `history`, `key` a `history_form` question's) and to an agent's clarifying
+  questions (`source` `clarify`, `key` `<ask_id>/<n>`), the latest answer to each. A
+  question nobody answered has no row: it is unknown, never a no.
+- **`clarify_questions`** `(id, profile_id, issue_id, ask_id, n, question, choices, term,
+  asked_at, status)`: each question an agent asked, `open`, `answered`, or `declined` (its
+  ask was dismissed before it was answered).
 
 An issue is known by `(profile_id, issue_id)`: an event under one profile never
 reaches, renames, closes or acknowledges anything of the other profile's, even
@@ -27,9 +36,18 @@ when it carries the same id or key.
 
 The event kinds, each under `events/<profile>/`:
 
-- `issue_reported`: `issue_id`, `issue` (the title), `body_site`, `onset`, `notes`;
-- `issue_updated`: `issue_id`, and any of `issue`, `body_site`, `onset`, `notes`;
+- `issue_reported`: `issue_id`, `issue` (the title), `body_site`, `onset`, `notes`, `body_system`;
+- `issue_updated`: `issue_id`, and any of `issue`, `body_site`, `onset`, `notes`, `body_system`;
   a key that is present sets that field, an empty value clears it (a title can't be cleared);
+  a body system that isn't a known key counts as none;
+- `issue_answered`: `issue_id`, `answers`: `{key: {"question", "answer", "detail"}}`, the
+  question as it was shown, the answer picked, and an optional typed detail; an empty
+  answer clears that question's answer. A clarifying question's key must be one its ask holds;
+- `clarify_proposed`, an agent's (`diagnoser clarify`, `clarify.py`): `ask_id`
+  (`ask-<hex>`), `issue_id`, `by` ("agent"), `context_hash`, and `questions`, each
+  `{"n", "question", "choices", "why", "term"}` (`history_form.check_asked`). It changes
+  nothing but what the page asks;
+- `clarify_dismissed`: `ask_id`: the owner sets that ask's unanswered questions aside;
 - `issue_closed`, `issue_reopened`: `issue_id`, `reason`;
 - `checkin_logged`: `issue_id`, or `issue` (a title, as the phone names it), then
   `severity` (0-10), `character`, `stiffness`, `triggers`, `helped`, `function_note`,
@@ -55,6 +73,8 @@ guessed at; the page refuses such an entry before it is written.
 Nothing here words or interprets a check-in: severity is the number given,
 and the other fields are the owner's own text. Which words describe a symptom
 is the owner's (medical), so `character` and the rest are free text, not lists.
+The history's questions and choices are in `history_form.py`, the owner's to
+reword; an answer is stored with the question as it was shown.
 """
 
 from __future__ import annotations
@@ -67,7 +87,7 @@ import sqlite3
 from datetime import date
 from pathlib import Path
 
-from diagnoser import checkin_form, events, redflags, regimen
+from diagnoser import checkin_form, events, history_form, redflags, regimen
 from diagnoser.dates import normalize_compact_date, resolve_date_form
 from diagnoser.errors import UserError
 from diagnoser.scrub import Scrubber
@@ -79,14 +99,22 @@ REPORTED, UPDATED, CLOSED, REOPENED, CHECKIN, CHECKIN_ATTACHED, CHECKIN_RETRACTE
     "issue_reported", "issue_updated", "issue_closed", "issue_reopened", "checkin_logged", "checkin_attached", "checkin_retracted",
 )
 CHECKIN_RESTORED = "checkin_restored"
-ISSUE_KINDS = (REPORTED, UPDATED, CLOSED, REOPENED, CHECKIN, CHECKIN_ATTACHED, CHECKIN_RETRACTED, CHECKIN_RESTORED)
+ANSWERED, ASKED, ASK_DISMISSED = "issue_answered", "clarify_proposed", "clarify_dismissed"
+ISSUE_KINDS = (REPORTED, UPDATED, CLOSED, REOPENED, CHECKIN, CHECKIN_ATTACHED, CHECKIN_RETRACTED, CHECKIN_RESTORED,
+               ANSWERED, ASKED, ASK_DISMISSED)
+ANSWER_SOURCES = ("history", "clarify")
+QUESTION_STATUSES = ("open", "answered", "declined")
 # Everything the replay reads: the issues, the medication log (the red flags' context and triggers), the acknowledgements.
 REPLAY_KINDS = (*ISSUE_KINDS, *regimen.EVENT_KINDS, redflags.ACK)
 REGIMEN_TRIGGERS = (regimen.STARTED, regimen.CHANGED, regimen.STOPPED)
-COUNTS = ("issues", "issue_checkins", "issue_checkins_unmatched", "issue_events_skipped", "red_flag_hits")
+COUNTS = ("issues", "issue_checkins", "issue_checkins_unmatched", "issue_events_skipped", "red_flag_hits", "issue_answers",
+          "clarify_questions")
 
 _ISSUE_ID = re.compile(r"is-[0-9a-f]{8,32}")
 _EVENT_ID = re.compile(r"ev-([0-9a-f]{8,32})")
+ASK_ID = re.compile(r"ask-[0-9a-f]{16}")
+_HISTORY_KEY = re.compile(r"[a-z][a-z0-9_]{0,40}")
+_ASKED_KEY = re.compile(r"(ask-[0-9a-f]{16})/([1-9][0-9]?)")
 _SHAPES = (("day", re.compile(r"\d{4}-\d{2}-\d{2}")), ("month", re.compile(r"\d{4}-\d{2}")), ("year", re.compile(r"\d{4}")))
 TEXT_MAX = 200
 NOTE_MAX = 1000
@@ -104,7 +132,33 @@ CREATE TABLE issues (
     status TEXT NOT NULL CHECK (status IN ({", ".join(f"'{s}'" for s in STATUSES)})),
     notes TEXT,
     source TEXT NOT NULL CHECK (source IN ({", ".join(f"'{s}'" for s in SOURCES)})),
+    body_system TEXT CHECK (body_system IN ({", ".join(f"'{s.key}'" for s in history_form.SYSTEMS)})),
     PRIMARY KEY (profile_id, issue_id)
+);
+CREATE TABLE issue_answers (
+    id INTEGER PRIMARY KEY,
+    profile_id INTEGER REFERENCES profiles(profile_id),
+    issue_id TEXT NOT NULL,
+    key TEXT NOT NULL,
+    question TEXT NOT NULL,
+    answer TEXT NOT NULL,
+    detail TEXT,
+    answered_at TEXT NOT NULL,
+    source TEXT NOT NULL CHECK (source IN ({", ".join(f"'{s}'" for s in ANSWER_SOURCES)})),
+    ask_id TEXT,
+    term TEXT
+);
+CREATE TABLE clarify_questions (
+    id INTEGER PRIMARY KEY,
+    profile_id INTEGER REFERENCES profiles(profile_id),
+    issue_id TEXT NOT NULL,
+    ask_id TEXT NOT NULL,
+    n INTEGER NOT NULL,
+    question TEXT NOT NULL,
+    choices TEXT NOT NULL,
+    term TEXT,
+    asked_at TEXT NOT NULL,
+    status TEXT NOT NULL CHECK (status IN ({", ".join(f"'{s}'" for s in QUESTION_STATUSES)}))
 );
 CREATE TABLE issue_checkins (
     id INTEGER PRIMARY KEY,
@@ -214,6 +268,12 @@ def _source(ev: dict) -> str:
     return "phone" if ev.get("via") == "phone" else "page"
 
 
+def _system(ev: dict) -> str | None:
+    """The event's body system: a known key, else None (a value nobody can map is no body system)."""
+    v = _text(ev, "body_system")
+    return v if history_form.system(v) else None
+
+
 def _fold(title: str) -> str:
     return title.casefold()
 
@@ -237,6 +297,8 @@ class Book:
         self.skipped = 0
         # (profile, check-in id) -> (the check-in, its pending key or None when attached, its hits): what Undo took out
         self.retracted: dict[tuple[object, str], tuple[dict, tuple[object, str] | None, list[dict]]] = {}
+        self.answers: dict[tuple[object, str], dict[str, dict]] = {}  # (profile, issue_id) -> question key -> the latest answer
+        self.asks: dict[tuple[object, str], dict] = {}  # (profile, ask_id) -> an agent's clarifying questions
         self.rules = rules
         self._pos = 0
 
@@ -301,7 +363,8 @@ class Book:
                 raise Skip("the issue has no title")
             self._title_free(profile, title)
             issue = {"issue_id": issue_id, "profile": profile, "title": title, "body_site": _text(ev, "body_site"),
-                     "onset": _onset(ev), "status": "active", "notes": _text(ev, "notes", NOTE_MAX), "source": _source(ev)}
+                     "onset": _onset(ev), "status": "active", "notes": _text(ev, "notes", NOTE_MAX), "source": _source(ev),
+                     "body_system": _system(ev)}
             self.issues[(profile, issue_id)] = issue
             self.titles[(profile, _fold(title))] = issue_id
             self._note(issue, ev, "reported")
@@ -318,6 +381,8 @@ class Book:
             for k in ("body_site",):
                 if k in ev:
                     new[k] = _text(ev, k)
+            if "body_system" in ev:
+                new["body_system"] = _system(ev)
             if "notes" in ev:
                 new["notes"] = _text(ev, "notes", NOTE_MAX)
             if "onset" in ev:
@@ -414,8 +479,82 @@ class Book:
                 self._dedup_claimed_hits(profile, c, {h["rule_id"] for h in self.hits[before:]})
             else:
                 self.pending.setdefault(where, []).append(c)
+        elif kind == ANSWERED:
+            self._answered(profile, ev)
+        elif kind == ASKED:
+            ask_id = str(ev.get("ask_id") or "")
+            if not ASK_ID.fullmatch(ask_id) or (profile, ask_id) in self.asks:
+                raise Skip("the ask id is malformed or already used")
+            issue = self._issue(profile, ev)
+            if ev.get("by") != "agent":
+                raise Skip("clarifying questions come from an agent")
+            try:
+                questions = history_form.check_asked(ev.get("questions"))
+            except ValueError:
+                raise Skip("the clarifying questions don't fit") from None
+            self.asks[(profile, ask_id)] = {"ask_id": ask_id, "issue_id": issue["issue_id"], "asked_at": str(ev.get("ts") or ""),
+                                            "context_hash": _text(ev, "context_hash"), "questions": questions, "dismissed": None}
+        elif kind == ASK_DISMISSED:
+            ask = self.asks.get((profile, str(ev.get("ask_id") or "")))
+            if ask is None or ask["dismissed"]:
+                raise Skip("that ask isn't open on this profile")
+            ask["dismissed"] = str(ev.get("ts") or "")
         else:
             raise Skip("not an issue event")
+
+    def _answered(self, profile, ev: dict) -> None:
+        """The owner's answers to history or clarifying questions: each sets that question's answer, an empty one clears it.
+        One answer that doesn't fit skips the whole event."""
+        issue = self._issue(profile, ev)
+        raw = ev.get("answers")
+        if not isinstance(raw, dict) or not raw:
+            raise Skip("the event holds no answers")
+        ts = str(ev.get("ts") or "")
+        sets: dict[str, dict | None] = {}
+        for key, a in raw.items():
+            if not isinstance(key, str) or not isinstance(a, dict):
+                raise Skip("an answer isn't keyed by its question")
+            asked = _ASKED_KEY.fullmatch(key)
+            if asked:
+                ask = self.asks.get((profile, asked.group(1)))
+                q = next((q for q in ask["questions"] if q["n"] == int(asked.group(2))), None) if ask else None
+                if q is None or ask["issue_id"] != issue["issue_id"]:
+                    raise Skip("that clarifying question wasn't asked about this issue")
+                base = {"source": "clarify", "ask_id": ask["ask_id"], "term": q.get("term"), "question": q["question"]}
+            elif _HISTORY_KEY.fullmatch(key):
+                known = history_form.QUESTIONS.get(key)
+                base = {"source": "history", "ask_id": None, "term": known.term if known else None, "question": _text(a, "question")}
+                if not base["question"]:
+                    raise Skip("a history answer doesn't say what was asked")
+            else:
+                raise Skip("an answer's key isn't a question's")
+            answer = _text(a, "answer", history_form.ANSWER_MAX)
+            if asked and answer:
+                if answer not in q["choices"]:
+                    raise Skip("that answer isn't one of the clarifying question's choices")
+                if ask["dismissed"] and key not in self.answers.get((profile, issue["issue_id"]), {}):
+                    raise Skip("that clarifying question was set aside")
+            sets[key] = {"key": key, **base, "answer": answer, "detail": _text(a, "detail"), "answered_at": ts} if answer else None
+        mine = self.answers.setdefault((profile, issue["issue_id"]), {})
+        for key, a in sets.items():
+            if a is None:
+                mine.pop(key, None)
+            else:
+                mine[key] = a
+
+    def ask_rows(self, profile, issue_id: str | None = None) -> list[dict]:
+        """Each clarifying question asked of this profile (about one issue, or all), with its status, in the order asked."""
+        out = []
+        for (p, _a), ask in sorted(self.asks.items(), key=lambda kv: (kv[1]["asked_at"], kv[0][1])):
+            if p != profile or (issue_id is not None and ask["issue_id"] != issue_id):
+                continue
+            answered = self.answers.get((profile, ask["issue_id"]), {})
+            for q in ask["questions"]:
+                key = f"{ask['ask_id']}/{q['n']}"
+                status = "answered" if key in answered else "declined" if ask["dismissed"] else "open"
+                out.append({**q, "key": key, "ask_id": ask["ask_id"], "issue_id": ask["issue_id"], "asked_at": ask["asked_at"],
+                            "status": status, "answer": answered.get(key)})
+        return out
 
     def find_checkin(self, profile, checkin_id: str) -> dict | None:
         """A check-in of this profile, attached or waiting, by its event id."""
@@ -518,8 +657,19 @@ def apply(conn: sqlite3.Connection) -> dict[str, int]:
     ).fetchall()
     book = replay([(pid, json.loads(payload)) for pid, payload in rows])
     for (profile, issue_id), i in sorted(book.issues.items(), key=lambda kv: (str(kv[0][0]), kv[0][1])):
-        conn.execute("INSERT INTO issues VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-                     (issue_id, profile, i["title"], i["body_site"], i["onset"], i["status"], i["notes"], i["source"]))
+        conn.execute("INSERT INTO issues VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                     (issue_id, profile, i["title"], i["body_site"], i["onset"], i["status"], i["notes"], i["source"], i["body_system"]))
+    answers = [(profile, issue_id, a) for (profile, issue_id), mine in sorted(book.answers.items(), key=lambda kv: (str(kv[0][0]), kv[0][1]))
+               for a in sorted(mine.values(), key=lambda a: (a["answered_at"], a["key"]))]
+    for n, (profile, issue_id, a) in enumerate(answers, 1):
+        conn.execute("INSERT INTO issue_answers VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                     (n, profile, issue_id, a["key"], a["question"], a["answer"], a["detail"], a["answered_at"], a["source"], a["ask_id"],
+                      a["term"]))
+    asked = [(profile, r) for profile in sorted({p for p, _a in book.asks}, key=str) for r in book.ask_rows(profile)]
+    for n, (profile, r) in enumerate(asked, 1):
+        conn.execute("INSERT INTO clarify_questions VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                     (n, profile, r["issue_id"], r["ask_id"], r["n"], r["question"], json.dumps(r["choices"], ensure_ascii=False),
+                      r.get("term"), r["asked_at"], r["status"]))
     checkins = book.ordered_checkins()
     cols = ", ".join("profile_id" if k == "profile" else k for k in _CHECKIN_COLS)
     for n, c in enumerate(checkins, 1):
@@ -536,7 +686,8 @@ def apply(conn: sqlite3.Connection) -> dict[str, int]:
             (n, h["profile"], h["issue_id"], h["rule_id"], h["trigger"], h["event_id"], h["ts"], h["key"], book.acknowledged(h)),
         )
     return {"issues": len(book.issues), "issue_checkins": len(checkins), "issue_checkins_unmatched": len(book.unmatched),
-            "issue_events_skipped": book.skipped, "red_flag_hits": len(book.hits)}
+            "issue_events_skipped": book.skipped, "red_flag_hits": len(book.hits), "issue_answers": len(answers),
+            "clarify_questions": len(asked)}
 
 
 # ---- the page (owner-only, PLAN §4.5) ------------------------------------------------
@@ -584,6 +735,49 @@ def _form_int(form: dict, key: str, label: str, bounds: tuple[int, int] | None =
     return int(v)
 
 
+def _form_system(form: dict) -> str | None:
+    v = str(form.get("body_system") or "").strip()
+    if v and not history_form.system(v):
+        raise UserError("pick a body system from the list")
+    return v or None
+
+
+def shown_questions(book: Book, profile, issue: dict) -> list[dict]:
+    """The questions the page asks about an issue: its history (`COMMON` and its body system's), then the agent's clarifying
+    questions not set aside; each with its `key`, `question`, `choices`, `detail` hint, `term`, and current `answer`."""
+    mine = book.answers.get((profile, issue["issue_id"]), {})
+    out = [{"key": q.key, "question": q.text, "choices": list(q.choices), "detail": q.detail, "term": q.term, "source": "history",
+            "answer": mine.get(q.key)} for q in history_form.questions_for(issue["body_system"])]
+    out += [{"key": r["key"], "question": r["question"], "choices": r["choices"], "detail": "anything to add?", "term": r.get("term"),
+             "source": "clarify", "why": r["why"], "ask_id": r["ask_id"], "n": r["n"], "answer": r["answer"]}
+            for r in book.ask_rows(profile, issue["issue_id"]) if r["status"] != "declined"]
+    return out
+
+
+def _answers(root: Path, book: Book, profile, issue: dict, form: dict) -> dict:
+    """The answers this post changes, as an `issue_answered` event's `answers`; a question the form didn't send is left as it is."""
+    changed: dict[str, dict] = {}
+    details: dict[str, str] = {}  # what was typed beside an answer, named for _clean by its question
+    for q in shown_questions(book, profile, issue):
+        if f"a:{q['key']}" not in form:
+            continue
+        answer = " ".join(str(form.get(f"a:{q['key']}") or "").split())
+        if answer and answer not in q["choices"]:
+            raise UserError("an answer isn't one of its question's choices; reload the page")
+        detail = _form_text(form, f"d:{q['key']}") if q["detail"] else None
+        if detail and not answer:
+            raise UserError(f"pick an answer to “{q['question']}” to keep what you typed beside it")
+        now = q["answer"] or {}
+        if (answer or None) == now.get("answer") and (detail if answer else None) == now.get("detail"):
+            continue  # unchanged, or still unanswered
+        entry = {"answer": answer, **({"detail": detail} if detail else {})}
+        changed[q["key"]] = {"question": q["question"], **entry} if q["source"] == "history" else entry
+        if detail:
+            details[f"note beside “{q['question']}”"] = detail
+    _clean(root, details)
+    return changed
+
+
 def _checkin_day(form: dict, today: date | None = None) -> str:
     """The day a check-in is about: today, or a day the owner picked within the last `BACKDATE_DAYS`."""
     today = today or date.today()
@@ -621,10 +815,10 @@ def act(root: Path, profile: str, form: dict, machine: str, written: list[dict] 
     if action == "create":
         fields = {"title": _form_text(form, "title", required="give the issue a title"), "body_site": _form_text(form, "body_site"),
                   "notes": _form_text(form, "notes", NOTE_MAX)}
-        onset = _form_onset(form)
+        onset, system = _form_onset(form), _form_system(form)
         _clean(root, fields)
         ev = events.new(REPORTED, issue_id=f"is-{secrets.token_hex(8)}", issue=fields["title"], body_site=fields["body_site"],
-                        onset=onset, notes=fields["notes"])
+                        onset=onset, notes=fields["notes"], body_system=system)
         _write(root, book, profile, machine, out, ev)
         return "issue_created"
     if action == "remove_checkin":
@@ -649,7 +843,20 @@ def act(root: Path, profile: str, form: dict, machine: str, written: list[dict] 
     issue = book.issues.get((profile, issue_id))
     if issue is None:
         raise UserError("that issue isn't on this profile's list"
-                        if action in ("update", "close", "reopen", "checkin", "attach_checkin", "add_papers", "remove_paper") else "unknown action")
+                        if action in ("update", "close", "reopen", "checkin", "attach_checkin", "add_papers", "remove_paper", "answer",
+                                      "dismiss_ask") else "unknown action")
+    if action == "answer":
+        changed = _answers(root, book, profile, issue, form)
+        if not changed:
+            return "unchanged"
+        _write(root, book, profile, machine, out, events.new(ANSWERED, issue_id=issue_id, answers=changed))
+        return "answers_saved"
+    if action == "dismiss_ask":
+        ask = book.asks.get((profile, str(form.get("ask_id") or "")))
+        if ask is None or ask["issue_id"] != issue_id or ask["dismissed"]:
+            raise UserError("those questions aren't open on this issue; reload the page")
+        _write(root, book, profile, machine, out, events.new(ASK_DISMISSED, ask_id=ask["ask_id"]))
+        return "ask_dismissed"
     if action == "add_papers":  # the PubMed IDs of papers the owner gave for a differential (literature.py)
         from diagnoser import literature
 
@@ -666,6 +873,8 @@ def act(root: Path, profile: str, form: dict, machine: str, written: list[dict] 
         _clean(root, fields)
         new = {"issue": fields["title"], "body_site": fields["body_site"], "onset": onset, "notes": fields["notes"]}
         old = {"issue": issue["title"], "body_site": issue["body_site"], "onset": issue["onset"], "notes": issue["notes"]}
+        if "body_system" in form:  # an older page that doesn't send it leaves it as it is
+            new["body_system"], old["body_system"] = _form_system(form), issue["body_system"]
         changed = {k: (v or "") for k, v in new.items() if v != old[k]}
         if not changed:
             return "unchanged"
@@ -716,8 +925,18 @@ def page_model(root: Path, profile: str) -> dict:
     out_active, out_closed = [], []
     for i in mine:
         cs = [c for c in book.ordered_checkins() if c["issue_id"] == i["issue_id"]]
+        shown = shown_questions(book, profile, i)
+        history = [q for q in shown if q["source"] == "history"]
+        asks: dict[str, list[dict]] = {}
+        for q in shown:
+            if q["source"] == "clarify":
+                asks.setdefault(q["ask_id"], []).append(q)
         row = {"issue": i, "checkins": len(cs), "last": cs[-1] if cs else None, "last_day": day_of(cs[-1]) if cs else None,
-               "timeline": _timeline(book, i["issue_id"]), "papers": papers.get(i["issue_id"], [])}
+               "timeline": _timeline(book, i["issue_id"]), "papers": papers.get(i["issue_id"], []),
+               "system": history_form.system(i["body_system"]), "checkin": history_form.checkin_system(i["body_system"]),
+               "history": history, "answered": sum(1 for q in history if q["answer"]),
+               "crisis": history_form.crisis_for(i["body_system"], book.answers.get((profile, i["issue_id"]), {})),
+               "asks": [{"ask_id": k, "questions": v, "open": sum(1 for q in v if not q["answer"])} for k, v in asks.items()]}
         (out_active if i["status"] == "active" else out_closed).append(row)
     unmatched: dict[str, dict] = {}
     for c in book.unmatched:
@@ -733,7 +952,8 @@ def page_model(root: Path, profile: str) -> dict:
             "unnamed": [c for c in book.unmatched if not c["name"]],
             "flags": flags, "skipped": book.skipped, "severity": SEVERITY,
             "today": date.today().isoformat(), "backdate_min": date.fromordinal(date.today().toordinal() - BACKDATE_DAYS).isoformat(),
-            "q": checkin_form.BY_KEY}  # the check-in's labels and choices, shared with the phone Form
+            "q": checkin_form.BY_KEY,  # the check-in's labels, shared with the phone Form; each issue's chips are its body system's
+            "systems": history_form.SYSTEMS, "not_sure": history_form.NOT_SURE}
 
 
 def active_titles(root: Path) -> dict[str, list[str]]:
@@ -744,3 +964,13 @@ def active_titles(root: Path) -> dict[str, list[str]]:
         if i["status"] == "active":
             out.setdefault(str(i["profile"]), []).append(i["title"])
     return {p: sorted(v, key=str.casefold) for p, v in sorted(out.items())}
+
+
+def active_systems(root: Path) -> dict[str, list[str | None]]:
+    """Each profile's active issues' body systems (None for an issue with none), for the phone Form's check-in choices."""
+    book = replay(events.read(root, ISSUE_KINDS))
+    out: dict[str, set] = {}
+    for i in book.issues.values():
+        if i["status"] == "active":
+            out.setdefault(str(i["profile"]), set()).add(i["body_system"])
+    return {p: sorted(v, key=lambda k: k or "") for p, v in sorted(out.items())}

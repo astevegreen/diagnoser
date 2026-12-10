@@ -8,14 +8,19 @@ list agree, so a label changed here and not there fails the suite.
 
 The choices are tap-to-fill suggestions on the desktop and checkbox choices on the
 phone. Either way the answer is free text: the ticked or tapped words, joined by ", ".
+The choices below are the joint-and-tendon ones; an issue's body system picks its own
+(`history_form.SYSTEMS`): the page shows that system's, and the phone Form each profile's
+active issues' systems' together (`history_form.checkin_choices`).
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass
 
-CHARACTER_CHOICES = ("dull ache", "sharp", "throbbing", "burning", "tight", "stiff", "tingling")
-TRIGGER_CHOICES = ("running", "walking", "stairs", "standing", "sitting", "weather", "stress", "poor sleep")
+from diagnoser import history_form
+
+CHARACTER_CHOICES = history_form.BY_KEY[history_form.LEGACY].character
+TRIGGER_CHOICES = history_form.BY_KEY[history_form.LEGACY].triggers
 
 
 @dataclass(frozen=True)
@@ -38,9 +43,11 @@ QUESTIONS = (
 BY_KEY = {q.key: q for q in QUESTIONS}
 
 
-def choices_payload() -> dict:
-    """The check-in part of `form_choices.json`: each question's label, and the choices of the ones that have them."""
+def choices_payload(systems: dict[str, list] | None = None) -> dict:
+    """The check-in part of `form_choices.json`: each question's label, the joint-and-tendon choices (`choices`, which
+    an older script reads), and per profile the choices of its active issues' body systems (`profiles`)."""
     return {
         "labels": {q.key: q.label for q in QUESTIONS},
         "choices": {q.key: list(q.choices) for q in QUESTIONS if q.choices},
+        "profiles": {p: history_form.checkin_choices(keys) for p, keys in sorted((systems or {}).items())},
     }

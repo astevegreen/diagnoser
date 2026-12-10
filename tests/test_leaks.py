@@ -26,6 +26,8 @@ AGENT_CALLABLE = [
     ["record-differential", "Quillon", "{root}"],
     ["record-differential", "Quillon", "-"],
     ["literature", "Quillon"],
+    ["clarify", "Quillon", "-"],
+    ["clarify", dx_scenario.ISSUE, "{root}"],
     ["literature", dx_scenario.ISSUE, "--context", "Quillon", "--label", "Quillon Testperson"],
     ["literature", dx_scenario.ISSUE, "--context", "0" * 64, "--label", "Quillon Testperson", "--ingredient", "Testperson"],
     ["context", "pa"],

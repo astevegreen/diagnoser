@@ -139,6 +139,8 @@ MESSAGES = {
     "issue_reopened": ("ok", "Issue reopened."),
     "checkin_logged": ("ok", "Check-in saved."),
     "checkin_attached": ("ok", "Check-in attached to the issue."),
+    "answers_saved": ("ok", "Answers saved. The next differential on this issue reads them."),
+    "ask_dismissed": ("ok", "Set aside: the differential won't ask those questions again."),
     "papers_added": ("ok", "Paper saved: a differential on this issue may cite it."),
     "paper_removed": ("ok", "Paper taken off the list; runs already recorded keep it."),
     "flag_acknowledged": ("ok", "Acknowledged."),

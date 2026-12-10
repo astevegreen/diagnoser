@@ -43,6 +43,7 @@ ALLOWLIST: dict[str, tuple[str, str]] = {
     "context": ("M3", "the evidence for one issue, pseudonymized, as JSON, for a differential"),
     "literature": ("M3", "search PubMed for a differential, with a query built only from the context's names, and record what was sent"),
     "record-differential": ("M3", "check a differential's output against the evidence, and write it as a run"),
+    "clarify": ("M3", "ask the owner clarifying questions about one issue, for a differential; the owner answers them on the page"),
     "map": ("M1", "propose a LOINC code for a test name; the owner confirms it on the page"),
     "source": ("M1", "inspect unmatched table headers or propose a source mapping; the owner confirms it on the page"),
     "regimen": ("M2", "propose a medication-log entry for a profile; the owner confirms it on the page"),
@@ -51,7 +52,7 @@ ALLOWLIST: dict[str, tuple[str, str]] = {
 }
 
 # The commands behind the encryption check, and the ones the agent-settings gate covers too (PLAN §4.5).
-READ_COMMANDS = ("query", "doc", "context", "label", "brief", "map", "source", "regimen", "literature", "record-differential")
+READ_COMMANDS = ("query", "doc", "context", "label", "brief", "map", "source", "regimen", "literature", "record-differential", "clarify")
 REAL_DATA_COMMANDS = ("extract", "import", *READ_COMMANDS)
 
 
@@ -462,6 +463,19 @@ def cmd_record_differential(ctx: Context, args, out: _Out) -> int:
     return EXIT_OK
 
 
+def cmd_clarify(ctx: Context, args, out: _Out) -> int:
+    from diagnoser import clarify, differential_record
+
+    cfg = _read_gate(ctx, "clarify", out)
+    if not (args.issue_id and args.questions):
+        raise UserError("give an issue id and the questions: `uv run diagnoser clarify <issue_id> <file, or - for standard input>`")
+    token, ask_id, n = clarify.propose(ctx.cache_db, cfg.data_root, args.issue_id, differential_record.read_output(args.questions),
+                                       cfg.machine_id, args.profile)
+    out(f"Asked {n} question(s) under profile {token} ({ask_id}). They change nothing until the owner answers them on the Issues page; "
+        "then `uv run diagnoser rebuild`, and `context` lists the answers under `history`.")
+    return EXIT_OK
+
+
 def cmd_literature(ctx: Context, args, out: _Out) -> int:
     from diagnoser import literature
 
@@ -646,6 +660,11 @@ def build_parser() -> argparse.ArgumentParser:
     p = add("record-differential", cmd_record_differential)
     p.add_argument("issue_id", nargs="?", help="the issue's id, as is-0123abcd")
     p.add_argument("output", nargs="?", help="the output's JSON file, or - for standard input")
+    p.add_argument("--profile", help="the profile token, as pa, when two profiles have an issue with that id")
+
+    p = add("clarify", cmd_clarify)
+    p.add_argument("issue_id", nargs="?", help="the issue's id, as is-0123abcd")
+    p.add_argument("questions", nargs="?", help="the questions' JSON file, or - for standard input")
     p.add_argument("--profile", help="the profile token, as pa, when two profiles have an issue with that id")
 
     p = add("brief", cmd_brief)

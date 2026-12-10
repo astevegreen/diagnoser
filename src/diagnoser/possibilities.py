@@ -35,7 +35,7 @@ STATUS_LABELS = {"proposed": "proposed", "considering": "considering", "ruled_ou
 # What a cited row shows beside its kind: its own fields, as recorded.
 _SHOWN = ("title", "analyte_raw", "value_raw", "unit_raw", "collected_at", "modality", "region", "impression", "doc_date", "label", "substance",
           "reaction", "name", "ingredient", "gene", "variant_id", "trait", "phenotype", "drug_raw", "effect", "source", "iso_week", "activity_type", "metric", "mean", "unit",
-          "ts", "severity_0_10", "character", "stiffness_min", "start_date", "stop_date", "match_label")
+          "ts", "severity_0_10", "character", "stiffness_min", "start_date", "stop_date", "match_label", "question", "answer", "detail")
 
 
 def load(root: Path, profile: str) -> tuple[list[dict], dx.Ledger]:
