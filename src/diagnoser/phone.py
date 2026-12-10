@@ -21,7 +21,10 @@ A response from an older script has none, and takes the UTC day.
   the title typed in `answers.other_issue`. Stiffness is a whole number of
   minutes, which the Form requires (owner, 1 Dec 2026); any other answer is
   quarantined, and an older response without one keeps it unknown;
-- `new_issue`: one `issue_reported` event (issue, onset, notes). M2b reads it;
+- `new_issue`: one `issue_reported` event (issue, onset, notes, and the body system and
+  site, "Which part of the body is it about?" and "Where exactly?"). The body
+  system comes as its label, a Form choice (`history_form.SYSTEMS`); one that
+  isn't on the list leaves the issue without one. M2b reads it;
 - `med_change`: `answers.change` is `start`, `dose` or `stop`, and becomes
   `regimen_period_started`, `regimen_dose_changed` or `regimen_stopped` (the
   medication log's event kinds, `regimen.py`) for the item it names;
@@ -93,7 +96,7 @@ from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
-from diagnoser import checkin_form, events, regimen
+from diagnoser import checkin_form, events, history_form, regimen
 from diagnoser.errors import UserError
 from diagnoser.layout import PROFILE, RESPONSE_ID
 from diagnoser.paths import atomic_write_text
@@ -109,7 +112,8 @@ EMPTY_LIST = "(nothing on the list)"
 QUARANTINE = "quarantine"
 # The answers that aren't scrubbed as they come in: names that must still match the log, and choices, dates and numbers.
 # A name is scrubbed when it is queued.
-UNSCRUBBED = ("item", "other", "confirmed_items", "change", "date", "severity", "stiffness", "dose_amount", "side_effect")
+UNSCRUBBED = ("item", "other", "confirmed_items", "change", "date", "severity", "stiffness", "dose_amount", "side_effect",
+              "body_system")  # body_system: a Form choice, mapped to a key or dropped
 JOINED = ("character", "triggers")  # checkbox questions on a Form set up after Phase 3; an older Form sends text
 
 _TS = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z")
@@ -359,7 +363,8 @@ def to_events(resp: dict, items: _Items, scrub: Scrubber, hold: bool = False) ->
         return [events.new("checkin_logged", ts, **base, local_date=day, severity=_number(a, "severity", (0, 10)),
                            stiffness=_minutes(a, "stiffness"), **fields)]
     if section == "new_issue":
-        return [events.new("issue_reported", ts, **base, issue=_text(a, "issue", True), onset=_text(a, "onset"), notes=_text(a, "notes"))]
+        return [events.new("issue_reported", ts, **base, issue=_text(a, "issue", True), onset=_text(a, "onset"), notes=_text(a, "notes"),
+                           body_site=_text(a, "body_site"), body_system=history_form.key_of_label(a.get("body_system")))]
     if section == "confirm_list":
         ticked = a.get("confirmed_items")
         if not isinstance(ticked, list) or not all(isinstance(t, str) for t in ticked):
@@ -520,11 +525,12 @@ def write_choices(root: Path) -> Path:
     path = root / "private" / "profiles.toml"
     profiles = tomllib.loads(path.read_text(encoding="utf-8")).get("profiles", {}) if path.exists() else {}
     tokens = sorted(t for t in profiles if re.fullmatch(PROFILE, t))
-    from diagnoser.issues import active_titles
+    from diagnoser.issues import active_systems, active_titles
 
     data = {"version": VERSION, "profiles": tokens, "items": current_items(root),
             "issues": {p: v for p, v in active_titles(root).items() if p in tokens},
-            "checkin": checkin_form.choices_payload()}  # the Form's check-in labels and checkbox choices
+            "checkin": checkin_form.choices_payload({p: v for p, v in active_systems(root).items() if p in tokens}),
+            "body_systems": [s.label for s in history_form.SYSTEMS]}  # the New issue section's choices
     target = root / "inbox" / "form_choices.json"
     target.parent.mkdir(parents=True, exist_ok=True)
     atomic_write_text(target, json.dumps(data, indent=2, sort_keys=True, ensure_ascii=False) + "\n")

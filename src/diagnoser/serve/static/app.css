@@ -780,3 +780,12 @@ details.add-person { margin-top: var(--space-4); border-top: 1px solid var(--lin
   main, main.wide, main.dashboard-main { max-width: none; padding: 0; }
   section, .dash-card { box-shadow: none; break-inside: avoid; }
 }
+
+/* History and clarifying questions on the Issues page: one answer each, "No answer" by default. */
+fieldset.qa { margin: var(--space-2) 0; padding: var(--space-2) var(--space-3) var(--space-3); background: var(--surface); }
+fieldset.qa > legend { color: var(--ink); font-size: var(--text-ui); font-weight: 500; }
+fieldset.qa .term { font-weight: 400; }
+.qa-choices { display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-4); margin: var(--space-1) 0; }
+.qa-choices label { display: inline-flex; align-items: center; font-weight: 400; cursor: pointer; }
+fieldset.qa input[name^="d:"] { margin-top: var(--space-1); }
+.asks { margin: var(--space-3) 0; }

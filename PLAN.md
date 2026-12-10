@@ -391,8 +391,10 @@ A live SQLite file in a synced folder risks torn writes and conflict copies. So 
 - **`notes`**`(doc_id, page, section, text)`: narrative text, scrubbed, for search and citation.
 - **`follow_ups`**`(id, doc_id, page, text, due_by, status[open|closed|dismissed], closed_by_doc, reason)`. These are captured during M1 extraction; the owner's closures are events.
 - **Locations.** Every record table above, `record_med_mentions`, `hypothesis_evidence` and `exclusions` carry `line` and `line_end` (1-based, inclusive) beside `page`. Rows of a `text` or `tabular` document cite lines and no page, FHIR rows neither, page-based rows a page and no line, and `line_end` comes only with `line` and never below it (§6.4).
-- **`issues`**`(issue_id, profile_id, title, body_site, onset, status)`
+- **`issues`**`(issue_id, profile_id, title, body_site, body_system?, onset, status)`. `body_system` is one of a fixed list (joints and muscles, nerves and head, stomach and bowels, skin, heart and lungs, bladder and kidneys, whole body, something else; `history_form.SYSTEMS`). It picks the issue's history questions and its check-in suggestions; stiffness is asked only for joints and muscles, and an issue without one keeps the joint check-in (owner, 10 Dec 2026).
 - **`issue_checkins`**`(id, issue_id, ts, severity_0_10, character, stiffness_min, triggers, relief, function_note, treatment, source)`
+- **`issue_answers`**`(id, profile_id, issue_id, key, question, answer, detail?, answered_at, source[history|clarify], ask_id?, term?)`: the owner's latest answer to each history or clarifying question, made on the Issues page. Answers are "yes", "no", "not sure" or one of the question's listed choices, so a "no" is a recorded pertinent negative and an unanswered question stays unknown (owner, 10 Dec 2026).
+- **`clarify_questions`**`(id, profile_id, issue_id, ask_id, n, question, choices, term, asked_at, status[open|answered|declined])`: questions an agent asked through `diagnoser clarify` (§5.3).
 - **`biometrics_daily`**`(profile_id, date, source, metric, value, unit, source_file)`, with primary key `(profile_id, date, source, metric)`. A view picks the preferred source for each metric, so Garmin and Google Health aren't counted twice. The owner picks that source per metric on the page; the other source's value is kept and shown where the two differ by more than a set gap, and nothing is averaged (owner, 4 Dec 2026).
 - **Genome (Decision 10).** Structured TSV and JSON files are imported directly; Markdown and PDF reports are kept as reference documents (`source_kind=genome`).
   - `genome_findings(id, profile_id, report_doc_id, category, gene, variant, rsid?, genotype, genome_build?, clinical_significance?, interpretation, evidence_level, report_version?)`. The columns are final only after M1.0 reads the file headers.
@@ -445,6 +447,7 @@ A live SQLite file in a synced folder risks torn writes and conflict copies. So 
 **How a run works.** `/differential <issue>` runs `diagnoser context <issue>`, then any `diagnoser literature` searches, then `diagnoser record-differential`.
 1. **`context` builds the evidence bundle in code:**
    - the issue's check-in history and onset;
+   - the issue's `history`: the owner's answers (citable as `symptom` or `owner_statement`), the history questions still unanswered, and the clarifying questions waiting or set aside, which are unknown, never a no;
    - relevant labs and imaging;
    - **every active medication item, and every item that changed in the 12 months before onset**;
    - allergies, PGx phenotypes and drug links, and relevant genome findings;
@@ -458,6 +461,10 @@ A live SQLite file in a synced folder risks torn writes and conflict copies. So 
    - has a hypothesis without both "for" and "against", or any uncited evidence;
    - matches an active exclusion without new evidence.
 4. **Exclusions are checked twice:** in the prompt, and again in Python afterwards.
+5. **Clarifying questions (owner, 10 Dec 2026).** A layperson's words leave out what tells similar possibilities apart. Before writing hypotheses, the agent ranks the candidates by fit to the whole picture, not by what the records make easy to cite. When a question the owner can answer would reorder the leaders, it asks through `diagnoser clarify <issue> <file>` instead of guessing, and the run ends there.
+   - The command checks each question (whole, with a reason, no identifier, at most six, no repeat of one answered, waiting or set aside, and nothing still waiting on the issue) and writes a `clarify_proposed` event; it changes nothing else.
+   - The owner answers on the Issues page, or sets the questions aside, which the agent never asks again. Each question offers its choices plus "not sure", and shows its clinical term.
+   - The next run reads the answers in `history`.
    - Matching uses codes where possible: ICD-10, RxCUI, normalized allergen names.
    - A fuzzy match is shown as "may match something you ruled out (reason)", never dropped silently.
    - A ruled-out item comes back only as "previously ruled out, reopened because of [new evidence dated after the exclusion]".
@@ -606,10 +613,12 @@ A live SQLite file in a synced folder risks torn writes and conflict copies. So 
 
 #### 6.1 Logging from the phone (Decision 5; owner 8a, 2a)
 - **A Google Form pinned to the home screen** on each phone (Android and iOS), one Form per profile (owner, 1 Dec 2026), so each person's dropdowns list only their own titles. It works in any browser too. It has four sections:
-  - check-in: issue, severity, character, stiffness (required, in minutes; owner, 1 Dec 2026), triggers, what helped, notes;
+  - check-in: issue, severity, character, stiffness (required, in minutes; owner, 1 Dec 2026; 0 for an issue that isn't a joint or muscle one), triggers, what helped, notes. The character and trigger choices follow the body systems of the profile's active issues;
   - medication change: start, stop or dose change, with item, dose, frequency, date and reason;
-  - new issue;
+  - new issue, with which part of the body it is about and where exactly;
   - confirm current list.
+
+  The history questions and clarifying questions are answered on the page only.
 - **Dropdowns** for issue and item, plus "Other (type it)"; the Form a response came from names its profile.
   - An Apps Script trigger on a timer refreshes them from `inbox/form_choices.json`.
   - Import resolves aliases, and queues anything it can't match.

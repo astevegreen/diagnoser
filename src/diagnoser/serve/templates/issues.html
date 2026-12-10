@@ -12,8 +12,16 @@
   <span class="muted hint" id="{{ id_prefix }}-title-hint">Use a short, clear name you will recognize later.</span>
 </div>
 <div class="form-group">
-  <label for="{{ id_prefix }}-body_site">Where in your body?</label>
-  <input id="{{ id_prefix }}-body_site" name="body_site" size="18" value="{{ (i.body_site or '') if i else '' }}" placeholder="e.g., left knee, lower back" aria-describedby="{{ id_prefix }}-body_site-hint">
+  <label for="{{ id_prefix }}-body_system">Which part of the body is it about?</label>
+  <select id="{{ id_prefix }}-body_system" name="body_system" aria-describedby="{{ id_prefix }}-body_system-hint">
+    <option value="">Not picked yet</option>
+    {% for s in systems %}<option value="{{ s.key }}"{% if i and i.body_system == s.key %} selected{% endif %}>{{ s.label }}</option>{% endfor %}
+  </select>
+  <span class="muted hint" id="{{ id_prefix }}-body_system-hint">It picks the history questions and the check-in suggestions that fit the issue.</span>
+</div>
+<div class="form-group">
+  <label for="{{ id_prefix }}-body_site">Where exactly?</label>
+  <input id="{{ id_prefix }}-body_site" name="body_site" size="18" value="{{ (i.body_site or '') if i else '' }}" placeholder="e.g., left knee, upper belly, forehead" aria-describedby="{{ id_prefix }}-body_site-hint">
   <span class="muted hint" id="{{ id_prefix }}-body_site-hint">Optional side and location.</span>
 </div>
 <div class="form-group">
@@ -38,6 +46,20 @@
 {% if t.treatment %}{% set _ = parts.append("treatment: " ~ t.treatment) %}{% endif %}
 {% if t.notes %}{% set _ = parts.append(t.notes) %}{% endif %}
 {{ parts | join("; ") }}
+{%- endmacro %}
+{% macro question(q, id_prefix) -%}
+{% set cur = q.answer.answer if q.answer else '' %}
+<fieldset class="qa">
+  <legend>{{ q.question }}{% if q.term %} <span class="muted term">({{ q.term }})</span>{% endif %}</legend>
+  {% if q.why %}<p class="muted hint">Why the differential asks: {{ q.why }}</p>{% endif %}
+  <div class="qa-choices">
+    <label><input type="radio" name="a:{{ q.key }}" value=""{% if not cur %} checked{% endif %}> <span class="muted">No answer</span></label>
+    {% for c in q.choices %}<label><input type="radio" name="a:{{ q.key }}" value="{{ c }}"{% if cur == c %} checked{% endif %}> {{ c }}</label>{% endfor %}
+  </div>
+  {% if q.detail %}
+  <input id="{{ id_prefix }}-d" name="d:{{ q.key }}" size="28" value="{{ (q.answer.detail or '') if q.answer else '' }}" placeholder="{{ q.detail }} (optional)" aria-label="{{ q.question }}: {{ q.detail }}">
+  {% endif %}
+</fieldset>
 {%- endmacro %}
 {% block body %}
 <header class="page-head">
@@ -90,8 +112,37 @@
   {% set i = a.issue %}
   <details class="issue"{% if loop.first %} open{% endif %}>
     <summary><strong>{{ i.title }}</strong>{% if i.body_site %}, {{ i.body_site }}{% endif %}
-      <span class="muted">since {{ i.onset or "onset unknown" }}; {{ a.checkins }} check-in{{ '' if a.checkins == 1 else 's' }}{% if a.last %}, last {{ a.last_day }}{% if a.last.severity_0_10 is not none %} (severity {{ a.last.severity_0_10 }}){% endif %}{% endif %}</span></summary>
+      <span class="muted">since {{ i.onset or "onset unknown" }}; {{ a.checkins }} check-in{{ '' if a.checkins == 1 else 's' }}{% if a.last %}, last {{ a.last_day }}{% if a.last.severity_0_10 is not none %} (severity {{ a.last.severity_0_10 }}){% endif %}{% endif %}{% for k in a.asks if k.open %}{% if loop.first %}; <strong>questions waiting</strong>{% endif %}{% endfor %}</span></summary>
     <p class="issue-chart"><a href="/trends/{{ profile }}/issue/{{ i.issue_id }}.html" target="_blank" rel="noopener">Timeline chart</a> <span class="muted">severity, training load, medications, and markers for labs and imaging</span></p>
+    {% if not a.system %}<p class="banner warn">Pick which part of the body this is about, under <em>Edit or close</em>, to get history questions and check-in suggestions that fit it.</p>{% endif %}
+    {% for k in a.asks %}
+    <div class="asks">
+      <form method="post" action="/issues/{{ profile }}">
+        <input type="hidden" name="action" value="answer"><input type="hidden" name="issue_id" value="{{ i.issue_id }}">
+        <fieldset class="checkin"><legend>Questions from the differential{% if k.open %}: {{ k.open }} waiting{% endif %}</legend>
+          <p class="muted hint">An agent asked these to tell apart possibilities that look alike. Answer what you can; "not sure" is a fine answer, and a question you leave counts as unknown, not as a no.</p>
+          {% for q in k.questions %}{{ question(q, "ask-" ~ i.issue_id ~ "-" ~ q.n) }}{% endfor %}
+          <button type="submit">Save answers</button>
+        </fieldset>
+      </form>
+      {% if k.open %}
+      <form method="post" action="/issues/{{ profile }}" class="inline">
+        <input type="hidden" name="action" value="dismiss_ask"><input type="hidden" name="issue_id" value="{{ i.issue_id }}"><input type="hidden" name="ask_id" value="{{ k.ask_id }}">
+        <button type="submit" class="secondary">Set the unanswered ones aside</button> <span class="muted">The differential won't ask them again.</span>
+      </form>
+      {% endif %}
+    </div>
+    {% endfor %}
+    <details class="sub"{% if a.system and not a.answered %} open{% endif %}>
+      <summary>History questions: {{ a.answered }} of {{ a.history | length }} answered</summary>
+      <form method="post" action="/issues/{{ profile }}">
+        <input type="hidden" name="action" value="answer"><input type="hidden" name="issue_id" value="{{ i.issue_id }}">
+        <p class="muted hint">Answer these once; change an answer any time. They record what tells one cause from another, and what a clinician would ask. A question you leave counts as unknown, not as a no. The words in brackets are what a clinician calls it.</p>
+        <p class="banner warn">If something is new and sudden, such as chest pressure, trouble speaking, a drooping face, the worst headache of your life, or blood in vomit or stool, don't wait for this page: get urgent care now.</p>
+        {% for q in a.history %}{{ question(q, "h-" ~ i.issue_id ~ "-" ~ q.key) }}{% endfor %}
+        <button type="submit">Save answers</button>
+      </form>
+    </details>
     <form id="checkin-{{ i.issue_id }}" method="post" action="/issues/{{ profile }}">
       <input type="hidden" name="action" value="checkin"><input type="hidden" name="issue_id" value="{{ i.issue_id }}">
       <fieldset class="checkin"><legend>Log a check-in</legend>
@@ -112,44 +163,46 @@
         </div>
         <div class="form-group">
           <label for="chk-{{ i.issue_id }}-character">{{ q.character.label }}</label>
-          <input id="chk-{{ i.issue_id }}-character" name="character" size="28" placeholder="e.g., dull ache, sharp" aria-describedby="chk-{{ i.issue_id }}-character-hint">
-          <span class="muted hint" id="chk-{{ i.issue_id }}-character-hint">Describe the sensation in your own words, or tap options below (for example: dull ache, sharp, throbbing, burning).</span>
+          <input id="chk-{{ i.issue_id }}-character" name="character" size="28" placeholder="e.g., {{ a.checkin.character[:2] | join(', ') }}" aria-describedby="chk-{{ i.issue_id }}-character-hint">
+          <span class="muted hint" id="chk-{{ i.issue_id }}-character-hint">Describe it in your own words, or tap the suggestions below.</span>
           <div class="chip-row" role="group" aria-label="Common sensations">
-            {% for chip in q.character.choices %}
+            {% for chip in a.checkin.character %}
             <button type="button" class="chip" data-chip-target="chk-{{ i.issue_id }}-character" data-chip-mode="append" data-chip-value="{{ chip }}">{{ chip }}</button>
             {% endfor %}
           </div>
         </div>
         <details class="more-fields">
-        <summary>More detail <span class="muted">(optional: stiffness, triggers, what helped, treatment)</span></summary>
+        <summary>More detail <span class="muted">(optional: {% if a.checkin.stiffness %}stiffness, {% endif %}triggers, what helped, treatment)</span></summary>
+        {% if a.checkin.stiffness %}
         <div class="form-group">
           <label for="chk-{{ i.issue_id }}-stiffness">{{ q.stiffness.label }}</label>
           <input id="chk-{{ i.issue_id }}-stiffness" name="stiffness" inputmode="numeric" size="6" placeholder="e.g., 20" aria-describedby="chk-{{ i.issue_id }}-stiffness-hint">
           <span class="muted hint" id="chk-{{ i.issue_id }}-stiffness-hint">How many minutes until it loosens up? Leave blank if none.</span>
         </div>
+        {% endif %}
         <div class="form-group">
           <label for="chk-{{ i.issue_id }}-triggers">{{ q.triggers.label }}</label>
-          <input id="chk-{{ i.issue_id }}-triggers" name="triggers" size="28" placeholder="e.g., long walk, stairs, cold weather" aria-describedby="chk-{{ i.issue_id }}-triggers-hint">
+          <input id="chk-{{ i.issue_id }}-triggers" name="triggers" size="28" placeholder="e.g., {{ a.checkin.triggers[:2] | join(', ') }}" aria-describedby="chk-{{ i.issue_id }}-triggers-hint">
           <span class="muted hint" id="chk-{{ i.issue_id }}-triggers-hint">Tap common triggers below or type your own.</span>
           <div class="chip-row" role="group" aria-label="Common triggers">
-            {% for chip in q.triggers.choices %}
+            {% for chip in a.checkin.triggers %}
             <button type="button" class="chip" data-chip-target="chk-{{ i.issue_id }}-triggers" data-chip-mode="append" data-chip-value="{{ chip }}">{{ chip }}</button>
             {% endfor %}
           </div>
         </div>
         <div class="form-group">
           <label for="chk-{{ i.issue_id }}-helped">{{ q.helped.label }}</label>
-          <input id="chk-{{ i.issue_id }}-helped" name="helped" size="28" placeholder="e.g., rest, ice, stretching" aria-describedby="chk-{{ i.issue_id }}-helped-hint">
+          <input id="chk-{{ i.issue_id }}-helped" name="helped" size="28" placeholder="e.g., rest, heat, a medicine" aria-describedby="chk-{{ i.issue_id }}-helped-hint">
           <span class="muted hint" id="chk-{{ i.issue_id }}-helped-hint">Anything that eased it or gave relief.</span>
         </div>
         <div class="form-group">
           <label for="chk-{{ i.issue_id }}-function_note">{{ q.function_note.label }}</label>
-          <input id="chk-{{ i.issue_id }}-function_note" name="function_note" size="28" placeholder="e.g., climbing stairs, sleeping on that side" aria-describedby="chk-{{ i.issue_id }}-function_note-hint">
+          <input id="chk-{{ i.issue_id }}-function_note" name="function_note" size="28" placeholder="e.g., climbing stairs, sleeping, concentrating" aria-describedby="chk-{{ i.issue_id }}-function_note-hint">
           <span class="muted hint" id="chk-{{ i.issue_id }}-function_note-hint">Everyday tasks affected right now.</span>
         </div>
         <div class="form-group">
           <label for="chk-{{ i.issue_id }}-treatment">{{ q.treatment.label }}</label>
-          <input id="chk-{{ i.issue_id }}-treatment" name="treatment" size="28" placeholder="e.g., ibuprofen, brace, heat" aria-describedby="chk-{{ i.issue_id }}-treatment-hint">
+          <input id="chk-{{ i.issue_id }}-treatment" name="treatment" size="28" placeholder="e.g., a medicine, an exercise, a change in diet" aria-describedby="chk-{{ i.issue_id }}-treatment-hint">
           <span class="muted hint" id="chk-{{ i.issue_id }}-treatment-hint">Medications, exercises, or home care you tried.</span>
         </div>
         <div class="form-group">

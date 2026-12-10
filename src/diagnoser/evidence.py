@@ -19,7 +19,16 @@ model worked from the records as they are. Everything comes from the cache.
 **What the bundle holds.** Each row a hypothesis may cite has a `ref`
 (`<table>/<id>`):
 
-- `issue` and `checkins`: the issue, its onset and every check-in;
+- `issue` and `checkins`: the issue, its onset and body system, and every
+  check-in; `checkins_note` says that a field left empty wasn't recorded, which
+  is not the same as absent;
+- `history`: the owner's answers to the issue's history questions and to the
+  clarifying questions agents asked (`history_form.py`), each citable
+  (`issue_answers/<id>`); the history questions nobody answered
+  (`not_answered`), the clarifying questions still open (`open_questions`) and
+  the ones the owner set aside (`declined`), none of them citable: an
+  unanswered question is unknown, never a no. A run asks no `declined`
+  question again;
 - `labs`: for each test, the newest `LABS_PER_TEST` results and how many there
   are in all; `imaging` and `conditions`: all of them. Which labs matter to an
   issue is a medical call, so nothing is left out for relevance;
@@ -69,13 +78,20 @@ import sqlite3
 from datetime import date, timedelta
 from pathlib import Path
 
-from diagnoser import biometrics, differentials, events, genome_reports, issues, labels, medications, regimen, rowdrop, rowkey, signals
+from diagnoser import (biometrics, differentials, events, genome_reports, history_form, issues, labels, medications, regimen, rowdrop,
+                       rowkey, signals)
 from diagnoser.agent_scrub import for_agents
 from diagnoser.errors import GateRefused, UserError
 from diagnoser.scrub import MASK, Scrubber
 
-VERSION = 1
+VERSION = 2  # 2: the issue's body system, `history`, `checkins_note` (10 Dec 2026)
+SCHEMA_VERSION = "m1.4-history"  # the cache layout this bundle reads; `rebuild.SCHEMA_VERSION` must equal it
 LABS_PER_TEST = 6
+CHECKINS_NOTE = ("A check-in field left empty wasn't recorded that day; it doesn't mean the symptom was absent. "
+                 "Cite a check-in only for what it says.")
+HISTORY_NOTE = ("`answers` are the owner's own statements: an answer of \"no\" is a pertinent negative, \"not sure\" is unknown. "
+                "Every question in `not_answered`, `open_questions` and `declined` is unknown: never read it as a no. "
+                "Never ask a `declined` question again.")
 RECENT_WEEKS = 12
 DOCUMENT_KINDS = ("document_verified", rowkey.REVISED, rowdrop.KIND, "dedup_override")  # each changes which rows the cache holds
 WATCHED = tuple(dict.fromkeys((*issues.REPLAY_KINDS, *differentials.EVENT_KINDS, *DOCUMENT_KINDS)))
@@ -104,6 +120,12 @@ def check_current(conn: sqlite3.Connection, root: Path, profile_id: int, profile
 
     Compared without the order: SQLite sorts a hand-typed event's missing, empty or numeric time differently from
     `events.read`, and the mismatch would refuse for ever, whatever `rebuild` does."""
+    try:
+        layout = conn.execute("SELECT value FROM meta WHERE key = 'schema_version'").fetchone()
+    except sqlite3.Error:
+        layout = None
+    if not layout or layout[0] != SCHEMA_VERSION:
+        raise UserError("the cache was built by an older version of the app; run `uv run diagnoser rebuild` and try again")
     marks = ", ".join("?" * len(WATCHED))
     cached = [json.loads(p) for (p,) in conn.execute(
         f"SELECT payload FROM events WHERE profile_id = ? AND kind IN ({marks})", (profile_id, *WATCHED))]
@@ -267,7 +289,7 @@ def build(conn: sqlite3.Connection, root: Path, profile_id: int, profile: str, i
     scrub = for_agents(root)
     pid = (profile_id,)
     both = (profile_id, issue_id)
-    (issue,) = _rows(conn, "SELECT issue_id, title, body_site, onset, status, notes FROM issues WHERE profile_id = ? AND issue_id = ?",
+    (issue,) = _rows(conn, "SELECT issue_id, title, body_system, body_site, onset, status, notes FROM issues WHERE profile_id = ? AND issue_id = ?",
                      both, "issues", "issue_id")
     span = window(issue.get("onset"))
     start = span[0] if span else None
@@ -279,6 +301,8 @@ def build(conn: sqlite3.Connection, root: Path, profile_id: int, profile: str, i
         "checkins": _rows(conn, "SELECT id, ts, local_date, severity_0_10, character, stiffness_min, triggers, relief, function_note, treatment, notes "
                                 "FROM issue_checkins WHERE profile_id = ? AND issue_id = ? "
                                 "ORDER BY COALESCE(local_date, substr(ts, 1, 10)), ts, id", both, "issue_checkins"),
+        "checkins_note": CHECKINS_NOTE,
+        "history": _history(conn, both, issue.get("body_system")),
         "medications": items,
         "medications_from": start,
         "medications_through": span[1] if span else None,
@@ -314,6 +338,26 @@ def build(conn: sqlite3.Connection, root: Path, profile_id: int, profile: str, i
     }
     bundle = _scrubbed(bundle, scrub)
     return bundle | {"context_hash": context_hash(bundle)}
+
+
+def _history(conn: sqlite3.Connection, both: tuple[int, str], system: str | None) -> dict:
+    """The owner's answers, citable, and what is still unknown: unanswered history questions, open and declined clarifying ones."""
+    answers = _rows(conn, "SELECT id, key, question, answer, detail, term, source, answered_at FROM issue_answers "
+                          "WHERE profile_id = ? AND issue_id = ? ORDER BY answered_at, id", both, "issue_answers")
+    done = {a["key"] for a in answers}
+    asked = _rows(conn, "SELECT ask_id, n, question, choices, term, asked_at, status FROM clarify_questions "
+                        "WHERE profile_id = ? AND issue_id = ? AND status != 'answered' ORDER BY asked_at, ask_id, n", both)
+    for q in asked:
+        q["choices"] = json.loads(q["choices"])
+    s = history_form.system(system)
+    return {
+        "note": HISTORY_NOTE,
+        "body_system": s.label if s else None,
+        "answers": answers,
+        "not_answered": [{"key": q.key, "question": q.text} for q in history_form.questions_for(system) if q.key not in done],
+        "open_questions": [{k: v for k, v in q.items() if k != "status"} for q in asked if q["status"] == "open"],
+        "declined": [{k: v for k, v in q.items() if k != "status"} for q in asked if q["status"] == "declined"],
+    }
 
 
 def _scrubbed(v, scrub: Scrubber):

@@ -1,5 +1,6 @@
-"""Synthetic tracking for `serve --fixtures`: an issue with check-ins, medications, Garmin weeks, a mapped wearable's
-daily readings and an imaging study.
+"""Synthetic tracking for `serve --fixtures`: an issue with check-ins, some history answers and an agent's open
+clarifying questions, medications, Garmin weeks, a mapped wearable's daily readings and an imaging study. The
+spouse's issue has no body system, as an issue reported before body systems existed.
 
 Every value is invented, and the dates are fixed, so the demo is the same on every run. `demo_fixtures` writes
 it before the cache is built; tests use it for the timeline charts.
@@ -10,9 +11,16 @@ from __future__ import annotations
 import json
 from datetime import date, timedelta
 
-from diagnoser import events, garmin, issues, regimen, wearables
+from diagnoser import events, garmin, history_form, issues, regimen, wearables
 
 ISSUE, SPOUSE_ISSUE = "is-00000000000000a1", "is-00000000000000b1"
+ASK = "ask-00000000000000c1"
+ANSWERS = {"side": "left", "start": "gradually, over weeks or longer", "night": "no", "msk_startup": "yes", "msk_load": "yes"}
+ASKED = [
+    {"question": "Is it worst in the middle of the zindle, or where it meets the bone?", "choices": ["in the middle", "where it meets the bone", "both"],
+     "why": "tells apart trouble along the tendon from trouble where it attaches", "term": "mid-portion or insertional"},
+    {"question": "Does squeezing the zindle from both sides hurt?", "why": "a tender spot on squeezing points to the tendon itself"},
+]
 IMAGING_DOC = "d000000000000009"
 ITEM, ITEM_LONG = "it-00000000000000e1", "it-00000000000000e2"
 FIRST_MONDAY = date(2026, 8, 3)
@@ -23,7 +31,13 @@ _SEVERITY = [6, 5, 5, None, 4, 3, 4, 2, 3, 2]
 
 def _events() -> list[tuple[str, dict]]:
     out = [
-        ("pa", events.new(issues.REPORTED, "2026-08-10T16:00:00Z", issue_id=ISSUE, issue="Left zindle pain", body_site="left zindle", onset="2026-08")),
+        ("pa", events.new(issues.REPORTED, "2026-08-10T16:00:00Z", issue_id=ISSUE, issue="Left zindle pain", body_site="left zindle", onset="2026-08",
+                          body_system="msk")),
+        ("pa", events.new(issues.ANSWERED, "2026-08-10T16:05:00Z", issue_id=ISSUE, answers={
+            k: {"question": history_form.QUESTIONS[k].text, "answer": v, **({"detail": "more hill repeats"} if k == "msk_load" else {})}
+            for k, v in ANSWERS.items()})),
+        ("pa", events.new(issues.ASKED, "2026-11-20T10:00:00Z", ask_id=ASK, issue_id=ISSUE, by="agent", context_hash="0" * 64,
+                          questions=history_form.check_asked(ASKED))),
         ("pb", events.new(issues.REPORTED, "2026-08-11T16:00:00Z", issue_id=SPOUSE_ISSUE, issue="Stiff shoulder", onset="2026")),
         ("pa", events.new(regimen.ADDED, "2026-08-12T09:00:00Z", item_id=ITEM, name="Ibuprofen", item_kind="otc", ingredients=["ibuprofen"])),
         ("pa", events.new(regimen.STARTED, "2026-08-12T09:01:00Z", item_id=ITEM, date="2026-08-12", precision="day", dose_amount=200, dose_unit="mg")),
