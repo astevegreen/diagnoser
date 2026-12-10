@@ -110,7 +110,7 @@ def _number(x: object) -> bool:
 
 # ---- the table --------------------------------------------------------------------------------------------------
 # Each source below is the page the numbers were read from (Dec 2026). A note gives the numbers and context in the
-# drafter's own words, never the source's text; the owner's open questions are PLAN 9b.
+# drafter's own words, never the source's text; the owner's open questions are in docs/follow-ups.md.
 
 _ADA = {"body": "ADA", "document": "Standards of Care in Diabetes 2026, section 2: Diagnosis and Classification of Diabetes",
         "source_year": 2026, "source_url": "https://pmc.ncbi.nlm.nih.gov/articles/PMC12690183", "locator": "Table 2.1 and Table 2.2"}
@@ -146,19 +146,18 @@ _LAB = ("No US guideline or lab-standards body publishes one population interval
 _NOT_PREGNANT = "For people who aren't pregnant; the pregnancy vocabulary is empty, so the row carries no pregnancy condition."
 _LDL = ("The goal for preventing a first event at borderline or intermediate risk. The release gives lower goals at high "
         "risk (below 70) and for very high risk with ASCVD (below 55); which one applies depends on a risk category the "
-        "app doesn't hold (question 9b.1). The guideline's full text couldn't be opened for this draft, so the numbers "
+        "app doesn't hold. The guideline's full text couldn't be opened for this draft, so the numbers "
         "are the AHA release's.")
-_ATP3_NOTE = ("ATP III measures the lipid profile after a 9 to 12 hour fast. NHLBI marks ATP III as superseded by the 2013 "
-              "ACC/AHA cholesterol guideline.")
+_ATP3_NOTE = "ATP III covers adults 20 and over. NHLBI's ATP III page points to the newer 2013 ACC/AHA guideline."
 _ANEMIA = ("CDC's anemia cutoff: a value below it counts as anemia. CDC raises its cutoffs for smokers and at altitude "
            "(Table 7), which the app doesn't hold.")
-_NOT_PREGNANT_CDC = (" For women who aren't pregnant, lactating women included; CDC's values by week or trimester of "
+_NOT_PREGNANT_CDC = (" For females who aren't pregnant, lactating women included; CDC's values by week or trimester of "
                      "pregnancy are left out because the pregnancy vocabulary is empty.")
 _INFANTS = " CDC also uses this row for infants 6 to 12 months old."
 _EGFR = ("NKF: 90 or more is in the normal range; 60 to 89 may mean early kidney disease, 15 to 59 kidney disease and "
          "below 15 kidney failure. NKF notes that eGFR falls with age. The page doesn't tell the equations apart, so "
          "every eGFR code gets the same row.")
-_LIVER = "ACG (2017): the upper limits for AST and ALT vary between labs. Question 9b.2."
+_LIVER = "ACG (2017): the upper limits for AST and ALT vary between labs."
 
 
 def _row(loinc: str, slug: str, source: dict, *, kind: str, low: float | None = None, high: float | None = None,
@@ -191,28 +190,29 @@ DRAFTS: tuple[Draft, ...] = (
          note="Below the ADA's prediabetes range (5.7 to 6.4%); 6.5% or more meets the diabetes criterion. " + _NOT_PREGNANT),
     _row("2345-7", "ada-2026-fasting", _ADA, kind="decision_limit", high=100.0, high_inclusive=False, fasting=True,
          note="Fasting plasma glucose below the ADA's impaired fasting glucose range (100 to 125 mg/dL); 126 or more "
-              "meets the diabetes criterion. ADA counts as fasting no caloric intake for at least 8 hours. " + _NOT_PREGNANT),
+              "meets the diabetes criterion. ADA counts as fasting nothing with calories for at least 8 hours. " + _NOT_PREGNANT),
     # Lipids.
     _row("13457-7", "acc-aha-2026", _ACC_AHA, kind="risk_target", high=100.0, high_inclusive=False, note=_LDL),
     _row("18262-6", "acc-aha-2026", _ACC_AHA, kind="risk_target", high=100.0, high_inclusive=False, note=_LDL),
     _row("43396-1", "nhlbi-2024", _NHLBI, kind="risk_target", high=130.0, high_inclusive=False,
-         note="NHLBI's goal for a healthy lipid profile; NHLBI asks for a fast before the panel but doesn't require one, "
-              "so the row carries no fasting condition. The 2026 ACC/AHA guideline sets lower non-HDL goals with ASCVD "
-              "(below 100) and at very high risk (below 85), as ACC's 2026 summary gives them; which one applies depends "
-              "on a risk category the app doesn't hold (question 9b.1)."),
+         note="NHLBI's goal for a healthy lipid profile; NHLBI says a provider may ask for a fast before the panel, so "
+              "the row carries no fasting condition. The 2026 ACC/AHA guideline sets lower non-HDL goals with ASCVD "
+              "(below 100) and at very high risk (below 85), as ACC's Cardiology Magazine gives them (\"Getting to "
+              "Goals\", September 2026); which one applies depends on a risk category the app doesn't hold."),
     _row("2085-9", "nhlbi-2024-male", _NHLBI, kind="risk_target", low=40.0, low_inclusive=True, sex="male",
          note="NHLBI's goal for a healthy lipid profile: at least 40 mg/dL for men, 50 for women. ATP III (2001) "
               "classed below 40 as low for anyone."),
     _row("2085-9", "nhlbi-2024-female", _NHLBI, kind="risk_target", low=50.0, low_inclusive=True, sex="female",
          note="NHLBI's goal for a healthy lipid profile: at least 50 mg/dL for women, 40 for men. ATP III (2001) "
               "classed below 40 as low for anyone."),
-    _row("2093-3", "ncep-atp3-2001-fasting", _ATP3, kind="decision_limit", high=200.0, high_inclusive=False, fasting=True,
+    _row("2093-3", "ncep-atp3-2001-adult", _ATP3, kind="decision_limit", high=200.0, high_inclusive=False, age_min=20,
          locator="Step 1, classification of total cholesterol",
-         note="ATP III's desirable class; 200 to 239 is borderline high and 240 or more high. " + _ATP3_NOTE),
-    _row("2571-8", "ncep-atp3-2001-fasting", _ATP3, kind="decision_limit", high=150.0, high_inclusive=False, fasting=True,
-         locator="Step 9, classification of serum triglycerides (the fast: Step 1)",
-         note="ATP III's normal class; 150 to 199 is borderline high, 200 to 499 high and 500 or more very high. "
-              + _ATP3_NOTE),
+         note="ATP III's desirable class; 200 to 239 is borderline high and 240 or more high. ATP III takes total "
+              "cholesterol from a nonfasting sample too, so the row carries no fasting condition. " + _ATP3_NOTE),
+    _row("2571-8", "ncep-atp3-2001-adult-fasting", _ATP3, kind="decision_limit", high=150.0, high_inclusive=False,
+         age_min=20, fasting=True, locator="Step 9, classification of serum triglycerides (the fast: Step 1)",
+         note="ATP III's normal class; 150 to 199 is borderline high, 200 to 499 high and 500 or more very high, "
+              "measured after a 9 to 12 hour fast. " + _ATP3_NOTE),
     _lab("13458-5"),
     # Blood count: CDC's anemia cutoffs for hemoglobin and hematocrit; each lab's own interval for the rest.
     *_anemia("718-7", (11.0, 11.1, 11.5, 11.9, 12.5, 13.3, 13.5, 11.8, 12.0, 12.0)),
@@ -231,17 +231,17 @@ DRAFTS: tuple[Draft, ...] = (
     _row("1742-6", "acg-2017", _ACG, kind="method_dependent",
          note="ACG (2017): the upper limits for AST and ALT vary between labs. It names a healthy upper limit for ALT of "
               "29 to 33 IU/L in men and 19 to 25 IU/L in women; the row carries no numbers, as the plan sets for these "
-              "enzymes (question 9b.2)."),
+              "enzymes."),
     _row("1920-8", "acg-2017", _ACG, kind="method_dependent", note=_LIVER),
     _row("6768-6", "acg-2017", _ACG, kind="method_dependent",
-         note="ACG (2017) suggests relying on the lab's own upper limit for alkaline phosphatase. Question 9b.2."),
+         note="ACG (2017) suggests relying on the lab's own upper limit for alkaline phosphatase."),
     _lab("1975-2", _LAB + " ACG (2017) suggests relying on the lab's own upper limit for bilirubin."),
     # Thyroid.
     *(_lab(code) for code in ("3016-3", "3024-7", "3051-0", "3026-2", "3053-6")),
     # Iron.
     _lab("2498-4"),
     _lab("2500-7"),
-    _lab("2276-4", _LAB + " CDC (1998) takes 15 ng/mL (ug/L) or less as confirming iron deficiency only in women of childbearing "
+    _lab("2276-4", _LAB + " CDC (1998) takes 15 ng/mL (ug/L) or less as confirming iron deficiency in women of childbearing "
                           "age who have anemia, and in children whose anemia doesn't respond to iron; that needs a condition "
                           "the app doesn't hold, so no number is drafted."),
     _lab("2502-3", _LAB + " CDC (1998) says below 16% is often used in adults to confirm iron deficiency, alongside other "
@@ -249,8 +249,7 @@ DRAFTS: tuple[Draft, ...] = (
     # Vitamins.
     _row("62292-8", "iom-2011", _IOM, kind="decision_limit", low=20.0, low_inclusive=True, high=50.0, high_inclusive=True,
          note="IOM: 20 ng/mL (50 nmol/L) meets the needs of at least 97.5% of people and 16 ng/mL those of about half; "
-              "above 50 ng/mL (125 nmol/L) raises concern. The Endocrine Society's 2024 guideline sets no 25(OH)D "
-              "threshold and suggests against routine testing."),
+              "above 50 ng/mL (125 nmol/L) raises concern."),
     _lab("1989-3", _LAB + " IOM's 25-hydroxyvitamin D numbers are for the total of D2 and D3 (code 62292-8); this code "
                           "measures D3 alone, so no number is drafted."),
     _lab("2132-9"),
@@ -261,11 +260,10 @@ DRAFTS: tuple[Draft, ...] = (
     _lab("3084-1"),
     _lab("20448-7"),
     # Inflammation.
-    _row("30522-7", "aha-2026", _AHA_CRP, kind="risk_target", high=3.0, high_inclusive=True,
+    _row("30522-7", "aha-2026", _AHA_CRP, kind="decision_limit", high=3.0, high_inclusive=True,
          note="AHA's relative risk categories: below 1.0 lower, 1.0 to 3.0 average, above 3.0 higher; the row takes the "
               "top of the average band. The 2026 dyslipidemia guideline, as the toolkit gives it, counts 2.0 or more on "
-              "two occasions as a risk enhancer at borderline risk, and a value above 10 is repeated when stable. "
-              "Question 9b.1."),
+              "two occasions as a risk enhancer at borderline risk."),
     _lab("1988-5", _LAB + " AHA's risk categories are for high-sensitivity CRP (code 30522-7); this code is the "
                           "standard assay, so no number is drafted."),
     _lab("30341-2"),

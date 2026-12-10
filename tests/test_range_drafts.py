@@ -141,7 +141,7 @@ _SLUGS = {  # every draft's id, pinned: an id that changes is a new draft, and t
     "4548-4": ("ada-2026",), "2345-7": ("ada-2026-fasting",),
     "13457-7": ("acc-aha-2026",), "18262-6": ("acc-aha-2026",), "43396-1": ("nhlbi-2024",),
     "2085-9": ("nhlbi-2024-male", "nhlbi-2024-female"),
-    "2093-3": ("ncep-atp3-2001-fasting",), "2571-8": ("ncep-atp3-2001-fasting",),
+    "2093-3": ("ncep-atp3-2001-adult",), "2571-8": ("ncep-atp3-2001-adult-fasting",),
     "718-7": tuple(f"cdc-1998-{b}" for b in _BANDS), "4544-3": tuple(f"cdc-1998-{b}" for b in _BANDS),
     **{code: ("nkf-2026",) for code in ("98979-8", "62238-1", "33914-3", "48642-3", "48643-1")},
     "1742-6": ("acg-2017",), "1920-8": ("acg-2017",), "6768-6": ("acg-2017",),
