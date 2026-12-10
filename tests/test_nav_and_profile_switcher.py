@@ -108,6 +108,29 @@ def test_closed_screens_omit_nav_and_never_leak_profiles(fx, monkeypatch):
     assert r_500.status_code == 500 and "site-header" not in r_500.text
 
 
+def test_closed_screens_follow_the_appearance_pick(fx, monkeypatch):
+    from diagnoser.serve.app import THEME_COOKIE
+
+    _, c_real = _client(fx, mode="real")
+    c_real.cookies.clear()
+    assert '<meta name="color-scheme" content="light dark">' in c_real.get("/").text  # no pick: Windows decides
+    c_real.cookies.set(THEME_COOKIE, "dark")
+    r_403 = c_real.get("/")
+    assert r_403.status_code == 403 and '<meta name="color-scheme" content="dark">' in r_403.text
+
+    _, c_fx = _client(fx, mode="fixtures")
+    c_fx.cookies.set(THEME_COOKIE, "light")
+
+    def boom(*_a, **_kw):
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(app_module, "page_model", boom)
+    r_500 = c_fx.get("/")
+    assert r_500.status_code == 500 and '<meta name="color-scheme" content="light">' in r_500.text
+    r_quit = c_fx.post("/_quit", headers=POST)
+    assert r_quit.status_code == 200 and '<meta name="color-scheme" content="light">' in r_quit.text
+
+
 def test_profile_switch_cookie_origin_and_open_redirect_protection(fx):
     write_demo_history(fx)
     run_rebuild(fx.ctx, fx.cfg)

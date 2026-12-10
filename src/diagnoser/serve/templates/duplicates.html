@@ -4,8 +4,9 @@
 <code>{{ r.doc_id }}</code> {{ (r.source_kind or "") | replace("_", " ") }}{% if r.doc_type %}, {{ r.doc_type | replace("_", " ") }}{% endif %}: {{ r.analyte_raw }} {{ r.value_raw }} {{ r.unit_raw or "" }}
 {%- endmacro %}
 {% block body %}
-<header>
+<header class="page-head">
   <h1>Duplicates</h1>
+  <p class="page-lede">A result that several documents carry counts once. Check each group, and keep one copy of a near miss that is the same result.</p>
   {% if mode == "fixtures" %}
   <p class="banner fixtures">Synthetic fixtures: every name and number on this page is invented. No real data is open.</p>
   {% endif %}

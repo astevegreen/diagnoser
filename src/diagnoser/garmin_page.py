@@ -24,7 +24,7 @@ from datetime import date, timedelta
 from diagnoser import biometrics, trends
 from diagnoser.garmin import METRICS as GARMIN_METRICS
 from diagnoser.garmin import SOURCE, iso_week
-from diagnoser.issue_timeline import _rows, dark_axes, monday
+from diagnoser.issue_timeline import _rows, monday
 
 WEEKS_SHOWN = 26
 _COLOURS = ("#338ced", "#e76624", "#00a888")  # distinct in both themes and for colour-blind readers
@@ -178,8 +178,9 @@ def _paced(rows: list[dict]) -> list[dict | None]:
     return out
 
 
-def chart_html(conn: sqlite3.Connection, profile: str) -> str | None:
-    """The standalone chart page, or None with nothing to draw; the route gives it the policy `trends.chart_csp` computes."""
+def chart_html(conn: sqlite3.Connection, profile: str, theme: str = "") -> str | None:
+    """The standalone chart page, or None with nothing to draw; the route gives it the policy `trends.chart_csp` computes.
+    `theme` is the Appearance pick (`trends.chart_css`)."""
     import plotly.graph_objects as go
     from plotly.subplots import make_subplots
 
@@ -270,15 +271,15 @@ def chart_html(conn: sqlite3.Connection, profile: str) -> str | None:
         legend={"orientation": "h", "y": 1 + 30 / total, "yanchor": "bottom", "yref": "paper", "x": 0, "xanchor": "left"},
         paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)",
     )
-    return trends.page_html(fig, "Garmin by week", dark_axes(len(panels)))
+    return trends.page_html(fig, "Garmin by week", theme=theme, panels=len(panels))
 
 
-def measured_chart_html(conn: sqlite3.Connection, profile: str) -> str | None:
+def measured_chart_html(conn: sqlite3.Connection, profile: str, theme: str = "") -> str | None:
     """The standalone chart of the other daily measurements, one panel per metric, or None with nothing to draw.
 
     A panel each, because the units differ (kg, bpm, steps): one axis would flatten all but the largest. The
     panels share the date axis, so a change in one lines up with the others. The route gives it the policy
-    `trends.chart_csp` computes.
+    `trends.chart_csp` computes; `theme` is the Appearance pick (`trends.chart_css`).
     """
     import plotly.graph_objects as go
     from plotly.subplots import make_subplots
@@ -310,4 +311,4 @@ def measured_chart_html(conn: sqlite3.Connection, profile: str) -> str | None:
         height=total + 150, template="plotly_white", hovermode="closest", margin={"l": 60, "r": 20, "t": 110, "b": 50},
         paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)",
     )
-    return trends.page_html(fig, "Other daily measurements", dark_axes(len(series)))
+    return trends.page_html(fig, "Other daily measurements", theme=theme, panels=len(series))

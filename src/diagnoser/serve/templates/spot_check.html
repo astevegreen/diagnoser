@@ -1,8 +1,9 @@
 {% extends "base.html" %}
 {% block title %}Spot check · Diagnoser{% endblock %}
 {% block body %}
-<header>
+<header class="page-head">
   <h1>Spot check of imported health records</h1>
+  <p class="page-lede">Compare a few rows of each imported health record with its source, since these imports skip the review screen.</p>
   {% if mode == "fixtures" %}
   <p class="banner fixtures">Synthetic fixtures: every name and number on this page is invented. No real data is open.</p>
   {% endif %}

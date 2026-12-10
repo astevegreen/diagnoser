@@ -67,7 +67,7 @@ def test_the_chart_has_a_strip_with_a_bar_per_period(conn):
     from diagnoser import signals
 
     assert signals.TABLE == () and trends._BAR_SIGNAL not in html  # the owner's table is empty: nothing highlighted
-    assert ".x2tick text, .y2tick text" in html  # the strip's axes turn dark with the chart
+    assert ".x2tick text" in html and ".y2tick text" in html  # the strip's axes turn dark with the chart
     trends.chart_csp(html)  # still only its own scripts
 
 

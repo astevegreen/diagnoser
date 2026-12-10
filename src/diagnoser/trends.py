@@ -11,7 +11,8 @@ with no network), cached by the browser because its name changes with its
 content. The page's CSP allows no scripts, so the chart's route sends its own
 policy, allowing exactly the library and Plotly's one inline script by their
 hashes (`script_hashes`, which refuses a chart with any other script); the
-library's tag carries the same hash as `integrity`. When the system is dark, the chart's CSS turns the chart dark.
+library's tag carries the same hash as `integrity`. The chart's CSS takes the page's light or dark colours, as
+the owner's Appearance pick says (`chart_css`).
 
 Under the chart, a medication strip draws the profile's medication periods
 (the medication log, PLAN §5.2) that may touch the chart's days, one bar per
@@ -45,26 +46,36 @@ LOINC_PATTERN = r"\d{1,7}-\d"
 _BAR, _BAR_SIGNAL = "#7d8fa8", "#d9822b"
 _SCRIPT = re.compile(r"<script(?P<attrs>[^>]*)>(?P<body>.*?)</script>", re.S)
 
-# The chart follows the system theme with CSS alone (no script): transparent backgrounds,
-# and in dark mode the page, text and grid lines take the page's dark colours. The colours are
-# the page's own tokens (static/app.css: --canvas, --ink, --line), so a chart opened in its own
-# tab looks like the page it came from.
-CHART_CSS = """
-body { margin: 0; background: #f5f3ee; font-family: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif; }
-.xtick text, .ytick text, .x2tick text, .y2tick text, .g-xtitle text, .g-ytitle text, .g-x2title text,
-.g-y2title text, .legend text, .annotation text { fill: #565c64 !important; }
-.g-gtitle text { fill: #1b1f24 !important; }
-.gridlayer path, .zerolinelayer path { stroke: #e2ded6 !important; }
-@media (prefers-color-scheme: dark) {
-  body { background: #111214; }
-  .xtick text, .ytick text, .x2tick text, .y2tick text, .g-xtitle text, .g-ytitle text, .g-x2title text,
-  .g-y2title text, .legend text, .annotation text { fill: #a9a7a1 !important; }
-  .g-gtitle text { fill: #eceae5 !important; }
-  .gridlayer path, .zerolinelayer path { stroke: #2a2b30 !important; }
-  .legend .bg { fill: transparent !important; }
-  .modebar-btn path { fill: #8d8b86 !important; }
-}
-"""
+# The chart's colours are the page's own tokens (static/app.css: --canvas, --ink-2, --ink, --line), so a chart
+# opened in its own tab looks like the page it came from. CSS alone (no script) sets them over Plotly's own:
+# transparent backgrounds, then the page, text and grid lines in the light set, or the dark set on top.
+_FONT = '"Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif'
+_LIGHT = {"canvas": "#f5f3ee", "text": "#565c64", "title": "#1b1f24", "grid": "#e2ded6"}
+_DARK = {"canvas": "#111214", "text": "#a9a7a1", "title": "#eceae5", "grid": "#2a2b30"}
+
+
+def themed(light: str, dark: str, theme: str) -> str:
+    """The light rules, then the dark ones: always for Dark, never for Light, and for Auto (theme "") when
+    Windows is dark. `theme` is the owner's Appearance pick, as `serve.app._theme` reads it."""
+    if theme == "light":
+        return light
+    if theme == "dark":
+        return light + dark
+    return f"{light}@media (prefers-color-scheme: dark) {{ {dark} }}"
+
+
+def chart_css(theme: str = "", panels: int = 2) -> str:
+    """The chart page's CSS for `panels` stacked plots (each axis past the second is named for its number)."""
+    axes = ["", *map(str, range(2, max(panels, 2) + 1))]
+    text = ", ".join([f".{a}{n}tick text, .g-{a}{n}title text" for n in axes for a in "xy"] + [".legend text", ".annotation text"])
+
+    def colours(c: dict) -> str:
+        return (f"body {{ background: {c['canvas']}; }} {text} {{ fill: {c['text']} !important; }} "
+                f".g-gtitle text {{ fill: {c['title']} !important; }} "
+                f".gridlayer path, .zerolinelayer path {{ stroke: {c['grid']} !important; }} ")
+
+    dark = colours(_DARK) + ".legend .bg { fill: transparent !important; } .modebar-btn path { fill: #8d8b86 !important; }"
+    return f"body {{ margin: 0; font-family: {_FONT}; }} " + themed(colours(_LIGHT), dark, theme)
 
 
 @lru_cache(maxsize=1)
@@ -203,9 +214,9 @@ def _add_strip(fig, loinc: str, periods: list[dict], first: str, last: str, row:
             ), row=row, col=1)
 
 
-def chart_html(loinc: str, rows: list[sqlite3.Row], periods: list[dict] = ()) -> str:
+def chart_html(loinc: str, rows: list[sqlite3.Row], periods: list[dict] = (), theme: str = "") -> str:
     """A standalone HTML page with one Plotly chart: the values, dashed lines for the printed range, and the
-    medication strip under it when `periods` has any."""
+    medication strip under it when `periods` has any. `theme` is the Appearance pick (`chart_css`)."""
     import plotly.graph_objects as go
     from plotly.subplots import make_subplots
 
@@ -257,16 +268,18 @@ def chart_html(loinc: str, rows: list[sqlite3.Row], periods: list[dict] = ()) ->
         fig.update_xaxes(title_text="collection day", row=2, col=1)
     else:
         fig.update_layout(xaxis_title="collection day", yaxis_title=shown_unit)
-    return page_html(fig, name)
+    return page_html(fig, name, theme=theme)
 
 
-def page_html(fig, title: str, css: str = "") -> str:
-    """The figure as a standalone page: the library from this page's own route, and the dark theme by CSS alone."""
+def page_html(fig, title: str, *, theme: str = "", panels: int = 2) -> str:
+    """The figure as a standalone page: the library from this page's own route, and the page's colours for the
+    Appearance pick by CSS alone (`chart_css`)."""
     page = fig.to_html(full_html=True, include_plotlyjs=False, include_mathjax=False,
                        config={"displaylogo": False, "responsive": True}, div_id="chart")
     _, src, sri = plotly_js()
-    head = (f'<head><title>{escape(title)} · Diagnoser</title><meta name="color-scheme" content="light dark">'
-            f'<style>{CHART_CSS}{css}</style><script src="{src}" integrity="{sri}"></script>')
+    theme = theme if theme in ("light", "dark") else ""
+    head = (f'<head><title>{escape(title)} · Diagnoser</title><meta name="color-scheme" content="{theme or "light dark"}">'
+            f'<style>{chart_css(theme, panels)}</style><script src="{src}" integrity="{sri}"></script>')
     return page.replace("<head>", head, 1)
 
 

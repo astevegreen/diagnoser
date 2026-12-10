@@ -39,8 +39,9 @@ def router(state) -> APIRouter:
         return cfg.data_root if cfg is not None else None
 
     @r.get("/trends/{profile}/issue/{issue_id}.html")
-    async def issue_chart(profile: str, issue_id: str):
+    async def issue_chart(request: Request, profile: str, issue_id: str):
         from diagnoser import issue_timeline, issues, trends
+        from diagnoser.serve.app import _theme
 
         root = data_root()
         if root is None or not re.fullmatch(PROFILE, profile):
@@ -53,31 +54,32 @@ def router(state) -> APIRouter:
                 conn.close()
         if m is None:
             return PlainTextResponse("Not found.", status_code=404)
-        return _chart(lambda: issue_timeline.chart_html(m))
+        return _chart(lambda: issue_timeline.chart_html(m, theme=_theme(request)))
 
-    def _garmin_chart(profile: str, html_of) -> Response:
+    def _garmin_chart(request: Request, profile: str, html_of) -> Response:
         from diagnoser import trends
+        from diagnoser.serve.app import _theme
 
         conn = trends.open_cache(state.ctx.cache_db) if re.fullmatch(PROFILE, profile) else None
         if conn is None:
             return PlainTextResponse("Not found.", status_code=404)
         try:
-            html = html_of(conn, profile)
+            html = html_of(conn, profile, theme=_theme(request))
         finally:
             conn.close()
         return _chart(lambda: html) if html else PlainTextResponse("Not found.", status_code=404)
 
     @r.get("/trends/{profile}/garmin/weekly.html")
-    async def garmin_chart(profile: str):
+    async def garmin_chart(request: Request, profile: str):
         from diagnoser import garmin_page
 
-        return _garmin_chart(profile, garmin_page.chart_html)
+        return _garmin_chart(request, profile, garmin_page.chart_html)
 
     @r.get("/trends/{profile}/garmin/measured.html")
-    async def measured_chart(profile: str):
+    async def measured_chart(request: Request, profile: str):
         from diagnoser import garmin_page
 
-        return _garmin_chart(profile, garmin_page.measured_chart_html)
+        return _garmin_chart(request, profile, garmin_page.measured_chart_html)
 
     @r.get("/garmin")
     async def garmin(request: Request, profile: str = ""):

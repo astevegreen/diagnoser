@@ -150,6 +150,18 @@ def test_the_chart_sends_its_own_policy(gfx):
     assert r.status_code == 200 and r.headers["content-security-policy"] == trends.chart_csp(r.text) != CSP
 
 
+@pytest.mark.parametrize("path", [CHART, "/trends/pa/garmin/measured.html"])
+def test_both_charts_follow_the_appearance_pick(gfx, path):
+    from diagnoser.serve.app import THEME_COOKIE
+
+    c = _client(gfx)
+    assert '<meta name="color-scheme" content="light dark">' in c.get(path).text
+    c.cookies.set(THEME_COOKIE, "dark")
+    r = c.get(path)
+    assert r.status_code == 200 and '<meta name="color-scheme" content="dark">' in r.text and "prefers-color-scheme" not in r.text
+    assert ".x3tick text" in r.text  # the panels past the second take the dark text too
+
+
 def test_another_profile_sees_none_of_it(gfx):
     c = _client(gfx)
     assert "No Garmin data for this profile" in c.get("/garmin?profile=pb").text

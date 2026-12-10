@@ -28,9 +28,9 @@ Owner decisions and the backlog. Tick an item off, or delete it, once it is reso
 
 ### From the page design pass (9 Dec 2026, `feat/page-design-system`)
 
-- [ ] **Chart pages ignore the Appearance pick.** The Plotly pages open in their own tab and switch colours with `prefers-color-scheme` (`trends.CHART_CSS`, `issue_timeline.dark_axes`), so a page set to Dark next to a Light Windows shows a light chart. Fix: have the chart routes read `diagnoser_theme` and write the scheme into the chart page, with the CSS keyed on it as `app.css` does.
-- [ ] **Pages without the shell follow Windows only** (the closed page, error pages): they render no `nav`, so the theme meta stays `light dark`. Pass the theme to them if it ever matters.
-- [ ] **One-line intros on the remaining pages.** Inventory, Duplicates, Spot-check, Phone queue, Share check and the two maps have the shared styling but no `.page-lede`; add one when a page is next touched (`docs/design-system.md` §7).
+- [x] **Chart pages ignore the Appearance pick.** Built in `fix/theme-everywhere`: every chart route reads `diagnoser_theme` and writes it into the chart's `<meta name="color-scheme">`; `trends.chart_css` (which replaces `CHART_CSS` and `issue_timeline.dark_axes`) gives the dark set always for Dark, never for Light, and under `prefers-color-scheme` for Auto. Before: the Plotly pages switched with `prefers-color-scheme` alone, so a page set to Dark next to a Light Windows showed a light chart.
+- [x] **Pages without the shell follow Windows only** (the closed page, error pages). Built in `fix/theme-everywhere`: `_closed` passes the pick to the sign-in, error and Stopped pages.
+- [x] **One-line intros on the remaining pages.** Built in `fix/theme-everywhere`: Inventory, Duplicates, Spot-check, Phone queue, Share check and the two maps open with a `.page-lede` (`docs/design-system.md` §7), and `tests/test_visual_design.py` checks every nav page has one.
 
 ### From the 1 Dec 2026 overnight run
 
