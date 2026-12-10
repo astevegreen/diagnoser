@@ -7,7 +7,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from diagnoser import events, issue_timeline, issues, trends
-from diagnoser.fixtures_tracking import IMAGING_DOC, ISSUE, SPOUSE_ISSUE, write_demo_tracking
+from diagnoser.fixtures_tracking import ASK, IMAGING_DOC, ISSUE, SPOUSE_ISSUE, write_demo_tracking
 from diagnoser.rebuild import run_rebuild
 from diagnoser.serve.app import CSP, SCRIPT_CSP, ServeState, create_app
 
@@ -210,3 +210,44 @@ def test_timeline_uses_local_date_when_different_from_utc(tfx):
     assert issue_timeline._at(c) == "2026-03-01"
     first, last = issue_timeline.window({"onset": None, "status": "active"}, [c], [], "2026-03-02")
     assert (first, last) == ("2025-03-01", "2026-03-02")
+
+
+# ---- history answers ----------------------------------------------------------------------
+
+
+def test_history_answers_are_one_marker_per_save_in_the_pages_order(tfx):
+    [save] = _model(tfx)["answers"]
+    assert save["ts"] == "2026-08-10T16:05:00Z"
+    assert [(a["label"], a["answer"]) for a in save["answers"]] == [
+        ("laterality", "left"), ("mode of onset", "gradually, over weeks or longer"), ("nocturnal symptoms", "no"),
+        ("start-up pain", "yes"), ("change in load", "yes")]
+    html = issue_timeline.chart_html(_model(tfx))
+    for text in ("history answers", "5 history answers", "nocturnal symptoms: no", "change in load: yes (more hill repeats)"):
+        assert text in html, text
+
+
+def test_a_changed_answer_moves_to_its_save_and_not_sure_is_listed(tfx):
+    _add(tfx, issues.ANSWERED, "2026-11-01T09:00:00Z", issue_id=ISSUE,
+         answers={"night": {"question": "Does it wake you at night?", "answer": "not sure"}})
+    first, second = _model(tfx)["answers"]
+    assert "night" not in {a["key"] for a in first["answers"]} and len(first["answers"]) == 4
+    assert [(a["key"], a["answer"]) for a in second["answers"]] == [("night", "not sure")]
+    assert "nocturnal symptoms: not sure" in issue_timeline.chart_html(_model(tfx))
+
+
+def test_clarifying_answers_and_another_systems_questions_are_left_out(tfx):
+    _add(tfx, issues.ANSWERED, "2026-11-21T09:00:00Z", issue_id=ISSUE, answers={
+        f"{ASK}/1": {"answer": "both"},  # an agent's clarifying question
+        "skin_itch": {"question": "Is it itchy?", "answer": "yes"},  # a question the joint system doesn't ask
+    })
+    book = issues.load(tfx.data_root, "pa")
+    assert {f"{ASK}/1", "skin_itch"} <= set(book.answers[("pa", ISSUE)])  # both were taken, then left off the chart
+    assert len(_model(tfx)["answers"]) == 1
+
+
+def test_a_hostile_detail_stays_inert(tfx):
+    hostile = '<a href="https://example.invalid/">x</a>'
+    _add(tfx, issues.ANSWERED, "2026-11-01T09:00:00Z", issue_id=ISSUE,
+         answers={"spread": {"question": "Does it spread?", "answer": "yes", "detail": hostile}})
+    html = issue_timeline.chart_html(_model(tfx))
+    assert hostile not in html and len(trends.script_hashes(html)) == 2

@@ -304,6 +304,24 @@ def questions_for(key: str | None) -> tuple[Question, ...]:
     return tuple(q for q in COMMON if q.key not in s.skip) + s.questions
 
 
+def answered(key: str | None, answers: dict[str, dict]) -> list[dict]:
+    """The issue's answered history questions in the order the page asks them (`questions_for` its body system `key`).
+
+    `answers` maps a question key to its answer's record (`issues.Book.answers`, or `issue_answers` rows by key), each
+    with `question`, `answer`, `detail` and `term`. Each entry is `{"key", "label", "answer", "detail", "yes_no"}`:
+    `label` is the question's clinical term, or the question as it was shown when it has none, and `yes_no` says its
+    choices are yes, no and not sure. An answer to a question the body system no longer asks is left out, as the page
+    leaves it out; so are the clarifying questions an agent asked."""
+    out = []
+    for q in questions_for(key):
+        a = answers.get(q.key)
+        if not a or not a.get("answer"):
+            continue
+        out.append({"key": q.key, "label": a.get("term") or q.term or a.get("question") or q.text, "answer": a["answer"],
+                    "detail": a.get("detail") or None, "yes_no": q.choices == YES_NO})
+    return out
+
+
 def key_of_label(label) -> str | None:
     """The body system a phone answer names by its label; None for anything else."""
     s = BY_LABEL.get(" ".join(str(label or "").split()).casefold())
