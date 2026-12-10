@@ -256,6 +256,41 @@
         <button type="submit" class="secondary">Add</button>
       </form>
     </details>
+    {% set L = a.labs %}
+    <details class="sub">
+      <summary>Labs a differential sees: {% if L.scope == "picked" %}{{ L.picked }} test{{ '' if L.picked == 1 else 's' }} you picked{% else %}every test{% endif %}, the newest {{ L.per_test }} result{{ '' if L.per_test == 1 else 's' }} of each</summary>
+      <form method="post" action="/issues/{{ profile }}">
+        <input type="hidden" name="action" value="labs"><input type="hidden" name="issue_id" value="{{ i.issue_id }}">
+        <fieldset class="qa">
+          <legend>Which tests count for this issue?</legend>
+          <div class="qa-choices">
+            <label><input type="radio" name="labs_scope" value="every"{% if L.scope != "picked" %} checked{% endif %}> Every test</label>
+            <label><input type="radio" name="labs_scope" value="picked"{% if L.scope == "picked" %} checked{% endif %}> Only the tests I tick below</label>
+          </div>
+          <p class="muted hint">Every test is the wider look: keep it when you're unsure. Tick tests when a clinician's guidance, or what you know, says which results matter for this issue and which can be left out. The differential is told which you chose.</p>
+        </fieldset>
+        <div class="form-group">
+          <label for="labs-{{ i.issue_id }}-per_test">How many of each test's newest results?</label>
+          <input type="number" id="labs-{{ i.issue_id }}-per_test" name="labs_per_test" min="1" max="{{ labs_max }}" step="1" inputmode="numeric" size="6" value="{{ L.per_test }}" required aria-describedby="labs-{{ i.issue_id }}-per_test-hint">
+          <span class="muted hint" id="labs-{{ i.issue_id }}-per_test-hint">{{ labs_default }} unless you change it; up to {{ labs_max }}. More shows a longer stretch of each test's history.</span>
+        </div>
+        {% if L.rows or L.missing %}
+        <fieldset class="qa">
+          <legend>Tests in your records</legend>
+          <p class="muted hint">The ticks count only with "Only the tests I tick below".</p>
+          <div class="qa-choices">
+            {% for t in L.rows %}<label><input type="checkbox" name="tests" value="{{ t.key }}"{% if t.ticked %} checked{% endif %}> <span>{{ t.name }}{% if t.code %} <span class="muted">{{ t.code }}</span>{% endif %} <span class="muted">({{ t.results }} result{{ '' if t.results == 1 else 's' }}, last {{ t.last or "undated" }})</span></span></label>{% endfor %}
+            {% for k in L.missing %}<label><input type="checkbox" name="tests" value="{{ k }}" checked> <span>{{ k }} <span class="muted">(no results in the database now)</span></span></label>{% endfor %}
+          </div>
+        </fieldset>
+        {% elif lab_tests_read %}
+        <p class="muted">No lab results in your records yet, so there is nothing to tick.</p>
+        {% else %}
+        <p class="muted">The database isn't built yet, so the tests can't be listed. Click Update database on Setup, then come back.</p>
+        {% endif %}
+        <button type="submit" class="secondary">Save</button>
+      </form>
+    </details>
     {% if a.timeline %}
     <table>
       <thead><tr><th>When</th><th>What</th></tr></thead>

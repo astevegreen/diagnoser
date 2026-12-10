@@ -27,6 +27,11 @@ shows at once, before the next `rebuild`.
 - **`clarify_questions`** `(id, profile_id, issue_id, ask_id, n, question, choices, term,
   asked_at, status)`: each question an agent asked, `open`, `answered`, or `declined` (its
   ask was dismissed before it was answered).
+- **`issue_labs`** `(profile_id, issue_id, scope, per_test, tests, chosen_at)`: which labs the
+  issue's differential sees (owner, 10 Dec 2026), the latest choice. `scope` is `every` (every
+  test) or `picked` (only `tests`, a JSON list of test keys as `evidence.lab_tests` names them,
+  casefolded); `per_test` is how many of each test's newest results. An issue without a row
+  sees every test, the newest `LABS_PER_TEST` of each.
 
 An issue is known by `(profile_id, issue_id)`: an event under one profile never
 reaches, renames, closes or acknowledges anything of the other profile's, even
@@ -48,6 +53,8 @@ The event kinds, each under `events/<profile>/`:
   `{"n", "question", "choices", "why", "term"}` (`history_form.check_asked`). It changes
   nothing but what the page asks;
 - `clarify_dismissed`: `ask_id`: the owner sets that ask's unanswered questions aside;
+- `issue_labs_chosen`: `issue_id`, `scope` (`every` or `picked`), `per_test` (1 to `LABS_PER_TEST_MAX`), and for
+  `picked` `tests`, the keys of the tests the owner ticked (at least one); it replaces the issue's earlier choice;
 - `issue_closed`, `issue_reopened`: `issue_id`, `reason`;
 - `checkin_logged`: `issue_id`, or `issue` (a title, as the phone names it), then
   `severity` (0-10), `character`, `stiffness`, `triggers`, `helped`, `function_note`,
@@ -101,15 +108,20 @@ REPORTED, UPDATED, CLOSED, REOPENED, CHECKIN, CHECKIN_ATTACHED, CHECKIN_RETRACTE
 )
 CHECKIN_RESTORED = "checkin_restored"
 ANSWERED, ASKED, ASK_DISMISSED = "issue_answered", "clarify_proposed", "clarify_dismissed"
+LABS_CHOSEN = "issue_labs_chosen"
 ISSUE_KINDS = (REPORTED, UPDATED, CLOSED, REOPENED, CHECKIN, CHECKIN_ATTACHED, CHECKIN_RETRACTED, CHECKIN_RESTORED,
-               ANSWERED, ASKED, ASK_DISMISSED)
+               ANSWERED, ASKED, ASK_DISMISSED, LABS_CHOSEN)
 ANSWER_SOURCES = ("history", "clarify")
 QUESTION_STATUSES = ("open", "answered", "declined")
 # Everything the replay reads: the issues, the medication log (the red flags' context and triggers), the acknowledgements.
 REPLAY_KINDS = (*ISSUE_KINDS, *regimen.EVENT_KINDS, redflags.ACK)
 REGIMEN_TRIGGERS = (regimen.STARTED, regimen.CHANGED, regimen.STOPPED)
 COUNTS = ("issues", "issue_checkins", "issue_checkins_unmatched", "issue_events_skipped", "red_flag_hits", "issue_answers",
-          "clarify_questions")
+          "clarify_questions", "issue_lab_choices")
+LAB_SCOPES = ("every", "picked")
+LABS_PER_TEST = 6  # how many of each test's newest results a differential sees when the owner hasn't chosen
+LABS_PER_TEST_MAX = 100
+LAB_TESTS_MAX = 500  # tests in one pick
 
 _ISSUE_ID = re.compile(r"is-[0-9a-f]{8,32}")
 _EVENT_ID = re.compile(r"ev-([0-9a-f]{8,32})")
@@ -160,6 +172,15 @@ CREATE TABLE clarify_questions (
     term TEXT,
     asked_at TEXT NOT NULL,
     status TEXT NOT NULL CHECK (status IN ({", ".join(f"'{s}'" for s in QUESTION_STATUSES)}))
+);
+CREATE TABLE issue_labs (
+    profile_id INTEGER REFERENCES profiles(profile_id),
+    issue_id TEXT NOT NULL,
+    scope TEXT NOT NULL CHECK (scope IN ({", ".join(f"'{s}'" for s in LAB_SCOPES)})),
+    per_test INTEGER NOT NULL CHECK (per_test BETWEEN 1 AND {LABS_PER_TEST_MAX}),
+    tests TEXT,
+    chosen_at TEXT NOT NULL,
+    PRIMARY KEY (profile_id, issue_id)
 );
 CREATE TABLE issue_checkins (
     id INTEGER PRIMARY KEY,
@@ -279,6 +300,34 @@ def _fold(title: str) -> str:
     return title.casefold()
 
 
+def lab_key(value: str) -> str:
+    """A test's key as a pick stores it and `evidence` matches it: spaces collapsed, casefolded (`signals.fold`)."""
+    return " ".join(value.split()).casefold()
+
+
+def _lab_choice(ev: dict) -> dict:
+    """The choice an `issue_labs_chosen` event holds: `scope`, `per_test`, and `tests` (a sorted list for `picked`, else None)."""
+    scope = ev.get("scope")
+    if scope not in LAB_SCOPES:
+        raise Skip("the lab choice is neither every test nor picked tests")
+    per_test = _number(ev, "per_test", (1, LABS_PER_TEST_MAX))
+    if not isinstance(per_test, int):
+        raise Skip("the number of results per test isn't a whole number in range")
+    raw = ev.get("tests")
+    if scope == "every":
+        if raw not in (None, []):
+            raise Skip("a choice of every test names no tests")
+        return {"scope": scope, "per_test": per_test, "tests": None}
+    if not isinstance(raw, list) or not 1 <= len(raw) <= LAB_TESTS_MAX:
+        raise Skip(f"a pick names 1 to {LAB_TESTS_MAX} tests")
+    tests = set()
+    for t in raw:
+        if not isinstance(t, str) or not lab_key(t) or len(t) > TEXT_MAX:
+            raise Skip("a picked test isn't a test's name")
+        tests.add(lab_key(t))
+    return {"scope": scope, "per_test": per_test, "tests": sorted(tests)}
+
+
 # ---- the replay -----------------------------------------------------------------------
 
 
@@ -300,6 +349,7 @@ class Book:
         self.retracted: dict[tuple[object, str], tuple[dict, tuple[object, str] | None, list[dict]]] = {}
         self.answers: dict[tuple[object, str], dict[str, dict]] = {}  # (profile, issue_id) -> question key -> the latest answer
         self.asks: dict[tuple[object, str], dict] = {}  # (profile, ask_id) -> an agent's clarifying questions
+        self.labs: dict[tuple[object, str], dict] = {}  # (profile, issue_id) -> the owner's latest choice of labs for a differential
         self.rules = rules
         self._pos = 0
 
@@ -500,6 +550,9 @@ class Book:
             if ask is None or ask["dismissed"]:
                 raise Skip("that ask isn't open on this profile")
             ask["dismissed"] = str(ev.get("ts") or "")
+        elif kind == LABS_CHOSEN:
+            issue = self._issue(profile, ev)
+            self.labs[(profile, issue["issue_id"])] = _lab_choice(ev) | {"chosen_at": str(ev.get("ts") or "")}
         else:
             raise Skip("not an issue event")
 
@@ -671,6 +724,10 @@ def apply(conn: sqlite3.Connection) -> dict[str, int]:
         conn.execute("INSERT INTO clarify_questions VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                      (n, profile, r["issue_id"], r["ask_id"], r["n"], r["question"], json.dumps(r["choices"], ensure_ascii=False),
                       r.get("term"), r["asked_at"], r["status"]))
+    for (profile, issue_id), c in sorted(book.labs.items(), key=lambda kv: (str(kv[0][0]), kv[0][1])):
+        conn.execute("INSERT INTO issue_labs VALUES (?, ?, ?, ?, ?, ?)",
+                     (profile, issue_id, c["scope"], c["per_test"], None if c["tests"] is None else json.dumps(c["tests"], ensure_ascii=False),
+                      c["chosen_at"]))
     checkins = book.ordered_checkins()
     cols = ", ".join("profile_id" if k == "profile" else k for k in _CHECKIN_COLS)
     for n, c in enumerate(checkins, 1):
@@ -688,7 +745,7 @@ def apply(conn: sqlite3.Connection) -> dict[str, int]:
         )
     return {"issues": len(book.issues), "issue_checkins": len(checkins), "issue_checkins_unmatched": len(book.unmatched),
             "issue_events_skipped": book.skipped, "red_flag_hits": len(book.hits), "issue_answers": len(answers),
-            "clarify_questions": len(asked)}
+            "clarify_questions": len(asked), "issue_lab_choices": len(book.labs)}
 
 
 # ---- the page (owner-only, PLAN §4.5) ------------------------------------------------
@@ -779,6 +836,38 @@ def _answers(root: Path, book: Book, profile, issue: dict, form: dict) -> dict:
     return changed
 
 
+def _form_labs(form: dict, book: Book, profile, issue: dict, cache_db: Path | None) -> dict:
+    """The lab choice a post makes. Ticks count only with `picked`; each must be one of the profile's tests in the cache
+    (`evidence.lab_tests`) or one the issue's choice already holds."""
+    from diagnoser import evidence
+
+    scope = str(form.get("labs_scope") or "")
+    if scope not in LAB_SCOPES:
+        raise UserError("choose every test, or only the tests you tick")
+    per_test = _form_int(form, "labs_per_test", "number of results per test", (1, LABS_PER_TEST_MAX))
+    if per_test is None:
+        raise UserError("give how many of each test's newest results the differential sees")
+    if scope == "every":
+        return {"scope": scope, "per_test": per_test, "tests": None}
+    ticked = form.get("tests") or []
+    keys = {lab_key(t) for t in ([ticked] if isinstance(ticked, str) else ticked) if isinstance(t, str) and t.strip()}
+    if not keys:
+        raise UserError("tick at least one test, or choose every test")
+    known = {t["key"] for t in evidence.cached_lab_tests(cache_db, profile) or []}
+    known |= set((book.labs.get((profile, issue["issue_id"])) or {}).get("tests") or ())
+    if keys - known:
+        raise UserError("a ticked test isn't one of this profile's tests; reload the page")
+    return {"scope": scope, "per_test": per_test, "tests": sorted(keys)}
+
+
+def labs_of(book: Book, profile, issue_id: str) -> dict:
+    """The issue's choice of labs for a differential: `scope`, `per_test`, `tests`, and `set` (whether the owner chose)."""
+    c = book.labs.get((profile, issue_id))
+    if c is None:
+        return {"scope": "every", "per_test": LABS_PER_TEST, "tests": None, "set": False}
+    return {"scope": c["scope"], "per_test": c["per_test"], "tests": c["tests"], "set": True}
+
+
 def _checkin_day(form: dict, today: date | None = None) -> str:
     """The day a check-in is about: today, or a day the owner picked within the last `BACKDATE_DAYS`."""
     today = today or date.today()
@@ -808,8 +897,9 @@ def _write(root: Path, book: Book, profile: str, machine: str, out: list[dict], 
     out.append(ev)
 
 
-def act(root: Path, profile: str, form: dict, machine: str, written: list[dict] | None = None) -> str:
-    """Apply one form post; returns the message key, and puts the event written in `written`. Raises UserError with a reason the page shows."""
+def act(root: Path, profile: str, form: dict, machine: str, written: list[dict] | None = None, cache_db: Path | None = None) -> str:
+    """Apply one form post; returns the message key, and puts the event written in `written`. Raises UserError with a reason the page shows.
+    `cache_db` is where a lab pick's ticks are checked against the profile's tests; `tests` in `form` is the list of ticks."""
     out: list[dict] = written if written is not None else []
     book = load(root, profile)
     action = form.get("action")
@@ -845,7 +935,13 @@ def act(root: Path, profile: str, form: dict, machine: str, written: list[dict] 
     if issue is None:
         raise UserError("that issue isn't on this profile's list"
                         if action in ("update", "close", "reopen", "checkin", "attach_checkin", "add_papers", "remove_paper", "answer",
-                                      "dismiss_ask") else "unknown action")
+                                      "dismiss_ask", "labs") else "unknown action")
+    if action == "labs":
+        choice = _form_labs(form, book, profile, issue, cache_db)
+        if choice == {k: v for k, v in labs_of(book, profile, issue_id).items() if k != "set"}:
+            return "unchanged"
+        _write(root, book, profile, machine, out, events.new(LABS_CHOSEN, issue_id=issue_id, **choice))
+        return "labs_chosen"
     if action == "answer":
         changed = _answers(root, book, profile, issue, form)
         if not changed:
@@ -915,10 +1011,21 @@ def _timeline(book: Book, issue_id: str) -> list[dict]:
     return rows[:TIMELINE_SHOWN]
 
 
-def page_model(root: Path, profile: str) -> dict:
-    from diagnoser import literature
+def _labs_model(choice: dict, tests: list[dict] | None) -> dict:
+    """The issue's lab choice for the page: the choice, the tick list (`rows`, each `ticked` when the pick names it), the
+    picked keys no test in the cache answers to now (`missing`), and how many tests are picked."""
+    picked = set(choice["tests"] or ())
+    rows = [t | {"ticked": bool(picked & t["names"]), "code": t["test"] if t["key"] != lab_key(t["name"]) else None} for t in tests or []]
+    found = set().union(*(t["names"] for t in tests)) if tests else set()
+    missing = sorted(picked - found)
+    return choice | {"rows": rows, "missing": missing, "picked": sum(1 for r in rows if r["ticked"]) + len(missing)}
+
+
+def page_model(root: Path, profile: str, cache_db: Path | None = None) -> dict:
+    from diagnoser import evidence, literature
 
     book = load(root, profile)
+    tests = evidence.cached_lab_tests(cache_db, profile)  # the tick list for a lab pick: the profile's tests as the cache names them
     papers = literature.owner_papers(root, profile)
     mine = [i for i in book.issues.values() if i["profile"] == profile]
     mine.sort(key=lambda i: (i["title"].casefold(), i["issue_id"]))
@@ -940,7 +1047,8 @@ def page_model(root: Path, profile: str) -> dict:
                "chips": {f: checkin_form.with_own_words(own[f], getattr(checkin, f)) for f in checkin_form.WORD_FIELDS},
                "history": history, "answered": sum(1 for q in history if q["answer"]),
                "crisis": history_form.crisis_for(i["body_system"], book.answers.get((profile, i["issue_id"]), {})),
-               "asks": [{"ask_id": k, "questions": v, "open": sum(1 for q in v if not q["answer"])} for k, v in asks.items()]}
+               "asks": [{"ask_id": k, "questions": v, "open": sum(1 for q in v if not q["answer"])} for k, v in asks.items()],
+               "labs": _labs_model(labs_of(book, profile, i["issue_id"]), tests)}
         (out_active if i["status"] == "active" else out_closed).append(row)
     unmatched: dict[str, dict] = {}
     for c in book.unmatched:
@@ -957,7 +1065,8 @@ def page_model(root: Path, profile: str) -> dict:
             "flags": flags, "skipped": book.skipped, "severity": SEVERITY,
             "today": date.today().isoformat(), "backdate_min": date.fromordinal(date.today().toordinal() - BACKDATE_DAYS).isoformat(),
             "q": checkin_form.BY_KEY,  # the check-in's labels, shared with the phone Form; each issue's chips: its words, then its system's
-            "systems": history_form.SYSTEMS, "not_sure": history_form.NOT_SURE}
+            "systems": history_form.SYSTEMS, "not_sure": history_form.NOT_SURE,
+            "lab_tests_read": tests is not None, "labs_default": LABS_PER_TEST, "labs_max": LABS_PER_TEST_MAX}
 
 
 def active_titles(root: Path) -> dict[str, list[str]]:
