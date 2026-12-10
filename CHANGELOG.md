@@ -5,6 +5,7 @@ All notable changes to Diagnoser are listed here, in the style of [Keep a Change
 ## [Unreleased]
 
 - Agents see the Genome reports beyond the PGx card: `context` lists their findings with citable refs (curated columns, values as written), and `query` reads every row.
+- Check-ins offer the person's own words first: the Issues page's character and trigger chips start with the words already used for that issue, and the phone Form's choices with the profile's most used words (any holding an identifier left out), then the body system's suggestions.
 
 ## [0.9.0] - 2026-12-09
 

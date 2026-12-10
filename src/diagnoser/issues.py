@@ -84,6 +84,7 @@ import json
 import re
 import secrets
 import sqlite3
+from collections.abc import Callable
 from datetime import date
 from pathlib import Path
 
@@ -931,9 +932,12 @@ def page_model(root: Path, profile: str) -> dict:
         for q in shown:
             if q["source"] == "clarify":
                 asks.setdefault(q["ask_id"], []).append(q)
+        checkin = history_form.checkin_system(i["body_system"])
+        own = {f: checkin_form.past_words(cs, f) for f in checkin_form.WORD_FIELDS}  # the words this issue's check-ins used
         row = {"issue": i, "checkins": len(cs), "last": cs[-1] if cs else None, "last_day": day_of(cs[-1]) if cs else None,
                "timeline": _timeline(book, i["issue_id"]), "papers": papers.get(i["issue_id"], []),
-               "system": history_form.system(i["body_system"]), "checkin": history_form.checkin_system(i["body_system"]),
+               "system": history_form.system(i["body_system"]), "checkin": checkin, "own_words": own,
+               "chips": {f: checkin_form.with_own_words(own[f], getattr(checkin, f)) for f in checkin_form.WORD_FIELDS},
                "history": history, "answered": sum(1 for q in history if q["answer"]),
                "crisis": history_form.crisis_for(i["body_system"], book.answers.get((profile, i["issue_id"]), {})),
                "asks": [{"ask_id": k, "questions": v, "open": sum(1 for q in v if not q["answer"])} for k, v in asks.items()]}
@@ -952,7 +956,7 @@ def page_model(root: Path, profile: str) -> dict:
             "unnamed": [c for c in book.unmatched if not c["name"]],
             "flags": flags, "skipped": book.skipped, "severity": SEVERITY,
             "today": date.today().isoformat(), "backdate_min": date.fromordinal(date.today().toordinal() - BACKDATE_DAYS).isoformat(),
-            "q": checkin_form.BY_KEY,  # the check-in's labels, shared with the phone Form; each issue's chips are its body system's
+            "q": checkin_form.BY_KEY,  # the check-in's labels, shared with the phone Form; each issue's chips: its words, then its system's
             "systems": history_form.SYSTEMS, "not_sure": history_form.NOT_SURE}
 
 
@@ -974,3 +978,15 @@ def active_systems(root: Path) -> dict[str, list[str | None]]:
         if i["status"] == "active":
             out.setdefault(str(i["profile"]), set()).add(i["body_system"])
     return {p: sorted(v, key=lambda k: k or "") for p, v in sorted(out.items())}
+
+
+def active_words(root: Path, keep: Callable[[str], bool] | None = None) -> dict[str, dict[str, list[str]]]:
+    """Each profile's own check-in words across its active issues (`checkin_form.past_words`, `keep` screening each),
+    for the phone Form's check-in choices: profile -> question -> words. A closed issue's words aren't offered."""
+    book = replay(events.read(root, ISSUE_KINDS))
+    active = {(str(i["profile"]), i["issue_id"]) for i in book.issues.values() if i["status"] == "active"}
+    by: dict[str, list[dict]] = {}
+    for c in book.ordered_checkins():
+        if (str(c.get("profile")), c["issue_id"]) in active:
+            by.setdefault(str(c["profile"]), []).append(c)
+    return {p: {f: checkin_form.past_words(cs, f, keep=keep) for f in checkin_form.WORD_FIELDS} for p, cs in sorted(by.items())}
