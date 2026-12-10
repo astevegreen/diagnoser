@@ -12,7 +12,9 @@ Panels that share one time axis, each drawn only when it has something:
   issue's history answers, at the time it was saved, listing the answers from
   that save still current (an answer changed later moves to that later save)
   under their clinical terms, "not sure" included, as the Issues page asks
-  them (`history_form.answered`);
+  them (`history_form.answered`). A save sits at its UTC minute: answers store
+  no local day, so an evening save west of UTC can sit a day after a check-in
+  logged at the same moment;
 - **medications**: the strip the lab charts have (`trends._add_strip`).
 
 The window starts 12 months before the onset (its earliest day) or the first

@@ -570,7 +570,7 @@ A live SQLite file in a synced folder risks torn writes and conflict copies. So 
 
 **M4: the doctor brief (b).**
 - **Contents:**
-  - active issues and their trajectory, each with its history answers under their clinical terms: a "no" is a pertinent negative, and "not sure" is left out (10 Dec 2026);
+  - active issues and their trajectory, each with its history answers under their clinical terms: a "no" is a pertinent negative; "not sure" is left out as built on 10 Dec 2026, which is the owner's call (docs/follow-ups.md);
   - abnormal or drifting labs (a simple band around the person's own baseline);
   - the reconciled medication and supplement list;
   - allergies and test-confirmed negatives (owner, 13a);

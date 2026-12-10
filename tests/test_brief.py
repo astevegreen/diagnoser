@@ -522,6 +522,9 @@ def _stuff(fx):
                            "due_by": f"2026-0{1 + i % 9}-01"} for i in range(brief.LIMITS["open_loops"] + 4)])
 
 
+LONG_DETAIL = ("a synthetic detail the owner typed " * 10)[:issues.TEXT_MAX]  # the longest the Issues page takes
+
+
 def _later_tables(fx, n=1):
     """Rows in the issue and `exclusions` tables, added to the built cache with `n` rows each."""
     import sqlite3
@@ -544,7 +547,7 @@ def _later_tables(fx, n=1):
             "INSERT INTO issue_answers (profile_id, issue_id, key, question, answer, detail, answered_at, source, term) "
             "VALUES (1, ?, ?, ?, ?, ?, '2025-01-11T09:00:00Z', 'history', ?)",
             [(f"is-{i}", q.key, q.text, "yes" if q.choices == history_form.YES_NO else q.choices[0],
-              "a synthetic detail the owner typed, long enough to wrap" if q.detail else None, q.term) for q in history_form.COMMON])
+              LONG_DETAIL if q.detail else None, q.term) for q in history_form.COMMON])
     conn.execute("INSERT INTO issues (issue_id, profile_id, title, onset, status, source) VALUES ('is-x', 1, 'Closed one', '2020-01-01', 'closed', 'page')")
     conn.execute("INSERT INTO exclusions (excl_id, profile_id, issue_id, scope, match_label, reason, basis, stated_at, active) "
                  "VALUES ('ex-x', 1, 'is-0', 'condition', 'Issue-only', 'Synthetic reason', 'test_result', '2025-02-01', 1)")
@@ -610,6 +613,18 @@ def test_a_cache_without_answers_prints_its_issues_without_a_history(bfx):
     conn.close()
     s = _assemble(bfx)["sections"]["issues"]
     assert [r["title"] for r in s["rows"]] == ["Sore zindle"] and "History:" not in brief.render_html(_assemble(bfx))
+
+
+def test_a_cache_without_body_systems_reads_the_common_questions(bfx):
+    import sqlite3
+
+    _history(bfx)
+    conn = sqlite3.connect(bfx.ctx.cache_db)
+    conn.execute("ALTER TABLE issues DROP COLUMN body_system")
+    conn.commit()
+    conn.close()
+    [row] = [r for r in _assemble(bfx)["sections"]["issues"]["rows"] if r["issue_id"] == HISTORY_ISSUE]
+    assert row["history"]["no"] == [{"label": "nocturnal symptoms", "detail": None}]  # the joint question is left out
 
 
 def test_a_hostile_history_detail_is_escaped(bfx):
