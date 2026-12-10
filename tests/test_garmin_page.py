@@ -215,3 +215,21 @@ def test_the_measured_chart_is_for_this_profile_only(gfx):
     assert MEASURED.replace("/pa/", "/pb/") not in c.get("/garmin?profile=pb").text
     for path in ("/trends/pb/garmin/measured.html", "/trends/zz/garmin/measured.html", "/trends/PA/garmin/measured.html"):
         assert c.get(path).status_code == 404
+
+
+MARKUP = "<a href=x>band</a>"
+
+
+def test_an_activity_type_with_markup_is_drawn_as_text(gfx):
+    """Plotly reads a few tags (links, bold) in names and hover text; the weekly chart escapes them like the trend chart."""
+    _sql(gfx, f"UPDATE garmin_activities SET activity_type = '{MARKUP}' WHERE activity_type = 'running'")
+    html = _read(gfx, garmin_page.chart_html, "pa")
+    assert MARKUP not in html and "\\u003ca href" not in html  # no tag reaches the figure JSON...
+    assert "&lt;a href=x&gt;band" in html  # ...only its text (Plotly writes the slash as \\/)
+
+
+def test_a_source_or_metric_with_markup_is_drawn_as_text(gfx):
+    _sql(gfx, f"UPDATE biometrics_daily SET source = '{MARKUP}' WHERE source = 'demo-band'")
+    html = _read(gfx, garmin_page.measured_chart_html, "pa")
+    assert MARKUP not in html and "\\u003ca href" not in html  # no tag reaches the figure JSON...
+    assert "&lt;a href=x&gt;band" in html  # ...only its text (Plotly writes the slash as \\/)

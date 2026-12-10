@@ -185,6 +185,7 @@ def chart_html(conn: sqlite3.Connection, profile: str) -> str | None:
 
     rows, by_metric = weekly(conn, profile), daily(conn, profile)
     own = colours(rows)
+    chart_name = lambda key: trends.plain(type_name(key))  # Plotly reads a few tags in names and hover text
     panels = []  # (title, traces)
 
     def mid(w: dict) -> str:
@@ -202,12 +203,12 @@ def chart_html(conn: sqlite3.Connection, profile: str) -> str | None:
         at = {}
         for w in rows:
             if w[key] is not None:
-                name = type_name(w["activity_type"]) if w["activity_type"] in own else OTHER
+                name = chart_name(w["activity_type"]) if w["activity_type"] in own else OTHER
                 week = sums.setdefault(name, {})
                 week[w["iso_week"]] = week.get(w["iso_week"], 0) + w[key] * scale
                 at[w["iso_week"]] = w
         out = []
-        for name, colour in [*((type_name(t), c) for t, c in own.items()), (OTHER, _OTHER)]:
+        for name, colour in [*((chart_name(t), c) for t, c in own.items()), (OTHER, _OTHER)]:
             if any(sums.get(name, {}).values()):
                 weeks = sorted(sums[name])
                 out.append(go.Bar(
@@ -228,7 +229,7 @@ def chart_html(conn: sqlite3.Connection, profile: str) -> str | None:
     for t, colour in own.items():
         paced = _paced([w for w in rows if w["activity_type"] == t and w["pace_s_per_km"] is not None])
         if paced:
-            name = type_name(t)
+            name = chart_name(t)
             pace.append(go.Scatter(
                 x=[w and mid(w) for w in paced], y=[w and w["pace_s_per_km"] / 60 for w in paced], connectgaps=False, mode="lines+markers", name=name, legendgroup=name,
                 showlegend=first_time(name), line={"color": colour, "width": 2}, marker={"size": 8, "color": colour},
