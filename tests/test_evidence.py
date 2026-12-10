@@ -417,6 +417,36 @@ def test_wearable_metrics_follow_the_preferred_source_and_leave_vendor_scores_ou
     assert metrics() == [("steps", "fit", 5000), ("weight", "scale", 79)]
 
 
+def _two_scales(dx, days: int, odd: int) -> None:
+    """Weight from two sources over the last `days` days, the second about 1 % higher but on day `odd`; the first is picked."""
+    conn = evidence.sqlite3.connect(dx.ctx.cache_db)
+    for n in range(1, days + 1):
+        scale = 80 + n % 4 / 10
+        fit = scale * (1.3 if n == odd else 1.01 + 0.001 * (n % 3 - 1))
+        conn.executemany("INSERT INTO biometrics_daily VALUES (1, ?, ?, 'weight', ?, 'kg', 'x')", [(ago(n), "scale", scale), (ago(n), "fit", fit)])
+    conn.execute("INSERT INTO biometric_source_pick VALUES (1, 'weight', 'scale')")
+    conn.commit()
+    conn.close()
+
+
+def test_a_week_lists_the_days_the_other_source_differs_beside_its_mean(dx):
+    _two_scales(dx, 20, odd=9)
+    w = bundle(dx)["wearable"]
+    rows = [r for r in w["metrics_by_week"] if r["metric"] == "weight"]
+    assert {r["source"] for r in rows} == {"scale"} and sum(r["days"] for r in rows) == 20
+    (flagged,) = [r for r in rows if "differs" in r]
+    assert flagged["iso_week"] == evidence._week(ago(9)) and flagged["ref"] == f"biometrics_daily/{flagged['iso_week']}:scale:weight"
+    (d,) = flagged["differs"]
+    assert (d["date"], d["value"], d["other_source"]) == (ago(9), 80.1, "fit") and d["other_value"] == pytest.approx(80.1 * 1.3)
+    assert "outside its usual agreement" in w["note"] and "fewer than 14" in w["note"]
+
+
+def test_under_fourteen_days_both_reported_no_week_lists_a_difference(dx):
+    _two_scales(dx, 13, odd=9)
+    rows = [r for r in bundle(dx)["wearable"]["metrics_by_week"] if r["metric"] == "weight"]
+    assert rows and not any("differs" in r for r in rows)
+
+
 def test_a_back_dated_checkin_takes_its_days_place_in_the_bundle(dx):
     put(dx, issues.CHECKIN, stamp(1), issue_id=ISSUE, severity=8, local_date=ago(30))  # logged yesterday, about a month ago
     rebuild(dx)

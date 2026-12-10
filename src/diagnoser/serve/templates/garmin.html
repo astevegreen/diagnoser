@@ -1,6 +1,7 @@
 {% extends "base.html" %}
 {% block title %}Garmin · Diagnoser{% endblock %}
 {% macro num(v, digits=0) -%}{% if v is none %}–{% else %}{{ ("%." ~ digits ~ "f") | format(v) }}{% endif %}{%- endmacro %}
+{% macro pct(v) -%}{{ "%+.1f" | format(v) }} %{%- endmacro %}
 {% block body %}
 <header class="page-head">
   <h1>Garmin</h1>
@@ -64,12 +65,21 @@
   {% if measured.chart %}<p><a href="/trends/{{ profile }}/garmin/measured.html" target="_blank" rel="noopener">Open the chart</a> <span class="muted">every day: a line per metric, one panel each, since their units differ</span></p>{% endif %}
   {% if measured.rows %}
   <p class="muted">The mean of the days that have a value (how many days in brackets), from each metric's preferred source, in standard units. A score marked "vendor" is the vendor's own formula.</p>
+  {% if measured.agreement %}
+  <p class="muted">Where another source holds a metric too, its value is shown under the week's mean, with the date and the difference, on a day the two differ by more than they usually do: outside their limits of agreement, the median percentage difference ± {{ measured.loa_z }} robust standard deviations, over every day both reported. A source that always reads a little higher or lower isn't shown for that alone.</p>
+  <ul class="muted" id="agreement">
+    {% for a in measured.agreement %}
+    <li>{{ a.label }}, {{ a.source }} beside {{ a.pick }}: {% if a.limits %}usual difference {{ pct(a.limits[0]) }} to {{ pct(a.limits[1]) }}, over {{ a.paired }} days both reported; {{ a.days | length }} day{{ "" if a.days | length == 1 else "s" }} outside it{% else %}there aren't yet enough days that both sources reported to judge ({{ a.paired }} of {{ measured.min_paired }}), so nothing is shown beside it{% endif %}.</li>
+    {% endfor %}
+  </ul>
+  {% endif %}
   <div class="scroll">
   <table>
     <tr><th>Week</th><th>From</th>{% for c in measured.columns %}<th>{{ c.label }}{% if c.unit %} ({{ c.unit }}){% endif %}<br><span class="muted">{{ c.source }}{% if c.vendor %} · vendor{% endif %}</span></th>{% endfor %}</tr>
     {% for w in measured.rows %}
     <tr><td class="nowrap">{{ w.iso_week }}</td><td class="nowrap">{{ w.monday }}</td>
-      {% for v in w["values"] %}<td>{% if v is none %}–{% else %}{{ num(v[0], 1) }} <span class="muted">({{ v[1] }})</span>{% endif %}</td>{% endfor %}</tr>
+      {% for v in w["values"] %}{% set flagged = w["beside"][loop.index0] %}<td>{% if v is none %}–{% else %}{{ num(v[0], 1) }} <span class="muted">({{ v[1] }})</span>{% endif %}
+        {%- for d in flagged %}<span class="hint nowrap">{{ d.date }}: {{ num(d.value, 1) }} · {{ d.source }} {{ num(d.other, 1) }} ({{ pct(d.pct) }})</span>{% endfor %}</td>{% endfor %}</tr>
     {% endfor %}
   </table>
   </div>
