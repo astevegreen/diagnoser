@@ -332,6 +332,9 @@ def _units_iu(root: Path, profile: str, form: dict, machine: str, cache_db: Path
     named = reconcile.units_iu_now(root, profile)
     if form["action"] == "units_iu_undo":
         if fold(ingredient) not in named:
+            evs = (ev for _, ev in events.read(root, (reconcile.UNITS_IU,), profile))
+            if ingredient and reconcile.units_iu_undone(evs, ingredient):
+                return "units_iu_undone"  # the same Undo sent twice: undone the first time, nothing more is written
             raise UserError("that ingredient isn't on the list of names; reload the page")
         name, same, msg = named[fold(ingredient)], False, "units_iu_undone"
     else:

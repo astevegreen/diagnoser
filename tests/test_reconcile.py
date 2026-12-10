@@ -499,6 +499,9 @@ def test_naming_on_the_page_takes_the_question_away_and_lists_the_name_with_an_u
     r = _post(c, {"action": "units_iu_undo", "ingredient": "Vitamin D3"})
     assert r.status_code == 303 and "msg=units_iu_undone" in r.headers["location"]
     assert _iu_events(iufx) == [("Vitamin D3", True), ("Vitamin D3", False)]
+    r = _post(c, {"action": "units_iu_undo", "ingredient": "Vitamin D3"})  # the same Undo again writes nothing
+    assert r.status_code == 303 and "msg=units_iu_undone" in r.headers["location"]
+    assert _iu_events(iufx) == [("Vitamin D3", True), ("Vitamin D3", False)]
     assert 'id="units-iu"' not in c.get("/medications").text
     conn = sqlite3.connect(":memory:")
     build(conn, iufx.data_root)

@@ -92,6 +92,16 @@ def units_iu_named(evs) -> dict[str, str]:
     return out
 
 
+def units_iu_undone(evs, ingredient: str) -> bool:
+    """Whether `ingredient`'s latest well-formed naming is an undo, so the same Undo sent twice writes nothing."""
+    state = None
+    for ev in evs:
+        name, same = ev.get("ingredient"), ev.get("same")
+        if ev.get("kind") == UNITS_IU and isinstance(name, str) and isinstance(same, bool) and fold(name) == fold(ingredient):
+            state = same
+    return state is False
+
+
 def units_iu_now(root: Path, profile: str) -> dict[str, str]:
     """`units_iu_named` for a profile, read from the event files, so a naming shows before the next rebuild."""
     return units_iu_named(ev for _, ev in events.read(root, (UNITS_IU,), profile))
