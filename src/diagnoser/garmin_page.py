@@ -6,7 +6,10 @@ week's activities that have both, and the acute and chronic loads and their rati
 
 - **The page** (script-free) is two tables, each of its own latest `WEEKS_SHOWN` weeks with data, newest first:
   the activities, a row per type; then the HRV (the mean of the nights that have one, and how many) and the load as of the week's last day
-  that has one. A missing value is a dash, never a zero.
+  that has one. A missing value is a dash, never a zero. A third table, the other daily measurements, gives each
+  metric's weekly mean from its preferred source; under it, a day another source's value is outside its limits of
+  agreement with the pick's (`biometrics.beside`) is listed with both values and the difference, and a line per
+  metric and other source above the table gives the limits, or says there aren't enough days both reported yet.
 - **The chart** holds every week. The three types with the most recorded time keep a colour of their own, the rest
   are "other types"; a tie goes by name, so the colours are the same on every open. Pace is drawn per type and
   not for "other types", whose paces aren't comparable. A week without activities has no bar,
@@ -67,18 +70,29 @@ def measured_series(conn: sqlite3.Connection, profile: str) -> list[dict]:
 
 
 def measurements(conn: sqlite3.Connection, profile: str) -> dict:
-    """Weekly means of the other daily measurements (`measured_series`), and whether there is a chart of them."""
+    """Weekly means of the other daily measurements (`measured_series`), and whether there is a chart of them.
+
+    `agreement` is `biometrics.beside` for the metrics in the table; a row's `beside` holds, per column, that
+    week's days on which another source's value is outside its limits of agreement with the pick's.
+    """
     series = measured_series(conn, profile)
     weeks: dict[str, dict[str, list[float]]] = {}
     for s in series:
         for day, value in s["days"].items():
             weeks.setdefault(iso_week(date.fromisoformat(day)), {}).setdefault(s["metric"], []).append(value)
     columns = [{k: s[k] for k in ("metric", "label", "unit", "source", "vendor")} for s in series]
+    agreement = [a for a in biometrics.beside(conn, profile) if a["metric"] in {c["metric"] for c in columns}]
+    flagged: dict[str, dict[str, list[dict]]] = {}  # week -> metric -> the days shown beside the pick
+    for a in agreement:
+        for day, d in a["days"].items():
+            flagged.setdefault(iso_week(date.fromisoformat(day)), {}).setdefault(a["metric"], []).append({"date": day, "source": a["source"]} | d)
     rows = [{"iso_week": w, "monday": monday(w),
-             "values": [(sum(v) / len(v), len(v)) if (v := by.get(c["metric"])) else None for c in columns]}
+             "values": [(sum(v) / len(v), len(v)) if (v := by.get(c["metric"])) else None for c in columns],
+             "beside": [sorted(flagged.get(w, {}).get(c["metric"], []), key=lambda d: (d["date"], d["source"])) for c in columns]}
             for w, by in sorted(weeks.items(), reverse=True)[:WEEKS_SHOWN]]
     unpicked = [m["label"] for m in biometrics.sources_by_metric(conn, profile) if not m["pick"]]
-    return {"columns": columns, "rows": rows, "unpicked": unpicked, "chart": bool(series)}
+    return {"columns": columns, "rows": rows, "unpicked": unpicked, "chart": bool(series), "agreement": agreement,
+            "min_paired": biometrics.MIN_PAIRED_DAYS, "loa_z": biometrics.LOA_Z}
 
 
 def type_name(key: str) -> str:

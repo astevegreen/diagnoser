@@ -16,8 +16,25 @@ clears it). `v_biometrics_daily_unified` keeps, per profile and metric:
 - otherwise the rows of the only source that has the metric;
 - nothing, when two or more sources have it and none is picked: the page lists the metric instead of choosing.
 
-Nothing is averaged. The gap above which the other source's value is shown beside the pick is the owner's to
-set per metric (`GAP`, empty until then).
+Nothing is averaged.
+
+**The other source beside the pick** (owner, 10 Dec 2026): one rule for every metric, not a gap set per metric.
+Per profile, metric and other source (`beside`):
+
+- the *paired days* are the days both the picked source and the other one report the metric;
+- each paired day's difference is `100 × (other − pick) / mean(other, pick)` percent, a day whose mean is 0 or
+  below skipped;
+- the *limits of agreement* are the differences' median ± `LOA_Z` × `MAD_SCALE` × their median absolute
+  deviation (robust Bland–Altman limits). The median and the scaled MAD keep a few odd days from widening the
+  limits and hiding themselves, and a device that always reads a little higher (a steady offset) moves the
+  median, so it isn't flagged: only a day out of line with the two sources' usual difference is;
+- on a day outside the limits, the other source's value is shown beside the pick (the Garmin page's table of
+  other daily measurements, and `context`);
+- under `MIN_PAIRED_DAYS` paired days, nothing is shown beside the pick, and the page says how many there are.
+
+When more than half the paired days share one difference (a source that copies the other), the MAD is 0 and the
+limits close on that difference, so a day that differs at all is shown. A difference is rounded to `PCT_DIGITS`
+first, so the float noise of a unit conversion doesn't count as one.
 """
 
 from __future__ import annotations
@@ -26,6 +43,7 @@ import json
 import re
 import secrets
 import sqlite3
+import statistics
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
@@ -73,7 +91,10 @@ METRICS: dict[str, Metric] = {m.name: m for m in (
     _m("respiratory_rate", "/min", "breathing rate", brpm=1.0, **{"breaths/min": 1.0}),
 )}
 
-GAP: dict[str, float] = {}  # metric -> the difference shown beside the pick; the owner's to set (docs/follow-ups.md)
+LOA_Z = 1.96  # Bland–Altman's limits of agreement: the normal quantile that holds 95 % of the usual days between them
+MAD_SCALE = 1.4826  # turns a median absolute deviation into an estimate of the standard deviation (normal data)
+MIN_PAIRED_DAYS = 14  # fewer days both sources report, and nothing is shown beside the pick
+PCT_DIGITS = 4  # a difference is rounded to 0.0001 %, so a unit conversion's float noise isn't a difference
 
 PICK_KIND = "biometric_source_picked"
 VENDOR_SEP = ":"
@@ -214,4 +235,60 @@ def _sources_by_metric(conn: sqlite3.Connection, profile: str) -> list[dict]:
             "WHERE p.token = ? AND b.metric = ? GROUP BY b.date HAVING COUNT(DISTINCT b.source) > 1)", (profile, metric)
         ).fetchone()[0]
         out.append({"metric": metric, "label": label(metric), "sources": counts, "shared_days": shared, "pick": picks.get(metric)})
+    return out
+
+
+# ---- the other source beside the pick ------------------------------------------------------
+
+
+def pct_difference(pick: float, other: float) -> float | None:
+    """`100 × (other − pick) / mean(other, pick)`, rounded to `PCT_DIGITS`; None when the mean is 0 or below."""
+    mean = (pick + other) / 2
+    return round(100 * (other - pick) / mean, PCT_DIGITS) if mean > 0 else None
+
+
+def agreement_limits(diffs: list[float]) -> tuple[float, float] | None:
+    """(low, high), the robust limits of agreement of the percentage differences; None under `MIN_PAIRED_DAYS` of them."""
+    if len(diffs) < MIN_PAIRED_DAYS:
+        return None
+    mid = statistics.median(diffs)
+    half = LOA_Z * MAD_SCALE * statistics.median(abs(d - mid) for d in diffs)
+    return mid - half, mid + half
+
+
+def beside(conn: sqlite3.Connection, profile: str) -> list[dict]:
+    """Per picked metric and other source: the paired days, the limits, and the days outside them.
+
+    Each entry: `metric`, `label`, `pick` and `source` (the other one), `paired` (the days both report, with a mean
+    above 0), `limits` ((low, high) in %, or None under `MIN_PAIRED_DAYS` paired days) and `days`, by date, the
+    days outside the limits: `value` (the pick's), `other` (the other source's) and `pct`. Every paired day counts,
+    not only the weeks a page or a bundle shows. None from a cache built before the pick table.
+    """
+    try:
+        rows = conn.execute(
+            "SELECT b.metric, b.source, b.date, b.value, k.source FROM biometrics_daily b JOIN profiles p USING (profile_id) "
+            "JOIN biometric_source_pick k ON k.profile_id = b.profile_id AND k.metric = b.metric "
+            "WHERE p.token = ? ORDER BY b.metric, b.source, b.date", (profile,)
+        ).fetchall()
+    except sqlite3.OperationalError:
+        return []
+    by: dict[str, dict[str, dict[str, float]]] = {}  # metric -> source -> date -> value
+    picks: dict[str, str] = {}
+    for metric, source, day, value, picked in rows:
+        by.setdefault(metric, {}).setdefault(source, {})[day] = value
+        picks[metric] = picked
+    out = []
+    for metric, sources in sorted(by.items()):
+        mine = sources.get(picks[metric])
+        if not mine:  # a pick of a source with no rows: the view shows nothing, so nothing is beside it
+            continue
+        for other, theirs in sorted(sources.items()):
+            if other == picks[metric]:
+                continue
+            diffs = {d: p for d in sorted(mine.keys() & theirs.keys()) if (p := pct_difference(mine[d], theirs[d])) is not None}
+            lim = agreement_limits(list(diffs.values()))
+            days = {d: {"value": mine[d], "other": theirs[d], "pct": p} for d, p in diffs.items()
+                    if lim is not None and not lim[0] <= p <= lim[1]}
+            out.append({"metric": metric, "label": label(metric), "pick": picks[metric], "source": other, "paired": len(diffs),
+                        "limits": lim, "days": days})
     return out
