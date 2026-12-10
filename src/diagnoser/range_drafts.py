@@ -81,6 +81,8 @@ class Draft:
             raise ValueError("a draft's pregnancy value must come from the owner's vocabulary")
         if self.menopause is not None and self.menopause not in set_ranges.MENOPAUSE_VALUES:
             raise ValueError("a draft's menopause value must come from the owner's vocabulary")
+        if self.sex == "male" and (self.pregnancy is not None or self.menopause is not None):
+            raise ValueError(f"a male draft can't be conditioned on {' or '.join(set_ranges.FEMALE_ONLY)}")
         if self.fasting is not None and not isinstance(self.fasting, bool):
             raise ValueError("a draft's fasting condition is true, false or none")
 

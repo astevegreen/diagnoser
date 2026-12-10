@@ -111,6 +111,15 @@ def test_a_value_inside_the_owners_vocabulary_is_kept(monkeypatch):
         draft(pregnancy="p-2")
 
 
+@pytest.mark.parametrize("change", [{"pregnancy": "p-1"}, {"menopause": "m-1"}])
+def test_a_male_draft_is_never_conditioned_on_pregnancy_or_menopause(monkeypatch, change):
+    monkeypatch.setattr(set_ranges, "PREGNANCY_VALUES", ("p-1",))
+    monkeypatch.setattr(set_ranges, "MENOPAUSE_VALUES", ("m-1",))
+    with pytest.raises(ValueError, match="male draft"):
+        draft(sex="male", **change)
+    assert draft(**change)  # any sex: the female-only rule rules it out for a male profile at judging
+
+
 @pytest.mark.parametrize("change", [
     {"age_min": -1}, {"age_min": 4.5}, {"age_max": True}, {"age_min": 50, "age_max": 50}, {"age_min": 50, "age_max": 40},
     {"sex": "f"}, {"sex": ""}, {"fasting": 1}, {"fasting": "yes"}, {"low_inclusive": 0}, {"high_inclusive": None},

@@ -290,6 +290,14 @@ def test_a_collection_time_is_cut_to_its_day_and_a_malformed_one_is_undated():
     assert sr.judge(lab(), [rng()], set(), on("15/09/2024")) == printed("undated")
 
 
+@pytest.mark.parametrize("birth", [BIRTH, (1979, None)])
+def test_a_day_before_the_birth_is_undated_not_a_missing_birth_year(birth):
+    v = on("1978-03-01", birth=birth)
+    assert v.day is None and v.ages == frozenset()
+    banded = [rng("r40", age_min=40, age_max=50)]
+    assert sr.judge(lab(), banded, set(), v) == printed("undated")
+
+
 # ---- overlaps ------------------------------------------------------------------------------------------------
 
 

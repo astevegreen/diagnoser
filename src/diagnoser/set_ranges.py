@@ -139,9 +139,12 @@ def variables_on(
     fasting: bool | int | None = None,
 ) -> Variables:
     """The person on `day` (a collection time is cut to its day; a missing or malformed one is no day).
-    `conditions` are the profile's pregnancy and menopause periods; `fasting` is the owner's mark on the draw."""
+    `conditions` are the profile's pregnancy and menopause periods; `fasting` is the owner's mark on the draw.
+    A day before the birth can't be the reading's real day, so it counts as no day (`printed` / `undated`)."""
     d = _day(day)
     ages = age_candidates(birth, d) if birth and d else frozenset()
+    if birth and d and not ages:
+        d = None
     if birth is None or not ages:
         missing = BIRTH_YEAR
     else:
