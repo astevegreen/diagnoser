@@ -10,7 +10,8 @@ The questions are grouped by body system. Everyone answers `COMMON`, less the on
 in the body, for the mind or the whole body); an issue whose body system is set also gets that system's own
 questions. An issue with no body system (every issue reported before this list existed) keeps the
 joint-and-tendon check-in it had, stiffness included, until one is picked. A system with `crisis` shows that
-line on the issue, on the page, at all times.
+line on the issue, on the page, at all times, and so does any issue with an answer in `CRISIS_ANSWERS`. No
+question asks about thoughts of self-harm until a red-flag rule can act on the answer (owner, 10 Dec 2026).
 
 Each question may carry `term`, the clinical word for what it asks, which the page shows beside it so the
 owner learns the vocabulary a clinician uses. The wording of every question, choice and term is medical, and
@@ -49,7 +50,7 @@ class System:
 
 
 COMMON = (
-    Question("side", "Which side is it on?", ("left", "right", "both", "the middle, or all over", NOT_SURE), term="laterality"),
+    Question("side", "Which side is it on?", ("left", "right", "both", "in the middle", "all over", NOT_SURE), term="laterality"),
     Question("spread", "Does it spread to, or move to, anywhere else?", detail="where to?", term="radiation"),
     Question("start", "How did it start?", ("suddenly, within minutes", "over hours or days", "gradually, over weeks or longer", NOT_SURE),
              term="mode of onset"),
@@ -63,10 +64,14 @@ COMMON = (
     Question("rest", "Is it there even when you are resting?", term="symptoms at rest"),
     Question("course", "Since it started, has it been…", ("getting better", "getting worse", "about the same", "up and down", NOT_SURE),
              term="course"),
-    Question("before", "Have you had this before, before this episode?", detail="when, and what helped?", term="previous episodes"),
+    Question("before", "Have you had this before?", detail="when, and what helped?", term="previous episodes"),
     Question("fever", "Have you had a fever, chills or sweats with it?", term="constitutional symptoms"),
     Question("weight_loss", "Have you lost weight without trying since it began?", term="unintentional weight loss"),
 )
+
+CRISIS = ("If you have thoughts of harming yourself or of ending your life, get help now: call or text 988 in the US or "
+          "Canada, or call your local emergency number.")
+CRISIS_ANSWERS = {"gen_mood": "yes"}  # a history answer that brings the crisis line up on an issue of any body system
 
 SYSTEMS = (
     System(
@@ -87,7 +92,7 @@ SYSTEMS = (
             Question("msk_mechanical", "Does it lock, catch or give way?", term="mechanical symptoms"),
             Question("msk_nerve", "Is there numbness, tingling or weakness with it?", term="neurological symptoms"),
             Question("msk_other_joints", "Are other joints affected too?", detail="which ones?", term="one joint or several"),
-            Question("msk_load", "In the weeks before it started, did your training or activity change: more, faster, new shoes or a new surface?",
+            Question("msk_load", "In the weeks before it started, did your activity change: more of it, harder, a new sport, new shoes or equipment, or a new surface?",
                      detail="what changed?", term="change in load"),
         ),
     ),
@@ -107,9 +112,13 @@ SYSTEMS = (
             Question("nerve_head_side", "If you have a headache, is it on one side or both?",
                      ("one side", "both sides", "no headache", NOT_SURE), term="unilateral or bilateral"),
             Question("nerve_aura", "Do you see flashing lights, zigzags or blind spots before or during it?", term="aura"),
-            Question("nerve_sudden", "Did it reach its worst within a minute, and is it the worst you have ever had?", term="thunderclap onset"),
+            Question("nerve_sudden", "Did it reach full strength within about a minute?", term="thunderclap onset"),
+            Question("nerve_worst", "Is it the worst headache you have ever had?", ("yes", "no", "no headache", NOT_SURE),
+                     term="worst-ever headache"),
+            Question("nerve_pressure", "Is the headache worse when you cough, strain or lie down?", ("yes", "no", "no headache", NOT_SURE),
+                     term="worse with Valsalva or lying down"),
             Question("nerve_position", "Is it brought on by turning your head, or by rolling over in bed?", term="positional"),
-            Question("nerve_focal", "Have you had trouble speaking, a drooping face, or double vision?", term="focal neurological symptoms"),
+            Question("nerve_focal", "Have you had trouble speaking, a drooping face, double vision, or weakness or numbness down one side?", term="focal neurological symptoms"),
             Question("nerve_ear", "Is there ringing, fullness or hearing loss in an ear?", term="tinnitus, aural fullness or hearing loss"),
             Question("nerve_vision", "Have you lost part or all of the sight in one or both eyes, even for a few minutes?", term="visual loss"),
             Question("nerve_thinking", "Have you had new trouble remembering, finding words, or thinking clearly?",
@@ -117,7 +126,7 @@ SYSTEMS = (
                      term="cognitive symptoms"),
             Question("nerve_tremor", "Is there shaking, or a movement you can't control?", detail="where, and when?",
                      term="tremor or involuntary movements"),
-            Question("nerve_blackout", "Have you blacked out, had a fit, or lost time you can't account for?", detail="what happened?",
+            Question("nerve_blackout", "Have you blacked out, had a seizure or fit, or lost time you can't account for?", detail="what happened?",
                      term="loss of consciousness or seizure"),
             Question("nerve_walking", "Has your walking or balance changed, or do you trip or drop things more than before?",
                      term="gait or coordination"),
@@ -132,12 +141,14 @@ SYSTEMS = (
             Question("mind_main", "Which fits it best?",
                      ("low or flat mood", "worry or nervousness", "sudden waves of fear", "hard to concentrate", "mood swings",
                       "something else", NOT_SURE)),
-            Question("mind_interest", "Have you lost interest or pleasure in things you usually enjoy?", term="anhedonia"),
-            Question("mind_worry", "Do you worry about many things, more than you can stop?", term="excessive worry"),
+            Question("mind_interest", "Have you lost interest or pleasure in things you usually enjoy, most days, for two weeks or more?", term="anhedonia"),
+            Question("mind_worry", "Is your worrying hard to stop or control?", term="uncontrollable worry"),
             Question("mind_panic", "Do you have sudden waves of fear, with a racing heart, sweating or shaking, that peak within minutes?",
                      term="panic attacks"),
-            Question("mind_high", "Have you had spells of several days with unusually high energy, little need for sleep, or racing thoughts?",
+            Question("mind_high", "Have you had spells of several days with unusually high energy, needing much less sleep without feeling tired, or racing thoughts?",
                      term="hypomanic symptoms"),
+            Question("mind_unusual", "Have you heard or seen things others don't, or held beliefs others find strange?",
+                     term="hallucinations or unusual beliefs"),
             Question("mind_sleep", "Has your sleep changed?", ("sleeping less", "sleeping more", "broken sleep", "no change", NOT_SURE),
                      term="sleep change"),
             Question("mind_focus", "Is it hard to concentrate or to make decisions?", term="poor concentration"),
@@ -149,8 +160,7 @@ SYSTEMS = (
                      term="observed change"),
         ),
         skip=("side", "spread"),
-        crisis=("If you have thoughts of harming yourself or of ending your life, get help now: call or text 988 in the US or Canada, "
-                "or call your local emergency number."),
+        crisis=CRISIS,
     ),
     System(
         "gut", "Stomach or bowels",
@@ -166,9 +176,12 @@ SYSTEMS = (
             Question("gut_nausea", "Is there nausea or vomiting?", term="nausea or vomiting"),
             Question("gut_bowels", "Have your bowel habits changed?",
                      ("looser", "harder or less often", "alternating", "no change", NOT_SURE), term="change in bowel habit"),
-            Question("gut_blood", "Have you seen blood in your stool, or black, tarry stool?", term="rectal bleeding or melena"),
+            Question("gut_blood", "Have you seen blood in your stool or vomit, or black, tarry stool?",
+                     term="rectal bleeding, hematemesis or melena"),
             Question("gut_heartburn", "Is there heartburn or an acid taste?", term="reflux symptoms"),
-            Question("gut_swallow", "Is it hard to swallow?", term="dysphagia"),
+            Question("gut_swallow", "Do you have trouble swallowing, or does food stick on the way down?", term="dysphagia"),
+            Question("gut_jaundice", "Have your skin or the whites of your eyes turned yellow, or your stool pale or your urine dark?",
+                     term="jaundice or cholestasis"),
             Question("gut_after_bm", "Is it better after a bowel movement?", term="relief with defecation"),
             Question("gut_foods", "Does any particular food set it off?", detail="which?", term="food triggers"),
         ),
@@ -191,6 +204,7 @@ SYSTEMS = (
             Question("skin_sun", "Is it worse after sun?", term="photosensitivity"),
             Question("skin_joints", "Do your joints ache or swell along with it?", term="joint involvement"),
         ),
+        skip=("spread",),  # "Is it spreading?" asks it for the skin
     ),
     System(
         "heart_lungs", "Heart, chest or breathing",
@@ -207,7 +221,8 @@ SYSTEMS = (
             Question("hl_palpitations", "Do you feel your heart racing, pounding or skipping?", term="palpitations"),
             Question("hl_faint", "Have you fainted, or nearly fainted?", term="syncope or presyncope"),
             Question("hl_cough", "Do you have a cough?", ("dry", "bringing up phlegm", "bringing up blood", "no cough", NOT_SURE), term="cough"),
-            Question("hl_ankles", "Are your ankles or legs swollen?", term="peripheral edema"),
+            Question("hl_ankles", "Are your ankles or legs swollen?", ("one leg", "both legs", "no swelling", NOT_SURE),
+                     term="peripheral edema, one or both sides"),
             Question("hl_wheeze", "Do you wheeze?", term="wheeze"),
         ),
     ),
@@ -268,6 +283,17 @@ def system(key: str | None) -> System | None:
 def checkin_system(key: str | None) -> System:
     """The system an issue is checked in as: its own, or the joint-and-tendon one when it has none (`LEGACY`)."""
     return BY_KEY.get(key or "") or BY_KEY[LEGACY]
+
+
+def crisis_for(key: str | None, answers: dict) -> str | None:
+    """The crisis line an issue shows: its body system's, else `CRISIS` once one of its `answers` (key -> the answer's
+    record) is in `CRISIS_ANSWERS`, whatever system the issue is in now; None otherwise."""
+    s = system(key)
+    if s and s.crisis:
+        return s.crisis
+    if any((answers.get(k) or {}).get("answer") == v for k, v in CRISIS_ANSWERS.items()):
+        return CRISIS
+    return None
 
 
 def questions_for(key: str | None) -> tuple[Question, ...]:

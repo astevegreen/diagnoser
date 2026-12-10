@@ -27,7 +27,7 @@ There is one Form per profile (owner, 1 Dec 2026), so each person's Issue and It
 
    | **New issue section** | | |
    | Issue | Short answer | required |
-   | Which part of the body is it about? | Multiple choice | The script fills the choices: the desktop's body systems |
+   | What is it about? | Multiple choice | The script fills the choices: the desktop's body systems |
    | Where exactly? | Short answer | e.g. left knee, upper belly |
    | When did it start? | Short answer | |
    | Notes | Paragraph | |
@@ -65,7 +65,7 @@ When `phone/Code.gs` changes in the repo, replace the script's code with it and 
 
 **Phase 3 (Dec 2026) says so:** run `setup` once after updating. It retitles each Form's check-in questions to the desktop's wording. Then, in each Form, change **What does it feel like? (character)** and **What seemed to trigger or worsen it?** to **Checkboxes** with **Other** on, and add **What is harder to do?** and **What did you try for it?** as short answers after **What helped?** (Apps Script can't change a question's type). The hourly `refreshChoices` fills the checkbox choices. Responses from an older script still import (without `local_date`, an empty Date is the UTC day).
 
-**Body systems (Dec 2026):** replace the script's code, then in each Form's **New issue** section add **Which part of the body is it about?** (Multiple choice; put any one placeholder choice in, the hourly `refreshChoices` replaces it) and **Where exactly?** (Short answer) after **Issue**. Run `setup` once, so the stiffness question's help says 0 is the answer for an issue that isn't a joint or muscle one. The history questions themselves are answered on the desktop Issues page, not on the phone. An issue reported without a body system checks in with the joint-and-tendon suggestions until one is picked on the Issues page.
+**Body systems (Dec 2026):** replace the script's code, then in each Form's **New issue** section add **What is it about?** (Multiple choice; put any one placeholder choice in, the hourly `refreshChoices` replaces it) and **Where exactly?** (Short answer) after **Issue**. Run `setup` once, so the stiffness question's help says 0 is the answer for an issue that isn't a joint or muscle one. The history questions themselves are answered on the desktop Issues page, not on the phone. An issue reported without a body system checks in with the joint-and-tendon suggestions until one is picked on the Issues page.
 
 ### Moving from the single Form
 

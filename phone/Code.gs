@@ -16,7 +16,7 @@
  * of minutes (owner, 1 Dec 2026), 0 for an issue that isn't a joint or muscle one.
  * refreshChoices fills the check-in's checkbox questions (character, triggers) with the
  * suggestions of the body systems of that profile's active issues, and the New issue
- * section's "Which part of the body is it about?" with the body systems' labels
+ * section's "What is it about?" with the body systems' labels
  * (src/diagnoser/history_form.py).
  *
  * No IDs live in this file. Set these script properties (Project Settings >
@@ -35,7 +35,8 @@ var VERSION = 1;
 
 var PROFILE = /^[a-z][a-z0-9_-]*$/;
 var STIFFNESS = 'Morning stiffness (minutes)';
-var BODY_SYSTEM = 'Which part of the body is it about?';
+var BODY_SYSTEM = 'What is it about?';
+var BODY_SYSTEM_BEFORE = 'Which part of the body is it about?';  // the title until 10 Dec 2026
 
 // Question titles on the Form -> the answer keys `diagnoser import` reads. The check-in's titles
 // are the desktop Check-in screen's own (src/diagnoser/checkin_form.py; a test keeps them equal).
@@ -60,7 +61,8 @@ var KEYS = {
   'What helped': 'helped',
   'Notes': 'notes',
   'When did it start?': 'onset',
-  'Which part of the body is it about?': 'body_system',
+  'What is it about?': 'body_system',
+  'Which part of the body is it about?': 'body_system',  // BODY_SYSTEM_BEFORE
   'Where exactly?': 'body_site',
   'Change': 'change',
   'Item': 'item',
@@ -235,7 +237,7 @@ function refreshChoices() {
     // The New issue section's body system: the desktop's list, in its order.
     var systems = choices.body_systems || [];
     form.getItems(FormApp.ItemType.MULTIPLE_CHOICE).forEach(function (item) {
-      if (item.getTitle() === BODY_SYSTEM && systems.length) item.asMultipleChoiceItem().setChoiceValues(systems);
+      if ((item.getTitle() === BODY_SYSTEM || item.getTitle() === BODY_SYSTEM_BEFORE) && systems.length) item.asMultipleChoiceItem().setChoiceValues(systems);
     });
     // The check-in's checkbox questions take the suggestions of this profile's issues' body systems (the
     // joint-and-tendon ones when it has none listed); "Other" stays for anything else.

@@ -72,6 +72,17 @@ def test_the_mind_and_the_whole_body_skip_where_in_the_body_and_only_skip_common
     keys = [q.key for q in history_form.questions_for("mind")]
     assert "side" not in keys and "spread" not in keys and "start" in keys and "mind_high" in keys
     assert "side" in [q.key for q in history_form.questions_for("nerves")]
+    skin = [q.key for q in history_form.questions_for("skin")]
+    assert "spread" not in skin and "skin_spreading" in skin and "side" in skin
+
+
+def test_the_crisis_line_follows_the_mind_system_or_an_answer_of_low_mood():
+    no = {"gen_mood": {"answer": "no"}}
+    assert history_form.crisis_for("mind", {}) == history_form.CRISIS == history_form.BY_KEY["mind"].crisis
+    assert history_form.crisis_for("general", {}) is None and history_form.crisis_for("general", no) is None
+    assert history_form.crisis_for("general", {"gen_mood": {"answer": "yes"}}) == history_form.CRISIS
+    assert history_form.crisis_for(None, {"gen_mood": {"answer": "yes"}}) == history_form.CRISIS  # kept after a system change
+    assert all(k in history_form.QUESTIONS and v in history_form.QUESTIONS[k].choices for k, v in history_form.CRISIS_ANSWERS.items())
 
 
 def test_checkin_choices_merge_the_systems_each_once():
@@ -121,7 +132,7 @@ def test_an_issue_keeps_its_body_system_and_the_page_asks_its_questions(fx):
     iid = _create(c, fx)
     assert issues.load(fx.data_root, "pa").issues[("pa", iid)]["body_system"] == "gut"
     page = unescape(c.get("/issues", params={"profile": "pa"}).text)
-    assert "Which part of the body is it about?" in page and "Stomach or bowels" in page
+    assert "What is it about?" in page and "Stomach or bowels" in page
     for q in history_form.questions_for("gut"):
         assert q.text in page and f'name="a:{q.key}"' in page
     assert "(dysphagia)" in page  # the clinical term beside its question
@@ -139,12 +150,23 @@ def test_a_mind_issue_shows_the_crisis_line_its_own_questions_and_no_side(fx):
     assert unescape(c.get("/issues", params={"profile": "pa"}).text).count("988") == 1  # only on the mind issue
 
 
+def test_a_whole_body_issue_answered_yes_to_low_mood_shows_the_crisis_line(fx):
+    c = _client(fx)
+    iid = _create(c, fx, "Tired all the time", "general")
+    page = unescape(c.get("/issues", params={"profile": "pa"}).text)
+    assert "988" not in page and "call your local emergency number now" in page  # the urgent-care line, above the history
+    assert "msg=answers_saved" in _post(c, {"action": "answer", "issue_id": iid, "a:gen_mood": "yes"}).headers["location"]
+    assert history_form.CRISIS in unescape(c.get("/issues", params={"profile": "pa"}).text)
+    _post(c, {"action": "answer", "issue_id": iid, "a:gen_mood": "no"})
+    assert "988" not in unescape(c.get("/issues", params={"profile": "pa"}).text)
+
+
 def test_an_issue_without_a_body_system_keeps_the_joint_checkin_and_is_asked_to_pick_one(fx):
     c = _client(fx)
     iid = _create(c, fx, "Sore zindle", "")
     page = c.get("/issues", params={"profile": "pa"}).text
     assert f'id="chk-{iid}-stiffness"' in page and 'data-chip-value="stiff"' in page
-    assert "Pick which part of the body this is about" in page
+    assert "Pick what this is about" in page
     assert 'name="a:msk_swelling"' not in page and 'name="a:side"' in page
 
 

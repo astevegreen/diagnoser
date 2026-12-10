@@ -935,6 +935,7 @@ def page_model(root: Path, profile: str) -> dict:
                "timeline": _timeline(book, i["issue_id"]), "papers": papers.get(i["issue_id"], []),
                "system": history_form.system(i["body_system"]), "checkin": history_form.checkin_system(i["body_system"]),
                "history": history, "answered": sum(1 for q in history if q["answer"]),
+               "crisis": history_form.crisis_for(i["body_system"], book.answers.get((profile, i["issue_id"]), {})),
                "asks": [{"ask_id": k, "questions": v, "open": sum(1 for q in v if not q["answer"])} for k, v in asks.items()]}
         (out_active if i["status"] == "active" else out_closed).append(row)
     unmatched: dict[str, dict] = {}

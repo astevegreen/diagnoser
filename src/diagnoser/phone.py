@@ -22,7 +22,7 @@ A response from an older script has none, and takes the UTC day.
   minutes, which the Form requires (owner, 1 Dec 2026); any other answer is
   quarantined, and an older response without one keeps it unknown;
 - `new_issue`: one `issue_reported` event (issue, onset, notes, and the body system and
-  site, "Which part of the body is it about?" and "Where exactly?"). The body
+  site, "What is it about?" and "Where exactly?"). The body
   system comes as its label, a Form choice (`history_form.SYSTEMS`); one that
   isn't on the list leaves the issue without one. M2b reads it;
 - `med_change`: `answers.change` is `start`, `dose` or `stop`, and becomes

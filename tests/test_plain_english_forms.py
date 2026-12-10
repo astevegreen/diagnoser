@@ -196,7 +196,7 @@ def test_issues_plain_english_labels_hints_slider_chips_and_unique_ids(fx):
     plain = unescape(page)
     for label in (
         "What is this health issue called?",
-        "Which part of the body is it about?",
+        "What is it about?",
         "Where exactly?",
         "When did it first start?",
         "Background notes",

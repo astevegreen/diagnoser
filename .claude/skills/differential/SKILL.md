@@ -41,8 +41,9 @@ check-ins and the records together, with how common each is for the issue as des
 fit, however little the records give it to cite. The body system is where the owner placed the issue, not a limit:
 one from another system stays in when it fits.
 
-When the picture suggests something urgent, thoughts of self-harm included, tell the owner now, in the conversation,
-that it needs a clinician or a crisis line today, and go on with the run.
+When the picture suggests something urgent, tell the owner now, in the conversation, and go on with the run: an
+emergency (a possible stroke, heart attack or bleed) needs their local emergency number now, thoughts of self-harm
+need a crisis line now, and anything else urgent needs a clinician today.
 
 Then find the **discriminators**: findings the owner can notice or check without a test that would reorder the leading
 candidates, and that `history` doesn't already answer. When there are some, and `history` has no `open_questions`, and
