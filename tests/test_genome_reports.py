@@ -105,6 +105,11 @@ def test_rebuild_loads_the_newest_reports_as_written(fx):
     pgs_id, risk_tier, pct, note = conn.execute("SELECT pgs_id, risk_tier, pct, note FROM genome_polygenic_scores").fetchone()
     assert (pgs_id, risk_tier, note) == ("PGS000000", "average", None)
     assert list(json.loads(pct).items()) == [("pct_EUR", "60"), ("pct_AFR", "64")]
+    (folder,) = _folders(fx)[-1:]
+    on, report_set, order, held = conn.execute("SELECT imported_on, report_set, import_order, reports FROM genome_report_sets").fetchone()
+    assert (on, report_set, order) == ("2026-12-02", folder.name[11:], 2)
+    assert sorted(json.loads(held)) == sorted(["genome_pharmcat_crosscheck", "genome_variants/risk_or_drug", "genome_carrier_enriched",
+                                               "genome_targeted_markers", "genome_polygenic_scores"])
 
 
 def test_rebuild_is_deterministic_with_reports(fx):
@@ -178,9 +183,12 @@ def test_the_name_is_reserved_for_source_mappings(fx):
         sources.mapping_path(fx.data_root, "pb", genome_reports.FOLDER)
 
 
-def test_agents_cannot_read_the_report_tables():
-    """What agents see of the genome is the owner's decision: none of these tables is readable by `query`."""
-    assert not set(genome_reports.TABLES) & set(query.READABLE)
+def test_agents_read_only_the_curated_columns_of_the_report_tables():
+    """The owner decided on 9 Dec 2026 that agents see them (tests/test_genome_findings.py): the curated columns, never `*`."""
+    for table in genome_reports.TABLES:
+        cols = set(query.READABLE[table])
+        assert "*" not in cols and cols <= {"profile_id", "bucket", "line", *genome_reports.AGENT_COLUMNS[table]}, table
+        assert not cols & {"chrom", "pos", "qual", "dp", "gq", "ad_ref", "ad_alt", "clinvar_id", "ensembl_id", "pct", "raw_score"}, table
 
 
 def test_cli_import_prints_counts_only(fx, run):

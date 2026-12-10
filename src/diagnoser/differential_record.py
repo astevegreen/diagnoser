@@ -53,7 +53,7 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 from diagnoser import differentials as dx
-from diagnoser import evidence, issues, labels, literature, regimen
+from diagnoser import evidence, genome_reports, issues, labels, literature, regimen
 from diagnoser.agent_scrub import for_agents
 from diagnoser.errors import UserError
 from diagnoser.layout import DOC_ID
@@ -75,8 +75,8 @@ KIND_TABLES = {
     "symptom": {"issues", "issue_checkins", "conditions", "documents"},
     "imaging": {"imaging_studies", "documents"},
     "regimen": _MEDS | {"allergies", "documents"},
-    "pgx": {"pgx_phenotypes", "pgx_drug_links", "documents"},
-    "genome": {"pgx_phenotypes", "documents"},
+    "pgx": {"pgx_phenotypes", "pgx_drug_links", "genome_pharmcat_crosscheck", "documents"},
+    "genome": {"pgx_phenotypes", *genome_reports.TABLES, "documents"},
     "wearable": {"garmin_weekly", "biometrics_daily"},
     "literature": set(),
     "owner_statement": {"issues", "issue_checkins", "exclusions", "conditions", "allergies", "regimen_items", "regimen_periods"},

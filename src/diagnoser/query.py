@@ -37,6 +37,7 @@ import re
 import sqlite3
 from pathlib import Path
 
+from diagnoser import genome_reports
 from diagnoser.errors import UserError
 from diagnoser.layout import DOC_ID
 from diagnoser.scrub import MASK, Scrubber
@@ -97,6 +98,11 @@ READABLE: dict[str, tuple[str, ...]] = {
     "v_biometrics_daily_unified": ("profile_id", "date", "source", "metric", "value", "unit"),
     "pgx_phenotypes": ("*",),
     "pgx_drug_links": ("*",),
+    # The other Genome reports (the owner, 9 Dec 2026): the columns `context` lists, every row. `line` is the row's
+    # record number in its file, the last part of its ref. Not the coordinates, read depths, quality scores,
+    # reference IDs or the PRS's per-superpopulation run. Text goes through `genome_reports.agent_text`.
+    **{t: ("profile_id", *(("bucket",) if t == "genome_variants" else ()), "line", *cols) for t, cols in genome_reports.AGENT_COLUMNS.items()},
+    genome_reports.SETS: ("profile_id", "imported_on", "report_set", "import_order", "reports"),
 }
 # The SQL functions a query may call: an allowlist, because the scrubber sees only the final text. A function
 # that splits, joins, encodes or rewrites text (substr, group_concat(x, ''), hex, replace, char, printf, quote,
@@ -178,12 +184,12 @@ def open_copy(db: Path, sql: str, scrub: Scrubber) -> _Cache:
         copy.execute(f"PRAGMA hard_heap_limit = {HEAP_LIMIT}")
         named, seen = sql.lower(), {}
 
-        def clean(v):
+        def clean(v, genome: bool):
             if not isinstance(v, str):
                 return v
-            if v not in seen:
-                seen[v] = scrub(v)
-            return seen[v]
+            if (genome, v) not in seen:
+                seen[genome, v] = genome_reports.agent_text(scrub, v) if genome else scrub(v)
+            return seen[genome, v]
 
         for table, readable in READABLE.items():
             # A table the SQL reads is spelled in it, whatever the quoting; the rest needn't be copied.
@@ -195,9 +201,10 @@ def open_copy(db: Path, sql: str, scrub: Scrubber) -> _Cache:
             cols = [(r[1], f"{r[2]} PRIMARY KEY" if lone and r[5] and r[2].upper() == "INTEGER" else r[2]) for r in info]
             copy.execute(f"CREATE TABLE {table} ({', '.join(f'\"{c}\" {kind}' for c, kind in cols)})")
             fields = ", ".join(f'"{c}"' if "*" in readable or c in readable else "NULL" for c, _kind in cols)
+            genome = table in genome_reports.AGENT_COLUMNS
             copy.execute("BEGIN")
             copy.executemany(f"INSERT INTO {table} VALUES ({', '.join('?' * len(cols))})",
-                             (tuple(clean(v) for v in row) for row in source.execute(f"SELECT {fields} FROM {table}")))
+                             (tuple(clean(v, genome) for v in row) for row in source.execute(f"SELECT {fields} FROM {table}")))
             copy.execute("COMMIT")
         copy.execute("PRAGMA query_only = ON")
     except BaseException:
