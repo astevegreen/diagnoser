@@ -16,7 +16,8 @@ record tables are loaded (`apply`). Each row has a stable `key`, so an answer
   log's periods that may have been active all hold another amount (or unit).
   A dose said two ways ("1 tablet (20 mg)", "10-20 mg") may match by either,
   and one that can be read two ways ("2 tablets (20 mg)") is listed
-  (dosetext.py);
+  (dosetext.py). Units and IU are different units, except for an item whose
+  every ingredient the owner has named as having them the same (below);
 - **`date_conflict`** (same shape): a record lists the medication as taken
   (`med_list`, `started`, `prescribed`) on a date when no period of the item
   may have been active, or as stopped on a date when one certainly was;
@@ -45,6 +46,18 @@ since the last rebuild. An answer to a `dose_mismatch` or `date_conflict` also
 carries the mention's `row_key` (rowkey.py): `rebuild` finds the mention by it
 and reads the position in the answer's `key` only in events from before row
 keys.
+
+**Units against IU** (owner, 10 Dec 2026): the owner names, per profile, the
+ingredients for which units and IU are the same, from a `dose_mismatch` row
+that differs by them alone. Each is a `reconciliation_units_iu` event,
+`{ingredient, same}`; `same: false` is the undo, and the latest event for an
+ingredient (by its folded name) wins. An item compares the two as one unit
+only when each of its ingredients is named (an item that lists none goes by
+its own name), so a multi-ingredient item, whose one dose doesn't say which
+ingredient the IU belong to, keeps its questions until every ingredient is
+named. Naming changes no answer: at the next `rebuild` the doses simply
+match, and after an undo they differ again. The page hides such a row as
+soon as it is named, as it hides an answered one.
 """
 
 from __future__ import annotations
@@ -59,8 +72,38 @@ from diagnoser.errors import UserError
 from diagnoser.rxnorm import fold
 
 ANSWERED = "reconciliation_answered"
+UNITS_IU = "reconciliation_units_iu"
 ACTIONS = ("add", "link", "dismiss", "confirm")
 TAKEN = ("med_list", "started", "prescribed")
+
+
+def units_iu_named(evs) -> dict[str, str]:
+    """Folded ingredient name -> its name, for each ingredient named as having units and IU the same, from
+    `reconciliation_units_iu` events in time order. A malformed event is left out."""
+    out: dict[str, str] = {}
+    for ev in evs:
+        name, same = ev.get("ingredient"), ev.get("same")
+        if ev.get("kind") != UNITS_IU or not isinstance(name, str) or not name.strip() or not isinstance(same, bool):
+            continue
+        if same:
+            out[fold(name)] = " ".join(name.split())
+        else:
+            out.pop(fold(name), None)
+    return out
+
+
+def units_iu_now(root: Path, profile: str) -> dict[str, str]:
+    """`units_iu_named` for a profile, read from the event files, so a naming shows before the next rebuild."""
+    return units_iu_named(ev for _, ev in events.read(root, (UNITS_IU,), profile))
+
+
+def _iu_names(name: str, ingredients: list[dict]) -> list[str]:
+    """The names an item's units are named by: its ingredients, or its own name when it lists none."""
+    return [i["name"] for i in ingredients if isinstance(i.get("name"), str) and i["name"].strip()] or [name]
+
+
+def _iu_same(names: list[str], named) -> bool:
+    return all(fold(n) in named for n in names)
 
 
 def _mention(key) -> tuple[str, str, int, str] | None:
@@ -99,7 +142,7 @@ def _words(text: str) -> str:
 class _Profile:
     """One profile's log items and periods, for matching."""
 
-    def __init__(self, conn: sqlite3.Connection, token: str, aliases: dict[str, str]):
+    def __init__(self, conn: sqlite3.Connection, token: str, aliases: dict[str, str], units_iu: dict[str, str] | None = None):
         self.token = token
         self.aliases = aliases  # folded mention name -> item_id
         self.items: dict[str, dict] = {}
@@ -112,7 +155,7 @@ class _Profile:
                 "kind": kind, "name": _words(name), "ingredients": len(ings),
                 "terms": [_words(t) for t in {name, *(i["name"] for i in ings)} if _words(t).strip()],
                 "rxcuis": {i["rxcui"] for i in ings if i.get("rxcui")},
-                "periods": [],
+                "periods": [], "iu_same": _iu_same(_iu_names(name, ings), units_iu or {}),
             }
         for p in regimen._periods(conn, token):
             self.items[p["item_id"]]["periods"].append(p)
@@ -132,7 +175,8 @@ class _Profile:
 
 
 def _conflicts(item: dict, m: dict) -> tuple[str, int | None] | None:
-    """(kind, period_id) when the mention disagrees with the item's periods, else None."""
+    """(kind, period_id) when the mention disagrees with the item's periods, else None. Units and IU count as one unit
+    when the item's `iu_same` is true."""
     day = m["doc_date"]
     if not day or not re.fullmatch(r"\d{4}-\d{2}-\d{2}", day):
         return None
@@ -143,7 +187,8 @@ def _conflicts(item: dict, m: dict) -> tuple[str, int | None] | None:
             return "date_conflict", (periods[-1]["period_id"] if periods else None)
         got = dosetext.read(m["dose_raw"])
         dosed = [p for p in may if p["dose_amount"] is not None]
-        if got is not None and dosed and not any(dosetext.matches(got, p["dose_amount"], p["dose_unit"]) for p in dosed):
+        same = item.get("iu_same", False)
+        if got is not None and dosed and not any(dosetext.matches(got, p["dose_amount"], p["dose_unit"], same) for p in dosed):
             return "dose_mismatch", dosed[0]["period_id"]
     elif m["context"] == "stopped":
         sure = [p for p in may if p["start_bounds"][1] < day and (p["stop_bounds"] is None or p["stop_bounds"][0] > day)]
@@ -162,7 +207,10 @@ def apply(conn: sqlite3.Connection) -> dict[str, int]:
         if (parts[0] == "unlogged_mention" and len(parts) == 3 and parts[1] == profiles.get(pid)
                 and a["action"] in ("add", "link") and isinstance(a.get("item_id"), str)):
             aliases.setdefault(parts[1], {})[parts[2]] = a["item_id"]
-    logs = {pid: _Profile(conn, token, aliases.get(token, {})) for pid, token in profiles.items()}
+    named: dict[int | None, list[dict]] = {}
+    for pid, payload in conn.execute("SELECT profile_id, payload FROM events WHERE kind = ? ORDER BY ts, day, machine, seq, id", (UNITS_IU,)):
+        named.setdefault(pid, []).append(json.loads(payload))
+    logs = {pid: _Profile(conn, token, aliases.get(token, {}), units_iu_named(named.get(pid, []))) for pid, token in profiles.items()}
 
     rows: list[tuple] = []  # (kind, key, profile_id, mention_id, period_id)
     unlogged: dict[str, tuple] = {}
@@ -227,7 +275,11 @@ _LABELS = {
 
 
 def open_rows_conn(conn: sqlite3.Connection, root: Path, profile: str) -> list[dict]:
-    """The profile's open rows on an open cache connection, less any answered since (read from the event files)."""
+    """The profile's open rows on an open cache connection, less any answered since (read from the event files).
+
+    A `dose_mismatch` row that differs by units against IU alone carries `units_iu`, the item's ingredients not yet
+    named as having them the same; once each is named (in the event files), the row is left out until the next
+    rebuild drops it."""
     cols = {r[1] for r in conn.execute("PRAGMA table_info(reconciliation_items)")}
     if "key" not in cols:
         return []  # a cache from before the queue: the next rebuild makes it
@@ -235,7 +287,8 @@ def open_rows_conn(conn: sqlite3.Connection, root: Path, profile: str) -> list[d
     conn.row_factory = sqlite3.Row
     try:
         rows = conn.execute(
-            """SELECT r.kind, r.key, r.proposal, m.name_raw, m.dose_raw, m.doc_date, m.context, m.doc_id, i.name_entered, i.item_id
+            """SELECT r.kind, r.key, r.proposal, m.name_raw, m.dose_raw, m.doc_date, m.context, m.doc_id, i.name_entered, i.item_id,
+                      i.rxcui_ingredients
                FROM reconciliation_items r JOIN profiles p USING (profile_id)
                LEFT JOIN record_med_mentions m ON m.id = r.mention_id
                LEFT JOIN regimen_periods per ON per.period_id = r.period_id
@@ -253,6 +306,8 @@ def open_rows_conn(conn: sqlite3.Connection, root: Path, profile: str) -> list[d
         return (at[0], at[1], row_key, at[3]) if at else (key,)
 
     answered = {names(ev.get("key"), ev.get("row_key")) for _, ev in events.read(root, (ANSWERED,), profile)}
+    named = units_iu_now(root, profile)
+    periods: dict[str, list[dict]] | None = None
     out = []
     for r in rows:
         row = dict(r)
@@ -262,6 +317,18 @@ def open_rows_conn(conn: sqlite3.Connection, root: Path, profile: str) -> list[d
             continue
         if row["kind"] in ("dose_mismatch", "date_conflict") and not row["item_id"]:
             row["item_id"] = row["key"].rsplit(":", 1)[-1]
+        if row["kind"] == "dose_mismatch" and row["name_entered"]:
+            if periods is None:
+                periods = {}
+                for p in regimen._periods(conn, profile):
+                    periods.setdefault(p["item_id"], []).append(p)
+            item = {"periods": periods.get(row["item_id"], []), "iu_same": True}
+            if _conflicts(item, {"doc_date": row["doc_date"], "dose_raw": row["dose_raw"], "context": row["context"]}) is None:
+                iu_names = _iu_names(row["name_entered"], json.loads(row["rxcui_ingredients"] or "[]"))
+                row["units_iu"] = [n for n in iu_names if fold(n) not in named]
+                row["units_iu_several"] = len(iu_names) > 1
+                if not row["units_iu"]:
+                    continue  # every ingredient named since the last rebuild: the doses match now
         if row["kind"] == "proposed":
             try:
                 row["entry"] = json.loads(row["proposal"])["entry"]
@@ -330,5 +397,12 @@ def answer(root: Path, profile: str, machine: str, key: str, action: str, item_i
     if _mention(key) and row_key is None:
         raise UserError(rowkey.STALE)  # the cache is from before row keys
     ev = events.new(ANSWERED, ts, key=key, action=action, item_id=item_id, reason=reason, row_key=row_key)
+    events.append(root, profile, machine, ev)
+    return ev
+
+
+def name_units_iu(root: Path, profile: str, machine: str, ingredient: str, same: bool, ts: str | None = None) -> dict:
+    """Record that units and IU are the same for an ingredient (`same=False`: the undo)."""
+    ev = events.new(UNITS_IU, ts, ingredient=ingredient, same=same)
     events.append(root, profile, machine, ev)
     return ev

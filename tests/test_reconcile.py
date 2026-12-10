@@ -399,3 +399,126 @@ def test_reconcile_add_refuses_saved_phone_alias_name(pfx):
                              "name": "Omeprazole", "item_kind": "otc"})
     assert r.status_code == 422 and "saved phone alias" in r.text
     assert events.read(pfx.data_root, regimen.EVENT_KINDS + (reconcile.ANSWERED,), "pa") == before
+
+
+# ---- units against IU (owner, 10 Dec 2026) -----------------------------------------------
+
+
+def _name_iu(fx, ingredient, same=True, profile="pa", ts="2026-11-30T10:00:00Z"):
+    reconcile.name_units_iu(fx.data_root, profile, "desktop", ingredient, same, ts=ts)
+
+
+def _iu_kinds(fx, ingredients=None):
+    _item(fx, "it-00000000000000a1", "Vitamin D3", kind="vitamin", dose=1000, unit="IU", ingredients=ingredients)
+    _doc(fx, "a000000000000001", "2026-02-01", {"name_raw": "Vitamin D3", "dose_raw": "1,000 units", "context": "med_list"})
+    return [r[0] for r in _queue(fx)[2]]
+
+
+def test_units_against_iu_is_a_question_until_the_owner_names_the_ingredient(fx):
+    assert _iu_kinds(fx) == ["dose_mismatch"]
+    _name_iu(fx, "vitamin  d3")  # by its folded name
+    assert [r[0] for r in _queue(fx)[2]] == []
+    _name_iu(fx, "Vitamin D3", same=False, ts="2026-11-30T10:00:01Z")  # the undo
+    assert [r[0] for r in _queue(fx)[2]] == ["dose_mismatch"]
+
+
+@pytest.mark.parametrize("ingredient, profile", [("Vitamin E", "pa"), ("Vitamin D3", "pb")])
+def test_naming_another_ingredient_or_in_another_profile_changes_nothing(fx, ingredient, profile):
+    _name_iu(fx, ingredient, profile=profile)
+    assert _iu_kinds(fx) == ["dose_mismatch"]
+
+
+def test_a_named_ingredient_still_differs_by_amount(fx):
+    _name_iu(fx, "Vitamin D3")
+    _item(fx, "it-00000000000000a1", "Vitamin D3", kind="vitamin", dose=1000, unit="IU")
+    _doc(fx, "a000000000000001", "2026-02-01", {"name_raw": "Vitamin D3", "dose_raw": "2000 units", "context": "med_list"})
+    assert [r[0] for r in _queue(fx)[2]] == ["dose_mismatch"]
+
+
+def test_a_multi_ingredient_item_needs_each_ingredient_named(fx):
+    _name_iu(fx, "Vitamin D3")
+    assert _iu_kinds(fx, ingredients=["Vitamin D3", "Vitamin K2"]) == ["dose_mismatch"]
+    _name_iu(fx, "Vitamin K2", ts="2026-11-30T10:00:01Z")
+    assert [r[0] for r in _queue(fx)[2]] == []
+
+
+@pytest.mark.parametrize("ev", [{"ingredient": "Vitamin D3"}, {"ingredient": "Vitamin D3", "same": "yes"}, {"ingredient": " ", "same": True},
+                                {"ingredient": ["Vitamin D3"], "same": True}])
+def test_a_malformed_naming_is_left_out(fx, ev):
+    events.append(fx.data_root, "pa", "desktop", events.new(reconcile.UNITS_IU, "2026-11-30T10:00:00Z", **ev))
+    assert _iu_kinds(fx) == ["dose_mismatch"]
+
+
+@pytest.fixture
+def iufx(fx, run):
+    _item(fx, "it-00000000000000a1", "Vitamin D3", kind="vitamin", dose=1000, unit="IU")
+    _item(fx, "it-00000000000000a2", "Bone blend", kind="supplement", dose=400, unit="IU", ingredients=["Vitamin D3", "Vitamin K2"])
+    _item(fx, "it-00000000000000a3", "Examplestatin")
+    _doc(fx, "a000000000000001", "2026-02-01", {"name_raw": "Vitamin D3", "dose_raw": "1000 units", "context": "med_list"},
+         {"name_raw": "Bone blend", "dose_raw": "400 units", "context": "med_list"},
+         {"name_raw": "Examplestatin", "dose_raw": "20 units", "context": "med_list"})
+    confirm_settings(fx)
+    assert run(fx.ctx, "rebuild")[0] == 0
+    return fx
+
+
+def _rows(fx):
+    return {r["item_id"]: r for r in reconcile.open_rows(fx.ctx.cache_db, fx.data_root, "pa") if r["kind"] == "dose_mismatch"}
+
+
+def test_only_a_question_that_differs_by_units_against_iu_alone_offers_the_naming(iufx):
+    rows = _rows(iufx)
+    assert (rows["it-00000000000000a1"]["units_iu"], rows["it-00000000000000a1"]["units_iu_several"]) == (["Vitamin D3"], False)
+    assert (rows["it-00000000000000a2"]["units_iu"], rows["it-00000000000000a2"]["units_iu_several"]) == (["Vitamin D3", "Vitamin K2"], True)
+    assert "units_iu" not in rows["it-00000000000000a3"]  # 20 units against 20 mg: more than the unit's name
+    page = _client(iufx).get("/medications").text
+    assert page.count(">Units and IU are the same for Vitamin D3</button>") == 2 and ">Units and IU are the same for Vitamin K2</button>" in page
+    assert "Bone blend lists several ingredients" in page and 'id="units-iu"' not in page
+
+
+def _iu_form(fx, item_id, ingredient):
+    row = _rows(fx)[item_id]
+    return {"action": "units_iu_same", "key": row["key"], "row_key": row["row_key"], "ingredient": ingredient}
+
+
+def _iu_events(fx):
+    return [(e["ingredient"], e["same"]) for _, e in events.read(fx.data_root, (reconcile.UNITS_IU,), "pa")]
+
+
+def test_naming_on_the_page_takes_the_question_away_and_lists_the_name_with_an_undo(iufx):
+    c = _client(iufx)
+    form = _iu_form(iufx, "it-00000000000000a1", "vitamin d3")
+    r = _post(c, form)
+    assert r.status_code == 303 and "msg=units_iu_named" in r.headers["location"]
+    assert _iu_events(iufx) == [("Vitamin D3", True)]  # the item's own spelling
+    assert _post(c, form).status_code == 303 and len(_iu_events(iufx)) == 1  # the same form again writes nothing
+    rows = _rows(iufx)
+    assert "it-00000000000000a1" not in rows and rows["it-00000000000000a2"]["units_iu"] == ["Vitamin K2"]
+    page = c.get("/medications").text
+    assert 'id="units-iu"' in page and 'name="action" value="units_iu_undo"' in page and 'value="Vitamin D3"' in page
+    r = _post(c, {"action": "units_iu_undo", "ingredient": "Vitamin D3"})
+    assert r.status_code == 303 and "msg=units_iu_undone" in r.headers["location"]
+    assert _iu_events(iufx) == [("Vitamin D3", True), ("Vitamin D3", False)]
+    assert 'id="units-iu"' not in c.get("/medications").text
+    conn = sqlite3.connect(":memory:")
+    build(conn, iufx.data_root)
+    assert conn.execute("SELECT COUNT(*) FROM reconciliation_items WHERE kind = 'dose_mismatch'").fetchone() == (3,)  # back after the undo
+
+
+@pytest.mark.parametrize("item_id, ingredient", [
+    ("it-00000000000000a3", "Examplestatin"),  # a question that isn't units against IU
+    ("it-00000000000000a1", "Vitamin K2"),  # not one of the item's ingredients
+])
+def test_a_naming_that_isnt_offered_is_refused(iufx, item_id, ingredient):
+    r = _post(_client(iufx), _iu_form(iufx, item_id, ingredient))
+    assert r.status_code == 422 and "differs by them alone" in r.text
+    assert _iu_events(iufx) == []
+
+
+def test_a_naming_needs_an_open_question_and_an_undo_a_name(iufx):
+    c = _client(iufx)
+    r = _post(c, _iu_form(iufx, "it-00000000000000a1", "Vitamin D3") | {"key": "dose_mismatch:a000000000000001:9:it-00000000000000a1"})
+    assert r.status_code == 422 and "no longer open" in r.text
+    r = _post(c, {"action": "units_iu_undo", "ingredient": "Vitamin D3"})
+    assert r.status_code == 422 and "on the list of names" in r.text
+    assert _iu_events(iufx) == []

@@ -229,3 +229,19 @@ def test_a_log_entry_without_a_unit_is_compared_with_the_first_dose_only():
 def test_tablet_count_dash_and_class_span_do_not_misread():
     assert not _accepts("6 - 2.5 mg tablets", "6 mg")
     assert _accepts("class 2 to 3 25 mg", "25 mg") and not _accepts("class 2 to 3 25 mg", "75 mg")
+
+
+@pytest.mark.parametrize("text, log", [
+    ("10 units", "10 IU"), ("10 u", "10 iu"), ("1000 IU", "1000 units"), ("1,000 units", "1000 IU"), ("600 mg/400 units", "600 mg"),
+])
+def test_units_and_iu_match_only_when_named_the_same(text, log):
+    amount, _, unit = log.partition(" ")
+    stated = dosetext.read(text)
+    assert dosetext.matches(stated, float(amount), unit, units_are_iu=True)
+    assert dosetext.matches(stated, float(amount), unit) == (unit == "mg")  # apart by default: the owner names them
+
+
+@pytest.mark.parametrize("text, log", [("20 units", "10 IU"), ("10 units", "10 mg"), ("10 mg", "10 IU"), ("10 IU", "10 mL")])
+def test_naming_units_and_iu_the_same_changes_nothing_else(text, log):
+    amount, _, unit = log.partition(" ")
+    assert not dosetext.matches(dosetext.read(text), float(amount), unit, units_are_iu=True)
