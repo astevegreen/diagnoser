@@ -147,18 +147,19 @@ def test_a_mind_issue_shows_the_crisis_line_its_own_questions_and_no_side(fx):
     assert 'name="a:mind_panic"' in page and "(hypomanic symptoms)" in page
     assert f'id="h-{iid}-side' not in page and 'data-chip-value="on edge"' in page
     _create(c, fx, "Upper belly ache", "gut")
-    assert unescape(c.get("/issues", params={"profile": "pa"}).text).count("988") == 1  # only on the mind issue
+    # Only on the mind issue. The crisis line, not "988": a random issue or event id can hold those digits.
+    assert unescape(c.get("/issues", params={"profile": "pa"}).text).count(history_form.CRISIS) == 1
 
 
 def test_a_whole_body_issue_answered_yes_to_low_mood_shows_the_crisis_line(fx):
     c = _client(fx)
     iid = _create(c, fx, "Tired all the time", "general")
     page = unescape(c.get("/issues", params={"profile": "pa"}).text)
-    assert "988" not in page and "call your local emergency number now" in page  # the urgent-care line, above the history
+    assert history_form.CRISIS not in page and "call your local emergency number now" in page  # the urgent-care line, above the history
     assert "msg=answers_saved" in _post(c, {"action": "answer", "issue_id": iid, "a:gen_mood": "yes"}).headers["location"]
     assert history_form.CRISIS in unescape(c.get("/issues", params={"profile": "pa"}).text)
     _post(c, {"action": "answer", "issue_id": iid, "a:gen_mood": "no"})
-    assert "988" not in unescape(c.get("/issues", params={"profile": "pa"}).text)
+    assert history_form.CRISIS not in unescape(c.get("/issues", params={"profile": "pa"}).text)
 
 
 def test_an_issue_without_a_body_system_keeps_the_joint_checkin_and_is_asked_to_pick_one(fx):
