@@ -4,7 +4,11 @@ All notable changes to Diagnoser are listed here, in the style of [Keep a Change
 
 ## [Unreleased]
 
+- A guided tour on made-up records: a quick look at Setup, then one problem from a check-in to the doctor's brief, with the reader doing each step. Home offers it once per person and keeps a **Take the tour** link; it opens in a demo window of its own and never touches real records.
+- Saving a possibility's status refreshes the database, as check-ins and medication saves do, so the brief opens without a manual Update database.
 - Agents see the Genome reports beyond the PGx card: `context` lists their findings with citable refs (curated columns, values as written), and `query` reads every row.
+- Per issue, the owner chooses on the Issues page which labs a differential sees: every test or only the tests they tick, and how many of each test's newest results (six until changed). `context` follows the choice and says which applied.
+- Check-ins offer the person's own words first: the Issues page's character and trigger chips start with the words already used for that issue, and the phone Form's choices with the profile's most used words (any holding an identifier left out), then the body system's suggestions.
 
 ## [0.9.0] - 2026-12-09
 

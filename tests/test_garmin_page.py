@@ -229,6 +229,49 @@ def test_the_measured_chart_is_for_this_profile_only(gfx):
         assert c.get(path).status_code == 404
 
 
+# ---- the other source beside the pick ------------------------------------------------------------
+
+ODD = ("2026-09-09", "2026-10-14")  # the two days the second band reads half as much again
+
+
+def _second_band(fx):
+    """Steps from a second band, about 3 % above the first every day, but for the two odd days; the first is picked."""
+    _sql(fx, "INSERT INTO biometrics_daily SELECT profile_id, date, 'other-band', metric, "
+             "value * (1.03 + 0.002 * (CAST(julianday(date) AS INTEGER) % 3 - 1)), unit, source_file "
+             "FROM biometrics_daily WHERE source = 'demo-band' AND metric = 'steps'",
+         f"UPDATE biometrics_daily SET value = value * 1.5 WHERE source = 'other-band' AND date IN {ODD}",
+         "INSERT INTO biometric_source_pick SELECT profile_id, 'steps', 'demo-band' FROM profiles WHERE token = 'pa'")
+
+
+def test_an_odd_day_of_the_other_source_is_shown_beside_the_pick_in_its_week(gfx):
+    _second_band(gfx)
+    m = _read(gfx, garmin_page.page_model, "pa")["measured"]
+    (a,) = m["agreement"]
+    assert (a["metric"], a["pick"], a["source"], sorted(a["days"])) == ("steps", "demo-band", "other-band", list(ODD))
+    assert 2 < a["limits"][0] < a["limits"][1] < 4  # the steady 3 % isn't flagged
+    col = [c["metric"] for c in m["columns"]].index("steps")
+    (d,) = next(r for r in m["rows"] if r["iso_week"] == "2026-W37")["beside"][col]
+    assert (d["date"], d["source"]) == (ODD[0], "other-band") and d["other"] > 1.4 * d["value"]
+    assert [(r["iso_week"], i) for r in m["rows"] for i, days in enumerate(r["beside"]) if days] == [("2026-W42", col), ("2026-W37", col)]
+    page = _client(gfx).get("/garmin").text
+    assert 'id="agreement"' in page and "steps, other-band beside demo-band: usual difference +" in page and "2 days outside it" in page
+    assert f'<span class="hint nowrap">{ODD[0]}: ' in page and f'<span class="hint nowrap">{ODD[1]}: ' in page
+
+
+def test_with_too_few_days_both_reported_the_page_says_so_and_shows_nothing_beside(gfx):
+    _second_band(gfx)
+    _sql(gfx, "DELETE FROM biometrics_daily WHERE source = 'other-band' AND date > '2026-08-14'")  # 11 days left: one wasn't worn
+    page = _client(gfx).get("/garmin").text
+    assert "there aren't yet enough days that both sources reported to judge (11 of 14), so nothing is shown beside it" in page
+    assert 'class="hint nowrap"' not in page
+
+
+def test_with_one_source_per_metric_there_is_nothing_to_show_beside(gfx):
+    assert _read(gfx, garmin_page.page_model, "pa")["measured"]["agreement"] == []
+    page = _client(gfx).get("/garmin").text
+    assert 'id="agreement"' not in page and 'class="hint nowrap"' not in page
+
+
 MARKUP = "<a href=x>band</a>"
 
 
@@ -238,6 +281,17 @@ def test_an_activity_type_with_markup_is_drawn_as_text(gfx):
     html = _read(gfx, garmin_page.chart_html, "pa")
     assert MARKUP not in html and "\\u003ca href" not in html  # no tag reaches the figure JSON...
     assert "&lt;a href=x&gt;band" in html  # ...only its text (Plotly writes the slash as \\/)
+
+
+def test_a_copied_source_reads_0_percent_unsigned_and_a_marked_up_one_is_escaped(gfx):
+    _sql(gfx, "INSERT INTO biometrics_daily SELECT profile_id, date, 'copy-band', metric, value, unit, source_file "
+              "FROM biometrics_daily WHERE source = 'demo-band' AND metric = 'steps'",
+         "INSERT INTO biometric_source_pick SELECT profile_id, 'steps', 'demo-band' FROM profiles WHERE token = 'pa'")
+    assert "usual difference 0.0 % to 0.0 %" in _client(gfx).get("/garmin").text
+    _sql(gfx, f"UPDATE biometrics_daily SET source = '{MARKUP}' WHERE source = 'copy-band'",
+         f"UPDATE biometrics_daily SET value = value * 1.5 WHERE source = '{MARKUP}' AND date IN {ODD}")
+    page = _client(gfx).get("/garmin").text
+    assert MARKUP not in page and "steps, &lt;a href=x&gt;band&lt;/a&gt; beside demo-band" in page
 
 
 def test_a_source_or_metric_with_markup_is_drawn_as_text(gfx):

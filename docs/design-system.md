@@ -135,6 +135,8 @@ One style each, by class, so templates only choose:
   `.attention-text`, `.attention-action`), most serious first. It replaces stacked banners.
 - **KPI**: `.kpi-line`, whose first `strong` is the figure in `--text-kpi` and whose text is its context
   ("1 item currently taken"); `.kpi` for a bare figure.
+- **Segmented**: `.segmented`, a pill of two or three choices: `button`s with `aria-pressed` (the appearance
+  control), or plain links with `aria-current` when the choice is a view in the URL (Trends' range view).
 - **Toolbar**: `.toolbar` above a list: where things stand (`.toolbar-progress`) on the left, the action on the right.
 - **Empty state**: `.empty-state` (`.ok` when empty is good news): a dot, `.empty-state-title`, and one line on what
   would fill it. For "nothing here yet", not for an error.
@@ -157,7 +159,7 @@ One style each, by class, so templates only choose:
   - Home: Home
   - Health (your health): Issues, Medications, Trends, Briefs, Possibilities, Garmin, Genome
   - Records (the paperwork pipeline): Review, Spot-check, Duplicates, Inventory
-  - Settings: Setup, LOINC map, Source map, Phone queue, Share check
+  - Settings: Setup, LOINC map, Set ranges, Source map, Phone queue, Share check
 - The current page: the profile's tint, a 3px bar in the profile colour and `aria-current="page"` (not colour alone).
 - The profile switcher in the shell is the only one; pages no longer repeat a "Profile: pa pb" line.
 - The demo-data notice stays on each page as a quiet dashed strip with a "Demo" tag; real banners keep their meaning.
@@ -175,6 +177,9 @@ The Plotly chart pages open in their own tab without `app.css`; `trends.chart_cs
 background colours over its own: the light set, then the dark set always (Dark), never (Light), or under
 `prefers-color-scheme: dark` (Auto). Each chart route reads the cookie and writes the same
 `<meta name="color-scheme">`. The charts use this palette's canvas, ink and hairline values.
+A chart's set-range view adds a head above the plot (`trends.view_header`): a two-way switch of plain links and,
+while the database lacks a set-range decision, a warn banner; `trends.header_css` styles it from copies of these
+tokens (`_HEAD_LIGHT`, `_HEAD_DARK`).
 
 ## 7. Adding a page or a section
 
@@ -183,3 +188,5 @@ background colours over its own: the light set, then the dark set always (Dark),
   `tests/test_visual_design.py`'s contrast list; never a hex value in a template.
 - Put the summary first and the forms behind `<details>`; show an `.empty-state` when there is nothing yet.
 - Status comes from the server as `ok` / `warn` / `info` / `fail`; the stylesheet decides how it looks.
+- A new sidebar page goes in the guided tour or in its `[skip]` list (`docs/tour.md`); an element a tour step points at
+  keeps its `{{ tour("name") }}` marker through a redesign.

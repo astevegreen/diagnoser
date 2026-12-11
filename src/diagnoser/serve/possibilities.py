@@ -16,7 +16,7 @@ MESSAGES = {
 
 
 def router(state) -> APIRouter:
-    from diagnoser.serve.app import _load, _profiles, _render, _resolve_profile, _set_profile_cookie, build_nav_context
+    from diagnoser.serve.app import _auto_rebuild, _load, _profiles, _render, _resolve_profile, _set_profile_cookie, build_nav_context
 
     r = APIRouter()
 
@@ -36,6 +36,7 @@ def router(state) -> APIRouter:
             status,
             mode=state.mode,
             message=message,
+            rebuild_notice=state.pop_rebuild_notice() if status == 200 else None,
             error=error,
             profiles=tokens,
             profile=chosen,
@@ -65,6 +66,8 @@ def router(state) -> APIRouter:
         except (UserError, OSError) as exc:
             # An OSError's text can hold a path, so it gets a fixed message.
             return page(request, cfg, profile, 422, error=str(exc) if isinstance(exc, UserError) else "the event file couldn't be written; try again")
+        # As Issues and Medications do: the brief, `context` and agents refuse a cache behind the event files.
+        _auto_rebuild(state, cfg)
         return RedirectResponse(f"/possibilities?profile={profile}&msg={msg}", status_code=303)
 
     return r

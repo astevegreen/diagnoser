@@ -25,7 +25,8 @@ Owner-only actions live here, never in the CLI:
   mapping or dismissing the phone entries whose item name matched nothing, adding items for them, and saving,
   changing and removing aliases (phone_queue.py).
 - M2b: issues: reporting, editing, closing and reopening an issue, logging a check-in, and acknowledging a
-  red-flag banner (issues.py, redflags.py).
+  red-flag banner (issues.py, redflags.py); which labs an issue's differential sees (every test or the ones the
+  owner ticks, and how many of each test's newest results).
 - M3: possibilities: a hypothesis's status, ruling something out with a reason, and withdrawing that (possibilities.py).
 
 The inventory screen shows file names, because this page is the one place
@@ -63,6 +64,7 @@ from diagnoser.dates import is_iso_day
 from diagnoser.errors import GateRefused, UserError, log_exception
 from diagnoser.layout import DOC_ID, PROFILE, check_layout
 from diagnoser.place import place
+from diagnoser.serve import tour as _tour
 
 COOKIE = "diagnoser_session"
 PROFILE_COOKIE = "diagnoser_profile"
@@ -88,7 +90,7 @@ NAV_GROUPS = (
     # What the records say first; the work of getting records in second.
     ("Health", (("/issues", "Issues"), ("/medications", "Medications"), ("/trends", "Trends"), ("/briefs", "Briefs"), ("/possibilities", "Possibilities"), ("/garmin", "Garmin"), ("/genome", "Genome"))),
     ("Records", (("/review", "Review"), ("/spot-check", "Spot-check"), ("/duplicates", "Duplicates"), ("/inventory", "Inventory"))),
-    ("Settings", (("/setup", "Setup"), ("/mappings", "LOINC map"), ("/sources", "Source map"), ("/phone", "Phone queue"), ("/share-check", "Share check"))),
+    ("Settings", (("/setup", "Setup"), ("/mappings", "LOINC map"), ("/ranges", "Set ranges"), ("/sources", "Source map"), ("/phone", "Phone queue"), ("/share-check", "Share check"))),
 )
 
 HERE = Path(__file__).parent
@@ -96,6 +98,9 @@ _env = Environment(loader=FileSystemLoader(HERE / "templates"), autoescape=selec
 _env.filters["place"] = place  # a row's page or lines, one label on every screen
 _env.filters["is_iso_day"] = is_iso_day
 _env.filters["highlight_redacted"] = markdown_view.highlight_redacted_text
+_env.globals["tour"] = _tour.anchor  # a step's marker in a template (serve/tour.py)
+_env.globals["tour_panel"] = _tour.current_panel
+_env.filters["tour_rich"] = _tour.rich
 
 CSP = "default-src 'none'; style-src 'self'; img-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"
 SCRIPT_CSP = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"
@@ -124,15 +129,21 @@ MESSAGES = {
     "source_confirmed": ("ok", "Source mapping saved. Run `uv run diagnoser import` for wearable files in inbox/, or `uv run diagnoser extract` for lab tables in a records folder."),
     "source_picked": ("ok", "Preferred source saved."),
     "source_rejected": ("ok", "Source mapping proposal rejected."),
+    "tour_opening": ("ok", "The tour opens in a window of its own in a few seconds, on made-up records. This window stays on yours."),
+    "tour_failed": ("fail", "The tour window couldn't be started. In a terminal, run `uv run diagnoser serve --fixtures --tour`."),
     "med_added": ("ok", "Added to the log."),
     "med_started": ("ok", "Started. It is on the current list."),
     "med_changed": ("ok", "New dose saved; the history keeps the old one."),
     "med_stopped": ("ok", "Stopped. It left the current list and stays in the history."),
     "med_confirmed": ("ok", "Current list confirmed for today."),
+    "med_planned": ("ok", "Planned dates saved. The item counts as current only inside them."),
+    "med_plan_cleared": ("ok", "Planned dates taken away. The item counts as current until it is stopped."),
     "rec_added": ("ok", "Added to the log, and the question is answered."),
     "rec_linked": ("ok", "Linked: that name now counts as this item."),
     "rec_dismissed": ("ok", "Dismissed, with your reason kept."),
     "rec_confirmed": ("ok", "Confirmed: it is on the log, marked reconciled, and the proposal is answered."),
+    "units_iu_named": ("ok", "Saved: units and IU now count as the same for that ingredient, so its doses that differed only by them match."),
+    "units_iu_undone": ("ok", "Undone: units and IU count as different again for that ingredient; its dose questions come back after Update database on Setup."),
     "issue_created": ("ok", "Issue added to the list."),
     "issue_updated": ("ok", "Issue saved; its timeline keeps the change."),
     "issue_closed": ("ok", "Issue closed. It stays below, and can be reopened."),
@@ -141,6 +152,7 @@ MESSAGES = {
     "checkin_attached": ("ok", "Check-in attached to the issue."),
     "answers_saved": ("ok", "Answers saved. The next differential on this issue reads them."),
     "ask_dismissed": ("ok", "Set aside: the differential won't ask those questions again."),
+    "labs_chosen": ("ok", "Saved. The next differential on this issue sees the labs you chose, and is told what you chose."),
     "papers_added": ("ok", "Paper saved: a differential on this issue may cite it."),
     "paper_removed": ("ok", "Paper taken off the list; runs already recorded keep it."),
     "flag_acknowledged": ("ok", "Acknowledged."),
@@ -157,6 +169,7 @@ MESSAGES = {
     "identities_saved": ("ok", "Privacy list saved."),
     "masked_saved": ("ok", "Privacy list updated."),
     "setup_profile_saved": ("ok", "Profile settings saved."),
+    "setup_profile_saved_ranges": ("ok", "Profile settings saved. My set range uses the new birth date or sex from the next Update database."),
     "profile_added": ("ok", "New person added. Next, fill in their privacy list below so their names and details are removed before any AI tool sees their records."),
     "gemini_key_saved": ("ok", "AI reader key saved in your Windows password vault."),
     "gemini_key_demo": ("ok", "AI reader key saved for this demo session only. Your real Windows password vault was not touched."),
@@ -195,6 +208,11 @@ class ServeState:
     tokens: dict[str, float] = field(default_factory=dict)
     sessions: set[str] = field(default_factory=set)
     demo_gemini_key_set: bool = False
+    # The guided tour (serve/tour.py), on the demo only: where it is, and the demo copy the launcher made.
+    tour: _tour.TourRun | None = None
+    tour_finished: bool = False
+    demo_base: Path | None = None
+    launch_tour: Callable[[], None] | None = None  # the real page's Take the tour: starts the demo window
     setup_notice: tuple[str, str] | None = None
     rebuild_notice: tuple[str, str] | None = None
     last_activity: float = 0.0
@@ -249,19 +267,20 @@ class ServeState:
         with self._lock:
             return any(_same(s, sid) for s in self.sessions)
 
-    def entry_url(self) -> str:
+    def entry_url(self, path: str = "/") -> str:
+        """The address a new window opens. Only the demo opens elsewhere than Home (the tour, `serve --tour`)."""
         if not self.needs_auth:
-            return self.origin + "/"
+            return self.origin + path
         return f"{self.origin}/_auth?t={self.new_token()}"
 
-    def open_window(self) -> None:
+    def open_window(self, path: str = "/") -> None:
         if self.opener is not None:
-            self.opener(self.entry_url())
+            self.opener(self.entry_url(path))
 
-    def reopen_window(self) -> None:
+    def reopen_window(self, path: str = "/") -> None:
         """A second launch's window, opened in its own thread, where an error would print its traceback."""
         try:
-            self.open_window()
+            self.open_window(path)
         except Exception as exc:
             self.log(exc)
 
@@ -349,6 +368,7 @@ _POST_ONLY_PREFIXES = (
     ("/duplicates/", "/duplicates"),
     ("/possibilities/", "/possibilities"),
     ("/spot-check/", "/spot-check"),
+    ("/ranges/", "/ranges"),
     ("/settings/", "/"),
     ("/inventory/", "/inventory"),
     ("/profile/", "/"),
@@ -450,6 +470,7 @@ def build_nav_context(
             group_items.append({
                 "label": label,
                 "href": href,
+                "path": path,
                 "active": _nav_item_active(req_path, path),
             })
         nav_groups.append({"label": group_label, "items": group_items})
@@ -624,7 +645,9 @@ def create_app(state: ServeState) -> FastAPI:
         # Only an accepted request keeps the server alive; the two open paths are accepted by their own handlers.
         if not open_path:
             state.touch()
+        pending = await _tour.before(state, request)  # the demo's tour: a step this request ends
         response = await call_next(request)
+        _tour.after(state, pending, response)
         if open_path and response.status_code < 400:
             state.touch()
         return response
@@ -655,6 +678,13 @@ def create_app(state: ServeState) -> FastAPI:
         )
         if not (keep_trends_csp or keep_script_csp or keep_brief_csp):
             response.headers["Content-Security-Policy"] = CSP
+        if (
+            state.mode == "fixtures"
+            and state.tour is not None
+            and response.headers.get("content-type", "").startswith("text/html")
+            and response.headers.get("content-security-policy") in (CSP, SCRIPT_CSP)
+        ):  # on the demo only, a page with the tour's panel runs tour.js; real pages never get this
+            response.headers["Content-Security-Policy"] = _tour.TOUR_CSP
         response.headers["X-Frame-Options"] = "DENY"
         response.headers["X-Content-Type-Options"] = "nosniff"
         # The bundled chart library is named by its content hash, so the browser may keep it; nothing else is cached.
@@ -692,8 +722,8 @@ def create_app(state: ServeState) -> FastAPI:
         return response
 
     @app.post("/_reopen")
-    async def reopen():
-        threading.Thread(target=state.reopen_window, daemon=True).start()
+    async def reopen(to: str = ""):
+        threading.Thread(target=state.reopen_window, args=(_tour.reopen_path(to),), daemon=True).start()
         return Response(status_code=204)
 
     @app.post("/_quit")
@@ -760,6 +790,7 @@ def create_app(state: ServeState) -> FastAPI:
             msg_key=msg,
             genome_samples=samples,
             dash=dash,
+            tour_offer=_tour.offer(state, request, active),
             active_profile=active,
             nav=build_nav_context(state, request, cfg, active),
             **model,
@@ -1207,13 +1238,27 @@ def create_app(state: ServeState) -> FastAPI:
             return PlainTextResponse("This page can't be shown: its file couldn't be read.", status_code=404)
         return Response(png, media_type="image/png")
 
-    def _trends_model(request: Request | None, profile: str) -> dict:
+    def _set_view_stale(conn: sqlite3.Connection, profile: str) -> bool:
+        """Whether the set view says the cache may be out of date (`set_ranges.stale`): also when the decisions
+        can't be read to compare."""
+        from diagnoser import set_ranges
+
+        cfg = _load(state)
+        if cfg is None or not cfg.data_root:
+            return True
+        try:
+            return set_ranges.stale(conn, cfg.data_root, [profile])
+        except (UserError, OSError, ValueError):
+            return True
+
+    def _trends_model(request: Request | None, profile: str, view: str = "printed") -> dict:
         from diagnoser import followups, trends
 
         conn = trends.open_cache(state.ctx.cache_db)
         if conn is None:
             return {"cache": False}
         cfg = _load(state)
+        view = trends.check_view(view)
         try:
             tokens = trends.profiles(conn)
             chosen = _resolve_profile(request, tokens, profile)
@@ -1222,13 +1267,15 @@ def create_app(state: ServeState) -> FastAPI:
                 closed = followups.closed_in_files(cfg.data_root, chosen, conn) if cfg is not None and cfg.data_root else set()
                 fus = trends.open_follow_ups(conn, chosen, closed)
                 model = {"tests": trends.tests(conn, chosen), "timeline": trends.timeline(conn, chosen), "follow_ups": fus}
+                if view == "set":
+                    model |= {"set_stale": _set_view_stale(conn, chosen), "set_count": trends.set_range_count(conn, chosen)}
         finally:
             conn.close()
-        return {"cache": True, "profiles": tokens, "profile": chosen, **model}
+        return {"cache": True, "profiles": tokens, "profile": chosen, "view": view, **model}
 
     @app.get("/trends")
-    async def trends_page(request: Request, profile: str = "", msg: str = ""):
-        model = _trends_model(request, profile)
+    async def trends_page(request: Request, profile: str = "", msg: str = "", view: str = ""):
+        model = _trends_model(request, profile, view)
         cfg = _load(state)
         resp = _render(
             "trends.html",
@@ -1276,24 +1323,30 @@ def create_app(state: ServeState) -> FastAPI:
         return RedirectResponse(f"/trends?profile={profile}&msg=fu_closed#follow-ups", status_code=303)
 
     @app.get("/trends/{profile}/{loinc}.html")
-    async def trend_chart(request: Request, profile: str, loinc: str):
+    async def trend_chart(request: Request, profile: str, loinc: str, view: str = ""):
+        """One test's chart. `view=set` draws the owner's set range, with a switch and the stale banner above it;
+        any other `view` is the printed view, the page exactly as it was before the set view existed."""
         from diagnoser import trends
 
         if not (_PROFILE_RE.fullmatch(profile) and re.fullmatch(trends.LOINC_PATTERN, loinc)):
             return PlainTextResponse("Not found.", status_code=404)
+        view = trends.check_view(view)
         conn = trends.open_cache(state.ctx.cache_db)
         if conn is None:
             return PlainTextResponse("Not found.", status_code=404)
+        header = ""
         try:
-            rows = trends.series(conn, profile, loinc)
+            rows = trends.series(conn, profile, loinc, view)
             days = [r["day"] for r in rows]
             periods = trends.med_periods(conn, profile, min(days), max(days)) if rows else []
+            if rows and view == "set":
+                header = trends.view_header(profile, loinc, view, stale=_set_view_stale(conn, profile))
         finally:
             conn.close()
         if not rows:
             return PlainTextResponse("Not found.", status_code=404)
         try:
-            html = trends.chart_html(loinc, rows, periods, theme=_theme(request))
+            html = trends.chart_html(loinc, rows, periods, theme=_theme(request), view=view, header_html=header)
             csp = trends.chart_csp(html)
         except ValueError:
             # The chart failed its script check (trends.script_hashes): refuse it, with the page's own strict policy.
@@ -1586,7 +1639,7 @@ def create_app(state: ServeState) -> FastAPI:
 
         tokens = [t for t, _ in _profiles(cfg.data_root if cfg else None)]
         chosen = _resolve_profile(request, tokens, profile)
-        model = issues.page_model(cfg.data_root, chosen) if chosen else {}
+        model = issues.page_model(cfg.data_root, chosen, cache_db=state.ctx.cache_db) if chosen else {}
         return {"profiles": tokens, "profile": chosen, **model}
 
     @app.get("/issues")
@@ -1620,10 +1673,12 @@ def create_app(state: ServeState) -> FastAPI:
         cfg = _load(state)
         if cfg is None or not cfg.data_root or profile not in [t for t, _ in _profiles(cfg.data_root)]:
             return RedirectResponse("/issues", status_code=303)
-        form = {k: v for k, v in (await request.form()).items() if isinstance(v, str)}
+        raw = await request.form()
+        form: dict = {k: v for k, v in raw.items() if isinstance(v, str)}
+        form["tests"] = [v for v in raw.getlist("tests") if isinstance(v, str)]  # a lab pick's ticks
         written: list[dict] = []
         try:
-            msg = issues.act(cfg.data_root, profile, form, cfg.machine_id, written)
+            msg = issues.act(cfg.data_root, profile, form, cfg.machine_id, written, cache_db=state.ctx.cache_db)
         except (UserError, OSError) as exc:
             # An OSError's text can hold a path, so it gets a fixed message.
             reason = str(exc) if isinstance(exc, UserError) else "the event file couldn't be written; try again"
@@ -1705,13 +1760,15 @@ def create_app(state: ServeState) -> FastAPI:
     app.include_router(setup_router(state, _render, _load, MESSAGES))
     app.include_router(share_router(state, _render, _load))
 
-    from diagnoser.serve import briefs, genome, possibilities, spotcheck, timelines
+    from diagnoser.serve import briefs, genome, possibilities, ranges, spotcheck, timelines
 
     app.include_router(briefs.router(state))
     app.include_router(possibilities.router(state))
     app.include_router(spotcheck.router(state))
     app.include_router(timelines.router(state))
     app.include_router(genome.router(state))
+    app.include_router(_tour.router(state))
+    app.include_router(ranges.router(state))
 
     @app.get("/static/plotly-{digest}.min.js")
     async def plotly_js(digest: str):

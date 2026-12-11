@@ -112,6 +112,20 @@ def test_a_dose_change_counts_only_inside_the_window(dx, start, changed, inside)
         assert [p.get("dose_amount") for p in items["Newfakol"]["periods"]] == [1, 2]
 
 
+@pytest.mark.parametrize("last, active", [(ago(-10), True), (ago(1), False)])
+def test_a_planned_course_is_active_only_inside_its_dates_and_carries_them(dx, last, active):
+    """Started after the onset: in while today is inside its planned dates; once they have ended, it is out like a stop."""
+    add_item(dx, "it-000000a4", "Newfakol", ago(30))
+    put(dx, regimen.PLANNED, stamp(3, 5), item_id="it-000000a4", ranges=[{"from": ago(30), "to": last}])
+    rebuild(dx)
+    items = {i["name"]: i for i in bundle(dx)["medications"]}
+    assert ("Newfakol" in items) is active
+    if active:
+        [p] = items["Newfakol"]["periods"]
+        assert items["Newfakol"]["active"] and p["planned_ranges"] == [{"from": ago(30), "to": last}]
+        assert (p["stop_date"], p["stop_precision"]) == (ago(-11), "day")
+
+
 def _record_rows(conn, pid, tag):
     """One row per record table for a profile, every text tagged with `tag`."""
     doc = f"{pid}" * 16
@@ -415,6 +429,36 @@ def test_wearable_metrics_follow_the_preferred_source_and_leave_vendor_scores_ou
     conn.commit()
     conn.close()
     assert metrics() == [("steps", "fit", 5000), ("weight", "scale", 79)]
+
+
+def _two_scales(dx, days: int, odd: int) -> None:
+    """Weight from two sources over the last `days` days, the second about 1 % higher but on day `odd`; the first is picked."""
+    conn = evidence.sqlite3.connect(dx.ctx.cache_db)
+    for n in range(1, days + 1):
+        scale = 80 + n % 4 / 10
+        fit = scale * (1.3 if n == odd else 1.01 + 0.001 * (n % 3 - 1))
+        conn.executemany("INSERT INTO biometrics_daily VALUES (1, ?, ?, 'weight', ?, 'kg', 'x')", [(ago(n), "scale", scale), (ago(n), "fit", fit)])
+    conn.execute("INSERT INTO biometric_source_pick VALUES (1, 'weight', 'scale')")
+    conn.commit()
+    conn.close()
+
+
+def test_a_week_lists_the_days_the_other_source_differs_beside_its_mean(dx):
+    _two_scales(dx, 20, odd=9)
+    w = bundle(dx)["wearable"]
+    rows = [r for r in w["metrics_by_week"] if r["metric"] == "weight"]
+    assert {r["source"] for r in rows} == {"scale"} and sum(r["days"] for r in rows) == 20
+    (flagged,) = [r for r in rows if "differs" in r]
+    assert flagged["iso_week"] == evidence._week(ago(9)) and flagged["ref"] == f"biometrics_daily/{flagged['iso_week']}:scale:weight"
+    (d,) = flagged["differs"]
+    assert (d["date"], d["value"], d["other_source"]) == (ago(9), 80.1, "fit") and d["other_value"] == pytest.approx(80.1 * 1.3)
+    assert "outside its usual agreement" in w["note"] and "fewer than 14" in w["note"]
+
+
+def test_under_fourteen_days_both_reported_no_week_lists_a_difference(dx):
+    _two_scales(dx, 13, odd=9)
+    rows = [r for r in bundle(dx)["wearable"]["metrics_by_week"] if r["metric"] == "weight"]
+    assert rows and not any("differs" in r for r in rows)
 
 
 def test_a_back_dated_checkin_takes_its_days_place_in_the_bundle(dx):

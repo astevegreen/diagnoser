@@ -1,0 +1,313 @@
+# The guided tour: every word it says, in order. docs/tour.md says how to change it.
+#
+# A step:
+#   key      a name for the step, lowercase words and dashes, unique
+#   page     the page it happens on, a path such as /issues (the tour adds ?profile=)
+#   target   what it points at: a marker written {{ tour("name") }} in that page's template,
+#            or nav:/path for a link in the sidebar
+#   title    one short line
+#   text     what the step says; a blank line starts a new paragraph; **bold** names a button or a label
+#   do       (with wait) what the reader does, in one sentence
+#   wait     (optional) the request that ends the step: method GET or POST, path (a glob; {profile} is
+#            the tour's profile), and form fields it must carry. A GET ends the step as the page opens;
+#            a POST when the page accepts it.
+#   fill     (optional) values the reader is asked to type or pick; the test types them too
+#   done     (optional) a line shown on the next step once this one is done
+#   medical  true when the step says what something on the page shows about health. Its wording waits
+#            on the owner (AGENTS.md, What waits on the owner): the steps say how to use a page, never
+#            what a result means.
+#
+# tests/test_tour.py walks every step on the demo data. It fails, naming the step, when a marker is
+# missing from its page, an action no longer ends its step, or a sidebar page is in neither the tour
+# nor [skip].
+
+profile = "pa"
+
+intro = """
+The tour walks through Diagnoser on a made-up household: two invented people, their invented records, and
+one invented problem. Nothing you do here touches real records, and every tour starts from the same made-up
+records again.
+
+It starts with a quick look at Setup, then follows one problem from start to finish: a check-in, its
+timeline, the medicines around it, the possibilities an analysis lists, and the brief for a doctor. Most
+steps ask you to do something yourself; the panel in the corner says what, and moves on when it's done.
+"""
+
+# Sidebar pages the tour leaves out, and why. A new page in the sidebar goes in the tour or here.
+[skip]
+"/garmin" = "Watch data shows on the issue's timeline chart, which the story opens."
+"/genome" = "Genome reports are listed as written; there is nothing to do there day to day."
+"/review" = "Reading and checking new paperwork is the set-up person's job, covered in Setup."
+"/spot-check" = "A check of imported records, for the set-up person."
+"/duplicates" = "Duplicate documents, for the set-up person."
+"/inventory" = "The list of found files, for the set-up person."
+"/mappings" = "Matching test names to codes, for the set-up person."
+"/ranges" = "Owner decisions on reference ranges."
+"/sources" = "Matching wearable files to a mapping, for the set-up person."
+"/phone" = "The phone Form is mentioned on the Issues step; this queue is for names it doesn't know."
+"/share-check" = "A check before sharing files, for the set-up person."
+
+# ---------------------------------------------------------------------------------------------------------
+[[chapter]]
+key = "setup"
+title = "A quick look at Setup"
+
+[[chapter.step]]
+key = "welcome"
+page = "/"
+target = "sidebar"
+title = "Welcome to Diagnoser"
+text = """
+This is Home, the overview of one person's records. The sidebar groups the rest: **Health** is what the
+records say, **Records** is getting new paperwork in, and **Settings** is the set-up. In a narrow window the
+sidebar folds into **Menu**, at the top right.
+
+The box at the top of the sidebar says whose records are open. Each person has their own colour, which
+marks every page, so it's always clear whose records you're looking at. The tour follows the first made-up
+person; your own profile works the same way.
+"""
+
+[[chapter.step]]
+key = "open-setup"
+page = "/"
+target = "nav:/setup"
+title = "Open Setup"
+text = """
+Setup is where the app gets connected to the records. It's mostly done once, by whoever sets up the
+computer, so this is a quick look rather than a lesson.
+"""
+do = "Click **Setup**, under Settings in the sidebar."
+wait = { method = "GET", path = "/setup" }
+
+[[chapter.step]]
+key = "setup-checklist"
+page = "/setup"
+target = "setup-checklist"
+title = "The setup checklist"
+text = """
+The checklist shows how far set-up has got and what comes next: finding the records folders, reading the
+documents, checking what was read, and building the database the other pages show.
+
+When a step is done it stays done. If new paperwork arrives later, this is where it gets read in.
+"""
+
+[[chapter.step]]
+key = "setup-privacy"
+page = "/setup"
+target = "setup-privacy"
+title = "The privacy list"
+text = """
+The privacy list holds each person's own details: names, numbers and addresses. They are taken out of the
+records automatically before any AI tool sees them.
+"""
+
+[[chapter.step]]
+key = "setup-people"
+page = "/setup"
+target = "setup-people"
+title = "One profile per person"
+text = """
+Each person has a profile with a short code, such as pa or pb, which is what the app shows in place of a
+name wherever AI tools might read. **Add another person** is where someone new joins the household's set-up.
+
+That's Setup. Next, one problem from start to finish.
+"""
+
+# ---------------------------------------------------------------------------------------------------------
+[[chapter]]
+key = "story"
+title = "One problem, start to finish"
+
+[[chapter.step]]
+key = "open-issues"
+page = "/setup"
+target = "nav:/issues"
+title = "Open Issues"
+text = """
+An issue is one health problem you keep track of over time: a pain, a rash, trouble sleeping.
+"""
+do = "Click **Issues**, under Health in the sidebar."
+wait = { method = "GET", path = "/issues" }
+
+[[chapter.step]]
+key = "issue"
+page = "/issues"
+target = "issue"
+title = "One problem, tracked over time"
+text = """
+This made-up person has had pain in the left zindle (an invented body part) since August. The line at the
+top says how many check-ins it has and how the last one went.
+
+Under it are the issue's history questions, asked once, and any questions an analysis asked about it.
+"""
+
+[[chapter.step]]
+key = "checkin"
+page = "/issues"
+target = "checkin"
+title = "Log a check-in"
+text = """
+A check-in records how the problem is today. It takes a few seconds, and what makes it worth doing is the
+series: many check-ins show how a problem changes over weeks.
+"""
+do = "Slide **How bad is it right now?**, tap a word or two under it, then press **Save check-in**."
+wait = { method = "POST", path = "/issues/{profile}", form = { action = "checkin" } }
+done = "Saved. Today's check-in is now the newest one on the issue."
+
+[[chapter.step]]
+key = "phone"
+page = "/issues"
+target = "checkin"
+title = "From the phone, too"
+text = """
+Check-ins can also come from a Google Form on your phone, set up once for each person. They land in the
+same list as the ones typed here.
+"""
+
+[[chapter.step]]
+key = "timeline"
+page = "/issues"
+target = "issue-chart"
+title = "The issue's timeline"
+text = """
+The timeline chart puts the issue's check-ins on one time line with training from a watch, the medicines
+taken, and the dates of tests and scans.
+"""
+do = "Open the **Timeline chart**. It opens in a window of its own; come back to this one when you've looked."
+wait = { method = "GET", path = "/trends/{profile}/issue/*.html" }
+done = "You've seen the timeline."
+medical = true
+
+[[chapter.step]]
+key = "open-medications"
+page = "/issues"
+target = "nav:/medications"
+title = "Open Medications"
+text = """
+Next, the medicines and supplements taken around the time the problem began.
+"""
+do = "Click **Medications** in the sidebar."
+wait = { method = "GET", path = "/medications" }
+
+[[chapter.step]]
+key = "medications"
+page = "/medications"
+target = "med-current"
+title = "What's being taken"
+text = """
+The list shows what is taken now, with the dose and since when. Further down, past medicines keep their
+dates, so the log shows what was taken when the problem started.
+"""
+
+[[chapter.step]]
+key = "confirm-medications"
+page = "/medications"
+target = "med-confirm"
+title = "Confirm the list"
+text = """
+Confirming says the list is right as of today. The page shows when it was last confirmed, and asks again
+once that is more than 30 days ago.
+"""
+do = "Press **Confirm current list**."
+wait = { method = "POST", path = "/medications/{profile}", form = { action = "confirm" } }
+done = "Confirmed. The list now says it was confirmed today."
+
+[[chapter.step]]
+key = "open-trends"
+page = "/medications"
+target = "nav:/trends"
+title = "Open Trends"
+text = """
+Trends holds the test results from the records, over the years.
+"""
+do = "Click **Trends** in the sidebar."
+wait = { method = "GET", path = "/trends" }
+
+[[chapter.step]]
+key = "trends"
+page = "/trends"
+target = "trend-tests"
+title = "Test results over time"
+text = """
+Each test that appears in the records has a row: how many results there are, from when to when, and the
+latest. A test's name opens its chart, with the range the lab printed beside each result.
+"""
+do = "Open any test's chart by clicking its name. It opens in a window of its own; come back to this one."
+wait = { method = "GET", path = "/trends/{profile}/*.html" }
+done = "You've seen a test's chart."
+medical = true
+
+[[chapter.step]]
+key = "open-possibilities"
+page = "/trends"
+target = "nav:/possibilities"
+title = "Open Possibilities"
+text = """
+When an AI analysis has looked at a problem, what it found lands on Possibilities.
+"""
+do = "Click **Possibilities** in the sidebar."
+wait = { method = "GET", path = "/possibilities" }
+
+[[chapter.step]]
+key = "possibilities"
+page = "/possibilities"
+target = "possibility"
+title = "Possibilities, with their evidence"
+text = """
+Each possibility lists what in the records points towards it and what points away from it, and where each
+piece comes from. They are questions to take to a doctor, not diagnoses.
+"""
+medical = true
+
+[[chapter.step]]
+key = "possibility-status"
+page = "/possibilities"
+target = "possibility-status"
+title = "Keep track of each one"
+text = """
+You note where each possibility stands. Ruling one out asks for the reason, so a later analysis knows why.
+"""
+do = "Under the first possibility, pick **considering** in **Mark as**, then press **Save**."
+fill = { status = "considering" }
+wait = { method = "POST", path = "/possibilities/{profile}", form = { action = "status" } }
+done = "Saved. The new status shows next to the possibility's name."
+medical = true
+
+[[chapter.step]]
+key = "open-briefs"
+page = "/possibilities"
+target = "nav:/briefs"
+title = "Open Briefs"
+text = """
+Last, the brief: what to bring to a doctor's visit.
+"""
+do = "Click **Briefs** in the sidebar."
+wait = { method = "GET", path = "/briefs" }
+
+[[chapter.step]]
+key = "brief"
+page = "/briefs"
+target = "brief-make"
+title = "The brief for a doctor"
+text = """
+The brief is one page made from the records: the active problems, the medicines, results worth a look,
+the open possibilities and questions to ask. Untick a section to leave it out. **Save as PDF** keeps a
+copy, with the record pages it cites added after it.
+"""
+do = "Press **Preview the brief**. To come back, use **← Briefs** at the top of the preview."
+wait = { method = "GET", path = "/briefs/{profile}/preview" }
+done = "That's the brief."
+medical = true
+
+[[chapter.step]]
+key = "the-end"
+page = "/briefs"
+target = "sidebar"
+title = "That's the loop"
+text = """
+Check in as things change, keep the medicine list right, and before a visit, look over the possibilities
+and print the brief.
+
+New paperwork comes in under **Records**; whoever set things up looks after it. Take the tour again any
+time from **Take the tour** on Home. Press **Finish** to end it.
+"""

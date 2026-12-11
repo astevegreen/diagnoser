@@ -6,6 +6,13 @@
   already scrubbed, so no arithmetic, join or comparison can reach what the scrubber hides. The payload and the
   reason carry the owner's typed text, which can name someone no identities file lists; agents see each event's
   kind, time, profile and machine, and each follow-up's status, only.
+- **My set range (PLAN §6.5):** agents read the accepted ranges (`set_ranges`), never the verdicts, the tests kept
+  on the printed range, or the pregnancy and menopause periods (`set_range_verdicts`, `set_range_printed`,
+  `range_conditions`): `context` gives each reading's verdict (`set_ranges.for_agents`: the owner's own, but judged
+  without a period on a test with a pregnancy or menopause range). A range
+  conditioned on pregnancy or menopause isn't copied at all, and every set-range decision's event reads as one kind
+  (`SET_RANGE_DECISION`): a decision's day still shows, but not whether it was a period, a fasting mark, a
+  withdrawal or a kept test (`COPIED_AS`, `ROWS_LEFT_OUT`).
 - **Read-only, twice over:** the cache is opened with `mode=ro` and `PRAGMA query_only`, and closed before the
   agent's SQL runs. An authorizer, as a second layer, allows only `SELECT` and reads of what `READABLE` lists.
   Writes, `ATTACH`, `PRAGMA` and the schema tables are refused. It can't be the only layer: SQLite never asks it
@@ -37,7 +44,7 @@ import re
 import sqlite3
 from pathlib import Path
 
-from diagnoser import genome_reports
+from diagnoser import genome_reports, set_ranges
 from diagnoser.errors import UserError
 from diagnoser.layout import DOC_ID
 from diagnoser.scrub import MASK, Scrubber
@@ -85,7 +92,7 @@ READABLE: dict[str, tuple[str, ...]] = {
     "regimen_items": ("item_id", "profile_id", "kind"),
     "regimen_periods": (
         "period_id", "item_id", "start_date", "start_precision", "stop_date", "stop_precision", "stopped_for_side_effect",
-        "source",
+        "source", "planned_ranges",  # dates only: the replay keeps a plan of YYYY-MM-DD days and nothing else
     ),
     # Not `proposal`, `resolution` or `key`: they carry names, doses and the owner's typed reasons.
     "reconciliation_items": ("id", "profile_id", "kind", "mention_id", "period_id", "status", "resolved_at"),
@@ -107,7 +114,27 @@ READABLE: dict[str, tuple[str, ...]] = {
     # reference IDs or the PRS's per-superpopulation run. Text goes through `genome_reports.agent_text`.
     **{t: ("profile_id", *(("bucket",) if t == "genome_variants" else ()), "line", *cols) for t, cols in genome_reports.AGENT_COLUMNS.items()},
     genome_reports.SETS: ("profile_id", "imported_on", "report_set", "import_order", "reports"),
+    # The owner's accepted ranges (PLAN §6.5): the numbers, the range's own conditions and the citation, all from the
+    # drafted table or the owner's changed numbers, never typed text. `age_min` and `age_max` are a range's band, not
+    # the person's age: nothing an agent reads ties a reading to the range that judged it. Not `pregnancy` or
+    # `menopause` (`ROWS_LEFT_OUT`), nor `accepted_at` or `event_id`, which would tell the accepted ranges' events
+    # apart from the other set-range decisions (`COPIED_AS`), nor `draft_hash`, a hash no query needs.
+    "set_ranges": (
+        "profile_id", "range_id", "loinc", "unit_std", "low", "high", "low_inclusive", "high_inclusive", "kind", "age_min", "age_max",
+        "sex", "fasting", "body", "document", "source_year", "source_url", "based_on", "changed",
+    ),
 }
+# Set-range decisions, one kind to agents: the event of a pregnancy or menopause period would date it, and one
+# of a fasting mark or the other decisions would tell it apart from them (`set_ranges.EVENT_KINDS`).
+SET_RANGE_DECISION = "set_range_decision"
+# A readable column copied as an expression rather than as it is.
+COPIED_AS = {
+    ("events", "kind"): f"""CASE WHEN "kind" IN ({", ".join(f"'{k}'" for k in set_ranges.EVENT_KINDS)}) THEN '{SET_RANGE_DECISION}' ELSE "kind" END""",
+}
+# Rows the copy leaves out. A range conditioned on pregnancy or menopause would say which condition a verdict
+# could turn on (PLAN §6.5's 9a.1: agents see only the verdict and what is missing); with the two columns read
+# as NULL it would pass for a range of anyone, so the whole row stays out.
+ROWS_LEFT_OUT = {"set_ranges": "pregnancy IS NOT NULL OR menopause IS NOT NULL"}
 # The SQL functions a query may call: an allowlist, because the scrubber sees only the final text. A function
 # that splits, joins, encodes or rewrites text (substr, group_concat(x, ''), hex, replace, char, printf, quote,
 # trim, lower...) turns a name into something the scrubber can't recognise. These return numbers or dates,
@@ -204,11 +231,12 @@ def open_copy(db: Path, sql: str, scrub: Scrubber) -> _Cache:
             lone = sum(r[5] > 0 for r in info) == 1
             cols = [(r[1], f"{r[2]} PRIMARY KEY" if lone and r[5] and r[2].upper() == "INTEGER" else r[2]) for r in info]
             copy.execute(f"CREATE TABLE {table} ({', '.join(f'\"{c}\" {kind}' for c, kind in cols)})")
-            fields = ", ".join(f'"{c}"' if "*" in readable or c in readable else "NULL" for c, _kind in cols)
+            fields = ", ".join(COPIED_AS.get((table, c), f'"{c}"') if "*" in readable or c in readable else "NULL" for c, _kind in cols)
+            where = f" WHERE NOT ({ROWS_LEFT_OUT[table]})" if table in ROWS_LEFT_OUT else ""
             genome = table in genome_reports.AGENT_COLUMNS
             copy.execute("BEGIN")
             copy.executemany(f"INSERT INTO {table} VALUES ({', '.join('?' * len(cols))})",
-                             (tuple(clean(v, genome) for v in row) for row in source.execute(f"SELECT {fields} FROM {table}")))
+                             (tuple(clean(v, genome) for v in row) for row in source.execute(f"SELECT {fields} FROM {table}{where}")))
             copy.execute("COMMIT")
         copy.execute("PRAGMA query_only = ON")
     except BaseException:

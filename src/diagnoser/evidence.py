@@ -29,9 +29,19 @@ model worked from the records as they are. Everything comes from the cache.
   the ones the owner set aside (`declined`), none of them citable: an
   unanswered question is unknown, never a no. A run asks no `declined`
   question again;
-- `labs`: for each test, the newest `LABS_PER_TEST` results and how many there
-  are in all; `imaging` and `conditions`: all of them. Which labs matter to an
-  issue is a medical call, so nothing is left out for relevance;
+- `labs`: for each test, its newest results and how many there are in all, as the
+  owner chose for the issue on the Issues page (owner, 10 Dec 2026): every test, or
+  only the tests the owner picked, the newest `per_test` of each. An issue with no
+  choice gets every test, the newest `LABS_PER_TEST` of each. Which labs matter to
+  an issue is a medical call, so code leaves nothing out for relevance; only the
+  owner does. `labs_choice` says which applied, `per_test`, and how many tests a
+  pick `left_out`, so a run knows when the owner filtered. A pick names a test by
+  its key (`lab_tests`) and still matches it by its printed name or LOINC code, so
+  a test mapped to a code after the pick stays in. Each result carries its `set_range`, its verdict against the
+  range the owner set for the test (PLAN §6.5), as `set_ranges.for_agents` gives it: the owner's own verdict
+  (their choice, 10 Dec 2026), except that a test with a range conditioned on pregnancy or menopause is judged
+  from `person` alone, so no verdict dates a period; never a range id, age band or condition. `set_range_note`
+  says how to read it. `imaging` and `conditions`: all of them;
 - `medications`: every item active as of the bundle's day, and every item
   active, started, stopped or changed from 12 months before the onset through
   the onset (PLAN §5.3, with §5.2's `regimen_near` for what "changed" covers),
@@ -41,7 +51,10 @@ model worked from the records as they are. Everything comes from the cache.
   phone's dates are UTC, and a year can be mistyped). An onset known to a
   month or year counts from its first day to its last; with no onset, every
   item is in. This is the list `regimen_review` must cover. `not_started`
-  items (added, no period) are in too;
+  items (added, no period) are in too. A period of a course the owner gave
+  planned dates is cut to them (`regimen` docstring) and carries them as
+  `planned_ranges`: a stop on the day after a range's last day is the plan's
+  end, not a logged stop, and a piece dated ahead isn't active;
 - `labels`: the filtered excerpt for each ingredient, with the note saying
   what was filtered; an ingredient without a cached label says so;
 - `allergies`, `pgx_phenotypes`, `pgx_drug_links`;
@@ -50,16 +63,21 @@ model worked from the records as they are. Everything comes from the cache.
   a count of the rest), with the imported set's date and hash; or says that none is imported. Nothing is picked
   for relevance;
 - `wearable`: weekly activity totals, and each daily metric's weekly mean, for
-  the 12 months before the onset and the last `RECENT_WEEKS` weeks. Flares
-  aren't marked: the threshold that defines one is the owner's and isn't set;
+  the 12 months before the onset and the last `RECENT_WEEKS` weeks. A week's
+  `differs` lists the days another source's value was outside its limits of
+  agreement with the preferred source's (`biometrics.beside`), both values
+  given: the days only, so the bundle stays small. Flares aren't marked: the
+  threshold that defines one is the owner's and isn't set;
 - `exclusions`: the active ones, profile-wide and this issue's;
 - `signals`: the signal table's hits (the table is the owner's, and empty).
 
 The check in step 1 covers the issue, check-in, medication, red-flag and ruling
-events, and the ones that change which document rows count: a document
-verified or corrected, a row dropped or restored, a de-dup decision. Anything
-else (a mapping, a file written without an event) is in the bundle after the
-next `rebuild`.
+events, the ones that change which document rows count (a document verified or
+corrected, a row dropped or restored, a de-dup decision), and the set-range
+decisions that change how a lab result is judged (`set_ranges.EVENT_KINDS`: a
+range accepted, changed or withdrawn, a test kept on its printed range, a
+pregnancy or menopause period, a fasting mark). Anything else (a mapping, a
+file written without an event) is in the bundle after the next `rebuild`.
 
 **Left out:** facility, clinician, prescriber, the medication notes, and source
 file names. Every text passes the agent scrubber, and a number that is a known
@@ -75,26 +93,49 @@ import hashlib
 import json
 import re
 import sqlite3
+from collections import Counter
 from datetime import date, timedelta
 from pathlib import Path
 
 from diagnoser import (biometrics, differentials, events, genome_reports, history_form, issues, labels, medications, regimen, rowdrop,
-                       rowkey, signals)
+                       rowkey, set_ranges, signals)
 from diagnoser.agent_scrub import for_agents
 from diagnoser.errors import GateRefused, UserError
 from diagnoser.scrub import MASK, Scrubber
 
-VERSION = 2  # 2: the issue's body system, `history`, `checkins_note` (10 Dec 2026)
-SCHEMA_VERSION = "m1.4-history"  # the cache layout this bundle reads; `rebuild.SCHEMA_VERSION` must equal it
-LABS_PER_TEST = 6
+VERSION = 7  # 2: the issue's body system, `history`, `checkins_note`; 3: a weekly metric's `differs`; 4: `labs_choice`; 5: a period's `planned_ranges`; 6: a lab result's `set_range` and `set_range_note`; 7: `set_range` is the owner's own verdict (both 10 Dec 2026)
+SCHEMA_VERSION = "m1.5-set-ranges"  # the cache layout this bundle reads; `rebuild.SCHEMA_VERSION` must equal it
+LABS_PER_TEST = issues.LABS_PER_TEST  # the newest results of each test when the owner hasn't chosen
+LABS_NOTE = {
+    "every_test": "Every test in the records is in `labs`, each with its newest `per_test` results; `results` counts them all.",
+    "owner_picked": ("The owner picked the tests that count for this issue: `labs` holds only those, each with its newest `per_test` "
+                     "results, and `left_out` other tests with results in the records aren't shown. A test missing from `labs` may "
+                     "have been done: never read its absence as normal or as not done."),
+}
+SET_RANGE_NOTE = (
+    "Each lab result's `set_range` is its verdict against the range the owner set for the test (\"My set range\"), beside the "
+    "lab's printed range and flag, never instead of them. `status` is `within`, `above` or `below`; `not_outside` (a value "
+    "given as below or above a number, not provably outside); `cant_judge`, with `missing` naming what would settle it; or "
+    "`printed`: no set range applies, `printed_reason` says why, and the lab's printed range stands. A verdict that names a "
+    "range gives its `kind`, `body` and `source_year`, `changed` when the owner changed its numbers, and its bounds in the "
+    "result's `unit_std`. A verdict is the owner's own, judged with the person's age on the collection day: one in the birth "
+    "month of the year the person reached a band's edge age is `cant_judge` for the `exact age`. The exception is a "
+    "test with a range that depends on pregnancy or menopause: its results are worked out from `person` alone, so one from "
+    "the year the person reached a band's edge age is `cant_judge` for the `birth month`, a band's bounds aren't given, and "
+    "the conditioned range is never judged, even where the owner's own view judges it. A `cant_judge` is unknown, never normal."
+)
 CHECKINS_NOTE = ("A check-in field left empty wasn't recorded that day; it doesn't mean the symptom was absent. "
                  "Cite a check-in only for what it says.")
 HISTORY_NOTE = ("`answers` are the owner's own statements: an answer of \"no\" is a pertinent negative, \"not sure\" is unknown. "
                 "Every question in `not_answered`, `open_questions` and `declined` is unknown: never read it as a no. "
                 "Never ask a `declined` question again.")
 RECENT_WEEKS = 12
+WEARABLE_NOTE = ("Flares aren't marked: the severity that counts as a flare hasn't been set. "
+                 "A weekly metric's `differs` lists each day another source's `other_value` was outside its usual agreement "
+                 "with the preferred source's `value` (robust limits of agreement on their percentage difference, over every day "
+                 f"both reported); a metric with fewer than {biometrics.MIN_PAIRED_DAYS} such days isn't compared, so has no `differs`.")
 DOCUMENT_KINDS = ("document_verified", rowkey.REVISED, rowdrop.KIND, "dedup_override")  # each changes which rows the cache holds
-WATCHED = tuple(dict.fromkeys((*issues.REPLAY_KINDS, *differentials.EVENT_KINDS, *DOCUMENT_KINDS)))
+WATCHED = tuple(dict.fromkeys((*issues.REPLAY_KINDS, *differentials.EVENT_KINDS, *DOCUMENT_KINDS, *set_ranges.EVENT_KINDS)))
 
 
 # ---- the gates ------------------------------------------------------------------------
@@ -206,6 +247,7 @@ def _medications(conn: sqlite3.Connection, profile_id: int, profile: str, span: 
                 k: p[k] for k in ("dose_amount", "dose_unit", "frequency", "start_date", "start_precision", "stop_date", "stop_precision",
                                   "body_site", "reason", "stop_reason", "source") if p[k] is not None
             } | {"stopped_for_side_effect": bool(p["stopped_for_side_effect"])}
+            | ({"planned_ranges": json.loads(p["planned_ranges"])} if p["planned_ranges"] else {})
             for p in mine
         ]
         out.append(i)
@@ -229,17 +271,76 @@ def _labels(conn: sqlite3.Connection, root: Path, items: list[dict], today: str)
     return out
 
 
-def _labs(conn: sqlite3.Connection, profile_id: int) -> list[dict]:
+def _lab_groups(conn: sqlite3.Connection, profile_id: int) -> dict[tuple[str, str], list[dict]]:
+    """The profile's lab results without copies, newest first, by (test, specimen): the test is the LOINC code, else the printed name casefolded."""
     rows = _rows(
         conn,
         """SELECT l.id, l.doc_id, l.page, l.line, l.line_end, d.authored_by, l.collected_at, l.specimen, l.fasting, l.analyte_raw, l.loinc, l.comparator, l.value_raw,
                   l.unit_raw, l.value_std, l.unit_std, l.ref_low, l.ref_high, l.ref_text, l.flag
            FROM lab_results l JOIN documents d USING (doc_id) WHERE d.profile_id = ? AND l.duplicate_of IS NULL
            ORDER BY l.collected_at DESC, l.id""", (profile_id,), "lab_results")
-    tests: dict[tuple, list[dict]] = {}
+    tests: dict[tuple[str, str], list[dict]] = {}
     for r in rows:
         tests.setdefault((r.get("loinc") or signals.fold(r["analyte_raw"]), r.get("specimen") or ""), []).append(r)
-    return [{"test": k[0], "results": len(v), "newest": v[:LABS_PER_TEST]} for k, v in sorted(tests.items())]
+    return tests
+
+
+def _names(test: str, rows: list[dict]) -> set[str]:
+    """Every key a pick may name a test by: its own, each printed name, each LOINC code (`issues.lab_key`)."""
+    return {issues.lab_key(str(n)) for n in (test, *(r.get("analyte_raw") for r in rows), *(r.get("loinc") for r in rows)) if n}
+
+
+def lab_choice(conn: sqlite3.Connection, profile_id: int, issue_id: str) -> dict:
+    """The owner's choice of labs for the issue (`issues.issue_labs`): `scope`, `per_test`, `tests`; every test when none is set."""
+    row = conn.execute("SELECT scope, per_test, tests FROM issue_labs WHERE profile_id = ? AND issue_id = ?", (profile_id, issue_id)).fetchone()
+    if row is None:
+        return {"scope": "every", "per_test": LABS_PER_TEST, "tests": None}
+    return {"scope": row[0], "per_test": row[1], "tests": json.loads(row[2]) if row[2] else None}
+
+
+def _labs(conn: sqlite3.Connection, profile_id: int, choice: dict) -> tuple[list[dict], dict]:
+    """Each test's newest `per_test` results, each with its `set_range`, and how many in all, only the picked tests
+    for a pick; and `labs_choice`."""
+    picked = set(choice["tests"] or ()) if choice["scope"] == "picked" else None
+    verdicts = {f"lab_results/{i}": v for i, v in set_ranges.for_agents(conn, profile_id).items()}
+    out, left_out = [], 0
+    for k, v in sorted(_lab_groups(conn, profile_id).items()):
+        if picked is not None and not picked & _names(k[0], v):
+            left_out += 1
+            continue
+        out.append({"test": k[0], "results": len(v), "newest": [r | {"set_range": verdicts[r["ref"]]} for r in v[:choice["per_test"]]]})
+    shown = "every_test" if picked is None else "owner_picked"
+    return out, {"tests": shown, "per_test": choice["per_test"], "left_out": left_out, "note": LABS_NOTE[shown]}
+
+
+def lab_tests(conn: sqlite3.Connection, profile_id: int) -> list[dict]:
+    """The profile's tests for the owner's pick on the Issues page, one per test as `labs` names it (`test`), with `key`
+    (what a pick stores), `name` (its most common printed name), `results`, `last` (its newest day) and `names` (every
+    key a pick may name it by). Sorted by name."""
+    by: dict[str, list[dict]] = {}
+    for (test, _specimen), rows in _lab_groups(conn, profile_id).items():
+        by.setdefault(test, []).extend(rows)
+    out = [{"test": test, "key": issues.lab_key(str(test)), "name": Counter(str(r.get("analyte_raw") or test) for r in rows).most_common(1)[0][0],
+            "results": len(rows), "last": max(str(r.get("collected_at") or "")[:10] for r in rows), "names": _names(test, rows)}
+           for test, rows in by.items()]
+    return sorted(out, key=lambda t: (t["name"].casefold(), t["key"]))
+
+
+def cached_lab_tests(cache_db: Path | None, profile: str) -> list[dict] | None:
+    """`lab_tests` of a profile from the cache; None when there is no cache, or one this version can't read."""
+    from diagnoser import trends
+
+    conn = trends.open_cache(cache_db) if cache_db else None
+    if conn is None:
+        return None
+    conn.row_factory = None
+    try:
+        row = conn.execute("SELECT profile_id FROM profiles WHERE token = ?", (profile,)).fetchone()
+        return lab_tests(conn, row[0]) if row else []
+    except sqlite3.Error:
+        return None
+    finally:
+        conn.close()
 
 
 def _week(day: str) -> str:
@@ -247,7 +348,8 @@ def _week(day: str) -> str:
     return f"{y}-W{w:02d}"
 
 
-def _wearable(conn: sqlite3.Connection, profile_id: int, start: str | None, onset: str | None, today: str, scrub: Scrubber) -> dict:
+def _wearable(conn: sqlite3.Connection, profile_id: int, profile: str, start: str | None, onset: str | None, today: str,
+              scrub: Scrubber) -> dict:
     recent = (date.fromisoformat(today) - timedelta(weeks=RECENT_WEEKS)).isoformat()
     spans = [(recent, today)]
     if start is not None:
@@ -274,13 +376,19 @@ def _wearable(conn: sqlite3.Connection, profile_id: int, start: str | None, onse
     ):
         if within(day) and not biometrics.is_vendor(metric):  # the preferred source only; a vendor's score isn't a measurement
             means.setdefault((_week(day), metric, source, unit or ""), []).append(value)
+    differs: dict[tuple[str, str], list[dict]] = {}  # (week, metric) -> the days another source's value is beside the pick
+    for a in biometrics.beside(conn, profile):
+        for day, d in a["days"].items():
+            if within(day):
+                differs.setdefault((_week(day), a["metric"]), []).append(
+                    {"date": day, "value": d["value"], "other_source": a["source"], "other_value": d["other"]})
     daily = [
         {"ref": f"biometrics_daily/{w}:{source}:{metric}", "iso_week": w, "metric": metric, "source": source, "unit": unit,
          "mean": round(sum(v) / len(v), 2), "days": len(v)}
+        | ({"differs": sorted(f, key=lambda d: (d["date"], d["other_source"]))} if (f := differs.get((w, metric))) else {})
         for (w, metric, source, unit), v in sorted(means.items())
     ]
-    return {"activity_by_week": activity, "metrics_by_week": daily,
-            "note": "Flares aren't marked: the severity that counts as a flare hasn't been set."}
+    return {"activity_by_week": activity, "metrics_by_week": daily, "note": WEARABLE_NOTE}
 
 
 def build(conn: sqlite3.Connection, root: Path, profile_id: int, profile: str, issue_id: str, today: str,
@@ -294,6 +402,7 @@ def build(conn: sqlite3.Connection, root: Path, profile_id: int, profile: str, i
     span = window(issue.get("onset"))
     start = span[0] if span else None
     items = _medications(conn, profile_id, profile, span, today)
+    labs, labs_choice = _labs(conn, profile_id, lab_choice(conn, profile_id, issue_id))
     bundle = {
         "version": VERSION, "profile": profile, "issue_id": issue_id, "as_of": today,
         "person": _rows(conn, "SELECT birth_year, sex FROM profiles WHERE profile_id = ?", pid)[0],
@@ -308,7 +417,9 @@ def build(conn: sqlite3.Connection, root: Path, profile_id: int, profile: str, i
         "medications_through": span[1] if span else None,
         "labels": _labels(conn, root, items, today),
         "signals": [{"ref": f"signals/{h['signal_id']}:{h['item_id']}"} | h for h in signals.hits(items, table)],
-        "labs": _labs(conn, profile_id),
+        "labs": labs,
+        "labs_choice": labs_choice,
+        "set_range_note": SET_RANGE_NOTE,
         "imaging": _rows(conn, "SELECT i.id, i.doc_id, i.page, i.line, i.line_end, d.authored_by, d.doc_date, i.modality, i.region, i.impression, i.incidental FROM imaging_studies i "
                                "JOIN documents d USING (doc_id) WHERE d.profile_id = ? ORDER BY d.doc_date, i.id", pid, "imaging_studies"),
         "conditions": _rows(conn, "SELECT c.id, c.label, c.icd10, c.status, c.onset, c.doc_id, c.page, c.line, c.line_end, d.authored_by FROM conditions c "
@@ -327,7 +438,7 @@ def build(conn: sqlite3.Connection, root: Path, profile_id: int, profile: str, i
                                               "ORDER BY gene, drug_raw, source, rowid", pid), 1)
         ],
         "genome_findings": genome_reports.findings(conn, profile_id, scrub),
-        "wearable": _wearable(conn, profile_id, start, issue.get("onset"), today, scrub),
+        "wearable": _wearable(conn, profile_id, profile, start, issue.get("onset"), today, scrub),
         "exclusions": [
             r | {"profile_wide": "issue_id" not in r}
             for r in _rows(conn, "SELECT e.excl_id, e.issue_id, e.scope, e.match_label, e.match_code, e.reason, e.basis, e.stated_at, e.doc_id, e.page, e.line, e.line_end, d.authored_by "

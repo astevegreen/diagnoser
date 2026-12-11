@@ -316,7 +316,7 @@ def test_medications_sections_plain_english_labels_unit_chips_and_unique_ids(fx,
 
     plain = unescape(page)
     # Separated Currently taking vs Past medications sections
-    assert '<section id="current">' in page
+    assert '<section id="current"' in page
     assert "<h2>Currently taking</h2>" in plain
     assert '<section id="past"' in page
     assert "<h2>Past medications</h2>" in plain

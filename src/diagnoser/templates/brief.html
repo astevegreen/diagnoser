@@ -5,8 +5,8 @@
 {% if not preview %}<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">{% endif %}
 <title>Brief {{ brief.profile }} {{ brief.generated }}</title>
 <style>
-/* One Letter page; the content box (190 x 257 mm) also fits A4. A medication's name and dose
-   and a lab's flag wrap, so none is ever cut off; the questions wrap too; every other cell is one line, cut with an ellipsis when it is too long.
+/* One Letter page; the content box (190 x 257 mm) also fits A4. A medication's name and dose,
+   a lab's flag and an issue's history line wrap, so none is ever cut off; the questions wrap too; every other cell is one line, cut with an ellipsis when it is too long.
    `render` picks the type size and the row caps that keep it to one page. */
 @page { size: Letter; margin: 12mm 12mm 10mm 12mm; }
 * { box-sizing: border-box; }
@@ -26,6 +26,8 @@ table { width: 100%; border-collapse: collapse; table-layout: fixed; }
 th, td { text-align: left; vertical-align: top; padding: 0.2mm 1mm; border-bottom: 0.3pt solid #ccc;
          white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 td.full { white-space: normal; overflow: visible; text-overflow: clip; overflow-wrap: anywhere; }
+tr.history td { color: #333; padding-left: 4mm; }
+tr.history b { font-weight: 600; }
 th { font-weight: 600; color: #333; }
 .empty { color: #666; padding: 0 1mm; }
 .more { color: #444; font-style: italic; padding: 0 1mm; }
@@ -65,16 +67,27 @@ footer { color: #444; font-size: 7pt; border-top: 0.5pt solid #999; padding-top:
     <label><input type="checkbox" name="show" value="{{ name }}"{% if name not in hidden %} checked{% endif %}> {{ brief.titles[name] }}</label>
     {% endfor %}
     <input type="hidden" name="picked" value="1">
+    {% if offer_set %}
+    <span role="radiogroup" aria-label="Ranges for the labs">Ranges:
+      <label><input type="radio" name="view" value="printed"{% if view != "set" %} checked{% endif %}> As printed by each lab</label>
+      <label><input type="radio" name="view" value="set"{% if view == "set" %} checked{% endif %}> My set range</label>
+    </span>
+    {% endif %}
     <button type="submit" class="secondary">Update preview</button>
   </form>
   <button type="button" class="secondary" data-print hidden>Print</button>
   <form method="post" action="/briefs/{{ brief.profile }}/render">
     {% for name in hidden %}<input type="hidden" name="hide" value="{{ name }}">{% endfor %}
+    <input type="hidden" name="view" value="{{ view }}">
     <button type="submit">Save as PDF</button>
   </form>
   <span class="note">This is today's brief as it would print. Save as PDF adds the cited pages after it and keeps a copy under Briefs; Print (or Ctrl+P) prints this page only.</span>
+  {% if brief.range_stale %}
+  <span class="note stale" role="status">The database doesn't hold every set-range decision yet, so the set ranges here may be out of date, and Save as PDF is refused in this view. Run Update database on <a href="/setup">Setup</a>, then update the preview.</span>
+  {% endif %}
 </nav>
 {% endif %}
+{% macro said(a) %}{{ a.label }}{% if a.answer %}: {{ a.answer }}{% endif %}{% if a.detail %} ({{ a.detail }}){% endif %}{% endmacro %}
 {% macro cols(widths) %}<colgroup>{% for w in widths %}<col style="width: {{ w }}%">{% endfor %}</colgroup>{% endmacro %}
 {% macro tail(sec) %}
   {% if not sec.rows %}<div class="empty">&mdash;</div>{% endif %}
@@ -94,6 +107,14 @@ footer { color: #444; font-size: 7pt; border-top: 0.5pt solid #999; padding-top:
     <tr><th>Issue</th><th>Site</th><th>Onset</th><th>Status</th><th>Recent severity (0-10)</th></tr>
     {% for r in sec.rows %}
     <tr><td>{{ r.title }}</td><td>{{ r.body_site or "" }}</td><td>{{ r.onset or "" }}</td><td>{{ r.status or "" }}</td><td>{{ r.severities | join(", ") }}</td></tr>
+    {% set h = r.history %}
+    {% if h and (h.choices or h.yes or h.no) %}
+    <tr class="history"><td colspan="5" class="full"><b>History:</b>
+      {%- for a in h.choices %} {{ said(a) }}{{ ";" if not loop.last }}{% endfor %}
+      {%- if h.yes %}{{ " &middot;" | safe if h.choices }} Yes: {% for a in h.yes %}{{ said(a) }}{{ "; " if not loop.last }}{% endfor %}{% endif %}
+      {%- if h.no %}{{ " &middot;" | safe if h.choices or h.yes }} No: {% for a in h.no %}{{ said(a) }}{{ "; " if not loop.last }}{% endfor %}{% endif %}
+      {%- if h.more %} &middot; +{{ h.more }} more not shown{% endif %}</td></tr>
+    {% endif %}
     {% endfor %}
   </table>
   {% endif %}
@@ -104,12 +125,14 @@ footer { color: #444; font-size: 7pt; border-top: 0.5pt solid #999; padding-top:
 {% if "labs" not in hidden %}
 {% set sec = s.labs %}
 <section id="labs">
-  <h2>{{ brief.titles.labs }}</h2>
+  {# The heading says which range the labs are judged against (`brief.ranges_line`). In the set-range view the Range
+     cell wraps too, so its source key and the † are never cut off. #}
+  <h2>{{ brief.titles.labs }} <small>{{ ranges }}</small></h2>
   {% if sec.rows %}
   <table>{{ cols([21, 10, 8, 8, 9, 16, 18, 10]) }}
     <tr><th>Test</th><th>Date</th><th>Value</th><th>Unit</th><th>Range</th><th>Flag</th><th>Earlier</th><th>Page</th></tr>
     {% for r in sec.rows %}
-    <tr><td>{{ r.name }}</td><td>{{ r.day or "" }}</td><td>{{ r.value }}</td><td>{{ r.unit }}</td><td>{{ r.range }}</td><td class="full">{{ r.flag }}</td><td>{{ r.prior | join("; ") }}</td><td>{{ r.cite or "" }}</td></tr>
+    <tr><td>{{ r.name }}</td><td>{{ r.day or "" }}</td><td>{{ r.value }}</td><td>{{ r.unit }}</td><td{% if view == "set" %} class="full"{% endif %}>{{ r.range }}</td><td class="full">{{ r.flag }}</td><td>{{ r.prior | join("; ") }}</td><td>{{ r.cite or "" }}</td></tr>
     {% endfor %}
   </table>
   {% endif %}

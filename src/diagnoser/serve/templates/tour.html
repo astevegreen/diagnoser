@@ -1,0 +1,71 @@
+{% extends "base.html" %}
+{% block title %}Tour · Diagnoser{% endblock %}
+{% block body %}
+<header class="page-head">
+  <h1>Take the tour</h1>
+  <p class="page-lede">A guided walk through the app on made-up records: you do each step yourself, and nothing you do touches real ones.</p>
+  {% if mode == "fixtures" %}
+  <p class="banner fixtures">Synthetic fixtures: every name and number on this page is invented. No real data is open.</p>
+  {% endif %}
+</header>
+
+{% if mode != "fixtures" %}
+<section id="tour-launch">
+  <h2>A tour in a window of its own</h2>
+  {% for para in walk.intro %}<p>{{ para | tour_rich }}</p>{% endfor %}
+  <p>The tour opens a second window with a made-up household in it. This window stays on your records; close the tour window when you're done.</p>
+  {% if can_launch %}
+  <form method="post" action="/tour/launch" class="form-actions">
+    <button type="submit">Open the tour</button>
+    <span class="muted">It takes a few seconds to appear.</span>
+  </form>
+  {% else %}
+  <p>Start it in a terminal: <code>uv run diagnoser serve --fixtures --tour</code></p>
+  {% endif %}
+</section>
+{% else %}
+{% if finished %}
+<section id="tour-finished">
+  <p class="banner ok" role="status">That's the whole tour.</p>
+  <h2>What's next</h2>
+  <p>Close this window to go back to your own records: everything there works the way it did here. You can take the tour again any time from <strong>Take the tour</strong> on Home.</p>
+  <form method="post" action="/tour/start" class="form-actions">
+    <button type="submit" class="secondary">Start again</button>
+    <a class="btn-link secondary" href="/">Look around the demo</a>
+  </form>
+</section>
+{% elif running %}
+<section id="tour-running">
+  <h2>The tour is at step {{ run_n }}</h2>
+  <p>Pick up where you left off, or start again from the beginning on fresh made-up records.</p>
+  <div class="setup-btn-row">
+    <a class="btn-link" href="/tour/continue">Continue</a>
+    <form method="post" action="/tour/start" class="inline"><button type="submit" class="secondary">Start again</button></form>
+  </div>
+</section>
+{% else %}
+<section id="tour-start">
+  <h2>Before you start</h2>
+  {% for para in walk.intro %}<p>{{ para | tour_rich }}</p>{% endfor %}
+  <form method="post" action="/tour/start" class="form-actions">
+    <button type="submit">Start the tour</button>
+    <span class="muted">Starting puts the made-up records back as they were.</span>
+  </form>
+</section>
+<section id="tour-chapters">
+  <h2>What it covers</h2>
+  <ol class="tour-chapters">
+    {% for c in walk.chapters %}
+    <li>
+      <strong>{{ c.title }}</strong> <span class="muted">{{ c.count }} step{{ '' if c.count == 1 else 's' }}</span>
+      <form method="post" action="/tour/start" class="inline">
+        <input type="hidden" name="chapter" value="{{ c.key }}">
+        <button type="submit" class="ghost" aria-label="Start at {{ c.title }}">Start here</button>
+      </form>
+    </li>
+    {% endfor %}
+  </ol>
+</section>
+{% endif %}
+{% endif %}
+{% endblock %}

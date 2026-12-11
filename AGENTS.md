@@ -8,6 +8,7 @@ Diagnoser turns the owner's and the spouse's medical records into a pseudonymize
 - A fresh worktree makes its own `.venv` on the first `uv run`.
 - Tool and hook tests: `node --test tools/` (Windows `node`).
 - Handoff notes: `node tools/handoff-notes.mjs`.
+- The guided tour follows the page: after changing a template or the sidebar, run `uv run pytest tests/test_tour.py`; `docs/tour.md` says how to fix what it names.
 
 ## Privacy (hard rules)
 - **Reach real data only through `diagnoser` subcommands**, and only the ones the owner has cleared: `doctor` and `inventory` (counts only), plus the scrubbed read/proposal commands (`query`, `doc`, `context`, `label`, `brief show`, `map propose`, `regimen propose`; cleared 6 Dec 2026 after owner preview). The file tools and the shell never open:
@@ -18,6 +19,7 @@ Diagnoser turns the owner's and the spouse's medical records into a pseudonymize
 - **The guard enforces this:** deny rules and a PreToolUse hook in `.claude/settings.local.json`, an Antigravity hook in `.agents/hooks.json` (both generated per machine by `uv run diagnoser guard --apply`), and the data `pre-commit` hook in `.git/hooks`. A refusal from any of them is the rule working: change the command, never the guard. Keep `core.hooksPath` unset, or the `pre-commit` hook stops running.
 - **Code, tests, commits and notes are synthetic:** no names, home paths, user names, IDs, keys, account details, file names from the real roots, or report contents. `tests/test_repo.py` and the `pre-commit` hook check for some of these.
 - **Command output** carries only profile tokens, `doc_id`s and counts, through `redact()`.
+- **Set ranges reach agents through `set_ranges.for_agents`:** the owner's own verdicts (owner, 10 Dec 2026, accepting that they can place the birth month), with no range id or age band; a test with a range conditioned on pregnancy or menopause is judged from `birth_year` alone and with no period, so no verdict dates a period. Any new agent-facing view of set ranges goes through it. `query` reads `set_ranges` minus the pregnancy- or menopause-conditioned rows, and never the verdicts, periods or kept tests. `brief show` gives the printed-range view only: `--view set`, and a saved brief rendered in the set view, are refused until it uses `for_agents`.
 - **Owner-only actions** (confirming lists, the settings gate, red flags, mappings) live on the page or the Form, never in the CLI.
 
 ## Git

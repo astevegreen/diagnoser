@@ -21,8 +21,16 @@ uncertain span as a thin dotted line; a period still running ends at the last
 result. `signals.TABLE` would highlight the items a test is known to be affected
 by: that table is medical, so it is the owner's, and it is empty.
 
-Nothing here says what a value means. The chart shows the values and the range
-printed with each result; reading them is the owner's and the clinician's.
+A chart has two views (`VIEWS`, PLAN §6.5 M5), picked by the `view` query parameter and never stored. `printed`,
+the default, draws the range printed with each result, as it always has. `set` draws the owner's set range
+instead, from the verdicts `rebuild` stored (`set_ranges.apply`): solid steps where a reading was judged against
+one, with that range's source and year in the hover text; a gap where it can't be judged, the point saying what
+is missing; and, where the lab's printed range stands, that range dotted, the point saying why. Only the set view
+reads the set-range tables, and its page carries a two-way switch (`view_header`) and, while the cache lacks a
+decision, a banner saying so.
+
+Nothing here says what a value means. The chart shows the values and the ranges;
+reading them is the owner's and the clinician's.
 """
 
 from __future__ import annotations
@@ -87,14 +95,44 @@ def plotly_js() -> tuple[bytes, str, str]:
     digest = hashlib.sha256(body)
     return body, f"/static/plotly-{digest.hexdigest()[:16]}.min.js", f"sha256-{base64.b64encode(digest.digest()).decode('ascii')}"
 
-_SERIES = """
+VIEWS = ("printed", "set")  # the range a chart draws: the lab's printed range (the default), or the owner's set range
+SET_SUFFIX = " · My set range"  # the set view's chart title and tab title end with it
+
+_SERIES_SQL = """
 SELECT substr(r.collected_at, 1, 10) AS day, r.value_std, r.comparator, r.ref_low_std, r.ref_high_std,
-       r.analyte_raw, r.unit_std, r.doc_id, d.source_kind, d.doc_type, d.authored_by
-FROM lab_results r JOIN documents d USING (doc_id) JOIN profiles p USING (profile_id)
+       r.analyte_raw, r.unit_std, r.doc_id, d.source_kind, d.doc_type, d.authored_by{columns}
+FROM lab_results r JOIN documents d USING (doc_id) JOIN profiles p USING (profile_id){joins}
 WHERE p.token = ? AND r.loinc = ? AND r.duplicate_of IS NULL AND r.value_std IS NOT NULL
   AND r.collected_at IS NOT NULL AND r.collected_at != ''
 ORDER BY day, r.id
 """
+# The set view's columns: each row's verdict (`set_range_verdicts`) and the accepted range it names (`set_ranges`).
+SET_COLUMNS = (
+    ("set_status", "v.status"), ("set_missing", "v.missing"), ("set_reason", "v.printed_reason"),
+    ("set_range_id", "v.range_id"), ("set_low", "s.low"), ("set_high", "s.high"),
+    ("set_low_inclusive", "s.low_inclusive"), ("set_high_inclusive", "s.high_inclusive"), ("set_kind", "s.kind"),
+    ("set_body", "s.body"), ("set_document", "s.document"), ("set_year", "s.source_year"),
+    ("set_changed", "s.changed"), ("set_accepted_at", "s.accepted_at"),
+)
+_SET_JOINS = """
+LEFT JOIN set_range_verdicts v ON v.lab_result_id = r.id
+LEFT JOIN set_ranges s ON s.profile_id = v.profile_id AND s.range_id = v.range_id"""
+_SERIES = _SERIES_SQL.format(columns="", joins="")  # the printed view's query, as it always was
+_SET_SERIES = _SERIES_SQL.format(columns="".join(f", {expr} AS {name}" for name, expr in SET_COLUMNS), joins=_SET_JOINS)
+_JUDGED = ("within", "above", "below", "not_outside")  # a verdict against a set range; its words stay off the chart
+# Why the lab's printed range stands for a reading (`set_ranges.PRINTED_REASONS`), as its point says it.
+_PRINTED_WHY = {
+    "no_loinc": "the result has no LOINC code",
+    "no_std_unit": "the result has no value in the standard unit",
+    "not_numeric": "the result isn't a number",
+    "no_set_range": "none accepted for this test",
+    "kept_printed": "you kept the lab's printed range for this test",
+    "unit_changed": "the test's standard unit changed after the range was accepted",
+    "conflict": "two of your accepted ranges apply to this reading",
+    "undated": "the result has no date",
+}
+# The set view's colours, readable (3:1) on the light and the dark canvas: the values, the set range, the fallback.
+_VALUES, _SET_LINE, _FALLBACK = "#636efa", "#1b9e77", "#8d8b86"
 
 
 def open_cache(db: Path) -> sqlite3.Connection | None:
@@ -143,8 +181,29 @@ def _shown(comparator: str | None, value: float) -> str:
     return f"{comparator or ''}{value:g}"
 
 
-def series(conn: sqlite3.Connection, profile: str, loinc: str) -> list[sqlite3.Row]:
-    return conn.execute(_SERIES, (profile, loinc)).fetchall()
+def check_view(view: str | None) -> str:
+    """The view a query asked for: `printed` or `set`. Anything else is the default, `printed`, and is never echoed."""
+    return view if view in VIEWS else "printed"
+
+
+def series(conn: sqlite3.Connection, profile: str, loinc: str, view: str = "printed") -> list:
+    """A test's points, oldest first. The set view left-joins each point's verdict and the range it names
+    (`SET_COLUMNS`); a cache from before the set ranges has neither, and its points carry None there."""
+    if check_view(view) == "printed":
+        return conn.execute(_SERIES, (profile, loinc)).fetchall()
+    try:
+        return conn.execute(_SET_SERIES, (profile, loinc)).fetchall()
+    except sqlite3.OperationalError:  # no such table: the cache predates the set ranges (`set_ranges.stale` says so)
+        return [dict(r) | dict.fromkeys(name for name, _ in SET_COLUMNS) for r in series(conn, profile, loinc)]
+
+
+def set_range_count(conn: sqlite3.Connection, profile: str) -> int | None:
+    """How many set ranges the cache holds for the profile; None in a cache from before the set ranges."""
+    try:
+        return conn.execute("SELECT COUNT(*) FROM set_ranges JOIN profiles USING (profile_id) WHERE token = ?",
+                            (profile,)).fetchone()[0]
+    except sqlite3.OperationalError:
+        return None
 
 
 def med_periods(conn: sqlite3.Connection, profile: str, first: str, last: str) -> list[dict]:
@@ -203,7 +262,8 @@ def _add_strip(fig, loinc: str, periods: list[dict], first: str, last: str, row:
         dose = plain(f" {p['dose_amount']:g} {p['dose_unit'] or ''}".rstrip()) if p["dose_amount"] is not None else ""
         name = plain(p["name_entered"])
         hover = (f"{name}{dose}<br>from {_when(p['start_date'], p['start_precision'])} to "
-                 f"{_when(p['stop_date'], p['stop_precision']) if p['stop_precision'] else 'now (still taken)'}")
+                 f"{_when(p['stop_date'], p['stop_precision']) if p['stop_precision'] else 'now (still taken)'}"
+                 f"{' (as planned)' if p.get('planned_ranges') else ''}")
         colour = _BAR_SIGNAL if signal & _ingredients(p) else _BAR
         for a, b, certain in _strip_segments(p, first, last):
             fig.add_trace(go.Scatter(
@@ -214,12 +274,24 @@ def _add_strip(fig, loinc: str, periods: list[dict], first: str, last: str, row:
             ), row=row, col=1)
 
 
-def chart_html(loinc: str, rows: list[sqlite3.Row], periods: list[dict] = (), theme: str = "") -> str:
-    """A standalone HTML page with one Plotly chart: the values, dashed lines for the printed range, and the
-    medication strip under it when `periods` has any. `theme` is the Appearance pick (`chart_css`)."""
+def chart_html(loinc: str, rows: list[sqlite3.Row], periods: list[dict] = (), theme: str = "", *,
+               view: str = "printed", header_html: str = "") -> str:
+    """A standalone HTML page with one Plotly chart (`figure`): the values, the range of the `view`, and the
+    medication strip under it when `periods` has any. `theme` is the Appearance pick (`chart_css`); `header_html`
+    goes above the chart (`view_header`). The printed view with no header is the page as it was before the set view."""
+    name = _name(rows)
+    title = name + SET_SUFFIX if check_view(view) == "set" else name
+    return page_html(figure(loinc, rows, periods, view), title, theme=theme, header_html=header_html)
+
+
+def figure(loinc: str, rows: list, periods: list[dict] = (), view: str = "printed"):
+    """The chart's Plotly figure. The printed view draws dashed lines for the range printed with each result; the set
+    view (rows from `series(..., "set")`) draws the owner's set range instead (`_add_set_bounds`), and each point's
+    hover text says what it was judged against (`_set_note`)."""
     import plotly.graph_objects as go
     from plotly.subplots import make_subplots
 
+    set_view = check_view(view) == "set"
     name, unit = _name(rows), rows[-1]["unit_std"] or ""
     shown, shown_unit = plain(name), plain(unit)  # a printed name is the document's text: Plotly would read tags in it
     days = [r["day"] for r in rows]
@@ -231,11 +303,15 @@ def chart_html(loinc: str, rows: list[sqlite3.Row], periods: list[dict] = (), th
         on_chart = {"row": 1, "col": 1}
     else:
         fig, on_chart = go.Figure(), {}
-    for label, key in (("printed range, low", "ref_low_std"), ("printed range, high", "ref_high_std")):
-        ys = [r[key] for r in rows]
-        if any(y is not None for y in ys):
-            fig.add_trace(go.Scatter(x=days, y=ys, name=label, mode="lines", line={"dash": "dash", "width": 1, "shape": "hv"},
-                                     connectgaps=False, hoverinfo="skip"), **on_chart)
+    if set_view:
+        _add_set_bounds(fig, rows, days, on_chart)
+    else:
+        for label, key in (("printed range, low", "ref_low_std"), ("printed range, high", "ref_high_std")):
+            ys = [r[key] for r in rows]
+            if any(y is not None for y in ys):
+                fig.add_trace(go.Scatter(x=days, y=ys, name=label, mode="lines", line={"dash": "dash", "width": 1, "shape": "hv"},
+                                         connectgaps=False, hoverinfo="skip"), **on_chart)
+
     def _is_self(r) -> bool:
         try:
             return r["authored_by"] == "self"
@@ -250,14 +326,21 @@ def chart_html(loinc: str, rows: list[sqlite3.Row], periods: list[dict] = (), th
         tail = " · your note" if _is_self(r) else ""
         return f"{_shown(r['comparator'], r['value_std'])} {shown_unit} · {r['source_kind']} · {r['doc_id']}{tail}"
 
+    marker = {"size": 9, "symbol": [_marker_symbol(r) for r in rows]}
+    text = [_point_text(r) for r in rows]
+    line = {}
+    if set_view:  # the printed view keeps Plotly's own colours, as it always has
+        marker["color"], line = _VALUES, {"line": {"color": _VALUES}}
+        text = [f"{t}<br>{_set_note(r)}" for t, r in zip(text, rows)]
     fig.add_trace(go.Scatter(
         x=days, y=[r["value_std"] for r in rows], name=shown, mode="lines+markers",
-        marker={"size": 9, "symbol": [_marker_symbol(r) for r in rows]},
-        text=[_point_text(r) for r in rows],
+        marker=marker,
+        text=text,
         hovertemplate="%{x}<br>%{text}<extra></extra>",
+        **line,
     ), **on_chart)
     fig.update_layout(
-        title=f"{shown} ({shown_unit}) · LOINC {loinc}",
+        title=f"{shown} ({shown_unit}) · LOINC {loinc}{SET_SUFFIX if set_view else ''}",
         template="plotly_white", hovermode="closest", margin={"l": 60, "r": 20, "t": 60, "b": 50},
         legend={"orientation": "h", "y": -0.2}, paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)",
     )
@@ -268,19 +351,136 @@ def chart_html(loinc: str, rows: list[sqlite3.Row], periods: list[dict] = (), th
         fig.update_xaxes(title_text="collection day", row=2, col=1)
     else:
         fig.update_layout(xaxis_title="collection day", yaxis_title=shown_unit)
-    return page_html(fig, name, theme=theme)
+    return fig
 
 
-def page_html(fig, title: str, *, theme: str = "", panels: int = 2) -> str:
+def _add_set_bounds(fig, rows: list, days: list[str], on_chart: dict) -> None:
+    """The set view's ranges. "My set range, low/high": solid steps through the readings judged against a set range,
+    broken at every other reading, a tick at each so a lone reading's range shows too, the hover text naming the
+    range's source and year. "lab's printed range, low/high": dotted, through the readings for which the lab's
+    printed range stands. A reading that can't be judged gets neither: a gap."""
+    import plotly.graph_objects as go
+
+    judged = [r["set_status"] in _JUDGED for r in rows]
+    for label, key, rule, sign in (("My set range, low", "set_low", "set_low_inclusive", (">", "≥")),
+                                   ("My set range, high", "set_high", "set_high_inclusive", ("<", "≤"))):
+        ys = [r[key] if j else None for r, j in zip(rows, judged)]
+        if any(y is not None for y in ys):
+            text = [f"{label}: {sign[bool(r[rule])]} {y:g} · {_cite(r)}" if y is not None else "" for r, y in zip(rows, ys)]
+            fig.add_trace(go.Scatter(
+                x=days, y=ys, name=label, mode="lines+markers", connectgaps=False, text=text,
+                line={"width": 1.5, "shape": "hv", "color": _SET_LINE},
+                marker={"symbol": "line-ew", "size": 14, "line": {"width": 2, "color": _SET_LINE}},
+                hovertemplate="%{x}<br>%{text}<extra></extra>",
+            ), **on_chart)
+    fallback = [r["set_status"] == "printed" for r in rows]
+    for label, key in (("lab's printed range, low", "ref_low_std"), ("lab's printed range, high", "ref_high_std")):
+        ys = [r[key] if f else None for r, f in zip(rows, fallback)]
+        if any(y is not None for y in ys):
+            fig.add_trace(go.Scatter(
+                x=days, y=ys, name=label, mode="lines+markers", connectgaps=False, hoverinfo="skip",
+                line={"dash": "dot", "width": 1, "shape": "hv", "color": _FALLBACK},
+                marker={"symbol": "line-ew", "size": 10, "line": {"width": 1.5, "color": _FALLBACK}},
+            ), **on_chart)
+
+
+def _cite(r) -> str:
+    """A set range's source and year, as every set figure carries them, and the day the owner changed its numbers."""
+    text = f"{plain(str(r['set_body']))}, {plain(str(r['set_document']))}, {r['set_year']}"
+    if r["set_changed"]:
+        text += f" · changed by you on {plain(str(r['set_accepted_at'] or '')[:10])}"
+    return text
+
+
+def _set_note(r) -> str:
+    """What a point was judged against in the set view: the set range with its source and year; "can't judge"
+    with what is missing; or the lab's printed range with the reason it stands. Never whether the value is in or
+    out of a range: the chart shows that, and the words for it are the owner's (PLAN §6.5, 9b)."""
+    status = r["set_status"]
+    if status in _JUDGED:
+        bounds = []
+        if r["set_low"] is not None:
+            bounds.append(f"{'≥' if r['set_low_inclusive'] else '>'} {r['set_low']:g}")
+        if r["set_high"] is not None:
+            bounds.append(f"{'≤' if r['set_high_inclusive'] else '<'} {r['set_high']:g}")
+        return f"my set range: {' and '.join(bounds)} · {_cite(r)}"
+    if status == "cant_judge":
+        return f"can't judge (missing: {', '.join(plain(m) for m in _missing(r['set_missing'])) or 'not recorded'})"
+    if status == "printed":
+        why = _PRINTED_WHY.get(r["set_reason"], "no reason recorded")
+        if r["set_reason"] == "no_set_range" and r["set_body"] is not None:  # an accepted range with no numbers
+            why = f"your accepted range sets no numbers ({plain(str(r['set_kind'])).replace('_', ' ')} · {_cite(r)})"
+        return f"lab's printed range · no set range: {why}"
+    return "no set-range verdict yet: run Update database on Setup"
+
+
+def _missing(text) -> list[str]:
+    """A verdict's `missing`, a JSON list of the variables that would settle it."""
+    try:
+        names = json.loads(text or "[]")
+    except ValueError:
+        return []
+    return [str(n) for n in names] if isinstance(names, list) else []
+
+
+def view_header(profile: str, loinc: str, view: str, *, stale: bool = False) -> str:
+    """The set view's head: a two-way switch of plain links (the page runs no script of its own) and, while the cache
+    lacks a set-range decision (`set_ranges.stale`), a banner saying the chart may be out of date."""
+    href, current = escape(f"/trends/{profile}/{loinc}.html"), check_view(view)
+    marked = ' aria-current="page"'
+    links = "".join(f'<a href="{href}?view={v}"{marked if v == current else ""}>{label}</a>'
+                    for v, label in (("printed", "Lab&#x27;s printed range"), ("set", "My set range")))
+    banner = ('<p class="view-banner" role="status">The database doesn&#x27;t hold every set-range decision yet, so this '
+              'chart may be out of date. Run Update database on <a href="/setup">Setup</a>, then reload.</p>') if stale else ""
+    return (f'<header class="view-head"><nav class="view-switch" aria-label="Range on the chart">'
+            f'<span class="view-label">Range</span><span class="view-seg">{links}</span></nav>{banner}</header>')
+
+
+# The view head's colours: the page's tokens (static/app.css), as CSS variables in the light set and the dark one.
+_HEAD_LIGHT = {"ink": "#1b1f24", "ink-2": "#565c64", "surface": "#fcfbf8", "surface-2": "#efece6", "surface-3": "#e6e2da",
+               "line": "rgb(27 31 36 / 0.09)", "accent": "#2f5379", "warn-fg": "#7a4b07", "warn-bg": "#f7ecd6",
+               "warn-line": "#e6cc98", "warn-solid": "#b87a12"}
+_HEAD_DARK = {"ink": "#eceae5", "ink-2": "#a9a7a1", "surface": "#18191c", "surface-2": "#202125", "surface-3": "#292a2f",
+              "line": "rgb(255 255 255 / 0.08)", "accent": "#a6bfdc", "warn-fg": "#e8c07a", "warn-bg": "#271f12",
+              "warn-line": "#4f3d1d", "warn-solid": "#d59e45"}
+
+
+def header_css(theme: str = "") -> str:
+    """The CSS of `view_header`: the page becomes a column, the head on top and the chart filling the rest."""
+    def tokens(c: dict) -> str:
+        return ":root { " + " ".join(f"--{k}: {v};" for k, v in c.items()) + " } "
+
+    return themed(tokens(_HEAD_LIGHT), tokens(_HEAD_DARK), theme) + (
+        "body { display: flex; flex-direction: column; } body > div { flex: 1 1 0; min-height: 0; } "
+        ".view-head { flex: none; padding: 12px 16px 0; font-size: 13px; line-height: 18px; color: var(--ink-2); } "
+        ".view-switch { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; } "
+        ".view-label { font-size: 12px; font-weight: 500; } "
+        ".view-seg { display: inline-flex; padding: 2px; gap: 2px; border-radius: 8px; background: var(--surface-2); "
+        "border: 1px solid var(--line); } "
+        ".view-seg a { display: inline-flex; align-items: center; min-height: 26px; padding: 0 10px; border-radius: 6px; "
+        "color: var(--ink-2); font-size: 12px; font-weight: 500; text-decoration: none; } "
+        ".view-seg a:hover { background: var(--surface-3); color: var(--ink); } "
+        ".view-seg a[aria-current] { background: var(--surface); color: var(--ink); box-shadow: 0 0 0 1px var(--line); } "
+        ".view-seg a:focus-visible, .view-banner a:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; } "
+        ".view-banner { margin: 8px 0 0; padding: 8px 12px; border-radius: 6px; border: 1px solid var(--warn-line); "
+        "border-inline-start: 3px solid var(--warn-solid); background: var(--warn-bg); color: var(--warn-fg); } "
+        ".view-banner a { color: inherit; font-weight: 600; } "
+    )
+
+
+def page_html(fig, title: str, *, theme: str = "", panels: int = 2, header_html: str = "") -> str:
     """The figure as a standalone page: the library from this page's own route, and the page's colours for the
-    Appearance pick by CSS alone (`chart_css`)."""
+    Appearance pick by CSS alone (`chart_css`). `header_html`, markup with no script (`view_header`), goes above the
+    chart with its CSS (`header_css`); with none, the page is as it was before the header existed."""
     page = fig.to_html(full_html=True, include_plotlyjs=False, include_mathjax=False,
                        config={"displaylogo": False, "responsive": True}, div_id="chart")
     _, src, sri = plotly_js()
     theme = theme if theme in ("light", "dark") else ""
+    css = chart_css(theme, panels) + (header_css(theme) if header_html else "")
     head = (f'<head><title>{escape(title)} · Diagnoser</title><meta name="color-scheme" content="{theme or "light dark"}">'
-            f'<style>{chart_css(theme, panels)}</style><script src="{src}" integrity="{sri}"></script>')
-    return page.replace("<head>", head, 1)
+            f'<style>{css}</style><script src="{src}" integrity="{sri}"></script>')
+    page = page.replace("<head>", head, 1)
+    return page.replace("<body>", f"<body>{header_html}", 1) if header_html else page
 
 
 def script_hashes(html: str) -> list[str]:

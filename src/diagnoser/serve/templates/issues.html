@@ -110,10 +110,10 @@
   {% if active %}
   {% for a in active %}
   {% set i = a.issue %}
-  <details class="issue"{% if loop.first %} open{% endif %}>
+  <details class="issue"{% if loop.first %} open {{ tour("issue") }}{% endif %}>
     <summary><strong>{{ i.title }}</strong>{% if i.body_site %}, {{ i.body_site }}{% endif %}
       <span class="muted">since {{ i.onset or "onset unknown" }}; {{ a.checkins }} check-in{{ '' if a.checkins == 1 else 's' }}{% if a.last %}, last {{ a.last_day }}{% if a.last.severity_0_10 is not none %} (severity {{ a.last.severity_0_10 }}){% endif %}{% endif %}{% for k in a.asks if k.open %}{% if loop.first %}; <strong>questions waiting</strong>{% endif %}{% endfor %}</span></summary>
-    <p class="issue-chart"><a href="/trends/{{ profile }}/issue/{{ i.issue_id }}.html" target="_blank" rel="noopener">Timeline chart</a> <span class="muted">severity, training load, medications, and markers for labs and imaging</span></p>
+    <p class="issue-chart"><a href="/trends/{{ profile }}/issue/{{ i.issue_id }}.html" target="_blank" rel="noopener"{% if loop.first %} {{ tour("issue-chart") }}{% endif %}>Timeline chart</a> <span class="muted">severity, training load, medications, and markers for labs and imaging</span></p>
     {% if a.crisis %}<p class="banner warn">{{ a.crisis }}</p>{% endif %}
     {% if not a.system %}<p class="banner warn">Pick what this is about, under <em>Edit or close</em>, to get history questions and check-in suggestions that fit it.</p>{% endif %}
     {% for k in a.asks %}
@@ -144,7 +144,7 @@
         <button type="submit">Save answers</button>
       </form>
     </details>
-    <form id="checkin-{{ i.issue_id }}" method="post" action="/issues/{{ profile }}">
+    <form id="checkin-{{ i.issue_id }}" method="post" action="/issues/{{ profile }}"{% if loop.first %} {{ tour("checkin") }}{% endif %}>
       <input type="hidden" name="action" value="checkin"><input type="hidden" name="issue_id" value="{{ i.issue_id }}">
       <fieldset class="checkin"><legend>Log a check-in</legend>
         <div class="form-group">
@@ -165,9 +165,9 @@
         <div class="form-group">
           <label for="chk-{{ i.issue_id }}-character">{{ q.character.label }}</label>
           <input id="chk-{{ i.issue_id }}-character" name="character" size="28" placeholder="e.g., {{ a.checkin.character[:2] | join(', ') }}" aria-describedby="chk-{{ i.issue_id }}-character-hint">
-          <span class="muted hint" id="chk-{{ i.issue_id }}-character-hint">Describe it in your own words, or tap the suggestions below.</span>
-          <div class="chip-row" role="group" aria-label="Common sensations">
-            {% for chip in a.checkin.character %}
+          <span class="muted hint" id="chk-{{ i.issue_id }}-character-hint">{% if a.own_words.character %}Your words from earlier check-ins come first, then common ones. {% endif %}Describe it in your own words, or tap the suggestions below.</span>
+          <div class="chip-row" role="group" aria-label="{{ 'Your earlier words, then common sensations' if a.own_words.character else 'Common sensations' }}">
+            {% for chip in a.chips.character %}
             <button type="button" class="chip" data-chip-target="chk-{{ i.issue_id }}-character" data-chip-mode="append" data-chip-value="{{ chip }}">{{ chip }}</button>
             {% endfor %}
           </div>
@@ -184,9 +184,9 @@
         <div class="form-group">
           <label for="chk-{{ i.issue_id }}-triggers">{{ q.triggers.label }}</label>
           <input id="chk-{{ i.issue_id }}-triggers" name="triggers" size="28" placeholder="e.g., {{ a.checkin.triggers[:2] | join(', ') }}" aria-describedby="chk-{{ i.issue_id }}-triggers-hint">
-          <span class="muted hint" id="chk-{{ i.issue_id }}-triggers-hint">Tap common triggers below or type your own.</span>
-          <div class="chip-row" role="group" aria-label="Common triggers">
-            {% for chip in a.checkin.triggers %}
+          <span class="muted hint" id="chk-{{ i.issue_id }}-triggers-hint">{% if a.own_words.triggers %}Your words from earlier check-ins come first, then common ones. {% endif %}Tap common triggers below or type your own.</span>
+          <div class="chip-row" role="group" aria-label="{{ 'Your earlier words, then common triggers' if a.own_words.triggers else 'Common triggers' }}">
+            {% for chip in a.chips.triggers %}
             <button type="button" class="chip" data-chip-target="chk-{{ i.issue_id }}-triggers" data-chip-mode="append" data-chip-value="{{ chip }}">{{ chip }}</button>
             {% endfor %}
           </div>
@@ -254,6 +254,41 @@
           <span class="muted hint" id="papers-{{ i.issue_id }}-hint">The number on the paper's PubMed page; separate several with commas.</span>
         </div>
         <button type="submit" class="secondary">Add</button>
+      </form>
+    </details>
+    {% set L = a.labs %}
+    <details class="sub">
+      <summary>Labs a differential sees: {% if L.scope == "picked" %}{{ L.picked }} test{{ '' if L.picked == 1 else 's' }} you picked{% else %}every test{% endif %}, the newest {{ L.per_test }} result{{ '' if L.per_test == 1 else 's' }} of each</summary>
+      <form method="post" action="/issues/{{ profile }}">
+        <input type="hidden" name="action" value="labs"><input type="hidden" name="issue_id" value="{{ i.issue_id }}">
+        <fieldset class="qa">
+          <legend>Which tests count for this issue?</legend>
+          <div class="qa-choices">
+            <label><input type="radio" name="labs_scope" value="every"{% if L.scope != "picked" %} checked{% endif %}> Every test</label>
+            <label><input type="radio" name="labs_scope" value="picked"{% if L.scope == "picked" %} checked{% endif %}> Only the tests I tick below</label>
+          </div>
+          <p class="muted hint">Every test is the wider look: keep it when you're unsure. Tick tests when a clinician's guidance, or what you know, says which results matter for this issue and which can be left out. The differential is told which you chose.</p>
+        </fieldset>
+        <div class="form-group">
+          <label for="labs-{{ i.issue_id }}-per_test">How many of each test's newest results?</label>
+          <input type="number" id="labs-{{ i.issue_id }}-per_test" name="labs_per_test" min="1" max="{{ labs_max }}" step="1" inputmode="numeric" size="6" value="{{ L.per_test }}" required aria-describedby="labs-{{ i.issue_id }}-per_test-hint">
+          <span class="muted hint" id="labs-{{ i.issue_id }}-per_test-hint">{{ labs_default }} unless you change it; up to {{ labs_max }}. More shows a longer stretch of each test's history.</span>
+        </div>
+        {% if L.rows or L.missing %}
+        <fieldset class="qa">
+          <legend>Tests in your records</legend>
+          <p class="muted hint">The ticks count only with "Only the tests I tick below".</p>
+          <div class="qa-choices">
+            {% for t in L.rows %}<label><input type="checkbox" name="tests" value="{{ t.key }}"{% if t.ticked %} checked{% endif %}> <span>{{ t.name }}{% if t.code %} <span class="muted">{{ t.code }}</span>{% endif %} <span class="muted">({{ t.results }} result{{ '' if t.results == 1 else 's' }}, last {{ t.last or "undated" }})</span></span></label>{% endfor %}
+            {% for k in L.missing %}<label><input type="checkbox" name="tests" value="{{ k }}" checked> <span>{{ k }} <span class="muted">(no results in the database now)</span></span></label>{% endfor %}
+          </div>
+        </fieldset>
+        {% elif lab_tests_read %}
+        <p class="muted">No lab results in your records yet, so there is nothing to tick.</p>
+        {% else %}
+        <p class="muted">The database isn't built yet, so the tests can't be listed. Click Update database on Setup, then come back.</p>
+        {% endif %}
+        <button type="submit" class="secondary">Save</button>
       </form>
     </details>
     {% if a.timeline %}
