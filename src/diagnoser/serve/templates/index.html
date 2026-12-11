@@ -4,7 +4,7 @@
 <header class="page-head">
   <h1>Overview</h1>
   {% if cfg %}
-  <p class="page-subtitle">{% if nav and nav.active_profile %}Dashboard for <strong>{{ nav.active_profile.display_name }}</strong> (<code>{{ nav.active_profile.token }}</code>) &middot; {% endif %}Machine <code>{{ cfg.machine_id }}</code>{% if cfg.portable %}, portable{% endif %}{% if setup and not setup.incomplete %} &middot; <a href="/setup">Setup checklist &amp; settings</a> ({{ setup.done_count }} of {{ setup.total_count }} done){% elif not setup %} &middot; <a href="/setup">Setup checklist &amp; settings</a>{% endif %}</p>
+  <p class="page-subtitle">{% if nav and nav.active_profile %}Dashboard for <strong>{{ nav.active_profile.display_name }}</strong> (<code>{{ nav.active_profile.token }}</code>) &middot; {% endif %}Machine <code>{{ cfg.machine_id }}</code>{% if cfg.portable %}, portable{% endif %}{% if setup and not setup.incomplete %} &middot; <a href="/setup">Setup checklist &amp; settings</a> ({{ setup.done_count }} of {{ setup.total_count }} done){% elif not setup %} &middot; <a href="/setup">Setup checklist &amp; settings</a>{% endif %} &middot; <a href="/tour">Take the tour</a></p>
   {% endif %}
   {% if mode == "fixtures" %}
   <p class="banner fixtures">Synthetic fixtures: every name and number on this page is invented. No real data is open.</p>
@@ -12,6 +12,19 @@
 </header>
 
 {% if message %}<p class="banner {{ message[0] }}">{{ message[1] }}</p>{% endif %}
+
+{% if tour_offer %}
+<section class="tour-offer" aria-labelledby="tour-offer-title">
+  <div class="tour-offer-text">
+    <h2 id="tour-offer-title">New here? Take the tour</h2>
+    <p class="muted">A guided walk on made-up records: a quick look at Setup, then one problem followed from a check-in to the brief for a doctor. You do each step yourself; nothing touches real records.</p>
+  </div>
+  <div class="setup-btn-row">
+    <form method="post" action="{{ '/tour/start' if mode == 'fixtures' else '/tour/launch' }}" class="inline"><button type="submit">Take the tour</button></form>
+    <form method="post" action="/tour/not-now" class="inline"><button type="submit" class="ghost">Not now</button></form>
+  </div>
+</section>
+{% endif %}
 
 {% if cfg_error %}
 <section><h2>Machine config</h2><p class="banner fail">{{ cfg_error }}</p></section>

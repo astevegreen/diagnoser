@@ -8,6 +8,7 @@ Diagnoser turns the owner's and the spouse's medical records into a pseudonymize
 - A fresh worktree makes its own `.venv` on the first `uv run`.
 - Tool and hook tests: `node --test tools/` (Windows `node`).
 - Handoff notes: `node tools/handoff-notes.mjs`.
+- The guided tour follows the page: after changing a template or the sidebar, run `uv run pytest tests/test_tour.py`; `docs/tour.md` says how to fix what it names.
 
 ## Privacy (hard rules)
 - **Reach real data only through `diagnoser` subcommands**, and only the ones the owner has cleared: `doctor` and `inventory` (counts only), plus the scrubbed read/proposal commands (`query`, `doc`, `context`, `label`, `brief show`, `map propose`, `regimen propose`; cleared 6 Dec 2026 after owner preview). The file tools and the shell never open:

@@ -64,6 +64,7 @@ from diagnoser.dates import is_iso_day
 from diagnoser.errors import GateRefused, UserError, log_exception
 from diagnoser.layout import DOC_ID, PROFILE, check_layout
 from diagnoser.place import place
+from diagnoser.serve import tour as _tour
 
 COOKIE = "diagnoser_session"
 PROFILE_COOKIE = "diagnoser_profile"
@@ -97,6 +98,9 @@ _env = Environment(loader=FileSystemLoader(HERE / "templates"), autoescape=selec
 _env.filters["place"] = place  # a row's page or lines, one label on every screen
 _env.filters["is_iso_day"] = is_iso_day
 _env.filters["highlight_redacted"] = markdown_view.highlight_redacted_text
+_env.globals["tour"] = _tour.anchor  # a step's marker in a template (serve/tour.py)
+_env.globals["tour_panel"] = _tour.current_panel
+_env.filters["tour_rich"] = _tour.rich
 
 CSP = "default-src 'none'; style-src 'self'; img-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"
 SCRIPT_CSP = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"
@@ -125,6 +129,8 @@ MESSAGES = {
     "source_confirmed": ("ok", "Source mapping saved. Run `uv run diagnoser import` for wearable files in inbox/, or `uv run diagnoser extract` for lab tables in a records folder."),
     "source_picked": ("ok", "Preferred source saved."),
     "source_rejected": ("ok", "Source mapping proposal rejected."),
+    "tour_opening": ("ok", "The tour opens in a window of its own in a few seconds, on made-up records. This window stays on yours."),
+    "tour_failed": ("fail", "The tour window couldn't be started. In a terminal, run `uv run diagnoser serve --fixtures --tour`."),
     "med_added": ("ok", "Added to the log."),
     "med_started": ("ok", "Started. It is on the current list."),
     "med_changed": ("ok", "New dose saved; the history keeps the old one."),
@@ -202,6 +208,11 @@ class ServeState:
     tokens: dict[str, float] = field(default_factory=dict)
     sessions: set[str] = field(default_factory=set)
     demo_gemini_key_set: bool = False
+    # The guided tour (serve/tour.py), on the demo only: where it is, and the demo copy the launcher made.
+    tour: _tour.TourRun | None = None
+    tour_finished: bool = False
+    demo_base: Path | None = None
+    launch_tour: Callable[[], None] | None = None  # the real page's Take the tour: starts the demo window
     setup_notice: tuple[str, str] | None = None
     rebuild_notice: tuple[str, str] | None = None
     last_activity: float = 0.0
@@ -256,19 +267,20 @@ class ServeState:
         with self._lock:
             return any(_same(s, sid) for s in self.sessions)
 
-    def entry_url(self) -> str:
+    def entry_url(self, path: str = "/") -> str:
+        """The address a new window opens. Only the demo opens elsewhere than Home (the tour, `serve --tour`)."""
         if not self.needs_auth:
-            return self.origin + "/"
+            return self.origin + path
         return f"{self.origin}/_auth?t={self.new_token()}"
 
-    def open_window(self) -> None:
+    def open_window(self, path: str = "/") -> None:
         if self.opener is not None:
-            self.opener(self.entry_url())
+            self.opener(self.entry_url(path))
 
-    def reopen_window(self) -> None:
+    def reopen_window(self, path: str = "/") -> None:
         """A second launch's window, opened in its own thread, where an error would print its traceback."""
         try:
-            self.open_window()
+            self.open_window(path)
         except Exception as exc:
             self.log(exc)
 
@@ -458,6 +470,7 @@ def build_nav_context(
             group_items.append({
                 "label": label,
                 "href": href,
+                "path": path,
                 "active": _nav_item_active(req_path, path),
             })
         nav_groups.append({"label": group_label, "items": group_items})
@@ -632,7 +645,9 @@ def create_app(state: ServeState) -> FastAPI:
         # Only an accepted request keeps the server alive; the two open paths are accepted by their own handlers.
         if not open_path:
             state.touch()
+        pending = await _tour.before(state, request)  # the demo's tour: a step this request ends
         response = await call_next(request)
+        _tour.after(state, pending, response)
         if open_path and response.status_code < 400:
             state.touch()
         return response
@@ -663,6 +678,13 @@ def create_app(state: ServeState) -> FastAPI:
         )
         if not (keep_trends_csp or keep_script_csp or keep_brief_csp):
             response.headers["Content-Security-Policy"] = CSP
+        if (
+            state.mode == "fixtures"
+            and state.tour is not None
+            and response.headers.get("content-type", "").startswith("text/html")
+            and response.headers.get("content-security-policy") in (CSP, SCRIPT_CSP)
+        ):  # on the demo only, a page with the tour's panel runs tour.js; real pages never get this
+            response.headers["Content-Security-Policy"] = _tour.TOUR_CSP
         response.headers["X-Frame-Options"] = "DENY"
         response.headers["X-Content-Type-Options"] = "nosniff"
         # The bundled chart library is named by its content hash, so the browser may keep it; nothing else is cached.
@@ -700,8 +722,8 @@ def create_app(state: ServeState) -> FastAPI:
         return response
 
     @app.post("/_reopen")
-    async def reopen():
-        threading.Thread(target=state.reopen_window, daemon=True).start()
+    async def reopen(to: str = ""):
+        threading.Thread(target=state.reopen_window, args=(_tour.reopen_path(to),), daemon=True).start()
         return Response(status_code=204)
 
     @app.post("/_quit")
@@ -768,6 +790,7 @@ def create_app(state: ServeState) -> FastAPI:
             msg_key=msg,
             genome_samples=samples,
             dash=dash,
+            tour_offer=_tour.offer(state, request, active),
             active_profile=active,
             nav=build_nav_context(state, request, cfg, active),
             **model,
@@ -1744,6 +1767,7 @@ def create_app(state: ServeState) -> FastAPI:
     app.include_router(spotcheck.router(state))
     app.include_router(timelines.router(state))
     app.include_router(genome.router(state))
+    app.include_router(_tour.router(state))
     app.include_router(ranges.router(state))
 
     @app.get("/static/plotly-{digest}.min.js")

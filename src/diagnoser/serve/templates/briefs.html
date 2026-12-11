@@ -11,7 +11,7 @@
 {% if error %}<p class="banner fail" role="alert">{{ error }}</p>{% endif %}
 
 {% if profile %}
-<section id="make">
+<section id="make" {{ tour("brief-make") }}>
   <h2>Today's brief</h2>
   <p class="muted">See the one-page brief in your browser before you save it. Untick a section to leave it out of both the preview and the PDF.</p>
   <form method="get" action="/briefs/{{ profile }}/preview" class="brief-sections">

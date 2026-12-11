@@ -46,7 +46,7 @@
 {% else %}
 
 {% if checklist %}
-<section id="checklist" aria-labelledby="checklist-heading">
+<section id="checklist" aria-labelledby="checklist-heading" {{ tour("setup-checklist") }}>
   <h2 id="checklist-heading">Setup checklist</h2>
   <div class="setup-progress">
     <p><strong>{{ checklist.done_count }} of {{ checklist.total_count }} steps done</strong>
@@ -169,7 +169,7 @@
 </section>
 {% endif %}
 
-<section id="identities" class="setup-section" aria-labelledby="identities-heading">
+<section id="identities" class="setup-section" aria-labelledby="identities-heading" {{ tour("setup-privacy") }}>
   <details class="setup-disclosure"{% if disclosure_open.identities %} open{% endif %}>
     <summary class="setup-disclosure-summary">
       <h2 id="identities-heading">1. Privacy list</h2>
@@ -204,7 +204,7 @@
   </details>
 </section>
 
-<section id="profiles" class="setup-section" aria-labelledby="profiles-heading">
+<section id="profiles" class="setup-section" aria-labelledby="profiles-heading" {{ tour("setup-people") }}>
   <details class="setup-disclosure"{% if disclosure_open.profiles %} open{% endif %}>
     <summary class="setup-disclosure-summary">
       <h2 id="profiles-heading">2. Profile settings</h2>
