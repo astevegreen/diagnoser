@@ -390,6 +390,17 @@ def test_the_demo_window_can_open_at_the_tour(fx):
     assert opened == [f"{ORIGIN}/tour"]
 
 
+def test_the_tour_window_is_a_fixed_demo_command(fx, monkeypatch):
+    from diagnoser.serve import launcher
+
+    calls = []
+    monkeypatch.setattr(launcher.subprocess, "Popen", lambda argv, **kw: calls.append((argv, kw)))
+    launcher.spawn_tour(fx.ctx)
+    (argv, kw), = calls
+    assert argv[1:] == ["-I", "-m", "diagnoser", "serve", "--fixtures", "--tour"]  # nothing from a request
+    assert not kw.get("shell") and kw["cwd"] == str(fx.ctx.repo)
+
+
 def test_serve_tour_needs_the_demo(fx, run):
     code, out, err = run(fx.ctx, "serve", "--tour")
     assert code != 0 and "--fixtures --tour" in out + err

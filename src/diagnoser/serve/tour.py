@@ -30,6 +30,7 @@ from pathlib import Path
 from urllib.parse import parse_qs
 
 from fastapi import APIRouter, Request
+from starlette.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse, RedirectResponse, Response
 from markupsafe import Markup, escape
 
@@ -407,7 +408,7 @@ def router(state) -> APIRouter:
         form = await request.form()
         chapter = str(form.get("chapter") or "")
         first = next((c.first for c in tour.chapters if c.key == chapter), 0)
-        reset_demo(state)
+        await run_in_threadpool(reset_demo, state)  # a few seconds of building; the server keeps answering
         state.tour = TourRun(index=first)
         state.tour_finished = False
         resp = RedirectResponse(step_url(tour, tour.steps[first]), status_code=303)

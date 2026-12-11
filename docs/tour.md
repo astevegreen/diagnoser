@@ -64,6 +64,7 @@ story). `form` lists the fields the request must carry, such as `action = "check
 
 ## Security
 
-The tour's routes refuse on the real page except the offer and the launch. On the demo, while a tour runs, HTML
+On the real page the tour's routes start, move and show nothing: only the offer (**Not now**), `/tour` and the launch
+answer there, and **Leave the tour** only clears a tour that never runs. On the demo, while a tour runs, HTML
 pages allow one script from the page's own origin (`TOUR_CSP`, with the script's hash in the page); the real
 page's policy never changes.
