@@ -60,7 +60,7 @@ from jinja2 import Environment, FileSystemLoader, select_autoescape
 
 from diagnoser import gates, markdown_view, verifylock
 from diagnoser.config import ConfigError, Context, MachineConfig
-from diagnoser.dates import is_iso_day
+from diagnoser.dates import is_iso_day, local_day
 from diagnoser.errors import GateRefused, UserError, log_exception
 from diagnoser.layout import DOC_ID, PROFILE, check_layout
 from diagnoser.place import place
@@ -97,6 +97,7 @@ HERE = Path(__file__).parent
 _env = Environment(loader=FileSystemLoader(HERE / "templates"), autoescape=select_autoescape(["html"]))
 _env.filters["place"] = place  # a row's page or lines, one label on every screen
 _env.filters["is_iso_day"] = is_iso_day
+_env.filters["local_day"] = local_day  # a ruling's UTC stamp, shown as the day it was here (as the brief and record-differential)
 _env.filters["highlight_redacted"] = markdown_view.highlight_redacted_text
 _env.globals["tour"] = _tour.anchor  # a step's marker in a template (serve/tour.py)
 _env.globals["tour_panel"] = _tour.current_panel

@@ -11,7 +11,7 @@
 {%- endmacro %}
 {% macro ruling(x) -%}
 <li><strong>{{ x.match_label }}</strong>{% if x.match_code %} ({{ x.match_code }}){% endif %}: {{ x.reason }}
-  <span class="muted">{{ scopes[x.scope] }}, from {{ bases[x.basis] }}, {{ x.stated_at[:10] }}{% if x.doc_id %}, document <code>{{ x.doc_id }}</code>{% if x | place %}, {{ x | place }}{% endif %}{% endif %}{% if x.issue_id %}; issue: {{ x.issue }}{% endif %}</span>
+  <span class="muted">{{ scopes[x.scope] }}, from {{ bases[x.basis] }}, {{ x.stated_at | local_day }}{% if x.doc_id %}, document <code>{{ x.doc_id }}</code>{% if x | place %}, {{ x | place }}{% endif %}{% endif %}{% if x.issue_id %}; issue: {{ x.issue }}{% endif %}</span>
   {% if x.active %}
   <details><summary>Withdraw</summary>
     <form method="post" action="/possibilities/{{ profile }}">
@@ -61,7 +61,7 @@
   <details{% if loop.index == 1 %} open{% if first_run %} {{ tour("possibility") }}{% endif %}{% endif %}>
     <summary><strong>{{ h.label }}</strong>{% if h.icd10 %} ({{ h.icd10 }}){% endif %} <span class="muted">{{ h.status_label }}</span></summary>
     {% for m in h.reopened %}
-    <p class="banner warn">Previously ruled out ({{ m.reason }}, {{ m.stated_at[:10] }}), reopened because of {{ m.because }}</p>
+    <p class="banner warn">Previously ruled out ({{ m.reason }}, {{ m.stated_at | local_day }}), reopened because of {{ m.because }}</p>
     {% endfor %}
     {% for m in h.may_match %}
     <p class="banner warn">May match something you ruled out: {{ m.label }} ({{ m.reason }})</p>
