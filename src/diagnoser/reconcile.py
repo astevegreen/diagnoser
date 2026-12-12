@@ -26,12 +26,21 @@ record tables are loaded (`apply`). Each row has a stable `key`, so an answer
   renumbers them.
 
 A mention matches an item when its folded name was linked to the item by an
-answer, or it shares an RxCUI with one of the item's ingredients, or the
-item's name or one of its ingredients appears in it as whole words
-("Examplestatin 20 mg tablet" matches the item "Examplestatin"). When several
-items match, the one whose own name appears wins, then a single-ingredient
-item, so a combination product doesn't take a plain drug's mentions. Mentions in
-an allergy context are left out.
+answer, or the item's own name appears in it as whole words ("Examplestatin
+20 mg tablet" matches the item "Examplestatin"), or each of the item's
+ingredients does (as whole words less any salt or form word typed with it, so
+"Examplezole potassium" is in "Examplezole 10 mg", or by a shared RxCUI). So a combination
+product matches a mention by its own name or by all of its ingredients
+("Examplezole-Sampletide 10-12.5 mg"), never by one of them alone: a mention of
+a plain ingredient that is logged only inside a combination is an
+`unlogged_mention`. When several items match, the one that accounts for the most
+of the mention's terms (its own name and its ingredients) wins, so the
+combination takes "Examplezole-Sampletide" and plain Examplezole takes
+"Examplezole"; then the one whose own name appears. Mentions in an allergy
+context are left out.
+
+Changing which item a mention matches changes its row keys: an answer on a row
+the old matching made stays in the events but resolves no row.
 
 **Answers** are `reconciliation_answered` events from the Medications page
 (owner actions, §4.5): `{key, action, item_id?, reason?}`, the action one of
@@ -149,6 +158,18 @@ def _words(text: str) -> str:
     return " " + re.sub(r"[^\w]+", " ", fold(text)).strip() + " "
 
 
+# Salt and release-form words an ingredient may be typed with ("Examplezole potassium") that a record's name leaves out.
+SALT_FORM_WORDS = frozenset({"potassium", "sodium", "calcium", "magnesium", "hydrochloride", "hcl", "besylate", "maleate",
+                             "succinate", "tartrate", "citrate", "sulfate", "er", "xr", "sr"})
+
+
+def _core(text: str) -> str:
+    """An ingredient's words without its salt or form words (all of them, when that would leave none)."""
+    words = _words(text).split()
+    core = [w for w in words if w not in SALT_FORM_WORDS] or words
+    return " " + " ".join(core) + " "
+
+
 class _Profile:
     """One profile's log items and periods, for matching."""
 
@@ -161,27 +182,31 @@ class _Profile:
             "WHERE p.token = ? ORDER BY i.item_id", (token,),
         ):
             ings = json.loads(raw)
+            held = [(_core(i["name"]), i.get("rxcui")) for i in ings if isinstance(i.get("name"), str) and _words(i["name"]).strip()]
             self.items[item_id] = {
-                "kind": kind, "name": _words(name), "ingredients": len(ings),
-                "terms": [_words(t) for t in {name, *(i["name"] for i in ings)} if _words(t).strip()],
-                "rxcuis": {i["rxcui"] for i in ings if i.get("rxcui")},
+                "kind": kind, "name": _words(name),
+                "held": held or [(_words(name), None)],
                 "periods": [], "iu_same": _iu_same(_iu_names(name, ings), units_iu or {}),
             }
         for p in regimen._periods(conn, token):
             self.items[p["item_id"]]["periods"].append(p)
 
     def match(self, name: str, rxcui: str | None) -> str | None:
-        """The item a mention names: a link first, then the item's own name, then a single-ingredient item, then any."""
+        """The item a mention names: a link first, then the item that accounts for the most of the mention's terms
+        (its own name and its ingredients), then the one whose own name appears. An item matches by its own name, or
+        when each of its ingredients is in the mention (by whole words or a shared RxCUI)."""
         linked = self.aliases.get(fold(name))
         if linked in self.items:
             return linked
         words = _words(name)
-        hits = [(item_id, it) for item_id, it in self.items.items()
-                if (rxcui and rxcui in it["rxcuis"]) or any(t in words for t in it["terms"])]
-        if not hits:
-            return None
-        hits.sort(key=lambda h: (h[1]["name"] not in words, h[1]["ingredients"] > 1, h[0]))
-        return hits[0][0]
+        hits = []
+        for item_id, it in self.items.items():
+            name_hit = bool(it["name"].strip()) and it["name"] in words
+            found = [w for w, cui in it["held"] if w in words or (rxcui and cui == rxcui)]
+            if name_hit or len(found) == len(it["held"]):
+                count = len({*found, *([it["name"]] if name_hit else [])})
+                hits.append((-count, not name_hit, item_id))
+        return min(hits)[-1] if hits else None
 
 
 def _conflicts(item: dict, m: dict) -> tuple[str, int | None] | None:
