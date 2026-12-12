@@ -10,9 +10,12 @@ imported twice adds nothing. What it reads:
   A `valueQuantity` comparator (`<0.5`) is kept in `comparator` and in
   `value_raw`; a `valueInteger` is a number; a boolean, range (`3-5 mg/dL`),
   ratio (`1:128`), dateTime, time or period is kept as printed text, like a
-  string or a coded value. A `valueSampledData` (or a kind newer than R4) is
-  not read: the observation is counted apart, in the summary, as one "with a
-  value we don't read", so the drop shows;
+  string or a coded value. A `valueDateTime` or `valueTime` is stored as
+  written, deliberately not moved to the profile's time zone: it is a result,
+  not when the sample was taken. A `valueSampledData` (or a kind newer than
+  R4, or a value not shaped as R4 says) is not read: the observation is
+  counted apart, in the summary, as one "with a value we don't read", so the
+  drop shows;
 - `Condition`: a `conditions` row (free-text label, optional ICD-10);
 - `AllergyIntolerance`: an `allergies` row, `basis=clinician`;
 - `MedicationStatement` and `MedicationRequest`: a `med_mentions` row (name,
@@ -156,19 +159,26 @@ def _period_text(p: dict) -> str | None:
     return f"from {start}" if start else f"until {end}" if end else None
 
 
+# The object-shaped kinds read as text, and the parts of each that are objects themselves.
+_SHAPED = {"valueRange": ("low", "high"), "valueRatio": ("numerator", "denominator"), "valuePeriod": ()}
+
+
 def _printed(holder: dict) -> str | None | object:
     """The text of a value kept as printed, None when the value is empty, UNREAD when its kind isn't read."""
     if "valueBoolean" in holder:
         v = holder["valueBoolean"]
         return ("true" if v else "false") if isinstance(v, bool) else UNREAD
-    if "valueRange" in holder:
-        return _range_text(holder["valueRange"])
-    if "valueRatio" in holder:
-        r = holder["valueRatio"]
-        num, den = _quantity_text(r.get("numerator")), _quantity_text(r.get("denominator"))
-        return f"{num}:{den}" if num and den else None
-    if "valuePeriod" in holder:
-        return _period_text(holder["valuePeriod"])
+    for key, parts in _SHAPED.items():
+        if key in holder:
+            v = holder[key]
+            if not isinstance(v, dict) or any(not isinstance(v.get(p, {}), dict | None) for p in parts):
+                return UNREAD  # not shaped as R4 says: counted, rather than refusing the whole bundle
+            if key == "valueRange":
+                return _range_text(v)
+            if key == "valueRatio":
+                num, den = _quantity_text(v.get("numerator")), _quantity_text(v.get("denominator"))
+                return f"{num}:{den}" if num and den else None
+            return _period_text(v)
     for key in ("valueDateTime", "valueTime"):
         if key in holder:
             v = holder[key]

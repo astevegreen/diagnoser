@@ -272,6 +272,11 @@ def test_every_r4_value_kind_but_sampled_data_is_kept(value, expected):
     {"valueAttachment": {"contentType": "text/plain"}},  # a kind newer than R4
     {"valueInteger": "7"},  # not shaped as R4 says
     {"valueBoolean": "yes"},
+    {"valueRange": "3-5"},
+    {"valueRange": {"low": "3", "high": _q(5)}},
+    {"valueRatio": ["1", "128"]},
+    {"valueRatio": {"numerator": 1, "denominator": _q(128)}},
+    {"valuePeriod": "2025-04-01/2025-04-03"},
 ])
 def test_a_value_kind_not_read_is_flagged_not_dropped_silently(value):
     rows, unread = fhir.lab_results({"code": {"text": "Trace"}} | value, Scrubber([]))
@@ -372,6 +377,17 @@ def test_a_bundle_keeps_every_value_kind_and_component(fx, run):
     }
     keys = _rows(fx.ctx.cache_db, "SELECT k.key FROM row_keys k JOIN documents d USING (doc_id) WHERE k.tbl = 'lab_results' AND d.source_kind = 'fhir'")
     assert len(keys) == 12 == len(set(keys))  # component rows from one observation don't share a row key
+
+
+def test_a_malformed_value_is_counted_and_the_bundle_still_imports(fx):
+    bundle = _value_kinds_bundle()
+    bundle["entry"] = [e for e in bundle["entry"] if e["resource"].get("id") != "obs-wave"]
+    obs = next(e["resource"] for e in bundle["entry"] if e["resource"].get("id") == "obs-range")
+    obs["valueRange"] = "2-4 mmol/L"  # a string where R4 has an object
+    (fx.data_root / "inbox" / "malformed.json").write_text(json.dumps(bundle), encoding="utf-8")
+    rep = fhir.run_import(fx.data_root, "desktop")
+    assert (rep.imported, rep.refused) == (1, 0)
+    assert (rep.rows["lab_results"], rep.unread_values, rep.skipped_resources) == (11, 1, 1)
 
 
 def test_the_summary_names_unread_values_only_when_there_are_some():
