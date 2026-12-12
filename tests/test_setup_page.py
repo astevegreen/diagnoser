@@ -80,10 +80,10 @@ def test_profile_badge_is_to_check_until_every_birth_date_is_set(fx, fake_keyrin
         json.dumps({"version": 1, "profiles": {"pa": {"names": []}, "pb": {"names": []}}}), encoding="utf-8"
     )
     _, client = _make_client(fx, mode="real")
-    assert 'To check' in client.get("/setup").text
+    scoped = lambda html: html.split('id="profiles"', 1)[1].split("</summary>", 1)[0]
+    assert "To check" in scoped(client.get("/setup").text)
     set_birth_dates(root, "pa", "pb")
-    page = client.get("/setup").text
-    assert "To check" not in page.split('id="profiles"', 1)[1].split("</details>", 1)[0].split("</summary>", 1)[0]
+    assert "To check" not in scoped(client.get("/setup").text)
 
 
 def test_setup_page_renders_and_home_banner_shows_progress(fx, fake_keyring):
