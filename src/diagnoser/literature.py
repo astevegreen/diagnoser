@@ -115,8 +115,10 @@ def _condition_name(name: str) -> str:
         why = "holds a year or a date"
     elif re.search(r"[^\w\s'-]|_", text):
         why = "has a comma, a bracket or another mark in it"
-    elif len(text.split()) > WORDS_MAX or len(_plain(text)) > LABEL_MAX:
+    elif len(text.split()) > WORDS_MAX:
         why = f"is longer than {WORDS_MAX} words"
+    elif len(_plain(text)) > LABEL_MAX:
+        why = f"is too long (over {LABEL_MAX} characters)"
     elif not re.search(r"[^\W\d_]", text):
         why = "has no letters"
     else:

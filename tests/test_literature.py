@@ -122,6 +122,7 @@ def test_an_icd10_code_searches_by_the_name_the_records_give_it():
     ("Examplitis, followed by Dr Exampleton at Riverside Clinic", "a comma, a bracket"),  # a clinician and a clinic
     ("Examplitis (Springfield)", "a comma, a bracket"),  # a town
     ("Examplitis seen by doctor exampleton at riverside", "longer than 6 words"),
+    ("Examplitis " + "z" * 100, r"too long \(over 100 characters\)"),
     ("Examplitis since 2019", "year or a date"),
     ("Examplitis 3/12", "year or a date"),
     ("Examplitis; Riverside", "a comma, a bracket"),
@@ -361,6 +362,23 @@ def test_the_command_searches_from_the_context_it_names(dx, run, monkeypatch):
     assert code == 2 and "run `context` again" in err and len(rep.requests) == 2
     code, out, err = run(dx.ctx, "literature", ISSUE, "--context", h, "--label", OWNER)
     assert code == 2 and "wasn't sent" in err and len(rep.requests) == 2 and OWNER not in out + err
+
+
+def test_the_command_leaves_out_a_test_with_no_standard_name_and_says_so(dx, run, monkeypatch):
+    rep = Replay()
+    real = literature.EUtilsClient
+    monkeypatch.setattr(literature, "EUtilsClient", lambda: real(transport=httpx.MockTransport(rep)))
+    monkeypatch.delitem(range_drafts.NAMES, "3016-3")  # the scenario's TSH code, now with no standard name
+    confirm_settings(dx)
+    code, out, err = run(dx.ctx, "context", ISSUE)
+    h = json.loads(out)["context_hash"]
+    code, out, err = run(dx.ctx, "literature", ISSUE, "--context", h, "--label", "Synthetic glimmer finding", "--test", "TSH",
+                         "--test", "4548-4")
+    assert code == 0, err
+    got = json.loads(out)
+    assert got["query"] == "(synthetic glimmer finding) AND (hemoglobin a1c)" and got["tests_left_out"] == 1
+    assert "1 test(s) have no standard name, so the search left them out." in err
+    assert "tsh" not in (out + err).casefold() and "3016-3" not in out + err  # the name and code are never echoed
 
 
 def test_a_context_from_yesterday_still_names_its_bundle(dx):
