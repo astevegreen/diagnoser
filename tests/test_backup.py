@@ -376,6 +376,10 @@ def _secret_of(shown: list[str]) -> str:
     return next(line.strip() for text in shown for line in text.splitlines() if line.strip().startswith("AGE-SECRET-KEY-"))
 
 
+def _differing(secret: str) -> str:
+    return secret[:-1] + ("Q" if secret[-1] != "Q" else "P")
+
+
 def _paste_back(shown: list[str]):
     return lambda _label: _secret_of(shown)
 
@@ -430,7 +434,7 @@ def test_a_pasted_secret_that_differs_saves_nothing(fx):
     shown: list[str] = []
     before = fx.ctx.machine_toml.read_text(encoding="utf-8")
     with pytest.raises(UserError, match="not the secret key.*not saved"):
-        new_key(fx.ctx, stdin=FakeTTY(), say=shown.append, prompt=lambda _l: _secret_of(shown)[:-1] + "X")
+        new_key(fx.ctx, stdin=FakeTTY(), say=shown.append, prompt=lambda _l: _differing(_secret_of(shown)))
     assert fx.ctx.machine_toml.read_text(encoding="utf-8") == before
     assert fx.ctx.load().backup_recipients == []
 
