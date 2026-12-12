@@ -6,9 +6,14 @@ transcriber returned:
 
 - **same row:** the test name and its value must sit on one printed row. When
   several rows hold the name ("Hemoglobin A1c", then "Hemoglobin"), its row is
-  the one with the fewest other words before a result. A value found on
-  another test's row is `value_from_other_row` (AST and ALT swapped); one
-  found nowhere is `value_not_on_row`.
+  the one with the fewest other words before a result. The value must be the
+  first result after the name; one found later on the row is
+  `value_not_first_on_row` (a cumulative report's earlier result, or the
+  neighbouring test's on a two-column line). A value found on another test's
+  row is `value_from_other_row` (AST and ALT swapped); one found nowhere is
+  `value_not_on_row`. A comparator printed as its own word ("< 0.5") belongs
+  to the number after it, and a result without digits never matches inside a
+  negated phrase ("Detected" in "Not Detected").
 - **reference bound:** a value that is one of the row's reference-range
   bounds, not its result, is `value_is_ref_bound`.
 - **flags against ranges:** the value is compared with the bounds;
@@ -32,6 +37,12 @@ _THOUSANDS = r"[1-9]\d{0,2}(?:,\d{3})+(?:\.\d+)?"
 _BODY = rf"{_THOUSANDS}|\d+(?:[.,]\d+)?|\.\d+"
 _NUM = re.compile(rf"[<>≤≥]?(?:{_BODY})")
 _PUNCT = ".,:;"
+# A date or a time, in the shapes notes are written in; never a result. A date's parts share one separator, so a range
+# such as "0.0-200" isn't one, and a time never starts "1:", which is a titer ("1:40").
+_DATE = re.compile(
+    r"\(?(?:\d{4}([-/.])\d{1,2}\1\d{1,2}|\d{1,2}([-/.])\d{1,2}\2\d{2,4}|\d{1,2}/\d{4}|(?!1:)\d{1,2}:\d{2}(?::\d{2})?(?:am|pm)?)\)?[.,;:]?",
+    re.IGNORECASE,
+)
 
 # The units a range may end in: "%", "mg/dL", "fL", "/HPF", "x10^3/uL". Any other ending ("fasting", "deficient", "M",
 # "male/adult") may make the range conditional, and a bare number ("450 103/uL", a flattened 10^3) its scale: not read.
@@ -158,11 +169,16 @@ class _Row:
     raw: list[str] = ()  # original word texts, aligned with `words`
 
 
-def _join_spaced_ranges(tokens: list[str]) -> list[str]:
-    """`4.0 - 5.6` printed as three words becomes one range token, `4.0-5.6`."""
+_SIGNS = {"<": "<", ">": ">", "≤": "≤", "≥": "≥", "<=": "≤", ">=": "≥"}
+
+
+def _join_spaced(tokens: list[str]) -> list[str]:
+    """`4.0 - 5.6` printed as three words becomes one range token, `4.0-5.6`; `< 0.5` becomes `<0.5`."""
     out: list[str] = []
     for t in tokens:
-        if len(out) >= 2 and out[-1] in ("-", "–") and _NUM.search(out[-2]) and _NUM.search(t):
+        if out and out[-1] in _SIGNS and re.match(rf"(?:{_BODY})", t):
+            out[-1] = _SIGNS[out[-1]] + t
+        elif len(out) >= 2 and out[-1] in ("-", "–") and _NUM.search(out[-2]) and _NUM.search(t):
             dash = out.pop()
             out[-1] = out[-1] + dash + t
         else:
@@ -175,33 +191,43 @@ def _join_spaced_ranges(tokens: list[str]) -> list[str]:
 _RESULT = re.compile(rf"[<>≤≥]?(?:{_BODY})(?:[hl*]|[a-zµ%/][a-zµ%/0-9.^]*)?")
 
 
-def _split(row: list[Word]) -> _Row:
-    tokens = [_norm(w.text) for w in row]
+def _classify(tokens: list[str]) -> tuple[list[str], list[float]]:
+    """The result tokens, in order, and the reference-range bounds among normalized tokens."""
     results, bounds = [], []
-    for t in _join_spaced_ranges(tokens):
+    for t in _join_spaced(tokens):
         if t.startswith("(") or t.endswith(")") or re.search(r"\d[-–]\.?\d", t):
             lo, hi = parse_range(t)
             bounds += [b for b in (lo, hi) if b is not None]
         elif _RESULT.fullmatch(t):  # not a digit inside a name, as in A1c or B12
             results.append(t)
+    return results, bounds
+
+
+def _split(row: list[Word]) -> _Row:
+    tokens = [_norm(w.text) for w in row]
+    results, bounds = _classify(tokens)
     return _Row(tokens, results, bounds, [w.text for w in row])
 
 
-def _find_name(name: str, parsed: list[_Row]) -> int | None:
-    """The row the name is printed on: of several, one with a result, a comma-qualified match before an unqualified longer name, and the fewest other words before it."""
+def _find_name(name: str, parsed: list[_Row]) -> tuple[int, int, int] | None:
+    """The row the name is printed on, and where on it the name starts and ends: of several rows, one with a result, a
+    comma-qualified match before an unqualified longer name, and the fewest other words before it."""
     want = [_norm(t) for t in name.split()]
     if not want:
         return None
-    found: list[tuple[bool, bool, int, int]] = []
+    found: list[tuple[bool, bool, int, int, int]] = []
     for i, r in enumerate(parsed):
         for j in range(len(r.words) - len(want) + 1):
             if r.words[j : j + len(want)] == want:
                 rest = r.words[:j] + r.words[j + len(want) :]  # a number in the name ("CA 125") isn't the result
                 first = next((k for k, t in enumerate(rest) if t in r.results), None)  # None: a heading, or a text result
                 comma_after = bool(r.raw) and r.raw[j + len(want) - 1].endswith(",")
-                found.append((first is None, not comma_after, sum(any(c.isalpha() for c in t) for t in rest[:first]), i))
+                found.append((first is None, not comma_after, sum(any(c.isalpha() for c in t) for t in rest[:first]), i, j))
                 break
-    return min(found)[3] if found else None
+    if not found:
+        return None
+    *_, i, j = min(found)
+    return i, j, j + len(want)
 
 
 def _same_value(a: str, b: str) -> bool:
@@ -211,8 +237,19 @@ def _same_value(a: str, b: str) -> bool:
     return na is not None and na == nb and comparator(a) == comparator(b)
 
 
-def _has_phrase(words: list[str], phrase: list[str]) -> bool:
-    return bool(phrase) and any(words[j : j + len(phrase)] == phrase for j in range(len(words) - len(phrase) + 1))
+_NEGATORS = {"not", "non", "no", "none"}
+
+
+def _negated(words: list[str], j: int) -> bool:
+    """The word before position `j` negates what follows: "Not Detected", "Non Reactive", "None Seen", "Negative for"."""
+    return (j >= 1 and words[j - 1].rstrip("-") in _NEGATORS) or (j >= 2 and words[j - 2 : j] == ["negative", "for"])
+
+
+def _has_phrase(words: list[str], phrase: list[str], start: int = 0) -> bool:
+    """`phrase` is in `words` at or after `start`, and not where a negator before it turns it around."""
+    return bool(phrase) and any(
+        words[j : j + len(phrase)] == phrase and not _negated(words, j) for j in range(start, len(words) - len(phrase) + 1)
+    )
 
 
 def check_lab_rows(lab_rows: list[dict], words_by_page: dict[int, list[Word]]) -> list[Check]:
@@ -229,22 +266,30 @@ def check_lab_rows(lab_rows: list[dict], words_by_page: dict[int, list[Word]]) -
         if at is None:
             found.append(Check("lab_results", i, page, "test_name_not_on_page"))
             continue
+        at, start, end = at
         row = parsed[at]
         value = lab["value"]
         if not re.search(r"\d", value):
-            if not _has_phrase(row.words, [_norm(w) for w in value.split()]):
+            if not _has_phrase(row.words, [_norm(w) for w in value.split()], end):  # after the name, as on the text route
                 found.append(Check("lab_results", i, page, "value_not_on_row"))
             continue
         num = to_number(value)
-        if any(_same_value(value, t) for t in row.results):
+        low, high = parse_range(lab.get("ref_range"))
+        before, after = _classify(row.words[:start])[0], _classify(row.words[end:])[0]
+        # The first result after the name; with none after, the nearest before. A date or time printed there isn't one.
+        first = ([t for t in after if not _DATE.fullmatch(t)] or [t for t in before[::-1] if not _DATE.fullmatch(t)] or [None])[0]
+        if first is not None and _same_value(value, first):
             if not row.bounds and num is not None:
-                low, high = parse_range(lab.get("ref_range"))
                 seen = sum(1 for t in row.results if _same_value(value, t))
                 if num in (low, high) and seen == 1:
                     found.append(Check("lab_results", i, page, "value_is_ref_bound"))
             continue
         if num is not None and num in row.bounds:
             found.append(Check("lab_results", i, page, "value_is_ref_bound"))
+        elif any(_same_value(value, t) for t in before + after):
+            # Later on its own row: a bound printed in its own column, or another result (an earlier draw, the next test).
+            bound = not row.bounds and num is not None and num in (low, high)
+            found.append(Check("lab_results", i, page, "value_is_ref_bound" if bound else "value_not_first_on_row"))
         elif any(any(_same_value(value, t) for t in r.results) for k, r in enumerate(parsed) if k != at):
             found.append(Check("lab_results", i, page, "value_from_other_row"))
         else:

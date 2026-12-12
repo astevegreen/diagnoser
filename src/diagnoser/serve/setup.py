@@ -376,7 +376,9 @@ def setup_router(state, render, load, messages: dict[str, tuple[str, str]]) -> A
             elif action == "extract":
                 gates.check_encryption(state.ctx, cfg, what="Extract new files")
                 limit = setup_page.parse_batch_limit(batch_limit_raw)
-                _doc_ids, preview = setup_page.select_extract_candidates(cfg, file_type=file_type, batch_limit=limit)
+                _doc_ids, preview = setup_page.select_extract_candidates(
+                    cfg, file_type=file_type, batch_limit=limit, text_as_note=bool(text_as_note)
+                )
                 needs_gemini = preview.ready_pdf > 0 or (preview.ready_text > 0 and not text_as_note)
                 if getattr(state, "mode", "real") == "fixtures" and (
                     needs_gemini

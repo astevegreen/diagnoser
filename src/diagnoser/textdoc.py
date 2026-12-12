@@ -17,7 +17,9 @@
     result from another line (`value_from_other_line`). When the lines print
     no range, the row's own `ref_range` gives the bounds, and a value equal to
     one of them that appears only once on the lines is `value_is_ref_bound`.
-    A value without digits must follow its name;
+    A comparator printed apart ("< 0.5") belongs to the number after it. A
+    value without digits must follow its name, and not inside a negated
+    phrase ("Detected" in "Not Detected");
   - a free-text item needs 80% of its words on its lines (`text_not_on_lines`);
   - a row citing a line the document doesn't have is `line_not_in_document`;
   - `uncited_lines` lists the lines holding a number that no row cites.
@@ -32,7 +34,7 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
-from diagnoser.checks import Check, _join_spaced_ranges, _norm, _same_value, check_flags, parse_range, to_number
+from diagnoser.checks import _DATE, Check, _has_phrase, _join_spaced, _norm, _same_value, check_flags, parse_range, to_number
 from diagnoser.errors import UserError
 from diagnoser.scrub import MASK, load_identities, term_pattern
 from diagnoser.textfile import decode, normalize
@@ -54,12 +56,6 @@ FREE_TEXT = {
 }
 TABLES = ("lab_results", *FREE_TEXT)
 
-# A date or a time, in the shapes notes are written in; never a result. A date's parts share one separator, so a range
-# such as "0.0-200" isn't one, and a time never starts "1:", which is a titer ("1:40").
-_DATE = re.compile(
-    r"\(?(?:\d{4}([-/.])\d{1,2}\1\d{1,2}|\d{1,2}([-/.])\d{1,2}\2\d{2,4}|\d{1,2}/\d{4}|(?!1:)\d{1,2}:\d{2}(?::\d{2})?(?:am|pm)?)\)?[.,;:]?",
-    re.IGNORECASE,
-)
 # A whole token that is a result: a number, maybe with a flag or a unit stuck on ("112h", "5.4%"), not a digit in a
 # name; or a titer ("1:40").
 _RESULT = re.compile(
@@ -127,7 +123,7 @@ class _Token:
 def _tokens(text: str) -> list[_Token]:
     bare = " ".join(_MARKS.sub(" ", part) for part in text.split("\n"))
     out = []
-    for t in _join_spaced_ranges([_norm(w) for w in bare.split()]):
+    for t in _join_spaced([_norm(w) for w in bare.split()]):
         if not t:
             continue
         if _DATE.fullmatch(t):
@@ -170,7 +166,7 @@ def _lab_check(row: dict, run: str, elsewhere: list[_Token]) -> str | None:
     value = row["value"]
     if not re.search(r"\d", value):
         said = [t.word for t in _tokens(value)]
-        return None if said and _find([t.word for t in after], said) is not None else "value_not_next_to_name"
+        return None if _has_phrase(words, said, at + len(want)) else "value_not_next_to_name"  # not inside "Not Detected"
     first = next((t for t in after if t.kind == "result"), None)
     num = to_number(value)
     printed = [b for t in toks if t.kind == "range" for b in t.bounds]

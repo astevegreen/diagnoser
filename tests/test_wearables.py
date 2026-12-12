@@ -426,3 +426,31 @@ def test_an_unreadable_picks_file_holds_only_the_waiting_files(fx):
     assert (rep.ambiguous, rep.imported, two.exists()) == (1, 0, True)
     assert any(wearables.ASSIGNMENTS in p for p in rep.problems)
     assert picks.read_text(encoding="utf-8") == "{"  # left for the owner, not overwritten
+
+
+def test_a_pick_is_a_known_private_file_so_rebuild_and_layout_still_pass(fx):
+    from diagnoser.layout import check_layout
+
+    src = _drop(fx, GOOD)
+    _confirm(fx, "pa")
+    _confirm(fx, "pb")
+    sha = wearables._sha256(src)
+    (choice,) = [m for m in wearables.inbox_status(fx.data_root)[0]["matches"] if m.startswith("pb/")]
+    assert wearables.assign(fx.data_root, sha, choice) == "assigned"
+    assert (fx.data_root / "private" / wearables.ASSIGNMENTS).is_file()
+    rep = check_layout(fx.data_root)
+    assert rep.ok and rep.unexpected == []
+    run_rebuild(fx.ctx, fx.cfg)  # refused with "1 unexpected" before the file was listed
+    # ...and the backup takes it too, with the pick in the archive
+    import pyrage
+
+    from diagnoser.backup import decrypt_listing, run_backup
+
+    ident = pyrage.x25519.Identity.generate()
+    cfg = fx.ctx.load()
+    cfg.backup_recipients = [str(ident.to_public())]
+    fx.ctx.save(cfg)
+    dest = fx.data_root.parent / "usb"
+    dest.mkdir()
+    run_backup(fx.ctx, cfg, dest)
+    assert "data/private/wearable_assignments.json" in decrypt_listing(next(dest.iterdir()), str(ident))
