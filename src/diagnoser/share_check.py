@@ -9,7 +9,9 @@ The share is a `git archive` of HEAD, so that is what this reads, in memory, fil
   carrying the keys of a Diagnoser record, event, run or bundle). Any other file with NUL bytes that doesn't
   decode as text (UTF-8, or UTF-16 with a byte-order mark) fails too, unless it is in `SHIPPED_BINARIES`: the
   repo ships no such file. Text in another encoding, with no NUL byte, isn't flagged; it is searched as cp1252.
-  The members of a zip or gzip file are searched as well, their names included.
+  The members of a zip or gzip file are searched as well, their names included. So are the git user name,
+  the git email and the owner part of the `origin` URL, read from git's settings when the check runs (a value
+  that is not set is skipped), and a `.claude/` folder that should be `export-ignore`d.
 - **For review:** health terms from the owner's own cache (issue titles, condition labels, regimen items,
   allergens, suspected and ruled-out conditions), each whole and word by word; single parts of a listed name;
   and names of raw files and folders. Ordinary words land here, so the owner judges them.
@@ -51,7 +53,7 @@ from diagnoser.layout import DATE, MACHINE
 from diagnoser.scrub import MIN_PART
 
 # Planning docs that `.gitattributes` keeps out of the archive. Listed here too, so a lost line there is caught.
-PLANNING = ("plan.md", "docs/plans", "docs/owner", "docs/follow-ups.md")
+PLANNING = ("plan.md", "docs/plans", "docs/owner", "docs/follow-ups.md", ".claude")
 # What `init` names a machine by default; these say nothing about whose it is.
 DEFAULT_MACHINE_IDS = frozenset({"desktop", "laptop"})
 MIN_WORD = 5  # a health term is also looked for word by word, from this length up
@@ -60,7 +62,8 @@ MIN_FILE_STEM = 8
 IDENTIFIER, MACHINE_VALUE = "identifier or display name from private/", "value from machine.toml"
 USER_NAME, HOME, MACHINE_NAME = "Windows user name", "home path", "machine name"
 DATA_FILE, PLANNING_DOC = "data file", "planning doc that should be export-ignored"
-HEALTH, HEALTH_WORD = "health term", "one word of a health term"
+GIT_NAME, GIT_EMAIL, GIT_OWNER = "git user name", "git email", "git origin owner"
+HEALTH, HEALTH_WORD ="health term", "one word of a health term"
 NAME_PART, RAW_NAME, BINARY = "part of a listed name", "raw file or folder name", "file that isn't text"
 SOFT = frozenset({HEALTH, HEALTH_WORD, NAME_PART, RAW_NAME})
 
@@ -241,6 +244,29 @@ def _machine(ctx: Context, cfg: MachineConfig, user: str | None, computer: str |
     out += [(MACHINE_NAME, computer or ""), (USER_NAME, user or ""), (HOME, str(ctx.home))]
     out += [(RAW_NAME, p.name) for p in cfg.raw_roots.values() if len(p.name) >= MIN_FILE_STEM]
     return out
+
+
+def _setting(repo: Path, key: str) -> str:
+    """One of git's settings (this repo's, then the user's), or "" when it is not set or git can't say."""
+    try:
+        proc = subprocess.run(["git", "-C", str(repo), "config", "--get", key], capture_output=True)
+    except OSError:
+        return ""
+    return proc.stdout.decode("utf-8", errors="replace").strip() if proc.returncode == 0 else ""
+
+
+def _origin_owner(url: str) -> str:
+    """The owner in a remote URL (`https://host/owner/repo.git`, `git@host:owner/repo.git`); "" for a local path."""
+    if "://" not in url and "@" not in url:
+        return ""
+    parts = [p for p in re.split(r"[/:]", url.strip()) if p]
+    return parts[-2] if len(parts) >= 3 and not url.lower().startswith("file:") else ""
+
+
+def _git_identity(repo: Path) -> list[tuple[str, str]]:
+    """The git user name and email and the owner of `origin`: who the owner is, as git knows it."""
+    return [(GIT_NAME, _setting(repo, "user.name")), (GIT_EMAIL, _setting(repo, "user.email")),
+            (GIT_OWNER, _origin_owner(_setting(repo, "remote.origin.url")))]
 
 
 def _health(ctx: Context, rep: Report) -> list[tuple[str, str]]:
@@ -475,7 +501,7 @@ def run(ctx: Context, cfg: MachineConfig, *, user: str | None = None, computer: 
 
     user = user or os.environ.get("USERNAME") or ctx.home.name
     computer = computer or os.environ.get("COMPUTERNAME")
-    needles = _needles(_private(cfg.data_root, rep) + _machine(ctx, cfg, user, computer) + _health(ctx, rep))
+    needles = _needles(_private(cfg.data_root, rep) + _machine(ctx, cfg, user, computer) + _git_identity(repo) + _health(ctx, rep))
     hard_needles = [n for n in needles if n.kind not in SOFT]
 
     files = _archive(repo)

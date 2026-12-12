@@ -193,11 +193,11 @@ def test_user_name_home_path_and_machine_names_fail(share):
 def test_data_files_and_local_fail(share):
     share.commit({
         "labs.pdf": b"%PDF-1.7", "renamed.txt": b"%PDF-1.7", ".local/machine2.toml": "x", "verified/pa/x.json": "{}",
-        "cache.bin": b"SQLite format 3\0", ".claude/settings.local.json": "{}",
+        "cache.bin": b"SQLite format 3\0",
     })
     rep = share.check()
     assert {p for k, p in _found(rep.hard) if k == share_check.DATA_FILE} == {
-        "labs.pdf", "renamed.txt", ".local/machine2.toml", "verified/pa/x.json", "cache.bin", ".claude/settings.local.json"}
+        "labs.pdf", "renamed.txt", ".local/machine2.toml", "verified/pa/x.json", "cache.bin"}
 
 
 def _zip(member: str, text: str) -> bytes:
@@ -307,6 +307,36 @@ def test_planning_docs_stay_out_of_the_archive_and_fail_if_they_get_in(share):
     share.commit({".gitattributes": "# no export-ignore lines\n"})
     assert _found(share.check().hard) == {(share_check.PLANNING_DOC, p)
                                           for p in ("PLAN.md", "docs/plans/a.md", "docs/owner/b.md", FOLLOW_UPS)}
+
+
+def _set_identity(share, name="Quillan Frobisher", email="someone@example.invalid", url="https://example.invalid/example-handle/repo.git"):
+    for key, value in (("user.name", name), ("user.email", email), ("remote.origin.url", url)):
+        subprocess.run(["git", "-C", str(share.repo), "config", key, value], check=True, capture_output=True)
+
+
+def test_the_git_user_email_and_origin_owner_fail_by_kind_only(share):
+    _set_identity(share)
+    share.commit({"a.md": "by EXAMPLE-handle", "b.md": "mail someone@Example.invalid", "c.md": "by quillan frobisher", "d.md": "fine"})
+    rep = share.check()
+    assert _found(rep.hard) == {(share_check.GIT_OWNER, "a.md"), (share_check.GIT_EMAIL, "b.md"), (share_check.GIT_NAME, "c.md")}
+    assert not any("handle" in line.lower() or "invalid" in line.lower() for line in share_check.summary_lines(rep))
+
+
+def test_git_values_that_are_not_set_or_not_a_remote_are_skipped(share):
+    _set_identity(share, name="", email="", url="C:/work/example-handle")
+    share.commit({"a.md": "example-handle, someone@example.invalid"})
+    assert _found(share.check().hard) == set()
+    assert [share_check._origin_owner(u) for u in (
+        "git@example.invalid:example-handle/repo.git", "ssh://git@example.invalid/example-handle/repo", "file:///example-handle/repo")] == [
+        "example-handle", "example-handle", ""]
+
+
+def test_a_claude_folder_stays_out_of_the_archive_and_fails_if_it_gets_in(share):
+    share.commit({".claude/settings.json": "{}", ".claude/agents/a.md": "x", "AGENTS.md": "rules\n", ".agents/rules.md": "x"})
+    rep = share.check()
+    assert rep.ok and rep.files == 4
+    share.commit({".gitattributes": "# no export-ignore lines\n"})
+    assert {p for k, p in _found(share.check().hard) if k == share_check.PLANNING_DOC} == {".claude/settings.json", ".claude/agents/a.md"}
 
 
 def test_it_reads_the_commit_not_the_working_folder(share):
