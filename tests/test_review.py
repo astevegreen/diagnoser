@@ -870,3 +870,24 @@ def test_verify_refuses_free_text_identifier_in_condition_onset_and_med_mention(
             "med-0-name_raw": "Albuterol", "med-0-dose_raw": "90 mcg",
             "med-0-sig_raw": "email a@example.com", "med-0-context": "med_list",
         }, "desktop")
+
+
+def test_the_review_page_says_where_a_printed_date_was_read_from(fx):
+    from diagnoser import extract
+    from diagnoser.transcribe import FakeTranscriber
+
+    inventory.write(fx.cfg, inventory.scan(fx.cfg).inventory)
+    labs = [
+        {"page": 1, "analyte": "AST", "value": "31", "unit": "U/L", "ref_range": "10-40", "collected_at": "03/14/2025"},
+        {"page": 1, "analyte": "ALT", "value": "44", "unit": "U/L", "ref_range": "7-56", "collected_at": "3-14-2025 08:15"},
+    ]
+    reply = {
+        "doc_type": "lab_panel", "doc_date": "03/14/2025", "lab_results": labs,
+        "follow_ups": [{"page": 1, "text": "repeat", "due_by": "09/12/2025"}],
+    }
+    rep = extract.run_extract(fx.cfg, FakeTranscriber({sha256_file(fx.files["letterhead"]): reply}), [_id(fx, "letterhead")])
+    assert rep.staged == 1, rep.problems
+    page = _client(fx).get(f"/review/pa/{_id(fx, 'letterhead')}").text
+    assert page.count("Read as 2025-03-14 from 03/14/2025, month first.") == 2  # the document date and the first lab row
+    assert "Read as 2025-03-14T08:15 from 3-14-2025 08:15, month first." in page
+    assert "Read as 2025-09-12 from 09/12/2025, month first." in page  # a follow-up's due date

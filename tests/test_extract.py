@@ -1042,3 +1042,4 @@ def test_a_changed_date_no_longer_says_it_was_read_from_the_print(efx):
     extract.run_extract(efx.cfg, _fake(efx, {"letterhead": _us_panel()}), [_doc_id(efx, "letterhead")])
     m = review.screen(efx.data_root, "pa", _doc_id(efx, "letterhead"), typed={"lab-0-collected_at": "2025-03-15", "doc_date": "2025-03-14"})
     assert m["labs"][0]["date_read"] is None and m["doc_date_read"] == "03/14/2025"
+

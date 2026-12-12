@@ -538,6 +538,7 @@ def test_setup_birth_date_picker_compact_normalization_and_fallback(fx, monkeypa
         ("03/14/2025 08:15:30", "2025-03-14T08:15:30"),
         ("03/14/2025 8:05 PM", "2025-03-14T20:05"),
         ("03/14/2025 12:30 am", "2025-03-14T00:30"),
+        ("03/14/2025 12:05 PM", "2025-03-14T12:05"),
     ],
 )
 def test_a_printed_date_is_read_month_first(printed, iso):
