@@ -237,6 +237,166 @@ def test_observation_value_kinds_ranges_and_flags():
     assert fhir.lab_result({"code": {"text": "x"}}, scrub) is None  # no value: skipped
 
 
+def _loinc(code, display):
+    return {"coding": [{"system": "http://loinc.org", "code": code, "display": display}]}
+
+
+def _q(value, unit=None, comparator=None):
+    return {k: v for k, v in {"value": value, "unit": unit, "comparator": comparator}.items() if v is not None}
+
+
+@pytest.mark.parametrize("value, expected", [
+    ({"valueInteger": 7}, {"value_num": 7, "value_raw": "7"}),
+    ({"valueInteger": 0}, {"value_num": 0, "value_raw": "0"}),
+    ({"valueBoolean": True}, {"value_text": "true", "value_raw": "true"}),
+    ({"valueBoolean": False}, {"value_text": "false", "value_raw": "false"}),
+    ({"valueRange": {"low": _q(3, "mg/dL"), "high": _q(5, "mg/dL")}}, {"value_text": "3-5 mg/dL", "value_raw": "3-5 mg/dL"}),
+    ({"valueRange": {"low": _q(3, "mg/dL"), "high": _q(5, "g/L")}}, {"value_text": "3 mg/dL-5 g/L", "value_raw": "3 mg/dL-5 g/L"}),
+    ({"valueRange": {"low": _q(2.5)}}, {"value_text": ">=2.5", "value_raw": ">=2.5"}),
+    ({"valueRange": {"high": _q(9, "U/L")}}, {"value_text": "<=9 U/L", "value_raw": "<=9 U/L"}),
+    ({"valueRatio": {"numerator": _q(1), "denominator": _q(128)}}, {"value_text": "1:128", "value_raw": "1:128"}),
+    ({"valueRatio": {"numerator": _q(1, comparator="<"), "denominator": _q(10)}}, {"value_text": "<1:10", "value_raw": "<1:10"}),
+    ({"valueDateTime": "2025-04-01"}, {"value_text": "2025-04-01", "value_raw": "2025-04-01"}),
+    ({"valueTime": "07:30:00"}, {"value_text": "07:30:00", "value_raw": "07:30:00"}),
+    ({"valuePeriod": {"start": "2025-04-01", "end": "2025-04-03"}}, {"value_text": "2025-04-01 to 2025-04-03", "value_raw": "2025-04-01 to 2025-04-03"}),
+    ({"valuePeriod": {"start": "2025-04-01"}}, {"value_text": "from 2025-04-01", "value_raw": "from 2025-04-01"}),
+])
+def test_every_r4_value_kind_but_sampled_data_is_kept(value, expected):
+    obs = {"code": _loinc("0000-0", "Test analyte")} | value
+    rows, unread = fhir.lab_results(obs, Scrubber([]))
+    assert (rows, unread) == ([{"analyte_raw": "Test analyte", "loinc": "0000-0"} | expected], False)
+
+
+@pytest.mark.parametrize("value", [
+    {"valueSampledData": {"origin": {"value": 0}, "period": 10, "dimensions": 1, "data": "1 2 3"}},
+    {"valueAttachment": {"contentType": "text/plain"}},  # a kind newer than R4
+    {"valueInteger": "7"},  # not shaped as R4 says
+    {"valueBoolean": "yes"},
+    {"valueRange": "3-5"},
+    {"valueRange": {"low": "3", "high": _q(5)}},
+    {"valueRatio": ["1", "128"]},
+    {"valueRatio": {"numerator": 1, "denominator": _q(128)}},
+    {"valuePeriod": "2025-04-01/2025-04-03"},
+])
+def test_a_value_kind_not_read_is_flagged_not_dropped_silently(value):
+    rows, unread = fhir.lab_results({"code": {"text": "Trace"}} | value, Scrubber([]))
+    assert (rows, unread) == ([], True)
+
+
+def test_an_empty_value_is_no_value():
+    for value in ({"valueRange": {}}, {"valueRatio": {"numerator": _q(1)}}, {"valuePeriod": {}}, {"valueDateTime": ""}):
+        assert fhir.lab_results({"code": {"text": "x"}} | value, Scrubber([])) == ([], False), value
+
+
+def test_each_component_is_a_row_with_its_own_code_range_and_flag():
+    obs = {
+        "status": "final",
+        "code": _loinc("85354-9", "Blood pressure panel"),
+        "effectiveDateTime": "2025-04-01",
+        "specimen": {"display": "arm"},
+        "valueString": "seated",  # a top-level value beside components: both are kept
+        "component": [
+            {"code": _loinc("8480-6", "Systolic blood pressure"), "valueQuantity": _q(118, "mm[Hg]"),
+             "referenceRange": [{"high": {"value": 120}}], "interpretation": [{"coding": [{"code": "N"}]}]},
+            {"code": _loinc("8462-4", "Diastolic blood pressure"), "valueQuantity": _q(76, "mm[Hg]"),
+             "referenceRange": [{"high": {"value": 80}}]},
+            {"code": {"text": "Cuff size"}, "valueCodeableConcept": {"text": "adult"}},
+            {"code": {"text": "Not measured"}, "dataAbsentReason": {"text": "not asked"}},  # no value: no row
+        ],
+        "referenceRange": [{"text": "the panel's own range"}],
+        "interpretation": [{"coding": [{"code": "A"}]}],
+    }
+    rows, unread = fhir.lab_results(obs, Scrubber([]))
+    assert not unread
+    shared = {"collected_at": "2025-04-01", "specimen": "arm"}
+    assert rows == [
+        {"analyte_raw": "Blood pressure panel", "loinc": "85354-9", "value_text": "seated", "value_raw": "seated",
+         "ref_text": "the panel's own range", "flag": "A"} | shared,
+        {"analyte_raw": "Systolic blood pressure", "loinc": "8480-6", "value_num": 118, "value_raw": "118", "unit_raw": "mm[Hg]",
+         "ref_high": 120, "flag": "N"} | shared,
+        {"analyte_raw": "Diastolic blood pressure", "loinc": "8462-4", "value_num": 76, "value_raw": "76", "unit_raw": "mm[Hg]",
+         "ref_high": 80} | shared,
+        {"analyte_raw": "Cuff size", "value_text": "adult", "value_raw": "adult"} | shared,
+    ]
+    assert fhir.lab_result(obs, Scrubber([]))["value_text"] == "seated"  # the Observation's own value only
+
+
+def test_a_component_not_read_flags_the_observation_and_keeps_the_rest():
+    obs = {
+        "code": {"text": "Trace panel"},
+        "component": [
+            {"code": {"text": "Rate"}, "valueInteger": 61},
+            {"code": {"text": "Waveform"}, "valueSampledData": {"origin": {"value": 0}, "period": 10, "dimensions": 1}},
+        ],
+    }
+    rows, unread = fhir.lab_results(obs, Scrubber([]))
+    assert unread and [r["analyte_raw"] for r in rows] == ["Rate"]
+
+
+def test_a_status_with_no_result_drops_the_components_too():
+    obs = {"status": "entered-in-error", "code": {"text": "x"}, "component": [{"code": {"text": "y"}, "valueInteger": 1}]}
+    assert fhir.lab_results(obs, Scrubber([])) == ([], False)
+
+
+def _value_kinds_bundle():
+    """The fixture bundle, plus one observation per value kind, two with components and one not read."""
+    bundle = fhir_bundle()
+    template = next(e["resource"] for e in bundle["entry"] if e["resource"]["resourceType"] == "Observation")
+    base = {k: v for k, v in template.items() if not k.startswith("value") and k not in ("referenceRange", "interpretation")}
+    added = [
+        ("obs-int", "0001-1", {"valueInteger": 3}),
+        ("obs-ratio", "0002-2", {"valueRatio": {"numerator": _q(1), "denominator": _q(64)}}),
+        ("obs-range", "0003-3", {"valueRange": {"low": _q(2, "mmol/L"), "high": _q(4, "mmol/L")}}),
+        ("obs-bool", "0004-4", {"valueBoolean": False}),
+        ("obs-date", "0005-5", {"valueDateTime": "2025-02-20"}),
+        ("obs-panel", "0006-6", {"component": [
+            {"code": _loinc("0007-7", "Part one"), "valueQuantity": _q(10, "U/L")},
+            {"code": _loinc("0008-8", "Part two"), "valueQuantity": _q(10, "U/L")},  # same value: its own row all the same
+        ]}),
+        ("obs-both", "0009-9", {"valueQuantity": _q(42, "U/L"), "component": [{"code": _loinc("0010-0", "Part three"), "valueInteger": 2}]}),
+        ("obs-wave", "0011-1", {"valueSampledData": {"origin": {"value": 0}, "period": 10, "dimensions": 1, "data": "1 2"}}),
+    ]
+    for rid, code, value in added:
+        bundle["entry"].append({"resource": base | {"id": rid, "code": _loinc(code, f"Synthetic {rid}")} | value})
+    return bundle
+
+
+def test_a_bundle_keeps_every_value_kind_and_component(fx, run):
+    (fx.data_root / "inbox" / "kinds.json").write_text(json.dumps(_value_kinds_bundle()), encoding="utf-8")
+    code, out, err = run(fx.ctx, "import")
+    assert code == 0, err
+    assert "12 lab result(s)" in out  # the fixture's 3, five value kinds, two components, a value and its component
+    assert "1 resource(s) skipped, 1 observation(s) with a value we don't read." in out
+    (doc,) = (d for d in _verified(fx) if d["source_kind"] == "fhir")
+    assert doc["extractor_version"] == "fhir-import-2"
+    run_rebuild(fx.ctx, fx.cfg)
+    rows = dict(_rows(fx.ctx.cache_db, "SELECT loinc, coalesce(value_text, value_raw) FROM lab_results WHERE loinc LIKE '00%'"))
+    assert rows == {
+        "0001-1": "3", "0002-2": "1:64", "0003-3": "2-4 mmol/L", "0004-4": "false", "0005-5": "2025-02-20",
+        "0007-7": "10", "0008-8": "10", "0009-9": "42", "0010-0": "2",
+    }
+    keys = _rows(fx.ctx.cache_db, "SELECT k.key FROM row_keys k JOIN documents d USING (doc_id) WHERE k.tbl = 'lab_results' AND d.source_kind = 'fhir'")
+    assert len(keys) == 12 == len(set(keys))  # component rows from one observation don't share a row key
+
+
+def test_a_malformed_value_is_counted_and_the_bundle_still_imports(fx):
+    bundle = _value_kinds_bundle()
+    bundle["entry"] = [e for e in bundle["entry"] if e["resource"].get("id") != "obs-wave"]
+    obs = next(e["resource"] for e in bundle["entry"] if e["resource"].get("id") == "obs-range")
+    obs["valueRange"] = "2-4 mmol/L"  # a string where R4 has an object
+    (fx.data_root / "inbox" / "malformed.json").write_text(json.dumps(bundle), encoding="utf-8")
+    rep = fhir.run_import(fx.data_root, "desktop")
+    assert (rep.imported, rep.refused) == (1, 0)
+    assert (rep.rows["lab_results"], rep.unread_values, rep.skipped_resources) == (11, 1, 1)
+
+
+def test_the_summary_names_unread_values_only_when_there_are_some():
+    rep = fhir.ImportReport(imported=1)
+    assert "value we don't read" not in fhir.summary(rep)
+    rep.unread_values = 2
+    assert "0 resource(s) skipped, 2 observation(s) with a value we don't read." in fhir.summary(rep)
+
+
 def _verification(kind, code):
     return {"coding": [{"system": f"http://terminology.hl7.org/CodeSystem/{kind}", "code": code}]}
 
@@ -312,7 +472,7 @@ def test_a_json_file_that_isnt_json_or_is_malformed_fhir_is_left_and_the_run_goe
 
 
 def test_nothing_is_written_when_an_identifier_survives(fx, monkeypatch):
-    monkeypatch.setattr(fhir, "bundle_record", lambda b, d, s, m: ({"doc_id": d, "source_kind": "fhir", "notes_leak": SPOUSE}, 0))
+    monkeypatch.setattr(fhir, "bundle_record", lambda b, d, s, m: ({"doc_id": d, "source_kind": "fhir", "notes_leak": SPOUSE}, 0, 0))
     _drop(fx)
     rep = fhir.run_import(fx.data_root, "desktop")
     assert (rep.imported, rep.refused) == (0, 1)
