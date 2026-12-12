@@ -143,8 +143,9 @@ def gemini_error(exc: BaseException, tries: int = 1) -> GeminiError | None:
 @dataclass(frozen=True)
 class PageInput:
     page: int  # 1-based
-    image_png: bytes
+    image: bytes
     text_layer: str | None = None
+    mime: str = "image/png"  # a scan page goes as JPEG (extract.py)
 
 
 @dataclass(frozen=True)
@@ -253,7 +254,7 @@ class GeminiTranscriber:
         parts = []
         for p in request.pages:
             parts.append(types.Part.from_text(text=f"Page {p.page}."))
-            parts.append(types.Part.from_bytes(data=p.image_png, mime_type="image/png", media_resolution=resolution))
+            parts.append(types.Part.from_bytes(data=p.image, mime_type=p.mime, media_resolution=resolution))
             if p.text_layer:
                 parts.append(types.Part.from_text(text=f"Text layer of page {p.page}:\n{p.text_layer}"))
         if request.hint:
