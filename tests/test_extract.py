@@ -785,6 +785,9 @@ def test_a_misread_unit_is_caught_even_when_it_silences_the_flag_check():
         (("(mg/dL)",), "mg/dL"),
         (("mg/dL", "(calc)"), "mg/dL (calc)"),
         (("seconds",), "sec"),
+        (("103/uL",), "10^3/uL"),  # a superscript flattened into the word
+        (("10", "3/uL"), "10^3/uL"),  # ... or split from it
+        (("x10", "3/uL"), "x10^3/uL"),
     ],
 )
 def test_a_unit_matches_whatever_its_case_spacing_or_spelling(printed, read):
@@ -799,6 +802,16 @@ def test_a_unit_matches_whatever_its_case_spacing_or_spelling(printed, read):
 def test_a_unit_the_row_does_not_print_is_caught(printed, read):
     words = {1: _row("Zindle", "5.0", printed, "1.0-9.0")}
     assert check_lab_rows([{"page": 1, "analyte": "Zindle", "value": "5.0", "unit": read}], words) == [
+        Check("lab_results", 0, 1, "unit_not_on_row")
+    ]
+
+
+@pytest.mark.parametrize("printed", ["U", "Units"])
+@pytest.mark.parametrize("read", ["U/L", "IU/L", "U/mL", "Units/L"])
+def test_a_bare_u_on_the_row_stands_for_any_unit_counted_in_u(printed, read):
+    words = {1: _row("Zindle", "31", printed, "10-40")}
+    assert check_lab_rows([{"page": 1, "analyte": "Zindle", "value": "31", "unit": read}], words) == []
+    assert check_lab_rows([{"page": 1, "analyte": "Zindle", "value": "31", "unit": "mg/dL"}], words) == [
         Check("lab_results", 0, 1, "unit_not_on_row")
     ]
 

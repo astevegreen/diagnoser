@@ -183,20 +183,27 @@ def same_unit(a: str | None, b: str | None) -> bool:
 
 _UNIT_WORD = re.compile(_UNIT, re.IGNORECASE)
 _LEADING = re.compile(rf"^[<>≤≥]?(?:{_BODY})(?:[-–](?:{_BODY}))?")  # "112mg/dL", "0.0-3.0mg/L": the number before a unit
+_FLAT_POWER = re.compile(r"^(x?10)(\d{1,2})(/.+)$", re.IGNORECASE)  # "103/uL", "10 3/uL": 10^3/uL with its superscript flattened
 
 
 def _unit_spots(words: list[str]) -> tuple[bool, set[str]]:
     """Whether the words print a unit, and each spelling a unit could have there: a word or a run of up to three
-    ("mm Hg", "x10^3 /uL"), without its brackets or a number stuck before it."""
+    ("mm Hg", "x10^3 /uL"), without its brackets or a number stuck before it; a flattened power ("103/uL") reads as one."""
     bare = [re.sub(r"[()\[\]]", "", w) for w in words]
     printed, spots = False, set()
     for i in range(len(bare)):
         for n in range(1, min(3, len(bare) - i) + 1):
             run = "".join(bare[i : i + n])
-            for s in {run, _LEADING.sub("", run)} - {""}:
+            for s in {run, _LEADING.sub("", run), _FLAT_POWER.sub(r"\1^\2\3", run)} - {""}:
                 spots.add(s)
                 printed = printed or (n == 1 and bool(_UNIT_WORD.fullmatch(s)))
     return printed, spots
+
+
+def _unit_on_row(unit: str, spots: set[str]) -> bool:
+    """The unit is one of the spots; a bare "U" or "Units" printed on the row stands for any unit counted in U (U/L, IU/mL)."""
+    counted_in_u = bool(re.match(r"i?u(?:/|$)", _unit_canon(unit)))
+    return any(same_unit(unit, s) or (counted_in_u and _unit_canon(s) == "u") for s in spots)
 
 
 def _on_strict_bound(lab: dict, low: float | None, high: float | None, flag: str) -> bool:
@@ -316,7 +323,7 @@ def check_lab_rows(lab_rows: list[dict], words_by_page: dict[int, list[Word]]) -
         unit = (lab.get("unit") or "").strip()
         if unit:
             printed, spots = _unit_spots(row.words[:start] + row.words[end:])
-            if printed and not any(same_unit(unit, s) for s in spots):
+            if printed and not _unit_on_row(unit, spots):
                 found.append(Check("lab_results", i, page, "unit_not_on_row"))
         value = lab["value"]
         if not re.search(r"\d", value):
