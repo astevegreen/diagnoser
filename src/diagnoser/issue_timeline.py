@@ -34,9 +34,9 @@ the modality and region as printed; never an impression.
 from __future__ import annotations
 
 import sqlite3
-from datetime import date, datetime, timedelta, tzinfo
+from datetime import date, datetime, timedelta
 
-from diagnoser import history_form, regimen, trends
+from diagnoser import dates, history_form, regimen, trends
 from diagnoser.issues import Book, onset_shape
 
 _LINE, _LOAD, _MARK = "#4a82bd", "#7d8fa8", "#4a82bd"
@@ -147,22 +147,10 @@ def _answers_hover(save: dict) -> str:
     return f"{_clock(save['ts'])}{n} history answer{'' if n == 1 else 's'}<br>" + "<br>".join(_said(a) for a in save["answers"])
 
 
-_ZONE: tzinfo | None = None  # None is this machine's own zone, as `serve/dashboard.py` and `backup.py` use it; tests set one
-
-
-def _local_day(ts: str) -> str:
-    """The day an event time falls on in the machine's local zone, as the check-in `local_date` does; the UTC day
-    when the time can't be read or carries no zone."""
-    try:
-        parsed = datetime.fromisoformat(ts.replace("Z", "+00:00"))
-    except (TypeError, ValueError, AttributeError):
-        return str(ts)[:10]
-    return parsed.astimezone(_ZONE).date().isoformat() if parsed.tzinfo is not None else str(ts)[:10]
-
-
 def _when(ts: str) -> str:
-    """An event time's place on the axis: its local day."""
-    return _local_day(ts)
+    """An event time's place on the axis: its local day (`dates.local_day`, in `dates.LOCAL_ZONE`, the machine's own
+    unless a test pins one), as the check-in `local_date` does; its first ten characters when it carries no zone."""
+    return dates.local_day(ts)
 
 
 def _at(c: dict) -> str:
@@ -177,7 +165,7 @@ def _clock(ts: str) -> str:
         parsed = datetime.fromisoformat(str(ts).replace("Z", "+00:00"))
     except ValueError:
         return ""
-    return f"{parsed.astimezone(_ZONE):%H:%M} · " if parsed.tzinfo is not None and "T" in str(ts) else ""
+    return f"{parsed.astimezone(dates.LOCAL_ZONE):%H:%M} · " if parsed.tzinfo is not None and "T" in str(ts) else ""
 
 
 def _by_day(points: list[tuple[str, str]]) -> list[tuple[str, str]]:
