@@ -13,7 +13,7 @@ from diagnoser.inventory import sha256_file
 from diagnoser.rebuild import run_rebuild
 from diagnoser.scrub import MASK, Scrubber
 
-NAMES = ["Quillon Testperson", "Zoë Fernhollow", "Jose Muñoz", "Renee Oakhurst", "Ana Brightwell"]
+NAMES = ["Quillon Testperson", "Zoë Fernhollow", "Jose Muñoz", "Renee Oakhurst", "Ana Brightwell", "Wendel Großfeld", "Cæcilie Sœrholm"]
 SHY, ZWSP = "­", "​"
 
 # Each text with what is left of it once the name is masked.
@@ -34,6 +34,15 @@ VARIANTS = {
     "FERNHOLLOW_ZOE_scan.pdf": f"{MASK}_scan.pdf",
     "TESTPERSON_QUILLON_scan.pdf": f"{MASK}_scan.pdf",
     f"café Fern{SHY}hollow, then": f"café {MASK}, then",  # the text around a match keeps its own spelling
+    # A fold that changes the length (ß to ss, æ to ae, œ to oe), before, in and after the match: the rest stays as written.
+    "seen by GROSSFELD today": f"seen by {MASK} today",
+    "Großstraße: Grossfeld, Wendel; Maße 2": f"Großstraße: {MASK}; Maße 2",
+    "Præsens CAECILIE SOERHOLM, Œuvre": f"Præsens {MASK}, Œuvre",
+    "Soerholm-ward, æon": f"{MASK}-ward, æon",
+    "Cæcilie Sœrholm2024": f"{MASK}2024",
+    # A name written with its combining mark apart (NFD) in the text.
+    "Patient Zoë Fernhollow (née)": f"Patient {MASK} (née)",
+    "ZOË reports, Fernhollow2024": f"{MASK} reports, {MASK}2024",
 }
 # A listed "Ana" is a short part: glued to digits or `_` it is a test name. Units are never folded (no NFKC).
 STAY = ["ANA2 screen", "ANA_IFA titer", "Banana", "Anakinra", "WBC 6.1 x10⁹/L", "10³/µL", "½ tab", "naïve T cells", "well-\nknown"]
