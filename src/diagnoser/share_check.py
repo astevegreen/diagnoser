@@ -4,10 +4,15 @@ The share is a `git archive` of HEAD, so that is what this reads, in memory, fil
 
 - **Hard fails:** every identifier and display name in `private/`, the values in `.local/machine.toml`, the
   Windows user name and home path, the machine names, data files, and any planning doc that should be
-  `export-ignore`d.
+  `export-ignore`d. A data file is known by its path (the guard's list), by its first bytes (a PDF, a SQLite
+  or age file, an archive or an image, whatever its name), or by its shape (JSON, whole or line by line,
+  carrying the keys of a Diagnoser record, event, run or bundle). Any other file with NUL bytes that doesn't
+  decode as text (UTF-8, or UTF-16 with a byte-order mark) fails too, unless it is in `SHIPPED_BINARIES`: the
+  repo ships no such file. Text in another encoding, with no NUL byte, isn't flagged; it is searched as cp1252.
+  The members of a zip or gzip file are searched as well, their names included.
 - **For review:** health terms from the owner's own cache (issue titles, condition labels, regimen items,
-  allergens, suspected and ruled-out conditions), each whole and word by word; single parts of a listed name; names of raw files and folders; and
-  files that aren't text. Ordinary words land here, so the owner judges them.
+  allergens, suspected and ruled-out conditions), each whole and word by word; single parts of a listed name;
+  and names of raw files and folders. Ordinary words land here, so the owner judges them.
 - **History:** the same hard-fail strings and data files in every commit of every branch, where the archive
   doesn't have them. Commit messages, authors and branch names aren't read. A `git archive` leaves history behind; a push or a copied `.git` folder carries it.
 
@@ -31,10 +36,12 @@ import subprocess
 import tarfile
 import tomllib
 import unicodedata
+import zipfile
+import zlib
 from collections import Counter
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 from diagnoser.agent_scrub import birth_date
 from diagnoser.config import Context, MachineConfig
@@ -57,7 +64,33 @@ HEALTH, HEALTH_WORD = "health term", "one word of a health term"
 NAME_PART, RAW_NAME, BINARY = "part of a listed name", "raw file or folder name", "file that isn't text"
 SOFT = frozenset({HEALTH, HEALTH_WORD, NAME_PART, RAW_NAME})
 
-_MAGIC = (b"%PDF-", b"SQLite format 3\0", b"age-encryption.org/v1", b"-----BEGIN AGE ENCRYPTED FILE-----")
+# Files the share may hold with NUL bytes that don't decode as text, by path. Empty: the repo ships none
+# (`git ls-files --eol` shows every tracked file as text). Add a path here only for a file the repo itself
+# makes, never for an export.
+SHIPPED_BINARIES: frozenset[str] = frozenset()
+# First bytes that make a file a data file whatever its name. A PDF is also found further into its first
+# 1024 bytes, as `pages.sniff` and PDF readers find it, when the file isn't text.
+_DATA_MAGIC = (
+    (b"SQLite format 3\0", "a SQLite database"), (b"age-encryption.org/v1", "an age file"),
+    (b"-----BEGIN AGE ENCRYPTED FILE-----", "an age file"),
+)
+# Archives and images (as `pages.sniff` knows them): data files too, unless in SHIPPED_BINARIES.
+_PACKED_MAGIC = (
+    (b"PK\x03\x04", "a zip archive"), (b"PK\x05\x06", "a zip archive"), (b"PK\x07\x08", "a zip archive"),
+    (b"\x1f\x8b", "a gzip archive"), (b"\xfd7zXZ\0", "an xz archive"), (b"7z\xbc\xaf\x27\x1c", "a 7z archive"),
+    (b"Rar!\x1a\x07", "a rar archive"), (b"\x28\xb5\x2f\xfd", "a zstd archive"),
+    (b"\x89PNG\r\n\x1a\n", "an image"), (b"\xff\xd8\xff", "an image"), (b"II*\0", "an image"), (b"MM\0*", "an image"),
+    (b"GIF87a", "an image"), (b"GIF89a", "an image"),
+)
+_HEIF_BRANDS = (b"heic", b"heix", b"hevc", b"heim", b"heis", b"mif1", b"msf1", b"avif")
+# Keys that make a JSON object Diagnoser's own data: a staged or verified record, an event (also as written
+# by hand), a differential run, a context bundle.
+_SHAPES = tuple(frozenset(s) for s in (
+    {"doc_id", "revision"}, {"doc_id", "verified_at"}, {"doc_id", "doc_type"},
+    {"kind", "ts", "profile"}, {"kind", "ts", "machine"},
+    {"run_id", "context_hash"}, {"context_hash", "profile"}, {"context_hash", "issue_id"},
+))
+MAX_INSIDE = 16 << 20  # bytes read out of one archive, so a zip bomb can't stall the check
 _SEP = r"(?:%20|[\W_]){0,3}"
 
 
@@ -328,9 +361,101 @@ def _search(needles: list[Needle], path: str, data: bytes, commit: str | None = 
     return list(hits)
 
 
+def _scan(needles: list[Needle], path: str, data: bytes, commit: str | None = None) -> list[Hit]:
+    """`_search` on the file, and on each member of it if it is a zip or gzip file (`<file>:<member>`)."""
+    hits = _search(needles, path, data, commit)
+    for member, body in _inside(path, data):
+        hits += [replace(h, path=f"{path}:{member}") for h in _search(needles, member, body, commit)]
+    return hits
+
+
+def _inside(path: str, data: bytes) -> list[tuple[str, bytes]]:
+    """(name, content) of each member of a zip file, or the content of a gzip file; one level deep, and at most
+    `MAX_INSIDE` bytes in all. A member that can't be read (encrypted, damaged) is searched by its name alone, and
+    an archive that can't be opened is left out: the file fails anyway."""
+    unreadable = (zipfile.BadZipFile, zlib.error, RuntimeError, NotImplementedError, OSError, EOFError, ValueError)
+    out: list[tuple[str, bytes]] = []
+    if data.startswith(b"\x1f\x8b"):
+        stem = PurePosixPath(path).name
+        try:
+            body = zlib.decompressobj(16 + zlib.MAX_WBITS).decompress(data, MAX_INSIDE)
+        except unreadable:
+            return out
+        out.append((stem[:-3] if stem.lower().endswith(".gz") else stem, body))
+    elif data.startswith((b"PK\x03\x04", b"PK\x05\x06", b"PK\x07\x08")):
+        budget = MAX_INSIDE
+        try:
+            z = zipfile.ZipFile(io.BytesIO(data))
+        except unreadable:
+            return out
+        with z:
+            for info in z.infolist():
+                body = b""
+                if not info.is_dir() and budget > 0:
+                    try:
+                        with z.open(info) as f:
+                            body = f.read(budget)
+                    except unreadable:
+                        pass
+                budget -= len(body)
+                out.append((info.filename, body))
+    return out
+
+
+def _as_text(data: bytes) -> str | None:
+    """The file as text: UTF-8, or UTF-16 with its byte-order mark (as Windows PowerShell 5 writes `>`); else None."""
+    try:
+        if data.startswith((b"\xff\xfe", b"\xfe\xff")):
+            return data.decode("utf-16")
+        return None if b"\0" in data else data.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        return None
+
+
+def _shaped(text: str) -> bool:
+    """Whether the text is JSON, whole or a value per line, holding an object with Diagnoser's keys."""
+    if not text.lstrip().startswith(("{", "[")):
+        return False
+    try:
+        try:
+            stack = [json.loads(text)]
+        except ValueError:
+            stack = [json.loads(line) for line in text.splitlines() if line.strip()]
+    except (ValueError, RecursionError):
+        return False
+    while stack:
+        value = stack.pop()
+        if isinstance(value, dict):
+            keys = value.keys()
+            if any(s <= keys for s in _SHAPES) or ({"ts", "kind"} <= keys and str(value.get("id")).startswith("ev-")):
+                return True
+            stack += value.values()
+        elif isinstance(value, list):
+            stack += value
+    return False
+
+
+def _content_reason(path: str, data: bytes) -> str | None:
+    head, text = data[:1024], _as_text(data)
+    if data.startswith(b"%PDF-") or (b"%PDF-" in head and text is None):  # a source file may quote the header
+        return "a PDF"
+    for magic, what in _DATA_MAGIC if path in SHIPPED_BINARIES else _DATA_MAGIC + _PACKED_MAGIC:
+        if data.startswith(magic):
+            return what
+    if path not in SHIPPED_BINARIES and ((head[:4] == b"RIFF" and head[8:12] == b"WEBP") or (head[4:8] == b"ftyp" and head[8:12] in _HEIF_BRANDS)):
+        return "an image"
+    return "Diagnoser's own data" if text is not None and _shaped(text) else None
+
+
 def _data_file(path: str, data: bytes, commit: str | None = None) -> list[Hit]:
-    reason = path_reason(path) or ("data file, by its content" if data.startswith(_MAGIC) else None)
-    return [Hit(DATA_FILE, reason, path, commit=commit)] if reason else []
+    """A data file, by its path or its content; or any other file with NUL bytes that doesn't decode as text and
+    that the repo doesn't ship."""
+    reason = path_reason(path) or (f"data file, by its content ({what})" if (what := _content_reason(path, data)) else None)
+    if reason:
+        return [Hit(DATA_FILE, reason, path, commit=commit)]
+    if b"\0" in data and _as_text(data) is None and path not in SHIPPED_BINARIES:
+        return [Hit(BINARY, "not on the list of files the repo ships", path, commit=commit)]
+    return []
 
 
 def _is_planning(path: str) -> bool:
@@ -356,12 +481,9 @@ def run(ctx: Context, cfg: MachineConfig, *, user: str | None = None, computer: 
     files = _archive(repo)
     rep.files = len(files)
     for path, data in sorted(files.items()):
-        for h in _search(needles, path, data):
+        for h in _scan(needles, path, data):
             (rep.review if h.kind in SOFT else rep.hard).append(h)
-        data_file = _data_file(path, data)
-        rep.hard += data_file
-        if b"\0" in data and not data_file:
-            rep.review.append(Hit(BINARY, "searched only as plain text", path))
+        rep.hard += _data_file(path, data)
         if _is_planning(path):
             rep.hard.append(Hit(PLANNING_DOC, "it should be export-ignored", path))
 
@@ -381,7 +503,7 @@ def run(ctx: Context, cfg: MachineConfig, *, user: str | None = None, computer: 
             where.setdefault(blob, []).append((commit, path))
     for blob, data in _blobs(repo, list(where)):
         for commit, path in where[blob]:
-            rep.history += _search(hard_needles, path, data, commit) + _data_file(path, data, commit)
+            rep.history += _scan(hard_needles, path, data, commit) + _data_file(path, data, commit)
     rep.history.sort(key=lambda h: (order[h.commit], h.path, h.line or 0))
     return rep
 
