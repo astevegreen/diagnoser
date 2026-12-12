@@ -1,6 +1,7 @@
 """M1.4 S4: mapped lab tables (PLAN §6.3 mapping core + §6.4 route A)."""
 
 import json
+from dataclasses import replace
 from types import SimpleNamespace
 
 import pytest
@@ -324,7 +325,7 @@ def test_a_tabs_only_line_is_blank_and_a_banner_quote_does_not_hide_the_header(f
     tbl = sources.load_profile_tables(fx.data_root, "pa", layout="labs")[0]
     p = tmp_path / "tabs.tsv"
     p.write_text(
-        'Banner with a stray " quote\n'
+        '"Exported by vendor\n'
         "Test Name\tResult\tUnits\tRef Range\tFlag\tCollected\n"
         "Alpha\t5.4\t%\t4.0-5.6\t\t2025-03-14\n"
         "\t\t\t\t\t\n"
@@ -332,6 +333,22 @@ def test_a_tabs_only_line_is_blank_and_a_banner_quote_does_not_hide_the_header(f
         "footer text\n",
         encoding="utf-8",
     )
-    tbl = sources.SourceTable(**{**tbl.__dict__, "spec": {**tbl.spec, "footer_lines": 1}}) if hasattr(tbl, "__dict__") else tbl
+    tbl = replace(tbl, spec={**tbl.spec, "footer_lines": 1})
     rows = sources.parse_labs_file(p, tbl)[0]
     assert [(r["analyte_raw"], r["line"]) for r in rows] == [("Alpha", 3), ("Gamma", 5)]
+
+
+def test_a_row_of_quoted_empty_cells_is_skipped_like_a_blank_line(fx, tmp_path):
+    sources.propose(fx.data_root, "pa", "synlab", LAB_SPEC, "desktop")
+    sources.confirm_proposal(fx.data_root, "pa", "synlab", "confirm", "desktop")
+    tbl = sources.load_profile_tables(fx.data_root, "pa", layout="labs")[0]
+    p = tmp_path / "empty.csv"
+    p.write_text(
+        "Test Name,Result,Units,Ref Range,Flag,Collected\n"
+        "Alpha,5.4,%,4.0-5.6,,2025-03-14\n"
+        '"","","","","",""\n'
+        "Gamma,7,mmol/L,,,2025-03-14\n",
+        encoding="utf-8",
+    )
+    rows = sources.parse_labs_file(p, tbl)[0]
+    assert [(r["analyte_raw"], r["line"]) for r in rows] == [("Alpha", 2), ("Gamma", 4)]
