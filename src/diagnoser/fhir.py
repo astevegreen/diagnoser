@@ -443,6 +443,14 @@ def _archive(src: Path, root: Path, profile: str, sha: str, today: str) -> None:
     shutil.move(src, dest)
 
 
+def _archive_or_report(rep: ImportReport, name: str, path: Path, root: Path, profile: str, sha: str, today: str) -> None:
+    """Archive one file; a failed move or unlink is a problem for the log and the file stays in inbox/, the run goes on."""
+    try:
+        _archive(path, root, profile, sha, today)
+    except OSError:
+        rep.problems.append(f"{name}: imported, but could not be moved out of inbox/; left there for the next run")
+
+
 def run_import(root: Path, machine: str, today: str | None = None, zones: dict[str, tzinfo | None] | None = None) -> ImportReport:
     """Import every bundle in the inbox. `zones` gives a profile's time zone; one not in it uses this machine's."""
     today = today or date.today().isoformat()
@@ -472,7 +480,7 @@ def run_import(root: Path, machine: str, today: str | None = None, zones: dict[s
         existing = sorted((root / "verified").glob(f"*/{doc_id}.json"))
         if existing:  # archived under the profile that owns the verified document, whatever matches today
             rep.already += 1
-            _archive(path, root, existing[0].parent.name, sha, today)
+            _archive_or_report(rep, name, path, root, existing[0].parent.name, sha, today)
             continue
         if scrub is None:
             identities, scrub = load_identities(ids_path), Scrubber.from_identities(ids_path)
@@ -501,7 +509,7 @@ def run_import(root: Path, machine: str, today: str | None = None, zones: dict[s
         rep.unread_values += unread
         for table in rep.rows:
             rep.rows[table] += len(doc.get(table, []))
-        _archive(path, root, profile, sha, today)
+        _archive_or_report(rep, name, path, root, profile, sha, today)
     return rep
 
 

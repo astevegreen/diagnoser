@@ -101,6 +101,7 @@ from jinja2 import Environment, FileSystemLoader
 from diagnoser import history_form
 from diagnoser.agent_scrub import birth_date
 from diagnoser.checks import outside
+from diagnoser.dates import local_day
 from diagnoser.errors import UserError
 from diagnoser.layout import PROFILE
 from diagnoser.normalize import analyte_key
@@ -637,7 +638,9 @@ def counts(brief: dict) -> dict[str, int]:
 
 
 def _env() -> Environment:
-    return Environment(loader=FileSystemLoader(TEMPLATES), autoescape=True, trim_blocks=True, lstrip_blocks=True)
+    env = Environment(loader=FileSystemLoader(TEMPLATES), autoescape=True, trim_blocks=True, lstrip_blocks=True)
+    env.filters["local_day"] = local_day  # a ruling's UTC stamp, printed as the day it was here
+    return env
 
 
 _NAME_MAX = 120

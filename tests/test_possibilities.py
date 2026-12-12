@@ -8,7 +8,7 @@ from html import unescape
 
 import pytest
 from conftest import confirm_settings
-from dx_scenario import ISSUE, exclude, rebuild, scenario
+from dx_scenario import ISSUE, ago, exclude, put, rebuild, scenario, stamp
 from fastapi.testclient import TestClient
 from test_differential_record import submission
 
@@ -184,6 +184,25 @@ def test_a_fuzzy_match_and_a_reopening_are_shown(dx):
     page = text(client(dx))
     assert "May match something you ruled out: Synthetic glimmer findings (Scan was clear.)" in page
     assert re.search(r"Previously ruled out \(Test was negative\., [0-9-]{10}\), reopened because of a new check-in", page)
+
+
+def test_a_ruling_is_shown_on_the_local_day_it_was_made(dx, monkeypatch):
+    """A ruling made on an evening west of UTC (02:00Z the next day) shows that evening's day, as the brief and the reopen check read it."""
+    from datetime import timedelta, timezone
+
+    from diagnoser import dates
+    from diagnoser import differential_record as rec
+
+    put(dx, dxm.EXCLUDED, stamp(20, 2), excl_id="ex-00000001", scope="condition", label="Synthetic glimmer finding",
+        basis="test_result", reason="Test was negative.")
+    rebuild(dx)
+    b = evidence.context(dx.ctx.cache_db, dx.data_root, ISSUE)
+    rec.record(dx.ctx.cache_db, dx.data_root, ISSUE, submission(b, reopens=[{"excl_id": "ex-00000001", "because": "a new check-in"}]))
+    monkeypatch.setattr(dates, "LOCAL_ZONE", timezone(timedelta(hours=-5)))  # pinned after recording, so its `today` stays the machine's
+    c = client(dx)
+    assert f"Previously ruled out (Test was negative., {ago(21)}), reopened because of a new check-in" in text(c)
+    wide = section(c, "everywhere")
+    assert f", {ago(21)}" in wide and ago(20) not in wide
 
 
 def test_a_ruling_made_after_the_run_marks_the_older_run_too(recorded):

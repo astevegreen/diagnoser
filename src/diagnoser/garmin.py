@@ -553,7 +553,10 @@ def run_import(root: Path, today: str | None = None) -> GarminReport:
             rep.problems.append(f"{name}: not readable yet; left in inbox/ for the next run")
             continue
         if drop:
-            path.unlink()  # an identical copy is already archived: nothing is lost
+            try:
+                path.unlink()  # an identical copy is already archived: nothing is lost
+            except OSError:
+                rep.problems.append(f"{name}: could not be removed from inbox/; left there for the next run")
             continue
         dest = existing or base / f"{today}-{sha[:8]}"
         dest.mkdir(parents=True, exist_ok=True)
@@ -566,7 +569,11 @@ def run_import(root: Path, today: str | None = None) -> GarminReport:
         while target.exists():
             target = dest / f"{path.stem} ({n}){path.suffix}"
             n += 1
-        shutil.move(path, target)
+        try:
+            shutil.move(path, target)
+        except OSError:
+            rep.problems.append(f"{name}: could not be moved out of inbox/; left there for the next run")
+            continue
         rep.imported += 1
         rep.activities += len(data["activities"])
         rep.new_activities += sum(1 for a in data["activities"] if a["key"] not in known)

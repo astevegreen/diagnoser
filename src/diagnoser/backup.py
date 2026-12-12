@@ -123,12 +123,18 @@ def _quiet(text: str = "", err: bool = False) -> None:
     pass
 
 
-def import_inbox(ctx: Context, cfg: MachineConfig, say=_quiet) -> str | None:
-    """Run every importer `import` runs, the same code path; returns the import log's name, if one was written."""
-    from diagnoser.cli import run_imports
+def import_inbox(ctx: Context, cfg: MachineConfig, say=_quiet, stopped: list[str] | None = None) -> str | None:
+    """Run every importer `import` runs, the same code path; returns the import log's name, if one was written.
+
+    The exception classes of any importer that stopped are appended to `stopped`.
+    """
+    from diagnoser.cli import run_imports_checked
 
     try:
-        return run_imports(ctx, cfg, say)
+        log, classes = run_imports_checked(ctx, cfg, say)
+        if stopped is not None:
+            stopped.extend(classes)
+        return log
     except UserError as exc:
         raise UserError(
             f"backup refused: the import stopped ({exc}). Nothing was archived; fix that, "
@@ -257,7 +263,8 @@ def run_backup(
     if cancel is not None and cancel.is_set():
         raise TaskCancelled("Backup cancelled.")
 
-    log = import_inbox(ctx, cfg, say)
+    stopped: list[str] = []
+    log = import_inbox(ctx, cfg, say, stopped=stopped)
     if cancel is not None and cancel.is_set():
         raise TaskCancelled("Backup cancelled.")
     rep = check_layout(cfg.data_root)
@@ -286,7 +293,10 @@ def run_backup(
         recipients,
     )
     record_backup_status(ctx, cfg, len(members), size)
-    return f"Wrote {target.name}: {len(members)} files, {size / 1_000_000:.1f} MB, encrypted to {len(recipients)} key(s)."
+    msg = f"Wrote {target.name}: {len(members)} files, {size / 1_000_000:.1f} MB, encrypted to {len(recipients)} key(s)."
+    if stopped:
+        msg += f" Backed up, but one import step stopped ({', '.join(stopped)}); see the import log."
+    return msg
 
 
 class _Hashing:
