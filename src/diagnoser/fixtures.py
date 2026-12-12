@@ -31,7 +31,9 @@ Every name, number and address here is invented. The tree has:
 from __future__ import annotations
 
 import functools
+import hashlib
 import json
+import re
 import unicodedata
 import zipfile
 from dataclasses import dataclass, field
@@ -144,6 +146,33 @@ def _lab_text(name: str, mrn: str) -> str:
     return "\n".join([f"Patient: {name}", f"MRN: {mrn}", f"DOB on file. Phone {PHONE}", "", *LAB_LINES])
 
 
+ZIP_TIME = (2026, 1, 1, 0, 0, 0)
+_PDF_STRING = rb"(?:<[0-9A-Fa-f]*>|\((?:\\.|[^\\)])*\))"  # a hex string, or a literal one with escapes
+_PDF_ID = re.compile(rb"(?s)/ID\[" + _PDF_STRING + _PDF_STRING + rb"\]")
+
+
+def _zip_put(zf: zipfile.ZipFile, name: str, data) -> None:
+    """`zf.writestr` with a fixed timestamp, so a rebuilt zip has the same bytes (and the same doc_id) in every process."""
+    info = zipfile.ZipInfo(name, ZIP_TIME)
+    info.compress_type = zf.compression
+    info.external_attr = 0o600 << 16
+    zf.writestr(info, data)
+
+
+def _pin_pdf_id(path: Path) -> None:
+    """MuPDF draws the trailer's /ID at random on each save, so the same page made in two processes has two doc_ids.
+    Replace it (MuPDF writes it as hex or as a literal string, of any length) with 32 hex digits, twice, derived from
+    the rest of the file; the trailer is after the cross-reference table, so no offset moves. An encrypted
+    PDF is left alone: its key is made from the ID, and its salts and IVs are random in any case."""
+    data = path.read_bytes()
+    found = _PDF_ID.search(data)
+    if path.suffix != ".pdf" or not found or b"/Encrypt" in data:
+        return
+    digest = hashlib.sha256(data[:found.start()] + data[found.end():]).hexdigest().upper().encode()
+    first, second = digest[:32], digest[-32:]
+    path.write_bytes(data[: found.start()] + b"/ID[<" + first + b"><" + second + b">]" + data[found.end():])
+
+
 def _once(make):
     """`make(path, ...)` writes the file the first time; later calls with the same arguments repeat its bytes.
 
@@ -158,6 +187,7 @@ def _once(make):
             path.write_bytes(made[key])
         else:
             make(path, *args, **kwargs)
+            _pin_pdf_id(path)
             made[key] = path.read_bytes()
 
     return write
@@ -330,11 +360,11 @@ def fhir_bundle() -> dict:
 def _takeout_zip(path: Path) -> None:
     """A Takeout-style zip with invented folder names; the real layout is a PLAN §9 fact."""
     with zipfile.ZipFile(path, "w") as zf:
-        zf.writestr("Takeout/Fake Health/Daily summaries/2025-03.csv", "date,steps,resting_heart_rate\n2025-03-14,8123,58\n")
-        zf.writestr("Takeout/Fake Health/Daily summaries/2025-04.csv", "date,steps,resting_heart_rate\n2025-04-01,9012,57\n")
-        zf.writestr("Takeout/Fake Health/Profile.json", json.dumps({"name": OWNER, "email": EMAIL, "height_cm": 180}))
-        zf.writestr("Takeout/Fake Health/Workouts/run-2025-03-15.tcx", "<TrainingCenterDatabase/>")
-        zf.writestr("__MACOSX/Takeout/._Profile.json", b"\x00\x05\x16\x07")
+        _zip_put(zf, "Takeout/Fake Health/Daily summaries/2025-03.csv", "date,steps,resting_heart_rate\n2025-03-14,8123,58\n")
+        _zip_put(zf, "Takeout/Fake Health/Daily summaries/2025-04.csv", "date,steps,resting_heart_rate\n2025-04-01,9012,57\n")
+        _zip_put(zf, "Takeout/Fake Health/Profile.json", json.dumps({"name": OWNER, "email": EMAIL, "height_cm": 180}))
+        _zip_put(zf, "Takeout/Fake Health/Workouts/run-2025-03-15.tcx", "<TrainingCenterDatabase/>")
+        _zip_put(zf, "__MACOSX/Takeout/._Profile.json", b"\x00\x05\x16\x07")
 
 
 def _epoch_ms(iso_utc: str) -> int:
@@ -397,27 +427,27 @@ def garmin_export(path: Path, activities: list | None = None, *, hrv: bool = Tru
     acts = GARMIN_ACTIVITIES if activities is None else activities
     path.parent.mkdir(parents=True, exist_ok=True)
     with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as zf:
-        zf.writestr(f"DI_CONNECT/DI-Connect-Fitness/{GARMIN_USER}_0_summarizedActivities.json",
+        _zip_put(zf, f"DI_CONNECT/DI-Connect-Fitness/{GARMIN_USER}_0_summarizedActivities.json",
                     json.dumps([{"summarizedActivitiesExport": acts}]))
-        zf.writestr(f"DI_CONNECT/DI-Connect-Fitness/{GARMIN_USER}_0_personalRecord.json",
+        _zip_put(zf, f"DI_CONNECT/DI-Connect-Fitness/{GARMIN_USER}_0_personalRecord.json",
                     json.dumps([{"personalRecords": [{"value": 1234.5, "typeId": 3}]}]))
-        zf.writestr("DI_CONNECT/DI-Connect-User/user_profile.json",
+        _zip_put(zf, "DI_CONNECT/DI-Connect-User/user_profile.json",
                     json.dumps({"userName": GARMIN_USER, "emailAddress": EMAIL, "firstName": OWNER.split()[0], "lastName": OWNER.split()[1]}))
-        zf.writestr(f"DI_CONNECT/DI-Connect-Device/{GARMIN_USER}_devices.json",
+        _zip_put(zf, f"DI_CONNECT/DI-Connect-Device/{GARMIN_USER}_devices.json",
                     json.dumps([{"deviceId": int(GARMIN_DEVICE_ID), "productName": "Fake Watch 900", "serialNumber": "FAKE0000"}]))
         if hrv:
-            zf.writestr(f"DI_CONNECT/DI-Connect-Wellness/2026-12-21_2026-12-27_{GARMIN_PROFILE_ID}_healthStatusData.json", json.dumps([
+            _zip_put(zf, f"DI_CONNECT/DI-Connect-Wellness/2026-12-21_2026-12-27_{GARMIN_PROFILE_ID}_healthStatusData.json", json.dumps([
                 {"calendarDate": day, "userProfilePK": int(GARMIN_PROFILE_ID),
                  "metrics": [{"type": "HRV", "value": v, "status": "IN_RANGE"}, {"type": "HR", "value": 52.0}]}
                 for day, v in GARMIN_HRV.items()
             ]))
         if load:
-            zf.writestr(f"DI_CONNECT/DI-Connect-Metrics/MetricsAcuteTrainingLoad_20261221_20261227_{GARMIN_PROFILE_ID}.json", json.dumps([
+            _zip_put(zf, f"DI_CONNECT/DI-Connect-Metrics/MetricsAcuteTrainingLoad_20261221_20261227_{GARMIN_PROFILE_ID}.json", json.dumps([
                 {"calendarDate": day, "timestamp": ts, "dailyTrainingLoadAcute": a, "dailyTrainingLoadChronic": c,
                  "dailyAcuteChronicWorkloadRatio": r, "acwrStatus": "OPTIMAL", "deviceId": int(GARMIN_DEVICE_ID)}
                 for day, ts, a, c, r in GARMIN_LOAD
             ]))
-        zf.writestr("DI_CONNECT/DI-Connect-Uploaded-Files/UploadedFiles_0-_Part1.zip", bytes([0x50, 0x4B, 5, 6]) + bytes(18))
+        _zip_put(zf, "DI_CONNECT/DI-Connect-Uploaded-Files/UploadedFiles_0-_Part1.zip", bytes([0x50, 0x4B, 5, 6]) + bytes(18))
     return path
 
 
