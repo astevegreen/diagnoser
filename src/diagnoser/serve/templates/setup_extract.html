@@ -31,7 +31,7 @@
     <tr><th>File type</th><th>Count</th><th>How it is read</th></tr>
     <tr>
       <td>PDFs and scanned images</td>
-      <td><strong>{{ preview.ready_pdf }}</strong></td>
+      <td><strong>{{ preview.ready_pdf }}</strong> ({{ preview.pdf_pages }} page(s))</td>
       <td>Uses the Gemini AI reader</td>
     </tr>
     <tr>
@@ -54,6 +54,11 @@
     {% else %}
     Mapped spreadsheets and local scrubbed notes stay on this computer without calling Gemini.
     {% endif %}
+  </p>
+  <p id="extract-estimate" class="banner {% if preview.over %}warn{% else %}calm{% endif %}">
+    <strong>Pages and cost:</strong> {{ preview.pages }} page(s) waiting for Gemini (each text note counts as one),
+    {{ preview.estimate }}. This is an estimate, at {{ preview.page_cost }} a page; a poor scan page read twice costs more.
+    {% if preview.over %}That is over this machine's limit of {{ preview.ceiling }} pages, so extracting all of them needs the box below ticked.{% endif %}
   </p>
   {% endif %}
 
@@ -93,8 +98,17 @@
         <option value="5">5 files (test batch)</option>
         <option value="10">10 files</option>
       </select>
-      <span id="extract-batch-limit-hint" class="muted hint">Start with a 3- or 5-file test batch to check how results look on Review before extracting everything.</span>
+      <span id="extract-batch-limit-hint" class="muted hint">Start with a 3- or 5-file test batch to check how results look on Review before extracting everything. A batch takes the shortest files first. A file over {{ preview.ceiling }} pages is skipped: split it first.</span>
     </div>
+    {% if preview.over %}
+    <div class="form-group">
+      <div class="checkbox-row">
+        <input type="checkbox" id="extract-confirm-pages" name="confirm_pages" value="1" aria-describedby="extract-estimate">
+        <label for="extract-confirm-pages">Send more than {{ preview.ceiling }} pages in this run ({{ preview.pages }} page(s), {{ preview.estimate }})</label>
+      </div>
+      <span class="muted hint">Without this, a batch over {{ preview.ceiling }} pages stops before sending anything.</span>
+    </div>
+    {% endif %}
     {% if preview.ready_text %}
     <div class="form-group">
       <div class="checkbox-row">

@@ -294,12 +294,15 @@ def setup_router(state, render, load, messages: dict[str, tuple[str, str]]) -> A
         text_as_note: str = Form(""),
         file_type: str = Form("all"),
         batch_limit: str = Form(""),
+        confirm_pages: str = Form(""),
     ):
         local_note = text_as_note == "1"
 
         def _do(s, c):
             limit = setup_page.parse_batch_limit(batch_limit)
-            return setup_page.run_extract_action(s, c, text_as_note=local_note, file_type=file_type, batch_limit=limit)
+            return setup_page.run_extract_action(
+                s, c, text_as_note=local_note, file_type=file_type, batch_limit=limit, confirm_pages=confirm_pages == "1"
+            )
 
         return _run_action(request, _do, action="extract")
 
@@ -327,6 +330,7 @@ def setup_router(state, render, load, messages: dict[str, tuple[str, str]]) -> A
         file_type = str(form.get("file_type") or "all")
         batch_limit_raw = str(form.get("batch_limit") or "")
         text_as_note = str(form.get("text_as_note") or "") == "1"
+        confirm_pages = str(form.get("confirm_pages") or "") == "1"
         backup_dest = str(form.get("backup_dest") or "")
 
         cfg = load(state)
@@ -376,7 +380,7 @@ def setup_router(state, render, load, messages: dict[str, tuple[str, str]]) -> A
             elif action == "extract":
                 gates.check_encryption(state.ctx, cfg, what="Extract new files")
                 limit = setup_page.parse_batch_limit(batch_limit_raw)
-                _doc_ids, preview = setup_page.select_extract_candidates(
+                doc_ids, preview = setup_page.select_extract_candidates(
                     cfg, file_type=file_type, batch_limit=limit, text_as_note=bool(text_as_note)
                 )
                 needs_gemini = preview.ready_pdf > 0 or (preview.ready_text > 0 and not text_as_note)
@@ -391,6 +395,9 @@ def setup_router(state, render, load, messages: dict[str, tuple[str, str]]) -> A
                 tr = cli.make_transcriber() if needs_gemini else None
                 if isinstance(tr, transcribe.GeminiTranscriber) and tr._client is None and not keystore.has_gemini_key():
                     raise UserError("no Gemini API key is stored; the owner runs `uv run diagnoser set-gemini-key` in their own terminal")
+                setup_page.check_extract_pages(  # refused here, before the task starts, so the page shows it at once
+                    cfg, doc_ids, text_as_note=text_as_note, confirmed=confirm_pages, model=getattr(tr, "model", None)
+                )
             elif action == "backup":
                 if getattr(state, "mode", "real") == "fixtures":
                     raise UserError(
@@ -452,6 +459,7 @@ def setup_router(state, render, load, messages: dict[str, tuple[str, str]]) -> A
                         text_as_note=text_as_note,
                         file_type=file_type,
                         batch_limit=limit,
+                        confirm_pages=confirm_pages,
                         on_progress=_on_progress,
                         cancel=task.cancel_event,
                     )

@@ -5,7 +5,7 @@ For each inventoried document it extracts:
 1. every page that isn't blank goes to the transcriber in one inline request:
    - a digital page as its text layer plus a 150 dpi image; its word boxes
      come from the text layer;
-   - a scan, including one with an invisible text layer, as a 200 dpi image
+   - a scan, including one with an invisible text layer, as a 200 dpi JPEG
      only. The local engine (RapidOCR, ocr.py) reads a 300 dpi grey render
      offline, and its words stand in for the text layer in the checks. A
      scanner's own hidden OCR layer is never used: it is the kind of reading
@@ -40,6 +40,11 @@ as text alone, under the text contract, and its rows cite lines; the checks
 read those lines (textdoc.py). Staging, the identity-row blanking and the
 scrub are the same. A table (route A) waits for its importer.
 
+Before it sends anything, a run can count the pages it would send (`dry_run`,
+the same choice of documents as the run itself) with an estimate of their cost.
+A run over the machine's page ceiling (machine.toml `[extract] page_ceiling`,
+default 50) asks first, and a document longer than it is refused: split it.
+
 Nothing is verified here: the owner verifies on the page (M1 review), which
 moves the record to `verified/`. Output is counts only.
 """
@@ -51,6 +56,7 @@ import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from diagnoser.config import EXTRACT_PAGE_CEILING
 from diagnoser.checks import Check, check_flags, check_lab_rows, comparator, is_number, parse_range, to_number
 from diagnoser import textdoc
 from diagnoser.contract import PROMPT_VERSION, TEXT_PROMPT_VERSION, Extraction, TextExtraction
@@ -68,6 +74,12 @@ from diagnoser.transcribe import PageInput, Transcriber, TranscribeRequest, reje
 
 DIGITAL_DPI = 150  # the page image beside the text layer; the text layer carries the characters
 SCAN_DPI = 200  # the scan image the transcriber reads (PLAN §6 M1.3: 200-300 dpi)
+# A scan page goes as a colour JPEG at this quality: print stays sharp at 200 dpi, and a page is a fraction
+# of the PNG's size (a speckled scan's PNG ran to megabytes, so only a few pages fit in one inline request).
+SCAN_JPEG_QUALITY = 85
+# An estimate only: what one page sent to Gemini costs, low and high, in US dollars (PLAN D-1 step 7).
+# A Markdown or text document sent to Gemini counts as one page; a poor scan page read twice costs more.
+PAGE_COST_USD = (0.01, 0.02)
 POOR_CONF = 0.80  # a scan page whose words the local engine reads below this, on average, is poor
 POOR_WORDS = 3  # ... or one where it reads fewer words than this
 IDENTITY_IN_ROW = "identity_in_row"
@@ -148,7 +160,7 @@ def read_pages(path: Path, kinds: list[str], engine, filetype: str | None = None
                 out.inputs.append(PageInput(n, page.get_pixmap(dpi=DIGITAL_DPI).tobytes("png"), page.get_text()))
                 out.words[n] = page_words(page)
                 continue
-            out.inputs.append(PageInput(n, page.get_pixmap(dpi=SCAN_DPI).tobytes("png")))
+            out.inputs.append(PageInput(n, scan_image(page), mime="image/jpeg"))
             grey = page.get_pixmap(dpi=ocr.DPI, colorspace=pymupdf.csGRAY).tobytes("png")
             with ocr.no_network():
                 words = engine.read(grey)
@@ -156,6 +168,11 @@ def read_pages(path: Path, kinds: list[str], engine, filetype: str | None = None
             out.scans.add(n)
             out.conf[n] = sum(w.conf for w in words) / len(words) if words else 0.0
     return out
+
+
+def scan_image(page) -> bytes:
+    """A scan page as the transcriber reads it: a 200 dpi colour JPEG."""
+    return page.get_pixmap(dpi=SCAN_DPI).tobytes("jpeg", jpg_quality=SCAN_JPEG_QUALITY)
 
 
 def scan_checks(found: list[Check], scans: set[int]) -> list[Check]:
@@ -476,7 +493,158 @@ def _uses_gemini(entry, text_as_note: bool) -> bool:
     return entry.source_kind != TABULAR and not (text_as_note and entry.source_kind == TEXT)
 
 
+def pages_sent(entry, text_as_note: bool = False) -> int:
+    """The pages a document sends to Gemini: its pages that aren't blank, one for a text document, none when it stays local."""
+    if not _uses_gemini(entry, text_as_note):
+        return 0
+    if entry.source_kind == TEXT:
+        return 1
+    return sum(1 for k in entry.page_kinds if k != BLANK)
+
+
+def too_long(entry, ceiling: int, text_as_note: bool = False) -> bool:
+    """A PDF or image with more pages to send than the ceiling: refused, for the owner to split."""
+    return entry.source_kind != TEXT and pages_sent(entry, text_as_note) > ceiling
+
+
+def split_reason(ceiling: int) -> str:
+    return f"over {ceiling} pages; split it into files of {ceiling} pages or fewer"
+
+
+def page_ceiling(cfg) -> int:
+    return getattr(cfg, "extract_page_ceiling", EXTRACT_PAGE_CEILING)
+
+
+def estimate(pages: int) -> str:
+    """The cost of sending `pages` pages, as a range of US dollars: an estimate, never a price."""
+    low, high = PAGE_COST_USD
+    return f"about ${pages * low:.2f} to ${pages * high:.2f}"
+
+
 REJECTED_SKIP = "Gemini was paid once; its reply didn't fit; name the doc_id to send it again"
+
+
+class Batch:
+    """The documents a run goes through, in order, and why it skips one before reading its file.
+
+    `run_extract` and `dry_run` share it, so a dry run counts exactly the documents a real run would send.
+    `model` is the transcriber's, or None when there is none."""
+
+    def __init__(self, cfg, model: str | None, doc_ids=None, *, text_as_note=False, file_types=None, limit=None):
+        self.root = root = cfg.data_root
+        self.inv = Inventory.load_or_empty(root / "private" / "inventory.json")
+        self.owners = root_owners(root)
+        self.named = bool(doc_ids)
+        self.model = model
+        self.text_as_note = text_as_note
+        self.ceiling = page_ceiling(cfg)
+        wanted = list(doc_ids) if doc_ids is not None else sorted(self.inv.entries)
+        if doc_ids is None and (file_types is not None or limit is not None):
+            wanted = [d for d in wanted if self._ready(d)]
+        if file_types is not None:
+            wanted = [d for d in wanted if (e := self.inv.entries.get(d)) is not None and _matches_file_types(e, file_types)]
+        if limit is not None:
+            if limit < 0:
+                raise UserError("Extract batch limit must be positive.")
+            wanted = sorted(wanted, key=self.pages)[:limit]  # smallest first, so a test batch stays a small one
+        self.wanted = wanted
+
+    def pages(self, doc_id: str) -> int:
+        entry = self.inv.entries.get(doc_id)
+        return pages_sent(entry, self.text_as_note) if entry is not None else 0
+
+    def _ready(self, doc_id: str) -> bool:
+        entry = self.inv.entries.get(doc_id)
+        return not (
+            entry is None
+            or entry.missing
+            or entry.problem
+            or not entry.is_document
+            or entry.source_kind not in (*EXTRACTABLE, TEXT, TABULAR)
+            or any((self.root / "verified").glob(f"*/{doc_id}.json"))
+            or is_staged(self.root, doc_id)
+            or (self.model is not None and _uses_gemini(entry, self.text_as_note)
+                and is_rejected(self.root, doc_id, entry.sha256, self.model))
+            or too_long(entry, self.ceiling, self.text_as_note)
+        )
+
+    def skip_reason(self, doc_id: str) -> str | None:
+        """Why the run skips a document before reading its file, or None when it goes on to read it."""
+        root, entry = self.root, self.inv.entries.get(doc_id)
+        if entry is None:
+            return "not in the inventory"
+        if any((root / "verified").glob(f"*/{doc_id}.json")):
+            return "already verified"
+        if not self.named and is_staged(root, doc_id):
+            return "already staged; name it to extract again"
+        if entry.missing or entry.problem or not entry.is_document:
+            return "not a readable document"
+        if entry.source_kind not in (*EXTRACTABLE, TEXT, TABULAR):
+            return "every page is blank" if entry.source_kind == BLANK else "pages not classified; run the inventory again"
+        if (
+            not self.named and self.model is not None and _uses_gemini(entry, self.text_as_note)
+            and is_rejected(root, doc_id, entry.sha256, self.model)
+        ):
+            return REJECTED_SKIP
+        if too_long(entry, self.ceiling, self.text_as_note):
+            return split_reason(self.ceiling)
+        if profile_of(entry, self.owners) is None:
+            return "no profile yet; assign it on the page"
+        return None
+
+
+@dataclass
+class DryRun:
+    """What a run would send, counted before it sends anything."""
+
+    documents: int = 0  # documents that would go to Gemini
+    pages: int = 0  # the pages they send
+    local: int = 0  # documents staged on this computer without Gemini: mapped tables, text kept as notes
+    ceiling: int = EXTRACT_PAGE_CEILING
+    skipped: dict[str, int] = field(default_factory=dict)  # reason -> count
+
+    @property
+    def over(self) -> bool:
+        return self.pages > self.ceiling
+
+
+def dry_run(cfg, model: str | None, doc_ids=None, *, text_as_note=False, file_types=None, limit=None) -> DryRun:
+    """Count the documents and pages a run with these arguments would send to Gemini; sends and writes nothing.
+
+    A named document already staged is counted, though its reply may come from the cache: the count is an upper bound."""
+    batch = Batch(cfg, model, doc_ids, text_as_note=text_as_note, file_types=file_types, limit=limit)
+    out = DryRun(ceiling=batch.ceiling)
+    for doc_id in batch.wanted:
+        reason = batch.skip_reason(doc_id)
+        entry = batch.inv.entries.get(doc_id)
+        if reason is None:
+            base = cfg.raw_roots.get(entry.root)
+            if (locate(base, entry.path) if base else None) is None:
+                reason = "file not found; run the inventory again"
+        if reason is not None:
+            out.skipped[reason] = out.skipped.get(reason, 0) + 1
+        elif _uses_gemini(entry, text_as_note):
+            out.documents += 1
+            out.pages += batch.pages(doc_id)
+        else:
+            out.local += 1
+    return out
+
+
+def dry_run_lines(dr: DryRun) -> list[str]:
+    low, high = PAGE_COST_USD
+    lines = [
+        f"Nothing sent. {dr.documents} document(s) would go to Gemini, {dr.pages} page(s) in all: "
+        f"{estimate(dr.pages)} (an estimate, at ${low:.2f} to ${high:.2f} a page)."
+    ]
+    if dr.local:
+        lines.append(f"  {dr.local} document(s) would be staged on this computer without Gemini.")
+    if dr.skipped:
+        lines.append("  Skipped: " + ", ".join(f"{n} ({k})" for k, n in sorted(dr.skipped.items())) + ".")
+    if dr.over:
+        lines.append(f"  That is over this machine's ceiling of {dr.ceiling} pages (machine.toml [extract] page_ceiling): "
+                     "a run asks first, and `--yes` goes ahead.")
+    return lines
 GEMINI_ERRORS_IN_A_ROW = 3  # documents in a row Gemini is unavailable for (not a refused request) before the run stops
 
 
@@ -541,34 +709,11 @@ def run_extract(
     root = cfg.data_root
     engine = engine or make_engine()
     rep = ExtractReport()
-    inv = Inventory.load_or_empty(root / "private" / "inventory.json")
-    owners = root_owners(root)
+    batch = Batch(cfg, transcriber.model if transcriber is not None else None, doc_ids,
+                  text_as_note=text_as_note, file_types=file_types, limit=limit)
+    inv, owners, wanted, skip_reason = batch.inv, batch.owners, batch.wanted, batch.skip_reason
     scrub = Scrubber.from_identities(root / "private" / "identities.json")
     masker = textdoc.Masker.from_identities(root / "private" / "identities.json")
-    wanted = list(doc_ids) if doc_ids is not None else sorted(inv.entries)
-    if doc_ids is None and (file_types is not None or limit is not None):
-        ready = []
-        for d in wanted:
-            entry = inv.entries.get(d)
-            if (
-                entry is None
-                or entry.missing
-                or entry.problem
-                or not entry.is_document
-                or entry.source_kind not in (*EXTRACTABLE, TEXT, TABULAR)
-                or any((root / "verified").glob(f"*/{d}.json"))
-                or is_staged(root, d)
-                or (transcriber is not None and _uses_gemini(entry, text_as_note) and is_rejected(root, d, entry.sha256, transcriber.model))
-            ):
-                continue
-            ready.append(d)
-        wanted = ready
-    if file_types is not None:
-        wanted = [d for d in wanted if (e := inv.entries.get(d)) is not None and _matches_file_types(e, file_types)]
-    if limit is not None:
-        if limit < 0:
-            raise UserError("Extract batch limit must be positive.")
-        wanted = wanted[:limit]
 
     total = len(wanted)
     if on_progress is not None:
@@ -577,28 +722,6 @@ def run_extract(
         transcriber.cancel = cancel  # Gemini checks it between attempts too
     in_a_row = 0  # documents in a row that Gemini was unavailable for (500/503 after retries, a timeout, the network)
     logged: set[tuple[str, int | None]] = set()  # one traceback per kind of Gemini error, not one per document
-
-    def skip_reason(doc_id: str) -> str | None:
-        """Why the loop skips a document before reading its file, or None when it goes on to read it."""
-        entry = inv.entries.get(doc_id)
-        if entry is None:
-            return "not in the inventory"
-        if any((root / "verified").glob(f"*/{doc_id}.json")):
-            return "already verified"
-        if not doc_ids and is_staged(root, doc_id):
-            return "already staged; name it to extract again"
-        if entry.missing or entry.problem or not entry.is_document:
-            return "not a readable document"
-        if entry.source_kind not in (*EXTRACTABLE, TEXT, TABULAR):
-            return "every page is blank" if entry.source_kind == BLANK else "pages not classified; run the inventory again"
-        if (
-            not doc_ids and transcriber is not None and _uses_gemini(entry, text_as_note)
-            and is_rejected(root, doc_id, entry.sha256, transcriber.model)
-        ):
-            return REJECTED_SKIP
-        if profile_of(entry, owners) is None:
-            return "no profile yet; assign it on the page"
-        return None
 
     def waiting(after: int) -> int:
         """The documents after `after` that the loop would have gone on to read: what a stop leaves for the next run."""
