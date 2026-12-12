@@ -60,7 +60,7 @@ from diagnoser.config import EXTRACT_PAGE_CEILING
 from diagnoser.checks import Check, check_flags, check_lab_rows, comparator, is_number, parse_range, to_number
 from diagnoser import textdoc
 from diagnoser.contract import PROMPT_VERSION, TEXT_PROMPT_VERSION, Extraction, TextExtraction
-from diagnoser.dates import detect_doc_date, normalize_valid_compact_date
+from diagnoser.dates import detect_doc_date, read_printed_date
 from diagnoser.errors import UserError
 from diagnoser.inventory import Inventory, profile_of, root_owners, sha256_file
 from diagnoser import ocr
@@ -208,20 +208,29 @@ def _at(item) -> dict:
     return {"line": item.line, "line_end": item.line_end if item.line_end not in (None, item.line) else None}
 
 
-def to_record(ex: Extraction | TextExtraction, scrub: Scrubber) -> dict:
-    """The extraction in the verified format, with free text scrubbed (PLAN §4.2)."""
+def to_record(ex: Extraction | TextExtraction, scrub: Scrubber, reads: list[dict] | None = None) -> dict:
+    """The extraction in the verified format, with free text scrubbed (PLAN §4.2).
+
+    A printed date (`03/14/2025`) is read month first as an ISO day; each one that was reinterpreted is
+    added to `reads` (table, row, field, the printed text, the ISO value) so the review screen can say so."""
+
+    def day(value, table: str, i: int | None, field: str):
+        iso, printed = read_printed_date(value)
+        if printed is not None and reads is not None:
+            reads.append({"table": table, "i": i, "field": field, "printed": printed, "iso": iso})
+        return iso
 
     def clean(d: dict) -> dict:
         return {k: v for k, v in d.items() if v not in (None, "")}
 
     labs = []
-    for r in ex.lab_results:
+    for n, r in enumerate(ex.lab_results):
         num = to_number(r.value)
         is_num = is_number(r.value)
         low, high = parse_range(r.ref_range)
         labs.append(clean({
             **_at(r),
-            "collected_at": normalize_valid_compact_date(r.collected_at),
+            "collected_at": day(r.collected_at, "lab_results", n, "collected_at"),
             "specimen": scrub(r.specimen),
             "analyte_raw": r.analyte,
             "comparator": comparator(r.value) if is_num else None,
@@ -236,7 +245,7 @@ def to_record(ex: Extraction | TextExtraction, scrub: Scrubber) -> dict:
         }))
     return clean({
         "doc_type": ex.doc_type,
-        "doc_date": normalize_valid_compact_date(ex.doc_date),
+        "doc_date": day(ex.doc_date, "record", None, "doc_date"),
         "facility": scrub(ex.facility),  # a known identity here would otherwise refuse the whole document
         "clinician": scrub(ex.clinician),
         "lab_results": labs,
@@ -244,7 +253,9 @@ def to_record(ex: Extraction | TextExtraction, scrub: Scrubber) -> dict:
         "allergies": [clean({**_at(a), "substance": scrub(a.substance), "reaction": scrub(a.reaction), "severity": a.severity, "basis": "clinician"}) for a in ex.allergies],
         "imaging_studies": [clean({**_at(i), "modality": i.modality, "region": i.region, "impression": scrub(i.impression), "incidental": scrub(i.incidental)}) for i in ex.imaging_studies],
         "notes": [clean({**_at(n), "section": n.section, "text": scrub(n.text)}) for n in ex.notes],
-        "follow_ups": [clean({**_at(f), "text": scrub(f.text), "due_by": normalize_valid_compact_date(f.due_by)}) for f in ex.follow_ups],
+        "follow_ups": [
+            clean({**_at(f), "text": scrub(f.text), "due_by": day(f.due_by, "follow_ups", n, "due_by")}) for n, f in enumerate(ex.follow_ups)
+        ],
         "med_mentions": [clean({**_at(m), "name_raw": scrub(m.name_raw), "dose_raw": scrub(m.dose_raw), "sig_raw": scrub(m.sig_raw),
                                 "context": m.context}) for m in ex.med_mentions],
     })
@@ -286,7 +297,9 @@ def stage(
 
     A paged document gives `pages`; a text or tabular document gives `lines` and its own `version` instead."""
     staging = json.loads(staging_path.read_text(encoding="utf-8")) if staging_path.exists() else {}
-    base_record = dict(record) if record is not None else to_record(extraction, scrub)
+    extra = dict(extra or {})
+    reads: list[dict] = list(extra.pop("date_reads", []))
+    base_record = dict(record) if record is not None else to_record(extraction, scrub, reads)
     full_record = base_record | {
         "doc_id": doc_id,
         "source_kind": source_kind,
@@ -295,6 +308,7 @@ def stage(
     } | ({"quality": quality} if quality else {})
     blanked = blank_identity_rows(full_record, scrub)
     checks = [*checks, *blanked]
+    staging.pop("date_reads", None)
     staging |= {
         "doc_id": doc_id,
         "profile": profile,
@@ -302,7 +316,8 @@ def stage(
         "status": "staged",
         "record": full_record,
         "checks": [c.as_dict() for c in checks],
-        **(extra or {}),
+        **extra,
+        **({"date_reads": reads} if reads else {}),
     }
     staging.pop("dismissed_at", None)
     staging.pop("dismissed_machine", None)
@@ -336,7 +351,9 @@ def extract_document(
             staging_path, slot="second", pages=poor,
         )
         found += compare_passes(rows, [r.model_dump() for r in second.lab_results], poor)
-    rec = to_record(ex, scrub)
+    reads: list[dict] = []
+    rec = to_record(ex, scrub, reads)
+    extra["date_reads"] = reads
     if not rec.get("doc_date"):
         header_lines = read.inputs[0].text_layer.splitlines() if read.inputs and read.inputs[0].text_layer else None
         detected = detect_doc_date(entry.path, header_lines, scrub=scrub)
@@ -445,7 +462,9 @@ def extract_text_document(
     rows = {t: [r.model_dump() for r in getattr(ex, t)] for t in textdoc.TABLES}
     found, uncited = textdoc.check_text(rows, masked)
     extra = {"converter": textdoc.CONVERTER_VERSION, "encoding": encoding, "uncited_lines": uncited}
-    rec = to_record(ex, scrub)
+    reads = []
+    rec = to_record(ex, scrub, reads)
+    extra["date_reads"] = reads
     if not rec.get("doc_date"):
         detected = detect_doc_date(entry.path, masked[:15], scrub=scrub)
         if detected:

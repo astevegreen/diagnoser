@@ -13,8 +13,16 @@ _DOB_RE = re.compile(
     r"(?<![A-Za-z0-9])(?:dob|date[\s_-]+of[\s_-]+birth|birth[\s_-]*date|born)(?![A-Za-z0-9])",
     re.IGNORECASE,
 )
+# A date stands alone: no letter or digit next to it, so the digits inside an accession or scan number
+# ("A20250314", "20250314B") are never a date. An underscore or dash is a separator, as in a file name.
 _DOC_DATE_RE = re.compile(
-    r"(?<!\d)((?:19|20)[0-9]{2})(?:-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])|(0[1-9]|1[0-2])(0[1-9]|[12][0-9]|3[01]))(?!\d)"
+    r"(?<![A-Za-z0-9])((?:19|20)[0-9]{2})(?:-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])|(0[1-9]|1[0-2])(0[1-9]|[12][0-9]|3[01]))(?![A-Za-z0-9])"
+)
+# A printed date, month first: 03/14/2025, 3-14-2025 or 03.14.2025, then an optional time of day
+# (08:15, 08:15:30, 8:15 PM). Four-digit years only; a two-digit year stays as printed.
+_PRINTED_RE = re.compile(
+    r"([0-9]{1,2})([/.-])([0-9]{1,2})\2([0-9]{4})"
+    r"(?:(?:\s+|T)([0-9]{1,2}):([0-9]{2})(?::([0-9]{2}))?(?:\s*([AaPp])\.?[Mm]\.?)?)?"
 )
 _MIN_YEAR = 1900
 
@@ -77,6 +85,39 @@ def normalize_valid_compact_date(value: str | None) -> str | None:
             iso = f"{v[:4]}-{v[4:6]}-{v[6:8]}"
             return iso if is_iso_day(iso) else value
     return value
+
+
+def read_printed_date(value: str | None) -> tuple[str | None, str | None]:
+    """A printed `MM/DD/YYYY` date (and time) as ISO: `(normalized, printed)`.
+
+    One order for every profile (owner, D-4): month first, so "03/04/2025" is 4 March. `printed` is the
+    text that was reinterpreted, or `None` when the value was already ISO or compact, or is left as it
+    was typed. A date that cannot be month first ("14/03/2025", a first part over 12), an impossible one
+    and a two-digit year are left exactly as printed, never swapped, so verify refuses them until the
+    owner types the day."""
+    plain = normalize_valid_compact_date(value)
+    if not isinstance(plain, str):
+        return plain, None
+    text = plain.strip()
+    m = _PRINTED_RE.fullmatch(text)
+    if not m:
+        return plain, None
+    month, _sep, day, year, hour, minute, second, meridiem = m.groups()
+    h = int(hour) if hour is not None else None
+    if meridiem and h is not None:
+        if not 1 <= h <= 12:
+            return plain, None
+        h = h % 12 + (12 if meridiem.lower() == "p" else 0)
+    try:
+        at = datetime(int(year), int(month), int(day), h or 0, int(minute or 0), int(second or 0))
+    except ValueError:
+        return plain, None
+    if at.year < _MIN_YEAR:
+        return plain, None
+    iso = at.date().isoformat()
+    if h is not None:
+        iso += f"T{at:%H:%M}" + (f":{at:%S}" if second is not None else "")
+    return iso, text
 
 
 def resolve_date_form(form: dict, key: str) -> str:

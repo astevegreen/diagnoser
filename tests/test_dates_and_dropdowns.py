@@ -521,3 +521,59 @@ def test_setup_birth_date_picker_compact_normalization_and_fallback(fx, monkeypa
     prof_path.write_text(prof_text, encoding="utf-8")
     r_fallback = c.get("/setup")
     assert 'type="text" id="prof-pa-birth-date" name="birth_date" value="05/14/1981"' in r_fallback.text
+
+
+# ---- printed dates: one order, month first (D-4), and ids that aren't dates ----------------------
+
+
+@pytest.mark.parametrize(
+    ("printed", "iso"),
+    [
+        ("03/14/2025", "2025-03-14"),
+        ("3/4/2025", "2025-03-04"),  # both parts 12 or less: month first
+        ("03-14-2025", "2025-03-14"),
+        ("03.14.2025", "2025-03-14"),
+        (" 03/14/2025 ", "2025-03-14"),
+        ("03/14/2025 08:15", "2025-03-14T08:15"),
+        ("03/14/2025 08:15:30", "2025-03-14T08:15:30"),
+        ("03/14/2025 8:05 PM", "2025-03-14T20:05"),
+        ("03/14/2025 12:30 am", "2025-03-14T00:30"),
+    ],
+)
+def test_a_printed_date_is_read_month_first(printed, iso):
+    assert dates.read_printed_date(printed) == (iso, printed.strip())
+
+
+@pytest.mark.parametrize(
+    "value",
+    ["2025-03-14", "2025-03-14T08:15:00Z", "20250314", "", None, "March 14", "14/03/2025", "25/25/2025",
+     "02/30/2025", "03/14/25", "03/14/1850", "03/14/2025 25:00", "03/14/2025 13:00 PM", "2025/03/14"],
+)
+def test_other_values_are_left_exactly_as_they_were(value):
+    out, printed = dates.read_printed_date(value)
+    assert printed is None
+    assert out == (dates.normalize_valid_compact_date(value))
+
+
+def test_a_day_first_date_is_not_swapped():
+    assert dates.read_printed_date("14/03/2025") == ("14/03/2025", None)
+    assert dates.read_printed_date("31.12.2025") == ("31.12.2025", None)
+
+
+@pytest.mark.parametrize("text", ["Accession A20250314", "Scan 20250314B", "ID x20250314-1", "No. 120250314", "ref20250314"])
+def test_an_eight_digit_run_inside_an_id_is_not_a_date(text):
+    assert dates.detect_doc_date(None, [text]) is None
+    assert dates.detect_doc_date(f"{text}.pdf", []) is None
+
+
+@pytest.mark.parametrize(
+    ("text", "iso"),
+    [("Collected 20250314", "2025-03-14"), ("Date: 20250314.", "2025-03-14"), ("(20250314)", "2025-03-14"), ("Report 2025-03-14", "2025-03-14")],
+)
+def test_a_standing_alone_eight_digit_run_still_is(text, iso):
+    assert dates.detect_doc_date(None, [text]) == iso
+
+
+def test_a_stand_alone_run_beats_an_id_before_it():
+    assert dates.detect_doc_date(None, ["Accession A20250101 collected 20250314"]) == "2025-03-14"
+    assert dates.detect_doc_date(None, ["20251399 collected 20250314"]) == "2025-03-14"  # not a real date

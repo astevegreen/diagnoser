@@ -992,3 +992,53 @@ def test_a_stop_counts_only_the_documents_it_would_have_read(efx):
     verified.write_text(json.dumps({"doc_id": docs[2]}), encoding="utf-8")
     rep = extract.run_extract(efx.cfg, _gemini(_Models(_api_error(429, "RESOURCE_EXHAUSTED"))), [*docs, "0" * 16])
     assert rep.left == len(docs) - 1  # not the verified one, nor the id the inventory doesn't hold
+
+
+# ---- printed dates: one order, month first (ING-17), and ids that aren't dates (ING-18) ----------
+
+
+def _us_panel(**labs_extra):
+    rows = [
+        {**r, "collected_at": when}
+        for r, when in zip(PANEL, ["03/14/2025", "3-14-2025 08:15", "03.14.2025 8:15 PM", "14/03/2025", "20250314"])
+    ]
+    return _reply(rows, doc_date="03/14/2025", follow_ups=[{"page": 1, "text": "repeat", "due_by": "09/12/2025"}], **labs_extra)
+
+
+def test_us_printed_dates_are_read_month_first_and_verify_without_retyping(efx):
+    from diagnoser import review
+
+    _unverify(efx)
+    rep = extract.run_extract(efx.cfg, _fake(efx, {"letterhead": _us_panel()}), [_doc_id(efx, "letterhead")])
+    assert rep.staged == 1, rep.problems
+    s = _staged(efx, "letterhead")
+    labs = s["record"]["lab_results"]
+    assert s["record"]["doc_date"] == "2025-03-14"
+    assert [lab["collected_at"] for lab in labs] == ["2025-03-14", "2025-03-14T08:15", "2025-03-14T20:15", "14/03/2025", "2025-03-14"]
+    assert s["record"]["follow_ups"][0]["due_by"] == "2025-09-12"
+    assert {(r["table"], r["i"], r["printed"]) for r in s["date_reads"]} == {
+        ("record", None, "03/14/2025"), ("lab_results", 0, "03/14/2025"), ("lab_results", 1, "3-14-2025 08:15"),
+        ("lab_results", 2, "03.14.2025 8:15 PM"), ("follow_ups", 0, "09/12/2025"),
+    }
+
+    m = review.screen(efx.data_root, "pa", _doc_id(efx, "letterhead"))
+    assert (m["doc"]["doc_date"], m["doc_date_read"]) == ("2025-03-14", "03/14/2025")
+    assert [lab["date_read"] for lab in m["labs"]] == ["03/14/2025", "3-14-2025 08:15", "03.14.2025 8:15 PM", None, None]
+    assert m["others"][0]["rows"][0]["date_read"] == "09/12/2025"
+
+    # A day-first date is never swapped: verify refuses it until the owner types the day.
+    form = {f: m["doc"][f] for f in review.DOC_FIELDS}
+    for lab in m["labs"]:
+        form |= {f"lab-{lab['i']}-{f}": v for f, v in lab["values"].items()}
+    form |= {f"fu-0-{f}": v for f, v in m["others"][0]["rows"][0]["values"].items()}
+    with pytest.raises(extract.UserError, match="lab row 4: the collection date isn't YYYY-MM-DD"):
+        review.verify(efx.data_root, "pa", _doc_id(efx, "letterhead"), form, "desktop")
+    review.verify(efx.data_root, "pa", _doc_id(efx, "letterhead"), form | {"lab-3-collected_at": "2025-03-14"}, "desktop")
+
+
+def test_a_changed_date_no_longer_says_it_was_read_from_the_print(efx):
+    from diagnoser import review
+
+    extract.run_extract(efx.cfg, _fake(efx, {"letterhead": _us_panel()}), [_doc_id(efx, "letterhead")])
+    m = review.screen(efx.data_root, "pa", _doc_id(efx, "letterhead"), typed={"lab-0-collected_at": "2025-03-15", "doc_date": "2025-03-14"})
+    assert m["labs"][0]["date_read"] is None and m["doc_date_read"] == "03/14/2025"
