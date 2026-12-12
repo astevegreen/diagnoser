@@ -112,6 +112,8 @@ def setup_router(state, render, load, messages: dict[str, tuple[str, str]]) -> A
                 status_code=422,
                 is_fixtures=(state.mode == "fixtures"),
             )
+            if isinstance(exc, setup_page.PagesOverCeiling):
+                fixes = [setup_page.FixAction("Check this batch's pages", exc.href), *fixes]
             return _page(request, 422, error=plain, error_fixes=fixes, active_section=active_section)
         except Exception as exc:
             state.log(exc)
@@ -255,13 +257,25 @@ def setup_router(state, render, load, messages: dict[str, tuple[str, str]]) -> A
         return _run_action(request, setup_page.run_rebuild_action, action="rebuild")
 
     @router.get("/setup/run/extract")
-    def setup_extract_preview(request: Request):
+    def setup_extract_preview(request: Request, file_type: str = "all", batch_limit: str = "", text_as_note: str | None = None):
         cfg = load(state)
         if cfg is None or cfg.data_root is None:
             return RedirectResponse("/setup?msg=noconfig", status_code=303)
         has_key, _ = setup_page._has_gemini_key(state)
+        # The batch the go-ahead box is for: all ready files, or the one a refusal sent the owner back with.
+        chosen_type = file_type if file_type in setup_page.VALID_EXTRACT_TYPES else "all"
+        try:
+            chosen_limit = setup_page.parse_batch_limit(batch_limit)
+        except UserError:
+            chosen_limit = None
+        chosen_note = text_as_note == "1" if text_as_note is not None else not has_key  # the box's default
+        plan = None
         try:
             preview = setup_page.preview_extract(cfg)
+            doc_ids, _batch = setup_page.select_extract_candidates(
+                cfg, file_type=chosen_type, batch_limit=chosen_limit, text_as_note=chosen_note
+            )
+            plan = setup_page.extract_plan(cfg, doc_ids, text_as_note=chosen_note, model=transcribe.DEFAULT_MODEL)
             error = None
             error_fixes: list[setup_page.FixAction] = []
         except UserError as exc:
@@ -282,6 +296,10 @@ def setup_router(state, render, load, messages: dict[str, tuple[str, str]]) -> A
             mode=state.mode,
             cfg=cfg,
             preview=preview,
+            plan=plan,
+            chosen_type=chosen_type,
+            chosen_limit=chosen_limit,
+            chosen_note=chosen_note,
             has_gemini_key=has_key,
             error=error,
             error_fixes=error_fixes,
@@ -301,7 +319,8 @@ def setup_router(state, render, load, messages: dict[str, tuple[str, str]]) -> A
         def _do(s, c):
             limit = setup_page.parse_batch_limit(batch_limit)
             return setup_page.run_extract_action(
-                s, c, text_as_note=local_note, file_type=file_type, batch_limit=limit, confirm_pages=confirm_pages == "1"
+                s, c, text_as_note=local_note, file_type=file_type, batch_limit=limit,
+                confirm_pages=setup_page.parse_confirm_pages(confirm_pages),
             )
 
         return _run_action(request, _do, action="extract")
@@ -330,7 +349,7 @@ def setup_router(state, render, load, messages: dict[str, tuple[str, str]]) -> A
         file_type = str(form.get("file_type") or "all")
         batch_limit_raw = str(form.get("batch_limit") or "")
         text_as_note = str(form.get("text_as_note") or "") == "1"
-        confirm_pages = str(form.get("confirm_pages") or "") == "1"
+        confirm_pages = setup_page.parse_confirm_pages(str(form.get("confirm_pages") or ""))
         backup_dest = str(form.get("backup_dest") or "")
 
         cfg = load(state)
@@ -396,7 +415,8 @@ def setup_router(state, render, load, messages: dict[str, tuple[str, str]]) -> A
                 if isinstance(tr, transcribe.GeminiTranscriber) and tr._client is None and not keystore.has_gemini_key():
                     raise UserError("no Gemini API key is stored; the owner runs `uv run diagnoser set-gemini-key` in their own terminal")
                 setup_page.check_extract_pages(  # refused here, before the task starts, so the page shows it at once
-                    cfg, doc_ids, text_as_note=text_as_note, confirmed=confirm_pages, model=getattr(tr, "model", None)
+                    cfg, doc_ids, text_as_note=text_as_note, confirmed_pages=confirm_pages,
+                    model=transcribe.DEFAULT_MODEL, file_type=file_type, batch_limit=limit,
                 )
             elif action == "backup":
                 if getattr(state, "mode", "real") == "fixtures":
@@ -429,6 +449,8 @@ def setup_router(state, render, load, messages: dict[str, tuple[str, str]]) -> A
                 status_code=422,
                 is_fixtures=(state.mode == "fixtures"),
             )
+            if isinstance(exc, setup_page.PagesOverCeiling):
+                fixes = [setup_page.FixAction("Check this batch's pages", exc.href), *fixes]
             return _err(422, plain, fixes)
         except Exception as exc:
             state.run_lock.release()

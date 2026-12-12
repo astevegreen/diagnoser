@@ -503,8 +503,12 @@ def pages_sent(entry, text_as_note: bool = False) -> int:
 
 
 def too_long(entry, ceiling: int, text_as_note: bool = False) -> bool:
-    """A PDF or image with more pages to send than the ceiling: refused, for the owner to split."""
-    return entry.source_kind != TEXT and pages_sent(entry, text_as_note) > ceiling
+    """A PDF or image with more pages than the ceiling, blank ones included: refused, for the owner to split.
+
+    The run's own ceiling counts only the pages it sends (`pages_sent`)."""
+    if entry.source_kind == TEXT or not _uses_gemini(entry, text_as_note):
+        return False
+    return (entry.pages if entry.pages is not None else len(entry.page_kinds)) > ceiling
 
 
 def split_reason(ceiling: int) -> str:
@@ -606,6 +610,10 @@ class DryRun:
     @property
     def over(self) -> bool:
         return self.pages > self.ceiling
+
+    @property
+    def estimate(self) -> str:
+        return estimate(self.pages)
 
 
 def dry_run(cfg, model: str | None, doc_ids=None, *, text_as_note=False, file_types=None, limit=None) -> DryRun:

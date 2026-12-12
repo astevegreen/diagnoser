@@ -1401,6 +1401,7 @@ def select_extract_candidates(
     file_type: str = "all",
     batch_limit: int | None = None,
     text_as_note: bool = False,
+    model: str = transcribe.DEFAULT_MODEL,
 ) -> tuple[list[str] | None, ExtractPreview]:
     """Select filtered/limited ready document IDs and compute the matching ExtractPreview.
 
@@ -1446,7 +1447,7 @@ def select_extract_candidates(
             _skip("blank or unclassified")
             continue
         uses_gemini = entry.source_kind != pages.TABULAR and not (text_as_note and entry.source_kind == pages.TEXT)
-        if uses_gemini and extract.is_rejected(root, doc_id, entry.sha256, transcribe.DEFAULT_MODEL):
+        if uses_gemini and extract.is_rejected(root, doc_id, entry.sha256, model):
             _skip("Gemini's reply didn't fit; run `extract <doc_id>` to send it again")
             continue
         if extract.too_long(entry, ceiling, text_as_note):
@@ -1635,19 +1636,65 @@ def is_fixtures_extract_allowed(
     return False
 
 
-def check_extract_pages(cfg: MachineConfig, doc_ids: list[str] | None, *, text_as_note: bool, confirmed: bool, model: str | None) -> None:
-    """Refuse a run over the machine's page ceiling that the owner hasn't confirmed, showing its pages and the estimate.
+class PagesOverCeiling(UserError):
+    """A batch over the page ceiling that the owner hasn't confirmed at its own page count.
 
-    It counts the pages as the run itself chooses its documents (extract.dry_run)."""
-    if confirmed:
+    `href` opens the confirm screen on that batch, with its pages, the estimate and the go-ahead box."""
+
+    def __init__(self, message: str, href: str):
+        super().__init__(message)
+        self.href = href
+
+
+def model_of(transcriber) -> str:
+    """The model the page checks refused replies under: the transcriber's, or the one a run makes by default."""
+    return getattr(transcriber, "model", None) or transcribe.DEFAULT_MODEL
+
+
+def extract_batch_href(file_type: str, batch_limit: int | None, text_as_note: bool) -> str:
+    """The confirm screen for one batch (the type and number are form choices, never a name)."""
+    from urllib.parse import urlencode
+
+    query = {"file_type": file_type, "batch_limit": batch_limit or "", "text_as_note": "1" if text_as_note else ""}
+    return "/setup/run/extract?" + urlencode(query) + "#extract-confirm"
+
+
+def parse_confirm_pages(raw: str | None) -> int | None:
+    """The page count the owner's go-ahead was given for, or None without one."""
+    try:
+        return int(str(raw or "").strip())
+    except ValueError:
+        return None
+
+
+def extract_plan(cfg: MachineConfig, doc_ids: list[str] | None, *, text_as_note: bool, model: str) -> extract.DryRun:
+    """What a batch would send, counted as the run itself chooses its documents (extract.dry_run)."""
+    return extract.dry_run(cfg, model, doc_ids, text_as_note=text_as_note)
+
+
+def check_extract_pages(
+    cfg: MachineConfig,
+    doc_ids: list[str] | None,
+    *,
+    text_as_note: bool,
+    confirmed_pages: int | None,
+    model: str,
+    file_type: str = "all",
+    batch_limit: int | None = None,
+) -> None:
+    """Refuse a batch over the machine's page ceiling unless the owner's go-ahead was given for its own page count.
+
+    The confirm screen sends the count it showed; a different batch, or one that changed since, asks again."""
+    plan = extract_plan(cfg, doc_ids, text_as_note=text_as_note, model=model)
+    if not plan.over or confirmed_pages == plan.pages:
         return
-    plan = extract.dry_run(cfg, model, doc_ids, text_as_note=text_as_note)
-    if plan.over:
-        raise UserError(
-            f"This batch would send {plan.pages} pages to Gemini, {extract.estimate(plan.pages)} (an estimate), "
-            f"over this machine's limit of {plan.ceiling} pages. Tick “Send more than {plan.ceiling} pages” "
-            "and confirm again, or pick a smaller batch."
-        )
+    asked = (f"The go-ahead was for {confirmed_pages} pages, but this batch" if confirmed_pages is not None
+             else "This batch")
+    raise PagesOverCeiling(
+        f"{asked} would send {plan.pages} pages to Gemini, {plan.estimate} (an estimate), over this machine's limit "
+        f"of {plan.ceiling} pages. Check this batch's pages and tick its box to send them, or pick a smaller batch.",
+        extract_batch_href(file_type, batch_limit, text_as_note),
+    )
 
 
 def run_extract_action(
@@ -1658,15 +1705,18 @@ def run_extract_action(
     text_as_note: bool = False,
     file_type: str = "all",
     batch_limit: int | None = None,
-    confirm_pages: bool = False,
+    confirm_pages: int | None = None,
     on_progress=None,
     cancel=None,
 ) -> str:
     """Extract pending documents (optionally filtered/limited) and return plain-English counts.
 
-    A run over the page ceiling needs `confirm_pages`, the confirm screen's explicit go-ahead."""
+    A run over the page ceiling needs `confirm_pages`: the confirm screen's go-ahead, for this batch's page count."""
     gates.check_encryption(state.ctx, cfg, what="Extract new files")
-    doc_ids, preview = select_extract_candidates(cfg, file_type=file_type, batch_limit=batch_limit, text_as_note=text_as_note)
+    model = model_of(transcriber)  # one model for the candidates and the page count, as the run uses
+    doc_ids, preview = select_extract_candidates(
+        cfg, file_type=file_type, batch_limit=batch_limit, text_as_note=text_as_note, model=model
+    )
     needs_gemini = preview.ready_pdf > 0 or (preview.ready_text > 0 and not text_as_note)
     if transcriber is None:
         if getattr(state, "mode", "real") == "fixtures" and (
@@ -1681,8 +1731,8 @@ def run_extract_action(
             raise UserError("no Gemini API key is stored; the owner runs `uv run diagnoser set-gemini-key` in their own terminal")
     else:
         tr = transcriber
-    check_extract_pages(cfg, doc_ids, text_as_note=text_as_note, confirmed=confirm_pages,
-                        model=getattr(tr, "model", None) if tr is not None else None)
+    check_extract_pages(cfg, doc_ids, text_as_note=text_as_note, confirmed_pages=confirm_pages, model=model,
+                        file_type=file_type, batch_limit=batch_limit)
     extra: dict[str, Any] = {}
     if text_as_note:
         extra["text_as_note"] = True

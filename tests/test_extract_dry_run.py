@@ -18,12 +18,12 @@ from diagnoser.errors import UserError
 from diagnoser.serve.app import ServeState
 
 
-def _set_pages(fx, pages: dict[str, int]) -> None:
-    """Give inventory entries, by doc_id, that many digital pages."""
+def _set_pages(fx, pages: dict[str, int], blank: int = 0) -> None:
+    """Give inventory entries, by doc_id, that many digital pages, and `blank` blank ones after them."""
     inv = inventory.Inventory.load_or_empty(fx.data_root / "private" / "inventory.json")
     for doc_id, n in pages.items():
-        inv.entries[doc_id].page_kinds = ["digital"] * n
-        inv.entries[doc_id].pages = n
+        inv.entries[doc_id].page_kinds = ["digital"] * n + ["blank"] * blank
+        inv.entries[doc_id].pages = n + blank
     inventory.write(fx.cfg, inv)
 
 
@@ -147,18 +147,46 @@ def test_a_document_over_the_ceiling_is_refused_split_it(efx):
     assert extract.dry_run(efx.cfg, "fake", [doc]).pages == EXTRACT_PAGE_CEILING
 
 
-def test_the_page_refuses_a_batch_over_the_ceiling_until_it_is_confirmed(efx):
+def test_a_document_counts_its_blank_pages_against_the_ceiling_but_a_run_counts_only_those_it_sends(efx):
+    _unverify(efx)
+    doc = _doc_id(efx, "letterhead")
+    _set_pages(efx, {doc: EXTRACT_PAGE_CEILING - 1}, blank=2)  # 51 pages in the file, 49 of them sent
+    dr = extract.dry_run(efx.cfg, "fake", [doc])
+    assert dr.skipped == {extract.split_reason(EXTRACT_PAGE_CEILING): 1} and dr.pages == 0
+    _set_pages(efx, {doc: 3}, blank=2)  # 5 pages in the file: the run's count is the 3 it sends
+    assert extract.dry_run(efx.cfg, "fake", [doc]).pages == 3
+
+
+def test_the_page_refuses_a_batch_over_the_ceiling_until_it_is_confirmed_at_its_own_count(efx):
     _unverify(efx)
     cfg = _set_ceiling(efx, 1)
     state = ServeState(ctx=efx.ctx, port=54331, mode="real")
     fake = _fake(efx)
-    with pytest.raises(UserError) as exc:
+    with pytest.raises(setup_page.PagesOverCeiling) as exc:
         setup_page.run_extract_action(state, cfg, fake, file_type="pdf", batch_limit=2)
     msg = str(exc.value)
-    assert "2 pages to Gemini, about $0.02 to $0.04 (an estimate)" in msg and "Send more than 1 pages" in msg
+    assert msg.startswith("This batch would send 2 pages to Gemini, about $0.02 to $0.04 (an estimate)")
+    assert "limit of 1 pages" in msg
+    assert exc.value.href == "/setup/run/extract?file_type=pdf&batch_limit=2&text_as_note=#extract-confirm"
+    with pytest.raises(setup_page.PagesOverCeiling, match="The go-ahead was for 40 pages, but this batch would send 2"):
+        setup_page.run_extract_action(state, cfg, fake, file_type="pdf", batch_limit=2, confirm_pages=40)
     assert fake.calls == [] and _staged_files(efx) == []
-    setup_page.run_extract_action(state, cfg, fake, file_type="pdf", batch_limit=2, confirm_pages=True)
+    setup_page.run_extract_action(state, cfg, fake, file_type="pdf", batch_limit=2, confirm_pages=2)
     assert fake.calls
+
+
+def test_the_preview_and_the_page_count_skip_refused_replies_under_the_same_model(efx):
+    from test_extract import LABS, _reply
+
+    _unverify(efx)
+    nfd = _doc_id(efx, "nfd")
+    refused = _fake(efx, {**RECORDINGS, "nfd": _reply(LABS, doc_type=7)}, model="other-model")
+    extract.run_extract(efx.cfg, refused, [nfd])  # its reply is kept, refused, under "other-model" only
+    for model in ("other-model", "fake"):
+        ids, preview = setup_page.select_extract_candidates(efx.cfg, file_type="pdf", model=model)
+        plan = setup_page.extract_plan(efx.cfg, None, text_as_note=False, model=model)
+        assert (nfd in ids) == (model == "fake")
+        assert plan.pages == preview.pages  # one model: the box's count is the preview's
 
 
 def _inventoried(fx):
@@ -176,9 +204,19 @@ def test_the_confirm_screen_shows_pages_the_estimate_and_the_go_ahead_box(fx, fa
     assert preview.pages > 0 and f"{preview.pages} page(s) waiting for Gemini" in page
     assert preview.estimate in page and "This is an estimate" in page
     assert 'name="confirm_pages"' not in page  # under the ceiling: no box
-    _set_ceiling(efx, 1)
+    cfg = _set_ceiling(efx, 1)
     page = client.get("/setup/run/extract").text
-    assert 'name="confirm_pages"' in page and "over this machine's limit of 1 pages" in page
+    plan = setup_page.extract_plan(cfg, None, text_as_note=False, model="gemini-any")
+    assert f'name="confirm_pages" value="{plan.pages}"' in page  # the tick carries the count it was given for
+    assert f"Send {plan.pages} pages to Gemini in this run, {plan.estimate}" in page
+    # the refusal's link: the same box for the batch the owner picked, with that batch's own count
+    ids, _ = setup_page.select_extract_candidates(cfg, file_type="pdf", batch_limit=3)
+    batch = setup_page.extract_plan(cfg, ids, text_as_note=False, model="gemini-any")
+    assert 1 < batch.pages < plan.pages
+    page = client.get("/setup/run/extract?file_type=pdf&batch_limit=3&text_as_note=").text
+    assert f'name="confirm_pages" value="{batch.pages}"' in page and f"Send {batch.pages} pages to Gemini in this run, {batch.estimate}" in page
+    assert '<option value="pdf" selected>' in page and '<option value="3" selected>' in page
+    assert '<option value="all" selected>' not in page and '<option value="" selected>' not in page
 
 
 def test_the_task_route_refuses_before_it_starts(fx, fake_keyring, monkeypatch):
@@ -188,8 +226,14 @@ def test_the_task_route_refuses_before_it_starts(fx, fake_keyring, monkeypatch):
     monkeypatch.setattr(cli, "make_transcriber", lambda: fake)
     _, client = _make_client(efx)
     r = client.post("/setup/tasks/extract", headers={**POST, "Accept": "application/json"},
-                    data={"file_type": "pdf", "batch_limit": "2"})
+                    data={"file_type": "pdf", "batch_limit": "3"})
     assert r.status_code == 422 and "pages to Gemini" in r.json()["error"] and fake.calls == []
+    href = "/setup/run/extract?file_type=pdf&batch_limit=3&text_as_note=#extract-confirm"
+    assert r.json()["fixes"][0] == {"label": "Check this batch's pages", "href": href, "method": "get"}
+    # without the page's script: the same refusal on the Setup page, with the same link
+    r = client.post("/setup/run/extract", headers=POST, data={"file_type": "pdf", "batch_limit": "3", "confirm_pages": "99"})
+    assert r.status_code == 422 and "The go-ahead was for 99 pages" in r.text and "batch_limit=3" in r.text
+    assert fake.calls == []
 
 
 # ---- test batches go smallest first ----------------------------------------------------
