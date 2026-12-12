@@ -152,3 +152,69 @@ def test_the_latest_of_two_same_second_proposals_wins_as_in_the_cache(fx):
     second = {"id": "ev-0000000000000000", "ts": ts, "kind": "map_proposed", "key": "example test", "loinc": "2345-7"}
     (folder / "desktop-2026-11-30.jsonl").write_text(_json.dumps(first) + "\n" + _json.dumps(second) + "\n", encoding="utf-8")
     assert mappings.proposals(fx.data_root)["example test"]["loinc"] == "2345-7"
+
+
+DOC2 = "f" * 16
+
+
+@pytest.fixture
+def mixed(mfx):
+    """`mfx` plus a second report whose ferritin rows print a specimen, a unit the code has no factor for, and a text value."""
+    rows = [{"page": 1, "collected_at": "2025-06-01", "analyte_raw": "Ferritin", "value_raw": "90", "value_num": 90.0,
+             "unit_raw": "pmol/L", "specimen": "Serum"},
+            {"page": 1, "collected_at": "2025-06-02", "analyte_raw": "ferritin", "value_raw": "95", "value_num": 95.0,
+             "unit_raw": "PMOL/L", "specimen": "serum"},
+            {"page": 1, "collected_at": "2025-06-03", "analyte_raw": "Ferritin", "value_raw": "see note", "value_text": "see note"}]
+    doc = {"doc_id": DOC2, "source_kind": "digital", "doc_type": "lab_report", "doc_date": "2025-06-01", "pages": 1, "lab_results": rows}
+    (mfx.data_root / "verified" / "pa" / f"{DOC2}.json").write_text(json.dumps(doc), encoding="utf-8")
+    run_rebuild(mfx.ctx, mfx.cfg)
+    return mfx
+
+
+def test_the_page_shows_each_names_units_and_specimens_with_counts(mixed):
+    page = _client(mixed).get("/mappings").text
+    assert "Units: ng/mL (2), pmol/L (2), no unit (1) · Specimen: Serum (2)" in page
+
+
+def test_a_name_with_no_printed_specimen_shows_none(mfx):
+    page = _client(mfx).get("/mappings").text
+    assert "Units: ng/mL (2)</p>" in page and "Specimen:" not in page
+
+
+def test_a_proposal_warns_before_confirm_when_some_rows_wont_convert(mixed, run):
+    run(mixed.ctx, "map", "propose", "Ferritin", FERRITIN)
+    page = _client(mixed).get("/mappings").text
+    assert f"2 rows in pmol/L won&#39;t convert under {FERRITIN}" in page
+    assert "no unit won" not in page  # the text value has no number to convert
+
+
+def test_confirming_a_name_with_unconvertible_rows_warns_but_still_saves(mixed):
+    r = _client(mixed).post("/mappings", data={"key": "ferritin", "loinc": FERRITIN, "action": "confirm"}, headers=POST)
+    assert r.status_code == 303 and r.headers["location"] == "/mappings?msg=mapped_warn#confirmed"
+    assert normalize.load_map(mixed.data_root)["ferritin"] == FERRITIN
+    page = _client(mixed).get("/mappings?msg=mapped_warn").text
+    assert "Saved to the map, but some of its rows won&#39;t convert" in page
+    assert f"2 rows in pmol/L won&#39;t convert under {FERRITIN}" in page
+    run_rebuild(mixed.ctx, mixed.cfg)  # the rows now carry the code, and the map still names them
+    assert f"2 rows in pmol/L won&#39;t convert under {FERRITIN}" in _client(mixed).get("/mappings").text
+
+
+def test_confirming_a_name_whose_rows_all_convert_gives_no_warning(mfx):
+    r = _client(mfx).post("/mappings", data={"key": "ferritin", "loinc": FERRITIN, "action": "confirm"}, headers=POST)
+    assert r.headers["location"] == "/mappings?msg=mapped"
+    assert "won&#39;t convert" not in _client(mfx).get("/mappings").text
+
+
+def test_usage_counts_only_numbers_and_follows_the_unit_table():
+    rows = [(None, "pmol/L", None, True), (None, " pmol/l", None, True), (None, None, "Urine", True), (None, "ng/mL", None, True),
+            (None, "pmol/L", None, False)]
+    got = mappings.usage(rows, FERRITIN)
+    assert got["units"] == [{"label": "pmol/L", "count": 3}, {"label": "", "count": 1}, {"label": "ng/mL", "count": 1}]
+    assert got["specimens"] == [{"label": "Urine", "count": 1}]
+    assert got["wont_convert"] == [f"2 rows in pmol/L won't convert under {FERRITIN}", f"1 row with no unit won't convert under {FERRITIN}"]
+    assert mappings.usage(rows, None)["wont_convert"] == []
+    ratio = "1759-0"  # a code whose unit table entry takes a row printed with no unit
+    assert "" in normalize.UNITS[ratio][1]
+    assert mappings.usage([(None, "", None, True)], ratio)["wont_convert"] == []
+    ldh = "2532-0"  # no unit table entry: no row converts
+    assert mappings.usage([(None, "U/L", None, True)], ldh)["wont_convert"] == [f"1 row in U/L won't convert under {ldh}"]
