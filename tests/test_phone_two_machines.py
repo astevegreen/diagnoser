@@ -156,6 +156,20 @@ def test_a_response_matched_on_one_machine_and_queued_on_the_other_isnt_left_wai
     assert (counts["regimen_periods"], counts["regimen_events_skipped"]) == (1, 0)
 
 
+def test_a_twin_entry_stays_closed_when_the_replay_skips_the_other_copy(fx, tmp_path):
+    """The desktop's copy is on the log but the replay skips it (a stop of an item never started): the laptop's queued
+    twin is still closed, since one answer can't be applied twice."""
+    _added(fx.data_root)
+    other = _laptop(fx, tmp_path)
+    events.append(fx.data_root, "pa", "desktop",
+                  events.new(regimen.STOPPED, TS, via="phone", response_id="r-002", item_id=ITEM, date="2026-11-18", precision="day"))
+    _drop(other, "r-002", "med_change", {"change": "stop", "item": "Other (type it)", "other": "Mag glycinate"})
+    assert phone.run_import(other, "laptop").queued == 1
+    _sync(fx, other)
+    assert phone_queue.queue(fx.data_root, "pa") == []
+    assert regimen.replay(events.read(fx.data_root, regimen.EVENT_KINDS)).skipped == 1
+
+
 def test_a_twin_entry_mapped_on_the_other_machine_is_settled(fx, tmp_path):
     """Both machines queue the response; the owner maps the laptop's entry before Drive syncs."""
     _added(fx.data_root)

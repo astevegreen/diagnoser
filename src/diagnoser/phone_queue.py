@@ -67,8 +67,10 @@ _MAX = 200
 def _open_entries(root: Path, profile: str) -> list[dict]:
     """The profile's queued entries that nothing has resolved or dismissed yet, oldest first.
 
-    An entry whose response is already on the log isn't open either: the other machine imported the same
-    response and matched it, or the owner mapped that machine's copy of the entry before Drive synced."""
+    An entry isn't open either when a medication event from the phone with its response ID is in the files: the
+    other machine imported the same response and wrote it straight away, or the owner mapped that machine's copy
+    of the entry before Drive synced. That holds even when `regimen.replay` later skips that event: one answer
+    can't be applied twice, so the twin entry is closed, not offered again."""
     done: set[str] = set()
     answered: set[str] = set()
     for _p, ev in events.read(root, RESOLVING, profile):
