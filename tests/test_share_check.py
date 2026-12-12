@@ -309,25 +309,25 @@ def test_planning_docs_stay_out_of_the_archive_and_fail_if_they_get_in(share):
                                           for p in ("PLAN.md", "docs/plans/a.md", "docs/owner/b.md", FOLLOW_UPS)}
 
 
-def _set_identity(share, name="Quillan Frobisher", email="someone@example.invalid", url="https://example.invalid/example-handle/repo.git"):
+def _set_identity(share, name="Quillan Frobisher", email="someone@example.org", url="https://example.org/example-handle/repo.git"):
     for key, value in (("user.name", name), ("user.email", email), ("remote.origin.url", url)):
         subprocess.run(["git", "-C", str(share.repo), "config", key, value], check=True, capture_output=True)
 
 
 def test_the_git_user_email_and_origin_owner_fail_by_kind_only(share):
     _set_identity(share)
-    share.commit({"a.md": "by EXAMPLE-handle", "b.md": "mail someone@Example.invalid", "c.md": "by quillan frobisher", "d.md": "fine"})
+    share.commit({"a.md": "by EXAMPLE-handle", "b.md": "mail someone@Example.org", "c.md": "by quillan frobisher", "d.md": "fine"})
     rep = share.check()
     assert _found(rep.hard) == {(share_check.GIT_OWNER, "a.md"), (share_check.GIT_EMAIL, "b.md"), (share_check.GIT_NAME, "c.md")}
-    assert not any("handle" in line.lower() or "invalid" in line.lower() for line in share_check.summary_lines(rep))
+    assert not any("handle" in line.lower() or "example.org" in line.lower() for line in share_check.summary_lines(rep))
 
 
 def test_git_values_that_are_not_set_or_not_a_remote_are_skipped(share):
     _set_identity(share, name="", email="", url="C:/work/example-handle")
-    share.commit({"a.md": "example-handle, someone@example.invalid"})
+    share.commit({"a.md": "example-handle, someone@example.org"})
     assert _found(share.check().hard) == set()
     assert [share_check._origin_owner(u) for u in (
-        "git@example.invalid:example-handle/repo.git", "ssh://git@example.invalid/example-handle/repo", "file:///example-handle/repo")] == [
+        "git@example.org:example-handle/repo.git", "ssh://git@example.org/example-handle/repo", "file:///example-handle/repo")] == [
         "example-handle", "example-handle", ""]
 
 
