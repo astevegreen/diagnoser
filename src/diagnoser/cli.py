@@ -333,8 +333,10 @@ def cmd_import(ctx: Context, args, out: _Out) -> int:
 def cmd_backup(ctx: Context, args, out: _Out) -> int:
     from diagnoser import backup
 
+    if args.add_key and not args.new_key:
+        raise UserError("--add-key goes with --new-key: `uv run diagnoser backup --new-key --add-key`")
     if args.new_key:
-        out(backup.new_key(ctx))
+        out(backup.new_key(ctx, say=out, add=args.add_key))
         return EXIT_OK
     if not args.dest:
         raise UserError("give the destination folder, on an external disk: `uv run diagnoser backup <folder>`")
@@ -627,7 +629,8 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = add("backup", cmd_backup)
     p.add_argument("dest", nargs="?", help="an existing folder on an external disk")
-    p.add_argument("--new-key", action="store_true", help="make a backup key pair (your own terminal only)")
+    p.add_argument("--new-key", action="store_true", help="make a backup key pair; saved only after you paste the secret back (your own terminal only)")
+    p.add_argument("--add-key", action="store_true", help="with --new-key: add another key when one is already saved")
 
     p = add("serve", cmd_serve)
     p.add_argument("--fixtures", action="store_true", help="serve synthetic fixtures instead of real data")
