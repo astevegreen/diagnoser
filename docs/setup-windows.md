@@ -190,8 +190,26 @@ These are guardrails against accidents, not a security boundary.
    uv run diagnoser rebuild
    ```
 
-7. Optional: drop FHIR bundles or a Garmin export zip into the data root's `inbox\` folder, run `uv run diagnoser import`, then `rebuild` again. A FHIR import skips the review screen, so compare a sample of its rows with the source on the page's **Spot-check imported health records**. A Garmin export needs `garmin = true` under its person in `profiles.toml`. A FHIR bundle must carry a name or number listed in `identities.json`. What doesn't match stays in `inbox\`, the import log in the Diagnoser folder under `.local` says why, and `backup` refuses until it is dealt with.
-8. For a visit, make the one-page brief as a PDF in `exports\`, then read it on the page before you hand it over:
+7. Medications. On **Medications** (under Health in the sidebar), add each medicine and supplement under **Add an item**: its name, and when it started and the dose if you know them. **Past medications** keeps what you have stopped, with its dates. Then press **Confirm current list**: that says the list is right as of today, and the page asks again after 30 days. Run `rebuild` again, then look up the names. This sends only the names of drugs, supplements and their ingredients, as section 3 says:
+
+   ```powershell
+   uv run diagnoser import --refs
+   ```
+
+8. Issues and check-ins. On **Issues**, add each problem you want to follow under **Add an issue**: a title, where it is, and when it began. Answer its history questions once. Then use **Log a check-in** to record how it is today: slide the severity, tap a word or two, and press **Save check-in**. Check-ins from a phone (section 8) join the same list after `import`.
+9. Optional: the Genome reports. Open `.local\machine.toml` in Notepad and replace the commented `genome_reports` line under `[paths]` with the path of the Genome project's reports folder, in single quotes as in section 4, then run `uv run diagnoser guard --apply` again (section 6). On the page's home, under each person's profile settings, enter the **Genome sample folder**: the folder's name only, inside the reports folder. Then:
+
+   ```powershell
+   uv run diagnoser import
+   ```
+
+   ```powershell
+   uv run diagnoser rebuild
+   ```
+
+   **Genome** (under Health in the sidebar) lists each report as written. If a report doesn't match the documented columns, `import` says so and `backup` refuses until that is dealt with.
+10. Optional: drop FHIR bundles or a Garmin export zip into the data root's `inbox\` folder, run `uv run diagnoser import`, then `rebuild` again. A FHIR import skips the review screen, so compare a sample of its rows with the source on the page's **Spot-check imported health records**. A Garmin export needs `garmin = true` under its person in `profiles.toml`. A FHIR bundle must carry a name or number listed in `identities.json`. What doesn't match stays in `inbox\`, the import log in the Diagnoser folder under `.local` says why, and `backup` refuses until it is dealt with.
+11. For a visit, make the one-page brief as a PDF in `exports\`, then read it on the page before you hand it over:
 
    ```powershell
    uv run diagnoser brief render pa
@@ -207,6 +225,14 @@ Make a key pair, and put the secret half in a password manager: without it no ba
 
 ```powershell
 uv run diagnoser backup --new-key
+```
+
+The secret is shown once. Save it in the password manager, then paste it back at the hidden prompt. Diagnoser saves the key only when what you paste matches; a mismatch or a closed terminal saves nothing, and you run the command again for a new key.
+
+If a key is already saved, the command stops and says so, because a second key doesn't replace the first: any one of the secrets then opens every backup, and backups made earlier still need their own secret. To add another on purpose:
+
+```powershell
+uv run diagnoser backup --new-key --add-key
 ```
 
 ```powershell

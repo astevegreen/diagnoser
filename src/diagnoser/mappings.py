@@ -7,10 +7,17 @@
   are per profile and per machine (append-only, so the two machines never
   write one file), and `mappings/` accepts only its two fixed files.
 - **The owner confirms on the page:** the Mappings page lists each test name in
-  the cache with no code, with its count and any proposal. Confirming (the
-  proposed code or one typed in its place) writes the map through
-  `normalize.dump_map`; rejecting appends a `map_rejected` event that hides
-  that proposal. `rebuild` then fills `loinc`.
+  the cache with no code, with its count, the units and specimens its rows
+  print (with counts) and any proposal. Confirming (the proposed code or one
+  typed in its place) writes the map through `normalize.dump_map`; rejecting
+  appends a `map_rejected` event that hides that proposal. `rebuild` then
+  fills `loinc`.
+- **Units that won't convert:** the map is keyed by the name alone, so a row
+  printed in a unit the unit table has no factor for under the code (by
+  `normalize.factor`, the same test `rebuild` uses) gets no standard value and
+  stays out of the trend charts. The page says "N rows in <unit> won't convert
+  under <code>" beside the proposal and beside each confirmed entry, and after a
+  confirm that has such rows. It warns only: the owner can still confirm.
 
 There is no CLI path that writes the map.
 """
@@ -62,6 +69,50 @@ def unmapped(conn: sqlite3.Connection) -> dict[str, dict]:
     return out
 
 
+def _cache_rows(conn: sqlite3.Connection) -> dict[str, list[tuple]]:
+    """Each test name (as the map keys it) with its lab rows in the cache: (loinc, unit, specimen, has a number)."""
+    out: dict[str, list[tuple]] = {}
+    for name, loinc, unit, specimen, value in conn.execute(
+        "SELECT analyte_raw, loinc, unit_raw, specimen, value_num FROM lab_results ORDER BY id"
+    ):
+        key = normalize.analyte_key(name)
+        if key:
+            out.setdefault(key, []).append((loinc, unit, specimen, value is not None))
+    return out
+
+
+def _tally(labels: list[tuple[str, str]]) -> list[dict]:
+    """(grouping key, label as printed) pairs counted by key, most rows first; the label is the first spelling seen."""
+    counts: dict[str, dict] = {}
+    for k, label in labels:
+        entry = counts.setdefault(k, {"label": label, "count": 0})
+        entry["count"] += 1
+    return sorted(counts.values(), key=lambda e: (-e["count"], e["label"].casefold()))
+
+
+def _plural(n: int) -> str:
+    return f"{n} row" if n == 1 else f"{n} rows"
+
+
+def usage(rows: list[tuple], code: str | None) -> dict:
+    """What a test name's rows print, and which won't convert under `code`.
+
+    `units` and `specimens` count every row (a specimen only where one is printed);
+    `wont_convert` counts the rows with a number whose unit `normalize.factor` has no
+    factor for under `code`, one line per unit. No code, no warnings.
+    """
+    units = _tally([(normalize.unit_key(u), (u or "").strip()) for _l, u, _s, _n in rows])
+    specimens = _tally([(s.strip().casefold(), s.strip()) for _l, _u, s, _n in rows if s and s.strip()])
+    wont: list[str] = []
+    if code:
+        bad = _tally([(normalize.unit_key(u), (u or "").strip()) for _l, u, _s, has_num in rows
+                      if has_num and normalize.factor(code, u) is None])
+        for e in bad:
+            where = f"in {e['label']}" if e["label"] else "with no unit"
+            wont.append(f"{_plural(e['count'])} {where} won't convert under {code}")
+    return {"units": units, "specimens": specimens, "wont_convert": wont}
+
+
 def proposals(root: Path) -> dict[str, dict]:
     """The live proposal for each test name: the latest `map_proposed` that no `map_rejected` names."""
     events = read_events(root, KINDS)
@@ -103,13 +154,26 @@ def page_model(root: Path, conn: sqlite3.Connection | None) -> dict:
     confirmed = normalize.load_map(root)
     props = proposals(root)
     waiting = []
+    cache = _cache_rows(conn) if conn is not None else {}
     if conn is not None:
         for key, entry in sorted(unmapped(conn).items()):
             if key in confirmed:
                 continue  # confirmed since the last rebuild
-            waiting.append(entry | {"profiles": sorted(entry["profiles"]), "proposal": props.get(key)})
-    rows = [{"key": k, "loinc": v, "unit": (normalize.UNITS.get(v) or (None,))[0]} for k, v in sorted(confirmed.items())]
-    return {"waiting": waiting, "confirmed": rows, "cache": conn is not None}
+            prop = props.get(key)
+            rows = [r for r in cache.get(key, []) if r[0] is None]
+            waiting.append(entry | {"profiles": sorted(entry["profiles"]), "proposal": prop}
+                           | usage(rows, prop["loinc"] if prop else None))
+    mapped = []
+    for k, v in sorted(confirmed.items()):
+        # The rows the map gives this code: those without one (before the next rebuild) or with it (after).
+        rows = [r for r in cache.get(k, []) if r[0] is None or r[0] == v]
+        mapped.append({"key": k, "loinc": v, "unit": (normalize.UNITS.get(v) or (None,))[0]} | usage(rows, v))
+    return {"waiting": waiting, "confirmed": mapped, "cache": conn is not None}
+
+
+def warnings(model: dict, key: str) -> list[str]:
+    """The "won't convert" lines a page model shows for one confirmed test name (none when it isn't in the map)."""
+    return next((c["wont_convert"] for c in model["confirmed"] if c["key"] == key), [])
 
 
 def listed(model: dict) -> set[str]:

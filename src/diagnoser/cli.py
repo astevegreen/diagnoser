@@ -140,7 +140,7 @@ def cmd_rebuild(ctx: Context, args, out: _Out) -> int:
     cfg = _real_data_gate(ctx, "rebuild", out)
     counts, removed = run_rebuild(ctx, cfg)
     extra = f" Removed {removed} interrupted write(s)." if removed else ""
-    records = sum(n for k, n in counts.items() if k not in ("profiles", "documents", "events", "events_interrupted", "decisions_untraced", *normalize.COUNTS, *followups.COUNTS, *regimen.COUNTS, *regimen_propose.COUNTS, *issues.COUNTS, *differentials.COUNTS,
+    records = sum(n for k, n in counts.items() if k not in ("profiles", "documents", "events", "events_interrupted", "phone_answers_twice", "decisions_untraced", *normalize.COUNTS, *followups.COUNTS, *regimen.COUNTS, *regimen_propose.COUNTS, *issues.COUNTS, *differentials.COUNTS,
                                                             *set_ranges.COUNTS))
     out(
         f"Rebuilt the cache: {counts['profiles']} profile(s), {counts['documents']} document(s), "
@@ -151,6 +151,8 @@ def cmd_rebuild(ctx: Context, args, out: _Out) -> int:
         shown = "; ".join(where[:5]) + (f"; and {len(where) - 5} more" if len(where) > 5 else "")
         out(f"  Skipped {counts['events_interrupted']} event line(s) that a write cut short (a crash or a full disk): {shown}. "
             "The events after them are kept. You can delete the cut-off lines by hand, except where a line says to keep the event at its end.")
+    if counts.get("phone_answers_twice"):
+        out(f"  Counted {counts['phone_answers_twice']} phone answer(s) once that both machines had imported.")
     out(f"  {normalize.summary(counts)}")
     skipped = f", {counts['regimen_events_skipped']} log event(s) skipped" if counts.get("regimen_events_skipped") else ""
     if counts.get("regimen_proposals"):
@@ -225,9 +227,24 @@ def cmd_extract(ctx: Context, args, out: _Out) -> int:
     cfg = _real_data_gate(ctx, "extract", out)
     if not args.doc_ids and not args.all:
         raise UserError("name the documents (`extract <doc_id> ...`) or extract every pending one (`extract --all`)")
+    named, as_note = args.doc_ids or None, bool(args.text_as_note)
+    if args.dry_run:  # counts what a run would send, under the model a run uses, without a key
+        from diagnoser.transcribe import DEFAULT_MODEL
+
+        for line in extract.dry_run_lines(extract.dry_run(cfg, DEFAULT_MODEL, named, text_as_note=as_note)):
+            out(line)
+        return EXIT_OK
+    transcriber = make_transcriber()
+    plan = extract.dry_run(cfg, getattr(transcriber, "model", None), named, text_as_note=as_note)
+    if plan.over and not args.yes:
+        for line in extract.dry_run_lines(plan):
+            out(line)
+        raise UserError(f"this run would send {plan.pages} pages, over this machine's ceiling of {plan.ceiling}; "
+                        "check the estimate above, then run it again with --yes, or name fewer documents")
+    if plan.pages:
+        out(f"Sending {plan.pages} page(s) to Gemini: {extract.estimate(plan.pages)} (an estimate).")
     rep = extract.run_extract(
-        cfg, make_transcriber(), args.doc_ids or None, on_error=lambda exc: log_exception(ctx.logs_dir, exc),
-        text_as_note=bool(args.text_as_note),
+        cfg, transcriber, named, on_error=lambda exc: log_exception(ctx.logs_dir, exc), text_as_note=as_note,
     )
     for line in extract.summary(rep):
         out(line)
@@ -316,8 +333,10 @@ def cmd_import(ctx: Context, args, out: _Out) -> int:
 def cmd_backup(ctx: Context, args, out: _Out) -> int:
     from diagnoser import backup
 
+    if args.add_key and not args.new_key:
+        raise UserError("--add-key goes with --new-key: `uv run diagnoser backup --new-key --add-key`")
     if args.new_key:
-        out(backup.new_key(ctx))
+        out(backup.new_key(ctx, say=out, add=args.add_key))
         return EXIT_OK
     if not args.dest:
         raise UserError("give the destination folder, on an external disk: `uv run diagnoser backup <folder>`")
@@ -497,8 +516,10 @@ def cmd_literature(ctx: Context, args, out: _Out) -> int:
     token, bundle = literature.context_for(ctx.cache_db, cfg.data_root, args.issue_id, args.context, args.profile)
     parts = literature.terms(bundle, args.label, args.icd10, args.ingredient, args.test)
     found = literature.search(cfg.data_root, token, args.issue_id, bundle, parts, cfg.machine_id)
-    shown = {k: found[k] for k in ("search_id", "query", "count", "sent", "failed", "papers")}
+    shown = {k: found[k] for k in ("search_id", "query", "count", "sent", "failed", "papers")} | {"tests_left_out": parts["tests_left_out"]}
     out(json.dumps(shown, indent=1, ensure_ascii=False))
+    if parts["tests_left_out"]:
+        out(f"{parts['tests_left_out']} test(s) have no standard name, so the search left them out.", err=True)
     if found["failed"]:
         out("PubMed didn't answer. The query was sent and is recorded; try again later.", err=True)
     return EXIT_OK
@@ -608,7 +629,8 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = add("backup", cmd_backup)
     p.add_argument("dest", nargs="?", help="an existing folder on an external disk")
-    p.add_argument("--new-key", action="store_true", help="make a backup key pair (your own terminal only)")
+    p.add_argument("--new-key", action="store_true", help="make a backup key pair; saved only after you paste the secret back (your own terminal only)")
+    p.add_argument("--add-key", action="store_true", help="with --new-key: add another key when one is already saved")
 
     p = add("serve", cmd_serve)
     p.add_argument("--fixtures", action="store_true", help="serve synthetic fixtures instead of real data")
@@ -623,6 +645,9 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("doc_ids", nargs="*", metavar="doc_id", help="documents to extract, by doc_id")
     p.add_argument("--all", action="store_true", help="every inventoried document not yet staged or verified")
     p.add_argument("--text-as-note", action="store_true", help="stage Markdown and plain-text files locally as scrubbed notes, without calling Gemini")
+    p.add_argument("--dry-run", action="store_true", help="count the documents and pages a run would send to Gemini, with an estimate of the cost; sends nothing")
+    p.add_argument("--yes", action="store_true",
+                   help="go ahead with a run over this machine's page ceiling (machine.toml [extract] page_ceiling, default 50)")
 
     p = add("query", cmd_query)
     p.add_argument("sql", nargs="?", help="one SELECT statement, quoted")
