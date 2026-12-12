@@ -1374,6 +1374,7 @@ def _write_action_log(logs_dir: Path, prefix: str, text: str) -> None:
 
 
 VALID_EXTRACT_TYPES = frozenset({"all", "pdf", "text", "csv"})
+EXTRACT_BATCH_CHOICES = (3, 5, 10)  # the confirm screen's batch sizes (setup_extract.html)
 
 
 def parse_batch_limit(raw: str | int | None) -> int | None:

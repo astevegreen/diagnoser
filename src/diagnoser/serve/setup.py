@@ -268,6 +268,8 @@ def setup_router(state, render, load, messages: dict[str, tuple[str, str]]) -> A
             chosen_limit = setup_page.parse_batch_limit(batch_limit)
         except UserError:
             chosen_limit = None
+        if chosen_limit not in setup_page.EXTRACT_BATCH_CHOICES:  # one the select can't show: the box and select both use all
+            chosen_limit = None
         chosen_note = text_as_note == "1" if text_as_note is not None else not has_key  # the box's default
         plan = None
         try:

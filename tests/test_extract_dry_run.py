@@ -286,3 +286,15 @@ def test_a_scan_is_sent_as_jpeg_and_a_digital_page_as_png(efx):
     scan_page, digital_page = by_doc[_doc_id(efx, "scan_text_layer")], by_doc[_doc_id(efx, "digital")]
     assert scan_page.mime == "image/jpeg" and scan_page.image[:3] == b"\xff\xd8\xff"
     assert digital_page.mime == "image/png" and digital_page.image[:8] == b"\x89PNG\r\n\x1a\n"
+
+
+def test_a_batch_size_the_select_cannot_show_reopens_as_all_files_for_the_box_too(fx, fake_keyring):
+    efx = _inventoried(fx)
+    cfg = _set_ceiling(efx, 1)
+    _, client = _make_client(efx)
+    page = client.get("/setup/run/extract?file_type=pdf&batch_limit=2&text_as_note=").text
+    ids, _ = setup_page.select_extract_candidates(cfg, file_type="pdf")
+    every_pdf = setup_page.extract_plan(cfg, ids, text_as_note=False, model="gemini-any")
+    assert '<option value="" selected>' in page and '<option value="pdf" selected>' in page
+    assert f'name="confirm_pages" value="{every_pdf.pages}"' in page  # the box counts what the select shows
+    assert every_pdf.pages > 3
