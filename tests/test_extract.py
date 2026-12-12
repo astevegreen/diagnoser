@@ -746,3 +746,145 @@ def test_a_date_after_the_name_is_not_the_first_result():
     assert check_lab_rows([{"page": 1, "analyte": "Glucose", "value": "91"}], words) == [
         Check("lab_results", 0, 1, "value_not_first_on_row")
     ]
+
+
+# ---- Gemini's failures stop the run: a rejected key, a used-up quota, or three errors in a row ----
+
+
+GEMINI_DOCS = ("digital", "nfd", "spouse", "letterhead")
+
+
+def _api_error(code: int, status: str):
+    from google.genai import errors
+
+    cls = errors.ServerError if code >= 500 else errors.ClientError
+    return cls(code, {"error": {"code": code, "message": "synthetic", "status": status}})
+
+
+class _Models:
+    """A Gemini client's `models` that raises each outcome in turn (the last repeats); a dict is a good reply."""
+
+    def __init__(self, *outcomes):
+        self.outcomes = list(outcomes)
+        self.calls = 0
+
+    def generate_content(self, **kwargs):
+        from types import SimpleNamespace
+
+        self.calls += 1
+        out = self.outcomes.pop(0) if len(self.outcomes) > 1 else self.outcomes[0]
+        if isinstance(out, BaseException):
+            raise out
+        return SimpleNamespace(text=json.dumps(out))
+
+
+def _gemini(models):
+    from types import SimpleNamespace
+
+    from diagnoser.transcribe import GeminiTranscriber
+
+    return GeminiTranscriber(model="gemini-test", client=SimpleNamespace(models=models), sleep=lambda s: None)
+
+
+@pytest.mark.parametrize(("code", "status", "said"), [(401, "UNAUTHENTICATED", "key rejected"), (429, "RESOURCE_EXHAUSTED", "quota reached")])
+def test_a_rejected_key_or_quota_stops_the_run_and_leaves_the_rest_waiting(efx, code, status, said):
+    _unverify(efx)
+    models = _Models(_api_error(code, status))
+    logs = []
+    rep = extract.run_extract(efx.cfg, _gemini(models), [_doc_id(efx, k) for k in GEMINI_DOCS], on_error=lambda e: logs.append(e) or "error-1.log")
+    assert models.calls == 1  # no second document is read or sent
+    assert rep.stopped.startswith(f"Stopped: {said}") and f"HTTP {code}" in rep.stopped
+    assert rep.left == len(GEMINI_DOCS) and rep.skipped == {} and rep.staged == 0
+    assert not list((efx.data_root / "staging").glob("*/*.json"))  # nothing is marked failed
+    assert len(logs) == 1 and getattr(logs[0], "code", None) == code  # Gemini's own answer, logged once
+    assert extract.summary(rep)[-1] == f"{rep.stopped} {len(GEMINI_DOCS)} document(s) left waiting for the next run."
+
+
+def test_gemini_unavailable_is_retried_then_three_in_a_row_stop_the_run(efx):
+    _unverify(efx)
+    models = _Models(_api_error(503, "UNAVAILABLE"))
+    logs = []
+    rep = extract.run_extract(efx.cfg, _gemini(models), [_doc_id(efx, k) for k in GEMINI_DOCS], on_error=lambda e: logs.append(e) or "error-1.log")
+    assert models.calls == 3 * 3  # three documents, three attempts each
+    assert rep.skipped == {"Gemini unavailable, try later (HTTP 503, 3 tries)": 3}  # grouped, no log names
+    assert rep.stopped == "Stopped: Gemini unavailable, try later (3 Gemini errors in a row)." and rep.left == 1
+    assert len(logs) == 1
+
+
+def test_a_document_that_works_resets_the_count_of_errors_in_a_row(efx):
+    _unverify(efx)
+    unavailable = [_api_error(503, "UNAVAILABLE")] * 3
+    models = _Models(*unavailable, *unavailable, RECORDINGS["spouse"], *unavailable, _api_error(503, "UNAVAILABLE"))
+    rep = extract.run_extract(efx.cfg, _gemini(models), [_doc_id(efx, k) for k in GEMINI_DOCS])
+    assert rep.staged == 1 and sum(rep.skipped.values()) == 3 and not rep.stopped
+
+
+def test_the_page_names_a_rejected_key(efx):
+    from diagnoser import setup_page
+    from diagnoser.serve.app import ServeState
+
+    _unverify(efx)
+    state = ServeState(ctx=efx.ctx, port=54329, mode="real")
+    cfg = efx.ctx.load()
+    # The PDF filter, so the page names only documents ready to send. With "all", every inventory entry runs in
+    # doc_id order, and a doc_id is a file hash: the fixtures' PDFs and zips differ from one session to the next
+    # (their creation times), so whether an unreadable or unassigned file sorts before the first PDF, and is
+    # skipped before the stop, changes with the session.
+    ready, _ = setup_page.select_extract_candidates(cfg, file_type="pdf")
+    assert len(ready) >= extract.GEMINI_ERRORS_IN_A_ROW
+    msg = setup_page.run_extract_action(state, cfg, _gemini(_Models(_api_error(401, "UNAUTHENTICATED"))), file_type="pdf")
+    assert "Stopped: key rejected" in msg and "set-gemini-key" in msg
+    assert msg.endswith(f" {len(ready)} file(s) left waiting for the next run.") and "skipped" not in msg
+    msg = setup_page.run_extract_action(state, cfg, _gemini(_Models(_api_error(429, "RESOURCE_EXHAUSTED"))), file_type="pdf")
+    assert "Stopped: quota reached" in msg and "skipped" not in msg
+    msg = setup_page.run_extract_action(state, cfg, _gemini(_Models(_api_error(503, "UNAVAILABLE"))), file_type="pdf")
+    assert "Stopped: Gemini unavailable, try later" in msg and "3 file(s) skipped" in msg
+    assert msg.endswith(f" {len(ready) - 3} file(s) left waiting for the next run.")
+
+
+def test_a_cancel_while_gemini_is_retried_stops_the_run_with_nothing_skipped(efx):
+    import threading
+
+    from diagnoser import setup_page
+    from diagnoser.serve.app import ServeState
+    from diagnoser.serve.tasks import TaskCancelled
+
+    _unverify(efx)
+    ev = threading.Event()
+    models = _Models(_api_error(503, "UNAVAILABLE"))
+    gemini = _gemini(models)
+    gemini._sleep = lambda s: ev.set()  # the owner presses Cancel while the call waits to be tried again
+    rep = extract.run_extract(efx.cfg, gemini, [_doc_id(efx, k) for k in GEMINI_DOCS], cancel=ev)
+    assert rep.cancelled and models.calls == 1
+    assert rep.skipped == {} and rep.staged == 0 and not rep.stopped
+    assert not list((efx.data_root / "staging").glob("*/*.json"))
+
+    ev.clear()
+    gemini = _gemini(_Models(_api_error(503, "UNAVAILABLE")))
+    gemini._sleep = lambda s: ev.set()
+    state = ServeState(ctx=efx.ctx, port=54329, mode="real")
+    with pytest.raises(TaskCancelled):
+        setup_page.run_extract_action(state, efx.ctx.load(), gemini, cancel=ev)
+
+
+def test_requests_gemini_refuses_fail_their_own_documents_and_never_stop_the_run(efx):
+    _unverify(efx)
+    models = _Models(_api_error(400, "INVALID_ARGUMENT"))
+    rep = extract.run_extract(efx.cfg, _gemini(models), [_doc_id(efx, k) for k in GEMINI_DOCS])
+    assert models.calls == len(GEMINI_DOCS) and not rep.stopped
+    assert rep.skipped == {"Gemini refused the request (HTTP 400); run it again by doc_id": len(GEMINI_DOCS)}
+    # ... nor reset a count of Gemini being unavailable: 503, 400, 503, 503 stops on the last
+    unavailable = [_api_error(503, "UNAVAILABLE")] * 3
+    models = _Models(*unavailable, _api_error(400, "INVALID_ARGUMENT"), *unavailable, _api_error(503, "UNAVAILABLE"))
+    rep = extract.run_extract(efx.cfg, _gemini(models), [_doc_id(efx, k) for k in GEMINI_DOCS])
+    assert rep.stopped.startswith("Stopped: Gemini unavailable") and rep.left == 0
+
+
+def test_a_stop_counts_only_the_documents_it_would_have_read(efx):
+    _unverify(efx)
+    docs = [_doc_id(efx, k) for k in GEMINI_DOCS]
+    verified = efx.data_root / "verified" / "pa" / f"{docs[2]}.json"  # the third would be skipped as verified
+    verified.parent.mkdir(parents=True, exist_ok=True)
+    verified.write_text(json.dumps({"doc_id": docs[2]}), encoding="utf-8")
+    rep = extract.run_extract(efx.cfg, _gemini(_Models(_api_error(429, "RESOURCE_EXHAUSTED"))), [*docs, "0" * 16])
+    assert rep.left == len(docs) - 1  # not the verified one, nor the id the inventory doesn't hold

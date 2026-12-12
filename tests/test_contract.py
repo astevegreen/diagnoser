@@ -288,3 +288,108 @@ def test_gemini_refuses_a_prompt_version_it_doesnt_send():
     with pytest.raises(UserError, match="prompt"):
         GeminiTranscriber(client=client).transcribe(req)
     assert transcribe.DEFAULT_MODEL == "gemini-4-hydrogen"  # the owner's pick, 8 Dec 2026
+
+
+# ---- Gemini's failures: timeout, retry, and the errors that stop a run -------------
+
+
+def _api_error(code: int, status: str):
+    from google.genai import errors
+
+    cls = errors.ServerError if code >= 500 else errors.ClientError
+    return cls(code, {"error": {"code": code, "message": "synthetic", "status": status}})
+
+
+class FailingModels:
+    """Raises (or returns) each outcome in turn; the last one repeats."""
+
+    def __init__(self, *outcomes):
+        self.outcomes = list(outcomes)
+        self.calls = []
+
+    def generate_content(self, **kwargs):
+        self.calls.append(kwargs)
+        out = self.outcomes.pop(0) if len(self.outcomes) > 1 else self.outcomes[0]
+        if isinstance(out, BaseException):
+            raise out
+        return out
+
+
+def _gemini(models, waits=None):
+    return GeminiTranscriber(client=SimpleNamespace(models=models), sleep=(waits.append if waits is not None else lambda s: None))
+
+
+@pytest.mark.parametrize(("code", "status", "kind"), [
+    (401, "UNAUTHENTICATED", transcribe.KEY_REJECTED),
+    (403, "PERMISSION_DENIED", transcribe.KEY_REJECTED),
+    (429, "RESOURCE_EXHAUSTED", transcribe.QUOTA_REACHED),
+])
+def test_a_rejected_key_or_a_used_up_quota_is_sent_once_and_stops(no_network, code, status, kind):
+    models = FailingModels(_api_error(code, status))
+    with pytest.raises(transcribe.GeminiError) as err:
+        _gemini(models).transcribe(_request())
+    assert len(models.calls) == 1
+    assert (err.value.kind, err.value.code, err.value.stops) == (kind, code, True)
+    assert str(err.value) == f"Gemini: {kind} (HTTP {code})"
+
+
+@pytest.mark.parametrize("code", [500, 503])
+def test_gemini_unavailable_is_tried_three_times_with_a_wait_between(no_network, code):
+    models, waits = FailingModels(_api_error(code, "UNAVAILABLE")), []
+    with pytest.raises(transcribe.GeminiError) as err:
+        _gemini(models, waits).transcribe(_request())
+    assert len(models.calls) == transcribe.ATTEMPTS == 3
+    assert waits == list(transcribe.RETRY_DELAYS)  # a wait before the second and the third attempt
+    assert err.value.kind == transcribe.UNAVAILABLE and not err.value.stops
+    assert str(err.value) == f"Gemini unavailable, try later (HTTP {code}, 3 tries)"
+
+
+def test_a_second_attempt_that_answers_is_used(no_network):
+    models = FailingModels(_api_error(503, "UNAVAILABLE"), SimpleNamespace(text=json.dumps(REPLY)))
+    assert _gemini(models).transcribe(_request()) == REPLY
+    assert len(models.calls) == 2
+
+
+def test_a_timeout_is_never_sent_again_as_it_may_have_been_billed(no_network):
+    import httpx
+
+    models = FailingModels(httpx.ReadTimeout("synthetic"))
+    with pytest.raises(transcribe.GeminiError, match="may have finished and been billed") as err:
+        _gemini(models).transcribe(_request())
+    assert len(models.calls) == 1 and err.value.kind == "timeout" and not err.value.stops
+
+
+def test_another_api_error_is_neither_tried_again_nor_a_stop(no_network):
+    models = FailingModels(_api_error(400, "INVALID_ARGUMENT"))
+    with pytest.raises(transcribe.GeminiError, match=r"refused the request \(HTTP 400\)") as err:
+        _gemini(models).transcribe(_request())
+    assert len(models.calls) == 1 and not err.value.stops
+
+
+def test_a_cancel_during_the_wait_sends_nothing_more(no_network):
+    import threading
+
+    models = FailingModels(_api_error(503, "UNAVAILABLE"))
+    gemini = GeminiTranscriber(client=SimpleNamespace(models=models))
+    gemini.cancel = threading.Event()
+    gemini._sleep = lambda s: gemini.cancel.set()  # the owner presses Cancel while it waits
+    with pytest.raises(transcribe.Cancelled):
+        gemini.transcribe(_request())
+    assert len(models.calls) == 1
+
+
+def test_the_sdk_makes_one_attempt_and_the_timeout_grows_with_the_pages(no_network):
+    models = FailingModels(SimpleNamespace(text=json.dumps(REPLY)))
+    one, many = _request(), TranscribeRequest(sha256=SHA, pages=_request().pages * 10)
+    _gemini(models).transcribe(one)
+    _gemini(models).transcribe(many)
+    first, second = (c["config"].http_options for c in models.calls)
+    assert first.retry_options.attempts == second.retry_options.attempts == 1  # the SDK's retry re-sends after a timeout
+    assert first.timeout == (transcribe.TIMEOUT_BASE + transcribe.TIMEOUT_PER_PAGE) * 1000  # milliseconds in google-genai
+    assert second.timeout == (transcribe.TIMEOUT_BASE + 10 * transcribe.TIMEOUT_PER_PAGE) * 1000
+    assert transcribe.timeout_seconds(TranscribeRequest(sha256=SHA, pages=_request().pages * 500)) == transcribe.TIMEOUT_MAX
+    lines = "\n".join(f"{n}: a line" for n in range(1, 2 * transcribe.TEXT_LINES_PER_PAGE + 1))
+    text = TranscribeRequest(sha256=SHA, pages=(), prompt_version=contract.TEXT_PROMPT_VERSION, text=lines)
+    assert transcribe.timeout_seconds(text) == transcribe.TIMEOUT_BASE + 2 * transcribe.TIMEOUT_PER_PAGE
+    client_options = transcribe.http_options()  # what the real client is built with
+    assert client_options.retry_options.attempts == 1 and client_options.timeout is None

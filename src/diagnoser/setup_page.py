@@ -1675,6 +1675,8 @@ def run_extract_action(
             hints.append("Run Scan record folders again to refresh changed files")
         if hints:
             msg += " " + "; ".join(hints) + "."
+    if rep.stopped:  # key rejected, quota reached, or Gemini unavailable: the rest wait for the next run
+        msg += f" {rep.stopped} {rep.left} file(s) left waiting for the next run."
     return msg
 
 

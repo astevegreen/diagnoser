@@ -21,11 +21,19 @@ off at the output limit) is kept too, under `transcripts["rejected:<slot>"]`
 with the same key and the reason, so the cost is paid once: `extract --all`
 skips the document, and only naming its doc_id sends it again. A rerun tries
 the kept reply first, in case this build's checks now accept it.
+
+A Gemini call has a timeout that grows with the pages it sends, and the SDK
+makes exactly one attempt: its own retry always re-sends after a timeout, and
+Gemini may have finished (and billed) that request. `GeminiTranscriber` tries
+again itself only on HTTP 500 or 503, up to `ATTEMPTS` in all, and turns every
+API failure into a `GeminiError` named by its status code, so `extract` can
+stop the run on a rejected key (401, 403) or a used-up quota (429).
 """
 
 from __future__ import annotations
 
 import json
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Protocol
@@ -47,6 +55,89 @@ class RejectedReply(UserError):
     def __init__(self, message: str, raw: str | None = None):
         super().__init__(message)
         self.raw = raw
+
+
+# ---- Gemini's failures, by status code ------------------------------------------------
+
+KEY_CODES = (401, 403)  # the key is wrong, revoked or not allowed this model: every call would fail
+QUOTA_CODE = 429  # the quota is used up: every call would fail until it resets
+RETRY_CODES = (500, 503)  # Gemini's own trouble: worth another attempt
+ATTEMPTS = 3  # a call that gets 500 or 503 is sent at most this many times in all
+RETRY_DELAYS = (5.0, 15.0)  # seconds before the second and the third attempt
+TIMEOUT_BASE = 120  # seconds for any call: the prompt, the schema and a short reply
+# Seconds more per page: a page's reply is about 900 output tokens at 5-15 s, longer with thinking or an ULTRA_HIGH image.
+TIMEOUT_PER_PAGE = 60
+TIMEOUT_MAX = 1800
+TEXT_LINES_PER_PAGE = 60  # a text document's lines are counted as pages of this many
+
+KEY_REJECTED = "key rejected"
+QUOTA_REACHED = "quota reached"
+UNAVAILABLE = "Gemini unavailable, try later"
+TIMED_OUT = "Gemini didn't answer in time; not sent again, as it may have finished and been billed; run it again by doc_id"
+UNREACHABLE = "Gemini unreachable (network); try later"
+
+
+class GeminiError(UserError):
+    """A Gemini call that failed with no reply. `stops` says every later call would fail the same way.
+
+    The message is the same for every document a failure hits (the status code, never a log name),
+    so `extract` groups them. `kind` is KEY_REJECTED, QUOTA_REACHED, UNAVAILABLE, or "timeout",
+    "network" or "request"; `code` is the HTTP status when there was one."""
+
+    def __init__(self, message: str, kind: str, code: int | None = None):
+        super().__init__(message)
+        self.kind = kind
+        self.code = code
+
+    @property
+    def stops(self) -> bool:
+        return self.kind in (KEY_REJECTED, QUOTA_REACHED)
+
+    @property
+    def unavailable(self) -> bool:
+        """Gemini's own trouble (500/503 after the retries, a timeout, the network): three in a row stop the run."""
+        return self.kind in (UNAVAILABLE, "timeout", "network")
+
+
+class Cancelled(Exception):
+    """The owner cancelled while a call waited to be tried again; the document is left waiting."""
+
+
+def timeout_seconds(request: "TranscribeRequest") -> int:
+    """How long one call may take: a base, plus a share per page sent (a text document's lines counted as pages)."""
+    if request.text is not None:
+        units = request.text.count("\n") // TEXT_LINES_PER_PAGE + 1
+    else:
+        units = max(1, len(request.pages))
+    return min(TIMEOUT_MAX, TIMEOUT_BASE + TIMEOUT_PER_PAGE * units)
+
+
+def _is_timeout(exc: BaseException) -> bool:
+    return any(c.__name__ == "TimeoutException" and c.__module__.startswith("httpx") for c in type(exc).__mro__)
+
+
+def _is_connect_error(exc: BaseException) -> bool:
+    return any(c.__name__ == "ConnectError" and c.__module__.startswith("httpx") for c in type(exc).__mro__)
+
+
+def gemini_error(exc: BaseException, tries: int = 1) -> GeminiError | None:
+    """The `GeminiError` for an exception from a Gemini call, or None when it isn't an API or network failure."""
+    from google.genai import errors
+
+    if isinstance(exc, errors.APIError):
+        code = exc.code if isinstance(exc.code, int) else None
+        if code in KEY_CODES:
+            return GeminiError(f"Gemini: {KEY_REJECTED} (HTTP {code})", KEY_REJECTED, code)
+        if code == QUOTA_CODE:
+            return GeminiError(f"Gemini: {QUOTA_REACHED} (HTTP {code})", QUOTA_REACHED, code)
+        if code in RETRY_CODES:
+            return GeminiError(f"{UNAVAILABLE} (HTTP {code}, {tries} tries)", UNAVAILABLE, code)
+        return GeminiError(f"Gemini refused the request (HTTP {code}); run it again by doc_id", "request", code)
+    if _is_timeout(exc):
+        return GeminiError(TIMED_OUT, "timeout")
+    if _is_connect_error(exc):
+        return GeminiError(UNREACHABLE, "network")
+    return None
 
 
 @dataclass(frozen=True)
@@ -101,10 +192,19 @@ class FakeTranscriber:
         return json.loads(json.dumps(self.replies[request.sha256]))
 
 
+def http_options(timeout_s: int | None = None):
+    """google-genai's HTTP options: one attempt only (its retry re-sends after a timeout), and the timeout in milliseconds."""
+    from google.genai import types
+
+    return types.HttpOptions(
+        timeout=timeout_s * 1000 if timeout_s else None, retry_options=types.HttpRetryOptions(attempts=1)
+    )
+
+
 def _make_client(api_key: str):
     from google import genai
 
-    return genai.Client(api_key=api_key)
+    return genai.Client(api_key=api_key, http_options=http_options())
 
 
 def _count(meta, name: str) -> int:
@@ -113,9 +213,11 @@ def _count(meta, name: str) -> int:
 
 
 class GeminiTranscriber:
-    def __init__(self, model: str = DEFAULT_MODEL, client=None):
+    def __init__(self, model: str = DEFAULT_MODEL, client=None, sleep=None):
         self.model = model
         self._client = client
+        self._sleep = sleep  # tests hand in one that doesn't wait
+        self.cancel = None  # a threading.Event `extract` sets: checked between attempts
         self.usage: list[dict[str, int]] = []  # token counts per call, read by `extract` for its log
 
     def _get_client(self):
@@ -128,7 +230,7 @@ class GeminiTranscriber:
             self._client = _make_client(key)
         return self._client
 
-    def config(self, text: bool = False):
+    def config(self, text: bool = False, timeout_s: int | None = None):
         from google.genai import types
 
         # Inline only: no tools (no grounding), no cached_content, no File API.
@@ -139,6 +241,7 @@ class GeminiTranscriber:
             temperature=0,
             # No max_output_tokens: the model's own maximum applies. A reply cut off there says
             # finish_reason MAX_TOKENS, which `transcribe` reads as "too long", not "not JSON".
+            http_options=http_options(timeout_s),
         )
 
     def contents(self, request: TranscribeRequest) -> list:
@@ -157,12 +260,44 @@ class GeminiTranscriber:
             parts.append(types.Part.from_text(text=request.hint))
         return parts
 
+    def _pause(self, seconds: float) -> None:
+        if self._sleep is not None:
+            self._sleep(seconds)
+        elif self.cancel is not None:
+            self.cancel.wait(seconds)  # wakes at once on cancel
+        else:
+            time.sleep(seconds)
+
+    def _cancelled(self) -> bool:
+        return self.cancel is not None and self.cancel.is_set()
+
+    def _send(self, request: TranscribeRequest):
+        """One call, tried again only on HTTP 500 or 503; any API or network failure becomes a `GeminiError`.
+
+        A timeout is never tried again: Gemini may have finished the request and billed it."""
+        client = self._get_client()
+        contents = self.contents(request)
+        config = self.config(request.text is not None, timeout_seconds(request))
+        for attempt in range(1, ATTEMPTS + 1):
+            try:
+                return client.models.generate_content(model=self.model, contents=contents, config=config)
+            except Exception as exc:
+                err = gemini_error(exc, attempt)
+                if err is None:
+                    raise
+                if err.code not in RETRY_CODES or attempt == ATTEMPTS:
+                    raise err from exc
+            if self._cancelled():
+                raise Cancelled()
+            self._pause(RETRY_DELAYS[min(attempt, len(RETRY_DELAYS)) - 1])
+            if self._cancelled():
+                raise Cancelled()
+        raise AssertionError("unreachable")  # pragma: no cover
+
     def transcribe(self, request: TranscribeRequest) -> dict:
         if request.prompt_version != request.expected_version:
             raise UserError(f"this build sends prompt {request.expected_version}, not {request.prompt_version}")
-        resp = self._get_client().models.generate_content(
-            model=self.model, contents=self.contents(request), config=self.config(request.text is not None)
-        )
+        resp = self._send(request)
         meta = getattr(resp, "usage_metadata", None)
         self.usage.append({
             "prompt": _count(meta, "prompt_token_count"),
