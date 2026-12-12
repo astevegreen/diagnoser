@@ -136,3 +136,18 @@ def test_the_mappings_step_counts_test_names_waiting_for_a_code(fx):
     step = {s.id: s for s in setup_page.build_checklist(state, cfg).steps}["mappings"]
     assert not step.done and "1 test name(s) waiting for a code" in step.status_text
     assert "Trends draw only tests that have one" in step.status_text
+
+
+def test_the_non_js_refs_route_also_refuses_in_the_demo(fx, monkeypatch):
+    built = []
+
+    def refuse():
+        built.append(1)
+        raise AssertionError("the demo reached for a reference service")
+
+    for name in ("rxnav_client", "label_client", "dsld_client"):
+        monkeypatch.setattr(cli, name, refuse)
+    _, client = _client(fx, mode="fixtures")
+    r = client.post("/setup/run/refs", headers=POST)
+    assert r.status_code == 422 and not built
+    assert "Demo mode never calls outside services" in r.text

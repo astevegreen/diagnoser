@@ -28,6 +28,7 @@ from diagnoser import (
     inventory,
     issues,
     keystore,
+    normalize,
     layout,
     medications,
     pages,
@@ -310,17 +311,17 @@ def _mappings_step(state: Any, root: Path, cache_ok: bool) -> tuple[bool, bool, 
         return False, False, "Update the database first (step 8), then confirm a code for each test name. Trends draw only tests that have one."
     try:
         conn.row_factory = None
-        model = mappings.page_model(root, conn)
+        confirmed = normalize.load_map(root)
+        waiting = len([k for k in mappings.unmapped(conn) if k not in confirmed])
     except (UserError, OSError, sqlite3.Error):
         return False, False, "Could not read the test names yet; open Mappings to see why."
     finally:
         conn.close()
-    waiting = len(model["waiting"])
     if waiting:
         return False, False, f"{waiting} test name(s) waiting for a code. Trends draw only tests that have one."
-    if not model["confirmed"]:
+    if not confirmed:
         return True, True, "Optional: no test names waiting for a code."
-    return True, False, f"All test names have a code ({len(model['confirmed'])} confirmed)."
+    return True, False, f"All test names have a code ({len(confirmed)} confirmed)."
 
 
 def build_checklist(state: Any, cfg: MachineConfig) -> SetupSummary:
@@ -1635,6 +1636,11 @@ def run_refs_action(state: Any, cfg: MachineConfig, *, on_progress=None, cancel=
 
     Only the names go to RxNav, openFDA and NIH's DSLD. Each run is capped, so a long list needs several runs.
     """
+    if getattr(state, "mode", "real") == "fixtures":
+        raise UserError(
+            "Demo mode never calls outside services. "
+            "Start Diagnoser normally when you're ready to look up your own medication names."
+        )
     gates.check_encryption(state.ctx, cfg, what="Look up medication names")
     assert cfg.data_root is not None
     if cancel is not None and cancel.is_set():

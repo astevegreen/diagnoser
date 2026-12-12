@@ -5,8 +5,8 @@
 #
 # Not part of CI and never a required check (main's ruleset requires `test` only). Windows minutes count double, so it does
 # not run on every pull request: by hand, weekly, and when the guide, the packages, the commands it runs or this file change.
-# A new step in the guide needs a new step here. The exceptions are steps 7.7 to 7.9 (medications, issues and check-ins,
-# Genome): they need the page, the network or the Genome project, so `tests/test_first_run_chain.py` stands in for them.
+# A new step in the guide needs a new step here. The exceptions are steps 7.7 to 7.10 (mappings, medications, issues and
+# check-ins, Genome): they need the page, the network or the Genome project, so `tests/test_first_run_chain.py` stands in for them.
 name: Setup guide
 
 on:
