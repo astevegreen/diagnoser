@@ -22,7 +22,7 @@ The forms:
   `YYYY-MM` or `YYYY`, and its precision follows from the shape; left empty
   it is "unknown" for a start and today for a change or stop. A date after
   today is refused, pointing to planned dates (a start on the add form that
-  gives planned dates may be later: they count). A dose change
+  gives planned dates may be later, up to their first day). A dose change
   carries the whole new dose. A stop takes a reason, and "stopped because of
   a side effect" as a choice;
 - **confirm:** the current list, as ticked boxes; only ticked items that
@@ -112,9 +112,10 @@ def _text(form: dict, key: str, required: str | None = None) -> str | None:
     return v or None
 
 
-def _date(form: dict, key: str, empty: str, ahead: bool = False) -> tuple[str | None, str]:
+def _date(form: dict, key: str, empty: str, ahead: str | None = None) -> tuple[str | None, str]:
     """(date, precision) from a typed or picker date; `empty` is "unknown" or "today". A date surely after today is
-    refused (`regimen.AHEAD`) unless `ahead`: a start on the add form that gives planned dates, which then count."""
+    refused (`regimen.AHEAD`), except one surely no later than `ahead`: a start on the add form that gives planned
+    dates, up to their first day, from which they count."""
     raw = resolve_date_form(form, key)
     if not raw:
         return (None, "unknown") if empty == "unknown" else (date.today().isoformat(), "day")
@@ -125,7 +126,8 @@ def _date(form: dict, key: str, empty: str, ahead: bool = False) -> tuple[str | 
                 regimen.check_date(v, precision)
             except regimen.Skip:
                 raise UserError("the date isn't a real date") from None
-            if not ahead and regimen.after_today(v, precision, date.today().isoformat()):
+            later_ok = ahead is not None and regimen.bounds(v, precision)[1] <= ahead
+            if not later_ok and regimen.after_today(v, precision, date.today().isoformat()):
                 raise UserError(regimen.AHEAD)
             return v, precision
     raise UserError("type the date as YYYY-MM-DD, YYYY-MM or YYYY")
@@ -241,7 +243,7 @@ def _add_events(root: Path, profile: str, form: dict, source: str) -> tuple[list
     evs = [added]
     dose, ranges = _dose(form), _ranges(form)
     if resolve_date_form(form, "date") or any(v is not None for v in dose.values()) or ranges:
-        day, precision = _date(form, "date", "unknown", ahead=bool(ranges))
+        day, precision = _date(form, "date", "unknown", ahead=ranges[0]["from"] if ranges else None)
         if precision == "unknown" and ranges:
             day, precision = ranges[0]["from"], "day"
         reason = _text(form, "reason")

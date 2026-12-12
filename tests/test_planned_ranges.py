@@ -296,7 +296,8 @@ def test_adding_without_planned_dates_writes_no_plan(fx):
     ({"plan_from_1": "2027-01", "plan_to_1": "2027-02"}, "YYYY-MM-DD"),
     ({"plan_from_1": "2027-01-31", "plan_to_1": "2027-01-10"}, "ends before it starts"),
     ({"plan_from_1": "2027-01-10", "plan_to_1": "2027-01-31", "plan_from_2": "2027-01-20", "plan_to_2": "2027-02-10"}, "overlap"),
-    ({"plan_from_1": "2027-01-10", "plan_to_1": "2027-01-31", "date": "2027-03-01"}, "end before the item"),
+    ({"plan_from_1": "2026-01-10", "plan_to_1": "2026-01-31", "date": "2026-03-01"}, "end before the item"),
+    ({"plan_from_1": "2027-01-10", "plan_to_1": "2027-01-31", "date": "2027-03-01"}, "that date is after today"),
 ])
 def test_planned_dates_that_dont_fit_are_refused_and_nothing_is_written(fx, rows, reason):
     r = post(client(fx), {"action": "add", "name": "Exampleject", "item_kind": "rx"} | rows)
@@ -444,3 +445,32 @@ def test_a_stop_logged_for_a_later_day_before_the_refusal_counts_from_its_day(pf
         c.close()
     r = post(client(pfx), {"action": "confirm", "items": [OTHER]})
     assert "msg=med_confirmed" in r.headers["location"] and medications.load(pfx.data_root, P).confirmed[P]["items"] == [OTHER]
+
+
+def test_a_later_start_with_planned_dates_may_not_come_after_their_first_day(fx):
+    r = post(client(fx), {"action": "add", "name": "Exampleject", "item_kind": "rx", "date": day(6),
+                          "plan_from_1": day(4), "plan_to_1": day(9)})
+    assert r.status_code == 422 and regimen.AHEAD in r.text
+    assert events.read(fx.data_root, regimen.EVENT_KINDS, P) == []
+
+
+@pytest.mark.parametrize("dates", [{"date": day(2)}, {"date": day(-30), "stop_date": day(3)}])
+def test_confirming_a_proposal_dated_after_today_is_refused(fx, run, dates):
+    from conftest import confirm_settings
+
+    doc = "e" * 16
+    (fx.data_root / "verified" / P / f"{doc}.json").write_text(json.dumps(
+        {"doc_id": doc, "source_kind": "digital", "doc_type": "lab_report", "doc_date": "2025-05-01", "pages": 1, "lab_results": []}),
+        encoding="utf-8")
+    confirm_settings(fx)
+    run_rebuild(fx.ctx, fx.cfg)
+    code, _, err = run(fx.ctx, "regimen", "propose", P, "Examplezole", "--kind", "otc", "--start", "2025", "--doc", doc)
+    assert code == 0, err
+    run_rebuild(fx.ctx, fx.cfg)
+    db = sqlite3.connect(fx.ctx.cache_db)
+    [(key,)] = db.execute("SELECT key FROM reconciliation_items WHERE kind = 'proposed'").fetchall()
+    db.close()
+    r = post(client(fx), {"action": "reconcile_confirm", "key": key, "mode": "add", "name": "Examplezole", "item_kind": "otc"} | dates)
+    assert r.status_code == 422 and regimen.AHEAD in r.text
+    assert events.read(fx.data_root, regimen.EVENT_KINDS, P) == []
+    assert events.read(fx.data_root, ("reconciliation_answered",), P) == []
