@@ -63,9 +63,10 @@ DATA_FILE, PLANNING_DOC = "data file", "planning doc that should be export-ignor
 HEALTH, HEALTH_WORD = "health term", "one word of a health term"
 NAME_PART, RAW_NAME, BINARY = "part of a listed name", "raw file or folder name", "file that isn't text"
 SOFT = frozenset({HEALTH, HEALTH_WORD, NAME_PART, RAW_NAME})
-# Files the share may hold with NUL bytes that don't decode as text, by path. Empty: the repo ships none (`git ls-files --eol` shows
-# Files the share may hold that aren't text, by path. Empty: the repo ships none (`git ls-files --eol` shows
-# every tracked file as text). Add a path here only for a file the repo itself makes, never for an export.
+
+# Files the share may hold with NUL bytes that don't decode as text, by path. Empty: the repo ships none
+# (`git ls-files --eol` shows every tracked file as text). Add a path here only for a file the repo itself
+# makes, never for an export.
 SHIPPED_BINARIES: frozenset[str] = frozenset()
 # First bytes that make a file a data file whatever its name. A PDF is also found further into its first
 # 1024 bytes, as `pages.sniff` and PDF readers find it, when the file isn't text.
