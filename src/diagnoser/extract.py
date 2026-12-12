@@ -525,7 +525,50 @@ def estimate(pages: int) -> str:
     return f"about ${pages * low:.2f} to ${pages * high:.2f}"
 
 
-REJECTED_SKIP = "Gemini was paid once; its reply didn't fit; name the doc_id to send it again"
+PROBE_TEXT = "Synthetic probe page. Sample Laboratory. Test Panel. Example Analyte 1.0 unit (reference 0.5 - 1.5)."
+
+
+def probe_request() -> TranscribeRequest:
+    """One synthetic page, made in memory: nothing is read from a data root or a raw root."""
+    import hashlib
+
+    from diagnoser.pdflib import pymupdf
+
+    doc = pymupdf.open()
+    page = doc.new_page()
+    page.insert_text((72, 72), PROBE_TEXT, fontsize=11)
+    image = page.get_pixmap(dpi=100).tobytes("png")
+    doc.close()
+    return TranscribeRequest(
+        sha256=hashlib.sha256(image).hexdigest(), pages=(PageInput(1, image, PROBE_TEXT),), prompt_version=PROMPT_VERSION,
+    )
+
+
+def probe(transcriber: Transcriber) -> list[str]:
+    """Send one synthetic page with the real configuration; the lines to print. Nothing is cached or written.
+
+    Raises `GeminiError` when Gemini gave no answer at all (a timeout, the network, its own trouble)."""
+    model = getattr(transcriber, "model", None) or "unknown model"
+    note = ""
+    try:
+        transcriber.transcribe(probe_request())
+    except transcribe.GeminiError as exc:
+        if exc.code is None or exc.unavailable:
+            raise
+        return [f"rejected: {exc.code} ({exc.kind}); model {model}."]
+    except transcribe.RejectedReply:
+        note = " The reply did not fit the extraction contract, which a probe does not need."
+    used = (getattr(transcriber, "usage", None) or [{}])[-1]
+    lines = [f"accepted; model {model}.{note}",
+             f"Tokens: prompt {used.get('prompt', 0)}, output {used.get('output', 0)}, thinking {used.get('thinking', 0)}."]
+    if used.get("thinking"):
+        lines.append("The model thinks by default: thinking tokens are billed as output, so the per-page cost estimate may be low.")
+    else:
+        lines.append("No thinking tokens were reported.")
+    return lines
+
+
+REJECTED_SKIP ="Gemini was paid once; its reply didn't fit; name the doc_id to send it again"
 
 
 class Batch:

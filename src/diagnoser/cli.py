@@ -224,6 +224,13 @@ def make_transcriber():
 def cmd_extract(ctx: Context, args, out: _Out) -> int:
     from diagnoser import extract
 
+    if args.probe:  # one synthetic page: no data root, no documents
+        if args.dry_run or args.all or args.doc_ids or args.text_as_note or args.yes:
+            raise UserError("--probe stands alone: it sends one synthetic page, so it can't go with --dry-run, --all, --yes, --text-as-note or doc_ids")
+        lines = extract.probe(make_transcriber())
+        for line in lines:
+            out(line)
+        return EXIT_FAIL if lines[0].startswith("rejected") else EXIT_OK
     cfg = _real_data_gate(ctx, "extract", out)
     if not args.doc_ids and not args.all:
         raise UserError("name the documents (`extract <doc_id> ...`) or extract every pending one (`extract --all`)")
@@ -641,6 +648,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--all", action="store_true", help="every inventoried document not yet staged or verified")
     p.add_argument("--text-as-note", action="store_true", help="stage Markdown and plain-text files locally as scrubbed notes, without calling Gemini")
     p.add_argument("--dry-run", action="store_true", help="count the documents and pages a run would send to Gemini, with an estimate of the cost; sends nothing")
+    p.add_argument("--probe", action="store_true",
+                   help="send one synthetic page with the real settings and say whether Gemini accepts it, with the tokens used; run this first")
     p.add_argument("--yes", action="store_true",
                    help="go ahead with a run over this machine's page ceiling (machine.toml [extract] page_ceiling, default 50)")
 

@@ -175,7 +175,7 @@ These are guardrails against accidents, not a security boundary.
 
    `uv run diagnoser shortcut` puts an icon for this on the desktop.
 
-4. Transcribe **one** document first, by the `doc_id` the Inventory page shows. This is the step that sends pages to Google and costs money:
+4. Transcribe **one** document first, by the `doc_id` the Inventory page shows. This is the step that sends pages to Google and costs money. Run `uv run diagnoser extract --probe` before it: it sends one synthetic page and says whether Gemini accepts your key and model, and how many tokens it used.
 
    ```powershell
    uv run diagnoser extract <doc_id>
