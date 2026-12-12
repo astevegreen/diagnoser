@@ -65,7 +65,8 @@ DATA_FILE, PLANNING_DOC = "data file", "planning doc that should be export-ignor
 GIT_NAME, GIT_EMAIL, GIT_OWNER = "git user name", "git email", "git origin owner"
 HEALTH, HEALTH_WORD ="health term", "one word of a health term"
 NAME_PART, RAW_NAME, BINARY = "part of a listed name", "raw file or folder name", "file that isn't text"
-SOFT = frozenset({HEALTH, HEALTH_WORD, NAME_PART, RAW_NAME})
+SHORT_GIT_NAME = "short git user name"
+SOFT = frozenset({HEALTH, HEALTH_WORD, NAME_PART, RAW_NAME, SHORT_GIT_NAME})
 
 # Files the share may hold with NUL bytes that don't decode as text, by path. Empty: the repo ships none
 # (`git ls-files --eol` shows every tracked file as text). Add a path here only for a file the repo itself
@@ -256,16 +257,27 @@ def _setting(repo: Path, key: str) -> str:
 
 
 def _origin_owner(url: str) -> str:
-    """The owner in a remote URL (`https://host/owner/repo.git`, `git@host:owner/repo.git`); "" for a local path."""
-    if "://" not in url and "@" not in url:
+    """The owner in a remote URL (`https://host/owner/repo.git`, `user@host:owner/repo.git`, `alias:owner/repo`):
+    the segment before the repo's. "" for a local path, a `file:` URL, or a URL with no owner segment."""
+    url = url.strip()
+    if url.lower().startswith("file:"):
         return ""
-    parts = [p for p in re.split(r"[/:]", url.strip()) if p]
-    return parts[-2] if len(parts) >= 3 and not url.lower().startswith("file:") else ""
+    if "://" in url:
+        path = url.split("://", 1)[1].partition("/")[2]
+    else:
+        host, colon, path = url.partition(":")
+        if not colon or "/" in host or len(host.rsplit("@", 1)[-1]) < 2:  # no host, or a drive letter
+            return ""
+    parts = [p for p in path.split("/") if p]
+    return parts[-2] if len(parts) >= 2 else ""
 
 
 def _git_identity(repo: Path) -> list[tuple[str, str]]:
     """The git user name and email and the owner of `origin`: who the owner is, as git knows it."""
-    return [(GIT_NAME, _setting(repo, "user.name")), (GIT_EMAIL, _setting(repo, "user.email")),
+    name = _setting(repo, "user.name")
+    # A name of one token shorter than MIN_PART ("Al") would match ordinary words: for review, not a hard fail.
+    short = len(re.findall(r"[^\W_]+", name)) == 1 and len(name) < MIN_PART
+    return [(SHORT_GIT_NAME if short else GIT_NAME, name), (GIT_EMAIL, _setting(repo, "user.email")),
             (GIT_OWNER, _origin_owner(_setting(repo, "remote.origin.url")))]
 
 

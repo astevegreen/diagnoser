@@ -606,6 +606,7 @@ A live SQLite file in a synced folder risks torn writes and conflict copies. So 
     - the values in `.local/machine.toml`;
     - the Windows user name and home path;
     - the machine names;
+    - the git user name, the git email and the `origin` owner;
     - data files;
     - any export-ignored file in the archive.
   - **For review:** health terms from the owner's own database (issue titles, condition labels, regimen items, allergens, and the labels of suspected and ruled-out conditions: `hypotheses.label`, `exclusions.match_label`).
