@@ -256,39 +256,37 @@ def _split_lines(text: str) -> list[str]:
     return text[:-1].split("\n") if text.endswith("\n") else text.split("\n")
 
 
-def _records(lines: list[str], delim: str) -> Iterator[tuple[int, int, list[str]]]:
+def _records(lines: list[str], delim: str, offset: int = 0) -> Iterator[tuple[int, int, list[str]]]:
     """`(first line, last line, raw cells)` of each CSV record, 1-based; a quoted cell may run over several lines."""
     reader = csv.reader((ln + "\n" for ln in lines), delimiter=delim)
     done = 0
     try:
         for cells in reader:
-            yield done + 1, reader.line_num, cells
+            yield offset + done + 1, offset + reader.line_num, cells
             done = reader.line_num
     except csv.Error:
-        raise UserError(f"line {done + 1} has a quoted cell that can't be read") from None
-
-
-def _is_blank(first: int, last: int, cells: list[str]) -> bool:
-    return first == last and (not cells or (len(cells) == 1 and not cells[0].strip()))
+        raise UserError(f"line {offset + done + 1} has a quoted cell that can't be read") from None
 
 
 def _data_records(
     lines: list[str], delim: str, after: int, until: int
 ) -> Iterator[tuple[int, int, list[str]]]:
-    """Non-blank stripped records that start after line `after` and no later than line `until`."""
-    for first, last, cells in _records(lines, delim):
-        if first > until:
-            return
-        if first > after and not _is_blank(first, last, cells):
-            yield first, last, [c.strip() for c in cells]
+    """Non-blank stripped records of lines `after`+1 to `until`; the lines outside that span are never parsed."""
+    for first, last, cells in _records(lines[after:until], delim, after):
+        if first == last and all(not c.strip() for c in cells):
+            continue
+        yield first, last, [c.strip() for c in cells]
 
 
 def _find_header(lines: list[str], delim: str, required: tuple[str, ...]) -> tuple[int, list[str]] | None:
-    """Last line number (1-based) and stripped cells of the first record starting in lines[:20] holding every required column."""
+    """1-based line number and stripped header cells for the first line in lines[:20] holding every required column."""
     want = set(required)
-    for first, last, cells in _data_records(lines, delim, 0, HEADER_SCAN_LINES):
+    for idx, line in enumerate(lines[:HEADER_SCAN_LINES], 1):
+        if not line.strip():
+            continue
+        cells = [c.strip() for c in next(csv.reader([line], delimiter=delim))]
         if want.issubset(cells):
-            return last, cells
+            return idx, cells
     return None
 
 
@@ -491,13 +489,13 @@ def header_for_file(path: Path, scrub: Scrubber) -> list[str] | None:
         text, _ = _decode_file(path, "auto")
     except (OSError, UserError):
         return None
-    lines = _split_lines(text)
+    lines = _split_lines(text)[:30]
     delims = ("\t", ",") if path.suffix.lower() == ".tsv" else (",", "\t")
     for delim in delims:
-        try:
-            parsed = [cells for _, _, cells in _data_records(lines, delim, 0, 30)]
-        except UserError:
-            continue
+        parsed = [
+            [c.strip() for c in next(csv.reader([ln], delimiter=delim))]
+            for ln in lines if ln.strip()
+        ]
         for i, cells in enumerate(parsed[:HEADER_SCAN_LINES]):
             if _is_header_candidate(cells, parsed[i + 1 : i + 3], scrub):
                 return [scrub(c) for c in cells]

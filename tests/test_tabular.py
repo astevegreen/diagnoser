@@ -314,5 +314,24 @@ def test_an_unterminated_quote_is_still_refused(fx, tmp_path):
         'Alpha,5.4,%,"4.0-5.6,,2025-03-14\nBeta,1,x,,,2025-03-14\n',
         encoding="utf-8",
     )
-    with pytest.raises(UserError, match="cell"):
+    with pytest.raises(UserError, match=r"line 2 has 4 cell\(s\), expected 6"):
         sources.parse_labs_file(p, tbl)
+
+
+def test_a_tabs_only_line_is_blank_and_a_banner_quote_does_not_hide_the_header(fx, tmp_path):
+    sources.propose(fx.data_root, "pa", "synlab", LAB_SPEC, "desktop")
+    sources.confirm_proposal(fx.data_root, "pa", "synlab", "confirm", "desktop")
+    tbl = sources.load_profile_tables(fx.data_root, "pa", layout="labs")[0]
+    p = tmp_path / "tabs.tsv"
+    p.write_text(
+        'Banner with a stray " quote\n'
+        "Test Name\tResult\tUnits\tRef Range\tFlag\tCollected\n"
+        "Alpha\t5.4\t%\t4.0-5.6\t\t2025-03-14\n"
+        "\t\t\t\t\t\n"
+        "Gamma\t7\tmmol/L\t\t\t2025-03-14\n"
+        "footer text\n",
+        encoding="utf-8",
+    )
+    tbl = sources.SourceTable(**{**tbl.__dict__, "spec": {**tbl.spec, "footer_lines": 1}}) if hasattr(tbl, "__dict__") else tbl
+    rows = sources.parse_labs_file(p, tbl)[0]
+    assert [(r["analyte_raw"], r["line"]) for r in rows] == [("Alpha", 3), ("Gamma", 5)]
