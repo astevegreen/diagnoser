@@ -10,7 +10,6 @@ import hashlib
 import json
 import subprocess
 import sys
-import tempfile
 from pathlib import Path
 
 from diagnoser.fixtures import build_fixtures
@@ -31,14 +30,14 @@ def describe(fx) -> dict:
     return {"locked": locked, "files": files}
 
 
-if __name__ == "__main__":  # a fresh process: build the fixtures once and print what they hold (ASCII, as JSON)
-    print(json.dumps(describe(build_fixtures(Path(tempfile.mkdtemp())))))
+if __name__ == "__main__":  # a fresh process: build the fixtures in the folder given, and print what they hold (ASCII, as JSON)
+    print(json.dumps(describe(build_fixtures(Path(sys.argv[1])))))
 
 
-def test_fixtures_built_in_another_process_are_byte_identical(fx):
+def test_fixtures_built_in_another_process_are_byte_identical(fx, tmp_path):
     here = describe(fx)
     assert len(here["files"]) > 15 and here["locked"] == 1  # the check covers the PDFs, zips and scans
     assert any(name.endswith(".zip") for name in here["files"]) and any(name.endswith(".pdf") for name in here["files"])
-    done = subprocess.run([sys.executable, "-I", __file__], capture_output=True, text=True, timeout=120)
+    done = subprocess.run([sys.executable, "-I", __file__, str(tmp_path / "other")], capture_output=True, text=True, timeout=120)
     assert done.returncode == 0, done.stderr
     assert json.loads(done.stdout.strip().splitlines()[-1]) == here

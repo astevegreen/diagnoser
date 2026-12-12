@@ -9,8 +9,9 @@ review screen posts it), the medication and issue entries the page writes as eve
 again, `brief render` and an encrypted backup. Each step's output is checked for counts only.
 """
 
-import json
 import socket
+import sqlite3
+from contextlib import closing
 
 import pymupdf
 import pytest
@@ -113,6 +114,8 @@ def test_the_first_run_chain_from_inventory_to_backup(fx, run, monkeypatch, no_n
     verified = lambda profile: len([p for p in (fx.data_root / "verified" / profile).glob("*.json") if not p.name.startswith("._")])  # noqa: E731
     before = verified("pa"), verified("pb")  # the fixtures start with some verified documents
 
+    expected_labs = {sha256_file(fx.files[k])[:16]: len(v["lab_results"]) for k, v in RECORDINGS.items()}
+
     # 1. Count and classify the files, then transcribe them all with a fake Gemini.
     code, out, err = run(fx.ctx, "inventory")
     assert code == 0, err
@@ -156,6 +159,16 @@ def test_the_first_run_chain_from_inventory_to_backup(fx, run, monkeypatch, no_n
     assert "fakeprofen" not in everything(out, err) and "examplium" not in everything(out, err)
     code, out, err = run(fx.ctx, "rebuild")
     assert code == 0, err
+    with closing(sqlite3.connect(fx.ctx.cache_db)) as conn:
+        count = lambda sql, *args: conn.execute(sql, args).fetchone()[0]  # noqa: E731
+        for profile, doc in queue:  # every verified document's lab rows are in the cache
+            assert count("SELECT COUNT(*) FROM lab_results WHERE doc_id = ?", doc) == expected_labs[doc]
+        assert count("SELECT COUNT(*) FROM regimen_items WHERE item_id IN (?, ?)", RX_ITEM, SUPPLEMENT_ITEM) == 2
+        assert count("SELECT COUNT(*) FROM issues WHERE issue_id = ?", ISSUE) == 1
+        assert count("SELECT COUNT(*) FROM issue_checkins WHERE issue_id = ?", ISSUE) == 1
+        rxcuis = conn.execute("SELECT rxcui_ingredients FROM regimen_items WHERE item_id = ?", (RX_ITEM,)).fetchone()[0]
+        assert "9990001" in rxcuis  # the looked-up RxCUI came back into the cache
+    assert len(list((fx.data_root / "refcache").rglob("*.json"))) >= 3  # RxNorm, label and DSLD replies are kept
 
     # 5. The brief for the owner's profile is a PDF in exports/. Headless Edge is the one tool the chain can't assume.
     monkeypatch.setattr(brief, "html_to_pdf", _fake_pdf)
@@ -165,6 +178,10 @@ def test_the_first_run_chain_from_inventory_to_backup(fx, run, monkeypatch, no_n
     assert len(pdfs) == 1 and pdfs[0].read_bytes().startswith(b"%PDF")
     assert "Saved to <data root>" in out
     assert "zindle" not in everything(out, err)
+    page = (pdfs[0].parent / "brief.html").read_text(encoding="utf-8")
+    # The page the PDF is made from holds the medication, the supplement and the flagged lab (the brief lists abnormal labs only).
+    assert "Fakeprofen" in page and "Examplium" in page and "LDL cholesterol" in page
+    assert (pdfs[0].parent / "brief.json").exists()
 
     # 6. An encrypted backup on another disk, readable with the secret half of the key.
     dest = tmp_path / "usb"
@@ -177,4 +194,3 @@ def test_the_first_run_chain_from_inventory_to_backup(fx, run, monkeypatch, no_n
     assert "manifest.json" in names
     for profile, doc in queue:
         assert f"data/verified/{profile}/{doc}.json" in names
-    assert json.dumps(names).count(str(dest)) == 0

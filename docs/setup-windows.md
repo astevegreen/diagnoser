@@ -190,7 +190,7 @@ These are guardrails against accidents, not a security boundary.
    uv run diagnoser rebuild
    ```
 
-7. Medications. On **Medications** (under Health in the sidebar), add each medicine and supplement under **Add an item**: its name, and when it started and the dose if you know them. **Past medications** keeps what you have stopped, with its dates. Then press **Confirm current list**: that says the list is right as of today, and the page asks again after 30 days. Run `rebuild` again, then look up the names. This sends only the names of drugs, supplements and their ingredients, as step 3 says:
+7. Medications. On **Medications** (under Health in the sidebar), add each medicine and supplement under **Add an item**: its name, and when it started and the dose if you know them. **Past medications** keeps what you have stopped, with its dates. Then press **Confirm current list**: that says the list is right as of today, and the page asks again after 30 days. Run `rebuild` again, then look up the names. This sends only the names of drugs, supplements and their ingredients, as section 3 says:
 
    ```powershell
    uv run diagnoser import --refs
