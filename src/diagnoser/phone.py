@@ -59,8 +59,9 @@ matched as they were sent and scrubbed only when queued.
 
 A medication change or list whose names all match is checked against the log
 first, the responses taken in the order they were sent: one the replay would
-skip (a stop of something never started, a start of something already taken) is
-queued too, so the owner sees it. A change for an item that went on the log
+skip (a stop of something never started, a start of something already taken),
+or a start, dose change or stop dated after today, is queued too, so the owner
+sees it. A change for an item that went on the log
 after the phone sent it is timed just after the item, or the replay would never
 take it; its `date` still holds the real day.
 

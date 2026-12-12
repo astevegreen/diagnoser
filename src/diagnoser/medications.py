@@ -20,7 +20,9 @@ The forms:
   started again (`Log.state`);
 - **start, change dose, stop:** per item. A date is typed as `YYYY-MM-DD`,
   `YYYY-MM` or `YYYY`, and its precision follows from the shape; left empty
-  it is "unknown" for a start and today for a change or stop. A dose change
+  it is "unknown" for a start and today for a change or stop. A date after
+  today is refused, pointing to planned dates (a start on the add form that
+  gives planned dates may be later: they count). A dose change
   carries the whole new dose. A stop takes a reason, and "stopped because of
   a side effect" as a choice;
 - **confirm:** the current list, as ticked boxes; only ticked items that
@@ -110,8 +112,9 @@ def _text(form: dict, key: str, required: str | None = None) -> str | None:
     return v or None
 
 
-def _date(form: dict, key: str, empty: str) -> tuple[str | None, str]:
-    """(date, precision) from a typed or picker date; `empty` is "unknown" or "today"."""
+def _date(form: dict, key: str, empty: str, ahead: bool = False) -> tuple[str | None, str]:
+    """(date, precision) from a typed or picker date; `empty` is "unknown" or "today". A date surely after today is
+    refused (`regimen.AHEAD`) unless `ahead`: a start on the add form that gives planned dates, which then count."""
     raw = resolve_date_form(form, key)
     if not raw:
         return (None, "unknown") if empty == "unknown" else (date.today().isoformat(), "day")
@@ -122,6 +125,8 @@ def _date(form: dict, key: str, empty: str) -> tuple[str | None, str]:
                 regimen.check_date(v, precision)
             except regimen.Skip:
                 raise UserError("the date isn't a real date") from None
+            if not ahead and regimen.after_today(v, precision, date.today().isoformat()):
+                raise UserError(regimen.AHEAD)
             return v, precision
     raise UserError("type the date as YYYY-MM-DD, YYYY-MM or YYYY")
 
@@ -236,7 +241,7 @@ def _add_events(root: Path, profile: str, form: dict, source: str) -> tuple[list
     evs = [added]
     dose, ranges = _dose(form), _ranges(form)
     if resolve_date_form(form, "date") or any(v is not None for v in dose.values()) or ranges:
-        day, precision = _date(form, "date", "unknown")
+        day, precision = _date(form, "date", "unknown", ahead=bool(ranges))
         if precision == "unknown" and ranges:
             day, precision = ranges[0]["from"], "day"
         reason = _text(form, "reason")
@@ -470,8 +475,9 @@ def page_model(root: Path, profile: str, today: str | None = None, cache_db: Pat
     log = load(root, profile)
     today = today or date.today().isoformat()
     items = {k: v for k, v in log.items.items() if v["profile"] == profile}
-    by_name = sorted(log.open, key=lambda k: (items.get(k, {}).get("name_entered", "").casefold(), k))
-    states = {k: log.state(k, today) for k in by_name if k in items}
+    # open courses, and one stopped from a day after today (logged before such a date was refused): `Log.state`
+    by_name = sorted((k for k in items if k in log.open or log.state(k, today)[0]), key=lambda k: (items[k]["name_entered"].casefold(), k))
+    states = {k: log.state(k, today) for k in by_name}
     current, planned, ended = [], [], {}
     for item_id, (state, piece) in states.items():
         plan = _plan(log, item_id)
@@ -479,7 +485,7 @@ def page_model(root: Path, profile: str, today: str | None = None, cache_db: Pat
             current.append({"item": items[item_id], "since": _when(piece["start_date"], piece["start_precision"]), "dose": _dose_text(piece),
                             "until": regimen.planned_last_day(piece), "plan": plan})
         elif state == "planned":
-            planned.append({"item": items[item_id], "next": piece and piece["start_date"], "dose": _dose_text(piece or log.open[item_id]),
+            planned.append({"item": items[item_id], "next": piece and piece["start_date"], "dose": _dose_text(piece or log.open.get(item_id) or {}),
                             "plan": plan})
         else:
             ended[item_id] = {"last": plan[-1]["last"], "plan": plan}
@@ -498,7 +504,7 @@ def page_model(root: Path, profile: str, today: str | None = None, cache_db: Pat
         })
     with_periods = {p["item_id"] for p in log.periods}
     not_started = sorted((v for k, v in items.items() if k not in with_periods), key=lambda v: v["name_entered"].casefold())
-    stopped = sorted((v for k, v in items.items() if k in with_periods and (k not in log.open or k in ended)),
+    stopped = sorted((v for k, v in items.items() if k in with_periods and (k not in states or k in ended)),
                      key=lambda v: v["name_entered"].casefold())
     confirmed = log.confirmed.get(profile)
     age = (date.fromisoformat(today) - date.fromisoformat(confirmed["date"])).days if confirmed else None

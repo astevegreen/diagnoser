@@ -15,7 +15,11 @@ The log is made of events, typed by the owner on the page (never in the CLI,
 Dates carry a precision (`day`, `month`, `year` or `unknown`): "started in
 2019" is stored as `2019` with precision `year`, never as a made-up day. A
 stop date is the first day the item was no longer taken, so a dose change on D
-closes the old period on D and opens the new one on D.
+closes the old period on D and opens the new one on D. The page and the
+phone refuse a start, dose change or stop dated surely after today (`AHEAD`):
+what is ahead goes in planned dates. Of one logged before they did, a stop
+counts from its day and an open course counts as now whatever its start
+(`current`, `Log.state`), as `context` reads them.
 
 The event kinds, each under `events/<profile>/`:
 
@@ -76,8 +80,9 @@ Query helpers, because SQLite views can't take parameters:
 
 - `regimen_on(conn, profile, date)`: the periods that may have been active
   on a day, each marked `certain` or not by the dates' precision.
-- `current(period, today)`: whether a period counts as current: an open one,
-  or a planned piece that may be active today.
+- `current(period, today)`: whether a period counts as current: an open one
+  (or one whose stop is surely after today), or a planned piece that may be
+  active today.
 - `regimen_near(conn, profile, onset, flares)`: everything active, started,
   stopped or changed in the 12 months before an onset date and around each
   flare. M2b's `issues` table doesn't exist yet, so this takes the onset date
@@ -217,6 +222,15 @@ def bounds(value: str | None, precision: str) -> tuple[str, str]:
     return value, value
 
 
+def after_today(value: str | None, precision: str, today: str) -> bool:
+    """Whether a logged date surely falls after `today`: its earliest day is later. The page and the phone import
+    refuse such a start, dose change or stop (`AHEAD`); planned dates say what is ahead."""
+    return bounds(value, precision)[0] > today
+
+
+AHEAD = "that date is after today; log it on the day, or use Planned dates for the days ahead"
+
+
 def next_day(day: str) -> str:
     """The day after a `YYYY-MM-DD` day."""
     return (Date.fromisoformat(day) + timedelta(days=1)).isoformat()
@@ -353,22 +367,30 @@ class Log:
         return [piece for p in self.periods for piece in _cut(p, self.plans.get(p.get("course"), ()))]
 
     def state(self, item_id: str, today: str) -> tuple[str | None, dict | None]:
-        """How an item stands on `today` (`YYYY-MM-DD`):
+        """How an item stands on `today` (`YYYY-MM-DD`), as `current` counts its course's periods or planned pieces:
 
-        - ("current", the period or planned piece taken today): an open course without a plan, or one with a
-          range that may hold today;
-        - ("planned", the next planned piece, or None): an open course whose plan has no range today but a later one;
+        - ("current", the period or planned piece taken today): an open course without a plan, or a piece or
+          period that `current` counts today;
+        - ("planned", the next period or planned piece, or None): a course with nothing taken today but more later;
         - ("ended", None): an open course whose plan has ended, so it counts as stopped;
-        - (None, None): no open course (never started, or stopped)."""
+        - (None, None): no course (never started, or stopped).
+
+        The course is the open one, or else the last one when its stop surely falls after today: the page and the
+        phone refuse a date after today, but a stop logged before they did counts from its day, as `context` reads
+        it. So does a start: an open course counts as now whatever its start (`context`: "an open period dated
+        ahead is active")."""
         period = self.open.get(item_id)
         if period is None:
-            return None, None
+            period = next((p for p in reversed(self.periods) if p["item_id"] == item_id), None)
+            if period is None or not after_today(period["stop_date"], period["stop_precision"], today):
+                return None, None
         plan = self.plans.get(period.get("course"), ())
-        if not plan:
+        if not plan and period["stop_precision"] is None:
             return "current", period
-        if today >= next_day(plan[-1][1]):
-            return "ended", None
-        pieces = [x for p in self.periods if p["item_id"] == item_id and p.get("course") == period.get("course") for x in _cut(p, plan)]
+        if plan and today >= next_day(plan[-1][1]):
+            return ("ended", None) if period["stop_precision"] is None else (None, None)  # a stopped course's plan ended first
+        course = [p for p in self.periods if p["item_id"] == item_id and p.get("course") == period.get("course")]
+        pieces = [x for p in course for x in _cut(p, plan)] if plan else course
         now = [x for x in pieces if current(x, today)]
         if now:
             return "current", now[-1]
@@ -591,11 +613,14 @@ def _may_overlap(p: dict, first: str, last: str) -> bool:
 
 def current(p: dict, today: str) -> bool:
     """Whether a period counts as current on `today`: an open one, or a piece of a planned course that may be active
-    today (one the plan ended, or that starts later, isn't). A cache row or a `Log.effective()` piece."""
-    if not p.get("planned_ranges"):
-        return p["stop_precision"] is None
+    today (one the plan ended, or that starts later, isn't). A cache row or a `Log.effective()` piece.
+
+    A logged stop counts from its earliest day, so one surely after today (logged before the page and the phone
+    refused such a date) leaves the period current until then, as `context` reads it ("active")."""
     start = bounds(p["start_date"], p["start_precision"])
     stop = bounds(p["stop_date"], p["stop_precision"]) if p["stop_precision"] else None
+    if not p.get("planned_ranges"):
+        return stop is None or start[0] <= today < stop[0]
     return start[0] <= today and (stop is None or stop[1] > today)
 
 

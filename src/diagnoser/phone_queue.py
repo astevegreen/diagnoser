@@ -50,7 +50,7 @@ and a name before it is saved as an alias, pass `Scrubber.survivors`.
 from __future__ import annotations
 
 import math
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from pathlib import Path
 
 from diagnoser import events, medications, phone, regimen
@@ -121,7 +121,12 @@ def _fits(root: Path, profile: str, batch: list[dict], machine: str) -> None:
     """Raise UserError when the batch, placed where rebuild will order it, would make the replay skip an entry.
 
     Rebuild orders by (ts, day, machine, seq): each new event goes at the end of this machine's file for its
-    day, so it sorts after every line already there with the same time; the sort is stable for the batch's own order."""
+    day, so it sorts after every line already there with the same time; the sort is stable for the batch's own order.
+    A start, dose change or stop dated after today is refused, as the Medications page refuses one (`regimen.AHEAD`):
+    import queues it, and it can be mapped from its day on."""
+    today = date.today().isoformat()
+    if any(ev.get("kind") in phone.CHANGES.values() and regimen.after_today(ev.get("date"), str(ev.get("precision")), today) for ev in batch):
+        raise UserError("that phone entry is dated after today; map it from that day on, or dismiss it and use Planned dates on the Medications page")
     existing = events.read_keyed(root, regimen.EVENT_KINDS, profile)
     before = regimen.replay([(who, ev) for _k, who, ev in existing]).skipped
     added = [((str(ev.get("ts", "")), str(ev.get("ts", ""))[:10], machine, math.inf, profile), profile, ev) for ev in batch]
