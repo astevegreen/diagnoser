@@ -218,3 +218,33 @@ def test_usage_counts_only_numbers_and_follows_the_unit_table():
     assert mappings.usage([(None, "", None, True)], ratio)["wont_convert"] == []
     ldh = "2532-0"  # no unit table entry: no row converts
     assert mappings.usage([(None, "U/L", None, True)], ldh)["wont_convert"] == [f"1 row in U/L won't convert under {ldh}"]
+
+
+def test_a_failure_reading_the_cache_after_the_save_still_reports_it_saved(mixed, monkeypatch):
+    real, calls = mappings.page_model, []
+
+    def flaky(root, conn):
+        calls.append(1)
+        if len(calls) > 1:  # the build after the save, for the warning
+            raise OSError("synthetic read failure")
+        return real(root, conn)
+
+    monkeypatch.setattr(mappings, "page_model", flaky)
+    r = _client(mixed).post("/mappings", data={"key": "ferritin", "loinc": FERRITIN, "action": "confirm"}, headers=POST)
+    assert r.status_code == 303 and r.headers["location"] == "/mappings?msg=mapped"
+    assert len(calls) == 2
+    assert normalize.load_map(mixed.data_root)["ferritin"] == FERRITIN
+
+
+def test_markup_in_a_unit_or_specimen_is_escaped(mfx):
+    doc = {"doc_id": DOC2, "source_kind": "digital", "doc_type": "lab_report", "doc_date": "2025-06-01", "pages": 1,
+           "lab_results": [{"page": 1, "collected_at": "2025-06-01", "analyte_raw": "Ferritin", "value_raw": "90", "value_num": 90.0,
+                            "unit_raw": "<b>u</b>", "specimen": "<b>s</b>"}]}
+    (mfx.data_root / "verified" / "pa" / f"{DOC2}.json").write_text(json.dumps(doc), encoding="utf-8")
+    run_rebuild(mfx.ctx, mfx.cfg)
+    mapped = _client(mfx).post("/mappings", data={"key": "ferritin", "loinc": FERRITIN, "action": "confirm"}, headers=POST)
+    assert mapped.headers["location"] == "/mappings?msg=mapped_warn#confirmed"
+    page = _client(mfx).get("/mappings").text
+    assert "<b>u</b>" not in page and "<b>s</b>" not in page
+    assert "&lt;b&gt;u&lt;/b&gt; (1)" in page and "Specimen: &lt;b&gt;s&lt;/b&gt; (1)" in page
+    assert f"1 row in &lt;b&gt;u&lt;/b&gt; won&#39;t convert under {FERRITIN}" in page

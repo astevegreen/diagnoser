@@ -1559,10 +1559,13 @@ def create_app(state: ServeState) -> FastAPI:
         try:
             if action == "confirm":
                 mappings.confirm(cfg.data_root, key, code, mappings.listed(_mappings_model(cfg)))
-                # A warning only: the entry is saved either way, and the page names the rows.
-                if mappings.warnings(_mappings_model(cfg), key):
-                    return RedirectResponse("/mappings?msg=mapped_warn#confirmed", status_code=303)
-                return RedirectResponse("/mappings?msg=mapped", status_code=303)
+                # A warning only: the entry is saved either way, and the page names the rows. A failure to read
+                # the cache here mustn't report the saved entry as not saved.
+                try:
+                    warned = bool(mappings.warnings(_mappings_model(cfg), key))
+                except (UserError, OSError, sqlite3.Error):
+                    warned = False
+                return RedirectResponse("/mappings?msg=mapped_warn#confirmed" if warned else "/mappings?msg=mapped", status_code=303)
             if action == "reject":
                 done = mappings.reject(cfg.data_root, key, cfg.machine_id)
                 return RedirectResponse(f"/mappings?msg={'rejected' if done else 'unchanged'}", status_code=303)
