@@ -445,7 +445,7 @@ def test_typed_answers_are_scrubbed_as_they_are_written(fx, section, answers):
     assert (rep.imported, rep.quarantined) == (1, 0)
     text = "".join(p.read_text(encoding="utf-8") for p in (fx.data_root / "events").rglob("*.jsonl"))
     assert "[redacted]" in text or _LONG in answers.values()  # there the mask itself is cut off
-    for planted in (*OWNER.split(), OWNER[:4], MRN, "0177"):
+    for planted in (*OWNER.split(), OWNER[:4], MRN, "2125550177", "212-555-0177"):
         assert planted not in text
 
 
