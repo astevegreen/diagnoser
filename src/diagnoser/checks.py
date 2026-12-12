@@ -16,10 +16,17 @@ transcriber returned:
   negated phrase ("Detected" in "Not Detected").
 - **reference bound:** a value that is one of the row's reference-range
   bounds, not its result, is `value_is_ref_bound`.
+- **unit:** a transcribed unit that the test's row doesn't print is
+  `unit_not_on_row` (mg/L read as mg/dL). Units match whatever their case,
+  µ, μ or u, spacing and brackets, and as synonyms where the unit table
+  converts them alike (U/L and IU/L, K/uL and x10^3/uL). A row that prints no
+  unit (a cumulative table with the unit in its header) raises nothing.
 - **flags against ranges:** the value is compared with the bounds;
   `flag_disagrees` when a printed flag says otherwise, `out_of_range` when
   there is no printed flag but the value falls outside (a trigger for review,
   not a judgement). A printed H on a value equal to a strict `<` bound agrees.
+  A value whose unit differs from the one printed in its range isn't compared
+  (the bounds are in another scale): `unit_differs_from_range` says so.
 
 A check names the row by table, index, page and kind, never by value, so
 check lists can be printed as counts and shown on the page.
@@ -30,6 +37,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
+from diagnoser.normalize import UNITS, unit_key
 from diagnoser.ocr import Word
 
 # A number as labs print it: "250,000" and "1,234.5" group thousands; "0,98" and "0,125" have a decimal comma; ".62" is 0.62.
@@ -149,9 +157,53 @@ def range_unit(text: str | None) -> str | None:
     return m.group(len(m.groups())) if m else None
 
 
-def _unit_key(u: str | None) -> str:
-    s = re.sub(r"\s+", "", u or "").casefold().replace("μ", "u").replace("µ", "u")
-    return "%" if s.startswith("%") else s
+def _unit_canon(u: str | None) -> str:
+    """One spelling per unit: case, µ/μ/u, mcg/ug, spaces and brackets dropped; `Units/L` is `u/l`, `seconds` is `sec`."""
+    s = re.sub(r"[()\[\]{}]", "", unit_key(u)).strip(_PUNCT)
+    if s.startswith("%"):
+        return "%"  # "% of total Hgb"
+    s = re.sub(r"^units?(?=/|$)", "u", s)
+    return {"s": "sec", "secs": "sec", "second": "sec", "seconds": "sec"}.get(s, s)
+
+
+# Each unit-table entry's factors under the one spelling: two units the table converts alike are one unit.
+_FACTORS = [{_unit_canon(k): f for k, f in factors.items()} for _, factors in UNITS.values()]
+
+
+def same_unit(a: str | None, b: str | None) -> bool:
+    """`mg/dL` and `MG/DL`, `uIU/mL` and `µIU/mL`, or two units every unit-table entry holding both converts alike."""
+    ka, kb = _unit_canon(a), _unit_canon(b)
+    if not ka or not kb:
+        return False
+    if ka == kb:
+        return True
+    shared = [t for t in _FACTORS if ka in t and kb in t]
+    return bool(shared) and all(t[ka] == t[kb] for t in shared)
+
+
+_UNIT_WORD = re.compile(_UNIT, re.IGNORECASE)
+_LEADING = re.compile(rf"^[<>≤≥]?(?:{_BODY})(?:[-–](?:{_BODY}))?")  # "112mg/dL", "0.0-3.0mg/L": the number before a unit
+_FLAT_POWER = re.compile(r"^(x?10)(\d{1,2})(/.+)$", re.IGNORECASE)  # "103/uL", "10 3/uL": 10^3/uL with its superscript flattened
+
+
+def _unit_spots(words: list[str]) -> tuple[bool, set[str]]:
+    """Whether the words print a unit, and each spelling a unit could have there: a word or a run of up to three
+    ("mm Hg", "x10^3 /uL"), without its brackets or a number stuck before it; a flattened power ("103/uL") reads as one."""
+    bare = [re.sub(r"[()\[\]]", "", w) for w in words]
+    printed, spots = False, set()
+    for i in range(len(bare)):
+        for n in range(1, min(3, len(bare) - i) + 1):
+            run = "".join(bare[i : i + n])
+            for s in {run, _LEADING.sub("", run), _FLAT_POWER.sub(r"\1^\2\3", run)} - {""}:
+                spots.add(s)
+                printed = printed or (n == 1 and bool(_UNIT_WORD.fullmatch(s)))
+    return printed, spots
+
+
+def _unit_on_row(unit: str, spots: set[str]) -> bool:
+    """The unit is one of the spots; a bare "U" or "Units" printed on the row stands for any unit counted in U (U/L, IU/mL)."""
+    counted_in_u = bool(re.match(r"i?u(?:/|$)", _unit_canon(unit)))
+    return any(same_unit(unit, s) or (counted_in_u and _unit_canon(s) == "u") for s in spots)
 
 
 def _on_strict_bound(lab: dict, low: float | None, high: float | None, flag: str) -> bool:
@@ -268,6 +320,11 @@ def check_lab_rows(lab_rows: list[dict], words_by_page: dict[int, list[Word]]) -
             continue
         at, start, end = at
         row = parsed[at]
+        unit = (lab.get("unit") or "").strip()
+        if unit:
+            printed, spots = _unit_spots(row.words[:start] + row.words[end:])
+            if printed and not _unit_on_row(unit, spots):
+                found.append(Check("lab_results", i, page, "unit_not_on_row"))
         value = lab["value"]
         if not re.search(r"\d", value):
             if not _has_phrase(row.words, [_norm(w) for w in value.split()], end):  # after the name, as on the text route
@@ -324,8 +381,9 @@ def check_flags(lab_rows: list[dict]) -> list[Check]:
         low, high = parse_range(lab.get("ref_range"))
         if not is_number(lab.get("value")) or (low is None and high is None):
             continue
-        vu, ru = _unit_key(lab.get("unit") or lab.get("unit_raw")), _unit_key(range_unit(lab.get("ref_range")))
-        if vu and ru and vu != ru:
+        vu, ru = lab.get("unit") or lab.get("unit_raw"), range_unit(lab.get("ref_range"))
+        if _unit_canon(vu) and _unit_canon(ru) and not same_unit(vu, ru):
+            found.append(Check("lab_results", i, lab["page"], "unit_differs_from_range"))  # bounds in another scale
             continue
         expect = range_flag(lab.get("value"), low, high)
         printed = (lab.get("flag") or "").strip().upper()[:1] or None
