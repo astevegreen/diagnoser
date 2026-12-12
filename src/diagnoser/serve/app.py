@@ -384,11 +384,13 @@ _SETUP_POST_ONLY = frozenset({
     "/setup/excludes",
     "/setup/run/inventory",
     "/setup/run/import",
+    "/setup/run/refs",
     "/setup/run/rebuild",
     "/setup/run/backup",
     "/setup/tasks/inventory",
     "/setup/tasks/extract",
     "/setup/tasks/import",
+    "/setup/tasks/refs",
     "/setup/tasks/backup",
 })
 
@@ -1585,12 +1587,18 @@ def create_app(state: ServeState) -> FastAPI:
         return RedirectResponse("/mappings", status_code=303)
 
     def _medications_model(request: Request | None, cfg, profile: str) -> dict:
-        from diagnoser import medications
+        from diagnoser import medications, rxnorm
 
         tokens = [t for t, _ in _profiles(cfg.data_root if cfg else None)]
         chosen = _resolve_profile(request, tokens, profile)
         model = medications.page_model(cfg.data_root, chosen, cache_db=state.ctx.cache_db) if chosen else {}
-        return {"profiles": tokens, "profile": chosen, **model}
+        names_waiting = 0
+        if chosen:
+            try:
+                names_waiting = len(rxnorm.pending_names(cfg.data_root))
+            except (UserError, OSError):
+                pass
+        return {"profiles": tokens, "profile": chosen, "names_waiting": names_waiting, **model}
 
     @app.get("/medications")
     async def medications_page(request: Request, profile: str = "", msg: str = ""):
