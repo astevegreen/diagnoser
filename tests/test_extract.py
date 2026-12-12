@@ -672,7 +672,10 @@ def test_hemoglobin_whole_blood_beside_a1c_and_unit_mismatched_range():
              + _row("Hemoglobin", "A1c", "5.4", "%", "(4.0-5.6)", y=40)}
     labs = [{"analyte": "Hemoglobin", "value": "14.1", "page": 1}, {"analyte": "Hemoglobin A1c", "value": "5.4", "page": 1}]
     assert check_lab_rows(labs, words) == []
-    assert check_flags([{"page": 1, "value": "5.0", "unit": "mmol/L", "ref_range": "70-100 mg/dL", "flag": None}]) == []
+    # The bounds are in another scale, so no flag is compared; the highlight says why (#92, ING-16).
+    assert [c.kind for c in check_flags([{"page": 1, "value": "5.0", "unit": "mmol/L", "ref_range": "70-100 mg/dL", "flag": None}])] == [
+        "unit_differs_from_range"
+    ]
 
 
 # ---- the same-row check: the first result after the name, a split comparator, a negated phrase ----
@@ -746,6 +749,107 @@ def test_a_date_after_the_name_is_not_the_first_result():
     assert check_lab_rows([{"page": 1, "analyte": "Glucose", "value": "91"}], words) == [
         Check("lab_results", 0, 1, "value_not_first_on_row")
     ]
+
+
+# ---- the unit: the transcribed one must be printed on the test's row ----
+
+
+def test_a_misread_unit_is_caught_even_when_it_silences_the_flag_check():
+    # ING-16: mg/L printed, mg/dL transcribed would store the value 10x off.
+    words = {1: _row("CRP", "1.2", "mg/L", "0.0-3.0")}
+    lab = {"page": 1, "analyte": "CRP", "value": "1.2", "ref_range": "0.0-3.0"}
+    assert _kinds([lab | {"unit": "mg/L"}], words) == []
+    assert _kinds([lab | {"unit": "mg/dL"}], words) == [(0, "unit_not_on_row")]
+    # With the unit printed in the range, the mismatch also says why no flag is compared.
+    words = {1: _row("CRP", "12", "(0.0-3.0", "mg/L)")}
+    lab = {"page": 1, "analyte": "CRP", "value": "12", "ref_range": "0.0-3.0 mg/L"}
+    assert _kinds([lab | {"unit": "mg/L"}], words) == [(0, "out_of_range")]
+    assert _kinds([lab | {"unit": "mg/dL"}], words) == [(0, "unit_differs_from_range"), (0, "unit_not_on_row")]
+
+
+@pytest.mark.parametrize(
+    ("printed", "read"),
+    [
+        (("mg/dL",), "MG/DL"),
+        (("uIU/mL",), "µIU/mL"),
+        (("μIU/mL",), "uIU/mL"),
+        (("mcg/dL",), "ug/dL"),
+        (("mm", "Hg"), "mmHg"),
+        (("mmHg",), "mm Hg"),
+        (("x10^3", "/uL"), "x10^3/uL"),
+        (("K/uL",), "10^3/uL"),
+        (("x10E3/uL",), "10*3/uL"),
+        (("IU/L",), "U/L"),
+        (("Units/L",), "U/L"),
+        (("mL/min/1.73", "m2"), "mL/min/1.73m2"),
+        (("(mg/dL)",), "mg/dL"),
+        (("mg/dL", "(calc)"), "mg/dL (calc)"),
+        (("seconds",), "sec"),
+        (("103/uL",), "10^3/uL"),  # a superscript flattened into the word
+        (("10", "3/uL"), "10^3/uL"),  # ... or split from it
+        (("x10", "3/uL"), "x10^3/uL"),
+    ],
+)
+def test_a_unit_matches_whatever_its_case_spacing_or_spelling(printed, read):
+    words = {1: _row("Zindle", "5.0", *printed, "1.0-9.0")}
+    assert check_lab_rows([{"page": 1, "analyte": "Zindle", "value": "5.0", "unit": read}], words) == []
+
+
+@pytest.mark.parametrize(
+    ("printed", "read"),
+    [("mg/L", "mg/dL"), ("mg/dL", "g/dL"), ("g/dL", "g/L"), ("mmol/L", "mg/dL"), ("ng/mL", "pg/mL"), ("%", "mg/dL")],
+)
+def test_a_unit_the_row_does_not_print_is_caught(printed, read):
+    words = {1: _row("Zindle", "5.0", printed, "1.0-9.0")}
+    assert check_lab_rows([{"page": 1, "analyte": "Zindle", "value": "5.0", "unit": read}], words) == [
+        Check("lab_results", 0, 1, "unit_not_on_row")
+    ]
+
+
+@pytest.mark.parametrize("printed", ["U", "Units"])
+@pytest.mark.parametrize("read", ["U/L", "IU/L", "U/mL", "Units/L"])
+def test_a_bare_u_on_the_row_stands_for_any_unit_counted_in_u(printed, read):
+    words = {1: _row("Zindle", "31", printed, "10-40")}
+    assert check_lab_rows([{"page": 1, "analyte": "Zindle", "value": "31", "unit": read}], words) == []
+    assert check_lab_rows([{"page": 1, "analyte": "Zindle", "value": "31", "unit": "mg/dL"}], words) == [
+        Check("lab_results", 0, 1, "unit_not_on_row")
+    ]
+
+
+def test_a_unit_stuck_to_the_value_or_the_range_counts():
+    lab = {"page": 1, "analyte": "Zindle", "value": "5.4"}
+    assert check_lab_rows([lab | {"unit": "%"}], {1: _row("Zindle", "5.4%", "4.0-5.6")}) == []
+    assert check_lab_rows([lab | {"unit": "mg/L"}], {1: _row("Zindle", "5.4", "1.0-9.0mg/L")}) == []
+    assert check_lab_rows([lab | {"unit": "mg/dL"}], {1: _row("Zindle", "5.4mg/L", "1.0-9.0")}) == [
+        Check("lab_results", 0, 1, "unit_not_on_row")
+    ]
+
+
+def test_a_row_that_prints_no_unit_raises_nothing():
+    # A cumulative table with its unit in the header, or a ratio: nothing on the row to compare with.
+    words = {1: _row("Zindle", "5.0", "4.8", "1.0-9.0", "H")}
+    assert check_lab_rows([{"page": 1, "analyte": "Zindle", "value": "5.0", "unit": "mg/dL"}], words) == []
+    # A unit-like word in the test's own name isn't the row's unit.
+    words = {1: _row("Zindle/Creatinine", "Ratio", "15", "6-22")}
+    assert check_lab_rows([{"page": 1, "analyte": "Zindle/Creatinine Ratio", "value": "15", "unit": "mg/dL"}], words) == []
+    # No transcribed unit: nothing to check.
+    assert check_lab_rows([{"page": 1, "analyte": "CRP", "value": "1.2", "unit": None}], {1: _row("CRP", "1.2", "mg/L")}) == []
+
+
+def test_another_tests_unit_on_a_two_column_line_is_on_the_row():
+    words = {1: _row("AST", "31", "U/L", "10-40", "ALT", "35", "U/L", "7-56")}
+    labs = [{"page": 1, "analyte": "AST", "value": "31", "unit": "U/L"}, {"page": 1, "analyte": "ALT", "value": "35", "unit": "U/L"}]
+    assert check_lab_rows(labs, words) == []
+
+
+def test_a_range_in_a_synonym_of_the_unit_is_still_compared():
+    # x10^3/uL and K/uL convert alike in the unit table, so the bounds are in the value's scale.
+    lab = {"page": 1, "value": "12.0", "unit": "K/uL", "ref_range": "4.0-11.0 x10^3/uL", "flag": None}
+    assert [c.kind for c in check_flags([lab])] == ["out_of_range"]
+
+
+def test_a_unit_check_is_a_highlight_not_a_second_pass():
+    assert not {"unit_not_on_row", "unit_differs_from_range"} & extract.DOUBT
 
 
 # ---- Gemini's failures stop the run: a rejected key, a used-up quota, or three errors in a row ----
