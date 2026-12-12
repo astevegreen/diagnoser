@@ -181,7 +181,7 @@ footer { color: #444; font-size: 7pt; border-top: 0.5pt solid #999; padding-top:
       <table>{{ cols([60, 28, 12]) }}
         <tr><th>Ruled out</th><th>Stated</th><th>Page</th></tr>
         {% for r in neg.rows %}
-        <tr><td>{{ r.match_label }}</td><td>{{ r.stated_at or "" }}</td><td>{{ r.cite or "" }}</td></tr>
+        <tr><td>{{ r.match_label }}</td><td>{{ r.stated_at | local_day }}</td><td>{{ r.cite or "" }}</td></tr>
         {% endfor %}
       </table>
       {% endif %}

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Callable
-from datetime import date
+from datetime import date, datetime, tzinfo
 from pathlib import Path
 
 _COMPACT_RE = re.compile(r"[0-9]{8}")
@@ -17,6 +17,25 @@ _DOC_DATE_RE = re.compile(
     r"(?<!\d)((?:19|20)[0-9]{2})(?:-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])|(0[1-9]|1[0-2])(0[1-9]|[12][0-9]|3[01]))(?!\d)"
 )
 _MIN_YEAR = 1900
+
+# The zone a stored UTC stamp is read in to give its local day. None is the machine's own, the zone
+# `date.today()` and the page's check-in days use; tests pin one.
+LOCAL_ZONE: tzinfo | None = None
+
+
+def local_day(stamp) -> str:
+    """The local day (`YYYY-MM-DD`) of a stored stamp: "2026-12-06T02:00:00Z" is 5 Dec west of UTC.
+
+    A value without a zone (a bare day, a naive time) is already a local day and keeps its first ten
+    characters, as does one that isn't a time at all."""
+    text = str(stamp or "")
+    try:
+        at = datetime.fromisoformat(text.replace("Z", "+00:00"))
+    except ValueError:
+        return text[:10]
+    if at.tzinfo is None:
+        return text[:10]
+    return at.astimezone(LOCAL_ZONE).date().isoformat()
 
 
 def is_iso_day(value: str | None) -> bool:

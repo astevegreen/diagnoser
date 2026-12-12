@@ -563,6 +563,23 @@ def test_issues_and_negatives_are_read_once_their_tables_exist(bfx):
     assert neg["available"] and [(r["match_label"], r["cite"]) for r in neg["rows"]] == [("Synthetic negative 0", "A1")]
 
 
+def test_a_negative_is_printed_on_the_local_day_it_was_stated(bfx, monkeypatch):
+    """A ruling's `stated_at` is its event's UTC stamp: one made on an evening west of UTC prints as that evening's day."""
+    import sqlite3
+    from datetime import timedelta, timezone
+
+    from diagnoser import dates
+
+    _later_tables(bfx)
+    conn = sqlite3.connect(bfx.ctx.cache_db)
+    conn.execute("UPDATE exclusions SET stated_at = '2025-02-01T02:00:00Z' WHERE excl_id = 'ex-0'")
+    conn.commit()
+    conn.close()
+    monkeypatch.setattr(dates, "LOCAL_ZONE", timezone(timedelta(hours=-5)))
+    html = brief.render_html(_assemble(bfx))
+    assert "<td>Synthetic negative 0</td><td>2025-01-31</td>" in html and "2025-02-01T" not in html
+
+
 HISTORY_ISSUE = "is-00000000000000d1"
 
 
