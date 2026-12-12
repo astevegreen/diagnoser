@@ -673,3 +673,76 @@ def test_hemoglobin_whole_blood_beside_a1c_and_unit_mismatched_range():
     labs = [{"analyte": "Hemoglobin", "value": "14.1", "page": 1}, {"analyte": "Hemoglobin A1c", "value": "5.4", "page": 1}]
     assert check_lab_rows(labs, words) == []
     assert check_flags([{"page": 1, "value": "5.0", "unit": "mmol/L", "ref_range": "70-100 mg/dL", "flag": None}]) == []
+
+
+# ---- the same-row check: the first result after the name, a split comparator, a negated phrase ----
+
+
+def _kinds(labs, words):
+    return sorted((c.index, c.kind) for c in check_lab_rows(labs, words) + check_flags(labs))
+
+
+def test_an_earlier_result_on_a_cumulative_row_is_not_the_result():
+    words = {1: _row("Glucose", "91", "104", "mg/dL", "70-99")}
+    lab = {"page": 1, "analyte": "Glucose", "unit": "mg/dL", "ref_range": "70-99"}
+    assert _kinds([lab | {"value": "91"}], words) == []
+    assert _kinds([lab | {"value": "104", "flag": "H"}], words) == [(0, "value_not_first_on_row")]
+    assert _kinds([lab | {"value": "88"}], {1: _row("Glucose", "91", "88", "mg/dL", "70-99")}) == [(0, "value_not_first_on_row")]
+
+
+def test_two_tests_swapped_on_one_printed_line_are_caught():
+    words = {1: _row("AST", "31", "U/L", "10-40", "ALT", "35", "U/L", "7-56")}
+    right = [{"page": 1, "analyte": "AST", "value": "31"}, {"page": 1, "analyte": "ALT", "value": "35"}]
+    swapped = [{"page": 1, "analyte": "AST", "value": "35"}, {"page": 1, "analyte": "ALT", "value": "31"}]
+    assert check_lab_rows(right, words) == []
+    assert _kinds(swapped, words) == [(0, "value_not_first_on_row"), (1, "value_not_first_on_row")]
+
+
+def test_a_later_result_on_the_row_is_a_highlight_not_a_second_pass():
+    assert "value_not_first_on_row" not in extract.DOUBT
+
+
+@pytest.mark.parametrize("sign", ["<", "<=", "≤"])
+def test_a_comparator_printed_apart_belongs_to_its_number(sign):
+    words = {1: _row("CRP", sign, "0.5", "mg/L", "0.0-1.0")}
+    lab = {"page": 1, "analyte": "CRP", "ref_range": "0.0-1.0"}
+    kept = "<=0.5" if sign != "<" else "<0.5"
+    assert check_lab_rows([lab | {"value": kept}], words) == []
+    assert check_lab_rows([lab | {"value": "0.5"}], words) == [Check("lab_results", 0, 1, "value_not_on_row")]
+
+
+@pytest.mark.parametrize(
+    ("printed", "read"),
+    [(("Not", "Detected"), "Detected"), (("Non", "Reactive"), "Reactive"), (("None", "Seen"), "Seen"),
+     (("Non-", "Reactive"), "Reactive"), (("Negative", "for", "Growth"), "Growth"), (("No", "Growth"), "Growth")],
+)
+def test_a_qualitative_result_read_without_its_negator_is_caught(printed, read):
+    words = {1: _row("Zindle", "Ab", *printed, "Final")}
+    assert check_lab_rows([{"page": 1, "analyte": "Zindle Ab", "value": " ".join(printed)}], words) == []
+    assert check_lab_rows([{"page": 1, "analyte": "Zindle Ab", "value": read}], words) == [Check("lab_results", 0, 1, "value_not_on_row")]
+
+
+def test_a_result_after_a_status_word_and_a_repeated_phrase_still_pass():
+    words = {1: _row("Zindle", "PCR", "Final", "Detected", "Not", "Detected")}
+    assert check_lab_rows([{"page": 1, "analyte": "Zindle PCR", "value": "Detected"}], words) == []
+
+
+def test_a_text_result_is_looked_for_after_its_name_only():
+    words = {1: _row("Leukocytes", "Not", "Detected", "Nitrite", "Detected")}
+    right = [{"page": 1, "analyte": "Leukocytes", "value": "Not Detected"}, {"page": 1, "analyte": "Nitrite", "value": "Detected"}]
+    assert check_lab_rows(right, words) == []
+    # Nitrite read as the neighbour's "Not Detected", which is printed before its name on the line: caught.
+    assert check_lab_rows([{"page": 1, "analyte": "Nitrite", "value": "Not Detected"}], words) == [
+        Check("lab_results", 0, 1, "value_not_on_row")
+    ]
+
+
+def test_a_date_after_the_name_is_not_the_first_result():
+    words = {1: _row("Glucose", "12/01/2026", "91", "mg/dL", "70-99") + _row("TSH", "08:10", "2.1", y=40)}
+    labs = [{"page": 1, "analyte": "Glucose", "value": "91"}, {"page": 1, "analyte": "TSH", "value": "2.1"}]
+    assert check_lab_rows(labs, words) == []
+    # A bare 1- or 2-digit number is still a result: a 2-digit glucose is first, so a later value isn't.
+    words = {1: _row("Glucose", "65", "91", "mg/dL", "70-99")}
+    assert check_lab_rows([{"page": 1, "analyte": "Glucose", "value": "91"}], words) == [
+        Check("lab_results", 0, 1, "value_not_first_on_row")
+    ]
