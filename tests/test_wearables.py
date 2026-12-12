@@ -454,3 +454,14 @@ def test_a_pick_is_a_known_private_file_so_rebuild_and_layout_still_pass(fx):
     dest.mkdir()
     run_backup(fx.ctx, cfg, dest)
     assert "data/private/wearable_assignments.json" in decrypt_listing(next(dest.iterdir()), str(ident))
+
+
+def test_a_quoted_cell_over_several_lines_is_one_row_not_a_refusal(fx):
+    _confirm(fx)
+    src = _drop(fx, _fit_csv(
+        '2026-11-02,41,"2210.5",5123.4,30,12.5,80.2,6542',
+        '"2026-11-03",12,1990,,4,12.5,,2100',
+    ).replace("Calories (kcal)", '"Calories\n(kcal)"'))
+    (table,) = sources.load_profile_tables(fx.data_root, "pa")
+    rows = wearables.parse_file(src, table)
+    assert {r["date"] for r in rows} == {"2026-11-02", "2026-11-03"}

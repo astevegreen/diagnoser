@@ -15,6 +15,7 @@ import math
 import re
 import secrets
 import tomllib
+from collections.abc import Iterator
 from dataclasses import dataclass
 from datetime import date, datetime, timezone
 from pathlib import Path
@@ -255,15 +256,39 @@ def _split_lines(text: str) -> list[str]:
     return text[:-1].split("\n") if text.endswith("\n") else text.split("\n")
 
 
+def _records(lines: list[str], delim: str) -> Iterator[tuple[int, int, list[str]]]:
+    """`(first line, last line, raw cells)` of each CSV record, 1-based; a quoted cell may run over several lines."""
+    reader = csv.reader((ln + "\n" for ln in lines), delimiter=delim)
+    done = 0
+    try:
+        for cells in reader:
+            yield done + 1, reader.line_num, cells
+            done = reader.line_num
+    except csv.Error:
+        raise UserError(f"line {done + 1} has a quoted cell that can't be read") from None
+
+
+def _is_blank(first: int, last: int, cells: list[str]) -> bool:
+    return first == last and (not cells or (len(cells) == 1 and not cells[0].strip()))
+
+
+def _data_records(
+    lines: list[str], delim: str, after: int, until: int
+) -> Iterator[tuple[int, int, list[str]]]:
+    """Non-blank stripped records that start after line `after` and no later than line `until`."""
+    for first, last, cells in _records(lines, delim):
+        if first > until:
+            return
+        if first > after and not _is_blank(first, last, cells):
+            yield first, last, [c.strip() for c in cells]
+
+
 def _find_header(lines: list[str], delim: str, required: tuple[str, ...]) -> tuple[int, list[str]] | None:
-    """1-based line number and stripped header cells for the first line in lines[:20] holding every required column."""
+    """Last line number (1-based) and stripped cells of the first record starting in lines[:20] holding every required column."""
     want = set(required)
-    for idx, line in enumerate(lines[:HEADER_SCAN_LINES], 1):
-        if not line.strip():
-            continue
-        cells = [c.strip() for c in next(csv.reader([line], delimiter=delim))]
+    for first, last, cells in _data_records(lines, delim, 0, HEADER_SCAN_LINES):
         if want.issubset(cells):
-            return idx, cells
+            return last, cells
     return None
 
 
@@ -273,7 +298,10 @@ def matches_file(path: Path, table: SourceTable) -> bool:
     except (OSError, UserError):
         return False
     delim = _delimiter_for(table.spec, path.suffix)
-    return _find_header(_split_lines(text), delim, table.required_columns) is not None
+    try:
+        return _find_header(_split_lines(text), delim, table.required_columns) is not None
+    except UserError:
+        return False
 
 
 def _parse_number(raw: str, decimal: str) -> tuple[float | None, str | None, bool]:
@@ -339,11 +367,7 @@ def parse_labs_file(
     rows: list[dict] = []
     checks: list[Check] = []
 
-    for line_no in range(header_line + 1, end_idx + 1):
-        raw_line = all_lines[line_no - 1]
-        if not raw_line.strip():
-            continue
-        cells = [c.strip() for c in next(csv.reader([raw_line], delimiter=delim))]
+    for line_no, line_last, cells in _data_records(all_lines, delim, header_line, end_idx):
         if len(cells) != len(header):
             raise UserError(f"line {line_no} has {len(cells)} cell(s), expected {len(header)}")
 
@@ -360,6 +384,7 @@ def parse_labs_file(
 
         item: dict = {
             "line": line_no,
+            **({"line_end": line_last} if line_last > line_no else {}),
             "analyte_raw": test_name,
             "value_raw": val_raw,
             "collected_at": collected,
@@ -466,13 +491,13 @@ def header_for_file(path: Path, scrub: Scrubber) -> list[str] | None:
         text, _ = _decode_file(path, "auto")
     except (OSError, UserError):
         return None
-    lines = _split_lines(text)[:30]
+    lines = _split_lines(text)
     delims = ("\t", ",") if path.suffix.lower() == ".tsv" else (",", "\t")
     for delim in delims:
-        parsed = [
-            [c.strip() for c in next(csv.reader([ln], delimiter=delim))]
-            for ln in lines if ln.strip()
-        ]
+        try:
+            parsed = [cells for _, _, cells in _data_records(lines, delim, 0, 30)]
+        except UserError:
+            continue
         for i, cells in enumerate(parsed[:HEADER_SCAN_LINES]):
             if _is_header_candidate(cells, parsed[i + 1 : i + 3], scrub):
                 return [scrub(c) for c in cells]
