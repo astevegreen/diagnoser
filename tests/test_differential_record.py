@@ -4,6 +4,7 @@ import copy
 import json
 import socket
 import sqlite3
+from datetime import timedelta, timezone
 
 import pytest
 from conftest import confirm_settings
@@ -11,10 +12,12 @@ from test_brief import _profiles
 from dx_scenario import ISSUE, TODAY, add_item, ago, confirm_list, exclude, put, rebuild, scenario, stamp
 
 from diagnoser import differential_record as rec
-from diagnoser import evidence, issues, literature, redflags, signals
+from diagnoser import dates, evidence, issues, literature, redflags, signals
 from diagnoser.errors import GateRefused, UserError
 from diagnoser.fixtures import OWNER
 from diagnoser.rebuild import dump_hash
+
+WEST, EAST = timezone(timedelta(hours=-5)), timezone(timedelta(hours=9))  # pinned local zones, either side of UTC
 
 
 @pytest.fixture(autouse=True)
@@ -197,13 +200,64 @@ def test_a_label_that_was_not_read_is_no_evidence(dx):
     ("lab_results", {"collected_at": "2026-03-04T10:00:00Z"}, "2026-03-04"), ("lab_results", {}, None),
     ("imaging_studies", {"doc_date": "2026-03"}, "2026-03-01"), ("documents", {"doc_date": "2026"}, "2026-01-01"),
     ("issue_checkins", {"ts": "2026-03-04T10:00:00Z"}, "2026-03-04"),
+    # A check-in is from the day it is about: back-dated, or logged on a local evening that is already tomorrow in UTC.
+    ("issue_checkins", {"ts": "2026-03-10T15:00:00Z", "local_date": "2026-03-01"}, "2026-03-01"),
+    ("issue_checkins", {"ts": "2026-03-05T02:00:00Z", "local_date": "2026-03-04"}, "2026-03-04"),
+    ("issue_checkins", {"ts": "2026-03-05T02:00:00Z"}, "2026-03-04"),  # no local_date: the local day of `ts`
+    ("issue_checkins", {}, None),
     ("regimen_periods", {"start_date": "2026", "start_precision": "year"}, "2026-01-01"),
     ("regimen_periods", {"start_precision": "unknown"}, "0000-01-01"),
     ("garmin_weekly", {"iso_week": "2026-W10"}, "2026-03-02"), ("biometrics_daily", {"iso_week": "2026-W01"}, "2025-12-29"),
     ("openfda_labels", {"status": "filtered"}, None), ("signals", {}, None), (None, None, None),
 ])
-def test_evidence_counts_from_the_earliest_day_it_can_be_from(table, row, day):
+def test_evidence_counts_from_the_earliest_day_it_can_be_from(monkeypatch, table, row, day):
+    monkeypatch.setattr(dates, "LOCAL_ZONE", WEST)
     assert rec.evidence_date(table, row) == day
+
+
+@pytest.mark.parametrize("stamp_,zone,day", [
+    ("2026-12-06T02:00:00Z", WEST, "2026-12-05"), ("2026-12-05T20:00:00Z", EAST, "2026-12-06"),
+    ("2026-12-05T20:00:00+00:00", timezone.utc, "2026-12-05"),
+    ("2026-12-05", EAST, "2026-12-05"), ("2026-12-05T23:00:00", EAST, "2026-12-05"), ("", WEST, ""), (None, WEST, ""),
+])
+def test_a_stamp_is_read_as_its_local_day(monkeypatch, stamp_, zone, day):
+    monkeypatch.setattr(dates, "LOCAL_ZONE", zone)
+    assert dates.local_day(stamp_) == day
+
+
+def _ruling(stated_at: str) -> dict:
+    """A bundle with one synthetic ruling, stated at `stated_at` (the event's UTC stamp)."""
+    return {"as_of": "2026-12-11", "medications": [], "exclusions": [{
+        "excl_id": "ex-00000001", "match_label": LABEL, "match_code": None, "scope": "condition", "reason": "Tested.",
+        "stated_at": stated_at, "profile_wide": True}]}
+
+
+REOPEN = {"label": "Synthetic glimmer finding", "reopens": [{"excl_id": "ex-00000001", "because": "Synthetic new finding."}]}
+
+
+@pytest.mark.parametrize("zone,stated_at,table,row,reopens", [
+    # A check-in logged after the ruling but about a day before it is not newer (the 8 Dec decision: the day it is about).
+    (WEST, "2026-12-05T15:00:00Z", "issue_checkins", {"ts": "2026-12-10T15:00:00Z", "local_date": "2026-12-01"}, False),
+    (WEST, "2026-12-05T15:00:00Z", "issue_checkins", {"ts": "2026-12-10T15:00:00Z", "local_date": "2026-12-05"}, False),
+    (WEST, "2026-12-05T15:00:00Z", "issue_checkins", {"ts": "2026-12-06T15:00:00Z", "local_date": "2026-12-06"}, True),
+    # Without a local_date, a check-in is from the local day of its `ts`: 02:00Z on 6 Dec is 5 Dec here, the ruling's day.
+    (WEST, "2026-12-05T15:00:00Z", "issue_checkins", {"ts": "2026-12-06T02:00:00Z"}, False),
+    (WEST, "2026-12-05T15:00:00Z", "issue_checkins", {"ts": "2026-12-06T15:00:00Z"}, True),
+    # The ruling is from its local day: ruled out on a 5 Dec evening here (6 Dec in UTC), a lab drawn on 6 Dec is newer...
+    (WEST, "2026-12-06T02:00:00Z", "lab_results", {"collected_at": "2026-12-06"}, True),
+    # ...and ruled out on a 6 Dec morning here (5 Dec in UTC), a lab drawn on 6 Dec is the same day, not newer.
+    (EAST, "2026-12-05T20:00:00Z", "lab_results", {"collected_at": "2026-12-06"}, False),
+    (EAST, "2026-12-05T20:00:00Z", "lab_results", {"collected_at": "2026-12-07"}, True),
+])
+def test_rulings_and_check_ins_are_compared_by_local_day(monkeypatch, zone, stated_at, table, row, reopens):
+    monkeypatch.setattr(dates, "LOCAL_ZONE", zone)
+    stored = [{"direction": "for", "kind": "symptom" if table == "issue_checkins" else "lab", "ref_table": table, "ref_id": "7"}]
+    if not reopens:
+        with pytest.raises(UserError, match="without evidence dated after"):
+            rec.check_exclusions(REOPEN, stored, [row], _ruling(stated_at), "hypothesis 1")
+        return
+    (got,), may_match = rec.check_exclusions(REOPEN, stored, [row], _ruling(stated_at), "hypothesis 1")
+    assert got["new_evidence"] == [f"{table}/7"] and may_match == []
 
 
 def test_literature_and_a_documents_page_resolve(dx):
