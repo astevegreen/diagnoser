@@ -4,8 +4,15 @@ A bundle becomes one verified document, `verified/<profile>/<doc_id>.json`,
 with `source_kind=fhir` and doc_id from the file's hash, so the same file
 imported twice adds nothing. What it reads:
 
-- `Observation` with a value: a `lab_results` row. A `valueQuantity`
-  comparator (`<0.5`) is kept in `comparator` and in `value_raw`;
+- `Observation` with a value: a `lab_results` row, and one more row per
+  `component` with a value (blood pressure's systolic and diastolic), named
+  and LOINC-coded by the component's own `code`, with its own range and flag.
+  A `valueQuantity` comparator (`<0.5`) is kept in `comparator` and in
+  `value_raw`; a `valueInteger` is a number; a boolean, range (`3-5 mg/dL`),
+  ratio (`1:128`), dateTime, time or period is kept as printed text, like a
+  string or a coded value. A `valueSampledData` (or a kind newer than R4) is
+  not read: the observation is counted apart, in the summary, as one "with a
+  value we don't read", so the drop shows;
 - `Condition`: a `conditions` row (free-text label, optional ICD-10);
 - `AllergyIntolerance`: an `allergies` row, `basis=clinician`;
 - `MedicationStatement` and `MedicationRequest`: a `med_mentions` row (name,
@@ -51,7 +58,7 @@ from diagnoser.layout import is_junk
 from diagnoser.paths import atomic_write_text, nfc
 from diagnoser.scrub import Scrubber, load_identities
 
-EXTRACTOR_VERSION = "fhir-import-1"
+EXTRACTOR_VERSION = "fhir-import-2"  # 2: integer, ratio, range, boolean, date and component values
 LOINC = "http://loinc.org"
 ICD10 = ("http://hl7.org/fhir/sid/icd-10-cm", "http://hl7.org/fhir/sid/icd-10")
 RXNORM = "http://www.nlm.nih.gov/research/umls/rxnorm"
@@ -67,6 +74,7 @@ class ImportReport:
     refused: int = 0
     rows: dict[str, int] = field(default_factory=lambda: {"lab_results": 0, "conditions": 0, "allergies": 0, "med_mentions": 0})
     skipped_resources: int = 0
+    unread_values: int = 0  # observations with a value (or a component's value) of a kind not read
     problems: list[str] = field(default_factory=list)  # inbox-relative names, for the log only
 
 
@@ -117,34 +125,93 @@ def _not_held(res: dict) -> bool:
     return any(c.get("code") in _NOT_HELD for c in status.get("coding", []))
 
 
-def lab_result(obs: dict, scrub: Scrubber) -> dict | None:
-    """One Observation as a `lab_results` item, or None when it carries no value or its status says there is no result."""
-    if obs.get("status") in _NO_RESULT:
+UNREAD = object()  # a value of a kind this importer doesn't read (valueSampledData, or one newer than R4)
+_VALUE_KEY = re.compile(r"value[A-Z]\w*")
+
+
+def _quantity_text(q: dict | None) -> str | None:
+    """A Quantity as printed: `<0.5 mg/L`; None without a number."""
+    q = q or {}
+    if q.get("value") is None:
         return None
-    item: dict = {
-        "analyte_raw": scrub(_label(obs.get("code"))) or "unnamed observation",
-        "loinc": _coding(obs.get("code"), LOINC),
-        "collected_at": obs.get("effectiveDateTime") or (obs.get("effectivePeriod") or {}).get("start"),
-    }
-    if "valueQuantity" in obs:
-        q = obs["valueQuantity"]
+    return f"{q.get('comparator') or ''}{_num_text(q['value'])} {q.get('unit') or q.get('code') or ''}".strip()
+
+
+def _range_text(r: dict) -> str | None:
+    """A Range as printed: `3-5 mg/dL`, `>=3 mg/dL` or `<=5 mg/dL`; the unit once when both ends share it."""
+    low, high = r.get("low") or {}, r.get("high") or {}
+    lo, hi = _quantity_text(low), _quantity_text(high)
+    if lo and hi:
+        unit = low.get("unit") or low.get("code")
+        if unit and unit == (high.get("unit") or high.get("code")):
+            return f"{_num_text(low['value'])}-{_num_text(high['value'])} {unit}"
+        return f"{lo}-{hi}"
+    return f">={lo}" if lo else f"<={hi}" if hi else None
+
+
+def _period_text(p: dict) -> str | None:
+    start, end = p.get("start"), p.get("end")
+    if start and end:
+        return f"{start} to {end}"
+    return f"from {start}" if start else f"until {end}" if end else None
+
+
+def _printed(holder: dict) -> str | None | object:
+    """The text of a value kept as printed, None when the value is empty, UNREAD when its kind isn't read."""
+    if "valueBoolean" in holder:
+        v = holder["valueBoolean"]
+        return ("true" if v else "false") if isinstance(v, bool) else UNREAD
+    if "valueRange" in holder:
+        return _range_text(holder["valueRange"])
+    if "valueRatio" in holder:
+        r = holder["valueRatio"]
+        num, den = _quantity_text(r.get("numerator")), _quantity_text(r.get("denominator"))
+        return f"{num}:{den}" if num and den else None
+    if "valuePeriod" in holder:
+        return _period_text(holder["valuePeriod"])
+    for key in ("valueDateTime", "valueTime"):
+        if key in holder:
+            v = holder[key]
+            return v if isinstance(v, str) and v else None
+    return UNREAD
+
+
+def _value(holder: dict, scrub: Scrubber) -> dict | None | object:
+    """The value fields of an Observation or one of its components: a dict, None when there is no value, or UNREAD."""
+    if "valueQuantity" in holder:
+        q = holder["valueQuantity"]
         if q.get("value") is None:
             return None
         comp = q.get("comparator")
-        item |= {
+        return {
             "comparator": comp,
             "value_num": q["value"],
             "value_raw": f"{comp or ''}{_num_text(q['value'])}",
             "unit_raw": q.get("unit") or q.get("code"),
         }
-    elif "valueString" in obs:
-        item |= {"value_text": scrub(obs["valueString"]), "value_raw": scrub(obs["valueString"])}
-    elif "valueCodeableConcept" in obs:
-        text = scrub(_label(obs["valueCodeableConcept"]))
-        item |= {"value_text": text, "value_raw": text}
-    else:
+    if "valueInteger" in holder:
+        v = holder["valueInteger"]
+        if not isinstance(v, int) or isinstance(v, bool):
+            return UNREAD
+        return {"value_num": v, "value_raw": str(v)}
+    if "valueString" in holder:
+        return {"value_text": scrub(holder["valueString"]), "value_raw": scrub(holder["valueString"])}
+    if "valueCodeableConcept" in holder:
+        text = scrub(_label(holder["valueCodeableConcept"]))
+        return {"value_text": text, "value_raw": text}
+    if not any(_VALUE_KEY.fullmatch(k) for k in holder):
         return None
-    ranges = obs.get("referenceRange") or []
+    text = _printed(holder)
+    if text is None or text is UNREAD:
+        return text
+    text = scrub(text)
+    return {"value_text": text, "value_raw": text}
+
+
+def _ranges_and_flag(holder: dict, scrub: Scrubber) -> dict:
+    """The first reference range and the first interpretation code of an Observation or a component."""
+    item: dict = {}
+    ranges = holder.get("referenceRange") or []
     if ranges:
         r = ranges[0]
         item |= {
@@ -152,12 +219,50 @@ def lab_result(obs: dict, scrub: Scrubber) -> dict | None:
             "ref_high": (r.get("high") or {}).get("value"),
             "ref_text": scrub(r.get("text")),
         }
-    flags = [c.get("code") for i in obs.get("interpretation", []) for c in i.get("coding", []) if c.get("code")]
+    flags = [c.get("code") for i in holder.get("interpretation", []) for c in i.get("coding", []) if c.get("code")]
     if flags:
         item["flag"] = flags[0]
+    return item
+
+
+def lab_results(obs: dict, scrub: Scrubber) -> tuple[list[dict], bool]:
+    """One Observation as `lab_results` items, and whether it held a value this importer doesn't read.
+
+    The top-level value is one row; each `component` with a value is another, named and coded by the component's
+    own `code`, with its own reference range and interpretation, and the Observation's time and specimen. No row
+    when the status says there is no result.
+    """
+    if obs.get("status") in _NO_RESULT:
+        return [], False
+    shared: dict = {"collected_at": obs.get("effectiveDateTime") or (obs.get("effectivePeriod") or {}).get("start")}
     if obs.get("specimen", {}).get("display"):
-        item["specimen"] = scrub(obs["specimen"]["display"])
-    return {k: v for k, v in item.items() if v is not None}
+        shared["specimen"] = scrub(obs["specimen"]["display"])
+    rows, unread = [], False
+    for holder, name in [(obs, "unnamed observation")] + [
+        (c, "unnamed component") for c in obs.get("component") or [] if isinstance(c, dict)
+    ]:
+        value = _value(holder, scrub)
+        if value is UNREAD:
+            unread = True
+            continue
+        if value is None:
+            continue
+        item = {
+            "analyte_raw": scrub(_label(holder.get("code"))) or name,
+            "loinc": _coding(holder.get("code"), LOINC),
+            **shared,
+            **value,
+            **_ranges_and_flag(holder, scrub),
+        }
+        rows.append({k: v for k, v in item.items() if v is not None})
+    return rows, unread
+
+
+def lab_result(obs: dict, scrub: Scrubber) -> dict | None:
+    """The Observation's own value as a `lab_results` item (components left out), or None when there is none to read."""
+    obs = {k: v for k, v in obs.items() if k != "component"}
+    rows, _ = lab_results(obs, scrub)
+    return rows[0] if rows else None
 
 
 def condition(res: dict, scrub: Scrubber) -> dict | None:
@@ -254,15 +359,23 @@ def match_profile(bundle: dict, identities: dict) -> str | None:
     return hits.pop() if len(hits) == 1 else None
 
 
-def bundle_record(bundle: dict, doc_id: str, scrub: Scrubber, machine: str, tz: tzinfo | None = None) -> tuple[dict, int]:
-    """The verified document for a bundle, and how many resources it skipped. Times are written in `tz` (`local_time`)."""
-    labs, conds, algs, meds, skipped = [], [], [], [], 0
+def bundle_record(bundle: dict, doc_id: str, scrub: Scrubber, machine: str, tz: tzinfo | None = None) -> tuple[dict, int, int]:
+    """The verified document for a bundle, how many resources it skipped, and how many observations held a value it
+    doesn't read (those are not also counted as skipped). Times are written in `tz` (`local_time`)."""
+    labs, conds, algs, meds, skipped, unread = [], [], [], [], 0, 0
     for res in _resources(bundle):
         kind = res.get("resourceType")
         item = None
         if kind == "Observation":
-            item = lab_result(res, scrub)
-            target = labs
+            rows, partly_unread = lab_results(res, scrub)
+            unread += int(partly_unread)
+            if not rows and not partly_unread:
+                skipped += 1
+            for row in rows:
+                if "collected_at" in row:
+                    row["collected_at"] = local_time(row["collected_at"], tz)
+                labs.append(row)
+            continue
         elif kind == "Condition":
             item = condition(res, scrub)
             target = conds
@@ -295,7 +408,7 @@ def bundle_record(bundle: dict, doc_id: str, scrub: Scrubber, machine: str, tz: 
         "allergies": algs,
         "med_mentions": meds,
     }
-    return {k: v for k, v in doc.items() if v is not None}, skipped
+    return {k: v for k, v in doc.items() if v is not None}, skipped, unread
 
 
 def _sha256(path: Path) -> str:
@@ -355,7 +468,7 @@ def run_import(root: Path, machine: str, today: str | None = None, zones: dict[s
             identities, scrub = load_identities(ids_path), Scrubber.from_identities(ids_path)
         try:
             profile = match_profile(bundle, identities)
-            doc, skipped = bundle_record(bundle, doc_id, scrub, machine, zones.get(profile)) if profile else (None, 0)
+            doc, skipped, unread = bundle_record(bundle, doc_id, scrub, machine, zones.get(profile)) if profile else (None, 0, 0)
         except (AttributeError, TypeError, KeyError):
             rep.refused += 1
             rep.problems.append(f"{name}: a resource isn't shaped as FHIR R4 expects")
@@ -375,6 +488,7 @@ def run_import(root: Path, machine: str, today: str | None = None, zones: dict[s
         atomic_write_text(target, text)
         rep.imported += 1
         rep.skipped_resources += skipped
+        rep.unread_values += unread
         for table in rep.rows:
             rep.rows[table] += len(doc.get(table, []))
         _archive(path, root, profile, sha, today)
@@ -383,9 +497,10 @@ def run_import(root: Path, machine: str, today: str | None = None, zones: dict[s
 
 def summary(rep: ImportReport) -> str:
     r = rep.rows
+    unread = f", {rep.unread_values} observation(s) with a value we don't read" if rep.unread_values else ""
     return (
         f"Imported {rep.imported} FHIR bundle(s): {r['lab_results']} lab result(s), {r['conditions']} condition(s), "
-        f"{r['allergies']} allerg(ies), {r['med_mentions']} medication mention(s); {rep.skipped_resources} resource(s) skipped. "
+        f"{r['allergies']} allerg(ies), {r['med_mentions']} medication mention(s); {rep.skipped_resources} resource(s) skipped{unread}. "
         f"{rep.already} already imported, {rep.unmatched} not matched to a profile, "
         f"{rep.refused} refused, {rep.not_fhir} other file(s) left in inbox/."
     )
