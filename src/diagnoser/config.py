@@ -20,6 +20,8 @@ from zoneinfo import ZoneInfo
 from diagnoser.paths import is_exclude_pattern, nfc
 
 APP_NAME = "Diagnoser"
+# An extract run over this many pages asks first, and a document over it is refused (owner, 12 Dec 2026).
+EXTRACT_PAGE_CEILING = 50
 MACHINE_ID_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,31}$")
 ROOT_TOKEN_RE = re.compile(r"^[a-z][a-z0-9_-]{0,31}$")
 
@@ -66,6 +68,7 @@ class MachineConfig:
     backup_recipients: list[str] = field(default_factory=list)
     backup_destination: Path | None = None  # the last folder a page backup wrote to, for the home page's one-click backup
     time_zones: dict[str, str] = field(default_factory=dict)  # profile token -> IANA zone name; `import` writes times in it
+    extract_page_ceiling: int = EXTRACT_PAGE_CEILING  # [extract] page_ceiling: pages a run sends before it asks first
 
     def zone(self, profile: str) -> tzinfo | None:
         """The zone `import` writes the profile's times in; None means this machine's own zone."""
@@ -96,6 +99,9 @@ class MachineConfig:
         agent = raw.get("agent_settings", {})
         raw_excludes = raw.get("inventory", {}).get("exclude", [])
         zones = raw.get("time_zones", {})
+        ceiling = raw.get("extract", {}).get("page_ceiling", EXTRACT_PAGE_CEILING)
+        if isinstance(ceiling, bool) or not isinstance(ceiling, int):
+            raise ConfigError("machine.toml's [extract] page_ceiling must be a whole number of pages, such as 50")
         if not all(isinstance(v, str) for v in zones.values()):
             raise TypeError("each time zone must be a string")
         if not isinstance(raw_excludes, list):
@@ -126,6 +132,7 @@ class MachineConfig:
             backup_recipients=[str(r) for r in raw.get("backup", {}).get("recipients", [])],
             backup_destination=_opt_path(raw.get("backup", {}).get("destination")),
             time_zones={str(k): v.strip() for k, v in zones.items()},
+            extract_page_ceiling=ceiling,
         )
 
     def validate(self) -> None:
@@ -139,6 +146,8 @@ class MachineConfig:
                 raise ConfigError("every path in machine.toml must be absolute")
         for pat in self.exclude_patterns:
             validate_exclude_pattern(pat)
+        if self.extract_page_ceiling < 1:
+            raise ConfigError("machine.toml's [extract] page_ceiling must be at least 1 page")
         for token, name in self.time_zones.items():
             if not ROOT_TOKEN_RE.match(token):
                 raise ConfigError("machine.toml has a [time_zones] key that isn't a profile token, such as 'pa'")
@@ -208,7 +217,14 @@ class MachineConfig:
             "[time_zones]",
         ]
         lines += [f"{token} = {_q(name)}" for token, name in sorted(self.time_zones.items())]
-        lines += [""]
+        lines += [
+            "",
+            "# `extract` asks before a run that sends Gemini more pages than this, and refuses a document",
+            f"# longer than it (split it). Default {EXTRACT_PAGE_CEILING}.",
+            "[extract]",
+            f"page_ceiling = {self.extract_page_ceiling}",
+            "",
+        ]
         return "\n".join(lines)
 
 
