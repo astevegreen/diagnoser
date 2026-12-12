@@ -140,7 +140,7 @@ def cmd_rebuild(ctx: Context, args, out: _Out) -> int:
     cfg = _real_data_gate(ctx, "rebuild", out)
     counts, removed = run_rebuild(ctx, cfg)
     extra = f" Removed {removed} interrupted write(s)." if removed else ""
-    records = sum(n for k, n in counts.items() if k not in ("profiles", "documents", "events", "events_interrupted", "decisions_untraced", *normalize.COUNTS, *followups.COUNTS, *regimen.COUNTS, *regimen_propose.COUNTS, *issues.COUNTS, *differentials.COUNTS,
+    records = sum(n for k, n in counts.items() if k not in ("profiles", "documents", "events", "events_interrupted", "phone_answers_twice", "decisions_untraced", *normalize.COUNTS, *followups.COUNTS, *regimen.COUNTS, *regimen_propose.COUNTS, *issues.COUNTS, *differentials.COUNTS,
                                                             *set_ranges.COUNTS))
     out(
         f"Rebuilt the cache: {counts['profiles']} profile(s), {counts['documents']} document(s), "
@@ -151,6 +151,8 @@ def cmd_rebuild(ctx: Context, args, out: _Out) -> int:
         shown = "; ".join(where[:5]) + (f"; and {len(where) - 5} more" if len(where) > 5 else "")
         out(f"  Skipped {counts['events_interrupted']} event line(s) that a write cut short (a crash or a full disk): {shown}. "
             "The events after them are kept. You can delete the cut-off lines by hand, except where a line says to keep the event at its end.")
+    if counts.get("phone_answers_twice"):
+        out(f"  Counted {counts['phone_answers_twice']} phone answer(s) once that both machines had imported.")
     out(f"  {normalize.summary(counts)}")
     skipped = f", {counts['regimen_events_skipped']} log event(s) skipped" if counts.get("regimen_events_skipped") else ""
     if counts.get("regimen_proposals"):

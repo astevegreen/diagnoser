@@ -74,6 +74,12 @@ Archive and quarantine names are always valid response IDs, so the data root
 stays valid. Events are written before the move, so an interrupted import is
 finished by the next run without a duplicate.
 
+That check sees only this machine's view. When both machines import the same
+response before Drive syncs, each writes the answer to its own event file;
+`events.once_per_answer` keeps the first copy of each (profile, response ID,
+kind, item), and rebuild and the page both read through it, so the answer
+counts once.
+
 There is one Form per profile (owner, 1 Dec 2026), so each person's dropdowns
 list only their own profile's titles. The script sets `profile` from the Form
 the response came from; the email check above still decides whether the
