@@ -1384,8 +1384,12 @@ def select_extract_candidates(
     *,
     file_type: str = "all",
     batch_limit: int | None = None,
+    text_as_note: bool = False,
 ) -> tuple[list[str] | None, ExtractPreview]:
-    """Select filtered/limited ready document IDs and compute the matching ExtractPreview."""
+    """Select filtered/limited ready document IDs and compute the matching ExtractPreview.
+
+    A document whose paid Gemini reply was refused (under the default model) is skipped while it would go to Gemini;
+    a text file staged as a local note never does."""
     if file_type not in VALID_EXTRACT_TYPES:
         raise UserError("Unknown extract file type filter.")
     if batch_limit is not None and (isinstance(batch_limit, bool) or not isinstance(batch_limit, int) or batch_limit <= 0):
@@ -1423,6 +1427,10 @@ def select_extract_candidates(
             continue
         if entry.source_kind not in (*extract.EXTRACTABLE, pages.TEXT, pages.TABULAR):
             _skip("blank or unclassified")
+            continue
+        uses_gemini = entry.source_kind != pages.TABULAR and not (text_as_note and entry.source_kind == pages.TEXT)
+        if uses_gemini and extract.is_rejected(root, doc_id, entry.sha256, transcribe.DEFAULT_MODEL):
+            _skip("Gemini's reply didn't fit; run `extract <doc_id>` to send it again")
             continue
         prof = inventory.profile_of(entry, owners)
         if prof is None:
@@ -1614,7 +1622,7 @@ def run_extract_action(
 ) -> str:
     """Extract pending documents (optionally filtered/limited) and return plain-English counts."""
     gates.check_encryption(state.ctx, cfg, what="Extract new files")
-    doc_ids, preview = select_extract_candidates(cfg, file_type=file_type, batch_limit=batch_limit)
+    doc_ids, preview = select_extract_candidates(cfg, file_type=file_type, batch_limit=batch_limit, text_as_note=text_as_note)
     needs_gemini = preview.ready_pdf > 0 or (preview.ready_text > 0 and not text_as_note)
     if transcriber is None:
         if getattr(state, "mode", "real") == "fixtures" and (
@@ -1643,8 +1651,8 @@ def run_extract_action(
         on_error=lambda exc: log_exception(state.ctx.logs_dir, exc),
         **extra,
     )
-    if rep.problems:
-        _write_action_log(state.ctx.logs_dir, "extract", "\n".join(rep.problems))
+    if rep.problems or rep.usage:
+        _write_action_log(state.ctx.logs_dir, "extract", "\n".join(rep.problems + rep.usage))
 
     if getattr(rep, "cancelled", False):
         raise TaskCancelled(

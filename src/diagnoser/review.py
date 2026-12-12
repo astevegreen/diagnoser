@@ -135,6 +135,7 @@ CHECK_LABELS = {
     "value_from_other_row": "the value sits on another test's row",
     "value_from_other_line": "the value sits on another line",
     "value_not_on_row": "the value isn't on this test's row",
+    "value_not_first_on_row": "the value is on this test's row but isn't the first result after its name",
     "value_not_next_to_name": "the value isn't the first result after the test name",
     "text_not_on_lines": "the text doesn't match those lines",
     "line_not_in_document": "the cited line isn't in the document",
