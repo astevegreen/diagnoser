@@ -41,7 +41,7 @@ on the log stay as they are. An alias wins over a log item of the same name
 page says where that happens.
 
 A queued entry is open until an event `resolves` it or a `phone_dismissed`
-lists it, so a second submit of the same form finds nothing open and writes
+lists it, or its response is on the log already (both machines imported it), so a second submit of the same form finds nothing open and writes
 nothing. Profiles never mix: only the profile's own event files are read, the
 item must be on its log, and the alias is saved under it. The typed reason,
 and a name before it is saved as an alias, pass `Scrubber.survivors`.
@@ -65,14 +65,21 @@ _MAX = 200
 
 
 def _open_entries(root: Path, profile: str) -> list[dict]:
-    """The profile's queued entries that nothing has resolved or dismissed yet, oldest first."""
+    """The profile's queued entries that nothing has resolved or dismissed yet, oldest first.
+
+    An entry whose response is already on the log isn't open either: the other machine imported the same
+    response and matched it, or the owner mapped that machine's copy of the entry before Drive synced."""
     done: set[str] = set()
+    answered: set[str] = set()
     for _p, ev in events.read(root, RESOLVING, profile):
         if isinstance(ev.get("resolves"), str):
             done.add(ev["resolves"])
+        if ev.get("via") == "phone" and isinstance(ev.get("response_id"), str):
+            answered.add(ev["response_id"])
     for _p, ev in events.read(root, (DISMISSED,), profile):
         done.update(e for e in ev.get("entries") or [] if isinstance(e, str))
-    return [ev for _p, ev in events.read(root, (UNMATCHED,), profile) if isinstance(ev.get("id"), str) and ev["id"] not in done]
+    return [ev for _p, ev in events.read(root, (UNMATCHED,), profile)
+            if isinstance(ev.get("id"), str) and ev["id"] not in done and ev.get("response_id") not in answered]
 
 
 def _all_names(ev: dict) -> list[str]:

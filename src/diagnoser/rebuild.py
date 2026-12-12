@@ -219,7 +219,7 @@ def build(conn: sqlite3.Connection, root: Path) -> dict[str, int]:
         f"INSERT INTO documents (doc_id, profile_id, {', '.join(DOC_COLUMNS)}) VALUES ({', '.join('?' * (len(DOC_COLUMNS) + 2))})",
         doc_rows,
     )
-    n_events, n_cut = _load_events(conn, root, ids)  # first: the rows dropped on the page are events
+    n_events, n_cut, n_twice = _load_events(conn, root, ids)  # first: the rows dropped on the page are events
     drops = rowdrop.from_cache(conn, records)
     n_records = dict.fromkeys(RECORD_COLUMNS, 0)
     for doc_id in sorted(records):
@@ -244,30 +244,33 @@ def build(conn: sqlite3.Connection, root: Path) -> dict[str, int]:
     runs = differentials.apply(conn, root, ids)  # the run files, then the page's rulings on them
     lost = {"decisions_untraced": untraced.count(conn, records, drops)}
     conn.commit()
-    return {"profiles": len(ids), "documents": len(docs), "events": n_events, "events_interrupted": n_cut, **lost, **n_records, **labs, **closed, **meds, **refs, **queue,
+    return {"profiles": len(ids), "documents": len(docs), "events": n_events, "events_interrupted": n_cut, "phone_answers_twice": n_twice, **lost, **n_records, **labs, **closed, **meds, **refs, **queue,
             **tracked, **runs, **picks, **ranges}
 
 
-def _load_events(conn: sqlite3.Connection, root: Path, ids: dict[str, int]) -> tuple[int, int]:
-    """(events loaded, lines skipped as interrupted writes)."""
-    rows = []
+def _load_events(conn: sqlite3.Connection, root: Path, ids: dict[str, int]) -> tuple[int, int, int]:
+    """(events loaded, lines skipped as interrupted writes, second copies of a phone answer left out).
+
+    A phone answer that both machines imported is loaded once, the copy the page keeps too (`events.once_per_answer`)."""
+    keyed = []
     n_cut = 0
     with ThreadPoolExecutor(max_workers=8) as pool:
         for rel, parsed, cut in pool.map(_read_events_file, _event_files(root)):
             n_cut += len(cut)
             profile, _month, name = rel.split("/")
-            pid = ids.get(profile)
-            if pid is None:
+            if ids.get(profile) is None:
                 continue
             machine, day = name[:-6].rsplit("-", 3)[0], name[:-6][-10:]
-            for seq, ev in parsed:
-                rows.append((pid, machine, day, seq, ev.get("id"), ev.get("ts"), ev.get("kind"), _canon_json(ev)))
+            keyed += [((str(ev.get("ts") or ""), day, machine, seq, profile), profile, ev) for seq, ev in parsed]
+    keyed.sort(key=lambda o: o[0])
+    kept, n_twice = events.once_per_answer(keyed)
+    rows = [(ids[profile], key[2], key[1], key[3], ev.get("id"), ev.get("ts"), ev.get("kind"), _canon_json(ev)) for key, profile, ev in kept]
     if rows:
         conn.executemany(
             "INSERT INTO events (profile_id, machine, day, seq, event_id, ts, kind, payload) VALUES (?,?,?,?,?,?,?,?)",
             rows,
         )
-    return len(rows), n_cut
+    return len(rows), n_cut, n_twice
 
 
 def run_rebuild(ctx: Context, cfg: MachineConfig) -> tuple[dict[str, int], int]:
