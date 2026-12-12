@@ -5,7 +5,9 @@ Identifiers are left out where a field can be dropped; free text that is kept
 replaces every listed name, identifier, phone, address and email, and each
 part of a listed name, with `[redacted]`. Matching ignores case and Unicode
 normalization form, and a listed text with four digits or more also matches
-in its other spellings (`term_pattern`). Regex detectors then catch what the
+in its other spellings (`term_pattern`). Names also match without their
+accents, across invisible characters and a hyphen that breaks a word at a
+line's end (`fold`), last word first, and glued to digits or `_` (`edges`). Regex detectors then catch what the
 list misses: SSN, phone and email shapes, labelled IDs (MRN, Acct, Member ID,
 Policy), street addresses and a state-plus-ZIP. Numbers in lab values are
 never scrubbed: callers pass only free-text fields (PLAN §4.2).
@@ -34,6 +36,13 @@ _DASH = "\\-\u00ad\u2010-\u2015\u2212\ufe58\ufe63\uff0d"  # every dash, for a ch
 _SEP = rf"[\s./(){_DASH}]"  # what people put between the parts of a number
 FIELDS = ("names", "identifiers", "phones", "addresses", "emails")
 MIN_PART = 3  # name parts shorter than this ("Al", "Jo") would mask ordinary words
+EDGE_LETTERS = 4  # a name's end word this long matches with a digit or `_` glued to it (`edges`); "ANA2" stays
+_NOT_LETTER_BEFORE, _NOT_LETTER_AFTER = r"(?<![^\W\d_])", r"(?![^\W\d_])"
+# A word broken by a hyphen at the end of a line ("Test-\nperson"), and letters that don't decompose into a base letter
+# and an accent: both are read the plain way when the list is matched (`fold`).
+_BREAK = re.compile(r"(?<=[^\W\d_])[-­‐‑][ \t]*\r?\n[ \t]*(?=[^\W\d_])")
+_LETTERS = str.maketrans({"ø": "o", "Ø": "O", "ł": "l", "Ł": "L", "đ": "d", "Đ": "D", "ß": "ss", "æ": "ae", "Æ": "AE",
+                          "œ": "oe", "Œ": "OE", "ı": "i"})
 # The shortest run the labelled-ID detector masks as an identifier ([A-Z0-9][A-Z0-9-]{3,}): a whole number with
 # fewer digits is a count or a lab value, never an identifier's leading digits (`masks_number`).
 MIN_ID_DIGITS = 4
@@ -160,9 +169,76 @@ def refuse_proposed(root: Path, fields: dict[str, list[str | None]]) -> None:
             raise UserError(f"not proposed: an identifier is in the {name} ({', '.join(left)}); leave it out")
 
 
+def _is_name(term: str) -> bool:
+    """Whether a listed text reads as a name: no digit, `_` or `@` (an identifier, a phone number or an email)."""
+    return not re.search(r"[\d_@]", term)
+
+
+def edges(first: str, last: str, term: str) -> tuple[str, str]:
+    """The boundaries around a listed name whose first and last words (in the order matched) are `first` and `last`.
+    A whole name of several words, or an end word of `EDGE_LETTERS` letters or more, needs only a non-letter beside
+    it, so a digit or `_` glued to it ("Testperson2024", "TESTPERSON_QUILLON_scan") doesn't hide it. A shorter part
+    alone, or a text that isn't a name (`_is_name`), needs a non-word character, so a test name like "ANA2" or
+    "ANA_IFA" isn't hit by a listed "Ana"."""
+    name, whole = _is_name(term), len(re.findall(r"[^\W\d_]+", term)) > 1
+    lead, tail = re.match(r"[^\W\d_]*", first).group(), re.search(r"[^\W\d_]*\Z", last).group()
+    return (_NOT_LETTER_BEFORE if name and (whole or len(lead) >= EDGE_LETTERS) else r"(?<!\w)",
+            _NOT_LETTER_AFTER if name and (whole or len(tail) >= EDGE_LETTERS) else r"(?!\w)")
+
+
 def _exact(term: str) -> str:
-    """The pattern for one listed text in its own spelling."""
-    return rf"(?<!\w){re.escape(term)}(?!\w)"
+    """The pattern for one listed text in its own spelling. A name also matches with its last word first ("MUNOZ, JOSE"),
+    and with any run of spaces, commas or underscores between its words."""
+    if not _is_name(term):
+        return rf"(?<!\w){re.escape(term)}(?!\w)"
+    words = [w for w in re.split(r"[\s,]+", term) if w]
+    out = []
+    for order in ([words, [words[-1], *words[:-1]]] if len(words) > 1 else [words]):
+        left, right = edges(order[0], order[-1], term)
+        out.append(left + r"[\s,_]+".join(map(re.escape, order)) + right)
+    return "|".join(out)
+
+
+_FOLDED: dict[str, str] = {}
+
+
+def _fold_char(c: str) -> str:
+    """One character as the list is matched: nothing for a format character (soft hyphen, zero-width space or joiner),
+    the letter without its accents (NFD, combining marks dropped, and a few letters that don't decompose). Never NFKC:
+    that would turn "x10⁹/L" into "x109/L"."""
+    if c.isascii():
+        return c
+    if c not in _FOLDED:
+        _FOLDED[c] = "" if unicodedata.category(c) == "Cf" else "".join(
+            ch for ch in unicodedata.normalize("NFD", c) if unicodedata.category(ch) != "Mn").translate(_LETTERS)
+    return _FOLDED[c]
+
+
+def fold(text: str) -> str:
+    """`text` as the list is matched against it (`_fold_char`), with a word broken by a hyphen at a line's end joined."""
+    return "".join(map(_fold_char, _BREAK.sub("", text)))
+
+
+def _folded(text: str) -> tuple[str, list[int], list[int]] | None:
+    """`fold(text)` and, for each of its characters, the start and end in `text` of the character it came from; None
+    when it is `text` itself."""
+    if text.isascii() and not _BREAK.search(text):
+        return None
+    gone = {i for m in _BREAK.finditer(text) for i in range(m.start(), m.end())}
+    chars, starts, ends = [], [], []
+    for i, c in enumerate(text):
+        f = "" if i in gone else _fold_char(c)
+        chars.append(f)
+        starts += [i] * len(f)
+        ends += [i + 1] * len(f)
+    view = "".join(chars)
+    return None if view == text else (view, starts, ends)
+
+
+def views(text: str) -> list[str]:
+    """What the list is matched against: the text, and its folded spelling when that differs (`fold`)."""
+    folded = _folded(text)
+    return [text] if folded is None else [text, folded[0]]
 
 
 def _spans(text: str, passes: list[re.Pattern]) -> list[tuple[int, int]]:
@@ -188,6 +264,7 @@ def _spans(text: str, passes: list[re.Pattern]) -> list[tuple[int, int]]:
 class Scrubber:
     def __init__(self, strings: list[str]):
         terms = {unicodedata.normalize("NFC", s).strip() for s in strings if s and s.strip()}
+        terms |= {f for f in (fold(t).strip() for t in terms) if f}  # "Munoz" for a listed "Muñoz", to match folded text
         self.terms = sorted(terms, key=len, reverse=True)
         known = "|".join(map(term_pattern, self.terms))
         self._re = re.compile(known, re.IGNORECASE) if known else None
@@ -216,8 +293,12 @@ class Scrubber:
         if not isinstance(text, str):
             return text
         text = unicodedata.normalize("NFC", text)
+        found = [span for way in self._ways for span in _spans(text, way)]
+        if (folded := _folded(text)) is not None:  # what the folded spelling masks, mapped back onto the text
+            view, starts, ends = folded
+            found += [(starts[s], ends[e - 1]) for way in self._ways for s, e in _spans(view, way)]
         out, at = [], 0
-        for start, end in sorted(span for way in self._ways for span in _spans(text, way)):
+        for start, end in sorted(found):
             if start >= at:
                 out += [text[at:start], MASK]
             at = max(at, end)
@@ -232,6 +313,6 @@ class Scrubber:
     def survivors(self, text: str, free_text: bool = False) -> list[str]:
         """The kinds of identifier left in `text` ("known", "ssn", "email"), never the matches. `free_text` looks for
         every detector's shape: for one typed field, not for a whole record, whose values would trip the others."""
-        text = unicodedata.normalize("NFC", text)
-        kinds = ["known"] if self._re is not None and self._re.search(text) else []
-        return kinds + [k for k in (DETECTORS if free_text else SURVIVOR_SHAPES) if DETECTORS[k].search(text)]
+        seen = views(unicodedata.normalize("NFC", text))
+        kinds = ["known"] if self._re is not None and any(map(self._re.search, seen)) else []
+        return kinds + [k for k in (DETECTORS if free_text else SURVIVOR_SHAPES) if any(map(DETECTORS[k].search, seen))]
