@@ -11,7 +11,9 @@ For each inventoried document it extracts:
      scanner's own hidden OCR layer is never used: it is the kind of reading
      the checks exist to catch;
 2. the reply is validated against the extraction contract and cached in the
-   staging file by file hash, prompt version and model (transcribe.py);
+   staging file by file hash, prompt version and model (transcribe.py). A reply
+   that is refused is kept as well, so `--all` skips the document rather than
+   paying again; naming its doc_id sends it again;
 3. the lab rows are checked against the page's own words (checks.py): the
    same-row check (AST and ALT swapped), a reference-range bound read as the
    result, and flags against the ranges. On a scan, a value the local engine
@@ -61,7 +63,7 @@ from diagnoser.ocr import Word
 from diagnoser.pages import BLANK, DIGITAL, SCAN, SCAN_TEXT, TABULAR, TEXT
 from diagnoser.paths import atomic_write_text, nfc, rel_key
 from diagnoser.scrub import Scrubber
-from diagnoser.transcribe import PageInput, Transcriber, TranscribeRequest, transcribe_cached
+from diagnoser.transcribe import PageInput, Transcriber, TranscribeRequest, rejected_slots, transcribe_cached
 
 DIGITAL_DPI = 150  # the page image beside the text layer; the text layer carries the characters
 SCAN_DPI = 200  # the scan image the transcriber reads (PLAN §6 M1.3: 200-300 dpi)
@@ -92,6 +94,8 @@ class ExtractReport:
     checks: dict[str, int] = field(default_factory=dict)
     skipped: dict[str, int] = field(default_factory=dict)  # reason -> count
     problems: list[str] = field(default_factory=list)  # doc_id: reason, for the log
+    usage: list[str] = field(default_factory=list)  # doc_id: Gemini token counts, for the log
+    tokens: dict[str, int] = field(default_factory=dict)  # prompt, output, thinking: totals over the run
     cancelled: bool = False
 
     def skip(self, doc_id: str, reason: str) -> None:
@@ -453,6 +457,36 @@ def is_staged(root: Path, doc_id: str) -> bool:
     return False
 
 
+def is_rejected(root: Path, doc_id: str, sha256: str, model: str) -> bool:
+    """A staging file keeping a paid reply that was refused (transcribe.py), for this file and model and a prompt this build sends."""
+    for path in (root / "staging").glob(f"*/{doc_id}.json"):
+        try:
+            staging = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if isinstance(staging, dict) and rejected_slots(staging, sha256, (PROMPT_VERSION, TEXT_PROMPT_VERSION), model):
+            return True
+    return False
+
+
+def _uses_gemini(entry, text_as_note: bool) -> bool:
+    return entry.source_kind != TABULAR and not (text_as_note and entry.source_kind == TEXT)
+
+
+REJECTED_SKIP = "Gemini was paid once; its reply didn't fit; name the doc_id to send it again"
+
+
+def _log_usage(rep: ExtractReport, doc_id: str, calls: list[dict]) -> None:
+    if not calls:
+        return
+    total = {k: sum(int(c.get(k, 0)) for c in calls) for k in ("prompt", "output", "thinking")}
+    for k, n in total.items():
+        rep.tokens[k] = rep.tokens.get(k, 0) + n
+    rep.usage.append(
+        f"{doc_id}: {len(calls)} Gemini call(s), {total['prompt']} prompt, {total['output']} output, {total['thinking']} thinking token(s)"
+    )
+
+
 def make_engine():
     """The local OCR engine for scans; its models load on the first page it reads."""
     return ocr.RapidOCREngine()
@@ -510,6 +544,7 @@ def run_extract(
                 or entry.source_kind not in (*EXTRACTABLE, TEXT, TABULAR)
                 or any((root / "verified").glob(f"*/{d}.json"))
                 or is_staged(root, d)
+                or (transcriber is not None and _uses_gemini(entry, text_as_note) and is_rejected(root, d, entry.sha256, transcriber.model))
             ):
                 continue
             ready.append(d)
@@ -540,6 +575,11 @@ def run_extract(
             rep.skip(doc_id, "not a readable document")
         elif entry.source_kind not in (*EXTRACTABLE, TEXT, TABULAR):
             rep.skip(doc_id, "every page is blank" if entry.source_kind == BLANK else "pages not classified; run the inventory again")
+        elif (
+            not doc_ids and transcriber is not None and _uses_gemini(entry, text_as_note)
+            and is_rejected(root, doc_id, entry.sha256, transcriber.model)
+        ):
+            rep.skip(doc_id, REJECTED_SKIP)
         elif (profile := profile_of(entry, owners)) is None:
             rep.skip(doc_id, "no profile yet; assign it on the page")
         else:
@@ -550,6 +590,7 @@ def run_extract(
             elif sha256_file(path) != entry.sha256:
                 rep.skip(doc_id, "file changed since the inventory; run the inventory again")
             else:
+                paid = len(getattr(transcriber, "usage", None) or [])
                 try:
                     if entry.source_kind == TEXT:
                         if text_as_note:
@@ -571,6 +612,7 @@ def run_extract(
                 except Exception as exc:  # an API, network or PDF failure skips this document, not the run
                     log = f", traceback in {on_error(exc)}" if on_error else ""
                     rep.skip(doc_id, f"failed ({type(exc).__name__}{log}); run it again by doc_id")
+                _log_usage(rep, doc_id, list(getattr(transcriber, "usage", None) or [])[paid:])
         if on_progress is not None:
             on_progress(idx + 1, total)
     return rep
@@ -588,6 +630,11 @@ def summary(rep: ExtractReport) -> list[str]:
         lines.append(f"  {rep.uncited_lines} line(s) of text documents hold a number that no row cites.")
     if rep.checks:
         lines.append("  Checks for review: " + ", ".join(f"{n} {k.replace('_', ' ')}" for k, n in sorted(rep.checks.items())) + ".")
+    if rep.tokens:
+        t = rep.tokens
+        lines.append(
+            f"  Gemini tokens: {t.get('prompt', 0)} prompt, {t.get('output', 0)} output, {t.get('thinking', 0)} thinking; per document in the log."
+        )
     if rep.skipped:
         lines.append("  Skipped: " + ", ".join(f"{n} ({k})" for k, n in sorted(rep.skipped.items(), key=lambda kv: kv[0])) + ".")
     return lines

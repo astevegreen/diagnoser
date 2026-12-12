@@ -226,9 +226,10 @@ def cmd_extract(ctx: Context, args, out: _Out) -> int:
     )
     for line in extract.summary(rep):
         out(line)
-    if rep.problems:
-        log = _write_log(ctx, "extract", "\n".join(rep.problems))
-        out(f"Skipped documents, and why: .local/logs/{log}.")
+    if rep.problems or rep.usage:
+        log = _write_log(ctx, "extract", "\n".join(rep.problems + rep.usage))
+        what = "Skipped documents and Gemini tokens, per document" if rep.problems else "Gemini tokens per document"
+        out(f"{what}: .local/logs/{log}.")
     return EXIT_OK
 
 
