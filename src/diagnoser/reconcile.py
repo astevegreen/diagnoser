@@ -28,7 +28,8 @@ record tables are loaded (`apply`). Each row has a stable `key`, so an answer
 A mention matches an item when its folded name was linked to the item by an
 answer, or the item's own name appears in it as whole words ("Examplestatin
 20 mg tablet" matches the item "Examplestatin"), or each of the item's
-ingredients does (as whole words, or by a shared RxCUI). So a combination
+ingredients does (as whole words less any salt or form word typed with it, so
+"Examplezole potassium" is in "Examplezole 10 mg", or by a shared RxCUI). So a combination
 product matches a mention by its own name or by all of its ingredients
 ("Examplezole-Sampletide 10-12.5 mg"), never by one of them alone: a mention of
 a plain ingredient that is logged only inside a combination is an
@@ -157,6 +158,18 @@ def _words(text: str) -> str:
     return " " + re.sub(r"[^\w]+", " ", fold(text)).strip() + " "
 
 
+# Salt and release-form words an ingredient may be typed with ("Examplezole potassium") that a record's name leaves out.
+SALT_FORM_WORDS = frozenset({"potassium", "sodium", "calcium", "magnesium", "hydrochloride", "hcl", "besylate", "maleate",
+                             "succinate", "tartrate", "citrate", "sulfate", "er", "xr", "sr"})
+
+
+def _core(text: str) -> str:
+    """An ingredient's words without its salt or form words (all of them, when that would leave none)."""
+    words = _words(text).split()
+    core = [w for w in words if w not in SALT_FORM_WORDS] or words
+    return " " + " ".join(core) + " "
+
+
 class _Profile:
     """One profile's log items and periods, for matching."""
 
@@ -169,7 +182,7 @@ class _Profile:
             "WHERE p.token = ? ORDER BY i.item_id", (token,),
         ):
             ings = json.loads(raw)
-            held = [(_words(i["name"]), i.get("rxcui")) for i in ings if isinstance(i.get("name"), str) and _words(i["name"]).strip()]
+            held = [(_core(i["name"]), i.get("rxcui")) for i in ings if isinstance(i.get("name"), str) and _words(i["name"]).strip()]
             self.items[item_id] = {
                 "kind": kind, "name": _words(name),
                 "held": held or [(_words(name), None)],

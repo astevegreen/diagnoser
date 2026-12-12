@@ -209,12 +209,13 @@ def test_a_shared_rxcui_matches_a_brand_name(fx):
 PLAIN, COMBO = "it-00000000000000c3", "it-00000000000000d4"
 
 
-def _switch(fx, printed):
+def _switch(fx, printed, ingredients=("Examplezole", "Sampletide"), plain_doc=True):
     """A switch from a plain drug to a combination that holds it, the same day; a later record names the combination by
-    its ingredients, and an earlier one the plain drug."""
+    its ingredients, and an earlier one (with `plain_doc`) the plain drug."""
     _item(fx, PLAIN, "Examplezole", dose=10, start="2026-01-05", stop="2026-06-01")
-    _item(fx, COMBO, "Combobrand", dose=1, unit="tablet", start="2026-06-01", ingredients=["Examplezole", "Sampletide"])
-    _doc(fx, "a000000000000001", "2026-03-01", {"name_raw": "Examplezole 10 mg", "dose_raw": "10 mg", "context": "med_list"})
+    _item(fx, COMBO, "Combobrand", dose=1, unit="tablet", start="2026-06-01", ingredients=list(ingredients))
+    if plain_doc:
+        _doc(fx, "a000000000000001", "2026-03-01", {"name_raw": "Examplezole 10 mg", "dose_raw": "10 mg", "context": "med_list"})
     _doc(fx, "a000000000000002", "2026-09-01",
          {"name_raw": "Examplezole-Sampletide 10-12.5 mg tablet", "dose_raw": printed, "context": "med_list"})
     return _queue(fx)
@@ -255,14 +256,30 @@ def test_a_multi_ingredient_item_matches_by_its_name_or_every_ingredient(fx, nam
 
 
 def test_an_answer_on_a_row_the_old_matching_made_resolves_nothing(fx):
-    """The answer stays in the events; the row it named is gone, so it resolves no other."""
-    conn, _, rows = _switch(fx, "1 tablet")
+    """Answers keyed to the rows the old matching made (a date conflict on the plain drug, no record for the combination)
+    stay in the events but resolve nothing: the open row the new matching makes stays open."""
+    conn, _, rows = _switch(fx, "1 tablet", plain_doc=False)
+    assert rows == [("rx_without_record", f"rx_without_record:{PLAIN}", 0, "open", None)]
     row_key = reconcile.rowkey.by_position(conn, "med_mentions")["a000000000000002", 0]
     reconcile.answer(fx.data_root, "pa", "desktop", f"date_conflict:a000000000000002:0:{PLAIN}", "dismiss", reason="switched",
                      ts="2026-11-30T10:00:00Z", row_key=row_key)
     reconcile.answer(fx.data_root, "pa", "desktop", f"rx_without_record:{COMBO}", "dismiss", reason="on the letter",
                      ts="2026-11-30T10:00:01Z")
-    assert _queue(fx)[2] == rows == []
+    _, counts, after = _queue(fx)
+    assert after == rows
+    assert (counts["reconcile_open"], counts["reconcile_resolved"]) == (1, 0)
+
+
+def test_an_ingredient_typed_with_its_salt_still_matches(fx):
+    assert _switch(fx, "1 tablet", ingredients=("Examplezole potassium", "Sampletide"))[2] == []
+
+
+@pytest.mark.parametrize("name", ["Examplezole 10 mg", "Examplezole potassium 10 mg", "Sampletide 12.5 mg"])
+def test_one_salted_ingredient_alone_doesnt_match_the_combination(fx, name):
+    _item(fx, COMBO, "Combobrand", dose=1, unit="tablet", ingredients=["Examplezole potassium", "Sampletide"])
+    _doc(fx, "a000000000000001", "2026-02-01", {"name_raw": "Combobrand", "dose_raw": "1 tablet", "context": "med_list"},
+         {"name_raw": name, "context": "med_list"})
+    assert [r[0] for r in _queue(fx)[2]] == ["unlogged_mention"]
 
 
 def test_answers_resolve_rows_and_a_link_makes_an_alias(fx):
