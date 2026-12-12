@@ -55,7 +55,7 @@ def test_an_append_after_a_partial_line_starts_a_new_line_and_both_events_replay
 
     code, out, err = run(fx.ctx, "rebuild")
     assert code == 0, err
-    assert f"Skipped 1 event line(s) that a write cut short (a crash or a full disk): {_rel(fx)} line 3." in out
+    assert f"Skipped 1 event line(s) that a write cut short (a crash or a full disk): {_rel(fx)} line 3. The events" in out
     assert "half a" not in out
 
 
@@ -79,13 +79,18 @@ def test_a_partial_last_line_with_nothing_after_it_doesnt_block_rebuild(fx):
     assert counts["events"] == 2 and counts["events_interrupted"] == 1
 
 
-def test_an_event_an_older_append_glued_onto_a_partial_line_is_kept(fx):
+def test_an_event_an_older_append_glued_onto_a_partial_line_is_kept(fx, run):
     glued = events.new("note", f"{DAY}T23:00:00Z", text="glued on")
     _cut(fx, PARTIAL + json.dumps(glued, sort_keys=True).encode("utf-8") + b"\n")
     counts, _ = run_rebuild(fx.ctx, fx.cfg)
     assert counts["events"] == 3 and counts["events_interrupted"] == 1
     assert _event_ids(fx) == ["ev-0001", "ev-0002", glued["id"]]
     assert glued in [ev for _p, ev in events.read(fx.data_root, ("note",), "pa")]
+
+    code, out, err = run(fx.ctx, "rebuild")
+    assert code == 0, err
+    assert f"{_rel(fx)} line 3 (keep the event at the end of the line; delete only the part before it)." in out
+    assert "except where a line says to keep the event at its end" in out
 
 
 def test_a_line_that_isnt_a_cut_event_is_still_refused_and_names_the_file(fx):

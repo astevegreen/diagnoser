@@ -121,16 +121,17 @@ def _bad_shape(ev: dict) -> bool:
     return False
 
 
-def _read_events_file(item: tuple[str, Path]) -> tuple[str, list[tuple[int, dict]], list[int]]:
-    """(rel, [(line number, event)], [line numbers an interrupted write left]). The errors name the file by its
+def _read_events_file(item: tuple[str, Path]) -> tuple[str, list[tuple[int, dict]], list[tuple[int, bool]]]:
+    """(rel, [(line number, event)], [(line number, glued event kept)] for the lines an interrupted write left).
+    The errors name the file by its
     data-root-relative path (profile token, month, machine and day), never the line's content."""
     rel, path = item
     where = f"the events file events/{rel}"
     out: list[tuple[int, dict]] = []
-    cut: list[int] = []
+    cut: list[tuple[int, bool]] = []
     for seq, status, ev in events.scan(path.read_bytes()):
         if status == events.INTERRUPTED:
-            cut.append(seq)  # skipped, not refused: the event an older append glued onto it is kept
+            cut.append((seq, ev is not None))  # skipped, not refused: the event an older append glued onto it is kept
             if ev is None:
                 continue
         elif status != events.OK:
@@ -143,20 +144,24 @@ def _read_events_file(item: tuple[str, Path]) -> tuple[str, list[tuple[int, dict
     return rel, out, cut
 
 
+GLUED_NOTE = "keep the event at the end of the line; delete only the part before it"
+
+
 def _event_files(root: Path) -> list[tuple[str, Path]]:
     return [(rel, p) for rel, p in iter_files(root / "events") if rel.endswith(".jsonl") and rel.count("/") == 2]
 
 
 def interrupted_lines(root: Path) -> list[str]:
     """Where rebuild skipped a write cut short: `events/<profile>/<month>/<file> line N`, relative to the data root.
-    Read again on demand, since `build`'s counts are numbers."""
+    A line that also holds an event glued on by an older append says to keep that event. Read again on demand,
+    since `build`'s counts are numbers."""
     found = []
     for rel, path in sorted(_event_files(root)):
         try:
             _rel, _out, cut = _read_events_file((rel, path))
         except (UserError, OSError):
             continue  # rebuild itself reports these
-        found += [f"events/{rel} line {seq}" for seq in cut]
+        found += [f"events/{rel} line {seq}" + (f" ({GLUED_NOTE})" if kept else "") for seq, kept in cut]
     return found
 
 
