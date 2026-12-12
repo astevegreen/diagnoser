@@ -372,13 +372,37 @@ def test_each_key_decrypts_the_archive(keyed, tmp_path):
     assert decrypt_listing(archive, first) == decrypt_listing(archive, str(second))
 
 
+def _secret_of(shown: list[str]) -> str:
+    return next(line.strip() for text in shown for line in text.splitlines() if line.strip().startswith("AGE-SECRET-KEY-"))
+
+
+def _differing(secret: str) -> str:
+    return secret[:-1] + ("Q" if secret[-1] != "Q" else "P")
+
+
+def _paste_back(shown: list[str]):
+    return lambda _label: _secret_of(shown)
+
+
 def test_a_second_new_key_keeps_the_first(keyed):
     from conftest import FakeTTY
 
     fx, cfg, _ = keyed
-    new_key(fx.ctx, stdin=FakeTTY())
+    shown: list[str] = []
+    new_key(fx.ctx, stdin=FakeTTY(), say=shown.append, prompt=_paste_back(shown), add=True)
     after = fx.ctx.load().backup_recipients
     assert len(after) == 2 and after[0] == cfg.backup_recipients[0] != after[1]
+    assert "backup key 2" in shown[0] and "first still opens" in shown[0]
+
+
+def test_a_second_new_key_needs_the_flag(keyed):
+    from conftest import FakeTTY
+
+    fx, cfg, _ = keyed
+    shown: list[str] = []
+    with pytest.raises(UserError, match="already saved.*--add-key"):
+        new_key(fx.ctx, stdin=FakeTTY(), say=shown.append, prompt=_paste_back(shown))
+    assert shown == [] and fx.ctx.load().backup_recipients == cfg.backup_recipients
 
 
 def test_backup_needs_a_key(fx, tmp_path):
@@ -396,10 +420,47 @@ def test_new_key_only_in_a_terminal(fx):
 def test_new_key_saves_only_the_public_half(fx):
     from conftest import FakeTTY
 
-    msg = new_key(fx.ctx, stdin=FakeTTY())
-    secret = next(line.strip() for line in msg.splitlines() if line.strip().startswith("AGE-SECRET-KEY-"))
+    shown: list[str] = []
+    msg = new_key(fx.ctx, stdin=FakeTTY(), say=shown.append, prompt=_paste_back(shown))
+    secret = _secret_of(shown)
     toml = fx.ctx.machine_toml.read_text(encoding="utf-8")
-    assert "age1" in toml and secret not in toml
+    assert "age1" in toml and secret not in toml and secret not in msg
+    assert len(fx.ctx.load().backup_recipients) == 1
+
+
+def test_a_pasted_secret_that_differs_saves_nothing(fx):
+    from conftest import FakeTTY
+
+    shown: list[str] = []
+    before = fx.ctx.machine_toml.read_text(encoding="utf-8")
+    with pytest.raises(UserError, match="not the secret key.*not saved"):
+        new_key(fx.ctx, stdin=FakeTTY(), say=shown.append, prompt=lambda _l: _differing(_secret_of(shown)))
+    assert fx.ctx.machine_toml.read_text(encoding="utf-8") == before
+    assert fx.ctx.load().backup_recipients == []
+
+
+def test_an_empty_paste_or_end_of_input_saves_nothing(fx):
+    from conftest import FakeTTY
+
+    def eof(_label):
+        raise EOFError
+
+    for prompt in (lambda _l: "", eof):
+        with pytest.raises(UserError, match="not saved"):
+            new_key(fx.ctx, stdin=FakeTTY(), say=lambda _t: None, prompt=prompt)
+        assert fx.ctx.load().backup_recipients == []
+
+
+def test_the_cli_refuses_add_key_alone_and_a_second_key_without_it(keyed, run, monkeypatch):
+    from conftest import FakeTTY
+
+    fx, cfg, _ = keyed
+    code, _, err = run(fx.ctx, "backup", "--add-key")
+    assert code != 0 and "--add-key goes with --new-key" in err
+    monkeypatch.setattr("sys.stdin", FakeTTY())
+    code, out, err = run(fx.ctx, "backup", "--new-key")
+    assert code != 0 and "already saved" in err and "AGE-SECRET-KEY" not in out
+    assert fx.ctx.load().backup_recipients == cfg.backup_recipients
 
 
 def test_the_archive_and_every_small_file_are_flushed_before_they_replace_the_old_one(keyed, tmp_path, monkeypatch):
@@ -430,3 +491,22 @@ def test_backup_refuses_symlink_or_junction_inside_raw_root(keyed, tmp_path, mon
     dest.mkdir()
     with pytest.raises(UserError, match="symlink or junction"):
         run_backup(fx.ctx, cfg, dest)
+
+
+def test_the_cli_saves_the_key_only_after_the_paste_back(fx, run, monkeypatch, capsys):
+    import getpass
+
+    from conftest import FakeTTY
+
+    monkeypatch.setattr("sys.stdin", FakeTTY())
+    seen: list[str] = []
+
+    def paste(_label):
+        seen.append(capsys.readouterr().out)  # the secret was printed before the prompt, and nothing is saved yet
+        assert fx.ctx.load().backup_recipients == []
+        return _secret_of(seen)
+
+    monkeypatch.setattr(getpass, "getpass", paste)
+    code, out, _ = run(fx.ctx, "backup", "--new-key")
+    assert code == 0 and "Saved" in out and "AGE-SECRET-KEY" not in out
+    assert len(fx.ctx.load().backup_recipients) == 1

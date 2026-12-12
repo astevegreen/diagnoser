@@ -340,8 +340,10 @@ def cmd_import(ctx: Context, args, out: _Out) -> int:
 def cmd_backup(ctx: Context, args, out: _Out) -> int:
     from diagnoser import backup
 
+    if args.add_key and not args.new_key:
+        raise UserError("--add-key goes with --new-key: `uv run diagnoser backup --new-key --add-key`")
     if args.new_key:
-        out(backup.new_key(ctx))
+        out(backup.new_key(ctx, say=out, add=args.add_key))
         return EXIT_OK
     if not args.dest:
         raise UserError("give the destination folder, on an external disk: `uv run diagnoser backup <folder>`")
@@ -521,8 +523,10 @@ def cmd_literature(ctx: Context, args, out: _Out) -> int:
     token, bundle = literature.context_for(ctx.cache_db, cfg.data_root, args.issue_id, args.context, args.profile)
     parts = literature.terms(bundle, args.label, args.icd10, args.ingredient, args.test)
     found = literature.search(cfg.data_root, token, args.issue_id, bundle, parts, cfg.machine_id)
-    shown = {k: found[k] for k in ("search_id", "query", "count", "sent", "failed", "papers")}
+    shown = {k: found[k] for k in ("search_id", "query", "count", "sent", "failed", "papers")} | {"tests_left_out": parts["tests_left_out"]}
     out(json.dumps(shown, indent=1, ensure_ascii=False))
+    if parts["tests_left_out"]:
+        out(f"{parts['tests_left_out']} test(s) have no standard name, so the search left them out.", err=True)
     if found["failed"]:
         out("PubMed didn't answer. The query was sent and is recorded; try again later.", err=True)
     return EXIT_OK
@@ -632,7 +636,8 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = add("backup", cmd_backup)
     p.add_argument("dest", nargs="?", help="an existing folder on an external disk")
-    p.add_argument("--new-key", action="store_true", help="make a backup key pair (your own terminal only)")
+    p.add_argument("--new-key", action="store_true", help="make a backup key pair; saved only after you paste the secret back (your own terminal only)")
+    p.add_argument("--add-key", action="store_true", help="with --new-key: add another key when one is already saved")
 
     p = add("serve", cmd_serve)
     p.add_argument("--fixtures", action="store_true", help="serve synthetic fixtures instead of real data")

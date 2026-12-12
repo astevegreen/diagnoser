@@ -227,6 +227,14 @@ Make a key pair, and put the secret half in a password manager: without it no ba
 uv run diagnoser backup --new-key
 ```
 
+The secret is shown once. Save it in the password manager, then paste it back at the hidden prompt. Diagnoser saves the key only when what you paste matches; a mismatch or a closed terminal saves nothing, and you run the command again for a new key.
+
+If a key is already saved, the command stops and says so, because a second key doesn't replace the first: any one of the secrets then opens every backup, and backups made earlier still need their own secret. To add another on purpose:
+
+```powershell
+uv run diagnoser backup --new-key --add-key
+```
+
 ```powershell
 uv run diagnoser backup "E:\Diagnoser backups"
 ```
