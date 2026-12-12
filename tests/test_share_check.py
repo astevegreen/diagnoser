@@ -222,6 +222,34 @@ def test_an_archive_fails_and_its_members_are_searched(share):
         (member, None), (member, 1), ("notes/letter.txt.gz:letter.txt", 1)}
 
 
+def test_an_archive_is_read_only_up_to_the_cap(monkeypatch):
+    monkeypatch.setattr(share_check, "MAX_INSIDE", 100)
+    big = b"z" * 5000
+    [(name, body)] = share_check._inside("a/b.txt.gz", gzip.compress(big))
+    assert (name, body) == ("b.txt", b"z" * 100)
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+        z.writestr("one.txt", big)
+        z.writestr("two.txt", big)
+    assert share_check._inside("a.zip", buf.getvalue()) == [("one.txt", b"z" * 100), ("two.txt", b"")]
+
+
+def test_a_member_that_cannot_be_read_leaves_the_others_searched():
+    """An encrypted member is searched by its name; the members after it are searched in full."""
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        z.writestr("locked.txt", "secret")
+        z.writestr(f"{fixtures.OWNER}.txt", "x")
+        z.writestr("after.txt", f"Dear {fixtures.OWNER}\n")
+    data = bytearray(buf.getvalue())
+    data[6] |= 1  # the first member's local header and central record say it is encrypted
+    data[data.index(b"PK\x01\x02") + 8] |= 1
+    assert share_check._inside("a.zip", bytes(data)) == [
+        ("locked.txt", b""), (f"{fixtures.OWNER}.txt", b"x"), ("after.txt", f"Dear {fixtures.OWNER}\n".encode())]
+    hits = share_check._scan([share_check.needle(share_check.IDENTIFIER, fixtures.OWNER)], "a.zip", bytes(data))
+    assert {(h.path, h.line) for h in hits if ":" in h.path} == {(f"a.zip:{fixtures.OWNER}.txt", None), ("a.zip:after.txt", 1)}
+
+
 def test_images_and_a_pdf_with_bytes_before_its_header_fail(share):
     """A scan is a data file by its first bytes, whatever its name (PRV-5)."""
     share.commit({
@@ -377,6 +405,24 @@ def test_deleted_data_files_other_branches_and_merges_are_history_too(share):
     rep = share.check()
     assert rep.ok
     assert {(h.path, h.commit) for h in rep.history} == {("old.pdf", added), ("side.md", side), ("evil.md", merged)}
+
+
+def test_archives_shaped_data_and_binaries_in_an_old_commit_are_history(share):
+    """The rules for the copy hold in history: an archive's members, Diagnoser's data by shape, a binary."""
+    files = {
+        "notes/a.zip": _zip(f"{fixtures.OWNER}.txt", f"Dear {fixtures.OWNER}\n"),
+        "notes/record.txt": json.dumps({"doc_id": "0123456789abcdef", "revision": 1}),
+        "notes/x.bin": b"\x00\x01",
+    }
+    planted = share.commit(files)
+    share.commit({}, remove=list(files))
+    rep = share.check()
+    assert rep.ok and {h.commit for h in rep.history} == {planted}
+    member = f"notes/a.zip:{fixtures.OWNER}.txt"
+    # The zip's own bytes hold its member names in clear, so it may also be hit as a file; its members must be.
+    assert {(h.kind, h.path, h.line) for h in rep.history} >= {
+        (share_check.DATA_FILE, "notes/a.zip", None), (share_check.IDENTIFIER, member, None), (share_check.IDENTIFIER, member, 1),
+        (share_check.DATA_FILE, "notes/record.txt", None), (share_check.BINARY, "notes/x.bin", None)}
 
 
 def test_a_planning_doc_in_the_repo_is_history_not_a_hard_fail(share):

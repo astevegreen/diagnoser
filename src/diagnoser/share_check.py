@@ -6,8 +6,9 @@ The share is a `git archive` of HEAD, so that is what this reads, in memory, fil
   Windows user name and home path, the machine names, data files, and any planning doc that should be
   `export-ignore`d. A data file is known by its path (the guard's list), by its first bytes (a PDF, a SQLite
   or age file, an archive or an image, whatever its name), or by its shape (JSON, whole or line by line,
-  carrying the keys of a Diagnoser record, event, run or bundle). Any other file that isn't text fails too,
-  unless it is in `SHIPPED_BINARIES`: the repo ships no such file, so nothing else should look like one.
+  carrying the keys of a Diagnoser record, event, run or bundle). Any other file with NUL bytes that doesn't
+  decode as text (UTF-8, or UTF-16 with a byte-order mark) fails too, unless it is in `SHIPPED_BINARIES`: the
+  repo ships no such file. Text in another encoding, with no NUL byte, isn't flagged; it is searched as cp1252.
   The members of a zip or gzip file are searched as well, their names included.
 - **For review:** health terms from the owner's own cache (issue titles, condition labels, regimen items,
   allergens, suspected and ruled-out conditions), each whole and word by word; single parts of a listed name;
@@ -62,7 +63,7 @@ DATA_FILE, PLANNING_DOC = "data file", "planning doc that should be export-ignor
 HEALTH, HEALTH_WORD = "health term", "one word of a health term"
 NAME_PART, RAW_NAME, BINARY = "part of a listed name", "raw file or folder name", "file that isn't text"
 SOFT = frozenset({HEALTH, HEALTH_WORD, NAME_PART, RAW_NAME})
-
+# Files the share may hold with NUL bytes that don't decode as text, by path. Empty: the repo ships none (`git ls-files --eol` shows
 # Files the share may hold that aren't text, by path. Empty: the repo ships none (`git ls-files --eol` shows
 # every tracked file as text). Add a path here only for a file the repo itself makes, never for an export.
 SHIPPED_BINARIES: frozenset[str] = frozenset()
@@ -369,23 +370,34 @@ def _scan(needles: list[Needle], path: str, data: bytes, commit: str | None = No
 
 def _inside(path: str, data: bytes) -> list[tuple[str, bytes]]:
     """(name, content) of each member of a zip file, or the content of a gzip file; one level deep, and at most
-    `MAX_INSIDE` bytes in all. What can't be read (encrypted, damaged) is left out: the file fails anyway."""
+    `MAX_INSIDE` bytes in all. A member that can't be read (encrypted, damaged) is searched by its name alone, and
+    an archive that can't be opened is left out: the file fails anyway."""
+    unreadable = (zipfile.BadZipFile, zlib.error, RuntimeError, NotImplementedError, OSError, EOFError, ValueError)
     out: list[tuple[str, bytes]] = []
-    try:
-        if data.startswith(b"\x1f\x8b"):
-            stem = PurePosixPath(path).name
-            out.append((stem[:-3] if stem.lower().endswith(".gz") else stem, zlib.decompressobj(16 + zlib.MAX_WBITS).decompress(data, MAX_INSIDE)))
-        elif data.startswith((b"PK\x03\x04", b"PK\x05\x06", b"PK\x07\x08")):
-            budget = MAX_INSIDE
-            with zipfile.ZipFile(io.BytesIO(data)) as z:
-                for info in z.infolist():
-                    out.append((info.filename, b""))
-                    if not info.is_dir() and budget > 0:
+    if data.startswith(b"\x1f\x8b"):
+        stem = PurePosixPath(path).name
+        try:
+            body = zlib.decompressobj(16 + zlib.MAX_WBITS).decompress(data, MAX_INSIDE)
+        except unreadable:
+            return out
+        out.append((stem[:-3] if stem.lower().endswith(".gz") else stem, body))
+    elif data.startswith((b"PK\x03\x04", b"PK\x05\x06", b"PK\x07\x08")):
+        budget = MAX_INSIDE
+        try:
+            z = zipfile.ZipFile(io.BytesIO(data))
+        except unreadable:
+            return out
+        with z:
+            for info in z.infolist():
+                body = b""
+                if not info.is_dir() and budget > 0:
+                    try:
                         with z.open(info) as f:
-                            out[-1] = (info.filename, f.read(budget))
-                        budget -= len(out[-1][1])
-    except (zipfile.BadZipFile, zlib.error, RuntimeError, NotImplementedError, OSError, EOFError, ValueError):
-        pass
+                            body = f.read(budget)
+                    except unreadable:
+                        pass
+                budget -= len(body)
+                out.append((info.filename, body))
     return out
 
 
@@ -435,7 +447,8 @@ def _content_reason(path: str, data: bytes) -> str | None:
 
 
 def _data_file(path: str, data: bytes, commit: str | None = None) -> list[Hit]:
-    """A data file, by its path or its content, or any other file that isn't text and that the repo doesn't ship."""
+    """A data file, by its path or its content; or any other file with NUL bytes that doesn't decode as text and
+    that the repo doesn't ship."""
     reason = path_reason(path) or (f"data file, by its content ({what})" if (what := _content_reason(path, data)) else None)
     if reason:
         return [Hit(DATA_FILE, reason, path, commit=commit)]
