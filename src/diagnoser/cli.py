@@ -227,9 +227,24 @@ def cmd_extract(ctx: Context, args, out: _Out) -> int:
     cfg = _real_data_gate(ctx, "extract", out)
     if not args.doc_ids and not args.all:
         raise UserError("name the documents (`extract <doc_id> ...`) or extract every pending one (`extract --all`)")
+    named, as_note = args.doc_ids or None, bool(args.text_as_note)
+    if args.dry_run:  # counts what a run would send, under the model a run uses, without a key
+        from diagnoser.transcribe import DEFAULT_MODEL
+
+        for line in extract.dry_run_lines(extract.dry_run(cfg, DEFAULT_MODEL, named, text_as_note=as_note)):
+            out(line)
+        return EXIT_OK
+    transcriber = make_transcriber()
+    plan = extract.dry_run(cfg, getattr(transcriber, "model", None), named, text_as_note=as_note)
+    if plan.over and not args.yes:
+        for line in extract.dry_run_lines(plan):
+            out(line)
+        raise UserError(f"this run would send {plan.pages} pages, over this machine's ceiling of {plan.ceiling}; "
+                        "check the estimate above, then run it again with --yes, or name fewer documents")
+    if plan.pages:
+        out(f"Sending {plan.pages} page(s) to Gemini: {extract.estimate(plan.pages)} (an estimate).")
     rep = extract.run_extract(
-        cfg, make_transcriber(), args.doc_ids or None, on_error=lambda exc: log_exception(ctx.logs_dir, exc),
-        text_as_note=bool(args.text_as_note),
+        cfg, transcriber, named, on_error=lambda exc: log_exception(ctx.logs_dir, exc), text_as_note=as_note,
     )
     for line in extract.summary(rep):
         out(line)
@@ -625,6 +640,9 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("doc_ids", nargs="*", metavar="doc_id", help="documents to extract, by doc_id")
     p.add_argument("--all", action="store_true", help="every inventoried document not yet staged or verified")
     p.add_argument("--text-as-note", action="store_true", help="stage Markdown and plain-text files locally as scrubbed notes, without calling Gemini")
+    p.add_argument("--dry-run", action="store_true", help="count the documents and pages a run would send to Gemini, with an estimate of the cost; sends nothing")
+    p.add_argument("--yes", action="store_true",
+                   help="go ahead with a run over this machine's page ceiling (machine.toml [extract] page_ceiling, default 50)")
 
     p = add("query", cmd_query)
     p.add_argument("sql", nargs="?", help="one SELECT statement, quoted")

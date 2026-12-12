@@ -232,6 +232,16 @@ def test_gemini_sends_the_requested_resolution_on_every_image_and_nothing_else(n
     assert wire["mediaResolution"]["level"] == "MEDIA_RESOLUTION_ULTRA_HIGH"
 
 
+def test_gemini_sends_each_image_under_its_own_type(no_network):
+    """A scan page goes as JPEG (extract.py), a digital page as PNG, the default."""
+    models = FakeModels(json.dumps(REPLY))
+    pages = (PageInput(1, b"\xff\xd8\xff fake scan", mime="image/jpeg"), PageInput(2, b"\x89PNG fake", "Page two text"))
+    GeminiTranscriber(client=SimpleNamespace(models=models)).transcribe(TranscribeRequest(sha256=SHA, pages=pages))
+    (call,) = models.calls
+    images = [p.inline_data for p in call["contents"] if p.inline_data]
+    assert [(i.mime_type, i.data[:3]) for i in images] == [("image/jpeg", b"\xff\xd8\xff"), ("image/png", b"\x89PN")]
+
+
 def test_gemini_reply_that_isnt_json_is_refused():
     client = SimpleNamespace(models=FakeModels("not json"))
     with pytest.raises(UserError, match="wasn't JSON"):

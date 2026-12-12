@@ -31,7 +31,7 @@
     <tr><th>File type</th><th>Count</th><th>How it is read</th></tr>
     <tr>
       <td>PDFs and scanned images</td>
-      <td><strong>{{ preview.ready_pdf }}</strong></td>
+      <td><strong>{{ preview.ready_pdf }}</strong> ({{ preview.pdf_pages }} page(s))</td>
       <td>Uses the Gemini AI reader</td>
     </tr>
     <tr>
@@ -54,6 +54,11 @@
     {% else %}
     Mapped spreadsheets and local scrubbed notes stay on this computer without calling Gemini.
     {% endif %}
+  </p>
+  <p id="extract-estimate" class="banner {% if preview.over %}warn{% else %}calm{% endif %}">
+    <strong>Pages and cost:</strong> {{ preview.pages }} page(s) waiting for Gemini (each text note counts as one),
+    {{ preview.estimate }}. This is an estimate, at {{ preview.page_cost }} a page; a poor scan page read twice costs more.
+    {% if preview.over %}That is over this machine's limit of {{ preview.ceiling }} pages: a batch over it is sent only with the box below ticked for its own page count.{% endif %}
   </p>
   {% endif %}
 
@@ -78,27 +83,36 @@
     <div class="form-group">
       <label for="extract-file-type">File type to extract</label>
       <select id="extract-file-type" name="file_type" aria-describedby="extract-file-type-hint">
-        <option value="all" selected>All ready files</option>
-        <option value="text">Markdown &amp; text notes only</option>
-        <option value="pdf">PDFs &amp; scanned images only</option>
-        <option value="csv">Mapped spreadsheets only</option>
+        <option value="all"{% if chosen_type == "all" %} selected{% endif %}>All ready files</option>
+        <option value="text"{% if chosen_type == "text" %} selected{% endif %}>Markdown &amp; text notes only</option>
+        <option value="pdf"{% if chosen_type == "pdf" %} selected{% endif %}>PDFs &amp; scanned images only</option>
+        <option value="csv"{% if chosen_type == "csv" %} selected{% endif %}>Mapped spreadsheets only</option>
       </select>
       <span id="extract-file-type-hint" class="muted hint">Choose <strong>Mapped spreadsheets only</strong> or <strong>Markdown &amp; text notes only</strong> (with the local-note checkbox below) to run without Gemini; PDFs and scanned images always use the Gemini AI reader.</span>
     </div>
     <div class="form-group">
       <label for="extract-batch-limit">Batch size</label>
       <select id="extract-batch-limit" name="batch_limit" aria-describedby="extract-batch-limit-hint">
-        <option value="" selected>All matching files</option>
-        <option value="3">3 files (test batch)</option>
-        <option value="5">5 files (test batch)</option>
-        <option value="10">10 files</option>
+        <option value=""{% if not chosen_limit %} selected{% endif %}>All matching files</option>
+        <option value="3"{% if chosen_limit == 3 %} selected{% endif %}>3 files (test batch)</option>
+        <option value="5"{% if chosen_limit == 5 %} selected{% endif %}>5 files (test batch)</option>
+        <option value="10"{% if chosen_limit == 10 %} selected{% endif %}>10 files</option>
       </select>
-      <span id="extract-batch-limit-hint" class="muted hint">Start with a 3- or 5-file test batch to check how results look on Review before extracting everything.</span>
+      <span id="extract-batch-limit-hint" class="muted hint">Start with a 3- or 5-file test batch to check how results look on Review before extracting everything. A batch takes the shortest files first. A file over {{ preview.ceiling }} pages is skipped: split it first.</span>
     </div>
+    {% if plan and plan.over %}
+    <div class="form-group" id="extract-confirm">
+      <div class="checkbox-row">
+        <input type="checkbox" id="extract-confirm-pages" name="confirm_pages" value="{{ plan.pages }}" aria-describedby="extract-confirm-hint">
+        <label for="extract-confirm-pages">Send {{ plan.pages }} pages to Gemini in this run, {{ plan.estimate }} (an estimate), over this machine's limit of {{ plan.ceiling }} pages</label>
+      </div>
+      <span id="extract-confirm-hint" class="muted hint">The tick is for the file type and batch size chosen above when this page opened. Choose another and the batch over the limit stops before sending anything, and shows its own pages to confirm.</span>
+    </div>
+    {% endif %}
     {% if preview.ready_text %}
     <div class="form-group">
       <div class="checkbox-row">
-        <input type="checkbox" id="extract-text-as-note" name="text_as_note" value="1"{% if not has_gemini_key %} checked{% endif %}>
+        <input type="checkbox" id="extract-text-as-note" name="text_as_note" value="1"{% if chosen_note %} checked{% endif %}>
         <label for="extract-text-as-note">Store Markdown and text files locally as scrubbed notes (no Gemini AI call; no automatic lab-row extraction)</label>
       </div>
       <span id="extract-text-as-note-hint" class="muted hint">Checked: scrubs your privacy list and saves each note locally without calling Gemini. Unchecked: sends masked numbered lines to Gemini to extract structured lab rows, conditions, and medications for Review.</span>

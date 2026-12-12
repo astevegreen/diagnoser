@@ -167,6 +167,15 @@
       .then(function (resp) {
         if (!resp.ok) {
           region.replaceChildren(makeBanner("fail", (resp.data && resp.data.error) || "Could not start task."));
+          var fixes = (resp.data && resp.data.fixes) || [];
+          for (var f = 0; f < fixes.length; f += 1) {
+            if (fixes[f].method !== "get" || typeof fixes[f].href !== "string" || fixes[f].href.charAt(0) !== "/" || fixes[f].href.charAt(1) === "/" || fixes[f].href.charAt(1) === "\\") continue;  // this page's own links only
+            var link = document.createElement("a");
+            link.className = "btn-link secondary";
+            link.href = fixes[f].href;
+            link.textContent = fixes[f].label;
+            region.appendChild(link);
+          }
           setFormButtonsDisabled(form, false);
           return;
         }
