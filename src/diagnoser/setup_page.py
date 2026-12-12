@@ -39,7 +39,7 @@ from diagnoser import (
     transcribe,
     trends,
 )
-from diagnoser.config import ConfigError, Context, MachineConfig, validate_exclude_pattern
+from diagnoser.config import EXTRACT_PAGE_CEILING, ConfigError, Context, MachineConfig, validate_exclude_pattern
 from diagnoser.dates import normalize_compact_date, normalize_valid_compact_date
 from diagnoser.errors import UserError, log_exception, redact
 from diagnoser.paths import _canon, atomic_write_text, is_exclude_pattern, is_within, nfc
@@ -122,6 +122,22 @@ class ExtractPreview:
     already_done: int = 0
     web_assets: int = 0
     skipped: dict[str, int] = field(default_factory=dict)
+    pdf_pages: int = 0  # the pages of the ready PDFs and images that aren't blank
+    pages: int = 0  # the pages Gemini would get: those, plus one for each text note it reads
+    ceiling: int = EXTRACT_PAGE_CEILING  # machine.toml [extract] page_ceiling
+
+    @property
+    def estimate(self) -> str:
+        return extract.estimate(self.pages)
+
+    @property
+    def page_cost(self) -> str:
+        low, high = extract.PAGE_COST_USD
+        return f"${low:.2f} to ${high:.2f}"
+
+    @property
+    def over(self) -> bool:
+        return self.pages > self.ceiling
 
     @property
     def uses_gemini_count(self) -> int:
@@ -1358,6 +1374,7 @@ def _write_action_log(logs_dir: Path, prefix: str, text: str) -> None:
 
 
 VALID_EXTRACT_TYPES = frozenset({"all", "pdf", "text", "csv"})
+EXTRACT_BATCH_CHOICES = (3, 5, 10)  # the confirm screen's batch sizes (setup_extract.html)
 
 
 def parse_batch_limit(raw: str | int | None) -> int | None:
@@ -1385,6 +1402,7 @@ def select_extract_candidates(
     file_type: str = "all",
     batch_limit: int | None = None,
     text_as_note: bool = False,
+    model: str = transcribe.DEFAULT_MODEL,
 ) -> tuple[list[str] | None, ExtractPreview]:
     """Select filtered/limited ready document IDs and compute the matching ExtractPreview.
 
@@ -1396,7 +1414,8 @@ def select_extract_candidates(
         raise UserError("Batch limit must be a positive whole number.")
 
     root = cfg.data_root
-    preview = ExtractPreview()
+    ceiling = extract.page_ceiling(cfg)
+    preview = ExtractPreview(ceiling=ceiling)
     if root is None:
         return ([] if (file_type != "all" or batch_limit is not None) else None), preview
 
@@ -1414,7 +1433,7 @@ def select_extract_candidates(
     def _skip(reason: str) -> None:
         preview.skipped[reason] = preview.skipped.get(reason, 0) + 1
 
-    ready_items: list[tuple[str, str]] = []
+    ready_items: list[tuple[str, str, int]] = []  # doc_id, file type, pages Gemini would get
     for doc_id, entry in sorted(inv.entries.items()):
         if any((root / "verified").glob(f"*/{doc_id}.json")) or extract.is_staged(root, doc_id):
             preview.already_done += 1
@@ -1429,8 +1448,11 @@ def select_extract_candidates(
             _skip("blank or unclassified")
             continue
         uses_gemini = entry.source_kind != pages.TABULAR and not (text_as_note and entry.source_kind == pages.TEXT)
-        if uses_gemini and extract.is_rejected(root, doc_id, entry.sha256, transcribe.DEFAULT_MODEL):
+        if uses_gemini and extract.is_rejected(root, doc_id, entry.sha256, model):
             _skip("Gemini's reply didn't fit; run `extract <doc_id>` to send it again")
+            continue
+        if extract.too_long(entry, ceiling, text_as_note):
+            _skip(extract.split_reason(ceiling))
             continue
         prof = inventory.profile_of(entry, owners)
         if prof is None:
@@ -1441,37 +1463,43 @@ def select_extract_candidates(
         if path is None:
             _skip("file not found on this machine")
             continue
+        sent = extract.pages_sent(entry, text_as_note)
         if entry.source_kind == pages.TEXT:
             preview.ready_text += 1
-            ready_items.append((doc_id, "text"))
+            ready_items.append((doc_id, "text", sent))
         elif entry.source_kind == pages.TABULAR:
             ptables = [t for t in by_profile.get(prof, []) if t.layout == "labs"]
             if sum(1 for t in ptables if sources.matches_file(path, t)) == 1:
                 preview.ready_csv += 1
-                ready_items.append((doc_id, "csv"))
+                ready_items.append((doc_id, "csv", 0))
             else:
                 preview.unmapped_csv += 1
         else:
             preview.ready_pdf += 1
-            ready_items.append((doc_id, "pdf"))
+            preview.pdf_pages += sent
+            ready_items.append((doc_id, "pdf", sent))
+    preview.pages = sum(n for _, _, n in ready_items)
 
     if file_type == "all" and batch_limit is None:
         return None, preview
 
-    filtered = [(doc_id, cat) for doc_id, cat in ready_items if file_type == "all" or cat == file_type]
-    if batch_limit is not None:
-        filtered = filtered[:batch_limit]
+    filtered = [item for item in ready_items if file_type == "all" or item[1] == file_type]
+    if batch_limit is not None:  # smallest first: a test batch of 3 files is never 3 long ones
+        filtered = sorted(filtered, key=lambda item: item[2])[:batch_limit]
 
     batch_preview = ExtractPreview(
-        ready_pdf=sum(1 for _, cat in filtered if cat == "pdf"),
-        ready_text=sum(1 for _, cat in filtered if cat == "text"),
-        ready_csv=sum(1 for _, cat in filtered if cat == "csv"),
+        ready_pdf=sum(1 for _, cat, _ in filtered if cat == "pdf"),
+        ready_text=sum(1 for _, cat, _ in filtered if cat == "text"),
+        ready_csv=sum(1 for _, cat, _ in filtered if cat == "csv"),
         unmapped_csv=preview.unmapped_csv,
         already_done=preview.already_done,
         web_assets=preview.web_assets,
         skipped=dict(preview.skipped),
+        pdf_pages=sum(n for _, cat, n in filtered if cat == "pdf"),
+        pages=sum(n for _, _, n in filtered),
+        ceiling=ceiling,
     )
-    return [doc_id for doc_id, _ in filtered], batch_preview
+    return [doc_id for doc_id, _, _ in filtered], batch_preview
 
 
 def preview_extract(cfg: MachineConfig) -> ExtractPreview:
@@ -1609,6 +1637,67 @@ def is_fixtures_extract_allowed(
     return False
 
 
+class PagesOverCeiling(UserError):
+    """A batch over the page ceiling that the owner hasn't confirmed at its own page count.
+
+    `href` opens the confirm screen on that batch, with its pages, the estimate and the go-ahead box."""
+
+    def __init__(self, message: str, href: str):
+        super().__init__(message)
+        self.href = href
+
+
+def model_of(transcriber) -> str:
+    """The model the page checks refused replies under: the transcriber's, or the one a run makes by default."""
+    return getattr(transcriber, "model", None) or transcribe.DEFAULT_MODEL
+
+
+def extract_batch_href(file_type: str, batch_limit: int | None, text_as_note: bool) -> str:
+    """The confirm screen for one batch (the type and number are form choices, never a name)."""
+    from urllib.parse import urlencode
+
+    query = {"file_type": file_type, "batch_limit": batch_limit or "", "text_as_note": "1" if text_as_note else ""}
+    return "/setup/run/extract?" + urlencode(query) + "#extract-confirm"
+
+
+def parse_confirm_pages(raw: str | None) -> int | None:
+    """The page count the owner's go-ahead was given for, or None without one."""
+    try:
+        return int(str(raw or "").strip())
+    except ValueError:
+        return None
+
+
+def extract_plan(cfg: MachineConfig, doc_ids: list[str] | None, *, text_as_note: bool, model: str) -> extract.DryRun:
+    """What a batch would send, counted as the run itself chooses its documents (extract.dry_run)."""
+    return extract.dry_run(cfg, model, doc_ids, text_as_note=text_as_note)
+
+
+def check_extract_pages(
+    cfg: MachineConfig,
+    doc_ids: list[str] | None,
+    *,
+    text_as_note: bool,
+    confirmed_pages: int | None,
+    model: str,
+    file_type: str = "all",
+    batch_limit: int | None = None,
+) -> None:
+    """Refuse a batch over the machine's page ceiling unless the owner's go-ahead was given for its own page count.
+
+    The confirm screen sends the count it showed; a different batch, or one that changed since, asks again."""
+    plan = extract_plan(cfg, doc_ids, text_as_note=text_as_note, model=model)
+    if not plan.over or confirmed_pages == plan.pages:
+        return
+    asked = (f"The go-ahead was for {confirmed_pages} pages, but this batch" if confirmed_pages is not None
+             else "This batch")
+    raise PagesOverCeiling(
+        f"{asked} would send {plan.pages} pages to Gemini, {plan.estimate} (an estimate), over this machine's limit "
+        f"of {plan.ceiling} pages. Check this batch's pages and tick its box to send them, or pick a smaller batch.",
+        extract_batch_href(file_type, batch_limit, text_as_note),
+    )
+
+
 def run_extract_action(
     state: Any,
     cfg: MachineConfig,
@@ -1617,12 +1706,18 @@ def run_extract_action(
     text_as_note: bool = False,
     file_type: str = "all",
     batch_limit: int | None = None,
+    confirm_pages: int | None = None,
     on_progress=None,
     cancel=None,
 ) -> str:
-    """Extract pending documents (optionally filtered/limited) and return plain-English counts."""
+    """Extract pending documents (optionally filtered/limited) and return plain-English counts.
+
+    A run over the page ceiling needs `confirm_pages`: the confirm screen's go-ahead, for this batch's page count."""
     gates.check_encryption(state.ctx, cfg, what="Extract new files")
-    doc_ids, preview = select_extract_candidates(cfg, file_type=file_type, batch_limit=batch_limit, text_as_note=text_as_note)
+    model = model_of(transcriber)  # one model for the candidates and the page count, as the run uses
+    doc_ids, preview = select_extract_candidates(
+        cfg, file_type=file_type, batch_limit=batch_limit, text_as_note=text_as_note, model=model
+    )
     needs_gemini = preview.ready_pdf > 0 or (preview.ready_text > 0 and not text_as_note)
     if transcriber is None:
         if getattr(state, "mode", "real") == "fixtures" and (
@@ -1637,6 +1732,8 @@ def run_extract_action(
             raise UserError("no Gemini API key is stored; the owner runs `uv run diagnoser set-gemini-key` in their own terminal")
     else:
         tr = transcriber
+    check_extract_pages(cfg, doc_ids, text_as_note=text_as_note, confirmed_pages=confirm_pages, model=model,
+                        file_type=file_type, batch_limit=batch_limit)
     extra: dict[str, Any] = {}
     if text_as_note:
         extra["text_as_note"] = True

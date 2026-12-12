@@ -8,6 +8,10 @@ is made, before the next `rebuild`.
 A write cut short (a crash, a power cut, a full disk) can leave a last line with no newline, or only NUL bytes.
 `append` starts the next event on a new line, and `scan` reads such a line as `INTERRUPTED`, so it neither
 blocks `rebuild` nor hides the events after it.
+
+A phone answer imported on both machines before Drive syncs is in both machines' files, each copy with its own id.
+`once_per_answer` keeps one copy per (profile, `response_id`, kind, item), the first in rebuild's order, so
+`rebuild` and `read` (the page) count it once and keep the same copy.
 """
 
 from __future__ import annotations
@@ -16,7 +20,7 @@ import json
 import os
 import re
 import secrets
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -106,6 +110,38 @@ def _glued(line: str) -> dict | None:
     return None
 
 
+def answer_key(profile: str, ev: dict) -> tuple | None:
+    """Which phone answer an event records: (profile, response_id, kind, item id), or None for one the phone didn't write.
+
+    One response is one answer, written as one event. A queued entry the owner maps later is written with the
+    response's id as well, so it is the same answer as the event the other machine's import may have written."""
+    rid = ev.get("response_id")
+    if ev.get("via") != "phone" or not isinstance(rid, str) or not rid:
+        return None
+    item = ev.get("item_id")
+    return (profile, rid, str(ev.get("kind")), item if isinstance(item, str) else None)
+
+
+def once_per_answer(keyed: Iterable[tuple[tuple, str, dict]]) -> tuple[list[tuple[tuple, str, dict]], int]:
+    """(the events kept, how many copies were dropped), from (sort key, profile, event) triples in rebuild's order.
+
+    The first copy of each phone answer stands. The order is the same on both machines, so the page and the cache
+    keep the same copy (and its id, which an issue reported from the phone takes); the issues and medication
+    replays already kept the first of two alike."""
+    seen: set[tuple] = set()
+    kept = []
+    dropped = 0
+    for triple in keyed:
+        key = answer_key(triple[1], triple[2])
+        if key is not None:
+            if key in seen:
+                dropped += 1
+                continue
+            seen.add(key)
+        kept.append(triple)
+    return kept, dropped
+
+
 def read(root: Path, kinds: tuple[str, ...], profile: str | None = None) -> list[tuple[str, dict]]:
     """(profile, event) for each event of these kinds in the files, in rebuild's order. Unreadable lines are skipped, as in `scan`.
 
@@ -116,7 +152,8 @@ def read(root: Path, kinds: tuple[str, ...], profile: str | None = None) -> list
 
 
 def read_keyed(root: Path, kinds: tuple[str, ...], profile: str | None = None) -> list[tuple[tuple, str, dict]]:
-    """As `read`, with each event's sort key `(ts, day, machine, seq, profile)`, so a caller can place new events among them."""
+    """As `read`, with each event's sort key `(ts, day, machine, seq, profile)`, so a caller can place new events among them.
+    A phone answer in both machines' files comes once (`once_per_answer`), as in the cache."""
     out = []
     base = root / "events"
     for rel, path in iter_files(base / profile if profile else base):
@@ -135,4 +172,4 @@ def read_keyed(root: Path, kinds: tuple[str, ...], profile: str | None = None) -
             if isinstance(ev, dict) and ev.get("kind") in kinds:
                 out.append(((str(ev.get("ts") or ""), day, machine, seq, who), who, ev))
     out.sort(key=lambda o: o[0])
-    return out
+    return once_per_answer(out)[0]  # each key holds its kind and profile, so reading fewer of either keeps the same copy

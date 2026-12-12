@@ -84,7 +84,7 @@ def test_scans_render_at_200_dpi_for_the_transcriber_and_300_dpi_grey_for_the_en
 
     fake, engine = _fake(efx, "scan_text_layer"), FakeEngine()
     extract.run_extract(efx.cfg, fake, [_doc_id(efx, "scan_text_layer")], engine=engine)
-    sent, read = pymupdf.Pixmap(fake.calls[0].pages[0].image_png), pymupdf.Pixmap(engine.last)
+    sent, read = pymupdf.Pixmap(fake.calls[0].pages[0].image), pymupdf.Pixmap(engine.last)
     a4_width = 595  # points
     assert abs(sent.width - a4_width * extract.SCAN_DPI / 72) <= 1 and extract.SCAN_DPI == 200
     assert abs(read.width - a4_width * 300 / 72) <= 1 and read.n == 1  # grey, one channel
