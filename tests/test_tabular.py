@@ -1,6 +1,7 @@
 """M1.4 S4: mapped lab tables (PLAN §6.3 mapping core + §6.4 route A)."""
 
 import json
+from dataclasses import replace
 from types import SimpleNamespace
 
 import pytest
@@ -283,3 +284,71 @@ def test_bad_collection_date_cp1252_inbox_notice_reject_and_cli(fx, monkeypatch)
     unmatched.write_text("ColA,ColB,ColC\n1,2,3\n4,5,6\n", encoding="utf-8")
     inventory.write(fx.cfg, inventory.scan(fx.cfg).inventory)
     assert cli.main(["source", "headers"], ctx=fx.ctx) == 0
+
+
+def test_a_quoted_cell_may_run_over_several_lines_and_cites_both_lines(fx, tmp_path):
+    sources.propose(fx.data_root, "pa", "synlab", LAB_SPEC, "desktop")
+    sources.confirm_proposal(fx.data_root, "pa", "synlab", "confirm", "desktop")
+    tbl = sources.load_profile_tables(fx.data_root, "pa", layout="labs")[0]
+    p = tmp_path / "multi.csv"
+    p.write_text(
+        "Test Name,Result,Units,Ref Range,Flag,Collected\n"
+        "Alpha,5.4,%,4.0-5.6,,2025-03-14\n"
+        '"Beta\nsecond line\nthird line",155,mg/dL,0-130,H,2025-03-14\n'
+        "\n"
+        "Gamma,7,mmol/L,,,2025-03-14\n",
+        encoding="utf-8",
+    )
+    rows, _checks, _enc, total, _day = sources.parse_labs_file(p, tbl)
+    assert [r["analyte_raw"] for r in rows] == ["Alpha", "Beta\nsecond line\nthird line", "Gamma"]
+    assert [(r["line"], r.get("line_end")) for r in rows] == [(2, None), (3, 5), (7, None)]
+    assert total == 7
+
+
+def test_an_unterminated_quote_is_still_refused(fx, tmp_path):
+    sources.propose(fx.data_root, "pa", "synlab", LAB_SPEC, "desktop")
+    sources.confirm_proposal(fx.data_root, "pa", "synlab", "confirm", "desktop")
+    tbl = sources.load_profile_tables(fx.data_root, "pa", layout="labs")[0]
+    p = tmp_path / "open.csv"
+    p.write_text(
+        "Test Name,Result,Units,Ref Range,Flag,Collected\n"
+        'Alpha,5.4,%,"4.0-5.6,,2025-03-14\nBeta,1,x,,,2025-03-14\n',
+        encoding="utf-8",
+    )
+    with pytest.raises(UserError, match=r"line 2 has 4 cell\(s\), expected 6"):
+        sources.parse_labs_file(p, tbl)
+
+
+def test_a_tabs_only_line_is_blank_and_a_banner_quote_does_not_hide_the_header(fx, tmp_path):
+    sources.propose(fx.data_root, "pa", "synlab", LAB_SPEC, "desktop")
+    sources.confirm_proposal(fx.data_root, "pa", "synlab", "confirm", "desktop")
+    tbl = sources.load_profile_tables(fx.data_root, "pa", layout="labs")[0]
+    p = tmp_path / "tabs.tsv"
+    p.write_text(
+        '"Exported by vendor\n'
+        "Test Name\tResult\tUnits\tRef Range\tFlag\tCollected\n"
+        "Alpha\t5.4\t%\t4.0-5.6\t\t2025-03-14\n"
+        "\t\t\t\t\t\n"
+        "Gamma\t7\tmmol/L\t\t\t2025-03-14\n"
+        "footer text\n",
+        encoding="utf-8",
+    )
+    tbl = replace(tbl, spec={**tbl.spec, "footer_lines": 1})
+    rows = sources.parse_labs_file(p, tbl)[0]
+    assert [(r["analyte_raw"], r["line"]) for r in rows] == [("Alpha", 3), ("Gamma", 5)]
+
+
+def test_a_row_of_quoted_empty_cells_is_skipped_like_a_blank_line(fx, tmp_path):
+    sources.propose(fx.data_root, "pa", "synlab", LAB_SPEC, "desktop")
+    sources.confirm_proposal(fx.data_root, "pa", "synlab", "confirm", "desktop")
+    tbl = sources.load_profile_tables(fx.data_root, "pa", layout="labs")[0]
+    p = tmp_path / "empty.csv"
+    p.write_text(
+        "Test Name,Result,Units,Ref Range,Flag,Collected\n"
+        "Alpha,5.4,%,4.0-5.6,,2025-03-14\n"
+        '"","","","","",""\n'
+        "Gamma,7,mmol/L,,,2025-03-14\n",
+        encoding="utf-8",
+    )
+    rows = sources.parse_labs_file(p, tbl)[0]
+    assert [(r["analyte_raw"], r["line"]) for r in rows] == [("Alpha", 2), ("Gamma", 4)]
