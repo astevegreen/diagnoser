@@ -286,7 +286,7 @@ def test_cancel_extract_preserves_already_staged_files_and_marks_cancelled(fx, f
     state.run_lock.release()
 
 
-def test_import_action_reports_four_steps_and_cancels_between_importers(fx):
+def test_import_action_reports_five_steps_and_cancels_between_importers(fx):
     state, _ = _make_client(fx, mode="real")
     steps: list[tuple[int, int]] = []
     cancel = threading.Event()
@@ -296,9 +296,9 @@ def test_import_action_reports_four_steps_and_cancels_between_importers(fx):
         if done == 2:
             cancel.set()
 
-    with pytest.raises(TaskCancelled, match="2 of 4"):
+    with pytest.raises(TaskCancelled, match="2 of 5"):
         setup_page.run_import_action(state, fx.ctx.load(), on_progress=on_prog, cancel=cancel)
-    assert steps == [(0, 4), (1, 4), (2, 4)]
+    assert steps == [(0, 5), (1, 5), (2, 5)]
 
     # Full run completes 0..4
     steps_full: list[tuple[int, int]] = []
@@ -308,7 +308,7 @@ def test_import_action_reports_four_steps_and_cancels_between_importers(fx):
         on_progress=lambda d, t: steps_full.append((d, t)),
     )
     assert "Import complete:" in msg
-    assert steps_full == [(0, 4), (1, 4), (2, 4), (3, 4), (4, 4)]
+    assert steps_full == [(0, 5), (1, 5), (2, 5), (3, 5), (4, 5), (5, 5)]
 
 
 def test_cancel_backup_leaves_no_partial_archive_or_tmp_file(fx, tmp_path, fake_keyring, monkeypatch):

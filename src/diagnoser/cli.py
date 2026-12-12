@@ -17,8 +17,11 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+from collections.abc import Callable
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import Any
 
 from diagnoser import __version__, gates
 from diagnoser.config import ConfigError, Context
@@ -296,38 +299,119 @@ def _fetch_refs(root: Path, out: _Out) -> None:
         getattr(client, "close", lambda: None)()
 
 
-def run_imports(ctx: Context, cfg, out) -> str | None:
-    """Every importer `import` runs, in its order, for `import` and `backup` alike (PLAN §4.4).
+@dataclass(frozen=True)
+class Importer:
+    """One importer that `import`, `backup` and the page's Import step all run."""
 
-    Prints counts only; the problems go to an import log, whose name it returns
-    (None when there were none). A hard failure raises UserError.
-    """
+    key: str
+    label: str  # how the page names its count
+    run: Callable[[Any], Any]  # cfg -> that importer's report
+    summary: Callable[[Any], str]
+
+
+def _run_phone(cfg) -> Any:
+    from diagnoser import phone
+
+    rep = phone.run_import(cfg.data_root, cfg.machine_id)
+    phone.write_choices(cfg.data_root)
+    return rep
+
+
+def importers() -> tuple[Importer, ...]:
+    """The one list, in run order (Garmin zips and wearable CSVs first, so FHIR doesn't count them as files left over)."""
     from diagnoser import fhir, garmin, genome, phone, wearables
 
-    gm = garmin.run_import(cfg.data_root)  # first, so its zips aren't counted as other files left in inbox/
-    wr = wearables.run_import(cfg.data_root)  # before FHIR too, so the CSVs it takes aren't counted as left over
-    rep = fhir.run_import(cfg.data_root, cfg.machine_id, zones={p: cfg.zone(p) for p in cfg.time_zones})
-    out(fhir.summary(rep))
-    out(genome.summary(genome.run_import(cfg.data_root, cfg.genome_reports)))
-    out(garmin.summary(gm))
-    out(wearables.summary(wr))
-    ph = phone.run_import(cfg.data_root, cfg.machine_id)
-    out(phone.summary(ph))
-    phone.write_choices(cfg.data_root)
-    if rep.problems or ph.problems or gm.problems or wr.problems:
-        log = _write_log(ctx, "import", "\n".join(rep.problems + gm.problems + wr.problems + ph.problems))
+    return (
+        Importer("garmin", "Garmin export(s)", lambda c: garmin.run_import(c.data_root), garmin.summary),
+        Importer("wearables", "wearable file(s)", lambda c: wearables.run_import(c.data_root), wearables.summary),
+        Importer(
+            "fhir", "FHIR bundle(s)",
+            lambda c: fhir.run_import(c.data_root, c.machine_id, zones={p: c.zone(p) for p in c.time_zones}),
+            fhir.summary,
+        ),
+        Importer("genome", "Genome card(s)", lambda c: genome.run_import(c.data_root, c.genome_reports), genome.summary),
+        Importer("phone", "phone check-in(s)", _run_phone, phone.summary),
+    )
+
+
+IMPORT_OUTPUT_ORDER = ("fhir", "genome", "garmin", "wearables", "phone")  # how `import` has always printed them
+
+
+@dataclass
+class ImportRun:
+    reports: dict[str, Any] = field(default_factory=dict)
+    failed: dict[str, str] = field(default_factory=dict)  # key -> the exception class only: never a file name
+    refused: UserError | None = None  # the first importer to refuse with the project's own message (unusable list, key)
+
+    def problems(self) -> list[str]:
+        out: list[str] = []
+        for key in IMPORT_OUTPUT_ORDER:
+            out += getattr(self.reports.get(key), "problems", [])
+        return out
+
+    def failure_notes(self) -> list[str]:
+        labels = {s.key: s.label for s in importers()}
+        return [f"{labels[k]}: the importer stopped ({why}); the others still ran" for k, why in self.failed.items()]
+
+
+def run_all_imports(cfg, on_step=None, check_cancel=None) -> ImportRun:
+    """Run every importer, each in its own try: one that fails is recorded and the rest still run.
+
+    `on_step(done, total)` follows progress; `check_cancel(done)` may raise to stop between importers (the page's).
+    """
+    steps = importers()
+    run = ImportRun()
+    if on_step is not None:
+        on_step(0, len(steps))
+    for i, step in enumerate(steps):
+        if check_cancel is not None:
+            check_cancel(i)
+        try:
+            run.reports[step.key] = step.run(cfg)
+        except Exception as exc:  # noqa: BLE001 - isolation is the point; only the class name is reported
+            run.failed[step.key] = type(exc).__name__
+            if isinstance(exc, UserError) and run.refused is None:
+                run.refused = exc
+        if on_step is not None:
+            on_step(i + 1, len(steps))
+    return run
+
+
+def run_imports(ctx: Context, cfg, out) -> str | None:
+    """Every importer `import` runs, for `import` and `backup` alike (PLAN §4.4); returns the log's name, if any."""
+    return run_imports_checked(ctx, cfg, out)[0]
+
+
+def run_imports_checked(ctx: Context, cfg, out) -> tuple[str | None, bool]:
+    """Prints counts only; the problems go to an import log, whose name is returned (None when there were none).
+
+    One importer stopping does not stop the rest: it is printed and logged, and the second value is True.
+    """
+    run = run_all_imports(cfg)
+    if run.refused is not None:  # a deliberate refusal still refuses the command (and the backup), once the rest has run
+        raise run.refused
+    by_key = {s.key: s for s in importers()}
+    for key in IMPORT_OUTPUT_ORDER:
+        if key in run.reports:
+            out(by_key[key].summary(run.reports[key]))
+    notes = run.failure_notes()
+    for note in notes:
+        out(note, err=True)
+    problems = run.problems() + notes
+    if problems:
+        log = _write_log(ctx, "import", "\n".join(problems))
         out(f"Files left in inbox/, and why (and phone responses quarantined or queued): .local/logs/{log}. "
             "Queued responses are also on the Phone queue page; quarantined ones are only in imports/phone/quarantine/.")
-        return log
-    return None
+        return log, bool(run.failed)
+    return None, False
 
 
 def cmd_import(ctx: Context, args, out: _Out) -> int:
     cfg = _real_data_gate(ctx, "import", out)
-    run_imports(ctx, cfg, out)
+    _log, failed = run_imports_checked(ctx, cfg, out)
     if args.refs:
         _fetch_refs(cfg.data_root, out)
-    return EXIT_OK
+    return EXIT_FAIL if failed else EXIT_OK  # an importer that stopped is not a clean run, though the rest ran
 
 
 def cmd_backup(ctx: Context, args, out: _Out) -> int:

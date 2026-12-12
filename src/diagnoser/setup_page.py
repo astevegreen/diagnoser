@@ -1556,55 +1556,37 @@ def run_inventory_action(state: Any, cfg: MachineConfig, *, on_progress=None, ca
 
 
 def run_import_action(state: Any, cfg: MachineConfig, *, on_progress=None, cancel=None) -> str:
-    """Run Garmin, FHIR, Genome, and phone imports and return plain-English counts."""
+    """Run every importer the CLI's `import` runs (one shared list) and return plain-English counts."""
     gates.check_encryption(state.ctx, cfg, what="Import inbox files")
-    root = cfg.data_root
-    assert root is not None
-    total_steps = 4
-    if on_progress is not None:
-        on_progress(0, total_steps)
+    assert cfg.data_root is not None
 
     def _check_cancel(done_steps: int) -> None:
         if cancel is not None and cancel.is_set():
-            raise TaskCancelled(f"Import cancelled after {done_steps} of {total_steps} step(s).")
+            raise TaskCancelled(f"Import cancelled after {done_steps} of {len(cli.importers())} step(s).")
 
-    _check_cancel(0)
-    gm = garmin.run_import(root)
-    if on_progress is not None:
-        on_progress(1, total_steps)
-
-    _check_cancel(1)
-    fh = fhir.run_import(root, cfg.machine_id, zones={p: cfg.zone(p) for p in cfg.time_zones})
-    if on_progress is not None:
-        on_progress(2, total_steps)
-
-    _check_cancel(2)
-    ge = genome.run_import(root, cfg.genome_reports)
-    if on_progress is not None:
-        on_progress(3, total_steps)
-
-    _check_cancel(3)
-    ph = phone.run_import(root, cfg.machine_id)
-    phone.write_choices(root)
-    if on_progress is not None:
-        on_progress(4, total_steps)
-
-    problems = fh.problems + gm.problems + ph.problems
+    run = cli.run_all_imports(cfg, on_step=on_progress, check_cancel=_check_cancel)
+    if run.refused is not None:  # a refusal with the project's own message, as before
+        raise run.refused
+    notes = run.failure_notes()
+    problems = run.problems() + notes
     if problems:
         _write_action_log(state.ctx.logs_dir, "import", "\n".join(problems))
 
-    msg = (
-        f"Import complete: {gm.imported} Garmin export(s), {fh.imported} FHIR bundle(s), "
-        f"{ge.imported} Genome card(s), and {ph.imported} phone check-in(s) imported."
-    )
-    if problems:
-        hints: list[str] = []
-        if fh.problems:
-            hints.append(f"{len(fh.problems)} FHIR bundle(s) could not be imported (check Inventory or your inbox)")
-        if gm.problems:
-            hints.append(f"{len(gm.problems)} Garmin export(s) could not be imported (check Garmin owner under Profile settings)")
-        if ph.problems:
-            hints.append(f"{len(ph.problems)} phone check-in(s) need attention on Phone queue")
+    steps = {s.key: s for s in cli.importers()}
+    counts = [f"{run.reports[k].imported} {steps[k].label}" for k in steps if k in run.reports]
+    msg = f"Import complete: {', '.join(counts)} imported."
+    hints: list[str] = []
+    for key, what in (
+        ("garmin", "Garmin export(s) could not be imported (check Garmin owner under Profile settings)"),
+        ("fhir", "FHIR bundle(s) could not be imported (check Inventory or your inbox)"),
+        ("wearables", "wearable file(s) were left in your inbox (see the Source map page)"),
+        ("phone", "phone check-in(s) need attention on Phone queue"),
+    ):
+        n = len(getattr(run.reports.get(key), "problems", []))
+        if n:
+            hints.append(f"{n} {what}")
+    hints += [f"the {steps[k].label} importer stopped ({why}); the others still ran" for k, why in run.failed.items()]
+    if hints:
         msg += " " + "; ".join(hints) + "."
     return msg
 
