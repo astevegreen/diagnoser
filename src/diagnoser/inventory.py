@@ -461,43 +461,6 @@ def write(cfg: MachineConfig, inv: Inventory) -> None:
     atomic_write_text(path, inv.to_json())
 
 
-def _resolve_nfc(base: Path, rel: str) -> Path | None:
-    """`base/rel`, matching each name in NFC, because a file may sit on disk in NFD."""
-    path = base / rel
-    if path.is_file():
-        return path
-    cur = base
-    for part in rel.split("/"):
-        try:
-            names = os.listdir(cur)
-        except OSError:
-            return None
-        match = next((n for n in names if nfc(n) == part), None)
-        if match is None:
-            return None
-        cur = cur / match
-    return cur if cur.is_file() else None
-
-
-def locate(cfg: MachineConfig, e: Entry) -> Path | None:
-    """The first copy of a document that this machine can open, checked by size."""
-    if e.missing:
-        return None
-    for root, rel in e.locations:
-        base = cfg.raw_roots.get(root)
-        if base is None or not base.is_dir():
-            continue
-        path = _resolve_nfc(base, rel)
-        if path is None:
-            continue
-        try:
-            if e.size is None or path.stat().st_size == e.size:
-                return path
-        except OSError:
-            continue
-    return None
-
-
 def folder_of(rel_path: str) -> str:
     parent = PurePosixPath(rel_key(rel_path)).parent.as_posix()
     return "(top folder)" if parent in ("", ".") else parent
