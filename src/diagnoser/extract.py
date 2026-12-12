@@ -568,7 +568,7 @@ def probe(transcriber: Transcriber) -> list[str]:
     return lines
 
 
-REJECTED_SKIP ="Gemini was paid once; its reply didn't fit; name the doc_id to send it again"
+REJECTED_SKIP = "Gemini was paid once; its reply didn't fit; name the doc_id to send it again"
 
 
 class Batch:

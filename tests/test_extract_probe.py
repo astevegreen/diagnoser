@@ -95,7 +95,14 @@ def test_cli_probe_rejected_exits_nonzero_and_names_the_status(efx, run, monkeyp
     assert _tree(efx.data_root) == before
 
 
-@pytest.mark.parametrize("extra", [["--dry-run"], ["--all"], ["--yes"], ["--text-as-note"], ["some-doc-id"]])
+def test_cli_probe_with_no_answer_exits_2_and_stderr_carries_the_status_only(efx, run, monkeypatch):
+    _use(monkeypatch, _gemini(_api_error(503, "UNAVAILABLE"))[0])
+    code, out, err = run(efx.ctx, "extract", "--probe")
+    assert code == 2 and out == ""
+    assert "HTTP 503" in err and "synthetic" not in err and "UNAVAILABLE" not in err
+
+
+@pytest.mark.parametrize("extra",[["--dry-run"], ["--all"], ["--yes"], ["--text-as-note"], ["some-doc-id"]])
 def test_cli_probe_stands_alone(efx, run, monkeypatch, extra):
     def no_transcriber():
         raise AssertionError("a bad combination made a transcriber")
