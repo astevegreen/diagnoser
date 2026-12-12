@@ -99,7 +99,7 @@ class ExtractReport:
     tokens: dict[str, int] = field(default_factory=dict)  # prompt, output, thinking: totals over the run
     cancelled: bool = False
     stopped: str = ""  # why the run stopped early on Gemini errors: a key, a quota, or Gemini unavailable
-    left: int = 0  # documents not tried after the stop; they wait for the next run
+    left: int = 0  # documents the stop left unread (a key or quota stop counts the one it hit); they wait for the next run
 
     def skip(self, doc_id: str, reason: str) -> None:
         self.skipped[reason] = self.skipped.get(reason, 0) + 1
@@ -477,7 +477,7 @@ def _uses_gemini(entry, text_as_note: bool) -> bool:
 
 
 REJECTED_SKIP = "Gemini was paid once; its reply didn't fit; name the doc_id to send it again"
-GEMINI_ERRORS_IN_A_ROW = 3  # documents in a row that a Gemini error fails before the run stops
+GEMINI_ERRORS_IN_A_ROW = 3  # documents in a row Gemini is unavailable for (not a refused request) before the run stops
 
 
 def stop_message(err: transcribe.GeminiError | None) -> str:
@@ -575,32 +575,44 @@ def run_extract(
         on_progress(0, total)
     if cancel is not None and hasattr(transcriber, "cancel"):
         transcriber.cancel = cancel  # Gemini checks it between attempts too
-    in_a_row = 0  # documents in a row a Gemini error failed
+    in_a_row = 0  # documents in a row that Gemini was unavailable for (500/503 after retries, a timeout, the network)
     logged: set[tuple[str, int | None]] = set()  # one traceback per kind of Gemini error, not one per document
+
+    def skip_reason(doc_id: str) -> str | None:
+        """Why the loop skips a document before reading its file, or None when it goes on to read it."""
+        entry = inv.entries.get(doc_id)
+        if entry is None:
+            return "not in the inventory"
+        if any((root / "verified").glob(f"*/{doc_id}.json")):
+            return "already verified"
+        if not doc_ids and is_staged(root, doc_id):
+            return "already staged; name it to extract again"
+        if entry.missing or entry.problem or not entry.is_document:
+            return "not a readable document"
+        if entry.source_kind not in (*EXTRACTABLE, TEXT, TABULAR):
+            return "every page is blank" if entry.source_kind == BLANK else "pages not classified; run the inventory again"
+        if (
+            not doc_ids and transcriber is not None and _uses_gemini(entry, text_as_note)
+            and is_rejected(root, doc_id, entry.sha256, transcriber.model)
+        ):
+            return REJECTED_SKIP
+        if profile_of(entry, owners) is None:
+            return "no profile yet; assign it on the page"
+        return None
+
+    def waiting(after: int) -> int:
+        """The documents after `after` that the loop would have gone on to read: what a stop leaves for the next run."""
+        return sum(1 for d in wanted[after + 1:] if skip_reason(d) is None)
 
     for idx, doc_id in enumerate(wanted):
         if cancel is not None and cancel.is_set():
             rep.cancelled = True
             break
         entry = inv.entries.get(doc_id)
-        if entry is None:
-            rep.skip(doc_id, "not in the inventory")
-        elif any((root / "verified").glob(f"*/{doc_id}.json")):
-            rep.skip(doc_id, "already verified")
-        elif not doc_ids and is_staged(root, doc_id):
-            rep.skip(doc_id, "already staged; name it to extract again")
-        elif entry.missing or entry.problem or not entry.is_document:
-            rep.skip(doc_id, "not a readable document")
-        elif entry.source_kind not in (*EXTRACTABLE, TEXT, TABULAR):
-            rep.skip(doc_id, "every page is blank" if entry.source_kind == BLANK else "pages not classified; run the inventory again")
-        elif (
-            not doc_ids and transcriber is not None and _uses_gemini(entry, text_as_note)
-            and is_rejected(root, doc_id, entry.sha256, transcriber.model)
-        ):
-            rep.skip(doc_id, REJECTED_SKIP)
-        elif (profile := profile_of(entry, owners)) is None:
-            rep.skip(doc_id, "no profile yet; assign it on the page")
+        if (reason := skip_reason(doc_id)) is not None:
+            rep.skip(doc_id, reason)
         else:
+            profile = profile_of(entry, owners)
             base = cfg.raw_roots.get(entry.root)
             path = locate(base, entry.path) if base else None
             if path is None:
@@ -641,16 +653,17 @@ def run_extract(
                 if failed is None:
                     in_a_row = 0
                 else:
-                    in_a_row += 1
                     if on_error and (failed.kind, failed.code) not in logged:  # Gemini's own words, once per kind
                         logged.add((failed.kind, failed.code))
                         rep.problems.append(f"{failed}: Gemini's answer in {on_error(failed.__cause__ or failed)}")
                     if failed.stops:  # this document and the rest wait for the next run
-                        rep.stopped, rep.left = stop_message(failed), total - idx
+                        rep.stopped, rep.left = stop_message(failed), 1 + waiting(idx)
                         break
                     rep.skip(doc_id, str(failed))
+                    if failed.unavailable:  # a request Gemini refuses (400) fails only its own document
+                        in_a_row += 1
                     if in_a_row >= GEMINI_ERRORS_IN_A_ROW:
-                        rep.stopped, rep.left = stop_message(None), total - idx - 1
+                        rep.stopped, rep.left = stop_message(None), waiting(idx)
                         break
         if on_progress is not None:
             on_progress(idx + 1, total)

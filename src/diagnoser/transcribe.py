@@ -93,6 +93,11 @@ class GeminiError(UserError):
     def stops(self) -> bool:
         return self.kind in (KEY_REJECTED, QUOTA_REACHED)
 
+    @property
+    def unavailable(self) -> bool:
+        """Gemini's own trouble (500/503 after the retries, a timeout, the network): three in a row stop the run."""
+        return self.kind in (UNAVAILABLE, "timeout", "network")
+
 
 class Cancelled(Exception):
     """The owner cancelled while a call waited to be tried again; the document is left waiting."""
