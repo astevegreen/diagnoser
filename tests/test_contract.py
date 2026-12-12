@@ -100,10 +100,70 @@ def test_the_cache_keeps_other_staging_keys_and_passes(tmp_path):
     assert data["review"] == {"done": 3} and set(data["transcripts"]) == {"main", "second"}
 
 
-def test_an_invalid_reply_is_not_cached(tmp_path):
+BAD = {"lab_results": []}  # no doc_type: off the contract
+
+
+def _kept(staging, slot="main"):
+    return json.loads(staging.read_text(encoding="utf-8"))["transcripts"].get(f"rejected:{slot}")
+
+
+def test_an_invalid_reply_is_kept_so_it_is_paid_for_once(tmp_path):
     staging = tmp_path / "s.json"
-    with pytest.raises(UserError):
-        transcribe_cached(FakeTranscriber({SHA: {"lab_results": []}}), _request(), staging)
+    fake = FakeTranscriber({SHA: BAD})
+    with pytest.raises(UserError, match="paid once") as err:
+        transcribe_cached(fake, _request(), staging)
+    assert "doc_type" not in str(err.value)  # the CLI gets the cost, not the contract's details
+    data = json.loads(staging.read_text(encoding="utf-8"))
+    assert set(data["transcripts"]) == {"rejected:main"} and "record" not in data
+    kept = _kept(staging)
+    assert (kept["sha256"], kept["prompt_version"], kept["model"], kept["reply"]) == (SHA, PROMPT_VERSION, "fake", BAD)
+    assert "doc_type" in kept["error"]
+    assert transcribe.rejected_slots(data, SHA, (PROMPT_VERSION,)) == ["main"]
+    assert transcribe.rejected_slots(data, SHA, ("extract-9",)) == []  # a new contract gets its own try
+    assert transcribe.rejected_slots(data, "cd" * 32, (PROMPT_VERSION,)) == []  # so does a changed file
+
+
+def test_a_named_rerun_sends_a_kept_reply_again_and_a_good_one_replaces_it(tmp_path):
+    staging = tmp_path / "s.json"
+    fake = FakeTranscriber({SHA: BAD})
+    for _ in range(2):
+        with pytest.raises(UserError, match="paid once"):
+            transcribe_cached(fake, _request(), staging)
+    assert len(fake.calls) == 2  # it still doesn't fit, so the rerun asks again
+    fake.replies[SHA] = REPLY
+    _, cached = transcribe_cached(fake, _request(), staging)
+    assert (cached, len(fake.calls)) == (False, 3)
+    assert set(json.loads(staging.read_text(encoding="utf-8"))["transcripts"]) == {"main"}
+
+
+def test_a_kept_reply_this_build_now_accepts_is_used_without_paying_again(tmp_path):
+    staging = tmp_path / "s.json"
+    key = {"sha256": SHA, "prompt_version": PROMPT_VERSION, "model": "fake"}
+    staging.write_text(json.dumps({"transcripts": {"rejected:main": key | {"reply": REPLY, "error": "old check"}}}), encoding="utf-8")
+    fake = FakeTranscriber({})
+    ex, cached = transcribe_cached(fake, _request(), staging)
+    assert (cached, fake.calls, ex.doc_type) == (True, [], "lab_report")
+    assert json.loads(staging.read_text(encoding="utf-8"))["transcripts"] == {"main": key | {"reply": REPLY}}
+
+
+def test_only_the_pass_that_failed_is_sent_again(tmp_path):
+    staging = tmp_path / "s.json"
+    good = FakeTranscriber({SHA: REPLY})
+    transcribe_cached(good, _request(), staging)
+    bad = FakeTranscriber({SHA: BAD})
+    with pytest.raises(UserError, match="paid once"):
+        transcribe_cached(bad, _request(), staging, slot="second", pages=[1])
+    data = json.loads(staging.read_text(encoding="utf-8"))
+    assert set(data["transcripts"]) == {"main", "rejected:second"}
+    assert transcribe.rejected_slots(data, SHA, (PROMPT_VERSION,)) == ["second"]
+    _, cached = transcribe_cached(bad, _request(), staging)
+    assert (cached, len(bad.calls)) == (True, 1)  # the first pass stays cached
+
+
+def test_a_refusal_before_anything_is_sent_keeps_nothing(tmp_path):
+    staging = tmp_path / "s.json"
+    with pytest.raises(UserError, match="no recording"):
+        transcribe_cached(FakeTranscriber({}), _request(), staging)
     assert not staging.exists()
 
 
@@ -121,13 +181,19 @@ def test_the_fake_reads_recordings_by_hash(tmp_path):
 
 
 class FakeModels:
-    def __init__(self, text):
+    def __init__(self, text, finish=None, usage=None):
         self.text = text
+        self.finish = finish
+        self.usage = usage
         self.calls = []
 
     def generate_content(self, **kwargs):
         self.calls.append(kwargs)
-        return SimpleNamespace(text=self.text)
+        if self.finish is None and self.usage is None:
+            return SimpleNamespace(text=self.text)
+        return SimpleNamespace(
+            text=self.text, candidates=[SimpleNamespace(finish_reason=self.finish)], usage_metadata=self.usage
+        )
 
 
 def test_gemini_sends_inline_with_no_tools_caching_or_files(no_network):
@@ -169,6 +235,38 @@ def test_gemini_reply_that_isnt_json_is_refused():
     client = SimpleNamespace(models=FakeModels("not json"))
     with pytest.raises(UserError, match="wasn't JSON"):
         GeminiTranscriber(client=client).transcribe(_request())
+
+
+def test_gemini_caps_the_reply_and_names_a_cut_off_one_too_long(tmp_path, no_network):
+    from google.genai import types
+
+    models = FakeModels('{"doc_type": "lab_re', finish=types.FinishReason.MAX_TOKENS)
+    gemini = GeminiTranscriber(model="gemini-test", client=SimpleNamespace(models=models))
+    staging = tmp_path / "s.json"
+    with pytest.raises(UserError, match="too long for one request: split it") as err:
+        transcribe_cached(gemini, _request(), staging)
+    assert "paid once" in str(err.value) and "wasn't JSON" not in str(err.value)
+    assert models.calls[0]["config"].max_output_tokens == transcribe.MAX_OUTPUT_TOKENS
+    kept = _kept(staging)
+    assert (kept["reply"], kept["error"]) == ('{"doc_type": "lab_re', transcribe.TOO_LONG)
+
+
+def test_gemini_names_a_reply_stopped_for_another_reason():
+    models = FakeModels(None, finish="SAFETY")
+    with pytest.raises(transcribe.RejectedReply, match=r"stopped before the reply was done \(SAFETY\)"):
+        GeminiTranscriber(client=SimpleNamespace(models=models)).transcribe(_request())
+
+
+def test_gemini_records_the_token_counts_of_every_call():
+    from google.genai import types
+
+    meta = types.GenerateContentResponseUsageMetadata(prompt_token_count=1200, candidates_token_count=300, thoughts_token_count=40)
+    models = FakeModels(json.dumps(REPLY), finish=types.FinishReason.STOP, usage=meta)
+    gemini = GeminiTranscriber(client=SimpleNamespace(models=models))
+    assert gemini.transcribe(_request()) == REPLY
+    models.usage = None  # a reply with no usage counts as zero, not as an error
+    gemini.transcribe(_request())
+    assert gemini.usage == [{"prompt": 1200, "output": 300, "thinking": 40}, {"prompt": 0, "output": 0, "thinking": 0}]
 
 
 def test_gemini_without_a_stored_key_refuses(monkeypatch):

@@ -1424,6 +1424,9 @@ def select_extract_candidates(
         if entry.source_kind not in (*extract.EXTRACTABLE, pages.TEXT, pages.TABULAR):
             _skip("blank or unclassified")
             continue
+        if entry.source_kind != pages.TABULAR and extract.is_rejected(root, doc_id, entry.sha256):
+            _skip("Gemini's reply didn't fit; run `extract <doc_id>` to send it again")
+            continue
         prof = inventory.profile_of(entry, owners)
         if prof is None:
             _skip("needs a profile assigned")
@@ -1643,8 +1646,8 @@ def run_extract_action(
         on_error=lambda exc: log_exception(state.ctx.logs_dir, exc),
         **extra,
     )
-    if rep.problems:
-        _write_action_log(state.ctx.logs_dir, "extract", "\n".join(rep.problems))
+    if rep.problems or rep.usage:
+        _write_action_log(state.ctx.logs_dir, "extract", "\n".join(rep.problems + rep.usage))
 
     if getattr(rep, "cancelled", False):
         raise TaskCancelled(

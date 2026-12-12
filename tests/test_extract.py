@@ -339,6 +339,47 @@ def test_extract_all_skips_staged_documents_but_a_named_one_runs_again(efx):
     assert (rep.staged, rep.cached, len(fake.calls)) == (1, 1, calls)
 
 
+def test_a_reply_off_the_contract_is_paid_for_once_and_only_a_named_rerun_sends_it_again(efx):
+    from diagnoser import setup_page
+
+    _unverify(efx)
+    nfd = sha256_file(efx.files["nfd"])
+    fake = _fake(efx, {**RECORDINGS, "nfd": _reply(LABS, doc_type=7)})  # doc_type off the contract
+    reps = [extract.run_extract(efx.cfg, fake, None) for _ in range(3)]
+    assert sum(c.sha256 == nfd for c in fake.calls) == 1  # one paid call over three runs
+    assert any("paid once" in k for k in reps[0].skipped)
+    assert reps[1].skipped[extract.REJECTED_SKIP] == 1 and reps[2].skipped[extract.REJECTED_SKIP] == 1
+    assert not extract.is_staged(efx.data_root, _doc_id(efx, "nfd"))
+    extract.run_extract(efx.cfg, fake, None, limit=50)  # a batch skips it too
+    assert sum(c.sha256 == nfd for c in fake.calls) == 1
+    _, preview = setup_page.select_extract_candidates(efx.cfg)
+    assert any("didn't fit" in k for k in preview.skipped)
+
+    rep = extract.run_extract(efx.cfg, fake, [_doc_id(efx, "nfd")])  # named: sent again
+    assert sum(c.sha256 == nfd for c in fake.calls) == 2 and rep.staged == 0
+    fake.replies[nfd] = RECORDINGS["nfd"]
+    rep = extract.run_extract(efx.cfg, fake, [_doc_id(efx, "nfd")])
+    assert rep.staged == 1 and set(_staged(efx, "nfd")["transcripts"]) == {"main"}
+
+
+def test_gemini_token_counts_go_to_the_log_per_document(efx, run, monkeypatch):
+    class Counting(FakeTranscriber):
+        def transcribe(self, request):
+            if request.sha256 in self.replies:
+                self.usage.append({"prompt": 1000, "output": 200, "thinking": 50})
+            return super().transcribe(request)
+
+    confirm_settings(efx)
+    monkeypatch.setattr(cli, "make_transcriber", lambda: Counting({sha256_file(efx.files[k]): v for k, v in RECORDINGS.items()}))
+    code, out, err = run(efx.ctx, "extract", "--all")
+    assert code == 0, err
+    assert "Gemini tokens: 3000 prompt, 600 output, 150 thinking" in out
+    (log,) = efx.ctx.logs_dir.glob("extract-*.txt")
+    lines = [ln for ln in log.read_text(encoding="utf-8").splitlines() if "Gemini call" in ln]
+    assert len(lines) == 3
+    assert all(ln.endswith(": 1 Gemini call(s), 1000 prompt, 200 output, 50 thinking token(s)") for ln in lines)
+
+
 def test_a_transcript_cache_alone_is_not_staged(efx):
     import sqlite3
 
