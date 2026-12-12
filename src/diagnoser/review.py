@@ -137,6 +137,8 @@ CHECK_LABELS = {
     "value_not_on_row": "the value isn't on this test's row",
     "value_not_first_on_row": "the value is on this test's row but isn't the first result after its name",
     "value_not_next_to_name": "the value isn't the first result after the test name",
+    "unit_not_on_row": "the unit isn't on this test's row",
+    "unit_differs_from_range": "the unit differs from the range's printed unit, so the flag wasn't checked",
     "text_not_on_lines": "the text doesn't match those lines",
     "line_not_in_document": "the cited line isn't in the document",
     "value_not_a_number": "the value has digits but isn't a number under this mapping's decimal mark",

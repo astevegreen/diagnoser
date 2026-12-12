@@ -322,3 +322,17 @@ def test_a_qualitative_result_read_without_its_negator_is_caught_in_text(analyte
 
     assert kinds(printed) == []
     assert kinds(read) == ["value_not_next_to_name"]
+
+
+def test_a_unit_unlike_the_ranges_says_why_no_flag_is_compared_in_text():
+    # The bounds are in another scale, so no flag is compared; the highlight says so (ING-16).
+    rows = {"lab_results": [{"line": 1, "analyte": "Zindle", "value": "12.0", "unit": "mg/dL", "ref_range": "0.0-3.0 mg/L"}]}
+    found, _ = textdoc.check_text(rows, ["Zindle 12.0 mg/dL (0.0-3.0 mg/L)"])
+    assert [(c.kind, c.line) for c in found] == [("unit_differs_from_range", 1)]
+
+
+def test_a_range_in_a_synonym_of_the_unit_is_compared_in_text():
+    # K/uL and x10^3/uL convert alike in the unit table: the range is in the value's scale, so the flag check runs.
+    rows = {"lab_results": [{"line": 1, "analyte": "Zindle", "value": "12.0", "unit": "K/uL", "ref_range": "4.0-11.0 x10^3/uL"}]}
+    found, _ = textdoc.check_text(rows, ["Zindle 12.0 K/uL (4.0-11.0 x10^3/uL)"])
+    assert [(c.kind, c.line) for c in found] == [("out_of_range", 1)]
