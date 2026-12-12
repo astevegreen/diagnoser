@@ -37,12 +37,22 @@ SKELETONS = {
 }
 
 
-def init_root(ctx: Context, root: Path, machine_id: str | None = None) -> tuple[LayoutReport, list[str]]:
-    """Create the layout under `root` (never overwriting) and write machine.toml if absent."""
+def is_untouched_skeleton(root: Path, rel: str) -> bool:
+    """Whether `root/rel` is a file `init_root` wrote and nobody has changed since, so replacing it loses nothing."""
+    parts = tuple(rel.split("/"))
+    text = SKELETONS.get(parts) if len(parts) == 2 else None
+    if text is None:
+        return False
+    try:
+        return (root / rel).read_bytes() == text.encode("utf-8")
+    except OSError:
+        return False
+
+
+def check_root(ctx: Context, root: Path) -> MachineConfig | None:
+    """Refuse a data root `init_root` would refuse, writing nothing; returns this machine's config, if it has one."""
     if not root.is_absolute():
         raise UserError("give the data root as an absolute path")
-    if machine_id is not None and not MACHINE_ID_RE.match(machine_id):
-        raise UserError("--machine-id must be lowercase letters, digits and '-', such as 'desktop'")
     try:
         cfg = ctx.load()
     except ConfigError as exc:
@@ -59,6 +69,16 @@ def init_root(ctx: Context, root: Path, machine_id: str | None = None) -> tuple[
                 raise UserError(f"the data root and raw root {token} can't contain each other")
     if root.exists() and not root.is_dir():
         raise UserError("the data root exists and isn't a folder")
+    return cfg
+
+
+def init_root(ctx: Context, root: Path, machine_id: str | None = None) -> tuple[LayoutReport, list[str]]:
+    """Create the layout under `root` (never overwriting) and write machine.toml if absent."""
+    if not root.is_absolute():
+        raise UserError("give the data root as an absolute path")
+    if machine_id is not None and not MACHINE_ID_RE.match(machine_id):
+        raise UserError("--machine-id must be lowercase letters, digits and '-', such as 'desktop'")
+    cfg = check_root(ctx, root)
 
     notes: list[str] = []
     root.mkdir(parents=True, exist_ok=True)
