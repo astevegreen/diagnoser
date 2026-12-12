@@ -16,7 +16,7 @@ from datetime import date, datetime
 from pathlib import Path
 
 from diagnoser.errors import UserError
-from diagnoser.scrub import DETECTORS, MIN_PART, Scrubber, _exact, _number_key, load_identities, term_pattern
+from diagnoser.scrub import DETECTORS, MIN_PART, Scrubber, _exact, _number_key, edges, load_identities, term_pattern, views
 
 NAMES = ("brief_name", "display_name")
 
@@ -75,10 +75,15 @@ def _term_patterns(term: str) -> list[str]:
     words = [re.sub(r"['\u2019]", lambda _: r"['\u2019]", re.escape(w)) for w in raw_words]
     if not 1 <= len(words) <= 6 or len(words) == 1 and not re.search(r"['\u2019]", term):
         return []
-    orders = [words, [words[-1], *words[:-1]]]
+    last = len(words) - 1
+    orders = [range(len(words)), [last, *range(last)]]
     if len(words) >= 3 and any(len(w) == 1 for w in raw_words[1:-1]):
-        orders += [[words[0], words[-1]], [words[-1], words[0]]]
-    return [rf"(?<!\w){f'{_GAP}+'.join(order)}(?!\w)" for order in orders]
+        orders += [[0, last], [last, 0]]
+    out = []
+    for order in orders:  # a whole name needs only a non-letter beside it, so a digit or `_` doesn't hide it (`scrub.edges`)
+        left, right = edges(raw_words[order[0]], raw_words[order[-1]], term)
+        out.append(left + f"{_GAP}+".join(words[i] for i in order) + right)
+    return out
 
 
 class AgentScrubber(Scrubber):
@@ -100,7 +105,7 @@ class AgentScrubber(Scrubber):
 
     def survivors(self, text: str, free_text: bool = False) -> list[str]:
         kinds = super().survivors(text, free_text)
-        return kinds or (["known"] if self._listed.search(unicodedata.normalize("NFC", text)) else [])
+        return kinds or (["known"] if any(map(self._listed.search, views(unicodedata.normalize("NFC", text)))) else [])
 
 
 def for_agents(root: Path) -> AgentScrubber:
