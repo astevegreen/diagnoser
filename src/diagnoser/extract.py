@@ -457,14 +457,14 @@ def is_staged(root: Path, doc_id: str) -> bool:
     return False
 
 
-def is_rejected(root: Path, doc_id: str, sha256: str) -> bool:
-    """A staging file keeping a paid reply that was refused (transcribe.py), for this file and a prompt this build sends."""
+def is_rejected(root: Path, doc_id: str, sha256: str, model: str) -> bool:
+    """A staging file keeping a paid reply that was refused (transcribe.py), for this file and model and a prompt this build sends."""
     for path in (root / "staging").glob(f"*/{doc_id}.json"):
         try:
             staging = json.loads(path.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             continue
-        if isinstance(staging, dict) and rejected_slots(staging, sha256, (PROMPT_VERSION, TEXT_PROMPT_VERSION)):
+        if isinstance(staging, dict) and rejected_slots(staging, sha256, (PROMPT_VERSION, TEXT_PROMPT_VERSION), model):
             return True
     return False
 
@@ -544,7 +544,7 @@ def run_extract(
                 or entry.source_kind not in (*EXTRACTABLE, TEXT, TABULAR)
                 or any((root / "verified").glob(f"*/{d}.json"))
                 or is_staged(root, d)
-                or (_uses_gemini(entry, text_as_note) and is_rejected(root, d, entry.sha256))
+                or (transcriber is not None and _uses_gemini(entry, text_as_note) and is_rejected(root, d, entry.sha256, transcriber.model))
             ):
                 continue
             ready.append(d)
@@ -575,7 +575,10 @@ def run_extract(
             rep.skip(doc_id, "not a readable document")
         elif entry.source_kind not in (*EXTRACTABLE, TEXT, TABULAR):
             rep.skip(doc_id, "every page is blank" if entry.source_kind == BLANK else "pages not classified; run the inventory again")
-        elif not doc_ids and _uses_gemini(entry, text_as_note) and is_rejected(root, doc_id, entry.sha256):
+        elif (
+            not doc_ids and transcriber is not None and _uses_gemini(entry, text_as_note)
+            and is_rejected(root, doc_id, entry.sha256, transcriber.model)
+        ):
             rep.skip(doc_id, REJECTED_SKIP)
         elif (profile := profile_of(entry, owners)) is None:
             rep.skip(doc_id, "no profile yet; assign it on the page")

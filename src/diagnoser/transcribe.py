@@ -37,9 +37,6 @@ from diagnoser.errors import UserError
 from diagnoser.paths import atomic_write_text
 
 DEFAULT_MODEL = "gemini-4-hydrogen"  # owner, 8 Dec 2026: both passes; a poor page is re-sent at a higher resolution
-# The most a reply may spend (thinking included). Gemini's documented ceiling, set so a runaway reply stops
-# there and reads as "too long" rather than "not JSON"; lower it only with the owner's cost estimate.
-MAX_OUTPUT_TOKENS = 65536
 REJECTED = "rejected:"  # the prefix of a kept, unusable reply's slot in the staging file's transcripts
 TOO_LONG = "this document is too long for one request: split it"
 
@@ -140,7 +137,8 @@ class GeminiTranscriber:
             response_mime_type="application/json",
             response_schema=TextExtraction if text else Extraction,
             temperature=0,
-            max_output_tokens=MAX_OUTPUT_TOKENS,
+            # No max_output_tokens: the model's own maximum applies. A reply cut off there says
+            # finish_reason MAX_TOKENS, which `transcribe` reads as "too long", not "not JSON".
         )
 
     def contents(self, request: TranscribeRequest) -> list:
@@ -212,13 +210,13 @@ def _write(staging_path: Path, staging: dict) -> None:
     atomic_write_text(staging_path, json.dumps(staging, indent=2, ensure_ascii=False, sort_keys=True) + "\n")
 
 
-def rejected_slots(staging: dict, sha256: str, prompt_versions: tuple[str, ...]) -> list[str]:
-    """The passes whose kept reply was refused, for this file and a prompt this build still sends."""
+def rejected_slots(staging: dict, sha256: str, prompt_versions: tuple[str, ...], model: str) -> list[str]:
+    """The passes whose kept reply was refused, for this file, model and a prompt this build still sends."""
     return sorted(
         slot.removeprefix(REJECTED)
         for slot, entry in staging.get("transcripts", {}).items()
         if slot.startswith(REJECTED) and isinstance(entry, dict)
-        and entry.get("sha256") == sha256 and entry.get("prompt_version") in prompt_versions
+        and entry.get("sha256") == sha256 and entry.get("prompt_version") in prompt_versions and entry.get("model") == model
     )
 
 

@@ -1384,8 +1384,12 @@ def select_extract_candidates(
     *,
     file_type: str = "all",
     batch_limit: int | None = None,
+    text_as_note: bool = False,
 ) -> tuple[list[str] | None, ExtractPreview]:
-    """Select filtered/limited ready document IDs and compute the matching ExtractPreview."""
+    """Select filtered/limited ready document IDs and compute the matching ExtractPreview.
+
+    A document whose paid Gemini reply was refused (under the default model) is skipped while it would go to Gemini;
+    a text file staged as a local note never does."""
     if file_type not in VALID_EXTRACT_TYPES:
         raise UserError("Unknown extract file type filter.")
     if batch_limit is not None and (isinstance(batch_limit, bool) or not isinstance(batch_limit, int) or batch_limit <= 0):
@@ -1424,7 +1428,8 @@ def select_extract_candidates(
         if entry.source_kind not in (*extract.EXTRACTABLE, pages.TEXT, pages.TABULAR):
             _skip("blank or unclassified")
             continue
-        if entry.source_kind != pages.TABULAR and extract.is_rejected(root, doc_id, entry.sha256):
+        uses_gemini = entry.source_kind != pages.TABULAR and not (text_as_note and entry.source_kind == pages.TEXT)
+        if uses_gemini and extract.is_rejected(root, doc_id, entry.sha256, transcribe.DEFAULT_MODEL):
             _skip("Gemini's reply didn't fit; run `extract <doc_id>` to send it again")
             continue
         prof = inventory.profile_of(entry, owners)
@@ -1617,7 +1622,7 @@ def run_extract_action(
 ) -> str:
     """Extract pending documents (optionally filtered/limited) and return plain-English counts."""
     gates.check_encryption(state.ctx, cfg, what="Extract new files")
-    doc_ids, preview = select_extract_candidates(cfg, file_type=file_type, batch_limit=batch_limit)
+    doc_ids, preview = select_extract_candidates(cfg, file_type=file_type, batch_limit=batch_limit, text_as_note=text_as_note)
     needs_gemini = preview.ready_pdf > 0 or (preview.ready_text > 0 and not text_as_note)
     if transcriber is None:
         if getattr(state, "mode", "real") == "fixtures" and (

@@ -118,9 +118,10 @@ def test_an_invalid_reply_is_kept_so_it_is_paid_for_once(tmp_path):
     kept = _kept(staging)
     assert (kept["sha256"], kept["prompt_version"], kept["model"], kept["reply"]) == (SHA, PROMPT_VERSION, "fake", BAD)
     assert "doc_type" in kept["error"]
-    assert transcribe.rejected_slots(data, SHA, (PROMPT_VERSION,)) == ["main"]
-    assert transcribe.rejected_slots(data, SHA, ("extract-9",)) == []  # a new contract gets its own try
-    assert transcribe.rejected_slots(data, "cd" * 32, (PROMPT_VERSION,)) == []  # so does a changed file
+    assert transcribe.rejected_slots(data, SHA, (PROMPT_VERSION,), "fake") == ["main"]
+    assert transcribe.rejected_slots(data, SHA, ("extract-9",), "fake") == []  # a new contract gets its own try
+    assert transcribe.rejected_slots(data, "cd" * 32, (PROMPT_VERSION,), "fake") == []  # so does a changed file
+    assert transcribe.rejected_slots(data, SHA, (PROMPT_VERSION,), "other") == []  # and another model
 
 
 def test_a_named_rerun_sends_a_kept_reply_again_and_a_good_one_replaces_it(tmp_path):
@@ -155,7 +156,7 @@ def test_only_the_pass_that_failed_is_sent_again(tmp_path):
         transcribe_cached(bad, _request(), staging, slot="second", pages=[1])
     data = json.loads(staging.read_text(encoding="utf-8"))
     assert set(data["transcripts"]) == {"main", "rejected:second"}
-    assert transcribe.rejected_slots(data, SHA, (PROMPT_VERSION,)) == ["second"]
+    assert transcribe.rejected_slots(data, SHA, (PROMPT_VERSION,), "fake") == ["second"]
     _, cached = transcribe_cached(bad, _request(), staging)
     assert (cached, len(bad.calls)) == (True, 1)  # the first pass stays cached
 
@@ -237,7 +238,7 @@ def test_gemini_reply_that_isnt_json_is_refused():
         GeminiTranscriber(client=client).transcribe(_request())
 
 
-def test_gemini_caps_the_reply_and_names_a_cut_off_one_too_long(tmp_path, no_network):
+def test_gemini_names_a_cut_off_reply_too_long(tmp_path, no_network):
     from google.genai import types
 
     models = FakeModels('{"doc_type": "lab_re', finish=types.FinishReason.MAX_TOKENS)
@@ -246,7 +247,7 @@ def test_gemini_caps_the_reply_and_names_a_cut_off_one_too_long(tmp_path, no_net
     with pytest.raises(UserError, match="too long for one request: split it") as err:
         transcribe_cached(gemini, _request(), staging)
     assert "paid once" in str(err.value) and "wasn't JSON" not in str(err.value)
-    assert models.calls[0]["config"].max_output_tokens == transcribe.MAX_OUTPUT_TOKENS
+    assert models.calls[0]["config"].max_output_tokens is None  # the model's own maximum applies
     kept = _kept(staging)
     assert (kept["reply"], kept["error"]) == ('{"doc_type": "lab_re', transcribe.TOO_LONG)
 

@@ -15,7 +15,7 @@ from diagnoser import cli, extract, inventory
 from diagnoser.checks import Check, check_flags, check_lab_rows
 from diagnoser.fixtures import PHONE, OWNER
 from diagnoser.inventory import sha256_file
-from diagnoser.transcribe import FakeTranscriber
+from diagnoser.transcribe import DEFAULT_MODEL, FakeTranscriber
 
 LABS = [
     {"page": 1, "analyte": "Hemoglobin A1c", "value": "5.4", "unit": "%", "ref_range": "4.0-5.6"},
@@ -344,7 +344,8 @@ def test_a_reply_off_the_contract_is_paid_for_once_and_only_a_named_rerun_sends_
 
     _unverify(efx)
     nfd = sha256_file(efx.files["nfd"])
-    fake = _fake(efx, {**RECORDINGS, "nfd": _reply(LABS, doc_type=7)})  # doc_type off the contract
+    # doc_type off the contract; the default model, so the page's candidate list sees the refusal too
+    fake = _fake(efx, {**RECORDINGS, "nfd": _reply(LABS, doc_type=7)}, model=DEFAULT_MODEL)
     reps = [extract.run_extract(efx.cfg, fake, None) for _ in range(3)]
     assert sum(c.sha256 == nfd for c in fake.calls) == 1  # one paid call over three runs
     assert any("paid once" in k for k in reps[0].skipped)
@@ -360,6 +361,38 @@ def test_a_reply_off_the_contract_is_paid_for_once_and_only_a_named_rerun_sends_
     fake.replies[nfd] = RECORDINGS["nfd"]
     rep = extract.run_extract(efx.cfg, fake, [_doc_id(efx, "nfd")])
     assert rep.staged == 1 and set(_staged(efx, "nfd")["transcripts"]) == {"main"}
+
+
+def test_a_refusal_under_another_model_does_not_skip(efx):
+    _unverify(efx)
+    nfd = sha256_file(efx.files["nfd"])
+    old = _fake(efx, {**RECORDINGS, "nfd": _reply(LABS, doc_type=7)}, model="older")
+    extract.run_extract(efx.cfg, old, None)
+    assert extract.is_rejected(efx.data_root, _doc_id(efx, "nfd"), nfd, "older")
+    assert not extract.is_rejected(efx.data_root, _doc_id(efx, "nfd"), nfd, "newer")
+    new = _fake(efx, model="newer")
+    rep = extract.run_extract(efx.cfg, new, None)
+    assert extract.REJECTED_SKIP not in rep.skipped and sum(c.sha256 == nfd for c in new.calls) == 1
+    assert extract.is_staged(efx.data_root, _doc_id(efx, "nfd"))
+
+
+def test_the_page_skips_a_refused_text_file_only_when_it_would_go_to_gemini(efx):
+    from diagnoser import setup_page
+    from diagnoser.contract import TEXT_PROMPT_VERSION
+
+    (efx.cfg.raw_roots["pa1"] / "visit_notes.md").write_text("# Visit\nTSH 2.1 mIU/L\n", encoding="utf-8")
+    inventory.write(efx.cfg, inventory.scan(efx.cfg).inventory)
+    inv = inventory.Inventory.load_or_empty(efx.data_root / "private" / "inventory.json")
+    doc_id, entry = next((d, e) for d, e in inv.entries.items() if e.path == "visit_notes.md")
+    kept = {"sha256": entry.sha256, "prompt_version": TEXT_PROMPT_VERSION, "model": DEFAULT_MODEL, "reply": {}, "error": "x"}
+    staging = efx.data_root / "staging" / "pa" / f"{doc_id}.json"
+    staging.parent.mkdir(parents=True, exist_ok=True)
+    staging.write_text(json.dumps({"transcripts": {"rejected:main": kept}}), encoding="utf-8")
+
+    ids, _ = setup_page.select_extract_candidates(efx.cfg, file_type="text")
+    assert doc_id not in ids
+    ids, _ = setup_page.select_extract_candidates(efx.cfg, file_type="text", text_as_note=True)
+    assert doc_id in ids  # staged locally as a note, with no Gemini call
 
 
 def test_gemini_token_counts_go_to_the_log_per_document(efx, run, monkeypatch):
