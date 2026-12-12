@@ -206,6 +206,65 @@ def test_a_shared_rxcui_matches_a_brand_name(fx):
     assert rows == []
 
 
+PLAIN, COMBO = "it-00000000000000c3", "it-00000000000000d4"
+
+
+def _switch(fx, printed):
+    """A switch from a plain drug to a combination that holds it, the same day; a later record names the combination by
+    its ingredients, and an earlier one the plain drug."""
+    _item(fx, PLAIN, "Examplezole", dose=10, start="2026-01-05", stop="2026-06-01")
+    _item(fx, COMBO, "Combobrand", dose=1, unit="tablet", start="2026-06-01", ingredients=["Examplezole", "Sampletide"])
+    _doc(fx, "a000000000000001", "2026-03-01", {"name_raw": "Examplezole 10 mg", "dose_raw": "10 mg", "context": "med_list"})
+    _doc(fx, "a000000000000002", "2026-09-01",
+         {"name_raw": "Examplezole-Sampletide 10-12.5 mg tablet", "dose_raw": printed, "context": "med_list"})
+    return _queue(fx)
+
+
+def test_a_combination_named_by_its_ingredients_is_the_combination(fx):
+    """Not the plain drug it holds: no date conflict on the stopped plain drug, no record missing for the combination."""
+    assert _switch(fx, "1 tablet")[2] == []
+
+
+def test_a_combination_named_by_its_ingredients_is_compared_on_its_dose(fx):
+    assert _switch(fx, "2 tablets")[2] == [("dose_mismatch", f"dose_mismatch:a000000000000002:0:{COMBO}", 1, "open", None)]
+
+
+def test_a_plain_drug_is_not_a_combination_it_is_in(fx):
+    _item(fx, COMBO, "Combobrand", dose=1, unit="tablet", ingredients=["Examplezole", "Sampletide"])
+    _doc(fx, "a000000000000001", "2026-02-01", {"name_raw": "Combobrand", "dose_raw": "1 tablet", "context": "med_list"},
+         {"name_raw": "Examplezole 10 mg", "dose_raw": "10 mg", "context": "med_list"})
+    assert _queue(fx)[2] == [("unlogged_mention", "unlogged_mention:pa:examplezole 10 mg", 1, "open", None)]
+
+
+@pytest.mark.parametrize("dose, unit", [(None, None), (2, "tablet")])
+def test_one_ingredient_of_a_multi_ingredient_item_is_its_own_question(fx, dose, unit):
+    _item(fx, "it-00000000000000e5", "Multiexample", kind="supplement", dose=dose, unit=unit, ingredients=["Alphamin", "Zincex"])
+    _doc(fx, "a000000000000001", "2026-09-01", {"name_raw": "Zincex 50 mg", "dose_raw": "50 mg", "context": "started"})
+    assert _queue(fx)[2] == [("unlogged_mention", "unlogged_mention:pa:zincex 50 mg", 1, "open", None)]
+
+
+@pytest.mark.parametrize("name, rxcui, kinds", [
+    ("Alphamin-Zincex", None, []), ("Multiexample", None, []), ("Brandmin with Zincex", "990001", []),
+    ("Brandmin", "990001", ["unlogged_mention"]),
+])
+def test_a_multi_ingredient_item_matches_by_its_name_or_every_ingredient(fx, name, rxcui, kinds):
+    _item(fx, "it-00000000000000e5", "Multiexample", kind="supplement", dose=None, unit=None, ingredients=["Alphamin", "Zincex"])
+    rxnorm.store(fx.data_root, "Alphamin", [{"rxcui": "990001", "name": "alphamin"}])
+    _doc(fx, "a000000000000001", "2026-09-01", {"name_raw": name, "context": "med_list", **({"rxcui": rxcui} if rxcui else {})})
+    assert [r[0] for r in _queue(fx)[2]] == kinds
+
+
+def test_an_answer_on_a_row_the_old_matching_made_resolves_nothing(fx):
+    """The answer stays in the events; the row it named is gone, so it resolves no other."""
+    conn, _, rows = _switch(fx, "1 tablet")
+    row_key = reconcile.rowkey.by_position(conn, "med_mentions")["a000000000000002", 0]
+    reconcile.answer(fx.data_root, "pa", "desktop", f"date_conflict:a000000000000002:0:{PLAIN}", "dismiss", reason="switched",
+                     ts="2026-11-30T10:00:00Z", row_key=row_key)
+    reconcile.answer(fx.data_root, "pa", "desktop", f"rx_without_record:{COMBO}", "dismiss", reason="on the letter",
+                     ts="2026-11-30T10:00:01Z")
+    assert _queue(fx)[2] == rows == []
+
+
 def test_answers_resolve_rows_and_a_link_makes_an_alias(fx):
     _item(fx, "it-00000000000000a1", "Examplestatin")
     _doc(fx, "a000000000000001", "2026-02-01", {"name_raw": "Brandex 40 mg", "dose_raw": "40 mg", "context": "med_list"},
