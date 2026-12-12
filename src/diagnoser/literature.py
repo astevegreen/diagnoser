@@ -7,10 +7,17 @@ named parts, never from text the model passes through whole:
   the scrub below is its only guard (with a length cap, and no four-digit
   number or date shape, so no year or day goes out);
 - `icd10`: a code; the query takes the name the context's `conditions` give
-  that code (the records' own name for it), never the model's;
+  that code, never the model's. The records wrote that name, so it must pass
+  the label's checks and be a bare name: at most `WORDS_MAX` words of letters,
+  digits, hyphens and apostrophes, with no comma, bracket or other mark that
+  could carry a clinician, a clinic or a town on after it. One that isn't is
+  refused ("search by the label"), never sent;
 - `ingredients`: names of ingredients of the context's `medications`;
-- `tests`: tests of the context's `labs` that carry a LOINC code, named as the
-  records print them.
+- `tests`: tests of the context's `labs` that carry a LOINC code, given by
+  code or by any name the records print, and sent by the code's standard name
+  (`search_name`, from `range_drafts.NAMES`), never as the records print it. A
+  test whose code has no standard name is left out of the query, and
+  `tests_left_out` counts it.
 
 Notes, check-ins, dates and places have no part to go in. The whole query then
 goes through `for_agents`: a query with anything masked is refused and never
@@ -48,7 +55,7 @@ from datetime import date, timedelta
 from pathlib import Path
 from typing import Protocol
 
-from diagnoser import events
+from diagnoser import events, range_drafts
 from diagnoser.errors import UserError
 from diagnoser.paths import atomic_write_text
 from diagnoser.signals import fold
@@ -60,6 +67,7 @@ VERSION = 1
 CACHE_DAYS = 30
 RETMAX = 20
 LABEL_MAX = 100
+WORDS_MAX = 6  # in a condition's name from the records
 MAX_EACH = 3  # ingredients, and tests, in one query
 TITLE_MAX = 300
 
@@ -96,53 +104,96 @@ def _free_text(label: str | None) -> str:
     return plain
 
 
-def _in_context(given: list[str], known: dict[str, str], what: str, where: str) -> list[str]:
-    """The record's own name for each given name (or code), refusing one the context lacks."""
+def _condition_name(name: str) -> str:
+    """The records' name for an ICD-10 code, when it is a bare name a query may carry; refused otherwise.
+
+    The label's checks (a letter, `LABEL_MAX`, no year or date shape), then at most `WORDS_MAX` words of letters,
+    digits, hyphens and apostrophes: no comma, bracket or other mark that a clinician, a clinic or a town could follow.
+    The refusal never repeats the name."""
+    text = unicodedata.normalize("NFKC", name)
+    if _DATE_SHAPE.search(text):
+        why = "holds a year or a date"
+    elif re.search(r"[^\w\s'-]|_", text):
+        why = "has a comma, a bracket or another mark in it"
+    elif len(text.split()) > WORDS_MAX or len(_plain(text)) > LABEL_MAX:
+        why = f"is longer than {WORDS_MAX} words"
+    elif not re.search(r"[^\W\d_]", text):
+        why = "has no letters"
+    else:
+        return name
+    raise UserError(f"the records' name for that ICD-10 code {why}, so a search can't carry it; search by the label")
+
+
+def search_name(loinc: str) -> str | None:
+    """The standard name a query gives a LOINC code: `range_drafts.NAMES`'s without its bracketed qualifier or a
+    closing "%", so "eGFR (CKD-EPI 2021)" is "eGFR" and "Neutrophils, %" is "Neutrophils". None for a code it lacks."""
+    name = range_drafts.NAMES.get(loinc)
+    if name is None:
+        return None
+    return re.sub(r",\s*%$", "", re.sub(r"\s*\([^)]*\)", "", name)).strip() or None
+
+
+def _in_context(given: list[str], known: dict[str, str | None], what: str, where: str) -> tuple[list[str], list[str]]:
+    """(the name the query uses for each given name or code, the folded ones that have none), refusing one the context
+    lacks."""
     if len(given) > MAX_EACH:
         raise UserError(f"give at most {MAX_EACH} {what}s; a search with more finds little")
-    out = []
+    out: list[str] = []
+    nameless: list[str] = []
     for n, g in enumerate(given, 1):
-        name = known.get(fold(g))
-        if name is None:
+        if fold(g) not in known:
             raise UserError(f"{what} {n} isn't one of the context's {where}; a search takes only those")
-        if name not in out:
+        name = known[fold(g)]
+        if name is None:
+            nameless.append(fold(g))
+        elif name not in out:
             out.append(name)
-    return out
+    return out, nameless
 
 
-def vocabulary(bundle: dict) -> dict[str, dict[str, str]]:
+def vocabulary(bundle: dict) -> dict[str, dict[str, str | None]]:
     """What the context offers, folded to the name the query uses: ICD-10 codes (to the conditions' names), ingredient
-    names, and LOINC tests (by code or printed name, to the printed name)."""
-    icd: dict[str, str] = {}
+    names, and LOINC tests (by code, printed name or standard name, to the standard name; None for a code with none).
+    `test_codes` gives each of the tests' keys its code."""
+    icd: dict[str, str | None] = {}
     for c in bundle.get("conditions", []):
         code, label = c.get("icd10"), c.get("label")
         if isinstance(code, str) and isinstance(label, str) and label.strip():
             icd.setdefault(fold(code.replace(".", "")), label)
-    ingredients = {fold(i["name"]): i["name"] for m in bundle.get("medications", []) for i in m.get("ingredients", [])
-                   if isinstance(i, dict) and isinstance(i.get("name"), str) and i["name"].strip()}
-    tests: dict[str, str] = {}
+    ingredients: dict[str, str | None] = {
+        fold(i["name"]): i["name"] for m in bundle.get("medications", []) for i in m.get("ingredients", [])
+        if isinstance(i, dict) and isinstance(i.get("name"), str) and i["name"].strip()}
+    tests: dict[str, str | None] = {}
+    test_codes: dict[str, str | None] = {}
     for t in bundle.get("labs", []):
-        names = [r["analyte_raw"] for r in t.get("newest", []) if r.get("loinc") and isinstance(r.get("analyte_raw"), str) and r["analyte_raw"].strip()]
-        if names:
-            tests.setdefault(fold(str(t["test"])), names[0])
-            for name in names:
-                tests.setdefault(fold(name), names[0])
-    return {"icd10": icd, "ingredients": ingredients, "tests": tests}
+        rows = t.get("newest", [])
+        codes = [r["loinc"] for r in rows if isinstance(r.get("loinc"), str) and r["loinc"].strip()]
+        if not codes:
+            continue
+        name = search_name(codes[0])
+        keys = [str(t["test"]), codes[0], *(r["analyte_raw"] for r in rows if isinstance(r.get("analyte_raw"), str) and r["analyte_raw"].strip())]
+        if name is not None:
+            keys += [range_drafts.NAMES[codes[0]], name]
+        for k in keys:
+            if tests.get(fold(k)) is None:
+                tests[fold(k)], test_codes[fold(k)] = name, codes[0]
+    return {"icd10": icd, "ingredients": ingredients, "tests": tests, "test_codes": test_codes}
 
 
 def terms(bundle: dict, label: str | None, icd10: str | None = None, ingredients: list[str] | None = None,
           tests: list[str] | None = None) -> dict:
     """The parts of one query, each checked against the rules above."""
-    known = vocabulary(bundle)
-    out = {"label": _free_text(label), "icd10": None, "icd10_name": None,
-           "ingredients": _in_context(ingredients or [], known["ingredients"], "ingredient", "medication ingredients"),
-           "tests": _in_context(tests or [], known["tests"], "test", "LOINC-coded lab tests")}
+    known, label = vocabulary(bundle), _free_text(label)
+    ingredient_names, _ = _in_context(ingredients or [], known["ingredients"], "ingredient", "medication ingredients")
+    test_names, nameless = _in_context(tests or [], known["tests"], "test", "LOINC-coded lab tests")
+    out = {"label": label, "icd10": None, "icd10_name": None, "ingredients": ingredient_names, "tests": test_names,
+           "tests_left_out": len({known["test_codes"][k] for k in nameless})}
     if icd10:
         code = icd10.strip().upper()
         name = known["icd10"].get(fold(code.replace(".", "")))
         if name is None:
             raise UserError("no condition in the context carries that ICD-10 code, so the search has no name for it; search by the label")
-        out |= {"icd10": code, "icd10_name": name}
+        out |= {"icd10": code, "icd10_name": _condition_name(name)}
     return out
 
 
