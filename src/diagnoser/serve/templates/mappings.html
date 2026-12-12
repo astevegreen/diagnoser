@@ -1,5 +1,9 @@
 {% extends "base.html" %}
 {% block title %}Mappings · Diagnoser{% endblock %}
+{% macro printed(e) -%}
+Units: {% for u in e.units %}{{ u.label or "no unit" }} ({{ u.count }}){% if not loop.last %}, {% endif %}{% endfor %}
+{%- if e.specimens %} · Specimen: {% for sp in e.specimens %}{{ sp.label }} ({{ sp.count }}){% if not loop.last %}, {% endif %}{% endfor %}{% endif %}
+{%- endmacro %}
 {% block body %}
 <header class="page-head">
   <p><a href="/sources">Source mappings</a></p>
@@ -22,12 +26,15 @@
   <p class="banner warn">There is no cache yet. Run <code>uv run diagnoser rebuild</code> in a terminal, then reload this page.</p>
   {% elif model.waiting %}
   <p class="muted">Each test name in the cache with no LOINC code, as of the last rebuild. Confirm the proposed code, type another in its place, or reject the proposal. A code you save fills in after <code>uv run diagnoser rebuild</code>.</p>
+  <p class="muted">The map goes by the name alone, so every row with that name takes the code, whatever its specimen or unit. A row in a unit the code has no conversion for gets no standard value and stays out of the trend charts; the page says so, and you can still save.</p>
   {% for w in model.waiting %}
   <form method="post" action="/mappings" class="maprow">
     <input type="hidden" name="key" value="{{ w.key }}">
     <p><strong>{{ w.name }}</strong> <span class="muted">{{ w.count }} result(s){% if w.profiles %} · {% for p in w.profiles %}<code>{{ p }}</code>{% if not loop.last %}, {% endif %}{% endfor %}{% endif %}</span></p>
+    {% if w.units %}<p class="muted">{{ printed(w) }}</p>{% endif %}
     {% if w.proposal %}
     <p class="muted">Proposed by an agent: <code>{{ w.proposal.loinc }}</code>{% if w.proposal.unit %}, printed in {{ w.proposal.unit }}{% endif %}.</p>
+    {% for line in w.wont_convert %}<p><span class="tag warn">{{ line }}</span></p>{% endfor %}
     {% endif %}
     <label>LOINC code <input name="loinc" value="{{ w.proposal.loinc if w.proposal else '' }}" pattern="\d{1,7}-\d" size="10" required{% if loop.first %} autofocus{% endif %}></label>
     <button type="submit" name="action" value="confirm">Save to the map</button>
@@ -44,9 +51,10 @@
   {% if model.confirmed %}
   <div class="scroll">
   <table>
-    <tr><th>Test name</th><th>LOINC</th><th>Standard unit</th></tr>
+    <tr><th>Test name</th><th>LOINC</th><th>Standard unit</th>{% if model.cache %}<th>In the cache</th>{% endif %}</tr>
     {% for c in model.confirmed %}
-    <tr><td>{{ c.key }}</td><td><code>{{ c.loinc }}</code></td><td>{% if c.unit %}{{ c.unit }}{% else %}<span class="muted">no standard unit yet</span>{% endif %}</td></tr>
+    <tr><td>{{ c.key }}</td><td><code>{{ c.loinc }}</code></td><td>{% if c.unit %}{{ c.unit }}{% else %}<span class="muted">no standard unit yet</span>{% endif %}</td>
+      {%- if model.cache %}<td>{% if c.units %}<span class="muted">{{ printed(c) }}</span>{% for line in c.wont_convert %}<br><span class="tag warn">{{ line }}</span>{% endfor %}{% else %}<span class="muted">no rows</span>{% endif %}</td>{% endif %}</tr>
     {% endfor %}
   </table>
   </div>

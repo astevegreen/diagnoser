@@ -122,6 +122,8 @@ MESSAGES = {
     "dedup": ("ok", "Saved. Run `uv run diagnoser rebuild` to apply it; this page shows the cache as of the last rebuild."),
     "fu_closed": ("ok", "Saved. The follow-up left the open list; `uv run diagnoser rebuild` records it in the cache."),
     "mapped": ("ok", "Saved to the map. Run `uv run diagnoser rebuild` to fill the codes into the cache."),
+    "mapped_warn": ("warn", "Saved to the map, but some of its rows won't convert under that code: they get no standard value and stay "
+                    "out of the trend charts. The map below says which. Run `uv run diagnoser rebuild` to fill the codes into the cache."),
     "rejected": ("ok", "Proposal rejected. Nothing in the map changed."),
     "wearable_assigned": ("ok", "Saved. The next `uv run diagnoser import` imports the file with the mapping you picked."),
     "wearable_cleared": ("ok", "Pick cleared. The file stays in inbox/ until you pick a mapping."),
@@ -1557,7 +1559,13 @@ def create_app(state: ServeState) -> FastAPI:
         try:
             if action == "confirm":
                 mappings.confirm(cfg.data_root, key, code, mappings.listed(_mappings_model(cfg)))
-                return RedirectResponse("/mappings?msg=mapped", status_code=303)
+                # A warning only: the entry is saved either way, and the page names the rows. A failure to read
+                # the cache here mustn't report the saved entry as not saved.
+                try:
+                    warned = bool(mappings.warnings(_mappings_model(cfg), key))
+                except (UserError, OSError, sqlite3.Error):
+                    warned = False
+                return RedirectResponse("/mappings?msg=mapped_warn#confirmed" if warned else "/mappings?msg=mapped", status_code=303)
             if action == "reject":
                 done = mappings.reject(cfg.data_root, key, cfg.machine_id)
                 return RedirectResponse(f"/mappings?msg={'rejected' if done else 'unchanged'}", status_code=303)
