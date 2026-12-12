@@ -825,13 +825,21 @@ def test_the_page_names_a_rejected_key(efx):
 
     _unverify(efx)
     state = ServeState(ctx=efx.ctx, port=54329, mode="real")
-    msg = setup_page.run_extract_action(state, efx.ctx.load(), _gemini(_Models(_api_error(401, "UNAUTHENTICATED"))))
-    assert "Stopped: key rejected" in msg and "set-gemini-key" in msg and "left waiting for the next run" in msg
-    assert "skipped" not in msg
-    msg = setup_page.run_extract_action(state, efx.ctx.load(), _gemini(_Models(_api_error(429, "RESOURCE_EXHAUSTED"))))
-    assert "Stopped: quota reached" in msg
-    msg = setup_page.run_extract_action(state, efx.ctx.load(), _gemini(_Models(_api_error(503, "UNAVAILABLE"))))
-    assert "Gemini unavailable, try later" in msg
+    cfg = efx.ctx.load()
+    # The PDF filter, so the page names only documents ready to send. With "all", every inventory entry runs in
+    # doc_id order, and a doc_id is a file hash: the fixtures' PDFs and zips differ from one session to the next
+    # (their creation times), so whether an unreadable or unassigned file sorts before the first PDF, and is
+    # skipped before the stop, changes with the session.
+    ready, _ = setup_page.select_extract_candidates(cfg, file_type="pdf")
+    assert len(ready) >= extract.GEMINI_ERRORS_IN_A_ROW
+    msg = setup_page.run_extract_action(state, cfg, _gemini(_Models(_api_error(401, "UNAUTHENTICATED"))), file_type="pdf")
+    assert "Stopped: key rejected" in msg and "set-gemini-key" in msg
+    assert msg.endswith(f" {len(ready)} file(s) left waiting for the next run.") and "skipped" not in msg
+    msg = setup_page.run_extract_action(state, cfg, _gemini(_Models(_api_error(429, "RESOURCE_EXHAUSTED"))), file_type="pdf")
+    assert "Stopped: quota reached" in msg and "skipped" not in msg
+    msg = setup_page.run_extract_action(state, cfg, _gemini(_Models(_api_error(503, "UNAVAILABLE"))), file_type="pdf")
+    assert "Stopped: Gemini unavailable, try later" in msg and "3 file(s) skipped" in msg
+    assert msg.endswith(f" {len(ready) - 3} file(s) left waiting for the next run.")
 
 
 def test_a_cancel_while_gemini_is_retried_stops_the_run_with_nothing_skipped(efx):
