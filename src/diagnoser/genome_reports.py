@@ -21,7 +21,8 @@ documented, and the JSON files, which repeat the TSVs' rows, are left for later.
   them under `genome_findings` (`findings`), at most `LISTED` rows per report and per variant bucket in file order,
   each with a `ref` that a differential can cite: `<table>/<line>`, or `genome_variants/<bucket>:<line>`, the line
   being the row's record number in its file. Text passes `agent_text`, the scrubber with one more step: a listed
-  name joined to other words by underscores would otherwise get past it.
+  name part under four letters joined to other words by underscores would otherwise get past it (the scrubber
+  leaves such a part alone, so a test name like "ANA_IFA" stays).
 
 Output is counts only.
 """
@@ -270,7 +271,8 @@ def load(conn: sqlite3.Connection, root: Path, ids: dict[str, int]) -> dict[str,
 
 
 def agent_text(scrub, v):
-    """`v` through the scrubber, with its underscores read as spaces when a listed name hides behind them ("x_Name_y")."""
+    """`v` through the scrubber, with its underscores read as spaces when a short listed name hides behind them ("x_Ana_y");
+    a longer one, or a whole name, the scrubber masks itself (`scrub.edges`)."""
     if not isinstance(v, str):
         return v
     out = scrub(v)

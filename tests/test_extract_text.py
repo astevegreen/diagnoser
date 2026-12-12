@@ -299,3 +299,26 @@ def test_crlf_and_decomposed_text_keep_the_inventorys_line_numbers(fx):
 def test_a_text_documents_page_image_is_refused(note):
     with pytest.raises(UserError, match="lines, not pages"):
         review.page_png(note.fx.cfg, note.doc_id, 1)
+
+
+@pytest.mark.parametrize("line", ["CRP < 0.5 mg/L (0.0-1.0)", "CRP <0.5 mg/L (0.0-1.0)"])
+def test_a_dropped_comparator_is_caught_and_a_kept_one_passes(line):
+    def kinds(value):
+        found, _ = textdoc.check_text({"lab_results": [{"line": 1, "analyte": "CRP", "value": value}]}, [line])
+        return [c.kind for c in found]
+
+    assert kinds("<0.5") == [] and kinds("< 0.5") == []
+    assert kinds("0.5") == ["value_not_next_to_name"]
+
+
+@pytest.mark.parametrize(
+    ("analyte", "printed", "read"),
+    [("Zindle PCR", "Not Detected", "Detected"), ("Zindle Ab", "Non Reactive", "Reactive"), ("Zindle Ab", "None Seen", "Seen")],
+)
+def test_a_qualitative_result_read_without_its_negator_is_caught_in_text(analyte, printed, read):
+    def kinds(value):
+        found, _ = textdoc.check_text({"lab_results": [{"line": 1, "analyte": analyte, "value": value}]}, [f"{analyte}: {printed}"])
+        return [c.kind for c in found]
+
+    assert kinds(printed) == []
+    assert kinds(read) == ["value_not_next_to_name"]
