@@ -83,7 +83,7 @@ def _day(c: dict) -> str:
 def window(issue: dict, checkins: list[dict], history: list[dict], today: str) -> tuple[str, str]:
     """The chart's first and last day (YYYY-MM-DD)."""
     seen = [_day(c) for c in checkins if _is_day(_day(c))]
-    changes = [(h["change"], h["ts"][:10]) for h in history if _is_day(h["ts"][:10])]
+    changes = [(h["change"], _when(h["ts"])) for h in history if _is_day(_when(h["ts"]))]
     starts = seen + [d for change, d in changes if change == "reported"]
     if issue["onset"] and (shape := onset_shape(issue["onset"])):
         starts.append(regimen.bounds(issue["onset"], shape)[0])
@@ -133,7 +133,7 @@ def model(book: Book, conn: sqlite3.Connection | None, profile: str, issue_id: s
 
 
 def _severity_hover(c: dict) -> str:
-    text = f"severity {c['severity_0_10']:g} of 10" if c["severity_0_10"] is not None else "check-in without a severity"
+    text = f"{_clock(c['ts'])}severity {c['severity_0_10']:g} of 10" if c["severity_0_10"] is not None else "check-in without a severity"
     return text + (f"<br>stiffness {c['stiffness_min']:g} min" if c["stiffness_min"] is not None else "")
 
 
@@ -144,7 +144,7 @@ def _said(a: dict) -> str:
 
 def _answers_hover(save: dict) -> str:
     n = len(save["answers"])
-    return f"{n} history answer{'' if n == 1 else 's'}<br>" + "<br>".join(_said(a) for a in save["answers"])
+    return f"{_clock(save['ts'])}{n} history answer{'' if n == 1 else 's'}<br>" + "<br>".join(_said(a) for a in save["answers"])
 
 
 _ZONE: tzinfo | None = None  # None is this machine's own zone, as `serve/dashboard.py` and `backup.py` use it; tests set one
@@ -171,6 +171,23 @@ def _at(c: dict) -> str:
     return _day(c)
 
 
+def _clock(ts: str) -> str:
+    """The local time of day of an event time as `HH:MM · `, or nothing when it has none (or isn't readable)."""
+    try:
+        parsed = datetime.fromisoformat(str(ts).replace("Z", "+00:00"))
+    except ValueError:
+        return ""
+    return f"{parsed.astimezone(_ZONE):%H:%M} · " if parsed.tzinfo is not None and "T" in str(ts) else ""
+
+
+def _by_day(points: list[tuple[str, str]]) -> list[tuple[str, str]]:
+    """One point per day, in day order, its hover holding every hover of that day in the order given."""
+    days: dict[str, list[str]] = {}
+    for day, hover in points:
+        days.setdefault(day, []).append(hover)
+    return [(day, "<br><br>".join(days[day])) for day in sorted(days)]
+
+
 def chart_html(m: dict, theme: str = "") -> str:
     """A standalone page with one Plotly figure; the route gives it the policy `trends.chart_csp` computes.
     `theme` is the Appearance pick (`trends.chart_css`)."""
@@ -182,8 +199,8 @@ def chart_html(m: dict, theme: str = "") -> str:
     records = [
         (LAB_ROW, "circle", [(r["day"], f"{r['n']} result{'' if r['n'] == 1 else 's'} · {r['doc_id']}") for r in m["labs"]]),
         (IMAGING_ROW, "square", [(r["day"], trends.plain(" ".join(x for x in (r["modality"], r["region"]) if x)) + f" · {r['doc_id']}") for r in m["imaging"]]),
-        (CHECKIN_ROW, "circle-open", [(_at(c), _severity_hover(c)) for c in unrated]),
-        (HISTORY_ROW, "diamond", [(_when(s["ts"]), _answers_hover(s)) for s in m["answers"]]),
+        (CHECKIN_ROW, "circle-open", _by_day([(_at(c), _severity_hover(c)) for c in unrated])),
+        (HISTORY_ROW, "diamond", _by_day([(_when(s["ts"]), _answers_hover(s)) for s in m["answers"]])),
     ]
     records = [r for r in records if r[2]]
     meds = len({p["name_entered"] for p in m["periods"]})

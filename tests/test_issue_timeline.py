@@ -229,6 +229,23 @@ def test_an_evening_in_new_york_keeps_its_day_for_check_ins_and_saves(tfx, monke
     assert issue_timeline._when("2026-03-02T01:30:00Z") == "2026-03-01"  # an answers save at the same moment
     assert issue_timeline._when("2026-03-02T06:00:00Z") == "2026-03-02"
     assert issue_timeline._when("2026-03-02") == "2026-03-02"
+    # an evening close stays on its local day in the window
+    history = [{"change": "closed", "ts": "2026-03-02T01:30:00Z"}]
+    issue = {"onset": None, "status": "closed"}
+    assert issue_timeline.window(issue, [afternoon], history, "2026-06-01")[1] == "2026-03-01"
+
+
+def test_saves_and_unrated_check_ins_of_one_day_share_one_point_with_every_hover_and_the_time(tfx, monkeypatch):
+    monkeypatch.setattr(issue_timeline, "_ZONE", ZoneInfo("America/New_York"))
+    assert issue_timeline._clock("2026-03-02T01:30:00Z") == "20:30 · " and issue_timeline._clock("2026-03-02") == ""
+    points = issue_timeline._by_day([("2026-03-02", "b"), ("2026-03-01", "a1"), ("2026-03-01", "a2")])
+    assert points == [("2026-03-01", "a1<br><br>a2"), ("2026-03-02", "b")]
+    m = _model(tfx)
+    save = {"ts": "2026-03-02T01:30:00Z", "answers": m["answers"][0]["answers"][:1]}
+    later = {"ts": "2026-03-02T03:00:00Z", "answers": m["answers"][0]["answers"][1:2]}
+    m["answers"] = [save, later]
+    html = issue_timeline.chart_html(m)
+    assert "20:30" in html and "22:00" in html and html.count("1 history answer") == 2  # one point, both hovers
 
 
 # ---- history answers ----------------------------------------------------------------------
