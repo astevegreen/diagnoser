@@ -175,7 +175,7 @@ These are guardrails against accidents, not a security boundary.
 
    `uv run diagnoser shortcut` puts an icon for this on the desktop.
 
-4. Transcribe **one** document first, by the `doc_id` the Inventory page shows. This is the step that sends pages to Google and costs money:
+4. Transcribe **one** document first, by the `doc_id` the Inventory page shows. This is the step that sends pages to Google and costs money. Run `uv run diagnoser extract --probe` before it: it sends one synthetic page and says whether Gemini accepts your key and model, and how many tokens it used.
 
    ```powershell
    uv run diagnoser extract <doc_id>
@@ -225,6 +225,14 @@ Make a key pair, and put the secret half in a password manager: without it no ba
 
 ```powershell
 uv run diagnoser backup --new-key
+```
+
+The secret is shown once. Save it in the password manager, then paste it back at the hidden prompt. Diagnoser saves the key only when what you paste matches; a mismatch or a closed terminal saves nothing, and you run the command again for a new key.
+
+If a key is already saved, the command stops and says so, because a second key doesn't replace the first: any one of the secrets then opens every backup, and backups made earlier still need their own secret. To add another on purpose:
+
+```powershell
+uv run diagnoser backup --new-key --add-key
 ```
 
 ```powershell

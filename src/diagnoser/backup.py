@@ -15,7 +15,9 @@
   pipe into the age encryptor, so no plaintext copy touches a disk and memory
   stays small however large the raw roots grow.
 - `--new-key` makes an age key pair in the owner's own terminal: the secret
-  key is shown once, for the password manager, and only the public key is saved.
+  key is shown once, for the password manager, and only the public key is saved,
+  and only after the owner pastes the secret back at a hidden prompt (a mismatch or end of input
+  saves nothing). A second key is added only with `--add-key`.
 """
 
 from __future__ import annotations
@@ -140,22 +142,50 @@ def import_inbox(ctx: Context, cfg: MachineConfig, say=_quiet, stopped: list[str
         ) from None
 
 
-def new_key(ctx: Context, stdin=None) -> str:
+def new_key(ctx: Context, stdin=None, say=print, prompt=None, add: bool = False) -> str:
+    """Make a key pair; save its public half only after the owner pastes the secret back.
+
+    The secret is shown once through `say`; the owner stores it, then pastes it at a hidden prompt.
+    A mismatch, an empty answer or end of input saves nothing. When a key is already saved, a
+    second one is added only with `add=True`, since any one secret then opens every backup.
+    """
+    import getpass
+
     import pyrage
 
     stdin = sys.stdin if stdin is None else stdin
+    prompt = getpass.getpass if prompt is None else prompt
     if stdin is None or not stdin.isatty():
         raise UserError("Run `uv run diagnoser backup --new-key` in your own terminal; the secret key is shown only there.")
     cfg = ctx.require()
+    have = len(cfg.backup_recipients)
+    if have and not add:
+        raise UserError(
+            f"A backup key is already saved ({have} so far). Another one is added next to it, not instead of it: "
+            "any one of the secret keys then opens every backup, and the old backups still need the old secret. "
+            "To add one anyway, run `uv run diagnoser backup --new-key --add-key`. Nothing was saved."
+        )
     ident = pyrage.x25519.Identity.generate()
-    cfg.backup_recipients.append(str(ident.to_public()))
-    ctx.save(cfg)
-    return (
-        "New backup key. Save this secret key in your password manager now; it is shown only once\n"
+    secret = str(ident)
+    say(
+        (f"This is backup key {have + 1}; the {'first still opens' if have == 1 else 'earlier ones still open'} backups.\n\n" if have else "")
+        + "New backup key. Save this secret key in your password manager now; it is shown only once\n"
         "and Diagnoser keeps only the public half:\n\n"
-        f"    {ident}\n\n"
+        f"    {secret}\n\n"
         "Without it, the backups can't be decrypted."
     )
+    try:
+        again = prompt("Paste the secret key back from your password manager to confirm (hidden): ")
+    except (EOFError, KeyboardInterrupt):
+        raise UserError("No answer, so the key was not saved. Run `--new-key` again for a new one.") from None
+    if again.strip() != secret:
+        raise UserError(
+            "What you pasted is not the secret key shown above, so the key was not saved. "
+            "Run `--new-key` again for a new one, and copy the secret from your password manager this time."
+        )
+    cfg.backup_recipients.append(str(ident.to_public()))
+    ctx.save(cfg)
+    return f"Saved. The pasted secret matched; backup key {have + 1} is now in use."
 
 
 def _members(cfg: MachineConfig) -> list[tuple[str, Path]]:

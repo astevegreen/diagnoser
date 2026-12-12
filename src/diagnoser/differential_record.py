@@ -31,7 +31,10 @@ the place (a position or an id), never a value:
   active exclusion (see `match`): by code (ICD-10, RxCUI), by name (the label,
   the allergen), then by likeness. A match needs a `reopens` entry for that
   exclusion and "for" evidence dated after the day it was stated, up to `as_of`;
-  evidence with no date (a label, a signal, a paper) doesn't count. A fuzzy match is never
+  evidence with no date (a label, a signal, a paper) doesn't count. Both sides are
+  local days: the ruling's stamp read in the machine's zone, and a check-in by the
+  day it is about (`local_date`, owner, 8 Dec 2026), so a back-dated check-in about
+  a day before the ruling doesn't reopen it. A fuzzy match is never
   refused or dropped: it is kept in the run as `may_match`, with the reason,
   and the page shows it.
 - **No identifier** known to the scrubber is in the output.
@@ -53,7 +56,7 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 from diagnoser import differentials as dx
-from diagnoser import evidence, genome_reports, issues, labels, literature, regimen
+from diagnoser import dates, evidence, genome_reports, issues, labels, literature, regimen
 from diagnoser.agent_scrub import for_agents
 from diagnoser.errors import UserError
 from diagnoser.layout import DOC_ID
@@ -232,15 +235,19 @@ def _document(conn: sqlite3.Connection, profile_id: int, doc_id: str, e: dict, a
 
 
 def evidence_date(table: str | None, row: dict | None) -> str | None:
-    """The earliest day the cited row can be from; None when it has no date (a label, a signal, a paper)."""
+    """The earliest day the cited row can be from; None when it has no date (a label, a signal, a paper).
+
+    A check-in is from the day it is about, its `local_date` (which may be back-dated; owner, 8 Dec 2026),
+    else the local day of its `ts`."""
     if row is None:
         return None
     if table in ("garmin_weekly", "biometrics_daily"):
         return date.fromisocalendar(int(row["iso_week"][:4]), int(row["iso_week"][6:]), 1).isoformat()
     if table == "regimen_periods":
         return regimen.bounds(row.get("start_date"), row["start_precision"])[0]
+    checkin = row.get("local_date") or (dates.local_day(row["ts"]) if row.get("ts") else None)
     raw = {"lab_results": row.get("collected_at"), "imaging_studies": row.get("doc_date"), "documents": row.get("doc_date"),
-           "issue_checkins": row.get("ts"), "issue_answers": row.get("answered_at")}.get(table)
+           "issue_checkins": checkin, "issue_answers": row.get("answered_at")}.get(table)
     shape = issues.onset_shape(str(raw)[:10]) if raw else None
     return regimen.bounds(str(raw)[:10], shape)[0] if shape else None
 
@@ -330,9 +337,10 @@ def check_exclusions(h: dict, stored: list[dict], rows: list[dict | None], bundl
         got = match(h, x, drugs)
         if got is None and x["excl_id"] not in claimed:
             continue
+        ruled = dates.local_day(x["stated_at"])  # the event's UTC stamp, as the day it was on here
         newer = [
             f"{e['ref_table']}/{e['ref_id']}" for e, r in zip(stored, rows)
-            if e["direction"] == "for" and x["stated_at"][:10] < (evidence_date(e["ref_table"], r) or "") <= bundle["as_of"]
+            if e["direction"] == "for" and ruled < (evidence_date(e["ref_table"], r) or "") <= bundle["as_of"]
         ]
         shown = {"excl_id": x["excl_id"], "label": x["match_label"], "reason": x["reason"], "stated_at": x["stated_at"],
                  "profile_wide": x["profile_wide"], "how": got[1] if got else "stated"}
@@ -448,7 +456,7 @@ def record(cache_db: Path, root: Path, issue_id: str, output: dict, profile: str
     try:
         pid, token = evidence.find_issue(conn, issue_id, profile)
         evidence.check_current(conn, root, pid, token)
-        evidence.check_gates(root, token, issue_id, now.astimezone().date().isoformat())
+        evidence.check_gates(root, token, issue_id, now.astimezone(dates.LOCAL_ZONE).date().isoformat())
         run = make_run(conn, root, pid, token, issue_id, output, now)
     finally:
         conn.close()
@@ -460,7 +468,7 @@ def make_run(conn: sqlite3.Connection, root: Path, profile_id: int, profile: str
     """The run for this output, checked against the records as of `now`. No gate runs here: `record` runs them
     first, and `serve --fixtures` builds its demo run with this on a fixed day (fixtures_differential.py)."""
     now = now.replace(microsecond=0)
-    today = now.astimezone().date().isoformat()
+    today = now.astimezone(dates.LOCAL_ZONE).date().isoformat()
     bundle = evidence.build(conn, root, profile_id, profile, issue_id, _as_of(output, today))
     if output.get("context_hash") != bundle["context_hash"]:
         raise _refuse("`context_hash` isn't the records' as they are now; run `context` again and work from that")

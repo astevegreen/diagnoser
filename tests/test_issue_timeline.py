@@ -2,11 +2,13 @@
 
 import re
 import sqlite3
+from datetime import timezone
+from zoneinfo import ZoneInfo
 
 import pytest
 from fastapi.testclient import TestClient
 
-from diagnoser import events, issue_timeline, issues, trends
+from diagnoser import dates, events, issue_timeline, issues, trends
 from diagnoser.fixtures_tracking import ASK, IMAGING_DOC, ISSUE, SPOUSE_ISSUE, write_demo_tracking
 from diagnoser.rebuild import run_rebuild
 from diagnoser.serve.app import CSP, SCRIPT_CSP, ServeState, create_app
@@ -15,6 +17,12 @@ PORT = 8772
 ORIGIN = f"http://127.0.0.1:{PORT}"
 TODAY = "2026-12-02"
 URL = f"/trends/pa/issue/{ISSUE}.html"
+
+
+@pytest.fixture(autouse=True)
+def _utc_zone(monkeypatch):
+    """The machine's zone is fixed, so no test depends on where it runs."""
+    monkeypatch.setattr(dates, "LOCAL_ZONE", timezone.utc)
 
 
 def _client(fx):
@@ -210,6 +218,34 @@ def test_timeline_uses_local_date_when_different_from_utc(tfx):
     assert issue_timeline._at(c) == "2026-03-01"
     first, last = issue_timeline.window({"onset": None, "status": "active"}, [c], [], "2026-03-02")
     assert (first, last) == ("2025-03-01", "2026-03-02")
+
+
+def test_an_evening_in_new_york_keeps_its_day_for_check_ins_and_saves(tfx, monkeypatch):
+    monkeypatch.setattr(dates, "LOCAL_ZONE", ZoneInfo("America/New_York"))
+    base = {"profile": "pa", "issue_id": ISSUE, "stiffness_min": None}
+    afternoon = base | {"ts": "2026-03-01T19:00:00Z", "local_date": "2026-03-01", "severity_0_10": 4}  # 14:00 local
+    evening = base | {"ts": "2026-03-02T01:30:00Z", "local_date": "2026-03-01", "severity_0_10": 6}  # 20:30 local
+    assert issue_timeline._at(afternoon) == issue_timeline._at(evening) == "2026-03-01"
+    assert issue_timeline._when("2026-03-02T01:30:00Z") == "2026-03-01"  # an answers save at the same moment
+    assert issue_timeline._when("2026-03-02T06:00:00Z") == "2026-03-02"
+    assert issue_timeline._when("2026-03-02") == "2026-03-02"
+    # an evening close stays on its local day in the window
+    history = [{"change": "closed", "ts": "2026-03-02T01:30:00Z"}]
+    issue = {"onset": None, "status": "closed"}
+    assert issue_timeline.window(issue, [afternoon], history, "2026-06-01")[1] == "2026-03-01"
+
+
+def test_saves_and_unrated_check_ins_of_one_day_share_one_point_with_every_hover_and_the_time(tfx, monkeypatch):
+    monkeypatch.setattr(dates, "LOCAL_ZONE", ZoneInfo("America/New_York"))
+    assert issue_timeline._clock("2026-03-02T01:30:00Z") == "20:30 · " and issue_timeline._clock("2026-03-02") == ""
+    points = issue_timeline._by_day([("2026-03-02", "b"), ("2026-03-01", "a1"), ("2026-03-01", "a2")])
+    assert points == [("2026-03-01", "a1<br><br>a2"), ("2026-03-02", "b")]
+    m = _model(tfx)
+    save = {"ts": "2026-03-02T01:30:00Z", "answers": m["answers"][0]["answers"][:1]}
+    later = {"ts": "2026-03-02T03:00:00Z", "answers": m["answers"][0]["answers"][1:2]}
+    m["answers"] = [save, later]
+    html = issue_timeline.chart_html(m)
+    assert "20:30" in html and "22:00" in html and html.count("1 history answer") == 2  # one point, both hovers
 
 
 # ---- history answers ----------------------------------------------------------------------
