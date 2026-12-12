@@ -23,7 +23,7 @@ Diagnoser turns the owner's and the spouse's medical records into a pseudonymize
 - **Owner-only actions** (confirming lists, the settings gate, red flags, mappings) live on the page or the Form, never in the CLI.
 
 ## Git
-- The remote is a private GitHub repo, `astevegreen/diagnoser`: code only, never data.
+- The remote is a private GitHub repo (`origin`; `gh` finds it from there): code only, never data.
 - One branch per change from `origin/main`, `<type>/<slug>` (`feat` `fix` `chore` `docs` `test` `refactor`), in its own worktree; the main checkout may hold someone else's work. Conventional Commits, as in `git log`.
 - Land every change as a pull request into `main`, squash-merged once CI's `test` check is green.
 - After a merge, leave your worktree and branch; the daily cleanup removes merged ones.
