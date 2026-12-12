@@ -44,6 +44,48 @@ def _make_client(fx, mode: str = "real"):
     return state, client
 
 
+def set_birth_dates(root, *tokens):
+    """Give each profile a synthetic birth_date line after its header in profiles.toml."""
+    path = root / "private" / "profiles.toml"
+    text = path.read_text(encoding="utf-8")
+    for tok in tokens:
+        text = text.replace(f"[profiles.{tok}]\n", f"[profiles.{tok}]\nbirth_date = 1979-04-17\n", 1)
+    path.write_text(text, encoding="utf-8")
+
+
+def test_profile_step_is_not_done_while_a_birth_date_is_blank(fx, fake_keyring):
+    root = fx.data_root
+    state, client = _make_client(fx, mode="real")
+    by_id = lambda s: {step.id: step for step in s.steps}
+
+    s0 = setup_page.build_checklist(state, fx.ctx.load())
+    assert not by_id(s0)["profiles"].done
+    assert "pa" in by_id(s0)["profiles"].status_text and "pb" in by_id(s0)["profiles"].status_text
+    assert "hidden from AI tools" in by_id(s0)["profiles"].status_text
+
+    set_birth_dates(root, "pa")
+    s1 = setup_page.build_checklist(state, fx.ctx.load())
+    assert not by_id(s1)["profiles"].done
+    assert "pb" in by_id(s1)["profiles"].status_text and "pa" not in by_id(s1)["profiles"].status_text
+
+    set_birth_dates(root, "pb")
+    s2 = setup_page.build_checklist(state, fx.ctx.load())
+    assert by_id(s2)["profiles"].done
+
+
+def test_profile_badge_is_to_check_until_every_birth_date_is_set(fx, fake_keyring):
+    root = fx.data_root
+    # Identities come first, so the profile step is not the next one and shows "To check".
+    (root / "private" / "identities.json").write_text(
+        json.dumps({"version": 1, "profiles": {"pa": {"names": []}, "pb": {"names": []}}}), encoding="utf-8"
+    )
+    _, client = _make_client(fx, mode="real")
+    scoped = lambda html: html.split('id="profiles"', 1)[1].split("</summary>", 1)[0]
+    assert "To check" in scoped(client.get("/setup").text)
+    set_birth_dates(root, "pa", "pb")
+    assert "To check" not in scoped(client.get("/setup").text)
+
+
 def test_setup_page_renders_and_home_banner_shows_progress(fx, fake_keyring):
     # Clear identities so step 1 is incomplete
     id_path = fx.data_root / "private" / "identities.json"
@@ -75,6 +117,8 @@ def test_checklist_progression_from_incomplete_to_complete(fx, fake_keyring):
         json.dumps({"version": 1, "profiles": {"pa": {"names": []}, "pb": {"names": []}}}),
         encoding="utf-8",
     )
+    # Every profile has a birth date, so the profile step can be done.
+    set_birth_dates(root, "pa", "pb")
     # 2. Empty inventory
     (root / "private" / "inventory.json").write_text(
         json.dumps({"version": 2, "documents": {}}),
@@ -96,7 +140,7 @@ def test_checklist_progression_from_incomplete_to_complete(fx, fake_keyring):
 
     assert not by_id(s0)["identities"].done
     assert s0.next_step is not None and s0.next_step.id == "identities"
-    assert by_id(s0)["profiles"].done  # fixtures profiles already have display_name + 1 garmin
+    assert by_id(s0)["profiles"].done  # display names, 1 garmin and a birth date each
     assert not by_id(s0)["gemini_key"].done
     assert not by_id(s0)["agent_settings"].done
     assert not by_id(s0)["inventory"].done
