@@ -448,7 +448,7 @@ def _archive_or_report(rep: ImportReport, name: str, path: Path, root: Path, pro
     try:
         _archive(path, root, profile, sha, today)
     except OSError:
-        rep.problems.append(f"{name}: could not be moved out of inbox/; left there for the next run")
+        rep.problems.append(f"{name}: imported, but could not be moved out of inbox/; left there for the next run")
 
 
 def run_import(root: Path, machine: str, today: str | None = None, zones: dict[str, tzinfo | None] | None = None) -> ImportReport:

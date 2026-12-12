@@ -382,13 +382,18 @@ def run_imports(ctx: Context, cfg, out) -> str | None:
     return run_imports_checked(ctx, cfg, out)[0]
 
 
-def run_imports_checked(ctx: Context, cfg, out) -> tuple[str | None, bool]:
+def run_imports_checked(ctx: Context, cfg, out) -> tuple[str | None, list[str]]:
     """Prints counts only; the problems go to an import log, whose name is returned (None when there were none).
 
-    One importer stopping does not stop the rest: it is printed and logged, and the second value is True.
+    One importer stopping does not stop the rest: it is printed and logged, and the second value lists the
+    exception classes that stopped (empty when none did).
     """
     run = run_all_imports(cfg)
-    if run.refused is not None:  # a deliberate refusal still refuses the command (and the backup), once the rest has run
+    if run.refused is not None:
+        # A deliberate refusal still refuses the command (and the backup) once the rest has run, but what the
+        # others found (quarantined phone responses, files left behind) is logged first. No counts are printed.
+        if run.problems() or run.failed:
+            _write_log(ctx, "import", "\n".join(run.problems() + run.failure_notes()))
         raise run.refused
     by_key = {s.key: s for s in importers()}
     for key in IMPORT_OUTPUT_ORDER:
@@ -402,8 +407,8 @@ def run_imports_checked(ctx: Context, cfg, out) -> tuple[str | None, bool]:
         log = _write_log(ctx, "import", "\n".join(problems))
         out(f"Files left in inbox/, and why (and phone responses quarantined or queued): .local/logs/{log}. "
             "Queued responses are also on the Phone queue page; quarantined ones are only in imports/phone/quarantine/.")
-        return log, bool(run.failed)
-    return None, False
+        return log, sorted(set(run.failed.values()))
+    return None, []
 
 
 def cmd_import(ctx: Context, args, out: _Out) -> int:

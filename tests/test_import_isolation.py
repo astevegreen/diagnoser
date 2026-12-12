@@ -2,6 +2,8 @@
 
 import shutil
 
+import pytest
+
 from test_live_progress_and_extract_controls import _make_client
 
 from diagnoser import backup, cli, fhir, garmin, genome, phone, setup_page, wearables
@@ -79,3 +81,59 @@ def test_backup_goes_on_when_an_importer_fails(fx, monkeypatch):
     monkeypatch.setattr(garmin, "run_import", lambda *a, **k: (_ for _ in ()).throw(OSError("x")))
     log = backup.import_inbox(fx.ctx, fx.ctx.load())
     assert log
+
+
+def _args(refs=False):
+    import argparse
+
+    return argparse.Namespace(refs=refs)
+
+
+def test_cmd_import_exits_1_when_an_importer_stopped_and_0_otherwise(fx, monkeypatch):
+    said: list[str] = []
+    assert cli.cmd_import(fx.ctx, _args(), lambda t="", err=False: said.append(t)) == 0
+    monkeypatch.setattr(garmin, "run_import", lambda *a, **k: (_ for _ in ()).throw(OSError("x")))
+    assert cli.cmd_import(fx.ctx, _args(), lambda t="", err=False: said.append(t)) == 1
+
+
+def test_a_refusal_runs_the_rest_writes_the_log_and_prints_no_counts(fx, monkeypatch):
+    from diagnoser.errors import UserError
+
+    calls: list[str] = []
+    _record(monkeypatch, calls)
+    fx.ctx.logs_dir.mkdir(parents=True, exist_ok=True)
+    before = set(fx.ctx.logs_dir.iterdir())
+
+    def refuse(*a, **k):
+        raise UserError("the list can't be used")
+
+    monkeypatch.setattr(fhir, "run_import", refuse)
+    monkeypatch.setattr(garmin, "run_import", lambda *a, **k: (_ for _ in ()).throw(OSError("x")))
+    said: list[str] = []
+    with pytest.raises(UserError, match="the list can't be used"):
+        cli.run_imports_checked(fx.ctx, fx.ctx.load(), lambda t="", err=False: said.append(t))
+    assert "phone" in calls and "genome" in calls
+    assert said == []
+    (log,) = set(fx.ctx.logs_dir.iterdir()) - before
+    assert "importer stopped (OSError)" in log.read_text(encoding="utf-8")
+
+    state, _ = _make_client(fx, mode="real")
+    with pytest.raises(UserError):
+        setup_page.run_import_action(state, fx.ctx.load())
+    assert len(set(fx.ctx.logs_dir.iterdir()) - before) == 2
+
+
+def test_the_backup_finishes_and_says_so_when_an_importer_stopped(fx, monkeypatch, tmp_path):
+    stopped: list[str] = []
+    monkeypatch.setattr(garmin, "run_import", lambda *a, **k: (_ for _ in ()).throw(OSError("x")))
+    assert backup.import_inbox(fx.ctx, fx.ctx.load(), stopped=stopped)
+    assert stopped == ["OSError"]
+
+
+def test_a_bundle_imported_but_not_moved_says_so(fx, monkeypatch):
+    shutil.copyfile(fx.files["fhir_bundle"], fx.data_root / "inbox" / "bundle.json")
+    monkeypatch.setattr(shutil, "move", lambda *a, **k: (_ for _ in ()).throw(PermissionError("C:/private/x")))
+    rep = fhir.run_import(fx.data_root, fx.ctx.load().machine_id)
+    assert rep.imported == 1
+    assert rep.problems and "imported, but could not be moved" in rep.problems[0]
+    assert "private" not in rep.problems[0]

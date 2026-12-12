@@ -345,7 +345,7 @@ def test_a_folder_that_cant_be_read_refuses(keyed, tmp_path, monkeypatch, where)
         return real(path)
 
     monkeypatch.setattr(os, "scandir", scandir)
-    monkeypatch.setattr(backup, "import_inbox", lambda ctx, cfg, say: None)
+    monkeypatch.setattr(backup, "import_inbox", lambda ctx, cfg, say, stopped=None: None)
     # The allowed-names check would stop the data folder first; the walk itself must refuse too.
     monkeypatch.setattr(backup, "check_layout", lambda root: LayoutReport())
     message = _refused(fx, cfg, tmp_path, "raw root pa1 couldn't be read" if where == "raw" else "exports/ couldn't be read")

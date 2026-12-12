@@ -1565,12 +1565,12 @@ def run_import_action(state: Any, cfg: MachineConfig, *, on_progress=None, cance
             raise TaskCancelled(f"Import cancelled after {done_steps} of {len(cli.importers())} step(s).")
 
     run = cli.run_all_imports(cfg, on_step=on_progress, check_cancel=_check_cancel)
-    if run.refused is not None:  # a refusal with the project's own message, as before
-        raise run.refused
     notes = run.failure_notes()
     problems = run.problems() + notes
     if problems:
         _write_action_log(state.ctx.logs_dir, "import", "\n".join(problems))
+    if run.refused is not None:  # a refusal with the project's own message, as before, after the log is written
+        raise run.refused
 
     steps = {s.key: s for s in cli.importers()}
     counts = [f"{run.reports[k].imported} {steps[k].label}" for k in steps if k in run.reports]
@@ -1578,7 +1578,7 @@ def run_import_action(state: Any, cfg: MachineConfig, *, on_progress=None, cance
     hints: list[str] = []
     for key, what in (
         ("garmin", "Garmin export(s) could not be imported (check Garmin owner under Profile settings)"),
-        ("fhir", "FHIR bundle(s) could not be imported (check Inventory or your inbox)"),
+        ("fhir", "FHIR bundle(s) were not imported or were left in your inbox (check Inventory or your inbox)"),
         ("wearables", "wearable file(s) were left in your inbox (see the Source map page)"),
         ("phone", "phone check-in(s) need attention on Phone queue"),
     ):
