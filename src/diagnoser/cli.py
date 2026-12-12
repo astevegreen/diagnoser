@@ -135,17 +135,22 @@ def _real_data_gate(ctx: Context, what: str, out: _Out):
 
 def cmd_rebuild(ctx: Context, args, out: _Out) -> int:
     from diagnoser import differentials, followups, issues, normalize, regimen, regimen_propose, set_ranges
-    from diagnoser.rebuild import run_rebuild
+    from diagnoser.rebuild import interrupted_lines, run_rebuild
 
     cfg = _real_data_gate(ctx, "rebuild", out)
     counts, removed = run_rebuild(ctx, cfg)
     extra = f" Removed {removed} interrupted write(s)." if removed else ""
-    records = sum(n for k, n in counts.items() if k not in ("profiles", "documents", "events", "decisions_untraced", *normalize.COUNTS, *followups.COUNTS, *regimen.COUNTS, *regimen_propose.COUNTS, *issues.COUNTS, *differentials.COUNTS,
+    records = sum(n for k, n in counts.items() if k not in ("profiles", "documents", "events", "events_interrupted", "decisions_untraced", *normalize.COUNTS, *followups.COUNTS, *regimen.COUNTS, *regimen_propose.COUNTS, *issues.COUNTS, *differentials.COUNTS,
                                                             *set_ranges.COUNTS))
     out(
         f"Rebuilt the cache: {counts['profiles']} profile(s), {counts['documents']} document(s), "
         f"{counts['events']} event(s), {records} record(s).{extra}"
     )
+    if counts.get("events_interrupted"):
+        where = interrupted_lines(cfg.data_root)
+        shown = "; ".join(where[:5]) + (f"; and {len(where) - 5} more" if len(where) > 5 else "")
+        out(f"  Skipped {counts['events_interrupted']} event line(s) that a write cut short (a crash or a full disk): {shown}. "
+            "The events after them are kept; you can delete those lines by hand.")
     out(f"  {normalize.summary(counts)}")
     skipped = f", {counts['regimen_events_skipped']} log event(s) skipped" if counts.get("regimen_events_skipped") else ""
     if counts.get("regimen_proposals"):

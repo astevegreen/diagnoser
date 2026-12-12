@@ -179,7 +179,7 @@ def test_an_event_line_that_isnt_an_object_is_refused_by_line(fx, line):
     with pytest.raises(UserError) as exc:
         run_rebuild(fx.ctx, fx.cfg)
     msg = str(exc.value)
-    assert "profile pa" in msg and "line 2" in msg and "JSON object" in msg and "Quillon" not in msg
+    assert "events/pa/2025-03/desktop-2025-03-15.jsonl" in msg and "line 2" in msg and "JSON object" in msg and "Quillon" not in msg
 
 
 # ---- Garmin (garmin.py) -------------------------------------------------------------

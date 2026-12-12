@@ -121,23 +121,43 @@ def _bad_shape(ev: dict) -> bool:
     return False
 
 
-def _read_events_file(item: tuple[str, Path]) -> tuple[str, list[dict]]:
+def _read_events_file(item: tuple[str, Path]) -> tuple[str, list[tuple[int, dict]], list[int]]:
+    """(rel, [(line number, event)], [line numbers an interrupted write left]). The errors name the file by its
+    data-root-relative path (profile token, month, machine and day), never the line's content."""
     rel, path = item
-    profile = rel.split("/")[0]
-    out: list[dict] = []
-    for seq, line in enumerate(events.lines(path.read_text(encoding="utf-8")), 1):
-        if not line.strip():
-            continue
-        try:
-            ev = json.loads(line)
-        except json.JSONDecodeError:
-            raise UserError(f"an events file for profile {profile} has a line that isn't JSON (line {seq})") from None
+    where = f"the events file events/{rel}"
+    out: list[tuple[int, dict]] = []
+    cut: list[int] = []
+    for seq, status, ev in events.scan(path.read_bytes()):
+        if status == events.INTERRUPTED:
+            cut.append(seq)  # skipped, not refused: the event an older append glued onto it is kept
+            if ev is None:
+                continue
+        elif status != events.OK:
+            raise UserError(f"{where} has a line that isn't {'UTF-8 text' if status == events.NOT_UTF8 else 'JSON'} (line {seq})")
         if not isinstance(ev, dict):
-            raise UserError(f"an events file for profile {profile} has a line that isn't a JSON object (line {seq})")
+            raise UserError(f"{where} has a line that isn't a JSON object (line {seq})")
         if _bad_shape(ev):
-            raise UserError(f"an events file for profile {profile} has a malformed event time or id (line {seq})")
+            raise UserError(f"{where} has a malformed event time or id (line {seq})")
         out.append((seq, ev))
-    return rel, out
+    return rel, out, cut
+
+
+def _event_files(root: Path) -> list[tuple[str, Path]]:
+    return [(rel, p) for rel, p in iter_files(root / "events") if rel.endswith(".jsonl") and rel.count("/") == 2]
+
+
+def interrupted_lines(root: Path) -> list[str]:
+    """Where rebuild skipped a write cut short: `events/<profile>/<month>/<file> line N`, relative to the data root.
+    Read again on demand, since `build`'s counts are numbers."""
+    found = []
+    for rel, path in sorted(_event_files(root)):
+        try:
+            _rel, _out, cut = _read_events_file((rel, path))
+        except (UserError, OSError):
+            continue  # rebuild itself reports these
+        found += [f"events/{rel} line {seq}" for seq in cut]
+    return found
 
 
 def build(conn: sqlite3.Connection, root: Path) -> dict[str, int]:
@@ -194,7 +214,7 @@ def build(conn: sqlite3.Connection, root: Path) -> dict[str, int]:
         f"INSERT INTO documents (doc_id, profile_id, {', '.join(DOC_COLUMNS)}) VALUES ({', '.join('?' * (len(DOC_COLUMNS) + 2))})",
         doc_rows,
     )
-    n_events = _load_events(conn, root, ids)  # first: the rows dropped on the page are events
+    n_events, n_cut = _load_events(conn, root, ids)  # first: the rows dropped on the page are events
     drops = rowdrop.from_cache(conn, records)
     n_records = dict.fromkeys(RECORD_COLUMNS, 0)
     for doc_id in sorted(records):
@@ -219,15 +239,17 @@ def build(conn: sqlite3.Connection, root: Path) -> dict[str, int]:
     runs = differentials.apply(conn, root, ids)  # the run files, then the page's rulings on them
     lost = {"decisions_untraced": untraced.count(conn, records, drops)}
     conn.commit()
-    return {"profiles": len(ids), "documents": len(docs), "events": n_events, **lost, **n_records, **labs, **closed, **meds, **refs, **queue,
+    return {"profiles": len(ids), "documents": len(docs), "events": n_events, "events_interrupted": n_cut, **lost, **n_records, **labs, **closed, **meds, **refs, **queue,
             **tracked, **runs, **picks, **ranges}
 
 
-def _load_events(conn: sqlite3.Connection, root: Path, ids: dict[str, int]) -> int:
-    event_files = [(rel, p) for rel, p in iter_files(root / "events") if rel.endswith(".jsonl") and rel.count("/") == 2]
+def _load_events(conn: sqlite3.Connection, root: Path, ids: dict[str, int]) -> tuple[int, int]:
+    """(events loaded, lines skipped as interrupted writes)."""
     rows = []
+    n_cut = 0
     with ThreadPoolExecutor(max_workers=8) as pool:
-        for rel, parsed in pool.map(_read_events_file, event_files):
+        for rel, parsed, cut in pool.map(_read_events_file, _event_files(root)):
+            n_cut += len(cut)
             profile, _month, name = rel.split("/")
             pid = ids.get(profile)
             if pid is None:
@@ -240,7 +262,7 @@ def _load_events(conn: sqlite3.Connection, root: Path, ids: dict[str, int]) -> i
             "INSERT INTO events (profile_id, machine, day, seq, event_id, ts, kind, payload) VALUES (?,?,?,?,?,?,?,?)",
             rows,
         )
-    return len(rows)
+    return len(rows), n_cut
 
 
 def run_rebuild(ctx: Context, cfg: MachineConfig) -> tuple[dict[str, int], int]:
