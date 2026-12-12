@@ -225,7 +225,7 @@ A live SQLite file in a synced folder risks torn writes and conflict copies. So 
 | Location | Holds | Written by | Agents |
 |---|---|---|---|
 | Raw roots: the owner's existing Drive folders. They are listed per profile in `private/profiles.toml` and mounted per machine in `.local/machine.toml`; they stay in place (owner, 6). | Originals, never moved or renamed | the owner, or the spouse uploading from their own devices | denied |
-| `<root>/private/` | `identities.json`; `profiles.toml` (token → display name, raw roots, verified emails allowed to log); `inventory.json` (`doc_id` → root, relative path, SHA-256) | the page and the inventory | denied |
+| `<root>/private/` | `identities.json`; `profiles.toml` (token → display name, raw roots, verified emails allowed to log); `inventory.json` (`doc_id` → root, relative path, SHA-256); `import_key.txt` (the Garmin import key); `wearable_assignments.json` (the owner's pick of a mapping for a CSV that two match) | the page and the inventory | denied |
 | `…/staging/<profile>/<doc_id>.json` | The extraction, cached Gemini response, scrub highlights and review progress, so review resumes on either machine | extraction and verification | denied |
 | `…/verified/<profile>/<doc_id>.json` (+ `.md`) | **Source of truth** after review. Written atomically, with `revision` and `machine`. | verification | through `diagnoser` only |
 | `…/events/<profile>/<yyyy-mm>/<machine>-<yyyy-mm-dd>.jsonl` | Everything typed by hand: check-ins, medication-log entries, list confirmations, exclusions, hypothesis status, reconciliation answers, red-flag acknowledgements, follow-up closures, de-dup overrides, agents' proposals, the PubMed searches sent and the papers the owner gave. Append-only; each machine writes only its own files. | the page, importers, the propose commands (proposals only) | through `diagnoser` only |
@@ -243,7 +243,7 @@ A live SQLite file in a synced folder risks torn writes and conflict copies. So 
 **Rules:**
 - Every write goes to a file first, then to the database.
 - **Each managed folder accepts only these names:**
-  - `private/`: `identities.json`, `profiles.toml`, `inventory.json`;
+  - `private/`: `identities.json`, `profiles.toml`, `inventory.json`, `import_key.txt`, `wearable_assignments.json`;
   - `staging/` and `verified/`: `<doc_id>.json` and `.md`;
   - `events/`: `<machine>-<yyyy-mm-dd>.jsonl`;
   - `differentials/`: `<run_id>.json`;
