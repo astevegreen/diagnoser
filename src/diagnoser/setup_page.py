@@ -18,6 +18,7 @@ from pathlib import Path, PurePosixPath
 from typing import Any
 
 from diagnoser import (
+    agent_scrub,
     backup,
     cli,
     extract,
@@ -396,6 +397,12 @@ def build_checklist(state: Any, cfg: MachineConfig) -> SetupSummary:
         elif len(garmin_owners) > 1:
             prof_done = False
             prof_status = f"Only one profile can own Garmin exports (currently {', '.join(garmin_owners)})."
+        elif no_birth := [t for t, p in profiles_data.items() if not agent_scrub.birth_date(p)]:
+            prof_done = False
+            prof_status = (
+                f"Add a birth date for {', '.join(no_birth)}. Without it, a printed date of birth "
+                "isn't hidden from AI tools."
+            )
         else:
             prof_done = True
             garmin_note = f" Garmin owner: {garmin_owners[0]}." if garmin_owners else " No Garmin owner selected (optional)."
