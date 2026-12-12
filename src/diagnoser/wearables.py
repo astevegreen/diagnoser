@@ -316,7 +316,11 @@ def run_import(root: Path, today: str | None = None) -> WearableReport:
         existing = next((d for d in sorted(base.glob(f"*-{sha[:8]}")) if d.is_dir()), None) if base.is_dir() else None
         if existing is not None and _archived(existing, sha):
             rep.already += 1
-            path.unlink()  # an identical copy is already archived: nothing is lost
+            try:
+                path.unlink()  # an identical copy is already archived: nothing is lost
+            except OSError:
+                rep.problems.append(f"{name}: could not be removed from inbox/; left there for the next run")
+                continue
             done.append(sha)
             continue
         try:
@@ -339,7 +343,11 @@ def run_import(root: Path, today: str | None = None) -> WearableReport:
         while target.exists():
             target = dest / f"{path.stem} ({n}){path.suffix}"
             n += 1
-        shutil.move(path, target)
+        try:
+            shutil.move(path, target)
+        except OSError:
+            rep.problems.append(f"{name}: could not be moved out of inbox/; left there for the next run")
+            continue
         rep.imported += 1
         rep.readings += len(rows)
         done.append(sha)
