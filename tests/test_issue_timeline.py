@@ -2,6 +2,8 @@
 
 import re
 import sqlite3
+from datetime import timezone
+from zoneinfo import ZoneInfo
 
 import pytest
 from fastapi.testclient import TestClient
@@ -15,6 +17,12 @@ PORT = 8772
 ORIGIN = f"http://127.0.0.1:{PORT}"
 TODAY = "2026-12-02"
 URL = f"/trends/pa/issue/{ISSUE}.html"
+
+
+@pytest.fixture(autouse=True)
+def _utc_zone(monkeypatch):
+    """The machine's zone is fixed, so no test depends on where it runs."""
+    monkeypatch.setattr(issue_timeline, "_ZONE", timezone.utc)
 
 
 def _client(fx):
@@ -210,6 +218,17 @@ def test_timeline_uses_local_date_when_different_from_utc(tfx):
     assert issue_timeline._at(c) == "2026-03-01"
     first, last = issue_timeline.window({"onset": None, "status": "active"}, [c], [], "2026-03-02")
     assert (first, last) == ("2025-03-01", "2026-03-02")
+
+
+def test_an_evening_in_new_york_keeps_its_day_for_check_ins_and_saves(tfx, monkeypatch):
+    monkeypatch.setattr(issue_timeline, "_ZONE", ZoneInfo("America/New_York"))
+    base = {"profile": "pa", "issue_id": ISSUE, "stiffness_min": None}
+    afternoon = base | {"ts": "2026-03-01T19:00:00Z", "local_date": "2026-03-01", "severity_0_10": 4}  # 14:00 local
+    evening = base | {"ts": "2026-03-02T01:30:00Z", "local_date": "2026-03-01", "severity_0_10": 6}  # 20:30 local
+    assert issue_timeline._at(afternoon) == issue_timeline._at(evening) == "2026-03-01"
+    assert issue_timeline._when("2026-03-02T01:30:00Z") == "2026-03-01"  # an answers save at the same moment
+    assert issue_timeline._when("2026-03-02T06:00:00Z") == "2026-03-02"
+    assert issue_timeline._when("2026-03-02") == "2026-03-02"
 
 
 # ---- history answers ----------------------------------------------------------------------

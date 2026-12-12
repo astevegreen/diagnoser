@@ -12,9 +12,9 @@ Panels that share one time axis, each drawn only when it has something:
   issue's history answers, at the time it was saved, listing the answers from
   that save still current (an answer changed later moves to that later save)
   under their clinical terms, "not sure" included, as the Issues page asks
-  them (`history_form.answered`). A save sits at its UTC minute: answers store
-  no local day, so an evening save west of UTC can sit a day after a check-in
-  logged at the same moment;
+  them (`history_form.answered`). Every marker sits on its local day: a check-in
+  on its `local_date` (else its UTC day), a save on the day its time falls on in
+  the machine's zone, so an evening save west of UTC stays on that evening;
 - **medications**: the strip the lab charts have (`trends._add_strip`).
 
 The window starts 12 months before the onset (its earliest day) or the first
@@ -34,7 +34,7 @@ the modality and region as printed; never an impression.
 from __future__ import annotations
 
 import sqlite3
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, tzinfo
 
 from diagnoser import history_form, regimen, trends
 from diagnoser.issues import Book, onset_shape
@@ -147,17 +147,28 @@ def _answers_hover(save: dict) -> str:
     return f"{n} history answer{'' if n == 1 else 's'}<br>" + "<br>".join(_said(a) for a in save["answers"])
 
 
+_ZONE: tzinfo | None = None  # None is this machine's own zone, as `serve/dashboard.py` and `backup.py` use it; tests set one
+
+
+def _local_day(ts: str) -> str:
+    """The day an event time falls on in the machine's local zone, as the check-in `local_date` does; the UTC day
+    when the time can't be read or carries no zone."""
+    try:
+        parsed = datetime.fromisoformat(ts.replace("Z", "+00:00"))
+    except (TypeError, ValueError, AttributeError):
+        return str(ts)[:10]
+    return parsed.astimezone(_ZONE).date().isoformat() if parsed.tzinfo is not None else str(ts)[:10]
+
+
 def _when(ts: str) -> str:
-    """An event time's place on the axis: its UTC minute, or its day."""
-    return ts[:16] if ts[10:11] == "T" and len(ts) >= 16 else ts[:10]
+    """An event time's place on the axis: its local day."""
+    return _local_day(ts)
 
 
 def _at(c: dict) -> str:
-    """A check-in's place on the axis: `local_date` when stored and different from UTC, else its UTC minute or day."""
-    day = _day(c)
-    if _is_day(c.get("local_date")) and day != c["ts"][:10]:
-        return day
-    return _when(c["ts"])
+    """A check-in's place on the axis: its day (`local_date` when stored, else its UTC day), so same-day check-ins
+    keep the order they were logged in."""
+    return _day(c)
 
 
 def chart_html(m: dict, theme: str = "") -> str:
