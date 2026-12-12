@@ -27,7 +27,6 @@ import log.
 
 from __future__ import annotations
 
-import csv
 import hashlib
 import json
 import re
@@ -46,6 +45,7 @@ from diagnoser.sources import (
     DAILY_LAYOUTS,
     RESERVED_SOURCES,
     SourceTable,
+    _data_records,
     _decode_file,
     _delimiter_for,
     _find_header,
@@ -119,11 +119,7 @@ def parse_file(path: Path, table: SourceTable) -> list[dict]:
         readings.setdefault((day, metric), []).append(value)
         units[metric] = unit
 
-    for line_no in range(header_line + 1, end + 1):
-        raw = lines[line_no - 1]
-        if not raw.strip():
-            continue
-        cells = [c.strip() for c in next(csv.reader([raw], delimiter=delim))]
+    for _first, _last, cells in _data_records(lines, delim, header_line, end):
         if len(cells) != len(header):
             bad["width"] += 1
             continue

@@ -378,6 +378,7 @@ Informed by real first-time owner onboarding and trial analysis. Keep the stack 
 
 ## From the 12 Dec 2026 improvement push
 
+- [ ] **A quoted cell that runs into the footer lines is read truncated** (`fix/csv-quoted-line-breaks`, 12 Dec 2026). A mapping's `footer_lines` are cut off before the CSV reader sees the file, and the reader is not strict (`strict=False`), so a quoted cell still open at the footer is read up to the cut and the row is judged on that, instead of the file being refused. Only a file whose last data row has an unclosed quote is affected. Option: read with `strict=True` for the data rows, or refuse a record that reaches the cut.
 - [ ] **A date glued to letters in a file name gives no document date** (`fix/printed-date-order`, 12 Dec 2026). `detect_doc_date` now takes an 8-digit run only when no letter or digit touches it, so a file such as `labs20250314.pdf` (or an accession "A20250314") no longer gives a document date, and the owner fills it in on review. An underscore or dash still separates, so `labs_20250314.pdf` works.
 - [ ] **Day-first printed dates are only caught at verify** (`fix/printed-date-order`, 12 Dec 2026). A printed date that can't be month first ("14/03/2025") is left as printed, and verify refuses it until the day is typed. Option: highlight such rows on the review screen before verify.
 - [ ] **Two-digit years and `YYYY/MM/DD` stay as printed** (`fix/printed-date-order`, 12 Dec 2026). `read_printed_date` reads only `M/D/YYYY` (also `-` and `.`); "03/14/25" and "2025/03/14" are left for the owner to type.
