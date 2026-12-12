@@ -441,3 +441,16 @@ def test_a_pick_is_a_known_private_file_so_rebuild_and_layout_still_pass(fx):
     rep = check_layout(fx.data_root)
     assert rep.ok and rep.unexpected == []
     run_rebuild(fx.ctx, fx.cfg)  # refused with "1 unexpected" before the file was listed
+    # ...and the backup takes it too, with the pick in the archive
+    import pyrage
+
+    from diagnoser.backup import decrypt_listing, run_backup
+
+    ident = pyrage.x25519.Identity.generate()
+    cfg = fx.ctx.load()
+    cfg.backup_recipients = [str(ident.to_public())]
+    fx.ctx.save(cfg)
+    dest = fx.data_root.parent / "usb"
+    dest.mkdir()
+    run_backup(fx.ctx, cfg, dest)
+    assert "data/private/wearable_assignments.json" in decrypt_listing(next(dest.iterdir()), str(ident))
