@@ -34,7 +34,7 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
-from diagnoser.checks import Check, _has_phrase, _join_spaced, _norm, _same_value, check_flags, parse_range, to_number
+from diagnoser.checks import _DATE, Check, _has_phrase, _join_spaced, _norm, _same_value, check_flags, parse_range, to_number
 from diagnoser.errors import UserError
 from diagnoser.scrub import MASK, load_identities, term_pattern
 from diagnoser.textfile import decode, normalize
@@ -56,12 +56,6 @@ FREE_TEXT = {
 }
 TABLES = ("lab_results", *FREE_TEXT)
 
-# A date or a time, in the shapes notes are written in; never a result. A date's parts share one separator, so a range
-# such as "0.0-200" isn't one, and a time never starts "1:", which is a titer ("1:40").
-_DATE = re.compile(
-    r"\(?(?:\d{4}([-/.])\d{1,2}\1\d{1,2}|\d{1,2}([-/.])\d{1,2}\2\d{2,4}|\d{1,2}/\d{4}|(?!1:)\d{1,2}:\d{2}(?::\d{2})?(?:am|pm)?)\)?[.,;:]?",
-    re.IGNORECASE,
-)
 # A whole token that is a result: a number, maybe with a flag or a unit stuck on ("112h", "5.4%"), not a digit in a
 # name; or a titer ("1:40").
 _RESULT = re.compile(

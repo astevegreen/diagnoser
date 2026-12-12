@@ -37,6 +37,12 @@ _THOUSANDS = r"[1-9]\d{0,2}(?:,\d{3})+(?:\.\d+)?"
 _BODY = rf"{_THOUSANDS}|\d+(?:[.,]\d+)?|\.\d+"
 _NUM = re.compile(rf"[<>≤≥]?(?:{_BODY})")
 _PUNCT = ".,:;"
+# A date or a time, in the shapes notes are written in; never a result. A date's parts share one separator, so a range
+# such as "0.0-200" isn't one, and a time never starts "1:", which is a titer ("1:40").
+_DATE = re.compile(
+    r"\(?(?:\d{4}([-/.])\d{1,2}\1\d{1,2}|\d{1,2}([-/.])\d{1,2}\2\d{2,4}|\d{1,2}/\d{4}|(?!1:)\d{1,2}:\d{2}(?::\d{2})?(?:am|pm)?)\)?[.,;:]?",
+    re.IGNORECASE,
+)
 
 # The units a range may end in: "%", "mg/dL", "fL", "/HPF", "x10^3/uL". Any other ending ("fasting", "deficient", "M",
 # "male/adult") may make the range conditional, and a bare number ("450 103/uL", a flattened 10^3) its scale: not read.
@@ -264,13 +270,14 @@ def check_lab_rows(lab_rows: list[dict], words_by_page: dict[int, list[Word]]) -
         row = parsed[at]
         value = lab["value"]
         if not re.search(r"\d", value):
-            if not _has_phrase(row.words, [_norm(w) for w in value.split()]):
+            if not _has_phrase(row.words, [_norm(w) for w in value.split()], end):  # after the name, as on the text route
                 found.append(Check("lab_results", i, page, "value_not_on_row"))
             continue
         num = to_number(value)
         low, high = parse_range(lab.get("ref_range"))
         before, after = _classify(row.words[:start])[0], _classify(row.words[end:])[0]
-        first = (after or before[::-1] or [None])[0]  # the first result after the name; with none after, the nearest before
+        # The first result after the name; with none after, the nearest before. A date or time printed there isn't one.
+        first = ([t for t in after if not _DATE.fullmatch(t)] or [t for t in before[::-1] if not _DATE.fullmatch(t)] or [None])[0]
         if first is not None and _same_value(value, first):
             if not row.bounds and num is not None:
                 seen = sum(1 for t in row.results if _same_value(value, t))
