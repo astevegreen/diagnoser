@@ -462,6 +462,13 @@ def screen(root: Path, profile: str, doc_id: str, typed: dict[str, str] | None =
         except (KeyError, TypeError, ValueError):
             continue
 
+    reads = {(r.get("table"), r.get("i"), r.get("field")): r for r in staging.get("date_reads") or [] if isinstance(r, dict)}
+
+    def date_read(table: str, i: int | None, field: str, shown: str) -> str | None:
+        """The printed text a shown date was read from; none once the owner has changed the date."""
+        r = reads.get((table, i, field))
+        return str(r["printed"]) if r and r.get("iso") == shown else None
+
     def rows(table: str, prefix: str, fields: tuple[str, ...]) -> list[dict]:
         out = []
         for i, item in enumerate(rec.get(table, [])):
@@ -476,6 +483,9 @@ def screen(root: Path, profile: str, doc_id: str, typed: dict[str, str] | None =
                 "i": i, "page": item.get("page"), "place": place(item), "values": values, "drop": draft.get(f"{prefix}-{i}-drop") == "on",
                 "checks": [CHECK_LABELS.get(k, k.replace("_", " ")) for k in kinds],
                 "page_dropped": i in gone.get(table, set()),
+                "date_read": next(
+                    (p for f in ("collected_at", "due_by") if f in values and (p := date_read(table, i, f, values[f]))), None
+                ),
             })
         return out
 
@@ -500,9 +510,10 @@ def screen(root: Path, profile: str, doc_id: str, typed: dict[str, str] | None =
     redacted_count = max(_count_redacted_in_record(staging["record"]), text_redacted)
     doc_vals = {f: draft.get(f, str(rec.get(f) or "")) for f in DOC_FIELDS}
     doc_vals["doc_date"] = normalize_valid_compact_date(doc_vals["doc_date"]) or ""
+    doc_date_read = date_read("record", None, "doc_date", doc_vals["doc_date"])
     return {
         "profile": profile, "doc_id": doc_id,
-        "doc": doc_vals,
+        "doc": doc_vals, "doc_date_read": doc_date_read,
         "doc_types": DOC_TYPES, "doc_type_codes": _DOC_TYPE_CODES,
         "context_labels": CONTEXT_LABELS, "context_codes": _CONTEXT_CODES,
         "source_kind": rec.get("source_kind"), "quality": rec.get("quality"),

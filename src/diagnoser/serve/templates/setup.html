@@ -71,7 +71,7 @@
       {% if ns.buttons %}
         {% for btn in ns.buttons %}
           {% if btn.method == "post" %}
-          <form method="post" action="{{ btn.href }}"{% if btn.href in ("/setup/run/inventory", "/setup/run/import") %} data-async-task-action="{{ btn.href.replace('/setup/run/', '/setup/tasks/') }}"{% endif %} class="inline">
+          <form method="post" action="{{ btn.href }}"{% if btn.href in ("/setup/run/inventory", "/setup/run/import", "/setup/run/refs") %} data-async-task-action="{{ btn.href.replace('/setup/run/', '/setup/tasks/') }}"{% endif %} class="inline">
             <button type="submit"{% if btn.secondary %} class="secondary"{% endif %}>{{ btn.label }}</button>
           </form>
           {% else %}
@@ -95,7 +95,7 @@
     <summary>All {{ checklist.total_count }} setup steps ({{ checklist.done_count }} done)</summary>
     <ol class="setup-list">
       {% for step in checklist.steps %}
-      <li class="setup-step {% if step.done %}step-done{% elif step.is_next %}step-next{% else %}step-todo{% endif %}"{% if step.is_next %} aria-current="step"{% endif %}>
+      <li id="step-{{ step.id }}" class="setup-step {% if step.done %}step-done{% elif step.is_next %}step-next{% else %}step-todo{% endif %}"{% if step.is_next %} aria-current="step"{% endif %}>
         <div class="setup-step-head">
           <span class="step-badge {% if step.done %}ok{% elif step.is_next %}warn{% endif %}" aria-hidden="true">
             {% if step.done %}&#10003;{% else %}{{ step.number }}{% endif %}
@@ -116,7 +116,7 @@
             <div class="setup-btn-row">
               {% for btn in step.buttons %}
                 {% if btn.method == "post" %}
-                <form method="post" action="{{ btn.href }}"{% if btn.href in ("/setup/run/inventory", "/setup/run/import") %} data-async-task-action="{{ btn.href.replace('/setup/run/', '/setup/tasks/') }}"{% endif %} class="inline">
+                <form method="post" action="{{ btn.href }}"{% if btn.href in ("/setup/run/inventory", "/setup/run/import", "/setup/run/refs") %} data-async-task-action="{{ btn.href.replace('/setup/run/', '/setup/tasks/') }}"{% endif %} class="inline">
                   <button type="submit"{% if btn.secondary %} class="secondary"{% endif %}>{{ btn.label }}</button>
                 </form>
                 {% else %}
@@ -233,7 +233,7 @@
             {% else %}
             <input type="text" id="prof-{{ p.token }}-birth-date" name="birth_date" value="{{ p.birth_date }}" pattern="\d{4}-\d{2}-\d{2}" placeholder="YYYY-MM-DD" aria-describedby="hint-{{ p.token }}-birth-date">
             {% endif %}
-            <span id="hint-{{ p.token }}-birth-date" class="muted hint">Pick a date on the calendar or enter YYYY-MM-DD (for example, 1980-05-14), or leave blank.</span>
+            <span id="hint-{{ p.token }}-birth-date" class="muted hint">Pick a date on the calendar or enter YYYY-MM-DD (for example, 1980-05-14), or leave blank. Entering it also hides this date from AI tools wherever it appears in the records.</span>
           </div>
           <div class="form-group">
             <label for="prof-{{ p.token }}-sex">Sex (optional)</label>
@@ -272,7 +272,8 @@
           </div>
           <div class="form-group">
             <label for="add-birth-date">Birth date (optional)</label>
-            <input type="date" id="add-birth-date" name="birth_date">
+            <input type="date" id="add-birth-date" name="birth_date" aria-describedby="hint-add-birth-date">
+            <span id="hint-add-birth-date" class="muted hint">Entering it also hides this date from AI tools wherever it appears in the records.</span>
           </div>
           <div class="form-group">
             <label for="add-sex">Sex (optional)</label>

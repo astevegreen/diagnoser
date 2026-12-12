@@ -247,7 +247,7 @@ def test_progressive_disclosure_opens_only_next_step_and_errored_section(fx, fak
 
     r_done = client.get("/setup")
     assert r_done.status_code == 200
-    assert "All 9 setup steps are complete." in r_done.text
+    assert "All 10 setup steps are complete." in r_done.text
     assert _open_sections(r_done.text) == {
         "identities": False,
         "profiles": False,
