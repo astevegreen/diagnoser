@@ -60,7 +60,8 @@ def planned(ranges, item=SHOT, n=2):
 def test_without_a_plan_nothing_changes():
     log = replay(added(), started("2027-01-10"), ev(regimen.STOPPED, 3, item_id=SHOT, date="2027-02", precision="month"))
     assert log.effective() == [p | {"planned_ranges": None} for p in log.periods]
-    assert log.state(SHOT, "2027-01-20") == (None, None) and log.plan_end(SHOT) is None
+    assert log.state(SHOT, "2027-02-10") == (None, None) and log.plan_end(SHOT) is None  # a month's stop counts from its first day
+    assert log.state(SHOT, "2027-01-20")[0] == "current"  # before the stop's month: still taken (CLN-5)
     log = replay(added(), started("2027-01-10"))
     assert log.state(SHOT, "2026-01-01") == ("current", log.open[SHOT])  # an open period counts as now, as before
 
@@ -96,6 +97,8 @@ def test_a_stop_logged_after_the_plan_ended_changes_nothing_but_keeps_its_reason
     [piece] = log.effective()
     assert (piece["stop_date"], piece["stop_reason"]) == ("2027-02-01", "finished")
     assert regimen.planned_last_day(piece) == "2027-01-31"
+    # Before the logged stop's day (CLN-5): the plan's end came first, so it is stopped, not "ended" with an open course.
+    assert log.state(SHOT, "2027-02-10") == (None, None) and log.state(SHOT, "2027-01-20")[0] == "current"
 
 
 def test_a_once_item_counts_as_current_for_its_range():
@@ -293,7 +296,8 @@ def test_adding_without_planned_dates_writes_no_plan(fx):
     ({"plan_from_1": "2027-01", "plan_to_1": "2027-02"}, "YYYY-MM-DD"),
     ({"plan_from_1": "2027-01-31", "plan_to_1": "2027-01-10"}, "ends before it starts"),
     ({"plan_from_1": "2027-01-10", "plan_to_1": "2027-01-31", "plan_from_2": "2027-01-20", "plan_to_2": "2027-02-10"}, "overlap"),
-    ({"plan_from_1": "2027-01-10", "plan_to_1": "2027-01-31", "date": "2027-03-01"}, "end before the item"),
+    ({"plan_from_1": "2026-01-10", "plan_to_1": "2026-01-31", "date": "2026-03-01"}, "end before the item"),
+    ({"plan_from_1": "2027-01-10", "plan_to_1": "2027-01-31", "date": "2027-03-01"}, "that date is after today"),
 ])
 def test_planned_dates_that_dont_fit_are_refused_and_nothing_is_written(fx, rows, reason):
     r = post(client(fx), {"action": "add", "name": "Exampleject", "item_kind": "rx"} | rows)
@@ -367,3 +371,106 @@ def test_a_chart_hover_says_a_planned_end(fx):
               "planned_ranges": json.dumps(plan(("2024-01-10", "2024-01-31")))}
     assert "(as planned)" in trends.chart_html("4548-4", rows, [period])
     assert "(as planned)" not in trends.chart_html("4548-4", rows, [period | {"planned_ranges": None}])
+
+
+# ---- a date after today (CLN-5): refused on entry, pointing to planned dates -----------------------------
+
+
+def _year_ahead() -> str:
+    return str(date.today().year + 1)
+
+
+@pytest.mark.parametrize("form", [
+    {"action": "start", "item_id": PILL, "date": day(1)},
+    {"action": "start", "item_id": PILL, "date_partial": _year_ahead()},
+    {"action": "change", "item_id": OTHER, "date": day(1), "dose_amount": "7"},
+    {"action": "stop", "item_id": OTHER, "date": day(8)},
+    {"action": "add", "name": "Examplezole", "item_kind": "otc", "date": day(3)},
+])
+def test_a_start_change_or_stop_after_today_is_refused_and_nothing_is_written(pfx, form):
+    before = events.read(pfx.data_root, regimen.EVENT_KINDS, P)
+    r = post(client(pfx), form)
+    assert r.status_code == 422 and regimen.AHEAD in r.text and "Planned dates" in regimen.AHEAD
+    assert events.read(pfx.data_root, regimen.EVENT_KINDS, P) == before
+
+
+def test_today_and_this_month_are_not_after_today(pfx):
+    c = client(pfx)
+    assert "msg=med_changed" in post(c, {"action": "change", "item_id": OTHER, "date": day(0), "dose_amount": "7"}).headers["location"]
+    this_month = date.today().isoformat()[:7]
+    assert "msg=med_stopped" in post(c, {"action": "stop", "item_id": OTHER, "date_partial": this_month}).headers["location"]
+    assert medications.load(pfx.data_root, P).state(OTHER, day(0)) == (None, None)
+
+
+def test_a_later_start_with_planned_dates_is_the_plan_and_counts_from_its_first_day(fx):
+    r = post(client(fx), {"action": "add", "name": "Exampleject", "item_kind": "rx", "date": day(4),
+                          "plan_from_1": day(4), "plan_to_1": day(9)})
+    assert "msg=med_added" in r.headers["location"]
+    log = medications.load(fx.data_root, P)
+    [item_id] = log.items
+    state, piece = log.state(item_id, day(0))
+    assert (state, piece["start_date"]) == ("planned", day(4)) and log.state(item_id, day(4))[0] == "current"
+
+
+def test_the_phone_queues_a_change_dated_after_today(pfx):
+    from diagnoser import phone_queue
+    from diagnoser.errors import UserError
+
+    stop = events.new(regimen.STOPPED, "2026-01-01T10:00:00Z", via="phone", item_id=OTHER, date=day(2), precision="day")
+    with pytest.raises(UserError, match="dated after today"):
+        phone_queue._fits(pfx.data_root, P, [stop], "desktop")
+    assert not phone._fits(pfx.data_root, P, [stop], "desktop")  # import queues it, for the owner
+    assert phone._fits(pfx.data_root, P, [stop | {"date": day(0)}], "desktop")
+
+
+def test_a_stop_logged_for_a_later_day_before_the_refusal_counts_from_its_day(pfx):
+    """An entry written before the page refused it: the item is taken until the stop's day, as `context` says."""
+    put(pfx, ev(regimen.STOPPED, 9, item_id=OTHER, date=day(6), precision="day"))
+    log = medications.load(pfx.data_root, P)
+    assert log.skipped == 0 and OTHER not in log.open
+    assert log.state(OTHER, day(0))[0] == "current" and log.state(OTHER, day(6)) == (None, None)
+    model = medications.page_model(pfx.data_root, P)
+    assert [x["item"]["item_id"] for x in model["current"]] == [OTHER]
+    assert OTHER not in {i["item_id"] for i in model["stopped"]}
+    run_rebuild(pfx.ctx, pfx.cfg)
+    c = trends.open_cache(pfx.ctx.cache_db)
+    try:
+        assert [r["name"] for r in brief._medications(c, P, brief.LIMITS, 0, day(0))["rows"]] == ["Examplestatin"]
+        assert "Examplestatin" not in [r["name"] for r in brief._medications(c, P, brief.LIMITS, 0, day(6))["rows"]]
+        from diagnoser import evidence
+
+        [item] = [i for i in evidence._medications(c, 1, P, None, day(0)) if i["item_id"] == OTHER]
+        assert item["active"]
+    finally:
+        c.close()
+    r = post(client(pfx), {"action": "confirm", "items": [OTHER]})
+    assert "msg=med_confirmed" in r.headers["location"] and medications.load(pfx.data_root, P).confirmed[P]["items"] == [OTHER]
+
+
+def test_a_later_start_with_planned_dates_may_not_come_after_their_first_day(fx):
+    r = post(client(fx), {"action": "add", "name": "Exampleject", "item_kind": "rx", "date": day(6),
+                          "plan_from_1": day(4), "plan_to_1": day(9)})
+    assert r.status_code == 422 and regimen.AHEAD in r.text
+    assert events.read(fx.data_root, regimen.EVENT_KINDS, P) == []
+
+
+@pytest.mark.parametrize("dates", [{"date": day(2)}, {"date": day(-30), "stop_date": day(3)}])
+def test_confirming_a_proposal_dated_after_today_is_refused(fx, run, dates):
+    from conftest import confirm_settings
+
+    doc = "e" * 16
+    (fx.data_root / "verified" / P / f"{doc}.json").write_text(json.dumps(
+        {"doc_id": doc, "source_kind": "digital", "doc_type": "lab_report", "doc_date": "2025-05-01", "pages": 1, "lab_results": []}),
+        encoding="utf-8")
+    confirm_settings(fx)
+    run_rebuild(fx.ctx, fx.cfg)
+    code, _, err = run(fx.ctx, "regimen", "propose", P, "Examplezole", "--kind", "otc", "--start", "2025", "--doc", doc)
+    assert code == 0, err
+    run_rebuild(fx.ctx, fx.cfg)
+    db = sqlite3.connect(fx.ctx.cache_db)
+    [(key,)] = db.execute("SELECT key FROM reconciliation_items WHERE kind = 'proposed'").fetchall()
+    db.close()
+    r = post(client(fx), {"action": "reconcile_confirm", "key": key, "mode": "add", "name": "Examplezole", "item_kind": "otc"} | dates)
+    assert r.status_code == 422 and regimen.AHEAD in r.text
+    assert events.read(fx.data_root, regimen.EVENT_KINDS, P) == []
+    assert events.read(fx.data_root, ("reconciliation_answered",), P) == []
