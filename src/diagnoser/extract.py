@@ -63,6 +63,7 @@ from diagnoser.ocr import Word
 from diagnoser.pages import BLANK, DIGITAL, SCAN, SCAN_TEXT, TABULAR, TEXT
 from diagnoser.paths import atomic_write_text, nfc, rel_key
 from diagnoser.scrub import Scrubber
+from diagnoser import transcribe
 from diagnoser.transcribe import PageInput, Transcriber, TranscribeRequest, rejected_slots, transcribe_cached
 
 DIGITAL_DPI = 150  # the page image beside the text layer; the text layer carries the characters
@@ -97,6 +98,8 @@ class ExtractReport:
     usage: list[str] = field(default_factory=list)  # doc_id: Gemini token counts, for the log
     tokens: dict[str, int] = field(default_factory=dict)  # prompt, output, thinking: totals over the run
     cancelled: bool = False
+    stopped: str = ""  # why the run stopped early on Gemini errors: a key, a quota, or Gemini unavailable
+    left: int = 0  # documents not tried after the stop; they wait for the next run
 
     def skip(self, doc_id: str, reason: str) -> None:
         self.skipped[reason] = self.skipped.get(reason, 0) + 1
@@ -474,6 +477,17 @@ def _uses_gemini(entry, text_as_note: bool) -> bool:
 
 
 REJECTED_SKIP = "Gemini was paid once; its reply didn't fit; name the doc_id to send it again"
+GEMINI_ERRORS_IN_A_ROW = 3  # documents in a row that a Gemini error fails before the run stops
+
+
+def stop_message(err: transcribe.GeminiError | None) -> str:
+    """Why the run stopped, in plain words: a rejected key, a used-up quota, or Gemini unavailable."""
+    if err is not None and err.kind == transcribe.KEY_REJECTED:
+        return (f"Stopped: {transcribe.KEY_REJECTED}. Gemini refused the API key (HTTP {err.code}); "
+                "the owner stores a new one with `uv run diagnoser set-gemini-key`.")
+    if err is not None and err.kind == transcribe.QUOTA_REACHED:
+        return f"Stopped: {transcribe.QUOTA_REACHED} (HTTP {err.code}). Try again once Gemini's quota resets."
+    return f"Stopped: {transcribe.UNAVAILABLE} ({GEMINI_ERRORS_IN_A_ROW} Gemini errors in a row)."
 
 
 def _log_usage(rep: ExtractReport, doc_id: str, calls: list[dict]) -> None:
@@ -559,6 +573,10 @@ def run_extract(
     total = len(wanted)
     if on_progress is not None:
         on_progress(0, total)
+    if cancel is not None and hasattr(transcriber, "cancel"):
+        transcriber.cancel = cancel  # Gemini checks it between attempts too
+    in_a_row = 0  # documents in a row a Gemini error failed
+    logged: set[tuple[str, int | None]] = set()  # one traceback per kind of Gemini error, not one per document
 
     for idx, doc_id in enumerate(wanted):
         if cancel is not None and cancel.is_set():
@@ -591,6 +609,7 @@ def run_extract(
                 rep.skip(doc_id, "file changed since the inventory; run the inventory again")
             else:
                 paid = len(getattr(transcriber, "usage", None) or [])
+                failed: transcribe.GeminiError | None = None
                 try:
                     if entry.source_kind == TEXT:
                         if text_as_note:
@@ -605,14 +624,34 @@ def run_extract(
                         if transcriber is None:
                             raise UserError("a Gemini API key is needed for PDFs and scanned images")
                         extract_document(path, entry, profile, root, transcriber, scrub, engine, rep)
+                except transcribe.Cancelled:
+                    rep.cancelled = True
+                except transcribe.GeminiError as exc:
+                    failed = exc
                 except UserError as exc:
                     rep.skip(doc_id, str(exc))
                 except AssertionError:  # the tests' network and client guards must stop the run
                     raise
-                except Exception as exc:  # an API, network or PDF failure skips this document, not the run
+                except Exception as exc:  # a PDF or other failure skips this document, not the run
                     log = f", traceback in {on_error(exc)}" if on_error else ""
                     rep.skip(doc_id, f"failed ({type(exc).__name__}{log}); run it again by doc_id")
                 _log_usage(rep, doc_id, list(getattr(transcriber, "usage", None) or [])[paid:])
+                if rep.cancelled:
+                    break
+                if failed is None:
+                    in_a_row = 0
+                else:
+                    in_a_row += 1
+                    if on_error and (failed.kind, failed.code) not in logged:  # Gemini's own words, once per kind
+                        logged.add((failed.kind, failed.code))
+                        rep.problems.append(f"{failed}: Gemini's answer in {on_error(failed.__cause__ or failed)}")
+                    if failed.stops:  # this document and the rest wait for the next run
+                        rep.stopped, rep.left = stop_message(failed), total - idx
+                        break
+                    rep.skip(doc_id, str(failed))
+                    if in_a_row >= GEMINI_ERRORS_IN_A_ROW:
+                        rep.stopped, rep.left = stop_message(None), total - idx - 1
+                        break
         if on_progress is not None:
             on_progress(idx + 1, total)
     return rep
@@ -637,4 +676,6 @@ def summary(rep: ExtractReport) -> list[str]:
         )
     if rep.skipped:
         lines.append("  Skipped: " + ", ".join(f"{n} ({k})" for k, n in sorted(rep.skipped.items(), key=lambda kv: kv[0])) + ".")
+    if rep.stopped:
+        lines.append(f"{rep.stopped} {rep.left} document(s) left waiting for the next run.")
     return lines

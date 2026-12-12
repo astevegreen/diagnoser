@@ -746,3 +746,89 @@ def test_a_date_after_the_name_is_not_the_first_result():
     assert check_lab_rows([{"page": 1, "analyte": "Glucose", "value": "91"}], words) == [
         Check("lab_results", 0, 1, "value_not_first_on_row")
     ]
+
+
+# ---- Gemini's failures stop the run: a rejected key, a used-up quota, or three errors in a row ----
+
+
+GEMINI_DOCS = ("digital", "nfd", "spouse", "letterhead")
+
+
+def _api_error(code: int, status: str):
+    from google.genai import errors
+
+    cls = errors.ServerError if code >= 500 else errors.ClientError
+    return cls(code, {"error": {"code": code, "message": "synthetic", "status": status}})
+
+
+class _Models:
+    """A Gemini client's `models` that raises each outcome in turn (the last repeats); a dict is a good reply."""
+
+    def __init__(self, *outcomes):
+        self.outcomes = list(outcomes)
+        self.calls = 0
+
+    def generate_content(self, **kwargs):
+        from types import SimpleNamespace
+
+        self.calls += 1
+        out = self.outcomes.pop(0) if len(self.outcomes) > 1 else self.outcomes[0]
+        if isinstance(out, BaseException):
+            raise out
+        return SimpleNamespace(text=json.dumps(out))
+
+
+def _gemini(models):
+    from types import SimpleNamespace
+
+    from diagnoser.transcribe import GeminiTranscriber
+
+    return GeminiTranscriber(model="gemini-test", client=SimpleNamespace(models=models), sleep=lambda s: None)
+
+
+@pytest.mark.parametrize(("code", "status", "said"), [(401, "UNAUTHENTICATED", "key rejected"), (429, "RESOURCE_EXHAUSTED", "quota reached")])
+def test_a_rejected_key_or_quota_stops_the_run_and_leaves_the_rest_waiting(efx, code, status, said):
+    _unverify(efx)
+    models = _Models(_api_error(code, status))
+    logs = []
+    rep = extract.run_extract(efx.cfg, _gemini(models), [_doc_id(efx, k) for k in GEMINI_DOCS], on_error=lambda e: logs.append(e) or "error-1.log")
+    assert models.calls == 1  # no second document is read or sent
+    assert rep.stopped.startswith(f"Stopped: {said}") and f"HTTP {code}" in rep.stopped
+    assert rep.left == len(GEMINI_DOCS) and rep.skipped == {} and rep.staged == 0
+    assert not list((efx.data_root / "staging").glob("*/*.json"))  # nothing is marked failed
+    assert len(logs) == 1 and getattr(logs[0], "code", None) == code  # Gemini's own answer, logged once
+    assert extract.summary(rep)[-1] == f"{rep.stopped} {len(GEMINI_DOCS)} document(s) left waiting for the next run."
+
+
+def test_gemini_unavailable_is_retried_then_three_in_a_row_stop_the_run(efx):
+    _unverify(efx)
+    models = _Models(_api_error(503, "UNAVAILABLE"))
+    logs = []
+    rep = extract.run_extract(efx.cfg, _gemini(models), [_doc_id(efx, k) for k in GEMINI_DOCS], on_error=lambda e: logs.append(e) or "error-1.log")
+    assert models.calls == 3 * 3  # three documents, three attempts each
+    assert rep.skipped == {"Gemini unavailable, try later (HTTP 503, 3 tries)": 3}  # grouped, no log names
+    assert rep.stopped == "Stopped: Gemini unavailable, try later (3 Gemini errors in a row)." and rep.left == 1
+    assert len(logs) == 1
+
+
+def test_a_document_that_works_resets_the_count_of_errors_in_a_row(efx):
+    _unverify(efx)
+    unavailable = [_api_error(503, "UNAVAILABLE")] * 3
+    models = _Models(*unavailable, *unavailable, RECORDINGS["spouse"], *unavailable, _api_error(503, "UNAVAILABLE"))
+    rep = extract.run_extract(efx.cfg, _gemini(models), [_doc_id(efx, k) for k in GEMINI_DOCS])
+    assert rep.staged == 1 and sum(rep.skipped.values()) == 3 and not rep.stopped
+
+
+def test_the_page_names_a_rejected_key(efx):
+    from diagnoser import setup_page
+    from diagnoser.serve.app import ServeState
+
+    _unverify(efx)
+    state = ServeState(ctx=efx.ctx, port=54329, mode="real")
+    msg = setup_page.run_extract_action(state, efx.ctx.load(), _gemini(_Models(_api_error(401, "UNAUTHENTICATED"))))
+    assert "Stopped: key rejected" in msg and "set-gemini-key" in msg and "left waiting for the next run" in msg
+    assert "skipped" not in msg
+    msg = setup_page.run_extract_action(state, efx.ctx.load(), _gemini(_Models(_api_error(429, "RESOURCE_EXHAUSTED"))))
+    assert "Stopped: quota reached" in msg
+    msg = setup_page.run_extract_action(state, efx.ctx.load(), _gemini(_Models(_api_error(503, "UNAVAILABLE"))))
+    assert "Gemini unavailable, try later" in msg
