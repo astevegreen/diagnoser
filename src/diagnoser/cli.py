@@ -514,8 +514,10 @@ def cmd_literature(ctx: Context, args, out: _Out) -> int:
     token, bundle = literature.context_for(ctx.cache_db, cfg.data_root, args.issue_id, args.context, args.profile)
     parts = literature.terms(bundle, args.label, args.icd10, args.ingredient, args.test)
     found = literature.search(cfg.data_root, token, args.issue_id, bundle, parts, cfg.machine_id)
-    shown = {k: found[k] for k in ("search_id", "query", "count", "sent", "failed", "papers")}
+    shown = {k: found[k] for k in ("search_id", "query", "count", "sent", "failed", "papers")} | {"tests_left_out": parts["tests_left_out"]}
     out(json.dumps(shown, indent=1, ensure_ascii=False))
+    if parts["tests_left_out"]:
+        out(f"{parts['tests_left_out']} test(s) have no standard name, so the search left them out.", err=True)
     if found["failed"]:
         out("PubMed didn't answer. The query was sent and is recorded; try again later.", err=True)
     return EXIT_OK
