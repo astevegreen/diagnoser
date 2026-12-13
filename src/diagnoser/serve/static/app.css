@@ -141,6 +141,7 @@ img, svg, video, canvas { max-width: 100%; }
 img { height: auto; }
 
 .muted { color: var(--ink-2); }
+.doc-id { font-size: var(--text-sm); }
 .hint { display: block; font-size: var(--text-sm); color: var(--ink-2); line-height: 1.45; }
 .scroll { overflow-x: auto; max-width: 100%; }
 .nowrap { white-space: nowrap; }
