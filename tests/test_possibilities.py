@@ -91,7 +91,7 @@ def test_a_run_shows_both_sides_its_sources_and_the_review(recorded):
     page = text(client(fx))
     assert "Left zindle pain" in page
     assert page.index("For symptom") < page.index("Against lab")
-    assert re.search(r"document [0-9a-f]{16} ?, page 1", page)
+    assert re.search(r"document lab report, \d{4}-\d\d-\d\d [0-9a-f]{16} ?, page 1", page)  # type and date first, the id after
     assert "Regimen review: 2 items" in page and "Fakeprofen no Synthetic. Synthetic note. Label sections were filtered." in page
     assert re.search(r"openfda_labels/\S+", page)
 

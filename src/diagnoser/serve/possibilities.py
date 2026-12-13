@@ -31,6 +31,16 @@ def router(state) -> APIRouter:
                 error, model = error or str(exc), {"unreadable": True}
             except OSError:  # its text can hold a path
                 error, model = error or "a file couldn't be read; try again", {"unreadable": True}
+        doc_names = {}
+        if chosen:  # the type and date a document is named by; a missing cache just leaves the id alone
+            from diagnoser import docname, trends
+
+            conn = trends.open_cache(state.ctx.cache_db)
+            try:
+                doc_names = docname.lookup(conn, chosen)
+            finally:
+                if conn is not None:
+                    conn.close()
         return _render(
             "possibilities.html",
             status,
@@ -41,6 +51,7 @@ def router(state) -> APIRouter:
             profiles=tokens,
             profile=chosen,
             nav=build_nav_context(state, request, cfg, chosen),
+            doc_names=doc_names,
             **model,
         )
 
