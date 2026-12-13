@@ -510,3 +510,56 @@ def test_the_cli_saves_the_key_only_after_the_paste_back(fx, run, monkeypatch, c
     code, out, _ = run(fx.ctx, "backup", "--new-key")
     assert code == 0 and "Saved" in out and "AGE-SECRET-KEY" not in out
     assert len(fx.ctx.load().backup_recipients) == 1
+
+
+def test_a_drive_conflict_copy_of_the_lock_or_form_file_warns_and_backup_proceeds(keyed, tmp_path):
+    fx, cfg, _ = keyed
+    (fx.data_root / "locks" / "verify (1).lock").write_text("", encoding="utf-8")
+    (fx.data_root / "inbox" / "form_choices (1).json").write_text("{}", encoding="utf-8")
+    dest = tmp_path / "usb"
+    dest.mkdir()
+    assert "Wrote" in run_backup(fx.ctx, cfg, dest)
+    assert (fx.data_root / "locks" / "verify (1).lock").exists()
+
+
+def test_a_conflict_copy_of_another_shared_file_still_refuses_backup(keyed, tmp_path):
+    fx, cfg, _ = keyed
+    (fx.data_root / "private" / "inventory (1).json").write_text("{}", encoding="utf-8")
+    dest = tmp_path / "usb"
+    dest.mkdir()
+    with pytest.raises(UserError, match="allowed-names"):
+        run_backup(fx.ctx, cfg, dest)
+
+
+def test_rebuild_proceeds_past_a_lock_conflict_copy(fx):
+    from diagnoser.rebuild import run_rebuild
+
+    (fx.data_root / "locks" / "verify (1).lock").write_text("", encoding="utf-8")
+    run_rebuild(fx.ctx, fx.ctx.load())
+
+
+def _where(monkeypatch, data_drive, system="C:"):
+    from diagnoser import backup, doctor
+
+    monkeypatch.setattr(backup, "_system_drive", lambda: system)
+    monkeypatch.setattr(backup, "_drive_of", lambda p: data_drive if "records" in str(p) else str(p)[:2].upper())
+    monkeypatch.setattr(doctor, "drive_mode", lambda p: "mirror" if "My Drive" in str(p) else "local")
+
+
+def test_backup_folder_warnings(tmp_path, monkeypatch):
+    from pathlib import Path
+
+    from diagnoser.backup import dest_warnings
+    from diagnoser.config import MachineConfig
+
+    cfg = MachineConfig(data_root=Path("G:/My Drive/records"))
+    _where(monkeypatch, "G:")
+    assert "Google Drive" in dest_warnings(cfg, Path("G:/My Drive/backups"))[0]
+    assert "Google Drive" in dest_warnings(cfg, Path("G:/elsewhere"))[0]  # same Drive disk as the records
+    assert "C: drive" in dest_warnings(cfg, Path("C:/backups"))[0]
+    assert dest_warnings(cfg, Path("E:/backups")) == []  # another drive
+
+    cfg = MachineConfig(data_root=Path("D:/records"))
+    _where(monkeypatch, "D:")
+    assert "same disk" in dest_warnings(cfg, Path("D:/backups"))[0]
+    assert dest_warnings(cfg, Path("E:/backups")) == []
