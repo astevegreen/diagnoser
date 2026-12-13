@@ -3,12 +3,16 @@
 from __future__ import annotations
 
 import json
+import re
+from pathlib import Path
 import tomllib
 import types
 
 import pytest
 from fastapi.testclient import TestClient
 
+from diagnoser.fixtures import stage_review_demo
+from diagnoser.inventory import sha256_file
 from diagnoser import inventory, issues, keystore, medications, rebuild, review, scrub, setup_page
 from diagnoser.errors import UserError
 from diagnoser.serve.app import SCRIPT_CSP, ServeState, _enhance_integrity, create_app
@@ -42,6 +46,13 @@ def _make_client(fx, mode: str = "real"):
         r = client.get("/_auth", params={"t": state.new_token()})
         assert r.status_code == 302
     return state, client
+
+
+def _list_hash(client, tok):
+    page = client.get("/setup").text
+    m = re.search(rf'name="profile" value="{tok}">\s*<input type="hidden" name="list_hash" value="([0-9a-f]{{16}})"', page)
+    assert m, "the form carries the hash"
+    return m.group(1)
 
 
 def set_birth_dates(root, *tokens):
@@ -150,7 +161,7 @@ def test_checklist_progression_from_incomplete_to_complete(fx, fake_keyring):
 
     # Complete step 1: identities for both profiles
     for tok, name in (("pa", "Synth Alpha"), ("pb", "Synth Beta")):
-        r = client.post("/setup/identities", data={"profile": tok, "names": name}, headers=POST)
+        r = client.post("/setup/identities", data={"profile": tok, "names": name, "list_hash": _list_hash(client, tok)}, headers=POST)
         assert r.status_code == 303
     s1 = setup_page.build_checklist(state, fx.ctx.load())
     assert by_id(s1)["identities"].done
@@ -230,6 +241,7 @@ def test_save_identities_cleans_dedups_roundtrips_and_preserves_other_profiles(f
         "/setup/identities",
         data={
             "profile": "pa",
+            "list_hash": _list_hash(client, "pa"),
             "names": "  Synth One  \n\nSynth Two\nSynth One\n   ",
             "identifiers": "MRN-111\n\nMRN-222\nMRN-111",
             "phones": "555-0100\n",
@@ -249,6 +261,58 @@ def test_save_identities_cleans_dedups_roundtrips_and_preserves_other_profiles(f
     assert after["profiles"]["pa"]["emails"] == ["one@example.com", "two@example.com"]
     # Other profile is untouched
     assert after["profiles"]["pb"] == pb_before
+
+
+def test_stale_setup_tab_cannot_drop_a_name_masked_from_review(fx, fake_keyring):
+    inventory.write(fx.cfg, inventory.scan(fx.cfg).inventory)
+    stage_review_demo(fx)
+    doc = sha256_file(fx.files["letterhead"])[:16]
+    term = "Xyzzymask99"
+    spath = review.staging_path(fx.data_root, "pa", doc)
+    st = json.loads(spath.read_text(encoding="utf-8"))
+    st["record"]["notes"] = [{"page": 1, "section": "Note", "text": f"Ref {term}"}]
+    spath.write_text(json.dumps(st, indent=2), encoding="utf-8")
+
+    _, client = _make_client(fx, mode="real")
+    id_path = fx.data_root / "private" / "identities.json"
+    stale = _list_hash(client, "pa")  # the Setup tab, rendered before the mask
+
+    r = client.post(f"/review/pa/{doc}/mask", data={"term": term, "field": "names"}, headers=POST)
+    assert r.status_code == 303
+    assert term in scrub.load_identities(id_path)["profiles"]["pa"]["names"]
+    before = id_path.read_bytes()
+
+    r = client.post("/setup/identities", data={"profile": "pa", "names": "Synth One", "list_hash": stale}, headers=POST)
+    assert r.status_code == 422
+    assert "Reload this page" in r.text
+    assert term not in r.text
+    assert id_path.read_bytes() == before
+    assert term in scrub.load_identities(id_path)["profiles"]["pa"]["names"]
+
+    # No hash at all fails closed too.
+    r = client.post("/setup/identities", data={"profile": "pa", "names": "Synth One"}, headers=POST)
+    assert r.status_code == 422
+    assert id_path.read_bytes() == before
+
+    # A reloaded form saves.
+    r = client.post("/setup/identities", data={"profile": "pa", "names": f"Synth One\n{term}", "list_hash": _list_hash(client, "pa")}, headers=POST)
+    assert r.status_code == 303
+
+
+def test_privacy_fields_turn_off_spellcheck_and_suggestions_but_notes_keep_it(fx, fake_keyring):
+    _, client = _make_client(fx, mode="real")
+    page = client.get("/setup").text
+    ident = page.split('action="/setup/identities"', 1)[1].split("</form>", 1)[0]
+    areas = re.findall(r"<textarea[^>]*>", ident)
+    assert len(areas) >= 5
+    for tag in areas:
+        assert 'spellcheck="false"' in tag and 'writingsuggestions="false"' in tag
+    # The custom-exclusion patterns are not privacy fields: no attributes added there.
+    excl = re.search(r'<textarea id="custom-excludes"[^>]*>', page).group(0)
+    assert "writingsuggestions" not in excl
+    # Review's free-text note textareas are untouched too.
+    rv = (Path(setup_page.__file__).parent / "serve" / "templates" / "review.html").read_text(encoding="utf-8")
+    assert 'name="{{ name }}" rows="3"' in rv and "writingsuggestions" not in re.search(r'<textarea name="\{\{ name \}\}"[^>]*>', rv).group(0)
 
 
 def test_save_profiles_validates_birth_date_garmin_uniqueness_and_preserves_keys(fx, fake_keyring):

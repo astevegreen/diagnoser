@@ -7,6 +7,7 @@ cache — there is no separate wizard state file. Forms write atomically with
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -834,6 +835,7 @@ def page_model(state: Any, *, active_section: str | None = None) -> dict[str, An
             "token": tok,
             "display_name": display,
             "values": values,
+            "list_hash": identities_hash(entry),
         })
 
     has_key, key_err = _has_gemini_key(state)
@@ -933,8 +935,18 @@ def _clean_lines(raw: str) -> list[str]:
     return out
 
 
+def identities_hash(entry: dict[str, Any]) -> str:
+    """A short hash of one profile's privacy-list fields, as the form renders them."""
+    canon = json.dumps({f: list(entry.get(f, [])) for f in scrub.FIELDS}, sort_keys=True, ensure_ascii=False)
+    return hashlib.sha256(canon.encode("utf-8")).hexdigest()[:16]
+
+
 def save_identities(root: Path, profile: str, form: dict[str, str]) -> None:
-    """Update one profile's 5 scrub.FIELDS in private/identities.json atomically."""
+    """Update one profile's 5 scrub.FIELDS in private/identities.json atomically.
+
+    The form must carry `list_hash` (the hash of this profile's list as the form was rendered). A save with
+    no hash, or one that no longer matches the file's list, is refused with nothing written: a name added
+    since would be dropped."""
     if not _PROFILE_RE.fullmatch(profile or ""):
         raise UserError("Invalid profile token.")
 
@@ -946,6 +958,11 @@ def save_identities(root: Path, profile: str, form: dict[str, str]) -> None:
 
     profiles_map = dict(data.get("profiles", {}))
     existing = dict(profiles_map.get(profile, {}))
+    if form.get("list_hash") != identities_hash(existing):
+        raise UserError(
+            "The privacy list changed since you opened this page (for example by \"Mask this everywhere\", "
+            "or on your other computer). Nothing was saved. Reload this page and make your change again."
+        )
     updated: dict[str, Any] = {k: v for k, v in existing.items() if k not in scrub.FIELDS}
     for f in scrub.FIELDS:
         updated[f] = _clean_lines(form.get(f, ""))
@@ -1205,7 +1222,7 @@ def add_profile(root: Path, cfg: MachineConfig, form: Any) -> str:
         ids = root / "private" / "identities.json"
         known = scrub.load_identities(ids).get("profiles", {}) if ids.exists() else {}
         if token not in known:
-            save_identities(root, token, {})
+            save_identities(root, token, {"list_hash": identities_hash({})})
     except (OSError, UserError) as exc:
         # The person is saved; only their empty privacy list entry is missing, and
         # the privacy list form lists them anyway. Retrying would add them twice.

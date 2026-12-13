@@ -191,7 +191,8 @@ def test_progressive_disclosure_opens_only_next_step_and_errored_section(fx, fak
 
     # 2. Complete identities -> Step 3 (gemini_key) becomes next_step -> only #gemini-key is open
     for tok, name in (("pa", "Synth Alpha"), ("pb", "Synth Beta")):
-        assert client.post("/setup/identities", data={"profile": tok, "names": name}, headers=POST).status_code == 303
+        h = re.search(rf'name="profile" value="{tok}">\s*<input type="hidden" name="list_hash" value="([0-9a-f]{{16}})"', client.get("/setup").text).group(1)
+        assert client.post("/setup/identities", data={"profile": tok, "names": name, "list_hash": h}, headers=POST).status_code == 303
     r1 = client.get("/setup")
     assert _open_sections(r1.text) == {
         "identities": False,
