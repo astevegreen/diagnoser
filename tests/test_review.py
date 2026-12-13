@@ -273,6 +273,21 @@ def test_a_row_without_a_collection_date_opens_with_the_documents(rfx):
     assert ev["edits"] == 2  # taking the offered date isn't an edit; clearing or changing it is
 
 
+def test_the_document_date_note_is_absent_when_every_row_has_its_own_date(rfx):
+    doc = _id(rfx, "letterhead")
+    _set_record(rfx, doc, collected="2025-03-12", doc_date="2025-03-14")
+    path = review.staging_path(rfx.data_root, "pa", doc)
+    st = json.loads(path.read_text(encoding="utf-8"))
+    for lab in st["record"]["lab_results"]:
+        lab["collected_at"] = "2025-03-12"
+    path.write_text(json.dumps(st), encoding="utf-8")
+    m = review.screen(rfx.data_root, "pa", doc)
+    assert m["labs"] and not any(lab["date_from_doc"] for lab in m["labs"])
+    page = _client(rfx).get(f"/review/pa/{doc}").text
+    assert 'id="lab-0"' in page
+    assert 'id="doc-date-note"' not in page
+
+
 def test_a_cleared_collection_date_stays_cleared_in_a_draft_and_a_correction(rfx):
     doc = _id(rfx, "letterhead")
     _set_record(rfx, doc, doc_date="2025-03-14")
