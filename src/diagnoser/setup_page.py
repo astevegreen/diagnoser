@@ -303,17 +303,20 @@ def _cache_ready(cache_db: Path) -> bool:
         conn.close()
 
 
-def _cache_current(cache_db: Path, root: Path) -> bool:
-    """True when the cache matches the event files, by the check the Issues and brief pages use (`evidence.check_current`)."""
+def _cache_current(cache_db: Path, root: Path) -> str:
+    """"current", "behind" (it doesn't match the event files, by the check the Issues and brief pages use: `evidence.check_current`)
+    or "unchecked" (the check itself failed; nothing is logged, since a message may hold a path)."""
     conn = trends.open_cache(cache_db)
     if conn is None:
-        return False
+        return "unchecked"
     try:
         for profile_id, token in conn.execute("SELECT profile_id, token FROM profiles ORDER BY profile_id").fetchall():
             evidence.check_current(conn, root, profile_id, token)
-        return True
-    except (UserError, sqlite3.Error):
-        return False
+        return "current"
+    except UserError:
+        return "behind"
+    except Exception:
+        return "unchecked"
     finally:
         conn.close()
 
@@ -572,15 +575,18 @@ def build_checklist(state: Any, cfg: MachineConfig) -> SetupSummary:
     rep = layout.check_layout(root)
     inbox_waiting = len(rep.import_candidates)
     cache_ok = _cache_ready(state.ctx.cache_db)
-    cache_stale = cache_ok and not _cache_current(state.ctx.cache_db, root)
+    cache_state = _cache_current(state.ctx.cache_db, root) if cache_ok else "current"
+    cache_stale = cache_state != "current"
     import_done = cache_ok and not cache_stale and inbox_waiting == 0
     status_bits = []
     if inbox_waiting:
         status_bits.append(f"{inbox_waiting} file(s) waiting in your inbox folder to be imported")
     else:
         status_bits.append("Inbox folder is clear")
-    if cache_stale:
+    if cache_state == "behind":
         status_bits.append("local database is behind your files: click Update database")
+    elif cache_state == "unchecked":
+        status_bits.append("the local database couldn't be checked: click Update database")
     elif cache_ok:
         status_bits.append("local database is ready")
     else:

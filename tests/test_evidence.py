@@ -184,6 +184,18 @@ def test_labels_are_the_filtered_excerpts_and_say_so(dx):
     assert got["Oldmycin"]["status"] == "not_cached"
 
 
+def test_a_no_label_is_read_as_of_the_bundles_date_not_the_clock(dx):
+    from diagnoser import labels, rxnorm
+
+    fetched = date.today() - timedelta(days=35)
+    labels.store(dx.data_root, "Oldmycin", {}, today=fetched.isoformat())
+    inside = (fetched + timedelta(days=rxnorm.NO_MATCH_DAYS - 1)).isoformat()
+    got = {x["ingredient"]: x for x in evidence.context(dx.ctx.cache_db, dx.data_root, ISSUE, today=inside)["labels"]}
+    assert got["Oldmycin"]["status"] == "no_label"
+    assert bundle(dx)  # at the real clock the same row has expired
+    assert {x["ingredient"]: x for x in bundle(dx)["labels"]}["Oldmycin"]["status"] == "not_cached"
+
+
 def test_only_active_exclusions_of_this_profile_and_issue(dx):
     exclude(dx)
     exclude(dx, "ex-00000002", issue_id=ISSUE)
