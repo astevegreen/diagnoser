@@ -39,7 +39,7 @@ from pathlib import Path
 from typing import Protocol
 
 from diagnoser.paths import atomic_write_text
-from diagnoser.rxnorm import fold
+from diagnoser.rxnorm import fold, no_match_expired
 
 BASE_URL = "https://api.fda.gov"
 CACHE = "openfda"
@@ -70,13 +70,15 @@ def cache_path(root: Path, name: str) -> Path:
     return root / "refcache" / CACHE / f"{hashlib.sha256(fold(name).encode('utf-8')).hexdigest()[:32]}.json"
 
 
-def cached(root: Path, name: str) -> dict | None:
-    """The cached label sections for a name ({} for "no label"), or None when it isn't cached."""
+def cached(root: Path, name: str, today: str | None = None) -> dict | None:
+    """The cached label sections for a name ({} for "no label"), or None when it isn't cached or a "no label" has expired."""
     try:
         data = json.loads(cache_path(root, name).read_text(encoding="utf-8"))
     except (OSError, UnicodeDecodeError, json.JSONDecodeError):
         return None
     if not isinstance(data, dict) or data.get("query") != fold(name) or not isinstance(data.get("label"), dict):
+        return None
+    if not data["label"] and no_match_expired(data, today):
         return None
     return data["label"]
 
