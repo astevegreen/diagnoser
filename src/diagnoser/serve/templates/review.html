@@ -109,6 +109,9 @@
       {% if flagged %}
       <p class="banner warn">{{ flagged }} row(s) need a look: they are marked, and the first has the cursor.</p>
       {% endif %}
+      {% if labs | selectattr("date_from_doc") | list %}
+      <p class="muted" id="doc-date-note">Rows marked "document's date" had no collection date of their own, so Collected holds the document's date as it was read. Change or clear it if that isn't the day of the draw; changing the document's date above doesn't change it.</p>
+      {% endif %}
       {% for lab in labs %}
       <fieldset class="lab{% if lab.checks %} flagged{% endif %}" id="lab-{{ lab.i }}">
         <legend>Row {{ lab.i + 1 }}{% if lab.place %}, {{ lab.place }}{% endif %}</legend>
@@ -124,7 +127,7 @@
           <label>Collected {% if not cv or (cv | is_iso_day) %}<input type="date" name="lab-{{ lab.i }}-collected_at" value="{{ cv }}">{% else %}<input type="text" name="lab-{{ lab.i }}-collected_at" value="{{ cv }}" placeholder="YYYY-MM-DD">{% endif %}</label>
         </div>
         {% if lab.date_read %}<p class="muted">Read as {{ lab["values"].collected_at }} from {{ lab.date_read }}, month first. Change it if the page prints the day first.</p>{% endif %}
-        {% if lab.date_from_doc %}<p class="muted">No collection date was read on this row, so Collected holds the document's date as it was read. Change or clear it if that isn't the day of the draw; changing the document's date above doesn't change it.</p>{% endif %}
+        {% if lab.date_from_doc %}<p class="muted">Collected: document's date.</p>{% endif %}
         <label class="drop"><input type="checkbox" name="lab-{{ lab.i }}-drop"{% if lab.drop %} checked{% endif %}> Drop this row (not a result)</label>
       </fieldset>
       {% else %}

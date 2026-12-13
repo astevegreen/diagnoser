@@ -1,13 +1,13 @@
 {% extends "base.html" %}
-{% block title %}Mappings · Diagnoser{% endblock %}
+{% block title %}LOINC map · Diagnoser{% endblock %}
 {% macro printed(e) -%}
 Units: {% for u in e.units %}{{ u.label or "no unit" }} ({{ u.count }}){% if not loop.last %}, {% endif %}{% endfor %}
 {%- if e.specimens %} · Specimen: {% for sp in e.specimens %}{{ sp.label }} ({{ sp.count }}){% if not loop.last %}, {% endif %}{% endfor %}{% endif %}
 {%- endmacro %}
 {% block body %}
 <header class="page-head">
-  <p><a href="/sources">Source mappings</a></p>
-  <h1>Mappings</h1>
+  <p><a href="/sources">See also: Source map &rarr;</a></p>
+  <h1>LOINC map</h1>
   <p class="page-lede">Each test name the records print, matched to its LOINC code, so one test lines up across labs and in its trend chart.</p>
   {% if mode == "fixtures" %}
   <p class="banner fixtures">Synthetic fixtures: every name and number on this page is invented. No real data is open.</p>
