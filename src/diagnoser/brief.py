@@ -144,6 +144,9 @@ FITS: tuple[tuple[float, dict[str, int]], ...] = (
     (8, {}), (7.5, {}), (7, {}), (7, _FEWER), (6.5, _FEWER), (6.5, _FEWEST),
     (6.5, _FEWEST | {"medications": 7}), (6.5, _FEWEST | {"medications": 4}),
 )
+# The longest possibility label the brief prints: a model-written label has no length limit (`differential_record`),
+# and the cell wraps, so a longer one is cut, ending in "…", to keep the page to one sheet.
+LABEL_MAX = 120
 CHECKINS_SHOWN = 5  # the latest severities shown as an issue's trajectory
 PRIOR_SHOWN = 2  # earlier values shown beside a lab result
 # A band around the person's own baseline, for "drifting" labs (PLAN §6 M4). How wide is the
@@ -550,6 +553,8 @@ def _possibilities(conn: sqlite3.Connection, profile: str, cites: _Cites, limits
     out = _section(rows, limits["possibilities"])
     cap = limits["possibility_refs"]
     for row in out["rows"]:
+        if len(row["label"]) > LABEL_MAX:
+            row["label"] = row["label"][:LABEL_MAX - 1].rstrip() + "…"
         found = _rows(
             conn,
             """SELECT e.direction, e.kind, e.doc_id, e.page, e.line, e.line_end, e.pmid, d.authored_by

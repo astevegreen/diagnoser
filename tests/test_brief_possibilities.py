@@ -125,6 +125,33 @@ def test_the_page_shows_label_and_refs_and_nothing_else(bfx):
     assert RATIONALE not in html and NOTE not in html and "Synthetic proposed one" not in html
 
 
+def _one(fx, label):
+    conn = sqlite3.connect(fx.ctx.cache_db)
+    _run(conn, "run-one", "2026-11-20T09:00:00Z", [(label, "considering", [("for", "symptom", {}), ("against", "symptom", {})])])
+    conn.commit()
+    conn.close()
+
+
+def test_a_long_label_is_cut_to_fit_its_cell(bfx):
+    _one(bfx, "Synthetic " + "x" * 300)
+    (row,) = _assemble(bfx)["sections"]["possibilities"]["rows"]
+    assert len(row["label"]) == brief.LABEL_MAX and row["label"].endswith("…") and row["label"].startswith("Synthetic x")
+    assert row["label"] in brief.render_html(_assemble(bfx))
+
+
+def test_a_label_that_fits_is_printed_whole(bfx):
+    label = "Synthetic " + "y" * (brief.LABEL_MAX - len("Synthetic "))
+    _one(bfx, label)
+    assert _assemble(bfx)["sections"]["possibilities"]["rows"][0]["label"] == label
+
+
+def test_a_hostile_label_is_escaped(bfx):
+    _one(bfx, '<script>alert("x")</script>')
+    html = brief.render_html(_assemble(bfx))
+    part = html.split('id="possibilities"', 1)[1].split("</section>", 1)[0]
+    assert "<script>" not in part and "&lt;script&gt;alert(&#34;x&#34;)&lt;/script&gt;" in part
+
+
 def test_a_page_cited_only_by_a_possibility_is_appended(bfx):
     conn = sqlite3.connect(bfx.ctx.cache_db)
     _run(conn, "run-doc", "2026-11-20T09:00:00Z", [("Synthetic possibility", "considering", [
