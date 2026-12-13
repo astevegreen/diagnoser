@@ -1,7 +1,8 @@
 {% extends "base.html" %}
+{% from "_doc.html" import doc_ref %}
 {% block title %}Duplicates · Diagnoser{% endblock %}
 {% macro result(r) -%}
-<code>{{ r.doc_id }}</code> {{ (r.source_kind or "") | replace("_", " ") }}{% if r.doc_type %}, {{ r.doc_type | replace("_", " ") }}{% endif %}: {{ r.analyte_raw }} {{ r.value_raw }} {{ r.unit_raw or "" }}
+{{ doc_ref(r.doc_id, r.doc_type, r.day) }}, {{ (r.source_kind or "") | replace("_", " ") }}: {{ r.analyte_raw }} {{ r.value_raw }} {{ r.unit_raw or "" }}
 {%- endmacro %}
 {% block body %}
 <header class="page-head">

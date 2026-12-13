@@ -1,8 +1,9 @@
 {% extends "base.html" %}
+{% from "_doc.html" import doc_ref %}
 {% block title %}Possibilities · Diagnoser{% endblock %}
 {% macro options(choices) -%}{% for k, v in choices.items() %}<option value="{{ k }}">{{ v }}</option>{% endfor %}{%- endmacro %}
 {% macro source(e) -%}
-{% if e.pmid %}PubMed {{ e.pmid }}{% if e.found_by == "owner" %}, a paper you gave{% elif e.found_by == "search" %}, from a search below{% endif %}{% else %}{{ e.ref_table }}{% endif %}{% if e.doc_id %}, document <code>{{ e.doc_id }}</code>{% if e | place %}, {{ e | place }}{% endif %}{% endif %}
+{% if e.pmid %}PubMed {{ e.pmid }}{% if e.found_by == "owner" %}, a paper you gave{% elif e.found_by == "search" %}, from a search below{% endif %}{% else %}{{ e.ref_table }}{% endif %}{% if e.doc_id %}, document {{ doc_ref(e.doc_id, (doc_names or {}).get(e.doc_id, {}).get("doc_type"), (doc_names or {}).get(e.doc_id, {}).get("doc_date")) }}{% if e | place %}, {{ e | place }}{% endif %}{% endif %}
 {%- endmacro %}
 {% macro evidence(rows) -%}
 <ul>{% for e in rows %}
@@ -11,7 +12,7 @@
 {%- endmacro %}
 {% macro ruling(x) -%}
 <li><strong>{{ x.match_label }}</strong>{% if x.match_code %} ({{ x.match_code }}){% endif %}: {{ x.reason }}
-  <span class="muted">{{ scopes[x.scope] }}, from {{ bases[x.basis] }}, {{ x.stated_at | local_day }}{% if x.doc_id %}, document <code>{{ x.doc_id }}</code>{% if x | place %}, {{ x | place }}{% endif %}{% endif %}{% if x.issue_id %}; issue: {{ x.issue }}{% endif %}</span>
+  <span class="muted">{{ scopes[x.scope] }}, from {{ bases[x.basis] }}, {{ x.stated_at | local_day }}{% if x.doc_id %}, document {{ doc_ref(x.doc_id, (doc_names or {}).get(x.doc_id, {}).get("doc_type"), (doc_names or {}).get(x.doc_id, {}).get("doc_date")) }}{% if x | place %}, {{ x | place }}{% endif %}{% endif %}{% if x.issue_id %}; issue: {{ x.issue }}{% endif %}</span>
   {% if x.active %}
   <details><summary>Withdraw</summary>
     <form method="post" action="/possibilities/{{ profile }}">
