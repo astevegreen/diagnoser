@@ -68,7 +68,7 @@ from diagnoser import markdown_view, rowkey
 from diagnoser.dates import is_iso_day, normalize_compact_date, normalize_valid_compact_date, resolve_date_form
 from diagnoser.errors import UserError
 from diagnoser.events import append as append_event
-from diagnoser.inventory import Inventory
+from diagnoser.inventory import Inventory, read_original
 from diagnoser.layout import DOC_ID, PROFILE, is_junk
 from diagnoser.pages import DIGITAL, LINE_KINDS, TABULAR, TEXT
 from diagnoser.paths import atomic_write_text
@@ -253,6 +253,7 @@ def queue_items(root: Path) -> list[dict]:
             "reopened": reopened,
             "has_draft": bool(_draft(staging)),
             "possible_duplicate": False,
+            "new_copy_of": (read_original(root, entry) if entry else None) or "",
         }
         if profile and doc_date and doc_type:
             tk = (profile, doc_date, doc_type)
@@ -269,7 +270,7 @@ def queue_items(root: Path) -> list[dict]:
         dup_copies = bool(entry and entry.copies)
         dup_type = bool(p and d and t and type_counts.get((p, d, t), 0) >= 2)
         dup_stem = bool(p and d and stem and stem_counts.get((p, d, stem), 0) >= 2)
-        item["possible_duplicate"] = dup_copies or dup_type or dup_stem
+        item["possible_duplicate"] = dup_copies or dup_type or dup_stem or bool(item["new_copy_of"])
         out.append(item)
     return out
 
