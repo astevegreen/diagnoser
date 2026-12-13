@@ -1888,18 +1888,20 @@ def reextract_state(root: Path, profile: str, doc_id: str) -> dict[str, Any] | N
     rec = staging.get("record") or {}
     kind, version = rec.get("source_kind"), str(rec.get("extractor_version") or "")
     if kind == "text" and version.startswith("text-note-"):
-        return {"text_as_note": True, "stale": False}
+        return {"text_as_note": True, "stale": False, "missing": False}
     if kind != "tabular":
         return None
-    stale = False
+    stale, found = False, True
     try:
+        found = False
         for tbl in sources.load_profile_tables(root, profile, layout="labs"):
             if tbl.mapping_id == rec.get("mapping"):
+                found = True
                 stale = version != f"tabular-{tbl.mapping_hash}"
                 break
     except (UserError, OSError):
-        pass
-    return {"text_as_note": False, "stale": stale}
+        found = True  # the mappings couldn't be read: say nothing rather than guess
+    return {"text_as_note": False, "stale": stale, "missing": not found}
 
 
 def run_reextract_action(state: Any, cfg: MachineConfig, profile: str, doc_id: str) -> str:
@@ -1914,7 +1916,7 @@ def run_reextract_action(state: Any, cfg: MachineConfig, profile: str, doc_id: s
     )
     if not rep.staged:
         reason = next(iter(rep.skipped), "it was not read")
-        raise UserError(f"not re-extracted: {reason}")
+        raise UserError(reason)
     return "Re-extracted under the current mapping; check the rows below."
 
 

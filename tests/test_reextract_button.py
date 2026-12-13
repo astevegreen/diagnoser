@@ -59,9 +59,12 @@ def test_button_shows_for_staged_table_and_text_note_only(fx):
     for doc in (table, note):
         page = client.get(f"/review/pa/{doc}").text
         assert f'action="/review/pa/{doc}/reextract"' in page
-        assert "Re-extract with the current mapping" in page
-        assert f"uv run diagnoser extract {doc}" in page
-    assert setup_page.reextract_state(fx.data_root, "pa", note) == {"text_as_note": True, "stale": False}
+        assert ("Re-read this note" if doc == note else "Re-extract with the current mapping") in page
+        assert f"uv run diagnoser extract {'--text-as-note ' if doc == note else ''}{doc}" in page
+    assert "Re-read this note" in client.get(f"/review/pa/{note}").text
+    assert "Re-read this note" not in client.get(f"/review/pa/{table}").text
+    assert "--text-as-note" not in client.get(f"/review/pa/{table}").text
+    assert setup_page.reextract_state(fx.data_root, "pa", note) == {"text_as_note": True, "stale": False, "missing": False}
 
 
 def test_post_reextracts_a_table_after_a_mapping_change_and_the_rows_change(fx):
@@ -148,3 +151,37 @@ def test_post_honours_the_encryption_gate(fx, monkeypatch):
     r = client.post(f"/review/pa/{table}/reextract", headers=POST)
     assert r.status_code == 403 and "BitLocker" in r.text
     assert _units(fx, table) == ["mg/dL"] * 3
+
+
+def test_a_saved_draft_is_announced_as_set_aside(fx):
+    _map(fx, SPEC)
+    table = _table(fx)
+    _stage(fx, table)
+    _, client = _client(fx)
+    assert "saved draft aside" not in client.get(f"/review/pa/{table}").text
+    review.save_draft(fx.data_root, "pa", table, {"doc_type": "lab_export"})
+    assert "Re-extracting sets your saved draft aside." in client.get(f"/review/pa/{table}").text
+
+
+def test_a_skipped_re_extract_reads_once_not_doubled(fx):
+    _map(fx, SPEC)
+    table = _table(fx)
+    _stage(fx, table)
+    (fx.cfg.raw_roots["pa1"] / "labs" / "reextract.csv").write_text(HEADER + "\nX,1,u,0-1,,2025-03-14\n", encoding="utf-8")
+    _, client = _client(fx)
+    r = client.post(f"/review/pa/{table}/reextract", headers=POST)
+    assert r.status_code == 422
+    assert "Not re-extracted: file changed since the inventory" in r.text
+    assert r.text.lower().count("not re-extracted") == 1
+
+
+def test_a_missing_mapping_is_marked(fx):
+    _map(fx, SPEC)
+    table = _table(fx)
+    _stage(fx, table)
+    _, client = _client(fx)
+    assert "no longer exists" not in client.get(f"/review/pa/{table}").text
+    for f in (fx.data_root / "mappings" / "sources" / "pa").glob("*.toml"):
+        f.unlink()
+    assert setup_page.reextract_state(fx.data_root, "pa", table)["missing"] is True
+    assert "no longer exists" in client.get(f"/review/pa/{table}").text
