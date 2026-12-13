@@ -84,3 +84,61 @@ def test_command_hints_say_uv_run():
     assert HINT.search("then run `diagnoser inventory`") and not HINT.search("run `uv run diagnoser inventory`")
     bad = [where for where, text in _owner_strings() if text != PRECOMMIT_MARK and HINT.search(text)]
     assert not bad, bad
+
+
+def _terminal_hints_without_a_button(lines):
+    """Lines that send the reader to a terminal, or say `uv run diagnoser import|rebuild|extract|inventory`, with no page button named."""
+    buttons = ("Update database", "Scan record folders", "Import inbox", "Extract new files", "Look up medication names")
+    terminal_only = ("diagnoser init", "backup --new-key", "serve --fixtures", "diagnoser doc")
+    cmd = re.compile(r"diagnoser (?:import|rebuild|extract|inventory)\b")
+    for n, line in lines:
+        if "terminal" not in line.lower() and not cmd.search(line):
+            continue
+        if any(t in line for t in terminal_only) or any(b in line for b in buttons):
+            continue
+        yield n
+
+
+def test_no_page_template_sends_the_reader_to_a_terminal_without_naming_a_button():
+    """A banner or hint that says "terminal", or tells the reader to run import, rebuild, extract or inventory, names the page button too.
+
+    The commands that only a terminal can run (`init`, `backup --new-key`, the tour start, review_ai's agent text) are exempt.
+    A "(Terminal: ...)" footnote counts only when its own line also names the button.
+    """
+    root = Path(__file__).resolve().parent.parent / "src" / "diagnoser" / "serve" / "templates"
+    bad = [
+        f"{path.name}:{n}"
+        for path in sorted(root.glob("*.html"))
+        for n in _terminal_hints_without_a_button(enumerate(path.read_text(encoding="utf-8").splitlines(), start=1))
+    ]
+    assert not bad, bad
+
+
+def test_the_terminal_check_catches_the_old_banners():
+    old = [
+        (1, "There is no cache yet. Run <code>uv run diagnoser rebuild</code> in a terminal, then reload this page."),
+        (2, "then run <code>uv run diagnoser import</code> and <code>uv run diagnoser rebuild</code>."),
+        (3, "Press Update database on Setup. (Terminal: <code>uv run diagnoser rebuild</code>.)"),
+    ]
+    assert list(_terminal_hints_without_a_button(old)) == [1, 2]
+
+
+def test_setup_links_in_templates_and_flash_texts_name_a_real_step():
+    from diagnoser.serve.app import MESSAGES as app_messages
+
+    here = Path(__file__).resolve().parent.parent / "src" / "diagnoser"
+    ids = set(re.findall(r'^\s+id="([a-z_]+)",$', (here / "setup_page.py").read_text(encoding="utf-8"), re.M))
+    assert {"inventory", "extract_review", "import_rebuild"} <= ids
+    texts = [p.read_text(encoding="utf-8") for p in sorted((here / "serve" / "templates").glob("*.html"))]
+    texts += [t for _, t in app_messages.values()]
+    texts.append((here / "serve" / "app.py").read_text(encoding="utf-8"))
+    linked = {m for t in texts for m in re.findall(r"/setup#step-([a-z_]+)", t)}
+    assert linked and linked <= ids, linked - ids
+
+
+def test_flash_texts_name_the_button_not_the_command():
+    from diagnoser.serve.app import MESSAGES as app_messages
+    from diagnoser.serve.possibilities import MESSAGES as poss_messages
+
+    assert "Update database on Setup" in app_messages["dedup"][1] and "diagnoser" not in app_messages["dedup"][1]
+    assert "rebuild" not in poss_messages["exclusion_added"][1]

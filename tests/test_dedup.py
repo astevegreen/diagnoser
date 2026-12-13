@@ -306,7 +306,7 @@ def test_override_writes_need_the_right_origin(dfx):
 
 def test_without_a_cache_the_page_says_to_rebuild(fx):
     r = _client(fx).get("/duplicates")
-    assert r.status_code == 200 and "uv run diagnoser rebuild" in r.text
+    assert r.status_code == 200 and "Update database on Setup" in r.text
 
 
 def _fhir_doc(fx):
