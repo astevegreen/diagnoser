@@ -18,6 +18,16 @@
   key is shown once, for the password manager, and only the public key is saved,
   and only after the owner pastes the secret back at a hidden prompt (a mismatch or end of input
   saves nothing). A second key is added only with `--add-key`.
+- `backup --check <archive>` decrypts an archive as a stream and checks every file
+  against the manifest's size and hash, writing nothing: proof that the key opens it.
+- `restore <archive> <root>` makes the same check, then a second pass writes each
+  file beside its place and moves them all in only when that pass checks out too.
+  It never overwrites a file, then lays out the folders a backup leaves out with
+  `init_root`. The raw roots' files go to `--originals-to`, one folder per token.
+- `machine.toml` stays out of the archive: it holds this machine's own paths (the
+  home folder, Drive's mount, the raw roots' folders), which are wrong on another
+  machine. The raw-root tokens are in the archive's paths already; `restore`
+  prints the lines to set again, and the setup guide's §9 lists them.
 """
 
 from __future__ import annotations
@@ -393,9 +403,385 @@ def encrypt_stream(produce, target: Path, recipients) -> int:
 
 
 def decrypt_listing(archive: Path, identity: str) -> list[str]:
-    """Member names of a backup, for tests and a later `restore`."""
+    """Member names of a backup, read whole into memory: for tests. `check_archive` streams."""
     import pyrage
 
     plain = pyrage.decrypt(archive.read_bytes(), [pyrage.x25519.Identity.from_str(identity)])
     with tarfile.open(fileobj=io.BytesIO(plain)) as tar:
         return tar.getnames()
+
+
+# ---- check and restore -------------------------------------------------------------
+
+_CHUNK = 1 << 20
+MACHINE_RE = re.compile(r"[a-z0-9][a-z0-9-]{0,31}")
+
+
+def read_secret(command: str, stdin=None, prompt=None):
+    """The backup's secret key, pasted at a hidden prompt in the owner's own terminal, as an age identity."""
+    import getpass
+
+    stdin = sys.stdin if stdin is None else stdin
+    prompt = getpass.getpass if prompt is None else prompt
+    if stdin is None or not stdin.isatty():
+        raise UserError(
+            f"Run `uv run diagnoser {command}` in your own terminal: it asks for the backup's secret key at a hidden prompt."
+        )
+    try:
+        secret = prompt("Paste the backup's secret key from your password manager (hidden): ")
+    except (EOFError, KeyboardInterrupt):
+        raise UserError("No key given, so nothing was read.") from None
+    return identity_from(secret)
+
+
+def identity_from(secret):
+    """An age identity from its text; anything that isn't one is refused without echoing it."""
+    import pyrage
+
+    if not isinstance(secret, str):
+        return secret
+    try:
+        return pyrage.x25519.Identity.from_str(secret.strip())
+    except Exception:  # pyrage's IdentityError, or a ValueError for text it can't parse
+        raise UserError("That isn't an age secret key (it starts with AGE-SECRET-KEY-). Nothing was read.") from None
+
+
+_DEVICE = re.compile(r"(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\..*)?", re.I)
+
+
+def _bad_part(p: str) -> bool:
+    """A path part Windows would read as something else: empty, `.`/`..`, a separator, a device name, a trailing dot or space."""
+    return (
+        p in ("", ".", "..")
+        or "\\" in p
+        or ":" in p
+        or p.endswith((".", " "))
+        or bool(_DEVICE.fullmatch(p))
+    )
+
+
+def _member_parts(name: str) -> tuple[str, str, str]:
+    """('data', folder, rel) or ('raw', token, rel) for an archive member; anything else refuses."""
+    from diagnoser.config import ROOT_TOKEN_RE
+
+    parts = name.split("/")
+    if len(parts) >= 3 and not any(_bad_part(p) for p in parts):
+        if parts[0] == "data" and parts[1] in BACKED_UP:
+            return "data", parts[1], "/".join(parts[2:])
+        if parts[0] == "raw" and ROOT_TOKEN_RE.fullmatch(parts[1]):
+            return "raw", parts[1], "/".join(parts[2:])
+    raise UserError("the archive holds a file outside data/ and raw/, so it isn't a Diagnoser backup. Nothing was written.")
+
+
+def _read_archive(archive: Path, identity, sink=None) -> dict:
+    """Decrypt `archive` as a stream and check every file against its manifest; returns the counts.
+
+    age decrypts in a thread into an OS pipe; the tar is read from the other end a chunk at a time, so the plaintext
+    is never whole in memory and touches no disk unless `sink(name, tarinfo)` returns a file to copy it into.
+    """
+    import pyrage
+
+    try:
+        src = open(archive, "rb")
+    except OSError:
+        raise UserError("the archive couldn't be opened; give the path of a .tar.age file") from None
+    failure: list[BaseException] = []
+    rfd, wfd = os.pipe()
+    r, w = os.fdopen(rfd, "rb"), os.fdopen(wfd, "wb")
+
+    def run():
+        try:
+            with w:
+                pyrage.decrypt_io(src, w, [identity])
+        except BaseException as exc:  # handed to the main thread
+            failure.append(exc)
+
+    worker = threading.Thread(target=run, name="backup-decrypt", daemon=True)
+    seen: dict[str, tuple[int, str]] = {}
+    folded: set[str] = set()
+    manifest = None
+    problem: BaseException | None = None
+    try:
+        try:
+            worker.start()
+        except BaseException:
+            w.close()
+            raise
+        with tarfile.open(fileobj=r, mode="r|") as tar:
+            for info in tar:
+                if manifest is not None:
+                    raise UserError("the archive has files after its manifest, so it isn't a Diagnoser backup. Nothing was written.")
+                if info.name == "manifest.json" and info.isreg():
+                    manifest = json.loads(tar.extractfile(info).read().decode("utf-8"))
+                    continue
+                _member_parts(info.name)
+                if not info.isreg():
+                    raise UserError("the archive holds something other than a plain file, so it isn't a Diagnoser backup. Nothing was written.")
+                if info.name.casefold() in folded:  # Windows folders don't tell names apart by case
+                    raise UserError("the archive holds one file twice, so it isn't a Diagnoser backup. Nothing was written.")
+                folded.add(info.name.casefold())
+                fh = tar.extractfile(info)
+                out = sink(info.name, info) if sink is not None else None
+                sha, size = hashlib.sha256(), 0
+                try:
+                    while chunk := fh.read(_CHUNK):
+                        sha.update(chunk)
+                        size += len(chunk)
+                        if out is not None:
+                            out.write(chunk)
+                finally:
+                    if out is not None:
+                        out.close()
+                seen[info.name] = (size, sha.hexdigest())
+        while r.read(_CHUNK):  # the tar's end padding: read it all, so age finishes and checks the last chunk
+            pass
+    except BaseException as exc:
+        problem = exc
+    finally:
+        r.close()  # after a refusal, a writer still mid-chunk gets a broken pipe instead of blocking
+        worker.join()
+        src.close()
+    if isinstance(problem, (UserError, KeyboardInterrupt)):
+        raise problem
+    if isinstance(problem, OSError):  # writing a restored file failed; age then only saw the pipe close
+        raise UserError(f"a file couldn't be written ({type(problem).__name__}). Nothing was restored.") from None
+    if failure:
+        raise UserError(
+            "the archive couldn't be decrypted: this key doesn't open it, or the file is damaged or incomplete. Nothing was written."
+        )
+    if problem is not None:
+        raise UserError("the archive decrypted, but it isn't a readable Diagnoser backup. Nothing was written.") from None
+    if not isinstance(manifest, dict) or manifest.get("format") != 1 or not isinstance(manifest.get("files"), list):
+        raise UserError("the archive has no manifest Diagnoser can read, so it is incomplete. Nothing was written.")
+    try:
+        listed = {f["name"]: (int(f["size"]), str(f["sha256"])) for f in manifest["files"]}
+    except (KeyError, TypeError, ValueError):
+        raise UserError("the archive's manifest is damaged. Nothing was written.") from None
+    if listed != seen:
+        differ = len(set(listed) ^ set(seen)) + sum(1 for n in set(listed) & set(seen) if listed[n] != seen[n])
+        raise UserError(
+            f"{differ} file(s) in the archive don't match its manifest, so it is damaged. Nothing was written."
+        )
+    raw = [n for n in seen if n.startswith("raw/")]
+    machine = manifest.get("machine")
+    created = manifest.get("created")
+    return {
+        "names": sorted(seen),
+        "files": len(seen),
+        "data": len(seen) - len(raw),
+        "raw": len(raw),
+        "raw_tokens": sorted({n.split("/")[1] for n in raw}),
+        "bytes": sum(size for size, _ in seen.values()),
+        "machine": machine if isinstance(machine, str) and MACHINE_RE.fullmatch(machine) else "",
+        "created": created if isinstance(created, str) and re.fullmatch(r"\d{4}-\d{2}-\d{2}", created) else "",
+    }
+
+
+def _made(counts: dict) -> str:
+    made = f" made {counts['created']}" if counts["created"] else ""
+    return made + (f" on machine '{counts['machine']}'" if counts["machine"] else "")
+
+
+def check_archive(archive: Path, identity) -> str:
+    """`backup --check`: decrypt the archive and check every file against its manifest, writing nothing."""
+    counts = _read_archive(archive, identity_from(identity))
+    raw = f" and {counts['raw']} raw file(s) from {len(counts['raw_tokens'])} raw root(s)" if counts["raw"] else ""
+    return (
+        f"The archive{_made(counts)} opens with this key: {counts['files']} file(s), {counts['data']} from the data root{raw}, "
+        f"{counts['bytes'] / 1_000_000:.1f} MB, and every one matches the manifest. Nothing was written."
+    )
+
+
+def _files_in(folder: Path, data_root: bool) -> list[str]:
+    """Files already in `folder` that a restore must not land on: junk and init's untouched skeletons don't count."""
+    from diagnoser.datainit import is_untouched_skeleton
+    from diagnoser.layout import is_junk
+
+    found: list[str] = []
+    if not folder.is_dir():
+        return found
+    for dirpath, _dirs, files in os.walk(folder):
+        for f in files:
+            rel = (Path(dirpath) / f).relative_to(folder).as_posix()
+            if is_junk(f) or (data_root and is_untouched_skeleton(folder, rel)):
+                continue
+            found.append(rel)
+    return found
+
+
+def restore_targets(ctx: Context, root: Path, raw_to: Path | None) -> MachineConfig | None:
+    """Refuse targets a restore can't use, writing nothing; returns this machine's config, if it has one yet."""
+    from diagnoser.datainit import check_root
+
+    cfg = check_root(ctx, root)
+    if raw_to is not None:
+        if not raw_to.is_absolute():
+            raise UserError("give --originals-to as an absolute path")
+        if raw_to.exists() and not raw_to.is_dir():
+            raise UserError("the --originals-to folder exists and isn't a folder")
+        for label, inside in (("the repo", ctx.repo), ("the app-data folder", ctx.app_data)):
+            if is_within(raw_to, inside):
+                raise UserError(f"the --originals-to folder can't be inside {label}")
+        if is_within(raw_to, root) or is_within(root, raw_to):
+            raise UserError("the data root and the --originals-to folder can't contain each other")
+    return cfg
+
+
+def run_restore(
+    ctx: Context,
+    archive: Path,
+    root: Path,
+    identity,
+    *,
+    raw_to: Path | None = None,
+    skip_raw: bool = False,
+    into_existing: bool = False,
+) -> tuple[str, bool]:
+    """`diagnoser restore`: check the whole archive first, then unpack it, then lay out the rest as `init` does.
+
+    Nothing is written until every file has been decrypted and matched to the manifest. A file already in a target
+    is never overwritten (only `init`'s untouched starter files are), and without `into_existing` a target must
+    hold no files at all. Each file is written beside its place and moved in only after the second pass checks out.
+    """
+    from diagnoser.datainit import init_root, is_untouched_skeleton
+
+    identity = identity_from(identity)
+    if raw_to is not None and skip_raw:
+        raise UserError("give --originals-to or --skip-originals, not both")
+    restore_targets(ctx, root, raw_to)
+    if not archive.is_file():
+        raise UserError("the archive isn't there; give the path of a .tar.age file")
+    if not into_existing:
+        for label, folder, is_root in (("data root", root, True), ("--originals-to folder", raw_to, False)):
+            if folder is not None and _files_in(folder, is_root):
+                raise UserError(
+                    f"the {label} already holds {len(_files_in(folder, is_root))} file(s). Restore into a new, empty folder, "
+                    "or add --into-existing to add the archive's files next to them (an existing file is never overwritten). "
+                    "Nothing was written."
+                )
+
+    counts = _read_archive(archive, identity)  # pass 1: the whole archive checks out before anything is written
+    if counts["raw"] and raw_to is None and not skip_raw:
+        raise UserError(
+            f"the archive holds {counts['raw']} raw file(s) from {len(counts['raw_tokens'])} raw root(s). Give --originals-to "
+            "<an empty folder> for them (each raw root goes in a subfolder named by its token), or --skip-originals to leave "
+            "them out because the raw roots are still there. Nothing was written."
+        )
+
+    def dest_of(name: str) -> Path | None:
+        kind, top, rel = _member_parts(name)
+        if kind == "data":
+            return root / top / Path(rel)
+        return None if raw_to is None else raw_to / top / Path(rel)
+
+    def taken(dest: Path) -> bool:
+        if not (dest.exists() or dest.is_symlink()):
+            return False
+        return not (is_within(dest, root) and is_untouched_skeleton(root, dest.relative_to(root).as_posix()))
+
+    clashes = sum(1 for n in counts["names"] if (d := dest_of(n)) is not None and taken(d))
+    if clashes:
+        raise UserError(
+            f"{clashes} file(s) in the archive are already in the target folders, and a restore never overwrites a file. "
+            "Restore into a new, empty folder. Nothing was written."
+        )
+
+    written: list[tuple[Path, Path, int]] = []  # (temporary file, final place, mtime)
+
+    class _Out:
+        def __init__(self, tmp: Path):
+            self.fh = open(tmp, "wb")
+
+        def write(self, data: bytes) -> None:
+            self.fh.write(data)
+
+        def close(self) -> None:
+            if not self.fh.closed:
+                self.fh.flush()
+                os.fsync(self.fh.fileno())
+                self.fh.close()
+
+    def inside_target(dest: Path) -> None:
+        """Refuse a place that a junction or link in the target folders would move outside them."""
+        base = root if is_within(dest, root) else raw_to
+        if base is None or not is_within(dest.parent.resolve(), base.resolve()):
+            raise UserError(
+                "a folder inside the target leads outside it (a junction or link), so the restore stopped. "
+                "Restore into a new, empty folder. Nothing was restored."
+            )
+
+    def sink(name: str, info) -> _Out | None:
+        dest = dest_of(name)
+        if dest is None:
+            return None
+        inside_target(dest)
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        inside_target(dest)
+        tmp = tmp_name(dest)
+        out = _Out(tmp)
+        written.append((tmp, dest, int(info.mtime)))
+        return out
+
+    moved = 0
+    try:
+        again = _read_archive(archive, identity, sink)  # pass 2: written beside their places, checked again
+        if again["names"] != counts["names"] or any(taken(dest) for _tmp, dest, _m in written):
+            raise UserError("the archive or a target folder changed during the restore. Nothing was restored; run it again.")
+        try:
+            for tmp, dest, mtime in written:
+                inside_target(dest)
+                os.replace(tmp, dest)
+                moved += 1
+                try:
+                    os.utime(dest, (mtime, mtime))
+                except OSError:
+                    pass
+        except (OSError, KeyboardInterrupt, UserError) as exc:
+            if not moved and isinstance(exc, UserError):
+                raise
+            raise UserError(
+                f"the restore stopped while moving files into place ({type(exc).__name__}): {moved} file(s) were moved "
+                f"and {len(written) - moved} were not. Empty the target folders (or remove the moved files) before "
+                "you run it again, since a restore never overwrites a file."
+            ) from None
+    finally:
+        for tmp, _dest, _m in written:
+            try:
+                if tmp.exists():
+                    tmp.unlink()
+            except OSError:
+                pass
+
+    rep, notes = init_root(ctx, root)  # the folders a backup leaves out (refcache/, locks/, ...), and machine.toml if absent
+    key_note = ""
+    cfg = ctx.load()
+    if cfg is not None and not cfg.backup_recipients:
+        cfg.backup_recipients.append(str(identity.to_public()))
+        ctx.save(cfg)
+        key_note = " Saved this key's public half in machine.toml, so the next backup uses the same key."
+    elif cfg is not None and str(identity.to_public()) not in cfg.backup_recipients:
+        key_note = (
+            " The key that opened this archive isn't among the backup keys in machine.toml, so the next backup won't "
+            "use it; keep the secret for this archive, and the one for the saved key, in your password manager. "
+            "machine.toml was left as it was."
+        )
+    restored_raw = counts["raw"] if raw_to is not None else 0
+    raw = (
+        f" and {restored_raw} raw file(s) into {len(counts['raw_tokens'])} folder(s) named by token ({', '.join(counts['raw_tokens'])})"
+        if restored_raw else ""
+    )
+    skipped = f" Left out {counts['raw']} raw file(s) (--skip-originals)." if counts["raw"] and skip_raw else ""
+    steps = (
+        " Next: in .local/machine.toml, add each raw root under [raw_roots] with its token"
+        + (" (the restored folders, or the originals if they are still there)" if restored_raw else "")
+        + ", set portable and any [time_zones] and [inventory] exclude lines this machine had; "
+        "then run `uv run diagnoser doctor` and `uv run diagnoser rebuild`."
+    )
+    msg = (
+        f"Restored the archive{_made(counts)}: {counts['data']} file(s) into the data root{raw}. "
+        f"Every file matched the manifest. Data root: {rep.summary()}.{skipped}"
+        + "".join(f" {n}" for n in notes)
+        + key_note
+        + steps
+    )
+    return msg, rep.ok

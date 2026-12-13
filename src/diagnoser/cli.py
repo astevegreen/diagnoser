@@ -33,7 +33,9 @@ ALLOWLIST: dict[str, tuple[str, str]] = {
     "guard": ("M0", "generate the agents' deny rules and hooks (previews unless --apply)"),
     "doctor": ("M0", "check this machine's setup"),
     "rebuild": ("M0", "recreate the cache from the files"),
-    "backup": ("M0", "write an age-encrypted backup to an external disk"),
+    "backup": ("M0", "write an age-encrypted backup to an external disk (--check: open one and check it, writing nothing)"),
+    "restore": ("M0", "write a backup's files into a new, empty data root, and its raw files into a folder you name; "
+                      "then lay out the data root as init does, and write machine.toml if absent (your own terminal only)"),
     "serve": ("M0", "open the local page in Edge"),
     "shortcut": ("M0", "create the desktop shortcut that opens the page"),
     "set-gemini-key": ("M0", "store the Gemini API key in the system keyring (your own terminal only)"),
@@ -431,6 +433,13 @@ def cmd_backup(ctx: Context, args, out: _Out) -> int:
 
     if args.add_key and not args.new_key:
         raise UserError("--add-key goes with --new-key: `uv run diagnoser backup --new-key --add-key`")
+    if args.check:
+        if args.new_key or args.dest:
+            raise UserError("--check takes only the archive: `uv run diagnoser backup --check <file.tar.age>`")
+        _restore_gate(ctx, "backup --check", out)
+        identity = backup.read_secret("backup --check")
+        out(backup.check_archive(Path(args.check), identity))
+        return EXIT_OK
     if args.new_key:
         out(backup.new_key(ctx, say=out, add=args.add_key))
         return EXIT_OK
@@ -439,6 +448,44 @@ def cmd_backup(ctx: Context, args, out: _Out) -> int:
     cfg = _real_data_gate(ctx, "backup", out)
     out(backup.run_backup(ctx, cfg, Path(args.dest), say=out))
     return EXIT_OK
+
+
+def _restore_gate(ctx: Context, what: str, out: _Out, root: Path | None = None, raw_to: Path | None = None) -> None:
+    """The encryption check for `restore` and `backup --check`, which may run before this machine has a machine.toml."""
+    import dataclasses
+
+    from diagnoser import winsys
+    from diagnoser.config import MachineConfig
+
+    try:
+        cfg = ctx.load()
+    except ConfigError as exc:
+        raise UserError(str(exc)) from None
+    if cfg is None:  # a new machine: judged as `init` would mark it
+        cfg = MachineConfig(machine_id="desktop", portable=winsys.has_battery())
+    cfg = dataclasses.replace(
+        cfg,
+        data_root=root or cfg.data_root,
+        raw_roots={**cfg.raw_roots, **({"restore": raw_to} if raw_to else {})},
+    )
+    warning = gates.check_encryption(ctx, cfg, what=what)
+    if warning:
+        out(warning, err=True)
+
+
+def cmd_restore(ctx: Context, args, out: _Out) -> int:
+    from diagnoser import backup
+
+    root = Path(args.root)
+    raw_to = Path(args.originals_to) if args.originals_to else None
+    _restore_gate(ctx, "restore", out, root, raw_to)
+    backup.restore_targets(ctx, root, raw_to)  # refuse a bad target before asking for the key
+    identity = backup.read_secret("restore")
+    msg, ok = backup.run_restore(
+        ctx, Path(args.archive), root, identity, raw_to=raw_to, skip_raw=args.skip_originals, into_existing=args.into_existing
+    )
+    out(msg)
+    return EXIT_OK if ok else EXIT_FAIL
 
 
 def cmd_serve(ctx: Context, args, out: _Out) -> int:
@@ -727,6 +774,19 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("dest", nargs="?", help="an existing folder on an external disk")
     p.add_argument("--new-key", action="store_true", help="make a backup key pair; saved only after you paste the secret back (your own terminal only)")
     p.add_argument("--add-key", action="store_true", help="with --new-key: add another key when one is already saved")
+    p.add_argument("--check", metavar="archive",
+                   help="decrypt a backup (a .tar.age file) with its secret key, pasted at a hidden prompt, and check every "
+                        "file against the archive's manifest; writes nothing (your own terminal only)")
+
+    p = add("restore", cmd_restore)
+    p.add_argument("archive", help="the backup, a .tar.age file")
+    p.add_argument("root", help="the data root to restore into, as an absolute path: a new, empty folder")
+    p.add_argument("--originals-to", metavar="folder",
+                   help="an empty folder for the raw roots' files: each raw root goes in a subfolder named by its token")
+    p.add_argument("--skip-originals", action="store_true", help="leave the raw roots' files out, because the raw roots are still there")
+    p.add_argument("--into-existing", action="store_true",
+                   help="restore into folders that already hold files; a file already there is never overwritten, and "
+                        "the restore stops before writing anything if one would be")
 
     p = add("serve", cmd_serve)
     p.add_argument("--fixtures", action="store_true", help="serve synthetic fixtures instead of real data")
