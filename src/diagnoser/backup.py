@@ -48,7 +48,7 @@ import threading
 from datetime import date, datetime, timezone
 from pathlib import Path
 
-from diagnoser.config import ConfigError, Context, MachineConfig
+from diagnoser.config import MACHINE_ID_RE, ConfigError, Context, MachineConfig
 from diagnoser.errors import UserError
 from diagnoser.layout import BACKED_UP, check_layout, iter_files
 from diagnoser.paths import atomic_write_text, is_excluded_path, is_within, tmp_name
@@ -124,6 +124,8 @@ def _parse_status(data: object) -> dict | None:
     machine = data.get("machine")
     if files_count is None or size_bytes is None or (machine is not None and not isinstance(machine, str)):
         return None
+    if not (isinstance(machine, str) and MACHINE_ID_RE.match(machine)):
+        machine = ""  # free text from a file Drive shares never reaches a message or the page
     date_str, at_str = parsed
     return {
         **data,
@@ -229,7 +231,21 @@ def last_status(ctx: Context) -> dict | None:
     shared = read_shared(cfg)["status"]
     if shared is not None:
         found.append({**shared, "source": "shared"})
-    return max(found, key=lambda s: (s["last_backup_date"], s["last_backup_at"])) if found else None
+    return max(found, key=_recency) if found else None
+
+
+def _recency(status: dict) -> tuple[float, str]:
+    """Sort key for `last_status`: the record's UTC instant, or its date at midnight UTC when it has no time."""
+    at = status["last_backup_at"]
+    try:
+        when = datetime.fromisoformat(at.replace("Z", "+00:00")) if at else None
+    except ValueError:
+        when = None
+    if when is None:
+        when = datetime.fromisoformat(status["last_backup_date"]).replace(tzinfo=timezone.utc)
+    elif when.tzinfo is None:
+        when = when.astimezone()
+    return when.timestamp(), status["last_backup_date"]
 
 
 def backup_age_days(status: dict, today: date | None = None) -> int:

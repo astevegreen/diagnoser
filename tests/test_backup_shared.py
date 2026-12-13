@@ -7,7 +7,7 @@ from datetime import date, timedelta
 import pyrage
 import pytest
 
-from diagnoser import backup, doctor, keystore
+from diagnoser import backup, doctor, keystore, setup_page
 from diagnoser.backup import SHARED_FILE, STATUS_FILE, run_backup
 from diagnoser.config import Context
 from diagnoser.layout import check_layout
@@ -214,6 +214,67 @@ def test_a_conflict_copy_does_not_stop_a_backup(fx, machine_a, usb):
     (fx.data_root / "private" / "backup_state (1).json").write_text("{}", encoding="utf-8")
     run_backup(ctx, cfg, usb)
     assert (fx.data_root / "private" / "backup_state (1).json").exists()  # never deleted for the owner
+
+
+def test_the_setup_page_on_machine_b_accepts_the_shared_key(fx, machine_a, usb, tmp_path):
+    from diagnoser.serve.app import ServeState
+
+    ctx_a, cfg_a, *_ = machine_a
+    ctx_b, cfg_b = _second_machine(fx, tmp_path)
+    state_b = ServeState(ctx=ctx_b, port=54399, mode="real")
+    badge = lambda: setup_page.page_model(state_b)["section_badges"]["backup"]["label"]  # noqa: E731
+    assert "key not set" in badge()
+    with pytest.raises(backup.UserError, match="No backup key yet"):
+        setup_page.validate_backup_dest(ctx_b, cfg_b, str(usb))
+
+    run_backup(ctx_a, cfg_a, usb)
+
+    assert setup_page.validate_backup_dest(ctx_b, cfg_b, str(usb)) == usb  # the page's backup path accepts it
+    assert "key not set" not in badge() and "Last backed up" in badge()
+
+
+def test_the_setup_badge_says_ready_with_a_shared_key_and_no_backup_yet(fx, tmp_path):
+    from diagnoser.serve.app import ServeState
+
+    ctx_b, _cfg_b = _second_machine(fx, tmp_path)
+    _s, public = _key()
+    _write_shared(fx, format=1, recipients=[public])
+    label = setup_page.page_model(ServeState(ctx=ctx_b, port=54399, mode="real"))["section_badges"]["backup"]["label"]
+    assert label == "Ready (optional)"
+
+
+@pytest.mark.parametrize("machine", ["Dr. Quillon's laptop", "x" * 40, "UPPER", ""])
+def test_a_free_text_machine_value_in_the_shared_file_is_blanked(fx, machine_a, machine):
+    ctx, *_ = machine_a
+    when = date.today().isoformat()
+    _write_shared(fx, format=1, recipients=[], last_backup_at=f"{when}T10:00:00Z", last_backup_date=when,
+                  machine=machine, files=1, size_bytes=1)
+    got = backup.last_status(ctx)
+    assert got is not None and got["machine"] == ""
+    assert machine not in str(_backup_check(ctx).detail) or machine == ""
+
+
+def test_a_real_machine_id_is_kept(fx, machine_a):
+    ctx, *_ = machine_a
+    when = date.today().isoformat()
+    _write_shared(fx, format=1, recipients=[], last_backup_at=f"{when}T10:00:00Z", last_backup_date=when,
+                  machine="laptop-2", files=1, size_bytes=1)
+    assert backup.last_status(ctx)["machine"] == "laptop-2"
+
+
+def test_the_order_is_by_utc_time_not_by_the_writers_local_date(fx, machine_a):
+    ctx, cfg, *_ = machine_a
+    today = date.today()
+    # Machine's own record: 23:30 UTC on `today`, filed under the local date `today + 1` (a zone ahead of UTC).
+    own = {"last_backup_at": f"{today.isoformat()}T23:30:00Z", "last_backup_date": (today + timedelta(days=1)).isoformat(),
+           "machine": cfg.machine_id, "files": 1, "size_bytes": 1}
+    (ctx.local / STATUS_FILE).parent.mkdir(parents=True, exist_ok=True)
+    (ctx.local / STATUS_FILE).write_text(json.dumps(own), encoding="utf-8")
+    # Shared record: 01:00 UTC next day, filed under the local date `today` (a zone behind UTC): the later instant.
+    later = today + timedelta(days=1)
+    _write_shared(fx, format=1, recipients=[], last_backup_at=f"{later.isoformat()}T01:00:00Z",
+                  last_backup_date=today.isoformat(), machine="laptop", files=2, size_bytes=1)
+    assert backup.last_status(ctx)["files"] == 2
 
 
 # ---- doctor ------------------------------------------------------------------
