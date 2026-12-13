@@ -192,9 +192,24 @@ footer { color: #444; font-size: 7pt; border-top: 0.5pt solid #999; padding-top:
 {% endif %}
 
 {% if "possibilities" not in hidden %}
+{% set sec = s.possibilities %}
+{# Each open possibility's label and the refs cited for and against it: citations only, never the model's reasoning
+   (owner, 12 Dec 2026). A brief saved before this section was filled has only its placeholder, the empty box. #}
 <section id="possibilities">
   <h2>{{ brief.titles.possibilities }}</h2>
+  {% if sec.rows %}
+  <table>{{ cols([36, 32, 32]) }}
+    <tr><th>Possibility</th><th>For</th><th>Against</th></tr>
+    {% for r in sec.rows %}
+    <tr><td class="full">{{ r.label }}</td>{% for side in (r["for"], r.against) %}<td class="full">{{ side.refs | join("; ") }}{% if side.more %}{{ "; " if side.refs }}+{{ side.more }} more not shown{% endif %}</td>{% endfor %}</tr>
+    {% endfor %}
+  </table>
+  {% endif %}
+  {% if sec.placeholder %}
   <div class="slot"></div>
+  {% else %}
+  {{ tail(sec) }}
+  {% endif %}
 </section>
 {% endif %}
 

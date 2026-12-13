@@ -70,6 +70,8 @@ GOLDEN_BRIEF = {
         "allergies": _section([{"substance": "Synthetic allergen", "reaction": "rash", "severity": "mild", "basis": "clinician",
                                 "cite": "A1"}],
                               negatives=_section([{"match_label": "Synthetic negative", "stated_at": "2025-02-01", "cite": "A1"}])),
+        # Not what `assemble` gives now (W-31 fills the section): this pins how a brief saved before W-31, with the
+        # section still a placeholder, renders, so the empty box stays as it was.
         "possibilities": _section([], placeholder=True),
         "questions": _section([{"text": "Is a repeat worth it?"}, {"text": "When is the next check?"}], drafted="2026-11-20"),
         "open_loops": _section([{"text": "Repeat the synthetic panel.", "due_by": "2025-06-14", "cite": "A1"}]),
