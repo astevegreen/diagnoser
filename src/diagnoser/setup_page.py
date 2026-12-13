@@ -1873,6 +1873,53 @@ def run_extract_action(
     return msg
 
 
+def reextract_state(root: Path, profile: str, doc_id: str) -> dict[str, Any] | None:
+    """What the review page offers for one staged document: None unless it is a staged table or local text note.
+
+    `text_as_note` picks the run's route; `stale` marks a table staged under a mapping that has since changed."""
+    from diagnoser import review, sources
+
+    try:
+        staging = review.load(root, profile, doc_id)
+    except UserError:
+        return None
+    if staging.get("status") != "staged":
+        return None
+    rec = staging.get("record") or {}
+    kind, version = rec.get("source_kind"), str(rec.get("extractor_version") or "")
+    if kind == "text" and version.startswith("text-note-"):
+        return {"text_as_note": True, "stale": False, "missing": False}
+    if kind != "tabular":
+        return None
+    stale, found = False, True
+    try:
+        found = False
+        for tbl in sources.load_profile_tables(root, profile, layout="labs"):
+            if tbl.mapping_id == rec.get("mapping"):
+                found = True
+                stale = version != f"tabular-{tbl.mapping_hash}"
+                break
+    except (UserError, OSError):
+        found = True  # the mappings couldn't be read: say nothing rather than guess
+    return {"text_as_note": False, "stale": stale, "missing": not found}
+
+
+def run_reextract_action(state: Any, cfg: MachineConfig, profile: str, doc_id: str) -> str:
+    """Read one staged table or local text note again under the current mapping. Local and free: never Gemini."""
+    gates.check_encryption(state.ctx, cfg, what="Re-extract")
+    offer = reextract_state(cfg.data_root, profile, doc_id)
+    if offer is None:
+        raise UserError("only a staged table or a local text note can be re-extracted here; a PDF or image needs a paid extract")
+    rep = extract.run_extract(
+        cfg, None, [doc_id], text_as_note=offer["text_as_note"],
+        on_error=lambda exc: log_exception(state.ctx.logs_dir, exc),
+    )
+    if not rep.staged:
+        reason = next(iter(rep.skipped), "it was not read")
+        raise UserError(reason)
+    return "Re-extracted under the current mapping; check the rows below."
+
+
 def run_backup_action(
     state: Any,
     cfg: MachineConfig,

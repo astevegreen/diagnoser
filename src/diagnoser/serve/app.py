@@ -113,6 +113,7 @@ MESSAGES = {
     "revoked": ("warn", "Confirmation removed. The agent read commands refuse again on this machine."),
     "both": ("warn", "Tick both boxes, after checking both settings, to confirm."),
     "noconfig": ("warn", "This machine has no config yet. Run `uv run diagnoser init <data root>` first."),
+    "reextracted": ("ok", "Re-extracted under the current mapping; check the rows below."),
     "assigned": ("ok", "Saved. Press Scan record folders on Setup again any time; it keeps these choices."),
     "unchanged": ("warn", "Nothing changed."),
     "draft": ("ok", "Draft saved. It opens here next time, on either machine."),
@@ -962,7 +963,7 @@ def create_app(state: ServeState) -> FastAPI:
 
     @app.get("/review/{profile}/{doc_id}")
     async def review_doc(request: Request, profile: str, doc_id: str, msg: str = "", undo: str = ""):
-        from diagnoser import review
+        from diagnoser import review, setup_page
 
         cfg = _load(state)
         if cfg is None or not cfg.data_root or not _REVIEW_DOC.fullmatch(f"{profile}/{doc_id}"):
@@ -979,6 +980,7 @@ def create_app(state: ServeState) -> FastAPI:
             rebuild_notice=state.pop_rebuild_notice(),
             error=None,
             lock=lock,
+            reextract=setup_page.reextract_state(cfg.data_root, profile, doc_id),
             nav=build_nav_context(state, request, cfg, profile),
             undo=_undo_doc(undo) if msg == "dismissed" else "",
             **model,
@@ -1032,6 +1034,39 @@ def create_app(state: ServeState) -> FastAPI:
                 **model,
             )
         return RedirectResponse(f"/review/{profile}/{doc_id}?msg=draft", status_code=303)
+
+    @app.post("/review/{profile}/{doc_id}/reextract")
+    async def review_reextract(profile: str, doc_id: str, request: Request):
+        from diagnoser import review, setup_page
+
+        cfg = _load(state)
+        if cfg is None or not cfg.data_root or not _REVIEW_DOC.fullmatch(f"{profile}/{doc_id}"):
+            return RedirectResponse("/review", status_code=303)
+        error, status = None, 422
+        if not state.run_lock.acquire(blocking=False):
+            error, status = "Another task is already running. Wait a moment and try again.", 409
+        else:
+            try:
+                setup_page.run_reextract_action(state, cfg, profile, doc_id)
+            except GateRefused as exc:
+                error, status = str(exc), 403
+            except UserError as exc:
+                error = str(exc)
+            except Exception as exc:
+                state.log(exc)
+                error, status = "The re-extract couldn't finish; look for the newest error file in the logs folder.", 500
+            finally:
+                state.run_lock.release()
+        if error is None:
+            return RedirectResponse(f"/review/{profile}/{doc_id}?msg=reextracted", status_code=303)
+        try:
+            model = review.screen(cfg.data_root, profile, doc_id, cfg=cfg)
+        except UserError:
+            return RedirectResponse("/review", status_code=303)
+        return _render(
+            "review.html", status, mode=state.mode, message=None, error=error, error_prefix="Not re-extracted: ", lock=None,
+            nav=build_nav_context(state, request, cfg, profile), **model,
+        )
 
     @app.post("/review/{profile}/{doc_id}/mask")
     async def review_mask(profile: str, doc_id: str, request: Request):
