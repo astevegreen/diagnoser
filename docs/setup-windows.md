@@ -244,6 +244,34 @@ uv run diagnoser backup "E:\Diagnoser backups"
 
 The folder must exist, on an external disk. Back up after each session of reviewing.
 
+### Check a backup
+
+Now and then, and after making a new key, check that your secret key opens a backup:
+
+```powershell
+uv run diagnoser backup --check "E:\Diagnoser backups\diagnoser-backup-2026-01-02-desktop.tar.age"
+```
+
+Paste the secret key at the hidden prompt. Diagnoser decrypts the archive, checks every file against the list of sizes and fingerprints stored in it, and prints the counts. It writes nothing. If it says the key doesn't open the archive, try your other backup keys; if none does, make a new backup.
+
+### Restore on a new machine
+
+After a lost laptop, a dead disk or a lost Drive account: do §1, then restore before anything else (`restore` does what `init` does, so skip §4's `init`). Give a new, empty folder for the data root, and another one for the raw roots' files:
+
+```powershell
+uv run diagnoser restore "E:\Diagnoser backups\diagnoser-backup-2026-01-02-desktop.tar.age" "C:\Users\<you>\My Drive\Diagnoser" --originals-to "C:\Users\<you>\Medical"
+```
+
+Paste the secret key at the hidden prompt. Diagnoser checks the whole archive before it writes anything, then writes the data root's files into the data root and each raw root's files into a folder named by its token (`r1`, `r2`, ...) under the `--originals-to` folder. It never overwrites a file: a folder that already holds files is refused, unless you add `--into-existing`, and even then a file that is already there stops the restore before anything is written. If your raw roots are still there (in Drive, say), use `--skip-originals` instead of `--originals-to`.
+
+The restore then makes the folders a backup leaves out, and writes `.local\machine.toml` if this machine has none, with the data root and the key you pasted. `machine.toml` isn't in the backup: it holds this machine's own folders, which are different on a new machine. Set again by hand what the old one had (§4):
+
+- under `[raw_roots]`, each token with its folder: the restored ones (such as `r1 = 'C:\Users\<you>\Medical\r1'`), or the originals if they are still there;
+- `portable = true` on a laptop;
+- any `[time_zones]` and `[inventory] exclude` lines.
+
+Then run `uv run diagnoser guard --apply` (§6), `uv run diagnoser doctor` and `uv run diagnoser rebuild`. The page then shows what it showed before.
+
 ## 10. Passing the tool on
 
 Share a `git archive` of your commit, never the folder itself: the folder holds your settings, and its history may hold more.

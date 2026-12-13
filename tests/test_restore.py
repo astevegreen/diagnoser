@@ -1,0 +1,362 @@
+"""`diagnoser restore` and `backup --check` (SAF-1): a backup is proven by opening it, on synthetic data in tmp_path."""
+
+import hashlib
+import io
+import json
+import os
+import tarfile
+from pathlib import Path
+
+import pytest
+
+from diagnoser import backup
+from diagnoser.backup import check_archive, run_backup, run_restore
+from diagnoser.config import Context
+from diagnoser.errors import UserError
+from diagnoser.layout import MANAGED, check_layout
+from diagnoser.rebuild import dump_hash, run_rebuild
+
+
+@pytest.fixture
+def made(fx, tmp_path):
+    """The fixtures, keyed and backed up once: (fixture, config, secret, archive)."""
+    import pyrage
+
+    ident = pyrage.x25519.Identity.generate()
+    cfg = fx.ctx.load()
+    cfg.backup_recipients = [str(ident.to_public())]
+    fx.ctx.save(cfg)
+    dest = tmp_path / "usb"
+    dest.mkdir()
+    run_backup(fx.ctx, cfg, dest)
+    (archive,) = dest.iterdir()
+    return fx, cfg, str(ident), archive
+
+
+def _new_machine(tmp_path, name="new") -> Context:
+    return Context(repo=tmp_path / name / "repo", app_data=tmp_path / name / "appdata", home=tmp_path / name / "home")
+
+
+def _snapshot(base: Path) -> dict[str, tuple[int, int, str]]:
+    out = {}
+    for dirpath, dirs, files in os.walk(base):
+        for d in dirs:
+            out[(Path(dirpath) / d).relative_to(base).as_posix() + "/"] = (0, 0, "")
+        for f in files:
+            p = Path(dirpath) / f
+            st = p.stat()
+            out[p.relative_to(base).as_posix()] = (st.st_size, st.st_mtime_ns, hashlib.sha256(p.read_bytes()).hexdigest())
+    return out
+
+
+def test_a_restored_root_rebuilds_to_the_same_database(made, tmp_path):
+    fx, cfg, secret, archive = made
+    run_rebuild(fx.ctx, cfg)
+    original = dump_hash(fx.ctx.cache_db)
+
+    ctx = _new_machine(tmp_path)
+    root, raw_to = tmp_path / "new" / "Diagnoser", tmp_path / "new" / "Medical"
+    msg, ok = run_restore(ctx, archive, root, secret, raw_to=raw_to)
+    assert ok, msg
+    for folder in MANAGED:  # the ones the archive leaves out too: refcache/, locks/, ...
+        assert (root / folder).is_dir(), folder
+    assert check_layout(root).ok
+    new_cfg = ctx.load()
+    assert new_cfg.data_root == root  # machine.toml written, as `init` does
+    assert new_cfg.backup_recipients == cfg.backup_recipients  # the key that opened it backs the next one up
+    assert new_cfg.raw_roots == {}  # set by hand: the archive carries no machine paths
+    run_rebuild(ctx, new_cfg)
+    assert dump_hash(ctx.cache_db) == original
+    for token, old in cfg.raw_roots.items():
+        for p in old.rglob("*"):
+            if p.is_file() and not p.name.startswith("._") and p.name not in (".DS_Store", "desktop.ini", "Thumbs.db"):
+                assert (raw_to / token / p.relative_to(old)).read_bytes() == p.read_bytes()
+    assert "Restored" in msg and str(tmp_path) not in msg and "Testperson" not in msg
+
+
+def test_backup_check_opens_the_archive_and_writes_nothing(made, tmp_path, run, monkeypatch):
+    import getpass
+
+    from conftest import FakeTTY
+
+    fx, _cfg, secret, archive = made
+    before = _snapshot(tmp_path)
+    monkeypatch.setattr("sys.stdin", FakeTTY())
+    monkeypatch.setattr(getpass, "getpass", lambda _label: secret)
+    code, out, err = run(fx.ctx, "backup", "--check", str(archive))
+    assert code == 0, err
+    assert "opens with this key" in out and "every one matches the manifest" in out and "Nothing was written" in out
+    assert str(tmp_path) not in out + err
+    assert _snapshot(tmp_path) == before  # no file created, changed or removed, anywhere in the test's folders
+
+
+def test_check_refuses_another_key_and_a_damaged_archive(made, tmp_path):
+    import pyrage
+
+    _fx, _cfg, secret, archive = made
+    with pytest.raises(UserError, match="doesn't open it"):
+        check_archive(archive, str(pyrage.x25519.Identity.generate()))
+    cut = tmp_path / "cut.tar.age"
+    cut.write_bytes(archive.read_bytes()[:-100])
+    with pytest.raises(UserError, match="damaged or incomplete"):
+        check_archive(cut, secret)
+    with pytest.raises(UserError, match="age secret key"):
+        check_archive(archive, "not a key")
+
+
+def _archive_of(tmp_path, members: dict[str, bytes], manifest_files=None) -> tuple[Path, str]:
+    import pyrage
+
+    ident = pyrage.x25519.Identity.generate()
+    files = manifest_files
+    if files is None:
+        files = [{"name": n, "size": len(b), "sha256": hashlib.sha256(b).hexdigest()} for n, b in members.items()]
+
+    def produce(out):
+        with tarfile.open(fileobj=out, mode="w|", format=tarfile.PAX_FORMAT) as tar:
+            for name, data in members.items():
+                info = tarfile.TarInfo(name)
+                info.size = len(data)
+                tar.addfile(info, io.BytesIO(data))
+            m = json.dumps({"format": 1, "created": "2026-01-02", "machine": "desktop", "files": files}).encode()
+            info = tarfile.TarInfo("manifest.json")
+            info.size = len(m)
+            tar.addfile(info, io.BytesIO(m))
+
+    target = tmp_path / "made.tar.age"
+    backup.encrypt_stream(produce, target, [ident.to_public()])
+    return target, str(ident)
+
+
+def test_a_file_that_differs_from_the_manifest_refuses(tmp_path):
+    archive, secret = _archive_of(
+        tmp_path, {"data/events/a.jsonl": b"{}\n"}, manifest_files=[{"name": "data/events/a.jsonl", "size": 3, "sha256": "0" * 64}]
+    )
+    with pytest.raises(UserError, match="don't match its manifest"):
+        check_archive(archive, secret)
+    root = tmp_path / "root"
+    with pytest.raises(UserError, match="don't match its manifest"):
+        run_restore(_new_machine(tmp_path), archive, root, secret)
+    assert not root.exists()
+
+
+@pytest.mark.parametrize("name", [
+    "data/private/../../evil.txt", "data/notafolder/x.json", "elsewhere/x.json", "raw/R1/x.pdf",
+    "raw/r1\n/x.pdf",  # a token that only `match` (whose $ allows a final newline) would take
+    "data/private/CON", "data/private/nul.txt", "data/events/Com1.jsonl", "raw/r1/LPT9.pdf", "raw/r1/aux.tar.gz",
+    "data/private/x.", "data/private/x ", "raw/r1/folder./x.pdf",
+])
+def test_a_member_outside_data_and_raw_refuses(tmp_path, name):
+    archive, secret = _archive_of(tmp_path, {name: b"x"})
+    root = tmp_path / "root"
+    with pytest.raises(UserError, match="isn't a Diagnoser backup"):
+        run_restore(_new_machine(tmp_path), archive, root, secret, skip_raw=True)
+    assert not root.exists() and not (tmp_path / "evil.txt").exists()
+
+
+def test_names_that_differ_only_by_case_refuse(tmp_path):
+    archive, secret = _archive_of(tmp_path, {"data/events/a.jsonl": b"1\n", "data/events/A.jsonl": b"2\n"})
+    with pytest.raises(UserError, match="one file twice"):
+        check_archive(archive, secret)
+
+
+def _tmp_files(base: Path) -> list[Path]:
+    return [p for p in base.rglob("*.tmp")]
+
+
+def _files(base: Path) -> list[Path]:
+    return [p for p in base.rglob("*") if p.is_file()] if base.exists() else []
+
+
+def test_a_write_that_fails_in_the_second_pass_leaves_nothing(made, tmp_path, monkeypatch):
+    _fx, _cfg, secret, archive = made
+    real = backup._read_archive
+    calls = []
+
+    def second_pass_fails(archive, identity, sink=None):
+        calls.append(sink)
+        if sink is None:
+            return real(archive, identity)
+        opened = []
+
+        def failing_sink(name, info):
+            out = sink(name, info)
+            if out is not None:
+                opened.append(out)
+                if len(opened) == 3:
+                    def boom(_data):
+                        raise OSError("disk full")
+
+                    out.write = boom
+            return out
+
+        return real(archive, identity, failing_sink)
+
+    monkeypatch.setattr(backup, "_read_archive", second_pass_fails)
+    root, raw_to = tmp_path / "new" / "Diagnoser", tmp_path / "new" / "Medical"
+    with pytest.raises(UserError, match="couldn't be written"):
+        run_restore(_new_machine(tmp_path), archive, root, secret, raw_to=raw_to)
+    assert len(calls) == 2
+    assert _tmp_files(tmp_path / "new") == [] and _files(root) == [] and _files(raw_to) == []
+
+
+def test_a_move_that_fails_partway_says_how_many_moved(made, tmp_path, monkeypatch):
+    _fx, _cfg, secret, archive = made
+    real, moves = os.replace, []
+
+    def fail_after_one(a, b):
+        if str(a).endswith(".tmp"):
+            moves.append(b)
+            if len(moves) > 1:
+                raise OSError("device gone")
+        return real(a, b)
+
+    monkeypatch.setattr(os, "replace", fail_after_one)
+    root = tmp_path / "new" / "Diagnoser"
+    with pytest.raises(UserError) as caught:
+        run_restore(_new_machine(tmp_path), archive, root, secret, skip_raw=True)
+    msg = str(caught.value)
+    assert "1 file(s) were moved and" in msg and "Empty the target folders" in msg and str(tmp_path) not in msg
+    assert _tmp_files(tmp_path / "new") == [] and len(_files(root)) == 1
+
+
+def test_a_folder_that_leads_outside_the_target_refuses(made, tmp_path, monkeypatch):
+    _fx, _cfg, secret, archive = made
+    root = tmp_path / "new" / "Diagnoser"
+    outside = tmp_path / "elsewhere"
+    real_resolve = Path.resolve
+
+    def resolve(self, strict=False):
+        if self == root / "private":  # as if private\ were a junction to another folder
+            return outside
+        return real_resolve(self, strict=strict)
+
+    monkeypatch.setattr(Path, "resolve", resolve)
+    with pytest.raises(UserError, match="leads outside"):
+        run_restore(_new_machine(tmp_path), archive, root, secret, skip_raw=True)
+    assert _tmp_files(tmp_path / "new") == [] and _files(root) == [] and not outside.exists()
+
+
+def test_a_saved_key_that_differs_is_kept_and_named(made, tmp_path, no_battery):
+    import pyrage
+
+    from diagnoser.datainit import init_root
+
+    _fx, _cfg, secret, archive = made
+    ctx = _new_machine(tmp_path)
+    root = tmp_path / "new" / "Diagnoser"
+    init_root(ctx, root)
+    cfg = ctx.load()
+    other = str(pyrage.x25519.Identity.generate().to_public())
+    cfg.backup_recipients = [other]
+    ctx.save(cfg)
+    msg, _ok = run_restore(ctx, archive, root, secret, skip_raw=True)
+    assert "isn't among the backup keys" in msg and "AGE-SECRET-KEY" not in msg and other not in msg
+    assert ctx.load().backup_recipients == [other]
+
+
+def test_a_root_that_holds_files_refuses_without_the_flag_and_writes_nothing(made, tmp_path):
+    _fx, _cfg, secret, archive = made
+    root = tmp_path / "new" / "Diagnoser"
+    (root / "notes").mkdir(parents=True)
+    (root / "notes" / "mine.txt").write_text("keep", encoding="utf-8")
+    before = _snapshot(tmp_path)
+    with pytest.raises(UserError, match="already holds 1 file"):
+        run_restore(_new_machine(tmp_path), archive, root, secret, raw_to=tmp_path / "new" / "Medical")
+    assert _snapshot(tmp_path) == before
+
+
+def test_an_existing_file_is_never_overwritten_even_with_the_flag(made, tmp_path):
+    _fx, _cfg, secret, archive = made
+    root = tmp_path / "new" / "Diagnoser"
+    (root / "private").mkdir(parents=True)
+    mine = root / "private" / "identities.json"
+    mine.write_text('{"version": 1, "profiles": {"zz": {}}}\n', encoding="utf-8")
+    before = _snapshot(tmp_path)
+    with pytest.raises(UserError, match="never overwrites"):
+        run_restore(_new_machine(tmp_path), archive, root, secret, skip_raw=True, into_existing=True)
+    assert _snapshot(tmp_path) == before
+
+
+def test_the_flag_restores_next_to_files_the_archive_doesnt_hold(made, tmp_path):
+    _fx, _cfg, secret, archive = made
+    root = tmp_path / "new" / "Diagnoser"
+    (root / "exports").mkdir(parents=True)
+    keep = root / "exports" / "keep.txt"
+    keep.write_text("keep", encoding="utf-8")
+    msg, _ok = run_restore(_new_machine(tmp_path), archive, root, secret, skip_raw=True, into_existing=True)
+    assert keep.read_text(encoding="utf-8") == "keep"
+    assert (root / "private" / "identities.json").exists() and "Left out" in msg
+
+
+def test_init_s_untouched_starter_files_dont_block_a_restore(made, tmp_path, no_battery):
+    from diagnoser.datainit import init_root
+
+    fx, _cfg, secret, archive = made
+    ctx = _new_machine(tmp_path)
+    root = tmp_path / "new" / "Diagnoser"
+    init_root(ctx, root)  # the owner ran init first, as the guide's §4 says for a first setup
+    run_restore(ctx, archive, root, secret, skip_raw=True)
+    restored = root / "private" / "identities.json"
+    assert restored.read_bytes() == (fx.data_root / "private" / "identities.json").read_bytes()
+
+
+def test_raw_files_need_a_folder_or_skip_raw(made, tmp_path):
+    _fx, _cfg, secret, archive = made
+    root = tmp_path / "new" / "Diagnoser"
+    with pytest.raises(UserError, match="--originals-to"):
+        run_restore(_new_machine(tmp_path), archive, root, secret)
+    assert not root.exists()
+    with pytest.raises(UserError, match="can't contain each other"):
+        run_restore(_new_machine(tmp_path), archive, root, secret, raw_to=root / "raw")
+
+
+def test_a_machine_toml_pointing_elsewhere_refuses_before_the_key_is_read(made, run, monkeypatch, tmp_path):
+    from conftest import FakeTTY
+
+    fx, _cfg, _secret, archive = made
+    monkeypatch.setattr("sys.stdin", FakeTTY())
+    asked = []
+    monkeypatch.setattr("getpass.getpass", lambda label: asked.append(label) or "")
+    code, _out, err = run(fx.ctx, "restore", str(archive), str(tmp_path / "other"), "--skip-originals")
+    assert code != 0 and "different data root" in err and not asked
+
+
+def test_restore_and_check_ask_for_the_key_only_in_a_terminal(made, run, monkeypatch, tmp_path, no_battery):
+    fx, _cfg, _secret, archive = made
+    monkeypatch.setattr("sys.stdin", io.StringIO(""))  # an agent's shell
+    ctx = _new_machine(tmp_path)
+    code, _out, err = run(ctx, "restore", str(archive), str(tmp_path / "new" / "Diagnoser"), "--skip-originals")
+    assert code != 0 and "your own terminal" in err
+    code, _out, err = run(fx.ctx, "backup", "--check", str(archive))
+    assert code != 0 and "your own terminal" in err
+    assert not (tmp_path / "new" / "Diagnoser").exists()
+
+
+def test_the_cli_restores_on_a_new_machine(made, run, monkeypatch, tmp_path, no_battery):
+    import getpass
+
+    from conftest import FakeTTY
+
+    _fx, _cfg, secret, archive = made
+    monkeypatch.setattr("sys.stdin", FakeTTY())
+    monkeypatch.setattr(getpass, "getpass", lambda _label: secret)
+    ctx = _new_machine(tmp_path)
+    root = tmp_path / "new" / "Diagnoser"
+    code, out, err = run(ctx, "restore", str(archive), str(root), "--originals-to", str(tmp_path / "new" / "Medical"))
+    assert code == 0, err
+    assert "Restored" in out and "[raw_roots]" in out and "rebuild" in out
+    assert str(tmp_path) not in out + err and secret not in out + err
+
+
+def test_help_says_what_each_command_writes(capsys):
+    from diagnoser.cli import build_parser
+
+    parser = build_parser()
+    for argv, words in ((["restore", "--help"], ("empty data root", "machine.toml", "never overwritten")),
+                        (["backup", "--help"], ("writes nothing",))):
+        with pytest.raises(SystemExit):
+            parser.parse_args(argv)
+        text = " ".join(capsys.readouterr().out.split())
+        for w in words:
+            assert w in text, (argv, w)
