@@ -77,14 +77,14 @@
       <input type="hidden" name="action" value="status"><input type="hidden" name="hyp_id" value="{{ h.hyp_id }}">
       <fieldset><legend>Status</legend>
         <label>Mark as <select name="status">{% for k, v in settable.items() %}<option value="{{ k }}"{% if k == h.state.status %} selected{% endif %}>{{ v }}</option>{% endfor %}</select></label>
-        <label>Reason <input name="reason" size="28"></label>
+        <label>Why this status <input name="reason" size="28"></label>
         <button type="submit" class="secondary">Save</button>
       </fieldset>
     </form>
     <form method="post" action="/possibilities/{{ profile }}">
       <input type="hidden" name="action" value="rule_out"><input type="hidden" name="hyp_id" value="{{ h.hyp_id }}">
       <fieldset><legend>Ruled out, because…</legend>
-        <label>Reason <input name="reason" size="36" required></label>
+        <label>Why it's ruled out <input name="reason" size="36" required></label>
         <label>From <select name="basis">{{ options(bases) }}</select></label>
         <label>Document <input name="doc_id" size="16"></label>
         <label>Page <input name="page" inputmode="numeric" size="4"></label>
@@ -101,11 +101,12 @@
   <details class="review-list">
     <summary>Regimen review: {{ r.review | length }} item{{ '' if r.review | length == 1 else 's' }}</summary>
     <div class="scroll"><table>
-      <thead><tr><th>Item</th><th>Considered as a cause</th><th>Why</th><th>PGx</th><th>Labels</th><th>Sources</th></tr></thead>
+      <thead><tr><th>Item</th><th>Could this medicine be the cause?</th><th>Why</th><th>Gene–drug notes</th><th>Drug label sections read</th><th>Sources</th></tr></thead>
       <tbody>{% for i in r.review %}
-        <tr><td>{{ i.name }}</td><td>{{ "yes" if i.considered_as_cause else "no" }}</td><td>{{ i.why }}</td><td>{{ i.pgx_note or "" }}</td><td>{{ i.filtering_note }}</td><td>{% for c in i.cites %}{{ c.ref }}{% if c.cited %} ({{ c.cited }}){% endif %}{% if not loop.last %}; {% endif %}{% endfor %}</td></tr>{% endfor %}
+        <tr><td>{{ i.name }}</td><td>{{ "Possible" if i.considered_as_cause else "Judged unlikely" }}</td><td>{{ i.why }}</td><td>{{ i.pgx_note or "" }}</td><td>{{ i.filtering_note }}</td><td>{% for c in i.cites %}{{ c.ref }}{% if c.cited %} ({{ c.cited }}){% endif %}{% if not loop.last %}; {% endif %}{% endfor %}</td></tr>{% endfor %}
       </tbody>
     </table></div>
+    <p class="muted">Each item was looked at. "Possible" means it was kept as a possible cause; "Judged unlikely" means it was looked at and judged not a likely cause, never skipped. Gene–drug notes are about how your genes may affect a drug. Drug label sections read are the parts of the drug's label that were used.</p>
   </details>
   <details class="review-list">
     <summary>Sent to PubMed for this run: {{ r.searches | length }} search{{ '' if r.searches | length == 1 else 'es' }}{% if r.owner_papers %}; {{ r.owner_papers | length }} paper{{ '' if r.owner_papers | length == 1 else 's' }} you gave{% endif %}</summary>
