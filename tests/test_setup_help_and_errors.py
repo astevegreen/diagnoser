@@ -156,6 +156,11 @@ def test_progressive_disclosure_opens_only_next_step_and_errored_section(fx, fak
         json.dumps({"version": 1, "profiles": {"pa": {"names": []}, "pb": {"names": []}}}),
         encoding="utf-8",
     )
+    profiles_toml = root / "private" / "profiles.toml"  # a birth date each, so the profile step is done
+    profiles_toml.write_text(
+        profiles_toml.read_text(encoding="utf-8").replace("]\ndisplay_name", "]\nbirth_date = 1979-04-17\ndisplay_name"),
+        encoding="utf-8",
+    )
     (root / "private" / "inventory.json").write_text(
         json.dumps({"version": 2, "documents": {}}),
         encoding="utf-8",
@@ -247,7 +252,7 @@ def test_progressive_disclosure_opens_only_next_step_and_errored_section(fx, fak
 
     r_done = client.get("/setup")
     assert r_done.status_code == 200
-    assert "All 9 setup steps are complete." in r_done.text
+    assert "All 10 setup steps are complete." in r_done.text
     assert _open_sections(r_done.text) == {
         "identities": False,
         "profiles": False,

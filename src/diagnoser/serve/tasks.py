@@ -11,7 +11,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 TASK_ID_RE = re.compile(r"^[0-9a-f]{16}$")
-TASK_ACTIONS = frozenset({"inventory", "extract", "import", "backup"})
+TASK_ACTIONS = frozenset({"inventory", "extract", "import", "refs", "backup"})
 _MAX_RETAINED_TASKS = 50
 
 
@@ -22,7 +22,7 @@ class TaskCancelled(Exception):
 @dataclass
 class TaskState:
     task_id: str
-    kind: str  # "inventory" | "extract" | "import" | "backup"
+    kind: str  # "inventory" | "extract" | "import" | "refs" | "backup"
     status: str = "running"  # "running" | "completed" | "cancelled" | "failed"
     done: int = 0
     total: int = 0

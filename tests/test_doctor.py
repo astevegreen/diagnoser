@@ -156,3 +156,27 @@ def test_the_data_root_inside_the_repo_fails(fx):
     fx.ctx.save(cfg)
     c = _by_title(run_doctor(fx.ctx)[0])["Folder containment"]
     assert c.status == "fail" and "the data root is inside the repo" in c.detail
+
+
+def test_doctor_warns_for_each_profile_without_a_birth_date(fx):
+    toml = fx.data_root / "private" / "profiles.toml"
+    c = _by_title(run_doctor(fx.ctx)[0])["Birth dates"]
+    assert c.status == "warn"
+    assert "profile pa, pb" in c.detail and "unmasked" in c.detail
+    # Tokens only: no display name reaches the line.
+    for line in toml.read_text(encoding="utf-8").splitlines():
+        if line.startswith("display_name"):
+            assert line.split('"')[1] not in c.detail
+
+    toml.write_text(toml.read_text(encoding="utf-8").replace("[profiles.pa]\n", "[profiles.pa]\nbirth_date = 1979-04-17\n", 1), encoding="utf-8")
+    c = _by_title(run_doctor(fx.ctx)[0])["Birth dates"]
+    assert c.status == "warn" and c.detail.startswith("no birth date for profile pb;")
+
+    toml.write_text(toml.read_text(encoding="utf-8").replace("[profiles.pb]\n", "[profiles.pb]\nbirth_date = 1981-09-03\n", 1), encoding="utf-8")
+    c = _by_title(run_doctor(fx.ctx)[0])["Birth dates"]
+    assert c.status == "ok" and "2 profile(s)" in c.detail
+
+
+def test_birth_date_warning_goes_through_redact(fx, monkeypatch):
+    monkeypatch.setattr("diagnoser.errors.redact", lambda text, labels=None: "REDACTED")
+    assert doctor._check_birth_dates(fx.data_root).detail == "REDACTED"
