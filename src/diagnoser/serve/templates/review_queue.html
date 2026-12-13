@@ -54,6 +54,7 @@
             {% if item.has_draft %}<span class="tag ok">Draft saved</span>{% endif %}
             {% if item.flagged %}<span class="tag warn">{{ item.flagged }} check(s)</span>{% endif %}
             {% if item.possible_duplicate %}<span class="tag warn">Possible duplicate</span>{% endif %}
+            {% if item.new_copy_of %}<br><span class="muted">Looks like a new copy of <code>{{ item.new_copy_of }}</code></span>{% endif %}
           </td>
           <td class="nowrap">
             <div class="queue-actions">
