@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import sqlite3
 from html import unescape
 
@@ -165,7 +166,13 @@ def test_review_screen_highlights_redacted_pills_and_preserves_raw_padding(fx):
     after_main_form = r.text.split("</form>", 1)[1]
     assert 'class="mask-box"' in after_main_form
     assert f'action="/review/pa/{doc_id}/mask"' in after_main_form
-    assert 'name="term" autocomplete="off"' in after_main_form
+    assert 'name="term" autocomplete="off" spellcheck="false" writingsuggestions="false"' in after_main_form
+    # The privacy attributes stay off the free-text notes beside it.
+    main_form = r.text.split("</form>", 1)[0]
+    notes = re.findall(r"<textarea[^>]*>", r.text)
+    assert notes, "the note textareas are on the page"
+    for tag in notes:
+        assert "spellcheck" not in tag and "writingsuggestions" not in tag
 
 
 # ---- 2. "Mask this everywhere" & clean re-scrub -------------------------------------------------

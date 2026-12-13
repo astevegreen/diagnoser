@@ -15,6 +15,7 @@ _TASK_LABELS = {
     "inventory": ("file", "Scan record folders"),
     "extract": ("file", "Extract new files"),
     "import": ("step", "Import inbox & Garmin"),
+    "refs": ("step", "Look up medication names"),
     "backup": ("file", "Encrypted backup"),
 }
 
@@ -252,6 +253,10 @@ def setup_router(state, render, load, messages: dict[str, tuple[str, str]]) -> A
     def setup_run_import(request: Request):
         return _run_action(request, setup_page.run_import_action, action="import")
 
+    @router.post("/setup/run/refs")
+    def setup_run_refs(request: Request):
+        return _run_action(request, setup_page.run_refs_action, action="refs")
+
     @router.post("/setup/run/rebuild")
     def setup_run_rebuild(request: Request):
         return _run_action(request, setup_page.run_rebuild_action, action="rebuild")
@@ -398,6 +403,13 @@ def setup_router(state, render, load, messages: dict[str, tuple[str, str]]) -> A
                     raise UserError("No record folders are configured in your machine settings yet.")
             elif action == "import":
                 gates.check_encryption(state.ctx, cfg, what="Import inbox files")
+            elif action == "refs":
+                if getattr(state, "mode", "real") == "fixtures":
+                    raise UserError(
+                        "Demo mode never calls outside services. "
+                        "Start Diagnoser normally when you're ready to look up your own medication names."
+                    )
+                gates.check_encryption(state.ctx, cfg, what="Look up medication names")
             elif action == "extract":
                 gates.check_encryption(state.ctx, cfg, what="Extract new files")
                 limit = setup_page.parse_batch_limit(batch_limit_raw)
@@ -475,6 +487,8 @@ def setup_router(state, render, load, messages: dict[str, tuple[str, str]]) -> A
                     summary = setup_page.run_inventory_action(state, cfg, on_progress=_on_progress, cancel=task.cancel_event)
                 elif action == "import":
                     summary = setup_page.run_import_action(state, cfg, on_progress=_on_progress, cancel=task.cancel_event)
+                elif action == "refs":
+                    summary = setup_page.run_refs_action(state, cfg, on_progress=_on_progress, cancel=task.cancel_event)
                 elif action == "extract":
                     summary = setup_page.run_extract_action(
                         state,

@@ -7,9 +7,11 @@ cache — there is no separate wizard state file. Forms write atomically with
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
+import sqlite3
 import tomllib
 from dataclasses import dataclass, field
 from datetime import date
@@ -17,6 +19,7 @@ from pathlib import Path, PurePosixPath
 from typing import Any
 
 from diagnoser import (
+    agent_scrub,
     backup,
     cli,
     extract,
@@ -27,6 +30,7 @@ from diagnoser import (
     inventory,
     issues,
     keystore,
+    normalize,
     layout,
     medications,
     pages,
@@ -298,8 +302,32 @@ def _cache_ready(cache_db: Path) -> bool:
         conn.close()
 
 
+def _mappings_step(state: Any, root: Path, cache_ok: bool) -> tuple[bool, bool, str]:
+    """(done, optional, status) for the Mappings step: test names in the cache that have no code yet."""
+    if not cache_ok:
+        return False, False, "Update the database first (step 8), then confirm a code for each test name. Trends draw only tests that have one."
+    from diagnoser import mappings, trends
+
+    conn = trends.open_cache(state.ctx.cache_db)
+    if conn is None:
+        return False, False, "Update the database first (step 8), then confirm a code for each test name. Trends draw only tests that have one."
+    try:
+        conn.row_factory = None
+        confirmed = normalize.load_map(root)
+        waiting = len([k for k in mappings.unmapped(conn) if k not in confirmed])
+    except (UserError, OSError, sqlite3.Error):
+        return False, False, "Could not read the test names yet; open Mappings to see why."
+    finally:
+        conn.close()
+    if waiting:
+        return False, False, f"{waiting} test name(s) waiting for a code. Trends draw only tests that have one."
+    if not confirmed:
+        return True, True, "Optional: no test names waiting for a code."
+    return True, False, f"All test names have a code ({len(confirmed)} confirmed)."
+
+
 def build_checklist(state: Any, cfg: MachineConfig) -> SetupSummary:
-    """Compute the live 9-step setup checklist directly from current state."""
+    """Compute the live 10-step setup checklist directly from current state."""
     root = cfg.data_root
     if root is None:
         return SetupSummary(steps=[], done_count=0, total_count=0, next_step=None)
@@ -370,6 +398,12 @@ def build_checklist(state: Any, cfg: MachineConfig) -> SetupSummary:
         elif len(garmin_owners) > 1:
             prof_done = False
             prof_status = f"Only one profile can own Garmin exports (currently {', '.join(garmin_owners)})."
+        elif no_birth := [t for t, p in profiles_data.items() if not agent_scrub.birth_date(p)]:
+            prof_done = False
+            prof_status = (
+                f"Add a birth date for {', '.join(no_birth)}. Without it, a printed date of birth "
+                "isn't hidden from AI tools."
+            )
         else:
             prof_done = True
             garmin_note = f" Garmin owner: {garmin_owners[0]}." if garmin_owners else " No Garmin owner selected (optional)."
@@ -545,7 +579,20 @@ def build_checklist(state: Any, cfg: MachineConfig) -> SetupSummary:
         ],
     ))
 
-    # 9. Confirm current medications & add an issue
+    # 9. Confirm LOINC codes for test names: Trends draw only tests that have one
+    map_done, map_optional, map_status = _mappings_step(state, root, cache_ok)
+    steps.append(SetupStep(
+        id="mappings",
+        number=9,
+        title="Confirm test mappings",
+        done=map_done,
+        optional=map_optional,
+        status_text=map_status,
+        action_href="/mappings",
+        action_label="Open mappings",
+    ))
+
+    # 10. Confirm current medications & add an issue
     meds_confirmed = False
     issue_count = 0
     for tok in all_tokens:
@@ -572,7 +619,7 @@ def build_checklist(state: Any, cfg: MachineConfig) -> SetupSummary:
         mi_status = "Confirm your current medications and add at least one health issue to track."
     steps.append(SetupStep(
         id="meds_issues",
-        number=9,
+        number=10,
         title="Confirm medications and add an issue",
         done=meds_issues_done,
         status_text=mi_status,
@@ -580,6 +627,7 @@ def build_checklist(state: Any, cfg: MachineConfig) -> SetupSummary:
         action_label="Open medications",
         secondary_href="/issues",
         secondary_label="Open issues",
+        buttons=[StepButton("Look up medication names", "/setup/run/refs", "post", secondary=True)],
     ))
 
     next_step = next((s for s in steps if not s.done), None)
@@ -787,6 +835,7 @@ def page_model(state: Any, *, active_section: str | None = None) -> dict[str, An
             "token": tok,
             "display_name": display,
             "values": values,
+            "list_hash": identities_hash(entry),
         })
 
     has_key, key_err = _has_gemini_key(state)
@@ -886,8 +935,18 @@ def _clean_lines(raw: str) -> list[str]:
     return out
 
 
+def identities_hash(entry: dict[str, Any]) -> str:
+    """A short hash of one profile's privacy-list fields, as the form renders them."""
+    canon = json.dumps({f: list(entry.get(f, [])) for f in scrub.FIELDS}, sort_keys=True, ensure_ascii=False)
+    return hashlib.sha256(canon.encode("utf-8")).hexdigest()[:16]
+
+
 def save_identities(root: Path, profile: str, form: dict[str, str]) -> None:
-    """Update one profile's 5 scrub.FIELDS in private/identities.json atomically."""
+    """Update one profile's 5 scrub.FIELDS in private/identities.json atomically.
+
+    The form must carry `list_hash` (the hash of this profile's list as the form was rendered). A save with
+    no hash, or one that no longer matches the file's list, is refused with nothing written: a name added
+    since would be dropped."""
     if not _PROFILE_RE.fullmatch(profile or ""):
         raise UserError("Invalid profile token.")
 
@@ -899,6 +958,11 @@ def save_identities(root: Path, profile: str, form: dict[str, str]) -> None:
 
     profiles_map = dict(data.get("profiles", {}))
     existing = dict(profiles_map.get(profile, {}))
+    if form.get("list_hash") != identities_hash(existing):
+        raise UserError(
+            "The privacy list changed since you opened this page (for example by \"Mask this everywhere\", "
+            "or on your other computer). Nothing was saved. Reload this page and make your change again."
+        )
     updated: dict[str, Any] = {k: v for k, v in existing.items() if k not in scrub.FIELDS}
     for f in scrub.FIELDS:
         updated[f] = _clean_lines(form.get(f, ""))
@@ -1158,7 +1222,7 @@ def add_profile(root: Path, cfg: MachineConfig, form: Any) -> str:
         ids = root / "private" / "identities.json"
         known = scrub.load_identities(ids).get("profiles", {}) if ids.exists() else {}
         if token not in known:
-            save_identities(root, token, {})
+            save_identities(root, token, {"list_hash": identities_hash({})})
     except (OSError, UserError) as exc:
         # The person is saved; only their empty privacy list entry is missing, and
         # the privacy list form lists them anyway. Retrying would add them twice.
@@ -1589,6 +1653,29 @@ def run_import_action(state: Any, cfg: MachineConfig, *, on_progress=None, cance
     if hints:
         msg += " " + "; ".join(hints) + "."
     return msg
+
+
+def run_refs_action(state: Any, cfg: MachineConfig, *, on_progress=None, cancel=None) -> str:
+    """Look up the medication and supplement names `import --refs` looks up; returns counts only.
+
+    Only the names go to RxNav, openFDA and NIH's DSLD. Each run is capped, so a long list needs several runs.
+    """
+    if getattr(state, "mode", "real") == "fixtures":
+        raise UserError(
+            "Demo mode never calls outside services. "
+            "Start Diagnoser normally when you're ready to look up your own medication names."
+        )
+    gates.check_encryption(state.ctx, cfg, what="Look up medication names")
+    assert cfg.data_root is not None
+    if cancel is not None and cancel.is_set():
+        raise TaskCancelled("Look-up cancelled before it started.")
+    if on_progress is not None:
+        on_progress(0, 1)
+    lines: list[str] = []
+    cli._fetch_refs(cfg.data_root, lines.append)
+    if on_progress is not None:
+        on_progress(1, 1)
+    return " ".join(lines) + " Press Update database to use them."
 
 
 def run_rebuild_action(state: Any, cfg: MachineConfig) -> str:

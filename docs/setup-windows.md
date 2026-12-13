@@ -64,6 +64,7 @@ The page opens in Edge with invented people and records. Try the review screen, 
 2. **Ask everyone whose records you will add.** Each adult must agree, and everyone who can open the page sees every profile.
 3. **Know where the data goes:**
    - Scanned and digital pages are sent to Google's Gemini as they are, names included, to be transcribed (step 5). Nothing is sent until you run `extract`.
+   - Markdown and text notes go to Gemini too, with the names on your privacy list masked, unless you run `extract --text-as-note` (or tick that box on the page), which keeps them on this machine. Spreadsheets you have mapped stay local.
    - The names of drugs, supplements and their ingredients go to public US reference services when you run `import --refs`, and nothing else does.
    - If you use an AI coding agent on this folder, whatever it reads goes to its maker. Step 6 limits that.
    - Your data root holds transcripts, the log and the list of names to remove, as plain files. If you put it in Google Drive (step 4), Google stores them too, and phone entries (step 8) pass through Google Forms.
@@ -181,7 +182,7 @@ These are guardrails against accidents, not a security boundary.
    uv run diagnoser extract <doc_id>
    ```
 
-   When one works, `uv run diagnoser extract --all` does the rest.
+   When one works, `uv run diagnoser extract --all` does the rest. It sends Markdown and text notes to Gemini as well, not only scans; text costs little, but it is sent. Add `--text-as-note` to keep notes on this machine.
 
 5. On the page, **Review** shows each document beside what was read. Correct it and press Verify. Nothing counts until you have verified it.
 6. Build the cache that the trends and lists are drawn from. Run it again after each batch of reviews:
@@ -190,14 +191,16 @@ These are guardrails against accidents, not a security boundary.
    uv run diagnoser rebuild
    ```
 
-7. Medications. On **Medications** (under Health in the sidebar), add each medicine and supplement under **Add an item**: its name, and when it started and the dose if you know them. **Past medications** keeps what you have stopped, with its dates. Then press **Confirm current list**: that says the list is right as of today, and the page asks again after 30 days. Run `rebuild` again, then look up the names. This sends only the names of drugs, supplements and their ingredients, as section 3 says:
+7. Test mappings. Trends draw only tests that have a LOINC code, and the map starts empty. On **LOINC map** (in the sidebar), confirm a code for each test name, then press **Update database** on Setup (or run `rebuild` again). A test with no entry in the unit table stays out of the standard series.
+8. Medications. On **Medications** (under Health in the sidebar), add each medicine and supplement under **Add an item**: its name, and when it started and the dose if you know them. **Past medications** keeps what you have stopped, with its dates. Then press **Confirm current list**: that says the list is right as of today, and the page asks again after 30 days. **Medications** says how many names are not looked up yet. Look them up with the **Look up medication names** button on Setup, or:
 
    ```powershell
    uv run diagnoser import --refs
    ```
 
-8. Issues and check-ins. On **Issues**, add each problem you want to follow under **Add an issue**: a title, where it is, and when it began. Answer its history questions once. Then use **Log a check-in** to record how it is today: slide the severity, tap a word or two, and press **Save check-in**. Check-ins from a phone (section 8) join the same list after `import`.
-9. Optional: the Genome reports. Open `.local\machine.toml` in Notepad and replace the commented `genome_reports` line under `[paths]` with the path of the Genome project's reports folder, in single quotes as in section 4, then run `uv run diagnoser guard --apply` again (section 6). On the page's home, under each person's profile settings, enter the **Genome sample folder**: the folder's name only, inside the reports folder. Then:
+   This sends only the names of drugs, supplements and their ingredients, as section 3 says. Each run looks up a limited number of names, so run it again while names are left. Then run `rebuild` again so the cache has them.
+9. Issues and check-ins. On **Issues**, add each problem you want to follow under **Add an issue**: a title, where it is, and when it began. Answer its history questions once. Then use **Log a check-in** to record how it is today: slide the severity, tap a word or two, and press **Save check-in**. Check-ins from a phone (section 8) join the same list after `import`.
+10. Optional: the Genome reports. Open `.local\machine.toml` in Notepad and replace the commented `genome_reports` line under `[paths]` with the path of the Genome project's reports folder, in single quotes as in section 4, then run `uv run diagnoser guard --apply` again (section 6). On the page's home, under each person's profile settings, enter the **Genome sample folder**: the folder's name only, inside the reports folder. Then:
 
    ```powershell
    uv run diagnoser import
@@ -208,8 +211,8 @@ These are guardrails against accidents, not a security boundary.
    ```
 
    **Genome** (under Health in the sidebar) lists each report as written. If a report doesn't match the documented columns, `import` says so and `backup` refuses until that is dealt with.
-10. Optional: drop FHIR bundles or a Garmin export zip into the data root's `inbox\` folder, run `uv run diagnoser import`, then `rebuild` again. A FHIR import skips the review screen, so compare a sample of its rows with the source on the page's **Spot-check imported health records**. A Garmin export needs `garmin = true` under its person in `profiles.toml`. A FHIR bundle must carry a name or number listed in `identities.json`. What doesn't match stays in `inbox\`, the import log in the Diagnoser folder under `.local` says why, and `backup` refuses until it is dealt with.
-11. For a visit, make the one-page brief as a PDF in `exports\`, then read it on the page before you hand it over:
+11. Optional: drop FHIR bundles or a Garmin export zip into the data root's `inbox\` folder, run `uv run diagnoser import`, then `rebuild` again. A FHIR import skips the review screen, so compare a sample of its rows with the source on the page's **Spot-check imported health records**. A Garmin export needs `garmin = true` under its person in `profiles.toml`. A FHIR bundle must carry a name or number listed in `identities.json`. What doesn't match stays in `inbox\`, the import log in the Diagnoser folder under `.local` says why, and `backup` refuses until it is dealt with.
+12. For a visit, make the one-page brief as a PDF in `exports\`, then read it on the page before you hand it over:
 
    ```powershell
    uv run diagnoser brief render pa
