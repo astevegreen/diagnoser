@@ -446,15 +446,29 @@ def identity_from(secret):
         raise UserError("That isn't an age secret key (it starts with AGE-SECRET-KEY-). Nothing was read.") from None
 
 
+_DEVICE = re.compile(r"(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\..*)?", re.I)
+
+
+def _bad_part(p: str) -> bool:
+    """A path part Windows would read as something else: empty, `.`/`..`, a separator, a device name, a trailing dot or space."""
+    return (
+        p in ("", ".", "..")
+        or "\\" in p
+        or ":" in p
+        or p.endswith((".", " "))
+        or bool(_DEVICE.fullmatch(p))
+    )
+
+
 def _member_parts(name: str) -> tuple[str, str, str]:
     """('data', folder, rel) or ('raw', token, rel) for an archive member; anything else refuses."""
     from diagnoser.config import ROOT_TOKEN_RE
 
     parts = name.split("/")
-    if len(parts) >= 3 and not any(p in ("", ".", "..") or "\\" in p or ":" in p for p in parts):
+    if len(parts) >= 3 and not any(_bad_part(p) for p in parts):
         if parts[0] == "data" and parts[1] in BACKED_UP:
             return "data", parts[1], "/".join(parts[2:])
-        if parts[0] == "raw" and ROOT_TOKEN_RE.match(parts[1]):
+        if parts[0] == "raw" and ROOT_TOKEN_RE.fullmatch(parts[1]):
             return "raw", parts[1], "/".join(parts[2:])
     raise UserError("the archive holds a file outside data/ and raw/, so it isn't a Diagnoser backup. Nothing was written.")
 
@@ -484,6 +498,7 @@ def _read_archive(archive: Path, identity, sink=None) -> dict:
 
     worker = threading.Thread(target=run, name="backup-decrypt", daemon=True)
     seen: dict[str, tuple[int, str]] = {}
+    folded: set[str] = set()
     manifest = None
     problem: BaseException | None = None
     try:
@@ -502,8 +517,9 @@ def _read_archive(archive: Path, identity, sink=None) -> dict:
                 _member_parts(info.name)
                 if not info.isreg():
                     raise UserError("the archive holds something other than a plain file, so it isn't a Diagnoser backup. Nothing was written.")
-                if info.name in seen:
+                if info.name.casefold() in folded:  # Windows folders don't tell names apart by case
                     raise UserError("the archive holds one file twice, so it isn't a Diagnoser backup. Nothing was written.")
+                folded.add(info.name.casefold())
                 fh = tar.extractfile(info)
                 out = sink(info.name, info) if sink is not None else None
                 sha, size = hashlib.sha256(), 0
@@ -685,30 +701,56 @@ def run_restore(
                 os.fsync(self.fh.fileno())
                 self.fh.close()
 
+    def inside_target(dest: Path) -> None:
+        """Refuse a place that a junction or link in the target folders would move outside them."""
+        base = root if is_within(dest, root) else raw_to
+        if base is None or not is_within(dest.parent.resolve(), base.resolve()):
+            raise UserError(
+                "a folder inside the target leads outside it (a junction or link), so the restore stopped. "
+                "Restore into a new, empty folder. Nothing was restored."
+            )
+
     def sink(name: str, info) -> _Out | None:
         dest = dest_of(name)
         if dest is None:
             return None
+        inside_target(dest)
         dest.parent.mkdir(parents=True, exist_ok=True)
+        inside_target(dest)
         tmp = tmp_name(dest)
         out = _Out(tmp)
         written.append((tmp, dest, int(info.mtime)))
         return out
 
+    moved = 0
     try:
         again = _read_archive(archive, identity, sink)  # pass 2: written beside their places, checked again
         if again["names"] != counts["names"] or any(taken(dest) for _tmp, dest, _m in written):
             raise UserError("the archive or a target folder changed during the restore. Nothing was restored; run it again.")
-        for tmp, dest, mtime in written:
-            os.replace(tmp, dest)
-            try:
-                os.utime(dest, (mtime, mtime))
-            except OSError:
-                pass
+        try:
+            for tmp, dest, mtime in written:
+                inside_target(dest)
+                os.replace(tmp, dest)
+                moved += 1
+                try:
+                    os.utime(dest, (mtime, mtime))
+                except OSError:
+                    pass
+        except (OSError, KeyboardInterrupt, UserError) as exc:
+            if not moved and isinstance(exc, UserError):
+                raise
+            raise UserError(
+                f"the restore stopped while moving files into place ({type(exc).__name__}): {moved} file(s) were moved "
+                f"and {len(written) - moved} were not. Empty the target folders (or remove the moved files) before "
+                "you run it again, since a restore never overwrites a file."
+            ) from None
     finally:
         for tmp, _dest, _m in written:
-            if tmp.exists():
-                tmp.unlink()
+            try:
+                if tmp.exists():
+                    tmp.unlink()
+            except OSError:
+                pass
 
     rep, notes = init_root(ctx, root)  # the folders a backup leaves out (refcache/, locks/, ...), and machine.toml if absent
     key_note = ""
@@ -717,6 +759,12 @@ def run_restore(
         cfg.backup_recipients.append(str(identity.to_public()))
         ctx.save(cfg)
         key_note = " Saved this key's public half in machine.toml, so the next backup uses the same key."
+    elif cfg is not None and str(identity.to_public()) not in cfg.backup_recipients:
+        key_note = (
+            " The key that opened this archive isn't among the backup keys in machine.toml, so the next backup won't "
+            "use it; keep the secret for this archive, and the one for the saved key, in your password manager. "
+            "machine.toml was left as it was."
+        )
     restored_raw = counts["raw"] if raw_to is not None else 0
     raw = (
         f" and {restored_raw} raw file(s) into {len(counts['raw_tokens'])} folder(s) named by token ({', '.join(counts['raw_tokens'])})"
