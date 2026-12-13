@@ -253,16 +253,18 @@ def _system_drive() -> str:
 
 
 def dest_warnings(cfg: MachineConfig, dest: Path) -> list[str]:
-    """Why a backup folder may not protect anything. Warnings only: the owner may mean it (a USB disk can show as C:)."""
+    """Why a backup folder may not protect anything. Warnings only, not a refusal: the owner may choose this folder on purpose."""
     from diagnoser.doctor import drive_mode
 
     out: list[str] = []
-    if drive_mode(dest) != "local" or (cfg.data_root is not None and drive_mode(cfg.data_root) != "local" and _drive_of(dest) == _drive_of(cfg.data_root)):
+    data = cfg.data_root
+    on_data_disk = data is not None and bool(_drive_of(dest)) and _drive_of(dest) == _drive_of(data)
+    if drive_mode(dest) != "local" or (on_data_disk and drive_mode(data) == "stream"):
         out.append(
             "This backup folder is on Google Drive, the same place as your records. "
             "It won't help if the Drive account is lost or a bad sync deletes files. Use an external disk."
         )
-    elif cfg.data_root is not None and _drive_of(dest) and _drive_of(dest) == _drive_of(cfg.data_root):
+    elif on_data_disk:
         out.append(
             "This backup folder is on the same disk as your records, so it won't survive that disk failing. Use an external disk."
         )

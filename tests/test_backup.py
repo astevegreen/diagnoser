@@ -555,7 +555,7 @@ def test_backup_folder_warnings(tmp_path, monkeypatch):
     cfg = MachineConfig(data_root=Path("G:/My Drive/records"))
     _where(monkeypatch, "G:")
     assert "Google Drive" in dest_warnings(cfg, Path("G:/My Drive/backups"))[0]
-    assert "Google Drive" in dest_warnings(cfg, Path("G:/elsewhere"))[0]  # same Drive disk as the records
+    assert "same disk" in dest_warnings(cfg, Path("G:/elsewhere"))[0]  # mirrored My Drive: outside it is only the same disk
     assert "C: drive" in dest_warnings(cfg, Path("C:/backups"))[0]
     assert dest_warnings(cfg, Path("E:/backups")) == []  # another drive
 
@@ -563,3 +563,26 @@ def test_backup_folder_warnings(tmp_path, monkeypatch):
     _where(monkeypatch, "D:")
     assert "same disk" in dest_warnings(cfg, Path("D:/backups"))[0]
     assert dest_warnings(cfg, Path("E:/backups")) == []
+
+    cfg = MachineConfig(data_root=Path("C:/x/My Drive/records"))  # a mirrored My Drive folder
+    _where(monkeypatch, "C:")
+    assert "same disk" in dest_warnings(cfg, Path("C:/backups"))[0]
+    assert "Google Drive" not in dest_warnings(cfg, Path("C:/backups"))[0]
+    assert "Google Drive" in dest_warnings(cfg, Path("C:/x/My Drive/backups"))[0]
+
+    _where(monkeypatch, "G:")
+    monkeypatch.setattr("diagnoser.doctor.drive_mode", lambda p: "stream")  # Drive's own virtual drive
+    cfg = MachineConfig(data_root=Path("G:/records"))
+    assert "Google Drive" in dest_warnings(cfg, Path("G:/elsewhere"))[0]
+
+
+def test_the_backup_message_carries_the_folder_warning(keyed, tmp_path, monkeypatch):
+    from diagnoser import backup
+
+    fx, cfg, _ = keyed
+    dest = tmp_path / "usb"
+    dest.mkdir()
+    drive = os.path.splitdrive(str(dest))[0].upper()
+    monkeypatch.setattr(backup, "_system_drive", lambda: drive)
+    monkeypatch.setattr(backup, "_drive_of", lambda p: drive if "usb" in str(p) else "Z:")
+    assert "Warning:" in run_backup(fx.ctx, cfg, dest)
