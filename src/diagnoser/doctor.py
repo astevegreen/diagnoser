@@ -247,6 +247,8 @@ def _check_data(ctx: Context, cfg: MachineConfig, checks: list[Check], details: 
         if ident.status != "fail":
             checks.append(_check_birth_dates(root))
 
+    _check_backup(ctx, cfg, checks)
+
     # Drive mode and offline availability.
     places = [("data root", root)] + [(f"raw root {t}", p) for t, p in sorted(cfg.raw_roots.items())]
     for label, path in places:
@@ -298,6 +300,32 @@ def _check_data(ctx: Context, cfg: MachineConfig, checks: list[Check], details: 
             if problems
             else Check("ok", "Inventory excludes", f"{head}, skipped by the inventory and backup")
         )
+
+
+def _check_backup(ctx: Context, cfg: MachineConfig, checks: list[Check]) -> None:
+    """The last backup's age (the shared record, or this machine's own) and the keys it encrypts to. Counts and tokens only."""
+    from diagnoser import backup
+    from diagnoser.errors import redact
+
+    title = "Backup"
+    keys = backup.effective_recipients(cfg)
+    only_shared = len(keys) - len(cfg.backup_recipients)
+    key_note = f"{len(keys)} key(s)" + (f", {only_shared} only in the shared file" if only_shared else "")
+    status = backup.last_status(ctx)
+    if status is None:
+        hint = "run a backup from the page, or `uv run diagnoser backup <folder>`" if keys else "run `uv run diagnoser backup --new-key` in your own terminal"
+        checks.append(Check("warn", title, redact(f"no backup recorded on any machine ({key_note}); {hint}")))
+        return
+    days = backup.backup_age_days(status)
+    where = "the shared record" if status["source"] == "shared" else "this machine's own record"
+    machine = f"machine '{status['machine']}', " if status["machine"] else ""
+    detail = f"last backup {days} day(s) ago ({machine}{status['files']} file(s), from {where}); {key_note}"
+    if days > backup.STALE_DAYS:
+        checks.append(Check("warn", title, redact(f"{detail}; older than {backup.STALE_DAYS} days, so back up again")))
+    elif not keys:
+        checks.append(Check("warn", title, redact(f"{detail}; no key listed, so the next backup refuses until one is added")))
+    else:
+        checks.append(Check("ok", title, redact(detail)))
 
 
 def _check_git(ctx: Context, checks: list[Check], details: list[str]) -> None:
