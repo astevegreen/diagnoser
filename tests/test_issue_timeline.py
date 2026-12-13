@@ -139,7 +139,7 @@ def test_a_new_check_in_shows_before_the_next_rebuild(tfx):
 def test_without_a_cache_the_severity_still_draws(tfx):
     m = _model(tfx, cache=False)
     html = issue_timeline.chart_html(m)
-    assert "severity 6 of 10" in html and "training load" not in html and "uv run diagnoser rebuild" in html
+    assert "severity 6 of 10" in html and "training load" not in html and "Update database on Setup" in html
 
 
 def test_a_cache_from_before_the_garmin_tables_draws_the_rest(tfx):

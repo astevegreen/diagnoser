@@ -284,7 +284,7 @@ def test_a_route_outside_trends_cannot_send_its_own_policy(tfx):
 
 def test_without_a_cache_the_page_says_to_rebuild(fx):
     r = _client(fx).get("/trends")
-    assert r.status_code == 200 and "uv run diagnoser rebuild" in r.text
+    assert r.status_code == 200 and "Update database on Setup" in r.text
     assert _client(fx).get(f"/trends/pa/{A1C}.html").status_code == 404
 
 

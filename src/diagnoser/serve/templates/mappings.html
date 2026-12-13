@@ -23,9 +23,9 @@ Units: {% for u in e.units %}{{ u.label or "no unit" }} ({{ u.count }}){% if not
 <section id="waiting">
   <h2>Test names without a code</h2>
   {% if not model.cache %}
-  <p class="banner warn">There is no cache yet. Run <code>uv run diagnoser rebuild</code> in a terminal, then reload this page.</p>
+  <p class="banner warn">There is no cache yet. Press <a href="/setup#step-import_rebuild">Update database on Setup</a>, then reload this page. (Terminal: <code>uv run diagnoser rebuild</code>.)</p>
   {% elif model.waiting %}
-  <p class="muted">Each test name in the cache with no LOINC code, as of the last rebuild. Confirm the proposed code, type another in its place, or reject the proposal. A code you save fills in after <code>uv run diagnoser rebuild</code>.</p>
+  <p class="muted">Each test name in the cache with no LOINC code, as of the last rebuild. Confirm the proposed code, type another in its place, or reject the proposal. A code you save fills in after <a href="/setup#step-import_rebuild">Update database on Setup</a>.</p>
   <p class="muted">The map goes by the name alone, so every row with that name takes the code, whatever its specimen or unit. A row in a unit the code has no conversion for gets no standard value and stays out of the trend charts; the page says so, and you can still save.</p>
   {% for w in model.waiting %}
   <form method="post" action="/mappings" class="maprow">

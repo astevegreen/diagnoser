@@ -84,3 +84,22 @@ def test_command_hints_say_uv_run():
     assert HINT.search("then run `diagnoser inventory`") and not HINT.search("run `uv run diagnoser inventory`")
     bad = [where for where, text in _owner_strings() if text != PRECOMMIT_MARK and HINT.search(text)]
     assert not bad, bad
+
+
+def test_no_page_template_sends_the_reader_to_a_terminal_without_naming_a_button():
+    """An empty state or hint that says "in a terminal" must also name the page button that does the thing.
+
+    The commands that only a terminal can run (`init`, `backup --new-key`, the tour start) are exempt.
+    """
+    root = Path(__file__).resolve().parent.parent / "src" / "diagnoser" / "serve" / "templates"
+    buttons = ("Update database", "Scan record folders", "Import inbox", "Extract new files", "Look up medication names", "Mappings")
+    terminal_only = ("diagnoser init", "backup --new-key", "serve --fixtures")
+    bad = []
+    for path in sorted(root.glob("*.html")):
+        for n, line in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
+            if "terminal" not in line.lower() or "Terminal:" in line:
+                continue
+            if any(t in line for t in terminal_only) or any(b in line for b in buttons):
+                continue
+            bad.append(f"{path.name}:{n}")
+    assert not bad, bad
