@@ -123,6 +123,41 @@ def test_doctor_identities_matches_agent_scrub_on_profiles_toml(fx):
     assert c2.status == "fail" and "profiles.toml" in c2.detail
 
 
+def _containment(fx, token, path):
+    cfg = fx.ctx.load()
+    cfg.raw_roots[token] = path
+    fx.ctx.save(cfg)
+    return _by_title(run_doctor(fx.ctx)[0])["Folder containment"]
+
+
+def test_a_raw_root_inside_the_data_root_fails(fx):
+    # Guards: the `is_within(raw, root)` line of the containment check.
+    c = _containment(fx, "inner", fx.data_root / "inbox" / "stray")
+    assert c.status == "fail" and "raw root inner is inside the data root" in c.detail
+
+
+def test_the_app_data_folder_inside_a_raw_root_fails(fx):
+    # Guards: the `is_within(ctx.app_data, raw)` line.
+    c = _containment(fx, "wide", fx.ctx.app_data.parent)
+    assert c.status == "fail" and "the app-data folder is inside raw root wide" in c.detail
+
+
+def test_the_repo_inside_a_raw_root_fails(fx):
+    # Guards: the `is_within(ctx.repo, raw)` line.
+    c = _containment(fx, "wide", fx.ctx.repo.parent)
+    assert c.status == "fail" and "the repo is inside raw root wide" in c.detail
+
+
+def test_the_data_root_inside_the_repo_fails(fx):
+    # Guards: the `is_within(root, ctx.repo)` line.
+    cfg = fx.ctx.load()
+    cfg.data_root = fx.ctx.repo / "data"
+    cfg.data_root.mkdir(parents=True, exist_ok=True)
+    fx.ctx.save(cfg)
+    c = _by_title(run_doctor(fx.ctx)[0])["Folder containment"]
+    assert c.status == "fail" and "the data root is inside the repo" in c.detail
+
+
 def test_doctor_warns_for_each_profile_without_a_birth_date(fx):
     toml = fx.data_root / "private" / "profiles.toml"
     c = _by_title(run_doctor(fx.ctx)[0])["Birth dates"]
