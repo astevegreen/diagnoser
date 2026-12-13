@@ -37,6 +37,7 @@ from datetime import date
 from pathlib import Path
 
 from diagnoser import biometrics
+from diagnoser import versioning
 from diagnoser.errors import UserError
 from diagnoser.layout import PROFILE, SLUG, is_junk
 from diagnoser.paths import atomic_write_text, nfc
@@ -367,8 +368,10 @@ def _read_extract(folder: Path, profile: str, source: str) -> dict:
         data = json.loads((folder / EXTRACT).read_text(encoding="utf-8"))
     except (OSError, UnicodeDecodeError, json.JSONDecodeError):
         raise UserError(f"a {source} import for profile {profile} ({folder.name}) has an unreadable {EXTRACT}") from None
-    if not isinstance(data, dict) or data.get("version") != EXTRACT_VERSION or not isinstance(data.get("rows"), list):
-        raise UserError(f"a {source} import for profile {profile} ({folder.name}) has an {EXTRACT} of an unknown version")
+    if isinstance(data, dict) and data.get("version") != EXTRACT_VERSION:
+        raise UserError(versioning.extract_version_message(f"a {source} import for profile {profile} ({folder.name})", data.get("version"), EXTRACT_VERSION))
+    if not isinstance(data, dict) or not isinstance(data.get("rows"), list):
+        raise UserError(f"a {source} import for profile {profile} ({folder.name}) has an {EXTRACT} of an unknown shape")
     return data
 
 

@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import sqlite3
 
+from diagnoser import versioning
 from diagnoser.errors import UserError
 from diagnoser.pages import DIGITAL, LINE_KINDS, SCAN, SCAN_TEXT, TABULAR, TEXT
 from diagnoser.regimen import CONTEXTS
@@ -159,7 +160,7 @@ def check_document(doc_id: str, v: dict, known: dict | None = None) -> None:
         raise UserError(f"verified document {doc_id} isn't a JSON object")
     for key in v:
         if key not in DOCUMENT_KEYS and key not in RECORD_COLUMNS:
-            raise UserError(f"verified document {doc_id} has an unknown key `{key}`")
+            raise UserError(versioning.unknown_key_message(f"verified document {doc_id}", key))
         if key in DOCUMENT_KEYS and isinstance(v[key], (dict, list)):
             raise UserError(f"verified document {doc_id}: `{key}` holds a nested value")
     if v.get("quality") not in (None, *QUALITY):

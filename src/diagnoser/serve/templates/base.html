@@ -65,6 +65,7 @@
 </header>
 {% endif %}
 <main id="main"{% block main_attrs %}{% endblock %}>
+{% if nav and nav.version_notice %}<p class="banner warn" role="status">{{ nav.version_notice }}</p>{% endif %}
 {% block body %}{% endblock %}
 </main>
 {% if tp %}{% include "_tour.html" %}{% endif %}

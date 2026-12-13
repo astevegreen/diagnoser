@@ -248,6 +248,7 @@ def _check_data(ctx: Context, cfg: MachineConfig, checks: list[Check], details: 
             checks.append(_check_birth_dates(root))
 
     _check_backup(ctx, cfg, checks)
+    _check_schema(ctx, checks)
 
     # Drive mode and offline availability.
     places = [("data root", root)] + [(f"raw root {t}", p) for t, p in sorted(cfg.raw_roots.items())]
@@ -300,6 +301,15 @@ def _check_data(ctx: Context, cfg: MachineConfig, checks: list[Check], details: 
             if problems
             else Check("ok", "Inventory excludes", f"{head}, skipped by the inventory and backup")
         )
+
+
+def _check_schema(ctx: Context, checks: list[Check]) -> None:
+    """The cache's layout against this code's: a mismatch means one machine was updated and the other wasn't."""
+    from diagnoser import rebuild, versioning
+
+    skew = versioning.cache_skew(ctx.cache_db, rebuild.SCHEMA_VERSION)
+    if skew:
+        checks.append(Check("warn", "Database version", versioning.skew_notice(skew).replace("The local database", "the local database")))
 
 
 def _check_backup(ctx: Context, cfg: MachineConfig, checks: list[Check]) -> None:
