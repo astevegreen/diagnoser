@@ -185,12 +185,13 @@
       {% for person in identities_forms %}
       <form method="post" action="/setup/identities" class="setup-form fields" aria-labelledby="id-heading-{{ person.token }}">
         <input type="hidden" name="profile" value="{{ person.token }}">
+        <input type="hidden" name="list_hash" value="{{ person.list_hash }}">
         <fieldset class="setup-fieldset">
           <legend id="id-heading-{{ person.token }}">{{ person.display_name }} (<code>{{ person.token }}</code>)</legend>
           {% for field_key, field_label, field_hint in identity_fields %}
           <div class="form-group">
             <label for="id-{{ person.token }}-{{ field_key }}">{{ field_label }}</label>
-            <textarea id="id-{{ person.token }}-{{ field_key }}" name="{{ field_key }}" rows="3" aria-describedby="hint-{{ person.token }}-{{ field_key }}">{{ person.values[field_key] }}</textarea>
+            <textarea id="id-{{ person.token }}-{{ field_key }}" name="{{ field_key }}" rows="3" spellcheck="false" writingsuggestions="false" autocorrect="off" aria-describedby="hint-{{ person.token }}-{{ field_key }}">{{ person.values[field_key] }}</textarea>
             <span id="hint-{{ person.token }}-{{ field_key }}" class="muted hint">{{ field_hint }}</span>
           </div>
           {% endfor %}
@@ -212,7 +213,7 @@
       <span class="badge {{ section_badges.profiles.level }}">{{ section_badges.profiles.label }}</span>
       {% endif %}
     </summary>
-    <p class="muted">Set each person's display name, optional birth date and sex, Garmin ownership (at most one person), and optional Genome sample folder name.</p>
+    <p class="muted">Set each person's display name, birth date and sex, Garmin ownership (at most one person), and optional Genome sample folder name.</p>
     {% if profiles_error %}
     <p class="banner fail">{{ profiles_error }}</p>
     {% endif %}
@@ -224,16 +225,16 @@
           <legend id="prof-heading-{{ p.token }}">{{ p.display_name or p.token }} (<code>{{ p.token }}</code>)</legend>
           <div class="form-group">
             <label for="prof-{{ p.token }}-display-name">Display name <span aria-hidden="true">*</span></label>
-            <input type="text" id="prof-{{ p.token }}-display-name" name="display_name" value="{{ p.display_name }}" required autocomplete="name">
+            <input type="text" id="prof-{{ p.token }}-display-name" name="display_name" value="{{ p.display_name }}" required autocomplete="name" spellcheck="false" writingsuggestions="false">
           </div>
           <div class="form-group">
-            <label for="prof-{{ p.token }}-birth-date">Birth date (optional)</label>
+            <label for="prof-{{ p.token }}-birth-date">Birth date</label>
             {% if not p.birth_date or (p.birth_date | is_iso_day) %}
             <input type="date" id="prof-{{ p.token }}-birth-date" name="birth_date" value="{{ p.birth_date }}" aria-describedby="hint-{{ p.token }}-birth-date">
             {% else %}
             <input type="text" id="prof-{{ p.token }}-birth-date" name="birth_date" value="{{ p.birth_date }}" pattern="\d{4}-\d{2}-\d{2}" placeholder="YYYY-MM-DD" aria-describedby="hint-{{ p.token }}-birth-date">
             {% endif %}
-            <span id="hint-{{ p.token }}-birth-date" class="muted hint">Pick a date on the calendar or enter YYYY-MM-DD (for example, 1980-05-14), or leave blank. Entering it also hides this date from AI tools wherever it appears in the records.</span>
+            <span id="hint-{{ p.token }}-birth-date" class="muted hint">Pick a date on the calendar or enter YYYY-MM-DD (for example, 1980-05-14). Entering it hides this date from AI tools wherever it appears in the records. Without it, this step stays "To check", because a printed date of birth isn't hidden from AI tools.</span>
           </div>
           <div class="form-group">
             <label for="prof-{{ p.token }}-sex">Sex (optional)</label>
@@ -245,7 +246,7 @@
           </div>
           <div class="form-group">
             <label for="prof-{{ p.token }}-genome-sample">Genome sample folder (optional)</label>
-            <input type="text" id="prof-{{ p.token }}-genome-sample" name="genome_sample" value="{{ p.genome_sample }}" autocorrect="off" autocapitalize="none" spellcheck="false" aria-describedby="hint-{{ p.token }}-genome-sample">
+            <input type="text" id="prof-{{ p.token }}-genome-sample" name="genome_sample" value="{{ p.genome_sample }}" autocorrect="off" autocapitalize="none" spellcheck="false" writingsuggestions="false" aria-describedby="hint-{{ p.token }}-genome-sample">
             <span id="hint-{{ p.token }}-genome-sample" class="muted hint">Folder name only inside your Genome reports folder (for example, <code>Alex</code>) &mdash; never a full path or slashes (<code>/</code> or <code>\</code>). Leave blank if unused.</span>
           </div>
           <div class="form-group checkbox-row">
@@ -267,11 +268,11 @@
           <legend id="add-person-legend">New person</legend>
           <div class="form-group">
             <label for="add-display-name">Display name <span aria-hidden="true">*</span></label>
-            <input type="text" id="add-display-name" name="display_name" required autocomplete="off" aria-describedby="hint-add-display-name">
+            <input type="text" id="add-display-name" name="display_name" required autocomplete="off" spellcheck="false" writingsuggestions="false" aria-describedby="hint-add-display-name">
             <span id="hint-add-display-name" class="muted hint">Shown only on this local page, never in command output.</span>
           </div>
           <div class="form-group">
-            <label for="add-birth-date">Birth date (optional)</label>
+            <label for="add-birth-date">Birth date</label>
             <input type="date" id="add-birth-date" name="birth_date" aria-describedby="hint-add-birth-date">
             <span id="hint-add-birth-date" class="muted hint">Entering it also hides this date from AI tools wherever it appears in the records.</span>
           </div>
@@ -284,7 +285,7 @@
           </div>
           <div class="form-group">
             <label for="add-emails">Phone Form emails (optional)</label>
-            <textarea id="add-emails" name="emails" rows="2" autocorrect="off" autocapitalize="none" spellcheck="false" aria-describedby="hint-add-emails"></textarea>
+            <textarea id="add-emails" name="emails" rows="2" autocorrect="off" autocapitalize="none" spellcheck="false" writingsuggestions="false" aria-describedby="hint-add-emails"></textarea>
             <span id="hint-add-emails" class="muted hint">The Google account email(s) they will use to send check-ins from the phone Form, one per line.</span>
           </div>
           {% if cfg and cfg.raw_roots %}

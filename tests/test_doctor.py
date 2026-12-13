@@ -121,3 +121,62 @@ def test_doctor_identities_matches_agent_scrub_on_profiles_toml(fx):
     toml.write_text('[profiles.pa]\ndisplay_name = "Owner"\n', encoding="utf-8")
     c2 = doctor._check_identities(fx.data_root)
     assert c2.status == "fail" and "profiles.toml" in c2.detail
+
+
+def _containment(fx, token, path):
+    cfg = fx.ctx.load()
+    cfg.raw_roots[token] = path
+    fx.ctx.save(cfg)
+    return _by_title(run_doctor(fx.ctx)[0])["Folder containment"]
+
+
+def test_a_raw_root_inside_the_data_root_fails(fx):
+    # Guards: the `is_within(raw, root)` line of the containment check.
+    c = _containment(fx, "inner", fx.data_root / "inbox" / "stray")
+    assert c.status == "fail" and "raw root inner is inside the data root" in c.detail
+
+
+def test_the_app_data_folder_inside_a_raw_root_fails(fx):
+    # Guards: the `is_within(ctx.app_data, raw)` line.
+    c = _containment(fx, "wide", fx.ctx.app_data.parent)
+    assert c.status == "fail" and "the app-data folder is inside raw root wide" in c.detail
+
+
+def test_the_repo_inside_a_raw_root_fails(fx):
+    # Guards: the `is_within(ctx.repo, raw)` line.
+    c = _containment(fx, "wide", fx.ctx.repo.parent)
+    assert c.status == "fail" and "the repo is inside raw root wide" in c.detail
+
+
+def test_the_data_root_inside_the_repo_fails(fx):
+    # Guards: the `is_within(root, ctx.repo)` line.
+    cfg = fx.ctx.load()
+    cfg.data_root = fx.ctx.repo / "data"
+    cfg.data_root.mkdir(parents=True, exist_ok=True)
+    fx.ctx.save(cfg)
+    c = _by_title(run_doctor(fx.ctx)[0])["Folder containment"]
+    assert c.status == "fail" and "the data root is inside the repo" in c.detail
+
+
+def test_doctor_warns_for_each_profile_without_a_birth_date(fx):
+    toml = fx.data_root / "private" / "profiles.toml"
+    c = _by_title(run_doctor(fx.ctx)[0])["Birth dates"]
+    assert c.status == "warn"
+    assert "profile pa, pb" in c.detail and "unmasked" in c.detail
+    # Tokens only: no display name reaches the line.
+    for line in toml.read_text(encoding="utf-8").splitlines():
+        if line.startswith("display_name"):
+            assert line.split('"')[1] not in c.detail
+
+    toml.write_text(toml.read_text(encoding="utf-8").replace("[profiles.pa]\n", "[profiles.pa]\nbirth_date = 1979-04-17\n", 1), encoding="utf-8")
+    c = _by_title(run_doctor(fx.ctx)[0])["Birth dates"]
+    assert c.status == "warn" and c.detail.startswith("no birth date for profile pb;")
+
+    toml.write_text(toml.read_text(encoding="utf-8").replace("[profiles.pb]\n", "[profiles.pb]\nbirth_date = 1981-09-03\n", 1), encoding="utf-8")
+    c = _by_title(run_doctor(fx.ctx)[0])["Birth dates"]
+    assert c.status == "ok" and "2 profile(s)" in c.detail
+
+
+def test_birth_date_warning_goes_through_redact(fx, monkeypatch):
+    monkeypatch.setattr("diagnoser.errors.redact", lambda text, labels=None: "REDACTED")
+    assert doctor._check_birth_dates(fx.data_root).detail == "REDACTED"

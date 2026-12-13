@@ -73,3 +73,37 @@ def test_init_cli_prints_counts_only(tmp_path, no_battery, run):
     assert "Data root ready" in out
     assert str(tmp_path) not in out and "My Drive" not in out
     assert check_layout(root).ok
+
+
+def _point_data_root_at(fx, root):
+    """The same data root in machine.toml, so init gets past the 'different data root' refusal to the overlap check."""
+    cfg = fx.ctx.load()
+    cfg.data_root = root
+    fx.ctx.save(cfg)
+
+
+def test_init_refuses_a_raw_root_inside_the_data_root(fx):
+    # Guards: the `is_within(raw, root)` half of the raw-root check in init_root.
+    root = fx.cfg.raw_roots["pa1"].parent
+    _point_data_root_at(fx, root)
+    with pytest.raises(UserError, match=r"data root and raw root \w+ can.t contain each other"):
+        init_root(fx.ctx, root)
+
+
+def test_init_refuses_a_data_root_inside_a_raw_root_and_names_the_token(fx):
+    # Guards: the `is_within(root, raw)` half, and the token in the message.
+    root = fx.cfg.raw_roots["pa1"] / "Nested"
+    _point_data_root_at(fx, root)
+    with pytest.raises(UserError, match="data root and raw root pa1 can't contain each other"):
+        init_root(fx.ctx, root)
+    assert not root.exists()
+
+
+def test_init_refuses_a_data_root_that_is_a_file(tmp_path, no_battery):
+    # Guards: the `root.exists() and not root.is_dir()` check.
+    ctx = _ctx(tmp_path)
+    root = tmp_path / "data"
+    root.write_text("not a folder", encoding="utf-8")
+    with pytest.raises(UserError, match="isn't a folder"):
+        init_root(ctx, root)
+    assert root.read_text(encoding="utf-8") == "not a folder"

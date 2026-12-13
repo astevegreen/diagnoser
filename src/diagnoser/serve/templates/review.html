@@ -187,7 +187,7 @@
       <p class="muted">Spotted a name, ID, phone, address, or email that wasn't masked? Add it to <code>{{ profile }}</code>'s privacy list and re-scrub staged and verified records without leaving this page.</p>
       <form method="post" action="/review/{{ profile }}/{{ doc_id }}/mask" class="mask-form">
         <div class="pair">
-          <label>Text to mask <input type="text" name="term" autocomplete="off" required minlength="2"></label>
+          <label>Text to mask <input type="text" name="term" autocomplete="off" spellcheck="false" writingsuggestions="false" required minlength="2"></label>
           <label>Kind <select name="field">
             <option value="names">Name</option>
             <option value="identifiers">ID number</option>

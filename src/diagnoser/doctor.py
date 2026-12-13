@@ -187,6 +187,26 @@ def _check_identities(root: Path) -> Check:
     return Check("warn", title, "; ".join(problems)) if problems else Check("ok", title, f"names for {len(tokens)} profile(s)")
 
 
+def _check_birth_dates(root: Path) -> Check:
+    """Warn for each profile without a usable birth date: a printed date of birth then reaches agents unmasked.
+
+    Profile tokens only, through `redact()`.
+    """
+    from diagnoser.agent_scrub import birth_date
+    from diagnoser.errors import redact
+
+    title = "Birth dates"
+    profiles = tomllib.loads((root / "private" / "profiles.toml").read_text(encoding="utf-8")).get("profiles", {})
+    missing = [t if re.fullmatch(PROFILE, t) else "(not a token)" for t, e in sorted(profiles.items()) if not birth_date(e)]
+    if not missing:
+        return Check("ok", title, f"set for {len(profiles)} profile(s), so a printed date of birth is masked")
+    detail = (
+        f"no birth date for profile {', '.join(missing)}; a printed date of birth reaches doc, query and context "
+        "unmasked until it is set on the page (Setup, profile settings)"
+    )
+    return Check("warn", title, redact(detail))
+
+
 def _exists_nfc(path: Path) -> bool:
     """Check whether `path` exists on disk, tolerating NFC/NFD normalization differences in path segments."""
     if path.exists():
@@ -222,7 +242,10 @@ def _check_data(ctx: Context, cfg: MachineConfig, checks: list[Check], details: 
         checks.append(Check(status, "Allowed names", rep.summary()))
         details += ["== Data root: allowed names ==", rep.details(), ""]
 
-        checks.append(_check_identities(root))
+        ident = _check_identities(root)
+        checks.append(ident)
+        if ident.status != "fail":
+            checks.append(_check_birth_dates(root))
 
     # Drive mode and offline availability.
     places = [("data root", root)] + [(f"raw root {t}", p) for t, p in sorted(cfg.raw_roots.items())]
