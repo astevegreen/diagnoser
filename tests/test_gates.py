@@ -12,6 +12,8 @@ REAL_DATA = [
     ["import"],
     ["rebuild"],
     ["backup", "{dest}"],
+    ["backup", "--check", "{dest}/x.tar.age"],
+    ["restore", "{dest}/x.tar.age", "{dest}/root"],
     ["query"],
     ["doc"],
     ["context"],
