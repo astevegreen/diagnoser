@@ -944,8 +944,9 @@ def identities_hash(entry: dict[str, Any]) -> str:
 def save_identities(root: Path, profile: str, form: dict[str, str]) -> None:
     """Update one profile's 5 scrub.FIELDS in private/identities.json atomically.
 
-    A form that carries `list_hash` (the hash of this profile's list as the form was rendered) is refused,
-    with nothing written, when the file's list no longer matches: a name added since would be dropped."""
+    The form must carry `list_hash` (the hash of this profile's list as the form was rendered). A save with
+    no hash, or one that no longer matches the file's list, is refused with nothing written: a name added
+    since would be dropped."""
     if not _PROFILE_RE.fullmatch(profile or ""):
         raise UserError("Invalid profile token.")
 
@@ -957,8 +958,7 @@ def save_identities(root: Path, profile: str, form: dict[str, str]) -> None:
 
     profiles_map = dict(data.get("profiles", {}))
     existing = dict(profiles_map.get(profile, {}))
-    seen_hash = form.get("list_hash")
-    if seen_hash is not None and seen_hash != identities_hash(existing):
+    if form.get("list_hash") != identities_hash(existing):
         raise UserError(
             "The privacy list changed since you opened this page (for example by \"Mask this everywhere\", "
             "or on your other computer). Nothing was saved. Reload this page and make your change again."
@@ -1222,7 +1222,7 @@ def add_profile(root: Path, cfg: MachineConfig, form: Any) -> str:
         ids = root / "private" / "identities.json"
         known = scrub.load_identities(ids).get("profiles", {}) if ids.exists() else {}
         if token not in known:
-            save_identities(root, token, {})
+            save_identities(root, token, {"list_hash": identities_hash({})})
     except (OSError, UserError) as exc:
         # The person is saved; only their empty privacy list entry is missing, and
         # the privacy list form lists them anyway. Retrying would add them twice.
