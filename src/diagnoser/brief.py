@@ -21,7 +21,12 @@ Three steps, each its own function so tests can run them apart:
      (`regimen_periods`), with how many reconciliation rows are still open;
    - allergies, and test-confirmed negatives (profile-wide `exclusions` with
      `basis=test_result`, once that table exists);
-   - open possibilities: an empty placeholder until M3;
+   - open possibilities: the hypotheses whose status is "considering" (PLAN M4), newest run first, each with its
+     label and the refs its evidence cites for and against (`_possibilities`): a cited page or lines as the brief's
+     own label (A1, A2, ...), a paper as "PubMed <PMID>", anything else as its evidence kind. No rationale and no
+     evidence note (owner, 12 Dec 2026), so the brief carries citations, never the model's
+     reasoning. The status is the one `rebuild` replayed from the owner's events (`differentials.Ledger`), so a
+     ruling out or its withdrawal shows here once the cache has it, and `current` refuses a cache behind them;
    - questions: the newest draft from `brief questions` (`brief_agent.py`), with
      the day it was drafted; an empty placeholder without one;
    - open loops: the open follow-ups, read from `follow_ups`, less those
@@ -127,10 +132,14 @@ COMPUTED_FLAG = "computed: outside printed range"
 HISTORY_ALL = max(len(history_form.questions_for(k)) for k in (None, *history_form.BY_KEY))
 # Rows shown per section (allergies and negatives share theirs), so the brief stays one page; `history` is the
 # answers shown under each issue, the first ones in the Issues page's order.
-LIMITS = {"issues": 4, "history": HISTORY_ALL, "labs": 8, "medications": 10, "allergies": 5, "negatives": 5, "open_loops": 5}
+# `possibility_refs` is the refs shown on each side (for, against) of one open possibility.
+LIMITS = {"issues": 4, "history": HISTORY_ALL, "labs": 8, "medications": 10, "allergies": 5, "negatives": 5, "possibilities": 4,
+          "possibility_refs": 4, "open_loops": 5}
 # What `render` tries in turn until the brief prints on one page: (type size in points, caps that replace `LIMITS`').
-_FEWER = {"issues": 3, "history": 12, "labs": 6, "allergies": 4, "negatives": 4, "open_loops": 3}
-_FEWEST = {"issues": 2, "history": 6, "labs": 4, "allergies": 3, "negatives": 3, "open_loops": 2}
+_FEWER = {"issues": 3, "history": 12, "labs": 6, "allergies": 4, "negatives": 4, "possibilities": 3, "possibility_refs": 3,
+          "open_loops": 3}
+_FEWEST = {"issues": 2, "history": 6, "labs": 4, "allergies": 3, "negatives": 3, "possibilities": 2, "possibility_refs": 2,
+           "open_loops": 2}
 FITS: tuple[tuple[float, dict[str, int]], ...] = (
     (8, {}), (7.5, {}), (7, {}), (7, _FEWER), (6.5, _FEWER), (6.5, _FEWEST),
     (6.5, _FEWEST | {"medications": 7}), (6.5, _FEWEST | {"medications": 4}),
@@ -507,6 +516,56 @@ def _allergies(conn: sqlite3.Connection, profile: str, cites: _Cites, limits: di
     return out
 
 
+def _ref_key(e: dict) -> tuple:
+    """What makes two evidence rows one ref on the brief: the same paper, the same cited place, or, with neither, the
+    same kind."""
+    if e["pmid"]:
+        return ("pmid", e["pmid"])
+    if e["doc_id"] and (_whole(e["page"]) is not None or _whole(e["line"]) is not None):
+        return ("doc", e["kind"], e["doc_id"], e["page"], e["line"], e["line_end"])
+    return ("kind", e["kind"])
+
+
+def _possibility_ref(e: dict, cites: _Cites) -> str:
+    """One evidence row as the brief cites it: a paper as "PubMed <PMID>", a cited page or lines as its kind and the
+    brief's label ("imaging A2"), anything else as its kind alone, as the Possibilities page names it."""
+    if e["pmid"]:
+        return f"PubMed {e['pmid']}"
+    kind = (e["kind"] or "").replace("_", " ")
+    cite = cites.label(e)
+    return f"{kind} {cite}" if cite else kind
+
+
+def _possibilities(conn: sqlite3.Connection, profile: str, cites: _Cites, limits: dict[str, int]) -> dict:
+    """The open possibilities: hypotheses marked "considering", newest run first and in the run's order, each with
+    its label and the refs for and against it, each ref once per side. Only the rows and refs shown are cited."""
+    if not (_has_table(conn, "hypotheses") and _has_table(conn, "hypothesis_evidence")):
+        return _section([], limits["possibilities"], available=False)
+    rows = _rows(
+        conn,
+        """SELECT h.hyp_id, h.label FROM hypotheses h JOIN differential_runs r USING (run_id) JOIN profiles p ON p.profile_id = h.profile_id
+           WHERE p.token = ? AND h.status = 'considering' ORDER BY r.ts DESC, r.run_id DESC, h.rowid""",
+        (profile,),
+    )
+    out = _section(rows, limits["possibilities"])
+    cap = limits["possibility_refs"]
+    for row in out["rows"]:
+        found = _rows(
+            conn,
+            """SELECT e.direction, e.kind, e.doc_id, e.page, e.line, e.line_end, e.pmid, d.authored_by
+               FROM hypothesis_evidence e LEFT JOIN documents d USING (doc_id) WHERE e.hyp_id = ? ORDER BY e.id""",
+            (row["hyp_id"],),
+        )
+        for side in ("for", "against"):
+            distinct: dict[tuple, dict] = {}
+            for e in found:
+                if e["direction"] == side:
+                    distinct.setdefault(_ref_key(e), e)
+            refs = [_possibility_ref(e, cites) for e in list(distinct.values())[:cap]]
+            row[side] = {"refs": refs, "more": len(distinct) - len(refs)}
+    return out
+
+
 def open_follow_ups(conn: sqlite3.Connection, profile: str, today: str | None = None,
                     closed: set[tuple[str, int]] = frozenset()) -> list[dict]:
     """The profile's open follow-ups, read straight from `follow_ups`, soonest due first, less those in `closed`
@@ -589,7 +648,7 @@ def assemble(conn: sqlite3.Connection, profile: str, today: str | None = None, o
         "labs": _labs(conn, profile, c("labs"), limits, view),
         "medications": _medications(conn, profile, limits, open_reconciliation, today),
         "allergies": _allergies(conn, profile, c("allergies"), limits),
-        "possibilities": _section([], None, placeholder=True),  # M3: hypotheses marked "considering"
+        "possibilities": _possibilities(conn, profile, c("possibilities"), limits),
         "questions": _questions(questions),
         "open_loops": _open_loops(conn, profile, today, closed, c("open_loops"), open_loops, limits),
     }
@@ -628,6 +687,7 @@ def counts(brief: dict) -> dict[str, int]:
         "medications": len(s["medications"]["rows"]) + s["medications"]["more"],
         "allergies": len(s["allergies"]["rows"]) + s["allergies"]["more"],
         "negatives": len(s["allergies"]["negatives"]["rows"]) + s["allergies"]["negatives"]["more"],
+        "possibilities": len(s["possibilities"]["rows"]) + s["possibilities"]["more"],
         "questions": len(s["questions"]["rows"]),
         "open_loops": len(s["open_loops"]["rows"]) + s["open_loops"]["more"],
         "cited": len(brief["cited"]),

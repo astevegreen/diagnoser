@@ -101,8 +101,8 @@ def test_sections_come_in_plan_order_from_the_cache(bfx):
     assert [(r["name"], r["dose"], r["since"]) for r in s["medications"]["rows"]] == [("Vitamin D3", "1000 IU once a day", "2019")]
     assert s["issues"] == {"rows": [], "more": 0, "available": True, "placeholder": False}  # M2b's tables, no issues yet
     assert s["allergies"]["rows"] == [] and s["allergies"]["negatives"]["available"] is True
-    for key in ("possibilities", "questions"):
-        assert s[key]["placeholder"] and s[key]["rows"] == []
+    assert s["possibilities"] == {"rows": [], "more": 0, "available": True, "placeholder": False}  # none marked "considering"
+    assert s["questions"]["placeholder"] and s["questions"]["rows"] == []
 
     loops = s["open_loops"]["rows"]
     assert [r["due_by"] for r in loops] == ["2024-09-15", "2025-06-14"]
