@@ -112,7 +112,7 @@ MESSAGES = {
     "revoked": ("warn", "Confirmation removed. The agent read commands refuse again on this machine."),
     "both": ("warn", "Tick both boxes, after checking both settings, to confirm."),
     "noconfig": ("warn", "This machine has no config yet. Run `uv run diagnoser init <data root>` first."),
-    "assigned": ("ok", "Saved. Run `uv run diagnoser inventory` again any time; it keeps these choices."),
+    "assigned": ("ok", "Saved. Press Scan record folders on Setup again any time; it keeps these choices."),
     "unchanged": ("warn", "Nothing changed."),
     "draft": ("ok", "Draft saved. It opens here next time, on either machine."),
     "verified": ("ok", "Verified. The document moved to verified/; here is the next one."),
@@ -120,16 +120,16 @@ MESSAGES = {
     "restored": ("ok", "Restored: the document is back in the review queue, with any draft you had."),
     "checkin_removed": ("ok", "Check-in removed. Its entry stays in the event files, marked removed."),
     "checkin_restored": ("ok", "Check-in brought back."),
-    "dedup": ("ok", "Saved. Run `uv run diagnoser rebuild` to apply it; this page shows the cache as of the last rebuild."),
-    "fu_closed": ("ok", "Saved. The follow-up left the open list; `uv run diagnoser rebuild` records it in the cache."),
-    "mapped": ("ok", "Saved to the map. Run `uv run diagnoser rebuild` to fill the codes into the cache."),
+    "dedup": ("ok", "Saved. Press Update database on Setup to apply it; this page shows the cache as of the last update."),
+    "fu_closed": ("ok", "Saved. The follow-up left the open list; Update database on Setup records it in the cache."),
+    "mapped": ("ok", "Saved to the map. Press Update database on Setup to fill the codes into the cache."),
     "mapped_warn": ("warn", "Saved to the map, but some of its rows won't convert under that code: they get no standard value and stay "
-                    "out of the trend charts. The map below says which. Run `uv run diagnoser rebuild` to fill the codes into the cache."),
+                    "out of the trend charts. The map below says which. Press Update database on Setup to fill the codes into the cache."),
     "rejected": ("ok", "Proposal rejected. Nothing in the map changed."),
-    "wearable_assigned": ("ok", "Saved. The next `uv run diagnoser import` imports the file with the mapping you picked."),
+    "wearable_assigned": ("ok", "Saved. The next Import inbox & Garmin on Setup imports the file with the mapping you picked."),
     "wearable_cleared": ("ok", "Pick cleared. The file stays in inbox/ until you pick a mapping."),
     "wearable_unchanged": ("warn", "Nothing changed."),
-    "source_confirmed": ("ok", "Source mapping saved. Run `uv run diagnoser import` for wearable files in inbox/, or `uv run diagnoser extract` for lab tables in a records folder."),
+    "source_confirmed": ("ok", "Source mapping saved. Press Import inbox & Garmin on Setup for wearable files in inbox/, or Extract new files on Setup for lab tables in a records folder."),
     "source_picked": ("ok", "Preferred source saved."),
     "source_rejected": ("ok", "Source mapping proposal rejected."),
     "tour_opening": ("ok", "The tour opens in a window of its own in a few seconds, on made-up records. This window stays on yours."),
@@ -162,8 +162,8 @@ MESSAGES = {
     "reopened": ("ok", "Reopened for a correction: the verified values are in the fields. Verify saves the next revision."),
     "revised": ("ok", "Saved as a new revision; the earlier one is kept."),
     "noreopen": ("warn", "That document couldn't be reopened: it isn't verified in this profile, or its files couldn't be written."),
-    "row_dropped": ("ok", "Row dropped; Restore brings it back. It takes effect at the next `uv run diagnoser rebuild`."),
-    "row_restored": ("ok", "Row restored. It takes effect at the next `uv run diagnoser rebuild`."),
+    "row_dropped": ("ok", "Row dropped; Restore brings it back. It takes effect at the next Update database on Setup."),
+    "row_restored": ("ok", "Row restored. It takes effect at the next Update database on Setup."),
     "phone_mapped": ("ok", "Alias saved: the waiting entries are on the log, and the next import matches that name."),
     "phone_added": ("ok", "Item added: the waiting entries are on the log, and the next import matches that name."),
     "phone_alias_changed": ("ok", "Alias changed: the next import takes that name as the item you picked. Entries already on the log stay as they are."),
@@ -708,7 +708,7 @@ def create_app(state: ServeState) -> FastAPI:
     async def cache_unreadable(request: Request, exc: sqlite3.DatabaseError):
         state.log(exc)
         return _closed(request, 503, "The cache can't be read", (
-            "Run `uv run diagnoser rebuild` in a terminal, then reload this page. It makes a new cache from your files. "
+            "Press Update database on Setup (terminal: `uv run diagnoser rebuild`), then reload this page. It makes a new cache from your files. "
             f"If this comes back after that, look for the newest error file in {_logs_hint(state)}."
         ))
 

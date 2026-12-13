@@ -174,7 +174,7 @@ def test_without_a_cache_or_with_an_older_one(fx, gfx):
     assert "No Garmin data for this profile" in _client(gfx).get("/garmin").text
     gfx.ctx.cache_db.unlink()
     c = _client(gfx)
-    assert "uv run diagnoser rebuild" in c.get("/garmin").text and c.get(CHART).status_code == 404
+    assert "Update database on Setup" in c.get("/garmin").text and c.get(CHART).status_code == 404
 
 
 # ---- the other daily measurements ---------------------------------------------------------

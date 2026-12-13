@@ -15,7 +15,7 @@
 {% if error %}<p class="banner fail" role="alert">Not saved: {{ error }}.</p>{% endif %}
 
 {% if not cache %}
-<section><p class="banner warn">There is no cache yet. Run <code>uv run diagnoser rebuild</code> in a terminal, then reload this page.</p></section>
+<section><p class="banner warn">There is no cache yet. Press <a href="/setup#step-import_rebuild">Update database on Setup</a>, then reload this page. (Terminal: <code>uv run diagnoser rebuild</code>.)</p></section>
 {% else %}
 <section id="groups">
   <h2>Counted once</h2>

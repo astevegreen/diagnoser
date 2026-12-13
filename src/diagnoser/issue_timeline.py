@@ -237,7 +237,7 @@ def chart_html(m: dict, theme: str = "") -> str:
     notes = [f"{m['first']} to {m['last']}"]
     if not rated:
         notes.append("no check-in with a severity yet")
-    notes.append("load, records and medications are as of the last rebuild" if m["cache"] else "run `uv run diagnoser rebuild` for the rest")
+    notes.append("load, records and medications are as of the last rebuild" if m["cache"] else "press Update database on Setup for the rest")
     title = m["issue"]["title"]
     fig.update_xaxes(type="date", range=[m["first"], (date.fromisoformat(m["last"]) + timedelta(days=2)).isoformat()], automargin=True)
     fig.update_yaxes(automargin=True)

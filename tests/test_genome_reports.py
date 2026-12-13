@@ -231,7 +231,7 @@ def test_another_profile_sees_none_of_it(fx):
 
 def test_without_a_cache_or_with_an_older_one(fx):
     c = _client(fx)
-    assert "uv run diagnoser rebuild" in c.get("/genome").text
+    assert "Update database on Setup" in c.get("/genome").text
     _import(fx)
     run_rebuild(fx.ctx, fx.cfg)
     conn = sqlite3.connect(fx.ctx.cache_db)

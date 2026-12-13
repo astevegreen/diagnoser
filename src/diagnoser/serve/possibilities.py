@@ -10,7 +10,7 @@ from diagnoser.errors import UserError
 
 MESSAGES = {
     "hypothesis_saved": ("ok", "Saved."),
-    "exclusion_added": ("ok", "Ruled out, with your reason kept. The next run sees it after `uv run diagnoser rebuild`."),
+    "exclusion_added": ("ok", "Ruled out, with your reason kept. The next run sees it."),
     "exclusion_withdrawn": ("ok", "Withdrawn. It stays on the list below, with both dates."),
 }
 
