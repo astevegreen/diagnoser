@@ -255,6 +255,27 @@ def test_a_saved_key_that_differs_is_kept_and_named(made, tmp_path, no_battery):
     assert ctx.load().backup_recipients == [other]
 
 
+def test_a_key_listed_only_in_the_restored_shared_file_is_not_called_unused(made, tmp_path, no_battery):
+    import pyrage
+
+    from diagnoser.datainit import init_root
+
+    fx, cfg, secret, first = made
+    run_backup(fx.ctx, cfg, first.parent)  # this archive holds the shared record, which lists the key
+    archive = max(first.parent.iterdir(), key=lambda p: p.stat().st_mtime_ns)
+    ctx = _new_machine(tmp_path)
+    root = tmp_path / "new" / "Diagnoser"
+    init_root(ctx, root)
+    new_cfg = ctx.load()
+    other = str(pyrage.x25519.Identity.generate().to_public())
+    new_cfg.backup_recipients = [other]
+    ctx.save(new_cfg)
+    msg, _ok = run_restore(ctx, archive, root, secret, skip_raw=True)
+    assert "isn't among the backup keys" not in msg and "won't use it" not in msg
+    assert ctx.load().backup_recipients == [other]  # machine.toml was left as it was
+    assert backup.effective_recipients(ctx.load()) == [other, str(pyrage.x25519.Identity.from_str(secret).to_public())]
+
+
 def test_a_root_that_holds_files_refuses_without_the_flag_and_writes_nothing(made, tmp_path):
     _fx, _cfg, secret, archive = made
     root = tmp_path / "new" / "Diagnoser"

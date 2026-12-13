@@ -825,6 +825,7 @@ def page_model(state: Any, *, active_section: str | None = None) -> dict[str, An
             "custom_excludes": "",
             "folder_summary": [],
             "backup_status": None,
+            "backup_key_set": False,
             "disclosure_open": {},
             "section_badges": {},
             "active_section": active_section,
@@ -919,7 +920,7 @@ def page_model(state: Any, *, active_section: str | None = None) -> dict[str, An
         ),
         "backup": (
             _badge("ok", f"Last backed up {backup_status['last_backup_date']}") if backup_status
-            else _badge("calm", "Ready (optional)") if cfg.backup_recipients
+            else _badge("calm", "Ready (optional)") if backup.effective_recipients(cfg)
             else _badge("calm", "Optional — key not set yet")
         ),
     }
@@ -942,6 +943,7 @@ def page_model(state: Any, *, active_section: str | None = None) -> dict[str, An
         "custom_excludes": custom_excludes,
         "folder_summary": folder_rows,
         "backup_status": backup_status,
+        "backup_key_set": bool(backup.effective_recipients(cfg)),
         "disclosure_open": disclosure_open,
         "section_badges": section_badges,
         "active_section": active_section,
@@ -1598,7 +1600,7 @@ def preview_extract(cfg: MachineConfig) -> ExtractPreview:
 
 
 def validate_backup_dest(ctx: Context, cfg: MachineConfig, raw_dest: str) -> Path:
-    if not cfg.backup_recipients:
+    if not backup.effective_recipients(cfg):
         raise UserError("No backup key yet. Run `uv run diagnoser backup --new-key` in your own terminal first.")
     cleaned = (raw_dest or "").strip()
     saved = not cleaned and cfg.backup_destination is not None  # the home page's one-click backup sends no folder
