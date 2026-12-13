@@ -1,5 +1,6 @@
 """A document is named by its type and date, with the id in small print (docname.py, `_doc.html`)."""
 
+import json
 import re
 import shutil
 from html import unescape
@@ -85,3 +86,19 @@ def test_the_review_heading_names_the_document_and_the_page_still_resolves(rfx):
     assert h1.startswith("Review ") and f'<code>{doc}</code></span>' in h1 and "doc-id" in h1
     assert f'src="/review/pa/{doc}/page/1.png"' in r.text and f'action="/review/pa/{doc}"' in r.text
     _no_file_names(rfx, r.text)
+
+
+def test_a_hostile_type_is_escaped():
+    out = _env.from_string('{% from "_doc.html" import doc_ref %}{{ doc_ref(i, t, d) }}').render(i="a" * 16, t="<b>x</b>", d="2025-03-03")
+    assert "&lt;b&gt;" in out and "<b>" not in out
+
+
+def test_duplicates_show_the_document_date_not_the_result_day(hfx):
+    note = {"doc_id": "c" * 16, "source_kind": "digital", "doc_type": "visit_note", "doc_date": "2025-04-02", "pages": 1,
+            "lab_results": [{"page": 1, "collected_at": "2025-03-14", "analyte_raw": "Hemoglobin A1c", "value_raw": "5.9",
+                             "value_num": 5.9, "unit_raw": "%"}]}
+    (hfx.data_root / "verified" / "pa" / f"{'c' * 16}.json").write_text(json.dumps(note), encoding="utf-8")
+    run_rebuild(hfx.ctx, hfx.cfg)
+    page = _client(hfx).get("/duplicates?profile=pa").text
+    assert f'visit note, 2025-04-02 <span class="muted doc-id"><code>{"c" * 16}</code>' in page
+    assert f'visit note, 2025-03-14 <span class="muted doc-id"><code>{"c" * 16}</code>' not in page
