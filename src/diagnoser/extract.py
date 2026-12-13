@@ -62,7 +62,7 @@ from diagnoser import textdoc
 from diagnoser.contract import PROMPT_VERSION, TEXT_PROMPT_VERSION, Extraction, TextExtraction
 from diagnoser.dates import detect_doc_date, read_printed_date
 from diagnoser.errors import UserError
-from diagnoser.inventory import Inventory, profile_of, root_owners, sha256_file
+from diagnoser.inventory import Inventory, is_read, profile_of, read_original, root_owners, sha256_file
 from diagnoser import ocr
 from diagnoser.checks import _norm, _same_value
 from diagnoser.ocr import Word
@@ -668,6 +668,7 @@ class DryRun:
     local: int = 0  # documents staged on this computer without Gemini: mapped tables, text kept as notes
     ceiling: int = EXTRACT_PAGE_CEILING
     skipped: dict[str, int] = field(default_factory=dict)  # reason -> count
+    new_copies: int = 0  # documents counted above that look like a new copy of one already read (a warning only)
 
     @property
     def over(self) -> bool:
@@ -693,11 +694,14 @@ def dry_run(cfg, model: str | None, doc_ids=None, *, text_as_note=False, file_ty
                 reason = "file not found; run the inventory again"
         if reason is not None:
             out.skipped[reason] = out.skipped.get(reason, 0) + 1
-        elif _uses_gemini(entry, text_as_note):
-            out.documents += 1
-            out.pages += batch.pages(doc_id)
         else:
-            out.local += 1
+            if _uses_gemini(entry, text_as_note):
+                out.documents += 1
+                out.pages += batch.pages(doc_id)
+            else:
+                out.local += 1
+            if read_original(batch.root, entry) is not None and not is_read(batch.root, doc_id):
+                out.new_copies += 1
     return out
 
 
@@ -709,6 +713,11 @@ def dry_run_lines(dr: DryRun) -> list[str]:
     ]
     if dr.local:
         lines.append(f"  {dr.local} document(s) would be staged on this computer without Gemini.")
+    if dr.new_copies:
+        lines.append(
+            f"  {dr.new_copies} of these look like new copies of documents already read (a re-saved or re-downloaded file). "
+            "Nothing is skipped; to leave them out, name the doc_ids you do want."
+        )
     if dr.skipped:
         lines.append("  Skipped: " + ", ".join(f"{n} ({k})" for k, n in sorted(dr.skipped.items())) + ".")
     if dr.over:

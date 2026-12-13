@@ -1,0 +1,136 @@
+"""A changed copy of a document already read is flagged, never merged or skipped (ING-9).
+
+A re-saved file has new bytes, so a new doc_id. The scan marks a new file that stands where an older document no longer
+is, and the review queue and the extract dry run say so. It is a warning only."""
+
+import json
+
+from diagnoser import extract, inventory, review
+from diagnoser.fixtures import INVENTORY_CASES
+from diagnoser.inventory import scan, write
+
+
+def _scan(fx):
+    rep = scan(fx.cfg)
+    write(fx.cfg, rep.inventory)
+    return rep
+
+
+def _read(fx, profile: str, doc_id: str, *, verified: bool = True) -> None:
+    """Mark a document as read: a verified file, or a staging file holding a record."""
+    path = (review.verified_path if verified else review.staging_path)(fx.data_root, profile, doc_id)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({"doc_id": doc_id, "record": {"doc_id": doc_id}}), encoding="utf-8")
+
+
+def _resave(fx, key: str = "scan") -> None:
+    """New bytes at the same path, as a re-download or re-scan makes."""
+    fx.files[key].write_bytes(fx.files[key].read_bytes() + b"\n% saved again\n")
+
+
+def _old_id(fx, key: str = "scan") -> str:
+    token, rel, *_ = INVENTORY_CASES[key]
+    return inventory.Inventory.load(fx.data_root / "private" / "inventory.json").lookup(token, rel).doc_id
+
+
+def _only_new(rep, old_id: str) -> inventory.Entry:
+    (new,) = [e for e in rep.inventory.entries.values() if not e.missing and e.new_copy_of]
+    assert new.doc_id != old_id
+    return new
+
+
+def test_a_resaved_copy_of_a_verified_document_is_flagged_at_inventory(fx):
+    _scan(fx)
+    old = _old_id(fx)
+    _read(fx, "pa", old)
+    _resave(fx)
+    rep = _scan(fx)
+    new = _only_new(rep, old)
+    assert new.new_copy_of == old and rep.inventory.entries[old].missing
+    assert rep.new_copies == 1
+    assert inventory.read_original(fx.data_root, new) == old
+    # the note is kept in inventory.json, so a later scan keeps it
+    again = _scan(fx)
+    assert again.inventory.entries[new.doc_id].new_copy_of == old and again.new_copies == 1
+
+
+def test_the_same_name_in_the_same_folder_with_another_extension_is_flagged(fx):
+    _scan(fx)
+    old = _old_id(fx)
+    _read(fx, "pa", old, verified=False)  # staged counts too
+    fx.files["scan"].unlink()
+    resaved = fx.files["scan"].parent / "scanned referral.png"
+    resaved.write_bytes(b"\x89PNG\r\n\x1a\n synthetic")
+    rep = _scan(fx)
+    assert _only_new(rep, old).new_copy_of == old
+
+
+def test_an_unrelated_new_document_is_not_flagged(fx):
+    _scan(fx)
+    old = _old_id(fx)
+    _read(fx, "pa", old)
+    other = fx.files["digital"].parent / "A different document.pdf"
+    other.write_bytes(fx.files["digital"].read_bytes() + b"\n% another\n")
+    rep = _scan(fx)
+    assert rep.new == 1 and rep.new_copies == 0
+    assert not any(e.new_copy_of for e in rep.inventory.entries.values())
+    assert not rep.inventory.entries[old].missing
+
+
+def test_a_new_file_beside_one_that_is_still_there_is_not_flagged(fx):
+    _scan(fx)
+    twin = fx.files["scan"].with_suffix(".png")  # same name, but the older file is still found
+    twin.write_bytes(b"\x89PNG\r\n\x1a\n synthetic twin")
+    rep = _scan(fx)
+    assert rep.new == 1 and not any(e.new_copy_of for e in rep.inventory.entries.values())
+
+
+def test_a_replaced_file_is_noted_but_not_counted_while_the_old_one_was_never_read(fx):
+    _scan(fx)
+    _resave(fx)
+    rep = _scan(fx)
+    assert any(e.new_copy_of for e in rep.inventory.entries.values())
+    assert rep.new_copies == 0  # nothing was paid for the old one, so there is nothing to warn about
+
+
+def test_the_review_queue_says_which_document_it_looks_like(fx):
+    _scan(fx)
+    old = _old_id(fx)
+    _read(fx, "pa", old)
+    _resave(fx)
+    new = _only_new(_scan(fx), old)
+    _read(fx, "pa", new.doc_id, verified=False)
+    rec = {"source_kind": "scan", "doc_type": "referral", "doc_date": "2026-01-02", "pages": 1}
+    path = review.staging_path(fx.data_root, "pa", new.doc_id)
+    path.write_text(json.dumps({"doc_id": new.doc_id, "profile": "pa", "status": "staged", "record": rec, "checks": []}), encoding="utf-8")
+    (item,) = [i for i in review.queue_items(fx.data_root) if i["doc_id"] == new.doc_id]
+    assert item["possible_duplicate"] is True and item["new_copy_of"] == old
+
+
+def test_the_dry_run_counts_new_copies_without_skipping_them(fx):
+    _scan(fx)
+    old = _old_id(fx)
+    _read(fx, "pa", old)
+    _resave(fx)
+    new = _only_new(_scan(fx), old)
+    dr = extract.dry_run(fx.cfg, "fake", [new.doc_id])
+    assert dr.new_copies == 1 and dr.skipped == {} and dr.documents == 1
+    lines = extract.dry_run_lines(dr)
+    assert any("look like new copies of documents already read" in ln for ln in lines)
+    assert not any("look like new copies" in ln for ln in extract.dry_run_lines(extract.DryRun(documents=1, pages=1)))
+
+
+def test_the_command_prints_the_count_and_nothing_that_names_a_file(fx, run):
+    code, out, err = run(fx.ctx, "inventory")
+    assert code == 0, err
+    assert "look like new copies" not in out
+    old = _old_id(fx)
+    _read(fx, "pa", old)
+    _resave(fx)
+    code, out, err = run(fx.ctx, "inventory")
+    assert code == 0, err
+    assert "1 new file(s) look like new copies of documents already read" in out
+    low = (out + err).lower()
+    assert "scanned referral" not in low and old not in low
+    for s in fx.planted:
+        assert s.lower() not in low

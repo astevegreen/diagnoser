@@ -21,7 +21,14 @@ Rules (PLAN §4.4):
 - a folder or file listed under `[inventory] exclude` in machine.toml is never
   walked or read, and earlier entries found only there are dropped, not marked
   missing. It is for files that belong to no one in Diagnoser, such as another
-  family member's.
+  family member's;
+- a new file that takes the place of an older document (the same path, or the
+  same file name without its extension in the same folder, while the older one
+  is no longer found) carries `new_copy_of`, that document's id. It is a
+  warning only: the review queue and the extract dry run say so, and nothing is
+  merged or skipped. Text and page counts aren't compared; the scan doesn't
+  keep a text-layer hash, and reading every page again would cost more than
+  the warning is worth.
 
 The scan reads raw files but prints only counts and tokens. File names and
 paths go to `.local/logs/` and the page.
@@ -94,6 +101,7 @@ class Entry:
     copies: list[tuple[str, str]] = field(default_factory=list)
     profile: str | None = None  # the owner's choice on the page, for a mixed raw root
     missing: bool = False
+    new_copy_of: str | None = None  # doc_id of an older document this file took the place of (a warning only)
 
     @property
     def locations(self) -> list[tuple[str, str]]:
@@ -125,11 +133,12 @@ class Entry:
             copies=sorted((c["root"], rel_key(c["path"])) for c in v.get("copies", [])),
             profile=v.get("profile"),
             missing=bool(v.get("missing", False)),
+            new_copy_of=v.get("new_copy_of"),
         )
 
     def to_json(self) -> dict:
         out: dict = {"root": self.root, "path": self.path, "sha256": self.sha256}
-        for key in ("size", "kind", "format", "pages", "problem", "lines", "classifier", "profile"):
+        for key in ("size", "kind", "format", "pages", "problem", "lines", "classifier", "profile", "new_copy_of"):
             value = getattr(self, key)
             if value is not None:
                 out[key] = value
@@ -244,6 +253,7 @@ class ScanReport:
     excludes: int = 0  # paths under [inventory] exclude
     excluded: int = 0  # folders or files the walk skipped because of them
     dropped: int = 0  # earlier entries removed because every place they were is excluded
+    new_copies: int = 0  # unread files that look like a new copy of a document already read
 
     @property
     def duplicates(self) -> int:
@@ -373,6 +383,7 @@ def scan(cfg: MachineConfig, *, classify: bool = True, on_progress=None, cancel=
     scanned = set(rep.scanned)
     entries: dict[str, Entry] = {}
     previous: dict[str, tuple[tuple[str, str], bool]] = {}
+    old_places = {doc_id: list(e.locations) for doc_id, e in old.entries.items()}
     excluded_only: dict[str, Entry] = {}
     for doc_id, e in old.entries.items():
         previous[doc_id] = ((e.root, e.path), e.missing)
@@ -388,6 +399,7 @@ def scan(cfg: MachineConfig, *, classify: bool = True, on_progress=None, cancel=
         entries[doc_id] = e
 
     hits_by_doc: dict[str, list[Hit]] = {}
+    new_ids: set[str] = set()
     for sha, hits in found.items():
         doc_id = doc_id_for(sha)
         e = entries.get(doc_id)
@@ -400,6 +412,7 @@ def scan(cfg: MachineConfig, *, classify: bool = True, on_progress=None, cancel=
             first = min(hits, key=lambda h: (h.root, h.rel))
             e = entries[doc_id] = Entry(doc_id, first.root, first.rel, sha)
             rep.new += 1
+            new_ids.add(doc_id)
         e.copies = sorted(set(e.copies) | {(h.root, h.rel) for h in hits})
         e.size = hits[0].size
         hits_by_doc[doc_id] = sorted(hits, key=lambda h: (h.root, h.rel))
@@ -422,6 +435,8 @@ def scan(cfg: MachineConfig, *, classify: bool = True, on_progress=None, cancel=
         e.root, e.path = primary
         e.copies = [loc for loc in locs if loc != primary]
         e.missing = False
+
+    _flag_new_copies(entries, new_ids, old_places, scanned)
 
     if classify:
         for doc_id, hits in sorted(hits_by_doc.items()):
@@ -448,7 +463,77 @@ def scan(cfg: MachineConfig, *, classify: bool = True, on_progress=None, cancel=
             rep.classified += 1
 
     rep.inventory = Inventory(dict(sorted(entries.items())))
+    rep.new_copies = new_copy_count(root, rep.inventory)
     return rep
+
+
+def _stem_key(root: str, rel: str) -> tuple[str, str, str]:
+    p = PurePosixPath(nfc(rel_key(rel)))
+    return root, p.parent.as_posix(), p.stem.lower()
+
+
+def _flag_new_copies(
+    entries: dict[str, Entry],
+    new_ids: set[str],
+    old_places: dict[str, list[tuple[str, str]]],
+    scanned: set[str],
+) -> None:
+    """Mark each new file that stands where an older document no longer is: the same path, else the same name in the same folder.
+
+    A place counts as lost only in a root this scan covered, and when the older document isn't found there any more
+    (the new file may well stand in it)."""
+    if not new_ids:
+        return
+    by_path: dict[tuple[str, str], list[str]] = {}
+    by_stem: dict[tuple[str, str, str], list[str]] = {}
+    for doc_id, places in sorted(old_places.items()):
+        if doc_id not in entries or doc_id in new_ids:
+            continue
+        e = entries[doc_id]
+        kept = set() if e.missing else set(e.locations)
+        for loc in places:
+            if loc[0] not in scanned or loc in kept:
+                continue
+            by_path.setdefault(loc, []).append(doc_id)
+            by_stem.setdefault(_stem_key(*loc), []).append(doc_id)
+    for doc_id in sorted(new_ids):
+        e = entries[doc_id]
+        found: list[str] = []
+        for loc in e.locations:
+            found += by_path.get(loc, [])
+        for loc in e.locations:
+            found += by_stem.get(_stem_key(*loc), [])
+        found = [d for d in found if d != doc_id]
+        if found:
+            e.new_copy_of = found[0]
+
+
+def is_read(data_root: Path, doc_id: str) -> bool:
+    """A document that is verified, or staged with a record (a transcript cache alone is not)."""
+    if any((data_root / "verified").glob(f"*/{doc_id}.json")):
+        return True
+    for path in (data_root / "staging").glob(f"*/{doc_id}.json"):
+        try:
+            if "record" in json.loads(path.read_text(encoding="utf-8")):
+                return True
+        except (OSError, ValueError):
+            continue
+    return False
+
+
+def read_original(data_root: Path, e: Entry) -> str | None:
+    """The doc_id of a document already read that this file looks like a new copy of, else None."""
+    if e.new_copy_of and e.new_copy_of != e.doc_id and is_read(data_root, e.new_copy_of):
+        return e.new_copy_of
+    return None
+
+
+def new_copy_count(data_root: Path, inv: Inventory) -> int:
+    """Present files not read yet that look like a new copy of a document already read."""
+    return sum(
+        1 for e in inv.entries.values()
+        if not e.missing and e.new_copy_of and read_original(data_root, e) and not is_read(data_root, e.doc_id)
+    )
 
 
 def write(cfg: MachineConfig, inv: Inventory) -> None:
@@ -695,6 +780,11 @@ def summary_lines(rep: ScanReport) -> list[str]:
             who = owners.get(token, [])
             why = f"raw root {token} is listed by {', '.join(who)}" if who else f"raw root {token} is in no profile"
             out.append(f"  No profile yet: {n} file(s), because {why}. Assign them on the page.")
+    if rep.new_copies:
+        out.append(
+            f"  {rep.new_copies} new file(s) look like new copies of documents already read. "
+            "They are not skipped; the review queue and `extract --dry-run` say which, so nothing is paid twice by accident."
+        )
     if rep.missing:
         out.append(f"  Missing: {len(rep.missing)} document(s) no longer found in any scanned root.")
     skipped = len(rep.unreadable_files) + len(rep.links) + len(rep.tmp_files)
