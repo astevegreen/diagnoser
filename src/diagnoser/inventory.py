@@ -480,6 +480,10 @@ def _flag_new_copies(
 ) -> None:
     """Mark each new file that stands where an older document no longer is: the same path, else the same name in the same folder.
 
+    The flag is set once, when the new file first appears, and kept; nothing clears it yet. A monthly export that keeps
+    its name is flagged each time, which is fine for a warning. A copy named "name (1).pdf" in another folder while
+    the original is still there is not caught: the original hasn't gone, and the scan doesn't compare content.
+
     A place counts as lost only in a root this scan covered, and when the older document isn't found there any more
     (the new file may well stand in it)."""
     if not new_ids:
@@ -782,8 +786,8 @@ def summary_lines(rep: ScanReport) -> list[str]:
             out.append(f"  No profile yet: {n} file(s), because {why}. Assign them on the page.")
     if rep.new_copies:
         out.append(
-            f"  {rep.new_copies} new file(s) look like new copies of documents already read. "
-            "They are not skipped; the review queue and `extract --dry-run` say which, so nothing is paid twice by accident."
+            f"  {rep.new_copies} new file(s) look like new copies of documents already read; "
+            "`extract --dry-run` lists them. None is skipped."
         )
     if rep.missing:
         out.append(f"  Missing: {len(rep.missing)} document(s) no longer found in any scanned root.")

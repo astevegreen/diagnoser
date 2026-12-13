@@ -668,7 +668,11 @@ class DryRun:
     local: int = 0  # documents staged on this computer without Gemini: mapped tables, text kept as notes
     ceiling: int = EXTRACT_PAGE_CEILING
     skipped: dict[str, int] = field(default_factory=dict)  # reason -> count
-    new_copies: int = 0  # documents counted above that look like a new copy of one already read (a warning only)
+    new_copy_ids: list[tuple[str, str]] = field(default_factory=list)  # (doc_id, the read doc_id it looks like a new copy of); a warning only
+
+    @property
+    def new_copies(self) -> int:
+        return len(self.new_copy_ids)
 
     @property
     def over(self) -> bool:
@@ -700,9 +704,27 @@ def dry_run(cfg, model: str | None, doc_ids=None, *, text_as_note=False, file_ty
                 out.pages += batch.pages(doc_id)
             else:
                 out.local += 1
-            if read_original(batch.root, entry) is not None and not is_read(batch.root, doc_id):
-                out.new_copies += 1
+            original = read_original(batch.root, entry)
+            if original is not None and not is_read(batch.root, doc_id):
+                out.new_copy_ids.append((doc_id, original))
     return out
+
+
+NEW_COPY_LIST_CAP = 20
+
+
+def new_copy_lines(dr: DryRun) -> list[str]:
+    """The documents in a run that look like new copies of ones already read, as doc_ids only (never a file name)."""
+    if not dr.new_copy_ids:
+        return []
+    lines = [
+        f"  {dr.new_copies} of these look like new copies of documents already read (a re-saved or re-downloaded file). "
+        "Nothing is skipped; to leave them out, name the doc_ids you do want."
+    ]
+    lines += [f"    {new} looks like a new copy of {old}" for new, old in dr.new_copy_ids[:NEW_COPY_LIST_CAP]]
+    if dr.new_copies > NEW_COPY_LIST_CAP:
+        lines.append(f"    +{dr.new_copies - NEW_COPY_LIST_CAP} more")
+    return lines
 
 
 def dry_run_lines(dr: DryRun) -> list[str]:
@@ -713,11 +735,7 @@ def dry_run_lines(dr: DryRun) -> list[str]:
     ]
     if dr.local:
         lines.append(f"  {dr.local} document(s) would be staged on this computer without Gemini.")
-    if dr.new_copies:
-        lines.append(
-            f"  {dr.new_copies} of these look like new copies of documents already read (a re-saved or re-downloaded file). "
-            "Nothing is skipped; to leave them out, name the doc_ids you do want."
-        )
+    lines += new_copy_lines(dr)
     if dr.skipped:
         lines.append("  Skipped: " + ", ".join(f"{n} ({k})" for k, n in sorted(dr.skipped.items())) + ".")
     if dr.over:

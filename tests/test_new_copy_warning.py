@@ -5,7 +5,10 @@ is, and the review queue and the extract dry run say so. It is a warning only.""
 
 import json
 
-from diagnoser import extract, inventory, review
+from conftest import confirm_settings
+from test_extract import _doc_id, _fake, _unverify, efx, no_network  # noqa: F401  (fixtures)
+
+from diagnoser import cli, extract, inventory, review
 from diagnoser.fixtures import INVENTORY_CASES
 from diagnoser.inventory import scan, write
 
@@ -117,6 +120,8 @@ def test_the_dry_run_counts_new_copies_without_skipping_them(fx):
     assert dr.new_copies == 1 and dr.skipped == {} and dr.documents == 1
     lines = extract.dry_run_lines(dr)
     assert any("look like new copies of documents already read" in ln for ln in lines)
+    assert f"    {new.doc_id} looks like a new copy of {old}" in lines  # the ids, so the owner can leave one out
+    assert "scanned referral" not in "\n".join(lines).lower()  # never a file name
     assert not any("look like new copies" in ln for ln in extract.dry_run_lines(extract.DryRun(documents=1, pages=1)))
 
 
@@ -129,8 +134,40 @@ def test_the_command_prints_the_count_and_nothing_that_names_a_file(fx, run):
     _resave(fx)
     code, out, err = run(fx.ctx, "inventory")
     assert code == 0, err
-    assert "1 new file(s) look like new copies of documents already read" in out
+    assert "1 new file(s) look like new copies of documents already read; `extract --dry-run` lists them" in out
     low = (out + err).lower()
     assert "scanned referral" not in low and old not in low
     for s in fx.planted:
         assert s.lower() not in low
+
+
+def test_a_long_list_of_new_copies_is_capped_with_a_count_of_the_rest():
+    ids = [(f"{i:016x}", f"{i + 1000:016x}") for i in range(extract.NEW_COPY_LIST_CAP + 5)]
+    lines = extract.new_copy_lines(extract.DryRun(new_copy_ids=ids))
+    assert sum("looks like a new copy of" in ln for ln in lines) == extract.NEW_COPY_LIST_CAP
+    assert lines[-1] == "    +5 more" and extract.new_copy_lines(extract.DryRun()) == []
+
+
+def _flag_digital_as_new_copy_of_letterhead(efx) -> tuple[str, str]:
+    _unverify(efx)
+    new, old = _doc_id(efx, "digital"), _doc_id(efx, "letterhead")
+    _read(efx, "pa", old)
+    inv = inventory.Inventory.load(efx.data_root / "private" / "inventory.json")
+    inv.entries[new].new_copy_of = old
+    write(efx.cfg, inv)
+    return new, old
+
+
+def test_a_small_real_run_prints_the_warning_beside_the_page_count(efx, run, monkeypatch):
+    confirm_settings(efx)
+    new, old = _flag_digital_as_new_copy_of_letterhead(efx)
+    fake = _fake(efx)
+    monkeypatch.setattr(cli, "make_transcriber", lambda: fake)
+    code, out, err = run(efx.ctx, "extract", new)  # one page: under the ceiling, no --yes needed
+    assert code == 0, err
+    lines = out.splitlines()
+    assert any(ln.startswith("Sending 1 page(s)") for ln in lines)
+    assert "  1 of these look like new copies of documents already read (a re-saved or re-downloaded file). " \
+        "Nothing is skipped; to leave them out, name the doc_ids you do want." in lines
+    assert f"    {new} looks like a new copy of {old}" in lines
+    assert "Staged 1 document(s)" in out  # warned, not skipped
