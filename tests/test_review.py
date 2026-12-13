@@ -264,7 +264,9 @@ def test_a_row_without_a_collection_date_opens_with_the_documents(rfx):
     m = review.screen(rfx.data_root, "pa", doc)
     assert [lab["values"]["collected_at"] for lab in m["labs"]] == ["2025-03-12"] + ["2025-03-14"] * 4
     assert [lab["date_from_doc"] for lab in m["labs"]] == [False] + [True] * 4
-    assert _client(rfx).get(f"/review/pa/{doc}").text.count("Collected holds the document's date") == 4
+    page = _client(rfx).get(f"/review/pa/{doc}").text
+    assert page.count("Collected holds the document's date") == 1
+    assert page.count("Collected: document's date.") == 4
     ev = review.verify(rfx.data_root, "pa", doc, _form(m, **{"lab-1-collected_at": "", "lab-2-collected_at": "2025-03-13"}), "desktop")
     labs = json.loads(review.verified_path(rfx.data_root, "pa", doc).read_text(encoding="utf-8"))["lab_results"]
     assert [r.get("collected_at") for r in labs] == ["2025-03-12", None, "2025-03-13", "2025-03-14", "2025-03-14"]

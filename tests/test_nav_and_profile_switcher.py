@@ -375,3 +375,16 @@ def test_nav_puts_health_before_records(fx):
     assert labels["Health"][:3] == ["Issues", "Medications", "Trends"]
     assert sum(len(v) for v in labels.values()) == 18  # every page is still in the nav
     assert labels["Settings"] == ["Setup", "LOINC map", "Set ranges", "Source map", "Phone queue", "Share check"]
+
+
+def test_sources_and_mappings_link_to_each_other_and_inventory_shows_no_milestone_codes(fx):
+    write_inventory(fx.cfg, scan(fx.cfg).inventory)
+    _, c = _client(fx)
+    sources = c.get("/sources").text
+    mappings = c.get("/mappings").text
+    assert 'href="/mappings">See also: LOINC map' in sources
+    assert 'href="/sources">See also: Source map' in mappings
+    assert 'href="/sources"' not in sources.split("<main", 1)[-1].split("</header>", 1)[0]
+    assert 'href="/mappings"' not in mappings.split("<main", 1)[-1].split("</header>", 1)[0]
+    inv = c.get("/inventory").text
+    assert not re.search(r"\bM\d(\.\d)?\b", inv)
