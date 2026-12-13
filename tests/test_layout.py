@@ -119,3 +119,21 @@ def test_summary_has_counts_but_no_names(fx):
     rep = check_layout(fx.data_root)
     assert "Quillon" not in rep.summary()
     assert "Quillon" in rep.details()
+
+
+def test_drive_conflict_copies_of_lock_and_form_files_warn_with_advice(fx):
+    (fx.data_root / "locks" / "verify (1).lock").write_text("", encoding="utf-8")
+    (fx.data_root / "inbox" / "form_choices (2).json").write_text("{}", encoding="utf-8")
+    rep = check_layout(fx.data_root)
+    assert rep.ok and not rep.import_candidates, rep.details()
+    assert len(rep.warnings) == 2
+    assert all("safe to delete" in w for w in rep.warnings)
+    assert (fx.data_root / "locks" / "verify (1).lock").exists()  # never deleted for the owner
+
+
+def test_a_conflict_copy_of_any_other_shared_file_still_fails(fx):
+    (fx.data_root / "private" / "profiles (1).toml").write_text("", encoding="utf-8")
+    (fx.data_root / "locks" / "verify (copy).lock").write_text("", encoding="utf-8")
+    rep = check_layout(fx.data_root)
+    assert not rep.ok
+    assert "private/profiles (1).toml" in rep.unexpected and "locks/verify (copy).lock" in rep.unexpected

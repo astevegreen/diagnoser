@@ -244,6 +244,35 @@ def _members(cfg: MachineConfig) -> list[tuple[str, Path]]:
     return out
 
 
+def _drive_of(path: Path | str) -> str:
+    return os.path.splitdrive(str(path))[0].upper()
+
+
+def _system_drive() -> str:
+    return (os.environ.get("SystemDrive") or "C:").upper()
+
+
+def dest_warnings(cfg: MachineConfig, dest: Path) -> list[str]:
+    """Why a backup folder may not protect anything. Warnings only, not a refusal: the owner may choose this folder on purpose."""
+    from diagnoser.doctor import drive_mode
+
+    out: list[str] = []
+    data = cfg.data_root
+    on_data_disk = data is not None and bool(_drive_of(dest)) and _drive_of(dest) == _drive_of(data)
+    if drive_mode(dest) != "local" or (on_data_disk and drive_mode(data) == "stream"):
+        out.append(
+            "This backup folder is on Google Drive, the same place as your records. "
+            "It won't help if the Drive account is lost or a bad sync deletes files. Use an external disk."
+        )
+    elif on_data_disk:
+        out.append(
+            "This backup folder is on the same disk as your records, so it won't survive that disk failing. Use an external disk."
+        )
+    elif _drive_of(dest) == _system_drive():
+        out.append("This backup folder is on the C: drive, this computer's own disk, so it won't survive the computer being lost. Use an external disk.")
+    return out
+
+
 def run_backup(
     ctx: Context,
     cfg: MachineConfig,
@@ -306,6 +335,8 @@ def run_backup(
     msg = f"Wrote {target.name}: {len(members)} files, {size / 1_000_000:.1f} MB, encrypted to {len(recipients)} key(s)."
     if stopped:
         msg += f" Backed up, but one import step stopped ({', '.join(stopped)}); see the import log."
+    for w in dest_warnings(cfg, dest):
+        msg += f" Warning: {w}"
     return msg
 
 
