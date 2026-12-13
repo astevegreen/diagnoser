@@ -923,9 +923,9 @@ def run_restore(
         cfg.backup_recipients.append(str(identity.to_public()))
         ctx.save(cfg)
         key_note = " Saved this key's public half in machine.toml, so the next backup uses the same key."
-    elif cfg is not None and str(identity.to_public()) not in cfg.backup_recipients:
+    elif cfg is not None and str(identity.to_public()) not in effective_recipients(cfg):  # machine.toml's keys and the restored shared file's
         key_note = (
-            " The key that opened this archive isn't among the backup keys in machine.toml, so the next backup won't "
+            " The key that opened this archive isn't among the backup keys in machine.toml or the shared backup file, so the next backup won't "
             "use it; keep the secret for this archive, and the one for the saved key, in your password manager. "
             "machine.toml was left as it was."
         )
