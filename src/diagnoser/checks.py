@@ -34,6 +34,7 @@ check lists can be printed as counts and shown on the page.
 
 from __future__ import annotations
 
+import math
 import re
 from dataclasses import dataclass
 
@@ -81,20 +82,62 @@ class Check:
         )
 
 
+MAX_SKEW = 10.0  # degrees; a page's skew is corrected up to this much
+_SKEW_AGREE = 1.5  # degrees from the median within which a line's angle agrees with it
+_SKEW_MIN_WORDS = 3  # words with a known line angle needed before a skew is read
+
+
+def page_skew(words: list[Word]) -> float:
+    """The page's skew in degrees, from the angles of the lines the OCR engine read its words on: their median,
+    weighted by words and clamped to ±`MAX_SKEW`. 0.0 when too few words carry an angle (a text layer carries none),
+    or when the angles don't agree (half the words or fewer lie within `_SKEW_AGREE` of the median)."""
+    angles = sorted(w.angle for w in words if w.angle is not None)
+    if len(angles) < _SKEW_MIN_WORDS:
+        return 0.0
+    n = len(angles)
+    median = angles[n // 2] if n % 2 else (angles[n // 2 - 1] + angles[n // 2]) / 2
+    if 2 * sum(abs(a - median) <= _SKEW_AGREE for a in angles) <= n:
+        return 0.0
+    return max(-MAX_SKEW, min(MAX_SKEW, median))
+
+
+def _deskewed(box: tuple[float, float, float, float], deg: float) -> tuple[float, float, float, float]:
+    """The upright box of a word tilted `deg` (around its tilted quad), turned level about the page's origin: its
+    centre rotated back, its own width and height recovered from the box."""
+    rad = math.radians(deg)
+    c, s = math.cos(rad), math.sin(rad)
+    x0, y0, x1, y1 = box
+    w, h = x1 - x0, y1 - y0
+    cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
+    lx, ly = cx * c + cy * s, cy * c - cx * s
+    # A w x h box around a W x H quad tilted by deg: w = W cos + H |sin|, h = W |sin| + H cos.
+    d = c * c - s * s
+    width = max((w * c - h * abs(s)) / d, w * 0.5)
+    height = max((h * c - w * abs(s)) / d, h * 0.25)  # a box too thin for the tilt: keep a sliver of its own height
+    return (lx - width / 2, ly - height / 2, lx + width / 2, ly + height / 2)
+
+
 def rows(words: list[Word]) -> list[list[Word]]:
-    """Words grouped into printed rows by vertical overlap, each row left to right, rows top to bottom."""
+    """Words grouped into printed rows by vertical overlap, each row left to right, rows top to bottom.
+
+    On a crooked scan (ING-14) the words are first turned level by the page's skew (`page_skew`), so a row that drifts
+    down across the page isn't joined to the next one. A page with no skew to read is grouped as it is.
+    """
+    deg = page_skew(words)
+    boxes = {id(w): _deskewed(w.box, deg) for w in words} if deg else {id(w): w.box for w in words}
     out: list[list[Word]] = []
-    for w in sorted(words, key=lambda w: ((w.box[1] + w.box[3]) / 2, w.box[0])):
-        mid = (w.box[1] + w.box[3]) / 2
+    for w in sorted(words, key=lambda w: ((boxes[id(w)][1] + boxes[id(w)][3]) / 2, boxes[id(w)][0])):
+        box = boxes[id(w)]
+        mid = (box[1] + box[3]) / 2
         if out:
             last = out[-1]
-            top = min(x.box[1] for x in last)
-            bottom = max(x.box[3] for x in last)
+            top = min(boxes[id(x)][1] for x in last)
+            bottom = max(boxes[id(x)][3] for x in last)
             if top <= mid <= bottom:
                 last.append(w)
                 continue
         out.append([w])
-    return [sorted(r, key=lambda w: w.box[0]) for r in out]
+    return [sorted(r, key=lambda w: boxes[id(w)][0]) for r in out]
 
 
 def _norm(token: str) -> str:
