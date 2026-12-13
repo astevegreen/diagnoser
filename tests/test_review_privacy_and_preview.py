@@ -165,7 +165,10 @@ def test_review_screen_highlights_redacted_pills_and_preserves_raw_padding(fx):
     after_main_form = r.text.split("</form>", 1)[1]
     assert 'class="mask-box"' in after_main_form
     assert f'action="/review/pa/{doc_id}/mask"' in after_main_form
-    assert 'name="term" autocomplete="off"' in after_main_form
+    assert 'name="term" autocomplete="off" spellcheck="false" writingsuggestions="false"' in after_main_form
+    # The privacy attributes stay off the free-text notes beside it.
+    main_form = r.text.split("</form>", 1)[0]
+    assert "<textarea" not in main_form or 'writingsuggestions="false"' not in main_form
 
 
 # ---- 2. "Mask this everywhere" & clean re-scrub -------------------------------------------------

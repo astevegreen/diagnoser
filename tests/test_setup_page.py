@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import re
+from pathlib import Path
 import tomllib
 import types
 
@@ -249,6 +251,48 @@ def test_save_identities_cleans_dedups_roundtrips_and_preserves_other_profiles(f
     assert after["profiles"]["pa"]["emails"] == ["one@example.com", "two@example.com"]
     # Other profile is untouched
     assert after["profiles"]["pb"] == pb_before
+
+
+def test_stale_privacy_list_form_is_refused_and_writes_nothing(fx, fake_keyring):
+    _, client = _make_client(fx, mode="real")
+    id_path = fx.data_root / "private" / "identities.json"
+    page = client.get("/setup").text
+    m = re.search(r'name="profile" value="pa">\s*<input type="hidden" name="list_hash" value="([0-9a-f]{16})"', page)
+    assert m, "the form carries the hash"
+    stale = m.group(1)
+    # Another tab adds a name ("Mask this everywhere") after the form was rendered.
+    data = json.loads(id_path.read_text(encoding="utf-8"))
+    data["profiles"]["pa"]["names"] = list(data["profiles"]["pa"].get("names", [])) + ["Added Since"]
+    id_path.write_text(json.dumps(data), encoding="utf-8")
+    before = id_path.read_bytes()
+
+    r = client.post("/setup/identities", data={"profile": "pa", "names": "Synth One", "list_hash": stale}, headers=POST)
+    assert r.status_code == 422
+    assert "Reload this page" in r.text
+    assert "Added Since" not in r.text
+    assert id_path.read_bytes() == before
+
+    # A fresh form (new hash) saves.
+    fresh = re.search(r'name="profile" value="pa">\s*<input type="hidden" name="list_hash" value="([0-9a-f]{16})"', client.get("/setup").text).group(1)
+    assert fresh != stale
+    r = client.post("/setup/identities", data={"profile": "pa", "names": "Synth One\nAdded Since", "list_hash": fresh}, headers=POST)
+    assert r.status_code == 303
+
+
+def test_privacy_fields_turn_off_spellcheck_and_suggestions_but_notes_keep_it(fx, fake_keyring):
+    _, client = _make_client(fx, mode="real")
+    page = client.get("/setup").text
+    ident = page.split('action="/setup/identities"', 1)[1].split("</form>", 1)[0]
+    areas = re.findall(r"<textarea[^>]*>", ident)
+    assert len(areas) >= 5
+    for tag in areas:
+        assert 'spellcheck="false"' in tag and 'writingsuggestions="false"' in tag
+    # The custom-exclusion patterns are not privacy fields: no attributes added there.
+    excl = re.search(r'<textarea id="custom-excludes"[^>]*>', page).group(0)
+    assert "writingsuggestions" not in excl
+    # Review's free-text note textareas are untouched too.
+    rv = (Path(setup_page.__file__).parent / "serve" / "templates" / "review.html").read_text(encoding="utf-8")
+    assert 'name="{{ name }}" rows="3"' in rv and "writingsuggestions" not in re.search(r'<textarea name="\{\{ name \}\}"[^>]*>', rv).group(0)
 
 
 def test_save_profiles_validates_birth_date_garmin_uniqueness_and_preserves_keys(fx, fake_keyring):
