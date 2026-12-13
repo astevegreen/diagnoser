@@ -18,6 +18,11 @@
   key is shown once, for the password manager, and only the public key is saved,
   and only after the owner pastes the secret back at a hidden prompt (a mismatch or end of input
   saves nothing). A second key is added only with `--add-key`.
+- The last backup's summary (time, machine, counts, the manifest's hash) and the backup keys' public halves are
+  also kept in `private/backup_state.json` in the data root, which Drive shares, so the second machine sees the
+  same last backup and encrypts to the same keys. The per-machine `backup_status.json` under the machine-local
+  folder stays as a fallback and is still written; `last_status` and `effective_recipients` say how the two
+  sources merge. The secret key is never written to either.
 - `backup --check <archive>` decrypts an archive as a stream and checks every file
   against the manifest's size and hash, writing nothing: proof that the key opens it.
 - `restore <archive> <root>` makes the same check, then a second pass writes each
@@ -43,16 +48,20 @@ import threading
 from datetime import date, datetime, timezone
 from pathlib import Path
 
-from diagnoser.config import Context, MachineConfig
+from diagnoser.config import ConfigError, Context, MachineConfig
 from diagnoser.errors import UserError
 from diagnoser.layout import BACKED_UP, check_layout, iter_files
 from diagnoser.paths import atomic_write_text, is_excluded_path, is_within, tmp_name
 from diagnoser.serve.tasks import TaskCancelled
 
-STATUS_FILE = "backup_status.json"
+STATUS_FILE = "backup_status.json"  # per machine, in the machine-local folder: the fallback
+SHARED_FILE = "backup_state.json"  # in the data root's private/, shared through Drive (layout.PRIVATE_FILES)
+STALE_DAYS = 30  # a last backup older than this warns (the page's Backup card and `doctor`)
 
 
-def record_backup_status(ctx: Context, cfg: MachineConfig, files_count: int, size_bytes: int) -> dict:
+def record_backup_status(
+    ctx: Context, cfg: MachineConfig, files_count: int, size_bytes: int, manifest_sha256: str = ""
+) -> dict:
     """Record the latest backup summary under `.local/` (never inside `data_root`, never any destination path)."""
     now = datetime.now(timezone.utc).replace(microsecond=0)
     status = {
@@ -62,6 +71,8 @@ def record_backup_status(ctx: Context, cfg: MachineConfig, files_count: int, siz
         "files": int(files_count),
         "size_bytes": int(size_bytes),
     }
+    if manifest_sha256:
+        status["manifest_sha256"] = manifest_sha256
     ctx.local.mkdir(parents=True, exist_ok=True)
     atomic_write_text(ctx.local / STATUS_FILE, json.dumps(status, indent=2) + "\n")
     return status
@@ -101,13 +112,8 @@ def _non_neg_int(value: object, default: int = 0) -> int | None:
     return value
 
 
-def last_status(ctx: Context) -> dict | None:
-    """Read `.local/backup_status.json` safely, returning None when missing or malformed."""
-    path = ctx.local / STATUS_FILE
-    try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, UnicodeDecodeError, ValueError):
-        return None
+def _parse_status(data: object) -> dict | None:
+    """A status record (either file's) made safe, or None when it is malformed."""
     if not isinstance(data, dict):
         return None
     parsed = _parse_backup_date(data.get("last_backup_date"), data.get("last_backup_at"))
@@ -127,6 +133,108 @@ def last_status(ctx: Context) -> dict | None:
         "files": files_count,
         "size_bytes": size_bytes,
     }
+
+
+def _read_json(path: Path) -> object:
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, ValueError):
+        return None
+
+
+def _valid_recipient(text: object) -> bool:
+    """An age public key (`age1...`). A secret key, or anything else, is not one."""
+    import pyrage
+
+    if not isinstance(text, str) or not text.startswith("age1"):
+        return False
+    try:
+        pyrage.x25519.Recipient.from_str(text)
+    except Exception:  # pyrage's RecipientError
+        return False
+    return True
+
+
+def shared_path(cfg: MachineConfig | None) -> Path | None:
+    return None if cfg is None or cfg.data_root is None else cfg.data_root / "private" / SHARED_FILE
+
+
+def read_shared(cfg: MachineConfig | None) -> dict:
+    """`private/backup_state.json`: {"recipients": [valid public keys], "status": parsed record or None, "raw": dict}.
+
+    A missing, unreadable or malformed file reads as empty, never as an error. Drive conflict copies
+    (`backup_state (1).json`) are never read; `check_layout` warns about them.
+    """
+    path = shared_path(cfg)
+    data = _read_json(path) if path is not None else None
+    if not isinstance(data, dict):
+        return {"recipients": [], "status": None, "raw": {}}
+    listed = data.get("recipients")
+    keys: list[str] = []
+    for r in listed if isinstance(listed, list) else []:
+        if _valid_recipient(r) and r not in keys:
+            keys.append(r)
+    return {"recipients": keys, "status": _parse_status(data), "raw": data}
+
+
+def effective_recipients(cfg: MachineConfig | None) -> list[str]:
+    """The keys a backup encrypts to: this machine's `[backup] recipients` first, then any key only the shared file lists.
+
+    The union, never a replacement: a key known only to machine.toml stays in use (the shared file may not have it
+    yet), and a key known only to the shared file is used too, so every machine encrypts to one list. Nothing is
+    ever removed from either source.
+    """
+    if cfg is None:
+        return []
+    own = list(cfg.backup_recipients)
+    return own + [r for r in read_shared(cfg)["recipients"] if r not in own]
+
+
+def publish_shared(cfg: MachineConfig, status: dict | None = None) -> bool:
+    """Write the shared state: the merged public keys, and, when `status` is given, this backup's summary.
+
+    Without `status` the file's last-backup fields are kept as they were (a new key says nothing about backups).
+    Returns False when the file couldn't be written; the backup itself doesn't depend on it.
+    """
+    path = shared_path(cfg)
+    if path is None or not path.parent.is_dir():
+        return False
+    cur = read_shared(cfg)
+    data: dict = {"format": 1, "recipients": [r for r in effective_recipients(cfg) if _valid_recipient(r)]}
+    keep = ("last_backup_at", "last_backup_date", "machine", "files", "size_bytes", "manifest_sha256")
+    source = status if status is not None else (cur["raw"] if cur["status"] is not None else {})
+    data.update({k: source[k] for k in keep if k in source})
+    try:
+        atomic_write_text(path, json.dumps(data, indent=2) + "\n")
+    except OSError:
+        return False
+    return True
+
+
+def last_status(ctx: Context) -> dict | None:
+    """The latest backup's record, or None when neither source holds a usable one.
+
+    Two sources: the shared `private/backup_state.json` (written by whichever machine backed up last) and this
+    machine's own `backup_status.json` (the older, per-machine record). The newer of the two wins, so a status
+    from before the shared file existed still counts, and a failed shared write hides nothing.
+    """
+    found: list[dict] = []
+    own = _parse_status(_read_json(ctx.local / STATUS_FILE))
+    if own is not None:
+        found.append({**own, "source": "machine"})
+    try:
+        cfg = ctx.load()
+    except (ConfigError, OSError):
+        cfg = None
+    shared = read_shared(cfg)["status"]
+    if shared is not None:
+        found.append({**shared, "source": "shared"})
+    return max(found, key=lambda s: (s["last_backup_date"], s["last_backup_at"])) if found else None
+
+
+def backup_age_days(status: dict, today: date | None = None) -> int:
+    """Whole days since the record's (local) backup date; never negative."""
+    return max(0, ((today or date.today()) - date.fromisoformat(status["last_backup_date"])).days)
 
 
 def _quiet(text: str = "", err: bool = False) -> None:
@@ -168,7 +276,7 @@ def new_key(ctx: Context, stdin=None, say=print, prompt=None, add: bool = False)
     if stdin is None or not stdin.isatty():
         raise UserError("Run `uv run diagnoser backup --new-key` in your own terminal; the secret key is shown only there.")
     cfg = ctx.require()
-    have = len(cfg.backup_recipients)
+    have = len(effective_recipients(cfg))
     if have and not add:
         raise UserError(
             f"A backup key is already saved ({have} so far). Another one is added next to it, not instead of it: "
@@ -195,6 +303,7 @@ def new_key(ctx: Context, stdin=None, say=print, prompt=None, add: bool = False)
         )
     cfg.backup_recipients.append(str(ident.to_public()))
     ctx.save(cfg)
+    publish_shared(cfg)  # the other machine then encrypts to this key too; the public half only
     return f"Saved. The pasted secret matched; backup key {have + 1} is now in use."
 
 
@@ -285,9 +394,10 @@ def run_backup(
     """Import, then archive. `say` prints the import's counts (the CLI passes its redacting printer)."""
     import pyrage
 
-    if not cfg.backup_recipients:
+    keys = effective_recipients(cfg)
+    if not keys:
         raise UserError("No backup key yet. Run `uv run diagnoser backup --new-key` in your own terminal first.")
-    recipients = [pyrage.x25519.Recipient.from_str(r) for r in cfg.backup_recipients]
+    recipients = [pyrage.x25519.Recipient.from_str(r) for r in keys]
     if not dest.is_absolute() or not dest.is_dir():
         raise UserError("give the destination as an existing folder, on an external disk")
     for label, inside in (
@@ -326,13 +436,19 @@ def run_backup(
     target, n = dest / f"{stem}.tar.age", 2
     while target.exists():
         target, n = dest / f"{stem}-{n}.tar.age", n + 1
+    manifest_hash: list[str] = []
     size = encrypt_stream(
-        lambda out: write_tar(out, members, cfg.machine_id, on_progress=on_progress, cancel=cancel),
+        lambda out: manifest_hash.append(write_tar(out, members, cfg.machine_id, on_progress=on_progress, cancel=cancel)),
         target,
         recipients,
     )
-    record_backup_status(ctx, cfg, len(members), size)
-    msg = f"Wrote {target.name}: {len(members)} files, {size / 1_000_000:.1f} MB, encrypted to {len(recipients)} key(s)."
+    status = record_backup_status(ctx, cfg, len(members), size, (manifest_hash or [""])[0] or "")
+    shared_ok = publish_shared(cfg, status)
+    only_shared = len(keys) - len(cfg.backup_recipients)
+    msg = f"Wrote {target.name}: {len(members)} files, {size / 1_000_000:.1f} MB, encrypted to {len(recipients)} key(s)"
+    msg += f" ({only_shared} from the shared backup file)." if only_shared else "."
+    if not shared_ok:
+        msg += " Warning: the shared backup record in the data root couldn't be written, so the other machine won't see this backup."
     if stopped:
         msg += f" Backed up, but one import step stopped ({', '.join(stopped)}); see the import log."
     for w in dest_warnings(cfg, dest):
@@ -360,8 +476,8 @@ def write_tar(
     *,
     on_progress=None,
     cancel=None,
-) -> None:
-    """The archive as a tar stream into `out`, each file read in chunks; the manifest goes last."""
+) -> str:
+    """The archive as a tar stream into `out`, each file read in chunks; the manifest goes last. Returns the manifest's SHA-256."""
     manifest = {"format": 1, "created": date.today().isoformat(), "machine": machine_id, "files": []}
     total = len(members)
     with tarfile.open(fileobj=out, mode="w|", format=tarfile.PAX_FORMAT) as tar:
@@ -383,6 +499,7 @@ def write_tar(
         info = tarfile.TarInfo("manifest.json")
         info.size = len(mbytes)
         tar.addfile(info, io.BytesIO(mbytes))
+    return hashlib.sha256(mbytes).hexdigest()
 
 
 def encrypt_stream(produce, target: Path, recipients) -> int:

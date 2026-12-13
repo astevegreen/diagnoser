@@ -225,8 +225,10 @@ def test_backup_status_recorded_under_local_without_leaking_dest_path(fx, tmp_pa
     assert "today" in r_after.text
     assert "ExternalUSBDrive" not in r_after.text and "SecretMountName" not in r_after.text
 
-    # Corrupt backup_status.json degrades calmly
+    # Corrupt backup_status.json degrades calmly (the shared record, if any, still counts; with both damaged there is none)
     status_path.write_text("{broken json", encoding="utf-8")
+    assert backup.last_status(fx.ctx)["source"] == "shared"
+    (fx.data_root / "private" / backup.SHARED_FILE).write_text("{broken json", encoding="utf-8")
     assert backup.last_status(fx.ctx) is None
     assert c.get("/").status_code == 200
 
