@@ -8,6 +8,7 @@ downloaded. Its words are real data: callers print counts only (PLAN §4.5).
 from __future__ import annotations
 
 import contextlib
+import math
 import re
 import socket
 import threading
@@ -24,11 +25,16 @@ NUMBER = re.compile(r"[<>≤≥]?\d+(?:[.,]\d+)*%?")
 Box = tuple[float, float, float, float]  # x0, y0, x1, y1 in page-image pixels
 
 
+# A line box shorter than this, or less than twice as long as it is tall, gives too coarse an angle to read a skew from.
+MIN_LINE_PX = 100.0
+
+
 @dataclass(frozen=True)
 class Word:
     text: str
     conf: float
-    box: Box
+    box: Box  # upright: a word on a crooked scan gets the box around its tilted quad
+    angle: float | None = None  # degrees its printed line falls to the right (y grows down); None when not known
 
 
 class RapidOCREngine:
@@ -67,9 +73,29 @@ def _quad_box(quad) -> Box:
     return (min(xs), min(ys), max(xs), max(ys))
 
 
+def line_angle(quad) -> float | None:
+    """How many degrees a line box's long edges fall to the right (y grows down the page), or None
+    for a box too short or too square to tell, or one standing on end (a margin stamp)."""
+    try:
+        (x0, y0), (x1, y1), (x2, y2), (x3, y3) = [(float(p[0]), float(p[1])) for p in quad]
+    except (TypeError, ValueError, IndexError):
+        return None
+    along = (x1 - x0 + x2 - x3, y1 - y0 + y2 - y3)  # the top and bottom edges, summed
+    across = (x3 - x0 + x2 - x1, y3 - y0 + y2 - y1)  # the two sides
+    if math.hypot(*along) < math.hypot(*across):
+        along, across = across, along
+    length, height = math.hypot(*along) / 2, math.hypot(*across) / 2
+    if length < MIN_LINE_PX or length < 2 * height:
+        return None
+    deg = math.degrees(math.atan2(along[1], along[0]))
+    deg = deg - 180 if deg > 90 else deg + 180 if deg <= -90 else deg
+    return None if abs(deg) > 45 else deg
+
+
 def rapid_words(res) -> list[Word]:
     """RapidOCR's word boxes, line by line; a line without usable word boxes (they can be
-    empty tuples) counts as one word with the line's box."""
+    empty tuples) counts as one word with the line's box. Each word keeps its line's angle:
+    the engine maps its boxes back onto the page as scanned, skew and all."""
     def seq(name: str) -> list:  # numpy arrays have no truth value, so no `or ()`
         value = getattr(res, name, None)
         return [] if value is None else list(value)
@@ -79,12 +105,13 @@ def rapid_words(res) -> list[Word]:
     words: list[Word] = []
     for i in range(max(len(lines), len(per_line))):
         found = []
+        angle = line_angle(lines[i][0]) if i < len(lines) else None
         for item in per_line[i] if i < len(per_line) else ():
             if isinstance(item, (tuple, list)) and len(item) == 3 and str(item[0]).strip() and len(item[2]) >= 2:
-                found.append(Word(str(item[0]), float(item[1]), _quad_box(item[2])))
+                found.append(Word(str(item[0]), float(item[1]), _quad_box(item[2]), angle))
         if not found and i < len(lines) and str(lines[i][1]).strip():
             quad, text, score = lines[i]
-            found = [Word(str(text), float(score), _quad_box(quad))]
+            found = [Word(str(text), float(score), _quad_box(quad), angle)]
         words += found
     return words
 
