@@ -40,7 +40,7 @@ DECISIONS = ("separate", "same")
 
 _ROWS = """
 SELECT r.id, r.doc_id, r.row, r.loinc, r.analyte_raw, r.value_raw, r.unit_raw, r.value_std, r.unit_std, r.comparator,
-       substr(r.collected_at, 1, 10) AS day, r.collected_at, r.duplicate_of, d.source_kind, d.doc_type
+       substr(r.collected_at, 1, 10) AS day, r.collected_at, r.duplicate_of, d.source_kind, d.doc_type, d.doc_date
 FROM (SELECT r.*, ROW_NUMBER() OVER (PARTITION BY r.doc_id ORDER BY r.id) - 1 AS row FROM lab_results r) r
 JOIN documents d USING (doc_id) JOIN profiles p USING (profile_id)
 WHERE p.token = ?

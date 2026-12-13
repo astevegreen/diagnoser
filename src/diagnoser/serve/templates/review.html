@@ -1,10 +1,11 @@
 {% extends "base.html" %}
-{% block title %}Review {{ doc_id }} · Diagnoser{% endblock %}
+{% from "_doc.html" import doc_ref %}
+{% block title %}Review {{ doc.doc_type | doc_label(doc.doc_date) }} · Diagnoser{% endblock %}
 {% block main_attrs %} class="wide"{% endblock %}
 {% block body %}
 <header>
   <p><a href="/review">← Review queue</a></p>
-  <h1>Review <code>{{ doc_id }}</code></h1>
+  <h1>Review {{ doc_ref(doc_id, doc.doc_type, doc.doc_date) }}</h1>
   <p class="muted">Profile <code>{{ profile }}</code> · {{ source_kind | replace("_", " ") }}{% if quality and source_kind != "digital" %}, {{ quality }} reading{% endif %} · {% if source_kind in ("text", "tabular") %}{{ lines }} line(s){% else %}{{ pages }} page(s){% endif %} · document {{ position }} of {{ total }} to verify</p>
   {% if progress and progress.total > 0 %}
   <p class="progress-note muted">{{ progress.verified }} of {{ progress.total }} verified — you can stop anytime{% if progress.skipped %} ({{ progress.skipped }} dismissed){% endif %}.</p>
