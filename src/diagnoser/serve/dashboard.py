@@ -62,11 +62,11 @@ def _backup_summary(ctx, cfg: MachineConfig | None) -> dict[str, Any]:
                 "size_bytes": _safe_non_neg_int(raw.get("size_bytes")),
             }
     return {
-        "backup_key_set": bool(cfg.backup_recipients) if cfg is not None else False,
+        "backup_key_set": bool(backup.effective_recipients(cfg)),
         "last_backup": last_b,
         "days_ago": days_ago,
         # Only whether a folder is remembered: the path itself never reaches the page.
-        "backup_dest_saved": bool(cfg is not None and cfg.backup_recipients and cfg.backup_destination),
+        "backup_dest_saved": bool(cfg is not None and backup.effective_recipients(cfg) and cfg.backup_destination),
     }
 
 

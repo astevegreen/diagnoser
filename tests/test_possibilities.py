@@ -91,9 +91,13 @@ def test_a_run_shows_both_sides_its_sources_and_the_review(recorded):
     page = text(client(fx))
     assert "Left zindle pain" in page
     assert page.index("For symptom") < page.index("Against lab")
-    assert re.search(r"document [0-9a-f]{16} ?, page 1", page)
-    assert "Regimen review: 2 items" in page and "Fakeprofen no Synthetic. Synthetic note. Label sections were filtered." in page
+    assert re.search(r"document lab report, \d{4}-\d\d-\d\d [0-9a-f]{16} ?, page 1", page)  # type and date first, the id after
+    assert "Regimen review: 2 items" in page and "Fakeprofen Not kept as a cause Synthetic. Synthetic note. Label sections were filtered." in page
     assert re.search(r"openfda_labels/\S+", page)
+    for new in ("Could this item be the cause?", "Gene–drug notes", "About the drug label", "Why this status", "Why it's ruled out", "never skipped"):
+        assert new in page
+    for old in ("Considered as a cause", "PGx"):
+        assert old not in page
 
 
 def test_the_page_is_script_free_and_posts_need_the_origin(recorded):
@@ -138,6 +142,7 @@ def test_ruling_out_a_possibility_then_withdrawing_it(recorded):
     assert post(c, {"action": "rule_out", "hyp_id": hid, "basis": "owner_experience", "reason": ""}).status_code == 422
     assert post(c, {"action": "rule_out", "hyp_id": hid, "basis": "owner_experience", "reason": "Tried it."}).status_code == 303
     page = text(c)
+    assert "Why you're withdrawing it" in page
     assert "Ruled out, because: Tried it." in page and "ruled out (own experience)" in page
     assert "Synthetic glimmer finding" in section(c, "one-issue") and "Synthetic glimmer finding" not in section(c, "everywhere")
     ((_, ev),) = rulings(fx)

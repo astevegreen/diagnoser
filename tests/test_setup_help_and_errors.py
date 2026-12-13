@@ -250,6 +250,7 @@ def test_progressive_disclosure_opens_only_next_step_and_errored_section(fx, fak
     rebuild.run_rebuild(fx.ctx, cfg)
     medications.act(root, "pa", {"action": "confirm", "items": []}, cfg.machine_id)
     issues.act(root, "pa", {"action": "create", "title": "Knee ache"}, cfg.machine_id)
+    rebuild.run_rebuild(fx.ctx, cfg)  # the new issue makes the cache stale until the next rebuild
 
     r_done = client.get("/setup")
     assert r_done.status_code == 200

@@ -20,10 +20,10 @@
 <section id="totals">
   <h2>Totals</h2>
   {% if not inv.count %}
-  <p class="banner warn">Nothing inventoried yet. Add raw roots to <code>.local/machine.toml</code>, then run <code>uv run diagnoser inventory</code>.</p>
+  <p class="banner warn">Nothing inventoried yet. Add raw roots to <code>.local/machine.toml</code>, then press <a href="/setup#step-inventory">Scan record folders on Setup</a>. (Terminal: <code>uv run diagnoser inventory</code>.)</p>
   {% else %}
   {% if inv.classified < inv.count %}
-  <p class="banner warn">{{ inv.count - inv.classified }} of {{ inv.count }} entries aren't classified yet: run <code>uv run diagnoser inventory</code>.</p>
+  <p class="banner warn">{{ inv.count - inv.classified }} of {{ inv.count }} entries aren't classified yet: press <a href="/setup#step-inventory">Scan record folders on Setup</a>. (Terminal: <code>uv run diagnoser inventory</code>.)</p>
   {% endif %}
   <div class="scroll">
   <table>
@@ -41,7 +41,7 @@
     {% endfor %}
   </table>
   </div>
-  <p class="muted">Digital pages go to the text-layer path (M1.2). Scans, including those with a text layer, go to the scan path (M1.3). Tables (CSV, TSV) and text (Markdown, plain text) count lines, not pages, and wait for their importer (M1.4); HTML and Word files stay other files until theirs exists.</p>
+  <p class="muted">Digital pages go to the text-layer path. Scans, including those with a text layer, go to the scan path. Tables (CSV, TSV) and text (Markdown, plain text) count lines, not pages, and wait for their importer; HTML and Word files stay other files until theirs exists.</p>
   {% if inv.web_assets_count %}
   <p class="muted">{{ inv.web_assets_count }} web asset file(s) (.js, .css, .map, fonts) were skipped automatically.</p>
   {% endif %}
@@ -166,7 +166,7 @@
 {% if inv.listings %}
 <section id="formats">
   <h2>Export formats</h2>
-  <p class="muted">Headers and key structures only, never values. They settle what the importers read (M1.1, M2).</p>
+  <p class="muted">Headers and key structures only, never values. They settle what the importers read.</p>
   {% for listing in inv.listings %}
   <h3>{{ listing.title }}</h3>
   <pre>{{ listing.lines | join("\n") }}</pre>

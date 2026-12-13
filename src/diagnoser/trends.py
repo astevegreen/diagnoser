@@ -552,7 +552,7 @@ def open_follow_ups(conn: sqlite3.Connection, profile: str, closed: set[tuple[st
     loops = {(f["doc_id"], f["row"]): f for f in followups.open_loops(conn, profile, today or date.today(), closed)}
     rows = conn.execute(
         """
-        SELECT f.text, f.due_by, f.doc_id, d.doc_date, f.row
+        SELECT f.text, f.due_by, f.doc_id, d.doc_date, d.doc_type, f.row
         FROM (SELECT f.*, ROW_NUMBER() OVER (PARTITION BY f.doc_id ORDER BY f.id) - 1 AS row FROM follow_ups f) f
         JOIN documents d USING (doc_id) JOIN profiles p USING (profile_id)
         WHERE p.token = ? AND f.status = 'open'

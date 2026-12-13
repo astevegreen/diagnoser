@@ -1,9 +1,9 @@
 {% extends "base.html" %}
-{% block title %}Source mappings · Diagnoser{% endblock %}
+{% block title %}Source map · Diagnoser{% endblock %}
 {% block body %}
 <header class="page-head">
-  <p><a href="/mappings">LOINC mappings</a></p>
-  <h1>Source mappings</h1>
+  <p><a href="/mappings">See also: LOINC map &rarr;</a></p>
+  <h1>Source map</h1>
   <p class="page-lede">Which column of each export is which measurement. Confirm a proposed mapping before its files import, and pick the preferred source where two measure the same thing.</p>
   {% if mode == "fixtures" %}
   <p class="banner fixtures">Synthetic fixtures: every name and number on this page is invented. No real data is open.</p>
@@ -32,7 +32,7 @@
 {% if model.wearable_inbox %}
 <section id="wearable-inbox">
   <h2>Wearable files waiting in inbox/</h2>
-  <p class="muted">A file is imported by <code>uv run diagnoser import</code> once exactly one confirmed mapping matches its header row, or once you pick one where several match. Ask an agent to propose a mapping from the header (<code>uv run diagnoser source headers</code>), then confirm it here.</p>
+  <p class="muted">A file is imported by <a href="/setup#step-import_rebuild">Import inbox &amp; Garmin on Setup</a> (terminal: <code>uv run diagnoser import</code>) once exactly one confirmed mapping matches its header row, or once you pick one where several match. Ask an agent to propose a mapping from the header (<code>uv run diagnoser source headers</code>), then confirm it here.</p>
   <div class="scroll">
   <table>
     <tr><th>File</th><th>Header row</th><th>Matches</th></tr>

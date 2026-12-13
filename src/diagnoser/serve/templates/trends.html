@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_doc.html" import doc_ref %}
 {% block title %}Trends · Diagnoser{% endblock %}
 {% block body %}
 <header class="page-head">
@@ -12,7 +13,7 @@
 {% if error %}<p class="banner fail" role="alert">Not saved: {{ error }}.</p>{% endif %}
 
 {% if not cache %}
-<section><p class="banner warn">There is no cache yet. Run <code>uv run diagnoser rebuild</code> in a terminal, then reload this page.</p></section>
+<section><p class="banner warn">There is no cache yet. Press <a href="/setup#step-import_rebuild">Update database on Setup</a>, then reload this page. (Terminal: <code>uv run diagnoser rebuild</code>.)</p></section>
 {% else %}
 
 <section id="tests" {{ tour("trend-tests") }}>
@@ -58,8 +59,8 @@
   {% for f in follow_ups %}
   {% set suggested = (f.suggested or []) | map(attribute="doc_id") | list %}
   <form method="post" action="/trends/{{ profile }}/follow-up" class="fuclose">
-    <p>{% if f.due == "overdue" %}<strong>Overdue</strong> · {% elif f.due == "due_soon" %}<strong>Due soon</strong> · {% endif %}{{ f.text }} <span class="muted">{% if f.due_by %}by {{ f.due_by }} · {% endif %}from <code>{{ f.doc_id }}</code>{% if f.doc_date %}, {{ f.doc_date }}{% endif %}</span></p>
-    {% if f.suggested %}<p class="muted">Suggested:{% for s in f.suggested %} <code>{{ s.doc_id }}</code> ({{ s.doc_date }}{% if s.labs %}, {{ s.labs }} result{{ "s" if s.labs != 1 }}{% endif %}{% if s.imaging %}, {{ s.imaging }} imaging stud{{ "ies" if s.imaging != 1 else "y" }}{% endif %}){% if not loop.last %};{% endif %}{% endfor %}</p>{% endif %}
+    <p>{% if f.due == "overdue" %}<strong>Overdue</strong> · {% elif f.due == "due_soon" %}<strong>Due soon</strong> · {% endif %}{{ f.text }} <span class="muted">{% if f.due_by %}by {{ f.due_by }} · {% endif %}from {{ doc_ref(f.doc_id, f.doc_type, f.doc_date) }}</span></p>
+    {% if f.suggested %}<p class="muted">Suggested:{% for s in f.suggested %} {{ doc_ref(s.doc_id, s.doc_type, s.doc_date) }} {% if s.labs or s.imaging %}({% endif %}{% if s.labs %}{{ s.labs }} result{{ "s" if s.labs != 1 }}{% endif %}{% if s.labs and s.imaging %}, {% endif %}{% if s.imaging %}{{ s.imaging }} imaging stud{{ "ies" if s.imaging != 1 else "y" }}{% endif %}{% if s.labs or s.imaging %}){% endif %}{% if not loop.last %};{% endif %}{% endfor %}</p>{% endif %}
     <input type="hidden" name="doc_id" value="{{ f.doc_id }}">
     <input type="hidden" name="row" value="{{ f.row }}">
     {% if f.row_key %}<input type="hidden" name="row_key" value="{{ f.row_key }}">{% endif %}

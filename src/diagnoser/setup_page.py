@@ -22,6 +22,7 @@ from diagnoser import (
     agent_scrub,
     backup,
     cli,
+    evidence,
     extract,
     fhir,
     garmin,
@@ -302,6 +303,24 @@ def _cache_ready(cache_db: Path) -> bool:
         conn.close()
 
 
+def _cache_current(cache_db: Path, root: Path) -> str:
+    """"current", "behind" (it doesn't match the event files, by the check the Issues and brief pages use: `evidence.check_current`)
+    or "unchecked" (the check itself failed; nothing is logged, since a message may hold a path)."""
+    conn = trends.open_cache(cache_db)
+    if conn is None:
+        return "unchecked"
+    try:
+        for profile_id, token in conn.execute("SELECT profile_id, token FROM profiles ORDER BY profile_id").fetchall():
+            evidence.check_current(conn, root, profile_id, token)
+        return "current"
+    except UserError:
+        return "behind"
+    except Exception:
+        return "unchecked"
+    finally:
+        conn.close()
+
+
 def _mappings_step(state: Any, root: Path, cache_ok: bool) -> tuple[bool, bool, str]:
     """(done, optional, status) for the Mappings step: test names in the cache that have no code yet."""
     if not cache_ok:
@@ -556,13 +575,19 @@ def build_checklist(state: Any, cfg: MachineConfig) -> SetupSummary:
     rep = layout.check_layout(root)
     inbox_waiting = len(rep.import_candidates)
     cache_ok = _cache_ready(state.ctx.cache_db)
-    import_done = cache_ok and inbox_waiting == 0
+    cache_state = _cache_current(state.ctx.cache_db, root) if cache_ok else "current"
+    cache_stale = cache_state != "current"
+    import_done = cache_ok and not cache_stale and inbox_waiting == 0
     status_bits = []
     if inbox_waiting:
         status_bits.append(f"{inbox_waiting} file(s) waiting in your inbox folder to be imported")
     else:
         status_bits.append("Inbox folder is clear")
-    if cache_ok:
+    if cache_state == "behind":
+        status_bits.append("local database is behind your files: click Update database")
+    elif cache_state == "unchecked":
+        status_bits.append("the local database couldn't be checked: click Update database")
+    elif cache_ok:
         status_bits.append("local database is ready")
     else:
         status_bits.append("local database has not been built yet")
@@ -800,6 +825,7 @@ def page_model(state: Any, *, active_section: str | None = None) -> dict[str, An
             "custom_excludes": "",
             "folder_summary": [],
             "backup_status": None,
+            "backup_key_set": False,
             "disclosure_open": {},
             "section_badges": {},
             "active_section": active_section,
@@ -894,7 +920,7 @@ def page_model(state: Any, *, active_section: str | None = None) -> dict[str, An
         ),
         "backup": (
             _badge("ok", f"Last backed up {backup_status['last_backup_date']}") if backup_status
-            else _badge("calm", "Ready (optional)") if cfg.backup_recipients
+            else _badge("calm", "Ready (optional)") if backup.effective_recipients(cfg)
             else _badge("calm", "Optional — key not set yet")
         ),
     }
@@ -917,6 +943,7 @@ def page_model(state: Any, *, active_section: str | None = None) -> dict[str, An
         "custom_excludes": custom_excludes,
         "folder_summary": folder_rows,
         "backup_status": backup_status,
+        "backup_key_set": bool(backup.effective_recipients(cfg)),
         "disclosure_open": disclosure_open,
         "section_badges": section_badges,
         "active_section": active_section,
@@ -1573,7 +1600,7 @@ def preview_extract(cfg: MachineConfig) -> ExtractPreview:
 
 
 def validate_backup_dest(ctx: Context, cfg: MachineConfig, raw_dest: str) -> Path:
-    if not cfg.backup_recipients:
+    if not backup.effective_recipients(cfg):
         raise UserError("No backup key yet. Run `uv run diagnoser backup --new-key` in your own terminal first.")
     cleaned = (raw_dest or "").strip()
     saved = not cleaned and cfg.backup_destination is not None  # the home page's one-click backup sends no folder
@@ -1844,6 +1871,53 @@ def run_extract_action(
     if rep.stopped:  # key rejected, quota reached, or Gemini unavailable: the rest wait for the next run
         msg += f" {rep.stopped} {rep.left} file(s) left waiting for the next run."
     return msg
+
+
+def reextract_state(root: Path, profile: str, doc_id: str) -> dict[str, Any] | None:
+    """What the review page offers for one staged document: None unless it is a staged table or local text note.
+
+    `text_as_note` picks the run's route; `stale` marks a table staged under a mapping that has since changed."""
+    from diagnoser import review, sources
+
+    try:
+        staging = review.load(root, profile, doc_id)
+    except UserError:
+        return None
+    if staging.get("status") != "staged":
+        return None
+    rec = staging.get("record") or {}
+    kind, version = rec.get("source_kind"), str(rec.get("extractor_version") or "")
+    if kind == "text" and version.startswith("text-note-"):
+        return {"text_as_note": True, "stale": False, "missing": False}
+    if kind != "tabular":
+        return None
+    stale, found = False, True
+    try:
+        found = False
+        for tbl in sources.load_profile_tables(root, profile, layout="labs"):
+            if tbl.mapping_id == rec.get("mapping"):
+                found = True
+                stale = version != f"tabular-{tbl.mapping_hash}"
+                break
+    except (UserError, OSError):
+        found = True  # the mappings couldn't be read: say nothing rather than guess
+    return {"text_as_note": False, "stale": stale, "missing": not found}
+
+
+def run_reextract_action(state: Any, cfg: MachineConfig, profile: str, doc_id: str) -> str:
+    """Read one staged table or local text note again under the current mapping. Local and free: never Gemini."""
+    gates.check_encryption(state.ctx, cfg, what="Re-extract")
+    offer = reextract_state(cfg.data_root, profile, doc_id)
+    if offer is None:
+        raise UserError("only a staged table or a local text note can be re-extracted here; a PDF or image needs a paid extract")
+    rep = extract.run_extract(
+        cfg, None, [doc_id], text_as_note=offer["text_as_note"],
+        on_error=lambda exc: log_exception(state.ctx.logs_dir, exc),
+    )
+    if not rep.staged:
+        reason = next(iter(rep.skipped), "it was not read")
+        raise UserError(reason)
+    return "Re-extracted under the current mapping; check the rows below."
 
 
 def run_backup_action(

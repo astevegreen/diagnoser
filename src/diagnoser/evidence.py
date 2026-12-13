@@ -260,7 +260,7 @@ def _labels(conn: sqlite3.Connection, root: Path, items: list[dict], today: str)
         ctx = labels.item_context(conn, i["item_id"], today)
         for name in ctx["ingredients"]:
             row = {"ref": f"openfda_labels/{i['item_id']}:{signals.fold(name)}", "item_id": i["item_id"], "ingredient": name}
-            label = labels.cached(root, name)
+            label = labels.cached(root, name, today)
             if label is None:
                 row |= {"status": "not_cached", "note": "The label isn't in the cache, so it wasn't read: run `uv run diagnoser import --refs`."}
             elif not label:

@@ -58,7 +58,7 @@ from fastapi import FastAPI, Request
 from fastapi.responses import HTMLResponse, PlainTextResponse, RedirectResponse, Response
 from jinja2 import Environment, FileSystemLoader, select_autoescape
 
-from diagnoser import gates, markdown_view, verifylock
+from diagnoser import docname, gates, markdown_view, verifylock
 from diagnoser.config import ConfigError, Context, MachineConfig
 from diagnoser.dates import is_iso_day, local_day
 from diagnoser.errors import GateRefused, UserError, log_exception
@@ -97,6 +97,7 @@ HERE = Path(__file__).parent
 _env = Environment(loader=FileSystemLoader(HERE / "templates"), autoescape=select_autoescape(["html"]))
 _env.filters["place"] = place  # a row's page or lines, one label on every screen
 _env.filters["is_iso_day"] = is_iso_day
+_env.filters["doc_label"] = docname.label  # a document by its type and date, never its id alone (docname.py)
 _env.filters["local_day"] = local_day  # a ruling's UTC stamp, shown as the day it was here (as the brief and record-differential)
 _env.filters["highlight_redacted"] = markdown_view.highlight_redacted_text
 _env.globals["tour"] = _tour.anchor  # a step's marker in a template (serve/tour.py)
@@ -112,7 +113,8 @@ MESSAGES = {
     "revoked": ("warn", "Confirmation removed. The agent read commands refuse again on this machine."),
     "both": ("warn", "Tick both boxes, after checking both settings, to confirm."),
     "noconfig": ("warn", "This machine has no config yet. Run `uv run diagnoser init <data root>` first."),
-    "assigned": ("ok", "Saved. Run `uv run diagnoser inventory` again any time; it keeps these choices."),
+    "reextracted": ("ok", "Re-extracted under the current mapping; check the rows below."),
+    "assigned": ("ok", "Saved. Press Scan record folders on Setup again any time; it keeps these choices."),
     "unchanged": ("warn", "Nothing changed."),
     "draft": ("ok", "Draft saved. It opens here next time, on either machine."),
     "verified": ("ok", "Verified. The document moved to verified/; here is the next one."),
@@ -120,16 +122,16 @@ MESSAGES = {
     "restored": ("ok", "Restored: the document is back in the review queue, with any draft you had."),
     "checkin_removed": ("ok", "Check-in removed. Its entry stays in the event files, marked removed."),
     "checkin_restored": ("ok", "Check-in brought back."),
-    "dedup": ("ok", "Saved. Run `uv run diagnoser rebuild` to apply it; this page shows the cache as of the last rebuild."),
-    "fu_closed": ("ok", "Saved. The follow-up left the open list; `uv run diagnoser rebuild` records it in the cache."),
-    "mapped": ("ok", "Saved to the map. Run `uv run diagnoser rebuild` to fill the codes into the cache."),
+    "dedup": ("ok", "Saved. Press Update database on Setup to apply it; this page shows the cache as of the last update."),
+    "fu_closed": ("ok", "Saved. The follow-up left the open list; Update database on Setup records it in the cache."),
+    "mapped": ("ok", "Saved to the map. Press Update database on Setup to fill the codes into the cache."),
     "mapped_warn": ("warn", "Saved to the map, but some of its rows won't convert under that code: they get no standard value and stay "
-                    "out of the trend charts. The map below says which. Run `uv run diagnoser rebuild` to fill the codes into the cache."),
+                    "out of the trend charts. The map below says which. Press Update database on Setup to fill the codes into the cache."),
     "rejected": ("ok", "Proposal rejected. Nothing in the map changed."),
-    "wearable_assigned": ("ok", "Saved. The next `uv run diagnoser import` imports the file with the mapping you picked."),
+    "wearable_assigned": ("ok", "Saved. The next Import inbox & Garmin on Setup imports the file with the mapping you picked."),
     "wearable_cleared": ("ok", "Pick cleared. The file stays in inbox/ until you pick a mapping."),
     "wearable_unchanged": ("warn", "Nothing changed."),
-    "source_confirmed": ("ok", "Source mapping saved. Run `uv run diagnoser import` for wearable files in inbox/, or `uv run diagnoser extract` for lab tables in a records folder."),
+    "source_confirmed": ("ok", "Source mapping saved. Press Import inbox & Garmin on Setup for wearable files in inbox/, or Extract new files on Setup for lab tables in a records folder."),
     "source_picked": ("ok", "Preferred source saved."),
     "source_rejected": ("ok", "Source mapping proposal rejected."),
     "tour_opening": ("ok", "The tour opens in a window of its own in a few seconds, on made-up records. This window stays on yours."),
@@ -162,8 +164,8 @@ MESSAGES = {
     "reopened": ("ok", "Reopened for a correction: the verified values are in the fields. Verify saves the next revision."),
     "revised": ("ok", "Saved as a new revision; the earlier one is kept."),
     "noreopen": ("warn", "That document couldn't be reopened: it isn't verified in this profile, or its files couldn't be written."),
-    "row_dropped": ("ok", "Row dropped; Restore brings it back. It takes effect at the next `uv run diagnoser rebuild`."),
-    "row_restored": ("ok", "Row restored. It takes effect at the next `uv run diagnoser rebuild`."),
+    "row_dropped": ("ok", "Row dropped; Restore brings it back. It takes effect at the next Update database on Setup."),
+    "row_restored": ("ok", "Row restored. It takes effect at the next Update database on Setup."),
     "phone_mapped": ("ok", "Alias saved: the waiting entries are on the log, and the next import matches that name."),
     "phone_added": ("ok", "Item added: the waiting entries are on the log, and the next import matches that name."),
     "phone_alias_changed": ("ok", "Alias changed: the next import takes that name as the item you picked. Entries already on the log stay as they are."),
@@ -486,7 +488,15 @@ def build_nav_context(
         "active_profile": active_obj,
         "nav_groups": nav_groups,
         "theme": _theme(request),
+        "version_notice": _version_notice(state),
     }
+
+
+def _version_notice(state: ServeState) -> str:
+    """The banner when the cache was built by other code than this machine runs (one small read of its `meta` table)."""
+    from diagnoser import rebuild, versioning
+
+    return versioning.skew_notice(versioning.cache_skew(state.ctx.cache_db, rebuild.SCHEMA_VERSION))
 
 
 def _profiles(root: Path | None) -> list[tuple[str, str]]:
@@ -708,7 +718,7 @@ def create_app(state: ServeState) -> FastAPI:
     async def cache_unreadable(request: Request, exc: sqlite3.DatabaseError):
         state.log(exc)
         return _closed(request, 503, "The cache can't be read", (
-            "Run `uv run diagnoser rebuild` in a terminal, then reload this page. It makes a new cache from your files. "
+            "Press Update database on Setup (terminal: `uv run diagnoser rebuild`), then reload this page. It makes a new cache from your files. "
             f"If this comes back after that, look for the newest error file in {_logs_hint(state)}."
         ))
 
@@ -953,7 +963,7 @@ def create_app(state: ServeState) -> FastAPI:
 
     @app.get("/review/{profile}/{doc_id}")
     async def review_doc(request: Request, profile: str, doc_id: str, msg: str = "", undo: str = ""):
-        from diagnoser import review
+        from diagnoser import review, setup_page
 
         cfg = _load(state)
         if cfg is None or not cfg.data_root or not _REVIEW_DOC.fullmatch(f"{profile}/{doc_id}"):
@@ -970,6 +980,7 @@ def create_app(state: ServeState) -> FastAPI:
             rebuild_notice=state.pop_rebuild_notice(),
             error=None,
             lock=lock,
+            reextract=setup_page.reextract_state(cfg.data_root, profile, doc_id),
             nav=build_nav_context(state, request, cfg, profile),
             undo=_undo_doc(undo) if msg == "dismissed" else "",
             **model,
@@ -1023,6 +1034,39 @@ def create_app(state: ServeState) -> FastAPI:
                 **model,
             )
         return RedirectResponse(f"/review/{profile}/{doc_id}?msg=draft", status_code=303)
+
+    @app.post("/review/{profile}/{doc_id}/reextract")
+    async def review_reextract(profile: str, doc_id: str, request: Request):
+        from diagnoser import review, setup_page
+
+        cfg = _load(state)
+        if cfg is None or not cfg.data_root or not _REVIEW_DOC.fullmatch(f"{profile}/{doc_id}"):
+            return RedirectResponse("/review", status_code=303)
+        error, status = None, 422
+        if not state.run_lock.acquire(blocking=False):
+            error, status = "Another task is already running. Wait a moment and try again.", 409
+        else:
+            try:
+                setup_page.run_reextract_action(state, cfg, profile, doc_id)
+            except GateRefused as exc:
+                error, status = str(exc), 403
+            except UserError as exc:
+                error = str(exc)
+            except Exception as exc:
+                state.log(exc)
+                error, status = "The re-extract couldn't finish; look for the newest error file in the logs folder.", 500
+            finally:
+                state.run_lock.release()
+        if error is None:
+            return RedirectResponse(f"/review/{profile}/{doc_id}?msg=reextracted", status_code=303)
+        try:
+            model = review.screen(cfg.data_root, profile, doc_id, cfg=cfg)
+        except UserError:
+            return RedirectResponse("/review", status_code=303)
+        return _render(
+            "review.html", status, mode=state.mode, message=None, error=error, error_prefix="Not re-extracted: ", lock=None,
+            nav=build_nav_context(state, request, cfg, profile), **model,
+        )
 
     @app.post("/review/{profile}/{doc_id}/mask")
     async def review_mask(profile: str, doc_id: str, request: Request):

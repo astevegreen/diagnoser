@@ -400,7 +400,7 @@
     {% if backup_status %}
     <p class="banner ok">Last backed up on <strong>{{ backup_status.last_backup_date }}</strong> ({{ backup_status.files }} file(s)).</p>
     {% endif %}
-    {% if not cfg.backup_recipients %}
+    {% if not backup_key_set %}
     <p class="banner calm">Optional: no backup key on this machine yet. When you are ready, run <code>uv run diagnoser backup --new-key</code> in your own terminal first so you can save the secret recovery key safely.</p>
     {% endif %}
     {% if mode == "fixtures" %}

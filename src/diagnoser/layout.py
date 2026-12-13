@@ -39,7 +39,7 @@ MANAGED = (
 # Backed up (PLAN §4.4); the cache and refcache/ are rebuilt instead.
 BACKED_UP = ("private", "staging", "verified", "events", "differentials", "imports", "inbox", "exports", "mappings")
 
-PRIVATE_FILES = ("identities.json", "profiles.toml", "inventory.json", "import_key.txt", "wearable_assignments.json")  # import_key: garmin.py; assignments: wearables.py
+PRIVATE_FILES = ("identities.json", "profiles.toml", "inventory.json", "import_key.txt", "wearable_assignments.json", "backup_state.json")  # import_key: garmin.py; assignments: wearables.py; backup_state: backup.py
 MAPPING_FILES = ("loinc_map.json", "aliases.json")
 
 JUNK_NAMES = {"desktop.ini", "thumbs.db", ".ds_store", "icon\r"}
@@ -68,8 +68,17 @@ _RESPONSE_FILE = re.compile(rf"{RESPONSE_ID}\.json")
 _REFCACHE_FILE = re.compile(r"[0-9a-f]{16,64}\.json")
 _LOCK_FILE = re.compile(r"[a-z0-9_-]{1,64}\.lock")
 OUR_TMP = re.compile(r".+\.[0-9a-f]{8}\.tmp")
+# Google Drive's copy when two machines save one file at once: `name (1).ext`.
+_CONFLICT_LOCK = re.compile(r"[a-z0-9_-]{1,64} \(\d{1,3}\)\.lock")
+_CONFLICT_BACKUP_STATE = re.compile(r"backup_state \(\d{1,3}\)\.json")
+_CONFLICT_CHOICES = re.compile(r"form_choices \(\d{1,3}\)\.json")
+CONFLICT_ADVICE = (
+    " (a copy Google Drive made when two machines saved at once; it is safe to delete "
+    "once no other machine is running Diagnoser)"
+)
 
 OK, BAD, FREE, CANDIDATE, WARN = "ok", "bad", "free", "candidate", "warn"
+CONFLICT = "conflict"  # a Drive conflict copy of a lock, form or backup-record file: warn with advice, never delete
 
 
 def is_junk(name: str) -> bool:
@@ -122,7 +131,12 @@ class LayoutReport:
 
 
 def _rule_private(parts: tuple[str, ...], is_dir: bool) -> str:
-    return OK if not is_dir and len(parts) == 1 and parts[0] in PRIVATE_FILES else BAD
+    if not is_dir and len(parts) == 1:
+        if parts[0] in PRIVATE_FILES:
+            return OK
+        if _CONFLICT_BACKUP_STATE.fullmatch(parts[0]):
+            return CONFLICT  # two machines wrote the shared backup record at once; the next backup rewrites it
+    return BAD
 
 
 def _rule_docs(parts, is_dir):  # staging/ and verified/
@@ -202,6 +216,8 @@ def _rule_inbox(parts, is_dir):
             return OK if parts[0] == "phone" else CANDIDATE
         if parts[0] == "form_choices.json" or parts[0].lower().endswith(".gsheet"):
             return OK
+        if _CONFLICT_CHOICES.fullmatch(parts[0]):
+            return CONFLICT
         return CANDIDATE
     if parts[0] == "phone" and len(parts) == 2 and not is_dir and _RESPONSE_FILE.fullmatch(parts[1]):
         return OK
@@ -215,7 +231,12 @@ def _rule_refcache(parts, is_dir):
 
 
 def _rule_locks(parts, is_dir):
-    return OK if not is_dir and len(parts) == 1 and _LOCK_FILE.fullmatch(parts[0]) else BAD
+    if not is_dir and len(parts) == 1:
+        if _LOCK_FILE.fullmatch(parts[0]):
+            return OK
+        if _CONFLICT_LOCK.fullmatch(parts[0]):
+            return CONFLICT
+    return BAD
 
 
 RULES = {
@@ -256,6 +277,9 @@ def _walk(folder: Path, rule, prefix: tuple[str, ...], rep: LayoutReport, top: s
         verdict = FREE if free else rule(parts, is_dir)
         if verdict == BAD:
             rep.unexpected.append(rel + ("/" if is_dir else ""))
+            continue
+        if verdict == CONFLICT:
+            rep.warnings.append(rel + CONFLICT_ADVICE)
             continue
         if verdict == WARN:
             rep.warnings.append(rel + ("/" if is_dir else ""))
