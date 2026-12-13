@@ -33,7 +33,7 @@ from typing import Protocol
 from urllib.parse import urlsplit
 
 from diagnoser.paths import atomic_write_text
-from diagnoser.rxnorm import fold
+from diagnoser.rxnorm import fold, no_match_expired
 
 BASE_URL = "https://api.ods.od.nih.gov/dsld/v9"
 CACHE = "dsld"
@@ -54,15 +54,18 @@ def cache_path(root: Path, name: str) -> Path:
     return root / "refcache" / CACHE / f"{hashlib.sha256(fold(name).encode('utf-8')).hexdigest()[:32]}.json"
 
 
-def cached(root: Path, name: str) -> dict | None:
-    """The cached group for a name ({} for "no group"), or None when it isn't cached (or the file is unreadable)."""
+def cached(root: Path, name: str, today: str | None = None) -> dict | None:
+    """The cached group for a name ({} for "no group"), or None when it isn't cached (or unreadable, or a "no group" has expired)."""
     try:
         data = json.loads(cache_path(root, name).read_text(encoding="utf-8"))
     except (OSError, UnicodeDecodeError, json.JSONDecodeError):
         return None
     if not isinstance(data, dict) or data.get("query") != fold(name) or not isinstance(data.get("group"), dict):
         return None
-    return _keep(data["group"])
+    group = _keep(data["group"])
+    if not group and no_match_expired(data, today):
+        return None
+    return group
 
 
 def store(root: Path, name: str, group: dict, today: str | None = None) -> Path:

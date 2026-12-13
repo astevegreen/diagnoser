@@ -56,8 +56,22 @@ def cache_path(root: Path, name: str) -> Path:
     return root / "refcache" / CACHE / f"{hashlib.sha256(fold(name).encode('utf-8')).hexdigest()[:32]}.json"
 
 
-def cached(root: Path, name: str) -> list[dict] | None:
-    """The cached ingredients for a name, or None when it isn't cached (or the file is unreadable)."""
+NO_MATCH_DAYS = 30  # a cached "no match" is asked again after this many days; a match is kept
+
+
+def no_match_expired(data: dict, today: str | None = None) -> bool:
+    """True when a cached no-match is older than NO_MATCH_DAYS. A file with no readable `fetched` date counts as expired:
+    one extra lookup is cheaper than a miss that never clears (old files written before the date existed are retried once)."""
+    try:
+        fetched = date.fromisoformat(str(data.get("fetched")))
+        now = date.fromisoformat(today) if today else date.today()
+    except ValueError:
+        return True
+    return (now - fetched).days >= NO_MATCH_DAYS
+
+
+def cached(root: Path, name: str, today: str | None = None) -> list[dict] | None:
+    """The cached ingredients for a name, or None when it isn't cached (or the file is unreadable, or a no-match has expired)."""
     path = cache_path(root, name)
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
@@ -65,6 +79,8 @@ def cached(root: Path, name: str) -> list[dict] | None:
         return None
     if not isinstance(data, dict) or data.get("query") != fold(name) or not isinstance(data.get("ingredients"), list):
         return None  # a hash collision or a hand-edited file: ask again
+    if not data["ingredients"] and no_match_expired(data, today):
+        return None
     return [i for i in data["ingredients"] if isinstance(i, dict) and isinstance(i.get("rxcui"), str)]
 
 

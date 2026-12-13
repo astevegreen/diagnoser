@@ -147,7 +147,7 @@
   {% else %}
   <p class="dash-note warn">This list has never been confirmed. Confirm it below once it is right.</p>
   {% endif %}
-  {% if names_waiting %}<p class="dash-note">{{ names_waiting }} name{{ '' if names_waiting == 1 else 's' }} not looked up yet, across everyone. <a href="/setup#step-meds_issues">Look up medication names on Setup</a> (sends only the names to public reference services).</p>{% endif %}
+  {% if names_waiting %}<p class="dash-note">{{ names_waiting }} name{{ '' if names_waiting == 1 else 's' }} to look up, across everyone. <a href="/setup#step-meds_issues">Look up medication names on Setup</a> (sends only the names to public reference services).</p>{% endif %}
   {% if skipped %}<p class="banner warn">{{ skipped }} entr{{ 'y' if skipped == 1 else 'ies' }} in the event files didn't fit the log and {{ 'is' if skipped == 1 else 'are' }} left out.</p>{% endif %}
   {% if current %}
   <form id="confirm" method="post" action="/medications/{{ profile }}" {{ tour("med-confirm") }}>
