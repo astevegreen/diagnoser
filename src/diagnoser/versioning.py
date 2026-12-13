@@ -6,12 +6,12 @@ import sqlite3
 from pathlib import Path
 
 NEWER = "written by newer code; update this machine (git pull, uv sync), then retry"
-OLDER = "written by older code; re-import it (Update database on Setup, or re-run the import)"
+OLDER = "older or unreadable (damaged or hand-edited?), and this machine's code can't read it"
 
 
 def unknown_key_message(what: str, key: str) -> str:
-    """A verified file with a key this code doesn't know: a newer machine wrote it."""
-    return f"{what} has an unknown key `{key}`; it was {NEWER}"
+    """A verified file with a key this code doesn't know: probably newer code, though a hand edit or a dropped key can do it too."""
+    return f"{what} has an unknown key `{key}`; probably written by newer code; if this machine is behind, update it (git pull, uv sync)"
 
 
 def extract_version_message(what: str, found: object, current: int) -> str:
@@ -19,8 +19,8 @@ def extract_version_message(what: str, found: object, current: int) -> str:
     if isinstance(found, int) and not isinstance(found, bool):
         if found > current:
             return f"{what} has an extract of version {found}, this code reads {current}: it was {NEWER}"
-        return f"{what} has an extract of version {found}, this code reads {current}: it was {OLDER}"
-    return f"{what} has an extract with no readable version (this code reads {current}); re-import it"
+        return f"{what} has an extract of version {found}, this code reads {current}: its extract is {OLDER}"
+    return f"{what} has an extract with no readable version (this code reads {current}): it is {OLDER}"
 
 
 def schema_skew(found: str | None, current: str) -> str:
