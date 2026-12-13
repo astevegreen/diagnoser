@@ -713,13 +713,21 @@ def dry_run(cfg, model: str | None, doc_ids=None, *, text_as_note=False, file_ty
 NEW_COPY_LIST_CAP = 20
 
 
-def new_copy_lines(dr: DryRun) -> list[str]:
-    """The documents in a run that look like new copies of ones already read, as doc_ids only (never a file name)."""
+def new_copy_lines(dr: DryRun, *, dry: bool = True) -> list[str]:
+    """The documents in a run that look like new copies of ones already read, as doc_ids only (never a file name).
+
+    `dry` is the dry run's wording; a real run is already under way, so its advice is for next time."""
     if not dr.new_copy_ids:
         return []
+    which = "of these" if dr.pages else "in this run"  # a run that sends no page prints no "Sending" line to point back to
+    leave = (
+        "to leave them out, name the doc_ids you do want."
+        if dry
+        else "to leave them out, cancel (Ctrl+C) and name the doc_ids you do want next time."
+    )
     lines = [
-        f"  {dr.new_copies} of these look like new copies of documents already read (a re-saved or re-downloaded file). "
-        "Nothing is skipped; to leave them out, name the doc_ids you do want."
+        f"  {dr.new_copies} {which} look like new copies of documents already read (a re-saved or re-downloaded file). "
+        f"Nothing is skipped; {leave}"
     ]
     lines += [f"    {new} looks like a new copy of {old}" for new, old in dr.new_copy_ids[:NEW_COPY_LIST_CAP]]
     if dr.new_copies > NEW_COPY_LIST_CAP:

@@ -255,7 +255,7 @@ def cmd_extract(ctx: Context, args, out: _Out) -> int:
                         "check the estimate above, then run it again with --yes, or name fewer documents")
     if plan.pages:
         out(f"Sending {plan.pages} page(s) to Gemini: {extract.estimate(plan.pages)} (an estimate).")
-    for line in extract.new_copy_lines(plan):
+    for line in extract.new_copy_lines(plan, dry=False):
         out(line)
     rep = extract.run_extract(
         cfg, transcriber, named, on_error=lambda exc: log_exception(ctx.logs_dir, exc), text_as_note=as_note,

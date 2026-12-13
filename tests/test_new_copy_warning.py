@@ -168,6 +168,16 @@ def test_a_small_real_run_prints_the_warning_beside_the_page_count(efx, run, mon
     lines = out.splitlines()
     assert any(ln.startswith("Sending 1 page(s)") for ln in lines)
     assert "  1 of these look like new copies of documents already read (a re-saved or re-downloaded file). " \
-        "Nothing is skipped; to leave them out, name the doc_ids you do want." in lines
+        "Nothing is skipped; to leave them out, cancel (Ctrl+C) and name the doc_ids you do want next time." in lines
     assert f"    {new} looks like a new copy of {old}" in lines
     assert "Staged 1 document(s)" in out  # warned, not skipped
+
+
+def test_the_wording_fits_the_run_it_is_printed_in():
+    one = [("a" * 16, "b" * 16)]
+    dry = extract.new_copy_lines(extract.DryRun(pages=3, new_copy_ids=one))[0]
+    assert "1 of these look like" in dry and dry.endswith("name the doc_ids you do want.") and "Ctrl+C" not in dry
+    real = extract.new_copy_lines(extract.DryRun(pages=3, new_copy_ids=one), dry=False)[0]
+    assert "1 of these look like" in real and real.endswith("cancel (Ctrl+C) and name the doc_ids you do want next time.")
+    local = extract.new_copy_lines(extract.DryRun(pages=0, local=1, new_copy_ids=one), dry=False)[0]
+    assert "1 in this run look like" in local and "of these" not in local  # no "Sending" line to point back to
