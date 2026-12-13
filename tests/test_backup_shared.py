@@ -243,6 +243,24 @@ def test_the_setup_badge_says_ready_with_a_shared_key_and_no_backup_yet(fx, tmp_
     assert label == "Ready (optional)"
 
 
+def test_the_setup_banner_on_machine_b_follows_the_shared_key(fx, tmp_path):
+    from fastapi.testclient import TestClient
+
+    from diagnoser.serve.app import ServeState, create_app
+
+    ctx_b, _cfg_b = _second_machine(fx, tmp_path)
+    origin = "http://127.0.0.1:54398"
+    state = ServeState(ctx=ctx_b, port=54398, mode="real")
+    client = TestClient(create_app(state), base_url=origin, follow_redirects=False)
+    assert client.get("/_auth", params={"t": state.new_token()}).status_code == 302
+    banner = "no backup key on this machine yet"
+
+    assert banner in client.get("/setup").text  # no key anywhere
+    _s, public = _key()
+    _write_shared(fx, format=1, recipients=[public])
+    assert banner not in client.get("/setup").text  # the shared key counts
+
+
 @pytest.mark.parametrize("machine", ["Dr. Quillon's laptop", "x" * 40, "UPPER", ""])
 def test_a_free_text_machine_value_in_the_shared_file_is_blanked(fx, machine_a, machine):
     ctx, *_ = machine_a
