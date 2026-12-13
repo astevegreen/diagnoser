@@ -487,7 +487,15 @@ def build_nav_context(
         "active_profile": active_obj,
         "nav_groups": nav_groups,
         "theme": _theme(request),
+        "version_notice": _version_notice(state),
     }
+
+
+def _version_notice(state: ServeState) -> str:
+    """The banner when the cache was built by other code than this machine runs (one small read of its `meta` table)."""
+    from diagnoser import rebuild, versioning
+
+    return versioning.skew_notice(versioning.cache_skew(state.ctx.cache_db, rebuild.SCHEMA_VERSION))
 
 
 def _profiles(root: Path | None) -> list[tuple[str, str]]:

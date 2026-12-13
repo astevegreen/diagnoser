@@ -86,6 +86,7 @@ from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path, PurePosixPath
 
+from diagnoser import versioning
 from diagnoser.errors import UserError
 from diagnoser.layout import PROFILE, is_junk
 from diagnoser.paths import atomic_write_text, nfc
@@ -502,7 +503,8 @@ def _read_extract(folder: Path, profile: str) -> dict:
     except (OSError, UnicodeDecodeError, json.JSONDecodeError):
         raise UserError(f"a Garmin import for profile {profile} ({folder.name}) has an unreadable {EXTRACT}") from None
     if not isinstance(data, dict) or data.get("version") != EXTRACT_VERSION:
-        raise UserError(f"a Garmin import for profile {profile} ({folder.name}) has an {EXTRACT} of an unknown version")
+        found = data.get("version") if isinstance(data, dict) else None
+        raise UserError(versioning.extract_version_message(f"a Garmin import for profile {profile} ({folder.name})", found, EXTRACT_VERSION))
     return data
 
 
