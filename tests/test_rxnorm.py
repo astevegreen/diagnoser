@@ -173,3 +173,43 @@ def test_regimen_ingredients_are_looked_up_and_filled_from_the_cache(fx):
     assert counts["regimen_rxcui_filled"] == 1
     (raw,) = conn.execute("SELECT rxcui_ingredients FROM regimen_items").fetchone()
     assert json.loads(raw) == [{"name": "Codeine", "rxcui": "2670"}, {"name": "acetaminophen", "rxcui": None}]
+
+
+def test_a_no_match_is_retried_after_the_age_and_a_match_never_is(tmp_path):
+    from datetime import date, timedelta
+
+    from diagnoser import dsld, labels
+
+    day0 = date(2026, 1, 1)
+    before = (day0 + timedelta(days=rxnorm.NO_MATCH_DAYS - 1)).isoformat()
+    after = (day0 + timedelta(days=rxnorm.NO_MATCH_DAYS)).isoformat()
+    rxnorm.store(tmp_path, "nodrug", [], today=day0.isoformat())
+    rxnorm.store(tmp_path, "adrug", [{"rxcui": "1", "name": "A"}], today=day0.isoformat())
+    assert rxnorm.cached(tmp_path, "nodrug", today=before) == []
+    assert rxnorm.cached(tmp_path, "nodrug", today=after) is None
+    assert rxnorm.cached(tmp_path, "adrug", today="2036-01-01") == [{"rxcui": "1", "name": "A"}]
+    labels.store(tmp_path, "nolabel", {}, today=day0.isoformat())
+    labels.store(tmp_path, "haslabel", {"warnings": ["w"]}, today=day0.isoformat())
+    assert labels.cached(tmp_path, "nolabel", today=before) == {}
+    assert labels.cached(tmp_path, "nolabel", today=after) is None
+    assert labels.cached(tmp_path, "haslabel", today="2036-01-01") == {"warnings": ["w"]}
+    dsld.store(tmp_path, "nogroup", {}, today=day0.isoformat())
+    assert dsld.cached(tmp_path, "nogroup", today=before) == {}
+    assert dsld.cached(tmp_path, "nogroup", today=after) is None
+
+
+def test_an_undated_no_match_counts_as_expired(tmp_path):
+    rxnorm.store(tmp_path, "nodrug", [])
+    path = rxnorm.cache_path(tmp_path, "nodrug")
+    data = json.loads(path.read_text(encoding="utf-8"))
+    del data["fetched"]
+    path.write_text(json.dumps(data), encoding="utf-8")
+    assert rxnorm.cached(tmp_path, "nodrug") is None
+
+
+def test_an_expired_no_match_is_asked_again_by_refresh(tmp_path):
+    rxnorm.store(tmp_path, "notadrug", [], today="2020-01-01")
+    client, _ = _client()
+    assert rxnorm.pending_names(tmp_path) == []  # nothing pending without events; refresh takes names directly
+    assert rxnorm.refresh(tmp_path, client, ["notadrug"], pause=0)["unmatched"] == 1
+    assert rxnorm.cached(tmp_path, "notadrug") == []

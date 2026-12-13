@@ -222,9 +222,26 @@ def test_checklist_progression_from_incomplete_to_complete(fx, fake_keyring):
     s6 = setup_page.build_checklist(state, cfg)
     assert by_id(s6)["import_rebuild"].done
 
+    # A new event the cache lacks makes the step "to do" again, until the next rebuild
+    issues.act(root, "pa", {"action": "create", "title": "Stale check"}, cfg.machine_id)
+    stale = by_id(setup_page.build_checklist(state, cfg))["import_rebuild"]
+    assert not stale.done and "behind" in stale.status_text
+    rebuild.run_rebuild(fx.ctx, cfg)
+    assert by_id(setup_page.build_checklist(state, cfg))["import_rebuild"].done
+
+    # A check that itself fails stays "to do", with its own wording
+    def boom(*a, **k):
+        raise RuntimeError("synthetic")
+
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(setup_page.evidence, "check_current", boom)
+        broken = by_id(setup_page.build_checklist(state, cfg))["import_rebuild"]
+    assert not broken.done and "couldn't be checked" in broken.status_text and "behind" not in broken.status_text
+
     # Complete step 9: confirm medications + add an issue
     medications.act(root, "pa", {"action": "confirm", "items": []}, cfg.machine_id)
     issues.act(root, "pa", {"action": "create", "title": "Knee ache"}, cfg.machine_id)
+    rebuild.run_rebuild(fx.ctx, cfg)
     s7 = setup_page.build_checklist(state, cfg)
     assert by_id(s7)["meds_issues"].done
     assert not s7.incomplete
