@@ -13,10 +13,6 @@
       "mcp__87a483d9-4e5a-43ab-9e93-d5787ad4a8b0__notion-update-page"
     ],
     "ask": [
-      "mcp__claude_ai_Notion__notion-delete-pages",
-      "mcp__claude_ai_Notion__notion-delete-databases",
-      "mcp__87a483d9-4e5a-43ab-9e93-d5787ad4a8b0__notion-delete-pages",
-      "mcp__87a483d9-4e5a-43ab-9e93-d5787ad4a8b0__notion-delete-databases",
       "Edit(/.claude/settings.json)",
       "Edit(/.claude/settings.local.json)",
       "Edit(/tools/hooks/hookspath-ask.mjs)",
@@ -25,6 +21,10 @@
       "PowerShell(git push *--no-verify*)"
     ],
     "deny": [
+      "mcp__claude_ai_Notion__notion-delete-pages",
+      "mcp__claude_ai_Notion__notion-delete-databases",
+      "mcp__87a483d9-4e5a-43ab-9e93-d5787ad4a8b0__notion-delete-pages",
+      "mcp__87a483d9-4e5a-43ab-9e93-d5787ad4a8b0__notion-delete-databases",
       "Read(./.local/**)",
       "Edit(./.local/**)",
       "Read(./.env)",
