@@ -362,7 +362,7 @@ def _labs(conn: sqlite3.Connection, profile: str, cites: _Cites, limits: dict[st
     if not set_view:
         rows = _rows(conn, _LABS, (profile,))
     elif not (_has_table(conn, "set_range_verdicts") and _has_table(conn, "set_ranges")):
-        raise UserError("the cache was built before the set ranges; run `uv run diagnoser rebuild` and try again")
+        raise UserError("the cache was built before the set ranges; run Update database on Setup (or `uv run diagnoser rebuild`) and try again")
     else:
         rows = _rows(conn, _SET_LABS, (profile,))
     series: dict[str, list[dict]] = {}
@@ -613,7 +613,7 @@ def check_profile(profile: str) -> str:
 def require_profile(conn: sqlite3.Connection, profile: str) -> None:
     check_profile(profile)
     if conn.execute("SELECT 1 FROM profiles WHERE token = ?", (profile,)).fetchone() is None:
-        raise UserError("the cache has no profile with that token; run `uv run diagnoser rebuild` if it was added since")
+        raise UserError("the cache has no profile with that token; if it was added since, run Update database on Setup (or `uv run diagnoser rebuild`)")
 
 
 def _questions(draft: dict | None) -> dict:
@@ -1022,7 +1022,7 @@ def current(root: Path, cache_db: Path, profile: str, today: str | None = None, 
     open_loops = open_loops or followups.open_loops  # M5's scanner
     conn = open_cache(cache_db)
     if conn is None:
-        raise UserError("there is no cache yet; run `uv run diagnoser rebuild` first")
+        raise UserError("there is no cache yet; run Update database on Setup (or `uv run diagnoser rebuild`) first")
     conn.row_factory = None
     try:
         require_profile(conn, profile)

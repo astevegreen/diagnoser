@@ -693,6 +693,26 @@ def test_an_earlier_result_on_a_cumulative_row_is_not_the_result():
     assert _kinds([lab | {"value": "88"}], {1: _row("Glucose", "91", "88", "mg/dL", "70-99")}) == [(0, "value_not_first_on_row")]
 
 
+def test_a_cumulative_table_read_one_row_per_column_highlights_only_what_matches_nothing():
+    words = {1: _row("Glucose", "91", "104", "88", "mg/dL", "70-99")}
+    lab = {"page": 1, "analyte": "Glucose", "unit": "mg/dL", "ref_range": "70-99"}
+    # The newest column holds the first result, so the older ones on its row raise nothing...
+    assert _kinds([lab | {"value": "91"}, lab | {"value": "104", "flag": "H"}, lab | {"value": "88"}], words) == []
+    # ...in whatever order they come.
+    assert _kinds([lab | {"value": "88"}, lab | {"value": "91"}], words) == []
+    # Without the first result among them, each older column is still highlighted.
+    assert _kinds([lab | {"value": "104", "flag": "H"}, lab | {"value": "88"}], words) == [
+        (0, "value_not_first_on_row"), (1, "value_not_first_on_row")]
+    # A value on no column of the row keeps its own check.
+    assert _kinds([lab | {"value": "91"}, lab | {"value": "77"}], words) == [(1, "value_not_on_row")]
+
+
+def test_the_neighbouring_test_on_a_two_column_line_keeps_its_highlight():
+    words = {1: _row("AST", "31", "U/L", "10-40", "ALT", "35", "U/L", "7-56")}
+    labs = [{"page": 1, "analyte": "AST", "value": "31"}, {"page": 1, "analyte": "ALT", "value": "31"}]
+    assert _kinds(labs, words) == [(1, "value_not_first_on_row")]
+
+
 def test_two_tests_swapped_on_one_printed_line_are_caught():
     words = {1: _row("AST", "31", "U/L", "10-40", "ALT", "35", "U/L", "7-56")}
     right = [{"page": 1, "analyte": "AST", "value": "31"}, {"page": 1, "analyte": "ALT", "value": "35"}]

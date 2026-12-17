@@ -381,7 +381,7 @@
       {% endif %}
       <div class="form-group">
         <label for="custom-excludes">Extra paths or file patterns to skip (optional)</label>
-        <textarea id="custom-excludes" name="custom_excludes" rows="3" aria-describedby="custom-excludes-hint" placeholder="*.pdf&#10;exports/*.md">{{ custom_excludes }}</textarea>
+        <textarea id="custom-excludes" name="custom_excludes" rows="3" spellcheck="false" writingsuggestions="false" autocorrect="off" autocapitalize="none" aria-describedby="custom-excludes-hint" placeholder="*.pdf&#10;exports/*.md">{{ custom_excludes }}</textarea>
         <span id="custom-excludes-hint" class="muted hint">One per line: glob patterns like <code>*.pdf</code> or <code>sub/*.md</code>, or full folder/file paths.</span>
       </div>
       <button type="submit">Save exclusions</button>
@@ -409,7 +409,7 @@
     <form method="post" action="/setup/run/backup" data-async-task-action="/setup/tasks/backup" class="setup-form fields" aria-labelledby="backup-heading">
       <div class="form-group">
         <label for="backup-dest">External backup folder</label>
-        <input type="text" id="backup-dest" name="backup_dest" value="" placeholder="e.g., E:\DiagnoserBackups" autocomplete="off" aria-describedby="backup-dest-hint">
+        <input type="text" id="backup-dest" name="backup_dest" value="" placeholder="e.g., E:\DiagnoserBackups" autocomplete="off" spellcheck="false" writingsuggestions="false" autocorrect="off" autocapitalize="none" aria-describedby="backup-dest-hint">
         <span id="backup-dest-hint" class="muted hint">Enter the full folder path on an external drive. Inbox files are imported first, then an age-encrypted archive is written.{% if cfg.backup_destination %} Leave it empty to use the folder from last time; the home page's Run encrypted backup uses it too.{% endif %}</span>
       </div>
       <button type="submit">Run encrypted backup</button>

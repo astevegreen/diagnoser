@@ -272,7 +272,7 @@ def import_inbox(ctx: Context, cfg: MachineConfig, say=_quiet, stopped: list[str
     except UserError as exc:
         raise UserError(
             f"backup refused: the import stopped ({exc}). Nothing was archived; fix that, "
-            "run `uv run diagnoser import`, then back up."
+            "press Import inbox & Garmin on Setup (or run `uv run diagnoser import`), then back up."
         ) from None
 
 
