@@ -280,7 +280,7 @@ def test_an_import_that_fails_hard_refuses_the_backup(keyed, tmp_path, run):
     dest.mkdir()
     code, out, err = run(fx.ctx, "backup", str(dest))
     assert code != 0
-    assert "backup refused: the import stopped" in err and "Nothing was archived" in err
+    assert "backup refused: the import stopped" in err and "Nothing was archived" in err and "press Import inbox & Garmin on Setup" in err
     assert not list(dest.iterdir())
     with pytest.raises(UserError, match="the import stopped"):
         run_backup(fx.ctx, fx.ctx.load(), dest)
