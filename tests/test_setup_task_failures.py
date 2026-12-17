@@ -99,6 +99,7 @@ def test_worker_crash_fails_the_task_without_leaking_the_exception_and_logs_it(f
     assert "disk exploded" not in body["error"] and raw not in body["error"]
     logs = [p for p in state.ctx.logs_dir.iterdir() if p.is_file()]
     assert logs, "the traceback should be written to the log folder"
+    assert any("RuntimeError: disk exploded" in p.read_text(encoding="utf-8") for p in logs), "the log should hold this crash"
 
 
 def test_worker_crash_on_import_task_also_fails_cleanly(fx, monkeypatch):
@@ -122,7 +123,7 @@ def _no_config_ctx(tmp_path):
     return Context(repo=tmp_path / "repo", app_data=tmp_path / "appdata", home=tmp_path / "home")
 
 
-@pytest.mark.parametrize("action", ["inventory", "import", "extract", "backup"])
+@pytest.mark.parametrize("action", ["inventory", "import", "extract", "refs", "backup"])
 def test_no_config_json_gets_a_422_naming_init(tmp_path, action):
     # Guards: the `cfg is None or cfg.data_root is None` JSON branch of setup_start_task.
     state, client = _client(_no_config_ctx(tmp_path))
