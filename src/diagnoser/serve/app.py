@@ -1639,7 +1639,7 @@ def create_app(state: ServeState) -> FastAPI:
         names_waiting = 0
         if chosen:
             try:
-                names_waiting = len(rxnorm.pending_names(cfg.data_root))
+                names_waiting = len(rxnorm.pending_names(cfg.data_root, chosen))
             except (UserError, OSError):
                 pass
         return {"profiles": tokens, "profile": chosen, "names_waiting": names_waiting, **model}

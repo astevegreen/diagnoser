@@ -659,12 +659,16 @@ def cmd_literature(ctx: Context, args, out: _Out) -> int:
     if not args.issue_id:
         raise UserError('give an issue id: `uv run diagnoser literature <issue_id> --context <context_hash> --label "..."`')
     token, bundle = literature.context_for(ctx.cache_db, cfg.data_root, args.issue_id, args.context, args.profile)
-    parts = literature.terms(bundle, args.label, args.icd10, args.ingredient, args.test)
+    parts = literature.terms(bundle, args.label, args.icd10, args.ingredient, args.test, cfg.data_root)
     found = literature.search(cfg.data_root, token, args.issue_id, bundle, parts, cfg.machine_id)
-    shown = {k: found[k] for k in ("search_id", "query", "count", "sent", "failed", "papers")} | {"tests_left_out": parts["tests_left_out"]}
+    shown = {k: found[k] for k in ("search_id", "query", "count", "sent", "failed", "papers")} | {
+        k: parts[k] for k in ("tests_left_out", "ingredients_left_out")}
     out(json.dumps(shown, indent=1, ensure_ascii=False))
     if parts["tests_left_out"]:
         out(f"{parts['tests_left_out']} test(s) have no standard name, so the search left them out.", err=True)
+    if parts["ingredients_left_out"]:
+        out(f"{parts['ingredients_left_out']} ingredient(s) have no RxNorm name yet, so the search left them out; "
+            "`uv run diagnoser import --refs` looks them up.", err=True)
     if found["failed"]:
         out("PubMed didn't answer. The query was sent and is recorded; try again later.", err=True)
     return EXIT_OK

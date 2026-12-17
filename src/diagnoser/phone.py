@@ -427,6 +427,15 @@ def _archive(src: Path, dest_dir: Path, stem: str) -> None:
     shutil.move(src, dest)
 
 
+def _put(rep: PhoneReport, path: Path, dest_dir: Path, stem: str | None, label: str, raw=None) -> None:
+    """Archive one response file (stem None: its quarantine stem, from `raw`); a failed move or unlink is a
+    problem for the log and the file stays in inbox/phone/, the run goes on, as in the other importers."""
+    try:
+        _archive(path, dest_dir, stem if stem is not None else _quarantine_stem(path, raw))
+    except OSError:
+        rep.problems.append(f"{label}: could not be moved out of inbox/phone/; left there for the next run")
+
+
 def _quarantine_stem(path: Path, resp: dict | None) -> str:
     rid = resp.get("response_id") if isinstance(resp, dict) else None
     if isinstance(rid, str) and re.fullmatch(RESPONSE_ID, rid):
@@ -485,17 +494,17 @@ def run_import(root: Path, machine: str) -> PhoneReport:
         except _Bad as exc:
             rep.quarantined += 1
             rep.problems.append(f"{label}: quarantined, {exc}")
-            _archive(path, quarantine, _quarantine_stem(path, raw))
+            _put(rep, path, quarantine, None, label, raw)
             continue
         rid, month = resp["response_id"], resp["submitted_at"][:7]
         if rid in seen:  # includes Drive's conflict copies, such as "<id> (1).json"
             rep.already += 1
-            _archive(path, root / "imports" / "phone" / month, rid)
+            _put(rep, path, root / "imports" / "phone" / month, rid, rid)
             continue
         if resp["profile"] not in allowed.get(resp["email"].strip().casefold(), set()):
             rep.quarantined += 1
             rep.problems.append(f"{rid}: quarantined, the responder may not log for that profile")
-            _archive(path, quarantine, rid)
+            _put(rep, path, quarantine, rid, rid)
             continue
         if scrub is None:
             scrub = Scrubber.from_identities(root / "private" / "identities.json")
@@ -506,7 +515,7 @@ def run_import(root: Path, machine: str) -> PhoneReport:
         except _Bad as exc:
             rep.quarantined += 1
             rep.problems.append(f"{rid}: quarantined, {exc}")
-            _archive(path, quarantine, rid)
+            _put(rep, path, quarantine, rid, rid)
             continue
         for ev in evs:
             events.append(root, resp["profile"], machine, ev)
@@ -516,7 +525,7 @@ def run_import(root: Path, machine: str) -> PhoneReport:
             rep.problems.append(f"{rid}: an item matched no log entry or alias, or the entry doesn't fit the log; queued")
         rep.imported += 1
         seen.add(rid)
-        _archive(path, root / "imports" / "phone" / month, rid)
+        _put(rep, path, root / "imports" / "phone" / month, rid, rid)
     return rep
 
 

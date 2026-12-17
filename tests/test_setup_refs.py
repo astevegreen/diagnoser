@@ -106,13 +106,14 @@ def test_medications_says_how_many_names_are_not_looked_up(fx, monkeypatch):
     _, client = _client(fx)
     _add_medication(fx)
     page = client.get("/medications?profile=pa").text
-    assert "to look up, across everyone" in page and 'href="/setup#step-meds_issues"' in page
+    assert "1 name to look up for this profile" in page and 'href="/setup#step-meds_issues"' in page
+    assert "to look up" not in client.get("/medications?profile=pb").text  # pa's name, not pb's
     rx = FakeRxNav()
     monkeypatch.setattr(cli, "rxnav_client", lambda: rx)
     monkeypatch.setattr(cli, "label_client", lambda: FakeLabels())
     monkeypatch.setattr(cli, "dsld_client", lambda: FakeDSLD())
     setup_page.run_refs_action(_client(fx)[0], fx.ctx.load())
-    assert "to look up, across everyone" not in client.get("/medications?profile=pa").text
+    assert "to look up" not in client.get("/medications?profile=pa").text
 
 
 def test_the_checklist_has_a_mappings_step_and_the_hints_name_the_birth_date(fx):

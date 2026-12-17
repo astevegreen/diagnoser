@@ -114,6 +114,8 @@ with up to three `--ingredient <name>` (ingredients of `medications`) and `--tes
 - The label is the condition's name only: nothing from check-ins, notes, dates or places, which the command refuses or
   can't take. A refusal names the part; correct it, or search without it. A query the privacy check would mask is
   never sent: leave that word out.
+- An ingredient goes out by its RxNorm name only. One RxNorm hasn't resolved is left out of the query and counted in
+  `ingredients_left_out`; say so rather than search for it another way.
 - Every search is recorded and shown to the owner on the Possibilities page, sent or not. Search only for
   hypotheses you write, a few queries each.
 

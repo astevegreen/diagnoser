@@ -315,7 +315,7 @@ def test_an_unterminated_quote_is_still_refused(fx, tmp_path):
         'Alpha,5.4,%,"4.0-5.6,,2025-03-14\nBeta,1,x,,,2025-03-14\n',
         encoding="utf-8",
     )
-    with pytest.raises(UserError, match=r"line 2 has 4 cell\(s\), expected 6"):
+    with pytest.raises(UserError, match="line 2 has a quoted cell that isn't closed"):
         sources.parse_labs_file(p, tbl)
 
 

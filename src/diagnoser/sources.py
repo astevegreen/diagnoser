@@ -259,13 +259,31 @@ def _split_lines(text: str) -> list[str]:
 def _records(lines: list[str], delim: str, offset: int = 0) -> Iterator[tuple[int, int, list[str]]]:
     """`(first line, last line, raw cells)` of each CSV record, 1-based; a quoted cell may run over several lines."""
     reader = csv.reader((ln + "\n" for ln in lines), delimiter=delim)
-    done = 0
+    done, held = 0, None  # each record is held until the next is read, so the last can be checked before it is used
     try:
         for cells in reader:
-            yield offset + done + 1, offset + reader.line_num, cells
+            if held:
+                yield held
+            held = (offset + done + 1, offset + reader.line_num, cells)
             done = reader.line_num
     except csv.Error:
         raise UserError(f"line {offset + done + 1} has a quoted cell that can't be read") from None
+    if held:
+        first = held[0] - offset - 1
+        if _open_at_end(lines[first:done], delim):
+            # The lenient reader closes a quote still open at the end (or at the footer cut) and reads the row up to it
+            raise UserError(f"line {held[0]} has a quoted cell that isn't closed before the end of the rows")
+        yield held
+
+
+def _open_at_end(lines: list[str], delim: str) -> bool:
+    """Whether these lines end inside a quoted cell."""
+    try:
+        for _ in csv.reader((ln + "\n" for ln in lines), delimiter=delim, strict=True):
+            pass
+    except csv.Error as exc:
+        return "unexpected end of data" in str(exc)
+    return False
 
 
 def _data_records(

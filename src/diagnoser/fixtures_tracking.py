@@ -11,7 +11,7 @@ from __future__ import annotations
 import json
 from datetime import date, timedelta
 
-from diagnoser import events, garmin, history_form, issues, regimen, wearables
+from diagnoser import events, garmin, history_form, issues, regimen, rxnorm, wearables
 
 ISSUE, SPOUSE_ISSUE = "is-00000000000000a1", "is-00000000000000b1"
 ASK = "ask-00000000000000c1"
@@ -87,6 +87,7 @@ def band_extract() -> dict:
 def write_demo_tracking(fx) -> None:
     for profile, ev in _events():
         events.append(fx.data_root, profile, "desktop", ev)
+    rxnorm.store(fx.data_root, "ibuprofen", [{"rxcui": "5640", "name": "ibuprofen"}], "2026-11-20")  # as `import --refs` leaves it
     folder = fx.data_root / "imports" / "pa" / garmin.SOURCE / "2026-11-23-00000000"
     folder.mkdir(parents=True, exist_ok=True)
     (folder / garmin.EXTRACT).write_text(json.dumps(garmin_extract(), indent=1) + "\n", encoding="utf-8")

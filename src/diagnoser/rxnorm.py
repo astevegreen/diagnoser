@@ -141,14 +141,17 @@ class RxNavClient:
         self._http.close()
 
 
-def pending_names(root: Path) -> list[str]:
-    """Names the cache lacks: the drugs on each profile's newest Genome card, and each regimen item's ingredients."""
+def pending_names(root: Path, profile: str | None = None) -> list[str]:
+    """Names the cache lacks: the drugs on each profile's newest Genome card, and each regimen item's ingredients;
+    with `profile`, that profile's only (the cache is shared, so a name either profile looked up counts for both)."""
     names: dict[str, str] = {}
-    for card in genome.latest_cards(root).values():
+    for who, card in genome.latest_cards(root).items():
+        if profile is not None and who != profile:
+            continue
         for row in genome.read_card(card.read_text(encoding="utf-8")):
             for drug in genome.split_drugs(row["drugs"]):
                 names.setdefault(fold(drug), drug)
-    for _profile, ev in events.read(root, (regimen.ADDED,)):
+    for _profile, ev in events.read(root, (regimen.ADDED,), profile):
         for ing in ev.get("ingredients") or []:
             if isinstance(ing, str) and ing.strip():
                 names.setdefault(fold(ing), " ".join(ing.split()))

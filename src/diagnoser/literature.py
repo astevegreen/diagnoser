@@ -12,7 +12,11 @@ named parts, never from text the model passes through whole:
   digits, hyphens and apostrophes, with no comma, bracket or other mark that
   could carry a clinician, a clinic or a town on after it. One that isn't is
   refused ("search by the label"), never sent;
-- `ingredients`: names of ingredients of the context's `medications`;
+- `ingredients`: ingredients of the context's `medications`, given by any name
+  the context prints, and sent by their RxNorm name from the RxNav cache, never
+  as the owner typed them. An ingredient RxNorm hasn't resolved (no `rxcui`, or
+  no cached name for it) is left out of the query, and `ingredients_left_out`
+  counts it;
 - `tests`: tests of the context's `labs` that carry a LOINC code, given by
   code or by any name the records print, and sent by the code's standard name
   (`search_name`, from `range_drafts.NAMES`), never as the records print it. A
@@ -153,18 +157,34 @@ def _in_context(given: list[str], known: dict[str, str | None], what: str, where
     return out, nameless
 
 
-def vocabulary(bundle: dict) -> dict[str, dict[str, str | None]]:
-    """What the context offers, folded to the name the query uses: ICD-10 codes (to the conditions' names), ingredient
-    names, and LOINC tests (by code, printed name or standard name, to the standard name; None for a code with none).
-    `test_codes` gives each of the tests' keys its code."""
+def _rxnorm_name(root: Path | None, name: str, rxcui) -> str | None:
+    """The RxNorm name the cache gives this ingredient's RxCUI, or None when it isn't resolved or cached."""
+    from diagnoser import rxnorm
+
+    if root is None or not isinstance(rxcui, str) or not rxcui:
+        return None
+    named = [i["name"] for i in rxnorm.cached(root, name) or [] if i["rxcui"] == rxcui and isinstance(i.get("name"), str)]
+    return (" ".join(named[0].split()) or None) if named else None
+
+
+def vocabulary(bundle: dict, root: Path | None = None) -> dict[str, dict[str, str | None]]:
+    """What the context offers, folded to the name the query uses: ICD-10 codes (to the conditions' names), ingredients
+    (by the context's name or the RxNorm name, to the RxNorm name in `root`'s cache; None for one with none), and LOINC
+    tests (by code, printed name or standard name, to the standard name; None for a code with none). `test_codes` gives
+    each of the tests' keys its code."""
     icd: dict[str, str | None] = {}
     for c in bundle.get("conditions", []):
         code, label = c.get("icd10"), c.get("label")
         if isinstance(code, str) and isinstance(label, str) and label.strip():
             icd.setdefault(fold(code.replace(".", "")), label)
-    ingredients: dict[str, str | None] = {
-        fold(i["name"]): i["name"] for m in bundle.get("medications", []) for i in m.get("ingredients", [])
-        if isinstance(i, dict) and isinstance(i.get("name"), str) and i["name"].strip()}
+    ingredients: dict[str, str | None] = {}
+    for m in bundle.get("medications", []):
+        for i in m.get("ingredients", []):
+            if isinstance(i, dict) and isinstance(i.get("name"), str) and i["name"].strip():
+                std = _rxnorm_name(root, i["name"], i.get("rxcui"))
+                for k in (fold(i["name"]), *([fold(std)] if std else [])):
+                    if ingredients.get(k) is None:
+                        ingredients[k] = std
     tests: dict[str, str | None] = {}
     test_codes: dict[str, str | None] = {}
     for t in bundle.get("labs", []):
@@ -183,13 +203,14 @@ def vocabulary(bundle: dict) -> dict[str, dict[str, str | None]]:
 
 
 def terms(bundle: dict, label: str | None, icd10: str | None = None, ingredients: list[str] | None = None,
-          tests: list[str] | None = None) -> dict:
-    """The parts of one query, each checked against the rules above."""
-    known, label = vocabulary(bundle), _free_text(label)
-    ingredient_names, _ = _in_context(ingredients or [], known["ingredients"], "ingredient", "medication ingredients")
+          tests: list[str] | None = None, root: Path | None = None) -> dict:
+    """The parts of one query, each checked against the rules above; `root` holds the RxNav cache the ingredients'
+    names come from (with none, every ingredient is left out)."""
+    known, label = vocabulary(bundle, root), _free_text(label)
+    ingredient_names, unnamed = _in_context(ingredients or [], known["ingredients"], "ingredient", "medication ingredients")
     test_names, nameless = _in_context(tests or [], known["tests"], "test", "LOINC-coded lab tests")
     out = {"label": label, "icd10": None, "icd10_name": None, "ingredients": ingredient_names, "tests": test_names,
-           "tests_left_out": len({known["test_codes"][k] for k in nameless})}
+           "tests_left_out": len({known["test_codes"][k] for k in nameless}), "ingredients_left_out": len(set(unnamed))}
     if icd10:
         code = icd10.strip().upper()
         name = known["icd10"].get(fold(code.replace(".", "")))
