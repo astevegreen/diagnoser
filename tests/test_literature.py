@@ -11,7 +11,7 @@ from datetime import date, timedelta
 import httpx
 import pytest
 from conftest import confirm_settings
-from dx_scenario import ISSUE, TODAY, put, rebuild, scenario, stamp
+from dx_scenario import ISSUE, TODAY, add_item, ago, put, rebuild, scenario, stamp
 from test_differential_record import submission
 
 from diagnoser import differential_record as rec
@@ -409,6 +409,24 @@ def test_the_command_leaves_out_a_test_with_no_standard_name_and_says_so(dx, run
     assert got["query"] == "(synthetic glimmer finding) AND (hemoglobin a1c)" and got["tests_left_out"] == 1
     assert "1 test(s) have no standard name, so the search left them out." in err
     assert "tsh" not in (out + err).casefold() and "3016-3" not in out + err  # the name and code are never echoed
+
+
+def test_the_command_sends_an_ingredient_by_its_rxnorm_name_and_counts_an_unresolved_one(dx, run, monkeypatch):
+    add_item(dx, "it-000000a4", "Grandmas Zindle Tonic", ago(20))  # typed, never resolved
+    rebuild(dx)
+    rep = Replay()
+    real = literature.EUtilsClient
+    monkeypatch.setattr(literature, "EUtilsClient", lambda: real(transport=httpx.MockTransport(rep)))
+    confirm_settings(dx)
+    code, out, err = run(dx.ctx, "context", ISSUE)
+    h = json.loads(out)["context_hash"]
+    code, out, err = run(dx.ctx, "literature", ISSUE, "--context", h, "--label", "Synthetic glimmer finding",
+                         "--ingredient", "Fakeprofen", "--ingredient", "Grandmas Zindle Tonic")
+    assert code == 0, err
+    got = json.loads(out)
+    assert got["query"] == "(synthetic glimmer finding) AND (fakeprofen)" and got["ingredients_left_out"] == 1
+    assert "1 ingredient(s) have no RxNorm name yet, so the search left them out" in err
+    assert "tonic" not in (out + err).casefold() and all("tonic" not in str(r.url).casefold() for r in rep.requests)
 
 
 def test_a_context_from_yesterday_still_names_its_bundle(dx):

@@ -467,6 +467,14 @@ def test_a_quoted_cell_over_several_lines_is_one_row_not_a_refusal(fx):
     assert {r["date"] for r in rows} == {"2026-11-02", "2026-11-03"}
 
 
+def test_a_quote_still_open_at_the_end_refuses_the_file(fx):
+    _confirm(fx)
+    src = _drop(fx, _fit_csv('2026-11-02,41,2210.5,5123.4,30,"12.5,80.2,6542'))
+    (table,) = sources.load_profile_tables(fx.data_root, "pa")
+    with pytest.raises(UserError, match="quoted cell that isn't closed"):
+        wearables.parse_file(src, table)
+
+
 def test_a_tabs_only_line_in_a_tsv_is_blank(fx):
     _confirm(fx)
     text = _fit_csv("2026-11-02,41,2210.5,5123.4,30,12.5,80.2,6542", "\t\t\t\t\t\t\t", "2026-11-03,12,1990,,4,12.5,,2100")
