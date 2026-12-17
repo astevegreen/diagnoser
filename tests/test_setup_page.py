@@ -324,9 +324,10 @@ def test_privacy_fields_turn_off_spellcheck_and_suggestions_but_notes_keep_it(fx
     assert len(areas) >= 5
     for tag in areas:
         assert 'spellcheck="false"' in tag and 'writingsuggestions="false"' in tag
-    # The custom-exclusion patterns are not privacy fields: no attributes added there.
-    excl = re.search(r'<textarea id="custom-excludes"[^>]*>', page).group(0)
-    assert "writingsuggestions" not in excl
+    # The path fields can hold a home path with a user name, so the browser's checker stays off there too.
+    for tag in (re.search(r'<textarea id="custom-excludes"[^>]*>', page).group(0),
+                re.search(r'<input [^>]*name="backup_dest"[^>]*>', page).group(0)):
+        assert 'spellcheck="false"' in tag and 'writingsuggestions="false"' in tag
     # Review's free-text note textareas are untouched too.
     rv = (Path(setup_page.__file__).parent / "serve" / "templates" / "review.html").read_text(encoding="utf-8")
     assert 'name="{{ name }}" rows="3"' in rv and "writingsuggestions" not in re.search(r'<textarea name="\{\{ name \}\}"[^>]*>', rv).group(0)

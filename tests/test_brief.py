@@ -257,10 +257,15 @@ def test_render_reads_closures_from_the_event_files(bfx, monkeypatch):
 
 
 def test_an_unknown_or_malformed_profile_is_refused(bfx):
-    with pytest.raises(UserError, match="no profile with that token"):
+    with pytest.raises(UserError, match="no profile with that token; if it was added since, run Update database on Setup"):
         _assemble(bfx, "zz")
     with pytest.raises(UserError, match="profile token"):
         brief.export_dir(bfx.data_root, "../pa", TODAY)
+
+
+def test_with_no_cache_the_refusal_names_the_setup_button(tmp_path):
+    with pytest.raises(UserError, match=r"no cache yet; run Update database on Setup \(or `uv run diagnoser rebuild`\)"):
+        brief.current(tmp_path, tmp_path / "missing.db", "pa", TODAY)
 
 
 # ---- the HTML -----------------------------------------------------------------------------

@@ -9,7 +9,10 @@ transcriber returned:
   the one with the fewest other words before a result. The value must be the
   first result after the name; one found later on the row is
   `value_not_first_on_row` (a cumulative report's earlier result, or the
-  neighbouring test's on a two-column line). A value found on another test's
+  neighbouring test's on a two-column line), unless another transcribed row
+  of that name on the page holds the first result: a cumulative table read one
+  row per date column then highlights only the columns that match nothing.
+  A value found on another test's
   row is `value_from_other_row` (AST and ALT swapped); one found nowhere is
   `value_not_on_row`. A comparator printed as its own word ("< 0.5") belongs
   to the number after it, and a result without digits never matches inside a
@@ -351,6 +354,10 @@ def check_lab_rows(lab_rows: list[dict], words_by_page: dict[int, list[Word]]) -
     """Same-row and reference-bound checks for transcribed rows (`analyte`, `value`, `page`)."""
     found: list[Check] = []
     parsed_pages = {p: [_split(r) for r in rows(ws)] for p, ws in words_by_page.items()}
+    # Where a transcribed row holds its name's first result, and the later-on-the-row checks waiting on that:
+    # (page, printed row, name's position) for each, so a cumulative table's older columns raise nothing.
+    holds_first: set[tuple[int, int, int]] = set()
+    later: dict[int, tuple[int, int, int]] = {}
     for i, lab in enumerate(lab_rows):
         page = lab["page"]
         parsed = parsed_pages.get(page)
@@ -379,6 +386,7 @@ def check_lab_rows(lab_rows: list[dict], words_by_page: dict[int, list[Word]]) -
         # The first result after the name; with none after, the nearest before. A date or time printed there isn't one.
         first = ([t for t in after if not _DATE.fullmatch(t)] or [t for t in before[::-1] if not _DATE.fullmatch(t)] or [None])[0]
         if first is not None and _same_value(value, first):
+            holds_first.add((page, at, start))
             if not row.bounds and num is not None:
                 seen = sum(1 for t in row.results if _same_value(value, t))
                 if num in (low, high) and seen == 1:
@@ -389,12 +397,14 @@ def check_lab_rows(lab_rows: list[dict], words_by_page: dict[int, list[Word]]) -
         elif any(_same_value(value, t) for t in before + after):
             # Later on its own row: a bound printed in its own column, or another result (an earlier draw, the next test).
             bound = not row.bounds and num is not None and num in (low, high)
+            if not bound:
+                later[len(found)] = (page, at, start)
             found.append(Check("lab_results", i, page, "value_is_ref_bound" if bound else "value_not_first_on_row"))
         elif any(any(_same_value(value, t) for t in r.results) for k, r in enumerate(parsed) if k != at):
             found.append(Check("lab_results", i, page, "value_from_other_row"))
         else:
             found.append(Check("lab_results", i, page, "value_not_on_row"))
-    return found
+    return [c for n, c in enumerate(found) if later.get(n) not in holds_first]
 
 
 def range_flag(value: str | None, low: float | None, high: float | None) -> str | None:
