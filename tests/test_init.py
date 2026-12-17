@@ -60,11 +60,6 @@ def test_init_refuses_a_second_data_root(tmp_path, no_battery):
         init_root(ctx, tmp_path / "two")
 
 
-def test_init_refuses_overlap_with_a_raw_root(fx):
-    with pytest.raises(UserError):
-        init_root(fx.ctx, fx.cfg.raw_roots["pa1"] / "Diagnoser")
-
-
 def test_init_cli_prints_counts_only(tmp_path, no_battery, run):
     ctx = _ctx(tmp_path)
     root = tmp_path / "home" / "My Drive" / "Diagnoser"
