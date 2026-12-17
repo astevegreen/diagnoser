@@ -69,6 +69,16 @@ def test_trends_follow_ups_name_documents_by_type_and_date(hfx):
     _no_file_names(hfx, page)
 
 
+def test_the_trends_timeline_names_documents_by_type_and_date(hfx):
+    page = _client(hfx).get("/trends?profile=pa").text
+    assert "<th>Document</th>" in page
+    rows = re.findall(r"<tr>\s*<td>\d{4}-\d\d-\d\d</td><td>(.*?)</td>", page, re.S)
+    assert rows
+    for cell in rows:
+        assert re.fullmatch(rf"[a-z ]+(, \d{{4}}-\d\d-\d\d)? <span class=\"muted doc-id\"><code>{HEX}</code></span>", cell)
+    _no_file_names(hfx, page)
+
+
 def test_duplicates_name_documents_by_type_and_date(hfx):
     page = _client(hfx).get("/duplicates?profile=pa").text
     assert len(_small(page)) >= 2
