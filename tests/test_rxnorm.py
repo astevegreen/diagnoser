@@ -160,6 +160,20 @@ def test_cli_import_without_refs_makes_no_lookup(fx, run, monkeypatch):
     assert "RxNorm" not in out
 
 
+def test_pending_names_for_one_profile_leave_the_others_out(fx):
+    from diagnoser import events, regimen
+
+    genome.run_import(fx.data_root, fx.cfg.genome_reports, today="2026-11-30")  # the fixtures' card is pb's
+    card = set(rxnorm.pending_names(fx.data_root, "pb"))
+    assert card and rxnorm.pending_names(fx.data_root, "pa") == []
+    ev = events.new(regimen.ADDED, "2026-01-01T09:00:00Z", item_id="it-00000000000000a1", name="Examplecet",
+                    item_kind="rx", ingredients=["Examplecet"])
+    events.append(fx.data_root, "pa", "desktop", ev)
+    assert rxnorm.pending_names(fx.data_root, "pa") == ["Examplecet"]
+    assert set(rxnorm.pending_names(fx.data_root, "pb")) == card
+    assert set(rxnorm.pending_names(fx.data_root)) == card | {"Examplecet"}
+
+
 def test_regimen_ingredients_are_looked_up_and_filled_from_the_cache(fx):
     from diagnoser import events, regimen
 

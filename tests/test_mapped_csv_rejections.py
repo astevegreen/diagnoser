@@ -129,6 +129,10 @@ HEADER = "Test,Value,Unit,Date\n"
         (HEADER, LABS, "no data rows after header"),  # Guards: the end_idx <= header_line check
         (HEADER + "TSH,2.1,mIU/L,2026-01-10\n", _spec(LABS, footer_lines=1), "no data rows after header"),  # Guards: the footer subtraction
         (HEADER + "\n\n", LABS, "no data rows"),  # Guards: blank-line skip and the empty-rows check
+        (HEADER + 'TSH,2.1,mIU/L,"2026-01-10\nExported by Synthlab\n', _spec(LABS, footer_lines=1),
+         "line 2 has a quoted cell that isn't closed"),  # Guards: a quote still open at the footer cut
+        (HEADER + 'TSH,2.1,mIU/L,2026-01-10\nTSH,2.2,"mIU/L,2026-02-10\n', LABS,
+         "line 3 has a quoted cell that isn't closed"),  # Guards: a quote still open at the end of the file
         (HEADER + "TSH,2.1,mIU/L\n", LABS, "line 2 has 3 cell"),  # Guards: the cell-count check
         (HEADER + ",2.1,mIU/L,2026-01-10\n", LABS, "line 2 has no test name"),  # Guards: the blank test-name check
         (HEADER + "TSH,2.1,mIU/L,\n", LABS, "blank collection date"),  # Guards: _parse_date blank branch
@@ -150,6 +154,12 @@ def test_a_good_file_still_parses(tmp_path):
         _file(tmp_path, HEADER + "\nTSH,2.1,mIU/L,2026-01-10\n"), _table(), today="2026-12-01"
     )
     assert [r["analyte_raw"] for r in rows] == ["TSH"] and total == 3 and latest == "2026-01-10"
+
+
+def test_a_quoted_cell_closed_over_lines_before_the_footer_still_parses(tmp_path):
+    content = HEADER + 'TSH,2.1,"mIU/\nL",2026-01-10\nExported by Synthlab\n'
+    rows, *_ = sources.parse_labs_file(_file(tmp_path, content), _table(_spec(LABS, footer_lines=1)), today="2026-12-01")
+    assert [r["analyte_raw"] for r in rows] == ["TSH"]
 
 
 def test_matches_file_is_false_for_an_undecodable_file(tmp_path):

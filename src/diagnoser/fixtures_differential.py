@@ -78,7 +78,7 @@ def write_demo_differential(fx) -> str:
     try:
         pid, token = evidence.find_issue(conn, ISSUE)
         bundle = evidence.build(conn, fx.data_root, pid, token, ISSUE, DAY)
-        parts = literature.terms(bundle, LABEL, ingredients=["ibuprofen"])
+        parts = literature.terms(bundle, LABEL, ingredients=["ibuprofen"], root=fx.data_root)
         literature.search(fx.data_root, token, ISSUE, bundle, parts, MACHINE, DemoPubMed(), today=DAY)
         run = differential_record.make_run(conn, fx.data_root, pid, token, ISSUE, demo_output(bundle["context_hash"]), NOW)
     finally:

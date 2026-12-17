@@ -15,7 +15,7 @@ from dx_scenario import ISSUE, TODAY, put, rebuild, scenario, stamp
 from test_differential_record import submission
 
 from diagnoser import differential_record as rec
-from diagnoser import events, evidence, issues, literature, possibilities, range_drafts
+from diagnoser import events, evidence, issues, literature, possibilities, range_drafts, rxnorm
 from diagnoser.errors import UserError
 from diagnoser.fixtures import EMAIL, OWNER
 
@@ -70,6 +70,7 @@ def client(status=200, search=ESEARCH):
 @pytest.fixture
 def dx(fx):
     scenario(fx)
+    rxnorm.store(fx.data_root, "Fakeprofen", [{"rxcui": "900001", "name": "fakeprofen"}], TODAY)  # as `import --refs` leaves it
     rebuild(fx)
     return fx
 
@@ -80,7 +81,7 @@ def bundle(fx, today=TODAY):
 
 def search(fx, b, label="Synthetic glimmer finding", status=200, **parts):
     c, rep = client(status)
-    got = literature.search(fx.data_root, "pa", ISSUE, b, literature.terms(b, label, **parts), "desktop", c)
+    got = literature.search(fx.data_root, "pa", ISSUE, b, literature.terms(b, label, root=fx.data_root, **parts), "desktop", c)
     return got, rep
 
 
@@ -89,9 +90,10 @@ def search(fx, b, label="Synthetic glimmer finding", status=200, **parts):
 
 def test_a_query_is_built_from_the_context_names_only(dx):
     b = bundle(dx)
-    parts = literature.terms(b, "Synthetic (glimmer) finding OR [tiab]*", ingredients=["fakeprofen"], tests=["4548-4"])
-    assert parts["ingredients"] == ["Fakeprofen"] and parts["tests"] == ["Hemoglobin A1c"]  # the code's standard name
-    assert parts["tests_left_out"] == 0
+    parts = literature.terms(b, "Synthetic (glimmer) finding OR [tiab]*", ingredients=["Fakeprofen"], tests=["4548-4"],
+                             root=dx.data_root)
+    assert parts["ingredients"] == ["fakeprofen"] and parts["tests"] == ["Hemoglobin A1c"]  # the code's standard name
+    assert parts["tests_left_out"] == parts["ingredients_left_out"] == 0
     # Lower case, so no word is an operator; no brackets, quotes or wildcards, so no field tag or group of the model's.
     assert literature.query(parts) == "(synthetic glimmer finding or tiab) AND (fakeprofen) AND (hemoglobin a1c)"
 
@@ -108,7 +110,35 @@ def test_a_query_is_built_from_the_context_names_only(dx):
 ])
 def test_anything_outside_the_rules_is_refused(dx, parts, why):
     with pytest.raises(UserError, match=why):
-        literature.terms(bundle(dx), **({"label": "Synthetic glimmer finding"} | parts))
+        literature.terms(bundle(dx), root=dx.data_root, **({"label": "Synthetic glimmer finding"} | parts))
+
+
+def _meds(*ingredients):
+    return {"conditions": [], "labs": [], "medications": [{"ingredients": list(ingredients)}]}
+
+
+def test_an_ingredient_goes_out_by_its_rxnorm_name_never_as_typed(tmp_path):
+    rxnorm.store(tmp_path, "Zindle Brand Tabs", [{"rxcui": "900002", "name": "zindlamine"}])
+    b = _meds({"name": "Zindle Brand Tabs", "rxcui": "900002"})
+    for given in ("zindle brand tabs", "Zindlamine"):  # the context's name, or the RxNorm name
+        parts = literature.terms(b, "Glimmer", ingredients=[given], root=tmp_path)
+        assert (parts["ingredients"], parts["ingredients_left_out"]) == (["zindlamine"], 0)
+    assert literature.query(parts) == "(glimmer) AND (zindlamine)"
+
+
+@pytest.mark.parametrize("ing", [
+    {"name": "Grandmas tonic from Riverside", "rxcui": None},  # typed, never resolved
+    {"name": "Zindle Brand Tabs", "rxcui": "900002"},  # resolved, but its cache entry is gone
+])
+def test_an_ingredient_rxnorm_hasnt_named_is_left_out_and_counted(tmp_path, ing):
+    parts = literature.terms(_meds(ing), "Glimmer", ingredients=[ing["name"]], root=tmp_path)
+    assert (parts["ingredients"], parts["ingredients_left_out"]) == ([], 1)
+    assert literature.query(parts) == "(glimmer)"
+
+
+def test_without_the_cache_no_ingredient_is_sent(dx):
+    parts = literature.terms(bundle(dx), "Glimmer", ingredients=["Fakeprofen"])
+    assert (parts["ingredients"], parts["ingredients_left_out"]) == ([], 1)
 
 
 def test_an_icd10_code_searches_by_the_name_the_records_give_it():

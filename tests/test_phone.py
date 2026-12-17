@@ -116,6 +116,35 @@ def test_interrupted_import_finishes_without_a_duplicate(fx):
     assert rep.already == 1 and len(_phone_events(fx)) == 1 and archived.exists()
 
 
+def test_a_file_that_cannot_be_moved_is_left_and_the_rest_import(fx, monkeypatch):
+    stuck = _drop(fx, "r-010", ts="2026-11-20T14:00:00Z", answers={"issue": "left knee", "severity": "4"})
+    other = _drop(fx, "r-011", ts="2026-11-20T15:00:00Z", answers={"issue": "left knee", "severity": "3"})
+    real = phone.shutil.move
+
+    def move(src, dest):
+        if src == stuck:
+            raise PermissionError("held open")
+        return real(src, dest)
+
+    monkeypatch.setattr(phone.shutil, "move", move)
+    rep = phone.run_import(fx.data_root, "desktop")
+    assert rep.imported == 2 and stuck.exists() and not other.exists()
+    assert any(p.startswith("r-010: could not be moved") for p in rep.problems)
+    monkeypatch.setattr(phone.shutil, "move", real)
+    rep = phone.run_import(fx.data_root, "desktop")  # the next run archives it without a second event
+    assert rep.already == 1 and not stuck.exists() and len(_phone_events(fx)) == 2
+
+
+def test_an_unlink_that_fails_is_a_problem_line_not_a_crash(fx, monkeypatch):
+    path = _drop(fx, "r-012")
+    phone.run_import(fx.data_root, "desktop")
+    _drop(fx, "r-012")  # Drive syncs an identical copy again
+    monkeypatch.setattr(phone.Path, "unlink", lambda self, missing_ok=False: (_ for _ in ()).throw(PermissionError("held open")))
+    rep = phone.run_import(fx.data_root, "desktop")
+    assert rep.already == 1 and path.exists()
+    assert rep.problems == ["r-012: could not be moved out of inbox/phone/; left there for the next run"]
+
+
 def test_unknown_responder_is_quarantined(fx):
     _drop(fx, "r-004", email="stranger@example.com")
     rep = phone.run_import(fx.data_root, "desktop")
