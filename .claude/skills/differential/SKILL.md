@@ -105,6 +105,12 @@ with up to three `--ingredient <name>` (ingredients of `medications`) and `--tes
 
 - It prints the query it sent, the PMIDs and their titles. A title is a pointer, not a finding: say only what the
   title says, and in `note` that it rests on the title.
+- A `--test` goes out by its LOINC code's standard name, never as the records print it. A test whose code has no
+  standard name is left out of the query: `tests_left_out` counts it and a line on stderr says so. Don't read the
+  results as covering that test.
+- An `--icd10` goes out by the name `conditions` gives that code, and only when that name is a bare name (a few words
+  of letters, digits, hyphens and apostrophes, with no comma, bracket or date). One the records give with more than
+  that is refused; search by the label instead.
 - The label is the condition's name only: nothing from check-ins, notes, dates or places, which the command refuses or
   can't take. A refusal names the part; correct it, or search without it. A query the privacy check would mask is
   never sent: leave that word out.
