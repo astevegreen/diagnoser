@@ -70,6 +70,9 @@ Drive's conflict copies (`<id> (1).json`) are de-duplicated too. A response
 whose ID already has an event, or is already archived, writes nothing again.
 Each handled response then moves to `imports/phone/<yyyy-mm>/<id>.json` (the
 month it was submitted); an identical archived copy just drops the inbox file.
+When both machines archive one response, Drive leaves a conflict copy in the
+archive too (`<id> (1).json`): the next import removes it when its bytes are the
+same, and otherwise keeps and reports it, as `rebuild`, `doctor` and the page do.
 Archive and quarantine names are always valid response IDs, so the data root
 stays valid. Events are written before the move, so an interrupted import is
 finished by the next run without a duplicate.
@@ -109,8 +112,8 @@ from pathlib import Path
 
 from diagnoser import checkin_form, events, history_form, regimen
 from diagnoser.errors import UserError
-from diagnoser.layout import PROFILE, RESPONSE_ID
-from diagnoser.paths import atomic_write_text
+from diagnoser.layout import PROFILE, RESPONSE_ID, phone_copies, phone_id
+from diagnoser.paths import atomic_write_text, nfc
 from diagnoser.scrub import Scrubber
 
 VERSION = 1
@@ -141,6 +144,8 @@ class PhoneReport:
     left: int = 0
     events: int = 0
     problems: list[str] = field(default_factory=list)  # response IDs and reasons, for the log only
+    folded: int = 0  # Drive's identical copies removed from the archive
+    copies_differ: list[str] = field(default_factory=list)  # second copies with other contents, for the log and the page
 
 
 class _Bad(Exception):
@@ -411,9 +416,9 @@ def _sha(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def _archive(src: Path, dest_dir: Path, stem: str) -> None:
+def _archive(src: Path, dest_dir: Path, stem: str) -> bool:
     """Move src into dest_dir as <stem>.json (stem is a valid response ID); drop it if an identical copy is
-    there, number it if a different one is. The name always passes the layout check, whatever src was called."""
+    there, number it if a different one is (then True). The name always passes the layout check, whatever src was called."""
     dest_dir.mkdir(parents=True, exist_ok=True)
     stem = stem[:120]  # room for "-<n>" within RESPONSE_ID's 128 characters
     dest = dest_dir / f"{stem}.json"
@@ -421,19 +426,22 @@ def _archive(src: Path, dest_dir: Path, stem: str) -> None:
     while dest.exists():
         if _sha(dest) == _sha(src):
             src.unlink()  # an identical copy is already archived: nothing is lost
-            return
+            return False
         dest = dest_dir / f"{stem}-{n}.json"
         n += 1
     shutil.move(src, dest)
+    return n > 1
 
 
-def _put(rep: PhoneReport, path: Path, dest_dir: Path, stem: str | None, label: str, raw=None) -> None:
+def _put(rep: PhoneReport, path: Path, dest_dir: Path, stem: str | None, label: str, raw=None) -> bool:
     """Archive one response file (stem None: its quarantine stem, from `raw`); a failed move or unlink is a
-    problem for the log and the file stays in inbox/phone/, the run goes on, as in the other importers."""
+    problem for the log and the file stays in inbox/phone/, the run goes on, as in the other importers.
+    True when a different file of the same name was already archived, so this one was kept beside it."""
     try:
-        _archive(path, dest_dir, stem if stem is not None else _quarantine_stem(path, raw))
+        return _archive(path, dest_dir, stem if stem is not None else _quarantine_stem(path, raw))
     except OSError:
         rep.problems.append(f"{label}: could not be moved out of inbox/phone/; left there for the next run")
+        return False
 
 
 def _quarantine_stem(path: Path, resp: dict | None) -> str:
@@ -448,7 +456,7 @@ def _seen(root: Path) -> set[str]:
     ids = {str(ev["response_id"]) for _, ev in events.read(root, PHONE_KINDS) if ev.get("via") == "phone" and ev.get("response_id")}
     base = root / "imports" / "phone"
     if base.is_dir():
-        ids |= {p.stem for p in base.glob("*/*.json") if p.parent.name != QUARANTINE}
+        ids |= {phone_id(nfc(p.name)) for p in base.glob("*/*.json") if p.parent.name != QUARANTINE}
     return ids
 
 
@@ -470,8 +478,20 @@ def _sent(path: Path) -> tuple[str, str]:
     return (sent if isinstance(sent, str) else "", path.name)
 
 
+def fold_archive(root: Path, rep: PhoneReport) -> None:
+    """Remove Drive's conflict copies from the archive when the same bytes are kept beside them, and report the others."""
+    same, rep.copies_differ = phone_copies(root)
+    for path in same:
+        try:
+            path.unlink()
+            rep.folded += 1
+        except OSError:
+            pass  # the other machine's import removed it, or Drive holds it: the next run tries again
+
+
 def run_import(root: Path, machine: str) -> PhoneReport:
     rep = PhoneReport()
+    fold_archive(root, rep)
     inbox = root / "inbox" / "phone"
     if not inbox.is_dir():
         return rep
@@ -499,7 +519,8 @@ def run_import(root: Path, machine: str) -> PhoneReport:
         rid, month = resp["response_id"], resp["submitted_at"][:7]
         if rid in seen:  # includes Drive's conflict copies, such as "<id> (1).json"
             rep.already += 1
-            _put(rep, path, root / "imports" / "phone" / month, rid, rid)
+            if _put(rep, path, root / "imports" / "phone" / month, rid, rid):
+                rep.copies_differ.append(f"{rid} in inbox/phone/, now kept beside the first in imports/phone/{month}/")
             continue
         if resp["profile"] not in allowed.get(resp["email"].strip().casefold(), set()):
             rep.quarantined += 1
@@ -574,7 +595,12 @@ def write_choices(root: Path) -> Path:
 
 
 def summary(rep: PhoneReport) -> str:
-    return (
+    line = (
         f"Imported {rep.imported} phone response(s) as {rep.events} event(s); {rep.queued} with an unmatched item "
         f"queued, {rep.already} already imported, {rep.quarantined} quarantined, {rep.left} not readable yet."
     )
+    if rep.folded:
+        line += f" Removed {rep.folded} identical copy(ies) Google Drive had made in the archive."
+    if rep.copies_differ:
+        line += f" {len(rep.copies_differ)} second copy(ies) of a response differ from the first; both are kept and only one is counted."
+    return line

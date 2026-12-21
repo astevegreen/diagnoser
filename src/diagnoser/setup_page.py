@@ -40,6 +40,7 @@ from diagnoser import (
     review,
     scrub,
     set_ranges,
+    skipped,
     sources,
     transcribe,
     trends,
@@ -1676,6 +1677,13 @@ def run_import_action(state: Any, cfg: MachineConfig, *, on_progress=None, cance
         n = len(getattr(run.reports.get(key), "problems", []))
         if n:
             hints.append(f"{n} {what}")
+    folders = [run.reports[k] for k in ("garmin", "wearables") if k in run.reports]
+    if n := sum(getattr(r, "repaired", 0) for r in folders):
+        hints.append(f"{n} import folder(s) that couldn't be read were read again from the archived original; press Update database to use them")
+    if bad := [s for r in folders for s in getattr(r, "skipped_folders", [])]:
+        hints.append(f"{len(bad)} import folder(s) can't be read and were skipped: {'; '.join(bad)}")
+    if copies := getattr(run.reports.get("phone"), "copies_differ", []):
+        hints.append(f"{len(copies)} second copy(ies) of a phone response differ from the first, and only one is counted: {'; '.join(copies)}")
     hints += [f"the {steps[k].label} importer stopped ({why}); the others still ran" for k, why in run.failed.items()]
     if hints:
         msg += " " + "; ".join(hints) + "."
@@ -1709,11 +1717,13 @@ def run_rebuild_action(state: Any, cfg: MachineConfig) -> str:
     """Rebuild the local SQLite database and return plain-English counts."""
     gates.check_encryption(state.ctx, cfg, what="Update database")
     counts, _removed = rebuild.run_rebuild(state.ctx, cfg)
+    n = sum(counts.get(k, 0) for k in skipped.COUNTS)
+    more = f" {n} item(s) were skipped or need a look: the warning at the top of the page lists them." if n else ""
     return (
         f"Database updated: {counts.get('profiles', 0)} profile(s), "
         f"{counts.get('documents', 0)} document(s), "
         f"{counts.get('regimen_items', 0)} medication(s), and "
-        f"{counts.get('issues', 0)} health issue(s)."
+        f"{counts.get('issues', 0)} health issue(s).{more}"
     )
 
 

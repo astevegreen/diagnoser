@@ -6,7 +6,7 @@ import sqlite3
 import pytest
 from fastapi.testclient import TestClient
 
-from diagnoser import garmin, rebuild, records, versioning, wearables
+from diagnoser import extracts, garmin, rebuild, records, versioning, wearables
 from diagnoser.doctor import run_doctor
 from diagnoser.errors import UserError
 from diagnoser.rebuild import run_rebuild
@@ -23,13 +23,23 @@ def test_an_unknown_key_in_a_verified_file_says_to_update_this_machine():
 
 
 @pytest.mark.parametrize("module", [garmin, wearables])
-@pytest.mark.parametrize("found, needle", [(2, "update this machine"), (0, "older or unreadable"), ("x", "older or unreadable"), (None, "older or unreadable")])
-def test_an_extract_of_another_version_names_the_side_that_is_behind(tmp_path, module, found, needle):
-    (tmp_path / module.EXTRACT).write_text(json.dumps({"version": found, "rows": []}), encoding="utf-8")
-    args = (tmp_path, "pa") if module is garmin else (tmp_path, "pa", "scale")
+@pytest.mark.parametrize("text", [json.dumps({"version": 2, "rows": []}), '{"rows": [], "version": 2'])  # whole, and cut short
+def test_an_extract_from_newer_code_refuses_and_says_to_update_this_machine(tmp_path, module, text):
+    (tmp_path / module.EXTRACT).write_text(text, encoding="utf-8")
     with pytest.raises(UserError) as e:
-        module._read_extract(*args)
-    assert needle in str(e.value) and str(tmp_path) not in str(e.value)
+        module._read_extract(*_args(tmp_path, module))
+    assert "update this machine" in str(e.value) and str(tmp_path) not in str(e.value)
+
+
+@pytest.mark.parametrize("module", [garmin, wearables])
+@pytest.mark.parametrize("found, state", [(0, extracts.OLDER), ("x", extracts.DAMAGED), (None, extracts.DAMAGED), (True, extracts.DAMAGED)])
+def test_an_older_or_unreadable_extract_is_told_apart_and_never_refuses(tmp_path, module, found, state):
+    (tmp_path / module.EXTRACT).write_text(json.dumps({"version": found, "rows": []}), encoding="utf-8")
+    assert module._read_extract(*_args(tmp_path, module)).state == state
+
+
+def _args(folder, module):
+    return (folder, "pa") if module is garmin else (folder, "pa", "scale")
 
 
 def test_schema_skew_directions():

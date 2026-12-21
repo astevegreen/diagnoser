@@ -53,6 +53,9 @@ and an `import_order` counter as in `genome.py`. A byte-identical zip already
 imported is dropped from `inbox/` and adds nothing. A later export repeats the
 earlier activities; they are counted as already known, and `load` keeps one row
 per activity, from the newest import.
+An extract that is older or damaged is skipped and reported (`extracts.py`); the
+next import writes it again from the zip beside it, or from the same export put
+in `inbox/` again. One from newer code refuses until this machine is updated.
 
 **Cache** (`load`, from the extracts only, so `rebuild` derives it from files):
 
@@ -86,7 +89,7 @@ from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path, PurePosixPath
 
-from diagnoser import versioning
+from diagnoser import extracts
 from diagnoser.errors import UserError
 from diagnoser.layout import PROFILE, is_junk
 from diagnoser.paths import atomic_write_text, nfc
@@ -95,8 +98,10 @@ SOURCE = "garmin"
 EXTRACT = "garmin.json"
 ORDER = "import_order"
 EXTRACT_VERSION = 1
+OWN_FILES = (EXTRACT, ORDER)
 PARSER = "garmin-export-1"
 KEY_FILE = "import_key.txt"  # in private/; layout.PRIVATE_FILES lists it
+NO_KEY = f"private/{KEY_FILE} is missing, so its activities would count twice; restore it from the backup"
 MAX_MEMBER = 64 * 1024 * 1024  # bytes, uncompressed; a summary file this large isn't one
 
 _IMPORT_DIR = re.compile(r"\d{4}-\d{2}-\d{2}-[0-9a-f]{8}")
@@ -193,6 +198,8 @@ class GarminReport:
     malformed: int = 0
     missing: dict[str, int] = field(default_factory=dict)
     problems: list[str] = field(default_factory=list)  # inbox names and reasons, for the log only
+    repaired: int = 0  # import folders whose extract was written again from the archived original
+    skipped_folders: list[str] = field(default_factory=list)  # import folders this run couldn't read, and why
 
     def miss(self, what: str) -> None:
         self.missing[what] = self.missing.get(what, 0) + 1
@@ -497,20 +504,83 @@ def import_dirs(base: Path) -> list[Path]:
     return sorted(dirs, key=lambda d: (_order(d), d.name))
 
 
-def _read_extract(folder: Path, profile: str) -> dict:
+def _sound(data: dict) -> bool:
+    """Whether an extract of this version holds what `load` reads (a hand edit can leave valid JSON that doesn't)."""
     try:
-        data = json.loads((folder / EXTRACT).read_text(encoding="utf-8"))
-    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
-        raise UserError(f"a Garmin import for profile {profile} ({folder.name}) has an unreadable {EXTRACT}") from None
-    if not isinstance(data, dict) or data.get("version") != EXTRACT_VERSION:
-        found = data.get("version") if isinstance(data, dict) else None
-        raise UserError(versioning.extract_version_message(f"a Garmin import for profile {profile} ({folder.name})", found, EXTRACT_VERSION))
-    return data
+        for a in data.get("activities", []):
+            datetime.fromisoformat(a["start_local"])
+            if not all(isinstance(a[k], str) for k in ("key", "type", "start_utc")):
+                return False
+            if not all(a.get(k) is None or extracts.number(a[k]) for k in ("duration_s", "moving_s", "distance_m", "training_load")):
+                return False
+        return all(isinstance(r["date"], str) and isinstance(r["metric"], str) and extracts.number(r["value"]) for r in data.get("daily", []))
+    except (KeyError, TypeError, ValueError, AttributeError):
+        return False
+
+
+def _read_extract(folder: Path, profile: str) -> extracts.Extract:
+    """The folder's extract, or why it is skipped; one from newer code refuses (`extracts.Newer`)."""
+    return extracts.read(folder / EXTRACT, EXTRACT_VERSION, _sound, f"a Garmin import for profile {profile} ({folder.name})")
+
+
+def _folders(root: Path) -> list[tuple[str, Path]]:
+    """(profile, import folder) of every Garmin import, each profile's oldest first."""
+    imports = root / "imports"
+    profiles = sorted(p for p in imports.iterdir() if p.is_dir() and p.name != "phone") if imports.is_dir() else []
+    return [(p.name, d) for p in profiles for d in import_dirs(p / SOURCE)]
+
+
+def _repair(root: Path, rep: GarminReport) -> None:
+    """Write each unreadable extract again from the zip archived beside it; what can't be is reported and left as it is.
+
+    The folder keeps its place among the imports. The activity keys come out the same, so an activity other folders
+    hold as well is still one; without the key file they wouldn't, so then nothing is written."""
+    for profile, folder in _folders(root):
+        try:
+            state = _read_extract(folder, profile).state
+        except extracts.Newer as exc:
+            rep.skipped_folders.append(str(exc))
+            continue
+        if state == extracts.OK:
+            continue
+        where = extracts.place(folder, state, OWN_FILES)
+        if state == extracts.WAITING:
+            rep.skipped_folders.append(where)
+            continue
+        try:
+            zipped = extracts.original_of(folder, OWN_FILES, _sha256)
+            if zipped is None:
+                rep.skipped_folders.append(f"{where}: no whole original there; put the export in inbox/ again")
+                continue
+            if not (root / "private" / KEY_FILE).is_file():
+                rep.skipped_folders.append(f"{where}: {NO_KEY}")
+                continue
+            with zipfile.ZipFile(zipped) as zf:
+                data = extract(zf, GarminReport(), import_secret(root))
+            atomic_write_text(folder / EXTRACT, _dump(data))
+        except UserError as exc:  # an unusable import key
+            rep.skipped_folders.append(f"{where}: {exc}")
+            continue
+        except (OSError, zipfile.BadZipFile):
+            rep.skipped_folders.append(f"{where}: its original couldn't be read; try again later")
+            continue
+        rep.repaired += 1
+
+
+def _dump(data: dict) -> str:
+    return json.dumps(data, indent=1, sort_keys=True, ensure_ascii=False) + "\n"
 
 
 def _known_keys(base: Path, profile: str, skip: Path | None = None) -> set[str]:
-    """Activity keys earlier imports hold (skip: a folder an interrupted run left, being redone)."""
-    return {a["key"] for d in import_dirs(base) if d != skip for a in _read_extract(d, profile).get("activities", [])}
+    """Activity keys earlier imports hold (skip: a folder being redone). An older extract gives the keys it shows, so its
+    activities aren't counted as new; a damaged one gives none, and the summary says the folder was skipped."""
+    out: set[str] = set()
+    for d in import_dirs(base):
+        if d == skip:
+            continue
+        acts = _read_extract(d, profile).data.get("activities")
+        out |= {a["key"] for a in acts if isinstance(a, dict) and isinstance(a.get("key"), str)} if isinstance(acts, list) else set()
+    return out
 
 
 def _archived(folder: Path, sha: str) -> bool:
@@ -518,9 +588,12 @@ def _archived(folder: Path, sha: str) -> bool:
 
 
 def run_import(root: Path, today: str | None = None) -> GarminReport:
-    """Import every Garmin export zip in inbox/; other zips are left for the other importers."""
+    """Import every Garmin export zip in inbox/; other zips are left for the other importers.
+
+    First, earlier imports whose extract can't be read are written again from their archived originals (`_repair`)."""
     today = today or date.today().isoformat()
     rep = GarminReport()
+    _repair(root, rep)
     inbox = root / "inbox"
     if not inbox.is_dir():
         return rep
@@ -542,7 +615,20 @@ def run_import(root: Path, today: str | None = None) -> GarminReport:
                 profile = owners[0]
                 base = root / "imports" / profile / SOURCE
                 existing = next((d for d in sorted(base.glob(f"*-{sha[:8]}")) if d.is_dir()), None) if base.is_dir() else None
-                if existing is not None and _archived(existing, sha):
+                state = extracts.OK  # of the folder this same export already has
+                if existing is not None and (existing / EXTRACT).is_file():
+                    archived = _archived(existing, sha)
+                    try:
+                        state = _read_extract(existing, profile).state
+                    except extracts.Newer:
+                        if not archived:
+                            raise  # only its original is missing, and newer code's extract isn't ours to write over
+                    if state == extracts.WAITING and not archived:
+                        raise OSError("the extract to replace can't be opened")
+                    if state in (extracts.OLDER, extracts.DAMAGED) and not (root / "private" / KEY_FILE).is_file():
+                        rep.problems.append(f"{name}: {NO_KEY}; left in inbox/")
+                        continue
+                if existing is not None and state in (extracts.OK, extracts.WAITING) and _archived(existing, sha):
                     rep.already += 1
                     drop = True
                 else:
@@ -563,16 +649,20 @@ def run_import(root: Path, today: str | None = None) -> GarminReport:
         dest = existing or base / f"{today}-{sha[:8]}"
         dest.mkdir(parents=True, exist_ok=True)
         others = [d for d in import_dirs(base) if d != dest]
-        atomic_write_text(dest / EXTRACT, json.dumps(data, indent=1, sort_keys=True, ensure_ascii=False) + "\n")
+        atomic_write_text(dest / EXTRACT, _dump(data))
         if _order(dest) == 0:  # a folder an interrupted run left keeps its place among the imports
             atomic_write_text(dest / ORDER, f"{max((_order(d) for d in others), default=0) + 1}\n")
+        rep.skipped_folders = [s for s in rep.skipped_folders if dest.name not in s]  # readable again
         target = dest / name
         n = 1
         while target.exists():
             target = dest / f"{path.stem} ({n}){path.suffix}"
             n += 1
         try:
-            shutil.move(path, target)
+            if _archived(dest, sha):
+                path.unlink()  # only the extract was missing: the original is already there
+            else:
+                shutil.move(path, target)
         except OSError:
             rep.problems.append(f"{name}: could not be moved out of inbox/; left there for the next run")
             continue
@@ -585,21 +675,24 @@ def run_import(root: Path, today: str | None = None) -> GarminReport:
 # ---- cache ------------------------------------------------------------------------
 
 
-def load(conn: sqlite3.Connection, root: Path, ids: dict[str, int]) -> dict[str, int]:
-    """Load every profile's Garmin extracts into the cache, the newest import winning; returns row counts."""
+def load(conn: sqlite3.Connection, root: Path, ids: dict[str, int], skipped: list[str] | None = None) -> dict[str, int]:
+    """Load every profile's Garmin extracts into the cache, the newest import winning; returns row counts.
+
+    A folder whose extract is older or damaged is left out and its place added to `skipped`; one from newer code refuses."""
     acts: dict[tuple[str, str], tuple[dict, str]] = {}
     daily: dict[tuple[str, str, str], tuple[dict, str]] = {}
-    imports = root / "imports"
-    for profile_dir in sorted(p for p in imports.iterdir() if p.is_dir() and p.name != "phone") if imports.is_dir() else []:
-        dirs = import_dirs(profile_dir / SOURCE)
-        if dirs and profile_dir.name not in ids:
-            raise UserError(f"imports/ holds a Garmin export for profile {profile_dir.name}, which profiles.toml doesn't list")
-        for d in dirs:
-            data = _read_extract(d, profile_dir.name)
-            for a in data.get("activities", []):
-                acts[(profile_dir.name, a["key"])] = (a, d.name)
-            for r in data.get("daily", []):
-                daily[(profile_dir.name, r["date"], r["metric"])] = (r, d.name)
+    for profile, d in _folders(root):
+        if profile not in ids:
+            raise UserError(f"imports/ holds a Garmin export for profile {profile}, which profiles.toml doesn't list")
+        got = _read_extract(d, profile)
+        if got.state != extracts.OK:
+            if skipped is not None:
+                skipped.append(extracts.place(d, got.state, OWN_FILES))
+            continue
+        for a in got.data.get("activities", []):
+            acts[(profile, a["key"])] = (a, d.name)
+        for r in got.data.get("daily", []):
+            daily[(profile, r["date"], r["metric"])] = (r, d.name)
     for (profile, key), (a, folder) in sorted(acts.items()):
         local = datetime.fromisoformat(a["start_local"])
         conn.execute(
@@ -625,4 +718,6 @@ def summary(rep: GarminReport) -> str:
     )
     if rep.missing:
         line += " Not in the export: " + ", ".join(f"{k} ({n})" for k, n in sorted(rep.missing.items())) + "."
-    return line
+    if rep.skipped_folders and rep.new_activities:
+        line += " The new count may include activities a skipped folder also holds; they count once in the database."
+    return line + extracts.summary(rep.repaired, rep.skipped_folders)

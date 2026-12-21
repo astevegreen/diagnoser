@@ -392,13 +392,15 @@ def test_an_unlisted_type_in_an_older_extract_loads_as_other(fx):
     assert types == {"other", "running", "cycling"}
 
 
-def test_a_corrupt_extract_refuses_the_rebuild(fx):
+def test_a_corrupt_extract_is_skipped_by_the_rebuild_and_counted(fx):
     _drop(fx)
     garmin.run_import(fx.data_root, today=TODAY)
     (folder,) = garmin.import_dirs(_base(fx))
     (folder / "garmin.json").write_text("{", encoding="utf-8")
-    with pytest.raises(UserError, match="unreadable garmin.json"):
-        _cache(fx)
+    conn, counts = _cache(fx)
+    assert counts == {"garmin_activities": 0, "biometrics_daily": 0}
+    assert conn.execute("SELECT kind, place FROM skipped_data").fetchall() == [
+        ("import_folder", f"imports/pa/garmin/{folder.name} (its extract is damaged or only half synced)")]
 
 
 # ---- privacy --------------------------------------------------------------------------
