@@ -396,7 +396,7 @@ def test_a_corrupt_extract_is_skipped_by_the_rebuild_and_counted(fx):
     _drop(fx)
     garmin.run_import(fx.data_root, today=TODAY)
     (folder,) = garmin.import_dirs(_base(fx))
-    (folder / "garmin.json").write_text("{", encoding="utf-8")
+    (folder / "garmin.json").write_text('{"activities": [{"key": "ab', encoding="utf-8")
     conn, counts = _cache(fx)
     assert counts == {"garmin_activities": 0, "biometrics_daily": 0}
     assert conn.execute("SELECT kind, place FROM skipped_data").fetchall() == [

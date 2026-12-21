@@ -38,11 +38,11 @@ _TEXTS = {
         "Skipped {n} Garmin or wearable import folder(s) that can't be read, so their readings are missing here or come from an earlier import.",
         "Everything else is loaded, and nothing was deleted. If Google Drive is still syncing, wait until it has finished. "
         "Then press Import inbox & Garmin on Setup, which reads each folder's archived original again, and then Update database. "
-        "Where the original isn't in the folder, put that export or file in the inbox first.",
+        "Where the original isn't in the folder, or the extract stays empty, put that export or file in the inbox first.",
     ),
     PHONE_COPY: (
         "Found {n} second copy(ies) of an archived phone response whose contents differ from the first.",
-        "Both files are kept, and only one answer is counted. Google Drive may still be syncing, so wait until it has finished. "
+        "Both files are kept, and at most one answer is counted. Google Drive may still be syncing, so wait until it has finished. "
         "If they still differ, compare the copy with the file of the same name without the number, correct the entry on the page "
         "if the wrong answer was counted, and delete the copy you don't need. Then press Update database on Setup.",
     ),

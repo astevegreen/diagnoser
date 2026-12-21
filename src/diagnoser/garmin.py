@@ -102,6 +102,7 @@ OWN_FILES = (EXTRACT, ORDER)
 PARSER = "garmin-export-1"
 KEY_FILE = "import_key.txt"  # in private/; layout.PRIVATE_FILES lists it
 NO_KEY = f"private/{KEY_FILE} is missing, so its activities would count twice; restore it from the backup"
+OTHER_KEY = f"private/{KEY_FILE} isn't the one its activities were stored with, so they would count twice; restore it from the backup"
 MAX_MEMBER = 64 * 1024 * 1024  # bytes, uncompressed; a summary file this large isn't one
 
 _IMPORT_DIR = re.compile(r"\d{4}-\d{2}-\d{2}-[0-9a-f]{8}")
@@ -537,14 +538,14 @@ def _repair(root: Path, rep: GarminReport) -> None:
     hold as well is still one; without the key file they wouldn't, so then nothing is written."""
     for profile, folder in _folders(root):
         try:
-            state = _read_extract(folder, profile).state
+            got = _read_extract(folder, profile)
         except extracts.Newer as exc:
             rep.skipped_folders.append(str(exc))
             continue
-        if state == extracts.OK:
+        if got.state == extracts.OK:
             continue
-        where = extracts.place(folder, state, OWN_FILES)
-        if state == extracts.WAITING:
+        where = extracts.place(folder, got.state, OWN_FILES)
+        if got.state in (extracts.WAITING, extracts.EMPTY):
             rep.skipped_folders.append(where)
             continue
         try:
@@ -557,7 +558,11 @@ def _repair(root: Path, rep: GarminReport) -> None:
                 continue
             with zipfile.ZipFile(zipped) as zf:
                 data = extract(zf, GarminReport(), import_secret(root))
-            atomic_write_text(folder / EXTRACT, _dump(data))
+            old, new = _keys(got.data), _keys(data)
+            if old and new and not old & new:
+                rep.skipped_folders.append(f"{where}: {OTHER_KEY}")
+                continue
+            atomic_write_text(folder / EXTRACT, extracts.dump(data))
         except UserError as exc:  # an unusable import key
             rep.skipped_folders.append(f"{where}: {exc}")
             continue
@@ -567,20 +572,16 @@ def _repair(root: Path, rep: GarminReport) -> None:
         rep.repaired += 1
 
 
-def _dump(data: dict) -> str:
-    return json.dumps(data, indent=1, sort_keys=True, ensure_ascii=False) + "\n"
+def _keys(data: dict) -> set[str]:
+    """The activity keys an extract shows, whatever version wrote it."""
+    acts = data.get("activities")
+    return {a["key"] for a in acts if isinstance(a, dict) and isinstance(a.get("key"), str)} if isinstance(acts, list) else set()
 
 
 def _known_keys(base: Path, profile: str, skip: Path | None = None) -> set[str]:
     """Activity keys earlier imports hold (skip: a folder being redone). An older extract gives the keys it shows, so its
     activities aren't counted as new; a damaged one gives none, and the summary says the folder was skipped."""
-    out: set[str] = set()
-    for d in import_dirs(base):
-        if d == skip:
-            continue
-        acts = _read_extract(d, profile).data.get("activities")
-        out |= {a["key"] for a in acts if isinstance(a, dict) and isinstance(a.get("key"), str)} if isinstance(acts, list) else set()
-    return out
+    return {k for d in import_dirs(base) if d != skip for k in _keys(_read_extract(d, profile).data)}
 
 
 def _archived(folder: Path, sha: str) -> bool:
@@ -625,14 +626,15 @@ def run_import(root: Path, today: str | None = None) -> GarminReport:
                             raise  # only its original is missing, and newer code's extract isn't ours to write over
                     if state == extracts.WAITING and not archived:
                         raise OSError("the extract to replace can't be opened")
-                    if state in (extracts.OLDER, extracts.DAMAGED) and not (root / "private" / KEY_FILE).is_file():
-                        rep.problems.append(f"{name}: {NO_KEY}; left in inbox/")
-                        continue
                 if existing is not None and state in (extracts.OK, extracts.WAITING) and _archived(existing, sha):
                     rep.already += 1
                     drop = True
                 else:
                     drop = False
+                    if not (root / "private" / KEY_FILE).is_file() and _folders(root):
+                        # a new key here would also be used to repair older folders, and their activities would count twice
+                        rep.problems.append(f"{name}: {NO_KEY}; left in inbox/")
+                        continue
                     known = _known_keys(base, profile, skip=existing)
                     data = extract(zf, rep, import_secret(root))
         except zipfile.BadZipFile:
@@ -649,7 +651,7 @@ def run_import(root: Path, today: str | None = None) -> GarminReport:
         dest = existing or base / f"{today}-{sha[:8]}"
         dest.mkdir(parents=True, exist_ok=True)
         others = [d for d in import_dirs(base) if d != dest]
-        atomic_write_text(dest / EXTRACT, _dump(data))
+        atomic_write_text(dest / EXTRACT, extracts.dump(data))
         if _order(dest) == 0:  # a folder an interrupted run left keeps its place among the imports
             atomic_write_text(dest / ORDER, f"{max((_order(d) for d in others), default=0) + 1}\n")
         rep.skipped_folders = [s for s in rep.skipped_folders if dest.name not in s]  # readable again

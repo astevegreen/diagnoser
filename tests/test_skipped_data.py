@@ -6,23 +6,25 @@ import shutil
 import sqlite3
 from datetime import timedelta, timezone
 from html import unescape
+from pathlib import Path
 
 import pytest
 from conftest import confirm_settings
 from fastapi.testclient import TestClient
 from test_wearables import _confirm, _fit_csv
 
-from diagnoser import brief, dates, differential_record, evidence, events, garmin, issue_timeline, issues, phone, skipped, wearables
+from diagnoser import brief, dates, differential_record, evidence, events, extracts, garmin, issue_timeline, issues, phone, skipped, wearables
 from diagnoser.doctor import run_doctor
 from diagnoser.errors import UserError
 from diagnoser.fixtures import EMAIL, GARMIN_ACTIVITIES, garmin_activity, garmin_export
-from diagnoser.layout import check_layout
+from diagnoser.layout import check_layout, phone_copies
 from diagnoser.rebuild import dump_hash, run_rebuild
 from diagnoser.serve.app import ServeState, create_app
 
 PORT = 8781
 ORIGIN = f"http://127.0.0.1:{PORT}"
 POST = {"Origin": ORIGIN}
+BROKEN = '{"activities": [{"key": "ab'  # an extract from before the version came first, cut short
 CUT = b'{"id": "ev-cut", "kind": "note", "text": "half a wobble'
 
 
@@ -163,7 +165,7 @@ def test_a_mix_of_good_older_and_damaged_folders_rebuilds_warns_and_is_repaired(
     before, days = _activities(fx), _sql(fx, daily)
     assert len(before) == 8
     _set(older / "garmin.json", version=0)
-    (damaged / "garmin.json").write_text('{"activities": [', encoding="utf-8")
+    (damaged / "garmin.json").write_text(BROKEN, encoding="utf-8")
 
     counts, _ = run_rebuild(fx.ctx, fx.cfg)
     assert counts["import_folders_skipped"] == 2
@@ -184,7 +186,7 @@ def test_a_new_import_beside_skipped_folders_counts_no_activity_twice(fx, tmp_pa
     for folder in (older, damaged):
         next(folder.glob("*.zip")).unlink()  # no original: they stay skipped
     _set(older / "garmin.json", version=0)
-    (damaged / "garmin.json").write_text("{", encoding="utf-8")
+    (damaged / "garmin.json").write_text(BROKEN, encoding="utf-8")
     acts = [GARMIN_ACTIVITIES[0], garmin_activity(9001, "running", "2024-06-01 08:00:00"), garmin_activity(9003, "running", "2024-06-03 08:00:00")]
     garmin_export(fx.data_root / "inbox" / "g9.zip", activities=acts)
     rep = garmin.run_import(fx.data_root, today="2026-11-20")
@@ -200,7 +202,7 @@ def test_putting_the_export_in_the_inbox_again_restores_a_folder_that_lost_its_o
     _good, _older, damaged = _garmin_folders(fx, tmp_path)
     order = (damaged / "import_order").read_text(encoding="utf-8")
     next(damaged.glob("*.zip")).unlink()
-    (damaged / "garmin.json").write_text("{", encoding="utf-8")
+    (damaged / "garmin.json").write_text(BROKEN, encoding="utf-8")
     shutil.copyfile(tmp_path / "g2.zip", fx.data_root / "inbox" / "again.zip")
     rep = garmin.run_import(fx.data_root, today="2026-11-20")
     assert (rep.imported, rep.new_activities, rep.skipped_folders) == (1, 1, [])
@@ -211,13 +213,13 @@ def test_putting_the_export_in_the_inbox_again_restores_a_folder_that_lost_its_o
 
 def test_without_the_key_file_nothing_is_written_again(fx, tmp_path):
     _good, _older, damaged = _garmin_folders(fx, tmp_path)
-    (damaged / "garmin.json").write_text("{", encoding="utf-8")
+    (damaged / "garmin.json").write_text(BROKEN, encoding="utf-8")
     key = fx.data_root / "private" / garmin.KEY_FILE
     key.unlink()
     shutil.copyfile(tmp_path / "g2.zip", fx.data_root / "inbox" / "again.zip")
     rep = garmin.run_import(fx.data_root, today="2026-11-20")
     assert rep.repaired == rep.imported == 0 and "import_key.txt is missing" in rep.skipped_folders[0]
-    assert (damaged / "garmin.json").read_text(encoding="utf-8") == "{" and not key.exists()
+    assert (damaged / "garmin.json").read_text(encoding="utf-8") == BROKEN and not key.exists()
     assert (fx.data_root / "inbox" / "again.zip").is_file()
 
 
@@ -242,6 +244,111 @@ def test_an_extract_that_parses_but_misses_what_the_load_reads_is_skipped(fx, tm
     assert counts["import_folders_skipped"] == 1 and len(_activities(fx)) == 3
 
 
+@pytest.mark.parametrize("folders", ["older", "damaged"])
+def test_a_lost_key_file_never_spreads_a_new_key(fx, tmp_path, folders):
+    """A second export in the inbox must not make a new key that the next run repairs the old folders with."""
+    _good, older, damaged = _garmin_folders(fx, tmp_path)
+    _set(older / "garmin.json", version=0) if folders == "older" else (damaged / "garmin.json").write_text(BROKEN, encoding="utf-8")
+    key = fx.data_root / "private" / garmin.KEY_FILE
+    held = key.read_bytes()
+    key.unlink()
+    garmin_export(fx.data_root / "inbox" / "new.zip", activities=[garmin_activity(9009, "running", "2024-07-01 08:00:00")])
+    for _ in range(2):
+        rep = garmin.run_import(fx.data_root)
+        assert (rep.imported, rep.repaired, key.exists()) == (0, 0, False) and "import_key.txt is missing" in rep.problems[0]
+    key.write_bytes(held)
+    rep = garmin.run_import(fx.data_root)
+    assert (rep.imported, rep.repaired) == (1, 1)
+    run_rebuild(fx.ctx, fx.cfg)
+    assert len(_activities(fx)) == 9
+
+
+def test_an_older_extract_stored_with_another_key_is_not_written_over(fx, tmp_path):
+    _good, older, _damaged = _garmin_folders(fx, tmp_path)
+    _set(older / "garmin.json", version=0)
+    held = (older / "garmin.json").read_bytes()
+    (fx.data_root / "private" / garmin.KEY_FILE).write_text("ab" * 32 + "\n", encoding="utf-8")
+    rep = garmin.run_import(fx.data_root)
+    assert rep.repaired == 0 and "isn't the one" in rep.skipped_folders[0] and (older / "garmin.json").read_bytes() == held
+
+
+def _one_import(fx, tmp_path, module):
+    """One import folder of this importer, its extract, and a way to put its original in the inbox again."""
+    if module is garmin:
+        shutil.copyfile(garmin_export(tmp_path / "one.zip"), fx.data_root / "inbox" / "one.zip")
+        source, inbox = "garmin", fx.data_root / "inbox" / "one.zip"
+    else:
+        _confirm(fx)
+        source, inbox = "fit", _wearable(fx)
+    kept = inbox.read_bytes()
+    assert module.run_import(fx.data_root).imported == 1
+    (folder,) = module.import_dirs(fx.data_root / "imports" / "pa" / source)
+    return folder, folder / module.EXTRACT, inbox, kept
+
+
+@pytest.mark.parametrize("module", [garmin, wearables])
+def test_a_newer_extract_cut_in_the_middle_still_refuses(fx, tmp_path, module):
+    _folder, path, *_ = _one_import(fx, tmp_path, module)
+    text = extracts.dump(json.loads(path.read_text(encoding="utf-8")) | {"version": 2})
+    path.write_text(text[: len(text) * 2 // 3], encoding="utf-8")
+    held = path.read_bytes()
+    rep = module.run_import(fx.data_root)
+    assert rep.repaired == 0 and "update this machine" in rep.skipped_folders[0] and path.read_bytes() == held
+    with pytest.raises(UserError, match="update this machine"):
+        run_rebuild(fx.ctx, fx.cfg)
+
+
+@pytest.mark.parametrize("module", [garmin, wearables])
+def test_an_empty_extract_waits_until_its_original_is_imported_again(fx, tmp_path, module):
+    folder, path, inbox, kept = _one_import(fx, tmp_path, module)
+    path.write_bytes(b"")
+    rep = module.run_import(fx.data_root)
+    assert rep.repaired == 0 and "its extract is empty" in rep.skipped_folders[0] and path.read_bytes() == b""
+    assert run_rebuild(fx.ctx, fx.cfg)[0]["import_folders_skipped"] == 1
+    inbox.write_bytes(kept)
+    rep = module.run_import(fx.data_root)
+    assert (rep.imported, rep.skipped_folders, inbox.exists()) == (1, [], False)
+    assert run_rebuild(fx.ctx, fx.cfg)[0]["import_folders_skipped"] == 0 and len(list(folder.iterdir())) == 3
+
+
+@pytest.mark.parametrize("module", [garmin, wearables])
+def test_an_extract_that_cant_be_opened_is_skipped_and_never_written(fx, tmp_path, module, monkeypatch):
+    folder, path, inbox, kept = _one_import(fx, tmp_path, module)
+    held = path.read_bytes()
+    next(f for f in folder.iterdir() if f.suffix == inbox.suffix).unlink()  # so the inbox file isn't an archived one
+    inbox.write_bytes(kept)
+    real = Path.read_bytes
+
+    def locked(self):
+        if self == path:
+            raise PermissionError("held by Drive")
+        return real(self)
+
+    monkeypatch.setattr(Path, "read_bytes", locked)
+    assert run_rebuild(fx.ctx, fx.cfg)[0]["import_folders_skipped"] == 1
+    assert "can't be opened right now" in skipped.notices(fx.ctx.cache_db)[0].places[0]
+    rep = module.run_import(fx.data_root)
+    assert (rep.imported, rep.repaired, inbox.exists(), len(rep.skipped_folders)) == (0, 0, True, 1)
+    monkeypatch.undo()
+    assert path.read_bytes() == held
+
+
+def test_a_repair_prints_no_column_name_when_the_mapping_is_broken(fx, tmp_path):
+    _folder, path, *_ = _one_import(fx, tmp_path, wearables)
+    path.write_text(BROKEN, encoding="utf-8")
+    mapping = fx.data_root / "mappings" / "sources" / "pa" / "fit.toml"
+    mapping.write_text(mapping.read_text(encoding="utf-8").replace("unit =", "unti ="), encoding="utf-8")
+    text = wearables.summary(wearables.run_import(fx.data_root))
+    assert "its mapping can't be used" in text and "Average weight" not in text
+
+
+def test_an_older_wearable_extract_is_not_read_again_by_another_table(fx, tmp_path):
+    _folder, path, *_ = _one_import(fx, tmp_path, wearables)
+    _set(path, version=0, table="another")
+    rep = wearables.run_import(fx.data_root)
+    assert rep.repaired == 0 and "not exactly one mapping fits" in rep.skipped_folders[0]
+
+
 def _wearable(fx, name="day.csv", day="2026-11-02", weight="80"):
     path = fx.data_root / "inbox" / name
     path.write_text(_fit_csv(f"{day},1,0,0,0,0,{weight},100"), encoding="utf-8")
@@ -260,7 +367,7 @@ def test_wearable_folders_are_skipped_reported_and_read_again(fx, run):
         assert wearables.run_import(fx.data_root, today=f"2026-12-0{i + 1}").imported == 1
     _good, older, damaged = wearables.import_dirs(fx.data_root / "imports" / "pa" / "fit")
     _set(older / "daily.json", version=0)
-    (damaged / "daily.json").write_bytes(b"\xff\x00")
+    (damaged / "daily.json").write_bytes(b'{"mapping_hash": "\xff\xfe\x01')
     code, out, err = run(fx.ctx, "rebuild")
     assert code == 0, err
     assert "Skipped 2 Garmin or wearable import folder(s)" in out and older.name in out and damaged.name in out
@@ -277,7 +384,7 @@ def test_a_wearable_folder_two_mappings_fit_waits_for_the_file_and_its_pick(fx):
     kept = src.read_bytes()
     wearables.run_import(fx.data_root, today="2026-12-01")
     (folder,) = wearables.import_dirs(fx.data_root / "imports" / "pa" / "fit")
-    (folder / "daily.json").write_text("{", encoding="utf-8")
+    (folder / "daily.json").write_text(BROKEN, encoding="utf-8")
     mapping = fx.data_root / "mappings" / "sources" / "pa" / "fit.toml"
     held = mapping.read_text(encoding="utf-8")
     mapping.unlink()  # no mapping fits the archived file now
@@ -359,7 +466,8 @@ def test_an_inbox_copy_that_differs_from_the_archived_one_is_reported(fx):
     folder = _archive(fx, **{f"{RID}.json": _answer(5)})
     (fx.data_root / "inbox" / "phone" / f"{RID} (1).json").write_text(_answer(8), encoding="utf-8")
     rep = phone.run_import(fx.data_root, "desktop")
-    assert rep.already == 1 and len(rep.copies_differ) == 1 and (folder / f"{RID}-1.json").is_file()
+    assert rep.already == 1 and len(rep.copies_differ) == 1 and (folder / f"{RID} (1).json").is_file()
+    assert phone_copies(fx.data_root)[1] == [f"imports/phone/2026-11/{RID} (1).json"]  # rebuild and doctor keep saying so
 
 
 def test_other_names_in_the_archive_are_still_refused(fx):

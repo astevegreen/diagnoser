@@ -17,14 +17,18 @@ from diagnoser import versioning
 from diagnoser.errors import UserError
 from diagnoser.layout import is_junk
 
-OK, OLDER, DAMAGED, WAITING = "ok", "older", "damaged", "waiting"
+OK, OLDER, DAMAGED, EMPTY, WAITING = "ok", "older", "damaged", "empty", "waiting"
 WHY = {
     OLDER: "written by an older version of Diagnoser",
     DAMAGED: "its extract is damaged or only half synced",
+    EMPTY: "its extract is empty",
     WAITING: "its extract can't be opened right now",
 }
 NO_ORIGINAL = "the original file isn't in the folder"
 _VERSION = re.compile(r'"version":\s*(\d+)')
+
+
+SHOWS_VERSION = 20  # bytes: more than `{ "version": N,` takes
 
 
 class Newer(UserError):
@@ -48,7 +52,9 @@ def read(path: Path, current: int, sound: Callable[[dict], bool], what: str) -> 
     except ValueError:  # not UTF-8 or not JSON: a version it still shows says whether newer code wrote it
         seen = [int(v) for v in _VERSION.findall(raw.decode("utf-8", "replace"))]
         _refuse_newer(max(seen, default=None), current, what)
-        return Extract(DAMAGED, {})
+        # `dump` puts the version first, so what is left of a newer extract shows it. Too little left to show one may be
+        # newer code's file still syncing: that is not written over unless the owner imports the original again.
+        return Extract(DAMAGED if seen or len(raw.strip(b"\x00 \r\n\t")) >= SHOWS_VERSION else EMPTY, {})
     if not isinstance(data, dict):
         return Extract(DAMAGED, {})
     found = data.get("version")
@@ -63,6 +69,12 @@ def read(path: Path, current: int, sound: Callable[[dict], bool], what: str) -> 
 def _refuse_newer(found, current: int, what: str) -> None:
     if found is not None and found > current:
         raise Newer(versioning.extract_version_message(what, int(found), current))
+
+
+def dump(data: dict) -> str:
+    """An extract as its file holds it: the version first, so a file cut short still says which code wrote it."""
+    rest = json.loads(json.dumps({k: v for k, v in data.items() if k != "version"}, sort_keys=True))
+    return json.dumps({"version": data["version"], **rest}, indent=1, ensure_ascii=False) + "\n"
 
 
 def number(v) -> bool:

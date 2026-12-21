@@ -73,7 +73,7 @@ month it was submitted); an identical archived copy just drops the inbox file.
 When both machines archive one response, Drive leaves a conflict copy in the
 archive too (`<id> (1).json`): the next import removes it when its bytes are the
 same, and otherwise keeps and reports it, as `rebuild`, `doctor` and the page do.
-Archive and quarantine names are always valid response IDs, so the data root
+Archive and quarantine names are always valid response IDs, or such a copy's name, so the data root
 stays valid. Events are written before the move, so an interrupted import is
 finished by the next run without a duplicate.
 
@@ -418,30 +418,31 @@ def _sha(path: Path) -> str:
 
 def _archive(src: Path, dest_dir: Path, stem: str) -> bool:
     """Move src into dest_dir as <stem>.json (stem is a valid response ID); drop it if an identical copy is
-    there, number it if a different one is (then True). The name always passes the layout check, whatever src was called."""
+    there, and number it as Drive numbers a conflict copy if a different one is (then True), so `phone_copies` keeps
+    reporting it. The name always passes the layout check, whatever src was called."""
     dest_dir.mkdir(parents=True, exist_ok=True)
-    stem = stem[:120]  # room for "-<n>" within RESPONSE_ID's 128 characters
     dest = dest_dir / f"{stem}.json"
     n = 1
     while dest.exists():
         if _sha(dest) == _sha(src):
             src.unlink()  # an identical copy is already archived: nothing is lost
             return False
-        dest = dest_dir / f"{stem}-{n}.json"
+        dest = dest_dir / f"{stem} ({n}).json"
         n += 1
     shutil.move(src, dest)
     return n > 1
 
 
-def _put(rep: PhoneReport, path: Path, dest_dir: Path, stem: str | None, label: str, raw=None) -> bool:
+def _put(rep: PhoneReport, path: Path, dest_dir: Path, stem: str | None, label: str, raw=None) -> None:
     """Archive one response file (stem None: its quarantine stem, from `raw`); a failed move or unlink is a
     problem for the log and the file stays in inbox/phone/, the run goes on, as in the other importers.
-    True when a different file of the same name was already archived, so this one was kept beside it."""
+    One kept beside a different file of the same name is reported."""
     try:
-        return _archive(path, dest_dir, stem if stem is not None else _quarantine_stem(path, raw))
+        stem = stem if stem is not None else _quarantine_stem(path, raw)
+        if _archive(path, dest_dir, stem):
+            rep.copies_differ.append(f"{stem} in inbox/phone/, now kept beside the first in imports/phone/{dest_dir.name}/")
     except OSError:
         rep.problems.append(f"{label}: could not be moved out of inbox/phone/; left there for the next run")
-        return False
 
 
 def _quarantine_stem(path: Path, resp: dict | None) -> str:
@@ -519,8 +520,7 @@ def run_import(root: Path, machine: str) -> PhoneReport:
         rid, month = resp["response_id"], resp["submitted_at"][:7]
         if rid in seen:  # includes Drive's conflict copies, such as "<id> (1).json"
             rep.already += 1
-            if _put(rep, path, root / "imports" / "phone" / month, rid, rid):
-                rep.copies_differ.append(f"{rid} in inbox/phone/, now kept beside the first in imports/phone/{month}/")
+            _put(rep, path, root / "imports" / "phone" / month, rid, rid)
             continue
         if resp["profile"] not in allowed.get(resp["email"].strip().casefold(), set()):
             rep.quarantined += 1
@@ -602,5 +602,5 @@ def summary(rep: PhoneReport) -> str:
     if rep.folded:
         line += f" Removed {rep.folded} identical copy(ies) Google Drive had made in the archive."
     if rep.copies_differ:
-        line += f" {len(rep.copies_differ)} second copy(ies) of a response differ from the first; both are kept and only one is counted."
+        line += f" {len(rep.copies_differ)} second copy(ies) of a response differ from the first; both are kept and at most one is counted."
     return line

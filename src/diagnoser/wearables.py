@@ -273,7 +273,7 @@ def assign(root: Path, sha: str, choice: str) -> str:
 
 def _dump(table: SourceTable, rows: list[dict]) -> str:
     extract = {"version": EXTRACT_VERSION, "source": table.source, "table": table.name, "mapping_hash": table.mapping_hash, "rows": rows}
-    return json.dumps(extract, indent=1, sort_keys=True, ensure_ascii=False) + "\n"
+    return extracts.dump(extract)
 
 
 def _repair(root: Path, rep: WearableReport) -> None:
@@ -289,7 +289,7 @@ def _repair(root: Path, rep: WearableReport) -> None:
         if got.state == extracts.OK:
             continue
         where = extracts.place(folder, got.state, OWN_FILES)
-        if got.state == extracts.WAITING:
+        if got.state in (extracts.WAITING, extracts.EMPTY):
             rep.skipped_folders.append(where)
             continue
         try:
@@ -298,14 +298,14 @@ def _repair(root: Path, rep: WearableReport) -> None:
                 rep.skipped_folders.append(f"{where}: no whole original there; put the file in inbox/ again")
                 continue
             hits = [t for t in daily_tables(root) if (t.profile, t.source) == (profile, source) and matches_file(original, t)]
-            if len(hits) > 1:
+            if len(hits) > 1 or got.data.get("table"):
                 hits = [t for t in hits if t.name == got.data.get("table")]  # an older extract still names its table
             if len(hits) != 1:
                 rep.skipped_folders.append(f"{where}: not exactly one mapping fits its original; check the Source map page, or put the file in inbox/ again")
                 continue
             atomic_write_text(folder / EXTRACT, _dump(hits[0], parse_file(original, hits[0])))
-        except UserError as exc:
-            rep.skipped_folders.append(f"{where}: {exc}")
+        except UserError:  # its text can hold a column name, and this line is printed
+            rep.skipped_folders.append(f"{where}: its mapping can't be used or can't read the original; check the Source map page")
             continue
         except OSError:
             rep.skipped_folders.append(f"{where}: its original couldn't be read; try again later")
