@@ -66,8 +66,8 @@ cell the owner's word for the verdict (`SET_FLAG_WORDS`), or "can't judge (missi
 range stands, the row is marked †. The labs heading always says which range it used (`ranges_line`). The marker words
 are the owner's (medical; supplied 21 Dec 2026): were any missing, the set view would be neither offered nor taken
 (`check_view`). Only the set view reads the set-range tables, and a set-view brief is refused while the cache lacks a
-set-range decision or a changed birth date or sex (`set_ranges.stale`); the printed one never waits for either. Which results the set view lists (`SET_VIEW_LISTS`) and whether the lab's flag shows beside a
-verdict (`SET_VIEW_LAB_FLAG`) are the owner's too, and set to their plainest defaults until the owner says. The
+set-range decision or a changed birth date or sex (`set_ranges.stale`); the printed one never waits for either.
+Which results the set view lists (`SET_VIEW_LISTS`) and whether the lab's flag shows beside a verdict (`SET_VIEW_LAB_FLAG`) are the owner's too, and set to their plainest defaults until the owner says. The
 stored verdicts are for the owner's page and PDF: `brief show`, the agents' side, gets the set view with the verdicts of
 `set_ranges.for_agents` instead (`agents=True`), and `render` saves that version beside the owner's in `brief.json`.
 
@@ -1042,7 +1042,8 @@ def current(root: Path, cache_db: Path, profile: str, today: str | None = None, 
 
     Refuses while the cache lacks an entry `evidence.WATCHED` covers, so a medication changed a minute ago is never
     missing from a printed brief. The set-range decisions among them count in the set view only, where
-    `set_ranges.stale` watches them: the printed view shows nothing they change. Open reconciliation rows are counted from the cache plus answered events.
+    `set_ranges.stale` watches them: the printed view shows nothing they change.
+    Open reconciliation rows are counted from the cache plus answered events.
     In the set `view` it refuses first while the cache lacks a set-range decision (`set_ranges.stale`), unless
     `stale_ok` (the preview, which shows a banner instead and is told so by `range_stale`). `agents`: see `assemble`."""
     from diagnoser import brief_agent, evidence, followups, reconcile, set_ranges
