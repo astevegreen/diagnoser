@@ -58,7 +58,7 @@ from fastapi import FastAPI, Request
 from fastapi.responses import HTMLResponse, PlainTextResponse, RedirectResponse, Response
 from jinja2 import Environment, FileSystemLoader, select_autoescape
 
-from diagnoser import docname, gates, markdown_view, verifylock
+from diagnoser import docname, gates, markdown_view, skipped, verifylock
 from diagnoser.config import ConfigError, Context, MachineConfig
 from diagnoser.dates import is_iso_day, local_day
 from diagnoser.errors import GateRefused, UserError, log_exception
@@ -489,6 +489,7 @@ def build_nav_context(
         "nav_groups": nav_groups,
         "theme": _theme(request),
         "version_notice": _version_notice(state),
+        "skipped": skipped.notices(state.ctx.cache_db),
     }
 
 

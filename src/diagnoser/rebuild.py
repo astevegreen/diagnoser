@@ -17,11 +17,11 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from diagnoser import (biometrics, differentials, events, followups, garmin, genome, genome_reports, issues, normalize, reconcile, regimen,
-                       regimen_propose, rowdrop, rowkey, rxnorm, set_ranges, untraced, wearables)
+                       regimen_propose, rowdrop, rowkey, rxnorm, set_ranges, skipped, untraced, wearables)
 from diagnoser.config import Context, MachineConfig
 from diagnoser.errors import UserError
 from diagnoser.inventory import Inventory, profile_of, root_owners
-from diagnoser.layout import check_layout, cleanup_our_tmp, iter_files
+from diagnoser.layout import check_layout, cleanup_our_tmp, iter_files, phone_copies
 from diagnoser.paths import tmp_name
 from diagnoser.records import RECORD_COLUMNS, check_document, load_records
 from diagnoser.records import SCHEMA as RECORDS_SCHEMA
@@ -144,30 +144,13 @@ def _read_events_file(item: tuple[str, Path]) -> tuple[str, list[tuple[int, dict
     return rel, out, cut
 
 
-GLUED_NOTE = "keep the event at the end of the line; delete only the part before it"
-
-
 def _event_files(root: Path) -> list[tuple[str, Path]]:
     return [(rel, p) for rel, p in iter_files(root / "events") if rel.endswith(".jsonl") and rel.count("/") == 2]
 
 
-def interrupted_lines(root: Path) -> list[str]:
-    """Where rebuild skipped a write cut short: `events/<profile>/<month>/<file> line N`, relative to the data root.
-    A line that also holds an event glued on by an older append says to keep that event. Read again on demand,
-    since `build`'s counts are numbers."""
-    found = []
-    for rel, path in sorted(_event_files(root)):
-        try:
-            _rel, _out, cut = _read_events_file((rel, path))
-        except (UserError, OSError):
-            continue  # rebuild itself reports these
-        found += [f"events/{rel} line {seq}" + (f" ({GLUED_NOTE})" if kept else "") for seq, kept in cut]
-    return found
-
-
 def build(conn: sqlite3.Connection, root: Path) -> dict[str, int]:
     conn.executescript(SCHEMA + RECORDS_SCHEMA + genome.SCHEMA + genome_reports.SCHEMA + garmin.SCHEMA + biometrics.SCHEMA + regimen.SCHEMA + issues.SCHEMA + differentials.SCHEMA + rowkey.SCHEMA
-                       + set_ranges.SCHEMA)
+                       + set_ranges.SCHEMA + skipped.SCHEMA)
     conn.execute("INSERT INTO meta VALUES ('schema_version', ?)", (SCHEMA_VERSION,))
 
     profiles_path = root / "private" / "profiles.toml"
@@ -219,7 +202,7 @@ def build(conn: sqlite3.Connection, root: Path) -> dict[str, int]:
         f"INSERT INTO documents (doc_id, profile_id, {', '.join(DOC_COLUMNS)}) VALUES ({', '.join('?' * (len(DOC_COLUMNS) + 2))})",
         doc_rows,
     )
-    n_events, n_cut, n_twice = _load_events(conn, root, ids)  # first: the rows dropped on the page are events
+    n_events, cut, n_twice = _load_events(conn, root, ids)  # first: the rows dropped on the page are events
     drops = rowdrop.from_cache(conn, records)
     n_records = dict.fromkeys(RECORD_COLUMNS, 0)
     for doc_id in sorted(records):
@@ -230,8 +213,11 @@ def build(conn: sqlite3.Connection, root: Path) -> dict[str, int]:
     rowkey.store(conn, records, {doc_id: drops.get((ids.get(docs[doc_id]["profile"]), doc_id), {}) for doc_id in records})
     n_records |= genome.load(conn, root, ids)
     n_records |= genome_reports.load(conn, root, ids)
-    n_records |= garmin.load(conn, root, ids)
-    n_records |= wearables.load(conn, root, ids)
+    folders: list[str] = []  # the import folders left out, and why
+    n_records |= garmin.load(conn, root, ids, folders)
+    n_records |= wearables.load(conn, root, ids, folders)
+    copies = phone_copies(root)[1]
+    skipped.store(conn, [(skipped.EVENT_LINE, p) for p in cut] + [(skipped.IMPORT_FOLDER, p) for p in folders] + [(skipped.PHONE_COPY, p) for p in copies])
     picks = biometrics.apply(conn)  # after the log, which holds the owner's picks
     labs = normalize.apply(conn, root)
     ranges = set_ranges.apply(conn, births)  # after the standard values and the de-dup, which it judges
@@ -244,19 +230,20 @@ def build(conn: sqlite3.Connection, root: Path) -> dict[str, int]:
     runs = differentials.apply(conn, root, ids)  # the run files, then the page's rulings on them
     lost = {"decisions_untraced": untraced.count(conn, records, drops)}
     conn.commit()
-    return {"profiles": len(ids), "documents": len(docs), "events": n_events, "events_interrupted": n_cut, "phone_answers_twice": n_twice, **lost, **n_records, **labs, **closed, **meds, **refs, **queue,
+    return {"profiles": len(ids), "documents": len(docs), "events": n_events, "events_interrupted": len(cut), "import_folders_skipped": len(folders), "phone_copies_differ": len(copies),
+            "phone_answers_twice": n_twice, **lost, **n_records, **labs, **closed, **meds, **refs, **queue,
             **tracked, **runs, **picks, **ranges}
 
 
-def _load_events(conn: sqlite3.Connection, root: Path, ids: dict[str, int]) -> tuple[int, int, int]:
-    """(events loaded, lines skipped as interrupted writes, second copies of a phone answer left out).
+def _load_events(conn: sqlite3.Connection, root: Path, ids: dict[str, int]) -> tuple[int, list[str], int]:
+    """(events loaded, where a line was skipped as cut short: `events/<profile>/<month>/<file> line N`, second copies of a phone answer left out).
 
     A phone answer that both machines imported is loaded once, the copy the page keeps too (`events.once_per_answer`)."""
     keyed = []
-    n_cut = 0
+    places: list[str] = []
     with ThreadPoolExecutor(max_workers=8) as pool:
         for rel, parsed, cut in pool.map(_read_events_file, _event_files(root)):
-            n_cut += len(cut)
+            places += [f"events/{rel} line {seq}" + (f" ({skipped.GLUED_NOTE})" if kept else "") for seq, kept in cut]
             profile, _month, name = rel.split("/")
             if ids.get(profile) is None:
                 continue
@@ -270,7 +257,7 @@ def _load_events(conn: sqlite3.Connection, root: Path, ids: dict[str, int]) -> t
             "INSERT INTO events (profile_id, machine, day, seq, event_id, ts, kind, payload) VALUES (?,?,?,?,?,?,?,?)",
             rows,
         )
-    return len(rows), n_cut, n_twice
+    return len(rows), sorted(places), n_twice
 
 
 def run_rebuild(ctx: Context, cfg: MachineConfig) -> tuple[dict[str, int], int]:

@@ -37,7 +37,7 @@ from datetime import date
 from pathlib import Path
 
 from diagnoser import biometrics
-from diagnoser import versioning
+from diagnoser import extracts
 from diagnoser.errors import UserError
 from diagnoser.layout import PROFILE, SLUG, is_junk
 from diagnoser.paths import atomic_write_text, nfc
@@ -61,6 +61,7 @@ from diagnoser.sources import (
 EXTRACT = "daily.json"
 ORDER = "import_order"
 EXTRACT_VERSION = 1
+OWN_FILES = (EXTRACT, ORDER)
 ASSIGNMENTS = "wearable_assignments.json"
 _SHA = re.compile(r"[0-9a-f]{64}")
 _IMPORT_DIR = re.compile(r"\d{4}-\d{2}-\d{2}-[0-9a-f]{8}")
@@ -86,6 +87,8 @@ class WearableReport:
     ambiguous: int = 0
     refused: int = 0
     problems: list[str] = field(default_factory=list)  # inbox names and reasons, for the log only
+    repaired: int = 0  # import folders whose extract was written again from the archived original
+    skipped_folders: list[str] = field(default_factory=list)  # import folders this run couldn't read, and why
 
 
 def _aggregate(values: list[float], how: str) -> float:
@@ -268,10 +271,55 @@ def assign(root: Path, sha: str, choice: str) -> str:
     return "assigned" if choice else "cleared"
 
 
+def _dump(table: SourceTable, rows: list[dict]) -> str:
+    extract = {"version": EXTRACT_VERSION, "source": table.source, "table": table.name, "mapping_hash": table.mapping_hash, "rows": rows}
+    return extracts.dump(extract)
+
+
+def _repair(root: Path, rep: WearableReport) -> None:
+    """Write each unreadable extract again from the file archived beside it, by the mapping that fits it now; what can't be
+    is reported and left as it is. The folder keeps its place among the imports."""
+    for profile, folder in _folders(root):
+        source = folder.parent.name
+        try:
+            got = _read_extract(folder, profile, source)
+        except extracts.Newer as exc:
+            rep.skipped_folders.append(str(exc))
+            continue
+        if got.state == extracts.OK:
+            continue
+        where = extracts.place(folder, got.state, OWN_FILES)
+        if got.state in (extracts.WAITING, extracts.EMPTY):
+            rep.skipped_folders.append(where)
+            continue
+        try:
+            original = extracts.original_of(folder, OWN_FILES, _sha256)
+            if original is None:
+                rep.skipped_folders.append(f"{where}: no whole original there; put the file in inbox/ again")
+                continue
+            hits = [t for t in daily_tables(root) if (t.profile, t.source) == (profile, source) and matches_file(original, t)]
+            if len(hits) > 1 or got.data.get("table"):
+                hits = [t for t in hits if t.name == got.data.get("table")]  # an older extract still names its table
+            if len(hits) != 1:
+                rep.skipped_folders.append(f"{where}: not exactly one mapping fits its original; check the Source map page, or put the file in inbox/ again")
+                continue
+            atomic_write_text(folder / EXTRACT, _dump(hits[0], parse_file(original, hits[0])))
+        except UserError:  # its text can hold a column name, and this line is printed
+            rep.skipped_folders.append(f"{where}: its mapping can't be used or can't read the original; check the Source map page")
+            continue
+        except OSError:
+            rep.skipped_folders.append(f"{where}: its original couldn't be read; try again later")
+            continue
+        rep.repaired += 1
+
+
 def run_import(root: Path, today: str | None = None) -> WearableReport:
-    """Import every CSV/TSV in inbox/ that matches exactly one wide or long table."""
+    """Import every CSV/TSV in inbox/ that matches exactly one wide or long table.
+
+    First, earlier imports whose extract can't be read are written again from their archived originals (`_repair`)."""
     today = today or date.today().isoformat()
     rep = WearableReport()
+    _repair(root, rep)
     files = inbox_files(root)
     if not files:
         return rep
@@ -311,7 +359,20 @@ def run_import(root: Path, today: str | None = None) -> WearableReport:
         table = hits[0]
         base = root / "imports" / table.profile / table.source
         existing = next((d for d in sorted(base.glob(f"*-{sha[:8]}")) if d.is_dir()), None) if base.is_dir() else None
-        if existing is not None and _archived(existing, sha):
+        state = extracts.OK  # of the folder this same file already has
+        archived = existing is not None and _archived(existing, sha)
+        if existing is not None and (existing / EXTRACT).is_file():
+            try:
+                state = _read_extract(existing, table.profile, table.source).state
+            except extracts.Newer as exc:
+                if not archived:  # only its original is missing, and newer code's extract isn't ours to write over
+                    rep.refused += 1
+                    rep.problems.append(f"{name}: {exc}; left in inbox/")
+                    continue
+            if state == extracts.WAITING and not archived:
+                rep.problems.append(f"{name}: its import folder isn't readable yet; left in inbox/ for the next run")
+                continue
+        if archived and state in (extracts.OK, extracts.WAITING):
             rep.already += 1
             try:
                 path.unlink()  # an identical copy is already archived: nothing is lost
@@ -332,16 +393,19 @@ def run_import(root: Path, today: str | None = None) -> WearableReport:
         dest = existing or base / f"{today}-{sha[:8]}"
         dest.mkdir(parents=True, exist_ok=True)
         others = [d for d in import_dirs(base) if d != dest]
-        extract = {"version": EXTRACT_VERSION, "source": table.source, "table": table.name, "mapping_hash": table.mapping_hash, "rows": rows}
-        atomic_write_text(dest / EXTRACT, json.dumps(extract, indent=1, sort_keys=True, ensure_ascii=False) + "\n")
+        atomic_write_text(dest / EXTRACT, _dump(table, rows))
         if _order(dest) == 0:  # a folder an interrupted run left keeps its place among the imports
             atomic_write_text(dest / ORDER, f"{max((_order(d) for d in others), default=0) + 1}\n")
+        rep.skipped_folders = [s for s in rep.skipped_folders if f"/{table.source}/{dest.name} " not in s]  # readable again
         target, n = dest / name, 1
         while target.exists():
             target = dest / f"{path.stem} ({n}){path.suffix}"
             n += 1
         try:
-            shutil.move(path, target)
+            if _archived(dest, sha):
+                path.unlink()  # only the extract was missing: the original is already there
+            else:
+                shutil.move(path, target)
         except OSError:
             rep.problems.append(f"{name}: could not be moved out of inbox/; left there for the next run")
             continue
@@ -357,37 +421,50 @@ def summary(rep: WearableReport) -> str:
     return (
         f"Wearables: {rep.imported} file(s) imported, {rep.readings} daily reading(s); {rep.already} already imported, "
         f"{rep.unmatched} not matched to a mapping, {rep.ambiguous} matching more than one, {rep.refused} refused."
+        + extracts.summary(rep.repaired, rep.skipped_folders)
     )
 
 
 # ---- cache ------------------------------------------------------------------------
 
 
-def _read_extract(folder: Path, profile: str, source: str) -> dict:
-    try:
-        data = json.loads((folder / EXTRACT).read_text(encoding="utf-8"))
-    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
-        raise UserError(f"a {source} import for profile {profile} ({folder.name}) has an unreadable {EXTRACT}") from None
-    if isinstance(data, dict) and data.get("version") != EXTRACT_VERSION:
-        raise UserError(versioning.extract_version_message(f"a {source} import for profile {profile} ({folder.name})", data.get("version"), EXTRACT_VERSION))
-    if not isinstance(data, dict) or not isinstance(data.get("rows"), list):
-        raise UserError(f"a {source} import for profile {profile} ({folder.name}) has an {EXTRACT} of an unknown shape")
-    return data
+def _sound(data: dict) -> bool:
+    """Whether an extract of this version holds what `load` reads."""
+    rows = data.get("rows")
+    return isinstance(rows, list) and all(
+        isinstance(r, dict) and isinstance(r.get("date"), str) and isinstance(r.get("metric"), str) and extracts.number(r.get("value")) for r in rows)
 
 
-def load(conn: sqlite3.Connection, root: Path, ids: dict[str, int]) -> dict[str, int]:
-    """Load every mapped source's extracts into `biometrics_daily`, the later import winning a day and metric."""
-    daily: dict[tuple[str, str, str, str], tuple[dict, str]] = {}
+def _read_extract(folder: Path, profile: str, source: str) -> extracts.Extract:
+    """The folder's extract, or why it is skipped; one from newer code refuses (`extracts.Newer`)."""
+    return extracts.read(folder / EXTRACT, EXTRACT_VERSION, _sound, f"a {source} import for profile {profile} ({folder.name})")
+
+
+def _folders(root: Path) -> list[tuple[str, Path]]:
+    """(profile, import folder) of every mapped source's imports, each source's oldest first."""
     imports = root / "imports"
     profiles = sorted(p for p in imports.iterdir() if p.is_dir() and re.fullmatch(PROFILE, p.name) and p.name != "phone") if imports.is_dir() else []
-    for profile_dir in profiles:
-        for source_dir in sorted(d for d in profile_dir.iterdir() if d.is_dir() and re.fullmatch(SLUG, d.name) and d.name not in RESERVED_SOURCES):
-            dirs = import_dirs(source_dir)
-            if dirs and profile_dir.name not in ids:
-                raise UserError(f"imports/ holds a {source_dir.name} import for profile {profile_dir.name}, which profiles.toml doesn't list")
-            for d in dirs:
-                for r in _read_extract(d, profile_dir.name, source_dir.name)["rows"]:
-                    daily[(profile_dir.name, r["date"], source_dir.name, r["metric"])] = (r, d.name)
+    return [(p.name, d) for p in profiles
+            for s in sorted(d for d in p.iterdir() if d.is_dir() and re.fullmatch(SLUG, d.name) and d.name not in RESERVED_SOURCES)
+            for d in import_dirs(s)]
+
+
+def load(conn: sqlite3.Connection, root: Path, ids: dict[str, int], skipped: list[str] | None = None) -> dict[str, int]:
+    """Load every mapped source's extracts into `biometrics_daily`, the later import winning a day and metric.
+
+    A folder whose extract is older or damaged is left out and its place added to `skipped`; one from newer code refuses."""
+    daily: dict[tuple[str, str, str, str], tuple[dict, str]] = {}
+    for profile, d in _folders(root):
+        source = d.parent.name
+        if profile not in ids:
+            raise UserError(f"imports/ holds a {source} import for profile {profile}, which profiles.toml doesn't list")
+        got = _read_extract(d, profile, source)
+        if got.state != extracts.OK:
+            if skipped is not None:
+                skipped.append(extracts.place(d, got.state, OWN_FILES))
+            continue
+        for r in got.data["rows"]:
+            daily[(profile, r["date"], source, r["metric"])] = (r, d.name)
     conn.executemany(
         "INSERT INTO biometrics_daily (profile_id, date, source, metric, value, unit, source_file) VALUES (?,?,?,?,?,?,?)",
         [(ids[p], day, source, metric, r["value"], r.get("unit"), f"{source}/{folder}")
