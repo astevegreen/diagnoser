@@ -45,6 +45,19 @@ lists it, or its response is on the log already (both machines imported it), so 
 nothing. Profiles never mix: only the profile's own event files are read, the
 item must be on its log, and the alias is saved under it. The typed reason,
 and a name before it is saved as an alias, pass `Scrubber.survivors`.
+
+The page also lists the profile's quick notes (`phone_note`, the Form's one-line choice), each as a draft check-in
+that `quick_note.read` fills by plain rules, with the whole note as written. The draft is worked out when the page is
+drawn and never stored. The owner:
+
+- **confirms** it, with any edits: one ordinary `checkin_logged` event under the picked issue, carrying `via`,
+  `response_id` and `resolves` (the note's event id). Its `local_date` is the phone's day unless the owner picks
+  another. It is written through `issues`, so it is checked, timed and tested for red flags as any other check-in.
+  Nothing else is written: a medicine it names never touches the medication log;
+- **dismisses** it: one `phone_note_dismissed` event (`note`, the event id, and `response_id`).
+
+A note is settled by its response ID, not its event id: both machines may have imported it, each with its own id. An
+unconfirmed note raises no red flag, so the page says how many are waiting.
 """
 
 from __future__ import annotations
@@ -53,13 +66,14 @@ import math
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
-from diagnoser import events, medications, phone, regimen
+from diagnoser import checkin_form, events, history_form, issues, medications, phone, quick_note, regimen
 from diagnoser.errors import UserError
 from diagnoser.scrub import MASK, Scrubber
 
 UNMATCHED = "phone_unmatched"
 DISMISSED = "phone_dismissed"
 ALIAS_CHANGED = "phone_alias_changed"
+NOTE_DISMISSED = "phone_note_dismissed"
 RESOLVING = (*phone.CHANGES.values(), regimen.CONFIRMED)
 _MAX = 200
 
@@ -282,7 +296,85 @@ def dismiss(root: Path, profile: str, key: str, reason: str | None, machine: str
     return "phone_dismissed"
 
 
+def _notes(root: Path, profile: str) -> tuple[list[dict], dict[str, str]]:
+    """(the profile's quick notes that nothing settled, oldest first; note event id -> "confirmed" or "dismissed" for the others)."""
+    settled: dict[str, str] = {}
+    for _p, ev in events.read(root, (issues.CHECKIN, NOTE_DISMISSED), profile):
+        if ev.get("via") == "phone" and isinstance(ev.get("response_id"), str):
+            if ev["kind"] == issues.CHECKIN or ev["response_id"] not in settled:  # a check-in outweighs a dismissal on the other machine
+                settled[ev["response_id"]] = "confirmed" if ev["kind"] == issues.CHECKIN else "dismissed"
+    waiting, done = [], {}
+    for _p, ev in events.read(root, (phone.NOTE,), profile):
+        if not isinstance(ev.get("id"), str) or not isinstance(ev.get("note"), str):
+            continue
+        if ev.get("response_id") in settled:
+            done[ev["id"]] = settled[ev["response_id"]]
+        else:
+            waiting.append(ev)
+    return waiting, done
+
+
+def notes_model(root: Path, profile: str, log: regimen.Log) -> dict:
+    """The waiting quick notes, each with its draft, and the issues a note can be put on (active ones first)."""
+    waiting, _done = _notes(root, profile)
+    if not waiting:
+        return {"notes": [], "note_issues": []}
+    book = issues.load(root, profile)
+    mine = sorted((i for (p, _id), i in book.issues.items() if p == profile), key=lambda i: (i["status"] != "active", i["title"].casefold()))
+    active = {i["issue_id"] for i in mine if i["status"] == "active"}
+    own = checkin_form.past_words((c for c in book.ordered_checkins() if c["issue_id"] in active), "triggers")
+    known = checkin_form.with_own_words(own, dict.fromkeys(t for s in history_form.SYSTEMS for t in s.triggers))
+    titles = [quick_note.Issue(i["issue_id"], i["title"], i["issue_id"] in active) for i in mine]
+    medicines = [v["name_entered"] for v in log.items.values() if v["profile"] == profile]
+    notes = [{"id": ev["id"], "text": ev["note"], "day": _note_day(ev), "too_long": len(" ".join(ev["note"].split())) > issues.NOTE_MAX,
+              "draft": quick_note.read(ev["note"], titles, known, medicines)} for ev in waiting]
+    return {"notes": notes, "note_issues": mine}
+
+
+def _note_day(ev: dict) -> str:
+    return issues.day_of({"local_date": ev.get("local_date"), "ts": ev.get("ts")})
+
+
+def _pick_note(root: Path, profile: str, form: dict, wanted: str) -> dict | None:
+    """The waiting note a post names; None when it was already settled as `wanted` (the same form sent twice)."""
+    note_id = str(form.get("note") or "")
+    waiting, done = _notes(root, profile)
+    ev = next((n for n in waiting if n["id"] == note_id), None)
+    if ev is None and done.get(note_id) != wanted:
+        raise UserError("that note isn't waiting any more; reload the page")
+    return ev
+
+
+def confirm_note(root: Path, profile: str, form: dict, machine: str) -> str:
+    """Log a quick note as a check-in, as the owner edited it; returns the message key."""
+    ev = _pick_note(root, profile, form, "confirmed")
+    if ev is None:
+        return "phone_note_logged"
+    book = issues.load(root, profile)
+    issue_id = str(form.get("issue_id") or "")
+    if (profile, issue_id) not in book.issues:
+        raise UserError("pick the issue this note is about")
+    day = _note_day(ev)
+    typed = str(form.get("checkin_date") or "").strip()
+    same = typed in ("", day)  # the phone's own day stands however long the note waited
+    checkin = issues.checkin_event(root, issue_id, form, day if same else None, via="phone", response_id=ev.get("response_id"), resolves=ev["id"])
+    issues._write(root, book, profile, machine, [], checkin)
+    return "phone_note_logged"
+
+
+def dismiss_note(root: Path, profile: str, form: dict, machine: str) -> str:
+    """Set a quick note aside for good; returns the message key."""
+    ev = _pick_note(root, profile, form, "dismissed")
+    if ev is not None:
+        events.append(root, profile, machine, events.new(NOTE_DISMISSED, via="phone", response_id=ev.get("response_id"), note=ev["id"]))
+    return "phone_note_dismissed"
+
+
 def act(root: Path, profile: str, form: dict, machine: str) -> str:
+    if form.get("action") == "note_confirm":
+        return confirm_note(root, profile, form, machine)
+    if form.get("action") == "note_dismiss":
+        return dismiss_note(root, profile, form, machine)
     key = phone.fold(str(form.get("key") or ""))
     if not key:
         raise UserError("pick a name from the list")
@@ -301,7 +393,8 @@ def act(root: Path, profile: str, form: dict, machine: str) -> str:
 
 
 def page_model(root: Path, profile: str) -> dict:
-    """The names waiting for this profile, its saved aliases, and the profile's log items either can mean."""
+    """The quick notes and names waiting for this profile, its saved aliases, and the profile's log items either can mean."""
     log = medications.load(root, profile)
     items = sorted((v for v in log.items.values() if v["profile"] == profile), key=lambda v: (v["name_entered"].casefold(), v["item_id"]))
-    return {"waiting": queue(root, profile), "aliases": aliases(root, profile), "items": items, "kinds": medications.KIND_LABELS}
+    return {"waiting": queue(root, profile), "aliases": aliases(root, profile), "items": items, "kinds": medications.KIND_LABELS,
+            "q": checkin_form.BY_KEY, "severity": issues.SEVERITY, **notes_model(root, profile, log)}
