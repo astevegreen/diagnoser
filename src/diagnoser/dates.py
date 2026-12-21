@@ -45,6 +45,7 @@ _PRINTED_RE = re.compile(r"([0-9]{1,2})([/.-])([0-9]{1,2})\2([0-9]{4})" + _CLOCK
 _SHORT_YEAR_RE = re.compile(r"([0-9]{1,2})(/)([0-9]{1,2})/([0-9]{2})" + _CLOCK)
 _YEAR_FIRST_RE = re.compile(r"([0-9]{4})/([0-9]{1,2})/([0-9]{1,2})" + _CLOCK)
 _MIN_YEAR = 1900
+_MIN_SHORT_YEAR = 1970  # a two-digit year is never read as an earlier one: it is more likely a misprint or a misread
 
 # The zone a stored UTC stamp is read in to give its local day. None is the machine's own, the zone
 # `date.today()` and the page's check-in days use; tests pin one.
@@ -116,9 +117,10 @@ def read_printed_date(value: str | None, *, past: bool = False) -> tuple[str | N
     part over 12) and an impossible one are left exactly as printed, never swapped, so verify refuses
     them until the owner types the day.
 
-    A two-digit year (`MM/DD/YY`) is read only with `past`, for a date that can't lie ahead: it takes the
-    century that gives the latest date not after today. Without `past` it stays as printed, since a due
-    date may be in the future."""
+    A two-digit year (`MM/DD/YY`) is read only with `past`, for a date that can't lie ahead: 20YY when that
+    day isn't after today, else 19YY from `_MIN_SHORT_YEAR` on. Any other ("12/22/26" the day before it)
+    stays as printed, so the review screen marks it. Without `past` every one stays as printed, since a
+    due date may be in the future."""
     plain = normalize_valid_compact_date(value)
     if not isinstance(plain, str):
         return plain, None
@@ -142,6 +144,8 @@ def read_printed_date(value: str | None, *, past: bool = False) -> tuple[str | N
             full_year += today.year // 100 * 100
             if (full_year, int(month), int(day)) > (today.year, today.month, today.day):
                 full_year -= 100
+                if full_year < _MIN_SHORT_YEAR:
+                    return plain, None
         at = datetime(full_year, int(month), int(day), h or 0, int(minute or 0), int(second or 0))
     except ValueError:
         return plain, None

@@ -599,15 +599,16 @@ def test_a_year_first_date_has_one_reading_so_nothing_is_said_about_it(printed, 
 
 @pytest.mark.parametrize(("printed", "iso"), [
     ("03/14/25", "2025-03-14"), ("3/4/25", "2025-03-04"), ("12/21/26", "2026-12-21"),
-    ("12/22/26", "1926-12-22"),  # tomorrow, so the century before
+    ("01/01/70", "1970-01-01"),  # the earliest 19YY read
     ("05/14/81", "1981-05-14"), ("02/29/00", "2000-02-29"), ("03/14/25 8:15 PM", "2025-03-14T20:15"),
 ])
-def test_a_two_digit_year_is_the_latest_day_not_after_today(on_21_dec_2026, printed, iso):
+def test_a_two_digit_year_is_a_past_day_from_1970_on(on_21_dec_2026, printed, iso):
     assert dates.read_printed_date(printed, past=True) == (iso, printed)
     assert dates.read_printed_date(printed) == (printed, None)  # a date that may lie ahead keeps its print
 
 
-@pytest.mark.parametrize("value", ["14/03/25", "02/29/25", "13/13/25", "25/03/14", "03-14-25", "03.14.25", "03/14/025", "03/25"])
+@pytest.mark.parametrize("value", ["14/03/25", "02/29/25", "13/13/25", "25/03/14", "03-14-25", "03.14.25", "03/14/025", "03/25",
+                                   "12/22/26", "01/01/27", "12/31/69"])  # tomorrow, next year, and before 1970
 def test_other_two_digit_years_stay_as_printed(on_21_dec_2026, value):
     assert dates.read_printed_date(value, past=True) == (value, None)
 
