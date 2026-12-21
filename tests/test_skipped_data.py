@@ -270,6 +270,10 @@ def test_an_older_extract_stored_with_another_key_is_not_written_over(fx, tmp_pa
     (fx.data_root / "private" / garmin.KEY_FILE).write_text("ab" * 32 + "\n", encoding="utf-8")
     rep = garmin.run_import(fx.data_root)
     assert rep.repaired == 0 and "isn't the one" in rep.skipped_folders[0] and (older / "garmin.json").read_bytes() == held
+    again = fx.data_root / "inbox" / "again.zip"
+    shutil.copyfile(tmp_path / "g1.zip", again)  # nor by importing the same export again
+    rep = garmin.run_import(fx.data_root)
+    assert rep.imported == 0 and "isn't the one" in rep.problems[0] and again.is_file() and (older / "garmin.json").read_bytes() == held
 
 
 def _one_import(fx, tmp_path, module):

@@ -1669,7 +1669,7 @@ def run_import_action(state: Any, cfg: MachineConfig, *, on_progress=None, cance
     msg = f"Import complete: {', '.join(counts)} imported."
     hints: list[str] = []
     for key, what in (
-        ("garmin", "Garmin export(s) could not be imported (check Garmin owner under Profile settings)"),
+        ("garmin", "Garmin export(s) could not be imported (check Garmin owner under Profile settings, and that private/import_key.txt is there)"),
         ("fhir", "FHIR bundle(s) were not imported or were left in your inbox (check Inventory or your inbox)"),
         ("wearables", "wearable file(s) were left in your inbox (see the Source map page)"),
         ("phone", "phone check-in(s) need attention on Phone queue"),

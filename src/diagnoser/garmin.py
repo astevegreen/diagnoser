@@ -39,8 +39,9 @@ stored, and never printed. The activity ID is stored only as `activity_key`, an
 HMAC-SHA256 keyed with a random secret in `private/import_key.txt` (made on the
 first import, synced and backed up with `private/`), so the key can't be
 brute-forced back to the ID. Only keyed values reach `garmin.json`, so
-`rebuild` needs no secret. If the secret is lost, a later import keys the same
-activities differently and they count twice; restore it from the backup.
+`rebuild` needs no secret. A new secret would key the same activities differently
+and they would count twice, so if the file is lost while imports are there, new
+exports wait in `inbox/` until it is restored from the backup.
 
 **Which profile.** A profile with `garmin = true` in `private/profiles.toml`
 owns the export, so the account name is never needed to match it. That is
@@ -558,8 +559,7 @@ def _repair(root: Path, rep: GarminReport) -> None:
                 continue
             with zipfile.ZipFile(zipped) as zf:
                 data = extract(zf, GarminReport(), import_secret(root))
-            old, new = _keys(got.data), _keys(data)
-            if old and new and not old & new:
+            if _keyed_otherwise(got.data, data):
                 rep.skipped_folders.append(f"{where}: {OTHER_KEY}")
                 continue
             atomic_write_text(folder / EXTRACT, extracts.dump(data))
@@ -576,6 +576,12 @@ def _keys(data: dict) -> set[str]:
     """The activity keys an extract shows, whatever version wrote it."""
     acts = data.get("activities")
     return {a["key"] for a in acts if isinstance(a, dict) and isinstance(a.get("key"), str)} if isinstance(acts, list) else set()
+
+
+def _keyed_otherwise(old: dict, new: dict) -> bool:
+    """Whether two readings of one export share no activity key: the secret was replaced since the older one."""
+    before, now = _keys(old), _keys(new)
+    return bool(before and now and not before & now)
 
 
 def _known_keys(base: Path, profile: str, skip: Path | None = None) -> set[str]:
@@ -616,11 +622,13 @@ def run_import(root: Path, today: str | None = None) -> GarminReport:
                 profile = owners[0]
                 base = root / "imports" / profile / SOURCE
                 existing = next((d for d in sorted(base.glob(f"*-{sha[:8]}")) if d.is_dir()), None) if base.is_dir() else None
+                held: dict = {}
                 state = extracts.OK  # of the folder this same export already has
                 if existing is not None and (existing / EXTRACT).is_file():
                     archived = _archived(existing, sha)
                     try:
-                        state = _read_extract(existing, profile).state
+                        got = _read_extract(existing, profile)
+                        state, held = got.state, got.data
                     except extracts.Newer:
                         if not archived:
                             raise  # only its original is missing, and newer code's extract isn't ours to write over
@@ -637,6 +645,9 @@ def run_import(root: Path, today: str | None = None) -> GarminReport:
                         continue
                     known = _known_keys(base, profile, skip=existing)
                     data = extract(zf, rep, import_secret(root))
+                    if _keyed_otherwise(held, data):
+                        rep.problems.append(f"{name}: {OTHER_KEY}; left in inbox/")
+                        continue
         except zipfile.BadZipFile:
             continue  # not a zip at all: not ours
         except OSError:
