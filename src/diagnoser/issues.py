@@ -96,7 +96,7 @@ from datetime import date
 from pathlib import Path
 
 from diagnoser import checkin_form, events, history_form, redflags, regimen
-from diagnoser.dates import normalize_compact_date, resolve_date_form
+from diagnoser.dates import local_day, normalize_compact_date, resolve_date_form
 from diagnoser.errors import UserError
 from diagnoser.scrub import Scrubber
 
@@ -261,11 +261,13 @@ def _local_date(ev: dict) -> str | None:
 
 
 def day_of(row: dict) -> str:
-    """The day a check-in is about (its `local_date`, which may be back-dated), else the UTC day it was logged.
+    """The day a check-in is about: its `local_date` (which may be back-dated), else the local day of its `ts`.
 
+    The one answer for every reader: the page, the timeline, the brief, the evidence bundle and `record-differential`.
+    The local day depends on the machine's zone, so it is worked out when read and never stored (`apply`).
     Check-ins and the timeline sort by this day first and by `ts` second, so a back-dated check-in takes its
     place in the history instead of reading as the newest (owner, 8 Dec 2026)."""
-    return row.get("local_date") or str(row.get("ts") or "")[:10]
+    return row.get("local_date") or local_day(row.get("ts"))
 
 
 def _number(ev: dict, key: str, bounds: tuple[float, float] | None = None, lenient: bool = False):
@@ -728,7 +730,9 @@ def apply(conn: sqlite3.Connection) -> dict[str, int]:
         conn.execute("INSERT INTO issue_labs VALUES (?, ?, ?, ?, ?, ?)",
                      (profile, issue_id, c["scope"], c["per_test"], None if c["tests"] is None else json.dumps(c["tests"], ensure_ascii=False),
                       c["chosen_at"]))
-    checkins = book.ordered_checkins()
+    # The ids are cited as `issue_checkins/<id>` and the same files must give the same cache in any zone, so the stored
+    # order takes the UTC day where a check-in has no `local_date`; readers order by `day_of`.
+    checkins = sorted(book.checkins, key=lambda c: (c["local_date"] or c["ts"][:10], c["ts"], c["pos"]))
     cols = ", ".join("profile_id" if k == "profile" else k for k in _CHECKIN_COLS)
     for n, c in enumerate(checkins, 1):
         conn.execute(
