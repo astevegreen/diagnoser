@@ -143,12 +143,17 @@ CHECK_LABELS = {
     "line_not_in_document": "the cited line isn't in the document",
     "value_not_a_number": "the value has digits but isn't a number under this mapping's decimal mark",
     "bad_collection_date": "the collection date is in the future or before the birth year",
+    "date_unread": "the date can't be read as year, month and day (it may be printed day first); type it as YYYY-MM-DD",
     "engines_disagree": "the local OCR reads a different value on this row",
     "passes_disagree": "the second reading of this poor page differs",
     "flag_disagrees": "the printed flag disagrees with the range",
     "out_of_range": "outside the range with no printed flag",
     "identity_in_row": "a name or ID was read on this row, so it was blanked; tick Drop",
 }
+
+
+# The date field of a table that verify refuses unless it is a real day.
+_DAY_FIELDS = {"lab_results": "collected_at", "follow_ups": "due_by"}
 
 
 def staging_path(root: Path, profile: str, doc_id: str) -> Path:
@@ -249,7 +254,7 @@ def queue_items(root: Path) -> list[dict]:
             "kind_badge": kind_badge,
             "pages": rec.get("pages") or 0,
             "lines": rec.get("lines") or 0,
-            "flagged": len(staging.get("checks", [])),
+            "flagged": len(staging.get("checks", [])) + _unread_dates(rec),
             "reopened": reopened,
             "has_draft": bool(_draft(staging)),
             "possible_duplicate": False,
@@ -368,6 +373,20 @@ def _prefilled(staging: dict) -> dict:
     return rec | {"lab_results": [lab if lab.get("collected_at") else lab | {"collected_at": day} for lab in rec.get("lab_results", [])]}
 
 
+def _date_refused(table: str, value) -> bool:
+    """Whether verify would refuse this date, so the screen marks it first: "14/03/2025" left as printed, 30 February."""
+    text = normalize_compact_date(value) if isinstance(value, str) else None
+    pattern = _WHEN if table == "lab_results" else _DATE
+    return bool(text) and not (pattern.fullmatch(text) and _real_date(text))
+
+
+def _unread_dates(record: dict) -> int:
+    """How many dates of a staged record verify would refuse as they are."""
+    return _date_refused("record", record.get("doc_date")) + sum(
+        _date_refused(table, item.get(f)) for table, f in _DAY_FIELDS.items() for item in record.get(table) or []
+    )
+
+
 def _draft(staging: dict) -> dict:
     """The saved draft, if it was made on this reading of the document."""
     review = staging.get("review") or {}
@@ -476,11 +495,14 @@ def screen(root: Path, profile: str, doc_id: str, typed: dict[str, str] | None =
             values = {}
             for f in fields:
                 raw_val = draft.get(f"{prefix}-{i}-{f}", "" if item.get(f) is None else str(item[f]))
-                if (table == "lab_results" and f == "collected_at") or (table == "follow_ups" and f == "due_by"):
+                if f == _DAY_FIELDS.get(table):
                     raw_val = normalize_valid_compact_date(raw_val) or ""
                 values[f] = raw_val
             kinds = sorted(set(checks.get((table, i), [])))
+            if table in _DAY_FIELDS and _date_refused(table, values.get(_DAY_FIELDS[table])):  # of the value shown: gone once fixed
+                kinds.append("date_unread")
             out.append({
+                "only_date": kinds == ["date_unread"],
                 "i": i, "page": item.get("page"), "place": place(item), "values": values, "drop": draft.get(f"{prefix}-{i}-drop") == "on",
                 "checks": [CHECK_LABELS.get(k, k.replace("_", " ")) for k in kinds],
                 "page_dropped": i in gone.get(table, set()),
@@ -515,6 +537,7 @@ def screen(root: Path, profile: str, doc_id: str, typed: dict[str, str] | None =
     return {
         "profile": profile, "doc_id": doc_id,
         "doc": doc_vals, "doc_date_read": doc_date_read,
+        "doc_date_check": CHECK_LABELS["date_unread"] if _date_refused("record", doc_vals["doc_date"]) else None,
         "doc_types": DOC_TYPES, "doc_type_codes": _DOC_TYPE_CODES,
         "context_labels": CONTEXT_LABELS, "context_codes": _CONTEXT_CODES,
         "source_kind": rec.get("source_kind"), "quality": rec.get("quality"),
@@ -601,14 +624,15 @@ def fallback_screen(profile: str, doc_id: str, form: dict[str, str]) -> dict:
 
 
 def _focus(labs: list[dict], others: list[dict]) -> str | None:
-    """The form field that gets the cursor: the first checked row's value in any table, in screen order."""
+    """The form field that gets the cursor: the first checked row's value in any table, in screen order, or its date
+    when that is all there is to look at."""
     for lab in labs:
         if lab["checks"]:
-            return f"lab-{lab['i']}-value_raw"
+            return f"lab-{lab['i']}-{'collected_at' if lab.get('only_date') else 'value_raw'}"
     for g in others:
         for r in g["rows"]:
             if r["checks"]:
-                return f"{g['prefix']}-{r['i']}-{g['fields'][0]}"
+                return f"{g['prefix']}-{r['i']}-{_DAY_FIELDS[g['table']] if r.get('only_date') else g['fields'][0]}"
     return None
 
 
