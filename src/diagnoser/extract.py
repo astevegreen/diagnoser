@@ -294,10 +294,12 @@ def stage(
     lines: int | None = None,
     version: str | None = None,
     record: dict | None = None,
+    reading=None,
 ) -> list[Check]:
     """Write the staging file, keeping its transcripts and review progress. Returns the rows it blanked, as checks.
 
-    A paged document gives `pages`; a text or tabular document gives `lines` and its own `version` instead."""
+    A paged document gives `pages`; a text or tabular document gives `lines` and its own `version` instead.
+    `reading` (note_reading.Reading) puts the record onto the local note it was read from."""
     staging = json.loads(staging_path.read_text(encoding="utf-8")) if staging_path.exists() else {}
     extra = dict(extra or {})
     reads: list[dict] = list(extra.pop("date_reads", []))
@@ -324,7 +326,14 @@ def stage(
     staging.pop("dismissed_at", None)
     staging.pop("dismissed_machine", None)
     staging.pop("dismissed_review", None)
-    left = scrub.survivors(json.dumps({k: v for k, v in staging.items() if k != "transcripts"}, ensure_ascii=False))
+    kept = {"transcripts"}  # local only, never shown: not checked
+    if reading is not None:
+        staging = reading.onto(full_record, [c.as_dict() for c in checks], extra | {"date_reads": reads}) | {"sha256": sha256}
+        kept.add("revisions")  # what the note was before stays as it was, here and under `before`
+    checked = {k: v for k, v in staging.items() if k not in kept}
+    if reading is not None:
+        checked["reading"] = {k: v for k, v in staging["reading"].items() if k != "before"}
+    left = scrub.survivors(json.dumps(checked, ensure_ascii=False))
     if left:
         raise UserError(f"document {doc_id}: an identifier survived scrubbing ({', '.join(left)}); nothing staged")
     staging_path.parent.mkdir(parents=True, exist_ok=True)
@@ -450,16 +459,33 @@ def extract_text_as_note(
         rep.checks[c.kind] = rep.checks.get(c.kind, 0) + 1
 
 
+def _text_request(entry, masked: list[str]) -> TranscribeRequest:
+    return TranscribeRequest(
+        entry.sha256, (), prompt_version=TEXT_PROMPT_VERSION, text=textdoc.numbered(masked), converter=textdoc.CONVERTER_VERSION
+    )
+
+
+def kept_reply(root: Path, profile: str, entry, model: str) -> str | None:
+    """What an earlier send of a text document left: "read" (a reply that is used again, free), "refused" (one that was
+    paid for and didn't fit) or None. Reads the staging file only."""
+    try:
+        staging = json.loads((root / "staging" / profile / f"{entry.doc_id}.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if transcribe.has_reply(staging, _text_request(entry, []), model):
+        return "read"
+    return "refused" if rejected_slots(staging, entry.sha256, (TEXT_PROMPT_VERSION,), model) else None
+
+
 def extract_text_document(
-    path: Path, entry, profile: str, root: Path, transcriber: Transcriber, scrub: Scrubber, masker: textdoc.Masker, rep: ExtractReport
+    path: Path, entry, profile: str, root: Path, transcriber: Transcriber, scrub: Scrubber, masker: textdoc.Masker, rep: ExtractReport,
+    reading=None,
 ) -> None:
     """A Markdown or plain-text document: its masked, numbered lines to the transcriber, its rows checked against them."""
     lines, encoding = textdoc.read_lines(path)
     masked = masker.lines(lines)
     staging_path = root / "staging" / profile / f"{entry.doc_id}.json"
-    request = TranscribeRequest(
-        entry.sha256, (), prompt_version=TEXT_PROMPT_VERSION, text=textdoc.numbered(masked), converter=textdoc.CONVERTER_VERSION
-    )
+    request = _text_request(entry, masked)
     ex, cached = transcribe_cached(transcriber, request, staging_path)
     rows = {t: [r.model_dump() for r in getattr(ex, t)] for t in textdoc.TABLES}
     found, uncited = textdoc.check_text(rows, masked)
@@ -474,8 +500,10 @@ def extract_text_document(
     found += stage(
         staging_path, doc_id=entry.doc_id, profile=profile, sha256=entry.sha256, source_kind=TEXT, pages=None,
         extraction=ex, checks=found, scrub=scrub, model=transcriber.model, extra=extra, lines=len(lines),
-        version=f"{TEXT_PROMPT_VERSION}+{textdoc.CONVERTER_VERSION}+{transcriber.model}", record=rec,
+        version=f"{TEXT_PROMPT_VERSION}+{textdoc.CONVERTER_VERSION}+{transcriber.model}", record=rec, reading=reading,
     )
+    if reading is not None:
+        reading.log()
     rep.staged += 1
     rep.text_staged += 1
     rep.cached += int(cached)
@@ -492,6 +520,19 @@ def is_staged(root: Path, doc_id: str) -> bool:
     for path in (root / "staging").glob(f"*/{doc_id}.json"):
         try:
             if "record" in json.loads(path.read_text(encoding="utf-8")):
+                return True
+        except (OSError, ValueError):
+            continue
+    return False
+
+
+def has_open_reading(root: Path, doc_id: str) -> bool:
+    """A staged local note whose results were read (note_reading.py) and wait for the owner."""
+    from diagnoser.review import open_reading
+
+    for path in (root / "staging").glob(f"*/{doc_id}.json"):
+        try:
+            if open_reading(json.loads(path.read_text(encoding="utf-8"))):
                 return True
         except (OSError, ValueError):
             continue
@@ -598,8 +639,9 @@ class Batch:
     `run_extract` and `dry_run` share it, so a dry run counts exactly the documents a real run would send.
     `model` is the transcriber's, or None when there is none."""
 
-    def __init__(self, cfg, model: str | None, doc_ids=None, *, text_as_note=False, file_types=None, limit=None):
+    def __init__(self, cfg, model: str | None, doc_ids=None, *, text_as_note=False, file_types=None, limit=None, reading=None):
         self.root = root = cfg.data_root
+        self.reading = reading  # note_reading.Reading: the one named document is a local note, verified or not
         self.inv = Inventory.load_or_empty(root / "private" / "inventory.json")
         self.owners = root_owners(root)
         self.named = bool(doc_ids)
@@ -641,8 +683,11 @@ class Batch:
         root, entry = self.root, self.inv.entries.get(doc_id)
         if entry is None:
             return "not in the inventory"
-        if any((root / "verified").glob(f"*/{doc_id}.json")):
-            return "already verified"
+        if self.reading is None:
+            if any((root / "verified").glob(f"*/{doc_id}.json")):
+                return "already verified"
+            if self.named and has_open_reading(root, doc_id):
+                return "results read from its note wait on Review; verify them or set the reading aside there"
         if not self.named and is_staged(root, doc_id):
             return "already staged; name it to extract again"
         if entry.missing or entry.problem or not entry.is_document:
@@ -807,17 +852,19 @@ def run_extract(
     limit: int | None = None,
     on_progress=None,
     cancel=None,
+    reading=None,
 ) -> ExtractReport:
     """Extract the given documents (again, if already staged), or every inventoried one not yet staged or verified.
 
     `engine` is the local OCR engine for scans: RapidOCR unless a test hands in another.
     With `text_as_note=True`, Markdown and plain-text files are staged locally as scrubbed notes without calling Gemini.
+    `reading` (note_reading.Reading) reads its one local note for results; only the page's confirm screen makes one.
     """
     root = cfg.data_root
     engine = engine or make_engine()
     rep = ExtractReport()
     batch = Batch(cfg, transcriber.model if transcriber is not None else None, doc_ids,
-                  text_as_note=text_as_note, file_types=file_types, limit=limit)
+                  text_as_note=text_as_note, file_types=file_types, limit=limit, reading=reading)
     inv, owners, wanted, skip_reason = batch.inv, batch.owners, batch.wanted, batch.skip_reason
     scrub = Scrubber.from_identities(root / "private" / "identities.json")
     masker = textdoc.Masker.from_identities(root / "private" / "identities.json")
@@ -859,7 +906,7 @@ def run_extract(
                         else:
                             if transcriber is None:
                                 raise UserError("a Gemini API key is needed to structure Markdown and text files (or use --text-as-note)")
-                            extract_text_document(path, entry, profile, root, transcriber, scrub, masker, rep)
+                            extract_text_document(path, entry, profile, root, transcriber, scrub, masker, rep, reading)
                     elif entry.source_kind == TABULAR:
                         extract_tabular_document(path, entry, profile, root, scrub, rep)
                     else:

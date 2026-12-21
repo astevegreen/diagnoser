@@ -21,7 +21,9 @@
 {% if rebuild_notice %}<p class="banner {{ rebuild_notice[0] }}" role="status">{{ rebuild_notice[1] }}</p>{% endif %}
 {% if error %}<p class="banner fail" role="alert">{{ error_prefix | default("Not verified: ") }}{{ error }}</p>{% endif %}
 {% if lock %}<p class="banner warn">Verification may be running on <code>{{ lock.machine }}</code>: it opened the review screen {% if lock.minutes == 0 %}less than a minute{% else %}{{ lock.minutes }} minute(s){% endif %} ago. Verifying the same document on both machines at once ends with the second one refused, so finish on one. This is only a warning; Drive syncs with a lag.</p>{% endif %}
-{% if reopened %}<p class="banner warn">Correcting revision {{ reopened.from_revision }}: Verify saves revision {{ reopened.from_revision + 1 }}, and revision {{ reopened.from_revision }} is kept. Until then the cache keeps revision {{ reopened.from_revision }}. <a href="/review/{{ profile }}/{{ doc_id }}/ai-view">See what AI sees</a></p>{% endif %}
+{% if reading %}<p class="banner warn">Results read from your note: check the rows below. {% if reopened %}The verified note stays in force until you press Verify, which saves revision {{ reopened.from_revision + 1 }} and keeps revision {{ reopened.from_revision }}.{% else %}Nothing counts until you press Verify.{% endif %}</p>
+<p class="muted">Your note's text is kept as the first row under Notes, with anything you typed, and the type, date and author you had set. Tick its Drop box if you don't want it beside the rows.{% if reading.doc_date %} Gemini read the date as {{ reading.doc_date }}; yours is kept, so change it below if Gemini is right.{% endif %}{% if reading.doc_type %} Gemini read the type as {{ reading.doc_type }}; yours is kept.{% endif %}</p>
+{% elif reopened %}<p class="banner warn">Correcting revision {{ reopened.from_revision }}: Verify saves revision {{ reopened.from_revision + 1 }}, and revision {{ reopened.from_revision }} is kept. Until then the cache keeps revision {{ reopened.from_revision }}. <a href="/review/{{ profile }}/{{ doc_id }}/ai-view">See what AI sees</a></p>{% endif %}
 {% if has_draft and not message %}<p class="banner ok">Opened where you left off: your draft is in the fields.</p>{% endif %}
 
 <div class="review{% if not page_images and source_kind != 'text' %} single{% endif %}">
@@ -65,6 +67,9 @@
       <p class="muted">{% if reextract.text_as_note %}<button type="submit">Re-read this note</button> It reads the note again on this computer and costs nothing. From a terminal: <code>uv run diagnoser extract --text-as-note {{ doc_id }}</code>{% else %}Fixed the mapping? <button type="submit">Re-extract with the current mapping</button> It runs on this computer and costs nothing. From a terminal: <code>uv run diagnoser extract {{ doc_id }}</code>{% endif %}</p>
       {% if has_draft %}<p class="muted">{% if reextract.text_as_note %}Re-reading{% else %}Re-extracting{% endif %} sets your saved draft aside.</p>{% endif %}
     </form>
+    {% endif %}
+    {% if read_results %}
+    <p class="reextract-form muted"><a href="/review/{{ profile }}/{{ doc_id }}/results" class="btn-link secondary">Read results from this</a> Sends the text to Gemini to read its results into rows. The next page shows the pages and the cost first. Save a draft before you go; it is kept.</p>
     {% endif %}
     {% if encoding == "cp1252" %}<p class="banner warn">This file was decoded as Windows-1252 rather than UTF-8; check accented characters and units.</p>{% endif %}
     {% if uncited_lines %}<p class="banner warn">Lines holding a number that no row cites: {{ uncited_lines | join(", ") }}.</p>{% endif %}
@@ -188,11 +193,14 @@
       <footer>
         <button type="submit" name="action" value="draft" class="secondary" accesskey="s">Save draft</button>
         <button type="submit" name="action" value="verify" accesskey="v">Verify</button>
-        {% if not reopened %}
+        {% if reading %}
+        <button type="submit" formaction="/review/{{ profile }}/{{ doc_id }}/results/set-aside" class="secondary" formnovalidate>Set this reading aside</button>
+        {% elif not reopened %}
         <button type="submit" name="action" value="dismiss" class="secondary" formnovalidate>Dismiss / Not a health record</button>
         {% endif %}
         {% if next %}<a href="/review/{{ next[0] }}/{{ next[1] }}" accesskey="n">Skip to the next document</a>{% endif %}
       </footer>
+      {% if reading %}<p class="muted">Set this reading aside puts the note back as it was and drops changes made here. Reading it again later is free.</p>{% endif %}
       <p class="muted">Keys: Tab moves between fields; Alt+S saves a draft, Alt+V verifies{% if next %}, Alt+N skips{% endif %}. Enter saves a draft, never verifies.</p>
     </form>
     <section class="mask-box" aria-label="Mask this everywhere">

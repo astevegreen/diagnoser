@@ -803,6 +803,34 @@ def write_demo_history(fx: Fixture) -> list[str]:
     return [d for d, _, _ in _DEMO_HISTORY]
 
 
+DEMO_NOTE = "Clinic letter with results.md"
+_DEMO_NOTE_TEXT = """# Synthetic Clinic, results letter
+
+Date: 2024-10-05
+
+| Test | Result | Range |
+|---|---|---|
+| TSH | 2.2 mIU/L | 0.4-4.0 |
+| LDL cholesterol | 101 mg/dL | <100 |
+
+Repeat the lipid panel in six months.
+"""
+
+
+def write_demo_note(fx: Fixture) -> str:
+    """A text report taken in as a local note and verified, so the page offers "Read results from this". Returns its doc_id."""
+    from diagnoser import extract, inventory, review
+
+    path = fx.cfg.raw_roots["pa1"] / DEMO_NOTE
+    path.write_text(_DEMO_NOTE_TEXT, encoding="utf-8", newline="\n")
+    inventory.write(fx.cfg, inventory.scan(fx.cfg).inventory)
+    doc_id = inventory.sha256_file(path)[:16]
+    extract.run_extract(fx.cfg, None, [doc_id], text_as_note=True)
+    review.verify(fx.data_root, "pa", doc_id, {"doc_type": "letter", "doc_date": "2024-10-05", "authored_by": "provider"},
+                  "desktop", now="2024-10-06T09:00:00Z")
+    return doc_id
+
+
 def write_demo_brief(fx: Fixture, profile: str, day: str) -> Path:
     """A stand-in for a rendered brief: two synthetic pages where `brief render` saves its PDF (no Edge needed)."""
     from diagnoser.pdflib import pymupdf
@@ -820,18 +848,15 @@ def write_demo_brief(fx: Fixture, profile: str, day: str) -> Path:
 
 def demo_fixtures(base: Path) -> Fixture:
     """The fixtures as `serve --fixtures` shows them: inventoried, the exports dropped into inbox/,
-    two documents staged for the review screen, earlier lab reports for the trends,
+    two documents staged for the review screen, a verified local note to read results from, earlier lab reports for the trends,
     an issue with check-ins and Garmin weeks (fixtures_tracking.py), a rendered brief, a PubMed search and a recorded
     differential on that issue (fixtures_differential.py), and the cache built."""
     import shutil
 
-    from diagnoser import inventory
-
     fx = build_fixtures(base)
     for key in ("fhir_bundle", "takeout_zip"):
         shutil.copy2(fx.files[key], fx.data_root / "inbox" / fx.files[key].name)
-    rep = inventory.scan(fx.cfg)
-    inventory.write(fx.cfg, rep.inventory)
+    write_demo_note(fx)  # it takes the inventory too
     stage_review_demo(fx)
     write_demo_history(fx)
     write_demo_brief(fx, "pa", "2024-07-01")
