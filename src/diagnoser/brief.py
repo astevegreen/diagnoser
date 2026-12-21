@@ -103,7 +103,7 @@ from pathlib import Path
 
 from jinja2 import Environment, FileSystemLoader
 
-from diagnoser import history_form
+from diagnoser import history_form, issues
 from diagnoser.agent_scrub import birth_date
 from diagnoser.checks import outside
 from diagnoser.dates import local_day
@@ -292,11 +292,12 @@ def _issues(conn: sqlite3.Connection, profile: str, limits: dict[str, int]) -> d
         r["history"] = _history(answers, pid, r["issue_id"], r.pop("body_system"), limits["history"])
         if checkins:
             got = conn.execute(
-                "SELECT severity_0_10 FROM issue_checkins WHERE profile_id = ? AND issue_id = ? AND severity_0_10 IS NOT NULL "
-                "ORDER BY COALESCE(local_date, substr(ts, 1, 10)) DESC, ts DESC, id DESC LIMIT ?",  # issues.day_of
-                (pid, r["issue_id"], CHECKINS_SHOWN),
+                "SELECT id, ts, local_date, severity_0_10 FROM issue_checkins "
+                "WHERE profile_id = ? AND issue_id = ? AND severity_0_10 IS NOT NULL",
+                (pid, r["issue_id"]),
             ).fetchall()
-            r["severities"] = [s for (s,) in reversed(got)]
+            got = sorted(((issues.day_of({"ts": ts, "local_date": day}), ts, n, severity) for n, ts, day, severity in got))
+            r["severities"] = [severity for *_when, severity in got[-CHECKINS_SHOWN:]]
     return _section(rows, limits["issues"])
 
 

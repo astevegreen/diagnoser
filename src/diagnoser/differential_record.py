@@ -245,7 +245,7 @@ def evidence_date(table: str | None, row: dict | None) -> str | None:
         return date.fromisocalendar(int(row["iso_week"][:4]), int(row["iso_week"][6:]), 1).isoformat()
     if table == "regimen_periods":
         return regimen.bounds(row.get("start_date"), row["start_precision"])[0]
-    checkin = row.get("local_date") or (dates.local_day(row["ts"]) if row.get("ts") else None)
+    checkin = issues.day_of(row) or None
     raw = {"lab_results": row.get("collected_at"), "imaging_studies": row.get("doc_date"), "documents": row.get("doc_date"),
            "issue_checkins": checkin, "issue_answers": row.get("answered_at")}.get(table)
     shape = issues.onset_shape(str(raw)[:10]) if raw else None

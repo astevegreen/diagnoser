@@ -407,9 +407,9 @@ def build(conn: sqlite3.Connection, root: Path, profile_id: int, profile: str, i
         "version": VERSION, "profile": profile, "issue_id": issue_id, "as_of": today,
         "person": _rows(conn, "SELECT birth_year, sex FROM profiles WHERE profile_id = ?", pid)[0],
         "issue": issue,
-        "checkins": _rows(conn, "SELECT id, ts, local_date, severity_0_10, character, stiffness_min, triggers, relief, function_note, treatment, notes "
+        "checkins": sorted(_rows(conn, "SELECT id, ts, local_date, severity_0_10, character, stiffness_min, triggers, relief, function_note, treatment, notes "
                                 "FROM issue_checkins WHERE profile_id = ? AND issue_id = ? "
-                                "ORDER BY COALESCE(local_date, substr(ts, 1, 10)), ts, id", both, "issue_checkins"),
+                                "ORDER BY id", both, "issue_checkins"), key=lambda c: (issues.day_of(c), c["ts"])),
         "checkins_note": CHECKINS_NOTE,
         "history": _history(conn, both, issue.get("body_system")),
         "medications": items,

@@ -13,7 +13,7 @@ Panels that share one time axis, each drawn only when it has something:
   that save still current (an answer changed later moves to that later save)
   under their clinical terms, "not sure" included, as the Issues page asks
   them (`history_form.answered`). Every marker sits on its local day: a check-in
-  on its `local_date` (else its UTC day), a save on the day its time falls on in
+  on its `local_date` (else the local day of its time), a save on the day its time falls on in
   the machine's zone, so an evening save west of UTC stays on that evening;
 - **medications**: the strip the lab charts have (`trends._add_strip`).
 
@@ -24,7 +24,7 @@ today, or at the last check-in or the issue's last closing when it is closed.
 The issue, its check-ins and its history answers come from the event files, as on the Issues page,
 so a check-in shows at once. The rest comes from the cache, as of the last
 `rebuild`; the chart says so. Days are each check-in's `local_date` when stored,
-falling back to its UTC day.
+falling back to the local day of its time (`issues.day_of`).
 
 No flare is marked, and nothing here interprets: what counts as a flare is the
 owner's (medical). The markers name the document, the number of results, and
@@ -37,7 +37,7 @@ import sqlite3
 from datetime import date, datetime, timedelta
 
 from diagnoser import dates, history_form, regimen, trends
-from diagnoser.issues import Book, onset_shape
+from diagnoser.issues import Book, day_of, onset_shape
 
 _LINE, _LOAD, _MARK = "#4a82bd", "#7d8fa8", "#4a82bd"
 LAB_ROW, IMAGING_ROW, CHECKIN_ROW, HISTORY_ROW = "lab results", "imaging", "check-in, no severity", "history answers"
@@ -75,9 +75,8 @@ def monday(iso_week: str) -> date:
 
 
 def _day(c: dict) -> str:
-    """The check-in's local day when stored, falling back to its UTC day."""
-    local = c.get("local_date")
-    return local if _is_day(local) else c["ts"][:10]
+    """The check-in's local day when stored, else the local day of its `ts` (`issues.day_of`)."""
+    return day_of(c if _is_day(c.get("local_date")) else {"ts": c["ts"]})
 
 
 def window(issue: dict, checkins: list[dict], history: list[dict], today: str) -> tuple[str, str]:
@@ -154,7 +153,7 @@ def _when(ts: str) -> str:
 
 
 def _at(c: dict) -> str:
-    """A check-in's place on the axis: its day (`local_date` when stored, else its UTC day), so same-day check-ins
+    """A check-in's place on the axis: its day (`_day`), so same-day check-ins
     keep the order they were logged in."""
     return _day(c)
 
