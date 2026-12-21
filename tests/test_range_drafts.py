@@ -185,6 +185,35 @@ def test_no_two_rows_of_a_test_share_their_conditions_or_could_meet_one_reading(
     assert clashes == []
 
 
+def test_only_the_ckd_epi_codes_get_the_nkf_number():
+    """The owner's choice, 21 Dec 2026: an MDRD result keeps the lab's printed range."""
+    by_code = {d.loinc: d for d in range_drafts.DRAFTS}
+    egfr = {c for c, name in range_drafts.NAMES.items() if name.startswith("eGFR")}
+    mdrd = {c for c in egfr if "MDRD" in range_drafts.NAMES[c]}
+    assert mdrd == {"33914-3", "48642-3", "48643-1"} and egfr - mdrd == {"98979-8", "62238-1"}
+    for c in egfr - mdrd:
+        assert (by_code[c].kind, by_code[c].low, by_code[c].body) == ("decision_limit", 90.0, "NKF")
+    for c in mdrd:
+        assert (by_code[c].kind, by_code[c].low, by_code[c].high) == ("lab_established", None, None)
+        assert "MDRD" in by_code[c].note and "printed range stands" in by_code[c].note
+
+
+def test_an_mdrd_range_accepted_from_the_earlier_draft_stays_and_reads_as_changed_since(fx):
+    """The draft keeps its id, so the accepted copy keeps its numbers, says so, and re-accepting replaces it."""
+    from diagnoser.serve.ranges import _status
+
+    (now,) = [d for d in range_drafts.DRAFTS if d.loinc == "33914-3"]
+    (ckd,) = [d for d in range_drafts.DRAFTS if d.loinc == "98979-8"]
+    was = dataclasses.replace(ckd, draft_id=now.draft_id, loinc=now.loinc)
+    set_ranges.accept(fx.data_root, "pa", "desktop", range_drafts.accepted(was), ts="2026-12-11T10:00:00Z")
+    held = set_ranges.decisions_now(fx.data_root, "pa")
+    assert held.ranges[now.draft_id]["low"] == 90.0
+    assert _status(now, held) == ("warn", "accepted 2026-12-11; the draft has changed since")
+    set_ranges.accept(fx.data_root, "pa", "desktop", range_drafts.accepted(now), ts="2026-12-21T10:00:00Z")
+    held = set_ranges.decisions_now(fx.data_root, "pa")
+    assert list(held.ranges) == [now.draft_id] and held.ranges[now.draft_id]["low"] is None
+
+
 def test_the_numberless_kinds_carry_no_numbers_and_the_others_do():
     for d in range_drafts.DRAFTS:
         numbered = d.low is not None or d.high is not None

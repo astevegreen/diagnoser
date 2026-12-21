@@ -155,8 +155,11 @@ _NOT_PREGNANT_CDC = (" For females who aren't pregnant, lactating women included
                      "pregnancy are left out because the pregnancy vocabulary is empty.")
 _INFANTS = " CDC also uses this row for infants 6 to 12 months old."
 _EGFR = ("NKF: 90 or more is in the normal range; 60 to 89 may mean early kidney disease, 15 to 59 kidney disease and "
-         "below 15 kidney failure. NKF notes that eGFR falls with age. The page doesn't tell the equations apart, so "
-         "every eGFR code gets the same row.")
+         "below 15 kidney failure. NKF notes that eGFR falls with age. The page doesn't tell the equations apart; the "
+         "row is drafted for the CKD-EPI codes only.")
+_MDRD = ("This code is eGFR by the older MDRD equation. NKF's 90 or more isn't drafted for it: NKF's page doesn't tell the "
+         "equations apart, and labs often print an MDRD result above 60 as \"> 60\", which can't be judged against 90. So "
+         "the lab's printed range stands (the owner's choice, 21 Dec 2026).")
 _LIVER = "ACG (2017): the upper limits for AST and ALT vary between labs."
 
 
@@ -221,7 +224,10 @@ DRAFTS: tuple[Draft, ...] = (
                               "711-2", "704-7", "770-8", "736-9", "5905-5", "713-8", "706-2")),
     # Kidney.
     *(_row(code, "nkf-2026", _NKF, kind="decision_limit", low=90.0, low_inclusive=True, note=_EGFR)
-      for code in ("98979-8", "62238-1", "33914-3", "48642-3", "48643-1")),
+      for code in ("98979-8", "62238-1")),
+    # MDRD: no numbers since 21 Dec 2026. The ids stay the ones first drafted, so a range accepted from the earlier draft
+    # reads "the draft has changed since", keeps its numbers, and is replaced (not refused as an overlap) on re-accepting.
+    *(_row(code, "nkf-2026", _CLSI, kind="lab_established", note=_MDRD) for code in ("33914-3", "48642-3", "48643-1")),
     _lab("3094-0"),
     _lab("2160-0"),
     # Electrolytes and proteins.
