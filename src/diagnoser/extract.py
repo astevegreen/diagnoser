@@ -212,10 +212,12 @@ def to_record(ex: Extraction | TextExtraction, scrub: Scrubber, reads: list[dict
     """The extraction in the verified format, with free text scrubbed (PLAN §4.2).
 
     A printed date (`03/14/2025`) is read month first as an ISO day; each one that was reinterpreted is
-    added to `reads` (table, row, field, the printed text, the ISO value) so the review screen can say so."""
+    added to `reads` (table, row, field, the printed text, the ISO value) so the review screen can say so.
+    A two-digit year is read as a past one, so only for the document's and the collection dates: a follow-up's
+    due date can lie ahead, and keeps it as printed."""
 
     def day(value, table: str, i: int | None, field: str):
-        iso, printed = read_printed_date(value)
+        iso, printed = read_printed_date(value, past=field != "due_by")
         if printed is not None and reads is not None:
             reads.append({"table": table, "i": i, "field": field, "printed": printed, "iso": iso})
         return iso
@@ -453,7 +455,7 @@ def extract_text_document(
 ) -> None:
     """A Markdown or plain-text document: its masked, numbered lines to the transcriber, its rows checked against them."""
     lines, encoding = textdoc.read_lines(path)
-    masked = [masker(line) for line in lines]
+    masked = masker.lines(lines)
     staging_path = root / "staging" / profile / f"{entry.doc_id}.json"
     request = TranscribeRequest(
         entry.sha256, (), prompt_version=TEXT_PROMPT_VERSION, text=textdoc.numbered(masked), converter=textdoc.CONVERTER_VERSION

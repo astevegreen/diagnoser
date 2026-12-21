@@ -8,7 +8,9 @@
   identities of every profile, line by line, with `[redacted]`: names of two
   words or more, addresses, emails, and identifiers and phones of six
   characters or more. A single-word name is never masked, since it would mask
-  ordinary words.
+  ordinary words. Matching also ignores accents and invisible characters, as
+  the scrubber does, and `Masker.lines` masks a listed text that a hyphen
+  breaks at a line's end on both lines, so the line numbers stay.
 - **Checks.** Each row's cited lines are read as one run of words with
   Markdown's marks removed, and dates are never taken as results:
   - a lab row's test name must be there (`test_name_not_on_lines`), and its
@@ -31,12 +33,13 @@ A check names a row by table, index and line, never by its text.
 from __future__ import annotations
 
 import re
+import unicodedata
 from dataclasses import dataclass
 from pathlib import Path
 
 from diagnoser.checks import _DATE, Check, _has_phrase, _join_spaced, _norm, _same_value, check_flags, parse_range, to_number
 from diagnoser.errors import UserError
-from diagnoser.scrub import MASK, load_identities, term_pattern
+from diagnoser.scrub import MASK, cover, fold, load_identities, mask_spans, term_pattern
 from diagnoser.textfile import decode, normalize
 
 CONVERTER_VERSION = "text-1"
@@ -85,12 +88,22 @@ def read_lines(path: Path) -> tuple[list[str], str]:
     return lines, encoding
 
 
+# A line ending in a word cut by a hyphen (a soft one too), as `scrub.fold` joins it to the next line.
+_CUT_WORD = re.compile(r"[^\W\d_][-\u00ad\u2010\u2011]\Z")
+
+
 class Masker:
     """Masks the listed identities a text document may hold before it is sent (PLAN §6.4)."""
 
     def __init__(self, terms: list[str]):
         self.terms = sorted({t.strip() for t in terms if t and t.strip()}, key=len, reverse=True)
-        self._re = re.compile("|".join(map(term_pattern, self.terms)), re.IGNORECASE) if self.terms else None
+        listed = {unicodedata.normalize("NFC", t) for t in self.terms}
+        plain = listed | {f for f in (fold(t).strip() for t in listed) if f}  # "Munoz" for a listed "Muñoz"
+        # The list as written and the list with its plain spellings, each on its own: what either masks is masked.
+        self._ways = [
+            [re.compile("|".join(map(term_pattern, sorted(terms, key=lambda t: (-len(t), t)))), re.IGNORECASE)]
+            for terms in ((listed, plain) if plain != listed else (listed,))
+        ] if self.terms else []
 
     @classmethod
     def from_identities(cls, path: Path) -> "Masker":
@@ -102,7 +115,26 @@ class Masker:
         return cls(terms)
 
     def __call__(self, line: str) -> str:
-        return self._re.sub(MASK, line) if self._re else line
+        line = unicodedata.normalize("NFC", line)
+        return cover(line, mask_spans(line, self._ways))
+
+    def lines(self, lines: list[str]) -> list[str]:
+        """Every line masked, still one for one. A listed text broken by a hyphen at a line's end is masked on both
+        lines, whether the hyphen is its own ("Fern-Hollow") or only marks the break ("Fern-hollow" for "Fernhollow").
+        Nothing else is matched across lines: a run of values down a column could read as a listed number."""
+        lines = [unicodedata.normalize("NFC", line) for line in lines]
+        spans = [mask_spans(line, self._ways) for line in lines]
+        for n, (line, after) in enumerate(zip(lines, lines[1:])):
+            head, tail = line.rstrip(), after.lstrip()
+            if not (_CUT_WORD.search(head) and tail[:1].isalpha()):
+                continue
+            indent = len(after) - len(tail)
+            for left in (head, head[:-1]):
+                for start, end in mask_spans(left + tail, self._ways):
+                    if start < len(left) < end:
+                        spans[n].append((start, len(head)))
+                        spans[n + 1].append((indent, indent + end - len(left)))
+        return [cover(line, sorted(found)) for line, found in zip(lines, spans)]
 
 
 def numbered(lines: list[str]) -> str:

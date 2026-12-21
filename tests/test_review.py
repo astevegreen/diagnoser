@@ -206,6 +206,20 @@ def test_dates_must_be_year_month_day(rfx, change):
         review.verify(rfx.data_root, "pa", doc, _form(review.screen(rfx.data_root, "pa", doc), **change), "desktop")
 
 
+def test_the_page_marks_a_day_first_date_and_puts_the_cursor_on_it(rfx):
+    doc = _id(rfx, "letterhead")
+    path = rfx.data_root / "staging" / "pa" / f"{doc}.json"
+    staged = json.loads(path.read_text(encoding="utf-8"))
+    staged["checks"] = []
+    staged["record"]["lab_results"][1]["collected_at"] = "14/03/2025"
+    staged["record"]["doc_date"] = "14/03/2025"
+    path.write_text(json.dumps(staged), encoding="utf-8")
+    html = _client(rfx).get(f"/review/pa/{doc}").text
+    assert html.count(review.CHECK_LABELS["date_unread"].replace("'", "&#39;")) == 2  # the row and the document's date
+    assert 'class="lab flagged" id="lab-1"' in html and html.count("lab flagged") == 1
+    assert 'name="lab-1-collected_at" value="14/03/2025" placeholder="YYYY-MM-DD" autofocus' in html
+
+
 @pytest.mark.parametrize("when", ["March 14", "2025-03-14 09:30", "2025-03-14T9:30"])
 def test_a_bad_collection_time_says_a_time_may_follow_the_date(rfx, when):
     doc = _id(rfx, "letterhead")

@@ -261,6 +261,26 @@ def _spans(text: str, passes: list[re.Pattern]) -> list[tuple[int, int]]:
     return spans
 
 
+def mask_spans(text: str, ways: list[list[re.Pattern]]) -> list[tuple[int, int]]:
+    """The parts of `text` that any of the `ways` masks (each a run of patterns, `_spans`), in its own spelling or its
+    folded one, sorted. A match in the folded spelling is mapped back onto `text`."""
+    found = [span for way in ways for span in _spans(text, way)]
+    if (folded := _folded(text)) is not None:
+        view, starts, ends = folded
+        found += [(starts[s], ends[e - 1]) for way in ways for s, e in _spans(view, way)]
+    return sorted(found)
+
+
+def cover(text: str, spans: list[tuple[int, int]]) -> str:
+    """`text` with each of the sorted `spans` replaced by `MASK`, overlapping ones by a single one."""
+    out, at = [], 0
+    for start, end in spans:
+        if start >= at:
+            out += [text[at:start], MASK]
+        at = max(at, end)
+    return "".join([*out, text[at:]])
+
+
 class Scrubber:
     def __init__(self, strings: list[str]):
         terms = {unicodedata.normalize("NFC", s).strip() for s in strings if s and s.strip()}
@@ -293,16 +313,7 @@ class Scrubber:
         if not isinstance(text, str):
             return text
         text = unicodedata.normalize("NFC", text)
-        found = [span for way in self._ways for span in _spans(text, way)]
-        if (folded := _folded(text)) is not None:  # what the folded spelling masks, mapped back onto the text
-            view, starts, ends = folded
-            found += [(starts[s], ends[e - 1]) for way in self._ways for s, e in _spans(view, way)]
-        out, at = [], 0
-        for start, end in sorted(found):
-            if start >= at:
-                out += [text[at:start], MASK]
-            at = max(at, end)
-        return "".join([*out, text[at:]])
+        return cover(text, mask_spans(text, self._ways))
 
     def masks_number(self, n: int | float) -> bool:
         """Whether a number is how SQL reads a known identifier's text: `CAST(x AS INTEGER)`, `CAST(x AS REAL)` or

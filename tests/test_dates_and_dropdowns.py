@@ -548,7 +548,7 @@ def test_a_printed_date_is_read_month_first(printed, iso):
 @pytest.mark.parametrize(
     "value",
     ["2025-03-14", "2025-03-14T08:15:00Z", "20250314", "", None, "March 14", "14/03/2025", "25/25/2025",
-     "02/30/2025", "03/14/25", "03/14/1850", "03/14/2025 25:00", "03/14/2025 13:00 PM", "2025/03/14"],
+     "02/30/2025", "03/14/25", "03/14/1850", "03/14/2025 25:00", "03/14/2025 13:00 PM", "2025/02/30", "2025/14/03"],
 )
 def test_other_values_are_left_exactly_as_they_were(value):
     out, printed = dates.read_printed_date(value)
@@ -578,3 +578,91 @@ def test_a_standing_alone_eight_digit_run_still_is(text, iso):
 def test_a_stand_alone_run_beats_an_id_before_it():
     assert dates.detect_doc_date(None, ["Accession A20250101 collected 20250314"]) == "2025-03-14"
     assert dates.detect_doc_date(None, ["20251399 collected 20250314"]) == "2025-03-14"  # not a real date
+
+
+@pytest.fixture
+def on_21_dec_2026(monkeypatch):
+    class Fixed(date):
+        @classmethod
+        def today(cls):
+            return cls(2026, 12, 21)
+
+    monkeypatch.setattr(dates, "date", Fixed)
+
+
+@pytest.mark.parametrize(("printed", "iso"), [
+    ("2025/03/14", "2025-03-14"), ("2025/3/4", "2025-03-04"), ("2025/03/14 08:15", "2025-03-14T08:15"),
+])
+def test_a_year_first_date_has_one_reading_so_nothing_is_said_about_it(printed, iso):
+    assert dates.read_printed_date(printed) == (iso, None)
+
+
+@pytest.mark.parametrize(("printed", "iso"), [
+    ("03/14/25", "2025-03-14"), ("3/4/25", "2025-03-04"), ("12/21/26", "2026-12-21"),
+    ("01/01/70", "1970-01-01"),  # the earliest 19YY read
+    ("05/14/81", "1981-05-14"), ("02/29/00", "2000-02-29"), ("03/14/25 8:15 PM", "2025-03-14T20:15"),
+])
+def test_a_two_digit_year_is_a_past_day_from_1970_on(on_21_dec_2026, printed, iso):
+    assert dates.read_printed_date(printed, past=True) == (iso, printed)
+    assert dates.read_printed_date(printed) == (printed, None)  # a date that may lie ahead keeps its print
+
+
+@pytest.mark.parametrize("value", ["14/03/25", "02/29/25", "13/13/25", "25/03/14", "03-14-25", "03.14.25", "03/14/025", "03/25",
+                                   "12/22/26", "01/01/27", "12/31/69"])  # tomorrow, next year, and before 1970
+def test_other_two_digit_years_stay_as_printed(on_21_dec_2026, value):
+    assert dates.read_printed_date(value, past=True) == (value, None)
+
+
+@pytest.mark.parametrize("name", [
+    "labs20250314.pdf", "LabResults20250314.pdf", "Report2025-03-14.pdf", "20250314labs.pdf", "2024-01-01/labs20250314.pdf",
+    "A20240101_bloodtest20250314.pdf",
+])
+def test_a_date_touching_a_document_word_in_a_file_name_counts(name):
+    assert dates.detect_doc_date(name) == "2025-03-14"
+
+
+@pytest.mark.parametrize("name", [
+    "A20250314.pdf", "ACC20250314.pdf", "MRN20250314.pdf", "scan20250314.pdf", "xlabs20250314.pdf", "labs20250314B.pdf",
+    "labs120250314.pdf", "labs202503141.pdf", "labs20250230.pdf", "labs20991231.pdf", "doblabs19800514.pdf", "1labs20250314.pdf",
+])
+def test_other_letters_or_digits_touching_a_date_make_it_an_id(name):
+    assert dates.detect_doc_date(name) is None
+
+
+def test_a_glued_date_counts_only_in_a_file_name_and_only_when_it_is_not_listed():
+    from diagnoser.scrub import Scrubber
+
+    assert dates.detect_doc_date(None, ["labs20250314"]) is None
+    assert dates.detect_doc_date("labs20250101_20250314.pdf") == "2025-03-14"  # one standing alone comes first
+    scrub = Scrubber(["1982-07-19"])
+    assert dates.detect_doc_date("labs19820719.pdf", scrub=scrub) is None
+    assert dates.detect_doc_date("labs20250314.pdf", scrub=scrub) == "2025-03-14"
+
+
+@pytest.mark.parametrize("lines", [
+    ["Printed 2025-03-20", "Collected: 2025-03-14"],
+    ["Reported on 2025-03-16", "Drawn 2025-03-14"],
+    ["Printed 2025-03-20", "Reported: 2025-03-14"],
+    ["Printed 2025-03-20", "Report date 2025-03-14"],
+    ["Reported: 2025-03-16  Collected: 2025-03-14"],
+    ["2025-03-20 Specimen collected on 08:10am 2025-03-14"],
+    ["Printed 2025-03-20 | Collection date/time: 08:10 20250314"],
+    ["2025-03-20", "Collected: 2025-03-14", "Collected: 2025-03-12"],  # the first of two alike
+])
+def test_a_labelled_header_date_wins(lines):
+    assert dates.detect_doc_date("20240101.pdf", lines) == "2025-03-14"
+
+
+@pytest.mark.parametrize("lines", [
+    ["2025-03-14", "Received 2025-03-16"],
+    ["Visit 2025-03-14", "The patient reported 2024-01-01 as the first day"],
+    ["Visit 2025-03-14", "Collected: 03/12/2025 2025-03-16"],  # the label belongs to the date it can't read
+    ["Visit 2025-03-14", "Collected: Received: 2025-03-16"],
+    ["Visit 2025-03-14", "Withdrawn 2025-03-16"],
+    ["Visit 2025-03-14", "Collected 2025-02-30"],
+    ["2025-03-14 collected, 2025-03-16 reported"],
+    ["Visit 2025-03-14", "DOB 1980-05-14 collected 1980-05-14", "D.O.B. collected: 1980-05-14"],
+    ["D.O.B.: 1980-05-14", "Visit 2025-03-14"],
+])
+def test_a_label_counts_only_for_its_own_date_and_never_on_a_birth_date_line(lines):
+    assert dates.detect_doc_date(None, lines) == "2025-03-14"

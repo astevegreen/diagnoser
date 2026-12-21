@@ -105,6 +105,7 @@
         </select></label>
         <label>Date {% if not doc.doc_date or (doc.doc_date | is_iso_day) %}<input type="date" name="doc_date" value="{{ doc.doc_date }}">{% else %}<input type="text" name="doc_date" value="{{ doc.doc_date }}" placeholder="YYYY-MM-DD">{% endif %}</label>
       </div>
+      {% if doc_date_check %}<ul class="checks"><li>{{ doc_date_check }}</li></ul>{% endif %}
       {% if doc_date_read %}<p class="muted">Read as {{ doc.doc_date }} from {{ doc_date_read }}, month first. Change it if the page prints the day first.</p>{% endif %}
       {% if source_kind == "text" %}
       <fieldset class="lab">
@@ -133,7 +134,7 @@
           <label>Range <input name="lab-{{ lab.i }}-ref_text" value="{{ lab["values"].ref_text }}"></label>
           <label>Flag <input name="lab-{{ lab.i }}-flag" value="{{ lab["values"].flag }}" size="3"></label>
           {% set cv = lab["values"].collected_at %}
-          <label>Collected {% if not cv or (cv | is_iso_day) %}<input type="date" name="lab-{{ lab.i }}-collected_at" value="{{ cv }}">{% else %}<input type="text" name="lab-{{ lab.i }}-collected_at" value="{{ cv }}" placeholder="YYYY-MM-DD">{% endif %}</label>
+          <label>Collected {% if not cv or (cv | is_iso_day) %}<input type="date" name="lab-{{ lab.i }}-collected_at" value="{{ cv }}">{% else %}<input type="text" name="lab-{{ lab.i }}-collected_at" value="{{ cv }}" placeholder="YYYY-MM-DD"{% if focus == "lab-" ~ lab.i ~ "-collected_at" %} autofocus{% endif %}>{% endif %}</label>
         </div>
         {% if lab.date_read %}<p class="muted">Read as {{ lab["values"].collected_at }} from {{ lab.date_read }}, month first. Change it if the page prints the day first.</p>{% endif %}
         {% if lab.date_from_doc %}<p class="muted">Collected: document's date.</p>{% endif %}
