@@ -191,9 +191,11 @@ DRAFTS: tuple[Draft, ...] = (
     # Diabetes (ADA): below the prediabetes ranges, for people who aren't pregnant.
     _row("4548-4", "ada-2026", _ADA, kind="decision_limit", high=5.7, high_inclusive=False,
          note="Below the ADA's prediabetes range (5.7 to 6.4%); 6.5% or more meets the diabetes criterion. " + _NOT_PREGNANT),
-    _row("2345-7", "ada-2026-fasting", _ADA, kind="decision_limit", high=100.0, high_inclusive=False, fasting=True,
-         note="Fasting plasma glucose below the ADA's impaired fasting glucose range (100 to 125 mg/dL); 126 or more "
-              "meets the diabetes criterion. ADA counts as fasting nothing with calories for at least 8 hours. " + _NOT_PREGNANT),
+    # One row for both glucose codes: 1558-6 says fasting itself (`set_ranges.FASTING_LOINCS`), 2345-7 needs the mark.
+    *(_row(code, "ada-2026-fasting", _ADA, kind="decision_limit", high=100.0, high_inclusive=False, fasting=True,
+           note="Fasting plasma glucose below the ADA's impaired fasting glucose range (100 to 125 mg/dL); 126 or more "
+                "meets the diabetes criterion. ADA counts as fasting nothing with calories for at least 8 hours. " + _NOT_PREGNANT)
+      for code in ("2345-7", "1558-6")),
     # Lipids.
     _row("13457-7", "acc-aha-2026", _ACC_AHA, kind="risk_target", high=100.0, high_inclusive=False, note=_LDL),
     _row("18262-6", "acc-aha-2026", _ACC_AHA, kind="risk_target", high=100.0, high_inclusive=False, note=_LDL),
@@ -283,7 +285,7 @@ NAMES: dict[str, str] = {  # a plain name per code for the page, where the recor
     "751-8": "Neutrophils, absolute", "731-0": "Lymphocytes, absolute", "742-7": "Monocytes, absolute",
     "711-2": "Eosinophils, absolute", "704-7": "Basophils, absolute", "770-8": "Neutrophils, %",
     "736-9": "Lymphocytes, %", "5905-5": "Monocytes, %", "713-8": "Eosinophils, %", "706-2": "Basophils, %",
-    "2345-7": "Glucose", "3094-0": "Urea nitrogen (BUN)", "2160-0": "Creatinine", "98979-8": "eGFR (CKD-EPI 2021)",
+    "2345-7": "Glucose", "1558-6": "Glucose, fasting", "3094-0": "Urea nitrogen (BUN)", "2160-0": "Creatinine", "98979-8": "eGFR (CKD-EPI 2021)",
     "62238-1": "eGFR (CKD-EPI 2009)", "33914-3": "eGFR (MDRD)", "48642-3": "eGFR (MDRD, race-split code)",
     "48643-1": "eGFR (MDRD, race-split code)", "2951-2": "Sodium", "2823-3": "Potassium", "2075-0": "Chloride",
     "2028-9": "Carbon dioxide, total", "1963-8": "Bicarbonate", "17861-6": "Calcium", "2885-2": "Protein, total",

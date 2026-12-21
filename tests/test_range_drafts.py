@@ -138,7 +138,7 @@ def test_ages_sex_fasting_and_bound_rules_are_well_formed(change):
 _BANDS = ("age-1-2", "age-2-5", "age-5-8", "age-8-12", "male-12-15", "male-15-18", "male-18-up", "female-12-15",
           "female-15-18", "female-18-up")
 _SLUGS = {  # every draft's id, pinned: an id that changes is a new draft, and the owner's acceptance of it is lost
-    "4548-4": ("ada-2026",), "2345-7": ("ada-2026-fasting",),
+    "4548-4": ("ada-2026",), "2345-7": ("ada-2026-fasting",), "1558-6": ("ada-2026-fasting",),
     "13457-7": ("acc-aha-2026",), "18262-6": ("acc-aha-2026",), "43396-1": ("nhlbi-2024",),
     "2085-9": ("nhlbi-2024-male", "nhlbi-2024-female"),
     "2093-3": ("ncep-atp3-2001-adult",), "2571-8": ("ncep-atp3-2001-adult-fasting",),
@@ -183,6 +183,22 @@ def test_no_two_rows_of_a_test_share_their_conditions_or_could_meet_one_reading(
     payloads = [set_ranges.check_range(range_drafts.accepted(d)) for d in range_drafts.DRAFTS]
     clashes = [(a["range_id"], b["range_id"]) for a, b in combinations(payloads, 2) if set_ranges.overlaps(a, b)]
     assert clashes == []
+
+
+def test_the_fasting_glucose_code_reuses_the_sourced_row_and_needs_no_mark():
+    (plain,), (fasting,) = ([d for d in range_drafts.DRAFTS if d.loinc == c] for c in ("2345-7", "1558-6"))
+    assert dataclasses.replace(fasting, draft_id=plain.draft_id, loinc=plain.loinc) == plain
+    assert normalize.UNITS["1558-6"] == normalize.UNITS["2345-7"]
+
+    def status(d: Draft, mark: bool | None = None):
+        payload = range_drafts.accepted(d)
+        held = payload | payload["conditions"] | {"unit_std": payload["unit"]}
+        row = {"loinc": d.loinc, "value_num": 90.0, "value_std": 90.0, "unit_std": d.unit, "comparator": None}
+        v = set_ranges.judge(row, [held], set(), set_ranges.variables_on("2024-09-15", (1981, None), "female", (), mark))
+        return v.status, v.missing or v.printed_reason
+
+    assert status(fasting) == ("within", None) and status(plain) == ("cant_judge", ("fasting",))
+    assert status(fasting, mark=False) == ("printed", "no_set_range")  # the owner's mark wins over the code
 
 
 def test_only_the_ckd_epi_codes_get_the_nkf_number():

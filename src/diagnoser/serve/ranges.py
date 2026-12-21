@@ -124,9 +124,10 @@ def _names(conn: sqlite3.Connection | None) -> dict[str, str]:
 
 def fasting_draws(conn: sqlite3.Connection | None, token: str, decided: sr.Decisions) -> list[dict]:
     """The draws (a document's results of one day) that need a fasting mark: those holding a test for which the
-    profile accepted a range with a fasting condition. Draws already marked stay listed, so a mark can be changed
+    profile accepted a range with a fasting condition, unless its code itself says fasting. Draws already marked stay listed, so a mark can be changed
     or cleared. Newest first."""
-    need = sorted({r["loinc"] for r in decided.ranges.values() if r["conditions"]["fasting"] is not None})
+    need = sorted({r["loinc"] for r in decided.ranges.values() if r["conditions"]["fasting"] is not None}
+                  - sr.FASTING_LOINCS)  # a code that itself says fasting needs no mark
     draws: dict[tuple[str, str], dict] = {}
     if conn is not None and need:
         rows = conn.execute(

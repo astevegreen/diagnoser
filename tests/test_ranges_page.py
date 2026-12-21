@@ -463,6 +463,16 @@ def test_fasting_lists_only_the_draws_a_range_needs_and_marks_them(fx, drafts, r
     refused(c.post("/ranges/fasting", data=mark | {"profile": "pa"}, headers=POST), "that draw isn't on this page")
 
 
+def test_a_fasting_code_needs_no_mark(fx, rebuilds):
+    d, = [d for d in range_drafts.DRAFTS if d.loinc == "1558-6"]
+    add_doc(fx, DOC, "2024-09-15", loinc="1558-6")
+    rebuild.run_rebuild(fx.ctx, fx.cfg)
+    c = client(fx)
+    c.post("/ranges/accept", data={"draft_id": d.draft_id, "profiles": ["pb"]}, headers=POST)
+    assert d.draft_id in sr.decisions_now(fx.data_root, "pb").ranges
+    assert f"<code>{DOC}</code>" not in c.get("/ranges").text
+
+
 # ---- the routes' guards and the save's cache refresh -----------------------------------------------------------
 
 

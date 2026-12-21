@@ -78,10 +78,9 @@ CONDITION_VARIABLES = ("pregnancy", "menopause")  # the variables kept as dated 
 FEMALE_ONLY = ("pregnancy", "menopause")  # never asked of a male profile: a range conditioned on one is ruled out
 
 # LOINC codes whose name says the specimen was taken fasting, among the codes `normalize.UNITS` knows: only
-# those can be judged. None of its 70 codes says so today (the 92 codes the NLM Clinical Tables LOINC search
-# finds for "fasting", Dec 2026, are all outside it); a fasting code added to the unit table goes here too.
-# The owner's mark on a draw wins over the code.
-FASTING_LOINCS: frozenset[str] = frozenset()
+# those can be judged: a fasting code added to the unit table goes here too. The owner's mark on a draw wins over
+# the code. 1558-6 is "Fasting glucose [Mass/volume] in Serum or Plasma" (NLM Clinical Tables LOINC search, Dec 2026).
+FASTING_LOINCS: frozenset[str] = frozenset({"1558-6"})
 
 STATUSES = ("within", "above", "below", "not_outside", "cant_judge", "printed")
 PRINTED_REASONS = (
