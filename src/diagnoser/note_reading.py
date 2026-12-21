@@ -155,6 +155,10 @@ def check_identities(root: Path, note: Held) -> None:
         raise UserError(f"an identifier is in the note ({', '.join(left)}); open it on Review and mask it first")
 
 
+_CHANGED = ("the document changed while it was being read, so nothing was replaced; Gemini's reply is kept, so "
+            "reading it again costs nothing")
+
+
 class Reading:
     """One reading of one note: `extract.stage` hands it the read record, and it returns the staging file to write."""
 
@@ -166,11 +170,16 @@ class Reading:
     def onto(self, record: dict, checks: list[dict], extra: dict) -> dict:
         note = held(self.root, self.note.profile, self.note.doc_id)
         if note is None or note.mark != self.note.mark:
-            raise UserError("the document changed while it was being read, so nothing was replaced; Gemini's reply is kept, so "
-                            "reading it again costs nothing")
+            raise UserError(_CHANGED)
         if not self.still_wanted():
             raise UserError("cancelled; the note stays as it was, and Gemini's reply is kept, so reading it again costs nothing")
+        self._onto = note
         return _combined(self.root, note, record, checks, extra, self.machine, self.now)
+
+    def check_unchanged(self) -> None:
+        """Right before the write: refuse if a draft or a Verify landed since `onto` read the note."""
+        if held(self.root, self.note.profile, self.note.doc_id) != self._onto:
+            raise UserError(_CHANGED)
 
     def log(self) -> None:
         """The event, once the staging file is written. Without it the reading is taken back."""

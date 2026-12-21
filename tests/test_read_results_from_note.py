@@ -97,7 +97,7 @@ class Doc:
     def screen_form(self):
         """What the review screen's Verify sends: every field as shown."""
         m = review.screen(self.fx.data_root, self.profile, self.id, cfg=self.fx.cfg)
-        form = {f: v for f, v in m["doc"].items() if v}
+        form = {f: v for f, v in m["doc"].items() if v} | ({"reading": m["reading"]["at"]} if m["reading"] else {})
         for prefix, rows in [("lab", m["labs"])] + [(g["prefix"], g["rows"]) for g in m["others"]]:
             for row in rows:
                 form |= {f"{prefix}-{row['i']}-{f}": v for f, v in row["values"].items()}
@@ -408,15 +408,74 @@ def test_an_event_that_cant_be_written_takes_the_reading_back(doc, monkeypatch):
     assert doc.read()["status"] == "failed" and doc.but_transcripts() == before
 
 
+@pytest.mark.parametrize("correction", [False, True])
+def test_a_page_opened_before_the_reading_cant_verify_its_rows(doc, correction):
+    root = doc.fx.data_root
+    if correction:
+        doc.verify()
+        review.reopen(root, "pa", doc.id, "desktop")
+    old_page = doc.screen_form() | {"authored_by": "provider", "note-0-text": "Typed on the old page.", "action": "verify"}
+    doc.read()
+    r = doc.client.post(doc.url, data=old_page, headers=POST)
+    assert r.status_code == 422 and "changed after this page was opened" in r.text and "Typed on the old page." in r.text
+    if correction:
+        assert doc.verified["revision"] == 1
+    else:
+        assert not review.verified_path(root, "pa", doc.id).exists()
+    # The page shown with the refusal carries the reading, so Verify works from there; the other way round is refused too.
+    at = review.screen(root, "pa", doc.id, cfg=doc.fx.cfg)["reading"]["at"]
+    assert f'name="reading" value="{at}"' in r.text
+    shown = doc.screen_form()
+    note_reading.set_aside(root, "pa", doc.id, "desktop")
+    with pytest.raises(UserError, match="changed after this page"):
+        review.verify(root, "pa", doc.id, shown, "desktop")
+
+
+@pytest.mark.parametrize("then", ["draft", "verify"])
+def test_a_save_between_the_check_and_the_write_isnt_overwritten(doc, monkeypatch, then):
+    combined = note_reading._combined
+
+    def slow(*args):
+        out = combined(*args)
+        if then == "verify":
+            doc.verify()
+        else:
+            review.save_draft(doc.fx.data_root, "pa", doc.id, FORM | {"note-0-text": "Typed just now."})
+        return out
+
+    monkeypatch.setattr(note_reading, "_combined", slow)
+    assert doc.read()["status"] == "failed"
+    if then == "verify":
+        assert doc.staging["status"] == "verified" and doc.verified["revision"] == 1
+    else:
+        assert doc.staging["review"]["draft"]["note-0-text"] == "Typed just now." and "reading" not in doc.staging
+
+
+def test_a_note_with_no_row_left_isnt_said_to_be_the_first_row(doc):
+    doc.verify(**{"note-0-drop": "on"})
+    doc.read()
+    page = doc.client.get(doc.url).text
+    assert "Results read from your note" in page and "first row under Notes" not in page
+
+
 # ---- privacy and profiles ------------------------------------------------------------------------------------------
 def test_masking_a_word_reaches_the_note_kept_under_the_reading(doc):
     root = doc.fx.data_root
     doc.verify(**{"note-0-text": "Seen by Zorblatt Quimby."})
     doc.read()
     review.mask_and_rescrub(root, "pa", "Zorblatt Quimby", "names", "desktop")
-    assert "Zorblatt" not in json.dumps(doc.staging["record"]) + json.dumps(doc.staging["reading"])
+    under = {k: v for k, v in doc.staging["reading"]["before"].items() if k != "revisions"}  # an earlier revision is kept as it was
+    assert under["record"]["notes"] and "Zorblatt" not in json.dumps([doc.staging["record"], under])
     review.verify(root, "pa", doc.id, doc.screen_form(), "desktop")
     assert doc.verified["revision"] == 3 and "Zorblatt" not in json.dumps(doc.verified)
+
+
+def test_masking_under_a_reading_keeps_the_earlier_revision_after_set_aside(doc):
+    doc.verify(**{"note-0-text": "Seen by Zorblatt Quimby."})
+    doc.read()
+    review.mask_and_rescrub(doc.fx.data_root, "pa", "Zorblatt Quimby", "names", "desktop")
+    note_reading.set_aside(doc.fx.data_root, "pa", doc.id, "desktop")
+    assert [r["revision"] for r in doc.staging["revisions"]] == [1] and doc.verified["revision"] == 2
 
 
 def test_a_note_masked_before_the_reading_still_reads(doc):

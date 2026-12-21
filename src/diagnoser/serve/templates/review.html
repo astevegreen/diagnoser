@@ -22,7 +22,7 @@
 {% if error %}<p class="banner fail" role="alert">{{ error_prefix | default("Not verified: ") }}{{ error }}</p>{% endif %}
 {% if lock %}<p class="banner warn">Verification may be running on <code>{{ lock.machine }}</code>: it opened the review screen {% if lock.minutes == 0 %}less than a minute{% else %}{{ lock.minutes }} minute(s){% endif %} ago. Verifying the same document on both machines at once ends with the second one refused, so finish on one. This is only a warning; Drive syncs with a lag.</p>{% endif %}
 {% if reading %}<p class="banner warn">Results read from your note: check the rows below. {% if reopened %}The verified note stays in force until you press Verify, which saves revision {{ reopened.from_revision + 1 }} and keeps revision {{ reopened.from_revision }}.{% else %}Nothing counts until you press Verify.{% endif %}</p>
-<p class="muted">Your note's text is kept as the first row under Notes, with anything you typed, and the type, date and author you had set. Tick its Drop box if you don't want it beside the rows.{% if reading.doc_date %} Gemini read the date as {{ reading.doc_date }}; yours is kept, so change it below if Gemini is right.{% endif %}{% if reading.doc_type %} Gemini read the type as {{ reading.doc_type }}; yours is kept.{% endif %}</p>
+<p class="muted">{% if reading.carried %}Your note's text is kept as the first row under Notes, with anything you typed. Tick its Drop box if you don't want it beside the rows. {% endif %}The type, date and author you had set are kept.{% if reading.doc_date %} Gemini read the date as {{ reading.doc_date }}; yours is kept, so change it below if Gemini is right.{% endif %}{% if reading.doc_type %} Gemini read the type as {{ reading.doc_type }}; yours is kept.{% endif %}</p>
 {% elif reopened %}<p class="banner warn">Correcting revision {{ reopened.from_revision }}: Verify saves revision {{ reopened.from_revision + 1 }}, and revision {{ reopened.from_revision }} is kept. Until then the cache keeps revision {{ reopened.from_revision }}. <a href="/review/{{ profile }}/{{ doc_id }}/ai-view">See what AI sees</a></p>{% endif %}
 {% if has_draft and not message %}<p class="banner ok">Opened where you left off: your draft is in the fields.</p>{% endif %}
 
@@ -74,6 +74,7 @@
     {% if encoding == "cp1252" %}<p class="banner warn">This file was decoded as Windows-1252 rather than UTF-8; check accented characters and units.</p>{% endif %}
     {% if uncited_lines %}<p class="banner warn">Lines holding a number that no row cites: {{ uncited_lines | join(", ") }}.</p>{% endif %}
     <form method="post" action="/review/{{ profile }}/{{ doc_id }}">
+      {% if reading %}<input type="hidden" name="reading" value="{{ reading.at }}">{% endif %}
       {% if source_kind == "tabular" %}
       <p class="muted">Type: <code>{{ doc.doc_type }}</code> · Date: <code>{{ doc.doc_date }}</code></p>
       <h2>Lab results</h2>

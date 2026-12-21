@@ -336,6 +336,8 @@ def stage(
     left = scrub.survivors(json.dumps(checked, ensure_ascii=False))
     if left:
         raise UserError(f"document {doc_id}: an identifier survived scrubbing ({', '.join(left)}); nothing staged")
+    if reading is not None:
+        reading.check_unchanged()
     staging_path.parent.mkdir(parents=True, exist_ok=True)
     atomic_write_text(staging_path, json.dumps(staging, indent=2, ensure_ascii=False, sort_keys=True) + "\n")
     return blanked

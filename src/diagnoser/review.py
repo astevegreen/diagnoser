@@ -581,7 +581,7 @@ def screen(root: Path, profile: str, doc_id: str, typed: dict[str, str] | None =
         "has_draft": bool(draft) and typed is None,
         "reopened": staging.get("reopened") if staging.get("status") == REOPENED else None,
         "reading": reading and {
-            "carried": reading.get("carried") or 0, "doc_date": (reading.get("saw") or {}).get("doc_date"),
+            "at": reading.get("at") or "", "carried": reading.get("carried") or 0, "doc_date": (reading.get("saw") or {}).get("doc_date"),
             "doc_type": dict(DOC_TYPES).get((reading.get("saw") or {}).get("doc_type"), (reading.get("saw") or {}).get("doc_type")),
         },
         "read_results": note_reading.held(root, profile, doc_id) is not None,
@@ -928,6 +928,9 @@ def verify(root: Path, profile: str, doc_id: str, form: dict[str, str], machine:
     """Write the verified file and the event, then mark the staging file verified (it is kept). Returns the event."""
     now = now or _now()
     staging = load(root, profile, doc_id)
+    if (form.get("reading") or "") != (open_reading(staging) or {}).get("at", ""):
+        # The form was opened before the note's results were read, or before that reading was set aside.
+        raise UserError("the rows of this document changed after this page was opened; what you typed is kept as a draft, so check the rows below, then verify")
     target = verified_path(root, profile, doc_id)
     reopened = staging.get("status") == REOPENED
     if reopened:
@@ -1457,7 +1460,10 @@ def mask_and_rescrub(
                     st["revisions"] = sorted(kept, key=lambda r: r.get("revision", 1))
                     if st.get("status") == REOPENED and isinstance(st.get("reopened"), dict):
                         st["reopened"]["from_revision"] = revision
-                        mark = (open_reading(st) or {}).get("before", {}).get("reopened")
+                        under = (open_reading(st) or {}).get("before", {})  # the note under a reading keeps its history too
+                        if under:
+                            under["revisions"] = st["revisions"]
+                        mark = under.get("reopened")
                         if isinstance(mark, dict):  # the correction a reading was put onto
                             mark["from_revision"] = revision
                         if drop_indices:
