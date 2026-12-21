@@ -126,6 +126,61 @@ def test_short_identifiers_and_single_word_names_are_not_masked(tmp_path):
     assert masker("A1c 12345, 0142 for Quillon Testperson (ZXQ900417); Quillon") == "A1c 12345, 0142 for [redacted] [redacted]); Quillon"  # the pattern takes an opening bracket, as the scrubber does
 
 
+ZOE = "Zo\u00eb Fernhollow"
+
+
+def _masker(tmp_path, **person):
+    path = tmp_path / "identities.json"
+    path.write_text(json.dumps({"profiles": {"pa": person}}), encoding="utf-8")
+    return textdoc.Masker.from_identities(path)
+
+
+@pytest.mark.parametrize("printed", [
+    ZOE, "ZOE FERNHOLLOW", "Fernhollow, Zoe", "Zoe\u0308 Fernhollow", "ZOE\u0308 FERNHOLLOW", "Zo\u00eb Fern\u00adhollow", "Zoe\u200b Fernhollow",
+])
+def test_a_listed_name_is_masked_whatever_its_accents(tmp_path, printed):
+    masker = _masker(tmp_path, names=[ZOE])
+    assert masker(f"Seen: {printed}, 5.4 % na\u00efve") == "Seen: [redacted], 5.4 % na\u00efve"
+    assert masker("Zoe, Fern, hollow 5.4") == "Zoe, Fern, hollow 5.4"
+
+
+def test_a_folded_match_of_another_length_masks_the_right_part(tmp_path):
+    masker = _masker(tmp_path, names=["Strassen Quillfeather", "\u00c6sa Wei\u00dfdorn"])
+    assert masker("\u00e9 Stra\u00dfen Quillfeather 1.2") == "\u00e9 [redacted] 1.2"
+    assert masker("\u00df AESA WEISSDORN \u00df 3.4") == "\u00df [redacted] \u00df 3.4"
+
+
+def test_what_the_list_masks_as_written_stays_masked(tmp_path):
+    masker = _masker(tmp_path, names=["Zoe\u0308 Fernhollow"], identifiers=["ZXQ900417"], phones=["555-010-0142"])
+    assert masker(f"{ZOE} ZXQ-900417 (555) 010 0142") == "[redacted] [redacted] [redacted]"
+    assert textdoc.Masker([])("Zoe Fernhollow") == "Zoe Fernhollow"
+
+
+@pytest.mark.parametrize(("name", "lines", "masked"), [
+    (ZOE, ["Seen: Zoe Fern-", "  hollow, 5.4", "TSH 2.1"], ["Seen: [redacted]", "  [redacted], 5.4", "TSH 2.1"]),
+    ("Zoe Fern-Hollow", ["Zo\u00eb Fern- ", "Hollow 5.4"], ["[redacted] ", "[redacted] 5.4"]),
+    (ZOE, ["Zoe Fernhollow well-", "being"], ["[redacted] well-", "being"]),
+])
+def test_a_name_broken_at_a_line_end_is_masked_and_the_lines_stay(tmp_path, name, lines, masked):
+    assert _masker(tmp_path, names=[name]).lines(lines) == masked
+
+
+def test_values_on_two_lines_never_read_as_one_listed_number(tmp_path):
+    lines = ["Glucose 555-", "0100142 88"]
+    assert _masker(tmp_path, phones=["555-0100142"]).lines(lines) == lines
+
+
+def test_a_broken_name_is_masked_in_what_is_sent(fx):
+    path = fx.cfg.raw_roots["pa1"] / "broken.md"
+    first, last = OWNER.split()[0], OWNER.split()[-1]
+    path.write_text(f"Seen: {first} {last[:4]}-\n{last[4:]} today\nTSH 2.1\n", encoding="utf-8")
+    inventory.write(fx.cfg, inventory.scan(fx.cfg).inventory)
+    sha = sha256_file(path)
+    fake = FakeTranscriber({sha: {"doc_type": "visit_note", "lab_results": [{"line": 3, "analyte": "TSH", "value": "2.1"}]}})
+    extract.run_extract(fx.cfg, fake, [sha[:16]])
+    assert fake.calls[0].text == "1: Seen: [redacted]\n2: [redacted] today\n3: TSH 2.1"
+
+
 def test_the_cache_holds_until_the_converter_changes(note, monkeypatch):
     _run(note)
     rep, fake = _run(note)

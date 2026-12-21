@@ -1056,6 +1056,34 @@ def test_us_printed_dates_are_read_month_first_and_verify_without_retyping(efx):
     review.verify(efx.data_root, "pa", _doc_id(efx, "letterhead"), form | {"lab-3-collected_at": "2025-03-14"}, "desktop")
 
 
+def test_a_date_verify_would_refuse_is_marked_on_the_screen_until_it_is_fixed(efx):
+    from diagnoser import review
+
+    _unverify(efx)
+    doc = _doc_id(efx, "letterhead")
+    reply = _reply(
+        [{**r, "collected_at": w} for r, w in zip(PANEL, ["03/14/25", "2025/03/14", "14/03/2025", "14/03/25", "2025-03-14T08:15"])],
+        doc_date="31.12.2024", follow_ups=[{"page": 1, "text": "repeat", "due_by": w} for w in ("09/12/27", "2027/09/12")],
+    )
+    extract.run_extract(efx.cfg, _fake(efx, {"letterhead": reply}), [doc])
+    label = review.CHECK_LABELS["date_unread"]
+    m = review.screen(efx.data_root, "pa", doc)
+    assert [lab["values"]["collected_at"] for lab in m["labs"]] == ["2025-03-14", "2025-03-14", "14/03/2025", "14/03/25", "2025-03-14T08:15"]
+    assert [lab["date_read"] for lab in m["labs"]] == ["03/14/25", None, None, None, None]
+    assert [label in lab["checks"] for lab in m["labs"]] == [False, False, True, True, False]
+    due = m["others"][0]["rows"]
+    assert [r["values"]["due_by"] for r in due] == ["09/12/27", "2027-09-12"]  # a due date can lie ahead: no century is guessed
+    assert [r["checks"] for r in due] == [[label], []]
+    assert m["doc_date_check"] == label
+    (item,) = [q for q in review.queue_items(efx.data_root) if q["doc_id"] == doc]
+    assert item["flagged"] == len(_staged(efx, "letterhead")["checks"]) + 4
+
+    fixed = {"doc_date": "2024-12-31", "lab-2-collected_at": "2025-03-14", "lab-3-collected_at": "2025-02-30", "fu-0-due_by": "2027-09-12"}
+    m = review.screen(efx.data_root, "pa", doc, typed=fixed)
+    assert [label in lab["checks"] for lab in m["labs"]] == [False, False, False, True, False]  # 30 February is still refused
+    assert m["doc_date_check"] is None and m["others"][0]["rows"][0]["checks"] == []
+
+
 def test_a_changed_date_no_longer_says_it_was_read_from_the_print(efx):
     from diagnoser import review
 
