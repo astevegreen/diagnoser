@@ -1,8 +1,8 @@
-"""My set range on the brief (PLAN §6.5 M6): `view=printed|set` on the brief, its page, its PDF and `brief render`;
-`brief show`, the agents' side, refuses the set view for now.
+"""My set range on the brief (PLAN §6.5 M6): `view=printed|set` on the brief, its page, its PDF, `brief render` and
+`brief show`, which gives agents the verdicts of `set_ranges.for_agents`.
 
 Synthetic numbers, sources and words only: no range here is a real reference range, and the Flag words ("w-in",
-...) stand in for the owner's (9b.6), which the code never invents. Profile `pa` (birth year 1979, no month; male)
+...) stand in for the owner's (9b.6). Profile `pa` (birth year 1979, no month; male)
 has the demo history and one more synthetic report on 2025-05-01. Against the set ranges: ALT is within one, AST
 above one, glucose can't be judged without the birth month (two ranges split at 46), CRP has none (the lab's printed
 range stands) and LDL is above one the owner changed."""
@@ -18,10 +18,11 @@ import pymupdf
 import pytest
 from conftest import confirm_settings
 from fastapi.testclient import TestClient
+from dx_scenario import put
 from test_brief import NEEDS_EDGE, TODAY, _fake_pdf, _later_tables, _pages_pdf, _stuff, _verified
 from test_brief_agent import _no_leak
 
-from diagnoser import brief, brief_agent, evidence, trends
+from diagnoser import brief, issues, trends
 from diagnoser import set_ranges as sr
 from diagnoser.errors import UserError
 from diagnoser.fixtures import MRN, OWNER, write_demo_history
@@ -353,6 +354,7 @@ def test_the_set_view_waits_for_every_word(sfx, monkeypatch, run, given):
 
 def test_the_page_offers_the_set_view_only_with_the_words(sfx, monkeypatch):
     client = page(sfx)
+    monkeypatch.setattr(brief, "SET_FLAG_WORDS", {})
     monkeypatch.setattr(brief, "html_to_pdf", _fake_pdf)
     for path in ("/briefs?profile=pa", "/briefs/pa/preview"):
         assert 'value="set"' not in client.get(path).text
@@ -490,58 +492,104 @@ def test_a_set_view_brief_is_refused_while_the_cache_is_behind(stale, words, run
 
 
 def test_the_preview_shows_a_banner_where_the_pdf_is_refused(stale, words, monkeypatch):
-    """Today `evidence.check_current` refuses any brief, in either view, while the cache lacks a set-range decision
-    (its WATCHED kinds hold them), so the banner shows only once that guard is narrowed: stood in for here."""
-    with pytest.raises(UserError, match="latest entries"):
-        brief.current(stale.data_root, stale.ctx.cache_db, "pa", TODAY)
-    monkeypatch.setattr(evidence, "check_current", lambda *a, **k: None)
     monkeypatch.setattr(brief, "html_to_pdf", _fake_pdf)
     client = page(stale)
     r = client.get("/briefs/pa/preview", params={"view": "set"})
     assert r.status_code == 200 and "set ranges here may be out of date" in r.text
     assert '<input type="hidden" name="view" value="set">' in r.text
-    assert "set ranges here may be out of date" not in client.get("/briefs/pa/preview").text
     r = client.post("/briefs/pa/render", data={"view": "set"}, headers=POST)
     assert r.status_code == 422 and "set-range decision" in r.text
+    # The printed brief shows nothing a set-range decision changes, so it waits for none.
+    r = client.get("/briefs/pa/preview")
+    assert r.status_code == 200 and "set ranges here may be out of date" not in r.text
     assert client.post("/briefs/pa/render", data={"view": "printed"}, headers=POST).status_code == 303
+
+
+def test_any_other_late_entry_still_refuses_both_views(sfx, words):
+    issues_event = {"issue_id": "is-00aa11bb", "issue": "Sore zindle", "onset": "2026"}
+    put(sfx, issues.REPORTED, "2026-12-02T09:00:00Z", "pa", **issues_event)
+    for view in ("printed", "set"):
+        with pytest.raises(UserError, match="latest entries"):
+            brief.current(sfx.data_root, sfx.ctx.cache_db, "pa", TODAY, view=view, stale_ok=True)
+
+
+def test_a_birth_date_changed_since_refuses_the_set_view(sfx, words):
+    toml = sfx.data_root / "private" / "profiles.toml"
+    toml.write_text(toml.read_text(encoding="utf-8").replace("birth_year = 1979", "birth_year = 1979\nbirth_date = 1979-02-03"),
+                    encoding="utf-8")
+    with pytest.raises(UserError, match="a birth date or sex changed since"):
+        brief.current(sfx.data_root, sfx.ctx.cache_db, "pa", TODAY, view="set")
+    assert brief.current(sfx.data_root, sfx.ctx.cache_db, "pa", TODAY)["range_view"] == "printed"
+
+
+# ---- the owner's words (21 Dec 2026) --------------------------------------------------------------------------------
+
+
+def test_the_owners_words_are_in_so_the_set_view_is_offered(sfx):
+    assert brief.SET_FLAG_WORDS == {"within": "within set range", "above": "above set range", "below": "below set range",
+                                    "not_outside": "can't tell from this result"}
+    assert brief.set_view_ready()
+    client = page(sfx)
+    for path in ("/briefs?profile=pa", "/briefs/pa/preview"):
+        assert '<input type="radio" name="view" value="set">' in client.get(path).text
+    html = client.get("/briefs/pa/preview", params={"view": "set"}).text
+    assert '<td class="full">within set range</td>' in html and '<td class="full">above set range</td>' in html
 
 
 # ---- agents ---------------------------------------------------------------------------------------------------------
 
 
-AGENTS_REFUSED = "the set view isn't available to agents yet"
+def _shown(fx, run, *argv) -> dict:
+    code, out, err = run(fx.ctx, "brief", "show", "pa", *argv)
+    assert code == 0, err
+    _no_leak(fx, out + err)
+    return json.loads(out)
 
 
-@pytest.mark.parametrize("ready", [False, True])
-def test_brief_show_refuses_the_set_view_for_now(sfx, run, monkeypatch, ready):
-    """The stored verdicts can tell an agent the birth month ("missing: exact age" only in it), bound the birthday
-    (verdicts either side of an age-band edge) or date a pregnancy or menopause period. Until `brief show` is wired to
-    verdicts worked out from the birth year, sex and fasting marks alone, the set view is refused there, words or not."""
-    if ready:
-        monkeypatch.setattr(brief, "SET_FLAG_WORDS", dict(WORDS))
+AGENTS_S1 = {"key": "S1", "body": "Synthetic Body", "document": None, "year": 2024, "changed": None}
+AGENTS_S2 = {"key": "S2", "body": "Synthetic Heart Body", "document": None, "year": 2023, "changed": True}
+
+
+def test_brief_show_gives_the_set_view_with_the_agents_verdicts(sfx, words, run, monkeypatch):
+    """What `set_ranges.for_agents` gives: the same verdicts here, with no range's id, document or day of acceptance."""
     confirm_settings(sfx)
-    code, out, err = run(sfx.ctx, "brief", "show", "pa", "--view", "set")
-    assert code == 2 and AGENTS_REFUSED in err and not out
-    with pytest.raises(UserError, match=AGENTS_REFUSED):
-        brief_agent.show(sfx.data_root, sfx.ctx.cache_db, "pa", view="set")
-    for view in (None, "printed", "bogus"):  # the printed view is shown as before, with no verdict in it
-        shown = json.loads(brief_agent.show(sfx.data_root, sfx.ctx.cache_db, "pa", view=view))
+    b = _shown(sfx, run, "--view", "set")
+    assert b["range_view"] == "set" and b["range_sources"] == [AGENTS_S1, AGENTS_S2]
+    owners = _labs(_assemble(sfx, "set"))
+    assert {n: _cells(r) for n, r in _labs(b).items()} == {n: _cells(r) for n, r in owners.items()}
+    text = json.dumps(b)
+    assert "rg-0000000" not in text and CHANGED_ON not in text and "Synthetic guidance" not in text
+    for argv in ((), ("--view", "printed")):  # the printed view, with no verdict in it
+        shown = _shown(sfx, run, *argv)
         assert shown["range_view"] == "printed" and shown["range_sources"] == []
         assert all(r["verdict"] is None and r["range_kind"] == "printed" for r in shown["sections"]["labs"]["rows"])
 
 
-def test_brief_show_refuses_a_saved_set_view_brief(fx, words, run, monkeypatch):
-    """The owner's own set-view PDF keeps the stored verdicts; its `brief.json` is never shown to an agent."""
+def test_brief_show_waits_for_the_words_too(sfx, run, monkeypatch):
+    monkeypatch.setattr(brief, "SET_FLAG_WORDS", {})
+    confirm_settings(sfx)
+    code, out, err = run(sfx.ctx, "brief", "show", "pa", "--view", "set")
+    assert code == 2 and "owner's words" in err and not out
+
+
+def test_a_saved_set_view_brief_shows_agents_their_version_only(fx, words, run, monkeypatch):
     write_demo_history(fx)
     _write(fx, body=f"{OWNER} Clinic", document=f"Guide {MRN}")
     monkeypatch.setattr(brief, "html_to_pdf", _fake_pdf)
     confirm_settings(fx)
-    brief.render(fx.cfg, fx.ctx.cache_db, "pa", TODAY, view="set")
+    path, _ = brief.render(fx.cfg, fx.ctx.cache_db, "pa", TODAY, view="set")
+    b = _shown(fx, run, TODAY)
+    assert b["range_view"] == "set" and brief.FOR_AGENTS not in b
+    assert all(s["document"] is None for s in b["range_sources"]) and OWNER not in json.dumps(b)
+
+    saved = path.parent / brief.INPUT
+    data = json.loads(saved.read_text(encoding="utf-8"))
+    assert data["range_sources"][0]["document"] == f"Guide {MRN}"  # the owner's own, whole
+    saved.write_text(json.dumps({k: v for k, v in data.items() if k != brief.FOR_AGENTS}), encoding="utf-8")
     code, out, err = run(fx.ctx, "brief", "show", "pa", TODAY)
-    assert code == 2 and AGENTS_REFUSED in err and not out
+    assert code == 2 and "without a version for agents" in err and not out
     _no_leak(fx, err)
+
     brief.render(fx.cfg, fx.ctx.cache_db, "pa", TODAY)  # the last render of the day wins: printed again
-    code, out, err = run(fx.ctx, "brief", "show", "pa", TODAY)
-    assert code == 0, err
-    _no_leak(fx, out + err)
-    assert json.loads(out)["range_view"] == "printed" and OWNER not in out and "Guide" not in out
+    b = _shown(fx, run, TODAY)
+    assert b["range_view"] == "printed" and OWNER not in json.dumps(b) and "Guide" not in json.dumps(b)

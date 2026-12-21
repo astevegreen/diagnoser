@@ -156,11 +156,12 @@ def build(conn: sqlite3.Connection, root: Path) -> dict[str, int]:
     profiles_path = root / "private" / "profiles.toml"
     profiles = tomllib.loads(profiles_path.read_text(encoding="utf-8")).get("profiles", {}) if profiles_path.exists() else {}
     ids: dict[str, int] = {}
+    births: dict[int, tuple[int, int | None] | None] = {}  # (year, month): only the year is stored, never the month
     for i, token in enumerate(sorted(profiles), 1):
         p = profiles[token]
-        ids[token] = i
-        conn.execute("INSERT INTO profiles VALUES (?, ?, ?, ?)", (i, token, p.get("birth_year"), p.get("sex")))
-    births = {ids[token]: set_ranges.birth_of(profiles[token]) for token in ids}  # read here, never stored
+        ids[token], births[i] = i, set_ranges.birth_of(p)
+        year = births[i][0] if births[i] else None  # `birth_date`'s, which Setup writes, else `birth_year`
+        conn.execute("INSERT INTO profiles VALUES (?, ?, ?, ?)", (i, token, year, p.get("sex")))
     owners = root_owners(root)
 
     docs: dict[str, dict] = {}

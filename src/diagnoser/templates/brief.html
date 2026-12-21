@@ -83,7 +83,7 @@ footer { color: #444; font-size: 7pt; border-top: 0.5pt solid #999; padding-top:
   </form>
   <span class="note">This is today's brief as it would print. Save as PDF adds the cited pages after it and keeps a copy under Briefs; Print (or Ctrl+P) prints this page only.</span>
   {% if brief.range_stale %}
-  <span class="note stale" role="status">The database doesn't hold every set-range decision yet, so the set ranges here may be out of date, and Save as PDF is refused in this view. Run Update database on <a href="/setup">Setup</a>, then update the preview.</span>
+  <span class="note stale" role="status">The database doesn't hold every set-range decision yet, or a birth date or sex changed since, so the set ranges here may be out of date, and Save as PDF is refused in this view. Run Update database on <a href="/setup">Setup</a>, then update the preview.</span>
   {% endif %}
 </nav>
 {% endif %}
@@ -108,11 +108,12 @@ footer { color: #444; font-size: 7pt; border-top: 0.5pt solid #999; padding-top:
     {% for r in sec.rows %}
     <tr><td>{{ r.title }}</td><td>{{ r.body_site or "" }}</td><td>{{ r.onset or "" }}</td><td>{{ r.status or "" }}</td><td>{{ r.severities | join(", ") }}</td></tr>
     {% set h = r.history %}
-    {% if h and (h.choices or h.yes or h.no) %}
+    {% if h and (h.choices or h.yes or h.no or h.not_sure) %}
     <tr class="history"><td colspan="5" class="full"><b>History:</b>
       {%- for a in h.choices %} {{ said(a) }}{{ ";" if not loop.last }}{% endfor %}
       {%- if h.yes %}{{ " &middot;" | safe if h.choices }} Yes: {% for a in h.yes %}{{ said(a) }}{{ "; " if not loop.last }}{% endfor %}{% endif %}
       {%- if h.no %}{{ " &middot;" | safe if h.choices or h.yes }} No: {% for a in h.no %}{{ said(a) }}{{ "; " if not loop.last }}{% endfor %}{% endif %}
+      {%- if h.not_sure %}{{ " &middot;" | safe if h.choices or h.yes or h.no }} Not sure: {% for a in h.not_sure %}{{ said(a) }}{{ "; " if not loop.last }}{% endfor %}{% endif %}
       {%- if h.more %} &middot; +{{ h.more }} more not shown{% endif %}</td></tr>
     {% endif %}
     {% endfor %}
