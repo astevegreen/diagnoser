@@ -66,6 +66,16 @@
 {% endif %}
 <main id="main"{% block main_attrs %}{% endblock %}>
 {% if nav and nav.version_notice %}<p class="banner warn" role="status">{{ nav.version_notice }}</p>{% endif %}
+{% for s in (nav.skipped if nav else []) %}
+<div class="banner warn" role="status">
+  <strong>{{ s.text }}</strong>
+  <details class="sub"{% if nav.current_path.startswith("/setup") %} open{% endif %}>
+    <summary>Where, and what to do</summary>
+    <ul>{% for place in s.places %}<li><code>{{ place }}</code></li>{% endfor %}</ul>
+    <p>{{ s.todo }}</p>
+  </details>
+</div>
+{% endfor %}
 {% block body %}{% endblock %}
 </main>
 {% if tp %}{% include "_tour.html" %}{% endif %}

@@ -139,23 +139,20 @@ def _real_data_gate(ctx: Context, what: str, out: _Out):
 
 
 def cmd_rebuild(ctx: Context, args, out: _Out) -> int:
-    from diagnoser import differentials, followups, issues, normalize, regimen, regimen_propose, set_ranges
-    from diagnoser.rebuild import interrupted_lines, run_rebuild
+    from diagnoser import differentials, followups, issues, normalize, regimen, regimen_propose, set_ranges, skipped
+    from diagnoser.rebuild import run_rebuild
 
     cfg = _real_data_gate(ctx, "rebuild", out)
     counts, removed = run_rebuild(ctx, cfg)
     extra = f" Removed {removed} interrupted write(s)." if removed else ""
-    records = sum(n for k, n in counts.items() if k not in ("profiles", "documents", "events", "events_interrupted", "phone_answers_twice", "decisions_untraced", *normalize.COUNTS, *followups.COUNTS, *regimen.COUNTS, *regimen_propose.COUNTS, *issues.COUNTS, *differentials.COUNTS,
+    records = sum(n for k, n in counts.items() if k not in ("profiles", "documents", "events", *skipped.COUNTS, "phone_answers_twice", "decisions_untraced", *normalize.COUNTS, *followups.COUNTS, *regimen.COUNTS, *regimen_propose.COUNTS, *issues.COUNTS, *differentials.COUNTS,
                                                             *set_ranges.COUNTS))
     out(
         f"Rebuilt the cache: {counts['profiles']} profile(s), {counts['documents']} document(s), "
         f"{counts['events']} event(s), {records} record(s).{extra}"
     )
-    if counts.get("events_interrupted"):
-        where = interrupted_lines(cfg.data_root)
-        shown = "; ".join(where[:5]) + (f"; and {len(where) - 5} more" if len(where) > 5 else "")
-        out(f"  Skipped {counts['events_interrupted']} event line(s) that a write cut short (a crash or a full disk): {shown}. "
-            "The events after them are kept. You can delete the cut-off lines by hand, except where a line says to keep the event at its end.")
+    for notice in skipped.notices(ctx.cache_db):
+        out(f"  {notice.line()}")
     if counts.get("phone_answers_twice"):
         out(f"  Counted {counts['phone_answers_twice']} phone answer(s) once that both machines had imported.")
     out(f"  {normalize.summary(counts)}")
@@ -357,7 +354,10 @@ class ImportRun:
     def problems(self) -> list[str]:
         out: list[str] = []
         for key in IMPORT_OUTPUT_ORDER:
-            out += getattr(self.reports.get(key), "problems", [])
+            rep = self.reports.get(key)
+            out += getattr(rep, "problems", [])
+            out += [f"import folder skipped: {s}" for s in getattr(rep, "skipped_folders", [])]
+            out += [f"second copy of a phone response, with different contents: {s}" for s in getattr(rep, "copies_differ", [])]
         return out
 
     def failure_notes(self) -> list[str]:
@@ -416,7 +416,7 @@ def run_imports_checked(ctx: Context, cfg, out) -> tuple[str | None, list[str]]:
     problems = run.problems() + notes
     if problems:
         log = _write_log(ctx, "import", "\n".join(problems))
-        out(f"Files left in inbox/, and why (and phone responses quarantined or queued): .local/logs/{log}. "
+        out(f"Files left in inbox/, and why (and import folders skipped, phone responses quarantined or queued): .local/logs/{log}. "
             "Queued responses are also on the Phone queue page; quarantined ones are only in imports/phone/quarantine/.")
         return log, sorted(set(run.failed.values()))
     return None, []

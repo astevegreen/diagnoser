@@ -6,9 +6,9 @@ import sqlite3
 
 import pytest
 
-from diagnoser import events
+from diagnoser import events, skipped
 from diagnoser.errors import UserError
-from diagnoser.rebuild import interrupted_lines, run_rebuild
+from diagnoser.rebuild import run_rebuild
 
 DAY = "2025-03-14"
 PARTIAL = b'{"id": "ev-0003", "kind": "note", "text": "half a'  # the fixture's file already holds lines 1 and 2
@@ -50,12 +50,12 @@ def test_an_append_after_a_partial_line_starts_a_new_line_and_both_events_replay
     counts, _ = run_rebuild(fx.ctx, fx.cfg)
     assert counts["events"] == 3 and counts["events_interrupted"] == 1
     assert _event_ids(fx) == ["ev-0001", "ev-0002", later["id"]]
-    assert interrupted_lines(fx.data_root) == [f"{_rel(fx)} line 3"]
+    assert [n.places for n in skipped.notices(fx.ctx.cache_db)] == [[f"{_rel(fx)} line 3"]]
     assert [ev["id"] for _p, ev in events.read(fx.data_root, ("note", "symptom"), "pa")] == ["ev-0001", "ev-0002", later["id"]]
 
     code, out, err = run(fx.ctx, "rebuild")
     assert code == 0, err
-    assert f"Skipped 1 event line(s) that a write cut short (a crash or a full disk): {_rel(fx)} line 3. The events" in out
+    assert f"Skipped 1 event line(s) that can't be read in full, so what they recorded is missing here. {_rel(fx)} line 3. The events" in out
     assert "half a" not in out
 
 
@@ -90,7 +90,7 @@ def test_an_event_an_older_append_glued_onto_a_partial_line_is_kept(fx, run):
     code, out, err = run(fx.ctx, "rebuild")
     assert code == 0, err
     assert f"{_rel(fx)} line 3 (keep the event at the end of the line; delete only the part before it)." in out
-    assert "except where a line says to keep the event at its end" in out
+    assert "except where it says to keep the event at the end of the line" in out
 
 
 def test_a_line_that_isnt_a_cut_event_is_still_refused_and_names_the_file(fx):

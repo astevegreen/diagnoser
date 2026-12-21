@@ -65,6 +65,8 @@ _RUN_FILE = re.compile(rf"{RUN_ID}\.json")
 _IMPORT_DIR = re.compile(rf"{DATE}-[0-9a-f]{{8}}")
 _EXPORT_DIR = re.compile(rf"{DATE}-{SLUG}")
 _RESPONSE_FILE = re.compile(rf"{RESPONSE_ID}\.json")
+# Drive's copy when both machines archived one response: `<id> (1).json`. `phone_copies` compares it with the first.
+_RESPONSE_COPY = re.compile(rf"({RESPONSE_ID}) \((\d{{1,3}})\)\.json")
 _REFCACHE_FILE = re.compile(r"[0-9a-f]{16,64}\.json")
 _LOCK_FILE = re.compile(r"[a-z0-9_-]{1,64}\.lock")
 OUR_TMP = re.compile(r".+\.[0-9a-f]{8}\.tmp")
@@ -167,11 +169,59 @@ def _phone_dir(name: str) -> bool:  # imports/phone/<yyyy-mm>/, or quarantine/ f
     return bool(_MONTH.fullmatch(name)) or name == "quarantine"
 
 
+def phone_id(name: str) -> str:
+    """The response ID an archived file is named for, the same for Drive's conflict copies of it."""
+    m = _RESPONSE_COPY.fullmatch(name)
+    return m.group(1) if m else Path(name).stem
+
+
+def phone_copies(root: Path) -> tuple[list[Path], list[str]]:
+    """Drive's conflict copies in the phone archive: (those with the same bytes as a file kept before them, the places of
+    those that differ). The first is `<id>.json`, or the lowest numbered copy when that is gone. A file that can't be
+    read now is in neither list."""
+    same: list[Path] = []
+    differ: list[str] = []
+    base = root / "imports" / "phone"
+    try:
+        folders = sorted(d for d in base.iterdir() if _phone_dir(d.name) and d.is_dir())
+    except OSError:
+        return same, differ
+    for folder in folders:
+        copies: dict[str, list[tuple[int, Path]]] = {}
+        try:
+            for p in folder.iterdir():
+                if m := _RESPONSE_COPY.fullmatch(nfc(p.name)):
+                    copies.setdefault(m.group(1), []).append((int(m.group(2)), p))
+        except OSError:
+            continue
+        for rid, found in sorted(copies.items()):
+            first = folder / f"{rid}.json"
+            kept: list[bytes] = []
+            try:
+                if first.is_file():
+                    kept.append(first.read_bytes())
+            except OSError:
+                continue
+            for _n, p in sorted(found):
+                try:
+                    data = p.read_bytes()
+                except OSError:
+                    continue
+                if data in kept:
+                    same.append(p)
+                    continue
+                if kept:
+                    differ.append(f"imports/phone/{folder.name}/{nfc(p.name)}")
+                kept.append(data)
+    return same, differ
+
+
 def _rule_imports(parts, is_dir):
     if parts[0] == "phone":
         if is_dir:
             return OK if len(parts) == 1 or (len(parts) == 2 and _phone_dir(parts[1])) else BAD
-        return OK if len(parts) == 3 and _phone_dir(parts[1]) and _RESPONSE_FILE.fullmatch(parts[2]) else BAD
+        named = len(parts) == 3 and (_RESPONSE_FILE.fullmatch(parts[2]) or _RESPONSE_COPY.fullmatch(parts[2]))
+        return OK if named and _phone_dir(parts[1]) else BAD
     if not _PROFILE.fullmatch(parts[0]):
         return BAD
     if len(parts) >= 2 and not _SLUG.fullmatch(parts[1]):
@@ -310,6 +360,7 @@ def check_layout(root: Path) -> LayoutReport:
             (rep.our_tmp if OUR_TMP.fullmatch(name) else rep.warnings).append(name)
         else:
             rep.unexpected.append(name + ("/" if entry.is_dir() else ""))
+    rep.warnings += [f"{p} (a second copy of a phone response, with different contents; both are kept)" for p in phone_copies(root)[1]]
     rep.missing = [m for m in MANAGED if m not in present]
     return rep
 
