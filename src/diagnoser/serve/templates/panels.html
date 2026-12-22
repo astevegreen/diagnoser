@@ -1,0 +1,110 @@
+{% extends "base.html" %}
+{% block title %}Panel names · Diagnoser{% endblock %}
+{% macro sources(xs) -%}
+<ul class="med-list">
+  {% for s in xs %}
+  <li>{{ s.body }}, {{ s.document }}, {{ "read " if s.read }}{{ s.year }} (<a href="{{ s.url }}" rel="noopener noreferrer" target="_blank">open the source</a>){% if s.lists %}: {{ s.lists }}{% endif %}</li>
+  {% endfor %}
+</ul>
+{%- endmacro %}
+{% macro name_flags(n) -%}
+{% if n.ambiguous %} <span class="badge warn">ambiguous</span> <span class="muted">{{ n.ambiguous }}</span>{% endif %}{% if not n.sourced %} <span class="badge info">no source seen for this name</span>{% endif %}
+{%- endmacro %}
+{% block body %}
+<header class="page-head">
+  <h1>Panel names</h1>
+  <p class="page-lede">Choose which tests a panel's name stands for, so a follow-up such as "repeat the lipid panel" can find the later report that may answer it.</p>
+  {% if mode == "fixtures" %}
+  <p class="banner fixtures">Synthetic fixtures: every person and record is invented. No real data is open.</p>
+  {% endif %}
+</header>
+{% if message %}<p class="banner {{ message[0] }}">{{ message[1] }}</p>{% endif %}
+{% if rebuild_notice %}<p class="banner {{ rebuild_notice[0] }}" role="status">{{ rebuild_notice[1] }}</p>{% endif %}
+{% if error %}<p class="banner fail" role="alert">Not saved: {{ error }}.</p>{% endif %}
+{% if cache == "none" %}
+<p class="banner info" id="cache-state">No database yet. Each decision here is saved as you make it and counts once you run Update database on <a href="/setup">Setup</a>.</p>
+{% elif cache == "stale" %}
+<p class="banner warn" id="cache-state" role="status">The database doesn't hold every decision on this page yet. Run Update database on <a href="/setup">Setup</a>.</p>
+{% endif %}
+{% if skipped %}<p class="banner warn">A decision couldn't be read, so one may be missing below.</p>{% endif %}
+
+{% if not has_people %}
+<section>
+  <div class="empty-state">
+    <p class="empty-state-title">No profiles yet</p>
+    <p>Add the people on <a href="/setup#profiles">Setup</a> first.</p>
+  </div>
+</section>
+{% else %}
+<section id="drafts">
+  <h2>Drafted panels</h2>
+  <p class="muted">A draft does nothing until you accept it. What you accept counts for everyone here, because a panel holds the same tests whoever has it; each person's follow-ups look only at that person's reports. It only suggests a report: you still close the follow-up.</p>
+  {% for d in drafts %}
+  <details class="med-card" id="panel-{{ d.id }}">
+    <summary><strong>{{ d.name[:1] | upper }}{{ d.name[1:] }}</strong> · {{ d.size }} tests{% if d.conditional_word %} and the {{ d.conditional_word }}{% endif %} as drafted <span class="badge {{ d.status[0] }}">{{ d.status[1] }}</span></summary>
+    {% if d.accepted %}
+    <p id="held-{{ d.id }}"><strong>In force:</strong> {{ d.accepted.tests | map(attribute="label") | join("; ") }}. <strong>Named by:</strong> {{ d.accepted.names | join(", ") }}.</p>
+    {% if d.accepted.draft_hash != d.hash %}
+    <p class="banner warn">The draft below has changed since you accepted this panel. Your accepted copy stays in force until you accept the draft again or withdraw the panel.</p>
+    {% endif %}
+    <form method="post" action="/panels/withdraw">
+      <input type="hidden" name="panel_id" value="{{ d.id }}">
+      <button type="submit" class="secondary" aria-label="Withdraw the {{ d.name }}">Withdraw</button>
+    </form>
+    {% endif %}
+    <p>{{ d.note }}</p>
+    <h3>The draft</h3>
+    <p><strong>Tests it expects:</strong> {{ d.tests | selectattr("on") | rejectattr("conditional") | map(attribute="label") | join("; ") }}.</p>
+    {% if d.conditional_word %}<p><strong>Conditional, never missing:</strong> {{ d.tests | selectattr("on") | selectattr("conditional") | map(attribute="label") | join("; ") }}.</p>{% endif %}
+    <p><strong>Named in a note by:</strong></p>
+    <ul class="med-list">{% for n in d.names if n.on %}<li>{{ n.text }}{{ name_flags(n) }}</li>{% endfor %}</ul>
+    <p><strong>Sources:</strong></p>
+    {{ sources(d.sources) }}
+    <div class="form-actions">
+      {% if not d.accepted or d.accepted.changed or d.accepted.draft_hash != d.hash %}
+      <form method="post" action="/panels/accept" class="inline">
+        <input type="hidden" name="panel_id" value="{{ d.id }}"><input type="hidden" name="draft_hash" value="{{ d.hash }}">
+        <button type="submit" aria-label="Accept the {{ d.name }} as written">Accept as written</button>
+      </form>
+      {% endif %}
+      {% if not d.accepted %}
+      <form method="post" action="/panels/decline" class="inline">
+        <input type="hidden" name="panel_id" value="{{ d.id }}"><input type="hidden" name="draft_hash" value="{{ d.hash }}">
+        <button type="submit" class="ghost" aria-label="Decline the {{ d.name }}">Decline</button>
+      </form>
+      {% endif %}
+    </div>
+    <details class="sub">
+      <summary>Change what counts, then accept</summary>
+      <form method="post" action="/panels/change">
+        <input type="hidden" name="panel_id" value="{{ d.id }}"><input type="hidden" name="draft_hash" value="{{ d.hash }}">
+        <fieldset><legend>Tests</legend>
+          {% for t in d.tests %}
+          <label class="checkbox-row" for="t-{{ d.id }}-{{ t.key }}"><input type="checkbox" id="t-{{ d.id }}-{{ t.key }}" name="tests" value="{{ t.key }}"{% if t.ticked %} checked{% endif %}> {{ t.label }}{% if t.conditional %} <span class="badge calm">conditional</span>{% endif %} <span class="muted">LOINC {{ t.codes | join(", ") }}{% if t.names %}; printed as {{ t.names | join("; ") }}{% endif %}</span></label>
+          {% endfor %}
+        </fieldset>
+        <fieldset><legend>Names in a note</legend>
+          {% for n in d.names %}
+          <label class="checkbox-row" for="n-{{ d.id }}-{{ loop.index }}"><input type="checkbox" id="n-{{ d.id }}-{{ loop.index }}" name="names" value="{{ n.text }}"{% if n.ticked %} checked{% endif %}> {{ n.text }}{{ name_flags(n) }}</label>
+          {% endfor %}
+        </fieldset>
+        <button type="submit" class="secondary">Accept with these ticks</button>
+      </form>
+    </details>
+  </details>
+  {% endfor %}
+</section>
+{% if orphans %}
+<section id="orphans">
+  <h2>Accepted panels whose draft is gone</h2>
+  {% for p in orphans %}
+  <div id="panel-{{ p.panel_id }}">
+    <p><strong>{{ p.name }}</strong>, still in force: {{ p.tests | map(attribute="label") | join("; ") }}. Named by {{ p.names | join(", ") }}.</p>
+    {{ sources(p.sources) }}
+    <form method="post" action="/panels/withdraw"><input type="hidden" name="panel_id" value="{{ p.panel_id }}"><button type="submit" class="secondary" aria-label="Withdraw the {{ p.name }}">Withdraw</button></form>
+  </div>
+  {% endfor %}
+</section>
+{% endif %}
+{% endif %}
+{% endblock %}

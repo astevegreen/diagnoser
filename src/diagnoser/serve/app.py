@@ -91,7 +91,7 @@ NAV_GROUPS = (
     # What the records say first; the work of getting records in second.
     ("Health", (("/issues", "Issues"), ("/medications", "Medications"), ("/trends", "Trends"), ("/briefs", "Briefs"), ("/possibilities", "Possibilities"), ("/garmin", "Garmin"), ("/genome", "Genome"))),
     ("Records", (("/review", "Review"), ("/spot-check", "Spot-check"), ("/duplicates", "Duplicates"), ("/inventory", "Inventory"))),
-    ("Settings", (("/setup", "Setup"), ("/mappings", "LOINC map"), ("/ranges", "Set ranges"), ("/sources", "Source map"), ("/phone", "Phone queue"), ("/share-check", "Share check"))),
+    ("Settings", (("/setup", "Setup"), ("/mappings", "LOINC map"), ("/ranges", "Set ranges"), ("/panels", "Panel names"), ("/safety", "Safety rules"), ("/sources", "Source map"), ("/phone", "Phone queue"), ("/share-check", "Share check"))),
 )
 
 HERE = Path(__file__).parent
@@ -378,6 +378,8 @@ _POST_ONLY_PREFIXES = (
     ("/possibilities/", "/possibilities"),
     ("/spot-check/", "/spot-check"),
     ("/ranges/", "/ranges"),
+    ("/panels/", "/panels"),
+    ("/safety/", "/safety"),
     ("/settings/", "/"),
     ("/inventory/", "/inventory"),
     ("/profile/", "/"),
@@ -1832,7 +1834,7 @@ def create_app(state: ServeState) -> FastAPI:
     app.include_router(setup_router(state, _render, _load, MESSAGES))
     app.include_router(share_router(state, _render, _load))
 
-    from diagnoser.serve import briefs, genome, possibilities, ranges, results, spotcheck, timelines
+    from diagnoser.serve import briefs, genome, panels, possibilities, ranges, results, safety, spotcheck, timelines
 
     app.include_router(briefs.router(state))
     app.include_router(possibilities.router(state))
@@ -1842,6 +1844,8 @@ def create_app(state: ServeState) -> FastAPI:
     app.include_router(genome.router(state))
     app.include_router(_tour.router(state))
     app.include_router(ranges.router(state))
+    app.include_router(panels.router(state))
+    app.include_router(safety.router(state))
 
     @app.get("/static/plotly-{digest}.min.js")
     async def plotly_js(digest: str):

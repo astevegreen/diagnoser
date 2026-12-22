@@ -470,3 +470,92 @@ def test_apply_again_gives_the_same_cache_and_keeps_the_row_factory(fx):
     assert conn.row_factory is sqlite3.Row
     conn.row_factory = None
     assert list(conn.iterdump()) == once
+
+
+# ---- the map by name and specimen ---------------------------------------------------------
+
+GLUCOSE, URINE_GLUCOSE = "2345-7", "2350-7"
+
+
+def _set_map(fx, entries):
+    (fx.data_root / "mappings" / "loinc_map.json").write_text(normalize.dump_map(entries), encoding="utf-8")
+
+
+@pytest.mark.parametrize("printed, key", [
+    ("Serum", "serum or plasma"), ("PLASMA", "serum or plasma"), ("Ser/Plas", "serum or plasma"), ("Serum specimen (specimen)", "serum or plasma"),
+    ("Whole Blood", "blood"), ("Urine, random", "urine"), ("24-hour urine", "24 hour urine"), ("CSF", "cerebrospinal fluid"), ("Feces", "stool"),
+    ("Zindle fluid", "zindle fluid"), ("Sample B", "sample b"), ("specimen", "specimen"), (None, ""), ("  ", ""), ("-", ""),
+])
+def test_specimen_spellings(printed, key):
+    assert normalize.specimen_key(printed) == key
+    assert normalize.specimen_key(key) == key  # a key names itself
+
+
+def test_every_listed_specimen_spelling_is_folded_and_listed_once():
+    spellings = [x for name, others in normalize.SPECIMENS.items() for x in (name, *others)]
+    assert len(spellings) == len(set(spellings)) and all(normalize.analyte_key(x) == x for x in spellings)
+
+
+def test_the_specimens_own_entry_wins_and_the_name_covers_the_rest(fx):
+    _verified(fx, "c" * 16, [_lab("Glucose", "92", "mg/dL", specimen="Serum"), _lab("Glucose", "3", "mg/dL", specimen="Urine"),
+                             _lab("Glucose", "90", "mg/dL"), _lab("Glucose", "50", "mg/dL", specimen="Zindle fluid"),
+                             _lab("Glucose", "7", "mg/dL", specimen="Urine", loinc=GLUCOSE)])
+    _set_map(fx, {"glucose": GLUCOSE, "glucose|urine": URINE_GLUCOSE})
+    conn, _ = _cache(fx)
+    got = [c for (c,) in _rows(conn, "SELECT loinc FROM lab_results WHERE doc_id = ? ORDER BY id", "c" * 16)]
+    assert got == [GLUCOSE, URINE_GLUCOSE, GLUCOSE, GLUCOSE, GLUCOSE]  # the last one's own code is kept
+    again, _ = _cache(fx)
+    assert list(conn.iterdump()) == list(again.iterdump())
+
+
+def test_with_no_entry_for_the_name_only_the_mapped_specimen_gets_a_code(fx):
+    _verified(fx, "c" * 16, [_lab("Glucose", "92", "mg/dL"), _lab("Glucose", "3", "mg/dL", specimen="Urine")])
+    _set_map(fx, {"glucose|urine": URINE_GLUCOSE})
+    conn, _ = _cache(fx)
+    assert _rows(conn, "SELECT loinc FROM lab_results WHERE doc_id = ? ORDER BY id", "c" * 16) == [(None,), (URINE_GLUCOSE,)]
+
+
+def test_an_old_map_file_reads_and_dumps_unchanged_and_covers_every_specimen(fx):
+    old = {"glucose": GLUCOSE, "tsh": "3016-3"}
+    text = json.dumps(old, indent=2) + "\n"  # as the page wrote it before entries could name a specimen
+    assert normalize.read_map(text) == old and normalize.dump_map(old) == text
+    assert {normalize.map_entry(old, "Glucose", sp) for sp in ("Serum", "Urine", None)} == {"glucose"}
+
+
+def test_an_entry_saved_in_a_spelling_listed_since_still_counts():
+    m = {"glucose|feces": GLUCOSE}  # `feces` is keyed `stool` now
+    assert normalize.read_map(normalize.dump_map(m)) == m
+    assert normalize.map_entry(m, "Glucose", "Feces") == "glucose|feces"
+
+
+@pytest.mark.parametrize("key", ["glucose|", "|urine", "glucose|urine|x", "glucose|Urine", "glucose | urine"])
+def test_a_malformed_specimen_key_is_refused(key):
+    with pytest.raises(UserError, match="entry 1 "):
+        normalize.read_map(json.dumps({key: GLUCOSE}))
+
+
+@pytest.mark.parametrize("entries", [{"glucose": GLUCOSE, "glucose|urine": URINE_GLUCOSE}, {"glucose|urine": URINE_GLUCOSE},
+                                     {"glucose|serum or plasma": GLUCOSE}, {}])
+def test_a_cumulative_export_never_joins_two_specimens(fx, entries):
+    """Two exports of one table hold a blood and a urine result with one name, day and value."""
+    for n, doc_id in enumerate(("c" * 16, "d" * 16)):
+        _verified(fx, doc_id, [_lab("Glucose", "5", "zz", specimen="Serum"), _lab("Glucose", "5", "zz", specimen="Urine")])
+        path = fx.data_root / "verified" / "pa" / f"{doc_id}.json"
+        doc = json.loads(path.read_text(encoding="utf-8")) | {"source_kind": "tabular", "mapping": "labs", "lines": 3}
+        for line, row in enumerate(doc["lab_results"], 2):  # a table's rows cite lines, not pages
+            del row["page"]
+            row["line"] = line
+        path.write_text(json.dumps(doc), encoding="utf-8")
+    _set_map(fx, entries)
+    conn, _ = _cache(fx)
+    pairs = _rows(conn, "SELECT a.specimen, b.specimen FROM lab_results a JOIN lab_results b ON a.duplicate_of = b.id "
+                        "WHERE a.doc_id IN (?, ?) ORDER BY a.id", "c" * 16, "d" * 16)
+    assert pairs == [("Serum", "Serum"), ("Urine", "Urine")]
+
+
+def test_a_cache_from_before_the_map_was_recorded_is_behind_only_a_map_with_specimens(fx):
+    conn, _ = _cache(fx)
+    entries = normalize.load_map(fx.data_root)
+    assert not normalize.map_behind(conn, entries) and normalize.map_behind(conn, entries | {"glucose": GLUCOSE})
+    conn.execute("DELETE FROM meta WHERE key = 'loinc_map'")
+    assert not normalize.map_behind(conn, entries) and normalize.map_behind(conn, entries | {"glucose|urine": URINE_GLUCOSE})

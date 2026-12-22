@@ -9,6 +9,7 @@ from fastapi.testclient import TestClient
 
 from diagnoser import mappings, normalize
 from diagnoser.cli import build_parser
+from diagnoser.fixtures import OWNER
 from diagnoser.rebuild import run_rebuild
 from diagnoser.serve.app import ServeState, create_app
 
@@ -173,7 +174,7 @@ def mixed(mfx):
 
 def test_the_page_shows_each_names_units_and_specimens_with_counts(mixed):
     page = _client(mixed).get("/mappings").text
-    assert "Units: ng/mL (2), pmol/L (2), no unit (1) · Specimen: Serum (2)" in page
+    assert "Units: ng/mL (2), pmol/L (2), no unit (1) · Specimen: Serum (2), not recorded (3)" in page
 
 
 def test_a_name_with_no_printed_specimen_shows_none(mfx):
@@ -206,8 +207,10 @@ def test_confirming_a_name_whose_rows_all_convert_gives_no_warning(mfx):
 
 
 def test_usage_counts_only_numbers_and_follows_the_unit_table():
-    rows = [(None, "pmol/L", None, True), (None, " pmol/l", None, True), (None, None, "Urine", True), (None, "ng/mL", None, True),
-            (None, "pmol/L", None, False)]
+    def row(unit, specimen=None, has_num=True):
+        return mappings.Row("Ferritin", None, unit, specimen, has_num, "pa")
+
+    rows = [row("pmol/L"), row(" pmol/l"), row(None, "Urine"), row("ng/mL"), row("pmol/L", has_num=False)]
     got = mappings.usage(rows, FERRITIN)
     assert got["units"] == [{"label": "pmol/L", "count": 3}, {"label": "", "count": 1}, {"label": "ng/mL", "count": 1}]
     assert got["specimens"] == [{"label": "Urine", "count": 1}]
@@ -215,9 +218,9 @@ def test_usage_counts_only_numbers_and_follows_the_unit_table():
     assert mappings.usage(rows, None)["wont_convert"] == []
     ratio = "1759-0"  # a code whose unit table entry takes a row printed with no unit
     assert "" in normalize.UNITS[ratio][1]
-    assert mappings.usage([(None, "", None, True)], ratio)["wont_convert"] == []
+    assert mappings.usage([row("")], ratio)["wont_convert"] == []
     ldh = "2532-0"  # no unit table entry: no row converts
-    assert mappings.usage([(None, "U/L", None, True)], ldh)["wont_convert"] == [f"1 row in U/L won't convert under {ldh}"]
+    assert mappings.usage([row("U/L")], ldh)["wont_convert"] == [f"1 row in U/L won't convert under {ldh}"]
 
 
 def test_a_failure_reading_the_cache_after_the_save_still_reports_it_saved(mixed, monkeypatch):
@@ -248,3 +251,122 @@ def test_markup_in_a_unit_or_specimen_is_escaped(mfx):
     assert "<b>u</b>" not in page and "<b>s</b>" not in page
     assert "&lt;b&gt;u&lt;/b&gt; (1)" in page and "Specimen: &lt;b&gt;s&lt;/b&gt; (1)" in page
     assert f"1 row in &lt;b&gt;u&lt;/b&gt; won&#39;t convert under {FERRITIN}" in page
+
+
+# ---- a name with a specimen --------------------------------------------------------------
+
+SERUM, URINE = "2345-7", "2350-7"  # glucose in serum or plasma, and in urine
+GLUCOSE = [("Serum", "92"), ("plasma", "95"), ("Urine", "3"), (None, "90"), ("Zindle fluid", "50")]
+
+
+@pytest.fixture
+def gfx(mfx):
+    """`mfx` plus a report printing glucose in serum, plasma, urine, an unknown specimen and with none recorded."""
+    rows = [{"page": 1, "collected_at": f"2025-07-0{n}", "analyte_raw": "Glucose", "value_raw": v, "value_num": float(v), "unit_raw": "mg/dL"}
+            | ({"specimen": sp} if sp else {}) for n, (sp, v) in enumerate(GLUCOSE, 1)]
+    doc = {"doc_id": DOC2, "source_kind": "digital", "doc_type": "lab_report", "doc_date": "2025-07-01", "pages": 1, "lab_results": rows}
+    (mfx.data_root / "verified" / "pa" / f"{DOC2}.json").write_text(json.dumps(doc), encoding="utf-8")
+    run_rebuild(mfx.ctx, mfx.cfg)
+    return mfx
+
+
+def _glucose(fx):
+    conn = sqlite3.connect(fx.ctx.cache_db)
+    try:
+        return [r[0] for r in conn.execute("SELECT loinc FROM lab_results WHERE doc_id = ? ORDER BY id", (DOC2,))]
+    finally:
+        conn.close()
+
+
+def _model(fx):
+    conn = sqlite3.connect(fx.ctx.cache_db)
+    try:
+        return mappings.page_model(fx.data_root, conn)
+    finally:
+        conn.close()
+
+
+def _save(fx, key, code):
+    return _client(fx).post("/mappings", data={"key": key, "loinc": code, "action": "confirm"}, headers=POST)
+
+
+def test_the_page_lists_a_names_specimens_apart(gfx):
+    entry = next(w for w in _model(gfx)["waiting"] if w["key"] == "glucose")
+    assert [(c["key"], c["label"], c["count"]) for c in entry["choices"]] == [
+        ("glucose|serum or plasma", "Serum or plasma", 2), ("glucose|urine", "Urine", 1), ("glucose|zindle fluid", "Zindle fluid", 1)]
+    assert entry["count"] == 5 and entry["unrecorded"] == 1
+    page = _client(gfx).get("/mappings").text
+    for key in ("glucose", "glucose|serum or plasma", "glucose|urine", "glucose|zindle fluid"):
+        assert page.count(f'name="key" value="{key}"') == 1
+    assert ("One code here would cover different specimens: Serum or plasma (2), Urine (1), Zindle fluid (1), no specimen recorded (1)"
+            in page)
+
+
+def test_each_specimen_gets_its_own_code_and_the_rest_wait(gfx):
+    assert _save(gfx, "glucose|serum or plasma", SERUM).status_code == 303
+    assert _save(gfx, "glucose|urine", URINE).status_code == 303
+    assert "The map has changed since the last database update" in _client(gfx).get("/mappings").text
+    run_rebuild(gfx.ctx, gfx.cfg)
+    assert _glucose(gfx) == [SERUM, SERUM, URINE, None, None]
+    assert "The map has changed" not in _client(gfx).get("/mappings").text
+    entry = next(w for w in _model(gfx)["waiting"] if w["key"] == "glucose")
+    assert entry["count"] == 2 and entry["unrecorded"] == 1  # the unknown specimen and the row with none
+
+
+def test_a_specimen_can_be_split_off_a_name_that_already_has_a_code(gfx):
+    before = normalize.load_map(gfx.data_root)
+    _save(gfx, "glucose", SERUM)
+    run_rebuild(gfx.ctx, gfx.cfg)
+    assert _glucose(gfx) == [SERUM] * 5
+    page = _client(gfx).get("/mappings").text
+    assert "One code covers different specimens: Serum or plasma (2), Urine (1)" in page and 'value="glucose|urine"' in page
+    _save(gfx, "glucose|urine", URINE)
+    assert normalize.load_map(gfx.data_root) == before | {"glucose": SERUM, "glucose|urine": URINE}
+    urine = next(c for c in _model(gfx)["confirmed"] if c["key"] == "glucose|urine")
+    assert [u["count"] for u in urine["units"]] == [1]  # counted before the rebuild moves its row
+    run_rebuild(gfx.ctx, gfx.cfg)
+    assert _glucose(gfx) == [SERUM, SERUM, URINE, SERUM, SERUM]
+
+
+def test_the_page_refuses_a_specimen_it_didnt_list(gfx):
+    r = _save(gfx, "glucose|stool", SERUM)
+    assert r.status_code == 422 and "listed" in r.text
+
+
+def test_propose_for_one_specimen(gfx, run):
+    code, out, err = run(gfx.ctx, "map", "propose", "Glucose", URINE, "--specimen", "urine specimen")
+    assert code == 0, err
+    assert "1 result(s), 0 of them with no specimen recorded" in out and "Glucose" not in out and "rine" not in out
+    assert set(mappings.proposals(gfx.data_root)) == {"glucose|urine"}
+    run_rebuild(gfx.ctx, gfx.cfg)
+    assert _glucose(gfx) == [None] * 5
+    page = _client(gfx).get("/mappings").text
+    assert page.count(f"Proposed by an agent: <code>{URINE}</code>") == 1
+    r = _client(gfx).post("/mappings", data={"key": "glucose|urine", "action": "reject"}, headers=POST)
+    assert r.headers["location"] == "/mappings?msg=rejected" and mappings.proposals(gfx.data_root) == {}
+
+
+def test_propose_for_the_name_says_how_many_specimens_it_would_cover(gfx, run):
+    code, out, _ = run(gfx.ctx, "map", "propose", "Glucose", SERUM)
+    assert code == 0 and "5 result(s), 1 of them with no specimen recorded" in out
+    assert "carry 3 different specimens" in out and "--specimen" in out
+
+
+def test_propose_a_specimen_under_a_name_the_map_already_covers(gfx, run):
+    _save(gfx, "glucose", SERUM)
+    run_rebuild(gfx.ctx, gfx.cfg)
+    code, _, err = run(gfx.ctx, "map", "propose", "Glucose", URINE, "--specimen", "Urine")
+    assert code == 0, err
+    assert f"Proposed by an agent: <code>{URINE}</code>" in _client(gfx).get("/mappings").text
+    code, _, err = run(gfx.ctx, "map", "propose", "Glucose", URINE)
+    assert code == 2 and "already has a code" in err
+
+
+def test_propose_refuses_a_specimen_not_in_the_cache_or_holding_an_identifier(gfx, run):
+    code, _, err = run(gfx.ctx, "map", "propose", "Glucose", URINE, "--specimen", "stool")
+    assert code == 2 and "specimen" in err
+    for blank in ("", " - "):
+        assert run(gfx.ctx, "map", "propose", "Glucose", URINE, "--specimen", blank)[0] == 2
+    code, out, err = run(gfx.ctx, "map", "propose", "Glucose", URINE, "--specimen", f"Urine {OWNER}")
+    assert code == 2 and "identifier" in err and OWNER not in out + err
+    assert mappings.proposals(gfx.data_root) == {}

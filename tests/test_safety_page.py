@@ -32,11 +32,7 @@ def rebuilds(monkeypatch):
 
 def client(fx) -> TestClient:
     state = ServeState(ctx=fx.ctx, port=PORT, mode="fixtures")
-    app = create_app(state)
-    if not any(getattr(r, "path", "") == "/safety" for r in app.routes):  # TEMP until app.py is free
-        from diagnoser.serve import safety
-        app.include_router(safety.router(state))
-    return TestClient(app, base_url=ORIGIN, follow_redirects=False)
+    return TestClient(create_app(state), base_url=ORIGIN, follow_redirects=False)
 
 
 def _draft(rule_id=CALF):

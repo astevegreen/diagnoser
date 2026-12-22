@@ -159,7 +159,7 @@ One style each, by class, so templates only choose:
   - Home: Home
   - Health (your health): Issues, Medications, Trends, Briefs, Possibilities, Garmin, Genome
   - Records (the paperwork pipeline): Review, Spot-check, Duplicates, Inventory
-  - Settings: Setup, LOINC map, Set ranges, Source map, Phone queue, Share check
+  - Settings: Setup, LOINC map, Set ranges, Panel names, Safety rules, Source map, Phone queue, Share check
 - The current page: the profile's tint, a 3px bar in the profile colour and `aria-current="page"` (not colour alone).
 - The profile switcher in the shell is the only one; pages no longer repeat a "Profile: pa pb" line.
 - The demo-data notice stays on each page as a quiet dashed strip with a "Demo" tag; real banners keep their meaning.

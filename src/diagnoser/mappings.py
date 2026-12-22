@@ -1,23 +1,29 @@
 """The hand-confirmed LOINC map (PLAN §6 M1 Normalization, §4.4 `mappings/`, §4.5).
 
-- **Agents propose:** `diagnoser map propose <test name> <loinc> [--unit <unit>]`
-  appends a `map_proposed` event. It changes nothing on its own: `rebuild`
-  reads only `mappings/loinc_map.json`. The event goes under the first profile
-  (by token) whose cache holds that test name without a code, because events
-  are per profile and per machine (append-only, so the two machines never
+- **Agents propose:** `diagnoser map propose <test name> <loinc> [--specimen <specimen>]
+  [--unit <unit>]` appends a `map_proposed` event. It changes nothing on its
+  own: `rebuild` reads only `mappings/loinc_map.json`. The event goes under the
+  first profile (by token) whose cache holds a row the code would reach, because
+  events are per profile and per machine (append-only, so the two machines never
   write one file), and `mappings/` accepts only its two fixed files.
+- **An entry is a test name, or a name with a specimen** (`normalize.map_key`:
+  `glucose|urine`), which wins for the rows with that specimen. The page lists
+  the rows of one name apart by specimen, and says when one code covers, or
+  would cover, several. A row with no recorded specimen is counted as such and
+  takes only the name's own code.
 - **The owner confirms on the page:** the Mappings page lists each test name in
-  the cache with no code, with its count, the units and specimens its rows
-  print (with counts) and any proposal. Confirming (the proposed code or one
-  typed in its place) writes the map through `normalize.dump_map`; rejecting
-  appends a `map_rejected` event that hides that proposal. `rebuild` then
-  fills `loinc`.
-- **Units that won't convert:** the map is keyed by the name alone, so a row
-  printed in a unit the unit table has no factor for under the code (by
-  `normalize.factor`, the same test `rebuild` uses) gets no standard value and
-  stays out of the trend charts. The page says "N rows in <unit> won't convert
-  under <code>" beside the proposal and beside each confirmed entry, and after a
-  confirm that has such rows. It warns only: the owner can still confirm.
+  the cache with rows that have no code, with their count, the units and
+  specimens they print (with counts) and any proposal. Confirming (the proposed
+  code or one typed in its place) writes the map through `normalize.dump_map`;
+  rejecting appends a `map_rejected` event that hides that proposal. `rebuild`
+  then fills `loinc`; until it does, the page says the map has changed
+  (`normalize.map_behind`).
+- **Units that won't convert:** a row printed in a unit the unit table has no
+  factor for under the code (by `normalize.factor`, the same test `rebuild` uses)
+  gets no standard value and stays out of the trend charts. The page says "N rows
+  in <unit> won't convert under <code>" beside the proposal and beside each
+  confirmed entry, and after a confirm that has such rows. It warns only: the
+  owner can still confirm.
 
 There is no CLI path that writes the map.
 """
@@ -28,6 +34,7 @@ import secrets
 import sqlite3
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import NamedTuple
 
 from diagnoser import events, normalize
 from diagnoser.errors import UserError
@@ -37,6 +44,27 @@ from diagnoser.scrub import refuse_proposed
 
 KINDS = ("map_proposed", "map_rejected")
 MAX_UNIT = 20
+MAX_SPECIMEN = 60
+
+
+class Row(NamedTuple):
+    """One lab row of the cache, as the page counts it."""
+
+    name: str
+    loinc: str | None
+    unit: str | None
+    specimen: str | None
+    has_num: bool
+    profile: str | None
+
+
+class Proposed(NamedTuple):
+    """What `propose` wrote: the profile it went under, and counts of the rows the code would reach."""
+
+    profile: str
+    rows: int
+    specimens: int  # how many different specimens those rows record
+    unrecorded: int  # rows that record none
 
 
 def _now() -> str:
@@ -48,37 +76,50 @@ def read_events(root: Path, kinds: tuple[str, ...]) -> list[tuple[str, dict]]:
     return events.read(root, kinds)
 
 
-def unmapped(conn: sqlite3.Connection) -> dict[str, dict]:
-    """Each test name (as the map keys it) with lab rows in the cache that have no code: count and profiles."""
-    out: dict[str, dict] = {}
-    rows = conn.execute(
+def _cache_rows(conn: sqlite3.Connection) -> dict[str, list[Row]]:
+    """Each test name (as the map keys it) with its lab rows in the cache."""
+    out: dict[str, list[Row]] = {}
+    for name, loinc, unit, specimen, value, token in conn.execute(
         """
-        SELECT r.analyte_raw, p.token FROM lab_results r
-        JOIN documents d USING (doc_id) LEFT JOIN profiles p USING (profile_id)
-        WHERE r.loinc IS NULL ORDER BY r.id
+        SELECT r.analyte_raw, r.loinc, r.unit_raw, r.specimen, r.value_num, p.token FROM lab_results r
+        JOIN documents d USING (doc_id) LEFT JOIN profiles p USING (profile_id) ORDER BY r.id
         """
-    ).fetchall()
-    for name, token in rows:
-        key = normalize.analyte_key(name)
-        if not key:
-            continue
-        entry = out.setdefault(key, {"key": key, "name": name, "count": 0, "profiles": set()})
-        entry["count"] += 1
-        if token:
-            entry["profiles"].add(token)
-    return out
-
-
-def _cache_rows(conn: sqlite3.Connection) -> dict[str, list[tuple]]:
-    """Each test name (as the map keys it) with its lab rows in the cache: (loinc, unit, specimen, has a number)."""
-    out: dict[str, list[tuple]] = {}
-    for name, loinc, unit, specimen, value in conn.execute(
-        "SELECT analyte_raw, loinc, unit_raw, specimen, value_num FROM lab_results ORDER BY id"
     ):
         key = normalize.analyte_key(name)
         if key:
-            out.setdefault(key, []).append((loinc, unit, specimen, value is not None))
+            out.setdefault(key, []).append(Row(name, loinc, unit, specimen, value is not None, token))
     return out
+
+
+def _uncoded(cache: dict[str, list[Row]], confirmed: dict[str, str]) -> dict[str, list[Row]]:
+    """Each test name with its rows that have no code and that no map entry will give one at the next rebuild."""
+    out = {k: [r for r in rows if r.loinc is None and normalize.map_entry(confirmed, r.name, r.specimen) is None] for k, rows in cache.items()}
+    return {k: out[k] for k in sorted(out) if out[k]}
+
+
+def waiting_names(conn: sqlite3.Connection, confirmed: dict[str, str]) -> list[str]:
+    """The test names with rows still waiting for a code."""
+    return list(_uncoded(_cache_rows(conn), confirmed))
+
+
+def _by_specimen(rows: list[Row]) -> list[tuple[str, str, list[Row]]]:
+    """(specimen as the map keys it, label, rows) per specimen, most rows first; "" is no recorded specimen, always last."""
+    groups: dict[str, list[Row]] = {}
+    for r in rows:
+        groups.setdefault(normalize.specimen_key(r.specimen), []).append(r)
+    out = []
+    for sp, rs in groups.items():
+        label = sp[:1].upper() + sp[1:] if sp in normalize.SPECIMENS else (rs[0].specimen or "").strip()
+        out.append((sp, label if sp else "", rs))
+    return sorted(out, key=lambda g: (not g[0], -len(g[2]), g[0]))
+
+
+def _mix(rows: list[Row]) -> list[str]:
+    """`["Serum or plasma (2)", "Urine (1)", "no specimen recorded (3)"]` when the rows record two specimens or more, else []."""
+    groups = _by_specimen(rows)
+    if sum(1 for sp, _label, _rs in groups if sp) < 2:
+        return []
+    return [f"{label or 'no specimen recorded'} ({len(rs)})" for _sp, label, rs in groups]
 
 
 def _tally(labels: list[tuple[str, str]]) -> list[dict]:
@@ -94,27 +135,27 @@ def _plural(n: int) -> str:
     return f"{n} row" if n == 1 else f"{n} rows"
 
 
-def usage(rows: list[tuple], code: str | None) -> dict:
+def usage(rows: list[Row], code: str | None) -> dict:
     """What a test name's rows print, and which won't convert under `code`.
 
     `units` and `specimens` count every row (a specimen only where one is printed);
     `wont_convert` counts the rows with a number whose unit `normalize.factor` has no
     factor for under `code`, one line per unit. No code, no warnings.
     """
-    units = _tally([(normalize.unit_key(u), (u or "").strip()) for _l, u, _s, _n in rows])
-    specimens = _tally([(s.strip().casefold(), s.strip()) for _l, _u, s, _n in rows if s and s.strip()])
+    units = _tally([(normalize.unit_key(u), (u or "").strip()) for u in (r.unit for r in rows)])
+    specimens = _tally([(s.strip().casefold(), s.strip()) for s in (r.specimen for r in rows) if normalize.specimen_key(s)])
     wont: list[str] = []
     if code:
-        bad = _tally([(normalize.unit_key(u), (u or "").strip()) for _l, u, _s, has_num in rows
-                      if has_num and normalize.factor(code, u) is None])
+        bad = _tally([(normalize.unit_key(r.unit), (r.unit or "").strip()) for r in rows
+                      if r.has_num and normalize.factor(code, r.unit) is None])
         for e in bad:
             where = f"in {e['label']}" if e["label"] else "with no unit"
             wont.append(f"{_plural(e['count'])} {where} won't convert under {code}")
-    return {"units": units, "specimens": specimens, "wont_convert": wont}
+    return {"units": units, "specimens": specimens, "unrecorded": len(rows) - sum(e["count"] for e in specimens), "wont_convert": wont}
 
 
 def proposals(root: Path) -> dict[str, dict]:
-    """The live proposal for each test name: the latest `map_proposed` that no `map_rejected` names."""
+    """The live proposal for each map key (a test name, or a name with a specimen): the latest `map_proposed` that no `map_rejected` names."""
     events = read_events(root, KINDS)
     rejected = {ev.get("proposal") for _p, ev in events if ev["kind"] == "map_rejected"}
     live: dict[str, dict] = {}
@@ -127,62 +168,95 @@ def proposals(root: Path) -> dict[str, dict]:
     return live
 
 
-def propose(root: Path, conn: sqlite3.Connection, name: str, loinc: str, unit: str | None, machine: str, now: str | None = None) -> str:
-    """Append a `map_proposed` event; returns the profile it was written under. Changes no map entry."""
-    key = normalize.analyte_key(name)
-    if not key:
+def propose(root: Path, conn: sqlite3.Connection, name: str, loinc: str, unit: str | None, machine: str, now: str | None = None,
+            specimen: str | None = None) -> Proposed:
+    """Append a `map_proposed` event for the name, or for its rows with one specimen. Changes no map entry."""
+    bare = normalize.analyte_key(name)
+    if not bare:
         raise UserError("give the test name as printed")
     if not normalize.loinc_ok(loinc):
         raise UserError("that isn't a valid LOINC code (digits, a dash and the check digit, as 4548-4)")
     if unit is not None and (not unit.strip() or len(unit) > MAX_UNIT):
         raise UserError(f"the unit must be 1 to {MAX_UNIT} characters")
-    refuse_proposed(root, {"test name": [name, key], "unit": [unit]})
-    found = unmapped(conn).get(key)
-    if not found or not found["profiles"]:
-        raise UserError("no lab row in the cache has that test name without a code; run `uv run diagnoser rebuild` if it is new")
-    profile = sorted(found["profiles"])[0]
+    if specimen is not None and (not normalize.specimen_key(specimen) or len(specimen) > MAX_SPECIMEN):
+        raise UserError(f"the specimen must be 1 to {MAX_SPECIMEN} characters, as printed; leave it out for rows that record none")
+    key = normalize.map_key(name, specimen)
+    refuse_proposed(root, {"test name": [name, bare], "unit": [unit], "specimen": [specimen, normalize.specimen_key(specimen)]})
+    confirmed = normalize.load_map(root)
+    if key in confirmed:
+        raise UserError("the map already has a code for that; the owner confirmed it")
+    rows = _cache_rows(conn).get(bare, [])
+    if specimen is None:
+        rows = [r for r in rows if r.loinc is None and normalize.map_entry(confirmed, r.name, r.specimen) is None]
+    else:
+        # A row the name's own code reaches counts too: a code for its specimen takes over. The cache can't tell it from a
+        # row that came with that same code printed, which keeps it, so the count can include such a row.
+        rows = [r for r in rows if normalize.map_key(name, r.specimen) == key and r.loinc in (None, confirmed.get(bare))]
+    tokens = sorted({r.profile for r in rows if r.profile})
+    if not tokens:
+        what = "that test name" if specimen is None else "that test name and specimen"
+        raise UserError(f"no lab row in the cache has {what} without a code; run `uv run diagnoser rebuild` if it is new")
     event = {"id": f"ev-{secrets.token_hex(8)}", "ts": now or _now(), "kind": "map_proposed", "key": key, "loinc": loinc,
              "by": "agent"}
     if unit:
         event["unit"] = unit.strip()
-    append_event(root, profile, machine, event)
-    return profile
+    append_event(root, tokens[0], machine, event)
+    groups = [sp for sp, _label, _rs in _by_specimen(rows)]
+    return Proposed(tokens[0], len(rows), len([sp for sp in groups if sp]), sum(1 for r in rows if not normalize.specimen_key(r.specimen)))
+
+
+def _choice(key: str, label: str, rows: list[Row], props: dict[str, dict]) -> dict:
+    """One form of the page: the map key it saves, the rows it reaches, and the live proposal for it."""
+    prop = props.get(key)
+    return {"key": key, "label": label, "count": len(rows), "proposal": prop} | usage(rows, prop["loinc"] if prop else None)
 
 
 def page_model(root: Path, conn: sqlite3.Connection | None) -> dict:
-    """What the Mappings page shows: test names waiting for a code, and the confirmed map."""
+    """What the Mappings page shows: test names waiting for a code, and the confirmed map.
+
+    A waiting name has one choice per recorded specimen (`choices`) and one for the name itself (`every`),
+    which reaches all its waiting rows; `every_first` says the second is needed (rows with no recorded specimen,
+    or a proposal for it), else the page folds it away. A confirmed name lists the specimens it covers
+    (`choices`), each of which can be given its own code."""
     confirmed = normalize.load_map(root)
     props = proposals(root)
-    waiting = []
     cache = _cache_rows(conn) if conn is not None else {}
-    if conn is not None:
-        for key, entry in sorted(unmapped(conn).items()):
-            if key in confirmed:
-                continue  # confirmed since the last rebuild
-            prop = props.get(key)
-            rows = [r for r in cache.get(key, []) if r[0] is None]
-            waiting.append(entry | {"profiles": sorted(entry["profiles"]), "proposal": prop}
-                           | usage(rows, prop["loinc"] if prop else None))
+
+    def choices(name: str, rows: list[Row]) -> list[dict]:
+        return [_choice(normalize.map_key(name, sp), label, rs, props) for sp, label, rs in _by_specimen(rows) if sp]
+
+    waiting = []
+    for key, rows in _uncoded(cache, confirmed).items():
+        by = choices(key, rows)
+        every = _choice(key, "", rows, props)
+        unrecorded = len(rows) - sum(c["count"] for c in by)
+        waiting.append({"key": key, "name": rows[0].name, "count": len(rows), "profiles": sorted({r.profile for r in rows if r.profile}),
+                        "choices": by, "every": every, "unrecorded": unrecorded, "mix": _mix(rows),
+                        "every_first": bool(unrecorded or every["proposal"])})
     mapped = []
     for k, v in sorted(confirmed.items()):
-        # The rows the map gives this code: those without one (before the next rebuild) or with it (after).
-        rows = [r for r in cache.get(k, []) if r[0] is None or r[0] == v]
-        mapped.append({"key": k, "loinc": v, "unit": (normalize.UNITS.get(v) or (None,))[0]} | usage(rows, v))
-    return {"waiting": waiting, "confirmed": mapped, "cache": conn is not None}
+        name, _, specimen = k.partition("|")
+        # The rows the map gives this code: those without one or with the name's own (before the next rebuild), or with it (after).
+        rows = [r for r in cache.get(name, []) if r.loinc in (None, v, confirmed.get(name)) and normalize.map_entry(confirmed, r.name, r.specimen) == k]
+        mapped.append({"key": k, "name": name, "specimen": specimen, "loinc": v, "unit": (normalize.UNITS.get(v) or (None,))[0],
+                       "mix": _mix(rows), "choices": [] if specimen else choices(name, rows)} | usage(rows, v))
+    return {"waiting": waiting, "confirmed": mapped, "cache": conn is not None,
+            "behind": conn is not None and normalize.map_behind(conn, confirmed)}
 
 
 def warnings(model: dict, key: str) -> list[str]:
-    """The "won't convert" lines a page model shows for one confirmed test name (none when it isn't in the map)."""
+    """The "won't convert" lines a page model shows for one confirmed entry (none when it isn't in the map)."""
     return next((c["wont_convert"] for c in model["confirmed"] if c["key"] == key), [])
 
 
 def listed(model: dict) -> set[str]:
-    """The test names a page model shows, waiting or already in the map."""
-    return {w["key"] for w in model["waiting"]} | {c["key"] for c in model["confirmed"]}
+    """The map keys a page model shows, waiting or already in the map."""
+    keys = {w["key"] for w in model["waiting"]} | {c["key"] for c in model["confirmed"]}
+    return keys | {c["key"] for e in (*model["waiting"], *model["confirmed"]) for c in e["choices"]}
 
 
 def confirm(root: Path, key: str, loinc: str, listed: set[str]) -> None:
-    """Write one entry into the map (the owner's action, from the page only). `listed` is the test names the page shows."""
+    """Write one entry into the map (the owner's action, from the page only). `listed` is the keys the page shows."""
     loinc = loinc.strip()
     if not normalize.loinc_ok(loinc):
         raise UserError("that isn't a valid LOINC code (digits, a dash and the check digit, as 4548-4)")
@@ -194,7 +268,7 @@ def confirm(root: Path, key: str, loinc: str, listed: set[str]) -> None:
 
 
 def reject(root: Path, key: str, machine: str, now: str | None = None) -> bool:
-    """Hide the live proposal for this test name with a `map_rejected` event. False when there was none."""
+    """Hide the live proposal for this key with a `map_rejected` event. False when there was none."""
     live = proposals(root).get(key)
     if live is None:
         return False
