@@ -4,6 +4,7 @@ All notable changes to Diagnoser are listed here, in the style of [Keep a Change
 
 ## [Unreleased]
 
+- **Safety rules**: a page with eleven drafted red flags and medicine signals, each with its sources and exact message. All are off until you accept them for a person; where the sources leave a choice, you pick. Check-ins (and phone quick notes you confirm) have warning-sign boxes, which are what the rules read, never typed words. The Issues page says whether any rule is in force, and that no banner doesn't mean all clear.
 - The brief can judge labs against your set ranges, in the owner's words ("within set range", "above set range", "below set range", "can't tell from this result"); agents reading it get only the verdicts that date no pregnancy or menopause period. Its History line now ends with a "Not sure:" group.
 - Set ranges: eGFR by the older MDRD equation keeps the lab's printed range, a fasting glucose test is judged without a fasting mark, "Keep the lab's printed range" is one form per test, and a changed birth date or sex reads as out of date until the next Update database.
 - **Read results from this**: a document kept as a local note can be read for results. A page shows its pages and cost before anything goes to Gemini, the rows go through the usual review, and the note stays as it was until they are verified, or for good if the reading is set aside.

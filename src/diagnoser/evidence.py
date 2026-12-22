@@ -69,7 +69,8 @@ model worked from the records as they are. Everything comes from the cache.
   given: the days only, so the bundle stays small. Flares aren't marked: the
   threshold that defines one is the owner's and isn't set;
 - `exclusions`: the active ones, profile-wide and this issue's;
-- `signals`: the signal table's hits (the table is the owner's, and empty).
+- `signals`: the hits of the signal table (empty) and of the signals the owner accepted for this person (`safety_rules.py`).
+- `checkins`: a check-in with warning-sign boxes ticked lists them as `ticked`, in the boxes' fixed wording.
 
 The check in step 1 covers the issue, check-in, medication, red-flag and ruling
 events, the ones that change which document rows count (a document verified or
@@ -98,7 +99,7 @@ from datetime import date, timedelta
 from pathlib import Path
 
 from diagnoser import (biometrics, differentials, events, genome_reports, history_form, issues, labels, medications, regimen, rowdrop,
-                       rowkey, set_ranges, signals)
+                       rowkey, safety_rules, set_ranges, signals)
 from diagnoser.agent_scrub import for_agents
 from diagnoser.errors import GateRefused, UserError
 from diagnoser.scrub import MASK, Scrubber
@@ -404,20 +405,26 @@ def build(conn: sqlite3.Connection, root: Path, profile_id: int, profile: str, i
     start = span[0] if span else None
     items = _medications(conn, profile_id, profile, span, today)
     labs, labs_choice = _labs(conn, profile_id, lab_choice(conn, profile_id, issue_id))
+    checkins = sorted(_rows(conn, "SELECT id, ts, local_date, severity_0_10, character, stiffness_min, triggers, relief, function_note, treatment, notes, event_id "
+                                  "FROM issue_checkins WHERE profile_id = ? AND issue_id = ? "
+                                  "ORDER BY id", both, "issue_checkins"), key=lambda c: (issues.day_of(c), c["ts"]))
+    ticked = _ticked(conn, profile_id)
+    for c in checkins:
+        if boxes := ticked.get(c.pop("event_id", None)):
+            c["ticked"] = boxes
     bundle = {
         "version": VERSION, "profile": profile, "issue_id": issue_id, "as_of": today,
         "person": _rows(conn, "SELECT birth_year, sex FROM profiles WHERE profile_id = ?", pid)[0],
         "issue": issue,
-        "checkins": sorted(_rows(conn, "SELECT id, ts, local_date, severity_0_10, character, stiffness_min, triggers, relief, function_note, treatment, notes "
-                                "FROM issue_checkins WHERE profile_id = ? AND issue_id = ? "
-                                "ORDER BY id", both, "issue_checkins"), key=lambda c: (issues.day_of(c), c["ts"])),
+        "checkins": checkins,
         "checkins_note": CHECKINS_NOTE,
         "history": _history(conn, both, issue.get("body_system")),
         "medications": items,
         "medications_from": start,
         "medications_through": span[1] if span else None,
         "labels": _labels(conn, root, items, today),
-        "signals": [{"ref": f"signals/{h['signal_id']}:{h['item_id']}"} | h for h in signals.hits(items, table)],
+        "signals": [{"ref": f"signals/{h['signal_id']}:{h['item_id']}"} | h for h in
+                    (*signals.hits(items, table), *safety_rules.signal_hits(items, safety_rules.cached(conn, profile_id).signals))],
         "labs": labs,
         "labs_choice": labs_choice,
         "set_range_note": SET_RANGE_NOTE,
@@ -450,6 +457,17 @@ def build(conn: sqlite3.Connection, root: Path, profile_id: int, profile: str, i
     }
     bundle = _scrubbed(bundle, scrub)
     return bundle | {"context_hash": context_hash(bundle)}
+
+
+def _ticked(conn: sqlite3.Connection, profile_id: int) -> dict[str, list[str]]:
+    """The warning-sign boxes ticked in each check-in, by its event's id, in the boxes' own fixed wording. An event with a
+    key the list doesn't know keeps the key out: only the app's own words reach an agent."""
+    out = {}
+    for event_id, payload in conn.execute("SELECT event_id, payload FROM events WHERE profile_id = ? AND kind = ?", (profile_id, issues.CHECKIN)):
+        boxes = [safety_rules.SIGNS[k] for k in safety_rules.event_signs(json.loads(payload)) or () if k in safety_rules.SIGNS]
+        if boxes:
+            out[event_id] = boxes
+    return out
 
 
 def _history(conn: sqlite3.Connection, both: tuple[int, str], system: str | None) -> dict:

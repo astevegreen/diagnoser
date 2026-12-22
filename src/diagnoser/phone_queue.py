@@ -318,7 +318,7 @@ def notes_model(root: Path, profile: str, log: regimen.Log) -> dict:
     """The waiting quick notes, each with its draft, and the issues a note can be put on (active ones first)."""
     waiting, _done = _notes(root, profile)
     if not waiting:
-        return {"notes": [], "note_issues": []}
+        return {"notes": [], "note_issues": [], "safety": None}
     book = issues.load(root, profile)
     mine = sorted((i for (p, _id), i in book.issues.items() if p == profile), key=lambda i: (i["status"] != "active", i["title"].casefold()))
     active = {i["issue_id"] for i in mine if i["status"] == "active"}
@@ -328,7 +328,7 @@ def notes_model(root: Path, profile: str, log: regimen.Log) -> dict:
     medicines = [v["name_entered"] for v in log.items.values() if v["profile"] == profile]
     notes = [{"id": ev["id"], "text": ev["note"], "day": _note_day(ev), "too_long": len(" ".join(ev["note"].split())) > issues.NOTE_MAX,
               "draft": quick_note.read(ev["note"], titles, known, medicines)} for ev in waiting]
-    return {"notes": notes, "note_issues": mine}
+    return {"notes": notes, "note_issues": mine, "safety": issues.safety_model(book, profile)}
 
 
 def _note_day(ev: dict) -> str:

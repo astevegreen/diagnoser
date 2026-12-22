@@ -1,0 +1,122 @@
+{% extends "base.html" %}
+{% block title %}Safety rules · Diagnoser{% endblock %}
+{% macro source_list(sources) -%}
+<ul class="med-list">
+  {% for s in sources %}<li><a href="{{ s.url }}" rel="noopener noreferrer" target="_blank">{{ s.body }}, {{ s.document }}, {{ s.year }}</a>{% if s.says %}: {{ s.says }}{% endif %}{% if s.mark %} <span class="badge warn">Unverified or weak</span> {{ s.mark }}{% endif %}</li>{% endfor %}
+</ul>
+{%- endmacro %}
+{% macro message_list(messages) -%}
+{% for m in messages %}<p class="banner calm">{% if m.when %}<strong>When {{ m.when }}:</strong> {% endif %}{{ m.message }}</p>{% endfor %}
+{%- endmacro %}
+{% macro person_ticks(prefix, d) -%}
+{% for p in d.people %}
+<label class="checkbox-row" for="{{ prefix }}-{{ d.id }}-{{ p.token }}"><input type="checkbox" id="{{ prefix }}-{{ d.id }}-{{ p.token }}" name="profiles" value="{{ p.token }}"> {{ p.name }} (<code>{{ p.token }}</code>)</label>
+{% endfor %}
+{%- endmacro %}
+{% block body %}
+<header class="page-head">
+  <h1>Safety rules</h1>
+  <p class="page-lede">Choose, for each person, which drafted red flags and medicine signals may show a warning. Nothing here runs until you accept it.</p>
+  {% if mode == "fixtures" %}
+  <p class="banner fixtures">Synthetic fixtures: every name and number on this page is invented. No real data is open.</p>
+  {% endif %}
+</header>
+{% if message %}<p class="banner {{ message[0] }}">{{ message[1] }}</p>{% endif %}
+{% if rebuild_notice %}<p class="banner {{ rebuild_notice[0] }}" role="status">{{ rebuild_notice[1] }}</p>{% endif %}
+{% if error %}<p class="banner fail" role="alert">Not saved: {{ error }}.</p>{% endif %}
+{% if unreadable %}<p class="banner fail" role="alert">A decision file couldn't be read in full, so a rule you accepted may be missing below and not running. Check the list, and accept it again if it is gone.</p>{% endif %}
+
+<section id="limits">
+  <h2>What these rules don't see</h2>
+  <p class="banner warn"><strong>No banner doesn't mean all clear.</strong> In an emergency, call your local emergency number; don't wait for this page.</p>
+  <ul>
+    <li>A red flag reads only the warning-sign boxes ticked in a check-in on the Issues page or in a phone quick note you confirm here, and the medicine names and dates in the log.</li>
+    <li>It never reads typed words, on purpose: nothing here can tell “no chest pain” from “chest pain”.</li>
+    <li>It doesn't read a new issue, the history answers, lab results, watch data or age. The phone Form has no warning-sign boxes, so a check-in sent with it trips no box rule.</li>
+    <li>It looks when an entry is saved. An antibiotic logged after the check-in isn't matched to that check-in.</li>
+    <li>A signal marks a medicine or a chart. It never says that a result is wrong or that a medicine caused a symptom.</li>
+  </ul>
+  <p class="muted">Lab drift from a person's own baseline and steroid injections near a tendon have no draft here yet. {{ read_note }}</p>
+</section>
+
+{% if not people %}
+<section>
+  <div class="empty-state">
+    <p class="empty-state-title">No profiles yet</p>
+    <p>Add the people on <a href="/setup#profiles">Setup</a> first.</p>
+  </div>
+</section>
+{% else %}
+<section id="in-force">
+  <h2>In force</h2>
+  {% for p in people %}
+  <h3 id="in-force-{{ p.token }}">{{ p.name }} <span class="muted"><code>{{ p.token }}</code></span></h3>
+  {% for r in p.rules %}
+  <div class="med-card">
+    <p><strong>{{ r.title }}</strong> <span class="muted">accepted {{ r.day }}</span>
+      {% if r.draft_moved %}<span class="badge warn">the draft has changed since; your accepted copy stays in force</span>{% endif %}
+      {% if r.draft_gone %}<span class="badge warn">the draft is no longer in the table; your accepted copy stays in force</span>{% endif %}</p>
+    <p class="muted">{{ r.condition }}{% if r.picked %} Your picks: {{ r.picked | join("; ") }}.{% endif %}{% if r.rule_kind == "flag" %} {{ "It also reads earlier entries." if r.earlier else "It reads only entries made after you accepted it." }}{% endif %}</p>
+    {% for m in r.messages %}<p class="banner calm">{{ m }}</p>{% endfor %}
+    {% if r.matches is not none %}<p>{% if r.matches %}In the log: {{ r.matches | join(", ") }}.{% else %}No medicine in the log matches it.{% endif %}</p>{% endif %}
+    <details class="sub"><summary>Sources</summary>{{ source_list(r.sources) }}</details>
+    <form method="post" action="/safety/withdraw"><input type="hidden" name="profile" value="{{ p.token }}"><input type="hidden" name="rule_id" value="{{ r.rule_id }}"><button type="submit" class="ghost" aria-label="Withdraw {{ r.title }} for {{ p.name }}">Withdraw</button></form>
+  </div>
+  {% else %}
+  <p class="muted">No safety rule is in force for {{ p.name }}, so none can show a warning.</p>
+  {% endfor %}
+  {% endfor %}
+</section>
+
+{% for heading, anchor, drafts in groups %}
+<section id="{{ anchor }}">
+  <h2>{{ heading }}</h2>
+  <p class="muted">{% if anchor == "flags" %}A red flag shows its message on the Issues page and holds that issue's differential until you acknowledge it.{% else %}A signal goes with the person's differential as a known link, with its source, and colors the medicine's bar on the charts of the tests it names.{% endif %} Where the sources leave a choice, the answers stand side by side, each with what is behind it. None is marked as the usual one: the choice is yours.</p>
+  {% for d in drafts %}
+  <details class="med-card" id="draft-{{ d.id }}">
+    <summary><strong>{{ d.title }}</strong>
+      {% for p in d.people %}<span class="badge {{ p.status[0] }}">{{ p.name }}: {{ p.status[1] }}</span> {% endfor %}</summary>
+    <p><strong>What sets it off:</strong> {{ d.condition }}</p>
+    {% if d.messages %}<p>The message, word for word:</p>{{ message_list(d.messages) }}{% endif %}
+    <ul>{% for x in d.limits %}<li>{{ x }}</li>{% endfor %}</ul>
+    <details class="sub"><summary>Sources</summary>{{ source_list(d.sources) }}</details>
+    <form method="post" action="/safety/accept">
+      <input type="hidden" name="draft_id" value="{{ d.id }}"><input type="hidden" name="draft_hash" value="{{ d.hash }}">
+      {% for c in d.choices %}
+      <fieldset><legend>{{ c.question }}</legend>
+        {% if c.only %}<p class="muted hint">Answer this only if you picked {{ c.only }} above.</p>{% endif %}
+        {% for o in c.options %}
+        <div class="form-group">
+          <label class="checkbox-row" for="{{ d.id }}-{{ c.id }}-{{ o.id }}"><input type="radio" id="{{ d.id }}-{{ c.id }}-{{ o.id }}" name="pick:{{ c.id }}" value="{{ o.id }}"{% if not c.only %} required{% endif %}> {{ o.label }}</label>
+          {% if o.number %}<label for="{{ d.id }}-{{ c.id }}-{{ o.id }}-n">{{ o.number.label }}</label> <input id="{{ d.id }}-{{ c.id }}-{{ o.id }}-n" name="number:{{ c.id }}:{{ o.id }}" inputmode="numeric" size="8" placeholder="your number">{% endif %}
+          {% if o.note %}<p class="muted hint">{{ o.note }}</p>{% endif %}
+          {{ message_list(o.messages) }}
+          {{ source_list(o.sources) }}
+        </div>
+        {% endfor %}
+      </fieldset>
+      {% endfor %}
+      {% if d.flag %}
+      <fieldset><legend>Which entries should it read?</legend>
+        <label class="checkbox-row" for="{{ d.id }}-earlier-new"><input type="radio" id="{{ d.id }}-earlier-new" name="earlier" value="new" required> Only entries made after I accept it</label>
+        <label class="checkbox-row" for="{{ d.id }}-earlier-all"><input type="radio" id="{{ d.id }}-earlier-all" name="earlier" value="all" required> Earlier entries too, so an old check-in or medicine start can raise a banner now</label>
+      </fieldset>
+      {% endif %}
+      <fieldset><legend>Accept for</legend>
+        {{ person_ticks("acc", d) }}
+        <button type="submit" aria-label="Accept {{ d.title }}">Accept</button>
+      </fieldset>
+    </form>
+    <form method="post" action="/safety/decline">
+      <input type="hidden" name="draft_id" value="{{ d.id }}"><input type="hidden" name="draft_hash" value="{{ d.hash }}">
+      <fieldset><legend>Decline for</legend>
+        {{ person_ticks("dec", d) }}
+        <button type="submit" class="secondary" aria-label="Decline {{ d.title }}">Decline</button>
+      </fieldset>
+    </form>
+  </details>
+  {% endfor %}
+</section>
+{% endfor %}
+{% endif %}
+{% endblock %}

@@ -36,8 +36,8 @@ shows at once, before the next `rebuild`.
 An issue is known by `(profile_id, issue_id)`: an event under one profile never
 reaches, renames, closes or acknowledges anything of the other profile's, even
 when it carries the same id or key.
-- **`red_flag_hits`**: what `redflags.RULES` found, with the acknowledgement
-  (see `redflags.py`; the rule list is the owner's and empty until supplied).
+- **`red_flag_hits`**: what `redflags.RULES` and the person's accepted safety rules found, with the
+  acknowledgement (see `redflags.py` and `safety_rules.py`; nothing runs until the owner accepts it).
 
 The event kinds, each under `events/<profile>/`:
 
@@ -58,11 +58,15 @@ The event kinds, each under `events/<profile>/`:
 - `issue_closed`, `issue_reopened`: `issue_id`, `reason`;
 - `checkin_logged`: `issue_id`, or `issue` (a title, as the phone names it), then
   `severity` (0-10), `character`, `stiffness`, `triggers`, `helped`, `function_note`,
-  `treatment`, `notes`;
+  `treatment`, `notes`, and `signs`, the warning-sign boxes ticked (keys of `safety_rules.SIGNS`; a box not
+  ticked says nothing, never a no). The cache keeps `signs` in the event only;
 - `checkin_retracted`: `checkin_id` (the check-in's event id): the owner's Undo. The
   check-in leaves the tables and its red-flag hits go with it; the event file keeps both;
 - `checkin_restored`: `checkin_id`: undoes a `checkin_retracted`, putting the check-in and its hits back;
-- `red_flag_acknowledged`: `key`.
+- `red_flag_acknowledged`: `key`;
+- `safety_rule_accepted`, `safety_rule_withdrawn` (`safety_rules.py`): a rule runs on the entries after it was accepted,
+  and on the earlier ones too when the owner said so. Its message is copied into each hit, so a banner keeps its wording,
+  and stays until it is acknowledged, when the rule is replaced or withdrawn later.
 
 A phone event carries `via: "phone"`; the rest come from the page. A title is
 unique within a profile, counting every title an issue has had, so a check-in
@@ -95,7 +99,7 @@ from collections.abc import Callable
 from datetime import date
 from pathlib import Path
 
-from diagnoser import checkin_form, events, history_form, redflags, regimen
+from diagnoser import checkin_form, events, history_form, redflags, regimen, safety_rules
 from diagnoser.dates import local_day, normalize_compact_date, resolve_date_form
 from diagnoser.errors import UserError
 from diagnoser.scrub import Scrubber
@@ -113,8 +117,9 @@ ISSUE_KINDS = (REPORTED, UPDATED, CLOSED, REOPENED, CHECKIN, CHECKIN_ATTACHED, C
                ANSWERED, ASKED, ASK_DISMISSED, LABS_CHOSEN)
 ANSWER_SOURCES = ("history", "clarify")
 QUESTION_STATUSES = ("open", "answered", "declined")
-# Everything the replay reads: the issues, the medication log (the red flags' context and triggers), the acknowledgements.
-REPLAY_KINDS = (*ISSUE_KINDS, *regimen.EVENT_KINDS, redflags.ACK)
+# Everything the replay reads: the issues, the medication log (the red flags' context and triggers), the acknowledgements,
+# the safety rules accepted and withdrawn.
+REPLAY_KINDS = (*ISSUE_KINDS, *regimen.EVENT_KINDS, redflags.ACK, *safety_rules.REPLAY_KINDS)
 REGIMEN_TRIGGERS = (regimen.STARTED, regimen.CHANGED, regimen.STOPPED)
 COUNTS = ("issues", "issue_checkins", "issue_checkins_unmatched", "issue_events_skipped", "red_flag_hits", "issue_answers",
           "clarify_questions", "issue_lab_choices")
@@ -353,6 +358,9 @@ class Book:
         self.asks: dict[tuple[object, str], dict] = {}  # (profile, ask_id) -> an agent's clarifying questions
         self.labs: dict[tuple[object, str], dict] = {}  # (profile, issue_id) -> the owner's latest choice of labs for a differential
         self.rules = rules
+        self.safety: dict[object, safety_rules.Decisions] = {}  # profile -> the safety rules in force
+        self._since: dict[tuple[object, str], int] = {}  # (profile, rule id) -> the entry a rule reads from (0: every one)
+        self._starts: list[dict] = []  # each medicine started, with the open issues of that moment and their ticked boxes
         self._pos = 0
 
     # -- applying events
@@ -373,6 +381,9 @@ class Book:
                 self.acks.setdefault((profile, k), ev.get("ts"))
             else:
                 self.skipped += 1
+            return
+        if kind in safety_rules.REPLAY_KINDS:
+            self._safety(profile, ev)
             return
         try:
             self._apply(profile, ev)
@@ -469,7 +480,10 @@ class Book:
                 "stiffness_min": _number(ev, "stiffness", lenient=True), "triggers": _text(ev, "triggers"),
                 "relief": _text(ev, "helped"), "function_note": _text(ev, "function_note"), "treatment": _text(ev, "treatment"),
                 "notes": _text(ev, "notes", NOTE_MAX), "source": _source(ev), "event_id": ev.get("id"), "pos": self._pos,
+                "signs": safety_rules.event_signs(ev),
             }
+            if c["signs"] is None:
+                raise Skip("the ticked boxes aren't a list of keys")
             if issue is not None:
                 self._attach(profile, c, issue)
             else:
@@ -532,6 +546,7 @@ class Book:
                 self._dedup_claimed_hits(profile, c, {h["rule_id"] for h in self.hits[before:]})
             else:
                 self.pending.setdefault(where, []).append(c)
+            self._safety_checkin(profile, c)  # a rule accepted while it was removed reads it now
         elif kind == ANSWERED:
             self._answered(profile, ev)
         elif kind == ASKED:
@@ -656,8 +671,59 @@ class Book:
         ctx = {"profile": profile, "issue": dict(issue) if issue else None, "checkin": dict(c), "regimen": self.regimen}
         for rule in redflags.evaluate("checkin", ctx, self.rules):
             self._hit(profile, rule, "checkin", c["event_id"], c["ts"], issue["issue_id"] if issue else None)
+        self._safety_checkin(profile, c)
+
+    # -- the safety rules the owner accepted (safety_rules.py)
+
+    def _safety(self, profile, ev: dict) -> None:
+        """Put a rule in force, or take it out. One that reads earlier entries runs over them now."""
+        mine = self.safety.setdefault(profile, safety_rules.Decisions())
+        before = mine.skipped
+        mine.apply(ev)
+        if mine.skipped > before:
+            self.skipped += 1
+        elif ev["kind"] == safety_rules.ACCEPTED:
+            rule = mine.rules[ev["rule_id"]]
+            self._since[(profile, rule["rule_id"])] = 0 if rule["earlier"] else self._pos
+            if rule["earlier"]:
+                for c in [c for c in self.checkins if c["profile"] == profile] + [c for (p, _t), cs in self.pending.items() if p == profile for c in cs]:
+                    self._safety_checkin(profile, c)
+                for start in self._starts:
+                    self._safety_start(start)
+
+    def _safety_rules(self, profile, pos: int) -> list[dict]:
+        """The red flags in force for the profile that read an entry logged at `pos`."""
+        mine = self.safety.get(profile)
+        return [r for r in mine.flags if pos >= self._since[(profile, r["rule_id"])]] if mine else []
+
+    def _safety_checkin(self, profile, c: dict) -> None:
+        for rule in self._safety_rules(profile, c["pos"]):
+            for clause in safety_rules.checkin_clauses(rule, profile, c, self.regimen):
+                self._safety_hit(profile, rule, clause, "checkin", c["event_id"], c["ts"], c["issue_id"])
+
+    def _safety_start(self, start: dict) -> None:
+        for rule in self._safety_rules(start["profile"], start["pos"]):
+            for issue_id, signs in start["issues"]:
+                for clause in safety_rules.start_clauses(rule, start["item"], signs):
+                    self._safety_hit(start["profile"], rule, clause, "regimen", start["event_id"], start["ts"], issue_id)
+
+    def _safety_hit(self, profile, rule: dict, clause: dict, trigger: str, event_id, ts: str, issue_id: str | None) -> None:
+        """A hit with the rule's message as it reads now. The same trigger on the same entry is raised once, so an
+        acknowledged banner doesn't come back when its rule is accepted again."""
+        rule_id = f"{rule['rule_id']}.{clause['clause_id']}"
+        k = redflags.key(rule_id, str(event_id or ""), issue_id)
+        if not any(h["profile"] == profile and h["key"] == k for h in self.hits):
+            self.hits.append({"profile": profile, "issue_id": issue_id, "rule_id": rule_id, "trigger": trigger, "event_id": event_id, "ts": ts,
+                              "key": k, "banner": clause["message"], "sources": rule["sources"]})
 
     def _regimen_flags(self, profile, ev: dict) -> None:
+        if ev.get("kind") == regimen.STARTED:
+            start = {"profile": profile, "pos": self._pos, "event_id": ev.get("id"), "ts": str(ev.get("ts") or ""),
+                     "item": self.regimen.items[str(ev.get("item_id"))],
+                     "issues": [(i, frozenset(k for c in self.checkins if c["profile"] == profile and c["issue_id"] == i for k in c["signs"]))
+                                for i in sorted(i for p, i in self.issues if p == profile and self.issues[(p, i)]["status"] == "active")]}
+            self._starts.append(start)
+            self._safety_start(start)
         for issue_id in sorted(i for p, i in self.issues if p == profile):
             issue = self.issues[(profile, issue_id)]
             if issue["status"] != "active":
@@ -894,12 +960,14 @@ def checkin_event(root: Path, issue_id: str, form: dict, day: str | None = None,
     it isn't the form's to say; `extra` goes on the event (a quick note's `via`, `response_id` and `resolves`)."""
     fields = {k: _form_text(form, k, NOTE_MAX if k == "notes" else TEXT_MAX)
               for k in ("character", "triggers", "helped", "function_note", "treatment", "notes")}
+    signs = safety_rules.form_signs(form)
     severity = None if form.get("severity_omit") == "1" else _form_int(form, "severity", "severity", SEVERITY)
     stiffness = _form_int(form, "stiffness", "stiffness (minutes)")
-    if severity is None and stiffness is None and not any(fields.values()):
+    if severity is None and stiffness is None and not any(fields.values()) and not signs:
         raise UserError("fill in at least one field of the check-in")
     _clean(root, fields)
-    return events.new(CHECKIN, issue_id=issue_id, local_date=day or _checkin_day(form), severity=severity, stiffness=stiffness, **fields, **extra)
+    return events.new(CHECKIN, issue_id=issue_id, local_date=day or _checkin_day(form), severity=severity, stiffness=stiffness,
+                      signs=signs or None, **fields, **extra)
 
 
 def _write(root: Path, book: Book, profile: str, machine: str, out: list[dict], ev: dict) -> None:
@@ -1011,6 +1079,14 @@ def act(root: Path, profile: str, form: dict, machine: str, written: list[dict] 
     raise UserError("unknown action")
 
 
+def safety_model(book: Book, profile: str) -> dict:
+    """The check-in's warning-sign boxes for the page, and how many red-flag rules are in force for the person."""
+    rules = redflags.RULES if book.rules is None else book.rules
+    mine = book.safety.get(profile)
+    return {"groups": safety_rules.SIGN_GROUPS, "labels": safety_rules.SIGNS, "field": safety_rules.SIGN_FIELD,
+            "in_force": len(rules) + (len(mine.flags) if mine else 0)}
+
+
 def _timeline(book: Book, issue_id: str) -> list[dict]:
     """The issue's history and check-ins, newest first, at most `TIMELINE_SHOWN`."""
     rows = [{"kind": "change", **h} for h in book.history if h["issue_id"] == issue_id]
@@ -1064,13 +1140,13 @@ def page_model(root: Path, profile: str, cache_db: Path | None = None) -> dict:
             u = unmatched.setdefault(c["name"].casefold(), {"name": c["name"], "count": 0, "last": ""})
             u["count"] += 1
             u["last"] = max(u["last"], c["ts"])
-    flags = [h | {"banner": redflags.banner(h["rule_id"], book.rules), "title": titles.get(h["issue_id"] or "", "")}
+    flags = [h | {"banner": h.get("banner") or redflags.banner(h["rule_id"], book.rules), "title": titles.get(h["issue_id"] or "", "")}
              for h in book.open_hits(profile)]
     return {"active": out_active, "closed": out_closed,
             "issues": [{"issue_id": i["issue_id"], "title": i["title"], "status": i["status"]} for i in mine],
             "unmatched": sorted(unmatched.values(), key=lambda u: u["name"].casefold()),
             "unnamed": [c for c in book.unmatched if not c["name"]],
-            "flags": flags, "skipped": book.skipped, "severity": SEVERITY,
+            "flags": flags, "safety": safety_model(book, profile), "skipped": book.skipped, "severity": SEVERITY,
             "today": date.today().isoformat(), "backdate_min": date.fromordinal(date.today().toordinal() - BACKDATE_DAYS).isoformat(),
             "q": checkin_form.BY_KEY,  # the check-in's labels, shared with the phone Form; each issue's chips: its words, then its system's
             "systems": history_form.SYSTEMS, "not_sure": history_form.NOT_SURE,
