@@ -106,7 +106,7 @@ _env.globals["tour_panel"] = _tour.current_panel
 _env.filters["tour_rich"] = _tour.rich
 
 CSP = "default-src 'none'; style-src 'self'; img-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"
-SCRIPT_CSP = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"
+SCRIPT_CSP = "default-src 'none'; script-src 'self'; connect-src 'self'; style-src 'self'; img-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"
 
 MESSAGES = {
     "confirmed": ("ok", "Confirmed. The agent read commands can now run on this machine."),

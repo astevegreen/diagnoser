@@ -4,6 +4,7 @@ All notable changes to Diagnoser are listed here, in the style of [Keep a Change
 
 ## [Unreleased]
 
+- Setup's Scan, Import, Extract and Backup buttons start again: the page's own security policy had blocked their live progress in the browser.
 - Backup keys have a name: a short fingerprint, the same on every computer, shown by `backup --new-key`, `backup --check`, every backup and Setup. "Backup key 2" is gone, since it depended on which computer counted.
 - **A backup key that only the shared Drive file lists is no longer used until you confirm it.** Home and Setup show its fingerprint, and Setup has the button; the command line can't confirm it. A second computer that has no key of its own refuses to back up until then. No key is dropped, and old backups open as before.
 - Setup checks the backup folder when you choose it (**Check and save this folder**) and keeps showing the warning when the saved folder is on Google Drive, the records' disk or C:.
