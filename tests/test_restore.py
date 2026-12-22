@@ -356,6 +356,21 @@ def test_a_move_that_fails_partway_says_how_many_moved(made, tmp_path, monkeypat
     assert _tmp_files(tmp_path / "new") == [] and len(_files(root)) == 1
 
 
+def test_ctrl_c_just_after_the_first_move_still_counts_it(made, tmp_path, monkeypatch):
+    _fx, _cfg, secret, archive = made
+    real = os.replace
+
+    def move_then_stop(a, b):
+        real(a, b)
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(os, "replace", move_then_stop)
+    root = tmp_path / "new" / "Diagnoser"
+    with pytest.raises(UserError, match=r"1 file\(s\) were moved"):
+        run_restore(_new_machine(tmp_path, "m"), archive, root, secret, skip_raw=True)
+    assert len(_files(root)) == 1
+
+
 def test_a_partial_move_into_a_used_folder_never_says_to_empty_it(made, tmp_path, monkeypatch):
     _fx, _cfg, secret, archive = made
     root, raw_to = tmp_path / "new" / "Diagnoser", tmp_path / "new" / "Medical"

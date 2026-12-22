@@ -157,6 +157,25 @@ def test_the_cards_offer_a_shared_key_and_the_page_confirms_it(fx, machine_a, us
     assert "confirm-key" not in build_parser().format_help()
 
 
+def test_a_key_confirmed_while_new_key_waits_for_the_paste_is_kept(fx, machine_a, usb, tmp_path):
+    ctx_a, cfg_a, _secret, public = machine_a
+    ctx_b, _cfg_b = _second_machine(fx, tmp_path)
+    run_backup(ctx_a, cfg_a, usb)
+
+    class Tty:
+        def isatty(self):
+            return True
+
+    shown = []
+
+    def paste(_label):
+        backup.confirm_shared_key(ctx_b, backup.fingerprint(public))  # the owner presses the button meanwhile
+        return shown[0].split("    ")[1].split("\n")[0]
+
+    backup.new_key(ctx_b, stdin=Tty(), say=shown.append, prompt=paste, add=True)
+    assert len(ctx_b.load().backup_recipients) == 2 and public in ctx_b.load().backup_recipients
+
+
 def test_adding_a_key_on_machine_b_never_takes_up_the_shared_one(fx, machine_a, usb, tmp_path):
     ctx_a, cfg_a, _secret, public = machine_a
     ctx_b, _cfg_b = _second_machine(fx, tmp_path)

@@ -315,7 +315,7 @@ def new_key(ctx: Context, stdin=None, say=print, prompt=None, add: bool = False)
 
     The secret is shown once through `say`; the owner stores it, then pastes it at a hidden prompt.
     A mismatch, an empty answer or end of input saves nothing. When a key is already saved, a
-    second one is added only with `add=True`, since any one secret then opens every backup.
+    second one is added only with `add=True`, since any one of the keys in use then opens each backup.
     """
     import getpass
 
@@ -357,9 +357,10 @@ def new_key(ctx: Context, stdin=None, say=print, prompt=None, add: bool = False)
             "What you pasted is not the secret key shown above, so the key was not saved. "
             "Run `--new-key` again for a new one, and copy the secret from your password manager this time."
         )
+    cfg = ctx.require()  # read again: the page may have saved a confirmed key or a folder while the prompt waited
     cfg.backup_recipients.append(str(ident.to_public()))
     ctx.save(cfg)
-    publish_shared(cfg)  # the other machine then encrypts to this key too; the public half only
+    publish_shared(cfg)  # the other machine is then offered this key too; the public half only
     return f"Saved. The pasted secret matched; backup key {name} is now in use on this computer ({len(cfg.backup_recipients)} in all)."
 
 
@@ -1001,13 +1002,15 @@ def run_restore(
                 except OSError:
                     pass
         except (OSError, KeyboardInterrupt, UserError) as exc:
+            in_place = [dest for tmp, dest, _m in written if not tmp.exists() and dest.exists()]  # an interrupt can land after a move, before its count
+            moved = len(in_place)
             if not moved and isinstance(exc, UserError):
                 raise
             if not moved:
                 raise UserError(
                     f"the restore couldn't move its files into place ({type(exc).__name__}). Nothing was restored; run it again."
                 ) from None
-            in_root = sum(1 for _t, dest, _m in written[:moved] if is_within(dest, root))
+            in_root = sum(1 for dest in in_place if is_within(dest, root))
             where = f" ({in_root} into the data root, {moved - in_root} into the --originals-to folder)" if raw_to is not None else ""
             again = (
                 "The target folders may hold files of yours from before, so don't empty them: restore into a new, empty folder instead."
