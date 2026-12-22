@@ -21,7 +21,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 
-from diagnoser.layout import is_junk, iter_files
+from diagnoser.layout import is_form_choices, is_junk, iter_files
 from diagnoser.paths import is_excluded_path, nfc
 
 MAX_JSON_BYTES = 20 << 20
@@ -194,7 +194,7 @@ def describe_inbox(data_root: Path) -> list[Listing]:
         return out
     for item in sorted(inbox.iterdir(), key=lambda p: p.name):
         name = nfc(item.name)
-        if is_junk(name) or name == "phone" or name == "form_choices.json" or name.lower().endswith(".gsheet"):
+        if is_junk(name) or name == "phone" or is_form_choices(name) or name.lower().endswith(".gsheet"):
             continue
         title = f"inbox/{name}"
         if item.is_dir():

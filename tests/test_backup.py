@@ -2,11 +2,12 @@
 
 import json
 import os
+import re
 import shutil
 
 import pytest
 
-from diagnoser.backup import _members, decrypt_listing, new_key, run_backup
+from diagnoser.backup import _members, decrypt_listing, fingerprint, new_key, run_backup
 from diagnoser.errors import UserError
 from diagnoser.fixtures import EMAIL
 from diagnoser.layout import LayoutReport, check_layout
@@ -384,15 +385,38 @@ def _paste_back(shown: list[str]):
     return lambda _label: _secret_of(shown)
 
 
-def test_a_second_new_key_keeps_the_first(keyed):
+def test_a_second_new_key_keeps_the_first(keyed, tmp_path):
     from conftest import FakeTTY
 
     fx, cfg, _ = keyed
     shown: list[str] = []
-    new_key(fx.ctx, stdin=FakeTTY(), say=shown.append, prompt=_paste_back(shown), add=True)
+    msg = new_key(fx.ctx, stdin=FakeTTY(), say=shown.append, prompt=_paste_back(shown), add=True)
     after = fx.ctx.load().backup_recipients
     assert len(after) == 2 and after[0] == cfg.backup_recipients[0] != after[1]
-    assert "backup key 2" in shown[0] and "first still opens" in shown[0]
+    # named by fingerprint, the same on every machine; "key 2" depended on which machine counted
+    first, second = (fingerprint(k) for k in after)
+    assert f"added next to {first}." in shown[0] and f"fingerprint {second} " in shown[0]
+    assert f"backup key {second} is now in use" in msg and "key 2" not in shown[0] + msg
+    assert check_archive_names(fx, after[1], _secret_of(shown), tmp_path) == second
+
+
+def check_archive_names(fx, public, secret, tmp_path) -> str:
+    """The fingerprint `backup --check` prints for a secret."""
+    from diagnoser.backup import check_archive
+
+    dest = tmp_path / "usb"
+    dest.mkdir()
+    run_backup(fx.ctx, fx.ctx.load(), dest)
+    (archive,) = dest.iterdir()
+    msg = check_archive(archive, secret)
+    assert secret not in msg and public not in msg
+    return msg.split("opens with this key (")[1].split(")")[0]
+
+
+def test_a_fingerprint_is_letters_only_and_never_the_key():
+    a, b = "age1" + "q" * 58, "age1" + "p" * 58
+    assert re.fullmatch(r"[a-p]{4}(-[a-p]{4}){3}", fingerprint(a))
+    assert fingerprint(a) == fingerprint(a) != fingerprint(b) and fingerprint(a) not in a
 
 
 def test_a_second_new_key_needs_the_flag(keyed):

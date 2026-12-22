@@ -63,6 +63,7 @@ def _backup_summary(ctx, cfg: MachineConfig | None) -> dict[str, Any]:
             }
     return {
         "backup_key_set": bool(backup.effective_recipients(cfg)),
+        "backup_unconfirmed": [backup.fingerprint(k) for k in backup.unconfirmed_recipients(cfg)],
         "last_backup": last_b,
         "days_ago": days_ago,
         # Only whether a folder is remembered: the path itself never reaches the page.

@@ -66,7 +66,7 @@ class MachineConfig:
     exclude_patterns: list[str] = field(default_factory=list)  # glob patterns (* or ?) in [inventory] exclude
     agent_settings: AgentSettings = field(default_factory=AgentSettings)
     backup_recipients: list[str] = field(default_factory=list)
-    backup_destination: Path | None = None  # the last folder a page backup wrote to, for the home page's one-click backup
+    backup_destination: Path | None = None  # the folder chosen on Setup or last backed up to, for the home page's one-click backup
     time_zones: dict[str, str] = field(default_factory=dict)  # profile token -> IANA zone name; `import` writes times in it
     extract_page_ceiling: int = EXTRACT_PAGE_CEILING  # [extract] page_ceiling: pages a run sends before it asks first
 
@@ -209,7 +209,7 @@ class MachineConfig:
             "[backup]",
             "# age public keys (age1...). The matching secret keys live in a password manager.",
             f"recipients = [{', '.join(_q(r) for r in self.backup_recipients)}]",
-            "# The external folder the last page backup wrote to; the home page's Run encrypted backup uses it.",
+            "# The external folder chosen on Setup, or the last one a page backup wrote to; the home page's Run encrypted backup uses it.",
             f"destination = {_q(str(self.backup_destination))}" if self.backup_destination else "# destination = ''",
             "",
             "# Each profile's time zone, by token, such as pa = \"America/New_York\". `import` writes a FHIR result's time",
