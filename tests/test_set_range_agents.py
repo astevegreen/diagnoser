@@ -10,9 +10,10 @@ import sqlite3
 import pytest
 from conftest import confirm_settings
 from dx_scenario import TODAY, confirm_list, put, stamp
+from test_brief import _fake_pdf
 from test_set_range_events import CITE, DOC_A, DOC_B, OTHER, TEST, UNIT, accept, add_doc, at, rng
 
-from diagnoser import evidence, issues, normalize, query, range_drafts, rebuild
+from diagnoser import brief, evidence, issues, normalize, query, range_drafts, rebuild
 from diagnoser import set_ranges as sr
 from diagnoser.errors import UserError
 from diagnoser.range_drafts import Draft
@@ -150,12 +151,13 @@ def test_agents_get_the_owners_own_verdicts_and_query_holds_no_birth_month(ax, r
 
 
 def test_with_only_a_birth_date_agents_still_get_the_owners_verdict(ax, born):
-    """The Setup page sets `birth_date`, and `person` shows only `birth_year`: the owner's verdict comes through."""
+    """The Setup page sets `birth_date` alone: `person` shows its year, never the month."""
     add_doc(ax, DOC_A, [("2015-09-10", 15.0)])
     accept(ax, rng("rg-0000000a", conditions={"age_min": 30, "age_max": 60}))
     born("birth_date = 1981-02-03")
     b = context(ax)
-    assert "birth_year" not in b["person"] and [s for _, s, _ in stored(ax)] == ["within"]
+    assert b["person"]["birth_year"] == 1981 and "1981-02" not in evidence.dump(b)
+    assert [s for _, s, _ in stored(ax)] == ["within"]
     assert shown(b) == [{"status": "within"} | SOURCE | {"low": 10.0, "low_inclusive": True, "high": 20.0,
                                                           "high_inclusive": True}]
 
@@ -171,6 +173,65 @@ def test_a_test_with_a_pregnancy_range_is_judged_from_the_birth_year_alone(ax, b
     assert [s for _, s, _ in stored(ax)] == ["within"]  # the owner's: still 42 in September
     (seen,) = shown(b)
     assert seen["status"] == "cant_judge" and "birth month" in seen["missing"] and "low" not in seen
+
+
+def test_with_only_a_birth_date_a_test_judged_again_has_an_age(ax, born, vocab):
+    """Beside a pregnancy range, an age band well clear of the reading is judged from the birth date's year."""
+    add_doc(ax, DOC_A, [("2015-09-10", 15.0)])
+    accept(ax, rng("rg-0000000a", conditions={"age_max": 60}), minute=0)
+    accept(ax, rng("rg-0000000b", conditions={"age_min": 60, "pregnancy": PREGNANT}), minute=1)
+    born("birth_date = 1981-02-03")
+    assert shown(context(ax)) == [{"status": "within"} | SOURCE]
+
+
+# ---- `brief show` in the set view ----------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("lists", brief.LISTS)
+def test_no_verdict_in_brief_show_dates_a_period(ax, run, vocab, monkeypatch, lists):
+    """Two pregnancy or menopause ranges and an age-banded one: what `brief show` prints, live or saved, is the same
+    with the owner's periods as without, whichever rows the set view lists, while the owner's own brief follows them."""
+    monkeypatch.setattr(brief, "SET_VIEW_LISTS", lists)
+    monkeypatch.setattr(brief, "html_to_pdf", _fake_pdf)
+    high = {"flag": "H"}
+    other = {"loinc": OTHER, "unit_raw": OTHER_UNIT, "analyte_raw": "Synthetic rate"} | high
+    add_doc(ax, DOC_A, [("2023-10-01", 25.0, high)])
+    add_doc(ax, DOC_B, [("2026-06-01", 5.0, other)])
+    accept(ax, rng("rg-0000000a", 10.0, 20.0, conditions={"pregnancy": PREGNANT}), minute=0)
+    accept(ax, rng("rg-0000000b", 6.0, 10.0, loinc=OTHER, unit=OTHER_UNIT, conditions={"menopause": MENOPAUSAL}), minute=1)
+
+    def outputs() -> tuple[list[str], list[str]]:
+        rebuild.run_rebuild(ax.ctx, ax.cfg)
+        brief.render(ax.cfg, ax.ctx.cache_db, "pb", TODAY, view="set")
+        texts = []
+        for argv in (["--view", "set"], [TODAY]):
+            code, out, err = run(ax.ctx, "brief", "show", "pb", *argv)
+            assert code == 0, err
+            texts.append(out)
+        mine = brief.current(ax.data_root, ax.ctx.cache_db, "pb", TODAY, view="set")
+        return texts, [r["verdict"] for r in mine["sections"]["labs"]["rows"]]
+
+    before, owners_before = outputs()
+    sr.set_condition(ax.data_root, "pb", "desktop", "pregnancy", PREGNANT, "2023-07", "month", "2024-03", "month", ts=at(3))
+    sr.set_condition(ax.data_root, "pb", "desktop", "menopause", MENOPAUSAL, "2025", "year", ts=at(4))
+    after, owners_after = outputs()
+    assert sorted(owners_after) == ["above", "below"] and owners_before != owners_after  # the owner's follow the periods
+    assert after == before
+    for text in after:
+        rows_ = json.loads(text)["sections"]["labs"]["rows"]
+        assert {r["verdict"] for r in rows_} <= {"cant_judge"} and (rows_ or lists == "set")
+        assert PREGNANT not in text and MENOPAUSAL not in text and "2023-07" not in text and "2024-03" not in text
+
+
+def test_brief_show_hides_the_bounds_of_a_band_it_judges_again(ax, run, vocab):
+    add_doc(ax, DOC_A, [("2015-09-10", 25.0, {"flag": "H", "unit_raw": UNIT})])
+    accept(ax, rng("rg-0000000a", 10.0, 20.0, conditions={"age_max": 60}), minute=0)
+    accept(ax, rng("rg-0000000b", conditions={"age_min": 60, "pregnancy": PREGNANT}), minute=1)
+    rebuild.run_rebuild(ax.ctx, ax.cfg)
+    code, out, err = run(ax.ctx, "brief", "show", "pb", "--view", "set")
+    assert code == 0, err
+    (row,) = json.loads(out)["sections"]["labs"]["rows"]
+    assert (row["range"], row["flag"], row["verdict"]) == ("S1", "above set range", "above")
 
 
 # ---- no pregnancy or menopause -------------------------------------------------------------------------------

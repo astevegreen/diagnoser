@@ -10,8 +10,8 @@ Three steps, each its own function so tests can run them apart:
      no such tables, and the section is empty. Under each issue, its history
      answers from `issue_answers` (`_history`): the answered questions in the
      order the Issues page asks them, each under its clinical term, with the
-     owner's typed detail; "not sure" is left out, as unknown as a question
-     nobody answered, and so are the clarifying questions an agent asked. A "no"
+     owner's typed detail; the "not sure" ones come last, in a group of their own
+     (owner, 21 Dec 2026). The clarifying questions an agent asked are left out. A "no"
      is printed: it is a pertinent negative a clinician wants;
    - abnormal or drifting labs: for each test, its latest canonical result
      when the lab flagged it or it falls outside the range printed with it.
@@ -64,11 +64,12 @@ printed with it, as the brief always has. `set` shows the owner's set range inst
 stored (`set_ranges.apply`): the Range cell holds the set bounds and the key of their source (S1, S2, ...), the Flag
 cell the owner's word for the verdict (`SET_FLAG_WORDS`), or "can't judge (missing: ...)"; where the lab's printed
 range stands, the row is marked †. The labs heading always says which range it used (`ranges_line`). The marker words
-are the owner's (medical): while any is missing, the set view is neither offered nor taken (`check_view`). Only the
-set view reads the set-range tables, and a set-view brief is refused while the cache lacks a set-range decision
-(`set_ranges.stale`). Which results the set view lists (`SET_VIEW_LISTS`) and whether the lab's flag shows beside a
-verdict (`SET_VIEW_LAB_FLAG`) are the owner's too, and set to their plainest defaults until the owner says. The set
-view is for the owner's page and PDF: `brief show`, the agents' side, refuses it for now (`brief_agent.show`).
+are the owner's (medical; supplied 21 Dec 2026): were any missing, the set view would be neither offered nor taken
+(`check_view`). Only the set view reads the set-range tables, and a set-view brief is refused while the cache lacks a
+set-range decision or a changed birth date or sex (`set_ranges.stale`); the printed one never waits for either.
+Which results the set view lists (`SET_VIEW_LISTS`) and whether the lab's flag shows beside a verdict (`SET_VIEW_LAB_FLAG`) are the owner's too, and set to their plainest defaults until the owner says. The
+stored verdicts are for the owner's page and PDF: `brief show`, the agents' side, gets the set view with the verdicts of
+`set_ranges.for_agents` instead (`agents=True`), and `render` saves that version beside the owner's in `brief.json`.
 
 Nothing here interprets a value: the brief shows what the records and the log
 hold, and the headings are PLAN's section names. The header says "Prepared by
@@ -169,19 +170,25 @@ PDF, HTML, INPUT = "brief.pdf", "brief.html", "brief.json"
 
 # ---- the set-range view (PLAN §6.5 M6) ----
 JUDGED = ("within", "above", "below", "not_outside")  # the verdicts against a set range (`set_ranges.STATUSES`)
-# The Flag cell's word for each verdict in `JUDGED`, in the set view (9b.6). Medical wording, the owner's to supply,
-# never the code's: until every verdict has one, the set view is neither offered nor taken (`set_view_ready`).
-SET_FLAG_WORDS: dict[str, str] = {}
+# The Flag cell's word for each verdict in `JUDGED`, in the set view (9b.6). Medical wording, the owner's (21 Dec 2026),
+# never the code's: without a word for every verdict the set view is neither offered nor taken (`set_view_ready`).
+SET_FLAG_WORDS: dict[str, str] = {
+    "within": "within set range", "above": "above set range", "below": "below set range",
+    "not_outside": "can't tell from this result",
+}
+FOR_AGENTS = "for_agents"  # where a saved set-view `brief.json` holds the version `brief show` prints
 # Which latest results the set view lists (9b.7, the owner's). "printed", until the owner says: the results the printed
 # view lists (the lab flagged them, or they fall outside the printed range). "set": those outside the set range (above
 # or below it) and, where the lab's printed range stands, those the printed view lists. "either": both.
+# Before any but "printed": `brief render` prints its lab count on the command line, which would then follow the owner's
+# verdicts, so it would have to count the agents' version there.
 SET_VIEW_LISTS = "printed"
 LISTS = ("printed", "set", "either")
 # Whether the lab's own flag shows beside a set-range verdict (9b.8, the owner's): not until the owner says.
 SET_VIEW_LAB_FLAG = False
 DAGGER = "†"  # marks a set-view row on the lab's printed range: no set range applies to it
-SET_STALE = ("the database doesn't hold every set-range decision yet, so a brief in the set-range view would be out of "
-             "date; run Update database on Setup (or `uv run diagnoser rebuild`) and try again")
+SET_STALE = ("the database doesn't hold every set-range decision yet, or a birth date or sex changed since, so a brief in "
+             "the set-range view would be out of date; run Update database on Setup (or `uv run diagnoser rebuild`) and try again")
 
 # The open-loops source, in the shape of M5's scanner (`followups.open_loops`): (cache connection,
 # profile token, today, closed (doc_id, row) pairs) -> [{"doc_id", "row", "due_by", ...}, ...]; an entry's
@@ -256,19 +263,23 @@ def _section(rows: list[dict], limit: int | None, available: bool = True, placeh
 
 def _history(conn: sqlite3.Connection | None, pid: int, issue_id: str, system: str | None, cap: int) -> dict:
     """An issue's history answers as the brief prints them: the first `cap` known ones in the page's order, grouped into
-    the questions with other choices ("laterality: left"), the yeses and the noes, and how many more weren't shown.
-    "Not sure" is left out, being as unknown as a question nobody answered. `conn` is None for a cache without answers."""
+    the questions with other choices ("laterality: left"), the yeses and the noes; then the ones answered "not sure", in
+    what the cap leaves, so they never push out a known answer; and how many more weren't shown. `conn` is None for a
+    cache without answers."""
     got = {} if conn is None else {a["key"]: a for a in _rows(
         conn, "SELECT key, question, answer, detail, term FROM issue_answers WHERE profile_id = ? AND issue_id = ? AND source = 'history'",
         (pid, issue_id))}
-    known = [a for a in history_form.answered(system, got) if a["answer"] != history_form.NOT_SURE]
+    answered = history_form.answered(system, got)
+    known = [a for a in answered if a["answer"] != history_form.NOT_SURE]
     shown = known[:cap]
+    unsure = [a for a in answered if a["answer"] == history_form.NOT_SURE][:cap - len(shown)]
     yes_no = [a for a in shown if a["yes_no"] and a["answer"] in ("yes", "no")]
     return {
         "choices": [{"label": a["label"], "answer": a["answer"], "detail": a["detail"]} for a in shown if a not in yes_no],
         "yes": [{"label": a["label"], "detail": a["detail"]} for a in yes_no if a["answer"] == "yes"],
         "no": [{"label": a["label"], "detail": a["detail"]} for a in yes_no if a["answer"] == "no"],
-        "more": len(known) - len(shown),
+        "not_sure": [{"label": a["label"], "detail": a["detail"]} for a in unsure],
+        "more": len(answered) - len(shown) - len(unsure),
     }
 
 
@@ -356,14 +367,33 @@ _SET_LABS = _LABS_SQL.format(
 )
 
 
-def _labs(conn: sqlite3.Connection, profile: str, cites: _Cites, limits: dict[str, int], view: str = "printed") -> dict:
+def _agents_columns(v: dict) -> dict:
+    """A verdict of `set_ranges.for_agents` as the set view's columns (`trends.SET_COLUMNS`). What it leaves out (the
+    document, the day a range was accepted, an age band's bounds) stays empty."""
+    return {
+        "set_status": v["status"], "set_missing": json.dumps(v.get("missing", [])), "set_low": v.get("low"), "set_high": v.get("high"),
+        "set_low_inclusive": v.get("low_inclusive"), "set_high_inclusive": v.get("high_inclusive"), "set_kind": v.get("kind"),
+        "set_body": v.get("body"), "set_document": None, "set_year": v.get("source_year"), "set_changed": v.get("changed"),
+        "set_accepted_at": None,
+    }
+
+
+def _labs(conn: sqlite3.Connection, profile: str, cites: _Cites, limits: dict[str, int], view: str = "printed",
+          agents: bool = False) -> dict:
     """The latest result of each test that the view lists, with the set view's sources as `range_sources` (S1, S2, ...
-    in the order the shown rows first cite them, so a shorter list cites fewer)."""
+    in the order the shown rows first cite them, so a shorter list cites fewer). For `agents` the set view's verdicts
+    come from `set_ranges.for_agents`, before the rows are picked, and the stored ones are never read here."""
     set_view = view == "set"
     if not set_view:
         rows = _rows(conn, _LABS, (profile,))
     elif not (_has_table(conn, "set_range_verdicts") and _has_table(conn, "set_ranges")):
         raise UserError("the cache was built before the set ranges; run Update database on Setup (or `uv run diagnoser rebuild`) and try again")
+    elif agents:
+        from diagnoser import set_ranges
+
+        (pid,) = conn.execute("SELECT profile_id FROM profiles WHERE token = ?", (profile,)).fetchone()
+        verdicts = set_ranges.for_agents(conn, pid)
+        rows = [r | _agents_columns(verdicts[r["id"]]) for r in _rows(conn, _LABS, (profile,))]
     else:
         rows = _rows(conn, _SET_LABS, (profile,))
     series: dict[str, list[dict]] = {}
@@ -418,10 +448,11 @@ def _set_cells(r: dict, row: dict) -> dict:
     lab = (r["flag"] or "").strip() if _flagged(r["flag"]) else ""
     beside = f" (lab: {lab})" if SET_VIEW_LAB_FLAG and lab else ""
     if status in JUDGED:
-        unit = r["unit_std"] or ""
-        shown_unit = unit if (r["unit_raw"] or "").strip().casefold() != unit.strip().casefold() else ""
-        changed = str(r["set_accepted_at"] or "")[:10] if r["set_changed"] else None
-        return {"range": " ".join(x for x in (_set_bounds(r), shown_unit) if x), "flag": SET_FLAG_WORDS[status] + beside,
+        unit, bounds = r["unit_std"] or "", _set_bounds(r)
+        if bounds and (r["unit_raw"] or "").strip().casefold() != unit.strip().casefold():
+            bounds = f"{bounds} {unit}".strip()
+        changed = (str(r["set_accepted_at"] or "")[:10] or True) if r["set_changed"] else None  # True: for agents, without the day
+        return {"range": bounds, "flag": SET_FLAG_WORDS[status] + beside,
                 "range_kind": r["set_kind"], "verdict": status,
                 "_source": (r["set_body"], r["set_document"], r["set_year"], changed)}
     if status == "cant_judge":
@@ -632,12 +663,13 @@ def hidden_sections(values) -> tuple[str, ...]:
 
 def assemble(conn: sqlite3.Connection, profile: str, today: str | None = None, open_loops: OpenLoops | None = None,
              closed: set[tuple[str, int]] = frozenset(), questions: dict | None = None, limits: dict[str, int] | None = None,
-             open_reconciliation: int | None = None, hidden: tuple[str, ...] = (), view: str = "printed") -> dict:
+             open_reconciliation: int | None = None, hidden: tuple[str, ...] = (), view: str = "printed",
+             agents: bool = False) -> dict:
     """The brief's content for one profile, from the cache. `open_loops` is the hook for M5's scanner;
     `closed` names follow-ups closed in the event files since the last rebuild; `questions` is the latest draft;
     `limits` replaces some of `LIMITS`; `hidden` names sections the owner left out, which are neither printed nor cited;
     `view` is the range the labs are judged against (`check_view`), recorded as `range_view` with the set view's
-    sources as `range_sources`."""
+    sources as `range_sources`; `agents` gives the set view the verdicts agents may see (`_labs`)."""
     limits = LIMITS | (limits or {})
     view = check_view(view)
     require_profile(conn, profile)
@@ -651,7 +683,7 @@ def assemble(conn: sqlite3.Connection, profile: str, today: str | None = None, o
 
     sections = {
         "issues": _issues(conn, profile, limits),
-        "labs": _labs(conn, profile, c("labs"), limits, view),
+        "labs": _labs(conn, profile, c("labs"), limits, view, agents),
         "medications": _medications(conn, profile, limits, open_reconciliation, today),
         "allergies": _allergies(conn, profile, c("allergies"), limits),
         "possibilities": _possibilities(conn, profile, c("possibilities"), limits),
@@ -1007,13 +1039,15 @@ def export_dir(root: Path, profile: str, day: str) -> Path:
 
 def current(root: Path, cache_db: Path, profile: str, today: str | None = None, open_loops: OpenLoops | None = None,
             limits: dict[str, int] | None = None, hidden: tuple[str, ...] = (), view: str = "printed",
-            stale_ok: bool = False) -> dict:
+            stale_ok: bool = False, agents: bool = False) -> dict:
     """The brief assembled now: the cache, the closures in the event files and the newest drafted questions.
 
     Refuses while the cache lacks an entry `evidence.WATCHED` covers, so a medication changed a minute ago is never
-    missing from a printed brief. Open reconciliation rows are counted from the cache plus answered events.
+    missing from a printed brief. The set-range decisions among them count in the set view only, where
+    `set_ranges.stale` watches them: the printed view shows nothing they change.
+    Open reconciliation rows are counted from the cache plus answered events.
     In the set `view` it refuses first while the cache lacks a set-range decision (`set_ranges.stale`), unless
-    `stale_ok` (the preview, which shows a banner instead and is told so by `range_stale`)."""
+    `stale_ok` (the preview, which shows a banner instead and is told so by `range_stale`). `agents`: see `assemble`."""
     from diagnoser import brief_agent, evidence, followups, reconcile, set_ranges
     from diagnoser.trends import open_cache
 
@@ -1031,11 +1065,11 @@ def current(root: Path, cache_db: Path, profile: str, today: str | None = None, 
         stale = view == "set" and set_ranges.stale(conn, root, [profile])
         if stale and not stale_ok:
             raise UserError(SET_STALE)
-        evidence.check_current(conn, root, pid, profile)
+        evidence.check_current(conn, root, pid, profile, tuple(k for k in evidence.WATCHED if k not in set_ranges.EVENT_KINDS))
         closed = followups.closed_in_files(root, profile, conn)
         open_rec = len(reconcile.open_rows_conn(conn, root, profile))
         made = assemble(conn, profile, today, open_loops, closed, brief_agent.latest(root, profile, today), limits,
-                        open_rec, hidden, view)
+                        open_rec, hidden, view, agents)
         if stale_ok:  # the preview's banner; never saved, as only `render` writes `brief.json` and it never passes this
             made["range_stale"] = stale
         return made
@@ -1060,17 +1094,21 @@ def render(cfg, cache_db: Path, profile: str, today: str | None = None, open_loo
            hidden: tuple[str, ...] = (), view: str = "printed") -> tuple[Path, dict[str, int]]:
     """Assemble, render and save the brief with its appendix, less the `hidden` sections, its labs in the range `view`.
     Returns the PDF's path and counts. A second brief on the same day replaces the first, and its `brief.json` records
-    the view it was made in (`range_view`)."""
+    the view it was made in (`range_view`). In the set view it also holds the brief as agents may see it (`FOR_AGENTS`),
+    the only part of it `brief show` prints."""
     from diagnoser.pdflib import pymupdf
 
     view = check_view(view)
     today = today or date.today().isoformat()
     folder = export_dir(cfg.data_root, profile, today)
     who = identity(cfg.data_root, profile)  # into the HTML only: brief.json stays without it
+    extra = {}
+    if view == "set":  # at the full caps: the step that fits the owner's page follows the owner's verdicts
+        extra = {FOR_AGENTS: current(cfg.data_root, cache_db, profile, today, open_loops, None, hidden, view, agents=True)}
     for size, limits in FITS:
         brief = current(cfg.data_root, cache_db, profile, today, open_loops, limits, hidden, view)
         folder.mkdir(parents=True, exist_ok=True)
-        atomic_write_text(folder / INPUT, json.dumps(brief, indent=2, sort_keys=True, ensure_ascii=False) + "\n")
+        atomic_write_text(folder / INPUT, json.dumps(brief | extra, indent=2, sort_keys=True, ensure_ascii=False) + "\n")
         atomic_write_text(folder / HTML, render_html(brief, who, size, view=view))
         data = _printed(folder / HTML)
         with pymupdf.open("pdf", data) as doc:

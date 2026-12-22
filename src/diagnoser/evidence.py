@@ -156,8 +156,9 @@ def find_issue(conn: sqlite3.Connection, issue_id: str, profile: str | None = No
     return rows[0][0], rows[0][1]
 
 
-def check_current(conn: sqlite3.Connection, root: Path, profile_id: int, profile: str) -> None:
-    """Refuse when the cache lacks (or no longer matches) an entry in the event files.
+def check_current(conn: sqlite3.Connection, root: Path, profile_id: int, profile: str, kinds: tuple[str, ...] = WATCHED) -> None:
+    """Refuse when the cache lacks (or no longer matches) an entry of these `kinds` in the event files. The brief leaves
+    out the set-range decisions, which it checks itself (`brief.current`).
 
     Compared without the order: SQLite sorts a hand-typed event's missing, empty or numeric time differently from
     `events.read`, and the mismatch would refuse for ever, whatever `rebuild` does."""
@@ -167,10 +168,10 @@ def check_current(conn: sqlite3.Connection, root: Path, profile_id: int, profile
         layout = None
     if not layout or layout[0] != SCHEMA_VERSION:
         raise UserError("the cache was built by an older version of the app; run `uv run diagnoser rebuild` and try again")
-    marks = ", ".join("?" * len(WATCHED))
+    marks = ", ".join("?" * len(kinds))
     cached = [json.loads(p) for (p,) in conn.execute(
-        f"SELECT payload FROM events WHERE profile_id = ? AND kind IN ({marks})", (profile_id, *WATCHED))]
-    written = [ev for _, ev in events.read(root, WATCHED, profile)]
+        f"SELECT payload FROM events WHERE profile_id = ? AND kind IN ({marks})", (profile_id, *kinds))]
+    written = [ev for _, ev in events.read(root, kinds, profile)]
     if sorted(json.dumps(ev, sort_keys=True) for ev in cached) != sorted(json.dumps(ev, sort_keys=True) for ev in written):
         raise UserError("the cache doesn't match the owner's latest entries; run `uv run diagnoser rebuild` and try again")
 

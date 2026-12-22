@@ -28,10 +28,10 @@
 {% if cache == "none" %}
 <p class="banner info" id="cache-state">No database yet. Each decision here is saved as you make it and counts once you run Update database on <a href="/setup">Setup</a>.</p>
 {% elif cache == "stale" %}
-<p class="banner warn" id="cache-state" role="status">The database doesn't hold every decision on this page yet. Run Update database on <a href="/setup">Setup</a>.</p>
+<p class="banner warn" id="cache-state" role="status">The database doesn't hold every decision on this page yet, or a birth date or sex changed on Setup since. Run Update database on <a href="/setup">Setup</a>.</p>
 {% endif %}
 {% if unreadable %}<p class="banner warn">{{ unreadable | capitalize }}.</p>{% endif %}
-<p class="muted" id="setup-note">A birth date or sex changed on <a href="/setup#profiles">Setup</a> counts from the next Update database; this page can't tell whether one has run since.</p>
+<p class="muted" id="setup-note">A birth date or sex changed on <a href="/setup#profiles">Setup</a> counts from the next Update database; until then this page says the database is behind.</p>
 
 {% if not people %}
 <section>
@@ -93,14 +93,16 @@
     {% endif %}
   </details>
   {% endfor %}
-  <div class="form-actions">
-    {% for p in g.printed %}
-    <form method="post" action="/ranges/printed" class="inline">
-      <input type="hidden" name="profile" value="{{ p.token }}"><input type="hidden" name="loinc" value="{{ g.loinc }}"><input type="hidden" name="unit" value="{{ g.unit }}"><input type="hidden" name="on" value="{{ '0' if p.on else '1' }}">
-      <button type="submit" class="secondary">{% if p.on %}Stop keeping the lab's printed range for {{ p.name }}{% else %}Keep the lab's printed range for {{ p.name }}{% endif %}</button>
-    </form>
-    {% endfor %}
-  </div>
+  <form method="post" action="/ranges/printed/test">
+    <input type="hidden" name="loinc" value="{{ g.loinc }}"><input type="hidden" name="unit" value="{{ g.unit }}">
+    {% for p in g.printed if p.on %}<input type="hidden" name="shown" value="{{ p.token }}">{% endfor %}
+    <fieldset><legend>Keep the lab's printed range for</legend>
+      {% for p in g.printed %}
+      <label class="checkbox-row" for="keep-{{ g.loinc }}-{{ p.token }}"><input type="checkbox" id="keep-{{ g.loinc }}-{{ p.token }}" name="profiles" value="{{ p.token }}"{% if p.on %} checked{% endif %}> {{ p.name }} (<code>{{ p.token }}</code>)</label>
+      {% endfor %}
+      <button type="submit" class="secondary" aria-label="Save who keeps the lab's printed range for {{ g.name or ('LOINC ' ~ g.loinc) }}">Save</button>
+    </fieldset>
+  </form>
   {% endfor %}
   {% endif %}
 </section>

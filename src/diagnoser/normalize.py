@@ -129,6 +129,7 @@ _PERCENT = {"%": 1.0}
 _G_DL = {"g/dl": 1.0, "g/l": 0.1}
 _ENZYME = {"u/l": 1.0, "iu/l": 1.0, "ukat/l": 60.0}  # 1 ukat = 1 umol/s = 60 umol/min = 60 U
 _MMOL_L = {"mmol/l": 1.0, "meq/l": 1.0}  # monovalent ions: 1 mEq = 1 mmol
+_GLUCOSE = {"mg/dl": 1.0, "mmol/l": 18.016}  # glucose 180.16 g/mol (Young: x 0.05551)
 _CHOLESTEROL = {"mg/dl": 1.0, "mmol/l": 38.67}  # cholesterol 386.65 g/mol (Young: mg/dL x 0.02586 = mmol/L)
 _EGFR = dict.fromkeys(("ml/min/1.73m2", "ml/min/1.73m^2", "ml/min/1.73m²", "ml/min/{1.73_m2}", "ml/min/1.73sqm"), 1.0)
 _ESR = {"mm/h": 1.0, "mm/hr": 1.0}
@@ -160,7 +161,8 @@ UNITS: dict[str, tuple[str, dict[str, float]]] = {
     "713-8": ("%", _PERCENT),  # eosinophils, %
     "706-2": ("%", _PERCENT),  # basophils, %
     # CMP.
-    "2345-7": ("mg/dL", {"mg/dl": 1.0, "mmol/l": 18.016}),  # glucose, 180.16 g/mol (Young: x 0.05551)
+    "2345-7": ("mg/dL", _GLUCOSE),  # glucose
+    "1558-6": ("mg/dL", _GLUCOSE),  # fasting glucose
     "3094-0": ("mg/dL", {"mg/dl": 1.0, "mmol/l": 2.8014}),  # urea nitrogen; mmol/L of urea carries 2 N, 28.014 g/mol (Young: x 0.357)
     "2160-0": ("mg/dL", {"mg/dl": 1.0, "umol/l": 0.011312, "mmol/l": 11.312}),  # creatinine, 113.12 g/mol (Young: x 88.4)
     "98979-8": ("mL/min/1.73m2", _EGFR),  # eGFR, CKD-EPI 2021

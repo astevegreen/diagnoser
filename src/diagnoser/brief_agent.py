@@ -3,7 +3,8 @@
 **`show <profile>`** prints, as JSON, the brief as it stands now, before `brief
 render` fits it to one page: the assembled sections, never the name or date of birth, which only
 `render` reads and only into `brief.html` and `brief.pdf`. With a date it
-prints the `brief.json` saved in that day's `exports/` folder instead. Every
+prints the `brief.json` saved in that day's `exports/` folder instead. In the
+set-range view its verdicts are `set_ranges.for_agents`' (`show`). Every
 text passes a scrubber that knows the identities file and, besides it, each
 profile's names and birth date from `private/profiles.toml` (`agent_scrub`), so a
 name or birth date typed into an issue title or a follow-up isn't printed. A
@@ -74,26 +75,25 @@ def saved(root: Path, profile: str, day: str) -> dict:
     return data
 
 
-AGENTS_NO_SET_VIEW = "the set view isn't available to agents yet"
-
-
 def show(root: Path, cache_db: Path, profile: str, day: str | None = None, today: str | None = None,
          view: str | None = None) -> str:
     """The brief as pseudonymized JSON: as it stands now, before it is fitted to one page, or the one saved on `day`.
 
-    Only in the printed range view. The set view reads the stored verdicts, which on a test with a pregnancy or
-    menopause range would tell an agent the period's dates; agents get verdicts only through `set_ranges.for_agents`,
-    which judges such a test without a period. So `view=set`, and a saved brief rendered in it, are refused until the
-    brief takes its verdicts for agents from `for_agents`."""
+    In the set view the verdicts are `set_ranges.for_agents`', never the stored ones: on a test with a pregnancy or
+    menopause range those would tell an agent the period's dates. A saved set-view brief holds the owner's verdicts, so
+    only the agents' version `render` saved beside them (`brief.FOR_AGENTS`) is printed; without one it is refused."""
     scrub = for_agents(root)
     brief.check_profile(profile)
     if day is not None and view is not None:
         raise UserError("a saved brief keeps the range view it was rendered in (its `range_view`); leave out --view")
-    if view == "set":  # whether or not the owner's words are in; any other view is the printed one (`brief.check_view`)
-        raise UserError(AGENTS_NO_SET_VIEW)
-    data = saved(root, profile, day) if day is not None else brief.current(root, cache_db, profile, today)
-    if data.get("range_view", "printed") != "printed":
-        raise UserError(f"that day's brief was rendered in the set view, and {AGENTS_NO_SET_VIEW}")
+    if day is None:
+        data = brief.current(root, cache_db, profile, today, view=brief.check_view(view), agents=True)
+    else:
+        data = saved(root, profile, day)
+        if brief.FOR_AGENTS in data or data.get("range_view", "printed") != "printed":
+            data = data.get(brief.FOR_AGENTS)
+            if not isinstance(data, dict):
+                raise UserError("that day's brief was rendered in the set view without a version for agents; the owner can render it again")
     return json.dumps(_clean(data, scrub), indent=2, ensure_ascii=False)
 
 

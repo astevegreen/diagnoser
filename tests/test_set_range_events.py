@@ -471,6 +471,50 @@ def test_stale_until_a_rebuild_and_per_profile(pb):
     assert sr.stale(sqlite3.connect(":memory:"), pb.data_root, ["pb"])  # no cache tables at all
 
 
+@pytest.mark.parametrize("was, now, behind", [
+    ("birth_year = 1981\nbirth_date = 1981-02-03", "birth_year = 1981\nbirth_date = 1981-11-20", True),  # the month moves a verdict
+    ("birth_year = 1981", "birth_date = 1981-11-20", True),
+    ("birth_year = 1981", "birth_year = 1982", True),
+    ("birth_year = 1981\nbirth_date = 1981-11-20", "birth_year = 1981\nbirth_date = 1981-11-21", False),  # nothing depends on the day
+])
+def test_a_changed_birth_date_is_stale_until_a_rebuild_with_nothing_stored(pb, was, now, behind):
+    toml = pb.data_root / "private" / "profiles.toml"
+    text = toml.read_text(encoding="utf-8")
+    add_doc(pb, DOC_A, [("2024-09-15", 19.0)])
+    accept(pb, rng("rg-0000000a", conditions={"age_max": 43}), minute=0)
+    accept(pb, rng("rg-0000000b", 12.0, 18.0, conditions={"age_min": 43}), minute=1)
+
+    def stale_after(lines: str, rebuilt: bool) -> bool:
+        toml.write_text(text.replace("birth_year = 1981", lines), encoding="utf-8")
+        if rebuilt:
+            rebuild.run_rebuild(pb.ctx, pb.cfg)
+        conn = sqlite3.connect(pb.ctx.cache_db)
+        try:
+            assert not sr.stale(conn, pb.data_root, ["pa"])  # the other profile isn't touched
+            assert [k for (k,) in conn.execute("SELECT key FROM meta")] == ["schema_version"]
+            return sr.stale(conn, pb.data_root, ["pb"])
+        finally:
+            conn.close()
+
+    assert not stale_after(was, rebuilt=True)
+    assert stale_after(now, rebuilt=False) is behind
+    assert not stale_after(now, rebuilt=True)
+
+
+def test_a_changed_sex_or_an_unreadable_profiles_file_is_stale(pb):
+    toml = pb.data_root / "private" / "profiles.toml"
+    text = toml.read_text(encoding="utf-8")
+    rebuild.run_rebuild(pb.ctx, pb.cfg)
+    conn = sqlite3.connect(pb.ctx.cache_db)
+    try:
+        assert 'sex = "female"' in text and not sr.stale(conn, pb.data_root, ["pb"])
+        for changed in (text.replace('sex = "female"', 'sex = "male"'), text.replace('sex = "female"', ""), "not [toml"):
+            toml.write_text(changed, encoding="utf-8")
+            assert sr.stale(conn, pb.data_root, ["pb"])
+    finally:
+        conn.close()
+
+
 def test_the_schema_versions_move_together():
     assert evidence.SCHEMA_VERSION == rebuild.SCHEMA_VERSION == "m1.5-set-ranges"
 
