@@ -334,7 +334,7 @@ def _mappings_step(state: Any, root: Path, cache_ok: bool) -> tuple[bool, bool, 
     try:
         conn.row_factory = None
         confirmed = normalize.load_map(root)
-        waiting = len([k for k in mappings.unmapped(conn) if k not in confirmed])
+        waiting = len(mappings.waiting_names(conn, confirmed))
     except (UserError, OSError, sqlite3.Error):
         return False, False, "Could not read the test names yet; open Mappings to see why."
     finally:

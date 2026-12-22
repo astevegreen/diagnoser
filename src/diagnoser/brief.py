@@ -190,9 +190,13 @@ DAGGER = "†"  # marks a set-view row on the lab's printed range: no set range 
 SET_STALE = ("the database doesn't hold every set-range decision yet, or a birth date or sex changed since, so a brief in "
              "the set-range view would be out of date; run Update database on Setup (or `uv run diagnoser rebuild`) and try again")
 
+PANELS_STALE = ("the database doesn't hold every panel decision yet, so an open loop could name the wrong report; run Update "
+                "database on Setup (or `uv run diagnoser rebuild`) and try again")
+
 # The open-loops source, in the shape of M5's scanner (`followups.open_loops`): (cache connection,
 # profile token, today, closed (doc_id, row) pairs) -> [{"doc_id", "row", "due_by", ...}, ...]; an entry's
-# "text" and "page", when it has none, come from its follow-up row.
+# "text" and "page", when it has none, come from its follow-up row. The first of its "suggested" documents, if any,
+# prints beside the loop as a later report that may answer it.
 OpenLoops = Callable[[sqlite3.Connection, str, str, set[tuple[str, int]]], list[dict]]
 
 
@@ -630,6 +634,9 @@ def _open_loops(conn: sqlite3.Connection, profile: str, today: str, closed: set[
                      "doc_id": r.get("doc_id"), **{k: r.get(k, d.get(k)) for k in ("page", "line", "line_end")},
                      **({"authored_by": r.get("authored_by", d.get("authored_by"))}
                         if r.get("authored_by", d.get("authored_by")) is not None else {})})
+        if r.get("suggested"):  # the best one, to check: nothing here closes the follow-up
+            best = r["suggested"][0]
+            rows[-1]["answer"] = {k: best[k] for k in ("doc_id", "doc_date", "holds")} | {"checked": bool(best["score"])}
     out = _section(rows, limits["open_loops"])
     for row in out["rows"]:
         row["cite"] = cites.label(row)
@@ -1048,7 +1055,7 @@ def current(root: Path, cache_db: Path, profile: str, today: str | None = None, 
     Open reconciliation rows are counted from the cache plus answered events.
     In the set `view` it refuses first while the cache lacks a set-range decision (`set_ranges.stale`), unless
     `stale_ok` (the preview, which shows a banner instead and is told so by `range_stale`). `agents`: see `assemble`."""
-    from diagnoser import brief_agent, evidence, followups, reconcile, set_ranges
+    from diagnoser import brief_agent, evidence, followups, panels, reconcile, set_ranges
     from diagnoser.trends import open_cache
 
     check_profile(profile)
@@ -1066,6 +1073,8 @@ def current(root: Path, cache_db: Path, profile: str, today: str | None = None, 
         if stale and not stale_ok:
             raise UserError(SET_STALE)
         evidence.check_current(conn, root, pid, profile, tuple(k for k in evidence.WATCHED if k not in set_ranges.EVENT_KINDS))
+        if panels.stale(conn, root):  # a panel is one decision for everyone, so it may be in another profile's log
+            raise UserError(PANELS_STALE)
         closed = followups.closed_in_files(root, profile, conn)
         open_rec = len(reconcile.open_rows_conn(conn, root, profile))
         made = assemble(conn, profile, today, open_loops, closed, brief_agent.latest(root, profile, today), limits,

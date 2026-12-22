@@ -5,7 +5,12 @@ events are loaded. Files stay the source of truth; nothing here writes them.
 
 1. **LOINC:** a row without a code takes one from `mappings/loinc_map.json`,
    the owner-confirmed map, keyed by the test name as printed, normalized by
-   `analyte_key` ("Hemoglobin A1c" -> "hemoglobin a1c"). A code already on the
+   `analyte_key` ("Hemoglobin A1c" -> "hemoglobin a1c"). A key may add the
+   specimen, `glucose|urine` (`map_key`): that entry wins for the name's rows with
+   that specimen, and the bare name covers the rest, rows with no recorded
+   specimen among them. Specimen spellings are matched by the `SPECIMENS` list.
+   Code from before 21 Dec 2026 refuses a file with such a key (it isn't a
+   normalized name) instead of misreading it, so update both machines. A code already on the
    row (FHIR carries its own) is kept. The owner confirms map entries on the
    page; agents only propose (PLAN §4.5). `dump_map` is the one writer's format.
 2. **Units:** a row with a code and a number gets `value_std` and `unit_std`
@@ -29,6 +34,7 @@ Output is counts only.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 import sqlite3
@@ -50,6 +56,54 @@ def analyte_key(name: str | None) -> str:
     return " ".join(re.sub(r"[^\w%]+", " ", (name or "").casefold()).split())
 
 
+# How a specimen is printed -> how the map keys it. Serum and plasma are one: the unit table's chemistry codes are
+# LOINC "Ser/Plas" codes, which cover both. Blood is apart (LOINC has whole-blood codes of its own, as for the CBC), and
+# so is a 24-hour urine. A spelling that isn't here is kept as written, so it only ever matches itself.
+SPECIMENS: dict[str, tuple[str, ...]] = {
+    "serum or plasma": ("serum", "plasma", "ser", "plas", "ser plas", "serum plasma", "plasma serum", "plasma or serum",
+                        "blood serum", "blood plasma"),
+    "blood": ("whole blood", "bld", "wb"),
+    "urine": ("ur", "random urine", "urine random", "spot urine", "urine spot"),
+    "24 hour urine": ("24 hr urine", "24 h urine", "24hr urine", "24h urine", "urine 24 hour", "urine 24 hr", "urine 24 h",
+                      "urine 24hr", "urine 24h"),
+    "cerebrospinal fluid": ("csf", "cerebral spinal fluid"),
+    "stool": ("feces", "faeces"),
+}
+_SPECIMEN = {spelling: name for name, others in SPECIMENS.items() for spelling in (name, *others)}
+
+
+def specimen_key(specimen: str | None) -> str:
+    """A specimen as the map keys it: its name in `SPECIMENS`, else as written (as `analyte_key` folds it); "" for none.
+
+    The words "specimen" and "sample" don't count when looking it up ("Serum specimen")."""
+    folded = analyte_key(specimen)
+    return _SPECIMEN.get(" ".join(w for w in folded.split() if w not in ("specimen", "sample")), folded)
+
+
+def map_key(name: str | None, specimen: str | None = None) -> str:
+    """The map's key for a test name, or for the name with a specimen: `glucose|urine`. `analyte_key` leaves no `|` in a name."""
+    sp = specimen_key(specimen)
+    return f"{analyte_key(name)}|{sp}" if sp else analyte_key(name)
+
+
+def map_entry(entries: dict[str, str], name: str | None, specimen: str | None) -> str | None:
+    """The key of the entry that gives a row its code: the name with its specimen, else the name alone, else None.
+
+    An entry whose specimen is as the row prints it counts too, so one saved before `SPECIMENS` learned a spelling keeps working."""
+    bare = analyte_key(name)
+    keys = (map_key(name, specimen), f"{bare}|{analyte_key(specimen)}", bare)
+    return next((k for k in keys if k in entries), None)
+
+
+def _folded(key: str) -> str:
+    return "|".join(analyte_key(part) for part in key.split("|"))
+
+
+def _key_ok(key: str) -> bool:
+    parts = key.split("|")
+    return len(parts) <= 2 and all(parts) and key == _folded(key)
+
+
 def loinc_ok(code: str) -> bool:
     """A LOINC code with a correct mod-10 check digit, as `4548-4`."""
     if not isinstance(code, str) or not _LOINC.fullmatch(code):
@@ -66,7 +120,7 @@ def loinc_ok(code: str) -> bool:
 
 
 def read_map(text: str) -> dict[str, str]:
-    """The map's entries, refusing a file that isn't `{test name: LOINC code}`. Errors name no entries."""
+    """The map's entries, refusing a file that isn't `{test name: LOINC code}` or `{test name|specimen: LOINC code}`. Errors name no entries."""
     try:
         data = json.loads(text)
     except json.JSONDecodeError:
@@ -77,16 +131,15 @@ def read_map(text: str) -> dict[str, str]:
     for n, (name, code) in enumerate(sorted(data.items()), 1):
         if not isinstance(code, str) or not loinc_ok(code):
             raise UserError(f"mappings/loinc_map.json entry {n} isn't a valid LOINC code")
-        key = analyte_key(name)
-        if not key or key != name:
-            raise UserError(f"mappings/loinc_map.json entry {n} isn't keyed by the normalized test name")
-        out[key] = code
+        if not _key_ok(name):
+            raise UserError(f"mappings/loinc_map.json entry {n} isn't keyed by the normalized test name, or by name|specimen")
+        out[name] = code
     return out
 
 
 def dump_map(entries: dict[str, str]) -> str:
     """The map file's canonical text: `read_map(dump_map(m)) == m`, and dumping it again changes nothing."""
-    clean = {analyte_key(k): v for k, v in entries.items()}
+    clean = {_folded(k): v for k, v in entries.items()}
     if len(clean) != len(entries):
         raise UserError("two test names in the map are one name once case and punctuation are set aside")
     read_map(json.dumps(clean))  # refuse what read_map would
@@ -99,6 +152,17 @@ def load_map(root: Path) -> dict[str, str]:
         return read_map(path.read_text(encoding="utf-8")) if path.exists() else {}
     except UnicodeDecodeError:
         raise UserError("mappings/loinc_map.json isn't saved as UTF-8") from None
+
+
+def _digest(entries: dict[str, str]) -> str:
+    return hashlib.sha256(dump_map(entries).encode("utf-8")).hexdigest()
+
+
+def map_behind(conn: sqlite3.Connection, entries: dict[str, str]) -> bool:
+    """Whether the cache was built with another map than this one. A cache that doesn't say was built by older code, which
+    never applied an entry with a specimen, so it is behind when the map has one."""
+    row = conn.execute("SELECT value FROM meta WHERE key = 'loinc_map'").fetchone()
+    return row[0] != _digest(entries) if row else any("|" in k for k in entries)
 
 
 # ---- the unit table ---------------------------------------------------------------
@@ -286,10 +350,11 @@ def apply(conn: sqlite3.Connection, root: Path) -> dict[str, int]:
     n = dict.fromkeys(COUNTS, 0)
     conn.execute("UPDATE lab_results SET value_std = NULL, unit_std = NULL, ref_low_std = NULL, ref_high_std = NULL, duplicate_of = NULL")
     loinc_map = load_map(root)
-    for rid, name in conn.execute("SELECT id, analyte_raw FROM lab_results WHERE loinc IS NULL ORDER BY id").fetchall():
-        code = loinc_map.get(analyte_key(name))
-        if code:
-            conn.execute("UPDATE lab_results SET loinc = ? WHERE id = ?", (code, rid))
+    conn.execute("INSERT OR REPLACE INTO meta VALUES ('loinc_map', ?)", (_digest(loinc_map),))
+    for rid, name, specimen in conn.execute("SELECT id, analyte_raw, specimen FROM lab_results WHERE loinc IS NULL ORDER BY id").fetchall():
+        entry = map_entry(loinc_map, name, specimen)
+        if entry:
+            conn.execute("UPDATE lab_results SET loinc = ? WHERE id = ?", (loinc_map[entry], rid))
             n["loinc_mapped"] += 1
 
     rows = conn.execute(
@@ -317,7 +382,7 @@ def _dedup(conn: sqlite3.Connection) -> int:
     try:
         rows = conn.execute(
             """
-            SELECT r.id, r.doc_id, r.loinc, r.analyte_raw, r.comparator, r.value_raw, r.value_num, r.value_text,
+            SELECT r.id, r.doc_id, r.loinc, r.analyte_raw, r.specimen, r.comparator, r.value_raw, r.value_num, r.value_text,
                    r.value_std, r.unit_raw, substr(r.collected_at, 1, 10) AS day,
                    d.profile_id, d.source_kind, d.doc_type, d.mapping,
                    ROW_NUMBER() OVER (PARTITION BY r.doc_id ORDER BY r.id) - 1 AS row
@@ -341,12 +406,15 @@ def _dedup(conn: sqlite3.Connection) -> int:
         return x
 
     def join(a: int, b: int) -> bool:
-        """Merge two groups unless a `separate` pair would end up inside one (no joining around it through a third row)."""
+        """Merge two groups unless a `separate` pair, or two LOINC codes, would end up inside one (no joining around it
+        through a third row): one printed name can be a blood test and a urine test."""
         ra, rb = find(a), find(b)
         if ra == rb:
             return True
         ga, gb = members[ra], members[rb]
         if any((x in ga and y in gb) or (x in gb and y in ga) for x, y in apart):
+            return False
+        if len({code[i] for i in ga | gb} - {None}) > 1:
             return False
         parent[rb] = ra
         members[ra] = ga | members.pop(rb)
@@ -379,6 +447,9 @@ def _dedup(conn: sqlite3.Connection) -> int:
             for b in rs[i + 1 :]:
                 if a["doc_id"] == b["doc_id"]:
                     continue
+                specimens = {specimen_key(a["specimen"]), specimen_key(b["specimen"])}
+                if "" not in specimens and len(specimens) > 1:
+                    continue  # blood and urine of one name, whether or not either has a code yet
                 if a["value_num"] is not None and b["value_num"] is not None:
                     tol = max(0.5 * 10 ** -_decimals(a["value_raw"], a["value_num"]), 0.5 * 10 ** -_decimals(b["value_raw"], b["value_num"]))
                     if abs(a["value_num"] - b["value_num"]) <= tol + 1e-9:

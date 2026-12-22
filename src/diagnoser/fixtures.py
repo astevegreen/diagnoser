@@ -773,11 +773,14 @@ def stage_review_demo(fx: Fixture) -> list[str]:
     return ids
 
 
-# Three earlier synthetic lab reports for profile `pa`, so the trend charts have a series to draw.
+# Earlier synthetic lab reports for profile `pa`, so the trend charts have a series to draw.
 _DEMO_HISTORY = [
     ("d000000000000001", "2023-03-10", [("Hemoglobin A1c", "5.1", "%", "4.0-5.6", 4.0, 5.6), ("LDL cholesterol", "128", "mg/dL", "<100", None, 100.0),
                                         ("TSH", "1.8", "mIU/L", "0.4-4.0", 0.4, 4.0)]),
     ("d000000000000002", "2023-09-12", [("Hemoglobin A1c", "5.3", "%", "4.0-5.6", 4.0, 5.6), ("LDL cholesterol", "3.1", "mmol/L", "<2.6", None, 2.6)]),
+    # Creatinine in serum, in urine and with no specimen recorded, with no code yet: the LOINC map page lists them apart.
+    ("d000000000000004", "2023-12-05", [("Creatinine", "0.96", "mg/dL", "0.74-1.35", 0.74, 1.35, "Serum"), ("Creatinine", "118", "mg/dL", "", None, None, "Urine"),
+                                        ("Creatinine", "0.99", "mg/dL", "0.74-1.35", 0.74, 1.35)]),
     ("d000000000000003", "2024-03-15", [("Hemoglobin A1c", "5.6", "%", "4.0-5.6", 4.0, 5.6), ("LDL cholesterol", "104", "mg/dL", "<100", None, 100.0),
                                         ("TSH", "2.4", "mIU/L", "0.4-4.0", 0.4, 4.0)]),
 ]
@@ -794,7 +797,8 @@ def write_demo_history(fx: Fixture) -> list[str]:
             "lab_results": [
                 {"page": 1, "collected_at": day, "analyte_raw": a, "value_raw": v, "value_num": float(v), "unit_raw": u, "ref_text": t}
                 | ({"ref_low": lo} if lo is not None else {}) | ({"ref_high": hi} if hi is not None else {})
-                for a, v, u, t, lo, hi in labs
+                | ({"specimen": specimen[0]} if specimen else {})
+                for a, v, u, t, lo, hi, *specimen in labs
             ],
         }
         if doc_id.endswith("3"):
