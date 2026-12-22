@@ -1,5 +1,6 @@
 {% extends "base.html" %}
 {% block title %}Phone queue · Diagnoser{% endblock %}
+{% from "_signs.html" import sign_boxes %}
 {% block body %}
 <header class="page-head">
   <h1>Phone queue</h1>
@@ -17,7 +18,7 @@
 <section id="notes">
   <h2>Quick notes{% if notes %}: {{ notes | length }} waiting{% endif %}</h2>
   {% if notes %}
-  <p class="muted">Each note was read by plain rules on this PC, and a field the rules weren't sure of is left empty. Check it, change anything, then log it as a check-in. Until then a note isn't on any issue and no red-flag rule has seen it. A medicine named here never changes the medication list.</p>
+  <p class="muted">Each note was read by plain rules on this PC, and a field the rules weren't sure of is left empty. Check it, change anything, then log it as a check-in. Until then a note isn't on any issue and no red-flag rule has seen it. The rules read the boxes you tick here, never the note's words. A medicine named here never changes the medication list.</p>
   {% for n in notes %}
   {% set t = typed if typed is defined and typed and typed.action == "note_confirm" and typed.note == n.id else none %}
   {% set issue = t.issue_id if t else n.draft.issue_id %}
@@ -51,6 +52,7 @@
         <label for="{{ n.id }}-date">Day</label>
         <input id="{{ n.id }}-date" type="date" name="checkin_date" value="{{ t.checkin_date if t else n.day }}">
       </div>
+      {{ sign_boxes(safety, n.id, t) }}
       <button type="submit">Log this check-in</button>
     </form>
     {% else %}

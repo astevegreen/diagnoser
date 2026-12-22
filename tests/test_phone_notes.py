@@ -304,3 +304,23 @@ def test_the_demo_shows_a_note_for_each_person(fx):
     [mine], [theirs] = _waiting(fx), _waiting(fx, "pb")
     assert (mine["text"], mine["draft"].severity, mine["draft"].triggers, mine["draft"].treatment) == (NOTES["pa"], 5, "stairs", "ibuprofen")
     assert mine["draft"].issue_id and theirs["draft"].issue_id and theirs["draft"].severity is None
+
+
+def test_a_confirmed_note_goes_through_the_safety_rules_by_its_boxes_not_its_words(fx):
+    from diagnoser import safety_drafts, safety_rules
+
+    draft = next(d for d in safety_drafts.DRAFTS if d.draft_id == "sr-calf-clot")
+    safety_rules.accept(fx.data_root, "pa", "desktop", safety_drafts.resolve(draft, {}, {}, False))
+    _issue(fx)
+    _note(fx, "calf swollen and red, zindle 5/10", rid="r-900")
+    page = _client(fx).get("/phone").text
+    assert 'name="sign:calf_swollen"' in page and " checked" not in page
+    data = _form(fx) | {"issue_id": KNEE}
+    refused = _post(_client(fx), data | {"sign:calf_swollen": "1", "issue_id": ""})
+    assert refused.status_code == 422 and refused.text.count(" checked") == 1  # the tick comes back
+    assert _post(_client(fx), data | {"sign:calf_swollen": "1"}).status_code == 303
+    [hit] = issues.load(fx.data_root, "pa").open_hits("pa")
+    assert hit["rule_id"] == "sr-calf-clot.clot" and hit["banner"] == draft.clauses[0].message
+    _note(fx, "calf swollen and red", rid="r-901")
+    assert _post(_client(fx), _form(fx) | {"issue_id": KNEE}).status_code == 303
+    assert len(issues.load(fx.data_root, "pa").hits) == 1  # the words alone raise nothing

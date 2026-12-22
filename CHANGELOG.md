@@ -4,6 +4,7 @@ All notable changes to Diagnoser are listed here, in the style of [Keep a Change
 
 ## [Unreleased]
 
+- **Safety rules**: a page with eleven drafted red flags and medicine signals, each with its sources and exact message. All are off until you accept them for a person; where the sources leave a choice, you pick. Check-ins (and phone quick notes you confirm) have warning-sign boxes, which are what the rules read, never typed words. The Issues page says whether any rule is in force, and that no banner doesn't mean all clear.
 - Setup's Scan, Import, Extract and Backup buttons start again: the page's own security policy had blocked their live progress in the browser.
 - Backup keys have a name: a short fingerprint, the same on every computer, shown by `backup --new-key`, `backup --check`, every backup and Setup. "Backup key 2" is gone, since it depended on which computer counted.
 - **A backup key that only the shared Drive file lists is no longer used until you confirm it.** Home and Setup show its fingerprint, and Setup has the button; the command line can't confirm it. A second computer that has no key of its own refuses to back up until then. No key is dropped, and old backups open as before.

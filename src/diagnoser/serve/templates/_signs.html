@@ -1,0 +1,15 @@
+{# The check-in's warning-sign boxes (safety_rules.SIGN_GROUPS), on the Issues page and a phone note's draft.
+   `safety` is `issues.safety_model`; `typed` is the refused form, so its ticks come back. #}
+{% macro sign_boxes(safety, prefix, typed=none) -%}
+<details class="more-fields" id="{{ prefix }}-signs"{% if safety.in_force or typed %} open{% endif %}>
+  <summary>Warning signs <span class="muted">(boxes for the safety rules)</span></summary>
+  <p class="muted hint">In an emergency, call your local emergency number now; don't wait for this page. Tick what is new or happening now. An empty box is stored as nothing said, never as a no. {% if safety.in_force %}The rules read these boxes, never the words you type, and no banner doesn't mean all clear.{% else %}No red-flag rule is in force for this person, so a tick is kept but raises no warning.{% endif %}</p>
+  {% for group, items in safety.groups %}
+  <fieldset class="qa"><legend>{{ group }}</legend>
+    {% for key, label in items %}
+    <label class="checkbox-row" for="{{ prefix }}-sign-{{ key }}"><input type="checkbox" id="{{ prefix }}-sign-{{ key }}" name="{{ safety.field }}{{ key }}" value="1"{% if typed and typed[safety.field ~ key] %} checked{% endif %}> {{ label }}</label>
+    {% endfor %}
+  </fieldset>
+  {% endfor %}
+</details>
+{%- endmacro %}

@@ -35,6 +35,7 @@
   <span class="muted hint" id="{{ id_prefix }}-notes-hint">Optional extra background for this issue.</span>
 </div>
 {%- endmacro %}
+{% from "_signs.html" import sign_boxes %}
 {% macro checkin_text(t) -%}
 {% set parts = [] %}
 {% if t.severity_0_10 is not none %}{% set _ = parts.append("severity " ~ t.severity_0_10) %}{% endif %}
@@ -44,6 +45,7 @@
 {% if t.relief %}{% set _ = parts.append("helped: " ~ t.relief) %}{% endif %}
 {% if t.function_note %}{% set _ = parts.append("function: " ~ t.function_note) %}{% endif %}
 {% if t.treatment %}{% set _ = parts.append("treatment: " ~ t.treatment) %}{% endif %}
+{% if t.signs %}{% set ticked = [] %}{% for k in t.signs %}{% set _ = ticked.append(safety.labels.get(k, k)) %}{% endfor %}{% set _ = parts.append("ticked: " ~ (ticked | join(", "))) %}{% endif %}
 {% if t.notes %}{% set _ = parts.append(t.notes) %}{% endif %}
 {{ parts | join("; ") }}
 {%- endmacro %}
@@ -97,12 +99,14 @@
   <form method="post" action="/issues/{{ profile }}" class="banner fail">
     <input type="hidden" name="action" value="ack"><input type="hidden" name="key" value="{{ f.key }}">
     <p><strong>{{ f.title or "No issue" }}</strong> ({{ f.ts }}): {{ f.banner if f.banner else "rule " ~ f.rule_id ~ " (no longer listed)" }}</p>
+    {% if f.sources %}<p class="hint">A safety rule you accepted. Source: {% for s in f.sources %}{% if not loop.first %}; {% endif %}<a href="{{ s.url }}" rel="noopener noreferrer" target="_blank">{{ s.body }}, {{ s.year }}</a>{% endfor %}.</p>{% endif %}
     <button type="submit" class="secondary">Acknowledge</button>
   </form>
   {% endfor %}
 </section>
 {% endif %}
 
+<p class="banner {{ 'info' if safety.in_force else 'warn' }}" id="safety-state">{% if safety.in_force %}{{ safety.in_force }} red-flag rule{{ '' if safety.in_force == 1 else 's' }} in force for this person. {{ 'It reads' if safety.in_force == 1 else 'They read' }} only the boxes ticked in a check-in and the medication log, never what you type, the history answers or a new issue. No banner doesn't mean all clear.{% else %}No red-flag rule is in force for this person, so no check-in or medicine raises a red flag. No banner doesn't mean all clear.{% endif %} See <a href="/safety">Safety rules</a>.</p>
 {% if skipped %}<p class="banner warn">{{ skipped }} entr{{ 'y' if skipped == 1 else 'ies' }} in the event files didn't fit the issues and {{ 'is' if skipped == 1 else 'are' }} left out.</p>{% endif %}
 
 <section id="active">
@@ -172,6 +176,7 @@
             {% endfor %}
           </div>
         </div>
+        {{ sign_boxes(safety, "chk-" ~ i.issue_id) }}
         <details class="more-fields">
         <summary>More detail <span class="muted">(optional: {% if a.checkin.stiffness %}stiffness, {% endif %}triggers, what helped, treatment)</span></summary>
         {% if a.checkin.stiffness %}
