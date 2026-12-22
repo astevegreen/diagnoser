@@ -443,6 +443,9 @@ def test_the_set_view_shrinks_its_sources_with_the_rows(sfx, words, monkeypatch)
     assert sizes == ["8", "7"] and n["brief_pages"] == 1
     saved = json.loads((path.parent / brief.INPUT).read_text(encoding="utf-8"))
     assert saved["range_sources"] == [S1] and [r["name"] for r in saved["sections"]["labs"]["rows"]] == ["ALT (synthetic)"]
+    # The agents' version keeps the full caps, so it can't tell which step the owner's verdicts needed.
+    agents = saved[brief.FOR_AGENTS]["sections"]["labs"]["rows"]
+    assert len(agents) > 1 and [r["name"] for r in agents] == list(_labs(_assemble(sfx, "set")))
     html = (path.parent / brief.HTML).read_text(encoding="utf-8")
     assert "S1 = Synthetic Body" in html and "S2" not in html
 

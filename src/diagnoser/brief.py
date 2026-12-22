@@ -180,6 +180,8 @@ FOR_AGENTS = "for_agents"  # where a saved set-view `brief.json` holds the versi
 # Which latest results the set view lists (9b.7, the owner's). "printed", until the owner says: the results the printed
 # view lists (the lab flagged them, or they fall outside the printed range). "set": those outside the set range (above
 # or below it) and, where the lab's printed range stands, those the printed view lists. "either": both.
+# Before any but "printed": `brief render` prints its lab count on the command line, which would then follow the owner's
+# verdicts, so it would have to count the agents' version there.
 SET_VIEW_LISTS = "printed"
 LISTS = ("printed", "set", "either")
 # Whether the lab's own flag shows beside a set-range verdict (9b.8, the owner's): not until the owner says.
@@ -1100,12 +1102,13 @@ def render(cfg, cache_db: Path, profile: str, today: str | None = None, open_loo
     today = today or date.today().isoformat()
     folder = export_dir(cfg.data_root, profile, today)
     who = identity(cfg.data_root, profile)  # into the HTML only: brief.json stays without it
+    extra = {}
+    if view == "set":  # at the full caps: the step that fits the owner's page follows the owner's verdicts
+        extra = {FOR_AGENTS: current(cfg.data_root, cache_db, profile, today, open_loops, None, hidden, view, agents=True)}
     for size, limits in FITS:
         brief = current(cfg.data_root, cache_db, profile, today, open_loops, limits, hidden, view)
-        saved = brief if view != "set" else brief | {
-            FOR_AGENTS: current(cfg.data_root, cache_db, profile, today, open_loops, limits, hidden, view, agents=True)}
         folder.mkdir(parents=True, exist_ok=True)
-        atomic_write_text(folder / INPUT, json.dumps(saved, indent=2, sort_keys=True, ensure_ascii=False) + "\n")
+        atomic_write_text(folder / INPUT, json.dumps(brief | extra, indent=2, sort_keys=True, ensure_ascii=False) + "\n")
         atomic_write_text(folder / HTML, render_html(brief, who, size, view=view))
         data = _printed(folder / HTML)
         with pymupdf.open("pdf", data) as doc:
