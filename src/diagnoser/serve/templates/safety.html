@@ -58,7 +58,7 @@
       {% if r.draft_gone %}<span class="badge warn">the draft is no longer in the table; your accepted copy stays in force</span>{% endif %}</p>
     <p class="muted">{{ r.condition }}{% if r.picked %} Your picks: {{ r.picked | join("; ") }}.{% endif %}{% if r.rule_kind == "flag" %} {{ "It also reads earlier entries." if r.earlier else "It reads only entries made after you accepted it." }}{% endif %}</p>
     {{ message_list(r.messages) }}
-    {% if r.matches is not none %}<p>{% if r.matches %}In the log: {{ r.matches | join(", ") }}.{% else %}No medicine in the log matches it.{% endif %}</p>{% endif %}
+    {% if r.matches is not none %}<p>{% if r.matches %}In the log: {{ r.matches | join(", ") }}.{% else %}No medicine in the log matches it by name. One matched only by its RxNorm code is still marked on the charts and in the differential.{% endif %}</p>{% endif %}
     <details class="sub"><summary>Sources</summary>{{ source_list(r.sources) }}</details>
     <form method="post" action="/safety/withdraw"><input type="hidden" name="profile" value="{{ p.token }}"><input type="hidden" name="rule_id" value="{{ r.rule_id }}"><button type="submit" class="ghost" aria-label="Withdraw {{ r.title }} for {{ p.name }}">Withdraw</button></form>
   </div>

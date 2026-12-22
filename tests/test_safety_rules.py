@@ -135,6 +135,7 @@ def test_no_message_is_less_urgent_than_its_sources():
         for sign in ("head, neck or back injury", "confusion", "loss of consciousness", "slurred speech", "a vision change", "trouble walking", "bladder"):
             assert sign in neuro[k].split("Otherwise")[0]
     assert "see a doctor immediately" in neuro["spine"] and "injury" not in neuro["spine"]
+    assert "lost control of both bladder and bowel" in neuro["spine"].split("Call 911")[1]
     assert not any("happening now" in t or "is new" in t for t in _texts("sr-chest-pain"))
     for rule_id in ("sr-hot-joint", "sr-fq-tendon", "sr-fq-start", "sr-chest-pain", "sr-neuro"):
         assert not any("today" in t for t in _texts(rule_id)), rule_id
@@ -312,6 +313,46 @@ def test_a_removed_checkin_takes_its_banner_along_and_brings_it_back():
     evs = [issue(), accepted(rule("sr-calf-clot")), c, ev(issues.CHECKIN_RETRACTED, "2026-02-03", checkin_id=c["id"])]
     assert run(*evs).hits == []
     assert fired(run(*evs, ev(issues.CHECKIN_RESTORED, "2026-02-04", checkin_id=c["id"]))) == ["sr-calf-clot.clot"]
+
+
+def test_a_medicine_start_follows_the_checkins_it_was_raised_for():
+    """Live and on a later "earlier entries too", removed boxes raise nothing and restored ones count again."""
+    tick, again = checkin("2026-02-01", "tendon_new"), checkin("2026-02-02", "achilles_pop")
+    start = drug("Cipro", "2026-02-05")
+    live, late = accepted(rule("sr-fq-start")), accepted(rule("sr-fq-start", earlier=True), "2026-03-01")
+
+    def out(c, day):
+        return ev(issues.CHECKIN_RETRACTED, day, checkin_id=c["id"])
+
+    def back(c, day):
+        return ev(issues.CHECKIN_RESTORED, day, checkin_id=c["id"])
+
+    hit = ["sr-fq-start.start"]
+    for r in (live, late):
+        base = (issue(), r, tick)
+        assert fired(run(*base, start)) == hit
+        assert fired(run(*base, start, out(tick, "2026-02-06"))) == []
+        assert fired(run(*base, start, out(tick, "2026-02-06"), back(tick, "2026-02-07"))) == hit
+        assert fired(run(*base, out(tick, "2026-02-03"), start)) == []
+        assert fired(run(*base, out(tick, "2026-02-03"), start, back(tick, "2026-02-07"))) == hit
+        assert fired(run(*base, again, start, out(tick, "2026-02-06"))) == hit  # another check-in still has a tendon box
+        both = (*base, again, start, out(tick, "2026-02-06"), out(again, "2026-02-07"))
+        assert fired(run(*both)) == []
+        assert fired(run(*both, back(tick, "2026-02-08"), back(again, "2026-02-09"))) == hit
+    assert fired(run(issue(), live, start, checkin("2026-02-06", "tendon_new"))) == []  # ticked after the start
+
+
+def test_an_open_start_banner_of_a_withdrawn_rule_still_follows_its_checkin():
+    tick = checkin("2026-02-01", "tendon_new")
+    evs = (issue(), accepted(rule("sr-fq-start")), tick, drug("Cipro", "2026-02-05"), ev(sf.WITHDRAWN, "2026-02-06", rule_id="sr-fq-start"))
+    assert fired(run(*evs)) == ["sr-fq-start.start"]
+    assert fired(run(*evs, ev(issues.CHECKIN_RETRACTED, "2026-02-07", checkin_id=tick["id"]))) == []
+
+
+def test_a_trigger_without_a_window_key_reads_as_while_taking_it():
+    r = rule("sr-fq-tendon", {"window": "during", "action": "help"})
+    r = r | {"clauses": [{k: v for k, v in c.items() if k != "window"} for c in r["clauses"]]}
+    assert fired(run(issue(), accepted(r), drug("Cipro", "2026-02-01"), checkin("2026-02-02", "tendon_new"))) == ["sr-fq-tendon.tendon"]
 
 
 def test_a_waiting_checkin_moves_its_banner_to_the_issue_that_claims_it():

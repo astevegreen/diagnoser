@@ -317,7 +317,7 @@ def checkin_day(c: Mapping[str, Any]) -> str:
 def checkin_clauses(rule: Mapping[str, Any], profile: object, checkin: Mapping[str, Any], log: regimen.Log) -> list[dict]:
     """The rule's clauses that a check-in trips."""
     return [c for c in rule["clauses"] if c["on"] == "checkin" and boxes_fit(c, checkin.get("signs") or ())
-            and (not c["drugs"] or taken_near(log, profile, c["drugs"], checkin_day(checkin), c["window"]))]
+            and (not c["drugs"] or taken_near(log, profile, c["drugs"], checkin_day(checkin), c.get("window")))]
 
 
 def start_clauses(rule: Mapping[str, Any], item: Mapping[str, Any], signs: Iterable[str]) -> list[dict]:

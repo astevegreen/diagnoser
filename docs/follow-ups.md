@@ -31,7 +31,7 @@ All medical, so none carries a recommendation. The drafts are on the Safety rule
 Technical, no owner decision needed:
 
 - [ ] **Warning-sign boxes on the phone Form.** A check-in sent with the Form has none, so no box rule reads it. Needs a `Code.gs` question, the import, and the owner redeploying the script.
-- [ ] **More lab codes for the biotin signal.** It lists the codes whose specimen (serum or plasma) was confirmed. Not added: free T4 83122-2 and 14920-3 (specimen not confirmed); troponin I 49563-0, 16255-2, 42757-5, 106733-9 and 106906-1; troponin T 48425-3, 6597-9, 106734-7 and 101911-6. Whether each code is still active in LOINC wasn't confirmed for any code on the list, since loinc.org refused access.
+- [ ] **More lab codes for the biotin signal.** It lists the codes whose specimen (serum or plasma) was confirmed. Not added: free T4 83122-2 and 14920-3 (specimen not confirmed); troponin I 49563-0, 16255-2, 42757-5, 106733-9 and 106906-1; troponin T 48425-3, 6597-9, 106734-7 and 101911-6 (blood samples or rapid tests, or a specimen the check didn't record for the code). Whether each code is still active in LOINC wasn't confirmed for any code on the list, since loinc.org refused access.
 - [ ] **Sources still open in the safety drafts.** A label for each statin other than atorvastatin; whether the 2006 joint guideline has been replaced; a source for "tell the lab and your clinician that you take biotin" (the FDA's 2019 notice is offline).
 - [ ] **An antibiotic logged after the check-in.** The tendon rule reads the medication log as it stands when the check-in is saved, so a course added later isn't matched to it.
 

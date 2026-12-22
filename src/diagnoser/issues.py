@@ -360,7 +360,7 @@ class Book:
         self.rules = rules
         self.safety: dict[object, safety_rules.Decisions] = {}  # profile -> the safety rules in force
         self._since: dict[tuple[object, str], int] = {}  # (profile, rule id) -> the entry a rule reads from (0: every one)
-        self._starts: list[dict] = []  # each medicine started, with the open issues of that moment and their ticked boxes
+        self._starts: list[dict] = []  # each medicine started, with the issues open at that moment
         self._pos = 0
 
     # -- applying events
@@ -527,6 +527,9 @@ class Book:
                     if not cs:
                         del self.pending[k]
             mine = [h for h in self.hits if h["profile"] == profile and h["trigger"] == "checkin" and h["event_id"] == checkin_id]
+            # A medicine start's banner goes too when no check-in still on the list has the box it was raised for.
+            mine += [h for h in self.hits if h["profile"] == profile and "start" in h
+                     and not safety_rules.boxes_fit(h["clause"], self._signs_before(h["start"], h["issue_id"]))]
             self.hits = [h for h in self.hits if h not in mine]
             self.retracted[(profile, checkin_id)] = (c, where, mine)
         elif kind == CHECKIN_RESTORED:
@@ -535,7 +538,8 @@ class Book:
             if taken is None:
                 raise Skip("that check-in wasn't removed")
             c, where, hits = taken
-            self.hits.extend(hits)
+            there = {(h["profile"], h["key"]) for h in self.hits if "start" in h}  # another check-in may have brought it back
+            self.hits.extend(h for h in hits if (h["profile"], h["key"]) not in there)
             # A waiting check-in whose title an issue took while it was removed joins that issue now.
             found = self.titles.get(where) if where is not None and where[1] else None
             if where is None:
@@ -700,28 +704,35 @@ class Book:
         for rule in self._safety_rules(profile, c["pos"]):
             for clause in safety_rules.checkin_clauses(rule, profile, c, self.regimen):
                 self._safety_hit(profile, rule, clause, "checkin", c["event_id"], c["ts"], c["issue_id"])
+        for start in self._starts:  # restored or attached after a medicine started: its boxes count for that start too
+            if start["profile"] == profile and c["issue_id"] in start["issues"] and c["pos"] < start["pos"]:
+                self._safety_start(start)
+
+    def _signs_before(self, start: dict, issue_id: str) -> set[str]:
+        """The boxes ticked on the issue before the medicine was started, in check-ins that are still on the list."""
+        return {k for c in self.checkins if c["profile"] == start["profile"] and c["issue_id"] == issue_id and c["pos"] < start["pos"]
+                for k in c["signs"]}
 
     def _safety_start(self, start: dict) -> None:
         for rule in self._safety_rules(start["profile"], start["pos"]):
-            for issue_id, signs in start["issues"]:
-                for clause in safety_rules.start_clauses(rule, start["item"], signs):
-                    self._safety_hit(start["profile"], rule, clause, "regimen", start["event_id"], start["ts"], issue_id)
+            for issue_id in start["issues"]:
+                for clause in safety_rules.start_clauses(rule, start["item"], self._signs_before(start, issue_id)):
+                    self._safety_hit(start["profile"], rule, clause, "regimen", start["event_id"], start["ts"], issue_id, start=start)
 
-    def _safety_hit(self, profile, rule: dict, clause: dict, trigger: str, event_id, ts: str, issue_id: str | None) -> None:
+    def _safety_hit(self, profile, rule: dict, clause: dict, trigger: str, event_id, ts: str, issue_id: str | None, **more) -> None:
         """A hit with the rule's message as it reads now. The same trigger on the same entry is raised once, so an
         acknowledged banner doesn't come back when its rule is accepted again."""
         rule_id = f"{rule['rule_id']}.{clause['clause_id']}"
         k = redflags.key(rule_id, str(event_id or ""), issue_id)
         if not any(h["profile"] == profile and h["key"] == k for h in self.hits):
             self.hits.append({"profile": profile, "issue_id": issue_id, "rule_id": rule_id, "trigger": trigger, "event_id": event_id, "ts": ts,
-                              "key": k, "banner": clause["message"], "sources": rule["sources"]})
+                              "key": k, "banner": clause["message"], "sources": rule["sources"], "clause": clause, **more})
 
     def _regimen_flags(self, profile, ev: dict) -> None:
         if ev.get("kind") == regimen.STARTED:
             start = {"profile": profile, "pos": self._pos, "event_id": ev.get("id"), "ts": str(ev.get("ts") or ""),
                      "item": self.regimen.items[str(ev.get("item_id"))],
-                     "issues": [(i, frozenset(k for c in self.checkins if c["profile"] == profile and c["issue_id"] == i for k in c["signs"]))
-                                for i in sorted(i for p, i in self.issues if p == profile and self.issues[(p, i)]["status"] == "active")]}
+                     "issues": sorted(i for p, i in self.issues if p == profile and self.issues[(p, i)]["status"] == "active")}
             self._starts.append(start)
             self._safety_start(start)
         for issue_id in sorted(i for p, i in self.issues if p == profile):

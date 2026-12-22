@@ -505,7 +505,7 @@ DRAFTS: tuple[Draft, ...] = (
          Clause("spine", "new loss of bladder or bowel control, or numbness around the genitals or anus, ticked",
                 "You ticked new loss of bladder or bowel control, or new numbness around the genitals or anus. This can be a surgical emergency of the "
                 "nerves at the base of the spine: see a doctor immediately. Call 911 or go to an emergency room now if you also have back pain, "
-                "symptoms in both legs, weakness, numbness, trouble speaking or walking, vision loss or confusion.", ("bladder_bowel", "saddle_numb"),
+                "symptoms in both legs, weakness, numbness, trouble speaking or walking, vision loss or confusion, or if you have lost control of both bladder and bowel.", ("bladder_bowel", "saddle_numb"),
                 ours="It joins three sources. None of them sends loss of bladder or bowel control on its own to 911, and “911” stands in for the "
                      "British source's “999”."),
          Clause("numb_weak", "new weakness ticked together with new numbness or tingling, and none of the boxes above",
@@ -566,7 +566,8 @@ DRAFTS: tuple[Draft, ...] = (
         ("In the label's trials almost as many people had muscle pain on placebo (3.1%) as on the drug at any dose (3.5%). That average hides the "
          "doses: 3.6% at 10 mg, 5.9% at 20 mg, 8.4% at 40 mg and 2.7% at 80 mg.",
          "The labels read are atorvastatin's; the other statins are included because the research groups them.",
-         "It doesn't know the dose, interacting medicines or age."),
+         "It doesn't know the dose, interacting medicines or age.",
+         "Whether the lab code it marks is still active in LOINC wasn't confirmed."),
         signal=SignalSpec(("atorvastatin", "rosuvastatin", "simvastatin", "pravastatin", "lovastatin", "fluvastatin", "pitavastatin"),
                           ("83367", "301542", "36567", "42463", "6472", "41127", "861634"),
                           "Atorvastatin's label warns of muscle injury: report unexplained muscle pain, tenderness or weakness promptly, particularly "
@@ -588,7 +589,8 @@ DRAFTS: tuple[Draft, ...] = (
         "sr-signal-biotin", "Biotin and lab tests",
         "A product in the log with biotin as an ingredient. It marks the product on the charts of TSH, T4, T3 and troponin.",
         (_FDA_BIOTIN, _ATA, _JES, _PLM),
-        ("Whether one result was affected can't be known without the lab's method; many newer tests resist biotin.",
+        ("Whether the lab codes it marks are still active in LOINC wasn't confirmed.",
+         "Whether one result was affected can't be known without the lab's method; many newer tests resist biotin.",
          "It doesn't know when the last dose was. A multivitamin only counts when biotin is entered as one of its ingredients.",
          "Some less common codes for free T4 and troponin aren't on its list, so those charts aren't marked.",
          "Ferritin, vitamin D, B12, folate, insulin and PTH are left out: no opened source covers them."),

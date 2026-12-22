@@ -187,7 +187,7 @@ def test_an_accepted_signal_names_the_medicines_it_matches(fx):
     c = client(fx)
     accept(c, "sr-signal-statin-muscle", ("pa", "pb"))
     text = c.get("/safety").text
-    assert "In the log: Zindlestat." in text and "No medicine in the log matches it." in text
+    assert "In the log: Zindlestat." in text and "No medicine in the log matches it by name." in text
 
 
 def test_only_the_page_calls_the_writers():
