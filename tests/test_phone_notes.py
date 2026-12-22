@@ -95,6 +95,9 @@ def test_confirming_logs_an_ordinary_checkin_on_the_phones_day(fx):
     form = _form(fx)
     r = _post(_client(fx), form)
     assert r.status_code == 303 and r.headers["location"] == "/phone?profile=pa&msg=phone_note_logged"
+    with closing(sqlite3.connect(fx.ctx.cache_db)) as conn:  # the database is brought up to date straight away
+        assert conn.execute("SELECT COUNT(*) FROM issue_checkins").fetchone() == (1,)
+    assert "Logged as a check-in" in _client(fx).get(r.headers["location"]).text
     [c] = _checkins(fx)
     assert (c["issue_id"], c["severity_0_10"], c["triggers"], c["treatment"], c["notes"], c["source"]) == (KNEE, 5, "stairs", "ibuprofen", LINE, "phone")
     assert issues.day_of(c) == DAY and _waiting(fx) == []
@@ -149,6 +152,22 @@ def test_a_form_that_isnt_right_logs_nothing_and_the_note_still_waits(fx, edits,
     assert _checkins(fx) == [] and len(_waiting(fx)) == 1
 
 
+def test_a_refused_form_keeps_what_was_typed(fx):
+    _issue(fx)
+    _issue(fx, "Stiff shoulder", SHOULDER)
+    _note(fx)
+    _note(fx, "hip 2/10", rid="r-901")
+    [n, _other] = _waiting(fx)
+    typed = {"action": "note_confirm", "note": n["id"], "issue_id": SHOULDER, "severity": "44", "triggers": "lifting <b>",
+             "treatment": "a sling", "notes": "my words", "checkin_date": "2026-11-19"}
+    r = _post(_client(fx), typed)
+    page = unescape(r.text)
+    assert r.status_code == 422 and page.count(f'value="{SHOULDER}" selected') == 1
+    for value in ("44", "lifting <b>", "a sling", "2026-11-19"):
+        assert page.count(f'value="{value}"') == 1, value
+    assert "lifting <b>" not in r.text and ">my words</textarea>" in page and ">hip 2/10</textarea>" in page
+
+
 def test_a_dismissed_note_stays_dismissed(fx):
     _issue(fx)
     _note(fx)
@@ -156,6 +175,7 @@ def test_a_dismissed_note_stays_dismissed(fx):
     for _ in range(2):
         r = _post(_client(fx), {"action": "note_dismiss", "note": form["note"]})
         assert r.headers["location"] == "/phone?profile=pa&msg=phone_note_dismissed"
+    assert "That note is set aside" in _client(fx).get(r.headers["location"]).text
     assert len(events.read(fx.data_root, (phone_queue.NOTE_DISMISSED,))) == 1
     assert _post(_client(fx), form).status_code == 422
     _drop_any(fx, "r-900", "quick_note", answers={"note": LINE}, ts=TS)

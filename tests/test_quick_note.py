@@ -31,7 +31,7 @@ def test_a_plain_note(text, draft):
 
 @pytest.mark.parametrize("text, severity", [
     ("knee - 5/10", 5), ("knee (5/10)", 5), ("knee 5 / 10!", 5), ("knee pain at 4/10", 4), ("knee, 6/10", 6), ("knee 5/10 - after stairs", 5),
-    ("knee not great, 5/10", 5), ("knee 5/10 due to stairs", 5), ("knee 5/10, took 2 ibuprofen", 5), ("knee 5/10, took 1/2 tablet", 5),
+    ("not great, knee 5/10", 5), ("knee 5/10 due to stairs", 5), ("knee 5/10, took 2 ibuprofen", 5), ("knee 5/10, took 1/2 tablet", 5),
     ("knee 5/10, BP 120/80", 5), ("knee 5/10 used ice", 5), ("sharp 6/10 in the knee", 6), ("knee 5/10 felt swollen", 5), ("6/10 migraine-like knee pain", None),
     # negated, compared, or not about now
     ("knee not 5/10", None), ("knee isn't 5/10", None), ("knee isn’t even a 5/10", None), ("never 5/10 knee", None),
@@ -47,7 +47,10 @@ def test_a_plain_note(text, draft):
     ("Monday 5/10 knee sore", None), ("appointment 5/10", None), ("knee 5/10, off from 5/12", None), ("knee 05/10", None),
     # a dose or a count
     ("took 5/10 mg", None), ("knee 5/10 mg", None), ("knee 5/10mg", None), ("Norco 5/10 for knee", None), ("5/10 norco for knee", None),
-    ("amlodipine 5/10", None), ("knee 5/10 percocet helped", None), ("percocet 5/10 for knee", None), ("took ibuprofen 5/10", None), ("knee sore 5 out of 10 days", None), ("5 of 10 tablets left", None),
+    ("amlodipine 5/10", None), ("knee 5/10 percocet helped", None), ("percocet 5/10 for knee", None),
+    ("percocet, 5/10", None), ("knee: percocet, 5/10", None), ("knee sore, took percocet, 5/10", None), ("knee sore. Percocet. 5/10", None),
+    ("knee sore\npercocet today\n5/10", None), ("percocet - 5/10", None), ("percocet (5/10)", None), ("percocet, 5 out of 10", None),
+    ("knee sore, percocet; 5/10", None), ("percocet, but 5/10", None), ("percocet, knee 5/10", 5), ("gardening, 5/10", None), ("took ibuprofen 5/10", None), ("knee sore 5 out of 10 days", None), ("5 of 10 tablets left", None),
     # not a whole number from 0 to 10
     ("knee 5.5/10", None), ("knee 11/10", None), ("knee 15/10", None), ("knee 5/100", None), ("knee severity 5", None), ("knee 5/10.5", None),
 ])

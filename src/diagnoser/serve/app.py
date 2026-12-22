@@ -24,7 +24,7 @@ Owner-only actions live here, never in the CLI:
 - M2a: the medication log: adding, starting, changing a dose, stopping, and confirming the current list (medications.py),
   and answering the reconciliation queue (reconcile.py), confirming an agent's proposal among them;
   mapping or dismissing the phone entries whose item name matched nothing, adding items for them, and saving,
-  changing and removing aliases (phone_queue.py).
+  changing and removing aliases, and logging or dismissing quick notes (phone_queue.py).
 - M2b: issues: reporting, editing, closing and reopening an issue, logging a check-in, and acknowledging a
   red-flag banner (issues.py, redflags.py); which labs an issue's differential sees (every test or the ones the
   owner ticks, and how many of each test's newest results).
@@ -172,6 +172,8 @@ MESSAGES = {
     "phone_added": ("ok", "Item added: the waiting entries are on the log, and the next import matches that name."),
     "phone_alias_changed": ("ok", "Alias changed: the next import takes that name as the item you picked. Entries already on the log stay as they are."),
     "phone_alias_removed": ("ok", "Alias removed: the next import matches that name to a log item of the same name, or queues it here."),
+    "phone_note_logged": ("ok", "Logged as a check-in. It's on the Issues page, where you can remove it."),
+    "phone_note_dismissed": ("ok", "That note is set aside for good; nothing went on the log."),
     "phone_dismissed": ("ok", "Dismissed. Those entries are set aside; the alias list is unchanged."),
     "identities_saved": ("ok", "Privacy list saved."),
     "masked_saved": ("ok", "Privacy list updated."),
@@ -1817,8 +1819,11 @@ def create_app(state: ServeState) -> FastAPI:
                 message=None,
                 error=reason,
                 nav=build_nav_context(state, request, cfg, model.get("profile", profile)),
+                typed=form,
                 **model,
             )
+        if msg == "phone_note_logged":  # a check-in like the Issues page's, so the database follows it too
+            _auto_rebuild(state, cfg)
         return RedirectResponse(f"/phone?profile={profile}&msg={msg}", status_code=303)
 
     from diagnoser.serve.setup import setup_router

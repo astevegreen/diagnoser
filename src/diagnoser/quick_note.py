@@ -12,8 +12,9 @@ question mark gives nothing. Words are compared without case, accents or a plura
   another side or names a part of the body the title doesn't, when it negates the word ("not the knee"), when it
   leaves out a side while another issue shares the word, or when the title that fits is a closed issue's.
 - **severity**: the only number out of ten: "5/10", "5 out of 10", "five out of ten", a whole number from 0 to 10.
-  The word before it must be the start of the clause or a word that goes with a score (a title's word, "pain", a part
-  of the body, one of the Form's words), so "on 5/10", "not 5/10", "to 5/10" and "Norco 5/10" are left alone. So
+  The word before it, whatever comma or stop lies between, must be one of a title's words, a part of the body or a word for
+  pain or how bad it is ("sharp", "level"), unless the note opens with the score. The rules can't tell a medicine from
+  another word, so "Norco 5/10" and "percocet, 5/10" are left alone, as are "on 5/10", "not 5/10" and "to 5/10". So
   are a second number like it, a range, a date, a unit or an unknown word after it ("5/10 percocet"), and a clause about another day or an appointment.
 - **triggers**: the Form's known words (each body system's suggestions and the person's own) that follow "after",
   "from", "with" and the like, unless the clause is negated, says it got better, or says what was taken.
@@ -70,6 +71,7 @@ _SCORE_FILLERS = _ARTICLES | _set("about around approximately roughly is it it's
                                   "feeling felt like rated this morning afternoon evening really pretty very")
 _SCORE_WORDS = _PAIN | _BODY | _set("severity level score rating rated intensity bad badly worse better awful mild moderate severe") | frozenset(
     w for s in history_form.SYSTEMS for c in s.character for w in map(_norm, c.split()))
+_TRIGGER_WORDS = frozenset(w for s in history_form.SYSTEMS for t in s.triggers for w in map(_norm, t.split()))
 _SCORE_NEXT = _set("after with when today now and this from on in at while tonight because due still all again i it is felt feel feels feeling "
                    "took tried used applied swollen swelling no not then or to maybe")
 _RANGE_WORDS = _set("to or then now maybe and down up not no later")
@@ -204,7 +206,7 @@ def _is_number(word: str) -> bool:
     return word[0].isdigit() or word in _NUMBERS
 
 
-def _severity(text: str, issues: Iterable[Issue], known: Iterable[str], medicines: frozenset[str]) -> int | None:
+def _severity(text: str, issues: Iterable[Issue], medicines: frozenset[str]) -> int | None:
     found = _scorelike(text)
     if len(found) != 1:
         return None
@@ -225,17 +227,13 @@ def _severity(text: str, issues: Iterable[Issue], known: Iterable[str], medicine
         return None
     if re.search(r"\bused to\b", text[slice(*clause)], re.IGNORECASE):
         return None
-    earlier = _words(text, 0, m.start())
-    if earlier and (_is_number(earlier[-1].norm) or (not before and earlier[-1].norm in _EVENTS)):
+    fine = _SCORE_WORDS | _SIDES | {w for i in issues for w in _title_words(i.title)[0]}
+    lead = [w.norm for w in _words(text, 0, m.start()) if w.norm not in _SCORE_FILLERS]
+    if lead and (lead[-1] not in fine - _LINK_WORDS - _UNITS - _EVENTS or lead[-1] in medicines or _is_number(lead[-1])):
         return None
-    lead = [w.norm for w in before if w.norm not in _SCORE_FILLERS]
-    fine = _SCORE_WORDS | _SIDES | {w for i in issues for w in _title_words(i.title)[0]} | {w.norm for k in known for w in _words(k)}
-    if lead:
-        if lead[-1] not in fine - _LINK_WORDS - _UNITS or lead[-1] in medicines or _is_number(lead[-1]):
-            return None
     if after:
         nxt = after[0].norm
-        if nxt in _UNITS or nxt in medicines or nxt not in fine | _SCORE_NEXT | _ARTICLES:
+        if nxt in _UNITS or nxt in medicines or nxt not in fine | _TRIGGER_WORDS | _SCORE_NEXT | _ARTICLES:
             return None
     for w in _words(text, m.end()):  # "5/10, now 3", "5/10 or 6"
         if w.norm not in _RANGE_WORDS:
@@ -308,4 +306,4 @@ def read(text: str, issues: Iterable[Issue], known: Iterable[str], medicines: It
     another), `known` the trigger words the Form offers, the person's own first, and `medicines` the names on their log."""
     issues, known = list(issues), list(known)
     meds = frozenset(w.norm for name in medicines for w in _words(name) if not _is_number(w.norm))
-    return Draft(_issue(text, issues), _severity(text, issues, known, meds), _triggers(text, known), _treatment(text))
+    return Draft(_issue(text, issues), _severity(text, issues, meds), _triggers(text, known), _treatment(text))
