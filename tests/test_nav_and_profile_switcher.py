@@ -377,7 +377,7 @@ def test_nav_puts_health_before_records(fx):
     assert [g["label"] for g in nav["nav_groups"]] == ["Home", "Health", "Records", "Settings"]
     labels = {g["label"]: [i["label"] for i in g["items"]] for g in nav["nav_groups"]}
     assert labels["Health"][:3] == ["Issues", "Medications", "Trends"]
-    assert sum(len(v) for v in labels.values()) == 19  # every page is still in the nav
+    assert sum(len(v) for v in labels.values()) == 20  # every page is still in the nav
     assert labels["Settings"] == ["Setup", "LOINC map", "Set ranges", "Panel names", "Safety rules", "Source map", "Phone queue", "Share check"]
 
 
