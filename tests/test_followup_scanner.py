@@ -8,7 +8,7 @@ from datetime import date
 import pytest
 from fastapi.testclient import TestClient
 
-from diagnoser import followups
+from diagnoser import followups, panel_drafts
 from diagnoser.fixtures import write_demo_history
 from diagnoser.inventory import sha256_file
 from diagnoser.rebuild import SCHEMA, run_rebuild
@@ -105,10 +105,12 @@ def test_a_written_loinc_code_matches(conn):
     assert _ids(followups.suggest(conn, "pa", "a000000000000002", f"Repeat {LDL} next year.")) == ["a000000000000004"]
 
 
-def test_a_term_matches_only_through_the_owners_table(conn, monkeypatch):
-    assert followups.suggest(conn, "pa", "a000000000000002", "Repeat the lipid panel.") == []
-    monkeypatch.setattr(followups, "TERMS", {"lipid panel": frozenset({LDL})})
-    assert _ids(followups.suggest(conn, "pa", "a000000000000002", "Repeat the lipid panel.")) == ["a000000000000004"]
+def test_a_panels_name_matches_only_once_the_panel_is_accepted(conn):
+    asks = ("pa", "a000000000000002", "Repeat the lipid panel.")
+    assert followups.suggest(conn, *asks) == []
+    lipid = panel_drafts.accepted(next(d for d in panel_drafts.DRAFTS if d.panel_id == "pd-lipid"))
+    got = followups.suggest(conn, *asks, accepted=[lipid])
+    assert [(s["doc_id"], s["holds"]) for s in got] == [("a000000000000004", "lipid panel: 1 of 4 tests")]
 
 
 def test_without_a_due_date_the_earliest_answer_comes_first(conn):
@@ -226,7 +228,7 @@ def test_the_page_marks_the_suggestion_and_preselects_it(pfx):
     assert f'<option value="{vendor}" selected>' in form and "· suggested</option>" in form
     assert "d000000000000001" not in form  # an earlier TSH result is no answer
     lipid = page.split("Repeat the lipid panel in six months.", 1)[1].split("</form>", 1)[0]
-    assert "Suggested:" not in lipid and " selected" not in lipid  # no term table, so nothing suggested
+    assert "Suggested:" not in lipid and " selected" not in lipid  # no panel accepted, so nothing suggested
 
 
 def test_dismissing_with_the_preselected_answer_records_no_answer(pfx):

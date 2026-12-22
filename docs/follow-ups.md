@@ -449,11 +449,21 @@ The owner put these seven on the build list on 21 Dec 2026, from a brainstorm of
   - **Start from** PLAN's own subjects: §5.3 for red flags (Achilles, a fluoroquinolone with new tendon pain, chest pain, a new neurological deficit, fever with a hot joint) and §5.2 for signals (fluoroquinolones and tendons, steroid injections near a tendon, statins and muscle or tendon pain, biotin and immunoassays).
   - **Drift may have no published answer.** Guidelines mostly don't say how far a value may move from a person's own baseline. The draft gives what a source supports for each test, and says so plainly where none does.
   - **Default, until rules are accepted:** the Issues page says that no safety rules are in force, so the absence of a banner isn't read as an all-clear (the Red flags section is simply hidden today).
-- [ ] **Panel names in follow-ups.**
+- [x] **Panel names in follow-ups.** (built 21 Dec 2026, `feat/panel-names`; the drafts wait for you, below)
   - **Today:** a follow-up that names a panel ("repeat the lipid panel") matches no later document, because reports print the panel's tests, not its name, and `followups.TERMS` is empty. The brief's open loops (`brief._open_loops`) also leave out the scanner's suggestions, so a doctor reads an answered follow-up as open. The demo shows both.
   - **Decided 21 Dec 2026, the owner:** fill `TERMS`, which reverses the 10 Dec 2026 decision to leave it empty. Which tests a panel covers is medical: an agent drafts each panel (lipid, CBC, basic and comprehensive metabolic, liver, thyroid) as LOINC codes with a source, and the owner accepts it before it counts.
   - **Build:** a match on a panel says how much of it the later document holds ("1 of 4 tests"), so one LDL result never reads as a whole lipid panel. The brief prints "a later report may answer this", with its date and that count, beside the open loop. A result with no LOINC code can't be counted by code, so the panel also needs its tests' printed names, or the count says some results have no code yet, never a plain "0 of 4".
   - **Unchanged:** the scanner only suggests, and only the owner closes a follow-up.
+  - **Built:** seven drafts (`panel_drafts.py`), each with its sources; the Panel names page (`/panels`, beside Set ranges) to accept, change, decline or withdraw one; the count on Trends and in the brief. One decision counts for both people, because what a panel contains doesn't depend on the person. `followups.TERMS` is gone: accepted panels take its place.
+  - [ ] **For the owner to accept, on Panel names** (medical; nothing counts until then). Each can be accepted as written or with your own ticks:
+    1. **Lipid panel:** total cholesterol, HDL, triglycerides and LDL (4). The US billing definition leaves LDL out; untick it for 3.
+    2. **CBC:** nine tests, RDW included and MPV off; sources differ on both.
+    3. **CBC with differential:** the same nine; the differential lines are conditional and never count as missing.
+    4. **Basic metabolic panel:** eight tests; eGFR, the anion gap and the BUN ratio are off.
+    5. **Comprehensive metabolic panel:** fourteen tests; the same three, globulin and the albumin/globulin ratio are off.
+    6. **Liver panel:** seven tests, direct bilirubin and total protein included. A comprehensive metabolic panel counts as 6 of the 7.
+    7. **Thyroid panel:** TSH and free T4. No source fixes what a thyroid panel is; tick what your doctors order.
+    - Names with more than one meaning ("chem 7", "metabolic panel", "chemistry panel") and names no source uses ("TFT", "lipids") are listed but off; "LFT" and the thyroid names are on, marked ambiguous.
 - [ ] **Search on the page.**
   - **Today:** no page has a search box; finding something means knowing which page holds it, or asking an agent.
   - **Build:** one box in the header for the active person. Typing a word lists the results, notes, medications, conditions, imaging, follow-ups and issues that hold it, each with its date and a link to where it is. It runs on this PC, with no AI call.
