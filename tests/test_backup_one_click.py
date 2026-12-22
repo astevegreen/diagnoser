@@ -52,7 +52,7 @@ def test_a_page_backup_remembers_its_folder_and_home_runs_the_next_in_one_click(
     home = client.get("/").text
     assert 'id="dash-backup-run"' in home and 'action="/setup/run/backup"' in home
     assert "MountName" not in home and str(dest) not in home  # the page knows only that a folder is remembered
-    assert "Leave it empty to use the folder from last time" in client.get("/setup").text
+    assert "Leave it empty to use the saved folder" in client.get("/setup").text
 
     (fx.ctx.local / "backup_status.json").unlink()
     archives = len(list(dest.iterdir()))
@@ -94,3 +94,38 @@ def test_the_remembered_folder_is_redacted_from_messages(fx, tmp_path):
     assert fx.ctx.path_labels(cfg)[str(tmp_path / "PrivateMount")] == "backup destination"
     out = setup_page.redact_message(fx.ctx, cfg, f"wrote {tmp_path / 'PrivateMount'}")
     assert "PrivateMount" not in out
+
+
+def test_choosing_a_folder_warns_before_any_backup_and_saves_it(keyed, tmp_path, monkeypatch):
+    fx, client = keyed
+    dest = tmp_path / "SameDisk"
+    dest.mkdir()
+    monkeypatch.setattr(backup, "dest_warnings", lambda _cfg, d: ["same disk as your records."] if d.name == "SameDisk" else [])
+    assert 'formaction="/setup/backup/folder"' in client.get("/setup").text
+    r = client.post("/setup/backup/folder", data={"backup_dest": str(dest)}, headers=POST)
+    assert r.status_code == 200 and "look at this first: same disk" in unescape(r.text)
+    assert "SameDisk" not in r.text and list(dest.iterdir()) == []  # checked, not backed up
+    assert fx.ctx.load().backup_destination == dest
+    assert "The saved backup folder: same disk" in client.get("/setup").text  # still said on the next visit
+
+    good = tmp_path / "Usb"
+    good.mkdir()
+    r = client.post("/setup/backup/folder", data={"backup_dest": str(good)}, headers=POST)
+    assert "Leave the box empty and press Run encrypted backup" in r.text and "The saved backup folder:" not in r.text
+    assert fx.ctx.load().backup_destination == good and 'id="dash-backup-run"' in client.get("/").text
+
+
+def test_a_folder_a_backup_would_refuse_is_not_saved(keyed, tmp_path):
+    fx, client = keyed
+    for bad in (str(fx.data_root / "exports"), str(tmp_path / "NotThere"), "relative", ""):
+        r = client.post("/setup/backup/folder", data={"backup_dest": bad}, headers=POST)
+        assert r.status_code == 422 and fx.ctx.load().backup_destination is None
+        assert "NotThere" not in r.text and str(tmp_path) not in r.text
+    assert client.get("/setup/backup/folder").headers["location"] == "/setup#backup"
+
+
+def test_the_check_button_is_a_plain_post_not_a_backup_task():
+    from pathlib import Path
+
+    js = (Path(setup_page.__file__).parent / "serve" / "static" / "enhance.js").read_text(encoding="utf-8")
+    assert js.index('event.submitter.hasAttribute("formaction")') < js.index("handleAsyncTaskForm(form);")

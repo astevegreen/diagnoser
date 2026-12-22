@@ -328,6 +328,9 @@
     if (!form || typeof form.matches !== "function") {
       return;
     }
+    if (event.submitter && event.submitter.hasAttribute("formaction")) {
+      return;  // a second button with its own address, such as the backup folder's check: a plain form post
+    }
     if (form.matches("form[data-async-task-action]")) {
       event.preventDefault();
       handleAsyncTaskForm(form);

@@ -238,6 +238,8 @@
       <span class="badge {{ 'warn' if dash.days_ago is not none and dash.days_ago > 30 else 'ok' }}">
         {% if dash.days_ago == 0 %}Today{% elif dash.days_ago == 1 %}1 day ago{% elif dash.days_ago is not none %}{{ dash.days_ago }} days ago{% else %}Recorded{% endif %}
       </span>
+      {% elif dash.backup_unconfirmed and not dash.backup_key_set %}
+      <span class="badge warn">Confirm key</span>
       {% elif dash.backup_key_set %}
       <span class="badge warn">Not backed up</span>
       {% else %}
@@ -254,9 +256,12 @@
       {% elif dash.backup_key_set %}
       <p class="muted">Backup key is set, but no backup has been recorded on this machine yet.</p>
       <p class="muted">Choose an external folder under <a href="/setup#backup">Setup, Backup</a> and run the first one there; after that it runs from here in one click.</p>
-      {% else %}
+      {% elif not dash.backup_unconfirmed %}
       <p class="dash-note warn">No backup key set yet.</p>
       <p class="muted">Run <code>uv run diagnoser backup --new-key</code> in your own terminal first.</p>
+      {% endif %}
+      {% if dash.backup_unconfirmed %}
+      <p class="dash-note warn">Backup key(s) this computer doesn't use yet: {% for fp in dash.backup_unconfirmed %}<code>{{ fp }}</code>{% if not loop.last %}, {% endif %}{% endfor %}. <a href="/setup#backup">Check and confirm on Setup</a>.</p>
       {% endif %}
     </div>
     <footer>

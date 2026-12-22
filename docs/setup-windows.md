@@ -232,7 +232,9 @@ uv run diagnoser backup --new-key
 
 The secret is shown once. Save it in the password manager, then paste it back at the hidden prompt. Diagnoser saves the key only when what you paste matches; a mismatch or a closed terminal saves nothing, and you run the command again for a new key.
 
-If a key is already saved, the command stops and says so, because a second key doesn't replace the first: any one of the secrets then opens every backup, and backups made earlier still need their own secret. To add another on purpose:
+The command also prints the key's fingerprint, four groups of four letters. Note it beside the secret: Diagnoser names your keys by it everywhere, and it gives nothing away.
+
+If a key is already saved, the command stops and says so, because a second key doesn't replace the first: any one of the keys in use when a backup is made opens that backup, and backups made earlier still need their own secret. To add another on purpose:
 
 ```powershell
 uv run diagnoser backup --new-key --add-key
@@ -242,7 +244,9 @@ uv run diagnoser backup --new-key --add-key
 uv run diagnoser backup "E:\Diagnoser backups"
 ```
 
-The folder must exist, on an external disk. Back up after each session of reviewing.
+The folder must exist, on an external disk. On the page, **Check and save this folder** under Setup, Encrypted backup, says before any backup runs whether the folder is a safe place. Back up after each session of reviewing.
+
+**On a second computer**, Home and Setup show a key you made on the first one as listed only in the shared backup file. This computer doesn't use it until you confirm it: compare the fingerprint with the one Setup shows on the first computer, then press **It is my key: use it here**. If you don't know the key, leave it.
 
 ### Check a backup
 
@@ -252,7 +256,7 @@ Now and then, and after making a new key, check that your secret key opens a bac
 uv run diagnoser backup --check "E:\Diagnoser backups\diagnoser-backup-2026-01-02-desktop.tar.age"
 ```
 
-Paste the secret key at the hidden prompt. Diagnoser decrypts the archive, checks every file against the list of sizes and fingerprints stored in it, and prints the counts. It writes nothing. If it says the key doesn't open the archive, try your other backup keys; if none does, make a new backup.
+Paste the secret key at the hidden prompt. Diagnoser decrypts the archive, checks every file against the list of sizes and fingerprints stored in it, and prints the counts and the key's fingerprint. It writes nothing. If it says the key doesn't open the archive, try your other backup keys; if none does, make a new backup.
 
 ### Restore on a new machine
 
@@ -264,9 +268,9 @@ uv run diagnoser restore "E:\Diagnoser backups\diagnoser-backup-2026-01-02-deskt
 
 Paste the secret key at the hidden prompt. Diagnoser checks the whole archive before it writes anything, then writes the data root's files into the data root and each raw root's files into a folder named by its token (`r1`, `r2`, ...) under the `--originals-to` folder. It never overwrites a file: a folder that already holds files is refused, unless you add `--into-existing`, and even then a file that is already there stops the restore before anything is written. If your raw roots are still there (in Drive, say), use `--skip-originals` instead of `--originals-to`.
 
-The restore then makes the folders a backup leaves out, and writes `.local\machine.toml` if this machine has none, with the data root and the key you pasted. `machine.toml` isn't in the backup: it holds this machine's own folders, which are different on a new machine. Set again by hand what the old one had (§4):
+The restore then makes the folders a backup leaves out, and writes `.local\machine.toml` if this machine has none, with the data root, the key you pasted and, with `--originals-to`, each raw root's restored folder. `machine.toml` isn't in the backup: it holds this machine's own folders, which are different on a new machine. Set again by hand what the old one had (§4):
 
-- under `[raw_roots]`, each token with its folder: the restored ones (such as `r1 = 'C:\Users\<you>\Medical\r1'`), or the originals if they are still there;
+- under `[raw_roots]`, any token the restore didn't fill in, with its folder (such as `r1 = 'C:\Users\<you>\Medical\r1'`): the originals after `--skip-originals`, and every token when the machine already had a `machine.toml`;
 - `portable = true` on a laptop;
 - any `[time_zones]` and `[inventory] exclude` lines.
 

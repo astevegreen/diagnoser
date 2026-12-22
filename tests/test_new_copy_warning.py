@@ -181,3 +181,106 @@ def test_the_wording_fits_the_run_it_is_printed_in():
     assert "1 of these look like" in real and real.endswith("cancel (Ctrl+C) and name the doc_ids you do want next time.")
     local = extract.new_copy_lines(extract.DryRun(pages=0, local=1, new_copy_ids=one), dry=False)[0]
     assert "1 in this run look like" in local and "of these" not in local  # no "Sending" line to point back to
+
+
+def _setup_client(fx, port=54396):
+    from fastapi.testclient import TestClient
+
+    from diagnoser.serve.app import ServeState, create_app
+
+    origin = f"http://127.0.0.1:{port}"
+    state = ServeState(ctx=fx.ctx, port=port, mode="real")
+    client = TestClient(create_app(state), base_url=origin, follow_redirects=False)
+    assert client.get("/_auth", params={"t": state.new_token()}).status_code == 302
+    return client, {"Origin": origin}
+
+
+def test_setup_s_extract_page_warns_and_the_owner_can_clear_it(fx, monkeypatch):
+    from diagnoser import keystore
+
+    monkeypatch.setattr(keystore, "has_gemini_key", lambda: False)
+    _scan(fx)
+    old = _old_id(fx)
+    _read(fx, "pa", old)
+    client, post = _setup_client(fx)
+    assert 'id="new-copies"' not in client.get("/setup/run/extract").text
+    _resave(fx)
+    new = _only_new(_scan(fx), old).doc_id
+    page = client.get("/setup/run/extract").text
+    assert "May be a new copy" in page and new in page and old in page and "Not extracted yet" in page
+
+    form = {"doc_id": new, "choice": "apart"}
+    r = client.post("/setup/run/extract/new-copy", data=form, headers=post)
+    assert (r.status_code, r.headers["location"]) == (303, "/setup/run/extract#new-copies")
+    page = client.get("/setup/run/extract").text
+    assert "May be a new copy" not in page and "you marked as different documents" in page
+    dr = extract.dry_run(fx.cfg, "fake", [new])
+    assert dr.new_copies == 0 and dr.documents == 1  # only the warning goes
+
+    client.post("/setup/run/extract/new-copy", data={**form, "choice": "flag"}, headers=post)
+    assert "May be a new copy" in client.get("/setup/run/extract").text
+
+
+def test_a_staged_new_copy_is_listed_too(fx):
+    from diagnoser import setup_page
+
+    _scan(fx)
+    old = _old_id(fx)
+    _read(fx, "pa", old)
+    _resave(fx)
+    new = _only_new(_scan(fx), old).doc_id
+    _read(fx, "pa", new, verified=False)
+    (row,) = setup_page.new_copy_rows(fx.cfg)["flagged"]
+    assert row["doc_id"] == new and row["where"] == "Waiting in Review"
+    _read(fx, "pa", new)  # verified: the owner has decided
+    assert setup_page.new_copy_rows(fx.cfg)["flagged"] == []
+
+
+def test_a_monthly_export_kept_apart_is_not_flagged_again_until_undone(fx):
+    _scan(fx)
+    old = _old_id(fx)
+    _read(fx, "pa", old)
+    _resave(fx)
+    feb = _only_new(_scan(fx), old).doc_id
+    assert inventory.set_kept_apart(fx.data_root, feb, True) and not inventory.set_kept_apart(fx.data_root, feb, True)
+    _read(fx, "pa", feb)
+    _resave(fx)
+    rep = _scan(fx)
+    (mar,) = [e for e in rep.inventory.entries.values() if not e.missing and e.kept_apart]
+    assert mar.doc_id != feb and mar.new_copy_of is None and rep.new_copies == 0
+
+    assert inventory.set_kept_apart(fx.data_root, mar.doc_id, False)
+    _read(fx, "pa", mar.doc_id)
+    _resave(fx)
+    rep = _scan(fx)
+    assert rep.new_copies == 1 and not any(e.kept_apart for e in rep.inventory.entries.values())
+
+
+def test_a_choice_made_while_a_scan_runs_is_kept(fx):
+    _scan(fx)
+    old = _old_id(fx)
+    _read(fx, "pa", old)
+    _resave(fx)
+    new = _only_new(_scan(fx), old).doc_id
+    running = scan(fx.cfg)
+    inventory.set_kept_apart(fx.data_root, new, True)
+    write(fx.cfg, running.inventory)
+    e = inventory.Inventory.load(fx.data_root / "private" / "inventory.json").entries[new]
+    assert (e.new_copy_of, e.kept_apart) == (None, old)
+    running = scan(fx.cfg)
+    inventory.set_kept_apart(fx.data_root, new, False)
+    write(fx.cfg, running.inventory)
+    e = inventory.Inventory.load(fx.data_root / "private" / "inventory.json").entries[new]
+    assert (e.new_copy_of, e.kept_apart) == (old, None)
+
+
+def test_the_importers_leave_a_conflict_copy_of_the_form_choices_alone(fx):
+    from diagnoser import fhir, formats
+
+    (fx.data_root / "inbox" / "form_choices (1).json").write_text("{}", encoding="utf-8")
+    (fx.data_root / "inbox" / "form_choices (x).json").write_text("{}", encoding="utf-8")
+    titles = [listing.title for listing in formats.describe_inbox(fx.data_root)]
+    assert "inbox/form_choices (1).json" not in titles and "inbox/form_choices (x).json" in titles
+    before = fhir.run_import(fx.data_root, "desktop")
+    (fx.data_root / "inbox" / "form_choices (1).json").unlink()
+    assert before.not_fhir == fhir.run_import(fx.data_root, "desktop").not_fhir

@@ -319,11 +319,16 @@ def _check_backup(ctx: Context, cfg: MachineConfig, checks: list[Check]) -> None
 
     title = "Backup"
     keys = backup.effective_recipients(cfg)
-    only_shared = len(keys) - len(cfg.backup_recipients)
-    key_note = f"{len(keys)} key(s)" + (f", {only_shared} only in the shared file" if only_shared else "")
+    waiting = len(backup.unconfirmed_recipients(cfg))
+    key_note = f"{len(keys)} key(s) in use" + (
+        f", {waiting} more only in the shared file: confirm it on Setup under Encrypted backup if it is yours" if waiting else ""
+    )
     status = backup.last_status(ctx)
     if status is None:
-        hint = "run a backup from the page, or `uv run diagnoser backup <folder>`" if keys else "run `uv run diagnoser backup --new-key` in your own terminal"
+        if keys:
+            hint = "run a backup from the page, or `uv run diagnoser backup <folder>`"
+        else:
+            hint = "then run a backup from the page" if waiting else "run `uv run diagnoser backup --new-key` in your own terminal"
         checks.append(Check("warn", title, redact(f"no backup recorded on any machine ({key_note}); {hint}")))
         return
     days = backup.backup_age_days(status)
@@ -333,7 +338,7 @@ def _check_backup(ctx: Context, cfg: MachineConfig, checks: list[Check]) -> None
     if days > backup.STALE_DAYS:
         checks.append(Check("warn", title, redact(f"{detail}; older than {backup.STALE_DAYS} days, so back up again")))
     elif not keys:
-        checks.append(Check("warn", title, redact(f"{detail}; no key listed, so the next backup refuses until one is added")))
+        checks.append(Check("warn", title, redact(f"{detail}; no key in use here, so the next backup refuses until one is confirmed or added")))
     else:
         checks.append(Check("ok", title, redact(detail)))
 

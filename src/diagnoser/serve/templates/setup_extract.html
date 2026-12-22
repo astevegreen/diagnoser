@@ -62,6 +62,52 @@
   </p>
   {% endif %}
 
+  {% if new_copies.flagged or new_copies.apart %}
+  <div id="new-copies">
+    {% if new_copies.flagged %}
+    <h3>May be a new copy of a document you already have</h3>
+    <p class="banner warn"><strong>{{ new_copies.flagged | length }}</strong> file(s) took the place of a document already read. Extracting a re-saved copy costs its pages again and gives you the same results twice. Nothing is skipped for you: exclude the file in <a href="/setup#excludes">Skip folders &amp; patterns</a>, or mark it below if it is a different document.</p>
+    <table>
+      <tr><th>File</th><th>Looks like a new copy of</th><th>Now</th><th>If it is a different document</th></tr>
+      {% for row in new_copies.flagged %}
+      <tr>
+        <td><span class="path">{{ row.name }}</span><br><code>{{ row.doc_id }}</code></td>
+        <td><code>{{ row.original }}</code></td>
+        <td>{{ row.where }}</td>
+        <td>
+          <form method="post" action="/setup/run/extract/new-copy" class="inline">
+            <input type="hidden" name="doc_id" value="{{ row.doc_id }}">
+            <button type="submit" name="choice" value="apart" class="secondary" aria-label="{{ row.name }} is a different document">Different document</button>
+          </form>
+        </td>
+      </tr>
+      {% endfor %}
+    </table>
+    <p class="muted">Marking a file also stops this warning for later files with the same name in the same folder, such as a monthly export.</p>
+    {% endif %}
+    {% if new_copies.apart %}
+    <details>
+      <summary>{{ new_copies.apart | length }} file(s) you marked as different documents, or that follow one you marked</summary>
+      <table>
+        <tr><th>File</th><th>Kept apart from</th><th>Undo</th></tr>
+        {% for row in new_copies.apart %}
+        <tr>
+          <td><span class="path">{{ row.name }}</span><br><code>{{ row.doc_id }}</code></td>
+          <td><code>{{ row.original }}</code></td>
+          <td>
+            <form method="post" action="/setup/run/extract/new-copy" class="inline">
+              <input type="hidden" name="doc_id" value="{{ row.doc_id }}">
+              <button type="submit" name="choice" value="flag" class="secondary" aria-label="Warn about {{ row.name }} again">Warn again</button>
+            </form>
+          </td>
+        </tr>
+        {% endfor %}
+      </table>
+    </details>
+    {% endif %}
+  </div>
+  {% endif %}
+
   {% if preview.unmapped_csv or preview.skipped %}
   <h3>Will be skipped for now</h3>
   <ul>
