@@ -54,7 +54,8 @@ def _rule_view(root: Path, token: str, r: dict, drafts: dict[str, safety_drafts.
     return r | {
         "day": r["accepted_at"][:10], "draft_gone": draft is None,
         "draft_moved": draft is not None and safety_drafts.draft_hash(draft) != r["draft_hash"],
-        "messages": [c["message"] for c in r["clauses"]] if r["rule_kind"] == sf.FLAG else [r["signal"]["effect"]],
+        "messages": [{"message": c["message"], "ours": c.get("ours", "")} for c in r["clauses"]] if r["rule_kind"] == sf.FLAG
+        else [{"message": r["signal"]["effect"], "ours": r["signal"].get("ours", "")}],
         "matches": _matches(root, token, r) if r["rule_kind"] == sf.SIGNAL else None,
     }
 

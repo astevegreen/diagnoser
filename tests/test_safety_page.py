@@ -85,7 +85,7 @@ def test_the_page_lists_every_draft_with_its_words_and_sources_and_nothing_picke
             for o in c.options:
                 assert o.label in text and o.note in text
                 for m in safety_drafts.shown_messages(d, c, o):
-                    assert m["message"] in text
+                    assert m["message"] in text and m["ours"] in text
     assert text.count("not accepted") == 2 * len(DRAFTS)
     assert " checked" not in r.text[r.text.index('id="flags"'):]
     assert "No banner doesn't mean all clear" in text and "never reads typed words" in text

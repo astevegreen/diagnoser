@@ -103,7 +103,7 @@ def test_a_choice_left_open_or_a_number_not_given_is_refused():
 
 
 def test_a_question_that_does_not_apply_is_neither_needed_nor_kept():
-    r = rule("sr-hot-joint", {"scope": "fever", "soon_fever": "now", "soon_nofever": "today"})
+    r = rule("sr-hot-joint", {"scope": "fever", "soon_fever": "now", "soon_nofever": "urgent"})
     assert r["picks"] == {"scope": "fever", "soon_fever": "now"} and [c["clause_id"] for c in r["clauses"]] == ["fever"]
     with pytest.raises(UserError, match="With no fever"):
         rule("sr-hot-joint", {"scope": "any", "soon_fever": "now"})
@@ -116,6 +116,43 @@ def test_what_the_page_shows_is_what_an_accepted_rule_says():
         assert shown["message"] == rule(d.draft_id, {"soon": o.option_id})["clauses"][0]["message"]
     assert shown_messages(d) == []
     assert [m["message"] for m in shown_messages(BY_ID["sr-calf-clot"])] == [rule("sr-calf-clot")["clauses"][0]["message"]]
+
+
+def _texts(rule_id):
+    """Every message a draft can end up showing, over all its picks."""
+    d = BY_ID[rule_id]
+    combos = [{}]
+    for c in d.choices:
+        combos = [p | {c.choice_id: o.option_id} for p in combos for o in c.options]
+    return [c["message"] for p in combos for c in resolve(d, p, {c.choice_id: 3 for c in d.choices}, False)["clauses"]]
+
+
+def test_no_message_is_less_urgent_than_its_sources():
+    """The corrections of the 21 Dec 2026 source check (safety_drafts.READ_NOTE)."""
+    neuro = {c["clause_id"]: c["message"] for c in rule("sr-neuro", {"scope": "softer"})["clauses"]}
+    assert "Call 911 or go to a hospital" in neuro["numb_weak"] and "clinician" not in neuro["numb_weak"]
+    for k in ("numb", "weak"):
+        for sign in ("head, neck or back injury", "confusion", "loss of consciousness", "slurred speech", "a vision change", "trouble walking", "bladder"):
+            assert sign in neuro[k].split("Otherwise")[0]
+    assert "see a doctor immediately" in neuro["spine"] and "injury" not in neuro["spine"]
+    assert not any("happening now" in t or "is new" in t for t in _texts("sr-chest-pain"))
+    for rule_id in ("sr-hot-joint", "sr-fq-tendon", "sr-fq-start", "sr-chest-pain", "sr-neuro"):
+        assert not any("today" in t for t in _texts(rule_id)), rule_id
+
+
+def test_wording_of_ours_is_shown_with_the_message_and_kept_on_acceptance():
+    d = BY_ID["sr-fq-start"]
+    for o in d.choices[0].options:
+        [shown] = shown_messages(d, d.choices[0], o)
+        assert shown["ours"] and shown["ours"] == rule(d.draft_id, {"ask": o.option_id})["clauses"][0]["ours"]
+    assert "no page that was read says it" in rule("sr-signal-biotin")["signal"]["ours"]
+
+
+def test_a_source_that_is_unconfirmed_keeps_its_mark():
+    every = {s.url: s for d in DRAFTS for s in (*d.sources, *(x for c in d.choices for o in c.options for x in o.sources))}
+    by_tool = {u for u, s in every.items() if "tool that summarises" in s.mark}
+    assert len(by_tool) == 6  # CDC and the American Heart Association twice each, the 2006 guideline, Cleveland Clinic
+    assert any(s["mark"] for s in rule("sr-calf-clot")["sources"])
 
 
 # ---- off until accepted -----------------------------------------------------------------------------------------------
@@ -134,25 +171,30 @@ def test_no_cli_command_writes_a_decision():
 
 # ---- each trigger: one that fires, one just short ---------------------------------------------------------------------------
 
-BOTH = {"scope": "any", "soon_fever": "now", "soon_nofever": "today"}
+BOTH = {"scope": "any", "soon_fever": "now", "soon_nofever": "urgent"}
 CASES = [
     ("sr-achilles", {"soon": "today"}, ("achilles_pop",), ["rupture"]),
     ("sr-achilles", {"soon": "now"}, ("achilles_push",), ["rupture"]),
     ("sr-achilles", {"soon": "now"}, ("tendon_new",), []),
     ("sr-calf-clot", None, ("calf_swollen",), ["clot"]),
     ("sr-calf-clot", None, ("achilles_pop", "fever"), []),
-    ("sr-chest-pain", {"scope": "any"}, ("chest_pain",), ["any"]),
-    ("sr-chest-pain", {"scope": "any"}, ("chest_spread",), ["any"]),
-    ("sr-chest-pain", {"scope": "any"}, ("fever",), []),
+    ("sr-chest-pain", {"scope": "any", "returns": "call"}, ("chest_pain",), ["any"]),
+    ("sr-chest-pain", {"scope": "any", "returns": "call"}, ("chest_spread",), ["any"]),
+    ("sr-chest-pain", {"scope": "any", "returns": "call"}, ("fever",), []),
     ("sr-chest-pain", {"scope": "features"}, ("chest_pain",), []),
     *[("sr-chest-pain", {"scope": "features"}, (k,), ["features"]) for k in ("chest_crushing", "chest_spread", "chest_with", "chest_sudden")],
-    ("sr-chest-pain", {"scope": "both"}, ("chest_pain",), ["plain"]),
-    ("sr-chest-pain", {"scope": "both"}, ("chest_pain", "chest_with"), ["features"]),
+    ("sr-chest-pain", {"scope": "both", "returns": "clinician"}, ("chest_pain",), ["plain"]),
+    ("sr-chest-pain", {"scope": "both", "returns": "clinician"}, ("chest_pain", "chest_with"), ["features"]),
     *[("sr-neuro", {"scope": "urgent"}, (k,), ["stroke"])
       for k in ("sudden_numb", "sudden_speech", "sudden_vision", "sudden_balance", "sudden_headache")],
     ("sr-neuro", {"scope": "urgent"}, ("bladder_bowel",), ["spine"]),
     ("sr-neuro", {"scope": "urgent"}, ("numb_new",), []),
-    ("sr-neuro", {"scope": "softer"}, ("numb_new",), ["new"]),
+    ("sr-neuro", {"scope": "urgent"}, ("saddle_numb",), ["spine"]),
+    ("sr-neuro", {"scope": "urgent"}, ("numb_new", "weak_new"), []),
+    ("sr-neuro", {"scope": "softer"}, ("numb_new",), ["numb"]),
+    ("sr-neuro", {"scope": "softer"}, ("weak_new",), ["weak"]),
+    ("sr-neuro", {"scope": "softer"}, ("numb_new", "weak_new"), ["numb_weak"]),
+    ("sr-neuro", {"scope": "softer"}, ("numb_new", "weak_new", "saddle_numb"), ["spine"]),
     ("sr-neuro", {"scope": "softer"}, ("numb_new", "sudden_numb"), ["stroke"]),
     ("sr-hot-joint", {"scope": "fever", "soon_fever": "now"}, ("joint_hot", "fever"), ["fever"]),
     ("sr-hot-joint", {"scope": "fever", "soon_fever": "now"}, ("joint_hot",), []),
@@ -174,7 +216,7 @@ def test_the_boxes_that_trip_a_rule(rule_id, picks, signs, clauses):
 
 def test_two_urgencies_for_a_hot_joint():
     r = {c["clause_id"]: c["message"] for c in rule("sr-hot-joint", BOTH)["clauses"]}
-    assert "care right away." in r["fever"] and "care today." in r["nofever"]
+    assert "care right away." in r["fever"] and "urgent doctor's appointment." in r["nofever"]
 
 
 def test_typed_words_never_trip_a_rule():

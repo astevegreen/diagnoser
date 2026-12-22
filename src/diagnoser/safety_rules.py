@@ -42,8 +42,8 @@ SIGN_GROUPS: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] = (
     ("Chest", (
         ("chest_pain", "Chest pain, tightness or discomfort"),
         ("chest_crushing", "Chest pain that feels crushing, squeezing or like pressure"),
-        ("chest_spread", "Chest pain that spreads to an arm, the shoulder, back, neck or jaw"),
-        ("chest_with", "Chest pain with breathlessness, sweating, nausea, dizziness or faintness"),
+        ("chest_spread", "Chest pain that spreads to an arm, the shoulder, back, neck, jaw or stomach"),
+        ("chest_with", "Chest pain with breathlessness, sweating, nausea, dizziness, faintness or a racing heart"),
         ("chest_sudden", "Chest pain that came on suddenly or at rest"),
     )),
     ("Nerves", (
@@ -53,7 +53,9 @@ SIGN_GROUPS: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] = (
         ("sudden_balance", "Sudden trouble walking or loss of balance"),
         ("sudden_headache", "Sudden severe headache"),
         ("bladder_bowel", "New loss of bladder or bowel control"),
-        ("numb_new", "New numbness, tingling or weakness that didn't come on suddenly"),
+        ("saddle_numb", "New numbness around the genitals or anus"),
+        ("numb_new", "New numbness or tingling that didn't come on suddenly"),
+        ("weak_new", "New weakness that didn't come on suddenly"),
     )),
     ("Tendons, joints and legs", (
         ("achilles_pop", "A pop or snap felt at the back of the heel or in the calf"),
@@ -121,12 +123,14 @@ def check_rule(ev: Mapping[str, Any]) -> dict:
     _need(isinstance(r["earlier"], bool), "whether it reads earlier entries")
     _need(isinstance(r["sources"], list) and bool(r["sources"]) and all(
         isinstance(s, dict) and _is_text(s.get("body")) and _is_text(s.get("document")) and _count(s.get("year"))
-        and isinstance(s.get("url"), str) and bool(_URL.fullmatch(s["url"])) for s in r["sources"]), "its sources")
+        and isinstance(s.get("url"), str) and bool(_URL.fullmatch(s["url"]))
+        and isinstance(s.get("mark", ""), str) for s in r["sources"]), "its sources")
     if r["rule_kind"] == FLAG:
         _need(r["signal"] is None and isinstance(r["clauses"], list) and bool(r["clauses"]), "its triggers")
         for c in r["clauses"]:
             _need(isinstance(c, dict) and isinstance(c.get("clause_id"), str) and bool(_KEY.fullmatch(c["clause_id"])), "a trigger's id")
             _need(c.get("on") in ("checkin", "regimen") and _is_text(c.get("message")), "a trigger's entry or message")
+            _need(isinstance(c.get("ours", ""), str), "a trigger's note on its wording")
             _need(_keys(c.get("signs")) and bool(c["signs"]) and _keys(c.get("also")) and _keys(c.get("unless")), "a trigger's boxes")
             _need(_texts(c.get("drugs")) and (c["on"] == "checkin" or bool(c["drugs"])), "a trigger's medicines")
             w = c.get("window")
@@ -135,6 +139,7 @@ def check_rule(ev: Mapping[str, Any]) -> dict:
         s = r["signal"]
         _need(not r["clauses"] and isinstance(s, dict) and _texts(s.get("ingredients")) and bool(s["ingredients"]), "its ingredients")
         _need(_texts(s.get("rxcuis")) and _texts(s.get("loincs")) and _is_text(s.get("effect")), "its codes or effect")
+        _need(isinstance(s.get("ours", ""), str), "its note on its wording")
         _need(s.get("above_mcg") is None or _count(s["above_mcg"]), "its dose")
     return r
 
