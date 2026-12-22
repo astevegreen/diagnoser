@@ -45,7 +45,7 @@ steps ask you to do something yourself; the panel in the corner says what, and m
 "/ranges" = "Owner decisions on reference ranges."
 "/panels" = "Owner decisions on which tests a panel's name stands for."
 "/sources" = "Matching wearable files to a mapping, for the set-up person."
-"/phone" = "The phone Form is mentioned on the Issues step; this queue is for names it doesn't know."
+"/phone" = "The phone Form is mentioned on the Issues step; this queue is for its quick notes and the names it doesn't know."
 "/share-check" = "A check before sharing files, for the set-up person."
 
 # ---------------------------------------------------------------------------------------------------------

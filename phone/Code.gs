@@ -42,6 +42,7 @@ var BODY_SYSTEM_BEFORE = 'Which part of the body is it about?';  // the title un
 // are the desktop Check-in screen's own (src/diagnoser/checkin_form.py; a test keeps them equal).
 var KEYS = {
   'What are you logging?': 'section',
+  'Your quick note': 'note',
   'Issue': 'issue',
   'Other issue (type it)': 'other_issue',
   'How bad is it right now? (0–10)': 'severity',
@@ -80,7 +81,8 @@ var SECTIONS = {
   'Check-in': 'checkin',
   'New issue': 'new_issue',
   'Medication change': 'med_change',
-  'Confirm current list': 'confirm_list'
+  'Confirm current list': 'confirm_list',
+  'Quick note': 'quick_note'  // one line; the page drafts a check-in from it for the owner to confirm
 };
 
 var CHANGES = { 'Start': 'start', 'Dose change': 'dose', 'Stop': 'stop' };
