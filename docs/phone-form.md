@@ -12,7 +12,7 @@ There is one Form per profile (owner, 1 Dec 2026), so each person's Issue and It
 
    | Title | Type | Notes |
    |---|---|---|
-   | What are you logging? | Multiple choice | `Check-in`, `New issue`, `Medication change`, `Confirm current list`; "Go to section based on answer" |
+   | What are you logging? | Multiple choice | `Check-in`, `New issue`, `Medication change`, `Confirm current list`, `Quick note`; "Go to section based on answer" |
    | **Check-in section** | | |
    | Issue | Dropdown | Filled by the script with the active issue titles, ends with `Other (type it)` |
    | Other issue (type it) | Short answer | the issue's title, when it isn't in the list |
@@ -43,6 +43,8 @@ There is one Form per profile (owner, 1 Dec 2026), so each person's Issue and It
    | Stopped because of a side effect | Multiple choice | `Yes`, `No` |
    | **Confirm current list section** | | |
    | Current list | Checkboxes | Filled by the script with the Form's profile's current items. Tick what is still taken; only ticked items are confirmed |
+   | **Quick note section** | | |
+   | Your quick note | Paragraph | required; one line such as "Knee 5/10 after stairs, took ibuprofen" |
 
    The Check-in questions are the desktop Check-in screen's own, in its order (`src/diagnoser/checkin_form.py`). A Form with the older titles (`Severity (0-10)`, `Character`, `Stiffness (minutes)`, `Triggers`, `What helped`, `Notes`) still imports; running `setup` again retitles those questions to the ones above.
 
@@ -67,6 +69,14 @@ When `phone/Code.gs` changes in the repo, replace the script's code with it and 
 
 **Body systems (Dec 2026):** replace the script's code, then in each Form's **New issue** section add **What is it about?** (Multiple choice; put any one placeholder choice in, the hourly `refreshChoices` replaces it) and **Where exactly?** (Short answer) after **Issue**. Run `setup` once, so the stiffness question's help says 0 is the answer for an issue that isn't a joint or muscle one. The history questions themselves are answered on the desktop Issues page, not on the phone. An issue reported without a body system checks in with the joint-and-tendon suggestions until one is picked on the Issues page.
 
+**Quick note (Dec 2026):** a one-line choice. The page reads the line by plain rules on the PC, and it waits on **Phone queue** until you confirm it. Do these in order, or a note sent in between is refused:
+1. Update Diagnoser on every machine that imports.
+2. Replace the script's code and save it. `setup` need not run again.
+3. In each Form, add a section named **Quick note** at the end, holding one question, **Your quick note** (Paragraph, required).
+4. In each Form, add the choice `Quick note` to **What are you logging?** and point it at that section. Set the section before it to **Submit form**, so the other choices don't run on into it.
+
+A Form without the question keeps working as it is.
+
 ### Moving from the single Form
 
 If you deployed the earlier single Form: make it the first profile's Form, delete its `Profile` question, rename `Stiffness` to `Stiffness (minutes)` and `Current list (<profile>)` to `Current list` (delete the other profiles' list questions), copy it for each other profile, then do step 2 again with `FORMS`. Run `uv run diagnoser import` before switching, so no response from the old Form waits in the inbox.
@@ -77,6 +87,6 @@ In `private/profiles.toml` (owner only), each profile lists its verified `emails
 
 ## 4. Check it
 
-Submit one check-in from each phone, each on its own Form, wait for Drive to sync, then run `uv run diagnoser import`. It reports the responses imported, queued (an item it couldn't match, or a change that doesn't fit the medication log; the Phone queue page resolves these), already imported and quarantined. The JSON moves to `imports/phone/<yyyy-mm>/`.
+Submit one check-in from each phone, each on its own Form, wait for Drive to sync, then run `uv run diagnoser import`. It reports the responses imported, queued (an item it couldn't match, or a change that doesn't fit the medication log; the Phone queue page resolves these), quick notes waiting on the same page, already imported and quarantined. The JSON moves to `imports/phone/<yyyy-mm>/`.
 
 If a trigger ever fails, download the response Sheet as CSV as the fallback and tell Claude; nothing is lost while the Form keeps the responses.

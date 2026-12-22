@@ -617,11 +617,12 @@ A live SQLite file in a synced folder risks torn writes and conflict copies. So 
 - **`serve --fixtures`** is the demo.
 
 #### 6.1 Logging from the phone (Decision 5; owner 8a, 2a)
-- **A Google Form pinned to the home screen** on each phone (Android and iOS), one Form per profile (owner, 1 Dec 2026), so each person's dropdowns list only their own titles. It works in any browser too. It has four sections:
+- **A Google Form pinned to the home screen** on each phone (Android and iOS), one Form per profile (owner, 1 Dec 2026), so each person's dropdowns list only their own titles. It works in any browser too. It has five sections:
   - check-in: issue, severity, character, stiffness (required, in minutes; owner, 1 Dec 2026; 0 for an issue that isn't a joint or muscle one), triggers, what helped, notes. The character and trigger choices follow the body systems of the profile's active issues;
   - medication change: start, stop or dose change, with item, dose, frequency, date and reason;
   - new issue, with which part of the body it is about and where exactly;
-  - confirm current list.
+  - confirm current list;
+  - quick note: one line, read by plain rules on the PC into a draft check-in that waits on the Phone queue until the owner confirms it.
 
   The history questions and clarifying questions are answered on the page only.
 - **Dropdowns** for issue and item, plus "Other (type it)"; the Form a response came from names its profile.

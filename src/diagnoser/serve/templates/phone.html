@@ -3,7 +3,7 @@
 {% block body %}
 <header class="page-head">
   <h1>Phone queue</h1>
-  <p class="page-lede">Names entered on the phone that the log doesn't know yet. Match each one once, and later entries with that name go straight on the log.</p>
+  <p class="page-lede">Quick notes to confirm, and names entered on the phone that the log doesn't know yet. Nothing here is on the log until you say so.</p>
   {% if mode == "fixtures" %}
   <p class="banner fixtures">Synthetic fixtures: every name and number on this page is invented. No real data is open.</p>
   {% endif %}
@@ -14,6 +14,59 @@
 {% if not profile %}
 <section><p class="banner warn">No profile yet. Add one to <code>private/profiles.toml</code>, then reload this page.</p></section>
 {% else %}
+<section id="notes">
+  <h2>Quick notes{% if notes %}: {{ notes | length }} waiting{% endif %}</h2>
+  {% if notes %}
+  <p class="muted">Each note was read by plain rules on this PC, and a field the rules weren't sure of is left empty. Check it, change anything, then log it as a check-in. Until then a note isn't on any issue and no red-flag rule has seen it. A medicine named here never changes the medication list.</p>
+  {% for n in notes %}
+  {% set t = typed if typed is defined and typed and typed.action == "note_confirm" and typed.note == n.id else none %}
+  {% set issue = t.issue_id if t else n.draft.issue_id %}
+  <div class="maprow">
+    <p><strong>{{ n.text }}</strong> <span class="muted">sent {{ n.day }}</span></p>
+    {% if note_issues %}
+    <form method="post" action="/phone/{{ profile }}">
+      <input type="hidden" name="action" value="note_confirm"><input type="hidden" name="note" value="{{ n.id }}">
+      <div class="form-group">
+        <label for="{{ n.id }}-issue">Issue</label>
+        <select id="{{ n.id }}-issue" name="issue_id" required><option value="">pick the issue</option>{% for i in note_issues %}<option value="{{ i.issue_id }}"{% if i.issue_id == issue %} selected{% endif %}>{{ i.title }}{% if i.status != "active" %} (closed){% endif %}</option>{% endfor %}</select>
+      </div>
+      <div class="form-group">
+        <label for="{{ n.id }}-severity">{{ q.severity.label }}</label>
+        <input id="{{ n.id }}-severity" type="number" name="severity" min="{{ severity[0] }}" max="{{ severity[1] }}" step="1" value="{{ t.severity if t else (n.draft.severity if n.draft.severity is not none else '') }}">
+      </div>
+      <div class="form-group">
+        <label for="{{ n.id }}-triggers">{{ q.triggers.label }}</label>
+        <input id="{{ n.id }}-triggers" name="triggers" size="28" value="{{ t.triggers if t else (n.draft.triggers or '') }}">
+      </div>
+      <div class="form-group">
+        <label for="{{ n.id }}-treatment">{{ q.treatment.label }}</label>
+        <input id="{{ n.id }}-treatment" name="treatment" size="28" value="{{ t.treatment if t else (n.draft.treatment or '') }}">
+      </div>
+      <div class="form-group">
+        <label for="{{ n.id }}-notes">{{ q.notes.label }}</label>
+        <textarea id="{{ n.id }}-notes" name="notes" rows="2" aria-describedby="{{ n.id }}-notes-hint">{{ t.notes if t else n.text }}</textarea>
+        <span class="muted hint" id="{{ n.id }}-notes-hint">The whole note as written.{% if n.too_long %} It is longer than a check-in's notes can be (1000 characters), so shorten it first.{% endif %}</span>
+      </div>
+      <div class="form-group">
+        <label for="{{ n.id }}-date">Day</label>
+        <input id="{{ n.id }}-date" type="date" name="checkin_date" value="{{ t.checkin_date if t else n.day }}">
+      </div>
+      <button type="submit">Log this check-in</button>
+    </form>
+    {% else %}
+    <p class="muted">This profile has no issue yet. Add one on the <a href="/issues?profile={{ profile }}">Issues page</a>, then come back to log this note.</p>
+    {% endif %}
+    <form method="post" action="/phone/{{ profile }}">
+      <input type="hidden" name="action" value="note_dismiss"><input type="hidden" name="note" value="{{ n.id }}">
+      <button type="submit" class="secondary">Dismiss for good</button>
+    </form>
+  </div>
+  {% endfor %}
+  {% else %}
+  <p class="banner ok">No quick note is waiting for this profile.</p>
+  {% endif %}
+</section>
+
 <section id="waiting">
   <h2>Names from the phone that are waiting</h2>
   {% if waiting %}
@@ -50,7 +103,7 @@
   </div>
   {% endfor %}
   {% else %}
-  <p class="banner ok">Nothing from the phone is waiting for this profile.</p>
+  <p class="banner ok">No name from the phone is waiting for this profile.</p>
   {% endif %}
 </section>
 

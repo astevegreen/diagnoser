@@ -10,7 +10,7 @@ as `inbox/phone/<response_id>.json`:
 `local_date` is the day in the script's time zone: what a date left empty means.
 A response from an older script has none, and takes the UTC day.
 
-`section` is one of the Form's four sections, and each becomes events under
+`section` is one of the Form's five sections, and each becomes events under
 `events/<profile>/`, timed at `submitted_at`, carrying `via: "phone"` and the
 `response_id`:
 
@@ -33,7 +33,11 @@ A response from an older script has none, and takes the UTC day.
   names the responder ticked. That becomes one `regimen_list_confirmed` event
   whose `items` are exactly those, so only what was shown and ticked is
   confirmed. If a ticked name no longer matches the log, nothing is confirmed:
-  it is queued instead.
+  it is queued instead;
+- `quick_note`: one `phone_note` event holding the typed line (`answers.note`), scrubbed.
+  It is no check-in: the Phone queue page shows it as a draft (`quick_note.py` reads
+  it), and only the owner's confirmation there logs one. A Form without the question
+  never sends it.
 
 Who may log for whom (owner, 2a): each profile in `private/profiles.toml` lists
 its verified `emails` and the profiles it `can_log_for`. A response whose email
@@ -118,9 +122,10 @@ from diagnoser.scrub import Scrubber
 
 VERSION = 1
 ALIASES = ("mappings", "aliases.json")
-SECTIONS = ("checkin", "new_issue", "med_change", "confirm_list")
+SECTIONS = ("checkin", "new_issue", "med_change", "confirm_list", "quick_note")
+NOTE = "phone_note"  # a quick note waiting on the Phone queue page
 CHANGES = {"start": "regimen_period_started", "dose": "regimen_dose_changed", "stop": "regimen_stopped"}
-PHONE_KINDS = ("checkin_logged", "issue_reported", "phone_unmatched", *CHANGES.values(), "regimen_list_confirmed")
+PHONE_KINDS = ("checkin_logged", "issue_reported", "phone_unmatched", NOTE, *CHANGES.values(), "regimen_list_confirmed")
 OTHER = "other (type it)"
 EMPTY_LIST = "(nothing on the list)"
 QUARANTINE = "quarantine"
@@ -140,6 +145,7 @@ class PhoneReport:
     imported: int = 0
     already: int = 0
     queued: int = 0
+    notes: int = 0  # quick notes waiting for the owner on the Phone queue page
     quarantined: int = 0
     left: int = 0
     events: int = 0
@@ -378,6 +384,8 @@ def to_events(resp: dict, items: _Items, scrub: Scrubber, hold: bool = False) ->
             fields["issue"] = _text(a, "other_issue")
         return [events.new("checkin_logged", ts, **base, local_date=day, severity=_number(a, "severity", (0, 10)),
                            stiffness=_minutes(a, "stiffness"), **fields)]
+    if section == "quick_note":
+        return [events.new(NOTE, ts, **base, local_date=day, note=_text(a, "note", True))]
     if section == "new_issue":
         return [events.new("issue_reported", ts, **base, issue=_text(a, "issue", True), onset=_text(a, "onset"), notes=_text(a, "notes"),
                            body_site=_text(a, "body_site"), body_system=history_form.key_of_label(a.get("body_system")))]
@@ -544,6 +552,9 @@ def run_import(root: Path, machine: str) -> PhoneReport:
         if any(ev["kind"] == "phone_unmatched" for ev in evs):
             rep.queued += 1
             rep.problems.append(f"{rid}: an item matched no log entry or alias, or the entry doesn't fit the log; queued")
+        if any(ev["kind"] == NOTE for ev in evs):
+            rep.notes += 1
+            rep.problems.append(f"{rid}: a quick note, waiting on the Phone queue page")
         rep.imported += 1
         seen.add(rid)
         _put(rep, path, root / "imports" / "phone" / month, rid, rid)
@@ -599,6 +610,8 @@ def summary(rep: PhoneReport) -> str:
         f"Imported {rep.imported} phone response(s) as {rep.events} event(s); {rep.queued} with an unmatched item "
         f"queued, {rep.already} already imported, {rep.quarantined} quarantined, {rep.left} not readable yet."
     )
+    if rep.notes:
+        line += f" {rep.notes} quick note(s) wait on the Phone queue page; none is on the log until you confirm it there."
     if rep.folded:
         line += f" Removed {rep.folded} identical copy(ies) Google Drive had made in the archive."
     if rep.copies_differ:
