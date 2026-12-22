@@ -66,6 +66,7 @@ from diagnoser.errors import GateRefused, UserError, log_exception
 from diagnoser.layout import DOC_ID, PROFILE, check_layout
 from diagnoser.place import place
 from diagnoser.serve import tour as _tour
+from diagnoser.serve import upkeep
 
 COOKIE = "diagnoser_session"
 PROFILE_COOKIE = "diagnoser_profile"
@@ -93,6 +94,11 @@ NAV_GROUPS = (
     ("Records", (("/review", "Review"), ("/spot-check", "Spot-check"), ("/duplicates", "Duplicates"), ("/inventory", "Inventory"))),
     ("Settings", (("/setup", "Setup"), ("/mappings", "LOINC map"), ("/ranges", "Set ranges"), ("/panels", "Panel names"), ("/sources", "Source map"), ("/phone", "Phone queue"), ("/share-check", "Share check"))),
 )
+# The groups the sidebar links one by one. The pages of every other group are listed on Records & setup
+# (upkeep.py), so a new upkeep page is one more link above.
+SIDEBAR_GROUPS = ("Home", "Health")
+# Health pages the sidebar shows only for a person who has that data; their addresses always work.
+DATA_PAGES = ("/garmin", "/genome")
 
 HERE = Path(__file__).parent
 _env = Environment(loader=FileSystemLoader(HERE / "templates"), autoescape=select_autoescape(["html"]))
@@ -224,6 +230,9 @@ class ServeState:
     launch_tour: Callable[[], None] | None = None  # the real page's Take the tour: starts the demo window
     setup_notice: tuple[str, str] | None = None
     rebuild_notice: tuple[str, str] | None = None
+    # What waits on the upkeep pages, kept for the sidebar (upkeep.py): (key, when, statuses).
+    upkeep_reading: tuple | None = None
+    upkeep_generation: int = 0
     last_activity: float = 0.0
     tasks: dict[str, TaskState] = field(default_factory=dict)
     _lock: threading.Lock = field(default_factory=threading.Lock)
@@ -438,6 +447,32 @@ def _safe_switch_target(raw_next: str, profile: str) -> str:
     return path
 
 
+def _pages_without_data(cache_db: Path, profile: str) -> set[str]:
+    """The Garmin and Genome pages the sidebar leaves out: those the database holds nothing for, for this person.
+    A database that can't be read hides neither, since it may hold the data."""
+    from diagnoser import genome_reports
+
+    tables = {
+        "/garmin": ("garmin_weekly", "v_biometrics_daily_unified"),
+        "/genome": ("pgx_phenotypes", "pgx_drug_links", *(r.table for r in genome_reports.REPORTS)),
+    }
+    try:
+        if not cache_db.exists():
+            return set(DATA_PAGES)
+        conn = sqlite3.connect(f"file:{cache_db.as_posix()}?mode=ro", uri=True)
+        try:
+            held = {name for (name,) in conn.execute("SELECT name FROM sqlite_master WHERE type IN ('table', 'view')")}
+            return {
+                page for page, names in tables.items()
+                if not any(conn.execute(f"SELECT 1 FROM {t} JOIN profiles p USING (profile_id) WHERE p.token = ? LIMIT 1",
+                                        (profile,)).fetchone() for t in names if t in held)
+            }
+        finally:
+            conn.close()
+    except (sqlite3.Error, OSError):
+        return set()
+
+
 def build_nav_context(
     state: ServeState,
     request: Request | None,
@@ -474,24 +509,40 @@ def build_nav_context(
     else:
         current_path = nav_path
 
+    hidden = _pages_without_data(state.ctx.cache_db, active_obj["token"] if active_obj else "")
     nav_groups = []
     for group_label, items in NAV_GROUPS:
+        if group_label not in SIDEBAR_GROUPS:
+            continue
         group_items = []
         for path, label in items:
+            if path in hidden:
+                continue
             href = f"{path}?profile={active_obj['token']}" if (path in PROFILE_SCOPED_PATHS and active_obj is not None) else path
             group_items.append({
                 "label": label,
                 "href": href,
                 "path": path,
-                "active": _nav_item_active(req_path, path),
+                "current": "page" if _nav_item_active(req_path, path) else "",
             })
         nav_groups.append({"label": group_label, "items": group_items})
+
+    # One link for every upkeep page: current on the list itself ("page") and on any page it lists ("true").
+    on_upkeep_page = any(_nav_item_active(req_path, path) for path, _ in upkeep.listed())
+    nav_groups.append({"label": "", "items": [{
+        "label": upkeep.LABEL,
+        "href": upkeep.PATH,
+        "path": upkeep.PATH,
+        "current": "page" if _nav_item_active(req_path, upkeep.PATH) else "true" if on_upkeep_page else "",
+        **upkeep.summary(upkeep.reading(state, cfg)),
+    }]})
 
     return {
         "current_path": current_path,
         "profiles_meta": profiles_meta,
         "active_profile": active_obj,
         "nav_groups": nav_groups,
+        "upkeep_back": on_upkeep_page,
         "theme": _theme(request),
         "version_notice": _version_notice(state),
         "skipped": skipped.notices(state.ctx.cache_db),
@@ -668,6 +719,8 @@ def create_app(state: ServeState) -> FastAPI:
             state.touch()
         pending = await _tour.before(state, request)  # the demo's tour: a step this request ends
         response = await call_next(request)
+        if request.method not in ("GET", "HEAD"):
+            upkeep.forget(state)  # a form may have changed what waits
         _tour.after(state, pending, response)
         if open_path and response.status_code < 400:
             state.touch()
@@ -1844,6 +1897,7 @@ def create_app(state: ServeState) -> FastAPI:
     app.include_router(_tour.router(state))
     app.include_router(ranges.router(state))
     app.include_router(panels.router(state))
+    app.include_router(upkeep.router(state))
 
     @app.get("/static/plotly-{digest}.min.js")
     async def plotly_js(digest: str):

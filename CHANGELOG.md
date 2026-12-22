@@ -4,6 +4,7 @@ All notable changes to Diagnoser are listed here, in the style of [Keep a Change
 
 ## [Unreleased]
 
+- A simpler sidebar: Home, the health pages and one **Records & setup** link, which counts the upkeep pages that need you and lists them all with what each is for. Garmin and Genome show only for a person with that data. No page is removed and every address still works.
 - The LOINC map can hold a code for a test name with one specimen, so blood and urine results of one name get their own codes. The page lists a name's specimens apart, says when one code would cover several, and says when the map has changed since the last database update. Existing entries work as before. Update every machine before saving a code for a specimen: an older version refuses that map file.
 - The brief can judge labs against your set ranges, in the owner's words ("within set range", "above set range", "below set range", "can't tell from this result"); agents reading it get only the verdicts that date no pregnancy or menopause period. Its History line now ends with a "Not sure:" group.
 - Set ranges: eGFR by the older MDRD equation keeps the lab's printed range, a fasting glucose test is judged without a fasting mark, "Keep the lab's printed range" is one form per test, and a changed birth date or sex reads as out of date until the next Update database.

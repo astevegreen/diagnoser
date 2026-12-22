@@ -155,12 +155,19 @@ One style each, by class, so templates only choose:
   (avatar, name, token, switch buttons), the grouped nav and the appearance control; content to the right.
 - **Narrower**: a slim top bar (brand, profile, Menu button). Menu opens the same `<nav>` as a native
   popover panel (no script: `popovertarget`), in two columns from 600px. One nav tree at every width.
-- **Groups, by what the owner came to do**:
+- **The sidebar holds what the owner reads; the upkeep is one link away**:
   - Home: Home
-  - Health (your health): Issues, Medications, Trends, Briefs, Possibilities, Garmin, Genome
-  - Records (the paperwork pipeline): Review, Spot-check, Duplicates, Inventory
-  - Settings: Setup, LOINC map, Set ranges, Panel names, Source map, Phone queue, Share check
+  - Health (your health): Issues, Medications, Trends, Briefs, Possibilities, Garmin, Genome. Garmin and Genome
+    show only for a person the database holds that data for (both when it can't be read); their addresses always work.
+  - **Records & setup** (`/records`): one link, with the number of listed pages that need something (`.nav-count`)
+    and "couldn't check" (`.nav-unchecked`) when a read failed. Never a mode or a setting: everyone sees the same.
+- **Records & setup** (`.upkeep-list`) lists every other `NAV_GROUPS` page (Review, Spot-check, Duplicates,
+  Inventory, Setup, LOINC map, Set ranges, Panel names, Source map, Phone queue, Share check), in three groups:
+  New paperwork, Matching and decisions, Set-up and sharing. Each row has one plain line on what the page is for
+  and whether it needs anything now; in a group, what needs something comes first. A failed read says "couldn't
+  check", never "nothing waiting". Each listed page has `.upkeep-back`, a link back to the list, above its title.
 - The current page: the profile's tint, a 3px bar in the profile colour and `aria-current="page"` (not colour alone).
+  On an upkeep page the same marks sit on Records & setup, with `aria-current="true"`.
 - The profile switcher in the shell is the only one; pages no longer repeat a "Profile: pa pb" line.
 - The demo-data notice stays on each page as a quiet dashed strip with a "Demo" tag; real banners keep their meaning.
 
@@ -188,5 +195,7 @@ tokens (`_HEAD_LIGHT`, `_HEAD_DARK`).
   `tests/test_visual_design.py`'s contrast list; never a hex value in a template.
 - Put the summary first and the forms behind `<details>`; show an `.empty-state` when there is nothing yet.
 - Status comes from the server as `ok` / `warn` / `info` / `fail`; the stylesheet decides how it looks.
-- A new sidebar page goes in the guided tour or in its `[skip]` list (`docs/tour.md`); an element a tour step points at
+- A new upkeep page is one more link in a `NAV_GROUPS` group outside `SIDEBAR_GROUPS`, with its line (and, if
+  things can wait there, its check) in `PAGES` in `serve/upkeep.py`.
+- A new sidebar or upkeep page goes in the guided tour or in its `[skip]` list (`docs/tour.md`); an element a tour step points at
   keeps its `{{ tour("name") }}` marker through a redesign.

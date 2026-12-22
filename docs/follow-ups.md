@@ -434,7 +434,7 @@ The owner put these seven on the build list on 21 Dec 2026, from a brainstorm of
   - **The request:** a "Draft a request" button fills in a short letter or portal message: what is asked for, the date or range, and where. The owner reads, edits and sends it; the app never sends anything. It is made on the page only, because it holds a name, a birth date and a facility, which agents never see.
   - **Default:** plain matching on what the records say, no AI call, and worded as "mentioned, not found here", never as a claim that something was missed in care.
   - **Depends on** records being read into rows: a document saved as a local note has only its text, so the first version can search note text but finds less.
-- [ ] **A simpler everyday view.**
+- [x] **A simpler everyday view.** Done 21 Dec 2026 (`feat/simpler-sidebar`): the sidebar is Home, Health and **Records & setup** (`/records`, `serve/upkeep.py`).
   - **Today:** the sidebar has 18 links, and 10 of them are upkeep: Review, Spot-check, Duplicates, Inventory, Setup, LOINC map, Set ranges, Source map, Phone queue and Share check (`NAV_GROUPS` in `serve/app.py`).
   - **Build:** the sidebar shows Home and the seven Health pages, then one "Records & setup" link, with a count when something there waits. That link opens a page listing the ten upkeep pages, each with one line on what it is for and whether it needs anything now. No page is removed, and every address keeps working.
   - **Default:** the same view for everyone, with no mode to switch. Garmin and Genome stay in the sidebar only for a person who has that data.

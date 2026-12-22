@@ -187,7 +187,7 @@ def test_every_sidebar_page_is_in_the_tour_or_skipped_with_a_reason():
     walk = tour.load()
     visited = {s.page for s in walk.steps} | {s.target[len("nav:"):] for s in walk.steps if s.target.startswith("nav:")}
     missing = [p for p in NAV_PATHS if p not in visited and p not in walk.skip]
-    assert not missing, f"sidebar pages in neither the tour nor its [skip] list (tour_steps.toml): {missing}"
+    assert not missing, f"sidebar or Records & setup pages in neither the tour nor its [skip] list (tour_steps.toml): {missing}"
     stale = [p for p in walk.skip if p not in NAV_PATHS]
     assert not stale, f"[skip] lists pages that aren't in the sidebar any more: {stale}"
     both = [p for p in walk.skip if p in visited]

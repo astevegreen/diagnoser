@@ -203,6 +203,20 @@ button.profile-btn.active { display: none; }
 .nav-links a.nav-active::before {
   content: ""; position: absolute; inset-inline-start: 0; inset-block: 7px; inline-size: 3px; border-radius: 0 3px 3px 0; background: var(--profile-accent);
 }
+.nav-count, .nav-unchecked { border-radius: var(--radius-pill); background: var(--warn-bg); color: var(--warn-fg); font-size: var(--text-xs); line-height: 1.5; font-variant-numeric: tabular-nums; }
+.nav-count { margin-inline-start: auto; padding: 0 7px; }
+.nav-unchecked { margin-inline-start: auto; padding: 0 7px; background: var(--info-bg); color: var(--info-fg); font-weight: 500; white-space: nowrap; }
+.nav-count + .nav-unchecked { margin-inline-start: var(--space-1); }
+
+/* Records & setup: the upkeep pages, and the way back to the list from each. */
+.upkeep-list { list-style: none; margin: var(--space-3) 0 0; padding: 0; border-top: 1px solid var(--line); }
+.upkeep-list > li { margin: 0; padding: var(--space-3) 0; border-bottom: 1px solid var(--line); }
+.upkeep-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: var(--space-1) var(--space-3); }
+.upkeep-head a { font-weight: 600; }
+.upkeep-head .badge { white-space: normal; }
+.upkeep-idle, .upkeep-list p { color: var(--ink-2); font-size: var(--text-sm); }
+.upkeep-list p { margin: var(--space-1) 0 0; }
+.upkeep-back { margin: 0 0 var(--space-2); font-size: var(--text-sm); }
 
 /* Appearance: Auto, Light, Dark. */
 .theme-form { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); margin: 0; }
@@ -824,6 +838,7 @@ details:not([open]):has([data-tour-active]) > summary { outline: 2px solid var(-
 /* ---- 18. Forced colours: keep the markers colour alone would carry ----------------------- */
 @media (forced-colors: active) {
   .nav-links a.nav-active { outline: 2px solid CanvasText; }
+  .nav-count, .nav-unchecked { border: 1px solid CanvasText; }
   .badge, .banner { border: 1px solid CanvasText; }
   .dash-card::before { background: CanvasText; }
 }
