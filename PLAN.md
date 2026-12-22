@@ -586,7 +586,8 @@ A live SQLite file in a synced folder risks torn writes and conflict copies. So 
 **M5: follow-up scanner (c).**
 - Follow-ups from M1 are matched against later documents.
 - The owner closes or dismisses each one.
-- The brief gets an "open loops" list.
+- The brief gets an "open loops" list, with the later report that may answer each one.
+- **Panel names** (owner, 21 Dec 2026). A panel's name in a follow-up ("lipid panel") counts only through a panel the owner accepted on `/panels`, from the repo's sourced drafts (`panel_drafts.DRAFTS`). A decision is one event for the whole house (`panel_accepted`, `panel_withdrawn`, `panel_declined`; `panels.py`), replayed from the cache's events with no table of its own; no CLI command writes one. A match says how much of the panel the report holds ("1 of 4 tests"), by code and, without one, by printed name.
 
 **M6: the share kit (Decision 3, owner 3c).**
 - **A setup guide for Windows:**

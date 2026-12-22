@@ -54,6 +54,7 @@ def test_grouped_nav_renders_on_all_primary_routes_with_strict_csp(fx):
         ("/setup", "Setup"),
         ("/mappings", "LOINC map"),
         ("/ranges", "Set ranges"),
+        ("/panels", "Panel names"),
         ("/sources", "Source map"),
         ("/phone", "Phone queue"),
         ("/share-check", "Share check"),
@@ -312,6 +313,7 @@ def test_post_only_routes_canonicalize_current_path_and_switch_targets(fx):
         ("/spot-check/pa/0123456789abcdef", "/spot-check"),
         ("/ranges/accept", "/ranges"),
         ("/ranges/fasting", "/ranges"),
+        ("/panels/accept", "/panels"),
         ("/setup/identities", "/setup"),
         ("/setup/profiles", "/setup"),
         ("/setup/gemini-key", "/setup"),
@@ -373,8 +375,8 @@ def test_nav_puts_health_before_records(fx):
     assert [g["label"] for g in nav["nav_groups"]] == ["Home", "Health", "Records", "Settings"]
     labels = {g["label"]: [i["label"] for i in g["items"]] for g in nav["nav_groups"]}
     assert labels["Health"][:3] == ["Issues", "Medications", "Trends"]
-    assert sum(len(v) for v in labels.values()) == 18  # every page is still in the nav
-    assert labels["Settings"] == ["Setup", "LOINC map", "Set ranges", "Source map", "Phone queue", "Share check"]
+    assert sum(len(v) for v in labels.values()) == 19  # every page is still in the nav
+    assert labels["Settings"] == ["Setup", "LOINC map", "Set ranges", "Panel names", "Source map", "Phone queue", "Share check"]
 
 
 def test_sources_and_mappings_link_to_each_other_and_inventory_shows_no_milestone_codes(fx):

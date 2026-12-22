@@ -12,7 +12,8 @@ The page also reads the event files, so a follow-up leaves the open list as
 soon as it is closed, before the next `rebuild`.
 
 The scanner (PLAN §6 M5) matches each open follow-up against the profile's
-later documents and suggests the ones that may answer it (`suggest`), and lists
+later documents and suggests the ones that may answer it (`suggest`), reading a
+panel's name ("lipid panel") through the panels the owner accepted (`panels.py`), and lists
 the open loops with their due status for the page and the brief (`open_loops`).
 It only suggests: nothing closes until the owner closes or dismisses on the page.
 """
@@ -27,7 +28,7 @@ from datetime import date
 from functools import lru_cache
 from pathlib import Path
 
-from diagnoser import events, rowkey
+from diagnoser import events, panels, rowkey
 from diagnoser.errors import UserError
 from diagnoser.layout import DOC_ID
 from diagnoser.scrub import Scrubber
@@ -141,9 +142,6 @@ def close(root: Path, conn: sqlite3.Connection, profile: str, form: dict[str, st
 
 # ---- the scanner (PLAN §6 M5) ---------------------------------------------------------
 
-# A term a follow-up may use for a group of tests (say, a panel) -> the LOINC codes it stands for.
-# Which tests a term covers is the owner's table (medical); empty, so only names and codes match.
-TERMS: dict[str, frozenset[str]] = {}
 MAX_SUGGESTIONS = 3
 DUE_SOON_DAYS = 30
 DUE_STATUSES = ("overdue", "due_soon", "upcoming", "no_date")
@@ -153,8 +151,7 @@ _PARTIAL_DATE = re.compile(r"\d{4}(?:-\d{2}(?:-\d{2})?)?")
 
 @lru_cache(maxsize=4096)
 def _words(text: str | None) -> str:
-    """Casefolded words joined by single spaces and padded with one, so a phrase matches only whole words."""
-    return f" {' '.join(re.sub(r'[^0-9a-z]+', ' ', (text or '').casefold()).split())} "
+    return panels.words(text)
 
 
 def _named(words: str, phrase: str | None, shortest: int = 2) -> bool:
@@ -194,10 +191,10 @@ def _day(value: str | None) -> date | None:
 
 
 def _profile_records(conn: sqlite3.Connection, profile: str) -> tuple[list[tuple], list[tuple]]:
-    """The profile's lab results (doc_id, loinc, printed name) and imaging studies (doc_id, modality, region)."""
+    """The profile's lab results (doc_id, loinc, printed name, specimen) and imaging studies (doc_id, modality, region)."""
     labs = conn.execute(
         """
-        SELECT r.doc_id, r.loinc, r.analyte_raw FROM lab_results r JOIN documents d USING (doc_id) JOIN profiles p USING (profile_id)
+        SELECT r.doc_id, r.loinc, r.analyte_raw, r.specimen FROM lab_results r JOIN documents d USING (doc_id) JOIN profiles p USING (profile_id)
         WHERE p.token = ? ORDER BY r.doc_id, r.id
         """,
         (profile,),
@@ -213,7 +210,7 @@ def _profile_records(conn: sqlite3.Connection, profile: str) -> tuple[list[tuple
 
 
 def suggest(conn: sqlite3.Connection, profile: str, doc_id: str, text: str, due_by: str | None = None,
-            records: tuple[list[tuple], list[tuple]] | None = None) -> list[dict]:
+            records: tuple[list[tuple], list[tuple]] | None = None, accepted: list[dict] | None = None) -> list[dict]:
     """The later documents that may answer a follow-up, best first, at most `MAX_SUGGESTIONS`.
 
     Candidates are `later_documents`: the same profile's documents dated after the
@@ -224,20 +221,26 @@ def suggest(conn: sqlite3.Connection, profile: str, doc_id: str, text: str, due_
     - **a test:** a lab result in it whose LOINC code the follow-up names. The follow-up
       names a code by writing it, by writing the printed name of any of the profile's
       results that carry that code (so "repeat TSH" names TSH's code, and a later
-      result printed under another name with that code still matches), or by a term
-      in `TERMS`. A result with no code matches by its printed name alone. A printed name
+      result printed under another name with that code still matches). A result with no code matches by its printed name alone. A printed name
       under `MIN_TEST_NAME` characters never matches (it is often an ordinary word).
+    - **a panel:** a test of an accepted panel (`panels.py`; `accepted`, or those the cache
+      holds) that the follow-up names, by code or, with no code, by printed name.
     - **an imaging study:** one whose modality or region the follow-up names. "US" and "MR"
       count as a modality only in capitals (`CAPITALS_ONLY`).
 
     The score is the number of distinct things matched: each LOINC code, each
-    uncoded test name, and for each imaging study one for its modality and one for
+    uncoded test name, each test of a named panel (once, whatever codes it came under), and for each imaging study one for its modality and one for
     its region. Ranking: higher score first; then, with a due date, the document
     nearest it in days either side; without one, the earliest; then date and doc_id.
 
     Each suggestion is pure data: doc_id, date, type, the matched codes (`loinc`),
-    the counts of matched results (`labs`) and studies (`imaging`), the `score`, and
+    the counts of matched results (`labs`) and studies (`imaging`), how much of each named
+    panel it holds (`panels`, from `panels.count`), those counts in words (`holds`), the `score`, and
     `days_from_due` (negative when before the due date; None without one).
+
+    When a named panel finds no such evidence, the later documents with results that have
+    no code and no name it knows are given instead, with a `score` of 0: they may hold the
+    panel, and nothing can tell until their results have codes.
     """
     later = later_documents(conn, profile, doc_id)
     if not later:
@@ -245,35 +248,47 @@ def suggest(conn: sqlite3.Connection, profile: str, doc_id: str, text: str, due_
     labs, imaging = records if records is not None else _profile_records(conn, profile)
     words = _words(text)
     codes = set(_LOINC_IN_TEXT.findall(text or ""))
-    codes |= {code for _doc, code, name in labs if code and _named(words, name, MIN_TEST_NAME)}
-    codes |= {code for term, cs in TERMS.items() if _named(words, term) for code in cs}
+    codes |= {code for _doc, code, name, _specimen in labs if code and _named(words, name, MIN_TEST_NAME)}
+    asked = panels.named(text, panels.from_cache(conn) if accepted is None else accepted)
     due = _day(due_by)
     labs_in, imaging_in = defaultdict(list), defaultdict(list)
-    for doc, code, name in labs:
-        if (code in codes) if code else _named(words, name, MIN_TEST_NAME):
-            labs_in[doc].append((code, name))
+    for doc, code, name, specimen in labs:
+        labs_in[doc].append((code, name, specimen))
     for doc, modality, region in imaging:
         imaging_in[doc].append((modality, region))
-    out = []
+    out, unread = [], []
     for d in later:
-        matched, uncoded, lab_rows, studies, score = set(), set(), 0, 0, 0
-        for code, name in labs_in[d["doc_id"]]:
+        things, matched, lab_rows, alone, studies, score = set(), set(), 0, 0, 0, 0
+        for code, name, specimen in labs_in[d["doc_id"]]:
+            tests = [t["key"] for p in asked if (t := panels.test_of(p, code, name, specimen)) is not None]
+            if tests:
+                things.add(("test", tests[0]))  # one test has one key in every panel
+            elif (code in codes) if code else _named(words, name, MIN_TEST_NAME):
+                things.add(("code", code) if code else ("name", _words(name)))
+                alone += 1
+            else:
+                continue
+            lab_rows += 1
             if code:
                 matched.add(code)
-            else:
-                uncoded.add(_words(name))
-            lab_rows += 1
         for modality, region in imaging_in[d["doc_id"]]:
             hits = int(_names_modality(text, words, modality)) + int(_named(words, region))
             if hits:
                 studies += 1
                 score += hits
-        score += len(matched) + len(uncoded)
-        if not score:
+        score += len(things)
+        counts = [c for c in (panels.count(p, labs_in[d["doc_id"]]) for p in asked) if c["held"] or c["conditional"] or c["not_coded"]]
+        if not score and not counts:
             continue
         when = _day(d["doc_date"])
         days = (when - due).days if due and when else None
-        out.append(d | {"loinc": sorted(matched), "labs": lab_rows, "imaging": studies, "score": score, "days_from_due": days})
+        holds = [f"{alone} result{'s' if alone != 1 else ''}"] if alone else []
+        holds += [panels.count_text(c) for c in counts]
+        holds += [f"{studies} imaging stud{'ies' if studies != 1 else 'y'}"] if studies else []
+        (out if score else unread).append(d | {
+            "loinc": sorted(matched), "labs": lab_rows, "imaging": studies, "panels": counts, "holds": ", ".join(holds), "score": score,
+            "days_from_due": days})
+    out = out or unread
     out.sort(key=lambda s: (-s["score"], abs(s["days_from_due"]) if s["days_from_due"] is not None else float("inf"),
                             s["doc_date"], s["doc_id"]))
     return out[:MAX_SUGGESTIONS]
@@ -309,7 +324,7 @@ def open_loops(conn: sqlite3.Connection, profile: str, today: date | str,
         """,
         (profile,),
     ).fetchall()
-    records = _profile_records(conn, profile)
+    records, accepted = _profile_records(conn, profile), panels.from_cache(conn)
     out = []
     for doc_id, row, doc_date, due_by, text in (tuple(r) for r in rows):
         if (doc_id, row) in closed:
@@ -317,6 +332,6 @@ def open_loops(conn: sqlite3.Connection, profile: str, today: date | str,
         due, days = due_status(due_by, today)
         out.append({
             "doc_id": doc_id, "row": row, "doc_date": doc_date, "due_by": due_by, "due": due, "days": days,
-            "suggested": suggest(conn, profile, doc_id, text, due_by, records),
+            "suggested": suggest(conn, profile, doc_id, text, due_by, records, accepted),
         })
     return out
