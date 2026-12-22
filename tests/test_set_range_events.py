@@ -491,7 +491,8 @@ def test_a_changed_birth_date_is_stale_until_a_rebuild_with_nothing_stored(pb, w
         conn = sqlite3.connect(pb.ctx.cache_db)
         try:
             assert not sr.stale(conn, pb.data_root, ["pa"])  # the other profile isn't touched
-            assert [k for (k,) in conn.execute("SELECT key FROM meta")] == ["schema_version"]
+            # nothing about a birth date: `loinc_map` is a digest of mappings/loinc_map.json alone
+            assert sorted(k for (k,) in conn.execute("SELECT key FROM meta")) == ["loinc_map", "schema_version"]
             return sr.stale(conn, pb.data_root, ["pb"])
         finally:
             conn.close()

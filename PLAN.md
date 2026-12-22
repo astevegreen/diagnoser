@@ -543,7 +543,7 @@ A live SQLite file in a synced folder risks torn writes and conflict copies. So 
   - extractions are cached by file hash and prompt version;
   - the owner's review time is the real cost, roughly a few hours for the scans.
 - **Normalization:**
-  - a hand-confirmed LOINC map covering only the tests that appear;
+  - a hand-confirmed LOINC map covering only the tests that appear, keyed by the printed name or by the name with a specimen, which wins;
   - a unit table with factors per analyte;
   - RxNorm for medications;
   - conditions as free text with an optional ICD-10 code;

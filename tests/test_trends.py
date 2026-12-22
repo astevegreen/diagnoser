@@ -77,7 +77,7 @@ def test_a_draw_reported_twice_is_one_point(tfx, conn):
 
 def test_the_timeline_is_newest_first_with_counts(tfx, conn):
     rows = trends.timeline(conn, "pa")
-    assert [r["doc_id"] for r in rows] == [_vendor(tfx), "d000000000000003", "d000000000000002", "d000000000000001"]
+    assert [r["doc_id"] for r in rows] == [_vendor(tfx), "d000000000000003", "d000000000000004", "d000000000000002", "d000000000000001"]
     assert (rows[1]["labs"], rows[1]["follow_ups"]) == (3, 1)
 
 
