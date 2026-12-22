@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ast
 import dataclasses
+import json
 import re
 from html import unescape
 from pathlib import Path
@@ -70,6 +71,38 @@ def test_accept_then_withdraw_reaches_the_follow_up(pfx):
     assert re.search(r"Suggested: .*\(lipid panel: \d of 4 tests", loop(c)) and " selected" in loop(c)
     assert c.post("/panels/withdraw", data={"panel_id": "pd-lipid"}, headers=POST).status_code == 303
     assert badge(c.get("/panels").text) == "not accepted" and "Suggested:" not in loop(c)
+
+
+def test_a_report_nothing_can_check_is_named_but_never_preselected(pfx):
+    verified = pfx.data_root / "verified" / "pa"
+    for path in verified.glob("*.json"):  # leave out the demo's own results, which the panel can check
+        text = path.read_text(encoding="utf-8")
+        doc = json.loads(text) if text.startswith("{") else {}  # a macOS "._" stub is not JSON
+        if doc.pop("lab_results", None):
+            path.write_text(json.dumps(doc), encoding="utf-8")
+    report = "e0000000000000c1"
+    (verified / f"{report}.json").write_text(json.dumps({
+        "doc_id": report, "source_kind": "digital", "doc_type": "lab_report", "doc_date": "2025-08-01", "pages": 1, "revision": 1,
+        "machine": "desktop", "verified_at": "2025-08-02T12:00:00Z",
+        "lab_results": [{"page": 1, "collected_at": "2025-08-01", "analyte_raw": "Synthetic analyte", "value_raw": "5", "value_num": 5.0,
+                         "unit_raw": "mg/dL"}],
+    }), encoding="utf-8")
+    c = client(pfx)
+    c.post("/panels/accept", data=FORM, headers=POST)
+    form = unescape(loop(c))
+    assert "Couldn't be checked:" in form and "some results have no code yet" in form and "Suggested:" not in form
+    assert f'value="{report}"' in form and "couldn't be checked</option>" in form and " selected" not in form
+
+
+def test_the_page_says_when_the_database_lacks_a_decision_or_one_cant_be_read(pfx):
+    c = client(pfx)
+    assert 'id="cache-state"' not in c.get("/panels").text
+    panels.accept(pfx.data_root, ["pa", "pb"], "desktop", panel_drafts.accepted(LIPID))  # written, with no rebuild after it
+    assert "doesn't hold every decision" in unescape(c.get("/panels").text)
+    events.append(pfx.data_root, "pa", "desktop", events.new(panels.ACCEPTED, panel_id="pd-lipid"))
+    assert "A decision couldn't be read" in unescape(c.get("/panels").text)
+    pfx.ctx.cache_db.unlink()
+    assert "No database yet" in c.get("/panels").text
 
 
 def test_accept_with_the_owners_ticks(pfx):

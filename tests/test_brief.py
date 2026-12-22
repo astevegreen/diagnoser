@@ -525,6 +525,8 @@ def _stuff(fx):
                           "basis": "clinician", "page": 1} for i in range(brief.LIMITS["allergies"] + 3)],
               follow_ups=[{"page": 1, "text": f"{long}: repeat in three months and compare with the earlier result {i}",
                            "due_by": f"2026-0{1 + i % 9}-01"} for i in range(brief.LIMITS["open_loops"] + 4)])
+    # A later report that may answer the two loops printed at the tightest fit, so both print their second line.
+    _verified(fx, "e000000000000002", doc_date="2025-08-01", lab_results=[_lab("Lipid panel", 5)])
 
 
 LONG_DETAIL = ("a synthetic detail the owner typed " * 10)[:issues.TEXT_MAX]  # the longest the Issues page takes
@@ -681,6 +683,8 @@ def test_the_brief_prints_to_one_page_with_edge(bfx):
         first = doc[0].get_text()
     assert brief.TITLES["open_loops"] in first and "more not shown" in first and "History:" in first
     data = json.loads((path.parent / brief.INPUT).read_text(encoding="utf-8"))
+    loops = data["sections"]["open_loops"]["rows"]
+    assert loops and all(r.get("answer") for r in loops) and first.count("A later report may answer this") == len(loops)
     flat = "".join(first.split())
     for r in data["sections"]["medications"]["rows"]:  # printed whole, wrapped or not
         assert "".join(r["dose"].split()) in flat and "".join(r["name"].split()) in flat

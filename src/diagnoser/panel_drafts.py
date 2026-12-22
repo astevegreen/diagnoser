@@ -208,6 +208,8 @@ DRAFTS: tuple[Draft, ...] = (
             _mlp("ency/article/003642.htm", "CBC blood test (encyclopedia)", "The tests ticked here without RDW."),
             _mlp("lab-tests/complete-blood-count-cbc/", "Complete Blood Count (CBC)",
                  "Red and white cells, platelets, hemoglobin, hematocrit and MCV, as examples."),
+            _labcorp("005009/complete-blood-count-cbc-with-differential", "Complete Blood Count (CBC) With Differential",
+                     "A CBC with RDW, and a differential."),
         ),
         _CBC_NOTE + " PDW has no code checked here, so it is left out. A note that asks for a CBC with differential is matched by that "
         "panel, not by this one.",
