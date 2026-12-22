@@ -1,0 +1,52 @@
+{% extends "base.html" %}
+{% from "_doc.html" import doc_ref %}
+{% block title %}Read results from a note · Diagnoser{% endblock %}
+{% block body %}
+<header>
+  <p><a href="/review">← Review</a></p>
+  <h1>Read results from this document</h1>
+  {% if mode == "fixtures" %}
+  <p class="banner fixtures">Synthetic fixtures: every name and number on this page is invented. No real data is open.</p>
+  {% endif %}
+  <p>{{ doc_ref(doc_id, doc_type, doc_date) }}</p>
+  <p class="muted">{% if filename != doc_id %}<span class="path">{{ filename }}</span> · {% endif %}Profile <code>{{ profile }}</code>{% if lines %} · {{ lines }} line(s){% endif %}</p>
+</header>
+
+{% if error %}
+<p class="banner fail" role="alert">Nothing was sent: {{ error }}</p>
+{% if error_fixes %}
+<div class="error-fixes">
+  {% for fix in error_fixes %}<a href="{{ fix.href }}" class="btn-link secondary">{{ fix.label }}</a>
+  {% endfor %}
+</div>
+{% endif %}
+{% endif %}
+
+<section aria-label="Before anything is sent">
+  {% if blocked %}
+  <p class="banner warn">This can't be read for results: {{ blocked }}.</p>
+  {% if reading_open %}<p><a href="/review/{{ profile }}/{{ doc_id }}" class="btn-link">Open the results on Review</a></p>{% endif %}
+  {% else %}
+  <p>This document is kept as a local note, so its results aren't in the charts, the brief or the follow-ups. Gemini can read them into rows for you to check.</p>
+  <ul>
+    {% if kept == "read" %}
+    <li><strong>Pages and cost:</strong> {{ pages }} page. Gemini already read this document and its reply is kept, so nothing is sent and it costs nothing.</li>
+    {% else %}
+    <li><strong>Pages and cost:</strong> {{ pages }} page (a text document counts as one), {{ estimate }}. This is an estimate, at {{ page_cost }} a page.</li>
+    <li><strong>What is sent:</strong> the document's text goes to Google's Gemini. The names, numbers and addresses on your privacy list are masked first.</li>
+    {% endif %}
+    <li><strong>What happens next:</strong> the rows wait on Review for you to check. {% if verified %}The verified note stays in force until you verify them{% else %}Nothing counts until you verify the document{% endif %}, and the note's text is kept with them.</li>
+  </ul>
+  {% if kept == "refused" %}<p class="banner warn">Gemini was charged for this document once, and its reply couldn't be used. Going ahead may send it again, at the same cost.</p>{% endif %}
+  {% if mode == "fixtures" %}<p class="banner calm">Demo mode never calls Gemini, so the button below sends nothing here.</p>
+  {% elif not has_gemini_key %}<p class="banner warn">No AI reader key is saved yet: <a href="/setup#gemini-key">add it on Setup</a> first.</p>{% endif %}
+  <form method="post" action="/review/{{ profile }}/{{ doc_id }}/results">
+    <input type="hidden" name="confirm_pages" value="{{ pages }}">
+    <div class="setup-btn-row">
+      <button type="submit">{% if kept == "read" %}Read the results{% else %}Send {{ pages }} page to Gemini{% endif %}</button>
+      <a href="/review" class="secondary-link">Cancel and go back</a>
+    </div>
+  </form>
+  {% endif %}
+</section>
+{% endblock %}

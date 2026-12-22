@@ -173,7 +173,10 @@ def page_model(root: Path, profile: str, doc_id: str) -> dict:
                 for i, item in enumerate(items)
             ],
         })
+    from diagnoser import note_reading
+
     return {
+        "read_results": note_reading.held(root, profile, doc_id) is not None,
         "profile": profile, "doc_id": doc_id, "doc_date": rec.get("doc_date"), "doc_type": rec.get("doc_type"),
         "revision": rec.get("revision", 1), "reopened": _reopened(root, profile, doc_id), "tables": tables,
     }

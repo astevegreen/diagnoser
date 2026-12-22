@@ -11,6 +11,7 @@
 </header>
 {% if message %}<p class="banner {{ message[0] }}">{{ message[1] }}</p>{% endif %}
 {% if error %}<p class="banner fail" role="alert">Not saved: {{ error }}.</p>{% endif %}
+{% if read_results %}<p><a href="/review/{{ profile }}/{{ doc_id }}/results" class="btn-link secondary">Read results from this</a> <span class="muted">Kept as a local note, so it has no results. The next page shows the cost before anything is sent.</span></p>{% endif %}
 {% if reopened %}<p class="banner warn">This document is open for a correction: drop rows there with the Drop box, then verify.</p>{% endif %}
 
 <section>

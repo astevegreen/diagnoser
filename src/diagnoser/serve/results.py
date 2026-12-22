@@ -1,0 +1,170 @@
+"""The routes of "Read results from this" (note_reading.py): the confirm screen, the reading itself, and setting one aside.
+
+Opening the confirm screen reads the note, its original file and the cost, and starts nothing. Only its button sends
+the document to Gemini, as one background task under the same lock, gates, limits and cache as any extract. The form
+carries the page count the screen showed, so a POST that didn't come from the screen is refused."""
+
+from __future__ import annotations
+
+import re
+import threading
+from pathlib import Path
+
+from fastapi import APIRouter, Form, Request
+from fastapi.responses import RedirectResponse
+
+from diagnoser import cli, extract, gates, keystore, note_reading, review, setup_page, transcribe, verifylock
+from diagnoser.errors import GateRefused, UserError, log_exception
+from diagnoser.layout import DOC_ID, PROFILE
+from diagnoser.serve import tasks
+
+_DOC = re.compile(rf"{PROFILE}/{DOC_ID}")
+DEMO = ("Demo mode never calls the live Gemini API, so nothing is read here. "
+        "Start Diagnoser normally when you're ready to read your own documents.")
+NO_KEY = "no Gemini API key is stored; add one under AI reader key on Setup"
+
+
+def read_note(state, cfg, note: note_reading.Held, transcriber, *, on_progress=None, cancel=None) -> str:
+    """Read one local note for results and stage them for review. Returns plain-English counts; raises with the note untouched."""
+    reading = note_reading.Reading(cfg, note, still_wanted=lambda: cancel is None or not cancel.is_set())
+    rep = extract.run_extract(
+        cfg, transcriber, [note.doc_id], on_error=lambda exc: log_exception(state.ctx.logs_dir, exc),
+        on_progress=on_progress, cancel=cancel, reading=reading,
+    )
+    if rep.problems or rep.usage:
+        setup_page._write_action_log(state.ctx.logs_dir, "extract", "\n".join(rep.problems + rep.usage))
+    if rep.cancelled or (not rep.staged and cancel is not None and cancel.is_set()):
+        raise tasks.TaskCancelled("Cancelled. The note is as it was. If Gemini had already answered, its reply is kept and reading again is free.")
+    if not rep.staged:
+        reason = rep.stopped or next(iter(rep.skipped), "the document was not read")
+        if "paid once" in reason:
+            reason = "Gemini's reply didn't fit, so no results were read. It was charged once; reading again sends the document again"
+        raise UserError(f"{reason.rstrip('.')}. The note is as it was")
+    verified = note.revision is not None
+    tail = "The note stays in force until you verify them." if verified else "Nothing counts until you verify the document."
+    return f"Read {rep.lab_rows} lab row(s) from this document. Check the rows on Review. {tail}"
+
+
+def router(state) -> APIRouter:
+    from diagnoser.serve.app import _load, _render, build_nav_context
+
+    r = APIRouter()
+
+    def page(request: Request, cfg, profile: str, doc_id: str, status: int = 200, error: str | None = None, fixes=()):
+        """The confirm screen; `blocked` says why there is nothing to confirm."""
+        model = {"blocked": None, "filename": doc_id, "doc_type": None, "doc_date": None, "lines": 0, "pages": 0, "estimate": "",
+                 "kept": None, "verified": False, "reading_open": False}
+        try:
+            note = note_reading.require(cfg.data_root, profile, doc_id)
+            model |= {"doc_type": note.record.get("doc_type"), "doc_date": note.record.get("doc_date"),
+                      "lines": note.record.get("lines") or 0, "verified": note.revision is not None}
+            entry, path = note_reading.source(cfg, profile, doc_id)
+            note_reading.check_identities(cfg.data_root, note)
+            pages = extract.pages_sent(entry)
+            model |= {"filename": Path(entry.path).name, "pages": pages, "estimate": extract.estimate(pages),
+                      "kept": extract.kept_reply(cfg.data_root, profile, entry, transcribe.DEFAULT_MODEL)}
+        except (UserError, OSError) as exc:
+            blocked = str(exc) if isinstance(exc, UserError) else "a file couldn't be read; try again"
+            model["blocked"] = setup_page.redact_message(state.ctx, cfg, blocked)
+            model["reading_open"] = review.open_reading(note_reading._staging(cfg.data_root, profile, doc_id) or {}) is not None
+        low, high = extract.PAGE_COST_USD
+        return _render(
+            "review_results.html", status, mode=state.mode, profile=profile, doc_id=doc_id, error=error, error_fixes=list(fixes),
+            has_gemini_key=setup_page._has_gemini_key(state)[0], page_cost=f"${low:.2f} to ${high:.2f}",
+            nav=build_nav_context(state, request, cfg, profile), **model,
+        )
+
+    def config(profile: str, doc_id: str):
+        cfg = _load(state)
+        return cfg if cfg is not None and cfg.data_root and _DOC.fullmatch(f"{profile}/{doc_id}") else None
+
+    @r.get("/review/{profile}/{doc_id}/results")
+    def results_confirm(request: Request, profile: str, doc_id: str):
+        cfg = config(profile, doc_id)
+        if cfg is None:
+            return RedirectResponse("/review", status_code=303)
+        return page(request, cfg, profile, doc_id)
+
+    @r.post("/review/{profile}/{doc_id}/results")
+    def results_start(request: Request, profile: str, doc_id: str, confirm_pages: str = Form("")):
+        cfg = config(profile, doc_id)
+        if cfg is None:
+            return RedirectResponse("/review", status_code=303)
+
+        def plain(exc: Exception, status: int):
+            return setup_page.explain_error(state.ctx, cfg, str(exc), action="extract", status_code=status, is_fixtures=state.mode == "fixtures")
+
+        def refused(exc: Exception, status: int):
+            text, fixes = plain(exc, status)
+            return page(request, cfg, profile, doc_id, status, text, fixes)
+
+        if not state.run_lock.acquire(blocking=False):
+            return refused(UserError("Another setup task is already running. Wait a moment and try again."), 409)
+        try:
+            gates.check_encryption(state.ctx, cfg, what="Read results")
+            note = note_reading.require(cfg.data_root, profile, doc_id)
+            entry, _path = note_reading.source(cfg, profile, doc_id)
+            note_reading.check_identities(cfg.data_root, note)
+            if setup_page.parse_confirm_pages(confirm_pages) != extract.pages_sent(entry):
+                raise UserError("check the pages and the estimate below, then press the button to send them")
+            if state.mode == "fixtures":
+                raise UserError(DEMO)
+            transcriber = cli.make_transcriber()
+            if isinstance(transcriber, transcribe.GeminiTranscriber) and transcriber._client is None and not keystore.has_gemini_key():
+                raise UserError(NO_KEY)
+            task = tasks.create_task(state, "extract", label="Read results from a note",
+                                     next_href=f"/review/{profile}/{doc_id}", next_label="Open the document on Review")
+        except GateRefused as exc:
+            state.run_lock.release()
+            return refused(exc, 403)
+        except UserError as exc:
+            state.run_lock.release()
+            return refused(exc, 422)
+        except Exception as exc:
+            state.run_lock.release()
+            state.log(exc)
+            return refused(UserError("the reading couldn't start; look for the newest error file in the logs folder"), 500)
+
+        def work() -> None:
+            try:
+                summary = read_note(
+                    state, cfg, note, transcriber, cancel=task.cancel_event,
+                    on_progress=lambda done, total: tasks.update_progress(state, task.task_id, done, total),
+                )
+            except tasks.TaskCancelled as exc:
+                tasks.finish_task(state, task.task_id, status="cancelled", summary=str(exc))
+            except UserError as exc:
+                tasks.finish_task(state, task.task_id, status="failed", error=plain(exc, 422)[0])
+            except Exception as exc:
+                state.log(exc)
+                tasks.finish_task(state, task.task_id, status="failed",
+                                  error="The reading couldn't finish; look for the newest error file in the logs folder. The note is as it was.")
+            else:
+                tasks.finish_task(state, task.task_id, status="completed", summary=summary)
+            finally:
+                state.run_lock.release()
+
+        try:
+            threading.Thread(target=work, name="diagnoser-task-results", daemon=True).start()
+        except Exception:
+            tasks.finish_task(state, task.task_id, status="failed", error="Could not start background task.")
+            state.run_lock.release()
+            raise
+        return RedirectResponse(f"/setup/tasks/{task.task_id}", status_code=303)
+
+    @r.post("/review/{profile}/{doc_id}/results/set-aside")
+    def results_set_aside(request: Request, profile: str, doc_id: str):
+        cfg = config(profile, doc_id)
+        if cfg is None:
+            return RedirectResponse("/review", status_code=303)
+        verifylock.hold(cfg.data_root, cfg.machine_id)
+        try:
+            status = note_reading.set_aside(cfg.data_root, profile, doc_id, cfg.machine_id)
+        except (UserError, OSError) as exc:
+            # An OSError's text can hold a path, so it gets a fixed message.
+            reason = str(exc) if isinstance(exc, UserError) else "a file couldn't be written; try again"
+            return page(request, cfg, profile, doc_id, 422, setup_page.redact_message(state.ctx, cfg, reason))
+        back = "/review" if status == "verified" else f"/review/{profile}/{doc_id}"
+        return RedirectResponse(f"{back}?msg=reading_set_aside", status_code=303)
+
+    return r
