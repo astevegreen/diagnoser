@@ -4,6 +4,11 @@ All notable changes to Diagnoser are listed here, in the style of [Keep a Change
 
 ## [Unreleased]
 
+- Backup keys have a name: a short fingerprint, the same on every computer, shown by `backup --new-key`, `backup --check`, every backup and Setup. "Backup key 2" is gone, since it depended on which computer counted.
+- **A backup key that only the shared Drive file lists is no longer used until you confirm it.** Home and Setup show its fingerprint, and Setup has the button; the command line can't confirm it. A second computer that has no key of its own refuses to back up until then. No key is dropped, and old backups open as before.
+- Setup checks the backup folder when you choose it (**Check and save this folder**) and keeps showing the warning when the saved folder is on Google Drive, the records' disk or C:.
+- `restore` leaves no empty folders behind when it fails or is stopped, says how many files went where if a move fails, and fills in the raw root folders when it writes a new `machine.toml`.
+- Setup's extract page lists files that look like a new copy of a document already read. **Different document** clears the warning, for later files of that name in that folder too.
 - The brief can judge labs against your set ranges, in the owner's words ("within set range", "above set range", "below set range", "can't tell from this result"); agents reading it get only the verdicts that date no pregnancy or menopause period. Its History line now ends with a "Not sure:" group.
 - Set ranges: eGFR by the older MDRD equation keeps the lab's printed range, a fasting glucose test is judged without a fasting mark, "Keep the lab's printed range" is one form per test, and a changed birth date or sex reads as out of date until the next Update database.
 - **Read results from this**: a document kept as a local note can be read for results. A page shows its pages and cost before anything goes to Gemini, the rows go through the usual review, and the note stays as it was until they are verified, or for good if the reading is set aside.

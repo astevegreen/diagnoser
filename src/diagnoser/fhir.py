@@ -57,7 +57,7 @@ from datetime import date, datetime, tzinfo
 from pathlib import Path
 
 from diagnoser.inventory import doc_id_for
-from diagnoser.layout import is_junk
+from diagnoser.layout import is_form_choices, is_junk
 from diagnoser.paths import atomic_write_text, nfc
 from diagnoser.scrub import Scrubber, load_identities
 
@@ -65,7 +65,6 @@ EXTRACTOR_VERSION = "fhir-import-2"  # 2: integer, ratio, range, boolean, date a
 LOINC = "http://loinc.org"
 ICD10 = ("http://hl7.org/fhir/sid/icd-10-cm", "http://hl7.org/fhir/sid/icd-10")
 RXNORM = "http://www.nlm.nih.gov/research/umls/rxnorm"
-SKIP_INBOX = {"phone", "form_choices.json"}
 
 
 @dataclass
@@ -461,7 +460,7 @@ def run_import(root: Path, machine: str, today: str | None = None, zones: dict[s
     identities = scrub = None  # loaded at the first new bundle, so nothing else waits on the list
     for path in sorted(inbox.iterdir() if inbox.is_dir() else [], key=lambda p: p.name):
         name = nfc(path.name)
-        if not path.is_file() or is_junk(name) or name in SKIP_INBOX or name.lower().endswith((".gsheet", ".tmp")):
+        if not path.is_file() or is_junk(name) or is_form_choices(name) or name.lower().endswith((".gsheet", ".tmp")):
             continue
         if not name.lower().endswith(".json"):
             rep.not_fhir += 1

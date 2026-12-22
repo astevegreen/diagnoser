@@ -827,6 +827,9 @@ def page_model(state: Any, *, active_section: str | None = None) -> dict[str, An
             "folder_summary": [],
             "backup_status": None,
             "backup_key_set": False,
+            "backup_keys": [],
+            "backup_unconfirmed": [],
+            "backup_folder_warnings": [],
             "disclosure_open": {},
             "section_badges": {},
             "active_section": active_section,
@@ -876,6 +879,7 @@ def page_model(state: Any, *, active_section: str | None = None) -> dict[str, An
         folder_rows = []
 
     backup_status = backup.last_status(state.ctx)
+    backup_unconfirmed = [backup.fingerprint(k) for k in backup.unconfirmed_recipients(cfg)]
     steps_by_id = {s.id: s for s in checklist.steps}
     next_id = checklist.next_step.id if checklist.next_step is not None else None
     gemini_step_optional = bool(steps_by_id.get("gemini_key") and steps_by_id["gemini_key"].optional)
@@ -920,7 +924,8 @@ def page_model(state: Any, *, active_section: str | None = None) -> dict[str, An
             else _badge("calm", "Optional")
         ),
         "backup": (
-            _badge("ok", f"Last backed up {backup_status['last_backup_date']}") if backup_status
+            _badge("warn", "Confirm a key") if backup_unconfirmed
+            else _badge("ok", f"Last backed up {backup_status['last_backup_date']}") if backup_status
             else _badge("calm", "Ready (optional)") if backup.effective_recipients(cfg)
             else _badge("calm", "Optional — key not set yet")
         ),
@@ -945,6 +950,9 @@ def page_model(state: Any, *, active_section: str | None = None) -> dict[str, An
         "folder_summary": folder_rows,
         "backup_status": backup_status,
         "backup_key_set": bool(backup.effective_recipients(cfg)),
+        "backup_keys": [backup.fingerprint(k) for k in backup.effective_recipients(cfg)],
+        "backup_unconfirmed": backup_unconfirmed,
+        "backup_folder_warnings": backup.dest_warnings(cfg, cfg.backup_destination) if cfg.backup_destination else [],
         "disclosure_open": disclosure_open,
         "section_badges": section_badges,
         "active_section": active_section,
@@ -1594,6 +1602,28 @@ def select_extract_candidates(
     return [doc_id for doc_id, _, _ in filtered], batch_preview
 
 
+def new_copy_rows(cfg: MachineConfig) -> dict[str, list[dict[str, str]]]:
+    """Files not verified yet that stand where a document already read was (`flagged`), and those the owner kept apart (`apart`)."""
+    root = cfg.data_root
+    out: dict[str, list[dict[str, str]]] = {"flagged": [], "apart": []}
+    if root is None:
+        return out
+    inv = inventory.Inventory.load_or_empty(root / "private" / "inventory.json")
+    for doc_id, e in sorted(inv.entries.items()):
+        original = inventory.read_original(root, e) or e.kept_apart
+        if e.missing or not original:
+            continue
+        if not e.kept_apart and any((root / "verified").glob(f"*/{doc_id}.json")):
+            continue
+        out["apart" if e.kept_apart else "flagged"].append({
+            "doc_id": doc_id,
+            "name": Path(e.path).name,
+            "original": original,
+            "where": "Waiting in Review" if extract.is_staged(root, doc_id) else "Not extracted yet",
+        })
+    return out
+
+
 def preview_extract(cfg: MachineConfig) -> ExtractPreview:
     """Read-only preview of unextracted files ready for extraction, plus skipped/unmapped counts."""
     _, preview = select_extract_candidates(cfg)
@@ -1601,8 +1631,12 @@ def preview_extract(cfg: MachineConfig) -> ExtractPreview:
 
 
 def validate_backup_dest(ctx: Context, cfg: MachineConfig, raw_dest: str) -> Path:
-    if not backup.effective_recipients(cfg):
-        raise UserError("No backup key yet. Run `uv run diagnoser backup --new-key` in your own terminal first.")
+    backup.require_key(cfg)
+    return backup_folder(ctx, cfg, raw_dest)
+
+
+def backup_folder(ctx: Context, cfg: MachineConfig, raw_dest: str) -> Path:
+    """The folder typed on Setup, or the saved one when none was; refused when a backup couldn't go there."""
     cleaned = (raw_dest or "").strip()
     saved = not cleaned and cfg.backup_destination is not None  # the home page's one-click backup sends no folder
     if saved:
@@ -1956,8 +1990,23 @@ def run_backup_action(
     return summary
 
 
+def choose_backup_folder(state: Any, cfg: MachineConfig, raw_dest: str) -> tuple[str, str]:
+    """Check the backup folder and save it, before any backup runs; returns the notice (level, text)."""
+    if getattr(state, "mode", "real") == "fixtures":
+        raise UserError("Demo mode doesn't save a backup folder. Start Diagnoser normally to choose one for your own records.")
+    dest = backup_folder(state.ctx, cfg, raw_dest)
+    remember_backup_dest(state.ctx, dest)
+    saved = state.ctx.load()
+    if saved is None or saved.backup_destination != dest:
+        raise UserError("The backup folder is usable, but it couldn't be saved. Try again, or enter it when you run the backup.")
+    warnings = backup.dest_warnings(cfg, dest)
+    if warnings:
+        return "warn", "Saved the backup folder, but look at this first: " + " ".join(warnings)
+    return "ok", "Saved the backup folder. Leave the box empty and press Run encrypted backup to use it."
+
+
 def remember_backup_dest(ctx: Context, dest: Path) -> None:
-    """Keep the folder a backup just wrote to in machine.toml, so the home page can run the next one in one click.
+    """Keep the folder a backup just wrote to, or the owner chose, in machine.toml, so the home page can run the next one in one click.
 
     Re-reads the config so a setting changed while the backup ran isn't overwritten; a failed save only costs the shortcut."""
     try:

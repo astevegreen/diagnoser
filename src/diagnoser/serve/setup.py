@@ -7,7 +7,7 @@ import threading
 from fastapi import APIRouter, Form, Request
 from fastapi.responses import JSONResponse, RedirectResponse
 
-from diagnoser import cli, gates, keystore, setup_page, transcribe
+from diagnoser import backup, cli, gates, inventory, keystore, setup_page, transcribe
 from diagnoser.errors import GateRefused, UserError
 from diagnoser.serve import tasks
 
@@ -277,8 +277,10 @@ def setup_router(state, render, load, messages: dict[str, tuple[str, str]]) -> A
             chosen_limit = None
         chosen_note = text_as_note == "1" if text_as_note is not None else not has_key  # the box's default
         plan = None
+        copies: dict = {"flagged": [], "apart": []}
         try:
             preview = setup_page.preview_extract(cfg)
+            copies = setup_page.new_copy_rows(cfg)
             doc_ids, _batch = setup_page.select_extract_candidates(
                 cfg, file_type=chosen_type, batch_limit=chosen_limit, text_as_note=chosen_note
             )
@@ -303,6 +305,7 @@ def setup_router(state, render, load, messages: dict[str, tuple[str, str]]) -> A
             mode=state.mode,
             cfg=cfg,
             preview=preview,
+            new_copies=copies,
             plan=plan,
             chosen_type=chosen_type,
             chosen_limit=chosen_limit,
@@ -343,6 +346,56 @@ def setup_router(state, render, load, messages: dict[str, tuple[str, str]]) -> A
             extra_labels=extra_labels,
             active_section="backup",
         )
+
+    @router.post("/setup/backup/folder")
+    def setup_backup_folder(request: Request, backup_dest: str = Form("")):
+        cfg = load(state)
+        if cfg is None or cfg.data_root is None:
+            return RedirectResponse("/setup?msg=noconfig", status_code=303)
+        cleaned = (backup_dest or "").strip()
+        try:
+            notice = setup_page.choose_backup_folder(state, cfg, backup_dest)
+        except UserError as exc:
+            reason, fixes = setup_page.explain_error(
+                state.ctx, cfg, str(exc),
+                extra_labels={cleaned: "backup destination"} if len(cleaned) >= 3 else None, action="backup",
+            )
+            return _page(request, 422, error=reason, error_fixes=fixes, active_section="backup")
+        return _page(request, 200, notice=notice, active_section="backup")
+
+    @router.post("/setup/backup/confirm-key")
+    def setup_backup_confirm_key(request: Request, fingerprint: str = Form("")):
+        cfg = load(state)
+        if cfg is None or cfg.data_root is None:
+            return RedirectResponse("/setup?msg=noconfig", status_code=303)
+        try:
+            text = backup.confirm_shared_key(state.ctx, fingerprint)
+        except (UserError, OSError) as exc:
+            reason = str(exc) if isinstance(exc, UserError) else "The key couldn't be saved, so nothing was changed. Try again."
+            return _page(request, 422, error=reason, active_section="backup")
+        return _page(request, 200, notice=("ok", text), active_section="backup")
+
+    @router.get("/setup/backup/folder")
+    @router.get("/setup/backup/confirm-key")
+    def setup_backup_reload():
+        """A reload or profile switch after one of the forms above lands back on the card."""
+        return RedirectResponse("/setup#backup", status_code=303)
+
+    @router.post("/setup/run/extract/new-copy")
+    def setup_new_copy(doc_id: str = Form(""), choice: str = Form("")):
+        cfg = load(state)
+        if cfg is None or cfg.data_root is None:
+            return RedirectResponse("/setup?msg=noconfig", status_code=303)
+        if choice in ("apart", "flag"):
+            try:
+                inventory.set_kept_apart(cfg.data_root, doc_id, choice == "apart")
+            except (UserError, OSError) as exc:
+                state.log(exc)  # the page then shows the file as it still is
+        return RedirectResponse("/setup/run/extract#new-copies", status_code=303)
+
+    @router.get("/setup/run/extract/new-copy")
+    def setup_new_copy_reload():
+        return RedirectResponse("/setup/run/extract#new-copies", status_code=303)
 
     @router.post("/setup/tasks/{action}")
     async def setup_start_task(request: Request, action: str):
