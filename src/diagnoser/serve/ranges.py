@@ -29,6 +29,7 @@ MESSAGES = {
     "range_changed": ("ok", "Accepted with your numbers; it's marked as changed by you."),
     "range_withdrawn": ("ok", "Withdrawn. The test goes back to the lab's printed range."),
     "printed_kept": ("ok", "The test keeps the lab's printed range."),
+    "printed_saved": ("ok", "Saved who keeps the lab's printed range for the test."),
     "printed_undone": ("ok", "The test no longer keeps the lab's printed range."),
     "period_added": ("ok", "Period saved."),
     "period_removed": ("ok", "Period removed."),
@@ -123,9 +124,10 @@ def _names(conn: sqlite3.Connection | None) -> dict[str, str]:
 
 def fasting_draws(conn: sqlite3.Connection | None, token: str, decided: sr.Decisions) -> list[dict]:
     """The draws (a document's results of one day) that need a fasting mark: those holding a test for which the
-    profile accepted a range with a fasting condition. Draws already marked stay listed, so a mark can be changed
+    profile accepted a range with a fasting condition, unless its code itself says fasting. Draws already marked stay listed, so a mark can be changed
     or cleared. Newest first."""
-    need = sorted({r["loinc"] for r in decided.ranges.values() if r["conditions"]["fasting"] is not None})
+    need = sorted({r["loinc"] for r in decided.ranges.values() if r["conditions"]["fasting"] is not None}
+                  - sr.FASTING_LOINCS)  # a code that itself says fasting needs no mark
     draws: dict[tuple[str, str], dict] = {}
     if conn is not None and need:
         rows = conn.execute(
@@ -335,6 +337,19 @@ def router(state) -> APIRouter:
         _auto_rebuild(state, cfg)
         return RedirectResponse(f"/ranges?msg={msg}#{anchor}", status_code=303)
 
+    def write_each(picked, write) -> None:
+        done: list[str] = []
+        for t in picked:
+            try:
+                write(t)
+            except OSError:
+                if not done:
+                    raise
+                raise UserError(  # a write failed part way: say which profiles were saved, never the error's text
+                    f"saved for {', '.join(done)} only: the event file couldn't be written for the rest; try again for them"
+                ) from None
+            done.append(t)
+
     def accept(cfg, form, tokens, *, change: bool):
         draft, picked = _draft(form), _ticked(form, tokens)
         if not change:
@@ -348,17 +363,7 @@ def router(state) -> APIRouter:
             )
         for t in picked:  # every profile is checked before any is written, so a refusal writes nothing
             sr.check_accept(cfg.data_root, t, rng)
-        done: list[str] = []
-        for t in picked:
-            try:
-                sr.accept(cfg.data_root, t, cfg.machine_id, rng)
-            except OSError:
-                if not done:
-                    raise
-                raise UserError(  # a write failed part way: say which profiles were saved, never the error's text
-                    f"saved for {', '.join(done)} only: the event file couldn't be written for the rest; try again for them"
-                ) from None
-            done.append(t)
+        write_each(picked, lambda t: sr.accept(cfg.data_root, t, cfg.machine_id, rng))
         return ("range_changed" if rng["changed"] else "range_accepted"), f"draft-{draft.draft_id}"
 
     def withdraw(cfg, form, tokens):
@@ -379,6 +384,20 @@ def router(state) -> APIRouter:
             raise UserError("that test isn't on this page")
         sr.keep_printed(cfg.data_root, t, cfg.machine_id, loinc, unit, on == "1")
         return ("printed_kept" if on == "1" else "printed_undone"), f"printed-{t}"
+
+    def printed_test(cfg, form, tokens):
+        """One test's ticks: who keeps the lab's printed range. `shown` names the profiles ticked when the page was
+        drawn, so only a tick the owner changed is written, never one changed elsewhere since."""
+        loinc, unit = _text(form, "loinc"), _text(form, "unit")
+        if (loinc, unit) not in {(d.loinc, d.unit) for d in range_drafts.DRAFTS}:
+            raise UserError("that test isn't on this page")
+        picked, shown = ({v for v in form.getlist(k) if isinstance(v, str)} for k in ("profiles", "shown"))
+        if (picked | shown) - set(tokens):
+            raise UserError("that profile isn't in your profile settings")
+        changes = [t for t in tokens if (t in picked) != (t in shown)
+                   and (t in picked) != ((loinc, unit) in sr.decisions_now(cfg.data_root, t).printed)]
+        write_each(changes, lambda t: sr.keep_printed(cfg.data_root, t, cfg.machine_id, loinc, unit, t in picked))
+        return "printed_saved", f"test-{loinc}"
 
     def condition(cfg, form, tokens):
         t, how = _profile(form, tokens), _text(form, "action")
@@ -437,6 +456,10 @@ def router(state) -> APIRouter:
     @r.post("/ranges/printed")
     async def ranges_printed(request: Request):
         return await act(request, printed)
+
+    @r.post("/ranges/printed/test")
+    async def ranges_printed_test(request: Request):
+        return await act(request, printed_test)
 
     @r.post("/ranges/condition")
     async def ranges_condition(request: Request):

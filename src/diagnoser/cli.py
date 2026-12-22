@@ -874,13 +874,13 @@ def build_parser() -> argparse.ArgumentParser:
     p = add("brief", cmd_brief)
     p.add_argument("brief_action", choices=("render", "show", "questions"),
                    help="render <profile> [--view set]: the page and its cited pages, as a PDF in exports/; show <profile> "
-                        "[YYYY-MM-DD]: the brief as it stands now, or as saved that day, as scrubbed JSON, in the printed "
-                        "view only for now; questions <profile> --question ...: draft its questions")
+                        "[YYYY-MM-DD]: the brief as it stands now, or as saved that day, as scrubbed JSON; "
+                        "questions <profile> --question ...: draft its questions")
     p.add_argument("args", nargs="*", metavar="profile", help="the profile token, as pa")
     p.add_argument("--question", action="append", help="one question for the clinician; repeat for 3 to 5, most important first")
     p.add_argument("--view", choices=("printed", "set"),
-                   help="render: the labs against the range printed by each lab (the default) or your set range; show "
-                        "refuses the set view for now, and a saved brief keeps the view it was rendered in")
+                   help="render and show: the labs against the range printed by each lab (the default) or your set range; "
+                        "a saved brief keeps the view it was rendered in")
     add("share-check", cmd_share_check)
     return parser
 

@@ -341,6 +341,11 @@ def _cached(staging: dict, request: TranscribeRequest, model: str, slot: str, pa
     return entry["reply"] if _matches(entry, _key(request, model, pages)) else None
 
 
+def has_reply(staging: dict, request: TranscribeRequest, model: str) -> bool:
+    """Whether the first pass of this request would come from the cache."""
+    return _cached(staging, request, model, "main", None) is not None
+
+
 def _write(staging_path: Path, staging: dict) -> None:
     staging_path.parent.mkdir(parents=True, exist_ok=True)
     atomic_write_text(staging_path, json.dumps(staging, indent=2, ensure_ascii=False, sort_keys=True) + "\n")
@@ -376,7 +381,7 @@ def transcribe_cached(
     reply = _cached(staging, request, transcriber.model, slot, pages)
     if reply is not None:
         return check(reply), True
-    transcripts = staging.setdefault("transcripts", {})
+    transcripts = staging.get("transcripts", {})
     key = _key(request, transcriber.model, pages)
     kept = transcripts.get(REJECTED + slot)
     if _matches(kept, key) and isinstance(kept.get("reply"), dict):
@@ -385,9 +390,7 @@ def transcribe_cached(
         except UserError:
             pass
         else:  # this build accepts what it refused before: no second payment
-            transcripts[slot] = key | {"reply": kept["reply"]}
-            transcripts.pop(REJECTED + slot)
-            _write(staging_path, staging)
+            _keep(staging_path, staging, slot, key | {"reply": kept["reply"]}, drop=REJECTED + slot)
             return extraction, True
     try:
         reply = transcriber.transcribe(request)
@@ -400,12 +403,23 @@ def transcribe_cached(
             raise
         _reject(staging_path, staging, slot, key, reply, str(exc))
         raise UserError("Gemini was paid once; its reply didn't fit the contract (kept; name the doc_id to send it again)") from None
-    transcripts[slot] = key | {"reply": reply}
-    transcripts.pop(REJECTED + slot, None)
-    _write(staging_path, staging)
+    _keep(staging_path, staging, slot, key | {"reply": reply}, drop=REJECTED + slot)
     return extraction, False
 
 
 def _reject(staging_path: Path, staging: dict, slot: str, key: dict, reply, error: str) -> None:
-    staging["transcripts"][REJECTED + slot] = key | {"reply": reply, "error": error}
-    _write(staging_path, staging)
+    _keep(staging_path, staging, REJECTED + slot, key | {"reply": reply, "error": error})
+
+
+def _keep(staging_path: Path, staging: dict, slot: str, entry: dict, drop: str | None = None) -> None:
+    """Add one transcript to the staging file as it is now: the owner may have saved a draft while Gemini read.
+    `staging`, as it was before the call, stands in only when the file can't be read any more."""
+    try:
+        now = json.loads(staging_path.read_text(encoding="utf-8")) if staging_path.exists() else {}
+    except (OSError, ValueError):
+        now = staging
+    transcripts = now.setdefault("transcripts", {})
+    transcripts[slot] = entry
+    if drop is not None:
+        transcripts.pop(drop, None)
+    _write(staging_path, now)

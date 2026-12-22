@@ -1,7 +1,7 @@
 """The Briefs page (PLAN §4.5): a profile's rendered briefs, newest first, and one of them page by page.
 
 The page previews today's brief in the browser (`/briefs/<profile>/preview`), with
-a box per section to leave it out and, once the owner's words for its verdicts are
+a box per section to leave it out and, as the owner's words for its verdicts are
 in (`brief.set_view_ready`), a choice of the labs' ranges (`view`: as printed, or
 the owner's set range); Save as PDF renders it as
 `uv run diagnoser brief render` does (Edge, then the cited pages appended), saved
@@ -134,7 +134,7 @@ def router(state) -> APIRouter:
             return missing()
         q = request.query_params
         hidden = hidden_from({k: q.getlist(k) for k in ("show", "hide", "picked")})
-        # A UserError (the set view before the owner's words, a cache to rebuild) is shown by the app's handler. A set
+        # A UserError (a cache to rebuild) is shown by the app's handler. A set
         # view the cache is behind on shows a banner here, where the PDF is refused.
         made = brief.current(cfg.data_root, state.ctx.cache_db, profile, hidden=hidden, view=brief.check_view(q.get("view")),
                              stale_ok=True)

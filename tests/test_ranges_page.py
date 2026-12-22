@@ -1,4 +1,4 @@
-"""My set range, the owner's page (PLAN §6.5, M3): `/ranges` and its six POST routes, and Setup's `sex`.
+"""My set range, the owner's page (PLAN §6.5, M3): `/ranges` and its POST routes, and Setup's `sex`.
 
 Synthetic drafts, numbers and documents only: no range here is a real reference range, the sources are made up,
 and the pregnancy and menopause values are stand-ins ("p-1", "m-1") for the owner's vocabularies, which the code
@@ -327,6 +327,57 @@ def test_keep_printed_is_offered_for_drafted_tests_and_undone(fx, drafts, rebuil
     refused(c.post("/ranges/printed", data=keep | {"on": "yes"}, headers=POST), "on or off")
 
 
+def test_one_form_per_test_ticks_who_keeps_the_printed_range(fx, drafts, rebuilds):
+    drafts(draft())
+    c = client(fx)
+    url = "/ranges/printed/test"
+
+    def boxes() -> dict[str, bool]:
+        html = c.get("/ranges").text
+        assert html.count(f'action="{url}"') == 1  # one form for the test, whatever the number of profiles
+        return {t: bool(on) for t, on in re.findall(
+            rf'<input type="checkbox" id="keep-{TEST}-(\w+)" name="profiles" value="\w+"( checked)?', html)}
+
+    test = {"loinc": TEST, "unit": UNIT}
+    assert boxes() == {"pa": False, "pb": False}
+    r = c.post(url, data=test | {"profiles": ["pa", "pb"]}, headers=POST)
+    assert r.status_code == 303 and r.headers["location"] == f"/ranges?msg=printed_saved#test-{TEST}"
+    assert boxes() == {"pa": True, "pb": True} and c.get("/ranges").text.count('name="shown"') == 2
+    c.post(url, data=test | {"profiles": ["pa"], "shown": ["pa", "pb"]}, headers=POST)
+    assert boxes() == {"pa": True, "pb": False}
+    assert len(written(fx, "pa")) == 1 and len(written(fx, "pb")) == 2  # only a changed tick is an event
+    # An older tab that showed neither ticked: pb's new tick is saved, and pa's, made since, isn't undone.
+    c.post(url, data=test | {"profiles": ["pb"]}, headers=POST)
+    assert boxes() == {"pa": True, "pb": True}
+    c.post(url, data=test | {"shown": ["pa", "pb"]}, headers=POST)  # nobody keeps it: no tick is a fair answer
+    assert boxes() == {"pa": False, "pb": False}
+
+
+def test_the_ticks_are_refused_whole_when_one_doesnt_fit(fx, drafts, rebuilds):
+    drafts(draft())
+    c = client(fx)
+    test = {"loinc": TEST, "unit": UNIT}
+    refused(c.post("/ranges/printed/test", data=test | {"profiles": ["pa", "zz"]}, headers=POST), "isn't in your profile settings")
+    refused(c.post("/ranges/printed/test", data={"loinc": OTHER, "unit": normalize.UNITS[OTHER][0], "profiles": ["pa"]},
+                   headers=POST), "that test isn't on this page")
+    assert written(fx, "pa") == [] and written(fx, "pb") == [] and rebuilds == []
+
+
+def test_a_birth_date_changed_on_setup_shows_the_database_is_behind(fx, drafts):
+    d, = drafts(draft(age_min=43))
+    add_doc(fx, DOC, "2024-09-15")
+    c = client(fx)
+    c.post("/ranges/accept", data={"draft_id": d.draft_id, "profiles": ["pb"]}, headers=POST)
+    assert 'id="cache-state"' not in c.get("/ranges").text
+    toml = fx.data_root / "private" / "profiles.toml"
+    toml.write_text(toml.read_text(encoding="utf-8").replace("birth_year = 1981", "birth_year = 1981\nbirth_date = 1981-11-20"),
+                    encoding="utf-8")
+    text = c.get("/ranges").text
+    assert 'id="cache-state"' in text and "a birth date or sex changed on Setup since" in text
+    rebuild.run_rebuild(fx.ctx, fx.cfg)
+    assert 'id="cache-state"' not in c.get("/ranges").text
+
+
 # ---- pregnancy and menopause periods ------------------------------------------------------------------------------
 
 
@@ -412,10 +463,20 @@ def test_fasting_lists_only_the_draws_a_range_needs_and_marks_them(fx, drafts, r
     refused(c.post("/ranges/fasting", data=mark | {"profile": "pa"}, headers=POST), "that draw isn't on this page")
 
 
+def test_a_fasting_code_needs_no_mark(fx, rebuilds):
+    d, = [d for d in range_drafts.DRAFTS if d.loinc == "1558-6"]
+    add_doc(fx, DOC, "2024-09-15", loinc="1558-6")
+    rebuild.run_rebuild(fx.ctx, fx.cfg)
+    c = client(fx)
+    c.post("/ranges/accept", data={"draft_id": d.draft_id, "profiles": ["pb"]}, headers=POST)
+    assert d.draft_id in sr.decisions_now(fx.data_root, "pb").ranges
+    assert f"<code>{DOC}</code>" not in c.get("/ranges").text
+
+
 # ---- the routes' guards and the save's cache refresh -----------------------------------------------------------
 
 
-ROUTES = ("accept", "change", "withdraw", "printed", "condition", "fasting")
+ROUTES = ("accept", "change", "withdraw", "printed", "printed/test", "condition", "fasting")
 
 
 @pytest.mark.parametrize("name", ROUTES)

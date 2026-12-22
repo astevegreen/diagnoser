@@ -609,20 +609,22 @@ def test_history_answers_print_under_their_issue(bfx):
         "choices": [{"label": "laterality", "answer": "left", "detail": None}],
         "yes": [{"label": "radiation", "detail": "down the shin"}],
         "no": [{"label": "nocturnal symptoms", "detail": None}, {"label": "swelling or effusion", "detail": None}],
+        "not_sure": [{"label": "constitutional symptoms", "detail": None}],
         "more": 0,
     }
     html = brief.render_html(_assemble(bfx))
     assert ('<tr class="history"><td colspan="5" class="full"><b>History:</b> laterality: left &middot; Yes: radiation (down the shin) '
-            "&middot; No: nocturnal symptoms; swelling or effusion</td></tr>") in html
-    assert "constitutional" not in html and "pruritus" not in html  # "not sure", and a question the system doesn't ask
+            "&middot; No: nocturnal symptoms; swelling or effusion &middot; Not sure: constitutional symptoms</td></tr>") in html
+    assert "pruritus" not in html  # a question the system doesn't ask
 
 
 def test_history_answers_are_capped_in_the_pages_order(bfx):
     _history(bfx)
     [row] = [r for r in _assemble(bfx, limits={"history": 2})["sections"]["issues"]["rows"] if r["issue_id"] == HISTORY_ISSUE]
     assert (row["history"]["choices"], row["history"]["no"], row["history"]["more"]) == (
-        [{"label": "laterality", "answer": "left", "detail": None}], [], 2)
-    assert "+2 more not shown" in brief.render_html(_assemble(bfx, limits={"history": 2}))
+        [{"label": "laterality", "answer": "left", "detail": None}], [], 3)
+    assert row["history"]["not_sure"] == []  # it never takes a known answer's place
+    assert "+3 more not shown" in brief.render_html(_assemble(bfx, limits={"history": 2}))
 
 
 def test_a_cache_without_answers_prints_its_issues_without_a_history(bfx):

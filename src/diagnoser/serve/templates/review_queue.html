@@ -50,7 +50,7 @@
             <span class="muted">{% if item.source_kind in ("text", "tabular") %}{{ item.lines }} line(s){% else %}{{ item.pages }} page(s){% endif %}</span>
           </td>
           <td>
-            {% if item.reopened %}<span class="tag warn">Correction</span>{% endif %}
+            {% if item.reading %}<span class="tag warn">Results read from a note</span>{% elif item.reopened %}<span class="tag warn">Correction</span>{% endif %}
             {% if item.has_draft %}<span class="tag ok">Draft saved</span>{% endif %}
             {% if item.flagged %}<span class="tag warn">{{ item.flagged }} check(s)</span>{% endif %}
             {% if item.possible_duplicate %}<span class="tag warn">Possible duplicate</span>{% endif %}
@@ -59,7 +59,11 @@
           <td class="nowrap">
             <div class="queue-actions">
               <a href="/review/{{ item.profile }}/{{ item.doc_id }}">Review</a>
-              {% if not item.reopened %}
+              {% if item.reading %}
+              <form method="post" action="/review/{{ item.profile }}/{{ item.doc_id }}/results/set-aside" class="inline">
+                <button type="submit" class="secondary">Set aside</button>
+              </form>
+              {% elif not item.reopened %}
               <form method="post" action="/review/{{ item.profile }}/{{ item.doc_id }}/dismiss" class="inline">
                 <button type="submit" class="secondary">Dismiss</button>
               </form>
@@ -72,5 +76,6 @@
     </table>
   </div>
 </section>
+{% include "_notes.html" %}
 {% include "_dismissed.html" %}
 {% endblock %}

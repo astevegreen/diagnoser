@@ -186,6 +186,26 @@ def is_reopened_current(root: Path, profile: str, doc_id: str, staging: dict | N
     return isinstance(rev, int) and isinstance(opened, int) and not isinstance(opened, bool) and opened >= rev
 
 
+def open_reading(staging: dict) -> dict | None:
+    """What a staging file says of the results read from its local note (note_reading.py), while they wait for the owner."""
+    reading = staging.get("reading") if isinstance(staging, dict) else None
+    ok = isinstance(reading, dict) and isinstance(reading.get("before"), dict) and staging.get("status") in ("staged", REOPENED)
+    return reading if ok else None
+
+
+def dump(staging: dict) -> str:
+    return json.dumps(staging, indent=2, ensure_ascii=False, sort_keys=True) + "\n"
+
+
+def kept_revisions(staging: dict, current: dict) -> list[dict]:
+    """The staging file's earlier revisions with the one in force among them."""
+    earlier = staging.get("revisions")
+    kept = [r for r in earlier if isinstance(r, dict)] if isinstance(earlier, list) else []
+    if not any(r.get("revision", 1) == current.get("revision", 1) for r in kept):
+        kept.append(current)
+    return sorted(kept, key=lambda r: r.get("revision", 1))
+
+
 _KIND_BADGES = {
     "digital": "PDF / image",
     "scan": "PDF / image",
@@ -256,6 +276,7 @@ def queue_items(root: Path) -> list[dict]:
             "lines": rec.get("lines") or 0,
             "flagged": len(staging.get("checks", [])) + _unread_dates(rec),
             "reopened": reopened,
+            "reading": open_reading(staging) is not None,
             "has_draft": bool(_draft(staging)),
             "possible_duplicate": False,
             "new_copy_of": (read_original(root, entry) if entry else None) or "",
@@ -368,7 +389,8 @@ def _prefilled(staging: dict) -> dict:
             for fu in rec["follow_ups"]
         ]
     day = rec.get("doc_date")
-    if staging.get("status") == REOPENED or not (isinstance(day, str) and _DATE.fullmatch(day) and _real_date(day)):
+    corrected = staging.get("status") == REOPENED and open_reading(staging) is None  # rows read from a note are new ones
+    if corrected or not (isinstance(day, str) and _DATE.fullmatch(day) and _real_date(day)):
         return rec
     return rec | {"lab_results": [lab if lab.get("collected_at") else lab | {"collected_at": day} for lab in rec.get("lab_results", [])]}
 
@@ -520,6 +542,9 @@ def screen(root: Path, profile: str, doc_id: str, typed: dict[str, str] | None =
         {"table": t, "prefix": prefix, "heading": heading, "fields": fields, "rows": rows(t, prefix, fields)}
         for t, (prefix, heading, fields) in OTHER_TABLES.items() if rec.get(t)
     ]
+    reading = open_reading(staging)
+    from diagnoser import note_reading
+
     q = queue(root)
     here = q.index((profile, doc_id)) if (profile, doc_id) in q else -1
     tabular_full = False
@@ -555,6 +580,11 @@ def screen(root: Path, profile: str, doc_id: str, typed: dict[str, str] | None =
         "others": others, "field_labels": FIELD_LABELS, "long_fields": LONG_FIELDS,
         "has_draft": bool(draft) and typed is None,
         "reopened": staging.get("reopened") if staging.get("status") == REOPENED else None,
+        "reading": reading and {
+            "at": reading.get("at") or "", "carried": reading.get("carried") or 0, "doc_date": (reading.get("saw") or {}).get("doc_date"),
+            "doc_type": dict(DOC_TYPES).get((reading.get("saw") or {}).get("doc_type"), (reading.get("saw") or {}).get("doc_type")),
+        },
+        "read_results": note_reading.held(root, profile, doc_id) is not None,
         "position": here + 1, "total": len(q),
         "next": q[here + 1] if 0 <= here < len(q) - 1 else None,
         "progress": progress_counts(root),
@@ -898,6 +928,9 @@ def verify(root: Path, profile: str, doc_id: str, form: dict[str, str], machine:
     """Write the verified file and the event, then mark the staging file verified (it is kept). Returns the event."""
     now = now or _now()
     staging = load(root, profile, doc_id)
+    if (form.get("reading") or "") != (open_reading(staging) or {}).get("at", ""):
+        # The form was opened before the note's results were read, or before that reading was set aside.
+        raise UserError("the rows of this document changed after this page was opened; what you typed is kept as a draft, so check the rows below, then verify")
     target = verified_path(root, profile, doc_id)
     reopened = staging.get("status") == REOPENED
     if reopened:
@@ -938,8 +971,11 @@ def verify(root: Path, profile: str, doc_id: str, form: dict[str, str], machine:
     if reopened:
         dropped = {t: {i for i in range(len(staging["record"].get(t, []))) if form.get(f"{prefix}-{i}-drop") == "on"}
                    for t, (prefix, _fields) in _tables().items()}
-        event |= {"from": rowkey.stamp(staging["record"] | {"revision": from_revision}), "to": rowkey.stamp(rec),
-                  "rows": rowkey.renames(staging["record"], rec, dropped)}
+        # Results read from a note follow the note's own rows, so what each row of the verified file became is read off
+        # the front of every table; the rows after them are new.
+        was = current if open_reading(staging) else staging["record"]
+        event |= {"from": rowkey.stamp(was | {"revision": from_revision}), "to": rowkey.stamp(rec),
+                  "rows": rowkey.renames(was, rec, dropped)}
     try:
         append_event(root, profile, machine, event)
     except OSError:
@@ -950,8 +986,8 @@ def verify(root: Path, profile: str, doc_id: str, form: dict[str, str], machine:
             atomic_write_text(target, before)
         raise
     staging |= {"status": "verified", "verified_at": now}
-    staging.pop("review", None)
-    staging.pop("reopened", None)
+    for k in ("review", "reopened", "reading"):
+        staging.pop(k, None)
     try:
         atomic_write_text(staging_path(root, profile, doc_id), json.dumps(staging, indent=2, ensure_ascii=False, sort_keys=True) + "\n")
     except OSError:
@@ -987,16 +1023,13 @@ def reopen(root: Path, profile: str, doc_id: str, machine: str, now: str | None 
     # A mark for an earlier revision is stale (verified elsewhere since, or the staging file couldn't be marked): `verify` refuses it.
     if is_reopened_current(root, profile, doc_id, staging):
         raise UserError(f"document {doc_id} is already open for a correction")
-    earlier = staging.get("revisions")
-    kept = [r for r in earlier if isinstance(r, dict)] if isinstance(earlier, list) else []
-    if not any(r.get("revision", 1) == revision for r in kept):
-        kept.append(current)
     staging |= {
         "record": {k: v for k, v in current.items() if k not in _META},
         "status": REOPENED, "reopened": {"from_revision": revision, "at": now, "machine": machine},
-        "revisions": sorted(kept, key=lambda r: r.get("revision", 1)), "checks": [],
+        "revisions": kept_revisions(staging, current), "checks": [],
     }
     staging.pop("review", None)
+    staging.pop("reading", None)  # one left by a correction made elsewhere since
     staging.pop("verified_at", None)
     event = {"id": f"ev-{secrets.token_hex(8)}", "ts": now, "kind": "document_reopened", "doc_id": doc_id, "revision": revision}
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -1017,6 +1050,8 @@ def dismiss(root: Path, profile: str, doc_id: str, machine: str, reason: str = "
     """Mark a staged document skipped so it leaves the review queue without touching its raw file."""
     now = now or _now()
     staging = load(root, profile, doc_id)
+    if open_reading(staging):
+        raise UserError("these results were read from a note you already had; use Set this reading aside, which keeps the note")
     if staging.get("status") == REOPENED or verified_path(root, profile, doc_id).exists():
         raise UserError("this document is already verified; finish or cancel the correction instead")
     clean_reason = " ".join((reason or "").split())[:200]
@@ -1223,6 +1258,23 @@ def _scrub_record_fields(record: dict, scrubber: Scrubber) -> dict:
     return out
 
 
+def _rescrub_before(staging: dict, scrubber: Scrubber) -> bool:
+    """Mask the note kept under an open reading (note_reading.py) too, since setting the reading aside brings it back."""
+    reading = open_reading(staging)
+    if reading is None or not isinstance(reading["before"].get("record"), dict):
+        return False
+    before = reading["before"]
+    old = copy.deepcopy(before)
+    was = record_hash(before["record"])
+    before["record"] = _scrub_record_fields(before["record"], scrubber)
+    draft = before.get("review")
+    if isinstance(draft, dict) and isinstance(draft.get("draft"), dict):
+        draft["draft"] = {k: scrubber(v) if isinstance(v, str) else v for k, v in draft["draft"].items()}
+        if draft.get("record") == was:
+            draft["record"] = record_hash(before["record"])
+    return before != old
+
+
 def mask_and_rescrub(
     root: Path, profile: str, term: str, field: str, machine: str, now: str | None = None
 ) -> dict[str, int]:
@@ -1304,6 +1356,7 @@ def mask_and_rescrub(
                         changed = True
                 staging["checks"] = existing_checks
             staging["record"] = new_rec
+            changed = _rescrub_before(staging, scrubber) or changed
             # A dismissed document keeps its draft under "dismissed_review" so
             # Restore can bring it back; it must be rescrubbed like a live one.
             for rev_key in ("review", "dismissed_review"):
@@ -1407,6 +1460,12 @@ def mask_and_rescrub(
                     st["revisions"] = sorted(kept, key=lambda r: r.get("revision", 1))
                     if st.get("status") == REOPENED and isinstance(st.get("reopened"), dict):
                         st["reopened"]["from_revision"] = revision
+                        under = (open_reading(st) or {}).get("before", {})  # the note under a reading keeps its history too
+                        if under:
+                            under["revisions"] = st["revisions"]
+                        mark = under.get("reopened")
+                        if isinstance(mark, dict):  # the correction a reading was put onto
+                            mark["from_revision"] = revision
                         if drop_indices:
                             had_draft = bool(_draft(st))
                             st["record"] = {k: v for k, v in after.items() if k not in _META}

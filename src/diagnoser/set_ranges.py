@@ -22,7 +22,8 @@ The owner's decisions, and the cache:
 - **Replayed by `rebuild`** (`apply`, after the unit table's values and the de-dup) into `SCHEMA`'s tables, with
   one verdict per canonical lab row. The fasting marks fill `lab_results.fasting`. The birth year and month are
   read from the profiles as `rebuild` parsed them and never stored: only the verdicts are.
-- **`stale`** says the cache lacks a decision, as `context` refuses then (`evidence.WATCHED`).
+- **`stale`** says the cache lacks a decision, as `context` refuses then (`evidence.WATCHED`), or that a birth date or
+  sex changed since: it judges the readings again and compares, so nothing about the birth date is stored for it.
 
 What agents see (`for_agents`, read by `context`): each reading's stored verdict, as the owner's own views have
 it (the owner's choice, 10 Dec 2026, knowing a run of verdicts near an age band's edge can place the birth month).
@@ -54,6 +55,7 @@ import math
 import re
 import secrets
 import sqlite3
+import tomllib
 from collections.abc import Collection, Iterable, Mapping
 from dataclasses import dataclass, field
 from datetime import date
@@ -76,10 +78,9 @@ CONDITION_VARIABLES = ("pregnancy", "menopause")  # the variables kept as dated 
 FEMALE_ONLY = ("pregnancy", "menopause")  # never asked of a male profile: a range conditioned on one is ruled out
 
 # LOINC codes whose name says the specimen was taken fasting, among the codes `normalize.UNITS` knows: only
-# those can be judged. None of its 70 codes says so today (the 92 codes the NLM Clinical Tables LOINC search
-# finds for "fasting", Dec 2026, are all outside it); a fasting code added to the unit table goes here too.
-# The owner's mark on a draw wins over the code.
-FASTING_LOINCS: frozenset[str] = frozenset()
+# those can be judged: a fasting code added to the unit table goes here too. The owner's mark on a draw wins over
+# the code. 1558-6 is "Fasting glucose [Mass/volume] in Serum or Plasma" (NLM Clinical Tables LOINC search, Dec 2026).
+FASTING_LOINCS: frozenset[str] = frozenset({"1558-6"})
 
 STATUSES = ("within", "above", "below", "not_outside", "cant_judge", "printed")
 PRINTED_REASONS = (
@@ -825,42 +826,44 @@ def apply(conn: sqlite3.Connection, births: Mapping[int, tuple[int, int | None] 
     conn.executemany("INSERT INTO set_range_printed VALUES (?, ?, ?)", printed_rows)
     conn.executemany("INSERT INTO range_conditions VALUES (?, ?, ?, ?, ?, ?, ?, ?)", period_rows)
 
-    cur = conn.cursor()
-    cur.row_factory = sqlite3.Row  # the rows `judge` takes, as the cache gives them
-    ranges: dict[tuple[int, str], list[sqlite3.Row]] = {}
-    for r in cur.execute("SELECT * FROM set_ranges ORDER BY profile_id, range_id").fetchall():
-        ranges.setdefault((r["profile_id"], r["loinc"]), []).append(r)
-    periods: dict[int, list[sqlite3.Row]] = {}
-    for p in cur.execute("SELECT * FROM range_conditions ORDER BY event_id").fetchall():
-        periods.setdefault(p["profile_id"], []).append(p)
-    kept: dict[int, set[tuple[str, str]]] = {}
-    for pid, loinc, unit in printed_rows:
-        kept.setdefault(pid, set()).add((loinc, unit))
-    sexes = dict(conn.execute("SELECT profile_id, sex FROM profiles").fetchall())
-
-    labs = cur.execute(
-        """SELECT l.id, d.profile_id, l.doc_id, l.collected_at, d.doc_date, l.loinc, l.value_num, l.value_std, l.unit_std,
-                  l.comparator, l.fasting, l.duplicate_of
+    filled = []
+    for lab, pid, doc_id, collected_at, doc_date in conn.execute(
+        """SELECT l.id, d.profile_id, l.doc_id, l.collected_at, d.doc_date
            FROM lab_results l JOIN documents d USING (doc_id) WHERE d.profile_id IS NOT NULL ORDER BY l.id"""
-    ).fetchall()
-    filled, verdicts = [], []
-    for row in labs:
-        pid = row["profile_id"]
-        day = draw_day(row["collected_at"], row["doc_date"])
-        mark = decided[pid].fasting.get((row["doc_id"], day)) if pid in decided and day else None
+    ).fetchall():
+        day = draw_day(collected_at, doc_date)
+        mark = decided[pid].fasting.get((doc_id, day)) if pid in decided and day else None
         if mark is not None:
-            filled.append((int(mark), row["id"]))
-        if row["duplicate_of"] is not None:
-            continue
-        fasting = mark if mark is not None else _record_fasting(row["fasting"])
-        variables = variables_on(day, births.get(pid), sexes.get(pid), periods.get(pid, ()), fasting)
-        v = judge(row, ranges.get((pid, row["loinc"]), ()), kept.get(pid, set()), variables)
-        verdicts.append((row["id"], pid, variables.day, v.status, v.range_id,
-                         json.dumps(list(v.missing)) if v.missing else None, v.printed_reason))
+            filled.append((int(mark), lab))
     conn.executemany("UPDATE lab_results SET fasting = ? WHERE id = ?", filled)
-    conn.executemany("INSERT INTO set_range_verdicts VALUES (?, ?, ?, ?, ?, ?, ?)", verdicts)
+    sexes = dict(conn.execute("SELECT profile_id, sex FROM profiles").fetchall())
+    verdicts = [v for pid, sex in sorted(sexes.items()) for v in _verdicts(conn, pid, births.get(pid), sex)]
+    conn.executemany("INSERT INTO set_range_verdicts VALUES (?, ?, ?, ?, ?, ?, ?)", sorted(verdicts))
     return {"set_ranges": len(range_rows), "set_range_verdicts": len(verdicts), "set_range_fasting_marked": len(filled),
             "set_range_events_skipped": skipped}
+
+
+def _verdicts(conn: sqlite3.Connection, pid: int, birth: tuple[int, int | None] | None, sex: str | None) -> list[tuple]:
+    """One profile's `set_range_verdicts` rows, by the reading's id, judged from the cache's decisions and lab rows (the
+    fasting marks already in `lab_results.fasting`) and the person's birth and sex as given."""
+    cur = conn.cursor()
+    cur.row_factory = sqlite3.Row  # the rows `judge` takes, as the cache gives them
+    ranges: dict[str, list[sqlite3.Row]] = {}
+    for r in cur.execute("SELECT * FROM set_ranges WHERE profile_id = ? ORDER BY range_id", (pid,)).fetchall():
+        ranges.setdefault(r["loinc"], []).append(r)
+    periods = cur.execute("SELECT * FROM range_conditions WHERE profile_id = ? ORDER BY event_id", (pid,)).fetchall()
+    kept = {(r["loinc"], r["unit_std"]) for r in cur.execute("SELECT loinc, unit_std FROM set_range_printed WHERE profile_id = ?", (pid,))}
+    out = []
+    for row in cur.execute(
+        """SELECT l.id, l.collected_at, d.doc_date, l.loinc, l.value_num, l.value_std, l.unit_std, l.comparator, l.fasting
+           FROM lab_results l JOIN documents d USING (doc_id) WHERE d.profile_id = ? AND l.duplicate_of IS NULL ORDER BY l.id""",
+        (pid,),
+    ).fetchall():
+        variables = variables_on(draw_day(row["collected_at"], row["doc_date"]), birth, sex, periods, _record_fasting(row["fasting"]))
+        v = judge(row, ranges.get(row["loinc"], ()), kept, variables)
+        out.append((row["id"], pid, variables.day, v.status, v.range_id,
+                    json.dumps(list(v.missing)) if v.missing else None, v.printed_reason))
+    return out
 
 
 def _flag(x: bool | None) -> int | None:
@@ -948,25 +951,41 @@ def _as_agents_see(v: Verdict, ranges: Mapping[str, Mapping[str, Any]], banded_b
 
 def stale(conn: sqlite3.Connection, root: Path, profiles: Iterable[str]) -> bool:
     """Whether the cache's verdicts may be out of date for these profiles (tokens): a cache of another layout, a
-    profile it doesn't hold, or a set-range decision in the event files that it lacks or no longer matches. Compared
-    without the order, as `evidence.check_current` does. A birth date or sex changed in profiles.toml isn't seen
-    here: the cache holds no birth month to compare it with, and the next rebuild applies it."""
+    profile it doesn't hold, a set-range decision in the event files that it lacks or no longer matches (compared
+    without the order, as `evidence.check_current` does), or a birth date or sex changed in profiles.toml.
+
+    For that last one the cache holds nothing to compare a birth date with, on purpose: a person has few possible birth
+    dates, so any hash of one, salted or not, could be tried out until it matches. Instead the readings are judged again
+    from profiles.toml as it is now and compared with the stored verdicts, along with the birth year and sex the cache
+    does hold. A change that alters none of them (another day of the same month, say) leaves nothing out of date."""
     from diagnoser import rebuild  # rebuild imports this module
 
     tokens = [_profile(t) for t in profiles]
     kinds = ", ".join("?" * len(EVENT_KINDS))
     try:
+        people = tomllib.loads((root / "private" / "profiles.toml").read_text(encoding="utf-8")).get("profiles", {})
+    except (OSError, ValueError):  # Setup says what is wrong with the file
+        return True
+    try:
         layout = conn.execute("SELECT value FROM meta WHERE key = 'schema_version'").fetchone()
         if not layout or layout[0] != rebuild.SCHEMA_VERSION:
             return True
         for token in tokens:
-            row = conn.execute("SELECT profile_id FROM profiles WHERE token = ?", (token,)).fetchone()
-            if row is None:
+            row = conn.execute("SELECT profile_id, birth_year, sex FROM profiles WHERE token = ?", (token,)).fetchone()
+            entry = people.get(token) if isinstance(people, dict) else None
+            if row is None or not isinstance(entry, dict):
                 return True
             cached = sorted(json.dumps(json.loads(p), sort_keys=True) for (p,) in conn.execute(
                 f"SELECT payload FROM events WHERE profile_id = ? AND kind IN ({kinds})", (row[0], *EVENT_KINDS)).fetchall())
             written = sorted(json.dumps(ev, sort_keys=True) for _, ev in events.read(root, EVENT_KINDS, token))
             if cached != written:
+                return True
+            birth, sex = birth_of(entry), sex_of(entry)
+            if row[1] != (birth[0] if birth else None) or _sex(row[2]) != sex:
+                return True
+            held = conn.execute("SELECT lab_result_id, profile_id, day, status, range_id, missing, printed_reason "
+                                "FROM set_range_verdicts WHERE profile_id = ? ORDER BY lab_result_id", (row[0],)).fetchall()
+            if [tuple(v) for v in held] != _verdicts(conn, row[0], birth, sex):
                 return True
     except sqlite3.Error:
         return True

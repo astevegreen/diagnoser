@@ -34,6 +34,6 @@
     </div>
   </form>
   {% endif %}
-  <p class="setup-actions"><a href="/setup">Return to Setup</a></p>
+  <p class="setup-actions">{% if task.next_href %}<a href="{{ task.next_href }}">{{ task.next_label }}</a> · {% endif %}<a href="/setup">Return to Setup</a></p>
 </section>
 {% endblock %}
