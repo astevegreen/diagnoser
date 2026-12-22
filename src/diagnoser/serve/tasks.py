@@ -30,6 +30,8 @@ class TaskState:
     label: str = ""
     summary: str = ""
     error: str = ""
+    next_href: str = ""  # where the task page sends the owner next, with its label (serve/results.py)
+    next_label: str = ""
     cancel_event: threading.Event = field(default_factory=threading.Event)
     started_at: float = field(default_factory=time.monotonic)
 
@@ -50,6 +52,8 @@ class TaskState:
             "total": self.total,
             "unit": self.unit,
             "label": _red(self.label),
+            "next_href": self.next_href,
+            "next_label": self.next_label,
             "progress_text": _red(self.progress_text()),
             "message": _red(self.summary),
             "error": _red(self.error),
@@ -57,13 +61,15 @@ class TaskState:
         }
 
 
-def create_task(state: Any, kind: str, *, unit: str = "file", label: str = "") -> TaskState:
+def create_task(state: Any, kind: str, *, unit: str = "file", label: str = "", next_href: str = "", next_label: str = "") -> TaskState:
     """Create and register a new TaskState under `state._lock`."""
     task = TaskState(
         task_id=secrets.token_hex(8),
         kind=kind,
         unit=unit,
         label=label,
+        next_href=next_href,
+        next_label=next_label,
         started_at=state.clock(),
     )
     with state._lock:
