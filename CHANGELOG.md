@@ -5,6 +5,7 @@ All notable changes to Diagnoser are listed here, in the style of [Keep a Change
 ## [Unreleased]
 
 - Every page says what the last database update had to skip, where, and what to do: event lines that can't be read in full, Garmin or wearable imports whose stored extract is old or damaged, and second copies of a phone response that differ. An unreadable import no longer blocks the rest, and the next import reads its archived original again.
+- **Panel names**: a page where the owner accepts, changes, declines or withdraws drafted panels (lipid, CBC, metabolic, liver, thyroid), each with its sources. A follow-up that names an accepted panel then finds a later report and says how much of it the report holds ("1 of 4 tests"); the brief prints the report that may answer an open loop beside it. Nothing counts until accepted, and only the owner closes a follow-up.
 - A guided tour on made-up records: a quick look at Setup, then one problem from a check-in to the doctor's brief, with the reader doing each step. Home offers it once per person and keeps a **Take the tour** link; it opens in a demo window of its own and never touches real records.
 - Saving a possibility's status refreshes the database, as check-ins and medication saves do, so the brief opens without a manual Update database.
 - Agents see the Genome reports beyond the PGx card: `context` lists their findings with citable refs (curated columns, values as written), and `query` reads every row.
