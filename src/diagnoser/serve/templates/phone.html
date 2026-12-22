@@ -19,7 +19,7 @@
   {% if notes %}
   <p class="muted">Each note was read by plain rules on this PC, and a field the rules weren't sure of is left empty. Check it, change anything, then log it as a check-in. Until then a note isn't on any issue and no red-flag rule has seen it. A medicine named here never changes the medication list.</p>
   {% for n in notes %}
-  {% set t = typed if typed is defined and typed and typed.note == n.id else none %}
+  {% set t = typed if typed is defined and typed and typed.action == "note_confirm" and typed.note == n.id else none %}
   {% set issue = t.issue_id if t else n.draft.issue_id %}
   <div class="maprow">
     <p><strong>{{ n.text }}</strong> <span class="muted">sent {{ n.day }}</span></p>

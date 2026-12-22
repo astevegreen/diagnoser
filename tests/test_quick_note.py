@@ -48,7 +48,8 @@ def test_a_plain_note(text, draft):
     # a dose or a count
     ("took 5/10 mg", None), ("knee 5/10 mg", None), ("knee 5/10mg", None), ("Norco 5/10 for knee", None), ("5/10 norco for knee", None),
     ("amlodipine 5/10", None), ("knee 5/10 percocet helped", None), ("percocet 5/10 for knee", None),
-    ("percocet, 5/10", None), ("knee: percocet, 5/10", None), ("knee sore, took percocet, 5/10", None), ("knee sore. Percocet. 5/10", None),
+    ("Yesterday, knee 5/10", None), ("knee 5/10. That was yesterday", None), ("Not knee, 5/10", None), ("no migraine. 5/10", None),
+    ("5/10, percocet", None), ("5/10, knee", 5), ("percocet, 5/10", None), ("knee: percocet, 5/10", None), ("knee sore, took percocet, 5/10", None), ("knee sore. Percocet. 5/10", None),
     ("knee sore\npercocet today\n5/10", None), ("percocet - 5/10", None), ("percocet (5/10)", None), ("percocet, 5 out of 10", None),
     ("knee sore, percocet; 5/10", None), ("percocet, but 5/10", None), ("percocet, knee 5/10", 5), ("gardening, 5/10", None), ("took ibuprofen 5/10", None), ("knee sore 5 out of 10 days", None), ("5 of 10 tablets left", None),
     # not a whole number from 0 to 10
@@ -96,7 +97,7 @@ def test_a_closed_issue_is_never_drafted_and_makes_its_twin_unsure():
     ("knee sore after stairs and running", "stairs, running"), ("knee worse with stress", "stress"), ("hip bad after gardening", "gardening"),
     ("hip bad after long drive", "a long drive"), ("after stairs, stairs again", "stairs"),
     ("no pain after stairs", None), ("knee better after walking", None), ("knee didn't mind it after stairs", None),
-    ("couldn't do stairs", None), ("stairs today", None), ("after lunch", None), ("was it from stairs?", None), ("took ibuprofen after stairs", None),
+    ("couldn't do stairs", None), ("stairs today", None), ("after lunch", None), ("knee sore after skipping stairs", None), ("was it from stairs?", None), ("took ibuprofen after stairs", None),
 ])
 def test_triggers(text, triggers):
     assert _read(text).triggers == triggers
@@ -107,7 +108,7 @@ def test_triggers(text, triggers):
     ("took ibuprofen for the knee", "ibuprofen"), ("took ibuprofen and it helped", "ibuprofen"), ("took Norco but no change", "Norco"),
     ("didn't take ibuprofen", None), ("never tried ice", None), ("took nothing", None), ("took the stairs", None), ("tried to run", None),
     ("used to hurt", None), ("it took a while", None), ("my wife took ibuprofen", None), ("worse after I took ibuprofen", None),
-    ("took ibuprofen?", None), ("should have used ice", None), ("took [redacted] pills", None), ("took off work", None), ("took", None),
+    ("took ibuprofen?", None), ("should have used ice", None), ("took [redacted] pills", None), ("took off work", None), ("took kids to school", None), ("took", None),
 ])
 def test_treatment(text, treatment):
     assert _read(text).treatment == treatment

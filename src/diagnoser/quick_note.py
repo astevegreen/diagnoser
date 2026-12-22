@@ -60,6 +60,7 @@ _BODY = _set("knee hip back neck shoulder elbow wrist hand finger thumb ankle fo
 _NEGATORS = _set("not no never without nothing none isnt wasnt dont didnt doesnt cant couldnt wont havent hasnt aint nor hardly forgot")
 _OTHER_DAY = _set("yesterday last ago earlier was were usually normally previously before previous tomorrow next until since "
                   "goal target hope hoping aim if expect expected would could should")
+_WHOLE_NOTE_PAST = _set("yesterday last ago tomorrow")  # these count wherever in the note they stand
 _EVENTS = _set("mri xray scan ultrasound appointment appt visit surgery injection procedure date dated dob born follow followup "
                "doctor dr refill prescription rx monday tuesday wednesday thursday friday saturday sunday mon tue tues wed thu thurs fri "
                "january february march april june july august september october november december jan feb mar apr jun jul aug sep sept "
@@ -77,14 +78,15 @@ _SCORE_NEXT = _set("after with when today now and this from on in at while tonig
 _RANGE_WORDS = _set("to or then now maybe and down up not no later")
 _CAME = _set("came come comes coming went go goes going got get getting")
 _CUES = _set("after from when while during with by on because due")
-_BETTER = _set("better easier helped helps help eased eases ease relief relieved improved fine ok okay good gone settled")
+_BETTER = _set("better easier helped helps help eased eases ease relief relieved improved fine ok okay good gone settled "
+               "skip skipped skipping avoid avoided avoiding")
 _TAKING = _set("took tried used applied")
 _NOT_ME = _set("he she they we you wife husband son daughter mom dad partner it that this which was were be been being get got to")
 _TAKING_UNSURE = _NEGATORS | _set("almost nearly should could would wish")
 _TIMED = _set("if before after when until since")  # "after I took ibuprofen": what happened then isn't what was tried for it
 _TREATMENT_ENDS = _NEGATORS | _set("after when while during because due before for so then which since until helped helps")
 _AND_ENDS = _TAKING | _set("it i that now still then felt feel went is was")
-_NOT_TREATMENT = _set("to off it time place part care over up out fall step turn break while age ages day hour minute trip that this them me him her long longer "
+_NOT_TREATMENT = _set("to off it time place part care over up out fall step turn break while age ages day hour minute trip that this them me him her long longer kid kids child children dog nap "
                       "stair stairs walk walking run running drive bus train tumble")
 
 
@@ -227,10 +229,19 @@ def _severity(text: str, issues: Iterable[Issue], medicines: frozenset[str]) -> 
         return None
     if re.search(r"\bused to\b", text[slice(*clause)], re.IGNORECASE):
         return None
+    if any(w.norm in _WHOLE_NOTE_PAST for w in _words(text)):
+        return None
     fine = _SCORE_WORDS | _SIDES | {w for i in issues for w in _title_words(i.title)[0]}
-    lead = [w.norm for w in _words(text, 0, m.start()) if w.norm not in _SCORE_FILLERS]
+    earlier = [w for w in _words(text, 0, m.start()) if w.norm not in _SCORE_FILLERS]
+    lead = [w.norm for w in earlier]
     if lead and (lead[-1] not in fine - _LINK_WORDS - _UNITS - _EVENTS or lead[-1] in medicines or _is_number(lead[-1])):
         return None
+    if earlier:  # "no migraine. 5/10": the word before is negated in its own clause
+        start = max((s for s, _e in _clauses(text) if s <= earlier[-1].start), default=0)
+        if any(_negates(w.norm) for w in _words(text, start, earlier[-1].start)):
+            return None
+    else:  # the note opens with the score, so what follows decides, whatever comma lies between ("5/10, percocet")
+        after = after or _words(text, m.end())
     if after:
         nxt = after[0].norm
         if nxt in _UNITS or nxt in medicines or nxt not in fine | _TRIGGER_WORDS | _SCORE_NEXT | _ARTICLES:

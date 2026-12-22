@@ -168,6 +168,18 @@ def test_a_refused_form_keeps_what_was_typed(fx):
     assert "lifting <b>" not in r.text and ">my words</textarea>" in page and ">hip 2/10</textarea>" in page
 
 
+def test_a_dismissal_that_cant_be_written_keeps_the_draft_on_the_page(fx, monkeypatch):
+    _issue(fx)
+    _note(fx)
+
+    def full(*args, **kwargs):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(events, "append", full)
+    r = _post(_client(fx), {"action": "note_dismiss", "note": _waiting(fx)[0]["id"]})
+    assert r.status_code == 422 and f'<option value="{KNEE}" selected>' in r.text and 'value="ibuprofen"' in r.text
+
+
 def test_a_dismissed_note_stays_dismissed(fx):
     _issue(fx)
     _note(fx)
