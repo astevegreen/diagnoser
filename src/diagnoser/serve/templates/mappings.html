@@ -2,8 +2,29 @@
 {% block title %}LOINC map · Diagnoser{% endblock %}
 {% macro printed(e) -%}
 Units: {% for u in e.units %}{{ u.label or "no unit" }} ({{ u.count }}){% if not loop.last %}, {% endif %}{% endfor %}
-{%- if e.specimens %} · Specimen: {% for sp in e.specimens %}{{ sp.label }} ({{ sp.count }}){% if not loop.last %}, {% endif %}{% endfor %}{% endif %}
+{%- if e.specimens %} · Specimen: {% for sp in e.specimens %}{{ sp.label }} ({{ sp.count }}){% if not loop.last %}, {% endif %}{% endfor %}{% if e.unrecorded %}, not recorded ({{ e.unrecorded }}){% endif %}{% endif %}
 {%- endmacro %}
+{% macro choice(c, focus=false) %}
+  <form method="post" action="/mappings" class="maprow">
+    <input type="hidden" name="key" value="{{ c.key }}">
+    {{ caller() }}
+    {% if c.units %}<p class="muted">{{ printed(c) }}</p>{% endif %}
+    {% if c.proposal %}
+    <p class="muted">Proposed by an agent: <code>{{ c.proposal.loinc }}</code>{% if c.proposal.unit %}, printed in {{ c.proposal.unit }}{% endif %}.</p>
+    {% for line in c.wont_convert %}<p><span class="tag warn">{{ line }}</span></p>{% endfor %}
+    {% endif %}
+    <label>LOINC code <input name="loinc" value="{{ c.proposal.loinc if c.proposal else '' }}" pattern="\d{1,7}-\d" size="10" required{% if focus %} autofocus{% endif %}></label>
+    <button type="submit" name="action" value="confirm">Save to the map</button>
+    {% if c.proposal %}<button type="submit" name="action" value="reject" class="secondary" formnovalidate>Reject the proposal</button>{% endif %}
+  </form>
+{% endmacro %}
+{% macro every(w, focus=false) %}
+  {% call choice(w.every, focus) %}
+    <p>{% if w.choices %}<strong>{{ w.name }}</strong>, any specimen{% else %}<strong>{{ w.name }}</strong>{% endif %} <span class="muted">{{ w.count }} result(s){% if w.choices and w.unrecorded %}, {{ w.unrecorded }} with no specimen recorded{% endif %}{% if w.profiles %} · {% for p in w.profiles %}<code>{{ p }}</code>{% if not loop.last %}, {% endif %}{% endfor %}{% endif %}</span></p>
+    {% if w.mix %}<p><span class="tag warn">One code here would cover different specimens: {{ w.mix | join(", ") }}</span></p>{% endif %}
+    {% if w.choices and w.unrecorded %}<p class="muted">The results with no specimen recorded can only take a code from here. A specimen with its own code keeps it.</p>{% endif %}
+  {% endcall %}
+{% endmacro %}
 {% block body %}
 <header class="page-head">
   <p><a href="/sources">See also: Source map &rarr;</a></p>
@@ -26,20 +47,20 @@ Units: {% for u in e.units %}{{ u.label or "no unit" }} ({{ u.count }}){% if not
   <p class="banner warn">There is no cache yet. Press <a href="/setup#step-import_rebuild">Update database on Setup</a>, then reload this page. (Terminal: <code>uv run diagnoser rebuild</code>.)</p>
   {% elif model.waiting %}
   <p class="muted">Each test name in the cache with no LOINC code, as of the last rebuild. Confirm the proposed code, type another in its place, or reject the proposal. A code you save fills in after <a href="/setup#step-import_rebuild">Update database on Setup</a>.</p>
-  <p class="muted">The map goes by the name alone, so every row with that name takes the code, whatever its specimen or unit. A row in a unit the code has no conversion for gets no standard value and stays out of the trend charts; the page says so, and you can still save.</p>
+  <p class="muted">A code can be for a test name with one specimen (blood and urine of one name are different tests), or for the name whatever the specimen. The one with the specimen wins. Serum and plasma count as one specimen, because one code covers both. A result that came with its own code keeps it.</p>
+  <p class="muted">A row in a unit the code has no conversion for gets no standard value and stays out of the trend charts; the page says so, and you can still save.</p>
   {% for w in model.waiting %}
-  <form method="post" action="/mappings" class="maprow">
-    <input type="hidden" name="key" value="{{ w.key }}">
-    <p><strong>{{ w.name }}</strong> <span class="muted">{{ w.count }} result(s){% if w.profiles %} · {% for p in w.profiles %}<code>{{ p }}</code>{% if not loop.last %}, {% endif %}{% endfor %}{% endif %}</span></p>
-    {% if w.units %}<p class="muted">{{ printed(w) }}</p>{% endif %}
-    {% if w.proposal %}
-    <p class="muted">Proposed by an agent: <code>{{ w.proposal.loinc }}</code>{% if w.proposal.unit %}, printed in {{ w.proposal.unit }}{% endif %}.</p>
-    {% for line in w.wont_convert %}<p><span class="tag warn">{{ line }}</span></p>{% endfor %}
-    {% endif %}
-    <label>LOINC code <input name="loinc" value="{{ w.proposal.loinc if w.proposal else '' }}" pattern="\d{1,7}-\d" size="10" required{% if loop.first %} autofocus{% endif %}></label>
-    <button type="submit" name="action" value="confirm">Save to the map</button>
-    {% if w.proposal %}<button type="submit" name="action" value="reject" class="secondary" formnovalidate>Reject the proposal</button>{% endif %}
-  </form>
+  {% set first = loop.first %}
+  {% for c in w.choices %}
+  {% call choice(c, first and loop.first) %}
+    <p><strong>{{ w.name }}</strong>, specimen: <strong>{{ c.label }}</strong> <span class="muted">{{ c.count }} result(s)</span></p>
+  {% endcall %}
+  {% endfor %}
+  {% if w.every_first %}
+  {{ every(w, first and not w.choices) }}
+  {% else %}
+  <details class="sub"><summary>One code for {{ w.name }}, any specimen</summary>{{ every(w) }}</details>
+  {% endif %}
   {% endfor %}
   {% else %}
   <p class="banner ok">Every test name in the cache has a code.</p>
@@ -48,13 +69,22 @@ Units: {% for u in e.units %}{{ u.label or "no unit" }} ({{ u.count }}){% if not
 
 <section id="confirmed">
   <h2>The map</h2>
+  {% if model.behind %}<p class="banner warn">The map has changed since the last database update, so the results don't all have its codes yet. Press <a href="/setup#step-import_rebuild">Update database on Setup</a>.</p>{% endif %}
   {% if model.confirmed %}
   <div class="scroll">
   <table>
-    <tr><th>Test name</th><th>LOINC</th><th>Standard unit</th>{% if model.cache %}<th>In the cache</th>{% endif %}</tr>
+    <tr><th>Test name</th><th>Specimen</th><th>LOINC</th><th>Standard unit</th>{% if model.cache %}<th>In the cache</th>{% endif %}</tr>
     {% for c in model.confirmed %}
-    <tr><td>{{ c.key }}</td><td><code>{{ c.loinc }}</code></td><td>{% if c.unit %}{{ c.unit }}{% else %}<span class="muted">no standard unit yet</span>{% endif %}</td>
-      {%- if model.cache %}<td>{% if c.units %}<span class="muted">{{ printed(c) }}</span>{% for line in c.wont_convert %}<br><span class="tag warn">{{ line }}</span>{% endfor %}{% else %}<span class="muted">no rows</span>{% endif %}</td>{% endif %}</tr>
+    <tr><td>{{ c.name }}</td><td>{% if c.specimen %}{{ c.specimen }}{% else %}<span class="muted">any</span>{% endif %}</td><td><code>{{ c.loinc }}</code></td><td>{% if c.unit %}{{ c.unit }}{% else %}<span class="muted">no standard unit yet</span>{% endif %}</td>
+      {%- if model.cache %}<td>{% if c.units %}<span class="muted">{{ printed(c) }}</span>{% for line in c.wont_convert %}<br><span class="tag warn">{{ line }}</span>{% endfor %}
+        {%- if c.mix %}<br><span class="tag warn">One code covers different specimens: {{ c.mix | join(", ") }}</span>{% endif %}
+        {%- if c.choices %}
+        <details class="sub"{% if c.choices | selectattr("proposal") | list %} open{% endif %}><summary>Give a specimen its own code</summary>
+        {% for s in c.choices %}{% call choice(s) %}
+          <p>Specimen: <strong>{{ s.label }}</strong> <span class="muted">{{ s.count }} result(s)</span></p>
+        {% endcall %}{% endfor %}
+        </details>
+        {%- endif %}{% else %}<span class="muted">no rows</span>{% endif %}</td>{% endif %}</tr>
     {% endfor %}
   </table>
   </div>
