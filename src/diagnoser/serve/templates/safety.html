@@ -6,7 +6,7 @@
 </ul>
 {%- endmacro %}
 {% macro message_list(messages) -%}
-{% for m in messages %}<p class="banner calm">{% if m.when %}<strong>When {{ m.when }}:</strong> {% endif %}{{ m.message }}</p>{% if m.ours %}<p class="hint"><span class="badge warn">Our wording, not the source's</span> {{ m.ours }}</p>{% endif %}{% endfor %}
+{% for m in messages %}<p class="banner calm">{% if m.when %}<strong>Trigger: {{ m.when }}.</strong> {% endif %}{{ m.message }}</p>{% if m.ours %}<p class="hint"><span class="badge warn">Our wording, not the source's</span> {{ m.ours }}</p>{% endif %}{% endfor %}
 {%- endmacro %}
 {% macro person_ticks(prefix, d) -%}
 {% for p in d.people %}
@@ -71,7 +71,7 @@
 {% for heading, anchor, drafts in groups %}
 <section id="{{ anchor }}">
   <h2>{{ heading }}</h2>
-  <p class="muted">{% if anchor == "flags" %}A red flag shows its message on the Issues page and holds that issue's differential until you acknowledge it.{% else %}A signal goes with the person's differential as a known link, with its source, and colors the medicine's bar on the charts of the tests it names.{% endif %} Where the sources leave a choice, the answers stand side by side, each with what is behind it. None is marked as the usual one: the choice is yours.</p>
+  <p class="muted">{% if anchor == "flags" %}A red flag shows its message on the Issues page and holds that issue's differential until you acknowledge it.{% else %}A signal goes with the person's differential as a known link, with its source, and colors the medicine's bar on the charts of the tests it names.{% endif %} Where the sources leave a choice, the answers stand side by side, each with what is behind it. None is marked as the usual one: the choice is yours. A message with [square brackets] shows wording that another question decides.</p>
   {% for d in drafts %}
   <details class="med-card" id="draft-{{ d.id }}">
     <summary><strong>{{ d.title }}</strong>
