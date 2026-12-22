@@ -889,6 +889,19 @@ def _checkin_day(form: dict, today: date | None = None) -> str:
     return day.isoformat()
 
 
+def checkin_event(root: Path, issue_id: str, form: dict, day: str | None = None, **extra) -> dict:
+    """The `checkin_logged` event a check-in form makes, its text checked for identifiers. `day` is set by the caller when
+    it isn't the form's to say; `extra` goes on the event (a quick note's `via`, `response_id` and `resolves`)."""
+    fields = {k: _form_text(form, k, NOTE_MAX if k == "notes" else TEXT_MAX)
+              for k in ("character", "triggers", "helped", "function_note", "treatment", "notes")}
+    severity = None if form.get("severity_omit") == "1" else _form_int(form, "severity", "severity", SEVERITY)
+    stiffness = _form_int(form, "stiffness", "stiffness (minutes)")
+    if severity is None and stiffness is None and not any(fields.values()):
+        raise UserError("fill in at least one field of the check-in")
+    _clean(root, fields)
+    return events.new(CHECKIN, issue_id=issue_id, local_date=day or _checkin_day(form), severity=severity, stiffness=stiffness, **fields, **extra)
+
+
 def _write(root: Path, book: Book, profile: str, machine: str, out: list[dict], ev: dict) -> None:
     from diagnoser.medications import _stamps
 
@@ -987,16 +1000,7 @@ def act(root: Path, profile: str, form: dict, machine: str, written: list[dict] 
         _write(root, book, profile, machine, out, events.new(CLOSED if action == "close" else REOPENED, issue_id=issue_id, reason=reason))
         return "issue_closed" if action == "close" else "issue_reopened"
     if action == "checkin":
-        fields = {k: _form_text(form, k, NOTE_MAX if k == "notes" else TEXT_MAX)
-                  for k in ("character", "triggers", "helped", "function_note", "treatment", "notes")}
-        severity = None if form.get("severity_omit") == "1" else _form_int(form, "severity", "severity", SEVERITY)
-        stiffness = _form_int(form, "stiffness", "stiffness (minutes)")
-        if severity is None and stiffness is None and not any(fields.values()):
-            raise UserError("fill in at least one field of the check-in")
-        _clean(root, fields)
-        ev = events.new(CHECKIN, issue_id=issue_id, local_date=_checkin_day(form),
-                        severity=severity, stiffness=stiffness, **fields)
-        _write(root, book, profile, machine, out, ev)
+        _write(root, book, profile, machine, out, checkin_event(root, issue_id, form))
         return "checkin_logged"
     if action == "attach_checkin":
         checkin_id = str(form.get("checkin_id") or "").strip()
