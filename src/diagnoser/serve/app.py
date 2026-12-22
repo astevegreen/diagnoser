@@ -16,6 +16,7 @@ Owner-only actions live here, never in the CLI:
 - M1.0: assigning a profile to each document in a raw root that mixes people;
 - M1: reviewing and verifying staged documents (review.py), one per screen;
 - M1: the spot check of FHIR imports (spotcheck.py);
+- M1: reading results out of a document kept as a local note (results.py);
 - M1: dropping or restoring one row of a verified document (rowdrop.py);
 - M1: the de-dup override, on the Duplicates page (dedup.py);
 - M1: closing or dismissing a follow-up on the trends page (followups.py);
@@ -119,6 +120,7 @@ MESSAGES = {
     "draft": ("ok", "Draft saved. It opens here next time, on either machine."),
     "verified": ("ok", "Verified. The document moved to verified/; here is the next one."),
     "dismissed": ("ok", "Dismissed from the review queue. The original file was left untouched."),
+    "reading_set_aside": ("ok", "The reading is set aside: the note is as it was. Reading it again is free."),
     "restored": ("ok", "Restored: the document is back in the review queue, with any draft you had."),
     "checkin_removed": ("ok", "Check-in removed. Its entry stays in the event files, marked removed."),
     "checkin_restored": ("ok", "Check-in brought back."),
@@ -404,7 +406,7 @@ def _canonical_get_path(path: str) -> str:
         base = path[: -len("/cancel")]
         tid = base.rsplit("/", 1)[-1]
         return base if re.fullmatch(r"[0-9a-f]{16}", tid) else "/setup"
-    if path.startswith("/review/") and (path.endswith("/dismiss") or path.endswith("/reopen") or path.endswith("/mask")):
+    if path.startswith("/review/") and (path.endswith("/dismiss") or path.endswith("/reopen") or path.endswith("/mask") or path.endswith("/set-aside")):
         return "/review"
     for prefix, target in _POST_ONLY_PREFIXES:
         if path.startswith(prefix):
@@ -910,11 +912,12 @@ def create_app(state: ServeState) -> FastAPI:
 
     @app.get("/review")
     async def review_queue_page(request: Request, msg: str = "", undo: str = ""):
-        from diagnoser import review
+        from diagnoser import note_reading, review
 
         cfg = _load(state)
         items = review.queue_items(cfg.data_root) if cfg is not None and cfg.data_root else []
         dismissed = review.dismissed_items(cfg.data_root) if cfg is not None and cfg.data_root else []
+        local_notes = note_reading.verified_notes(cfg.data_root) if cfg is not None and cfg.data_root else []
         progress = (
             review.progress_counts(cfg.data_root)
             if cfg is not None and cfg.data_root
@@ -934,6 +937,7 @@ def create_app(state: ServeState) -> FastAPI:
                 error=None,
                 nav=nav,
                 dismissed=dismissed,
+                local_notes=local_notes,
                 undo=_undo_doc(undo) if msg == "dismissed" else "",
             )
         return _render(
@@ -946,6 +950,7 @@ def create_app(state: ServeState) -> FastAPI:
             error=None,
             nav=nav,
             dismissed=dismissed,
+            local_notes=local_notes,
             undo=_undo_doc(undo) if msg == "dismissed" else "",
         )
 
@@ -1822,11 +1827,12 @@ def create_app(state: ServeState) -> FastAPI:
     app.include_router(setup_router(state, _render, _load, MESSAGES))
     app.include_router(share_router(state, _render, _load))
 
-    from diagnoser.serve import briefs, genome, possibilities, ranges, spotcheck, timelines
+    from diagnoser.serve import briefs, genome, possibilities, ranges, results, spotcheck, timelines
 
     app.include_router(briefs.router(state))
     app.include_router(possibilities.router(state))
     app.include_router(spotcheck.router(state))
+    app.include_router(results.router(state))
     app.include_router(timelines.router(state))
     app.include_router(genome.router(state))
     app.include_router(_tour.router(state))

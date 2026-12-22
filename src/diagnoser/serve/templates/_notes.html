@@ -1,0 +1,15 @@
+{# The verified documents kept only as local notes, each with a way to read its results (note_reading.verified_notes). #}
+{% if local_notes %}
+<details class="dismissed-list" id="local-notes">
+  <summary>Kept as notes, without results ({{ local_notes | length }})</summary>
+  <p class="muted">These were taken in on this computer as text only, so their results aren't in the charts. The next page shows the cost before anything is sent.</p>
+  <ul class="dash-list">
+    {% for d in local_notes %}
+    <li>
+      <span><strong>{{ d.filename }}</strong> <span class="muted dash-meta">{{ d.doc_date or "no date" }} · <code>{{ d.profile }}</code></span></span>
+      <a href="/review/{{ d.profile }}/{{ d.doc_id }}/results" class="btn-link secondary">Read results from this</a>
+    </li>
+    {% endfor %}
+  </ul>
+</details>
+{% endif %}
