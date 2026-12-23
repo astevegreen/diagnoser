@@ -91,6 +91,13 @@
   <p class="banner ok">All {{ checklist.total_count }} setup steps are complete.</p>
   {% endif %}
 
+  <div id="update-database">
+    <p class="muted"><strong>Update database</strong> puts what you reviewed, saved or logged into Trends, the brief and Search. Run it any time.</p>
+    <form method="post" action="/setup/run/rebuild" class="inline">
+      <button type="submit" class="secondary">Update database</button>
+    </form>
+  </div>
+
   <details class="setup-steps-details">
     <summary>All {{ checklist.total_count }} setup steps ({{ checklist.done_count }} done)</summary>
     <ol class="setup-list">
