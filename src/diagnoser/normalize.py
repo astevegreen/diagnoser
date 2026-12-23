@@ -68,6 +68,8 @@ SPECIMENS: dict[str, tuple[str, ...]] = {
                       "urine 24hr", "urine 24h"),
     "cerebrospinal fluid": ("csf", "cerebral spinal fluid"),
     "stool": ("feces", "faeces"),
+    # Seminal plasma and washed semen are other LOINC tests, so they aren't listed.
+    "semen": ("ejaculate", "seminal fluid", "semen ejaculate", "sem", "smn"),
 }
 _SPECIMEN = {spelling: name for name, others in SPECIMENS.items() for spelling in (name, *others)}
 
@@ -197,6 +199,19 @@ _GLUCOSE = {"mg/dl": 1.0, "mmol/l": 18.016}  # glucose 180.16 g/mol (Young: x 0.
 _CHOLESTEROL = {"mg/dl": 1.0, "mmol/l": 38.67}  # cholesterol 386.65 g/mol (Young: mg/dL x 0.02586 = mmol/L)
 _EGFR = dict.fromkeys(("ml/min/1.73m2", "ml/min/1.73m^2", "ml/min/1.73m²", "ml/min/{1.73_m2}", "ml/min/1.73sqm"), 1.0)
 _ESR = {"mm/h": 1.0, "mm/hr": 1.0}
+# Semen counts, in millions. `unit_key` folds case, so "M/mL" is `m/ml`: for a count of cells it can only be million (milli
+# means nothing there), and only the semen codes take it. Left out as unclear: "mil" (also a thousand), "MM" and a bare "M".
+_TEN6 = ("10^6", "10*6", "x10^6", "x10*6", "x10e6", "10e6", "x10(6)", "10(6)", "×10^6", "10⁶", "x10⁶", "×10⁶", "million", "millions", "mill", "mio")
+_PER_ML_MILLIONS = {  # 10^6/mL = 10^3/uL = 10^9/L
+    **_PER_UL_THOUSANDS,
+    **{f"{n}/ml": 1.0 for n in (*_TEN6, "m", "millionsperm")}, "millionperml": 1.0,
+    **dict.fromkeys(("/ml", "cells/ml", "sperm/ml"), 1e-6),
+}
+_MILLIONS = {  # a number in the whole ejaculate, never per volume
+    **dict.fromkeys((*_TEN6, "millionsperm"), 1.0),
+    **{f"{n}/{per}": 1.0 for n in (*_TEN6, "m") for per in ("ejaculate", "ejac")}, "millionperejaculate": 1.0,
+    **dict.fromkeys(("/ejaculate", "sperm/ejaculate"), 1e-6),
+}
 
 UNITS: dict[str, tuple[str, dict[str, float]]] = {
     # The fixtures' four.
@@ -279,6 +294,23 @@ UNITS: dict[str, tuple[str, dict[str, float]]] = {
     "30522-7": ("mg/L", {"mg/l": 1.0, "mg/dl": 10.0}),  # C reactive protein, high sensitivity: its own series, apart from 1988-5
     "30341-2": ("mm/h", _ESR),  # ESR
     "4537-7": ("mm/h", _ESR),  # ESR, Westergren
+    # Semen analysis (`semen.py` has LOINC's names). Checked 23 Dec 2026. Deprecated and not used: 10586-6 (volume), 10595-7
+    # (concentration), 13628-3 (motility). A code for washed, concentrated, post-vasectomy or timed semen is another test.
+    "3160-9": ("mL", {"ml": 1.0, "cc": 1.0}),  # volume
+    "9780-8": ("10^6/mL", _PER_ML_MILLIONS),  # sperm concentration
+    "107184-4": ("10^6", _MILLIONS),  # total sperm count
+    "6800-7": ("%", _PERCENT),  # motile sperm, total motility
+    "14194-5": ("%", _PERCENT),  # progressive motility
+    "10620-3": ("%", _PERCENT),  # non-progressive motility
+    "10611-2": ("%", _PERCENT),  # immotile
+    "10622-9": ("%", _PERCENT),  # normal forms; LOINC has no code by criteria (strict or other)
+    "10613-8": ("%", _PERCENT),  # vitality
+    "2752-4": ("pH", {"ph": 1.0, "[ph]": 1.0, "phunits": 1.0, "": 1.0}),  # pH, mostly printed with no unit
+    "10580-9": ("min", {**dict.fromkeys(("min", "mins", "minute", "minutes"), 1.0), **dict.fromkeys(("h", "hr", "hour", "hours"), 60.0)}),  # liquefaction time
+    "10579-1": ("10^6/mL", _PER_ML_MILLIONS),  # leukocytes; a count per high power field is another code
+    "10585-8": ("10^6/mL", _PER_ML_MILLIONS),  # round cells
+    "104620-0": ("%", _PERCENT),  # DNA fragmentation index, by flow cytometry
+    "107482-2": ("10^6", _MILLIONS),  # total motile sperm count
 }
 
 
