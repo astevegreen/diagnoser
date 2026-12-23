@@ -488,10 +488,6 @@ def signed_number(text: str | None) -> float | None:
     return -num if num is not None and m.group(2) and m.group(2) != "+" else num
 
 
-def is_signed_number(text: str | None) -> bool:
-    return signed_number(text) is not None
-
-
 def signed_range(text: str | None) -> tuple[float | None, float | None]:
     """A printed range's bounds as the lab rows read them (`parse_range`), and also with signs: `> -1.0` is
     (-1.0, None), `-2.5 to -1.0` is (-2.5, -1.0). A range in words gives no bounds; its text is kept."""

@@ -533,13 +533,16 @@ def chart_csp(html: str) -> str:
 
 
 def timeline(conn: sqlite3.Connection, profile: str) -> list[dict]:
-    """Each document with a date, newest first: its type, source, status and how many results and follow-ups it holds."""
+    """Each document with a date, newest first: its type, source, status and how many results, measurements and follow-ups it holds."""
+    held = conn.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'measurements'").fetchone()  # not in an older cache
+    measured = "(SELECT COUNT(*) FROM measurements m WHERE m.doc_id = d.doc_id)" if held else "0"
     rows = conn.execute(
-        """
+        f"""
         SELECT d.doc_id, d.doc_date, d.doc_type, d.source_kind, d.status,
                COALESCE(d.extractor_version LIKE 'text-note-%', 0) AS local_note,
                (SELECT COUNT(*) FROM lab_results r WHERE r.doc_id = d.doc_id AND r.duplicate_of IS NULL) AS labs,
                (SELECT COUNT(*) FROM lab_results r WHERE r.doc_id = d.doc_id AND r.duplicate_of IS NOT NULL) AS dups,
+               {measured} AS measured,
                (SELECT COUNT(*) FROM follow_ups f WHERE f.doc_id = d.doc_id) AS follow_ups
         FROM documents d JOIN profiles p USING (profile_id)
         WHERE p.token = ? AND d.doc_date IS NOT NULL AND d.doc_date != ''

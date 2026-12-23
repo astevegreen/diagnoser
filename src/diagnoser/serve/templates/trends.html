@@ -128,7 +128,7 @@
     <tr>
       <td>{{ d.doc_date }}</td><td>{{ doc_ref(d.doc_id, d.doc_type, d.doc_date) }}</td><td>{{ (d.doc_type or "") | replace("_", " ") }}</td>
       <td>{{ (d.source_kind or "") | replace("_", " ") }}</td><td>{{ d.status }}</td>
-      <td>{{ d.labs }}{% if d.dups %} <span class="muted">(+{{ d.dups }} already counted)</span>{% endif %}</td><td>{{ d.follow_ups or "" }}</td>
+      <td>{{ d.labs }}{% if d.dups %} <span class="muted">(+{{ d.dups }} already counted)</span>{% endif %}{% if d.measured %} <span class="muted">+ {{ d.measured }} measured</span>{% endif %}</td><td>{{ d.follow_ups or "" }}</td>
       <td>{% if d.status == "verified" %}<form method="post" class="inline" action="/review/{{ profile }}/{{ d.doc_id }}/reopen"><button type="submit" class="secondary">Correct</button></form> <a href="/review/{{ profile }}/{{ d.doc_id }}/rows">Rows</a> <a href="/review/{{ profile }}/{{ d.doc_id }}/ai-view">See what AI sees</a>{% if d.local_note %} <a href="/review/{{ profile }}/{{ d.doc_id }}/results">Read results from this</a>{% endif %}{% endif %}</td>
     </tr>
     {% endfor %}

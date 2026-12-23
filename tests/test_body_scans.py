@@ -94,6 +94,11 @@ def test_a_reading_a_later_report_repeats_is_one_point_and_a_different_one_is_ke
     assert [(p.value, p.doc_id, p.also_in) for p in chart.points] == [(1.142, A, [B]), (1.15, B, [])]
 
 
+def test_a_reading_printed_in_two_units_is_one_point_and_a_different_value_is_not(scans):
+    chart, = scans([_row(value="46.2", unit="lb"), _row(value="21.0", unit="kg"), _row(value="21.4", unit="kg")])["charts"]
+    assert [(round(p.value, 2), p.printed) for p in chart.points] == [(20.96, "46.2 lb, 21.0 kg"), (21.4, "21.4 kg")]
+
+
 @pytest.mark.parametrize("row, why", [
     (_row("Android/Gynoid Ratio", "0.94", None), "no chart for this name"), (_row(unit=None), "no unit printed"), (_row(unit="stone"), "no chart for this unit"),
     (_row(value="pending"), "the value isn't a number"), (_row(day=None), "no full date"), (_row(day="2024-04"), "no full date"),
@@ -137,7 +142,7 @@ def test_the_trends_page_lists_each_measure_with_its_method(client):
     for words in ("Body fat %", "Bone mineral density", "T-score", "Visceral fat mass", "Resting metabolic rate", "Synthetic DXA scanner", "Bod Pod",
                   "never joined", "not printed", "Android/Gynoid Ratio", "no chart for this name"):
         assert words in text
-    assert "<script" not in section
+    assert "<script" not in section and "+ 8 measured" in html
     for word in ("osteop", "normal", "abnormal", "healthy", "obese"):
         assert word not in text.casefold()
 

@@ -155,7 +155,7 @@ def study(kind: str | None, name: str | None, method: str | None) -> str | None:
     """The study a measurement comes from, in the words a letter uses: "DXA", "Bod Pod", or None when the row doesn't say.
     Bone density with no method printed is a DXA here, since only the suggestion that a report is in uses this."""
     how = _method_key(method).split()
-    if any(w.endswith("dxa") for w in how) or is_bone_density(kind, name):
+    if any(w.endswith("dxa") for w in how) or (not how and is_bone_density(kind, name)):
         return "DXA"
     return "Bod Pod" if "adp" in how else None
 
@@ -176,6 +176,8 @@ class Point:
     high: float | None
     doc_id: str
     source_kind: str | None
+    unit: str = ""  # the printed unit, as `_unit` folds it
+    slack: float = 0.0  # half the last printed digit, in the metric's unit
     also_in: list[str] = field(default_factory=list)  # other documents printing this same reading
 
 
@@ -227,10 +229,22 @@ def _place(row) -> tuple[Metric, float] | str:
     return metric, metric.factors[unit]
 
 
+def _slack(value: str | None, factor: float) -> float:
+    """Half the last digit a value is printed to, in the chart's unit: 0.05 lb for `46.2 lb`, in kg."""
+    m = re.search(r"[.,](\d+)\D*$", value or "")
+    return 0.5 * 10 ** -(len(m.group(1)) if m else 0) * factor
+
+
+def _in_another_unit(points, day: str, comparator: str | None, value: float, unit: str, slack: float) -> Point | None:
+    """The point that is this reading printed in another unit: `46.2 lb` and `21.0 kg` agree to their printed digits."""
+    return next((p for p in points if p.day == day and p.comparator == comparator and p.unit != unit
+                 and abs(p.value - value) <= p.slack + slack), None)
+
+
 def body_scans(conn: sqlite3.Connection, profile: str) -> dict:
     """The profile's body scan charts, by measure then site, and the rows that aren't charted, each with the reason.
 
-    One reading printed in several reports (a later scan's report repeats the earlier ones) is one point. Two
+    One reading printed in several reports (a later scan's report repeats the earlier ones), or in two units, is one point. Two
     different values for one day are both shown. Empty in a cache from before the table."""
     try:
         rows = conn.execute(_ROWS, (profile, *CHARTED_KINDS)).fetchall()
@@ -253,15 +267,18 @@ def body_scans(conn: sqlite3.Connection, profile: str) -> dict:
             methods.setdefault(how, Counter())[r["method"]] += 1
         value = r["value_num"] * factor
         same = groups.setdefault(at, {}).setdefault(how, {})
-        point = same.get((r["day"], r["comparator"], round(value, 6)))
+        printed = " ".join(p for p in (r["value_raw"] or f"{r['value_num']:g}", r["unit_raw"]) if p)
+        unit, slack = _unit(r["unit_raw"]) or _words(r["name"])[1], _slack(r["value_raw"], factor)
+        point = same.get((r["day"], r["comparator"], round(value, 6))) or _in_another_unit(same.values(), r["day"], r["comparator"], value, unit, slack)
         if point is not None:
+            if unit != point.unit and printed not in point.printed:
+                point.printed += f", {printed}"
             if r["doc_id"] != point.doc_id and r["doc_id"] not in point.also_in:
                 point.also_in.append(r["doc_id"])
             continue
-        printed = " ".join(p for p in (r["value_raw"] or f"{r['value_num']:g}", r["unit_raw"]) if p)
         same[r["day"], r["comparator"], round(value, 6)] = Point(
             r["day"], value, r["comparator"], printed, r["name"], r["method"],
-            *(b * factor if b is not None else None for b in (r["ref_low"], r["ref_high"])), r["doc_id"], r["source_kind"],
+            *(b * factor if b is not None else None for b in (r["ref_low"], r["ref_high"])), r["doc_id"], r["source_kind"], unit, slack,
         )
     order = {m.key: n for n, m in enumerate(METRICS)}
     charts = []

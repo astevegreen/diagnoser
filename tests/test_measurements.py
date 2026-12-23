@@ -359,7 +359,9 @@ def test_the_pages_open_on_a_cache_from_before_the_table(old_cache):
     _row("Crown-rump length", "12", "mm", kind="imaging"), _row("BPD", "48", "mm", kind="imaging"), _row("Gestational age", "20w3d", None, kind="other"),
     _row("Length", "31", "mm", kind="imaging", site="Fetal femur"), _row("EFW", "350", "g", kind="imaging"), _row("AFI", "14", "cm", kind="imaging"),
     _row("Abdominal circumference", "150", "mm", kind="imaging"), _row("Placenta thickness", "20", "mm", kind="imaging"),
-    _row("Size", "20 weeks 3 days", None, kind="imaging"),
+    _row("Size", "20 weeks 3 days", None, kind="imaging"), _row("BPD (mm)", "48", None, kind="imaging"), _row("FL (mm)", "31", None, kind="imaging"),
+    _row("HC/AC", "1.18", None, kind="imaging"), _row("Mean HC, cm", "17.6", None, kind="other"), _row("B.P.D.", "48", "mm", kind="imaging"),
+    _row("EGA", "20.4", None, kind="imaging"), _row("Composite age", "20.4", "wks", kind="imaging"), _row("Size", "48", "mm", kind="imaging", method="Hadlock"),
 ])
 def test_an_obstetric_measurement_is_known(row):
     assert measurements.withheld({"measurements": [_row("Weight", "150"), row]})
@@ -367,6 +369,7 @@ def test_an_obstetric_measurement_is_known(row):
 
 @pytest.mark.parametrize("row", [
     _row(), _row("BMD", "1.1", "g/cm2", kind="bone_density", site="Femur neck"), _row("Nodule", "8", "mm", kind="imaging", site="Left thyroid lobe"),
+    _row("AC joint space", "3", "mm", kind="imaging"),
     _row("AC", "92", "cm", kind="body_composition"), _row("Abdominal circumference", "92", "cm"), _row("Bacteroides", "12", "%", kind="microbiome"),
 ])
 def test_other_measurements_are_not_withheld(row):
@@ -504,6 +507,7 @@ def test_an_issues_timeline_marks_a_body_scan_and_not_an_image_size(fx):
     ("Repeat DEXA in two years.", _row("BMD", "1.1", kind="bone_density", method="Dual-energy X-ray absorptiometry"), True),
     ("Repeat bone density scan in two years.", _row("BMD", "1.1", kind="bone_density", method=None), True),
     ("Repeat the Bod Pod.", _row(method="Air displacement plethysmography"), True), ("Repeat DEXA.", _row(method="Bod Pod"), False),
+    ("Repeat DEXA.", _row("T-score", "-0.4", None, kind="bone_density", method="Heel ultrasound"), False),
 ])
 def test_a_scan_is_offered_as_the_answer_to_a_follow_up(fx, text, row, found):
     _save(fx, OLD, doc_type="visit_note", doc_date="2023-01-05", follow_ups=[{"page": 1, "text": text}])

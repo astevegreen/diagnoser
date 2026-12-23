@@ -25,7 +25,7 @@ KIND_LABELS = {
 # the rows stay on the owner's pages, and agents only lose a measurement.
 _OBSTETRIC = re.compile(
     r"\b(?:f(?:o)?et(?:al|us|uses)|gestation\w*|obstetric\w*|pregnan\w*|gravid\w*|prenatal|antenatal|perinatal|trimester\w*|"
-    r"embryo\w*|yolk|crown[\s-]*rump|biparietal|occipito[\s-]*frontal|nuchal|amniotic|placent\w*|umbilical|ductus\s+venosus|"
+    r"embryo\w*|twins?|breech|hadlock|confinement|yolk|crown[\s-]*rump|biparietal|occipito[\s-]*frontal|nuchal|amniotic|placent\w*|umbilical|ductus\s+venosus|"
     r"chorioni\w*|subchorionic|fund(?:al|us)\s+height|cephalic\s+index|femur\s+length|humerus\s+length|head\s+circumference|"
     r"deepest\s+(?:vertical\s+)?pocket|maximum\s+vertical\s+pocket|cervical\s+length|cervix\s+length|"
     r"(?:estimated\s+)?due\s+date|date\s+of\s+delivery|last\s+menstrual|mean\s+sac|sac\s+diameter|biophysical\s+profile|"
@@ -33,8 +33,11 @@ _OBSTETRIC = re.compile(
     r"|\b\d{1,2}\s*(?:w|wk|wks|weeks?)[\s,+]*\d\s*(?:d|days?)\b",
     re.IGNORECASE,
 )
-# Fetal biometry printed as its initials alone: read so only on an image, where "AC" can't be a scan's body part.
-_OBSTETRIC_INITIALS = {"ac", "afi", "bpd", "bpp", "dvp", "fhr", "fl", "ga", "gs", "hc", "hl", "msd", "mvp", "nt", "ofd", "ys", "ob"}
+# Fetal biometry printed as its initials, `BPD (mm)` or `HC/AC`: read so on every kind but a body, bone or microbiome
+# value, wherever they stand as a word. The one joint they also name is left out.
+_OBSTETRIC_INITIALS = {"ac", "afi", "bpd", "bpp", "dvp", "edc", "ega", "fhr", "fl", "ga", "gs", "hc", "hl", "lvp", "msd", "mvp", "nt", "ob", "ofd", "sdp", "ys"}
+_AC_JOINT = re.compile(r"\bA\.?C\.?\s+joints?\b", re.IGNORECASE)
+_WEEKS = re.compile(r"\b(?:wks?|weeks?)\b|\d\s*w\b", re.IGNORECASE)  # an image is measured in weeks only to date a pregnancy
 _NEVER_OBSTETRIC = ("body_composition", "bone_density", "microbiome")  # kinds whose own words are enough to tell
 _ABDOMINAL = re.compile(r"\babdominal\s+circumference\b", re.IGNORECASE)  # a waist on a body scan
 
@@ -45,12 +48,22 @@ def _obstetric(row: dict) -> bool:
         return True
     if row.get("kind") in _NEVER_OBSTETRIC:
         return False
-    return any(re.sub(r"[^a-z]", "", t.casefold()) in _OBSTETRIC_INITIALS or _ABDOMINAL.search(t) for t in texts[:4])
+    if any(_WEEKS.search(str(row.get(k) or "")) for k in ("name", "value_raw", "value_text", "unit_raw")):
+        return True
+    for t in texts[:4]:
+        t = _AC_JOINT.sub(" ", t).casefold()
+        words = {*re.findall(r"[a-z]+", t), re.sub(r"[^a-z]", "", t)}  # the second reads "B.P.D."
+        if words & _OBSTETRIC_INITIALS or _ABDOMINAL.search(t):
+            return True
+    return False
 
 
 def withheld(record: dict) -> bool:
     """Whether a document's measurements stay out of every agent's view: any of them, or an imaging study beside
-    them, is fetal or obstetric. Document-wide, since the other rows carry the same date."""
+    them, is fetal or obstetric. Document-wide, since the other rows carry the same date.
+
+    `rebuild` asks it of the verified record, so a row dropped later on the Rows page still counts. One corrected or
+    dropped on Review was a misreading, and doesn't: the record no longer holds a word that says pregnancy."""
     rows = [m for m in record.get("measurements") or [] if isinstance(m, dict)]
     if not rows:
         return False
