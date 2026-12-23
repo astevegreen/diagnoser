@@ -43,10 +43,12 @@
     <nav class="top-nav" aria-label="Main navigation" {{ tour("sidebar") }}>
       {% for group in nav.nav_groups %}
       <div class="nav-group">
-        <span class="nav-group-label">{{ group.label }}</span>
+        {% if group.label %}<span class="nav-group-label">{{ group.label }}</span>{% endif %}
         <ul class="nav-links">
           {% for item in group["items"] %}
-          <li><a href="{{ item.href }}" {{ tour("nav:" ~ item.path) }}{% if item.active %} class="nav-active" aria-current="page"{% endif %}>{{ item.label }}</a></li>
+          <li><a href="{{ item.href }}" {{ tour("nav:" ~ item.path) }}{% if item.current %} class="nav-active" aria-current="{{ item.current }}"{% endif %}>{{ item.label }}
+            {%- if item.waiting %} <span class="nav-count">{{ item.waiting }}<span class="visually-hidden"> {{ "page needs" if item.waiting == 1 else "pages need" }} you</span></span>{% endif %}
+            {%- if item.unknown %} <span class="nav-unchecked">couldn't check</span>{% endif %}</a></li>
           {% endfor %}
         </ul>
       </div>
@@ -76,6 +78,7 @@
   </details>
 </div>
 {% endfor %}
+{% if nav and nav.upkeep_back %}<p class="upkeep-back"><a href="/records">← Records &amp; setup</a></p>{% endif %}
 {% block body %}{% endblock %}
 </main>
 {% if tp %}{% include "_tour.html" %}{% endif %}

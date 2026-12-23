@@ -51,7 +51,7 @@ def loop(c: TestClient) -> str:
 def test_every_draft_is_shown_with_its_sources_and_flags(pfx):
     r = client(pfx).get("/panels")
     assert r.status_code == 200 and r.headers["content-security-policy"] == CSP and "<script" not in r.text.lower()
-    assert 'class="nav-active" aria-current="page">Panel names</a>' in r.text
+    assert re.search(r'class="nav-active" aria-current="true">Records &amp; setup\b', r.text)  # the page that lists it
     text = unescape(r.text)
     for d in panel_drafts.DRAFTS:
         assert badge(r.text, d.panel_id) == "not accepted" and d.note in text

@@ -4,6 +4,7 @@ All notable changes to Diagnoser are listed here, in the style of [Keep a Change
 
 ## [Unreleased]
 
+- A simpler sidebar: Home, the health pages and one **Records & setup** link, which counts the upkeep pages that need you and lists them all with what each is for. Garmin and Genome show only for a person with that data. No page is removed and every address still works.
 - **Safety rules**: a page with eleven drafted red flags and medicine signals, each with its sources and exact message. All are off until you accept them for a person; where the sources leave a choice, you pick. Check-ins (and phone quick notes you confirm) have warning-sign boxes, which are what the rules read, never typed words. The Issues page says whether any rule is in force, and that no banner doesn't mean all clear.
 - Setup's Scan, Import, Extract and Backup buttons start again: the page's own security policy had blocked their live progress in the browser.
 - Backup keys have a name: a short fingerprint, the same on every computer, shown by `backup --new-key`, `backup --check`, every backup and Setup. "Backup key 2" is gone, since it depended on which computer counted.

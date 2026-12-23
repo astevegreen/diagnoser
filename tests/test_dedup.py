@@ -81,8 +81,8 @@ def test_the_page_shows_both_with_their_controls(dfx):
     r = _client(dfx).get("/duplicates")
     assert r.status_code == 200 and "<script" not in r.text
     assert "Keep this one" in r.text and "Not the same result" in r.text and "Same, keep the first" in r.text
-    home = _client(dfx).get("/").text
-    assert 'href="/duplicates"' in home or 'href="/duplicates?' in home
+    listed = _client(dfx).get("/records").text
+    assert 'href="/duplicates"' in listed or 'href="/duplicates?' in listed
 
 
 def test_these_are_separate_splits_a_group_after_rebuild(dfx):

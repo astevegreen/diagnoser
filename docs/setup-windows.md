@@ -191,7 +191,7 @@ These are guardrails against accidents, not a security boundary.
    uv run diagnoser rebuild
    ```
 
-7. Test mappings. Trends draw only tests that have a LOINC code, and the map starts empty. On **LOINC map** (in the sidebar), confirm a code for each test name (or for a name with one specimen, when blood and urine share a name), then press **Update database** on Setup (or run `rebuild` again). A test with no entry in the unit table stays out of the standard series.
+7. Test mappings. Trends draw only tests that have a LOINC code, and the map starts empty. On **LOINC map** (under **Records & setup** in the sidebar), confirm a code for each test name (or for a name with one specimen, when blood and urine share a name), then press **Update database** on Setup (or run `rebuild` again). A test with no entry in the unit table stays out of the standard series.
 8. Medications. On **Medications** (under Health in the sidebar), add each medicine and supplement under **Add an item**: its name, and when it started and the dose if you know them. **Past medications** keeps what you have stopped, with its dates. Then press **Confirm current list**: that says the list is right as of today, and the page asks again after 30 days. **Medications** says how many names are not looked up yet. Look them up with the **Look up medication names** button on Setup, or:
 
    ```powershell
@@ -210,7 +210,7 @@ These are guardrails against accidents, not a security boundary.
    uv run diagnoser rebuild
    ```
 
-   **Genome** (under Health in the sidebar) lists each report as written. If a report doesn't match the documented columns, `import` says so and `backup` refuses until that is dealt with.
+   **Genome** (under Health in the sidebar, for a person with Genome reports) lists each report as written. If a report doesn't match the documented columns, `import` says so and `backup` refuses until that is dealt with.
 11. Optional: drop FHIR bundles or a Garmin export zip into the data root's `inbox\` folder, run `uv run diagnoser import`, then `rebuild` again. A FHIR import skips the review screen, so compare a sample of its rows with the source on the page's **Spot-check imported health records**. A Garmin export needs `garmin = true` under its person in `profiles.toml`. A FHIR bundle must carry a name or number listed in `identities.json`. What doesn't match stays in `inbox\`, the import log in the Diagnoser folder under `.local` says why, and `backup` refuses until it is dealt with.
 12. For a visit, make the one-page brief as a PDF in `exports\`, then read it on the page before you hand it over:
 

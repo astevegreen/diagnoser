@@ -68,18 +68,22 @@ def test_grouped_nav_renders_on_all_primary_routes_with_strict_csp(fx):
         assert r.headers["content-security-policy"] == expected_csp, path
         if path not in ("/medications", "/issues", "/setup"):
             assert "<script" not in r.text.lower(), path
-        for group in ("Home", "Records", "Health", "Settings"):
+        for group in ("Home", "Health"):
             assert f'<span class="nav-group-label">{group}</span>' in r.text, (path, group)
         assert '<header class="site-header">' in r.text, path
         assert '<div class="profile-bar" aria-label="Active profile">' in r.text, path
         assert 'data-profile-slot="0"' in r.text, path
         assert "← Diagnoser" not in r.text, path
         assert "Back to Diagnoser home" not in r.text, path
-        # Exact active nav marker
-        assert re.search(rf'class="nav-active" aria-current="page">{re.escape(active_label)}</a>', r.text), (
-            path,
-            active_label,
-        )
+        # Exact active nav marker: the page's own link, or Records & setup for a page it lists. These records
+        # hold no Genome report, so that link is hidden and nothing is marked there.
+        marked = [(cur, label.strip()) for cur, label in re.findall(r'class="nav-active" aria-current="(page|true)">([^<]*)', r.text)]
+        if path == "/genome":
+            assert marked == [], (path, marked)
+        elif path in ("/", "/trends", "/issues", "/medications", "/garmin", "/possibilities", "/briefs"):
+            assert marked == [("page", active_label)], (path, marked)
+        else:
+            assert marked == [("true", "Records &amp; setup")], (path, marked)
 
     # Contextual sub-breadcrumbs are preserved on sub-pages
     r_rev = c.get(f"/review/pa/{doc_id}")
@@ -245,7 +249,7 @@ def test_build_nav_context_handles_missing_and_malformed_config(fx):
     # Malformed machine.toml -> no crash
     fx.ctx.machine_toml.write_text("not = [valid toml", encoding="utf-8")
     nav = build_nav_context(state, None)
-    assert nav["active_profile"] is None and nav["profiles_meta"] == [] and len(nav["nav_groups"]) == 4
+    assert nav["active_profile"] is None and nav["profiles_meta"] == [] and len(nav["nav_groups"]) == 3
 
     # Missing machine.toml -> no crash
     fx.ctx.machine_toml.unlink()
@@ -371,14 +375,12 @@ def test_appearance_pick_only_returns_to_this_page(fx):
     assert c.post("/settings/theme", data={"theme": "dark", "next": "/"}, headers={"Origin": "https://evil.example"}).status_code == 403
 
 
-def test_nav_puts_health_before_records(fx):
+def test_nav_puts_health_first_and_the_upkeep_behind_one_link(fx):
     state = ServeState(ctx=fx.ctx, port=PORT, mode="fixtures")
     nav = build_nav_context(state, None, cfg=fx.cfg)
-    assert [g["label"] for g in nav["nav_groups"]] == ["Home", "Health", "Records", "Settings"]
-    labels = {g["label"]: [i["label"] for i in g["items"]] for g in nav["nav_groups"]}
-    assert labels["Health"][:3] == ["Issues", "Medications", "Trends"]
-    assert sum(len(v) for v in labels.values()) == 20  # every page is still in the nav
-    assert labels["Settings"] == ["Setup", "LOINC map", "Set ranges", "Panel names", "Safety rules", "Source map", "Phone queue", "Share check"]
+    assert [g["label"] for g in nav["nav_groups"]] == ["Home", "Health", ""]
+    assert [i["label"] for i in nav["nav_groups"][1]["items"]][:3] == ["Issues", "Medications", "Trends"]
+    assert [i["label"] for i in nav["nav_groups"][2]["items"]] == ["Records & setup"]
 
 
 def test_sources_and_mappings_link_to_each_other_and_inventory_shows_no_milestone_codes(fx):

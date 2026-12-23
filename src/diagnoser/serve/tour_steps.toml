@@ -18,8 +18,8 @@
 #            what a result means.
 #
 # tests/test_tour.py walks every step on the demo data. It fails, naming the step, when a marker is
-# missing from its page, an action no longer ends its step, or a sidebar page is in neither the tour
-# nor [skip].
+# missing from its page, an action no longer ends its step, or a page the sidebar or Records & setup links
+# is in neither the tour nor [skip].
 
 profile = "pa"
 
@@ -33,7 +33,7 @@ timeline, the medicines around it, the possibilities an analysis lists, and the 
 steps ask you to do something yourself; the panel in the corner says what, and moves on when it's done.
 """
 
-# Sidebar pages the tour leaves out, and why. A new page in the sidebar goes in the tour or here.
+# Pages the tour leaves out, and why. A new page, in the sidebar or on Records & setup, goes in the tour or here.
 [skip]
 "/garmin" = "Watch data shows on the issue's timeline chart, which the story opens."
 "/genome" = "Genome reports are listed as written; there is nothing to do there day to day."
@@ -60,9 +60,9 @@ page = "/"
 target = "sidebar"
 title = "Welcome to Diagnoser"
 text = """
-This is Home, the overview of one person's records. The sidebar groups the rest: **Health** is what the
-records say, **Records** is getting new paperwork in, and **Settings** is the set-up. In a narrow window the
-sidebar folds into **Menu**, at the top right.
+This is Home, the overview of one person's records. The sidebar holds **Health**, what the records say, and
+one link to **Records & setup**, where the work of keeping them up is listed. In a narrow window the sidebar
+folds into **Menu**, at the top right.
 
 The box at the top of the sidebar says whose records are open. Each person has their own colour, which
 marks every page, so it's always clear whose records you're looking at. The tour follows the first made-up
@@ -70,15 +70,28 @@ person; your own profile works the same way.
 """
 
 [[chapter.step]]
-key = "open-setup"
+key = "open-records"
 page = "/"
-target = "nav:/setup"
+target = "nav:/records"
+title = "Open Records & setup"
+text = """
+Getting paperwork in and keeping the records right is upkeep, gathered on one page. A number on the link
+says how many of those pages need something.
+"""
+do = "Click **Records & setup** in the sidebar."
+wait = { method = "GET", path = "/records" }
+
+[[chapter.step]]
+key = "open-setup"
+page = "/records"
+target = "records-setup"
 title = "Open Setup"
 text = """
-Setup is where the app gets connected to the records. It's mostly done once, by whoever sets up the
-computer, so this is a quick look rather than a lesson.
+Each upkeep page is listed with what it's for and whether it needs anything now. Setup is where the app gets
+connected to the records. It's mostly done once, by whoever sets up the computer, so this is a quick look
+rather than a lesson.
 """
-do = "Click **Setup**, under Settings in the sidebar."
+do = "Click **Setup**."
 wait = { method = "GET", path = "/setup" }
 
 [[chapter.step]]
@@ -310,6 +323,6 @@ text = """
 Check in as things change, keep the medicine list right, and before a visit, look over the possibilities
 and print the brief.
 
-New paperwork comes in under **Records**; whoever set things up looks after it. Take the tour again any
+New paperwork comes in through **Records & setup**; whoever set things up looks after it. Take the tour again any
 time from **Take the tour** on Home. Press **Finish** to end it.
 """

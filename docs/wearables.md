@@ -37,7 +37,7 @@ The first time only, a source needs a mapping: which column is the date and whic
    - The metrics and units the table knows are in `src/diagnoser/biometrics.py` (`METRICS`). A unit it doesn't list is refused.
    - `"vendor": true` marks a vendor's own score (Heart Points). It is kept as `fit:heart_points`, shown on the page, and never offered to `context` as a measurement.
    - Columns the mapping doesn't name (Fit's latitude and longitude columns, say) are never read.
-3. Open **Source map**. The proposal shows its first ten readings from the file in `inbox/`, in standard units, or why the file would be refused. Confirm it.
+3. Open **Source map** (under **Records & setup**). The proposal shows its first ten readings from the file in `inbox/`, in standard units, or why the file would be refused. Confirm it.
 
 ## 3. Import
 

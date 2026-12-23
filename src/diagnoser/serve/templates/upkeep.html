@@ -1,0 +1,32 @@
+{% extends "base.html" %}
+{% block title %}Records &amp; setup · Diagnoser{% endblock %}
+{% block body %}
+<header class="page-head">
+  <h1>Records &amp; setup</h1>
+  <p class="page-lede">The work of getting records in and keeping them right.
+    {% if total.waiting %}<strong>{{ total.waiting }} {{ "page needs" if total.waiting == 1 else "pages need" }} you.</strong>
+    {% elif not total.unknown %}Nothing needs you right now.{% endif %}
+    {% if total.unknown %}{{ total.unknown }} {{ "page" if total.unknown == 1 else "pages" }} couldn't be checked.{% endif %}</p>
+  {% if mode == "fixtures" %}
+  <p class="banner fixtures">Synthetic fixtures: every name and number on this page is invented. No real data is open.</p>
+  {% endif %}
+</header>
+{% for group in groups %}
+<section>
+  <h2>{{ group.label }}</h2>
+  <ul class="upkeep-list">
+    {% for row in group.rows %}
+    <li{% if row.path == "/setup" %} {{ tour("records-setup") }}{% endif %}>
+      <div class="upkeep-head">
+        <a href="{{ row.href }}">{{ row.label }}</a>
+        {% if row.status.level == "waiting" %}<span class="badge warn">{{ row.status.text }}</span>
+        {% elif row.status.level == "unknown" %}<span class="badge info">{{ row.status.text }}</span>
+        {% elif row.status.text %}<span class="upkeep-idle">{{ row.status.text }}</span>{% endif %}
+      </div>
+      {% if row.line %}<p>{{ row.line }}</p>{% endif %}
+    </li>
+    {% endfor %}
+  </ul>
+</section>
+{% endfor %}
+{% endblock %}
