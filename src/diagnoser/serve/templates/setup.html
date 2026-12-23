@@ -191,7 +191,7 @@
           {% for field_key, field_label, field_hint in identity_fields %}
           <div class="form-group">
             <label for="id-{{ person.token }}-{{ field_key }}">{{ field_label }}</label>
-            <textarea id="id-{{ person.token }}-{{ field_key }}" name="{{ field_key }}" rows="3" spellcheck="false" writingsuggestions="false" autocorrect="off" aria-describedby="hint-{{ person.token }}-{{ field_key }}">{{ person.values[field_key] }}</textarea>
+            <textarea id="id-{{ person.token }}-{{ field_key }}" name="{{ field_key }}" rows="3" spellcheck="false" writingsuggestions="false" autocorrect="off" aria-describedby="hint-{{ person.token }}-{{ field_key }}">{{ person.entries[field_key] }}</textarea>
             <span id="hint-{{ person.token }}-{{ field_key }}" class="muted hint">{{ field_hint }}</span>
           </div>
           {% endfor %}

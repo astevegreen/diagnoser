@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import html
 import json
 import re
 from pathlib import Path
@@ -302,7 +303,7 @@ def test_stale_setup_tab_cannot_drop_a_name_masked_from_review(fx, fake_keyring)
     r = client.post("/setup/identities", data={"profile": "pa", "names": "Synth One", "list_hash": stale}, headers=POST)
     assert r.status_code == 422
     assert "Reload this page" in r.text
-    assert term not in r.text
+    assert term in _identity_areas(r.text, "pa")["names"].splitlines()  # the saved list, as it is now
     assert id_path.read_bytes() == before
     assert term in scrub.load_identities(id_path)["profiles"]["pa"]["names"]
 
@@ -532,3 +533,19 @@ def test_save_profile_handles_eof_without_trailing_newline(fx, fake_keyring):
     after = tomllib.loads(prof_path.read_text(encoding="utf-8"))
     assert after["profiles"]["pb"]["display_name"] == "Synth Spouse Updated"
     assert after["profiles"]["pb"]["birth_date"].isoformat() == "1982-09-03"
+
+
+def _identity_areas(page: str, tok: str) -> dict[str, str]:
+    """One profile's editable privacy-list boxes on the page: field name to the text in it."""
+    (form,) = [f for f in re.findall(r'<form[^>]*action="/setup/identities".*?</form>', page, re.S) if f'name="profile" value="{tok}"' in f]
+    return {name: html.unescape(text) for name, text in re.findall(r'<textarea[^>]* name="(\w+)"[^>]*>(.*?)</textarea>', form, re.S)}
+
+
+def test_privacy_list_form_shows_the_saved_entries(fx, fake_keyring):
+    """A box that comes up empty would wipe the saved entries on the next save."""
+    _, client = _make_client(fx, mode="real")
+    saved = scrub.load_identities(fx.data_root / "private" / "identities.json")["profiles"]["pa"]
+    areas = _identity_areas(client.get("/setup").text, "pa")
+    assert saved["names"]
+    for field in scrub.FIELDS:
+        assert areas[field].splitlines() == saved.get(field, [])
