@@ -871,6 +871,27 @@ def test_a_medication_change_the_cache_lacks_stops_the_brief_until_rebuild(bfx):
     assert brief.current(bfx.data_root, bfx.ctx.cache_db, "pa", TODAY)
 
 
+def test_uncoded_results_of_one_name_are_a_row_per_specimen(bfx):
+    def sample(name, value, specimen, month):
+        row = _lab(name, value, 30, 400, day=f"2025-{month:02d}-01")
+        return row | ({"specimen": specimen} if specimen else {})
+
+    _verified(bfx, "e000000000000002", lab_results=[
+        sample("Frobnite", 500, "Urine", 1), sample("Frobnite", 600, "Blood", 2),
+        sample("Frobnite", 700, "Urine", 3), sample("Frobnite", 800, "Whole blood", 4),
+        sample("Quindle", 510, "Urine", 1), sample("Quindle", 610, None, 2),  # urine never takes an unnamed one in
+        sample("Gorbel", 520, "Serum", 1), sample("Gorbel", 620, None, 2),  # blood does, as before
+    ])
+    run_rebuild(bfx.ctx, bfx.cfg)
+    rows = [r for r in _assemble(bfx)["sections"]["labs"]["rows"] if r["name"] in ("Frobnite", "Quindle", "Gorbel")]
+    got = {(r["name"], r["value"]): (r["specimen"], [p.split()[0] for p in r["prior"]]) for r in rows}
+    assert got == {
+        ("Frobnite", "700"): ("Urine", ["500"]), ("Frobnite", "800"): ("Whole blood", ["600"]),
+        ("Quindle", "510"): ("Urine", []), ("Quindle", "610"): (None, []),
+        ("Gorbel", "620"): (None, ["520"]),
+    }
+
+
 def test_rows_of_one_printed_name_show_their_specimen_when_it_differs(bfx):
     _verified(bfx, "e000000000000001", lab_results=[
         _lab("Zindle", 500, 30, 400) | {"specimen": "Urine", "loinc": "2350-7"},

@@ -4,6 +4,7 @@ All notable changes to Diagnoser are listed here, in the style of [Keep a Change
 
 ## [Unreleased]
 
+- In the brief, blood and urine results of one test name that has no code now get a row each, with their own earlier values.
 - Trends stays on My set range after you close a follow-up or switch person.
 - `context` (what the AI reads for a differential) now waits for Update database after a birth date or sex change, as the set ranges do.
 - Saving a privacy list now says how many entries it removed, and asks first before a save that would empty a box with saved entries.
