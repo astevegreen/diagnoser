@@ -49,11 +49,14 @@ def setup_router(state, render, load, messages: dict[str, tuple[str, str]]) -> A
         notice_fixes: list[setup_page.FixAction] | None = None,
         active_section: str | None = None,
         typed: tuple[str, dict[str, str]] | None = None,
+        emptying: tuple[str, dict[str, str], dict[str, int]] | None = None,
     ):
         inferred_section = active_section or (setup_page.section_from_fixes(error_fixes) if error_fixes else None)
         model = setup_page.page_model(state, active_section=inferred_section)
         if typed is not None:
             setup_page.keep_typed(model["identities_forms"], *typed)
+        if emptying is not None:
+            setup_page.ask_to_empty(model["identities_forms"], *emptying)
         banner = notice if notice is not None else messages.get(msg)
         computed_notice_fixes = (
             notice_fixes
@@ -149,7 +152,11 @@ def setup_router(state, render, load, messages: dict[str, tuple[str, str]]) -> A
         form = {k: v for k, v in raw.items() if isinstance(v, str)}
         profile = form.get("profile", "")
         try:
-            setup_page.save_identities(cfg.data_root, profile, form)
+            removed = setup_page.save_identities(cfg.data_root, profile, form)
+        except setup_page.EmptiesFields as exc:
+            return _page(request, 422, error=str(exc), active_section="identities",
+                         error_fixes=[setup_page.FixAction("Keep the saved list", "/setup#identities")],
+                         emptying=(profile, form, exc.counts))
         except (UserError, OSError) as exc:
             if isinstance(exc, UserError):
                 reason, fixes = setup_page.explain_error(state.ctx, cfg, str(exc), action="identities")
@@ -159,6 +166,9 @@ def setup_router(state, render, load, messages: dict[str, tuple[str, str]]) -> A
             # What was typed goes back in this answer only: never in a URL or a log.
             return _page(request, 422, error=reason, error_fixes=fixes, active_section="identities",
                          typed=(profile, form))
+        if removed:
+            # The count goes in the one-time notice, so it is never in the URL.
+            state.set_setup_notice("ok", f"Privacy list saved. {removed} {'entry' if removed == 1 else 'entries'} removed.")
         return RedirectResponse("/setup?msg=identities_saved#identities", status_code=303)
 
     @router.post("/setup/profiles")
