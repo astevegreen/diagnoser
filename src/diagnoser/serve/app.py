@@ -635,8 +635,11 @@ def page_model(state: ServeState) -> dict:
             model["inv"] = inventory_model(cfg, listings=False)
             from diagnoser import review, setup_page
 
-            model["review_waiting"] = len(review.queue(cfg.data_root))
-            model["setup"] = setup_page.build_checklist(state, cfg)
+            try:
+                model["review_waiting"] = len(review.queue(cfg.data_root))
+                model["setup"] = setup_page.build_checklist(state, cfg)
+            except (UserError, OSError):
+                pass  # Home's first block (loose_ends.py) names what couldn't be checked
     return model
 
 

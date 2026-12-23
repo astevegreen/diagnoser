@@ -137,6 +137,21 @@ def test_each_source_that_fails_on_its_own_is_named(clean, monkeypatch, target, 
     assert not block.clear and not block.tasks
 
 
+@pytest.mark.parametrize("target, line", [
+    ("diagnoser.followups.closed_in_files", "Follow-ups: it couldn't be read"),
+    ("diagnoser.review.queue", "Review: "),
+])
+def test_a_file_held_by_drive_leaves_home_open_and_named(clean, monkeypatch, target, line):
+    """The older cards read these as well; they must not take the page down before the block can say so."""
+    def held(*_a, **_k):
+        raise PermissionError("held")
+
+    monkeypatch.setattr(target, held)
+    text = _block(clean)
+    assert line in text.split("Couldn't check:", 1)[1]
+    assert not text.startswith("No loose ends today")
+
+
 def test_a_failed_source_changes_the_heading(clean, monkeypatch):
     monkeypatch.setattr(spotcheck, "page_model", _fail)
     assert _block(clean).startswith("Couldn't check everything")

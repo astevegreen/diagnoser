@@ -166,7 +166,7 @@ def build_model(state: Any, cfg: MachineConfig | None, active_profile: str, *, i
                         }
                         for f in fus[:3]
                     ]
-        except sqlite3.DatabaseError:
+        except (sqlite3.DatabaseError, UserError, OSError):
             model["cache_ready"] = False
             model["follow_ups_open_count"] = 0
             model["follow_ups_overdue_count"] = 0
