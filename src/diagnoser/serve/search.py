@@ -260,9 +260,10 @@ def _measurements(conn, profile: str, find: _Finder) -> None:
     for r in _rows(conn, "measurements", profile):
         shown = _join(r["value_raw"] or r["value_text"], r["unit_raw"])
         at = _at(profile, "measurements", r)
-        at["date"] = local_day(r["measured_at"]) or at["date"]
+        # An undated home reading isn't of the visit's day. `get`: a cache from before the two columns has neither.
+        at["date"] = local_day(r["measured_at"]) or ("" if r.get("setting") == "home" else at["date"])
         find.add("measurements", _join(r["name"], f"({r['site']})" if r["site"] else ""), [
-            ("Value", shown), ("Method", r["method"]), ("Section", r["section"]), ("Taken at", dict(review.SETTING_LABELS).get(r["setting"])), ("Position", r["position"]), ("Printed range", r["ref_text"]), ("Flag", r["flag"]),
+            ("Value", shown), ("Method", r["method"]), ("Section", r["section"]), ("Taken at", dict(review.SETTING_LABELS).get(r.get("setting"))), ("Position", r.get("position")), ("Printed range", r["ref_text"]), ("Flag", r["flag"]),
             ("Kind", measurements.KIND_LABELS.get(r["kind"], r["kind"])),
         ], detail=shown, **at)
 

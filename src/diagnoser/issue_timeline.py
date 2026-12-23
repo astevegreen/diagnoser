@@ -10,7 +10,8 @@ Panels that share one time axis, each drawn only when it has something:
 - **records**: a marker per document and collection day with lab results, and
   one per imaging study, on its document's date; one per document and day with
   body scan, bone density, gut microbiome or vital sign values, naming the kind
-  and the count; one per vaccination given and per procedure done, on its own
+  and the count (a value measured at home with no date of its own isn't of the
+  visit's day: the chart says how many there are); one per vaccination given and per procedure done, on its own
   day (one dated only to a year or a month, or undated, has no day to stand on:
   the chart says how many there are); and one per save of the
   issue's history answers, at the time it was saved, listing the answers from
@@ -62,12 +63,17 @@ FROM imaging_studies i JOIN documents d USING (doc_id) JOIN profiles p USING (pr
 WHERE p.token = ? AND d.doc_date BETWEEN ? AND ?
 ORDER BY day, i.id
 """
-# A size on an image is left to its study's own marker.
+# A size on an image is left to its study's own marker. An undated home reading was taken some other day than the
+# visit, so it has no day ({at_home} is false in a cache from before the column).
 _MEASURED = """
-SELECT substr(COALESCE(NULLIF(m.measured_at, ''), d.doc_date), 1, 10) AS day, m.doc_id, m.kind, COUNT(*) AS n
+SELECT substr(COALESCE(NULLIF(m.measured_at, ''), CASE WHEN {at_home} THEN NULL ELSE d.doc_date END), 1, 10) AS day, m.doc_id, m.kind, COUNT(*) AS n
 FROM measurements m JOIN documents d USING (doc_id) JOIN profiles p USING (profile_id)
-WHERE p.token = ? AND m.kind != 'imaging' AND substr(COALESCE(NULLIF(m.measured_at, ''), d.doc_date), 1, 10) BETWEEN ? AND ?
+WHERE p.token = ? AND m.kind != 'imaging'
 GROUP BY day, m.doc_id, m.kind ORDER BY day, m.doc_id, m.kind
+"""
+_HOME_NO_DAY = """
+SELECT COUNT(*) AS n FROM measurements m JOIN documents d USING (doc_id) JOIN profiles p USING (profile_id)
+WHERE p.token = ? AND m.setting = 'home' AND COALESCE(m.measured_at, '') = ''
 """
 # Only what happened: a refused dose or a planned procedure has no marker.
 _HAPPENED = {
@@ -143,11 +149,15 @@ def model(book: Book, conn: sqlite3.Connection | None, profile: str, issue_id: s
                          for rows in (book.ordered_checkins(), book.history))
     first, last = window(issue, checkins, history, today)
     out = {"issue": issue, "checkins": [c for c in checkins if _is_day(_day(c))], "first": first, "last": last,
-           "answers": _answers(book, profile, issue), "labs": [], "imaging": [], "measured": [], "immunizations": [], "procedures": [], "no_day": 0, "load": [], "periods": [], "cache": conn is not None}
+           "answers": _answers(book, profile, issue), "labs": [], "imaging": [], "measured": [], "immunizations": [], "procedures": [], "no_day": 0, "home_no_day": 0, "load": [], "periods": [], "cache": conn is not None}
     if conn is not None:
         out["labs"] = _rows(conn, _LABS, profile, first, last)
         out["imaging"] = _rows(conn, _IMAGING, profile, first, last)
-        out["measured"] = _rows(conn, _MEASURED, profile, first, last)
+        at_home = "m.setting IS 'home'" if any(r[1] == "setting" for r in conn.execute("PRAGMA table_info(measurements)")) else "0"
+        for r in _rows(conn, _MEASURED.format(at_home=at_home), profile):
+            if r["day"] and first <= r["day"] <= last:
+                out["measured"].append(r)
+        out["home_no_day"] = sum(r["n"] for r in _rows(conn, _HOME_NO_DAY, profile))
         for table, sql in _HAPPENED.items():
             for r in _rows(conn, sql, profile):
                 if not _is_day(r["day"]):
@@ -271,6 +281,8 @@ def chart_html(m: dict, theme: str = "") -> str:
     notes.append("load, records and medications are as of the last rebuild" if m["cache"] else "press Update database on Setup for the rest")
     if m["no_day"]:
         notes.append(f"{m['no_day']} vaccination(s) or procedure(s) without a full date not shown")
+    if m["home_no_day"]:
+        notes.append(f"{m['home_no_day']} value(s) measured at home without a date not shown")
     title = m["issue"]["title"]
     fig.update_xaxes(type="date", range=[m["first"], (date.fromisoformat(m["last"]) + timedelta(days=2)).isoformat()], automargin=True)
     fig.update_yaxes(automargin=True)

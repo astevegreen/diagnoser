@@ -964,6 +964,13 @@ def _item_from_form(table: str, item: dict, form: dict[str, str], i: int, where:
     return {k: v for k, v in out.items() if v not in (None, "")}
 
 
+def _undate_home(items: list[dict | None], staging: dict) -> None:
+    """Take back the document's date the screen offered a row the owner then marked as taken at home; the screen says so."""
+    for item, read, offered in zip(items, staging["record"].get("measurements", []), _prefilled(staging).get("measurements", []), strict=True):
+        if item and item.get("setting") == "home" and not read.get("measured_at") and item.get("measured_at") == offered.get("measured_at"):
+            item.pop("measured_at", None)
+
+
 def verified_record(staging: dict, form: dict[str, str], machine: str, now: str, revision: int = 1) -> dict:
     rec = dict(staging["record"])
     for f in ("doc_type", "doc_date"):
@@ -990,6 +997,8 @@ def verified_record(staging: dict, form: dict[str, str], machine: str, now: str,
     rec["lab_results"] = [lab for lab in labs if lab is not None]
     for table in OTHER_TABLES:
         items = [_item_from_form(table, item, form, i) for i, item in enumerate(rec.get(table, []))]
+        if table == "measurements":
+            _undate_home(items, staging)
         rec[table] = [item for item in items if item is not None]
     # A whole blood pressure, typed or corrected, is split as extract splits one. Its systolic row keeps the place and
     # the diastolic goes after the rows that were read, so every row stays where the decisions on it expect it.

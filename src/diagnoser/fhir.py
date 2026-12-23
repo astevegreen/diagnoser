@@ -307,8 +307,8 @@ def _is_vital_sign(obs: dict) -> bool:
 def vital_signs(obs: dict, scrub: Scrubber) -> tuple[list[dict], bool]:
     """A vital-signs Observation as `measurements` items, read as `lab_results` reads one."""
     rows, unread = lab_results(obs, scrub)
-    around = {"kind": VITAL, "site": scrub(_label(obs.get("bodySite"))),
-              "method": scrub(_label(obs.get("method")) or (obs.get("device") or {}).get("display"))}
+    site, method, device = (v if isinstance(v := obs.get(k), dict) else {} for k in ("bodySite", "method", "device"))  # else left out
+    around = {"kind": VITAL, "site": scrub(_label(site)), "method": scrub(_label(method) or device.get("display"))}
     out = []
     for r in rows:
         kept = {k: v for k, v in r.items() if k not in ("analyte_raw", "loinc", "collected_at", "specimen")}

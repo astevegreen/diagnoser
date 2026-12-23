@@ -20,6 +20,7 @@ from diagnoser.fixtures import CLINICIAN, OWNER, _digital_pdf, fhir_bundle, writ
 from diagnoser.inventory import sha256_file
 from diagnoser.rebuild import run_rebuild
 from diagnoser.scrub import Scrubber
+from diagnoser.serve import search
 from diagnoser.transcribe import FakeTranscriber
 
 VISIT, OLD, LATER = "d0000000000000e1", "d0000000000000e2", "d0000000000000e3"
@@ -149,6 +150,10 @@ def test_a_date_with_more_or_less_than_the_page_prints_is_marked():
     assert _checks("procedures", ["Colonoscopy May 2019"], done_at="05/2019") == []
     assert "date_ahead" in _checks("procedures", ["Colonoscopy 2999"], done_at="2999")
     assert "date_left_out" in _checks("procedures", ["Colonoscopy 2024"], status="planned", done_at="2024")
+    for line in ("Tdap due", "Tdap overdue", "Tdap offered today", "No prior Tdap"):
+        assert _checks("immunizations", [line]) == ["may_not_have_happened"], line
+    assert _checks("immunizations", ["Tdap 2019, next due 2029"], given_at="2019") == []
+    assert _checks("immunizations", ["Tdap due to injury"]) == _checks("immunizations", ["Tdap given, no prior reactions"]) == []
     assert check_event_lines("procedures", {"name": "Colonoscopy", "status": "done", "done_at": None}, "- Colonoscopy: **cancelled**") == ["may_not_have_happened"]
 
 
@@ -224,6 +229,21 @@ def test_rows_can_be_corrected_dropped_and_added(staged):
     run_rebuild(fx.ctx, fx.cfg)
 
 
+def test_a_row_marked_home_gives_back_the_date_the_screen_offered(staged):
+    fx, doc_id = staged
+    form = _form(review.screen(fx.data_root, "pa", doc_id))
+    assert form["meas-2-measured_at"] == "2024-04-22"
+    s = review.load(fx.data_root, "pa", doc_id)
+
+    def dates(**change):
+        rec = review.verified_record(s, form | {k.replace("_", "-", 2): v for k, v in change.items()}, "desktop", "2024-05-01T00:00:00Z")
+        return [m.get("measured_at") for m in rec["measurements"]]
+
+    assert dates() == ["2024-04-22"] * 3
+    assert dates(meas_2_setting="home") == ["2024-04-22", "2024-04-22", None]
+    assert dates(meas_2_setting="home", meas_2_measured_at="2024-04-20")[2] == "2024-04-20"
+
+
 @pytest.mark.parametrize("change, words", [
     ({"imm-0-status": "not_given"}, "has a date but isn't marked given"), ({"proc-0-status": "maybe"}, "pick a status"), ({"proc-0-done_at_partial": "2999"}, "in the future"),
     ({"proc-0-done_at_partial": "Spring"}, "YYYY"), ({"imm-0-vaccine": ""}, "vaccin"), ({"imm-0-given_where": f"Clinic of {OWNER}"}, "identifier"),
@@ -279,6 +299,25 @@ def test_the_pages_and_doc_open_on_an_older_cache(old_cache):
     got = query.document(old_cache.ctx.cache_db, "d00000000000000d", Scrubber([]))
     assert len(got["measurements"]) == 5 and "setting" not in got["measurements"][0] and "procedures" not in got
     assert c.post("/search", data={"q": "colonoscopy", "profile": "pa"}, headers=POST).status_code == 200
+    name = got["measurements"][0]["name"]
+    found = _text(c.post("/search", data={"q": name, "profile": "pa"}, headers=POST).text)
+    assert name in found and "Measurements: it couldn't be read" not in found
+
+
+def test_the_timeline_marks_the_measurements_of_an_older_cache(fx):
+    scenario(fx)
+    _save(fx, VISIT, doc_date=TODAY, measurements=[_vital(day=None)])
+    rebuild(fx)
+    conn = sqlite3.connect(fx.ctx.cache_db)
+    with conn:
+        conn.execute("ALTER TABLE measurements DROP COLUMN setting")
+    conn.close()
+    conn = trends.open_cache(fx.ctx.cache_db)
+    try:
+        m = issue_timeline.model(issues.load(fx.data_root, "pa"), conn, "pa", ISSUE, TODAY)
+    finally:
+        conn.close()
+    assert [(r["doc_id"], r["day"]) for r in m["measured"] if r["doc_id"] == VISIT] == [(VISIT, TODAY)] and m["home_no_day"] == 0
 
 
 # ---- FHIR --------------------------------------------------------------------------------------------------------
@@ -331,6 +370,13 @@ def test_a_fhir_vital_sign_is_a_measurement_and_no_lab_result(fx, run):
         assert conn.execute("SELECT vaccine, given_at, status FROM immunizations").fetchall() == [("Tdap", "2019", "given")]
     finally:
         conn.close()
+
+
+@pytest.mark.parametrize("bad", [{"bodySite": [{"text": "Arm"}]}, {"method": "cuff"}, {"device": "cuff"}, {"device": [{"display": "cuff"}]}])
+def test_a_misshapen_site_or_device_is_left_out_and_the_value_kept(bad):
+    obs = {"code": {"text": "Pulse"}, "valueString": "64", "status": "final"} | bad
+    (row,), unread = fhir.vital_signs(obs, Scrubber([]))
+    assert row["name"] == "Pulse" and not unread and "site" not in row and "method" not in row
 
 
 def test_a_fhir_pressure_given_as_one_text_is_split():
@@ -403,6 +449,19 @@ def test_what_did_not_happen_has_no_date_and_is_shown_with_its_status(agents):
         conn.close()
 
 
+def test_a_vital_sign_two_exports_share_is_listed_once(fx):
+    scenario(fx)
+    at = "2024-04-22T08:15:00-05:00"
+    twice = [_vital(day=at), _vital(day=at)]  # one document says it twice: two readings
+    _save(fx, VISIT, measurements=[*twice, _vital("Weight", "70", "kg")])
+    _save(fx, LATER, measurements=[*twice, _vital(day=at.replace("08:15", "09:15")), _vital("Weight", "70", "kg")])
+    confirm_settings(fx)
+    rebuild(fx)
+    listed = [(r["name"], r["doc_id"], r["measured_at"]) for r in _bundle(fx)["measurements"]["listed"] if r["doc_id"] in (VISIT, LATER)]
+    assert sorted(x for x in listed if x[0] == "Pulse") == [("Pulse", VISIT, at)] * 2 + [("Pulse", LATER, at.replace("08:15", "09:15"))]
+    assert len([x for x in listed if x[0] == "Weight"]) == 2  # no time to tell two readings of a day apart
+
+
 # ---- the owner's pages -------------------------------------------------------------------------------------------
 
 
@@ -423,6 +482,24 @@ def test_search_and_trends_say_what_did_not_happen(fx):
         conn.close()
     assert (row["vaccinations"], row["procedures"], row["not_done"]) == (0, 1, 2)
     assert "2 planned or not done" in _text(c.get("/trends?profile=pa").text)
+
+
+def test_an_undated_home_reading_is_not_shown_on_the_visits_day(fx):
+    scenario(fx)
+    _save(fx, VISIT, doc_date=TODAY, measurements=[_vital("Quuxpulse", day=None, setting="home"), _vital("Zindlepulse", day=None, setting="clinic")])
+    confirm_settings(fx)
+    rebuild(fx)
+    conn = trends.open_cache(fx.ctx.cache_db)
+    try:
+        m = issue_timeline.model(issues.load(fx.data_root, "pa"), conn, "pa", ISSUE, TODAY)
+        for word, day in (("quuxpulse", ""), ("zindlepulse", TODAY)):
+            find = search._Finder(search.patterns(word))
+            search._measurements(conn, "pa", find)
+            assert [h.date for h in find.hits["measurements"]] == [day], word
+    finally:
+        conn.close()
+    assert [(r["day"], r["n"]) for r in m["measured"] if r["doc_id"] == VISIT] == [(TODAY, 1)] and m["home_no_day"] == 1
+    assert "1 value(s) measured at home without a date" in issue_timeline.chart_html(m)
 
 
 def test_the_timeline_marks_only_what_happened_on_a_known_day(fx):

@@ -353,18 +353,23 @@ def _labs(conn: sqlite3.Connection, profile_id: int, choice: dict) -> tuple[list
 
 def _measurements(conn: sqlite3.Connection, profile_id: int) -> dict:
     """The profile's measurements that agents may see, newest first: `MEASURED_PER_SERIES` readings of each measure, site,
-    method, setting and position, a reading repeated in a later report once (a vital sign each time), at most `MEASURED_PER_DOC` of a kind from one document."""
+    method, setting and position, a reading repeated in a later report once (a vital sign only when another document gives it the same time), at most `MEASURED_PER_DOC` of a kind from one document."""
     rows = _rows(conn, "SELECT m.id, m.doc_id, m.page, m.line, m.line_end, d.authored_by, d.doc_date, m.kind, m.name, m.section, m.site, "
                        "m.method, m.measured_at, m.comparator, m.value_raw, m.value_num, m.value_text, m.unit_raw, m.ref_low, m.ref_high, "
                        "m.ref_text, m.flag, m.setting, m.position FROM measurements m JOIN documents d USING (doc_id) WHERE d.profile_id = ? AND m.withheld = 0 "
                        "ORDER BY substr(COALESCE(m.measured_at, d.doc_date, ''), 1, 10) DESC, m.id", (profile_id,), "measurements")
     listed, seen, per_series, per_doc = [], set(), Counter(), Counter()
     beyond: Counter = Counter()
+    timed: dict[tuple, str] = {}  # a vital sign with its time -> the document that gave it first
     for r in rows:
         series = tuple(" ".join(str(r.get(k) or "").casefold().split()) for k in ("kind", "name", "section", "site", "method", "setting", "position"))
         reading = (series, str(r.get("measured_at") or r.get("doc_date") or "")[:10], r.get("value_raw"), r.get("unit_raw"))
         if reading in seen and r["kind"] != VITAL:  # the same pressure twice in a day is two readings
             continue
+        if r["kind"] == VITAL and len(str(r.get("measured_at") or "")) > 10:  # overlapping exports hold the same reading
+            exact = (series, *(r.get(k) for k in ("measured_at", "comparator", "value_raw", "value_text", "unit_raw")))
+            if timed.setdefault(exact, r["doc_id"]) != r["doc_id"]:
+                continue
         seen.add(reading)
         doc = r["doc_id"], r["kind"]
         if per_series[series] >= MEASURED_PER_SERIES or per_doc[doc] >= MEASURED_PER_DOC:

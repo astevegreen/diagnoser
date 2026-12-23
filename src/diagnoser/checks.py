@@ -707,7 +707,9 @@ def check_measurement_flags(items: list[dict]) -> list[Check]:
 EVENTS = {"immunizations": ("vaccine", "given_at", "given"), "procedures": ("name", "done_at", "done")}  # name, date, happened
 _NOT_HAPPENED = re.compile(
     r"\b(?:declin\w*|refus\w*|defer\w*|postpone\w*|cancel\w*|contraindicat\w*|planned|planning|scheduled?|pending|ordered|recommend\w*|consider\w*|"
-    r"discuss\w*|not\s+(?:yet\s+)?(?:been\s+)?(?:done|given|performed|administered|received|indicated|needed)|never\s+(?:had|done|given|received))\b", re.IGNORECASE)
+    r"discuss\w*|offered|no\s+(?:prior|previous)(?!\s+(?:adverse\s+)?reactions?)|not\s+(?:yet\s+)?(?:been\s+)?(?:done|given|performed|administered|received|indicated|needed)|never\s+(?:had|done|given|received))\b", re.IGNORECASE)
+
+_DUE = re.compile(r"\b(?:over)?due\b(?!\s+to\b)", re.IGNORECASE)  # beside a date it may be the next one's: "2019, due 2029"
 
 
 def check_event_rows(table: str, items: list[dict]) -> list[tuple[int, str]]:
@@ -739,7 +741,7 @@ def _event_doubts(table: str, r: dict, near: list[str], place: list[str]) -> lis
     _, day, happened = EVENTS[table]
     if r["status"] != happened:
         return []
-    out = ["may_not_have_happened"] if any(_NOT_HAPPENED.search(line) for line in near) else []
+    out = ["may_not_have_happened"] if any(_NOT_HAPPENED.search(line) or (not r.get(day) and _DUE.search(line)) for line in near) else []
     if r.get(day) and not _date_printed(place, r[day]):
         out.append("date_not_printed")
     return out
