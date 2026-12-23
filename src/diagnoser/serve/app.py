@@ -62,7 +62,7 @@ from fastapi import FastAPI, Request
 from fastapi.responses import HTMLResponse, PlainTextResponse, RedirectResponse, Response
 from jinja2 import Environment, FileSystemLoader, select_autoescape
 
-from diagnoser import body_scans, docname, gates, markdown_view, skipped, verifylock
+from diagnoser import body_scans, docname, gates, markdown_view, microbiome, skipped, verifylock
 from diagnoser.config import ConfigError, Context, MachineConfig
 from diagnoser.dates import is_iso_day, local_day
 from diagnoser.errors import GateRefused, UserError, log_exception
@@ -83,6 +83,7 @@ PROFILE_SCOPED_PATHS = frozenset({
     "/issues",
     "/medications",
     "/trends",
+    "/trends/microbiome",
     "/duplicates",
     "/possibilities",
     "/briefs",
@@ -113,6 +114,7 @@ _env.filters["local_day"] = local_day  # a ruling's UTC stamp, shown as the day 
 _env.filters["highlight_redacted"] = markdown_view.highlight_redacted_text
 _env.globals["backup_due"] = backup_due
 _env.globals["scan_value"] = body_scans.shown
+_env.globals["long_group"] = microbiome.LONG_GROUP  # a longer table on the microbiome page starts closed
 _env.globals["tour"] = _tour.anchor  # a step's marker in a template (serve/tour.py)
 _env.globals["tour_panel"] = _tour.current_panel
 _env.filters["tour_rich"] = _tour.rich
@@ -429,6 +431,8 @@ def _canonical_get_path(path: str) -> str:
         return base if re.fullmatch(r"[0-9a-f]{16}", tid) else "/setup"
     if path.startswith("/review/") and (path.endswith("/dismiss") or path.endswith("/reopen") or path.endswith("/mask") or path.endswith("/set-aside")):
         return "/review"
+    if path in PROFILE_SCOPED_PATHS:  # a page of its own under another one, as /trends/microbiome
+        return path
     for prefix, target in _POST_ONLY_PREFIXES:
         if path.startswith(prefix):
             return target
@@ -1402,7 +1406,8 @@ def create_app(state: ServeState) -> FastAPI:
             if chosen:
                 closed = followups.closed_in_files(cfg.data_root, chosen, conn) if cfg is not None and cfg.data_root else set()
                 fus = trends.open_follow_ups(conn, chosen, closed)
-                model = {"tests": trends.tests(conn, chosen), "scans": body_scans.body_scans(conn, chosen), "timeline": trends.timeline(conn, chosen), "follow_ups": fus,
+                model = {"tests": trends.tests(conn, chosen), "scans": body_scans.body_scans(conn, chosen), "microbiome": microbiome.microbiome(conn, chosen),
+                         "timeline": trends.timeline(conn, chosen), "follow_ups": fus,
                          "missing": missing.section(state, cfg, conn, chosen, fus)}
                 if view == "set":
                     model |= {"set_stale": _set_view_stale(conn, chosen), "set_count": trends.set_range_count(conn, chosen)}
@@ -1478,6 +1483,51 @@ def create_app(state: ServeState) -> FastAPI:
             return PlainTextResponse("Not found.", status_code=404)
         try:
             html = trends.page_html(body_scans.figure(chart), chart.title, theme=_theme(request), panels=1)
+            csp = trends.chart_csp(html)
+        except ValueError:  # as in `trend_chart`: refused, with the page's own strict policy
+            return PlainTextResponse("This chart can't be shown: it didn't pass the page's script check.", status_code=422)
+        return HTMLResponse(html, headers={"Content-Security-Policy": csp})
+
+    @app.get("/trends/microbiome")
+    async def microbiome_page(request: Request, profile: str = ""):
+        """The gut microbiome reports on a page of their own: one can hold hundreds of values."""
+        from diagnoser import trends
+
+        cfg = _load(state)
+        conn = trends.open_cache(state.ctx.cache_db)
+        chosen, model = "", {"reports": [], "trends": []}
+        if conn is not None:
+            try:
+                chosen = _resolve_profile(request, trends.profiles(conn), profile)
+                if chosen:
+                    model = microbiome.microbiome(conn, chosen)
+            finally:
+                conn.close()
+        resp = _render("microbiome.html", mode=state.mode, cache=conn is not None, profile=chosen,
+                       nav=build_nav_context(state, request, cfg, chosen), **model)
+        if profile and profile == chosen:
+            _set_profile_cookie(resp, profile)
+        return resp
+
+    @app.get("/trends/{profile}/microbiome/{key}.html")
+    async def microbiome_chart(request: Request, profile: str, key: str):
+        """One microbiome measure from one lab and method: another lab's numbers are never on it."""
+        from diagnoser import trends
+
+        if not (_PROFILE_RE.fullmatch(profile) and re.fullmatch(microbiome.CHART_PATTERN, key)):
+            return PlainTextResponse("Not found.", status_code=404)
+        conn = trends.open_cache(state.ctx.cache_db)
+        if conn is None:
+            return PlainTextResponse("Not found.", status_code=404)
+        try:
+            trend = microbiome.find(conn, profile, key)
+        finally:
+            conn.close()
+        if trend is None:
+            return PlainTextResponse("Not found.", status_code=404)
+        try:
+            html = trends.page_html(microbiome.figure(trend), trend.title, theme=_theme(request), panels=1,
+                                    header_html=trends.notes_header(microbiome.chart_notes(trend)))
             csp = trends.chart_csp(html)
         except ValueError:  # as in `trend_chart`: refused, with the page's own strict policy
             return PlainTextResponse("This chart can't be shown: it didn't pass the page's script check.", status_code=422)

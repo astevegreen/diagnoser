@@ -663,3 +663,41 @@ def test_a_bod_pod_is_no_bone_density_scan_and_no_visit(cache):
 def test_a_cache_from_before_measurements_still_answers(cache):
     cache.conn.execute("DROP TABLE measurements")
     assert len(cache.doc(NOTE, "2024-06-01", "DEXA scan in March 2023 showed low bone mass.").find()) == 1
+
+
+# ---- gut microbiome reports --------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("line", [
+    "Stool microbiome test in March 2023 showed low diversity.", "Gut microbiome testing 03/10/2023 reviewed.", "Reviewed the microbiome report from March 2023.",
+    "Fecal microbiome from March 2023 showed low diversity.",
+])
+def test_a_microbiome_test_a_note_mentions_is_listed_until_its_report_is_held(cache, line):
+    gap, = cache.doc(NOTE, "2024-06-01", line).find()
+    assert (gap.kind, gap.title) == ("study", "gut microbiome report")
+    _measure(cache.doc(REPORT, "2023-03-20", doc_type="lab_report"), REPORT, "microbiome", "Shannon Index")
+    assert cache.find() == []
+
+
+@pytest.mark.parametrize("line", [
+    "We talked about the gut microbiome in March 2023.", "Fecal microbiome transplant done in March 2023.", "Vaginal microbiome test in March 2023 was normal.",
+    "Consider a stool microbiome test.", "No microbiome testing was done.", "Fecal microbiota transplantation was reviewed in March 2023.",
+])
+def test_a_line_that_reports_no_gut_microbiome_test_lists_nothing(cache, line):
+    assert cache.doc(NOTE, "2024-06-01", line).titles() == []
+
+
+def test_a_microbiome_report_is_matched_by_its_sample_day_or_its_type(cache):
+    cache.doc(NOTE, "2024-06-01", "Stool microbiome test 03/10/2023 showed low diversity.")
+    cache.doc(REPORT, "2023-04-28", doc_type="microbiome_report")  # sequencing took seven weeks
+    assert len(cache.find()) == 1
+    _measure(cache, REPORT, "microbiome", "Shannon Index")
+    cache.conn.execute("UPDATE measurements SET measured_at = '2023-03-10'")
+    assert cache.find() == []
+
+
+def test_a_held_microbiome_report_answers_an_overdue_follow_up(cache):
+    cache.doc(NOTE, "2024-02-01").follow_up(NOTE, "Repeat the stool microbiome test.", "2024-08-01")
+    assert cache.titles() == [("follow_up", "An answer to a follow-up")]
+    _measure(cache.doc(LATER, "2024-08-10", doc_type="microbiome_report"), LATER, "microbiome", "Shannon Index")
+    assert cache.titles() == []

@@ -4,6 +4,10 @@ All notable changes to Diagnoser are listed here, in the style of [Keep a Change
 
 ## [Unreleased]
 
+- **Gut microbiome reports** have a page of their own, linked from Trends: each report's values under its own headings (diversity, phylum, genus, species, balance scores), with the printed range and flag, and the stool tests of the same report, such as calprotectin, beside them. Long groups start closed.
+  - A value measured on two or more days by one lab gets a chart. Lab, method, heading, unit and name must all match: two labs, or two methods, never share a chart, and reports that print no lab name get points with no line. A renamed phylum (Firmicutes, now Bacillota) stays one line, under its printed names.
+  - Only printed values are shown: nothing is worked out, and nothing says what a value means.
+  - "Mentioned, not found here" also lists a stool or gut microbiome test that a record mentions and no report holds.
 - **Body scans**: DXA, bone density and Bod Pod reports now keep their numbers. Extraction reads each printed value with its site, date and device, checks it against the page (a lost minus sign or a swapped column included), and Review lets you correct, drop or add rows. Trends has a Body scans section with a chart per measure and site: body fat %, fat and lean mass, bone mineral content and density, T-score, Z-score, visceral fat, weight and resting metabolic rate. Two methods or two scanners are never joined into one line, and nothing says what a value means. The same table is ready for gut microbiome values and sizes on an image.
   - Search, the issue timeline, follow-up suggestions and "Mentioned, not found here" use these values too: a stored DXA report now answers "bone density scan".
   - Agents read them in `query`, `doc` and `context`, except every measurement of a document that holds a fetal or obstetric one.

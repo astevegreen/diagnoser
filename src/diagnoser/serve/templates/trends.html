@@ -90,6 +90,24 @@
 </section>
 {% endif %}
 
+{% if microbiome and microbiome.reports %}
+<section id="microbiome">
+  <h2>Gut microbiome</h2>
+  <p class="muted">A report can hold hundreds of values, so they have <a href="/trends/microbiome?profile={{ profile }}">a page of their own</a>, with a chart for each value that one lab has measured more than once.</p>
+  <div class="scroll">
+  <table>
+    <tr><th>Report</th><th>Lab</th><th>Method</th><th>Values</th></tr>
+    {% for r in microbiome.reports %}
+    <tr>
+      <td>{{ doc_ref(r.doc_id, r.doc_type, r.doc_date, "/trends/microbiome?profile=" ~ profile ~ "#report-" ~ r.doc_id) }}</td>
+      <td>{{ r.lab or "not printed" }}</td><td>{{ r.methods | join(", ") or "not printed" }}</td><td>{{ r.total }}</td>
+    </tr>
+    {% endfor %}
+  </table>
+  </div>
+</section>
+{% endif %}
+
 <section id="follow-ups">
   <h2>Open follow-ups</h2>
   {% if follow_ups %}

@@ -32,6 +32,7 @@ NOT_LISTED = {
     "/setup/backup/folder": "a step of Setup",
     "/setup/backup/confirm-key": "a step of Setup",
     "/search": "the search box on every page",
+    "/trends/microbiome": "a link on Trends",
     "/tour": "Take the tour on Home",
     "/tour/continue": "the tour's panel",
     "/tour/now": "the tour's panel",

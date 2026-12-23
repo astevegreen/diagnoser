@@ -1,0 +1,88 @@
+{% extends "base.html" %}
+{% block title %}Gut microbiome · Diagnoser{% endblock %}
+{# A report's rows under one heading. `chart` links a value that has a chart. #}
+{% macro rows(group, first="Name") -%}
+<div class="scroll">
+<table>
+  <tr><th>{{ first }}</th><th>Value</th>{% if group.ranges %}<th>Printed range</th>{% endif %}{% if group.flags %}<th>Printed flag</th>{% endif %}</tr>
+  {% for r in group.rows %}
+  <tr>
+    <td>{% if r.chart %}<a href="/trends/{{ profile }}/microbiome/{{ r.chart }}.html" target="_blank" rel="noopener">{{ r.name }}</a>{% else %}{{ r.name }}{% endif %}
+      {%- if r.day or r.method %} <span class="muted">{{ [r.day, r.method] | select | join(" · ") }}</span>{% endif %}</td>
+    <td>{{ r.value }}</td>{% if group.ranges %}<td>{{ r.range or "" }}</td>{% endif %}{% if group.flags %}<td>{{ r.flag or "" }}</td>{% endif %}
+  </tr>
+  {% endfor %}
+</table>
+</div>
+{%- endmacro %}
+{% block body %}
+<header class="page-head">
+  <h1>Gut microbiome</h1>
+  <p class="page-lede">The values your gut microbiome reports print, under each report's own headings. Nothing here says what a value means. Back to <a href="/trends{% if profile %}?profile={{ profile }}{% endif %}">Trends</a>.</p>
+  {% if mode == "fixtures" %}
+  <p class="banner fixtures">Synthetic fixtures: every name and number on this page is invented. No real data is open.</p>
+  {% endif %}
+</header>
+
+{% if not cache %}
+<section><p class="banner warn">There is no cache yet. Press <a href="/setup#update-database">Update database on Setup</a>, then reload this page. (Terminal: <code>uv run diagnoser rebuild</code>.)</p></section>
+{% elif not reports %}
+<section><p class="muted">No gut microbiome values yet. They appear once a report is verified on <a href="/review">Review</a> and the database is updated.</p></section>
+{% else %}
+
+<section id="over-time">
+  <h2>Over time</h2>
+  <p class="muted">Labs use different methods and reference databases, so numbers from two labs, or from two methods, can't be compared and are never joined.</p>
+  {% if trends %}
+  <p class="muted">Each value here was measured on two or more days, under the same lab, method, heading and unit. A phylum that was renamed, such as Firmicutes to Bacillota, stays one line. A value with no full date is only in its report below.</p>
+  {% for source in trends %}
+  <h3>{{ source.label }}</h3>
+  {% if not source.lab %}<p class="muted">These reports print no lab name, so nothing says their numbers can be compared. Their charts show points and no line.</p>{% endif %}
+  {% for heading, group in source.groups %}
+  <details class="sub"{% if group | length <= long_group %} open{% endif %}>
+    <summary>{{ heading or "No heading printed" }} ({{ group | length }})</summary>
+    <div class="scroll">
+    <table>
+      <tr><th>Measure</th><th>First</th><th>Latest</th><th>Readings</th></tr>
+      {% for t in group %}
+      <tr>
+        <td>{% if t.charted %}<a href="/trends/{{ profile }}/microbiome/{{ t.key }}.html" target="_blank" rel="noopener">{{ t.name }}</a>{% else %}{{ t.name }}{% endif %}
+          {%- if t.other_names %} <span class="muted">also printed as {{ t.other_names | join(", ") }}</span>{% endif %}
+          {%- if not t.charted %} <span class="muted">(no chart: fewer than two days have a number to draw)</span>{% elif t.twice %} <span class="muted">(two values on one day, not joined)</span>{% endif %}</td>
+        <td>{{ t.first[1] }} <span class="muted nowrap">{{ t.first[0] }}</span></td><td>{{ t.latest[1] }} <span class="muted nowrap">{{ t.latest[0] }}</span></td><td>{{ t.readings | length }}</td>
+      </tr>
+      {% endfor %}
+    </table>
+    </div>
+  </details>
+  {% endfor %}
+  {% endfor %}
+  {% else %}
+  <p class="muted">Nothing to compare yet: a value needs two dated results from one lab, with the same method, heading and unit.</p>
+  {% endif %}
+</section>
+
+<section id="reports">
+  <h2>Reports</h2>
+  {% for r in reports %}
+  <details class="issue" id="report-{{ r.doc_id }}"{% if loop.first %} open{% endif %}>
+    <summary>{{ r.doc_type | doc_label(r.doc_date) }} <span class="muted">{{ r.lab or "lab not printed" }} · {{ r.methods | join(", ") or "method not printed" }} · {{ r.total }} value{{ "" if r.total == 1 else "s" }}</span></summary>
+    <p class="muted"><a href="/review/{{ profile }}/{{ r.doc_id }}/rows">Check its rows</a> <span class="doc-id"><code>{{ r.doc_id }}</code></span></p>
+    {% for g in r.groups %}
+    <details class="sub"{% if not g.long %} open{% endif %}>
+      <summary>{{ g.heading or "No heading printed" }} ({{ g.rows | length }})</summary>
+      {{ rows(g) }}
+    </details>
+    {% endfor %}
+    {% if r.labs.rows %}
+    <details class="sub" open>
+      <summary>Lab results in the same report ({{ r.labs.rows | length }})</summary>
+      <p class="muted">Tests such as calprotectin are kept with your lab results. Once a test has a code and a standard unit, its chart is under <a href="/trends?profile={{ profile }}#tests">Tests</a>.</p>
+      {{ rows(r.labs, "Test") }}
+    </details>
+    {% endif %}
+  </details>
+  {% endfor %}
+</section>
+{% endif %}
+{% endblock %}
