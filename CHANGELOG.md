@@ -4,8 +4,15 @@ All notable changes to Diagnoser are listed here, in the style of [Keep a Change
 
 ## [Unreleased]
 
+- **Charts of vital signs, and a form for home readings**, both on Trends.
+  - Each sign has a chart for readings taken at a clinic, one for home, and one for readings whose document doesn't say where. They are never joined. Blood pressure is one chart with a systolic and a diastolic line, and each arm, position and device has its own line. Weight, height and temperature are drawn in kg, cm and °C, with the printed value in the hover.
+  - A chart shows only the range a report printed. The page says nothing about whether a value is high or low.
+  - A reading that can't be charted is listed with the reason: a name or unit with no chart, a value that isn't a number, or no date. A home reading with no date is listed, never put on its document's date.
+  - A reading that two overlapping FHIR exports both hold is drawn once.
+  - **Add a home reading** takes blood pressure, pulse, temperature, oxygen, breathing rate, weight or height, with the time and, if you like, the arm, position and device. It shows at once, beside the home readings from your documents. The form refuses only what can't be a reading, such as a future time. Saving the same reading twice asks first, and a mistyped one can be removed, and brought back later from Removed readings.
+  - Typed readings are found by Search. Agents don't see them.
 - **Vital signs, vaccinations and procedures** now have their own records. Extraction reads them from visit notes, vaccination records, operation and pathology reports, checks them against the page, and Review lets you correct, drop or add each one.
-  - **Vital signs** (blood pressure, pulse, temperature, oxygen, height, weight) keep the arm, the device, the position and whether they were taken at a clinic or at home, when the document says so. A blood pressure such as 128/82 becomes two values, after the check against the page; anything that isn't plainly two whole numbers stays as printed. There is no chart of them yet.
+  - **Vital signs** (blood pressure, pulse, temperature, oxygen, height, weight) keep the arm, the device, the position and whether they were taken at a clinic or at home, when the document says so. A blood pressure such as 128/82 becomes two values, after the check against the page; anything that isn't plainly two whole numbers stays as printed. Trends charts them (above).
   - **Vaccinations** say given or not given, and **procedures** say done, planned or not done, everywhere they are shown. Only what happened has a date, and the date keeps what is printed: "2019" stays a year. Vaccine lot numbers and the names of the people who gave or did them aren't kept.
   - Search and the issue timeline show them, and Trends counts them per document. A procedure done after a follow-up was written is suggested as its answer; a planned or cancelled one never is. In "Mentioned, not found here", a stored report of a colonoscopy, endoscopy or biopsy settles a mention, and a line in a surgical history doesn't.
   - FHIR imports read vaccinations and procedures, and keep vital signs as measurements instead of lab results. This holds for new imports only; one marked not done or entered by mistake is skipped and counted.

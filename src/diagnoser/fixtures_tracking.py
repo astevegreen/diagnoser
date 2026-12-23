@@ -1,5 +1,5 @@
 """Synthetic tracking for `serve --fixtures`: an issue with check-ins, some history answers and an agent's open
-clarifying questions, medications, a phone quick note waiting for each person, Garmin weeks, a mapped wearable's daily readings and an imaging study. The
+clarifying questions, medications, home readings typed on the page, a phone quick note waiting for each person, Garmin weeks, a mapped wearable's daily readings and an imaging study. The
 spouse's issue has no body system, as an issue reported before body systems existed.
 
 Every value is invented, and the dates are fixed, so the demo is the same on every run. `demo_fixtures` writes
@@ -11,7 +11,7 @@ from __future__ import annotations
 import json
 from datetime import date, timedelta
 
-from diagnoser import events, garmin, history_form, issues, phone, regimen, rxnorm, wearables
+from diagnoser import events, garmin, history_form, home_readings, issues, phone, regimen, rxnorm, wearables
 
 ISSUE, SPOUSE_ISSUE = "is-00000000000000a1", "is-00000000000000b1"
 ASK = "ask-00000000000000c1"
@@ -27,6 +27,15 @@ FIRST_MONDAY = date(2026, 8, 3)
 WEEKS = 16
 BAND = "demo-band"  # a mapped wearable, as `diagnoser import` leaves one
 NOTES = {"pa": "Zindle 5/10 after stairs, took ibuprofen", "pb": "Shoulder not 5/10 any more, maybe 2 or 3"}  # the second leaves its score empty
+# Home readings as the Trends form saves them: (sign, values, unit, when, more).
+READINGS = [
+    ("blood-pressure", ["118", "76"], "mmHg", "2026-11-02T07:30", {"site": "Left arm", "position": "Seated", "device": "Synthetic arm cuff"}),
+    ("blood-pressure", ["124", "79"], "mmHg", "2026-11-02T20:10", {"site": "Left arm", "position": "Seated", "device": "Synthetic arm cuff"}),
+    ("blood-pressure", ["121", "77"], "mmHg", "2026-11-09T07:25", {"site": "Left arm", "position": "Seated", "device": "Synthetic arm cuff"}),
+    ("blood-pressure", ["126", "81"], "mmHg", "2026-11-09T07:32", {"site": "Right arm", "position": "Standing", "device": "Synthetic arm cuff"}),
+    ("weight", ["171.2"], "lb", "2026-11-02T07:20", {}),
+    ("weight", ["77.4"], "kg", "2026-11-16T07:15", {}),
+]
 _SEVERITY = [6, 5, 5, None, 4, 3, 4, 2, 3, 2]
 
 
@@ -47,6 +56,8 @@ def _events() -> list[tuple[str, dict]]:
                           ingredients=["cholecalciferol"])),
         ("pa", events.new(regimen.STARTED, "2026-08-12T09:03:00Z", item_id=ITEM_LONG, date="2025", precision="year", dose_amount=1000, dose_unit="IU")),
     ]
+    out += [("pa", events.new(home_readings.LOGGED, f"2026-11-17T18:00:0{n}Z", sign=sign, values=values, unit=unit, taken_at=at, **more))
+            for n, (sign, values, unit, at, more) in enumerate(READINGS)]
     out += [(profile, events.new(phone.NOTE, "2026-11-23T01:30:00Z", via="phone", response_id=f"demo-note-{profile}", local_date="2026-11-22", note=note))
             for profile, note in NOTES.items()]
     for n, severity in enumerate(_SEVERITY):

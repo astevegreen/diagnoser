@@ -5,7 +5,7 @@ address, a redirect, a page title (the browser's history keeps both), a cookie, 
 here, never handed to SQLite, so no database error can quote them; an error in a search is logged by its type and
 place alone (`_log`).
 
-**What is searched.** What the documents hold comes from the database. The issues, check-ins and medication log come
+**What is searched.** What the documents hold comes from the database. The issues, check-ins, medication log and typed home readings come
 from the files their own pages read, so a hit is always on the page its link opens.
 
 **Never a false "nothing found".** Every source that couldn't be read, or that may be behind, is in `Answer.problems`,
@@ -25,7 +25,7 @@ from pathlib import Path
 
 from fastapi import APIRouter, Request
 
-from diagnoser import docname, events, inventory, issues, measurements, medications, pages, phone_queue, rebuild, review, rowkey, safety_rules, trends, versioning
+from diagnoser import docname, events, home_readings, inventory, issues, measurements, medications, pages, phone_queue, rebuild, review, rowkey, safety_rules, trends, versioning
 from diagnoser.dates import local_day
 from diagnoser.errors import UserError
 from diagnoser.place import place
@@ -268,6 +268,14 @@ def _measurements(conn, profile: str, find: _Finder) -> None:
         ], detail=shown, **at)
 
 
+def _typed_readings(log: home_readings.Log, profile: str, find: _Finder) -> None:
+    for r in log.readings.values():
+        find.add("measurements", r.sign.label, [
+            ("Value", r.value), ("Method", r.device), ("Body site", r.site), ("Taken at", dict(review.SETTING_LABELS)["home"]), ("Position", r.position),
+            ("Kind", measurements.KIND_LABELS[measurements.VITAL]),
+        ], detail=r.value, date=r.taken_at[:10], source="typed on Trends", href=f"/trends?profile={profile}#{r.id}")
+
+
 def _event(r: dict, table: str, profile: str) -> tuple[str, dict]:
     """(its status in words, its date and link) of a vaccination or procedure: always with the status, and with no date
     unless the record gives one, since the document's would read as the day it was done."""
@@ -478,6 +486,13 @@ def run(state, root: Path | None, profile: str, pats: list[re.Pattern], today: s
         _attempt(state, answer, "Issues and check-ins", lambda: _issues(book, profile, find))
         if book.skipped:
             answer.problems.append("Issues and check-ins: some saved entries were skipped")
+
+    typed = _attempt(state, answer, "Typed home readings", lambda: home_readings.load(root, profile))
+    if typed is not None:
+        answer.searched = True
+        _attempt(state, answer, "Typed home readings", lambda: _typed_readings(typed, profile, find))
+        if typed.unread:
+            answer.problems.append("Typed home readings: some saved entries can't be read by this version")
 
     left = _attempt(state, answer, "Documents not read in yet", lambda: _not_read_in(root, profile), "they couldn't be counted")
     # `review.queue`, which the count uses, leaves out a staged file it can't read.

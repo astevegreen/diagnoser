@@ -57,7 +57,7 @@ All calculations run in repeatable Python scripts (`analyses/`), never in LLM me
 * **Imaging & Radiation Registry (`imaging_studies`):** Logs modalities, body regions, contrast agents, radiologist impressions, incidental findings, and estimated effective ionizing radiation doses.
 * **Body Scans (`measurements`):** Keeps the printed values of DXA, bone density and Bod Pod reports, and charts each measure per site and per method, never joining two methods.
 * **Gut Microbiome Reports (`measurements`):** Lists each report's printed values under its own headings, and charts a value over time only within one lab and method.
-* **Vital Signs (`measurements`):** Keeps blood pressure, pulse, temperature, oxygen, height and weight as printed, with the clinic or home setting when the document says it.
+* **Vital Signs (`measurements`):** Keeps blood pressure, pulse, temperature, oxygen, height and weight as printed, with the clinic or home setting when the document says it. Trends charts each sign per setting, never joining clinic and home, and has a form for typing a home reading.
 * **Vaccinations and Procedures (`immunizations`, `procedures`):** Lists each one with its status, so a refused dose or a planned procedure never reads as done, and with its date only as precisely as it is printed.
 * **Preventive Screening Ledger:** Audits age-, sex-, and family-history-adjusted screening and vaccination cadences against local clinical guidelines.
 
