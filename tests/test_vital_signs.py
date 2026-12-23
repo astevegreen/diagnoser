@@ -463,7 +463,8 @@ def test_a_typed_reading_is_cited_as_the_owners_with_its_day(agents):
     ("Quuxcuff A4:C1:38:0B:FF:EE", "Quuxcuff [redacted]"), ("Quuxcuff 20231100417LF", "Quuxcuff [redacted]"), ("Quuxcuff 1234 5678 90", "Quuxcuff [redacted]"),
     *((f"Quuxcuff {number}", "Quuxcuff [redacted]") for number in (
         "SN12345", "S/N20A77", "SN_4417", "SNAB1234", "S.N. 4417", "serial number is 12345", "SN: AB 1234", "SN 12 345", "serial-4417",
-        "#12345", "No. 12345", "A4C1380BFFEE", "A4C1.380B.FFEE")),
+        "#12345", "No. 12345", "SN, 4417", "SerialNo 4417", "SerialNumber4417", "A4C1380BFFEE", "A4C1.380B.FFEE")),
+    ("Quuxcuff serial number (4417)", "Quuxcuff [redacted])"),
     ("Quuxcuff model id BP7450", "Quuxcuff model id BP7450"), ("Quuxcuff #2, snug 22-32 cm", "Quuxcuff #2, snug 22-32 cm"),
     (f"{OWNER} cuff", "[redacted] cuff"),
 ])

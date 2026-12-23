@@ -205,12 +205,12 @@ def apply(conn: sqlite3.Connection) -> dict[str, int]:
     return {"home_readings": len(out)}
 
 
-# What identifies one device rather than its model: a labelled serial number however it is spelled ("SN12345", "S.N. 4417",
+# What identifies one device rather than its model: a labelled serial number in its usual spellings ("SN12345", "S.N. 4417",
 # "serial number is AB 1234", "#12345"), a Bluetooth or network address, or six digits or more in a row or in one word. A
 # model name such as "HEM-7156T" has fewer and stays. After a label it errs on masking too much.
 _DEVICE_ID = re.compile(
-    r"(?<![a-z0-9])(?:(?:serial|ser|udi|mac|(?<!model\s)id)(?![a-z])|s[/.]?n(?=[^a-z]|[a-z]{1,4}\d{2}))"  # the label
-    r"[\s._:#=-]*(?:(?:no|nr|num|number|code|is)(?![a-z])[\s._:#=-]*){0,3}"  # what joins it to the number
+    r"(?<![a-z0-9])(?:(?:serial(?:no|number)?|sno|ser|udi|mac|(?<!model\s)id)(?![a-z])|s[/.]?n(?=[^a-z]|[a-z]{1,4}\d{2}))"  # the label
+    r"[\s._:#=,;(-]*(?:(?:no|nr|num|number|code|is)(?![a-z])[\s._:#=,;(-]*){0,3}"  # what joins it to the number
     r"(?:[a-z]{1,4}[\s-])?(?=[^\s,;()]*\d)[^\s,;()]+(?:\s+(?=[^\s,;()]*\d)[^\s,;()]+)*"  # the number, in one group or more
     r"|(?<!model\s)(?<![a-z0-9])(?:no|nr|number)(?![a-z])[\s.:#]*\d{4}[^\s,;()]*"
     r"|#\s*(?=[^\s,;()]*\d)[^\s,;()]{3,}"
