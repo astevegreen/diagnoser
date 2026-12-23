@@ -316,6 +316,19 @@ def test_an_empty_extract_waits_until_its_original_is_imported_again(fx, tmp_pat
 
 
 @pytest.mark.parametrize("module", [garmin, wearables])
+def test_a_folder_with_no_extract_at_all_is_reported_and_read_again(fx, tmp_path, module):
+    folder, path, inbox, kept = _one_import(fx, tmp_path, module)
+    path.unlink()  # deleted, or the original has synced and the extract hasn't
+    rep = module.run_import(fx.data_root)
+    assert rep.repaired == 0 and "it has no extract" in rep.skipped_folders[0] and not path.exists()
+    assert run_rebuild(fx.ctx, fx.cfg)[0]["import_folders_skipped"] == 1
+    inbox.write_bytes(kept)
+    rep = module.run_import(fx.data_root)
+    assert (rep.imported, rep.skipped_folders, inbox.exists()) == (1, [], False)
+    assert run_rebuild(fx.ctx, fx.cfg)[0]["import_folders_skipped"] == 0 and len(list(folder.iterdir())) == 3
+
+
+@pytest.mark.parametrize("module", [garmin, wearables])
 def test_an_extract_that_cant_be_opened_is_skipped_and_never_written(fx, tmp_path, module, monkeypatch):
     folder, path, inbox, kept = _one_import(fx, tmp_path, module)
     held = path.read_bytes()
