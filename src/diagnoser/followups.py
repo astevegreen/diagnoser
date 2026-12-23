@@ -28,7 +28,7 @@ from datetime import date
 from functools import lru_cache
 from pathlib import Path
 
-from diagnoser import events, panels, rowkey
+from diagnoser import body_scans, events, panels, rowkey
 from diagnoser.errors import UserError
 from diagnoser.layout import DOC_ID
 from diagnoser.scrub import Scrubber
@@ -168,11 +168,16 @@ MIN_TEST_NAME = 3
 # Modality codes that are ordinary words in other letters ("call us", "Mr", "pet"): such a code matches only where the
 # follow-up writes it in capitals, and never in a text with no lower-case letter ("CALL US").
 CAPITALS_ONLY = frozenset({"us", "mr", "pet"})
+# The other names a follow-up may give a body scan than the one its report printed (`body_scans.study`).
+_ALSO_CALLED = {"dxa": ("dxa", "dexa", "bone density", "densitometry"), "bod pod": ("bod pod", "air displacement")}
+_ALSO_CALLED["dexa"] = _ALSO_CALLED["dxa"]
 
 
 def _names_modality(text: str | None, words: str, modality: str | None) -> bool:
     """Whether the follow-up's `text` (`words` made from it by `_words`) names an imaging study's modality."""
     code = _words(modality).strip()
+    if code in _ALSO_CALLED:
+        return any(_named(words, name) for name in _ALSO_CALLED[code])
     if code not in CAPITALS_ONLY:
         return _named(words, modality)
     text = text or ""
@@ -191,7 +196,9 @@ def _day(value: str | None) -> date | None:
 
 
 def _profile_records(conn: sqlite3.Connection, profile: str) -> tuple[list[tuple], list[tuple]]:
-    """The profile's lab results (doc_id, loinc, printed name, specimen) and imaging studies (doc_id, modality, region)."""
+    """The profile's lab results (doc_id, loinc, printed name, specimen) and imaging studies (doc_id, modality, region).
+
+    A document holding a DXA's or a Bod Pod's values counts as one study of it."""
     labs = conn.execute(
         """
         SELECT r.doc_id, r.loinc, r.analyte_raw, r.specimen FROM lab_results r JOIN documents d USING (doc_id) JOIN profiles p USING (profile_id)
@@ -206,7 +213,22 @@ def _profile_records(conn: sqlite3.Connection, profile: str) -> tuple[list[tuple
         """,
         (profile,),
     ).fetchall()
-    return [tuple(r) for r in labs], [tuple(r) for r in imaging]
+    studies = [tuple(r) for r in imaging]
+    try:
+        measured = conn.execute(
+            """
+            SELECT m.doc_id, m.kind, m.name, m.method FROM measurements m JOIN documents d USING (doc_id) JOIN profiles p USING (profile_id)
+            WHERE p.token = ? ORDER BY m.doc_id, m.id
+            """,
+            (profile,),
+        ).fetchall()
+    except sqlite3.OperationalError:  # a cache from before the table
+        measured = []
+    held = {(doc, _words(modality).strip()) for doc, modality, _region in studies}
+    for doc, modality in dict.fromkeys((r[0], body_scans.study(*tuple(r)[1:])) for r in measured):
+        if modality and (doc, _words(modality).strip()) not in held:
+            studies.append((doc, modality, None))
+    return [tuple(r) for r in labs], studies
 
 
 def suggest(conn: sqlite3.Connection, profile: str, doc_id: str, text: str, due_by: str | None = None,
@@ -225,7 +247,8 @@ def suggest(conn: sqlite3.Connection, profile: str, doc_id: str, text: str, due_
       under `MIN_TEST_NAME` characters never matches (it is often an ordinary word).
     - **a panel:** a test of an accepted panel (`panels.py`; `accepted`, or those the cache
       holds) that the follow-up names, by code or, with no code, by printed name.
-    - **an imaging study:** one whose modality or region the follow-up names. "US" and "MR"
+    - **an imaging study:** one whose modality or region the follow-up names, a DXA or a Bod Pod test read from a
+      report's measurements included. "US" and "MR"
       count as a modality only in capitals (`CAPITALS_ONLY`).
 
     The score is the number of distinct things matched: each LOINC code, each

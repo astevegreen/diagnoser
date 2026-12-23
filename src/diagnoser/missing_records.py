@@ -37,7 +37,7 @@ from datetime import date, timedelta
 from functools import cached_property, lru_cache
 from pathlib import Path
 
-from diagnoser import events, followups, panels, rowkey, semen
+from diagnoser import body_scans, events, followups, panels, rowkey, semen
 from diagnoser.errors import UserError
 from diagnoser.layout import DOC_ID
 
@@ -484,6 +484,7 @@ def _same_region(a: frozenset[str], a_side: str, b: frozenset[str], b_side: str)
 # ---- what the records hold ----------------------------------------------------------------------------------------
 
 LATE_REPORT = timedelta(days=14)  # a report is often dated some days after the study it reports
+NOT_A_VISIT = ("lab_", "imaging_", "body_scan", "microbiome_")  # document types that report a test, never a visit
 SEMEN_REPORT = ("semen_analysis", frozenset(), "")
 LETTERS = ("visit_note", "clinic_note", "letter", "referral", "personal_note")
 
@@ -498,6 +499,7 @@ class Doc:
     local_note: bool
     texts: list[tuple[str, str, dict]] = field(default_factory=list)  # (section, text, place)
     studies: list[tuple[str, frozenset[str], str]] = field(default_factory=list)  # (study, regions, side), from its rows (a semen analysis from its results)
+    likely: list[tuple[str, frozenset[str], str]] = field(default_factory=list)  # the same, that its rows suggest but don't say
     titles: list[tuple[str, frozenset[str], str]] = field(default_factory=list)  # the same, from its first lines
     labs: list[tuple[str | None, str, str | None, str]] = field(default_factory=list)  # (code, name, specimen, day)
 
@@ -538,6 +540,15 @@ def _load(conn: sqlite3.Connection, profile: str) -> dict[str, Doc]:
         regions = regions or frozenset(w for w in words if w.isalpha() and w not in _SIDES and w not in _NOT_A_REGION)
         d.studies += [(k, regions, side) for k in sorted(kinds)]
         d.texts += [("", r[c], _place(r)) for c in ("impression", "incidental") if isinstance(r[c], str) and r[c].strip()]
+    for doc_id, kind, name, site, method in _measured(conn, own, profile):
+        if body_scans.study(kind, name, method) != "DXA":
+            continue
+        d = docs[doc_id]
+        regions, side = _regions(t for t, _a, _b in _tokens(site or ""))
+        # A body composition DXA isn't a bone density scan, but "DXA" in a letter may mean it: offered, never taken as found.
+        into = d.studies if body_scans.is_bone_density(kind, name) else d.likely
+        if ("dexa", regions, side) not in into:
+            into.append(("dexa", regions, side))
     for r in conn.execute(f"SELECT n.* FROM notes n {own} ORDER BY n.doc_id, n.rowid", (profile,)):
         d = docs[r["doc_id"]]
         d.texts.append((r["section"] or "", r["text"], _place(r)))
@@ -550,6 +561,14 @@ def _load(conn: sqlite3.Connection, profile: str) -> dict[str, Doc]:
         if semen.is_analysis(r["loinc"], r["analyte_raw"], r["specimen"]) and SEMEN_REPORT not in d.studies:
             d.studies.append(SEMEN_REPORT)
     return docs
+
+
+def _measured(conn: sqlite3.Connection, own: str, profile: str) -> list:
+    """The measurements that may be a study of their own; none in a cache from before the table."""
+    try:
+        return conn.execute(f"SELECT m.doc_id, m.kind, m.name, m.site, m.method FROM measurements m {own} ORDER BY m.doc_id, m.id", (profile,)).fetchall()
+    except sqlite3.OperationalError:
+        return []
 
 
 def _in_span(when: When | None, day: str, late: timedelta = LATE_REPORT) -> bool | None:
@@ -658,7 +677,7 @@ def _referred(s: Sentence, doc_type: str = "") -> list[tuple[str, int]]:
 def _visit(doc: Doc, specialty: str) -> bool | None:
     """Whether the document is a visit to the specialty: True by its facility, clinician, title or a line that says the
     person was seen; None when it only names the specialty."""
-    if doc.doc_type.startswith(("lab_", "imaging_")) or doc.doc_type == "referral":
+    if doc.doc_type.startswith(NOT_A_VISIT) or doc.doc_type == "referral":
         return False
     if any(n == specialty for text in (doc.facility, doc.clinician, doc.doc_type.replace("_", " ")) for n, _a, _b in _specialties(text)):
         return True
@@ -783,7 +802,7 @@ class _Finder:
         own = _span(doc.doc_date)
         for d in self.docs.values():
             itself = d.doc_id == doc.doc_id
-            for studies, sure in ((d.studies, True), (d.titles, d.doc_type not in LETTERS)):
+            for studies, sure in ((d.studies, True), (d.likely, False), (d.titles, d.doc_type not in LETTERS)):
                 for k, r, side in studies:
                     if k != kind or (fits := _same_region(*region, r, side)) is False:
                         continue
@@ -885,7 +904,7 @@ class _Finder:
             return
         maybe = [{k: x[k] for k in ("doc_id", "doc_type", "doc_date")} for x in f.get("suggested") or []]
         if not studied:  # it asks for a visit or a call, which the scanner can't match: the next letters and notes may answer it
-            maybe = [d for d in self.later(doc.doc_id) if not (d["doc_type"] or "").startswith(("lab_", "imaging_"))][:followups.MAX_SUGGESTIONS]
+            maybe = [d for d in self.later(doc.doc_id) if not (d["doc_type"] or "").startswith(NOT_A_VISIT)][:followups.MAX_SUGGESTIONS]
         s = Sentence(" ".join(f["text"].split()), _place(row))
         self.add(Gap(FOLLOW_UP, "An answer to a follow-up", "", [_mention(doc, s)], maybe, when=f["due_by"], row_key=f.get("row_key") or "", row_id=row["id"]))
 

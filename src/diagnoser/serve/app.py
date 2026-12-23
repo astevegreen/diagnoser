@@ -62,7 +62,7 @@ from fastapi import FastAPI, Request
 from fastapi.responses import HTMLResponse, PlainTextResponse, RedirectResponse, Response
 from jinja2 import Environment, FileSystemLoader, select_autoescape
 
-from diagnoser import docname, gates, markdown_view, skipped, verifylock
+from diagnoser import body_scans, docname, gates, markdown_view, skipped, verifylock
 from diagnoser.config import ConfigError, Context, MachineConfig
 from diagnoser.dates import is_iso_day, local_day
 from diagnoser.errors import GateRefused, UserError, log_exception
@@ -114,6 +114,7 @@ _env.filters["local_day"] = local_day  # a ruling's UTC stamp, shown as the day 
 _env.filters["highlight_redacted"] = markdown_view.highlight_redacted_text
 _env.filters["linked"] = banner_links.linked  # a banner's text, with the pages it names as links
 _env.globals["backup_due"] = backup_due
+_env.globals["scan_value"] = body_scans.shown
 _env.globals["tour"] = _tour.anchor  # a step's marker in a template (serve/tour.py)
 _env.globals["tour_panel"] = _tour.current_panel
 _env.filters["tour_rich"] = _tour.rich
@@ -1403,7 +1404,7 @@ def create_app(state: ServeState) -> FastAPI:
             if chosen:
                 closed = followups.closed_in_files(cfg.data_root, chosen, conn) if cfg is not None and cfg.data_root else set()
                 fus = trends.open_follow_ups(conn, chosen, closed)
-                model = {"tests": trends.tests(conn, chosen), "timeline": trends.timeline(conn, chosen), "follow_ups": fus,
+                model = {"tests": trends.tests(conn, chosen), "scans": body_scans.body_scans(conn, chosen), "timeline": trends.timeline(conn, chosen), "follow_ups": fus,
                          "missing": missing.section(state, cfg, conn, chosen, fus)}
                 if view == "set":
                     model |= {"set_stale": _set_view_stale(conn, chosen), "set_count": trends.set_range_count(conn, chosen)}
@@ -1460,6 +1461,29 @@ def create_app(state: ServeState) -> FastAPI:
         finally:
             conn.close()
         return RedirectResponse(f"/trends?profile={profile}&msg=fu_closed{_kept_view('/trends', view)}#follow-ups", status_code=303)
+
+    @app.get("/trends/{profile}/scan/{key}.html")
+    async def scan_chart(request: Request, profile: str, key: str):
+        """One body scan measure at one site: a series per method, never joined."""
+        from diagnoser import trends
+
+        if not (_PROFILE_RE.fullmatch(profile) and re.fullmatch(body_scans.CHART_PATTERN, key)):
+            return PlainTextResponse("Not found.", status_code=404)
+        conn = trends.open_cache(state.ctx.cache_db)
+        if conn is None:
+            return PlainTextResponse("Not found.", status_code=404)
+        try:
+            chart = next((c for c in body_scans.body_scans(conn, profile)["charts"] if c.key == key), None)
+        finally:
+            conn.close()
+        if chart is None:
+            return PlainTextResponse("Not found.", status_code=404)
+        try:
+            html = trends.page_html(body_scans.figure(chart), chart.title, theme=_theme(request), panels=1)
+            csp = trends.chart_csp(html)
+        except ValueError:  # as in `trend_chart`: refused, with the page's own strict policy
+            return PlainTextResponse("This chart can't be shown: it didn't pass the page's script check.", status_code=422)
+        return HTMLResponse(html, headers={"Content-Security-Policy": csp})
 
     @app.get("/trends/{profile}/{loinc}.html")
     async def trend_chart(request: Request, profile: str, loinc: str, view: str = ""):

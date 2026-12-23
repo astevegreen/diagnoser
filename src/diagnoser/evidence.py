@@ -42,6 +42,11 @@ model worked from the records as they are. Everything comes from the cache.
   (their choice, 10 Dec 2026), except that a test with a range conditioned on pregnancy or menopause is judged
   from `person` alone, so no verdict dates a period; never a range id, age band or condition. `set_range_note`
   says how to read it. `imaging` and `conditions`: all of them;
+- `measurements`: the values that aren't lab results (`measurements.py`): body scans, bone density, gut microbiome
+  reports, sizes on an image. Each measure at one site by one method gives its newest `MEASURED_PER_SERIES`, a
+  reading printed in several reports once, and each document at most `MEASURED_PER_DOC` of a kind in printed order;
+  `not_listed` counts the rest of each, which `doc` shows. The measurements of a document holding a fetal or
+  obstetric one are never here, and `note` says so without saying whether there are any;
 - `medications`: every item active as of the bundle's day, and every item
   active, started, stopped or changed from 12 months before the onset through
   the onset (PLAN §5.3, with §5.2's `regimen_near` for what "changed" covers),
@@ -104,8 +109,17 @@ from diagnoser.agent_scrub import for_agents
 from diagnoser.errors import GateRefused, UserError
 from diagnoser.scrub import MASK, Scrubber
 
-VERSION = 7  # 2: the issue's body system, `history`, `checkins_note`; 3: a weekly metric's `differs`; 4: `labs_choice`; 5: a period's `planned_ranges`; 6: a lab result's `set_range` and `set_range_note`; 7: `set_range` is the owner's own verdict (both 10 Dec 2026)
-SCHEMA_VERSION = "m1.5-set-ranges"  # the cache layout this bundle reads; `rebuild.SCHEMA_VERSION` must equal it
+VERSION = 8  # 2: the issue's body system, `history`, `checkins_note`; 3: a weekly metric's `differs`; 4: `labs_choice`; 5: a period's `planned_ranges`; 6: a lab result's `set_range` and `set_range_note`; 7: `set_range` is the owner's own verdict (both 10 Dec 2026); 8: `measurements`
+SCHEMA_VERSION = "m1.6-measurements"  # the cache layout this bundle reads; `rebuild.SCHEMA_VERSION` must equal it
+MEASURED_PER_SERIES = 5  # the newest readings of one measure at one site by one method
+MEASURED_PER_DOC = 60  # of one kind from one document: a microbiome report can print hundreds of rows
+MEASUREMENTS_NOTE = (
+    "Values that aren't lab results, as the reports print them. `method` is the device or technique: a value from one method, "
+    "device or site is never comparable with another's, and a row with no `method` didn't print one. Only a printed range is "
+    "given, never a verdict. `not_listed` counts what a report holds beyond the rows here; `uv run diagnoser doc <doc_id>` shows "
+    "them, but only a row listed here can be cited. Measurements of a pregnancy scan are never included, whether or not there "
+    "are any, so never read their absence as meaning anything."
+)
 LABS_PER_TEST = issues.LABS_PER_TEST  # the newest results of each test when the owner hasn't chosen
 LABS_NOTE = {
     "every_test": "Every test in the records is in `labs`, each with its newest `per_test` results; `results` counts them all.",
@@ -322,6 +336,32 @@ def _labs(conn: sqlite3.Connection, profile_id: int, choice: dict) -> tuple[list
     return out, {"tests": shown, "per_test": choice["per_test"], "left_out": left_out, "note": LABS_NOTE[shown]}
 
 
+def _measurements(conn: sqlite3.Connection, profile_id: int) -> dict:
+    """The profile's measurements that agents may see, newest first: `MEASURED_PER_SERIES` readings of each measure, site
+    and method, a reading repeated in a later report once, at most `MEASURED_PER_DOC` of a kind from one document."""
+    rows = _rows(conn, "SELECT m.id, m.doc_id, m.page, m.line, m.line_end, d.authored_by, d.doc_date, m.kind, m.name, m.section, m.site, "
+                       "m.method, m.measured_at, m.comparator, m.value_raw, m.value_num, m.value_text, m.unit_raw, m.ref_low, m.ref_high, "
+                       "m.ref_text, m.flag FROM measurements m JOIN documents d USING (doc_id) WHERE d.profile_id = ? AND m.withheld = 0 "
+                       "ORDER BY substr(COALESCE(m.measured_at, d.doc_date, ''), 1, 10) DESC, m.id", (profile_id,), "measurements")
+    listed, seen, per_series, per_doc = [], set(), Counter(), Counter()
+    beyond: Counter = Counter()
+    for r in rows:
+        series = tuple(" ".join(str(r.get(k) or "").casefold().split()) for k in ("kind", "name", "section", "site", "method"))
+        reading = (series, str(r.get("measured_at") or r.get("doc_date") or "")[:10], r.get("value_raw"), r.get("unit_raw"))
+        if reading in seen:
+            continue
+        seen.add(reading)
+        doc = r["doc_id"], r["kind"]
+        if per_series[series] >= MEASURED_PER_SERIES or per_doc[doc] >= MEASURED_PER_DOC:
+            beyond[doc] += 1
+            continue
+        per_series[series] += 1
+        per_doc[doc] += 1
+        listed.append(r)
+    return {"listed": listed, "not_listed": [{"doc_id": d, "kind": k, "rows": n} for (d, k), n in sorted(beyond.items())],
+            "note": MEASUREMENTS_NOTE}
+
+
 def lab_tests(conn: sqlite3.Connection, profile_id: int) -> list[dict]:
     """The profile's tests for the owner's pick on the Issues page, one per test as `labs` names it (`test`), with `key`
     (what a pick stores), `name` (its most common printed name), `results`, `last` (its newest day) and `names` (every
@@ -437,6 +477,7 @@ def build(conn: sqlite3.Connection, root: Path, profile_id: int, profile: str, i
         "set_range_note": SET_RANGE_NOTE,
         "imaging": _rows(conn, "SELECT i.id, i.doc_id, i.page, i.line, i.line_end, d.authored_by, d.doc_date, i.modality, i.region, i.impression, i.incidental FROM imaging_studies i "
                                "JOIN documents d USING (doc_id) WHERE d.profile_id = ? ORDER BY d.doc_date, i.id", pid, "imaging_studies"),
+        "measurements": _measurements(conn, profile_id),
         "conditions": _rows(conn, "SELECT c.id, c.label, c.icd10, c.status, c.onset, c.doc_id, c.page, c.line, c.line_end, d.authored_by FROM conditions c "
                                   "LEFT JOIN documents d USING (doc_id) WHERE c.profile_id = ? ORDER BY c.id",
                             pid, "conditions"),

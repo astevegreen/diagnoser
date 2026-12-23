@@ -9,11 +9,15 @@ the browser's own means: Tab between fields, `accesskey` on the buttons.
 - **Resumable:** "Save draft" keeps the typed values in the staging file under
   `review.draft`, so a review left halfway opens where it stopped, on either
   machine.
-- **Every field:** lab results, conditions, allergies, imaging studies,
+- **Every field:** lab results, measurements, conditions, allergies, imaging studies,
   notes, follow-ups and the medications named each get a row of editable fields with a Drop box,
   so every field is confirmed against the image (PLAN §6 M1.3). Columns the
   owner doesn't type (`page`, a follow-up's status, a later RxCUI) are kept.
-- **Collection date:** a lab row whose report prints no date of its own opens
+- **Added rows:** a measurement (a body scan's number, a size on an image) can
+  be typed by hand with its page or line (`measadd-<n>-<field>`), so a report
+  verified before `measurements` existed can be filled in through a
+  correction, free. They go after the rows that were read, so no row moves.
+- **Collection date:** a lab row or a measurement whose report prints no date of its own opens
   with the document's date, marked as such, for the owner to change or clear
   (owner, 3 Dec 2026). Only what the form sends is saved. A correction isn't
   prefilled: an empty date there is what the owner verified.
@@ -63,8 +67,8 @@ import unicodedata
 from datetime import datetime, timezone
 from pathlib import Path
 
-from diagnoser.checks import comparator, is_number, parse_range, to_number
-from diagnoser import markdown_view, rowkey
+from diagnoser.checks import comparator, is_number, measured_fields, parse_range, to_number
+from diagnoser import markdown_view, measurements, rowkey
 from diagnoser.dates import is_iso_day, normalize_compact_date, normalize_valid_compact_date, resolve_date_form
 from diagnoser.errors import UserError
 from diagnoser.events import append as append_event
@@ -82,6 +86,7 @@ LAB_FIELDS = ("analyte_raw", "value_raw", "unit_raw", "ref_text", "flag", "colle
 DOC_FIELDS = ("doc_type", "doc_date", "authored_by")
 # table -> (form prefix, heading, the fields the owner confirms). A form key is `<prefix>-<row>-<field>`.
 OTHER_TABLES: dict[str, tuple[str, str, tuple[str, ...]]] = {
+    "measurements": ("meas", "Measurements", ("name", "value_raw", "unit_raw", "site", "method", "measured_at", "ref_text", "flag", "section", "kind")),
     "conditions": ("cond", "Conditions", ("label", "icd10", "status", "onset")),
     "allergies": ("allergy", "Allergies", ("substance", "reaction", "severity", "basis")),
     "imaging_studies": ("img", "Imaging studies", ("modality", "region", "impression", "incidental")),
@@ -94,16 +99,20 @@ FIELD_LABELS = {
     "reaction": "Reaction", "severity": "Severity", "basis": "Basis", "modality": "Modality",
     "region": "Region", "impression": "Impression", "incidental": "Incidental finding", "section": "Section",
     "text": "Text", "due_by": "Due by",
+    "name": "Measure", "value_raw": "Value", "unit_raw": "Unit", "site": "Region or organ", "method": "Device or method",
+    "measured_at": "Measured on", "ref_text": "Range", "flag": "Flag", "kind": "Kind",
     "name_raw": "Medication", "dose_raw": "Dose", "sig_raw": "How taken", "context": "Where named",
 }
 LONG_FIELDS = frozenset({"impression", "incidental", "text"})
-_REQUIRED = {"conditions": "label", "allergies": "substance", "notes": "text", "follow_ups": "text", "med_mentions": "name_raw"}
+_REQUIRED = {"conditions": "label", "allergies": "substance", "notes": "text", "follow_ups": "text", "med_mentions": "name_raw", "measurements": "name"}
 _BASIS = ("test", "clinician", "self")
 DOC_TYPES: tuple[tuple[str, str], ...] = (
     ("lab_report", "Lab report"),
     ("lab_panel", "Lab panel"),
     ("visit_note", "Visit note"),
     ("imaging_report", "Imaging report"),
+    ("body_scan", "Body scan"),
+    ("microbiome_report", "Microbiome report"),
     ("referral", "Referral"),
     ("letter", "Letter"),
     ("personal_note", "Personal note"),
@@ -112,6 +121,12 @@ DOC_TYPES: tuple[tuple[str, str], ...] = (
     ("other", "Other"),
 )
 _DOC_TYPE_CODES = frozenset(k for k, _ in DOC_TYPES)
+KIND_LABELS: tuple[tuple[str, str], ...] = tuple((k, label.capitalize()) for k, label in measurements.KIND_LABELS.items())
+# A measurement the owner adds by hand, for a number the reading missed or a report verified before the table existed:
+# form keys `measadd-<n>-<field>`, with `at` for its page or line. Verify puts them after the rows that were read.
+ADDED = "measadd"
+ADD_BLANK = 4  # empty rows offered under the filled ones; a saved draft offers this many more
+ADD_MAX = 200
 CONTEXT_LABELS: tuple[tuple[str, str], ...] = (
     ("med_list", "Medication list"),
     ("started", "Started"),
@@ -141,6 +156,8 @@ CHECK_LABELS = {
     "unit_differs_from_range": "the unit differs from the range's printed unit, so the flag wasn't checked",
     "text_not_on_lines": "the text doesn't match those lines",
     "line_not_in_document": "the cited line isn't in the document",
+    "value_from_other_column": "the value stands under another measure's heading",
+    "also_a_lab_result": "this result is also among the lab results; keep it in one place",
     "value_not_a_number": "the value has digits but isn't a number under this mapping's decimal mark",
     "bad_collection_date": "the collection date is in the future or before the birth year",
     "date_unread": "the date can't be read as year, month and day (it may be printed day first); type it as YYYY-MM-DD",
@@ -153,7 +170,7 @@ CHECK_LABELS = {
 
 
 # The date field of a table that verify refuses unless it is a real day.
-_DAY_FIELDS = {"lab_results": "collected_at", "follow_ups": "due_by"}
+_DAY_FIELDS = {"lab_results": "collected_at", "follow_ups": "due_by", "measurements": "measured_at"}
 
 
 def staging_path(root: Path, profile: str, doc_id: str) -> Path:
@@ -370,7 +387,7 @@ def record_hash(record: dict) -> str:
 
 
 def _prefilled(staging: dict) -> dict:
-    """The staged record as the screen offers it: a lab row with no collection date takes the document's date."""
+    """The staged record as the screen offers it: a lab row or a measurement with no date takes the document's date."""
     rec = dict(staging["record"])
     if isinstance(rec.get("doc_date"), str):
         rec["doc_date"] = normalize_valid_compact_date(rec["doc_date"])
@@ -380,6 +397,11 @@ def _prefilled(staging: dict) -> dict:
             if isinstance(lab.get("collected_at"), str)
             else lab
             for lab in rec["lab_results"]
+        ]
+    if rec.get("measurements"):
+        rec["measurements"] = [
+            m | {"measured_at": normalize_valid_compact_date(m["measured_at"])} if isinstance(m.get("measured_at"), str) else m
+            for m in rec["measurements"]
         ]
     if rec.get("follow_ups"):
         rec["follow_ups"] = [
@@ -392,13 +414,16 @@ def _prefilled(staging: dict) -> dict:
     corrected = staging.get("status") == REOPENED and open_reading(staging) is None  # rows read from a note are new ones
     if corrected or not (isinstance(day, str) and _DATE.fullmatch(day) and _real_date(day)):
         return rec
-    return rec | {"lab_results": [lab if lab.get("collected_at") else lab | {"collected_at": day} for lab in rec.get("lab_results", [])]}
+    dated = {"lab_results": [lab if lab.get("collected_at") else lab | {"collected_at": day} for lab in rec.get("lab_results", [])]}
+    if rec.get("measurements"):
+        dated["measurements"] = [m if m.get("measured_at") else m | {"measured_at": day} for m in rec["measurements"]]
+    return rec | dated
 
 
 def _date_refused(table: str, value) -> bool:
     """Whether verify would refuse this date, so the screen marks it first: "14/03/2025" left as printed, 30 February."""
     text = normalize_compact_date(value) if isinstance(value, str) else None
-    pattern = _WHEN if table == "lab_results" else _DATE
+    pattern = _WHEN if table in ("lab_results", "measurements") else _DATE
     return bool(text) and not (pattern.fullmatch(text) and _real_date(text))
 
 
@@ -477,7 +502,7 @@ def _count_redacted_in_record(record: dict) -> int:
         val = record.get(key)
         if isinstance(val, str):
             count += val.count(MASK)
-    for table in ("lab_results", "conditions", "allergies", "imaging_studies", "notes", "follow_ups", "med_mentions"):
+    for table in ("lab_results", *OTHER_TABLES):
         for item in record.get(table, []) or []:
             if isinstance(item, dict):
                 for val in item.values():
@@ -529,7 +554,7 @@ def screen(root: Path, profile: str, doc_id: str, typed: dict[str, str] | None =
                 "checks": [CHECK_LABELS.get(k, k.replace("_", " ")) for k in kinds],
                 "page_dropped": i in gone.get(table, set()),
                 "date_read": next(
-                    (p for f in ("collected_at", "due_by") if f in values and (p := date_read(table, i, f, values[f]))), None
+                    (p for f in ("collected_at", "due_by", "measured_at") if f in values and (p := date_read(table, i, f, values[f]))), None
                 ),
             })
         return out
@@ -542,6 +567,11 @@ def screen(root: Path, profile: str, doc_id: str, typed: dict[str, str] | None =
         {"table": t, "prefix": prefix, "heading": heading, "fields": fields, "rows": rows(t, prefix, fields)}
         for t, (prefix, heading, fields) in OTHER_TABLES.items() if rec.get(t)
     ]
+    for group in others:
+        if group["table"] == "measurements":
+            for row, staged in zip(group["rows"], staging["record"]["measurements"]):
+                offered = rec["measurements"][row["i"]].get("measured_at")
+                row["date_from_doc"] = bool(offered) and not staged.get("measured_at") and row["values"]["measured_at"] == offered
     reading = open_reading(staging)
     from diagnoser import note_reading
 
@@ -564,7 +594,8 @@ def screen(root: Path, profile: str, doc_id: str, typed: dict[str, str] | None =
         "doc": doc_vals, "doc_date_read": doc_date_read,
         "doc_date_check": CHECK_LABELS["date_unread"] if _date_refused("record", doc_vals["doc_date"]) else None,
         "doc_types": DOC_TYPES, "doc_type_codes": _DOC_TYPE_CODES,
-        "context_labels": CONTEXT_LABELS, "context_codes": _CONTEXT_CODES,
+        "context_labels": CONTEXT_LABELS, "context_codes": _CONTEXT_CODES, "kind_labels": KIND_LABELS,
+        "adds": _add_rows(draft) if _can_add(rec) else None,
         "source_kind": rec.get("source_kind"), "quality": rec.get("quality"),
         "pages": rec.get("pages") or 1, "lines": rec.get("lines") or 0,
         "tabular_full": tabular_full, "mapping": rec.get("mapping"),
@@ -640,7 +671,8 @@ def fallback_screen(profile: str, doc_id: str, form: dict[str, str]) -> dict:
         "profile": profile, "doc_id": doc_id,
         "doc": {f: form.get(f, "") for f in DOC_FIELDS},
         "doc_types": DOC_TYPES, "doc_type_codes": _DOC_TYPE_CODES,
-        "context_labels": CONTEXT_LABELS, "context_codes": _CONTEXT_CODES,
+        "context_labels": CONTEXT_LABELS, "context_codes": _CONTEXT_CODES, "kind_labels": KIND_LABELS,
+        "adds": _add_rows(form),
         "source_kind": "digital", "quality": None,
         "pages": 1, "lines": 0, "tabular_full": False, "mapping": None,
         "page_images": False, "text_lines": None, "rendered_markdown": None, "source_issue": None,
@@ -671,8 +703,50 @@ def _tables() -> dict[str, tuple[str, tuple[str, ...]]]:
     return {"lab_results": ("lab", LAB_FIELDS)} | {t: (p, fs) for t, (p, _h, fs) in OTHER_TABLES.items()}
 
 
+def _can_add(record: dict) -> bool:
+    """Measurements are typed from a page or a line the screen shows; a FHIR export or a table has neither."""
+    return record.get("source_kind") not in ("fhir", TABULAR)
+
+
+def _added_rows(form: dict[str, str]) -> dict[int, dict[str, str]]:
+    """The measurements typed by hand on the form: n -> field -> text. A row with only its kind picked is empty."""
+    out: dict[int, dict[str, str]] = {}
+    for key, value in form.items():
+        m = re.fullmatch(rf"{ADDED}-([0-9]{{1,3}})-([a-z_]+)", key)
+        if m and int(m.group(1)) < ADD_MAX and m.group(2) in ("at", *OTHER_TABLES["measurements"][2]):
+            out.setdefault(int(m.group(1)), {})[m.group(2)] = " ".join(value.split())
+    return {n: row for n, row in sorted(out.items()) if any(v for f, v in row.items() if f != "kind")}
+
+
+def _add_rows(form: dict[str, str]) -> dict:
+    """The add form's rows: what was typed, renumbered from 0, then empty ones."""
+    typed = list(_added_rows(form).values())
+    return {"rows": [*typed, *({} for _ in range(min(ADD_BLANK, max(0, ADD_MAX - len(typed)))))], "typed": len(typed)}
+
+
+def _added_measurements(record: dict, form: dict[str, str]) -> list[dict]:
+    """The rows added by hand, as the record holds them."""
+    if not _can_add(record):
+        return []
+    line = record.get("source_kind") == TEXT
+    last = record.get("lines") if line else record.get("pages")
+    out = []
+    for n, row in enumerate(_added_rows(form).values()):
+        where, at = f"added measurement {n + 1}", row.pop("at", "")
+        if not at.isascii() or not at.isdigit() or int(at) < 1 or (isinstance(last, int) and int(at) > last):
+            raise UserError(f"{where}: type the {'line' if line else 'page'} it is on, a number from 1{f' to {last}' if last else ''}")
+        item = _item_from_form("measurements", {"line" if line else "page": int(at)}, {f"meas-0-{f}": v for f, v in row.items()}, 0, where=where)
+        if not item.get("value_raw"):
+            raise UserError(f"{where} has no value; type it as the page prints it, or clear the row")
+        if not item.get("measured_at") and record.get("doc_date"):
+            item["measured_at"] = record["doc_date"]  # as the rows that were read are offered; the form says so
+        out.append(item)
+    return out
+
+
 def _form_values(form: dict[str, str], record: dict) -> dict[str, str]:
     keep = {f: form[f] for f in DOC_FIELDS if f in form}
+    keep |= {f"{ADDED}-{n}-{f}": v for n, row in enumerate(_added_rows(form).values()) for f, v in row.items()}
     for table, (prefix, fields) in _tables().items():
         for i in range(len(record.get(table, []))):
             for f in (*fields, "drop"):
@@ -694,6 +768,7 @@ def save_draft(root: Path, profile: str, doc_id: str, form: dict[str, str], now:
     atomic_write_text(staging_path(root, profile, doc_id), json.dumps(staging, indent=2, ensure_ascii=False, sort_keys=True) + "\n")
 
 
+MEASURED_TEXT = ("section", "site", "method", "ref_text", "value_text")  # a measurement's free text, scrubbed as it is read
 _VALUE_COLS = ("comparator", "value_num", "value_text")
 _RANGE_COLS = ("ref_low", "ref_high")
 
@@ -752,7 +827,28 @@ def _lab_from_form(lab: dict, form: dict[str, str], i: int) -> dict | None:
     return {k: v for k, v in out.items() if v not in (None, "")}
 
 
-def _item_from_form(table: str, item: dict, form: dict[str, str], i: int) -> dict | None:
+def _measured(out: dict, item: dict, where: str) -> dict:
+    """A measurement's derived columns, read again from the value and the range only where the owner changed them."""
+    for f, cols in (("value_raw", _VALUE_COLS), ("ref_text", _RANGE_COLS)):
+        if _text(out.get(f)) == _text(item.get(f)) and any(item.get(k) is not None for k in cols):
+            out |= {k: item.get(k) for k in cols}
+        else:
+            read = measured_fields(_text(out.get("value_raw")) or None, _text(out.get("ref_text")) or None)
+            out |= {k: read[k] for k in cols}
+    if isinstance(out.get("measured_at"), str) and out["measured_at"]:
+        out["measured_at"] = normalize_compact_date(out["measured_at"]) or ""
+        if not _WHEN.fullmatch(out["measured_at"]):
+            raise UserError(f"{where}: the date it was measured isn't YYYY-MM-DD")
+        if not _real_date(out["measured_at"]):
+            raise UserError(f"{where}: the date it was measured isn't a real date")
+    if any(isinstance(v, float) and not math.isfinite(v) for v in out.values()):  # JSON has no Infinity
+        raise UserError(f"{where}: a number is too large; type it as the page prints it")
+    if out.get("kind") and out["kind"] not in measurements.KINDS:
+        raise UserError(f"{where}: pick one of the kinds in the list")
+    return out
+
+
+def _item_from_form(table: str, item: dict, form: dict[str, str], i: int, where: str | None = None) -> dict | None:
     prefix, heading, fields = OTHER_TABLES[table]
     if form.get(f"{prefix}-{i}-drop") == "on":
         return None
@@ -765,12 +861,14 @@ def _item_from_form(table: str, item: dict, form: dict[str, str], i: int) -> dic
                 out[f] = normalize_valid_compact_date(val) or ""
         elif key in form:
             val = form[key].strip() if f in LONG_FIELDS else " ".join(form[key].split())
-            if f == "due_by":
+            if f == _DAY_FIELDS.get(table):
                 val = normalize_compact_date(val) or ""
             out[f] = val
     if table == "follow_ups" and isinstance(out.get("due_by"), str) and out["due_by"]:
         out["due_by"] = normalize_compact_date(out["due_by"]) or ""
-    where = f"{heading.lower()} row {i + 1}"
+    where = where or f"{heading.lower()} row {i + 1}"
+    if table == "measurements":
+        out = _measured(out, item, where)
     need = _REQUIRED.get(table)
     if need and not out.get(need):
         raise UserError(f"{where} has no {FIELD_LABELS[need].lower()}; type one or tick Drop")
@@ -814,6 +912,7 @@ def verified_record(staging: dict, form: dict[str, str], machine: str, now: str,
     for table in OTHER_TABLES:
         items = [_item_from_form(table, item, form, i) for i, item in enumerate(rec.get(table, []))]
         rec[table] = [item for item in items if item is not None]
+    rec["measurements"] += _added_measurements(rec, form)
     if rec.get("source_kind") == TEXT:
         if rec["authored_by"] == "self":
             for item in rec["allergies"]:
@@ -951,7 +1050,7 @@ def verify(root: Path, profile: str, doc_id: str, form: dict[str, str], machine:
     left = list(scrub.survivors(json.dumps(rec, ensure_ascii=False)))
     free_fields = [c.get("onset") for c in rec.get("conditions", [])] + [
         m.get(k) for m in rec.get("med_mentions", []) for k in ("name_raw", "dose_raw", "sig_raw", "context")
-    ]
+    ] + [m.get(k) for m in rec.get("measurements", []) for k in MEASURED_TEXT]
     for val in free_fields:
         if isinstance(val, str) and val:
             for kind in scrub.survivors(val, free_text=True):
@@ -1191,17 +1290,17 @@ class PartialMaskError(UserError):
         self.verified_updated = verified_updated
 
 
-def _remap_lab_draft(draft: dict, drop_indices: set[int]) -> dict:
-    """Drop `lab-<i>-*` entries in `drop_indices` and shift later lab row indices down to match."""
+def _remap_draft(draft: dict, prefix: str, drop_indices: set[int]) -> dict:
+    """Drop `<prefix>-<i>-*` entries in `drop_indices` and shift the table's later row indices down to match."""
     remapped: dict = {}
     for k, v in draft.items():
-        m = re.match(r"^lab-(\d+)-(.+)$", k)
+        m = re.match(rf"^{prefix}-(\d+)-(.+)$", k)
         if m:
             idx = int(m.group(1))
             if idx in drop_indices:
                 continue
             new_idx = idx - sum(1 for d in drop_indices if d < idx)
-            remapped[f"lab-{new_idx}-{m.group(2)}"] = v
+            remapped[f"{prefix}-{new_idx}-{m.group(2)}"] = v
         else:
             remapped[k] = v
     return remapped
@@ -1220,6 +1319,14 @@ def _scrub_record_fields(record: dict, scrubber: Scrubber) -> dict:
             if isinstance(row.get(key), str):
                 row[key] = scrubber(row[key])
         if row.get("value_num") is None and isinstance(row.get("value_raw"), str) and not is_number(row["value_raw"]):
+            row["value_raw"] = scrubber(row["value_raw"])
+    for row in out.get("measurements", []) or []:
+        if not isinstance(row, dict):
+            continue
+        for key in MEASURED_TEXT:
+            if isinstance(row.get(key), str):
+                row[key] = scrubber(row[key])
+        if row.get("value_num") is None and isinstance(row.get("value_raw"), str):
             row["value_raw"] = scrubber(row["value_raw"])
     for row in out.get("conditions", []) or []:
         if not isinstance(row, dict):
@@ -1340,7 +1447,7 @@ def mask_and_rescrub(
             old_hash = record_hash(staging["record"])
             new_rec = _scrub_record_fields(staging["record"], scrubber)
             blanked_checks = extract.blank_identity_rows(new_rec, scrubber)
-            blanked_indices = {c.index for c in blanked_checks}
+            blanked_keys = {f"{_tables()[c.table][0]}-{c.index}-{f}" for c in blanked_checks for f in extract.UNSCRUBBED_FIELDS[c.table]}
             changed = new_rec != staging["record"]
             if blanked_checks:
                 existing_checks = list(staging.get("checks") or [])
@@ -1367,11 +1474,7 @@ def mask_and_rescrub(
                 new_draft: dict = {}
                 for k, v in rev_obj["draft"].items():
                     if isinstance(v, str):
-                        m = re.match(r"^lab-(\d+)-(.+)$", k)
-                        if m and int(m.group(1)) in blanked_indices and m.group(2) in extract.UNSCRUBBED_LAB_FIELDS:
-                            new_draft[k] = ""
-                        else:
-                            new_draft[k] = scrubber(v)
+                        new_draft[k] = "" if k in blanked_keys else scrubber(v)
                     else:
                         new_draft[k] = v
                 if new_draft != rev_obj["draft"]:
@@ -1402,11 +1505,13 @@ def mask_and_rescrub(
             after_base = _scrub_record_fields(before, scrubber)
             probe = copy.deepcopy(after_base)
             blanked = extract.blank_identity_rows(probe, scrubber)
-            drop_indices = {c.index for c in blanked}
-            if not drop_indices and after_base == before:
+            to_drop: dict[str, set[int]] = {}
+            for c in blanked:
+                to_drop.setdefault(c.table, set()).add(c.index)
+            if not to_drop and after_base == before:
                 continue
-            if drop_indices:
-                drop_form = {f"lab-{i}-drop": "on" for i in drop_indices}
+            if to_drop:
+                drop_form = {f"{_tables()[t][0]}-{i}-drop": "on" for t, rows in to_drop.items() for i in rows}
                 try:
                     _check_pins(root, p, d, before, drop_form)
                 except UserError as exc:
@@ -1416,11 +1521,12 @@ def mask_and_rescrub(
                             f"{exc}. Reopen the record to correct it manually."
                         )
                     continue
-                kept_labs = [row for i, row in enumerate(after_base.get("lab_results", [])) if i not in drop_indices]
-                if kept_labs:
-                    after_base["lab_results"] = kept_labs
-                else:
-                    after_base.pop("lab_results", None)
+                for t, rows in to_drop.items():
+                    kept_rows = [row for i, row in enumerate(after_base.get(t, [])) if i not in rows]
+                    if kept_rows:
+                        after_base[t] = kept_rows
+                    else:
+                        after_base.pop(t, None)
             prev_rev = before.get("revision", 1)
             revision = (prev_rev if isinstance(prev_rev, int) and not isinstance(prev_rev, bool) else 1) + 1
             after = {k: v for k, v in after_base.items() if v not in (None, "") and v != []}
@@ -1428,7 +1534,6 @@ def mask_and_rescrub(
             check_document(d, after)
             before_text = vpath.read_text(encoding="utf-8")
             atomic_write_text(vpath, json.dumps(after, indent=2, ensure_ascii=False, sort_keys=True) + "\n")
-            dropped_map = {"lab_results": drop_indices} if drop_indices else {}
             event = {
                 "id": f"ev-{secrets.token_hex(8)}",
                 "ts": now,
@@ -1438,7 +1543,7 @@ def mask_and_rescrub(
                 "edits": _edits(before, after),
                 "from": rowkey.stamp(before),
                 "to": rowkey.stamp(after),
-                "rows": rowkey.renames(before, after, dropped_map),
+                "rows": rowkey.renames(before, after, to_drop),
             }
             try:
                 append_event(root, p, machine, event)
@@ -1466,12 +1571,13 @@ def mask_and_rescrub(
                         mark = under.get("reopened")
                         if isinstance(mark, dict):  # the correction a reading was put onto
                             mark["from_revision"] = revision
-                        if drop_indices:
+                        if to_drop:
                             had_draft = bool(_draft(st))
                             st["record"] = {k: v for k, v in after.items() if k not in _META}
                             st["checks"] = []
                             if had_draft and isinstance(st.get("review"), dict) and isinstance(st["review"].get("draft"), dict):
-                                st["review"]["draft"] = _remap_lab_draft(st["review"]["draft"], drop_indices)
+                                for t, rows in to_drop.items():
+                                    st["review"]["draft"] = _remap_draft(st["review"]["draft"], _tables()[t][0], rows)
                                 st["review"]["record"] = record_hash(st["record"])
                     atomic_write_text(spath, json.dumps(st, indent=2, ensure_ascii=False, sort_keys=True) + "\n")
             verified_updated += 1
@@ -1504,7 +1610,7 @@ def _project_verified_for_ai(
     for table in query.DOC_TABLES:
         json_table = "med_mentions" if table == "record_med_mentions" else table
         items = clean_rec.get(json_table) or []
-        if not items:
+        if not items or (table == "measurements" and measurements.withheld(rec)):
             continue
         tcols = [c for c in query.READABLE[table] if c not in ("doc_id", "profile_id")]
         projected = []
@@ -1610,6 +1716,11 @@ def ai_preview(data_root: Path, cache_db: Path, profile: str, doc_id: str) -> di
             "detail": "Excluded from AI-readable follow_ups columns",
         },
     ]
+    if measurements.withheld(rec):
+        hidden_fields.append({
+            "name": "measurements", "label": "Measurements", "present": True,
+            "detail": "Kept from AI, all of this document's: they read as a pregnancy scan's, and their date would date the pregnancy",
+        })
     return {
         "profile": profile,
         "doc_id": doc_id,

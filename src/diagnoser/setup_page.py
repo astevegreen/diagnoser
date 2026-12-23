@@ -1956,11 +1956,11 @@ def run_extract_action(
 
     if getattr(rep, "cancelled", False):
         raise TaskCancelled(
-            f"Extract cancelled after staging {rep.staged} file(s) ({rep.lab_rows} lab row(s))."
+            f"Extract cancelled after staging {rep.staged} file(s) ({rep.rows_read()})."
         )
 
     skipped_count = sum(rep.skipped.values())
-    msg = (f"Extracted {rep.staged} file(s) ({rep.lab_rows} lab row(s)) ready for your review." if rep.staged
+    msg = (f"Extracted {rep.staged} file(s) ({rep.rows_read()}) ready for your review." if rep.staged
            else "No new files were read, so there is nothing new to review.")
     if skipped_count:
         msg += f" {skipped_count} file(s) skipped."

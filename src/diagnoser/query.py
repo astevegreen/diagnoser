@@ -13,6 +13,8 @@
   conditioned on pregnancy or menopause isn't copied at all, and every set-range decision's event reads as one kind
   (`SET_RANGE_DECISION`): a decision's day still shows, but not whether it was a period, a fasting mark, a
   withdrawal or a kept test (`COPIED_AS`, `ROWS_LEFT_OUT`).
+- **Pregnancy scans:** the measurements of a document that holds a fetal or obstetric one aren't copied, printed by
+  `doc` or counted: their date would date a pregnancy (`measurements.withheld`, `ROWS_LEFT_OUT`).
 - **Read-only, twice over:** the cache is opened with `mode=ro` and `PRAGMA query_only`, and closed before the
   agent's SQL runs. An authorizer, as a second layer, allows only `SELECT` and reads of what `READABLE` lists.
   Writes, `ATTACH`, `PRAGMA` and the schema tables are refused. It can't be the only layer: SQLite never asks it
@@ -73,6 +75,11 @@ READABLE: dict[str, tuple[str, ...]] = {
     "conditions": ("id", "profile_id", "label", "icd10", "status", "onset", "doc_id", "page", "line", "line_end"),
     "allergies": ("id", "profile_id", "substance", "rxcui", "reaction", "severity", "basis", "doc_id", "page", "line", "line_end"),
     "imaging_studies": ("id", "doc_id", "page", "line", "line_end", "modality", "region", "impression", "incidental"),
+    # Not `withheld`: it only marks the rows left out (`ROWS_LEFT_OUT`).
+    "measurements": (
+        "id", "doc_id", "page", "line", "line_end", "kind", "name", "section", "site", "method", "measured_at", "comparator",
+        "value_raw", "value_num", "value_text", "unit_raw", "ref_low", "ref_high", "ref_text", "flag",
+    ),
     "notes": ("doc_id", "page", "line", "line_end", "section", "text"),
     # Not `reason`: rebuild copies it from the owner's typed closure reason, the same text as the event's payload.
     "follow_ups": ("id", "doc_id", "page", "line", "line_end", "text", "due_by", "status", "closed_by_doc"),
@@ -133,8 +140,9 @@ COPIED_AS = {
 }
 # Rows the copy leaves out. A range conditioned on pregnancy or menopause would say which condition a verdict
 # could turn on (PLAN §6.5's 9a.1: agents see only the verdict and what is missing); with the two columns read
-# as NULL it would pass for a range of anyone, so the whole row stays out.
-ROWS_LEFT_OUT = {"set_ranges": "pregnancy IS NOT NULL OR menopause IS NOT NULL"}
+# as NULL it would pass for a range of anyone, so the whole row stays out. The measurements of a pregnancy scan's
+# document would date the pregnancy; `rebuild` numbers them last, so the ids that are left have no gap.
+ROWS_LEFT_OUT = {"set_ranges": "pregnancy IS NOT NULL OR menopause IS NOT NULL", "measurements": "withheld = 1"}
 # The SQL functions a query may call: an allowlist, because the scrubber sees only the final text. A function
 # that splits, joins, encodes or rewrites text (substr, group_concat(x, ''), hex, replace, char, printf, quote,
 # trim, lower...) turns a name into something the scrubber can't recognise. These return numbers or dates,
@@ -165,7 +173,7 @@ def _concatenates(sql: str) -> bool:
 
 
 # The record tables `doc` prints, and the column naming the document in each.
-DOC_TABLES = ("lab_results", "conditions", "allergies", "imaging_studies", "notes", "follow_ups", "record_med_mentions")
+DOC_TABLES = ("lab_results", "conditions", "allergies", "imaging_studies", "measurements", "notes", "follow_ups", "record_med_mentions")
 # The order `doc` prints each table's rows in; `notes` has no id column, so it goes by page and section.
 _ORDER = {t: "id" for t in DOC_TABLES} | {"notes": "page, section"}
 
@@ -325,9 +333,14 @@ def document(db: Path, doc_id: str, scrub: Scrubber) -> dict:
     """One document's readable columns and its record rows, scrubbed."""
     if not re.fullmatch(DOC_ID, doc_id or ""):
         raise UserError("a doc_id is 16 lowercase hex characters")
-    conn = open_cache(db)
+    conn = _read_only(db)
     conn.row_factory = sqlite3.Row
     try:
+        # Asked before the guard, which reads the marking column as NULL. A cache from before the table has no such rows.
+        held = conn.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'measurements'").fetchone()
+        measured = held is not None and conn.execute(
+            "SELECT 1 FROM measurements WHERE doc_id = ? AND withheld = 1 LIMIT 1", (doc_id,)).fetchone() is None
+        _guard(conn)
         cols = ", ".join(f"d.{c}" for c in READABLE["documents"] if c != "profile_id")
         row = conn.execute(f"SELECT {cols}, p.token AS profile FROM documents d LEFT JOIN profiles p USING (profile_id) WHERE d.doc_id = ?",
                            (doc_id,)).fetchone()
@@ -335,6 +348,8 @@ def document(db: Path, doc_id: str, scrub: Scrubber) -> dict:
             raise UserError(f"no document {doc_id} in the cache")
         out = {k: _value(row[k], scrub) for k in row.keys() if row[k] is not None}
         for table in DOC_TABLES:
+            if table == "measurements" and not measured:
+                continue
             tcols = [c for c in READABLE[table] if c not in ("doc_id", "profile_id")]
             rows = conn.execute(f"SELECT {', '.join(tcols)} FROM {table} WHERE doc_id = ? ORDER BY {_ORDER[table]}", (doc_id,)).fetchall()
             if rows:

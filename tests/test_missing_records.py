@@ -629,3 +629,37 @@ def test_no_command_reaches_the_marks_or_the_request():
 
 def test_a_mark_pins_no_row_by_position():
     assert missing_records.MARKED not in review.PIN_KINDS  # a mark never names a row by position
+
+
+# ---- body scans -------------------------------------------------------------------------------------------------
+
+
+def _measure(cache, doc_id, kind, name, site=None, method=None):
+    cache.conn.execute("INSERT INTO measurements (doc_id, page, kind, name, site, method, withheld) VALUES (?, 1, ?, ?, ?, ?, 0)", (doc_id, kind, name, site, method))
+    return cache
+
+
+@pytest.mark.parametrize("line", ["DEXA scan in March 2023 showed low bone mass.", "Bone density scan 03/10/2023 reviewed."])
+def test_a_stored_dxa_report_is_the_bone_density_scan_a_note_mentions(cache, line):
+    assert [k for k, _ in cache.doc(NOTE, "2024-06-01", line).titles()] == ["study"]
+    _measure(cache.doc(REPORT, "2023-03-10", doc_type="body_scan"), REPORT, "bone_density", "BMD", "Lumbar spine", "DXA")
+    assert cache.find() == []
+
+
+def test_a_body_composition_dxa_is_only_offered(cache):
+    cache.doc(NOTE, "2024-06-01", "DEXA scan in March 2023 showed low bone mass.")
+    _measure(cache.doc(REPORT, "2023-03-10", doc_type="body_scan"), REPORT, "body_composition", "Fat Mass", "Total Body", "DXA")
+    gap, = cache.find()
+    assert [d["doc_id"] for d in gap.maybe] == [REPORT]
+
+
+def test_a_bod_pod_is_no_bone_density_scan_and_no_visit(cache):
+    cache.doc(NOTE, "2024-06-01", "DEXA scan in March 2023 showed low bone mass.")
+    _measure(cache.doc(REPORT, "2023-03-10", doc_type="body_scan"), REPORT, "body_composition", "Fat Mass", None, "Bod Pod")
+    gap, = cache.find()
+    assert gap.maybe == []
+
+
+def test_a_cache_from_before_measurements_still_answers(cache):
+    cache.conn.execute("DROP TABLE measurements")
+    assert len(cache.doc(NOTE, "2024-06-01", "DEXA scan in March 2023 showed low bone mass.").find()) == 1

@@ -68,6 +68,7 @@ def full(demo):
         med_mentions=[{"page": 1, "name_raw": f"{WORD} drops", "dose_raw": "2 mL"}],
         conditions=[{"page": 1, "label": f"{WORD} syndrome", "status": "active", "onset": "2019"}],
         allergies=[{"page": 1, "substance": f"{WORD} pollen", "reaction": "hives"}],
+        measurements=[{"page": 1, "kind": "body_composition", "name": f"{WORD} mass", "value_raw": "7", "value_num": 7, "unit_raw": "kg", "measured_at": "2025-01-30"}],
         imaging_studies=[{"page": 1, "modality": "XR", "region": "left zindle", "impression": f"No {WORD} seen."}],
         follow_ups=[{"page": 1, "text": "Come back."}, {"page": 1, "text": f"Repeat the {WORD} test.", "due_by": "2025-08-01"}],
     ))
@@ -117,11 +118,11 @@ def _links(html: str) -> list[str]:
 def test_every_kind_is_found_with_its_date_and_a_link_that_lands_on_it(full):
     html = _post(full, WORD)
     dates = {"results": "2025-02-01", "notes": "2025-02-03", "medications": "2025-02-03", "conditions": "2025-02-03",
-             "imaging": "2025-02-03", "follow_ups": "2025-02-03", "issues": "2026-09-11"}
+             "measurements": "2025-01-30", "imaging": "2025-02-03", "follow_ups": "2025-02-03", "issues": "2026-09-11"}
     assert list(dates) == [k for k, _ in search.KINDS] == re.findall(r'class="search-group" id="search-([a-z_]+)"', html)
     for key, day in dates.items():
         assert day in _group(html, key), key
-    assert len(_links(html)) == 9  # two in medications (the log and a document) and in conditions (with the allergy)
+    assert len(_links(html)) == 10  # two in medications (the log and a document) and in conditions (with the allergy)
     client = _client(full)
     for href in _links(html):
         path, anchor = href.split("#")
@@ -406,7 +407,7 @@ def test_a_damaged_database_is_said(readable):
 
 @pytest.mark.parametrize("table, line", [
     ("lab_results", "Results: "), ("notes", "Notes: "), ("record_med_mentions", "Medications named in documents: "), ("conditions", "Conditions: "),
-    ("allergies", "Allergies: "), ("imaging_studies", "Imaging: "), ("follow_ups", "Follow-ups: "),
+    ("allergies", "Allergies: "), ("measurements", "Measurements: "), ("imaging_studies", "Imaging: "), ("follow_ups", "Follow-ups: "),
 ])
 def test_a_table_that_cannot_be_read_is_named(readable, monkeypatch, table, line):
     conn = sqlite3.connect(readable.ctx.cache_db)
@@ -497,4 +498,4 @@ def test_a_document_counts_as_read_in_once_it_is_verified(full):
 
 def test_every_record_table_is_searched():
     """A table added to the records needs a source here, or its rows would read as "nothing found"."""
-    assert set(records.RECORD_COLUMNS) == {"lab_results", "conditions", "allergies", "imaging_studies", "notes", "follow_ups", "med_mentions"}
+    assert set(records.RECORD_COLUMNS) == {"lab_results", "conditions", "allergies", "imaging_studies", "measurements", "notes", "follow_ups", "med_mentions"}

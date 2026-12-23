@@ -31,6 +31,9 @@ transcriber returned:
   A value whose unit differs from the one printed in its range isn't compared
   (the bounds are in another scale): `unit_differs_from_range` says so.
 
+`check_measurements` and `check_measurement_flags`, at the end, do the same for
+the rows of `measurements`, whose values carry a sign.
+
 A check names the row by table, index, page and kind, never by value, so
 check lists can be printed as counts and shown on the page.
 """
@@ -459,4 +462,221 @@ def check_flags(lab_rows: list[dict]) -> list[Check]:
             found.append(Check("lab_results", i, lab["page"], "flag_disagrees"))
         elif printed is None and expect:
             found.append(Check("lab_results", i, lab["page"], "out_of_range"))
+    return found
+
+
+# ---- measurements (measurements.py) -----------------------------------------------------
+#
+# A T-score is negative as often as not, and the lab rows' readers above drop a minus sign. These keep it, whether
+# it is printed as a hyphen, a dash or a real minus sign.
+
+# Hyphen-minus, minus sign, en dash, hyphen, non-breaking hyphen, figure dash. It goes first in a character class: after
+# another character its hyphen would make a range that takes in the digits.
+_MINUS = "-\u2212\u2013\u2010\u2011\u2012"
+_SIGNED = rf"[{_MINUS}+]?\s?(?:{_BODY})(?![.,]?\d)"
+_SIGNED_VALUE = re.compile(rf"\s*(<=|>=|[<>≤≥])?\s*([{_MINUS}+])?\s?({_BODY})\s*")
+_SIGNED_BETWEEN = re.compile(rf"({_SIGNED})\s*(?:to|[{_MINUS}])\s*({_SIGNED}){_END}", re.IGNORECASE)
+_SIGNED_BEYOND = re.compile(rf"([<>≤≥]=?)\s*({_SIGNED}){_END}", re.IGNORECASE)
+
+
+def signed_number(text: str | None) -> float | None:
+    """`-1.5`, `−1.5` and `<-2.5` with their sign; None when the text isn't one number with an optional comparator."""
+    m = _SIGNED_VALUE.fullmatch(text or "")
+    if not m:
+        return None
+    num = to_number(m.group(3))
+    return -num if num is not None and m.group(2) and m.group(2) != "+" else num
+
+
+def signed_range(text: str | None) -> tuple[float | None, float | None]:
+    """A printed range's bounds as the lab rows read them (`parse_range`), and also with signs: `> -1.0` is
+    (-1.0, None), `-2.5 to -1.0` is (-2.5, -1.0). A range in words gives no bounds; its text is kept."""
+    low, high = parse_range(text)
+    if low is not None or high is not None:
+        return low, high
+    t = _clean_range(text)
+    m = _SIGNED_BEYOND.fullmatch(t)
+    if m:
+        bound = signed_number(m.group(2))
+        return (None, bound) if m.group(1)[0] in "<≤" else (bound, None)
+    m = _SIGNED_BETWEEN.fullmatch(t)
+    low, high = (signed_number(m.group(1)), signed_number(m.group(2))) if m else (None, None)
+    return (low, high) if low is not None and high is not None and low <= high else (None, None)
+
+
+def measured_fields(value: str | None, ref_range: str | None) -> dict:
+    """The parsed columns of a row's printed value and range: number, comparator or text, and the two bounds."""
+    num = signed_number(value)
+    low, high = signed_range(ref_range)
+    return {
+        "comparator": comparator(value) if num is not None else None,
+        "value_raw": value,
+        "value_num": num,
+        "value_text": None if num is not None else value,
+        "ref_low": low,
+        "ref_high": high,
+        "ref_text": ref_range,
+    }
+
+
+# A token holding a measured value: a signed number, maybe with a comparator before it and a flag or a unit stuck on.
+_MEASURED = re.compile(rf"((?:<=|>=|[<>≤≥])?[{_MINUS}+]?(?:{_BODY}))(?:[hl*]|[a-zµ%/²³][a-zµ%/0-9.^²³]*)?")
+_SCORE = re.compile(r"\b[tz]\b.{0,3}\bscore|\bscore\b", re.IGNORECASE)  # where a lost minus sign changes the result
+
+
+def _bare(text: str) -> str:
+    return re.sub(r"[^\w%.]", "", text.casefold()).strip(".")
+
+
+def _spans(words: list[str], phrase: str | None) -> list[tuple[int, int]]:
+    """Where `phrase` stands in a row, as (start, end): words are joined first, so `L1 - L4` finds `L1–L4`."""
+    want = "".join(_bare(w) for w in (phrase or "").split())
+    if not want:
+        return []
+    bare = [_bare(w) for w in words]
+    out = []
+    for i, first in enumerate(bare):
+        if not first:
+            continue
+        got, j = "", i
+        while j < len(bare) and len(got) < len(want):
+            got += bare[j]
+            j += 1
+        if got == want:
+            out.append((i, j))
+    return out
+
+
+def _value_spots(words: list[str], value: str, name: str) -> list[int]:
+    """The positions in a row that print `value`, its sign included. A dash printed apart from its number may be a minus
+    or a dash, so both readings match, except on a score, where it is read as the minus it nearly always is."""
+    num, comp, out = signed_number(value), comparator(value), []
+    if num is None:
+        phrase = _spans(words, value)
+        return [i for i, _ in phrase if not _negated([_norm(w) for w in words], i)]
+    for i, w in enumerate(words):
+        m = _MEASURED.fullmatch(_norm(w.strip("()[]")))
+        if not m or _DATE.fullmatch(_norm(w)):
+            continue
+        got, sign = signed_number(m.group(1)), comparator(m.group(1))
+        before = words[i - 1].strip() if i else ""
+        if sign is None and before in ("<", ">", "≤", "≥", "<=", ">="):
+            sign, before = comparator(before), words[i - 2].strip() if i > 1 else ""
+        if sign != comp or got is None:
+            continue
+        if len(before) == 1 and before in _MINUS and m.group(1)[0] not in "+" + _MINUS:
+            if got == -num or (got == num and not _SCORE.search(name)):
+                out.append(i)
+        elif got == num:
+            out.append(i)
+    return out
+
+
+def _column(row: list[Word], start: int, end: int) -> float:
+    return (row[start].box[0] + row[end - 1].box[2]) / 2
+
+
+def _printed_name(m: dict) -> str:
+    """A measurement's name without the unit a heading prints after it, `BMD (g/cm²)`."""
+    return re.sub(r"\s*[(\[][^()\[\]]*[)\]]\s*$", "", m["name"]) or m["name"]
+
+
+def check_measurements(items: list[dict], words_by_page: dict[int, list[Word]], labs: list[dict] = ()) -> list[Check]:
+    """The checks of each measurement (`name`, `site`, `value`, `page`) against its page's words.
+
+    A body scan prints a table whose columns are the measures and whose rows are the sites, or the other way round, or
+    one value under or beside its heading. So the value, with its sign, must stand on the printed row that holds the
+    name or the site, or right under the name: found elsewhere it is `value_from_other_row`, nowhere
+    `value_not_on_row`. In a table with the measures across the top, a value that stands under another transcribed
+    measure's heading is `value_from_other_column` (a T-score read as the Z-score). A number that is also a lab result
+    of that name is `also_a_lab_result`, so nothing is counted twice."""
+    found: list[Check] = []
+
+    def flag(i: int, kind: str) -> None:
+        found.append(Check("measurements", i, items[i]["page"], kind))
+
+    pages = {p: rows(ws) for p, ws in words_by_page.items()}
+    texts = {p: [[w.text for w in r] for r in rs] for p, rs in pages.items()}
+    twice = {(r["page"], _bare(r["analyte"]), signed_number(r["value"])) for r in labs}
+    for i, m in enumerate(items):
+        printed, words = pages.get(m["page"]), texts.get(m["page"])
+        if not printed:
+            flag(i, "page_has_no_words")
+            continue
+        value, name = m["value"], _printed_name(m)
+        if signed_number(value) is not None and (m["page"], _bare(m["name"]), signed_number(value)) in twice:
+            flag(i, "also_a_lab_result")
+        named = {n: spans for n, r in enumerate(words) if (spans := _spans(r, name) or _spans(r, m["name"]))}
+        sited = {n for n, r in enumerate(words) if _spans(r, m.get("site"))}
+        on_page = {_bare(w) for r in words for w in r}
+        if not named and not all(_bare(t) in on_page for t in name.split() if _bare(t)):
+            flag(i, "test_name_not_on_page")  # a heading broken over two lines still has all its words on the page
+            continue
+        unit = _bare_unit(m.get("unit"))
+        if unit and unit not in _bare_unit("".join(w for r in words for w in r)):
+            flag(i, "unit_not_on_row")
+        spots = {n: at for n, r in enumerate(words) if (at := _value_spots(r, value, name))}
+        beside = {n for n in spots if n in named or n in sited}
+        under = {n for n in spots if n - 1 in named and (m.get("kind") == "imaging" or _under(printed, words, n, spots[n], named[n - 1]))}
+        if not spots:
+            flag(i, "value_not_on_row")
+        elif not beside | under and (named or sited):
+            flag(i, "value_from_other_row")
+        elif not beside & set(named) and not under and _other_column(items, i, name, printed, words, named, beside, spots):
+            flag(i, "value_from_other_column")
+        elif signed_number(value) is not None:
+            low, high = signed_range(m.get("ref_range"))
+            best = max((len(spots[n]) for n in beside | under), default=2)
+            if signed_number(value) in (low, high) and best == 1 and not _range_apart(words, beside | under, m.get("ref_range")):
+                flag(i, "value_is_ref_bound")
+    return found
+
+
+def _bare_unit(text: str | None) -> str:
+    return re.sub(r"[\s()\[\]^.]", "", (text or "").casefold()).replace("²", "2").replace("³", "3").replace("μ", "µ")
+
+
+def _range_apart(words: list[list[str]], on: set[int], ref_range: str | None) -> bool:
+    """The range is printed whole beside the value, so a value equal to its bound was read from its own place."""
+    return any(_spans(words[n], ref_range) for n in on)
+
+
+def _under(printed: list[list[Word]], words: list[list[str]], n: int, at: list[int], spans: list[tuple[int, int]]) -> bool:
+    """Whether a value stands under one of the name's places on the row above it."""
+    return any(printed[n - 1][a].box[0] - 20 <= _column(printed[n], i, i + 1) <= printed[n - 1][b - 1].box[2] + 20 for i in at for a, b in spans)
+
+
+def _other_column(items, i, name, printed, words, named, beside, spots) -> bool:
+    """Whether every place that prints the value on its site's row stands nearer another transcribed measure's heading."""
+    above = [n for n in named if beside and n < min(beside)]
+    if not above:
+        return False
+    head = max(above)
+    own = [_column(printed[head], a, b) for a, b in named[head]]
+    others = [
+        _column(printed[head], a, b)
+        for o in items
+        if o["page"] == items[i]["page"] and _bare(_printed_name(o)) != _bare(name)
+        for a, b in _spans(words[head], _printed_name(o))
+    ]
+    if not others:
+        return False
+    at = [_column(printed[n], s, s + 1) for n in beside for s in spots[n]]
+    return all(min(abs(x - c) for c in others) < min(abs(x - c) for c in own) for x in at)
+
+
+def check_measurement_flags(items: list[dict]) -> list[Check]:
+    """`check_flags` for measurements: signs kept, and only the range the report prints."""
+    found = []
+    for i, m in enumerate(items):
+        num, comp = signed_number(m.get("value")), comparator(m.get("value"))
+        low, high = signed_range(m.get("ref_range"))
+        if num is None or (low is None and high is None):
+            continue
+        expect = outside(num, comp, low, high)
+        printed = (m.get("flag") or "").strip().upper()[:1] or None
+        if printed in ("H", "L") and printed != expect and not (comp is None and num == (high if printed == "H" else low)):
+            found.append(Check("measurements", i, m["page"], "flag_disagrees"))
+        elif printed is None and expect:
+            found.append(Check("measurements", i, m["page"], "out_of_range"))
     return found

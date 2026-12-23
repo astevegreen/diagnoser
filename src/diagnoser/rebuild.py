@@ -16,17 +16,17 @@ import tomllib
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from diagnoser import (biometrics, differentials, events, followups, garmin, genome, genome_reports, issues, normalize, reconcile, regimen,
-                       regimen_propose, rowdrop, rowkey, rxnorm, set_ranges, skipped, untraced, wearables)
+from diagnoser import (biometrics, differentials, events, followups, garmin, genome, genome_reports, issues, measurements, normalize, reconcile,
+                       regimen, regimen_propose, rowdrop, rowkey, rxnorm, set_ranges, skipped, untraced, wearables)
 from diagnoser.config import Context, MachineConfig
 from diagnoser.errors import UserError
 from diagnoser.inventory import Inventory, profile_of, root_owners
 from diagnoser.layout import check_layout, cleanup_our_tmp, iter_files, phone_copies
 from diagnoser.paths import tmp_name
-from diagnoser.records import RECORD_COLUMNS, check_document, load_records
+from diagnoser.records import RECORD_COLUMNS, check_document, load_records, load_withheld
 from diagnoser.records import SCHEMA as RECORDS_SCHEMA
 
-SCHEMA_VERSION = "m1.5-set-ranges"  # `evidence.SCHEMA_VERSION` must equal it: a context refuses an older cache
+SCHEMA_VERSION = "m1.6-measurements"  # `evidence.SCHEMA_VERSION` must equal it: a context refuses an older cache
 
 SCHEMA = """
 CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -206,11 +206,15 @@ def build(conn: sqlite3.Connection, root: Path) -> dict[str, int]:
     n_events, cut, n_twice = _load_events(conn, root, ids)  # first: the rows dropped on the page are events
     drops = rowdrop.from_cache(conn, records)
     n_records = dict.fromkeys(RECORD_COLUMNS, 0)
+    # Read from the whole record: dropping the one obstetric row on the page doesn't show agents the rows beside it.
+    withheld = {doc_id for doc_id, rec in records.items() if measurements.withheld(rec)}
     for doc_id in sorted(records):
         pid = ids.get(docs[doc_id]["profile"])
-        got = load_records(conn, doc_id, pid, rowdrop.without(records[doc_id], drops.get((pid, doc_id), {})))
+        got = load_records(conn, doc_id, pid, rowdrop.without(records[doc_id], drops.get((pid, doc_id), {})), doc_id in withheld)
         for table, n in got.items():
             n_records[table] += n
+    for doc_id in sorted(withheld):
+        load_withheld(conn, doc_id, rowdrop.without(records[doc_id], drops.get((ids.get(docs[doc_id]["profile"]), doc_id), {})))
     rowkey.store(conn, records, {doc_id: drops.get((ids.get(docs[doc_id]["profile"]), doc_id), {}) for doc_id in records})
     n_records |= genome.load(conn, root, ids)
     n_records |= genome_reports.load(conn, root, ids)

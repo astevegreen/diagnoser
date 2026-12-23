@@ -8,7 +8,9 @@ Panels that share one time axis, each drawn only when it has something:
   the week's activities (`garmin_weekly`), one bar from Monday to Sunday. A week
   whose activities carry no load has no bar, which isn't the same as zero;
 - **records**: a marker per document and collection day with lab results, and
-  one per imaging study, on its document's date; and one per save of the
+  one per imaging study, on its document's date; one per document and day with
+  body scan, bone density or gut microbiome values, naming the kind and the
+  count; and one per save of the
   issue's history answers, at the time it was saved, listing the answers from
   that save still current (an answer changed later moves to that later save)
   under their clinical terms, "not sure" included, as the Issues page asks
@@ -28,7 +30,7 @@ falling back to the local day of its time (`issues.day_of`).
 
 No flare is marked, and nothing here interprets: the flare check the owner may
 accept shows on the Issues page (`flare.py`). The markers name the document, the number of results, and
-the modality and region as printed; never an impression.
+the modality and region as printed; never an impression or a measured value.
 """
 
 from __future__ import annotations
@@ -36,11 +38,12 @@ from __future__ import annotations
 import sqlite3
 from datetime import date, datetime, timedelta
 
-from diagnoser import dates, history_form, regimen, trends
+from diagnoser import dates, history_form, measurements, regimen, trends
 from diagnoser.issues import Book, day_of, onset_shape
 
 _LINE, _LOAD, _MARK = "#4a82bd", "#7d8fa8", "#4a82bd"
 LAB_ROW, IMAGING_ROW, CHECKIN_ROW, HISTORY_ROW = "lab results", "imaging", "check-in, no severity", "history answers"
+MEASURED_ROW = "scans and measures"
 
 
 _LABS = """
@@ -54,6 +57,13 @@ SELECT d.doc_date AS day, i.doc_id, i.modality, i.region
 FROM imaging_studies i JOIN documents d USING (doc_id) JOIN profiles p USING (profile_id)
 WHERE p.token = ? AND d.doc_date BETWEEN ? AND ?
 ORDER BY day, i.id
+"""
+# A size on an image is left to its study's own marker.
+_MEASURED = """
+SELECT substr(COALESCE(NULLIF(m.measured_at, ''), d.doc_date), 1, 10) AS day, m.doc_id, m.kind, COUNT(*) AS n
+FROM measurements m JOIN documents d USING (doc_id) JOIN profiles p USING (profile_id)
+WHERE p.token = ? AND m.kind != 'imaging' AND substr(COALESCE(NULLIF(m.measured_at, ''), d.doc_date), 1, 10) BETWEEN ? AND ?
+GROUP BY day, m.doc_id, m.kind ORDER BY day, m.doc_id, m.kind
 """
 _LOAD_SQL = """
 SELECT w.iso_week, SUM(w.training_load) AS load, SUM(w.activities) AS activities
@@ -121,10 +131,11 @@ def model(book: Book, conn: sqlite3.Connection | None, profile: str, issue_id: s
                          for rows in (book.ordered_checkins(), book.history))
     first, last = window(issue, checkins, history, today)
     out = {"issue": issue, "checkins": [c for c in checkins if _is_day(_day(c))], "first": first, "last": last,
-           "answers": _answers(book, profile, issue), "labs": [], "imaging": [], "load": [], "periods": [], "cache": conn is not None}
+           "answers": _answers(book, profile, issue), "labs": [], "imaging": [], "measured": [], "load": [], "periods": [], "cache": conn is not None}
     if conn is not None:
         out["labs"] = _rows(conn, _LABS, profile, first, last)
         out["imaging"] = _rows(conn, _IMAGING, profile, first, last)
+        out["measured"] = _rows(conn, _MEASURED, profile, first, last)
         weeks = [w | {"monday": monday(w["iso_week"])} for w in _rows(conn, _LOAD_SQL, profile)]
         out["load"] = [w for w in weeks if w["monday"].isoformat() <= last and (w["monday"] + timedelta(days=6)).isoformat() >= first]
         out["periods"] = trends.med_periods(conn, profile, first, last)
@@ -186,6 +197,7 @@ def chart_html(m: dict, theme: str = "") -> str:
     records = [
         (LAB_ROW, "circle", [(r["day"], f"{r['n']} result{'' if r['n'] == 1 else 's'} · {r['doc_id']}") for r in m["labs"]]),
         (IMAGING_ROW, "square", [(r["day"], trends.plain(" ".join(x for x in (r["modality"], r["region"]) if x)) + f" · {r['doc_id']}") for r in m["imaging"]]),
+        (MEASURED_ROW, "triangle-up", [(r["day"], f"{measurements.KIND_LABELS[r['kind']]}: {r['n']} value(s) · {r['doc_id']}") for r in m["measured"]]),
         (CHECKIN_ROW, "circle-open", _by_day([(_at(c), _severity_hover(c)) for c in unrated])),
         (HISTORY_ROW, "diamond", _by_day([(_when(s["ts"]), _answers_hover(s)) for s in m["answers"]])),
     ]

@@ -525,3 +525,12 @@ The owner put these seven on the build list on 21 Dec 2026, from a brainstorm of
   - [x] **Quick note.** Done 21 Dec 2026 (`feat/phone-quick-note`): the Form's `Quick note` choice sends one line, `import` keeps it scrubbed as a `phone_note` event, and the Phone queue page shows it as a draft check-in read by plain rules on this PC (`quick_note.py`): issue, severity, trigger and what was tried, each left empty when the rules aren't sure. Only the owner's confirmation there logs it; a medicine it names never changes the medication list.
   - **Owner, now:** in this order (`docs/phone-form.md`, Quick note): update Diagnoser on every machine that imports, paste the new `Code.gs`, then add the `Quick note` choice and its section with the question `Your quick note` to each Form.
   - [ ] **Reminders, a second step:** one generic mail, "Time for a quick check-in", a set time after a medication starts, naming no medicine, issue or person. The Google script sees only what is logged on the phone, so a start entered on the page needs its date (and nothing else) written to `inbox/form_choices.json`, or the reminder covers phone entries only. Needs the owner first: the timing (two weeks was only an example), and the extra Google permission the script needs to send mail.
+
+## From body scans (`feat/body-scan-measurements`, 23 Dec 2026)
+
+The owner asked for body scans, then gut microbiome reports and imaging sizes, on 23 Dec 2026. The `measurements` table and the prompts cover all three.
+
+- [ ] **Try one real DXA and one Bod Pod report** (owner). The layouts are assumed from public samples, and the checks against the page were only run on synthetic ones. Look at which rows Review marks wrongly, and at what Trends lists as not charted: a printed name missing from `body_scans.METRICS` is one line to add.
+- [ ] **Fill in body scans verified before this** (owner). They hold no measurements. Correct, then Add a measurement, is free; reading one again is a paid call.
+- [ ] **Gut microbiome reports: a page of their own** (next task). Their rows are stored, checked, searchable and shown to agents, but not charted.
+- [ ] **Weight from a scale or a watch beside a scan's** (technical). Trends charts only the weight a report prints; `biometrics_daily` stays on its own page.

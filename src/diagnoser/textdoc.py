@@ -22,6 +22,8 @@
     A comparator printed apart ("< 0.5") belongs to the number after it. A
     value without digits must follow its name, and not inside a negated
     phrase ("Detected" in "Not Detected");
+  - a measurement's name and its value, sign included, must be on its lines
+    (`test_name_not_on_lines`, `value_not_next_to_name`);
   - a free-text item needs 80% of its words on its lines (`text_not_on_lines`);
   - a row citing a line the document doesn't have is `line_not_in_document`;
   - `uncited_lines` lists the lines holding a number that no row cites.
@@ -37,7 +39,8 @@ import unicodedata
 from dataclasses import dataclass
 from pathlib import Path
 
-from diagnoser.checks import _DATE, Check, _has_phrase, _join_spaced, _next_name, _norm, _same_value, check_flags, parse_range, to_number
+from diagnoser.checks import (_DATE, Check, _bare, _has_phrase, _join_spaced, _next_name, _norm, _same_value, _value_spots, check_flags,
+                              check_measurement_flags, parse_range, signed_number, to_number)
 from diagnoser.errors import UserError
 from diagnoser.scrub import MASK, cover, fold, load_identities, mask_spans, term_pattern
 from diagnoser.textfile import decode, normalize
@@ -57,7 +60,7 @@ FREE_TEXT = {
     "follow_ups": ("text",),
     "med_mentions": ("name_raw", "dose_raw", "sig_raw"),
 }
-TABLES = ("lab_results", *FREE_TEXT)
+TABLES = ("lab_results", "measurements", *FREE_TEXT)
 
 # A whole token that is a result: a number, maybe with a flag or a unit stuck on ("112h", "5.4%"), not a digit in a
 # name; or a titer ("1:40").
@@ -217,6 +220,16 @@ def _lab_check(row: dict, run: str, elsewhere: list[_Token], names: list[list[st
     return "value_not_next_to_name"
 
 
+def _measurement_check(row: dict, run: str) -> str | None:
+    """The name's words and the value with its sign must be on the cited lines; a table's heading may name the measure,
+    so the lines may span it."""
+    words = " ".join(_MARKS.sub(" ", part) for part in run.split("\n")).split()
+    have = {_bare(w) for w in words}
+    if not all(_bare(t) in have for t in row["name"].split() if _bare(t)):
+        return "test_name_not_on_lines"
+    return None if _value_spots(words, row["value"], row["name"]) else "value_not_next_to_name"
+
+
 def _words(text: str) -> list[str]:
     return re.findall(r"\w+", _MARKS.sub(" ", text).casefold())
 
@@ -238,6 +251,11 @@ def check_text(rows: dict[str, list[dict]], lines: list[str]) -> tuple[list[Chec
                 elsewhere = [t for n, toks in enumerate(per_line, 1) if n not in span for t in toks]
                 names = [[t.word for t in _tokens(r["analyte"])] for r in rows[table]]
                 kind = _lab_check(row, run, elsewhere, names)
+            elif table == "measurements":
+                kind = _measurement_check(row, run)
+                if any(r["line"] in span and _bare(r["analyte"]) == _bare(row["name"]) and signed_number(r["value"]) == signed_number(row["value"])
+                       for r in rows.get("lab_results", [])):
+                    found.append(Check(table, i, 0, "also_a_lab_result", line=row["line"]))
             else:
                 said = [w for f in FREE_TEXT[table] for w in _words(row.get(f) or "")]
                 have = set(_words(run))
@@ -246,5 +264,7 @@ def check_text(rows: dict[str, list[dict]], lines: list[str]) -> tuple[list[Chec
                 found.append(Check(table, i, 0, kind, line=row["line"]))
     labs = rows.get("lab_results", [])
     found += [Check(c.table, c.index, 0, c.kind, line=labs[c.index]["line"]) for c in check_flags([r | {"page": 0} for r in labs])]
+    measured = rows.get("measurements", [])
+    found += [Check(c.table, c.index, 0, c.kind, line=measured[c.index]["line"]) for c in check_measurement_flags([r | {"page": 0} for r in measured])]
     uncited = [n for n, toks in enumerate(per_line, 1) if n not in cited and any(t.kind in ("result", "range") for t in toks)]
     return found, uncited
