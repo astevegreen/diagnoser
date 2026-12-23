@@ -1,8 +1,8 @@
 """Home readings typed on the page: a blood pressure, a pulse, a temperature and the like, taken by the owner.
 
 Each is an event, written by the Trends page and never by the CLI. The page replays the files itself (`load`), so a
-reading shows at once. `rebuild` keeps the events and makes no table from them; the charts (vital_signs.py) take them
-beside the documents' home readings. The kinds, each under `events/<profile>/`:
+reading shows at once; the charts (vital_signs.py) take them beside the documents' home readings. `rebuild` fills the
+`home_readings` table for agents only (`apply`). The kinds, each under `events/<profile>/`:
 
 - `vital_logged`: `sign` (a key of `vital_signs.BY_KEY`), `values` (the numbers as typed, in the sign's order: systolic
   then diastolic for a blood pressure), `unit`, `taken_at` (`YYYY-MM-DDTHH:MM`, the owner's local time), and optionally
@@ -14,12 +14,17 @@ An entry this version can't read (another version may have written it) is counte
 
 A value is refused only when it can't be a reading. Whether one is medically unusual is never looked at or mentioned.
 
-What agents see: nothing. `query` leaves these events out, whole, and no other agent view reads them (`KINDS`).
+What agents see (owner, 23 Dec 2026): the readings on the list, in `query` (the `home_readings` table) and `context`,
+each marked `typed_by` `owner`, the device text through `agent_device`. The table holds no removed reading, and `query`
+still leaves the events out, whole (`KINDS`): they would say when a reading was saved, and that one was removed.
 """
 
 from __future__ import annotations
 
+import json
 import re
+import sqlite3
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
@@ -27,6 +32,7 @@ from pathlib import Path
 from diagnoser import dates, events, issues
 from diagnoser.dates import is_iso_day, normalize_compact_date
 from diagnoser.errors import UserError
+from diagnoser.scrub import MASK, Scrubber
 from diagnoser.vital_signs import BY_KEY, SIGNS, Sign
 
 LOGGED, REMOVED, RESTORED = KINDS = ("vital_logged", "vital_removed", "vital_restored")
@@ -35,6 +41,23 @@ ARMS = ("Left arm", "Right arm")
 POSITIONS = ("Seated", "Standing", "Lying down")
 DEVICE_MAX = 80
 MIN_YEAR = 1900
+
+# One row per number, a blood pressure's two halves with ids next to each other, as in `measurements`.
+SCHEMA = """
+CREATE TABLE home_readings (
+    id INTEGER PRIMARY KEY,
+    profile_id INTEGER NOT NULL REFERENCES profiles(profile_id),
+    name TEXT NOT NULL,
+    measured_at TEXT NOT NULL,
+    value_raw TEXT NOT NULL,
+    value_num REAL NOT NULL,
+    unit_raw TEXT NOT NULL,
+    site TEXT,
+    position TEXT,
+    device TEXT,
+    typed_by TEXT NOT NULL CHECK (typed_by = 'owner')
+);
+"""
 
 _WHOLE = re.compile(r"[0-9]{1,3}")
 _DECIMAL = re.compile(r"[0-9]{1,4}(?:\.[0-9]{1,3})?")
@@ -126,8 +149,20 @@ class Log:
 
 def load(root: Path, profile: str) -> Log:
     """The profile's typed readings, from the event files."""
+    return replay(ev for _who, ev in events.read(root, KINDS, profile))
+
+
+def cached(conn: sqlite3.Connection, profile_id: int) -> Log:
+    """The profile's typed readings, from the cache's copy of the events."""
+    return replay(json.loads(p) for (p,) in conn.execute(
+        f"SELECT payload FROM events WHERE profile_id = ? AND kind IN ({', '.join('?' * len(KINDS))}) ORDER BY ts, day, machine, seq, id",
+        (profile_id, *KINDS)).fetchall())
+
+
+def replay(evs: Iterable[dict]) -> Log:
+    """The readings that one profile's events leave, in the order given."""
     log = Log()
-    for _who, ev in events.read(root, KINDS, profile):
+    for ev in evs:
         if ev["kind"] == LOGGED:
             try:
                 reading = _read(ev)
@@ -155,6 +190,40 @@ def rows(log: Log) -> list[dict]:
                 "reading": r.id,
             })
     return out
+
+
+# ---- what agents read --------------------------------------------------------------------------------------------
+
+
+def apply(conn: sqlite3.Connection) -> dict[str, int]:
+    """Fill `home_readings` from the events in the cache."""
+    out = []
+    for (pid,) in conn.execute("SELECT profile_id FROM profiles ORDER BY profile_id").fetchall():
+        out += [(pid, r["name"], r["measured_at"], r["value_raw"], r["value_num"], r["unit_raw"], r["site"], r["position"], r["method"], "owner")
+                for r in rows(cached(conn, pid))]
+    conn.executemany("INSERT INTO home_readings VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", [(n, *r) for n, r in enumerate(out, 1)])
+    return {"home_readings": len(out)}
+
+
+# What identifies one device rather than its model: a labelled serial number in its usual spellings ("SN12345", "S.N. 4417",
+# "serial number is AB 1234", "#12345"), a Bluetooth or network address, or six digits or more in a row or in one word. A
+# model name such as "HEM-7156T" has fewer and stays. After a label it errs on masking too much.
+_DEVICE_ID = re.compile(
+    r"(?<![a-z0-9])(?:(?:serial(?:no|number)?|sno|ser|udi|mac|(?<!model\s)id)(?![a-z])|s[/.]?n(?=[^a-z]|[a-z]{1,4}\d{2}))"  # the label
+    r"[\s._:#=,;(-]*(?:(?:no|nr|num|number|code|is)(?![a-z])[\s._:#=,;(-]*){0,3}"  # what joins it to the number
+    r"(?:[a-z]{1,4}[\s-])?(?=[^\s,;()]*\d)[^\s,;()]+(?:\s+(?=[^\s,;()]*\d)[^\s,;()]+)*"  # the number, in one group or more
+    r"|(?<!model\s)(?<![a-z0-9])(?:no|nr|number)(?![a-z])[\s.:#]*\d{4}[^\s,;()]*"
+    r"|#\s*(?=[^\s,;()]*\d)[^\s,;()]{3,}"
+    r"|(?<![0-9a-z])(?:[0-9a-f]{2}[:-]){5}[0-9a-f]{2}(?![0-9a-z])"
+    r"|(?<![0-9a-z])[0-9a-f]{4}(?:\.[0-9a-f]{4}){2}(?![0-9a-z])"
+    r"|(?<![0-9a-z])(?=[a-f]*\d)[0-9a-f]{12}(?![0-9a-z])"
+    r"|(?<![^\s,;()])(?=(?:[^\s,;()\d]*\d){6})[^\s,;()]+"
+    r"|\d(?:[\s.-]?\d){5,}", re.IGNORECASE)
+
+
+def agent_device(scrub: Scrubber, text: str) -> str:
+    """The typed device text as an agent reads it: names and listed identifiers masked, then a device's own ID."""
+    return _DEVICE_ID.sub(MASK, scrub(text))
 
 
 # ---- the form ----------------------------------------------------------------------------------------------------

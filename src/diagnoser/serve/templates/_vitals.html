@@ -49,7 +49,7 @@
   </nav>
   <form method="post" action="{{ post_to }}" class="fuclose" id="reading-form" autocomplete="off">
     <input type="hidden" name="action" value="save"><input type="hidden" name="sign" value="{{ sign.key }}">
-    <p class="muted">A reading you took yourself. It is saved with your other typed entries and stays out of what AI agents can read.</p>
+    <p class="muted">A reading you took yourself. It is saved with your other typed entries. AI agents can read it, marked as typed by you. In the device text, names on your privacy list and serial numbers are masked for them; leave any other name out.</p>
     {% if sign.parts | length == 2 %}
     <label>Systolic (first number) <input name="systolic" inputmode="numeric" size="4" maxlength="8" required value="{{ form.systolic or "" }}"></label>
     <label>Diastolic (second number) <input name="diastolic" inputmode="numeric" size="4" maxlength="8" required value="{{ form.diastolic or "" }}"></label>

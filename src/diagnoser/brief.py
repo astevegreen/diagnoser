@@ -1071,11 +1071,11 @@ def current(root: Path, cache_db: Path, profile: str, today: str | None = None, 
 
     Refuses while the cache lacks an entry `evidence.WATCHED` covers, so a medication changed a minute ago is never
     missing from a printed brief. The set-range decisions among them count in the set view only, where
-    `set_ranges.stale` watches them: the printed view shows nothing they change.
+    `set_ranges.stale` watches them: the printed view shows nothing they change. The typed home readings never count: no brief prints them.
     Open reconciliation rows are counted from the cache plus answered events.
     In the set `view` it refuses first while the cache lacks a set-range decision (`set_ranges.stale`), unless
     `stale_ok` (the preview, which shows a banner instead and is told so by `range_stale`). `agents`: see `assemble`."""
-    from diagnoser import brief_agent, evidence, followups, panels, reconcile, set_ranges
+    from diagnoser import brief_agent, evidence, followups, home_readings, panels, reconcile, set_ranges
     from diagnoser.trends import open_cache
 
     check_profile(profile)
@@ -1092,7 +1092,7 @@ def current(root: Path, cache_db: Path, profile: str, today: str | None = None, 
         stale = view == "set" and set_ranges.stale(conn, root, [profile])
         if stale and not stale_ok:
             raise UserError(SET_STALE)
-        evidence.check_current(conn, root, pid, profile, tuple(k for k in evidence.WATCHED if k not in set_ranges.EVENT_KINDS))
+        evidence.check_current(conn, root, pid, profile, tuple(k for k in evidence.WATCHED if k not in (*set_ranges.EVENT_KINDS, *home_readings.KINDS)))
         if panels.stale(conn, root):  # a panel is one decision for everyone, so it may be in another profile's log
             raise UserError(PANELS_STALE)
         closed = followups.closed_in_files(root, profile, conn)

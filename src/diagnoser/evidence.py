@@ -48,6 +48,9 @@ model worked from the records as they are. Everything comes from the cache.
   reading printed in several reports once, and each document at most `MEASURED_PER_DOC` of a kind in printed order;
   `not_listed` counts the rest of each, which `doc` shows. The measurements of a document holding a fetal or
   obstetric one are never here, and `note` says so without saying whether there are any;
+- `home_readings`: the vital signs the owner typed on Trends (`home_readings.py`), newest first, each marked `typed_by`
+  `owner`, the newest `HOME_PER_SERIES` of each sign, arm, position and device; `not_listed` counts the rest, which
+  `query` shows, and `unread` the entries this version can't read. A removed reading is in neither;
 - `medications`: every item active as of the bundle's day, and every item
   active, started, stopped or changed from 12 months before the onset through
   the onset (PLAN §5.3, with §5.2's `regimen_near` for what "changed" covers),
@@ -83,7 +86,8 @@ events, the ones that change which document rows count (a document verified or
 corrected, a row dropped or restored, a de-dup decision), and the set-range
 decisions that change how a lab result is judged (`set_ranges.EVENT_KINDS`: a
 range accepted, changed or withdrawn, a test kept on its printed range, a
-pregnancy or menopause period, a fasting mark). Anything else (a mapping, a
+pregnancy or menopause period, a fasting mark), and the home readings typed,
+removed or brought back. Anything else (a mapping, a
 file written without an event) is in the bundle after the next `rebuild`.
 
 **Left out:** facility, clinician, prescriber, the medication notes, and source
@@ -104,17 +108,18 @@ from collections import Counter
 from datetime import date, timedelta
 from pathlib import Path
 
-from diagnoser import (biometrics, differentials, events, genome_reports, history_form, issues, labels, medications, regimen, rowdrop,
+from diagnoser import (biometrics, differentials, events, genome_reports, history_form, home_readings, issues, labels, medications, regimen, rowdrop,
                        rowkey, safety_rules, set_ranges, signals)
 from diagnoser.agent_scrub import for_agents
 from diagnoser.errors import GateRefused, UserError
 from diagnoser.measurements import VITAL
 from diagnoser.scrub import MASK, Scrubber
 
-VERSION = 9  # 2: the issue's body system, `history`, `checkins_note`; 3: a weekly metric's `differs`; 4: `labs_choice`; 5: a period's `planned_ranges`; 6: a lab result's `set_range` and `set_range_note`; 7: `set_range` is the owner's own verdict (both 10 Dec 2026); 8: `measurements`; 9: vital signs in it, `immunizations`, `procedures`
-SCHEMA_VERSION = "m1.7-vitals-procedures"  # the cache layout this bundle reads; `rebuild.SCHEMA_VERSION` must equal it
+VERSION = 10  # 2: the issue's body system, `history`, `checkins_note`; 3: a weekly metric's `differs`; 4: `labs_choice`; 5: a period's `planned_ranges`; 6: a lab result's `set_range` and `set_range_note`; 7: `set_range` is the owner's own verdict (both 10 Dec 2026); 8: `measurements`; 9: vital signs in it, `immunizations`, `procedures`; 10: `home_readings`
+SCHEMA_VERSION = "m1.7-home-readings"  # the cache layout this bundle reads; `rebuild.SCHEMA_VERSION` must equal it
 MEASURED_PER_SERIES = 5  # the newest readings of one measure at one site by one method
 MEASURED_PER_DOC = 60  # of one kind from one document: a microbiome report can print hundreds of rows
+HOME_PER_SERIES = 30  # the newest typed readings of one sign, arm, position and device: about two weeks, morning and evening
 MEASUREMENTS_NOTE = (
     "Values that aren't lab results, as the reports print them. `method` is the device or technique: a value from one method, "
     "device or site is never comparable with another's, and a row with no `method` didn't print one. Only a printed range is "
@@ -123,6 +128,14 @@ MEASUREMENTS_NOTE = (
     "are any, so never read their absence as meaning anything. A `vital_sign` was taken in the `setting` its report names: a home "
     "reading and a clinic one are never one series, and with no `setting` the report didn't say. A blood pressure is two rows, "
     "systolic and diastolic."
+)
+HOME_READINGS_NOTE = (
+    "Vital signs the person took at home and typed in themselves (`typed_by` `owner`): no report prints them and nobody checked "
+    "them, so say a reading is home-typed wherever you lean on one. `measured_at` is their local time. A blood pressure is two "
+    "rows, systolic then diastolic. `site` is the arm; a row with no `site`, `position` or `device` didn't say. Never join them "
+    "with clinic readings or across devices, and give no verdict. A document in `measurements` may hold the same reading: count it "
+    "once. `not_listed` counts older ones, which `query` shows (the `home_readings` table), but only a row listed here can be "
+    "cited. `unread` counts entries this version can't read. No reading typed doesn't mean none was taken."
 )
 IMMUNIZATIONS_NOTE = (
     "Every vaccination the records name, as printed. Only `status` `given` was given: `not_given` was refused, deferred or otherwise "
@@ -165,7 +178,7 @@ WEARABLE_NOTE = ("Flares aren't marked in this bundle. "
                  "with the preferred source's `value` (robust limits of agreement on their percentage difference, over every day "
                  f"both reported); a metric with fewer than {biometrics.MIN_PAIRED_DAYS} such days isn't compared, so has no `differs`.")
 DOCUMENT_KINDS = ("document_verified", rowkey.REVISED, rowdrop.KIND, "dedup_override")  # each changes which rows the cache holds
-WATCHED = tuple(dict.fromkeys((*issues.REPLAY_KINDS, *differentials.EVENT_KINDS, *DOCUMENT_KINDS, *set_ranges.EVENT_KINDS)))
+WATCHED = tuple(dict.fromkeys((*issues.REPLAY_KINDS, *differentials.EVENT_KINDS, *DOCUMENT_KINDS, *set_ranges.EVENT_KINDS, *home_readings.KINDS)))
 
 
 # ---- the gates ------------------------------------------------------------------------
@@ -188,7 +201,7 @@ def find_issue(conn: sqlite3.Connection, issue_id: str, profile: str | None = No
 
 def check_current(conn: sqlite3.Connection, root: Path, profile_id: int, profile: str, kinds: tuple[str, ...] = WATCHED) -> None:
     """Refuse when the cache lacks (or no longer matches) an entry of these `kinds` in the event files. The brief leaves
-    out the set-range decisions, which it checks itself (`brief.current`).
+    out the set-range decisions, which it checks itself, and the typed home readings, which it doesn't print (`brief.current`).
 
     Compared without the order: SQLite sorts a hand-typed event's missing, empty or numeric time differently from
     `events.read`, and the mismatch would refuse for ever, whatever `rebuild` does."""
@@ -382,6 +395,21 @@ def _measurements(conn: sqlite3.Connection, profile_id: int) -> dict:
             "note": MEASUREMENTS_NOTE}
 
 
+def _home_readings(conn: sqlite3.Connection, profile_id: int, scrub: Scrubber) -> dict:
+    """The readings the owner typed, newest first: `HOME_PER_SERIES` of each sign, arm, position and device."""
+    listed, beyond, per_series = [], Counter(), Counter()
+    for r in _rows(conn, "SELECT id, name, measured_at, value_raw, value_num, unit_raw, site, position, device, typed_by FROM home_readings "
+                         "WHERE profile_id = ? ORDER BY measured_at DESC, id", (profile_id,), "home_readings"):
+        series = tuple(signals.fold(str(r.get(k) or "")) for k in ("name", "site", "position", "device"))
+        per_series[series] += 1
+        if per_series[series] > HOME_PER_SERIES:
+            beyond[r["name"]] += 1
+            continue
+        listed.append(r | ({"device": home_readings.agent_device(scrub, r["device"])} if r.get("device") else {}))
+    return {"listed": listed, "not_listed": [{"name": k, "rows": n} for k, n in sorted(beyond.items())],
+            "unread": home_readings.cached(conn, profile_id).unread, "note": HOME_READINGS_NOTE}
+
+
 def lab_tests(conn: sqlite3.Connection, profile_id: int) -> list[dict]:
     """The profile's tests for the owner's pick on the Issues page, one per test as `labs` names it (`test`), with `key`
     (what a pick stores), `name` (its most common printed name), `results`, `last` (its newest day) and `names` (every
@@ -498,6 +526,7 @@ def build(conn: sqlite3.Connection, root: Path, profile_id: int, profile: str, i
         "imaging": _rows(conn, "SELECT i.id, i.doc_id, i.page, i.line, i.line_end, d.authored_by, d.doc_date, i.modality, i.region, i.impression, i.incidental FROM imaging_studies i "
                                "JOIN documents d USING (doc_id) WHERE d.profile_id = ? ORDER BY d.doc_date, i.id", pid, "imaging_studies"),
         "measurements": _measurements(conn, profile_id),
+        "home_readings": _home_readings(conn, profile_id, scrub),
         "immunizations": {"listed": _rows(
             conn, "SELECT i.id, i.doc_id, i.page, i.line, i.line_end, d.authored_by, d.doc_date, i.vaccine, i.cvx, i.status, i.given_at, i.dose, i.manufacturer, "
                   "i.site FROM immunizations i JOIN documents d USING (doc_id) WHERE d.profile_id = ? "
