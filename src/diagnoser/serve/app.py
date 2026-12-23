@@ -49,7 +49,7 @@ import threading
 import time
 import tomllib
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from functools import lru_cache
 from pathlib import Path
 from typing import TYPE_CHECKING, Callable
@@ -62,7 +62,7 @@ from fastapi import FastAPI, Request
 from fastapi.responses import HTMLResponse, PlainTextResponse, RedirectResponse, Response
 from jinja2 import Environment, FileSystemLoader, select_autoescape
 
-from diagnoser import body_scans, docname, gates, markdown_view, microbiome, skipped, verifylock
+from diagnoser import body_scans, docname, events, gates, home_readings, markdown_view, microbiome, skipped, verifylock, vital_signs
 from diagnoser.config import ConfigError, Context, MachineConfig
 from diagnoser.dates import is_iso_day, local_day
 from diagnoser.errors import GateRefused, UserError, log_exception
@@ -142,6 +142,9 @@ MESSAGES = {
     "checkin_restored": ("ok", "Check-in brought back."),
     "dedup": ("ok", "Saved. Press Update database on Setup to apply it; this page shows the cache as of the last update."),
     "fu_closed": ("ok", "Saved. The follow-up left the open list; Update database on Setup records it in the cache."),
+    "reading_saved": ("ok", "Reading saved. It is on its chart and in the list of readings you typed."),
+    "reading_removed": ("ok", "Reading removed. Its entry stays in the event files, marked removed."),
+    "reading_restored": ("ok", "Reading brought back."),
     "missing_marked": ("ok", "Saved. Marked items are listed below the open ones, each with Undo."),
     "missing_open": ("ok", "Mark removed: the item is on the open list again."),
     "mapped": ("ok", "Saved to the map. Press Update database on Setup to fill the codes into the cache."),
@@ -1392,14 +1395,31 @@ def create_app(state: ServeState) -> FastAPI:
         except (UserError, OSError, ValueError):
             return True
 
-    def _trends_model(request: Request | None, profile: str, view: str = "printed") -> dict:
+    def _vitals_model(cfg, conn: sqlite3.Connection | None, profile: str, sign: str, typed: dict | None = None) -> dict:
+        """The Vital signs section: the charts, the form (with what was `typed` when it was refused) and the typed readings."""
+        root = cfg.data_root if cfg is not None else None
+        log, problem = home_readings.Log(), ""
+        if root:
+            try:
+                log = home_readings.load(root, profile)
+                problem = events.problem(root, profile)
+            except OSError:  # the documents' charts still show
+                problem = "the event files couldn't be checked"
+        return vital_signs.vital_signs(conn, profile, home_readings.rows(log)) | {
+            "log": log, "problem": problem, "can_type": bool(root), "sign": home_readings.form_sign(sign),
+            "form": typed or {}, "today": date.today().isoformat(), "signs": home_readings.FORM_SIGNS, "arms": home_readings.ARMS,
+            "positions": home_readings.POSITIONS, "device_max": home_readings.DEVICE_MAX, "words": vital_signs.SETTING_WORDS}
+
+    def _trends_model(request: Request | None, profile: str, view: str = "printed", sign: str = "", typed: dict | None = None) -> dict:
         from diagnoser import followups, trends
         from diagnoser.serve import missing
 
         conn = trends.open_cache(state.ctx.cache_db)
-        if conn is None:
-            return {"cache": False}
         cfg = _load(state)
+        if conn is None:  # the typed readings are in the event files, so they show and can be added without a cache
+            tokens = [t for t, _ in _profiles(cfg.data_root)] if cfg is not None and cfg.data_root else []
+            chosen = _resolve_profile(request, tokens, profile)
+            return {"cache": False, "profiles": tokens, "profile": chosen, "vitals": _vitals_model(cfg, None, chosen, sign, typed) if chosen else None}
         view = trends.check_view(view)
         try:
             tokens = trends.profiles(conn)
@@ -1409,6 +1429,7 @@ def create_app(state: ServeState) -> FastAPI:
                 closed = followups.closed_in_files(cfg.data_root, chosen, conn) if cfg is not None and cfg.data_root else set()
                 fus = trends.open_follow_ups(conn, chosen, closed)
                 model = {"tests": trends.tests(conn, chosen), "scans": body_scans.body_scans(conn, chosen), "microbiome": microbiome.microbiome(conn, chosen),
+                         "vitals": _vitals_model(cfg, conn, chosen, sign, typed),
                          "timeline": trends.timeline(conn, chosen), "follow_ups": fus,
                          "missing": missing.section(state, cfg, conn, chosen, fus)}
                 if view == "set":
@@ -1418,20 +1439,69 @@ def create_app(state: ServeState) -> FastAPI:
         return {"cache": True, "profiles": tokens, "profile": chosen, "view": view, **model}
 
     @app.get("/trends")
-    async def trends_page(request: Request, profile: str = "", msg: str = "", view: str = ""):
-        model = _trends_model(request, profile, view)
+    async def trends_page(request: Request, profile: str = "", msg: str = "", view: str = "", reading: str = "", undo: str = ""):
+        model = _trends_model(request, profile, view, reading)
         cfg = _load(state)
         resp = _render(
             "trends.html",
             mode=state.mode,
             message=MESSAGES.get(msg),
+            rebuild_notice=state.pop_rebuild_notice(),
             error=None,
             nav=build_nav_context(state, request, cfg, model.get("profile", "")),
+            undo_reading=undo if msg in ("reading_saved", "reading_removed") and _EVENT_ID_RE.fullmatch(undo) else "",
+            undo_restores=msg == "reading_removed",
             **model,
         )
         if profile and profile in model.get("profiles", []):
             _set_profile_cookie(resp, profile)
         return resp
+
+    @app.post("/trends/{profile}/reading")
+    async def reading_save(profile: str, request: Request):
+        """A home reading typed on the page: save it, remove it, or bring it back."""
+        from diagnoser import trends
+
+        cfg = _load(state)
+        if cfg is None or not cfg.data_root or profile not in [t for t, _ in _profiles(cfg.data_root)]:
+            return RedirectResponse("/trends", status_code=303)
+        form: dict = {k: v for k, v in (await request.form()).multi_items() if isinstance(v, str)}
+        view, sign = trends.check_view(request.query_params.get("view")), home_readings.form_sign(form.get("sign")).key
+        try:
+            msg, reading_id = home_readings.act(cfg.data_root, profile, form, cfg.machine_id)
+        except (UserError, OSError) as exc:
+            # An OSError's text can hold a path, so it gets a fixed message.
+            reason = str(exc) if isinstance(exc, UserError) else "the event file couldn't be written; try again"
+            model = _trends_model(request, profile, view, sign, form if form.get("action") == "save" else None)
+            return _render("trends.html", 422, mode=state.mode, message=None, error=reason, copies=getattr(exc, "copies", 0),
+                           nav=build_nav_context(state, request, cfg, model.get("profile", profile)), **model)
+        _auto_rebuild(state, cfg)
+        undo = f"&undo={reading_id}" if msg != "reading_restored" else ""
+        return RedirectResponse(f"/trends?profile={profile}&reading={sign}&msg={msg}{undo}{_kept_view('/trends', view)}", status_code=303)
+
+    @app.get("/trends/{profile}/vital/{key}.html")
+    async def vital_chart(request: Request, profile: str, key: str):
+        """One vital sign in one setting: home, clinic and not stated are three charts."""
+        from diagnoser import trends
+
+        cfg = _load(state)
+        if not (_PROFILE_RE.fullmatch(profile) and re.fullmatch(vital_signs.CHART_PATTERN, key)):
+            return PlainTextResponse("Not found.", status_code=404)
+        typed = home_readings.rows(home_readings.load(cfg.data_root, profile)) if cfg is not None and cfg.data_root else []
+        conn = trends.open_cache(state.ctx.cache_db)
+        try:
+            chart = next((c for c in vital_signs.vital_signs(conn, profile, typed)["charts"] if c.key == key), None)
+        finally:
+            if conn is not None:
+                conn.close()
+        if chart is None:
+            return PlainTextResponse("Not found.", status_code=404)
+        try:
+            html = trends.page_html(vital_signs.figure(chart), chart.title, theme=_theme(request), panels=1)
+            csp = trends.chart_csp(html)
+        except ValueError:  # as in `trend_chart`: refused, with the page's own strict policy
+            return PlainTextResponse("This chart can't be shown: it didn't pass the page's script check.", status_code=422)
+        return HTMLResponse(html, headers={"Content-Security-Policy": csp})
 
     @app.post("/trends/{profile}/follow-up")
     async def follow_up_close(profile: str, request: Request):

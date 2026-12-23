@@ -1,0 +1,92 @@
+{# Vital signs on Trends: a chart per sign and setting (vital_signs.py), the form for a home reading and the readings typed so far (home_readings.py). #}
+{% from "_doc.html" import doc_ref %}
+{% set post_to = "/trends/" ~ profile ~ "/reading" ~ ("?view=set" if view == "set" else "") %}
+<section id="vital-signs">
+  <h2>Vital signs</h2>
+  <p class="muted">One chart for each sign and place: readings taken at a clinic, at home, and where the record doesn't say are never joined. Each arm, position and device gets a line of its own, and readings whose place isn't stated get open markers and no line. A blood pressure, pulse or breathing rate printed with no unit is read as mmHg or per minute. A range is drawn only where the record prints one, and nothing here says what a value means.</p>
+  {% if vitals.problem %}<p class="banner warn">Some readings you typed may be missing here: {{ vitals.problem }}.</p>{% endif %}
+  {% if vitals.log.unread %}<p class="banner warn">{{ vitals.log.unread }} typed reading{{ "" if vitals.log.unread == 1 else "s" }} can't be read by this version of Diagnoser, and {{ "isn't" if vitals.log.unread == 1 else "aren't" }} shown. If another computer saved {{ "it" if vitals.log.unread == 1 else "them" }}, update this one.</p>{% endif %}
+  {% if vitals.charts %}
+  <div class="scroll">
+  <table>
+    <tr><th>Sign</th><th>Taken</th><th>Arm or site, position, device</th><th>Readings</th><th>From</th><th>To</th><th>Latest</th></tr>
+    {% for c in vitals.charts %}{% for s in c.series %}
+    <tr>
+      <td><a href="/trends/{{ profile }}/vital/{{ c.key }}.html" target="_blank" rel="noopener">{{ c.sign.label }}</a></td>
+      <td>{{ vitals.words[c.setting] }}</td><td>{{ s.details or "not stated" }}</td><td>{{ c.readings(s) }}</td>
+      <td class="nowrap">{{ c.first(s) }}</td><td class="nowrap">{{ c.last(s) }}</td><td class="nowrap">{{ c.latest(s) }}</td>
+    </tr>
+    {% endfor %}{% endfor %}
+  </table>
+  </div>
+  {% else %}
+  <p class="muted">No vital sign to chart yet.</p>
+  {% endif %}
+  {% if vitals.left_out %}
+  <details class="sub">
+    <summary>Not charted ({{ vitals.left_out | length }})</summary>
+    <p class="muted">These values are stored and searchable. Open a document's rows to check one, or press Correct on the timeline to fix a name, a unit or a date.</p>
+    <div class="scroll">
+    <table>
+      <tr><th>Printed name</th><th>Taken</th><th>Value</th><th>Document</th><th>Why</th></tr>
+      {% for r in vitals.left_out %}
+      <tr>
+        <td>{{ r.name }}</td><td>{{ vitals.words[r.setting] if r.setting in vitals.words else r.setting }}</td><td>{{ r.value_raw or r.value_text or "" }} {{ r.unit_raw or "" }}</td>
+        <td>{{ doc_ref(r.doc_id, r.doc_type, r.doc_date, "/review/" ~ profile ~ "/" ~ r.doc_id ~ "/rows") }}</td><td>{{ r.why }}</td>
+      </tr>
+      {% endfor %}
+    </table>
+    </div>
+  </details>
+  {% endif %}
+
+  {% if vitals.can_type %}
+  {% set sign, form = vitals.sign, vitals.form %}
+  <h3 id="add-reading">Add a home reading</h3>
+  <nav class="segmented" aria-label="What you measured">
+    {% for s in vitals.signs %}<a href="/trends?profile={{ profile }}{% if view == "set" %}&amp;view=set{% endif %}&amp;reading={{ s.key }}#add-reading"{% if s.key == sign.key %} aria-current="page"{% endif %}>{{ s.label }}</a>
+    {% endfor %}
+  </nav>
+  <form method="post" action="{{ post_to }}" class="fuclose" id="reading-form" autocomplete="off">
+    <input type="hidden" name="action" value="save"><input type="hidden" name="sign" value="{{ sign.key }}">
+    <p class="muted">A reading you took yourself. It is saved with your other typed entries and stays out of what AI agents can read.</p>
+    {% if sign.parts | length == 2 %}
+    <label>Systolic (first number) <input name="systolic" inputmode="numeric" size="4" maxlength="8" required value="{{ form.systolic or "" }}"></label>
+    <label>Diastolic (second number) <input name="diastolic" inputmode="numeric" size="4" maxlength="8" required value="{{ form.diastolic or "" }}"></label>
+    {% else %}
+    <label>{{ sign.label }} <input name="value" inputmode="decimal" size="6" maxlength="12" required value="{{ form.value or "" }}"></label>
+    {% endif %}
+    {% if sign.typed_units | length > 1 %}
+    <label>Unit <select name="unit" required><option value="">choose</option>{% for u in sign.typed_units %}<option{% if form.unit == u %} selected{% endif %}>{{ u }}</option>{% endfor %}</select></label>
+    {% else %}
+    <span class="muted">{{ sign.typed_units[0] }}</span>
+    {% endif %}
+    <label>Date <input type="date" name="date" required max="{{ vitals.today }}" value="{{ form.date if form else vitals.today }}"></label>
+    <label>Time <input type="time" name="time" required value="{{ form.time or "" }}"></label>
+    {% if sign.on_arm %}
+    <label>Arm (optional) <select name="site"><option value="">not stated</option>{% for a in vitals.arms %}<option{% if form.site == a %} selected{% endif %}>{{ a }}</option>{% endfor %}</select></label>
+    <label>Position (optional) <select name="position"><option value="">not stated</option>{% for p in vitals.positions %}<option{% if form.position == p %} selected{% endif %}>{{ p }}</option>{% endfor %}</select></label>
+    {% endif %}
+    <label>Device (optional) <input name="device" size="22" maxlength="{{ vitals.device_max }}" value="{{ form.device or "" }}"></label>
+    {% if copies %}<label><input type="checkbox" name="again" value="{{ copies }}"> Save it again: this is another reading</label>{% endif %}
+    <button type="submit">Save reading</button>
+  </form>
+  {% endif %}
+
+  {% if vitals.log.readings %}
+  <details class="sub" id="typed-readings"{% if vitals.log.readings | length <= 10 %} open{% endif %}>
+    <summary>Readings you typed ({{ vitals.log.readings | length }})</summary>
+    <div class="scroll">
+    <table>
+      <tr><th>When</th><th>Sign</th><th>Value</th><th>Arm, position, device</th><th></th></tr>
+      {% for r in vitals.log.newest_first %}
+      <tr id="{{ r.id }}">
+        <td class="nowrap">{{ r.when }}</td><td>{{ r.sign.label }}</td><td class="nowrap">{{ r.value }}</td><td>{{ r.details }}</td>
+        <td><form method="post" class="inline" action="{{ post_to }}"><input type="hidden" name="action" value="remove"><input type="hidden" name="sign" value="{{ r.sign.key }}"><input type="hidden" name="reading_id" value="{{ r.id }}"><button type="submit" class="secondary" aria-label="Remove {{ r.sign.label }} {{ r.value }}, {{ r.when }}">Remove</button></form></td>
+      </tr>
+      {% endfor %}
+    </table>
+    </div>
+  </details>
+  {% endif %}
+</section>

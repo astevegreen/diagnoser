@@ -15,6 +15,8 @@
   withdrawal or a kept test (`COPIED_AS`, `ROWS_LEFT_OUT`).
 - **Pregnancy scans:** the measurements of a document that holds a fetal or obstetric one aren't copied, printed by
   `doc` or counted: their date would date a pregnancy (`measurements.withheld`, `ROWS_LEFT_OUT`).
+- **Readings typed on the page:** their events aren't copied at all, neither the kind nor the time (`home_readings.KINDS`,
+  `ROWS_LEFT_OUT`), until the owner decides whether agents see them (docs/follow-ups.md).
 - **Read-only, twice over:** the cache is opened with `mode=ro` and `PRAGMA query_only`, and closed before the
   agent's SQL runs. An authorizer, as a second layer, allows only `SELECT` and reads of what `READABLE` lists.
   Writes, `ATTACH`, `PRAGMA` and the schema tables are refused. It can't be the only layer: SQLite never asks it
@@ -46,7 +48,7 @@ import re
 import sqlite3
 from pathlib import Path
 
-from diagnoser import genome_reports, set_ranges
+from diagnoser import genome_reports, home_readings, set_ranges
 from diagnoser.errors import UserError
 from diagnoser.layout import DOC_ID
 from diagnoser.scrub import MASK, Scrubber
@@ -148,7 +150,11 @@ COPIED_AS = {
 # could turn on (PLAN §6.5's 9a.1: agents see only the verdict and what is missing); with the two columns read
 # as NULL it would pass for a range of anyone, so the whole row stays out. The measurements of a pregnancy scan's
 # document would date the pregnancy; `rebuild` numbers them last, so the ids that are left have no gap.
-ROWS_LEFT_OUT = {"set_ranges": "pregnancy IS NOT NULL OR menopause IS NOT NULL", "measurements": "withheld = 1"}
+# A home reading typed on the page isn't for agents yet, and its event's kind and time would say one was taken.
+ROWS_LEFT_OUT = {
+    "set_ranges": "pregnancy IS NOT NULL OR menopause IS NOT NULL", "measurements": "withheld = 1",
+    "events": f"""COALESCE(kind, '') IN ({", ".join(f"'{k}'" for k in home_readings.KINDS)})""",
+}
 # The SQL functions a query may call: an allowlist, because the scrubber sees only the final text. A function
 # that splits, joins, encodes or rewrites text (substr, group_concat(x, ''), hex, replace, char, printf, quote,
 # trim, lower...) turns a name into something the scrubber can't recognise. These return numbers or dates,

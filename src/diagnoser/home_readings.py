@@ -1,0 +1,232 @@
+"""Home readings typed on the page: a blood pressure, a pulse, a temperature and the like, taken by the owner.
+
+Each is an event, written by the Trends page and never by the CLI. The page replays the files itself (`load`), so a
+reading shows at once. `rebuild` keeps the events and makes no table from them; the charts (vital_signs.py) take them
+beside the documents' home readings. The kinds, each under `events/<profile>/`:
+
+- `vital_logged`: `sign` (a key of `vital_signs.BY_KEY`), `values` (the numbers as typed, in the sign's order: systolic
+  then diastolic for a blood pressure), `unit`, `taken_at` (`YYYY-MM-DDTHH:MM`, the owner's local time), and optionally
+  `site` (the arm), `position` and `device`;
+- `vital_removed`: `reading_id` (the reading's event id): the owner's undo. The event file keeps both;
+- `vital_restored`: `reading_id`: puts a removed reading back.
+
+An entry this version can't read (another version may have written it) is counted, never guessed at.
+
+A value is refused only when it can't be a reading. Whether one is medically unusual is never looked at or mentioned.
+
+What agents see: nothing. `query` leaves these events out, whole, and no other agent view reads them (`KINDS`).
+"""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass, field
+from datetime import date, datetime
+from pathlib import Path
+
+from diagnoser import events, issues
+from diagnoser.dates import is_iso_day, normalize_compact_date
+from diagnoser.errors import UserError
+from diagnoser.vital_signs import BY_KEY, SIGNS, Sign
+
+LOGGED, REMOVED, RESTORED = KINDS = ("vital_logged", "vital_removed", "vital_restored")
+FORM_SIGNS = tuple(s for s in SIGNS if s.typed_units)
+ARMS = ("Left arm", "Right arm")
+POSITIONS = ("Seated", "Standing", "Lying down")
+DEVICE_MAX = 80
+MIN_YEAR = 1900
+
+_WHOLE = re.compile(r"[0-9]{1,3}")
+_DECIMAL = re.compile(r"[0-9]{1,4}(?:\.[0-9]{1,3})?")
+_TAKEN = re.compile(r"(\d{4}-\d{2}-\d{2})T(?:[01]\d|2[0-3]):[0-5]\d", re.ASCII)
+_TIME = re.compile(r"([01]?[0-9]|2[0-3]):([0-5][0-9])(?::[0-5][0-9])?")
+
+
+class AlreadySaved(UserError):
+    """The same sign, numbers and time are on the list `copies` times: saved again only when the owner says it is another reading."""
+
+    def __init__(self, text: str, copies: int):
+        super().__init__(text)
+        self.copies = copies
+
+
+def _checked(sign: Sign, values: list[str]) -> list[str]:
+    """The typed numbers, or a UserError for what can't be a reading of this sign."""
+    pair = len(sign.parts) == 2
+    whole = pair or sign.unit == "per minute"
+    names = [label.lower() for label, _names in sign.parts] if pair else [sign.label.lower()]
+    for name, v in zip(names, values, strict=True):
+        if not v:
+            raise UserError(f"type the {name} number" if pair else f"type the {name}")
+        if not (_WHOLE if whole else _DECIMAL).fullmatch(v):
+            raise UserError(f"the {name} {'number ' if pair else ''}isn't a plain {'whole ' if whole else ''}number" + ("" if whole else ", such as 98 or 98.6"))
+        if float(v) == 0:
+            raise UserError(f"the {name} {'number ' if pair else ''}can't be zero")
+        if sign.unit == "%" and float(v) > 100:
+            raise UserError(f"the {name} can't be over 100 %")
+    if pair and int(values[0]) <= int(values[1]):
+        raise UserError("the systolic number, the first one, must be above the diastolic one")
+    return values
+
+
+@dataclass
+class Reading:
+    id: str
+    sign: Sign
+    values: list[str]
+    unit: str
+    taken_at: str
+    site: str | None = None
+    position: str | None = None
+    device: str | None = None
+
+    @property
+    def value(self) -> str:
+        return f"{'/'.join(self.values)} {self.unit}"
+
+    @property
+    def when(self) -> str:
+        return self.taken_at.replace("T", " ")
+
+    @property
+    def details(self) -> str:
+        return ", ".join(x for x in (self.site, self.position, self.device) if x)
+
+    @property
+    def same(self) -> tuple:
+        """What makes two entries the same reading, typed twice."""
+        return self.sign.key, self.unit, self.taken_at, tuple(float(v) for v in self.values)
+
+
+def _read(ev: dict) -> Reading:
+    """The reading a `vital_logged` event holds; a ValueError or a UserError when this version can't read it."""
+    sign, values, taken = BY_KEY.get(str(ev.get("sign"))), ev.get("values"), _TAKEN.fullmatch(str(ev.get("taken_at")))
+    texts = [ev.get(k) for k in ("site", "position", "device")]
+    if (sign not in FORM_SIGNS or ev.get("unit") not in sign.typed_units or taken is None or not is_iso_day(taken.group(1)) or not isinstance(ev.get("id"), str)
+            or not isinstance(values, list) or len(values) != len(sign.parts) or not all(isinstance(v, str) for v in values)
+            or not all(t is None or isinstance(t, str) for t in texts)):
+        raise ValueError("not a reading this version knows")
+    return Reading(ev["id"], sign, _checked(sign, values), ev["unit"], taken.group(0), *(t or None for t in texts))
+
+
+@dataclass
+class Log:
+    readings: dict[str, Reading] = field(default_factory=dict)
+    removed: dict[str, Reading] = field(default_factory=dict)
+    unread: int = 0  # entries this version can't read
+
+    @property
+    def newest_first(self) -> list[Reading]:
+        return sorted(self.readings.values(), key=lambda r: r.taken_at, reverse=True)
+
+
+def load(root: Path, profile: str) -> Log:
+    """The profile's typed readings, from the event files."""
+    log = Log()
+    for _who, ev in events.read(root, KINDS, profile):
+        if ev["kind"] == LOGGED:
+            try:
+                reading = _read(ev)
+            except (ValueError, UserError):
+                log.unread += 1
+                continue
+            if reading.id not in log.removed:
+                log.readings.setdefault(reading.id, reading)
+            continue
+        source, target = (log.readings, log.removed) if ev["kind"] == REMOVED else (log.removed, log.readings)
+        if (reading := source.pop(str(ev.get("reading_id")), None)) is not None:  # else removed on both machines, or a reading not read above
+            target[reading.id] = reading
+    return log
+
+
+def rows(log: Log) -> list[dict]:
+    """The readings as `measurements` rows for `vital_signs`, a blood pressure as its two halves, as a document's is."""
+    out = []
+    for r in log.readings.values():
+        for (label, _names), v in zip(r.sign.parts, r.values):
+            out.append({
+                "id": None, "doc_id": "", "name": f"{r.sign.label}, {label.lower()}" if label else r.sign.label, "section": None, "site": r.site, "method": r.device,
+                "measured_at": r.taken_at, "comparator": None, "value_raw": v, "value_num": float(v), "value_text": None, "unit_raw": r.unit, "ref_low": None,
+                "ref_high": None, "setting": "home", "position": r.position, "source_kind": None, "doc_type": None, "doc_date": None, "typed": True,
+            })
+    return out
+
+
+# ---- the form ----------------------------------------------------------------------------------------------------
+
+
+def form_sign(key: str | None) -> Sign:
+    """The sign the form is open for: blood pressure unless the key names another it takes."""
+    sign = BY_KEY.get(key or "")
+    return sign if sign in FORM_SIGNS else FORM_SIGNS[0]
+
+
+def _taken_at(form: dict, now: datetime) -> str:
+    raw = normalize_compact_date(str(form.get("date") or "").strip())
+    if not raw:
+        raise UserError("pick the date of the reading")
+    if not is_iso_day(raw):
+        raise UserError("the date isn't a real date; pick one from the calendar, or type it as YYYY-MM-DD")
+    if date.fromisoformat(raw).year < MIN_YEAR:
+        raise UserError(f"the date is before {MIN_YEAR}; check the year")
+    clock = str(form.get("time") or "").strip()
+    if not clock:
+        raise UserError("give the time of the reading")
+    m = _TIME.fullmatch(clock)
+    if m is None:
+        raise UserError("the time isn't a real time; type it as HH:MM, such as 07:30 or 19:30")
+    taken = f"{raw}T{int(m.group(1)):02d}:{m.group(2)}"
+    if taken > now.strftime("%Y-%m-%dT%H:%M"):
+        raise UserError("the date and time are in the future")
+    return taken
+
+
+def _choice(form: dict, key: str, choices: tuple[str, ...], label: str) -> str | None:
+    v = str(form.get(key) or "").strip()
+    if v and v not in choices:
+        raise UserError(f"pick the {label} from the list")
+    return v or None
+
+
+def reading_event(root: Path, form: dict, now: datetime | None = None) -> dict:
+    """The `vital_logged` event the form makes. Raises a UserError with a reason the page shows."""
+    sign = BY_KEY.get(str(form.get("sign") or ""))
+    if sign not in FORM_SIGNS:
+        raise UserError("pick what you measured from the list")
+    keys = ("systolic", "diastolic") if len(sign.parts) == 2 else ("value",)
+    values = _checked(sign, [str(form.get(k) or "").strip() for k in keys])
+    unit = _choice(form, "unit", sign.typed_units, "unit") or (sign.typed_units[0] if len(sign.typed_units) == 1 else None)
+    if unit is None:
+        raise UserError(f"pick the unit of the {sign.label.lower()}")
+    taken = _taken_at(form, now or datetime.now())
+    site, position = (_choice(form, "site", ARMS, "arm"), _choice(form, "position", POSITIONS, "position")) if sign.on_arm else (None, None)
+    device = issues._form_text(form, "device", DEVICE_MAX)
+    issues._clean(root, {"device": device})
+    return events.new(LOGGED, sign=sign.key, values=values, unit=unit, taken_at=taken, site=site, position=position, device=device)
+
+
+def act(root: Path, profile: str, form: dict, machine: str) -> tuple[str, str]:
+    """Apply one form post; returns the message key and the reading's id. Raises a UserError with a reason the page shows."""
+    from diagnoser.medications import _stamps
+
+    log, action = load(root, profile), form.get("action")
+    if action == "save":
+        ev = reading_event(root, form)
+        reading = _read(ev)
+        copies = sum(r.same == reading.same for r in log.readings.values())
+        # The tick carries how many copies the owner was shown, so pressing Save twice on it still saves one.
+        if copies and str(form.get("again") or "") != str(copies):
+            raise AlreadySaved(f"this reading is already on your list: {reading.sign.label} {reading.value}, {reading.when}. "
+                               'If it is another reading, tick "Save it again" below', copies)
+        done, reading_id = "reading_saved", ev["id"]
+    elif action in ("remove", "restore"):
+        reading_id = str(form.get("reading_id") or "")
+        if reading_id not in (log.readings if action == "remove" else log.removed):
+            raise UserError("that reading isn't on this person's list; reload the page" if action == "remove" else "that reading wasn't removed; reload the page")
+        ev = events.new(REMOVED if action == "remove" else RESTORED, reading_id=reading_id)
+        done = "reading_removed" if action == "remove" else "reading_restored"
+    else:
+        raise UserError("unknown action")
+    ev["ts"] = _stamps(root, profile, 1, KINDS)[0]
+    events.append(root, profile, machine, ev)
+    return done, reading_id

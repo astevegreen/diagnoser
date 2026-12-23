@@ -3,7 +3,8 @@
 One record table, `measurements` (records.py), holds them all; `kind` says which sort a row is (`KINDS`). A test on
 blood, urine, semen, stool or another sample with a conventional result stays in `lab_results` (contract.py draws the
 line for the transcriber). Their values are read by `checks.measured_fields`, which keeps a minus sign, and checked
-against the page by `checks.check_measurements`; `body_scans` charts the body and bone scans.
+against the page by `checks.check_measurements`; `body_scans` charts the body and bone scans,
+and `vital_signs` the vital signs.
 
 A vital sign (kind `vital_sign`) also says where it was taken (`setting`, only when the document does) and the position
 it prints. A blood pressure is transcribed as printed, "128/82", and checked against the page so; `split_pressure` then
