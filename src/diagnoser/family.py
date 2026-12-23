@@ -88,28 +88,38 @@ DATE_MASK = "[date]"
 _MONTH = (r"(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|"
           r"dec(?:ember)?)\b\.?")
 _DATES = re.compile(
-    r"(?<![\d.])(?:(?:1[89]|20)\d\d[-/.]\d{1,2}(?:[-/.]\d{1,2})?(?:T[\d:.+Z-]+)?|\d{1,2}([-/.])\d{1,2}\1(?:\d{4}|\d{2})|\d{1,2}[-/](?:1[89]|20)\d\d)(?!\d)"
+    r"(?<!\d)(?<!\d\.)(?:(?:1[89]|20)\d\d(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])|(?:1[89]|20)\d\d[-/.]\d{1,2}(?:[-/.]\d{1,2})?(?:T[\d:.+Z-]+)?|\d{1,2}([-/.])\d{1,2}\1(?:\d{4}|\d{2})|\d{1,2}[-/](?:1[89]|20)\d\d)(?!\d)"
     rf"|\b{_MONTH}\s+\d{{1,2}}(?:st|nd|rd|th)?\b(?:,?\s*(?:(?:1[89]|20)\d\d|['\u2019]?\d\d)\b)?"
     rf"|\b\d{{1,2}}(?:st|nd|rd|th)?[\s-]+(?:of\s+)?{_MONTH}(?![a-z])(?:[\s,-]*(?:(?:1[89]|20)\d\d|['\u2019]?\d\d)\b)?"
     r"|\b(?:born|dob|d\.o\.b\.?|birth\s?date|date\s+of\s+birth)\W{0,3}(?:(?:on|in)\s+)?['\u2019]?\d[\d/.-]*"
+    r"|(?:(?<=\bin )|(?<=\bdied )|(?<=\bsince ))\d\d(?=\s*(?:[,.;)]|$))"  # a year cut short; an age has a field of its own
     r"|(?<!\d)(?:1[89]|20)\d\d(?!\d)|(?<!\w)['\u2019]\d\d(?!\d)", re.IGNORECASE)
 
 
 def undated(text: str | None) -> str | None:
     """A relative's illness or detail with each date and year masked, since a birth date says who somebody is."""
-    return _DATES.sub(DATE_MASK, text) if text else text
+    while text and (masked := _DATES.sub(DATE_MASK, text)) != text:  # until nothing changes: two dates may touch
+        text = masked
+    return text
 
 
 # Printed words with a "no" in them that deny no illness.
-_NO_DENIAL = re.compile(r"\b(?:triple|her-?2(?:/neu)?|er|pr|rh|rh-?d|receptors?|hormone|gram|lymph|node|margins?|seronegative)[\s-]*neg(?:ative)?\b"
+_NO_DENIAL = re.compile(r"\b(?:triple|her-?2(?:/neu)?|er|pr|rh|rh-?d|receptors?|hormone|gram|lymph|node|margins?)[\s-]*neg(?:ative)?\b"
                         r"|\bnot\s+(?:otherwise|elsewhere)\s+\w+|\bnot\s+stated\s+as\s+\w+", re.IGNORECASE)
-_DENIES = r"no|not|none|nil|never|negative|neg|denies|denied|deny|without|neither|nor"
-_ANY_DENIAL = re.compile(rf"\b(?:{_DENIES.replace('|without', '')}|absent)\b|n['\u2019]t\b", re.IGNORECASE)
+_DENIAL = re.compile(r"\b(?:no|not|none|nil|never|negative|neg|denies|denied|deny|neither|nor|absent|absence|unaffected|false|excluded|unlikely|ruled\s+out|"
+                     r"free\s+(?:of|from)|clear\s+of|non-?(?:diabetic|smoker|hypertensive|asthmatic|carrier|drinker))\b|-free\b|n['\u2019]t\b|^\W*without\b", re.IGNORECASE)
 _HISTORY = r"(?:family\s+)?(?:medical\s+|health\s+)?(?:history|hx)"
-_LEADS = re.compile(rf"(?:family\s+(?:history|hx)\W+(?:(?:is|was)\s+)?)?(?:{_DENIES})\b\W*(?:(?:known|any|significant|relevant|pertinent)\s+)*(?:{_HISTORY}\b\W*)?(?:(?:of|for)\b\s*)?",
-                    re.IGNORECASE)
-_TRAILS = re.compile(r"(?:\s*[-\u2010-\u2015:;,(?=]+\s*(?:no|n|none|nil|never|neg)|\W+(?:is\s+|was\s+)?(?:denied|denies|negative|absent|not\s+(?:present|found|reported)|ruled\s+out))\W*$",
-                     re.IGNORECASE)
+# The two ways a denial is told from its illness: before all of it, or after all of it. "Not" and "never" may qualify the
+# illness ("not controlled diabetes") and a trailing "negative" may be a test's ("BRCA negative"), so each needs more.
+_LEADS = re.compile(
+    rf"(?:family\s+(?:history|hx)\W+(?:(?:is|was)\s+)?)?(?:(?:no|denies|denied|without)\b\s*(?:(?:any|known|significant|relevant|pertinent)\s+)*"
+    rf"(?:(?:{_HISTORY}|evidence|signs?|diagnosis)\s+(?:of|for)\s+)?|negative\s+(?:{_HISTORY}\s+)?(?:for|of)\s+|(?:not|never)\s+(?:had|(?:a\s+)?{_HISTORY}\s+of)\s+"
+    r"|(?:free\s+(?:of|from)|absence\s+of|unaffected\s+by)\s+)(?:(?:any|known)\s+)?", re.IGNORECASE)
+_TRAILS = re.compile(r"(?:\s*[-\u2010-\u2015:;,(?=]+\s*(?:no|n|none|nil|never|false)|\s*[-\u2010-\u2015:=]+\s*neg(?:ative)?"
+                     r"|\W+(?:is\s+|was\s+)?(?:denied|absent|excluded|not\s+(?:present|found|reported)|ruled\s+out))\W*$", re.IGNORECASE)
+# What makes the rest more than one plain illness: a second clause, an exception, or a "no" about its care or its spread.
+_MORE = re.compile(r"[,;:.!?()]|\s[-\u2010-\u2015]|\b(?:but|except|excluding|besides|although|though|however|only|has|had|have|having|with|other|others|than|further|additional|"
+                   r"longer|more|for|treat\w*|controlled|dependent|recur\w*|metasta\w*|complicat\w*|spread)\b", re.IGNORECASE)
 _UNKNOWN = r"(?:unknown|not\s+known|unsure|uncertain|not\s+asked|unavailable|not\s+available|not\s+on\s+file|unremarkable|non-?contributory)"
 _UNTOLD = re.compile(rf"^(?:{_HISTORY}\W+(?:is\s+|was\s+)?)?{_UNKNOWN}\b|[-:;,(?\s]\s*(?:is\s+|was\s+)?{_UNKNOWN}\W*$", re.IGNORECASE)
 _NO_ILLNESS = re.compile(rf"\W*(?:(?:known|significant|medical|health|chronic)\s+)*(?:{_HISTORY}|problems?|conditions?|illness(?:es)?|diseases?|issues?|concerns?)?\W*$", re.IGNORECASE)
@@ -117,15 +127,19 @@ _NO_ILLNESS = re.compile(rf"\W*(?:(?:known|significant|medical|health|chronic)\s
 
 def illness(text: str) -> tuple[str, str] | None:
     """(the illness, whether the relative has it) of a text that holds both, as an import gives them. None when it names no
-    illness, says nothing is known, or has a "no" whose reach can't be told: a guess would give somebody an illness."""
-    if _UNTOLD.search(text):
+    illness, says nothing is known, or has a "no" whose reach can't be told: a guess would give somebody an illness, or
+    take one away. So a denial counts only when all the rest is one plain illness."""
+    if _UNTOLD.search(text) or _NO_ILLNESS.match(text):
         return None
     plain = _NO_DENIAL.sub(lambda m: "x" * len(m.group()), text)  # the same length, so places in it are places in `text`
-    status, start, end = PRESENT, 0, len(text)
+    if not _DENIAL.search(plain):
+        return text.strip(), PRESENT
+    start, end = 0, len(text)
     if m := _LEADS.match(plain):
-        status, start = ABSENT, m.end()
+        start = m.end()
     elif m := _TRAILS.search(plain):
-        status, end = ABSENT, m.start()
-    if _ANY_DENIAL.search(plain[start:end]) or _NO_ILLNESS.match(text[start:end]):
+        end = m.start()
+    rest = text[start:end].strip()
+    if _DENIAL.search(plain[start:end]) or _MORE.search(rest) or _NO_ILLNESS.match(rest) or names_relative(re.sub(_HISTORY, "", rest, flags=re.IGNORECASE)):
         return None
-    return text[start:end].strip(), status
+    return rest, ABSENT
