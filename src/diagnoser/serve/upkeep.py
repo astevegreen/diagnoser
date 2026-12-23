@@ -46,13 +46,14 @@ _NO_PEOPLE = Status(UNKNOWN, "Couldn't check: no profiles could be read")
 
 
 def _unreadable_staging(root: Path) -> bool:
-    """The review queue leaves out a staged file it can't read, so an empty queue alone doesn't say "nothing"."""
+    """The review queue leaves out a staged file it can't read, so an empty queue alone doesn't say "nothing". One
+    that holds only `transcripts` (a kept Gemini reply, not staged yet) reads fine and waits for no review."""
     for path in (root / "staging").glob("*/*.json"):
         try:
             data = json.loads(path.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             return True
-        if not isinstance(data, dict) or "record" not in data:
+        if not isinstance(data, dict) or not ("record" in data or "transcripts" in data):
             return True
     return False
 

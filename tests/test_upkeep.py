@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import re
 import shutil
 import sqlite3
@@ -235,6 +236,39 @@ def test_a_staged_file_that_isnt_a_document_is_not_an_empty_queue(demo, text):
     assert upkeep.read(state, demo.ctx.load())["/review"].level == upkeep.UNKNOWN
 
 
+def test_a_kept_reply_with_no_record_yet_waits_for_no_review(demo):
+    """A refused Gemini reply is kept in a staging file of its own; it is readable and nothing to review."""
+    state, _ = _client(demo)
+    shutil.rmtree(demo.data_root / "staging")
+    kept = demo.data_root / "staging" / "pa" / "0123456789abcdef.json"
+    kept.parent.mkdir(parents=True)
+    kept.write_text('{"transcripts": {}}', encoding="utf-8")
+    assert upkeep.read(state, demo.ctx.load())["/review"] == upkeep.Status(upkeep.CLEAR, "Nothing waiting")
+
+
+def test_an_event_folder_that_cant_be_listed_is_unreadable(demo, monkeypatch):
+    assert not upkeep._unreadable_events(demo.data_root)
+    real = os.scandir
+    held = next(p for p in (demo.data_root / "events").iterdir() if p.is_dir())
+
+    def scandir(path="."):
+        if Path(path) == held:
+            raise PermissionError("held")
+        return real(path)
+
+    monkeypatch.setattr(os, "scandir", scandir)
+    assert upkeep._unreadable_events(demo.data_root)
+
+
+def test_an_unreadable_staged_file_also_leaves_setup_unsure(demo, monkeypatch):
+    state, _ = _client(demo)
+    clear = upkeep.Status(upkeep.CLEAR, "Nothing waiting")
+    monkeypatch.setitem(upkeep.PAGES, "/setup", replace(upkeep.PAGES["/setup"], check=lambda s, c: clear))
+    assert upkeep.read(state, demo.ctx.load())["/setup"] == clear
+    (demo.data_root / "staging" / "pa" / "0123456789abcdef.json").write_text("{half", encoding="utf-8")
+    assert upkeep.read(state, demo.ctx.load())["/setup"].level == upkeep.UNKNOWN
+
+
 def test_an_event_file_that_cant_be_read_is_never_nothing_waiting(demo, monkeypatch):
     """The event reader skips a file Drive holds, so each page that rests on it would look empty."""
     state, _ = _client(demo)
@@ -292,6 +326,23 @@ def test_a_safety_draft_waits_until_every_person_has_answered_it(demo):
     assert upkeep.read(state, cfg)["/safety"].level == upkeep.CLEAR
     answer(["pb"], [first], "0" * 64)  # answered on an earlier wording
     assert upkeep.read(state, cfg)["/safety"].text == "1 drafted rule to decide"
+
+
+def test_a_withdrawn_safety_rule_waits_until_it_is_declined(demo):
+    state, _ = _client(demo)
+    cfg = demo.ctx.load()
+    draft = next(d for d in safety_drafts.DRAFTS if d.draft_id == "sr-calf-clot")
+    for token in ("pa", "pb"):
+        for d in safety_drafts.DRAFTS:
+            if d is draft and token == "pa":
+                safety_rules.accept(demo.data_root, token, "desktop", safety_drafts.resolve(d, {}, {}, False))
+            else:
+                safety_rules.decline(demo.data_root, token, "desktop", d.draft_id, safety_drafts.draft_hash(d))
+    assert upkeep.read(state, cfg)["/safety"].level == upkeep.CLEAR
+    safety_rules.withdraw(demo.data_root, "pa", "desktop", draft.draft_id)
+    assert upkeep.read(state, cfg)["/safety"].text == "1 drafted rule to decide"
+    safety_rules.decline(demo.data_root, "pa", "desktop", draft.draft_id, safety_drafts.draft_hash(draft))
+    assert upkeep.read(state, cfg)["/safety"].level == upkeep.CLEAR
 
 
 def test_a_records_folder_that_isnt_there_is_unknown_throughout(demo):
