@@ -416,12 +416,24 @@ def test_partial_import_and_extract_summaries_give_plain_next_steps_not_logs(fx,
     r_ext = client.post("/setup/run/extract", headers=POST)
     assert r_ext.status_code == 303
     after_ext = client.get("/setup")
-    assert "Extracted 1 file(s) (3 lab row(s)) ready for your review." in after_ext.text
+    assert 'Extracted 1 file(s) (3 lab row(s)) <a href="/review">ready for your review</a>.' in after_ext.text
     assert "2 file(s) skipped." in after_ext.text
     assert "check the log folder" not in after_ext.text.lower()
     assert 'href="/inventory#assign"' in after_ext.text
     assert 'href="/sources"' in after_ext.text
     assert 'href="/review"' in after_ext.text
+
+
+def test_an_extract_that_read_nothing_says_so(fx, fake_keyring, monkeypatch):
+    _, client = _make_client(fx, mode="real")
+    rep = extract.ExtractReport()
+    rep.skip("0123456789abcdef", "no profile yet; assign it on the page")
+    monkeypatch.setattr(cli, "make_transcriber", lambda: object())
+    monkeypatch.setattr(extract, "run_extract", lambda *_a, **_kw: rep)
+    assert client.post("/setup/run/extract", headers=POST).status_code == 303
+    page = client.get("/setup").text
+    assert "No new files were read, so there is nothing new to review. 1 file(s) skipped." in page
+    assert "ready for your review" not in page and "Extracted 0" not in page
 
 
 def test_fixtures_mode_smoke_setup_help_and_extract(tmp_path):

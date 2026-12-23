@@ -178,7 +178,7 @@ def test_extract_two_step_preview_and_confirm(fx, fake_keyring, monkeypatch):
     assert called == [True]
 
     after = client.get("/setup")
-    assert "Extracted 2 file(s) (5 lab row(s)) ready for your review." in after.text
+    assert 'Extracted 2 file(s) (5 lab row(s)) <a href="/review">ready for your review</a>.' in after.text
     assert "1 file(s) skipped." in after.text
 
 

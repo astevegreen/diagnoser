@@ -9,9 +9,9 @@
   <p class="banner fixtures">Synthetic fixtures: every name and number on this page is invented. No real data is open.</p>
   {% endif %}
 </header>
-{% if message %}<p class="banner {{ message[0] }}">{{ message[1] }}</p>{% endif %}
-{% if error %}<p class="banner fail" role="alert">Not saved: {{ error }}.</p>{% endif %}
-{% if rebuild_notice %}<p class="banner {{ rebuild_notice[0] }}" role="status">{{ rebuild_notice[1] }}</p>{% endif %}
+{% if message %}<p class="banner {{ message[0] }}">{{ message[1] | linked }}</p>{% endif %}
+{% if error %}<p class="banner fail" role="alert">Not saved: {{ error | linked }}.</p>{% endif %}
+{% if rebuild_notice %}<p class="banner {{ rebuild_notice[0] }}" role="status">{{ rebuild_notice[1] | linked }}</p>{% endif %}
 
 {% if model is none %}
 <section><p class="banner warn">This machine has no config yet. Run <code>uv run diagnoser init &lt;data root&gt;</code> in a terminal.</p></section>
@@ -80,7 +80,7 @@
     </table>
     </div>
     {% elif p.daily and p.daily.error %}
-    <p class="banner warn">The matching file in inbox/ would be refused: {{ p.daily.error }}.</p>
+    <p class="banner warn">The matching file in inbox/ would be refused: {{ p.daily.error | linked }}.</p>
     {% elif p.daily %}
     <p class="muted">First {{ p.daily.rows | length }} of {{ p.daily.total }} daily reading(s) from the matching file in inbox/, in standard units:</p>
     <div class="scroll">

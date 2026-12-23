@@ -68,6 +68,7 @@ from diagnoser.dates import is_iso_day, local_day
 from diagnoser.errors import GateRefused, UserError, log_exception
 from diagnoser.layout import DOC_ID, PROFILE, check_layout
 from diagnoser.place import place
+from diagnoser.serve import banner_links
 from diagnoser.serve import tour as _tour
 from diagnoser.serve import upkeep
 from diagnoser.serve.dashboard import backup_due
@@ -112,6 +113,7 @@ _env.filters["is_iso_day"] = is_iso_day
 _env.filters["doc_label"] = docname.label  # a document by its type and date, never its id alone (docname.py)
 _env.filters["local_day"] = local_day  # a ruling's UTC stamp, shown as the day it was here (as the brief and record-differential)
 _env.filters["highlight_redacted"] = markdown_view.highlight_redacted_text
+_env.filters["linked"] = banner_links.linked  # a banner's text, with the pages it names as links
 _env.globals["backup_due"] = backup_due
 _env.globals["scan_value"] = body_scans.shown
 _env.globals["long_group"] = microbiome.LONG_GROUP  # a longer table on the microbiome page starts closed

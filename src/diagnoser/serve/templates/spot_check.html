@@ -8,9 +8,9 @@
   <p class="banner fixtures">Synthetic fixtures: every name and number on this page is invented. No real data is open.</p>
   {% endif %}
 </header>
-{% if message %}<p class="banner {{ message[0] }}">{{ message[1] }}</p>{% endif %}
-{% if error %}<p class="banner fail" role="alert">Not saved: {{ error }}.</p>{% endif %}
-{% if unreadable %}<p class="banner warn">{{ unreadable }} verified file(s) couldn't be read, so this list may be incomplete.</p>{% endif %}
+{% if message %}<p class="banner {{ message[0] }}">{{ message[1] | linked }}</p>{% endif %}
+{% if error %}<p class="banner fail" role="alert">Not saved: {{ error | linked }}.</p>{% endif %}
+{% if unreadable %}<p class="banner warn">{{ unreadable | linked }} verified file(s) couldn't be read, so this list may be incomplete.</p>{% endif %}
 
 <section>
   <p class="muted">FHIR imports skip the review screen, because their values are already structured. Compare each sample with the source: the health-records app, the portal or the lab's own report. The rest of the document isn't checked here.</p>
