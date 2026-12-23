@@ -55,6 +55,7 @@ All calculations run in repeatable Python scripts (`analyses/`), never in LLM me
 * **Unclosed Follow-Up Scanner (`v_open_follow_ups`):** Extracts action items from years of reports (*"repeat imaging in 12 months," "recheck in 6 weeks"*) and tracks whether a subsequent document ever closed the loop.
 * **Lab-Interference & Nutrient-Depletion Auditor:** Screens active meds and supplements for assay interference (e.g., biotin skewing thyroid/troponin panels) and medication-induced micronutrient depletions.
 * **Imaging & Radiation Registry (`imaging_studies`):** Logs modalities, body regions, contrast agents, radiologist impressions, incidental findings, and estimated effective ionizing radiation doses.
+* **Body Scans (`measurements`):** Keeps the printed values of DXA, bone density and Bod Pod reports, and charts each measure per site and per method, never joining two methods.
 * **Preventive Screening Ledger:** Audits age-, sex-, and family-history-adjusted screening and vaccination cadences against local clinical guidelines.
 
 ### 7. Evidence-Grounded Synthesis & Doctor-Ready Outputs

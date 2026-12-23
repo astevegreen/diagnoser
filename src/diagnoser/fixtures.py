@@ -807,6 +807,47 @@ def write_demo_history(fx: Fixture) -> list[str]:
     return [d for d, _, _ in _DEMO_HISTORY]
 
 
+# Two DXA scans a year apart, whose second report repeats the first one's spine value, and a Bod Pod test between them:
+# (doc_id, day, method, rows of (kind, name, site, value, unit[, its own day])).
+_DEMO_SCANS = [
+    ("d000000000000005", "2023-04-18", "Synthetic DXA scanner", [
+        ("body_composition", "Total Body % Fat", "Total Body", "26.4", "%"), ("body_composition", "Fat Mass", "Total Body", "46.2", "lb"),
+        ("body_composition", "Lean Mass", "Total Body", "121.9", "lb"), ("body_composition", "BMC", "Total Body", "6.1", "lb"),
+        ("body_composition", "Est. VAT Mass", None, "512", "g"),
+        ("bone_density", "BMD", "AP Spine L1-L4", "1.142", "g/cm\u00b2"), ("bone_density", "T-score", "AP Spine L1-L4", "-0.4", None),
+        ("bone_density", "Z-score", "AP Spine L1-L4", "0.1", None)]),
+    ("d000000000000006", "2023-10-02", "Bod Pod", [
+        ("body_composition", "% Fat", None, "22.9", "%"), ("body_composition", "Fat Mass", None, "39.4", "lb"),
+        ("body_composition", "Fat Free Mass", None, "132.7", "lb"), ("body_composition", "Body Weight", None, "172.1", "lb"),
+        ("body_composition", "Estimated RMR", None, "1712", "kcal/day")]),
+    ("d000000000000007", "2024-04-22", "Synthetic DXA scanner", [
+        ("body_composition", "Total Body % Fat", "Total Body", "24.8", "%"), ("body_composition", "Fat Mass", "Total Body", "42.7", "lb"),
+        ("body_composition", "Lean Mass", "Total Body", "123.5", "lb"), ("body_composition", "BMC", "Total Body", "6.1", "lb"),
+        ("body_composition", "Est. VAT Mass", None, "468", "g"), ("body_composition", "Android/Gynoid Ratio", None, "0.94", None),
+        ("bone_density", "BMD", "AP Spine L1-L4", "1.142", "g/cm\u00b2", "2023-04-18"),
+        ("bone_density", "BMD", "AP Spine L1-L4", "1.151", "g/cm\u00b2"), ("bone_density", "T-score", "AP Spine L1-L4", "-0.3", None),
+        ("bone_density", "Z-score", "AP Spine L1-L4", "0.2", None)]),
+]
+
+
+def write_demo_scans(fx: Fixture) -> list[str]:
+    """Write synthetic body scan reports as verified documents: two DXA scans and a Bod Pod test."""
+    folder = fx.data_root / "verified" / "pa"
+    folder.mkdir(parents=True, exist_ok=True)
+    for doc_id, day, method, rows in _DEMO_SCANS:
+        doc = {
+            "doc_id": doc_id, "source_kind": "digital", "doc_type": "body_scan", "doc_date": day, "pages": 1,
+            "revision": 1, "machine": "desktop", "verified_at": f"{day}T12:00:00Z",
+            "measurements": [
+                {k: v for k, v in {"page": 1, "kind": kind, "name": name, "site": site, "value_raw": value, "value_num": float(value),
+                                   "unit_raw": unit, "measured_at": own[0] if own else day, "method": method}.items() if v not in (None, "")}
+                for kind, name, site, value, unit, *own in rows
+            ],
+        }
+        (folder / f"{doc_id}.json").write_text(json.dumps(doc, indent=2) + "\n", encoding="utf-8")
+    return [d for d, *_ in _DEMO_SCANS]
+
+
 DEMO_NOTE = "Clinic letter with results.md"
 _DEMO_NOTE_TEXT = """# Synthetic Clinic, results letter
 
@@ -852,7 +893,7 @@ def write_demo_brief(fx: Fixture, profile: str, day: str) -> Path:
 
 def demo_fixtures(base: Path) -> Fixture:
     """The fixtures as `serve --fixtures` shows them: inventoried, the exports dropped into inbox/,
-    two documents staged for the review screen, a verified local note to read results from, earlier lab reports for the trends,
+    two documents staged for the review screen, a verified local note to read results from, earlier lab reports and body scans for the trends,
     an issue with check-ins and Garmin weeks (fixtures_tracking.py), a rendered brief, a PubMed search and a recorded
     differential on that issue (fixtures_differential.py), and the cache built."""
     import shutil
@@ -863,6 +904,7 @@ def demo_fixtures(base: Path) -> Fixture:
     write_demo_note(fx)  # it takes the inventory too
     stage_review_demo(fx)
     write_demo_history(fx)
+    write_demo_scans(fx)
     write_demo_brief(fx, "pa", "2024-07-01")
     from diagnoser.fixtures_tracking import write_demo_tracking
     from diagnoser.rebuild import run_rebuild

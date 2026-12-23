@@ -9,7 +9,9 @@ An event names a row by its document, its table and a **row key**,
   in file order. Rows dropped on the page are counted too, because the file
   keeps them, so dropping or restoring a row changes no key.
 - **stamp:** the version of the document the key was read from: its revision
-  and the first 8 hex digits of a hash of all its rows. A correction writes, in
+  and the first 8 hex digits of a hash of all its rows (a list added after
+  row keys, `LATER`, counts only in a document that has some, so the
+  decisions made before it existed keep their stamp). A correction writes, in
   its `document_revised` event, the stamps it went `from` and `to`, and what
   each changed row became (`rows`: table -> old `<hash>.<n>` -> the new one, or
   null when dropped). `trace` follows those from the key's stamp to the current
@@ -42,6 +44,8 @@ REVISED = "document_revised"
 _KEY = re.compile(r"([1-9][0-9]{0,5}-[0-9a-f]{8})\.([0-9a-f]{16}\.[0-9]{1,5})")
 # The record lists whose rows have a cache id; `notes` has none, and no decision names one.
 KEYED = tuple(t for t in RECORD_COLUMNS if t != "notes")
+# Record lists added after row keys. Hashing an empty one would change the stamp of every document verified before it.
+LATER = frozenset({"measurements"})
 STALE = "the cache doesn't name its rows by content yet; run `uv run diagnoser rebuild`, then try again"
 
 SCHEMA = """
@@ -79,7 +83,8 @@ def revision(record: dict) -> int:
 
 def stamp(record: dict) -> str:
     """`<revision>-<hash of every row>`: which version of the document this is."""
-    text = json.dumps([prints(record.get(t)) for t in sorted(RECORD_COLUMNS)], separators=(",", ":"))
+    tables = [t for t in sorted(RECORD_COLUMNS) if t not in LATER] + [t for t in sorted(LATER) if record.get(t)]
+    text = json.dumps([prints(record.get(t)) for t in tables], separators=(",", ":"))
     return f"{revision(record)}-{hashlib.sha256(text.encode('ascii')).hexdigest()[:8]}"
 
 

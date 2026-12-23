@@ -42,7 +42,7 @@ def read_note(state, cfg, note: note_reading.Held, transcriber, *, on_progress=N
         raise UserError(f"{reason.rstrip('.')}. The note is as it was")
     verified = note.revision is not None
     tail = "The note stays in force until you verify them." if verified else "Nothing counts until you verify the document."
-    return f"Read {rep.lab_rows} lab row(s) from this document. Check the rows on Review. {tail}"
+    return f"Read {rep.rows_read()} from this document. Check the rows on Review. {tail}"
 
 
 def router(state) -> APIRouter:

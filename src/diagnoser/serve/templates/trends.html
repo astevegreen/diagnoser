@@ -4,7 +4,7 @@
 {% block body %}
 <header class="page-head">
   <h1>Trends</h1>
-  <p class="page-lede">Each test over time, the follow-ups your records ask for, and every dated document in order.</p>
+  <p class="page-lede">Each test and body scan over time, the follow-ups your records ask for, and every dated document in order.</p>
   {% if mode == "fixtures" %}
   <p class="banner fixtures">Synthetic fixtures: every name and number on this page is invented. No real data is open.</p>
   {% endif %}
@@ -51,6 +51,44 @@
   <p class="muted">No results with a LOINC code, a standard unit and a collection date yet. Codes come from the <a href="/mappings">map you confirm</a>; units from the unit table.</p>
   {% endif %}
 </section>
+
+{% if scans and (scans.charts or scans.left_out) %}
+<section id="body-scans">
+  <h2>Body scans</h2>
+  <p class="muted">Values from DXA, Bod Pod and similar reports, one chart for each measure and site. Two methods, or two scanners, read the same body differently, so each gets its own line and they are never joined. A report that prints no method gets open markers and no line. A range is drawn only where the report prints one, and nothing here says what a value means.</p>
+  {% if scans.charts %}
+  <div class="scroll">
+  <table>
+    <tr><th>Measure</th><th>Site</th><th>Method</th><th>Readings</th><th>From</th><th>To</th><th>Latest</th></tr>
+    {% for c in scans.charts %}{% for method, points in c.series %}
+    <tr>
+      <td><a href="/trends/{{ profile }}/scan/{{ c.key }}.html" target="_blank" rel="noopener">{{ c.metric.label }}</a></td>
+      <td>{{ c.site or "not printed" }}</td><td>{{ method or "not printed" }}</td><td>{{ points | length }}</td>
+      <td class="nowrap">{{ points[0].day }}</td><td class="nowrap">{{ points[-1].day }}</td><td class="nowrap">{{ scan_value(points[-1], c.metric) }}</td>
+    </tr>
+    {% endfor %}{% endfor %}
+  </table>
+  </div>
+  {% endif %}
+  {% if scans.left_out %}
+  <details class="sub">
+    <summary>Not charted ({{ scans.left_out | length }})</summary>
+    <p class="muted">These values are stored and searchable. Open a document's rows to check one, or press Correct on the timeline to fix a name, a unit or a date.</p>
+    <div class="scroll">
+    <table>
+      <tr><th>Printed name</th><th>Site</th><th>Value</th><th>Document</th><th>Why</th></tr>
+      {% for r in scans.left_out %}
+      <tr>
+        <td>{{ r.name }}</td><td>{{ r.site or "" }}</td><td>{{ r.value_raw or "" }} {{ r.unit_raw or "" }}</td>
+        <td>{{ doc_ref(r.doc_id, r.doc_type, r.doc_date, "/review/" ~ profile ~ "/" ~ r.doc_id ~ "/rows") }}</td><td>{{ r.why }}</td>
+      </tr>
+      {% endfor %}
+    </table>
+    </div>
+  </details>
+  {% endif %}
+</section>
+{% endif %}
 
 <section id="follow-ups">
   <h2>Open follow-ups</h2>

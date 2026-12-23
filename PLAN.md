@@ -387,6 +387,10 @@ A live SQLite file in a synced folder risks torn writes and conflict copies. So 
 - **`conditions`**`(id, profile_id, label, icd10?, status, onset, doc_id, page)`
 - **`allergies`**`(id, profile_id, substance, rxcui?, reaction, severity, basis[test|clinician|self], doc_id?, page?)`
 - **`imaging_studies`**`(id, doc_id, page, modality, region, impression, incidental)`. There is no radiation-dose registry.
+- **`measurements`**`(id, doc_id, page, line, line_end, kind[body_composition|bone_density|microbiome|imaging|other], name, section?, site?, method?, measured_at, comparator, value_raw, value_num, value_text, unit_raw, ref_low, ref_high, ref_text, flag, withheld)`: printed values that aren't lab results (owner, 23 Dec 2026: body scans first, then gut microbiome reports and sizes on an image).
+  - Tests on blood, urine, semen or stool with a conventional result stay in `lab_results`; the prompt draws the line, so nothing is transcribed twice. A T-score and a Z-score are each their own row.
+  - No interpretation: no built-in ranges and no labels, only the range the report prints. Trends charts body scan values per measure and site, one line per printed method; methods, scanners and sites are never joined, and a missing method is said (`body_scans.py`).
+  - `withheld`: a document holding a fetal or obstetric measurement keeps all its measurements out of every agent's view (`query`, `doc`, `context`, the AI preview), since their date would date a pregnancy (§4.5). The owner's pages show them.
 - **`notes`**`(doc_id, page, section, text)`: narrative text, scrubbed, for search and citation.
 - **`follow_ups`**`(id, doc_id, page, text, due_by, status[open|closed|dismissed], closed_by_doc, reason)`. These are captured during M1 extraction; the owner's closures are events.
 - **Locations.** Every record table above, `record_med_mentions`, `hypothesis_evidence` and `exclusions` carry `line` and `line_end` (1-based, inclusive) beside `page`. Rows of a `text` or `tabular` document cite lines and no page, FHIR rows neither, page-based rows a page and no line, and `line_end` comes only with `line` and never below it (§6.4).
@@ -451,7 +455,7 @@ A live SQLite file in a synced folder risks torn writes and conflict copies. So 
    - the issue's check-in history and onset;
    - the issue's `history`: the owner's answers (citable as `symptom` or `owner_statement`), the history questions still unanswered, and the clarifying questions waiting or set aside, which are unknown, never a no;
    - labs as the owner chose for the issue (`issue_labs`): every test, or only the tests the owner picked, the newest X results of each (six unless the owner set X); the bundle says which applied, X, and how many tests a pick left out, so a run knows when the owner filtered; each result carries its verdict against the owner's set range (§6.5, M7);
-   - imaging;
+   - imaging, and measurements (the newest five per measure, site and method, sixty of a kind per document, the rest counted);
    - **every active medication item, and every item that changed in the 12 months before onset**;
    - allergies, PGx phenotypes and drug links, and relevant genome findings;
    - wearable load around flares;
@@ -563,7 +567,7 @@ A live SQLite file in a synced folder risks torn writes and conflict copies. So 
   - on the page and through the Form;
   - red flags;
   - the Garmin import: weekly volume, distance and pace from activities first, then HRV and load if the export has them;
-  - the issue timeline: severity, load, the medication strip, and markers for labs and imaging.
+  - the issue timeline: severity, load, the medication strip, and markers for labs, imaging and body scans.
 - **M2c:** the general importer for other health-data sources (§6.3), with Google Health's wearable data, once its format is known, as its first mapping file; and Genome reports beyond PGx.
 
 **M3: possible diagnoses (Decision 2; before the brief, owner 1b).**

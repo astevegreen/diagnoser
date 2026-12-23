@@ -74,9 +74,9 @@ RXCUI = re.compile(r"[1-9][0-9]{0,8}", re.ASCII)
 FUZZY = 0.8  # difflib's ratio from which two labels may name the same thing
 _MEDS = {"regimen_items", "regimen_periods", "openfda_labels", "signals"}
 KIND_TABLES = {
-    "lab": {"lab_results", "allergies", "documents"},
+    "lab": {"lab_results", "measurements", "allergies", "documents"},  # a gut microbiome row is cited as a lab
     "symptom": {"issues", "issue_checkins", "issue_answers", "conditions", "documents"},
-    "imaging": {"imaging_studies", "documents"},
+    "imaging": {"imaging_studies", "measurements", "documents"},
     "regimen": _MEDS | {"allergies", "documents"},
     "pgx": {"pgx_phenotypes", "pgx_drug_links", "genome_pharmcat_crosscheck", "documents"},
     "genome": {"pgx_phenotypes", *genome_reports.TABLES, "documents"},
@@ -246,7 +246,8 @@ def evidence_date(table: str | None, row: dict | None) -> str | None:
     if table == "regimen_periods":
         return regimen.bounds(row.get("start_date"), row["start_precision"])[0]
     checkin = issues.day_of(row) or None
-    raw = {"lab_results": row.get("collected_at"), "imaging_studies": row.get("doc_date"), "documents": row.get("doc_date"),
+    raw = {"lab_results": row.get("collected_at"), "imaging_studies": row.get("doc_date"),
+           "measurements": row.get("measured_at") or row.get("doc_date"), "documents": row.get("doc_date"),
            "issue_checkins": checkin, "issue_answers": row.get("answered_at")}.get(table)
     shape = issues.onset_shape(str(raw)[:10]) if raw else None
     return regimen.bounds(str(raw)[:10], shape)[0] if shape else None

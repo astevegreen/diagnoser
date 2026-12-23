@@ -105,6 +105,7 @@ def test_every_record_table_loads_and_rebuilds_identically(fx, no_network):
         "conditions": [{"label": "Zindlewort syndrome", "icd10": "K99.60", "status": "active", "onset": "2025-02", "page": 1}],
         "allergies": [{"substance": "penicillin", "reaction": "hives", "basis": "clinician", "page": 1}],
         "imaging_studies": [{"page": 1, "modality": "US", "region": "foot", "impression": "synthetic shimmer"}],
+        "measurements": [{"page": 1, "kind": "bone_density", "name": "T-score", "value_raw": "-0.4", "value_num": -0.4}],
         "notes": [{"page": 1, "section": "assessment", "text": "Synthetic narrative."}],
         "med_mentions": [{"page": 1, "name_raw": "Examplestatin 20 mg", "dose_raw": "20 mg", "context": "med_list"}],
     }
@@ -222,7 +223,7 @@ def test_rebuild_without_a_garmin_import_leaves_the_tables_empty(fx, no_network)
     counts, _ = run_rebuild(fx.ctx, fx.cfg)
     assert (counts["garmin_activities"], counts["biometrics_daily"]) == (0, 0)
     db = fx.ctx.cache_db
-    assert _rows(db, "SELECT value FROM meta WHERE key = 'schema_version'") == [("m1.5-set-ranges",)]
+    assert _rows(db, "SELECT value FROM meta WHERE key = 'schema_version'") == [("m1.6-measurements",)]
     for table in ("garmin_activities", "garmin_weekly", "biometrics_daily"):
         assert _rows(db, f"SELECT COUNT(*) FROM {table}") == [(0,)]
 

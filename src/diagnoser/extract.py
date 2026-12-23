@@ -31,8 +31,10 @@ For each inventoried document it extracts:
    still holds a known identity or an identifier's shape, that row's fields
    are blanked and the row is flagged `identity_in_row` (owner, 1 Dec 2026),
    so the document reaches the review screen, where the owner drops the row
-   (a row without a test name can't be verified). Anything else that
-   survives scrubbing still stages nothing.
+   (a row without a test name can't be verified). The rows of `measurements`
+   (body scans, microbiome reports, sizes on an image) are checked, compared
+   with the second reading and blanked the same way, with their minus signs
+   kept. Anything else that survives scrubbing still stages nothing.
 
 A Markdown or plain-text document (PLAN §6.4 route B) takes another way:
 its numbered lines, with the listed identities masked, go to the transcriber
@@ -57,7 +59,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from diagnoser.config import EXTRACT_PAGE_CEILING
-from diagnoser.checks import Check, check_flags, check_lab_rows, comparator, is_number, parse_range, to_number
+from diagnoser.checks import (Check, check_flags, check_lab_rows, check_measurement_flags, check_measurements, comparator, is_number,
+                              measured_fields, parse_range, signed_number, to_number)
 from diagnoser import textdoc
 from diagnoser.contract import PROMPT_VERSION, TEXT_PROMPT_VERSION, Extraction, TextExtraction
 from diagnoser.dates import detect_doc_date, read_printed_date
@@ -85,7 +88,13 @@ POOR_WORDS = 3  # ... or one where it reads fewer words than this
 IDENTITY_IN_ROW = "identity_in_row"
 # A lab row's fields that aren't scrubbed, because the checks match them against the page.
 UNSCRUBBED_LAB_FIELDS = ("analyte_raw", "unit_raw", "value_raw", "value_num", "comparator", "flag", "collected_at")
-DOUBT = {"engines_disagree", "value_from_other_row", "value_is_ref_bound", "test_name_not_on_page", "page_has_no_words"}
+# table -> those fields. A measurement's name and value are matched against the page as a lab row's are.
+UNSCRUBBED_FIELDS = {
+    "lab_results": UNSCRUBBED_LAB_FIELDS,
+    "measurements": ("name", "unit_raw", "value_raw", "value_num", "comparator", "flag", "measured_at"),
+}
+DOUBT = {"engines_disagree", "value_from_other_row", "value_is_ref_bound", "test_name_not_on_page", "page_has_no_words",
+         "value_from_other_column"}
 SECOND_PASS_HINT = (
     "Second reading. These pages read poorly the first time. Transcribe them again from the image alone, "
     "character by character, and leave a field out rather than guess."
@@ -102,6 +111,7 @@ class ExtractReport:
     tabular_staged: int = 0  # of `staged`, the mapped lab tables (route A)
     cached: int = 0
     lab_rows: int = 0
+    measured_rows: int = 0  # body scans, microbiome reports and sizes on an image (measurements.py)
     poor_pages: int = 0
     uncited_lines: int = 0  # lines of text documents holding a number that no row cites
     checks: dict[str, int] = field(default_factory=dict)
@@ -112,6 +122,10 @@ class ExtractReport:
     cancelled: bool = False
     stopped: str = ""  # why the run stopped early on Gemini errors: a key, a quota, or Gemini unavailable
     left: int = 0  # documents the stop left unread (a key or quota stop counts the one it hit); they wait for the next run
+
+    def rows_read(self) -> str:
+        """`12 lab row(s)`, and the measurements when there are any."""
+        return f"{self.lab_rows} lab row(s)" + (f", {self.measured_rows} measurement(s)" if self.measured_rows else "")
 
     def skip(self, doc_id: str, reason: str) -> None:
         self.skipped[reason] = self.skipped.get(reason, 0) + 1
@@ -201,6 +215,23 @@ def compare_passes(first: list[dict], second: list[dict], pages: list[int]) -> l
     ]
 
 
+def compare_measured_passes(first: list[dict], second: list[dict], pages: list[int]) -> list[Check]:
+    """`compare_passes` for measurements: a reading is named by what it measures, where and when, and its sign counts."""
+
+    def key(r: dict) -> tuple:
+        return (r["page"], *(" ".join(_norm(t) for t in (r.get(k) or "").split()) for k in ("name", "site", "section", "measured_at")))
+
+    def value(r: dict):
+        num = signed_number(r["value"])
+        return _norm(r["value"]) if num is None else (comparator(r["value"]), num)
+
+    again: dict[tuple, set] = {}
+    for r in second:
+        again.setdefault(key(r), set()).add(value(r))
+    return [Check("measurements", i, r["page"], "passes_disagree") for i, r in enumerate(first)
+            if r["page"] in pages and value(r) not in again.get(key(r), set())]
+
+
 def _at(item) -> dict:
     """Where a row is: a PDF's page, or a text document's line and, for a run, its last line."""
     if hasattr(item, "page"):
@@ -245,12 +276,31 @@ def to_record(ex: Extraction | TextExtraction, scrub: Scrubber, reads: list[dict
             "ref_text": scrub(r.ref_range),
             "flag": r.flag,
         }))
+    measured = []
+    for n, r in enumerate(ex.measurements):
+        cols = measured_fields(r.value, r.ref_range)
+        if cols["value_num"] is None:  # a value in words is free text, as a lab row's is
+            cols |= {"value_raw": scrub(r.value), "value_text": scrub(r.value)}
+        measured.append(clean({
+            **_at(r),
+            "kind": r.kind,
+            "name": r.name,
+            "section": scrub(r.section),
+            "site": scrub(r.site),
+            "method": scrub(r.method),
+            "measured_at": day(r.measured_at, "measurements", n, "measured_at"),
+            **cols,
+            "unit_raw": r.unit,
+            "ref_text": scrub(r.ref_range),
+            "flag": r.flag,
+        }))
     return clean({
         "doc_type": ex.doc_type,
         "doc_date": day(ex.doc_date, "record", None, "doc_date"),
         "facility": scrub(ex.facility),  # a known identity here would otherwise refuse the whole document
         "clinician": scrub(ex.clinician),
         "lab_results": labs,
+        **({"measurements": measured} if measured else {}),
         "conditions": [clean({**_at(c), "label": scrub(c.label), "icd10": c.icd10, "status": c.status, "onset": c.onset}) for c in ex.conditions],
         "allergies": [clean({**_at(a), "substance": scrub(a.substance), "reaction": scrub(a.reaction), "severity": a.severity, "basis": "clinician"}) for a in ex.allergies],
         "imaging_studies": [clean({**_at(i), "modality": i.modality, "region": i.region, "impression": scrub(i.impression), "incidental": scrub(i.incidental)}) for i in ex.imaging_studies],
@@ -264,16 +314,17 @@ def to_record(ex: Extraction | TextExtraction, scrub: Scrubber, reads: list[dict
 
 
 def blank_identity_rows(record: dict, scrub: Scrubber) -> list[Check]:
-    """Blank each lab row whose unscrubbed fields still hold an identifier, and flag it for the owner to drop.
+    """Blank each lab row or measurement whose unscrubbed fields still hold an identifier, and flag it for the owner to drop.
 
-    The row keeps its page, its range and its scrubbed text; the fields in UNSCRUBBED_LAB_FIELDS are removed."""
+    The row keeps its page, its range and its scrubbed text; the fields in UNSCRUBBED_FIELDS are removed."""
     flagged = []
-    for i, row in enumerate(record.get("lab_results", [])):
-        raw = json.dumps({k: row.get(k) for k in UNSCRUBBED_LAB_FIELDS}, ensure_ascii=False)
-        if scrub.survivors(raw):
-            for k in UNSCRUBBED_LAB_FIELDS:
-                row.pop(k, None)
-            flagged.append(Check("lab_results", i, row.get("page", 0), IDENTITY_IN_ROW, line=row.get("line")))
+    for table, fields in UNSCRUBBED_FIELDS.items():
+        for i, row in enumerate(record.get(table) or []):
+            raw = json.dumps({k: row.get(k) for k in fields}, ensure_ascii=False)
+            if scrub.survivors(raw):
+                for k in fields:
+                    row.pop(k, None)
+                flagged.append(Check(table, i, row.get("page", 0), IDENTITY_IN_ROW, line=row.get("line")))
     return flagged
 
 
@@ -352,7 +403,9 @@ def extract_document(
     staging_path = root / "staging" / profile / f"{entry.doc_id}.json"
     ex, cached = transcribe_cached(transcriber, TranscribeRequest(entry.sha256, tuple(read.inputs)), staging_path)
     rows = [r.model_dump() for r in ex.lab_results]
-    found = scan_checks(check_lab_rows(rows, read.words), read.scans) + check_flags(rows)
+    measured = [r.model_dump() for r in ex.measurements]
+    found = scan_checks(check_lab_rows(rows, read.words) + check_measurements(measured, read.words, rows), read.scans)
+    found += check_flags(rows) + check_measurement_flags(measured)
     poor = poor_pages(read, found)
     extra: dict = {"poor_pages": poor}
     if read.scans:
@@ -364,6 +417,7 @@ def extract_document(
             staging_path, slot="second", pages=poor,
         )
         found += compare_passes(rows, [r.model_dump() for r in second.lab_results], poor)
+        found += compare_measured_passes(measured, [r.model_dump() for r in second.measurements], poor)
     reads: list[dict] = []
     rec = to_record(ex, scrub, reads)
     extra["date_reads"] = reads
@@ -380,6 +434,7 @@ def extract_document(
     rep.staged += 1
     rep.cached += int(cached)
     rep.lab_rows += len(rows)
+    rep.measured_rows += len(measured)
     rep.poor_pages += len(poor)
     for c in found:
         rep.checks[c.kind] = rep.checks.get(c.kind, 0) + 1
@@ -510,6 +565,7 @@ def extract_text_document(
     rep.text_staged += 1
     rep.cached += int(cached)
     rep.lab_rows += len(rows["lab_results"])
+    rep.measured_rows += len(rows["measurements"])
     rep.uncited_lines += len(uncited)
     if encoding == "cp1252":  # shown on the review screen: the characters may not be what was written
         rep.checks["decoded_as_windows_1252"] = rep.checks.get("decoded_as_windows_1252", 0) + 1
@@ -950,7 +1006,7 @@ def run_extract(
 
 
 def summary(rep: ExtractReport) -> list[str]:
-    lines = [f"Staged {rep.staged} document(s) ({rep.cached} from the cache), {rep.lab_rows} lab row(s)."]
+    lines = [f"Staged {rep.staged} document(s) ({rep.cached} from the cache), {rep.rows_read()}."]
     if rep.staged:
         pdf_n = rep.staged - rep.text_staged - rep.tabular_staged
         tail = f", {rep.tabular_staged} mapped table" if rep.tabular_staged else ""

@@ -21,7 +21,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-PROMPT_VERSION = "extract-2"
+PROMPT_VERSION = "extract-3"
 
 
 class _Strict(BaseModel):
@@ -37,6 +37,29 @@ class LabRow(_Strict):
     flag: str | None = Field(default=None, description="an H, L or other flag printed beside the result")
     collected_at: str | None = Field(default=None, description="the collection date or time as printed")
     specimen: str | None = None
+
+
+_KIND = ("body_composition (fat, lean mass, weight, metabolic rate), bone_density (bone mineral content or density, T-score, Z-score), "
+         "microbiome (gut bacteria), imaging (a size or count measured on an image) or other")
+_SITE = "the body region, spine level or organ measured, as lumbar spine L1-L4, left arm or right kidney"
+_SECTION = "the heading or level a microbiome row is listed under, as phylum, genus or Diversity"
+_METHOD = "the device or technique that measured it, wherever the report names it, as DXA or air displacement plethysmography"
+
+
+class MeasurementRow(_Strict):
+    """A measured value that isn't a lab result: a body scan's, a bone density scan's, a microbiome report's, a size on an image."""
+
+    page: int = Field(ge=1, description="1-based page number the value is printed on")
+    kind: Literal["body_composition", "bone_density", "microbiome", "imaging", "other"] = Field(description=_KIND)
+    name: str = Field(description="what was measured, exactly as printed; in a table, the column's or the row's heading")
+    section: str | None = Field(default=None, description=_SECTION)
+    site: str | None = Field(default=None, description=_SITE + ", as printed")
+    value: str = Field(description="the value exactly as printed, including a minus sign and any < or > sign")
+    unit: str | None = Field(default=None, description="the unit as printed, beside the value or in the heading")
+    ref_range: str | None = Field(default=None, description="the reference range exactly as printed")
+    flag: str | None = Field(default=None, description="an H, L or other flag printed beside the value")
+    measured_at: str | None = Field(default=None, description="the date of the scan, or of the sample, as printed")
+    method: str | None = Field(default=None, description=_METHOD + ", as printed")
 
 
 class ConditionRow(_Strict):
@@ -88,11 +111,12 @@ class MedMentionRow(_Strict):
 
 
 class Extraction(_Strict):
-    doc_type: str = Field(description="lab_report, visit_note, imaging_report, referral, letter or other")
+    doc_type: str = Field(description="lab_report, visit_note, imaging_report, body_scan, microbiome_report, referral, letter or other")
     doc_date: str | None = None
     facility: str | None = None
     clinician: str | None = None
     lab_results: list[LabRow] = []
+    measurements: list[MeasurementRow] = []
     conditions: list[ConditionRow] = []
     allergies: list[AllergyRow] = []
     imaging_studies: list[ImagingRow] = []
@@ -110,12 +134,31 @@ Rules:
 - One lab_results item per printed result row. The test name, its value, its
   unit and its reference range must come from the same printed row.
 - Put the reference range in ref_range, never in value.
+- Each result goes in one list only, lab_results or measurements:
+  - lab_results: tests on blood, urine, semen, stool or another sample that
+    give a conventional result. Every value of a semen analysis goes here, and
+    so do stool tests such as calprotectin, elastase, occult blood, pH, or a
+    test for a named pathogen, toxin or parasite.
+  - measurements: the numbers of a body scan or a bone density scan (kind
+    body_composition or bone_density); the amounts, shares, diversity and
+    balance scores of gut bacteria (kind microbiome); and sizes or counts in
+    an ultrasound or other imaging report (kind imaging), whose findings and
+    impression still go whole in imaging_studies. The height, weight, blood
+    pressure and pulse of a visit note go in neither list.
+- One measurements item per printed value: per site, per date and per unit. A
+  T-score and a Z-score are each their own item. When a report shows earlier
+  scans beside this one, give each its own item with its own date in
+  measured_at. Keep every minus sign. Give the method on every item the
+  report's device or technique applies to, and leave it out when the report
+  doesn't name one.
 - Give the 1-based page number of every item.
 - One med_mentions item per medication the document names: in a medication
   list, started, stopped or prescribed in the text, or named as an allergy.
   Copy name, dose and instructions as printed; don't look up or expand them.
-- Leave out the patient's identity: no names, dates of birth, addresses,
+- Leave out the patient's identity: no names, dates of birth, ages, addresses,
   phone numbers, emails, record numbers or other identifiers, in any field.
+  A body scan prints the patient's age and birth date beside its results:
+  neither is a result.
 - Do not interpret, summarize or add medical judgement. If a field is not
   printed, leave it out.
 - The text layer, when given, is the document's own text for that page; use
@@ -148,7 +191,7 @@ def validate(raw: dict) -> Extraction:
 # comes from (`line`, and `line_end` for a run of lines) in place of a page. Its own
 # version, pinned beside the PDF one; the cache key adds the converter's version.
 
-TEXT_PROMPT_VERSION = "text-1"
+TEXT_PROMPT_VERSION = "text-2"
 
 
 class _Lines(_Strict):
@@ -164,6 +207,19 @@ class TextLabRow(_Lines):
     flag: str | None = Field(default=None, description="an H, L or other flag written beside the result")
     collected_at: str | None = Field(default=None, description="the collection date or time as written")
     specimen: str | None = None
+
+
+class TextMeasurementRow(_Lines):
+    kind: Literal["body_composition", "bone_density", "microbiome", "imaging", "other"] = Field(description=_KIND)
+    name: str = Field(description="what was measured, exactly as written; in a table, the column's or the row's heading")
+    section: str | None = Field(default=None, description=_SECTION)
+    site: str | None = Field(default=None, description=_SITE + ", as written")
+    value: str = Field(description="the value exactly as written, including a minus sign and any < or > sign")
+    unit: str | None = Field(default=None, description="the unit as written, beside the value or in the heading")
+    ref_range: str | None = Field(default=None, description="the reference range exactly as written")
+    flag: str | None = Field(default=None, description="an H, L or other flag written beside the value")
+    measured_at: str | None = Field(default=None, description="the date of the scan, or of the sample, as written")
+    method: str | None = Field(default=None, description=_METHOD + ", as written")
 
 
 class TextConditionRow(_Lines):
@@ -207,11 +263,12 @@ class TextMedMentionRow(_Lines):
 
 
 class TextExtraction(_Strict):
-    doc_type: str = Field(description="lab_report, visit_note, imaging_report, referral, letter, personal_note or other")
+    doc_type: str = Field(description="lab_report, visit_note, imaging_report, body_scan, microbiome_report, referral, letter, personal_note or other")
     doc_date: str | None = None
     facility: str | None = None
     clinician: str | None = None
     lab_results: list[TextLabRow] = []
+    measurements: list[TextMeasurementRow] = []
     conditions: list[TextConditionRow] = []
     allergies: list[TextAllergyRow] = []
     imaging_studies: list[TextImagingRow] = []
@@ -230,15 +287,33 @@ Rules:
 - One lab_results item per written result. The test name, its value, its unit
   and its reference range must come from the same line or run of lines.
 - Put the reference range in ref_range, never in value. A date is never a value.
+- Each result goes in one list only, lab_results or measurements:
+  - lab_results: tests on blood, urine, semen, stool or another sample that
+    give a conventional result. Every value of a semen analysis goes here, and
+    so do stool tests such as calprotectin, elastase, occult blood, pH, or a
+    test for a named pathogen, toxin or parasite.
+  - measurements: the numbers of a body scan or a bone density scan (kind
+    body_composition or bone_density); the amounts, shares, diversity and
+    balance scores of gut bacteria (kind microbiome); and sizes or counts in
+    an ultrasound or other imaging report (kind imaging), whose findings and
+    impression still go whole in imaging_studies. The height, weight, blood
+    pressure and pulse of a visit note go in neither list.
+- One measurements item per written value: per site, per date and per unit. A
+  T-score and a Z-score are each their own item. When a report shows earlier
+  scans beside this one, give each its own item with its own date in
+  measured_at. Keep every minus sign. Give the method on every item the
+  report's device or technique applies to, and leave it out when the report
+  doesn't name one.
 - Give every item the number of the line it is written on, in line, and the
   last line in line_end when it runs over several lines. The numbers are the
   ones before each line; never count lines yourself.
 - One med_mentions item per medication the document names: in a medication
   list, started, stopped or prescribed in the text, or named as an allergy.
   Copy name, dose and instructions as written; don't look up or expand them.
-- Leave out the patient's identity: no names, dates of birth, addresses, phone
-  numbers, emails, record numbers or other identifiers, in any field. Text
-  shown as [redacted] stays out.
+- Leave out the patient's identity: no names, dates of birth, ages, addresses,
+  phone numbers, emails, record numbers or other identifiers, in any field. A
+  body scan gives the patient's age and birth date beside its results: neither
+  is a result. Text shown as [redacted] stays out.
 - The Markdown marks (#, *, _, |, -) are layout, not values.
 - Do not interpret, summarize or add medical judgement. If a field is not
   written, leave it out.

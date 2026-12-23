@@ -25,7 +25,7 @@ from pathlib import Path
 
 from fastapi import APIRouter, Request
 
-from diagnoser import docname, events, inventory, issues, medications, pages, phone_queue, rebuild, review, rowkey, safety_rules, trends, versioning
+from diagnoser import docname, events, inventory, issues, measurements, medications, pages, phone_queue, rebuild, review, rowkey, safety_rules, trends, versioning
 from diagnoser.dates import local_day
 from diagnoser.errors import UserError
 from diagnoser.place import place
@@ -38,7 +38,7 @@ MAX_CHARS = 100
 BEFORE, AFTER = 60, 160  # characters of a long text shown around its first match
 KINDS = (
     ("results", "Results"), ("notes", "Notes"), ("medications", "Medications"), ("conditions", "Conditions and allergies"),
-    ("imaging", "Imaging"), ("follow_ups", "Follow-ups"), ("issues", "Issues"),
+    ("measurements", "Measurements"), ("imaging", "Imaging"), ("follow_ups", "Follow-ups"), ("issues", "Issues"),
 )
 _FIELD_END = "\x00"  # between two fields: words typed as one ("25-hydroxy") never match across it
 
@@ -256,6 +256,17 @@ def _allergies(conn, profile: str, find: _Finder) -> None:
                  detail=", ".join(x for x in ("allergy", r["reaction"], r["severity"]) if x), **_at(profile, "allergies", r))
 
 
+def _measurements(conn, profile: str, find: _Finder) -> None:
+    for r in _rows(conn, "measurements", profile):
+        shown = _join(r["value_raw"] or r["value_text"], r["unit_raw"])
+        at = _at(profile, "measurements", r)
+        at["date"] = local_day(r["measured_at"]) or at["date"]
+        find.add("measurements", _join(r["name"], f"({r['site']})" if r["site"] else ""), [
+            ("Value", shown), ("Method", r["method"]), ("Section", r["section"]), ("Printed range", r["ref_text"]), ("Flag", r["flag"]),
+            ("Kind", measurements.KIND_LABELS.get(r["kind"], r["kind"])),
+        ], detail=shown, **at)
+
+
 def _imaging(conn, profile: str, find: _Finder) -> None:
     for r in _rows(conn, "imaging_studies", profile):
         extra = r["incidental"] if r["incidental"] not in ("0", "1") else None  # some records hold only yes or no
@@ -405,6 +416,7 @@ def run(state, root: Path | None, profile: str, pats: list[re.Pattern], today: s
                 ("Medications named in documents", lambda: _mentions(conn, profile, find)),
                 ("Conditions", lambda: _conditions(conn, profile, find)),
                 ("Allergies", lambda: _allergies(conn, profile, find)),
+                ("Measurements", lambda: _measurements(conn, profile, find)),
                 ("Imaging", lambda: _imaging(conn, profile, find)),
                 ("Follow-ups", lambda: _follow_ups(conn, root, profile, find)),
             ):

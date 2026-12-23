@@ -3,7 +3,7 @@
 A verified document is `verified/<profile>/<doc_id>.json`: the document's own
 fields at the top level, and one list per record table (`lab_results`,
 `conditions`, `allergies`, `imaging_studies`, `notes`, `follow_ups`,
-`med_mentions`). Each
+`med_mentions`, `measurements`). Each
 item holds that table's columns, less the ones the loader fills in itself
 (`id`, `doc_id`, `profile_id`; for `med_mentions`, which loads into
 `record_med_mentions`, also the document's `doc_date`). An unknown key is an error, so a typo in an
@@ -11,14 +11,17 @@ extractor or an importer can't drop a field silently. Errors name only the
 doc_id, the table and the key, never a value.
 
 Row ids follow the order of documents (by doc_id) and of items within each
-document, so the same files always give the same ids (PLAN §4.4).
+document, so the same files always give the same ids (PLAN §4.4). `measurements`
+rows of a document agents may not see (`measurements.withheld`) are numbered
+after every other document's, so the ids an agent reads have no gap that would
+say one exists; `rebuild` loads them last (`load_withheld`).
 """
 
 from __future__ import annotations
 
 import sqlite3
 
-from diagnoser import versioning
+from diagnoser import measurements, versioning
 from diagnoser.errors import UserError
 from diagnoser.pages import DIGITAL, LINE_KINDS, SCAN, SCAN_TEXT, TABULAR, TEXT
 from diagnoser.regimen import CONTEXTS
@@ -41,6 +44,10 @@ RECORD_COLUMNS: dict[str, tuple[str, ...]] = {
     "notes": ("page", "line", "line_end", "section", "text"),
     "follow_ups": ("page", "line", "line_end", "text", "due_by", "status", "closed_by_doc", "reason"),
     "med_mentions": ("page", "line", "line_end", "name_raw", "rxcui", "dose_raw", "sig_raw", "context"),
+    "measurements": (
+        "page", "line", "line_end", "kind", "name", "section", "site", "method", "measured_at", "comparator",
+        "value_raw", "value_num", "value_text", "unit_raw", "ref_low", "ref_high", "ref_text", "flag",
+    ),
 }
 # A JSON list whose table has another name; its table is created with the regimen tables (regimen.py).
 TABLE_NAMES = {"med_mentions": "record_med_mentions"}
@@ -137,18 +144,44 @@ CREATE TABLE follow_ups (
     closed_by_doc TEXT,
     reason TEXT
 );
+-- Measured values that aren't lab results (measurements.py): body scans, bone density, gut microbiome, sizes on an
+-- image. `withheld` marks the rows of a document whose measurements stay out of every agent's view.
+CREATE TABLE measurements (
+    id INTEGER PRIMARY KEY,
+    doc_id TEXT NOT NULL REFERENCES documents(doc_id),
+    withheld INTEGER NOT NULL CHECK (withheld IN (0, 1)),
+    page INTEGER,
+    line INTEGER CHECK (line >= 1),
+    line_end INTEGER CHECK (line_end IS NULL OR (line IS NOT NULL AND line_end >= line)),
+    kind TEXT NOT NULL CHECK (kind IN ('body_composition', 'bone_density', 'microbiome', 'imaging', 'other')),
+    name TEXT NOT NULL,
+    section TEXT,
+    site TEXT,
+    method TEXT,
+    measured_at TEXT,
+    comparator TEXT,
+    value_raw TEXT,
+    value_num REAL,
+    value_text TEXT,
+    unit_raw TEXT,
+    ref_low REAL,
+    ref_high REAL,
+    ref_text TEXT,
+    flag TEXT
+);
 """
 
-_DEFAULTS = {"follow_ups": {"status": "open"}}
+_DEFAULTS = {"follow_ups": {"status": "open"}, "measurements": {"kind": "other"}}
 QUALITY = ("good", "poor")
 _ENUMS = {
     "allergies": {"basis": ("test", "clinician", "self")},
     "follow_ups": {"status": ("open", "closed", "dismissed")},
     "med_mentions": {"context": CONTEXTS},
+    "measurements": {"kind": measurements.KINDS},
 }
 _REQUIRED = {
     "lab_results": "analyte_raw", "conditions": "label", "allergies": "substance", "notes": "text", "follow_ups": "text",
-    "med_mentions": "name_raw",
+    "med_mentions": "name_raw", "measurements": "name",
 }
 
 
@@ -220,11 +253,18 @@ def _check_place(doc_id: str, kind, lines, at: str, item: dict) -> None:
         raise UserError(f"verified document {doc_id}: {at} cites a line past the document's {lines}")
 
 
-def load_records(conn: sqlite3.Connection, doc_id: str, profile_id: int | None, v: dict) -> dict[str, int]:
-    """Insert one checked verified document's records. Returns the row count per table."""
+def load_records(conn: sqlite3.Connection, doc_id: str, profile_id: int | None, v: dict, withheld: bool = False) -> dict[str, int]:
+    """Insert one checked verified document's records. Returns the row count per table.
+
+    Measurements `withheld` from agents are counted but left for `load_withheld`, so their ids come last."""
     counts = {}
     for table, cols in RECORD_COLUMNS.items():
         items = v.get(table, [])
+        if table == "measurements":
+            counts[table] = len(items)
+            if not withheld:
+                _insert_measurements(conn, doc_id, items, 0)
+            continue
         lead = ("doc_id", "profile_id") if table in PROFILE_TABLES else ("doc_id",)
         lead_values = [doc_id, profile_id][: len(lead)]
         if table in TABLE_NAMES:
@@ -237,6 +277,19 @@ def load_records(conn: sqlite3.Connection, doc_id: str, profile_id: int | None, 
             conn.execute(sql, row)
         counts[table] = len(items)
     return counts
+
+
+def load_withheld(conn: sqlite3.Connection, doc_id: str, v: dict) -> None:
+    """Insert a document's measurements that agents may not see; `rebuild` calls it after every `load_records`."""
+    _insert_measurements(conn, doc_id, v.get("measurements", []), 1)
+
+
+def _insert_measurements(conn: sqlite3.Connection, doc_id: str, items: list[dict], withheld: int) -> None:
+    cols = RECORD_COLUMNS["measurements"]
+    sql = f"INSERT INTO measurements (doc_id, withheld, {', '.join(cols)}) VALUES (?, ?, {', '.join('?' * len(cols))})"
+    for item in items:
+        item = _DEFAULTS["measurements"] | {k: x for k, x in item.items() if x is not None}
+        conn.execute(sql, [doc_id, withheld, *(_cell(item.get(c)) for c in cols)])
 
 
 def _cell(value):
