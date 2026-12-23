@@ -524,8 +524,7 @@ DRAFTS: tuple[Draft, ...] = (
             Choice("action", "What should it tell you to do?", (
                 Option("prescriber", "Contact the prescriber right away",
                        "The label's patient advice (section 17) says to contact the healthcare provider, and also to stop and rest, which this leaves "
-                       "out. Its Medication Guide says medical help right away. This project's plan says “today”, which is slower than the label, "
-                       "so that wording isn't offered.", (_CIPRO,), "Contact the prescriber right away.",
+                       "out. Its Medication Guide says medical help right away.", (_CIPRO,), "Contact the prescriber right away.",
                        ours="Naming the prescriber together with “right away” joins two parts of the label."),
                 Option("help", "Get medical help right away, without a word on stopping",
                        "The label's urgency. It leaves out that the label also says to stop.", (_CIPRO,),

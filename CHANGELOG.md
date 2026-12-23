@@ -4,6 +4,7 @@ All notable changes to Diagnoser are listed here, in the style of [Keep a Change
 
 ## [Unreleased]
 
+- The brief's lab section is now headed "Abnormal labs": it lists flagged and out-of-range results, and never checked for drift.
 - Home's loose ends now list a missing backup, or one over 30 days old, with a link to Setup's backup section.
 - The brief shows a planned course's last day under its start date.
 - Medications can now record why, or that you stopped early, for an item whose planned dates have ended.
