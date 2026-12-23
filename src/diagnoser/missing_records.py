@@ -52,6 +52,12 @@ NOTE_VERSION = "text-note-"
 
 # ---- vocabulary ---------------------------------------------------------------------------------------------------
 
+_GUT = r"(?:gut|stool|fa?ecal|intestinal|gastrointestinal|gi)"
+_MICROBIOME = (  # a test is named, or the stool it was done on: "the gut microbiome" alone is only talked about
+    rf"(?i:(?:{_GUT}[ -]|(?<!vaginal )(?<!oral )(?<!skin )(?<!scalp )(?<!nasal )(?<!urinary )(?<!salivary )(?<!saliva )(?<!seminal ))"
+    r"micro(?:biome|biota) (?:dna )?(?:tests?|testing|analys[ei]s|reports?|sequencing|profil(?:es?|ing)|panels?|screens?|screening)"
+    r"|(?:stool|fa?ecal)[ -]microbiome(?! (?:transplant\w*|transfer|therap\w+)))"
+)
 # key -> (label, pattern). The two-letter codes count only in capitals, as in `followups.CAPITALS_ONLY`.
 STUDIES: dict[str, tuple[str, str]] = {
     "pet": ("PET scan", r"PET(?:[ /-]?CT)?\b|(?i:pet[ /-]ct|pet scans?)"),
@@ -75,6 +81,7 @@ STUDIES: dict[str, tuple[str, str]] = {
     "endoscopy": ("endoscopy", r"(?i:endoscop(?:y|ies)|egd|gastroscopy)"),
     "biopsy": ("biopsy", r"(?i:biops(?:y|ies))"),
     "semen_analysis": ("semen analysis", r"(?i:(?:semen|sperm|seminal fluid) analys[ei]s|spermiograms?|seminograms?)"),
+    "microbiome": ("gut microbiome report", _MICROBIOME),
 }
 _STUDY = re.compile("|".join(rf"(?P<{k}>(?<![^\W_])(?:{p})(?![^\W_]))" for k, (_label, p) in STUDIES.items()))
 # A modality column holds a code alone more often than words.
@@ -486,6 +493,7 @@ def _same_region(a: frozenset[str], a_side: str, b: frozenset[str], b_side: str)
 LATE_REPORT = timedelta(days=14)  # a report is often dated some days after the study it reports
 NOT_A_VISIT = ("lab_", "imaging_", "body_scan", "microbiome_")  # document types that report a test, never a visit
 SEMEN_REPORT = ("semen_analysis", frozenset(), "")
+MICROBIOME_REPORT = ("microbiome", frozenset(), "")
 LETTERS = ("visit_note", "clinic_note", "letter", "referral", "personal_note")
 
 
@@ -502,6 +510,7 @@ class Doc:
     likely: list[tuple[str, frozenset[str], str]] = field(default_factory=list)  # the same, that its rows suggest but don't say
     titles: list[tuple[str, frozenset[str], str]] = field(default_factory=list)  # the same, from its first lines
     labs: list[tuple[str | None, str, str | None, str]] = field(default_factory=list)  # (code, name, specimen, day)
+    sampled: str = ""  # the latest sample day of its gut microbiome values: sequencing can take weeks, so the report is dated later
 
     def ref(self) -> dict:
         return {"doc_id": self.doc_id, "doc_type": self.doc_type, "doc_date": self.doc_date}
@@ -540,7 +549,16 @@ def _load(conn: sqlite3.Connection, profile: str) -> dict[str, Doc]:
         regions = regions or frozenset(w for w in words if w.isalpha() and w not in _SIDES and w not in _NOT_A_REGION)
         d.studies += [(k, regions, side) for k in sorted(kinds)]
         d.texts += [("", r[c], _place(r)) for c in ("impression", "incidental") if isinstance(r[c], str) and r[c].strip()]
-    for doc_id, kind, name, site, method in _measured(conn, own, profile):
+    for d in docs.values():
+        if d.doc_type == "microbiome_report":
+            d.studies.append(MICROBIOME_REPORT)
+    for doc_id, kind, name, site, method, day in _measured(conn, own, profile):
+        if kind == "microbiome":
+            d = docs[doc_id]
+            d.sampled = max(d.sampled, (day or "")[:10])
+            if MICROBIOME_REPORT not in d.studies:
+                d.studies.append(MICROBIOME_REPORT)
+            continue
         if body_scans.study(kind, name, method) != "DXA":
             continue
         d = docs[doc_id]
@@ -566,7 +584,7 @@ def _load(conn: sqlite3.Connection, profile: str) -> dict[str, Doc]:
 def _measured(conn: sqlite3.Connection, own: str, profile: str) -> list:
     """The measurements that may be a study of their own; none in a cache from before the table."""
     try:
-        return conn.execute(f"SELECT m.doc_id, m.kind, m.name, m.site, m.method FROM measurements m {own} ORDER BY m.doc_id, m.id", (profile,)).fetchall()
+        return conn.execute(f"SELECT m.doc_id, m.kind, m.name, m.site, m.method, m.measured_at FROM measurements m {own} ORDER BY m.doc_id, m.id", (profile,)).fetchall()
     except sqlite3.OperationalError:
         return []
 
@@ -808,6 +826,8 @@ class _Finder:
                         continue
                     if said.when is not None and said.when.start is not None:
                         dated = _in_span(said.when, d.doc_date)
+                        if not dated and k == "microbiome" and d.sampled:
+                            dated = _in_span(said.when, d.sampled)
                     elif itself:  # "the prior MRI" isn't this one
                         dated = False
                     else:  # no date to go by: any earlier one may be the one meant
@@ -902,6 +922,9 @@ class _Finder:
             return
         if any(x["score"] for x in f.get("suggested") or []):
             return
+        only = {k for s in sentences for k, _a, _b, _c in s.studies} == {"microbiome"} and not self.lab_names.search(f["text"]) and not panels.named(f["text"], self.accepted)
+        if only and any(MICROBIOME_REPORT in self.docs[d["doc_id"]].studies for d in self.later(doc.doc_id)):
+            return  # the scanner matches lab results and imaging, not a microbiome report
         maybe = [{k: x[k] for k in ("doc_id", "doc_type", "doc_date")} for x in f.get("suggested") or []]
         if not studied:  # it asks for a visit or a call, which the scanner can't match: the next letters and notes may answer it
             maybe = [d for d in self.later(doc.doc_id) if not (d["doc_type"] or "").startswith(NOT_A_VISIT)][:followups.MAX_SUGGESTIONS]

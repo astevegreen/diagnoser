@@ -830,22 +830,67 @@ _DEMO_SCANS = [
 ]
 
 
-def write_demo_scans(fx: Fixture) -> list[str]:
-    """Write synthetic body scan reports as verified documents: two DXA scans and a Bod Pod test."""
+def _write_measured(fx: Fixture, doc_id: str, doc_type: str, day: str, measurements: list[dict], **more) -> None:
     folder = fx.data_root / "verified" / "pa"
     folder.mkdir(parents=True, exist_ok=True)
+    doc = {
+        "doc_id": doc_id, "source_kind": "digital", "doc_type": doc_type, "doc_date": day, "pages": 1,
+        "revision": 1, "machine": "desktop", "verified_at": f"{day}T12:00:00Z", **more,
+        "measurements": [{k: v for k, v in m.items() if v not in (None, "")} for m in measurements],
+    }
+    (folder / f"{doc_id}.json").write_text(json.dumps(doc, indent=2) + "\n", encoding="utf-8")
+
+
+def write_demo_scans(fx: Fixture) -> list[str]:
+    """Write synthetic body scan reports as verified documents: two DXA scans and a Bod Pod test."""
     for doc_id, day, method, rows in _DEMO_SCANS:
-        doc = {
-            "doc_id": doc_id, "source_kind": "digital", "doc_type": "body_scan", "doc_date": day, "pages": 1,
-            "revision": 1, "machine": "desktop", "verified_at": f"{day}T12:00:00Z",
-            "measurements": [
-                {k: v for k, v in {"page": 1, "kind": kind, "name": name, "site": site, "value_raw": value, "value_num": float(value),
-                                   "unit_raw": unit, "measured_at": own[0] if own else day, "method": method}.items() if v not in (None, "")}
-                for kind, name, site, value, unit, *own in rows
-            ],
-        }
-        (folder / f"{doc_id}.json").write_text(json.dumps(doc, indent=2) + "\n", encoding="utf-8")
+        _write_measured(fx, doc_id, "body_scan", day, [
+            {"page": 1, "kind": kind, "name": name, "site": site, "value_raw": value, "value_num": float(value),
+             "unit_raw": unit, "measured_at": own[0] if own else day, "method": method}
+            for kind, name, site, value, unit, *own in rows])
     return [d for d, *_ in _DEMO_SCANS]
+
+
+# Two gut microbiome reports of one lab, whose second prints the new phylum names, and one of another lab with another
+# method. Every number is invented. (doc_id, day, lab, method, {heading: rows of (name, value, unit[, range[, flag]])}).
+_DEMO_16S, _DEMO_SHOTGUN = ("Synthetic Gut Lab", "16S rRNA gene sequencing (V4)"), ("Fixture Metagenomics", "Shotgun metagenomic sequencing")
+_DEMO_GENERA = [
+    ("Bacteroides", "21.4", "18.9"), ("Faecalibacterium", "9.8", "11.2"), ("Blautia", "6.1", "5.4"), ("Roseburia", "4.4", "5.0"), ("Prevotella", "0.31", "0.42"),
+    ("Bifidobacterium", "3.2", "4.1"), ("Akkermansia", "<0.01", "0.86"), ("Ruminococcus", "3.7", "3.5"), ("[Ruminococcus]", "1.1", "0.9"), ("Alistipes", "2.6", "2.2"),
+    ("Parabacteroides", "1.9", "1.7"), ("Coprococcus", "1.4", "1.8"), ("Dorea", "1.2", "1.0"), ("Lachnospira", "0.95", "1.3"), ("Oscillospira", "1.6", "1.5"),
+    ("Streptococcus", "0.44", "0.38"), ("Lactobacillus", "not detected", "0.05"), ("Veillonella", "0.12", "0.09"), ("Sutterella", "0.7", "0.8"), ("Escherichia/Shigella", "0.21", "0.17"),
+]
+_DEMO_MICROBIOME = [
+    ("d00000000000000a", "2023-06-12", *_DEMO_16S, {
+        "Diversity": [("Shannon Index", "3.12", None, "2.80 - 4.20"), ("Simpson Index", "0.91", None), ("Observed Species", "187", None, "150 - 320")],
+        "Phylum": [("Firmicutes", "52.3", "%"), ("Bacteroidetes", "31.0", "%"), ("Actinobacteria", "4.8", "%"), ("Proteobacteria", "3.9", "%"), ("Verrucomicrobia", "<0.01", "%")],
+        "Genus": [(name, first, "%") for name, first, _ in _DEMO_GENERA],
+        "Balance scores": [("Firmicutes/Bacteroidetes Ratio", "1.69", None, "0.60 - 2.50")]}),
+    ("d00000000000000b", "2024-02-05", *_DEMO_SHOTGUN, {
+        "Alpha diversity": [("Shannon Index", "4.46", None), ("Species Richness", "268", None)],
+        "Species": [("Faecalibacterium prausnitzii", "7.31", "%"), ("Akkermansia muciniphila", "1.02", "%"), ("Bacteroides uniformis", "5.88", "%")]}),
+    ("d00000000000000c", "2024-06-17", *_DEMO_16S, {
+        "Diversity": [("Shannon Index", "3.35", None, "2.80 - 4.20"), ("Simpson Index", "0.93", None), ("Observed Species", "204", None, "150 - 320")],
+        "Phylum": [("Bacillota", "50.1", "%"), ("Bacteroidota", "28.4", "%"), ("Actinomycetota", "5.6", "%"), ("Pseudomonadota", "3.3", "%"), ("Verrucomicrobiota", "0.86", "%")],
+        "Genus": [(name, second, "%") for name, _, second in _DEMO_GENERA],
+        "Balance scores": [("Bacillota/Bacteroidota Ratio", "1.76", None, "0.60 - 2.50")]}),
+]
+
+
+def write_demo_microbiome(fx: Fixture) -> list[str]:
+    """Write three synthetic gut microbiome reports as verified documents; the last also holds two ordinary stool tests."""
+    from diagnoser.checks import measured_fields
+
+    for doc_id, day, lab, method, groups in _DEMO_MICROBIOME:
+        tests = [("Calprotectin", "22", "ug/g", "<50"), ("Stool pH", "6.7", None, "6.0-7.2")] if doc_id.endswith("c") else []
+        _write_measured(fx, doc_id, "microbiome_report", day, [
+            {"page": 1, "kind": "microbiome", "name": name, "section": heading, "unit_raw": unit, "measured_at": day, "method": method}
+            | measured_fields(value, more[0] if more else None)
+            for heading, rows in groups.items() for name, value, unit, *more in rows
+        ], facility=lab, lab_results=[
+            {"page": 1, "analyte_raw": name, "value_raw": value, "value_num": float(value), "ref_text": ref, "collected_at": day, "specimen": "Stool"}
+            | ({"unit_raw": unit} if unit else {}) for name, value, unit, ref in tests])
+    return [d for d, *_ in _DEMO_MICROBIOME]
 
 
 DEMO_NOTE = "Clinic letter with results.md"
@@ -893,7 +938,7 @@ def write_demo_brief(fx: Fixture, profile: str, day: str) -> Path:
 
 def demo_fixtures(base: Path) -> Fixture:
     """The fixtures as `serve --fixtures` shows them: inventoried, the exports dropped into inbox/,
-    two documents staged for the review screen, a verified local note to read results from, earlier lab reports and body scans for the trends,
+    two documents staged for the review screen, a verified local note to read results from, earlier lab reports, body scans and gut microbiome reports for the trends,
     an issue with check-ins and Garmin weeks (fixtures_tracking.py), a rendered brief, a PubMed search and a recorded
     differential on that issue (fixtures_differential.py), and the cache built."""
     import shutil
@@ -905,6 +950,7 @@ def demo_fixtures(base: Path) -> Fixture:
     stage_review_demo(fx)
     write_demo_history(fx)
     write_demo_scans(fx)
+    write_demo_microbiome(fx)
     write_demo_brief(fx, "pa", "2024-07-01")
     from diagnoser.fixtures_tracking import write_demo_tracking
     from diagnoser.rebuild import run_rebuild

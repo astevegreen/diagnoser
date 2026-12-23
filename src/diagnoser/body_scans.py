@@ -18,6 +18,7 @@ from collections import Counter
 from dataclasses import dataclass, field
 
 from diagnoser.checks import _MINUS
+from diagnoser.measured_chart import Line, Point, draw
 
 _LB = 0.45359237
 _MASS_KG = {"kg": 1.0, "g": 0.001, "lb": _LB}
@@ -165,23 +166,6 @@ def is_bone_density(kind: str | None, name: str | None) -> bool:
 
 
 @dataclass
-class Point:
-    day: str
-    value: float  # in the metric's unit
-    comparator: str | None
-    printed: str  # the value and unit as the report prints them
-    name: str
-    method: str | None
-    low: float | None
-    high: float | None
-    doc_id: str
-    source_kind: str | None
-    unit: str = ""  # the printed unit, as `_unit` folds it
-    slack: float = 0.0  # half the last printed digit, in the metric's unit
-    also_in: list[str] = field(default_factory=list)  # other documents printing this same reading
-
-
-@dataclass
 class Chart:
     """One measure at one site: a series per method, never joined to another."""
 
@@ -294,8 +278,6 @@ def body_scans(conn: sqlite3.Connection, profile: str) -> dict:
 
 CHART_PATTERN = r"[a-z][a-z-]{0,30}-[0-9a-f]{8}"
 NO_METHOD = "method not printed"
-_COLOURS = ("#636efa", "#1b9e77", "#d9822b", "#b0538f", "#7d8fa8", "#a6761d")  # 3:1 on the light and the dark canvas
-_SYMBOLS = {"<": "triangle-down", "<=": "triangle-down", ">": "triangle-up", ">=": "triangle-up"}
 
 
 def shown(p: Point, metric: Metric) -> str:
@@ -307,36 +289,5 @@ def shown(p: Point, metric: Metric) -> str:
 def figure(chart: Chart):
     """The chart's Plotly figure: a line per method, and for readings whose report printed no method, points with no
     line, since nothing says they belong together. Dashed lines are the ranges the reports printed."""
-    import plotly.graph_objects as go
-
-    from diagnoser.trends import plain
-
-    fig = go.Figure()
-    unit = plain(chart.metric.unit)
-    for n, (method, points) in enumerate(chart.series):
-        colour, label = _COLOURS[n % len(_COLOURS)], plain(method or NO_METHOD)
-        days = [p.day for p in points]
-        for word, bounds in (("low", [p.low for p in points]), ("high", [p.high for p in points])):
-            if any(b is not None for b in bounds):
-                fig.add_trace(go.Scatter(
-                    x=days, y=bounds, name=f"printed range, {word} · {label}", mode="lines+markers", connectgaps=False, hoverinfo="skip",
-                    line={"dash": "dash", "width": 1, "shape": "hv", "color": colour},
-                    marker={"symbol": "line-ew", "size": 12, "line": {"width": 1.5, "color": colour}},
-                ))
-        text = []
-        for p in points:
-            also = f"<br>also printed in {', '.join(p.also_in)}" if p.also_in else ""
-            text.append(f"{plain(shown(p, chart.metric))} · {label if method is None else plain(p.method or NO_METHOD)}"
-                        f"<br>printed as {plain(p.name)} {plain(p.printed)} · {p.doc_id}{also}")
-        fig.add_trace(go.Scatter(
-            x=days, y=[p.value for p in points], name=label, mode="lines+markers" if method else "markers", text=text,
-            marker={"size": 9, "color": colour, "symbol": [_SYMBOLS.get(p.comparator or "", "circle") + ("" if method else "-open") for p in points]},
-            line={"color": colour}, hovertemplate="%{x}<br>%{text}<extra></extra>", showlegend=True,
-        ))
-    title = plain(chart.title) + (f" ({unit})" if unit else "")
-    fig.update_layout(
-        title=title, xaxis_title="scan day", yaxis_title=unit or plain(chart.metric.label),
-        template="plotly_white", hovermode="closest", margin={"l": 60, "r": 20, "t": 60, "b": 50},
-        legend={"orientation": "h", "y": -0.2}, paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)",
-    )
-    return fig
+    return draw([Line(method or NO_METHOD, points, bool(method)) for method, points in chart.series], title=chart.title,
+                unit=chart.metric.unit, axis=chart.metric.label, day_title="scan day", shown=lambda p: shown(p, chart.metric))

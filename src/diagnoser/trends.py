@@ -448,6 +448,11 @@ def view_header(profile: str, loinc: str, view: str, *, stale: bool = False) -> 
             f'<span class="view-label">Range</span><span class="view-seg">{links}</span></nav>{banner}</header>')
 
 
+def notes_header(notes: list[str]) -> str:
+    """Plain sentences above a chart, about what it leaves out; "" when there are none."""
+    return f'<header class="view-head">{"".join(f"<p>{escape(n)}</p>" for n in notes)}</header>' if notes else ""
+
+
 # The view head's colours: the page's tokens (static/app.css), as CSS variables in the light set and the dark one.
 _HEAD_LIGHT = {"ink": "#1b1f24", "ink-2": "#565c64", "surface": "#fcfbf8", "surface-2": "#efece6", "surface-3": "#e6e2da",
                "line": "rgb(27 31 36 / 0.09)", "accent": "#2f5379", "warn-fg": "#7a4b07", "warn-bg": "#f7ecd6",
@@ -464,7 +469,7 @@ def header_css(theme: str = "") -> str:
 
     return themed(tokens(_HEAD_LIGHT), tokens(_HEAD_DARK), theme) + (
         "body { display: flex; flex-direction: column; } body > div { flex: 1 1 0; min-height: 0; } "
-        ".view-head { flex: none; padding: 12px 16px 0; font-size: 13px; line-height: 18px; color: var(--ink-2); } "
+        ".view-head { flex: none; padding: 12px 16px 0; font-size: 13px; line-height: 18px; color: var(--ink-2); } .view-head p { margin: 0 0 4px; } "
         ".view-switch { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; } "
         ".view-label { font-size: 12px; font-weight: 500; } "
         ".view-seg { display: inline-flex; padding: 2px; gap: 2px; border-radius: 8px; background: var(--surface-2); "
@@ -482,7 +487,7 @@ def header_css(theme: str = "") -> str:
 
 def page_html(fig, title: str, *, theme: str = "", panels: int = 2, header_html: str = "") -> str:
     """The figure as a standalone page: the library from this page's own route, and the page's colours for the
-    Appearance pick by CSS alone (`chart_css`). `header_html`, markup with no script (`view_header`), goes above the
+    Appearance pick by CSS alone (`chart_css`). `header_html`, markup with no script (`view_header`, `notes_header`), goes above the
     chart with its CSS (`header_css`); with none, the page is as it was before the header existed."""
     page = fig.to_html(full_html=True, include_plotlyjs=False, include_mathjax=False,
                        config={"displaylogo": False, "responsive": True}, div_id="chart")

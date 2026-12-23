@@ -56,6 +56,7 @@ All calculations run in repeatable Python scripts (`analyses/`), never in LLM me
 * **Lab-Interference & Nutrient-Depletion Auditor:** Screens active meds and supplements for assay interference (e.g., biotin skewing thyroid/troponin panels) and medication-induced micronutrient depletions.
 * **Imaging & Radiation Registry (`imaging_studies`):** Logs modalities, body regions, contrast agents, radiologist impressions, incidental findings, and estimated effective ionizing radiation doses.
 * **Body Scans (`measurements`):** Keeps the printed values of DXA, bone density and Bod Pod reports, and charts each measure per site and per method, never joining two methods.
+* **Gut Microbiome Reports (`measurements`):** Lists each report's printed values under its own headings, and charts a value over time only within one lab and method.
 * **Preventive Screening Ledger:** Audits age-, sex-, and family-history-adjusted screening and vaccination cadences against local clinical guidelines.
 
 ### 7. Evidence-Grounded Synthesis & Doctor-Ready Outputs

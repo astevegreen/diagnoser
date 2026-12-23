@@ -532,5 +532,7 @@ The owner asked for body scans, then gut microbiome reports and imaging sizes, o
 
 - [ ] **Try one real DXA and one Bod Pod report** (owner). The layouts are assumed from public samples, and the checks against the page were only run on synthetic ones. Look at which rows Review marks wrongly, and at what Trends lists as not charted: a printed name missing from `body_scans.METRICS` is one line to add.
 - [ ] **Fill in body scans verified before this** (owner). They hold no measurements. Correct, then Add a measurement, is free; reading one again is a paid call.
-- [ ] **Gut microbiome reports: a page of their own** (next task). Their rows are stored, checked, searchable and shown to agents, but not charted.
+- [x] **Gut microbiome reports: a page of their own.** Done 23 Dec 2026 (`feat/microbiome-reports`, `microbiome.py`): `/trends/microbiome`, linked from Trends.
+  - [ ] **Try one real microbiome report** (owner). The layouts are assumed, and only synthetic ones were read. Look at whether the lab's name is the document's facility: charts join only within one facility, and the prompt doesn't say to put the lab there rather than the clinic that ordered the test.
+  - [ ] **Follow-up suggestions don't know a microbiome report** (small, technical). "Repeat the stool microbiome test" gets no suggested document; `followups.suggest` counts what it finds as results or imaging studies, so it needs a word of its own. "Mentioned, not found here" already takes a held report as the answer.
 - [ ] **Weight from a scale or a watch beside a scan's** (technical). Trends charts only the weight a report prints; `biometrics_daily` stays on its own page.
