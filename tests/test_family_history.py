@@ -52,7 +52,7 @@ def test_an_age_is_kept_and_a_date_or_a_year_is_not(text, kept):
 
 @pytest.mark.parametrize("text, kept", [
     ("Breast cancer 1998", "Breast cancer [date]"), ("born 03/04/1950, diagnosed 1998", "[date], diagnosed [date]"), ("since March 4, 1950", "since [date]"),
-    ("4 March 1950", "[date]"), ("found 6/2015", "found [date]"), ("DOB 1950-02-03", "[date]"), ("in '98", "in [date]"), ("19500203", "[date]"), ("b.03.04.1950", "b.[date]"),
+    ("4 March 1950", "[date]"), ("found 6/2015", "found [date]"), ("DOB 1950-02-03", "[date]"), ("in '98", "in [date]"), ("19500203", "[date]"), ("02031950", "[date]"), ("b.03.04.1950", "b.[date]"),
     ("died 98", "died [date]"), ("1998'99", "[date][date]"), ("in 10 relatives", "in 10 relatives"), ("Type 2 diabetes", "Type 2 diabetes"),
     ("BRCA 1/2, stage 3, grade 2-3", "BRCA 1/2, stage 3, grade 2-3"), ("HLA-B2705", "HLA-B2705"), ("Marfan 2, decreased 10", "Marfan 2, decreased 10"), (None, None),
 ])
@@ -63,7 +63,7 @@ def test_dates_and_years_are_masked_in_the_illness_and_the_detail(text, kept):
 @pytest.mark.parametrize("text, illness", [
     ("No family history of colon cancer", "colon cancer"), ("Family history negative for colon cancer", "colon cancer"), ("Colon cancer: none", "Colon cancer"),
     ("Colon cancer - denied", "Colon cancer"), ("Colon cancer: No", "Colon cancer"), ("Family history of cancer? No", "Family history of cancer"),
-    ("Cancer not present", "Cancer"), ("Without diabetes", "diabetes"), ("Never had asthma", "asthma"), ("Free of cancer", "cancer"), ("Absence of diabetes", "diabetes"), ("Unaffected by diabetes", "diabetes"),
+    ("Cancer not present", "Cancer"), ("Without diabetes", "diabetes"), ("Never had asthma", "asthma"), ("No family history of diabetes mellitus (situation)", "diabetes mellitus"), ("Free of cancer", "cancer"), ("Absence of diabetes", "diabetes"), ("Unaffected by diabetes", "diabetes"),
     ("Diabetes: false", "Diabetes"), ("Cancer excluded", "Cancer"), ("Colon cancer: negative", "Colon cancer"), ("No cancer or diabetes", "cancer or diabetes"), ("Denies any known stroke", "stroke"),
 ])
 def test_a_denied_illness_is_never_one_they_have(text, illness):
@@ -75,7 +75,9 @@ def test_a_denied_illness_is_never_one_they_have(text, illness):
                                   "Breast cancer, BRCA negative", "Breast cancer, genetic testing negative", "Lupus, ANA negative", "Breast cancer - BRCA negative",
                                   "Breast cancer: BRCA: negative", "No diabetes; mother had breast cancer", "No diabetes, has asthma", "No cancer except melanoma",
                                   "No cancer and mother diabetic", "Not controlled diabetes", "Never treated hypertension", "Not insulin dependent diabetes",
-                                  "No recurrence of breast cancer", "No other cancer", "Non-diabetic", "Cancer-free"])
+                                  "No recurrence of breast cancer", "No other cancer", "Non-diabetic", "Cancer-free", "Cancer free", "Lack of diabetes", "Diabetes: 0", "Diabetes: N/A", "Nobody has cancer",
+                                  "Healthy", "Alive and well", "Deceased", "Not diabetic", "Breast cancer BRCA: negative", "No insulin type 2 diabetes",
+                                  "No heart disease apart from hypertension"])
 def test_a_text_that_names_no_illness_or_leaves_it_unclear_gives_none(text):
     assert family.illness(text) is None
 

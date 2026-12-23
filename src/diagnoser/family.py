@@ -92,6 +92,7 @@ _DATES = re.compile(
     rf"|\b{_MONTH}\s+\d{{1,2}}(?:st|nd|rd|th)?\b(?:,?\s*(?:(?:1[89]|20)\d\d|['\u2019]?\d\d)\b)?"
     rf"|\b\d{{1,2}}(?:st|nd|rd|th)?[\s-]+(?:of\s+)?{_MONTH}(?![a-z])(?:[\s,-]*(?:(?:1[89]|20)\d\d|['\u2019]?\d\d)\b)?"
     r"|\b(?:born|dob|d\.o\.b\.?|birth\s?date|date\s+of\s+birth)\W{0,3}(?:(?:on|in)\s+)?['\u2019]?\d[\d/.-]*"
+    r"|(?<!\d)(?:0[1-9]|[12]\d|3[01])(?:0[1-9]|[12]\d|3[01])(?:19|20)\d\d(?!\d)"
     r"|(?:(?<=\bin )|(?<=\bdied )|(?<=\bsince ))\d\d(?=\s*(?:[,.;)]|$))"  # a year cut short; an age has a field of its own
     r"|(?<!\d)(?:1[89]|20)\d\d(?!\d)|(?<!\w)['\u2019]\d\d(?!\d)", re.IGNORECASE)
 
@@ -107,7 +108,7 @@ def undated(text: str | None) -> str | None:
 _NO_DENIAL = re.compile(r"\b(?:triple|her-?2(?:/neu)?|er|pr|rh|rh-?d|receptors?|hormone|gram|lymph|node|margins?)[\s-]*neg(?:ative)?\b"
                         r"|\bnot\s+(?:otherwise|elsewhere)\s+\w+|\bnot\s+stated\s+as\s+\w+", re.IGNORECASE)
 _DENIAL = re.compile(r"\b(?:no|not|none|nil|never|negative|neg|denies|denied|deny|neither|nor|absent|absence|unaffected|false|excluded|unlikely|ruled\s+out|"
-                     r"free\s+(?:of|from)|clear\s+of|non-?(?:diabetic|smoker|hypertensive|asthmatic|carrier|drinker))\b|-free\b|n['\u2019]t\b|^\W*without\b", re.IGNORECASE)
+                     r"free\s+(?:of|from)|clear\s+of|lack\s+of|nobody|zero|n/a|non-?(?:diabetic|smoker|hypertensive|asthmatic|carrier|drinker))\b|[-\s]free\b|[:=]\s*0\s*$|n['\u2019]t\b|^\W*without\b", re.IGNORECASE)
 _HISTORY = r"(?:family\s+)?(?:medical\s+|health\s+)?(?:history|hx)"
 # The two ways a denial is told from its illness: before all of it, or after all of it. "Not" and "never" may qualify the
 # illness ("not controlled diabetes") and a trailing "negative" may be a test's ("BRCA negative"), so each needs more.
@@ -119,16 +120,18 @@ _TRAILS = re.compile(r"(?:\s*[-\u2010-\u2015:;,(?=]+\s*(?:no|n|none|nil|never|fa
                      r"|\W+(?:is\s+|was\s+)?(?:denied|absent|excluded|not\s+(?:present|found|reported)|ruled\s+out))\W*$", re.IGNORECASE)
 # What makes the rest more than one plain illness: a second clause, an exception, or a "no" about its care or its spread.
 _MORE = re.compile(r"[,;:.!?()]|\s[-\u2010-\u2015]|\b(?:but|except|excluding|besides|although|though|however|only|has|had|have|having|with|other|others|than|further|additional|"
-                   r"longer|more|for|treat\w*|controlled|dependent|recur\w*|metasta\w*|complicat\w*|spread)\b", re.IGNORECASE)
+                   r"longer|more|for|apart|brca\w*|ana|rf|her-?2|genes?|genetic|mutations?|test\w*|biops\w+|insulin|medicat\w+|treat\w*|controlled|dependent|recur\w*|metasta\w*|complicat\w*|spread)\b", re.IGNORECASE)
 _UNKNOWN = r"(?:unknown|not\s+known|unsure|uncertain|not\s+asked|unavailable|not\s+available|not\s+on\s+file|unremarkable|non-?contributory)"
 _UNTOLD = re.compile(rf"^(?:{_HISTORY}\W+(?:is\s+|was\s+)?)?{_UNKNOWN}\b|[-:;,(?\s]\s*(?:is\s+|was\s+)?{_UNKNOWN}\W*$", re.IGNORECASE)
-_NO_ILLNESS = re.compile(rf"\W*(?:(?:known|significant|medical|health|chronic)\s+)*(?:{_HISTORY}|problems?|conditions?|illness(?:es)?|diseases?|issues?|concerns?)?\W*$", re.IGNORECASE)
+_NO_ILLNESS = re.compile(rf"\W*(?:(?:known|significant|medical|health|chronic)\s+)*(?:{_HISTORY}|problems?|conditions?|illness(?:es)?|diseases?|issues?|concerns?|(?:alive|living)(?:\s+and\s+(?:well|healthy))?|"
+                         r"(?:alive\s+|well\s+)?(?:and\s+)?(?:healthy|well)|deceased|dead)?\W*$", re.IGNORECASE)
 
 
 def illness(text: str) -> tuple[str, str] | None:
     """(the illness, whether the relative has it) of a text that holds both, as an import gives them. None when it names no
     illness, says nothing is known, or has a "no" whose reach can't be told: a guess would give somebody an illness, or
     take one away. So a denial counts only when all the rest is one plain illness."""
+    text = re.sub(r"\s*\((?:situation|disorder|finding|disease)\)\s*$", "", text, flags=re.IGNORECASE)  # SNOMED CT's kind of term
     if _UNTOLD.search(text) or _NO_ILLNESS.match(text):
         return None
     plain = _NO_DENIAL.sub(lambda m: "x" * len(m.group()), text)  # the same length, so places in it are places in `text`
