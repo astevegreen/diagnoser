@@ -977,6 +977,17 @@ def identities_hash(entry: dict[str, Any]) -> str:
     return hashlib.sha256(canon.encode("utf-8")).hexdigest()[:16]
 
 
+def keep_typed(forms: list[dict[str, Any]], profile: str, form: dict[str, str]) -> None:
+    """Put a refused save's typed fields on that profile's form, where they differ from the saved list."""
+    for person in forms:
+        if person["token"] == profile:
+            person["typed"] = {
+                f: form[f]
+                for f in scrub.FIELDS
+                if f in form and _clean_lines(form[f]) != _clean_lines(person["entries"][f])
+            }
+
+
 def save_identities(root: Path, profile: str, form: dict[str, str]) -> None:
     """Update one profile's 5 scrub.FIELDS in private/identities.json atomically.
 
@@ -997,7 +1008,8 @@ def save_identities(root: Path, profile: str, form: dict[str, str]) -> None:
     if form.get("list_hash") != identities_hash(existing):
         raise UserError(
             "The privacy list changed since you opened this page (for example by \"Mask this everywhere\", "
-            "or on your other computer). Nothing was saved. Reload this page and make your change again."
+            "or on your other computer). Nothing was saved. The boxes below show the list as it is now, with "
+            "what you typed under them: copy your change across and save again."
         )
     updated: dict[str, Any] = {k: v for k, v in existing.items() if k not in scrub.FIELDS}
     for f in scrub.FIELDS:

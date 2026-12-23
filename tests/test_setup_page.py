@@ -302,7 +302,7 @@ def test_stale_setup_tab_cannot_drop_a_name_masked_from_review(fx, fake_keyring)
 
     r = client.post("/setup/identities", data={"profile": "pa", "names": "Synth One", "list_hash": stale}, headers=POST)
     assert r.status_code == 422
-    assert "Reload this page" in r.text
+    assert "Nothing was saved" in r.text
     assert term in _identity_areas(r.text, "pa")["names"].splitlines()  # the saved list, as it is now
     assert id_path.read_bytes() == before
     assert term in scrub.load_identities(id_path)["profiles"]["pa"]["names"]
@@ -549,3 +549,22 @@ def test_privacy_list_form_shows_the_saved_entries(fx, fake_keyring):
     assert saved["names"]
     for field in scrub.FIELDS:
         assert areas[field].splitlines() == saved.get(field, [])
+
+
+def test_refused_privacy_list_save_keeps_the_typed_text_beside_the_saved_list(fx, fake_keyring):
+    state, client = _make_client(fx, mode="real")
+    id_path = fx.data_root / "private" / "identities.json"
+    before = id_path.read_bytes()
+    saved = scrub.load_identities(id_path)["profiles"]["pa"]["names"]
+    typed = "Synth Typed Name\nSecond </textarea> line"
+
+    r = client.post("/setup/identities", data={"profile": "pa", "names": typed, "list_hash": "0"}, headers=POST)
+
+    assert r.status_code == 422 and id_path.read_bytes() == before
+    assert _identity_areas(r.text, "pa")["names"].splitlines() == saved
+    box = re.search(r'<textarea id="typed-pa-names"([^>]*)>(.*?)</textarea>', r.text, re.S)
+    assert box and html.unescape(box[2]).splitlines() == typed.splitlines()
+    assert "readonly" in box[1] and "name=" not in box[1] and 'spellcheck="false"' in box[1]
+    assert 'id="typed-pb-names"' not in r.text  # only the form that was sent
+    assert 'id="typed-pa-emails"' not in r.text  # a field sent empty with nothing saved has nothing to show
+    assert "Synth Typed Name" not in client.get("/setup").text  # kept in that answer only
