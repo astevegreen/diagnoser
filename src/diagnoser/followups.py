@@ -29,6 +29,7 @@ from functools import lru_cache
 from pathlib import Path
 
 from diagnoser import body_scans, events, panels, rowkey
+from diagnoser.dates import surely_after
 from diagnoser.errors import UserError
 from diagnoser.layout import DOC_ID
 from diagnoser.scrub import Scrubber
@@ -184,6 +185,19 @@ def _names_modality(text: str | None, words: str, modality: str | None) -> bool:
     return any(c.islower() for c in text) and re.search(rf"(?<![^\W_]){code.upper()}(?![^\W_])", text) is not None
 
 
+# A word that names an act on its own, so "repeat colonoscopy" finds "Colonoscopy with polypectomy".
+_ACT = re.compile(r"\b((?!anatom|microscop|fluoroscop)\w+(?:scop|tom|plast|centes)(?:y|ies|is|es)|biops(?:y|ies))\b")
+
+
+def _acts(words: str) -> set[str]:
+    return {re.sub(r"(?:ies|y|es|is)$", "", w) for w in _ACT.findall(words)}
+
+
+def _procedures_named(words: str, name: str | None) -> set[str]:
+    """What the follow-up (`words`) names of a procedure: the acts both name, or its whole printed name."""
+    return (_acts(words) & _acts(_words(name))) or ({_words(name)} if _named(words, name, MIN_TEST_NAME) else set())
+
+
 def _day(value: str | None) -> date | None:
     """A date, or a month or year read as its first day; None for anything else."""
     v = (value or "").strip()[:10]
@@ -195,8 +209,9 @@ def _day(value: str | None) -> date | None:
         return None
 
 
-def _profile_records(conn: sqlite3.Connection, profile: str) -> tuple[list[tuple], list[tuple]]:
-    """The profile's lab results (doc_id, loinc, printed name, specimen) and imaging studies (doc_id, modality, region).
+def _profile_records(conn: sqlite3.Connection, profile: str) -> tuple[list[tuple], list[tuple], list[tuple]]:
+    """The profile's lab results (doc_id, loinc, printed name, specimen), imaging studies (doc_id, modality, region) and
+    procedures that were done (doc_id, name, date done as printed).
 
     A document holding a DXA's or a Bod Pod's values counts as one study of it."""
     labs = conn.execute(
@@ -228,11 +243,21 @@ def _profile_records(conn: sqlite3.Connection, profile: str) -> tuple[list[tuple
     for doc, modality in dict.fromkeys((r[0], body_scans.study(*tuple(r)[1:])) for r in measured):
         if modality and (doc, _words(modality).strip()) not in held:
             studies.append((doc, modality, None))
-    return [tuple(r) for r in labs], studies
+    try:  # only what was done: a planned, refused or cancelled one answers nothing
+        done = conn.execute(
+            """
+            SELECT r.doc_id, r.name, r.done_at FROM procedures r JOIN documents d USING (doc_id) JOIN profiles p USING (profile_id)
+            WHERE p.token = ? AND r.status = 'done' ORDER BY r.doc_id, r.id
+            """,
+            (profile,),
+        ).fetchall()
+    except sqlite3.OperationalError:  # a cache from before the table
+        done = []
+    return [tuple(r) for r in labs], studies, [tuple(r) for r in done]
 
 
 def suggest(conn: sqlite3.Connection, profile: str, doc_id: str, text: str, due_by: str | None = None,
-            records: tuple[list[tuple], list[tuple]] | None = None, accepted: list[dict] | None = None) -> list[dict]:
+            records: tuple[list[tuple], list[tuple], list[tuple]] | None = None, accepted: list[dict] | None = None) -> list[dict]:
     """The later documents that may answer a follow-up, best first, at most `MAX_SUGGESTIONS`.
 
     Candidates are `later_documents`: the same profile's documents dated after the
@@ -250,14 +275,17 @@ def suggest(conn: sqlite3.Connection, profile: str, doc_id: str, text: str, due_
     - **an imaging study:** one whose modality or region the follow-up names, a DXA or a Bod Pod test read from a
       report's measurements included. "US" and "MR"
       count as a modality only in capitals (`CAPITALS_ONLY`).
+    - **a procedure:** one recorded as done, on a date surely after the follow-up's own document, that the follow-up
+      names (`_procedures_named`). A planned or cancelled one never matches, nor one whose printed date could be earlier:
+      a letter's surgical history lists what was done before the follow-up was written too.
 
     The score is the number of distinct things matched: each LOINC code, each
     uncoded test name, each test of a named panel (once, whatever codes it came under), and for each imaging study one for its modality and one for
-    its region. Ranking: higher score first; then, with a due date, the document
+    its region, and each procedure named. Ranking: higher score first; then, with a due date, the document
     nearest it in days either side; without one, the earliest; then date and doc_id.
 
     Each suggestion is pure data: doc_id, date, type, the matched codes (`loinc`),
-    the counts of matched results (`labs`) and studies (`imaging`), how much of each named
+    the counts of matched results (`labs`), studies (`imaging`) and procedures (`procedures`), how much of each named
     panel it holds (`panels`, from `panels.count`), those counts in words (`holds`), the `score`, and
     `days_from_due` (negative when before the due date; None without one).
 
@@ -268,7 +296,7 @@ def suggest(conn: sqlite3.Connection, profile: str, doc_id: str, text: str, due_
     later = later_documents(conn, profile, doc_id)
     if not later:
         return []
-    labs, imaging = records if records is not None else _profile_records(conn, profile)
+    labs, imaging, done = records if records is not None else _profile_records(conn, profile)
     words = _words(text)
     codes = set(_LOINC_IN_TEXT.findall(text or ""))
     codes |= {code for _doc, code, name, _specimen in labs if code and _named(words, name, MIN_TEST_NAME)}
@@ -279,6 +307,11 @@ def suggest(conn: sqlite3.Connection, profile: str, doc_id: str, text: str, due_
         labs_in[doc].append((code, name, specimen))
     for doc, modality, region in imaging:
         imaging_in[doc].append((modality, region))
+    own = conn.execute("SELECT doc_date FROM documents WHERE doc_id = ?", (doc_id,)).fetchone()
+    procedures_in = defaultdict(list)
+    for doc, name, when in done:
+        if surely_after(when, own[0] if own else None) and (hits := _procedures_named(words, name)):
+            procedures_in[doc].append(hits)
     out, unread = [], []
     for d in later:
         things, matched, lab_rows, alone, studies, score = set(), set(), 0, 0, 0, 0
@@ -299,7 +332,8 @@ def suggest(conn: sqlite3.Connection, profile: str, doc_id: str, text: str, due_
             if hits:
                 studies += 1
                 score += hits
-        score += len(things)
+        procedures = procedures_in[d["doc_id"]]
+        score += len(things) + len(set().union(*procedures))
         counts = [c for c in (panels.count(p, labs_in[d["doc_id"]]) for p in asked) if c["held"] or c["conditional"] or c["not_coded"]]
         if not score and not counts:
             continue
@@ -308,8 +342,9 @@ def suggest(conn: sqlite3.Connection, profile: str, doc_id: str, text: str, due_
         holds = [f"{alone} result{'s' if alone != 1 else ''}"] if alone else []
         holds += [panels.count_text(c) for c in counts]
         holds += [f"{studies} imaging stud{'ies' if studies != 1 else 'y'}"] if studies else []
+        holds += [f"{len(procedures)} procedure{'s' if len(procedures) != 1 else ''}"] if procedures else []
         (out if score else unread).append(d | {
-            "loinc": sorted(matched), "labs": lab_rows, "imaging": studies, "panels": counts, "holds": ", ".join(holds), "score": score,
+            "loinc": sorted(matched), "labs": lab_rows, "imaging": studies, "procedures": len(procedures), "panels": counts, "holds": ", ".join(holds), "score": score,
             "days_from_due": days})
     out = out or unread
     out.sort(key=lambda s: (-s["score"], abs(s["days_from_due"]) if s["days_from_due"] is not None else float("inf"),

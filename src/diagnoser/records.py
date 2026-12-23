@@ -3,7 +3,7 @@
 A verified document is `verified/<profile>/<doc_id>.json`: the document's own
 fields at the top level, and one list per record table (`lab_results`,
 `conditions`, `allergies`, `imaging_studies`, `notes`, `follow_ups`,
-`med_mentions`, `measurements`). Each
+`med_mentions`, `measurements`, `immunizations`, `procedures`). Each
 item holds that table's columns, less the ones the loader fills in itself
 (`id`, `doc_id`, `profile_id`; for `med_mentions`, which loads into
 `record_med_mentions`, also the document's `doc_date`). An unknown key is an error, so a typo in an
@@ -47,12 +47,27 @@ RECORD_COLUMNS: dict[str, tuple[str, ...]] = {
     "measurements": (
         "page", "line", "line_end", "kind", "name", "section", "site", "method", "measured_at", "comparator",
         "value_raw", "value_num", "value_text", "unit_raw", "ref_low", "ref_high", "ref_text", "flag",
+        "setting", "position",
+    ),
+    "immunizations": (
+        "page", "line", "line_end", "vaccine", "cvx", "given_at", "dose", "manufacturer", "site", "given_where", "status",
+    ),
+    "procedures": (
+        "page", "line", "line_end", "name", "code", "code_system", "done_at", "site", "side", "findings", "outcome", "status",
+        "specimen", "diagnosis", "grade", "margin",
     ),
 }
 # A JSON list whose table has another name; its table is created with the regimen tables (regimen.py).
 TABLE_NAMES = {"med_mentions": "record_med_mentions"}
 # Tables keyed to a profile as well as a document (a condition or an allergy outlives the document).
 PROFILE_TABLES = ("conditions", "allergies")
+# A vaccination or a procedure always says whether it happened, and only one that did carries a date. Their dates keep the
+# precision printed: YYYY-MM-DD, YYYY-MM or YYYY.
+GIVEN, DONE = "given", "done"
+IMMUNIZATION_STATUSES = (GIVEN, "not_given")
+PROCEDURE_STATUSES = (DONE, "planned", "not_done")
+# table -> (its date, the one status that may carry it)
+HAPPENED = {"immunizations": ("given_at", GIVEN), "procedures": ("done_at", DONE)}
 
 # The document fields a verified JSON may carry beside the record lists.
 DOCUMENT_KEYS = (
@@ -145,7 +160,7 @@ CREATE TABLE follow_ups (
     reason TEXT
 );
 -- Measured values that aren't lab results (measurements.py): body scans, bone density, gut microbiome, sizes on an
--- image. `withheld` marks the rows of a document whose measurements stay out of every agent's view.
+-- image, vital signs. `withheld` marks the rows of a document whose measurements stay out of every agent's view.
 CREATE TABLE measurements (
     id INTEGER PRIMARY KEY,
     doc_id TEXT NOT NULL REFERENCES documents(doc_id),
@@ -153,7 +168,7 @@ CREATE TABLE measurements (
     page INTEGER,
     line INTEGER CHECK (line >= 1),
     line_end INTEGER CHECK (line_end IS NULL OR (line IS NOT NULL AND line_end >= line)),
-    kind TEXT NOT NULL CHECK (kind IN ('body_composition', 'bone_density', 'microbiome', 'imaging', 'other')),
+    kind TEXT NOT NULL CHECK (kind IN ('body_composition', 'bone_density', 'microbiome', 'imaging', 'vital_sign', 'other')),
     name TEXT NOT NULL,
     section TEXT,
     site TEXT,
@@ -167,7 +182,46 @@ CREATE TABLE measurements (
     ref_low REAL,
     ref_high REAL,
     ref_text TEXT,
-    flag TEXT
+    flag TEXT,
+    setting TEXT CHECK (setting IN ('clinic', 'home')),
+    position TEXT
+);
+CREATE TABLE immunizations (
+    id INTEGER PRIMARY KEY,
+    doc_id TEXT NOT NULL REFERENCES documents(doc_id),
+    page INTEGER,
+    line INTEGER CHECK (line >= 1),
+    line_end INTEGER CHECK (line_end IS NULL OR (line IS NOT NULL AND line_end >= line)),
+    vaccine TEXT NOT NULL,
+    cvx TEXT,
+    given_at TEXT,
+    dose TEXT,
+    manufacturer TEXT,
+    site TEXT,
+    given_where TEXT,
+    status TEXT NOT NULL CHECK (status IN ('given', 'not_given')),
+    CHECK (given_at IS NULL OR status = 'given')
+);
+CREATE TABLE procedures (
+    id INTEGER PRIMARY KEY,
+    doc_id TEXT NOT NULL REFERENCES documents(doc_id),
+    page INTEGER,
+    line INTEGER CHECK (line >= 1),
+    line_end INTEGER CHECK (line_end IS NULL OR (line IS NOT NULL AND line_end >= line)),
+    name TEXT NOT NULL,
+    code TEXT,
+    code_system TEXT,
+    done_at TEXT,
+    site TEXT,
+    side TEXT,
+    findings TEXT,
+    outcome TEXT,
+    status TEXT NOT NULL CHECK (status IN ('done', 'planned', 'not_done')),
+    specimen TEXT,
+    diagnosis TEXT,
+    grade TEXT,
+    margin TEXT,
+    CHECK (done_at IS NULL OR status = 'done')
 );
 """
 
@@ -177,11 +231,13 @@ _ENUMS = {
     "allergies": {"basis": ("test", "clinician", "self")},
     "follow_ups": {"status": ("open", "closed", "dismissed")},
     "med_mentions": {"context": CONTEXTS},
-    "measurements": {"kind": measurements.KINDS},
+    "measurements": {"kind": measurements.KINDS, "setting": measurements.SETTINGS},
+    "immunizations": {"status": IMMUNIZATION_STATUSES},
+    "procedures": {"status": PROCEDURE_STATUSES},
 }
 _REQUIRED = {
     "lab_results": "analyte_raw", "conditions": "label", "allergies": "substance", "notes": "text", "follow_ups": "text",
-    "med_mentions": "name_raw", "measurements": "name",
+    "med_mentions": "name_raw", "measurements": "name", "immunizations": "vaccine", "procedures": "name",
 }
 
 
@@ -227,6 +283,12 @@ def check_document(doc_id: str, v: dict, known: dict | None = None) -> None:
             need = _REQUIRED.get(table)
             if need and item.get(need) in (None, ""):
                 raise UserError(f"verified document {doc_id}: {table} item {n} has no `{need}`")
+            if table in HAPPENED:
+                day, happened = HAPPENED[table]
+                if item.get("status") in (None, ""):
+                    raise UserError(f"verified document {doc_id}: {table} item {n} has no `status`")
+                if item["status"] != happened and item.get(day) not in (None, ""):
+                    raise UserError(f"verified document {doc_id}: {table} item {n} has a `{day}` but its status isn't `{happened}`")
             _check_place(doc_id, kind, lines, f"{table} item {n}", item)
 
 

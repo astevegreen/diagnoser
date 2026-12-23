@@ -55,6 +55,7 @@ SPOUSE_EMAIL = "averlyn.samplewood@example.com"
 PASSPORT = "ZXQ900417"
 CLINIC = "Clínica Ñandú"  # stored on disk in NFD
 OWNER_FOLDER = "Quillon Testperson Records"
+CLINICIAN = "Dr. Thornwick Fakemore"  # who gave a dose or did a procedure: never kept
 SPOUSE_FOLDER = "Averlyn Shared Labs"
 HOUSEHOLD_FOLDER = "Testperson Samplewood household"
 SPOUSE_FIRST = "Averlyn"  # Genome sample folders are named with first names
@@ -352,6 +353,48 @@ def fhir_bundle() -> dict:
             "code": {"text": "penicillin"},
             "patient": {"reference": "Patient/pat-1"},
             "reaction": [{"manifestation": [{"text": "hives"}]}],
+        },
+        {
+            "resourceType": "Observation",
+            "id": "obs-bp",
+            "status": "final",
+            "category": [{"coding": [{"system": "http://terminology.hl7.org/CodeSystem/observation-category", "code": "vital-signs"}]}],
+            "code": {"coding": [{"system": "http://loinc.org", "code": "85354-9"}], "text": "Blood pressure"},
+            "subject": {"reference": "Patient/pat-1"},
+            "effectiveDateTime": "2025-03-14T08:00:00Z",
+            "bodySite": {"text": "Left arm"},
+            "component": [
+                {"code": {"text": "Systolic blood pressure"}, "valueQuantity": {"value": 118, "unit": "mm[Hg]"}},
+                {"code": {"text": "Diastolic blood pressure"}, "valueQuantity": {"value": 76, "unit": "mm[Hg]"}},
+            ],
+        },
+        {
+            "resourceType": "Immunization",
+            "id": "imm-1",
+            "status": "completed",
+            "vaccineCode": {"coding": [{"system": "http://hl7.org/fhir/sid/cvx", "code": "115"}], "text": "Tdap"},
+            "patient": {"reference": "Patient/pat-1"},
+            "occurrenceDateTime": "2019",
+            "lotNumber": "FAKE-LOT-1",
+            "performer": [{"actor": {"display": CLINICIAN}}],
+            "protocolApplied": [{"doseNumberPositiveInt": 1}],
+        },
+        {
+            "resourceType": "Immunization",
+            "id": "imm-2",
+            "status": "not-done",
+            "vaccineCode": {"text": "Influenza"},
+            "patient": {"reference": "Patient/pat-1"},
+            "occurrenceDateTime": "2024-10-01",
+        },
+        {
+            "resourceType": "Procedure",
+            "id": "proc-1",
+            "status": "completed",
+            "code": {"coding": [{"system": "http://www.ama-assn.org/go/cpt", "code": "45378"}], "text": "Colonoscopy"},
+            "subject": {"reference": "Patient/pat-1"},
+            "performedDateTime": "2022-05",
+            "performer": [{"actor": {"display": CLINICIAN}}],
         },
     ]
     return {"resourceType": "Bundle", "type": "collection", "entry": [{"fullUrl": f"urn:uuid:{r['id']}", "resource": r} for r in resources]}
@@ -893,6 +936,31 @@ def write_demo_microbiome(fx: Fixture) -> list[str]:
     return [d for d, *_ in _DEMO_MICROBIOME]
 
 
+def write_demo_visit(fx: Fixture) -> list[str]:
+    """Write a synthetic visit note with vital signs, home readings, vaccinations and procedures, one of each not done."""
+    day, doc_id = "2024-05-20", "d00000000000000d"
+
+    def pressure(high: str, low: str, **more) -> list[dict]:
+        return [{"page": 1, "kind": "vital_sign", "name": f"Blood pressure, {half}", "value_raw": v, "value_num": float(v), "unit_raw": "mmHg"} | more
+                for half, v in (("systolic", high), ("diastolic", low))]
+
+    _write_measured(fx, doc_id, "visit_note", day, [
+        *pressure("124", "79", measured_at=day, setting="clinic", site="Left arm", position="seated"),
+        *pressure("118", "74", measured_at=day, setting="home", method="Synthetic arm cuff"),
+        {"page": 1, "kind": "vital_sign", "name": "Pulse", "value_raw": "64", "value_num": 64.0, "unit_raw": "bpm", "measured_at": day, "setting": "clinic"},
+    ], immunizations=[
+        {"page": 1, "vaccine": "Tdap", "status": "given", "given_at": "2019"},
+        {"page": 1, "vaccine": "Influenza", "status": "given", "given_at": "2023-10-11", "manufacturer": "Synthetic Biologics", "site": "Left deltoid"},
+        {"page": 1, "vaccine": "Hepatitis B", "status": "not_given"},
+    ], procedures=[
+        {"page": 1, "name": "Appendectomy", "status": "done", "done_at": "2004"},
+        {"page": 1, "name": "Skin biopsy", "status": "done", "done_at": "2024-02-08", "site": "back", "specimen": "Skin, back, punch biopsy",
+         "diagnosis": "Benign zindle naevus.", "margin": "Clear"},
+        {"page": 1, "name": "Colonoscopy", "status": "planned"},
+    ], follow_ups=[{"page": 1, "text": "Colonoscopy next year.", "due_by": "2025-05-20"}])
+    return [doc_id]
+
+
 DEMO_NOTE = "Clinic letter with results.md"
 _DEMO_NOTE_TEXT = """# Synthetic Clinic, results letter
 
@@ -951,6 +1019,7 @@ def demo_fixtures(base: Path) -> Fixture:
     write_demo_history(fx)
     write_demo_scans(fx)
     write_demo_microbiome(fx)
+    write_demo_visit(fx)
     write_demo_brief(fx, "pa", "2024-07-01")
     from diagnoser.fixtures_tracking import write_demo_tracking
     from diagnoser.rebuild import run_rebuild

@@ -538,16 +538,25 @@ def chart_csp(html: str) -> str:
 
 
 def timeline(conn: sqlite3.Connection, profile: str) -> list[dict]:
-    """Each document with a date, newest first: its type, source, status and how many results, measurements and follow-ups it holds."""
-    held = conn.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'measurements'").fetchone()  # not in an older cache
-    measured = "(SELECT COUNT(*) FROM measurements m WHERE m.doc_id = d.doc_id)" if held else "0"
+    """Each document with a date, newest first: its type, source, status and how many results, measurements, vaccinations given,
+    procedures done and follow-ups it holds; `not_done` counts the vaccinations and procedures it names that didn't happen."""
+    from diagnoser.records import HAPPENED
+
+    held = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}  # an older cache lacks some
+
+    def count(table: str, where: str = "1") -> str:
+        return f"(SELECT COUNT(*) FROM {table} x WHERE x.doc_id = d.doc_id AND {where})" if table in held else "0"
+
+    happened = {t: count(t, f"x.status = '{status}'") for t, (_when, status) in HAPPENED.items()}
+    not_done = " + ".join(count(t, f"x.status != '{status}'") for t, (_when, status) in HAPPENED.items())
     rows = conn.execute(
         f"""
         SELECT d.doc_id, d.doc_date, d.doc_type, d.source_kind, d.status,
                COALESCE(d.extractor_version LIKE 'text-note-%', 0) AS local_note,
                (SELECT COUNT(*) FROM lab_results r WHERE r.doc_id = d.doc_id AND r.duplicate_of IS NULL) AS labs,
                (SELECT COUNT(*) FROM lab_results r WHERE r.doc_id = d.doc_id AND r.duplicate_of IS NOT NULL) AS dups,
-               {measured} AS measured,
+               {count("measurements")} AS measured, {happened["immunizations"]} AS vaccinations, {happened["procedures"]} AS procedures,
+               {not_done} AS not_done,
                (SELECT COUNT(*) FROM follow_ups f WHERE f.doc_id = d.doc_id) AS follow_ups
         FROM documents d JOIN profiles p USING (profile_id)
         WHERE p.token = ? AND d.doc_date IS NOT NULL AND d.doc_date != ''

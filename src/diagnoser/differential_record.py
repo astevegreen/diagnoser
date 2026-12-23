@@ -74,10 +74,10 @@ RXCUI = re.compile(r"[1-9][0-9]{0,8}", re.ASCII)
 FUZZY = 0.8  # difflib's ratio from which two labels may name the same thing
 _MEDS = {"regimen_items", "regimen_periods", "openfda_labels", "signals"}
 KIND_TABLES = {
-    "lab": {"lab_results", "measurements", "allergies", "documents"},  # a gut microbiome row is cited as a lab
-    "symptom": {"issues", "issue_checkins", "issue_answers", "conditions", "documents"},
-    "imaging": {"imaging_studies", "measurements", "documents"},
-    "regimen": _MEDS | {"allergies", "documents"},
+    "lab": {"lab_results", "measurements", "procedures", "allergies", "documents"},  # a gut microbiome row or a pathology result is cited as a lab
+    "symptom": {"issues", "issue_checkins", "issue_answers", "conditions", "measurements", "procedures", "documents"},
+    "imaging": {"imaging_studies", "measurements", "procedures", "documents"},
+    "regimen": _MEDS | {"allergies", "immunizations", "documents"},
     "pgx": {"pgx_phenotypes", "pgx_drug_links", "genome_pharmcat_crosscheck", "documents"},
     "genome": {"pgx_phenotypes", *genome_reports.TABLES, "documents"},
     "wearable": {"garmin_weekly", "biometrics_daily"},
@@ -246,8 +246,11 @@ def evidence_date(table: str | None, row: dict | None) -> str | None:
     if table == "regimen_periods":
         return regimen.bounds(row.get("start_date"), row["start_precision"])[0]
     checkin = issues.day_of(row) or None
+    # An undated home reading was taken some day before the document. A vaccination or a procedure is dated only by its own
+    # date, which one that didn't happen never has: the document's says nothing of when, nor that it did.
+    measured = row.get("measured_at") or (None if row.get("setting") == "home" else row.get("doc_date"))
     raw = {"lab_results": row.get("collected_at"), "imaging_studies": row.get("doc_date"),
-           "measurements": row.get("measured_at") or row.get("doc_date"), "documents": row.get("doc_date"),
+           "measurements": measured, "immunizations": row.get("given_at"), "procedures": row.get("done_at"), "documents": row.get("doc_date"),
            "issue_checkins": checkin, "issue_answers": row.get("answered_at")}.get(table)
     shape = issues.onset_shape(str(raw)[:10]) if raw else None
     return regimen.bounds(str(raw)[:10], shape)[0] if shape else None

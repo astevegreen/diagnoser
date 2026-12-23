@@ -16,6 +16,17 @@ imported twice adds nothing. What it reads:
   R4, or a value not shaped as R4 says) is not read: the observation is
   counted apart, in the summary, as one "with a value we don't read", so the
   drop shows;
+- an `Observation` in the category `vital-signs`: `measurements` rows of kind
+  `vital_sign` instead, read the same way, with the body site and the method or
+  device it names. A blood pressure given as one text ("128/82") is split as a
+  read document's is. Where it was taken isn't said, so `setting` stays empty;
+- `Immunization`, only one that is `completed`: an `immunizations` row (the
+  vaccine, its CVX code, the date, dose number, manufacturer, body site and
+  place). Not the lot number, nor who gave it;
+- `Procedure`: a `procedures` row, `done` when `completed` and `planned` when
+  in `preparation` (its name, code, date, body site, outcome and
+  complications). Not who did it, nor its notes. Any other status, such as in
+  progress or stopped, doesn't say it was done: skipped and counted;
 - `Condition`: a `conditions` row (free-text label, optional ICD-10);
 - `AllergyIntolerance`: an `allergies` row, `basis=clinician`;
 - `MedicationStatement` and `MedicationRequest`: a `med_mentions` row (name,
@@ -36,7 +47,9 @@ resources (`DiagnosticReport` adds nothing the observations lack, a
 `Medication` is read only through a statement's own text) are counted as
 skipped. So is a resource its own status says never held: an observation
 `entered-in-error`, `cancelled` or only `registered`, and a condition or
-allergy whose verification is `entered-in-error` or `refuted`.
+allergy whose verification is `entered-in-error` or `refuted`, and a
+vaccination or procedure that is `entered-in-error` or `not-done`. The date of
+a vaccination or a procedure keeps the precision given: a year stays a year.
 
 After a successful import the original file moves to
 `imports/<profile>/fhir/<date>-<hash8>/`, so `inbox/` holds only what is left
@@ -57,14 +70,24 @@ from datetime import date, datetime, tzinfo
 from pathlib import Path
 
 from diagnoser.inventory import doc_id_for
+from diagnoser.dates import date_precision, is_ahead
 from diagnoser.layout import is_form_choices, is_junk
+from diagnoser.measurements import VITAL, split_pressure
 from diagnoser.paths import atomic_write_text, nfc
 from diagnoser.scrub import Scrubber, load_identities
 
-EXTRACTOR_VERSION = "fhir-import-2"  # 2: integer, ratio, range, boolean, date and component values
+# 2: integer, ratio, range, boolean, date and component values; 3: vital signs, vaccinations and procedures
+EXTRACTOR_VERSION = "fhir-import-3"
 LOINC = "http://loinc.org"
 ICD10 = ("http://hl7.org/fhir/sid/icd-10-cm", "http://hl7.org/fhir/sid/icd-10")
 RXNORM = "http://www.nlm.nih.gov/research/umls/rxnorm"
+CVX = "http://hl7.org/fhir/sid/cvx"
+# The code systems a procedure is coded in, and what the row calls each, the first found winning.
+PROCEDURE_SYSTEMS = {
+    "http://www.ama-assn.org/go/cpt": "CPT", "http://snomed.info/sct": "SNOMED CT",
+    "http://www.cms.gov/Medicare/Coding/ICD10": "ICD-10-PCS", "http://hl7.org/fhir/sid/icd-10-pcs": "ICD-10-PCS",
+    "https://www.cms.gov/Medicare/Coding/HCPCSReleaseCodeSets": "HCPCS", "http://www.ada.org/cdt": "CDT", LOINC: "LOINC",
+}
 
 
 @dataclass
@@ -74,7 +97,8 @@ class ImportReport:
     unmatched: int = 0
     not_fhir: int = 0
     refused: int = 0
-    rows: dict[str, int] = field(default_factory=lambda: {"lab_results": 0, "conditions": 0, "allergies": 0, "med_mentions": 0})
+    rows: dict[str, int] = field(default_factory=lambda: dict.fromkeys(
+        ("lab_results", "conditions", "allergies", "med_mentions", "measurements", "immunizations", "procedures"), 0))
     skipped_resources: int = 0
     unread_values: int = 0  # observations with a value (or a component's value) of a kind not read
     problems: list[str] = field(default_factory=list)  # inbox-relative names, for the log only
@@ -274,6 +298,77 @@ def lab_result(obs: dict, scrub: Scrubber) -> dict | None:
     return rows[0] if rows else None
 
 
+def _is_vital_sign(obs: dict) -> bool:
+    groups = obs.get("category") or []
+    codings = [c for g in (groups if isinstance(groups, list) else [groups]) if isinstance(g, dict) for c in g.get("coding") or []]
+    return any(isinstance(c, dict) and c.get("code") == "vital-signs" for c in codings)
+
+
+def vital_signs(obs: dict, scrub: Scrubber) -> tuple[list[dict], bool]:
+    """A vital-signs Observation as `measurements` items, read as `lab_results` reads one."""
+    rows, unread = lab_results(obs, scrub)
+    site, method, device = (v if isinstance(v := obs.get(k), dict) else {} for k in ("bodySite", "method", "device"))  # else left out
+    around = {"kind": VITAL, "site": scrub(_label(site)), "method": scrub(_label(method) or device.get("display"))}
+    out = []
+    for r in rows:
+        kept = {k: v for k, v in r.items() if k not in ("analyte_raw", "loinc", "collected_at", "specimen")}
+        item = around | {"name": r["analyte_raw"], "measured_at": r.get("collected_at")} | kept
+        out += split_pressure({k: v for k, v in item.items() if v is not None})
+    return out, unread
+
+
+def _event_date(value, tz: tzinfo | None) -> str | None:
+    """The day, month or year something happened, as precisely as it is given; None for a date ahead or one not read."""
+    got = str(local_time(value, tz) or "")[:10]
+    return got if date_precision(got) and not is_ahead(got) else None
+
+
+def immunization(res: dict, scrub: Scrubber, tz: tzinfo | None = None) -> dict | None:
+    """A dose that was given; None for one refused, not done or entered by mistake, or without a name."""
+    if res.get("status") != "completed" or res.get("notGiven") or res.get("wasNotGiven"):  # the last two from before R4
+        return None
+    name = scrub(_label(res.get("vaccineCode")))
+    if not name:
+        return None
+    dose = next((p for p in res.get("protocolApplied") or [] if isinstance(p, dict)), {})
+    number = dose.get("doseNumberPositiveInt") or dose.get("doseNumberString")
+    item = {
+        "vaccine": name,
+        "cvx": _coding(res.get("vaccineCode"), CVX),
+        "given_at": _event_date(res.get("occurrenceDateTime") or res.get("occurrenceString") or res.get("date"), tz),
+        "dose": scrub(str(number)) if number else None,
+        "manufacturer": scrub((res.get("manufacturer") or {}).get("display")),
+        "site": scrub(_label(res.get("site"))),
+        "given_where": scrub((res.get("location") or {}).get("display")),
+        "status": "given",
+    }
+    return {k: v for k, v in item.items() if v is not None}
+
+
+_PROCEDURE_STATUS = {"completed": "done", "preparation": "planned"}
+
+
+def procedure(res: dict, scrub: Scrubber, tz: tzinfo | None = None) -> dict | None:
+    """A procedure that was done or is ahead; None for any other status, or without a name."""
+    status = _PROCEDURE_STATUS.get(res.get("status"))
+    name = scrub(_label(res.get("code")))
+    if status is None or not name or res.get("notPerformed") or res.get("notDone"):  # the last two from before R4
+        return None
+    code, system = next(((c["code"], PROCEDURE_SYSTEMS[c["system"]]) for c in res["code"].get("coding", [])
+                         if c.get("code") and c.get("system") in PROCEDURE_SYSTEMS), (None, None))
+    period = res.get("performedPeriod") or {}
+    ended = [scrub(_label(c)) for c in [res.get("outcome"), *(res.get("complication") or [])]]
+    item = {
+        "name": name, "code": code, "code_system": system,
+        "done_at": _event_date(res.get("performedDateTime") or period.get("start") or period.get("end") or res.get("performedString"), tz)
+        if status == "done" else None,
+        "site": "; ".join(s for b in res.get("bodySite") or [] if (s := scrub(_label(b)))) or None,
+        "outcome": "; ".join(e for e in ended if e) or None,
+        "status": status,
+    }
+    return {k: v for k, v in item.items() if v is not None}
+
+
 def condition(res: dict, scrub: Scrubber) -> dict | None:
     if _not_held(res):
         return None
@@ -372,18 +467,20 @@ def bundle_record(bundle: dict, doc_id: str, scrub: Scrubber, machine: str, tz: 
     """The verified document for a bundle, how many resources it skipped, and how many observations held a value it
     doesn't read (those are not also counted as skipped). Times are written in `tz` (`local_time`)."""
     labs, conds, algs, meds, skipped, unread = [], [], [], [], 0, 0
+    vitals, vaccines, procedures = [], [], []
     for res in _resources(bundle):
         kind = res.get("resourceType")
         item = None
         if kind == "Observation":
-            rows, partly_unread = lab_results(res, scrub)
+            read, when, into = (vital_signs, "measured_at", vitals) if _is_vital_sign(res) else (lab_results, "collected_at", labs)
+            rows, partly_unread = read(res, scrub)
             unread += int(partly_unread)
             if not rows and not partly_unread:
                 skipped += 1
             for row in rows:
-                if "collected_at" in row:
-                    row["collected_at"] = local_time(row["collected_at"], tz)
-                labs.append(row)
+                if when in row:
+                    row[when] = local_time(row[when], tz)
+                into.append(row)
             continue
         elif kind == "Condition":
             item = condition(res, scrub)
@@ -394,6 +491,12 @@ def bundle_record(bundle: dict, doc_id: str, scrub: Scrubber, machine: str, tz: 
         elif kind in ("MedicationStatement", "MedicationRequest"):
             item = med_mention(res, scrub)
             target = meds
+        elif kind in ("Immunization", "Procedure"):
+            read, target = (immunization, vaccines) if kind == "Immunization" else (procedure, procedures)
+            try:
+                item = read(res, scrub, tz)
+            except (AttributeError, KeyError, TypeError):  # not shaped as FHIR: skipped, as every one was before these were read
+                item = None
         elif kind == "Patient":
             continue
         if item is None:
@@ -403,7 +506,7 @@ def bundle_record(bundle: dict, doc_id: str, scrub: Scrubber, machine: str, tz: 
                 if key in item:
                     item[key] = local_time(item[key], tz)
             target.append(item)
-    dates = sorted(x["collected_at"][:10] for x in labs if x.get("collected_at"))
+    dates = sorted(d[:10] for d in [x.get("collected_at") for x in labs] + [x.get("measured_at") for x in vitals] if d)
     doc = {
         "doc_id": doc_id,
         "source_kind": "fhir",
@@ -416,6 +519,9 @@ def bundle_record(bundle: dict, doc_id: str, scrub: Scrubber, machine: str, tz: 
         "conditions": conds,
         "allergies": algs,
         "med_mentions": meds,
+        "measurements": vitals or None,
+        "immunizations": vaccines or None,
+        "procedures": procedures or None,
     }
     return {k: v for k, v in doc.items() if v is not None}, skipped, unread
 
@@ -517,7 +623,8 @@ def summary(rep: ImportReport) -> str:
     unread = f", {rep.unread_values} observation(s) with a value we don't read" if rep.unread_values else ""
     return (
         f"Imported {rep.imported} FHIR bundle(s): {r['lab_results']} lab result(s), {r['conditions']} condition(s), "
-        f"{r['allergies']} allerg(ies), {r['med_mentions']} medication mention(s); {rep.skipped_resources} resource(s) skipped{unread}. "
+        f"{r['allergies']} allerg(ies), {r['med_mentions']} medication mention(s), "
+        f"{r['measurements']} vital sign(s), {r['immunizations']} vaccination(s), {r['procedures']} procedure(s); {rep.skipped_resources} resource(s) skipped{unread}. "
         f"{rep.already} already imported, {rep.unmatched} not matched to a profile, "
         f"{rep.refused} refused, {rep.not_fhir} other file(s) left in inbox/."
     )

@@ -45,7 +45,8 @@ _KEY = re.compile(r"([1-9][0-9]{0,5}-[0-9a-f]{8})\.([0-9a-f]{16}\.[0-9]{1,5})")
 # The record lists whose rows have a cache id; `notes` has none, and no decision names one.
 KEYED = tuple(t for t in RECORD_COLUMNS if t != "notes")
 # Record lists added after row keys. Hashing an empty one would change the stamp of every document verified before it.
-LATER = frozenset({"measurements"})
+# In the order they came: a new one goes last, so the stamps of documents without it hold.
+LATER = ("measurements", "immunizations", "procedures")
 STALE = "the cache doesn't name its rows by content yet; run `uv run diagnoser rebuild`, then try again"
 
 SCHEMA = """
@@ -83,7 +84,7 @@ def revision(record: dict) -> int:
 
 def stamp(record: dict) -> str:
     """`<revision>-<hash of every row>`: which version of the document this is."""
-    tables = [t for t in sorted(RECORD_COLUMNS) if t not in LATER] + [t for t in sorted(LATER) if record.get(t)]
+    tables = [t for t in sorted(RECORD_COLUMNS) if t not in LATER] + [t for t in LATER if record.get(t)]
     text = json.dumps([prints(record.get(t)) for t in tables], separators=(",", ":"))
     return f"{revision(record)}-{hashlib.sha256(text.encode('ascii')).hexdigest()[:8]}"
 

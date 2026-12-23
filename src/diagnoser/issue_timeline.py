@@ -9,8 +9,11 @@ Panels that share one time axis, each drawn only when it has something:
   whose activities carry no load has no bar, which isn't the same as zero;
 - **records**: a marker per document and collection day with lab results, and
   one per imaging study, on its document's date; one per document and day with
-  body scan, bone density or gut microbiome values, naming the kind and the
-  count; and one per save of the
+  body scan, bone density, gut microbiome or vital sign values, naming the kind
+  and the count (a value measured at home with no date of its own isn't of the
+  visit's day: the chart says how many there are); one per vaccination given and per procedure done, on its own
+  day (one dated only to a year or a month, or undated, has no day to stand on:
+  the chart says how many there are); and one per save of the
   issue's history answers, at the time it was saved, listing the answers from
   that save still current (an answer changed later moves to that later save)
   under their clinical terms, "not sure" included, as the Issues page asks
@@ -40,10 +43,12 @@ from datetime import date, datetime, timedelta
 
 from diagnoser import dates, history_form, measurements, regimen, trends
 from diagnoser.issues import Book, day_of, onset_shape
+from diagnoser.records import HAPPENED
 
 _LINE, _LOAD, _MARK = "#4a82bd", "#7d8fa8", "#4a82bd"
 LAB_ROW, IMAGING_ROW, CHECKIN_ROW, HISTORY_ROW = "lab results", "imaging", "check-in, no severity", "history answers"
 MEASURED_ROW = "scans and measures"
+VACCINE_ROW, PROCEDURE_ROW = "vaccinations", "procedures"
 
 
 _LABS = """
@@ -58,13 +63,26 @@ FROM imaging_studies i JOIN documents d USING (doc_id) JOIN profiles p USING (pr
 WHERE p.token = ? AND d.doc_date BETWEEN ? AND ?
 ORDER BY day, i.id
 """
-# A size on an image is left to its study's own marker.
+# A size on an image is left to its study's own marker. An undated home reading was taken some other day than the
+# visit, so it has no day ({at_home} is false in a cache from before the column).
 _MEASURED = """
-SELECT substr(COALESCE(NULLIF(m.measured_at, ''), d.doc_date), 1, 10) AS day, m.doc_id, m.kind, COUNT(*) AS n
+SELECT substr(COALESCE(NULLIF(m.measured_at, ''), CASE WHEN {at_home} THEN NULL ELSE d.doc_date END), 1, 10) AS day, m.doc_id, m.kind, COUNT(*) AS n
 FROM measurements m JOIN documents d USING (doc_id) JOIN profiles p USING (profile_id)
-WHERE p.token = ? AND m.kind != 'imaging' AND substr(COALESCE(NULLIF(m.measured_at, ''), d.doc_date), 1, 10) BETWEEN ? AND ?
+WHERE p.token = ? AND m.kind != 'imaging'
 GROUP BY day, m.doc_id, m.kind ORDER BY day, m.doc_id, m.kind
 """
+_HOME_NO_DAY = """
+SELECT COUNT(*) AS n FROM measurements m JOIN documents d USING (doc_id) JOIN profiles p USING (profile_id)
+WHERE p.token = ? AND m.setting = 'home' AND COALESCE(m.measured_at, '') = ''
+"""
+# Only what happened: a refused dose or a planned procedure has no marker.
+_HAPPENED = {
+    table: f"""
+SELECT r.{when} AS day, r.doc_id, r.{name} AS name
+FROM {table} r JOIN documents d USING (doc_id) JOIN profiles p USING (profile_id)
+WHERE p.token = ? AND r.status = '{HAPPENED[table][1]}' ORDER BY day, r.id
+""" for table, name, when in (("immunizations", "vaccine", HAPPENED["immunizations"][0]), ("procedures", "name", HAPPENED["procedures"][0]))
+}
 _LOAD_SQL = """
 SELECT w.iso_week, SUM(w.training_load) AS load, SUM(w.activities) AS activities
 FROM garmin_weekly w JOIN profiles p USING (profile_id)
@@ -131,11 +149,21 @@ def model(book: Book, conn: sqlite3.Connection | None, profile: str, issue_id: s
                          for rows in (book.ordered_checkins(), book.history))
     first, last = window(issue, checkins, history, today)
     out = {"issue": issue, "checkins": [c for c in checkins if _is_day(_day(c))], "first": first, "last": last,
-           "answers": _answers(book, profile, issue), "labs": [], "imaging": [], "measured": [], "load": [], "periods": [], "cache": conn is not None}
+           "answers": _answers(book, profile, issue), "labs": [], "imaging": [], "measured": [], "immunizations": [], "procedures": [], "no_day": 0, "home_no_day": 0, "load": [], "periods": [], "cache": conn is not None}
     if conn is not None:
         out["labs"] = _rows(conn, _LABS, profile, first, last)
         out["imaging"] = _rows(conn, _IMAGING, profile, first, last)
-        out["measured"] = _rows(conn, _MEASURED, profile, first, last)
+        at_home = "m.setting IS 'home'" if any(r[1] == "setting" for r in conn.execute("PRAGMA table_info(measurements)")) else "0"
+        for r in _rows(conn, _MEASURED.format(at_home=at_home), profile):
+            if r["day"] and first <= r["day"] <= last:
+                out["measured"].append(r)
+        out["home_no_day"] = sum(r["n"] for r in _rows(conn, _HOME_NO_DAY, profile))
+        for table, sql in _HAPPENED.items():
+            for r in _rows(conn, sql, profile):
+                if not _is_day(r["day"]):
+                    out["no_day"] += 1
+                elif first <= r["day"] <= last:
+                    out[table].append(r)
         weeks = [w | {"monday": monday(w["iso_week"])} for w in _rows(conn, _LOAD_SQL, profile)]
         out["load"] = [w for w in weeks if w["monday"].isoformat() <= last and (w["monday"] + timedelta(days=6)).isoformat() >= first]
         out["periods"] = trends.med_periods(conn, profile, first, last)
@@ -198,6 +226,8 @@ def chart_html(m: dict, theme: str = "") -> str:
         (LAB_ROW, "circle", [(r["day"], f"{r['n']} result{'' if r['n'] == 1 else 's'} · {r['doc_id']}") for r in m["labs"]]),
         (IMAGING_ROW, "square", [(r["day"], trends.plain(" ".join(x for x in (r["modality"], r["region"]) if x)) + f" · {r['doc_id']}") for r in m["imaging"]]),
         (MEASURED_ROW, "triangle-up", [(r["day"], f"{measurements.KIND_LABELS[r['kind']]}: {r['n']} value(s) · {r['doc_id']}") for r in m["measured"]]),
+        *((label, symbol, _by_day([(r["day"], trends.plain(r["name"]) + f" · {r['doc_id']}") for r in m[table]]))
+          for label, symbol, table in ((VACCINE_ROW, "cross", "immunizations"), (PROCEDURE_ROW, "star", "procedures"))),
         (CHECKIN_ROW, "circle-open", _by_day([(_at(c), _severity_hover(c)) for c in unrated])),
         (HISTORY_ROW, "diamond", _by_day([(_when(s["ts"]), _answers_hover(s)) for s in m["answers"]])),
     ]
@@ -249,6 +279,10 @@ def chart_html(m: dict, theme: str = "") -> str:
     if not rated:
         notes.append("no check-in with a severity yet")
     notes.append("load, records and medications are as of the last rebuild" if m["cache"] else "press Update database on Setup for the rest")
+    if m["no_day"]:
+        notes.append(f"{m['no_day']} vaccination(s) or procedure(s) without a full date not shown")
+    if m["home_no_day"]:
+        notes.append(f"{m['home_no_day']} value(s) measured at home without a date not shown")
     title = m["issue"]["title"]
     fig.update_xaxes(type="date", range=[m["first"], (date.fromisoformat(m["last"]) + timedelta(days=2)).isoformat()], automargin=True)
     fig.update_yaxes(automargin=True)

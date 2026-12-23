@@ -162,36 +162,46 @@
           {% for f in group.fields %}
           {% set name = group.prefix ~ "-" ~ row.i ~ "-" ~ f %}
           {% if f in long_fields %}
-          <label class="long">{{ field_labels[f] }} <textarea name="{{ name }}" rows="3"{% if name == focus %} autofocus{% endif %}>{{ row["values"][f] }}</textarea></label>
+          <label class="long">{{ group.labels[f] }} <textarea name="{{ name }}" rows="3"{% if name == focus %} autofocus{% endif %}>{{ row["values"][f] }}</textarea></label>
+          {% elif f == "status" and group.table in status_labels %}
+          <label>{{ group.labels[f] }} <select name="{{ name }}"{% if name == focus %} autofocus{% endif %}>
+            {% if row["values"][f] not in (status_labels[group.table] | map("first") | list) %}<option value="" selected>pick one</option>{% endif %}
+            {% for val, label in status_labels[group.table] %}<option value="{{ val }}"{% if row["values"][f] == val %} selected{% endif %}>{{ label }}</option>{% endfor %}
+          </select></label>
+          {% elif f == "setting" %}
+          <label>{{ group.labels[f] }} <select name="{{ name }}"{% if name == focus %} autofocus{% endif %}>
+            <option value=""{% if not row["values"][f] %} selected{% endif %}>not stated</option>
+            {% for val, label in setting_labels %}<option value="{{ val }}"{% if row["values"][f] == val %} selected{% endif %}>{{ label }}</option>{% endfor %}
+          </select></label>
           {% elif f == "basis" %}
-          <label>{{ field_labels[f] }} <select name="{{ name }}"{% if name == focus %} autofocus{% endif %}>
+          <label>{{ group.labels[f] }} <select name="{{ name }}"{% if name == focus %} autofocus{% endif %}>
             {% set vals = ["", "test", "clinician", "self"] %}{% if row["values"][f] not in vals %}{% set vals = vals + [row["values"][f]] %}{% endif %}{% for b in vals %}<option value="{{ b }}"{% if row["values"][f] == b %} selected{% endif %}>{{ b or "not stated" }}</option>{% endfor %}
           </select></label>
           {% elif f == "context" %}
-          <label>{{ field_labels[f] }} <select name="{{ name }}"{% if name == focus %} autofocus{% endif %}>
+          <label>{{ group.labels[f] }} <select name="{{ name }}"{% if name == focus %} autofocus{% endif %}>
             <option value=""{% if not row["values"][f] %} selected{% endif %}>not stated</option>
             {% for val, label in context_labels %}<option value="{{ val }}"{% if row["values"][f] == val %} selected{% endif %}>{{ label }}</option>{% endfor %}
             {% if row["values"][f] and row["values"][f] not in context_codes %}<option value="{{ row["values"][f] }}" selected>{{ row["values"][f] }}</option>{% endif %}
           </select></label>
           {% elif f == "kind" %}
-          <label>{{ field_labels[f] }} <select name="{{ name }}"{% if name == focus %} autofocus{% endif %}>
+          <label>{{ group.labels[f] }} <select name="{{ name }}"{% if name == focus %} autofocus{% endif %}>
             <option value=""{% if not row["values"][f] %} selected{% endif %}>not stated</option>
             {% for val, label in kind_labels %}<option value="{{ val }}"{% if row["values"][f] == val %} selected{% endif %}>{{ label }}</option>{% endfor %}
           </select></label>
           {% elif f in ("due_by", "measured_at") %}
           {% set fv = row["values"][f] %}
-          <label>{{ field_labels[f] }} {% if not fv or (fv | is_iso_day) %}<input type="date" name="{{ name }}" value="{{ fv }}"{% if name == focus %} autofocus{% endif %}>{% else %}<input type="text" name="{{ name }}" value="{{ fv }}" placeholder="YYYY-MM-DD"{% if name == focus %} autofocus{% endif %}>{% endif %}</label>
-          {% elif f == "onset" %}
+          <label>{{ group.labels[f] }} {% if not fv or (fv | is_iso_day) %}<input type="date" name="{{ name }}" value="{{ fv }}"{% if name == focus %} autofocus{% endif %}>{% else %}<input type="text" name="{{ name }}" value="{{ fv }}" placeholder="YYYY-MM-DD"{% if name == focus %} autofocus{% endif %}>{% endif %}</label>
+          {% elif f in ("onset", "given_at", "done_at") %}
           {% set ov = row["values"][f] %}
           {% set is_day = ov and (ov | is_iso_day) %}
-          <label>{{ field_labels[f] }} <input type="date" name="{{ name }}" value="{{ ov if is_day else '' }}"{% if name == focus %} autofocus{% endif %}> <input type="text" name="{{ name }}_partial" value="{{ ov if ov and not is_day else '' }}" placeholder="or YYYY-MM / YYYY / text"><input type="hidden" name="{{ name }}_was_partial" value="{{ ov if ov and not is_day else '' }}"></label>
+          <label>{{ group.labels[f] }} <input type="date" name="{{ name }}" value="{{ ov if is_day else '' }}"{% if name == focus %} autofocus{% endif %}> <input type="text" name="{{ name }}_partial" value="{{ ov if ov and not is_day else '' }}" placeholder="{% if f == "onset" %}or YYYY-MM / YYYY / text{% else %}or YYYY-MM / YYYY{% endif %}"><input type="hidden" name="{{ name }}_was_partial" value="{{ ov if ov and not is_day else '' }}"></label>
           {% else %}
-          <label>{{ field_labels[f] }} <input name="{{ name }}" value="{{ row["values"][f] }}"{% if name == focus %} autofocus{% endif %}></label>
+          <label>{{ group.labels[f] }} <input name="{{ name }}" value="{{ row["values"][f] }}"{% if name == focus %} autofocus{% endif %}></label>
           {% endif %}
           {% endfor %}
         </div>
-        {% if row.date_read %}<p class="muted">Read as {{ row["values"].due_by or row["values"].measured_at }} from {{ row.date_read }}, month first. Change it if the page prints the day first.</p>{% endif %}
-        {% if row.date_from_doc %}<p class="muted">Measured on: document's date.</p>{% endif %}
+        {% if row.date_read %}<p class="muted">Read as {{ row["values"].due_by or row["values"].measured_at or row["values"].given_at or row["values"].done_at }} from {{ row.date_read }}, month first. Change it if the page prints the day first.</p>{% endif %}
+        {% if row.date_from_doc %}<p class="muted">Measured on: document's date. Set Taken at to home and it is left out, unless you type another.</p>{% endif %}
         <label class="drop"><input type="checkbox" name="{{ group.prefix }}-{{ row.i }}-drop"{% if row.drop %} checked{% endif %}> Drop this row (not on the page)</label>
       </fieldset>
       {% endfor %}
@@ -200,7 +210,7 @@
       {% if adds %}
       <details class="sub" id="add-measurements"{% if adds.typed %} open{% endif %}>
         <summary>Add a measurement the page prints</summary>
-        <p class="muted">For a body scan's numbers, or a size on an image, that weren't read. Type each as the page prints it, a minus sign included. An empty date takes the document's date; empty rows are ignored, and Save draft gives you more of them.</p>
+        <p class="muted">For a body scan's numbers, a size on an image, or a vital sign, that weren't read. Type each as the page prints it, a minus sign included; a blood pressure goes in whole, as 128/82, with the kind Vital sign. An empty date takes the document's date, except on a home reading; empty rows are ignored, and Save draft gives you more of them.</p>
         {% for row in adds.rows %}
         {% set at = "measadd-" ~ loop.index0 ~ "-" %}
         <fieldset class="lab">
@@ -211,18 +221,52 @@
             <label>{{ field_labels[f] }} <input name="{{ at }}{{ f }}" value="{{ row[f] }}"></label>
             {% endfor %}
             <label>{{ field_labels.measured_at }} {% if not row.measured_at or (row.measured_at | is_iso_day) %}<input type="date" name="{{ at }}measured_at" value="{{ row.measured_at }}">{% else %}<input type="text" name="{{ at }}measured_at" value="{{ row.measured_at }}" placeholder="YYYY-MM-DD">{% endif %}</label>
-            {% for f in ("ref_text", "flag", "section") %}
+            {% for f in ("ref_text", "flag", "section", "position") %}
             <label>{{ field_labels[f] }} <input name="{{ at }}{{ f }}" value="{{ row[f] }}"></label>
             {% endfor %}
             <label>{{ field_labels.kind }} <select name="{{ at }}kind">
               <option value=""{% if not row.kind %} selected{% endif %}>not stated</option>
               {% for val, label in kind_labels %}<option value="{{ val }}"{% if row.kind == val %} selected{% endif %}>{{ label }}</option>{% endfor %}
             </select></label>
+            <label>{{ field_labels.setting }} <select name="{{ at }}setting">
+              <option value=""{% if not row.setting %} selected{% endif %}>not stated</option>
+              {% for val, label in setting_labels %}<option value="{{ val }}"{% if row.setting == val %} selected{% endif %}>{{ label }}</option>{% endfor %}
+            </select></label>
           </div>
         </fieldset>
         {% endfor %}
       </details>
       {% endif %}
+      {% for add in event_adds %}
+      <details class="sub" id="add-{{ add.table }}"{% if add.typed %} open{% endif %}>
+        <summary>Add a {{ add.what }} the page prints</summary>
+        <p class="muted">Type it as the page prints it, and pick whether it happened. {% if add.table == "immunizations" %}A dose that was refused or put off is Not given. Leave out the lot number and who gave it.{% else %}One that is only planned or recommended is Planned, not done yet. Leave out who did it.{% endif %} Give only the date the page prints, a year or a month alone if that is all there is; the document's date is never used. Empty rows are ignored, and Save draft gives you more of them.</p>
+        {% for row in add.rows %}
+        {% set at = add.prefix ~ "-" ~ loop.index0 ~ "-" %}
+        <fieldset class="lab">
+          <legend>Added {{ add.what }} {{ loop.index }}</legend>
+          <div class="grid other">
+            <label>{% if source_kind == "text" %}Line{% else %}Page{% endif %} <input name="{{ at }}at" value="{{ row.at }}" inputmode="numeric" size="4"></label>
+            {% for f in add.fields %}
+            {% if f == "status" %}
+            <label>{{ add.labels[f] }} <select name="{{ at }}status">
+              <option value=""{% if not row.status %} selected{% endif %}>pick one</option>
+              {% for val, label in status_labels[add.table] %}<option value="{{ val }}"{% if row.status == val %} selected{% endif %}>{{ label }}</option>{% endfor %}
+            </select></label>
+            {% elif f == add.date %}
+            {% set day = row[f] and (row[f] | is_iso_day) %}
+            <label>{{ add.labels[f] }} <input type="date" name="{{ at }}{{ f }}" value="{{ row[f] if day else "" }}"> <input type="text" name="{{ at }}{{ f }}_partial" value="{{ row[f] if row[f] and not day else "" }}" placeholder="or YYYY-MM / YYYY"><input type="hidden" name="{{ at }}{{ f }}_was_partial" value="{{ row[f] if row[f] and not day else "" }}"></label>
+            {% elif f in long_fields %}
+            <label class="long">{{ add.labels[f] }} <textarea name="{{ at }}{{ f }}" rows="2">{{ row[f] }}</textarea></label>
+            {% else %}
+            <label>{{ add.labels[f] }} <input name="{{ at }}{{ f }}" value="{{ row[f] }}"></label>
+            {% endif %}
+            {% endfor %}
+          </div>
+        </fieldset>
+        {% endfor %}
+      </details>
+      {% endfor %}
 
       <footer>
         <button type="submit" name="action" value="draft" class="secondary" accesskey="s">Save draft</button>

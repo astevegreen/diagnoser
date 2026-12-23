@@ -31,8 +31,9 @@ transcriber returned:
   A value whose unit differs from the one printed in its range isn't compared
   (the bounds are in another scale): `unit_differs_from_range` says so.
 
-`check_measurements` and `check_measurement_flags`, at the end, do the same for
-the rows of `measurements`, whose values carry a sign.
+`check_measurements` and `check_measurement_flags` do the same for the rows of
+`measurements`, whose values carry a sign. `check_events`, at the end, looks for a
+vaccination or a procedure read as given or done when the page says otherwise.
 
 A check names the row by table, index, page and kind, never by value, so
 check lists can be printed as counts and shown on the page.
@@ -44,6 +45,7 @@ import math
 import re
 from dataclasses import dataclass
 
+from diagnoser.dates import date_precision, is_ahead, read_event_date
 from diagnoser.normalize import UNITS, unit_key
 from diagnoser.ocr import Word
 
@@ -551,6 +553,8 @@ def _value_spots(words: list[str], value: str, name: str) -> list[int]:
     """The positions in a row that print `value`, its sign included. A dash printed apart from its number may be a minus
     or a dash, so both readings match, except on a score, where it is read as the minus it nearly always is."""
     num, comp, out = signed_number(value), comparator(value), []
+    if _PAIR.fullmatch(value):
+        return _pair_spots(words, value)
     if num is None:
         phrase = _spans(words, value)
         return [i for i, _ in phrase if not _negated([_norm(w) for w in words], i)]
@@ -570,6 +574,19 @@ def _value_spots(words: list[str], value: str, name: str) -> list[int]:
         elif got == num:
             out.append(i)
     return out
+
+
+# A value printed as two numbers with a slash, `128/82`: a blood pressure (measurements.py splits it after this check).
+_PAIR = re.compile(r"\s*([0-9]{2,3})\s*/\s*([0-9]{2,3})\s*(?:mm\s*\[?Hg\]?)?\s*", re.IGNORECASE)
+
+
+def _pair_spots(words: list[str], value: str) -> list[int]:
+    """The positions in a row that print both numbers of a pair with their slash and nothing more: a third number after
+    another slash, a date or a comparator before it makes it something else."""
+    top, bottom = _PAIR.fullmatch(value).groups()
+    text = " ".join(words)
+    found = re.finditer(rf"(?<![0-9/.,]){top}\s*/\s*{bottom}(?![0-9]|[.,][0-9]|\s*/)", text)
+    return [text[: m.start()].count(" ") for m in found if text[: m.start()].rstrip()[-1:] not in {"<", ">", "≤", "≥", "=", "/"}]
 
 
 def _column(row: list[Word], start: int, end: int) -> float:
@@ -680,3 +697,76 @@ def check_measurement_flags(items: list[dict]) -> list[Check]:
         elif printed is None and expect:
             found.append(Check("measurements", i, m["page"], "out_of_range"))
     return found
+
+
+# ---- vaccinations and procedures ---------------------------------------------------------
+#
+# What can go wrong here is saying that something happened: a refused vaccine read as given, a planned procedure read as
+# done, a year read as its first of January. Each check only points the owner at the page.
+
+EVENTS = {"immunizations": ("vaccine", "given_at", "given"), "procedures": ("name", "done_at", "done")}  # name, date, happened
+_NOT_HAPPENED = re.compile(
+    r"\b(?:declin\w*|refus\w*|defer\w*|postpone\w*|cancel\w*|contraindicat\w*|planned|planning|scheduled?|pending|ordered|recommend\w*|consider\w*|"
+    r"discuss\w*|offered|no\s+(?:prior|previous)(?!\s+(?:adverse\s+)?reactions?)|not\s+(?:yet\s+)?(?:been\s+)?(?:done|given|performed|administered|received|indicated|needed)|never\s+(?:had|done|given|received))\b", re.IGNORECASE)
+
+_DUE = re.compile(r"\b(?:over)?due\b(?!\s+to\b)", re.IGNORECASE)  # beside a date it may be the next one's: "2019, due 2029"
+
+
+def check_event_rows(table: str, items: list[dict]) -> list[tuple[int, str]]:
+    """What a transcribed vaccination or procedure says on its own: a date it can't have. (The review
+    screen itself marks a date that can't be read.)"""
+    _, day, happened = EVENTS[table]
+    out = []
+    for i, r in enumerate(items):
+        if not r.get(day):
+            continue
+        if r["status"] != happened:
+            out.append((i, "date_left_out"))
+        elif is_ahead(read_event_date(r[day])[0]):
+            out.append((i, "date_ahead"))
+    return out
+
+
+def _date_printed(words: list[str], value: str) -> bool:
+    """Whether a run of words prints this date, in any spelling that reads the same, with the same precision."""
+    want = read_event_date(value)[0]
+    if not date_precision(want):
+        return True  # the review screen says it can't be read
+    words = [w.strip("()[],;:.") for w in words]
+    return any(read_event_date(" ".join(words[i : i + n]))[0] == want for i in range(len(words)) for n in (1, 2, 3))
+
+
+def _event_doubts(table: str, r: dict, near: list[str], place: list[str]) -> list[str]:
+    """The checks of one row that happened: `near` are the lines naming it, `place` every word its date may be among."""
+    _, day, happened = EVENTS[table]
+    if r["status"] != happened:
+        return []
+    out = ["may_not_have_happened"] if any(_NOT_HAPPENED.search(line) or (not r.get(day) and _DUE.search(line)) for line in near) else []
+    if r.get(day) and not _date_printed(place, r[day]):
+        out.append("date_not_printed")
+    return out
+
+
+def check_events(table: str, items: list[dict], words_by_page: dict[int, list[Word]]) -> list[Check]:
+    """The checks of each vaccination or procedure against its page: its name, words by it that say it didn't happen,
+    and its date with the precision printed."""
+    found = [Check(table, i, items[i]["page"], kind) for i, kind in check_event_rows(table, items)]
+    pages = {p: [[w.text for w in r] for r in rows(ws)] for p, ws in words_by_page.items()}
+    for i, r in enumerate(items):
+        printed = pages.get(r["page"])
+        if not printed:
+            found.append(Check(table, i, r["page"], "page_has_no_words"))
+            continue
+        name = r[EVENTS[table][0]]
+        words = [w for line in printed for w in line]
+        have = {_bare(w) for w in words}
+        if not all(_bare(t) in have for t in name.split() if _bare(t)):
+            found.append(Check(table, i, r["page"], "name_not_on_page"))
+        near = [" ".join(line) for line in printed if _spans(line, name)]
+        found += [Check(table, i, r["page"], kind) for kind in _event_doubts(table, r, near, words)]
+    return found
+
+
+def check_event_lines(table: str, r: dict, run: str) -> list[str]:
+    """`check_events` for one row of a text document, whose cited lines are `run`. Its words are checked as other text is."""
+    return _event_doubts(table, r, [run], re.sub(r"[|*_`#~]+", " ", run).split())

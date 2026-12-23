@@ -21,7 +21,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-PROMPT_VERSION = "extract-3"
+PROMPT_VERSION = "extract-4"
 
 
 class _Strict(BaseModel):
@@ -40,17 +40,35 @@ class LabRow(_Strict):
 
 
 _KIND = ("body_composition (fat, lean mass, weight, metabolic rate), bone_density (bone mineral content or density, T-score, Z-score), "
-         "microbiome (gut bacteria), imaging (a size or count measured on an image) or other")
+         "microbiome (gut bacteria), imaging (a size or count measured on an image), vital_sign (blood pressure, pulse, temperature, "
+         "breathing rate, oxygen saturation, height or weight taken at a visit or at home) or other")
 _SITE = "the body region, spine level or organ measured, as lumbar spine L1-L4, left arm or right kidney"
 _SECTION = "the heading or level a microbiome row is listed under, as phylum, genus or Diversity"
+_SETTING = "for a vital sign only: clinic or home, when the document says where it was taken; otherwise leave it out"
+_POSITION = "for a vital sign only: the body position, as seated or standing"
+_VACCINE = "the vaccine's name exactly as {}"
+_VACCINE_STATUS = "given only when the document says it was given, as a vaccination record does by listing the dose with its date; not_given when it was refused, declined, deferred or otherwise not given"
+_GIVEN_AT = "the date it was given, only for a dose that was given, exactly as {}: a year alone stays a year"
+_DOSE = "the dose number or place in the series as {}, as 2 of 3 or booster"
+_WHERE = "the clinic, pharmacy or place it was given, as {}; never a person"
+_PROCEDURE = "the procedure's name exactly as {}"
+_PROCEDURE_STATUS = ("done only when the document says it was done, as a report of it or a surgical history does; planned when it is scheduled, ordered, recommended or considered; "
+                     "not_done when it was refused, cancelled, put off or not done")
+_DONE_AT = "the date it was done, only for a procedure that was done, exactly as {}: a year alone stays a year"
+_SIDE = "the side of the body, as {}"
+_OUTCOME = "how it ended, with any complication, as {}"
+_SPECIMEN = "for tissue sent to pathology: the specimen as {}"
+_DIAGNOSIS = "the pathology diagnosis as {}"
+_GRADE = "the grade or stage as {}"
+_MARGIN = "what is said of the margins, as {}"
 _METHOD = "the device or technique that measured it, wherever the report names it, as DXA or air displacement plethysmography"
 
 
 class MeasurementRow(_Strict):
-    """A measured value that isn't a lab result: a body scan's, a bone density scan's, a microbiome report's, a size on an image."""
+    """A measured value that isn't a lab result: a body scan's, a bone density scan's, a microbiome report's, a size on an image, a vital sign."""
 
     page: int = Field(ge=1, description="1-based page number the value is printed on")
-    kind: Literal["body_composition", "bone_density", "microbiome", "imaging", "other"] = Field(description=_KIND)
+    kind: Literal["body_composition", "bone_density", "microbiome", "imaging", "vital_sign", "other"] = Field(description=_KIND)
     name: str = Field(description="what was measured, exactly as printed; in a table, the column's or the row's heading")
     section: str | None = Field(default=None, description=_SECTION)
     site: str | None = Field(default=None, description=_SITE + ", as printed")
@@ -60,6 +78,38 @@ class MeasurementRow(_Strict):
     flag: str | None = Field(default=None, description="an H, L or other flag printed beside the value")
     measured_at: str | None = Field(default=None, description="the date of the scan, or of the sample, as printed")
     method: str | None = Field(default=None, description=_METHOD + ", as printed")
+    setting: Literal["clinic", "home"] | None = Field(default=None, description=_SETTING)
+    position: str | None = Field(default=None, description=_POSITION + ", as printed")
+
+
+class ImmunizationRow(_Strict):
+    """A vaccination, given or not. It has no field for a lot number or for who gave it: neither is kept."""
+
+    page: int = Field(ge=1, description="1-based page number it is printed on")
+    vaccine: str = Field(description=_VACCINE.format("printed"))
+    status: Literal["given", "not_given"] = Field(description=_VACCINE_STATUS)
+    given_at: str | None = Field(default=None, description=_GIVEN_AT.format("printed"))
+    dose: str | None = Field(default=None, description=_DOSE.format("printed"))
+    manufacturer: str | None = None
+    site: str | None = Field(default=None, description="the body site it was given in, as printed")
+    given_where: str | None = Field(default=None, description=_WHERE.format("printed"))
+
+
+class ProcedureRow(_Strict):
+    """A procedure or an operation, done, planned or not done, with its pathology. Who did it isn't kept."""
+
+    page: int = Field(ge=1, description="1-based page number it is printed on")
+    name: str = Field(description=_PROCEDURE.format("printed"))
+    status: Literal["done", "planned", "not_done"] = Field(description=_PROCEDURE_STATUS)
+    done_at: str | None = Field(default=None, description=_DONE_AT.format("printed"))
+    site: str | None = Field(default=None, description="the part of the body, as printed")
+    side: str | None = Field(default=None, description=_SIDE.format("printed"))
+    findings: str | None = Field(default=None, description="what was found, as printed")
+    outcome: str | None = Field(default=None, description=_OUTCOME.format("printed"))
+    specimen: str | None = Field(default=None, description=_SPECIMEN.format("printed"))
+    diagnosis: str | None = Field(default=None, description=_DIAGNOSIS.format("printed"))
+    grade: str | None = Field(default=None, description=_GRADE.format("printed"))
+    margin: str | None = Field(default=None, description=_MARGIN.format("printed"))
 
 
 class ConditionRow(_Strict):
@@ -123,6 +173,8 @@ class Extraction(_Strict):
     notes: list[NoteRow] = []
     follow_ups: list[FollowUpRow] = []
     med_mentions: list[MedMentionRow] = []
+    immunizations: list[ImmunizationRow] = []
+    procedures: list[ProcedureRow] = []
 
 
 PROMPT = """\
@@ -141,10 +193,16 @@ Rules:
     test for a named pathogen, toxin or parasite.
   - measurements: the numbers of a body scan or a bone density scan (kind
     body_composition or bone_density); the amounts, shares, diversity and
-    balance scores of gut bacteria (kind microbiome); and sizes or counts in
-    an ultrasound or other imaging report (kind imaging), whose findings and
-    impression still go whole in imaging_studies. The height, weight, blood
-    pressure and pulse of a visit note go in neither list.
+    balance scores of gut bacteria (kind microbiome); sizes or counts in an
+    ultrasound or other imaging report (kind imaging), whose findings and
+    impression still go whole in imaging_studies; and vital signs (kind
+    vital_sign): blood pressure, pulse, temperature, breathing rate, oxygen
+    saturation, and the height and weight taken at a visit or at home.
+- A blood pressure is one item with its value as printed, as 128/82; never
+  split it. Give its arm in site and the cuff or device in method. Give a
+  vital sign's setting only when the document says it was taken at a clinic
+  or at home; never work it out from the kind of document. A goal, a target
+  or a normal range is not a vital sign.
 - One measurements item per printed value: per site, per date and per unit. A
   T-score and a Z-score are each their own item. When a report shows earlier
   scans beside this one, give each its own item with its own date in
@@ -152,6 +210,20 @@ Rules:
   report's device or technique applies to, and leave it out when the report
   doesn't name one.
 - Give the 1-based page number of every item.
+- One immunizations item per vaccine dose, and one procedures item per
+  procedure, operation, endoscopy or biopsy. Say in status whether it
+  happened. Never call an item given or done when the document says it was
+  refused, declined, deferred, cancelled, ordered, planned or recommended,
+  or only asks about it: a vaccine only offered or due is not_given, and a
+  procedure still ahead is planned and goes in follow_ups as well. Laboratory
+  tests and plain imaging such as an X-ray, CT, MRI or ultrasound are not
+  procedures. Put a biopsy's or an operation's pathology on its own
+  procedures item: specimen, diagnosis, grade and margin.
+- Copy the date of a dose or a procedure with the detail printed: a year stays
+  a year and a month a month. Never fill in a day or a month, and never use
+  the document's date for it.
+- Leave out vaccine lot numbers, and the names of the people who gave a
+  vaccine or did a procedure, in any field of those two lists.
 - One med_mentions item per medication the document names: in a medication
   list, started, stopped or prescribed in the text, or named as an allergy.
   Copy name, dose and instructions as printed; don't look up or expand them.
@@ -191,7 +263,7 @@ def validate(raw: dict) -> Extraction:
 # comes from (`line`, and `line_end` for a run of lines) in place of a page. Its own
 # version, pinned beside the PDF one; the cache key adds the converter's version.
 
-TEXT_PROMPT_VERSION = "text-2"
+TEXT_PROMPT_VERSION = "text-3"
 
 
 class _Lines(_Strict):
@@ -210,7 +282,7 @@ class TextLabRow(_Lines):
 
 
 class TextMeasurementRow(_Lines):
-    kind: Literal["body_composition", "bone_density", "microbiome", "imaging", "other"] = Field(description=_KIND)
+    kind: Literal["body_composition", "bone_density", "microbiome", "imaging", "vital_sign", "other"] = Field(description=_KIND)
     name: str = Field(description="what was measured, exactly as written; in a table, the column's or the row's heading")
     section: str | None = Field(default=None, description=_SECTION)
     site: str | None = Field(default=None, description=_SITE + ", as written")
@@ -220,6 +292,36 @@ class TextMeasurementRow(_Lines):
     flag: str | None = Field(default=None, description="an H, L or other flag written beside the value")
     measured_at: str | None = Field(default=None, description="the date of the scan, or of the sample, as written")
     method: str | None = Field(default=None, description=_METHOD + ", as written")
+    setting: Literal["clinic", "home"] | None = Field(default=None, description=_SETTING)
+    position: str | None = Field(default=None, description=_POSITION + ", as written")
+
+
+class TextImmunizationRow(_Lines):
+    """A vaccination, given or not. It has no field for a lot number or for who gave it: neither is kept."""
+
+    vaccine: str = Field(description=_VACCINE.format("written"))
+    status: Literal["given", "not_given"] = Field(description=_VACCINE_STATUS)
+    given_at: str | None = Field(default=None, description=_GIVEN_AT.format("written"))
+    dose: str | None = Field(default=None, description=_DOSE.format("written"))
+    manufacturer: str | None = None
+    site: str | None = Field(default=None, description="the body site it was given in, as written")
+    given_where: str | None = Field(default=None, description=_WHERE.format("written"))
+
+
+class TextProcedureRow(_Lines):
+    """A procedure or an operation, done, planned or not done, with its pathology. Who did it isn't kept."""
+
+    name: str = Field(description=_PROCEDURE.format("written"))
+    status: Literal["done", "planned", "not_done"] = Field(description=_PROCEDURE_STATUS)
+    done_at: str | None = Field(default=None, description=_DONE_AT.format("written"))
+    site: str | None = Field(default=None, description="the part of the body, as written")
+    side: str | None = Field(default=None, description=_SIDE.format("written"))
+    findings: str | None = Field(default=None, description="what was found, as written")
+    outcome: str | None = Field(default=None, description=_OUTCOME.format("written"))
+    specimen: str | None = Field(default=None, description=_SPECIMEN.format("written"))
+    diagnosis: str | None = Field(default=None, description=_DIAGNOSIS.format("written"))
+    grade: str | None = Field(default=None, description=_GRADE.format("written"))
+    margin: str | None = Field(default=None, description=_MARGIN.format("written"))
 
 
 class TextConditionRow(_Lines):
@@ -275,6 +377,8 @@ class TextExtraction(_Strict):
     notes: list[TextNoteRow] = []
     follow_ups: list[TextFollowUpRow] = []
     med_mentions: list[TextMedMentionRow] = []
+    immunizations: list[TextImmunizationRow] = []
+    procedures: list[TextProcedureRow] = []
 
 
 TEXT_PROMPT = """\
@@ -294,10 +398,16 @@ Rules:
     test for a named pathogen, toxin or parasite.
   - measurements: the numbers of a body scan or a bone density scan (kind
     body_composition or bone_density); the amounts, shares, diversity and
-    balance scores of gut bacteria (kind microbiome); and sizes or counts in
-    an ultrasound or other imaging report (kind imaging), whose findings and
-    impression still go whole in imaging_studies. The height, weight, blood
-    pressure and pulse of a visit note go in neither list.
+    balance scores of gut bacteria (kind microbiome); sizes or counts in an
+    ultrasound or other imaging report (kind imaging), whose findings and
+    impression still go whole in imaging_studies; and vital signs (kind
+    vital_sign): blood pressure, pulse, temperature, breathing rate, oxygen
+    saturation, and the height and weight taken at a visit or at home.
+- A blood pressure is one item with its value as written, as 128/82; never
+  split it. Give its arm in site and the cuff or device in method. Give a
+  vital sign's setting only when the document says it was taken at a clinic
+  or at home; never work it out from the kind of document. A goal, a target
+  or a normal range is not a vital sign.
 - One measurements item per written value: per site, per date and per unit. A
   T-score and a Z-score are each their own item. When a report shows earlier
   scans beside this one, give each its own item with its own date in
@@ -307,6 +417,20 @@ Rules:
 - Give every item the number of the line it is written on, in line, and the
   last line in line_end when it runs over several lines. The numbers are the
   ones before each line; never count lines yourself.
+- One immunizations item per vaccine dose, and one procedures item per
+  procedure, operation, endoscopy or biopsy. Say in status whether it
+  happened. Never call an item given or done when the document says it was
+  refused, declined, deferred, cancelled, ordered, planned or recommended,
+  or only asks about it: a vaccine only offered or due is not_given, and a
+  procedure still ahead is planned and goes in follow_ups as well. Laboratory
+  tests and plain imaging such as an X-ray, CT, MRI or ultrasound are not
+  procedures. Put a biopsy's or an operation's pathology on its own
+  procedures item: specimen, diagnosis, grade and margin.
+- Copy the date of a dose or a procedure with the detail written: a year stays
+  a year and a month a month. Never fill in a day or a month, and never use
+  the document's date for it.
+- Leave out vaccine lot numbers, and the names of the people who gave a
+  vaccine or did a procedure, in any field of those two lists.
 - One med_mentions item per medication the document names: in a medication
   list, started, stopped or prescribed in the text, or named as an allergy.
   Copy name, dose and instructions as written; don't look up or expand them.

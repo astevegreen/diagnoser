@@ -34,7 +34,11 @@ For each inventoried document it extracts:
    (a row without a test name can't be verified). The rows of `measurements`
    (body scans, microbiome reports, sizes on an image) are checked, compared
    with the second reading and blanked the same way, with their minus signs
-   kept. Anything else that survives scrubbing still stages nothing.
+   kept. A blood pressure is checked as printed and only then split into its
+   systolic and diastolic rows (`split_pressures`). Vaccinations and
+   procedures are checked for a name the page doesn't print, words that say
+   one didn't happen, and a date it doesn't print with that precision.
+   Anything else that survives scrubbing still stages nothing.
 
 A Markdown or plain-text document (PLAN §6.4 route B) takes another way:
 its numbered lines, with the listed identities masked, go to the transcriber
@@ -55,19 +59,20 @@ from __future__ import annotations
 
 import json
 import tomllib
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from diagnoser.config import EXTRACT_PAGE_CEILING
-from diagnoser.checks import (Check, check_flags, check_lab_rows, check_measurement_flags, check_measurements, comparator, is_number,
+from diagnoser.checks import (EVENTS, Check, check_events, check_flags, check_lab_rows, check_measurement_flags, check_measurements, comparator, is_number,
                               measured_fields, parse_range, signed_number, to_number)
 from diagnoser import textdoc
 from diagnoser.contract import PROMPT_VERSION, TEXT_PROMPT_VERSION, Extraction, TextExtraction
-from diagnoser.dates import detect_doc_date, read_printed_date
+from diagnoser.dates import date_precision, detect_doc_date, read_event_date, read_printed_date
 from diagnoser.errors import UserError
 from diagnoser.inventory import Inventory, is_read, profile_of, read_original, root_owners, sha256_file
 from diagnoser import ocr
 from diagnoser.checks import _norm, _same_value
+from diagnoser.measurements import split_pressure
 from diagnoser.ocr import Word
 from diagnoser.pages import BLANK, DIGITAL, SCAN, SCAN_TEXT, TABULAR, TEXT
 from diagnoser.paths import atomic_write_text, nfc, rel_key
@@ -111,7 +116,8 @@ class ExtractReport:
     tabular_staged: int = 0  # of `staged`, the mapped lab tables (route A)
     cached: int = 0
     lab_rows: int = 0
-    measured_rows: int = 0  # body scans, microbiome reports and sizes on an image (measurements.py)
+    measured_rows: int = 0  # body scans, microbiome reports, sizes on an image and vital signs, as printed (measurements.py)
+    event_rows: int = 0  # vaccinations and procedures, done or not
     poor_pages: int = 0
     uncited_lines: int = 0  # lines of text documents holding a number that no row cites
     checks: dict[str, int] = field(default_factory=dict)
@@ -124,8 +130,9 @@ class ExtractReport:
     left: int = 0  # documents the stop left unread (a key or quota stop counts the one it hit); they wait for the next run
 
     def rows_read(self) -> str:
-        """`12 lab row(s)`, and the measurements when there are any."""
-        return f"{self.lab_rows} lab row(s)" + (f", {self.measured_rows} measurement(s)" if self.measured_rows else "")
+        """`12 lab row(s)`, and the measurements, the vaccinations and procedures when there are any."""
+        return (f"{self.lab_rows} lab row(s)" + (f", {self.measured_rows} measurement(s)" if self.measured_rows else "")
+                + (f", {self.event_rows} vaccination(s) and procedure(s)" if self.event_rows else ""))
 
     def skip(self, doc_id: str, reason: str) -> None:
         self.skipped[reason] = self.skipped.get(reason, 0) + 1
@@ -232,6 +239,32 @@ def compare_measured_passes(first: list[dict], second: list[dict], pages: list[i
             if r["page"] in pages and value(r) not in again.get(key(r), set())]
 
 
+def compare_event_passes(table: str, first: list[dict], second: list[dict], pages: list[int]) -> list[Check]:
+    """`compare_passes` for vaccinations and procedures: both readings must agree on whether it happened, and when."""
+    name, day, _ = EVENTS[table]
+
+    def read(r: dict) -> tuple:
+        return r["page"], " ".join(_norm(t) for t in r[name].split()), r["status"], read_event_date(r.get(day))[0]
+
+    again = {read(r) for r in second}
+    return [Check(table, i, r["page"], "passes_disagree") for i, r in enumerate(first) if r["page"] in pages and read(r) not in again]
+
+
+def split_pressures(record: dict, checks: list[Check], reads: list[dict]) -> list[Check]:
+    """Split each blood pressure of `record` into its two rows (measurements.py), once the checks have seen the printed
+    value. The checks, returned, and the dates read follow their rows: what was said of a pressure is said of both halves."""
+    rows, places = [], []
+    for row in record.get("measurements") or []:
+        halves = split_pressure(row)
+        places.append(range(len(rows), len(rows) + len(halves)))
+        rows += halves
+    if len(rows) == len(places):
+        return checks
+    record["measurements"] = rows
+    reads[:] = [x for r in reads for x in ([r | {"i": i} for i in places[r["i"]]] if r["table"] == "measurements" else [r])]
+    return [x for c in checks for x in ([replace(c, index=i) for i in places[c.index]] if c.table == "measurements" else [c])]
+
+
 def _at(item) -> dict:
     """Where a row is: a PDF's page, or a text document's line and, for a run, its last line."""
     if hasattr(item, "page"):
@@ -293,7 +326,26 @@ def to_record(ex: Extraction | TextExtraction, scrub: Scrubber, reads: list[dict
             "unit_raw": r.unit,
             "ref_text": scrub(r.ref_range),
             "flag": r.flag,
+            "setting": r.setting,
+            "position": scrub(r.position),
         }))
+
+    def when(row, table: str, i: int) -> str | None:
+        """The date of a vaccination or a procedure that happened, with the precision printed; none for one that didn't."""
+        _, col, happened = EVENTS[table]
+        if row.status != happened:
+            return None
+        iso, printed = read_event_date(getattr(row, col))
+        if printed is not None and reads is not None:
+            reads.append({"table": table, "i": i, "field": col, "printed": printed, "iso": iso})
+        return iso if date_precision(iso) else scrub(iso)
+
+    vaccines = [clean({**_at(r), "vaccine": scrub(r.vaccine), "given_at": when(r, "immunizations", n), "dose": scrub(r.dose),
+                       "manufacturer": scrub(r.manufacturer), "site": scrub(r.site), "given_where": scrub(r.given_where), "status": r.status})
+                for n, r in enumerate(ex.immunizations)]
+    procedures = [clean({**_at(r), "name": scrub(r.name), "done_at": when(r, "procedures", n), "status": r.status}
+                        | {k: scrub(getattr(r, k)) for k in ("site", "side", "findings", "outcome", "specimen", "diagnosis", "grade", "margin")})
+                  for n, r in enumerate(ex.procedures)]
     return clean({
         "doc_type": ex.doc_type,
         "doc_date": day(ex.doc_date, "record", None, "doc_date"),
@@ -310,6 +362,8 @@ def to_record(ex: Extraction | TextExtraction, scrub: Scrubber, reads: list[dict
         ],
         "med_mentions": [clean({**_at(m), "name_raw": scrub(m.name_raw), "dose_raw": scrub(m.dose_raw), "sig_raw": scrub(m.sig_raw),
                                 "context": m.context}) for m in ex.med_mentions],
+        **({"immunizations": vaccines} if vaccines else {}),
+        **({"procedures": procedures} if procedures else {}),
     })
 
 
@@ -355,6 +409,7 @@ def stage(
     extra = dict(extra or {})
     reads: list[dict] = list(extra.pop("date_reads", []))
     base_record = dict(record) if record is not None else to_record(extraction, scrub, reads)
+    checks = split_pressures(base_record, checks, reads)  # after every check on the printed value
     full_record = base_record | {
         "doc_id": doc_id,
         "source_kind": source_kind,
@@ -406,6 +461,8 @@ def extract_document(
     measured = [r.model_dump() for r in ex.measurements]
     found = scan_checks(check_lab_rows(rows, read.words) + check_measurements(measured, read.words, rows), read.scans)
     found += check_flags(rows) + check_measurement_flags(measured)
+    events = {t: [r.model_dump() for r in getattr(ex, t)] for t in EVENTS}
+    found += [c for t, items in events.items() for c in check_events(t, items, read.words)]
     poor = poor_pages(read, found)
     extra: dict = {"poor_pages": poor}
     if read.scans:
@@ -418,6 +475,8 @@ def extract_document(
         )
         found += compare_passes(rows, [r.model_dump() for r in second.lab_results], poor)
         found += compare_measured_passes(measured, [r.model_dump() for r in second.measurements], poor)
+        for t, items in events.items():
+            found += compare_event_passes(t, items, [r.model_dump() for r in getattr(second, t)], poor)
     reads: list[dict] = []
     rec = to_record(ex, scrub, reads)
     extra["date_reads"] = reads
@@ -435,6 +494,7 @@ def extract_document(
     rep.cached += int(cached)
     rep.lab_rows += len(rows)
     rep.measured_rows += len(measured)
+    rep.event_rows += sum(map(len, events.values()))
     rep.poor_pages += len(poor)
     for c in found:
         rep.checks[c.kind] = rep.checks.get(c.kind, 0) + 1
@@ -566,6 +626,7 @@ def extract_text_document(
     rep.cached += int(cached)
     rep.lab_rows += len(rows["lab_results"])
     rep.measured_rows += len(rows["measurements"])
+    rep.event_rows += sum(len(rows[t]) for t in EVENTS)
     rep.uncited_lines += len(uncited)
     if encoding == "cp1252":  # shown on the review screen: the characters may not be what was written
         rep.checks["decoded_as_windows_1252"] = rep.checks.get("decoded_as_windows_1252", 0) + 1

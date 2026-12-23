@@ -25,6 +25,9 @@
   - a measurement's name and its value, sign included, must be on its lines
     (`test_name_not_on_lines`, `value_not_next_to_name`);
   - a free-text item needs 80% of its words on its lines (`text_not_on_lines`);
+  - a vaccination or a procedure said to have happened is marked when its
+    lines say it didn't (`may_not_have_happened`) or don't print its date
+    with that precision (`date_not_printed`);
   - a row citing a line the document doesn't have is `line_not_in_document`;
   - `uncited_lines` lists the lines holding a number that no row cites.
 
@@ -39,7 +42,8 @@ import unicodedata
 from dataclasses import dataclass
 from pathlib import Path
 
-from diagnoser.checks import (_DATE, Check, _bare, _has_phrase, _join_spaced, _next_name, _norm, _same_value, _value_spots, check_flags,
+from diagnoser.checks import (_DATE, EVENTS, Check, _bare, _has_phrase, _join_spaced, _next_name, _norm, _same_value, _value_spots, check_event_lines,
+                              check_event_rows, check_flags,
                               check_measurement_flags, parse_range, signed_number, to_number)
 from diagnoser.errors import UserError
 from diagnoser.scrub import MASK, cover, fold, load_identities, mask_spans, term_pattern
@@ -59,6 +63,8 @@ FREE_TEXT = {
     "notes": ("text",),
     "follow_ups": ("text",),
     "med_mentions": ("name_raw", "dose_raw", "sig_raw"),
+    "immunizations": ("vaccine", "manufacturer", "site"),
+    "procedures": ("name", "findings", "outcome", "specimen", "diagnosis", "grade", "margin"),
 }
 TABLES = ("lab_results", "measurements", *FREE_TEXT)
 
@@ -262,6 +268,11 @@ def check_text(rows: dict[str, list[dict]], lines: list[str]) -> tuple[list[Chec
                 kind = "text_not_on_lines" if said and sum(w in have for w in said) < FREE_TEXT_SHARE * len(said) else None
             if kind:
                 found.append(Check(table, i, 0, kind, line=row["line"]))
+            if table in EVENTS:
+                found += [Check(table, i, 0, k, line=row["line"]) for k in check_event_lines(table, row, run)]
+    for table in EVENTS:
+        items = rows.get(table, [])
+        found += [Check(table, i, 0, k, line=items[i]["line"]) for i, k in check_event_rows(table, items)]
     labs = rows.get("lab_results", [])
     found += [Check(c.table, c.index, 0, c.kind, line=labs[c.index]["line"]) for c in check_flags([r | {"page": 0} for r in labs])]
     measured = rows.get("measurements", [])

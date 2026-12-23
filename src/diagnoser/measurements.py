@@ -1,9 +1,13 @@
-"""Measured values that aren't lab results: body scans, bone density, gut microbiome reports, sizes on an image.
+"""Measured values that aren't lab results: body scans, bone density, gut microbiome reports, sizes on an image, vital signs.
 
 One record table, `measurements` (records.py), holds them all; `kind` says which sort a row is (`KINDS`). A test on
 blood, urine, semen, stool or another sample with a conventional result stays in `lab_results` (contract.py draws the
 line for the transcriber). Their values are read by `checks.measured_fields`, which keeps a minus sign, and checked
 against the page by `checks.check_measurements`; `body_scans` charts the body and bone scans.
+
+A vital sign (kind `vital_sign`) also says where it was taken (`setting`, only when the document does) and the position
+it prints. A blood pressure is transcribed as printed, "128/82", and checked against the page so; `split_pressure` then
+makes its two rows. A value that isn't plainly two whole numbers stays the one row it is, with its text.
 
 What agents never see: `withheld` says whether a document's measurements stay out of every agent's view. One fetal or
 obstetric row (a crown-rump length, a gestational age) with its date would date a pregnancy (AGENTS.md, Privacy). The
@@ -15,10 +19,12 @@ from __future__ import annotations
 
 import re
 
-KINDS = ("body_composition", "bone_density", "microbiome", "imaging", "other")
+VITAL = "vital_sign"
+KINDS = ("body_composition", "bone_density", "microbiome", "imaging", VITAL, "other")
+SETTINGS = ("clinic", "home")
 KIND_LABELS = {
     "body_composition": "body composition", "bone_density": "bone density", "microbiome": "gut microbiome",
-    "imaging": "imaging measurement", "other": "other",
+    "imaging": "imaging measurement", VITAL: "vital sign", "other": "other",
 }
 
 # Words that only an obstetric measurement, or a scan done for one, carries. Matching too much is the safe side here:
@@ -43,7 +49,7 @@ _ABDOMINAL = re.compile(r"\babdominal\s+circumference\b", re.IGNORECASE)  # a wa
 
 
 def _obstetric(row: dict) -> bool:
-    texts = [str(row.get(k) or "") for k in ("name", "site", "section", "method", "value_raw", "value_text", "ref_text", "unit_raw")]
+    texts = [str(row.get(k) or "") for k in ("name", "site", "section", "method", "value_raw", "value_text", "ref_text", "unit_raw", "position")]
     if _OBSTETRIC.search(" | ".join(texts)):
         return True
     if row.get("kind") in _NEVER_OBSTETRIC:
@@ -77,3 +83,43 @@ def withheld(record: dict) -> bool:
 
 def _texts(record: dict, table: str, *columns: str) -> list[str]:
     return [str(r.get(c) or "") for r in record.get(table) or [] if isinstance(r, dict) for c in columns]
+
+
+# ---- blood pressure ---------------------------------------------------------------------------------------------
+
+_PRESSURE_NAME = re.compile(r"\b(?:B\.?\s?/?\s?Ps?|NIBP|blood\s+pressures?)\b|\bsystolic\s*(?:/|and|over)\s*diastolic\b", re.IGNORECASE)
+_ONE_HALF = re.compile(r"\b(?:systolic|diastolic)\b", re.IGNORECASE)
+_PRESSURE = re.compile(r"\s*([0-9]{2,3})\s*/\s*([0-9]{2,3})\s*(mm\s*\[?Hg\]?)?\s*", re.IGNORECASE)
+HALVES = ("systolic", "diastolic")
+
+
+def pressure(kind: str | None, name: str | None, value: str | None) -> tuple[str, str] | None:
+    """The two numbers of a printed blood pressure, or None when the row isn't plainly one.
+
+    Only a vital sign named as a blood pressure, with a value that is two whole numbers and nothing else ("<90/60" and
+    "128/82/70" aren't), the first above the second: 82/128 is a misprint or a misread, and no half of it is kept as one."""
+    if kind != VITAL or not _PRESSURE_NAME.search(name or "") or len({w.lower() for w in _ONE_HALF.findall(name or "")}) == 1:
+        return None
+    m = _PRESSURE.fullmatch(value or "")
+    return (m.group(1), m.group(2)) if m and int(m.group(1)) > int(m.group(2)) else None
+
+
+def split_pressure(row: dict) -> list[dict]:
+    """A record row as one or two: a blood pressure becomes its systolic and its diastolic row, any other stays as it is.
+
+    Everything printed beside the value goes on both. A printed range is kept as text only: "<120/80" is a pair as well,
+    and neither bound is the other half's. A flag goes beside it in words, since the page doesn't say which half it is on."""
+    halves = pressure(row.get("kind"), row.get("name"), row.get("value_raw"))
+    if halves is None:
+        return [row]
+    rest = {k: v for k, v in row.items() if k not in ("value_text", "comparator", "ref_low", "ref_high", "flag")}
+    if row.get("flag"):
+        rest["ref_text"] = "; ".join(t for t in (row.get("ref_text"), f"flag printed for the pair: {row['flag']}") if t)
+    unit = row.get("unit_raw") or _PRESSURE.fullmatch(row["value_raw"]).group(3)
+    return [rest | {"name": f"{row['name']}, {half}", "value_raw": v, "value_num": float(v)} | ({"unit_raw": unit} if unit else {})
+            for half, v in zip(HALVES, halves)]
+
+
+def is_pressure_half(row: dict) -> bool:
+    """Whether a row is one half of a blood pressure this module split: its printed range is the pair's, not its own."""
+    return row.get("kind") == VITAL and str(row.get("name") or "").endswith(tuple(f", {h}" for h in HALVES))
