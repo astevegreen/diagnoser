@@ -50,7 +50,6 @@ Longitudinal medical histories are typically fragmented across dozens of PDF por
 
 ### 6. Deterministic Analytics & "Dropped Ball" Safety Audits
 All calculations run in repeatable Python scripts (`analyses/`), never in LLM mental math:
-* **Personal Baseline & Sub-Threshold Drift:** Tracks multi-year slopes and flags shifts exceeding 1.5–2 standard deviations from an individual's own baseline even when results remain "in range."
 * **Assay & Vendor-Shift Detection:** Flags apparent jumps that coincide with lab vendor switches, instrument changes, or shifted reference intervals.
 * **Derived Ratios & Clinical Calculators:** Computes longitudinal Triglyceride/HDL, non-HDL cholesterol, BUN/Creatinine, Neutrophil-to-Lymphocyte ratio, eGFR slope, **AHA PREVENT**, **FIB-4**, and **HOMA-IR**.
 * **Unclosed Follow-Up Scanner (`v_open_follow_ups`):** Extracts action items from years of reports (*"repeat imaging in 12 months," "recheck in 6 weeks"*) and tracks whether a subsequent document ever closed the loop.

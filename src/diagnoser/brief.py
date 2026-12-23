@@ -13,10 +13,10 @@ Three steps, each its own function so tests can run them apart:
      owner's typed detail; the "not sure" ones come last, in a group of their own
      (owner, 21 Dec 2026). The clarifying questions an agent asked are left out. A "no"
      is printed: it is a pertinent negative a clinician wants;
-   - abnormal or drifting labs: for each test, its latest canonical result
+   - abnormal labs: for each test, its latest canonical result
      when the lab flagged it or it falls outside the range printed with it.
-     The band around the person's own baseline (`BASELINE_BAND`) isn't
-     computed anywhere yet, so drifting values within range aren't listed;
+     Drift from the person's own baseline within range isn't listed: there is
+     no rule for it (`BASELINE_BAND`; owner, 23 Dec 2026);
    - the medication and supplement list: the medication log's open periods
      (`regimen_periods`), with how many reconciliation rows are still open;
    - allergies, and test-confirmed negatives (profile-wide `exclusions` with
@@ -120,7 +120,7 @@ TEMPLATES = Path(__file__).resolve().parent / "templates"
 SECTIONS = ("issues", "labs", "medications", "allergies", "possibilities", "questions", "open_loops")
 TITLES = {
     "issues": "Active issues and their trajectory",
-    "labs": "Abnormal or drifting labs",
+    "labs": "Abnormal labs",
     "medications": "Medications and supplements",
     "allergies": "Allergies and test-confirmed negatives",
     "possibilities": "Open possibilities",
@@ -150,9 +150,8 @@ FITS: tuple[tuple[float, dict[str, int]], ...] = (
 LABEL_MAX = 120
 CHECKINS_SHOWN = 5  # the latest severities shown as an issue's trajectory
 PRIOR_SHOWN = 2  # earlier values shown beside a lab result
-# A band around the person's own baseline, for "drifting" labs (PLAN §6 M4). How wide is the
-# owner's call (medical), and no baseline is computed yet, so it is off: only flagged or
-# out-of-range results are listed.
+# A band around the person's own baseline, for "drifting" labs. The owner chose no drift rule
+# (medical, 23 Dec 2026), so it stays off: only flagged or out-of-range results are listed.
 BASELINE_BAND: float | None = None
 EDGE_TIMEOUT = 120  # seconds; a cold start on a busy machine has taken over a minute
 EDGE_PROFILE = "diagnoser-edge-"  # how a throwaway profile folder's name starts

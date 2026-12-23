@@ -161,7 +161,7 @@ def test_one_answer_is_recommended_per_question_with_its_reason_and_each_has_a_s
 HASHES = {
     "sr-achilles": "ab832c5a482e5fae",
     "sr-calf-clot": "eb76a9bb6eb76cf4",
-    "sr-fq-tendon": "c95dfe3c3ece7abe",
+    "sr-fq-tendon": "44cd53d4eec6c80c",
     "sr-fq-start": "6d4b22325e117a0a",
     "sr-chest-pain": "bb01700390d6f88a",
     "sr-neuro": "6a65609974387f56",

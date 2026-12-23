@@ -476,7 +476,7 @@ A live SQLite file in a synced folder risks torn writes and conflict copies. So 
 - **Red flags are deterministic Python rules.** They run on every check-in, every medication change, and before every differential. Examples:
   - General: chest pain, a new neurological deficit, fever with a hot joint.
   - Achilles tendon rupture: a sudden pop, or being unable to push off or rise onto the toes, means same-day care; calf swelling with warmth is urgent.
-  - New tendon pain within weeks of starting a fluoroquinolone means contacting the prescriber today.
+  - New tendon pain within weeks of starting a fluoroquinolone means getting medical help right away, as the drug label says (owner, 23 Dec 2026).
 
   A hit shows a "see a clinician" banner, and holds the differential for that issue until the owner acknowledges the banner on the page.
 - **Wording:** "possibilities to discuss with a clinician", never a diagnosis.
@@ -574,7 +574,7 @@ A live SQLite file in a synced folder risks torn writes and conflict copies. So 
 **M4: the doctor brief (b).**
 - **Contents:**
   - active issues and their trajectory, each with its history answers under their clinical terms: a "no" is a pertinent negative; the "not sure" ones come last, in a group of their own (owner, 21 Dec 2026);
-  - abnormal or drifting labs (a simple band around the person's own baseline);
+  - abnormal labs (no drift from the person's own baseline: owner, 23 Dec 2026);
   - the reconciled medication and supplement list;
   - allergies and test-confirmed negatives (owner, 13a);
   - open possibilities: hypotheses marked "considering", each with its evidence for and against;
@@ -653,7 +653,7 @@ A live SQLite file in a synced folder risks torn writes and conflict copies. So 
   - 72-hour pre-draw wearable context;
   - vendor and assay-shift detection;
   - AHA PREVENT, FIB-4, HOMA-IR and the other calculators (cheap once labs are clean);
-  - baseline drift beyond the simple band;
+  - drift from a person's own baseline;
   - the full interference and nutrient-depletion auditor (only the biotin rule stays).
 - **Registries and ledgers:** the radiation registry, the preventive screening ledger, and the family-history graph.
 - **Documents and workflows:**

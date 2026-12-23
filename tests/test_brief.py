@@ -98,6 +98,7 @@ def test_sections_come_in_plan_order_from_the_cache(bfx):
     assert (ldl["day"], ldl["value"], ldl["flag"], ldl["range"], ldl["cite"]) == ("2025-03-14", "112", "H", "<100", "A1")
     assert ldl["prior"] == ["3.1 mmol/L (2023-09-12)", "104 mg/dL (2024-03-15)"]
     assert s["labs"]["baseline_band"] is None
+    assert brief.TITLES["labs"] == "Abnormal labs"  # no drift rule, so the heading must not claim one
 
     assert [(r["name"], r["dose"], r["since"]) for r in s["medications"]["rows"]] == [("Vitamin D3", "1000 IU once a day", "2019")]
     assert s["issues"] == {"rows": [], "more": 0, "available": True, "placeholder": False}  # M2b's tables, no issues yet
