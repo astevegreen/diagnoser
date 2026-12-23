@@ -79,7 +79,8 @@ def written(fx, profile: str, kind: str | None = None) -> list[dict]:
 
 def refused(r, words: str) -> None:
     assert r.status_code == 422, r.status_code
-    assert words in unescape(re.search(r'<p class="banner fail" role="alert">(.*?)</p>', r.text).group(1))
+    said = re.search(r'<p class="banner fail" role="alert">(.*?)</p>', r.text).group(1)
+    assert words in unescape(re.sub(r"</?a\b[^>]*>", "", said))  # the words, with any link's tags left out
 
 
 def add_doc(fx, doc_id: str, day: str, profile: str = "pb", loinc: str = TEST, analyte: str = "Synthetic ratio") -> None:

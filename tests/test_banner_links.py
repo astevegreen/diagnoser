@@ -42,10 +42,20 @@ def test_a_refused_action_is_not_offered_again_and_sections_are_linked_directly(
     assert banner_links.find("Update database refused: this machine is marked portable.") == []
     for text, href in {"Open the Privacy list section on Setup to save entries.": "/setup#identities",
                        "confirm it on Setup under Encrypted backup": "/setup#backup",
+                       "Open Setup, Encrypted backup, check the fingerprint": "/setup#backup",
+                       "a profile whose sex is male on Setup": "/setup#profiles",
                        "are turned off on the Home page first": "/#agent-data",
                        "Open Inventory to assign each file.": "/inventory#assign"}.items():
         assert [x["href"] for x in banner_links.find(text)] == [href]
     assert '<a href="/setup#update-database">Update database on Setup</a>' in trends.view_header("pa", "1-1", "set", stale=True)
+
+
+def test_a_page_that_could_not_open_links_to_the_fix():
+    env = Environment(loader=FileSystemLoader(TEMPLATES), autoescape=True)
+    env.filters["linked"] = banner_links.linked
+    line = next(x for x in env.loader.get_source(env, "closed.html")[0].splitlines() if "{{ text" in x)
+    assert _links(env.from_string(line).render(text="Press Update database on Setup, <then> reload.")) == [
+        ("/setup#update-database", "Update database on Setup")]
 
 
 def test_the_empty_review_page_says_when_documents_were_dismissed():
