@@ -19,7 +19,7 @@ permissions:
 jobs:
   # The "Protect main" ruleset requires this job by name: keep it `test`.
   test:
-    # Windows, like both of the owner's machines: the guard, winsys and keystore tests run only there
+    # Windows, the only supported platform: the guard, winsys and keystore tests run only there
     # (`windows_only` in tests/conftest.py), and the guard matches Windows path forms.
     runs-on: windows-latest
     # Runs took up to 20 minutes on 2 Dec 2026; the limit stops a hung run early instead of after six hours.

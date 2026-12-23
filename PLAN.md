@@ -1,9 +1,6 @@
 # Diagnoser plan
 
 - **Status:** converged
-- **Room:** `diagnoser-54ffd9`
-- **Project:** `C:\Antigravity\Diagnoser`
-- **Session:** `sess-1795973044271-cf7b4f`
 - **Messages:** 11
 - **Exported:** 2026-11-29T20:39:06.813Z
 
@@ -152,8 +149,7 @@ v1 goals follow Decision 1's order, with Decision 2 placed before the brief (own
   - Digital pages are sent as the page image plus the text layer.
   - The API key is held by `keyring` in Windows Credential Manager, never in the repo or a file.
 - **An independent local OCR engine for scans:** RapidOCR, the owner's pick from the M1.0 benchmark (29 Nov 2026).
-  - On 10 real scan pages at 300 dpi, RapidOCR found 1056 numbers and Tesseract 1013; 918 were read the same by both.
-  - The owner judged a third of the 181 disagreements and found RapidOCR the better reader. Tesseract was faster (about 2 s a page against 8 s), which doesn't matter at this volume.
+  - On a small benchmark of scan pages, RapidOCR read numbers better than Tesseract. Tesseract was faster, which doesn't matter at this volume.
 - **Headless Edge (`--print-to-pdf`)** renders the brief.
 - **`platformdirs`** gives the app-data folder, `%LOCALAPPDATA%\Diagnoser\`, without hard-coding it.
 - **Pydantic** schemas are the extraction contract. **pytest** for tests, on Windows.
@@ -239,7 +235,7 @@ A live SQLite file in a synced folder risks torn writes and conflict copies. So 
 | `…/refcache/` | openFDA, RxNav, DSLD and PubMed responses (re-fetchable) | the reference fetchers | through `diagnoser` only |
 | `…/locks/` | An advisory `verify.lock` | verification | — |
 | App-data folder | `health.sqlite`, the cache. `rebuild` recreates it deterministically, with no network calls, from verified, events, differentials, imports, mappings and the repo's seed tables. RxCUIs are resolved when an entry is written, and stored with it. Also `edge-profile/`, the page's dedicated browser profile, which holds its session cookie. | `rebuild`, `serve` | **denied**; read-only through `diagnoser query` only |
-| Repo `C:\Antigravity\Diagnoser` | Code, the Apps Script source, `LICENSE` (AGPL-3.0), and generic seed tables: LOINC seed, unit table, red-flag rules, drug-signal table, CPIC table, biometric metric table (§6.3). Planning docs (`PLAN.md`, `docs/plans/`, `docs/owner/`) are `export-ignore`. **No personal data in what is shared, and no owner paths, IDs or keys in code** (owner, 3c). Synced by git through a private GitHub repo (owner, 29 Nov 2026). | developers | read |
+| Repo `C:\Antigravity\Diagnoser` | Code, the Apps Script source, `LICENSE` (AGPL-3.0), and generic seed tables: LOINC seed, unit table, red-flag rules, drug-signal table, CPIC table, biometric metric table (§6.3). Planning docs (`PLAN.md`, `docs/plans/`, `docs/owner/`) are `export-ignore`. **No personal data in what is shared, and no owner paths, IDs or keys in code** (owner, 3c). Synced by git through a GitHub repo (owner, 29 Nov 2026). | developers | read |
 | `.local/` (git-ignored) | `machine.toml`: data root, raw-root mount paths, machine ID, `portable`, the Genome reports folder where present, the agent-data-settings confirmation. `serve.lock`: port and PID, no secret. `logs/`: full tracebacks. | the owner, the page, the tool | denied |
 
 **Rules:**
@@ -477,9 +473,9 @@ A live SQLite file in a synced folder risks torn writes and conflict copies. So 
 
 **Safeguards:**
 - **Red flags are deterministic Python rules.** They run on every check-in, every medication change, and before every differential. Examples:
-  - Achilles: a sudden pop, or being unable to push off or rise onto the toes, means same-day care; calf swelling with warmth is urgent.
-  - New tendon pain within weeks of starting a fluoroquinolone means contacting the prescriber today.
   - General: chest pain, a new neurological deficit, fever with a hot joint.
+  - Achilles tendon rupture: a sudden pop, or being unable to push off or rise onto the toes, means same-day care; calf swelling with warmth is urgent.
+  - New tendon pain within weeks of starting a fluoroquinolone means contacting the prescriber today.
 
   A hit shows a "see a clinician" banner, and holds the differential for that issue until the owner acknowledges the banner on the page.
 - **Wording:** "possibilities to discuss with a clinician", never a diagnosis.
@@ -539,11 +535,11 @@ A live SQLite file in a synced folder risks torn writes and conflict copies. So 
   - disagreements are highlighted;
   - poor pages are extracted twice.
 - **M1.4 Machine-readable records (§6.4):** CSV and TSV lab exports read through a mapping file, with no model; Markdown and plain text structured by Gemini from the text alone; both cite lines instead of pages. HTML and DOCX follow only if the inventory counts any.
-- **Sizing (about 100–200 pages):**
+- **Sizing (a few hundred pages at most):**
   - one document per screen, keyboard-driven and resumable, with no job system;
   - review works on either machine;
   - extractions are cached by file hash and prompt version;
-  - the owner's review time is the real cost, roughly a few hours for the scans.
+  - the user's review time is the real cost.
 - **Normalization:**
   - a hand-confirmed LOINC map covering only the tests that appear, keyed by the printed name or by the name with a specimen, which wins;
   - a unit table with factors per analyte;
@@ -616,7 +612,7 @@ A live SQLite file in a synced folder risks torn writes and conflict copies. So 
   - **History:** it lists personal files that exist in git history.
 
   It prints only counts and commit hashes; the details are on the page.
-- **The share is a `git archive` of HEAD,** so history never leaves the machine.
+- **The share is a `git archive` of HEAD,** so the kit carries no history. The GitHub repo does: treat everything pushed to it as public.
 - **`serve --fixtures`** is the demo.
 
 #### 6.1 Logging from the phone (Decision 5; owner 8a, 2a)
@@ -667,8 +663,8 @@ A live SQLite file in a synced folder risks torn writes and conflict copies. So 
 - **Other:** SNOMED, local inference, PDF redaction, and the README's full pseudonymized pipeline (owner, 2a).
 
 #### 6.3 Other health-data sources: one importer, a mapping file per source (owner, 4 Dec 2026)
-Wearables and trackers beyond Garmin (Google Health, Whoop, Mira and the like) come in through one general importer, never code for each platform. The structure is the owner's job: each source gets a short mapping file, written once and confirmed on the page.
-- **The metric table,** a seed table in the repo: each metric's name, its standard unit and the units it converts from (`weight` in kg, `resting_hr` in bpm, `hrv_rmssd` in ms, `sleep_min`, a hormone reading). Adding a metric is a one-line change with a test.
+Wearables and trackers beyond Garmin (Google Health and the like) come in through one general importer, never code for each platform. The structure is the owner's job: each source gets a short mapping file, written once and confirmed on the page.
+- **The metric table,** a seed table in the repo: each metric's name, its standard unit and the units it converts from (`weight` in kg, `resting_hr` in bpm, `hrv_rmssd` in ms, `sleep_min`). Adding a metric is a one-line change with a test.
 - **A mapping file per source and profile,** `mappings/sources/<profile>/<source>.toml`, holding one table for each file shape the source exports. A source that splits its export into several CSVs (one for weight and one for blood pressure, say) gets several tables in its one file. Each table has its own layout and columns, and every table writes under the file's `source`. The layouts:
   - the wide layout (one row per day, a column per metric) names the date column and its format, and each metric's column and unit;
   - the long layout (one reading per row) names the date, metric, value and unit columns. An export the owner reshapes by hand uses it;
@@ -934,7 +930,7 @@ Today every result is judged against the range printed with it. A second view ju
   - Google Health Takeout: its folders, and whether each metric is CSV or JSON;
   - the in-app medical-records export: FHIR or PDF;
   - whether Garmin data reaches Google Health through Health Connect;
-  - which Garmin export it is: the full account export ("Export Your Data"), whose layout matched `garmin.py` on a real import (7 Dec 2026);
+  - which Garmin export it is: the full account export ("Export Your Data"), whose layout matches `garmin.py` (7 Dec 2026);
   - the Genome file headers.
 - **Machines (settled in M0):**
   - the laptop's Windows edition, which decides BitLocker or Device Encryption;
@@ -973,7 +969,7 @@ Each milestone ends with a working command or page and its tests.
 
 ## Part C — Still open for the owner (recommendation first)
 1. **When to encrypt the laptop:**
-   - (a) **Now, if Drive for desktop already syncs My Drive to the laptop**, because the raw records are already on its disk;
+   - (a) **Now, if Drive for desktop already syncs My Drive to the laptop**, because the raw records would already be on its disk;
    - (b) when the repo is added. The tool enforces it from then on, but files Drive synced earlier stay unencrypted until then.
 2. **Confirm the household reading:** two profiles, the owner and a second adult; both can see both; both have agreed.
 3. **Owner actions before agents read data** (not choices): turn off Claude's training setting, and Antigravity's Enable Telemetry on each machine that runs it.

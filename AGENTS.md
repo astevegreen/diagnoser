@@ -11,7 +11,7 @@ Diagnoser turns a person's medical records, and those of a household member such
 - The guided tour follows the page: after changing a template or the sidebar, run `uv run pytest tests/test_tour.py`; `docs/tour.md` says how to fix what it names.
 
 ## Privacy (hard rules)
-- **Reach real data only through `diagnoser` subcommands**, and only the ones the owner has cleared: `doctor` and `inventory` (counts only), plus the scrubbed read/proposal commands (`query`, `doc`, `context`, `label`, `brief show`, `map propose`, `regimen propose`; cleared 6 Dec 2026 after owner preview). The file tools and the shell never open:
+- **Reach real data only through `diagnoser` subcommands**, and only the ones the owner has cleared: `doctor` and `inventory` (counts only), plus the scrubbed read/proposal commands (`query`, `doc`, `context`, `label`, `brief show`, `map propose`, `regimen propose`; cleared 6 Dec 2026). The file tools and the shell never open:
   - `.local/` (machine config, logs, guard previews);
   - the data root (`My Drive\Diagnoser`), the raw roots, and anything else under My Drive or `G:\`;
   - the app-data folder (`%LOCALAPPDATA%\Diagnoser`);

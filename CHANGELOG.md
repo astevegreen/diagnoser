@@ -67,7 +67,7 @@ Release candidate: every planned milestone is built and tested on synthetic data
 
 ### M6: sharing
 - `share-check` looks for personal strings in the copy to share and in past commits.
-- A share kit: planning and household notes stay out of the shared copy.
+- A share kit: planning notes stay out of the shared copy.
 
 ### User experience
 - Plain-English labels, sliders and chips, inline help and fixes for common errors.

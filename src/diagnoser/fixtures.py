@@ -57,7 +57,7 @@ CLINIC = "Clínica Ñandú"  # stored on disk in NFD
 OWNER_FOLDER = "Quillon Testperson Records"
 SPOUSE_FOLDER = "Averlyn Shared Labs"
 HOUSEHOLD_FOLDER = "Testperson Samplewood household"
-SPOUSE_FIRST = "Averlyn"  # Genome sample folders are named with family first names
+SPOUSE_FIRST = "Averlyn"  # Genome sample folders are named with first names
 SHORTCUT_ID = "1FakeShortcutId0001"
 # The Garmin export carries the account's user name in file names and fields, and device and profile IDs.
 GARMIN_USER = "kestrelfox_trails"
