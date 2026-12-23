@@ -536,7 +536,9 @@ def _medications(conn: sqlite3.Connection, profile: str, limits: dict[str, int],
     today = today or date.today().isoformat()
     current = [p for p in regimen._periods(conn, profile) if regimen.current(p, today)]
     current.sort(key=lambda p: (p["name_entered"] or "").casefold())
-    rows = [{"name": p["name_entered"], "kind": p["kind"], "dose": _dose_text(p), "since": p["start_date"] or "date unknown"} for p in current]
+    # `until`: a planned course's last day in the range it is in today; None without a plan, or when a logged stop ends it first.
+    rows = [{"name": p["name_entered"], "kind": p["kind"], "dose": _dose_text(p), "since": p["start_date"] or "date unknown",
+             "until": regimen.planned_last_day(p)} for p in current]
     out = _section(rows, limits["medications"])
     n = open_reconciliation or 0
     if open_reconciliation is None and _has_table(conn, "reconciliation_items"):

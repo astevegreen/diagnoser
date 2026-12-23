@@ -146,10 +146,11 @@ footer { color: #444; font-size: 7pt; border-top: 0.5pt solid #999; padding-top:
 <section id="medications">
   <h2>{{ brief.titles.medications }}</h2>
   {% if sec.rows %}
-  <table>{{ cols([39, 9, 41, 11]) }}
+  {# A planned last day needs a wider date column, taken from the two that wrap. #}
+  <table>{{ cols([37, 9, 39, 15] if sec.rows | selectattr("until") | list else [39, 9, 41, 11]) }}
     <tr><th>Name</th><th>Kind</th><th>Dose</th><th>Since</th></tr>
     {% for r in sec.rows %}
-    <tr><td class="full">{{ r.name }}</td><td>{{ r.kind }}</td><td class="full">{{ r.dose }}</td><td>{{ r.since }}</td></tr>
+    <tr><td class="full">{{ r.name }}</td><td>{{ r.kind }}</td><td class="full">{{ r.dose }}</td><td>{{ r.since }}{% if r.until %}<br>until {{ r.until }}{% endif %}</td></tr>
     {% endfor %}
   </table>
   {% endif %}

@@ -2,6 +2,7 @@
 
 import json
 import os
+from datetime import date, timedelta
 from pathlib import Path
 
 import pymupdf
@@ -905,3 +906,34 @@ def test_rows_of_one_printed_name_show_their_specimen_when_it_differs(bfx):
     assert rows == {("Zindle", "500"): "Urine", ("Zindle", "600"): "Serum", ("Zindle", "700"): None, ("Plimsol", "800"): None}
     page = brief.render_html(b)
     assert "Zindle (Urine)" in page and "Zindle (Serum)" in page and "Plimsol (" not in page
+
+
+def _planned_course(fx) -> str:
+    """One item taken only inside planned dates that hold `TODAY`; returns the last one."""
+    item, last = "it-00000000000000aa", (date.fromisoformat(TODAY) + timedelta(days=20)).isoformat()
+    _ev(fx, regimen.ADDED, "2026-01-04T09:00:00Z", item_id=item, name="Aaa planned course", item_kind="rx")
+    _ev(fx, regimen.STARTED, "2026-01-04T10:00:00Z", item_id=item, date="2026-01-04", precision="day")
+    _ev(fx, regimen.PLANNED, "2026-01-04T11:00:00Z", item_id=item, ranges=[{"from": "2026-01-04", "to": last}])
+    run_rebuild(fx.ctx, fx.cfg)
+    return last
+
+
+def test_a_planned_courses_last_day_is_on_the_brief(bfx):
+    last = _planned_course(bfx)
+    b = _assemble(bfx)
+    rows = {r["name"]: r["until"] for r in b["sections"]["medications"]["rows"]}
+    assert rows == {"Aaa planned course": last, "Vitamin D3": None}
+    assert f"<td>2026-01-04<br>until {last}</td>" in brief.render_html(b)
+
+
+@NEEDS_EDGE
+@pytest.mark.slow
+def test_a_planned_last_day_prints_whole_on_one_page_with_edge(bfx):
+    _stuff(bfx)
+    last = _planned_course(bfx)
+    _later_tables(bfx, n=8)
+    path, n = brief.render(bfx.cfg, bfx.ctx.cache_db, "pa", TODAY)
+    assert n["brief_pages"] == 1
+    with pymupdf.open(path) as doc:
+        flat = "".join(doc[0].get_text().split())
+    assert f"until{last}" in flat
