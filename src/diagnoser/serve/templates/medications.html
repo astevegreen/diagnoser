@@ -154,7 +154,7 @@
     <input type="hidden" name="action" value="confirm">
     <ul class="med-list">
       {% for c in current %}
-      <li><label><input type="checkbox" name="items" value="{{ c.item.item_id }}" checked> <strong>{{ c.item.name_entered }}</strong></label>
+      <li id="med-{{ c.item.item_id }}"><label><input type="checkbox" name="items" value="{{ c.item.item_id }}" checked> <strong>{{ c.item.name_entered }}</strong></label>
         <span class="muted">{{ kinds[c.item.kind] }}{% if c.item.form_route %}, {{ c.item.form_route }}{% endif %}</span>: <span class="tabular">{{ c.dose }}</span>, since {{ c.since }}{% if c.until %}, until {{ c.until }}{% endif %}
         {% if c.plan %}<br><span class="muted">Planned dates: {{ plan_text(c.plan) }}</span>{% endif %}</li>
       {% endfor %}
@@ -178,7 +178,7 @@
     <p class="muted">Items whose planned dates leave today out: before their first day, or in a gap between two ranges. They count as current again on their next planned day.</p>
     <ul class="med-list">
       {% for c in planned %}
-      <li><strong>{{ c.item.name_entered }}</strong> <span class="muted">{{ kinds[c.item.kind] }}</span>: <span class="tabular">{{ c.dose }}</span>{% if c.next %}, next from {{ c.next }}{% endif %}
+      <li id="med-{{ c.item.item_id }}"><strong>{{ c.item.name_entered }}</strong> <span class="muted">{{ kinds[c.item.kind] }}</span>: <span class="tabular">{{ c.dose }}</span>{% if c.next %}, next from {{ c.next }}{% endif %}
         <br><span class="muted">Planned dates: {{ plan_text(c.plan) }}</span></li>
       {% endfor %}
     </ul>
@@ -371,7 +371,7 @@
     <p class="muted">Stopped medications you took in the past, or items added without a start date yet.</p>
     {% for it in not_started + stopped %}
     {% set s_uid = "start-" ~ it.item_id %}
-    <form method="post" action="/medications/{{ profile }}">
+    <form id="med-{{ it.item_id }}" method="post" action="/medications/{{ profile }}">
       <input type="hidden" name="action" value="start"><input type="hidden" name="item_id" value="{{ it.item_id }}">
       <fieldset><legend>{{ it.name_entered }}{% if it.item_id in ended %} <span class="muted">(planned dates ended {{ ended[it.item_id].last }})</span>{% elif it in stopped %} <span class="muted">(stopped earlier — past medication)</span>{% else %} <span class="muted">(not started yet)</span>{% endif %}</legend>
         <div class="form-group">

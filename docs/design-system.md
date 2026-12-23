@@ -140,6 +140,11 @@ One style each, by class, so templates only choose:
   "Records & setup: N pages need you" row (`info` dot) linking to `/records`. "No loose ends today" shows only when the database is current and every source was read, with what was
   checked and when; otherwise the block lists what it couldn't check. A check added to it must fail into that list,
   never into zero.
+- **Search**: `form.site-search` in the shell, for the active person (`serve/search.py`). It is a POST: the words never
+  go in an address, a title or a log. The answer page has one `section.search-group` per kind with a `.search-hits`
+  list: title link, date, the fields that matched with `mark.hit`, then the source. Links land on an element id (a
+  table row, a list item) that `:target` tints. "Nothing found" shows only when every source was read and nothing
+  waits to be read in; a source added to it must fail into "Couldn't search everything", never into zero hits.
 - **Flare check**: `section.flare-check` above an issue's check-ins, once the owner accepted the rule (`flare.py`): one
   `.med-card` per check, never a joined verdict. `warn` when a check is met or entries couldn't be read, `info` when it
   can't tell, `calm` otherwise; never `ok`, since a calm score is no all-clear.
@@ -162,8 +167,8 @@ One style each, by class, so templates only choose:
 ## 5. Shell and navigation
 
 - **Wide (1120px and up)**: a 256px sidebar (`header.site-header`) with the brand, the profile card
-  (avatar, name, token, switch buttons), the grouped nav and the appearance control; content to the right.
-- **Narrower**: a slim top bar (brand, profile, Menu button). Menu opens the same `<nav>` as a native
+  (avatar, name, token, switch buttons), the search box, the grouped nav and the appearance control; content to the right.
+- **Narrower**: a slim top bar (brand, profile, Menu button) with the search box on a second row. Menu opens the same `<nav>` as a native
   popover panel (no script: `popovertarget`), in two columns from 600px. One nav tree at every width.
 - **The sidebar holds what the owner reads; the upkeep is one link away**:
   - Home: Home
