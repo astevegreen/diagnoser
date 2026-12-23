@@ -4,9 +4,18 @@ All notable changes to Diagnoser are listed here, in the style of [Keep a Change
 
 ## [Unreleased]
 
+- The brief shows the specimen beside a test name when results of that name came from different specimens (blood and urine).
+- A Garmin or wearable import folder whose extract is missing is now reported, like an empty one.
+- An edit made to your laptop's copy of a phone answer (close, rename, remove) is no longer lost once the two computers sync.
+- Medications flags a phone answer that ended up logged against two items.
+- A literature search keeps a test name's wording such as "direct" or "high sensitivity", so those tests search apart from their plain namesakes.
+- Repeated table exports: a result with no printed specimen is no longer marked a copy of a urine one when a closer match or a second specimen could be the right one.
+- Review now highlights a text result (such as "Detected") that was only found after the next test's name on the same line.
+- A medication stop or dose change logged for a later day now says on Medications when it takes effect, with no forms that could only fail; until a later dose change's day, only the earlier dose is current, in the brief too.
+- A refused privacy-list save keeps what you typed on the page, under the saved list, so it can be copied across.
+- Setup's privacy list boxes show what is saved again. Since the guided Setup page they came up empty, so saving replaced a person's whole list with only what was just typed: check each list on Setup.
 - **Mentioned, not found here**: Trends lists what the records name but don't hold: a referral with no later visit note, a scan or test with no report, and a follow-up past its date with no answer, each with the line that mentions it. Mark one as have it, asked for it or not needed, and undo it. **Draft a request** fills in a letter and a portal message to edit and copy, with blanks for what isn't known; it is never saved or sent. The list matches words only, says what it couldn't check, and never says the records are complete.
 - **Search on the page**: a box in the sidebar (under the top bar on a narrow window) finds words in the records of the person shown: results, notes, medications, conditions and allergies, imaging, follow-ups, issues and check-ins, each with its date and a link to the item. Whole words and word starts, any case; with several words an item must hold them all; the newest 20 of a kind are listed and it says when there are more. It runs on this computer with no AI, and the words typed are never put in an address, a log or a file. It says "Nothing found" only when everything could be read: otherwise it names what it couldn't search, or how many documents and phone entries aren't read in yet.
-- Setup's privacy list boxes show what is saved again. Since the guided Setup page they came up empty, so saving replaced a person's whole list with only what was just typed: check each list on Setup.
 - **Flare check** (drafted, off until you accept it for a person on Safety rules): two separate checks of an issue's newest severity score, above its check-ins on the Issues page. One asks whether the score is unusual for the person, against their own earlier scores; the other whether the rise is as large as a published worsening figure. Each shows its numbers, sources and technical choices. With few check-ins it says "Not enough check-ins yet", and when saved entries can't be read it says so instead of giving a calm answer. Update every machine before accepting it: an older version can't read the rule.
 - **No loose ends today**: Home opens with what needs you for the person shown (open red flags, overdue follow-ups, the medication list's confirmation and items to reconcile, then one row counting the Records & setup pages that do), or says nothing is left, with what was checked and when. It never says so when the database is missing or behind or something couldn't be read; it names that instead, and says when no red-flag rules are in force or few lab results are read in. Setup progress moved below the health cards.
 - A simpler sidebar: Home, the health pages and one **Records & setup** link, which counts the upkeep pages that need you and lists them all with what each is for. Garmin and Genome show only for a person with that data. No page is removed and every address still works.
@@ -70,7 +79,7 @@ Release candidate: every planned milestone is built and tested on synthetic data
 
 ### M6: sharing
 - `share-check` looks for personal strings in the copy to share and in past commits.
-- A share kit: planning and household notes stay out of the shared copy.
+- A share kit: planning notes stay out of the shared copy.
 
 ### User experience
 - Plain-English labels, sliders and chips, inline help and fixes for common errors.

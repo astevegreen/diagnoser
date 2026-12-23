@@ -37,7 +37,7 @@ import unicodedata
 from dataclasses import dataclass
 from pathlib import Path
 
-from diagnoser.checks import _DATE, Check, _has_phrase, _join_spaced, _norm, _same_value, check_flags, parse_range, to_number
+from diagnoser.checks import _DATE, Check, _has_phrase, _join_spaced, _next_name, _norm, _same_value, check_flags, parse_range, to_number
 from diagnoser.errors import UserError
 from diagnoser.scrub import MASK, cover, fold, load_identities, mask_spans, term_pattern
 from diagnoser.textfile import decode, normalize
@@ -187,7 +187,7 @@ def _find(seq: list[str], want: list[str]) -> int | None:
     return None
 
 
-def _lab_check(row: dict, run: str, elsewhere: list[_Token]) -> str | None:
+def _lab_check(row: dict, run: str, elsewhere: list[_Token], names: list[list[str]]) -> str | None:
     toks = _tokens(run)
     words = [t.word for t in toks]
     want = [t.word for t in _tokens(row["analyte"])]
@@ -198,7 +198,8 @@ def _lab_check(row: dict, run: str, elsewhere: list[_Token]) -> str | None:
     value = row["value"]
     if not re.search(r"\d", value):
         said = [t.word for t in _tokens(value)]
-        return None if _has_phrase(words, said, at + len(want)) else "value_not_next_to_name"  # not inside "Not Detected"
+        stop = _next_name(words, at + len(want), [n for n in names if n != want], said)
+        return None if _has_phrase(words, said, at + len(want), stop) else "value_not_next_to_name"  # not inside "Not Detected"
     first = next((t for t in after if t.kind == "result"), None)
     num = to_number(value)
     printed = [b for t in toks if t.kind == "range" for b in t.bounds]
@@ -235,7 +236,8 @@ def check_text(rows: dict[str, list[dict]], lines: list[str]) -> tuple[list[Chec
             cited.update(span)
             if table == "lab_results":
                 elsewhere = [t for n, toks in enumerate(per_line, 1) if n not in span for t in toks]
-                kind = _lab_check(row, run, elsewhere)
+                names = [[t.word for t in _tokens(r["analyte"])] for r in rows[table]]
+                kind = _lab_check(row, run, elsewhere, names)
             else:
                 said = [w for f in FREE_TEXT[table] for w in _words(row.get(f) or "")]
                 have = set(_words(run))

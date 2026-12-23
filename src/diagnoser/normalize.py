@@ -442,25 +442,45 @@ def _dedup(conn: sqlite3.Connection) -> int:
         if r["mapping"] and r["day"] and r["profile_id"] is not None:
             key = (r["profile_id"], r["mapping"], analyte_key(r["analyte_raw"]), r["day"], r["comparator"], unit_key(r["unit_raw"]))
             cum.setdefault(key, []).append(r)
+    by_id = {r["id"]: r for r in rows}
+    spec = {r["id"]: specimen_key(r["specimen"]) for r in rows}
+
+    def alike(a: sqlite3.Row, b: sqlite3.Row) -> bool:
+        if a["doc_id"] == b["doc_id"]:
+            return False
+        if a["value_num"] is not None and b["value_num"] is not None:
+            tol = max(0.5 * 10 ** -_decimals(a["value_raw"], a["value_num"]), 0.5 * 10 ** -_decimals(b["value_raw"], b["value_num"]))
+            return abs(a["value_num"] - b["value_num"]) <= tol + 1e-9
+        if a["value_num"] is None and b["value_num"] is None:
+            ta = (a["value_text"] or a["value_raw"] or "").strip()
+            return bool(ta) and ta == (b["value_text"] or b["value_raw"] or "").strip()
+        return False
+
+    def join_specimen(a: int, b: int) -> None:
+        """`join`, unless the two groups together would hold two specimens (blood and urine of one name)."""
+        if len({spec[i] for i in members[find(a)] | members[find(b)]} - {""}) <= 1:
+            join(a, b)
+
+    def docs(x: int) -> set[str]:
+        return {by_id[i]["doc_id"] for i in members[find(x)]}
+
     for rs in cum.values():
+        # Rows of one specimen (or of none) first; then a row with none takes a specimen row only when every match
+        # of it has the same specimen and the two groups don't already hold a row of each other's document.
         for i, a in enumerate(rs):
             for b in rs[i + 1 :]:
-                if a["doc_id"] == b["doc_id"]:
-                    continue
-                specimens = {specimen_key(a["specimen"]), specimen_key(b["specimen"])}
-                if "" not in specimens and len(specimens) > 1:
-                    continue  # blood and urine of one name, whether or not either has a code yet
-                if a["value_num"] is not None and b["value_num"] is not None:
-                    tol = max(0.5 * 10 ** -_decimals(a["value_raw"], a["value_num"]), 0.5 * 10 ** -_decimals(b["value_raw"], b["value_num"]))
-                    if abs(a["value_num"] - b["value_num"]) <= tol + 1e-9:
-                        join(a["id"], b["id"])
-                elif a["value_num"] is None and b["value_num"] is None:
-                    ta = (a["value_text"] or a["value_raw"] or "").strip()
-                    tb = (b["value_text"] or b["value_raw"] or "").strip()
-                    if ta and ta == tb:
-                        join(a["id"], b["id"])
+                if spec[a["id"]] == spec[b["id"]] and alike(a, b):
+                    join_specimen(a["id"], b["id"])
+        for a in rs:
+            if spec[a["id"]]:
+                continue
+            matches = [b for b in rs if spec[b["id"]] and alike(a, b)]
+            if len({spec[b["id"]] for b in matches}) != 1:
+                continue
+            for b in matches:
+                if b["doc_id"] not in docs(a["id"]) and a["doc_id"] not in docs(b["id"]):
+                    join_specimen(a["id"], b["id"])
 
-    by_id = {r["id"]: r for r in rows}
     n = 0
     for root_id in sorted(members):
         group = members[root_id]

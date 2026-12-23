@@ -379,6 +379,12 @@ def test_a_qualitative_result_read_without_its_negator_is_caught_in_text(analyte
     assert kinds(read) == ["value_not_next_to_name"]
 
 
+def test_a_text_result_is_not_taken_from_the_next_tests_name_on_in_text():
+    rows = {"lab_results": [{"line": 1, "analyte": "Leukocytes", "value": "Detected"}, {"line": 1, "analyte": "Nitrite", "value": "Detected"}]}
+    found, _ = textdoc.check_text(rows, ["Leukocytes Not Detected Nitrite Detected"])
+    assert [(c.index, c.kind) for c in found] == [(0, "value_not_next_to_name")]
+
+
 def test_a_unit_unlike_the_ranges_says_why_no_flag_is_compared_in_text():
     # The bounds are in another scale, so no flag is compared; the highlight says so (ING-16).
     rows = {"lab_results": [{"line": 1, "analyte": "Zindle", "value": "12.0", "unit": "mg/dL", "ref_range": "0.0-3.0 mg/L"}]}

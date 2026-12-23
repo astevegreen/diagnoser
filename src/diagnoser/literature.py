@@ -131,12 +131,17 @@ def _condition_name(name: str) -> str:
 
 
 def search_name(loinc: str) -> str | None:
-    """The standard name a query gives a LOINC code: `range_drafts.NAMES`'s without its bracketed qualifier or a
-    closing "%", so "eGFR (CKD-EPI 2021)" is "eGFR" and "Neutrophils, %" is "Neutrophils". None for a code it lacks."""
+    """The standard name a query gives a LOINC code: `range_drafts.NAMES`'s without a closing "%" or a bracketed
+    qualifier holding a number, so "eGFR (CKD-EPI 2021)" is "eGFR" and "Neutrophils, %" is "Neutrophils"; another
+    qualifier stays, up to its first comma and without the brackets, so tests told apart only by it search apart
+    ("LDL cholesterol direct"). None for a code it lacks."""
     name = range_drafts.NAMES.get(loinc)
     if name is None:
         return None
-    return re.sub(r",\s*%$", "", re.sub(r"\s*\([^)]*\)", "", name)).strip() or None
+    def qualifier(m: re.Match) -> str:
+        return "" if re.search(r"\d", m[1]) else f" {m[1].split(',')[0]}"
+
+    return re.sub(r",\s*%$", "", re.sub(r"\s*\(([^)]*)\)", qualifier, name)).strip() or None
 
 
 def _in_context(given: list[str], known: dict[str, str | None], what: str, where: str) -> tuple[list[str], list[str]]:

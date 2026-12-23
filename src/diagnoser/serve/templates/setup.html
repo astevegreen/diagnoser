@@ -193,6 +193,10 @@
             <label for="id-{{ person.token }}-{{ field_key }}">{{ field_label }}</label>
             <textarea id="id-{{ person.token }}-{{ field_key }}" name="{{ field_key }}" rows="3" spellcheck="false" writingsuggestions="false" autocorrect="off" aria-describedby="hint-{{ person.token }}-{{ field_key }}">{{ person.entries[field_key] }}</textarea>
             <span id="hint-{{ person.token }}-{{ field_key }}" class="muted hint">{{ field_hint }}</span>
+            {% if person.typed and field_key in person.typed %}
+            <label for="typed-{{ person.token }}-{{ field_key }}">{{ field_label }}: what you typed (not saved)</label>
+            <textarea id="typed-{{ person.token }}-{{ field_key }}" rows="3" readonly spellcheck="false" writingsuggestions="false" autocorrect="off">{{ person.typed[field_key] }}</textarea>
+            {% endif %}
           </div>
           {% endfor %}
           <button type="submit">Save privacy list for {{ person.display_name }}</button>

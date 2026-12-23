@@ -760,6 +760,18 @@ def test_a_text_result_is_looked_for_after_its_name_only():
     ]
 
 
+def test_a_text_result_is_not_taken_from_the_next_tests_name_on():
+    words = {1: _row("Leukocytes", "Not", "Detected", "Nitrite", "Detected")}
+    nitrite = {"page": 1, "analyte": "Nitrite", "value": "Detected"}
+    assert check_lab_rows([{"page": 1, "analyte": "Leukocytes", "value": "Detected"}, nitrite], words) == [
+        Check("lab_results", 0, 1, "value_not_on_row")
+    ]
+    # A value that holds another row's name is still found.
+    words = {1: _row("Culture", "Zindle", "Growth")}
+    labs = [{"page": 1, "analyte": "Culture", "value": "Zindle Growth"}, {"page": 1, "analyte": "Zindle", "value": "Growth"}]
+    assert check_lab_rows(labs, words) == []
+
+
 def test_a_date_after_the_name_is_not_the_first_result():
     words = {1: _row("Glucose", "12/01/2026", "91", "mg/dL", "70-99") + _row("TSH", "08:10", "2.1", y=40)}
     labs = [{"page": 1, "analyte": "Glucose", "value": "91"}, {"page": 1, "analyte": "TSH", "value": "2.1"}]

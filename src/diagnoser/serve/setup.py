@@ -48,9 +48,12 @@ def setup_router(state, render, load, messages: dict[str, tuple[str, str]]) -> A
         error_fixes: list[setup_page.FixAction] | None = None,
         notice_fixes: list[setup_page.FixAction] | None = None,
         active_section: str | None = None,
+        typed: tuple[str, dict[str, str]] | None = None,
     ):
         inferred_section = active_section or (setup_page.section_from_fixes(error_fixes) if error_fixes else None)
         model = setup_page.page_model(state, active_section=inferred_section)
+        if typed is not None:
+            setup_page.keep_typed(model["identities_forms"], *typed)
         banner = notice if notice is not None else messages.get(msg)
         computed_notice_fixes = (
             notice_fixes
@@ -153,7 +156,9 @@ def setup_router(state, render, load, messages: dict[str, tuple[str, str]]) -> A
             else:
                 reason = "The privacy list couldn't be saved; try again."
                 fixes = [setup_page.FixAction("Open Privacy list", "/setup#identities")]
-            return _page(request, 422, error=reason, error_fixes=fixes, active_section="identities")
+            # What was typed goes back in this answer only: never in a URL or a log.
+            return _page(request, 422, error=reason, error_fixes=fixes, active_section="identities",
+                         typed=(profile, form))
         return RedirectResponse("/setup?msg=identities_saved#identities", status_code=303)
 
     @router.post("/setup/profiles")

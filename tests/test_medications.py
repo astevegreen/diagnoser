@@ -6,7 +6,7 @@ import sqlite3
 import pytest
 from fastapi.testclient import TestClient
 
-from diagnoser import cli, events, medications, regimen
+from diagnoser import brief, cli, events, medications, regimen
 from diagnoser.fixtures import EMAIL, MRN, OWNER, SSN
 from diagnoser.rebuild import build
 from diagnoser.serve.app import ServeState, create_app
@@ -257,3 +257,104 @@ def test_a_frequency_note_needs_a_frequency(fx):
     r = _post(_client(fx), {"action": "add", "name": "X", "item_kind": "rx", "dose_amount": "1", "frequency_text": "at night"})
     assert r.status_code == 422 and "then add the note" in r.text
     assert events.read(fx.data_root, regimen.EVENT_KINDS) == []
+
+
+# ---- entries stored for a later day, from before the page refused them ------------------
+
+
+LATER = "2099-01-01"
+
+
+def _stored_later(fx, kind, **ev):
+    """A started item plus one later-dated event, written as they were before such a date was refused."""
+    item_id = "it-00000000000000bb"
+    for n, (k, fields) in enumerate([
+        (regimen.ADDED, {"name": "Laterol", "item_kind": "rx", "ingredients": ["Laterol"], "form_route": None}),
+        (regimen.STARTED, {"date": "2020-01-01", "precision": "day", "dose_amount": 10, "dose_unit": "mg"}),
+        (kind, ev),
+    ]):
+        events.append(fx.data_root, "pa", "laptop", events.new(k, f"2021-01-0{n + 1}T00:00:00Z", item_id=item_id, **fields))
+    return item_id
+
+
+def _brief_doses(fx):
+    assert _log(fx).skipped == 0, _log(fx).skipped
+    conn = sqlite3.connect(":memory:")
+    try:
+        build(conn, fx.data_root)
+        items = brief._medications(conn, "pa", {"medications": 20})["rows"]
+    finally:
+        conn.close()
+    return [i["dose"] for i in items if i["name"] == "Laterol"]
+
+
+def _current_list(page):
+    return page.split('id="confirm"', 1)[1].split("</form>", 1)[0]
+
+
+def test_a_stop_stored_for_a_later_day_shows_when_it_takes_effect_and_no_forms(fx):
+    item_id = _stored_later(fx, regimen.STOPPED, date=LATER, precision="day")
+    page = _client(fx).get("/medications").text
+    assert f"Its stop takes effect on {LATER}" in _current_list(page)
+    assert f'name="item_id" value="{item_id}"' not in page.replace(_current_list(page), "")
+
+
+def test_a_dose_change_stored_for_a_later_day_counts_from_its_day(fx):
+    item_id = _stored_later(fx, regimen.CHANGED, date=LATER, precision="day", dose_amount=40, dose_unit="mg")
+
+    assert _brief_doses(fx) == ["10 mg"]
+    page = _client(fx).get("/medications").text
+    current = _current_list(page)
+    assert "10 mg" in current and "since 2020-01-01" in current
+    assert f"A dose change takes effect on {LATER}" in current
+    assert f'name="item_id" value="{item_id}"' not in page.replace(current, "")
+    log = _log(fx)
+    assert log.state(item_id, LATER)[1]["dose_amount"] == 40.0  # from its day
+
+
+def test_a_start_stored_for_a_later_day_still_counts_as_now(fx):
+    _stored_later(fx, regimen.STOPPED, date="2020-06-01", precision="day")
+    events.append(fx.data_root, "pa", "laptop", events.new(regimen.STARTED, "2021-02-01T00:00:00Z", item_id="it-00000000000000bb",
+                                                          date=LATER, precision="day", dose_amount=5, dose_unit="mg"))
+    assert _brief_doses(fx) == ["5 mg"]
+
+
+def test_one_phone_answer_on_two_items_is_flagged_until_the_owner_acts_on_one(fx):
+    items = {"it-00000000000000c1": "Twinol", "it-00000000000000c2": "Twinex"}
+    for n, (item_id, name) in enumerate(items.items()):
+        machine = ("desktop", "laptop")[n]
+        events.append(fx.data_root, "pa", machine, events.new(regimen.ADDED, f"2021-01-01T00:00:0{n}Z", item_id=item_id, name=name,
+                                                              item_kind="rx", ingredients=[name]))
+        events.append(fx.data_root, "pa", machine, events.new(regimen.STARTED, "2021-02-01T00:00:00Z", item_id=item_id, date="2021-02-01",
+                                                              precision="day", via="phone", response_id="resp-twin-1"))
+    c = _client(fx)
+    page = c.get("/medications").text
+    assert "One phone answer (a start) is logged for both Twinex and Twinol" in page
+    assert "One phone answer" not in c.get("/medications?profile=pb").text
+
+    # an ordinary dose change doesn't say the twin was seen: it may have been entered before the other machine's copy synced
+    assert _post(c, {"action": "change", "item_id": "it-00000000000000c1", "date": "2021-03-01", "dose_amount": "2"}).status_code == 303
+    assert "One phone answer" in c.get("/medications?profile=pa").text
+
+    assert _post(c, {"action": "stop", "item_id": "it-00000000000000c2", "date": "2021-02-01"}).status_code == 303
+    after = c.get("/medications?profile=pa").text
+    assert "Twinol" in after and "One phone answer" not in after
+
+
+def test_a_start_and_a_change_both_stored_for_later_days_still_count_as_now(fx):
+    item_id = _stored_later(fx, regimen.STOPPED, date="2020-06-01", precision="day")
+    for ts, kind, day, dose in (("2021-02-01", regimen.STARTED, LATER, 5), ("2021-02-02", regimen.CHANGED, "2099-02-01", 7)):
+        events.append(fx.data_root, "pa", "laptop", events.new(kind, f"{ts}T00:00:00Z", item_id=item_id, date=day, precision="day",
+                                                              dose_amount=dose, dose_unit="mg"))
+    assert _brief_doses(fx) == ["7 mg"]  # nothing of the course has started, so the open period counts, as a lone start does
+    log = _log(fx)
+    today = "2026-12-22"
+    assert log.state(item_id, today)[0] == "current" and log.waits(item_id, today) is None
+
+
+def test_a_planned_item_with_a_later_stop_says_when_it_takes_effect(fx):
+    item_id = _stored_later(fx, regimen.PLANNED, ranges=[{"from": "2098-01-01", "to": "2098-02-01"}])
+    events.append(fx.data_root, "pa", "laptop", events.new(regimen.STOPPED, "2021-03-01T00:00:00Z", item_id=item_id, date=LATER,
+                                                          precision="day"))
+    planned = _client(fx).get("/medications").text.split('id="planned"', 1)[1].split("</ul>", 1)[0]
+    assert "Laterol" in planned and f"Its stop takes effect on {LATER}" in planned

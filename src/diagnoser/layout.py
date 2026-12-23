@@ -1,7 +1,7 @@
 """The data-root layout and the allowed-names check for every managed folder (PLAN §4.4).
 
 Anything that isn't an allowed name is a hard failure, except:
-- OS junk files are ignored: desktop.ini, Thumbs.db, and (from the spouse's
+- OS junk files are ignored: desktop.ini, Thumbs.db, and (from
   Apple devices) .DS_Store, ._* and Icon\\r;
 - Drive for desktop's own temporary folders are ignored (to confirm on the
   machines, PLAN §9);

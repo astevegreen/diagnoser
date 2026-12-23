@@ -197,10 +197,10 @@ def _order(folder: Path) -> int:
 
 
 def import_dirs(base: Path) -> list[Path]:
-    """A source's import folders holding an extract, oldest first (by `import_order`, then name)."""
+    """A source's import folders, with or without their extract, oldest first (by `import_order`, then name)."""
     if not base.is_dir():
         return []
-    dirs = [d for d in base.iterdir() if d.is_dir() and _IMPORT_DIR.fullmatch(d.name) and (d / EXTRACT).is_file()]
+    dirs = [d for d in base.iterdir() if d.is_dir() and _IMPORT_DIR.fullmatch(d.name) and extracts.holds_import(d)]
     return sorted(dirs, key=lambda d: (_order(d), d.name))
 
 
@@ -289,7 +289,7 @@ def _repair(root: Path, rep: WearableReport) -> None:
         if got.state == extracts.OK:
             continue
         where = extracts.place(folder, got.state, OWN_FILES)
-        if got.state in (extracts.WAITING, extracts.EMPTY):
+        if got.state in (extracts.WAITING, extracts.EMPTY, extracts.MISSING):
             rep.skipped_folders.append(where)
             continue
         try:

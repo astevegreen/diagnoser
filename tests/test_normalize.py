@@ -553,6 +553,54 @@ def test_a_cumulative_export_never_joins_two_specimens(fx, entries):
     assert pairs == [("Serum", "Serum"), ("Urine", "Urine")]
 
 
+def _cum_pairs(fx, *docs):
+    """The joined specimens after verifying each document as an export of one table; each row is a specimen or None."""
+    for n, specimens in enumerate(docs):
+        doc_id = "cd"[n] * 16
+        _verified(fx, doc_id, [_lab("Glucose", "5", "zz", **({"specimen": s} if s else {})) for s in specimens])
+        path = fx.data_root / "verified" / "pa" / f"{doc_id}.json"
+        doc = json.loads(path.read_text(encoding="utf-8")) | {"source_kind": "tabular", "mapping": "labs", "lines": 3}
+        for line, row in enumerate(doc["lab_results"], 2):
+            del row["page"]
+            row["line"] = line
+        path.write_text(json.dumps(doc), encoding="utf-8")
+    _set_map(fx, {"glucose|urine": URINE_GLUCOSE})
+    conn, _ = _cache(fx)
+    return _rows(conn, "SELECT a.specimen, b.specimen FROM lab_results a JOIN lab_results b ON a.duplicate_of = b.id "
+                       "WHERE a.doc_id IN (?, ?) ORDER BY a.id", "c" * 16, "d" * 16)
+
+
+def test_a_result_with_no_specimen_joins_its_like_before_a_urine_one(fx):
+    pairs = _cum_pairs(fx, [None], ["Urine", None])
+    assert pairs == [(None, None)]
+
+
+@pytest.mark.parametrize("docs", [([None], ["Urine", "Serum"]), (["Urine", "Serum"], [None])])
+def test_a_result_with_no_specimen_and_two_candidates_joins_neither(fx, docs):
+    assert _cum_pairs(fx, *docs) == []
+
+
+def test_a_result_with_no_specimen_still_joins_its_only_match(fx):
+    assert len(_cum_pairs(fx, [None], ["Urine"])) == 1
+
+
+def test_a_specimen_is_checked_across_the_whole_group(fx):
+    """The row with none is already one result with a serum row, by its code, so a urine row of the export can't join."""
+    _verified(fx, "e" * 16, [_lab("Glucose", "5", "mg/dL", specimen="Serum", loinc=GLUCOSE)])
+    for doc_id, row in (("c" * 16, _lab("Glucose", "5", "mg/dL", loinc=GLUCOSE)), ("d" * 16, _lab("Glucose", "5", "mg/dL", specimen="Urine"))):
+        _verified(fx, doc_id, [row])
+        path = fx.data_root / "verified" / "pa" / f"{doc_id}.json"
+        doc = json.loads(path.read_text(encoding="utf-8")) | {"source_kind": "tabular", "mapping": "labs", "lines": 3}
+        del doc["lab_results"][0]["page"]
+        doc["lab_results"][0]["line"] = 2
+        path.write_text(json.dumps(doc), encoding="utf-8")
+    _set_map(fx, {})
+    conn, _ = _cache(fx)
+    pairs = _rows(conn, "SELECT a.specimen, b.specimen FROM lab_results a JOIN lab_results b ON a.duplicate_of = b.id "
+                        "WHERE a.doc_id IN (?, ?, ?)", "c" * 16, "d" * 16, "e" * 16)
+    assert len(pairs) == 1 and "Urine" not in pairs[0]
+
+
 def test_a_cache_from_before_the_map_was_recorded_is_behind_only_a_map_with_specimens(fx):
     conn, _ = _cache(fx)
     entries = normalize.load_map(fx.data_root)

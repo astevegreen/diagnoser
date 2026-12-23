@@ -1,9 +1,6 @@
 # Diagnoser plan
 
 - **Status:** converged
-- **Room:** `diagnoser-54ffd9`
-- **Project:** `C:\Antigravity\Diagnoser`
-- **Session:** `sess-1795973044271-cf7b4f`
 - **Messages:** 11
 - **Exported:** 2026-11-29T20:39:06.813Z
 
@@ -13,7 +10,9 @@
 
 Round 7 replaces round 6 (#9), which you haven't answered yet.
 
-The owner corrected the platform: **both of the owner's machines run Windows 11, and all development and agent work happens on Windows.** The Mac is the spouse's computer and isn't part of Diagnoser. So round 6's macOS support is withdrawn, and the guards go back to the Windows posture.
+**Who the plan is for:** "the owner" is any user running their own copy for themself, and optionally for a second adult in the household, such as a spouse ("the second adult"). The machines are an example set-up: a desktop and a laptop.
+
+The platform is corrected: **Diagnoser runs on Windows 11, and all development and agent work happens on Windows.** A Mac in the household isn't part of Diagnoser. So round 6's macOS support is withdrawn, and the guards go back to the Windows posture.
 
 Part B is self-contained. Please critique as numbered points, or reply `agreed`.
 
@@ -23,19 +22,19 @@ Part B is self-contained. Please critique as numbered points, or reply `agreed`.
 
 ### 1. The owner's corrections (29 Nov 2026)
 1. **The machines:**
-   - **Desktop:** Windows 11 Pro, checked on the machine.
-   - **Laptop:** the owner's, also Windows 11. Its edition is checked in M0.
-2. **The Mac** is the spouse's computer, used now and then for the spouse's own work and personal tasks. It holds no repo and no data root, and no agents run there.
-3. **Desktop disk encryption is not required.** The owner judges the desktop's theft risk to be low, and the plan records this as an accepted risk. `doctor` warns about it and doesn't fail.
-4. **Laptop:** the owner will turn on BitLocker before adding the repo to it.
+   - **Desktop:** Windows 11.
+   - **Laptop:** also Windows 11. Its edition is checked in M0.
+2. **A Mac** in the household holds no repo and no data root, and no agents run there.
+3. **Desktop disk encryption is recommended, not required.** A machine that never leaves home has a lower theft risk, so each user decides. `doctor` warns when it is off and doesn't fail.
+4. **Laptop:** BitLocker goes on before the repo is added.
 
 These still stand from round 6:
 - AGPL-3.0, keeping PyMuPDF (1a);
 - phone logging: each adult logs for themself, and the owner for anyone (2a);
-- profiles: the owner and the spouse;
+- profiles: the owner and, if wanted, a second adult;
 - phones: Android and iOS;
-- Anthropic: Pro, a consumer plan;
-- on the desktop, Drive mirrors My Drive to `C:\Users\<user>\My Drive`. `G:` is Drive's virtual drive, holding only `Other computers` and `.shortcut-targets-by-id`; shortcut targets stream from it even in mirror mode.
+- Anthropic: a consumer plan, such as Pro;
+- on the desktop, Drive for desktop can mirror My Drive to `C:\Users\<user>\My Drive`. `G:` is then Drive's virtual drive, holding only `Other computers` and `.shortcut-targets-by-id`; shortcut targets stream from it even in mirror mode.
 
 ### 2. Consequences
 - **a. The Windows guard posture, plus round 6's fix.**
@@ -50,7 +49,7 @@ These still stand from round 6:
     - running the suite on macOS.
 - **b. Round 6's question about agents on the Mac is gone.** Agents may work on health data on either Windows machine once that machine passes the settings gate, and, on the laptop, the encryption check (d).
 - **c. Kept from round 6, for a different reason:**
-  - **NFC-normalized paths, and ignoring `._*`, `.DS_Store` and `Icon\r`.** The spouse's records may be uploaded to Drive from a Mac or an iPhone, which can leave NFD names and AppleDouble files in a raw root.
+  - **NFC-normalized paths, and ignoring `._*`, `.DS_Store` and `Icon\r`.** Records may be uploaded to Drive from a Mac or an iPhone, which can leave NFD names and AppleDouble files in a raw root.
   - **`platformdirs`.** It keeps the app-data path out of the code, which the shared copy needs.
 - **d. My gap: the laptop can hold health data before the repo is added.**
   - If Drive for desktop mirrors My Drive on the laptop, the raw PDFs and the data root are already on its disk.
@@ -61,11 +60,11 @@ These still stand from round 6:
   - On a portable machine, every command that reads real data refuses while BitLocker reports off, and `doctor` fails. That covers `serve`, `extract`, `import`, `rebuild`, `backup` and the agent read commands.
   - On the desktop, the same check only warns.
   - Part C, item 1, asks whether to turn on BitLocker on the laptop now, if Drive already syncs there.
-- **e. A lost laptop now means the owner's Windows laptop.**
+- **e. A lost laptop now means a Windows laptop.**
   - On Windows Home, Device Encryption replaces BitLocker. This is the earlier answer 11a, which applies again.
   - Find my device.
   - Added: if the laptop is lost, rotate the Gemini key. `keyring` keeps it in that laptop's Credential Manager.
-- **f. Repair and disposal.** The desktop's mirrored My Drive is unencrypted. Before the desktop or its disk goes for repair, resale or disposal, wipe it or turn on BitLocker (Risk 19).
+- **f. Repair and disposal.** Without disk encryption, a mirrored My Drive can be read from the disk. Before such a desktop or its disk goes for repair, resale or disposal, wipe it or turn on BitLocker (Risk 19).
 
 ---
 
@@ -76,10 +75,10 @@ v1 goals follow Decision 1's order, with Decision 2 placed before the brief (own
 1. **(a) Records → verified database.** Done when:
    - every document in the inventory is verified or deliberately skipped;
    - every value traces back to a document and page;
-   - any test can be charted over 15 years with one command;
+   - any test can be charted over many years with one command;
    - the same draw from several sources is counted once.
 2. **(d) Chronic issues, with the medication and supplement log beside them (Decision 14).**
-   - The Achilles comes first.
+   - The issue that matters most to the user comes first.
    - Check-ins logged on the phone appear on a timeline alongside Garmin load, a medication strip, labs and imaging.
    - The log records what each person takes and when. It is required context, not an extra.
 3. **Possible diagnoses (Decision 2).**
@@ -95,9 +94,9 @@ v1 goals follow Decision 1's order, with Decision 2 placed before the brief (own
    - No personal data, owner paths, IDs or keys.
    - A setup guide and a fixtures demo.
 
-**Profiles in v1:** the owner and the spouse, both adults, each able to see both. The owner is asked to confirm this reading (Part C, item 2).
+**Profiles in v1:** the owner and a second adult, such as a spouse, each able to see both. Each household confirms that this suits it (Part C, item 2).
 
-**Machines in v1:** the owner's Windows 11 desktop and Windows 11 laptop. The spouse's Mac is not part of the system.
+**Machines in v1:** Windows 11 only, for example a desktop and a laptop. Macs are not part of the system.
 
 **Non-goals for v1:**
 - OCR at enterprise scale.
@@ -123,7 +122,7 @@ v1 goals follow Decision 1's order, with Decision 2 placed before the brief (own
     - verification screens, with the page image beside the extracted fields;
     - the brief preview and export;
     - the agent-data-settings confirmation and the share-check results.
-  - **Logging from phones** (Android and iOS) goes through a Google Form (§6.1). It also works in any browser, the spouse's Mac included. The spouse never needs an agent.
+  - **Logging from phones** (Android and iOS) goes through a Google Form (§6.1). It also works in any browser, a Mac's included. The second adult never needs an agent.
 - **Model work runs in Claude Code or Antigravity, through `diagnoser` subcommands, on either Windows machine:**
   - normalizing test names;
   - possible diagnoses;
@@ -134,7 +133,7 @@ v1 goals follow Decision 1's order, with Decision 2 placed before the brief (own
 - **No packaged app in v1.** For one household it would mean installers, updates, API-key handling and a second UI to maintain. The page and CLI can be wrapped as an app later without a rewrite.
 
 ### 3. Stack (Windows 11)
-- **Python 3.12 + `uv`:** the same toolchain as the owner's Genome repo.
+- **Python 3.12 + `uv`:** the same toolchain as the companion Genome repo.
 - **SQLite (stdlib):** a local, rebuildable cache.
 - **FastAPI + Jinja + htmx** for the page, with no JS build. **Plotly**, written out as standalone HTML, for charts.
 - **PyMuPDF**, for:
@@ -150,8 +149,7 @@ v1 goals follow Decision 1's order, with Decision 2 placed before the brief (own
   - Digital pages are sent as the page image plus the text layer.
   - The API key is held by `keyring` in Windows Credential Manager, never in the repo or a file.
 - **An independent local OCR engine for scans:** RapidOCR, the owner's pick from the M1.0 benchmark (29 Nov 2026).
-  - On 10 real scan pages at 300 dpi, RapidOCR found 1056 numbers and Tesseract 1013; 918 were read the same by both.
-  - The owner judged a third of the 181 disagreements and found RapidOCR the better reader. Tesseract was faster (about 2 s a page against 8 s), which doesn't matter at this volume.
+  - On a small benchmark of scan pages, RapidOCR read numbers better than Tesseract. Tesseract was faster, which doesn't matter at this volume.
 - **Headless Edge (`--print-to-pdf`)** renders the brief.
 - **`platformdirs`** gives the app-data folder, `%LOCALAPPDATA%\Diagnoser\`, without hard-coding it.
 - **Pydantic** schemas are the extraction contract. **pytest** for tests, on Windows.
@@ -167,8 +165,8 @@ v1 goals follow Decision 1's order, with Decision 2 placed before the brief (own
   - Claude Code: `~/.claude/projects/` (Desktop sessions are exempt from the 30-day cleanup by default);
   - Antigravity: `~/.gemini/antigravity*/brain/<conversationId>/.system_generated/logs/transcript.jsonl`.
 
-  On the laptop they are on an encrypted disk (§4.3). On the desktop they are not, which the owner accepted.
-- **Threat model (Decision 11):** a lost laptop, meaning the owner's Windows laptop.
+  On the laptop they are on an encrypted disk (§4.3). On a desktop without disk encryption they are not, which `doctor` warns about.
+- **Threat model (Decision 11):** a lost Windows laptop.
 
 #### 4.2 Pseudonymizing by leaving identifiers out, plus scrubbing (owner, 2a)
 - **The extraction schema has no patient-identity fields:** no name, DOB, address, phone, email, MRN, SSN or insurance IDs. Everything is keyed by a `profile_id` token.
@@ -206,11 +204,11 @@ v1 goals follow Decision 1's order, with Decision 2 placed before the brief (own
 - **If the laptop is lost:**
   - sign it out of the Google and Anthropic accounts, and remove it from Drive;
   - rotate the Gemini API key.
-- **The desktop (Windows 11 Pro):**
-  - The owner judges its theft risk low and doesn't require BitLocker (29 Nov 2026). `doctor` warns.
-  - Before it, or its disk, goes for repair, resale or disposal, wipe it or turn on BitLocker.
+- **The desktop (Windows 11):**
+  - BitLocker is recommended, not required (29 Nov 2026). `doctor` warns when it is off.
+  - If it is off: before the machine, or its disk, goes for repair, resale or disposal, wipe it or turn on BitLocker.
 - **Google and Anthropic accounts:** a passkey or 2FA.
-- **No SQLCipher.** The database is only a cache. On the laptop it sits on an encrypted disk. On the desktop it sits beside the unencrypted mirrored files it is built from, so encrypting the cache alone would add nothing.
+- **No SQLCipher.** The database is only a cache. On the laptop it sits on an encrypted disk. On a desktop without disk encryption it sits beside the mirrored files it is built from, so encrypting the cache alone would add nothing.
 
 #### 4.4 Storage across two machines (Decision 6)
 A live SQLite file in a synced folder risks torn writes and conflict copies. So files in the data root are the source of truth, and each machine keeps its own cache.
@@ -224,7 +222,7 @@ A live SQLite file in a synced folder risks torn writes and conflict copies. So 
 
 | Location | Holds | Written by | Agents |
 |---|---|---|---|
-| Raw roots: the owner's existing Drive folders. They are listed per profile in `private/profiles.toml` and mounted per machine in `.local/machine.toml`; they stay in place (owner, 6). | Originals, never moved or renamed | the owner, or the spouse uploading from their own devices | denied |
+| Raw roots: the owner's existing Drive folders. They are listed per profile in `private/profiles.toml` and mounted per machine in `.local/machine.toml`; they stay in place (owner, 6). | Originals, never moved or renamed | the owner, or the second adult uploading from their own devices | denied |
 | `<root>/private/` | `identities.json`; `profiles.toml` (token → display name, raw roots, verified emails allowed to log); `inventory.json` (`doc_id` → root, relative path, SHA-256); `import_key.txt` (the Garmin import key); `wearable_assignments.json` (the owner's pick of a mapping for a CSV that two match) | the page and the inventory | denied |
 | `…/staging/<profile>/<doc_id>.json` | The extraction, cached Gemini response, scrub highlights and review progress, so review resumes on either machine | extraction and verification | denied |
 | `…/verified/<profile>/<doc_id>.json` (+ `.md`) | **Source of truth** after review. Written atomically, with `revision` and `machine`. | verification | through `diagnoser` only |
@@ -237,7 +235,7 @@ A live SQLite file in a synced folder risks torn writes and conflict copies. So 
 | `…/refcache/` | openFDA, RxNav, DSLD and PubMed responses (re-fetchable) | the reference fetchers | through `diagnoser` only |
 | `…/locks/` | An advisory `verify.lock` | verification | — |
 | App-data folder | `health.sqlite`, the cache. `rebuild` recreates it deterministically, with no network calls, from verified, events, differentials, imports, mappings and the repo's seed tables. RxCUIs are resolved when an entry is written, and stored with it. Also `edge-profile/`, the page's dedicated browser profile, which holds its session cookie. | `rebuild`, `serve` | **denied**; read-only through `diagnoser query` only |
-| Repo `C:\Antigravity\Diagnoser` | Code, the Apps Script source, `LICENSE` (AGPL-3.0), and generic seed tables: LOINC seed, unit table, red-flag rules, drug-signal table, CPIC table, biometric metric table (§6.3). Planning docs (`PLAN.md`, `docs/plans/`, `docs/owner/`) are `export-ignore`. **No personal data in what is shared, and no owner paths, IDs or keys in code** (owner, 3c). Synced by git through a private GitHub repo (owner, 29 Nov 2026). | developers | read |
+| Repo `C:\Antigravity\Diagnoser` | Code, the Apps Script source, `LICENSE` (AGPL-3.0), and generic seed tables: LOINC seed, unit table, red-flag rules, drug-signal table, CPIC table, biometric metric table (§6.3). Planning docs (`PLAN.md`, `docs/plans/`, `docs/owner/`) are `export-ignore`. **No personal data in what is shared, and no owner paths, IDs or keys in code** (owner, 3c). Synced by git through a GitHub repo (owner, 29 Nov 2026). | developers | read |
 | `.local/` (git-ignored) | `machine.toml`: data root, raw-root mount paths, machine ID, `portable`, the Genome reports folder where present, the agent-data-settings confirmation. `serve.lock`: port and PID, no secret. `logs/`: full tracebacks. | the owner, the page, the tool | denied |
 
 **Rules:**
@@ -255,7 +253,7 @@ A live SQLite file in a synced folder risks torn writes and conflict copies. So 
   - `refcache/`: `<source>/<sha>.json`. A mismatch here only warns, because it can be re-fetched.
 
   Anything else is a hard fail that lists the files. These are ignored:
-  - OS junk files: `desktop.ini`, `Thumbs.db`, and, since files may come from the spouse's Apple devices, `.DS_Store`, `._*` and `Icon\r`;
+  - OS junk files: `desktop.ini`, `Thumbs.db`, and, since files may come from Apple devices, `.DS_Store`, `._*` and `Icon\r`;
   - any temporary files of Drive's own that M0 finds.
 
   Our own interrupted `*.tmp` writes warn and are cleaned up.
@@ -299,7 +297,7 @@ A live SQLite file in a synced folder risks torn writes and conflict copies. So 
   - There is no flag to show paths, for the same reason.
 - **The settings gate (owner, 5a), per machine.**
   - Before any agent reads health data on a machine, the owner confirms on the page that two settings are off:
-    - Claude's model-training setting (claude.ai/settings/data-privacy-controls). The owner is on Pro, a consumer plan, so it applies.
+    - Claude's model-training setting (claude.ai/settings/data-privacy-controls). It applies to every consumer plan, Pro included.
     - Antigravity's Settings → Account → Enable Telemetry.
   - Until then, every agent command in the two lists above except `doctor` refuses to run on that machine: the read commands, and the write commands too, since each reads the cache or real files to check what it writes.
   - Facts:
@@ -310,7 +308,7 @@ A live SQLite file in a synced folder risks torn writes and conflict copies. So 
     - `serve` without `--fixtures`;
     - `extract`, `import`, `rebuild`, `backup`;
     - the agent read commands.
-  - On the desktop the check only warns (owner's accepted risk).
+  - On the desktop the check only warns.
   - It reads the Shell property `System.Volume.BitLockerProtection`, which needs no admin. M0 confirms its values, including how Device Encryption reports.
   - This is a nudge, not a boundary: it only covers what Diagnoser itself reads.
 - **The denied set for file tools, on both machines:**
@@ -377,7 +375,7 @@ A live SQLite file in a synced folder risks torn writes and conflict copies. So 
 ### 5. Data model (v1)
 
 #### 5.1 Records and tracking
-- **`profiles`**`(profile_id, token, birth_year, sex)`. Display names live only in `private/profiles.toml`. There is one database for the household, with a profile switcher (owner, 10a); v1 has two profiles, the owner and the spouse.
+- **`profiles`**`(profile_id, token, birth_year, sex)`. Display names live only in `private/profiles.toml`. There is one database for the household, with a profile switcher (owner, 10a); v1 has two profiles, the owner and a second adult.
 - **`documents`**`(doc_id, profile_id, sha256, root_token, doc_type, doc_date, facility, clinician, source_kind[digital|scan|scan_with_text_layer|mixed|blank|fhir|genome|tabular|text], page_kinds, pages, lines, mapping, authored_by[provider|self], quality[good|poor], status[inventoried|missing|staged|verified|skipped], verified_at, extractor_version)`. `mixed` means the pages are of more than one kind, `blank` that every page is blank, and `missing` that the file is no longer in any raw root. `tabular` is a lab table read through a mapping and `text` a note structured from its text (§6.4): `lines` counts their lines, `mapping` names a tabular document's mapping file and the table in it that read the document, and `authored_by` says whether a clinic or lab or the owner wrote a text document. There are no file paths, because original file names can contain names; the page resolves paths through `private/inventory.json`.
 - **`lab_results`**`(id, doc_id, page, line, line_end, collected_at, vendor, specimen, fasting?, analyte_raw, loinc, comparator, value_raw, value_num, value_text, unit_raw, value_std, unit_std, ref_low, ref_high, ref_low_std, ref_high_std, ref_text, flag, duplicate_of?)`
   - Both the original and the normalized values are kept.
@@ -476,9 +474,9 @@ A live SQLite file in a synced folder risks torn writes and conflict copies. So 
 
 **Safeguards:**
 - **Red flags are deterministic Python rules.** They run on every check-in, every medication change, and before every differential. Examples:
-  - Achilles: a sudden pop, or being unable to push off or rise onto the toes, means same-day care; calf swelling with warmth is urgent.
-  - New tendon pain within weeks of starting a fluoroquinolone means contacting the prescriber today.
   - General: chest pain, a new neurological deficit, fever with a hot joint.
+  - Achilles tendon rupture: a sudden pop, or being unable to push off or rise onto the toes, means same-day care; calf swelling with warmth is urgent.
+  - New tendon pain within weeks of starting a fluoroquinolone means contacting the prescriber today.
 
   A hit shows a "see a clinician" banner, and holds the differential for that issue until the owner acknowledges the banner on the page.
 - **Wording:** "possibilities to discuss with a clinician", never a diagnosis.
@@ -538,11 +536,11 @@ A live SQLite file in a synced folder risks torn writes and conflict copies. So 
   - disagreements are highlighted;
   - poor pages are extracted twice.
 - **M1.4 Machine-readable records (§6.4):** CSV and TSV lab exports read through a mapping file, with no model; Markdown and plain text structured by Gemini from the text alone; both cite lines instead of pages. HTML and DOCX follow only if the inventory counts any.
-- **Sizing (about 100–200 pages):**
+- **Sizing (a few hundred pages at most):**
   - one document per screen, keyboard-driven and resumable, with no job system;
   - review works on either machine;
   - extractions are cached by file hash and prompt version;
-  - the owner's review time is the real cost, roughly a few hours for the scans.
+  - the user's review time is the real cost.
 - **Normalization:**
   - a hand-confirmed LOINC map covering only the tests that appear, keyed by the printed name or by the name with a specimen, which wins;
   - a unit table with factors per analyte;
@@ -615,7 +613,7 @@ A live SQLite file in a synced folder risks torn writes and conflict copies. So 
   - **History:** it lists personal files that exist in git history.
 
   It prints only counts and commit hashes; the details are on the page.
-- **The share is a `git archive` of HEAD,** so history never leaves the machine.
+- **The share is a `git archive` of HEAD,** so the kit carries no history. The GitHub repo does: treat everything pushed to it as public.
 - **`serve --fixtures`** is the demo.
 
 #### 6.1 Logging from the phone (Decision 5; owner 8a, 2a)
@@ -637,7 +635,7 @@ A live SQLite file in a synced folder risks torn writes and conflict copies. So 
   - downloading the Sheet as CSV is the fallback;
   - there is no OAuth in Python, and nothing to host.
 - **Who can submit (owner, 2a):**
-  - the spouse logs for their own profile, and the owner logs for both;
+  - the second adult logs for their own profile, and the owner logs for both;
   - the Form collects verified emails, and import maps each email to the profiles it may log for, through `private/profiles.toml`;
   - anything else goes to quarantine.
 
@@ -666,8 +664,8 @@ A live SQLite file in a synced folder risks torn writes and conflict copies. So 
 - **Other:** SNOMED, local inference, PDF redaction, and the README's full pseudonymized pipeline (owner, 2a).
 
 #### 6.3 Other health-data sources: one importer, a mapping file per source (owner, 4 Dec 2026)
-Wearables and trackers beyond Garmin (Google Health, Whoop, Mira and the like) come in through one general importer, never code for each platform. The structure is the owner's job: each source gets a short mapping file, written once and confirmed on the page.
-- **The metric table,** a seed table in the repo: each metric's name, its standard unit and the units it converts from (`weight` in kg, `resting_hr` in bpm, `hrv_rmssd` in ms, `sleep_min`, a hormone reading). Adding a metric is a one-line change with a test.
+Wearables and trackers beyond Garmin (Google Health and the like) come in through one general importer, never code for each platform. The structure is the owner's job: each source gets a short mapping file, written once and confirmed on the page.
+- **The metric table,** a seed table in the repo: each metric's name, its standard unit and the units it converts from (`weight` in kg, `resting_hr` in bpm, `hrv_rmssd` in ms, `sleep_min`). Adding a metric is a one-line change with a test.
 - **A mapping file per source and profile,** `mappings/sources/<profile>/<source>.toml`, holding one table for each file shape the source exports. A source that splits its export into several CSVs (one for weight and one for blood pressure, say) gets several tables in its one file. Each table has its own layout and columns, and every table writes under the file's `source`. The layouts:
   - the wide layout (one row per day, a column per metric) names the date column and its format, and each metric's column and unit;
   - the long layout (one reading per row) names the date, metric, value and unit columns. An export the owner reshapes by hand uses it;
@@ -746,7 +744,7 @@ Today every result is judged against the range printed with it. A second view ju
 ### 7. Tests (synthetic fixtures only; no real data in the repo; run on Windows)
 - **Fixtures:**
   - a fake patient with planted names, former names, old addresses, a second MRN, and SSN-shaped strings;
-  - a spouse profile named in the other profile's note;
+  - one profile's person named in the other profile's note;
   - digital PDFs, scans, and a scan with an invisible text layer;
   - a fake FHIR bundle;
   - fake Genome TSVs;
@@ -820,7 +818,7 @@ Today every result is judged against the range printed with it. A second view ju
   - it shows open possibilities and test-confirmed negatives.
 - **Form import:**
   - an unknown responder is quarantined;
-  - the spouse's email can't log for the owner's profile;
+  - the second adult's email can't log for the owner's profile;
   - aliases resolve, and anything unmatched is queued.
 - **Other health-data sources (§6.3), on synthetic CSVs:**
   - a wide and a long file import, with unit conversion through the metric table;
@@ -905,7 +903,7 @@ Today every result is judged against the range printed with it. A second view ju
 
     Mitigated by layers: no access outside the workspace, then denies, then the hooks.
 13. **Google Health records may be incomplete.** They are one source among several, spot-checked and de-duplicated.
-14. **Family data and consent.** Both adults must agree. The owner is asked to confirm the reading in Part C, item 2.
+14. **Family data and consent.** Every adult whose records are held must agree (Part C, item 2).
 15. **Scope creep from the README's ~25 features.** The cut list (§6.2).
 16. **Sharing the tool.**
     - **Personal data in the copy.** Mitigated by:
@@ -923,9 +921,9 @@ Today every result is judged against the range printed with it. A second view ju
 
       Before sharing beyond people the owner knows, get advice.
 17. **Losing the Drive account, or a destructive sync.** The external encrypted backup, taken after importing the phone logs.
-18. **Files from the spouse's Apple devices** (NFD names, AppleDouble files). Mitigated by NFC-normalized paths, the junk-file list, and fixtures for both.
+18. **Files from Apple devices** (NFD names, AppleDouble files). Mitigated by NFC-normalized paths, the junk-file list, and fixtures for both.
 19. **Disk encryption.**
-    - **Desktop:** unencrypted, an accepted risk (owner, 29 Nov 2026). Wipe it or turn on BitLocker before repair, resale or disposal.
+    - **Desktop:** encryption is recommended, not required; leaving it off is a risk each user accepts. If it is off, wipe the disk or turn on BitLocker before repair, resale or disposal.
     - **Laptop:** encryption is required, and the `portable` check enforces it for Diagnoser's own commands. It can't cover files Drive synced before the check exists (Part C, item 1).
 
 ### 9. Open questions: facts to find, not owner choices
@@ -933,7 +931,7 @@ Today every result is judged against the range printed with it. A second view ju
   - Google Health Takeout: its folders, and whether each metric is CSV or JSON;
   - the in-app medical-records export: FHIR or PDF;
   - whether Garmin data reaches Google Health through Health Connect;
-  - which Garmin export it is: the full account export ("Export Your Data"), whose layout matched `garmin.py` on a real import (7 Dec 2026);
+  - which Garmin export it is: the full account export ("Export Your Data"), whose layout matches `garmin.py` (7 Dec 2026);
   - the Genome file headers.
 - **Machines (settled in M0):**
   - the laptop's Windows edition, which decides BitLocker or Device Encryption;
@@ -943,11 +941,10 @@ Today every result is judged against the range printed with it. A second view ju
   - which temporary files Drive writes into folders.
 - **Settled on 29 Nov 2026:**
   - **Machines:**
-    - the desktop runs Windows 11 Pro, with Drive mirroring My Drive to the user folder, and BitLocker off (accepted);
-    - the laptop runs Windows 11;
-    - the spouse's Mac is out of scope.
+    - Windows 11 only, with Drive mirroring My Drive to the user folder or streaming it;
+    - Macs are out of scope.
   - **Phones:** Android and iOS.
-  - **Anthropic:** Pro.
+  - **Anthropic:** a consumer plan, such as Pro.
 - **Agents, to test in M0:**
   - does a `read_file` deny on a path with a space match?
   - do `.agents/hooks.json` hooks load when a parent folder is opened?
@@ -973,9 +970,9 @@ Each milestone ends with a working command or page and its tests.
 
 ## Part C — Still open for the owner (recommendation first)
 1. **When to encrypt the laptop:**
-   - (a) **Now, if Drive for desktop already syncs My Drive to the laptop**, because the raw records are already on its disk;
-   - (b) when the repo is added, as the owner said. The tool enforces it from then on, but files Drive synced earlier stay unencrypted until then.
-2. **Confirm the family reading:** two profiles, the owner and the spouse; both can see both; the spouse has agreed.
+   - (a) **Now, if Drive for desktop already syncs My Drive to the laptop**, because the raw records would already be on its disk;
+   - (b) when the repo is added. The tool enforces it from then on, but files Drive synced earlier stay unencrypted until then.
+2. **Confirm the household reading:** two profiles, the owner and a second adult; both can see both; both have agreed.
 3. **Owner actions before agents read data** (not choices): turn off Claude's training setting, and Antigravity's Enable Telemetry on each machine that runs it.
 
 None of these blocks agreement on the plan.
@@ -988,6 +985,6 @@ Please critique as numbered points. If nothing remains, reply with `agreed`.
 
 All four points from critique #7 are cleanly resolved (and strengthened by widening the owner-only page/Form invariant with a CLI subcommand allowlist test, keeping no secret token on disk via `POST /_reopen` + dedicated agent-denied Edge profile, and extending the allowed-name guards to every managed folder including `private/`, `mappings/`, `inbox/`, and `refcache/`).
 
-The round-7 Windows-only posture (two Windows 11 machines, `portable` BitLocker enforcement on the laptop vs. warning-only on the desktop, `G:\.shortcut-targets-by-id\` handling, NFC/AppleDouble resilience for uploads from the spouse's devices, and `platformdirs` + AGPL-3.0 share kit) is internally consistent, fully aligned with `README.md` Decisions 1–14 and the owner's follow-up answers, and Part B is self-contained and ready to commit as `PLAN.md`.
+The round-7 Windows-only posture (two Windows 11 machines, `portable` BitLocker enforcement on the laptop vs. warning-only on the desktop, `G:\.shortcut-targets-by-id\` handling, NFC/AppleDouble resilience for uploads from Apple devices, and `platformdirs` + AGPL-3.0 share kit) is internally consistent, fully aligned with `README.md` Decisions 1–14 and the owner's follow-up answers, and Part B is self-contained and ready to commit as `PLAN.md`.
 
 Part C's remaining owner confirmations (laptop encryption timing if Drive already syncs there, confirming the two-profile mutual-visibility/consent reading, and toggling off Claude training + Antigravity Enable Telemetry before agents read health data) are concise and non-blocking for finalizing the plan.

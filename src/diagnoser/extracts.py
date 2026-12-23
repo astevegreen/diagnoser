@@ -17,12 +17,13 @@ from diagnoser import versioning
 from diagnoser.errors import UserError
 from diagnoser.layout import is_junk
 
-OK, OLDER, DAMAGED, EMPTY, WAITING = "ok", "older", "damaged", "empty", "waiting"
+OK, OLDER, DAMAGED, EMPTY, WAITING, MISSING = "ok", "older", "damaged", "empty", "waiting", "missing"
 WHY = {
     OLDER: "written by an older version of Diagnoser",
     DAMAGED: "its extract is damaged or only half synced",
     EMPTY: "its extract is empty",
     WAITING: "its extract can't be opened right now",
+    MISSING: "it has no extract",
 }
 NO_ORIGINAL = "the original file isn't in the folder"
 _VERSION = re.compile(r'"version":\s*(\d+)')
@@ -45,6 +46,8 @@ def read(path: Path, current: int, sound: Callable[[dict], bool], what: str) -> 
     """The extract at `path`, or why it can't be used; raises `Newer`. `what` names the import in that message."""
     try:
         raw = path.read_bytes()
+    except FileNotFoundError:
+        return Extract(MISSING, {})  # as an empty one: not written over until the original is imported again
     except OSError:
         return Extract(WAITING, {})
     try:
@@ -92,6 +95,15 @@ def originals(folder: Path, own: tuple[str, ...]) -> list[Path]:
 def original_of(folder: Path, own: tuple[str, ...], sha256: Callable[[Path], str]) -> Path | None:
     """The whole original this folder was made for: its hash starts with the digits that end the folder's name."""
     return next((f for f in originals(folder, own) if sha256(f)[:8] == folder.name[-8:]), None)
+
+
+def holds_import(folder: Path) -> bool:
+    """Whether the folder holds anything of an import: its extract, or (the extract deleted or not synced yet) the
+    original or our other files. One that can't be listed counts, so it is reported."""
+    try:
+        return any(f.is_file() and not is_junk(f.name) and not f.name.endswith(".tmp") for f in folder.iterdir())
+    except OSError:
+        return True
 
 
 def place(folder: Path, state: str, own: tuple[str, ...]) -> str:

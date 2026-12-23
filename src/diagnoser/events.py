@@ -11,7 +11,8 @@ blocks `rebuild` nor hides the events after it.
 
 A phone answer imported on both machines before Drive syncs is in both machines' files, each copy with its own id.
 `once_per_answer` keeps one copy per (profile, `response_id`, kind, item), the first in rebuild's order, so
-`rebuild` and `read` (the page) count it once and keep the same copy.
+`rebuild` and `read` (the page) count it once and keep the same copy. An event that names the dropped copy (an
+edit made on that machine before the sync) is read as naming the kept one.
 """
 
 from __future__ import annotations
@@ -124,22 +125,52 @@ def answer_key(profile: str, ev: dict) -> tuple | None:
 
 def once_per_answer(keyed: Iterable[tuple[tuple, str, dict]]) -> tuple[list[tuple[tuple, str, dict]], int]:
     """(the events kept, how many copies were dropped), from (sort key, profile, event) triples in rebuild's order.
+    A kept event that names a dropped copy's id, or the issue a dropped copy reported, names the kept copy's instead.
 
     The first copy of each phone answer stands. The order is the same on both machines, so the page and the cache
     keep the same copy (and its id, which an issue reported from the phone takes); the issues and medication
     replays already kept the first of two alike."""
-    seen: set[tuple] = set()
+    first: dict[tuple, dict] = {}
     kept = []
     dropped = 0
+    renamed: dict[tuple[str, str], str] = {}  # (profile, a dropped copy's event or issue id) -> the kept copy's
     for triple in keyed:
-        key = answer_key(triple[1], triple[2])
+        _sort, profile, ev = triple
+        key = answer_key(profile, ev)
         if key is not None:
-            if key in seen:
+            if key in first:
                 dropped += 1
+                stands = first[key]
+                renamed[(profile, str(ev.get("id")))] = str(stands.get("id"))
+                if ev.get("kind") == "issue_reported":
+                    renamed[(profile, _issue_of(ev))] = _issue_of(stands)
                 continue
-            seen.add(key)
+            first[key] = ev
         kept.append(triple)
+    if renamed:
+        kept = [(sort, profile, _renamed(ev, profile, renamed)) for sort, profile, ev in kept]
     return kept, dropped
+
+
+def _issue_of(ev: dict) -> str:
+    """The id of the issue a report makes: its own, or (a phone report has none) its event's."""
+    return str(ev.get("issue_id") or "is-" + str(ev.get("id", "")).removeprefix("ev-"))
+
+
+def _renamed(ev: dict, profile: str, renamed: dict[tuple[str, str], str]) -> dict:
+    """`ev`, or a copy of it that names the kept ids: in the fields that name an event or an issue (`note` and
+    `entries` are a dismissal's), and in the parts of an acknowledged red flag's key (`rule:event:issue`)."""
+    new: dict = {f: renamed[(profile, ev[f])] for f in ("issue_id", "checkin_id", "resolves", "note")
+                 if isinstance(ev.get(f), str) and (profile, ev[f]) in renamed}
+    if isinstance(ev.get("entries"), list):
+        entries = [renamed.get((profile, e), e) if isinstance(e, str) else e for e in ev["entries"]]
+        if entries != ev["entries"]:
+            new["entries"] = entries
+    if ev.get("kind") == "red_flag_acknowledged" and isinstance(ev.get("key"), str):
+        key = ":".join(renamed.get((profile, part), part) for part in ev["key"].split(":"))
+        if key != ev["key"]:
+            new["key"] = key
+    return ev | new if new else ev
 
 
 def problem(root: Path, profile: str | None = None) -> str:
@@ -188,7 +219,9 @@ def read_keyed(root: Path, kinds: tuple[str, ...], profile: str | None = None) -
         except OSError:
             continue  # a file Drive holds or hasn't fetched yet; rebuild reads it later
         for seq, _status, ev in scan(data):  # as rebuild reads them; a line it refuses is skipped here
-            if isinstance(ev, dict) and ev.get("kind") in kinds:
+            # phone answers of every kind: an event read here may name one of their dropped copies
+            if isinstance(ev, dict) and (ev.get("kind") in kinds or ev.get("via") == "phone"):
                 out.append(((str(ev.get("ts") or ""), day, machine, seq, who), who, ev))
     out.sort(key=lambda o: o[0])
-    return once_per_answer(out)[0]  # each key holds its kind and profile, so reading fewer of either keeps the same copy
+    kept = once_per_answer(out)[0]  # each key holds its kind and profile, so reading fewer of either keeps the same copy
+    return [o for o in kept if o[2].get("kind") in kinds]

@@ -207,6 +207,15 @@ def test_every_standard_name_can_go_in_a_query(loinc):
     assert literature.terms(labs((loinc, "Printed name")), "Glimmer", tests=[loinc])["tests"] == [name]
 
 
+@pytest.mark.parametrize(
+    ("loinc", "name"),
+    [("30522-7", "C-reactive protein high sensitivity"), ("1988-5", "C-reactive protein"), ("13457-7", "LDL cholesterol calculated"),
+     ("18262-6", "LDL cholesterol direct"), ("48642-3", "eGFR MDRD"), ("98979-8", "eGFR"), ("62292-8", "25-hydroxyvitamin D")],
+)
+def test_a_standard_name_keeps_a_qualifier_that_holds_no_number(loinc, name):
+    assert literature.search_name(loinc) == name
+
+
 def test_a_date_in_a_records_name_is_never_sent(dx):
     b = bundle(dx) | {"conditions": [{"label": "Synthetic zindle condition 2019", "icd10": "Z99.9"}]}
     c, rep = client()
