@@ -12,8 +12,10 @@ Units: {% for u in e.units %}{{ u.label or "no unit" }} ({{ u.count }}){% if not
     {% if c.proposal %}
     <p class="muted">Proposed by an agent: <code>{{ c.proposal.loinc }}</code>{% if c.proposal.unit %}, printed in {{ c.proposal.unit }}{% endif %}.</p>
     {% for line in c.wont_convert %}<p><span class="tag warn">{{ line }}</span></p>{% endfor %}
+    {% elif c.suggestion %}
+    <p class="muted">Suggested for this test name and unit: <code>{{ c.suggestion.loinc }}</code>, {{ c.suggestion.long_name }}. Nothing is saved until you save it.{% if c.suggestion.note %} {{ c.suggestion.note }}{% endif %}</p>
     {% endif %}
-    <label>LOINC code <input name="loinc" value="{{ c.proposal.loinc if c.proposal else '' }}" pattern="\d{1,7}-\d" size="10" required{% if focus %} autofocus{% endif %}></label>
+    <label>LOINC code <input name="loinc" value="{{ (c.proposal or c.suggestion or {}).loinc or '' }}" pattern="\d{1,7}-\d" size="10" required{% if focus %} autofocus{% endif %}></label>
     <button type="submit" name="action" value="confirm">Save to the map</button>
     {% if c.proposal %}<button type="submit" name="action" value="reject" class="secondary" formnovalidate>Reject the proposal</button>{% endif %}
   </form>
@@ -44,9 +46,9 @@ Units: {% for u in e.units %}{{ u.label or "no unit" }} ({{ u.count }}){% if not
 <section id="waiting">
   <h2>Test names without a code</h2>
   {% if not model.cache %}
-  <p class="banner warn">There is no cache yet. Press <a href="/setup#step-import_rebuild">Update database on Setup</a>, then reload this page. (Terminal: <code>uv run diagnoser rebuild</code>.)</p>
+  <p class="banner warn">There is no cache yet. Press <a href="/setup#update-database">Update database on Setup</a>, then reload this page. (Terminal: <code>uv run diagnoser rebuild</code>.)</p>
   {% elif model.waiting %}
-  <p class="muted">Each test name in the cache with no LOINC code, as of the last rebuild. Confirm the proposed code, type another in its place, or reject the proposal. A code you save fills in after <a href="/setup#step-import_rebuild">Update database on Setup</a>.</p>
+  <p class="muted">Each test name in the cache with no LOINC code, as of the last rebuild. Confirm the proposed code, type another in its place, or reject the proposal. A code you save fills in after <a href="/setup#update-database">Update database on Setup</a>.</p>
   <p class="muted">A code can be for a test name with one specimen (blood and urine of one name are different tests), or for the name whatever the specimen. The one with the specimen wins. Serum and plasma count as one specimen, because one code covers both. A result that came with its own code keeps it.</p>
   <p class="muted">A row in a unit the code has no conversion for gets no standard value and stays out of the trend charts; the page says so, and you can still save.</p>
   {% for w in model.waiting %}
@@ -69,7 +71,7 @@ Units: {% for u in e.units %}{{ u.label or "no unit" }} ({{ u.count }}){% if not
 
 <section id="confirmed">
   <h2>The map</h2>
-  {% if model.behind %}<p class="banner warn">The map has changed since the last database update, so the results don't all have its codes yet. Press <a href="/setup#step-import_rebuild">Update database on Setup</a>.</p>{% endif %}
+  {% if model.behind %}<p class="banner warn">The map has changed since the last database update, so the results don't all have its codes yet. Press <a href="/setup#update-database">Update database on Setup</a>.</p>{% endif %}
   {% if model.confirmed %}
   <div class="scroll">
   <table>
@@ -79,7 +81,7 @@ Units: {% for u in e.units %}{{ u.label or "no unit" }} ({{ u.count }}){% if not
       {%- if model.cache %}<td>{% if c.units %}<span class="muted">{{ printed(c) }}</span>{% for line in c.wont_convert %}<br><span class="tag warn">{{ line }}</span>{% endfor %}
         {%- if c.mix %}<br><span class="tag warn">One code covers different specimens: {{ c.mix | join(", ") }}</span>{% endif %}
         {%- if c.choices %}
-        <details class="sub"{% if c.choices | selectattr("proposal") | list %} open{% endif %}><summary>Give a specimen its own code</summary>
+        <details class="sub"{% if c.choices | selectattr("proposal") | list or c.choices | selectattr("suggestion") | list %} open{% endif %}><summary>Give a specimen its own code</summary>
         {% for s in c.choices %}{% call choice(s) %}
           <p>Specimen: <strong>{{ s.label }}</strong> <span class="muted">{{ s.count }} result(s)</span></p>
         {% endcall %}{% endfor %}

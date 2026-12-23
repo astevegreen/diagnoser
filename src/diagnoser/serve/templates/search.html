@@ -8,7 +8,7 @@
 <div class="banner warn" role="status" id="search-problems">
   <strong>Couldn't search everything:</strong>
   <ul>{% for line in answer.problems %}<li>{{ line }}</li>{% endfor %}</ul>
-  {% if not answer.database %}<p><a href="/setup#step-import_rebuild">Update database on Setup</a></p>{% endif %}
+  {% if not answer.database %}<p><a href="/setup#update-database">Update database on Setup</a></p>{% endif %}
 </div>
 {%- endmacro %}
 {% block body %}
