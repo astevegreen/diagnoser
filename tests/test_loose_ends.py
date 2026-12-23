@@ -12,7 +12,7 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from diagnoser import events, followups, issues, medications, rebuild, regimen, review, safety_drafts, safety_rules, spotcheck, trends
+from diagnoser import events, followups, issues, medications, rebuild, reconcile, regimen, review, safety_drafts, safety_rules, spotcheck, trends
 from diagnoser.fixtures import demo_fixtures
 from diagnoser.serve import loose_ends, upkeep
 from diagnoser.serve.app import ServeState, create_app
@@ -287,6 +287,19 @@ def test_entries_to_reconcile_are_a_health_line(clean, monkeypatch):
     assert block.health == [{"text": "2 medication items waiting to reconcile", "href": "/medications?profile=pa#reconcile"}]
 
 
+def test_entries_to_reconcile_are_read_from_the_database(demo):
+    (demo.data_root / "verified" / "pa" / f"{'aa' * 8}.json").write_text(json.dumps({
+        "doc_id": "aa" * 8, "source_kind": "digital", "doc_type": "visit_note", "doc_date": "2026-01-05", "pages": 1,
+        "revision": 1, "machine": "desktop", "verified_at": "2026-01-05T00:00:00Z",
+        "med_mentions": [{"page": 1, "name_raw": "SynthMed", "dose_raw": "10 mg", "context": "med_list"}],
+    }), encoding="utf-8")
+    rebuild.run_rebuild(demo.ctx, demo.ctx.load())
+    waiting = len(reconcile.open_rows(demo.ctx.cache_db, demo.data_root, "pa"))
+    assert waiting
+    (line,) = [h for h in _build(demo).health if h["href"].endswith("#reconcile")]
+    assert line["text"] == f"{waiting} medication item{'' if waiting == 1 else 's'} waiting to reconcile"
+
+
 @pytest.mark.parametrize("waiting, words", [(1, "1 page needs you"), (3, "3 pages need you")])
 def test_upkeep_is_one_row_however_many_pages_wait(clean, waiting, words):
     state = ServeState(ctx=clean.ctx, port=54362, mode="fixtures")
@@ -302,11 +315,14 @@ def _event_file(fx) -> Path:
     return next((fx.data_root / "events" / "pa").rglob("*.jsonl"))
 
 
-def test_a_write_cut_short_does_not_block_the_clear_state(clean):
+@pytest.mark.parametrize("rebuilt", [False, True])
+def test_a_write_cut_short_blocks_the_clear_state(clean, rebuilt):
     with _event_file(clean).open("ab") as f:
         f.write(b'{"id": "ev-cut')
-    rebuild.run_rebuild(clean.ctx, clean.ctx.load())
-    assert _block(clean).startswith("No loose ends today")
+    if rebuilt:
+        rebuild.run_rebuild(clean.ctx, clean.ctx.load())
+    text = _block(clean)
+    assert "Saved entries: some lines in the event files can't be read" in text and "No loose ends today" not in text
 
 
 def test_a_line_that_is_json_but_no_entry_is_named(clean):

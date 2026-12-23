@@ -61,14 +61,14 @@ def _attempt(state, block: Block, what: str, check, reason: str = "it couldn't b
 
 def _event_problem(root: Path) -> str:
     """"" when every entry in the event files was read, else why not: `events.read` leaves out a file it can't open and
-    a line it can't use, without saying so. A write cut short isn't one: `rebuild` accepts it and the pages warn of it."""
+    a line it can't use, without saying so. A write cut short counts too: what it was saving may be what waits."""
     base = root / "events"
     bad = False
     try:
         if base.exists():
             for rel, path in iter_files(base, onerror=_refuse):
                 if rel.endswith(".jsonl"):
-                    bad |= any(status in (events.NOT_JSON, events.NOT_UTF8) or (status == events.OK and not isinstance(value, dict))
+                    bad |= any(status != events.OK or not isinstance(value, dict)
                                for _seq, status, value in events.scan(path.read_bytes()))
     except OSError:
         return "an event file couldn't be opened"
