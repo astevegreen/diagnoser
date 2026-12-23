@@ -206,6 +206,20 @@ def test_rebuild_says_how_many_it_counted_once_and_not_as_records(fx, tmp_path, 
     assert "r-002" not in out
 
 
+def test_every_field_that_names_a_dropped_copy_names_the_kept_one():
+    """`resolves`, a dismissal's `note` and `entries`, and the parts of an acknowledged red flag's key."""
+    copy = {"kind": "phone_note", "via": "phone", "response_id": "resp-note"}
+    named = [{"kind": "checkin_logged", "resolves": "ev-bb"}, {"kind": "phone_note_dismissed", "note": "ev-bb"},
+             {"kind": "phone_entry_dismissed", "entries": ["ev-bb", "ev-cc"]},
+             {"kind": "red_flag_acknowledged", "key": "zindle-rule:ev-bb:is-ff"}]
+    keyed = [((n,), "pa", ev) for n, ev in enumerate([copy | {"id": "ev-aa"}, copy | {"id": "ev-bb"}, *named])]
+    kept, dropped = events.once_per_answer(keyed)
+    assert dropped == 1
+    assert [{k: v for k, v in ev.items() if k != "kind"} for _s, _p, ev in kept[1:]] == [
+        {"resolves": "ev-aa"}, {"note": "ev-aa"}, {"entries": ["ev-aa", "ev-cc"]}, {"key": "zindle-rule:ev-aa:is-ff"}]
+    assert named[2]["entries"] == ["ev-bb", "ev-cc"]  # the events read are left as they were
+
+
 def _laptop_copy(other, rid):
     """The laptop's own copy of a phone answer, before the sync."""
     return next(ev for _p, ev in events.read(other, phone.PHONE_KINDS) if ev.get("response_id") == rid)

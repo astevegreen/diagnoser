@@ -404,7 +404,8 @@ class Log:
                 return "stop", last["stop_date"]
             return None
         mine = _mark_later_changes([dict(p) for p in self.periods if p["item_id"] == item_id])
-        if mine[-1]["from_its_day"] and after_today(period["start_date"], period["start_precision"], today):
+        began = mine[-1]["from_its_day"]
+        if began is not None and began <= today and after_today(period["start_date"], period["start_precision"], today):
             return "change", period["start_date"]
         return None
 
@@ -525,11 +526,15 @@ class Log:
 
 def _mark_later_changes(periods: list[dict]) -> list[dict]:
     """Set `from_its_day` on each open period that a dose change opened (the one before it of the same item stops
-    that day, with no reason): stored for a later day, it isn't current until then."""
-    ended = {(p["item_id"], p["stop_date"], p["stop_precision"]) for p in periods
-             if p["stop_precision"] and p["stop_reason"] is None and not p["stopped_for_side_effect"]}
+    that day, with no reason): stored for a later day, it isn't current until then, as long as the doses before it
+    had begun. It holds the earliest day the first of those doses can mean, or None for any other period.
+    `periods` are in the logged order."""
+    began: dict[tuple, str] = {}  # (item, the day a period stopped for a change) -> when its run of doses began
     for p in periods:
-        p["from_its_day"] = p["stop_precision"] is None and (p["item_id"], p["start_date"], p["start_precision"]) in ended
+        first = began.get((p["item_id"], p["start_date"], p["start_precision"]))
+        p["from_its_day"] = first if p["stop_precision"] is None else None
+        if p["stop_precision"] and p["stop_reason"] is None and not p["stopped_for_side_effect"]:
+            began[(p["item_id"], p["stop_date"], p["stop_precision"])] = first or bounds(p["start_date"], p["start_precision"])[0]
     return periods
 
 
@@ -639,11 +644,12 @@ def current(p: dict, today: str) -> bool:
 
     A logged stop counts from its earliest day, so one surely after today (logged before the page and the phone
     refused such a date) leaves the period current until then, as `context` reads it ("active"). A period that a
-    later-dated dose change opened (`from_its_day`) counts only from its day."""
+    later-dated dose change opened counts only from its day, once the doses before it have begun (`from_its_day`)."""
     start = bounds(p["start_date"], p["start_precision"])
     stop = bounds(p["stop_date"], p["stop_precision"]) if p["stop_precision"] else None
     if not p.get("planned_ranges"):
-        if p.get("from_its_day"):
+        began = p.get("from_its_day")
+        if began is not None and began <= today:
             return start[0] <= today
         return stop is None or start[0] <= today < stop[0]
     return start[0] <= today and (stop is None or stop[1] > today)

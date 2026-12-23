@@ -495,3 +495,11 @@ def test_propose_refuses_dose_amount_matching_listed_number(pfx, run):
     code, out, err = run(pfx.ctx, "regimen", "propose", "pa", "Vitamin D3", "--kind", "supplement",
                          "--dose", "41555", "--unit", "IU", "--start", "2026-01")
     assert code != 0 and "dose_amount" in err and not out
+
+
+def test_a_proposal_naming_an_item_with_a_later_stop_says_nothing_can_be_logged_yet(pfx, run):
+    events.append(pfx.data_root, "pa", "desktop", events.new(regimen.STOPPED, "2026-01-02T09:00:00Z", item_id=STATIN, date="2099-01-01",
+                                                            precision="day"))
+    _propose(pfx, run, "Atorvastatin", "--kind", "rx", "--start", "2025-01")
+    page = _client(pfx).get("/medications").text
+    assert "nothing can be logged for it until its stop on 2099-01-01" in page

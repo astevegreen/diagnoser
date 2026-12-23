@@ -158,10 +158,14 @@ def _issue_of(ev: dict) -> str:
 
 
 def _renamed(ev: dict, profile: str, renamed: dict[tuple[str, str], str]) -> dict:
-    """`ev`, or a copy of it that names the kept ids: in the fields that name an event or an issue, and in the parts
-    of an acknowledged red flag's key (`rule:event:issue`)."""
-    new = {f: renamed[(profile, ev[f])] for f in ("issue_id", "checkin_id", "resolves")
-           if isinstance(ev.get(f), str) and (profile, ev[f]) in renamed}
+    """`ev`, or a copy of it that names the kept ids: in the fields that name an event or an issue (`note` and
+    `entries` are a dismissal's), and in the parts of an acknowledged red flag's key (`rule:event:issue`)."""
+    new: dict = {f: renamed[(profile, ev[f])] for f in ("issue_id", "checkin_id", "resolves", "note")
+                 if isinstance(ev.get(f), str) and (profile, ev[f]) in renamed}
+    if isinstance(ev.get("entries"), list):
+        entries = [renamed.get((profile, e), e) if isinstance(e, str) else e for e in ev["entries"]]
+        if entries != ev["entries"]:
+            new["entries"] = entries
     if ev.get("kind") == "red_flag_acknowledged" and isinstance(ev.get("key"), str):
         key = ":".join(renamed.get((profile, part), part) for part in ev["key"].split(":"))
         if key != ev["key"]:

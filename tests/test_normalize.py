@@ -584,6 +584,23 @@ def test_a_result_with_no_specimen_still_joins_its_only_match(fx):
     assert len(_cum_pairs(fx, [None], ["Urine"])) == 1
 
 
+def test_a_specimen_is_checked_across_the_whole_group(fx):
+    """The row with none is already one result with a serum row, by its code, so a urine row of the export can't join."""
+    _verified(fx, "e" * 16, [_lab("Glucose", "5", "mg/dL", specimen="Serum", loinc=GLUCOSE)])
+    for doc_id, row in (("c" * 16, _lab("Glucose", "5", "mg/dL", loinc=GLUCOSE)), ("d" * 16, _lab("Glucose", "5", "mg/dL", specimen="Urine"))):
+        _verified(fx, doc_id, [row])
+        path = fx.data_root / "verified" / "pa" / f"{doc_id}.json"
+        doc = json.loads(path.read_text(encoding="utf-8")) | {"source_kind": "tabular", "mapping": "labs", "lines": 3}
+        del doc["lab_results"][0]["page"]
+        doc["lab_results"][0]["line"] = 2
+        path.write_text(json.dumps(doc), encoding="utf-8")
+    _set_map(fx, {})
+    conn, _ = _cache(fx)
+    pairs = _rows(conn, "SELECT a.specimen, b.specimen FROM lab_results a JOIN lab_results b ON a.duplicate_of = b.id "
+                        "WHERE a.doc_id IN (?, ?, ?)", "c" * 16, "d" * 16, "e" * 16)
+    assert len(pairs) == 1 and "Urine" not in pairs[0]
+
+
 def test_a_cache_from_before_the_map_was_recorded_is_behind_only_a_map_with_specimens(fx):
     conn, _ = _cache(fx)
     entries = normalize.load_map(fx.data_root)

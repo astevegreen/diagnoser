@@ -522,13 +522,19 @@ def page_model(root: Path, profile: str, today: str | None = None, cache_db: Pat
     }
 
 
-_TWIN_CHANGES = {regimen.STARTED: "a start", regimen.CHANGED: "a dose change", regimen.STOPPED: "a stop"}
+# what each kind of twin is called, and the entries on the page that settle it
+_TWIN_CHANGES = {
+    regimen.STARTED: ("a start", (regimen.STOPPED,), "stop one of them"),
+    regimen.CHANGED: ("a dose change", (regimen.CHANGED, regimen.STOPPED), "change the dose of one of them or stop it"),
+    regimen.STOPPED: ("a stop", (regimen.STARTED,), "start one of them again"),
+}
 
 
 def _phone_twins(root: Path, profile: str, items: dict) -> list[dict]:
     """Phone answers logged against two items: each machine imported the answer before Drive synced and the owner
     mapped its two copies differently, so `events.once_per_answer` keeps both. Which is right is the owner's; a
-    flag goes once something is entered here for either item."""
+    flag goes once an entry that undoes one of the twins is made here (not just any: an everyday dose change may
+    have been entered before the other machine's copy synced)."""
     evs = [ev for _, ev in events.read(root, regimen.EVENT_KINDS, profile)]
     answers: dict[tuple[str, str], list[dict]] = {}
     for ev in evs:
@@ -536,10 +542,12 @@ def _phone_twins(root: Path, profile: str, items: dict) -> list[dict]:
             answers.setdefault((str(ev["response_id"]), ev["kind"]), []).append(ev)
     out = []
     for (_rid, kind), twins in answers.items():
+        what, settles, how = _TWIN_CHANGES[kind]
         ids = {ev["item_id"] for ev in twins}
         last = max(str(ev.get("ts")) for ev in twins)
-        if len(ids) > 1 and not any(ev.get("item_id") in ids and ev.get("via") != "phone" and str(ev.get("ts")) > last for ev in evs):
-            out.append({"what": _TWIN_CHANGES[kind], "names": sorted((items[i]["name_entered"] for i in ids), key=str.casefold)})
+        if len(ids) > 1 and not any(
+                ev.get("item_id") in ids and ev.get("via") != "phone" and ev.get("kind") in settles and str(ev.get("ts")) > last for ev in evs):
+            out.append({"what": what, "how": how, "names": sorted((items[i]["name_entered"] for i in ids), key=str.casefold)})
     return out
 
 

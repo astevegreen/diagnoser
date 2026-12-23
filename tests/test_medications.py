@@ -332,5 +332,29 @@ def test_one_phone_answer_on_two_items_is_flagged_until_the_owner_acts_on_one(fx
     assert "One phone answer (a start) is logged for both Twinex and Twinol" in page
     assert "One phone answer" not in c.get("/medications?profile=pb").text
 
+    # an ordinary dose change doesn't say the twin was seen: it may have been entered before the other machine's copy synced
+    assert _post(c, {"action": "change", "item_id": "it-00000000000000c1", "date": "2021-03-01", "dose_amount": "2"}).status_code == 303
+    assert "One phone answer" in c.get("/medications?profile=pa").text
+
     assert _post(c, {"action": "stop", "item_id": "it-00000000000000c2", "date": "2021-02-01"}).status_code == 303
-    assert "One phone answer" not in c.get("/medications").text
+    after = c.get("/medications?profile=pa").text
+    assert "Twinol" in after and "One phone answer" not in after
+
+
+def test_a_start_and_a_change_both_stored_for_later_days_still_count_as_now(fx):
+    item_id = _stored_later(fx, regimen.STOPPED, date="2020-06-01", precision="day")
+    for ts, kind, day, dose in (("2021-02-01", regimen.STARTED, LATER, 5), ("2021-02-02", regimen.CHANGED, "2099-02-01", 7)):
+        events.append(fx.data_root, "pa", "laptop", events.new(kind, f"{ts}T00:00:00Z", item_id=item_id, date=day, precision="day",
+                                                              dose_amount=dose, dose_unit="mg"))
+    assert _brief_doses(fx) == ["7 mg"]  # nothing of the course has started, so the open period counts, as a lone start does
+    log = _log(fx)
+    today = "2026-12-22"
+    assert log.state(item_id, today)[0] == "current" and log.waits(item_id, today) is None
+
+
+def test_a_planned_item_with_a_later_stop_says_when_it_takes_effect(fx):
+    item_id = _stored_later(fx, regimen.PLANNED, ranges=[{"from": "2098-01-01", "to": "2098-02-01"}])
+    events.append(fx.data_root, "pa", "laptop", events.new(regimen.STOPPED, "2021-03-01T00:00:00Z", item_id=item_id, date=LATER,
+                                                          precision="day"))
+    planned = _client(fx).get("/medications").text.split('id="planned"', 1)[1].split("</ul>", 1)[0]
+    assert "Laterol" in planned and f"Its stop takes effect on {LATER}" in planned
