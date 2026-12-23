@@ -85,10 +85,10 @@ def test_two_labs_with_two_reports_each_get_two_charts(model, fx):
     assert all(len({t.name for t in microbiome.figure(x).data}) == 1 for x in got)
 
 
-@pytest.mark.parametrize("method", [None, METHOD])
-def test_with_no_lab_printed_the_points_are_never_joined(model, method):
-    trend, = _all(model(([_row(method=method)], None), ([_row(value="3.4", method=method)], None)))
-    assert not trend.joined and trend.source.startswith("lab not printed")
+@pytest.mark.parametrize("lab, method", [(None, None), (None, METHOD), ("[redacted] Laboratories", METHOD)])
+def test_with_no_full_lab_name_the_points_are_never_joined(model, lab, method):
+    trend, = _all(model(([_row(method=method)], lab), ([_row(value="3.4", method=method)], lab)))
+    assert not trend.joined and trend.source.startswith("lab not known")
     trace, = microbiome.figure(trend).data
     assert trace.mode == "markers" and set(trace.marker.symbol) == {"circle-open"}
     assert "no line joins them" in " ".join(microbiome.chart_notes(trend))

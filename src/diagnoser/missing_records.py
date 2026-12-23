@@ -922,7 +922,8 @@ class _Finder:
             return
         if any(x["score"] for x in f.get("suggested") or []):
             return
-        if any(k == "microbiome" for s in sentences for k, _a, _b, _c in s.studies) and any(MICROBIOME_REPORT in self.docs[d["doc_id"]].studies for d in self.later(doc.doc_id)):
+        only = {k for s in sentences for k, _a, _b, _c in s.studies} == {"microbiome"} and not self.lab_names.search(f["text"]) and not panels.named(f["text"], self.accepted)
+        if only and any(MICROBIOME_REPORT in self.docs[d["doc_id"]].studies for d in self.later(doc.doc_id)):
             return  # the scanner matches lab results and imaging, not a microbiome report
         maybe = [{k: x[k] for k in ("doc_id", "doc_type", "doc_date")} for x in f.get("suggested") or []]
         if not studied:  # it asks for a visit or a call, which the scanner can't match: the next letters and notes may answer it

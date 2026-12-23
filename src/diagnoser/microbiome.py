@@ -24,6 +24,7 @@ from dataclasses import dataclass, field
 from diagnoser.body_scans import _unit
 from diagnoser.checks import _MINUS
 from diagnoser.measured_chart import Line, Point, draw
+from diagnoser.scrub import MASK
 
 # Phylum names replaced by validly published ones (2021 on), and the interim names SILVA and GTDB used: old -> new.
 # Only pairs that name the same phylum are here. A split one (Desulfobacterota, out of Proteobacteria) is not a synonym.
@@ -137,7 +138,7 @@ class Trend:
     name: str
     other_names: list[str]  # what its other reports call it
     unit: str
-    lab: str | None
+    lab: str | None  # None too when part of the name is masked: two labs can be masked to one text
     method: str | None
     points: list[Point]  # the readings a chart can draw, oldest first
     not_drawn: list[tuple[str, str]]  # (day, the value as printed)
@@ -146,7 +147,7 @@ class Trend:
 
     @property
     def source(self) -> str:
-        return f"{self.lab or 'lab not printed'} · {self.method or 'method not printed'}"
+        return f"{self.lab or 'lab not known'} · {self.method or 'method not printed'}"
 
     @property
     def joined(self) -> bool:
@@ -292,7 +293,7 @@ def _trend(at: tuple, rows: list, marks: dict[str, set[str]]) -> Trend | None:
     last = max(rows, key=lambda r: (r["day"], r["doc_date"] or "", r["id"]))
     names = {_text(r["name"]): r["name"] for r in rows if _text(r["name"]) != _text(last["name"])}
     digest = hashlib.sha256("\x1f".join(str(part) for part in at).encode("utf-8")).hexdigest()[:16]
-    return Trend(digest, last["section"], last["name"], list(names.values()), last["unit_raw"] or at[2], last["facility"], last["method"],
+    return Trend(digest, last["section"], last["name"], list(names.values()), last["unit_raw"] or at[2], None if MASK in (last["facility"] or "") else last["facility"], last["method"],
                  drawn, list(words), sorted([(p.day, p.printed) for p in drawn] + list(words), key=lambda x: x[0]), len(days) != len(set(days)))
 
 
@@ -322,7 +323,7 @@ def chart_notes(trend: Trend) -> list[str]:
     """What the chart leaves out, in plain sentences for the top of its page."""
     notes = []
     if not trend.lab:
-        notes.append("These reports print no lab name, so nothing says the readings can be compared, and no line joins them.")
+        notes.append("These reports don't give the lab's full name, so nothing says the readings can be compared, and no line joins them.")
     if trend.twice:
         notes.append("One day has two different values, so no line joins the readings.")
     if trend.not_drawn:

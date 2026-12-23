@@ -701,3 +701,9 @@ def test_a_held_microbiome_report_answers_an_overdue_follow_up(cache):
     assert cache.titles() == [("follow_up", "An answer to a follow-up")]
     _measure(cache.doc(LATER, "2024-08-10", doc_type="microbiome_report"), LATER, "microbiome", "Shannon Index")
     assert cache.titles() == []
+
+
+def test_a_microbiome_report_answers_no_other_test_the_follow_up_asks_for(cache):
+    cache.doc(NOTE, "2024-02-01").follow_up(NOTE, "Repeat the stool microbiome test and the colonoscopy.", "2024-08-01")
+    _measure(cache.doc(LATER, "2024-08-10", doc_type="microbiome_report"), LATER, "microbiome", "Shannon Index")
+    assert cache.titles() == [("follow_up", "An answer to a follow-up")]

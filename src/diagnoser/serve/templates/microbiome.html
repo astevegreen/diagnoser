@@ -37,7 +37,7 @@
   <p class="muted">Each value here was measured on two or more days, under the same lab, method, heading and unit. A phylum that was renamed, such as Firmicutes to Bacillota, stays one line. A value with no full date is only in its report below.</p>
   {% for source in trends %}
   <h3>{{ source.label }}</h3>
-  {% if not source.lab %}<p class="muted">These reports print no lab name, so nothing says their numbers can be compared. Their charts show points and no line.</p>{% endif %}
+  {% if not source.lab %}<p class="muted">These reports don't give the lab's full name, so nothing says their numbers can be compared. Their charts show points and no line.</p>{% endif %}
   {% for heading, group in source.groups %}
   <details class="sub"{% if group | length <= long_group %} open{% endif %}>
     <summary>{{ heading or "No heading printed" }} ({{ group | length }})</summary>
