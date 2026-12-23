@@ -132,7 +132,14 @@ One style each, by class, so templates only choose:
   solid colour, not a full border), `.dash-card.status-*` (a 2px top rule), `.dash-note.{ok,warn,fail}`
   (a status dot and coloured text, no box: the quiet note inside a card).
 - **Attention list**: `ul.attention` on Home, one row per thing that needs the owner (`.attention-dot.{fail,warn,info}`,
-  `.attention-text`, `.attention-action`), most serious first. It replaces stacked banners.
+  `.attention-text`, `.attention-action`), most serious first. It replaces stacked banners. At the top it holds only
+  what blocks something (disk encryption on a portable machine, unconfirmed agent settings); unfinished setup steps
+  have their own row below the health cards.
+- **Loose ends**: `section.loose-ends` on Home, above the cards, for the active person (`serve/loose_ends.py`). It
+  speaks about tasks, never about health: one row per health task first (`warn` dot), then a single
+  "Records & setup: N pages need you" row (`info` dot) linking to `/records`. "No loose ends today" shows only when the database is current and every source was read, with what was
+  checked and when; otherwise the block lists what it couldn't check. A check added to it must fail into that list,
+  never into zero.
 - **KPI**: `.kpi-line`, whose first `strong` is the figure in `--text-kpi` and whose text is its context
   ("1 item currently taken"); `.kpi` for a bare figure.
 - **Segmented**: `.segmented`, a pill of two or three choices: `button`s with `aria-pressed` (the appearance
