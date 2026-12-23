@@ -487,7 +487,12 @@ The owner put these seven on the build list on 21 Dec 2026, from a brainstorm of
     6. **Liver panel:** seven tests, direct bilirubin and total protein included. A comprehensive metabolic panel counts as 6 of the 7.
     7. **Thyroid panel:** TSH and free T4. No source fixes what a thyroid panel is; tick what your doctors order.
     - Names with more than one meaning ("chem 7", "metabolic panel", "chemistry panel") and names no source uses ("TFT", "lipids") are listed but off; "LFT" and the thyroid names are on, marked ambiguous.
-- [ ] **Search on the page.**
+- [x] **Search on the page.** Done 22 Dec 2026 (`feat/page-search`, `serve/search.py`). Chosen while building:
+  - Issues, check-ins and the medication log are read from their own files, as their pages do, and the rest from the database.
+  - Allergies are listed with conditions. A copy of a result is listed once.
+  - The newest 20 of each kind are listed, and the page says when there are more. Links open in a new window, because going back to a sent form makes the browser ask to send it again.
+  - It names what it couldn't search, and counts the documents and phone entries not read in yet, before it would say "Nothing found".
+  - Not searched: Garmin, Genome, Briefs, Possibilities, clinic, clinician and file names, and other names for the same thing ("sugar" doesn't find glucose).
   - **Today:** no page has a search box; finding something means knowing which page holds it, or asking an agent.
   - **Build:** one box in the header for the active person. Typing a word lists the results, notes, medications, conditions, imaging, follow-ups and issues that hold it, each with its date and a link to where it is. It runs on this PC, with no AI call.
   - **Default:** whole words and word starts, any case, over the cache; one person at a time, never both profiles mixed. The words are sent in a form post, never in the address, and never logged. When the database is missing or out of date the page says so instead of "nothing found".

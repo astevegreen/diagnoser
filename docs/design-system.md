@@ -140,6 +140,11 @@ One style each, by class, so templates only choose:
   "Records & setup: N pages need you" row (`info` dot) linking to `/records`. "No loose ends today" shows only when the database is current and every source was read, with what was
   checked and when; otherwise the block lists what it couldn't check. A check added to it must fail into that list,
   never into zero.
+- **Search**: `form.site-search` in the shell, for the active person (`serve/search.py`). It is a POST: the words never
+  go in an address, a title or a log. The answer page has one `section.search-group` per kind with a `.search-hits`
+  list: title link, date, the fields that matched with `mark.hit`, then the source. Links land on an element id (a
+  table row, a list item) that `:target` tints. "Nothing found" shows only when every source was read and nothing
+  waits to be read in; a source added to it must fail into "Couldn't search everything", never into zero hits.
 - **KPI**: `.kpi-line`, whose first `strong` is the figure in `--text-kpi` and whose text is its context
   ("1 item currently taken"); `.kpi` for a bare figure.
 - **Segmented**: `.segmented`, a pill of two or three choices: `button`s with `aria-pressed` (the appearance
@@ -159,8 +164,8 @@ One style each, by class, so templates only choose:
 ## 5. Shell and navigation
 
 - **Wide (1120px and up)**: a 256px sidebar (`header.site-header`) with the brand, the profile card
-  (avatar, name, token, switch buttons), the grouped nav and the appearance control; content to the right.
-- **Narrower**: a slim top bar (brand, profile, Menu button). Menu opens the same `<nav>` as a native
+  (avatar, name, token, switch buttons), the search box, the grouped nav and the appearance control; content to the right.
+- **Narrower**: a slim top bar (brand, profile, Menu button) with the search box on a second row. Menu opens the same `<nav>` as a native
   popover panel (no script: `popovertarget`), in two columns from 600px. One nav tree at every width.
 - **The sidebar holds what the owner reads; the upkeep is one link away**:
   - Home: Home

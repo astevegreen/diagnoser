@@ -22,7 +22,7 @@
   <table>
     <tr><th>Row</th>{% for l in t.labels %}<th>{{ l }}</th>{% endfor %}<th></th></tr>
     {% for r in t.rows %}
-    <tr{% if r.dropped %} class="muted"{% endif %}>
+    <tr id="{{ t.table }}-{{ r.key.split(".", 1)[1] }}"{% if r.dropped %} class="muted"{% endif %}>
       <td>{{ r.i + 1 }}{% if r.place %}, {{ r.place }}{% endif %}{% if r.dropped %} · dropped{% endif %}</td>
       {% for c in r.cells %}<td>{% if r.dropped %}<s>{{ c }}</s>{% else %}{{ c }}{% endif %}</td>{% endfor %}
       <td>{% if not reopened %}<form method="post" class="inline" action="/review/{{ profile }}/{{ doc_id }}/rows">
