@@ -20,7 +20,7 @@ Every name, number and address here is invented. The tree has:
   export (`garmin_export`) in `downloads/`, outside the data root, for tests
   to drop into `inbox/`; profile `pa` has `garmin = true`;
 - fake Genome report files, with invented headers, in two sample folders,
-  one named with a family first name as the real ones are;
+  one named with a first name, as Genome names them;
 - planted identifiers in `private/identities.json`, in the PDFs, in file and
   folder names, and in an owner-typed note, so tests can check that no
   command prints them.

@@ -1,6 +1,6 @@
 # Genome report formats
 
-These are the files the owner's Genome repo writes, read from its tracked source at commit `0a6070a` (29 Nov 2026), never from its reports. They settle the M2c importer and the `genome_findings` and `pgx_drug_links` columns (PLAN §5.1). `<sample>` stands for a first name.
+These are the files the companion Genome repo writes, read from its tracked source at commit `0a6070a` (29 Nov 2026), never from its reports. They settle the M2c importer and the `genome_findings` and `pgx_drug_links` columns (PLAN §5.1). `<sample>` stands for a first name.
 
 Every path is under `results/reports/<sample>/` unless noted otherwise. The fixtures in `src/diagnoser/fixtures.py` copy the names and columns, with invented values.
 

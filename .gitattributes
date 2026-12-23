@@ -4,9 +4,9 @@ docs/plans export-ignore
 docs/plans/** export-ignore
 docs/owner export-ignore
 docs/owner/** export-ignore
-# The working list of open decisions is about this household's setup (#70).
+# The working list of open decisions is about one set-up (#70).
 docs/follow-ups.md export-ignore
-# Claude Code's own settings, skills and agents name connectors and this household's setup (D-7).
+# Claude Code's own settings, skills and agents name connectors and one set-up (D-7).
 # AGENTS.md, CLAUDE.md and `.agents/` stay in the kit.
 .claude export-ignore
 .claude/** export-ignore

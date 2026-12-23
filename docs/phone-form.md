@@ -4,7 +4,7 @@ This is the owner's job: it needs the owner's Google account. The source is `pho
 
 ## 1. Make one Form per profile
 
-There is one Form per profile (owner, 1 Dec 2026), so each person's Issue and Item dropdowns list only their own profile's titles. Make the first Form as below, then use **⋮ > Make a copy** for each other profile; the script fills each copy's dropdowns separately. The owner logs for the spouse with the spouse's Form.
+There is one Form per profile (owner, 1 Dec 2026), so each person's Issue and Item dropdowns list only their own profile's titles. Make the first Form as below, then use **⋮ > Make a copy** for each other profile; the script fills each copy's dropdowns separately. To log for someone else, such as a spouse, use that person's Form.
 
 1. In Google Forms, create a blank Form, for example "Diagnoser log (pa)".
 2. **Settings > Responses:** turn on **Collect email addresses: Verified**. If your account offers it, also limit responses to named people.
@@ -83,7 +83,7 @@ If you deployed the earlier single Form: make it the first profile's Form, delet
 
 ## 3. Say who may log for whom
 
-In `private/profiles.toml` (owner only), each profile lists its verified `emails` and the profiles it `can_log_for`. To add the spouse or someone else, use **Setup > Profile settings > Add another person** on the page: it writes their emails and who may log for them. The spouse logs for their own profile, and the owner for both. A response from any other email, or for a profile that email may not log for, is quarantined in `imports/phone/quarantine/` and writes nothing.
+In `private/profiles.toml` (owner only), each profile lists its verified `emails` and the profiles it `can_log_for`. To add someone else, such as a spouse, use **Setup > Profile settings > Add another person** on the page: it writes their emails and who may log for them. The second person logs for their own profile, and the owner for both. A response from any other email, or for a profile that email may not log for, is quarantined in `imports/phone/quarantine/` and writes nothing.
 
 ## 4. Check it
 
