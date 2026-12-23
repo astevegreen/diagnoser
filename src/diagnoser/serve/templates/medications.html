@@ -48,6 +48,9 @@
 {% macro plan_text(plan) -%}
 {% for r in plan %}{{ r.first }} to {{ r.last }}{% if not loop.last %}; {% endif %}{% endfor %}
 {%- endmacro %}
+{% macro waits_text(waits) -%}
+<br><span class="muted">{% if waits[0] == "stop" %}Its stop takes effect on {{ waits[1] }}; it can be started again then.{% else %}A dose change takes effect on {{ waits[1] }}; it can be changed or stopped from then.{% endif %}</span>
+{%- endmacro %}
 {% macro plan_form(item_id, plan, legend) -%}
 {% set p_uid = "plan-" ~ item_id %}
 <form method="post" action="/medications/{{ profile }}">
@@ -156,6 +159,7 @@
       {% for c in current %}
       <li><label><input type="checkbox" name="items" value="{{ c.item.item_id }}" checked> <strong>{{ c.item.name_entered }}</strong></label>
         <span class="muted">{{ kinds[c.item.kind] }}{% if c.item.form_route %}, {{ c.item.form_route }}{% endif %}</span>: <span class="tabular">{{ c.dose }}</span>, since {{ c.since }}{% if c.until %}, until {{ c.until }}{% endif %}
+        {% if c.waits %}{{ waits_text(c.waits) }}{% endif %}
         {% if c.plan %}<br><span class="muted">Planned dates: {{ plan_text(c.plan) }}</span>{% endif %}</li>
       {% endfor %}
     </ul>
@@ -179,13 +183,13 @@
     <ul class="med-list">
       {% for c in planned %}
       <li><strong>{{ c.item.name_entered }}</strong> <span class="muted">{{ kinds[c.item.kind] }}</span>: <span class="tabular">{{ c.dose }}</span>{% if c.next %}, next from {{ c.next }}{% endif %}
-        <br><span class="muted">Planned dates: {{ plan_text(c.plan) }}</span></li>
+        <br><span class="muted">Planned dates: {{ plan_text(c.plan) }}</span>{% if c.waits %}{{ waits_text(c.waits) }}{% endif %}</li>
       {% endfor %}
     </ul>
   </div>
   {% endif %}
 
-  {% for c in current + planned %}
+  {% for c in current + planned if not c.waits %}
   <details class="med-card">
     <summary>{{ c.item.name_entered }}: change the dose, stop, or plan the dates</summary>
     <form method="post" action="/medications/{{ profile }}">
@@ -237,7 +241,7 @@
       {% if r.prefill %}{{ r.prefill.name }} <span class="muted">({{ kinds.get(r.prefill.item_kind, r.prefill.item_kind) }}{% if r.prefill.dose_amount %}, {{ r.prefill.dose_amount }}{% if r.prefill.dose_unit %} {{ r.prefill.dose_unit }}{% endif %}{% endif %}, from {{ r.prefill.date or "date unknown" }}{% if r.prefill.stop_date %} until {{ r.prefill.stop_date }}{% endif %}{% if r.prefill.doc_id %}, read from <code>{{ r.prefill.doc_id }}</code>{% endif %})</span>{% endif %}</summary>
     {% if r.kind == "proposed" %}
     <p class="muted">Nothing is saved until you confirm. Check each field against the record and edit what is wrong; the start is marked as reconciled.</p>
-    {% if r.match_open %}<p class="banner warn">It names {{ r.match_name }}, which is on the current list: change its dose or stop it above, or dismiss this proposal.</p>{% endif %}
+    {% if r.match_open %}<p class="banner warn">It names {{ r.match_name }}, which is on the current list: {% if r.match_waits %}nothing can be logged for it until its {{ "stop" if r.match_waits[0] == "stop" else "dose change" }} on {{ r.match_waits[1] }}; dismiss this proposal or wait.{% else %}change its dose or stop it above, or dismiss this proposal.{% endif %}</p>{% endif %}
     {% if r.match and not r.match_open %}{{ confirm_start(r) }}{% endif %}
     {{ confirm_add(r) }}
     {% if startable and not r.match %}{{ confirm_start(r) }}{% endif %}

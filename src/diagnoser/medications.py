@@ -485,10 +485,10 @@ def page_model(root: Path, profile: str, today: str | None = None, cache_db: Pat
         plan = _plan(log, item_id)
         if state == "current":
             current.append({"item": items[item_id], "since": _when(piece["start_date"], piece["start_precision"]), "dose": _dose_text(piece),
-                            "until": regimen.planned_last_day(piece), "plan": plan})
+                            "until": regimen.planned_last_day(piece), "plan": plan, "waits": log.waits(item_id, today)})
         elif state == "planned":
             planned.append({"item": items[item_id], "next": piece and piece["start_date"], "dose": _dose_text(piece or log.open.get(item_id) or {}),
-                            "plan": plan})
+                            "plan": plan, "waits": log.waits(item_id, today)})
         else:
             ended[item_id] = {"last": plan[-1]["last"], "plan": plan}
     history = []
@@ -533,5 +533,6 @@ def _row(r: dict, items: dict, log: regimen.Log, today: str) -> dict:
     if r["kind"] == "proposed":
         match = reconcile.match_item(items, r["entry"])
         row |= {"prefill": prefill(r["entry"]), "match": match, "match_name": items[match]["name_entered"] if match else None,
-                "match_open": match is not None and log.state(match, today)[0] in ("current", "planned")}
+                "match_open": match is not None and log.state(match, today)[0] in ("current", "planned"),
+                "match_waits": match is not None and log.waits(match, today)}
     return row

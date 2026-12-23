@@ -18,8 +18,8 @@ stop date is the first day the item was no longer taken, so a dose change on D
 closes the old period on D and opens the new one on D. The page and the
 phone refuse a start, dose change or stop dated surely after today (`AHEAD`):
 what is ahead goes in planned dates. Of one logged before they did, a stop
-counts from its day and an open course counts as now whatever its start
-(`current`, `Log.state`), as `context` reads them.
+counts from its day, a dose change counts from its day, and an open course
+otherwise counts as now whatever its start (`current`, `Log.state`).
 
 The event kinds, each under `events/<profile>/`:
 
@@ -378,23 +378,35 @@ class Log:
         The course is the open one, or else the last one when its stop surely falls after today: the page and the
         phone refuse a date after today, but a stop logged before they did counts from its day, as `context` reads
         it. So does a start: an open course counts as now whatever its start (`context`: "an open period dated
-        ahead is active")."""
+        ahead is active"). A dose change dated later counts from its day: the dose before it is current until then."""
         period = self.open.get(item_id)
         if period is None:
             period = next((p for p in reversed(self.periods) if p["item_id"] == item_id), None)
             if period is None or not after_today(period["stop_date"], period["stop_precision"], today):
                 return None, None
         plan = self.plans.get(period.get("course"), ())
-        if not plan and period["stop_precision"] is None:
-            return "current", period
         if plan and today >= next_day(plan[-1][1]):
             return ("ended", None) if period["stop_precision"] is None else (None, None)  # a stopped course's plan ended first
-        course = [p for p in self.periods if p["item_id"] == item_id and p.get("course") == period.get("course")]
+        course = _mark_later_changes([dict(p) for p in self.periods if p["item_id"] == item_id and p.get("course") == period.get("course")])
         pieces = [x for p in course for x in _cut(p, plan)] if plan else course
         now = [x for x in pieces if current(x, today)]
         if now:
             return "current", now[-1]
         return "planned", next((x for x in pieces if bounds(x["start_date"], x["start_precision"])[0] > today), None)
+
+    def waits(self, item_id: str, today: str) -> tuple[str, str] | None:
+        """("stop" or "change", its date) when a stop or dose change stored for a later day hasn't taken effect, so
+        nothing more can be logged for the item until then; else None."""
+        period = self.open.get(item_id)
+        if period is None:
+            last = next((p for p in reversed(self.periods) if p["item_id"] == item_id), None)
+            if last is not None and after_today(last["stop_date"], last["stop_precision"], today):
+                return "stop", last["stop_date"]
+            return None
+        mine = _mark_later_changes([dict(p) for p in self.periods if p["item_id"] == item_id])
+        if mine[-1]["from_its_day"] and after_today(period["start_date"], period["start_precision"], today):
+            return "change", period["start_date"]
+        return None
 
     def _item(self, profile, ev: dict) -> dict:
         item = self.items.get(str(ev.get("item_id", "")))
@@ -511,6 +523,16 @@ class Log:
         del self.open[period["item_id"]]
 
 
+def _mark_later_changes(periods: list[dict]) -> list[dict]:
+    """Set `from_its_day` on each open period that a dose change opened (the one before it of the same item stops
+    that day, with no reason): stored for a later day, it isn't current until then."""
+    ended = {(p["item_id"], p["stop_date"], p["stop_precision"]) for p in periods
+             if p["stop_precision"] and p["stop_reason"] is None and not p["stopped_for_side_effect"]}
+    for p in periods:
+        p["from_its_day"] = p["stop_precision"] is None and (p["item_id"], p["start_date"], p["start_precision"]) in ended
+    return periods
+
+
 def _cut(p: dict, plan: tuple[tuple[str, str], ...]) -> list[dict]:
     """One logged period as its course's plan cuts it (module docstring): itself without a plan, else a piece per
     range it may overlap, none when it overlaps none (a dose change in a gap that the next change replaces)."""
@@ -601,7 +623,7 @@ def _periods(conn: sqlite3.Connection, profile: str) -> list[dict]:
             d["start_bounds"] = bounds(d["start_date"], d["start_precision"])
             d["stop_bounds"] = bounds(d["stop_date"], d["stop_precision"]) if d["stop_precision"] else None
             out.append(d)
-        return out
+        return _mark_later_changes(out)
     finally:
         conn.row_factory = before
 
@@ -616,10 +638,13 @@ def current(p: dict, today: str) -> bool:
     today (one the plan ended, or that starts later, isn't). A cache row or a `Log.effective()` piece.
 
     A logged stop counts from its earliest day, so one surely after today (logged before the page and the phone
-    refused such a date) leaves the period current until then, as `context` reads it ("active")."""
+    refused such a date) leaves the period current until then, as `context` reads it ("active"). A period that a
+    later-dated dose change opened (`from_its_day`) counts only from its day."""
     start = bounds(p["start_date"], p["start_precision"])
     stop = bounds(p["stop_date"], p["stop_precision"]) if p["stop_precision"] else None
     if not p.get("planned_ranges"):
+        if p.get("from_its_day"):
+            return start[0] <= today
         return stop is None or start[0] <= today < stop[0]
     return start[0] <= today and (stop is None or stop[1] > today)
 

@@ -4,6 +4,7 @@ All notable changes to Diagnoser are listed here, in the style of [Keep a Change
 
 ## [Unreleased]
 
+- A medication stop or dose change logged for a later day now says on Medications when it takes effect, with no forms that could only fail; until a later dose change's day, only the earlier dose is current, in the brief too.
 - A refused privacy-list save keeps what you typed on the page, under the saved list, so it can be copied across.
 - Setup's privacy list boxes show what is saved again. Since the guided Setup page they came up empty, so saving replaced a person's whole list with only what was just typed: check each list on Setup.
 - **No loose ends today**: Home opens with what needs you for the person shown (open red flags, overdue follow-ups, the medication list's confirmation and items to reconcile, then one row counting the Records & setup pages that do), or says nothing is left, with what was checked and when. It never says so when the database is missing or behind or something couldn't be read; it names that instead, and says when no red-flag rules are in force or few lab results are read in. Setup progress moved below the health cards.
