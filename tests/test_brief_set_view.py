@@ -175,14 +175,14 @@ def page(fx) -> TestClient:
 @pytest.mark.parametrize("ready", [False, True])
 def test_the_printed_page_is_what_it_was_but_for_the_ranges_line(case, ready, monkeypatch):
     """The golden: the printed page as main rendered it, with "Ranges: as printed by each lab" added to the labs
-    heading and nothing else, whether or not the owner's words are in."""
+    heading, that heading now "Abnormal labs" (it was "Abnormal or drifting labs") and nothing else, whether or not the owner's words are in."""
     if ready:
         monkeypatch.setattr(brief, "SET_FLAG_WORDS", dict(WORDS))
     who, size, hidden = GOLDEN_CASES[case]
     html = brief.render_html(GOLDEN_BRIEF | {"hidden": list(hidden)}, who, size)
     line = f" <small>{PRINTED_LINE}</small>"
     assert html.count(line) == 1 and f"<h2>{brief.TITLES['labs']}{line}</h2>" in html
-    was = html.replace(line, "", 1)
+    was = html.replace(line, "", 1).replace("<h2>Abnormal labs</h2>", "<h2>Abnormal or drifting labs</h2>", 1)
     assert (len(was), hashlib.sha256(was.encode("utf-8")).hexdigest()) == GOLDEN[case]
 
 
