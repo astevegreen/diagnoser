@@ -462,6 +462,31 @@ def test_documents_not_read_in_and_phone_entries_are_said(full, monkeypatch):
     assert "1 phone entry waits for you and isn't searched." in text and "No match in what is read in so far" in text
 
 
+def test_a_missing_inventory_is_not_no_documents_waiting(full):
+    (full.data_root / "private" / "inventory.json").unlink()
+    _unsure(_miss(full), "Documents not read in yet: they couldn't be counted")
+
+
+def test_a_staged_file_that_cannot_be_read_is_said(full):
+    folder = full.data_root / "staging" / "pa"
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "d0000000000000dd.json").write_text('{"rec', encoding="utf-8")
+    _unsure(_miss(full), "Documents waiting for review: some files can't be read")
+
+
+def test_nothing_found_with_the_real_count(full, monkeypatch):
+    """Every document on the list read in, by the count itself and not a stand-in."""
+    monkeypatch.setattr(phone_queue, "page_model", lambda *a: {"waiting": [], "notes": []})
+    path = full.data_root / "private" / "inventory.json"
+    held = json.loads(path.read_text(encoding="utf-8"))
+    path.write_text(json.dumps(held | {"documents": {}}), encoding="utf-8")
+    for staged in (full.data_root / "staging").glob("*/*.json"):
+        staged.unlink()
+    assert search._not_read_in(full.data_root, "pa") == (0, 0)
+    _rebuild(full)
+    assert "Nothing found" in _miss(full)
+
+
 def test_a_document_counts_as_read_in_once_it_is_verified(full):
     mine, _nobody = search._not_read_in(full.data_root, "pa")
     conn = sqlite3.connect(full.ctx.cache_db)

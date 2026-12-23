@@ -30,7 +30,7 @@ from diagnoser.dates import local_day
 from diagnoser.errors import UserError
 from diagnoser.place import place
 from diagnoser.records import TABLE_NAMES
-from diagnoser.serve import loose_ends
+from diagnoser.serve import loose_ends, upkeep
 
 PATH = "/search"
 SHOWN = 20  # hits listed per kind, newest first; the page says when there are more
@@ -332,7 +332,10 @@ def _issues(book, profile: str, find: _Finder) -> None:
 
 def _not_read_in(root: Path, profile: str) -> tuple[int, int]:
     """(this person's documents that no record was made of yet, documents no person is picked for)."""
-    inv = inventory.Inventory.load_or_empty(root / "private" / "inventory.json")
+    path = root / "private" / "inventory.json"
+    if not path.is_file():  # `load_or_empty` reads one that isn't there as "no documents"
+        raise UserError("there is no inventory yet")
+    inv = inventory.Inventory.load_or_empty(path)
     owners = inventory.root_owners(root)
     folder = root / "verified" / profile
     read_in = {p.stem for p in folder.iterdir() if p.suffix == ".json"} if folder.exists() else set()
@@ -434,6 +437,9 @@ def run(state, root: Path | None, profile: str, pats: list[re.Pattern], today: s
             answer.problems.append("Issues and check-ins: some saved entries were skipped")
 
     left = _attempt(state, answer, "Documents not read in yet", lambda: _not_read_in(root, profile), "they couldn't be counted")
+    # `review.queue`, which the count uses, leaves out a staged file it can't read.
+    if _attempt(state, answer, "Documents waiting for review", lambda: upkeep._unreadable_staging(root)):
+        answer.problems.append("Documents waiting for review: some files can't be read")
     if left and left[0]:
         n = left[0]
         answer.notes.append({"text": f"{n} document{' of this person isn' if n == 1 else 's of this person aren'}'t read in yet, so {'its' if n == 1 else 'their'} words can't be found.",
