@@ -8,6 +8,8 @@ Protections, all checked on every request:
 - strict headers: a CSP with no scripts at all, no framing, no caching, and a referrer
   policy that keeps the token out of any `Referer`.
 
+The words typed in the search box stay out of addresses and logs (search.py).
+
 A request that fails shows one fixed text, with the same headers; its traceback goes to `.local/logs/`
 and nothing to the console, because it can hold a path or a file name.
 
@@ -1901,7 +1903,7 @@ def create_app(state: ServeState) -> FastAPI:
     app.include_router(setup_router(state, _render, _load, MESSAGES))
     app.include_router(share_router(state, _render, _load))
 
-    from diagnoser.serve import briefs, genome, missing, panels, possibilities, ranges, results, safety, spotcheck, timelines
+    from diagnoser.serve import briefs, genome, missing, panels, possibilities, ranges, results, safety, search, spotcheck, timelines
 
     app.include_router(briefs.router(state))
     app.include_router(possibilities.router(state))
@@ -1915,6 +1917,7 @@ def create_app(state: ServeState) -> FastAPI:
     app.include_router(missing.router(state, _trends_model))
     app.include_router(upkeep.router(state))
     app.include_router(safety.router(state))
+    app.include_router(search.router(state))
 
     @app.get("/static/plotly-{digest}.min.js")
     async def plotly_js(digest: str):

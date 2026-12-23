@@ -1,0 +1,61 @@
+{% extends "base.html" %}
+{# The words typed stay out of the title: a browser's history keeps titles. #}
+{% block title %}Search · Diagnoser{% endblock %}
+{% macro marked(pieces) -%}
+{% for text, hit in pieces %}{% if hit %}<mark class="hit">{{ text }}</mark>{% else %}{{ text }}{% endif %}{% endfor %}
+{%- endmacro %}
+{% macro problems(answer) -%}
+<div class="banner warn" role="status" id="search-problems">
+  <strong>Couldn't search everything:</strong>
+  <ul>{% for line in answer.problems %}<li>{{ line }}</li>{% endfor %}</ul>
+  {% if not answer.database %}<p><a href="/setup#step-import_rebuild">Update database on Setup</a></p>{% endif %}
+</div>
+{%- endmacro %}
+{% block body %}
+{% set who = nav.active_profile.display_name if nav and nav.active_profile else "" %}
+<header class="page-head">
+  <h1>Search{% if who %} <span class="muted">&middot; {{ who }}</span>{% endif %}</h1>
+  <p class="page-lede">Finds words in one person's records, on this computer. Nothing is sent anywhere, and what you type isn't kept.</p>
+  {% if mode == "fixtures" %}
+  <p class="banner fixtures">Synthetic fixtures: every name and number on this page is invented. No real data is open.</p>
+  {% endif %}
+</header>
+{% if problem %}<p class="banner warn" role="alert">{{ problem }}</p>
+{% elif not answer %}
+<section><p>Type a word in the search box and press Search. It searches {{ who or "the person shown" }} only.</p></section>
+{% else %}
+{% if answer.problems %}{{ problems(answer) }}{% endif %}
+{% if answer.total %}
+<p id="search-count"><strong>{{ answer.total }} match{{ '' if answer.total == 1 else 'es' }}</strong> for “{{ typed }}”. Links open in a new window, so this list stays.</p>
+{% for g in answer.groups %}
+<section class="search-group" id="search-{{ g.key }}">
+  <h2>{{ g.label }} <span class="muted">{{ g.total }}</span></h2>
+  {% if g.capped %}<p class="dash-note info">Showing the newest {{ g.hits | length }} of {{ g.total }}. Add another word to narrow it.</p>{% endif %}
+  <ul class="search-hits">
+    {% for h in g.hits %}
+    <li>
+      <div class="search-hit-head"><a href="{{ h.href }}" target="_blank" rel="noopener">{{ marked(h.title) }}</a> <span class="muted tabular nowrap">{{ h.date or "no date" }}</span></div>
+      {% if h.detail %}<p>{{ h.detail }}</p>{% endif %}
+      {% for label, pieces in h.found %}<p>{% if label %}<span class="muted">{{ label }}:</span> {% endif %}{{ marked(pieces) }}</p>{% endfor %}
+      {% if h.source %}<p class="muted">{{ h.source }}</p>{% endif %}
+    </li>
+    {% endfor %}
+  </ul>
+</section>
+{% endfor %}
+{% else %}
+<section>
+  <div class="empty-state" id="search-empty">
+    <p class="empty-state-title">{% if not answer.searched %}Couldn't search{% elif answer.problems %}No match in the part that could be searched{% elif answer.notes %}No match in what is read in so far{% else %}Nothing found{% endif %}</p>
+    <p class="muted">{% if not answer.searched %}None of these records could be read, so this says nothing about “{{ typed }}”.{% else %}for “{{ typed }}”.{% endif %}</p>
+  </div>
+</section>
+{% endif %}
+{% for n in answer.notes %}<p class="dash-note info">{{ n.text }} <a href="{{ n.href }}">{{ n.link }}</a></p>{% endfor %}
+{% endif %}
+<section class="search-help">
+  <h2>What it finds</h2>
+  <p class="muted">Whole words and the starts of words, in any case: “gluc” finds glucose, “cose” doesn't. With several words, an item must hold them all. It doesn't know other names for the same thing.</p>
+  <p class="muted">It looks in {% for _key, label in kinds %}{{ label | lower }}{{ ", " if loop.revindex > 2 else " and " if loop.revindex == 2 else "" }}{% endfor %}. It doesn't look in Garmin, Genome, Briefs or Possibilities, or for a document's clinic, clinician or file name. Files in the inbox folder aren't searched until they are imported. Names and numbers on the privacy list were taken out of the records, so they can't be found.</p>
+</section>
+{% endblock %}

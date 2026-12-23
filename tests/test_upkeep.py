@@ -31,6 +31,7 @@ NOT_LISTED = {
     "/setup/run/extract/new-copy": "a step of Setup",
     "/setup/backup/folder": "a step of Setup",
     "/setup/backup/confirm-key": "a step of Setup",
+    "/search": "the search box on every page",
     "/tour": "Take the tour on Home",
     "/tour/continue": "the tour's panel",
     "/tour/now": "the tour's panel",
