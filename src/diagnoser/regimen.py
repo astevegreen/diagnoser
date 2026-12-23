@@ -390,6 +390,8 @@ class Log:
         course = _mark_later_changes([dict(p) for p in self.periods if p["item_id"] == item_id and p.get("course") == period.get("course")])
         pieces = [x for p in course for x in _cut(p, plan)] if plan else course
         now = [x for x in pieces if current(x, today)]
+        for x in pieces:
+            x.pop("from_its_day", None)  # only `current` needs it: hand back the period as logged
         if now:
             return "current", now[-1]
         return "planned", next((x for x in pieces if bounds(x["start_date"], x["start_precision"])[0] > today), None)
