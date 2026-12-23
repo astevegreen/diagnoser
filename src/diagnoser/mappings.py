@@ -11,6 +11,8 @@
   the rows of one name apart by specimen, and says when one code covers, or
   would cover, several. A row with no recorded specimen is counted as such and
   takes only the name's own code.
+- **Semen analysis names come with a suggestion** (`semen.suggest`, built in): the page fills in the code for the owner to
+  save or change. A live proposal wins, and a suggestion writes nothing.
 - **The owner confirms on the page:** the Mappings page lists each test name in
   the cache with rows that have no code, with their count, the units and
   specimens they print (with counts) and any proposal. Confirming (the proposed
@@ -36,7 +38,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import NamedTuple
 
-from diagnoser import events, normalize
+from diagnoser import events, normalize, semen
 from diagnoser.errors import UserError
 from diagnoser.paths import atomic_write_text
 from diagnoser.review import append_event
@@ -208,7 +210,9 @@ def propose(root: Path, conn: sqlite3.Connection, name: str, loinc: str, unit: s
 def _choice(key: str, label: str, rows: list[Row], props: dict[str, dict]) -> dict:
     """One form of the page: the map key it saves, the rows it reaches, and the live proposal for it."""
     prop = props.get(key)
-    return {"key": key, "label": label, "count": len(rows), "proposal": prop} | usage(rows, prop["loinc"] if prop else None)
+    hint = None if prop else semen.suggest(rows[0].name, (r.specimen for r in rows), (r.unit for r in rows if r.has_num),
+                                          any_specimen="|" not in key)
+    return {"key": key, "label": label, "count": len(rows), "proposal": prop, "suggestion": hint} | usage(rows, prop["loinc"] if prop else None)
 
 
 def page_model(root: Path, conn: sqlite3.Connection | None) -> dict:
@@ -238,8 +242,12 @@ def page_model(root: Path, conn: sqlite3.Connection | None) -> dict:
         name, _, specimen = k.partition("|")
         # The rows the map gives this code: those without one or with the name's own (before the next rebuild), or with it (after).
         rows = [r for r in cache.get(name, []) if r.loinc in (None, v, confirmed.get(name)) and normalize.map_entry(confirmed, r.name, r.specimen) == k]
+        own = [] if specimen else choices(name, rows)
+        for c in own:  # its code already covers them
+            if c["suggestion"] and c["suggestion"]["loinc"] == v:
+                c["suggestion"] = None
         mapped.append({"key": k, "name": name, "specimen": specimen, "loinc": v, "unit": (normalize.UNITS.get(v) or (None,))[0],
-                       "mix": _mix(rows), "choices": [] if specimen else choices(name, rows)} | usage(rows, v))
+                       "mix": _mix(rows), "choices": own} | usage(rows, v))
     return {"waiting": waiting, "confirmed": mapped, "cache": conn is not None,
             "behind": conn is not None and normalize.map_behind(conn, confirmed)}
 

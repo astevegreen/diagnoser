@@ -12,8 +12,10 @@ Units: {% for u in e.units %}{{ u.label or "no unit" }} ({{ u.count }}){% if not
     {% if c.proposal %}
     <p class="muted">Proposed by an agent: <code>{{ c.proposal.loinc }}</code>{% if c.proposal.unit %}, printed in {{ c.proposal.unit }}{% endif %}.</p>
     {% for line in c.wont_convert %}<p><span class="tag warn">{{ line }}</span></p>{% endfor %}
+    {% elif c.suggestion %}
+    <p class="muted">Suggested for this test name and unit: <code>{{ c.suggestion.loinc }}</code>, {{ c.suggestion.long_name }}. Nothing is saved until you save it.{% if c.suggestion.note %} {{ c.suggestion.note }}{% endif %}</p>
     {% endif %}
-    <label>LOINC code <input name="loinc" value="{{ c.proposal.loinc if c.proposal else '' }}" pattern="\d{1,7}-\d" size="10" required{% if focus %} autofocus{% endif %}></label>
+    <label>LOINC code <input name="loinc" value="{{ (c.proposal or c.suggestion or {}).loinc or '' }}" pattern="\d{1,7}-\d" size="10" required{% if focus %} autofocus{% endif %}></label>
     <button type="submit" name="action" value="confirm">Save to the map</button>
     {% if c.proposal %}<button type="submit" name="action" value="reject" class="secondary" formnovalidate>Reject the proposal</button>{% endif %}
   </form>
@@ -79,7 +81,7 @@ Units: {% for u in e.units %}{{ u.label or "no unit" }} ({{ u.count }}){% if not
       {%- if model.cache %}<td>{% if c.units %}<span class="muted">{{ printed(c) }}</span>{% for line in c.wont_convert %}<br><span class="tag warn">{{ line }}</span>{% endfor %}
         {%- if c.mix %}<br><span class="tag warn">One code covers different specimens: {{ c.mix | join(", ") }}</span>{% endif %}
         {%- if c.choices %}
-        <details class="sub"{% if c.choices | selectattr("proposal") | list %} open{% endif %}><summary>Give a specimen its own code</summary>
+        <details class="sub"{% if c.choices | selectattr("proposal") | list or c.choices | selectattr("suggestion") | list %} open{% endif %}><summary>Give a specimen its own code</summary>
         {% for s in c.choices %}{% call choice(s) %}
           <p>Specimen: <strong>{{ s.label }}</strong> <span class="muted">{{ s.count }} result(s)</span></p>
         {% endcall %}{% endfor %}

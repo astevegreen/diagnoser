@@ -119,6 +119,12 @@ def test_a_urine_result_with_no_code_isnt_a_blood_test():
     assert panels.count(bmp, [(None, "Glucose", "Serum")])["held"] == 1
 
 
+@pytest.mark.parametrize("specimen", ["Semen", "Ejaculate", "Seminal fluid", "SMN", "Sem"])
+def test_a_semen_result_with_no_code_isnt_a_blood_count(specimen):
+    c = panels.count(panel_drafts.accepted(BY_ID["pd-cbc"]), [(None, "WBC", specimen)])
+    assert (c["held"], c["not_coded"]) == (0, False)
+
+
 def test_the_differential_is_never_missing():
     cbc = panel_drafts.accepted(BY_ID["pd-cbc-differential"])
     core = [(t["codes"][0], "x") for t in cbc["tests"] if not t["conditional"]]

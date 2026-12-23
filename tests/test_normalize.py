@@ -229,6 +229,25 @@ KNOWN = [
     ("30522-7", 0.1, "mg/dl", 1.0),
     ("30341-2", 15, "mm/hr", 15),
     ("4537-7", 15, "mm/h", 15),
+    # semen analysis
+    ("3160-9", 3.2, "cc", 3.2),
+    ("9780-8", 45, "m/ml", 45),
+    ("9780-8", 45_000_000, "/ml", 45),
+    ("9780-8", 45_000, "/ul", 45),
+    ("107184-4", 140, "million/ejaculate", 140),
+    ("107184-4", 140_000_000, "/ejaculate", 140),
+    ("6800-7", 55, "%", 55),
+    ("14194-5", 40, "%", 40),
+    ("10620-3", 15, "%", 15),
+    ("10611-2", 45, "%", 45),
+    ("10622-9", 6, "%", 6),
+    ("10613-8", 70, "%", 70),
+    ("2752-4", 7.8, "", 7.8),
+    ("10580-9", 0.5, "hours", 30),
+    ("10579-1", 0.4, "10^6/ml", 0.4),
+    ("10585-8", 400, "/ul", 0.4),
+    ("104620-0", 12, "%", 12),
+    ("107482-2", 60, "x10^6", 60),
 ]
 
 
@@ -274,6 +293,16 @@ _DIM = {
     **{u: ("mL/min/1.73m2", 1) for u in ("ml/min/1.73m2", "ml/min/1.73m^2", "ml/min/1.73m²", "ml/min/{1.73_m2}", "ml/min/1.73sqm")},
     "mm/h": ("mm/h", 1), "mm/hr": ("mm/h", 1),
     "": ("ratio", 1), "ratio": ("ratio", 1), "{ratio}": ("ratio", 1),
+    "ph": ("ratio", 1), "[ph]": ("ratio", 1), "phunits": ("ratio", 1),  # pH has no dimension
+    "ml": ("L", 1e-3), "cc": ("L", 1e-3),
+    **{u: ("s", 60) for u in ("min", "mins", "minute", "minutes")}, **{u: ("s", 3600) for u in ("h", "hr", "hour", "hours")},
+    **{u: ("cells/L", 1e9) for u in ("10^6/ml", "10*6/ml", "x10^6/ml", "x10*6/ml", "x10e6/ml", "10e6/ml", "x10(6)/ml", "10(6)/ml", "×10^6/ml", "10⁶/ml",
+                                     "x10⁶/ml", "×10⁶/ml", "million/ml", "millions/ml", "mill/ml", "mio/ml", "m/ml", "millionsperm/ml", "millionperml")},
+    **{u: ("cells/L", 1e3) for u in ("/ml", "cells/ml", "sperm/ml")},
+    **{u + per: ("cells", 1e6) for per in ("", "/ejaculate", "/ejac") for u in ("10^6", "10*6", "x10^6", "x10*6", "x10e6", "10e6", "x10(6)", "10(6)", "×10^6",
+                                                                                 "10⁶", "x10⁶", "×10⁶", "million", "millions", "mill", "mio")},
+    **{u: ("cells", 1e6) for u in ("millionsperm", "m/ejaculate", "m/ejac", "millionperejaculate")},
+    **{u: ("cells", 1) for u in ("/ejaculate", "sperm/ejaculate")},
 }
 # g/mol (IUPAC atomic weights; molecular formula sums), and the charge for mEq. Typed here apart from the table.
 _MOLAR = {
@@ -484,6 +513,8 @@ def _set_map(fx, entries):
 @pytest.mark.parametrize("printed, key", [
     ("Serum", "serum or plasma"), ("PLASMA", "serum or plasma"), ("Ser/Plas", "serum or plasma"), ("Serum specimen (specimen)", "serum or plasma"),
     ("Whole Blood", "blood"), ("Urine, random", "urine"), ("24-hour urine", "24 hour urine"), ("CSF", "cerebrospinal fluid"), ("Feces", "stool"),
+    ("Semen", "semen"), ("Ejaculate", "semen"), ("Seminal Fluid", "semen"), ("Semen specimen", "semen"), ("Seminal plasma", "seminal plasma"),
+    ("Semen, washed", "semen washed"),
     ("Zindle fluid", "zindle fluid"), ("Sample B", "sample b"), ("specimen", "specimen"), (None, ""), ("  ", ""), ("-", ""),
 ])
 def test_specimen_spellings(printed, key):
