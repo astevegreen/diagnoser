@@ -513,12 +513,34 @@ def page_model(root: Path, profile: str, today: str | None = None, cache_db: Pat
     return {
         "current": current, "planned": planned, "ended": ended, "history": history, "not_started": not_started, "stopped": stopped,
         "confirmed": confirmed, "confirmed_age": age, "stale": age is None or age > STALE_DAYS,
+        "twins": _phone_twins(root, profile, items),
         "skipped": log.skipped, "kinds": KIND_LABELS, "frequencies": [k for k in FREQUENCIES if k], "today": today,
         "reconcile": [_row(r, items, log, today) for r in reconcile.open_rows(cache_db, root, profile)],
         "units_iu": sorted(reconcile.units_iu_now(root, profile).values(), key=str.casefold),
         "all_items": sorted(items.values(), key=lambda v: v["name_entered"].casefold()),
         "startable": not_started + stopped, "plan_blank_rows": PLAN_BLANK_ROWS,
     }
+
+
+_TWIN_CHANGES = {regimen.STARTED: "a start", regimen.CHANGED: "a dose change", regimen.STOPPED: "a stop"}
+
+
+def _phone_twins(root: Path, profile: str, items: dict) -> list[dict]:
+    """Phone answers logged against two items: each machine imported the answer before Drive synced and the owner
+    mapped its two copies differently, so `events.once_per_answer` keeps both. Which is right is the owner's; a
+    flag goes once something is entered here for either item."""
+    evs = [ev for _, ev in events.read(root, regimen.EVENT_KINDS, profile)]
+    answers: dict[tuple[str, str], list[dict]] = {}
+    for ev in evs:
+        if ev.get("via") == "phone" and ev.get("response_id") and ev.get("kind") in _TWIN_CHANGES and ev.get("item_id") in items:
+            answers.setdefault((str(ev["response_id"]), ev["kind"]), []).append(ev)
+    out = []
+    for (_rid, kind), twins in answers.items():
+        ids = {ev["item_id"] for ev in twins}
+        last = max(str(ev.get("ts")) for ev in twins)
+        if len(ids) > 1 and not any(ev.get("item_id") in ids and ev.get("via") != "phone" and str(ev.get("ts")) > last for ev in evs):
+            out.append({"what": _TWIN_CHANGES[kind], "names": sorted((items[i]["name_entered"] for i in ids), key=str.casefold)})
+    return out
 
 
 def _plan(log: regimen.Log, item_id: str) -> list[dict]:

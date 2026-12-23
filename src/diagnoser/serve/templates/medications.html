@@ -151,6 +151,7 @@
   <p class="dash-note warn">This list has never been confirmed. Confirm it below once it is right.</p>
   {% endif %}
   {% if names_waiting %}<p class="dash-note">{{ names_waiting }} name{{ '' if names_waiting == 1 else 's' }} to look up for this profile. <a href="/setup#step-meds_issues">Look up medication names on Setup</a> (sends only the names to public reference services).</p>{% endif %}
+  {% for t in twins %}<p class="banner warn">One phone answer ({{ t.what }}) is logged for both {{ t.names | join(" and ") }}. Both entries are kept. If one is wrong, correct it below; this note goes once you enter something here for either.</p>{% endfor %}
   {% if skipped %}<p class="banner warn">{{ skipped }} entr{{ 'y' if skipped == 1 else 'ies' }} in the event files didn't fit the log and {{ 'is' if skipped == 1 else 'are' }} left out.</p>{% endif %}
   {% if current %}
   <form id="confirm" method="post" action="/medications/{{ profile }}" {{ tour("med-confirm") }}>

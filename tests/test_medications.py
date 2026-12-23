@@ -317,3 +317,20 @@ def test_a_start_stored_for_a_later_day_still_counts_as_now(fx):
     events.append(fx.data_root, "pa", "laptop", events.new(regimen.STARTED, "2021-02-01T00:00:00Z", item_id="it-00000000000000bb",
                                                           date=LATER, precision="day", dose_amount=5, dose_unit="mg"))
     assert _brief_doses(fx) == ["5 mg"]
+
+
+def test_one_phone_answer_on_two_items_is_flagged_until_the_owner_acts_on_one(fx):
+    items = {"it-00000000000000c1": "Twinol", "it-00000000000000c2": "Twinex"}
+    for n, (item_id, name) in enumerate(items.items()):
+        machine = ("desktop", "laptop")[n]
+        events.append(fx.data_root, "pa", machine, events.new(regimen.ADDED, f"2021-01-01T00:00:0{n}Z", item_id=item_id, name=name,
+                                                              item_kind="rx", ingredients=[name]))
+        events.append(fx.data_root, "pa", machine, events.new(regimen.STARTED, "2021-02-01T00:00:00Z", item_id=item_id, date="2021-02-01",
+                                                              precision="day", via="phone", response_id="resp-twin-1"))
+    c = _client(fx)
+    page = c.get("/medications").text
+    assert "One phone answer (a start) is logged for both Twinex and Twinol" in page
+    assert "One phone answer" not in c.get("/medications?profile=pb").text
+
+    assert _post(c, {"action": "stop", "item_id": "it-00000000000000c2", "date": "2021-02-01"}).status_code == 303
+    assert "One phone answer" not in c.get("/medications").text
