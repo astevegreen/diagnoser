@@ -20,6 +20,7 @@ Owner-only actions live here, never in the CLI:
 - M1: dropping or restoring one row of a verified document (rowdrop.py);
 - M1: the de-dup override, on the Duplicates page (dedup.py);
 - M1: closing or dismissing a follow-up on the trends page (followups.py);
+- marking a report the records mention but don't hold, and drafting a request for it (missing_records.py);
 - M1: confirming, editing or rejecting LOINC map entries (mappings.py).
 - M2a: the medication log: adding, starting, changing a dose, stopping, and confirming the current list (medications.py),
   and answering the reconciliation queue (reconcile.py), confirming an agent's proposal among them;
@@ -132,6 +133,8 @@ MESSAGES = {
     "checkin_restored": ("ok", "Check-in brought back."),
     "dedup": ("ok", "Saved. Press Update database on Setup to apply it; this page shows the cache as of the last update."),
     "fu_closed": ("ok", "Saved. The follow-up left the open list; Update database on Setup records it in the cache."),
+    "missing_marked": ("ok", "Saved. Marked items are listed below the open ones, each with Undo."),
+    "missing_open": ("ok", "Mark removed: the item is on the open list again."),
     "mapped": ("ok", "Saved to the map. Press Update database on Setup to fill the codes into the cache."),
     "mapped_warn": ("warn", "Saved to the map, but some of its rows won't convert under that code: they get no standard value and stay "
                     "out of the trend charts. The map below says which. Press Update database on Setup to fill the codes into the cache."),
@@ -1374,6 +1377,7 @@ def create_app(state: ServeState) -> FastAPI:
 
     def _trends_model(request: Request | None, profile: str, view: str = "printed") -> dict:
         from diagnoser import followups, trends
+        from diagnoser.serve import missing
 
         conn = trends.open_cache(state.ctx.cache_db)
         if conn is None:
@@ -1387,7 +1391,8 @@ def create_app(state: ServeState) -> FastAPI:
             if chosen:
                 closed = followups.closed_in_files(cfg.data_root, chosen, conn) if cfg is not None and cfg.data_root else set()
                 fus = trends.open_follow_ups(conn, chosen, closed)
-                model = {"tests": trends.tests(conn, chosen), "timeline": trends.timeline(conn, chosen), "follow_ups": fus}
+                model = {"tests": trends.tests(conn, chosen), "timeline": trends.timeline(conn, chosen), "follow_ups": fus,
+                         "missing": missing.section(state, cfg, conn, chosen, fus)}
                 if view == "set":
                     model |= {"set_stale": _set_view_stale(conn, chosen), "set_count": trends.set_range_count(conn, chosen)}
         finally:
@@ -1896,7 +1901,7 @@ def create_app(state: ServeState) -> FastAPI:
     app.include_router(setup_router(state, _render, _load, MESSAGES))
     app.include_router(share_router(state, _render, _load))
 
-    from diagnoser.serve import briefs, genome, panels, possibilities, ranges, results, safety, spotcheck, timelines
+    from diagnoser.serve import briefs, genome, missing, panels, possibilities, ranges, results, safety, spotcheck, timelines
 
     app.include_router(briefs.router(state))
     app.include_router(possibilities.router(state))
@@ -1907,6 +1912,7 @@ def create_app(state: ServeState) -> FastAPI:
     app.include_router(_tour.router(state))
     app.include_router(ranges.router(state))
     app.include_router(panels.router(state))
+    app.include_router(missing.router(state, _trends_model))
     app.include_router(upkeep.router(state))
     app.include_router(safety.router(state))
 

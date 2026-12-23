@@ -78,6 +78,8 @@
   {% endif %}
 </section>
 
+{% if missing %}{% include "_missing.html" %}{% endif %}
+
 <section id="timeline">
   <h2>Timeline</h2>
   {% if timeline %}

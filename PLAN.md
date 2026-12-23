@@ -228,7 +228,7 @@ A live SQLite file in a synced folder risks torn writes and conflict copies. So 
 | `<root>/private/` | `identities.json`; `profiles.toml` (token → display name, raw roots, verified emails allowed to log); `inventory.json` (`doc_id` → root, relative path, SHA-256); `import_key.txt` (the Garmin import key); `wearable_assignments.json` (the owner's pick of a mapping for a CSV that two match) | the page and the inventory | denied |
 | `…/staging/<profile>/<doc_id>.json` | The extraction, cached Gemini response, scrub highlights and review progress, so review resumes on either machine | extraction and verification | denied |
 | `…/verified/<profile>/<doc_id>.json` (+ `.md`) | **Source of truth** after review. Written atomically, with `revision` and `machine`. | verification | through `diagnoser` only |
-| `…/events/<profile>/<yyyy-mm>/<machine>-<yyyy-mm-dd>.jsonl` | Everything typed by hand: check-ins, medication-log entries, list confirmations, exclusions, hypothesis status, reconciliation answers, red-flag acknowledgements, follow-up closures, de-dup overrides, agents' proposals, the PubMed searches sent and the papers the owner gave. Append-only; each machine writes only its own files. | the page, importers, the propose commands (proposals only) | through `diagnoser` only |
+| `…/events/<profile>/<yyyy-mm>/<machine>-<yyyy-mm-dd>.jsonl` | Everything typed by hand: check-ins, medication-log entries, list confirmations, exclusions, hypothesis status, reconciliation answers, red-flag acknowledgements, follow-up closures, marks on reports the records mention but don't hold (`missing_record_marked`), de-dup overrides, agents' proposals, the PubMed searches sent and the papers the owner gave. Append-only; each machine writes only its own files. | the page, importers, the propose commands (proposals only) | through `diagnoser` only |
 | `…/differentials/<profile>/<run_id>.json` | One immutable file per run: metadata, the pseudonymized context bundle, the model's output, the validation result, hypotheses and evidence. Written atomically before the database. | `record-differential` | through `diagnoser` only |
 | `…/imports/<profile>/<source>/<yyyy-mm-dd>-<sha8>/` and `…/imports/phone/<yyyy-mm>/` | Garmin, Google Health and Genome files, and other sources' CSVs (§6.3); archived phone JSON | `diagnoser import` | denied |
 | `…/inbox/` | The drop zone: phone JSON in `phone/`, `form_choices.json`, the Form's response Sheet (a `.gsheet` pointer, not row data), new exports | the phones, the owner, the tool | denied |
@@ -291,6 +291,7 @@ A live SQLite file in a synced folder risks torn writes and conflict copies. So 
   - reconciliation answers, and naming the ingredients for which units and IU are the same;
   - mapping confirmations, including source mapping files and assigning a dropped file to one of their tables (§6.3);
   - follow-up closures;
+  - marks on reports the records mention but don't hold, and the request drafted for one (page only, never saved);
   - de-dup overrides;
   - medication-log entries.
 - **Output rule:** every agent-callable command prints only profile tokens, `doc_id`s and pseudonymized data, never names, identifiers, file names or paths.
