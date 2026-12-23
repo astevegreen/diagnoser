@@ -2,9 +2,8 @@
 
 The input is Garmin Connect's "Export Your Data" zip, dropped in `inbox/` as
 it comes, unrelated folders and all. The shape below was taken from Garmin's
-documented layout and confirmed on a real full export (7 Dec 2026, PLAN §9):
-the activity count matched Garmin Connect's, no malformed record was skipped,
-and HRV and training load were found. Parsing stays tolerant: unknown files and
+documented layout and confirmed against a full account export (PLAN §9).
+Parsing stays tolerant: unknown files and
 fields are ignored, missing files are counted, malformed records are counted
 and skipped.
 
@@ -45,7 +44,7 @@ exports wait in `inbox/` until it is restored from the backup.
 
 **Which profile.** A profile with `garmin = true` in `private/profiles.toml`
 owns the export, so the account name is never needed to match it. That is
-the owner's profile only (owner, 1 Dec 2026). With none, or
+one profile only, the person whose export it is. With none, or
 more than one, the zip stays in `inbox/` and the reason goes to the log.
 
 **Import.** A Garmin zip moves to `imports/<profile>/garmin/<yyyy-mm-dd>-<sha8>/`

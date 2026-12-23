@@ -15,8 +15,8 @@ documented, and the JSON files, which repeat the TSVs' rows, are left for later.
   `genome_report_sets` records which version that is: the folder's date and hash, its `import_order`, and which
   reports it holds.
 - The `/genome` page lists them (`page_model`), every column.
-- **Agents see them** (the owner, 9 Dec 2026: genomic findings help consider or rule out explanations, and the
-  reports don't identify anyone by themselves). `AGENT_COLUMNS` is what they read, a curated subset per table
+- **Agents see them** (the owner, 9 Dec 2026: genomic findings help consider or rule out
+  explanations). `AGENT_COLUMNS` is what they read, a curated subset per table
   without the QC and reference columns. `query` reads every row (`query.READABLE`); the `context` bundle lists
   them under `genome_findings` (`findings`), at most `LISTED` rows per report and per variant bucket in file order,
   each with a `ref` that a differential can cite: `<table>/<line>`, or `genome_variants/<bucket>:<line>`, the line
