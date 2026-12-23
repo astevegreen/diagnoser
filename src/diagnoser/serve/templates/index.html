@@ -76,7 +76,7 @@
     <li>{{ line }}</li>
     {% endfor %}
   </ul>
-  {% if not loose.database %}<p><a href="/setup#step-import_rebuild">Update database on Setup</a></p>{% endif %}
+  {% if not loose.database %}<p><a href="/setup#update-database">Update database on Setup</a></p>{% endif %}
   {% endif %}
   {% for note in loose.notes %}
   <p class="dash-note info">{{ note }}</p>
@@ -194,7 +194,7 @@
     {% elif dash.follow_ups_unread %}
     <p class="muted">The follow-ups couldn't be read.</p>
     {% elif not dash.cache_ready %}
-    <p class="muted">Local database cache is not ready yet. Click <a href="/setup#step-import_rebuild">Update database on Setup</a>. (Terminal: <code>uv run diagnoser rebuild</code>.)</p>
+    <p class="muted">Local database cache is not ready yet. Click <a href="/setup#update-database">Update database on Setup</a>. (Terminal: <code>uv run diagnoser rebuild</code>.)</p>
     {% elif dash.follow_ups_open_count %}
     <div class="dash-card-body">
       <p class="kpi-line">

@@ -111,6 +111,7 @@ class SetupStep:
     status_text: str
     is_next: bool = False
     optional: bool = False
+    can_wait: bool = False  # not done, but the later steps don't need it finished
     action_href: str | None = None
     action_label: str | None = None
     secondary_href: str | None = None
@@ -549,15 +550,22 @@ def build_checklist(state: Any, cfg: MachineConfig) -> SetupSummary:
     counts = review.progress_counts(root)
     staged_count = counts["waiting"]
     verified_count = counts["verified"]
-    extract_done = staged_count == 0 and verified_count > 0
-    if staged_count > 0:
+    # Setting every extracted record aside is a finished review too.
+    extract_done = staged_count == 0 and (verified_count > 0 or counts["skipped"] > 0)
+    if staged_count > 0 and verified_count == 0:
+        extract_status = f"{staged_count} record(s) waiting for review. Verify at least one to move on; the rest can wait."
+        extract_label = None
+    elif staged_count > 0:
         extract_status = (
             f"{verified_count} of {counts['total']} verified — you can stop anytime "
             f"({staged_count} waiting for review)."
         )
-        extract_label = "Review records"
+        extract_label = None  # the first button already opens Review
     elif verified_count > 0:
         extract_status = f"{verified_count} record(s) verified and none waiting for review."
+        extract_label = "Open review"
+    elif counts["skipped"] > 0:
+        extract_status = f"No records waiting for review: {counts['skipped']} set aside, none verified."
         extract_label = "Open review"
     else:
         extract_status = "No records extracted and verified yet. Click Extract new files to preview and run extraction, then review each record."
@@ -567,10 +575,16 @@ def build_checklist(state: Any, cfg: MachineConfig) -> SetupSummary:
         number=7,
         title="Extract and review records",
         done=extract_done,
+        can_wait=staged_count > 0 and verified_count > 0,
         status_text=extract_status,
-        action_href="/review",
+        action_href="/review" if extract_label else None,
         action_label=extract_label,
-        buttons=[StepButton("Extract new files", "/setup/run/extract", "get")],
+        buttons=(
+            [StepButton("Review records", "/review", "get"),
+             StepButton("Extract new files", "/setup/run/extract", "get", secondary=True)]
+            if staged_count > 0
+            else [StepButton("Extract new files", "/setup/run/extract", "get")]
+        ),
     ))
 
     # 8. Import Garmin / inbox & update database
@@ -603,6 +617,9 @@ def build_checklist(state: Any, cfg: MachineConfig) -> SetupSummary:
         buttons=[
             StepButton("Import inbox & Garmin", "/setup/run/import", "post"),
             StepButton("Update database", "/setup/run/rebuild", "post", secondary=True),
+        ] if inbox_waiting else [
+            StepButton("Update database", "/setup/run/rebuild", "post"),
+            StepButton("Import inbox & Garmin", "/setup/run/import", "post", secondary=True),
         ],
     ))
 
@@ -657,7 +674,9 @@ def build_checklist(state: Any, cfg: MachineConfig) -> SetupSummary:
         buttons=[StepButton("Look up medication names", "/setup/run/refs", "post", secondary=True)],
     ))
 
-    next_step = next((s for s in steps if not s.done), None)
+    # A pile of records waiting for review never hides the steps after it; it comes back once they are done.
+    todo = [s for s in steps if not s.done]
+    next_step = next((s for s in todo if not s.can_wait), todo[0] if todo else None)
     if next_step is not None:
         next_step.is_next = True
 

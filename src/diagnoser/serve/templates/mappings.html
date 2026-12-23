@@ -46,9 +46,9 @@ Units: {% for u in e.units %}{{ u.label or "no unit" }} ({{ u.count }}){% if not
 <section id="waiting">
   <h2>Test names without a code</h2>
   {% if not model.cache %}
-  <p class="banner warn">There is no cache yet. Press <a href="/setup#step-import_rebuild">Update database on Setup</a>, then reload this page. (Terminal: <code>uv run diagnoser rebuild</code>.)</p>
+  <p class="banner warn">There is no cache yet. Press <a href="/setup#update-database">Update database on Setup</a>, then reload this page. (Terminal: <code>uv run diagnoser rebuild</code>.)</p>
   {% elif model.waiting %}
-  <p class="muted">Each test name in the cache with no LOINC code, as of the last rebuild. Confirm the proposed code, type another in its place, or reject the proposal. A code you save fills in after <a href="/setup#step-import_rebuild">Update database on Setup</a>.</p>
+  <p class="muted">Each test name in the cache with no LOINC code, as of the last rebuild. Confirm the proposed code, type another in its place, or reject the proposal. A code you save fills in after <a href="/setup#update-database">Update database on Setup</a>.</p>
   <p class="muted">A code can be for a test name with one specimen (blood and urine of one name are different tests), or for the name whatever the specimen. The one with the specimen wins. Serum and plasma count as one specimen, because one code covers both. A result that came with its own code keeps it.</p>
   <p class="muted">A row in a unit the code has no conversion for gets no standard value and stays out of the trend charts; the page says so, and you can still save.</p>
   {% for w in model.waiting %}
@@ -71,7 +71,7 @@ Units: {% for u in e.units %}{{ u.label or "no unit" }} ({{ u.count }}){% if not
 
 <section id="confirmed">
   <h2>The map</h2>
-  {% if model.behind %}<p class="banner warn">The map has changed since the last database update, so the results don't all have its codes yet. Press <a href="/setup#step-import_rebuild">Update database on Setup</a>.</p>{% endif %}
+  {% if model.behind %}<p class="banner warn">The map has changed since the last database update, so the results don't all have its codes yet. Press <a href="/setup#update-database">Update database on Setup</a>.</p>{% endif %}
   {% if model.confirmed %}
   <div class="scroll">
   <table>

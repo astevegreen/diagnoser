@@ -10,7 +10,7 @@
 </header>
 
 {% if not cache %}
-<section><p class="banner warn">There is no cache yet. Press <a href="/setup#step-import_rebuild">Update database on Setup</a>, then reload this page. (Terminal: <code>uv run diagnoser rebuild</code>.)</p></section>
+<section><p class="banner warn">There is no cache yet. Press <a href="/setup#update-database">Update database on Setup</a>, then reload this page. (Terminal: <code>uv run diagnoser rebuild</code>.)</p></section>
 {% elif not sections %}
 <section><div class="empty-state"><p class="empty-state-title">No Genome reports for this profile yet.</p><p class="muted">Set the profile's Genome sample folder on the Home page, then press <a href="/setup#step-import_rebuild">Import inbox &amp; Garmin</a> and then Update database on Setup. (Terminal: <code>uv run diagnoser import</code>, then <code>rebuild</code>.)</p></div></section>
 {% else %}
