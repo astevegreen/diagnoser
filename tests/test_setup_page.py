@@ -537,7 +537,7 @@ def test_save_profile_handles_eof_without_trailing_newline(fx, fake_keyring):
 
 def _identity_areas(page: str, tok: str) -> dict[str, str]:
     """One profile's editable privacy-list boxes on the page: field name to the text in it."""
-    form = page.split(f'name="profile" value="{tok}">', 1)[1].split("</form>", 1)[0]
+    (form,) = [f for f in re.findall(r'<form[^>]*action="/setup/identities".*?</form>', page, re.S) if f'name="profile" value="{tok}"' in f]
     return {name: html.unescape(text) for name, text in re.findall(r'<textarea[^>]* name="(\w+)"[^>]*>(.*?)</textarea>', form, re.S)}
 
 
