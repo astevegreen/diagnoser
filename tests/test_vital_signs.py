@@ -11,7 +11,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from conftest import confirm_settings
-from diagnoser import dates, events, evidence, home_readings, query, trends, vital_signs
+from diagnoser import brief, dates, differential_record, events, evidence, home_readings, possibilities, query, trends, vital_signs
 from diagnoser.errors import UserError
 from diagnoser.fixtures import OWNER, write_demo_visit
 from diagnoser.measurements import split_pressure
@@ -413,31 +413,109 @@ def test_each_sign_the_form_offers_can_be_saved(fx):
 # ---- agents ------------------------------------------------------------------------------------------------------
 
 
-def test_typed_readings_stay_out_of_every_agent_view(fx, run):
+def _query(fx, run, sql):
+    code, out, err = run(fx.ctx, "query", sql)
+    assert code == 0, err
+    return out
+
+
+def _bundle(fx):
+    return evidence.context(fx.ctx.cache_db, fx.data_root, ISSUE, today=TODAY)
+
+
+@pytest.fixture
+def agents(fx):
     scenario(fx)
-    _save(fx, A, _row("Pulse", "61", setting="home"))
     confirm_settings(fx)
-    c = _client(fx)
-    typed = WEIGHT | {"value": "173.4", "device": "Quuxscale"}
-    assert _post(c, typed).status_code == 303
+    return fx
+
+
+def test_agents_read_typed_readings_marked_as_typed(agents, run):
+    fx, c = agents, _client(agents)
+    _save(fx, A, _row("Pulse", "61", setting="home"))
+    assert _post(c, BP | {"site": "Left arm", "position": "Seated", "device": "Quuxcuff HEM-7156T"}).status_code == 303
+    assert _post(c, WEIGHT).status_code == 303
+    rebuild(fx)
+    out = _query(fx, run, "SELECT name, value_num, unit_raw, measured_at, site, position, device, typed_by FROM home_readings ORDER BY id")
+    assert "Blood pressure, systolic\t128.0\tmmHg\t2024-05-02T07:30\tLeft arm\tSeated\tQuuxcuff HEM-7156T\towner" in out and "171.2" in out
+    b = _bundle(fx)
+    got = b["home_readings"]
+    assert [(r["name"], r["value_raw"], r["typed_by"]) for r in got["listed"]] == [
+        ("Blood pressure, systolic", "128", "owner"), ("Blood pressure, diastolic", "82", "owner"), ("Weight", "171.2", "owner")]
+    assert (got["not_listed"], got["unread"], got["note"]) == ([], 0, evidence.HOME_READINGS_NOTE)
+    assert ["61"] == [r["value_raw"] for r in b["measurements"]["listed"] if r["doc_id"] == A]  # a document's stays with the documents'
+
+
+def test_a_typed_reading_is_cited_as_the_owners_with_its_day(agents):
+    _post(_client(agents), WEIGHT)  # the save refreshes the cache by itself
+    refs = evidence.refs(_bundle(agents))
+    ref, = [k for k in refs if k.startswith("home_readings/")]
+    for kind in ("symptom", "owner_statement"):
+        got, row = differential_record.resolve({"direction": "for", "kind": kind, "ref": ref, "note": "Synthetic."}, "x", refs, None, 1, {})
+        assert (got["ref_table"], got["doc_id"]) == ("home_readings", None)
+    assert differential_record.evidence_date("home_readings", row) == "2024-05-02"
+    assert possibilities._cited(ref, refs) == "171.2, lb, Weight, 2024-05-02T07:30, a home reading you typed"
+
+
+@pytest.mark.parametrize("device, seen", [
+    ("HEM-7156T", "HEM-7156T"), ("Quuxcuff BP652N, large cuff", "Quuxcuff BP652N, large cuff"), ("Quuxcuff 3 Series 10", "Quuxcuff 3 Series 10"),
+    ("Quuxcuff SN 4417", "Quuxcuff [redacted]"), ("Quuxcuff serial no. AB12", "Quuxcuff [redacted]"), ("Quuxcuff S/N: 20A-77", "Quuxcuff [redacted]"),
+    ("Quuxcuff A4:C1:38:0B:FF:EE", "Quuxcuff [redacted]"), ("Quuxcuff 20231100417LF", "Quuxcuff [redacted]"), ("Quuxcuff 1234 5678 90", "Quuxcuff [redacted]"),
+    (f"{OWNER} cuff", "[redacted] cuff"),
+])
+def test_names_and_device_ids_are_masked(device, seen):
+    assert home_readings.agent_device(Scrubber([OWNER]), device) == seen
+
+
+def test_every_view_scrubs_the_device_text(agents, run):
+    # Written as another version might: the form refuses a listed name.
+    for n, device in enumerate((f"cuff of {OWNER}", "Quuxcuff SN 98127364")):
+        events.append(agents.data_root, "pa", "laptop", events.new(
+            home_readings.LOGGED, f"2024-05-02T12:00:0{n}Z", sign="weight", values=["70"], unit="kg", taken_at="2024-05-02T07:30", device=device))
+    rebuild(agents)
+    for out in (_query(agents, run, "SELECT * FROM home_readings"), evidence.dump(_bundle(agents))):
+        assert "cuff of [redacted]" in out and "Quuxcuff [redacted]" in out and OWNER not in out and "98127364" not in out
+    assert _query(agents, run, "SELECT count(*) FROM home_readings WHERE device LIKE '%98127364%'").split()[-1] == "0"
+
+
+def test_a_removed_reading_and_the_events_stay_out(agents, run):
+    fx, c = agents, _client(agents)
+    assert _post(c, WEIGHT | {"value": "173.4", "device": "Quuxscale"}).status_code == 303
     assert _post(c, {"action": "remove", "reading_id": next(iter(home_readings.load(fx.data_root, "pa").readings))}).status_code == 303
-    assert _post(c, typed).status_code == 303
     rebuild(fx)
     conn = sqlite3.connect(fx.ctx.cache_db)
-    assert conn.execute("SELECT count(*) FROM events WHERE kind LIKE 'vital%'").fetchone() == (3,)  # the cache holds them
-    total, = conn.execute("SELECT count(*) FROM events").fetchone()
+    total, vital = conn.execute("SELECT count(*), sum(kind LIKE 'vital%') FROM events").fetchone()
     conn.close()
-    outs = []
-    for sql in ("SELECT * FROM events", "SELECT count(*) FROM events", "SELECT * FROM measurements", "SELECT count(*) FROM events WHERE kind LIKE 'vital%'"):
-        code, out, err = run(fx.ctx, "query", sql)
-        assert code == 0, err
-        outs.append(out)
-    assert outs[1].split()[-1] == str(total - 3) and outs[3].split()[-1] == "0"
-    outs += [run(fx.ctx, "doc", A)[1], json.dumps(evidence.context(fx.ctx.cache_db, fx.data_root, ISSUE, today=TODAY))]
-    for out in outs:
-        for word in ("173.4", "Quuxscale", "vital_logged", "vital_removed"):
-            assert word not in out
-    assert '"61"' in outs[-2] and '"61"' in outs[-1]  # a home reading a document holds is seen as before
+    assert vital == 2 and _query(fx, run, "SELECT count(*) FROM events").split()[-1] == str(total - 2)
+    outs = [_query(fx, run, "SELECT * FROM events"), _query(fx, run, "SELECT * FROM home_readings"), evidence.dump(_bundle(fx))]
+    assert not any(word in out for out in outs for word in ("173.4", "Quuxscale", "vital_logged", "vital_removed"))
+
+
+def test_context_waits_for_a_reading_typed_since_and_the_brief_does_not(agents):
+    rebuild(agents)
+    _bundle(agents)
+    events.append(agents.data_root, "pa", "laptop", events.new(  # the page that saves one refreshes its own cache
+        home_readings.LOGGED, "2024-05-02T12:00:00Z", sign="weight", values=["70"], unit="kg", taken_at="2024-05-02T07:30"))
+    with pytest.raises(UserError, match="rebuild"):
+        _bundle(agents)
+    brief.current(agents.data_root, agents.ctx.cache_db, "pa", TODAY)
+    rebuild(agents)
+    assert len(_bundle(agents)["home_readings"]["listed"]) == 1
+
+
+def test_the_oldest_readings_beyond_the_limit_are_counted_and_unread_ones_too(agents, run, monkeypatch):
+    monkeypatch.setattr(evidence, "HOME_PER_SERIES", 2)
+    ok = {"sign": "blood-pressure", "values": ["120", "80"], "unit": "mmHg"}
+    for n in range(4):
+        events.append(agents.data_root, "pa", "desktop", events.new(home_readings.LOGGED, f"2024-05-02T12:00:0{n}Z", **ok, taken_at=f"2024-05-0{n + 1}T07:30"))
+    events.append(agents.data_root, "pa", "desktop", events.new(home_readings.LOGGED, "2024-05-02T13:00:00Z", **ok | {"sign": "grip"}, taken_at="2024-05-01T07:30"))
+    events.append(agents.data_root, "pb", "desktop", events.new(home_readings.LOGGED, "2024-05-02T13:00:00Z", **ok, taken_at="2024-05-09T07:30"))
+    rebuild(agents)
+    got = _bundle(agents)["home_readings"]
+    assert [(r["name"][16:], r["measured_at"][:10]) for r in got["listed"]] == [
+        ("systolic", "2024-05-04"), ("diastolic", "2024-05-04"), ("systolic", "2024-05-03"), ("diastolic", "2024-05-03")]
+    assert got["not_listed"] == [{"name": "Blood pressure, diastolic", "rows": 2}, {"name": "Blood pressure, systolic", "rows": 2}] and got["unread"] == 1
+    assert _query(agents, run, "SELECT count(*) FROM home_readings").split()[-1] == "10"  # both people's, every one
 
 
 def test_no_gap_in_the_events_says_a_reading_was_typed(fx, run):

@@ -39,6 +39,9 @@ Run `uv run diagnoser context <issue_id>`, with `--profile` when it asks.
   never compare across methods, devices or sites, and call no value normal or abnormal beyond the range its report prints.
   `not_listed` counts what a report holds beyond the rows given. Cite a row as `imaging`, a microbiome one as `lab`,
   or a vital sign as `symptom`; never join home and clinic readings into one series.
+- `home_readings` holds the vital signs the owner took at home and typed in, each `typed_by` `owner`, read as its `note`
+  says. No report backs them: say so where you lean on one, and count one a document also holds once. Cite a row as
+  `symptom` or `owner_statement`.
 - `immunizations` and `procedures` list what the records name, each row with its `status`: read them as each `note` says.
   Only `given` and `done` happened. Never cite a `planned`, `not_done` or `not_given` row as if it had, and never read a
   missing one as not done. Cite a vaccination as `regimen`, and a procedure as `imaging`, its pathology as `lab`, or a past

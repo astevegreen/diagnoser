@@ -37,7 +37,7 @@ STATUS_LABELS = {"proposed": "proposed", "considering": "considering", "ruled_ou
 _SHOWN = ("title", "analyte_raw", "value_raw", "unit_raw", "collected_at", "modality", "region", "impression", "doc_date", "label", "substance",
           "reaction", "name", "ingredient", "gene", "variant_id", "trait", "phenotype", "drug_raw", "effect", "source", "iso_week", "activity_type", "metric", "mean", "unit",
           "ts", "severity_0_10", "character", "stiffness_min", "start_date", "stop_date", "match_label", "question", "answer", "detail",
-          "setting", "vaccine", "given_at", "done_at", "findings", "diagnosis")
+          "measured_at", "setting", "vaccine", "given_at", "done_at", "findings", "diagnosis")
 
 
 def load(root: Path, profile: str) -> tuple[list[dict], dx.Ledger]:
@@ -139,6 +139,8 @@ def _cited(ref: str, refs: dict[str, dict]) -> str:
     shown = [str(row[k]) for k in _SHOWN if row.get(k) not in (None, "")]
     if ref.split("/", 1)[0] in HAPPENED and row.get("status"):  # one planned, refused or not done never reads as done
         shown.append(str(row["status"]).replace("_", " "))
+    if row.get("typed_by") == "owner":
+        shown.append("a home reading you typed")
     return ", ".join(shown)
 
 

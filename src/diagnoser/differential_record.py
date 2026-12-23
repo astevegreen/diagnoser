@@ -75,14 +75,14 @@ FUZZY = 0.8  # difflib's ratio from which two labels may name the same thing
 _MEDS = {"regimen_items", "regimen_periods", "openfda_labels", "signals"}
 KIND_TABLES = {
     "lab": {"lab_results", "measurements", "procedures", "allergies", "documents"},  # a gut microbiome row or a pathology result is cited as a lab
-    "symptom": {"issues", "issue_checkins", "issue_answers", "conditions", "measurements", "procedures", "documents"},
+    "symptom": {"issues", "issue_checkins", "issue_answers", "conditions", "measurements", "home_readings", "procedures", "documents"},
     "imaging": {"imaging_studies", "measurements", "procedures", "documents"},
     "regimen": _MEDS | {"allergies", "immunizations", "documents"},
     "pgx": {"pgx_phenotypes", "pgx_drug_links", "genome_pharmcat_crosscheck", "documents"},
     "genome": {"pgx_phenotypes", *genome_reports.TABLES, "documents"},
     "wearable": {"garmin_weekly", "biometrics_daily"},
     "literature": set(),
-    "owner_statement": {"issues", "issue_checkins", "issue_answers", "exclusions", "conditions", "allergies", "regimen_items",
+    "owner_statement": {"issues", "issue_checkins", "issue_answers", "exclusions", "conditions", "allergies", "home_readings", "regimen_items",
                         "regimen_periods"},
 }
 
@@ -250,7 +250,7 @@ def evidence_date(table: str | None, row: dict | None) -> str | None:
     # date, which one that didn't happen never has: the document's says nothing of when, nor that it did.
     measured = row.get("measured_at") or (None if row.get("setting") == "home" else row.get("doc_date"))
     raw = {"lab_results": row.get("collected_at"), "imaging_studies": row.get("doc_date"),
-           "measurements": measured, "immunizations": row.get("given_at"), "procedures": row.get("done_at"), "documents": row.get("doc_date"),
+           "measurements": measured, "home_readings": measured, "immunizations": row.get("given_at"), "procedures": row.get("done_at"), "documents": row.get("doc_date"),
            "issue_checkins": checkin, "issue_answers": row.get("answered_at")}.get(table)
     shape = issues.onset_shape(str(raw)[:10]) if raw else None
     return regimen.bounds(str(raw)[:10], shape)[0] if shape else None

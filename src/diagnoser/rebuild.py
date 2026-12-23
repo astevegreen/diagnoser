@@ -16,7 +16,7 @@ import tomllib
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from diagnoser import (biometrics, differentials, events, followups, garmin, genome, genome_reports, issues, measurements, normalize, reconcile,
+from diagnoser import (biometrics, differentials, events, followups, garmin, genome, genome_reports, home_readings, issues, measurements, normalize, reconcile,
                        regimen, regimen_propose, rowdrop, rowkey, rxnorm, set_ranges, skipped, untraced, wearables)
 from diagnoser.config import Context, MachineConfig
 from diagnoser.errors import UserError
@@ -26,7 +26,7 @@ from diagnoser.paths import tmp_name
 from diagnoser.records import RECORD_COLUMNS, check_document, load_records, load_withheld
 from diagnoser.records import SCHEMA as RECORDS_SCHEMA
 
-SCHEMA_VERSION = "m1.7-vitals-procedures"  # `evidence.SCHEMA_VERSION` must equal it: a context refuses an older cache
+SCHEMA_VERSION = "m1.7-home-readings"  # `evidence.SCHEMA_VERSION` must equal it: a context refuses an older cache
 
 SCHEMA = """
 CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -150,7 +150,7 @@ def _event_files(root: Path) -> list[tuple[str, Path]]:
 
 def build(conn: sqlite3.Connection, root: Path) -> dict[str, int]:
     conn.executescript(SCHEMA + RECORDS_SCHEMA + genome.SCHEMA + genome_reports.SCHEMA + garmin.SCHEMA + biometrics.SCHEMA + regimen.SCHEMA + issues.SCHEMA + differentials.SCHEMA + rowkey.SCHEMA
-                       + set_ranges.SCHEMA + skipped.SCHEMA)
+                       + set_ranges.SCHEMA + skipped.SCHEMA + home_readings.SCHEMA)
     conn.execute("INSERT INTO meta VALUES ('schema_version', ?)", (SCHEMA_VERSION,))
 
     profiles_path = root / "private" / "profiles.toml"
@@ -232,12 +232,13 @@ def build(conn: sqlite3.Connection, root: Path) -> dict[str, int]:
     refs = rxnorm.apply(conn, root)  # after the tables it fills
     queue = reconcile.apply(conn)  # after the log, the mentions and their RxCUIs, which it reads
     tracked = issues.apply(conn)  # issues, check-ins and red-flag hits; it replays the log itself
+    typed = home_readings.apply(conn)  # the readings typed on Trends, for agents; the page replays the files
     runs = differentials.apply(conn, root, ids)  # the run files, then the page's rulings on them
     lost = {"decisions_untraced": untraced.count(conn, records, drops)}
     conn.commit()
     return {"profiles": len(ids), "documents": len(docs), "events": n_events, "events_interrupted": len(cut), "import_folders_skipped": len(folders), "phone_copies_differ": len(copies),
             "phone_answers_twice": n_twice, **lost, **n_records, **labs, **closed, **meds, **refs, **queue,
-            **tracked, **runs, **picks, **ranges}
+            **tracked, **typed, **runs, **picks, **ranges}
 
 
 def _load_events(conn: sqlite3.Connection, root: Path, ids: dict[str, int]) -> tuple[int, list[str], int]:
