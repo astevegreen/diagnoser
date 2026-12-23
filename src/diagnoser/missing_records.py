@@ -112,6 +112,15 @@ REGIONS = {
 }
 _SEGMENTS = {"lumbar", "cervical", "thoracic"}
 _SIDES = {"left": "left", "right": "right", "lt": "left", "rt": "right", "bilateral": "both", "both": "both"}
+_REASONS = {"for", "to", "due", "given", "because", "with", "regarding", "re", "as", "at", "by", "during"}  # what follows is why, not where
+# A report of the first covers the others; one of `_NEARBY` may, so it is offered.
+_COVERS = {
+    "spine": {"lumbar", "cervical", "thoracic"}, "lumbar": {"spine"}, "cervical": {"spine", "neck"}, "thoracic": {"spine"}, "neck": {"cervical", "thyroid", "carotid"},
+    "abdomen": {"liver", "gallbladder", "pancreas", "kidney", "colon"}, "pelvis": {"bladder", "prostate"}, "head": {"sinus", "face", "jaw"}, "chest": {"heart"},
+}
+_NEARBY = [{"leg", "knee", "ankle", "foot", "hip"}, {"arm", "shoulder", "elbow", "wrist", "hand"}, {"pelvis", "hip"}, {"abdomen", "pelvis", "kidney", "bladder", "colon"},
+           {"chest", "thoracic", "breast", "heart"}, {"head", "neck"}]
+_VAGUE = {"leg", "arm", "pelvis", "abdomen", "chest", "head"}  # `_NEARBY` holds only when one side names the wider part
 _NOT_A_REGION = {"the", "a", "an", "prior", "previous", "same", "this", "that", "choice", "patient", "his", "her", "their", "my", "your", "date", "last", "note", "left", "right", "was", "were", "is", "has", "had"}
 
 _NEGATORS = {"no", "not", "never", "without", "denies", "denied", "declined", "declines", "refused", "cannot", "none", "neither", "nor", "lack", "lacks"}
@@ -124,6 +133,7 @@ _PRIOR = {"prior", "previous", "earlier", "last", "recent", "outside", "initial"
 _RESULT = {"showed", "shows", "showing", "demonstrated", "demonstrates", "revealed", "reveals", "confirmed", "found", "reported", "reviewed", "normal", "unremarkable", "negative",
            "positive", "performed", "done", "obtained", "completed", "identified", "noted", "demonstrating", "revealing", "read"}
 _LINKS = {"on", "since", "from", "per"}  # "no tear on the MRI", "unchanged since the CT"
+_AWAITED = {"after", "before", "once", "when", "until", "till", "following", "upon", "pending"}
 _STOPS = {"since", "after", "before", "until", "started", "because", "versus", "vs", "then"}
 _SEEN = {"seen", "evaluated", "assessed", "examined", "saw", "attended", "visited", "met", "completed"}
 _SEEN_WORD = re.compile("|".join(sorted(_SEEN)), re.IGNORECASE)  # a quick look first
@@ -299,6 +309,7 @@ class Said:
     ordered: bool = False
     compared: bool = False
     header: bool = False
+    awaited: bool = False  # "once the MRI is done", "follow up after MRI"
     definite: bool = False  # "the prior", "since the"
     prior: bool = False
     result: bool = False
@@ -315,6 +326,8 @@ class Said:
             return False
         if self.compared and not compared:
             return False
+        if self.awaited and not (compared or (self.when is not None and self.when.year_known)):
+            return False
         return compared or self.definite or self.prior or self.result or self.absent or self.when is not None
 
 
@@ -328,7 +341,7 @@ def _read(text: str, start: int, end: int, dates: list[When], others: list[tuple
     dated = {i for i, t in enumerate(toks) for d in dates if d.at <= t[1] < d.stop}
     if toks and any(t[0] in ("if", "unless", "whether") for t in toks[:first]):
         said.planned = True
-    the = False
+    the, beside = False, True
     for n, i in enumerate(range(first - 1, max(-1, first - 11), -1)):
         t, before = toks[i][0], toks[i - 1][0] if i else ""
         if i in dated:
@@ -355,7 +368,10 @@ def _read(text: str, start: int, end: int, dates: list[When], others: list[tuple
             said.planned |= before == "depending"
             said.definite |= n < 4 and before not in ("based", "depending")
             break
-        if t in ("in", "by", "than", "versus", "vs", "after", "before", "and", "so", "but") and toks[i][1] >= left and t != "and":
+        if t in _AWAITED and toks[i][1] >= left:
+            said.awaited = True
+            break
+        if t in ("in", "by", "than", "versus", "vs", "and", "so", "but") and toks[i][1] >= left and t != "and":
             break
         if _negates(t):
             said.negated = True
@@ -363,10 +379,11 @@ def _read(text: str, start: int, end: int, dates: list[When], others: list[tuple
         said.planned |= t in _PLANNED
         said.ordered |= t in _ORDERED
         said.prior |= n < 4 and t in _PRIOR
-        if n < 3 and toks[i][1] >= left:
+        beside = beside and n < 4 and toks[i][1] >= left and (t in REGIONS or t in _SIDES or t == "and")
+        if beside:  # "left knee MRI", never the "back" of "back pain, MRI"
             said.near.append(t)
     here = [d for d in dates if d.at >= end and d.stop <= right]
-    words = 0
+    words, part = 0, True
     for i in range(after, len(toks)):
         t, at, _stop = toks[i]
         if at >= right or words > 16:
@@ -386,6 +403,9 @@ def _read(text: str, start: int, end: int, dates: list[When], others: list[tuple
             continue
         if t in _STOPS or t.startswith("compar"):
             break
+        if t == "no" and toks[i - 1][0] != ":":  # "MRI: no fracture" is a result; "no contrast" and "no longer needed" aren't
+            said.negated |= following in ("longer", "need")
+            break
         if t == "no" or t in _RESULT:
             said.result = True
             break
@@ -401,6 +421,9 @@ def _read(text: str, start: int, end: int, dates: list[When], others: list[tuple
             said.planned = True
             break
         said.ordered |= t in _ORDERED
+        part = part and t not in _REASONS
+        if not part:
+            continue
         said.near.append(t)
         if t == "of" and i + 1 not in dated:
             said.near.append("of ")  # marks the word after as the part, for one that REGIONS doesn't list
@@ -408,6 +431,16 @@ def _read(text: str, start: int, end: int, dates: list[When], others: list[tuple
         close = [d for d in dates if left <= d.at and d.stop <= start and len(_tokens(text[d.stop:start])) <= 4]
         said.when = close[-1] if close else None
     return said
+
+
+_SHARED_CODES = {"US", "XR", "XRs", "MR"}  # also the country, extended release and mitral regurgitation
+
+
+def _part_beside(text: str, start: int, end: int) -> bool:
+    """Whether a body part stands right beside the code: "XR left knee", "MR of the brain", "chest XR"."""
+    before = [t for t, _a, _b in _tokens(text[:start])]
+    after = [t for t, _a, _b in _tokens(text[end:]) if t not in ("of", "the") and t not in _SIDES]
+    return bool(before and before[-1] in REGIONS) or bool(after and after[0] in REGIONS)
 
 
 def _regions(words: Iterable[str]) -> tuple[frozenset[str], str]:
@@ -427,7 +460,7 @@ def _region_names(regions: frozenset[str]) -> list[str]:
 
 
 def _same_region(a: frozenset[str], a_side: str, b: frozenset[str], b_side: str) -> bool | None:
-    """Whether a report's region `b` fits the mention's `a`; None when the report doesn't say."""
+    """Whether a report's region `b` fits the mention's `a`; None when it isn't sure, so the report is only offered."""
     if a_side and b_side and "both" not in (a_side, b_side) and a_side != b_side:
         return False
     if not a:
@@ -436,7 +469,13 @@ def _same_region(a: frozenset[str], a_side: str, b: frozenset[str], b_side: str)
         return None
     if a & _SEGMENTS and b & _SEGMENTS and not a & b & _SEGMENTS:
         return False
-    return bool(a & b)
+    if a & b or any(a & _COVERS.get(r, set()) for r in b):
+        return True
+    if (a | b) - set(REGIONS.values()):  # a word this list doesn't know rules nothing out
+        return None
+    if any(b & _COVERS.get(r, set()) for r in a) or any(a & near and b & near and (a | b) & near & _VAGUE for near in _NEARBY):
+        return None
+    return False
 
 
 # ---- what the records hold ----------------------------------------------------------------------------------------
@@ -536,8 +575,12 @@ class Gap:
 
     @property
     def everywhere(self) -> bool:
-        """A study dated to a year is the same study in every document; anything else belongs to its own document."""
-        return self.kind == STUDY and "@" in self.subject and not self.subject.endswith("@") and "@--" not in self.subject
+        """A study dated to a month, or to a year with its body part, is the same study in every document; anything
+        else belongs to its own document."""
+        what, _at, when = self.subject.partition("@")
+        if self.kind != STUDY or not when or when.startswith("--"):
+            return False
+        return len(when) > 4 or bool(what.partition("/")[2].strip("/"))
 
     @property
     def key(self) -> str:
@@ -704,7 +747,7 @@ class _Finder:
             if not said.done() or (s.plan and not (said.compared or said.result or said.absent)):
                 continue
             regions, side = _regions(said.near)
-            if code == "US" and not regions:  # also the country
+            if code in _SHARED_CODES and not _part_beside(s.text, a, b):
                 continue
             if self._future(said.when, doc):
                 continue
@@ -765,7 +808,7 @@ class _Finder:
         for m in found if dates else []:
             said = _read(s.text, *m.span(), dates, [x for x in spans if x != m.span()])
             when = said.when
-            if when is None or when.start is None or not said.done() or self._future(when, doc):
+            if when is None or when.start is None or not said.done() or self._future(when, doc) or not _is_year(s.text, when):
                 continue
             rest = s.text[:when.at] + " " + s.text[when.stop:]
             if not (said.compared or said.prior or said.result or _MEASURED.search(rest)):
@@ -821,7 +864,7 @@ class _Finder:
     def _follow_up(self, doc: Doc, f: dict, row) -> None:
         due = _span(f["due_by"])
         ahead = due is not None and due[1] >= self.today
-        sentences = list(_sentences(f["text"], _place(row)))
+        sentences = list(_sentences(f["text"], _place(row), "plan"))  # it asks for something: a study in it isn't one done
         referred = studied = False
         for s in sentences:
             if not ahead:
@@ -839,6 +882,11 @@ class _Finder:
             maybe = [d for d in self.later(doc.doc_id) if not (d["doc_type"] or "").startswith(("lab_", "imaging_"))][:followups.MAX_SUGGESTIONS]
         s = Sentence(" ".join(f["text"].split()), _place(row))
         self.add(Gap(FOLLOW_UP, "An answer to a follow-up", "", [_mention(doc, s)], maybe, when=f["due_by"], row_key=f.get("row_key") or "", row_id=row["id"]))
+
+
+def _is_year(text: str, when: When) -> bool:
+    """A bare number from 1900 to 2099 can be the value itself: "Ferritin was 2000 ng/mL"."""
+    return not when.text.isdigit() or bool(re.search(r"(?:\b(?:in|from|of|since|during|early|late|mid)|\()[ -]*$", text[:when.at], re.IGNORECASE))
 
 
 _MEDICINE = re.compile(r"\b(?:start(?:ed|ing)?|stopp(?:ed|ing)|tak(?:e|es|en|ing)|took|supplement\w*|tablets?|capsules?|doses?|daily|prescribed|iu|refill\w*)\b", re.IGNORECASE)

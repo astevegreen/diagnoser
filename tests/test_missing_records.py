@@ -84,6 +84,12 @@ def cache():
     ("Stable relative to the prior CT.", "CT", ""),
     ("X-rays in May 2023 were negative.", "X-ray", "May 2023"),
     ("An echocardiogram showed normal function.", "echocardiogram", ""),
+    ("MRI: no acute findings.", "MRI", ""),
+    ("Follow up after the MRI of March 2023 showed a tear.", "MRI", "March 2023"),
+    ("XR left knee 2021 showed arthritis.", "X-ray, left knee", "2021"),
+    ("Chest XR in 2021 was clear.", "X-ray, chest", "2021"),
+    ("MRI in 2023 for evaluation of headaches showed no lesion.", "MRI", "2023"),
+    ("CT in 2023 for back pain showed a kidney stone.", "CT", "2023"),
     ("MRI brain and cervical spine 2021 reviewed.", "MRI, cervical spine and head", "2021"),
 ])
 def test_a_study_spoken_of_as_done_lists(cache, line, title, when):
@@ -100,10 +106,13 @@ def test_a_study_spoken_of_as_done_lists(cache, line, title, when):
     "Recommend MRI of the knee in March 2024.", "Consider CT chest if symptoms persist.", "If symptoms persist, MRI of the knee.", "Repeat MRI in 6 months.",
     "MRI scheduled for March 2025.", "MRI on March 3, 2025.", "MRI was ordered in March 2023.", "Due for mammogram in 2023.", "CT may show more.",
     "MRI is more sensitive compared with CT.",
+    "MRI no longer needed.", "Schedule MRI of the brain, no contrast.", "Plan: MRI knee, no contrast.", "Follow up after MRI is completed.",
+    "Return once the MRI is done.", "Call when the CT is reviewed.",
     # family
     "Mother had an MRI in 2019 that showed lesions.", "Family history: brother, colonoscopy 2018 positive.",
     # other meanings
     "Moved to the US in March 2023.", "Ultrasound-guided injection in 2023.", "Please call us in March 2023.",
+    "Started metformin XR in March 2023.", "Continue metformin XR 500 mg daily, A1c normal.", "Continue metformin XR for back pain, normal A1c.", "Mild MR noted.",
 ])
 def test_negated_hypothetical_and_family_studies_never_list(cache, line):
     assert cache.doc(NOTE, "2024-06-01", line).find() == []
@@ -147,6 +156,42 @@ def _mri(cache, day="2023-03-12", region="left knee", modality="MRI"):
 def test_a_held_report_of_the_same_study_date_and_part_settles_it(cache, held, listed):
     _mri(cache, **held).doc(NOTE, "2024-06-01", "Compared with the MRI of the left knee of March 2023.")
     assert bool(cache.find()) is listed
+
+
+@pytest.mark.parametrize("line, held, listed, offered", [
+    ("MRI in 2023 for evaluation of headaches showed no lesion.", {"region": "brain"}, False, False),
+    ("CT in 2023 for back pain showed a kidney stone.", {"modality": "CT", "region": "abdomen"}, False, False),
+    ("Compared with the MRI of the back in March 2023.", {"region": "Lumbar"}, False, False),
+    ("Compared with the MRI of the neck in March 2023.", {"region": "Cervical spine"}, False, False),
+    ("Compared with the CT of the liver in March 2023.", {"modality": "CT", "region": "Abdomen"}, False, False),
+    ("Compared with the MRI of the abdomen in March 2023.", {"region": "Liver"}, True, True),
+    ("Compared with the MRI of the leg in March 2023.", {"region": "Knee"}, True, True),
+    ("Compared with the MRI of the meniscus in March 2023.", {"region": "Knee"}, True, True),
+    ("Compared with the MRI of the lumbar spine in March 2023.", {"region": "Cervical spine"}, True, False),
+    ("Compared with the MRI of the ankle in March 2023.", {"region": "Knee"}, True, False),
+])
+def test_another_name_for_the_part_settles_it_and_an_unsure_one_is_offered(cache, line, held, listed, offered):
+    _mri(cache, **held).doc(NOTE, "2024-06-01", line)
+    gaps = cache.find()
+    assert bool(gaps) is listed and bool(gaps and gaps[0].maybe) is offered
+
+
+def test_mitral_regurgitation_isnt_an_mri(cache):
+    assert cache.doc(NOTE, "2024-06-01", "Echocardiogram in 2023 showed mild MR.").titles() == [("study", "echocardiogram")]
+
+
+def test_a_study_dated_only_to_a_year_belongs_to_its_own_document(cache):
+    """Two notes may mean two studies, so a mark on one must not settle the other."""
+    cache.doc(NOTE, "2024-06-01", "MRI 2023 reviewed.").doc(LATER, "2024-08-01", "MRI 2023 reviewed.")
+    assert len({g.key for g in cache.find()}) == 2
+    cache.doc(NOTE[:-1] + "7", "2024-06-01", "MRI knee 2022 reviewed.").doc(NOTE[:-1] + "8", "2024-08-01", "MRI knee 2022 reviewed.")
+    assert len(cache.find()) == 3
+
+
+@pytest.mark.parametrize("due", ["2025-08-01", "2024-08-01", None])
+def test_a_follow_up_waiting_for_a_study_doesnt_list_the_study(cache, due):
+    cache.doc(NOTE, "2024-02-01").follow_up(NOTE, "Return once the MRI is done and reviewed.", due)
+    assert "study" not in {kind for kind, _t in cache.titles()}
 
 
 def test_a_report_that_doesnt_say_its_date_or_part_is_offered_not_taken(cache):
@@ -211,7 +256,7 @@ def test_a_referral_the_owner_closed_as_a_follow_up_doesnt_come_back_from_the_no
 
 def test_a_dated_lab_test_with_no_result_lists_and_one_with_it_doesnt(cache):
     cache.doc(REPORT, "2024-01-05", doc_type="lab_report").lab(REPORT, "Ferritin", "2024-01-05")
-    cache.doc(NOTE, "2024-06-01", "Ferritin was 40 in March 2023.", "Ferritin was 55 in January 2024.", "Ferritin was low.", "Labs from May 2022 were normal.",
+    cache.doc(NOTE, "2024-06-01", "Ferritin was 40 in March 2023.", "Ferritin was 55 in January 2024.", "Ferritin was low.", "Ferritin was 2000 ng/mL.", "Labs from May 2022 were normal.",
               "Started ferritin tablets in March 2022, dose 2 daily.")
     assert cache.titles() == [("study", "Blood tests"), ("study", "Ferritin result")]
 
