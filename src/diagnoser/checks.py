@@ -33,7 +33,8 @@ transcriber returned:
 
 `check_measurements` and `check_measurement_flags` do the same for the rows of
 `measurements`, whose values carry a sign. `check_events`, at the end, looks for a
-vaccination or a procedure read as given or done when the page says otherwise.
+vaccination or a procedure read as given or done when the page says otherwise, and
+`check_family` for a relative's illness read as there when the page says no.
 
 A check names the row by table, index, page and kind, never by value, so
 check lists can be printed as counts and shown on the page.
@@ -45,6 +46,7 @@ import math
 import re
 from dataclasses import dataclass
 
+from diagnoser import family
 from diagnoser.dates import date_precision, is_ahead, read_event_date
 from diagnoser.normalize import UNITS, unit_key
 from diagnoser.ocr import Word
@@ -765,6 +767,68 @@ def check_events(table: str, items: list[dict], words_by_page: dict[int, list[Wo
         near = [" ".join(line) for line in printed if _spans(line, name)]
         found += [Check(table, i, r["page"], kind) for kind in _event_doubts(table, r, near, words)]
     return found
+
+
+# ---- family history ---------------------------------------------------------------------
+#
+# What can go wrong here is whose illness it is, and whether anybody has it at all.
+
+_NO_ILLNESS = r"\b(?:no|not|none|nil|never|denies|denied|deny|negative|neg|without|absent|free\s+of|unremarkable|noncontributory)\b"
+
+
+def check_family_rows(items: list[dict]) -> list[tuple[int, str]]:
+    """What a transcribed row says on its own: a relation that can't be read, a date or a year where an age belongs."""
+    out = []
+    for i, r in enumerate(items):
+        if family.relation(r["relation"]) is None:
+            out.append((i, "relation_unread"))
+        if any(r.get(k) and family.age(r[k]) is None for k in family.AGES):
+            out.append((i, "age_left_out"))
+    return out
+
+
+def _family_doubt(r: dict, near: list[str]) -> list[str]:
+    """Whether the lines naming the illness say the opposite of its status: "no" before one said to be there, or no "no" at all."""
+    if not near:
+        return []
+    if r["status"] == family.ABSENT:
+        return [] if any(re.search(_NO_ILLNESS, line, re.IGNORECASE) for line in near) else ["may_be_present"]
+    first = (r["condition"].split() or [""])[0]
+    denied = re.compile(_NO_ILLNESS + r".*" + re.escape(first), re.IGNORECASE)
+    return ["may_be_absent"] if all(denied.search(line) for line in near) else []
+
+
+def check_family(items: list[dict], words_by_page: dict[int, list[Word]]) -> list[Check]:
+    """The checks of each family history row against its page: its illness, and a "no" that its status doesn't match."""
+    table = "family_history"
+    found = [Check(table, i, items[i]["page"], kind) for i, kind in check_family_rows(items)]
+    for i, r in enumerate(items):
+        printed = [[w.text for w in line] for line in rows(words_by_page.get(r["page"]) or [])]
+        if not printed:
+            found.append(Check(table, i, r["page"], "page_has_no_words"))
+            continue
+        have = {_bare(w) for line in printed for w in line}
+        if not all(_bare(t) in have for t in r["condition"].split() if _bare(t)):
+            found.append(Check(table, i, r["page"], "name_not_on_page"))
+        near = [" ".join(line) for line in printed if _spans(line, r["condition"])]
+        found += [Check(table, i, r["page"], kind) for kind in _family_doubt(r, near)]
+    return found
+
+
+def check_own_conditions(items: list[dict], words_by_page: dict[int, list[Word]]) -> list[Check]:
+    """A condition of the patient's own that the page names only on lines about a relative: `may_be_relatives`."""
+    pages = {p: [[w.text for w in line] for line in rows(ws)] for p, ws in words_by_page.items()}
+    out = []
+    for i, r in enumerate(items):
+        near = [" ".join(line) for line in pages.get(r["page"], []) if _spans(line, r["label"])]
+        if near and all(family.names_relative(line) for line in near):
+            out.append(Check("conditions", i, r["page"], "may_be_relatives"))
+    return out
+
+
+def check_family_line(r: dict, run: str) -> list[str]:
+    """`check_family` for one row of a text document, whose cited lines are `run`."""
+    return _family_doubt(r, [run])
 
 
 def check_event_lines(table: str, r: dict, run: str) -> list[str]:

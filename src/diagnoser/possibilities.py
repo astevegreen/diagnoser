@@ -18,7 +18,7 @@ import secrets
 from datetime import date
 from pathlib import Path
 
-from diagnoser import differential_record, evidence, events, issues, literature, place
+from diagnoser import differential_record, evidence, events, family, issues, literature, place
 from diagnoser import differentials as dx
 from diagnoser.errors import UserError
 from diagnoser.inventory import Inventory
@@ -136,6 +136,10 @@ def _check_place(root: Path, profile: str, doc_id: str, page: int | None, line: 
 def _cited(ref: str, refs: dict[str, dict]) -> str:
     """The cited row's own fields, in a line."""
     row = refs.get(ref) or {}
+    if ref.split("/", 1)[0] == "family_history" and row:  # whose it is comes first, and an absent illness never reads as there
+        said = f"{row['relation']}: {row['condition']}" if row["status"] == family.PRESENT else f"{row['relation']}: doesn't have {row['condition']}"
+        ages = [f"{word} {row[k]}" for k, word in (("onset_age", "began at"), ("death_age", "died of it at")) if row.get(k)]
+        return ", ".join([said, *ages, *([str(row["detail"])] if row.get("detail") else [])])
     shown = [str(row[k]) for k in _SHOWN if row.get(k) not in (None, "")]
     if ref.split("/", 1)[0] in HAPPENED and row.get("status"):  # one planned, refused or not done never reads as done
         shown.append(str(row["status"]).replace("_", " "))

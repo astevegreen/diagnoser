@@ -42,8 +42,9 @@ import unicodedata
 from dataclasses import dataclass
 from pathlib import Path
 
+from diagnoser import family
 from diagnoser.checks import (_DATE, EVENTS, Check, _bare, _has_phrase, _join_spaced, _next_name, _norm, _same_value, _value_spots, check_event_lines,
-                              check_event_rows, check_flags,
+                              check_event_rows, check_family_line, check_family_rows, check_flags,
                               check_measurement_flags, parse_range, signed_number, to_number)
 from diagnoser.errors import UserError
 from diagnoser.scrub import MASK, cover, fold, load_identities, mask_spans, term_pattern
@@ -65,6 +66,7 @@ FREE_TEXT = {
     "med_mentions": ("name_raw", "dose_raw", "sig_raw"),
     "immunizations": ("vaccine", "manufacturer", "site"),
     "procedures": ("name", "findings", "outcome", "specimen", "diagnosis", "grade", "margin"),
+    "family_history": ("condition", "detail"),
 }
 TABLES = ("lab_results", "measurements", *FREE_TEXT)
 
@@ -268,11 +270,17 @@ def check_text(rows: dict[str, list[dict]], lines: list[str]) -> tuple[list[Chec
                 kind = "text_not_on_lines" if said and sum(w in have for w in said) < FREE_TEXT_SHARE * len(said) else None
             if kind:
                 found.append(Check(table, i, 0, kind, line=row["line"]))
+            if table == "family_history":
+                found += [Check(table, i, 0, k, line=row["line"]) for k in check_family_line(row, run)]
+            if table == "conditions" and family.names_relative(run):
+                found.append(Check(table, i, 0, "may_be_relatives", line=row["line"]))
             if table in EVENTS:
                 found += [Check(table, i, 0, k, line=row["line"]) for k in check_event_lines(table, row, run)]
     for table in EVENTS:
         items = rows.get(table, [])
         found += [Check(table, i, 0, k, line=items[i]["line"]) for i, k in check_event_rows(table, items)]
+    relatives = rows.get("family_history", [])
+    found += [Check("family_history", i, 0, k, line=relatives[i]["line"]) for i, k in check_family_rows(relatives)]
     labs = rows.get("lab_results", [])
     found += [Check(c.table, c.index, 0, c.kind, line=labs[c.index]["line"]) for c in check_flags([r | {"page": 0} for r in labs])]
     measured = rows.get("measurements", [])

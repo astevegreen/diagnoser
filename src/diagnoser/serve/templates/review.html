@@ -240,7 +240,11 @@
       {% for add in event_adds %}
       <details class="sub" id="add-{{ add.table }}"{% if add.typed %} open{% endif %}>
         <summary>Add a {{ add.what }} the page prints</summary>
+        {% if add.table == "family_history" %}
+        <p class="muted">One row for one relative and one illness, never the person's own. Say who by relation only, as mother or maternal aunt: never a name, a birth date or a year. "No family history of" something is the relative family with Doesn't have it. Empty rows are ignored, and Save draft gives you more of them.</p>
+        {% else %}
         <p class="muted">Type it as the page prints it, and pick whether it happened. {% if add.table == "immunizations" %}A dose that was refused or put off is Not given. Leave out the lot number and who gave it.{% else %}One that is only planned or recommended is Planned, not done yet. Leave out who did it.{% endif %} Give only the date the page prints, a year or a month alone if that is all there is; the document's date is never used. Empty rows are ignored, and Save draft gives you more of them.</p>
+        {% endif %}
         {% for row in add.rows %}
         {% set at = add.prefix ~ "-" ~ loop.index0 ~ "-" %}
         <fieldset class="lab">

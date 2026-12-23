@@ -3,7 +3,8 @@
 A verified document is `verified/<profile>/<doc_id>.json`: the document's own
 fields at the top level, and one list per record table (`lab_results`,
 `conditions`, `allergies`, `imaging_studies`, `notes`, `follow_ups`,
-`med_mentions`, `measurements`, `immunizations`, `procedures`). Each
+`med_mentions`, `measurements`, `immunizations`, `procedures`,
+`family_history`). Each
 item holds that table's columns, less the ones the loader fills in itself
 (`id`, `doc_id`, `profile_id`; for `med_mentions`, which loads into
 `record_med_mentions`, also the document's `doc_date`). An unknown key is an error, so a typo in an
@@ -21,7 +22,7 @@ from __future__ import annotations
 
 import sqlite3
 
-from diagnoser import measurements, versioning
+from diagnoser import family, measurements, versioning
 from diagnoser.errors import UserError
 from diagnoser.pages import DIGITAL, LINE_KINDS, SCAN, SCAN_TEXT, TABULAR, TEXT
 from diagnoser.regimen import CONTEXTS
@@ -56,6 +57,7 @@ RECORD_COLUMNS: dict[str, tuple[str, ...]] = {
         "page", "line", "line_end", "name", "code", "code_system", "done_at", "site", "side", "findings", "outcome", "status",
         "specimen", "diagnosis", "grade", "margin",
     ),
+    "family_history": ("page", "line", "line_end", "relation", "condition", "status", "onset_age", "death_age", "detail"),
 }
 # A JSON list whose table has another name; its table is created with the regimen tables (regimen.py).
 TABLE_NAMES = {"med_mentions": "record_med_mentions"}
@@ -160,7 +162,7 @@ CREATE TABLE follow_ups (
     reason TEXT
 );
 -- Measured values that aren't lab results (measurements.py): body scans, bone density, gut microbiome, sizes on an
--- image, vital signs. `withheld` marks the rows of a document whose measurements stay out of every agent's view.
+-- image, vital signs, the numbers of heart, lung, sleep, nerve, hearing and eye tests. `withheld` marks the rows of a document whose measurements stay out of every agent's view.
 CREATE TABLE measurements (
     id INTEGER PRIMARY KEY,
     doc_id TEXT NOT NULL REFERENCES documents(doc_id),
@@ -168,7 +170,8 @@ CREATE TABLE measurements (
     page INTEGER,
     line INTEGER CHECK (line >= 1),
     line_end INTEGER CHECK (line_end IS NULL OR (line IS NOT NULL AND line_end >= line)),
-    kind TEXT NOT NULL CHECK (kind IN ('body_composition', 'bone_density', 'microbiome', 'imaging', 'vital_sign', 'other')),
+    kind TEXT NOT NULL CHECK (kind IN ('body_composition', 'bone_density', 'microbiome', 'imaging', 'vital_sign', 'heart_test',
+        'lung_test', 'sleep_test', 'nerve_test', 'hearing_test', 'eye_test', 'other')),
     name TEXT NOT NULL,
     section TEXT,
     site TEXT,
@@ -223,6 +226,21 @@ CREATE TABLE procedures (
     margin TEXT,
     CHECK (done_at IS NULL OR status = 'done')
 );
+-- A relative's illness, never the patient's own (family.py). `relation` holds relation words only, never a name; `absent`
+-- says the relative, or the family, doesn't have it; an age is an age, never a date.
+CREATE TABLE family_history (
+    id INTEGER PRIMARY KEY,
+    doc_id TEXT NOT NULL REFERENCES documents(doc_id),
+    page INTEGER,
+    line INTEGER CHECK (line >= 1),
+    line_end INTEGER CHECK (line_end IS NULL OR (line IS NOT NULL AND line_end >= line)),
+    relation TEXT NOT NULL,
+    condition TEXT NOT NULL,
+    status TEXT NOT NULL CHECK (status IN ('present', 'absent')),
+    onset_age TEXT,
+    death_age TEXT,
+    detail TEXT
+);
 """
 
 _DEFAULTS = {"follow_ups": {"status": "open"}, "measurements": {"kind": "other"}}
@@ -234,10 +252,12 @@ _ENUMS = {
     "measurements": {"kind": measurements.KINDS, "setting": measurements.SETTINGS},
     "immunizations": {"status": IMMUNIZATION_STATUSES},
     "procedures": {"status": PROCEDURE_STATUSES},
+    "family_history": {"status": family.STATUSES},
 }
 _REQUIRED = {
     "lab_results": "analyte_raw", "conditions": "label", "allergies": "substance", "notes": "text", "follow_ups": "text",
     "med_mentions": "name_raw", "measurements": "name", "immunizations": "vaccine", "procedures": "name",
+    "family_history": "condition",
 }
 
 
@@ -289,7 +309,22 @@ def check_document(doc_id: str, v: dict, known: dict | None = None) -> None:
                     raise UserError(f"verified document {doc_id}: {table} item {n} has no `status`")
                 if item["status"] != happened and item.get(day) not in (None, ""):
                     raise UserError(f"verified document {doc_id}: {table} item {n} has a `{day}` but its status isn't `{happened}`")
+            if table == "family_history":
+                _check_relative(doc_id, n, item)
             _check_place(doc_id, kind, lines, f"{table} item {n}", item)
+
+
+def _check_relative(doc_id: str, n: int, item: dict) -> None:
+    """A relative is kept by relation alone: no other word beside it, and no date where an age belongs."""
+    at = f"verified document {doc_id}: family_history item {n}"
+    for key in ("relation", "status"):
+        if item.get(key) in (None, ""):
+            raise UserError(f"{at} has no `{key}`")
+    if family.relation(str(item["relation"])) != item["relation"]:
+        raise UserError(f"{at} `relation` holds something besides a relation")
+    for key in family.AGES:
+        if item.get(key) not in (None, "") and family.age(str(item[key])) != item[key]:
+            raise UserError(f"{at} `{key}` isn't an age")
 
 
 def _count(value, least: int) -> bool:

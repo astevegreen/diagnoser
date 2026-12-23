@@ -106,6 +106,9 @@ Write them in the order of step 2's ranking. Each has a `label`, a `rationale`, 
   the tables each `kind` may cite. Of the labels, only one with status `filtered` is evidence (checked);
 - an answer in `history` (`issue_answers/<id>`) as `symptom` or `owner_statement`: a "no" is evidence against, a
   pertinent negative; a "not sure" is no evidence either way;
+- a relative's illness (`family_history/<id>`) as `family_history` only, and say whose it is ("mother"): it is never the
+  person's own symptom or diagnosis. An `absent` one says the relative doesn't have it; an illness the records don't
+  name is unknown, never a no;
 - `kind: literature` with a `pmid` (checked): one that a `literature` search on this bundle returned, or one the owner
   listed for the issue on the Issues page ("Papers you gave"). A paper you remember but no search returned is not
   evidence.

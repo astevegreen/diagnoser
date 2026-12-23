@@ -38,7 +38,7 @@ MAX_CHARS = 100
 BEFORE, AFTER = 60, 160  # characters of a long text shown around its first match
 KINDS = (
     ("results", "Results"), ("notes", "Notes"), ("medications", "Medications"), ("conditions", "Conditions and allergies"),
-    ("measurements", "Measurements"), ("imaging", "Imaging"), ("immunizations", "Vaccinations"), ("procedures", "Procedures"), ("follow_ups", "Follow-ups"), ("issues", "Issues"),
+    ("measurements", "Measurements"), ("imaging", "Imaging"), ("immunizations", "Vaccinations"), ("procedures", "Procedures"), ("family_history", "Family history"), ("follow_ups", "Follow-ups"), ("issues", "Issues"),
 )
 _FIELD_END = "\x00"  # between two fields: words typed as one ("25-hydroxy") never match across it
 
@@ -304,6 +304,14 @@ def _procedures(conn, profile: str, find: _Finder) -> None:
         ], detail=status, **at)
 
 
+def _family(conn, profile: str, find: _Finder) -> None:
+    for r in _rows(conn, "family_history", profile):
+        status = dict(review.STATUS_LABELS["family_history"])[r["status"]]
+        find.add("family_history", f"{r['relation'].capitalize()}: {r['condition']}", [
+            ("Status", status), ("Age when it began", r["onset_age"]), ("Age at death, from this", r["death_age"]), ("Detail", r["detail"]),
+        ], detail=status, **_at(profile, "family_history", r))
+
+
 def _imaging(conn, profile: str, find: _Finder) -> None:
     for r in _rows(conn, "imaging_studies", profile):
         extra = r["incidental"] if r["incidental"] not in ("0", "1") else None  # some records hold only yes or no
@@ -457,6 +465,7 @@ def run(state, root: Path | None, profile: str, pats: list[re.Pattern], today: s
                 ("Imaging", lambda: _imaging(conn, profile, find)),
                 ("Vaccinations", lambda: _immunizations(conn, profile, find)),
                 ("Procedures", lambda: _procedures(conn, profile, find)),
+                ("Family history", lambda: _family(conn, profile, find)),
                 ("Follow-ups", lambda: _follow_ups(conn, root, profile, find)),
             ):
                 failed = len(answer.problems)

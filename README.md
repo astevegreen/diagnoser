@@ -59,6 +59,8 @@ All calculations run in repeatable Python scripts (`analyses/`), never in LLM me
 * **Gut Microbiome Reports (`measurements`):** Lists each report's printed values under its own headings, and charts a value over time only within one lab and method.
 * **Vital Signs (`measurements`):** Keeps blood pressure, pulse, temperature, oxygen, height and weight as printed, with the clinic or home setting when the document says it. Trends charts each sign per setting, never joining clinic and home, and has a form for typing a home reading.
 * **Vaccinations and Procedures (`immunizations`, `procedures`):** Lists each one with its status, so a refused dose or a planned procedure never reads as done, and with its date only as precisely as it is printed.
+* **Test Numbers (`measurements`):** Keeps the printed numbers of ECGs, echocardiograms, lung function, sleep, nerve, hearing and eye tests, and charts each one per site, condition and method.
+* **Family History (`family_history`):** Lists relatives' illnesses by relation only ("mother"), never by name, and never as the person's own.
 * **Preventive Screening Ledger:** Audits age-, sex-, and family-history-adjusted screening and vaccination cadences against local clinical guidelines.
 
 ### 7. Evidence-Grounded Synthesis & Doctor-Ready Outputs
