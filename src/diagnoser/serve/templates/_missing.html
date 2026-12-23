@@ -24,13 +24,13 @@
 <section id="not-found">
   <h2>Mentioned, not found here</h2>
   {% if missing.error %}
-  <p class="banner warn" role="status">This list couldn't be checked: {{ missing.error }}. That isn't a sign that nothing is missing.</p>
+  <p class="banner warn" role="status">This list couldn't be checked: {{ missing.error | linked }}. That isn't a sign that nothing is missing.</p>
   {% else %}
   <p class="muted">Referrals with no later visit note, tests a note refers to with no report, and follow-ups past their date with no answer. It matches words only, so it can miss some and list one you have under another name. It says nothing about whether the care took place.</p>
   {% if missing.problems %}
   <div class="banner warn" role="status">
-    {% for p in missing.problems %}<p>{{ p }}</p>{% endfor %}
-    <p>Check <a href="/setup">Setup</a>, run Update database there, then reload this page.</p>
+    {% for p in missing.problems %}<p>{{ p | linked }}</p>{% endfor %}
+    <p>Run <a href="/setup#update-database">Update database on Setup</a>, then reload this page.</p>
   </div>
   {% endif %}
   {% if missing.unread %}<p class="muted" id="not-found-unread">{{ missing.unread }} document{{ "" if missing.unread == 1 else "s" }} of this person {{ "isn't" if missing.unread == 1 else "aren't" }} read in yet, so {{ "it wasn't" if missing.unread == 1 else "they weren't" }} searched, and a report listed here may be among them.</p>{% endif %}

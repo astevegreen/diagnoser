@@ -1,0 +1,100 @@
+// The page script (serve/static/enhance.js) on a stand-in page: links in a task's result, and links into closed lists.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import vm from "node:vm";
+
+const SCRIPT = readFileSync(new URL("../src/diagnoser/serve/static/enhance.js", import.meta.url), "utf8");
+
+function node(tagName, more = {}) {
+  return {
+    tagName, dataset: {}, children: [], parentElement: null, scrolled: 0,
+    setAttribute() {},
+    appendChild(c) { this.children.push(c); return c; },
+    replaceChildren(...c) { this.children = c; },
+    querySelector: () => null,
+    scrollIntoView() { this.scrolled += 1; },
+    ...more,
+  };
+}
+
+function run({ ids = {}, card = null, status = null, hash = "" } = {}) {
+  const on = { document: {}, window: {} };
+  const location = { hash, pathname: "/setup" };
+  const document = {
+    readyState: "complete",
+    getElementById: (id) => ids[id] ?? null,
+    querySelector: () => card,
+    querySelectorAll: () => [],
+    createElement: (tag) => node(tag.toUpperCase()),
+    createTextNode: (text) => ({ text }),
+    addEventListener: (name, fn) => { on.document[name] = fn; },
+  };
+  const window = {
+    location,
+    setTimeout: (fn) => fn(),
+    addEventListener: (name, fn) => { on.window[name] = fn; },
+  };
+  const fetch = async () => ({ ok: true, json: async () => status });
+  vm.runInNewContext(SCRIPT, { document, window, fetch });
+  return { on, location };
+}
+
+async function resultBanner(status) {
+  const box = node("DIV");
+  const card = node("DIV", { dataset: { statusUrl: "/setup/tasks/x/status" } });
+  run({ card, status, ids: { "task-result-region": box } });
+  await new Promise((done) => setImmediate(done));
+  return box.children[0].children.map((c) => (c.tagName === "A" ? [c.href, c.textContent] : c.text));
+}
+
+test("a finished, cancelled or failed task's message links the phrases it was sent", async () => {
+  const links = [{ text: "on Inventory", href: "/inventory#assign" }, { text: "Source map", href: "/sources" }];
+  const text = "Assign <b> on Inventory; see Source map.";
+  const want = ["Assign <b> ", ["/inventory#assign", "on Inventory"], "; see ", ["/sources", "Source map"], "."];
+  assert.deepEqual(await resultBanner({ status: "completed", message: text, links }), want);
+  assert.deepEqual(await resultBanner({ status: "cancelled", message: text, links }), want);
+  assert.deepEqual(await resultBanner({ status: "failed", error: text, links }), want);
+});
+
+test("the live card on a form's own page passes the links too", () => {
+  assert.equal(SCRIPT.match(/makeBanner\("\w+", st\.(message|error) \|\| "[^"]+", st\.links\)/g).length, 6);
+});
+
+test("only an address on this site becomes a link", async () => {
+  for (const href of ["https://example.com", "//example.com", "/\\example.com", "javascript:alert(1)"]) {
+    const got = await resultBanner({ status: "completed", message: "Go on Setup.", links: [{ text: "on Setup", href }] });
+    assert.deepEqual(got, ["Go on Setup."], href);
+  }
+});
+
+test("a link into a closed list opens it, on load, on a new hash and when clicked again", () => {
+  const list = node("DETAILS", { open: false });
+  const step = node("LI", { parentElement: list });
+  const { on, location } = run({ ids: { step }, hash: "#step" });
+  assert.equal(list.open, true);
+  assert.equal(step.scrolled, 1);
+
+  list.open = false;
+  on.window.hashchange();
+  assert.equal(list.open, true);
+
+  list.open = false;
+  const link = { hash: "#step", pathname: "/setup" };
+  const click = () => on.document.click({ target: { closest: (sel) => (sel.startsWith("a[") ? link : null) } });
+  click();
+  assert.equal(list.open, true);
+
+  list.open = false;
+  location.hash = "#other"; // the browser moves to the new hash itself, and hashchange opens the list
+  click();
+  assert.equal(list.open, false);
+});
+
+test("a link to a Setup section opens the section's own closed box", () => {
+  const box = node("DETAILS", { open: false });
+  const section = node("SECTION", { querySelector: (sel) => (sel === ":scope > details.setup-disclosure" ? box : null) });
+  run({ ids: { backup: section }, hash: "#backup" });
+  assert.equal(box.open, true);
+  assert.equal(section.scrolled, 1);
+});

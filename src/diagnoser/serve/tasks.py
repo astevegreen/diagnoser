@@ -10,6 +10,8 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
+from diagnoser.serve import banner_links
+
 TASK_ID_RE = re.compile(r"^[0-9a-f]{16}$")
 TASK_ACTIONS = frozenset({"inventory", "extract", "import", "refs", "backup"})
 _MAX_RETAINED_TASKS = 50
@@ -57,6 +59,7 @@ class TaskState:
             "progress_text": _red(self.progress_text()),
             "message": _red(self.summary),
             "error": _red(self.error),
+            "links": banner_links.find(_red(self.error or self.summary)),  # the pages the text names, for enhance.js
             "cancelling": self.status == "running" and self.cancel_event.is_set(),
         }
 

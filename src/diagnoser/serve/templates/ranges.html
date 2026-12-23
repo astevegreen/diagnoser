@@ -22,15 +22,15 @@
   <p class="banner fixtures">Synthetic fixtures: every name and number on this page is invented. No real data is open.</p>
   {% endif %}
 </header>
-{% if message %}<p class="banner {{ message[0] }}">{{ message[1] }}</p>{% endif %}
-{% if rebuild_notice %}<p class="banner {{ rebuild_notice[0] }}" role="status">{{ rebuild_notice[1] }}</p>{% endif %}
-{% if error %}<p class="banner fail" role="alert">Not saved: {{ error }}.</p>{% endif %}
+{% if message %}<p class="banner {{ message[0] }}">{{ message[1] | linked }}</p>{% endif %}
+{% if rebuild_notice %}<p class="banner {{ rebuild_notice[0] }}" role="status">{{ rebuild_notice[1] | linked }}</p>{% endif %}
+{% if error %}<p class="banner fail" role="alert">Not saved: {{ error | linked }}.</p>{% endif %}
 {% if cache == "none" %}
-<p class="banner info" id="cache-state">No database yet. Each decision here is saved as you make it and counts once you run Update database on <a href="/setup">Setup</a>.</p>
+<p class="banner info" id="cache-state">No database yet. Each decision here is saved as you make it and counts once you run <a href="/setup#update-database">Update database on Setup</a>.</p>
 {% elif cache == "stale" %}
-<p class="banner warn" id="cache-state" role="status">The database doesn't hold every decision on this page yet, or a birth date or sex changed on Setup since. Run Update database on <a href="/setup">Setup</a>.</p>
+<p class="banner warn" id="cache-state" role="status">The database doesn't hold every decision on this page yet, or a birth date or sex changed <a href="/setup#profiles">on Setup</a> since. Run <a href="/setup#update-database">Update database on Setup</a>.</p>
 {% endif %}
-{% if unreadable %}<p class="banner warn">{{ unreadable | capitalize }}.</p>{% endif %}
+{% if unreadable %}<p class="banner warn">{{ unreadable | capitalize | linked }}.</p>{% endif %}
 <p class="muted" id="setup-note">A birth date or sex changed on <a href="/setup#profiles">Setup</a> counts from the next Update database; until then this page says the database is behind.</p>
 
 {% if not people %}

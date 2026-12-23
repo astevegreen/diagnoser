@@ -14,7 +14,7 @@
 </header>
 
 {% if error %}
-<p class="banner fail" role="alert">{{ error }}</p>
+<p class="banner fail" role="alert">{{ error | linked }}</p>
 {% if error_fixes %}
 <div class="error-fixes">
   {% for fix in error_fixes %}

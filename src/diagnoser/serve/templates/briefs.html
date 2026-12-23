@@ -8,7 +8,7 @@
   <p class="banner fixtures">Synthetic fixtures: every name and number on this page is invented. No real data is open.</p>
   {% endif %}
 </header>
-{% if error %}<p class="banner fail" role="alert">{{ error }}</p>{% endif %}
+{% if error %}<p class="banner fail" role="alert">{{ error | linked }}</p>{% endif %}
 
 {% if profile %}
 <section id="make" {{ tour("brief-make") }}>

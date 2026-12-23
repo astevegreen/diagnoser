@@ -443,7 +443,7 @@ def view_header(profile: str, loinc: str, view: str, *, stale: bool = False) -> 
     links = "".join(f'<a href="{href}?view={v}"{marked if v == current else ""}>{label}</a>'
                     for v, label in (("printed", "Lab&#x27;s printed range"), ("set", "My set range")))
     banner = ('<p class="view-banner" role="status">The database doesn&#x27;t hold every set-range decision yet, so this '
-              'chart may be out of date. Run Update database on <a href="/setup">Setup</a>, then reload.</p>') if stale else ""
+              'chart may be out of date. Run <a href="/setup#update-database">Update database on Setup</a>, then reload.</p>') if stale else ""
     return (f'<header class="view-head"><nav class="view-switch" aria-label="Range on the chart">'
             f'<span class="view-label">Range</span><span class="view-seg">{links}</span></nav>{banner}</header>')
 

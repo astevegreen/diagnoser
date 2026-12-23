@@ -13,7 +13,7 @@
 </header>
 
 {% if message %}
-<p class="banner {{ message[0] }}" role="status">{{ message[1] }}</p>
+<p class="banner {{ message[0] }}" role="status">{{ message[1] | linked }}</p>
 {% if notice_fixes %}
 <div class="error-fixes">
   {% for fix in notice_fixes %}
@@ -23,7 +23,7 @@
 {% endif %}
 {% endif %}
 {% if error %}
-<p class="banner fail" role="alert">{{ error }}</p>
+<p class="banner fail" role="alert">{{ error | linked }}</p>
 {% if error_fixes %}
 <div class="error-fixes">
   {% for fix in error_fixes %}
@@ -40,7 +40,7 @@
 {% endif %}
 
 {% if cfg_error %}
-<section><h2>Machine setup</h2><p class="banner fail">{{ cfg_error }}</p></section>
+<section><h2>Machine setup</h2><p class="banner fail">{{ cfg_error | linked }}</p></section>
 {% elif not cfg or not cfg.data_root %}
 <section><h2>Machine setup</h2><p class="banner warn">This computer isn't connected to a data folder yet. Run <code>uv run diagnoser init &lt;data root&gt;</code> in a terminal first.</p></section>
 {% else %}
@@ -186,7 +186,7 @@
     </summary>
     <p class="muted">List personal details to remove automatically before any AI tool sees your medical records. Put one entry per line; blank lines are ignored.</p>
     {% if identities_error %}
-    <p class="banner fail">{{ identities_error }}</p>
+    <p class="banner fail">{{ identities_error | linked }}</p>
     {% endif %}
     {% if identities_forms %}
       {% for person in identities_forms %}
@@ -233,7 +233,7 @@
     </summary>
     <p class="muted">Set each person's display name, birth date and sex, Garmin ownership (at most one person), and optional Genome sample folder name.</p>
     {% if profiles_error %}
-    <p class="banner fail">{{ profiles_error }}</p>
+    <p class="banner fail">{{ profiles_error | linked }}</p>
     {% endif %}
     {% if profiles %}
       {% for p in profiles %}
@@ -350,7 +350,7 @@
       <p class="banner ok">Your AI reader key is saved in Windows Credential Manager. You can paste a new key below to replace it.</p>
       {% endif %}
     {% elif gemini_key_error %}
-    <p class="banner warn">{{ gemini_key_error }}</p>
+    <p class="banner warn">{{ gemini_key_error | linked }}</p>
     {% endif %}
     <p class="muted"><strong>Required vs. optional:</strong> Required only when extracting <strong>PDFs, scanned images, or AI-structured text notes</strong>. Optional if you only import CSV/TSV lab spreadsheets, FHIR/Garmin/Genome exports, or save Markdown and plain-text files locally as scrubbed notes.</p>
     {% if mode == "fixtures" %}
