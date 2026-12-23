@@ -1,0 +1,60 @@
+{# Trends' "Mentioned, not found here" (serve/missing.py). An empty list never says the records are complete. #}
+{% from "_doc.html" import doc_ref %}
+{% macro gap_text(g) -%}
+<p><strong>{{ g.title }}</strong>{% if g.kind == "study" %} · {% if not g.when %}no date given{% elif g.when_partial %}{{ g.when }}, year not given{% else %}{{ g.when }}{% endif %}{% elif g.kind == "follow_up" %} · was due by {{ g.when }}{% endif %}{% if g.mark != "open" %} <span class="badge calm">{{ {"asked": "asked for it", "have": "have it", "not_needed": "not needed"}[g.mark] }} {{ g.marked_on | local_day }}</span>{% endif %}</p>
+{% for m in g.mentions[:5] %}
+<p>“{{ m.line }}” <span class="muted">{{ m.place | place }}{% if m.place | place %} of {% endif %}{{ doc_ref(m.doc_id, m.doc_type, m.doc_date) }}</span></p>
+{% endfor %}
+{% if g.mentions | length > 5 %}<p class="muted">And in {{ g.mentions | length - 5 }} more document{{ "" if g.mentions | length == 6 else "s" }}.</p>{% endif %}
+{% if g.maybe %}<p class="muted">May be it, please check:{% for d in g.maybe[:3] %} {{ doc_ref(d.doc_id, d.doc_type, d.doc_date) }}{% if not loop.last %};{% endif %}{% endfor %}{% if g.maybe | length > 3 %}; and {{ g.maybe | length - 3 }} more{% endif %}</p>{% endif %}
+{%- endmacro %}
+{% macro gap_form(g) -%}
+<form method="post" action="/trends/{{ profile }}/missing" class="fuclose">
+  {{ gap_text(g) }}
+  <input type="hidden" name="gap" value="{{ g.key }}">
+  {% if g.mark in ("open", "asked") %}
+  <button type="submit" formaction="/trends/{{ profile }}/request" class="secondary">Draft a request</button>
+  <button type="submit" name="status" value="have" class="secondary">Have it</button>
+  {% if g.mark == "open" %}<button type="submit" name="status" value="asked" class="secondary">Asked for it</button>{% endif %}
+  <button type="submit" name="status" value="not_needed" class="secondary">Not needed</button>
+  {% endif %}
+  {% if g.mark != "open" %}<button type="submit" name="status" value="open" class="ghost">Undo</button>{% endif %}
+</form>
+{%- endmacro %}
+<section id="not-found">
+  <h2>Mentioned, not found here</h2>
+  {% if missing.error %}
+  <p class="banner warn" role="status">This list couldn't be checked: {{ missing.error }}. That isn't a sign that nothing is missing.</p>
+  {% else %}
+  <p class="muted">Referrals with no later visit note, tests a note refers to with no report, and follow-ups past their date with no answer. It matches words only, so it can miss some and list one you have under another name. It says nothing about whether the care took place.</p>
+  {% if missing.problems %}
+  <div class="banner warn" role="status">
+    {% for p in missing.problems %}<p>{{ p }}</p>{% endfor %}
+    <p>Check <a href="/setup">Setup</a>, run Update database there, then reload this page.</p>
+  </div>
+  {% endif %}
+  {% if missing.unread %}<p class="muted" id="not-found-unread">{{ missing.unread }} document{{ "" if missing.unread == 1 else "s" }} of this person {{ "isn't" if missing.unread == 1 else "aren't" }} read in yet, so {{ "it wasn't" if missing.unread == 1 else "they weren't" }} searched, and a report listed here may be among them.</p>{% endif %}
+  {% if missing.notes %}<p class="muted" id="not-found-notes">{{ missing.notes }} document{{ " is" if missing.notes == 1 else "s are" }} kept as a note's text only. Text finds less than a document read into rows.</p>{% endif %}
+  {% for g in missing.open %}{{ gap_form(g) }}{% endfor %}
+  {% if not missing.open %}
+  {% if not missing.documents %}
+  <p id="not-found-empty">No documents are read in for this person yet, so there was nothing to search.</p>
+  {% elif missing.problems %}
+  <p id="not-found-empty">Nothing to show from what could be read. With the problems above, that isn't a sign that nothing is missing.</p>
+  {% else %}
+  <p class="muted" id="not-found-empty">No {{ "other " if missing.asked or missing.settled }}mention without its report was found. This doesn't mean the records are complete: it only finds what a line names.</p>
+  {% endif %}
+  {% endif %}
+  {% if missing.asked %}
+  <h3>Asked for</h3>
+  {% for g in missing.asked %}{{ gap_form(g) }}{% endfor %}
+  {% endif %}
+  {% if missing.settled %}
+  <details class="sub">
+    <summary>Marked have it or not needed ({{ missing.settled | length }})</summary>
+    {% for g in missing.settled %}{{ gap_form(g) }}{% endfor %}
+  </details>
+  {% endif %}
+  {% if missing.open or missing.asked %}<p class="muted">A mark here only sorts this list. It doesn't close a follow-up: do that under <a href="#follow-ups">Open follow-ups</a>.</p>{% endif %}
+  {% endif %}
+</section>

@@ -58,7 +58,7 @@
   <p class="muted">Close a follow-up once it is done, naming the later document that answered it if there is one, or dismiss it. A suggested document is one that reports a test, or an imaging study, the follow-up names, or tests of a panel it names (<a href="/panels">Panel names</a>); it is only a suggestion, and the first one is chosen in the list for you to check. Dismiss ignores the list.</p>
   {% for f in follow_ups %}
   {% set suggested = (f.suggested or []) | map(attribute="doc_id") | list %}
-  <form method="post" action="/trends/{{ profile }}/follow-up" class="fuclose">
+  <form method="post" action="/trends/{{ profile }}/follow-up" class="fuclose" id="fu-{{ f.doc_id }}-{{ f.row }}">
     <p>{% if f.due == "overdue" %}<strong>Overdue</strong> · {% elif f.due == "due_soon" %}<strong>Due soon</strong> · {% endif %}{{ f.text }} <span class="muted">{% if f.due_by %}by {{ f.due_by }} · {% endif %}from {{ doc_ref(f.doc_id, f.doc_type, f.doc_date) }}</span></p>
     {% if f.suggested %}<p class="muted">{% if f.suggested[0].score %}Suggested:{% else %}Couldn't be checked:{% endif %}{% for s in f.suggested %} {{ doc_ref(s.doc_id, s.doc_type, s.doc_date) }} ({{ s.holds }}){% if not loop.last %};{% endif %}{% endfor %}</p>{% endif %}
     <input type="hidden" name="doc_id" value="{{ f.doc_id }}">
@@ -77,6 +77,8 @@
   <p class="muted">None open.</p>
   {% endif %}
 </section>
+
+{% if missing %}{% include "_missing.html" %}{% endif %}
 
 <section id="timeline">
   <h2>Timeline</h2>

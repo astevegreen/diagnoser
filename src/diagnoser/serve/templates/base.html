@@ -39,6 +39,14 @@
     {% endif %}
     <button type="button" class="nav-toggle" popovertarget="site-menu"><span class="nav-toggle-icon" aria-hidden="true"></span>Menu</button>
   </div>
+  {% if nav.active_profile %}
+  <form method="post" action="/search" class="site-search" role="search">
+    <input type="hidden" name="profile" value="{{ nav.active_profile.token }}">
+    <label class="visually-hidden" for="site-search-q">Search the records of {{ nav.active_profile.display_name }}</label>
+    <input type="search" id="site-search-q" name="q" value="{{ typed_search or '' }}" maxlength="100" required placeholder="Search records" autocomplete="off" autocapitalize="off" spellcheck="false" writingsuggestions="false">
+    <button type="submit" class="secondary">Search</button>
+  </form>
+  {% endif %}
   <div id="site-menu" class="site-menu" popover>
     <nav class="top-nav" aria-label="Main navigation" {{ tour("sidebar") }}>
       {% for group in nav.nav_groups %}

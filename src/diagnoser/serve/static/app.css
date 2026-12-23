@@ -99,6 +99,7 @@
 /* ---- 2. Base ------------------------------------------------------------------------------ */
 *, *::before, *::after { box-sizing: border-box; }
 html { text-size-adjust: 100%; -webkit-text-size-adjust: 100%; scroll-padding-top: 72px; }
+@media (max-width: 1119.98px) { html:has(.site-search) { scroll-padding-top: 124px; } }  /* the bar with the search row */
 body {
   margin: 0; min-height: 100dvh; background: var(--canvas); color: var(--ink);
   font: 400 var(--text-base)/1.5 var(--font-sans);
@@ -187,6 +188,20 @@ button.profile-btn.active { display: none; }
 .profile-btn-name { flex: 1; min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; text-align: start; }
 .profile-btn-token { color: var(--ink-3); font-family: var(--font-mono); font-size: var(--text-xs); }
 
+/* Search: one box, for the person shown. */
+.site-search { display: flex; align-items: center; gap: var(--space-2); margin: 0; }
+.site-search input[type=search] { flex: 1; min-inline-size: 0; inline-size: 100%; }
+.site-search button { flex: none; padding-inline: 12px; }
+.search-hits { list-style: none; margin: var(--space-3) 0 0; padding: 0; border-top: 1px solid var(--line); }
+.search-hits > li { margin: 0; padding: var(--space-3) 0; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
+.search-hits > li:last-child { border-bottom: 0; padding-bottom: 0; }
+.search-hits p { margin: var(--space-1) 0 0; font-size: var(--text-sm); }
+.search-hit-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: var(--space-1) var(--space-3); }
+.search-hit-head a { font-weight: 600; min-inline-size: 0; }
+mark.hit { background: var(--accent-soft); color: var(--ink); border-radius: 3px; box-shadow: 0 0 0 1px var(--line-strong); font-weight: 600; }
+/* The row or item a search link opened. */
+tr:target > td, li:target, .fuclose:target, form:target, p:target { background: var(--accent-soft); }
+
 /* Navigation: one tree at every width. */
 .top-nav { display: flex; flex-direction: column; gap: var(--space-3); }
 .nav-group { display: flex; flex-direction: column; gap: 2px; }
@@ -262,6 +277,7 @@ button.profile-btn.active { display: none; }
   .profile-switcher { flex-direction: column; align-items: stretch; padding-top: var(--space-2); border-top: 1px solid var(--line); }
   .profile-switch-label { position: static; width: auto; height: auto; clip: auto; overflow: visible; font-size: var(--text-xs); color: var(--ink-3); }
   .profile-switcher button.profile-btn { inline-size: 100%; background: var(--surface); }
+  .site-search { padding-inline: 6px; }
   .nav-toggle { display: none; }
   .site-menu, .site-menu[popover] {
     position: static; inset: auto; display: flex; flex: 1; inline-size: auto; block-size: auto; max-block-size: none;
@@ -277,6 +293,7 @@ button.profile-btn.active { display: none; }
     background: color-mix(in srgb, var(--surface) 92%, transparent); backdrop-filter: saturate(1.2) blur(14px);
   }
   .site-header-top { padding: 11px var(--space-5) 10px; }
+  .site-search { padding: 0 var(--space-5) 10px; max-inline-size: 560px; }
   .profile-bar { flex-direction: row; align-items: center; gap: var(--space-3); margin-inline-start: var(--space-3); }
   .profile-avatar { inline-size: 28px; block-size: 28px; font-size: 0.6875rem; }
   .profile-badge { column-gap: 8px; }
@@ -762,7 +779,7 @@ details.add-person { margin-top: var(--space-4); border-top: 1px solid var(--lin
   .review { grid-template-columns: 1fr; }
   .pages { position: static; max-block-size: none; }
   .grid { grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr)); }
-  .site-header-top { padding-inline: var(--space-4); }
+  .site-header-top, .site-search { padding-inline: var(--space-4); }
 }
 @media (max-width: 640px) {
   main { padding: var(--space-5) var(--space-3) var(--space-7); }
@@ -775,6 +792,7 @@ details.add-person { margin-top: var(--space-4); border-top: 1px solid var(--lin
   /* Tables scroll inside their card rather than widening the page. */
   table { display: block; overflow-x: auto; max-width: 100%; }
   .site-header-top { padding: 9px var(--space-3); gap: var(--space-2); }
+  .site-search { padding: 0 var(--space-3) 9px; max-inline-size: none; }
   .brand { font-size: 0; gap: 0; }
   .profile-bar { margin-inline-start: 0; }
   button, a.btn-link { min-block-size: 40px; }

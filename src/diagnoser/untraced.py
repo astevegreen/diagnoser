@@ -26,10 +26,10 @@ import json
 import sqlite3
 from itertools import product
 
-from diagnoser import followups, reconcile, rowdrop, rowkey
+from diagnoser import followups, missing_records, reconcile, rowdrop, rowkey
 
 DEDUP = "dedup_override"
-KINDS = (rowdrop.KIND, followups.KIND, DEDUP, reconcile.ANSWERED)
+KINDS = (rowdrop.KIND, followups.KIND, DEDUP, reconcile.ANSWERED, missing_records.MARKED)
 
 
 def _named(ev: dict) -> tuple[tuple, str, list[dict]] | None:
@@ -39,6 +39,8 @@ def _named(ev: dict) -> tuple[tuple, str, list[dict]] | None:
         return ((kind,), ev["table"], [ev]) if rowdrop._target(ev) else None
     if kind == followups.KIND:
         return ((kind,), "follow_ups", [ev]) if followups._target(ev) else None
+    if kind == missing_records.MARKED:  # only a mark on a follow-up names a row; a mention is named by what it asks for
+        return ((kind,), "follow_ups", [ev]) if missing_records._target(ev) and ev["gap"] == missing_records.FOLLOW_UP else None
     if kind == DEDUP:
         sides = [ev.get("a"), ev.get("b")]
         ok = ev.get("decision") in ("separate", "same") and all(isinstance(s, dict) for s in sides)
@@ -88,7 +90,7 @@ def count(conn: sqlite3.Connection, records: dict[str, dict], drops: dict[tuple[
         if void:
             continue
         name = (pid, *what, table, frozenset(ids))
-        lost[name] = missing
+        lost[name] = missing and not (ev["kind"] == missing_records.MARKED and ev["status"] == missing_records.OPEN)  # a lost undo leaves it unmarked, as asked
         if ev["kind"] == rowdrop.KIND and not missing:
             in_force[name] = ev["status"]
         elif ev["kind"] == rowdrop.KIND:
