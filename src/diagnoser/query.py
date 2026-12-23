@@ -16,7 +16,7 @@
 - **Pregnancy scans:** the measurements of a document that holds a fetal or obstetric one aren't copied, printed by
   `doc` or counted: their date would date a pregnancy (`measurements.withheld`, `ROWS_LEFT_OUT`).
 - **Readings typed on the page:** their events aren't copied at all, neither the kind nor the time (`home_readings.KINDS`,
-  `ROWS_LEFT_OUT`), until the owner decides whether agents see them (docs/follow-ups.md).
+  `ROWS_LEFT_OUT`), and the events left are numbered afresh, so no gap says where one was (`COPIED_AS`), until the owner decides whether agents see them (docs/follow-ups.md).
 - **Read-only, twice over:** the cache is opened with `mode=ro` and `PRAGMA query_only`, and closed before the
   agent's SQL runs. An authorizer, as a second layer, allows only `SELECT` and reads of what `READABLE` lists.
   Writes, `ATTACH`, `PRAGMA` and the schema tables are refused. It can't be the only layer: SQLite never asks it
@@ -142,15 +142,21 @@ READABLE: dict[str, tuple[str, ...]] = {
 # Set-range decisions, one kind to agents: the event of a pregnancy or menopause period would date it, and one
 # of a fasting mark or the other decisions would tell it apart from them (`set_ranges.EVENT_KINDS`).
 SET_RANGE_DECISION = "set_range_decision"
-# A readable column copied as an expression rather than as it is.
+# A readable column copied as an expression rather than as it is. An event's `id` and `seq` (its line in its file) are
+# numbered afresh over the rows that are copied, in the same order: a gap would say that a typed reading was left out,
+# and its neighbours' times when it was saved. Nothing refers to either number: `event_id`, as other tables hold it, is
+# the event's own text id. A window function sees only the rows `ROWS_LEFT_OUT` keeps.
 COPIED_AS = {
+    ("events", "id"): 'ROW_NUMBER() OVER (ORDER BY "id")',
+    ("events", "seq"): 'ROW_NUMBER() OVER (PARTITION BY "profile_id", "machine", "day" ORDER BY "seq", "id")',
     ("events", "kind"): f"""CASE WHEN "kind" IN ({", ".join(f"'{k}'" for k in set_ranges.EVENT_KINDS)}) THEN '{SET_RANGE_DECISION}' ELSE "kind" END""",
 }
 # Rows the copy leaves out. A range conditioned on pregnancy or menopause would say which condition a verdict
 # could turn on (PLAN §6.5's 9a.1: agents see only the verdict and what is missing); with the two columns read
 # as NULL it would pass for a range of anyone, so the whole row stays out. The measurements of a pregnancy scan's
 # document would date the pregnancy; `rebuild` numbers them last, so the ids that are left have no gap.
-# A home reading typed on the page isn't for agents yet, and its event's kind and time would say one was taken.
+# A home reading typed on the page isn't for agents yet, and its event's kind and time would say one was taken; the
+# owner's pages read the cache itself, so the copy, not `rebuild`, closes the gap those events leave (`COPIED_AS`).
 ROWS_LEFT_OUT = {
     "set_ranges": "pregnancy IS NOT NULL OR menopause IS NOT NULL", "measurements": "withheld = 1",
     "events": f"""COALESCE(kind, '') IN ({", ".join(f"'{k}'" for k in home_readings.KINDS)})""",

@@ -8,7 +8,7 @@ beside the documents' home readings. The kinds, each under `events/<profile>/`:
   then diastolic for a blood pressure), `unit`, `taken_at` (`YYYY-MM-DDTHH:MM`, the owner's local time), and optionally
   `site` (the arm), `position` and `device`;
 - `vital_removed`: `reading_id` (the reading's event id): the owner's undo. The event file keeps both;
-- `vital_restored`: `reading_id`: puts a removed reading back.
+- `vital_restored`: `reading_id`: puts a removed reading back, asking first when the same one was typed again since.
 
 An entry this version can't read (another version may have written it) is counted, never guessed at.
 
@@ -21,10 +21,10 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
-from datetime import date, datetime
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
-from diagnoser import events, issues
+from diagnoser import dates, events, issues
 from diagnoser.dates import is_iso_day, normalize_compact_date
 from diagnoser.errors import UserError
 from diagnoser.vital_signs import BY_KEY, SIGNS, Sign
@@ -119,6 +119,10 @@ class Log:
     def newest_first(self) -> list[Reading]:
         return sorted(self.readings.values(), key=lambda r: r.taken_at, reverse=True)
 
+    @property
+    def removed_newest_first(self) -> list[Reading]:
+        return sorted(self.removed.values(), key=lambda r: r.taken_at, reverse=True)
+
 
 def load(root: Path, profile: str) -> Log:
     """The profile's typed readings, from the event files."""
@@ -148,6 +152,7 @@ def rows(log: Log) -> list[dict]:
                 "id": None, "doc_id": "", "name": f"{r.sign.label}, {label.lower()}" if label else r.sign.label, "section": None, "site": r.site, "method": r.device,
                 "measured_at": r.taken_at, "comparator": None, "value_raw": v, "value_num": float(v), "value_text": None, "unit_raw": r.unit, "ref_low": None,
                 "ref_high": None, "setting": "home", "position": r.position, "source_kind": None, "doc_type": None, "doc_date": None, "typed": True,
+                "reading": r.id,
             })
     return out
 
@@ -159,6 +164,17 @@ def form_sign(key: str | None) -> Sign:
     """The sign the form is open for: blood pressure unless the key names another it takes."""
     sign = BY_KEY.get(key or "")
     return sign if sign in FORM_SIGNS else FORM_SIGNS[0]
+
+
+def _in_future(taken: str, now: datetime) -> bool:
+    """Whether a local time lies after `now` (an aware time). In the hour the clocks go back, 01:50 comes twice and is taken
+    as the earlier one, so a reading from just before the change isn't refused just after it."""
+    at, here = datetime.fromisoformat(taken), now.astimezone(dates.LOCAL_ZONE)
+    if at <= here.replace(tzinfo=None):
+        return False
+    if at - here.replace(tzinfo=None) > timedelta(days=1):  # no clock change is that long, and Windows can't place a far year
+        return True
+    return (at.replace(tzinfo=dates.LOCAL_ZONE) if dates.LOCAL_ZONE else at.astimezone()) > now
 
 
 def _taken_at(form: dict, now: datetime) -> str:
@@ -176,7 +192,7 @@ def _taken_at(form: dict, now: datetime) -> str:
     if m is None:
         raise UserError("the time isn't a real time; type it as HH:MM, such as 07:30 or 19:30")
     taken = f"{raw}T{int(m.group(1)):02d}:{m.group(2)}"
-    if taken > now.strftime("%Y-%m-%dT%H:%M"):
+    if _in_future(taken, now):
         raise UserError("the date and time are in the future")
     return taken
 
@@ -189,7 +205,7 @@ def _choice(form: dict, key: str, choices: tuple[str, ...], label: str) -> str |
 
 
 def reading_event(root: Path, form: dict, now: datetime | None = None) -> dict:
-    """The `vital_logged` event the form makes. Raises a UserError with a reason the page shows."""
+    """The `vital_logged` event the form makes; `now` is an aware time. Raises a UserError with a reason the page shows."""
     sign = BY_KEY.get(str(form.get("sign") or ""))
     if sign not in FORM_SIGNS:
         raise UserError("pick what you measured from the list")
@@ -198,11 +214,20 @@ def reading_event(root: Path, form: dict, now: datetime | None = None) -> dict:
     unit = _choice(form, "unit", sign.typed_units, "unit") or (sign.typed_units[0] if len(sign.typed_units) == 1 else None)
     if unit is None:
         raise UserError(f"pick the unit of the {sign.label.lower()}")
-    taken = _taken_at(form, now or datetime.now())
+    taken = _taken_at(form, now or datetime.now(timezone.utc))
     site, position = (_choice(form, "site", ARMS, "arm"), _choice(form, "position", POSITIONS, "position")) if sign.on_arm else (None, None)
     device = issues._form_text(form, "device", DEVICE_MAX)
     issues._clean(root, {"device": device})
     return events.new(LOGGED, sign=sign.key, values=values, unit=unit, taken_at=taken, site=site, position=position, device=device)
+
+
+def _ask_again(log: Log, reading: Reading, form: dict, how: str) -> None:
+    """Raise AlreadySaved when the same reading is on the list, unless the owner ticked that it is another one.
+
+    The tick carries how many copies the owner was shown, so pressing the button twice on it still adds one."""
+    copies = sum(r.same == reading.same for r in log.readings.values())
+    if copies and str(form.get("again") or "") != str(copies):
+        raise AlreadySaved(f"this reading is already on your list: {reading.sign.label} {reading.value}, {reading.when}. If it is another reading, {how}", copies)
 
 
 def act(root: Path, profile: str, form: dict, machine: str) -> tuple[str, str]:
@@ -212,17 +237,14 @@ def act(root: Path, profile: str, form: dict, machine: str) -> tuple[str, str]:
     log, action = load(root, profile), form.get("action")
     if action == "save":
         ev = reading_event(root, form)
-        reading = _read(ev)
-        copies = sum(r.same == reading.same for r in log.readings.values())
-        # The tick carries how many copies the owner was shown, so pressing Save twice on it still saves one.
-        if copies and str(form.get("again") or "") != str(copies):
-            raise AlreadySaved(f"this reading is already on your list: {reading.sign.label} {reading.value}, {reading.when}. "
-                               'If it is another reading, tick "Save it again" below', copies)
+        _ask_again(log, _read(ev), form, 'tick "Save it again" below')
         done, reading_id = "reading_saved", ev["id"]
     elif action in ("remove", "restore"):
         reading_id = str(form.get("reading_id") or "")
         if reading_id not in (log.readings if action == "remove" else log.removed):
             raise UserError("that reading isn't on this person's list; reload the page" if action == "remove" else "that reading wasn't removed; reload the page")
+        if action == "restore":
+            _ask_again(log, log.removed[reading_id], form, 'press "Bring it back too" under Removed readings')
         ev = events.new(REMOVED if action == "remove" else RESTORED, reading_id=reading_id)
         done = "reading_removed" if action == "remove" else "reading_restored"
     else:

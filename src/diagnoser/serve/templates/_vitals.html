@@ -68,7 +68,7 @@
     <label>Position (optional) <select name="position"><option value="">not stated</option>{% for p in vitals.positions %}<option{% if form.position == p %} selected{% endif %}>{{ p }}</option>{% endfor %}</select></label>
     {% endif %}
     <label>Device (optional) <input name="device" size="22" maxlength="{{ vitals.device_max }}" value="{{ form.device or "" }}"></label>
-    {% if copies %}<label><input type="checkbox" name="again" value="{{ copies }}"> Save it again: this is another reading</label>{% endif %}
+    {% if copies and not asked %}<label><input type="checkbox" name="again" value="{{ copies }}"> Save it again: this is another reading</label>{% endif %}
     <button type="submit">Save reading</button>
   </form>
   {% endif %}
@@ -83,6 +83,24 @@
       <tr id="{{ r.id }}">
         <td class="nowrap">{{ r.when }}</td><td>{{ r.sign.label }}</td><td class="nowrap">{{ r.value }}</td><td>{{ r.details }}</td>
         <td><form method="post" class="inline" action="{{ post_to }}"><input type="hidden" name="action" value="remove"><input type="hidden" name="sign" value="{{ r.sign.key }}"><input type="hidden" name="reading_id" value="{{ r.id }}"><button type="submit" class="secondary" aria-label="Remove {{ r.sign.label }} {{ r.value }}, {{ r.when }}">Remove</button></form></td>
+      </tr>
+      {% endfor %}
+    </table>
+    </div>
+  </details>
+  {% endif %}
+  {% if vitals.log.removed %}
+  <details class="sub" id="removed-readings"{% if asked in vitals.log.removed %} open{% endif %}>
+    <summary>Removed readings ({{ vitals.log.removed | length }})</summary>
+    <p class="muted">These aren't charted or searched.</p>
+    <div class="scroll">
+    <table>
+      <tr><th>When</th><th>Sign</th><th>Value</th><th>Arm, position, device</th><th></th></tr>
+      {% for r in vitals.log.removed_newest_first %}
+      {% set too = copies and asked == r.id %}
+      <tr>
+        <td class="nowrap">{{ r.when }}</td><td>{{ r.sign.label }}</td><td class="nowrap">{{ r.value }}</td><td>{{ r.details }}</td>
+        <td><form method="post" class="inline" action="{{ post_to }}"><input type="hidden" name="action" value="restore"><input type="hidden" name="sign" value="{{ r.sign.key }}"><input type="hidden" name="reading_id" value="{{ r.id }}">{% if too %}<input type="hidden" name="again" value="{{ copies }}">{% endif %}<button type="submit" class="secondary" aria-label="Bring back {{ r.sign.label }} {{ r.value }}, {{ r.when }}">{{ "Bring it back too" if too else "Bring it back" }}</button></form></td>
       </tr>
       {% endfor %}
     </table>

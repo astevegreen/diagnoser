@@ -5,6 +5,7 @@ import re
 import sqlite3
 from datetime import datetime, timedelta, timezone
 from html import unescape
+from zoneinfo import ZoneInfo
 
 import pytest
 from fastapi.testclient import TestClient
@@ -137,6 +138,39 @@ def test_a_half_with_no_partner_is_not_paired_with_another_reading(charts):
     assert chart.latest(chart.series[0]) == "systolic 150 mmHg, diastolic 79 mmHg" and chart.readings(chart.series[0]) == "2 systolic, 1 diastolic"
 
 
+def _latest(charts, *docs):
+    chart, = charts(*docs)["charts"]
+    s, = chart.series
+    return chart.latest(s), chart.readings(s)
+
+
+def test_only_the_halves_of_one_reading_are_shown_as_a_pair(charts):
+    apart = "systolic 150 mmHg, diastolic 70 mmHg", "1 systolic, 1 diastolic"
+    assert _latest(charts, [_bp("150/90", section="Triage")[0], _bp("120/70", section="Recheck")[1]]) == apart
+    assert _latest(charts, [_bp("150/90", page=1)[0], _bp("120/70", page=2)[1]]) == apart
+    assert _latest(charts, [_row("Systolic", "150", "mmHg"), _row("Diastolic", "70", "mmHg")]) == apart  # one day, and nothing more ties them
+    # two readings of one day, the last one whole
+    assert _latest(charts, [*_bp("150/90"), *_bp("120/70")]) == ("120/70 mmHg", "2")
+
+
+def test_a_fhir_reading_is_a_pair_by_its_full_time(charts):
+    at, later = "2024-04-22T08:15:00-05:00", "2024-04-22T09:15:00-05:00"
+    names = "Systolic blood pressure", "Diastolic blood pressure"
+    assert _latest(charts, [_row(names[0], "124", "mmHg", at), _row(names[1], "79", "mmHg", at)]) == ("124/79 mmHg", "1")
+    assert _latest(charts, [_row(names[0], "124", "mmHg", at), _row(names[1], "79", "mmHg", later)])[1] == "1 systolic, 1 diastolic"
+    # two systolic values at one time: which one the diastolic goes with isn't said
+    assert _latest(charts, [_row(names[0], "124", "mmHg", at), _row(names[0], "130", "mmHg", at), _row(names[1], "79", "mmHg", at)]) == (
+        "systolic 130 mmHg, diastolic 79 mmHg", "2 systolic, 1 diastolic")
+
+
+@pytest.mark.parametrize("value, unit, latest", [
+    ("100.25", "kg", "100.25 kg"), ("80.0", "kg", "80.0 kg"), ("1234.567", "kg", "1234.567 kg"), ("171.2", "lb", "77.66 kg (171.2 lb)"),
+])
+def test_a_value_in_the_charts_unit_is_shown_as_printed(charts, value, unit, latest):
+    chart, = charts([_row("Weight", value, unit)])["charts"]
+    assert chart.latest(chart.series[0]) == latest and latest.split(" (")[0] in vital_signs.figure(chart).data[0].text[0]
+
+
 def test_clinic_home_and_not_stated_never_share_a_chart(charts):
     got = charts([*_bp("124/79", setting="clinic"), *_bp("118/74", setting="home"), *_bp("121/77")])
     assert [(c.key, [[p.value for p in ps] for ps in c.series[0].points]) for c in got["charts"]] == [
@@ -154,6 +188,11 @@ def test_arm_position_and_device_stay_apart_and_one_spelled_twice_does_not(chart
         [("Left arm", 2), ("Right arm", 1), ("Left arm, standing", 1), ("Left arm, Cuff A", 1), ("sitting", 2), ("", 1)])
     traces = vital_signs.figure(chart).data
     assert len({t.name for t in traces}) == 6 and vital_signs.NO_DETAILS in traces[-1].name
+
+
+def test_a_sign_that_tells_two_devices_apart_is_kept(charts):
+    chart, = charts([_row(setting="home", method=m) for m in ("Cuff A", "Cuff A+", "cuff  a +", "Cuff A-", "CUFF A.", "Cuff A/B")])["charts"]
+    assert sorted((s.details, len(s.points[0])) for s in chart.series) == [("Cuff A", 2), ("Cuff A+", 2), ("Cuff A-", 1), ("Cuff A/B", 1)]
 
 
 def test_more_lines_than_colours_still_look_different(charts):
@@ -257,10 +296,25 @@ def test_what_cannot_be_a_reading_is_refused_and_nothing_is_saved(fx, form, word
 
 
 def test_a_reading_later_today_is_refused_and_this_minutes_is_not(fx):
-    now = datetime(2024, 5, 2, 7, 30, 40)
+    now = datetime(2024, 5, 2, 7, 30, 40, tzinfo=dates.LOCAL_ZONE)
     assert home_readings.reading_event(fx.data_root, BP, now)["taken_at"] == "2024-05-02T07:30"
     with pytest.raises(UserError, match="future"):
         home_readings.reading_event(fx.data_root, BP | {"time": "07:31"}, now)
+
+
+@pytest.mark.parametrize("zone", [ZoneInfo("America/New_York"), None])
+def test_a_reading_from_before_the_clocks_go_back_is_not_in_the_future(fx, monkeypatch, zone):
+    monkeypatch.setattr(dates, "LOCAL_ZONE", zone)
+    if zone is None:  # the machine's own zone, whatever it is: a far year is still refused, not a crash
+        with pytest.raises(UserError, match="future"):
+            home_readings.reading_event(fx.data_root, BP | {"date": "9999-12-31"})
+        return
+    form = BP | {"date": "2024-11-03", "time": "01:50"}
+    after = datetime(2024, 11, 3, 6, 10, tzinfo=timezone.utc)  # 01:10 for the second time; 01:50 was 20 minutes ago
+    assert home_readings.reading_event(fx.data_root, form, after)["taken_at"] == "2024-11-03T01:50"
+    for refused, now in ((form, after - timedelta(hours=1)), (form | {"time": "02:00"}, after)):  # 01:10 the first time; 02:00 comes once
+        with pytest.raises(UserError, match="future"):
+            home_readings.reading_event(fx.data_root, refused, now)
 
 
 def test_a_refused_form_keeps_what_was_typed(fx):
@@ -298,11 +352,41 @@ def test_a_reading_can_be_removed_and_brought_back(fx):
     assert _post(c, {"action": "remove", "reading_id": reading_id}, profile="pb").status_code == 422
     r = _post(c, {"action": "remove", "reading_id": reading_id, "sign": "blood-pressure"})
     page = c.get(r.headers["location"]).text
-    assert "Reading removed" in page and "Bring it back" in page and "128/82" not in _section(c) and _model(fx)["charts"] == []
+    assert "Reading removed" in page and "Bring it back" in page and 'id="typed-readings"' not in _section(c) and _model(fx)["charts"] == []
     assert c.get("/trends/pa/vital/blood-pressure-home.html").status_code == 404
     assert _post(c, {"action": "remove", "reading_id": reading_id}).status_code == 422
     assert _post(c, {"action": "restore", "reading_id": reading_id}).status_code == 303 and "128/82" in _section(c)
     assert [ev["kind"] for ev in _logged(fx)] == list(home_readings.KINDS)  # the files keep every step
+
+
+def test_a_removed_reading_can_be_brought_back_later(fx):
+    c = _client(fx)
+    _post(c, BP)
+    assert "Removed readings" not in _section(c)
+    reading_id, = home_readings.load(fx.data_root, "pa").readings
+    _post(c, {"action": "remove", "reading_id": reading_id})
+    _post(c, WEIGHT)  # the banner is long gone
+    html = _section(c)
+    block = html[html.index('id="removed-readings"'):]
+    assert block.startswith('id="removed-readings">') and "2024-05-02 07:30 Blood pressure 128/82 mmHg" in _text(block)  # closed
+    assert f'name="reading_id" value="{reading_id}"' in block and "Removed readings" not in _section(c, "pb")
+    assert _post(c, {"action": "restore", "reading_id": reading_id}).status_code == 303
+    assert reading_id in home_readings.load(fx.data_root, "pa").readings and "Removed readings" not in _section(c)
+
+
+def test_bringing_back_a_reading_typed_again_since_asks_first(fx):
+    c = _client(fx)
+    _post(c, BP)
+    first, = home_readings.load(fx.data_root, "pa").readings
+    _post(c, {"action": "remove", "reading_id": first})
+    _post(c, BP)
+    restore = {"action": "restore", "reading_id": first, "sign": "blood-pressure"}
+    r = _post(c, restore)
+    log = home_readings.load(fx.data_root, "pa")
+    assert r.status_code == 422 and "already on your list" in r.text and len(log.readings) == 1 and list(log.removed) == [first]
+    assert "Bring it back too" in r.text and 'id="removed-readings" open' in r.text and "Save it again" not in r.text
+    assert re.search(r'name="again" value="1"', r.text)
+    assert _post(c, restore | {"again": "1"}).status_code == 303 and len(home_readings.load(fx.data_root, "pa").readings) == 2
 
 
 def test_the_form_has_the_pages_protections(fx):
@@ -354,6 +438,32 @@ def test_typed_readings_stay_out_of_every_agent_view(fx, run):
         for word in ("173.4", "Quuxscale", "vital_logged", "vital_removed"):
             assert word not in out
     assert '"61"' in outs[-2] and '"61"' in outs[-1]  # a home reading a document holds is seen as before
+
+
+def test_no_gap_in_the_events_says_a_reading_was_typed(fx, run):
+    confirm_settings(fx)
+    own = [("pa", "desktop", 1), ("pa", "desktop", 3), ("pb", "desktop", 6), ("pa", "laptop", 8), ("pa", "desktop", 9)]
+    typed = [("pa", "desktop", 2), ("pa", "desktop", 4), ("pa", "laptop", 5), ("pb", "desktop", 7)]
+    for profile, machine, n in sorted(own + typed, key=lambda e: e[2]):
+        kind = home_readings.LOGGED if (profile, machine, n) in typed else "zz_other"
+        events.append(fx.data_root, profile, machine, events.new(kind, f"2031-05-02T12:00:0{n}Z"))
+    run_rebuild(fx.ctx, fx.cfg)
+
+    def rows(sql):
+        code, out, err = run(fx.ctx, "query", sql)
+        assert code == 0, err
+        return [line.split("\t") for line in out.splitlines()]
+
+    ids = [int(r[0]) for r in rows("SELECT id FROM events ORDER BY id") if r[0].isdigit()]
+    assert len(ids) >= len(own) and ids == list(range(1, len(ids) + 1))
+    assert [int(r[0]) for r in rows("SELECT rowid FROM events ORDER BY rowid") if r[0].isdigit()] == ids
+    seen = [r for r in rows("SELECT p.token, machine, day, seq, ts FROM events JOIN profiles p USING (profile_id) WHERE kind = 'zz_other' ORDER BY id") if r[-1].startswith("2031")]
+    assert [r[-1][-3:-1] for r in seen] == ["01", "03", "06", "08", "09"]  # in the order they were
+    files = {}
+    for token, machine, day, seq, _ts in rows("SELECT p.token, machine, day, seq, ts FROM events JOIN profiles p USING (profile_id) ORDER BY seq"):
+        if seq.isdigit():
+            files.setdefault((token, machine, day), []).append(int(seq))
+    assert files and all(seqs == list(range(1, len(seqs) + 1)) for seqs in files.values())
 
 
 def test_an_event_without_a_kind_is_still_copied(fx, run):

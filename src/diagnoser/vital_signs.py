@@ -25,7 +25,7 @@ from datetime import datetime
 
 from diagnoser import dates
 from diagnoser.measured_chart import Line, Point, draw
-from diagnoser.measurements import SETTINGS, VITAL
+from diagnoser.measurements import HALVES, SETTINGS, VITAL
 
 _PER_MINUTE = {"/min": (1.0, 0.0), "": (1.0, 0.0)}
 
@@ -116,7 +116,9 @@ _SAME_DETAIL = {"sitting": "seated", "lying down": "lying"}  # one position unde
 
 
 def _detail_key(text: str | None) -> str:
-    key = " ".join(re.sub(r"[^\w]", " ", str(text or "").casefold()).split())
+    """An arm, a position or a device under one spelling. Case, spacing and a closing full stop or comma don't matter; any
+    other sign does, since it can be all that tells two devices apart: "Cuff A" and "Cuff A+"."""
+    key = re.sub(r"\s*([^\w\s])\s*", r"\1", " ".join(str(text or "").casefold().split())).rstrip(".,;:")
     return _SAME_DETAIL.get(key, key)
 
 
@@ -162,9 +164,9 @@ class Chart:
         return f"{self.sign.label} · {SETTING_WORDS[self.setting]}"
 
     def readings(self, s: Series) -> str:
-        """How many: one number, or each part's own when a blood pressure lacks a half somewhere."""
-        counts = [len(ps) for ps in s.points]
-        return str(counts[0]) if len(set(counts)) == 1 else ", ".join(f"{n} {label.lower()}" for n, (label, _names) in zip(counts, self.sign.parts))
+        """How many: one number, or each part's own when a systolic or a diastolic value isn't tied to its other half."""
+        counts, tied = [len(ps) for ps in s.points], [Counter(p.reading for p in ps) for ps in s.points]
+        return str(counts[0]) if len(counts) == 1 or (tied[0] == tied[1] and None not in tied[0]) else ", ".join(f"{n} {label.lower()}" for n, (label, _names) in zip(counts, self.sign.parts))
 
     def first(self, s: Series) -> str:
         return min(p.day for ps in s.points for p in ps)[:10]
@@ -173,11 +175,11 @@ class Chart:
         return max(p.day for ps in s.points for p in ps)[:10]
 
     def latest(self, s: Series) -> str:
-        """The newest reading: `128/82 mmHg` when both numbers are of one reading, else each part under its name."""
+        """The newest reading: `128/82 mmHg` when both numbers are of one reading (`_tied`), else each part under its name."""
         newest = [ps[-1] if ps else None for ps in s.points]
         if len(newest) == 2:
             a, b = newest
-            if a and b and len(s.points[0]) == len(s.points[1]) and (a.day, a.doc_id, a.typed) == (b.day, b.doc_id, b.typed):
+            if a and b and a.reading is not None and a.reading == b.reading:
                 return f"{_number(a)}/{_number(b)} {self.sign.unit}"
             return ", ".join(f"{label.lower()} {shown(p, self.sign)}" for (label, _names), p in zip(self.sign.parts, newest) if p)
         p = newest[0]
@@ -185,7 +187,7 @@ class Chart:
 
 
 _ROWS = """
-SELECT m.id, m.doc_id, m.name, m.section, m.site, m.method, m.measured_at, m.comparator, m.value_raw, m.value_num, m.value_text, m.unit_raw,
+SELECT m.id, m.doc_id, m.page, m.line, m.line_end, m.name, m.section, m.site, m.method, m.measured_at, m.comparator, m.value_raw, m.value_num, m.value_text, m.unit_raw,
        m.ref_low, m.ref_high, {new}, d.source_kind, d.doc_type, d.doc_date
 FROM measurements m JOIN documents d USING (doc_id) JOIN profiles p USING (profile_id)
 WHERE p.token = ? AND m.kind = ? ORDER BY m.id
@@ -203,6 +205,43 @@ def _stored(conn: sqlite3.Connection | None, profile: str) -> list[dict]:
     cur = conn.execute(_ROWS.format(new=new), (profile, VITAL))
     names = [c[0] for c in cur.description]
     return [dict(zip(names, r)) for r in cur]
+
+
+def _tied(rows: list[dict]) -> dict[int, object]:
+    """Which systolic and diastolic rows are one reading: a row's place in `rows` -> a token its other half shares.
+
+    Two rows are, when one printed value was split into them (`split_pressure`: next to each other, alike in all but the
+    half), when they are one typed reading, or when a document gives one systolic and one diastolic value at the same full
+    time, as a FHIR export does. Any other two only happen to share a document or a day, and stay apart."""
+    out: dict[int, object] = {}
+    loose: dict[tuple, list[tuple[int, int]]] = {}
+    before = None
+    for n, r in enumerate(rows):
+        if r.get("reading"):
+            out[n] = r["reading"]
+            continue
+        base, _, half = str(r["name"] or "").rpartition(", ")
+        rest = tuple(r[k] for k in ("doc_id", "page", "line", "line_end", "section", "measured_at", "unit_raw", "setting", *DETAILS))
+        if base and half in HALVES:
+            if half == HALVES[1] and before == (r["id"] - 1, base, rest):
+                out[n - 1] = out[n] = f"rows {r['id'] - 1}, {r['id']}"
+            before = (r["id"], base, rest) if half == HALVES[0] else None
+            continue
+        before = None
+        sign, part = _NAMED.get(_words(r["name"])[0], (None, 0))
+        if sign and len(sign.parts) == 2 and len(str(r["measured_at"] or "")) > 10:
+            loose.setdefault(rest, []).append((part, n))
+    for found in loose.values():
+        if sorted(part for part, _n in found) == [0, 1]:
+            for _part, n in found:
+                out[n] = f"rows {rows[found[0][1]]['id']}, {rows[found[1][1]]['id']}"
+    return out
+
+
+def _figures(row: dict) -> str:
+    """The number as the record prints it, or as it was typed: `100.25`, `37.0`."""
+    raw = str(row["value_raw"] or "").strip()
+    return raw if re.fullmatch(r"[0-9]+(?:\.[0-9]+)?", raw) and float(raw) == row["value_num"] else f"{row['value_num']:.15g}"
 
 
 def _place(row: dict) -> tuple[Sign, int, tuple[float, float], str] | str:
@@ -232,7 +271,9 @@ def vital_signs(conn: sqlite3.Connection | None, profile: str, typed: Iterable[d
     printed: dict[tuple[str, tuple], Counter] = {}  # (which detail, its spelling) -> how it is printed
     timed: dict[tuple, tuple[str, Point]] = {}  # a reading with its time -> the document that gave it first, and its point
     left_out = []
-    for r in [*_stored(conn, profile), *typed]:
+    rows = [*_stored(conn, profile), *typed]
+    tied = _tied(rows)
+    for n, r in enumerate(rows):
         placed = _place(r)
         if isinstance(placed, str):
             left_out.append(r | {"why": placed})
@@ -245,6 +286,7 @@ def vital_signs(conn: sqlite3.Connection | None, profile: str, typed: Iterable[d
             at, r["value_num"] * factor + offset, r["comparator"], " ".join(p for p in (r["value_raw"] or f"{r['value_num']:g}", r["unit_raw"]) if p), r["name"], None,
             *(b * factor + offset if b is not None else None for b in (r["ref_low"], r["ref_high"])), r["doc_id"], r["source_kind"],
             unit_key(r["unit_raw"]) or _words(r["name"])[1], typed=by_typing, note="" if r["measured_at"] else "no date of its own: this is the document's date",
+            figures=_figures(r) if (factor, offset) == (1.0, 0.0) else "", reading=tied.get(n),
         )
         if not by_typing and len(str(r["measured_at"] or "")) > 10:
             words = tuple(" ".join(str(r[k] or "").casefold().split()) for k in ("name", "section", "site", "method", "setting", "position"))
@@ -274,7 +316,8 @@ CHART_PATTERN = r"[a-z]{3,14}(?:-[a-z]{3,14}){1,2}"
 
 
 def _number(p: Point) -> str:
-    return f"{p.comparator or ''}{p.value:.4g}"
+    """The value as printed or typed, or rounded to four figures when it was converted (the printed one is beside it, or in the hover text)."""
+    return f"{p.comparator or ''}{p.figures or format(p.value, '.4g')}"
 
 
 def shown(p: Point, sign: Sign) -> str:

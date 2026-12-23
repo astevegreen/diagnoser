@@ -1474,6 +1474,7 @@ def create_app(state: ServeState) -> FastAPI:
             reason = str(exc) if isinstance(exc, UserError) else "the event file couldn't be written; try again"
             model = _trends_model(request, profile, view, sign, form if form.get("action") == "save" else None)
             return _render("trends.html", 422, mode=state.mode, message=None, error=reason, copies=getattr(exc, "copies", 0),
+                           asked=form.get("reading_id") if form.get("action") == "restore" else None,
                            nav=build_nav_context(state, request, cfg, model.get("profile", profile)), **model)
         _auto_rebuild(state, cfg)
         undo = f"&undo={reading_id}" if msg != "reading_restored" else ""
