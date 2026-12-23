@@ -869,3 +869,18 @@ def test_a_medication_change_the_cache_lacks_stops_the_brief_until_rebuild(bfx):
     brief.current(bfx.data_root, bfx.ctx.cache_db, "pb", TODAY)  # the other profile's brief isn't held up
     run_rebuild(bfx.ctx, bfx.cfg)
     assert brief.current(bfx.data_root, bfx.ctx.cache_db, "pa", TODAY)
+
+
+def test_rows_of_one_printed_name_show_their_specimen_when_it_differs(bfx):
+    _verified(bfx, "e000000000000001", lab_results=[
+        _lab("Zindle", 500, 30, 400) | {"specimen": "Urine", "loinc": "2350-7"},
+        _lab("Zindle", 600, 30, 400) | {"specimen": "Serum", "loinc": "2345-7"},
+        _lab("Zindle", 700, 30, 400) | {"loinc": "14749-6"},
+        _lab("Plimsol", 800, 30, 400) | {"specimen": "Serum"},
+    ])
+    run_rebuild(bfx.ctx, bfx.cfg)
+    b = _assemble(bfx)
+    rows = {(r["name"], r["value"]): r["specimen"] for r in b["sections"]["labs"]["rows"] if r["name"] in ("Zindle", "Plimsol")}
+    assert rows == {("Zindle", "500"): "Urine", ("Zindle", "600"): "Serum", ("Zindle", "700"): None, ("Plimsol", "800"): None}
+    page = brief.render_html(b)
+    assert "Zindle (Urine)" in page and "Zindle (Serum)" in page and "Plimsol (" not in page

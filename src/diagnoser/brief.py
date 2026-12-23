@@ -110,7 +110,7 @@ from diagnoser.checks import outside
 from diagnoser.dates import local_day
 from diagnoser.errors import UserError
 from diagnoser.layout import PROFILE
-from diagnoser.normalize import analyte_key
+from diagnoser.normalize import analyte_key, specimen_key
 from diagnoser.paths import atomic_write_bytes, atomic_write_text, tmp_name
 from diagnoser.place import place
 from diagnoser.trends import SET_COLUMNS
@@ -356,7 +356,7 @@ def _range(r: dict) -> str:
 # A result with no collection date takes its document's date, so it sorts where it belongs. The set view adds each
 # result's verdict and the set range it names (`trends.SET_COLUMNS`); the printed view never reads those tables.
 _LABS_SQL = """SELECT r.id, r.loinc, r.analyte_raw, substr(COALESCE(NULLIF(r.collected_at, ''), d.doc_date), 1, 10) AS day,
-                  r.comparator, r.value_raw, r.value_num, r.value_text, r.unit_raw, r.value_std, r.unit_std,
+                  r.specimen, r.comparator, r.value_raw, r.value_num, r.value_text, r.unit_raw, r.value_std, r.unit_std,
                   r.ref_low, r.ref_high, r.ref_low_std, r.ref_high_std, r.ref_text, r.flag, r.doc_id, r.page, r.line, r.line_end,
                   d.authored_by{columns}
            FROM lab_results r JOIN documents d USING (doc_id) JOIN profiles p USING (profile_id){joins}
@@ -400,6 +400,10 @@ def _labs(conn: sqlite3.Connection, profile: str, cites: _Cites, limits: dict[st
         rows = [r | _agents_columns(verdicts[r["id"]]) for r in _rows(conn, _LABS, (profile,))]
     else:
         rows = _rows(conn, _SET_LABS, (profile,))
+    # The specimens each printed name was taken from, "" for none recorded: where they differ, a row says which it is.
+    specimens: dict[str, set[str]] = {}
+    for r in rows:
+        specimens.setdefault(analyte_key(r["analyte_raw"]), set()).add(specimen_key(r["specimen"]))
     series: dict[str, list[dict]] = {}
     for r in rows:
         series.setdefault(r["loinc"] or f"name:{analyte_key(r['analyte_raw'])}", []).append(r)
@@ -411,7 +415,9 @@ def _labs(conn: sqlite3.Connection, profile: str, cites: _Cites, limits: dict[st
         if not (_set_listed(printed, last["set_status"]) if set_view else printed):
             continue
         prior = [" ".join(x for x in (_value(p), p["unit_raw"], f"({p['day']})" if p["day"] else "") if x) for p in rs[-1 - PRIOR_SHOWN:-1]]
+        differs = len(specimens[analyte_key(last["analyte_raw"])]) > 1 and specimen_key(last["specimen"])
         row = {
+            "specimen": " ".join(last["specimen"].split()) if differs else None,
             "name": last["analyte_raw"], "day": last["day"], "value": _value(last), "unit": last["unit_raw"] or "",
             "range": _range(last), "flag": (last["flag"] or "").strip() if flagged else COMPUTED_FLAG,
             "prior": prior, "doc_id": last["doc_id"], "page": last["page"], "line": last["line"], "line_end": last["line_end"],

@@ -4,6 +4,7 @@ All notable changes to Diagnoser are listed here, in the style of [Keep a Change
 
 ## [Unreleased]
 
+- The brief shows the specimen beside a test name when results of that name came from different specimens (blood and urine).
 - A Garmin or wearable import folder whose extract is missing is now reported, like an empty one.
 - An edit made to your laptop's copy of a phone answer (close, rename, remove) is no longer lost once the two computers sync.
 - Medications flags a phone answer that ended up logged against two items.
