@@ -87,6 +87,7 @@ def build_model(state: Any, cfg: MachineConfig | None, active_profile: str, *, i
         "follow_ups_due_soon_count": 0,
         "follow_ups_preview": [],
         "cache_ready": False,
+        "follow_ups_unread": False,
         "review_waiting": 0,
         "review_waiting_profile": 0,
         "review_by_profile": {},
@@ -166,8 +167,9 @@ def build_model(state: Any, cfg: MachineConfig | None, active_profile: str, *, i
                         }
                         for f in fus[:3]
                     ]
-        except (sqlite3.DatabaseError, UserError, OSError):
+        except (sqlite3.DatabaseError, UserError, OSError) as exc:
             model["cache_ready"] = False
+            model["follow_ups_unread"] = not isinstance(exc, sqlite3.DatabaseError)  # an update wouldn't help
             model["follow_ups_open_count"] = 0
             model["follow_ups_overdue_count"] = 0
             model["follow_ups_due_soon_count"] = 0

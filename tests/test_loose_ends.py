@@ -5,13 +5,14 @@ from __future__ import annotations
 import json
 import re
 import shutil
+import sqlite3
 from html import unescape
 from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
 
-from diagnoser import followups, issues, medications, rebuild, review, safety_drafts, safety_rules, spotcheck, trends
+from diagnoser import events, followups, issues, medications, rebuild, regimen, review, safety_drafts, safety_rules, spotcheck, trends
 from diagnoser.fixtures import demo_fixtures
 from diagnoser.serve import loose_ends, upkeep
 from diagnoser.serve.app import ServeState, create_app
@@ -57,7 +58,7 @@ def clean(demo, monkeypatch):
     cfg.agent_settings.confirmed_at = "2026-01-01T00:00:00Z"
     demo.ctx.save(cfg)
     monkeypatch.setattr(upkeep, "reading", reading)
-    monkeypatch.setattr(medications, "page_model", lambda *a, **k: real_meds(*a, **k) | {"stale": False, "skipped": 0})
+    monkeypatch.setattr(medications, "page_model", lambda *a, **k: real_meds(*a, **k) | {"stale": False, "reconcile": []})
     monkeypatch.setattr(trends, "open_follow_ups",
                         lambda *a, **k: [f | {"due": "no_date"} for f in real_follow_ups(*a, **k)])
     return demo
@@ -66,7 +67,7 @@ def clean(demo, monkeypatch):
 def test_nothing_left_says_what_was_checked_and_when(clean):
     text = _block(clean)
     assert text.startswith("No loose ends today")
-    assert re.search(r"Checked \d{4}-\d\d-\d\d \d\d:\d\d: overdue follow-ups, medication list confirmation, Review, ", text)
+    assert re.search(r"Checked \d{4}-\d\d-\d\d \d\d:\d\d: overdue follow-ups, medication list confirmation, medication items to reconcile, Review, ", text)
     assert "This is about tasks, not about health." in text
     assert "Couldn't check" not in text
 
@@ -107,7 +108,7 @@ def test_no_results_read_in_is_said(clean):
 def test_health_tasks_come_before_upkeep(demo):
     text = _block(demo)
     assert text.startswith("Loose ends")
-    order = [text.index(part) for part in ("overdue follow-up", "Medication list is due for confirmation", "Review: ")]
+    order = [text.index(part) for part in ("overdue follow-up", "Medication list is due for confirmation", "Records & setup: ")]
     assert order == sorted(order)
     assert "No loose ends today" not in text
 
@@ -238,9 +239,104 @@ def test_setup_progress_is_below_the_cards_and_a_blocking_item_above_them(demo):
     assert home.index("Agent data settings need confirmation") < home.index('id="loose-ends"')
 
 
-def test_a_blocking_item_keeps_the_block_from_saying_nothing_is_left(clean, monkeypatch):
-    real = loose_ends.build
-    monkeypatch.setattr(loose_ends, "build", lambda state, cfg, profile, statuses, blocked=False: real(state, cfg, profile, statuses, True))
+@pytest.mark.parametrize("why", ["encryption", "agent settings"])
+def test_a_blocking_item_keeps_home_from_saying_nothing_is_left(clean, bitlocker, why):
+    cfg = clean.ctx.load()
+    if why == "encryption":
+        cfg.portable = True
+        clean.ctx.save(cfg)
+        bitlocker(1)
+        assert _block(clean).startswith("No loose ends today")  # the same machine, encrypted
+        bitlocker(2)
+    else:
+        cfg.agent_settings.claude_training_off = cfg.agent_settings.antigravity_telemetry_off = False
+        cfg.agent_settings.confirmed_at = ""
+        clean.ctx.save(cfg)
     text = _block(clean)
     assert text.startswith("Loose ends")
     assert "See what needs your attention above." in text
+
+
+def _save(fx, kind: str, **fields) -> None:
+    events.append(fx.data_root, "pa", "desktop", events.new(kind, **fields))
+    rebuild.run_rebuild(fx.ctx, fx.ctx.load())
+
+
+def test_a_skipped_medication_entry_is_not_clear(clean):
+    _save(clean, regimen.CONFIRMED, date="not a day", items=[])
+    text = _block(clean)
+    assert "Medication list: some saved entries were skipped" in text
+    assert "No loose ends today" not in text
+
+
+@pytest.mark.parametrize("with_rule", [False, True])
+def test_a_skipped_issue_entry_is_not_clear(clean, with_rule):
+    if with_rule:
+        draft = next(d for d in safety_drafts.DRAFTS if d.draft_id == "sr-calf-clot")
+        safety_rules.accept(clean.data_root, "pa", "desktop", safety_drafts.resolve(draft, {}, {}, False))
+    _save(clean, safety_rules.ACCEPTED, rule_id="synthetic")
+    text = _block(clean)
+    assert "Red flags: some saved entries were skipped" in text
+    assert "open red flags" not in text and "No loose ends today" not in text
+
+
+def test_entries_to_reconcile_are_a_health_line(clean, monkeypatch):
+    page_model = medications.page_model
+    monkeypatch.setattr(medications, "page_model", lambda *a, **k: page_model(*a, **k) | {"reconcile": [{}, {}]})
+    block = _build(clean)
+    assert block.health == [{"text": "2 medication items waiting to reconcile", "href": "/medications?profile=pa#reconcile"}]
+
+
+@pytest.mark.parametrize("waiting, words", [(1, "1 page needs you"), (3, "3 pages need you")])
+def test_upkeep_is_one_row_however_many_pages_wait(clean, waiting, words):
+    state = ServeState(ctx=clean.ctx, port=54362, mode="fixtures")
+    cfg = clean.ctx.load()
+    statuses = upkeep.reading(state, cfg)
+    for path in list(statuses)[:waiting]:
+        statuses[path] = upkeep.Status(upkeep.WAITING, "synthetic")
+    block = loose_ends.build(state, cfg, "pa", statuses)
+    assert block.upkeep == [{"text": f"Records & setup: {words}", "href": "/records"}]
+
+
+def _event_file(fx) -> Path:
+    return next((fx.data_root / "events" / "pa").rglob("*.jsonl"))
+
+
+def test_a_write_cut_short_does_not_block_the_clear_state(clean):
+    with _event_file(clean).open("ab") as f:
+        f.write(b'{"id": "ev-cut')
+    rebuild.run_rebuild(clean.ctx, clean.ctx.load())
+    assert _block(clean).startswith("No loose ends today")
+
+
+def test_a_line_that_is_json_but_no_entry_is_named(clean):
+    with _event_file(clean).open("ab") as f:
+        f.write(b"[1, 2]\n")
+    assert "Saved entries: some lines in the event files can't be read" in _block(clean)
+
+
+def test_a_verified_folder_no_profile_owns_does_not_block_the_clear_state(clean):
+    source = next(p for p in (clean.data_root / "verified" / "pa").glob("*.json") if not p.name.startswith("."))
+    record = json.loads(source.read_text(encoding="utf-8")) | {"doc_id": "ffff0000ffff0000"}
+    folder = clean.data_root / "verified" / "pz"
+    folder.mkdir()
+    (folder / "ffff0000ffff0000.json").write_text(json.dumps(record), encoding="utf-8")
+    rebuild.run_rebuild(clean.ctx, clean.ctx.load())
+    assert _block(clean).startswith("No loose ends today")
+
+
+def _follow_up_card(fx) -> str:
+    return unescape(re.search(r'id="dash-followups">.*?</article>', _home(fx), re.S).group(0))
+
+
+@pytest.mark.parametrize("error, says, not_says", [
+    (PermissionError("held"), "The follow-ups couldn't be read.", "Update database"),
+    (sqlite3.DatabaseError("synthetic"), "Update database on Setup", "couldn't be read"),
+])
+def test_the_follow_up_card_says_why_it_is_empty(clean, monkeypatch, error, says, not_says):
+    def fail(*_a, **_k):
+        raise error
+
+    monkeypatch.setattr(followups, "closed_in_files", fail)
+    card = _follow_up_card(clean)
+    assert says in card and not_says not in card

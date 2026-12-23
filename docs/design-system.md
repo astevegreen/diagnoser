@@ -136,8 +136,8 @@ One style each, by class, so templates only choose:
   what blocks something (disk encryption on a portable machine, unconfirmed agent settings); unfinished setup steps
   have their own row below the health cards.
 - **Loose ends**: `section.loose-ends` on Home, above the cards, for the active person (`serve/loose_ends.py`). It
-  speaks about tasks, never about health: health tasks first (`warn` dot), then upkeep from the Records & setup reading
-  (`info` dot). "No loose ends today" shows only when the database is current and every source was read, with what was
+  speaks about tasks, never about health: one row per health task first (`warn` dot), then a single
+  "Records & setup: N pages need you" row (`info` dot) linking to `/records`. "No loose ends today" shows only when the database is current and every source was read, with what was
   checked and when; otherwise the block lists what it couldn't check. A check added to it must fail into that list,
   never into zero.
 - **KPI**: `.kpi-line`, whose first `strong` is the figure in `--text-kpi` and whose text is its context

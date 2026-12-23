@@ -191,6 +191,8 @@
     </header>
     {% if not active_profile %}
     <p class="muted">Add a profile in <code>private/profiles.toml</code> to view follow-ups.</p>
+    {% elif dash.follow_ups_unread %}
+    <p class="muted">The follow-ups couldn't be read.</p>
     {% elif not dash.cache_ready %}
     <p class="muted">Local database cache is not ready yet. Click <a href="/setup#step-import_rebuild">Update database on Setup</a>. (Terminal: <code>uv run diagnoser rebuild</code>.)</p>
     {% elif dash.follow_ups_open_count %}

@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 import re
 import sqlite3
+import tomllib
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
@@ -58,14 +59,20 @@ def _attempt(state, block: Block, what: str, check, reason: str = "it couldn't b
         return None
 
 
-def _bad_event_lines(root: Path) -> bool:
-    """`events.read` also leaves out a line it can't parse, without saying so."""
+def _event_problem(root: Path) -> str:
+    """"" when every entry in the event files was read, else why not: `events.read` leaves out a file it can't open and
+    a line it can't use, without saying so. A write cut short isn't one: `rebuild` accepts it and the pages warn of it."""
     base = root / "events"
-    if not base.exists():
-        return False
-    return any(status != events.OK
-               for rel, path in iter_files(base, onerror=_refuse) if rel.endswith(".jsonl")
-               for _seq, status, _value in events.scan(path.read_bytes()))
+    bad = False
+    try:
+        if base.exists():
+            for rel, path in iter_files(base, onerror=_refuse):
+                if rel.endswith(".jsonl"):
+                    bad |= any(status in (events.NOT_JSON, events.NOT_UTF8) or (status == events.OK and not isinstance(value, dict))
+                               for _seq, status, value in events.scan(path.read_bytes()))
+    except OSError:
+        return "an event file couldn't be opened"
+    return "some lines in the event files can't be read" if bad else ""
 
 
 def _verified(root: Path) -> set[tuple]:
@@ -95,12 +102,14 @@ def _database(state, root: Path, profile: str) -> str:
         held = {tuple(r) for r in conn.execute(
             "SELECT p.token, d.doc_id, d.revision, d.verified_at FROM documents d JOIN profiles p USING (profile_id) "
             "WHERE d.status = 'verified'")}
+        # `rebuild` gives a folder that profiles.toml doesn't list no person, so it is no sign of a database behind
+        listed = tomllib.loads((root / "private" / "profiles.toml").read_text(encoding="utf-8")).get("profiles", {})
     finally:
         conn.close()
     current = setup_page._cache_current(state.ctx.cache_db, root)
     if current == "unchecked":
         return "the database couldn't be checked"
-    if current == "behind" or held != _verified(root):
+    if current == "behind" or {r for r in held if r[0] in listed} != {r for r in _verified(root) if r[0] in listed}:
         return "the database is behind your files"
     return ""
 
@@ -127,14 +136,10 @@ def build(state, cfg, profile: str, statuses: dict[str, upkeep.Status], blocked:
         block.unchecked.append("Everything: the records folder isn't open")
         return block
 
-    events_ok = False
-    if upkeep._unreadable_events(root):
-        block.unchecked.append("Saved entries: an event file couldn't be opened")
-    else:
-        bad = _attempt(state, block, "Saved entries", lambda: _bad_event_lines(root), "an event file couldn't be opened")
-        if bad:
-            block.unchecked.append("Saved entries: some lines in the event files can't be read")
-        events_ok = bad is False
+    problem = _attempt(state, block, "Saved entries", lambda: _event_problem(root))
+    if problem:
+        block.unchecked.append(f"Saved entries: {problem}")
+    events_ok = problem == ""
 
     why = _attempt(state, block, "Database", lambda: _database(state, root, profile), "it couldn't be checked")
     if why:
@@ -146,12 +151,13 @@ def build(state, cfg, profile: str, statuses: dict[str, upkeep.Status], blocked:
     else:
         _health(state, block, root, profile, events_ok)
 
+    if waiting := upkeep.summary(statuses)["waiting"]:  # one row: the list itself says what each needs
+        pages = "1 page needs you" if waiting == 1 else f"{waiting} pages need you"
+        block.upkeep.append({"text": f"{upkeep.LABEL}: {pages}", "href": upkeep.PATH})
     for group in upkeep.groups(statuses, profile):
         for row in group["rows"]:
             status = row["status"]
-            if status.level == upkeep.WAITING:
-                block.upkeep.append({"text": f"{row['label']}: {status.text}", "href": row["href"]})
-            elif status.level == upkeep.UNKNOWN:
+            if status.level == upkeep.UNKNOWN:
                 reason = status.text.removeprefix("Couldn't check").lstrip(":; ")
                 block.unchecked.append(f"{row['label']}: {reason}")
             elif status.level == upkeep.CLEAR:
@@ -168,11 +174,12 @@ def _health(state, block: Block, root: Path, profile: str, events_ok: bool) -> N
         if flags:
             block.health.append({"text": f"{flags} open red flag{'' if flags == 1 else 's'} waiting to be acknowledged",
                                  "href": f"/issues?profile={profile}"})
-        if not issues.safety_model(book, profile)["in_force"]:
+        in_force = issues.safety_model(book, profile)["in_force"]
+        if not in_force:
             block.notes.append("No red-flag rules are in force for this person, so red flags aren't checked.")
-        elif book.skipped:
+        if book.skipped:  # it may have been an acceptance or a check-in
             block.unchecked.append("Red flags: some saved entries were skipped")
-        elif events_ok:
+        elif in_force and events_ok:
             block.checked.append("open red flags")
 
     if state.ctx.cache_db.exists():
@@ -190,7 +197,8 @@ def _health(state, block: Block, root: Path, profile: str, events_ok: bool) -> N
     if not block.database:
         block.unchecked.append("Follow-ups: they need a current database")
 
-    med = _attempt(state, block, "Medication list", lambda: medications.page_model(root, profile, cache_db=None))
+    cache = state.ctx.cache_db if block.database else None  # the entries to reconcile come from the database
+    med = _attempt(state, block, "Medication list", lambda: medications.page_model(root, profile, cache_db=cache))
     if med is not None:
         if med["stale"]:
             block.health.append({"text": "Medication list is due for confirmation",
@@ -199,3 +207,8 @@ def _health(state, block: Block, root: Path, profile: str, events_ok: bool) -> N
             block.unchecked.append("Medication list: some saved entries were skipped")
         elif events_ok:
             block.checked.append("medication list confirmation")
+            if block.database and not med["reconcile"]:
+                block.checked.append("medication items to reconcile")
+        if n := len(med["reconcile"]):
+            block.health.append({"text": f"{n} medication item{'' if n == 1 else 's'} waiting to reconcile",
+                                 "href": f"/medications?profile={profile}#reconcile"})
