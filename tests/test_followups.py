@@ -177,3 +177,24 @@ def test_an_unwritable_event_file_shows_a_fixed_reason(tfx, monkeypatch):
 def test_pet_modality_matches_uppercase_only():
     assert followups._names_modality("Repeat PET scan", followups._words("Repeat PET scan"), "PET")
     assert not followups._names_modality("Avoid pet dander", followups._words("Avoid pet dander"), "PET")
+
+
+def test_the_set_view_is_kept_across_closing_a_follow_up_and_switching_profile(tfx):
+    client = _client(tfx)
+    page = client.get("/trends?profile=pa&view=set").text
+    assert 'action="/trends/pa/follow-up?view=set"' in page
+    assert 'name="next" value="/trends?profile=pa&amp;view=set"' in page
+    r = client.post("/profile/switch", data={"profile": "pb", "next": "/trends?profile=pa&view=set"}, headers=POST)
+    assert r.headers["location"] == "/trends?profile=pb&view=set"
+
+    form = {"doc_id": LIPID, "row": "0", "row_key": _rk(tfx, LIPID), "status": "closed"}
+    r = client.post("/trends/pa/follow-up?view=set", data=form | {"reason": "call 212-555-0177"}, headers=POST)
+    assert r.status_code == 422 and 'action="/trends/pa/follow-up?view=set"' in r.text
+    r = client.post("/trends/pa/follow-up?view=set", data=form, headers=POST)
+    assert r.headers["location"] == "/trends?profile=pa&msg=fu_closed&view=set#follow-ups"
+
+    # The printed view carries nothing.
+    page = client.get("/trends?profile=pa").text
+    assert "view=set" not in page.split('name="next"', 1)[1].split(">", 1)[0]
+    r = client.post("/profile/switch", data={"profile": "pb", "next": "/trends?profile=pa&view=bad"}, headers=POST)
+    assert r.headers["location"] == "/trends?profile=pb"

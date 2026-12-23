@@ -6,13 +6,14 @@ import json
 import re
 import shutil
 import sqlite3
+from datetime import date, timedelta
 from html import unescape
 from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
 
-from diagnoser import events, followups, issues, medications, rebuild, reconcile, regimen, review, safety_drafts, safety_rules, spotcheck, trends
+from diagnoser import backup, events, followups, issues, medications, rebuild, reconcile, regimen, review, safety_drafts, safety_rules, spotcheck, trends
 from diagnoser.fixtures import demo_fixtures
 from diagnoser.serve import loose_ends, upkeep
 from diagnoser.serve.app import ServeState, create_app
@@ -57,6 +58,7 @@ def clean(demo, monkeypatch):
     cfg.agent_settings.claude_training_off = cfg.agent_settings.antigravity_telemetry_off = True
     cfg.agent_settings.confirmed_at = "2026-01-01T00:00:00Z"
     demo.ctx.save(cfg)
+    backup.record_backup_status(demo.ctx, cfg, 1, 1)
     monkeypatch.setattr(upkeep, "reading", reading)
     monkeypatch.setattr(medications, "page_model", lambda *a, **k: real_meds(*a, **k) | {"stale": False, "reconcile": []})
     monkeypatch.setattr(trends, "open_follow_ups",
@@ -356,3 +358,20 @@ def test_the_follow_up_card_says_why_it_is_empty(clean, monkeypatch, error, says
     monkeypatch.setattr(followups, "closed_in_files", fail)
     card = _follow_up_card(clean)
     assert says in card and not_says not in card
+
+
+@pytest.mark.parametrize("days_old, line", [(None, "No backup is recorded yet"), (31, "Backup is overdue: the last one was 31 days ago"), (30, None)])
+def test_a_missing_or_overdue_backup_is_a_loose_end(clean, days_old, line):
+    path = clean.ctx.local / backup.STATUS_FILE
+    if days_old is None:
+        path.unlink()
+    else:
+        day = date.today() - timedelta(days=days_old)
+        path.write_text(json.dumps({"last_backup_date": day.isoformat(), "files": 1, "size_bytes": 1}), encoding="utf-8")
+    block = _build(clean)
+    text = _block(clean)
+    if line is None:
+        assert block.clear and "backup" in block.checked and text.startswith("No loose ends today")
+    else:
+        assert block.upkeep == [{"text": line, "href": "/setup#backup"}] and "backup" not in block.checked
+        assert "No loose ends today" not in text and line in text

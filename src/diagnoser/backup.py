@@ -60,7 +60,7 @@ from diagnoser.serve.tasks import TaskCancelled
 
 STATUS_FILE = "backup_status.json"  # per machine, in the machine-local folder: the fallback
 SHARED_FILE = "backup_state.json"  # in the data root's private/, shared through Drive (layout.PRIVATE_FILES)
-STALE_DAYS = 30  # a last backup older than this warns (the page's Backup card and `doctor`)
+STALE_DAYS = 30  # a last backup older than this warns (the page's Backup card, Home's loose ends and `doctor`)
 
 
 def record_backup_status(

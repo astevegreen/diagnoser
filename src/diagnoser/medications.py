@@ -490,7 +490,7 @@ def page_model(root: Path, profile: str, today: str | None = None, cache_db: Pat
             planned.append({"item": items[item_id], "next": piece and piece["start_date"], "dose": _dose_text(piece or log.open.get(item_id) or {}),
                             "plan": plan, "waits": log.waits(item_id, today)})
         else:
-            ended[item_id] = {"last": plan[-1]["last"], "plan": plan}
+            ended[item_id] = {"last": plan[-1]["last"], "end": regimen.next_day(plan[-1]["last"]), "plan": plan}
     history = []
     pieces = log.effective()
     newest_first = sorted(pieces, key=lambda p: regimen.bounds(p["start_date"], p["start_precision"])[0], reverse=True)

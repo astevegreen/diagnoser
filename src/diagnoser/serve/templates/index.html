@@ -260,11 +260,11 @@
     </footer>
   </article>
 
-  <article class="dash-card{% if not dash.last_backup or (dash.days_ago is not none and dash.days_ago > 30) %} status-warn{% endif %}" id="dash-backup">
+  <article class="dash-card{% if backup_due(dash.last_backup, dash.days_ago) %} status-warn{% endif %}" id="dash-backup">
     <header class="dash-card-head">
       <h2>Backup status</h2>
       {% if dash.last_backup %}
-      <span class="badge {{ 'warn' if dash.days_ago is not none and dash.days_ago > 30 else 'ok' }}">
+      <span class="badge {{ 'warn' if backup_due(dash.last_backup, dash.days_ago) else 'ok' }}">
         {% if dash.days_ago == 0 %}Today{% elif dash.days_ago == 1 %}1 day ago{% elif dash.days_ago is not none %}{{ dash.days_ago }} days ago{% else %}Recorded{% endif %}
       </span>
       {% elif dash.backup_unconfirmed and not dash.backup_key_set %}

@@ -199,7 +199,14 @@
             {% endif %}
           </div>
           {% endfor %}
+          {% if person.emptying %}
+          <p class="banner fail">Saving this would empty:
+            {% for _, label, n in person.emptying %}{{ label }} ({{ n }} saved {{ "entry" if n == 1 else "entries" }}){% if not loop.last %}, {% endif %}{% endfor %}.
+            The boxes above hold what you typed.</p>
+          <button type="submit" name="confirm_empty" value="{{ person.emptying | map(attribute=0) | join(' ') }}">Save and empty for {{ person.display_name }}</button>
+          {% else %}
           <button type="submit">Save privacy list for {{ person.display_name }}</button>
+          {% endif %}
         </fieldset>
       </form>
       {% endfor %}

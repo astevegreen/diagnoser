@@ -70,6 +70,7 @@ from diagnoser.layout import DOC_ID, PROFILE, check_layout
 from diagnoser.place import place
 from diagnoser.serve import tour as _tour
 from diagnoser.serve import upkeep
+from diagnoser.serve.dashboard import backup_due
 
 COOKIE = "diagnoser_session"
 PROFILE_COOKIE = "diagnoser_profile"
@@ -110,6 +111,7 @@ _env.filters["is_iso_day"] = is_iso_day
 _env.filters["doc_label"] = docname.label  # a document by its type and date, never its id alone (docname.py)
 _env.filters["local_day"] = local_day  # a ruling's UTC stamp, shown as the day it was here (as the brief and record-differential)
 _env.filters["highlight_redacted"] = markdown_view.highlight_redacted_text
+_env.globals["backup_due"] = backup_due
 _env.globals["tour"] = _tour.anchor  # a step's marker in a template (serve/tour.py)
 _env.globals["tour_panel"] = _tour.current_panel
 _env.filters["tour_rich"] = _tour.rich
@@ -449,8 +451,13 @@ def _safe_switch_target(raw_next: str, profile: str) -> str:
     if path.startswith("/briefs/"):
         return f"/briefs?profile={profile}"
     if path in PROFILE_SCOPED_PATHS:
-        return f"{path}?profile={profile}"
+        return f"{path}?profile={profile}{_kept_view(path, parse_qs(parsed.query).get('view', [''])[0])}"
     return path
+
+
+def _kept_view(path: str, view: str) -> str:
+    """The query part that keeps Trends in the set view across a switch of profile."""
+    return "&view=set" if path == "/trends" and view == "set" else ""
 
 
 def _pages_without_data(cache_db: Path, profile: str) -> set[str]:
@@ -511,7 +518,8 @@ def build_nav_context(
     req_path = request.url.path if request is not None else "/"
     nav_path = _canonical_get_path(req_path)
     if nav_path in PROFILE_SCOPED_PATHS and active_obj is not None:
-        current_path = f"{nav_path}?profile={active_obj['token']}"
+        asked_view = request.query_params.get("view", "") if request is not None else ""
+        current_path = f"{nav_path}?profile={active_obj['token']}{_kept_view(nav_path, asked_view)}"
     else:
         current_path = nav_path
 
@@ -1428,6 +1436,7 @@ def create_app(state: ServeState) -> FastAPI:
                 conn.close()
             return RedirectResponse("/trends", status_code=303)
         form = {k: v for k, v in (await request.form()).multi_items() if isinstance(v, str)}
+        view = trends.check_view(request.query_params.get("view"))
         try:
             if profile not in trends.profiles(conn):
                 return RedirectResponse("/trends", status_code=303)
@@ -1436,7 +1445,7 @@ def create_app(state: ServeState) -> FastAPI:
             # An OSError's text can hold a path, so it gets a fixed message.
             reason = str(exc) if isinstance(exc, UserError) else "the event file couldn't be written; try again"
             conn.close()
-            model = _trends_model(request, profile)
+            model = _trends_model(request, profile, view)
             return _render(
                 "trends.html",
                 422,
@@ -1448,7 +1457,7 @@ def create_app(state: ServeState) -> FastAPI:
             )
         finally:
             conn.close()
-        return RedirectResponse(f"/trends?profile={profile}&msg=fu_closed#follow-ups", status_code=303)
+        return RedirectResponse(f"/trends?profile={profile}&msg=fu_closed{_kept_view('/trends', view)}#follow-ups", status_code=303)
 
     @app.get("/trends/{profile}/{loinc}.html")
     async def trend_chart(request: Request, profile: str, loinc: str, view: str = ""):

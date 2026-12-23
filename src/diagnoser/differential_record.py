@@ -456,6 +456,7 @@ def record(cache_db: Path, root: Path, issue_id: str, output: dict, profile: str
     try:
         pid, token = evidence.find_issue(conn, issue_id, profile)
         evidence.check_current(conn, root, pid, token)
+        evidence.check_verdicts(conn, root, token)
         evidence.check_gates(root, token, issue_id, now.astimezone(dates.LOCAL_ZONE).date().isoformat())
         run = make_run(conn, root, pid, token, issue_id, output, now)
     finally:

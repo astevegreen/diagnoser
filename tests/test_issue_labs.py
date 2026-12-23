@@ -6,7 +6,7 @@ import sqlite3
 from html import unescape
 
 import pytest
-from dx_scenario import ISSUE, TODAY, put, rebuild, scenario, stamp
+from dx_scenario import ISSUE, TODAY, judge_rows, put, rebuild, scenario, stamp
 from test_issues import _client, _post
 
 from diagnoser import cli, evidence, events, issues
@@ -38,6 +38,7 @@ def _lab_rows(fx, name, n, loinc=None):
     for k in range(n):
         conn.execute("INSERT INTO lab_results (doc_id, page, collected_at, analyte_raw, loinc, value_raw) VALUES (?, 1, ?, ?, ?, ?)",
                      (doc, f"2026-01-{k + 1:02d}", name, loinc, f"v{k}"))
+    judge_rows(conn, fx)
     conn.commit()
     conn.close()
 

@@ -305,7 +305,7 @@ def _cache_ready(cache_db: Path) -> bool:
 
 
 def _cache_current(cache_db: Path, root: Path) -> str:
-    """"current", "behind" (it doesn't match the event files, by the check the Issues and brief pages use: `evidence.check_current`)
+    """"current", "behind" (it doesn't match the event files, or a birth date or sex changed since: the checks `context` makes)
     or "unchecked" (the check itself failed; nothing is logged, since a message may hold a path)."""
     conn = trends.open_cache(cache_db)
     if conn is None:
@@ -313,6 +313,7 @@ def _cache_current(cache_db: Path, root: Path) -> str:
     try:
         for profile_id, token in conn.execute("SELECT profile_id, token FROM profiles ORDER BY profile_id").fetchall():
             evidence.check_current(conn, root, profile_id, token)
+            evidence.check_verdicts(conn, root, token)
         return "current"
     except UserError:
         return "behind"
@@ -988,12 +989,34 @@ def keep_typed(forms: list[dict[str, Any]], profile: str, form: dict[str, str]) 
             }
 
 
-def save_identities(root: Path, profile: str, form: dict[str, str]) -> None:
+class EmptiesFields(UserError):
+    """A save that would leave a field with saved entries empty, and wasn't confirmed. `counts`: field to how many."""
+
+    def __init__(self, counts: dict[str, int]):
+        super().__init__("Nothing was saved yet: this save would leave a box with saved entries empty.")
+        self.counts = counts
+
+
+def ask_to_empty(forms: list[dict[str, Any]], profile: str, form: dict[str, str], counts: dict[str, int]) -> None:
+    """Re-show that profile's form holding what was typed, with the control that confirms emptying those fields.
+
+    The form keeps the hash it was sent with, so confirming is refused if the list has changed since."""
+    for person in forms:
+        if person["token"] == profile:
+            person["entries"] = {f: form.get(f, "") for f in scrub.FIELDS}
+            person["list_hash"] = form["list_hash"]
+            labels = {key: label for key, label, _ in IDENTITY_FIELD_META}
+            person["emptying"] = [(f, labels[f], n) for f, n in counts.items()]
+
+
+def save_identities(root: Path, profile: str, form: dict[str, str]) -> int:
     """Update one profile's 5 scrub.FIELDS in private/identities.json atomically.
 
     The form must carry `list_hash` (the hash of this profile's list as the form was rendered). A save with
     no hash, or one that no longer matches the file's list, is refused with nothing written: a name added
-    since would be dropped."""
+    since would be dropped. A save that would empty a field with saved entries raises `EmptiesFields`, with nothing
+    written, unless `confirm_empty` (space-separated field names) names that field. Returns how many saved entries
+    the save removed."""
     if not _PROFILE_RE.fullmatch(profile or ""):
         raise UserError("Invalid profile token.")
 
@@ -1012,8 +1035,16 @@ def save_identities(root: Path, profile: str, form: dict[str, str]) -> None:
             "what you typed under them: copy your change across and save again."
         )
     updated: dict[str, Any] = {k: v for k, v in existing.items() if k not in scrub.FIELDS}
+    removed, emptied = 0, {}
+    confirmed = form.get("confirm_empty", "").split()
     for f in scrub.FIELDS:
         updated[f] = _clean_lines(form.get(f, ""))
+        saved = _clean_lines("\n".join(existing.get(f, [])))
+        removed += len(set(saved) - set(updated[f]))
+        if saved and not updated[f]:
+            emptied[f] = len(saved)
+    if set(emptied) - set(confirmed):  # asked again about every emptied field, so one confirmation covers them all
+        raise EmptiesFields(emptied)
 
     profiles_map[profile] = updated
     new_data = dict(data)
@@ -1030,6 +1061,7 @@ def save_identities(root: Path, profile: str, form: dict[str, str]) -> None:
 
     # Re-validate after save
     scrub.load_identities(path)
+    return removed
 
 
 def save_profile(root: Path, profile: str, form: dict[str, str]) -> bool:

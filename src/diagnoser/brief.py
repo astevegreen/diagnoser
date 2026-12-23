@@ -404,9 +404,22 @@ def _labs(conn: sqlite3.Connection, profile: str, cites: _Cites, limits: dict[st
     specimens: dict[str, set[str]] = {}
     for r in rows:
         specimens.setdefault(analyte_key(r["analyte_raw"]), set()).add(specimen_key(r["specimen"]))
+    uncoded: dict[str, set[str]] = {}
+    for r in rows:
+        if not r["loinc"]:
+            uncoded.setdefault(analyte_key(r["analyte_raw"]), set()).add(specimen_key(r["specimen"]))
     series: dict[str, list[dict]] = {}
     for r in rows:
-        series.setdefault(r["loinc"] or f"name:{analyte_key(r['analyte_raw'])}", []).append(r)
+        if r["loinc"]:
+            key = r["loinc"]
+        else:
+            # Results with no code are one test by name, unless the specimens say they may not be: two of them
+            # recorded, or one that isn't blood beside results that name none.
+            name = analyte_key(r["analyte_raw"])
+            key = f"name:{name}"
+            if len(uncoded[name]) > 1 and uncoded[name] - {""} not in ({"blood"}, {"serum or plasma"}):
+                key += f"|{specimen_key(r['specimen'])}"
+        series.setdefault(key, []).append(r)
     listed = []
     for rs in series.values():
         last = rs[-1]
@@ -523,7 +536,9 @@ def _medications(conn: sqlite3.Connection, profile: str, limits: dict[str, int],
     today = today or date.today().isoformat()
     current = [p for p in regimen._periods(conn, profile) if regimen.current(p, today)]
     current.sort(key=lambda p: (p["name_entered"] or "").casefold())
-    rows = [{"name": p["name_entered"], "kind": p["kind"], "dose": _dose_text(p), "since": p["start_date"] or "date unknown"} for p in current]
+    # `until`: a planned course's last day in the range it is in today; None without a plan, or when a logged stop ends it first.
+    rows = [{"name": p["name_entered"], "kind": p["kind"], "dose": _dose_text(p), "since": p["start_date"] or "date unknown",
+             "until": regimen.planned_last_day(p)} for p in current]
     out = _section(rows, limits["medications"])
     n = open_reconciliation or 0
     if open_reconciliation is None and _has_table(conn, "reconciliation_items"):

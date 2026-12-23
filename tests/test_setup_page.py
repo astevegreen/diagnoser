@@ -230,6 +230,17 @@ def test_checklist_progression_from_incomplete_to_complete(fx, fake_keyring):
     rebuild.run_rebuild(fx.ctx, cfg)
     assert by_id(setup_page.build_checklist(state, cfg))["import_rebuild"].done
 
+    # So does a birth date or sex changed after the rebuild
+    from dx_scenario import change_person
+
+    toml = root / "private" / "profiles.toml"
+    before = toml.read_text(encoding="utf-8")
+    change_person(fx, "birth_year", "1950")
+    stale = by_id(setup_page.build_checklist(state, cfg))["import_rebuild"]
+    assert not stale.done and "behind" in stale.status_text
+    toml.write_text(before, encoding="utf-8")
+    assert by_id(setup_page.build_checklist(state, cfg))["import_rebuild"].done
+
     # A check that itself fails stays "to do", with its own wording
     def boom(*a, **k):
         raise RuntimeError("synthetic")
@@ -312,8 +323,9 @@ def test_stale_setup_tab_cannot_drop_a_name_masked_from_review(fx, fake_keyring)
     assert r.status_code == 422
     assert id_path.read_bytes() == before
 
-    # A reloaded form saves.
-    r = client.post("/setup/identities", data={"profile": "pa", "names": f"Synth One\n{term}", "list_hash": _list_hash(client, "pa")}, headers=POST)
+    # A reloaded form saves, sent whole as the browser sends it.
+    form = _identity_areas(client.get("/setup").text, "pa") | {"names": f"Synth One\n{term}"}
+    r = client.post("/setup/identities", data=form | {"profile": "pa", "list_hash": _list_hash(client, "pa")}, headers=POST)
     assert r.status_code == 303
 
 
@@ -568,3 +580,55 @@ def test_refused_privacy_list_save_keeps_the_typed_text_beside_the_saved_list(fx
     assert 'id="typed-pb-names"' not in r.text  # only the form that was sent
     assert 'id="typed-pa-emails"' not in r.text  # a field sent empty with nothing saved has nothing to show
     assert "Synth Typed Name" not in client.get("/setup").text  # kept in that answer only
+
+
+def test_privacy_list_save_says_how_many_entries_it_removed(fx, fake_keyring):
+    _, client = _make_client(fx, mode="real")
+    id_path = fx.data_root / "private" / "identities.json"
+    saved = scrub.load_identities(id_path)["profiles"]["pa"]
+    form = {f: "\n".join(saved.get(f, [])) for f in scrub.FIELDS} | {"profile": "pa", "names": "Synth Replacement",
+                                                                    "list_hash": _list_hash(client, "pa")}
+    r = client.post("/setup/identities", data=form, headers=POST)
+    assert r.status_code == 303
+    assert r.headers["location"] == "/setup?msg=identities_saved#identities"
+    page = client.get(r.headers["location"]).text
+    assert f"{len(saved['names'])} entries removed." in page
+
+    # A save that removes nothing says only that it saved.
+    r = client.post("/setup/identities", data=form | {"list_hash": _list_hash(client, "pa")}, headers=POST)
+    page = client.get(r.headers["location"]).text
+    assert "Privacy list saved." in page and "removed." not in page
+
+
+def test_privacy_list_save_asks_before_emptying_a_saved_field(fx, fake_keyring):
+    _, client = _make_client(fx, mode="real")
+    id_path = fx.data_root / "private" / "identities.json"
+    before = id_path.read_bytes()
+    saved = scrub.load_identities(id_path)["profiles"]["pa"]
+    stale = _list_hash(client, "pa")
+    form = {f: "\n".join(saved.get(f, [])) for f in scrub.FIELDS} | {"profile": "pa", "names": "Synth Typed", "emails": "",
+                                                                    "list_hash": stale}
+
+    r = client.post("/setup/identities", data=form, headers=POST)
+    assert r.status_code == 422 and id_path.read_bytes() == before
+    areas = _identity_areas(r.text, "pa")
+    assert areas["names"] == "Synth Typed" and areas["emails"] == ""
+    assert f'name="list_hash" value="{stale}"' in r.text
+    assert 'name="confirm_empty" value="emails"' in r.text
+    label = {key: text for key, text, _ in setup_page.IDENTITY_FIELD_META}["emails"]
+    assert f"{label} (1 saved entry)" in r.text
+
+    # A confirmation that doesn't cover every emptied field asks again.
+    r = client.post("/setup/identities", data=form | {"phones": "", "confirm_empty": "emails"}, headers=POST)
+    assert r.status_code == 422 and id_path.read_bytes() == before
+    asked = re.search(r'name="confirm_empty" value="([^"]*)"', r.text)[1]
+    assert set(asked.split()) == {"phones", "emails"}
+
+    r = client.post("/setup/identities", data=form | {"confirm_empty": "emails"}, headers=POST)
+    assert r.status_code == 303
+    after = scrub.load_identities(id_path)["profiles"]["pa"]
+    assert after["emails"] == [] and after["names"] == ["Synth Typed"]
+
+    # The list changed since: a confirmation is refused like any stale save.
+    r = client.post("/setup/identities", data=form | {"confirm_empty": "emails"}, headers=POST)
+    assert r.status_code == 422 and "changed since you opened this page" in r.text
