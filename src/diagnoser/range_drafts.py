@@ -161,6 +161,8 @@ _MDRD = ("This code is eGFR by the older MDRD equation. NKF's 90 or more isn't d
          "equations apart, and labs often print an MDRD result above 60 as \"> 60\", which can't be judged against 90. So "
          "the lab's printed range stands (the owner's choice, 21 Dec 2026).")
 _SEMEN = "No range is drafted for the semen analysis tests, so the lab's printed range stands (each lab establishes or verifies its own, CLSI EP28)."
+_NOT_DRAFTED = ("No range is drafted for this test yet, so the lab's printed range stands (each lab establishes or verifies its own, CLSI EP28). "
+                "Any guideline cutoff would be the owner's to choose.")
 _LIVER = "ACG (2017): the upper limits for AST and ALT vary between labs."
 
 
@@ -280,6 +282,14 @@ DRAFTS: tuple[Draft, ...] = (
     # Semen analysis: no numbers.
     *(_lab(code, _SEMEN) for code in ("3160-9", "9780-8", "107184-4", "6800-7", "14194-5", "10620-3", "10611-2", "10622-9", "10613-8", "2752-4",
                                       "10580-9", "10579-1", "10585-8", "104620-0", "107482-2")),
+    # Hormones, heart risk, urine, clotting, stool and other tests (23 Dec 2026): no numbers.
+    *(_lab(code, _NOT_DRAFTED) for code in (
+        "2986-8", "2991-8", "2990-0", "13967-5", "2243-4", "2839-9", "15067-2", "10501-5", "2842-3", "38476-8", "2143-6", "2191-5",
+        "1668-3", "2731-8", "1884-6", "1869-7", "10835-7", "43583-4", "13965-9", "33863-2", "3097-3", "9318-7", "14959-1", "1754-1",
+        "14957-5", "2161-8", "2888-6", "2890-2", "2889-4", "2965-2", "5811-5", "2756-5", "5803-2", "2857-1", "10886-0", "12841-3",
+        "2324-2", "2157-6", "2532-0", "3040-3", "1798-8", "1968-7", "5902-2", "6301-6", "14979-9", "3173-2", "3255-7", "48065-7",
+        "48066-5", "38445-3", "25907-7",
+    )),
 )
 
 NAMES: dict[str, str] = {  # a plain name per code for the page, where the records print none; not part of a draft
@@ -307,6 +317,20 @@ NAMES: dict[str, str] = {  # a plain name per code for the page, where the recor
     "10622-9": "Sperm morphology, normal forms", "10613-8": "Sperm vitality", "2752-4": "Semen pH", "10580-9": "Semen liquefaction time",
     "10579-1": "Semen white blood cells", "10585-8": "Semen round cells", "104620-0": "Sperm DNA fragmentation index",
     "107482-2": "Motile sperm count, total",
+    "2986-8": "Testosterone, total", "2991-8": "Testosterone, free", "2990-0": "Testosterone, bioavailable",
+    "13967-5": "Sex hormone binding globulin (SHBG)", "2243-4": "Estradiol", "2839-9": "Progesterone", "15067-2": "FSH", "10501-5": "LH",
+    "2842-3": "Prolactin", "38476-8": "Anti-Mullerian hormone (AMH)", "2143-6": "Cortisol", "2191-5": "DHEA sulfate",
+    "1668-3": "17-hydroxyprogesterone", "2731-8": "Parathyroid hormone (PTH), intact", "1884-6": "Apolipoprotein B",
+    "1869-7": "Apolipoprotein A-I", "10835-7": "Lipoprotein(a), mass", "43583-4": "Lipoprotein(a), molar", "13965-9": "Homocysteine",
+    "33863-2": "Cystatin C", "3097-3": "BUN/creatinine ratio", "9318-7": "Urine albumin/creatinine ratio",
+    "14959-1": "Urine microalbumin/creatinine ratio", "1754-1": "Urine albumin", "14957-5": "Urine microalbumin",
+    "2161-8": "Urine creatinine", "2888-6": "Urine protein", "2890-2": "Urine protein/creatinine ratio",
+    "2889-4": "Urine protein, 24 hours", "2965-2": "Urine specific gravity", "5811-5": "Urine specific gravity (test strip)",
+    "2756-5": "Urine pH", "5803-2": "Urine pH (test strip)", "2857-1": "PSA, total", "10886-0": "PSA, free", "12841-3": "PSA, free %",
+    "2324-2": "GGT", "2157-6": "Creatine kinase", "2532-0": "Lactate dehydrogenase", "3040-3": "Lipase", "1798-8": "Amylase",
+    "1968-7": "Bilirubin, direct", "5902-2": "Prothrombin time", "6301-6": "INR", "14979-9": "aPTT", "3173-2": "aPTT (blood)",
+    "3255-7": "Fibrinogen", "48065-7": "D-dimer (FEU)", "48066-5": "D-dimer (DDU)", "38445-3": "Stool calprotectin",
+    "25907-7": "Stool pancreatic elastase",
 }
 
 CHANGEABLE = ("low", "high", "low_inclusive", "high_inclusive")  # what the owner may change as a draft is accepted

@@ -248,6 +248,66 @@ KNOWN = [
     ("10585-8", 400, "/ul", 0.4),
     ("104620-0", 12, "%", 12),
     ("107482-2", 60, "x10^6", 60),
+    # hormones
+    ("2986-8", 17.335, "nmol/l", 500.0),  # x 0.03467
+    ("2986-8", 5.0, "ng/ml", 500.0),
+    ("2991-8", 346.7, "pmol/l", 100.0),  # x 3.467
+    ("2991-8", 10.0, "ng/dl", 100.0),
+    ("2990-0", 6.934, "nmol/l", 200.0),
+    ("13967-5", 40, "nmol/l", 40),
+    ("2243-4", 367.1, "pmol/l", 100.0),  # x 3.671
+    ("2839-9", 31.80, "nmol/l", 10.0),  # x 3.180
+    ("15067-2", 6.2, "iu/l", 6.2),
+    ("10501-5", 5.1, "miu/ml", 5.1),
+    ("2842-3", 12, "ug/l", 12),
+    ("38476-8", 2.5, "ng/ml", 2.5),
+    ("2143-6", 275.9, "nmol/l", 10.0),  # x 27.59
+    ("2191-5", 5.428, "umol/l", 200.0),  # x 0.02714
+    ("1668-3", 3.026, "nmol/l", 100.0),  # x 0.03026
+    ("2731-8", 4.244, "pmol/l", 40.0),  # x 0.1061
+    # heart risk
+    ("1884-6", 0.9, "g/l", 90),
+    ("1869-7", 1.4, "g/l", 140),
+    ("10835-7", 300, "mg/l", 30),
+    ("43583-4", 75, "nmol/l", 75),
+    ("13965-9", 9.5, "umol/l", 9.5),
+    # kidney and urine
+    ("33863-2", 0.09, "mg/dl", 0.9),
+    ("3097-3", 15, "", 15),
+    ("9318-7", 3.39, "mg/mmol", 30.0),  # x 0.113
+    ("9318-7", 0.03, "mg/mg", 30.0),
+    ("14959-1", 30, "ug/mgcreat", 30),
+    ("1754-1", 1.2, "mg/dl", 12),
+    ("14957-5", 12, "ug/ml", 12),
+    ("2161-8", 8.84, "mmol/l", 100.0),  # x 0.0884
+    ("2888-6", 0.1, "g/l", 10),
+    ("2890-2", 0.15, "g/g", 150),
+    ("2889-4", 0.12, "g/24h", 120),
+    ("2965-2", 1.015, "", 1.015),
+    ("5811-5", 1.02, "", 1.02),
+    ("2756-5", 6.0, "", 6.0),
+    ("5803-2", 6.5, "ph", 6.5),
+    # other blood tests
+    ("2857-1", 1.1, "ug/l", 1.1),
+    ("10886-0", 0.3, "ng/ml", 0.3),
+    ("12841-3", 27, "%", 27),
+    ("2324-2", 0.5, "ukat/l", 30.0),
+    ("2157-6", 2.0, "ukat/l", 120.0),
+    ("2532-0", 3.0, "ukat/l", 180.0),
+    ("3040-3", 0.5, "ukat/l", 30.0),
+    ("1798-8", 1.0, "ukat/l", 60.0),
+    ("1968-7", 3.42, "umol/l", 0.2),  # x 17.10
+    # clotting
+    ("5902-2", 11.5, "sec", 11.5),
+    ("6301-6", 1.0, "", 1.0),
+    ("14979-9", 29, "seconds", 29),
+    ("3173-2", 29, "sec", 29),
+    ("3255-7", 3.0, "g/l", 300),
+    ("48065-7", 0.35, "mg/lfeu", 350),
+    ("48066-5", 0.2, "ug/mlddu", 200),
+    # stool
+    ("38445-3", 45, "mg/kg", 45),
+    ("25907-7", 420, "ug/g", 420),
 ]
 
 
@@ -303,7 +363,25 @@ _DIM = {
                                                                                  "10⁶", "x10⁶", "×10⁶", "million", "millions", "mill", "mio")},
     **{u: ("cells", 1e6) for u in ("millionsperm", "m/ejaculate", "m/ejac", "millionperejaculate")},
     **{u: ("cells", 1) for u in ("/ejaculate", "sperm/ejaculate")},
+    "ug/ml": ("g/L", 1e-3), "miu/ml": ("IU/L", 1), "mu/ml": ("IU/L", 1), "inr": ("ratio", 1), "{inr}": ("ratio", 1),
+    **{u: ("s", 1) for u in ("s", "sec", "sec.", "secs", "second", "seconds")},
+    **{f"{u}{c}": dim for c in ("", "creat", "creat.", "{creat}", "crea", "creatinine", "cr", "ofcreatinine") for u, dim in {
+        "mg/g": ("g/g", 1e-3), "ug/mg": ("g/g", 1e-3), "mg/mg": ("g/g", 1), "g/g": ("g/g", 1), "mg/mmol": ("g/mol", 1), "g/mol": ("g/mol", 1)}.items()},
+    **{f"{u}{per}": ("g/day", s) for u, s in (("mg", 1e-3), ("g", 1)) for per in ("/24h", "/24hr", "/24hrs", "/24hour", "/24hours", "/day", "/d")},
+    **{u: ("g/g", 1e-6) for u in ("ug/g", "mg/kg", "ug/gstool", "ug/g{stool}")},
+    # FEU and DDU are dimensions of their own.
+    **{unit: (kind, s) for kind in ("feu", "ddu") for m, v, s in (("ng", "ml", 1e-6), ("ug", "l", 1e-6), ("ug", "ml", 1e-3), ("mg", "l", 1e-3))
+       for unit in (f"{m}/{v}{kind}", f"{m}/{v}{{{kind}}}", f"{m}/{v}({kind})", f"{m}{kind}/{v}")},
 }
+_GONADOTROPINS = {"15067-2", "10501-5"}  # their "U/L" and "IU/L" are international units, not an enzyme's activity
+
+
+def _dimension(loinc, unit):
+    if loinc in _GONADOTROPINS and unit in ("u/l", "iu/l"):
+        return "IU/L", 1
+    return _DIM[unit]
+
+
 # g/mol (IUPAC atomic weights; molecular formula sums), and the charge for mEq. Typed here apart from the table.
 _MOLAR = {
     "13457-7": 386.65, "2093-3": 386.65, "2085-9": 386.65, "43396-1": 386.65, "13458-5": 386.65, "18262-6": 386.65,  # C27H46O
@@ -324,13 +402,22 @@ _MOLAR = {
     "19123-9": 24.305,  # Mg
     "2777-1": 30.974,  # P
     "3084-1": 168.11,  # C5H4N4O3
+    "2986-8": 288.42, "2991-8": 288.42, "2990-0": 288.42,  # testosterone C19H28O2
+    "2243-4": 272.38,  # C18H24O2
+    "2839-9": 314.46,  # C21H30O2
+    "2143-6": 362.46,  # C21H30O5
+    "2191-5": 368.49,  # C19H28O5S
+    "1668-3": 330.46,  # C21H30O3
+    "2731-8": 9424.7,  # PTH 1-84
+    "2161-8": 113.12, "9318-7": 113.12, "14959-1": 113.12, "2890-2": 113.12,  # creatinine
+    "1968-7": 584.66,
 }
 _CHARGE = {"19123-9": 2}
 
 
 def _expected_factor(loinc, unit, std):
     """The factor from `unit` to `std`, worked out from the dimensions above and the analyte's molar mass."""
-    (du, su), (ds, ss) = _DIM[unit], _DIM[normalize.unit_key(std)]
+    (du, su), (ds, ss) = _dimension(loinc, unit), _dimension(loinc, normalize.unit_key(std))
     if du == "eq/L":  # equivalents to moles
         du, su = "mol/L", su / _CHARGE.get(loinc, 1)
     if du == ds:
@@ -339,6 +426,8 @@ def _expected_factor(loinc, unit, std):
     if (du, ds) in grams:
         return su * _MOLAR[loinc] / ss
     if (ds, du) in grams:
+        return su / _MOLAR[loinc] / ss
+    if (du, ds) == ("g/mol", "g/g"):  # per mole of creatinine to per gram of it
         return su / _MOLAR[loinc] / ss
     raise AssertionError(f"{unit} doesn't convert to {std}")
 

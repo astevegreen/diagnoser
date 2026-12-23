@@ -536,3 +536,13 @@ The owner asked for body scans, then gut microbiome reports and imaging sizes, o
   - [ ] **Try one real microbiome report** (owner). The layouts are assumed, and only synthetic ones were read. Look at whether the lab's name is the document's facility: charts join only within one facility, and the prompt doesn't say to put the lab there rather than the clinic that ordered the test.
   - [ ] **Follow-up suggestions don't know a microbiome report** (small, technical). "Repeat the stool microbiome test" gets no suggested document; `followups.suggest` counts what it finds as results or imaging studies, so it needs a word of its own. "Mentioned, not found here" already takes a held report as the answer.
 - [ ] **Weight from a scale or a watch beside a scan's** (technical). Trends charts only the weight a report prints; `biometrics_daily` stays on its own page.
+
+## Next record types (owner's picks, 23 Dec 2026)
+
+The owner chose the order: the rest of the lab tests first, then vital signs, vaccinations and procedures together, with one prompt change. Agents may see every procedure and reproductive hormone result (AGENTS.md, Privacy).
+
+- [x] **The rest of the lab tests.** Done 23 Dec 2026 (`feat/more-lab-tests`, `lab_names.py`).
+  - [ ] **Save the suggested codes** (owner). On the LOINC map page, then Update database.
+  - [ ] **Drafted ranges for these tests** (owner, medical). None are drafted, so the lab's printed range stands. Guidelines give cutoffs for some, such as the urine albumin/creatinine ratio, ApoB and lipoprotein(a). Options: 1. keep the printed ranges (recommended until one of these charts needs more); 2. draft the guideline cutoffs for review.
+  - [ ] **Left out** (technical): prolactin in mIU/L and AMH in pmol/L (the factor is the assay's convention), urine cells per high power field (mostly printed as a range), and thyroid antibodies, troponin and BNP.
+- [ ] **Vital signs, vaccinations and procedures** (next). New tables, one prompt version, and FHIR Immunization and Procedure, which `fhir.py` skips today.

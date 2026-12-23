@@ -72,13 +72,14 @@ _ANALYSIS = CODES.keys() - _ANY_SEMEN_TEST
 _SAYS_SEMEN = {"sperm", "spermatozoa", "semen", "ejaculate"}
 
 
-def _key(name: str | None) -> str:
+def name_key(name: str | None) -> str:
+    """A printed name as the suggestions key it: `analyte_key` with no "%" or "percent"."""
     return " ".join(w for w in normalize.analyte_key(name).replace("%", " ").split() if w != "percent")
 
 
 def _named(name: str | None, specimen: str | None) -> list[str]:
     """The codes a printed name can stand for on a result of this specimen, before its unit is looked at."""
-    key, held = _key(name), normalize.specimen_key(specimen)
+    key, held = name_key(name), normalize.specimen_key(specimen)
     if held != SPECIMEN and (held or not _SAYS_SEMEN & set(key.split())):
         return []
     return [code for code, c in CODES.items() if key in c.names]
@@ -101,5 +102,5 @@ def is_analysis(loinc: str | None, name: str | None, specimen: str | None) -> bo
     other line about sperm in semen ("Sperm, post-vasectomy"), but not a DNA or antibody test alone."""
     if loinc in _ANALYSIS or _ANALYSIS & set(_named(name, specimen)):
         return True
-    words = set(_key(name).split())
+    words = set(name_key(name).split())
     return normalize.specimen_key(specimen) == SPECIMEN and bool(words & {"sperm", "spermatozoa"}) and not words & {"dna", "antibody", "antibodies"}
