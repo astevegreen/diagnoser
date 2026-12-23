@@ -142,6 +142,25 @@ def once_per_answer(keyed: Iterable[tuple[tuple, str, dict]]) -> tuple[list[tupl
     return kept, dropped
 
 
+def problem(root: Path, profile: str | None = None) -> str:
+    """"" when every entry in the event files (of one profile, or of all) was read, else why not: `read` leaves out a file
+    it can't open and a line it can't use, without saying so. A write cut short counts too: what it was saving is lost."""
+    base = root / "events" / profile if profile else root / "events"
+
+    def refuse(exc: OSError) -> None:
+        raise exc
+
+    bad = False
+    try:
+        if base.exists():
+            for rel, path in iter_files(base, onerror=refuse):
+                if rel.endswith(".jsonl"):
+                    bad |= any(status != OK or not isinstance(value, dict) for _seq, status, value in scan(path.read_bytes()))
+    except OSError:
+        return "an event file couldn't be opened"
+    return "some lines in the event files can't be read" if bad else ""
+
+
 def read(root: Path, kinds: tuple[str, ...], profile: str | None = None) -> list[tuple[str, dict]]:
     """(profile, event) for each event of these kinds in the files, in rebuild's order. Unreadable lines are skipped, as in `scan`.
 

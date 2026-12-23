@@ -49,6 +49,24 @@
 {% if t.notes %}{% set _ = parts.append(t.notes) %}{% endif %}
 {{ parts | join("; ") }}
 {%- endmacro %}
+{% macro flare_checks(f, issue_id) -%}
+<section class="flare-check" id="flare-{{ issue_id }}">
+  <h3>Flare check</h3>
+  <p>{% if f.tested %}<strong>{{ f.tested }}.</strong> {% endif %}Two separate checks of this issue's severity scores, under the rule you accepted on {{ f.accepted }}. They speak about scores, not about the cause, and neither one is an all-clear.</p>
+  {% for n in f.notes %}<p class="hint">{{ n }}</p>{% endfor %}
+  {% for c in f.checks %}
+  <div class="med-card">
+    <p><strong>{{ c.title }}</strong> <span class="badge {{ c.level }}">{{ c.outcome }}</span></p>
+    <p>{{ c.numbers | join(" ") }}{% if c.course %} {{ c.course }}{% endif %}</p>
+    <details class="sub"><summary>What it rests on</summary>
+      <p>{{ c.basis.text }} You picked: {{ c.basis.picked | join("; ") }}.</p>
+      {% if c.basis.ours %}<p class="hint"><span class="badge warn">Technical choice, not a published figure</span> {{ c.basis.ours }}</p>{% endif %}
+      <ul>{% for s in c.basis.sources %}<li><a href="{{ s.url }}" rel="noopener noreferrer" target="_blank">{{ s.body }}, {{ s.document }}, {{ s.year }}</a>{% if s.mark %} <span class="badge warn">Unverified or weak</span> {{ s.mark }}{% endif %}</li>{% endfor %}</ul>
+    </details>
+  </div>
+  {% endfor %}
+</section>
+{%- endmacro %}
 {% macro question(q, id_prefix) -%}
 {% set cur = q.answer.answer if q.answer else '' %}
 <fieldset class="qa">
@@ -107,6 +125,7 @@
 {% endif %}
 
 <p class="banner {{ 'info' if safety.in_force else 'warn' }}" id="safety-state">{% if safety.in_force %}{{ safety.in_force }} red-flag rule{{ '' if safety.in_force == 1 else 's' }} in force for this person. {{ 'It reads' if safety.in_force == 1 else 'They read' }} only the boxes ticked in a check-in and the medication log, never what you type, the history answers or a new issue. No banner doesn't mean all clear.{% else %}No red-flag rule is in force for this person, so no check-in or medicine raises a red flag. No banner doesn't mean all clear.{% endif %} See <a href="/safety">Safety rules</a>.</p>
+{% if rules_unread %}<p class="banner warn">Some saved entries couldn't be read, so a rule you accepted on <a href="/safety">Safety rules</a>, or a check-in, may be missing here.</p>{% endif %}
 {% if skipped %}<p class="banner warn">{{ skipped }} entr{{ 'y' if skipped == 1 else 'ies' }} in the event files didn't fit the issues and {{ 'is' if skipped == 1 else 'are' }} left out.</p>{% endif %}
 
 <section id="active">
@@ -116,7 +135,7 @@
   {% set i = a.issue %}
   <details class="issue"{% if loop.first %} open {{ tour("issue") }}{% endif %}>
     <summary><strong>{{ i.title }}</strong>{% if i.body_site %}, {{ i.body_site }}{% endif %}
-      <span class="muted">since {{ i.onset or "onset unknown" }}; {{ a.checkins }} check-in{{ '' if a.checkins == 1 else 's' }}{% if a.last %}, last {{ a.last_day }}{% if a.last.severity_0_10 is not none %} (severity {{ a.last.severity_0_10 }}){% endif %}{% endif %}{% for k in a.asks if k.open %}{% if loop.first %}; <strong>questions waiting</strong>{% endif %}{% endfor %}</span></summary>
+      <span class="muted">since {{ i.onset or "onset unknown" }}; {{ a.checkins }} check-in{{ '' if a.checkins == 1 else 's' }}{% if a.last %}, last {{ a.last_day }}{% if a.last.severity_0_10 is not none %} (severity {{ a.last.severity_0_10 }}){% endif %}{% endif %}{% for k in a.asks if k.open %}{% if loop.first %}; <strong>questions waiting</strong>{% endif %}{% endfor %}</span>{% if a.flare and a.flare.met %} <span class="badge warn">flare check met</span>{% endif %}</summary>
     <p class="issue-chart"><a href="/trends/{{ profile }}/issue/{{ i.issue_id }}.html" target="_blank" rel="noopener"{% if loop.first %} {{ tour("issue-chart") }}{% endif %}>Timeline chart</a> <span class="muted">severity, training load, medications, and markers for labs and imaging</span></p>
     {% if a.crisis %}<p class="banner warn">{{ a.crisis }}</p>{% endif %}
     {% if not a.system %}<p class="banner warn">Pick what this is about, under <em>Edit or close</em>, to get history questions and check-in suggestions that fit it.</p>{% endif %}
@@ -296,6 +315,7 @@
         <button type="submit" class="secondary">Save</button>
       </form>
     </details>
+    {% if a.flare %}{{ flare_checks(a.flare, i.issue_id) }}{% endif %}
     {% if a.timeline %}
     <table>
       <thead><tr><th>When</th><th>What</th></tr></thead>
