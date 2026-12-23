@@ -305,7 +305,7 @@ def _cache_ready(cache_db: Path) -> bool:
 
 
 def _cache_current(cache_db: Path, root: Path) -> str:
-    """"current", "behind" (it doesn't match the event files, by the check the Issues and brief pages use: `evidence.check_current`)
+    """"current", "behind" (it doesn't match the event files, or a birth date or sex changed since: the checks `context` makes)
     or "unchecked" (the check itself failed; nothing is logged, since a message may hold a path)."""
     conn = trends.open_cache(cache_db)
     if conn is None:
@@ -313,6 +313,7 @@ def _cache_current(cache_db: Path, root: Path) -> str:
     try:
         for profile_id, token in conn.execute("SELECT profile_id, token FROM profiles ORDER BY profile_id").fetchall():
             evidence.check_current(conn, root, profile_id, token)
+            evidence.check_verdicts(conn, root, token)
         return "current"
     except UserError:
         return "behind"

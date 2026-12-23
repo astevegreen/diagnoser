@@ -9,7 +9,7 @@ from datetime import date, timedelta
 import pytest
 from conftest import confirm_settings
 from test_brief import _profiles
-from dx_scenario import ISSUE, TODAY, add_item, ago, confirm_list, exclude, judge_rows, put, rebuild, scenario, stamp
+from dx_scenario import ISSUE, TODAY, add_item, ago, change_person, confirm_list, exclude, judge_rows, put, rebuild, scenario, stamp
 
 from diagnoser import cli, events, evidence, issues, redflags, regimen, signals
 from diagnoser.errors import GateRefused, UserError
@@ -328,11 +328,7 @@ def test_an_entry_the_cache_lacks_refuses_until_rebuild(dx):
 
 @pytest.mark.parametrize("field, value", [("sex", '"female"'), ("birth_year", "1950")])
 def test_a_changed_birth_date_or_sex_refuses_until_rebuild(dx, field, value):
-    path = dx.data_root / "private" / "profiles.toml"
-    head, mine = path.read_text(encoding="utf-8").split("[profiles.pa]", 1)
-    kept = [ln for ln in mine.split("[profiles.pb]")[0].splitlines() if not ln.startswith((field, "birth_date"))]
-    rest = "[profiles.pb]" + mine.split("[profiles.pb]")[1]
-    path.write_text(head + "[profiles.pa]" + "\n".join([*kept, f"{field} = {value}", ""]) + "\n" + rest, encoding="utf-8")
+    change_person(dx, field, value)
     with pytest.raises(UserError, match="rebuild"):
         bundle(dx)
     rebuild(dx)

@@ -507,3 +507,13 @@ def test_fhir_document_refuses_page_citation(dx):
     out = submission(bundle(dx))
     out["hypotheses"][0]["evidence"].append({"direction": "for", "kind": "lab", "ref": f"documents/{fhir_doc}", "page": 1})
     refused(dx, out, "FHIR document")
+
+
+def test_a_changed_sex_refuses_the_run_until_rebuild(dx):
+    from dx_scenario import change_person
+
+    out = submission(bundle(dx))
+    change_person(dx, "sex", '"female"')
+    with pytest.raises(UserError, match="birth date or sex"):
+        rec.record(dx.ctx.cache_db, dx.data_root, ISSUE, out)
+    assert not files(dx)

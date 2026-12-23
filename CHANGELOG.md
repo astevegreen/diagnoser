@@ -9,7 +9,7 @@ All notable changes to Diagnoser are listed here, in the style of [Keep a Change
 - Medications can now record why, or that you stopped early, for an item whose planned dates have ended.
 - In the brief, blood and urine results of one test name that has no code now get a row each, with their own earlier values.
 - Trends stays on My set range after you close a follow-up or switch person.
-- `context` (what the AI reads for a differential) now waits for Update database after a birth date or sex change, as the set ranges do.
+- `context` (what the AI reads for a differential), its paper search and saving its result now wait for Update database after a birth date or sex change, as the set ranges do; Setup and Home say so too.
 - Saving a privacy list now says how many entries it removed, and asks first before a save that would empty a box with saved entries.
 - The brief shows the specimen beside a test name when results of that name came from different specimens (blood and urine).
 - A Garmin or wearable import folder whose extract is missing is now reported, like an empty one.

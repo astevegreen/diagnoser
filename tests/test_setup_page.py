@@ -230,6 +230,17 @@ def test_checklist_progression_from_incomplete_to_complete(fx, fake_keyring):
     rebuild.run_rebuild(fx.ctx, cfg)
     assert by_id(setup_page.build_checklist(state, cfg))["import_rebuild"].done
 
+    # So does a birth date or sex changed after the rebuild
+    from dx_scenario import change_person
+
+    toml = root / "private" / "profiles.toml"
+    before = toml.read_text(encoding="utf-8")
+    change_person(fx, "birth_year", "1950")
+    stale = by_id(setup_page.build_checklist(state, cfg))["import_rebuild"]
+    assert not stale.done and "behind" in stale.status_text
+    toml.write_text(before, encoding="utf-8")
+    assert by_id(setup_page.build_checklist(state, cfg))["import_rebuild"].done
+
     # A check that itself fails stays "to do", with its own wording
     def boom(*a, **k):
         raise RuntimeError("synthetic")

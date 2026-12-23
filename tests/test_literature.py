@@ -443,3 +443,12 @@ def test_a_context_from_yesterday_still_names_its_bundle(dx):
     h = bundle(dx, yesterday)["context_hash"]
     token, b = literature.context_for(dx.ctx.cache_db, dx.data_root, ISSUE, h)
     assert token == "pa" and b["as_of"] == yesterday
+
+
+def test_a_changed_sex_refuses_the_search_until_rebuild(dx):
+    from dx_scenario import change_person
+
+    given = evidence.context(dx.ctx.cache_db, dx.data_root, ISSUE)["context_hash"]
+    change_person(dx, "sex", '"female"')
+    with pytest.raises(UserError, match="birth date or sex"):
+        literature.context_for(dx.ctx.cache_db, dx.data_root, ISSUE, given)

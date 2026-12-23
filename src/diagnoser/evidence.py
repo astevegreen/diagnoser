@@ -177,6 +177,13 @@ def check_current(conn: sqlite3.Connection, root: Path, profile_id: int, profile
         raise UserError("the cache doesn't match the owner's latest entries; run `uv run diagnoser rebuild` and try again")
 
 
+def check_verdicts(conn: sqlite3.Connection, root: Path, profile: str) -> None:
+    """Refuse while the cache's birth year, sex or set-range verdicts may be out of date (`set_ranges.stale`)."""
+    if set_ranges.stale(conn, root, [profile]):
+        raise UserError("the cache doesn't match the birth date or sex in profiles.toml, or the set-range verdicts; "
+                        "run `uv run diagnoser rebuild` and try again")
+
+
 def stale_log(root: Path, profile: str, today: str) -> str | None:
     """Why the medication list is too old for a run, or None when it isn't."""
     confirmed = medications.load(root, profile).confirmed.get(profile)
@@ -539,9 +546,7 @@ def context(cache_db: Path, root: Path, issue_id: str, profile: str | None = Non
     try:
         pid, token = find_issue(conn, issue_id, profile)
         check_current(conn, root, pid, token)
-        if set_ranges.stale(conn, root, [token]):
-            raise UserError("the cache doesn't match the birth date or sex in profiles.toml, or the set-range verdicts; "
-                            "run `uv run diagnoser rebuild` and try again")
+        check_verdicts(conn, root, token)
         check_gates(root, token, issue_id, today)
         return build(conn, root, pid, token, issue_id, today)
     finally:

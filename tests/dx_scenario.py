@@ -70,3 +70,12 @@ def judge_rows(conn, fx) -> None:
     for pid, token in conn.execute("SELECT profile_id, token FROM profiles").fetchall():
         rows = set_ranges._verdicts(conn, pid, set_ranges.birth_of(people[token]), set_ranges.sex_of(people[token]))
         conn.executemany("INSERT INTO set_range_verdicts VALUES (?, ?, ?, ?, ?, ?, ?)", rows)
+
+
+def change_person(fx, field: str, value: str) -> None:
+    """Set one field of `pa` in profiles.toml, as the owner's edit after a rebuild would."""
+    path = fx.data_root / "private" / "profiles.toml"
+    head, mine = path.read_text(encoding="utf-8").split("[profiles.pa]", 1)
+    mine, rest = mine.split("[profiles.pb]", 1)
+    kept = [ln for ln in mine.splitlines() if not ln.startswith((field, "birth_date"))]
+    path.write_text(f"{head}[profiles.pa]" + "\n".join([*kept, f"{field} = {value}", ""]) + "\n[profiles.pb]" + rest, encoding="utf-8")

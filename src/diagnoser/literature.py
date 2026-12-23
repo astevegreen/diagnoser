@@ -449,6 +449,7 @@ def context_for(cache_db: Path, root: Path, issue_id: str, context_hash: str, pr
     try:
         pid, token = evidence.find_issue(conn, issue_id, profile)
         evidence.check_current(conn, root, pid, token)
+        evidence.check_verdicts(conn, root, token)
         evidence.check_gates(root, token, issue_id, day.isoformat())
         for back in range(differential_record.MAX_AGE_DAYS + 1):
             bundle = evidence.build(conn, root, pid, token, issue_id, (day - timedelta(days=back)).isoformat())
