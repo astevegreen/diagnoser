@@ -145,6 +145,9 @@ One style each, by class, so templates only choose:
   list: title link, date, the fields that matched with `mark.hit`, then the source. Links land on an element id (a
   table row, a list item) that `:target` tints. "Nothing found" shows only when every source was read and nothing
   waits to be read in; a source added to it must fail into "Couldn't search everything", never into zero hits.
+- **Flare check**: `section.flare-check` above an issue's check-ins, once the owner accepted the rule (`flare.py`): one
+  `.med-card` per check, never a joined verdict. `warn` when a check is met or entries couldn't be read, `info` when it
+  can't tell, `calm` otherwise; never `ok`, since a calm score is no all-clear.
 - **KPI**: `.kpi-line`, whose first `strong` is the figure in `--text-kpi` and whose text is its context
   ("1 item currently taken"); `.kpi` for a bare figure.
 - **Segmented**: `.segmented`, a pill of two or three choices: `button`s with `aria-pressed` (the appearance

@@ -26,8 +26,8 @@ so a check-in shows at once. The rest comes from the cache, as of the last
 `rebuild`; the chart says so. Days are each check-in's `local_date` when stored,
 falling back to the local day of its time (`issues.day_of`).
 
-No flare is marked, and nothing here interprets: what counts as a flare is the
-owner's (medical). The markers name the document, the number of results, and
+No flare is marked, and nothing here interprets: the flare check the owner may
+accept shows on the Issues page (`flare.py`). The markers name the document, the number of results, and
 the modality and region as printed; never an impression.
 """
 

@@ -1,11 +1,12 @@
-"""Drafted safety rules: red flags, and drug and lab signals, for the owner to accept on `/safety` (owner, 21 Dec 2026).
+"""Drafted safety rules: red flags, drug and lab signals, and the flare check, for the owner to accept on `/safety` (owner, 21 Dec 2026).
 
 **Every draft is medical and inactive.** An agent wrote them in Dec 2026 from the published pages each one cites; the
 owner accepts, declines or withdraws each for one person (`safety_rules`). Accepting copies the whole rule into an
 event, so an edit here never changes one in force: the page says the draft changed (`draft_hash`).
 
 **Where the sources leave a choice, the draft doesn't make it.** A `Choice` puts the options side by side, each with its
-own source, and accepting needs one picked. No option is marked as the usual or suggested one. A choice that can't be
+own source, and accepting needs one picked. No option is marked as the usual or suggested one, except in the flare check:
+the owner asked for help choosing there (10 Dec 2026), so an option may say why it is recommended. A choice that can't be
 offered this way is in `docs/follow-ups.md`, and its rule isn't here.
 
 **Nothing here is a quotation.** Every text is a paraphrase, checked against the source pages on 21 Dec 2026
@@ -14,7 +15,8 @@ rule cites: where sources differ on urgency or scope, each side is an option wit
 that no source does is named in `ours`, and the page shows it beside the message.
 
 A `Clause` is one trigger: the boxes of `safety_rules.SIGNS`, sometimes with a medicine in the log, and the message it
-shows. `resolve` turns a draft and the owner's picks into the rule to store.
+shows. A `FlareSpec` is the two checks of severity scores that `flare` works out; its options carry the numbers in `sets`.
+`resolve` turns a draft and the owner's picks into the rule to store.
 """
 
 from __future__ import annotations
@@ -27,14 +29,15 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
-from diagnoser import normalize, safety_rules
+from diagnoser import flare, normalize, safety_rules
 from diagnoser.errors import UserError
-from diagnoser.safety_rules import FLAG, SIGNAL
+from diagnoser.safety_rules import FLAG, FLARE, SIGNAL
 
 READ_NOTE = ("The messages were checked against their source pages on 21 December 2026. They are paraphrases, not quotations, and where the "
              "wording is the drafter's own the page says so beside the message. A few pages could only be read through a tool that summarises; "
              "those are marked. Open a source to check it before you accept.")
 _URL = re.compile(r"https?://\S+")
+NUMBER = "number"  # in `Option.sets`: the number the owner types
 
 
 @dataclass(frozen=True)
@@ -56,7 +59,7 @@ class Number:
     """A number only the owner gives; no default is offered."""
 
     label: str
-    unit: str  # "weeks" | "months" | "mcg"
+    unit: str  # "weeks" | "months" | "mcg" | "days" | "points"
     most: int
 
 
@@ -69,6 +72,8 @@ class Option:
     text: str = ""  # what it puts in a message, where the message has `{<choice id>}`
     number: Number | None = None
     ours: str = ""  # what in `text` is the drafter's wording and no source's
+    recommended: str = ""  # why it is the recommended one (the flare check only)
+    sets: tuple[tuple[str, Any], ...] = ()  # the flare check's numbers it stands for; `NUMBER` takes the owner's
 
 
 @dataclass(frozen=True)
@@ -105,6 +110,20 @@ class SignalSpec:
 
 
 @dataclass(frozen=True)
+class FlareSpec:
+    """The two checks: what each does, what in it is a technical choice, and which choices belong to the second."""
+
+    unusual: str
+    change: str
+    unusual_ours: str
+    change_ours: str
+    floor: int  # the least rise in points the first check takes
+    unusual_sources: tuple[Source, ...]
+    change_sources: tuple[Source, ...]
+    change_choices: tuple[str, ...]
+
+
+@dataclass(frozen=True)
 class Draft:
     draft_id: str
     title: str
@@ -114,14 +133,15 @@ class Draft:
     clauses: tuple[Clause, ...] = ()
     signal: SignalSpec | None = None
     choices: tuple[Choice, ...] = field(default=())
+    flare: FlareSpec | None = None
 
     @property
     def kind(self) -> str:
-        return SIGNAL if self.signal else FLAG
+        return FLARE if self.flare else SIGNAL if self.signal else FLAG
 
     def __post_init__(self) -> None:
-        if bool(self.clauses) == bool(self.signal):
-            raise ValueError("a draft is a red flag with triggers or a signal, not both")
+        if [bool(self.clauses), bool(self.signal), bool(self.flare)].count(True) != 1:
+            raise ValueError("a draft is a red flag with triggers, a signal or a flare check, and only one of them")
         if not (self.title.strip() and self.condition.strip() and self.sources):
             raise ValueError("a draft needs a title, its condition and a source")
         options = {c.choice_id: {o.option_id for o in c.options} for c in self.choices}
@@ -140,9 +160,19 @@ class Draft:
             raise ValueError("a signal's tests are LOINC codes")
 
 
+_ADDED = {"flare": None, "recommended": "", "sets": ()}  # fields newer than some accepted rules
+
+
+def _hashed(x: Any) -> Any:
+    if isinstance(x, dict):
+        return {k: _hashed(v) for k, v in x.items() if k not in _ADDED or v != _ADDED[k]}
+    return [_hashed(v) for v in x] if isinstance(x, (list, tuple)) else x
+
+
 def draft_hash(draft: Draft) -> str:
-    """A short hash of every field of the draft."""
-    body = json.dumps(dataclasses.asdict(draft), sort_keys=True, ensure_ascii=False, separators=(",", ":"))
+    """A short hash of every field of the draft. A field added later counts only where it is filled in, or every rule
+    accepted before it would read as changed."""
+    body = json.dumps(_hashed(dataclasses.asdict(draft)), sort_keys=True, ensure_ascii=False, separators=(",", ":"))
     return hashlib.sha256(body.encode("utf-8")).hexdigest()[:16]
 
 
@@ -157,6 +187,31 @@ def _filled(text: str, picks: Mapping[str, Option]) -> str:
 def _ours(own: str, text: str, picks: Mapping[str, Option]) -> str:
     """What the drafter worded in a message: its own note, then those of the picked parts in it."""
     return " ".join(x for x in (own, *(picks[n].ours for n in re.findall(r"\{(\w+)\}", text) if n in picks)) if x)
+
+
+def _flare(draft: Draft, chosen: Mapping[str, Option], used: Mapping[str, int]) -> dict | None:
+    """The two checks to store: the numbers of the picks, and the texts and sources the Issues page shows with each."""
+    f = draft.flare
+    if f is None:
+        return None
+    out: dict[str, Any] = {k: None for k in flare.SPEC_KEYS} | {"floor": f.floor}
+    for k, o in chosen.items():
+        out |= {name: used[k] if value == NUMBER else value for name, value in o.sets}
+    for check, text, ours, sources in ((flare.UNUSUAL, f.unusual, f.unusual_ours, f.unusual_sources),
+                                       (flare.CHANGE, f.change, f.change_ours, f.change_sources)):
+        mine = {k: o for k, o in chosen.items() if (k in f.change_choices) == (check == flare.CHANGE)}
+        cited = list(dict.fromkeys((*sources, *(s for o in mine.values() for s in o.sources))))
+        ours = " ".join(x for x in (ours, *(o.ours for o in mine.values())) if x)
+        out[check] = {"text": text, "ours": ours, "picked": [_picked(k, o, used) for k, o in mine.items()], "sources": [_stored(s) for s in cited]}
+    return out
+
+
+def _picked(k: str, o: Option, used: Mapping[str, int]) -> str:
+    return o.label + (f": {used[k]} {o.number.unit}" if o.number else "")
+
+
+def _stored(s: Source) -> dict:
+    return {"body": s.body, "document": s.document, "year": s.year, "url": s.url, "mark": s.mark}
 
 
 def resolve(draft: Draft, picks: Mapping[str, str], numbers: Mapping[str, int], earlier: bool) -> dict:
@@ -189,7 +244,7 @@ def resolve(draft: Draft, picks: Mapping[str, str], numbers: Mapping[str, int], 
     return {
         "rule_id": draft.draft_id, "draft_hash": draft_hash(draft), "rule_kind": draft.kind, "title": draft.title,
         "condition": draft.condition, "picks": ids,
-        "picked": [o.label + (f": {used[k]} {o.number.unit}" if o.number else "") for k, o in chosen.items()],
+        "picked": [_picked(k, o, used) for k, o in chosen.items()],
         "numbers": used, "earlier": earlier,
         "clauses": [{
             "clause_id": c.clause_id, "on": c.on, "signs": list(c.signs), "also": list(c.also), "unless": list(c.unless),
@@ -200,7 +255,8 @@ def resolve(draft: Draft, picks: Mapping[str, str], numbers: Mapping[str, int], 
             "ingredients": list(s.ingredients), "rxcuis": list(s.rxcuis), "loincs": list(s.loincs),
             "effect": _filled(s.effect, chosen), "ours": _ours(s.ours, s.effect, chosen), "above_mcg": used.get(s.dose) if s.dose else None,
         },
-        "sources": [{"body": x.body, "document": x.document, "year": x.year, "url": x.url, "mark": x.mark} for x in sources],
+        "flare": _flare(draft, chosen, used),
+        "sources": [_stored(x) for x in sources],
     }
 
 
@@ -210,6 +266,9 @@ def shown_messages(draft: Draft, choice: Choice | None = None, option: Option | 
     parts = [(c.when, c.message, c.only, c.ours) for c in draft.clauses]
     if draft.signal:
         parts.append(("", draft.signal.effect, None, draft.signal.ours))
+    if draft.flare:
+        parts += [("first check", draft.flare.unusual, None, draft.flare.unusual_ours),
+                  ("second check", draft.flare.change, None, draft.flare.change_ours)]
     by_id = {c.choice_id: c for c in draft.choices}
     out = []
     for when, text, only, own in parts:
@@ -347,6 +406,41 @@ _JES = Source("Journal of the Endocrine Society", "Suspected Testosterone-Produc
 _PLM = Source("Practical Laboratory Medicine", "Biotin interference in routine clinical immunoassays", 2025,
               "https://pmc.ncbi.nlm.nih.gov/articles/PMC12099460",
               "Newer Roche reagents tolerate 1,000 to 3,000 ng/mL, depending on the test; Abbott's tests weren't affected.")
+
+# The flare check's, from the source check of 21 Dec 2026. A study is named by what it looked at, not by its title.
+_ABSTRACT = "Only the abstract was read."
+_GOSSEC = Source("Gossec et al.", "Study: 121 experts rating written cases of axial spondyloarthritis", 2016,
+                 "https://doi.org/10.1136/annrheumdis-2015-208593",
+                 "Pain up by 2 points and now 4 or more, else up by 3, caught 97% of the cases the experts called a flare and was right about 56% of "
+                 "the others. Up by 2 and now 4 or more, alone: 99% and 30%.",
+                 "Doctors judged written cases, not patients. Its authors call it preliminary.")
+_DOUGADOS = Source("Dougados et al.", "Study: axial spondyloarthritis, anti-inflammatory medicine stopped until symptoms came back", 2017,
+                   "https://pubmed.ncbi.nlm.nih.gov/27749225/",
+                   "A rise of 2 points, or of 30%, marked worsening for most items. Pain rose by 2.0, fatigue by 2.0 and morning stiffness by 1.5.",
+                   _ABSTRACT + " One disease, and a level that a quarter of the changes passed, not a smallest important change.")
+_HUI = Source("Hui et al.", "Study: 796 people with advanced cancer, two visits about 3 weeks apart", 2015,
+              "https://pmc.ncbi.nlm.nih.gov/articles/PMC4595042/",
+              "A rise of 1 point fitted the patients' own “worse” for pain, fatigue and sleep. Its other methods gave 0.8 to 2.3.",
+              "Read through a tool that summarises.")
+_CHILDS = Source("Childs et al.", "Study: low back pain in physical therapy", 2005, "https://doi.org/10.1097/01.brs.0000164099.92112.29",
+                 "Measurement error is 2 points on a 0 to 10 pain score.", _ABSTRACT)
+_WILLIAMS = Source("Williams et al.", "Study: low back pain scored again after 20 minutes and 24 hours", 2025,
+                   "https://doi.org/10.1016/j.jpain.2025.105528",
+                   "A repeated score moves by 1.6 to 2.8 points with no real change.", _ABSTRACT)
+_MOLTO = Source("Molto et al.", "Study: worsening in axial spondyloarthritis on a combined score", 2018,
+                "https://doi.org/10.1136/annrheumdis-2017-212178", "A later group set worsening on a combined score, not on pain alone.", _ABSTRACT)
+_NIST_CHART = Source("NIST", "Engineering Statistics Handbook, individuals control charts", 2026,
+                     "https://www.itl.nist.gov/div898/handbook/pmc/section3/pmc322.htm",
+                     "The limit is the mean plus 3 times the average step between neighbours, divided by 1.128.", _UNDATED)
+_NIST_MAD = Source("NIST", "Engineering Statistics Handbook, detection of outliers", 2026,
+                   "https://www.itl.nist.gov/div898/handbook/eda/section3/eda35h.htm",
+                   "A modified z-score, 0.6745 times the distance from the median over the median absolute deviation, is flagged above 3.5.", _UNDATED)
+_NHSR = Source("NHSRplotthedots", "R package guide: number of points required", 2026,
+               "https://cloud.r-project.org/web/packages/NHSRplotthedots/vignettes/number-of-points-required.html",
+               "Experts disagree: 5 or 6 points for rough limits, 12 to lock limits, 20 to 30 in one guide.",
+               _UNDATED + " " + _BY_TOOL + " It quotes books that weren't opened.")
+_COSKUN = Source("Coskun et al.", "Paper: ranges from a person's own past lab results", 2022, "https://doi.org/10.1515/cclm-2021-1066",
+                 "Five earlier results are enough for a personal range.", _ABSTRACT + " It is about lab tests in a steady state, not symptom scores.")
 
 # ---- shared parts -----------------------------------------------------------------------------------------------------
 
@@ -614,6 +708,78 @@ DRAFTS: tuple[Draft, ...] = (
                        "the plan. In one case report TSH still read falsely low two weeks after stopping, so 2 days may not be enough.", (_ATA, _JES),
                        " The American Thyroid Association's public summary says to stop biotin at least 2 days before thyroid tests."),
             )),
+        ),
+    ),
+    Draft(
+        "sr-flare", "Flare check on the severity scores",
+        "The newest day with a severity score, for each issue on its own. Two checks are shown side by side and never joined into one answer: is the "
+        "score unusual for this person, and is the rise as large as a published worsening figure. Check-ins made before you accept count too.",
+        (_NIST_CHART, _GOSSEC, _CHILDS, _MOLTO),
+        ("It reads the severity score alone, and speaks only about scores. It doesn't say why a score rose or what to do.",
+         "The published rises are from pain, fatigue or stiffness ratings in other illnesses. No good figure was found for numbness, breathlessness "
+         "or tendon pain on a 0 to 10 scale. Other studies of worsening gave averages from 0.3 to 1.9 points.",
+         "Some definitions of a flare aren't a rise in a score, so they aren't offered: a gout rule counts signs such as a swollen or warm joint and "
+         "pain above 3 at rest, and one for low back pain rests on the person's own word.",
+         "One later study group set worsening on a combined score. A search summary, not confirmed in the paper, says all its members opposed a "
+         "cut-off on pain alone.",
+         "Can miss: a rise when the earlier check-ins were already made in a bad spell, since the usual level is then too high. Nothing in the scores "
+         "shows this.",
+         "Can mark for nothing: the control chart assumes that each score is independent of the last. Scores made day after day may not be, which can make the limit too tight; that was seen only in a search summary, not in an opened source. Nothing was found on uneven gaps "
+         "between check-ins, so the gaps are ignored.",
+         "Can keep marking: when the scores settle at a new, higher level for good, the first check goes on calling them unusual, because days above "
+         "the limit stay out of the baseline.",
+         "No source that was read says when a flare is over, so the page only says when a check was last met.",
+         "The change in a score is compared with the person's usual score. The studies compared two visits, weeks apart."),
+        choices=(
+            Choice("method", "First check: how is the usual range worked out?", (
+                Option("chart", "A control chart: the average, plus 3 times the usual step from one check-in to the next",
+                       "It widens when the scores jump about. A single odd day in the baseline moves it a little.", (_NIST_CHART,),
+                       recommended="its limit is published, and guides say how few points it can start with.",
+                       sets=(("method", flare.CHART), ("cut", 3))),
+                Option("median", "The middle score, plus 3.5 times the usual distance from it",
+                       "A few odd days in the baseline hardly move it, but on whole numbers it jumps between very tight and very wide. No source "
+                       "gives a least number of points for it.", (_NIST_MAD,), sets=(("method", flare.MEDIAN), ("cut", 3.5))),
+            )),
+            Choice("minimum", "Both checks: how many earlier days with a score does it need?", (
+                Option("five", "5", "Rough limits. Until then the page says there aren't enough check-ins yet.", (_NHSR, _COSKUN),
+                       recommended="check-ins are few and far between, and the page always says how many days it used.", sets=(("minimum", 5),)),
+                Option("twelve", "12", "The point at which one health service tool fixes its limits. Steadier, and silent for longer.", (_NHSR,),
+                       sets=(("minimum", 12),)),
+                Option("twenty", "20", "The low end of the strictest guide. It may never be reached for an issue with few check-ins.", (_NHSR,),
+                       sets=(("minimum", 20),)),
+            )),
+            Choice("reach", "Both checks: how far back do the earlier check-ins count?", (
+                Option("all", "All earlier check-ins of the issue", "No source gives a time span, so this is a technical choice, not a published "
+                       "figure. Scores from years ago count as much as last month's.", (_NIST_CHART,),
+                       recommended="it needs no number that nobody has published.", sets=(("reach_days", None),)),
+                Option("days", "Only those of the last days, a number you set", "No source gives a number of days, so it is yours. Too few check-ins in "
+                       "that time, and the page says there aren't enough.", (_NIST_CHART,), number=Number("Days back", "days", 3650),
+                       ours="The number of days is yours; no source gives one.",
+                       sets=(("reach_days", NUMBER),)),
+            )),
+            Choice("size", "Second check: how large a rise is important?", (
+                Option("combined", "2 points if the score is now 4 or more, else 3 points",
+                       "Made to tell a flare from a pain score, but by doctors reading written cases, and called preliminary.", (_GOSSEC,),
+                       recommended="it is the only rule found that calls a flare from a rise in a pain score alone, and a rise from 1 to 3 doesn't set it off.",
+                       sets=(("points", 2), ("now", 4), ("else_points", 3))),
+                Option("two", "2 points", "As large as the error of a single pain score. It also marks a rise from 0 to 2.", (_DOUGADOS, _CHILDS),
+                       sets=(("points", 2),)),
+                Option("one", "1 point", "It fitted patients' own “worse” in cancer care, but a repeated score can move more than that with no real "
+                       "change.", (_HUI, _WILLIAMS), sets=(("points", 1),)),
+                Option("percent", "30%, and at least a number of points you set",
+                       "A percentage alone breaks down near zero: 1 to 2 is 100%. No source gives the least number of points, so it is yours. Most of "
+                       "the research on percentages is about relief, not worsening.", (_DOUGADOS,), number=Number("At least", "points", 9),
+                       ours="The least number of points is yours; no source gives one. At low scores it decides the answer, not the 30%.",
+                       sets=(("percent", 30), ("points", NUMBER))),
+            )),
+        ),
+        flare=FlareSpec(
+            "Compares the day's score with a limit worked out from this issue's own earlier scores. A score above the limit is unusual for this person.",
+            "Compares the rise from the person's usual score with a published worsening figure. A rise that large is an important change in the score.",
+            "The least rise of 2 points is borrowed from the error of a single pain score (Childs). Using the highest score of a day, leaving earlier "
+            "days above the limit out of the baseline, ignoring the gaps between days, and looking only at rises are choices too.",
+            "The usual score is the middle score of the same baseline as the first check. The studies compared two visits instead.",
+            2, (_CHILDS,), (_MOLTO,), ("size",),
         ),
     ),
 )
