@@ -119,7 +119,6 @@ ANSWER_SOURCES = ("history", "clarify")
 QUESTION_STATUSES = ("open", "answered", "declined")
 # Everything the replay reads: the issues, the medication log (the red flags' context and triggers), the acknowledgements,
 # the safety rules accepted and withdrawn.
-_CHECKIN_KINDS = (CHECKIN, CHECKIN_ATTACHED, CHECKIN_RETRACTED, CHECKIN_RESTORED)
 REPLAY_KINDS = (*ISSUE_KINDS, *regimen.EVENT_KINDS, redflags.ACK, *safety_rules.REPLAY_KINDS)
 REGIMEN_TRIGGERS = (regimen.STARTED, regimen.CHANGED, regimen.STOPPED)
 COUNTS = ("issues", "issue_checkins", "issue_checkins_unmatched", "issue_events_skipped", "red_flag_hits", "issue_answers",
@@ -353,7 +352,7 @@ class Book:
         self.hits: list[dict] = []
         self.acks: dict[tuple[object, str], str | None] = {}  # (profile, hit key) -> when acknowledged
         self.skipped = 0
-        self.skipped_checkins: dict[object, int] = {}  # profile -> check-in entries among them: scores that may be missing
+        self.skipped_checkins: dict[object, int] = {}  # profile -> check-ins among them: scores that may be missing
         # (profile, check-in id) -> (the check-in, its pending key or None when attached, its hits): what Undo took out
         self.retracted: dict[tuple[object, str], tuple[dict, tuple[object, str] | None, list[dict]]] = {}
         self.answers: dict[tuple[object, str], dict[str, dict]] = {}  # (profile, issue_id) -> question key -> the latest answer
@@ -391,7 +390,7 @@ class Book:
             self._apply(profile, ev)
         except Skip:
             self.skipped += 1
-            if kind in _CHECKIN_KINDS:
+            if kind == CHECKIN:  # not a removal made twice: that leaves no score out
                 self.skipped_checkins[profile] = self.skipped_checkins.get(profile, 0) + 1
 
     def check(self, profile, ev: dict) -> None:

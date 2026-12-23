@@ -66,8 +66,8 @@ model worked from the records as they are. Everything comes from the cache.
   the 12 months before the onset and the last `RECENT_WEEKS` weeks. A week's
   `differs` lists the days another source's value was outside its limits of
   agreement with the preferred source's (`biometrics.beside`), both values
-  given: the days only, so the bundle stays small. Flares aren't marked: the
-  threshold that defines one is the owner's and isn't set;
+  given: the days only, so the bundle stays small. Flares aren't marked:
+  the flare check stays on the page (`flare.py`);
 - `exclusions`: the active ones, profile-wide and this issue's;
 - `signals`: the hits of the signal table (empty) and of the signals the owner accepted for this person (`safety_rules.py`).
 - `checkins`: a check-in with warning-sign boxes ticked lists them as `ticked`, in the boxes' fixed wording.

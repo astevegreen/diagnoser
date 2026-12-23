@@ -135,8 +135,8 @@ TITLES = {UNUSUAL: "Is it unusual for this person?", CHANGE: "Is it an important
 _OUTCOME = {
     (UNUSUAL, MET): "Above the usual range of the earlier scores",
     (UNUSUAL, NOT_MET): "Not above the usual range of the earlier scores",
-    (CHANGE, MET): "The rise reaches the published figure you picked",
-    (CHANGE, NOT_MET): "The rise doesn't reach the published figure you picked",
+    (CHANGE, MET): "The rise reaches the figure you picked",
+    (CHANGE, NOT_MET): "The rise doesn't reach the figure you picked",
 }
 _LEVEL = {MET: "warn", NOT_MET: "calm", FEW: "info", CANT: "info"}
 HIDDEN = "If the earlier days hold a bad spell, the usual level is set too high and this can miss a rise."

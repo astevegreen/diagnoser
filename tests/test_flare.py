@@ -157,9 +157,24 @@ def test_one_answer_is_recommended_per_question_with_its_reason_and_each_has_a_s
     assert all(not o.recommended for d in DRAFTS if d is not DRAFT for c in d.choices for o in c.options)
 
 
+# Each draft's hash before the flare check was added; change one only with that draft's own text.
+HASHES = {
+    "sr-achilles": "ab832c5a482e5fae",
+    "sr-calf-clot": "eb76a9bb6eb76cf4",
+    "sr-fq-tendon": "c95dfe3c3ece7abe",
+    "sr-fq-start": "6d4b22325e117a0a",
+    "sr-chest-pain": "bb01700390d6f88a",
+    "sr-neuro": "6a65609974387f56",
+    "sr-hot-joint": "d6ef027f1b731972",
+    "sr-signal-fq-tendon": "57a7d31d9c5806e9",
+    "sr-signal-statin-muscle": "1a1333092939961d",
+    "sr-signal-statin-tendon": "05b3366391b3dc10",
+    "sr-signal-biotin": "f909cee4fddb0e8a",
+}
+
+
 def test_a_new_field_does_not_mark_rules_accepted_before_it_as_changed():
-    """The hash `sr-calf-clot` had before the flare check was added; change it only with that draft's own text."""
-    assert draft_hash(next(d for d in DRAFTS if d.draft_id == "sr-calf-clot")) == "eb76a9bb6eb76cf4"
+    assert {d.draft_id: draft_hash(d) for d in DRAFTS if d is not DRAFT} == HASHES
 
 
 def test_the_draft_says_what_no_source_settles():
@@ -264,7 +279,7 @@ def test_both_checks_show_on_their_own_with_numbers_and_basis(fx):
     text, block = shown(fx)
     assert "Score 7 on 2026-01-06." in block and "flare check met" in text
     assert "Is it unusual for this person? Above the usual range of the earlier scores" in block
-    assert "Is it an important change? The rise reaches the published figure you picked" in block
+    assert "Is it an important change? The rise reaches the figure you picked" in block
     assert "Baseline: 5 earlier days with a score, 2026-01-01 to 2026-01-05, from 2 to 3." in block
     assert "Their average is 2.4 and the limit is 5.06" in block and "The usual score is 2, the middle one; from 4 up the rise counts." in block
     for s in ("Gossec et al.", "NIST", "Childs et al.", "Technical choice, not a published figure", "neither one is an all-clear"):
@@ -396,6 +411,28 @@ def test_a_check_in_the_replay_skips_makes_a_calm_answer_unsure_and_keeps_a_met_
     scores(fx, 9, first=8)
     checks = model(fx)["checks"]
     assert all(c["state"] == MET and c["outcome"] != UNSURE and "could be read" in c["numbers"][0] for c in checks)
+
+
+def test_a_check_in_whose_day_cannot_be_read_makes_a_calm_answer_unsure():
+    good = [{"ts": "", "local_date": f"2026-01-0{n}", "severity_0_10": s} for n, s in enumerate((2, 3, 2, 3, 2, 3), 1)]
+    r = rule() | {"accepted_at": "2026-02-01T12:00:00Z"}
+    calm, unsure = (flare.view(r, cs, issues.day_of, False) for cs in (good, [*good, {"ts": "not a time", "local_date": None, "severity_0_10": 9}]))
+    assert UNSURE not in [c["outcome"] for c in calm["checks"]] and [c["outcome"] for c in unsure["checks"]] == [UNSURE] * 2
+
+
+def test_a_check_in_removed_twice_leaves_the_answer_alone(fx):
+    add_issue(fx)
+    ids = scores(fx, 2, 3, 2, 3, 2, 3, 3)
+    accept(fx)
+    for day in ("01", "02"):
+        put(fx, issues.CHECKIN_RETRACTED, f"2026-02-{day}T12:00:00Z", checkin_id=ids[-1])
+    assert issues.load(fx.data_root, "pa").skipped == 1 and UNSURE not in outcomes(fx)
+
+
+def test_the_owners_own_numbers_are_called_theirs_beside_the_check(fx):
+    r = resolve(DRAFT, PICKS | {"reach": "days", "size": "percent"}, {"reach": 90, "size": 2}, False)["flare"]
+    assert "The number of days is yours" in r[UNUSUAL]["ours"] and "The least number of points is yours" in r[CHANGE]["ours"]
+    assert "yours" not in spec()[UNUSUAL]["ours"] + spec()[CHANGE]["ours"]
 
 
 def test_a_damaged_acceptance_is_said_on_the_issues_page(fx):

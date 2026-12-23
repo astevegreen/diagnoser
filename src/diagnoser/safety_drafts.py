@@ -201,6 +201,7 @@ def _flare(draft: Draft, chosen: Mapping[str, Option], used: Mapping[str, int]) 
                                        (flare.CHANGE, f.change, f.change_ours, f.change_sources)):
         mine = {k: o for k, o in chosen.items() if (k in f.change_choices) == (check == flare.CHANGE)}
         cited = list(dict.fromkeys((*sources, *(s for o in mine.values() for s in o.sources))))
+        ours = " ".join(x for x in (ours, *(o.ours for o in mine.values())) if x)
         out[check] = {"text": text, "ours": ours, "picked": [_picked(k, o, used) for k, o in mine.items()], "sources": [_stored(s) for s in cited]}
     return out
 
@@ -717,11 +718,13 @@ DRAFTS: tuple[Draft, ...] = (
         ("It reads the severity score alone, and speaks only about scores. It doesn't say why a score rose or what to do.",
          "The published rises are from pain, fatigue or stiffness ratings in other illnesses. No good figure was found for numbness, breathlessness "
          "or tendon pain on a 0 to 10 scale. Other studies of worsening gave averages from 0.3 to 1.9 points.",
+         "Some definitions of a flare aren't a rise in a score, so they aren't offered: a gout rule counts signs such as a swollen or warm joint and "
+         "pain above 3 at rest, and one for low back pain rests on the person's own word.",
          "One later study group set worsening on a combined score. A search summary, not confirmed in the paper, says all its members opposed a "
          "cut-off on pain alone.",
          "Can miss: a rise when the earlier check-ins were already made in a bad spell, since the usual level is then too high. Nothing in the scores "
          "shows this.",
-         "Can mark for nothing: scores made day after day resemble each other, which makes the limit too tight. Nothing was found on uneven gaps "
+         "Can mark for nothing: the control chart assumes that each score is independent of the last. Scores made day after day may not be, which can make the limit too tight; that was seen only in a search summary, not in an opened source. Nothing was found on uneven gaps "
          "between check-ins, so the gaps are ignored.",
          "Can keep marking: when the scores settle at a new, higher level for good, the first check goes on calling them unusual, because days above "
          "the limit stay out of the baseline.",
@@ -751,12 +754,13 @@ DRAFTS: tuple[Draft, ...] = (
                        recommended="it needs no number that nobody has published.", sets=(("reach_days", None),)),
                 Option("days", "Only those of the last days, a number you set", "No source gives a number of days, so it is yours. Too few check-ins in "
                        "that time, and the page says there aren't enough.", (_NIST_CHART,), number=Number("Days back", "days", 3650),
+                       ours="The number of days is yours; no source gives one.",
                        sets=(("reach_days", NUMBER),)),
             )),
             Choice("size", "Second check: how large a rise is important?", (
                 Option("combined", "2 points if the score is now 4 or more, else 3 points",
                        "Made to tell a flare from a pain score, but by doctors reading written cases, and called preliminary.", (_GOSSEC,),
-                       recommended="it is the only rule found that was made to call a flare, and a rise from 1 to 3 doesn't set it off.",
+                       recommended="it is the only rule found that calls a flare from a rise in a pain score alone, and a rise from 1 to 3 doesn't set it off.",
                        sets=(("points", 2), ("now", 4), ("else_points", 3))),
                 Option("two", "2 points", "As large as the error of a single pain score. It also marks a rise from 0 to 2.", (_DOUGADOS, _CHILDS),
                        sets=(("points", 2),)),
@@ -765,6 +769,7 @@ DRAFTS: tuple[Draft, ...] = (
                 Option("percent", "30%, and at least a number of points you set",
                        "A percentage alone breaks down near zero: 1 to 2 is 100%. No source gives the least number of points, so it is yours. Most of "
                        "the research on percentages is about relief, not worsening.", (_DOUGADOS,), number=Number("At least", "points", 9),
+                       ours="The least number of points is yours; no source gives one. At low scores it decides the answer, not the 30%.",
                        sets=(("percent", 30), ("points", NUMBER))),
             )),
         ),
