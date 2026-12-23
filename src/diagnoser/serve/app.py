@@ -848,7 +848,7 @@ def create_app(state: ServeState) -> FastAPI:
     @app.get("/")
     async def index(request: Request, msg: str = "", profile: str = ""):
         from diagnoser import genome
-        from diagnoser.serve import dashboard
+        from diagnoser.serve import dashboard, loose_ends
 
         model = page_model(state)
         cfg = model.get("cfg")
@@ -859,12 +859,18 @@ def create_app(state: ServeState) -> FastAPI:
         except (OSError, ValueError, AttributeError):
             samples = {}
         dash = dashboard.build_model(state, cfg, active, inv=model.get("inv"))
+        loose = None
+        if cfg is not None and not model.get("cfg_error"):
+            enc = model.get("enc")
+            blocked = not cfg.agent_settings.confirmed or bool(enc and cfg.portable and not enc.ok)
+            loose = loose_ends.build(state, cfg, active, upkeep.reading(state, cfg, fresh=True), blocked)
         resp = _render(
             "index.html",
             message=MESSAGES.get(msg),
             msg_key=msg,
             genome_samples=samples,
             dash=dash,
+            loose=loose,
             tour_offer=_tour.offer(state, request, active),
             active_profile=active,
             nav=build_nav_context(state, request, cfg, active),

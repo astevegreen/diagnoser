@@ -33,7 +33,7 @@
 {% else %}
 
 {% set encryption_off = enc and cfg.portable and not enc.ok %}
-{% if (setup and setup.incomplete) or not cfg.agent_settings.confirmed or encryption_off %}
+{% if not cfg.agent_settings.confirmed or encryption_off %}
 <ul class="attention" aria-label="Needs your attention">
   {% if encryption_off %}
   <li>
@@ -49,15 +49,42 @@
     <a class="attention-action" href="#agent-data">Confirm below</a>
   </li>
   {% endif %}
-  {% if setup and setup.incomplete %}
-  <li class="setup-home-banner">
-    <span class="attention-dot info" aria-hidden="true"></span>
-    <span class="attention-text"><strong>Setup progress: {{ setup.done_count }} of {{ setup.total_count }} done</strong> <span>Next: {{ setup.next_step.title }}.</span></span>
-    <progress class="attention-progress" max="{{ setup.total_count }}" value="{{ setup.done_count }}" aria-label="Setup progress">{{ setup.done_count }} of {{ setup.total_count }}</progress>
-    <a class="attention-action" href="/setup">Open Setup</a>
-  </li>
-  {% endif %}
 </ul>
+{% endif %}
+
+{% if loose %}
+{% set who = nav.active_profile.display_name if nav and nav.active_profile else "" %}
+<section class="loose-ends" id="loose-ends" aria-labelledby="loose-ends-title">
+  <h2 id="loose-ends-title">{% if loose.clear %}No loose ends today{% elif loose.tasks or loose.blocked %}Loose ends{% else %}Couldn't check everything{% endif %}{% if who %} <span class="muted">&middot; {{ who }}</span>{% endif %}</h2>
+  {% if loose.tasks %}
+  <ul class="attention" aria-label="Loose ends">
+    {% for item in loose.health + loose.upkeep %}
+    <li>
+      <span class="attention-dot {{ 'warn' if loop.index <= loose.health | length else 'info' }}" aria-hidden="true"></span>
+      <span class="attention-text">{{ item.text }}</span>
+      <a class="attention-action" href="{{ item.href }}">Open</a>
+    </li>
+    {% endfor %}
+  </ul>
+  {% elif loose.blocked and not loose.unchecked %}
+  <p>See what needs your attention above.</p>
+  {% endif %}
+  {% if loose.unchecked %}
+  <p class="dash-note warn">Couldn't check:</p>
+  <ul>
+    {% for line in loose.unchecked %}
+    <li>{{ line }}</li>
+    {% endfor %}
+  </ul>
+  {% if not loose.database %}<p><a href="/setup#step-import_rebuild">Update database on Setup</a></p>{% endif %}
+  {% endif %}
+  {% for note in loose.notes %}
+  <p class="dash-note info">{{ note }}</p>
+  {% endfor %}
+  {% if loose.clear %}
+  <p class="muted">Checked {{ loose.checked_at }}: {{ loose.checked | join(", ") }}. This is about tasks, not about health.</p>
+  {% endif %}
+</section>
 {% endif %}
 
 <div class="dashboard-grid" aria-label="Dashboard">
@@ -274,6 +301,17 @@
     </footer>
   </article>
 </div>
+
+{% if setup and setup.incomplete %}
+<ul class="attention" aria-label="Unfinished setup">
+  <li class="setup-home-banner">
+    <span class="attention-dot info" aria-hidden="true"></span>
+    <span class="attention-text"><strong>Setup progress: {{ setup.done_count }} of {{ setup.total_count }} done</strong> <span>Next: {{ setup.next_step.title }}.</span></span>
+    <progress class="attention-progress" max="{{ setup.total_count }}" value="{{ setup.done_count }}" aria-label="Setup progress">{{ setup.done_count }} of {{ setup.total_count }}</progress>
+    <a class="attention-action" href="/setup">Open Setup</a>
+  </li>
+</ul>
+{% endif %}
 
 <details id="machine-status" class="machine-status"{% if not cfg.agent_settings.confirmed or (inv and inv.error) or (layout and (layout.root_missing or not layout.ok)) or msg_key in ('confirmed', 'revoked', 'both', 'profile_saved') %} open{% endif %}>
   <summary>Machine, encryption &amp; system status</summary>

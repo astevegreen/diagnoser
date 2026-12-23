@@ -596,6 +596,8 @@ details:not([open])::details-content { block-size: 0; }
 .attention-text strong { font-weight: 600; }
 .attention-text > span { color: var(--ink-2); }
 .attention-progress { flex: 0 0 96px; }
+.loose-ends { margin: 0 0 var(--space-5); }
+.loose-ends .attention { margin-block: var(--space-3); }
 .attention-action { flex: none; font-size: var(--text-ui); font-weight: 600; text-decoration: none; white-space: nowrap; }
 .attention-action:hover { text-decoration: underline; }
 .dash-list { list-style: none; margin: var(--space-3) 0 0; padding: 0; display: flex; flex-direction: column; }
