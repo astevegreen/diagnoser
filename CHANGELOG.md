@@ -4,6 +4,7 @@ All notable changes to Diagnoser are listed here, in the style of [Keep a Change
 
 ## [Unreleased]
 
+- An edit made to your laptop's copy of a phone answer (close, rename, remove) is no longer lost once the two computers sync.
 - Medications flags a phone answer that ended up logged against two items.
 - A literature search keeps a test name's wording such as "direct" or "high sensitivity", so those tests search apart from their plain namesakes.
 - Repeated table exports: a result with no printed specimen is no longer marked a copy of a urine one when a closer match or a second specimen could be the right one.

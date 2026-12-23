@@ -204,3 +204,31 @@ def test_rebuild_says_how_many_it_counted_once_and_not_as_records(fx, tmp_path, 
     assert code == 0 and "Counted 1 phone answer(s) once that both machines had imported." in out
     assert f" {records} record(s)" in out  # the copies left out aren't records
     assert "r-002" not in out
+
+
+def _laptop_copy(other, rid):
+    """The laptop's own copy of a phone answer, before the sync."""
+    return next(ev for _p, ev in events.read(other, phone.PHONE_KINDS) if ev.get("response_id") == rid)
+
+
+def test_an_edit_that_names_the_dropped_copy_reaches_the_kept_one(fx, tmp_path):
+    other = _laptop(fx, tmp_path)
+    for root, machine in ((fx.data_root, "desktop"), (other, "laptop")):
+        _drop(root, "resp-issue", "new_issue", {"issue": "Synthetic rash"})
+        _drop(root, "resp-check", "checkin", {"issue": "Synthetic rash", "severity": "4"}, ts="2026-11-21T14:30:00Z")
+        assert phone.run_import(root, machine).imported == 2
+    reported, checkin = _laptop_copy(other, "resp-issue"), _laptop_copy(other, "resp-check")
+    issue_id = "is-" + reported["id"].removeprefix("ev-")
+    events.append(other, "pa", "laptop", events.new(issues.UPDATED, "2026-11-22T10:00:00Z", issue_id=issue_id, body_site="left arm"))
+    events.append(other, "pa", "laptop", events.new(issues.CLOSED, "2026-11-22T11:00:00Z", issue_id=issue_id, reason="gone"))
+    events.append(other, "pa", "laptop", events.new(issues.CHECKIN_RETRACTED, "2026-11-22T12:00:00Z", checkin_id=checkin["id"]))
+    _sync(fx, other)
+
+    book = issues.load(fx.data_root, "pa")
+    issue = next(i for i in book.issues.values() if i["title"] == "Synthetic rash")
+    assert (issue["status"], issue["body_site"]) == ("closed", "left arm")
+    assert [c for c in book.checkins if c.get("event_id") != checkin["id"]] == []  # removed, whichever copy was kept
+    assert book.skipped == 0  # every edit found what it names
+    counts, _ = run_rebuild(fx.ctx, fx.cfg)
+    with closing(sqlite3.connect(fx.ctx.cache_db)) as conn:
+        assert conn.execute("SELECT status FROM issues WHERE title = 'Synthetic rash'").fetchall() == [("closed",)]
