@@ -13,7 +13,7 @@
 </header>
 
 {% if message %}
-<p class="banner {{ message[0] }}" role="status">{{ message[1] }}</p>
+<p class="banner {{ message[0] }}" role="status">{{ message[1] | linked }}</p>
 {% if notice_fixes %}
 <div class="error-fixes">
   {% for fix in notice_fixes %}
@@ -23,7 +23,7 @@
 {% endif %}
 {% endif %}
 {% if error %}
-<p class="banner fail" role="alert">{{ error }}</p>
+<p class="banner fail" role="alert">{{ error | linked }}</p>
 {% if error_fixes %}
 <div class="error-fixes">
   {% for fix in error_fixes %}
@@ -40,7 +40,7 @@
 {% endif %}
 
 {% if cfg_error %}
-<section><h2>Machine setup</h2><p class="banner fail">{{ cfg_error }}</p></section>
+<section><h2>Machine setup</h2><p class="banner fail">{{ cfg_error | linked }}</p></section>
 {% elif not cfg or not cfg.data_root %}
 <section><h2>Machine setup</h2><p class="banner warn">This computer isn't connected to a data folder yet. Run <code>uv run diagnoser init &lt;data root&gt;</code> in a terminal first.</p></section>
 {% else %}

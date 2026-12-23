@@ -7,7 +7,7 @@
 {% macro problems(answer) -%}
 <div class="banner warn" role="status" id="search-problems">
   <strong>Couldn't search everything:</strong>
-  <ul>{% for line in answer.problems %}<li>{{ line }}</li>{% endfor %}</ul>
+  <ul>{% for line in answer.problems %}<li>{{ line | linked }}</li>{% endfor %}</ul>
   {% if not answer.database %}<p><a href="/setup#update-database">Update database on Setup</a></p>{% endif %}
 </div>
 {%- endmacro %}
@@ -20,7 +20,7 @@
   <p class="banner fixtures">Synthetic fixtures: every name and number on this page is invented. No real data is open.</p>
   {% endif %}
 </header>
-{% if problem %}<p class="banner warn" role="alert">{{ problem }}</p>
+{% if problem %}<p class="banner warn" role="alert">{{ problem | linked }}</p>
 {% elif not answer %}
 <section><p>Type a word in the search box and press Search. It searches {{ who or "the person shown" }} only.</p></section>
 {% else %}

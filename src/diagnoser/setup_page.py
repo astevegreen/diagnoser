@@ -550,10 +550,10 @@ def build_checklist(state: Any, cfg: MachineConfig) -> SetupSummary:
     counts = review.progress_counts(root)
     staged_count = counts["waiting"]
     verified_count = counts["verified"]
-    # Setting every extracted record aside is a finished review too.
+    # Dismissing every extracted record is a finished review too.
     extract_done = staged_count == 0 and (verified_count > 0 or counts["skipped"] > 0)
     if staged_count > 0 and verified_count == 0:
-        extract_status = f"{staged_count} record(s) waiting for review. Verify at least one to move on; the rest can wait."
+        extract_status = f"{staged_count} record(s) waiting for review. Verify at least one, or dismiss them all, to move on; the rest can wait."
         extract_label = None
     elif staged_count > 0:
         extract_status = (
@@ -565,7 +565,7 @@ def build_checklist(state: Any, cfg: MachineConfig) -> SetupSummary:
         extract_status = f"{verified_count} record(s) verified and none waiting for review."
         extract_label = "Open review"
     elif counts["skipped"] > 0:
-        extract_status = f"No records waiting for review: {counts['skipped']} set aside, none verified."
+        extract_status = f"No records waiting for review: {counts['skipped']} dismissed, none verified."
         extract_label = "Open review"
     else:
         extract_status = "No records extracted and verified yet. Click Extract new files to preview and run extraction, then review each record."

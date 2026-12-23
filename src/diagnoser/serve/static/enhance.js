@@ -87,12 +87,44 @@
     input.dispatchEvent(new Event("input", { bubbles: true }));
   }
 
-  function makeBanner(level, text) {
+  // `links`: the phrases of `text` that are links, in order, each with an address on this site.
+  function makeBanner(level, text, links) {
     var p = document.createElement("p");
     p.className = "banner " + level;
     p.setAttribute("role", level === "fail" ? "alert" : "status");
-    p.textContent = text;
+    var at = 0;
+    (links || []).forEach(function (link) {
+      var start = text.indexOf(link.text, at);
+      if (start < 0 || !/^\/(?![\/\\])/.test(link.href)) {
+        return;
+      }
+      p.appendChild(document.createTextNode(text.slice(at, start)));
+      var a = document.createElement("a");
+      a.href = link.href;
+      a.textContent = link.text;
+      p.appendChild(a);
+      at = start + link.text.length;
+    });
+    p.appendChild(document.createTextNode(text.slice(at)));
     return p;
+  }
+
+  // A link into a closed list (Setup's steps, "Add another person") opens it and goes there.
+  function openHashTarget() {
+    var target = window.location.hash.length > 1 && document.getElementById(window.location.hash.slice(1));
+    if (!target) {
+      return;
+    }
+    var opened = false;
+    for (var el = target; el; el = el.parentElement) {
+      if (el.tagName === "DETAILS" && !el.open) {
+        el.open = true;
+        opened = true;
+      }
+    }
+    if (opened) {
+      target.scrollIntoView();
+    }
   }
 
   function setFormButtonsDisabled(form, disabled) {
@@ -245,11 +277,11 @@
           }
           setFormButtonsDisabled(form, false);
           if (st.status === "completed") {
-            resultBox.replaceChildren(makeBanner("ok", st.message || "Done."));
+            resultBox.replaceChildren(makeBanner("ok", st.message || "Done.", st.links));
           } else if (st.status === "cancelled") {
-            resultBox.replaceChildren(makeBanner("warn", st.message || "Cancelled."));
+            resultBox.replaceChildren(makeBanner("warn", st.message || "Cancelled.", st.links));
           } else {
-            resultBox.replaceChildren(makeBanner("fail", st.error || "The task could not finish."));
+            resultBox.replaceChildren(makeBanner("fail", st.error || "The task could not finish.", st.links));
           }
           return false;
         });
@@ -293,11 +325,11 @@
       }
       if (resultBox) {
         if (st.status === "completed") {
-          resultBox.replaceChildren(makeBanner("ok", st.message || "Done."));
+          resultBox.replaceChildren(makeBanner("ok", st.message || "Done.", st.links));
         } else if (st.status === "cancelled") {
-          resultBox.replaceChildren(makeBanner("warn", st.message || "Cancelled."));
+          resultBox.replaceChildren(makeBanner("warn", st.message || "Cancelled.", st.links));
         } else {
-          resultBox.replaceChildren(makeBanner("fail", st.error || "The task could not finish."));
+          resultBox.replaceChildren(makeBanner("fail", st.error || "The task could not finish.", st.links));
         }
       }
       return false;
@@ -310,6 +342,8 @@
       syncRange(sliders[i], false);
     }
     initTaskPage();
+    openHashTarget();
+    window.addEventListener("hashchange", openHashTarget);
   }
 
   document.addEventListener("click", function (event) {

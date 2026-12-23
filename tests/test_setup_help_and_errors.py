@@ -416,7 +416,7 @@ def test_partial_import_and_extract_summaries_give_plain_next_steps_not_logs(fx,
     r_ext = client.post("/setup/run/extract", headers=POST)
     assert r_ext.status_code == 303
     after_ext = client.get("/setup")
-    assert "Extracted 1 file(s) (3 lab row(s)) ready for your review." in after_ext.text
+    assert 'Extracted 1 file(s) (3 lab row(s)) <a href="/review">ready for your review</a>.' in after_ext.text
     assert "2 file(s) skipped." in after_ext.text
     assert "check the log folder" not in after_ext.text.lower()
     assert 'href="/inventory#assign"' in after_ext.text

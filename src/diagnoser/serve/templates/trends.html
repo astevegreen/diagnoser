@@ -9,8 +9,8 @@
   <p class="banner fixtures">Synthetic fixtures: every name and number on this page is invented. No real data is open.</p>
   {% endif %}
 </header>
-{% if message %}<p class="banner {{ message[0] }}">{{ message[1] }}</p>{% endif %}
-{% if error %}<p class="banner fail" role="alert">Not saved: {{ error }}.</p>{% endif %}
+{% if message %}<p class="banner {{ message[0] }}">{{ message[1] | linked }}</p>{% endif %}
+{% if error %}<p class="banner fail" role="alert">Not saved: {{ error | linked }}.</p>{% endif %}
 
 {% if not cache %}
 <section><p class="banner warn">There is no cache yet. Press <a href="/setup#update-database">Update database on Setup</a>, then reload this page. (Terminal: <code>uv run diagnoser rebuild</code>.)</p></section>
@@ -28,7 +28,7 @@
   </div>
   {% if view == "set" %}
   {% if set_stale %}
-  <p class="banner warn" id="set-stale" role="status">The database doesn't hold every set-range decision yet, so these charts may be out of date. Run Update database on <a href="/setup">Setup</a>, then reload.</p>
+  <p class="banner warn" id="set-stale" role="status">The database doesn't hold every set-range decision yet, so these charts may be out of date. Run <a href="/setup#update-database">Update database on Setup</a>, then reload.</p>
   {% elif set_count == 0 %}
   <p class="banner info" id="set-none">No set range is accepted for this person yet, so each chart draws the lab's printed range, dotted. Accept one on <a href="/ranges">Set ranges</a>.</p>
   {% endif %}

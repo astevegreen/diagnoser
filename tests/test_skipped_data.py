@@ -2,6 +2,7 @@
 whose extract can't be read, and Drive's conflict copies of an archived phone response. Synthetic data only."""
 
 import json
+import re
 import shutil
 import sqlite3
 from datetime import timedelta, timezone
@@ -56,7 +57,7 @@ def test_update_database_warns_about_a_cut_line_on_every_page_until_it_is_gone(f
     good = _events_file(fx).read_bytes()
     _events_file(fx).write_bytes(good + CUT)
     r = client.post("/setup/run/rebuild", headers=POST)
-    page = unescape(r.text)
+    page = unescape(re.sub(r"</?a\b[^>]*>", "", r.text))
     assert r.url.path == "/setup" and "1 item(s) were skipped or need a look" in page
     assert "Skipped 1 event line(s)" in page and _event_place(fx) in page and "wobble" not in page
     for cause in ("cut short", "edited by hand", "still syncing", "correct the typo", "press Update database"):
@@ -170,7 +171,7 @@ def test_a_mix_of_good_older_and_damaged_folders_rebuilds_warns_and_is_repaired(
     counts, _ = run_rebuild(fx.ctx, fx.cfg)
     assert counts["import_folders_skipped"] == 2
     assert {f for _k, f in _activities(fx)} == {f"garmin/{good.name}"} and len(_activities(fx)) == 6
-    page = unescape(client.get("/").text)
+    page = unescape(re.sub(r"</?a\b[^>]*>", "", client.get("/").text))
     assert "Skipped 2 Garmin or wearable import folder(s)" in page and "press Import inbox & Garmin on Setup" in page
     assert f"{older.name} (written by an older version of Diagnoser)" in page and f"{damaged.name} (its extract is damaged" in page
 

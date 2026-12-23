@@ -9,12 +9,12 @@
   {% endif %}
 </header>
 
-{% if message %}<p class="banner {{ message[0] }}">{{ message[1] }}</p>{% endif %}
+{% if message %}<p class="banner {{ message[0] }}">{{ message[1] | linked }}</p>{% endif %}
 
 {% if not cfg or not inv %}
 <section><p class="banner warn">This machine has no data root yet. Run <code>uv run diagnoser init &lt;data root&gt;</code> in a terminal.</p></section>
 {% elif inv.error %}
-<section><p class="banner fail">{{ inv.error }}</p></section>
+<section><p class="banner fail">{{ inv.error | linked }}</p></section>
 {% else %}
 
 <section id="totals">

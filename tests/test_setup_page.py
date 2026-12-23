@@ -238,15 +238,15 @@ def test_checklist_progression_from_incomplete_to_complete(fx, fake_keyring):
     held = first.read_text(encoding="utf-8")
     first.unlink()
     none_verified = setup_page.build_checklist(state, cfg).next_step
-    assert none_verified.id == "extract_review" and "Verify at least one to move on" in none_verified.status_text
-    # Every record set aside, none verified: that review is finished too
+    assert none_verified.id == "extract_review" and "Verify at least one, or dismiss them all" in none_verified.status_text
+    # Every record dismissed, none verified: that review is finished too
     staged = review.staging_path(root, "pa", "2222222222222222")
     staged_text = staged.read_text(encoding="utf-8")
     second_text = second.read_text(encoding="utf-8")
     second.unlink()
     staged.write_text(json.dumps({**json.loads(staged_text), "status": "skipped"}), encoding="utf-8")
     aside = by_id(setup_page.build_checklist(state, cfg))["extract_review"]
-    assert aside.done and "1 set aside" in aside.status_text
+    assert aside.done and "1 dismissed" in aside.status_text
     staged.write_text(staged_text, encoding="utf-8")
     second.write_text(second_text, encoding="utf-8")
     first.write_text(held, encoding="utf-8")

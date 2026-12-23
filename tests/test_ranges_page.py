@@ -373,7 +373,7 @@ def test_a_birth_date_changed_on_setup_shows_the_database_is_behind(fx, drafts):
     toml.write_text(toml.read_text(encoding="utf-8").replace("birth_year = 1981", "birth_year = 1981\nbirth_date = 1981-11-20"),
                     encoding="utf-8")
     text = c.get("/ranges").text
-    assert 'id="cache-state"' in text and "a birth date or sex changed on Setup since" in text
+    assert 'id="cache-state"' in text and 'a birth date or sex changed <a href="/setup#profiles">on Setup</a> since' in text
     rebuild.run_rebuild(fx.ctx, fx.cfg)
     assert 'id="cache-state"' not in c.get("/ranges").text
 
@@ -573,7 +573,7 @@ def test_setup_saves_sex_and_leaves_it_not_set(fx):
     r = c.post("/setup/profiles", data=form | {"sex": "male"}, headers=POST)
     assert r.status_code == 303 and r.headers["location"] == "/setup?msg=setup_profile_saved_ranges#profiles"
     assert _profiles(fx)["pb"]["sex"] == "male"
-    assert "My set range uses the new birth date or sex from the next Update database" in unescape(c.get(r.headers["location"]).text)
+    assert 'from the next <a href="/setup#update-database">Update database</a>.' in c.get(r.headers["location"]).text
     r = c.post("/setup/profiles", data=form | {"sex": ""}, headers=POST)
     assert r.status_code == 303 and "sex" not in _profiles(fx)["pb"]
     r = c.post("/setup/profiles", data=form | {"sex": ""}, headers=POST)  # nothing the ranges read changed
