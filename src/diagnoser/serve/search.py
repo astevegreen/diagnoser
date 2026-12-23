@@ -25,7 +25,7 @@ from pathlib import Path
 
 from fastapi import APIRouter, Request
 
-from diagnoser import docname, inventory, issues, medications, pages, phone_queue, rebuild, review, rowkey, safety_rules, trends, versioning
+from diagnoser import docname, events, inventory, issues, medications, pages, phone_queue, rebuild, review, rowkey, safety_rules, trends, versioning
 from diagnoser.dates import local_day
 from diagnoser.errors import UserError
 from diagnoser.place import place
@@ -421,7 +421,7 @@ def run(state, root: Path | None, profile: str, pats: list[re.Pattern], today: s
         answer.database = why == ""
 
     # `events.read` leaves out what it can't read without saying so; this names it.
-    if problem := _attempt(state, answer, "Saved entries", lambda: loose_ends._event_problem(root)):
+    if problem := _attempt(state, answer, "Saved entries", lambda: events.problem(root)):
         answer.problems.append(f"Saved entries: {problem}")
     log = _attempt(state, answer, "Medication log", lambda: medications.load(root, profile))
     if log is not None:

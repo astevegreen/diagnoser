@@ -423,7 +423,7 @@ def _fail(*_a, **_k):
 
 @pytest.mark.parametrize("target, name, line", [
     (loose_ends, "_database", "Newer entries: the database couldn't be checked"),
-    (loose_ends, "_event_problem", "Saved entries: it couldn't be read"),
+    (events, "problem", "Saved entries: it couldn't be read"),
     (medications, "load", "Medication log: it couldn't be read"),
     (issues, "load", "Issues and check-ins: it couldn't be read"),
     (search, "_not_read_in", "Documents not read in yet: they couldn't be counted"),
