@@ -4,6 +4,7 @@ All notable changes to Diagnoser are listed here, in the style of [Keep a Change
 
 ## [Unreleased]
 
+- Setup shows **Update database** at the top, where it was hidden in the closed list of steps. Records waiting for review no longer hold Setup on step 7: Review records is the first button there, and the next step moves on once at least one record is verified.
 - The brief's lab section is now headed "Abnormal labs": it lists flagged and out-of-range results, and never checked for drift.
 - Home's loose ends now list a missing backup, or one over 30 days old, with a link to Setup's backup section.
 - The brief shows a planned course's last day under its start date.

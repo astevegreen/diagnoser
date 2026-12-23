@@ -218,6 +218,32 @@ def test_checklist_progression_from_incomplete_to_complete(fx, fake_keyring):
     s5 = setup_page.build_checklist(state, cfg)
     assert by_id(s5)["extract_review"].done
 
+    # Records waiting for review don't hold Setup on step 7: the next step moves on, and Review is the first button
+    first, second = vdir / "1111111111111111.json", vdir / "2222222222222222.json"
+    second.write_text(first.read_text(encoding="utf-8").replace("1111111111111111", "2222222222222222"), encoding="utf-8")
+    review.reopen(root, "pa", "2222222222222222", cfg.machine_id)
+    waiting = setup_page.build_checklist(state, cfg)
+    step = by_id(waiting)["extract_review"]
+    assert not step.done and [b.label for b in step.buttons] == ["Review records", "Extract new files"]
+    assert waiting.next_step is not None and waiting.next_step.id == "import_rebuild"
+    assert waiting.next_step.buttons[0].label == "Update database"
+    page = client.get("/setup").text
+    assert "/setup/run/rebuild" in page[page.index('id="update-database"'):page.index('class="setup-steps-details"')]
+    # With nothing verified yet, reviewing one record does come first
+    held = first.read_text(encoding="utf-8")
+    first.unlink()
+    assert setup_page.build_checklist(state, cfg).next_step.id == "extract_review"
+    first.write_text(held, encoding="utf-8")
+    # Once the other steps are done, the waiting records are the next step again
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(setup_page, "_mappings_step", lambda *a: (True, False, ""))
+        rebuild.run_rebuild(fx.ctx, cfg)
+        medications.act(root, "pa", {"action": "confirm", "items": []}, cfg.machine_id)
+        issues.act(root, "pa", {"action": "create", "title": "Elbow ache"}, cfg.machine_id)
+        rebuild.run_rebuild(fx.ctx, cfg)
+        assert setup_page.build_checklist(state, cfg).next_step.id == "extract_review"
+    review.staging_path(root, "pa", "2222222222222222").unlink()
+
     # Complete step 8: rebuild cache (with empty inbox)
     rebuild.run_rebuild(fx.ctx, cfg)
     s6 = setup_page.build_checklist(state, cfg)
