@@ -140,6 +140,9 @@ One style each, by class, so templates only choose:
   "Records & setup: N pages need you" row (`info` dot) linking to `/records`. "No loose ends today" shows only when the database is current and every source was read, with what was
   checked and when; otherwise the block lists what it couldn't check. A check added to it must fail into that list,
   never into zero.
+- **Flare check**: `section.flare-check` above an issue's check-ins, once the owner accepted the rule (`flare.py`): one
+  `.med-card` per check, never a joined verdict. `warn` when a check is met or entries couldn't be read, `info` when it
+  can't tell, `calm` otherwise; never `ok`, since a calm score is no all-clear.
 - **KPI**: `.kpi-line`, whose first `strong` is the figure in `--text-kpi` and whose text is its context
   ("1 item currently taken"); `.kpi` for a bare figure.
 - **Segmented**: `.segmented`, a pill of two or three choices: `button`s with `aria-pressed` (the appearance
