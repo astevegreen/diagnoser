@@ -857,14 +857,14 @@ def page_model(state: Any, *, active_section: str | None = None) -> dict[str, An
     for tok in all_tokens:
         entry = identities_data.get(tok, {})
         display = str(profiles_data.get(tok, {}).get("display_name") or tok)
-        values = {
+        entries = {
             f: "\n".join(entry.get(f, []))
             for f in scrub.FIELDS
         }
         identities_forms.append({
             "token": tok,
             "display_name": display,
-            "values": values,
+            "entries": entries,
             "list_hash": identities_hash(entry),
         })
 
