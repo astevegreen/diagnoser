@@ -131,7 +131,7 @@ HISTORY_NOTE = ("`answers` are the owner's own statements: an answer of \"no\" i
                 "Every question in `not_answered`, `open_questions` and `declined` is unknown: never read it as a no. "
                 "Never ask a `declined` question again.")
 RECENT_WEEKS = 12
-WEARABLE_NOTE = ("Flares aren't marked: the severity that counts as a flare hasn't been set. "
+WEARABLE_NOTE = ("Flares aren't marked in this bundle. "
                  "A weekly metric's `differs` lists each day another source's `other_value` was outside its usual agreement "
                  "with the preferred source's `value` (robust limits of agreement on their percentage difference, over every day "
                  f"both reported); a metric with fewer than {biometrics.MIN_PAIRED_DAYS} such days isn't compared, so has no `differs`.")

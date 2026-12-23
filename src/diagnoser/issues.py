@@ -99,7 +99,7 @@ from collections.abc import Callable
 from datetime import date
 from pathlib import Path
 
-from diagnoser import checkin_form, events, history_form, redflags, regimen, safety_rules
+from diagnoser import checkin_form, events, flare, history_form, redflags, regimen, safety_rules
 from diagnoser.dates import local_day, normalize_compact_date, resolve_date_form
 from diagnoser.errors import UserError
 from diagnoser.scrub import Scrubber
@@ -119,6 +119,7 @@ ANSWER_SOURCES = ("history", "clarify")
 QUESTION_STATUSES = ("open", "answered", "declined")
 # Everything the replay reads: the issues, the medication log (the red flags' context and triggers), the acknowledgements,
 # the safety rules accepted and withdrawn.
+_CHECKIN_KINDS = (CHECKIN, CHECKIN_ATTACHED, CHECKIN_RETRACTED, CHECKIN_RESTORED)
 REPLAY_KINDS = (*ISSUE_KINDS, *regimen.EVENT_KINDS, redflags.ACK, *safety_rules.REPLAY_KINDS)
 REGIMEN_TRIGGERS = (regimen.STARTED, regimen.CHANGED, regimen.STOPPED)
 COUNTS = ("issues", "issue_checkins", "issue_checkins_unmatched", "issue_events_skipped", "red_flag_hits", "issue_answers",
@@ -352,6 +353,7 @@ class Book:
         self.hits: list[dict] = []
         self.acks: dict[tuple[object, str], str | None] = {}  # (profile, hit key) -> when acknowledged
         self.skipped = 0
+        self.skipped_checkins: dict[object, int] = {}  # profile -> check-in entries among them: scores that may be missing
         # (profile, check-in id) -> (the check-in, its pending key or None when attached, its hits): what Undo took out
         self.retracted: dict[tuple[object, str], tuple[dict, tuple[object, str] | None, list[dict]]] = {}
         self.answers: dict[tuple[object, str], dict[str, dict]] = {}  # (profile, issue_id) -> question key -> the latest answer
@@ -389,6 +391,8 @@ class Book:
             self._apply(profile, ev)
         except Skip:
             self.skipped += 1
+            if kind in _CHECKIN_KINDS:
+                self.skipped_checkins[profile] = self.skipped_checkins.get(profile, 0) + 1
 
     def check(self, profile, ev: dict) -> None:
         """Raise Skip if an issue event wouldn't apply; changes nothing. (`act` checks an acknowledgement's key itself.)"""
@@ -1125,6 +1129,11 @@ def page_model(root: Path, profile: str, cache_db: Path | None = None) -> dict:
     mine = [i for i in book.issues.values() if i["profile"] == profile]
     mine.sort(key=lambda i: (i["title"].casefold(), i["issue_id"]))
     titles = {i["issue_id"]: i["title"] for i in mine}
+    decided = book.safety.get(profile)
+    flare_rule = safety_rules.flare_rule(decided)
+    unread = bool(events.problem(root, profile))
+    unsure = unread or bool(book.skipped_checkins.get(profile))
+    waiting = sum(1 for c in book.unmatched if c["severity_0_10"] is not None)
     out_active, out_closed = [], []
     for i in mine:
         cs = [c for c in book.ordered_checkins() if c["issue_id"] == i["issue_id"]]
@@ -1143,7 +1152,8 @@ def page_model(root: Path, profile: str, cache_db: Path | None = None) -> dict:
                "history": history, "answered": sum(1 for q in history if q["answer"]),
                "crisis": history_form.crisis_for(i["body_system"], book.answers.get((profile, i["issue_id"]), {})),
                "asks": [{"ask_id": k, "questions": v, "open": sum(1 for q in v if not q["answer"])} for k, v in asks.items()],
-               "labs": _labs_model(labs_of(book, profile, i["issue_id"]), tests)}
+               "labs": _labs_model(labs_of(book, profile, i["issue_id"]), tests),
+               "flare": flare.view(flare_rule, cs, day_of, unsure, waiting) if flare_rule else None}
         (out_active if i["status"] == "active" else out_closed).append(row)
     unmatched: dict[str, dict] = {}
     for c in book.unmatched:
@@ -1157,6 +1167,7 @@ def page_model(root: Path, profile: str, cache_db: Path | None = None) -> dict:
             "issues": [{"issue_id": i["issue_id"], "title": i["title"], "status": i["status"]} for i in mine],
             "unmatched": sorted(unmatched.values(), key=lambda u: u["name"].casefold()),
             "unnamed": [c for c in book.unmatched if not c["name"]],
+            "rules_unread": unread or bool(decided and decided.skipped),  # a rule the owner accepted may be missing or out of date
             "flags": flags, "safety": safety_model(book, profile), "skipped": book.skipped, "severity": SEVERITY,
             "today": date.today().isoformat(), "backdate_min": date.fromordinal(date.today().toordinal() - BACKDATE_DAYS).isoformat(),
             "q": checkin_form.BY_KEY,  # the check-in's labels, shared with the phone Form; each issue's chips: its words, then its system's

@@ -69,6 +69,7 @@ def test_every_draft_has_its_sources_and_a_message(draft):
         assert s.url.startswith(("https://", "http://")) and 1990 < s.year <= 2026 and s.body and s.document
     assert draft.sources and draft.title and draft.condition and draft.limits
     texts = [c.message for c in draft.clauses] + ([draft.signal.effect] if draft.signal else [])
+    texts += [draft.flare.unusual, draft.flare.change] if draft.flare else []
     assert texts and all(t.strip() for t in texts)
     assert all(o.sources for o in options), "an answer shows what stands behind it"
 
@@ -152,7 +153,7 @@ def test_wording_of_ours_is_shown_with_the_message_and_kept_on_acceptance():
 def test_a_source_that_is_unconfirmed_keeps_its_mark():
     every = {s.url: s for d in DRAFTS for s in (*d.sources, *(x for c in d.choices for o in c.options for x in o.sources))}
     by_tool = {u for u, s in every.items() if "tool that summarises" in s.mark}
-    assert len(by_tool) == 6  # CDC and the American Heart Association twice each, the 2006 guideline, Cleveland Clinic
+    assert len(by_tool) == 8  # CDC and the American Heart Association twice each, the 2006 guideline, Cleveland Clinic; Hui and NHSRplotthedots
     assert any(s["mark"] for s in rule("sr-calf-clot")["sources"])
 
 

@@ -5,18 +5,19 @@
   {% for s in sources %}<li><a href="{{ s.url }}" rel="noopener noreferrer" target="_blank">{{ s.body }}, {{ s.document }}, {{ s.year }}</a>{% if s.says %}: {{ s.says }}{% endif %}{% if s.mark %} <span class="badge warn">Unverified or weak</span> {{ s.mark }}{% endif %}</li>{% endfor %}
 </ul>
 {%- endmacro %}
-{% macro message_list(messages) -%}
-{% for m in messages %}<p class="banner calm">{% if m.when %}<strong>Trigger: {{ m.when }}.</strong> {% endif %}{{ m.message }}</p>{% if m.ours %}<p class="hint"><span class="badge warn">Our wording, not the source's</span> {{ m.ours }}</p>{% endif %}{% endfor %}
+{% macro message_list(messages, tag="Our wording, not the source's") -%}
+{% for m in messages %}<p class="banner calm">{% if m.when %}<strong>{{ m.when | capitalize if tag == TECHNICAL else "Trigger: " ~ m.when }}.</strong> {% endif %}{{ m.message }}</p>{% if m.ours %}<p class="hint"><span class="badge warn">{{ tag }}</span> {{ m.ours }}</p>{% endif %}{% endfor %}
 {%- endmacro %}
 {% macro person_ticks(prefix, d) -%}
 {% for p in d.people %}
 <label class="checkbox-row" for="{{ prefix }}-{{ d.id }}-{{ p.token }}"><input type="checkbox" id="{{ prefix }}-{{ d.id }}-{{ p.token }}" name="profiles" value="{{ p.token }}"> {{ p.name }} (<code>{{ p.token }}</code>)</label>
 {% endfor %}
 {%- endmacro %}
+{% set TECHNICAL = "Technical choice, not a published figure" %}
 {% block body %}
 <header class="page-head">
   <h1>Safety rules</h1>
-  <p class="page-lede">Choose, for each person, which drafted red flags and medicine signals may show a warning. Nothing here runs until you accept it.</p>
+  <p class="page-lede">Choose, for each person, which drafted red flags, medicine signals and flare check may show a warning. Nothing here runs until you accept it.</p>
   {% if mode == "fixtures" %}
   <p class="banner fixtures">Synthetic fixtures: every name and number on this page is invented. No real data is open.</p>
   {% endif %}
@@ -34,6 +35,7 @@
     <li>It never reads typed words, on purpose: nothing here can tell “no chest pain” from “chest pain”.</li>
     <li>It doesn't read a new issue, the history answers, lab results, watch data or age. The phone Form has no warning-sign boxes, so a check-in sent with it trips no box rule.</li>
     <li>It looks when an entry is saved. An antibiotic logged after the check-in isn't matched to that check-in.</li>
+    <li>The flare check reads only severity scores. It compares them with earlier ones; it never says what a rise means.</li>
     <li>A signal marks a medicine or a chart. It never says that a result is wrong or that a medicine caused a symptom.</li>
   </ul>
   <p class="muted">Lab drift from a person's own baseline and steroid injections near a tendon have no draft here yet. {{ read_note }}</p>
@@ -57,7 +59,8 @@
       {% if r.draft_moved %}<span class="badge warn">the draft has changed since; your accepted copy stays in force</span>{% endif %}
       {% if r.draft_gone %}<span class="badge warn">the draft is no longer in the table; your accepted copy stays in force</span>{% endif %}</p>
     <p class="muted">{{ r.condition }}{% if r.picked %} Your picks: {{ r.picked | join("; ") }}.{% endif %}{% if r.rule_kind == "flag" %} {{ "It also reads earlier entries." if r.earlier else "It reads only entries made after you accepted it." }}{% endif %}</p>
-    {{ message_list(r.messages) }}
+    {{ message_list(r.messages, TECHNICAL) if r.rule_kind == "flare" else message_list(r.messages) }}
+    {% if r.rule_kind == "flare" %}<p><a href="/issues?profile={{ p.token }}">Issues</a> shows both checks above each issue's list of check-ins.</p>{% endif %}
     {% if r.matches is not none %}<p>{% if r.matches %}In the log: {{ r.matches | join(", ") }}.{% else %}No medicine in the log matches it by name. One matched only by its RxNorm code is still marked on the charts and in the differential.{% endif %}</p>{% endif %}
     <details class="sub"><summary>Sources</summary>{{ source_list(r.sources) }}</details>
     <form method="post" action="/safety/withdraw"><input type="hidden" name="profile" value="{{ p.token }}"><input type="hidden" name="rule_id" value="{{ r.rule_id }}"><button type="submit" class="ghost" aria-label="Withdraw {{ r.title }} for {{ p.name }}">Withdraw</button></form>
@@ -71,13 +74,13 @@
 {% for heading, anchor, drafts in groups %}
 <section id="{{ anchor }}">
   <h2>{{ heading }}</h2>
-  <p class="muted">{% if anchor == "flags" %}A red flag shows its message on the Issues page and holds that issue's differential until you acknowledge it.{% else %}A signal goes with the person's differential as a known link, with its source, and colors the medicine's bar on the charts of the tests it names.{% endif %} Where the sources leave a choice, the answers stand side by side, each with what is behind it. None is marked as the usual one: the choice is yours. A message with [square brackets] shows wording that another question decides.</p>
+  <p class="muted">{% if anchor == "flags" %}A red flag shows its message on the Issues page and holds that issue's differential until you acknowledge it.{% elif anchor == "flare" %}Once you accept it, two checks stand above each issue's list of check-ins on the Issues page, each with its own answer and numbers. They raise no banner and hold nothing. No agent sees them. The figures come from a source check on 21 December 2026; most papers were read as abstracts only. A figure marked as recommended is our suggestion, not a source's, and nothing is picked for you.{% else %}A signal goes with the person's differential as a known link, with its source, and colors the medicine's bar on the charts of the tests it names.{% endif %} Where the sources leave a choice, the answers stand side by side, each with what is behind it.{% if anchor != "flare" %} None is marked as the usual one: the choice is yours. A message with [square brackets] shows wording that another question decides.{% endif %}</p>
   {% for d in drafts %}
   <details class="med-card" id="draft-{{ d.id }}">
     <summary><strong>{{ d.title }}</strong>
       {% for p in d.people %}<span class="badge {{ p.status[0] }}">{{ p.name }}: {{ p.status[1] }}</span> {% endfor %}</summary>
     <p><strong>What sets it off:</strong> {{ d.condition }}</p>
-    {% if d.messages %}<p>The message, word for word:</p>{{ message_list(d.messages) }}{% endif %}
+    {% if d.messages %}{% if d.kind == "flare" %}<p>The two checks:</p>{{ message_list(d.messages, TECHNICAL) }}{% else %}<p>The message, word for word:</p>{{ message_list(d.messages) }}{% endif %}{% endif %}
     <ul>{% for x in d.limits %}<li>{{ x }}</li>{% endfor %}</ul>
     <details class="sub"><summary>Sources</summary>{{ source_list(d.sources) }}</details>
     <form method="post" action="/safety/accept">
@@ -89,6 +92,7 @@
         <div class="form-group">
           <label class="checkbox-row" for="{{ d.id }}-{{ c.id }}-{{ o.id }}"><input type="radio" id="{{ d.id }}-{{ c.id }}-{{ o.id }}" name="pick:{{ c.id }}" value="{{ o.id }}"{% if not c.only %} required{% endif %}> {{ o.label }}</label>
           {% if o.number %}<label for="{{ d.id }}-{{ c.id }}-{{ o.id }}-n">{{ o.number.label }}</label> <input id="{{ d.id }}-{{ c.id }}-{{ o.id }}-n" name="number:{{ c.id }}:{{ o.id }}" inputmode="numeric" size="8" placeholder="your number">{% endif %}
+          {% if o.recommended %}<p class="hint"><span class="badge info">Recommended</span> Because {{ o.recommended }}</p>{% endif %}
           {% if o.note %}<p class="muted hint">{{ o.note }}</p>{% endif %}
           {{ message_list(o.messages) }}
           {{ source_list(o.sources) }}
