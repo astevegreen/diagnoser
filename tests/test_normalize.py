@@ -364,24 +364,22 @@ _DIM = {
     **{u: ("cells", 1e6) for u in ("millionsperm", "m/ejaculate", "m/ejac", "millionperejaculate")},
     **{u: ("cells", 1) for u in ("/ejaculate", "sperm/ejaculate")},
     "ug/ml": ("g/L", 1e-3), "miu/ml": ("IU/L", 1), "mu/ml": ("IU/L", 1), "inr": ("ratio", 1), "{inr}": ("ratio", 1),
-    **{u: ("s", 1) for u in ("s", "sec", "secs", "second", "seconds")},
-    **{f"{u}{c}": dim for c in ("", "creat", "{creat}", "creatinine", "cr", "ofcreatinine") for u, dim in {
+    **{u: ("s", 1) for u in ("s", "sec", "sec.", "secs", "second", "seconds")},
+    **{f"{u}{c}": dim for c in ("", "creat", "creat.", "{creat}", "crea", "creatinine", "cr", "ofcreatinine") for u, dim in {
         "mg/g": ("g/g", 1e-3), "ug/mg": ("g/g", 1e-3), "mg/mg": ("g/g", 1), "g/g": ("g/g", 1), "mg/mmol": ("g/mol", 1), "g/mol": ("g/mol", 1)}.items()},
     **{f"{u}{per}": ("g/day", s) for u, s in (("mg", 1e-3), ("g", 1)) for per in ("/24h", "/24hr", "/24hrs", "/24hour", "/24hours", "/day", "/d")},
     **{u: ("g/g", 1e-6) for u in ("ug/g", "mg/kg", "ug/gstool", "ug/g{stool}")},
-    # FEU and DDU are dimensions of their own; a plain mass unit takes its code's (`_kind`).
-    **{f"{u}{end}": (kind, s) for kind in ("feu", "ddu") for end in (kind, f"{{{kind}}}", f"({kind})")
-       for u, s in (("ng/ml", 1e-6), ("ug/l", 1e-6), ("ug/ml", 1e-3), ("mg/l", 1e-3))},
+    # FEU and DDU are dimensions of their own.
+    **{unit: (kind, s) for kind in ("feu", "ddu") for m, v, s in (("ng", "ml", 1e-6), ("ug", "l", 1e-6), ("ug", "ml", 1e-3), ("mg", "l", 1e-3))
+       for unit in (f"{m}/{v}{kind}", f"{m}/{v}{{{kind}}}", f"{m}/{v}({kind})", f"{m}{kind}/{v}")},
 }
 _GONADOTROPINS = {"15067-2", "10501-5"}  # their "U/L" and "IU/L" are international units, not an enzyme's activity
-_DDIMER = {"48065-7": "feu", "48066-5": "ddu"}
 
 
 def _dimension(loinc, unit):
-    dim, size = _DIM[unit]
     if loinc in _GONADOTROPINS and unit in ("u/l", "iu/l"):
         return "IU/L", 1
-    return (_DDIMER[loinc], size) if loinc in _DDIMER and dim == "g/L" else (dim, size)
+    return _DIM[unit]
 
 
 # g/mol (IUPAC atomic weights; molecular formula sums), and the charge for mEq. Typed here apart from the table.

@@ -42,7 +42,7 @@ class Lab(NamedTuple):
 _FLUIDS = "This code is for blood. If a report measures it in saliva, urine or another fluid, give that specimen its own code."
 _FREE_T = ("This code names no method. LOINC has another code for a calculated value (103227-5), so give this one to names of one kind only. "
            + _FLUIDS)
-_DDIMER = "LOINC keeps FEU and DDU results apart, and they are never converted into each other."
+_DDIMER = "LOINC keeps FEU and DDU results apart. A result whose unit doesn't say which one doesn't chart."
 
 CODES: dict[str, Lab] = {
     # Hormones.

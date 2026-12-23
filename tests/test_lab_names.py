@@ -64,6 +64,8 @@ def test_names_are_suggested_saved_converted_and_charted(fx):
     ("Lp(a)", [None], ["mg/dL"], "10835-7"), ("Lp(a)", [None], ["nmol/L"], "43583-4"), ("Lp(a)", [None], ["mg/dL", "nmol/L"], None),
     ("D-Dimer", ["Plasma"], ["ng/mL DDU"], "48066-5"), ("D-Dimer", ["Plasma"], ["mg/L FEU"], "48065-7"),
     ("D-Dimer", ["Plasma"], ["ng/mL"], None),  # the unit doesn't say which kind
+    ("D-Dimer", ["Plasma"], ["ng/mL FEU", "ng/mL"], None), ("D-Dimer", ["Plasma"], ["ng/mL DDU", "ng/mL"], None),
+    ("D-Dimer", ["Plasma"], ["mcg FEU/mL"], "48065-7"), ("Urine Albumin/Creatinine Ratio", [None], ["mg/g Creat."], "9318-7"),
     ("Free PSA", [None], ["%"], "12841-3"), ("% Free PSA", [None], ["%"], "12841-3"), ("Free PSA", [None], ["ng/mL"], "10886-0"),
     ("Cortisol", [None], ["ug/dL"], None), ("Cortisol", ["Serum"], ["ug/dL"], "2143-6"), ("Cortisol", ["Saliva"], ["ug/dL"], None),
     ("Testosterone", ["Saliva"], ["ng/dL"], None), ("Testosterone", ["Serum", "Saliva"], ["ng/dL"], None),
@@ -94,4 +96,9 @@ def test_the_suggested_codes_are_in_the_unit_table_and_apart_from_semen():
 def test_the_two_kinds_of_d_dimer_and_lipoprotein_a_never_convert_into_each_other():
     assert normalize.factor("48065-7", "ng/mL DDU") is None and normalize.factor("48066-5", "ng/mL FEU") is None
     assert normalize.factor("10835-7", "nmol/L") is None and normalize.factor("43583-4", "mg/dL") is None
-    assert not checks.same_unit("ng/mL FEU", "ng/mL DDU")
+    for code in ("48065-7", "48066-5"):
+        assert normalize.factor(code, "ng/mL") is None
+    for other in ("ng/mL DDU", "ng/mL", "ug/L"):  # a plain unit in both entries would bridge the two
+        assert not checks.same_unit("ng/mL FEU", other)
+    _, spots = checks._unit_spots("D-Dimer 230 ng/mL DDU 0-243".split())
+    assert checks._unit_on_row("ng/mL DDU", spots) and not checks._unit_on_row("ng/mL FEU", spots)

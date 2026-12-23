@@ -215,13 +215,13 @@ _MILLIONS = {  # a number in the whole ejaculate, never per volume
 
 _PH = {"ph": 1.0, "[ph]": 1.0, "phunits": 1.0, "": 1.0}  # mostly printed with no unit
 _RATIO = {"": 1.0, "ratio": 1.0, "{ratio}": 1.0}
-_SECONDS = dict.fromkeys(("s", "sec", "secs", "second", "seconds"), 1.0)
+_SECONDS = dict.fromkeys(("s", "sec", "sec.", "secs", "second", "seconds"), 1.0)
 _NG_ML = {"ng/ml": 1.0, "ug/l": 1.0}
 _GONADOTROPIN = dict.fromkeys(("miu/ml", "mu/ml", "iu/l", "u/l"), 1.0)  # here U is the international unit, not an enzyme's
 _BILIRUBIN = {"mg/dl": 1.0, "umol/l": 0.058466}  # 584.66 g/mol (Young: x 17.10)
 _APO = {"mg/dl": 1.0, "g/l": 100.0, "mg/l": 0.1}
 _URINE_ALBUMIN = {"mg/l": 1.0, "ug/ml": 1.0, "mg/dl": 10.0}
-_CREAT = ("", "creat", "{creat}", "creatinine", "cr", "ofcreatinine")  # "mg/g creat"
+_CREAT = ("", "creat", "creat.", "{creat}", "crea", "creatinine", "cr", "ofcreatinine")  # "mg/g creat"
 _PER_CREATININE = {  # creatinine 113.12 g/mol, so 1 mg/mmol is 8.840 mg/g
     **{f"{u}{c}": f for u, f in (("mg/g", 1.0), ("ug/mg", 1.0), ("mg/mg", 1000.0), ("g/g", 1000.0), ("mg/mmol", 8.8402), ("g/mol", 8.8402)) for c in _CREAT},
 }
@@ -230,10 +230,10 @@ _STOOL_MASS = {**dict.fromkeys(("ug/g", "mg/kg", "ug/gstool", "ug/g{stool}"), 1.
 
 
 def _ddimer(kind: str) -> dict[str, float]:
-    """Mass units with and without the kind. The code names the kind, so a plain unit under it is that kind; FEU and DDU
-    are never converted into each other (about 2 to 1, but it depends on the assay)."""
-    ends = ("", kind, f"{{{kind}}}", f"({kind})")
-    return {f"{u}{end}": f for u, f in (("ng/ml", 1.0), ("ug/l", 1.0), ("ug/ml", 1000.0), ("mg/l", 1000.0)) for end in ends}
+    """Mass units that say the kind. A plain one is left for review under either code: FEU and DDU differ about twofold,
+    and a plain unit in both entries would also make the two one unit to `checks.same_unit`."""
+    sizes = (("ng", "ml", 1.0), ("ug", "l", 1.0), ("ug", "ml", 1000.0), ("mg", "l", 1000.0))
+    return {unit: f for m, v, f in sizes for unit in (f"{m}/{v}{kind}", f"{m}/{v}{{{kind}}}", f"{m}/{v}({kind})", f"{m}{kind}/{v}")}
 
 
 UNITS: dict[str, tuple[str, dict[str, float]]] = {
