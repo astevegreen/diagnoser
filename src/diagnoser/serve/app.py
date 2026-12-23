@@ -454,7 +454,7 @@ def _pages_without_data(cache_db: Path, profile: str) -> set[str]:
     from diagnoser import genome_reports
 
     tables = {
-        "/garmin": ("garmin_weekly", "v_biometrics_daily_unified"),
+        "/garmin": ("garmin_weekly", "biometrics_daily"),  # the table: the unified view drops metrics with no picked source
         "/genome": ("pgx_phenotypes", "pgx_drug_links", *(r.table for r in genome_reports.REPORTS)),
     }
     try:

@@ -4,7 +4,10 @@ from __future__ import annotations
 
 import re
 import shutil
+import sqlite3
+from dataclasses import replace
 from html import unescape
+from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
@@ -96,7 +99,7 @@ def test_garmin_and_genome_show_for_a_person_with_that_data_and_their_addresses_
     for path in ("/garmin", "/genome"):
         for token in ("pa", "pb"):
             _get(c, f"{path}?profile={token}")
-    conn = __import__("sqlite3").connect(fx.ctx.cache_db)
+    conn = sqlite3.connect(fx.ctx.cache_db)
     try:
         pb = conn.execute("SELECT profile_id FROM profiles WHERE token = 'pb'").fetchone()[0]
         conn.execute("INSERT INTO pgx_phenotypes (profile_id, gene, source) VALUES (?, 'MADEUP1', 'genome_card')", (pb,))
@@ -220,6 +223,56 @@ def test_each_check_that_fails_is_unknown(demo_base, monkeypatch, target, path):
     fx = demo_base
     state, _ = _client(fx)
     assert upkeep.read(state, fx.ctx.load())[path].level == upkeep.UNKNOWN
+
+
+@pytest.mark.parametrize("text", ['["not a staged document"]', '{"status": "staged"}'])
+def test_a_staged_file_that_isnt_a_document_is_not_an_empty_queue(demo, text):
+    state, _ = _client(demo)
+    shutil.rmtree(demo.data_root / "staging")
+    bad = demo.data_root / "staging" / "pa" / "0123456789abcdef.json"
+    bad.parent.mkdir(parents=True)
+    bad.write_text(text, encoding="utf-8")
+    assert upkeep.read(state, demo.ctx.load())["/review"].level == upkeep.UNKNOWN
+
+
+def test_an_event_file_that_cant_be_read_is_never_nothing_waiting(demo, monkeypatch):
+    """The event reader skips a file Drive holds, so each page that rests on it would look empty."""
+    state, _ = _client(demo)
+    cfg = demo.ctx.load()
+    clear = upkeep.Status(upkeep.CLEAR, "Nothing waiting")
+    waiting = upkeep.Status(upkeep.WAITING, "1 thing")
+    for path in LISTED:
+        if upkeep.PAGES[path].check:
+            status = waiting if path == "/panels" else clear
+            monkeypatch.setitem(upkeep.PAGES, path, replace(upkeep.PAGES[path], check=lambda s, c, status=status: status))
+    assert upkeep.read(state, cfg)["/phone"] == clear
+    held = next((demo.data_root / "events").rglob("*.jsonl"))
+    real = Path.read_bytes
+
+    def read_bytes(self):
+        if self == held:
+            raise PermissionError("held")
+        return real(self)
+
+    monkeypatch.setattr(Path, "read_bytes", read_bytes)
+    statuses = upkeep.read(state, cfg)
+    assert {p for p, s in statuses.items() if s.level == upkeep.UNKNOWN} == {"/phone", "/sources", "/ranges", "/safety", "/setup"}
+    assert statuses["/panels"] == waiting  # what was found still counts
+    assert statuses["/review"] == clear
+
+
+def test_a_measurement_from_two_sources_waits_for_a_pick_and_keeps_garmin_in_the_sidebar(demo):
+    state, c = _client(demo)
+    conn = sqlite3.connect(demo.ctx.cache_db)
+    try:
+        pb = conn.execute("SELECT profile_id FROM profiles WHERE token = 'pb'").fetchone()[0]
+        conn.executemany("INSERT INTO biometrics_daily (profile_id, date, source, metric, value) VALUES (?, '2026-08-01', ?, 'steps', 1)",
+                         [(pb, "band-a"), (pb, "band-b")])
+        conn.commit()
+    finally:
+        conn.close()
+    assert "1 measurement needs a preferred source" in upkeep.read(state, demo.ctx.load())["/sources"].text
+    assert "Garmin" in [label for _, label, _ in _sidebar(_get(c, "/?profile=pb"))]
 
 
 def test_a_safety_draft_waits_until_every_person_has_answered_it(demo):

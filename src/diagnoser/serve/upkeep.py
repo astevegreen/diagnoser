@@ -49,19 +49,37 @@ def _unreadable_staging(root: Path) -> bool:
     """The review queue leaves out a staged file it can't read, so an empty queue alone doesn't say "nothing"."""
     for path in (root / "staging").glob("*/*.json"):
         try:
-            json.loads(path.read_text(encoding="utf-8"))
+            data = json.loads(path.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             return True
+        if not isinstance(data, dict) or "record" not in data:
+            return True
+    return False
+
+
+def _unreadable_events(root: Path) -> bool:
+    """`events.read` leaves out a file or folder it can't open (Drive holds it, or hasn't fetched it), and the pages
+    that read decisions and phone notes from it then look empty."""
+    from diagnoser.layout import iter_files
+
+    def refuse(exc: OSError) -> None:
+        raise exc
+
+    base = root / "events"
+    try:
+        if base.exists():
+            for rel, path in iter_files(base, onerror=refuse):
+                if rel.endswith(".jsonl"):
+                    path.read_bytes()
+    except OSError:
+        return True
     return False
 
 
 def _review(state, cfg) -> Status:
     from diagnoser import review
 
-    n = len(review.queue(cfg.data_root))
-    if not n and _unreadable_staging(cfg.data_root):
-        return _UNREAD
-    return _count(n, "document to check", "documents to check")
+    return _count(len(review.queue(cfg.data_root)), "document to check", "documents to check")
 
 
 def _spot_check(state, cfg) -> Status:
@@ -173,8 +191,9 @@ def _panels(state, cfg) -> Status:
 
 
 def _safety(state, cfg) -> Status:
-    """Drafted safety rules that some person has neither accepted, declined nor withdrawn, or whose draft changed
-    since. Unanswered drafts count, as on the other drafted pages: no rule is in force until the owner answers."""
+    """Drafted safety rules that some person has neither accepted nor declined, or whose draft changed since.
+    Unanswered drafts count, as on the other drafted pages: no rule is in force until the owner answers. Withdrawing
+    one leaves it unanswered there too, until it is declined."""
     from diagnoser import safety_drafts, safety_rules
 
     tokens = _tokens(cfg.data_root)
@@ -185,24 +204,33 @@ def _safety(state, cfg) -> Status:
     for draft in safety_drafts.DRAFTS:
         now = safety_drafts.draft_hash(draft)
         answers = [d.rules.get(draft.draft_id) or d.declined.get(draft.draft_id) for d in decided]
-        n += any(a["draft_hash"] != now if a else draft.draft_id not in d.withdrawn for a, d in zip(answers, decided))
+        n += any(a is None or a["draft_hash"] != now for a in answers)
     if not n and any(d.skipped for d in decided):
         return _UNREAD
     return _count(n, "drafted rule to decide", "drafted rules to decide")
 
 
 def _sources(state, cfg) -> Status:
-    """Proposed mappings to confirm, and inbox files no one mapping reads."""
-    from diagnoser import sources, wearables
+    """Proposed mappings to confirm, inbox files no one mapping reads, and metrics with no preferred source."""
+    from diagnoser import biometrics, sources, trends, wearables
 
     root = cfg.data_root
     proposals = len(sources.pending_proposals(root))
     files = sum(1 for f in wearables.inbox_status(root) if len(f["matches"]) != 1 and not f.get("picked"))
+    conn = trends.open_cache(state.ctx.cache_db)  # with no database yet there is nothing to pick between
+    try:
+        picks = sum(1 for token in (trends.profiles(conn) if conn is not None else [])
+                    for m in biometrics.sources_by_metric(conn, token) if not m["pick"])
+    finally:
+        if conn is not None:
+            conn.close()
     parts = []
     if proposals:
         parts.append(_count(proposals, "proposed mapping to confirm", "proposed mappings to confirm").text)
     if files:
         parts.append(_count(files, "inbox file without one mapping", "inbox files without one mapping").text)
+    if picks:
+        parts.append(_count(picks, "measurement needs a preferred source", "measurements need a preferred source").text)
     return Status(WAITING, ", ".join(parts)) if parts else Status(CLEAR, "Nothing waiting")
 
 
@@ -262,6 +290,20 @@ def listed() -> list[tuple[str, str]]:
     return [item for group, items in NAV_GROUPS if group not in SIDEBAR_GROUPS for item in items]
 
 
+# Pages whose reader leaves out what it can't open without saying so: for these, "nothing waiting" stands only when
+# every such file was read.
+_READS_EVENTS = ("/phone", "/sources", "/ranges", "/panels", "/safety", "/setup")
+_READS_STAGING = ("/review", "/setup")
+
+
+def _doubted(root: Path) -> set[str]:
+    out: set[str] = set()
+    for unreadable, pages in ((_unreadable_events, _READS_EVENTS), (_unreadable_staging, _READS_STAGING)):
+        if unreadable(root):
+            out.update(pages)
+    return out
+
+
 def read(state, cfg) -> dict[str, Status]:
     """Each listed page with a check, read now."""
     root = cfg.data_root if cfg is not None else None
@@ -278,6 +320,10 @@ def read(state, cfg) -> dict[str, Status]:
             if not isinstance(exc, (UserError, OSError)):
                 state.log(exc)
             out[path] = _UNREAD
+    if any(s.level == CLEAR for s in out.values()):
+        for path in _doubted(root):
+            if path in out and out[path].level == CLEAR:
+                out[path] = _UNREAD
     return out
 
 
