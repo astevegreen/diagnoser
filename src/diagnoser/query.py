@@ -78,7 +78,13 @@ READABLE: dict[str, tuple[str, ...]] = {
     # Not `withheld`: it only marks the rows left out (`ROWS_LEFT_OUT`).
     "measurements": (
         "id", "doc_id", "page", "line", "line_end", "kind", "name", "section", "site", "method", "measured_at", "comparator",
-        "value_raw", "value_num", "value_text", "unit_raw", "ref_low", "ref_high", "ref_text", "flag",
+        "value_raw", "value_num", "value_text", "unit_raw", "ref_low", "ref_high", "ref_text", "flag", "setting", "position",
+    ),
+    # Not `given_where`: a clinic's name, kept from agents as `documents.facility` is.
+    "immunizations": ("id", "doc_id", "page", "line", "line_end", "vaccine", "cvx", "given_at", "dose", "manufacturer", "site", "status"),
+    "procedures": (
+        "id", "doc_id", "page", "line", "line_end", "name", "code", "code_system", "done_at", "site", "side", "findings", "outcome", "status",
+        "specimen", "diagnosis", "grade", "margin",
     ),
     "notes": ("doc_id", "page", "line", "line_end", "section", "text"),
     # Not `reason`: rebuild copies it from the owner's typed closure reason, the same text as the event's payload.
@@ -173,7 +179,8 @@ def _concatenates(sql: str) -> bool:
 
 
 # The record tables `doc` prints, and the column naming the document in each.
-DOC_TABLES = ("lab_results", "conditions", "allergies", "imaging_studies", "measurements", "notes", "follow_ups", "record_med_mentions")
+DOC_TABLES = ("lab_results", "conditions", "allergies", "imaging_studies", "measurements", "notes", "follow_ups", "record_med_mentions",
+              "immunizations", "procedures")
 # The order `doc` prints each table's rows in; `notes` has no id column, so it goes by page and section.
 _ORDER = {t: "id" for t in DOC_TABLES} | {"notes": "page, section"}
 
@@ -336,9 +343,10 @@ def document(db: Path, doc_id: str, scrub: Scrubber) -> dict:
     conn = _read_only(db)
     conn.row_factory = sqlite3.Row
     try:
-        # Asked before the guard, which reads the marking column as NULL. A cache from before the table has no such rows.
-        held = conn.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'measurements'").fetchone()
-        measured = held is not None and conn.execute(
+        # Asked before the guard, which reads the marking column as NULL and refuses PRAGMA. A cache from before a table or
+        # a column has neither, and is read without it.
+        held = {t: {r[1] for r in conn.execute(f"PRAGMA table_info({t})")} for t in DOC_TABLES}
+        measured = bool(held["measurements"]) and conn.execute(
             "SELECT 1 FROM measurements WHERE doc_id = ? AND withheld = 1 LIMIT 1", (doc_id,)).fetchone() is None
         _guard(conn)
         cols = ", ".join(f"d.{c}" for c in READABLE["documents"] if c != "profile_id")
@@ -348,9 +356,9 @@ def document(db: Path, doc_id: str, scrub: Scrubber) -> dict:
             raise UserError(f"no document {doc_id} in the cache")
         out = {k: _value(row[k], scrub) for k in row.keys() if row[k] is not None}
         for table in DOC_TABLES:
-            if table == "measurements" and not measured:
+            if not held[table] or (table == "measurements" and not measured):
                 continue
-            tcols = [c for c in READABLE[table] if c not in ("doc_id", "profile_id")]
+            tcols = [c for c in READABLE[table] if c not in ("doc_id", "profile_id") and c in held[table]]
             rows = conn.execute(f"SELECT {', '.join(tcols)} FROM {table} WHERE doc_id = ? ORDER BY {_ORDER[table]}", (doc_id,)).fetchall()
             if rows:
                 out[table] = [{k: _value(r[k], scrub) for k in r.keys() if r[k] is not None} for r in rows]

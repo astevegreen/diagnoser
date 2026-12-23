@@ -29,7 +29,7 @@ from diagnoser import docname, events, inventory, issues, measurements, medicati
 from diagnoser.dates import local_day
 from diagnoser.errors import UserError
 from diagnoser.place import place
-from diagnoser.records import TABLE_NAMES
+from diagnoser.records import HAPPENED, TABLE_NAMES
 from diagnoser.serve import loose_ends, upkeep
 
 PATH = "/search"
@@ -38,7 +38,7 @@ MAX_CHARS = 100
 BEFORE, AFTER = 60, 160  # characters of a long text shown around its first match
 KINDS = (
     ("results", "Results"), ("notes", "Notes"), ("medications", "Medications"), ("conditions", "Conditions and allergies"),
-    ("measurements", "Measurements"), ("imaging", "Imaging"), ("follow_ups", "Follow-ups"), ("issues", "Issues"),
+    ("measurements", "Measurements"), ("imaging", "Imaging"), ("immunizations", "Vaccinations"), ("procedures", "Procedures"), ("follow_ups", "Follow-ups"), ("issues", "Issues"),
 )
 _FIELD_END = "\x00"  # between two fields: words typed as one ("25-hydroxy") never match across it
 
@@ -262,9 +262,37 @@ def _measurements(conn, profile: str, find: _Finder) -> None:
         at = _at(profile, "measurements", r)
         at["date"] = local_day(r["measured_at"]) or at["date"]
         find.add("measurements", _join(r["name"], f"({r['site']})" if r["site"] else ""), [
-            ("Value", shown), ("Method", r["method"]), ("Section", r["section"]), ("Printed range", r["ref_text"]), ("Flag", r["flag"]),
+            ("Value", shown), ("Method", r["method"]), ("Section", r["section"]), ("Taken at", dict(review.SETTING_LABELS).get(r["setting"])), ("Position", r["position"]), ("Printed range", r["ref_text"]), ("Flag", r["flag"]),
             ("Kind", measurements.KIND_LABELS.get(r["kind"], r["kind"])),
         ], detail=shown, **at)
+
+
+def _event(r: dict, table: str, profile: str) -> tuple[str, dict]:
+    """(its status in words, its date and link) of a vaccination or procedure: always with the status, and with no date
+    unless the record gives one, since the document's would read as the day it was done."""
+    when, happened = HAPPENED[table]
+    status = dict(review.STATUS_LABELS[table])[r["status"]]
+    if r["status"] == happened and not r[when]:
+        status += ", date not printed"
+    return status, _at(profile, table, r) | {"date": r[when] or ""}
+
+
+def _immunizations(conn, profile: str, find: _Finder) -> None:
+    for r in _rows(conn, "immunizations", profile):
+        status, at = _event(r, "immunizations", profile)
+        find.add("immunizations", r["vaccine"], [
+            ("Status", status), ("Dose", r["dose"]), ("Manufacturer", r["manufacturer"]), ("Body site", r["site"]), ("Given at", r["given_where"]),
+            ("CVX", r["cvx"]),
+        ], detail=status, **at)
+
+
+def _procedures(conn, profile: str, find: _Finder) -> None:
+    for r in _rows(conn, "procedures", profile):
+        status, at = _event(r, "procedures", profile)
+        find.add("procedures", _join(r["name"], f"({_join(r['side'], r['site'])})" if r["side"] or r["site"] else ""), [
+            ("Status", status), ("Findings", r["findings"]), ("Outcome", r["outcome"]), ("Specimen", r["specimen"]), ("Diagnosis", r["diagnosis"]),
+            ("Grade", r["grade"]), ("Margin", r["margin"]), (r["code_system"] or "Code", r["code"]),
+        ], detail=status, **at)
 
 
 def _imaging(conn, profile: str, find: _Finder) -> None:
@@ -418,6 +446,8 @@ def run(state, root: Path | None, profile: str, pats: list[re.Pattern], today: s
                 ("Allergies", lambda: _allergies(conn, profile, find)),
                 ("Measurements", lambda: _measurements(conn, profile, find)),
                 ("Imaging", lambda: _imaging(conn, profile, find)),
+                ("Vaccinations", lambda: _immunizations(conn, profile, find)),
+                ("Procedures", lambda: _procedures(conn, profile, find)),
                 ("Follow-ups", lambda: _follow_ups(conn, root, profile, find)),
             ):
                 failed = len(answer.problems)

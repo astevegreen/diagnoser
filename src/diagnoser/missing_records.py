@@ -495,6 +495,8 @@ NOT_A_VISIT = ("lab_", "imaging_", "body_scan", "microbiome_")  # document types
 SEMEN_REPORT = ("semen_analysis", frozenset(), "")
 MICROBIOME_REPORT = ("microbiome", frozenset(), "")
 LETTERS = ("visit_note", "clinic_note", "letter", "referral", "personal_note")
+PROCEDURE_STUDIES = ("colonoscopy", "endoscopy", "biopsy")  # those a `procedures` row can be the report of
+LATE_PROCEDURE = timedelta(days=3)
 
 
 @dataclass
@@ -510,6 +512,8 @@ class Doc:
     likely: list[tuple[str, frozenset[str], str]] = field(default_factory=list)  # the same, that its rows suggest but don't say
     titles: list[tuple[str, frozenset[str], str]] = field(default_factory=list)  # the same, from its first lines
     labs: list[tuple[str | None, str, str | None, str]] = field(default_factory=list)  # (code, name, specimen, day)
+    # (study, regions, side, day as printed, whether it is a report): the biopsies and scopes done that its rows hold
+    procedures: list[tuple[str, frozenset[str], str, str, bool]] = field(default_factory=list)
     sampled: str = ""  # the latest sample day of its gut microbiome values: sequencing can take weeks, so the report is dated later
 
     def ref(self) -> dict:
@@ -567,6 +571,15 @@ def _load(conn: sqlite3.Connection, profile: str) -> dict[str, Doc]:
         into = d.studies if body_scans.is_bone_density(kind, name) else d.likely
         if ("dexa", regions, side) not in into:
             into.append(("dexa", regions, side))
+    for r in _procedures(conn, own, profile):
+        d = docs[r["doc_id"]]
+        regions, side = _regions(t for t, _a, _b in _tokens(" ".join(r[c] or "" for c in ("side", "site", "name", "specimen"))))
+        told = any(r[c] for c in ("findings", "diagnosis", "specimen"))
+        # A surgical history or a letter names what was done and isn't its report: at most offered, never taken as found.
+        if d.doc_type in LETTERS and not told:
+            continue
+        for kind in sorted({m.lastgroup for c in ("name", "specimen") for m in _STUDY.finditer(r[c] or "")} & set(PROCEDURE_STUDIES)):
+            d.procedures.append((kind, regions, side, r["done_at"] or "", told and d.doc_type not in LETTERS))
     for r in conn.execute(f"SELECT n.* FROM notes n {own} ORDER BY n.doc_id, n.rowid", (profile,)):
         d = docs[r["doc_id"]]
         d.texts.append((r["section"] or "", r["text"], _place(r)))
@@ -585,6 +598,14 @@ def _measured(conn: sqlite3.Connection, own: str, profile: str) -> list:
     """The measurements that may be a study of their own; none in a cache from before the table."""
     try:
         return conn.execute(f"SELECT m.doc_id, m.kind, m.name, m.site, m.method, m.measured_at FROM measurements m {own} ORDER BY m.doc_id, m.id", (profile,)).fetchall()
+    except sqlite3.OperationalError:
+        return []
+
+
+def _procedures(conn: sqlite3.Connection, own: str, profile: str) -> list:
+    """The procedures that were done; never a planned, refused or cancelled one. None in a cache from before the table."""
+    try:
+        return conn.execute(f"SELECT r.* FROM procedures r {own} AND r.status = 'done' ORDER BY r.doc_id, r.id", (profile,)).fetchall()
     except sqlite3.OperationalError:
         return []
 
@@ -794,12 +815,13 @@ class _Finder:
                 continue
             if self._future(said.when, doc):
                 continue
-            own = {k for k, _r, _s in doc.studies + doc.titles}
+            reported = doc.studies + doc.titles + [(k, r, x) for k, r, x, _day, report in doc.procedures if report]
+            own = {k for k, _r, _s in reported}
             if kind in own and not (said.compared or said.prior) and (said.when is None or _in_span(said.when, doc.doc_date) is not False):
                 continue  # the report speaks of its own study
             match = regions, side
             if kind in own and not regions:  # an impression compares with a study of its own region
-                match = next((r, x) for k, r, x in doc.studies + doc.titles if k == kind)
+                match = next((r, x) for k, r, x in reported if k == kind)
             found, maybe = self._held(doc, kind, match, said)
             if found:
                 continue
@@ -839,6 +861,25 @@ class _Finder:
                         return True, []
                     if not itself and d.ref() not in maybe:
                         maybe.append(d.ref())
+            for k, r, side, day, report in d.procedures:
+                if k != kind or (fits := _same_region(*region, r, side)) is False:
+                    continue
+                if said.when is not None and said.when.start is not None:
+                    dated = _in_span(said.when, day, LATE_PROCEDURE)
+                    held = _span(day)
+                    if dated and (held[0] < said.when.start or held[1] > said.when.end + LATE_PROCEDURE):
+                        dated = None  # "2019" may be the one of May 2019, and may not
+                elif itself:
+                    dated = False
+                else:
+                    held = _span(day)
+                    dated = None if held is None or own is None else held[0] <= own[1]
+                if dated is False:
+                    continue
+                if dated and fits and report:
+                    return True, []
+                if not itself and d.ref() not in maybe:
+                    maybe.append(d.ref())
         return False, maybe
 
     # -- lab tests

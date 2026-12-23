@@ -162,7 +162,7 @@ def page_model(root: Path, profile: str, doc_id: str) -> dict:
         if not items:
             continue
         keys = rowkey.keys(rec, table)
-        labels = LAB_LABELS if table == "lab_results" else review.FIELD_LABELS
+        labels = LAB_LABELS if table == "lab_results" else review.labels(table)
         tables.append({
             "table": table, "heading": _heading(table), "labels": [labels.get(f, f) for f in fields],
             "rows": [

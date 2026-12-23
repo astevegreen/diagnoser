@@ -24,6 +24,7 @@ from diagnoser.errors import UserError
 from diagnoser.inventory import Inventory
 from diagnoser.layout import DOC_ID
 from diagnoser.pages import LINE_KINDS
+from diagnoser.records import HAPPENED
 
 RUNS_SHOWN = 20
 SEARCHES_SHOWN = 50
@@ -35,7 +36,8 @@ STATUS_LABELS = {"proposed": "proposed", "considering": "considering", "ruled_ou
 # What a cited row shows beside its kind: its own fields, as recorded.
 _SHOWN = ("title", "analyte_raw", "value_raw", "unit_raw", "collected_at", "modality", "region", "impression", "doc_date", "label", "substance",
           "reaction", "name", "ingredient", "gene", "variant_id", "trait", "phenotype", "drug_raw", "effect", "source", "iso_week", "activity_type", "metric", "mean", "unit",
-          "ts", "severity_0_10", "character", "stiffness_min", "start_date", "stop_date", "match_label", "question", "answer", "detail")
+          "ts", "severity_0_10", "character", "stiffness_min", "start_date", "stop_date", "match_label", "question", "answer", "detail",
+          "setting", "vaccine", "given_at", "done_at", "findings", "diagnosis")
 
 
 def load(root: Path, profile: str) -> tuple[list[dict], dx.Ledger]:
@@ -134,7 +136,10 @@ def _check_place(root: Path, profile: str, doc_id: str, page: int | None, line: 
 def _cited(ref: str, refs: dict[str, dict]) -> str:
     """The cited row's own fields, in a line."""
     row = refs.get(ref) or {}
-    return ", ".join(str(row[k]) for k in _SHOWN if row.get(k) not in (None, ""))
+    shown = [str(row[k]) for k in _SHOWN if row.get(k) not in (None, "")]
+    if ref.split("/", 1)[0] in HAPPENED and row.get("status"):  # one planned, refused or not done never reads as done
+        shown.append(str(row["status"]).replace("_", " "))
+    return ", ".join(shown)
 
 
 def _hypothesis(run: dict, n: int, refs: dict, ledger: dx.Ledger, profile: str, active: list[dict]) -> dict:

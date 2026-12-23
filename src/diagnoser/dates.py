@@ -157,6 +157,60 @@ def read_printed_date(value: str | None, *, past: bool = False) -> tuple[str | N
     return iso, None if year_first else text
 
 
+_MONTHS = ("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec")
+_MONTH_NAME = (r"(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|"
+               r"nov(?:ember)?|dec(?:ember)?)\.?")
+_PARTIAL_RE = re.compile(r"([0-9]{4})(?:-(0[1-9]|1[0-2]))?")
+_MONTH_YEAR_RE = re.compile(r"(0?[1-9]|1[0-2])[/-]([0-9]{4})")
+_NAMED_MONTH_RE = re.compile(rf"(?:([0-9]{{1,2}})(?:st|nd|rd|th)?\s+)?{_MONTH_NAME}(?:\s+([0-9]{{1,2}})(?:st|nd|rd|th)?)?,?\s+([0-9]{{4}})", re.IGNORECASE)
+
+
+def date_precision(value: str | None) -> str | None:
+    """`day`, `month` or `year` for a real date kept as `YYYY-MM-DD`, `YYYY-MM` or `YYYY`; None for anything else."""
+    if is_iso_day(value):
+        return "day" if int(value[:4]) >= _MIN_YEAR else None
+    m = _PARTIAL_RE.fullmatch(value) if isinstance(value, str) else None
+    if not m or int(m.group(1)) < _MIN_YEAR:
+        return None
+    return "month" if m.group(2) else "year"
+
+
+def read_event_date(value: str | None) -> tuple[str | None, str | None]:
+    """The printed date of something that happened, with the precision printed: `(normalized, printed)`.
+
+    "2019" stays "2019", "05/2019" and "May 2019" are "2019-05", a full date is an ISO day without its time of day, read
+    as `read_printed_date` reads a past one. `printed` is the text whose month and day were told apart by the month-first
+    rule. Anything else is left exactly as printed (`date_precision` then says None)."""
+    if not isinstance(value, str) or not value.strip():
+        return None, None
+    text = " ".join(value.split())
+    if date_precision(text):
+        return text, None
+    if m := _MONTH_YEAR_RE.fullmatch(text):
+        partial = f"{m.group(2)}-{int(m.group(1)):02d}"
+        return (partial, None) if date_precision(partial) else (value, None)
+    if m := _NAMED_MONTH_RE.fullmatch(text):
+        before, name, after, year = m.groups()
+        month = f"{year}-{_MONTHS.index(name[:3].lower()) + 1:02d}"
+        if before and after:
+            return value, None
+        got = f"{month}-{int(before or after):02d}" if before or after else month
+        return (got, None) if date_precision(got) else (value, None)
+    iso, printed = read_printed_date(text, past=True)
+    return (iso[:10], printed) if iso and is_iso_day(iso[:10]) and iso[10:11] in ("", "T", " ") else (value, None)
+
+
+def is_ahead(value: str | None, today: str | None = None) -> bool:
+    """Whether a date of any precision surely lies after today: 2027 in 2026 does, this year doesn't."""
+    now = today or date.today().isoformat()
+    return bool(date_precision(value)) and value > now[: len(value)]
+
+
+def surely_after(value: str | None, day: str | None) -> bool:
+    """Whether a date of any precision is surely later than a day: a year only when `day` lies in an earlier one."""
+    return bool(date_precision(value) and is_iso_day(day)) and value > day[: len(value)]
+
+
 def resolve_date_form(form: dict, key: str) -> str:
     """Resolve paired `<input type="date" name="<key>">` + `<key>_partial` + `<key>_was_partial`."""
     exact = (form.get(key) or "").strip()

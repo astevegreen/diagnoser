@@ -49,7 +49,7 @@ def test_a_fhir_bundle_is_recognized(fx):
     [listing] = formats.describe_inbox(fx.data_root)
     text = _text(listing)
     assert listing.title == "inbox/health-records.json"
-    assert "FHIR Bundle (collection)" in text and "Observation 3" in text and "Patient 1" in text
+    assert "FHIR Bundle (collection)" in text and "Observation 4" in text and "Patient 1" in text
     _no_values(text)
 
 
