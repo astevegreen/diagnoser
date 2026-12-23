@@ -80,7 +80,7 @@ from diagnoser.dates import date_precision, is_ahead
 from diagnoser.layout import is_form_choices, is_junk
 from diagnoser.measurements import VITAL, split_pressure
 from diagnoser.paths import atomic_write_text, nfc
-from diagnoser.scrub import Scrubber, load_identities
+from diagnoser.scrub import MIN_PART, Scrubber, load_identities
 
 # 2: integer, ratio, range, boolean, date and component values; 3: vital signs, vaccinations and procedures; 4: family history
 EXTRACTOR_VERSION = "fhir-import-4"
@@ -384,36 +384,42 @@ _KIN_CODES = {  # HL7 v3 RoleCode, for a relationship given as a code alone
     "MUNCLE": "maternal uncle", "PUNCLE": "paternal uncle", "COUSN": "cousin", "MCOUSN": "maternal cousin", "PCOUSN": "paternal cousin", "NIECE": "niece",
     "NEPHEW": "nephew", "FAMMEMB": "family member",
 }
-_NONE_OF = re.compile(r"(?:no|negative|denies)\s+(?:known\s+)?(?:family\s+(?:history|hx)\s+)?(?:of\s+|for\s+)?(?=\S)", re.IGNORECASE)
+_AGE_UNITS = {"": "", **dict.fromkeys(("a", "y", "yr", "yrs", "year", "years"), ""), **dict.fromkeys(("mo", "mos", "month", "months"), " months"),
+              **dict.fromkeys(("wk", "wks", "week", "weeks"), " weeks"), **dict.fromkeys(("d", "day", "days"), " days")}
 
 
 def _age(value) -> str | None:
-    """A FHIR Age as an age in words: `52`, `6 months`."""
+    """A FHIR Age as an age in words: `52`, `6 months`; None in a unit no age is told in."""
     if not isinstance(value, dict) or value.get("value") is None:
         return None
-    unit = str(value.get("unit") or value.get("code") or "").casefold()
-    unit = next((u for start, u in (("mo", " months"), ("w", " weeks"), ("d", " days")) if unit.startswith(start)), "")
-    return family.age(_num_text(value["value"]) + unit)
+    unit = _AGE_UNITS.get(str(value.get("unit") or value.get("code") or "").strip(" .").casefold())
+    return None if unit is None else family.age(_num_text(value["value"]) + unit)
+
+
+def _own_name(res: dict) -> Scrubber:
+    """Masks the name a FamilyMemberHistory gives its relative. A name that is a relation ("Mother") isn't one."""
+    name = str(res.get("name") or "")
+    return Scrubber([p for p in (name, *re.split(r"[\s,.-]+", name)) if len(p) >= MIN_PART and not family.relation(p)])
 
 
 def relatives(res: dict, scrub: Scrubber) -> list[dict]:
-    """Each illness of a FamilyMemberHistory, by the relation alone; none for one entered by mistake or not known."""
+    """Each illness of a FamilyMemberHistory, by the relation alone; none for one entered by mistake or not known. An import has
+    no review screen, so an illness whose text can't be told from its denial is left out (`family.illness`)."""
     if res.get("status") in ("entered-in-error", "health-unknown"):
         return []
     kin = res.get("relationship") or {}
     codes = [_KIN_CODES.get(c.get("code")) for c in kin.get("coding", [])]
     relation = next((r for t in (kin.get("text"), *(c.get("display") for c in kin.get("coding", [])), *codes) if (r := family.relation(t))), family.RELATIVE)
-    out = []
+    out, own = [], _own_name(res)
     for c in res.get("condition") or []:
-        name = scrub(_label(c.get("code")))
-        if not name:
+        read = family.illness(family.undated(own(scrub(_label(c.get("code"))))) or "")
+        if not read:
             continue
-        absent = _NONE_OF.match(name)
         began = c.get("onsetAge")
         item = {
             "relation": relation,
-            "condition": name[absent.end():] if absent else name,
-            "status": family.ABSENT if absent else family.PRESENT,
+            "condition": read[0],
+            "status": read[1],
             "onset_age": _age(began) or family.age(c.get("onsetString")),
             "death_age": (_age(res.get("deceasedAge")) or family.age(res.get("deceasedString"))) if c.get("contributedToDeath") is True else None,
         }
@@ -555,7 +561,7 @@ def bundle_record(bundle: dict, doc_id: str, scrub: Scrubber, machine: str, tz: 
             except (AttributeError, KeyError, TypeError):  # not shaped as FHIR
                 rows = []
             kin += rows
-            skipped += not rows
+            skipped += len(res["condition"]) - len(rows) if rows else 1
             continue
         elif kind == "Patient":
             continue

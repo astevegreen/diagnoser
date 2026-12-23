@@ -361,8 +361,8 @@ def to_record(ex: Extraction | TextExtraction, scrub: Scrubber, reads: list[dict
     procedures = [clean({**_at(r), "name": scrub(r.name), "done_at": when(r, "procedures", n), "status": r.status}
                         | {k: scrub(getattr(r, k)) for k in ("site", "side", "findings", "outcome", "specimen", "diagnosis", "grade", "margin")})
                   for n, r in enumerate(ex.procedures)]
-    relatives = [clean({**_at(r), "relation": family.relation(r.relation) or family.RELATIVE, "condition": scrub(r.condition), "status": r.status,
-                        "detail": scrub(r.detail)} | {k: scrub(family.age(getattr(r, k))) for k in family.AGES}) for r in ex.family_history]
+    relatives = [clean({**_at(r), "relation": family.relation(r.relation) or family.RELATIVE, "condition": family.undated(scrub(r.condition)), "status": r.status,
+                        "detail": family.undated(scrub(r.detail))} | {k: scrub(family.age(getattr(r, k))) for k in family.AGES}) for r in ex.family_history]
     return clean({
         "doc_type": ex.doc_type,
         "doc_date": day(ex.doc_date, "record", None, "doc_date"),

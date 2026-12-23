@@ -788,13 +788,15 @@ def check_family_rows(items: list[dict]) -> list[tuple[int, str]]:
 
 
 def _family_doubt(r: dict, near: list[str]) -> list[str]:
-    """Whether the lines naming the illness say the opposite of its status: "no" before one said to be there, or no "no" at all."""
+    """Whether the lines naming the illness say the opposite of its status: "no" beside one said to be there, or no "no" at all."""
+    if r["status"] == family.PRESENT and (family.illness(r["condition"]) or ("", family.ABSENT))[1] == family.ABSENT:
+        return ["may_be_absent"]
     if not near:
         return []
     if r["status"] == family.ABSENT:
         return [] if any(re.search(_NO_ILLNESS, line, re.IGNORECASE) for line in near) else ["may_be_present"]
-    first = (r["condition"].split() or [""])[0]
-    denied = re.compile(_NO_ILLNESS + r".*" + re.escape(first), re.IGNORECASE)
+    first, last = (r["condition"].split() or [""])[0], (r["condition"].split() or [""])[-1]
+    denied = re.compile(_NO_ILLNESS + r".*" + re.escape(first) + "|" + re.escape(last) + r"\W+(?:no|none|nil|neg|negative|denied|denies|absent|not\s+present)\b", re.IGNORECASE)
     return ["may_be_absent"] if all(denied.search(line) for line in near) else []
 
 

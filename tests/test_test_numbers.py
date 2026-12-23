@@ -43,6 +43,12 @@ def _model(fx, *docs):
     ({"kind": "eye_test", "name": "IOP", "unit": "mmHg", "site": "OD"}, {"kind": "eye_test", "name": "IOP", "unit": "mmHg", "site": "OS"}, False),
     ({"kind": "hearing_test", "name": "1000 Hz", "unit": "dB HL", "site": "right"}, {"kind": "hearing_test", "name": "1 kHz", "unit": "dB HL", "site": "right ear"}, True),
     ({"unit": "L"}, {"unit": "mL"}, False),  # nothing is converted
+    ({"kind": "heart_test", "name": "E", "unit": "cm/s"}, {"kind": "heart_test", "name": "e'", "unit": "cm/s"}, False),
+    ({"kind": "heart_test", "name": "e\u2019", "unit": "cm/s"}, {"kind": "heart_test", "name": "e prime", "unit": "cm/s"}, True),
+    ({"kind": "sleep_test", "name": "Time SpO2 <90%", "unit": "min"}, {"kind": "sleep_test", "name": "Time SpO2 >90%", "unit": "min"}, False),
+    ({"kind": "sleep_test", "name": "Time SpO2 <90%", "unit": "min"}, {"kind": "sleep_test", "name": "Time SpO2 < 90 %", "unit": "min"}, True),
+    ({"kind": "sleep_test", "name": "Time", "unit": "min", "section": "SpO2 <90"}, {"kind": "sleep_test", "name": "Time", "unit": "min", "section": "SpO2 >90"}, False),
+    ({"kind": "eye_test", "name": "Lens -2", "unit": "dB"}, {"kind": "eye_test", "name": "Lens 2", "unit": "dB"}, False),
 ])
 def test_only_one_measure_shares_a_chart(fx, a, b, together):
     charts, left_out = _model(fx, [_num(**a)], [_num(**(b | {"day": "2023-04-01", "value": "2.95"}))])
@@ -98,9 +104,10 @@ def test_the_page_lists_the_charts_and_each_opens(fx):
 
 
 @pytest.mark.parametrize("kind, name, method, study", [
-    ("heart_test", "QTc", None, ("ecg", True)), ("heart_test", "LVEF", None, ("echo", True)), ("heart_test", "Heart rate", "Holter", ("holter", True)),
-    ("heart_test", "Peak METs", None, ("stress_test", True)), ("heart_test", "Heart rate", None, None), ("lung_test", "FEV1", None, ("lung_function", True)),
-    ("lung_test", "Peak flow", None, ("lung_function", False)), ("sleep_test", "AHI", None, ("sleep_study", True)), ("nerve_test", "Amplitude", None, ("emg", False)),
+    ("heart_test", "QTc", None, ("ecg", True)), ("heart_test", "LVEF", None, ("echo", False)), ("heart_test", "LVEF", "TTE", ("echo", True)), ("heart_test", "Heart rate", "Holter", ("holter", True)),
+    ("heart_test", "LVEF", "Cardiac MRI", None), ("heart_test", "Ejection fraction", "MUGA scan", None), ("heart_test", "LVEF", "SPECT", None),
+    ("heart_test", "LVEF", "Gradient echo MRI", None), ("heart_test", "Peak METs", None, ("stress_test", False)), ("heart_test", "Peak METs", "Treadmill", ("stress_test", True)), ("heart_test", "Heart rate", None, None), ("lung_test", "FEV1", None, ("lung_function", True)),
+    ("lung_test", "Peak flow", None, ("lung_function", False)), ("sleep_test", "AHI", None, ("sleep_study", False)), ("sleep_test", "AHI", "Polysomnography", ("sleep_study", True)), ("nerve_test", "Amplitude", None, ("emg", False)),
     ("eye_test", "IOP", None, None), ("vital_sign", "Pulse", "ECG", None),
 ])
 def test_a_number_names_its_study_only_by_its_own_words(kind, name, method, study):

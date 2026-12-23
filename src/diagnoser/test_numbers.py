@@ -44,8 +44,11 @@ _HERTZ = re.compile(r"(\d+(?:\.\d+)?)\s*(k?)\s*(?:hz)?")
 
 
 def _words(text: str | None) -> str:
-    """Printed words under one case, spacing and punctuation. A decimal point and a plus stay."""
-    return " ".join(re.sub(r"(?<!\d)\.|\.(?!\d)|[^\w.%+]|_", " ", str(text or "").casefold()).split())
+    """Printed words under one case, spacing and punctuation. What tells two measures apart stays: a decimal point, a plus, a
+    comparison ("SpO2 <90%"), a minus before a number, and a prime after a letter (an echo's E and e')."""
+    text = re.sub(r"[\u2018\u2019\u2032\u00b4`]|\s+prime\b", "'", str(text or "").casefold()).replace("\u2212", "-")
+    text = re.sub(r"([<>\u2264\u2265])", r" \1 ", text.replace("<=", "\u2264").replace(">=", "\u2265"))
+    return " ".join(re.sub(r"(?<!\d)\.|\.(?!\d)|(?<!\w)'|(?<=\S)-|-(?!\d)|[^\w.%+<>\u2264\u2265'-]|_", " ", text).split())
 
 
 def _measure(row) -> tuple[str, str, str, str]:
@@ -168,23 +171,35 @@ def study(kind: str | None, name: str | None, method: str | None) -> tuple[str, 
     if kind not in TESTS:
         return None
     said = f"{name or ''} {method or ''}"
+
+    def names(pattern: str, text: str) -> bool:
+        return re.search(rf"(?<![^\W_])(?:{pattern})(?![^\W_])", text, re.IGNORECASE) is not None
+
+    other = kind == "heart_test" and names(_NOT_ECHO, said)
     for key, pattern in _STUDIES[kind]:
-        if re.search(rf"(?<![^\W_])(?:{pattern})(?![^\W_])", said, re.IGNORECASE):
+        if names(pattern, said) and not (other and key == "echo"):
             return key, True
+    if not method:  # a printed method that names none of them is some other test
+        for key, pattern in _SUGGESTS.get(kind, ()):
+            if names(pattern, said) and not other:
+                return key, False
     usual = _USUAL.get(kind)
     return (usual, False) if usual else None
 
 
 _STUDIES: dict[str, tuple[tuple[str, str], ...]] = {
     "heart_test": (
-        ("stress_test", r"stress tests?|treadmill|bruce protocol|mets"),
+        ("stress_test", r"stress tests?|treadmill|bruce protocol"),
         ("holter", r"holter|event monitor|(?:24|48)[ -]?h(?:ou)?r (?:ecg|ekg|monitor)|patch monitor"),
-        ("echo", r"echo(?:cardiogra\w+)?|tte|tee|lvef|ejection fraction|ef"),
+        ("echo", r"echo(?:cardiogra\w+)?|tte|tee"),
         ("ecg", r"e[ck]g|electrocardiogra\w+|12[ -]lead|qtc?\w?|qrs(?: duration)?|pr interval"),
     ),
     "lung_test": (("lung_function", r"spirometry|fev1|fvc|dlco|tlc|(?:pulmonary|lung) function(?: tests?)?"),),
-    "sleep_test": (("sleep_study", r"polysomnogra\w+|psg|ahi|rdi|sleep (?:study|efficiency|latency)|apnea[ -]hypopnea index"),),
+    "sleep_test": (("sleep_study", r"polysomnogra\w+|psg|sleep study"),),
     "nerve_test": (("emg", r"emg|electromyogra\w+|ncs|nerve conduction(?: \w+)?|conduction velocity|distal latency"),),
     "hearing_test": (), "eye_test": (),
 }
+# Several tests print these: an ejection fraction is also a cardiac MRI's.
+_SUGGESTS = {"heart_test": (("echo", r"lvef|ejection fraction|ef"), ("stress_test", r"mets"))}
+_NOT_ECHO = r"c?mri?|magnetic resonance|muga|spect|pet|nuclear|ct|cath\w*|angiogra\w+|ventriculogra\w+"
 _USUAL = {"lung_test": "lung_function", "sleep_test": "sleep_study", "nerve_test": "emg"}

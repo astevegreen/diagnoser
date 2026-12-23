@@ -5,8 +5,9 @@ keeps who they are by relation alone: `relation` lets through only words that na
 import or a typed form gives it, so "Mother (Jane)" is stored as "mother". `age` keeps an age and never a date or a year,
 since a birth date says who somebody is. `records.check_document` refuses a verified row that holds anything else.
 
-A name written into the illness or the detail can't be told from other words: the prompts say to leave it out, and the
-review screen shows both before anything is saved.
+`undated` takes a date or a year out of the illness and the detail, and `check_document` refuses one there too. A name
+written into either can't be told from other words: the prompts say to leave it out, the review screen shows both before
+anything is saved, and a FHIR import, which has no review, masks the name its own resource gives (fhir.py).
 """
 
 from __future__ import annotations
@@ -60,7 +61,10 @@ def names_relative(text: str) -> bool:
     return bool(_KIN.search(text))
 
 
-_NOT_AN_AGE = re.compile(r"\d{4}|\d\s*[/.]\s*\d|\d-\d+-\d|['\u2019]\d")  # a year, a date, or a year cut short: '45
+# A year, a date, or a year cut short: '45, "in 45" (but not "in her 40s").
+_NOT_AN_AGE = re.compile(r"\d{4}|\d\s*[/.]\s*\d|\d-\d+-\d|['\u2019]\d|\bin\s+\d+\b(?!\s*s\b)", re.IGNORECASE)
+_SPAN = re.compile(r"(\d+)\s*[-\u2010-\u2015]\s*(\d+)")
+_WIDEST = 15  # years between the two ends of an age range; wider is a month and a year: "12-61"
 _AGE_WORDS = {
     "age", "aged", "at", "years", "year", "yrs", "yr", "y", "yo", "o", "old", "of", "in", "her", "his", "their", "the", "early", "mid", "middle", "late",
     "before", "after", "under", "over", "about", "around", "approximately", "approx", "to", "s", "teens", "twenties", "thirties", "forties", "fifties",
@@ -74,7 +78,54 @@ def age(text: str | None) -> str | None:
     text = " ".join((text or "").split())
     if not text or len(text) > 40 or _NOT_AN_AGE.search(text):
         return None
-    if any(int(n) > 120 for n in re.findall(r"\d+", text)):
+    if any(int(n) > 120 for n in re.findall(r"\d+", text)) or any(not 0 <= int(b) - int(a) <= _WIDEST for a, b in _SPAN.findall(text)):
         return None
     words = re.findall(r"[^\W\d_]+", text.casefold())
     return text if (words or re.search(r"\d", text)) and all(w in _AGE_WORDS for w in words) else None
+
+
+DATE_MASK = "[date]"
+_MONTH = (r"(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|"
+          r"dec(?:ember)?)\b\.?")
+_DATES = re.compile(
+    r"(?<![\d.])(?:(?:1[89]|20)\d\d[-/.]\d{1,2}(?:[-/.]\d{1,2})?(?:T[\d:.+Z-]+)?|\d{1,2}([-/.])\d{1,2}\1(?:\d{4}|\d{2})|\d{1,2}[-/](?:1[89]|20)\d\d)(?!\d)"
+    rf"|\b{_MONTH}\s+\d{{1,2}}(?:st|nd|rd|th)?\b(?:,?\s*(?:(?:1[89]|20)\d\d|['\u2019]?\d\d)\b)?"
+    rf"|\b\d{{1,2}}(?:st|nd|rd|th)?[\s-]+(?:of\s+)?{_MONTH}(?![a-z])(?:[\s,-]*(?:(?:1[89]|20)\d\d|['\u2019]?\d\d)\b)?"
+    r"|\b(?:born|dob|d\.o\.b\.?|birth\s?date|date\s+of\s+birth)\W{0,3}(?:(?:on|in)\s+)?['\u2019]?\d[\d/.-]*"
+    r"|(?<!\d)(?:1[89]|20)\d\d(?!\d)|(?<!\w)['\u2019]\d\d(?!\d)", re.IGNORECASE)
+
+
+def undated(text: str | None) -> str | None:
+    """A relative's illness or detail with each date and year masked, since a birth date says who somebody is."""
+    return _DATES.sub(DATE_MASK, text) if text else text
+
+
+# Printed words with a "no" in them that deny no illness.
+_NO_DENIAL = re.compile(r"\b(?:triple|her-?2(?:/neu)?|er|pr|rh|rh-?d|receptors?|hormone|gram|lymph|node|margins?|seronegative)[\s-]*neg(?:ative)?\b"
+                        r"|\bnot\s+(?:otherwise|elsewhere)\s+\w+|\bnot\s+stated\s+as\s+\w+", re.IGNORECASE)
+_DENIES = r"no|not|none|nil|never|negative|neg|denies|denied|deny|without|neither|nor"
+_ANY_DENIAL = re.compile(rf"\b(?:{_DENIES.replace('|without', '')}|absent)\b|n['\u2019]t\b", re.IGNORECASE)
+_HISTORY = r"(?:family\s+)?(?:medical\s+|health\s+)?(?:history|hx)"
+_LEADS = re.compile(rf"(?:family\s+(?:history|hx)\W+(?:(?:is|was)\s+)?)?(?:{_DENIES})\b\W*(?:(?:known|any|significant|relevant|pertinent)\s+)*(?:{_HISTORY}\b\W*)?(?:(?:of|for)\b\s*)?",
+                    re.IGNORECASE)
+_TRAILS = re.compile(r"(?:\s*[-\u2010-\u2015:;,(?=]+\s*(?:no|n|none|nil|never|neg)|\W+(?:is\s+|was\s+)?(?:denied|denies|negative|absent|not\s+(?:present|found|reported)|ruled\s+out))\W*$",
+                     re.IGNORECASE)
+_UNKNOWN = r"(?:unknown|not\s+known|unsure|uncertain|not\s+asked|unavailable|not\s+available|not\s+on\s+file|unremarkable|non-?contributory)"
+_UNTOLD = re.compile(rf"^(?:{_HISTORY}\W+(?:is\s+|was\s+)?)?{_UNKNOWN}\b|[-:;,(?\s]\s*(?:is\s+|was\s+)?{_UNKNOWN}\W*$", re.IGNORECASE)
+_NO_ILLNESS = re.compile(rf"\W*(?:(?:known|significant|medical|health|chronic)\s+)*(?:{_HISTORY}|problems?|conditions?|illness(?:es)?|diseases?|issues?|concerns?)?\W*$", re.IGNORECASE)
+
+
+def illness(text: str) -> tuple[str, str] | None:
+    """(the illness, whether the relative has it) of a text that holds both, as an import gives them. None when it names no
+    illness, says nothing is known, or has a "no" whose reach can't be told: a guess would give somebody an illness."""
+    if _UNTOLD.search(text):
+        return None
+    plain = _NO_DENIAL.sub(lambda m: "x" * len(m.group()), text)  # the same length, so places in it are places in `text`
+    status, start, end = PRESENT, 0, len(text)
+    if m := _LEADS.match(plain):
+        status, start = ABSENT, m.end()
+    elif m := _TRAILS.search(plain):
+        status, end = ABSENT, m.start()
+    if _ANY_DENIAL.search(plain[start:end]) or _NO_ILLNESS.match(text[start:end]):
+        return None
+    return text[start:end].strip(), status

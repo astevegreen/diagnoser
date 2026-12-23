@@ -325,6 +325,9 @@ def _check_relative(doc_id: str, n: int, item: dict) -> None:
     for key in family.AGES:
         if item.get(key) not in (None, "") and family.age(str(item[key])) != item[key]:
             raise UserError(f"{at} `{key}` isn't an age")
+    for key in ("condition", "detail"):
+        if item.get(key) and family.undated(str(item[key])) != item[key]:
+            raise UserError(f"{at} `{key}` holds a date or a year")
 
 
 def _count(value, least: int) -> bool:

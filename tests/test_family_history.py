@@ -44,10 +44,40 @@ def test_only_words_that_name_a_relation_are_kept(text, kept):
 
 @pytest.mark.parametrize("text, kept", [
     ("52", "52"), ("early 50s", "early 50s"), ("in childhood", "in childhood"), ("6 months", "6 months"), ("1961", None), ("03/04/61", None), ("'61", None),
-    ("born 61", None), ("152", None), (f"52, {KIN_NAME}", None), ("", None), (None, None),
+    ("born 61", None), ("152", None), ("in 61", None), ("12-61", None), ("in her 40s", "in her 40s"), ("50-55", "50-55"), (f"52, {KIN_NAME}", None), ("", None), (None, None),
 ])
 def test_an_age_is_kept_and_a_date_or_a_year_is_not(text, kept):
     assert family.age(text) == kept
+
+
+@pytest.mark.parametrize("text, kept", [
+    ("Breast cancer 1998", "Breast cancer [date]"), ("born 03/04/1950, diagnosed 1998", "[date], diagnosed [date]"), ("since March 4, 1950", "since [date]"),
+    ("4 March 1950", "[date]"), ("found 6/2015", "found [date]"), ("DOB 1950-02-03", "[date]"), ("in '98", "in [date]"), ("Type 2 diabetes", "Type 2 diabetes"),
+    ("BRCA 1/2, stage 3, grade 2-3", "BRCA 1/2, stage 3, grade 2-3"), ("HLA-B2705", "HLA-B2705"), ("Marfan 2, decreased 10", "Marfan 2, decreased 10"), (None, None),
+])
+def test_dates_and_years_are_masked_in_the_illness_and_the_detail(text, kept):
+    assert family.undated(text) == kept == family.undated(kept)
+
+
+@pytest.mark.parametrize("text, illness", [
+    ("No family history of colon cancer", "colon cancer"), ("Family history negative for colon cancer", "colon cancer"), ("Colon cancer: none", "Colon cancer"),
+    ("Colon cancer - denied", "Colon cancer"), ("Colon cancer: No", "Colon cancer"), ("Family history of cancer? No", "Family history of cancer"),
+    ("Cancer not present", "Cancer"), ("Without diabetes", "diabetes"), ("Not diabetic", "diabetic"), ("Denies any known stroke", "stroke"),
+])
+def test_a_denied_illness_is_never_one_they_have(text, illness):
+    assert family.illness(text) == (illness, "absent")
+
+
+@pytest.mark.parametrize("text", ["Unknown", "Family history unknown", "Diabetes: unknown", "No known problems", "No significant family history", "None", "",
+                                  "Does not have cancer", "Doesn't have cancer", "Noncontributory"])
+def test_a_text_that_names_no_illness_or_leaves_it_unclear_gives_none(text):
+    assert family.illness(text) is None
+
+
+@pytest.mark.parametrize("text", ["Type 2 diabetes mellitus without complications", "Triple-negative breast cancer", "Breast cancer, HER2 negative",
+                                  "Leukemia, not otherwise specified", "Cancer of unknown primary", "Family history of asthma", "Nodular melanoma"])
+def test_a_no_that_denies_no_illness_leaves_it_there(text):
+    assert family.illness(text) == (text, "present")
 
 
 # ---- the reading -------------------------------------------------------------------------------------------------
@@ -61,15 +91,17 @@ def test_the_contract_has_no_place_for_who_the_relative_is(extra):
 
 def test_a_record_keeps_the_relation_alone_and_no_year():
     rec = extract.to_record(contract.validate({"doc_type": "visit_note", "family_history": [
-        _kin(f"Mother {KIN_NAME}", onset_age="52", death_age="1999"), _kin(KIN_NAME, "Stroke"), _kin("Family", "Colon cancer", "absent")]}), Scrubber([]))
-    assert rec["family_history"] == [_kin(onset_age="52"), _kin("relative", "Stroke"), _kin("family", "Colon cancer", "absent")]
+        _kin(f"Mother {KIN_NAME}", onset_age="52", death_age="1999"), _kin(KIN_NAME, "Stroke"), _kin("Family", "Colon cancer", "absent"),
+        _kin(condition="Breast cancer 1998", detail="born 03/04/1950, left side")]}), Scrubber([]))
+    assert rec["family_history"] == [_kin(onset_age="52"), _kin("relative", "Stroke"), _kin("family", "Colon cancer", "absent"),
+                                     _kin(condition="Breast cancer [date]", detail="[date], left side")]
     records.check_document(VISIT, {"doc_id": VISIT, "source_kind": "digital", "pages": 1} | rec)
     assert "family_history" not in extract.to_record(contract.validate({"doc_type": "visit_note"}), Scrubber([]))
 
 
 @pytest.mark.parametrize("bad", [
     {"relation": f"mother {KIN_NAME}"}, {"relation": KIN_NAME}, {"relation": None}, {"onset_age": "1961"}, {"death_age": "03/04/1999"}, {"status": None},
-    {"status": "maybe"}, {"condition": ""},
+    {"status": "maybe"}, {"condition": ""}, {"condition": "Breast cancer 1998"}, {"detail": "born 03/04/1950"},
 ])
 def test_a_verified_file_that_says_more_is_refused(bad):
     row = {k: v for k, v in (_kin() | bad).items() if v is not None}
@@ -87,6 +119,8 @@ def test_a_no_on_the_page_must_match_the_status():
     assert _checks("No family history of Type 2 diabetes") == ["may_be_absent"]
     assert _checks("No family history of Type 2 diabetes", relation="family", status="absent") == []
     assert _checks("Mother: Type 2 diabetes", status="absent") == ["may_be_present"]
+    assert _checks("Type 2 diabetes: No") == _checks("Type 2 diabetes - denied") == ["may_be_absent"]
+    assert _checks("No Type 2 diabetes", condition="No Type 2 diabetes") == ["may_be_absent"]
     assert _checks("Something else") == ["name_not_on_page"]
     assert _checks("Mother: Type 2 diabetes", relation=KIN_NAME, onset_age="1961") == ["relation_unread", "age_left_out"]
 
@@ -157,7 +191,8 @@ def test_rows_can_be_corrected_dropped_and_added(staged):
 
 @pytest.mark.parametrize("change, words", [
     ({"fam-0-relation": KIN_NAME}, "relation only"), ({"fam-0-relation": ""}, "relation only"), ({"fam-0-status": "maybe"}, "pick whether they have it"),
-    ({"fam-0-onset_age": "1961"}, "never a date or a year"), ({"fam-0-condition": ""}, "[Ii]llness|condition"), ({"fam-0-detail": f"as {OWNER} has"}, "identifier"),
+    ({"fam-0-onset_age": "1961"}, "never a date or a year"), ({"fam-0-condition": ""}, "[Ii]llness|condition"), ({"fam-0-condition": "Breast cancer 1998"}, "leave dates and years out"),
+    ({"fam-0-detail": "born 03/04/1950"}, "leave dates and years out"), ({"fam-0-detail": f"as {OWNER} has"}, "identifier"),
 ])
 def test_a_row_that_says_who_it_is_is_refused(staged, change, words):
     fx, doc_id = staged
@@ -209,15 +244,20 @@ def test_a_fhir_family_member_gives_a_row_per_illness_and_never_a_name():
     assert fhir.relatives(_member(ill, code="MGRMTH", display=None), scrub)[0] == {
         "relation": "maternal grandmother", "condition": "Asthma", "status": "present", "onset_age": "6 months"}
     assert fhir.relatives(_member(ill, code="XX", display=KIN_NAME), scrub)[0]["relation"] == "relative"
+    kept, = fhir.relatives(_member({"code": {"text": f"{KIN_NAME} had breast cancer, diagnosed 1998, born 1950"}}), scrub)
+    assert kept["condition"] == "[redacted] had breast cancer, diagnosed [date], [date]" and kept["status"] == "present"
+    odd = {"code": {"text": "Asthma"}, "onsetAge": {"value": 12, "unit": "hours"}}
+    assert "onset_age" not in fhir.relatives(_member(odd, name="Mother"), scrub)[0]
     for status in ("entered-in-error", "health-unknown"):
         assert fhir.relatives(_member(ill, status=status), scrub) == []
 
 
 def test_a_member_with_no_illness_or_a_wrong_shape_is_skipped_and_counted():
     ill = {"code": {"text": "Asthma"}}
-    bundle = {"resourceType": "Bundle", "entry": [{"resource": r} for r in (_member(ill), _member(), _member("asthma"), _member(relationship="mother"))]}
+    bundle = {"resourceType": "Bundle", "entry": [{"resource": r} for r in (_member(ill), _member(), _member("asthma"), _member(relationship="mother"),
+                                                                       _member(ill, {"code": {"text": "Unknown"}}))]}
     doc, skipped, _ = fhir.bundle_record(bundle, VISIT, Scrubber([]), "desktop")
-    assert skipped == 3 and doc["family_history"] == [{"relation": "mother", "condition": "Asthma", "status": "present"}]
+    assert skipped == 4 and doc["family_history"] == [{"relation": "mother", "condition": "Asthma", "status": "present"}] * 2
     assert KIN_NAME not in json.dumps(doc) and "1950" not in json.dumps(doc)
 
 

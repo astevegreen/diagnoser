@@ -202,7 +202,7 @@ CHECK_LABELS = {
     "event_date_unread": "the date can't be read; type it as YYYY-MM-DD, YYYY-MM or YYYY, with the detail that is printed",
     "relation_unread": "the relative couldn't be read from the page, so it says only relative; type the relation, as mother",
     "age_left_out": "what was read as an age is a date or a year, so it was left out; type the age if the page prints one",
-    "may_be_absent": "the page has a \"no\" before this illness; check whether the relative has it",
+    "may_be_absent": "the page has a \"no\" beside this illness; check whether the relative has it",
     "may_be_present": "nothing on the page beside this illness says no; check whether the relative has it",
     "may_be_relatives": "the page names this beside a relative; if it isn't the person's own illness, tick Drop and add it to the family history",
     "identity_in_row": "a name or ID was read on this row, so it was blanked; tick Drop",
@@ -946,6 +946,8 @@ def _relative(out: dict, where: str) -> dict:
     for key in family.AGES:
         if out.get(key) and family.age(out[key]) is None:
             raise UserError(f"{where}: type an age, as 52 or 40s; never a date or a year")
+    if any(family.undated(out.get(key)) != out.get(key) for key in ("condition", "detail")):
+        raise UserError(f"{where}: leave dates and years out of the illness and the detail; type an age instead")
     return out | {"relation": relation}
 
 
