@@ -19,7 +19,7 @@ from pathlib import Path
 from diagnoser import events, followups, issues, medications, setup_page, trends
 from diagnoser.errors import UserError
 from diagnoser.layout import DOC_ID, PROFILE, iter_files
-from diagnoser.serve import upkeep
+from diagnoser.serve import dashboard, upkeep
 
 FEW_RESULTS = 10  # below this many lab results read in for a person, the block says so
 
@@ -148,7 +148,19 @@ def build(state, cfg, profile: str, statuses: dict[str, upkeep.Status], blocked:
                 block.checked.append(row["label"])
     if not statuses:
         block.unchecked.append("Records & setup: nothing could be read")
+    _backup(state, cfg, block)
     return block
+
+
+def _backup(state, cfg, block: Block) -> None:
+    got = _attempt(state, block, "Backup", lambda: dashboard._backup_summary(state.ctx, cfg))
+    if got is None:
+        return
+    if not dashboard.backup_due(got["last_backup"], got["days_ago"]):
+        block.checked.append("backup")
+        return
+    text = f"Backup is overdue: the last one was {got['days_ago']} days ago" if got["last_backup"] else "No backup is recorded yet"
+    block.upkeep.append({"text": text, "href": "/setup#backup"})
 
 
 def _health(state, block: Block, root: Path, profile: str, events_ok: bool) -> None:

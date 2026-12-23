@@ -70,6 +70,7 @@ from diagnoser.layout import DOC_ID, PROFILE, check_layout
 from diagnoser.place import place
 from diagnoser.serve import tour as _tour
 from diagnoser.serve import upkeep
+from diagnoser.serve.dashboard import backup_due
 
 COOKIE = "diagnoser_session"
 PROFILE_COOKIE = "diagnoser_profile"
@@ -110,6 +111,7 @@ _env.filters["is_iso_day"] = is_iso_day
 _env.filters["doc_label"] = docname.label  # a document by its type and date, never its id alone (docname.py)
 _env.filters["local_day"] = local_day  # a ruling's UTC stamp, shown as the day it was here (as the brief and record-differential)
 _env.filters["highlight_redacted"] = markdown_view.highlight_redacted_text
+_env.globals["backup_due"] = backup_due
 _env.globals["tour"] = _tour.anchor  # a step's marker in a template (serve/tour.py)
 _env.globals["tour_panel"] = _tour.current_panel
 _env.filters["tour_rich"] = _tour.rich

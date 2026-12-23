@@ -21,6 +21,11 @@ def _safe_non_neg_int(value: object) -> int:
     return 0
 
 
+def backup_due(last_backup: dict | None, days_ago: int | None) -> bool:
+    """Whether a backup is missing or overdue: the rule of the Backup status card and of Home's loose ends."""
+    return not last_backup or (days_ago is not None and days_ago > backup.STALE_DAYS)
+
+
 def _backup_summary(ctx, cfg: MachineConfig | None) -> dict[str, Any]:
     raw = backup.last_status(ctx)
     last_b: dict[str, Any] | None = None
