@@ -227,12 +227,28 @@ def test_checklist_progression_from_incomplete_to_complete(fx, fake_keyring):
     assert not step.done and [b.label for b in step.buttons] == ["Review records", "Extract new files"]
     assert waiting.next_step is not None and waiting.next_step.id == "import_rebuild"
     assert waiting.next_step.buttons[0].label == "Update database"
+    drop = root / "inbox" / "waiting.zip"
+    drop.parent.mkdir(parents=True, exist_ok=True)
+    drop.write_bytes(b"synthetic")
+    assert setup_page.build_checklist(state, cfg).next_step.buttons[0].label == "Import inbox & Garmin"
+    drop.unlink()
     page = client.get("/setup").text
     assert "/setup/run/rebuild" in page[page.index('id="update-database"'):page.index('class="setup-steps-details"')]
     # With nothing verified yet, reviewing one record does come first
     held = first.read_text(encoding="utf-8")
     first.unlink()
-    assert setup_page.build_checklist(state, cfg).next_step.id == "extract_review"
+    none_verified = setup_page.build_checklist(state, cfg).next_step
+    assert none_verified.id == "extract_review" and "Verify at least one to move on" in none_verified.status_text
+    # Every record set aside, none verified: that review is finished too
+    staged = review.staging_path(root, "pa", "2222222222222222")
+    staged_text = staged.read_text(encoding="utf-8")
+    second_text = second.read_text(encoding="utf-8")
+    second.unlink()
+    staged.write_text(json.dumps({**json.loads(staged_text), "status": "skipped"}), encoding="utf-8")
+    aside = by_id(setup_page.build_checklist(state, cfg))["extract_review"]
+    assert aside.done and "1 set aside" in aside.status_text
+    staged.write_text(staged_text, encoding="utf-8")
+    second.write_text(second_text, encoding="utf-8")
     first.write_text(held, encoding="utf-8")
     # Once the other steps are done, the waiting records are the next step again
     with pytest.MonkeyPatch.context() as mp:
