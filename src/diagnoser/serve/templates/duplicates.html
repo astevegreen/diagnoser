@@ -12,8 +12,8 @@
   <p class="banner fixtures">Synthetic fixtures: every name and number on this page is invented. No real data is open.</p>
   {% endif %}
 </header>
-{% if message %}<p class="banner {{ message[0] }}">{{ message[1] }}</p>{% endif %}
-{% if error %}<p class="banner fail" role="alert">Not saved: {{ error }}.</p>{% endif %}
+{% if message %}<p class="banner {{ message[0] }}">{{ message[1] | linked }}</p>{% endif %}
+{% if error %}<p class="banner fail" role="alert">Not saved: {{ error | linked }}.</p>{% endif %}
 
 {% if not cache %}
 <section><p class="banner warn">There is no cache yet. Press <a href="/setup#update-database">Update database on Setup</a>, then reload this page. (Terminal: <code>uv run diagnoser rebuild</code>.)</p></section>

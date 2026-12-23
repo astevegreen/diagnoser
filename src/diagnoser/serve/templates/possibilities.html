@@ -38,12 +38,12 @@
   <p class="banner fixtures">Synthetic fixtures: every name and number on this page is invented. No real data is open.</p>
   {% endif %}
 </header>
-{% if message %}<p class="banner {{ message[0] }}">{{ message[1] }}</p>{% endif %}
-{% if rebuild_notice %}<p class="banner {{ rebuild_notice[0] }}" role="status">{{ rebuild_notice[1] }}</p>{% endif %}
-{% if error %}<p class="banner fail" role="alert">{{ "Can't be shown" if unreadable else "Not saved" }}: {{ error }}.</p>{% endif %}
+{% if message %}<p class="banner {{ message[0] }}">{{ message[1] | linked }}</p>{% endif %}
+{% if rebuild_notice %}<p class="banner {{ rebuild_notice[0] }}" role="status">{{ rebuild_notice[1] | linked }}</p>{% endif %}
+{% if error %}<p class="banner fail" role="alert">{{ "Can't be shown" if unreadable else "Not saved" }}: {{ error | linked }}.</p>{% endif %}
 
 {% if not profile %}
-<section><p class="banner warn">No profile yet. Add one to <code>private/profiles.toml</code>, then reload this page.</p></section>
+<section><p class="banner warn">No profile yet. <a href="/setup#add-person">Add a person on Setup</a>, then come back to this page.</p></section>
 {% elif not unreadable %}
 {% for t in held %}
 <p class="banner fail">A red flag holds {{ t or "this profile" }}: no run for it until you acknowledge the flag on the <a href="/issues?profile={{ profile }}">Issues page</a>.</p>

@@ -13,7 +13,7 @@
 </header>
 
 {% if error %}
-<p class="banner fail" role="alert">Nothing was sent: {{ error }}</p>
+<p class="banner fail" role="alert">Nothing was sent: {{ error | linked }}</p>
 {% if error_fixes %}
 <div class="error-fixes">
   {% for fix in error_fixes %}<a href="{{ fix.href }}" class="btn-link secondary">{{ fix.label }}</a>
@@ -24,7 +24,7 @@
 
 <section aria-label="Before anything is sent">
   {% if blocked %}
-  <p class="banner warn">This can't be read for results: {{ blocked }}.</p>
+  <p class="banner warn">This can't be read for results: {{ blocked | linked }}.</p>
   {% if reading_open %}<p><a href="/review/{{ profile }}/{{ doc_id }}" class="btn-link">Open the results on Review</a></p>{% endif %}
   {% else %}
   <p>This document is kept as a local note, so its results aren't in the charts, the brief or the follow-ups. Gemini can read them into rows for you to check.</p>

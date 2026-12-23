@@ -18,7 +18,7 @@
   <p class="banner fixtures">Synthetic fixtures: every name and number on this page is invented. No real data is open.</p>
   {% endif %}
 </header>
-{% if error %}<p class="banner fail" role="alert">Not checked: {{ error }}.</p>{% endif %}
+{% if error %}<p class="banner fail" role="alert">Not checked: {{ error | linked }}.</p>{% endif %}
 
 <section id="run">
   <p>Looks for personal strings in the copy you would share (a <code>git archive</code> of HEAD), and in the git history, which that copy leaves out. It can take a minute. The result is shown here once and kept nowhere.</p>
