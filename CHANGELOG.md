@@ -4,7 +4,7 @@ All notable changes to Diagnoser are listed here, in the style of [Keep a Change
 
 ## [Unreleased]
 
-- Banners now link to where the problem is fixed: a page or button they name is a link straight to it, and a finished extract links to Review. A link into a closed list on Setup opens it.
+- Banners now link to where the problem is fixed: a page or button they name is a link straight to it, and a finished extract links to Review. A link into a closed list or section on Setup opens it. An extract that read nothing now says so, instead of "Extracted 0 file(s) ... ready for your review".
 - Setup's step for extracting and reviewing records is also done when every extracted record was dismissed.
 - Setup shows **Update database** at the top, where it was hidden in the closed list of steps. Records waiting for review no longer hold Setup on step 7: Review records is the first button there, and the next step moves on once at least one record is verified.
 - The brief's lab section is now headed "Abnormal labs": it lists flagged and out-of-range results, and never checked for drift.

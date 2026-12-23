@@ -27,8 +27,12 @@ PHRASES = {
     "Scan record folders on Setup": SCAN,
     "Scan record folders": SCAN,
     "AI reader key on Setup": "/setup#gemini-key",
+    "Privacy list section on Setup": "/setup#identities",
+    "on Setup under Encrypted backup": "/setup#backup",
+    "turned off on the Home page": "/#agent-data",
     "ready for your review": "/review",
     "on Inventory": "/inventory#assign",
+    "Open Inventory": "/inventory#assign",
     "Source map": "/sources",
     "Phone queue": "/phone",
     "Safety rules": "/safety",
@@ -37,7 +41,8 @@ PHRASES = {
     "Open Setup": "/setup",
     "on Setup": "/setup",
 }
-_FIND = re.compile(r"\b(?:" + "|".join(re.escape(p) for p in sorted(PHRASES, key=len, reverse=True)) + r")\b")
+# "Update database refused: ..." names what was refused, not what to press, so it is no link.
+_FIND = re.compile(r"\b(?:" + "|".join(re.escape(p) for p in sorted(PHRASES, key=len, reverse=True)) + r")\b(?! refused)")
 
 
 def find(text: str) -> list[dict[str, str]]:

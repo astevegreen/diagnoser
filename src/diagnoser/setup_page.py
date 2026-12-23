@@ -1467,7 +1467,7 @@ def suggest_notice_fixes(text: str) -> list[FixAction]:
         _add(FixAction("Check Profile settings", "/setup#profiles"))
     if "scan record folders" in low:
         _add(FixAction("Scan record folders", "/setup#checklist"))
-    if "ready for your review" in low and "extracted 0 file" not in low:
+    if "ready for your review" in low:
         _add(FixAction("Open Review", "/review"))
     return fixes
 
@@ -1960,7 +1960,8 @@ def run_extract_action(
         )
 
     skipped_count = sum(rep.skipped.values())
-    msg = f"Extracted {rep.staged} file(s) ({rep.lab_rows} lab row(s)) ready for your review."
+    msg = (f"Extracted {rep.staged} file(s) ({rep.lab_rows} lab row(s)) ready for your review." if rep.staged
+           else "No new files were read, so there is nothing new to review.")
     if skipped_count:
         msg += f" {skipped_count} file(s) skipped."
         hints: list[str] = []

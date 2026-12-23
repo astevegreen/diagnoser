@@ -22,7 +22,7 @@
   <p class="banner warn">This machine has no config yet. Run <code>uv run diagnoser init &lt;data root&gt;</code> in a terminal.</p>
   {% else %}
   <div class="empty-state ok">
-    <p class="empty-state-title">{% if progress and progress.skipped > 0 %}Nothing is waiting: every document is verified or dismissed.{% else %}Nothing is waiting: every staged document is verified.{% endif %}</p>
+    <p class="empty-state-title">{% if progress and progress.skipped > 0 %}Nothing is waiting: every extracted document is verified or dismissed.{% else %}Nothing is waiting: every staged document is verified.{% endif %}</p>
     <p class="muted">Documents reach this screen after <a href="/setup#step-extract_review">Extract new files on Setup</a> stages them. (Terminal: <code>uv run diagnoser extract</code>.)</p>
   </div>
   {% endif %}

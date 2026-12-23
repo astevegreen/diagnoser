@@ -80,7 +80,7 @@
     </table>
     </div>
     {% elif p.daily and p.daily.error %}
-    <p class="banner warn">The matching file in inbox/ would be refused: {{ p.daily.error }}.</p>
+    <p class="banner warn">The matching file in inbox/ would be refused: {{ p.daily.error | linked }}.</p>
     {% elif p.daily %}
     <p class="muted">First {{ p.daily.rows | length }} of {{ p.daily.total }} daily reading(s) from the matching file in inbox/, in standard units:</p>
     <div class="scroll">

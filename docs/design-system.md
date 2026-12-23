@@ -133,7 +133,9 @@ One style each, by class, so templates only choose:
   (a status dot and coloured text, no box: the quiet note inside a card).
 - **A banner links to the fix**: when a banner names a page or button, or a problem another page fixes, that text is a
   link straight to it (owner, 23 Dec 2026). Put text written elsewhere through the `linked` filter and add new page or
-  button names to `PHRASES` in `serve/banner_links.py`; `tests/test_banner_links.py` fails on a banner that misses it.
+  button names to `PHRASES` in `serve/banner_links.py`; `tests/test_banner_links.py` fails on a
+  template banner that names one of `PHRASES` as plain text, or shows one of its listed values unfiltered; add new
+  values to that list.
 - **Attention list**: `ul.attention` on Home, one row per thing that needs the owner (`.attention-dot.{fail,warn,info}`,
   `.attention-text`, `.attention-action`), most serious first. It replaces stacked banners. At the top it holds only
   what blocks something (disk encryption on a portable machine, unconfirmed agent settings); unfinished setup steps

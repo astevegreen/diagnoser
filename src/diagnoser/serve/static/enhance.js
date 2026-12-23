@@ -109,14 +109,15 @@
     return p;
   }
 
-  // A link into a closed list (Setup's steps, "Add another person") opens it and goes there.
+  // A link into a closed list (Setup's steps, "Add another person"), or to a section whose own box is closed, opens
+  // it and goes there.
   function openHashTarget() {
     var target = window.location.hash.length > 1 && document.getElementById(window.location.hash.slice(1));
     if (!target) {
       return;
     }
     var opened = false;
-    for (var el = target; el; el = el.parentElement) {
+    for (var el = target.querySelector(":scope > details.setup-disclosure") || target; el; el = el.parentElement) {
       if (el.tagName === "DETAILS" && !el.open) {
         el.open = true;
         opened = true;
@@ -354,6 +355,11 @@
     var btn = target.closest("button[data-chip-target]");
     if (btn) {
       applyChip(btn);
+    }
+    // A second click on the same link changes no hash, so no hashchange opens the list again.
+    var link = target.closest('a[href*="#"]');
+    if (link && link.pathname === window.location.pathname && link.hash === window.location.hash) {
+      openHashTarget();
     }
   });
 

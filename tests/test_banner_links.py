@@ -7,9 +7,10 @@ from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
+from jinja2 import Environment, FileSystemLoader
 from markupsafe import Markup
 
-from diagnoser import skipped, versioning
+from diagnoser import skipped, trends, versioning
 from diagnoser.serve import banner_links, tasks
 from diagnoser.serve.app import MESSAGES, ServeState, create_app
 
@@ -18,8 +19,9 @@ TEMPLATES = Path(__file__).resolve().parents[1] / "src" / "diagnoser" / "serve" 
 BANNER = re.compile(r'<(p|div|span)\b[^>]*class="banner[^>]*>(.*?)</\1>', re.S)
 # Values a banner shows whole: their text is written elsewhere, so the filter has to find the page names in it
 TEXT_VALUES = re.compile(
-    r"\{\{\s*(?:message\[1\]|rebuild_notice\[1\]|error|problem|unreadable|blocked|source_issue|cfg_error"
-    r"|nav\.version_notice|s\.text|s\.todo|inv\.error|missing\.error|task\.message|task\.error)(?!\w)[^}]*\}\}"
+    r"\{\{\s*\(?(?:message\[1\]|rebuild_notice\[1\]|error|problem|unreadable|blocked|source_issue|cfg_error"
+    r"|nav\.version_notice|s\.text|s\.todo|inv\.error|missing\.error|task\.message|task\.error|p|line"
+    r"|identities_error|profiles_error|gemini_key_error)(?!\w)[^}]*\}\}"
 )
 
 
@@ -34,6 +36,25 @@ def test_the_text_is_escaped_and_only_known_phrases_become_links():
     assert got.startswith("&lt;b&gt;x&lt;/b&gt;: press ") and got.endswith("</a>.")
     assert banner_links.linked("Stopped & kept.") == "Stopped &amp; kept."
     assert banner_links.linked(None) == "" and banner_links.linked(Markup("<i>on Setup</i>")) == "<i>on Setup</i>"
+
+
+def test_a_refused_action_is_not_offered_again_and_sections_are_linked_directly():
+    assert banner_links.find("Update database refused: this machine is marked portable.") == []
+    for text, href in {"Open the Privacy list section on Setup to save entries.": "/setup#identities",
+                       "confirm it on Setup under Encrypted backup": "/setup#backup",
+                       "are turned off on the Home page first": "/#agent-data",
+                       "Open Inventory to assign each file.": "/inventory#assign"}.items():
+        assert [x["href"] for x in banner_links.find(text)] == [href]
+    assert '<a href="/setup#update-database">Update database on Setup</a>' in trends.view_header("pa", "1-1", "set", stale=True)
+
+
+def test_the_empty_review_page_says_when_documents_were_dismissed():
+    env = Environment(loader=FileSystemLoader(TEMPLATES), autoescape=True)
+    text = env.loader.get_source(env, "review_done.html")[0]
+    title = re.search(r'empty-state-title">(.*?)</p>', text).group(1)
+    said = env.from_string(title).render
+    assert said(progress={"skipped": 2}).endswith("every extracted document is verified or dismissed.")
+    assert said(progress={"skipped": 0}).endswith("every staged document is verified.")
 
 
 def test_messages_that_say_what_to_press_link_to_it():
