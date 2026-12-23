@@ -59,22 +59,6 @@ def _attempt(state, block: Block, what: str, check, reason: str = "it couldn't b
         return None
 
 
-def _event_problem(root: Path) -> str:
-    """"" when every entry in the event files was read, else why not: `events.read` leaves out a file it can't open and
-    a line it can't use, without saying so. A write cut short counts too: what it was saving may be what waits."""
-    base = root / "events"
-    bad = False
-    try:
-        if base.exists():
-            for rel, path in iter_files(base, onerror=_refuse):
-                if rel.endswith(".jsonl"):
-                    bad |= any(status != events.OK or not isinstance(value, dict)
-                               for _seq, status, value in events.scan(path.read_bytes()))
-    except OSError:
-        return "an event file couldn't be opened"
-    return "some lines in the event files can't be read" if bad else ""
-
-
 def _verified(root: Path) -> set[tuple]:
     """(profile, doc_id, revision, verified_at) of each verified document file."""
     base = root / "verified"
@@ -136,7 +120,7 @@ def build(state, cfg, profile: str, statuses: dict[str, upkeep.Status], blocked:
         block.unchecked.append("Everything: the records folder isn't open")
         return block
 
-    problem = _attempt(state, block, "Saved entries", lambda: _event_problem(root))
+    problem = _attempt(state, block, "Saved entries", lambda: events.problem(root))
     if problem:
         block.unchecked.append(f"Saved entries: {problem}")
     events_ok = problem == ""

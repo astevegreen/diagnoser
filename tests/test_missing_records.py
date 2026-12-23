@@ -407,12 +407,12 @@ def test_an_event_file_that_cant_be_read_is_said(mfx):
     assert "Some lines in the event files can't be read, so a mark or a closed follow-up may be missing here." in _text(_section(mfx))
 
 
-@pytest.mark.parametrize("name", ["_event_problem", "_database"])
-def test_a_check_that_fails_is_said(mfx, monkeypatch, name):
+@pytest.mark.parametrize("module, name", [(events, "problem"), (loose_ends, "_database")])
+def test_a_check_that_fails_is_said(mfx, monkeypatch, module, name):
     def fail(*a, **k):
         raise OSError("C:/secret/path")
 
-    monkeypatch.setattr(loose_ends, name, fail)
+    monkeypatch.setattr(module, name, fail)
     text = _text(_section(mfx))
     assert "couldn't be checked" in text and "secret" not in text
 

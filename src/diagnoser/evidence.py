@@ -66,8 +66,8 @@ model worked from the records as they are. Everything comes from the cache.
   the 12 months before the onset and the last `RECENT_WEEKS` weeks. A week's
   `differs` lists the days another source's value was outside its limits of
   agreement with the preferred source's (`biometrics.beside`), both values
-  given: the days only, so the bundle stays small. Flares aren't marked: the
-  threshold that defines one is the owner's and isn't set;
+  given: the days only, so the bundle stays small. Flares aren't marked:
+  the flare check stays on the page (`flare.py`);
 - `exclusions`: the active ones, profile-wide and this issue's;
 - `signals`: the hits of the signal table (empty) and of the signals the owner accepted for this person (`safety_rules.py`).
 - `checkins`: a check-in with warning-sign boxes ticked lists them as `ticked`, in the boxes' fixed wording.
@@ -131,7 +131,7 @@ HISTORY_NOTE = ("`answers` are the owner's own statements: an answer of \"no\" i
                 "Every question in `not_answered`, `open_questions` and `declined` is unknown: never read it as a no. "
                 "Never ask a `declined` question again.")
 RECENT_WEEKS = 12
-WEARABLE_NOTE = ("Flares aren't marked: the severity that counts as a flare hasn't been set. "
+WEARABLE_NOTE = ("Flares aren't marked in this bundle. "
                  "A weekly metric's `differs` lists each day another source's `other_value` was outside its usual agreement "
                  "with the preferred source's `value` (robust limits of agreement on their percentage difference, over every day "
                  f"both reported); a metric with fewer than {biometrics.MIN_PAIRED_DAYS} such days isn't compared, so has no `differs`.")

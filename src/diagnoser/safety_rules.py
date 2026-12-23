@@ -1,4 +1,4 @@
-"""Safety rules the owner accepted: red flags and drug and lab signals (PLAN §5.2, §5.3; owner, 21 Dec 2026).
+"""Safety rules the owner accepted: red flags, drug and lab signals, and the flare check (PLAN §5.2, §5.3; owner, 21 Dec 2026).
 
 An agent drafts them (`safety_drafts.DRAFTS`); **a draft does nothing until the owner accepts it on the page**
 (`/safety`), for one person at a time. No CLI command writes any of these events:
@@ -15,6 +15,7 @@ all-clear. A sign's key is stored in events, so a key is never reused for anothe
 
 `issues.Book` replays the decisions among the entries in time order and calls `Rule` tests here; these rules run beside
 `redflags.RULES`, never instead of it. An accepted signal is matched beside `signals.TABLE` (`signal_hits`).
+An accepted flare check raises no banner: `flare` works it out for the Issues page from the severity scores.
 """
 
 from __future__ import annotations
@@ -29,7 +30,7 @@ from datetime import date, timedelta
 from pathlib import Path
 from typing import Any
 
-from diagnoser import events, regimen, signals
+from diagnoser import events, flare, regimen, signals
 from diagnoser.errors import UserError
 from diagnoser.layout import PROFILE
 
@@ -71,9 +72,9 @@ SIGN_GROUPS: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] = (
 SIGNS: dict[str, str] = {k: label for _g, items in SIGN_GROUPS for k, label in items}
 SIGN_FIELD = "sign:"  # a box's form field is `sign:<key>`
 
-FLAG, SIGNAL = "flag", "signal"
+FLAG, SIGNAL, FLARE = "flag", "signal", "flare"
 WINDOW_UNITS = ("weeks", "months")
-RULE_KEYS = ("rule_id", "draft_hash", "rule_kind", "title", "condition", "picks", "picked", "numbers", "earlier", "clauses", "signal", "sources")
+RULE_KEYS = ("rule_id", "draft_hash", "rule_kind", "title", "condition", "picks", "picked", "numbers", "earlier", "clauses", "signal", "flare", "sources")
 
 _RULE_ID = re.compile(r"sr-[a-z0-9]+(?:-[a-z0-9]+)*")
 _KEY = re.compile(r"[a-z][a-z0-9_]{0,40}")
@@ -109,22 +110,27 @@ def _count(x: Any) -> bool:
     return isinstance(x, int) and not isinstance(x, bool) and x > 0
 
 
+def _sources(x: Any) -> bool:
+    return isinstance(x, list) and bool(x) and all(
+        isinstance(s, dict) and _is_text(s.get("body")) and _is_text(s.get("document")) and _count(s.get("year"))
+        and isinstance(s.get("url"), str) and bool(_URL.fullmatch(s["url"]))
+        and isinstance(s.get("mark", ""), str) for s in x)
+
+
 def check_rule(ev: Mapping[str, Any]) -> dict:
     """The accepted rule an event holds, as `RULE_KEYS`, or UserError naming what is wrong. Only the shape is checked, so
     a rule accepted under an older table of drafts or signs stays in force."""
     r = {k: ev.get(k) for k in RULE_KEYS}
     _need(isinstance(r["rule_id"], str) and bool(_RULE_ID.fullmatch(r["rule_id"])), "its id")
     _need(isinstance(r["draft_hash"], str) and bool(_HASH.fullmatch(r["draft_hash"])), "its draft's hash")
-    _need(r["rule_kind"] in (FLAG, SIGNAL), "its kind")
+    _need(r["rule_kind"] in (FLAG, SIGNAL, FLARE), "its kind")
+    _need(r["rule_kind"] == FLARE or r["flare"] is None, "its scores")
     _need(_is_text(r["title"]) and _is_text(r["condition"]), "its title or condition")
     _need(isinstance(r["picks"], dict) and all(isinstance(v, str) for v in r["picks"].values()), "its picks")
     _need(isinstance(r["numbers"], dict) and all(_count(v) for v in r["numbers"].values()), "its numbers")
     _need(_texts(r["picked"]), "its picks' wording")
     _need(isinstance(r["earlier"], bool), "whether it reads earlier entries")
-    _need(isinstance(r["sources"], list) and bool(r["sources"]) and all(
-        isinstance(s, dict) and _is_text(s.get("body")) and _is_text(s.get("document")) and _count(s.get("year"))
-        and isinstance(s.get("url"), str) and bool(_URL.fullmatch(s["url"]))
-        and isinstance(s.get("mark", ""), str) for s in r["sources"]), "its sources")
+    _need(_sources(r["sources"]), "its sources")
     if r["rule_kind"] == FLAG:
         _need(r["signal"] is None and isinstance(r["clauses"], list) and bool(r["clauses"]), "its triggers")
         for c in r["clauses"]:
@@ -135,6 +141,11 @@ def check_rule(ev: Mapping[str, Any]) -> dict:
             _need(_texts(c.get("drugs")) and (c["on"] == "checkin" or bool(c["drugs"])), "a trigger's medicines")
             w = c.get("window")
             _need(w is None or (isinstance(w, dict) and _count(w.get("n")) and w.get("unit") in WINDOW_UNITS), "a trigger's window")
+    elif r["rule_kind"] == FLARE:
+        _need(not r["clauses"] and r["signal"] is None and flare.fits(r["flare"]), "its scores")
+        for part in (r["flare"][flare.UNUSUAL], r["flare"][flare.CHANGE]):
+            _need(isinstance(part, dict) and _is_text(part.get("text")) and isinstance(part.get("ours"), str) and _texts(part.get("picked"))
+                  and _sources(part.get("sources")), "a check's text or sources")
     else:
         s = r["signal"]
         _need(not r["clauses"] and isinstance(s, dict) and _texts(s.get("ingredients")) and bool(s["ingredients"]), "its ingredients")
@@ -183,6 +194,11 @@ class Decisions:
     @property
     def signals(self) -> list[dict]:
         return [r for _i, r in sorted(self.rules.items()) if r["rule_kind"] == SIGNAL]
+
+
+def flare_rule(d: Decisions | None) -> dict | None:
+    """The flare check in force, if there is one."""
+    return next((r for _i, r in sorted(d.rules.items()) if r["rule_kind"] == FLARE), None) if d else None
 
 
 def replay(evs: Iterable[Mapping[str, Any]]) -> Decisions:

@@ -15,7 +15,7 @@ import sqlite3
 from fastapi import APIRouter, Request
 from fastapi.responses import RedirectResponse
 
-from diagnoser import brief, docname, followups, missing_records, panels, trends
+from diagnoser import brief, docname, events, followups, missing_records, panels, trends
 from diagnoser.errors import UserError
 from diagnoser.serve import loose_ends
 from diagnoser.serve.ranges import _WRITE_FAILED
@@ -27,7 +27,7 @@ def _problems(state, root, conn, profile: str) -> list[str]:
     """Why the list may lack something or show too much, in words; empty when every source was read."""
     out = []
     try:
-        if why := loose_ends._event_problem(root):
+        if why := events.problem(root):
             out.append(f"{why[:1].upper()}{why[1:]}, so a mark or a closed follow-up may be missing here.")
     except _UNREADABLE:
         out.append("The event files couldn't be checked, so a mark or a closed follow-up may be missing here.")
