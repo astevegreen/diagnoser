@@ -392,6 +392,25 @@
         <button type="submit" class="secondary">Start</button>
       </fieldset>
     </form>
+    {% if it.item_id in ended %}
+    {% set x_uid = "stop-" ~ it.item_id %}
+    <form method="post" action="/medications/{{ profile }}">
+      <input type="hidden" name="action" value="stop"><input type="hidden" name="item_id" value="{{ it.item_id }}">
+      <fieldset><legend>Or record how {{ it.name_entered }} stopped (if earlier than planned, or why)</legend>
+        <div class="form-group">
+          <label for="{{ x_uid }}-date">Last taken before</label>
+          {{ date_pair(x_uid, "date", ended[it.item_id].end, hint_id=x_uid ~ "-date-hint") }}
+          <span class="muted hint" id="{{ x_uid }}-date-hint">Filled in with the day after its last planned day. Change it if you stopped earlier.</span>
+        </div>
+        <div class="form-group">
+          <label for="{{ x_uid }}-stop_reason">Why you stopped (optional)</label>
+          <input id="{{ x_uid }}-stop_reason" name="stop_reason" size="24" placeholder="e.g., finished course, muscle aches">
+        </div>
+        <label class="checkbox-row" for="{{ x_uid }}-side_effect"><input type="checkbox" id="{{ x_uid }}-side_effect" name="side_effect" value="yes"> Stopped because of a side effect</label>
+        <button type="submit" class="secondary">Record the stop</button>
+      </fieldset>
+    </form>
+    {% endif %}
     {% if it.item_id in ended %}{{ plan_form(it.item_id, ended[it.item_id].plan, "Or extend its planned dates (" ~ plan_text(ended[it.item_id].plan) ~ ")") }}{% endif %}
     {% endfor %}
   </div>

@@ -2,6 +2,7 @@
 
 import re
 import sqlite3
+from datetime import date, timedelta
 
 import pytest
 from fastapi.testclient import TestClient
@@ -358,3 +359,21 @@ def test_a_planned_item_with_a_later_stop_says_when_it_takes_effect(fx):
                                                           precision="day"))
     planned = _client(fx).get("/medications").text.split('id="planned"', 1)[1].split("</ul>", 1)[0]
     assert "Laterol" in planned and f"Its stop takes effect on {LATER}" in planned
+
+
+def test_an_item_whose_plan_has_ended_can_still_be_stopped(fx):
+    c = _client(fx)
+    first, last = date.today() - timedelta(days=30), date.today() - timedelta(days=10)
+    _add(c, date=first.isoformat(), plan_from_1=first.isoformat(), plan_to_1=last.isoformat())
+    item_id = _item(_log(fx), "Examplestatin")["item_id"]
+    page = c.get("/medications?profile=pa").text
+    (form,) = [f for f in re.findall(r"<form[^>]*>.*?</form>", page, re.S) if 'value="stop"' in f and item_id in f]
+    assert f'name="date" value="{(last + timedelta(days=1)).isoformat()}"' in form
+
+    stopped = (date.today() - timedelta(days=20)).isoformat()
+    r = _post(c, {"action": "stop", "item_id": item_id, "date": stopped, "stop_reason": "made me queasy", "side_effect": "yes"})
+    assert r.status_code == 303 and "med_stopped" in r.headers["location"]
+    (piece,) = [p for p in _log(fx).effective() if p["item_id"] == item_id]
+    assert (piece["stop_date"], piece["stop_reason"], piece["stopped_for_side_effect"]) == (stopped, "made me queasy", 1)
+    page = c.get("/medications?profile=pa").text
+    assert "planned dates ended" not in page and "made me queasy" in page
