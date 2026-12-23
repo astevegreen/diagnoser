@@ -160,6 +160,7 @@ _EGFR = ("NKF: 90 or more is in the normal range; 60 to 89 may mean early kidney
 _MDRD = ("This code is eGFR by the older MDRD equation. NKF's 90 or more isn't drafted for it: NKF's page doesn't tell the "
          "equations apart, and labs often print an MDRD result above 60 as \"> 60\", which can't be judged against 90. So "
          "the lab's printed range stands (the owner's choice, 21 Dec 2026).")
+_SEMEN = "No range is drafted for the semen analysis tests, so the lab's printed range stands (each lab establishes or verifies its own, CLSI EP28)."
 _LIVER = "ACG (2017): the upper limits for AST and ALT vary between labs."
 
 
@@ -276,6 +277,9 @@ DRAFTS: tuple[Draft, ...] = (
                           "standard assay, so no number is drafted."),
     _lab("30341-2"),
     _lab("4537-7"),
+    # Semen analysis: no numbers.
+    *(_lab(code, _SEMEN) for code in ("3160-9", "9780-8", "107184-4", "6800-7", "14194-5", "10620-3", "10611-2", "10622-9", "10613-8", "2752-4",
+                                      "10580-9", "10579-1", "10585-8", "104620-0", "107482-2")),
 )
 
 NAMES: dict[str, str] = {  # a plain name per code for the page, where the records print none; not part of a draft
@@ -298,6 +302,11 @@ NAMES: dict[str, str] = {  # a plain name per code for the page, where the recor
     "1989-3": "25-hydroxyvitamin D3", "2132-9": "Vitamin B12", "2284-8": "Folate", "19123-9": "Magnesium",
     "2777-1": "Phosphate", "3084-1": "Urate", "20448-7": "Insulin", "30522-7": "C-reactive protein (high sensitivity)",
     "30341-2": "ESR", "4537-7": "ESR (Westergren)",
+    "3160-9": "Semen volume", "9780-8": "Sperm concentration", "107184-4": "Sperm count, total", "6800-7": "Sperm motility, total",
+    "14194-5": "Sperm motility, progressive", "10620-3": "Sperm motility, non-progressive", "10611-2": "Sperm, immotile",
+    "10622-9": "Sperm morphology, normal forms", "10613-8": "Sperm vitality", "2752-4": "Semen pH", "10580-9": "Semen liquefaction time",
+    "10579-1": "Semen white blood cells", "10585-8": "Semen round cells", "104620-0": "Sperm DNA fragmentation index",
+    "107482-2": "Motile sperm count, total",
 }
 
 CHANGEABLE = ("low", "high", "low_inclusive", "high_inclusive")  # what the owner may change as a draft is accepted

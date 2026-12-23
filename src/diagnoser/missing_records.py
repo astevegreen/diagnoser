@@ -37,7 +37,7 @@ from datetime import date, timedelta
 from functools import cached_property, lru_cache
 from pathlib import Path
 
-from diagnoser import events, followups, panels, rowkey
+from diagnoser import events, followups, panels, rowkey, semen
 from diagnoser.errors import UserError
 from diagnoser.layout import DOC_ID
 
@@ -74,6 +74,7 @@ STUDIES: dict[str, tuple[str, str]] = {
     "colonoscopy": ("colonoscopy", r"(?i:colonoscop(?:y|ies)|sigmoidoscopy)"),
     "endoscopy": ("endoscopy", r"(?i:endoscop(?:y|ies)|egd|gastroscopy)"),
     "biopsy": ("biopsy", r"(?i:biops(?:y|ies))"),
+    "semen_analysis": ("semen analysis", r"(?i:(?:semen|sperm|seminal fluid) analys[ei]s|spermiograms?|seminograms?)"),
 }
 _STUDY = re.compile("|".join(rf"(?P<{k}>(?<![^\W_])(?:{p})(?![^\W_]))" for k, (_label, p) in STUDIES.items()))
 # A modality column holds a code alone more often than words.
@@ -483,6 +484,7 @@ def _same_region(a: frozenset[str], a_side: str, b: frozenset[str], b_side: str)
 # ---- what the records hold ----------------------------------------------------------------------------------------
 
 LATE_REPORT = timedelta(days=14)  # a report is often dated some days after the study it reports
+SEMEN_REPORT = ("semen_analysis", frozenset(), "")
 LETTERS = ("visit_note", "clinic_note", "letter", "referral", "personal_note")
 
 
@@ -495,7 +497,7 @@ class Doc:
     clinician: str
     local_note: bool
     texts: list[tuple[str, str, dict]] = field(default_factory=list)  # (section, text, place)
-    studies: list[tuple[str, frozenset[str], str]] = field(default_factory=list)  # (study, regions, side), from its rows
+    studies: list[tuple[str, frozenset[str], str]] = field(default_factory=list)  # (study, regions, side), from its rows (a semen analysis from its results)
     titles: list[tuple[str, frozenset[str], str]] = field(default_factory=list)  # the same, from its first lines
     labs: list[tuple[str | None, str, str | None, str]] = field(default_factory=list)  # (code, name, specimen, day)
 
@@ -545,6 +547,8 @@ def _load(conn: sqlite3.Connection, profile: str) -> dict[str, Doc]:
     for r in conn.execute(f"SELECT r.doc_id, r.loinc, r.analyte_raw, r.specimen, r.collected_at FROM lab_results r {own} ORDER BY r.doc_id, r.id", (profile,)):
         d = docs[r["doc_id"]]
         d.labs.append((r["loinc"], r["analyte_raw"], r["specimen"], (r["collected_at"] or d.doc_date or "")[:10]))
+        if semen.is_analysis(r["loinc"], r["analyte_raw"], r["specimen"]) and SEMEN_REPORT not in d.studies:
+            d.studies.append(SEMEN_REPORT)
     return docs
 
 

@@ -36,7 +36,7 @@ _HASH = re.compile(r"[0-9a-f]{16}")
 _URL = re.compile(r"https?://\S+")
 NOT_CODED = "some results have no code yet"
 # A result printed under a panel test's name but taken from something other than blood isn't that test.
-_NOT_BLOOD = re.compile(r"\b(?:urine|stool|f(?:a)?eces|csf|cerebrospinal|saliva|sputum|semen|swab|(?:synovial|pleural|body) fluid)\b", re.IGNORECASE)
+_NOT_BLOOD = re.compile(r"\b(?:urine|stool|f(?:a)?eces|csf|cerebrospinal|saliva|sputum|semen|seminal|ejaculate|swab|(?:synovial|pleural|body) fluid)\b", re.IGNORECASE)
 
 
 def words(text: str | None) -> str:

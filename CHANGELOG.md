@@ -4,6 +4,8 @@ All notable changes to Diagnoser are listed here, in the style of [Keep a Change
 
 ## [Unreleased]
 
+- **Semen analysis results can chart.** Volume, concentration, total count, motility, normal forms, vitality, pH, liquefaction time, white and round cells, DNA fragmentation (flow cytometry) and total motile count have codes and standard units. The LOINC map page suggests the code for each printed name; you still save it. "Volume", "pH" and "WBC" are suggested only for results whose specimen is semen, so urine and blood results of those names stay apart.
+- "Mentioned, not found here" also lists a semen analysis that a record mentions and no report holds.
 - The brief's lab section is now headed "Abnormal labs": it lists flagged and out-of-range results, and never checked for drift.
 - Home's loose ends now list a missing backup, or one over 30 days old, with a link to Setup's backup section.
 - The brief shows a planned course's last day under its start date.
