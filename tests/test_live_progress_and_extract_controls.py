@@ -566,3 +566,9 @@ def test_backup_sync_route_and_fixtures_mode_smoke(fx, tmp_path, fake_keyring):
     assert "addEventListener" in js_text
     for forbidden in ("innerHTML", "eval(", "Function(", "document.write"):
         assert forbidden not in js_text
+
+
+def test_the_live_progress_script_may_call_this_page_and_nothing_else():
+    # enhance.js starts and polls tasks with fetch(); under default-src 'none' a browser blocks that without connect-src.
+    parts = [p.split() for p in SCRIPT_CSP.split(";")]
+    assert ["default-src", "'none'"] in parts and ["connect-src", "'self'"] in parts

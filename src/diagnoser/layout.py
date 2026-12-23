@@ -83,6 +83,11 @@ OK, BAD, FREE, CANDIDATE, WARN = "ok", "bad", "free", "candidate", "warn"
 CONFLICT = "conflict"  # a Drive conflict copy of a lock, form or backup-record file: warn with advice, never delete
 
 
+def is_form_choices(name: str) -> bool:
+    """The Form's choices in inbox/, or Drive's conflict copy of them (`form_choices (1).json`): never an import."""
+    return name == "form_choices.json" or _CONFLICT_CHOICES.fullmatch(name) is not None
+
+
 def is_junk(name: str) -> bool:
     low = name.lower()
     return low in JUNK_NAMES or name.startswith("._") or low in DRIVE_TEMP_NAMES

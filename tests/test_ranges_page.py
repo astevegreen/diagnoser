@@ -106,7 +106,7 @@ def test_empty_states_say_what_would_fill_them(fx, drafts):
     drafts()  # an empty table
     r = client(fx).get("/ranges")
     assert r.status_code == 200 and r.headers["content-security-policy"] == CSP and "<script" not in r.text.lower()
-    assert 'class="nav-active" aria-current="page">Set ranges</a>' in r.text
+    assert re.search(r'class="nav-active" aria-current="true">Records &amp; setup\b', r.text)  # the page that lists it
     text = unescape(r.text)
     assert "No drafted ranges yet" in text and "every result is compared with the lab's printed range" in text
     assert "No pregnancy values yet, so there is nothing to enter" in text

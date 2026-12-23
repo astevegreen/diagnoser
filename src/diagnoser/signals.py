@@ -2,7 +2,9 @@
 
 `TABLE` is the curated table in the repo, with a source cited for each entry.
 **Which links it holds, how they read and what they cite is the owner's call
-(medical), so it is empty.** An entry is a `Signal`; it can't be made without
+(medical), so it is empty.** The entries the owner accepts on the page, for one
+person at a time, are in the event files and matched by
+`safety_rules.signal_hits`, beside this table. An entry is a `Signal`; it can't be made without
 a source. `hits` matches it against medication items by RxCUI or by
 ingredient name (case and spacing ignored), and says nothing more: whether a
 hit matters for an issue is for the differential and the clinician.
@@ -33,7 +35,7 @@ class Signal:
             raise ValueError("a signal needs an ingredient")
 
 
-# The owner's entries (medical; PLAN §5.2 names the subjects, not the entries). Empty until the owner supplies them.
+# The owner's entries (medical; PLAN §5.2 names the subjects, not the entries). Empty: drafts are accepted per person on `/safety`.
 TABLE: tuple[Signal, ...] = ()
 
 

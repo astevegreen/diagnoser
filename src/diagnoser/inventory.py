@@ -28,7 +28,9 @@ Rules (PLAN §4.4):
   warning only: the review queue and the extract dry run say so, and nothing is
   merged or skipped. Text and page counts aren't compared; the scan doesn't
   keep a text-layer hash, and reading every page again would cost more than
-  the warning is worth.
+  the warning is worth. The owner can say on Setup's extract page that the two
+  differ: that clears the warning, and `kept_apart` carries the choice to later
+  files in the same place, such as a monthly export that keeps its name.
 
 The scan reads raw files but prints only counts and tokens. File names and
 paths go to `.local/logs/` and the page.
@@ -102,6 +104,7 @@ class Entry:
     profile: str | None = None  # the owner's choice on the page, for a mixed raw root
     missing: bool = False
     new_copy_of: str | None = None  # doc_id of an older document this file took the place of (a warning only)
+    kept_apart: str | None = None  # the doc_id `new_copy_of` held, once the owner said the two are different documents
 
     @property
     def locations(self) -> list[tuple[str, str]]:
@@ -134,11 +137,12 @@ class Entry:
             profile=v.get("profile"),
             missing=bool(v.get("missing", False)),
             new_copy_of=v.get("new_copy_of"),
+            kept_apart=v.get("kept_apart"),
         )
 
     def to_json(self) -> dict:
         out: dict = {"root": self.root, "path": self.path, "sha256": self.sha256}
-        for key in ("size", "kind", "format", "pages", "problem", "lines", "classifier", "profile", "new_copy_of"):
+        for key in ("size", "kind", "format", "pages", "problem", "lines", "classifier", "profile", "new_copy_of", "kept_apart"):
             value = getattr(self, key)
             if value is not None:
                 out[key] = value
@@ -480,8 +484,9 @@ def _flag_new_copies(
 ) -> None:
     """Mark each new file that stands where an older document no longer is: the same path, else the same name in the same folder.
 
-    The flag is set once, when the new file first appears, and kept; nothing clears it yet. A monthly export that keeps
-    its name is flagged each time, which is fine for a warning. A copy named "name (1).pdf" in another folder while
+    The flag is set once, when the new file first appears, and kept until the owner says the two differ (`set_kept_apart`).
+    A file that follows one kept apart in the same place is kept apart too, so a monthly export that keeps its name is
+    not flagged each time. A copy named "name (1).pdf" in another folder while
     the original is still there is not caught: the original hasn't gone, and the scan doesn't compare content.
 
     A place counts as lost only in a root this scan covered, and when the older document isn't found there any more
@@ -508,7 +513,9 @@ def _flag_new_copies(
         for loc in e.locations:
             found += by_stem.get(_stem_key(*loc), [])
         found = [d for d in found if d != doc_id]
-        if found:
+        if any(entries[d].kept_apart for d in found):
+            e.kept_apart = found[0]
+        elif found:
             e.new_copy_of = found[0]
 
 
@@ -540,13 +547,35 @@ def new_copy_count(data_root: Path, inv: Inventory) -> int:
     )
 
 
+def set_kept_apart(data_root: Path, doc_id: str, apart: bool) -> bool:
+    """The page's action: say a flagged file is a different document, or flag it again. Returns whether anything changed.
+
+    Flagging again covers every file kept apart in the same place, or the next one there would still go unflagged."""
+    path = data_root / "private" / "inventory.json"
+    inv = Inventory.load_or_empty(path)
+    e = inv.entries.get(doc_id)
+    if e is None or not (e.new_copy_of if apart else e.kept_apart):
+        return False
+    if apart:
+        e.kept_apart, e.new_copy_of = e.new_copy_of, None
+    else:
+        places = {_stem_key(*loc) for loc in e.locations}
+        for other in inv.entries.values():
+            if other.kept_apart and places & {_stem_key(*loc) for loc in other.locations}:
+                other.new_copy_of, other.kept_apart = other.kept_apart, None
+    atomic_write_text(path, inv.to_json())
+    return True
+
+
 def write(cfg: MachineConfig, inv: Inventory) -> None:
-    """Write atomically, keeping any profile the page assigned while the scan ran."""
+    """Write atomically, keeping any profile the page assigned, or new-copy choice it saved, while the scan ran."""
     path = _require_data_root(cfg) / "private" / "inventory.json"
     current = Inventory.load_or_empty(path)
     for doc_id, e in current.entries.items():
         if doc_id in inv.entries and e.profile and not inv.entries[doc_id].profile:
             inv.entries[doc_id].profile = e.profile
+        if doc_id in inv.entries and (e.kept_apart or inv.entries[doc_id].kept_apart):  # only the page changes this on a known file
+            inv.entries[doc_id].new_copy_of, inv.entries[doc_id].kept_apart = e.new_copy_of, e.kept_apart
     atomic_write_text(path, inv.to_json())
 
 

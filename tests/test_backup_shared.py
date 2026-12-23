@@ -47,6 +47,18 @@ def machine_a(fx):
     return fx.ctx, cfg, secret, public
 
 
+def _client(ctx, port=54397):
+    from fastapi.testclient import TestClient
+
+    from diagnoser.serve.app import ServeState, create_app
+
+    origin = f"http://127.0.0.1:{port}"
+    state = ServeState(ctx=ctx, port=port, mode="real")
+    client = TestClient(create_app(state), base_url=origin, follow_redirects=False)
+    assert client.get("/_auth", params={"t": state.new_token()}).status_code == 302
+    return client, {"Origin": origin}
+
+
 def _write_shared(fx, **fields):
     (fx.data_root / "private" / SHARED_FILE).write_text(json.dumps(fields), encoding="utf-8")
 
@@ -63,7 +75,8 @@ def test_machine_b_sees_machine_a_backup_and_keys(fx, machine_a, usb, tmp_path):
     assert (b["last_backup_at"], b["last_backup_date"], b["machine"], b["files"]) == (
         a["last_backup_at"], a["last_backup_date"], cfg_a.machine_id, a["files"],
     )
-    assert backup.effective_recipients(cfg_b) == [public] == backup.effective_recipients(cfg_a)
+    assert backup.effective_recipients(cfg_a) == [public] == backup.unconfirmed_recipients(cfg_b)
+    assert backup.effective_recipients(cfg_b) == []  # listed for B, but not used until the owner confirms it there
     assert not (ctx_b.local / STATUS_FILE).exists()  # B recorded nothing of its own: it reads the shared file
 
 
@@ -87,24 +100,116 @@ def test_the_shared_file_holds_counts_a_manifest_hash_and_public_keys_only(fx, m
     assert check_layout(fx.data_root).ok and check_layout(fx.data_root).warnings == []
 
 
+def test_machine_b_uses_a_shared_key_only_once_confirmed(fx, machine_a, usb, tmp_path):
+    ctx_a, cfg_a, secret_a, public_a = machine_a
+    ctx_b, cfg_b = _second_machine(fx, tmp_path)
+    run_backup(ctx_a, cfg_a, usb)
+    fp = backup.fingerprint(public_a)
+
+    with pytest.raises(backup.UserError, match="haven't confirmed it on this computer") as caught:
+        run_backup(ctx_b, cfg_b, usb)
+    assert fp in str(caught.value) and public_a not in str(caught.value) and len(list(usb.iterdir())) == 1
+
+    # With a key of its own, B backs up to that one only, says what it left out, and keeps the other listed.
+    secret_b, public_b = _key()
+    cfg_b.backup_recipients = [public_b]
+    ctx_b.save(cfg_b)
+    msg = run_backup(ctx_b, cfg_b, usb)
+    assert f"encrypted to 1 key(s): {backup.fingerprint(public_b)}." in msg and f"Not used: {fp}" in msg
+    newest = max(usb.iterdir(), key=lambda p: p.stat().st_mtime_ns)
+    assert backup.decrypt_listing(newest, secret_b)
+    with pytest.raises(pyrage.DecryptError):
+        backup.decrypt_listing(newest, secret_a)
+    assert backup.read_shared(cfg_b)["recipients"] == [public_b, public_a]  # nothing dropped
+
+    assert "Confirmed" in backup.confirm_shared_key(ctx_b, fp)
+    assert "already uses" in backup.confirm_shared_key(ctx_b, fp)  # a reload changes nothing
+    cfg_b = ctx_b.load()
+    assert cfg_b.backup_recipients == [public_b, public_a] and backup.unconfirmed_recipients(cfg_b) == []
+    assert "Not used" not in run_backup(ctx_b, cfg_b, usb)
+    newest = max(usb.iterdir(), key=lambda p: p.stat().st_mtime_ns)
+    assert backup.decrypt_listing(newest, secret_a) and backup.decrypt_listing(newest, secret_b)
+    with pytest.raises(backup.UserError, match="nothing was changed"):
+        backup.confirm_shared_key(ctx_b, backup.fingerprint(_key()[1]))
+
+
+def test_the_cards_offer_a_shared_key_and_the_page_confirms_it(fx, machine_a, usb, tmp_path):
+    from diagnoser.cli import build_parser
+
+    ctx_a, cfg_a, _secret, public = machine_a
+    ctx_b, _cfg_b = _second_machine(fx, tmp_path)
+    run_backup(ctx_a, cfg_a, usb)
+    fp = backup.fingerprint(public)
+    client, post = _client(ctx_b)
+    home, setup = client.get("/").text, client.get("/setup").text
+    assert fp in home and 'href="/setup#backup"' in home and "No backup key set yet" not in home
+    assert f'id="backup-confirm-{fp}"' in setup and "Confirm a key" in setup and "no backup key on this machine" not in setup
+    assert public not in home + setup
+
+    r = client.post("/setup/backup/confirm-key", data={"fingerprint": "nope"}, headers=post)
+    assert r.status_code == 422 and ctx_b.load().backup_recipients == []
+    r = client.post("/setup/backup/confirm-key", data={"fingerprint": fp}, headers=post)
+    assert r.status_code == 200 and "Confirmed." in r.text and f'id="backup-confirm-{fp}"' not in r.text
+    assert ctx_b.load().backup_recipients == [public]
+    assert fp not in client.get("/").text
+    r = client.get("/setup/backup/confirm-key")
+    assert (r.status_code, r.headers["location"]) == (303, "/setup#backup")
+    assert "confirm-key" not in build_parser().format_help()
+
+
+def test_a_key_confirmed_while_new_key_waits_for_the_paste_is_kept(fx, machine_a, usb, tmp_path):
+    ctx_a, cfg_a, _secret, public = machine_a
+    ctx_b, _cfg_b = _second_machine(fx, tmp_path)
+    run_backup(ctx_a, cfg_a, usb)
+
+    class Tty:
+        def isatty(self):
+            return True
+
+    shown = []
+
+    def paste(_label):
+        backup.confirm_shared_key(ctx_b, backup.fingerprint(public))  # the owner presses the button meanwhile
+        return shown[0].split("    ")[1].split("\n")[0]
+
+    backup.new_key(ctx_b, stdin=Tty(), say=shown.append, prompt=paste, add=True)
+    assert len(ctx_b.load().backup_recipients) == 2 and public in ctx_b.load().backup_recipients
+
+
+def test_adding_a_key_on_machine_b_never_takes_up_the_shared_one(fx, machine_a, usb, tmp_path):
+    ctx_a, cfg_a, _secret, public = machine_a
+    ctx_b, _cfg_b = _second_machine(fx, tmp_path)
+    run_backup(ctx_a, cfg_a, usb)
+
+    class Tty:
+        def isatty(self):
+            return True
+
+    shown = []
+    backup.new_key(ctx_b, stdin=Tty(), say=shown.append, prompt=lambda _p: shown[0].split("    ")[1].split("\n")[0], add=True)
+    own = ctx_b.load().backup_recipients
+    assert len(own) == 1 and public not in own
+    assert backup.read_shared(ctx_b.load())["recipients"] == [own[0], public]
+
+
 def test_machine_b_encrypts_to_the_shared_key_and_adds_its_own(fx, machine_a, usb, tmp_path):
     ctx_a, cfg_a, secret_a, public_a = machine_a
     ctx_b, cfg_b = _second_machine(fx, tmp_path)
     run_backup(ctx_a, cfg_a, usb)
 
-    msg = run_backup(ctx_b, cfg_b, usb)  # B has no key in machine.toml: it uses the shared one
-    assert "encrypted to 1 key(s) (1 from the shared backup file)" in msg
+    backup.confirm_shared_key(ctx_b, backup.fingerprint(public_a))
+    cfg_b = ctx_b.load()
+    run_backup(ctx_b, cfg_b, usb)
     newest = max(usb.iterdir(), key=lambda p: p.stat().st_mtime_ns)
     assert "laptop" in newest.name
     assert backup.decrypt_listing(newest, secret_a)
 
     # B adds a key of its own: both machines then encrypt to both.
     secret_b, public_b = _key()
-    cfg_b.backup_recipients = [public_b]
+    cfg_b.backup_recipients = [public_b, public_a]
     ctx_b.save(cfg_b)
     run_backup(ctx_b, cfg_b, usb)
-    assert backup.effective_recipients(cfg_b) == [public_b, public_a]
-    assert backup.effective_recipients(cfg_a) == [public_a, public_b]  # A's machine.toml never changed
+    assert backup.known_recipients(cfg_a) == [public_a, public_b]  # A's machine.toml never changed
     assert json.loads((fx.data_root / "private" / SHARED_FILE).read_text(encoding="utf-8"))["recipients"] == [public_b, public_a]
     newest = max(usb.iterdir(), key=lambda p: p.stat().st_mtime_ns)
     assert backup.decrypt_listing(newest, secret_a) and backup.decrypt_listing(newest, secret_b)
@@ -114,7 +219,8 @@ def test_a_key_only_in_machine_toml_stays_in_use_and_is_published(fx, machine_a,
     ctx, cfg, _secret, public = machine_a
     _s2, other = _key()
     _write_shared(fx, format=1, recipients=[other])
-    assert backup.effective_recipients(cfg) == [public, other]  # machine.toml's first, then the shared file's extras
+    assert backup.effective_recipients(cfg) == [public]
+    assert backup.known_recipients(cfg) == [public, other]  # machine.toml's first, then the shared file's extras
     run_backup(ctx, cfg, usb)
     assert json.loads((fx.data_root / "private" / SHARED_FILE).read_text(encoding="utf-8"))["recipients"] == [public, other]
     assert ctx.load().backup_recipients == [public]  # machine.toml is never rewritten by a backup
@@ -229,16 +335,21 @@ def test_the_setup_page_on_machine_b_accepts_the_shared_key(fx, machine_a, usb, 
 
     run_backup(ctx_a, cfg_a, usb)
 
-    assert setup_page.validate_backup_dest(ctx_b, cfg_b, str(usb)) == usb  # the page's backup path accepts it
-    assert "key not set" not in badge() and "Last backed up" in badge()
+    assert badge() == "Confirm a key"
+    with pytest.raises(backup.UserError, match="haven't confirmed"):
+        setup_page.validate_backup_dest(ctx_b, cfg_b, str(usb))
+    backup.confirm_shared_key(ctx_b, backup.fingerprint(backup.unconfirmed_recipients(cfg_b)[0]))
+    assert setup_page.validate_backup_dest(ctx_b, ctx_b.load(), str(usb)) == usb  # the page's backup path accepts it
+    assert "Last backed up" in badge()
 
 
-def test_the_setup_badge_says_ready_with_a_shared_key_and_no_backup_yet(fx, tmp_path):
+def test_the_setup_badge_says_ready_with_a_confirmed_key_and_no_backup_yet(fx, tmp_path):
     from diagnoser.serve.app import ServeState
 
     ctx_b, _cfg_b = _second_machine(fx, tmp_path)
     _s, public = _key()
     _write_shared(fx, format=1, recipients=[public])
+    backup.confirm_shared_key(ctx_b, backup.fingerprint(public))
     label = setup_page.page_model(ServeState(ctx=ctx_b, port=54399, mode="real"))["section_badges"]["backup"]["label"]
     assert label == "Ready (optional)"
 
@@ -258,7 +369,7 @@ def test_the_setup_banner_on_machine_b_follows_the_shared_key(fx, tmp_path):
     assert banner in client.get("/setup").text  # no key anywhere
     _s, public = _key()
     _write_shared(fx, format=1, recipients=[public])
-    assert banner not in client.get("/setup").text  # the shared key counts
+    assert banner not in client.get("/setup").text  # the shared key is offered instead
 
 
 @pytest.mark.parametrize("machine", ["Dr. Quillon's laptop", "x" * 40, "UPPER", ""])
@@ -313,9 +424,9 @@ def test_doctor_reports_the_age_from_the_shared_record_on_the_other_machine(fx, 
     run_backup(ctx_a, cfg_a, usb)
     ctx_b, _cfg_b = _second_machine(fx, tmp_path)
     c = _backup_check(ctx_b)
-    assert c.status == "ok"
+    assert c.status == "warn"  # B's next backup would refuse
     assert c.detail.startswith("last backup 0 day(s) ago (machine 'desktop'") and "shared record" in c.detail
-    assert "1 key(s), 1 only in the shared file" in c.detail
+    assert "0 key(s) in use, 1 more only in the shared file: confirm it on Setup" in c.detail
     assert str(usb) not in c.detail and str(fx.data_root) not in c.detail
 
 

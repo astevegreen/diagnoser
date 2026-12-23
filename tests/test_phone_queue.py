@@ -65,8 +65,8 @@ def test_an_unmatched_entry_shows_with_its_name_and_count(fx):
     assert r.status_code == 200 and "<script" not in r.text.lower()
     assert "Mag glycinate" in r.text and "2 entries waiting" in r.text
     assert phone_queue.queue(fx.data_root, "pa") == [{"key": "mag glycinate", "name": "Mag glycinate", "count": 2, "mappable": True}]
-    home = _client(fx).get("/").text
-    assert 'href="/phone"' in home or 'href="/phone?' in home
+    listed = _client(fx).get("/records").text
+    assert 'href="/phone"' in listed or 'href="/phone?' in listed
 
 
 def test_mapping_saves_the_alias_and_puts_the_entry_on_the_log(fx):

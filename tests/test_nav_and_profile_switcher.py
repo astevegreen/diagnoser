@@ -55,6 +55,7 @@ def test_grouped_nav_renders_on_all_primary_routes_with_strict_csp(fx):
         ("/mappings", "LOINC map"),
         ("/ranges", "Set ranges"),
         ("/panels", "Panel names"),
+        ("/safety", "Safety rules"),
         ("/sources", "Source map"),
         ("/phone", "Phone queue"),
         ("/share-check", "Share check"),
@@ -76,7 +77,7 @@ def test_grouped_nav_renders_on_all_primary_routes_with_strict_csp(fx):
         assert "Back to Diagnoser home" not in r.text, path
         # Exact active nav marker: the page's own link, or Records & setup for a page it lists. These records
         # hold no Genome report, so that link is hidden and nothing is marked there.
-        marked = re.findall(r'class="nav-active" aria-current="(page|true)">([^<]*)', r.text)
+        marked = [(cur, label.strip()) for cur, label in re.findall(r'class="nav-active" aria-current="(page|true)">([^<]*)', r.text)]
         if path == "/genome":
             assert marked == [], (path, marked)
         elif path in ("/", "/trends", "/issues", "/medications", "/garmin", "/possibilities", "/briefs"):
@@ -318,6 +319,7 @@ def test_post_only_routes_canonicalize_current_path_and_switch_targets(fx):
         ("/ranges/accept", "/ranges"),
         ("/ranges/fasting", "/ranges"),
         ("/panels/accept", "/panels"),
+        ("/safety/accept", "/safety"),
         ("/setup/identities", "/setup"),
         ("/setup/profiles", "/setup"),
         ("/setup/gemini-key", "/setup"),

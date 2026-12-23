@@ -18,8 +18,8 @@ Under the chart, a medication strip draws the profile's medication periods
 (the medication log, PLAN §5.2) that may touch the chart's days, one bar per
 period on a row per item. A date known only to the month or year draws its
 uncertain span as a thin dotted line; a period still running ends at the last
-result. `signals.TABLE` would highlight the items a test is known to be affected
-by: that table is medical, so it is the owner's, and it is empty.
+result. An item a test is known to be affected by is highlighted, when the owner
+accepted that signal for the person (`safety_rules.py`; `signals.TABLE` is empty).
 
 A chart has two views (`VIEWS`, PLAN §6.5 M5), picked by the `view` query parameter and never stored. `printed`,
 the default, draws the range printed with each result, as it always has. `set` draws the owner's set range
@@ -50,7 +50,7 @@ from diagnoser import signals
 
 LOINC_PATTERN = r"\d{1,7}-\d"
 
-# The owner's curated signal table lives in signals.TABLE (empty until supplied).
+# The signals come from signals.TABLE (empty) and from the ones the owner accepted for the person (safety_rules.py).
 _BAR, _BAR_SIGNAL = "#7d8fa8", "#d9822b"
 _SCRIPT = re.compile(r"<script(?P<attrs>[^>]*)>(?P<body>.*?)</script>", re.S)
 
@@ -207,25 +207,37 @@ def set_range_count(conn: sqlite3.Connection, profile: str) -> int | None:
 
 
 def med_periods(conn: sqlite3.Connection, profile: str, first: str, last: str) -> list[dict]:
-    """The profile's medication periods that may touch [first, last], or none in a cache from before the log."""
-    from diagnoser import regimen
+    """The profile's medication periods that may touch [first, last], or none in a cache from before the log. Each has
+    `signal_loincs`: the tests the owner's accepted signals say its item can affect, at the period's dose."""
+    from diagnoser import regimen, safety_rules
 
     try:
         periods = regimen._periods(conn, profile)
     except sqlite3.OperationalError:
         return []
-    return [p for p in periods if regimen._may_overlap(p, first, last)]
+    pid = conn.execute("SELECT profile_id FROM profiles WHERE token = ?", (profile,)).fetchone()
+    accepted = safety_rules.cached(conn, pid[0]).signals if pid and periods else []
+    out = [p for p in periods if regimen._may_overlap(p, first, last)]
+    for p in out:
+        item = {"item_id": p["item_id"], "ingredients": _ingredient_rows(p), "periods": [p]}
+        p["signal_loincs"] = {code for h in safety_rules.signal_hits([item], accepted) for code in h["loincs"]}
+    return out
 
 
 def _ingredients(period: dict) -> set[str]:
-    """The item's ingredient names, casefolded (`rxcui_ingredients` holds {name, rxcui} per ingredient)."""
+    """The item's ingredient names, casefolded."""
+    return {i["name"].casefold() for i in _ingredient_rows(period)}
+
+
+def _ingredient_rows(period: dict) -> list[dict]:
+    """The item's ingredients (`rxcui_ingredients` holds {name, rxcui} per ingredient)."""
     try:
         items = json.loads(period.get("rxcui_ingredients") or "[]")
     except ValueError:
-        return set()
+        return []
     if not isinstance(items, list):
-        return set()
-    return {i["name"].casefold() for i in items if isinstance(i, dict) and isinstance(i.get("name"), str)}
+        return []
+    return [i for i in items if isinstance(i, dict) and isinstance(i.get("name"), str)]
 
 
 def _when(date: str | None, precision: str | None) -> str:
@@ -264,7 +276,7 @@ def _add_strip(fig, loinc: str, periods: list[dict], first: str, last: str, row:
         hover = (f"{name}{dose}<br>from {_when(p['start_date'], p['start_precision'])} to "
                  f"{_when(p['stop_date'], p['stop_precision']) if p['stop_precision'] else 'now (still taken)'}"
                  f"{' (as planned)' if p.get('planned_ranges') else ''}")
-        colour = _BAR_SIGNAL if signal & _ingredients(p) else _BAR
+        colour = _BAR_SIGNAL if signal & _ingredients(p) or loinc in p.get("signal_loincs", ()) else _BAR
         for a, b, certain in _strip_segments(p, first, last):
             fig.add_trace(go.Scatter(
                 x=[a, b], y=[name, name], mode="lines" if a < b else "markers", showlegend=False, text=[hover, hover],

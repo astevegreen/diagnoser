@@ -9,7 +9,7 @@ from html import unescape
 import pytest
 from fastapi.testclient import TestClient
 
-from diagnoser import review
+from diagnoser import review, safety_drafts, safety_rules
 from diagnoser.fixtures import demo_fixtures
 from diagnoser.serve import app as app_module
 from diagnoser.serve import upkeep
@@ -24,6 +24,9 @@ NOT_LISTED = {
     "/_auth": "the launcher's sign-in",
     "/review/next": "a redirect from the review queue",
     "/setup/run/extract": "a step of Setup",
+    "/setup/run/extract/new-copy": "a step of Setup",
+    "/setup/backup/folder": "a step of Setup",
+    "/setup/backup/confirm-key": "a step of Setup",
     "/tour": "Take the tour on Home",
     "/tour/continue": "the tour's panel",
     "/tour/now": "the tour's panel",
@@ -142,7 +145,7 @@ def test_every_check_reads_the_demo_records(demo_base):
     statuses = upkeep.read(state, fx.ctx.load())
     assert {p for p, s in statuses.items() if s.level == upkeep.UNKNOWN} == set()
     assert statuses["/review"].text == "2 documents to check"
-    assert statuses["/inventory"].level == statuses["/phone"].level == statuses["/panels"].level == upkeep.WAITING
+    assert statuses["/inventory"].level == statuses["/phone"].level == statuses["/panels"].level == statuses["/safety"].level == upkeep.WAITING
     assert statuses["/spot-check"].level == upkeep.CLEAR
 
 
@@ -205,6 +208,7 @@ def test_a_queue_that_empties_says_nothing_waiting_but_an_unreadable_file_does_n
     ("diagnoser.mappings.waiting_names", "/mappings"),
     ("diagnoser.set_ranges.decisions_now", "/ranges"),
     ("diagnoser.panels.decisions_now", "/panels"),
+    ("diagnoser.safety_rules.decisions_now", "/safety"),
     ("diagnoser.sources.pending_proposals", "/sources"),
     ("diagnoser.phone_queue.page_model", "/phone"),
 ])
@@ -216,6 +220,25 @@ def test_each_check_that_fails_is_unknown(demo_base, monkeypatch, target, path):
     fx = demo_base
     state, _ = _client(fx)
     assert upkeep.read(state, fx.ctx.load())[path].level == upkeep.UNKNOWN
+
+
+def test_a_safety_draft_waits_until_every_person_has_answered_it(demo):
+    state, _ = _client(demo)
+    cfg = demo.ctx.load()
+
+    def answer(tokens, drafts, draft_hash=None):
+        for token in tokens:
+            for d in drafts:
+                safety_rules.decline(demo.data_root, token, "desktop", d.draft_id, draft_hash or safety_drafts.draft_hash(d))
+
+    first, *rest = safety_drafts.DRAFTS
+    answer(["pa", "pb"], rest)
+    answer(["pa"], [first])
+    assert upkeep.read(state, cfg)["/safety"].text == "1 drafted rule to decide"
+    answer(["pb"], [first])
+    assert upkeep.read(state, cfg)["/safety"].level == upkeep.CLEAR
+    answer(["pb"], [first], "0" * 64)  # answered on an earlier wording
+    assert upkeep.read(state, cfg)["/safety"].text == "1 drafted rule to decide"
 
 
 def test_a_records_folder_that_isnt_there_is_unknown_throughout(demo):

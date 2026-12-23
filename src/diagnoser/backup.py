@@ -20,19 +20,23 @@
   saves nothing). A second key is added only with `--add-key`.
 - The last backup's summary (time, machine, counts, the manifest's hash) and the backup keys' public halves are
   also kept in `private/backup_state.json` in the data root, which Drive shares, so the second machine sees the
-  same last backup and encrypts to the same keys. The per-machine `backup_status.json` under the machine-local
-  folder stays as a fallback and is still written; `last_status` and `effective_recipients` say how the two
-  sources merge. The secret key is never written to either.
+  same last backup and is offered the same keys. A key only the shared file lists is not used until the owner
+  confirms it on the Setup page (`confirm_shared_key`; the CLI can't), and it stays listed there meanwhile. The
+  per-machine `backup_status.json` under the machine-local folder stays as a fallback and is still written;
+  `last_status` says how the two records merge. The secret key is never written to either.
+- A key is named by its `fingerprint`, the same on every machine and for the secret and public halves alike.
 - `backup --check <archive>` decrypts an archive as a stream and checks every file
   against the manifest's size and hash, writing nothing: proof that the key opens it.
 - `restore <archive> <root>` makes the same check, then a second pass writes each
   file beside its place and moves them all in only when that pass checks out too.
   It never overwrites a file, then lays out the folders a backup leaves out with
-  `init_root`. The raw roots' files go to `--originals-to`, one folder per token.
+  `init_root`. The raw roots' files go to `--originals-to`, one folder per token. A failure
+  before the first move leaves the target as it was, with no folder made.
 - `machine.toml` stays out of the archive: it holds this machine's own paths (the
   home folder, Drive's mount, the raw roots' folders), which are wrong on another
-  machine. The raw-root tokens are in the archive's paths already; `restore`
-  prints the lines to set again, and the setup guide's §9 lists them.
+  machine. The raw-root tokens are in the archive's paths already: when `restore` writes
+  a new machine.toml it points each token at the folder it restored. It prints the lines
+  still to set by hand, and the setup guide's §9 lists them.
 """
 
 from __future__ import annotations
@@ -180,16 +184,46 @@ def read_shared(cfg: MachineConfig | None) -> dict:
 
 
 def effective_recipients(cfg: MachineConfig | None) -> list[str]:
-    """The keys a backup encrypts to: this machine's `[backup] recipients` first, then any key only the shared file lists.
+    """The keys a backup encrypts to: this machine's `[backup] recipients`, which holds each key the owner made or
+    confirmed here. A key only the shared file lists waits in `unconfirmed_recipients`."""
+    return [] if cfg is None else list(cfg.backup_recipients)
 
-    The union, never a replacement: a key known only to machine.toml stays in use (the shared file may not have it
-    yet), and a key known only to the shared file is used too, so every machine encrypts to one list. Nothing is
-    ever removed from either source.
+
+def unconfirmed_recipients(cfg: MachineConfig | None) -> list[str]:
+    """The keys only the shared file lists: whoever can write that file could add one, so the owner confirms each on the page."""
+    own = effective_recipients(cfg)
+    return [r for r in read_shared(cfg)["recipients"] if r not in own]
+
+
+def known_recipients(cfg: MachineConfig | None) -> list[str]:
+    """Every key either source lists, this machine's first. The shared file keeps them all: nothing is ever dropped."""
+    return effective_recipients(cfg) + unconfirmed_recipients(cfg)
+
+
+def fingerprint(public: str) -> str:
+    """A key's short name: 64 bits of the public key's SHA-256 as letters, `abcd-efgh-ijkl-mnop`.
+
+    Letters only, so it can't read as an ID or a phone number; 64 bits, so another key can't be made to match one.
     """
-    if cfg is None:
-        return []
-    own = list(cfg.backup_recipients)
-    return own + [r for r in read_shared(cfg)["recipients"] if r not in own]
+    letters = "".join("abcdefghijklmnop"[int(c, 16)] for c in hashlib.sha256(public.encode("ascii", "replace")).hexdigest()[:16])
+    return "-".join(letters[i:i + 4] for i in range(0, 16, 4))
+
+
+def _prints(keys: list[str]) -> str:
+    return ", ".join(fingerprint(k) for k in keys)
+
+
+def confirm_shared_key(ctx: Context, wanted: str) -> str:
+    """The Setup page's action, never the CLI's: use a key that only the shared file lists. Returns what to tell the owner."""
+    cfg = ctx.require()
+    if any(fingerprint(k) == wanted for k in effective_recipients(cfg)):
+        return f"This computer already uses backup key {wanted}."
+    match = [k for k in unconfirmed_recipients(cfg) if fingerprint(k) == wanted]
+    if len(match) != 1:
+        raise UserError("That backup key isn't in the shared backup file any more, so nothing was changed. Reload Setup and look again.")
+    cfg.backup_recipients.append(match[0])
+    ctx.save(cfg)
+    return f"Confirmed. Backups made on this computer from now on can be opened with backup key {wanted} too."
 
 
 def publish_shared(cfg: MachineConfig, status: dict | None = None) -> bool:
@@ -202,7 +236,7 @@ def publish_shared(cfg: MachineConfig, status: dict | None = None) -> bool:
     if path is None or not path.parent.is_dir():
         return False
     cur = read_shared(cfg)
-    data: dict = {"format": 1, "recipients": [r for r in effective_recipients(cfg) if _valid_recipient(r)]}
+    data: dict = {"format": 1, "recipients": [r for r in known_recipients(cfg) if _valid_recipient(r)]}
     keep = ("last_backup_at", "last_backup_date", "machine", "files", "size_bytes", "manifest_sha256")
     source = status if status is not None else (cur["raw"] if cur["status"] is not None else {})
     data.update({k: source[k] for k in keep if k in source})
@@ -281,7 +315,7 @@ def new_key(ctx: Context, stdin=None, say=print, prompt=None, add: bool = False)
 
     The secret is shown once through `say`; the owner stores it, then pastes it at a hidden prompt.
     A mismatch, an empty answer or end of input saves nothing. When a key is already saved, a
-    second one is added only with `add=True`, since any one secret then opens every backup.
+    second one is added only with `add=True`, since any one of the keys in use then opens each backup.
     """
     import getpass
 
@@ -292,18 +326,24 @@ def new_key(ctx: Context, stdin=None, say=print, prompt=None, add: bool = False)
     if stdin is None or not stdin.isatty():
         raise UserError("Run `uv run diagnoser backup --new-key` in your own terminal; the secret key is shown only there.")
     cfg = ctx.require()
-    have = len(effective_recipients(cfg))
-    if have and not add:
+    have, waiting = effective_recipients(cfg), unconfirmed_recipients(cfg)
+    if (have or waiting) and not add:
+        saved = [f"in use on this computer: {_prints(have)}"] if have else []
+        saved += [f"only in the shared backup file: {_prints(waiting)}"] if waiting else []
         raise UserError(
-            f"A backup key is already saved ({have} so far). Another one is added next to it, not instead of it: "
-            "any one of the secret keys then opens every backup, and the old backups still need the old secret. "
+            f"A backup key is already saved ({'; '.join(saved)}). "
+            + ("To use the shared one on this computer, confirm it on Setup under Encrypted backup. " if waiting else "")
+            + "Another key is added next to it, not instead of it: any one of the keys in use when a backup is made opens "
+            "that backup, and the old backups still need an old secret. "
             "To add one anyway, run `uv run diagnoser backup --new-key --add-key`. Nothing was saved."
         )
     ident = pyrage.x25519.Identity.generate()
     secret = str(ident)
+    name = fingerprint(str(ident.to_public()))
     say(
-        (f"This is backup key {have + 1}; the {'first still opens' if have == 1 else 'earlier ones still open'} backups.\n\n" if have else "")
-        + "New backup key. Save this secret key in your password manager now; it is shown only once\n"
+        (f"This key is added next to {_prints(have + waiting)}. Backups made before now still need a secret they were made with.\n\n"
+         if have or waiting else "")
+        + f"New backup key, fingerprint {name} (note it beside the secret, to tell your keys apart).\nSave this secret key in your password manager now; it is shown only once\n"
         "and Diagnoser keeps only the public half:\n\n"
         f"    {secret}\n\n"
         "Without it, the backups can't be decrypted."
@@ -317,10 +357,11 @@ def new_key(ctx: Context, stdin=None, say=print, prompt=None, add: bool = False)
             "What you pasted is not the secret key shown above, so the key was not saved. "
             "Run `--new-key` again for a new one, and copy the secret from your password manager this time."
         )
+    cfg = ctx.require()  # read again: the page may have saved a confirmed key or a folder while the prompt waited
     cfg.backup_recipients.append(str(ident.to_public()))
     ctx.save(cfg)
-    publish_shared(cfg)  # the other machine then encrypts to this key too; the public half only
-    return f"Saved. The pasted secret matched; backup key {have + 1} is now in use."
+    publish_shared(cfg)  # the other machine is then offered this key too; the public half only
+    return f"Saved. The pasted secret matched; backup key {name} is now in use on this computer ({len(cfg.backup_recipients)} in all)."
 
 
 def _members(cfg: MachineConfig) -> list[tuple[str, Path]]:
@@ -398,6 +439,19 @@ def dest_warnings(cfg: MachineConfig, dest: Path) -> list[str]:
     return out
 
 
+def require_key(cfg: MachineConfig) -> None:
+    """Refuse a backup with no key in use here, saying which step is missing."""
+    if effective_recipients(cfg):
+        return
+    waiting = unconfirmed_recipients(cfg)
+    if waiting:
+        raise UserError(
+            f"The backup key ({_prints(waiting)}) is listed only in the shared backup file, and you haven't confirmed it on this computer. "
+            "Open Setup, Encrypted backup, check the fingerprint and confirm the key, then back up. Nothing was archived."
+        )
+    raise UserError("No backup key yet. Run `uv run diagnoser backup --new-key` in your own terminal first.")
+
+
 def run_backup(
     ctx: Context,
     cfg: MachineConfig,
@@ -411,8 +465,7 @@ def run_backup(
     import pyrage
 
     keys = effective_recipients(cfg)
-    if not keys:
-        raise UserError("No backup key yet. Run `uv run diagnoser backup --new-key` in your own terminal first.")
+    require_key(cfg)
     recipients = [pyrage.x25519.Recipient.from_str(r) for r in keys]
     if not dest.is_absolute() or not dest.is_dir():
         raise UserError("give the destination as an existing folder, on an external disk")
@@ -460,9 +513,13 @@ def run_backup(
     )
     status = record_backup_status(ctx, cfg, len(members), size, (manifest_hash or [""])[0] or "")
     shared_ok = publish_shared(cfg, status)
-    only_shared = len(keys) - len(cfg.backup_recipients)
-    msg = f"Wrote {target.name}: {len(members)} files, {size / 1_000_000:.1f} MB, encrypted to {len(recipients)} key(s)"
-    msg += f" ({only_shared} from the shared backup file)." if only_shared else "."
+    waiting = unconfirmed_recipients(cfg)
+    msg = f"Wrote {target.name}: {len(members)} files, {size / 1_000_000:.1f} MB, encrypted to {len(recipients)} key(s): {_prints(keys)}."
+    if waiting:
+        msg += (
+            f" Not used: {_prints(waiting)}, listed only in the shared backup file, so it doesn't open this backup. "
+            "If it is your key, confirm it on Setup under Encrypted backup."
+        )
     if not shared_ok:
         msg += " Warning: the shared backup record in the data root couldn't be written, so the other machine won't see this backup."
     if stopped:
@@ -748,10 +805,11 @@ def _made(counts: dict) -> str:
 
 def check_archive(archive: Path, identity) -> str:
     """`backup --check`: decrypt the archive and check every file against its manifest, writing nothing."""
-    counts = _read_archive(archive, identity_from(identity))
+    identity = identity_from(identity)
+    counts = _read_archive(archive, identity)
     raw = f" and {counts['raw']} raw file(s) from {len(counts['raw_tokens'])} raw root(s)" if counts["raw"] else ""
     return (
-        f"The archive{_made(counts)} opens with this key: {counts['files']} file(s), {counts['data']} from the data root{raw}, "
+        f"The archive{_made(counts)} opens with this key ({fingerprint(str(identity.to_public()))}): {counts['files']} file(s), {counts['data']} from the data root{raw}, "
         f"{counts['bytes'] / 1_000_000:.1f} MB, and every one matches the manifest. Nothing was written."
     )
 
@@ -791,6 +849,25 @@ def restore_targets(ctx: Context, root: Path, raw_to: Path | None) -> MachineCon
     return cfg
 
 
+def _keep_key(ctx: Context, cfg: MachineConfig | None, public: str) -> str:
+    """After a restore: save the key that opened the archive when this machine has none, else say whether backups use it."""
+    if cfg is None or public in effective_recipients(cfg):
+        return ""
+    if not cfg.backup_recipients:
+        cfg.backup_recipients.append(public)  # not a shared-only key taken on trust: its secret was just pasted
+        ctx.save(cfg)
+        return f" Saved this key's public half ({fingerprint(public)}) in machine.toml, so the next backup uses the same key."
+    how = (
+        "is listed only in the shared backup file, so the next backup won't use it until you confirm it on Setup under Encrypted backup"
+        if public in unconfirmed_recipients(cfg)
+        else "isn't among the backup keys in machine.toml or the shared backup file, so the next backup won't use it"
+    )
+    return (
+        f" The key that opened this archive ({fingerprint(public)}) {how}; keep the secret for this archive, and the one for "
+        f"the key in use ({_prints(effective_recipients(cfg))}), in your password manager. machine.toml was left as it was."
+    )
+
+
 def run_restore(
     ctx: Context,
     archive: Path,
@@ -812,7 +889,7 @@ def run_restore(
     identity = identity_from(identity)
     if raw_to is not None and skip_raw:
         raise UserError("give --originals-to or --skip-originals, not both")
-    restore_targets(ctx, root, raw_to)
+    new_machine = restore_targets(ctx, root, raw_to) is None  # no machine.toml yet: this restore writes it
     if not archive.is_file():
         raise UserError("the archive isn't there; give the path of a .tar.age file")
     if not into_existing:
@@ -851,6 +928,31 @@ def run_restore(
         )
 
     written: list[tuple[Path, Path, int]] = []  # (temporary file, final place, mtime)
+    made: list[Path] = []  # folders this restore created, outermost first
+
+    def make_folder(folder: Path) -> None:
+        missing = []
+        while not folder.exists() and folder != folder.parent:  # a missing drive has no parent to stop at; mkdir then says so
+            missing.append(folder)
+            folder = folder.parent
+        for f in reversed(missing):
+            f.mkdir(exist_ok=True)
+            made.append(f)
+
+    def tidy() -> int:
+        """Remove the temporary files and the empty folders this restore made; returns how many temporary files stay."""
+        left = 0
+        for tmp, _dest, _m in written:
+            try:
+                tmp.unlink(missing_ok=True)
+            except OSError:
+                left += 1
+        for folder in reversed(made):
+            try:
+                folder.rmdir()  # refuses a folder that holds anything
+            except OSError:
+                pass
+        return left
 
     class _Out:
         def __init__(self, tmp: Path):
@@ -879,12 +981,11 @@ def run_restore(
         if dest is None:
             return None
         inside_target(dest)
-        dest.parent.mkdir(parents=True, exist_ok=True)
+        make_folder(dest.parent)
         inside_target(dest)
         tmp = tmp_name(dest)
-        out = _Out(tmp)
         written.append((tmp, dest, int(info.mtime)))
-        return out
+        return _Out(tmp)
 
     moved = 0
     try:
@@ -901,34 +1002,50 @@ def run_restore(
                 except OSError:
                     pass
         except (OSError, KeyboardInterrupt, UserError) as exc:
+            in_place = [dest for tmp, dest, _m in written if not tmp.exists() and dest.exists()]  # an interrupt can land after a move, before its count
+            moved = len(in_place)
             if not moved and isinstance(exc, UserError):
                 raise
+            if not moved:
+                raise UserError(
+                    f"the restore couldn't move its files into place ({type(exc).__name__}). Nothing was restored; run it again."
+                ) from None
+            in_root = sum(1 for dest in in_place if is_within(dest, root))
+            where = f" ({in_root} into the data root, {moved - in_root} into the --originals-to folder)" if raw_to is not None else ""
+            again = (
+                "The target folders may hold files of yours from before, so don't empty them: restore into a new, empty folder instead."
+                if into_existing
+                else "Empty the target folders (or remove the moved files) before you run it again, since a restore never overwrites a file."
+            )
             raise UserError(
-                f"the restore stopped while moving files into place ({type(exc).__name__}): {moved} file(s) were moved "
-                f"and {len(written) - moved} were not. Empty the target folders (or remove the moved files) before "
-                "you run it again, since a restore never overwrites a file."
+                f"the restore stopped while moving files into place ({type(exc).__name__}): {moved} file(s) were moved{where} "
+                f"and {len(written) - moved} were not. {again}"
             ) from None
-    finally:
-        for tmp, _dest, _m in written:
-            try:
-                if tmp.exists():
-                    tmp.unlink()
-            except OSError:
-                pass
+    except BaseException as exc:
+        left = tidy()
+        note = f" {left} temporary file(s) ending in .tmp couldn't be removed from the target folders; delete them by hand." if left else ""
+        if isinstance(exc, KeyboardInterrupt) and not moved:
+            raise UserError(f"the restore was stopped. Nothing was restored.{note}") from None
+        if note and isinstance(exc, UserError):
+            raise UserError(f"{exc}{note}") from None
+        raise
 
-    rep, notes = init_root(ctx, root)  # the folders a backup leaves out (refcache/, locks/, ...), and machine.toml if absent
-    key_note = ""
-    cfg = ctx.load()
-    if cfg is not None and not cfg.backup_recipients:
-        cfg.backup_recipients.append(str(identity.to_public()))
-        ctx.save(cfg)
-        key_note = " Saved this key's public half in machine.toml, so the next backup uses the same key."
-    elif cfg is not None and str(identity.to_public()) not in effective_recipients(cfg):  # machine.toml's keys and the restored shared file's
-        key_note = (
-            " The key that opened this archive isn't among the backup keys in machine.toml or the shared backup file, so the next backup won't "
-            "use it; keep the secret for this archive, and the one for the saved key, in your password manager. "
-            "machine.toml was left as it was."
-        )
+    raw_note = ""
+    try:
+        rep, notes = init_root(ctx, root)  # the folders a backup leaves out (refcache/, locks/, ...), and machine.toml if absent
+        cfg = ctx.load()
+        if new_machine and cfg is not None and raw_to is not None and counts["raw_tokens"]:
+            cfg.raw_roots = {token: raw_to / token for token in counts["raw_tokens"]}
+            ctx.save(cfg)
+            raw_note = f" Set [raw_roots] in machine.toml to the restored folders ({', '.join(counts['raw_tokens'])})."
+            notes = [n.replace(" Add raw roots there by hand.", "") for n in notes]
+        key_note = _keep_key(ctx, cfg, str(identity.to_public()))
+    except (OSError, UserError, ConfigError) as exc:
+        raise UserError(
+            f"all {moved} file(s) were restored and match the manifest, but setting up this machine stopped ({type(exc).__name__}). "
+            "Don't restore again: run `uv run diagnoser init` with the same data root, then check [raw_roots] and [backup] in "
+            "machine.toml and run `uv run diagnoser doctor`."
+        ) from None
     restored_raw = counts["raw"] if raw_to is not None else 0
     raw = (
         f" and {restored_raw} raw file(s) into {len(counts['raw_tokens'])} folder(s) named by token ({', '.join(counts['raw_tokens'])})"
@@ -936,8 +1053,13 @@ def run_restore(
     )
     skipped = f" Left out {counts['raw']} raw file(s) (--skip-originals)." if counts["raw"] and skip_raw else ""
     steps = (
-        " Next: in .local/machine.toml, add each raw root under [raw_roots] with its token"
-        + (" (the restored folders, or the originals if they are still there)" if restored_raw else "")
+        " Next: in .local/machine.toml, "
+        + (
+            "add any other raw root the old machine had under [raw_roots]"
+            if raw_note
+            else "add each raw root under [raw_roots] with its token"
+            + (" (the restored folders, or the originals if they are still there)" if restored_raw else "")
+        )
         + ", set portable and any [time_zones] and [inventory] exclude lines this machine had; "
         "then run `uv run diagnoser doctor` and `uv run diagnoser rebuild`."
     )
@@ -945,6 +1067,7 @@ def run_restore(
         f"Restored the archive{_made(counts)}: {counts['data']} file(s) into the data root{raw}. "
         f"Every file matched the manifest. Data root: {rep.summary()}.{skipped}"
         + "".join(f" {n}" for n in notes)
+        + raw_note
         + key_note
         + steps
     )

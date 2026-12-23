@@ -552,7 +552,7 @@ def test_the_page_shows_the_details_and_keeps_nothing(share):
     assert r.status_code == 200 and "<script" not in r.text
     assert fixtures.OWNER in r.text and "again.md" in r.text and "notes Averlyn.md" in r.text and old[:12] in r.text
     assert fixtures.OWNER not in client.get("/share-check").text.split("<main", 1)[1]
-    assert 'href="/share-check"' in client.get("/").text
+    assert 'href="/share-check"' in client.get("/records").text
     assert before == {p: p.stat().st_mtime_ns for p in share.fx.base.rglob("*") if p.is_file() and ".git" not in p.parts}
 
 

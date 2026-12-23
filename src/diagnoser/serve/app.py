@@ -92,7 +92,7 @@ NAV_GROUPS = (
     # What the records say first; the work of getting records in second.
     ("Health", (("/issues", "Issues"), ("/medications", "Medications"), ("/trends", "Trends"), ("/briefs", "Briefs"), ("/possibilities", "Possibilities"), ("/garmin", "Garmin"), ("/genome", "Genome"))),
     ("Records", (("/review", "Review"), ("/spot-check", "Spot-check"), ("/duplicates", "Duplicates"), ("/inventory", "Inventory"))),
-    ("Settings", (("/setup", "Setup"), ("/mappings", "LOINC map"), ("/ranges", "Set ranges"), ("/panels", "Panel names"), ("/sources", "Source map"), ("/phone", "Phone queue"), ("/share-check", "Share check"))),
+    ("Settings", (("/setup", "Setup"), ("/mappings", "LOINC map"), ("/ranges", "Set ranges"), ("/panels", "Panel names"), ("/safety", "Safety rules"), ("/sources", "Source map"), ("/phone", "Phone queue"), ("/share-check", "Share check"))),
 )
 # The groups the sidebar links one by one. The pages of every other group are listed on Records & setup
 # (upkeep.py), so a new upkeep page is one more link above.
@@ -112,7 +112,7 @@ _env.globals["tour_panel"] = _tour.current_panel
 _env.filters["tour_rich"] = _tour.rich
 
 CSP = "default-src 'none'; style-src 'self'; img-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"
-SCRIPT_CSP = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"
+SCRIPT_CSP = "default-src 'none'; script-src 'self'; connect-src 'self'; style-src 'self'; img-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"
 
 MESSAGES = {
     "confirmed": ("ok", "Confirmed. The agent read commands can now run on this machine."),
@@ -388,6 +388,7 @@ _POST_ONLY_PREFIXES = (
     ("/spot-check/", "/spot-check"),
     ("/ranges/", "/ranges"),
     ("/panels/", "/panels"),
+    ("/safety/", "/safety"),
     ("/settings/", "/"),
     ("/inventory/", "/inventory"),
     ("/profile/", "/"),
@@ -1886,7 +1887,7 @@ def create_app(state: ServeState) -> FastAPI:
     app.include_router(setup_router(state, _render, _load, MESSAGES))
     app.include_router(share_router(state, _render, _load))
 
-    from diagnoser.serve import briefs, genome, panels, possibilities, ranges, results, spotcheck, timelines
+    from diagnoser.serve import briefs, genome, panels, possibilities, ranges, results, safety, spotcheck, timelines
 
     app.include_router(briefs.router(state))
     app.include_router(possibilities.router(state))
@@ -1898,6 +1899,7 @@ def create_app(state: ServeState) -> FastAPI:
     app.include_router(ranges.router(state))
     app.include_router(panels.router(state))
     app.include_router(upkeep.router(state))
+    app.include_router(safety.router(state))
 
     @app.get("/static/plotly-{digest}.min.js")
     async def plotly_js(digest: str):

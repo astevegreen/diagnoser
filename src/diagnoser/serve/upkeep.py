@@ -172,6 +172,25 @@ def _panels(state, cfg) -> Status:
     return _count(n, "drafted panel to decide", "drafted panels to decide")
 
 
+def _safety(state, cfg) -> Status:
+    """Drafted safety rules that some person has neither accepted, declined nor withdrawn, or whose draft changed
+    since. Unanswered drafts count, as on the other drafted pages: no rule is in force until the owner answers."""
+    from diagnoser import safety_drafts, safety_rules
+
+    tokens = _tokens(cfg.data_root)
+    if not tokens:
+        return _NO_PEOPLE
+    decided = [safety_rules.decisions_now(cfg.data_root, token) for token in tokens]
+    n = 0
+    for draft in safety_drafts.DRAFTS:
+        now = safety_drafts.draft_hash(draft)
+        answers = [d.rules.get(draft.draft_id) or d.declined.get(draft.draft_id) for d in decided]
+        n += any(a["draft_hash"] != now if a else draft.draft_id not in d.withdrawn for a, d in zip(answers, decided))
+    if not n and any(d.skipped for d in decided):
+        return _UNREAD
+    return _count(n, "drafted rule to decide", "drafted rules to decide")
+
+
 def _sources(state, cfg) -> Status:
     """Proposed mappings to confirm, and inbox files no one mapping reads."""
     from diagnoser import sources, wearables
@@ -229,8 +248,7 @@ PAGES: dict[str, Page] = {
     "/sources": Page(_DECIDE, "Say how to read a spreadsheet or wearable file.", _sources),
     "/ranges": Page(_DECIDE, "Accept or decline the drafted reference ranges.", _ranges),
     "/panels": Page(_DECIDE, "Choose which tests a panel's name stands for.", _panels),
-    "/safety": Page(_DECIDE, "Accept, change or decline the drafted safety rules.",
-                    idle="Open it to see the drafted rules"),
+    "/safety": Page(_DECIDE, "Accept, change or decline the drafted safety rules.", _safety),
     "/setup": Page(_KEEP, "Connect the records, set up each person, update and back up.", _setup),
     "/share-check": Page(_KEEP, "Check files for personal details before sharing them.",
                          idle="Run it before you share files"),

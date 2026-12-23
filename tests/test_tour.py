@@ -16,7 +16,7 @@ from fastapi.testclient import TestClient
 
 from diagnoser.fixtures import demo_fixtures
 from diagnoser.serve import app as app_module
-from diagnoser.serve import tour
+from diagnoser.serve import tour, upkeep
 from diagnoser.serve.app import CSP, NAV_GROUPS, PROFILE_COOKIE, ServeState, create_app
 
 PORT = 54351
@@ -202,7 +202,7 @@ def test_every_marker_in_a_template_is_a_step_target_and_back():
     assert not unused, f"markers no step points at; remove them or add the step: {unused}"
     missing = sorted(t for t in targets if not t.startswith("nav:") and t not in markers)
     assert not missing, f"steps point at markers no template has: {missing}"
-    bad_nav = sorted(t for t in targets if t.startswith("nav:") and t[len("nav:"):] not in NAV_PATHS)
+    bad_nav = sorted(t for t in targets if t.startswith("nav:") and t[len("nav:"):] not in (*NAV_PATHS, upkeep.PATH))
     assert not bad_nav, f"steps point at sidebar links that don't exist: {bad_nav}"
 
 

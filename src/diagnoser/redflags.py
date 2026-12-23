@@ -6,7 +6,10 @@ differential for that issue until the owner acknowledges it there (§4.5: the
 acknowledgement is owner-only, so it has no CLI form).
 
 **Which rules exist, what they test and how their banners read are the
-owner's call (medical), so `RULES` is empty.** Each rule the owner supplies is
+owner's call (medical), so `RULES` is empty.** The rules the owner accepts on the
+page (`/safety`) are data in the event files, not code here: `safety_rules.py`
+tests them, and `issues.Book` runs them beside this list, with the same hits,
+acknowledgements and hold. Each rule the owner supplies is
 a `Rule`: an id, the triggers it runs on, a pure test over the context, and the
 banner's wording. The contexts:
 
@@ -49,7 +52,7 @@ class Rule:
     banner: str
 
 
-# The owner's rules (medical; PLAN §5.3 lists examples, not the rules). Empty until the owner supplies them.
+# Rules in code (medical; PLAN §5.3 lists examples, not the rules). Empty: drafts are accepted per person on `/safety`.
 RULES: tuple[Rule, ...] = ()
 
 

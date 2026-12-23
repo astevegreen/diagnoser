@@ -162,7 +162,7 @@ One style each, by class, so templates only choose:
   - **Records & setup** (`/records`): one link, with the number of listed pages that need something (`.nav-count`)
     and "couldn't check" (`.nav-unchecked`) when a read failed. Never a mode or a setting: everyone sees the same.
 - **Records & setup** (`.upkeep-list`) lists every other `NAV_GROUPS` page (Review, Spot-check, Duplicates,
-  Inventory, Setup, LOINC map, Set ranges, Panel names, Source map, Phone queue, Share check), in three groups:
+  Inventory, Setup, LOINC map, Set ranges, Panel names, Safety rules, Source map, Phone queue, Share check), in three groups:
   New paperwork, Matching and decisions, Set-up and sharing. Each row has one plain line on what the page is for
   and whether it needs anything now; in a group, what needs something comes first. A failed read says "couldn't
   check", never "nothing waiting". Each listed page has `.upkeep-back`, a link back to the list, above its title.
