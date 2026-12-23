@@ -67,7 +67,7 @@ def test_a_report_is_coded_from_the_suggestions_converted_and_charted_apart_from
     forms = _forms(page)
     assert forms.items() >= {f"{normalize.analyte_key(n)}|semen": code for n, (_v, _u, code, _s) in REPORTED.items()}.items()
     for name in ("volume", "ph", "wbc"):  # one code for urine too is never suggested
-        assert forms[name] == "" and forms[f"{name}|urine"] == ""
+        assert forms[name] == "" and forms[f"{name}|urine"] == ("2756-5" if name == "ph" else "")  # urine pH has a code of its own
     assert "Volume of Semen. Nothing is saved until you save it." in page
     assert (sfx.data_root / "mappings" / "loinc_map.json").read_bytes() == before and mappings.proposals(sfx.data_root) == {}
 
@@ -99,7 +99,7 @@ def test_a_name_with_a_code_for_every_specimen_is_offered_one_for_semen(sfx):
     client = _client(sfx)
     client.post("/mappings", data={"key": "ph", "loinc": "2756-5", "action": "confirm"}, headers={"Origin": ORIGIN})  # pH of Urine
     page = client.get("/mappings").text
-    assert _forms(page)["ph|semen"] == "2752-4" and _forms(page)["ph|urine"] == ""
+    assert _forms(page)["ph|semen"] == "2752-4" and _forms(page)["ph|urine"] == ""  # already covered
     assert '<details class="sub" open><summary>Give a specimen its own code</summary>' in page
     client.post("/mappings", data={"key": "sperm concentration", "loinc": "9780-8", "action": "confirm"}, headers={"Origin": ORIGIN})
     assert _forms(client.get("/mappings").text)["sperm concentration|semen"] == ""  # its code already covers them
@@ -129,7 +129,7 @@ def test_a_code_for_any_specimen_needs_a_name_that_says_semen():
 def test_the_suggested_codes_are_in_the_unit_table_and_their_names_are_keyed():
     assert set(semen.CODES) <= set(normalize.UNITS)
     for c in semen.CODES.values():
-        assert all(semen._key(n) == n for n in c.names) and len(set(c.names)) == len(c.names)
+        assert all(semen.name_key(n) == n for n in c.names) and len(set(c.names)) == len(c.names)
 
 
 @pytest.mark.parametrize("printed", ["million/mL", "Million / mL", "10^6/mL", "x10^6/mL", "X10E6/mL", "x 10(6)/mL", "×10⁶/mL", "M/mL", "mill/mL", "10*3/uL", "10^9/L"])

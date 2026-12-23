@@ -4,6 +4,10 @@ All notable changes to Diagnoser are listed here, in the style of [Keep a Change
 
 ## [Unreleased]
 
+- **Many more lab tests can chart.** Hormones (testosterone, estradiol, progesterone, FSH, LH, prolactin, AMH, cortisol, DHEA sulfate, PTH), ApoB, ApoA-I, lipoprotein(a), homocysteine, cystatin C, urine albumin, protein and creatinine with their ratios, urine pH and specific gravity, PSA, GGT, creatine kinase, LDH, lipase, amylase, direct bilirubin, clotting tests, stool calprotectin and stool elastase have codes and standard units.
+  - The LOINC map page suggests the code for each printed name; you still save it. Names printed for more than one specimen, such as "Protein" or "Cortisol", get a suggestion only when the result records its specimen.
+  - Lipoprotein(a) in mg/dL and in nmol/L stay two charts, and so do the two kinds of D-dimer (FEU and DDU): neither pair converts.
+  - No ranges are drafted for these tests, so the lab's printed range stands. Nothing is read again, and nothing is charged.
 - **Gut microbiome reports** have a page of their own, linked from Trends: each report's values under its own headings (diversity, phylum, genus, species, balance scores), with the printed range and flag, and the stool tests of the same report, such as calprotectin, beside them. Long groups start closed.
   - A value measured on two or more days by one lab gets a chart. Lab, method, heading, unit and name must all match: two labs, or two methods, never share a chart, and reports that print no lab name get points with no line. A renamed phylum (Firmicutes, now Bacillota) stays one line, under its printed names.
   - Only printed values are shown: nothing is worked out, and nothing says what a value means.

@@ -98,12 +98,12 @@ def test_confirming_on_the_page_fills_loinc_after_a_rebuild(mfx):
 
 
 def test_a_confirmed_code_the_unit_table_lacks_says_so(mfx):
-    ldh = "2532-0"  # lactate dehydrogenase: a valid code with no unit table entry
-    assert normalize.loinc_ok(ldh) and ldh not in normalize.UNITS
-    r = _client(mfx).post("/mappings", data={"key": "ferritin", "loinc": ldh, "action": "confirm"}, headers=POST)
+    bnp = "30934-4"  # natriuretic peptide B: a valid code with no unit table entry
+    assert normalize.loinc_ok(bnp) and bnp not in normalize.UNITS
+    r = _client(mfx).post("/mappings", data={"key": "ferritin", "loinc": bnp, "action": "confirm"}, headers=POST)
     assert r.status_code == 303
     page = _client(mfx).get("/mappings").text
-    assert f"<td><code>{ldh}</code></td><td><span class=\"muted\">no standard unit yet</span></td>" in page
+    assert f"<td><code>{bnp}</code></td><td><span class=\"muted\">no standard unit yet</span></td>" in page
 
 
 def test_the_page_refuses_a_malformed_code(mfx):
@@ -219,8 +219,8 @@ def test_usage_counts_only_numbers_and_follows_the_unit_table():
     ratio = "1759-0"  # a code whose unit table entry takes a row printed with no unit
     assert "" in normalize.UNITS[ratio][1]
     assert mappings.usage([row("")], ratio)["wont_convert"] == []
-    ldh = "2532-0"  # no unit table entry: no row converts
-    assert mappings.usage([row("U/L")], ldh)["wont_convert"] == [f"1 row in U/L won't convert under {ldh}"]
+    bnp = "30934-4"  # no unit table entry: no row converts
+    assert mappings.usage([row("U/L")], bnp)["wont_convert"] == [f"1 row in U/L won't convert under {bnp}"]
 
 
 def test_a_failure_reading_the_cache_after_the_save_still_reports_it_saved(mixed, monkeypatch):

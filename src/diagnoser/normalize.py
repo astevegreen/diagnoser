@@ -213,6 +213,29 @@ _MILLIONS = {  # a number in the whole ejaculate, never per volume
     **dict.fromkeys(("/ejaculate", "sperm/ejaculate"), 1e-6),
 }
 
+_PH = {"ph": 1.0, "[ph]": 1.0, "phunits": 1.0, "": 1.0}  # mostly printed with no unit
+_RATIO = {"": 1.0, "ratio": 1.0, "{ratio}": 1.0}
+_SECONDS = dict.fromkeys(("s", "sec", "secs", "second", "seconds"), 1.0)
+_NG_ML = {"ng/ml": 1.0, "ug/l": 1.0}
+_GONADOTROPIN = dict.fromkeys(("miu/ml", "mu/ml", "iu/l", "u/l"), 1.0)  # here U is the international unit, not an enzyme's
+_BILIRUBIN = {"mg/dl": 1.0, "umol/l": 0.058466}  # 584.66 g/mol (Young: x 17.10)
+_APO = {"mg/dl": 1.0, "g/l": 100.0, "mg/l": 0.1}
+_URINE_ALBUMIN = {"mg/l": 1.0, "ug/ml": 1.0, "mg/dl": 10.0}
+_CREAT = ("", "creat", "{creat}", "creatinine", "cr", "ofcreatinine")  # "mg/g creat"
+_PER_CREATININE = {  # creatinine 113.12 g/mol, so 1 mg/mmol is 8.840 mg/g
+    **{f"{u}{c}": f for u, f in (("mg/g", 1.0), ("ug/mg", 1.0), ("mg/mg", 1000.0), ("g/g", 1000.0), ("mg/mmol", 8.8402), ("g/mol", 8.8402)) for c in _CREAT},
+}
+_PER_DAY = ("/24h", "/24hr", "/24hrs", "/24hour", "/24hours", "/day", "/d")
+_STOOL_MASS = {**dict.fromkeys(("ug/g", "mg/kg", "ug/gstool", "ug/g{stool}"), 1.0)}
+
+
+def _ddimer(kind: str) -> dict[str, float]:
+    """Mass units with and without the kind. The code names the kind, so a plain unit under it is that kind; FEU and DDU
+    are never converted into each other (about 2 to 1, but it depends on the assay)."""
+    ends = ("", kind, f"{{{kind}}}", f"({kind})")
+    return {f"{u}{end}": f for u, f in (("ng/ml", 1.0), ("ug/l", 1.0), ("ug/ml", 1000.0), ("mg/l", 1000.0)) for end in ends}
+
+
 UNITS: dict[str, tuple[str, dict[str, float]]] = {
     # The fixtures' four.
     "4548-4": ("%", {"%": 1.0}),  # hemoglobin A1c (NGSP); mmol/mol is affine, not a factor
@@ -258,8 +281,8 @@ UNITS: dict[str, tuple[str, dict[str, float]]] = {
     "2885-2": ("g/dL", _G_DL),  # total protein
     "1751-7": ("g/dL", _G_DL),  # albumin
     "10834-0": ("g/dL", _G_DL),  # globulin, calculated
-    "1759-0": ("ratio", {"": 1.0, "ratio": 1.0, "{ratio}": 1.0}),  # albumin/globulin, a mass ratio with no unit
-    "1975-2": ("mg/dL", {"mg/dl": 1.0, "umol/l": 0.058466}),  # bilirubin, total, 584.66 g/mol (Young: x 17.10)
+    "1759-0": ("ratio", _RATIO),  # albumin/globulin, a mass ratio with no unit
+    "1975-2": ("mg/dL", _BILIRUBIN),  # bilirubin, total
     "6768-6": ("U/L", _ENZYME),  # alkaline phosphatase
     "1920-8": ("U/L", _ENZYME),  # AST
     "1742-6": ("U/L", _ENZYME),  # ALT
@@ -305,12 +328,70 @@ UNITS: dict[str, tuple[str, dict[str, float]]] = {
     "10611-2": ("%", _PERCENT),  # immotile
     "10622-9": ("%", _PERCENT),  # normal forms; LOINC has no code by criteria (strict or other)
     "10613-8": ("%", _PERCENT),  # vitality
-    "2752-4": ("pH", {"ph": 1.0, "[ph]": 1.0, "phunits": 1.0, "": 1.0}),  # pH, mostly printed with no unit
+    "2752-4": ("pH", _PH),  # pH
     "10580-9": ("min", {**dict.fromkeys(("min", "mins", "minute", "minutes"), 1.0), **dict.fromkeys(("h", "hr", "hour", "hours"), 60.0)}),  # liquefaction time
     "10579-1": ("10^6/mL", _PER_ML_MILLIONS),  # leukocytes; a count per high power field is another code
     "10585-8": ("10^6/mL", _PER_ML_MILLIONS),  # round cells
     "104620-0": ("%", _PERCENT),  # DNA fragmentation index, by flow cytometry
     "107482-2": ("10^6", _MILLIONS),  # total motile sperm count
+    # Hormones (`lab_names.py` has LOINC's names for these and the entries below). Checked 23 Dec 2026. Left out: prolactin in
+    # mIU/L and AMH in pmol/L, whose factors are the assay's convention, not a molar mass.
+    "2986-8": ("ng/dL", {"ng/dl": 1.0, "ng/ml": 100.0, "ug/l": 100.0, "nmol/l": 28.842}),  # testosterone, 288.42 g/mol (Young: x 0.03467)
+    "2991-8": ("pg/mL", {"pg/ml": 1.0, "ng/l": 1.0, "ng/dl": 10.0, "pmol/l": 0.28842, "nmol/l": 288.42}),  # free testosterone
+    "2990-0": ("ng/dL", {"ng/dl": 1.0, "ng/ml": 100.0, "nmol/l": 28.842}),  # bioavailable testosterone
+    "13967-5": ("nmol/L", {"nmol/l": 1.0}),  # SHBG
+    "2243-4": ("pg/mL", {"pg/ml": 1.0, "ng/l": 1.0, "ng/dl": 10.0, "pmol/l": 0.27238}),  # estradiol, 272.38 g/mol (Young: x 3.671)
+    "2839-9": ("ng/mL", {**_NG_ML, "ng/dl": 0.01, "nmol/l": 0.31446}),  # progesterone, 314.46 g/mol (Young: x 3.180)
+    "15067-2": ("mIU/mL", _GONADOTROPIN),  # FSH
+    "10501-5": ("mIU/mL", _GONADOTROPIN),  # LH
+    "2842-3": ("ng/mL", _NG_ML),  # prolactin
+    "38476-8": ("ng/mL", _NG_ML),  # anti-Mullerian hormone
+    "2143-6": ("ug/dL", {"ug/dl": 1.0, "ug/l": 0.1, "ng/ml": 0.1, "nmol/l": 0.036246}),  # cortisol, 362.46 g/mol (Young: x 27.59)
+    "2191-5": ("ug/dL", {"ug/dl": 1.0, "ug/l": 0.1, "ng/ml": 0.1, "umol/l": 36.849}),  # DHEA sulfate, 368.49 g/mol
+    "1668-3": ("ng/dL", {"ng/dl": 1.0, "ng/ml": 100.0, "ug/l": 100.0, "nmol/l": 33.046}),  # 17-hydroxyprogesterone, 330.46 g/mol
+    "2731-8": ("pg/mL", {"pg/ml": 1.0, "ng/l": 1.0, "pmol/l": 9.4247}),  # intact PTH, 9424.7 g/mol
+    # Heart risk. Lipoprotein(a) has a mass and a molar code: its particles differ in size, so no factor joins them.
+    "1884-6": ("mg/dL", _APO),  # apolipoprotein B
+    "1869-7": ("mg/dL", _APO),  # apolipoprotein A-I
+    "10835-7": ("mg/dL", _APO),  # lipoprotein(a), mass
+    "43583-4": ("nmol/L", {"nmol/l": 1.0}),  # lipoprotein(a), molar
+    "13965-9": ("umol/L", {"umol/l": 1.0}),  # homocysteine
+    # Kidney and urine. A strip's words ("negative") and a count per high power field have no number to chart.
+    "33863-2": ("mg/L", {"mg/l": 1.0, "mg/dl": 10.0}),  # cystatin C
+    "3097-3": ("ratio", _RATIO),  # urea nitrogen/creatinine, a mass ratio
+    "9318-7": ("mg/g", _PER_CREATININE),  # albumin/creatinine
+    "14959-1": ("mg/g", _PER_CREATININE),  # microalbumin/creatinine
+    "1754-1": ("mg/L", _URINE_ALBUMIN),  # albumin
+    "14957-5": ("mg/L", _URINE_ALBUMIN),  # microalbumin
+    "2161-8": ("mg/dL", {"mg/dl": 1.0, "g/l": 100.0, "umol/l": 0.011312, "mmol/l": 11.312}),  # creatinine, 113.12 g/mol
+    "2888-6": ("mg/dL", {"mg/dl": 1.0, "mg/l": 0.1, "g/l": 100.0}),  # protein
+    "2890-2": ("mg/g", _PER_CREATININE),  # protein/creatinine
+    "2889-4": ("mg/24h", {f"{u}{per}": f for u, f in (("mg", 1.0), ("g", 1000.0)) for per in _PER_DAY}),  # protein in a day
+    "2965-2": ("ratio", _RATIO),  # specific gravity
+    "5811-5": ("ratio", _RATIO),  # specific gravity, test strip
+    "2756-5": ("pH", _PH),  # pH
+    "5803-2": ("pH", _PH),  # pH, test strip
+    # Other blood tests.
+    "2857-1": ("ng/mL", _NG_ML),  # PSA, total
+    "10886-0": ("ng/mL", _NG_ML),  # PSA, free
+    "12841-3": ("%", _PERCENT),  # PSA, free/total
+    "2324-2": ("U/L", _ENZYME),  # GGT
+    "2157-6": ("U/L", _ENZYME),  # creatine kinase
+    "2532-0": ("U/L", _ENZYME),  # lactate dehydrogenase
+    "3040-3": ("U/L", _ENZYME),  # lipase
+    "1798-8": ("U/L", _ENZYME),  # amylase
+    "1968-7": ("mg/dL", _BILIRUBIN),  # bilirubin, direct
+    # Clotting. Labs report either aPTT code.
+    "5902-2": ("s", _SECONDS),  # prothrombin time
+    "6301-6": ("INR", {"inr": 1.0, "{inr}": 1.0, **_RATIO}),  # INR
+    "14979-9": ("s", _SECONDS),  # aPTT, platelet poor plasma
+    "3173-2": ("s", _SECONDS),  # aPTT, blood
+    "3255-7": ("mg/dL", {"mg/dl": 1.0, "g/l": 100.0}),  # fibrinogen
+    "48065-7": ("ng/mL FEU", _ddimer("feu")),  # D-dimer, FEU
+    "48066-5": ("ng/mL DDU", _ddimer("ddu")),  # D-dimer, DDU
+    # Stool.
+    "38445-3": ("ug/g", _STOOL_MASS),  # calprotectin
+    "25907-7": ("ug/g", _STOOL_MASS),  # pancreatic elastase
 }
 
 

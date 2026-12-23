@@ -20,6 +20,7 @@ Diagnoser turns a person's medical records, and those of a household member such
 - **Code, tests, commits and notes are synthetic:** no names, home paths, user names, IDs, keys, account details, file names from the real roots, or report contents. `tests/test_repo.py` and the `pre-commit` hook check for some of these.
 - **Command output** carries only profile tokens, `doc_id`s and counts, through `redact()`.
 - **Set ranges reach agents through `set_ranges.for_agents`:** the owner's own verdicts (owner, 10 Dec 2026, accepting that they can place the birth month), with no range id or age band; a test with a range conditioned on pregnancy or menopause is judged from `birth_year` alone and with no period, so no verdict dates a period. Any new agent-facing view of set ranges goes through it. `query` reads `set_ranges` minus the pregnancy- or menopause-conditioned rows, and never the verdicts, periods or kept tests. `brief show` follows the same rule: its set view, live or saved, takes its verdicts from `for_agents`, and a saved set-view brief without an agents' version is refused.
+- **Procedures and reproductive hormone results reach agents in full**, scrubbed like any record (owner, 23 Dec 2026). The rules above for set ranges, periods and the measurements of a pregnancy scan still hold.
 - **Owner-only actions** (confirming lists, the settings gate, red flags, mappings) live on the page or the Form, never in the CLI.
 
 ## Git
