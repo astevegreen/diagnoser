@@ -4,6 +4,7 @@ All notable changes to Diagnoser are listed here, in the style of [Keep a Change
 
 ## [Unreleased]
 
+- Review now highlights a text result (such as "Detected") that was only found after the next test's name on the same line.
 - A medication stop or dose change logged for a later day now says on Medications when it takes effect, with no forms that could only fail; until a later dose change's day, only the earlier dose is current, in the brief too.
 - A refused privacy-list save keeps what you typed on the page, under the saved list, so it can be copied across.
 - Setup's privacy list boxes show what is saved again. Since the guided Setup page they came up empty, so saving replaced a person's whole list with only what was just typed: check each list on Setup.

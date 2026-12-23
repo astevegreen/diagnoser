@@ -343,11 +343,22 @@ def _negated(words: list[str], j: int) -> bool:
     return (j >= 1 and words[j - 1].rstrip("-") in _NEGATORS) or (j >= 2 and words[j - 2 : j] == ["negative", "for"])
 
 
-def _has_phrase(words: list[str], phrase: list[str], start: int = 0) -> bool:
-    """`phrase` is in `words` at or after `start`, and not where a negator before it turns it around."""
+def _has_phrase(words: list[str], phrase: list[str], start: int = 0, stop: int | None = None) -> bool:
+    """`phrase` is in `words` at or after `start` (and begins before `stop`), not where a negator before it turns it around."""
+    last = len(words) - len(phrase) + 1
     return bool(phrase) and any(
-        words[j : j + len(phrase)] == phrase and not _negated(words, j) for j in range(start, len(words) - len(phrase) + 1)
+        words[j : j + len(phrase)] == phrase and not _negated(words, j) for j in range(start, last if stop is None else min(stop, last))
     )
+
+
+def _next_name(words: list[str], start: int, names: list[list[str]], said: list[str]) -> int:
+    """Where another row's test name next starts at or after `start`: a text result is looked for only before it.
+    A name that is part of the result itself doesn't end the search. len(words) when there is none."""
+    def inside(name: list[str], seq: list[str]) -> bool:
+        return any(seq[k : k + len(name)] == name for k in range(len(seq) - len(name) + 1))
+
+    ends = [n for n in names if n and not inside(n, said)]
+    return next((j for j in range(start, len(words)) if any(words[j : j + len(n)] == n for n in ends)), len(words))
 
 
 def check_lab_rows(lab_rows: list[dict], words_by_page: dict[int, list[Word]]) -> list[Check]:
@@ -377,7 +388,11 @@ def check_lab_rows(lab_rows: list[dict], words_by_page: dict[int, list[Word]]) -
                 found.append(Check("lab_results", i, page, "unit_not_on_row"))
         value = lab["value"]
         if not re.search(r"\d", value):
-            if not _has_phrase(row.words, [_norm(w) for w in value.split()], end):  # after the name, as on the text route
+            said = [_norm(w) for w in value.split()]
+            names = [[_norm(w) for w in o["analyte"].split()] for o in lab_rows if o["page"] == page]
+            own = [_norm(w) for w in lab["analyte"].split()]
+            stop = _next_name(row.words, end, [n for n in names if n != own], said)
+            if not _has_phrase(row.words, said, end, stop):  # after the name, as on the text route
                 found.append(Check("lab_results", i, page, "value_not_on_row"))
             continue
         num = to_number(value)
