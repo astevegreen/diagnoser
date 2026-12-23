@@ -1,0 +1,27 @@
+{% extends "base.html" %}
+{% from "_doc.html" import doc_ref %}
+{% block title %}Draft a request · Diagnoser{% endblock %}
+{% block body %}
+<header class="page-head">
+  <h1>Draft a request</h1>
+  <p class="page-lede">{{ gap.title }}. Read it, fill in the blanks, then copy it into your letter or portal. Diagnoser never sends it.</p>
+  {% if mode == "fixtures" %}
+  <p class="banner fixtures">Synthetic fixtures: every name on this page is invented. No real data is open.</p>
+  {% endif %}
+</header>
+<p class="banner info">Nothing here is saved, your edits included: leaving or reloading this page loses them. Copy the text before you go.</p>
+{% if not known.name or not known.birth_date %}<p class="banner warn">The {{ "name and birth date aren't" if not known.name and not known.birth_date else "name isn't" if not known.name else "birth date isn't" }} in this person's profile, so the letter leaves a blank. You can add {{ "them" if not known.name and not known.birth_date else "it" }} on <a href="/setup#profiles">Setup</a>.</p>{% endif %}
+<section class="fields">
+  <h2>Letter</h2>
+  <p class="muted" id="letter-hint">Each {{ blank }} is something your records don't say. The document named in it only mentions the report; another office may hold it.</p>
+  <textarea rows="24" aria-label="Letter" aria-describedby="letter-hint" autocomplete="off" spellcheck="false">
+{{ text.letter }}</textarea>
+</section>
+<section class="fields">
+  <h2>Portal message</h2>
+  <p class="muted" id="message-hint">Shorter, and without the birth date, because a portal already knows who you are.</p>
+  <textarea rows="9" aria-label="Portal message" aria-describedby="message-hint" autocomplete="off" spellcheck="false">
+{{ text.message }}</textarea>
+</section>
+<p><a href="/trends?profile={{ profile }}#not-found">Back to Trends</a></p>
+{% endblock %}
