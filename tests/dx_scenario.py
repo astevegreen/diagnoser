@@ -1,8 +1,9 @@
 """A synthetic issue with everything a differential reads: shared by the context, record and page tests."""
 
+import tomllib
 from datetime import date, datetime, timedelta, timezone
 
-from diagnoser import events, issues, labels, regimen
+from diagnoser import events, issues, labels, regimen, set_ranges
 from diagnoser import differentials as dx
 from diagnoser.rebuild import run_rebuild
 
@@ -60,3 +61,12 @@ def rebuild(fx):
 
 def now() -> datetime:
     return datetime.now(timezone.utc)
+
+
+def judge_rows(conn, fx) -> None:
+    """Give lab rows written straight into the cache the verdicts a rebuild would, so `context` sees a current cache."""
+    people = tomllib.loads((fx.data_root / "private" / "profiles.toml").read_text(encoding="utf-8"))["profiles"]
+    conn.execute("DELETE FROM set_range_verdicts")
+    for pid, token in conn.execute("SELECT profile_id, token FROM profiles").fetchall():
+        rows = set_ranges._verdicts(conn, pid, set_ranges.birth_of(people[token]), set_ranges.sex_of(people[token]))
+        conn.executemany("INSERT INTO set_range_verdicts VALUES (?, ?, ?, ?, ?, ?, ?)", rows)

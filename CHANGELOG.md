@@ -4,6 +4,7 @@ All notable changes to Diagnoser are listed here, in the style of [Keep a Change
 
 ## [Unreleased]
 
+- `context` (what the AI reads for a differential) now waits for Update database after a birth date or sex change, as the set ranges do.
 - Saving a privacy list now says how many entries it removed, and asks first before a save that would empty a box with saved entries.
 - The brief shows the specimen beside a test name when results of that name came from different specimens (blood and urine).
 - A Garmin or wearable import folder whose extract is missing is now reported, like an empty one.

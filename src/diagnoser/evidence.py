@@ -539,6 +539,9 @@ def context(cache_db: Path, root: Path, issue_id: str, profile: str | None = Non
     try:
         pid, token = find_issue(conn, issue_id, profile)
         check_current(conn, root, pid, token)
+        if set_ranges.stale(conn, root, [token]):
+            raise UserError("the cache doesn't match the birth date or sex in profiles.toml, or the set-range verdicts; "
+                            "run `uv run diagnoser rebuild` and try again")
         check_gates(root, token, issue_id, today)
         return build(conn, root, pid, token, issue_id, today)
     finally:
