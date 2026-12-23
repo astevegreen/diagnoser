@@ -115,12 +115,12 @@ _SIDES = {"left": "left", "right": "right", "lt": "left", "rt": "right", "bilate
 _REASONS = {"for", "to", "due", "given", "because", "with", "regarding", "re", "as", "at", "by", "during"}  # what follows is why, not where
 # A report of the first covers the others; one of `_NEARBY` may, so it is offered.
 _COVERS = {
-    "spine": {"lumbar", "cervical", "thoracic"}, "lumbar": {"spine"}, "cervical": {"spine", "neck"}, "thoracic": {"spine"}, "neck": {"cervical", "thyroid", "carotid"},
-    "abdomen": {"liver", "gallbladder", "pancreas", "kidney", "colon"}, "pelvis": {"bladder", "prostate"}, "head": {"sinus", "face", "jaw"}, "chest": {"heart"},
+    "spine": {"lumbar", "cervical", "thoracic"}, "lumbar": {"spine"}, "cervical": {"neck"}, "neck": {"thyroid", "carotid"},
+    "abdomen": {"liver", "gallbladder", "pancreas", "kidney", "colon"}, "pelvis": {"bladder", "prostate"},
 }
 _NEARBY = [{"leg", "knee", "ankle", "foot", "hip"}, {"arm", "shoulder", "elbow", "wrist", "hand"}, {"pelvis", "hip"}, {"abdomen", "pelvis", "kidney", "bladder", "colon"},
-           {"chest", "thoracic", "breast", "heart"}, {"head", "neck"}]
-_VAGUE = {"leg", "arm", "pelvis", "abdomen", "chest", "head"}  # `_NEARBY` holds only when one side names the wider part
+           {"chest", "thoracic", "breast", "heart"}, {"head", "neck", "sinus", "face", "jaw"}, {"neck", "cervical"}, {"spine", "cervical", "thoracic"}]
+_VAGUE = {"neck", "spine", "leg", "arm", "pelvis", "abdomen", "chest", "head"}  # `_NEARBY` holds only when one side names the wider part
 _NOT_A_REGION = {"the", "a", "an", "prior", "previous", "same", "this", "that", "choice", "patient", "his", "her", "their", "my", "your", "date", "last", "note", "left", "right", "was", "were", "is", "has", "had"}
 
 _NEGATORS = {"no", "not", "never", "without", "denies", "denied", "declined", "declines", "refused", "cannot", "none", "neither", "nor", "lack", "lacks"}
@@ -133,7 +133,7 @@ _PRIOR = {"prior", "previous", "earlier", "last", "recent", "outside", "initial"
 _RESULT = {"showed", "shows", "showing", "demonstrated", "demonstrates", "revealed", "reveals", "confirmed", "found", "reported", "reviewed", "normal", "unremarkable", "negative",
            "positive", "performed", "done", "obtained", "completed", "identified", "noted", "demonstrating", "revealing", "read"}
 _LINKS = {"on", "since", "from", "per"}  # "no tear on the MRI", "unchanged since the CT"
-_AWAITED = {"after", "before", "once", "when", "until", "till", "following", "upon", "pending"}
+_AWAITED = {"after", "before", "once", "when", "till", "following", "upon"}
 _STOPS = {"since", "after", "before", "until", "started", "because", "versus", "vs", "then"}
 _SEEN = {"seen", "evaluated", "assessed", "examined", "saw", "attended", "visited", "met", "completed"}
 _SEEN_WORD = re.compile("|".join(sorted(_SEEN)), re.IGNORECASE)  # a quick look first
@@ -403,7 +403,7 @@ def _read(text: str, start: int, end: int, dates: list[When], others: list[tuple
             continue
         if t in _STOPS or t.startswith("compar"):
             break
-        if t == "no" and toks[i - 1][0] != ":":  # "MRI: no fracture" is a result; "no contrast" and "no longer needed" aren't
+        if t == "no" and (toks[i - 1][0] != ":" or following in ("longer", "need", "contrast")):  # "MRI: no fracture" is a result; "no contrast" and "no longer needed" aren't
             said.negated |= following in ("longer", "need")
             break
         if t == "no" or t in _RESULT:
@@ -469,6 +469,8 @@ def _same_region(a: frozenset[str], a_side: str, b: frozenset[str], b_side: str)
         return None
     if a & _SEGMENTS and b & _SEGMENTS and not a & b & _SEGMENTS:
         return False
+    if "spine" in a and not a & _SEGMENTS and b & _SEGMENTS and "lumbar" not in b:  # "back" is seldom the neck's part of it
+        return None
     if a & b or any(a & _COVERS.get(r, set()) for r in b):
         return True
     if (a | b) - set(REGIONS.values()):  # a word this list doesn't know rules nothing out

@@ -107,6 +107,7 @@ def test_a_study_spoken_of_as_done_lists(cache, line, title, when):
     "MRI scheduled for March 2025.", "MRI on March 3, 2025.", "MRI was ordered in March 2023.", "Due for mammogram in 2023.", "CT may show more.",
     "MRI is more sensitive compared with CT.",
     "MRI no longer needed.", "Schedule MRI of the brain, no contrast.", "Plan: MRI knee, no contrast.", "Follow up after MRI is completed.",
+    "MRI: no longer needed.", "MRI knee: no contrast.", "Surgery pending MRI in June 2024.", "No surgery until MRI in June 2024.",
     "Return once the MRI is done.", "Call when the CT is reviewed.",
     # family
     "Mother had an MRI in 2019 that showed lesions.", "Family history: brother, colonoscopy 2018 positive.",
@@ -164,6 +165,10 @@ def test_a_held_report_of_the_same_study_date_and_part_settles_it(cache, held, l
     ("Compared with the MRI of the back in March 2023.", {"region": "Lumbar"}, False, False),
     ("Compared with the MRI of the neck in March 2023.", {"region": "Cervical spine"}, False, False),
     ("Compared with the CT of the liver in March 2023.", {"modality": "CT", "region": "Abdomen"}, False, False),
+    ("Compared with the CT of the sinuses in March 2023.", {"modality": "CT", "region": "head"}, True, True),
+    ("Compared with the CT of the heart in March 2023.", {"modality": "CT", "region": "chest"}, True, True),
+    ("Compared with the MRI of the back in March 2023.", {"region": "Cervical spine"}, True, True),
+    ("Compared with the CT of the cervical spine in March 2023.", {"modality": "CT", "region": "neck"}, True, True),
     ("Compared with the MRI of the abdomen in March 2023.", {"region": "Liver"}, True, True),
     ("Compared with the MRI of the leg in March 2023.", {"region": "Knee"}, True, True),
     ("Compared with the MRI of the meniscus in March 2023.", {"region": "Knee"}, True, True),
