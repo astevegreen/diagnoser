@@ -182,6 +182,13 @@ def test_a_date_the_form_cant_take_is_left_empty(shelf):
     assert (form["title"], form["onset"], form["onset_partial"]) == ("fatigue", "", "")
 
 
+def test_a_symptom_is_told_in_one_line_that_says_where_once():
+    row = {"title": "Aching left knee", "body_site": "left knee", "onset": "May 2019", "ended": None, "status": "active"}
+    assert symptom_links.told(row) == "Aching left knee, began May 2019, still there"
+    assert symptom_links.told(row | {"title": "Ache"}) == "Ache, left knee, began May 2019, still there"
+    assert symptom_links.told({"title": "Ache"}) == "Ache"
+
+
 # ---- adding to an issue --------------------------------------------------------------------------------------------
 
 

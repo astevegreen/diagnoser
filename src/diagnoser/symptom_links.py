@@ -84,7 +84,9 @@ def told(item: dict) -> str:
     """A symptom in a line: what, where, and when as the document says it."""
     when = [f"{word} {item[k]}" for k, word in (("onset", "began"), ("ended", "ended")) if item.get(k)]
     status = {ideas.ACTIVE: "still there", ideas.RESOLVED: "gone"}.get(item.get("status"))
-    return ", ".join(str(x) for x in (item.get("title"), item.get("body_site"), *when, status) if x)
+    title, site = str(item.get("title") or ""), str(item.get("body_site") or "")
+    where = "" if site.casefold() in title.casefold() else site  # "aching left knee" has said where
+    return ", ".join(x for x in (title, where, *when, status) if x)
 
 
 def picked(root: Path, profile: str, book: issues.Book, form: dict) -> dict:
