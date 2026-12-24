@@ -257,11 +257,27 @@ jobs:
             Start-Sleep -Milliseconds 500
           }
           $info = Get-Content $lock -Raw | ConvertFrom-Json
-          $base = "http://127.0.0.1:$($info.port)"
-          if ((Invoke-WebRequest "$base/" -NoProxy).StatusCode -ne 200) { throw 'the page did not answer' }
-          Invoke-WebRequest "$base/_quit" -Method Post -Headers @{ Origin = $base } -NoProxy | Out-Null
+          # Only the window the icon opens has a session; the page refuses anyone else, this script included.
+          $refused = Invoke-WebRequest "http://127.0.0.1:$($info.port)/" -NoProxy -SkipHttpErrorCheck
+          if ($refused.StatusCode -ne 403) { throw "without a session the page answered $($refused.StatusCode), not 403" }
+          $deadline = (Get-Date).AddSeconds(60)
+          while (-not ($title = Get-Process msedge -ErrorAction SilentlyContinue | ForEach-Object MainWindowTitle | Where-Object { $_ -like '*Diagnoser*' })) {
+            if ((Get-Date) -gt $deadline) { throw 'no Diagnoser window in 60 seconds' }
+            Start-Sleep -Milliseconds 500
+          }
+          Write-Host "the window's title: $title"
+          if ($title -match 'Sign-in needed|Link expired') { throw 'the window was refused' }
+
+      - name: An update while it is open changes nothing
+        run: |
+          $app = "$env:LOCALAPPDATA\Programs\Diagnoser\app"
+          $before = (Get-FileHash "$app\.local\machine.toml").Hash
+          ./tests/setup_file_clicks.ps1 -Setup "$PWD\Setup-Diagnoser.cmd" -Pictures "$env:RUNNER_TEMP\pictures\open" -ExitCode 1 -Answers 'Update it to the newest version:OK', 'Diagnoser is still open:OK'
+          if ((Get-FileHash "$app\.local\machine.toml").Hash -ne $before) { throw 'the settings changed' }
+          $info = Get-Content "$app\.local\serve.lock" -Raw | ConvertFrom-Json
+          Stop-Process -Id $info.pid  # it was still running, or this fails; the page's own Stop button needs its session
           Wait-Process -Id $info.pid -Timeout 30 -ErrorAction SilentlyContinue
-          if (Get-Process -Id $info.pid -ErrorAction SilentlyContinue) { throw 'the page did not stop' }
+          Get-Process msedge -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
 
       - name: The commands window works
         run: |
@@ -289,12 +305,15 @@ jobs:
           ./tests/setup_file_clicks.ps1 -Setup "$PWD\Setup-Diagnoser.cmd" -Answers 'Update it to the newest version:Cancel'
           Assert-Same 'the cancelled update'
 
+      # Beside the pictures, since an upload takes files from one drive only.
+      - name: Put the log beside the pictures
+        if: always()
+        run: Copy-Item "$env:LOCALAPPDATA\Programs\Diagnoser\setup-log.txt" (New-Item -ItemType Directory -Force "$env:RUNNER_TEMP\pictures")
+
       - name: Keep the pictures and the log
         if: always()
         uses: actions/upload-artifact@v7
         with:
           name: setup-file
-          path: |
-            ${{ runner.temp }}\pictures
-            ~\AppData\Local\Programs\Diagnoser\setup-log.txt
+          path: ${{ runner.temp }}\pictures
           retention-days: 7
