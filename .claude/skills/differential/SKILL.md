@@ -6,7 +6,7 @@ disable-model-invocation: true
 ---
 # Differential
 
-Prompt version `differential-7`. PLAN.md §5.3 says what a run holds; `src/diagnoser/differential_record.py`
+Prompt version `differential-8`. PLAN.md §5.3 says what a run holds; `src/diagnoser/differential_record.py`
 enforces the lines marked (checked) and refuses the whole output when one fails.
 
 The bundle is pseudonymized health data. It stays in this conversation and in the one output file: none of it goes
@@ -43,6 +43,10 @@ Run `uv run diagnoser context <issue_id>`, with `--profile` when it asks.
 - `home_readings` holds the vital signs the owner took at home and typed in, each `typed_by` `owner`, read as its `note`
   says. No report backs them: say so where you lean on one, and count one a document also holds once. Cite a row as
   `symptom` or `owner_statement`.
+- `symptoms` holds what the documents say the person felt, read as its `note` says: a row from a document of theirs is
+  their own account, which nobody examined, and one symptom told in two documents counts once. Cite a row as `symptom`
+  or `owner_statement`.
+- An allergy whose `certainty` is `suspected` isn't confirmed: say so wherever you lean on it.
 - `immunizations` and `procedures` list what the records name, each row with its `status`: read them as each `note` says.
   Only `given` and `done` happened. Never cite a `planned`, `not_done` or `not_given` row as if it had, and never read a
   missing one as not done. Cite a vaccination as `regimen`, and a procedure as `imaging`, its pathology as `lab`, or a past
@@ -106,7 +110,9 @@ Write them in the order of step 2's ranking. Each has a `label`, a `rationale`, 
 (`confirm_or_refute_by`), and evidence **for and against**, each piece with a source (checked):
 
 - a `ref` from the bundle, or `documents/<doc_id>` with a `page` number, or for a text or tabular document (a
-  `source_kind` of `text` or `tabular`) a `line`, with `line_end` for a run of lines. `KIND_TABLES` in `differential_record.py` lists
+  `source_kind` of `text` or `tabular`) a `line`, with `line_end` for a run of lines. A guess is never evidence: a
+  document an AI wrote, or a place that holds only somebody's idea, is refused, so cite the row that shows the fact
+  (checked). `KIND_TABLES` in `differential_record.py` lists
   the tables each `kind` may cite. Of the labels, only one with status `filtered` is evidence (checked);
 - an answer in `history` (`issue_answers/<id>`) as `symptom` or `owner_statement`: a "no" is evidence against, a
   pertinent negative; a "not sure" is no evidence either way;

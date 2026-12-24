@@ -148,7 +148,7 @@ _REQUIRED = {"conditions": "label", "allergies": "substance", "notes": "text", "
 # table -> field -> (what an empty choice says, the choices). A field that can't be empty says "pick one".
 _PICK = "pick one"
 CHOICES: dict[str, dict[str, tuple[str, tuple[tuple[str, str], ...]]]] = {
-    "allergies": {"certainty": ("Stated", ((ideas.SUSPECTED, "Only suspected, not confirmed"),))},
+    "allergies": {"certainty": ("Stated", ((ideas.SUSPECTED, "Not confirmed"),))},
     "symptoms": {"status": (_PICK, tuple(ideas.STATUS_LABELS.items()))},
     "ideas": {"kind": (_PICK, tuple(ideas.KIND_LABELS.items())), "raised_by": (_PICK, tuple(ideas.PEOPLE_LABELS.items())),
               "ruled_out_by": ("Nobody", tuple(ideas.PEOPLE_LABELS.items()))},
@@ -256,7 +256,7 @@ CHECK_LABELS = {
     "organism_not_sure": "the page doesn't plainly show this antibiotic under this organism; check which organism the value stands under",
     "says_nothing": "nothing was read beside the name; type what the page says or tick Drop",
     ideas.CONDITION_DOUBT: "the words beside this say it may be only possible or suspected; if no clinician diagnosed it, move it to Ideas",
-    ideas.ALLERGY_DOUBT: "the words beside this say the allergy may be only suspected; if so, set How sure to say that",
+    ideas.ALLERGY_DOUBT: "the words beside this say the allergy may be only suspected; if so, set How sure to Not confirmed",
     ideas.WHO_DIAGNOSED: "a clinic didn't write this document, so say who diagnosed this",
     ideas.AI_SUGGESTION: "the AI may only have suggested this; tick Drop unless it is something you told it",
     ideas.NO_SPEAKERS: "the text doesn't show who said what, so this may be the AI's words and not yours; tick Drop unless it is right",

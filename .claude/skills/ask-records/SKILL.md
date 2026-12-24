@@ -34,6 +34,13 @@ every table and column, and its comments say what is left out; a column left out
 - **Status decides what happened:** of `immunizations` only `given`, of `procedures` only `done`, and of
   `family_history` only `present`, which is a relative's illness. A condition's `status` is free text ("ruled out",
   "suspected"): quote it with the condition.
+- **Whose words:** `symptoms` holds what a document says the person felt. When its `documents.authored_by` is `self` or
+  `ai`, it is their own account: say "by your own note". An `allergies` row whose `certainty` is `suspected` is given as
+  "not confirmed".
+- **Ideas live on the page.** What somebody suspects or suggested is in no table you can read; `doc` only counts it
+  (`ideas_not_shown`), and an AI chat kept as a note (`notes_not_shown`). Asked for those, or when a count isn't zero,
+  point to Search on the page. A letter's own "rule out X" or "probable X" in `notes` is an idea too: quote it as the
+  letter's doubt, never as a finding.
 - **Medications:** `record_med_mentions` says what documents name, and its `context` how (`stopped`, `allergy`): quote it. The owner's own list isn't readable by name here;
   point to the Medications page.
 - **"more not shown"** after the rows means the answer may be in the rest: narrow the SELECT and run it again.

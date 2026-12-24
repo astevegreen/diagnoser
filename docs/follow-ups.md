@@ -596,9 +596,12 @@ The owner chose the order: the rest of the lab tests first, then vital signs, va
 
 ## From notes and possible causes (PLAN §6.6, 24 Dec 2026)
 
-The plan was agreed with Antigravity over agent-bridge on 24 Dec 2026. The owner's picks: who wrote each document is asked before it is sent; a personal one is previewed; a possible cause named in a note is kept apart from the facts and reaches only the analysis that may use it; a suspected allergy goes on the allergy list, marked "not confirmed".
+The plan was agreed with Antigravity over agent-bridge on 24 Dec 2026. The owner's picks: who wrote each document is asked before it is sent; a personal one is previewed; a possible cause named in a note is kept apart from the facts, on the owner's page only; a suspected allergy goes on the allergy list, marked "not confirmed".
 
-- [ ] **Long personal texts.** A text over 3,000 lines or 300 KB is refused. Splitting one by its own headings or months, each part a document that says which file it came from, comes after symptoms and ideas are read.
+- [ ] **Long personal texts.** A text over 3,000 lines or 300 KB is refused. Splitting one by its own headings or months, each part a document that says which file it came from, comes after symptoms and ideas are read. Needed before a release, since a full chat export is easily longer.
+- [ ] **One paid run on made-up documents** (money; the owner starts it). No test can show how well the new prompt sorts a real reply. Read three or four invented documents (a journal, an AI chat with and without speaker marks, a clinic letter that says "rule out X") with the real model, and compare the rows with what each says.
+- [ ] **The wording of the ideas and symptoms parts** (medical wording). "Ideas, not facts", "not confirmed", the Review marks and the note agents read beside symptoms (`evidence.SYMPTOMS_NOTE`) are the agent's words. The owner reads them on the demo and changes what doesn't fit.
+- [ ] **Trends is wider than a phone's screen** (technical, older than this work). The row of vital-sign links (`nav.segmented`) doesn't wrap, so at 375 px the whole page lays out at 579 px.
 - [ ] **Reading results from a PDF or picture kept as a local note.** "Read results from this" takes text documents only. For a paged one, the choice can be changed on the Extract page ("Already read, waiting in Review"), but only `extract <doc_id>` then reads it; the page has no button for it.
 - [ ] **A word the wider masking takes out by mistake.** "took 2 Advil Cold Dr said ok" has the shape of a street address. A listed name that is also a month or a test name goes too: with a "May" on the list, "3 May 2025" loses its month, and Gemini can't read that date. The preview shows it, and the only way round it is to edit the file. Worth a fix if it happens often.
 
