@@ -4,7 +4,7 @@ All notable changes to Diagnoser are listed here, in the style of [Keep a Change
 
 ## [Unreleased]
 
-- **One setup file for Windows:** double-click `Setup-Diagnoser.cmd` and it installs Diagnoser, asks where your medical papers are, and puts an icon on the desktop and in the Start menu. No typed commands and no settings files to edit.
+- **One setup file for Windows:** download [Setup-Diagnoser.cmd](https://github.com/astevegreen/diagnoser/releases/download/windows-setup/Setup-Diagnoser.cmd), double-click it, and it installs Diagnoser, asks where your medical papers are, and puts an icon on the desktop and in the Start menu. No typed commands and no settings files to edit.
   - Run it again to update. Your papers, records and settings stay. If the new version can't be installed, the one you had is put back.
   - Windows warns about an unknown publisher, because the file isn't signed.
   - Setting it up by hand still works as before, and is the way if you want the data in Google Drive or log from a phone. If you set it up by hand, keep updating it that way: the setup file makes a separate copy.

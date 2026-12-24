@@ -10,15 +10,15 @@ From a clean Windows 11 machine to the demo, then to your own records. Steps 1 a
 
 One file sets Diagnoser up without typed commands. It does sections 1 and 4.1 to 4.2 below, and step 1 of section 6. It leaves out git, so it has no commit check and no share check: those are for people who work on the code or pass it on.
 
-1. Open [Setup-Diagnoser.cmd](https://github.com/astevegreen/diagnoser/blob/main/Setup-Diagnoser.cmd) and press the download button above the text (**Download raw file**). If the browser says this kind of file can be harmful, choose to keep it.
-2. Double-click the file in your Downloads folder. Windows may warn that it doesn't know the publisher, because the file isn't signed. Go on only if you downloaded it from the page above.
+1. Download [Setup-Diagnoser.cmd](https://github.com/astevegreen/diagnoser/releases/download/windows-setup/Setup-Diagnoser.cmd). The link starts the download; [its page](https://github.com/astevegreen/diagnoser/releases/tag/windows-setup) has the same file. If the browser says this kind of file can be harmful, choose to keep it.
+2. Double-click the file in your Downloads folder. Windows may warn that it doesn't know the publisher, because the file isn't signed. Go on only if you downloaded it with the link above.
 3. Answer its one question: where your medical papers are. If you have no such folder yet, it makes one called **Medical papers** in your user folder and opens it at the end. It doesn't use Documents, because OneDrive often copies that to Microsoft.
 4. Wait a few minutes while it downloads, with its window open. If Windows asks whether to allow a Microsoft component, choose **Yes**: reading PDFs needs it.
 5. Open Diagnoser with the new icon on the desktop. Read section 3 before you add your own records; the **Setup** page then leads through the rest.
 
 Good to know:
 
-- **Where things go:** Diagnoser itself is in `%LOCALAPPDATA%\Programs\Diagnoser` and needs about 1.5 GB. What it writes about you is in two places: a folder called **Diagnoser data** in your user folder, and its database, with the page's own browser files, in `%LOCALAPPDATA%\Diagnoser`. Your papers stay where they are and are never changed.
+- **Where things go:** Diagnoser itself is in `%LOCALAPPDATA%\Programs\Diagnoser` and uses about 1.5 GB; have about 3 GB free when you start. What it writes about you is in two places: a folder called **Diagnoser data** in your user folder, and its database, with the page's own browser files, in `%LOCALAPPDATA%\Diagnoser`. Your papers stay where they are and are never changed.
 - **To update:** press **Stop Diagnoser** on the page, close any Diagnoser commands window, then double-click the setup file again. Your papers, records and settings stay. If the new version can't be installed, the one you had is put back.
 - **Typed commands:** a few rare jobs still need one, such as making a backup key (section 9). Open `Diagnoser commands.cmd` in the folder above and type the command there as this guide shows it.
 - **Another folder of papers:** in that window, type `uv run diagnoser init "C:\Users\<you>\Diagnoser data" --records "C:\Users\<you>\More papers"`, then `uv run diagnoser guard --apply`.

@@ -317,3 +317,14 @@ jobs:
           name: setup-file
           path: ${{ runner.temp }}\pictures
           retention-days: 7
+
+      # The guide's link gives people the copy attached to the release, which nothing updates by itself. Last, so that it
+      # never hides another result; only on main, since a changed setup file is published after its merge.
+      - name: The published setup file is the one in main
+        if: ${{ !cancelled() && github.ref == 'refs/heads/main' }}
+        run: |
+          $published = "$env:RUNNER_TEMP\published.cmd"
+          Invoke-WebRequest 'https://github.com/${{ github.repository }}/releases/download/windows-setup/Setup-Diagnoser.cmd' -OutFile $published
+          if ((Get-FileHash $published).Hash -ne (Get-FileHash Setup-Diagnoser.cmd).Hash) {
+            throw 'The release has an older setup file. From an up-to-date main: gh release upload windows-setup Setup-Diagnoser.cmd --clobber'
+          }

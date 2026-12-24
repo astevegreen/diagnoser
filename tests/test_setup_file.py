@@ -191,3 +191,13 @@ def test_nothing_is_touched_while_the_app_is_open(setup, cut_off):
     assert proc.returncode == 1 and "Diagnoser is still open" in proc.stdout
     assert "CategoryInfo" not in proc.stdout  # no programmer's details for a problem the person can fix
     assert _in_use(base) == ("old", "mine")
+
+
+def test_the_guide_and_the_check_use_the_same_link():
+    path = "releases/download/windows-setup/Setup-Diagnoser.cmd"
+    repo = re.search(r"\$Repo = '([^']+)'", TEXT).group(1) + "/"  # where the setup file itself gets Diagnoser from
+    for name in ("README.md", "docs/setup-windows.md", "CHANGELOG.md"):
+        links = re.findall(r"https?://[^\s)]+/Setup-Diagnoser\.cmd", (FILE.parent / name).read_text(encoding="utf-8"))
+        assert links == [repo + path], name
+    workflow = (FILE.parent / ".github" / "workflows" / "setup-guide.yml").read_text(encoding="utf-8")
+    assert "https://github.com/${{ github.repository }}/" + path in workflow
