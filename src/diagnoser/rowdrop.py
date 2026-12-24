@@ -179,7 +179,7 @@ def page_model(root: Path, profile: str, doc_id: str) -> dict:
     """What the rows screen shows: every row of the verified document, each marked dropped or not."""
     rec = _verified(root, profile, doc_id)
     gone = dropped(root, profile, doc_id)
-    tables = []
+    tables, issues = [], []
     for table, (_prefix, fields) in review._tables().items():
         items = rec.get(table) or []
         if not items:
@@ -187,6 +187,10 @@ def page_model(root: Path, profile: str, doc_id: str) -> dict:
         keys = rowkey.keys(rec, table)
         labels = LAB_LABELS if table == "lab_results" else review.labels(table)
         offers = _to_rule_out(root, profile, doc_id, items) if table == "ideas" else {}
+        if table == "symptoms":
+            from diagnoser import symptom_links
+
+            offers, issues = symptom_links.for_rows(root, profile, doc_id, items, keys)
         tables.append({
             "table": table, "heading": _heading(table), "labels": [labels.get(f, f) for f in fields],
             "rows": [
@@ -198,9 +202,10 @@ def page_model(root: Path, profile: str, doc_id: str) -> dict:
                 for i, item in enumerate(items)
             ],
         })
-    from diagnoser import note_reading, possibilities
+    from diagnoser import history_form, note_reading, possibilities
 
     return {
+        "issues": issues, "systems": history_form.SYSTEMS,
         "bases": possibilities.BASIS_LABELS,
         "read_results": note_reading.held(root, profile, doc_id) is not None,
         "profile": profile, "doc_id": doc_id, "doc_date": rec.get("doc_date"), "doc_type": rec.get("doc_type"),

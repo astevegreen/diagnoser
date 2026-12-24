@@ -3,39 +3,11 @@
 {% block scripts %}
 {% if enhance_sri %}<script src="/static/enhance.js" integrity="{{ enhance_sri }}" defer></script>{% endif %}
 {% endblock %}
-{% macro issue_fields(i, id_prefix) -%}
-{% set ov = (i.onset or '') if i else '' %}
-{% set is_day = ov and (ov | is_iso_day) %}
-<div class="form-group">
-  <label for="{{ id_prefix }}-title">What is this health issue called? <span aria-hidden="true">*</span></label>
-  <input id="{{ id_prefix }}-title" name="title" size="28" required value="{{ i.title if i else '' }}" placeholder="e.g., Recurring joint pain" aria-describedby="{{ id_prefix }}-title-hint">
-  <span class="muted hint" id="{{ id_prefix }}-title-hint">Use a short, clear name you will recognize later.</span>
-</div>
-<div class="form-group">
-  <label for="{{ id_prefix }}-body_system">What is it about?</label>
-  <select id="{{ id_prefix }}-body_system" name="body_system" aria-describedby="{{ id_prefix }}-body_system-hint">
-    <option value="">Not picked yet</option>
-    {% for s in systems %}<option value="{{ s.key }}"{% if i and i.body_system == s.key %} selected{% endif %}>{{ s.label }}</option>{% endfor %}
-  </select>
-  <span class="muted hint" id="{{ id_prefix }}-body_system-hint">It picks the history questions and the check-in suggestions that fit the issue.</span>
-</div>
-<div class="form-group">
-  <label for="{{ id_prefix }}-body_site">Where exactly?</label>
-  <input id="{{ id_prefix }}-body_site" name="body_site" size="18" value="{{ (i.body_site or '') if i else '' }}" placeholder="e.g., left knee, upper belly, forehead" aria-describedby="{{ id_prefix }}-body_site-hint">
-  <span class="muted hint" id="{{ id_prefix }}-body_site-hint">Optional side and location.</span>
-</div>
-<div class="form-group">
-  <label for="{{ id_prefix }}-onset">When did it first start?</label>
-  <div class="date-pair"><input type="date" id="{{ id_prefix }}-onset" name="onset" value="{{ ov if is_day else '' }}" aria-describedby="{{ id_prefix }}-onset-hint"> <input type="text" id="{{ id_prefix }}-onset_partial" name="onset_partial" size="10" placeholder="or YYYY-MM / YYYY" value="{{ ov if ov and not is_day else '' }}" aria-label="Approximate start month or year" aria-describedby="{{ id_prefix }}-onset-hint"><input type="hidden" name="onset_was_partial" value="{{ ov if ov and not is_day else '' }}"></div>
-  <span class="muted hint" id="{{ id_prefix }}-onset-hint">Pick a date, or type YYYY-MM or YYYY if you only know the month or year.</span>
-</div>
-<div class="form-group">
-  <label for="{{ id_prefix }}-notes">Background notes</label>
-  <input id="{{ id_prefix }}-notes" name="notes" size="32" value="{{ (i.notes or '') if i else '' }}" placeholder="Optional context, e.g., started after switching shoes" aria-describedby="{{ id_prefix }}-notes-hint">
-  <span class="muted hint" id="{{ id_prefix }}-notes-hint">Optional extra background for this issue.</span>
-</div>
-{%- endmacro %}
+{% from "_issue_fields.html" import ended_field, issue_fields %}
 {% from "_signs.html" import sign_boxes %}
+{% macro told_symptoms(symptoms, profile) -%}
+{% if symptoms %}<p class="muted">From your documents: {% for s in symptoms %}{% if not loop.first %}; {% endif %}<a href="{{ s.href }}">{{ s.told }}</a>{% endfor %}.</p>{% endif %}
+{%- endmacro %}
 {% macro unread_signs(texts) -%}ticked, but not one of the warning-sign boxes, so no rule read it: {{ texts | join(", ") }}{%- endmacro %}
 {% macro checkin_text(t) -%}
 {% set parts = [] %}
@@ -139,6 +111,7 @@
     <summary><strong>{{ i.title }}</strong>{% if i.body_site %}, {{ i.body_site }}{% endif %}
       <span class="muted">since {{ i.onset or "onset unknown" }}; {{ a.checkins }} check-in{{ '' if a.checkins == 1 else 's' }}{% if a.last %}, last {{ a.last_day }}{% if a.last.severity_0_10 is not none %} (severity {{ a.last.severity_0_10 }}){% endif %}{% endif %}{% for k in a.asks if k.open %}{% if loop.first %}; <strong>questions waiting</strong>{% endif %}{% endfor %}</span>{% if a.flare and a.flare.met %} <span class="badge warn">flare check met</span>{% endif %}</summary>
     <p class="issue-chart" id="issue-{{ i.issue_id }}"><a href="/trends/{{ profile }}/issue/{{ i.issue_id }}.html" target="_blank" rel="noopener"{% if loop.first %} {{ tour("issue-chart") }}{% endif %}>Timeline chart</a> <span class="muted">severity, training load, medications, and markers for labs and imaging</span></p>
+    {{ told_symptoms(a.symptoms, profile) }}
     {% if a.crisis %}<p class="banner warn">{{ a.crisis }}</p>{% endif %}
     {% if not a.system %}<p class="banner warn">Pick what this is about, under <em>Edit or close</em>, to get history questions and check-in suggestions that fit it.</p>{% endif %}
     {% for k in a.asks %}
@@ -245,7 +218,7 @@
       <summary>Edit or close</summary>
       <form method="post" action="/issues/{{ profile }}">
         <input type="hidden" name="action" value="update"><input type="hidden" name="issue_id" value="{{ i.issue_id }}">
-        <fieldset><legend>Edit issue details</legend>{{ issue_fields(i, "edit-" ~ i.issue_id) }} <button type="submit" class="secondary">Save</button></fieldset>
+        <fieldset><legend>Edit issue details</legend>{{ issue_fields(i, "edit-" ~ i.issue_id, systems) }} <button type="submit" class="secondary">Save</button></fieldset>
       </form>
       <form method="post" action="/issues/{{ profile }}">
         <input type="hidden" name="action" value="close"><input type="hidden" name="issue_id" value="{{ i.issue_id }}">
@@ -255,6 +228,7 @@
             <input id="close-{{ i.issue_id }}-reason" name="reason" size="28" placeholder="e.g., pain gone for a month" aria-describedby="close-{{ i.issue_id }}-reason-hint">
             <span class="muted hint" id="close-{{ i.issue_id }}-reason-hint">You can reopen it later if it comes back.</span>
           </div>
+          {{ ended_field("close-" ~ i.issue_id, "", "Optional: a date, or YYYY-MM or YYYY if you only know the month or year.") }}
           <button type="submit" class="secondary">Close it</button>
         </fieldset>
       </form>
@@ -383,11 +357,25 @@
 </section>
 {% endif %}
 
+{% if loose_symptoms %}
+<section id="symptoms" {{ tour("told-symptoms") }}>
+  <h2>Symptoms your documents tell of</h2>
+  <p class="muted">These aren't part of any issue yet. Open one to start an issue from it, or to add it to an issue you have. An AI tool working on an issue sees them either way.</p>
+  <details class="sub"{% if loose_symptoms | length <= 8 %} open{% endif %}>
+    <summary>{{ loose_symptoms | length }} symptom{{ '' if loose_symptoms | length == 1 else 's' }}</summary>
+    <ul>
+      {% for s in loose_symptoms %}<li><a href="{{ s.href }}">{{ s.told }}</a> <span class="muted">{{ s.doc_type | doc_label(s.doc_date) }}{% if s.place %}, {{ s.place }}{% endif %}</span></li>
+      {% endfor %}
+    </ul>
+  </details>
+</section>
+{% endif %}
+
 <section id="add">
   <h2>Add an issue</h2>
   <form method="post" action="/issues/{{ profile }}">
     <input type="hidden" name="action" value="create">
-    {{ issue_fields(none, "add") }}
+    {{ issue_fields(none, "add", systems) }}
     <button type="submit">Add</button>
   </form>
 </section>
@@ -400,8 +388,9 @@
   <form method="post" action="/issues/{{ profile }}">
     <input type="hidden" name="action" value="reopen"><input type="hidden" name="issue_id" value="{{ i.issue_id }}">
     <p id="issue-{{ i.issue_id }}"><strong>{{ i.title }}</strong>{% if i.body_site %}, {{ i.body_site }}{% endif %}
-      <span class="muted">since {{ i.onset or "onset unknown" }}; {{ a.checkins }} check-in{{ '' if a.checkins == 1 else 's' }}{% if a.signs_unread %}; {{ unread_signs(a.signs_unread) }}{% endif %}</span>
+      <span class="muted">since {{ i.onset or "onset unknown" }}{% if i.ended %}, ended {{ i.ended }}{% endif %}; {{ a.checkins }} check-in{{ '' if a.checkins == 1 else 's' }}{% if a.signs_unread %}; {{ unread_signs(a.signs_unread) }}{% endif %}</span>
       <a href="/trends/{{ profile }}/issue/{{ i.issue_id }}.html" target="_blank" rel="noopener">Timeline chart</a></p>
+    {{ told_symptoms(a.symptoms, profile) }}
     <div class="form-group">
       <label for="reopen-{{ i.issue_id }}-reason">Why are you reopening it? (optional)</label>
       <input id="reopen-{{ i.issue_id }}-reason" name="reason" size="24" placeholder="e.g., returned after a long run">

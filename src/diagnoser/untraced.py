@@ -3,8 +3,8 @@
 A decision names its row by row key (`rowkey.py`). When the corrections don't
 lead from the key to the verified file (one isn't synced yet, came from older
 code, or lost to another machine's correction of the same revision), the
-decision applies to nothing: a closed follow-up is open again, and a lab row
-the owner dropped is back. Nothing else would say so.
+decision applies to nothing: a closed follow-up is open again, a lab row the
+owner dropped is back, or a symptom put in an issue is loose. Nothing else would say so.
 
 Each decision counts once: the last word on one row (or pair, or question), by
 the row's content. Deciding again on the same content clears it; a row the lost
@@ -26,10 +26,11 @@ import json
 import sqlite3
 from itertools import product
 
-from diagnoser import followups, missing_records, reconcile, rowdrop, rowkey
+from diagnoser import followups, issues, missing_records, reconcile, rowdrop, rowkey
 
 DEDUP = "dedup_override"
-KINDS = (rowdrop.KIND, followups.KIND, DEDUP, reconcile.ANSWERED, missing_records.MARKED)
+LINKS = (issues.REPORTED, issues.SYMPTOM_ATTACHED)  # what puts a document's symptom in an issue
+KINDS = (rowdrop.KIND, followups.KIND, DEDUP, reconcile.ANSWERED, missing_records.MARKED, *LINKS)
 
 
 def _named(ev: dict) -> tuple[tuple, str, list[dict]] | None:
@@ -37,6 +38,9 @@ def _named(ev: dict) -> tuple[tuple, str, list[dict]] | None:
     kind = ev.get("kind")
     if kind == rowdrop.KIND:
         return ((kind,), ev["table"], [ev]) if rowdrop._target(ev) else None
+    if kind in LINKS:  # an issue reported without a symptom names no row
+        symptom = issues.named_symptom(ev)
+        return (("symptom", str(ev.get("issue_id"))), "symptoms", [symptom]) if symptom else None
     if kind == followups.KIND:
         return ((kind,), "follow_ups", [ev]) if followups._target(ev) else None
     if kind == missing_records.MARKED:  # only a mark on a follow-up names a row; a mention is named by what it asks for

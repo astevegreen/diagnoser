@@ -10,7 +10,7 @@ from fastapi.testclient import TestClient
 from ideas_docs import DOCS, Shelf, bundle
 from test_differential_record import submission
 
-from diagnoser import brief, contract, differential_record, events, evidence, fhir, ideas, measurements, query, records, review, rowdrop, share_check, trends
+from diagnoser import brief, contract, differential_record, events, evidence, fhir, ideas, issues, measurements, possibilities, query, records, review, rowdrop, share_check, trends
 from diagnoser.errors import UserError
 from diagnoser.fixtures import OWNER, fhir_bundle
 from diagnoser.pdflib import pymupdf
@@ -293,6 +293,12 @@ def _context(shelf):
     return evidence.context(shelf.fx.ctx.cache_db, shelf.root, ISSUE, today=TODAY)
 
 
+def _told(shelf):
+    """Every symptom the bundle holds: this issue's, and the others."""
+    context = _context(shelf)
+    return [*context["symptoms"]["listed"], *context["other_symptoms"]["listed"]]
+
+
 def _none_of_the_guesses(text, but=()):
     low = text.casefold()
     assert not [g for g in GUESSES if g in low and g not in but]
@@ -319,10 +325,12 @@ def test_no_guess_reaches_an_agent_or_the_brief(filed):
 
 
 def test_symptoms_reach_the_context_with_whose_account_they_are(filed):
-    got = {s["title"]: s for s in _context(filed)["symptoms"]["listed"]}
+    got = {s["title"]: s for s in _told(filed)}
     assert {t: s["authored_by"] for t, s in got.items()} == {"tingling in both feet": "self", "aching left knee": "ai", "headaches": "ai", "fatigue": "provider"}
     assert got["tingling in both feet"]["onset"] == "March 2024" and got["tingling in both feet"]["triggers"] == "a long walk"
-    assert evidence.VERSION == 14 and _context(filed)["symptoms"]["note"] == evidence.SYMPTOMS_NOTE
+    context = _context(filed)
+    assert evidence.VERSION == 15 and not context["symptoms"]["listed"]  # nobody put one in this issue
+    assert (context["symptoms"]["note"], context["other_symptoms"]["note"]) == (evidence.SYMPTOMS_NOTE, evidence.OTHER_SYMPTOMS_NOTE)
 
 
 def test_the_ai_preview_is_what_doc_gives(filed):
@@ -369,7 +377,7 @@ def _submit(shelf, ref, kind="lab", place=None, label="Synthetic finding", **mor
 
 
 def _symptom(shelf, title):
-    return next(s for s in _context(shelf)["symptoms"]["listed"] if s["title"] == title)["ref"]
+    return next(s for s in _told(shelf) if s["title"] == title)["ref"]
 
 
 def test_a_symptom_told_to_an_ai_can_be_cited_and_the_chat_itself_cant(filed):
@@ -379,6 +387,22 @@ def test_a_symptom_told_to_an_ai_can_be_cited_and_the_chat_itself_cant(filed):
     for name in ("chat", "summary"):
         with pytest.raises(UserError, match="an AI wrote"):
             _submit(filed, f"documents/{filed.ids[name]}", place={"line": 2})
+
+
+def test_another_issue_can_be_cited_and_a_closed_one_reads_as_closed(filed):
+    old = {"issue_id": "is-0000000d"}
+    events.append(filed.root, "pa", "laptop", events.new(issues.REPORTED, issue="Wrist ache", onset="2019-05", **old))
+    events.append(filed.root, "pa", "laptop", events.new(issues.CLOSED, ended="2019-08", reason="only the owner reads this", **old))
+    filed.rebuild()
+    ref = "issues/is-0000000d"
+    for kind in ("symptom", "owner_statement"):
+        run, _ = _submit(filed, ref, kind)
+        (kept,) = [e for e in run["hypotheses"][0]["evidence"] if e["direction"] == "for"]
+        assert (kept["ref_table"], kept["ref_id"]) == ("issues", "is-0000000d")
+    context = _context(filed)
+    assert "only the owner reads this" not in json.dumps(context)
+    assert possibilities._cited(ref, evidence.refs(context)) == "Wrist ache, since 2019-05, ended 2019-08, a closed issue"
+    assert "Wrist ache, since 2019-05, ended 2019-08, a closed issue" in _client(filed.fx).get("/possibilities", params={"profile": "pa"}).text
 
 
 def test_lines_an_idea_covers_are_no_evidence_and_the_rest_of_the_letter_is(filed):
@@ -406,8 +430,6 @@ def test_a_page_is_no_evidence_for_the_idea_it_holds(shelf):
 
 
 def test_the_page_words_a_cited_symptom_with_whose_account_it_is():
-    from diagnoser import possibilities
-
     row = {"title": "tingling in both feet", "body_site": "feet", "onset": "March 2024", "course": "worse at night", "authored_by": "ai"}
     assert possibilities._felt(row) == "tingling in both feet, feet, began March 2024, worse at night, from your note, written with an AI"
     assert possibilities._felt({"title": "fatigue", "ended": "2025", "authored_by": "provider"}) == "fatigue, ended 2025"

@@ -1150,21 +1150,48 @@ _DEMO_JOURNAL_ROWS = {
 }
 
 
+DEMO_OLD_NOTE = "Moving house 2019.md"
+_DEMO_OLD_NOTE_TEXT = """# Moving house
+
+The right zindle ached from May 2019, after carrying boxes. Resting it helped.
+It was gone by August 2019.
+"""
+_DEMO_OLD_NOTE_ROWS = {
+    "doc_type": "other", "doc_date": "2019-09-01",
+    "symptoms": [{"line": 3, "line_end": 4, "title": "aching right zindle", "body_site": "right zindle", "onset": "May 2019", "ended": "August 2019",
+                  "triggers": "carrying boxes", "relief": "resting it", "status": "resolved"}],
+}
+
+
+def write_demo_old_note(fx: Fixture) -> str:
+    """An older note of the same person, read and verified: a symptom that is over and in no issue yet. Returns the doc_id."""
+    from diagnoser import review
+
+    doc_id = _read_own_note(fx, DEMO_OLD_NOTE, _DEMO_OLD_NOTE_TEXT, _DEMO_OLD_NOTE_ROWS)
+    review.verify(fx.data_root, "pa", doc_id, {"doc_type": "other", "doc_date": "2019-09-01", "authored_by": "self"}, "desktop", now="2024-10-06T09:05:00Z")
+    return doc_id
+
+
 def stage_demo_journal(fx: Fixture) -> str:
     """The made-up person's own notes, read and waiting on Review: symptoms, a diagnosis to confirm, and ideas kept apart. Returns the doc_id."""
+    return _read_own_note(fx, DEMO_JOURNAL, _DEMO_JOURNAL_TEXT, _DEMO_JOURNAL_ROWS)
+
+
+def _read_own_note(fx: Fixture, name: str, text: str, rows: dict) -> str:
+    """A text by the person themself, previewed, approved and read by the stand-in model."""
     import dataclasses
 
     from diagnoser import extract, inventory, sending, setup_page
     from diagnoser.transcribe import FakeTranscriber
 
-    path = fx.cfg.raw_roots["pa1"] / DEMO_JOURNAL
-    path.write_text(_DEMO_JOURNAL_TEXT, encoding="utf-8", newline="\n")
+    path = fx.cfg.raw_roots["pa1"] / name
+    path.write_text(text, encoding="utf-8", newline="\n")
     inventory.write(fx.cfg, inventory.scan(fx.cfg).inventory)
     sha = inventory.sha256_file(path)
     entry = inventory.Inventory.load(fx.data_root / "private" / "inventory.json").entries[sha[:16]]
     shown = sending.outgoing(path, dataclasses.replace(entry, author="self"), setup_page.personal_masker(fx.data_root))
     sending.decide(fx.data_root, sha[:16], inventory.SEND, shown.mark, "self")
-    extract.run_extract(fx.cfg, FakeTranscriber({sha: _DEMO_JOURNAL_ROWS}), [sha[:16]], engine=_NoWordsEngine())
+    extract.run_extract(fx.cfg, FakeTranscriber({sha: rows}), [sha[:16]], engine=_NoWordsEngine())
     return sha[:16]
 
 
@@ -1185,7 +1212,7 @@ def write_demo_brief(fx: Fixture, profile: str, day: str) -> Path:
 
 def demo_fixtures(base: Path) -> Fixture:
     """The fixtures as `serve --fixtures` shows them: inventoried, the exports dropped into inbox/,
-    three documents staged for the review screen (one the person's own notes), a verified local note to read results from, earlier lab reports, body scans, gut microbiome reports and other tests for the trends,
+    three documents staged for the review screen (one the person's own notes), a verified local note to read results from, an old note with a symptom, earlier lab reports, body scans, gut microbiome reports and other tests for the trends,
     an issue with check-ins and Garmin weeks (fixtures_tracking.py), a rendered brief, a PubMed search and a recorded
     differential on that issue (fixtures_differential.py), and the cache built."""
     import shutil
@@ -1194,6 +1221,7 @@ def demo_fixtures(base: Path) -> Fixture:
     for key in ("fhir_bundle", "takeout_zip"):
         shutil.copy2(fx.files[key], fx.data_root / "inbox" / fx.files[key].name)
     write_demo_note(fx)  # it takes the inventory too
+    write_demo_old_note(fx)
     stage_review_demo(fx)
     stage_demo_journal(fx)
     write_demo_history(fx)

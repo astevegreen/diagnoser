@@ -24,9 +24,10 @@ Panels that share one time axis, each drawn only when it has something:
   for a document's vital signs: one per day, naming each sign and the count. A removed reading has none;
 - **medications**: the strip the lab charts have (`trends._add_strip`).
 
-The window starts 12 months before the onset (its earliest day) or the first
-check-in, whichever came first: PLAN §5.2's window for `regimen_near`. It ends
-today, or at the last check-in or the issue's last closing when it is closed.
+The window starts 12 months before the onset (its earliest day), the first
+check-in or the day a closed issue ended, whichever came first: PLAN §5.2's
+window for `regimen_near`. It ends today, or, for a closed issue, at its last
+closing or the day it ended, if earlier, or at a later check-in.
 
 The issue, its check-ins and its history answers come from the event files, as on the Issues page,
 and the typed home readings too, as on Trends, so a new one shows at once. The rest comes from the cache, as of the last
@@ -119,9 +120,13 @@ def window(issue: dict, checkins: list[dict], history: list[dict], today: str) -
     starts = seen + [d for change, d in changes if change == "reported"]
     if issue["onset"] and (shape := onset_shape(issue["onset"])):
         starts.append(regimen.bounds(issue["onset"], shape)[0])
-    first = regimen.year_before(min(starts, default=today))
     closings = [d for change, d in changes if change == "closed"]
     last = closings[-1] if issue["status"] == "closed" and closings else today
+    if issue.get("ended"):  # when it was over, which can be years before it was closed here
+        over = regimen.bounds(issue["ended"], onset_shape(issue["ended"]))
+        starts.append(over[0])
+        last = min(last, over[1])
+    first = regimen.year_before(min(starts, default=today))
     return first, max([last, first, *seen])
 
 

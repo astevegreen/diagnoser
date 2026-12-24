@@ -118,7 +118,8 @@ READABLE: dict[str, tuple[str, ...]] = {
     # title, site and notes, a check-in's descriptions, a medication's name, form, site, reasons and notes, and the
     # prescriber. `frequency` can carry typed text (`text`), and `rxcui_ingredients` holds typed ingredient names. A
     # dose amount means nothing without its unit, which is typed, so neither is here.
-    "issues": ("issue_id", "profile_id", "onset", "status", "source", "body_system"),
+    "issues": ("issue_id", "profile_id", "onset", "ended", "status", "source", "body_system"),
+    "issue_symptoms": ("profile_id", "issue_id", "symptom_id"),  # which documents' symptoms the owner put in which issue
     # The history's answers and an agent's clarifying questions: which were asked, answered or set aside, and when.
     # Not the question, answer, typed detail or term: `context` gives those, scrubbed, for the issue a run is about.
     "issue_answers": ("id", "profile_id", "issue_id", "key", "answered_at", "source", "ask_id"),

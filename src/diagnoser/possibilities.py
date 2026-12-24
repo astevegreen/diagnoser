@@ -156,7 +156,13 @@ def _felt(row: dict) -> str:
     return ", ".join(str(x) for x in (row["title"], row.get("body_site"), *when, row.get("course"), row.get("detail"), told) if x)
 
 
-_WORDED = {"symptoms": _felt, "questionnaires": _score, "cultures": _grown, "susceptibilities": _tested}  # how each reads when cited
+def _tracked(row: dict) -> str:
+    """One of the owner's issues, with its dates: a closed one never reads as going on now."""
+    when = [f"{word} {row[k]}" for k, word in (("onset", "since"), ("ended", "ended")) if row.get(k)]
+    return ", ".join(str(x) for x in (row["title"], row.get("body_site"), *when, "a closed issue" if row.get("status") == "closed" else None) if x)
+
+
+_WORDED = {"issues": _tracked, "symptoms": _felt, "questionnaires": _score, "cultures": _grown, "susceptibilities": _tested}  # how each reads when cited
 
 
 def _cited(ref: str, refs: dict[str, dict]) -> str:

@@ -178,6 +178,8 @@ MESSAGES = {
     "units_iu_named": ("ok", "Saved: units and IU now count as the same for that ingredient, so its doses that differed only by them match."),
     "units_iu_undone": ("ok", "Undone: units and IU count as different again for that ingredient; its dose questions come back after Update database on Setup."),
     "issue_created": ("ok", "Issue added to the list."),
+    "issue_created_closed": ("ok", "Issue added as a closed one, under Closed issues below. An AI tool working on another issue sees it with its dates."),
+    "symptom_attached": ("ok", "The document's symptom is now part of that issue."),
     "issue_updated": ("ok", "Issue saved; its timeline keeps the change."),
     "issue_closed": ("ok", "Issue closed. It stays below, and can be reopened."),
     "issue_reopened": ("ok", "Issue reopened."),

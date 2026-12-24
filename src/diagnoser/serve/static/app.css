@@ -524,6 +524,11 @@ th { font-size: var(--text-xs); font-weight: 600; letter-spacing: 0.02em; color:
 tr:last-child > td { border-bottom: 0; }
 tr:has(> td) { transition: background-color var(--dur-fast) var(--ease); }
 tr:has(> td):hover { background: color-mix(in srgb, var(--surface-2) 70%, transparent); }
+/* What a row offers, under the row itself: it stays in view when the table scrolls sideways. */
+tr:has(+ .row-more) > td { border-bottom: 0; }
+.row-more > td > * { position: sticky; inset-inline-start: var(--space-3); inline-size: min(34rem, calc(100vw - 6rem)); }
+.row-more > td > details:not([open]) { inline-size: max-content; }
+.row-more > td { padding-block-end: var(--space-4); }
 th:first-child, td:first-child { padding-inline-start: var(--space-2); }
 th:last-child, td:last-child { padding-inline-end: var(--space-2); }
 td, th { overflow-wrap: break-word; }

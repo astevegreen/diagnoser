@@ -6,13 +6,18 @@ Issues page or sent from the phone Form (`phone.py` writes `issue_reported` and
 order, into these tables; the page replays the event files itself, so an entry
 shows at once, before the next `rebuild`.
 
-- **`issues`** `(issue_id, profile_id, title, body_site, onset, status, notes, source, body_system)`.
+- **`issues`** `(issue_id, profile_id, title, body_site, onset, status, notes, source, body_system, ended)`.
   `body_system` is a key of `history_form.SYSTEMS`, or empty when nobody picked one.
   The id is chosen when the issue is reported (`is-<hex>`), so it is the same on
   every rebuild and on both machines. A phone report carries no id; its id is
   its event's (`ev-<hex>` becomes `is-<hex>`). `status` is `active` or `closed`.
   `onset` is `YYYY-MM-DD`, `YYYY-MM` or `YYYY`, so its shape is its precision;
   a phone answer of another shape leaves it unknown (the event keeps the text).
+  `ended` has the same shapes: when the problem was over, which only a closed issue has
+  and which is never before the onset. It isn't the day the issue was closed on the page.
+- **`issue_symptoms`** `(profile_id, issue_id, symptom_id)`: the symptoms of verified documents
+  (`symptoms`) that the owner made an issue of, or added to one (`symptom_links.py`). A link names its
+  row by row key, so it follows the row through a correction; one whose row is dropped has no line here.
 - **`issue_checkins`** `(id, profile_id, issue_id, ts, severity_0_10, character, stiffness_min,
   triggers, relief, function_note, treatment, notes, source, event_id)`, ordered
   by time. `stiffness_min` holds the stiffness only when it is a number of
@@ -41,7 +46,9 @@ when it carries the same id or key.
 
 The event kinds, each under `events/<profile>/`:
 
-- `issue_reported`: `issue_id`, `issue` (the title), `body_site`, `onset`, `notes`, `body_system`;
+- `issue_reported`: `issue_id`, `issue` (the title), `body_site`, `onset`, `notes`, `body_system`, and
+  `from_symptom` (`{"doc_id", "row_key"}`) when it was started from a document's symptom;
+- `symptom_attached`: `issue_id`, `doc_id`, `row_key`: a document's symptom belongs to this issue too;
 - `issue_updated`: `issue_id`, and any of `issue`, `body_site`, `onset`, `notes`, `body_system`;
   a key that is present sets that field, an empty value clears it (a title can't be cleared);
   a body system that isn't a known key counts as none;
@@ -55,7 +62,7 @@ The event kinds, each under `events/<profile>/`:
 - `clarify_dismissed`: `ask_id`: the owner sets that ask's unanswered questions aside;
 - `issue_labs_chosen`: `issue_id`, `scope` (`every` or `picked`), `per_test` (1 to `LABS_PER_TEST_MAX`), and for
   `picked` `tests`, the keys of the tests the owner ticked (at least one); it replaces the issue's earlier choice;
-- `issue_closed`, `issue_reopened`: `issue_id`, `reason`;
+- `issue_closed`, `issue_reopened`: `issue_id`, `reason`; a closing may carry `ended`, which reopening clears;
 - `checkin_logged`: `issue_id`, or `issue` (a title, as the phone names it), then
   `severity` (0-10), `character`, `stiffness`, `triggers`, `helped`, `function_note`,
   `treatment`, `notes`, and `signs`, the warning-sign boxes ticked (keys of `safety_rules.SIGNS`; a box not
@@ -100,9 +107,10 @@ from collections.abc import Callable
 from datetime import date
 from pathlib import Path
 
-from diagnoser import checkin_form, events, flare, history_form, redflags, regimen, safety_rules
-from diagnoser.dates import local_day, normalize_compact_date, resolve_date_form
+from diagnoser import checkin_form, events, flare, history_form, redflags, regimen, rowkey, safety_rules
+from diagnoser.dates import is_ahead, local_day, normalize_compact_date, resolve_date_form
 from diagnoser.errors import UserError
+from diagnoser.layout import DOC_ID
 from diagnoser.scrub import Scrubber
 
 STATUSES = ("active", "closed")
@@ -114,8 +122,9 @@ REPORTED, UPDATED, CLOSED, REOPENED, CHECKIN, CHECKIN_ATTACHED, CHECKIN_RETRACTE
 CHECKIN_RESTORED = "checkin_restored"
 ANSWERED, ASKED, ASK_DISMISSED = "issue_answered", "clarify_proposed", "clarify_dismissed"
 LABS_CHOSEN = "issue_labs_chosen"
+SYMPTOM_ATTACHED = "symptom_attached"
 ISSUE_KINDS = (REPORTED, UPDATED, CLOSED, REOPENED, CHECKIN, CHECKIN_ATTACHED, CHECKIN_RETRACTED, CHECKIN_RESTORED,
-               ANSWERED, ASKED, ASK_DISMISSED, LABS_CHOSEN)
+               ANSWERED, ASKED, ASK_DISMISSED, LABS_CHOSEN, SYMPTOM_ATTACHED)
 ANSWER_SOURCES = ("history", "clarify")
 QUESTION_STATUSES = ("open", "answered", "declined")
 # Everything the replay reads: the issues, the medication log (the red flags' context and triggers), the acknowledgements,
@@ -123,7 +132,7 @@ QUESTION_STATUSES = ("open", "answered", "declined")
 REPLAY_KINDS = (*ISSUE_KINDS, *regimen.EVENT_KINDS, redflags.ACK, *safety_rules.REPLAY_KINDS)
 REGIMEN_TRIGGERS = (regimen.STARTED, regimen.CHANGED, regimen.STOPPED)
 COUNTS = ("issues", "issue_checkins", "issue_checkins_unmatched", "issue_events_skipped", "red_flag_hits", "issue_answers",
-          "clarify_questions", "issue_lab_choices")
+          "clarify_questions", "issue_lab_choices", "issue_symptoms")
 LAB_SCOPES = ("every", "picked")
 LABS_PER_TEST = 6  # how many of each test's newest results a differential sees when the owner hasn't chosen
 LABS_PER_TEST_MAX = 100
@@ -152,7 +161,14 @@ CREATE TABLE issues (
     notes TEXT,
     source TEXT NOT NULL CHECK (source IN ({", ".join(f"'{s}'" for s in SOURCES)})),
     body_system TEXT CHECK (body_system IN ({", ".join(f"'{s.key}'" for s in history_form.SYSTEMS)})),
+    ended TEXT CHECK (ended IS NULL OR status = 'closed'),
     PRIMARY KEY (profile_id, issue_id)
+);
+CREATE TABLE issue_symptoms (
+    profile_id INTEGER REFERENCES profiles(profile_id),
+    issue_id TEXT NOT NULL,
+    symptom_id INTEGER NOT NULL REFERENCES symptoms(id),
+    PRIMARY KEY (profile_id, issue_id, symptom_id)
 );
 CREATE TABLE issue_answers (
     id INTEGER PRIMARY KEY,
@@ -261,6 +277,23 @@ def _onset(ev: dict) -> str | None:
     return v if v and onset_shape(v) else None
 
 
+def _in_order(onset: str | None, ended: str | None) -> None:
+    """Skip an end that is surely before the onset: "2019" can end what began in "2019-06", "2018" can't."""
+    if onset and ended and regimen.bounds(ended, onset_shape(ended))[1] < regimen.bounds(onset, onset_shape(onset))[0]:
+        raise Skip("an issue can't end before it started")
+
+
+def named_symptom(ev: dict) -> dict | None:
+    """The document's symptom an event links to its issue, as `{"doc_id", "row_key"}`; None when it links none, or not a row's name."""
+    named = ev if ev.get("kind") == SYMPTOM_ATTACHED else ev.get("from_symptom") if ev.get("kind") == REPORTED else None
+    if not isinstance(named, dict):
+        return None
+    doc_id, row_key = named.get("doc_id"), named.get("row_key")
+    if not (isinstance(doc_id, str) and re.fullmatch(DOC_ID, doc_id) and rowkey.is_key(row_key)):
+        return None
+    return {"doc_id": doc_id, "row_key": row_key}
+
+
 def _local_date(ev: dict) -> str | None:
     v = _text(ev, "local_date")
     return v if v and onset_shape(v) == "day" else None
@@ -359,6 +392,7 @@ class Book:
         self.answers: dict[tuple[object, str], dict[str, dict]] = {}  # (profile, issue_id) -> question key -> the latest answer
         self.asks: dict[tuple[object, str], dict] = {}  # (profile, ask_id) -> an agent's clarifying questions
         self.labs: dict[tuple[object, str], dict] = {}  # (profile, issue_id) -> the owner's latest choice of labs for a differential
+        self.symptoms: list[dict] = []  # a document's symptom and its issue: profile, issue_id, doc_id, row_key
         self.rules = rules
         self.safety: dict[object, safety_rules.Decisions] = {}  # profile -> the safety rules in force
         self._since: dict[tuple[object, str], int] = {}  # (profile, rule id) -> the entry a rule reads from (0: every one)
@@ -394,18 +428,27 @@ class Book:
             if kind == CHECKIN:  # not a removal made twice: that leaves no score out
                 self.skipped_checkins[profile] = self.skipped_checkins.get(profile, 0) + 1
 
-    def check(self, profile, ev: dict) -> None:
-        """Raise Skip if an issue event wouldn't apply; changes nothing. (`act` checks an acknowledgement's key itself.)"""
-        if ev.get("kind") in ISSUE_KINDS:
-            copy.deepcopy(self)._apply(profile, ev)
-        elif ev.get("kind") != redflags.ACK:
-            raise Skip("not an issue event")
+    def check(self, profile, *evs: dict) -> None:
+        """Raise Skip if one of these issue events, applied in order, wouldn't apply; changes nothing. (`act` checks an
+        acknowledgement's key itself.)"""
+        trial = copy.deepcopy(self)
+        for ev in evs:
+            if ev.get("kind") in ISSUE_KINDS:
+                trial._apply(profile, ev)
+            elif ev.get("kind") != redflags.ACK:
+                raise Skip("not an issue event")
 
     def _issue(self, profile, ev: dict) -> dict:
         issue = self.issues.get((profile, str(ev.get("issue_id", ""))))
         if issue is None:
             raise Skip("the issue isn't on this profile's list")
         return issue
+
+    def _link(self, issue: dict, named: dict) -> None:
+        link = {"profile": issue["profile"], "issue_id": issue["issue_id"], **named}
+        if link in self.symptoms:
+            raise Skip("that symptom is already in this issue")
+        self.symptoms.append(link)
 
     def _title_free(self, profile, title: str, issue_id: str | None = None) -> None:
         owner = self.titles.get((profile, _fold(title)))
@@ -431,9 +474,11 @@ class Book:
                 raise Skip("the issue has no title")
             self._title_free(profile, title)
             issue = {"issue_id": issue_id, "profile": profile, "title": title, "body_site": _text(ev, "body_site"),
-                     "onset": _onset(ev), "status": "active", "notes": _text(ev, "notes", NOTE_MAX), "source": _source(ev),
+                     "onset": _onset(ev), "ended": None, "status": "active", "notes": _text(ev, "notes", NOTE_MAX), "source": _source(ev),
                      "body_system": _system(ev)}
             self.issues[(profile, issue_id)] = issue
+            if symptom := named_symptom(ev):  # one this version can't read leaves the issue without it
+                self._link(issue, symptom)
             self.titles[(profile, _fold(title))] = issue_id
             self._note(issue, ev, "reported")
             self._claim(profile, title, issue)
@@ -457,6 +502,7 @@ class Book:
                 if _text(ev, "onset") and not _onset(ev):
                     raise Skip("the onset isn't YYYY-MM-DD, YYYY-MM or YYYY")
                 new["onset"] = _onset(ev)
+                _in_order(new["onset"], new["ended"])
             issue.update(new)
             self.titles[(profile, _fold(issue["title"]))] = issue["issue_id"]
             self._note(issue, ev, "updated")
@@ -466,7 +512,11 @@ class Book:
             want = "active" if kind == CLOSED else "closed"
             if issue["status"] != want:
                 raise Skip("the issue is already closed" if kind == CLOSED else "the issue isn't closed")
-            issue["status"] = "closed" if kind == CLOSED else "active"
+            ended = _text(ev, "ended") if kind == CLOSED else None
+            if ended and not onset_shape(ended):
+                raise Skip("the end isn't YYYY-MM-DD, YYYY-MM or YYYY")
+            _in_order(issue["onset"], ended)
+            issue["status"], issue["ended"] = "closed" if kind == CLOSED else "active", ended
             self._note(issue, ev, "closed" if kind == CLOSED else "reopened", _text(ev, "reason"))
         elif kind == CHECKIN:
             if ev.get("issue_id") is not None:
@@ -578,6 +628,11 @@ class Book:
         elif kind == LABS_CHOSEN:
             issue = self._issue(profile, ev)
             self.labs[(profile, issue["issue_id"])] = _lab_choice(ev) | {"chosen_at": str(ev.get("ts") or "")}
+        elif kind == SYMPTOM_ATTACHED:
+            issue, symptom = self._issue(profile, ev), named_symptom(ev)
+            if symptom is None:
+                raise Skip("the symptom isn't named by its row")
+            self._link(issue, symptom)
         else:
             raise Skip("not an issue event")
 
@@ -794,8 +849,12 @@ def apply(conn: sqlite3.Connection) -> dict[str, int]:
     ).fetchall()
     book = replay([(pid, json.loads(payload)) for pid, payload in rows])
     for (profile, issue_id), i in sorted(book.issues.items(), key=lambda kv: (str(kv[0][0]), kv[0][1])):
-        conn.execute("INSERT INTO issues VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                     (issue_id, profile, i["title"], i["body_site"], i["onset"], i["status"], i["notes"], i["source"], i["body_system"]))
+        conn.execute("INSERT INTO issues VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                     (issue_id, profile, i["title"], i["body_site"], i["onset"], i["status"], i["notes"], i["source"], i["body_system"], i["ended"]))
+    rows = rowkey.Resolver(conn, "symptoms")
+    linked = {(s["profile"], s["issue_id"], rows.row_id(s, s["profile"])) for s in book.symptoms}
+    linked = sorted((x for x in linked if x[2] is not None), key=lambda x: (str(x[0]), x[1], x[2]))
+    conn.executemany("INSERT INTO issue_symptoms VALUES (?, ?, ?)", linked)
     answers = [(profile, issue_id, a) for (profile, issue_id), mine in sorted(book.answers.items(), key=lambda kv: (str(kv[0][0]), kv[0][1]))
                for a in sorted(mine.values(), key=lambda a: (a["answered_at"], a["key"]))]
     for n, (profile, issue_id, a) in enumerate(answers, 1):
@@ -830,7 +889,7 @@ def apply(conn: sqlite3.Connection) -> dict[str, int]:
         )
     return {"issues": len(book.issues), "issue_checkins": len(checkins), "issue_checkins_unmatched": len(book.unmatched),
             "issue_events_skipped": book.skipped, "red_flag_hits": len(book.hits), "issue_answers": len(answers),
-            "clarify_questions": len(asked), "issue_lab_choices": len(book.labs)}
+            "clarify_questions": len(asked), "issue_lab_choices": len(book.labs), "issue_symptoms": len(linked)}
 
 
 # ---- the page (owner-only, PLAN §4.5) ------------------------------------------------
@@ -859,13 +918,24 @@ def _clean(root: Path, fields: dict[str, str | None]) -> None:
                 raise UserError(f"an identifier is in the {name.replace('_', ' ')} ({', '.join(left)}); remove it, then save")
 
 
-def _form_onset(form: dict) -> str | None:
-    raw = resolve_date_form(form, "onset")
+def _form_day(form: dict, key: str, label: str) -> str | None:
+    raw = resolve_date_form(form, key)
     if not raw:
         return None
     v = normalize_compact_date(raw) or ""
     if not onset_shape(v):
-        raise UserError("type the onset as YYYY-MM-DD, YYYY-MM or YYYY")
+        raise UserError(f"type the {label} as YYYY-MM-DD, YYYY-MM or YYYY")
+    return v
+
+
+def _form_onset(form: dict) -> str | None:
+    return _form_day(form, "onset", "onset")
+
+
+def _form_ended(form: dict) -> str | None:
+    v = _form_day(form, "ended", "end")
+    if is_ahead(v):
+        raise UserError("the end is in the future; leave it empty until the problem is over")
     return v
 
 
@@ -985,16 +1055,18 @@ def checkin_event(root: Path, issue_id: str, form: dict, day: str | None = None,
                       signs=signs or None, **fields, **extra)
 
 
-def _write(root: Path, book: Book, profile: str, machine: str, out: list[dict], ev: dict) -> None:
+def _write(root: Path, book: Book, profile: str, machine: str, out: list[dict], *evs: dict) -> None:
+    """Append the events, in order, once all of them are known to fit."""
     from diagnoser.medications import _stamps
 
     try:
-        book.check(profile, ev)
+        book.check(profile, *evs)
     except Skip as exc:
         raise UserError(str(exc)) from None
-    ev["ts"] = _stamps(root, profile, 1, REPLAY_KINDS)[0]
-    events.append(root, profile, machine, ev)
-    out.append(ev)
+    for ev, ts in zip(evs, _stamps(root, profile, len(evs), REPLAY_KINDS), strict=True):
+        ev["ts"] = ts
+        events.append(root, profile, machine, ev)
+        out.append(ev)
 
 
 def act(root: Path, profile: str, form: dict, machine: str, written: list[dict] | None = None, cache_db: Path | None = None) -> str:
@@ -1007,11 +1079,22 @@ def act(root: Path, profile: str, form: dict, machine: str, written: list[dict] 
         fields = {"title": _form_text(form, "title", required="give the issue a title"), "body_site": _form_text(form, "body_site"),
                   "notes": _form_text(form, "notes", NOTE_MAX)}
         onset, system = _form_onset(form), _form_system(form)
+        ended, over = _form_ended(form), form.get("over") == "1"
+        if ended and not over:
+            raise UserError("you gave the day it ended; pick “It's over” as well, or leave the end empty")
         _clean(root, fields)
-        ev = events.new(REPORTED, issue_id=f"is-{secrets.token_hex(8)}", issue=fields["title"], body_site=fields["body_site"],
-                        onset=onset, notes=fields["notes"], body_system=system)
-        _write(root, book, profile, machine, out, ev)
-        return "issue_created"
+        symptom = None
+        if form.get("symptom_doc"):  # started from a document's symptom
+            from diagnoser import symptom_links
+
+            symptom = symptom_links.picked(root, profile, book, form)
+        issue_id = f"is-{secrets.token_hex(8)}"
+        evs = [events.new(REPORTED, issue_id=issue_id, issue=fields["title"], body_site=fields["body_site"],
+                          onset=onset, notes=fields["notes"], body_system=system, from_symptom=symptom)]
+        if over:
+            evs.append(events.new(CLOSED, issue_id=issue_id, ended=ended))
+        _write(root, book, profile, machine, out, *evs)
+        return "issue_created_closed" if over else "issue_created"
     if action == "remove_checkin":
         checkin_id = str(form.get("checkin_id") or "").strip()
         if not checkin_id or book.find_checkin(profile, checkin_id) is None:
@@ -1035,7 +1118,13 @@ def act(root: Path, profile: str, form: dict, machine: str, written: list[dict] 
     if issue is None:
         raise UserError("that issue isn't on this profile's list"
                         if action in ("update", "close", "reopen", "checkin", "attach_checkin", "add_papers", "remove_paper", "answer",
-                                      "dismiss_ask", "labs") else "unknown action")
+                                      "dismiss_ask", "labs", "attach_symptom") else "unknown action")
+    if action == "attach_symptom":
+        from diagnoser import symptom_links
+
+        _write(root, book, profile, machine, out,
+               events.new(SYMPTOM_ATTACHED, issue_id=issue_id, **symptom_links.picked(root, profile, book, form)))
+        return "symptom_attached"
     if action == "labs":
         choice = _form_labs(form, book, profile, issue, cache_db)
         if choice == {k: v for k, v in labs_of(book, profile, issue_id).items() if k != "set"}:
@@ -1078,9 +1167,10 @@ def act(root: Path, profile: str, form: dict, machine: str, written: list[dict] 
         _write(root, book, profile, machine, out, events.new(UPDATED, issue_id=issue_id, **changed))
         return "issue_updated"
     if action in ("close", "reopen"):
-        reason = _form_text(form, "reason")
+        reason, ended = _form_text(form, "reason"), _form_ended(form) if action == "close" else None
         _clean(root, {"reason": reason})
-        _write(root, book, profile, machine, out, events.new(CLOSED if action == "close" else REOPENED, issue_id=issue_id, reason=reason))
+        _write(root, book, profile, machine, out,
+               events.new(CLOSED if action == "close" else REOPENED, issue_id=issue_id, reason=reason, ended=ended))
         return "issue_closed" if action == "close" else "issue_reopened"
     if action == "checkin":
         _write(root, book, profile, machine, out, checkin_event(root, issue_id, form))
@@ -1122,9 +1212,10 @@ def _labs_model(choice: dict, tests: list[dict] | None) -> dict:
 
 
 def page_model(root: Path, profile: str, cache_db: Path | None = None) -> dict:
-    from diagnoser import evidence, literature
+    from diagnoser import evidence, literature, symptom_links
 
     book = load(root, profile)
+    told = symptom_links.by_issue(root, profile, book)
     tests = evidence.cached_lab_tests(cache_db, profile)  # the tick list for a lab pick: the profile's tests as the cache names them
     papers = literature.owner_papers(root, profile)
     mine = [i for i in book.issues.values() if i["profile"] == profile]
@@ -1148,7 +1239,7 @@ def page_model(root: Path, profile: str, cache_db: Path | None = None) -> dict:
         own = {f: checkin_form.past_words(cs, f) for f in checkin_form.WORD_FIELDS}  # the words this issue's check-ins used
         row = {"issue": i, "checkins": len(cs), "last": cs[-1] if cs else None, "last_day": day_of(cs[-1]) if cs else None,
                "signs_unread": [t for c in cs for t in c["signs_unread"]],  # a closed issue's row shows no timeline to read them in
-               "timeline": _timeline(book, i["issue_id"]), "papers": papers.get(i["issue_id"], []),
+               "timeline": _timeline(book, i["issue_id"]), "papers": papers.get(i["issue_id"], []), "symptoms": told.get(i["issue_id"], []),
                "system": history_form.system(i["body_system"]), "checkin": checkin, "own_words": own,
                "chips": {f: checkin_form.with_own_words(own[f], getattr(checkin, f)) for f in checkin_form.WORD_FIELDS},
                "history": history, "answered": sum(1 for q in history if q["answer"]),
@@ -1170,6 +1261,7 @@ def page_model(root: Path, profile: str, cache_db: Path | None = None) -> dict:
             "issues": [{"issue_id": i["issue_id"], "title": i["title"], "status": i["status"]} for i in mine],
             "unmatched": sorted(unmatched.values(), key=lambda u: u["name"].casefold()),
             "unnamed": [c for c in book.unmatched if not c["name"]],
+            "loose_symptoms": symptom_links.loose(root, profile, book, cache_db),
             "rules_unread": unread or bool(decided and decided.skipped),  # a rule the owner accepted may be missing or out of date
             "flags": flags, "safety": safety_model(book, profile), "skipped": book.skipped, "severity": SEVERITY,
             "today": date.today().isoformat(), "backdate_min": date.fromordinal(date.today().toordinal() - BACKDATE_DAYS).isoformat(),
