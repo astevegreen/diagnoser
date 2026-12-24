@@ -156,6 +156,14 @@ def test_an_unknown_text_shows_while_the_checkin_waits_for_its_issue(fx, client)
     assert "so no rule read it: Option 1" in waiting
 
 
+def test_an_unknown_text_shows_beside_a_closed_issue(fx, client):
+    _issue(fx.data_root)
+    events.append(fx.data_root, "pa", "desktop", events.new(issues.CLOSED, "2026-11-10T09:00:00Z", issue_id=KNEE))
+    _import(fx, ["Option 1"])
+    page = unescape(client.get("/issues", params={"profile": "pa"}).text)
+    assert "so no rule read it: Option 1" in page[page.index('<section id="closed">'):]
+
+
 @pytest.mark.parametrize("signs", [{"a": 1}, 3, True, [["fever"]], [1]])
 def test_an_answer_of_another_shape_is_quarantined(fx, signs):
     rep = _import(fx, signs)
@@ -231,11 +239,12 @@ def test_a_late_import_is_read_by_when_it_was_sent(fx, earlier, hits):
     assert len(_open(fx)) == hits
 
 
-def _medicine(fx, day):
+def _medicine(fx, day, since=None):
     item = "it-00000000000000d1"
     events.append(fx.data_root, "pa", "desktop", events.new(regimen.ADDED, f"{day}T08:00:00Z", item_id=item, name="Ciprofloxacin",
                                                             item_kind="rx", ingredients=["Ciprofloxacin"]))
-    events.append(fx.data_root, "pa", "desktop", events.new(regimen.STARTED, f"{day}T08:00:01Z", item_id=item, date=day, precision="day"))
+    events.append(fx.data_root, "pa", "desktop", events.new(regimen.STARTED, f"{day}T08:00:01Z", item_id=item, date=since or day,
+                                                            precision="day"))
 
 
 def test_a_late_import_meets_the_medicines_of_its_own_day(fx):
@@ -247,6 +256,15 @@ def test_a_late_import_meets_the_medicines_of_its_own_day(fx):
     assert _open(fx) == []
     _import(fx, tendon, rid="r-902")
     assert [h["ts"] for h in _open(fx)] == [TS]
+
+
+def test_a_medicine_logged_after_the_checkin_was_sent_is_not_matched_even_backdated(fx):
+    """As for a check-in on the page (docs/follow-ups.md, "An antibiotic logged after the check-in")."""
+    _issue(fx.data_root)
+    _accept(fx.data_root, "sr-fq-tendon")
+    _medicine(fx, "2026-11-22", since="2026-11-18")
+    _import(fx, [safety_rules.SIGNS["tendon_new"]])
+    assert _open(fx) == []
 
 
 def test_a_phone_medicine_mapped_from_the_queue_later_still_meets_the_tick(fx):

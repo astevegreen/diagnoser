@@ -1147,6 +1147,7 @@ def page_model(root: Path, profile: str, cache_db: Path | None = None) -> dict:
         checkin = history_form.checkin_system(i["body_system"])
         own = {f: checkin_form.past_words(cs, f) for f in checkin_form.WORD_FIELDS}  # the words this issue's check-ins used
         row = {"issue": i, "checkins": len(cs), "last": cs[-1] if cs else None, "last_day": day_of(cs[-1]) if cs else None,
+               "signs_unread": [t for c in cs for t in c["signs_unread"]],  # a closed issue's row shows no timeline to read them in
                "timeline": _timeline(book, i["issue_id"]), "papers": papers.get(i["issue_id"], []),
                "system": history_form.system(i["body_system"]), "checkin": checkin, "own_words": own,
                "chips": {f: checkin_form.with_own_words(own[f], getattr(checkin, f)) for f in checkin_form.WORD_FIELDS},

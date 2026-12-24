@@ -400,7 +400,7 @@
   <form method="post" action="/issues/{{ profile }}">
     <input type="hidden" name="action" value="reopen"><input type="hidden" name="issue_id" value="{{ i.issue_id }}">
     <p id="issue-{{ i.issue_id }}"><strong>{{ i.title }}</strong>{% if i.body_site %}, {{ i.body_site }}{% endif %}
-      <span class="muted">since {{ i.onset or "onset unknown" }}; {{ a.checkins }} check-in{{ '' if a.checkins == 1 else 's' }}</span>
+      <span class="muted">since {{ i.onset or "onset unknown" }}; {{ a.checkins }} check-in{{ '' if a.checkins == 1 else 's' }}{% if a.signs_unread %}; {{ unread_signs(a.signs_unread) }}{% endif %}</span>
       <a href="/trends/{{ profile }}/issue/{{ i.issue_id }}.html" target="_blank" rel="noopener">Timeline chart</a></p>
     <div class="form-group">
       <label for="reopen-{{ i.issue_id }}-reason">Why are you reopening it? (optional)</label>
