@@ -39,7 +39,8 @@ Each has three visits: day 0, two to six weeks later, and two and a half to four
 - It plays not knowing something; it doesn't truly not know. The report marks words used out of character, but not subtler slips.
 - It can't judge whether the app is medically right. The physician and nurse point at what to check; a clinician has to check it.
 - A drop-down's list and a date picker's calendar are drawn by the browser outside the page, so the tester gets the list's lines as text, and types dates.
-- **Installing isn't covered.** Every story starts after someone else installed Diagnoser and pointed it at a folder of papers. Testers have no terminal, so a step that needs one shows up as a dead end.
+- **Later doctor's notes aren't covered.** The only doctor's note is a short letter at the first visit; every later paper is a blood test.
+- **Installing and updating aren't covered.** Every story starts after someone else installed Diagnoser and pointed it at a folder of papers. Testers have no terminal, so a step that needs one shows up as a dead end.
 - The app itself marks each planted mistake so far as a row to check, and testers compare every number. A caught mistake shows the marking works, not that a tired person would notice one without it.
 - The printer picture in a PDF window does nothing; Ctrl+P works.
 - The stand-in reads perfectly but for the planted mistakes, so real scan quality isn't tested.
