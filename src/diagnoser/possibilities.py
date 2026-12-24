@@ -18,7 +18,7 @@ import secrets
 from datetime import date
 from pathlib import Path
 
-from diagnoser import differential_record, evidence, events, family, issues, literature, place
+from diagnoser import differential_record, evidence, events, family, issues, literature, place, questionnaires
 from diagnoser import differentials as dx
 from diagnoser.errors import UserError
 from diagnoser.inventory import Inventory
@@ -133,6 +133,25 @@ def _check_place(root: Path, profile: str, doc_id: str, page: int | None, line: 
 # ---- what the page shows ------------------------------------------------------------------
 
 
+def _score(row: dict) -> str:
+    named = " ".join(x for x in (row["instrument"], row.get("subscale")) if x)
+    return ", ".join(x for x in (f"{named}: {questionnaires.printed(row)}", row.get("severity"), row.get("answered_at")) if x)
+
+
+def _tested(row: dict) -> str:
+    """The organism comes first, so an antibiotic never reads as another's."""
+    who = " ".join(x for x in (row["organism"], f"(isolate {row['isolate']})" if row.get("isolate") else "") if x)
+    found = " ".join(x for x in (row.get("result"), row.get("value_raw"), row.get("unit_raw") if row.get("value_raw") else "") if x)
+    return ", ".join(x for x in (f"{who}: {row['antibiotic']} {found}", row.get("method"), row.get("specimen"), row.get("collected_at")) if x)
+
+
+def _grown(row: dict) -> str:
+    return ", ".join(str(row[k]) for k in ("test", "specimen", "organism", "growth", "result", "collected_at") if row.get(k))
+
+
+_WORDED = {"questionnaires": _score, "cultures": _grown, "susceptibilities": _tested}  # how each reads when cited
+
+
 def _cited(ref: str, refs: dict[str, dict]) -> str:
     """The cited row's own fields, in a line."""
     row = refs.get(ref) or {}
@@ -140,6 +159,8 @@ def _cited(ref: str, refs: dict[str, dict]) -> str:
         said = f"{row['relation']}: {row['condition']}" if row["status"] == family.PRESENT else f"{row['relation']}: doesn't have {row['condition']}"
         ages = [f"{word} {row[k]}" for k, word in (("onset_age", "began at"), ("death_age", "died of it at")) if row.get(k)]
         return ", ".join([said, *ages, *([str(row["detail"])] if row.get("detail") else [])])
+    if ref.split("/", 1)[0] in _WORDED and row:
+        return _WORDED[ref.split("/", 1)[0]](row)
     shown = [str(row[k]) for k in _SHOWN if row.get(k) not in (None, "")]
     if ref.split("/", 1)[0] in HAPPENED and row.get("status"):  # one planned, refused or not done never reads as done
         shown.append(str(row["status"]).replace("_", " "))

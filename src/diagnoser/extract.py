@@ -41,6 +41,9 @@ For each inventoried document it extracts:
    Family history keeps a relative by relation alone (family.py), and is
    checked for an illness the page doesn't print and a "no" its status
    doesn't match; a condition printed only beside a relative is flagged.
+   A questionnaire's score is checked for being printed, and an antibiotic
+   for standing under the organism its row names (questionnaires.py,
+   cultures.py).
    Anything else that survives scrubbing still stages nothing.
 
 A Markdown or plain-text document (PLAN §6.4 route B) takes another way:
@@ -68,7 +71,7 @@ from pathlib import Path
 from diagnoser.config import EXTRACT_PAGE_CEILING
 from diagnoser.checks import (EVENTS, Check, check_events, check_family, check_flags, check_lab_rows, check_measurement_flags, check_measurements, check_own_conditions, comparator, is_number,
                               measured_fields, parse_range, signed_number, to_number)
-from diagnoser import family, textdoc
+from diagnoser import cultures, family, questionnaires, textdoc
 from diagnoser.contract import PROMPT_VERSION, TEXT_PROMPT_VERSION, Extraction, TextExtraction
 from diagnoser.dates import date_precision, detect_doc_date, read_event_date, read_printed_date
 from diagnoser.errors import UserError
@@ -102,7 +105,7 @@ UNSCRUBBED_FIELDS = {
     "measurements": ("name", "unit_raw", "value_raw", "value_num", "comparator", "flag", "measured_at"),
 }
 DOUBT = {"engines_disagree", "value_from_other_row", "value_is_ref_bound", "test_name_not_on_page", "page_has_no_words",
-         "value_from_other_column"}
+         "value_from_other_column", "organism_not_sure"}
 SECOND_PASS_HINT = (
     "Second reading. These pages read poorly the first time. Transcribe them again from the image alone, "
     "character by character, and leave a field out rather than guess."
@@ -122,6 +125,9 @@ class ExtractReport:
     measured_rows: int = 0  # body scans, microbiome reports, sizes on an image and vital signs, as printed (measurements.py)
     event_rows: int = 0  # vaccinations and procedures, done or not
     family_rows: int = 0  # relatives' illnesses, had or not
+    questionnaire_rows: int = 0  # printed scores
+    culture_rows: int = 0  # organisms grown, or what a culture says when it names none
+    susceptibility_rows: int = 0  # antibiotics tested, per organism
     poor_pages: int = 0
     uncited_lines: int = 0  # lines of text documents holding a number that no row cites
     checks: dict[str, int] = field(default_factory=dict)
@@ -134,10 +140,13 @@ class ExtractReport:
     left: int = 0  # documents the stop left unread (a key or quota stop counts the one it hit); they wait for the next run
 
     def rows_read(self) -> str:
-        """`12 lab row(s)`, and the measurements, the vaccinations and procedures and the family history when there are any."""
+        """`12 lab row(s)`, and the other kinds of result there are any of."""
         return (f"{self.lab_rows} lab row(s)" + (f", {self.measured_rows} measurement(s)" if self.measured_rows else "")
                 + (f", {self.event_rows} vaccination(s) and procedure(s)" if self.event_rows else "")
-                + (f", {self.family_rows} family history row(s)" if self.family_rows else ""))
+                + (f", {self.family_rows} family history row(s)" if self.family_rows else "")
+                + (f", {self.questionnaire_rows} questionnaire score(s)" if self.questionnaire_rows else "")
+                + (f", {self.culture_rows} culture row(s)" if self.culture_rows else "")
+                + (f", {self.susceptibility_rows} antibiotic result(s)" if self.susceptibility_rows else ""))
 
     def skip(self, doc_id: str, reason: str) -> None:
         self.skipped[reason] = self.skipped.get(reason, 0) + 1
@@ -265,6 +274,16 @@ def compare_family_passes(first: list[dict], second: list[dict], pages: list[int
     return [Check("family_history", i, r["page"], "passes_disagree") for i, r in enumerate(first) if r["page"] in pages and read(r) not in again]
 
 
+# table -> what two readings of a row must agree on
+_READINGS = {"questionnaires": questionnaires.reading, "cultures": cultures.culture_reading, "susceptibilities": cultures.test_reading}
+
+
+def compare_other_passes(table: str, first: list[dict], second: list[dict], pages: list[int]) -> list[Check]:
+    """`compare_passes` for questionnaires, cultures and susceptibilities: a row the second reading doesn't give the same."""
+    again = {_READINGS[table](r) for r in second}
+    return [Check(table, i, r["page"], "passes_disagree") for i, r in enumerate(first) if r["page"] in pages and _READINGS[table](r) not in again]
+
+
 def split_pressures(record: dict, checks: list[Check], reads: list[dict]) -> list[Check]:
     """Split each blood pressure of `record` into its two rows (measurements.py), once the checks have seen the printed
     value. The checks, returned, and the dates read follow their rows: what was said of a pressure is said of both halves."""
@@ -363,6 +382,12 @@ def to_record(ex: Extraction | TextExtraction, scrub: Scrubber, reads: list[dict
                   for n, r in enumerate(ex.procedures)]
     relatives = [clean({**_at(r), "relation": family.relation(r.relation) or family.RELATIVE, "condition": family.undated(scrub(r.condition)), "status": r.status,
                         "detail": family.undated(scrub(r.detail))} | {k: scrub(family.age(getattr(r, k))) for k in family.AGES}) for r in ex.family_history]
+    scores = [clean({**_at(r), "instrument": scrub(r.instrument), "subscale": scrub(r.subscale), "answered_at": day(r.answered_at, "questionnaires", n, "answered_at"),
+                     "severity": scrub(r.severity)} | _score(r, scrub)) for n, r in enumerate(ex.questionnaires)]
+    grown = [clean({**_at(r), "collected_at": day(r.collected_at, "cultures", n, "collected_at")}
+                   | {k: scrub(getattr(r, k)) for k in ("test", "specimen", "organism", "isolate", "result", "growth")}) for n, r in enumerate(ex.cultures)]
+    tested = [clean({**_at(r), "collected_at": day(r.collected_at, "susceptibilities", n, "collected_at"), "unit_raw": scrub(r.unit)} | cultures.value_fields(r.value, scrub)
+                    | {k: scrub(getattr(r, k)) for k in ("organism", "isolate", "specimen", "antibiotic", "result", "method")}) for n, r in enumerate(ex.susceptibilities)]
     return clean({
         "doc_type": ex.doc_type,
         "doc_date": day(ex.doc_date, "record", None, "doc_date"),
@@ -382,7 +407,16 @@ def to_record(ex: Extraction | TextExtraction, scrub: Scrubber, reads: list[dict
         **({"immunizations": vaccines} if vaccines else {}),
         **({"procedures": procedures} if procedures else {}),
         **({"family_history": relatives} if relatives else {}),
+        **({"questionnaires": scores} if scores else {}),
+        **({"cultures": grown} if grown else {}),
+        **({"susceptibilities": tested} if tested else {}),
     })
+
+
+def _score(r, scrub: Scrubber) -> dict:
+    """A score's columns; one in words is free text, scrubbed."""
+    cols = questionnaires.score_fields(r.score, r.max_score)
+    return cols if cols["score_num"] is not None else cols | {"score_raw": scrub(cols["score_raw"])}
 
 
 def blank_identity_rows(record: dict, scrub: Scrubber) -> list[Check]:
@@ -483,6 +517,9 @@ def extract_document(
     found += [c for t, items in events.items() for c in check_events(t, items, read.words)]
     relatives = [r.model_dump() for r in ex.family_history]
     found += check_family(relatives, read.words) + check_own_conditions([r.model_dump() for r in ex.conditions], read.words)
+    others = {t: [r.model_dump() for r in getattr(ex, t)] for t in _READINGS}
+    found += questionnaires.check(others["questionnaires"], read.words)
+    found += cultures.check(others["cultures"], others["susceptibilities"], read.words, rows)
     poor = poor_pages(read, found)
     extra: dict = {"poor_pages": poor}
     if read.scans:
@@ -498,6 +535,8 @@ def extract_document(
         for t, items in events.items():
             found += compare_event_passes(t, items, [r.model_dump() for r in getattr(second, t)], poor)
         found += compare_family_passes(relatives, [r.model_dump() for r in second.family_history], poor)
+        for t, items in others.items():
+            found += compare_other_passes(t, items, [r.model_dump() for r in getattr(second, t)], poor)
     reads: list[dict] = []
     rec = to_record(ex, scrub, reads)
     extra["date_reads"] = reads
@@ -517,6 +556,9 @@ def extract_document(
     rep.measured_rows += len(measured)
     rep.event_rows += sum(map(len, events.values()))
     rep.family_rows += len(relatives)
+    rep.questionnaire_rows += len(others["questionnaires"])
+    rep.culture_rows += len(others["cultures"])
+    rep.susceptibility_rows += len(others["susceptibilities"])
     rep.poor_pages += len(poor)
     for c in found:
         rep.checks[c.kind] = rep.checks.get(c.kind, 0) + 1
@@ -650,6 +692,9 @@ def extract_text_document(
     rep.measured_rows += len(rows["measurements"])
     rep.event_rows += sum(len(rows[t]) for t in EVENTS)
     rep.family_rows += len(rows["family_history"])
+    rep.questionnaire_rows += len(rows["questionnaires"])
+    rep.culture_rows += len(rows["cultures"])
+    rep.susceptibility_rows += len(rows["susceptibilities"])
     rep.uncited_lines += len(uncited)
     if encoding == "cp1252":  # shown on the review screen: the characters may not be what was written
         rep.checks["decoded_as_windows_1252"] = rep.checks.get("decoded_as_windows_1252", 0) + 1

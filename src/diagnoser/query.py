@@ -14,7 +14,8 @@
   (`SET_RANGE_DECISION`): a decision's day still shows, but not whether it was a period, a fasting mark, a
   withdrawal or a kept test (`COPIED_AS`, `ROWS_LEFT_OUT`).
 - **Pregnancy scans:** the measurements of a document that holds a fetal or obstetric one aren't copied, printed by
-  `doc` or counted: their date would date a pregnancy (`measurements.withheld`, `ROWS_LEFT_OUT`).
+  `doc` or counted: their date would date a pregnancy (`measurements.withheld`, `ROWS_LEFT_OUT`). The same goes for
+  a questionnaire asked around a birth and a culture of a pregnancy's sample (`measurements.withheld_tables`).
 - **Readings typed on the page:** agents read them in `home_readings`, each `typed_by` the owner, with a device's own
   ID masked too (`home_readings.agent_device`). Their events still aren't copied, neither the kind nor the time
   (`home_readings.KINDS`, `ROWS_LEFT_OUT`): they would say a reading was removed. The events left are numbered afresh,
@@ -50,7 +51,7 @@ import re
 import sqlite3
 from pathlib import Path
 
-from diagnoser import genome_reports, home_readings, set_ranges
+from diagnoser import genome_reports, home_readings, measurements, set_ranges
 from diagnoser.errors import UserError
 from diagnoser.layout import DOC_ID
 from diagnoser.scrub import MASK, Scrubber
@@ -92,6 +93,13 @@ READABLE: dict[str, tuple[str, ...]] = {
     ),
     # Relatives' illnesses, by relation only (family.py).
     "family_history": ("id", "doc_id", "page", "line", "line_end", "relation", "condition", "status", "onset_age", "death_age", "detail"),
+    # Printed scores only: the answer to a single question is never stored (questionnaires.py). No `withheld`, as above.
+    "questionnaires": ("id", "doc_id", "page", "line", "line_end", "instrument", "subscale", "answered_at", "score_raw", "score_num", "score_max", "severity"),
+    "cultures": ("id", "doc_id", "page", "line", "line_end", "test", "specimen", "collected_at", "organism", "isolate", "result", "growth"),
+    "susceptibilities": (
+        "id", "doc_id", "page", "line", "line_end", "organism", "isolate", "specimen", "collected_at", "antibiotic", "comparator", "value_raw",
+        "value_num", "unit_raw", "result", "method",
+    ),
     # The home readings typed on Trends, less the removed ones (owner, 23 Dec 2026). `device` goes through `agent_device`.
     "home_readings": ("id", "profile_id", "name", "measured_at", "value_raw", "value_num", "unit_raw", "site", "position", "device", "typed_by"),
     "notes": ("doc_id", "page", "line", "line_end", "section", "text"),
@@ -166,7 +174,7 @@ CLEANED_BY = {("home_readings", "device"): home_readings.agent_device}
 # A home reading typed on the page is read in `home_readings`; its events would say when it was saved, or that one was
 # removed. The owner's pages read the cache itself, so the copy, not `rebuild`, closes the gap those events leave (`COPIED_AS`).
 ROWS_LEFT_OUT = {
-    "set_ranges": "pregnancy IS NOT NULL OR menopause IS NOT NULL", "measurements": "withheld = 1",
+    "set_ranges": "pregnancy IS NOT NULL OR menopause IS NOT NULL", **dict.fromkeys(measurements.WITHHELD_TABLES, "withheld = 1"),
     "events": f"""COALESCE(kind, '') IN ({", ".join(f"'{k}'" for k in home_readings.KINDS)})""",
 }
 # The SQL functions a query may call: an allowlist, because the scrubber sees only the final text. A function
@@ -200,7 +208,7 @@ def _concatenates(sql: str) -> bool:
 
 # The record tables `doc` prints, and the column naming the document in each.
 DOC_TABLES = ("lab_results", "conditions", "allergies", "imaging_studies", "measurements", "notes", "follow_ups", "record_med_mentions",
-              "immunizations", "procedures", "family_history")
+              "immunizations", "procedures", "family_history", "questionnaires", "cultures", "susceptibilities")
 # The order `doc` prints each table's rows in; `notes` has no id column, so it goes by page and section.
 _ORDER = {t: "id" for t in DOC_TABLES} | {"notes": "page, section"}
 
@@ -367,8 +375,8 @@ def document(db: Path, doc_id: str, scrub: Scrubber) -> dict:
         # Asked before the guard, which reads the marking column as NULL and refuses PRAGMA. A cache from before a table or
         # a column has neither, and is read without it.
         held = {t: {r[1] for r in conn.execute(f"PRAGMA table_info({t})")} for t in DOC_TABLES}
-        measured = bool(held["measurements"]) and conn.execute(
-            "SELECT 1 FROM measurements WHERE doc_id = ? AND withheld = 1 LIMIT 1", (doc_id,)).fetchone() is None
+        kept = {t for t in measurements.WITHHELD_TABLES if held[t] and conn.execute(
+            f"SELECT 1 FROM {t} WHERE doc_id = ? AND withheld = 1 LIMIT 1", (doc_id,)).fetchone()}
         _guard(conn)
         cols = ", ".join(f"d.{c}" for c in READABLE["documents"] if c != "profile_id")
         row = conn.execute(f"SELECT {cols}, p.token AS profile FROM documents d LEFT JOIN profiles p USING (profile_id) WHERE d.doc_id = ?",
@@ -377,7 +385,7 @@ def document(db: Path, doc_id: str, scrub: Scrubber) -> dict:
             raise UserError(f"no document {doc_id} in the cache")
         out = {k: _value(row[k], scrub) for k in row.keys() if row[k] is not None}
         for table in DOC_TABLES:
-            if not held[table] or (table == "measurements" and not measured):
+            if not held[table] or table in kept:
                 continue
             tcols = [c for c in READABLE[table] if c not in ("doc_id", "profile_id") and c in held[table]]
             rows = conn.execute(f"SELECT {', '.join(tcols)} FROM {table} WHERE doc_id = ? ORDER BY {_ORDER[table]}", (doc_id,)).fetchall()

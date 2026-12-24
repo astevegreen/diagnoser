@@ -4,7 +4,7 @@ A verified document is `verified/<profile>/<doc_id>.json`: the document's own
 fields at the top level, and one list per record table (`lab_results`,
 `conditions`, `allergies`, `imaging_studies`, `notes`, `follow_ups`,
 `med_mentions`, `measurements`, `immunizations`, `procedures`,
-`family_history`). Each
+`family_history`, `questionnaires`, `cultures`, `susceptibilities`). Each
 item holds that table's columns, less the ones the loader fills in itself
 (`id`, `doc_id`, `profile_id`; for `med_mentions`, which loads into
 `record_med_mentions`, also the document's `doc_date`). An unknown key is an error, so a typo in an
@@ -12,14 +12,16 @@ extractor or an importer can't drop a field silently. Errors name only the
 doc_id, the table and the key, never a value.
 
 Row ids follow the order of documents (by doc_id) and of items within each
-document, so the same files always give the same ids (PLAN §4.4). `measurements`
-rows of a document agents may not see (`measurements.withheld`) are numbered
-after every other document's, so the ids an agent reads have no gap that would
-say one exists; `rebuild` loads them last (`load_withheld`).
+document, so the same files always give the same ids (PLAN §4.4). The rows of a
+document agents may not see (`measurements.withheld`, for the tables in
+`WITHHELD_TABLES`) are numbered after every other document's, so the ids an
+agent reads have no gap that would say one exists; `rebuild` loads them last
+(`load_withheld`).
 """
 
 from __future__ import annotations
 
+import re
 import sqlite3
 
 from diagnoser import family, measurements, versioning
@@ -58,7 +60,15 @@ RECORD_COLUMNS: dict[str, tuple[str, ...]] = {
         "specimen", "diagnosis", "grade", "margin",
     ),
     "family_history": ("page", "line", "line_end", "relation", "condition", "status", "onset_age", "death_age", "detail"),
+    "questionnaires": ("page", "line", "line_end", "instrument", "subscale", "answered_at", "score_raw", "score_num", "score_max", "severity"),
+    "cultures": ("page", "line", "line_end", "test", "specimen", "collected_at", "organism", "isolate", "result", "growth"),
+    "susceptibilities": (
+        "page", "line", "line_end", "organism", "isolate", "specimen", "collected_at", "antibiotic", "comparator", "value_raw", "value_num",
+        "unit_raw", "result", "method",
+    ),
 }
+# Tables with a `withheld` column: their rows can be a pregnancy's, which no agent sees (`measurements.withheld`).
+WITHHELD_TABLES = measurements.WITHHELD_TABLES
 # A JSON list whose table has another name; its table is created with the regimen tables (regimen.py).
 TABLE_NAMES = {"med_mentions": "record_med_mentions"}
 # Tables keyed to a profile as well as a document (a condition or an allergy outlives the document).
@@ -241,6 +251,61 @@ CREATE TABLE family_history (
     death_age TEXT,
     detail TEXT
 );
+-- A printed score of a questionnaire (questionnaires.py). The answer to a single question is never stored. `score_max`
+-- and `severity` only as printed: neither is worked out.
+CREATE TABLE questionnaires (
+    id INTEGER PRIMARY KEY,
+    doc_id TEXT NOT NULL REFERENCES documents(doc_id),
+    withheld INTEGER NOT NULL CHECK (withheld IN (0, 1)),
+    page INTEGER,
+    line INTEGER CHECK (line >= 1),
+    line_end INTEGER CHECK (line_end IS NULL OR (line IS NOT NULL AND line_end >= line)),
+    instrument TEXT NOT NULL,
+    subscale TEXT,
+    answered_at TEXT,
+    score_raw TEXT NOT NULL,
+    score_num REAL,
+    score_max TEXT,
+    severity TEXT
+);
+-- What a culture grew, a row per organism, or its words when it names none (cultures.py).
+CREATE TABLE cultures (
+    id INTEGER PRIMARY KEY,
+    doc_id TEXT NOT NULL REFERENCES documents(doc_id),
+    withheld INTEGER NOT NULL CHECK (withheld IN (0, 1)),
+    page INTEGER,
+    line INTEGER CHECK (line >= 1),
+    line_end INTEGER CHECK (line_end IS NULL OR (line IS NOT NULL AND line_end >= line)),
+    test TEXT,
+    specimen TEXT,
+    collected_at TEXT,
+    organism TEXT,
+    isolate TEXT,
+    result TEXT,
+    growth TEXT,
+    CHECK (organism IS NOT NULL OR result IS NOT NULL)
+);
+-- One antibiotic against one organism, which the row names itself: no row depends on another's place or id.
+CREATE TABLE susceptibilities (
+    id INTEGER PRIMARY KEY,
+    doc_id TEXT NOT NULL REFERENCES documents(doc_id),
+    withheld INTEGER NOT NULL CHECK (withheld IN (0, 1)),
+    page INTEGER,
+    line INTEGER CHECK (line >= 1),
+    line_end INTEGER CHECK (line_end IS NULL OR (line IS NOT NULL AND line_end >= line)),
+    organism TEXT NOT NULL,
+    isolate TEXT,
+    specimen TEXT,
+    collected_at TEXT,
+    antibiotic TEXT NOT NULL,
+    comparator TEXT,
+    value_raw TEXT,
+    value_num REAL,
+    unit_raw TEXT,
+    result TEXT,
+    method TEXT,
+    CHECK (value_raw IS NOT NULL OR result IS NOT NULL)
+);
 """
 
 _DEFAULTS = {"follow_ups": {"status": "open"}, "measurements": {"kind": "other"}}
@@ -257,7 +322,7 @@ _ENUMS = {
 _REQUIRED = {
     "lab_results": "analyte_raw", "conditions": "label", "allergies": "substance", "notes": "text", "follow_ups": "text",
     "med_mentions": "name_raw", "measurements": "name", "immunizations": "vaccine", "procedures": "name",
-    "family_history": "condition",
+    "family_history": "condition", "questionnaires": "instrument", "susceptibilities": "antibiotic",
 }
 
 
@@ -311,6 +376,7 @@ def check_document(doc_id: str, v: dict, known: dict | None = None) -> None:
                     raise UserError(f"verified document {doc_id}: {table} item {n} has a `{day}` but its status isn't `{happened}`")
             if table == "family_history":
                 _check_relative(doc_id, n, item)
+            _check_said(doc_id, table, n, item)
             _check_place(doc_id, kind, lines, f"{table} item {n}", item)
 
 
@@ -328,6 +394,21 @@ def _check_relative(doc_id: str, n: int, item: dict) -> None:
     for key in ("condition", "detail"):
         if item.get(key) and family.undated(str(item[key])) != item[key]:
             raise UserError(f"{at} `{key}` holds a date or a year")
+
+
+def _check_said(doc_id: str, table: str, n: int, item: dict) -> None:
+    """A questionnaire row holds a score, a culture an organism or a result, a susceptibility its organism and what was found."""
+    at = f"verified document {doc_id}: {table} item {n}"
+    if table == "questionnaires":
+        if item.get("score_raw") in (None, ""):
+            raise UserError(f"{at} has no `score_raw`")
+        if item.get("score_max") not in (None, "") and not re.fullmatch(r"\d+(?:[.,]\d+)?", str(item["score_max"])):
+            raise UserError(f"{at} `score_max` isn't a number as printed")
+    if table == "susceptibilities" and item.get("organism") in (None, ""):
+        raise UserError(f"{at} has no `organism`")
+    either = {"cultures": ("organism", "result"), "susceptibilities": ("value_raw", "result")}.get(table)
+    if either and all(item.get(k) in (None, "") for k in either):
+        raise UserError(f"{at} has no `{either[0]}` and no `{either[1]}`")
 
 
 def _count(value, least: int) -> bool:
@@ -353,17 +434,17 @@ def _check_place(doc_id: str, kind, lines, at: str, item: dict) -> None:
         raise UserError(f"verified document {doc_id}: {at} cites a line past the document's {lines}")
 
 
-def load_records(conn: sqlite3.Connection, doc_id: str, profile_id: int | None, v: dict, withheld: bool = False) -> dict[str, int]:
+def load_records(conn: sqlite3.Connection, doc_id: str, profile_id: int | None, v: dict, withheld: frozenset[str] = frozenset()) -> dict[str, int]:
     """Insert one checked verified document's records. Returns the row count per table.
 
-    Measurements `withheld` from agents are counted but left for `load_withheld`, so their ids come last."""
+    The rows of the tables `withheld` from agents are counted but left for `load_withheld`, so their ids come last."""
     counts = {}
     for table, cols in RECORD_COLUMNS.items():
         items = v.get(table, [])
-        if table == "measurements":
+        if table in WITHHELD_TABLES:
             counts[table] = len(items)
-            if not withheld:
-                _insert_measurements(conn, doc_id, items, 0)
+            if table not in withheld:
+                _insert_marked(conn, table, doc_id, items, 0)
             continue
         lead = ("doc_id", "profile_id") if table in PROFILE_TABLES else ("doc_id",)
         lead_values = [doc_id, profile_id][: len(lead)]
@@ -379,16 +460,18 @@ def load_records(conn: sqlite3.Connection, doc_id: str, profile_id: int | None, 
     return counts
 
 
-def load_withheld(conn: sqlite3.Connection, doc_id: str, v: dict) -> None:
-    """Insert a document's measurements that agents may not see; `rebuild` calls it after every `load_records`."""
-    _insert_measurements(conn, doc_id, v.get("measurements", []), 1)
+def load_withheld(conn: sqlite3.Connection, doc_id: str, v: dict, tables: frozenset[str]) -> None:
+    """Insert a document's rows that agents may not see; `rebuild` calls it after every `load_records`."""
+    for table in WITHHELD_TABLES:
+        if table in tables:
+            _insert_marked(conn, table, doc_id, v.get(table, []), 1)
 
 
-def _insert_measurements(conn: sqlite3.Connection, doc_id: str, items: list[dict], withheld: int) -> None:
-    cols = RECORD_COLUMNS["measurements"]
-    sql = f"INSERT INTO measurements (doc_id, withheld, {', '.join(cols)}) VALUES (?, ?, {', '.join('?' * len(cols))})"
+def _insert_marked(conn: sqlite3.Connection, table: str, doc_id: str, items: list[dict], withheld: int) -> None:
+    cols = RECORD_COLUMNS[table]
+    sql = f"INSERT INTO {table} (doc_id, withheld, {', '.join(cols)}) VALUES (?, ?, {', '.join('?' * len(cols))})"
     for item in items:
-        item = _DEFAULTS["measurements"] | {k: x for k, x in item.items() if x is not None}
+        item = _DEFAULTS.get(table, {}) | {k: x for k, x in item.items() if x not in (None, "")}
         conn.execute(sql, [doc_id, withheld, *(_cell(item.get(c)) for c in cols)])
 
 

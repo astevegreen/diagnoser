@@ -4,6 +4,16 @@ All notable changes to Diagnoser are listed here, in the style of [Keep a Change
 
 ## [Unreleased]
 
+- **Questionnaire scores** (such as PHQ-9, GAD-7, AUDIT-C or a disability index) have their own records, with a **Questionnaires** section on Trends: one chart for each questionnaire, part and highest possible score.
+  - The score is kept as printed. Nothing is added up, and the maximum and the severity are kept only when the document prints them. Review flags a score, a maximum or a severity the page doesn't show, and a severity that only the key gives.
+  - Answers to single questions aren't kept, whichever question it is, so no agent sees one from these records. A document saved as plain text still holds whatever its text says.
+- **Cultures and antibiotic results** have their own records, with a **Cultures** section on Trends: the sample, what grew and how much, or the report's own "no growth", and each antibiotic with its value and its S, I or R as printed.
+  - Each antibiotic row names its own organism, so two organisms on one report can't swap results. Review compares each one with the heading it is printed under and flags any it can't place.
+  - A test for one named germ, such as a PCR or an antigen test, stays a lab result.
+- **For both:** Review lets you correct, drop or add rows, Search finds them, Trends counts them per document, and a later one can be suggested as the answer to a follow-up that names it. AI agents read them, except a questionnaire asked around a birth and a culture of a pregnancy's sample. A differential can cite a score as a symptom and a culture as a lab.
+  - FHIR imports read total scores and cultures, for new imports only. An answer to one question is skipped and counted, and so is an antibiotic the file doesn't tie to one organism.
+  - **What both cost:** nothing for documents already verified or waiting on Review; they are never sent again on their own. Reading one again is optional and is charged once more. For a document verified before this, press Correct and add the rows by hand, which is free.
+  - Update every machine before verifying a document with either, then run Update database: an older version doesn't know them.
 - **Family history** has its own records: which relative, which illness, whether they have it or the document says they don't, the age it began and, when it was the cause, the age at death.
   - A relative is stored by relation only ("mother", "maternal aunt"), never by name, birth date or year. A date or a year in the illness or the detail is masked, and Review refuses one you type.
   - A relative's illness is no longer mixed up with your own: the prompt says so, and Review flags a condition of yours that the page prints only beside a relative.
