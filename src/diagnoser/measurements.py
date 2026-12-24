@@ -128,7 +128,7 @@ _AFTER_BIRTH = re.compile(
     rf"since\s+(?:{_WHOSE}+(?:birth|labou?r|baby|child)|{_WHOSE}*delivery)|"
     rf"deliver(?:ed|ing|y\s+of)\s+{_WHOSE}*(?:healthy\s+)?(?:baby|child|infant|son|daughter|boy|girl|twins?)|"
     rf"perineal\s+(?:tears?|lacerations?|trauma)|(?:first|second|third|fourth|1st|2nd|3rd|4th)[\s-]+degree\s+(?:perineal\s+)?(?:tears?|lacerations?)|"
-    rf"breast[\s-]?feeding|lactating|episiotom\w*|lochia\w*)\b", re.IGNORECASE)
+    rf"breast[\s-]?feeding|lactating|(?:her|your|my)\s+newborn|newborn\s+(?:baby|child|son|daughter|twins?)|nursing\s+(?:her|your|my|a|the)\s+(?:baby|child|infant|newborn|son|daughter|twins?)|episiotom\w*|lochia\w*)\b", re.IGNORECASE)
 
 
 def _obstetric(row: dict) -> bool:

@@ -285,7 +285,7 @@ def _allergies(fx):
     ({}, False), ({"notes": [{"text": "Stress leakage, 6 months postpartum."}]}, True), ({"notes": [{"text": "Symptoms began after vaginal delivery."}]}, True),
     ({"notes": [{"text": "Leaks since her last birth."}]}, True), ({"conditions": [{"label": "Postnatal pelvic floor weakness"}]}, True),
     *(({"notes": [{"text": t}]}, True) for t in ("6 weeks after cesarean section", "after C-section in May", "Had a caesarean in May.", "8 weeks after giving birth",
-                                                 "third-degree tear at delivery in May 2023", "delivered a baby 3 months ago", "Currently breastfeeding.", "8 weeks post delivery", "after having a baby in May", "since having her baby",
+                                                 "third-degree tear at delivery in May 2023", "delivered a baby 3 months ago", "Currently breastfeeding.", "nursing her newborn", "tired since her newborn son arrived", "nursing the baby", "8 weeks post delivery", "after having a baby in May", "since having her baby",
                                                  "since her son was born", "2 vaginal births", "Emergency c/section in May", "s/p SVD x2 in May 2023", "OASIS repair in May", "since the birth of her son")),
     ({"notes": [{"text": "Seen at 20 weeks gestation."}]}, True), ({"notes": [{"text": "Eczema since birth. Drug delivery device tested."}]}, False),
 ])
