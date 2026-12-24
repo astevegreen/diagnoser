@@ -80,11 +80,11 @@ from functools import partial
 from pathlib import Path
 
 from diagnoser.config import EXTRACT_PAGE_CEILING
-from diagnoser.checks import (EVENTS, Check, check_events, check_family, check_flags, check_homes, check_lab_rows, check_measurement_flags, check_measurements, check_own_conditions, check_doubts,
-                              check_skin_allergies, comparator, is_number, measured_fields, parse_range, printed_lines, signed_number, to_number, unread_result_rows)
+from diagnoser.checks import (EVENTS, Check, check_dates, check_events, check_family, check_flags, check_homes, check_lab_rows, check_measurement_flags, check_measurements, check_own_conditions, check_doubts,
+                              check_skin_allergies, check_wrong_person, comparator, is_number, measured_fields, parse_range, printed_lines, signed_number, to_number, unread_result_rows)
 from diagnoser import cultures, doclines, family, ideas, questionnaires, sending, textdoc
 from diagnoser.contract import PROMPT_VERSION, TEXT_PROMPT_VERSION, Extraction, TextExtraction
-from diagnoser.dates import date_precision, detect_doc_date, read_event_date, read_printed_date
+from diagnoser.dates import date_precision, detect_doc_date, is_iso_day, read_event_date, read_printed_date
 from diagnoser.errors import UserError
 from diagnoser.inventory import PERSONAL, Inventory, is_read, profile_of, read_original, root_owners, sha256_file
 from diagnoser import ocr
@@ -93,7 +93,7 @@ from diagnoser.measurements import split_pressure
 from diagnoser.ocr import Word
 from diagnoser.pages import BLANK, DIGITAL, IMAGE, SCAN, SCAN_TEXT, TABULAR, TEXT, TOO_LARGE
 from diagnoser.paths import atomic_write_text, nfc, rel_key
-from diagnoser.scrub import Scrubber
+from diagnoser.scrub import Scrubber, load_identities
 from diagnoser.sending import each_page
 from diagnoser import transcribe
 from diagnoser.transcribe import PageInput, Transcriber, TranscribeRequest, rejected_slots, transcribe_cached
@@ -562,11 +562,20 @@ def extract_document(
     others = {t: [r.model_dump() for r in getattr(ex, t)] for t in _READINGS}
     found += questionnaires.check(others["questionnaires"], read.words)
     found += cultures.check(others["cultures"], others["susceptibilities"], read.words, rows)
+    date_checks, candidates = check_dates(rows, measured, read.words, skip_dates=_birth_dates(root))
+    found += date_checks
     poor = poor_pages(read, found)
     unread = unread_result_rows(rows, measured, read.words, others)
-    extra: dict = {"poor_pages": poor, "speaker_marks": ideas.shows_speakers([" ".join(line) for line in printed_lines(read.words)])}
+    all_lines = [" ".join(line) for line in printed_lines(read.words)]
+    extra: dict = {"poor_pages": poor, "speaker_marks": ideas.shows_speakers(all_lines)}
     if unread:
         extra["unread_rows"] = unread
+    if len(candidates) >= 2:
+        extra["candidate_dates"] = candidates
+    wrong = _wrong_person(root, profile, "\n".join(all_lines))
+    if wrong:
+        extra["wrong_person"] = wrong
+        rep.checks["wrong_person"] = rep.checks.get("wrong_person", 0) + 1
     if read.scans:
         extra["ocr_engine"] = f"{getattr(engine, 'name', 'ocr')} {engine.version()}"
     if poor:
@@ -626,6 +635,22 @@ def _birth_year(root: Path, profile: str) -> int | None:
         return None
 
 
+def _birth_dates(root: Path) -> set[str]:
+    try:
+        data = tomllib.loads((root / "private" / "profiles.toml").read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError):
+        return set()
+    return {
+        str(info["birth_date"]).strip()
+        for info in (data.get("profiles") or {}).values()
+        if isinstance(info, dict) and is_iso_day(str(info.get("birth_date") or "").strip())
+    }
+
+
+def _wrong_person(root: Path, profile: str, text: str) -> list[str]:
+    return check_wrong_person(text, profile, load_identities(root / "private" / "identities.json"))
+
+
 def extract_tabular_document(path: Path, entry, profile: str, root: Path, scrub: Scrubber, rep: ExtractReport) -> None:
     """A CSV or TSV lab export matched to a `labs` mapping of its own profile (route A, never sent to Gemini)."""
     from diagnoser import sources
@@ -676,12 +701,14 @@ def extract_pages_as_note(
     """A PDF or an image of the owner's kept on this computer as one scrubbed note a page, without calling Gemini: a
     digital page's own text, a scan as the local engine reads it."""
     notes, scans = [], 0
+    raw_texts: list[str] = []
     with contextlib.closing(each_page(path, entry.page_kinds, entry.picture_format)) as each:
         for n, kind, page in each:
             if kind == DIGITAL:
                 lines = page.get_text().split("\n")
             else:
                 lines, scans = [" ".join(words) for words in printed_lines({n: scan_words(page, engine)})], scans + 1
+            raw_texts.extend(lines)
             if text := scrub("\n".join(personal.lines([line.rstrip() for line in lines]))).strip():
                 notes.append({"page": n, "section": "full_text", "text": text})
     if not notes:
@@ -690,11 +717,16 @@ def extract_pages_as_note(
     detected = detect_doc_date(None if entry.kind == IMAGE else entry.path, notes[0]["text"].split("\n")[:15], scrub=scrub)
     if detected:
         record["doc_date"] = detected
+    extra: dict = {"ocr_engine": f"{getattr(engine, 'name', 'ocr')} {engine.version()}"} if scans else {}
+    wrong = _wrong_person(root, profile, "\n".join(raw_texts))
+    if wrong:
+        extra["wrong_person"] = wrong
+        rep.checks["wrong_person"] = rep.checks.get("wrong_person", 0) + 1
     found = stage(
         root / "staging" / profile / f"{entry.doc_id}.json", doc_id=entry.doc_id, profile=profile, sha256=entry.sha256,
         source_kind=entry.source_kind or DIGITAL, pages=entry.pages or len(entry.page_kinds), record=record, checks=[],
         scrub=scrub, version=PAGE_NOTE_VERSION,
-        extra={"ocr_engine": f"{getattr(engine, 'name', 'ocr')} {engine.version()}"} if scans else None,
+        extra=extra or None,
     )
     rep.staged += 1
     for c in found:
@@ -706,6 +738,7 @@ def extract_text_as_note(
 ) -> None:
     """A route B document stored locally as one scrubbed note, without calling Gemini."""
     lines, encoding = textdoc.read_lines(path, entry.format)
+    wrong = _wrong_person(root, profile, "\n".join(lines))
     converter = textdoc.converter_version(entry.format)
     if entry.format in doclines.VERSIONS or entry.author in PERSONAL:  # a converter's mark inside a listed name hides it from the scrubber
         lines = textdoc.Masker.from_identities(root / "private" / "identities.json", entry.author in PERSONAL).lines(lines)
@@ -719,6 +752,9 @@ def extract_text_as_note(
         record["doc_date"] = detected
     staging_path = root / "staging" / profile / f"{entry.doc_id}.json"
     extra = {"converter": converter, "encoding": encoding, "uncited_lines": []}
+    if wrong:
+        extra["wrong_person"] = wrong
+        rep.checks["wrong_person"] = rep.checks.get("wrong_person", 0) + 1
     found = stage(
         staging_path, doc_id=entry.doc_id, profile=profile, sha256=entry.sha256, source_kind=TEXT, pages=None,
         record=record, checks=[], scrub=scrub, extra=extra, lines=len(lines),
@@ -760,6 +796,7 @@ def extract_text_document(
     masks one the owner or an AI wrote, of which only what the owner approved is sent."""
     cleared = sending.require(entry, path, personal)
     lines, encoding = textdoc.read_lines(path, entry.format)
+    wrong = _wrong_person(root, profile, "\n".join(lines))
     masked = list(cleared.lines) if cleared else masker.lines(lines)
     staging_path = root / "staging" / profile / f"{entry.doc_id}.json"
     request = replace(_text_request(entry, masked, cleared), before=partial(sending.recheck, root, entry, path, masked))
@@ -767,6 +804,9 @@ def extract_text_document(
     rows = {t: [r.model_dump() for r in getattr(ex, t)] for t in textdoc.TABLES}
     found, uncited = textdoc.check_text(rows, masked)
     extra = {"converter": request.converter, "encoding": encoding, "uncited_lines": uncited, "speaker_marks": ideas.shows_speakers(masked)}
+    if wrong:
+        extra["wrong_person"] = wrong
+        rep.checks["wrong_person"] = rep.checks.get("wrong_person", 0) + 1
     reads = []
     rec = to_record(ex, scrub, reads) | _authored(entry)
     extra["date_reads"] = reads

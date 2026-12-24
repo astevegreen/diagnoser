@@ -1198,3 +1198,127 @@ def test_extract_stages_unread_row_counts_without_values_for_pdf_and_scan(efx):
     assert scan_rep.unread_rows == 1
 
 
+# ---- dates and wrong-person checks ------------------------------------------------------
+
+
+def test_check_dates_flags_unprinted_date_and_swapped_column():
+    from diagnoser.checks import check_dates, page_dates
+    from diagnoser.ocr import Word
+
+    # Multi-date cumulative table with aligned column x positions.
+    words = {
+        1: [
+            Word("DOB:", 1.0, (0, 0, 25, 10)),
+            Word("1985-06-15", 1.0, (30, 0, 90, 10)),
+            Word("Test", 1.0, (0, 20, 40, 30)),
+            Word("03/14/2025", 1.0, (120, 20, 180, 30)),
+            Word("01/10/2025", 1.0, (220, 20, 280, 30)),
+            Word("Glucose", 1.0, (0, 40, 50, 50)),
+            Word("91", 1.0, (140, 40, 160, 50)),
+            Word("104", 1.0, (240, 40, 260, 50)),
+            Word("Sodium", 1.0, (0, 60, 50, 70)),
+            Word("140", 1.0, (140, 60, 160, 70)),
+            Word("140", 1.0, (240, 60, 260, 70)),
+        ],
+        2: [
+            Word("Potassium", 1.0, (0, 20, 60, 30)),
+            Word("4.2", 1.0, (140, 20, 160, 30)),
+        ],
+    }
+    p1_dates = page_dates(words[1], skip_dates={"1990-01-02"})
+    assert [d.iso for d in p1_dates] == ["2025-03-14", "2025-01-10"]  # DOB skipped
+
+    # Aligned rows + page 2 inheriting page 1's printed date -> clean.
+    clean = [
+        {"page": 1, "analyte": "Glucose", "value": "91", "collected_at": "2025-03-14"},
+        {"page": 1, "analyte": "Glucose", "value": "104", "collected_at": "2025-01-10"},
+        {"page": 1, "analyte": "Sodium", "value": "140", "collected_at": "2025-03-14"},
+        {"page": 2, "analyte": "Potassium", "value": "4.2", "collected_at": "2025-03-14"},
+    ]
+    checks, cands = check_dates(clean, [], words, skip_dates={"1990-01-02"})
+    assert checks == []
+    assert cands == ["2025-01-10", "2025-03-14"]
+
+    # Swapped column date on Glucose + unprinted date on Potassium.
+    bad = [
+        {"page": 1, "analyte": "Glucose", "value": "91", "collected_at": "2025-01-10"},
+        {"page": 2, "analyte": "Potassium", "value": "4.2", "collected_at": "2025-03-19"},
+    ]
+    bad_checks, _ = check_dates(bad, [], words)
+    assert [(c.index, c.kind) for c in bad_checks] == [
+        (0, "date_from_other_column"),
+        (1, "collection_date_not_printed"),
+    ]
+
+
+def test_page_dates_skips_skip_dates_and_marks_collected():
+    from diagnoser.checks import page_dates
+    from diagnoser.ocr import Word
+
+    ws = [
+        Word("Collected:", 1.0, (0, 0, 60, 10)),
+        Word("03/14/2025", 1.0, (65, 0, 125, 10)),
+        Word("Printed:", 1.0, (150, 0, 200, 10)),
+        Word("03/16/2025", 1.0, (205, 0, 265, 10)),
+        Word("Born:", 1.0, (0, 20, 30, 30)),
+        Word("04/05/1980", 1.0, (35, 20, 95, 30)),
+        Word("Ref:", 1.0, (0, 40, 25, 50)),
+        Word("20250314", 1.0, (30, 40, 90, 50)),
+    ]
+    found = page_dates(ws, skip_dates={"1980-04-05"})
+    assert [(d.iso, d.labelled_collected) for d in found] == [("2025-03-14", True), ("2025-03-16", False)]
+
+
+def test_check_wrong_person_matches_other_profile_only():
+    from diagnoser.checks import check_wrong_person
+
+    identities = {
+        "profiles": {
+            "pa": {"names": ["Quillon Testperson"]},
+            "pb": {"names": ["Alex Testperson", "Averlyn"]},
+        }
+    }
+    # Another profile sharing surname, without own name -> flagged.
+    assert check_wrong_person("Patient: Alex Testperson", "pa", identities) == ["pb"]
+    # With optional middle initial -> still flagged.
+    assert check_wrong_person("Patient: Alex M. Testperson", "pa", identities) == ["pb"]
+    # Own name plus spouse as emergency contact -> clean.
+    assert check_wrong_person("Patient: Quillon Testperson\nEmergency: Alex Testperson", "pa", identities) == []
+    # Single word matching part of own name ("Testperson") isn't flagged as another person.
+    assert check_wrong_person("Lab for Testperson", "pa", {"profiles": {"pa": {"names": ["Quillon Testperson"]}, "pb": {"names": ["Testperson"]}}}) == []
+    # Lowercase ordinary word doesn't match single-word name.
+    assert check_wrong_person("patient averlyn mentioned", "pa", identities) == []
+
+
+def test_extract_records_wrong_person_token_only_without_names(efx):
+    from diagnoser.ocr import Word
+
+    doc = _doc_id(efx, "scan")
+
+    class WrongPersonOCR:
+        name = "fakeocr"
+
+        def version(self):
+            return "1.0"
+
+        def read(self, _png):
+            return [
+                Word("Patient:", 1.0, (0, 0, 50, 10)),
+                Word("Averlyn", 1.0, (55, 0, 100, 10)),
+                Word("Samplewood", 1.0, (105, 0, 170, 10)),
+            ]
+
+    rep = extract.run_extract(
+        efx.cfg,
+        _fake(efx, {"scan": _reply([])}),
+        [doc],
+        engine=WrongPersonOCR(),
+    )
+    staged = _staged(efx, "scan")
+    assert staged["wrong_person"] == ["pb"]
+    assert rep.checks["wrong_person"] == 1
+    out = json.dumps(staged["wrong_person"]) + "\n".join(extract.summary(rep))
+    assert "Averlyn" not in out and "Samplewood" not in out
+
+
+

@@ -78,6 +78,7 @@
     {% endif %}
     {% if encoding == "cp1252" %}<p class="banner warn">This file was decoded as Windows-1252 rather than UTF-8; check accented characters and units.</p>{% endif %}
     {% if uncited_lines %}<p class="banner warn">Lines holding a number that no row cites: {{ uncited_lines | join(", ") }}.</p>{% endif %}
+    {% if wrong_person %}<p class="banner warn" id="wrong-person">This document prints another profile's name (profile {{ wrong_person | join(", ") }}) and not this profile's ({{ profile }}). Check that it is in the right person's folder before verifying.</p>{% endif %}
     {% if unread_rows %}<p class="banner warn" id="unread-rows">Results-table rows with numbers weren't read on: {% for u in unread_rows %}page {{ u.page }} ({{ u.count }} row(s)){% if not loop.last %}, {% endif %}{% endfor %}. Check the page and add any missing results below.</p>{% endif %}
     <form method="post" action="/review/{{ profile }}/{{ doc_id }}">
       {% if reading %}<input type="hidden" name="reading" value="{{ reading.at }}">{% endif %}
@@ -119,6 +120,15 @@
       </div>
       {% if doc_date_check %}<ul class="checks"><li>{{ doc_date_check }}</li></ul>{% endif %}
       {% if doc_date_read %}<p class="muted">Read as {{ doc.doc_date }} from {{ doc_date_read }}, month first. Change it if the page prints the day first.</p>{% endif %}
+      {% if candidate_dates %}
+      <fieldset class="lab" id="candidate-dates">
+        <legend>This page prints several dates — which is the collection date?</legend>
+        {% for d in candidate_dates %}
+        <label><input type="radio" name="picked_doc_date" value="{{ d }}"{% if doc.doc_date == d %} checked{% endif %}> {{ d }}</label>
+        {% endfor %}
+        <p><button type="submit" name="action" value="apply_date" class="secondary">Use this date for all rows</button></p>
+      </fieldset>
+      {% endif %}
       {% if has_author %}
       <fieldset class="lab">
         <legend>Who wrote this document?{% if source_kind == "text" %} (required){% endif %}</legend>
