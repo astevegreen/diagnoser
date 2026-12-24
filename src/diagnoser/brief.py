@@ -42,8 +42,9 @@ Three steps, each its own function so tests can run them apart:
    the brief cites from it.
 2. **`render_html`** fills the Jinja template (autoescape on). The page has a
    CSP allowing no requests, and print CSS for one Letter page whose content
-   also fits A4. A medication's name and dose, a lab's flag and an issue's
-   history line wrap and are never cut off; the other cells are one line, cut
+   also fits A4. A medication's name and dose, a lab's flag, an allergy that
+   isn't confirmed (so its mark always shows) and an issue's history line wrap
+   and are never cut off; the other cells are one line, cut
    with an ellipsis.
 3. **`html_to_pdf`** prints it with headless Microsoft Edge, in a throwaway
    browser profile, and **`append_pages`** appends the cited original pages

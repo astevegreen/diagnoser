@@ -160,7 +160,7 @@
 
       {% for group in others %}
       <h2>{{ group.heading }}</h2>
-      {% if group.table == "ideas" %}<p class="muted">What somebody suspects or suggested, and nobody has established. These stay on this computer's pages: agents can't read them and no brief prints them.</p>{% endif %}
+      {% if group.table == "ideas" %}<p class="muted">What somebody suspects or suggested, and nobody has established. These stay on this computer's pages: AI tools can't read them and no brief prints them.</p>{% endif %}
       {% for row in group.rows %}
       <fieldset class="lab{% if row.checks %} flagged{% endif %}" id="{{ group.prefix }}-{{ row.i }}">
         <legend>{{ group.heading }}, row {{ row.i + 1 }}{% if row.place %}, {{ row.place }}{% endif %}</legend>

@@ -1141,7 +1141,7 @@ Maybe allergic to walnuts, my mouth itched once.
 _DEMO_JOURNAL_ROWS = {
     "doc_type": "other", "doc_date": "2024-11-02",
     "conditions": [{"line": 4, "label": "Asthma", "onset": "2012"}],
-    "allergies": [{"line": 7, "substance": "walnuts", "reaction": "itchy mouth", "certainty": "suspected"}],
+    "allergies": [{"line": 7, "substance": "walnuts", "reaction": "mouth itched", "certainty": "suspected"}],
     "symptoms": [{"line": 3, "title": "tingling in both feet", "body_site": "feet", "onset": "March 2024", "course": "worse at night", "relief": "a walk",
                   "status": "active"}],
     "ideas": [{"line": 5, "kind": "cause", "label": "glimmer syndrome", "raised_by": "self"},

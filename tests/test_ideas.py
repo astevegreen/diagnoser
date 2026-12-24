@@ -13,6 +13,7 @@ from test_differential_record import submission
 from diagnoser import brief, contract, differential_record, events, evidence, fhir, ideas, measurements, query, records, review, rowdrop, share_check, trends
 from diagnoser.errors import UserError
 from diagnoser.fixtures import OWNER, fhir_bundle
+from diagnoser.pdflib import pymupdf
 from diagnoser.scrub import Scrubber
 from diagnoser.serve.app import ServeState, create_app
 
@@ -214,7 +215,7 @@ def test_the_review_page_shows_the_choices(shelf):
     assert '<select name="cond-0-said"' in html and "Nobody has: move it to Ideas" in html
     for name in ("symp-0-status", "symp-0-ended", "symp-0-onset_partial", "idea-0-raised_by", "idea-0-ruled_out_by", "allergy-0-certainty"):
         assert f'name="{name}"' in html, name
-    assert "Ideas, not facts" in html and "agents can't read them" in html
+    assert "Ideas, not facts" in html and "AI tools can't read them" in html
     letter = _client(shelf.fx).get(f"/review/pa/{shelf.put('letter')}").text
     assert "cond-0-said" not in letter
 
@@ -435,6 +436,19 @@ def test_a_suspected_allergy_prints_marked_and_after_the_stated_ones(shelf):
     rows, html = _allergies(shelf, [{"substance": "Almonds"} | maybe, {"substance": "Walnuts"}])
     assert rows == [("Walnuts", None), ("Almonds", "suspected")]
     assert "Almonds (not confirmed)" in html and "Walnuts (not confirmed)" not in html
+
+
+@pytest.mark.skipif(brief.find_edge() is None, reason="needs Microsoft Edge")
+@pytest.mark.slow
+def test_the_mark_prints_whole_beside_a_long_name_on_one_page_with_edge(shelf):
+    names = [f"Synthetic {i} hydrochloride with an unusually long printed name" for i in range(brief.LIMITS["allergies"])]
+    _allergies(shelf, [{"substance": n, "certainty": "suspected", "reaction": "rash and swelling of the hands"} for n in names])
+    path, n = brief.render(shelf.fx.cfg, shelf.fx.ctx.cache_db, "pa", TODAY)
+    with pymupdf.open(path) as doc:
+        words = [w[4] for w in doc[0].get_text("words") if w[0] < 200]  # the Substance column
+        printed = "".join("".join(words).split())
+    assert n["brief_pages"] == 1 and printed.count("(notconfirmed)") == len(names)
+    assert all("".join(name.split()) in printed for name in names)
 
 
 def test_one_stated_in_one_document_and_suspected_in_another_shows_as_stated(shelf):
