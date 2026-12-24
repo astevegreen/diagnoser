@@ -417,6 +417,7 @@ _POST_ONLY_PREFIXES = (
     ("/settings/", "/"),
     ("/inventory/", "/inventory"),
     ("/profile/", "/"),
+    ("/home/", "/"),
 )
 _SETUP_POST_ONLY = frozenset({
     "/setup/identities",
@@ -902,8 +903,16 @@ def create_app(state: ServeState) -> FastAPI:
             resp.delete_cookie(THEME_COOKIE, path="/", httponly=True, samesite="strict")
         return resp
 
-    @app.get("/")
-    async def index(request: Request, msg: str = "", profile: str = ""):
+    def _render_home(
+        request: Request,
+        msg: str = "",
+        profile: str = "",
+        *,
+        status: int = 200,
+        home_note: dict | None = None,
+        home_note_error: str | None = None,
+        home_note_typed: dict | None = None,
+    ):
         from diagnoser import genome
         from diagnoser.serve import dashboard, loose_ends
 
@@ -923,11 +932,16 @@ def create_app(state: ServeState) -> FastAPI:
             loose = loose_ends.build(state, cfg, active, upkeep.reading(state, cfg, fresh=True), blocked)
         resp = _render(
             "index.html",
+            status,
             message=MESSAGES.get(msg),
+            rebuild_notice=state.pop_rebuild_notice(),
             msg_key=msg,
             genome_samples=samples,
             dash=dash,
             loose=loose,
+            home_note=home_note,
+            home_note_error=home_note_error,
+            home_note_typed=home_note_typed,
             tour_offer=_tour.offer(state, request, active),
             active_profile=active,
             nav=build_nav_context(state, request, cfg, active),
@@ -936,6 +950,48 @@ def create_app(state: ServeState) -> FastAPI:
         if profile and profile in tokens:
             _set_profile_cookie(resp, profile)
         return resp
+
+    @app.get("/")
+    async def index(request: Request, msg: str = "", profile: str = ""):
+        return _render_home(request, msg=msg, profile=profile)
+
+    @app.post("/home/quick-note/{profile}")
+    async def home_quick_note(profile: str, request: Request):
+        from diagnoser import issues, phone_queue
+
+        cfg = _load(state)
+        if cfg is None or not cfg.data_root or profile not in [t for t, _ in _profiles(cfg.data_root)]:
+            return RedirectResponse("/", status_code=303)
+        form = {k: v for k, v in (await request.form()).items() if isinstance(v, str)}
+        action = form.get("action")
+        if action == "draft":
+            text = " ".join((form.get("note") or "").split())
+            if not text:
+                return _render_home(request, profile=profile, status=422, home_note_error="Type a quick note first")
+            draft_model = phone_queue.draft_quick_note(cfg.data_root, profile, text)
+            return _render_home(request, profile=profile, status=200, home_note=draft_model)
+        if action == "confirm":
+            try:
+                book = issues.load(cfg.data_root, profile)
+                issue_id = str(form.get("issue_id") or "")
+                if (profile, issue_id) not in book.issues:
+                    raise UserError("pick the issue this note is about")
+                checkin = issues.checkin_event(cfg.data_root, issue_id, form, None)
+                issues._write(cfg.data_root, book, profile, cfg.machine_id, [], checkin)
+            except (UserError, OSError) as exc:
+                reason = str(exc) if isinstance(exc, UserError) else "a file couldn't be written; try again"
+                draft_model = phone_queue.draft_quick_note(cfg.data_root, profile, form.get("notes") or "")
+                return _render_home(
+                    request,
+                    profile=profile,
+                    status=422,
+                    home_note=draft_model,
+                    home_note_error=reason,
+                    home_note_typed=form,
+                )
+            _auto_rebuild(state, cfg)
+            return RedirectResponse(f"/?profile={profile}&msg=checkin_logged#home-quick-note", status_code=303)
+        return RedirectResponse(f"/?profile={profile}#home-quick-note", status_code=303)
 
     @app.post("/settings/profile")
     async def save_profile_settings(request: Request):
@@ -2063,6 +2119,8 @@ def create_app(state: ServeState) -> FastAPI:
             )
         _refresh_form(state, cfg)
         _auto_rebuild(state, cfg)
+        if form.get("return_to") == "home":
+            return RedirectResponse(f"/?profile={profile}&msg={msg}#dash-medications", status_code=303)
         return RedirectResponse(f"/medications?profile={profile}&msg={msg}", status_code=303)
 
     def _issues_model(request: Request | None, cfg, profile: str) -> dict:

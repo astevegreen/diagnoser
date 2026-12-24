@@ -83,6 +83,7 @@ def build_model(state: Any, cfg: MachineConfig | None, active_profile: str, *, i
         "active_issues": [],
         "open_flags_count": 0,
         "meds_current_count": 0,
+        "meds_current": [],
         "meds_stale": True,
         "meds_confirmed_date": None,
         "meds_confirmed_age": None,
@@ -142,7 +143,17 @@ def build_model(state: Any, cfg: MachineConfig | None, active_profile: str, *, i
             med = None
         if med is not None:
             confirmed = med.get("confirmed")
-            model["meds_current_count"] = len(med.get("current", []))
+            current = med.get("current", [])
+            model["meds_current_count"] = len(current)
+            model["meds_current"] = [
+                {
+                    "item_id": c["item"]["item_id"],
+                    "name": c["item"]["name_entered"],
+                    "dose": c.get("dose") or "",
+                    "since": c.get("since") or "",
+                }
+                for c in current
+            ]
             model["meds_stale"] = bool(med.get("stale", True))
             model["meds_confirmed_date"] = confirmed.get("date") if isinstance(confirmed, dict) else None
             model["meds_confirmed_age"] = med.get("confirmed_age")
