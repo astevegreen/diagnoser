@@ -172,7 +172,7 @@ CREATE TABLE follow_ups (
     reason TEXT
 );
 -- Measured values that aren't lab results (measurements.py): body scans, bone density, gut microbiome, sizes on an
--- image, vital signs, the numbers of heart, lung, sleep, nerve, hearing and eye tests. `withheld` marks the rows of a document whose measurements stay out of every agent's view.
+-- image, vital signs, the numbers of heart, lung, sleep, nerve, hearing, eye, EEG, allergy skin, bladder, gut and balance tests. `withheld` marks the rows of a document whose measurements stay out of every agent's view.
 CREATE TABLE measurements (
     id INTEGER PRIMARY KEY,
     doc_id TEXT NOT NULL REFERENCES documents(doc_id),
@@ -181,7 +181,8 @@ CREATE TABLE measurements (
     line INTEGER CHECK (line >= 1),
     line_end INTEGER CHECK (line_end IS NULL OR (line IS NOT NULL AND line_end >= line)),
     kind TEXT NOT NULL CHECK (kind IN ('body_composition', 'bone_density', 'microbiome', 'imaging', 'vital_sign', 'heart_test',
-        'lung_test', 'sleep_test', 'nerve_test', 'hearing_test', 'eye_test', 'other')),
+        'lung_test', 'sleep_test', 'nerve_test', 'hearing_test', 'eye_test', 'eeg_test', 'allergy_skin_test', 'bladder_test', 'gut_test',
+        'balance_test', 'other')),
     name TEXT NOT NULL,
     section TEXT,
     site TEXT,

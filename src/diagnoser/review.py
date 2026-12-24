@@ -150,7 +150,7 @@ DOC_TYPES: tuple[tuple[str, str], ...] = (
     ("other", "Other"),
 )
 _DOC_TYPE_CODES = frozenset(k for k, _ in DOC_TYPES)
-KIND_LABELS: tuple[tuple[str, str], ...] = tuple((k, label.capitalize()) for k, label in measurements.KIND_LABELS.items())
+KIND_LABELS: tuple[tuple[str, str], ...] = tuple((k, measurements.title(k)) for k in measurements.KINDS)
 SETTING_LABELS: tuple[tuple[str, str], ...] = (("clinic", "A clinic"), ("home", "Home"))
 # Whether a vaccination or a procedure happened, in the words of every page. Only the first of each did. For a relative,
 # whether they have the illness.
@@ -219,6 +219,9 @@ CHECK_LABELS = {
     "may_be_absent": "the page has a \"no\" beside this illness; check whether the relative has it",
     "may_be_present": "nothing on the page beside this illness says no; check whether the relative has it",
     "may_be_relatives": "the page names this beside a relative; if it isn't the person's own illness, tick Drop and add it to the family history",
+    "allergy_only_tested": "the document shows this only as a skin test's result, which isn't an allergy; tick Drop unless the document calls it one",
+    "belongs_in_labs": "this reads as an allergy blood test or a urea breath test, which are lab results; tick Drop if the lab results have it",
+    "belongs_in_measurements": "this reads as a skin test or a hydrogen or methane breath test; tick Drop and add it to the measurements if it isn't there",
     "value_not_on_lines": "the value isn't on those lines",
     "one_answer": "this reads as the answer to one question, and those aren't kept; tick Drop",
     "same_antibiotic_twice": "this antibiotic is given twice for this organism; check whether one belongs to another organism",

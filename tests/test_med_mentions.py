@@ -19,7 +19,7 @@ def test_the_contract_takes_a_mention_and_refuses_an_unknown_context():
     assert ok.med_mentions[0].context == "started"
     with pytest.raises(UserError, match="med_mentions.0.context"):
         contract.validate({"doc_type": "visit_note", "med_mentions": [{"page": 1, "name_raw": "X", "context": "maybe"}]})
-    assert "med_mentions" in contract.PROMPT and contract.PROMPT_VERSION == "extract-6"
+    assert "med_mentions" in contract.PROMPT and contract.PROMPT_VERSION == "extract-7"
 
 
 def test_a_statement_becomes_a_med_list_mention_with_its_code_dose_and_sig():

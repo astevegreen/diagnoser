@@ -43,7 +43,7 @@ model worked from the records as they are. Everything comes from the cache.
   from `person` alone, so no verdict dates a period; never a range id, age band or condition. `set_range_note`
   says how to read it. `imaging` and `conditions`: all of them;
 - `measurements`: the values that aren't lab results (`measurements.py`): body scans, bone density, gut microbiome
-  reports, sizes on an image, vital signs, the numbers of heart, lung, sleep, nerve, hearing and eye tests. Each measure at one site by one method (a vital sign: in one setting and
+  reports, sizes on an image, vital signs, the numbers of heart, lung, sleep, nerve, hearing, eye, EEG, allergy skin, bladder, gut and balance tests. Each measure at one site by one method (a vital sign: in one setting and
   position too) gives its newest `MEASURED_PER_SERIES`, a
   reading printed in several reports once, and each document at most `MEASURED_PER_DOC` of a kind in printed order;
   `not_listed` counts the rest of each, which `doc` shows. The measurements of a document holding a fetal or
@@ -120,8 +120,8 @@ from diagnoser.errors import GateRefused, UserError
 from diagnoser.measurements import VITAL
 from diagnoser.scrub import MASK, Scrubber
 
-VERSION = 12  # 2: the issue's body system, `history`, `checkins_note`; 3: a weekly metric's `differs`; 4: `labs_choice`; 5: a period's `planned_ranges`; 6: a lab result's `set_range` and `set_range_note`; 7: `set_range` is the owner's own verdict (both 10 Dec 2026); 8: `measurements`; 9: vital signs in it, `immunizations`, `procedures`; 10: `home_readings`; 11: `family_history`, and the numbers of heart, lung, sleep, nerve, hearing and eye tests in `measurements`; 12: `questionnaires`, `cultures`, `susceptibilities`
-SCHEMA_VERSION = "m1.9-questionnaires-cultures"  # the cache layout this bundle reads; `rebuild.SCHEMA_VERSION` must equal it
+VERSION = 13  # 2: the issue's body system, `history`, `checkins_note`; 3: a weekly metric's `differs`; 4: `labs_choice`; 5: a period's `planned_ranges`; 6: a lab result's `set_range` and `set_range_note`; 7: `set_range` is the owner's own verdict (both 10 Dec 2026); 8: `measurements`; 9: vital signs in it, `immunizations`, `procedures`; 10: `home_readings`; 11: `family_history`, and the numbers of heart, lung, sleep, nerve, hearing and eye tests in `measurements`; 12: `questionnaires`, `cultures`, `susceptibilities`; 13: EEG, allergy skin, bladder, gut and balance tests in `measurements`
+SCHEMA_VERSION = "m1.10-less-common-tests"  # the cache layout this bundle reads; `rebuild.SCHEMA_VERSION` must equal it
 MEASURED_PER_SERIES = 5  # the newest readings of one measure at one site by one method
 MEASURED_PER_DOC = 60  # of one kind from one document: a microbiome report can print hundreds of rows
 HOME_PER_SERIES = 30  # the newest typed readings of one sign, arm, position and device: about two weeks, morning and evening
@@ -132,8 +132,12 @@ MEASUREMENTS_NOTE = (
     "them, but only a row listed here can be cited. Measurements of a pregnancy scan are never included, whether or not there "
     "are any, so never read their absence as meaning anything. A `vital_sign` was taken in the `setting` its report names: a home "
     "reading and a clinic one are never one series, and with no `setting` the report didn't say. A blood pressure is two rows, "
-    "systolic and diastolic. The numbers of a heart, lung, sleep, nerve, hearing or eye test (`kind` ending in `_test`) say in `section` "
-    "what they were measured under, such as after a bronchodilator or at peak exercise: two of those are never one series."
+    "systolic and diastolic. The results of a test (`kind` ending in `_test`) say in `section` "
+    "what they were measured under, such as after a bronchodilator, at peak exercise, upright or at 4 h: two of those are never one series. "
+    "An `allergy_skin_test` row is one allergen's result in that test, never an allergy: only `allergies` says what the records call "
+    "one, so never write a positive skin test as an allergy. A row that says control, histamine or saline is the test's own control, "
+    "not an allergen. A grade such as 2+ is as printed: never turn it into a size. The conclusion of a test is in its document's "
+    "notes, which `uv run diagnoser doc <doc_id>` shows, or, for one made with images or a tracer, in `imaging`."
 )
 HOME_READINGS_NOTE = (
     "Vital signs and blood glucose the person took at home and typed in themselves (`typed_by` `owner`): no report prints them and nobody checked "

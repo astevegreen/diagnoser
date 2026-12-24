@@ -175,13 +175,23 @@ _ALSO_CALLED["dexa"] = _ALSO_CALLED["dxa"]
 _TESTS = {"ecg": ("ecg", "ekg", "electrocardiogram"), "echo": ("echo", "echocardiogram", "echocardiography", "tte", "tee"),
           "holter": ("holter", "heart monitor", "event monitor"), "stress_test": ("stress test", "treadmill test"),
           "lung_function": ("lung function", "pulmonary function", "spirometry", "pfts"), "sleep_study": ("sleep study", "polysomnogram", "polysomnography"),
-          "emg": ("emg", "nerve conduction", "electromyography", "electromyogram")}
+          "emg": ("emg", "nerve conduction", "electromyography", "electromyogram"),
+          "eeg": ("eeg", "electroencephalogram", "electroencephalography"),
+          "skin_prick": ("allergy skin test", "allergy skin testing", "skin prick", "skin prick test", "intradermal test", "intradermal testing"),
+          "patch_test": ("patch test", "patch testing"), "urodynamics": ("urodynamics", "urodynamic", "cystometry", "cystometrogram"),
+          "uroflow": ("uroflowmetry", "uroflow"), "esophageal_manometry": ("esophageal manometry", "oesophageal manometry", "esophageal motility"),
+          "anorectal_manometry": ("anorectal manometry",), "ph_study": ("ph study", "ph monitoring", "ph impedance", "ph probe"),
+          "gastric_emptying": ("gastric emptying",), "transit_study": ("transit study", "colonic transit", "colon transit", "whole gut transit"),
+          "breath_test": tuple(f"{gas} breath" for gas in ("hydrogen", "methane", "lactulose", "glucose", "lactose", "fructose", "sibo")),
+          "vng": ("vng", "videonystagmography", "electronystagmography", "caloric test", "caloric testing", "calorics"),
+          "vhit": ("vhit", "video head impulse"), "vemp": ("vemp", "vemps", "vestibular evoked myogenic"),
+          "rotary_chair": ("rotary chair", "rotational chair"), "posturography": ("posturography",)}
 _ALSO_CALLED |= {names[0]: names for names in _TESTS.values()}
 
 
-def _study_of(kind: str | None, name: str | None, method: str | None) -> str | None:
+def _study_of(kind: str | None, name: str | None, method: str | None, section: str | None = None) -> str | None:
     """The study a measurement's own words name, or None: a test that its number only suggests isn't one."""
-    test, said = test_numbers.study(kind, name, method) or (None, False)
+    test, said = test_numbers.study(kind, name, method, section) or (None, False)
     return _TESTS[test][0] if said else body_scans.study(kind, name, method)
 
 
@@ -254,7 +264,7 @@ def _profile_records(conn: sqlite3.Connection, profile: str) -> tuple[list[tuple
     try:
         measured = conn.execute(
             """
-            SELECT m.doc_id, m.kind, m.name, m.method FROM measurements m JOIN documents d USING (doc_id) JOIN profiles p USING (profile_id)
+            SELECT m.doc_id, m.kind, m.name, m.method, m.section FROM measurements m JOIN documents d USING (doc_id) JOIN profiles p USING (profile_id)
             WHERE p.token = ? ORDER BY m.doc_id, m.id
             """,
             (profile,),

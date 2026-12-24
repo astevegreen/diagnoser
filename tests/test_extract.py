@@ -91,7 +91,7 @@ def test_golden_lab_report(efx, key, profile):
     s = _staged(efx, key, profile)
     assert s["status"] == "staged" and s["profile"] == profile and s["checks"] == []
     rec = s["record"]
-    assert rec["source_kind"] == "digital" and rec["pages"] == 1 and rec["extractor_version"] == "extract-6+fake"
+    assert rec["source_kind"] == "digital" and rec["pages"] == 1 and rec["extractor_version"] == "extract-7+fake"
     a1c, ldl, tsh = rec["lab_results"]
     assert (a1c["value_num"], a1c["ref_low"], a1c["ref_high"], a1c["unit_raw"]) == (5.4, 4.0, 5.6, "%")
     assert (ldl["value_num"], ldl.get("ref_low"), ldl["ref_high"], ldl["flag"]) == (112, None, 100, "H")
