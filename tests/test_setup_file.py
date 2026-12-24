@@ -54,8 +54,8 @@ def test_downloads_are_https_and_the_tool_is_pinned():
 def test_the_diagnoser_commands_it_runs_exist():
     calls = [re.findall(r"'([^']+)'|(\$\w+)", c) for c in re.findall(r"Invoke-Diagnoser @\(([^)]*)\)", SCRIPT)]
     commands = [[quoted or "C:/x" for quoted, _ in call] for call in calls]
-    assert [c[0] for c in commands] == ["--version", "init", "shortcut", "guard"]
-    for command in commands[1:]:
+    assert [c[0] for c in commands] == ["init", "shortcut", "guard"]
+    for command in commands:
         cli.build_parser().parse_args(command)
     hint = re.search(r"such as: uv run diagnoser ([^']+)'", SCRIPT).group(1)
     cli.build_parser().parse_args(shlex.split(hint))
@@ -152,6 +152,16 @@ def test_a_cut_off_update_goes_back_to_the_old_copy(setup):
     _copy(base / "app", "half", "half", works=False)
     assert run(fail="packages").returncode == 1
     assert _in_use(base) == ("old", "mine")
+
+
+@pytest.mark.parametrize("half_copy", [False, True])
+def test_the_run_after_a_cut_off_update_is_an_ordinary_update(setup, half_copy):
+    base, run = setup
+    _copy(base / "app-before-update", "old", "mine")
+    if half_copy:
+        _copy(base / "app", "half", "half", works=False)
+    assert run().returncode == 0
+    assert _in_use(base) == ("new", "mine") and _folders(base) == ["app"]
 
 
 def test_settings_changed_since_the_update_are_never_rolled_back(setup):

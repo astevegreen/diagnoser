@@ -16,7 +16,7 @@ exit /b %ERRORLEVEL%
 #   python\  Diagnoser's own Python; nothing else on the computer sees it
 #   cache\   the downloaded packages, kept so an update is quick
 #   app\     Diagnoser itself, with this computer's settings in app\.local
-# Run again, it updates app\ and keeps app\.local. An update that fails puts the old app\ back.
+# Run again, it updates app\ and keeps app\.local. If the new one can't be installed, the old app\ goes back.
 # The app itself keeps its database and the page's own files in %LOCALAPPDATA%\Diagnoser, however it was installed.
 #
 # For tests only, never asked of a person: DIAGNOSER_SETUP_RECORDS (the papers folder; no windows are shown),
@@ -196,7 +196,8 @@ function Install-Packages {
     if ($script:Code -ne 0) {
         throw [PlainError]::new("Diagnoser's parts couldn't all be downloaded. Check that this computer is online, then double-click the setup file again.")
     }
-    $null = Invoke-Diagnoser @('--version')
+    # The page, and the parts that read papers: what a broken download or a missing Windows component would stop.
+    $null = Invoke-Program $Python @('-I', '-c', 'import diagnoser.cli, diagnoser.serve.app, diagnoser.serve.launcher, pymupdf, onnxruntime')
     if ($script:Code -ne 0) { throw 'the new copy does not start' }
 }
 
@@ -257,11 +258,11 @@ function Install-Diagnoser {
         }
         $papers = Read-PapersFolder
     }
+    Clear-Leftovers
     if ((New-Object IO.DriveInfo $Base.Substring(0, 1)).AvailableFreeSpace -lt 3GB) {
         throw [PlainError]::new("This computer needs about 3 GB of free space for Diagnoser. Free some up, then double-click the setup file again.")
     }
 
-    Clear-Leftovers
     New-Item -ItemType Directory -Force -Path $New | Out-Null
     $env:UV_PYTHON_INSTALL_DIR = Join-Path $Base 'python'
     $env:UV_CACHE_DIR = Join-Path $Base 'cache'
