@@ -271,7 +271,7 @@ def _measurements(conn, profile: str, find: _Finder) -> None:
 def _typed_readings(log: home_readings.Log, profile: str, find: _Finder) -> None:
     for r in log.readings.values():
         find.add("measurements", r.sign.label, [
-            ("Value", r.value), ("Method", r.device), ("Body site", r.site), ("Taken at", dict(review.SETTING_LABELS)["home"]), ("Position", r.position),
+            ("Value", r.value), ("Method", r.device), ("Body site", r.site), ("Taken at", dict(review.SETTING_LABELS)["home"]), ("Position", r.position), ("Meal or bedtime", r.context),
             ("Kind", measurements.KIND_LABELS[measurements.VITAL]),
         ], detail=r.value, date=r.taken_at[:10], source="typed on Trends", href=f"/trends?profile={profile}#{r.id}")
 

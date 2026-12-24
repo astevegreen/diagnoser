@@ -27,6 +27,13 @@ REPORTED = [
     ("INR", "Plasma", None, (1.0, 1.1), "6301-6", "INR", 1),
     ("D-Dimer", "Plasma", "ug/mL FEU", (0.25, 0.3), "48065-7", "ng/mL FEU", 1000),
     ("Calprotectin", "Stool", "mcg/g", (31.0, 44.0), "38445-3", "ug/g", 1),
+    ("Troponin I", "Plasma", "ng/mL", (0.01, 0.02), "10839-9", "ng/mL", 1),
+    ("Troponin I, High Sensitivity", "Plasma", "ng/L", (4.0, 5.0), "89579-7", "ng/L", 1),
+    ("NT-proBNP", None, "pg/mL", (50.0, 61.0), "33762-6", "pg/mL", 1),
+    ("Thyroid Peroxidase (TPO) Ab", None, "IU/mL", (9.0, 12.0), "8099-4", "IU/mL", 1),
+    ("TSI", None, "% baseline", (90.0, 101.0), "30166-3", "%", 1),
+    ("Rheumatoid Factor (RF)", "Serum", "IU/mL", (10.0, 11.0), "11572-5", "IU/mL", 1),
+    ("Immunoglobulin E, Total", None, "kU/L", (40.0, 44.0), "19113-0", "IU/mL", 1),
 ]
 
 
@@ -73,6 +80,19 @@ def test_names_are_suggested_saved_converted_and_charted(fx):
     ("Urine Creatinine", [None], ["mg/dL"], "2161-8"), ("pH", ["Urine"], [None], "2756-5"), ("pH", [None], [None], None),
     ("Calprotectin", [None], ["ug/mL"], None),  # a blood calprotectin
     ("INR", ["Whole blood"], [None], None), ("Prolactin", ["Serum"], ["mIU/L"], None), ("AMH", ["Serum"], ["pmol/L"], None),
+    ("Troponin T", ["Serum"], ["ng/mL"], "6598-7"), ("Troponin T", ["Serum"], ["ug/L"], "6598-7"), ("hs-Troponin T", ["Serum"], ["ng/L"], "67151-1"),
+    ("Troponin T", ["Serum"], ["ng/L"], None), ("Troponin I", [None], ["pg/mL"], None),  # nothing says it is high-sensitivity
+    ("Troponin I", [None], ["ng/mL", "ng/L"], None), ("Troponin", ["Serum"], ["ng/mL"], None),  # I or T?
+    ("Troponin I", ["Whole blood"], ["ng/mL"], None), ("BNP", ["Blood"], ["pg/mL"], None),  # LOINC has codes of their own for whole blood
+    ("B-Type Natriuretic Peptide (BNP)", ["Plasma"], ["pg/mL"], "30934-4"), ("BNP", ["Plasma"], ["pmol/L"], None), ("proBNP", ["Plasma"], ["pg/mL"], None),
+    ("N-terminal pro-BNP", ["Plasma"], ["pmol/L"], None), ("Anti-TPO", [None], ["U/mL"], None), ("TPO Antibodies", [None], ["IU/mL"], "8099-4"),
+    ("Thyroglobulin Antibody", ["Serum"], ["IU/mL"], "8098-6"), ("Thyroglobulin", ["Serum"], ["ng/mL"], None), ("TRAb", ["Serum"], ["IU/L"], "5385-0"),
+    ("TRAb", ["Serum"], ["%"], None), ("TSI", ["Serum"], ["IU/L"], None), ("TSI", ["Serum"], [None], None), ("TSI", ["Serum"], ["%", "IU/L"], None),
+    ("ANA Titer", ["Serum"], [], "29953-7"), ("ANA Titer", ["Serum"], ["titer"], "29953-7"), ("ANA", ["Serum"], [], None), ("ANA Titer", ["Synovial fluid"], [], None),
+    ("Anti-CCP", ["Serum"], ["U/mL"], "53027-9"), ("CCP Antibody (IgG)", ["Serum"], ["U/mL"], "33935-8"), ("CCP Antibodies IgG/IgA", ["Serum"], ["units"], None),
+    ("Anti-dsDNA", ["Serum"], ["IU/mL"], "5130-0"), ("dsDNA Ab IgG", ["Serum"], ["IU/mL"], "33800-4"), ("Anti-dsDNA", ["Serum"], [], None),
+    ("t-Transglutaminase (tTG) IgA", ["Serum"], ["U/mL"], "31017-7"), ("t-Transglutaminase (tTG) IgG", ["Serum"], ["U/mL"], None),
+    ("IgE", ["Serum"], ["IU/mL"], "19113-0"), ("IgE", ["Serum"], ["ng/mL"], None), ("Peanut IgE", ["Serum"], ["kU/L"], None),
     ("FSH", ["Serum"], [], None), ("Glucose", ["Serum"], ["mg/dL"], None),
 ])
 def test_a_code_is_suggested_only_where_name_specimen_and_unit_agree(name, specimens, units, code):
@@ -91,6 +111,37 @@ def test_the_suggested_codes_are_in_the_unit_table_and_apart_from_semen():
         names = (*lab.alone, *lab.with_specimen)
         assert all(semen.name_key(n) == n for n in names) and len(set(names)) == len(names)
         assert all(sp == normalize.specimen_key(sp) for sp in lab.specimens)
+
+
+def test_an_ana_titer_takes_its_code_and_stays_as_printed(fx):
+    labs = [{"page": 1, "collected_at": "2025-02-03", "analyte_raw": "ANA Titer", "value_raw": "1:80", "value_text": "1:80", "specimen": "Serum"}]
+    doc = {"doc_id": FIRST, "source_kind": "digital", "doc_type": "lab_report", "doc_date": "2025-02-03", "pages": 1, "lab_results": labs}
+    (fx.data_root / "verified" / "pa" / f"{FIRST}.json").write_text(json.dumps(doc), encoding="utf-8")
+    confirm_settings(fx)
+    run_rebuild(fx.ctx, fx.cfg)
+    client = TestClient(create_app(ServeState(ctx=fx.ctx, port=8793, mode="fixtures")), base_url=ORIGIN, follow_redirects=False)
+    assert 'value="29953-7"' in client.get("/mappings").text
+    r = client.post("/mappings", data={"key": "ana titer", "loinc": "29953-7", "action": "confirm"}, headers={"Origin": ORIGIN})
+    assert r.headers["location"] == "/mappings?msg=mapped"
+    run_rebuild(fx.ctx, fx.cfg)
+    conn = trends.open_cache(fx.ctx.cache_db)
+    try:
+        row = conn.execute("SELECT loinc, value_text, value_std FROM lab_results WHERE doc_id = ?", (FIRST,)).fetchone()
+        assert tuple(row) == ("29953-7", "1:80", None) and trends.series(conn, "pa", "29953-7") == []  # a dilution, never the number 80
+    finally:
+        conn.close()
+
+
+def test_assays_that_do_not_compare_never_convert_into_each_other():
+    for code in ("10839-9", "6598-7"):  # conventional troponin
+        assert normalize.factor(code, "ng/L") is None and normalize.factor(code, "pg/mL") is None
+    assert normalize.factor("30934-4", "pmol/L") is None and normalize.factor("33762-6", "pmol/L") is None
+    for code in ("8099-4", "8098-6", "11572-5", "5130-0", "33800-4"):  # an assay's own unit is no international one
+        assert normalize.factor(code, "U/mL") is None and normalize.factor(code, "IU/mL")
+    for code in ("53027-9", "33935-8", "31017-7"):
+        assert normalize.factor(code, "IU/mL") is None and normalize.factor(code, "units") is None
+    assert normalize.factor("30166-3", "IU/L") is None and normalize.factor("5385-0", "%") is None and normalize.factor("19113-0", "ng/mL") is None
+    assert not checks.same_unit("U/mL", "IU/mL")
 
 
 def test_the_two_kinds_of_d_dimer_and_lipoprotein_a_never_convert_into_each_other():

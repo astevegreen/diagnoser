@@ -1,4 +1,4 @@
-"""Which code a printed test name suggests, for hormones, heart risk, urine, clotting, stool and other tests (owner, 23 Dec 2026).
+"""Which code a printed test name suggests, for hormones, heart tests, antibodies, urine, clotting, stool and other tests (owner, 23 Dec 2026).
 
 Suggestions only, as in `semen.py`: the LOINC map page (`mappings.page_model`) fills one in for the owner to save, change or
 ignore; an agent's proposal for the same name wins, and nothing here writes the map.
@@ -8,7 +8,11 @@ too, so those names (`with_specimen`) are suggested only for rows whose recorded
 (`alone`) also work for rows that record none. A row that records another specimen never gets the code.
 **The unit decides too:** a code is suggested only when every row with a number converts under it. So lipoprotein(a) in
 mg/dL and in nmol/L get their own codes, and a D-dimer gets one only when its unit says FEU or DDU: the two differ about
-twofold, and LOINC keeps them apart.
+twofold, and LOINC keeps them apart. A troponin in ng/L gets a code only when its name says high-sensitivity.
+**A titer** ("1:80") is a dilution with no number to convert, so its name and specimen are enough (`titer`). It isn't charted.
+
+LOINC names serum alone for some antibodies. The map holds serum and plasma as one specimen (`normalize.SPECIMENS`), so the
+page shows LOINC's name and the owner decides.
 
 Codes: LOINC names read on the NLM Clinical Tables LOINC search, 23 Dec 2026. The unit table is `normalize.UNITS`. No
 reference ranges, and nothing here says what a result means.
@@ -25,6 +29,7 @@ from diagnoser.semen import name_key
 # Specimens as `normalize.specimen_key` names them. "Blood" on a chemistry result is how it was drawn. Not so for clotting
 # tests: LOINC has codes of their own for whole blood.
 _BLOOD = frozenset({"serum or plasma", "blood"})
+_SER_PLAS = frozenset({"serum or plasma"})  # LOINC has codes of their own for whole blood here
 _PLASMA = frozenset({"serum or plasma", "platelet poor plasma", "citrated plasma", "plasma citrated", "ppp"})
 _URINE = frozenset({"urine"})
 _DAY_URINE = frozenset({"24 hour urine"})
@@ -37,11 +42,17 @@ class Lab(NamedTuple):
     alone: tuple[str, ...]  # as reports print it, keyed by `semen.name_key`; enough when no specimen is recorded
     with_specimen: tuple[str, ...] = ()  # suggested only for a recorded specimen
     note: str = ""
+    titer: bool = False  # printed as a dilution, so suggested without a row that holds a number
 
 
 _FLUIDS = "This code is for blood. If a report measures it in saliva, urine or another fluid, give that specimen its own code."
 _FREE_T = ("This code names no method. LOINC has another code for a calculated value (103227-5), so give this one to names of one kind only. "
            + _FLUIDS)
+_NO_CLASS = "This code names no antibody class. "
+_OWN_UNIT = "LOINC gives no international unit for this test: each assay sets its own, so results of two assays don't compare. Give this code to names of one assay only."
+_ONE_METHOD = "Assays for this antibody differ, so give this code to names of one assay only."
+_HS = "High-sensitivity results have their own code ({}). A result in ng/L gets no suggestion unless its name says high-sensitivity."
+_NOT_HS = "For high-sensitivity assays only. Other results have their own code ({}) and never share a chart with these."
 _DDIMER = "LOINC keeps FEU and DDU results apart. A result whose unit doesn't say which one doesn't chart."
 
 CODES: dict[str, Lab] = {
@@ -82,6 +93,80 @@ CODES: dict[str, Lab] = {
                    note="Results in mg/dL have their own code (10835-7) and are never converted."),
     "13965-9": Lab("Homocysteine [Moles/volume] in Serum or Plasma", _BLOOD,
                    ("homocysteine", "homocysteine total", "total homocysteine", "homocysteine cardiovascular", "homocyst e ine")),
+    # Heart muscle and strain. Results in pmol/L have codes of their own in LOINC and are left without a suggestion.
+    "10839-9": Lab("Troponin I.cardiac [Mass/volume] in Serum or Plasma", _SER_PLAS,
+                   ("troponin i", "cardiac troponin i", "troponin i cardiac", "ctni"), note=_HS.format("89579-7")),
+    "89579-7": Lab("Troponin I.cardiac [Mass/volume] in Serum or Plasma by High sensitivity method", _SER_PLAS,
+                   ("troponin i high sensitivity", "high sensitivity troponin i", "troponin i high sensitive", "troponin i hs", "hs troponin i", "hs troponin i cardiac",
+                    "high sensitivity cardiac troponin i", "cardiac troponin i high sensitivity", "hstni", "hs tni", "hs ctni"), note=_NOT_HS.format("10839-9")),
+    "6598-7": Lab("Troponin T.cardiac [Mass/volume] in Serum or Plasma", _SER_PLAS,
+                  ("troponin t", "cardiac troponin t", "troponin t cardiac", "ctnt"), note=_HS.format("67151-1")),
+    "67151-1": Lab("Troponin T.cardiac [Mass/volume] in Serum or Plasma by High sensitivity method", _SER_PLAS,
+                   ("troponin t high sensitivity", "high sensitivity troponin t", "troponin t high sensitive", "troponin t hs", "hs troponin t", "hs troponin t cardiac",
+                    "high sensitivity cardiac troponin t", "cardiac troponin t high sensitivity", "hstnt", "hs tnt", "hs ctnt"), note=_NOT_HS.format("6598-7")),
+    "30934-4": Lab("Natriuretic peptide B [Mass/volume] in Serum or Plasma", _SER_PLAS,
+                   ("bnp", "b type natriuretic peptide", "brain natriuretic peptide", "b natriuretic peptide", "natriuretic peptide b", "b type natriuretic peptide bnp",
+                    "brain natriuretic peptide bnp", "bnp b type natriuretic peptide"),
+                   note="NT-proBNP is another test with its own code (33762-6)."),
+    "33762-6": Lab("Natriuretic peptide.B prohormone N-Terminal [Mass/volume] in Serum or Plasma", _SER_PLAS,
+                   ("nt probnp", "nt pro bnp", "ntprobnp", "n terminal pro bnp", "n terminal probnp", "nt pro b type natriuretic peptide",
+                    "n terminal pro b type natriuretic peptide", "n terminal pro b type natriuretic peptide nt probnp", "nt pro brain natriuretic peptide"),
+                   note="BNP is another test with its own code (30934-4)."),
+    # Thyroid antibodies. TSI also comes in IU/L or as an index, which LOINC puts under one code (30567-2), so those get none.
+    "8099-4": Lab("Thyroperoxidase Ab [Units/volume] in Serum or Plasma", _BLOOD,
+                  ("tpo ab", "tpo antibody", "tpo antibodies", "tpoab", "anti tpo", "anti tpo ab", "anti tpo antibody", "anti tpo antibodies", "thyroid peroxidase ab",
+                   "thyroid peroxidase antibody", "thyroid peroxidase antibodies", "thyroid peroxidase tpo ab", "thyroid peroxidase tpo antibody",
+                   "thyroid peroxidase tpo antibodies", "thyroid peroxidase antibody tpo", "thyroid peroxidase antibodies tpo", "thyroperoxidase ab",
+                   "thyroperoxidase antibody", "thyroperoxidase antibodies", "anti thyroid peroxidase", "anti thyroid peroxidase antibody",
+                   "anti thyroid peroxidase antibodies"), note=_ONE_METHOD),
+    "8098-6": Lab("Thyroglobulin Ab [Units/volume] in Serum or Plasma", _BLOOD,
+                  ("thyroglobulin ab", "thyroglobulin antibody", "thyroglobulin antibodies", "tgab", "tg ab", "tg antibody", "anti thyroglobulin", "anti thyroglobulin ab",
+                   "anti thyroglobulin antibody", "anti thyroglobulin antibodies", "antithyroglobulin ab", "antithyroglobulin antibody", "antithyroglobulin antibodies"),
+                  note="Thyroglobulin itself is another test. " + _ONE_METHOD),
+    "5385-0": Lab("Thyrotropin receptor Ab [Units/volume] in Serum", _BLOOD,
+                  ("trab", "tsh receptor ab", "tsh receptor antibody", "tsh receptor antibodies", "tsh receptor antibody trab", "tsh receptor antibodies trab",
+                   "thyrotropin receptor ab", "thyrotropin receptor antibody", "thyrotropin receptor antibodies", "trab tsh receptor antibody",
+                   "anti tsh receptor antibody", "thyrotropin receptor ab serum"),
+                  note="TSI, which measures only the stimulating ones, is another test. " + _ONE_METHOD),
+    "30166-3": Lab("Thyroid stimulating immunoglobulins actual/normal in Serum", _BLOOD,
+                   ("tsi", "thyroid stimulating immunoglobulin", "thyroid stimulating immunoglobulins", "thyroid stimulating immunoglobulin tsi",
+                    "thyroid stimulating immunoglobulins tsi", "thyroid stim immunoglobulin", "tsi thyroid stimulating immunoglobulin"),
+                   note="For results given as a percent of baseline. One in IU/L or an index doesn't compare with these."),
+    # Other antibodies.
+    "29953-7": Lab("Nuclear Ab [Titer] in Serum", _BLOOD,
+                   ("ana titer", "antinuclear antibody titer", "antinuclear antibodies titer", "anti nuclear antibody titer", "ana ab titer", "antinuclear ab titer",
+                    "antinuclear antibody ana titer", "antinuclear antibodies ana titer"),
+                   note="This code names no method. LOINC has another for a titer by immunofluorescence (5048-4), so give this one to names of one kind only.", titer=True),
+    "11572-5": Lab("Rheumatoid factor [Units/volume] in Serum or Plasma", _BLOOD,
+                   ("rheumatoid factor", "rf", "rheumatoid factor rf", "rf rheumatoid factor", "rheumatoid factor quantitative", "rheumatoid factor quant"),
+                   note=_NO_CLASS + "An IgM, IgG or IgA rheumatoid factor has its own. " + _ONE_METHOD),
+    "53027-9": Lab("Cyclic citrullinated peptide Ab [Units/volume] in Serum", _BLOOD,
+                   ("anti ccp", "ccp ab", "ccp antibody", "ccp antibodies", "anti ccp ab", "anti ccp antibody", "anti ccp antibodies", "cyclic citrullinated peptide ab",
+                    "cyclic citrullinated peptide antibody", "cyclic citrullinated peptide antibodies", "cyclic citrullinated peptide ccp ab",
+                    "cyclic citrullinated peptide ccp antibody", "anti cyclic citrullinated peptide", "anti cyclic citrullinated peptide antibody"),
+                   note=_NO_CLASS + "An IgG one has its own (33935-8). " + _OWN_UNIT),
+    "33935-8": Lab("Cyclic citrullinated peptide IgG Ab [Units/volume] in Serum or Plasma", _BLOOD,
+                   ("ccp igg", "ccp ab igg", "ccp antibody igg", "ccp antibodies igg", "ccp igg ab", "ccp igg antibody", "anti ccp igg", "cyclic citrullinated peptide igg",
+                    "cyclic citrullinated peptide ab igg", "cyclic citrullinated peptide antibody igg", "cyclic citrullinated peptide igg ab",
+                    "cyclic citrullinated peptide ccp ab igg", "cyclic citrullinated peptide ccp antibody igg"), note=_OWN_UNIT),
+    "5130-0": Lab("DNA double strand Ab [Units/volume] in Serum", _BLOOD,
+                  ("anti dsdna", "anti ds dna", "dsdna ab", "ds dna ab", "dsdna antibody", "ds dna antibody", "dsdna antibodies", "ds dna antibodies", "anti dsdna ab",
+                   "anti dsdna antibody", "anti dsdna antibodies", "anti ds dna antibody", "anti ds dna antibodies", "dna ds ab", "dna ds antibody", "anti dna ds ab",
+                   "anti dna ds ab qn", "anti dna ds antibody", "double stranded dna ab", "double stranded dna antibody", "anti double stranded dna",
+                   "anti double stranded dna antibody"),
+                  note=_NO_CLASS + "An IgG one has its own (33800-4). " + _ONE_METHOD),
+    "33800-4": Lab("DNA double strand IgG Ab [Units/volume] in Serum", _BLOOD,
+                   ("anti dsdna igg", "anti ds dna igg", "dsdna igg", "ds dna igg", "dsdna ab igg", "ds dna ab igg", "dsdna antibody igg", "ds dna antibody igg",
+                    "dsdna igg ab", "anti dsdna antibody igg", "double stranded dna ab igg", "double stranded dna antibody igg"), note=_ONE_METHOD),
+    "31017-7": Lab("Tissue transglutaminase IgA Ab [Units/volume] in Serum", _BLOOD,
+                   ("ttg iga", "ttg iga ab", "ttg iga antibody", "ttg ab iga", "ttg antibody iga", "anti ttg iga", "t transglutaminase iga", "t transglutaminase ttg iga",
+                    "tissue transglutaminase iga", "tissue transglutaminase iga ab", "tissue transglutaminase iga antibody", "tissue transglutaminase ab iga",
+                    "tissue transglutaminase antibody iga", "tissue transglutaminase antibodies iga", "tissue transglutaminase ttg iga",
+                    "tissue transglutaminase ttg ab iga", "tissue transglutaminase ttg antibody iga", "anti tissue transglutaminase iga"), note=_OWN_UNIT),
+    "19113-0": Lab("IgE [Units/volume] in Serum or Plasma", _BLOOD,
+                   ("ige", "ige total", "total ige", "ige serum", "ige total serum", "immunoglobulin e", "immunoglobulin e ige", "immunoglobulin e total",
+                    "total immunoglobulin e", "immunoglobulin e total serum"),
+                   note="This is total IgE. An IgE to one allergen is another test, with a code for each allergen."),
     # Kidney and urine.
     "33863-2": Lab("Cystatin C [Mass/volume] in Serum or Plasma", _BLOOD, ("cystatin c",)),
     "3097-3": Lab("Urea nitrogen/Creatinine [Mass Ratio] in Serum or Plasma", _BLOOD, ("bun creatinine ratio", "bun creat ratio", "bun creatinine")),
@@ -151,5 +236,5 @@ def suggest(name: str | None, specimens: Iterable[str | None], units: Iterable[s
     key, units, codes = name_key(name), list(units), set(CODES)
     for sp in {*(normalize.specimen_key(s) for s in specimens), *([""] if any_specimen else [])}:
         codes &= _named(key, sp)
-    fits = [c for c in codes if units and all(normalize.factor(c, u) for u in units)]
+    fits = [c for c in codes if (units or CODES[c].titer) and all(normalize.factor(c, u) for u in units)]
     return {"loinc": fits[0], "long_name": CODES[fits[0]].long_name, "note": CODES[fits[0]].note} if len(fits) == 1 else None

@@ -98,7 +98,7 @@ def test_confirming_on_the_page_fills_loinc_after_a_rebuild(mfx):
 
 
 def test_a_confirmed_code_the_unit_table_lacks_says_so(mfx):
-    bnp = "30934-4"  # natriuretic peptide B: a valid code with no unit table entry
+    bnp = "47092-2"  # natriuretic peptide B in moles: a valid code with no unit table entry
     assert normalize.loinc_ok(bnp) and bnp not in normalize.UNITS
     r = _client(mfx).post("/mappings", data={"key": "ferritin", "loinc": bnp, "action": "confirm"}, headers=POST)
     assert r.status_code == 303

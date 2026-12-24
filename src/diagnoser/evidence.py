@@ -48,8 +48,8 @@ model worked from the records as they are. Everything comes from the cache.
   reading printed in several reports once, and each document at most `MEASURED_PER_DOC` of a kind in printed order;
   `not_listed` counts the rest of each, which `doc` shows. The measurements of a document holding a fetal or
   obstetric one are never here, and `note` says so without saying whether there are any;
-- `home_readings`: the vital signs the owner typed on Trends (`home_readings.py`), newest first, each marked `typed_by`
-  `owner`, the newest `HOME_PER_SERIES` of each sign, arm, position and device; `not_listed` counts the rest, which
+- `home_readings`: the vital signs and blood glucose the owner typed on Trends (`home_readings.py`), newest first, each marked `typed_by`
+  `owner`, the newest `HOME_PER_SERIES` of each `name`, arm, position and device; `not_listed` counts the rest, which
   `query` shows, and `unread` the entries this version can't read. A removed reading is in neither;
 - `family_history`: every relative's illness the records name, by relation only (`family.py`), the ones a document says
   a relative doesn't have included; `note` says these are never the person's own;
@@ -133,10 +133,11 @@ MEASUREMENTS_NOTE = (
     "what they were measured under, such as after a bronchodilator or at peak exercise: two of those are never one series."
 )
 HOME_READINGS_NOTE = (
-    "Vital signs the person took at home and typed in themselves (`typed_by` `owner`): no report prints them and nobody checked "
+    "Vital signs and blood glucose the person took at home and typed in themselves (`typed_by` `owner`): no report prints them and nobody checked "
     "them, so say a reading is home-typed wherever you lean on one. `measured_at` is their local time. A blood pressure is two "
     "rows, systolic then diastolic. `site` is the arm; a row with no `site`, `position` or `device` didn't say. Never join them "
-    "with clinic readings or across devices, and give no verdict. A document in `measurements` may hold the same reading: count it "
+    "with clinic readings or across devices, and give no verdict. A blood glucose is from a home meter, never a lab result: don't "
+    "join it with a glucose in `labs`; its `name` says when it was taken if the person did ('Blood glucose, fasting'). A document in `measurements` may hold the same reading: count it "
     "once. `not_listed` counts older ones, which `query` shows (the `home_readings` table), but only a row listed here can be "
     "cited. `unread` counts entries this version can't read. No reading typed doesn't mean none was taken."
 )
@@ -406,7 +407,7 @@ def _measurements(conn: sqlite3.Connection, profile_id: int) -> dict:
 
 
 def _home_readings(conn: sqlite3.Connection, profile_id: int, scrub: Scrubber) -> dict:
-    """The readings the owner typed, newest first: `HOME_PER_SERIES` of each sign, arm, position and device."""
+    """The readings the owner typed, newest first: `HOME_PER_SERIES` of each `name`, arm, position and device."""
     listed, beyond, per_series = [], Counter(), Counter()
     for r in _rows(conn, "SELECT id, name, measured_at, value_raw, value_num, unit_raw, site, position, device, typed_by FROM home_readings "
                          "WHERE profile_id = ? ORDER BY measured_at DESC, id", (profile_id,), "home_readings"):
