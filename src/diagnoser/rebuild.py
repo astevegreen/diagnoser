@@ -26,7 +26,7 @@ from diagnoser.paths import tmp_name
 from diagnoser.records import RECORD_COLUMNS, check_document, load_records, load_withheld
 from diagnoser.records import SCHEMA as RECORDS_SCHEMA
 
-SCHEMA_VERSION = "m1.9-questionnaires-cultures"  # `evidence.SCHEMA_VERSION` must equal it: a context refuses an older cache
+SCHEMA_VERSION = "m1.10-less-common-tests"  # `evidence.SCHEMA_VERSION` must equal it: a context refuses an older cache
 
 SCHEMA = """
 CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);

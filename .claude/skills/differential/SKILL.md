@@ -35,7 +35,8 @@ Run `uv run diagnoser context <issue_id>`, with `--profile` when it asks.
 - Each result in `labs` carries `set_range`, its verdict against the range the owner set for the test, read as
   `set_range_note` says. Where you lean on one, say it is against the owner's set range, so it never reads as the
   lab's flag.
-- `measurements` holds body scan, bone density and gut microbiome values, sizes on an image and vital signs, read as its `note` says:
+- `measurements` holds body scan, bone density and gut microbiome values, sizes on an image, vital signs and the results of tests such as an ECG, an EEG or an allergy skin test
+  (a positive one is never an allergy), read as its `note` says:
   never compare across methods, devices or sites, and call no value normal or abnormal beyond the range its report prints.
   `not_listed` counts what a report holds beyond the rows given. Cite a row as `imaging`, a microbiome one as `lab`,
   or a vital sign as `symptom`; never join home and clinic readings into one series.

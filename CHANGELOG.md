@@ -4,6 +4,17 @@ All notable changes to Diagnoser are listed here, in the style of [Keep a Change
 
 ## [Unreleased]
 
+- **Less common tests have their own records:** EEGs, allergy skin tests (prick, intradermal and patch), bladder function tests (urodynamics, urine flow), gut motility and reflux tests (manometry, pH monitoring, gastric emptying, transit, hydrogen and methane breath tests) and balance tests (VNG, caloric, vHIT, VEMP, rotary chair, posturography).
+  - Trends charts their numbers under **Test numbers**, and Search and Review handle them like the other tests. Values stay as printed: a grade such as "2+" or a word such as "negative" is kept and listed, never turned into a number or drawn. Nothing says what a value means.
+  - **A positive skin test is never added to your allergy list** unless the document itself says you are allergic. Review flags an allergy that a skin test in the document tested and that no line seems to call an allergy. The histamine and saline controls are marked as controls.
+  - Two values share a chart only when the allergen or measure, side, technique, phase, body position and time point all match.
+  - **What stays elsewhere:** allergy blood tests (IgE) and the urea breath test are lab results, and a post-void residual in an ultrasound report stays an imaging measurement. Review flags an IgE, a skin test or a breath test read into the wrong list.
+  - **What the report concludes** is kept whole: with the imaging studies when the test was made with images or a tracer, such as a gastric emptying scan, otherwise in the document's notes.
+  - "Mentioned, not found here" and the follow-up suggestions know these tests by name.
+  - AI agents read the results, except those from a document with words that speak of a pregnancy or a birth. It goes by a list of such words, so an unusual wording can be missed.
+  - **What it costs:** nothing for documents already verified or waiting on Review; they are never sent again on their own. To pick these results up from one of those, press Correct and add the rows by hand, which is free, or have it read again, which is optional and charged once more.
+  - A FHIR import still keeps these tests as lab results.
+  - Update every machine before verifying a document with one of these tests, then run Update database: an older version doesn't know them.
 - **Photos, Word files and saved web pages can be read.** Scan again after updating; files of these kinds that were listed as "other" are picked up.
   - **Pictures** (JPG, PNG, TIFF with all its pages, WebP, and HEIC from an iPhone) are read like a scanned page, with the same checks and full review. A sideways phone photo is turned upright.
   - **You choose which pictures are documents.** A picture is never sent anywhere until you mark it as one under **Pictures** on the Inventory page; a photo of skin or of a person can stay out for good. The choice lasts through later scans.

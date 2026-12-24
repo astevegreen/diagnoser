@@ -1017,7 +1017,7 @@ def write_demo_visit(fx: Fixture) -> list[str]:
     return [doc_id]
 
 
-# Two synthetic lung function tests, a year apart, with an ECG and a hearing test. Every number is invented.
+# Two synthetic lung function tests, a year apart, with an ECG, a hearing test and the less common tests. Every number is invented.
 # (doc_id, document type, day, method, kind, rows of (name, site, section, value, unit[, range])).
 _DEMO_TESTS = [
     ("d00000000000000e", "other", "2023-03-14", "Synthetic spirometer", "lung_test", [
@@ -1032,18 +1032,43 @@ _DEMO_TESTS = [
         (f"{hz} Hz", ear, "air conduction", value, "dB HL")
         for ear, values in (("right ear", ("10", "10", "15", "20")), ("left ear", ("10", "15", "15", "25")))
         for hz, value in zip((500, 1000, 2000, 4000), values, strict=True)]),
+    # The less common tests: words and grades as printed, a skin test's controls, and a breath test's time points.
+    ("d000000000000016", "other", "2023-05-09", "Routine EEG", "eeg_test", [
+        ("Posterior dominant rhythm", "occipital", "awake", "9.5", "Hz"), ("Amplitude", "occipital", "awake", "40", "uV"),
+        ("Photic response", None, "photic stimulation", "symmetric", None)]),
+    ("d000000000000017", "other", "2023-06-13", "Skin prick test", "allergy_skin_test", [
+        ("Histamine", None, "prick, wheal, control", "6", "mm"), ("Saline", None, "prick, wheal, control", "0", "mm"),
+        ("Zindle grass", None, "prick, wheal", "7", "mm"), ("Zindle grass", None, "prick, flare", "18", "mm"), ("Cat hair", None, "prick", "2+", None),
+        ("Dust mite", None, "prick", "negative", None)]),
+    ("d000000000000018", "other", "2023-09-19", "Urodynamics", "bladder_test", [
+        ("Qmax", None, "free flow", "18.2", "mL/s"), ("Post-void residual", None, "free flow", "35", "mL"),
+        ("Maximum cystometric capacity", None, "filling", "420", "mL"), ("Pdet at Qmax", None, "voiding", "38", "cmH2O")]),
+    ("d000000000000019", "other", "2023-11-07", "Gastric emptying scintigraphy", "gut_test", [
+        ("Percent retained", None, "solid meal, 1 h", "71", "%", "30 - 90"), ("Percent retained", None, "solid meal, 2 h", "44", "%", "0 - 60"),
+        ("Percent retained", None, "solid meal, 4 h", "6", "%", "0 - 10")]),
+    ("d00000000000001a", "other", "2024-01-16", "Hydrogen and methane breath test", "gut_test", [
+        (gas, None, f"lactulose, {at} min", value, "ppm") for gas, values in (("Hydrogen", ("4", "9", "31")), ("Methane", ("2", "2", "3")))
+        for at, value in zip((0, 60, 120), values, strict=True)]),
+    ("d00000000000001b", "other", "2024-02-20", "Caloric test", "balance_test", [
+        ("Unilateral weakness", "right ear", None, "12", "%", "0 - 25"), ("Directional preponderance", "left", None, "8", "%")]),
 ]
+# What a test's report concludes: a scan's goes whole with the imaging studies, any other's with the notes.
+_DEMO_CONCLUSIONS = {
+    "d000000000000016": {"notes": [{"page": 1, "section": "Impression", "text": "Synthetic normal awake EEG."}]},
+    "d000000000000019": {"imaging_studies": [{"page": 1, "modality": "Gastric emptying scintigraphy", "region": "stomach", "impression": "Synthetic gastric emptying within the printed range."}]},
+    "d00000000000001b": {"notes": [{"page": 1, "section": "Interpretation", "text": "Synthetic caloric responses, no conclusion drawn."}]},
+}
 
 
 def write_demo_tests(fx: Fixture) -> list[str]:
-    """Write synthetic lung, heart and hearing tests as verified documents."""
+    """Write synthetic lung, heart, hearing and less common tests as verified documents."""
     from diagnoser.checks import measured_fields
 
     for doc_id, doc_type, day, method, kind, rows in _DEMO_TESTS:
         _write_measured(fx, doc_id, doc_type, day, [
             {"page": 1, "kind": kind, "name": name, "site": site, "section": section, "unit_raw": unit, "measured_at": day, "method": method}
             | measured_fields(value, more[0] if more else None)
-            for name, site, section, value, unit, *more in rows])
+            for name, site, section, value, unit, *more in rows], **_DEMO_CONCLUSIONS.get(doc_id, {}))
     return [d for d, *_ in _DEMO_TESTS]
 
 

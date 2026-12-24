@@ -1,5 +1,5 @@
 """Measured values that aren't lab results: body scans, bone density, gut microbiome reports, sizes on an image, vital signs,
-and the numbers of heart, lung, sleep, nerve, hearing and eye tests.
+and the numbers of heart, lung, sleep, nerve, hearing, eye, EEG, allergy skin, bladder, gut and balance tests.
 
 One record table, `measurements` (records.py), holds them all; `kind` says which sort a row is (`KINDS`). A test on
 blood, urine, semen, stool or another sample with a conventional result stays in `lab_results` (contract.py draws the
@@ -10,6 +10,10 @@ against the page by `checks.check_measurements`; `body_scans` charts the body an
 A vital sign (kind `vital_sign`) also says where it was taken (`setting`, only when the document does) and the position
 it prints. A blood pressure is transcribed as printed, "128/82", and checked against the page so; `split_pressure` then
 makes its two rows. A value that isn't plainly two whole numbers stays the one row it is, with its text.
+
+A positive allergy skin test is a row here and never an allergy of the person's (`checks.check_skin_allergies`). An allergy
+blood test (IgE) and a urea breath test are lab results; a hydrogen or methane breath test is a gut test. A post-void
+residual is a bladder test's when that test measured it, and an image's when an ultrasound report prints it.
 
 What agents never see: `withheld` says whether a document's measurements stay out of every agent's view. One fetal or
 obstetric row (a crown-rump length, a gestational age) with its date would date a pregnancy (AGENTS.md, Privacy). The
@@ -24,16 +28,74 @@ from __future__ import annotations
 import re
 
 VITAL = "vital_sign"
-# The numbers of a test that isn't a lab's: an ECG or an echocardiogram, spirometry, a sleep study, nerve conduction, an audiogram, an eye exam.
-TESTS = ("heart_test", "lung_test", "sleep_test", "nerve_test", "hearing_test", "eye_test")
+EEG, SKIN, BLADDER, GUT, BALANCE = LESS_COMMON = ("eeg_test", "allergy_skin_test", "bladder_test", "gut_test", "balance_test")
+# The numbers of a test that isn't a lab's: an ECG or an echocardiogram, spirometry, a sleep study, nerve conduction, an audiogram, an eye exam,
+# and the less common ones: an EEG, an allergy skin test, urodynamics, manometry or a breath test, a caloric test or vHIT.
+TESTS = ("heart_test", "lung_test", "sleep_test", "nerve_test", "hearing_test", "eye_test", *LESS_COMMON)
 KINDS = ("body_composition", "bone_density", "microbiome", "imaging", VITAL, *TESTS, "other")
 SETTINGS = ("clinic", "home")
 KIND_LABELS = {
     "body_composition": "body composition", "bone_density": "bone density", "microbiome": "gut microbiome",
     "imaging": "imaging measurement", VITAL: "vital sign",
     "heart_test": "heart test", "lung_test": "lung test", "sleep_test": "sleep test", "nerve_test": "nerve test",
-    "hearing_test": "hearing test", "eye_test": "eye test", "other": "other",
+    "hearing_test": "hearing test", "eye_test": "eye test", EEG: "EEG", SKIN: "allergy skin test", BLADDER: "bladder function test",
+    GUT: "gut motility or reflux test", BALANCE: "balance test", "other": "other",
 }
+
+
+def title(kind: str) -> str:
+    """A kind's label as a heading; `str.capitalize` would write EEG as Eeg."""
+    label = KIND_LABELS[kind]
+    return label[:1].upper() + label[1:]
+
+
+# The two controls of a skin test, whose rows are never an allergen's: named as one, or histamine or the plain liquid alone.
+_CONTROL = re.compile(r"\bcontrols?\b", re.IGNORECASE)
+_CONTROL_LIQUIDS = {"histamine", "saline", "glycerin", "glycerine", "glycerol", "diluent"}
+_BESIDE_A_CONTROL = {"positive", "negative", "pos", "neg", "normal", "buffered", "glycerinated", "phosphate", "base", "dihydrochloride", "hcl", "solution", "mg", "ml",
+                     "prick", "intradermal", "wheal", "flare"}
+
+
+def is_control(kind: str | None, name: str | None, section: str | None = None) -> bool:
+    """Whether a skin test's row is its histamine or saline control, by its own words."""
+    if kind != SKIN:
+        return False
+    words = set(re.findall(r"[^\W\d_]+", (name or "").casefold()))
+    return bool(_CONTROL.search(f"{name or ''} | {section or ''}")) or bool(words & _CONTROL_LIQUIDS) and words <= _CONTROL_LIQUIDS | _BESIDE_A_CONTROL
+
+
+def measured_under(row) -> str | None:
+    """What a test's value was measured under, for a page: its section, the body position, and `control` for a skin test's control
+    that doesn't say so itself."""
+    row = dict(row)  # a cache from before `position` has no such column
+    kind, name, section = row["kind"], row["name"], row.get("section")
+    control = "control" if is_control(kind, name, section) and not _CONTROL.search(f"{name} | {section or ''}") else None
+    return ", ".join(p for p in (section, row.get("position") if kind in TESTS else None, control) if p) or None
+
+
+# Where a result belongs when it is printed like one of the other list's (contract.py draws the line). An allergy blood test and a
+# urea breath test are lab results: one value of one sample. A hydrogen or methane breath test is a gut test: a series of values,
+# each at its own time after one sugar, which a lab row has no field for.
+_IGE = re.compile(r"\bs?ige\b|\bimmunocap\b|\brast\b|\bku[a]?/l\b", re.IGNORECASE)
+_UREA_BREATH = re.compile(r"\burea\b|\bpylori\b|\bubt\b", re.IGNORECASE)
+_SKIN_WORDS = re.compile(r"\b(?:wheal|flare|intradermal|skin[\s-]+(?:prick|puncture)|(?:skin|prick|puncture|patch|scratch)[\s-]+test(?:s|ing)?)\b", re.IGNORECASE)
+_TUBERCULIN = re.compile(r"\btubercul\w*|\bmantoux\b|\btst\b|\bppd\b|\btb\b", re.IGNORECASE)
+_BREATH_GAS = re.compile(r"\b(?:hydrogen|methane|h2|ch4)\b", re.IGNORECASE)
+
+
+def is_lab_result(row: dict) -> bool:
+    """Whether a transcribed measurement is a lab result by its own words: an IgE among the skin tests, a urea breath test among the gut's."""
+    said = " ".join(str(row.get(k) or "") for k in ("name", "section", "method", "unit"))
+    return bool(_IGE.search(said)) if row.get("kind") == SKIN else row.get("kind") == GUT and bool(_UREA_BREATH.search(said))
+
+
+def is_test_result(lab: dict) -> bool:
+    """Whether a transcribed lab result is a skin test's or a hydrogen or methane breath test's by its own words."""
+    said = f"{lab.get('analyte') or ''} {lab.get('specimen') or ''}"
+    if _SKIN_WORDS.search(said):
+        return not (_TUBERCULIN.search(said) or _IGE.search(said))
+    return bool(_BREATH_GAS.search(said)) and ("breath" in said.casefold() or str(lab.get("unit") or "").strip().casefold() == "ppm")
+
 
 # Words that only an obstetric measurement, or a scan done for one, carries. Matching too much is the safe side here:
 # the rows stay on the owner's pages, and agents only lose a measurement.
@@ -43,7 +105,7 @@ _OBSTETRIC = re.compile(
     r"chorioni\w*|subchorionic|fund(?:al|us)\s+height|cephalic\s+index|femur\s+length|humerus\s+length|head\s+circumference|"
     r"deepest\s+(?:vertical\s+)?pocket|maximum\s+vertical\s+pocket|cervical\s+length|cervix\s+length|"
     r"(?:estimated\s+)?due\s+date|date\s+of\s+delivery|last\s+menstrual|mean\s+sac|sac\s+diameter|biophysical\s+profile|"
-    r"nasal\s+bone|menstrual\s+age|intrauterine\s+(?:growth|sac)|ob(?:[/-]?gyn)?|crl|efw|lmp|edd|iup|iugr)\b"
+    r"nasal\s+bone|(?:post[\s-]?)?(?:menstrual|conception(?:al)?)\s+age|intrauterine\s+(?:growth|sac)|ob(?:[/-]?gyn)?|crl|efw|lmp|edd|iup|iugr)\b"
     r"|\b\d{1,2}\s*(?:w|wk|wks|weeks?)[\s,+]*\d\s*(?:d|days?)\b",
     re.IGNORECASE,
 )
@@ -56,6 +118,17 @@ _SCANS = ("body_composition", "bone_density", "microbiome")  # whose document is
 # Kinds whose own words are enough to tell: "AC" is air conduction on an audiogram. A heart test isn't one: a fetal echo is.
 _NO_INITIALS = (*_SCANS, *(t for t in TESTS if t != "heart_test"))
 _ABDOMINAL = re.compile(r"\babdominal\s+circumference\b", re.IGNORECASE)  # a waist on a body scan
+# A bladder or an anorectal test is often done after a birth and says so: with the test's date, that dates the birth.
+_WHOSE = r"(?:(?:the|a|an|her|your|my|last|first|second|third|recent|previous|vaginal|normal|emergency|instrumental)\s+)"
+_AFTER_BIRTH = re.compile(
+    rf"\b(?:post[\s-]?(?:natal(?:ly)?|partum|delivery)|puerper\w*|obstetric\w*|child[\s-]?birth|c[\s/-]?sections?|c(?:a?e)sar(?:e|i)ans?|lscs|"
+    rf"(?:vaginal|forceps|vacuum|ventouse|instrumental|operative|assisted)[\s-]+(?:births?|deliver(?:y|ies))|svds?|oasis\s+(?:repairs?|injur\w+)|"
+    rf"ha(?:d|ving)\s+{_WHOSE}+(?:baby|child|son|daughter|twins)|(?:baby|child|son|daughter|twins?)\s+(?:was|were)\s+born|(?:giv(?:e|es|en|ing)|gave)\s+birth|birth\s+of|"
+    rf"(?:after|following|at|during|with|from|before)\s+{_WHOSE}*deliver(?:y|ies)|(?:after|following)\s+{_WHOSE}*(?:birth|labou?r|baby|child)|"
+    rf"since\s+(?:{_WHOSE}+(?:birth|labou?r|baby|child)|{_WHOSE}*delivery)|"
+    rf"deliver(?:ed|ing|y\s+of)\s+{_WHOSE}*(?:healthy\s+)?(?:baby|child|infant|son|daughter|boy|girl|twins?)|"
+    rf"perineal\s+(?:tears?|lacerations?|trauma)|(?:first|second|third|fourth|1st|2nd|3rd|4th)[\s-]+degree\s+(?:perineal\s+)?(?:tears?|lacerations?)|"
+    rf"breast[\s-]?feeding|lactating|(?:her|your|my)\s+newborn|newborn\s+(?:baby|child|son|daughter|twins?)|nursing\s+(?:her|your|my|a|the)\s+(?:baby|child|infant|newborn|son|daughter|twins?)|episiotom\w*|lochia\w*)\b", re.IGNORECASE)
 
 
 def _obstetric(row: dict) -> bool:
@@ -76,7 +149,8 @@ def _obstetric(row: dict) -> bool:
 
 def withheld(record: dict) -> bool:
     """Whether a document's measurements stay out of every agent's view: any of them, or an imaging study beside
-    them, is fetal or obstetric. Document-wide, since the other rows carry the same date.
+    them, is fetal or obstetric. Document-wide, since the other rows carry the same date. Beside an EEG, a skin, bladder,
+    gut or balance test, words that say a birth went before count as well (`_AFTER_BIRTH`).
 
     `rebuild` asks it of the verified record, so a row dropped later on the Rows page still counts. One corrected or
     dropped on Review was a misreading, and doesn't: the record no longer holds a word that says pregnancy."""
@@ -88,6 +162,10 @@ def withheld(record: dict) -> bool:
     around = [str(record.get("doc_type") or "").replace("_", " "), *_texts(record, "imaging_studies", "modality", "region", "impression", "incidental")]
     if any(m.get("kind") not in _SCANS for m in rows):  # an ultrasound can say so only in its findings
         around += [*_texts(record, "notes", "section", "text"), *_texts(record, "conditions", "label"), *_texts(record, "follow_ups", "text")]
+    if any(m.get("kind") in LESS_COMMON for m in rows):
+        own = _texts(record, "measurements", "name", "site", "section", "method", "value_raw", "value_text", "ref_text", "position")
+        if _AFTER_BIRTH.search(" | ".join([*around, *own])):
+            return True
     return bool(_OBSTETRIC.search(" | ".join(around)))
 
 

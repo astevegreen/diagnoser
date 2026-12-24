@@ -112,7 +112,7 @@
 {% if numbers and (numbers.groups or numbers.left_out) %}
 <section id="test-numbers">
   <h2>Test numbers</h2>
-  <p class="muted">Numbers from heart, lung, sleep, nerve, hearing and eye tests, one chart for each name, site and condition it was measured under. Two methods get a line each and are never joined, and a report that prints no method gets open markers and no line. Nothing is converted, a range is drawn only where the report prints one, and nothing here says what a value means.</p>
+  <p class="muted">Numbers from heart, lung, sleep, nerve, hearing, eye, EEG, allergy skin, bladder, gut and balance tests, one chart for each name, site and condition it was measured under. A skin test's size is its result, not an allergy; a grade or a word is listed under Not charted, as printed. Two methods get a line each and are never joined, and a report that prints no method gets open markers and no line. Nothing is converted, a range is drawn only where the report prints one, and nothing here says what a value means.</p>
   {% for kind, label, charts in numbers.groups %}
   <details class="sub"{% if charts | length <= 12 %} open{% endif %}>
     <summary>{{ label }} ({{ charts | length }})</summary>

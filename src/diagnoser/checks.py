@@ -35,6 +35,8 @@ transcriber returned:
 `measurements`, whose values carry a sign. `check_events`, at the end, looks for a
 vaccination or a procedure read as given or done when the page says otherwise, and
 `check_family` for a relative's illness read as there when the page says no.
+`check_skin_allergies` looks for an allergy that is only a skin test's result, and
+`check_homes` for a result in the wrong one of the two lists.
 
 A check names the row by table, index, page and kind, never by value, so
 check lists can be printed as counts and shown on the page.
@@ -48,6 +50,7 @@ from dataclasses import dataclass
 
 from diagnoser import family
 from diagnoser.dates import date_precision, is_ahead, read_event_date
+from diagnoser.measurements import SKIN, is_control, is_lab_result, is_test_result
 from diagnoser.normalize import UNITS, unit_key
 from diagnoser.ocr import Word
 
@@ -558,6 +561,8 @@ def _value_spots(words: list[str], value: str, name: str) -> list[int]:
     num, comp, out = signed_number(value), comparator(value), []
     if _PAIR.fullmatch(value):
         return _pair_spots(words, value)
+    if num is None and _GRADE.fullmatch(value):
+        return _grade_spots(words, value)
     if num is None:
         phrase = _spans(words, value)
         return [i for i, _ in phrase if not _negated([_norm(w) for w in words], i)]
@@ -575,6 +580,27 @@ def _value_spots(words: list[str], value: str, name: str) -> list[int]:
             if got == -num or (got == num and not _SCORE.search(name)):
                 out.append(i)
         elif got == num:
+            out.append(i)
+    return out
+
+
+# A grade made of signs, as a skin test's `2+`, `+++`, `+/-` or `?+`. `_bare` drops its signs, so it is compared whole: 2+ isn't 2.
+_GRADE_SIGNS = rf"\s\d?()/+±{re.escape(_MINUS)}"
+_GRADE = re.compile(rf"(?=.*[+±]|\D*$)[{_GRADE_SIGNS}]*[+±{re.escape(_MINUS)}][{_GRADE_SIGNS}]*")
+
+
+def _grade_spots(words: list[str], value: str) -> list[int]:
+    """The positions in a row that print a grade, every sign of it, and nothing stuck to it."""
+    def signs(text: str) -> str:
+        return re.sub(rf"[{re.escape(_MINUS)}]", "-", "".join(text.split())).strip(",;:")
+
+    want, got = signs(value), [signs(w) for w in words]
+    out = []
+    for i, first in enumerate(got):
+        run, j = first, i + 1
+        while first and j < len(got) and len(run) < len(want):
+            run, j = run + got[j], j + 1
+        if first and run in (want, f"({want})"):
             out.append(i)
     return out
 
@@ -617,14 +643,14 @@ def check_measurements(items: list[dict], words_by_page: dict[int, list[Word]], 
 
     pages = {p: rows(ws) for p, ws in words_by_page.items()}
     texts = {p: [[w.text for w in r] for r in rs] for p, rs in pages.items()}
-    twice = {(r["page"], _bare(r["analyte"]), signed_number(r["value"])) for r in labs}
+    twice = {(r["page"], _bare(r["analyte"]), signed_number(r["value"])): r for r in labs}
     for i, m in enumerate(items):
         printed, words = pages.get(m["page"]), texts.get(m["page"])
         if not printed:
             flag(i, "page_has_no_words")
             continue
         value, name = m["value"], _printed_name(m)
-        if signed_number(value) is not None and (m["page"], _bare(m["name"]), signed_number(value)) in twice:
+        if signed_number(value) is not None and same_result(m, twice.get((m["page"], _bare(m["name"]), signed_number(value)))):
             flag(i, "also_a_lab_result")
         named = {n: spans for n, r in enumerate(words) if (spans := _spans(r, name) or _spans(r, m["name"]))}
         sited = {n for n, r in enumerate(words) if _spans(r, m.get("site"))}
@@ -650,6 +676,93 @@ def check_measurements(items: list[dict], words_by_page: dict[int, list[Word]], 
             if signed_number(value) in (low, high) and best == 1 and not _range_apart(words, beside | under, m.get("ref_range")):
                 flag(i, "value_is_ref_bound")
     return found
+
+
+def same_result(m: dict, lab: dict | None) -> bool:
+    """Whether a measurement is a lab result of the same name and number given again. A skin test and an IgE of one allergen are
+    two tests, which their units tell apart."""
+    if lab is None or m.get("kind") != SKIN:
+        return lab is not None
+    return _bare_unit(m.get("unit")) == _bare_unit(lab.get("unit"))
+
+
+def check_homes(measured: list[dict], labs: list[dict]) -> list[tuple[str, int, str]]:
+    """(table, row, kind) of each result that by its own words belongs in the other list (measurements.py says which goes where)."""
+    return [("measurements", i, "belongs_in_labs") for i, m in enumerate(measured) if is_lab_result(m)] + \
+        [("lab_results", i, "belongs_in_measurements") for i, r in enumerate(labs) if is_test_result(r)]
+
+
+# Words that state an allergy, never the name of a test, a clinic or an illness ("allergy skin test", "allergic rhinitis").
+_SAYS_ALLERGIC = re.compile(r"\ballergic\s+(?:reactions?\s+)?to\b|\ballerg(?:y|ies)\b(?!\s+(?:results?|reports?|skin|blood|patch|prick|scratch|intradermal|test\w*|panels?|clinic|cent(?:er|re)|extracts?|serum|"
+                            r"immunotherapy|evaluation|work|and\s+(?:asthma|immunology)))|\banaphyla\w*", re.IGNORECASE)
+# ... unless the clause denies it or only asks: "no history of allergy to", "tested for allergy to".
+_NOT_ALLERGIC = re.compile(r"\b(?:no|not|none|never|nor|den(?:y|ies|ied)|without|negative|unlikely|possible|suspect\w*|whether|rule[ds]?\s+out|nkd?a|"
+                           r"(?:test\w*|evaluat\w+|assess\w*|screen\w*|refer\w*)\s+for)\b", re.IGNORECASE)
+_ALLERGY_WORDS = r"(?:(?:known|drug|food|medication|medicine|environmental|current|patient|reported|other)\s+(?:and\s+|/\s*)?)*"
+_ALLERGY_LINE = re.compile(rf"\W*{_ALLERGY_WORDS}allergies\b[^:]{{0,40}}:", re.IGNORECASE)
+_ALLERGY_HEADING = re.compile(rf"\W*{_ALLERGY_WORDS}(?:allergies|allergy\s+(?:list|history))(?:\s*(?:and|or|/|&)\s*(?:[\w-]+\s*){{1,3}})?\W*", re.IGNORECASE)
+_LIST_ENDS = re.compile(r":\s*$|\b(?:tests?|testing|tested|prick|intradermal|patch|wheal|flare|impression|assessment|results?|controls?)\b", re.IGNORECASE)
+_A_RESULT = re.compile(r"\b(?:positive|negative|skin|prick|patch|intradermal|wheal|flare|\d+\s*mm)\b", re.IGNORECASE)
+_SKIN_TESTED = re.compile(r"\b(?:skin|prick|patch|intradermal|wheal|sensiti[sz]\w+)\b", re.IGNORECASE)
+
+
+def _tested_on_skin(substance: str, measured: list[dict]) -> bool:
+    """Whether a skin test names this substance: all the words of one are among the other's, so "Cat" is "Cat hair"."""
+    want = set(re.findall(r"\w+", substance.casefold()))
+    names = [set(re.findall(r"\w+", m["name"].casefold())) for m in measured if m.get("kind") == SKIN and not is_control(SKIN, m["name"], m.get("section"))]
+    return bool(want) and any(n and (n <= want or want <= n) for n in names)
+
+
+def _denied(text: str) -> bool:
+    """Whether an allergies line, or a line under that heading, opens with a no: "NKDA", "none known"."""
+    return _NOT_ALLERGIC.match(text.lstrip(" :-")) is not None
+
+
+def _states_allergy(substance: str, lines: list[list[str]]) -> bool:
+    """Whether a line says the person is allergic to the substance, or lists it under an allergies heading. An impression such as
+    "positive skin tests to cat hair" says neither."""
+    listing = False  # below an allergies heading, until the next heading or the test itself
+    for n, line in enumerate(lines):
+        text = re.sub(r"(?<=\w)-allergic\b", " allergy", " ".join(line), flags=re.IGNORECASE)  # "penicillin-allergic"
+        line = text.split()
+        if _ALLERGY_HEADING.fullmatch(text):
+            listing = True
+            continue
+        opened = _ALLERGY_LINE.match(text)  # "Allergies: Penicillin, latex,"
+        if opened:
+            here = not _denied(text[opened.end():])
+            listing = here and text.rstrip().endswith(",")
+        else:
+            here = listing = listing and bool(text.strip()) and not _LIST_ENDS.search(text) and not _denied(text)
+        if not _spans(line, substance):
+            continue
+        if here:
+            return True
+        if n and re.search(r"\ballerg(?:ic|y|ies)\s+to\s*$", before := " ".join(lines[n - 1]), re.IGNORECASE):  # the sentence runs over two lines
+            text = f"{before} {text}"
+        for clause in re.split(r"\.(?!\d)|;", text):
+            said = _SAYS_ALLERGIC.search(clause)
+            if not said or not _spans(clause.split(), substance) or _NOT_ALLERGIC.search(clause) or family.names_relative(clause):
+                continue
+            if clause[said.end():].lstrip().startswith(":") and _SKIN_TESTED.search(clause):  # "Allergy: positive skin tests to cat hair"
+                continue
+            # "Seasonal allergies, skin test positive to cat hair": the part naming it speaks of the test alone
+            own = [part for part in clause.split(",") if _spans(part.split(), substance)]
+            if not own or any(_SAYS_ALLERGIC.search(part) or not _A_RESULT.search(part) for part in own):
+                return True
+    return False
+
+
+def printed_lines(words_by_page: dict[int, list[Word]]) -> list[list[str]]:
+    return [[w.text for w in line] for ws in words_by_page.values() for line in rows(ws)]
+
+
+def check_skin_allergies(allergies: list[dict], meds: list[dict], measured: list[dict], lines: list[list[str]]) -> list[tuple[str, int]]:
+    """(table, row) of each allergy, and each medication named as one, that a skin test in the document (`lines`, each its
+    words) tested and that no line calls an allergy: `allergy_only_tested`. A positive skin test isn't an allergy of the person's unless the document says so."""
+    named = [("allergies", i, a["substance"]) for i, a in enumerate(allergies)] + \
+        [("med_mentions", i, m["name_raw"]) for i, m in enumerate(meds) if m.get("context") == "allergy"]
+    return [(table, i) for table, i, substance in named if _tested_on_skin(substance, measured) and not _states_allergy(substance, lines)]
 
 
 def _bare_unit(text: str | None) -> str:

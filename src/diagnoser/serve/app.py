@@ -1626,7 +1626,7 @@ def create_app(state: ServeState) -> FastAPI:
 
     @app.get("/trends/{profile}/test/{key}.html")
     async def test_chart(request: Request, profile: str, key: str):
-        """One number of a heart, lung, sleep, nerve, hearing or eye test: a series per method, never joined."""
+        """One number of a test that isn't a lab's (`measurements.TESTS`): a series per method, never joined."""
         from diagnoser import trends
 
         if not (_PROFILE_RE.fullmatch(profile) and re.fullmatch(test_numbers.CHART_PATTERN, key)):

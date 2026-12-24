@@ -73,10 +73,27 @@ STUDIES: dict[str, tuple[str, str]] = {
     "ecg": ("ECG", r"(?i:e[ck]gs?|electrocardiograms?)"),
     "holter": ("heart monitor", r"(?i:holter(?: monitor)?|event monitor)"),
     "stress_test": ("stress test", r"(?i:(?:cardiac |exercise |nuclear )?stress tests?|treadmill test)"),
-    "eeg": ("EEG", r"(?i:eegs?|electroencephalograms?)"),
+    "eeg": ("EEG", r"(?i:eegs?|electroencephalogra(?:ms?|phy))"),
     "emg": ("EMG or nerve conduction study", r"(?i:emgs?|electromyogra(?:ms?|phy)|nerve conduction stud(?:y|ies))"),
     "sleep_study": ("sleep study", r"(?i:sleep stud(?:y|ies)|polysomnogra(?:ms?|phy))"),
     "lung_function": ("lung function test", r"(?i:spirometry|(?:pulmonary|lung) function tests?)"),
+    # The less common tests. A bare "breath test" isn't listed (it may be the urea one, a lab result), nor "ENG" (a nerve test's name as well),
+    # nor a "head impulse test", which is done by hand at a visit.
+    "skin_prick": ("allergy skin test", r"(?i:(?:skin[ -])?prick test(?:s|ing)?|skin[ -]prick(?:s|ing)?|allergy skin test(?:s|ing)?|intradermal (?:allergy |skin )?test(?:s|ing)?)"),
+    "patch_test": ("patch test", r"(?i:patch test(?:s|ing)?)"),
+    "urodynamics": ("urodynamics", r"(?i:(?:video[ -]?)?urodynamics?(?: (?:stud(?:y|ies)|test(?:s|ing)?))?|cystometrograms?|cystometry)"),
+    "uroflow": ("urine flow test", r"(?i:uroflow(?:metry)?(?: (?:stud(?:y|ies)|test(?:s|ing)?))?)"),
+    "esophageal_manometry": ("esophageal manometry", r"(?i:o?esophageal (?:(?:high[ -]resolution|motility) )?(?:manometry|motility stud(?:y|ies)))"),
+    "anorectal_manometry": ("anorectal manometry", r"(?i:anorectal manometry)"),
+    "ph_study": ("reflux (pH) test", r"(?i:(?:esophageal |ambulatory )?ph(?:[ -]impedance)?[ -](?:monitoring|stud(?:y|ies)|probe(?: stud(?:y|ies))?|testing))"),
+    "gastric_emptying": ("gastric emptying study", r"(?i:gastric emptying (?:breath )?(?:scans?|stud(?:y|ies)|tests?|scintigraphy))"),
+    "transit_study": ("gut transit study", r"(?i:(?:colon(?:ic)?|whole[ -]gut|small[ -]bowel) transit (?:scans?|stud(?:y|ies)|tests?|scintigraphy)|sitz ?markers? (?:stud(?:y|ies)|tests?))"),
+    "breath_test": ("hydrogen or methane breath test", r"(?i:(?:(?:hydrogen|methane|lactulose|glucose|lactose|fructose|sibo)(?:[ /-]| and ))+breath test(?:s|ing)?)"),
+    "vng": ("VNG or caloric test", r"(?i:vngs?|(?:video|electro)nystagmogra(?:ms?|phy)|caloric test(?:s|ing)?)"),
+    "vhit": ("video head impulse test", r"(?i:vhit|video head[ -]impulse(?: test(?:s|ing)?)?)"),
+    "vemp": ("VEMP test", r"(?i:(?:cervical |ocular )?(?:[co]?vemps?|vestibular[ -]evoked myogenic potentials?)(?: test(?:s|ing)?)?)"),
+    "rotary_chair": ("rotary chair test", r"(?i:rota(?:ry|tional)[ -]chair(?: test(?:s|ing)?)?)"),
+    "posturography": ("posturography", r"(?i:(?:computeri[sz]ed )?(?:dynamic )?posturography)"),
     "colonoscopy": ("colonoscopy", r"(?i:colonoscop(?:y|ies)|sigmoidoscopy)"),
     "endoscopy": ("endoscopy", r"(?i:endoscop(?:y|ies)|egd|gastroscopy)"),
     "biopsy": ("biopsy", r"(?i:biops(?:y|ies))"),
@@ -556,14 +573,14 @@ def _load(conn: sqlite3.Connection, profile: str) -> dict[str, Doc]:
     for d in docs.values():
         if d.doc_type == "microbiome_report":
             d.studies.append(MICROBIOME_REPORT)
-    for doc_id, kind, name, site, method, day in _measured(conn, own, profile):
+    for doc_id, kind, name, site, method, day, section in _measured(conn, own, profile):
         if kind == "microbiome":
             d = docs[doc_id]
             d.sampled = max(d.sampled, (day or "")[:10])
             if MICROBIOME_REPORT not in d.studies:
                 d.studies.append(MICROBIOME_REPORT)
             continue
-        if tested := test_numbers.study(kind, name, method):
+        if tested := test_numbers.study(kind, name, method, section):
             d, (test, said) = docs[doc_id], tested
             row = (test, frozenset(), "")
             # A letter quotes a test's number and isn't its report: at most offered, never taken as found.
@@ -618,7 +635,7 @@ def _cultures(conn: sqlite3.Connection, own: str, profile: str) -> list:
 def _measured(conn: sqlite3.Connection, own: str, profile: str) -> list:
     """The measurements that may be a study of their own; none in a cache from before the table."""
     try:
-        return conn.execute(f"SELECT m.doc_id, m.kind, m.name, m.site, m.method, m.measured_at FROM measurements m {own} ORDER BY m.doc_id, m.id", (profile,)).fetchall()
+        return conn.execute(f"SELECT m.doc_id, m.kind, m.name, m.site, m.method, m.measured_at, m.section FROM measurements m {own} ORDER BY m.doc_id, m.id", (profile,)).fetchall()
     except sqlite3.OperationalError:
         return []
 
