@@ -30,6 +30,7 @@ RULES_OUT = (CLINICIAN, SELF)  # whose word can go on the Ruled out list; an AI'
 SUSPECTED = "suspected"
 ACTIVE, RESOLVED, UNKNOWN = "active", "resolved", "unknown"
 SYMPTOM_STATUSES = (ACTIVE, RESOLVED, UNKNOWN)
+LOCAL_NOTES = ("text-note-", "page-note-")  # how a local note's extractor version begins
 PERSONAL = (SELF, AI)  # the authors (`records.AUTHORS`) whose documents aren't a clinic's
 
 KIND_LABELS = {CAUSE: "Possible cause", TEST: "Test to ask about", TREATMENT: "Treatment to ask about", ALLERGY: "Possible allergy"}
@@ -92,6 +93,11 @@ def doubt(table: str, row: dict, lines: list[str], cited: bool = False) -> str |
     return None
 
 
+def local_note(record: dict) -> bool:
+    """A document kept as a local note: its text whole, never read by the AI service nor sorted into rows."""
+    return str(record.get("extractor_version") or "").startswith(LOCAL_NOTES)
+
+
 def shows_speakers(lines: list[str]) -> bool:
     """Whether a chat's text says who speaks: a turn of the person's and one of the assistant's."""
     plain = [_MARKUP.sub(" ", line) for line in lines]
@@ -105,8 +111,8 @@ _ADVICE = ("follow_ups", "med_mentions", "allergies")
 def author_checks(record: dict, author: str | None, speakers: bool | None) -> list[dict]:
     """The checks that follow from who wrote the document, as a staging file keeps the others. `speakers` is what
     `shows_speakers` said when it was read; None, from before that was asked, counts as no."""
-    if author not in PERSONAL or str(record.get("extractor_version") or "").startswith(("text-note-", "page-note-")):
-        return []  # a local note was never sorted into rows
+    if author not in PERSONAL or local_note(record):
+        return []
     tables = {t: [r for r in rows if isinstance(r, dict)] for t, rows in record.items() if isinstance(rows, list)}
     out = [_check("conditions", i, r, WHO_DIAGNOSED) for i, r in enumerate(tables.get("conditions", []))]
     if author != AI:

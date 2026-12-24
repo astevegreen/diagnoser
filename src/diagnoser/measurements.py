@@ -161,7 +161,8 @@ def withheld(record: dict) -> bool:
         return True
     around = [str(record.get("doc_type") or "").replace("_", " "), *_texts(record, "imaging_studies", "modality", "region", "impression", "incidental")]
     if any(m.get("kind") not in _SCANS for m in rows):  # an ultrasound can say so only in its findings
-        around += [*_texts(record, "notes", "section", "text"), *_texts(record, "conditions", "label"), *_texts(record, "follow_ups", "text")]
+        around += [*_texts(record, "notes", "section", "text"), *_texts(record, "conditions", "label"), *_texts(record, "follow_ups", "text"),
+                   *_texts(record, "symptoms", "title", "course", "triggers", "detail"), *_texts(record, "ideas", "label", "detail")]
     if any(m.get("kind") in LESS_COMMON for m in rows):
         own = _texts(record, "measurements", "name", "site", "section", "method", "value_raw", "value_text", "ref_text", "position")
         if _AFTER_BIRTH.search(" | ".join([*around, *own])):

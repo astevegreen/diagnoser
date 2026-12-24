@@ -5,3 +5,4 @@
   <button type="submit" class="secondary">Undo</button>
 </form>
 {% endif %}
+{% if ruled %}<p class="banner ok">The document you just verified says something was ruled out. <a href="/review/{{ ruled }}/rows">Add it to your Ruled out list</a> if you agree.</p>{% endif %}

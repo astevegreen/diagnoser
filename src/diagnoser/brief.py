@@ -554,13 +554,17 @@ def _medications(conn: sqlite3.Connection, profile: str, limits: dict[str, int],
 
 
 def _allergies(conn: sqlite3.Connection, profile: str, cites: _Cites, limits: dict[str, int]) -> dict:
+    """The stated allergies, then the ones only suspected, so the row limit never hides a stated one behind them. One that
+    a document states and another only suspects is stated."""
     rows = _rows(
         conn,
-        """SELECT a.substance, a.reaction, a.severity, a.basis, a.doc_id, a.page, a.line, a.line_end, d.authored_by
+        """SELECT a.substance, a.certainty, a.rxcui, a.reaction, a.severity, a.basis, a.doc_id, a.page, a.line, a.line_end, d.authored_by
            FROM allergies a LEFT JOIN documents d USING (doc_id) JOIN profiles p USING (profile_id)
-           WHERE p.token = ? ORDER BY a.substance COLLATE NOCASE, a.id""",
+           WHERE p.token = ? ORDER BY a.certainty IS NOT NULL, a.substance COLLATE NOCASE, a.id""",
         (profile,),
     )
+    stated = {k for r in rows if not r["certainty"] for k in _allergen(r)}
+    rows = [r for r in rows if not (r["certainty"] and _allergen(r) & stated)]
     out = _section(rows, limits["allergies"])
     negatives = []
     if _has_table(conn, "exclusions"):
@@ -577,6 +581,12 @@ def _allergies(conn: sqlite3.Connection, profile: str, cites: _Cites, limits: di
         row["cite"] = cites.label(row)
     out["negatives"] = neg
     return out
+
+
+def _allergen(row: dict) -> set[str]:
+    """What makes two allergy rows one allergen: its name's words, or its RxCUI."""
+    name = " ".join(re.findall(r"\w+", row["substance"].casefold()))
+    return {name, *([f"rxcui {row['rxcui']}"] if row["rxcui"] else [])}
 
 
 def _ref_key(e: dict) -> tuple:

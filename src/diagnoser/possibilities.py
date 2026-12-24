@@ -18,7 +18,7 @@ import secrets
 from datetime import date
 from pathlib import Path
 
-from diagnoser import differential_record, evidence, events, family, issues, literature, place, questionnaires
+from diagnoser import differential_record, evidence, events, family, ideas, issues, literature, place, questionnaires
 from diagnoser import differentials as dx
 from diagnoser.errors import UserError
 from diagnoser.inventory import Inventory
@@ -149,7 +149,14 @@ def _grown(row: dict) -> str:
     return ", ".join(str(row[k]) for k in ("test", "specimen", "organism", "growth", "result", "collected_at") if row.get(k))
 
 
-_WORDED = {"questionnaires": _score, "cultures": _grown, "susceptibilities": _tested}  # how each reads when cited
+def _felt(row: dict) -> str:
+    """A symptom a document tells, with whose account it is: nobody examined the person's own."""
+    when = [f"{word} {row[k]}" for k, word in (("onset", "began"), ("ended", "ended")) if row.get(k)]
+    told = {ideas.SELF: "from your own note", ideas.AI: "from your note, written with an AI"}.get(row.get("authored_by"))
+    return ", ".join(str(x) for x in (row["title"], row.get("body_site"), *when, row.get("course"), row.get("detail"), told) if x)
+
+
+_WORDED = {"symptoms": _felt, "questionnaires": _score, "cultures": _grown, "susceptibilities": _tested}  # how each reads when cited
 
 
 def _cited(ref: str, refs: dict[str, dict]) -> str:

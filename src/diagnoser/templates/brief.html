@@ -170,7 +170,7 @@ footer { color: #444; font-size: 7pt; border-top: 0.5pt solid #999; padding-top:
       <table>{{ cols([33, 30, 14, 14, 9]) }}
         <tr><th>Substance</th><th>Reaction</th><th>Severity</th><th>Basis</th><th>Page</th></tr>
         {% for r in sec.rows %}
-        <tr><td>{{ r.substance }}</td><td>{{ r.reaction or "" }}</td><td>{{ r.severity or "" }}</td><td>{{ r.basis or "" }}</td><td>{{ r.cite or "" }}</td></tr>
+        <tr><td>{{ r.substance }}{% if r.certainty %} (not confirmed){% endif %}</td><td>{{ r.reaction or "" }}</td><td>{{ r.severity or "" }}</td><td>{{ r.basis or "" }}</td><td>{{ r.cite or "" }}</td></tr>
         {% endfor %}
       </table>
       {% endif %}

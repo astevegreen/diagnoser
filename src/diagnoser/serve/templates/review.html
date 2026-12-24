@@ -160,6 +160,7 @@
 
       {% for group in others %}
       <h2>{{ group.heading }}</h2>
+      {% if group.table == "ideas" %}<p class="muted">What somebody suspects or suggested, and nobody has established. These stay on this computer's pages: agents can't read them and no brief prints them.</p>{% endif %}
       {% for row in group.rows %}
       <fieldset class="lab{% if row.checks %} flagged{% endif %}" id="{{ group.prefix }}-{{ row.i }}">
         <legend>{{ group.heading }}, row {{ row.i + 1 }}{% if row.place %}, {{ row.place }}{% endif %}</legend>
@@ -170,6 +171,12 @@
           {% set name = group.prefix ~ "-" ~ row.i ~ "-" ~ f %}
           {% if f in long_fields %}
           <label class="long">{{ group.labels[f] }} <textarea name="{{ name }}" rows="3"{% if name == focus %} autofocus{% endif %}>{{ row["values"][f] }}</textarea></label>
+          {% elif f in choices.get(group.table, {}) %}
+          {% set empty, options = choices[group.table][f] %}
+          <label>{{ group.labels[f] }} <select name="{{ name }}"{% if name == focus %} autofocus{% endif %}>
+            {% if empty != "pick one" or row["values"][f] not in (options | map("first") | list) %}<option value=""{% if not row["values"][f] %} selected{% endif %}>{{ empty }}</option>{% endif %}
+            {% for val, label in options %}<option value="{{ val }}"{% if row["values"][f] == val %} selected{% endif %}>{{ label }}</option>{% endfor %}
+          </select></label>
           {% elif f == "status" and group.table in status_labels %}
           <label>{{ group.labels[f] }} <select name="{{ name }}"{% if name == focus %} autofocus{% endif %}>
             {% if row["values"][f] not in (status_labels[group.table] | map("first") | list) %}<option value="" selected>pick one</option>{% endif %}
@@ -198,10 +205,10 @@
           {% elif f in ("due_by", "measured_at", "answered_at", "collected_at") %}
           {% set fv = row["values"][f] %}
           <label>{{ group.labels[f] }} {% if not fv or (fv | is_iso_day) %}<input type="date" name="{{ name }}" value="{{ fv }}"{% if name == focus %} autofocus{% endif %}>{% else %}<input type="text" name="{{ name }}" value="{{ fv }}" placeholder="YYYY-MM-DD"{% if name == focus %} autofocus{% endif %}>{% endif %}</label>
-          {% elif f in ("onset", "given_at", "done_at") %}
+          {% elif f in ("onset", "ended", "given_at", "done_at") %}
           {% set ov = row["values"][f] %}
           {% set is_day = ov and (ov | is_iso_day) %}
-          <label>{{ group.labels[f] }} <input type="date" name="{{ name }}" value="{{ ov if is_day else '' }}"{% if name == focus %} autofocus{% endif %}> <input type="text" name="{{ name }}_partial" value="{{ ov if ov and not is_day else '' }}" placeholder="{% if f == "onset" %}or YYYY-MM / YYYY / text{% else %}or YYYY-MM / YYYY{% endif %}"><input type="hidden" name="{{ name }}_was_partial" value="{{ ov if ov and not is_day else '' }}"></label>
+          <label>{{ group.labels[f] }} <input type="date" name="{{ name }}" value="{{ ov if is_day else '' }}"{% if name == focus %} autofocus{% endif %}> <input type="text" name="{{ name }}_partial" value="{{ ov if ov and not is_day else '' }}" placeholder="{% if f in ("onset", "ended") %}or YYYY-MM / YYYY / text{% else %}or YYYY-MM / YYYY{% endif %}"><input type="hidden" name="{{ name }}_was_partial" value="{{ ov if ov and not is_day else '' }}"></label>
           {% else %}
           <label>{{ group.labels[f] }} <input name="{{ name }}" value="{{ row["values"][f] }}"{% if name == focus %} autofocus{% endif %}></label>
           {% endif %}
@@ -209,6 +216,14 @@
         </div>
         {% if row.date_read %}<p class="muted">Read as {{ row["values"].due_by or row["values"].measured_at or row["values"].given_at or row["values"].done_at or row["values"].answered_at or row["values"].collected_at }} from {{ row.date_read }}, month first. Change it if the page prints the day first.</p>{% endif %}
         {% if row.date_from_doc %}<p class="muted">{% if group.table == "measurements" %}Measured on: document's date. Set Taken at to home and it is left out, unless you type another.{% elif group.table == "questionnaires" %}Filled in on: document's date.{% else %}Collected on: document's date.{% endif %}</p>{% endif %}
+        {% if row.said %}
+        {% set name = group.prefix ~ "-" ~ row.i ~ "-said" %}
+        <label>Who says so <select name="{{ name }}"{% if name == focus %} autofocus{% endif %}>
+          {% if row.said.waiting %}<option value=""{% if not row.said.value %} selected{% endif %}>pick one</option>{% endif %}
+          {% for val, label in said_labels %}<option value="{{ val }}"{% if row.said.value == val %} selected{% endif %}>{{ label }}</option>{% endfor %}
+        </select></label>
+        {% endif %}
+        {% if group.table == "ideas" and row["values"].ruled_out_by in rules_out %}<p class="muted">Ruled out already: once this document is verified, its Rows page offers to add it to your Ruled out list.</p>{% endif %}
         <label class="drop"><input type="checkbox" name="{{ group.prefix }}-{{ row.i }}-drop"{% if row.drop %} checked{% endif %}> Drop this row (not on the page)</label>
       </fieldset>
       {% endfor %}

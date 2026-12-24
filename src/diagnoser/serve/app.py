@@ -1066,7 +1066,7 @@ def create_app(state: ServeState) -> FastAPI:
         return RedirectResponse(f"/inventory?msg={'missing_forgotten' if removed else 'unchanged'}#missing", status_code=303)
 
     @app.get("/review")
-    async def review_queue_page(request: Request, msg: str = "", undo: str = ""):
+    async def review_queue_page(request: Request, msg: str = "", undo: str = "", ruled: str = ""):
         from diagnoser import note_reading, review
 
         cfg = _load(state)
@@ -1094,6 +1094,7 @@ def create_app(state: ServeState) -> FastAPI:
                 dismissed=dismissed,
                 local_notes=local_notes,
                 undo=_undo_doc(undo) if msg == "dismissed" else "",
+                ruled=_undo_doc(ruled),
             )
         return _render(
             "review_done.html",
@@ -1107,10 +1108,11 @@ def create_app(state: ServeState) -> FastAPI:
             dismissed=dismissed,
             local_notes=local_notes,
             undo=_undo_doc(undo) if msg == "dismissed" else "",
+            ruled=_undo_doc(ruled),
         )
 
     @app.get("/review/next")
-    async def review_next(msg: str = "", undo: str = ""):
+    async def review_next(msg: str = "", undo: str = "", ruled: str = ""):
         from diagnoser import review
 
         cfg = _load(state)
@@ -1118,12 +1120,14 @@ def create_app(state: ServeState) -> FastAPI:
         suffix = f"?msg={msg}" if msg in MESSAGES else ""
         if suffix and msg == "dismissed" and _undo_doc(undo):
             suffix += f"&undo={undo}"
+        if suffix and _undo_doc(ruled):
+            suffix += f"&ruled={ruled}"
         if q:
             return RedirectResponse(f"/review/{q[0][0]}/{q[0][1]}{suffix}", status_code=303)
         return RedirectResponse(f"/review{suffix}", status_code=303)
 
     @app.get("/review/{profile}/{doc_id}")
-    async def review_doc(request: Request, profile: str, doc_id: str, msg: str = "", undo: str = ""):
+    async def review_doc(request: Request, profile: str, doc_id: str, msg: str = "", undo: str = "", ruled: str = ""):
         from diagnoser import review, setup_page
 
         cfg = _load(state)
@@ -1144,6 +1148,7 @@ def create_app(state: ServeState) -> FastAPI:
             reextract=setup_page.reextract_state(cfg.data_root, profile, doc_id),
             nav=build_nav_context(state, request, cfg, profile),
             undo=_undo_doc(undo) if msg == "dismissed" else "",
+            ruled=_undo_doc(ruled),
             **model,
         )
 
@@ -1167,6 +1172,8 @@ def create_app(state: ServeState) -> FastAPI:
                 _auto_rebuild(state, cfg)
                 msg_key = "revised" if ev["revision"] > 1 else "verified"
                 target = f"/review/next?msg={msg_key}" if review.queue(cfg.data_root) else f"/review?msg={msg_key}"
+                if review.ruled_out(cfg.data_root, profile, doc_id):
+                    target += f"&ruled={profile}/{doc_id}"
                 return RedirectResponse(target, status_code=303)
             if action == "dismiss":
                 review.dismiss(cfg.data_root, profile, doc_id, cfg.machine_id, reason=form.get("reason", ""))
