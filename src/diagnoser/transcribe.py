@@ -143,7 +143,7 @@ def gemini_error(exc: BaseException, tries: int = 1) -> GeminiError | None:
 @dataclass(frozen=True)
 class PageInput:
     page: int  # 1-based
-    image: bytes
+    image: bytes | None  # None: only the text is sent, for a digital page of a personal document (sending.py)
     text_layer: str | None = None
     mime: str = "image/png"  # a scan page goes as JPEG (extract.py)
 
@@ -158,6 +158,9 @@ class TranscribeRequest:
     converter: str | None = None  # the version of what made `text`; part of the cache key
     # A google-genai PartMediaResolutionLevel for every page image; None keeps the model's default. Part of the cache key.
     media_resolution: str | None = None
+    # For a personal document: who wrote it, and the mark of what the owner approved. Part of the cache key.
+    author: str | None = None
+    approved: str | None = None
 
     @property
     def expected_version(self) -> str:
@@ -253,6 +256,9 @@ class GeminiTranscriber:
         resolution = types.PartMediaResolution(level=request.media_resolution) if request.media_resolution else None
         parts = []
         for p in request.pages:
+            if p.image is None:
+                parts.append(types.Part.from_text(text=f"Page {p.page}, its text layer only (no image is given):\n{p.text_layer or ''}"))
+                continue
             parts.append(types.Part.from_text(text=f"Page {p.page}."))
             parts.append(types.Part.from_bytes(data=p.image, mime_type=p.mime, media_resolution=resolution))
             if p.text_layer:
@@ -323,16 +329,17 @@ class GeminiTranscriber:
 
 
 def _key(request: TranscribeRequest, model: str, pages: list[int] | None) -> dict:
-    """What a cached reply was asked with: the file hash, prompt version, model, pages, converter and resolution."""
+    """What a cached reply was asked with: the file hash, prompt version, model, pages, converter and resolution, and
+    for a personal document its author and what was approved. A clinic's keeps the key it had before authors."""
     return {"sha256": request.sha256, "prompt_version": request.prompt_version, "model": model} | (
         {"pages": pages} if pages is not None else {}
     ) | ({"converter": request.converter} if request.converter else {}) | (
         {"media_resolution": request.media_resolution} if request.media_resolution else {}
-    )
+    ) | ({"author": request.author, "approved": request.approved} if request.approved else {})
 
 
 def _matches(entry, key: dict) -> bool:
-    fields = ("sha256", "prompt_version", "model", "pages", "converter", "media_resolution")
+    fields = ("sha256", "prompt_version", "model", "pages", "converter", "media_resolution", "author", "approved")
     return isinstance(entry, dict) and all(entry.get(f) == key.get(f) for f in fields)
 
 
@@ -351,13 +358,14 @@ def _write(staging_path: Path, staging: dict) -> None:
     atomic_write_text(staging_path, json.dumps(staging, indent=2, ensure_ascii=False, sort_keys=True) + "\n")
 
 
-def rejected_slots(staging: dict, sha256: str, prompt_versions: tuple[str, ...], model: str) -> list[str]:
-    """The passes whose kept reply was refused, for this file, model and a prompt this build still sends."""
+def rejected_slots(staging: dict, sha256: str, prompt_versions: tuple[str, ...], model: str, approved: str | None = None) -> list[str]:
+    """The passes whose kept reply was refused, for this file, model, approval and a prompt this build still sends."""
     return sorted(
         slot.removeprefix(REJECTED)
         for slot, entry in staging.get("transcripts", {}).items()
         if slot.startswith(REJECTED) and isinstance(entry, dict)
         and entry.get("sha256") == sha256 and entry.get("prompt_version") in prompt_versions and entry.get("model") == model
+        and entry.get("approved") == approved
     )
 
 

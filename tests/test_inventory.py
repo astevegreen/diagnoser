@@ -145,6 +145,7 @@ def test_the_m0_inventory_is_upgraded_in_place(fx):
     assert json.loads(_inv_path(fx).read_text(encoding="utf-8"))["version"] == 2
 
 
+@pytest.mark.asks_author  # it compares the file's bytes, and the scan writes no author
 def test_a_second_run_changes_nothing(fx):
     _scan(fx)
     first = _inv_path(fx).read_bytes()

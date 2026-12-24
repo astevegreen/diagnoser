@@ -81,12 +81,12 @@ from diagnoser import cultures, doclines, family, markdown_view, measurements, p
 from diagnoser.dates import date_precision, is_ahead, is_iso_day, normalize_compact_date, normalize_valid_compact_date, resolve_date_form
 from diagnoser.errors import UserError
 from diagnoser.events import append as append_event
-from diagnoser.inventory import Inventory, read_original
+from diagnoser.inventory import PERSONAL, Inventory, read_original
 from diagnoser.layout import DOC_ID, PROFILE, is_junk
 from diagnoser.pages import DIGITAL, IMAGE, LINE_KINDS, TABULAR, TEXT
 from diagnoser.paths import atomic_write_text
 from diagnoser.place import place
-from diagnoser.records import AUTHORS, HAPPENED, check_document
+from diagnoser.records import AUTHORED_KINDS, AUTHORS, HAPPENED, check_document
 from diagnoser.regimen import CONTEXTS as _CONTEXTS
 from diagnoser.regimen import POSITIONAL_KEYS as _POSITIONAL_KEYS
 from diagnoser.scrub import FIELDS as SCRUB_FIELDS, MASK, Scrubber, load_identities
@@ -665,6 +665,8 @@ def screen(root: Path, profile: str, doc_id: str, typed: dict[str, str] | None =
         "status_labels": STATUS_LABELS, "setting_labels": SETTING_LABELS,
         "adds": _add_rows(draft) if _can_add(rec) else None, "event_adds": _event_adds(draft) if _can_add(rec) else [],
         "source_kind": rec.get("source_kind"), "quality": rec.get("quality"),
+        "has_author": rec.get("source_kind") in AUTHORED_KINDS,
+        "was_sent": rec.get("source_kind") in AUTHORED_KINDS and not str(rec.get("extractor_version") or "").startswith(("text-note-", "page-note-")),
         "pages": rec.get("pages") or 1, "lines": rec.get("lines") or 0,
         "tabular_full": tabular_full, "mapping": rec.get("mapping"),
         # A FHIR export has no pages to render; a text document shows numbered lines.
@@ -744,7 +746,7 @@ def fallback_screen(profile: str, doc_id: str, form: dict[str, str]) -> dict:
         "context_labels": CONTEXT_LABELS, "context_codes": _CONTEXT_CODES, "kind_labels": KIND_LABELS,
         "status_labels": STATUS_LABELS, "setting_labels": SETTING_LABELS,
         "adds": _add_rows(form), "event_adds": _event_adds(form),
-        "source_kind": "digital", "quality": None,
+        "source_kind": "digital", "quality": None, "has_author": True, "was_sent": False,
         "pages": 1, "lines": 0, "tabular_full": False, "mapping": None,
         "page_images": False, "text_lines": None, "rendered_markdown": None, "source_issue": None,
         "redacted_count": 0,
@@ -1063,13 +1065,12 @@ def verified_record(staging: dict, form: dict[str, str], machine: str, now: str,
             rec[f] = val or None
     if isinstance(rec.get("doc_date"), str) and rec["doc_date"]:
         rec["doc_date"] = normalize_compact_date(rec["doc_date"]) or None
-    if rec.get("source_kind") == TEXT:
-        author = (form["authored_by"] if "authored_by" in form else rec.get("authored_by")) or ""
-        author = author.strip()
-        if author not in AUTHORS:
-            raise UserError("pick who wrote this text document (written by a clinic or lab, or written by me)")
+    author = ((form["authored_by"] if "authored_by" in form else rec.get("authored_by")) or "").strip()
+    if rec.get("source_kind") in AUTHORED_KINDS and author in AUTHORS:
         rec["authored_by"] = author
-    else:
+    elif rec.get("source_kind") == TEXT:
+        raise UserError("pick who wrote this text document (a clinic or lab, you, or an AI chat)")
+    else:  # a PDF read before authors were asked for keeps none
         rec.pop("authored_by", None)
     if rec.get("doc_date") and not _DATE.fullmatch(rec["doc_date"]):
         raise UserError("the document date isn't YYYY-MM-DD")
@@ -1089,11 +1090,11 @@ def verified_record(staging: dict, form: dict[str, str], machine: str, now: str,
     rec["measurements"] += [m for row in _added(rec, form) for m in measurements.split_pressure(row)]
     for table in _LISTED:
         rec[table] += _added(rec, form, table)
-    if rec.get("source_kind") == TEXT:
-        if rec["authored_by"] == "self":
+    if rec.get("authored_by"):
+        if rec["authored_by"] in PERSONAL:
             for item in rec["allergies"]:
                 item["basis"] = "self"
-        elif rec["authored_by"] == "provider" and staging["record"].get("authored_by") == "self":
+        elif staging["record"].get("authored_by") in PERSONAL:
             for item in rec["allergies"]:
                 if item.get("basis") == "self":
                     item["basis"] = "clinician"

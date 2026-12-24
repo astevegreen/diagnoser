@@ -22,10 +22,24 @@
 {% endif %}
 {% endif %}
 
+{% macro author_form() %}
+<form method="get" action="/review/{{ profile }}/{{ doc_id }}/results">
+  <fieldset class="lab">
+    <legend>Who wrote this document?</legend>
+    {% for value, label in labels.items() %}<label><input type="radio" name="author" value="{{ value }}"{% if author == value %} checked{% endif %} required> {{ label }}</label>
+    {% endfor %}
+  </fieldset>
+  <button type="submit" class="secondary">Continue</button>
+</form>
+{% endmacro %}
+
 <section aria-label="Before anything is sent">
   {% if blocked %}
   <p class="banner warn">This can't be read for results: {{ blocked | linked }}.</p>
   {% if reading_open %}<p><a href="/review/{{ profile }}/{{ doc_id }}" class="btn-link">Open the results on Review</a></p>{% endif %}
+  {% elif not author %}
+  <p>Say who wrote this document first. For one that you or an AI chat wrote, more details are masked, and you see exactly what would be sent.</p>
+  {{ author_form() }}
   {% else %}
   <p>This document is kept as a local note, so its results aren't in the charts, the brief or the follow-ups. Gemini can read them into rows for you to check.</p>
   <ul>
@@ -33,15 +47,28 @@
     <li><strong>Pages and cost:</strong> {{ pages }} page. Gemini already read this document and its reply is kept, so nothing is sent and it costs nothing.</li>
     {% else %}
     <li><strong>Pages and cost:</strong> {{ pages }} page (a text document counts as one), {{ estimate }}. This is an estimate, at {{ page_cost }} a page.</li>
-    <li><strong>What is sent:</strong> the document's text goes to Google's Gemini. The names, numbers and addresses on your privacy list are masked first.</li>
+    <li><strong>What is sent:</strong> the document's text goes to Google's Gemini. The names, numbers and addresses on your privacy list are masked first{% if out %}, with anything shaped like an email address, a phone or Social Security number, a street address or a record number. The text below is all of it{% endif %}.</li>
     {% endif %}
     <li><strong>What happens next:</strong> the rows wait on Review for you to check. {% if verified %}The verified note stays in force until you verify them{% else %}Nothing counts until you verify the document{% endif %}, and the note's text is kept with them.</li>
   </ul>
   {% if kept == "refused" %}<p class="banner warn">Gemini was charged for this document once, and its reply couldn't be used. Going ahead may send it again, at the same cost.</p>{% endif %}
   {% if mode == "fixtures" %}<p class="banner calm">Demo mode never calls Gemini, so the button below sends nothing here.</p>
   {% elif not has_gemini_key %}<p class="banner warn">No AI reader key is saved yet: <a href="/setup#gemini-key">add it on Setup</a> first.</p>{% endif %}
+  {% if out %}
+  <h2>What Gemini {{ "got" if kept == "read" else "would get" }}</h2>
+  <p>Read it for a name or detail that is still there. If you find one, add it to the <a href="/setup#identities">privacy list</a> and open this page again.</p>
+  <pre class="numbered">{% for line in out.lines %}{{ "%4d" | format(loop.index) }}  {{ line | highlight_redacted }}
+{% endfor %}</pre>
+  {% endif %}
+  <p>Written by: <strong>{{ labels[author] }}</strong></p>
+  <details>
+    <summary>Change who wrote it</summary>
+    {{ author_form() }}
+  </details>
   <form method="post" action="/review/{{ profile }}/{{ doc_id }}/results">
     <input type="hidden" name="confirm_pages" value="{{ pages }}">
+    <input type="hidden" name="author" value="{{ author }}">
+    {% if out %}<input type="hidden" name="mark" value="{{ out.mark }}">{% endif %}
     <div class="setup-btn-row">
       <button type="submit">{% if kept == "read" %}Read the results{% else %}Send {{ pages }} page to Gemini{% endif %}</button>
       <a href="/review" class="secondary-link">Cancel and go back</a>

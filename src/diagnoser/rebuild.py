@@ -26,7 +26,7 @@ from diagnoser.paths import tmp_name
 from diagnoser.records import RECORD_COLUMNS, check_document, load_records, load_withheld
 from diagnoser.records import SCHEMA as RECORDS_SCHEMA
 
-SCHEMA_VERSION = "m1.10-less-common-tests"  # `evidence.SCHEMA_VERSION` must equal it: a context refuses an older cache
+SCHEMA_VERSION = "m1.11-ai-author"  # `evidence.SCHEMA_VERSION` must equal it: a context refuses an older cache
 
 SCHEMA = """
 CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -50,7 +50,7 @@ CREATE TABLE documents (
     page_kinds TEXT,
     lines INTEGER,
     mapping TEXT,
-    authored_by TEXT CHECK (authored_by IN ('provider', 'self')),
+    authored_by TEXT CHECK (authored_by IN ('provider', 'self', 'ai')),
     quality TEXT CHECK (quality IN ('good', 'poor')),
     status TEXT NOT NULL CHECK (status IN ('inventoried', 'missing', 'staged', 'verified', 'skipped')),
     verified_at TEXT,

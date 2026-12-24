@@ -13,6 +13,9 @@
   the scrubber does, and `Masker.lines` masks a listed text that a hyphen
   breaks at a line's end on both lines, so the line numbers stay. The marks
   doclines.py writes inside a word ("^", "[struck out: ") don't hide one.
+  A document the owner or an AI chat wrote (sending.py) gets more: what looks
+  like an email, a phone number, an SSN, a street address or a labelled ID is
+  masked too, and a listed text of several words also where a line breaks it.
 - **Checks.** Each row's cited lines are read as one run of words with
   Markdown's marks removed, and dates are never taken as results:
   - a lab row's test name must be there (`test_name_not_on_lines`), and its
@@ -41,6 +44,8 @@ A check names a row by table, index and line, never by its text.
 
 from __future__ import annotations
 
+import bisect
+import itertools
 import re
 import unicodedata
 from dataclasses import dataclass
@@ -51,7 +56,7 @@ from diagnoser.checks import (_DATE, EVENTS, Check, _bare, _has_phrase, _join_sp
                               check_event_rows, check_family_line, check_family_rows, check_flags,
                               check_homes, check_measurement_flags, check_skin_allergies, parse_range, same_result, signed_number, to_number)
 from diagnoser.errors import UserError
-from diagnoser.scrub import MASK, cover, fold, load_identities, mask_spans, term_pattern
+from diagnoser.scrub import DETECTORS, MASK, cover, fold, load_identities, mask_spans, term_pattern
 from diagnoser.textfile import decode, normalize
 
 CONVERTER_VERSION = "text-1"  # of Markdown and plain text; doclines.VERSIONS has the others
@@ -59,6 +64,8 @@ MAX_LINES = 3000  # a longer text is skipped with "split it" (PLAN §6.4)
 MAX_BYTES = 300_000
 MIN_MASKED = 6  # identifiers and phones shorter than this would mask lab values
 FREE_TEXT_SHARE = 0.8  # of a free-text item's words that must be on its lines
+# The shapes masked in a personal or AI document besides the list. Not `zip`: it reads the dose in "Vitamin D3 IU 50000".
+PERSONAL_SHAPES = ("email", "phone", "ssn", "street", "labelled_id")
 
 # The free-text fields of each table, checked against their lines.
 FREE_TEXT = {
@@ -148,10 +155,23 @@ def _unmarked(line: str) -> tuple[str, list[int]] | None:
     return "".join(line[i] for i in kept), kept
 
 
-class Masker:
-    """Masks the listed identities a text document may hold before it is sent (PLAN §6.4)."""
+def _over_lines(terms: set[str]) -> re.Pattern | None:
+    """The listed texts of several words, a letter among them, with any break between their words: a line's end too."""
+    out = []
+    for term in sorted(terms, key=lambda t: (-len(t), t)):
+        words = [w for w in re.split(r"[\s,]+", term) if w]
+        if len(words) < 2 or not any(c.isalpha() for c in term):
+            continue
+        orders = [words] if any(c.isdigit() for c in term) else [words, [words[-1], *words[:-1]]]
+        out += [rf"(?<!\w){r'[\s,>]+'.join(map(re.escape, order))}(?!\w)" for order in orders]
+    return re.compile("|".join(out), re.IGNORECASE) if out else None
 
-    def __init__(self, terms: list[str]):
+
+class Masker:
+    """Masks the listed identities a text document may hold before it is sent (PLAN §6.4). With `personal`, for a
+    document the owner or an AI chat wrote, also the `PERSONAL_SHAPES`, and a listed text that a line break splits."""
+
+    def __init__(self, terms: list[str], personal: bool = False):
         self.terms = sorted({t.strip() for t in terms if t and t.strip()}, key=len, reverse=True)
         listed = {unicodedata.normalize("NFC", t) for t in self.terms}
         plain = listed | {f for f in (fold(t).strip() for t in listed) if f}  # "Munoz" for a listed "Muñoz"
@@ -160,15 +180,18 @@ class Masker:
             [re.compile("|".join(map(term_pattern, sorted(terms, key=lambda t: (-len(t), t)))), re.IGNORECASE)]
             for terms in ((listed, plain) if plain != listed else (listed,))
         ] if self.terms else []
+        self._over_lines = _over_lines(plain) if personal else None
+        if personal:
+            self._ways.append([DETECTORS[k] for k in PERSONAL_SHAPES])
 
     @classmethod
-    def from_identities(cls, path: Path) -> "Masker":
+    def from_identities(cls, path: Path, personal: bool = False) -> "Masker":
         terms: list[str] = []
         for person in load_identities(path)["profiles"].values():
             terms += [n for n in person.get("names", []) if len(n.split()) >= 2]
             terms += person.get("addresses", []) + person.get("emails", [])
             terms += [t for f in ("identifiers", "phones") for t in person.get(f, []) if len(t.strip()) >= MIN_MASKED]
-        return cls(terms)
+        return cls(terms, personal)
 
     def _spans(self, line: str) -> list[tuple[int, int]]:
         found = mask_spans(line, self._ways)
@@ -189,7 +212,8 @@ class Masker:
     def lines(self, lines: list[str]) -> list[str]:
         """Every line masked, still one for one. A listed text broken by a hyphen at a line's end is masked on both
         lines, whether the hyphen is its own ("Fern-Hollow") or only marks the break ("Fern-hollow" for "Fernhollow").
-        Nothing else is matched across lines: a run of values down a column could read as a listed number."""
+        A `personal` masker also masks a listed text of several words, a letter among them, where a line ends between
+        two of them. Nothing else is matched across lines: a run of values down a column could read as a listed number."""
         lines = [unicodedata.normalize("NFC", line) for line in lines]
         spans = [self._spans(line) for line in lines]
         for n, (line, after) in enumerate(zip(lines, lines[1:])):
@@ -202,6 +226,13 @@ class Masker:
                     if start < len(left) < end:
                         spans[n].append((start, len(head)))
                         spans[n + 1].append((indent, indent + end - len(left)))
+        if self._over_lines is not None:
+            starts = list(itertools.accumulate((len(line) + 1 for line in lines), initial=0))
+            for start, end in mask_spans("\n".join(lines), [[self._over_lines]]):
+                for n in range(bisect.bisect_right(starts, start) - 1, bisect.bisect_left(starts, end)):
+                    first, last = max(start - starts[n], 0), min(end - starts[n], len(lines[n]))
+                    if first < last:
+                        spans[n].append((first, last))
         return [cover(line, sorted(found)) for line, found in zip(lines, spans)]
 
 

@@ -31,8 +31,9 @@ from diagnoser.regimen import CONTEXTS
 
 # Documents whose rows cite a page; `blank` has no rows to cite.
 PAGED_KINDS = (DIGITAL, SCAN, SCAN_TEXT, "mixed")
-# Who wrote a text document (PLAN §6.4): a clinic or lab, or the owner.
-AUTHORS = ("provider", "self")
+# Who wrote a document (PLAN §6.4, §6.6): a clinic or lab, the owner, or an AI chat the owner had.
+AUTHORS = ("provider", "self", "ai")
+AUTHORED_KINDS = (TEXT, *PAGED_KINDS)  # the kinds that have an author; a table or a FHIR file is a clinic's record
 
 # table -> the columns a verified JSON item may carry, in table order.
 RECORD_COLUMNS: dict[str, tuple[str, ...]] = {
@@ -347,8 +348,8 @@ def check_document(doc_id: str, v: dict, known: dict | None = None) -> None:
     lines = v["lines"] if v.get("lines") is not None else known.get("lines")
     if v.get("lines") is not None and (not _count(v["lines"], 0) or kind in PAGED_KINDS or kind == "fhir"):
         raise UserError(f"verified document {doc_id}: `lines` is for a text or tabular document and is a whole number of 0 or more")
-    if v.get("authored_by") is not None and (kind != TEXT or v["authored_by"] not in AUTHORS):
-        raise UserError(f"verified document {doc_id}: `authored_by` is for a text document and is one of {', '.join(AUTHORS)}")
+    if v.get("authored_by") is not None and (kind not in AUTHORED_KINDS or v["authored_by"] not in AUTHORS):
+        raise UserError(f"verified document {doc_id}: `authored_by` is for a text or paged document and is one of {', '.join(AUTHORS)}")
     if v.get("mapping") is not None and (kind != TABULAR or not isinstance(v["mapping"], str) or not v["mapping"]):
         raise UserError(f"verified document {doc_id}: `mapping` is for a tabular document and names its mapping")
     for table, cols in RECORD_COLUMNS.items():

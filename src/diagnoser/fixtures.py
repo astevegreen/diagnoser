@@ -768,6 +768,7 @@ def build_fixtures(base: Path, *, machine_id: str = "desktop", portable: bool = 
     ):
         path = files[key]
         entries[key] = inv.add(token, path.relative_to(root).as_posix(), sha256_file(path))
+        entries[key].author = "provider"
     (private / "inventory.json").write_text(inv.to_json(), encoding="utf-8")
 
     doc = entries["digital"].doc_id
@@ -858,12 +859,13 @@ class _NoWordsEngine:
 
 def stage_review_demo(fx: Fixture) -> list[str]:
     """Stage the demo documents through a fake transcriber, as `extract` would. Returns their doc_ids."""
-    from diagnoser import extract
+    from diagnoser import extract, sending
     from diagnoser.inventory import sha256_file
     from diagnoser.transcribe import FakeTranscriber
 
     replies = {sha256_file(fx.files[k]): v for k, v in DEMO_RECORDINGS.items()}
     ids = [sha256_file(fx.files[k])[:16] for k in DEMO_RECORDINGS]
+    sending.set_authors(fx.data_root, dict.fromkeys(ids, "provider"))
     extract.run_extract(fx.cfg, FakeTranscriber(replies), ids, engine=_NoWordsEngine())
     return ids
 
@@ -1114,12 +1116,13 @@ Repeat the lipid panel in six months.
 
 def write_demo_note(fx: Fixture) -> str:
     """A text report taken in as a local note and verified, so the page offers "Read results from this". Returns its doc_id."""
-    from diagnoser import extract, inventory, review
+    from diagnoser import extract, inventory, review, sending
 
     path = fx.cfg.raw_roots["pa1"] / DEMO_NOTE
     path.write_text(_DEMO_NOTE_TEXT, encoding="utf-8", newline="\n")
     inventory.write(fx.cfg, inventory.scan(fx.cfg).inventory)
     doc_id = inventory.sha256_file(path)[:16]
+    sending.set_authors(fx.data_root, {doc_id: "provider"})
     extract.run_extract(fx.cfg, None, [doc_id], text_as_note=True)
     review.verify(fx.data_root, "pa", doc_id, {"doc_type": "letter", "doc_date": "2024-10-05", "authored_by": "provider"},
                   "desktop", now="2024-10-06T09:00:00Z")

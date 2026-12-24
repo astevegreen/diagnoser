@@ -60,7 +60,10 @@ def test_text_review_screen_shows_numbered_lines_and_banners(staged_text):
     assert "Lines holding a number that no row cites: 4." in body
     assert 'name="authored_by" value="provider"' in body
     assert 'name="authored_by" value="self"' in body
-    assert "checked" not in body.split("Who wrote this document?")[1].split("</fieldset>")[0]
+    assert 'name="authored_by" value="ai"' in body
+    asked = body.split("Who wrote this document?")[1].split("</fieldset>")[0]
+    assert asked.count("checked") == 1 and 'value="provider" checked' in asked  # what the owner said before it was sent
+    assert "can't be taken back" in asked
 
 
 def test_text_review_screen_warns_when_file_missing_or_changed(staged_text):

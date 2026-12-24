@@ -48,7 +48,7 @@ REFERRAL, STUDY, FOLLOW_UP = "referral", "study", "follow_up"
 GAPS = (REFERRAL, STUDY, FOLLOW_UP)
 MAX_LINE = 300
 BLANK = "____________"
-NOTE_VERSION = "text-note-"
+NOTE_VERSION = ("text-note-", "page-note-")
 
 # ---- vocabulary ---------------------------------------------------------------------------------------------------
 
@@ -1030,7 +1030,7 @@ def coverage(conn: sqlite3.Connection, profile: str) -> dict[str, int]:
     row = conn.execute(
         """
         SELECT COALESCE(SUM(d.status IN ('inventoried', 'staged') AND d.source_kind IS NOT NULL), 0) AS unread,
-               COALESCE(SUM(d.status = 'verified' AND d.extractor_version LIKE 'text-note-%'), 0) AS notes,
+               COALESCE(SUM(d.status = 'verified' AND (d.extractor_version LIKE 'text-note-%' OR d.extractor_version LIKE 'page-note-%')), 0) AS notes,
                COALESCE(SUM(d.status = 'verified'), 0) AS documents
         FROM documents d JOIN profiles p USING (profile_id) WHERE p.token = ?
         """, (profile,)).fetchone()

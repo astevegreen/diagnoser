@@ -1,0 +1,63 @@
+{% extends "base.html" %}
+{% block title %}Check what would be sent · Diagnoser{% endblock %}
+{% block body %}
+<header>
+  <p><a href="/setup/run/extract#authors">&larr; Back to Extract new files</a></p>
+  <h1>Check what would be sent</h1>
+  {% if mode == "fixtures" %}
+  <p class="banner fixtures">Synthetic fixtures: every name and number on this page is invented. No real data is open.</p>
+  {% endif %}
+  <p class="muted"><span class="path">{{ filename }}</span>{% if entry %} · Written by: {{ labels[entry.author] }}{% endif %}</p>
+</header>
+
+{% if message %}<p class="banner {{ message[0] }}" role="status">{{ message[1] | linked }}</p>{% endif %}
+{% if error %}<p class="banner fail" role="alert">{{ error | linked }}.</p>{% endif %}
+
+{% if out %}
+<section aria-labelledby="sending-heading">
+  <h2 id="sending-heading">What Google's Gemini would get</h2>
+  <p>This is all of it. <mark class="redacted-pill">[redacted]</mark> marks what was taken out: everything on your <a href="/setup#identities">privacy list</a>, and anything shaped like an email address, a phone or Social Security number, a street address or a record number. Read it for a name or detail that is still there. If you find one, add it to the privacy list and open this page again.</p>
+  {% if out.as_pictures %}
+  <p class="banner warn"><strong>Nothing can be masked on a picture.</strong> {{ out.as_pictures | length }} page(s) below would be sent as the picture you see, with any name printed on it.</p>
+  {% endif %}
+
+  {% if out.lines is not none %}
+  <pre class="numbered">{% for line in out.lines %}{{ "%4d" | format(loop.index) }}  {{ line | highlight_redacted }}
+{% endfor %}</pre>
+  {% endif %}
+
+  {% for p in out.pages %}
+  <h3>Page {{ p.page }}</h3>
+  {% if p.text is none %}
+  <div class="sheets"><img src="/setup/run/extract/check/{{ doc_id }}/page/{{ p.page }}.jpg" alt="Page {{ p.page }} as it would be sent" loading="lazy"></div>
+  {% else %}
+  {% if p.pictures %}<p class="muted">This page holds {{ p.pictures }} picture(s), such as a chart or a photo. Only the text goes, so nothing in them is read.</p>{% endif %}
+  <pre>{{ p.text | highlight_redacted }}</pre>
+  {% endif %}
+  {% endfor %}
+</section>
+{% endif %}
+
+{% if entry %}
+<section aria-labelledby="choice-heading">
+  <h2 id="choice-heading">What to do with it</h2>
+  {% if entry.sending == "send" and out and entry.approved == out.mark %}<p class="banner ok">You allowed this one: it is sent at the next extract.</p>
+  {% elif entry.kept_as_note %}<p class="banner ok">You keep this one as a local note.</p>
+  {% elif entry.left_out %}<p class="banner ok">You left this one out.</p>{% endif %}
+  <form method="post" action="/setup/run/extract/check/{{ doc_id }}">
+    {% if out %}<input type="hidden" name="mark" value="{{ out.mark }}">{% endif %}
+    <ul>
+      {% if out %}<li><strong>Allow sending</strong>: Gemini reads results, medications and conditions from it at the next extract, for you to check on Review. What was sent can't be taken back.</li>{% endif %}
+      <li><strong>Keep as a local note</strong>: its text stays on this computer and can be searched, but no results are read from it.</li>
+      <li><strong>Leave out</strong>: nothing reads it.</li>
+    </ul>
+    <div class="setup-btn-row">
+      {% if out %}<button type="submit" name="choice" value="send">Allow sending</button>{% endif %}
+      <button type="submit" name="choice" value="note" class="secondary">Keep as a local note</button>
+      <button type="submit" name="choice" value="leave" class="secondary">Leave out</button>
+    </div>
+  </form>
+  <p class="muted">Nothing is sent from this page. If the file, its author or your privacy list changes, you are asked again.</p>
+</section>
+{% endif %}
+{% endblock %}

@@ -1,0 +1,211 @@
+"""Who wrote a document, what of it would go to Gemini, and the owner's word on sending it (PLAN §6.6).
+
+**The author comes first.** Every document Gemini would read needs one of
+`AUTHORS`, given on the Extract page: a clinic, the owner, or an AI chat. One
+without is skipped and counted, like an undecided picture, and never assumed to
+be a clinic's.
+
+**A clinic's document** is sent as it always was. **A personal one** (`self` or
+`ai`) is masked more widely (`textdoc.Masker` with `personal`) and goes nowhere
+until the owner has looked at exactly what would be sent:
+
+- a text, Word or web-page file: its masked, numbered lines;
+- a PDF page with its own text: that text, masked, and no picture of the page;
+- a scan or a photo: the picture, on which nothing can be masked.
+
+`outgoing` builds that, both for the page that shows it and for `extract`, which
+sends it. Its `mark` is a hash of the author, the masked text, and the file and
+pages whose pictures go. The owner's approval keeps the mark (`Entry.approved`),
+so another file, another author, or a privacy list that masks something else
+asks again. `extract` checks it once more on what it is about to send.
+
+Only the page records any of this; no CLI command does.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import hashlib
+import json
+from dataclasses import dataclass
+from pathlib import Path
+
+from diagnoser import pictures, textdoc
+from diagnoser.errors import UserError
+from diagnoser.inventory import KEEP_NOTE, LEAVE_OUT, PERSONAL, SEND, Entry, Inventory
+from diagnoser.pages import BLANK, DIGITAL, TABULAR, TEXT
+from diagnoser.paths import atomic_write_text
+from diagnoser.records import AUTHORS
+
+NO_AUTHOR = "no author yet; say on the Extract page who wrote it"
+NOT_APPROVED = "written by you or with an AI, and not approved; look at what would be sent on the Extract page"
+CHANGED = "what would be sent changed since you approved it; look at it again on the Extract page"
+LEFT_OUT = "left out on the Extract page"
+UNREADABLE = "what would be sent couldn't be read; open the file to check it, or leave it out on the Extract page"
+WAITING = (NO_AUTHOR, NOT_APPROVED, CHANGED)  # the ones that wait for the owner
+
+
+@dataclass(frozen=True)
+class OutPage:
+    page: int  # 1-based
+    text: str | None  # the masked text that is sent; None when the page goes as its picture
+    pictures: int = 0  # pictures on a page sent as text, which aren't sent
+
+
+@dataclass(frozen=True)
+class Outgoing:
+    """What a personal document would send, exactly."""
+
+    author: str
+    lines: tuple[str, ...] | None  # a text document's masked lines, None for a paged one
+    pages: tuple[OutPage, ...]
+    mark: str
+
+    @property
+    def masked(self) -> dict[int, str]:
+        """The pages sent as text."""
+        return {p.page: p.text for p in self.pages if p.text is not None}
+
+    @property
+    def as_pictures(self) -> list[int]:
+        return [p.page for p in self.pages if p.text is None]
+
+
+def _mark(entry: Entry, lines: list[str] | None, pages: list[OutPage]) -> str:
+    """The hash an approval keeps. A picture is named by its file and page: the same file draws the same picture."""
+    shown = {"author": entry.author, "file": entry.sha256, "lines": lines, "pages": [[p.page, p.text] for p in pages]}
+    return hashlib.sha256(json.dumps(shown, ensure_ascii=False, sort_keys=True).encode("utf-8")).hexdigest()
+
+
+def each_page(path: Path, kinds: list[str], picture: str | None):
+    """(page number, kind, PyMuPDF page) for every page that isn't blank, one open at a time. `picture` is the format of
+    an image file, None for a PDF."""
+    from diagnoser.pdflib import pymupdf
+
+    if picture is not None:
+        for n, kind in enumerate(kinds, 1):
+            with pictures.page_document(path, picture, n) as doc:
+                yield n, kind, doc[0]
+        return
+    with pymupdf.open(path) as doc:
+        for n, kind in enumerate(kinds, 1):
+            if kind != BLANK and n <= doc.page_count:
+                yield n, kind, doc[n - 1]
+
+
+def outgoing(path: Path, entry: Entry, masker: textdoc.Masker) -> Outgoing:
+    """What `path` would send, masked with a `personal` masker. Raises UserError for a text that can't be read."""
+    if entry.source_kind == TEXT:
+        lines = masker.lines(textdoc.read_lines(path, entry.format)[0])
+        return Outgoing(entry.author, tuple(lines), (), _mark(entry, lines, []))
+    out: list[OutPage] = []
+    with contextlib.closing(each_page(path, entry.page_kinds, entry.picture_format)) as pages:
+        for n, kind, page in pages:
+            if kind == DIGITAL:
+                text = "\n".join(masker.lines(page.get_text().split("\n")))
+                out.append(OutPage(n, text, len(page.get_image_info())))
+            else:
+                out.append(OutPage(n, None))
+    return Outgoing(entry.author, None, tuple(out), _mark(entry, None, out))
+
+
+def needs_author(entry: Entry) -> bool:
+    """Whether Gemini could read this document, so someone has to say who wrote it. A table is read on this computer."""
+    return entry.is_document and entry.source_kind != TABULAR
+
+
+def undecided(entry: Entry) -> str | None:
+    """Why the owner's word, as the inventory holds it, doesn't let this document be sent, or None. An approval still
+    has to fit what would be sent now: `blocked` and `require` check that against the file."""
+    if entry.author not in AUTHORS:
+        return NO_AUTHOR
+    if entry.author not in PERSONAL:
+        return None
+    if entry.left_out:
+        return LEFT_OUT
+    return None if entry.sending == SEND and entry.approved else NOT_APPROVED
+
+
+def require(entry: Entry, path: Path, masker: textdoc.Masker) -> Outgoing | None:
+    """The gate every document passes right before it is sent: a UserError when the owner hasn't cleared it, else what
+    to send of a personal one, or None for a clinic's, which is sent as it is. `masker` is a `personal` one."""
+    if (reason := undecided(entry)) is not None:
+        raise UserError(reason)
+    if entry.author not in PERSONAL:
+        return None
+    out = outgoing(path, entry, masker)
+    if out.mark != entry.approved:
+        raise UserError(CHANGED)
+    return out
+
+
+def blocked(entry: Entry, path: Path, masker: textdoc.Masker) -> str | None:
+    """Why `require` would refuse this document, or None: for a count of what a run would send."""
+    try:
+        require(entry, path, masker)
+    except UserError as exc:
+        return str(exc)
+    except AssertionError:  # the tests' network guard
+        raise
+    except Exception:  # a PDF or picture that won't open: the run itself would skip it
+        return UNREADABLE
+    return None
+
+
+# ---- the owner's word, from the page ------------------------------------------------
+
+
+def _change(root: Path, change) -> int:
+    """Apply `change` to the inventory; it returns how many entries it altered, and nothing is written for none."""
+    path = root / "private" / "inventory.json"
+    inv = Inventory.load_or_empty(path)
+    changed = change(inv)
+    if changed:
+        atomic_write_text(path, inv.to_json())
+    return changed
+
+
+def _set_author(entry: Entry, author: str | None) -> bool:
+    if entry.author == author:
+        return False
+    entry.author = author
+    entry.sending = entry.approved = None  # what was approved was another author's masking
+    return True
+
+
+def set_authors(root: Path, choices: dict[str, str | None]) -> int:
+    """Say who wrote each document (None: not decided). Returns how many changed. A new author drops the old approval."""
+
+    def change(inv: Inventory) -> int:
+        return sum(
+            _set_author(e, author) for doc_id, author in choices.items()
+            if (e := inv.entries.get(doc_id)) is not None and needs_author(e) and author in (None, *AUTHORS)
+        )
+
+    return _change(root, change)
+
+
+def keep_author(root: Path, doc_id: str, author: str | None) -> None:
+    """Review's word on the author is the one a later send goes by. Nothing for a document the inventory doesn't have."""
+    if author in AUTHORS:
+        set_authors(root, {doc_id: author})
+
+
+def decide(root: Path, doc_id: str, choice: str | None, mark: str | None = None, author: str | None = None) -> bool:
+    """Keep the owner's word on one personal document: SEND with the mark of what they were shown, KEEP_NOTE, LEAVE_OUT,
+    or None for undecided. `author` is set with it when given. Returns whether anything changed."""
+    if choice not in (None, SEND, KEEP_NOTE, LEAVE_OUT) or (choice == SEND) != bool(mark):
+        raise UserError("pick what to do with this document")
+
+    def change(inv: Inventory) -> int:
+        e = inv.entries.get(doc_id)
+        if e is None or not needs_author(e):
+            return 0
+        before = (e.author, e.sending, e.approved)
+        if author in AUTHORS:
+            _set_author(e, author)
+        if e.author in PERSONAL:
+            e.sending, e.approved = choice, mark
+        return int((e.author, e.sending, e.approved) != before)
+
+    return bool(_change(root, change))

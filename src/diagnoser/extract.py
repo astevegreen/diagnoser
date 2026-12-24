@@ -56,6 +56,11 @@ as text alone, under the text contract, and its rows cite lines; the checks
 read those lines (textdoc.py). Staging, the identity-row blanking and the
 scrub are the same. A table (route A) waits for its importer.
 
+Nothing is sent before the owner has said who wrote it, and a document they or
+an AI chat wrote goes only as they approved it, masked, or stays here as a
+local note (sending.py). `extract_document` and `extract_text_document` check
+that themselves, so every way into them does.
+
 Before it sends anything, a run can count the pages it would send (`dry_run`,
 the same choice of documents as the run itself) with an estimate of their cost.
 A run over the machine's page ceiling (machine.toml `[extract] page_ceiling`,
@@ -76,11 +81,11 @@ from pathlib import Path
 from diagnoser.config import EXTRACT_PAGE_CEILING
 from diagnoser.checks import (EVENTS, Check, check_events, check_family, check_flags, check_homes, check_lab_rows, check_measurement_flags, check_measurements, check_own_conditions,
                               check_skin_allergies, comparator, is_number, measured_fields, parse_range, printed_lines, signed_number, to_number)
-from diagnoser import cultures, doclines, family, pictures, questionnaires, textdoc
+from diagnoser import cultures, doclines, family, questionnaires, sending, textdoc
 from diagnoser.contract import PROMPT_VERSION, TEXT_PROMPT_VERSION, Extraction, TextExtraction
 from diagnoser.dates import date_precision, detect_doc_date, read_event_date, read_printed_date
 from diagnoser.errors import UserError
-from diagnoser.inventory import Inventory, is_read, profile_of, read_original, root_owners, sha256_file
+from diagnoser.inventory import PERSONAL, Inventory, is_read, profile_of, read_original, root_owners, sha256_file
 from diagnoser import ocr
 from diagnoser.checks import _norm, _same_value
 from diagnoser.measurements import split_pressure
@@ -88,6 +93,7 @@ from diagnoser.ocr import Word
 from diagnoser.pages import BLANK, DIGITAL, IMAGE, SCAN, SCAN_TEXT, TABULAR, TEXT, TOO_LARGE
 from diagnoser.paths import atomic_write_text, nfc, rel_key
 from diagnoser.scrub import Scrubber
+from diagnoser.sending import each_page
 from diagnoser import transcribe
 from diagnoser.transcribe import PageInput, Transcriber, TranscribeRequest, rejected_slots, transcribe_cached
 
@@ -120,6 +126,7 @@ SECOND_PASS_RESOLUTION = "MEDIA_RESOLUTION_ULTRA_HIGH"
 UNDECIDED_PICTURE = "a picture you haven't decided on; say on the Inventory page whether it is a document"
 DECLINED_PICTURE = "a picture marked as not a document on the Inventory page"
 EXTRACTABLE = (DIGITAL, SCAN, SCAN_TEXT, "mixed")
+PAGE_NOTE_VERSION = "page-note-1"  # a PDF or an image kept as local notes, one a page; a text file's is `text-note-…`
 
 
 @dataclass
@@ -188,37 +195,32 @@ class ReadPages:
     conf: dict[int, float]  # scan page -> the local engine's mean confidence
 
 
-def _each_page(path: Path, kinds: list[str], picture: str | None):
-    """(page number, kind, PyMuPDF page) for every page that isn't blank, one open at a time. `picture` is the format of
-    an image file, None for a PDF."""
+def scan_words(page, engine) -> list[Word]:
+    """A scan page's words, read by the local engine with the network shut."""
     from diagnoser.pdflib import pymupdf
 
-    if picture is not None:
-        for n, kind in enumerate(kinds, 1):
-            with pictures.page_document(path, picture, n) as doc:
-                yield n, kind, doc[0]
-        return
-    with pymupdf.open(path) as doc:
-        for n, kind in enumerate(kinds, 1):
-            if kind != BLANK and n <= doc.page_count:
-                yield n, kind, doc[n - 1]
+    grey = page.get_pixmap(dpi=ocr.DPI, colorspace=pymupdf.csGRAY).tobytes("png")
+    with ocr.no_network():
+        return engine.read(grey)
 
 
-def read_pages(path: Path, kinds: list[str], engine, picture: str | None = None) -> ReadPages:
-    """Every page that isn't blank: a digital page through its text layer, a scan through the local engine."""
-    from diagnoser.pdflib import pymupdf
+def read_pages(path: Path, kinds: list[str], engine, picture: str | None = None, as_text: dict[int, str] | None = None) -> ReadPages:
+    """Every page that isn't blank: a digital page through its text layer, a scan through the local engine.
 
+    `as_text` holds the pages of a personal document that go as this masked text, without their picture (sending.py)."""
     out = ReadPages([], {}, set(), {})
-    with contextlib.closing(_each_page(path, kinds, picture)) as each:
+    with contextlib.closing(each_page(path, kinds, picture)) as each:
         for n, kind, page in each:
+            if as_text is not None and n in as_text:
+                out.inputs.append(PageInput(n, None, as_text[n]))
+                out.words[n] = page_words(page)
+                continue
             if kind == DIGITAL:
                 out.inputs.append(PageInput(n, page.get_pixmap(dpi=DIGITAL_DPI).tobytes("png"), page.get_text()))
                 out.words[n] = page_words(page)
                 continue
             out.inputs.append(PageInput(n, scan_image(page), mime="image/jpeg"))
-            grey = page.get_pixmap(dpi=ocr.DPI, colorspace=pymupdf.csGRAY).tobytes("png")
-            with ocr.no_network():
-                words = engine.read(grey)
+            words = scan_words(page, engine)
             out.words[n] = words
             out.scans.add(n)
             out.conf[n] = sum(w.conf for w in words) / len(words) if words else 0.0
@@ -522,13 +524,18 @@ def stage(
 
 
 def extract_document(
-    path: Path, entry, profile: str, root: Path, transcriber: Transcriber, scrub: Scrubber, engine, rep: ExtractReport
+    path: Path, entry, profile: str, root: Path, transcriber: Transcriber, scrub: Scrubber, engine, rep: ExtractReport,
+    personal: textdoc.Masker,
 ) -> None:
-    read = read_pages(path, entry.page_kinds, engine, None if entry.kind == "pdf" else entry.format)
+    """A PDF or an image: its pages to the transcriber, its rows checked against them. `personal` masks one the owner or
+    an AI wrote, of which only what the owner approved is sent."""
+    cleared = sending.require(entry, path, personal)
+    read = read_pages(path, entry.page_kinds, engine, entry.picture_format, cleared.masked if cleared else None)
     if not read.inputs:
         raise UserError("every page is blank")
     staging_path = root / "staging" / profile / f"{entry.doc_id}.json"
-    ex, cached = transcribe_cached(transcriber, TranscribeRequest(entry.sha256, tuple(read.inputs)), staging_path)
+    said = {"author": cleared.author, "approved": cleared.mark} if cleared else {}
+    ex, cached = transcribe_cached(transcriber, TranscribeRequest(entry.sha256, tuple(read.inputs), **said), staging_path)
     rows = [r.model_dump() for r in ex.lab_results]
     measured = [r.model_dump() for r in ex.measurements]
     found = scan_checks(check_lab_rows(rows, read.words) + check_measurements(measured, read.words, rows), read.scans)
@@ -550,7 +557,7 @@ def extract_document(
     if poor:
         again = tuple(p for p in read.inputs if p.page in poor)
         second, _ = transcribe_cached(
-            transcriber, TranscribeRequest(entry.sha256, again, hint=SECOND_PASS_HINT, media_resolution=SECOND_PASS_RESOLUTION),
+            transcriber, TranscribeRequest(entry.sha256, again, hint=SECOND_PASS_HINT, media_resolution=SECOND_PASS_RESOLUTION, **said),
             staging_path, slot="second", pages=poor,
         )
         found += compare_passes(rows, [r.model_dump() for r in second.lab_results], poor)
@@ -561,7 +568,7 @@ def extract_document(
         for t, items in others.items():
             found += compare_other_passes(t, items, [r.model_dump() for r in getattr(second, t)], poor)
     reads: list[dict] = []
-    rec = to_record(ex, scrub, reads)
+    rec = to_record(ex, scrub, reads) | _authored(entry)
     extra["date_reads"] = reads
     if not rec.get("doc_date"):
         header_lines = read.inputs[0].text_layer.splitlines() if read.inputs and read.inputs[0].text_layer else None
@@ -636,19 +643,55 @@ def extract_tabular_document(path: Path, entry, profile: str, root: Path, scrub:
         rep.checks[c.kind] = rep.checks.get(c.kind, 0) + 1
 
 
+def _authored(entry) -> dict:
+    """The author the owner gave, for the record; nothing while there is none."""
+    return {"authored_by": entry.author} if entry.author else {}
+
+
+def extract_pages_as_note(
+    path: Path, entry, profile: str, root: Path, scrub: Scrubber, engine, rep: ExtractReport, personal: textdoc.Masker
+) -> None:
+    """A PDF or an image of the owner's kept on this computer as one scrubbed note a page, without calling Gemini: a
+    digital page's own text, a scan as the local engine reads it."""
+    notes, scans = [], 0
+    with contextlib.closing(each_page(path, entry.page_kinds, entry.picture_format)) as each:
+        for n, kind, page in each:
+            if kind == DIGITAL:
+                lines = page.get_text().split("\n")
+            else:
+                lines, scans = [" ".join(words) for words in printed_lines({n: scan_words(page, engine)})], scans + 1
+            if text := scrub("\n".join(personal.lines([line.rstrip() for line in lines]))).strip():
+                notes.append({"page": n, "section": "full_text", "text": text})
+    if not notes:
+        raise UserError("no text could be read on this computer, so there is nothing to keep as a note")
+    record: dict = {"doc_type": "other", "notes": notes} | _authored(entry)
+    detected = detect_doc_date(None if entry.kind == IMAGE else entry.path, notes[0]["text"].split("\n")[:15], scrub=scrub)
+    if detected:
+        record["doc_date"] = detected
+    found = stage(
+        root / "staging" / profile / f"{entry.doc_id}.json", doc_id=entry.doc_id, profile=profile, sha256=entry.sha256,
+        source_kind=entry.source_kind or DIGITAL, pages=entry.pages or len(entry.page_kinds), record=record, checks=[],
+        scrub=scrub, version=PAGE_NOTE_VERSION,
+        extra={"ocr_engine": f"{getattr(engine, 'name', 'ocr')} {engine.version()}"} if scans else None,
+    )
+    rep.staged += 1
+    for c in found:
+        rep.checks[c.kind] = rep.checks.get(c.kind, 0) + 1
+
+
 def extract_text_as_note(
     path: Path, entry, profile: str, root: Path, scrub: Scrubber, rep: ExtractReport
 ) -> None:
     """A route B document stored locally as one scrubbed note, without calling Gemini."""
     lines, encoding = textdoc.read_lines(path, entry.format)
     converter = textdoc.converter_version(entry.format)
-    if entry.format in doclines.VERSIONS:  # a mark the converter wrote inside a listed name hides it from the scrubber
-        lines = textdoc.Masker.from_identities(root / "private" / "identities.json").lines(lines)
+    if entry.format in doclines.VERSIONS or entry.author in PERSONAL:  # a converter's mark inside a listed name hides it from the scrubber
+        lines = textdoc.Masker.from_identities(root / "private" / "identities.json", entry.author in PERSONAL).lines(lines)
     scrubbed = scrub("\n".join(lines))
     note: dict = {"line": 1, "section": "full_text", "text": scrubbed}
     if len(lines) > 1:
         note["line_end"] = len(lines)
-    record: dict = {"doc_type": "other", "notes": [note]}
+    record: dict = {"doc_type": "other", "notes": [note]} | _authored(entry)
     detected = detect_doc_date(entry.path, scrubbed.split("\n")[:15], scrub=scrub)
     if detected:
         record["doc_date"] = detected
@@ -667,40 +710,43 @@ def extract_text_as_note(
         rep.checks[c.kind] = rep.checks.get(c.kind, 0) + 1
 
 
-def _text_request(entry, masked: list[str]) -> TranscribeRequest:
+def _text_request(entry, masked: list[str], cleared: sending.Outgoing | None = None) -> TranscribeRequest:
     return TranscribeRequest(
         entry.sha256, (), prompt_version=TEXT_PROMPT_VERSION, text=textdoc.numbered(masked),
         converter=textdoc.converter_version(entry.format),
+        **({"author": cleared.author, "approved": cleared.mark} if cleared else {}),
     )
 
 
-def kept_reply(root: Path, profile: str, entry, model: str) -> str | None:
+def kept_reply(root: Path, profile: str, entry, model: str, out: sending.Outgoing | None = None) -> str | None:
     """What an earlier send of a text document left: "read" (a reply that is used again, free), "refused" (one that was
-    paid for and didn't fit) or None. Reads the staging file only."""
+    paid for and didn't fit) or None. Reads the staging file only. `out` is what a personal one would send now."""
     try:
         staging = json.loads((root / "staging" / profile / f"{entry.doc_id}.json").read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return None
-    if transcribe.has_reply(staging, _text_request(entry, []), model):
+    if transcribe.has_reply(staging, _text_request(entry, [], out), model):
         return "read"
-    return "refused" if rejected_slots(staging, entry.sha256, (TEXT_PROMPT_VERSION,), model) else None
+    return "refused" if rejected_slots(staging, entry.sha256, (TEXT_PROMPT_VERSION,), model, out.mark if out else None) else None
 
 
 def extract_text_document(
     path: Path, entry, profile: str, root: Path, transcriber: Transcriber, scrub: Scrubber, masker: textdoc.Masker, rep: ExtractReport,
-    reading=None,
+    personal: textdoc.Masker, reading=None,
 ) -> None:
-    """A route B document: its masked, numbered lines to the transcriber, its rows checked against them."""
+    """A route B document: its masked, numbered lines to the transcriber, its rows checked against them. `personal`
+    masks one the owner or an AI wrote, of which only what the owner approved is sent."""
+    cleared = sending.require(entry, path, personal)
     lines, encoding = textdoc.read_lines(path, entry.format)
-    masked = masker.lines(lines)
+    masked = list(cleared.lines) if cleared else masker.lines(lines)
     staging_path = root / "staging" / profile / f"{entry.doc_id}.json"
-    request = _text_request(entry, masked)
+    request = _text_request(entry, masked, cleared)
     ex, cached = transcribe_cached(transcriber, request, staging_path)
     rows = {t: [r.model_dump() for r in getattr(ex, t)] for t in textdoc.TABLES}
     found, uncited = textdoc.check_text(rows, masked)
     extra = {"converter": request.converter, "encoding": encoding, "uncited_lines": uncited}
     reads = []
-    rec = to_record(ex, scrub, reads)
+    rec = to_record(ex, scrub, reads) | _authored(entry)
     extra["date_reads"] = reads
     if not rec.get("doc_date"):
         detected = detect_doc_date(entry.path, masked[:15], scrub=scrub)
@@ -754,25 +800,26 @@ def has_open_reading(root: Path, doc_id: str) -> bool:
     return False
 
 
-def is_rejected(root: Path, doc_id: str, sha256: str, model: str) -> bool:
-    """A staging file keeping a paid reply that was refused (transcribe.py), for this file and model and a prompt this build sends."""
+def is_rejected(root: Path, doc_id: str, sha256: str, model: str, approved: str | None = None) -> bool:
+    """A staging file keeping a paid reply that was refused (transcribe.py), for this file, model and approval and a prompt this build sends."""
     for path in (root / "staging").glob(f"*/{doc_id}.json"):
         try:
             staging = json.loads(path.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             continue
-        if isinstance(staging, dict) and rejected_slots(staging, sha256, (PROMPT_VERSION, TEXT_PROMPT_VERSION), model):
+        if isinstance(staging, dict) and rejected_slots(staging, sha256, (PROMPT_VERSION, TEXT_PROMPT_VERSION), model, approved):
             return True
     return False
 
 
-def _uses_gemini(entry, text_as_note: bool) -> bool:
-    return entry.source_kind != TABULAR and not (text_as_note and entry.source_kind == TEXT)
+def uses_gemini(entry, text_as_note: bool) -> bool:
+    """Whether a run would send this document, once it is cleared: not a table, nor one kept as a local note."""
+    return entry.source_kind != TABULAR and not (text_as_note and entry.source_kind == TEXT) and not entry.kept_as_note
 
 
 def pages_sent(entry, text_as_note: bool = False) -> int:
     """The pages a document sends to Gemini: its pages that aren't blank, one for a text document, none when it stays local."""
-    if not _uses_gemini(entry, text_as_note):
+    if not uses_gemini(entry, text_as_note):
         return 0
     if entry.source_kind == TEXT:
         return 1
@@ -783,7 +830,7 @@ def too_long(entry, ceiling: int, text_as_note: bool = False) -> bool:
     """A PDF or image with more pages than the ceiling, blank ones included: refused, for the owner to split.
 
     The run's own ceiling counts only the pages it sends (`pages_sent`)."""
-    if entry.source_kind == TEXT or not _uses_gemini(entry, text_as_note):
+    if entry.source_kind == TEXT or not uses_gemini(entry, text_as_note):
         return False
     return (entry.pages if entry.pages is not None else len(entry.page_kinds)) > ceiling
 
@@ -877,12 +924,23 @@ class Batch:
         self.waiting_pictures = [
             d for d, e in sorted(self.inv.entries.items()) if e.undecided_picture and not e.missing
         ] if doc_ids is None and (file_types is not None or limit is not None) else []
+        # So do the documents whose author, or whose go-ahead, is still to come.
+        self.waiting_sending = [
+            (d, why) for d in sorted(self.inv.entries)
+            if self._ready(d, cleared=False) and (why := self._not_cleared(self.inv.entries[d])) in sending.WAITING
+        ] if doc_ids is None and (file_types is not None or limit is not None) else []
+
+    def _not_cleared(self, entry) -> str | None:
+        """What the owner has yet to say, or said against, before this document is read (sending.py)."""
+        if entry.left_out:
+            return sending.LEFT_OUT
+        return sending.undecided(entry) if uses_gemini(entry, self.text_as_note) else None
 
     def pages(self, doc_id: str) -> int:
         entry = self.inv.entries.get(doc_id)
         return pages_sent(entry, self.text_as_note) if entry is not None else 0
 
-    def _ready(self, doc_id: str) -> bool:
+    def _ready(self, doc_id: str, cleared: bool = True) -> bool:
         entry = self.inv.entries.get(doc_id)
         return not (
             entry is None
@@ -892,9 +950,10 @@ class Batch:
             or entry.source_kind not in (*EXTRACTABLE, TEXT, TABULAR)
             or any((self.root / "verified").glob(f"*/{doc_id}.json"))
             or is_staged(self.root, doc_id)
-            or (self.model is not None and _uses_gemini(entry, self.text_as_note)
-                and is_rejected(self.root, doc_id, entry.sha256, self.model))
+            or (self.model is not None and uses_gemini(entry, self.text_as_note)
+                and is_rejected(self.root, doc_id, entry.sha256, self.model, entry.approved))
             or too_long(entry, self.ceiling, self.text_as_note)
+            or (cleared and self._not_cleared(entry) is not None)
         )
 
     def skip_reason(self, doc_id: str) -> str | None:
@@ -918,15 +977,15 @@ class Batch:
         if entry.source_kind not in (*EXTRACTABLE, TEXT, TABULAR):
             return "every page is blank" if entry.source_kind == BLANK else "pages not classified; run the inventory again"
         if (
-            not self.named and self.model is not None and _uses_gemini(entry, self.text_as_note)
-            and is_rejected(root, doc_id, entry.sha256, self.model)
+            not self.named and self.model is not None and uses_gemini(entry, self.text_as_note)
+            and is_rejected(root, doc_id, entry.sha256, self.model, entry.approved)
         ):
             return REJECTED_SKIP
         if too_long(entry, self.ceiling, self.text_as_note):
             return split_reason(self.ceiling)
         if profile_of(entry, self.owners) is None:
             return "no profile yet; assign it on the page"
-        return None
+        return self._not_cleared(entry)
 
 
 @dataclass
@@ -961,17 +1020,22 @@ def dry_run(cfg, model: str | None, doc_ids=None, *, text_as_note=False, file_ty
     out = DryRun(ceiling=batch.ceiling)
     if batch.waiting_pictures:
         out.skipped[UNDECIDED_PICTURE] = len(batch.waiting_pictures)
+    for _, why in batch.waiting_sending:
+        out.skipped[why] = out.skipped.get(why, 0) + 1
+    personal = textdoc.Masker.from_identities(batch.root / "private" / "identities.json", personal=True)
     for doc_id in batch.wanted:
         reason = batch.skip_reason(doc_id)
         entry = batch.inv.entries.get(doc_id)
         if reason is None:
             base = cfg.raw_roots.get(entry.root)
-            if (locate(base, entry.path) if base else None) is None:
+            if (path := locate(base, entry.path) if base else None) is None:
                 reason = "file not found; run the inventory again"
+            elif uses_gemini(entry, text_as_note):
+                reason = sending.blocked(entry, path, personal)
         if reason is not None:
             out.skipped[reason] = out.skipped.get(reason, 0) + 1
         else:
-            if _uses_gemini(entry, text_as_note):
+            if uses_gemini(entry, text_as_note):
                 out.documents += 1
                 out.pages += batch.pages(doc_id)
             else:
@@ -1093,8 +1157,11 @@ def run_extract(
     inv, owners, wanted, skip_reason = batch.inv, batch.owners, batch.wanted, batch.skip_reason
     for doc_id in batch.waiting_pictures:
         rep.skip(doc_id, UNDECIDED_PICTURE)
+    for doc_id, why in batch.waiting_sending:
+        rep.skip(doc_id, why)
     scrub = Scrubber.from_identities(root / "private" / "identities.json")
     masker = textdoc.Masker.from_identities(root / "private" / "identities.json")
+    personal = textdoc.Masker.from_identities(root / "private" / "identities.json", personal=True)
 
     total = len(wanted)
     if on_progress is not None:
@@ -1128,18 +1195,20 @@ def run_extract(
                 failed: transcribe.GeminiError | None = None
                 try:
                     if entry.source_kind == TEXT:
-                        if text_as_note:
+                        if (text_as_note or entry.kept_as_note) and reading is None:
                             extract_text_as_note(path, entry, profile, root, scrub, rep)
                         else:
                             if transcriber is None:
                                 raise UserError("a Gemini API key is needed to structure text, Word and web-page files (or use --text-as-note)")
-                            extract_text_document(path, entry, profile, root, transcriber, scrub, masker, rep, reading)
+                            extract_text_document(path, entry, profile, root, transcriber, scrub, masker, rep, personal, reading)
                     elif entry.source_kind == TABULAR:
                         extract_tabular_document(path, entry, profile, root, scrub, rep)
+                    elif entry.kept_as_note:
+                        extract_pages_as_note(path, entry, profile, root, scrub, engine, rep, personal)
                     else:
                         if transcriber is None:
                             raise UserError("a Gemini API key is needed for PDFs and scanned images")
-                        extract_document(path, entry, profile, root, transcriber, scrub, engine, rep)
+                        extract_document(path, entry, profile, root, transcriber, scrub, engine, rep, personal)
                 except transcribe.Cancelled:
                     rep.cancelled = True
                 except transcribe.GeminiError as exc:

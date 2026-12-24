@@ -2,13 +2,17 @@
 
 from __future__ import annotations
 
+import re
 import threading
+from pathlib import Path
 
 from fastapi import APIRouter, Form, Request
-from fastapi.responses import JSONResponse, RedirectResponse
+from fastapi.responses import JSONResponse, PlainTextResponse, RedirectResponse, Response
 
-from diagnoser import backup, cli, gates, inventory, keystore, setup_page, transcribe
+from diagnoser import backup, cli, gates, inventory, keystore, sending, setup_page, transcribe
 from diagnoser.errors import GateRefused, UserError
+from diagnoser.layout import DOC_ID
+from diagnoser.records import AUTHORS
 from diagnoser.serve import tasks
 
 _TASK_LABELS = {
@@ -20,6 +24,10 @@ _TASK_LABELS = {
 }
 
 
+_AUTHOR_FIELD = re.compile(rf"author-({DOC_ID})")
+_SENDING_MSG = {inventory.SEND: "sending_send", inventory.KEEP_NOTE: "sending_note", inventory.LEAVE_OUT: "sending_leave"}
+
+
 def _logs_hint(state) -> str:
     return f"the demo log folder ({state.ctx.logs_dir})" if state.mode == "fixtures" else ("." + "local/logs")
 
@@ -29,7 +37,7 @@ def _wants_json(request: Request) -> bool:
 
 
 def setup_router(state, render, load, messages: dict[str, tuple[str, str]]) -> APIRouter:
-    from diagnoser.serve.app import SCRIPT_CSP, _SCRIPT_PAGE_PATH, _enhance_integrity, build_nav_context
+    from diagnoser.serve.app import MAX_FIELDS, SCRIPT_CSP, _SCRIPT_PAGE_PATH, _enhance_integrity, build_nav_context
 
     router = APIRouter()
 
@@ -277,7 +285,7 @@ def setup_router(state, render, load, messages: dict[str, tuple[str, str]]) -> A
         return _run_action(request, setup_page.run_rebuild_action, action="rebuild")
 
     @router.get("/setup/run/extract")
-    def setup_extract_preview(request: Request, file_type: str = "all", batch_limit: str = "", text_as_note: str | None = None):
+    def setup_extract_preview(request: Request, file_type: str = "all", batch_limit: str = "", text_as_note: str | None = None, msg: str = ""):
         cfg = load(state)
         if cfg is None or cfg.data_root is None:
             return RedirectResponse("/setup?msg=noconfig", status_code=303)
@@ -293,9 +301,11 @@ def setup_router(state, render, load, messages: dict[str, tuple[str, str]]) -> A
         chosen_note = text_as_note == "1" if text_as_note is not None else not has_key  # the box's default
         plan = None
         copies: dict = {"flagged": [], "apart": []}
+        authors: dict | None = None
         try:
             preview = setup_page.preview_extract(cfg)
             copies = setup_page.new_copy_rows(cfg)
+            authors = setup_page.authors_model(cfg)
             doc_ids, _batch = setup_page.select_extract_candidates(
                 cfg, file_type=chosen_type, batch_limit=chosen_limit, text_as_note=chosen_note
             )
@@ -321,6 +331,9 @@ def setup_router(state, render, load, messages: dict[str, tuple[str, str]]) -> A
             cfg=cfg,
             preview=preview,
             new_copies=copies,
+            authors=authors,
+            author_reasons=[setup_page.SENDING_SKIPS[r] for r in sending.WAITING],
+            message=messages.get(msg),
             plan=plan,
             chosen_type=chosen_type,
             chosen_limit=chosen_limit,
@@ -395,6 +408,90 @@ def setup_router(state, render, load, messages: dict[str, tuple[str, str]]) -> A
     def setup_backup_reload():
         """A reload or profile switch after one of the forms above lands back on the card."""
         return RedirectResponse("/setup#backup", status_code=303)
+
+    @router.post("/setup/run/extract/authors")
+    async def setup_authors(request: Request):
+        """Who wrote each file, for one folder at a time. Only this page and Review record it."""
+        form = await request.form(max_fields=MAX_FIELDS)
+        cfg = load(state)
+        if cfg is None or cfg.data_root is None:
+            return RedirectResponse("/setup?msg=noconfig", status_code=303)
+        folder = form.get("folder") if form.get("folder") in AUTHORS else None
+        choices: dict[str, str] = {}
+        for key, value in form.multi_items():
+            m = _AUTHOR_FIELD.fullmatch(key)
+            if m and (author := value if value in AUTHORS else folder):
+                choices[m.group(1)] = author
+        try:
+            changed = sending.set_authors(cfg.data_root, choices)
+        except (UserError, OSError) as exc:
+            state.log(exc)
+            changed = 0
+        return RedirectResponse(f"/setup/run/extract?msg={'authors_saved' if changed else 'unchanged'}#authors", status_code=303)
+
+    @router.get("/setup/run/extract/authors")
+    def setup_authors_reload():
+        return RedirectResponse("/setup/run/extract#authors", status_code=303)
+
+    def _check_page(request: Request, cfg, doc_id: str, status: int = 200, error: str | None = None, msg: str = ""):
+        """What one personal document would send, exactly, with the owner's three choices."""
+        out = entry = None
+        try:
+            entry, path = setup_page.personal_file(cfg, doc_id)
+            out = sending.outgoing(path, entry, setup_page.personal_masker(cfg.data_root))
+        except (UserError, OSError) as exc:
+            reason = str(exc) if isinstance(exc, UserError) else "the file couldn't be opened; close it in other programs and try again"
+            error = setup_page.redact_message(state.ctx, cfg, reason)
+        except Exception as exc:  # a damaged PDF or picture
+            state.log(exc)
+            error = "the file couldn't be read, so there is nothing to show. Leave it out, or replace it and press Scan record folders on Setup"
+        return render(
+            "setup_sending.html", status, mode=state.mode, cfg=cfg, doc_id=doc_id, entry=entry, out=out, error=error,
+            filename=Path(entry.path).name if entry else doc_id, labels=setup_page.AUTHOR_LABELS, message=messages.get(msg),
+            nav=build_nav_context(state, request, cfg),
+        )
+
+    @router.get("/setup/run/extract/check/{doc_id}")
+    def setup_check(request: Request, doc_id: str, msg: str = ""):
+        cfg = load(state)
+        if cfg is None or cfg.data_root is None or not re.fullmatch(DOC_ID, doc_id):
+            return RedirectResponse("/setup/run/extract", status_code=303)
+        return _check_page(request, cfg, doc_id, msg=msg)
+
+    @router.get("/setup/run/extract/check/{doc_id}/page/{n}.jpg")
+    def setup_check_picture(doc_id: str, n: int):
+        """A page that goes as its picture: the same JPEG `extract` sends, made in memory."""
+        cfg = load(state)
+        if cfg is None or cfg.data_root is None or not re.fullmatch(DOC_ID, doc_id):
+            return PlainTextResponse("Not found.", status_code=404)
+        try:
+            entry, path = setup_page.personal_file(cfg, doc_id)
+            picture = setup_page.page_picture(path, entry, n)
+        except UserError as exc:
+            return PlainTextResponse(setup_page.redact_message(state.ctx, cfg, f"This picture can't be shown: {exc}."), status_code=404)
+        except Exception as exc:
+            state.log(exc)
+            return PlainTextResponse("This picture can't be shown: its file couldn't be read.", status_code=404)
+        return Response(picture, media_type="image/jpeg", headers={"Cache-Control": "no-store"})
+
+    @router.post("/setup/run/extract/check/{doc_id}")
+    def setup_check_decide(request: Request, doc_id: str, choice: str = Form(""), mark: str = Form("")):
+        cfg = load(state)
+        if cfg is None or cfg.data_root is None or not re.fullmatch(DOC_ID, doc_id) or choice not in _SENDING_MSG:
+            return RedirectResponse("/setup/run/extract", status_code=303)
+        try:
+            entry, path = setup_page.personal_file(cfg, doc_id)
+            if choice == inventory.SEND:
+                if sending.outgoing(path, entry, setup_page.personal_masker(cfg.data_root)).mark != mark:
+                    return _check_page(request, cfg, doc_id, 409, "What would be sent changed since you opened this page, so nothing was "
+                                                                  "approved. Look at it again below")
+            sending.decide(cfg.data_root, doc_id, choice, mark if choice == inventory.SEND else None)
+        except (UserError, OSError) as exc:
+            reason = str(exc) if isinstance(exc, UserError) else "your choice couldn't be saved; try again"
+            return _check_page(request, cfg, doc_id, 422, setup_page.redact_message(state.ctx, cfg, reason))
+        left = [r for r in setup_page.authors_model(cfg)["personal"] if r["state"] in ("check", "changed") and r["doc_id"] != doc_id]
+        target = f"/setup/run/extract/check/{left[0]['doc_id']}" if left else "/setup/run/extract"
+        return RedirectResponse(f"{target}?msg={_SENDING_MSG[choice]}" + ("" if left else "#authors"), status_code=303)
 
     @router.post("/setup/run/extract/new-copy")
     def setup_new_copy(doc_id: str = Form(""), choice: str = Form("")):
