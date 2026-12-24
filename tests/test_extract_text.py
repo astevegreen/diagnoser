@@ -17,7 +17,7 @@ from diagnoser.inventory import sha256_file
 from diagnoser.transcribe import FakeTranscriber, GeminiTranscriber, TranscribeRequest
 
 # Pinned like the PDF contract (tests/test_contract.py): change the text prompt or schema, bump TEXT_PROMPT_VERSION.
-PINNED = {"text-6": "abaf6cb7a9125e3b26de97ab160b836af3843b061fd222af754c9319556d2da3"}
+PINNED = {"text-7": "65ef1df51bc92819cb131e5301eaaa9b9f6d3ddb9d8b62187adec07f182f8c55"}
 
 NOTE = "\n".join([
     "# Visit summary",  # 1
@@ -91,7 +91,7 @@ def test_a_note_is_staged_with_its_rows_citing_lines(note):
     s = _staged(note)
     rec = s["record"]
     assert rec["source_kind"] == "text" and rec["lines"] == 14 and "pages" not in rec
-    assert rec["extractor_version"] == "text-6+text-1+fake"
+    assert rec["extractor_version"] == "text-7+text-1+fake"
     assert s["converter"] == "text-1" and s["encoding"] == "utf-8"
     a1c, tsh, ldl, protein, ferritin = rec["lab_results"]
     assert (a1c["line"], a1c["value_num"], a1c["ref_low"], a1c["ref_high"]) == (7, 5.4, 4.0, 5.6)
@@ -109,7 +109,7 @@ def test_a_note_is_staged_with_its_rows_citing_lines(note):
 def test_the_listed_identities_are_masked_before_the_text_is_sent(note):
     _, fake = _run(note)
     (call,) = fake.calls
-    assert call.pages == () and call.prompt_version == "text-6" and call.converter == "text-1"
+    assert call.pages == () and call.prompt_version == "text-7" and call.converter == "text-1"
     sent = call.text
     for listed in (OWNER, ADDRESS, PHONE, MRN):
         assert listed not in sent
@@ -290,13 +290,14 @@ def test_gemini_gets_the_numbered_lines_alone_under_the_text_schema():
             return SimpleNamespace(text=json.dumps(ROWS))
 
     models = Models()
-    req = TranscribeRequest("ab" * 32, (), prompt_version="text-6", text="1: TSH 2.1", converter="text-1")
+    req = TranscribeRequest("ab" * 32, (), prompt_version="text-7", text="1: TSH 2.1", converter="text-1")
     out = GeminiTranscriber(model="gemini-test", client=SimpleNamespace(models=models)).transcribe(req)
     assert out == ROWS
     (call,) = models.calls
     assert call["config"].response_schema is TextExtraction and call["config"].tools is None
     assert call["config"].system_instruction == contract.TEXT_PROMPT
-    (part,) = call["contents"]
+    wrote, part = call["contents"]
+    assert wrote.text == contract.AUTHOR_LINES["provider"]
     assert part.inline_data is None and part.text.endswith("1: TSH 2.1")
     with pytest.raises(UserError, match="prompt"):
         GeminiTranscriber(client=SimpleNamespace(models=models)).transcribe(

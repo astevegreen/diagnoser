@@ -48,7 +48,7 @@ def test_a_bundle_becomes_one_verified_fhir_document(fx, no_network):
     _drop(fx)
     rep = fhir.run_import(fx.data_root, "desktop", today="2026-11-30")
     assert (rep.imported, rep.unmatched, rep.already) == (1, 0, 0)
-    assert rep.rows == {"lab_results": 3, "conditions": 1, "allergies": 1, "med_mentions": 1, "measurements": 2, "immunizations": 1, "procedures": 1, "family_history": 1,
+    assert rep.rows == {"lab_results": 3, "conditions": 1, "ideas": 0, "allergies": 1, "med_mentions": 1, "measurements": 2, "immunizations": 1, "procedures": 1, "family_history": 1,
                         "questionnaires": 1, "cultures": 1, "susceptibilities": 1}
     assert rep.skipped_resources == 4  # the DiagnosticReport, the vaccination not done, the answer to one question and the antibiotic tied to no culture
     doc = next(d for d in _verified(fx) if d["source_kind"] == "fhir")
@@ -369,7 +369,7 @@ def test_a_bundle_keeps_every_value_kind_and_component(fx, run):
     assert "12 lab result(s)" in out  # the fixture's 3, five value kinds, two components, a value and its component
     assert "4 resource(s) skipped, 1 observation(s) with a value we don't read." in out
     (doc,) = (d for d in _verified(fx) if d["source_kind"] == "fhir")
-    assert doc["extractor_version"] == "fhir-import-5"
+    assert doc["extractor_version"] == "fhir-import-6"
     run_rebuild(fx.ctx, fx.cfg)
     rows = dict(_rows(fx.ctx.cache_db, "SELECT loinc, coalesce(value_text, value_raw) FROM lab_results WHERE loinc LIKE '00%'"))
     assert rows == {
@@ -416,7 +416,7 @@ def test_resources_recorded_by_mistake_are_not_imported(fx):
         add("alg-1", f"alg-{status}", code={"text": "latex"}, verificationStatus=_verification("allergyintolerance-verification", status))
     (fx.data_root / "inbox" / "mistakes.json").write_text(json.dumps(bundle), encoding="utf-8")
     rep = fhir.run_import(fx.data_root, "desktop")
-    assert rep.rows == {"lab_results": 3, "conditions": 1, "allergies": 1, "med_mentions": 1, "measurements": 2, "immunizations": 1, "procedures": 1, "family_history": 1,
+    assert rep.rows == {"lab_results": 3, "conditions": 1, "ideas": 0, "allergies": 1, "med_mentions": 1, "measurements": 2, "immunizations": 1, "procedures": 1, "family_history": 1,
                         "questionnaires": 1, "cultures": 1, "susceptibilities": 1}
     assert rep.skipped_resources == 4 + 7  # the four of the bundle, and the seven above
     doc = next(d for d in _verified(fx) if d["source_kind"] == "fhir")

@@ -114,6 +114,8 @@ def test_every_record_table_loads_and_rebuilds_identically(fx, no_network):
         "susceptibilities": [{"page": 1, "organism": "Escherichia coli", "antibiotic": "Ampicillin", "value_raw": ">=32", "result": "R"}],
         "notes": [{"page": 1, "section": "assessment", "text": "Synthetic narrative."}],
         "med_mentions": [{"page": 1, "name_raw": "Examplestatin 20 mg", "dose_raw": "20 mg", "context": "med_list"}],
+        "ideas": [{"page": 1, "kind": "cause", "label": "Zindlewort deficiency", "raised_by": "ai", "ruled_out_by": "clinician"}],
+        "symptoms": [{"page": 1, "title": "tingling in both feet", "onset": "March 2024", "status": "active"}],
     }
     path.write_text(json.dumps(v), encoding="utf-8")
     counts, _ = run_rebuild(fx.ctx, fx.cfg)
@@ -229,7 +231,7 @@ def test_rebuild_without_a_garmin_import_leaves_the_tables_empty(fx, no_network)
     counts, _ = run_rebuild(fx.ctx, fx.cfg)
     assert (counts["garmin_activities"], counts["biometrics_daily"]) == (0, 0)
     db = fx.ctx.cache_db
-    assert _rows(db, "SELECT value FROM meta WHERE key = 'schema_version'") == [("m1.11-ai-author",)]
+    assert _rows(db, "SELECT value FROM meta WHERE key = 'schema_version'") == [("m1.12-ideas-symptoms",)]
     for table in ("garmin_activities", "garmin_weekly", "biometrics_daily"):
         assert _rows(db, f"SELECT COUNT(*) FROM {table}") == [(0,)]
 
