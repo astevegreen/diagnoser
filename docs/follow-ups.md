@@ -594,6 +594,14 @@ The owner chose the order: the rest of the lab tests first, then vital signs, va
   - [ ] **What a FHIR import leaves out** (technical). A survey observation counts only when its code or its name says it is a total score. An antibiotic counts only when the bundle ties it to one culture that names its organism; a `DiagnosticReport` that merely lists both isn't enough. Everything else of the two is skipped and counted, a total whose name holds a word such as "suicide" included, since that can't be told from one question's answer.
   - [ ] **A table of antibiotics with no S, I or R** (technical). Every number on such a row counts as a result, so a breakpoint printed beside the value is flagged as a result that wasn't read. On a poor page the flag can also ask for a second reading, which is a paid call. It errs on the safe side: the same flag catches a second organism's column.
 
+## From notes and possible causes (PLAN §6.6, 24 Dec 2026)
+
+The plan was agreed with Antigravity over agent-bridge on 24 Dec 2026. The owner's picks: who wrote each document is asked before it is sent; a personal one is previewed; a possible cause named in a note is kept apart from the facts and reaches only the analysis that may use it; a suspected allergy goes on the allergy list, marked "not confirmed".
+
+- [ ] **Long personal texts.** A text over 3,000 lines or 300 KB is refused. Splitting one by its own headings or months, each part a document that says which file it came from, comes after symptoms and ideas are read.
+- [ ] **Reading results from a PDF or picture kept as a local note.** "Read results from this" takes text documents only. For a paged one the page has no way yet to change the choice once its note is staged.
+- [ ] **A word the wider masking takes out by mistake.** "took 2 Advil Cold Dr said ok" has the shape of a street address. The preview shows it, and the only way round it is to edit the file. Worth a fix if it happens often.
+
 ## From the first AI playtest round (`feat/ai-playtests`, 24 Dec 2026)
 
 Five invented people in seven plays, up to three visits each over as much as 110 days (`docs/playtests/README.md`). Everyone finished, and the last five plays corrected every value the stand-in misread. The findings were checked in the app's pages, code or the pictures of the round, not by a real person; the wording is a proposal.
