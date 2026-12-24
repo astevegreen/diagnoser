@@ -692,7 +692,17 @@ def check_homes(measured: list[dict], labs: list[dict]) -> list[tuple[str, int, 
         [("lab_results", i, "belongs_in_measurements") for i, r in enumerate(labs) if is_test_result(r)]
 
 
-_SAYS_ALLERGIC = re.compile(r"\ballergic\s+to\b|\ballerg(?:y|ies)\s*(?:to\b|:)|\b(?:known|has|have|reports?|history\s+of|confirmed|diagnosed)\b[^.;]*\ballerg(?:y|ies)\b|\banaphyla\w*", re.IGNORECASE)
+# Words that state an allergy, never the name of a test, a clinic or an illness ("allergy skin test", "allergic rhinitis").
+_SAYS_ALLERGIC = re.compile(r"\ballergic\s+to\b|\ballerg(?:y|ies)\b(?!\s+(?:skin|blood|patch|prick|scratch|intradermal|test\w*|panels?|clinic|cent(?:er|re)|extracts?|serum|"
+                            r"immunotherapy|evaluation|work|and\s+(?:asthma|immunology)))|\banaphyla\w*", re.IGNORECASE)
+# ... unless the clause denies it or only asks: "no history of allergy to", "tested for allergy to".
+_NOT_ALLERGIC = re.compile(r"\b(?:no|not|none|never|nor|den(?:y|ies|ied)|without|negative|unlikely|possible|suspect\w*|whether|rule[ds]?\s+out|nkd?a|"
+                           r"(?:test\w*|evaluat\w+|assess\w*|screen\w*|refer\w*)\s+for)\b", re.IGNORECASE)
+_ALLERGY_WORDS = r"(?:(?:known|drug|food|medication|medicine|environmental|current|patient|reported|other)\s+(?:and\s+|/\s*)?)*"
+_ALLERGY_LINE = re.compile(rf"\W*{_ALLERGY_WORDS}allergies\b[^:]{{0,40}}:", re.IGNORECASE)
+_ALLERGY_HEADING = re.compile(rf"\W*{_ALLERGY_WORDS}(?:allergies|allergy\s+(?:list|history))(?:\s*(?:and|or|/|&)\s*(?:[\w-]+\s*){{1,3}})?\W*", re.IGNORECASE)
+_LIST_ENDS = re.compile(r":\s*$|\b(?:tests?|testing|tested|prick|intradermal|patch|wheal|flare|impression|assessment|results?|controls?)\b", re.IGNORECASE)
+_SKIN_TESTED = re.compile(r"\b(?:skin|prick|patch|intradermal|wheal|sensiti[sz]\w+)\b", re.IGNORECASE)
 
 
 def _tested_on_skin(substance: str, measured: list[dict]) -> bool:
@@ -702,11 +712,28 @@ def _tested_on_skin(substance: str, measured: list[dict]) -> bool:
     return bool(want) and any(n and (n <= want or want <= n) for n in names)
 
 
-def _only_tested(substance: str, lines: list[list[str]], measured: list[dict]) -> bool:
-    """Whether every line naming the substance is a skin test's result: it holds a value of that test, and doesn't say allergic."""
-    values = [m["value"] for m in measured if m.get("kind") == SKIN and _tested_on_skin(substance, [m])]
-    near = [line for line in lines if _spans(line, substance)]
-    return not any(_SAYS_ALLERGIC.search(" ".join(line)) or not any(_value_spots(line, v, substance) for v in values) for line in near)
+def _states_allergy(substance: str, lines: list[list[str]]) -> bool:
+    """Whether a line says the person is allergic to the substance, or lists it under an allergies heading. An impression such as
+    "positive skin tests to cat hair" says neither."""
+    listing = False  # below an allergies heading, until the next heading or the test itself
+    for n, line in enumerate(lines):
+        text = " ".join(line)
+        if _ALLERGY_HEADING.fullmatch(text):
+            listing = True
+            continue
+        listing = listing and bool(text.strip()) and not _LIST_ENDS.search(text)
+        if not _spans(line, substance):
+            continue
+        if listing or (_ALLERGY_LINE.match(text) and not _NOT_ALLERGIC.search(text)):
+            return True
+        if n and re.search(r"\ballerg(?:ic|y|ies)\s+to\s*$", before := " ".join(lines[n - 1]), re.IGNORECASE):  # the sentence runs over two lines
+            text = f"{before} {text}"
+        for clause in re.split(r"\.(?!\d)|;", text):
+            said = _SAYS_ALLERGIC.search(clause)
+            if said and _spans(clause.split(), substance) and not _NOT_ALLERGIC.search(clause):
+                if not (clause[said.end():].lstrip().startswith(":") and _SKIN_TESTED.search(clause)):  # "Allergy: positive skin tests to cat hair"
+                    return True
+    return False
 
 
 def printed_lines(words_by_page: dict[int, list[Word]]) -> list[list[str]]:
@@ -714,11 +741,11 @@ def printed_lines(words_by_page: dict[int, list[Word]]) -> list[list[str]]:
 
 
 def check_skin_allergies(allergies: list[dict], meds: list[dict], measured: list[dict], lines: list[list[str]]) -> list[tuple[str, int]]:
-    """(table, row) of each allergy, and each medication named as one, that the document (`lines`, each its words) shows only as a
-    skin test's result: `allergy_only_tested`. A positive skin test isn't an allergy of the person's unless the document says so."""
+    """(table, row) of each allergy, and each medication named as one, that a skin test in the document (`lines`, each its
+    words) tested and that no line calls an allergy: `allergy_only_tested`. A positive skin test isn't an allergy of the person's unless the document says so."""
     named = [("allergies", i, a["substance"]) for i, a in enumerate(allergies)] + \
         [("med_mentions", i, m["name_raw"]) for i, m in enumerate(meds) if m.get("context") == "allergy"]
-    return [(table, i) for table, i, substance in named if _tested_on_skin(substance, measured) and _only_tested(substance, lines, measured)]
+    return [(table, i) for table, i, substance in named if _tested_on_skin(substance, measured) and not _states_allergy(substance, lines)]
 
 
 def _bare_unit(text: str | None) -> str:

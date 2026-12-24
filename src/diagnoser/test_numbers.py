@@ -74,6 +74,7 @@ _TECHNIQUES = {kind: tuple((said, re.compile(rf"(?<![^\W_])(?:{p})(?![^\W_])", r
 _GASES = re.compile(r"\b(hydrogen|methane|h2|ch4)\b", re.IGNORECASE)
 _TIME = re.compile(r"(?<![\w.])(?:at\s+)?(\d+(?:\.\d+)?)[\s-]*(h(?:(?:ou)?rs?)?|min(?:ute)?s?)\b\.?", re.IGNORECASE)  # "at 4 hours" is "4 h"
 _CONTROL_WORDS = re.compile(r"\b(?:(?:positive|negative)\s+)?controls?\b", re.IGNORECASE)
+_LATERAL = re.compile(r"\bhorizontal(?=\s+(?:semicircular\s+)?canal\b)", re.IGNORECASE)  # one ear canal, two names
 _HERTZ = re.compile(r"(\d+(?:\.\d+)?)\s*(k?)\s*(?:hz)?")
 
 
@@ -99,7 +100,7 @@ def _apart(row, name: str, section: str) -> tuple[str, str]:
         parts.append("control")
         name, section = (left if re.search(r"\w", left := _CONTROL_WORDS.sub(" ", name)) else name), _CONTROL_WORDS.sub(" ", section)
     if kind == BALANCE:
-        name, section = (re.sub(r"\bhorizontal(?=\s+(?:semicircular\s+)?canal\b)", "lateral", t, flags=re.IGNORECASE) for t in (name, section))
+        name, section = _LATERAL.sub("lateral", name), _LATERAL.sub("lateral", section)
     parts += [p for p in re.split(r",(?!\d)|;", section)]
     said = " | ".join(str(t or "") for t in (name, section, row["method"]))
     made = [f"by {t}" for t, pattern in _TECHNIQUES[kind] if pattern.search(said)]
@@ -127,7 +128,7 @@ def _measure(row) -> tuple[str, str, str, str]:
     words = " ".join(_words(name).replace("%", " ").split())
     if kind == "hearing_test" and (m := _HERTZ.fullmatch(words)):
         words = f"{float(m.group(1)) * (1000 if m.group(2) else 1):g} hz"
-    site = re.sub(r"^r\b", "right", re.sub(r"^l\b", "left", _words(row["site"])))
+    site = re.sub(r"^r\b", "right", re.sub(r"^l\b", "left", _words(_LATERAL.sub("lateral", str(row["site"] or "")) if kind == BALANCE else row["site"])))
     return _SAME.get((kind, words), words), _SIDES.get(kind, {}).get(site, site), section, unit
 
 
@@ -240,8 +241,9 @@ def study(kind: str | None, name: str | None, method: str | None, section: str |
         return re.search(rf"(?<![^\W_])(?:{pattern})(?![^\W_])", text, re.IGNORECASE) is not None
 
     other = kind == "heart_test" and names(_NOT_ECHO, said)
+    elsewhere = kind == GUT and names(_NOT_ESOPHAGEAL, said) and not names(r"o?esophag\w+", said)
     for key, pattern in _STUDIES[kind]:
-        if names(pattern, said) and not (other and key == "echo"):
+        if names(pattern, said) and not (other and key == "echo") and not (elsewhere and key == "esophageal_manometry"):
             return key, True
     if not method:  # a printed method that names none of them is some other test
         for key, pattern in _SUGGESTS.get(kind, ()):
@@ -269,17 +271,19 @@ _STUDIES: dict[str, tuple[tuple[str, str], ...]] = {
         ("gastric_emptying", r"gastric emptying|gastric retention"),
         ("breath_test", r"hydrogen|methane|h2|ch4|(?:lactulose|glucose|lactose|fructose) breath"),
         ("transit_study", r"(?:colon(?:ic)?|whole[ -]gut|small[ -]bowel) transit(?: \w+)?|transit stud(?:y|ies)|sitz ?marks?(?:er)?"),
-        ("anorectal_manometry", r"(?:anorectal|anal|rectal)|rair|balloon expulsion"),
-        ("esophageal_manometry", r"(?:[\w-]+ )?manometry|irp|dci|integrated relaxation pressure|distal contractile integral"),
-        ("ph_study", r"ph[ -](?:impedance|monitoring|stud(?:y|ies)|probe|testing)|impedance(?:[ -]ph)?|bravo|acid exposure(?: time)?|demeester"),
+        ("anorectal_manometry", r"(?:anorectal|anal|rectal)(?: high[ -]resolution)? manometry|rair|recto-?anal inhibitory reflex"),
+        ("esophageal_manometry", r"o?esophageal (?:high[ -]resolution )?(?:manometry|motility)|high[ -]resolution (?:o?esophageal |impedance )?manometry|irp|dci|integrated relaxation pressure|distal contractile integral"),
+        ("ph_study", r"ph[ -](?:impedance|monitoring|stud(?:y|ies)|probe|testing)|(?:intraluminal )?impedance[ -]ph|intraluminal impedance|bravo|acid exposure(?: time)?|demeester"),
     ),
     BALANCE: (
         ("vemp", r"[co]?-?vemps?|vestibular[ -]evoked"), ("rotary_chair", r"rota(?:ry|tional|tory)[ -]chair"), ("posturography", r"posturogra\w+|sensory organi[sz]ation"),
         ("vhit", r"vhit|video head[ -]impulse"),
-        ("vng", r"vng|eng|videonystagmogra\w+|electronystagmogra\w+|calorics?|unilateral weakness|directional preponderance"),
+        ("vng", r"vng|eng|videonystagmogra\w+|electronystagmogra\w+|calorics?|unilateral weakness"),
     ),
 }
 # Several tests print these: an ejection fraction is also a cardiac MRI's.
 _SUGGESTS = {"heart_test": (("echo", r"lvef|ejection fraction|ef"), ("stress_test", r"mets")), BLADDER: (("uroflow", r"qmax|(?:maximum|peak) flow(?: rate)?"),)}
 _NOT_ECHO = r"c?mri?|magnetic resonance|muga|spect|pet|nuclear|ct|cath\w*|angiogra\w+|ventriculogra\w+"
+# "High-resolution manometry" alone is the esophagus's, unless the row names another organ.
+_NOT_ESOPHAGEAL = r"(?:antro-?|gastro-?)?duodenal|antral|gastric|colon(?:ic)?|small[ -]bowel|intestinal|jejunal|oddi|biliary|pharyngeal|ano-?rectal|anal|rectal|recto-?anal"
 _USUAL = {"lung_test": "lung_function", "sleep_test": "sleep_study", "nerve_test": "emg", EEG: "eeg"}

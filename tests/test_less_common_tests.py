@@ -96,6 +96,7 @@ def test_a_skin_size_and_a_blood_ige_of_one_allergen_are_two_results():
     (None, ("Cat dander wheal", "5", "mm"), "belongs_in_measurements"), (None, ("Skin prick test cat", "positive", None), "belongs_in_measurements"),
     (None, ("Hydrogen, breath 60 min", "31", "ppm"), "belongs_in_measurements"), (None, ("Cat dander IgE", "5.2", "kU/L"), None),
     (None, ("Urea breath test", "negative", None), None), (None, ("Tuberculin skin prick test", "negative", None), None), (None, ("H. pylori stool antigen", "negative", None), None),
+    (None, ("Allergy skin test, cat", "5", "mm"), "belongs_in_measurements"), (None, ("Scratch test cat", "2+", None), "belongs_in_measurements"), (None, ("PPD skin test", "0", "mm"), None),
 ])
 def test_a_result_in_the_wrong_list_is_marked(measured, lab, found):
     labs = [dict(zip(("analyte", "value", "unit"), lab))] if lab else []
@@ -111,6 +112,12 @@ TESTED = [_read("Histamine control", "6", "mm"), _read("Saline control", "0", "m
     (("Allergies: Penicillin (hives)", *PANEL), "Penicillin", False), (("Patient is allergic to cat hair 2+", *PANEL), "Cat hair", False),
     (PANEL, "Histamine", False),  # a control isn't an allergen, so nothing was tested under that name
     (("Allergies: Zindleberry", *PANEL), "Zindleberry", False), (("Allergies: cat hair 2+", *PANEL), "Cat hair", False),
+    ((*PANEL, "Impression: Positive skin tests to cat hair and dog"), "Cat hair", True), (("Allergens tested: cat hair, dog", *PANEL), "Cat hair", True),
+    (("Cat hair", "2+"), "Cat hair", True), (("No history of allergy to cat hair", *PANEL), "Cat hair", True), (("Tested for allergy to cat hair", *PANEL), "Cat hair", True),
+    (("Allergies: none known", *PANEL), "Cat hair", True), (("Allergic rhinitis with sensitization to cat hair", *PANEL), "Cat hair", True),
+    (("Allergy: positive skin tests to cat hair", *PANEL), "Cat hair", True), (("Allergy to dust mite; cat hair tested positive", *PANEL), "Cat hair", True),
+    ((*PANEL, "Assessment: cat hair allergy"), "Cat hair", False), (("Known drug allergies", "Penicillin", *PANEL), "Penicillin", False),
+    (("Patient is allergic to", "cat hair and dogs", *PANEL), "Cat hair", False), (("Drug allergies", "Penicillin", "Skin prick test", *PANEL), "Cat hair", True),
 ])
 def test_an_allergy_that_is_only_a_skin_tests_result_is_marked(lines, substance, only_tested):
     allergies, meds = [{"page": 1, "substance": substance}], [{"page": 1, "name_raw": substance, "context": c} for c in ("med_list", "allergy")]
@@ -149,7 +156,7 @@ def test_a_skin_test_is_read_reviewed_and_makes_no_allergy(staged):
     model = review.screen(fx.data_root, "pa", doc_id)
     allergy = next(g["prefix"] for g in model["others"] if g["table"] == "allergies")
     page = _text(_client(fx).get(f"/review/pa/{doc_id}").text)
-    assert "which isn't an allergy" in page and "Allergy skin test" in page
+    assert "a positive skin test isn't an allergy" in page and "Allergy skin test" in page
     review.verify(fx.data_root, "pa", doc_id, _form(model) | {f"{allergy}-0-drop": "on", "measadd-0-at": "1", "measadd-0-name": "Dust mite", "measadd-0-value_raw": "1+",
                                                               "measadd-0-kind": SKIN, "measadd-0-section": "prick"}, "desktop")
     rec = _verified(fx, doc_id)
@@ -192,6 +199,8 @@ def test_a_skin_test_is_read_reviewed_and_makes_no_allergy(staged):
     (BALANCE, {"name": "Gain", "method": "vHIT"}, {"name": "Gain", "method": "Rotary chair"}, False),
     (BALANCE, {"name": "P1 latency", "unit": "ms", "method": "cVEMP"}, {"name": "P1 latency", "unit": "ms", "method": "oVEMP"}, False),
     (BALANCE, {"name": "Gain", "method": "vHIT", "section": "horizontal canal"}, {"name": "Gain", "method": "vHIT", "section": "lateral canal"}, True),
+    (BALANCE, {"name": "Gain", "method": "vHIT", "site": "right horizontal canal"}, {"name": "Gain", "method": "vHIT", "site": "Right lateral canal"}, True),
+    (BALANCE, {"name": "Gain", "method": "vHIT", "site": "right horizontal canal"}, {"name": "Gain", "method": "vHIT", "site": "left horizontal canal"}, False),
 ])
 def test_only_comparable_values_share_a_chart(fx, kind, a, b, together):
     charts, left_out = _model(fx, [_num(value="8", kind=kind, **a)], [_num(value="9", day="2023-04-01", kind=kind, **b)])
@@ -269,6 +278,8 @@ def _allergies(fx):
 @pytest.mark.parametrize("beside, hidden", [
     ({}, False), ({"notes": [{"text": "Stress leakage, 6 months postpartum."}]}, True), ({"notes": [{"text": "Symptoms began after vaginal delivery."}]}, True),
     ({"notes": [{"text": "Leaks since her last birth."}]}, True), ({"conditions": [{"label": "Postnatal pelvic floor weakness"}]}, True),
+    *(({"notes": [{"text": t}]}, True) for t in ("6 weeks after cesarean section", "after C-section in May", "Had a caesarean in May.", "8 weeks after giving birth",
+                                                 "third-degree tear at delivery in May 2023", "delivered a baby 3 months ago", "Currently breastfeeding.", "since the birth of her son")),
     ({"notes": [{"text": "Seen at 20 weeks gestation."}]}, True), ({"notes": [{"text": "Eczema since birth. Drug delivery device tested."}]}, False),
 ])
 @pytest.mark.parametrize("kind", LESS_COMMON)
@@ -296,6 +307,9 @@ def test_a_premature_babys_age_on_an_eeg_withholds_it():
     (GUT, "IRP", "High-resolution manometry", None, ("esophageal_manometry", True)), (GUT, "Resting pressure", "High-resolution anorectal manometry", None, ("anorectal_manometry", True)),
     (GUT, "Acid exposure time", None, None, ("ph_study", True)), (GUT, "Percent retained", "Gastric emptying scintigraphy", "4 h", ("gastric_emptying", True)),
     (GUT, "Hydrogen", "Lactulose breath test", None, ("breath_test", True)), (GUT, "Percent retained", "Colonic transit study", None, ("transit_study", True)), (GUT, "Pressure", None, None, None),
+    *((GUT, "Pressure", f"{organ} manometry", None, None) for organ in ("Antroduodenal", "Colonic", "Small bowel", "Sphincter of Oddi", "High-resolution colonic", "Antroduodenal high-resolution")),
+    (GUT, "Anal resting pressure", "High-resolution manometry", None, None), (GUT, "Resting pressure", "Esophageal manometry", None, ("esophageal_manometry", True)),
+    (GUT, "Basal pressure", "Esophageal high-resolution manometry", None, ("esophageal_manometry", True)), (GUT, "Distensibility", "Impedance planimetry", None, None),
     (BALANCE, "Unilateral weakness", None, None, ("vng", True)), (BALANCE, "Gain", "vHIT", None, ("vhit", True)), (BALANCE, "P1 latency", "cVEMP", None, ("vemp", True)),
     (BALANCE, "Gain", "Rotary chair", None, ("rotary_chair", True)), (BALANCE, "Composite score", "Posturography", None, ("posturography", True)), (BALANCE, "Gain", None, None, None),
 ])

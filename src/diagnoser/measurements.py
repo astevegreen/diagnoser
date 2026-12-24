@@ -78,8 +78,8 @@ def measured_under(row) -> str | None:
 # each at its own time after one sugar, which a lab row has no field for.
 _IGE = re.compile(r"\bs?ige\b|\bimmunocap\b|\brast\b|\bku[a]?/l\b", re.IGNORECASE)
 _UREA_BREATH = re.compile(r"\burea\b|\bpylori\b|\bubt\b", re.IGNORECASE)
-_SKIN_WORDS = re.compile(r"\b(?:wheal|flare|intradermal|skin[\s-]+(?:prick|puncture)|(?:prick|puncture|patch)[\s-]+tests?(?:ing)?)\b", re.IGNORECASE)
-_TUBERCULIN = re.compile(r"\btubercul\w*|\bmantoux\b|\btst\b", re.IGNORECASE)
+_SKIN_WORDS = re.compile(r"\b(?:wheal|flare|intradermal|skin[\s-]+(?:prick|puncture)|(?:skin|prick|puncture|patch|scratch)[\s-]+test(?:s|ing)?)\b", re.IGNORECASE)
+_TUBERCULIN = re.compile(r"\btubercul\w*|\bmantoux\b|\btst\b|\bppd\b|\btb\b", re.IGNORECASE)
 _BREATH_GAS = re.compile(r"\b(?:hydrogen|methane|h2|ch4)\b", re.IGNORECASE)
 
 
@@ -119,9 +119,15 @@ _SCANS = ("body_composition", "bone_density", "microbiome")  # whose document is
 _NO_INITIALS = (*_SCANS, *(t for t in TESTS if t != "heart_test"))
 _ABDOMINAL = re.compile(r"\babdominal\s+circumference\b", re.IGNORECASE)  # a waist on a body scan
 # A bladder or an anorectal test is often done after a birth and says so: with the test's date, that dates the birth.
-_AFTER_BIRTH = re.compile(r"\b(?:post[\s-]?(?:natal(?:ly)?|partum)|puerper\w*|child[\s-]?birth|(?:vaginal|caesarean|cesarean|forceps|vacuum)[\s-]+(?:birth|deliver(?:y|ies))|"
-                          r"(?:after|following)\s+(?:(?:the|her|your|last|first|second)\s+)*(?:birth|delivery)|"
-                          r"since\s+(?:(?:(?:the|her|your|last|first|second)\s+)+birth|(?:(?:the|her|your|last|first|second)\s+)*delivery)|episiotom\w*|lochia\w*)\b", re.IGNORECASE)
+_WHOSE = r"(?:(?:the|a|an|her|your|my|last|first|second|third|recent|previous|vaginal|normal|emergency|instrumental)\s+)"
+_AFTER_BIRTH = re.compile(
+    rf"\b(?:post[\s-]?(?:natal(?:ly)?|partum)|puerper\w*|obstetric\w*|child[\s-]?birth|c[\s-]?sections?|c(?:a?e)sar(?:e|i)ans?|lscs|"
+    rf"(?:vaginal|forceps|vacuum|ventouse|instrumental|operative|assisted)[\s-]+(?:birth|deliver(?:y|ies))|(?:giv(?:e|es|en|ing)|gave)\s+birth|birth\s+of|"
+    rf"(?:after|following|at|during|with|from|before)\s+{_WHOSE}*deliver(?:y|ies)|(?:after|following)\s+{_WHOSE}*(?:birth|labou?r|baby|child)|"
+    rf"since\s+(?:{_WHOSE}+(?:birth|labou?r|baby|child)|{_WHOSE}*delivery)|"
+    rf"deliver(?:ed|ing|y\s+of)\s+{_WHOSE}*(?:healthy\s+)?(?:baby|child|infant|son|daughter|boy|girl|twins?)|"
+    rf"perineal\s+(?:tears?|lacerations?|trauma)|(?:first|second|third|fourth|1st|2nd|3rd|4th)[\s-]+degree\s+(?:perineal\s+)?(?:tears?|lacerations?)|"
+    rf"breast[\s-]?feeding|lactating|episiotom\w*|lochia\w*)\b", re.IGNORECASE)
 
 
 def _obstetric(row: dict) -> bool:
