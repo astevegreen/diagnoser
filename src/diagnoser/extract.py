@@ -76,6 +76,7 @@ import contextlib
 import json
 import tomllib
 from dataclasses import dataclass, field, replace
+from functools import partial
 from pathlib import Path
 
 from diagnoser.config import EXTRACT_PAGE_CEILING
@@ -535,7 +536,8 @@ def extract_document(
         raise UserError("every page is blank")
     staging_path = root / "staging" / profile / f"{entry.doc_id}.json"
     said = {"author": cleared.author, "approved": cleared.mark} if cleared else {}
-    ex, cached = transcribe_cached(transcriber, TranscribeRequest(entry.sha256, tuple(read.inputs), **said), staging_path)
+    still = partial(sending.recheck, root, entry, path)  # reading the pages takes a while
+    ex, cached = transcribe_cached(transcriber, TranscribeRequest(entry.sha256, tuple(read.inputs), **said), staging_path, before=still)
     rows = [r.model_dump() for r in ex.lab_results]
     measured = [r.model_dump() for r in ex.measurements]
     found = scan_checks(check_lab_rows(rows, read.words) + check_measurements(measured, read.words, rows), read.scans)
@@ -558,7 +560,7 @@ def extract_document(
         again = tuple(p for p in read.inputs if p.page in poor)
         second, _ = transcribe_cached(
             transcriber, TranscribeRequest(entry.sha256, again, hint=SECOND_PASS_HINT, media_resolution=SECOND_PASS_RESOLUTION, **said),
-            staging_path, slot="second", pages=poor,
+            staging_path, slot="second", pages=poor, before=still,
         )
         found += compare_passes(rows, [r.model_dump() for r in second.lab_results], poor)
         found += compare_measured_passes(measured, [r.model_dump() for r in second.measurements], poor)
@@ -741,7 +743,7 @@ def extract_text_document(
     masked = list(cleared.lines) if cleared else masker.lines(lines)
     staging_path = root / "staging" / profile / f"{entry.doc_id}.json"
     request = _text_request(entry, masked, cleared)
-    ex, cached = transcribe_cached(transcriber, request, staging_path)
+    ex, cached = transcribe_cached(transcriber, request, staging_path, before=partial(sending.recheck, root, entry, path))
     rows = {t: [r.model_dump() for r in getattr(ex, t)] for t in textdoc.TABLES}
     found, uncited = textdoc.check_text(rows, masked)
     extra = {"converter": request.converter, "encoding": encoding, "uncited_lines": uncited}
@@ -904,6 +906,7 @@ class Batch:
     def __init__(self, cfg, model: str | None, doc_ids=None, *, text_as_note=False, file_types=None, limit=None, reading=None):
         self.root = root = cfg.data_root
         self.reading = reading  # note_reading.Reading: the one named document is a local note, verified or not
+        self._listed: tuple[bytes | None] | None = None  # what `read_lists` last read
         self.inv = Inventory.load_or_empty(root / "private" / "inventory.json")
         self.owners = root_owners(root)
         self.named = bool(doc_ids)
@@ -929,6 +932,34 @@ class Batch:
             (d, why) for d in sorted(self.inv.entries)
             if self._ready(d, cleared=False) and (why := self._not_cleared(self.inv.entries[d])) in sending.WAITING
         ] if doc_ids is None and (file_types is not None or limit is not None) else []
+
+    def read_lists(self) -> None:
+        """The privacy list as it is now: the scrubber, and the maskers of a clinic's text and of a personal document.
+        Built again only when the file changed."""
+        path = self.root / "private" / "identities.json"
+        raw = path.read_bytes() if path.exists() else None
+        if self._listed is not None and self._listed == (raw,):
+            return
+        self.scrub = Scrubber.from_identities(path)
+        self.masker = textdoc.Masker.from_identities(path)
+        self.personal = textdoc.Masker.from_identities(path, personal=True)
+        self._listed = (raw,)
+
+    def refresh(self, doc_id: str) -> str | None:
+        """Take in what the owner did on the page since the run began, right before a document is read: who wrote it,
+        whether it may go, the privacy list. Why it is skipped now, or None."""
+        try:
+            now = Inventory.load_or_empty(self.root / "private" / "inventory.json").entries.get(doc_id)
+            self.read_lists()
+        except (UserError, OSError):
+            return "the inventory or your privacy list couldn't be read; run it again"
+        if now is None:
+            return "not in the inventory"
+        stayed = not uses_gemini(self.inv.entries[doc_id], self.text_as_note)
+        self.inv.entries[doc_id] = now
+        if stayed and uses_gemini(now, self.text_as_note):  # its pages weren't in the count the owner confirmed
+            return sending.CHANGED_MEANWHILE
+        return self.skip_reason(doc_id)
 
     def _not_cleared(self, entry) -> str | None:
         """What the owner has yet to say, or said against, before this document is read (sending.py)."""
@@ -1155,13 +1186,11 @@ def run_extract(
     batch = Batch(cfg, transcriber.model if transcriber is not None else None, doc_ids,
                   text_as_note=text_as_note, file_types=file_types, limit=limit, reading=reading)
     inv, owners, wanted, skip_reason = batch.inv, batch.owners, batch.wanted, batch.skip_reason
+    batch.read_lists()
     for doc_id in batch.waiting_pictures:
         rep.skip(doc_id, UNDECIDED_PICTURE)
     for doc_id, why in batch.waiting_sending:
         rep.skip(doc_id, why)
-    scrub = Scrubber.from_identities(root / "private" / "identities.json")
-    masker = textdoc.Masker.from_identities(root / "private" / "identities.json")
-    personal = textdoc.Masker.from_identities(root / "private" / "identities.json", personal=True)
 
     total = len(wanted)
     if on_progress is not None:
@@ -1179,10 +1208,10 @@ def run_extract(
         if cancel is not None and cancel.is_set():
             rep.cancelled = True
             break
-        entry = inv.entries.get(doc_id)
-        if (reason := skip_reason(doc_id)) is not None:
+        if (reason := skip_reason(doc_id) or batch.refresh(doc_id)) is not None:
             rep.skip(doc_id, reason)
         else:
+            entry, scrub = inv.entries[doc_id], batch.scrub
             profile = profile_of(entry, owners)
             base = cfg.raw_roots.get(entry.root)
             path = locate(base, entry.path) if base else None
@@ -1200,15 +1229,15 @@ def run_extract(
                         else:
                             if transcriber is None:
                                 raise UserError("a Gemini API key is needed to structure text, Word and web-page files (or use --text-as-note)")
-                            extract_text_document(path, entry, profile, root, transcriber, scrub, masker, rep, personal, reading)
+                            extract_text_document(path, entry, profile, root, transcriber, scrub, batch.masker, rep, batch.personal, reading)
                     elif entry.source_kind == TABULAR:
                         extract_tabular_document(path, entry, profile, root, scrub, rep)
                     elif entry.kept_as_note:
-                        extract_pages_as_note(path, entry, profile, root, scrub, engine, rep, personal)
+                        extract_pages_as_note(path, entry, profile, root, scrub, engine, rep, batch.personal)
                     else:
                         if transcriber is None:
                             raise UserError("a Gemini API key is needed for PDFs and scanned images")
-                        extract_document(path, entry, profile, root, transcriber, scrub, engine, rep, personal)
+                        extract_document(path, entry, profile, root, transcriber, scrub, engine, rep, batch.personal)
                 except transcribe.Cancelled:
                     rep.cancelled = True
                 except transcribe.GeminiError as exc:

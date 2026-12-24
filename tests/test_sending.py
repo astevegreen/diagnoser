@@ -5,6 +5,7 @@ import json
 import re
 import time
 
+import pymupdf
 import pytest
 from fastapi.testclient import TestClient
 
@@ -12,6 +13,7 @@ from diagnoser import brief, extract, fixtures, inventory, rebuild, review, send
 from diagnoser.errors import UserError
 from diagnoser.fixtures import ADDRESS, MRN, OWNER, PHONE, SPOUSE
 from diagnoser.inventory import sha256_file
+from diagnoser.ocr import Word
 from diagnoser.serve.app import ServeState, create_app
 
 pytestmark = pytest.mark.asks_author
@@ -173,6 +175,24 @@ def test_a_file_left_out_is_skipped_and_one_kept_as_a_note_stays_here(home):
         assert not any(s in json.dumps(record, ensure_ascii=False) for s in SECRETS)
 
 
+def test_a_scan_kept_as_a_note_is_read_on_this_computer(home):
+    scan = home.key("scan")
+
+    class Engine(fixtures._NoWordsEngine):
+        def read(self, png):
+            return [Word(w, 0.99, (10 + 120 * i, 10, 110 + 120 * i, 30)) for i, w in enumerate(["Knee", "pain", "since", *OWNER.split()])]
+
+    sending.set_authors(home.root, {scan: "self"})
+    sending.decide(home.root, scan, inventory.KEEP_NOTE)
+    home.fake = None
+    assert home.run(scan).skipped == {"no text could be read on this computer, so there is nothing to keep as a note": 1}
+    assert home.run(scan, engine=Engine()).staged == 1
+    staging = home.staged(scan)
+    (note,) = staging["record"]["notes"]
+    assert (note["page"], note["section"], note["text"]) == (1, "full_text", "Knee pain since [redacted]")
+    assert staging["ocr_engine"] == "no-words 0" and staging["record"]["authored_by"] == "self"
+
+
 # ---- what is sent is what was shown -----------------------------------------------------------------------------
 
 
@@ -267,6 +287,135 @@ def test_a_new_scan_keeps_what_the_owner_said(home):
     out = home.allow()
     inventory.write(home.fx.cfg, inventory.scan(home.fx.cfg).inventory)
     assert (home.entry().author, home.entry().sending, home.entry().approved) == ("self", "send", out.mark)
+
+
+# ---- a run goes on while the owner uses the page ------------------------------------------------------------------
+
+
+class Meanwhile(Fake):
+    """Does `act` once, while Gemini reads the first document."""
+
+    def __init__(self, act):
+        super().__init__({}, model=transcribe.DEFAULT_MODEL)
+        self.act = act
+
+    def transcribe(self, request):
+        act, self.act = self.act, None
+        if act:
+            act()
+        return super().transcribe(request)
+
+
+def _during(home, act, first="digital", **kw):
+    home.fake = Meanwhile(act)
+    return home.run(home.key(first), home.note, **kw)
+
+
+def test_a_clinics_file_called_personal_during_a_run_isnt_sent(home):
+    sending.set_authors(home.root, {home.key("digital"): "provider", home.note: "provider"})
+    rep = _during(home, lambda: sending.set_authors(home.root, {home.note: "self"}))
+    assert (rep.staged, rep.skipped, len(home.fake.calls)) == (1, {sending.NOT_APPROVED: 1}, 1)
+
+
+@pytest.mark.parametrize(("choice", "why"), [(inventory.LEAVE_OUT, sending.LEFT_OUT), (None, sending.NOT_APPROVED)])
+def test_an_approval_taken_back_during_a_run_counts_at_once(home, choice, why):
+    home.allow(home.key("digital"))
+    home.allow()
+    rep = _during(home, lambda: sending.decide(home.root, home.note, choice))
+    assert (rep.staged, rep.skipped, len(home.fake.calls)) == (1, {why: 1}, 1)
+
+
+def test_a_file_kept_as_a_note_during_a_run_stays_here(home):
+    home.allow(home.key("digital"))
+    home.allow()
+    assert _during(home, lambda: sending.decide(home.root, home.note, inventory.KEEP_NOTE)).staged == 2
+    assert len(home.fake.calls) == 1 and "lab_results" not in home.staged()["record"]
+
+
+def test_a_file_allowed_during_a_run_waits_for_the_next_one(home):
+    """Its pages weren't in the count the owner confirmed."""
+    home.allow(home.key("digital"))
+    sending.set_authors(home.root, {home.note: "self"})
+    sending.decide(home.root, home.note, inventory.KEEP_NOTE)
+    rep = _during(home, home.allow)
+    assert (rep.staged, rep.skipped, len(home.fake.calls)) == (1, {sending.CHANGED_MEANWHILE: 1}, 1)
+
+
+def test_a_name_listed_during_a_run_is_masked_in_the_rest_of_it(home):
+    sending.set_authors(home.root, {home.key("digital"): "provider", home.note: "provider"})
+    assert _during(home, lambda: home.hide("Vitamin D3")).staged == 2  # a clinic's text: masked with the list as it is now
+    assert "Vitamin D3" not in home.fake.calls[1].text and "IU 50000" in home.fake.calls[1].text
+
+
+def test_a_name_listed_during_a_run_asks_again_about_a_personal_file(home):
+    home.allow(home.key("digital"))
+    home.allow()
+    rep = _during(home, lambda: home.hide("Vitamin D3"))
+    assert (rep.staged, rep.skipped, len(home.fake.calls)) == (1, {sending.CHANGED: 1}, 1)
+
+
+def test_the_owners_word_is_read_again_right_before_the_request(home):
+    """Reading a scan's pages on this computer takes a while, and so does its first reading by Gemini."""
+    scan = home.key("scan")
+
+    class Slow(fixtures._NoWordsEngine):
+        def read(self, png):
+            sending.decide(home.root, scan, inventory.LEAVE_OUT)
+            return []
+
+    home.allow(scan)
+    assert home.run(scan, engine=Slow()).skipped == {sending.CHANGED_MEANWHILE: 1} and home.fake.calls == []
+    home.allow(scan)
+    home.fake = Meanwhile(lambda: sending.decide(home.root, scan, inventory.LEAVE_OUT))
+    assert home.run(scan).skipped == {sending.CHANGED_MEANWHILE: 1} and len(home.fake.calls) == 1  # not a second time
+
+
+# ---- one-word names ------------------------------------------------------------------------------------------------
+
+
+def test_a_listed_name_of_one_word_is_masked_in_a_personal_file_only(home):
+    home.hide("Marekson")
+    home.hide("Will")
+    home.hide("Muñoz")
+    home.path.write_text("Marekson says TSH 2.41\nMAREKSON's list, for Munoz\nWill asked; I will go\nMarek-\nson again\n", encoding="utf-8", newline="\n")
+    inventory.write(home.fx.cfg, inventory.scan(home.fx.cfg).inventory)
+    home.note = sha256_file(home.path)[:16]
+    out = home.allow()
+    assert out.lines == ("[redacted] says TSH 2.41", "[redacted]'s list, for [redacted]", "[redacted] asked; I will go", "[redacted]", "[redacted] again")
+    home.run()
+    assert "arekson" not in home.fake.calls[0].text.casefold()
+    sending.set_authors(home.root, {home.note: "provider"})
+    home.run()
+    assert "Marekson says TSH 2.41" in home.fake.calls[1].text  # §6.4: a clinic's text keeps a word that may be ordinary
+
+
+def test_the_check_page_says_a_short_number_stays(home):
+    sending.set_authors(home.root, {home.note: "self"})
+    assert "A listed number shorter than 6 characters stays" in home.client().get(f"/setup/run/extract/check/{home.note}").text
+
+
+# ---- a document already read, waiting in Review --------------------------------------------------------------------
+
+
+def test_a_document_read_before_this_can_be_cleared_and_read_again(home):
+    """One staged before authors were asked: the Extract page lists it, so `extract <doc_id>` has a way through."""
+    sending.set_authors(home.root, {home.note: "provider"})
+    home.run()
+    path = home.root / "private" / "inventory.json"
+    inv = inventory.Inventory.load(path)
+    inv.entries[home.note].author = None
+    path.write_text(inv.to_json(), encoding="utf-8")
+    assert home.run().skipped == {sending.NO_AUTHOR: 1}
+    c = home.client()
+    model = setup_page.authors_model(home.fx.cfg)
+    assert [r["doc_id"] for r in model["staged"]] == [home.note] and home.note not in str(model["folders"])
+    page = c.get("/setup/run/extract").text
+    assert "Already read, waiting in Review (1)" in page and page.count(f'name="author-{home.note}"') == 1
+    c.post("/setup/run/extract/authors", data={f"author-{home.note}": "self"}, headers=POST)
+    url = f"/setup/run/extract/check/{home.note}"
+    assert f'href="{url}"' in c.get("/setup/run/extract").text
+    c.post(url, data={"choice": "send", "mark": home.shown().mark}, headers=POST)
+    assert home.run().staged == 1 and home.staged()["record"]["authored_by"] == "self"
 
 
 # ---- the pages -----------------------------------------------------------------------------------------------------
@@ -412,3 +561,27 @@ def test_a_personal_documents_rows_say_so(home, author, said):
     assert cites.label(row).endswith(said) and cites.cited()[0]["authored_by"] == author
     verified = json.loads(review.verified_path(home.root, "pa", home.note).read_text(encoding="utf-8"))
     assert [a["basis"] for a in verified["allergies"]] == ["self"]
+
+
+def test_a_page_added_to_the_brief_says_whose_it_is(home):
+    doc_id = home.key("digital")
+    with pymupdf.open() as doc:
+        doc.new_page()
+        front = doc.tobytes()
+    for author, said in (("ai", "(your note, written with an AI)"), (None, "p.1")):
+        cited = [{"label": "A1", "doc_id": doc_id, "page": 1} | ({"authored_by": author} if author else {})]
+        out, appended, _ = brief.append_pages(home.fx.cfg, front, cited)
+        with pymupdf.open("pdf", out) as doc:
+            assert appended == 1 and next(ln for ln in doc[-1].get_text().splitlines() if ln.startswith("A1 ")).endswith(said)
+
+
+def test_a_file_that_wont_open_is_refused_in_plain_words(home, monkeypatch):
+    sending.set_authors(home.root, {home.note: "self"})
+    c, mark = home.client(), home.shown().mark
+
+    def broken(*args):
+        raise RuntimeError("cannot open C:/somewhere/private.md")
+
+    monkeypatch.setattr(sending, "outgoing", broken)
+    r = c.post(f"/setup/run/extract/check/{home.note}", data={"choice": "send", "mark": mark}, headers=POST)
+    assert r.status_code == 422 and "the file couldn&#39;t be read" in r.text and "somewhere" not in r.text and home.entry().sending is None

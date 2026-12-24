@@ -16,7 +16,7 @@
 {% if out %}
 <section aria-labelledby="sending-heading">
   <h2 id="sending-heading">What Google's Gemini would get</h2>
-  <p>This is all of it. <mark class="redacted-pill">[redacted]</mark> marks what was taken out: everything on your <a href="/setup#identities">privacy list</a>, and anything shaped like an email address, a phone or Social Security number, a street address or a record number. Read it for a name or detail that is still there. If you find one, add it to the privacy list and open this page again.</p>
+  <p>This is all of it. <mark class="redacted-pill">[redacted]</mark> marks what was taken out: everything on your <a href="/setup#identities">privacy list</a>, and anything shaped like an email address, a phone or Social Security number, a street address or a record number. A listed number shorter than 6 characters stays, since it could be a result. Read it for a name or detail that is still there. If you find one, add it to the privacy list and open this page again.</p>
   {% if out.as_pictures %}
   <p class="banner warn"><strong>Nothing can be masked on a picture.</strong> {{ out.as_pictures | length }} page(s) below would be sent as the picture you see, with any name printed on it.</p>
   {% endif %}

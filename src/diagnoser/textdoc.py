@@ -15,7 +15,9 @@
   doclines.py writes inside a word ("^", "[struck out: ") don't hide one.
   A document the owner or an AI chat wrote (sending.py) gets more: what looks
   like an email, a phone number, an SSN, a street address or a labelled ID is
-  masked too, and a listed text of several words also where a line breaks it.
+  masked too, a listed text of several words also where a line breaks it, and a
+  listed name of one word: as listed, with a capital, or all in capitals, so
+  "Will" is masked and "will" is not. The owner sees the result before it goes.
 - **Checks.** Each row's cited lines are read as one run of words with
   Markdown's marks removed, and dates are never taken as results:
   - a lab row's test name must be there (`test_name_not_on_lines`), and its
@@ -169,9 +171,10 @@ def _over_lines(terms: set[str]) -> re.Pattern | None:
 
 class Masker:
     """Masks the listed identities a text document may hold before it is sent (PLAN §6.4). With `personal`, for a
-    document the owner or an AI chat wrote, also the `PERSONAL_SHAPES`, and a listed text that a line break splits."""
+    document the owner or an AI chat wrote, also the `PERSONAL_SHAPES`, a listed text that a line break splits, and the
+    `single` names, those of one word."""
 
-    def __init__(self, terms: list[str], personal: bool = False):
+    def __init__(self, terms: list[str], personal: bool = False, single: list[str] | None = None):
         self.terms = sorted({t.strip() for t in terms if t and t.strip()}, key=len, reverse=True)
         listed = {unicodedata.normalize("NFC", t) for t in self.terms}
         plain = listed | {f for f in (fold(t).strip() for t in listed) if f}  # "Munoz" for a listed "Muñoz"
@@ -183,15 +186,23 @@ class Masker:
         self._over_lines = _over_lines(plain) if personal else None
         if personal:
             self._ways.append([DETECTORS[k] for k in PERSONAL_SHAPES])
+            names = {unicodedata.normalize("NFC", n.strip()) for n in single or []}
+            names |= {fold(n).strip() for n in names}
+            spelled = {s for n in names if len(n) > 1 for s in (n, n[0].upper() + n[1:], n.upper())}
+            if spelled:
+                each = "|".join(map(re.escape, sorted(spelled, key=lambda s: (-len(s), s))))
+                self._ways.append([re.compile(rf"(?<!\w)(?:{each})(?!\w)")])
 
     @classmethod
     def from_identities(cls, path: Path, personal: bool = False) -> "Masker":
         terms: list[str] = []
+        single: list[str] = []
         for person in load_identities(path)["profiles"].values():
             terms += [n for n in person.get("names", []) if len(n.split()) >= 2]
+            single += [n for n in person.get("names", []) if len(n.split()) == 1]
             terms += person.get("addresses", []) + person.get("emails", [])
             terms += [t for f in ("identifiers", "phones") for t in person.get(f, []) if len(t.strip()) >= MIN_MASKED]
-        return cls(terms, personal)
+        return cls(terms, personal, single)
 
     def _spans(self, line: str) -> list[tuple[int, int]]:
         found = mask_spans(line, self._ways)

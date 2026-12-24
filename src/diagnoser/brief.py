@@ -1055,7 +1055,8 @@ def append_pages(cfg, brief_pdf: bytes, cited: list[dict]) -> tuple[bytes, int, 
                         src, at = found
                 if src is not None:
                     out.insert_pdf(src, from_page=at, to_page=at)
-                    out[-1].insert_text((12, 12), f"{c['label']}  {c['doc_id']} p.{c['page']}", fontsize=7)
+                    note = _NOTES.get(c.get("authored_by"), "")
+                    out[-1].insert_text((12, 12), f"{c['label']}  {c['doc_id']} p.{c['page']}{note}", fontsize=7)
             except Exception:  # one unreadable original costs its page, not the brief; PyMuPDF's errors quote paths
                 while out.page_count > before:  # drop a page half-inserted before the error
                     out.delete_page(-1)

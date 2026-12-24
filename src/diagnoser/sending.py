@@ -17,7 +17,9 @@ until the owner has looked at exactly what would be sent:
 sends it. Its `mark` is a hash of the author, the masked text, and the file and
 pages whose pictures go. The owner's approval keeps the mark (`Entry.approved`),
 so another file, another author, or a privacy list that masks something else
-asks again. `extract` checks it once more on what it is about to send.
+asks again. `extract` checks it on what it is about to send, and reads the
+owner's word and the privacy list again right before each request (`recheck`):
+the page can change either while a run goes on.
 
 Only the page records any of this; no CLI command does.
 """
@@ -40,6 +42,7 @@ from diagnoser.records import AUTHORS
 NO_AUTHOR = "no author yet; say on the Extract page who wrote it"
 NOT_APPROVED = "written by you or with an AI, and not approved; look at what would be sent on the Extract page"
 CHANGED = "what would be sent changed since you approved it; look at it again on the Extract page"
+CHANGED_MEANWHILE = "what you said about it, or your privacy list, changed while this run went on, so it wasn't sent; run it again"
 LEFT_OUT = "left out on the Extract page"
 UNREADABLE = "what would be sent couldn't be read; open the file to check it, or leave it out on the Extract page"
 WAITING = (NO_AUTHOR, NOT_APPROVED, CHANGED)  # the ones that wait for the owner
@@ -137,6 +140,16 @@ def require(entry: Entry, path: Path, masker: textdoc.Masker) -> Outgoing | None
     if out.mark != entry.approved:
         raise UserError(CHANGED)
     return out
+
+
+def recheck(root: Path, entry: Entry, path: Path) -> None:
+    """Right before a request: a UserError unless the inventory and the privacy list, as they are on disk now, still let
+    this document go as `require` cleared it. A run lasts, and the owner can change either meanwhile."""
+    now = Inventory.load_or_empty(root / "private" / "inventory.json").entries.get(entry.doc_id)
+    if now is None or (now.author, now.sending, now.approved) != (entry.author, entry.sending, entry.approved):
+        raise UserError(CHANGED_MEANWHILE)
+    if now.author in PERSONAL:
+        require(now, path, textdoc.Masker.from_identities(root / "private" / "identities.json", personal=True))
 
 
 def blocked(entry: Entry, path: Path, masker: textdoc.Masker) -> str | None:

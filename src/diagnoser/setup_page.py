@@ -1700,12 +1700,13 @@ SENDING_SKIPS = {
 AUTHOR_LABELS = {"provider": "A clinic, lab or pharmacy", "self": "Me", "ai": "An AI chat, or its summary"}
 
 
-def unread_documents(root: Path, inv: inventory.Inventory) -> list[inventory.Entry]:
-    """The documents here that need an author and aren't read yet, in folder order."""
+def unread_documents(root: Path, inv: inventory.Inventory, staged: bool = False) -> list[inventory.Entry]:
+    """The documents here that need an author and aren't read yet, in folder order. With `staged`, the ones read already
+    that wait in Review: `extract <doc_id>` can read one again, and goes by the same word."""
     done = {p.stem for p in (root / "verified").glob("*/*.json")}
     return sorted(
         (e for e in inv.entries.values() if sending.needs_author(e) and not e.missing and not e.problem and e.doc_id not in done
-         and not extract.is_staged(root, e.doc_id)),
+         and extract.is_staged(root, e.doc_id) == staged),
         key=lambda e: (e.root, inventory.folder_of(e.path), e.path),
     )
 
@@ -1717,18 +1718,23 @@ def waiting_for_owner(root: Path, inv: inventory.Inventory) -> int:
 
 def authors_model(cfg: MachineConfig) -> dict[str, Any]:
     """Who wrote each unread document, for the Extract page: the undecided by folder, the decided, and the personal ones
-    with what the owner has said about sending them."""
+    with what the owner has said about sending them. `staged` are those read already, which wait in Review."""
     root = cfg.data_root
-    out: dict[str, Any] = {"folders": [], "decided": [], "personal": [], "undecided": 0, "to_check": 0, "labels": AUTHOR_LABELS}
+    out: dict[str, Any] = {"folders": [], "decided": [], "personal": [], "staged": [], "undecided": 0, "to_check": 0, "labels": AUTHOR_LABELS}
     if root is None:
         return out
     inv = inventory.Inventory.load_or_empty(root / "private" / "inventory.json")
     waiting = unread_documents(root, inv)
     personal = textdoc.Masker.from_identities(root / "private" / "identities.json", personal=True) if waiting else None
     folders: dict[tuple[str, str], dict[str, Any]] = {}
+
+    def _row(e: inventory.Entry) -> dict[str, Any]:
+        return {"doc_id": e.doc_id, "name": Path(e.path).name, "root": e.root, "folder": inventory.folder_of(e.path), "author": e.author or ""}
+
+    out["staged"] = [_row(e) | {"personal": e.author in inventory.PERSONAL} for e in unread_documents(root, inv, staged=True)]
     for e in waiting:
-        folder = inventory.folder_of(e.path)
-        row = {"doc_id": e.doc_id, "name": Path(e.path).name, "root": e.root, "folder": folder, "author": e.author or ""}
+        row = _row(e)
+        folder = row["folder"]
         if e.author is None:
             group = folders.setdefault((e.root, folder), {"key": f"f{len(folders)}", "root": e.root, "folder": folder, "files": []})
             group["files"].append(row)

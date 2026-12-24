@@ -34,7 +34,7 @@
 {% endfor %}
 {% endmacro %}
 
-{% if authors and (authors.folders or authors.decided) %}
+{% if authors and (authors.folders or authors.decided or authors.staged) %}
 <section id="authors" aria-labelledby="authors-heading">
   <h2 id="authors-heading">Who wrote each file?</h2>
   <p>Nothing is sent to Gemini until you say who wrote it. A clinic's record is sent as before. For a file you wrote, or one from an AI chat, more details are masked, and you see exactly what would be sent before you allow it.
@@ -92,6 +92,29 @@
         <tr>
           <td><span class="path">{{ r.name }}</span> <span class="muted">{{ r.folder }}</span></td>
           <td><select name="author-{{ r.doc_id }}" aria-label="Who wrote {{ r.name }}">{% for value, label in authors.labels.items() %}<option value="{{ value }}"{% if r.author == value %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></td>
+        </tr>
+        {% endfor %}
+      </table>
+      </div>
+      <button type="submit">Save</button>
+    </form>
+  </details>
+  {% endif %}
+
+  {% if authors.staged %}
+  <details>
+    <summary>Already read, waiting in Review ({{ authors.staged | length }})</summary>
+    <p class="muted">You only need this before one of them is read again. Saving here sends nothing.</p>
+    <form method="post" action="/setup/run/extract/authors" class="setup-form">
+      <div class="scroll">
+      <table>
+        <tr><th>File</th><th>Document</th><th>Written by</th><th></th></tr>
+        {% for r in authors.staged %}
+        <tr>
+          <td><span class="path">{{ r.name }}</span> <span class="muted">{{ r.folder }}</span></td>
+          <td><code>{{ r.doc_id }}</code></td>
+          <td><select name="author-{{ r.doc_id }}" aria-label="Who wrote {{ r.name }}">{{ author_options(r.author, "Not decided") }}</select></td>
+          <td>{% if r.personal %}<a href="/setup/run/extract/check/{{ r.doc_id }}">Check what would be sent<span class="visually-hidden"> for {{ r.name }}</span></a>{% endif %}</td>
         </tr>
         {% endfor %}
       </table>

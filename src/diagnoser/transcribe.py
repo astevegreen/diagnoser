@@ -370,12 +370,14 @@ def rejected_slots(staging: dict, sha256: str, prompt_versions: tuple[str, ...],
 
 
 def transcribe_cached(
-    transcriber: Transcriber, request: TranscribeRequest, staging_path: Path, slot: str = "main", pages: list[int] | None = None
+    transcriber: Transcriber, request: TranscribeRequest, staging_path: Path, slot: str = "main", pages: list[int] | None = None,
+    before=None,
 ) -> tuple[Extraction | TextExtraction, bool]:
     """The validated extraction for a document, from the staging file's cache or the transcriber.
 
     `slot` names the pass ("main", or "second" for a poor page extracted twice);
     `pages` names the pages a partial pass sent, and is part of its cache key.
+    `before` is called right before a request goes out, never for a kept reply; what it raises stops the request.
     Returns the extraction and whether it came from the cache. Other keys in the
     staging file (checks, review progress) are kept.
 
@@ -400,6 +402,8 @@ def transcribe_cached(
         else:  # this build accepts what it refused before: no second payment
             _keep(staging_path, staging, slot, key | {"reply": kept["reply"]}, drop=REJECTED + slot)
             return extraction, True
+    if before is not None:
+        before()
     try:
         reply = transcriber.transcribe(request)
         extraction = check(reply)

@@ -489,6 +489,9 @@ def setup_router(state, render, load, messages: dict[str, tuple[str, str]]) -> A
         except (UserError, OSError) as exc:
             reason = str(exc) if isinstance(exc, UserError) else "your choice couldn't be saved; try again"
             return _check_page(request, cfg, doc_id, 422, setup_page.redact_message(state.ctx, cfg, reason))
+        except Exception as exc:  # a damaged PDF or picture, which the page then says
+            state.log(exc)
+            return _check_page(request, cfg, doc_id, 422)
         left = [r for r in setup_page.authors_model(cfg)["personal"] if r["state"] in ("check", "changed") and r["doc_id"] != doc_id]
         target = f"/setup/run/extract/check/{left[0]['doc_id']}" if left else "/setup/run/extract"
         return RedirectResponse(f"{target}?msg={_SENDING_MSG[choice]}" + ("" if left else "#authors"), status_code=303)
