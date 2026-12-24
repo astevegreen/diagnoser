@@ -8,6 +8,7 @@ All notable changes to Diagnoser are listed here, in the style of [Keep a Change
   - **You add the question by hand,** once per Form, after updating every computer and pasting the new script: the steps, in order, are in `docs/phone-form.md`. A Form without it keeps working as before.
   - The Form itself can't show a warning, and its help text says so, after the page's own emergency line. Nothing ticked is stored as nothing said, never as a no.
   - A ticked choice that isn't one of the boxes is never guessed into one. The import counts it, and the Issues page and Search show it with the check-in.
+- **Ask my records**: in Claude Code, `/ask-records when was my last ferritin?` answers from your records, each fact with its document, date and page. When nothing is found it says so, with how many documents haven't been read yet. It looks things up through the scrubbed commands agents already have, and never says what a result means.
 - **Family history** has its own records: which relative, which illness, whether they have it or the document says they don't, the age it began and, when it was the cause, the age at death.
   - A relative is stored by relation only ("mother", "maternal aunt"), never by name, birth date or year. A date or a year in the illness or the detail is masked, and Review refuses one you type.
   - A relative's illness is no longer mixed up with your own: the prompt says so, and Review flags a condition of yours that the page prints only beside a relative.
