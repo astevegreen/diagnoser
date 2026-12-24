@@ -29,6 +29,8 @@ every table and column, and its comments say what is left out; a column left out
 
 - **Look under every name.** `analyte_raw` is as printed, so match on `loinc` too, and try synonyms and abbreviations
   with `LIKE`. Then try the `notes`, where a document saved as a local note keeps everything, results included.
+  A document an AI wrote (`documents.authored_by` is `ai`) has no `notes` you can read: when there is one, point to
+  Search on the page before saying "not found".
 - **Results:** `duplicate_of IS NULL` drops a second copy. Give the value and unit as printed (`value_raw`,
   `unit_raw`), with the printed range and flag.
 - **Status decides what happened:** of `immunizations` only `given`, of `procedures` only `done`, and of
