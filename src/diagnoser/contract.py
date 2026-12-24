@@ -21,7 +21,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-PROMPT_VERSION = "extract-7"
+PROMPT_VERSION = "extract-8"
 
 
 class _Strict(BaseModel):
@@ -93,6 +93,25 @@ _ANTIBIOTIC = "the antibiotic's name exactly as {}"
 _MIC = "the MIC or the zone size exactly as {}, with any <, > or = sign, as <=0.25"
 _SUSCEPTIBLE = "the result exactly as {}, as S, I, R, SDD, NS or Susceptible; never worked out from the value"
 _SUSCEPTIBILITY_METHOD = "how it was tested, only when {}, as MIC, disk diffusion or Etest"
+_CONDITION = "a diagnosis a clinician made, exactly as {}; one that is only possible, probable or suspected is an ideas item"
+_CERTAINTY = "suspected when the document says the allergy is only possible or suspected; otherwise leave it out"
+_IDEA_KIND = ("cause (what might explain a symptom or a result), test (one somebody thinks the patient should have), treatment (one somebody thinks "
+              "the patient should try, supplements and diets included) or allergy (one only an AI suggested)")
+_IDEA = "the cause, test, treatment or allergen alone, as {}, without words such as possible or ask about"
+_RAISED_BY = ("who raised it: clinician, self (the patient), ai (a chatbot or an assistant), web (a site, a search, a video or an article) or "
+              "other_person (a friend, a relative, a forum)")
+_RULED_OUT_BY = "who ruled it out, only when the document says somebody did"
+_IDEA_DETAIL = "the reason given for it or against it, as {}, in a few words; never a person's name"
+_SYMPTOM = "the symptom as {}, in a few words, as tingling in both feet"
+_BODY_SITE = "where in the body, as {}"
+_SYMPTOM_ONSET = "when it began, exactly as {}: a year alone stays a year"
+_SYMPTOM_ENDED = "when it stopped, exactly as {}, only when the document says it did"
+_COURSE = "how it has gone since, as {}, as worse at night, comes and goes or getting better"
+_TRIGGERS = "what brings it on or makes it worse, as {}"
+_RELIEF = "what eases it, as {}"
+_TRIED = "what was tried for it and how that went, as {}"
+_SYMPTOM_STATUS = "active when the document says it is still there, resolved when it says it is gone; otherwise unknown"
+_SYMPTOM_DETAIL = "anything else {} about it, in a few words; never a guess at its cause, and never a person's name"
 _METHOD = "the device or technique that measured it, wherever the report names it, as DXA or air displacement plethysmography"
 
 
@@ -201,7 +220,7 @@ class SusceptibilityRow(_Strict):
 
 class ConditionRow(_Strict):
     page: int = Field(ge=1)
-    label: str
+    label: str = Field(description=_CONDITION.format("printed"))
     icd10: str | None = None
     status: str | None = None
     onset: str | None = None
@@ -212,6 +231,34 @@ class AllergyRow(_Strict):
     substance: str
     reaction: str | None = None
     severity: str | None = None
+    certainty: Literal["suspected"] | None = Field(default=None, description=_CERTAINTY)
+
+
+class IdeaRow(_Strict):
+    """What somebody thinks the patient may have, or should have tested or try: kept apart from the facts."""
+
+    page: int = Field(ge=1)
+    kind: Literal["cause", "test", "treatment", "allergy"] = Field(description=_IDEA_KIND)
+    label: str = Field(description=_IDEA.format("printed"))
+    raised_by: Literal["clinician", "self", "ai", "web", "other_person"] = Field(description=_RAISED_BY)
+    ruled_out_by: Literal["clinician", "self", "ai", "web", "other_person"] | None = Field(default=None, description=_RULED_OUT_BY)
+    detail: str | None = Field(default=None, description=_IDEA_DETAIL.format("printed"))
+
+
+class SymptomRow(_Strict):
+    """Something the patient feels or notices, with its course: one row however often the document mentions it."""
+
+    page: int = Field(ge=1)
+    title: str = Field(description=_SYMPTOM.format("printed"))
+    body_site: str | None = Field(default=None, description=_BODY_SITE.format("printed"))
+    onset: str | None = Field(default=None, description=_SYMPTOM_ONSET.format("printed"))
+    ended: str | None = Field(default=None, description=_SYMPTOM_ENDED.format("printed"))
+    course: str | None = Field(default=None, description=_COURSE.format("printed"))
+    triggers: str | None = Field(default=None, description=_TRIGGERS.format("printed"))
+    relief: str | None = Field(default=None, description=_RELIEF.format("printed"))
+    treatment_tried: str | None = Field(default=None, description=_TRIED.format("printed"))
+    status: Literal["active", "resolved", "unknown"] = Field(description=_SYMPTOM_STATUS)
+    detail: str | None = Field(default=None, description=_SYMPTOM_DETAIL.format("printed"))
 
 
 class ImagingRow(_Strict):
@@ -266,6 +313,8 @@ class Extraction(_Strict):
     questionnaires: list[QuestionnaireRow] = []
     cultures: list[CultureRow] = []
     susceptibilities: list[SusceptibilityRow] = []
+    ideas: list[IdeaRow] = []
+    symptoms: list[SymptomRow] = []
 
 
 PROMPT = """\
@@ -397,9 +446,37 @@ Rules:
   illness never goes in family_history. Never give a relative's name, initials,
   birth date, year of birth or death, or where they live, in any field of any
   list, notes included; write the relation in its place.
+- conditions holds only a diagnosis a clinician made: one a clinic's document
+  states, or one the patient says a clinician gave them. A diagnosis that is
+  possible, probable, likely, presumed, suspected, considered or to be ruled
+  out, or that has a question mark, is not one: it is an ideas item.
+- One ideas item per cause, test, treatment or allergy that somebody thinks of
+  and nobody has established, with who raised it in raised_by. When the
+  document says somebody ruled it out, keep the item and say who in
+  ruled_out_by. A cause a clinician only suspects is an ideas item. A test or a
+  procedure a clinician ordered or recommended is not one: it goes in
+  follow_ups, and in procedures as planned.
+- Whatever a chatbot or an assistant suggested goes in ideas and in no other
+  list: its causes, tests, treatments, allergies and advice.
+- One symptoms item per symptom the patient has or had, with its dates and
+  course, however often the document mentions it. A symptom the document says
+  the patient doesn't have is no item. Its cause is never part of it: a cause
+  somebody suggested is an ideas item.
+- An allergy the patient or a clinic only suspects stays in allergies, with
+  certainty suspected.
+- When the patient wrote the document, or it comes from a chat with an AI, a
+  line that gives an ideas item is not copied to notes. In a clinic's document
+  the notes keep every line whole.
+- In a chat with an AI, only what the patient says about themselves gives
+  symptoms, dates, medications, results, measurements or any other fact. What
+  the assistant says gives ideas and nothing else, even when it repeats a fact.
+  When you can't tell who said a line, treat it as the assistant's.
+- The health of anyone who is not the patient or a blood relative goes in no
+  list, notes included.
 - One med_mentions item per medication the document names: in a medication
   list, started, stopped or prescribed in the text, or named as an allergy.
   Copy name, dose and instructions as printed; don't look up or expand them.
+  One that somebody only suggested is an ideas item, never a mention.
 - Leave out the patient's identity: no names, dates of birth, ages, addresses,
   phone numbers, emails, record numbers or other identifiers, in any field.
   A body scan prints the patient's age and birth date beside its results:
@@ -410,10 +487,17 @@ Rules:
   it to read characters, and the image to see which values share a row.
 """
 
+# Said with each document (transcribe.py): the rules above turn on who wrote it (`records.AUTHORS`).
+AUTHOR_LINES = {
+    "provider": "A clinic, a lab or a pharmacy wrote this document.",
+    "self": "The patient wrote this document.",
+    "ai": "This document is a chat between the patient and an AI, or an AI's summary of one.",
+}
+
 
 def contract_hash() -> str:
-    """A hash of the prompt and the schema, which tests pin to `PROMPT_VERSION`."""
-    blob = json.dumps({"prompt": PROMPT, "schema": Extraction.model_json_schema()}, sort_keys=True)
+    """A hash of the prompt, the authors' lines and the schema, which tests pin to `PROMPT_VERSION`."""
+    blob = json.dumps({"prompt": PROMPT, "authors": AUTHOR_LINES, "schema": Extraction.model_json_schema()}, sort_keys=True)
     return hashlib.sha256(blob.encode("utf-8")).hexdigest()
 
 
@@ -436,7 +520,7 @@ def validate(raw: dict) -> Extraction:
 # comes from (`line`, and `line_end` for a run of lines) in place of a page. Its own
 # version, pinned beside the PDF one; the cache key adds the converter's version.
 
-TEXT_PROMPT_VERSION = "text-6"
+TEXT_PROMPT_VERSION = "text-7"
 
 
 class _Lines(_Strict):
@@ -548,7 +632,7 @@ class TextSusceptibilityRow(_Lines):
 
 
 class TextConditionRow(_Lines):
-    label: str
+    label: str = Field(description=_CONDITION.format("written"))
     icd10: str | None = None
     status: str | None = None
     onset: str | None = None
@@ -558,6 +642,32 @@ class TextAllergyRow(_Lines):
     substance: str
     reaction: str | None = None
     severity: str | None = None
+    certainty: Literal["suspected"] | None = Field(default=None, description=_CERTAINTY)
+
+
+class TextIdeaRow(_Lines):
+    """What somebody thinks the patient may have, or should have tested or try: kept apart from the facts."""
+
+    kind: Literal["cause", "test", "treatment", "allergy"] = Field(description=_IDEA_KIND)
+    label: str = Field(description=_IDEA.format("written"))
+    raised_by: Literal["clinician", "self", "ai", "web", "other_person"] = Field(description=_RAISED_BY)
+    ruled_out_by: Literal["clinician", "self", "ai", "web", "other_person"] | None = Field(default=None, description=_RULED_OUT_BY)
+    detail: str | None = Field(default=None, description=_IDEA_DETAIL.format("written"))
+
+
+class TextSymptomRow(_Lines):
+    """Something the patient feels or notices, with its course: one row however often the document mentions it."""
+
+    title: str = Field(description=_SYMPTOM.format("written"))
+    body_site: str | None = Field(default=None, description=_BODY_SITE.format("written"))
+    onset: str | None = Field(default=None, description=_SYMPTOM_ONSET.format("written"))
+    ended: str | None = Field(default=None, description=_SYMPTOM_ENDED.format("written"))
+    course: str | None = Field(default=None, description=_COURSE.format("written"))
+    triggers: str | None = Field(default=None, description=_TRIGGERS.format("written"))
+    relief: str | None = Field(default=None, description=_RELIEF.format("written"))
+    treatment_tried: str | None = Field(default=None, description=_TRIED.format("written"))
+    status: Literal["active", "resolved", "unknown"] = Field(description=_SYMPTOM_STATUS)
+    detail: str | None = Field(default=None, description=_SYMPTOM_DETAIL.format("written"))
 
 
 class TextImagingRow(_Lines):
@@ -606,6 +716,8 @@ class TextExtraction(_Strict):
     questionnaires: list[TextQuestionnaireRow] = []
     cultures: list[TextCultureRow] = []
     susceptibilities: list[TextSusceptibilityRow] = []
+    ideas: list[TextIdeaRow] = []
+    symptoms: list[TextSymptomRow] = []
 
 
 TEXT_PROMPT = """\
@@ -740,9 +852,37 @@ Rules:
   illness never goes in family_history. Never give a relative's name, initials,
   birth date, year of birth or death, or where they live, in any field of any
   list, notes included; write the relation in its place.
+- conditions holds only a diagnosis a clinician made: one a clinic's document
+  states, or one the patient says a clinician gave them. A diagnosis that is
+  possible, probable, likely, presumed, suspected, considered or to be ruled
+  out, or that has a question mark, is not one: it is an ideas item.
+- One ideas item per cause, test, treatment or allergy that somebody thinks of
+  and nobody has established, with who raised it in raised_by. When the
+  document says somebody ruled it out, keep the item and say who in
+  ruled_out_by. A cause a clinician only suspects is an ideas item. A test or a
+  procedure a clinician ordered or recommended is not one: it goes in
+  follow_ups, and in procedures as planned.
+- Whatever a chatbot or an assistant suggested goes in ideas and in no other
+  list: its causes, tests, treatments, allergies and advice.
+- One symptoms item per symptom the patient has or had, with its dates and
+  course, however often the document mentions it. A symptom the document says
+  the patient doesn't have is no item. Its cause is never part of it: a cause
+  somebody suggested is an ideas item.
+- An allergy the patient or a clinic only suspects stays in allergies, with
+  certainty suspected.
+- When the patient wrote the document, or it comes from a chat with an AI, a
+  line that gives an ideas item is not copied to notes. In a clinic's document
+  the notes keep every line whole.
+- In a chat with an AI, only what the patient says about themselves gives
+  symptoms, dates, medications, results, measurements or any other fact. What
+  the assistant says gives ideas and nothing else, even when it repeats a fact.
+  When you can't tell who said a line, treat it as the assistant's.
+- The health of anyone who is not the patient or a blood relative goes in no
+  list, notes included.
 - One med_mentions item per medication the document names: in a medication
   list, started, stopped or prescribed in the text, or named as an allergy.
   Copy name, dose and instructions as written; don't look up or expand them.
+  One that somebody only suggested is an ideas item, never a mention.
 - Leave out the patient's identity: no names, dates of birth, ages, addresses,
   phone numbers, emails, record numbers or other identifiers, in any field. A
   body scan gives the patient's age and birth date beside its results: neither
@@ -754,8 +894,8 @@ Rules:
 
 
 def text_contract_hash() -> str:
-    """A hash of the text prompt and its schema, which tests pin to `TEXT_PROMPT_VERSION`."""
-    blob = json.dumps({"prompt": TEXT_PROMPT, "schema": TextExtraction.model_json_schema()}, sort_keys=True)
+    """A hash of the text prompt, the authors' lines and its schema, which tests pin to `TEXT_PROMPT_VERSION`."""
+    blob = json.dumps({"prompt": TEXT_PROMPT, "authors": AUTHOR_LINES, "schema": TextExtraction.model_json_schema()}, sort_keys=True)
     return hashlib.sha256(blob.encode("utf-8")).hexdigest()
 
 

@@ -104,6 +104,9 @@ The checklist shows how far set-up has got and what comes next: finding the reco
 documents, checking what was read, and building the database the other pages show.
 
 When a step is done it stays done. If new paperwork arrives later, this is where it gets read in.
+
+A person's own notes and saved AI chats can go in too. The app asks who wrote each document, and keeps what
+somebody only suspected or suggested apart from what the records say happened.
 """
 
 [[chapter.step]]

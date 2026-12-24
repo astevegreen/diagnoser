@@ -75,6 +75,8 @@ def full(demo):
         questionnaires=[{"page": 1, "instrument": f"{WORD} scale", "score_raw": "9", "score_num": 9, "answered_at": "2025-01-20"}],
         cultures=[{"page": 1, "specimen": "Urine", "organism": f"{WORD} coli", "collected_at": "2025-01-21"}],
         susceptibilities=[{"page": 1, "organism": f"{WORD} coli", "antibiotic": "Ampicillin", "value_raw": "2", "value_num": 2, "result": "S"}],
+        symptoms=[{"page": 1, "title": f"{WORD} pain", "onset": "2024-11", "status": "active"}],
+        ideas=[{"page": 1, "kind": "cause", "label": f"{WORD} deficiency", "raised_by": "ai"}],
         imaging_studies=[{"page": 1, "modality": "XR", "region": "left zindle", "impression": f"No {WORD} seen."}],
         follow_ups=[{"page": 1, "text": "Come back."}, {"page": 1, "text": f"Repeat the {WORD} test.", "due_by": "2025-08-01"}],
     ))
@@ -123,13 +125,13 @@ def _links(html: str) -> list[str]:
 
 def test_every_kind_is_found_with_its_date_and_a_link_that_lands_on_it(full):
     html = _post(full, WORD)
-    dates = {"results": "2025-02-01", "notes": "2025-02-03", "medications": "2025-02-03", "conditions": "2025-02-03",
+    dates = {"results": "2025-02-01", "notes": "2025-02-03", "medications": "2025-02-03", "conditions": "2025-02-03", "symptoms": "2025-02-03", "ideas": "2025-02-03",
              "measurements": "2025-01-30", "imaging": "2025-02-03", "immunizations": "2019-05", "procedures": "2024-12-02", "family_history": "2025-02-03",
              "questionnaires": "2025-01-20", "cultures": "2025-01-21", "follow_ups": "2025-02-03", "issues": "2026-09-11"}
     assert list(dates) == [k for k, _ in search.KINDS] == re.findall(r'class="search-group" id="search-([a-z_]+)"', html)
     for key, day in dates.items():
         assert day in _group(html, key), key
-    assert len(_links(html)) == 16  # two in medications (the log and a document), in conditions (with the allergy) and in cultures (with the antibiotic)
+    assert len(_links(html)) == 18  # two in medications (the log and a document), in conditions (with the allergy) and in cultures (with the antibiotic)
     client = _client(full)
     for href in _links(html):
         path, anchor = href.split("#")
@@ -505,4 +507,4 @@ def test_a_document_counts_as_read_in_once_it_is_verified(full):
 
 def test_every_record_table_is_searched():
     """A table added to the records needs a source here, or its rows would read as "nothing found"."""
-    assert set(records.RECORD_COLUMNS) == {"lab_results", "conditions", "allergies", "imaging_studies", "measurements", "immunizations", "procedures", "family_history", "questionnaires", "cultures", "susceptibilities", "notes", "follow_ups", "med_mentions"}
+    assert set(records.RECORD_COLUMNS) == {"lab_results", "conditions", "allergies", "imaging_studies", "measurements", "immunizations", "procedures", "family_history", "questionnaires", "cultures", "susceptibilities", "notes", "follow_ups", "med_mentions", "ideas", "symptoms"}

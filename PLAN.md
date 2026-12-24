@@ -385,8 +385,10 @@ A live SQLite file in a synced folder risks torn writes and conflict copies. So 
     - The canonical copy is the vendor's printed lab report, then FHIR, then a mapped lab table, then everything else, notes in Markdown or text included; `source_kind` decides before `doc_type` (§6.4).
     - A row with no code or no standard value (a "Negative", say) joins another only within one table's cumulative exports: the same `mapping` (file and table), test name, printed value and unit, and the same non-empty collection time.
     - `rebuild` decides automatically; the owner's overrides are events.
-- **`conditions`**`(id, profile_id, label, icd10?, status, onset, doc_id, page)`
-- **`allergies`**`(id, profile_id, substance, rxcui?, reaction, severity, basis[test|clinician|self], doc_id?, page?)`
+- **`conditions`**`(id, profile_id, label, icd10?, status, onset, doc_id, page)`: only what a clinician found. A possible, suspected or self-made diagnosis is an idea (§6.6).
+- **`allergies`**`(id, profile_id, substance, rxcui?, reaction, severity, basis[test|clinician|self], certainty?[suspected], doc_id?, page?)`: `suspected` is printed as "not confirmed" wherever the allergy shows, the brief included (owner, 24 Dec 2026).
+- **`ideas`**`(id, profile_id, kind[cause|test|treatment|allergy], label, raised_by[clinician|self|ai|web|other_person], ruled_out_by?, detail?, doc_id, page, line, line_end)`: what somebody suspects or suggested, never a fact. It stays on the owner's page: no agent and no brief reads it (§6.6).
+- **`symptoms`**`(id, profile_id, title, body_site?, onset?, ended?, course?, triggers?, relief?, treatment_tried?, status[active|resolved|unknown], detail?, doc_id, page, line, line_end)`: what a document says the person felt, one row a document however often it says it, in its words and with its dates as written.
 - **`imaging_studies`**`(id, doc_id, page, modality, region, impression, incidental)`. There is no radiation-dose registry.
 - **`measurements`**`(id, doc_id, page, line, line_end, kind[body_composition|bone_density|microbiome|imaging|vital_sign|heart_test|lung_test|sleep_test|nerve_test|hearing_test|eye_test|eeg_test|allergy_skin_test|bladder_test|gut_test|balance_test|other], name, section?, site?, method?, measured_at, comparator, value_raw, value_num, value_text, unit_raw, ref_low, ref_high, ref_text, flag, setting?[clinic|home], position?, withheld)`: printed values that aren't lab results (owner, 23 Dec 2026: body scans first, then gut microbiome reports and sizes on an image, then vital signs, then the numbers of heart, lung, sleep, nerve, hearing and eye tests, then EEGs, allergy skin tests, and bladder, gut and balance tests).
   - Tests on blood, urine, semen or stool with a conventional result stay in `lab_results`; the prompt draws the line, so nothing is transcribed twice. A T-score and a Z-score are each their own row.
@@ -483,7 +485,8 @@ A live SQLite file in a synced folder risks torn writes and conflict copies. So 
    - every relative's illness the records name, by relation only, citable only as `family_history`;
    - every printed questionnaire score, citable as `symptom`, and every culture with the antibiotics tested, citable as `lab`;
    - **every active medication item, and every item that changed in the 12 months before onset**;
-   - allergies, PGx phenotypes and drug links, and relevant genome findings;
+   - the symptoms the documents tell, each with who wrote the document, citable as `symptom` or `owner_statement`; never the ideas in them, nor how many there are;
+   - allergies (a suspected one marked so), PGx phenotypes and drug links, and relevant genome findings;
    - wearable load around flares;
    - active exclusions;
    - the filtered label excerpts;
@@ -554,7 +557,7 @@ A live SQLite file in a synced folder risks torn writes and conflict copies. So 
   This settles the volume (Decision 7). Also in M1.0:
   - the Genome file headers, and folder listings of the Google Health exports;
   - the local OCR benchmark: Tesseract against RapidOCR, on 5–10 real scan pages. RapidOCR won (§3), and the benchmark was then removed.
-- **M1.1 Structured imports:** the Google Health medical records, if they're FHIR. They are spot-checked, because Google says they "may not be comprehensive or accurate".
+- **M1.1 Structured imports:** the Google Health medical records, if they're FHIR. They are spot-checked, because Google says they "may not be comprehensive or accurate". A condition the bundle calls provisional, differential or unconfirmed is an idea, and an unconfirmed allergy a suspected one (§6.6).
 - **M1.2 Digital PDFs:**
   - the text layer plus the page image go to Gemini;
   - each test name and its value must sit on the same row (word boxes);
@@ -606,7 +609,7 @@ A live SQLite file in a synced folder risks torn writes and conflict copies. So 
   - active issues and their trajectory, each with its history answers under their clinical terms: a "no" is a pertinent negative; the "not sure" ones come last, in a group of their own (owner, 21 Dec 2026);
   - abnormal labs (no drift from the person's own baseline: owner, 23 Dec 2026);
   - the reconciled medication and supplement list;
-  - allergies and test-confirmed negatives (owner, 13a);
+  - allergies and test-confirmed negatives (owner, 13a); the stated allergies first, then the suspected ones, each marked "(not confirmed)" in full;
   - open possibilities: hypotheses marked "considering", each with its evidence for and against;
   - 3–5 prioritized questions, drafted through `brief questions`.
 - **Rendering:** Jinja HTML, then headless Edge to PDF. A test checks it is one page.
@@ -639,7 +642,7 @@ A live SQLite file in a synced folder risks torn writes and conflict copies. So 
     - the git user name, the git email and the `origin` owner;
     - data files;
     - any export-ignored file in the archive.
-  - **For review:** health terms from the owner's own database (issue titles, condition labels, regimen items, allergens, and the labels of suspected and ruled-out conditions: `hypotheses.label`, `exclusions.match_label`).
+  - **For review:** health terms from the owner's own database (issue titles, condition labels, symptoms, ideas, regimen items, allergens, and the labels of suspected and ruled-out conditions: `hypotheses.label`, `exclusions.match_label`).
   - **History:** it lists personal files that exist in git history.
 
   It prints only counts and commit hashes; the details are on the page.
@@ -791,6 +794,13 @@ People keep more than clinic records: their own notes, and summaries from an AI 
 - **The owner sees it first.** A page shows exactly what would go: the masked lines or page text, how many pictures on a page don't go, and the picture itself for a scan. They allow it, keep the document as a local note, or leave it out. Allowing it keeps a hash of the author, the masked text and the file and pages whose pictures go. A changed file, author or privacy list that changes any of those asks again. `extract` checks the hash on what it is about to send, and reads the owner's word and the privacy list again right before each request, a second reading and a retry included, since a run can last while the page changes either. A document stopped after a request went out is reported as sent already, not as unsent. The hash is part of the reply cache's key, so a reply to an older masking is never used.
 - **On the page only.** No command records an author or an approval; `extract` skips and counts what waits. A document already read that waits in Review is listed on the Extract page too, so it can be cleared to be read again; Review starts from the author given there.
 - **Kept with the record** as `authored_by`, on text and paged documents. Review can change it, which drops an approval; what was sent can't be taken back. Rows from a personal document say so wherever they are cited: "(your note)" or "(your note, written with an AI)".
+
+**What such a document says: facts, symptoms and ideas (the second part).**
+- **Gemini is told who wrote the document,** and sorts what it says. A diagnosis a clinician stated is a `conditions` row. What the person feels is a `symptoms` row. What anybody only suspects, suggests or asks about is an `ideas` row, with who raised it. In an AI chat, only what the person told the AI can be a fact.
+- **The checks don't take its word for it.** A condition or an allergy whose own lines hold a doubt ("probable", "rule out", a question mark) is marked. In an AI chat, every follow-up, medication mention, allergy and planned procedure is marked as maybe the AI's suggestion; when the text doesn't show who is speaking, every row is marked.
+- **A diagnosis in a personal document waits for the owner.** Review can't be finished until they say, for each one, that a clinician said it, or move it to the ideas, or drop it.
+- **"Ruled out" is still the owner's to record.** Where a document says a clinician or the person ruled something out, Review and the document's Rows page offer to add it to the Ruled out list, filled in, with the basis left for the owner to pick. Nothing is ruled out by reading a document.
+- **Ideas stay on the page:** on Review, Rows, Search and Trends' document list, always headed "Ideas, not facts". `query` and `context` don't know the table, `doc` gives a count, and no brief prints one. The text (`notes`) of any document an AI wrote is left out for agents too, whether it was read or kept as a local note, since the guesses and the facts aren't told apart in it; the rows sorted out of it do reach them. `record-differential` refuses evidence that points at an AI's document, at lines an idea covers, or at a page that holds the very idea the hypothesis names. The reason: a differential that reads a guess would hand it back as a finding.
 
 ### 7. Tests (synthetic fixtures only; no real data in the repo; run on Windows)
 - **Fixtures:**

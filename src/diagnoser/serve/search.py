@@ -25,7 +25,7 @@ from pathlib import Path
 
 from fastapi import APIRouter, Request
 
-from diagnoser import docname, events, home_readings, inventory, issues, measurements, medications, pages, phone_queue, questionnaires, rebuild, review, rowkey, safety_rules, trends, versioning
+from diagnoser import docname, events, home_readings, ideas, inventory, issues, measurements, medications, pages, phone_queue, questionnaires, rebuild, review, rowkey, safety_rules, trends, versioning
 from diagnoser.dates import local_day
 from diagnoser.errors import UserError
 from diagnoser.place import place
@@ -38,6 +38,7 @@ MAX_CHARS = 100
 BEFORE, AFTER = 60, 160  # characters of a long text shown around its first match
 KINDS = (
     ("results", "Results"), ("notes", "Notes"), ("medications", "Medications"), ("conditions", "Conditions and allergies"),
+    ("symptoms", "Symptoms"), ("ideas", "Ideas, not facts"),
     ("measurements", "Measurements"), ("imaging", "Imaging"), ("immunizations", "Vaccinations"), ("procedures", "Procedures"), ("family_history", "Family history"),
     ("questionnaires", "Questionnaires"), ("cultures", "Cultures and antibiotics"), ("follow_ups", "Follow-ups"), ("issues", "Issues"),
 )
@@ -253,8 +254,27 @@ def _conditions(conn, profile: str, find: _Finder) -> None:
 
 def _allergies(conn, profile: str, find: _Finder) -> None:
     for r in _rows(conn, "allergies", profile):
-        find.add("conditions", r["substance"], [("", "Allergy"), ("Reaction", r["reaction"]), ("Severity", r["severity"]), ("Basis", r["basis"])],
-                 detail=", ".join(x for x in ("allergy", r["reaction"], r["severity"]) if x), **_at(profile, "allergies", r))
+        find.add("conditions", r["substance"], [("", "Allergy"), ("", "Not confirmed" if r["certainty"] else ""), ("Reaction", r["reaction"]), ("Severity", r["severity"]), ("Basis", r["basis"])],
+                 detail=", ".join(x for x in ("allergy", "not confirmed" if r["certainty"] else "", r["reaction"], r["severity"]) if x), **_at(profile, "allergies", r))
+
+
+def _symptoms(conn, profile: str, find: _Finder) -> None:
+    for r in _rows(conn, "symptoms", profile):
+        status = ideas.STATUS_LABELS.get(r["status"], "")
+        find.add("symptoms", r["title"],
+                 [("Where", r["body_site"]), ("Now", status), ("Began", r["onset"]), ("Ended", r["ended"]), ("How it has gone", r["course"]),
+                  ("What brings it on", r["triggers"]), ("What eases it", r["relief"]), ("What was tried", r["treatment_tried"]), ("Detail", r["detail"])],
+                 detail=", ".join(x for x in (r["body_site"], f"began {r['onset']}" if r["onset"] else "", f"ended {r['ended']}" if r["ended"] else "") if x),
+                 **_at(profile, "symptoms", r))
+
+
+def _ideas(conn, profile: str, find: _Finder) -> None:
+    """Whose idea it is comes with every one, so none reads as a fact."""
+    for r in _rows(conn, "ideas", profile):
+        kind, by = ideas.KIND_LABELS.get(r["kind"], r["kind"]), ideas.PEOPLE_LABELS.get(r["raised_by"], r["raised_by"])
+        out = f"ruled out by: {ideas.PEOPLE_LABELS.get(r['ruled_out_by'], r['ruled_out_by'])}" if r["ruled_out_by"] else ""
+        find.add("ideas", r["label"], [("", kind), ("Raised by", by), ("", out), ("Reason given", r["detail"])],
+                 detail=", ".join(x for x in ("not confirmed", kind, f"raised by: {by}", out) if x), **_at(profile, "ideas", r))
 
 
 def _measurements(conn, profile: str, find: _Finder) -> None:
@@ -487,6 +507,8 @@ def run(state, root: Path | None, profile: str, pats: list[re.Pattern], today: s
                 ("Medications named in documents", lambda: _mentions(conn, profile, find)),
                 ("Conditions", lambda: _conditions(conn, profile, find)),
                 ("Allergies", lambda: _allergies(conn, profile, find)),
+                ("Symptoms", lambda: _symptoms(conn, profile, find)),
+                ("Ideas", lambda: _ideas(conn, profile, find)),
                 ("Measurements", lambda: _measurements(conn, profile, find)),
                 ("Imaging", lambda: _imaging(conn, profile, find)),
                 ("Vaccinations", lambda: _immunizations(conn, profile, find)),

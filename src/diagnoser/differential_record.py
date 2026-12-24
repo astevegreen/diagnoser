@@ -27,6 +27,9 @@ the place (a position or an id), never a value:
   fit the table (`KIND_TABLES`). A PubMed ID must be one that a recorded search
   on this issue and this bundle returned (`uv run diagnoser literature`), or one the owner
   listed for the issue on the Issues page (`literature.py`); nothing here goes online.
+- **A guess is never evidence.** `documents/<doc_id>` can't be one an AI wrote, though a row read from it can be cited
+  and says who wrote it. Nor can it be lines that a stored idea covers, or a page that holds an idea the hypothesis or
+  the evidence's own note names (`ideas.py`; agents don't see ideas, so this is checked here).
 - **Nothing ruled out returns unmarked.** Each hypothesis is compared with each
   active exclusion (see `match`): by code (ICD-10, RxCUI), by name (the label,
   the allergen), then by likeness. A match needs a `reopens` entry for that
@@ -56,7 +59,7 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 from diagnoser import differentials as dx
-from diagnoser import dates, evidence, genome_reports, issues, labels, literature, regimen
+from diagnoser import dates, evidence, genome_reports, ideas, issues, labels, literature, regimen
 from diagnoser.agent_scrub import for_agents
 from diagnoser.errors import UserError
 from diagnoser.layout import DOC_ID
@@ -76,7 +79,7 @@ _MEDS = {"regimen_items", "regimen_periods", "openfda_labels", "signals"}
 KIND_TABLES = {
     "lab": {"lab_results", "measurements", "procedures", "allergies", "cultures", "susceptibilities", "documents"},  # a gut microbiome row or a pathology result is cited as a lab
     "symptom": {"issues", "issue_checkins", "issue_answers", "conditions", "measurements", "home_readings", "procedures",
-                "questionnaires", "documents"},
+                "questionnaires", "symptoms", "documents"},
     "imaging": {"imaging_studies", "measurements", "procedures", "documents"},
     "regimen": _MEDS | {"allergies", "immunizations", "documents"},
     "pgx": {"pgx_phenotypes", "pgx_drug_links", "genome_pharmcat_crosscheck", "documents"},
@@ -84,7 +87,7 @@ KIND_TABLES = {
     "wearable": {"garmin_weekly", "biometrics_daily"},
     "literature": set(),
     "owner_statement": {"issues", "issue_checkins", "issue_answers", "exclusions", "conditions", "allergies", "home_readings", "regimen_items",
-                        "regimen_periods"},
+                        "regimen_periods", "symptoms"},
     "family_history": {"family_history", "documents"},  # a relative's illness, never cited as the person's own symptom
 }
 
@@ -170,9 +173,10 @@ def check_review(output: dict, bundle: dict, refs: dict[str, dict]) -> None:
 
 
 def resolve(e: dict, at: str, refs: dict[str, dict], conn: sqlite3.Connection, profile_id: int,
-            papers: dict[str, str] | None = None) -> tuple[dict, dict | None]:
+            papers: dict[str, str] | None = None, about: tuple[str | None, ...] = ()) -> tuple[dict, dict | None]:
     """(the evidence as the run stores it, the row it cites). Refuses what doesn't resolve.
 
+    `about` is what the hypothesis is called: its label and allergen (`_only_an_idea`).
     `papers` maps each PMID the run may cite to how it was found: `search` or `owner`."""
     _keys(e, ("direction", "kind", "ref", "pmid", "page", "line", "line_end", "note"), at)
     if e.get("direction") not in dx.DIRECTIONS:
@@ -201,6 +205,8 @@ def resolve(e: dict, at: str, refs: dict[str, dict], conn: sqlite3.Connection, p
         raise _refuse(f"{at}: the source isn't one for its `kind`")
     if table == "documents":
         row = _document(conn, profile_id, ref_id, e, at)
+        if _only_an_idea(conn, row, (*about, e.get("note"))):
+            raise _refuse(f"{at} cites a place where this is only somebody's idea; cite the row that shows it, or leave it out")
     else:
         row = refs.get(ref)
         if row is None:
@@ -216,11 +222,13 @@ def _whole(v) -> bool:
 
 def _document(conn: sqlite3.Connection, profile_id: int, doc_id: str, e: dict, at: str) -> dict:
     """A document cited by place: a page it has, or for a text or tabular one a line or run of lines within its lines."""
-    got = conn.execute("SELECT doc_date, pages, lines, source_kind FROM documents WHERE doc_id = ? AND profile_id = ? AND status = 'verified'",
+    got = conn.execute("SELECT doc_date, pages, lines, source_kind, authored_by FROM documents WHERE doc_id = ? AND profile_id = ? AND status = 'verified'",
                        (doc_id, profile_id)).fetchone() if re.fullmatch(DOC_ID, doc_id) else None
     if got is None:
         raise _refuse(f"{at} cites a document that isn't a verified one of this profile")
-    doc_date, pages, lines, kind = got
+    doc_date, pages, lines, kind, author = got
+    if author == ideas.AI:
+        raise _refuse(f"{at} cites a document an AI wrote; cite a row that was read from it")
     page, line, end = e.get("page"), e.get("line"), e.get("line_end")
     if kind in LINE_KINDS:
         bad_run = end is not None and (not _whole(end) or not _whole(line) or end < line)
@@ -234,6 +242,25 @@ def _document(conn: sqlite3.Connection, profile_id: int, doc_id: str, e: dict, a
     if line is not None or end is not None or not _whole(page) or not page <= (pages or MAX_PAGE):
         raise _refuse(f"{at} cites a page the document doesn't have")
     return {"doc_id": doc_id, "page": page, "line": None, "line_end": None, "doc_date": doc_date}
+
+
+def _only_an_idea(conn: sqlite3.Connection, place: dict, said: tuple[str | None, ...]) -> bool:
+    """Whether a cited place holds a stored idea instead of evidence: any idea on the lines cited, or, on a page (or in a
+    document with neither), one that `said` names. A page holds more than its ideas, so there only the named one counts."""
+    line, end = place["line"], place["line_end"] or place["line"]
+    for label, page, first, last in conn.execute("SELECT label, page, line, line_end FROM ideas WHERE doc_id = ?", (place["doc_id"],)):
+        if line is not None:
+            if first is not None and first <= end and line <= (last or first):
+                return True
+        elif place["page"] in (None, page) and any(_names(s, label) for s in said):
+            return True
+    return False
+
+
+def _names(text: str | None, label: str) -> bool:
+    """Whether a text names an idea: its words are among the text's, or the two are nearly the same."""
+    want, got = _words(label), _words(text)
+    return bool(want) and (set(want) <= set(got) or _alike(want, got))
 
 
 def evidence_date(table: str | None, row: dict | None) -> str | None:
@@ -254,6 +281,7 @@ def evidence_date(table: str | None, row: dict | None) -> str | None:
     raw = {"lab_results": row.get("collected_at"), "imaging_studies": row.get("doc_date"),
            "measurements": measured, "home_readings": measured, "immunizations": row.get("given_at"), "procedures": row.get("done_at"), "documents": row.get("doc_date"),
            "questionnaires": row.get("answered_at"), "cultures": row.get("collected_at"), "susceptibilities": row.get("collected_at"),
+           "symptoms": row.get("onset") or row.get("doc_date"),
            "issue_checkins": checkin, "issue_answers": row.get("answered_at")}.get(table)
     shape = issues.onset_shape(str(raw)[:10]) if raw else None
     return regimen.bounds(str(raw)[:10], shape)[0] if shape else None
@@ -386,7 +414,7 @@ def validate(output: dict, bundle: dict, conn: sqlite3.Connection, profile_id: i
             raise _refuse(f"{at}: `rxcui` isn't one RxCUI, digits only")
         stored, rows = [], []
         for m, e in enumerate(_list(h, "evidence", at), 1):
-            s, row = resolve(e, f"{at}, evidence {m}", refs, conn, profile_id, papers)
+            s, row = resolve(e, f"{at}, evidence {m}", refs, conn, profile_id, papers, (kept["label"], kept["allergen"]))
             stored.append(s)
             rows.append(row)
         for direction in dx.DIRECTIONS:

@@ -1129,6 +1129,45 @@ def write_demo_note(fx: Fixture) -> str:
     return doc_id
 
 
+DEMO_JOURNAL = "My own notes.md"
+_DEMO_JOURNAL_TEXT = """# How I've been
+
+Tingling in both feet since March 2024, worse at night. A walk eases it.
+Asthma, diagnosed at the clinic in 2012.
+I wonder if it's glimmer syndrome. My sister thinks I should try lumen drops.
+The clinic checked for zindlewort deficiency and ruled it out: the level was normal.
+Maybe allergic to walnuts, my mouth itched once.
+"""
+_DEMO_JOURNAL_ROWS = {
+    "doc_type": "other", "doc_date": "2024-11-02",
+    "conditions": [{"line": 4, "label": "Asthma", "onset": "2012"}],
+    "allergies": [{"line": 7, "substance": "walnuts", "reaction": "mouth itched", "certainty": "suspected"}],
+    "symptoms": [{"line": 3, "title": "tingling in both feet", "body_site": "feet", "onset": "March 2024", "course": "worse at night", "relief": "a walk",
+                  "status": "active"}],
+    "ideas": [{"line": 5, "kind": "cause", "label": "glimmer syndrome", "raised_by": "self"},
+              {"line": 5, "kind": "treatment", "label": "lumen drops", "raised_by": "other_person"},
+              {"line": 6, "kind": "cause", "label": "zindlewort deficiency", "raised_by": "clinician", "ruled_out_by": "clinician", "detail": "the level was normal"}],
+}
+
+
+def stage_demo_journal(fx: Fixture) -> str:
+    """The made-up person's own notes, read and waiting on Review: symptoms, a diagnosis to confirm, and ideas kept apart. Returns the doc_id."""
+    import dataclasses
+
+    from diagnoser import extract, inventory, sending, setup_page
+    from diagnoser.transcribe import FakeTranscriber
+
+    path = fx.cfg.raw_roots["pa1"] / DEMO_JOURNAL
+    path.write_text(_DEMO_JOURNAL_TEXT, encoding="utf-8", newline="\n")
+    inventory.write(fx.cfg, inventory.scan(fx.cfg).inventory)
+    sha = inventory.sha256_file(path)
+    entry = inventory.Inventory.load(fx.data_root / "private" / "inventory.json").entries[sha[:16]]
+    shown = sending.outgoing(path, dataclasses.replace(entry, author="self"), setup_page.personal_masker(fx.data_root))
+    sending.decide(fx.data_root, sha[:16], inventory.SEND, shown.mark, "self")
+    extract.run_extract(fx.cfg, FakeTranscriber({sha: _DEMO_JOURNAL_ROWS}), [sha[:16]], engine=_NoWordsEngine())
+    return sha[:16]
+
+
 def write_demo_brief(fx: Fixture, profile: str, day: str) -> Path:
     """A stand-in for a rendered brief: two synthetic pages where `brief render` saves its PDF (no Edge needed)."""
     from diagnoser.pdflib import pymupdf
@@ -1146,7 +1185,7 @@ def write_demo_brief(fx: Fixture, profile: str, day: str) -> Path:
 
 def demo_fixtures(base: Path) -> Fixture:
     """The fixtures as `serve --fixtures` shows them: inventoried, the exports dropped into inbox/,
-    two documents staged for the review screen, a verified local note to read results from, earlier lab reports, body scans, gut microbiome reports and other tests for the trends,
+    three documents staged for the review screen (one the person's own notes), a verified local note to read results from, earlier lab reports, body scans, gut microbiome reports and other tests for the trends,
     an issue with check-ins and Garmin weeks (fixtures_tracking.py), a rendered brief, a PubMed search and a recorded
     differential on that issue (fixtures_differential.py), and the cache built."""
     import shutil
@@ -1156,6 +1195,7 @@ def demo_fixtures(base: Path) -> Fixture:
         shutil.copy2(fx.files[key], fx.data_root / "inbox" / fx.files[key].name)
     write_demo_note(fx)  # it takes the inventory too
     stage_review_demo(fx)
+    stage_demo_journal(fx)
     write_demo_history(fx)
     write_demo_scans(fx)
     write_demo_microbiome(fx)

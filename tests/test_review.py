@@ -376,6 +376,8 @@ OTHERS = {
     "notes": [{"page": 1, "section": "Comment", "text": "Fasting sample."}, {"page": 1, "text": "Lab copy."}],
     "follow_ups": [{"page": 1, "text": "Repeat TSH in six weeks.", "due_by": "2025-04-25", "status": "open"}],
     "med_mentions": [{"page": 1, "name_raw": "Levothyroxine 50 mcg", "dose_raw": "50 mcg", "sig_raw": "once daily", "context": "med_list"}],
+    "symptoms": [{"page": 1, "title": "Tiredness", "onset": "March 2024", "course": "worse in the morning", "status": "active"}],
+    "ideas": [{"page": 1, "kind": "cause", "label": "Low iron", "raised_by": "clinician", "ruled_out_by": "clinician", "detail": "ferritin was normal"}],
 }
 
 
@@ -406,7 +408,7 @@ def test_every_table_gets_editable_rows_with_its_checks(ofx):
     assert len(groups["notes"]["rows"]) == 2 and groups["follow_ups"]["rows"][0]["checks"] == ["the test name isn't on the page"]
     r = _client(ofx).get(f"/review/pa/{_id(ofx, 'letterhead')}")
     assert r.status_code == 200 and "<script" not in r.text and "Also read" not in r.text
-    for name in ("cond-0-label", "allergy-0-basis", "img-0-impression", "meas-0-value_raw", "meas-0-kind", "note-1-text", "fu-0-due_by", "fu-0-drop", "quest-0-score_raw", "cult-0-organism", "susc-0-antibiotic", "med-0-name_raw", "med-0-context"):
+    for name in ("cond-0-label", "allergy-0-basis", "img-0-impression", "meas-0-value_raw", "meas-0-kind", "note-1-text", "fu-0-due_by", "fu-0-drop", "quest-0-score_raw", "cult-0-organism", "susc-0-antibiotic", "med-0-name_raw", "med-0-context", "symp-0-status", "symp-0-ended", "idea-0-raised_by", "allergy-0-certainty"):
         assert f'name="{name}"' in r.text
     assert "<textarea" in r.text and "Repeat TSH in six weeks." in r.text
 

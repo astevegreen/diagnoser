@@ -25,7 +25,18 @@
     <tr id="{{ t.table }}-{{ r.key.split(".", 1)[1] }}"{% if r.dropped %} class="muted"{% endif %}>
       <td>{{ r.i + 1 }}{% if r.place %}, {{ r.place }}{% endif %}{% if r.dropped %} · dropped{% endif %}</td>
       {% for c in r.cells %}<td>{% if r.dropped %}<s>{{ c }}</s>{% else %}{{ c }}{% endif %}</td>{% endfor %}
-      <td>{% if not reopened %}<form method="post" class="inline" action="/review/{{ profile }}/{{ doc_id }}/rows">
+      <td>{% if r.rule_out %}<details>
+        <summary>Add to Ruled out</summary>
+        <form method="post" action="/possibilities/{{ profile }}">
+          <input type="hidden" name="action" value="rule_out"><input type="hidden" name="scope" value="{{ r.rule_out.scope }}">
+          <input type="hidden" name="doc_id" value="{{ doc_id }}">{% if r.rule_out.page %}<input type="hidden" name="page" value="{{ r.rule_out.page }}">{% endif %}{% if r.rule_out.lines %}<input type="hidden" name="lines" value="{{ r.rule_out.lines }}">{% endif %}
+          <label>What <input name="label" size="28" value="{{ r.rule_out.label }}" required></label>
+          <label>Why it's ruled out <input name="reason" size="36" value="{{ r.rule_out.reason }}" required></label>
+          <label>From <select name="basis" required><option value="">pick one</option>{% for k, v in bases.items() %}<option value="{{ k }}">{{ v }}</option>{% endfor %}</select></label>
+          <button type="submit" class="secondary">Add to Ruled out</button>
+        </form>
+      </details>{% elif r.ruled %}<span class="muted">on your <a href="/possibilities?profile={{ profile }}#everywhere">Ruled out list</a></span>{% endif %}
+      {% if not reopened %}<form method="post" class="inline" action="/review/{{ profile }}/{{ doc_id }}/rows">
         <input type="hidden" name="table" value="{{ t.table }}">
         <input type="hidden" name="row" value="{{ r.i }}">
         <input type="hidden" name="row_key" value="{{ r.key }}">

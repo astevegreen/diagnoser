@@ -12,8 +12,8 @@ The share is a `git archive` of HEAD, so that is what this reads, in memory, fil
   The members of a zip or gzip file are searched as well, their names included. So are the git user name,
   the git email and the owner part of the `origin` URL, read from git's settings when the check runs (a value
   that is not set is skipped), and a `.claude/` folder that should be `export-ignore`d.
-- **For review:** health terms from the owner's own cache (issue titles, condition labels, regimen items,
-  allergens, suspected and ruled-out conditions), each whole and word by word; single parts of a listed name;
+- **For review:** health terms from the owner's own cache (issue titles, condition labels, symptoms, ideas,
+  regimen items, allergens, suspected and ruled-out conditions), each whole and word by word; single parts of a listed name;
   and names of raw files and folders. Ordinary words land here, so the owner judges them.
 - **History:** the same hard-fail strings and data files in every commit of every branch, where the archive
   doesn't have them. Commit messages, authors and branch names aren't read. A `git archive` leaves history behind; a push or a copied `.git` folder carries it.
@@ -292,6 +292,7 @@ def _health(ctx: Context, rep: Report) -> list[tuple[str, str]]:
             rep.not_checked.append("health terms (no cache: run `uv run diagnoser rebuild`)")
             return []
         for sql in ("SELECT title FROM issues", "SELECT label FROM conditions", "SELECT substance FROM allergies",
+                    "SELECT title FROM symptoms", "SELECT label FROM ideas",
                     "SELECT name_entered FROM regimen_items", "SELECT label FROM hypotheses",
                     "SELECT match_label FROM exclusions"):
             terms += [r[0] for r in conn.execute(sql) if isinstance(r[0], str)]

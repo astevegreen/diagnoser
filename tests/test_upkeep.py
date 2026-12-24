@@ -151,7 +151,7 @@ def test_every_check_reads_the_demo_records(demo_base):
     state, _ = _client(fx)
     statuses = upkeep.read(state, fx.ctx.load())
     assert {p for p, s in statuses.items() if s.level == upkeep.UNKNOWN} == set()
-    assert statuses["/review"].text == "2 documents to check"
+    assert statuses["/review"].text == "3 documents to check"
     assert statuses["/inventory"].level == statuses["/phone"].level == statuses["/panels"].level == statuses["/safety"].level == upkeep.WAITING
     assert statuses["/spot-check"].level == upkeep.CLEAR
 
@@ -169,7 +169,7 @@ def test_the_count_is_the_pages_that_need_something_and_they_come_first(demo_bas
     for group in upkeep.groups(statuses, "pa"):
         levels = [r["status"].level == upkeep.WAITING for r in group["rows"]]
         assert levels == sorted(levels, reverse=True), group["label"]
-    assert 'class="badge warn">2 documents to check' in _rows(html)["/review"]
+    assert 'class="badge warn">3 documents to check' in _rows(html)["/review"]
 
 
 def test_a_failed_read_says_couldnt_check_and_never_nothing_waiting(demo, monkeypatch):

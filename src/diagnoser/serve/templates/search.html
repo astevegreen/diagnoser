@@ -56,6 +56,6 @@
 <section class="search-help">
   <h2>What it finds</h2>
   <p class="muted">Whole words and the starts of words, in any case: “gluc” finds glucose, “cose” doesn't. With several words, an item must hold them all. It doesn't know other names for the same thing.</p>
-  <p class="muted">It looks in {% for _key, label in kinds %}{{ label | lower }}{{ ", " if loop.revindex > 2 else " and " if loop.revindex == 2 else "" }}{% endfor %}. It doesn't look in Garmin, Genome, Briefs or Possibilities, or for a document's clinic, clinician or file name. Files in the inbox folder aren't searched until they are imported. Names and numbers on the privacy list were taken out of the records, so they can't be found.</p>
+  <p class="muted">It looks in {% for _key, label in kinds %}{{ label | lower | replace(", not facts", " (not facts)") }}{{ ", " if loop.revindex > 2 else " and " if loop.revindex == 2 else "" }}{% endfor %}. It doesn't look in Garmin, Genome, Briefs or Possibilities, or for a document's clinic, clinician or file name. Files in the inbox folder aren't searched until they are imported. Names and numbers on the privacy list were taken out of the records, so they can't be found.</p>
 </section>
 {% endblock %}

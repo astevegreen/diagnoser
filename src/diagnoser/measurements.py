@@ -27,6 +27,8 @@ from __future__ import annotations
 
 import re
 
+from diagnoser import ideas
+
 VITAL = "vital_sign"
 EEG, SKIN, BLADDER, GUT, BALANCE = LESS_COMMON = ("eeg_test", "allergy_skin_test", "bladder_test", "gut_test", "balance_test")
 # The numbers of a test that isn't a lab's: an ECG or an echocardiogram, spirometry, a sleep study, nerve conduction, an audiogram, an eye exam,
@@ -161,7 +163,8 @@ def withheld(record: dict) -> bool:
         return True
     around = [str(record.get("doc_type") or "").replace("_", " "), *_texts(record, "imaging_studies", "modality", "region", "impression", "incidental")]
     if any(m.get("kind") not in _SCANS for m in rows):  # an ultrasound can say so only in its findings
-        around += [*_texts(record, "notes", "section", "text"), *_texts(record, "conditions", "label"), *_texts(record, "follow_ups", "text")]
+        around += [*_texts(record, "notes", "section", "text"), *_texts(record, "conditions", "label"), *_texts(record, "follow_ups", "text"),
+                   *_texts(record, "symptoms", *ideas.SYMPTOM_TEXT), *_texts(record, "ideas", *ideas.IDEA_TEXT)]
     if any(m.get("kind") in LESS_COMMON for m in rows):
         own = _texts(record, "measurements", "name", "site", "section", "method", "value_raw", "value_text", "ref_text", "position")
         if _AFTER_BIRTH.search(" | ".join([*around, *own])):

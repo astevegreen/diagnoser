@@ -41,8 +41,10 @@ imported twice adds nothing. What it reads:
   resource may hold (family.py). An age is kept when it is given as an age,
   and the age at death only for an illness that contributed to it. One that is
   `entered-in-error` or `health-unknown`, or lists no illness, is skipped;
-- `Condition`: a `conditions` row (free-text label, optional ICD-10);
-- `AllergyIntolerance`: an `allergies` row, `basis=clinician`;
+- `Condition`: a `conditions` row (free-text label, optional ICD-10). One whose verification is `provisional`,
+  `differential` or `unconfirmed` is what a clinician suspects: an `ideas` row, never a condition. One with no
+  verification counts as stated;
+- `AllergyIntolerance`: an `allergies` row, `basis=clinician`; an `unconfirmed` one is marked `suspected`;
 - `MedicationStatement` and `MedicationRequest`: a `med_mentions` row (name,
   RxCUI when coded, dose, instructions). A statement is `med_list`, or
   `stopped` when its status says so; a request is `prescribed`.
@@ -83,7 +85,7 @@ from dataclasses import dataclass, field
 from datetime import date, datetime, tzinfo
 from pathlib import Path
 
-from diagnoser import cultures, family, questionnaires
+from diagnoser import cultures, family, ideas, questionnaires
 from diagnoser.inventory import doc_id_for
 from diagnoser.dates import date_precision, is_ahead
 from diagnoser.layout import is_form_choices, is_junk
@@ -92,8 +94,8 @@ from diagnoser.paths import atomic_write_text, nfc
 from diagnoser.scrub import MIN_PART, Scrubber, load_identities
 
 # 2: integer, ratio, range, boolean, date and component values; 3: vital signs, vaccinations and procedures; 4: family history;
-# 5: questionnaire scores and cultures
-EXTRACTOR_VERSION = "fhir-import-5"
+# 5: questionnaire scores and cultures; 6: an unconfirmed condition is an idea, and an unconfirmed allergy a suspected one
+EXTRACTOR_VERSION = "fhir-import-6"
 LOINC = "http://loinc.org"
 ICD10 = ("http://hl7.org/fhir/sid/icd-10-cm", "http://hl7.org/fhir/sid/icd-10")
 RXNORM = "http://www.nlm.nih.gov/research/umls/rxnorm"
@@ -115,7 +117,7 @@ class ImportReport:
     refused: int = 0
     rows: dict[str, int] = field(default_factory=lambda: dict.fromkeys(
         ("lab_results", "conditions", "allergies", "med_mentions", "measurements", "immunizations", "procedures", "family_history",
-         "questionnaires", "cultures", "susceptibilities"), 0))
+         "questionnaires", "cultures", "susceptibilities", "ideas"), 0))
     skipped_resources: int = 0
     unread_values: int = 0  # observations with a value (or a component's value) of a kind not read
     problems: list[str] = field(default_factory=list)  # inbox-relative names, for the log only
@@ -160,12 +162,25 @@ _NO_RESULT = {"entered-in-error", "cancelled", "registered"}  # a mistake, or no
 _NOT_HELD = {"entered-in-error", "refuted"}  # verificationStatus: a mistake, or ruled out
 
 
-def _not_held(res: dict) -> bool:
-    """The resource's verificationStatus says it was a mistake or was refuted."""
+_SUSPECTED = {"unconfirmed", "provisional", "differential"}
+
+
+def _verification(res: dict) -> set[str]:
+    """The codes of the resource's verificationStatus."""
     status = res.get("verificationStatus") or {}
     if isinstance(status, str):  # before R4 a plain code
-        return status in _NOT_HELD
-    return any(c.get("code") in _NOT_HELD for c in status.get("coding", []))
+        return {status}
+    return {c.get("code") for c in status.get("coding", [])}
+
+
+def _not_held(res: dict) -> bool:
+    """The resource's verificationStatus says it was a mistake or was refuted."""
+    return bool(_verification(res) & _NOT_HELD)
+
+
+def _unconfirmed(res: dict) -> bool:
+    """The resource's verificationStatus says it is only suspected."""
+    return bool(_verification(res) & _SUSPECTED)
 
 
 UNREAD = object()  # a value of a kind this importer doesn't read (valueSampledData, or one newer than R4)
@@ -643,6 +658,7 @@ def allergy(res: dict, scrub: Scrubber) -> dict | None:
         "reaction": "; ".join(m for m in manifest if m) or None,
         "severity": severity,
         "basis": "clinician",
+        "certainty": ideas.SUSPECTED if _unconfirmed(res) else None,
     }
     return {k: v for k, v in item.items() if v is not None}
 
@@ -710,7 +726,7 @@ def bundle_record(bundle: dict, doc_id: str, scrub: Scrubber, machine: str, tz: 
     """The verified document for a bundle, how many resources it skipped, and how many observations held a value it
     doesn't read (those are not also counted as skipped). Times are written in `tz` (`local_time`)."""
     labs, conds, algs, meds, skipped, unread = [], [], [], [], 0, 0
-    vitals, vaccines, procedures, kin, scores, grown, tested = [], [], [], [], [], [], []
+    vitals, vaccines, procedures, kin, scores, grown, tested, suspected = [], [], [], [], [], [], [], []
     try:
         micro = Microbiology(bundle, scrub)
     except (AttributeError, KeyError, TypeError):  # links or values not shaped as FHIR: read below as any observation is
@@ -775,6 +791,8 @@ def bundle_record(bundle: dict, doc_id: str, scrub: Scrubber, machine: str, tz: 
             for key in ("collected_at", "onset"):
                 if key in item:
                     item[key] = local_time(item[key], tz)
+            if kind == "Condition" and _unconfirmed(res):
+                item, target = ideas.from_condition(item, None), suspected
             target.append(item)
     dates = sorted(d[:10] for d in [x.get("collected_at") for x in labs] + [x.get("measured_at") for x in vitals]
                    + [x.get("answered_at") for x in scores] + [x.get("collected_at") for x in grown] if d)
@@ -797,6 +815,7 @@ def bundle_record(bundle: dict, doc_id: str, scrub: Scrubber, machine: str, tz: 
         "questionnaires": scores or None,
         "cultures": grown or None,
         "susceptibilities": tested or None,
+        "ideas": suspected or None,
     }
     return {k: v for k, v in doc.items() if v is not None}, skipped, unread
 
@@ -900,7 +919,7 @@ def summary(rep: ImportReport) -> str:
         f"Imported {rep.imported} FHIR bundle(s): {r['lab_results']} lab result(s), {r['conditions']} condition(s), "
         f"{r['allergies']} allerg(ies), {r['med_mentions']} medication mention(s), "
         f"{r['measurements']} vital sign(s), {r['immunizations']} vaccination(s), {r['procedures']} procedure(s), {r['family_history']} family history row(s), "
-        f"{r['questionnaires']} questionnaire score(s), {r['cultures']} culture result(s), {r['susceptibilities']} antibiotic(s) tested; {rep.skipped_resources} resource(s) skipped{unread}. "
+        f"{r['questionnaires']} questionnaire score(s), {r['cultures']} culture result(s), {r['susceptibilities']} antibiotic(s) tested, {r['ideas']} suspected condition(s) kept as ideas; {rep.skipped_resources} resource(s) skipped{unread}. "
         f"{rep.already} already imported, {rep.unmatched} not matched to a profile, "
         f"{rep.refused} refused, {rep.not_fhir} other file(s) left in inbox/."
     )

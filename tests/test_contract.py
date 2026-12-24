@@ -16,7 +16,7 @@ from diagnoser.transcribe import FakeTranscriber, GeminiTranscriber, PageInput, 
 # A failure after only a dependency update (pydantic renders the same schema differently)
 # means re-pin under the same version: what Gemini is asked hasn't changed, and a bump
 # would pay to re-extract every document.
-PINNED = {"extract-7": "1a8aaf97beb4e2ef4f9fd9b2ada9379d34cf7d543db58dcedca4fb2ccc027829"}
+PINNED = {"extract-8": "298d8bfff0d75bf84cad00cbe887e94669e64aad2e3a0b89e2f9052ac0025c48"}
 
 SHA = "ab" * 32
 REPLY = {
@@ -210,7 +210,7 @@ def test_gemini_sends_inline_with_no_tools_caching_or_files(no_network):
     assert cfg.response_mime_type == "application/json" and cfg.response_schema is Extraction
     assert cfg.temperature == 0
     kinds = [("image" if p.inline_data else "text") for p in call["contents"]]
-    assert kinds == ["text", "image", "text"]
+    assert kinds == ["text", "text", "image", "text"] and call["contents"][0].text == contract.AUTHOR_LINES["provider"]
     assert all(p.file_data is None for p in call["contents"])  # nothing by File API reference
     assert all(p.media_resolution is None for p in call["contents"])  # the model's default resolution
 

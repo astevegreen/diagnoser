@@ -42,8 +42,9 @@ Three steps, each its own function so tests can run them apart:
    the brief cites from it.
 2. **`render_html`** fills the Jinja template (autoescape on). The page has a
    CSP allowing no requests, and print CSS for one Letter page whose content
-   also fits A4. A medication's name and dose, a lab's flag and an issue's
-   history line wrap and are never cut off; the other cells are one line, cut
+   also fits A4. A medication's name and dose, a lab's flag, an allergy that
+   isn't confirmed (so its mark always shows) and an issue's history line wrap
+   and are never cut off; the other cells are one line, cut
    with an ellipsis.
 3. **`html_to_pdf`** prints it with headless Microsoft Edge, in a throwaway
    browser profile, and **`append_pages`** appends the cited original pages
@@ -554,13 +555,18 @@ def _medications(conn: sqlite3.Connection, profile: str, limits: dict[str, int],
 
 
 def _allergies(conn: sqlite3.Connection, profile: str, cites: _Cites, limits: dict[str, int]) -> dict:
+    """The stated allergies, then the ones only suspected, so the row limit never hides a stated one behind them. One that
+    a document states and another only suspects is stated."""
+    certainty = "a.certainty" if _has_column(conn, "allergies", "certainty") else "NULL"  # a cache from before it
     rows = _rows(
         conn,
-        """SELECT a.substance, a.reaction, a.severity, a.basis, a.doc_id, a.page, a.line, a.line_end, d.authored_by
+        f"""SELECT a.substance, {certainty} AS certainty, a.rxcui, a.reaction, a.severity, a.basis, a.doc_id, a.page, a.line, a.line_end, d.authored_by
            FROM allergies a LEFT JOIN documents d USING (doc_id) JOIN profiles p USING (profile_id)
-           WHERE p.token = ? ORDER BY a.substance COLLATE NOCASE, a.id""",
+           WHERE p.token = ? ORDER BY {certainty} IS NOT NULL, a.substance COLLATE NOCASE, a.id""",
         (profile,),
     )
+    stated = {k for r in rows if not r["certainty"] for k in _allergen(r)}
+    rows = [r for r in rows if not (r["certainty"] and _allergen(r) & stated)]
     out = _section(rows, limits["allergies"])
     negatives = []
     if _has_table(conn, "exclusions"):
@@ -577,6 +583,12 @@ def _allergies(conn: sqlite3.Connection, profile: str, cites: _Cites, limits: di
         row["cite"] = cites.label(row)
     out["negatives"] = neg
     return out
+
+
+def _allergen(row: dict) -> set[str]:
+    """What makes two allergy rows one allergen: its name's words, or its RxCUI."""
+    name = " ".join(re.findall(r"\w+", row["substance"].casefold()))
+    return {name, *([f"rxcui {row['rxcui']}"] if row["rxcui"] else [])}
 
 
 def _ref_key(e: dict) -> tuple:

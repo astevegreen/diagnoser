@@ -16,6 +16,9 @@
 - **Pregnancy scans:** the measurements of a document that holds a fetal or obstetric one aren't copied, printed by
   `doc` or counted: their date would date a pregnancy (`measurements.withheld`, `ROWS_LEFT_OUT`). The same goes for
   a questionnaire asked around a birth and a culture of a pregnancy's sample (`measurements.withheld_tables`).
+- **Ideas stay on the page:** what somebody suspects or suggested (`ideas`) is in neither command: `doc` says only how
+  many a document has. The text (`notes`) of a document an AI wrote is left out too, read or kept as a local note: its
+  guesses and facts aren't told apart there (`ROWS_LEFT_OUT`). A `symptoms` row is there, with who wrote its document (`documents.authored_by`).
 - **Readings typed on the page:** agents read them in `home_readings`, each `typed_by` the owner, with a device's own
   ID masked too (`home_readings.agent_device`). Their events still aren't copied, neither the kind nor the time
   (`home_readings.KINDS`, `ROWS_LEFT_OUT`): they would say a reading was removed. The events left are numbered afresh,
@@ -51,7 +54,7 @@ import re
 import sqlite3
 from pathlib import Path
 
-from diagnoser import genome_reports, home_readings, measurements, set_ranges
+from diagnoser import genome_reports, home_readings, ideas, measurements, set_ranges
 from diagnoser.errors import UserError
 from diagnoser.layout import DOC_ID
 from diagnoser.scrub import MASK, Scrubber
@@ -78,7 +81,12 @@ READABLE: dict[str, tuple[str, ...]] = {
         "ref_low_std", "ref_high_std", "ref_text", "flag", "duplicate_of",
     ),
     "conditions": ("id", "profile_id", "label", "icd10", "status", "onset", "doc_id", "page", "line", "line_end"),
-    "allergies": ("id", "profile_id", "substance", "rxcui", "reaction", "severity", "basis", "doc_id", "page", "line", "line_end"),
+    "allergies": ("id", "profile_id", "substance", "rxcui", "certainty", "reaction", "severity", "basis", "doc_id", "page", "line", "line_end"),
+    # Not `ideas`, by its absence here: a guess read beside facts would pass for one.
+    "symptoms": (
+        "id", "profile_id", "title", "body_site", "onset", "ended", "course", "triggers", "relief", "treatment_tried", "status", "detail",
+        "doc_id", "page", "line", "line_end",
+    ),
     "imaging_studies": ("id", "doc_id", "page", "line", "line_end", "modality", "region", "impression", "incidental"),
     # Not `withheld`: it only marks the rows left out (`ROWS_LEFT_OUT`).
     "measurements": (
@@ -173,7 +181,11 @@ CLEANED_BY = {("home_readings", "device"): home_readings.agent_device}
 # document would date the pregnancy; `rebuild` numbers them last, so the ids that are left have no gap.
 # A home reading typed on the page is read in `home_readings`; its events would say when it was saved, or that one was
 # removed. The owner's pages read the cache itself, so the copy, not `rebuild`, closes the gap those events leave (`COPIED_AS`).
+# The text of a document an AI wrote can hold its guesses: all of it when the document was kept as a local note, which
+# "Read results from this" leaves in place beside the rows read. A section's name is the owner's to edit, so the author
+# alone decides.
 ROWS_LEFT_OUT = {
+    "notes": f"doc_id IN (SELECT doc_id FROM documents WHERE authored_by = '{ideas.AI}')",
     "set_ranges": "pregnancy IS NOT NULL OR menopause IS NOT NULL", **dict.fromkeys(measurements.WITHHELD_TABLES, "withheld = 1"),
     "events": f"""COALESCE(kind, '') IN ({", ".join(f"'{k}'" for k in home_readings.KINDS)})""",
 }
@@ -208,7 +220,9 @@ def _concatenates(sql: str) -> bool:
 
 # The record tables `doc` prints, and the column naming the document in each.
 DOC_TABLES = ("lab_results", "conditions", "allergies", "imaging_studies", "measurements", "notes", "follow_ups", "record_med_mentions",
-              "immunizations", "procedures", "family_history", "questionnaires", "cultures", "susceptibilities")
+              "immunizations", "procedures", "family_history", "questionnaires", "cultures", "susceptibilities", "symptoms")
+# What `doc` counts and doesn't print: the document's ideas, and its text when an AI wrote it.
+NOT_SHOWN = {"ideas": "ideas_not_shown", "notes": "notes_not_shown"}
 # The order `doc` prints each table's rows in; `notes` has no id column, so it goes by page and section.
 _ORDER = {t: "id" for t in DOC_TABLES} | {"notes": "page, section"}
 
@@ -375,6 +389,8 @@ def document(db: Path, doc_id: str, scrub: Scrubber) -> dict:
         # Asked before the guard, which reads the marking column as NULL and refuses PRAGMA. A cache from before a table or
         # a column has neither, and is read without it.
         held = {t: {r[1] for r in conn.execute(f"PRAGMA table_info({t})")} for t in DOC_TABLES}
+        counted = {"ideas": "SELECT COUNT(*) FROM ideas WHERE doc_id = ?", "notes": f"SELECT COUNT(*) FROM notes WHERE doc_id = ? AND {ROWS_LEFT_OUT['notes']}"}
+        hidden = {t: n for t, sql in counted.items() if conn.execute(f"PRAGMA table_info({t})").fetchone() and (n := conn.execute(sql, (doc_id,)).fetchone()[0])}
         kept = {t for t in measurements.WITHHELD_TABLES if held[t] and conn.execute(
             f"SELECT 1 FROM {t} WHERE doc_id = ? AND withheld = 1 LIMIT 1", (doc_id,)).fetchone()}
         _guard(conn)
@@ -385,13 +401,13 @@ def document(db: Path, doc_id: str, scrub: Scrubber) -> dict:
             raise UserError(f"no document {doc_id} in the cache")
         out = {k: _value(row[k], scrub) for k in row.keys() if row[k] is not None}
         for table in DOC_TABLES:
-            if not held[table] or table in kept:
+            if not held[table] or table in kept or table in hidden:
                 continue
             tcols = [c for c in READABLE[table] if c not in ("doc_id", "profile_id") and c in held[table]]
             rows = conn.execute(f"SELECT {', '.join(tcols)} FROM {table} WHERE doc_id = ? ORDER BY {_ORDER[table]}", (doc_id,)).fetchall()
             if rows:
                 out[table] = [{k: _value(r[k], scrub) for k in r.keys() if r[k] is not None} for r in rows]
-        return out
+        return out | {NOT_SHOWN[t]: n for t, n in hidden.items()}
     finally:
         conn.close()
 
