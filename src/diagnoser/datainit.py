@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from itertools import count
 from pathlib import Path
 
 from diagnoser import winsys
@@ -72,13 +73,41 @@ def check_root(ctx: Context, root: Path) -> MachineConfig | None:
     return cfg
 
 
-def init_root(ctx: Context, root: Path, machine_id: str | None = None) -> tuple[LayoutReport, list[str]]:
-    """Create the layout under `root` (never overwriting) and write machine.toml if absent."""
+def _same(a: Path, b: Path) -> bool:
+    return is_within(a, b) and is_within(b, a)
+
+
+def check_records(ctx: Context, root: Path, records: Path, cfg: MachineConfig | None) -> None:
+    """Refuse a papers folder `init --records` can't add, writing nothing. The setup file shows these words as they are."""
+    if not records.is_absolute() or not records.is_dir():
+        raise UserError("the papers folder must be a folder that already exists, given as an absolute path")
+
+    def overlaps(other: Path) -> bool:
+        return is_within(records, other) or is_within(other, records)
+
+    if overlaps(root):
+        raise UserError("the papers folder and Diagnoser's own data folder can't contain each other; choose a folder that holds only your papers")
+    if overlaps(ctx.repo) or overlaps(ctx.app_data):
+        raise UserError("the papers folder can't contain Diagnoser itself or be inside it; choose a folder that holds only your papers")
+    for raw in cfg.raw_roots.values() if cfg else ():
+        if overlaps(raw) and not _same(records, raw):
+            raise UserError("the papers folder can't contain a papers folder that is already set, or be inside one")
+
+
+def init_root(
+    ctx: Context, root: Path, machine_id: str | None = None, records: Path | None = None
+) -> tuple[LayoutReport, list[str]]:
+    """Create the layout under `root` (never overwriting) and write machine.toml if absent.
+
+    `records` is a folder of papers to add as a raw root; one that is already there is left alone.
+    """
     if not root.is_absolute():
         raise UserError("give the data root as an absolute path")
     if machine_id is not None and not MACHINE_ID_RE.match(machine_id):
         raise UserError("--machine-id must be lowercase letters, digits and '-', such as 'desktop'")
     cfg = check_root(ctx, root)
+    if records is not None:
+        check_records(ctx, root, records, cfg)
 
     notes: list[str] = []
     root.mkdir(parents=True, exist_ok=True)
@@ -102,7 +131,7 @@ def init_root(ctx: Context, root: Path, machine_id: str | None = None) -> tuple[
         notes.append(
             f"Wrote .local/machine.toml: machine '{cfg.machine_id}', portable = {str(cfg.portable).lower()}"
             + (" (Windows reports a battery)" if portable else "")
-            + ". Add raw roots there by hand."
+            + ("." if records else ". Add raw roots there by hand.")
         )
     elif cfg.data_root is None:
         cfg.data_root = root
@@ -113,7 +142,13 @@ def init_root(ctx: Context, root: Path, machine_id: str | None = None) -> tuple[
     elif machine_id and machine_id != cfg.machine_id:
         notes.append("machine.toml already names this machine; edit it by hand to rename it.")
 
-    rep = check_layout(root)
+    if records is not None and not any(_same(records, raw) for raw in cfg.raw_roots.values()):
+        token = next(t for n in count(1) if (t := f"r{n}") not in cfg.raw_roots)
+        cfg.raw_roots[token] = records
+        ctx.save(cfg)
+        notes.append(f"Added the papers folder as raw root {token}.")
+
+    rep =check_layout(root)
     removed = cleanup_our_tmp(root, rep)
     if removed:
         notes.append(f"Removed {removed} interrupted write(s).")
