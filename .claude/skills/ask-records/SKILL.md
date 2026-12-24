@@ -31,15 +31,18 @@ every table and column, and its comments say what is left out; a column left out
   with `LIKE`. Then try the `notes`, where a document saved as a local note keeps everything, results included.
 - **Results:** `duplicate_of IS NULL` drops a second copy. Give the value and unit as printed (`value_raw`,
   `unit_raw`), with the printed range and flag.
-- **Status decides what happened:** only `given`, `done` and `present` rows did. `family_history` is a relative's.
-- **Medications:** `record_med_mentions` says what documents name. The owner's own list isn't readable by name here;
+- **Status decides what happened:** of `immunizations` only `given`, of `procedures` only `done`, and of
+  `family_history` only `present`, which is a relative's illness. A condition's `status` is free text ("ruled out",
+  "suspected"): quote it with the condition.
+- **Medications:** `record_med_mentions` says what documents name, and its `context` how (`stopped`, `allergy`): quote it. The owner's own list isn't readable by name here;
   point to the Medications page.
+- **"more not shown"** after the rows means the answer may be in the rest: narrow the SELECT and run it again.
 - **A typed home reading** (`home_readings`) has no document: cite it as "typed by you" with its date.
 
 ```sql
 SELECT l.collected_at, d.doc_date, l.analyte_raw, l.value_raw, l.unit_raw, l.ref_text, l.flag, l.doc_id, l.page, l.line
 FROM lab_results l JOIN documents d USING (doc_id) JOIN profiles p USING (profile_id)
-WHERE p.token = 'pa' AND l.duplicate_of IS NULL AND l.analyte_raw LIKE '%ferritin%' ORDER BY l.collected_at DESC
+WHERE p.token = 'pa' AND l.duplicate_of IS NULL AND l.analyte_raw LIKE '%ferritin%' ORDER BY coalesce(l.collected_at, d.doc_date) DESC
 ```
 
 Done when every table that could hold the answer has been searched under every name you know for it.
@@ -51,7 +54,7 @@ SELECT d.status, count(*) AS n FROM documents d JOIN profiles p USING (profile_i
 ```
 
 Only `verified` documents are searched. `staged` ones wait on Review, `inventoried` ones haven't been read, `missing`
-ones are no longer in a records folder. Documents with no profile yet are in none of these counts
+ones are no longer in a records folder, and `skipped` ones were set aside. Documents with no profile yet are in none of these counts
 (`WHERE profile_id IS NULL`).
 
 ## 4. Answer
@@ -60,6 +63,7 @@ ones are no longer in a records folder. Documents with no profile yet are in non
 - After each fact, its source: the document's type and date, `doc_id`, and page or lines.
 - Two documents that disagree are both given.
 - Nothing found reads "Not found in the N documents read so far", with the counts of those not read. Never "you
-  haven't had one": the records may just not hold it.
+  haven't had one": the records may just not hold it, and some values are always kept from agents,
+  so add that Search on the page looks through everything read in.
 
 Done when every fact has a source and the counts not searched are stated.

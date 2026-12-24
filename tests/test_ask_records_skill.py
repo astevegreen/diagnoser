@@ -2,8 +2,9 @@
 
 import re
 from pathlib import Path
+from typing import get_args
 
-from diagnoser import query
+from diagnoser import contract, query, rebuild
 from test_query import qfx  # noqa: F401  (a fixture)
 
 ROOT = Path(__file__).parents[1]
@@ -28,6 +29,13 @@ def test_the_columns_the_skill_names_are_readable():
     }.items():
         assert set(columns) <= set(query.READABLE[table]), table
     assert "name" not in query.READABLE["regimen_items"]  # the skill sends the owner to the Medications page for names
+
+
+def test_the_skill_explains_every_status():
+    listed = re.search(r"status TEXT NOT NULL CHECK \(status IN \(([^)]*)\)\)", rebuild.SCHEMA).group(1)
+    assert all(f"`{s}`" in SKILL for s in re.findall(r"'(\w+)'", listed))
+    for row, happened in ((contract.ImmunizationRow, "given"), (contract.ProcedureRow, "done"), (contract.FamilyHistoryRow, "present")):
+        assert happened in get_args(row.model_fields["status"].annotation) and f"`{happened}`" in SKILL
 
 
 def test_it_uses_only_cleared_commands():
