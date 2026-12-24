@@ -16,12 +16,15 @@ on:
   push:
     branches: ["main"]
     paths:
+      - "Setup-Diagnoser.cmd"
+      - "tests/setup_file_clicks.ps1"
       - "docs/setup-windows.md"
       - "pyproject.toml"
       - "uv.lock"
       - "src/diagnoser/cli.py"
       - "src/diagnoser/datainit.py"
       - "src/diagnoser/doctor.py"
+      - "src/diagnoser/shortcut.py"
       - "src/diagnoser/config.py"
       - "src/diagnoser/serve/**"
       - "src/diagnoser/guard/**"
@@ -29,12 +32,15 @@ on:
   pull_request:
     branches: ["main"]
     paths:
+      - "Setup-Diagnoser.cmd"
+      - "tests/setup_file_clicks.ps1"
       - "docs/setup-windows.md"
       - "pyproject.toml"
       - "uv.lock"
       - "src/diagnoser/cli.py"
       - "src/diagnoser/datainit.py"
       - "src/diagnoser/doctor.py"
+      - "src/diagnoser/shortcut.py"
       - "src/diagnoser/config.py"
       - "src/diagnoser/serve/**"
       - "src/diagnoser/guard/**"
@@ -212,3 +218,113 @@ jobs:
         run: |
           uv run diagnoser inventory
           if ($LASTEXITCODE -ne 0) { throw "inventory exited $LASTEXITCODE" }
+
+  # The easy way in the guide: the file a person double-clicks, with its real windows answered by a script. It downloads
+  # the commit under test from GitHub, as a person's run downloads `main`. The runner already has the Microsoft runtime,
+  # so the step that adds it (and Windows' own permission window) isn't covered here.
+  setup-file:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    env:
+      DIAGNOSER_SETUP_REF: ${{ github.event.pull_request.head.sha || github.sha }}
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Set up from a download folder, making a folder for the papers
+        run: |
+          $setup = New-Item -ItemType Directory -Force "$env:RUNNER_TEMP\My downloads"
+          Copy-Item Setup-Diagnoser.cmd $setup
+          ./tests/setup_file_clicks.ps1 -Setup "$setup\Setup-Diagnoser.cmd" -Pictures "$env:RUNNER_TEMP\pictures\first" -Answers 'sets up Diagnoser:OK', 'already have a folder:No', 'is ready:No'
+
+      - name: The icon opens the page
+        run: |
+          $app = "$env:LOCALAPPDATA\Programs\Diagnoser\app"
+          $icon = Join-Path ([Environment]::GetFolderPath('Desktop')) 'Diagnoser.lnk'
+          $menu = Join-Path ([Environment]::GetFolderPath('Programs')) 'Diagnoser.lnk'
+          if (-not (Test-Path $menu)) { throw 'no icon in the Start menu' }
+          $papers = Join-Path $env:USERPROFILE 'Medical papers'
+          if (-not (Test-Path $papers)) { throw 'no folder for the papers' }
+          if (@(Select-String -Path "$app\.local\machine.toml" -Pattern '^r1 = ').Count -ne 1) { throw 'the papers folder is not in the settings' }
+          Start-Process $icon
+          $lock = "$app\.local\serve.lock"
+          $deadline = (Get-Date).AddSeconds(90)
+          while (-not (Test-Path $lock)) {
+            if ((Get-Date) -gt $deadline) { throw 'the page did not start in 90 seconds' }
+            Start-Sleep -Milliseconds 500
+          }
+          $info = Get-Content $lock -Raw | ConvertFrom-Json
+          # Only the window the icon opens has a session; the page refuses anyone else, this script included.
+          $refused = Invoke-WebRequest "http://127.0.0.1:$($info.port)/" -NoProxy -SkipHttpErrorCheck
+          if ($refused.StatusCode -ne 403) { throw "without a session the page answered $($refused.StatusCode), not 403" }
+          $deadline = (Get-Date).AddSeconds(60)
+          while (-not ($title = Get-Process msedge -ErrorAction SilentlyContinue | ForEach-Object MainWindowTitle | Where-Object { $_ -like '*Diagnoser*' })) {
+            if ((Get-Date) -gt $deadline) { throw 'no Diagnoser window in 60 seconds' }
+            Start-Sleep -Milliseconds 500
+          }
+          Write-Host "the window's title: $title"
+          if ($title -match 'Sign-in needed|Link expired') { throw 'the window was refused' }
+
+      - name: An update while it is open changes nothing
+        run: |
+          $app = "$env:LOCALAPPDATA\Programs\Diagnoser\app"
+          $before = (Get-FileHash "$app\.local\machine.toml").Hash
+          ./tests/setup_file_clicks.ps1 -Setup "$PWD\Setup-Diagnoser.cmd" -Pictures "$env:RUNNER_TEMP\pictures\open" -ExitCode 1 -Answers 'Update it to the newest version:OK', 'Diagnoser is still open:OK'
+          if ((Get-FileHash "$app\.local\machine.toml").Hash -ne $before) { throw 'the settings changed' }
+          $info = Get-Content "$app\.local\serve.lock" -Raw | ConvertFrom-Json
+          Stop-Process -Id $info.pid  # it was still running, or this fails; the page's own Stop button needs its session
+          Wait-Process -Id $info.pid -Timeout 30 -ErrorAction SilentlyContinue
+          Get-Process msedge -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+
+      - name: The commands window works
+        run: |
+          $text = 'uv run diagnoser doctor' | cmd /c "`"$env:LOCALAPPDATA\Programs\Diagnoser\Diagnoser commands.cmd`"" | Out-String
+          Write-Host $text
+          if ($text -notmatch '\[ok *\]\s+Machine config') { throw 'doctor did not find the settings' }
+          $global:LASTEXITCODE = 0
+
+      # tests/test_setup_file.py covers the cut-off cases with stand-ins; this is the real thing.
+      - name: Run it again, to update, to fail and to cancel
+        run: |
+          $app = "$env:LOCALAPPDATA\Programs\Diagnoser\app"
+          $before = (Get-FileHash "$app\.local\machine.toml").Hash
+          function Assert-Same([string]$When) {
+            if ((Get-FileHash "$app\.local\machine.toml").Hash -ne $before) { throw "$When changed the settings" }
+            & "$app\.venv\Scripts\python.exe" -I -m diagnoser --version
+            if ($LASTEXITCODE -ne 0) { throw "$When left a copy that does not start" }
+          }
+          ./tests/setup_file_clicks.ps1 -Setup "$PWD\Setup-Diagnoser.cmd" -Pictures "$env:RUNNER_TEMP\pictures\update" -Answers 'Update it to the newest version:OK', 'is up to date:No'
+          Assert-Same 'the update'
+          $env:UV_PYTHON = '3.99'  # there is no such Python, so the packages can't be installed
+          ./tests/setup_file_clicks.ps1 -Setup "$PWD\Setup-Diagnoser.cmd" -Pictures "$env:RUNNER_TEMP\pictures\failed" -ExitCode 1 -Answers 'Update it to the newest version:OK', "couldn't all be downloaded:OK"
+          Remove-Item Env:UV_PYTHON
+          Assert-Same 'the failed update'
+          ./tests/setup_file_clicks.ps1 -Setup "$PWD\Setup-Diagnoser.cmd" -Answers 'Update it to the newest version:Cancel'
+          Assert-Same 'the cancelled update'
+
+      # Beside the pictures, since an upload takes files from one drive only.
+      - name: Put the log beside the pictures
+        if: always()
+        run: Copy-Item "$env:LOCALAPPDATA\Programs\Diagnoser\setup-log.txt" (New-Item -ItemType Directory -Force "$env:RUNNER_TEMP\pictures")
+
+      - name: Keep the pictures and the log
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: setup-file
+          path: ${{ runner.temp }}\pictures
+          retention-days: 7
+
+      # The guide's link gives people the copy attached to the release, which nothing updates by itself. Last, so that it
+      # never hides another result; only on main, since a changed setup file is published after its merge.
+      - name: The published setup file is the one in main
+        if: ${{ !cancelled() && github.ref == 'refs/heads/main' }}
+        run: |
+          $published = "$env:RUNNER_TEMP\published.cmd"
+          Invoke-WebRequest 'https://github.com/${{ github.repository }}/releases/download/windows-setup/Setup-Diagnoser.cmd' -OutFile $published
+          if ((Get-FileHash $published).Hash -ne (Get-FileHash Setup-Diagnoser.cmd).Hash) {
+            throw 'The release has an older setup file. From an up-to-date main: gh release upload windows-setup Setup-Diagnoser.cmd --clobber'
+          }

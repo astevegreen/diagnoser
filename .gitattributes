@@ -10,3 +10,5 @@ docs/follow-ups.md export-ignore
 # AGENTS.md, CLAUDE.md and `.agents/` stay in the kit.
 .claude export-ignore
 .claude/** export-ignore
+# Kept byte for byte: a downloaded .cmd needs its Windows line ends.
+*.cmd -text

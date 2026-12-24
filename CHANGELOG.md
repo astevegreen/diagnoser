@@ -4,6 +4,11 @@ All notable changes to Diagnoser are listed here, in the style of [Keep a Change
 
 ## [Unreleased]
 
+- **One setup file for Windows:** download [Setup-Diagnoser.cmd](https://github.com/astevegreen/diagnoser/releases/download/windows-setup/Setup-Diagnoser.cmd), double-click it, and it installs Diagnoser, asks where your medical papers are, and puts an icon on the desktop and in the Start menu. No typed commands and no settings files to edit.
+  - Run it again to update. Your papers, records and settings stay. If the new version can't be installed, the one you had is put back.
+  - Windows warns about an unknown publisher, because the file isn't signed.
+  - Setting it up by hand still works as before, and is the way if you want the data in Google Drive or log from a phone. If you set it up by hand, keep updating it that way: the setup file makes a separate copy.
+  - `uv run diagnoser init` takes `--records` with a folder of papers, so `machine.toml` needs no hand edit.
 - **For development: AI playtests.** AI testers play invented people, from someone who barely uses a computer to a physician who writes code. They use the real page through pictures, a mouse and a keyboard, from first setup to months later, on a sealed practice machine with invented papers. They can't see the code, the docs or your records. The report shows where they got stuck and whether they caught values that were read wrong on purpose. How to run a round, and what it can't tell you: `docs/playtests/README.md`. Nothing in the app changes.
 - **Less common tests have their own records:** EEGs, allergy skin tests (prick, intradermal and patch), bladder function tests (urodynamics, urine flow), gut motility and reflux tests (manometry, pH monitoring, gastric emptying, transit, hydrogen and methane breath tests) and balance tests (VNG, caloric, vHIT, VEMP, rotary chair, posturography).
   - Trends charts their numbers under **Test numbers**, and Search and Review handle them like the other tests. Values stay as printed: a grade such as "2+" or a word such as "negative" is kept and listed, never turned into a number or drawn. Nothing says what a value means.

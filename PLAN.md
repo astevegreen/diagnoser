@@ -131,6 +131,7 @@ v1 goals follow Decision 1's order, with Decision 2 placed before the brief (own
   - new features on request.
 - **Owner-only actions** (§4.5) are on the page or the Form, never in the CLI.
 - **No packaged app in v1.** For one household it would mean installers, updates, API-key handling and a second UI to maintain. The page and CLI can be wrapped as an app later without a rewrite.
+  - **Changed by the owner on 24 Dec 2026:** one setup file, `Setup-Diagnoser.cmd`, installs and updates it with a double-click. The page stays the only UI, and there is still no packaged app.
 
 ### 3. Stack (Windows 11)
 - **Python 3.12 + `uv`:** the same toolchain as the companion Genome repo.
