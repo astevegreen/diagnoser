@@ -283,7 +283,7 @@ jobs:
         run: |
           $text = 'uv run diagnoser doctor' | cmd /c "`"$env:LOCALAPPDATA\Programs\Diagnoser\Diagnoser commands.cmd`"" | Out-String
           Write-Host $text
-          if ($text -notmatch '\[ok\]\s+Machine config') { throw 'doctor did not find the settings' }
+          if ($text -notmatch '\[ok *\]\s+Machine config') { throw 'doctor did not find the settings' }
           $global:LASTEXITCODE = 0
 
       # tests/test_setup_file.py covers the cut-off cases with stand-ins; this is the real thing.
