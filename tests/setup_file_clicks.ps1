@@ -4,8 +4,8 @@
 #   setup_file_clicks.ps1 -Setup <the .cmd> -Answers 'sets up:OK', 'already have a folder:No', 'is ready:No' [-Pictures <folder>]
 #
 # Each answer is "<words the window must show>:<the button to press>". It fails when a window shows other words, when one
-# doesn't come, or when the setup's exit code isn't 0.
-param([Parameter(Mandatory)][string]$Setup, [Parameter(Mandatory)][string[]]$Answers, [string]$Pictures, [int]$Seconds = 600)
+# doesn't come, or when the setup's exit code isn't -ExitCode.
+param([Parameter(Mandatory)][string]$Setup, [Parameter(Mandatory)][string[]]$Answers, [string]$Pictures, [int]$Seconds = 600, [int]$ExitCode = 0)
 $ErrorActionPreference = 'Stop'
 if (-not $env:CI) { throw 'This installs Diagnoser for the current Windows user. It runs only on a CI machine.' }
 
@@ -43,12 +43,15 @@ foreach ($answer in $Answers) {
         $bitmap.Save((Join-Path $Pictures "$n-$($words -replace '\W', '-').png"))
     }
     if (-not $text.ToString().Contains($words)) { throw "expected a window that says '$words'" }
-    if ([Setup.Win]::GetDlgItem($window, $buttons[$button]) -eq [IntPtr]::Zero) { throw "that window has no $button button" }
-    $null = [Setup.Win]::PostMessage($window, 0x0111, [IntPtr]$buttons[$button], [IntPtr]::Zero)  # WM_COMMAND
+    $id = $buttons[$button]
+    # Windows numbers a lone OK button as Cancel, so that Escape presses it.
+    if ($button -eq 'OK' -and [Setup.Win]::GetDlgItem($window, 1) -eq [IntPtr]::Zero) { $id = 2 }
+    if ([Setup.Win]::GetDlgItem($window, $id) -eq [IntPtr]::Zero) { throw "that window has no $button button" }
+    $null = [Setup.Win]::PostMessage($window, 0x0111, [IntPtr]$id, [IntPtr]::Zero)  # WM_COMMAND
     while ([Setup.Win]::IsWindow($window)) {
         if ((Get-Date) -gt $deadline) { throw "the window '$words' didn't close" }
         Start-Sleep -Milliseconds 100
     }
 }
 if (-not $process.WaitForExit(60000)) { throw 'the setup was still running a minute after its last window' }
-if ($process.ExitCode -ne 0) { throw "the setup exited with $($process.ExitCode)" }
+if ($process.ExitCode -ne $ExitCode) { throw "the setup exited with $($process.ExitCode), not $ExitCode" }

@@ -17,6 +17,7 @@ exit /b %ERRORLEVEL%
 #   cache\   the downloaded packages, kept so an update is quick
 #   app\     Diagnoser itself, with this computer's settings in app\.local
 # Run again, it updates app\ and keeps app\.local. An update that fails puts the old app\ back.
+# The app itself keeps its database and the page's own files in %LOCALAPPDATA%\Diagnoser, however it was installed.
 #
 # For tests only, never asked of a person: DIAGNOSER_SETUP_RECORDS (the papers folder; no windows are shown),
 # DIAGNOSER_SETUP_REF (the branch or commit to install) and DIAGNOSER_SETUP_ICONS (a folder for the icons).
@@ -35,11 +36,12 @@ $Quiet = [bool]$env:DIAGNOSER_SETUP_RECORDS
 $Base = Join-Path $env:LOCALAPPDATA 'Programs\Diagnoser'
 $App = Join-Path $Base 'app'
 $Old = Join-Path $Base 'app-before-update'
-$Trash = Join-Path $Base 'to-delete'
-$New = Join-Path $Base 'download'
+$Works = 'setup-finished.txt'  # in app\ from the moment that copy can run; never carried over to the next one
+$New = Join-Path $Base ('download-' + [guid]::NewGuid().ToString('N'))
 $Uv = Join-Path $Base 'uv\uv.exe'
 $Python = Join-Path $App '.venv\Scripts\python.exe'
 $Data = Join-Path $env:USERPROFILE 'Diagnoser data'
+$OwnFiles = Join-Path $env:LOCALAPPDATA 'Diagnoser'
 $Log = Join-Path $Base 'setup-log.txt'
 
 Add-Type -AssemblyName System.Windows.Forms
@@ -72,6 +74,22 @@ function Get-Download([string]$Url, [string]$To) {
 
 function Remove-Folder([string]$Path) { if (Test-Path -LiteralPath $Path) { Remove-Item -LiteralPath $Path -Recurse -Force } }
 
+# Takes a copy of the app out of use whole, or not at all: a folder with a program open in it can't be renamed.
+function Move-Aside([string]$Path) {
+    try { [IO.Directory]::Move($Path, (Join-Path $Base ('to-delete-' + [guid]::NewGuid().ToString('N')))) }
+    catch { throw [PlainError]::new($StillOpen) }
+}
+
+$StillOpen = "Diagnoser is still open. Press Stop Diagnoser at the bottom of its page and close any Diagnoser commands window, " +
+    "then double-click the setup file again. If that doesn't help, restart the computer first."
+
+# Clears what earlier runs left. Something that can't be deleted yet is left for the next run.
+function Clear-Leftovers {
+    foreach ($folder in Get-ChildItem -LiteralPath $Base -Directory | Where-Object { $_.Name -match '^(to-delete|download)-' }) {
+        try { Remove-Folder $folder.FullName } catch { Write-Host '  Some old files will be cleared next time.' }
+    }
+}
+
 # Runs a program, prints its lines and returns them; $script:Code is its exit code.
 function Invoke-Program([string]$Exe, [string[]]$Arguments) {
     $ErrorActionPreference = 'Continue'  # 5.1 makes an error of every line a program writes to stderr
@@ -87,11 +105,13 @@ function Read-PapersFolder {
     while ($true) {
         $answer = Show-Box ("Do you already have a folder with your medical papers, such as PDFs, scans or photos?`n`n" +
             "Yes: choose that folder next. Diagnoser reads it and never changes it.`n`n" +
-            "No: Diagnoser makes an empty folder called `"Medical papers`" in your Documents, for you to fill.") 'YesNoCancel' 'Question'
+            "No: Diagnoser makes an empty folder called `"Medical papers`" on this computer and shows it to you at the end, for you to fill.") 'YesNoCancel' 'Question'
         if ($answer -eq 'Cancel') { throw [OperationCanceledException]::new() }
         if ($answer -eq 'No') {
-            $folder = Join-Path ([Environment]::GetFolderPath('MyDocuments')) 'Medical papers'
+            # Not in Documents or on the desktop: OneDrive often copies those to Microsoft without the person knowing.
+            $folder = Join-Path $env:USERPROFILE 'Medical papers'
             New-Item -ItemType Directory -Force -Path $folder | Out-Null
+            $script:ShowPapers = $true
             return $folder
         }
         $owner = New-Object System.Windows.Forms.Form -Property @{ TopMost = $true }
@@ -150,8 +170,7 @@ function Get-App {
 # Puts the new app\ in place of the old one, carrying this computer's settings over.
 function Switch-App([string]$From) {
     if (Test-Path -LiteralPath $App) {
-        try { [IO.Directory]::Move($App, $Old) }
-        catch { throw [PlainError]::new("Diagnoser is still open. Press Stop Diagnoser at the bottom of its page, then double-click the setup file again. Nothing was changed.") }
+        try { [IO.Directory]::Move($App, $Old) } catch { throw [PlainError]::new($StillOpen) }
     }
     [IO.Directory]::Move($From, $App)
     foreach ($kept in '.local', '.claude\settings.local.json', '.agents\hooks.json') {
@@ -163,9 +182,12 @@ function Switch-App([string]$From) {
     }
 }
 
+# Settles an update that stopped part-way. A new copy that can run is kept, since the person may have used it and changed
+# its settings; otherwise the old copy goes back.
 function Restore-App {
     if (-not (Test-Path -LiteralPath $Old)) { return }
-    Remove-Folder $App
+    if (Test-Path -LiteralPath (Join-Path $App $Works)) { Move-Aside $Old; return }
+    if (Test-Path -LiteralPath $App) { Move-Aside $App }
     [IO.Directory]::Move($Old, $App)
 }
 
@@ -174,15 +196,17 @@ function Install-Packages {
     if ($script:Code -ne 0) {
         throw [PlainError]::new("Diagnoser's parts couldn't all be downloaded. Check that this computer is online, then double-click the setup file again.")
     }
+    $null = Invoke-Diagnoser @('--version')
+    if ($script:Code -ne 0) { throw 'the new copy does not start' }
 }
 
-# Makes Diagnoser's own data folder and points it at the papers; asks again when the folder can't be used.
+# Makes Diagnoser's own data folder and points it at the papers; asks again when the papers folder can't be used.
 function Set-Folders([string]$Papers) {
     while ($true) {
         $lines = @(Invoke-Diagnoser @('init', $Data, '--records', $Papers))
         if ($script:Code -eq 0) { return $Papers }
         $reason = ($lines | Where-Object { $_ -like 'diagnoser init: *' } | Select-Object -First 1) -replace '^diagnoser init: ', ''
-        if ($Quiet -or -not $reason -or $reason -like 'internal error*') { throw "init failed: $reason" }
+        if ($Quiet -or $reason -notlike 'the papers folder *') { throw "init failed: $reason" }
         $null = Show-Box "That folder can't be used: $reason." 'OK' 'Warning'
         $Papers = Read-PapersFolder
     }
@@ -214,7 +238,6 @@ function Add-Icons {
 }
 
 function Install-Diagnoser {
-    # An update that was cut off half-way left the old copy here: put it back first.
     Restore-App
     $update = Test-Path -LiteralPath (Join-Path $App '.local\machine.toml')
 
@@ -226,7 +249,7 @@ function Install-Diagnoser {
             "Nothing from your papers is read or sent while it runs.`n`n" +
             "For personal use, not medical advice."
         if ((Show-Box $welcome 'OKCancel') -ne 'OK') { return }
-        if (Test-Path -LiteralPath (Join-Path $env:LOCALAPPDATA 'Diagnoser')) {
+        if (Test-Path -LiteralPath $OwnFiles) {
             $other = "Diagnoser seems to have been set up on this computer before, in another way.`n`n" +
                 "If that copy is still in use, press Cancel: two copies would get in each other's way.`n`n" +
                 "If it was removed, press OK to go on."
@@ -238,7 +261,7 @@ function Install-Diagnoser {
         throw [PlainError]::new("This computer needs about 3 GB of free space for Diagnoser. Free some up, then double-click the setup file again.")
     }
 
-    foreach ($folder in $New, $Trash) { Remove-Folder $folder }
+    Clear-Leftovers
     New-Item -ItemType Directory -Force -Path $New | Out-Null
     $env:UV_PYTHON_INSTALL_DIR = Join-Path $Base 'python'
     $env:UV_CACHE_DIR = Join-Path $Base 'cache'
@@ -255,24 +278,29 @@ function Install-Diagnoser {
         Switch-App $from
         Write-Step 'Step 2 of 3: downloading the parts it needs. This is the long one; leave this window open.'
         Install-Packages
-        Write-Step 'Step 3 of 3: finishing'
-        if (-not $update) { $papers = Set-Folders $papers }
-        # The rules that keep AI coding tools out of the records, for anyone who opens this folder with one.
-        $null = Invoke-Diagnoser @('guard', '--apply')
-        if ($script:Code -ne 0) { throw 'guard failed' }
-        $icon = Add-Icons
+        # From here on the new copy is the one to keep, whatever goes wrong below.
+        Set-Content -LiteralPath (Join-Path $App $Works) -Value 'This copy of Diagnoser can run.' -Encoding ascii
     } catch {
-        Restore-App
-        throw
+        $problem = $_
+        try { Restore-App } catch { Write-Host '  The version from before goes back the next time the setup file runs.' }
+        throw $problem
     }
-    # Renamed before it is deleted: a copy still called app-before-update means an update that didn't finish.
-    if (Test-Path -LiteralPath $Old) { [IO.Directory]::Move($Old, $Trash) }
-    foreach ($folder in $New, $Trash) { try { Remove-Folder $folder } catch { Write-Host '  Some old files will be cleared next time.' } }
+    try { Restore-App } catch { Write-Host '  The version from before will be cleared next time.' }
+
+    Write-Step 'Step 3 of 3: finishing'
+    if (-not $update) { $papers = Set-Folders $papers }
+    # The rules that keep AI coding tools out of the records, for anyone who opens this folder with one.
+    $null = Invoke-Diagnoser @('guard', '--apply')
+    if ($script:Code -ne 0) { throw 'guard failed' }
+    $icon = Add-Icons
+    Clear-Leftovers
 
     $done = if ($update) { "Diagnoser is up to date.`n`n" } else {
-        "Diagnoser is ready, with an icon on your desktop.`n`nYour papers: $papers`nWhat Diagnoser writes: $Data`n`n"
+        "Diagnoser is ready, with an icon on your desktop.`n`nYour papers: $papers`n" +
+        "What Diagnoser writes: $Data, with its database in $OwnFiles`n`n"
     }
     if ((Show-Box ($done + 'Open it now?') 'YesNo') -eq 'Yes') { Start-Process -FilePath $icon }
+    if ($script:ShowPapers) { Start-Process -FilePath explorer.exe -ArgumentList "`"$papers`"" }
 }
 
 $exit = 0
@@ -290,7 +318,7 @@ try {
     $exit = 1
     Write-Host ($_ | Out-String)
     $text = if ($_.Exception -is [PlainError]) { $_.Exception.Message }
-            else { "Something went wrong and Diagnoser wasn't set up. Your papers weren't touched.`n`nThe details are in this file:`n$Log" }
+            else { "Something went wrong, so the setup didn't finish. Your papers weren't touched. Double-click the setup file to try again.`n`nThe details are in this file:`n$Log" }
     $null = Show-Box $text 'OK' 'Error'
 } finally {
     try { $null = Stop-Transcript } catch { }

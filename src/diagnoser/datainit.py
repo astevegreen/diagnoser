@@ -148,7 +148,7 @@ def init_root(
         ctx.save(cfg)
         notes.append(f"Added the papers folder as raw root {token}.")
 
-    rep =check_layout(root)
+    rep = check_layout(root)
     removed = cleanup_our_tmp(root, rep)
     if removed:
         notes.append(f"Removed {removed} interrupted write(s).")
