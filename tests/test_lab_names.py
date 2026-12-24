@@ -131,6 +131,15 @@ def test_a_name_other_fluids_share_gets_its_blood_code_only_from_a_recorded_bloo
         assert got(other) != code and got(specimen, other) != code, other
 
 
+@pytest.mark.parametrize("name, unit, code", [("Cholesterol", "mg/dL", "2093-3"), ("Triglycerides", "mg/dL", "2571-8"), ("Hemoglobin", "g/dL", "718-7"),
+                                              ("Ammonia", "umol/L", "16362-6"), ("Lithium", "mmol/L", "14334-7")])
+def test_a_name_other_fluids_rarely_print_is_taken_as_blood_and_its_note_says_so(name, unit, code):
+    hint = lab_names.suggest(name, [None], [unit], any_specimen=True)
+    assert hint["loinc"] == code and "another fluid" in hint["note"]
+    for other in ("Urine", "Pleural fluid", "Stool"):  # one such row in the group, and there is no suggestion
+        assert lab_names.suggest(name, [None, other], [unit], any_specimen=True) is None
+
+
 def test_no_blood_code_reaches_another_fluid_whatever_the_name():
     blood = {"serum or plasma", "blood"}
     for code, lab in lab_names.CODES.items():

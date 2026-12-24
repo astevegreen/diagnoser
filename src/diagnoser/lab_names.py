@@ -6,10 +6,11 @@ ignore; an agent's proposal for the same name wins, and nothing here writes the 
 **The specimen decides.** "Protein", "Creatinine" and "pH" are printed for blood and urine alike, and cortisol for saliva
 too, so those names (`with_specimen`) are suggested only for rows whose recorded specimen is the code's. The other names
 (`alone`) also work for rows that record none. A row that records another specimen never gets the code.
-**A name that urine or another fluid prints too gets nothing without a recorded specimen**, whatever its unit: "Glucose",
+**A name that urine or another fluid often prints too gets nothing without a recorded specimen**, whatever its unit: "Glucose",
 "Creatinine", "Sodium", "Calcium", "Albumin", "WBC", "RBC", "Neutrophils %". The unit can't settle it. Some are the same for both
 (glucose in mg/dL, sodium in mmol/L), and a code saved for a bare name also covers every later row of that name with a specimen
 of its own, so a urine "WBC" per uL would join the blood chart. A name that says blood ("Glucose, Serum", "BUN") is enough.
+So is one that another fluid prints only rarely ("Cholesterol", "Triglycerides", "Hemoglobin", "Ammonia", "Lithium"); its note says it is for blood.
 **Whole blood:** "Blood" on most chemistry is how it was drawn. Where a bedside device measures whole blood (glucose, sodium,
 creatinine and their like) and for drug levels, LOINC's separate codes matter, so those get a suggestion for serum or plasma only.
 **A name that fits several codes** gets the usual one only when its note can say what it assumes (LDL as calculated, vitamin D as
@@ -141,7 +142,7 @@ CODES: dict[str, Lab] = {
     "789-8": Lab("Erythrocytes [#/volume] in Blood by Automated count", _BLOOD_COUNT, ("rbc blood", "blood rbc"),
                  ("rbc", "rbcs", "rbc count", "rbc auto", "red blood cell count", "red blood cells", "red blood cell", "red blood cell count rbc",
                   "red blood cells rbc", "erythrocytes", "erythrocyte count"), _AUTOMATED),
-    "718-7": Lab("Hemoglobin [Mass/volume] in Blood", _BLOOD_COUNT, ("hemoglobin", "haemoglobin", "hgb", "hb", "hemoglobin hgb", "hemoglobin blood")),
+    "718-7": Lab("Hemoglobin [Mass/volume] in Blood", _BLOOD_COUNT, ("hemoglobin", "haemoglobin", "hgb", "hb", "hemoglobin hgb", "hemoglobin blood"), note=_FLUIDS),
     "4544-3": Lab("Hematocrit [Volume Fraction] of Blood by Automated count", _BLOOD_COUNT,
                   ("hematocrit", "haematocrit", "hct", "hematocrit hct", "hematocrit auto", "hematocrit blood"), note=_AUTOMATED),
     "787-2": Lab("MCV [Entitic mean volume] in Red Blood Cells by Automated count", _BLOOD_COUNT,
@@ -217,9 +218,9 @@ CODES: dict[str, Lab] = {
     "1742-6": Lab("Alanine aminotransferase [Enzymatic activity/volume] in Serum or Plasma", _BLOOD,
                   ("alt", "alt sgpt", "sgpt", "sgpt alt", "alanine aminotransferase", "alanine aminotransferase alt", "alanine transaminase", "alt alanine aminotransferase")),
     "16362-6": Lab("Ammonia [Moles/volume] in Plasma", _SER_PLAS, ("ammonia", "ammonia plasma", "plasma ammonia", "ammonia level", "ammonia nh3"),
-                   note="This code is for plasma. A serum result has its own code (1841-6), and so has one in ug/dL (22763-7)."),
+                   note="This code is for plasma. A serum result has its own code (1841-6), and so has one in ug/dL (22763-7). " + _FLUIDS),
     # Lipids.
-    "2093-3": Lab("Cholesterol [Mass/volume] in Serum or Plasma", _BLOOD, ("cholesterol", "cholesterol total", "total cholesterol", "cholesterol serum")),
+    "2093-3": Lab("Cholesterol [Mass/volume] in Serum or Plasma", _BLOOD, ("cholesterol", "cholesterol total", "total cholesterol", "cholesterol serum"), note=_FLUIDS),
     "2085-9": Lab("Cholesterol in HDL [Mass/volume] in Serum or Plasma", _BLOOD, ("hdl", "hdl cholesterol", "cholesterol hdl", "hdl c", "hdl chol", "hdl cholesterol hdl c")),
     "13457-7": Lab("Cholesterol in LDL [Mass/volume] in Serum or Plasma by calculation", _BLOOD,
                    ("ldl calculated", "ldl calc", "ldl cholesterol calculated", "ldl cholesterol calc", "ldl chol calc", "calculated ldl", "calculated ldl cholesterol",
@@ -231,7 +232,7 @@ CODES: dict[str, Lab] = {
     "13458-5": Lab("Cholesterol in VLDL [Mass/volume] in Serum or Plasma by calculation", _BLOOD,
                    ("vldl", "vldl cholesterol", "cholesterol vldl", "vldl calculated", "vldl cholesterol calculated", "vldl cholesterol calc", "vldl cholesterol cal", "vldl calc", "vldl c"),
                    note="This code is for a calculated VLDL. A name that doesn't say how it was measured is assumed to be one."),
-    "2571-8": Lab("Triglyceride [Mass/volume] in Serum or Plasma", _BLOOD, ("triglycerides", "triglyceride", "triglycerides serum", "trig", "trigs")),
+    "2571-8": Lab("Triglyceride [Mass/volume] in Serum or Plasma", _BLOOD, ("triglycerides", "triglyceride", "triglycerides serum", "trig", "trigs"), note=_FLUIDS),
     # Thyroid. "3rd generation" gets none: LOINC has codes by detection limit.
     "3016-3": Lab("Thyrotropin [Units/volume] in Serum or Plasma", _BLOOD,
                   ("tsh", "thyroid stimulating hormone", "thyroid stimulating hormone tsh", "tsh thyroid stimulating hormone", "thyrotropin", "tsh serum",
@@ -327,7 +328,7 @@ CODES: dict[str, Lab] = {
     "4091-5": Lab("Vancomycin [Mass/volume] in Serum or Plasma --random", _SER_PLAS,
                   ("vancomycin random", "vancomycin random level", "vancomycin level random", "random vancomycin"), note=_TIMED),
     "14334-7": Lab("Lithium [Moles/volume] in Serum or Plasma", _SER_PLAS, ("lithium", "lithium level", "lithium serum", "lithium lvl"),
-                   note=_LEVEL.format(" (74806-1)")),
+                   note=_LEVEL.format(" (74806-1)") + _FLUIDS),
     "10535-3": Lab("Digoxin [Mass/volume] in Serum or Plasma", _SER_PLAS, ("digoxin", "digoxin level", "digoxin serum", "digoxin lvl"),
                    note="The free (unbound) level is another test."),
     "4086-5": Lab("Valproate [Mass/volume] in Serum or Plasma", _SER_PLAS,
