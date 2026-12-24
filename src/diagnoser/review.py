@@ -183,9 +183,9 @@ STATUS_LABELS: dict[str, tuple[tuple[str, str], ...]] = {
 }
 # A row the owner adds by hand, for something the reading missed or a report verified before its table existed: form keys
 # `<prefix>-<n>-<field>`, with `at` for its page or line. Verify puts them after the rows that were read.
-ADDED = {"measurements": "measadd", "immunizations": "immadd", "procedures": "procadd", "family_history": "famadd",
+ADDED = {"lab_results": "labadd", "measurements": "measadd", "immunizations": "immadd", "procedures": "procadd", "family_history": "famadd",
          "questionnaires": "questadd", "cultures": "cultadd", "susceptibilities": "suscadd"}
-_ADDED_NAMES = {"measurements": "measurement", "immunizations": "vaccination", "procedures": "procedure", "family_history": "family history row",
+_ADDED_NAMES = {"lab_results": "lab result", "measurements": "measurement", "immunizations": "vaccination", "procedures": "procedure", "family_history": "family history row",
                 "questionnaires": "questionnaire score", "cultures": "culture", "susceptibilities": "antibiotic result"}
 _SCORED = ("questionnaires", "cultures", "susceptibilities")
 _LISTED = (*HAPPENED, "family_history", *_SCORED)  # the tables whose add forms are drawn alike (`_event_adds`)
@@ -738,6 +738,7 @@ def screen(root: Path, profile: str, doc_id: str, typed: dict[str, str] | None =
         "context_labels": CONTEXT_LABELS, "context_codes": _CONTEXT_CODES, "kind_labels": KIND_LABELS,
         "status_labels": STATUS_LABELS, "setting_labels": SETTING_LABELS, "choices": CHOICES, "said_labels": SAID_LABELS,
         "rules_out": ideas.RULES_OUT,
+        "lab_adds": _add_rows(draft, "lab_results") if _can_add(rec) else None,
         "adds": _add_rows(draft) if _can_add(rec) else None, "event_adds": _event_adds(draft) if _can_add(rec) else [],
         "source_kind": rec.get("source_kind"), "quality": rec.get("quality"),
         "has_author": rec.get("source_kind") in AUTHORED_KINDS,
@@ -750,7 +751,9 @@ def screen(root: Path, profile: str, doc_id: str, typed: dict[str, str] | None =
         "converted": {"what": "Word file" if source_format == "docx" else "web page",
                       "left_out": doclines.left_out_words(source.left_out)} if converted else None,
         "redacted_count": redacted_count,
-        "uncited_lines": staging.get("uncited_lines") or [], "encoding": staging.get("encoding"),
+        "uncited_lines": staging.get("uncited_lines") or [],
+        "unread_rows": staging.get("unread_rows") or [],
+        "encoding": staging.get("encoding"),
         "labs": labs,
         "first_check": next((lab["i"] for lab in labs if lab["checks"]), None),
         "flagged": sum(1 for lab in labs if lab["checks"]) + sum(1 for g in others for r in g["rows"] if r["checks"]),
@@ -822,12 +825,13 @@ def fallback_screen(profile: str, doc_id: str, form: dict[str, str]) -> dict:
         "context_labels": CONTEXT_LABELS, "context_codes": _CONTEXT_CODES, "kind_labels": KIND_LABELS,
         "status_labels": STATUS_LABELS, "setting_labels": SETTING_LABELS, "choices": CHOICES, "said_labels": SAID_LABELS,
         "rules_out": ideas.RULES_OUT,
+        "lab_adds": _add_rows(form, "lab_results"),
         "adds": _add_rows(form), "event_adds": _event_adds(form),
         "source_kind": "digital", "quality": None, "has_author": True, "was_sent": False,
         "pages": 1, "lines": 0, "tabular_full": False, "mapping": None,
         "page_images": False, "text_lines": None, "rendered_markdown": None, "source_issue": None,
         "redacted_count": 0,
-        "uncited_lines": [], "encoding": None,
+        "uncited_lines": [], "unread_rows": [], "encoding": None,
         "labs": labs, "first_check": None, "flagged": 0, "focus": None,
         "others": others, "field_labels": FIELD_LABELS, "long_fields": LONG_FIELDS,
         "has_draft": False, "reopened": None, "position": 0, "total": 0, "next": None,
@@ -891,7 +895,7 @@ def _added_rows(form: dict[str, str], table: str = "measurements") -> dict[int, 
     out: dict[int, dict[str, str]] = {}
     for key, value in form.items():
         m = re.fullmatch(rf"{ADDED[table]}-([0-9]{{1,3}})-([a-z_]+)", key)
-        if m and int(m.group(1)) < ADD_MAX and m.group(2).removesuffix("_partial").removesuffix("_was") in ("at", *OTHER_TABLES[table][2]):
+        if m and int(m.group(1)) < ADD_MAX and m.group(2).removesuffix("_partial").removesuffix("_was") in ("at", *_tables()[table][1]):
             out.setdefault(int(m.group(1)), {})[m.group(2)] = " ".join(value.split())
     for row in out.values():
         if day and f"{day}_partial" in row:
@@ -924,8 +928,13 @@ def _added(record: dict, form: dict[str, str], table: str = "measurements") -> l
         where, at = f"added {_ADDED_NAMES[table]} {n + 1}", row.pop("at", "")
         if not at.isascii() or not at.isdigit() or int(at) < 1 or (isinstance(last, int) and int(at) > last):
             raise UserError(f"{where}: type the {'line' if line else 'page'} it is on, a number from 1{f' to {last}' if last else ''}")
-        prefix = OTHER_TABLES[table][0]
-        item = _item_from_form(table, {"line" if line else "page": int(at)}, {f"{prefix}-0-{f}": v for f, v in row.items()}, 0, where=where)
+        prefix = _tables()[table][0]
+        if table == "lab_results":
+            item = _lab_from_form({"line" if line else "page": int(at)}, {f"{prefix}-0-{f}": v for f, v in row.items()}, 0, where=where)
+            if not item.get("value_raw"):
+                raise UserError(f"{where} has no value; type it as the page prints it, or clear the row")
+        else:
+            item = _item_from_form(table, {"line" if line else "page": int(at)}, {f"{prefix}-0-{f}": v for f, v in row.items()}, 0, where=where)
         if table == "measurements" and not item.get("value_raw"):
             raise UserError(f"{where} has no value; type it as the page prints it, or clear the row")
         if table == "measurements" and not item.get("measured_at") and item.get("setting") != "home" and record.get("doc_date"):
@@ -981,13 +990,14 @@ def _text(v) -> str:
     return "" if v is None else str(v).strip()
 
 
-def _lab_from_form(lab: dict, form: dict[str, str], i: int) -> dict | None:
+def _lab_from_form(lab: dict, form: dict[str, str], i: int, where: str | None = None) -> dict | None:
     """One lab row from the form. The derived columns are kept when the text they came from is unchanged.
 
     A FHIR row carries structured bounds and a typed number, often with no range text, so recomputing
     them from the text alone would lose them on a reopen. They are recomputed only when the owner
     changed `value_raw` or `ref_text` (or the row never had them).
     """
+    where = where or f"lab row {i + 1}"
     if form.get(f"lab-{i}-drop") == "on":
         return None
     out = {k: v for k, v in lab.items() if k not in (*_VALUE_COLS, *_RANGE_COLS)}
@@ -1012,13 +1022,13 @@ def _lab_from_form(lab: dict, form: dict[str, str], i: int) -> dict | None:
         low, high = parse_range(out.get("ref_text"))
         out |= {"ref_low": low, "ref_high": high}
     if not out.get("analyte_raw"):
-        raise UserError(f"lab row {i + 1} has no test name; type one or tick Drop")
+        raise UserError(f"{where} has no test name; type one or tick Drop")
     if out.get("collected_at") and not _WHEN.fullmatch(out["collected_at"]):
-        raise UserError(f"lab row {i + 1}: the collection date isn't YYYY-MM-DD, or YYYY-MM-DDTHH:MM with a time")
+        raise UserError(f"{where}: the collection date isn't YYYY-MM-DD, or YYYY-MM-DDTHH:MM with a time")
     if out.get("collected_at") and not _real_date(out["collected_at"]):
-        raise UserError(f"lab row {i + 1}: the collection date isn't a real date")
+        raise UserError(f"{where}: the collection date isn't a real date")
     if any(isinstance(v, float) and not math.isfinite(v) for v in out.values()):  # JSON has no Infinity
-        raise UserError(f"lab row {i + 1}: a number is too large; type it as the page prints it")
+        raise UserError(f"{where}: a number is too large; type it as the page prints it")
     return {k: v for k, v in out.items() if v not in (None, "")}
 
 
@@ -1219,6 +1229,7 @@ def verified_record(staging: dict, form: dict[str, str], machine: str, now: str,
     halves = [measurements.split_pressure(m) for m in rec["measurements"]]
     rec["measurements"] = [h[0] for h in halves] + [m for h in halves for m in h[1:]]
     rec["measurements"] += [m for row in _added(rec, form) for m in measurements.split_pressure(row)]
+    rec["lab_results"] += _added(rec, form, "lab_results")
     for table in _LISTED:
         rec[table] += _added(rec, form, table)
     if rec.get("authored_by"):

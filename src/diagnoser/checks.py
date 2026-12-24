@@ -990,3 +990,101 @@ def check_family_line(r: dict, run: str) -> list[str]:
 def check_event_lines(table: str, r: dict, run: str) -> list[str]:
     """`check_events` for one row of a text document, whose cited lines are `run`. Its words are checked as other text is."""
     return _event_doubts(table, r, [run], re.sub(r"[|*_`#~]+", " ", run).split())
+
+
+# ---- missing results on PDFs and scans --------------------------------------------------
+#
+# Lines that begin with one of these labels are headers, metadata, or legend bands rather than an unread result row.
+_SKIP_ROW_START = re.compile(
+    r"^(?:page|dob|date|collected|reported|printed|phone|fax|ref|reference|range|note|comment|"
+    r"normal|desirable|borderline|optimal|high|low|male|female|adult|pediatric|trimester|stage|grade|key|legend)\b",
+    re.IGNORECASE,
+)
+
+
+def _has_comparator(token: str) -> bool:
+    return bool(re.match(r"^[<>≤≥]", token))
+
+
+def _unread_on_row(r: _Row) -> bool:
+    """Whether an uncovered printed row looks like a results-table row with a printed number and range."""
+    if not r.raw:
+        return False
+    first_alpha = next((w.strip(_PUNCT) for w in r.raw if any(c.isalpha() for c in w)), "")
+    if not first_alpha or _SKIP_ROW_START.match(first_alpha):
+        return False
+    non_date_results = [t for t in r.results if not _DATE.fullmatch(t)]
+    comp_tokens = [t for t in non_date_results if _has_comparator(t)]
+    # A printed reference range is either a parsed range/parenthesised bound (`r.bounds`)
+    # or a comparator token (like `<100`) beside at least one other numeric token on the row.
+    if r.bounds:
+        candidates = non_date_results
+    elif len(non_date_results) >= 2 and comp_tokens:
+        candidates = [t for t in non_date_results if t not in comp_tokens]
+    else:
+        return False
+    if not candidates:
+        return False
+    # Exclude tokens printed immediately before a colon (`Stage 2: 60-89` or `1: 0.4-4.0`).
+    colon_after = {
+        _norm(raw)
+        for raw in r.raw
+        if raw.endswith(":")
+    }
+    return any(t not in colon_after for t in candidates)
+
+
+def unread_result_rows(
+    lab_rows: list[dict],
+    measured_rows: list[dict],
+    words_by_page: dict[int, list[Word]],
+    other_rows: dict[str, list[dict]] | None = None,
+) -> list[dict]:
+    """Pages where a printed results-table row holds a number and reference range that no extracted row covers.
+
+    Returns `[{"page": p, "count": n}, ...]` sorted by page, counts only — never row text or values.
+    """
+    other_rows = other_rows or {}
+    out: list[dict] = []
+    for page in sorted(words_by_page):
+        ws = words_by_page[page]
+        if not ws:
+            continue
+        printed = rows(ws)
+        parsed = [_split(r) for r in printed]
+        word_texts = [[w.text for w in r] for r in printed]
+        covered: set[int] = set()
+        for lab in lab_rows:
+            if lab.get("page") == page:
+                at = _find_name(lab["analyte"], parsed)
+                if at is not None:
+                    covered.add(at[0])
+        for m in measured_rows:
+            if m.get("page") != page:
+                continue
+            name = _printed_name(m)
+            named = {n for n, r in enumerate(word_texts) if _spans(r, name) or _spans(r, m.get("name"))}
+            sited = {n for n, r in enumerate(word_texts) if _spans(r, m.get("site"))}
+            covered |= named | sited
+            for n, r in enumerate(word_texts):
+                if n - 1 in named and _value_spots(r, m["value"], name):
+                    covered.add(n)
+        for table, items in other_rows.items():
+            for row in items:
+                if row.get("page") != page:
+                    continue
+                if table == "questionnaires":
+                    label, val = row.get("instrument") or "", str(row.get("score") or "")
+                elif table == "susceptibilities":
+                    label, val = row.get("antibiotic") or row.get("organism") or "", str(row.get("value") or row.get("result") or "")
+                else:
+                    label, val = row.get("organism") or row.get("test") or "", ""
+                if not label:
+                    continue
+                for n, r in enumerate(word_texts):
+                    if _spans(r, label) and (not val or _spans(r, val) or _value_spots(r, val, label)):
+                        covered.add(n)
+        count = sum(1 for n, r in enumerate(parsed) if n not in covered and _unread_on_row(r))
+        if count:
+            out.append({"page": page, "count": count})
+    return out
