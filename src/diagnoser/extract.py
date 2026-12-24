@@ -80,9 +80,9 @@ from functools import partial
 from pathlib import Path
 
 from diagnoser.config import EXTRACT_PAGE_CEILING
-from diagnoser.checks import (EVENTS, Check, check_events, check_family, check_flags, check_homes, check_lab_rows, check_measurement_flags, check_measurements, check_own_conditions,
+from diagnoser.checks import (EVENTS, Check, check_events, check_family, check_flags, check_homes, check_lab_rows, check_measurement_flags, check_measurements, check_own_conditions, check_doubts,
                               check_skin_allergies, comparator, is_number, measured_fields, parse_range, printed_lines, signed_number, to_number)
-from diagnoser import cultures, doclines, family, questionnaires, sending, textdoc
+from diagnoser import cultures, doclines, family, ideas, questionnaires, sending, textdoc
 from diagnoser.contract import PROMPT_VERSION, TEXT_PROMPT_VERSION, Extraction, TextExtraction
 from diagnoser.dates import date_precision, detect_doc_date, read_event_date, read_printed_date
 from diagnoser.errors import UserError
@@ -143,6 +143,8 @@ class ExtractReport:
     questionnaire_rows: int = 0  # printed scores
     culture_rows: int = 0  # organisms grown, or what a culture says when it names none
     susceptibility_rows: int = 0  # antibiotics tested, per organism
+    symptom_rows: int = 0
+    idea_rows: int = 0  # causes, tests and treatments somebody only thought of
     poor_pages: int = 0
     uncited_lines: int = 0  # lines of text documents holding a number that no row cites
     checks: dict[str, int] = field(default_factory=dict)
@@ -161,7 +163,9 @@ class ExtractReport:
                 + (f", {self.family_rows} family history row(s)" if self.family_rows else "")
                 + (f", {self.questionnaire_rows} questionnaire score(s)" if self.questionnaire_rows else "")
                 + (f", {self.culture_rows} culture row(s)" if self.culture_rows else "")
-                + (f", {self.susceptibility_rows} antibiotic result(s)" if self.susceptibility_rows else ""))
+                + (f", {self.susceptibility_rows} antibiotic result(s)" if self.susceptibility_rows else "")
+                + (f", {self.symptom_rows} symptom(s)" if self.symptom_rows else "")
+                + (f", {self.idea_rows} idea(s) kept apart" if self.idea_rows else ""))
 
     def skip(self, doc_id: str, reason: str) -> None:
         self.skipped[reason] = self.skipped.get(reason, 0) + 1
@@ -411,6 +415,8 @@ def to_record(ex: Extraction | TextExtraction, scrub: Scrubber, reads: list[dict
                    | {k: scrub(getattr(r, k)) for k in ("test", "specimen", "organism", "isolate", "result", "growth")}) for n, r in enumerate(ex.cultures)]
     tested = [clean({**_at(r), "collected_at": day(r.collected_at, "susceptibilities", n, "collected_at"), "unit_raw": scrub(r.unit)} | cultures.value_fields(r.value, scrub)
                     | {k: scrub(getattr(r, k)) for k in ("organism", "isolate", "specimen", "antibiotic", "result", "method")}) for n, r in enumerate(ex.susceptibilities)]
+    thought = [clean({**_at(r), "kind": r.kind, "label": scrub(r.label), "raised_by": r.raised_by, "ruled_out_by": r.ruled_out_by, "detail": scrub(r.detail)}) for r in ex.ideas]
+    felt = [clean({**_at(r), "status": r.status} | {k: scrub(getattr(r, k)) for k in textdoc.FREE_TEXT["symptoms"]}) for r in ex.symptoms]
     return clean({
         "doc_type": ex.doc_type,
         "doc_date": day(ex.doc_date, "record", None, "doc_date"),
@@ -419,7 +425,7 @@ def to_record(ex: Extraction | TextExtraction, scrub: Scrubber, reads: list[dict
         "lab_results": labs,
         **({"measurements": measured} if measured else {}),
         "conditions": [clean({**_at(c), "label": scrub(c.label), "icd10": c.icd10, "status": c.status, "onset": c.onset}) for c in ex.conditions],
-        "allergies": [clean({**_at(a), "substance": scrub(a.substance), "reaction": scrub(a.reaction), "severity": a.severity, "basis": "clinician"}) for a in ex.allergies],
+        "allergies": [clean({**_at(a), "substance": scrub(a.substance), "reaction": scrub(a.reaction), "severity": a.severity, "basis": "clinician", "certainty": a.certainty}) for a in ex.allergies],
         "imaging_studies": [clean({**_at(i), "modality": i.modality, "region": i.region, "impression": scrub(i.impression), "incidental": scrub(i.incidental)}) for i in ex.imaging_studies],
         "notes": [clean({**_at(n), "section": n.section, "text": scrub(n.text)}) for n in ex.notes],
         "follow_ups": [
@@ -433,6 +439,8 @@ def to_record(ex: Extraction | TextExtraction, scrub: Scrubber, reads: list[dict
         **({"questionnaires": scores} if scores else {}),
         **({"cultures": grown} if grown else {}),
         **({"susceptibilities": tested} if tested else {}),
+        **({"ideas": thought} if thought else {}),
+        **({"symptoms": felt} if felt else {}),
     })
 
 
@@ -549,11 +557,12 @@ def extract_document(
     found += [c for t, items in events.items() for c in check_events(t, items, read.words)]
     relatives = [r.model_dump() for r in ex.family_history]
     found += check_family(relatives, read.words) + check_own_conditions([r.model_dump() for r in ex.conditions], read.words)
+    found += [c for t in ("conditions", "allergies") for c in check_doubts(t, [r.model_dump() for r in getattr(ex, t)], read.words)]
     others = {t: [r.model_dump() for r in getattr(ex, t)] for t in _READINGS}
     found += questionnaires.check(others["questionnaires"], read.words)
     found += cultures.check(others["cultures"], others["susceptibilities"], read.words, rows)
     poor = poor_pages(read, found)
-    extra: dict = {"poor_pages": poor}
+    extra: dict = {"poor_pages": poor, "speaker_marks": ideas.shows_speakers([" ".join(line) for line in printed_lines(read.words)])}
     if read.scans:
         extra["ocr_engine"] = f"{getattr(engine, 'name', 'ocr')} {engine.version()}"
     if poor:
@@ -593,9 +602,11 @@ def extract_document(
     rep.questionnaire_rows += len(others["questionnaires"])
     rep.culture_rows += len(others["cultures"])
     rep.susceptibility_rows += len(others["susceptibilities"])
+    rep.symptom_rows += len(ex.symptoms)
+    rep.idea_rows += len(ex.ideas)
     rep.poor_pages += len(poor)
-    for c in found:
-        rep.checks[c.kind] = rep.checks.get(c.kind, 0) + 1
+    for kind in [*(c.kind for c in found), *(c["kind"] for c in ideas.author_checks(rec, entry.author, extra["speaker_marks"]))]:
+        rep.checks[kind] = rep.checks.get(kind, 0) + 1
 
 
 def _birth_year(root: Path, profile: str) -> int | None:
@@ -747,7 +758,7 @@ def extract_text_document(
     ex, cached = transcribe_cached(transcriber, request, staging_path)
     rows = {t: [r.model_dump() for r in getattr(ex, t)] for t in textdoc.TABLES}
     found, uncited = textdoc.check_text(rows, masked)
-    extra = {"converter": request.converter, "encoding": encoding, "uncited_lines": uncited}
+    extra = {"converter": request.converter, "encoding": encoding, "uncited_lines": uncited, "speaker_marks": ideas.shows_speakers(masked)}
     reads = []
     rec = to_record(ex, scrub, reads) | _authored(entry)
     extra["date_reads"] = reads
@@ -772,11 +783,13 @@ def extract_text_document(
     rep.questionnaire_rows += len(rows["questionnaires"])
     rep.culture_rows += len(rows["cultures"])
     rep.susceptibility_rows += len(rows["susceptibilities"])
+    rep.symptom_rows += len(rows["symptoms"])
+    rep.idea_rows += len(rows["ideas"])
     rep.uncited_lines += len(uncited)
     if encoding == "cp1252":  # shown on the review screen: the characters may not be what was written
         rep.checks["decoded_as_windows_1252"] = rep.checks.get("decoded_as_windows_1252", 0) + 1
-    for c in found:
-        rep.checks[c.kind] = rep.checks.get(c.kind, 0) + 1
+    for kind in [*(c.kind for c in found), *(c["kind"] for c in ideas.author_checks(rec, entry.author, extra["speaker_marks"]))]:
+        rep.checks[kind] = rep.checks.get(kind, 0) + 1
 
 
 def is_staged(root: Path, doc_id: str) -> bool:

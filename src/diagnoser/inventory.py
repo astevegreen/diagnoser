@@ -52,6 +52,7 @@ from pathlib import Path, PurePosixPath
 
 from diagnoser.config import MachineConfig
 from diagnoser.errors import UserError
+from diagnoser.ideas import PERSONAL
 from diagnoser.layout import OUR_TMP, check_layout, is_junk
 from diagnoser.pages import (
     BLANK,
@@ -86,7 +87,6 @@ PICTURE_DOCUMENT, PICTURE_OTHER = "document", "not_document"
 PICTURE_CHOICES = (PICTURE_DOCUMENT, PICTURE_OTHER)
 # Who wrote a document (`Entry.author`, one of records.AUTHORS); None until the owner says. A personal one is sent only
 # once the owner has seen what would go (`Entry.sending`, sending.py).
-PERSONAL = ("self", "ai")
 SEND, KEEP_NOTE, LEAVE_OUT = "send", "note", "leave"
 SENDING_CHOICES = (SEND, KEEP_NOTE, LEAVE_OUT)
 

@@ -36,6 +36,8 @@
   - a vaccination or a procedure said to have happened is marked when its
     lines say it didn't (`may_not_have_happened`) or don't print its date
     with that precision (`date_not_printed`);
+  - a condition or an allergy whose lines say it may not be so ("probable",
+    "rule out", a question mark) is marked (ideas.py);
   - a questionnaire's score must be on its lines, and an antibiotic must stand
     under the organism its row names (questionnaires.py, cultures.py);
   - a row citing a line the document doesn't have is `line_not_in_document`;
@@ -54,7 +56,7 @@ import unicodedata
 from dataclasses import dataclass
 from pathlib import Path
 
-from diagnoser import cultures, doclines, family, questionnaires
+from diagnoser import cultures, doclines, family, ideas, questionnaires
 from diagnoser.checks import (_DATE, EVENTS, Check, _bare, _has_phrase, _join_spaced, _next_name, _norm, _same_value, _value_spots, check_event_lines,
                               check_event_rows, check_family_line, check_family_rows, check_flags,
                               check_homes, check_measurement_flags, check_skin_allergies, parse_range, same_result, signed_number, to_number)
@@ -84,6 +86,8 @@ FREE_TEXT = {
     "questionnaires": ("severity",),
     "cultures": ("result",),
     "susceptibilities": ("antibiotic",),
+    "ideas": ("label", "detail"),
+    "symptoms": ("title", "body_site", "onset", "ended", "course", "triggers", "relief", "treatment_tried", "detail"),
 }
 TABLES = ("lab_results", "measurements", *FREE_TEXT)
 
@@ -375,6 +379,8 @@ def check_text(rows: dict[str, list[dict]], lines: list[str]) -> tuple[list[Chec
                 found += [Check(table, i, 0, k, line=row["line"]) for k in check_family_line(row, run)]
             if table == "conditions" and family.names_relative(run):
                 found.append(Check(table, i, 0, "may_be_relatives", line=row["line"]))
+            if in_doubt := ideas.doubt(table, row, run.split("\n"), cited=True):
+                found.append(Check(table, i, 0, in_doubt, line=row["line"]))
             if table in EVENTS:
                 found += [Check(table, i, 0, k, line=row["line"]) for k in check_event_lines(table, row, run)]
     for table in EVENTS:

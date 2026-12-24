@@ -4,8 +4,8 @@ A verified document is `verified/<profile>/<doc_id>.json`: the document's own
 fields at the top level, and one list per record table (`lab_results`,
 `conditions`, `allergies`, `imaging_studies`, `notes`, `follow_ups`,
 `med_mentions`, `measurements`, `immunizations`, `procedures`,
-`family_history`, `questionnaires`, `cultures`, `susceptibilities`). Each
-item holds that table's columns, less the ones the loader fills in itself
+`family_history`, `questionnaires`, `cultures`, `susceptibilities`, `ideas`,
+`symptoms`). Each item holds that table's columns, less the ones the loader fills in itself
 (`id`, `doc_id`, `profile_id`; for `med_mentions`, which loads into
 `record_med_mentions`, also the document's `doc_date`). An unknown key is an error, so a typo in an
 extractor or an importer can't drop a field silently. Errors name only the
@@ -24,7 +24,7 @@ from __future__ import annotations
 import re
 import sqlite3
 
-from diagnoser import family, measurements, versioning
+from diagnoser import family, ideas, measurements, versioning
 from diagnoser.errors import UserError
 from diagnoser.pages import DIGITAL, LINE_KINDS, SCAN, SCAN_TEXT, TABULAR, TEXT
 from diagnoser.regimen import CONTEXTS
@@ -43,7 +43,7 @@ RECORD_COLUMNS: dict[str, tuple[str, ...]] = {
         "ref_low", "ref_high", "ref_low_std", "ref_high_std", "ref_text", "flag", "duplicate_of",
     ),
     "conditions": ("label", "icd10", "status", "onset", "page", "line", "line_end"),
-    "allergies": ("substance", "rxcui", "reaction", "severity", "basis", "page", "line", "line_end"),
+    "allergies": ("substance", "rxcui", "reaction", "severity", "basis", "certainty", "page", "line", "line_end"),
     "imaging_studies": ("page", "line", "line_end", "modality", "region", "impression", "incidental"),
     "notes": ("page", "line", "line_end", "section", "text"),
     "follow_ups": ("page", "line", "line_end", "text", "due_by", "status", "closed_by_doc", "reason"),
@@ -67,13 +67,18 @@ RECORD_COLUMNS: dict[str, tuple[str, ...]] = {
         "page", "line", "line_end", "organism", "isolate", "specimen", "collected_at", "antibiotic", "comparator", "value_raw", "value_num",
         "unit_raw", "result", "method",
     ),
+    "ideas": ("kind", "label", "raised_by", "ruled_out_by", "detail", "page", "line", "line_end"),
+    "symptoms": (
+        "title", "body_site", "onset", "ended", "course", "triggers", "relief", "treatment_tried", "status", "detail",
+        "page", "line", "line_end",
+    ),
 }
 # Tables with a `withheld` column: their rows can be a pregnancy's, which no agent sees (`measurements.withheld`).
 WITHHELD_TABLES = measurements.WITHHELD_TABLES
 # A JSON list whose table has another name; its table is created with the regimen tables (regimen.py).
 TABLE_NAMES = {"med_mentions": "record_med_mentions"}
-# Tables keyed to a profile as well as a document (a condition or an allergy outlives the document).
-PROFILE_TABLES = ("conditions", "allergies")
+# Tables keyed to a profile as well as a document (a condition, an allergy, an idea or a symptom outlives the document).
+PROFILE_TABLES = ("conditions", "allergies", "ideas", "symptoms")
 # A vaccination or a procedure always says whether it happened, and only one that did carries a date. Their dates keep the
 # precision printed: YYYY-MM-DD, YYYY-MM or YYYY.
 GIVEN, DONE = "given", "done"
@@ -136,6 +141,7 @@ CREATE TABLE allergies (
     reaction TEXT,
     severity TEXT,
     basis TEXT CHECK (basis IN ('test', 'clinician', 'self')),
+    certainty TEXT CHECK (certainty = 'suspected'),
     doc_id TEXT REFERENCES documents(doc_id),
     page INTEGER,
     line INTEGER CHECK (line >= 1),
@@ -308,24 +314,62 @@ CREATE TABLE susceptibilities (
     method TEXT,
     CHECK (value_raw IS NOT NULL OR result IS NOT NULL)
 );
+-- What somebody thinks the person may have, or should have tested or try, and who raised it (ideas.py). Never a fact:
+-- no agent and no brief reads this table.
+CREATE TABLE ideas (
+    id INTEGER PRIMARY KEY,
+    profile_id INTEGER REFERENCES profiles(profile_id),
+    kind TEXT NOT NULL CHECK (kind IN ('cause', 'test', 'treatment', 'allergy')),
+    label TEXT NOT NULL,
+    raised_by TEXT NOT NULL CHECK (raised_by IN ('clinician', 'self', 'ai', 'web', 'other_person')),
+    ruled_out_by TEXT CHECK (ruled_out_by IN ('clinician', 'self', 'ai', 'web', 'other_person')),
+    detail TEXT,
+    doc_id TEXT REFERENCES documents(doc_id),
+    page INTEGER,
+    line INTEGER CHECK (line >= 1),
+    line_end INTEGER CHECK (line_end IS NULL OR (line IS NOT NULL AND line_end >= line))
+);
+-- What the person feels or notices, one row a document (ideas.py). `onset` and `ended` as written.
+CREATE TABLE symptoms (
+    id INTEGER PRIMARY KEY,
+    profile_id INTEGER REFERENCES profiles(profile_id),
+    title TEXT NOT NULL,
+    body_site TEXT,
+    onset TEXT,
+    ended TEXT,
+    course TEXT,
+    triggers TEXT,
+    relief TEXT,
+    treatment_tried TEXT,
+    status TEXT NOT NULL CHECK (status IN ('active', 'resolved', 'unknown')),
+    detail TEXT,
+    doc_id TEXT REFERENCES documents(doc_id),
+    page INTEGER,
+    line INTEGER CHECK (line >= 1),
+    line_end INTEGER CHECK (line_end IS NULL OR (line IS NOT NULL AND line_end >= line))
+);
 """
 
 _DEFAULTS = {"follow_ups": {"status": "open"}, "measurements": {"kind": "other"}}
 QUALITY = ("good", "poor")
 _ENUMS = {
-    "allergies": {"basis": ("test", "clinician", "self")},
+    "allergies": {"basis": ("test", "clinician", "self"), "certainty": (ideas.SUSPECTED,)},
     "follow_ups": {"status": ("open", "closed", "dismissed")},
     "med_mentions": {"context": CONTEXTS},
     "measurements": {"kind": measurements.KINDS, "setting": measurements.SETTINGS},
     "immunizations": {"status": IMMUNIZATION_STATUSES},
     "procedures": {"status": PROCEDURE_STATUSES},
     "family_history": {"status": family.STATUSES},
+    "ideas": {"kind": ideas.KINDS, "raised_by": ideas.PEOPLE, "ruled_out_by": ideas.PEOPLE},
+    "symptoms": {"status": ideas.SYMPTOM_STATUSES},
 }
 _REQUIRED = {
     "lab_results": "analyte_raw", "conditions": "label", "allergies": "substance", "notes": "text", "follow_ups": "text",
     "med_mentions": "name_raw", "measurements": "name", "immunizations": "vaccine", "procedures": "name",
     "family_history": "condition", "questionnaires": "instrument", "susceptibilities": "antibiotic",
+    "ideas": "label", "symptoms": "title",
 }
+_ALSO_REQUIRED = {"ideas": ("kind", "raised_by"), "symptoms": ("status",)}
 
 
 def check_document(doc_id: str, v: dict, known: dict | None = None) -> None:
@@ -370,6 +414,9 @@ def check_document(doc_id: str, v: dict, known: dict | None = None) -> None:
             need = _REQUIRED.get(table)
             if need and item.get(need) in (None, ""):
                 raise UserError(f"verified document {doc_id}: {table} item {n} has no `{need}`")
+            for key in _ALSO_REQUIRED.get(table, ()):
+                if item.get(key) in (None, ""):
+                    raise UserError(f"verified document {doc_id}: {table} item {n} has no `{key}`")
             if table in HAPPENED:
                 day, happened = HAPPENED[table]
                 if item.get("status") in (None, ""):

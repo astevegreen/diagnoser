@@ -48,7 +48,7 @@ import math
 import re
 from dataclasses import dataclass
 
-from diagnoser import family
+from diagnoser import family, ideas
 from diagnoser.dates import date_precision, is_ahead, read_event_date
 from diagnoser.measurements import SKIN, is_control, is_lab_result, is_test_result
 from diagnoser.normalize import UNITS, unit_key
@@ -940,6 +940,13 @@ def check_own_conditions(items: list[dict], words_by_page: dict[int, list[Word]]
         if near and all(family.names_relative(line) for line in near):
             out.append(Check("conditions", i, r["page"], "may_be_relatives"))
     return out
+
+
+def check_doubts(table: str, items: list[dict], words_by_page: dict[int, list[Word]]) -> list[Check]:
+    """Each condition or allergy that the lines of its page naming it leave in doubt (ideas.py)."""
+    pages = {p: [" ".join(w.text for w in line) for line in rows(ws)] for p, ws in words_by_page.items()}
+    found = ((i, r, ideas.doubt(table, r, pages.get(r["page"], []))) for i, r in enumerate(items))
+    return [Check(table, i, r["page"], kind) for i, r, kind in found if kind]
 
 
 def check_family_line(r: dict, run: str) -> list[str]:

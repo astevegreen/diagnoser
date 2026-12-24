@@ -40,7 +40,7 @@ from pathlib import Path
 from typing import Protocol
 
 from diagnoser.contract import (
-    PROMPT, PROMPT_VERSION, TEXT_PROMPT, TEXT_PROMPT_VERSION, Extraction, TextExtraction, validate, validate_text,
+    AUTHOR_LINES, PROMPT, PROMPT_VERSION, TEXT_PROMPT, TEXT_PROMPT_VERSION, Extraction, TextExtraction, validate, validate_text,
 )
 from diagnoser.errors import UserError
 from diagnoser.paths import atomic_write_text
@@ -255,10 +255,11 @@ class GeminiTranscriber:
     def contents(self, request: TranscribeRequest) -> list:
         from google.genai import types
 
+        wrote = types.Part.from_text(text=AUTHOR_LINES[request.author or "provider"])
         if request.text is not None:  # route B: the numbered lines alone, no image
-            return [types.Part.from_text(text="The document's lines, numbered:\n" + request.text)]
+            return [wrote, types.Part.from_text(text="The document's lines, numbered:\n" + request.text)]
         resolution = types.PartMediaResolution(level=request.media_resolution) if request.media_resolution else None
-        parts = []
+        parts = [wrote]
         for p in request.pages:
             if p.image is None:
                 parts.append(types.Part.from_text(text=f"Page {p.page}, its text layer only (no image is given):\n{p.text_layer or ''}"))
