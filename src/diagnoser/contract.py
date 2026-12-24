@@ -21,7 +21,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-PROMPT_VERSION = "extract-5"
+PROMPT_VERSION = "extract-6"
 
 
 class _Strict(BaseModel):
@@ -72,6 +72,23 @@ _FAMILY_STATUS = "present when the relative has or had it; absent when the docum
 _ONSET_AGE = "the relative's age when it began or was found, as {}, as 52 or 40s; an age, never a date or a year"
 _DEATH_AGE = "the relative's age at death, as {}, only when this illness was the cause; an age, never a date or a year"
 _FAMILY_DETAIL = "anything else {} about this illness in this relative, as its type, side or treatment; never a name, a place or a date"
+_INSTRUMENT = "the questionnaire's name exactly as {}, as PHQ-9, GAD-7, AUDIT-C or Oswestry Disability Index"
+_SUBSCALE = "the part of the questionnaire this score is for, as {}; leave it out for the total"
+_SCORE = "the score exactly as {}, without its maximum: 14 for 14/27; keep a % sign"
+_SCORE_MAX = "the highest possible score, only when {} with this score or this questionnaire: 27 for 14/27"
+_SEVERITY = "the severity words {} as this patient's result; never worked out from the score or from a key of score bands"
+_ANSWERED_AT = "the date it was filled in, as {}"
+_CULTURE = "the culture's name exactly as {}, as Urine culture or AFB culture"
+_CULTURED = "the sample it was grown from, with its source, as {}"
+_ORGANISM = "the organism's name exactly as {}; leave it out when none grew or none is named"
+_ISOLATE = "the number or letter the document gives this organism, as {}, as 1 or A"
+_CULTURE_RESULT = "what the culture says in words, as {}, as No growth after 5 days, Mixed flora or Preliminary; without the organism and the amount"
+_GROWTH = "the amount that grew, as {}, as >100,000 CFU/mL or heavy"
+_TESTED = "the organism this antibiotic was tested against, as {} in the culture's result; on every row, taken from the heading or the column the row stands under"
+_ANTIBIOTIC = "the antibiotic's name exactly as {}"
+_MIC = "the MIC or the zone size exactly as {}, with any <, > or = sign, as <=0.25"
+_SUSCEPTIBLE = "the result exactly as {}, as S, I, R, SDD, NS or Susceptible; never worked out from the value"
+_SUSCEPTIBILITY_METHOD = "how it was tested, only when {}, as MIC, disk diffusion or Etest"
 _METHOD = "the device or technique that measured it, wherever the report names it, as DXA or air displacement plethysmography"
 
 
@@ -135,6 +152,46 @@ class FamilyHistoryRow(_Strict):
     onset_age: str | None = Field(default=None, description=_ONSET_AGE.format("printed"))
     death_age: str | None = Field(default=None, description=_DEATH_AGE.format("printed"))
     detail: str | None = Field(default=None, description=_FAMILY_DETAIL.format("printed"))
+
+
+class QuestionnaireRow(_Strict):
+    """One score of a questionnaire. It has no field for the answer to a single question: none is kept."""
+
+    page: int = Field(ge=1)
+    instrument: str = Field(description=_INSTRUMENT.format("printed"))
+    subscale: str | None = Field(default=None, description=_SUBSCALE.format("printed"))
+    score: str = Field(description=_SCORE.format("printed"))
+    max_score: str | None = Field(default=None, description=_SCORE_MAX.format("printed"))
+    severity: str | None = Field(default=None, description=_SEVERITY.format("printed"))
+    answered_at: str | None = Field(default=None, description=_ANSWERED_AT.format("printed"))
+
+
+class CultureRow(_Strict):
+    """One organism a culture grew, or what it says when it names none."""
+
+    page: int = Field(ge=1)
+    test: str | None = Field(default=None, description=_CULTURE.format("printed"))
+    specimen: str | None = Field(default=None, description=_CULTURED.format("printed"))
+    collected_at: str | None = Field(default=None, description="the collection date as printed")
+    organism: str | None = Field(default=None, description=_ORGANISM.format("printed"))
+    isolate: str | None = Field(default=None, description=_ISOLATE.format("printed"))
+    result: str | None = Field(default=None, description=_CULTURE_RESULT.format("printed"))
+    growth: str | None = Field(default=None, description=_GROWTH.format("printed"))
+
+
+class SusceptibilityRow(_Strict):
+    """One antibiotic against one organism. The row names its organism itself, so no antibiotic can end up under another."""
+
+    page: int = Field(ge=1)
+    organism: str = Field(description=_TESTED.format("printed"))
+    isolate: str | None = Field(default=None, description=_ISOLATE.format("printed"))
+    specimen: str | None = Field(default=None, description=_CULTURED.format("printed"))
+    collected_at: str | None = Field(default=None, description="the collection date as printed")
+    antibiotic: str = Field(description=_ANTIBIOTIC.format("printed"))
+    value: str | None = Field(default=None, description=_MIC.format("printed"))
+    unit: str | None = Field(default=None, description="the unit as printed, beside the value or in the heading")
+    result: str | None = Field(default=None, description=_SUSCEPTIBLE.format("printed"))
+    method: str | None = Field(default=None, description=_SUSCEPTIBILITY_METHOD.format("printed"))
 
 
 class ConditionRow(_Strict):
@@ -201,6 +258,9 @@ class Extraction(_Strict):
     immunizations: list[ImmunizationRow] = []
     procedures: list[ProcedureRow] = []
     family_history: list[FamilyHistoryRow] = []
+    questionnaires: list[QuestionnaireRow] = []
+    cultures: list[CultureRow] = []
+    susceptibilities: list[SusceptibilityRow] = []
 
 
 PROMPT = """\
@@ -212,11 +272,14 @@ Rules:
 - One lab_results item per printed result row. The test name, its value, its
   unit and its reference range must come from the same printed row.
 - Put the reference range in ref_range, never in value.
-- Each result goes in one list only, lab_results or measurements:
+- Each result goes in one list only, lab_results, measurements, questionnaires,
+  cultures or susceptibilities:
   - lab_results: tests on blood, urine, semen, stool or another sample that
     give a conventional result. Every value of a semen analysis goes here, and
     so do stool tests such as calprotectin, elastase, occult blood, pH, or a
-    test for a named pathogen, toxin or parasite.
+    test for a named pathogen, toxin or parasite. A PCR, an antigen or an
+    antibody test for a named germ stays here, whatever the sample, and so
+    does a Gram stain or a urine microscopy printed beside a culture.
   - measurements: the numbers of a body scan or a bone density scan (kind
     body_composition or bone_density); the amounts, shares, diversity and
     balance scores of gut bacteria (kind microbiome); sizes or counts in an
@@ -249,6 +312,25 @@ Rules:
   measured_at. Keep every minus sign. Give the method on every item the
   report's device or technique applies to, and leave it out when the report
   doesn't name one.
+- A questionnaire filled in about the patient, as PHQ-9, GAD-7, AUDIT-C, a pain
+  score or a disability index, goes in questionnaires and in no other list: one
+  item per printed score, the total and each subscale apart, each with its own
+  date. A total goes in only when it is printed: never add up the answers. Give
+  the severity only in the words printed as this patient's result: never work it
+  out from the score or from a key of score bands. The answers to its single
+  questions, and their points, go in no list, notes included. A score with a
+  percent sign and one without are two items. A score a body scan, a stool
+  report, a sleep study or another test gives is not a questionnaire.
+- A culture, where a lab grows what is in a sample, goes in cultures and in no
+  other list: one item per organism it names, or one item with the words in
+  result when it names none, as No growth. Give the sample and its collection
+  date on every item.
+- One susceptibilities item per antibiotic, per organism and per method. When
+  a report tests two organisms, in columns side by side or in one table after
+  the other, read which organism each value stands under, and name that
+  organism on the item. When you can't tell which organism a value belongs to,
+  leave the item out. Copy S, I, R, SDD or NS as printed, and never supply one
+  from the value or from a breakpoint.
 - Give the 1-based page number of every item.
 - One immunizations item per vaccine dose, and one procedures item per
   procedure, operation, endoscopy or biopsy. Say in status whether it
@@ -311,7 +393,7 @@ def validate(raw: dict) -> Extraction:
 # comes from (`line`, and `line_end` for a run of lines) in place of a page. Its own
 # version, pinned beside the PDF one; the cache key adds the converter's version.
 
-TEXT_PROMPT_VERSION = "text-4"
+TEXT_PROMPT_VERSION = "text-5"
 
 
 class _Lines(_Strict):
@@ -384,6 +466,43 @@ class TextFamilyHistoryRow(_Lines):
     detail: str | None = Field(default=None, description=_FAMILY_DETAIL.format("written"))
 
 
+class TextQuestionnaireRow(_Lines):
+    """One score of a questionnaire. It has no field for the answer to a single question: none is kept."""
+
+    instrument: str = Field(description=_INSTRUMENT.format("written"))
+    subscale: str | None = Field(default=None, description=_SUBSCALE.format("written"))
+    score: str = Field(description=_SCORE.format("written"))
+    max_score: str | None = Field(default=None, description=_SCORE_MAX.format("written"))
+    severity: str | None = Field(default=None, description=_SEVERITY.format("written"))
+    answered_at: str | None = Field(default=None, description=_ANSWERED_AT.format("written"))
+
+
+class TextCultureRow(_Lines):
+    """One organism a culture grew, or what it says when it names none."""
+
+    test: str | None = Field(default=None, description=_CULTURE.format("written"))
+    specimen: str | None = Field(default=None, description=_CULTURED.format("written"))
+    collected_at: str | None = Field(default=None, description="the collection date as written")
+    organism: str | None = Field(default=None, description=_ORGANISM.format("written"))
+    isolate: str | None = Field(default=None, description=_ISOLATE.format("written"))
+    result: str | None = Field(default=None, description=_CULTURE_RESULT.format("written"))
+    growth: str | None = Field(default=None, description=_GROWTH.format("written"))
+
+
+class TextSusceptibilityRow(_Lines):
+    """One antibiotic against one organism. The row names its organism itself, so no antibiotic can end up under another."""
+
+    organism: str = Field(description=_TESTED.format("written"))
+    isolate: str | None = Field(default=None, description=_ISOLATE.format("written"))
+    specimen: str | None = Field(default=None, description=_CULTURED.format("written"))
+    collected_at: str | None = Field(default=None, description="the collection date as written")
+    antibiotic: str = Field(description=_ANTIBIOTIC.format("written"))
+    value: str | None = Field(default=None, description=_MIC.format("written"))
+    unit: str | None = Field(default=None, description="the unit as written, beside the value or in the heading")
+    result: str | None = Field(default=None, description=_SUSCEPTIBLE.format("written"))
+    method: str | None = Field(default=None, description=_SUSCEPTIBILITY_METHOD.format("written"))
+
+
 class TextConditionRow(_Lines):
     label: str
     icd10: str | None = None
@@ -440,6 +559,9 @@ class TextExtraction(_Strict):
     immunizations: list[TextImmunizationRow] = []
     procedures: list[TextProcedureRow] = []
     family_history: list[TextFamilyHistoryRow] = []
+    questionnaires: list[TextQuestionnaireRow] = []
+    cultures: list[TextCultureRow] = []
+    susceptibilities: list[TextSusceptibilityRow] = []
 
 
 TEXT_PROMPT = """\
@@ -452,11 +574,14 @@ Rules:
 - One lab_results item per written result. The test name, its value, its unit
   and its reference range must come from the same line or run of lines.
 - Put the reference range in ref_range, never in value. A date is never a value.
-- Each result goes in one list only, lab_results or measurements:
+- Each result goes in one list only, lab_results, measurements, questionnaires,
+  cultures or susceptibilities:
   - lab_results: tests on blood, urine, semen, stool or another sample that
     give a conventional result. Every value of a semen analysis goes here, and
     so do stool tests such as calprotectin, elastase, occult blood, pH, or a
-    test for a named pathogen, toxin or parasite.
+    test for a named pathogen, toxin or parasite. A PCR, an antigen or an
+    antibody test for a named germ stays here, whatever the sample, and so
+    does a Gram stain or a urine microscopy printed beside a culture.
   - measurements: the numbers of a body scan or a bone density scan (kind
     body_composition or bone_density); the amounts, shares, diversity and
     balance scores of gut bacteria (kind microbiome); sizes or counts in an
@@ -489,6 +614,25 @@ Rules:
   measured_at. Keep every minus sign. Give the method on every item the
   report's device or technique applies to, and leave it out when the report
   doesn't name one.
+- A questionnaire filled in about the patient, as PHQ-9, GAD-7, AUDIT-C, a pain
+  score or a disability index, goes in questionnaires and in no other list: one
+  item per written score, the total and each subscale apart, each with its own
+  date. A total goes in only when it is written: never add up the answers. Give
+  the severity only in the words written as this patient's result: never work it
+  out from the score or from a key of score bands. The answers to its single
+  questions, and their points, go in no list, notes included. A score with a
+  percent sign and one without are two items. A score a body scan, a stool
+  report, a sleep study or another test gives is not a questionnaire.
+- A culture, where a lab grows what is in a sample, goes in cultures and in no
+  other list: one item per organism it names, or one item with the words in
+  result when it names none, as No growth. Give the sample and its collection
+  date on every item.
+- One susceptibilities item per antibiotic, per organism and per method. When
+  a report tests two organisms, in columns side by side or in one table after
+  the other, read which organism each value stands under, and name that
+  organism on the item. When you can't tell which organism a value belongs to,
+  leave the item out. Copy S, I, R, SDD or NS as written, and never supply one
+  from the value or from a breakpoint.
 - Give every item the number of the line it is written on, in line, and the
   last line in line_end when it runs over several lines. The numbers are the
   ones before each line; never count lines yourself.

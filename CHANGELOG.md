@@ -11,7 +11,16 @@ All notable changes to Diagnoser are listed here, in the style of [Keep a Change
   - **Word files** (`.docx`) and **web pages** (`.html`, `.htm`) are read as text, like Markdown notes: a table row stays on one line, names on your privacy list are masked before anything is sent, and Review shows the numbered text and says what was left out (hidden text, deleted text, pictures).
   - Not read: older `.doc` files, `.docm`, `.mhtml`, and files with a password. Save them as `.docx` or PDF.
   - Documents you already have keep their ids and aren't sent again. Each new document costs what a page or a note costs today.
-
+- **Questionnaire scores** (such as PHQ-9, GAD-7, AUDIT-C or a disability index) have their own records, with a **Questionnaires** section on Trends: one chart for each questionnaire, part and highest possible score.
+  - The score is kept as printed. Nothing is added up, and the maximum and the severity are kept only when the document prints them. Review flags a score, a maximum or a severity the page doesn't show, and a severity that only the key gives.
+  - Answers to single questions aren't kept, whichever question it is, and Review refuses a row that reads as one. A document saved as plain text still holds whatever its text says.
+- **Cultures and antibiotic results** have their own records, with a **Cultures** section on Trends: the sample, what grew and how much, or the report's own "no growth", and each antibiotic with its value and its S, I or R as printed.
+  - Each antibiotic row names its own organism, so two organisms on one report can't swap results. Review compares each one with the heading it is printed under, and flags any it can't place, any given twice for one organism, and any the page prints more often than was read.
+  - A test for one named germ, such as a PCR or an antigen test, stays a lab result.
+- **For both:** Review lets you correct, drop or add rows, Search finds them, Trends counts them per document, and a later one can be suggested as the answer to a follow-up that names it. AI agents read them, except a questionnaire asked around a birth and a culture of a pregnancy's sample. A differential can cite a score as a symptom and a culture as a lab.
+  - FHIR imports read total scores and cultures, for new imports only. An answer to one question is skipped and counted when its code, name or wording says it is one, and so is an antibiotic the file doesn't tie to one organism.
+  - **What both cost:** nothing for documents already verified or waiting on Review; they are never sent again on their own. Reading one again is optional and is charged once more. For a document verified before this, press Correct and add the rows by hand, which is free.
+  - Update every machine before verifying a document with either, then run Update database: an older version doesn't know them.
 - **Suggested codes for more blood tests** on the LOINC map page: troponin I and T, BNP and NT-proBNP; antibodies to thyroid peroxidase (TPO), thyroglobulin and the TSH receptor (TRAb), and TSI as a percent of baseline; ANA titer, rheumatoid factor, anti-CCP, anti-dsDNA and tissue transglutaminase IgA; and total IgE. Nothing changes until you save a code there and press Update database.
   - High-sensitivity and conventional troponin have separate codes and never share a chart. A "Troponin I" in ng/L gets no suggestion, since its name doesn't say it is high-sensitivity.
   - No ranges are drafted, so the lab's printed range stands. An ANA titer such as 1:80 keeps its printed form and isn't charted.

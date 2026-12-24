@@ -30,6 +30,8 @@
   - a vaccination or a procedure said to have happened is marked when its
     lines say it didn't (`may_not_have_happened`) or don't print its date
     with that precision (`date_not_printed`);
+  - a questionnaire's score must be on its lines, and an antibiotic must stand
+    under the organism its row names (questionnaires.py, cultures.py);
   - a row citing a line the document doesn't have is `line_not_in_document`;
   - `uncited_lines` lists the lines holding a number that no row cites.
 
@@ -44,7 +46,7 @@ import unicodedata
 from dataclasses import dataclass
 from pathlib import Path
 
-from diagnoser import doclines, family
+from diagnoser import cultures, doclines, family, questionnaires
 from diagnoser.checks import (_DATE, EVENTS, Check, _bare, _has_phrase, _join_spaced, _next_name, _norm, _same_value, _value_spots, check_event_lines,
                               check_event_rows, check_family_line, check_family_rows, check_flags,
                               check_measurement_flags, parse_range, signed_number, to_number)
@@ -69,6 +71,9 @@ FREE_TEXT = {
     "immunizations": ("vaccine", "manufacturer", "site"),
     "procedures": ("name", "findings", "outcome", "specimen", "diagnosis", "grade", "margin"),
     "family_history": ("condition", "detail"),
+    "questionnaires": ("severity",),
+    "cultures": ("result",),
+    "susceptibilities": ("antibiotic",),
 }
 TABLES = ("lab_results", "measurements", *FREE_TEXT)
 
@@ -294,6 +299,10 @@ def _words(text: str) -> list[str]:
     return re.findall(r"\w+", _MARKS.sub(" ", text).casefold())
 
 
+# The page checks' names for what a text document says of its lines.
+_ON_LINES = {"name_not_on_page": "text_not_on_lines", "value_not_on_row": "value_not_on_lines"}
+
+
 def check_text(rows: dict[str, list[dict]], lines: list[str]) -> tuple[list[Check], list[int]]:
     """The checks on every row against its lines, and the lines holding a number that no row cites."""
     found: list[Check] = []
@@ -331,6 +340,13 @@ def check_text(rows: dict[str, list[dict]], lines: list[str]) -> tuple[list[Chec
     for table in EVENTS:
         items = rows.get(table, [])
         found += [Check(table, i, 0, k, line=items[i]["line"]) for i, k in check_event_rows(table, items)]
+    placed = {t: [(i, r) for i, r in enumerate(rows.get(t, [])) if _run(lines, r) is not None] for t in (questionnaires.TABLE, cultures.CULTURES, cultures.SUSCEPTIBILITIES)}
+    for i, r in placed[questionnaires.TABLE]:
+        cited_lines = lines[r["line"] - 1 : r.get("line_end") or r["line"]]
+        found += [Check(questionnaires.TABLE, i, 0, _ON_LINES.get(k, k), line=r["line"]) for k in questionnaires.doubts(r, lines, cited_lines)]
+    grown, tested = ([r for _, r in placed[t]] for t in (cultures.CULTURES, cultures.SUSCEPTIBILITIES))
+    for c in cultures.check_text(grown, tested, lines, rows.get("lab_results", [])):
+        found.append(Check(c.table, placed[c.table][c.index][0], 0, _ON_LINES.get(c.kind, c.kind), line=c.line))
     relatives = rows.get("family_history", [])
     found += [Check("family_history", i, 0, k, line=relatives[i]["line"]) for i, k in check_family_rows(relatives)]
     labs = rows.get("lab_results", [])

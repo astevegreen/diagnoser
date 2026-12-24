@@ -26,7 +26,7 @@ from diagnoser.paths import tmp_name
 from diagnoser.records import RECORD_COLUMNS, check_document, load_records, load_withheld
 from diagnoser.records import SCHEMA as RECORDS_SCHEMA
 
-SCHEMA_VERSION = "m1.8-family-history"  # `evidence.SCHEMA_VERSION` must equal it: a context refuses an older cache
+SCHEMA_VERSION = "m1.9-questionnaires-cultures"  # `evidence.SCHEMA_VERSION` must equal it: a context refuses an older cache
 
 SCHEMA = """
 CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -207,14 +207,14 @@ def build(conn: sqlite3.Connection, root: Path) -> dict[str, int]:
     drops = rowdrop.from_cache(conn, records)
     n_records = dict.fromkeys(RECORD_COLUMNS, 0)
     # Read from the whole record: dropping the one obstetric row on the page doesn't show agents the rows beside it.
-    withheld = {doc_id for doc_id, rec in records.items() if measurements.withheld(rec)}
+    withheld = {doc_id: tables for doc_id, rec in records.items() if (tables := measurements.withheld_tables(rec))}
     for doc_id in sorted(records):
         pid = ids.get(docs[doc_id]["profile"])
-        got = load_records(conn, doc_id, pid, rowdrop.without(records[doc_id], drops.get((pid, doc_id), {})), doc_id in withheld)
+        got = load_records(conn, doc_id, pid, rowdrop.without(records[doc_id], drops.get((pid, doc_id), {})), withheld.get(doc_id, frozenset()))
         for table, n in got.items():
             n_records[table] += n
     for doc_id in sorted(withheld):
-        load_withheld(conn, doc_id, rowdrop.without(records[doc_id], drops.get((ids.get(docs[doc_id]["profile"]), doc_id), {})))
+        load_withheld(conn, doc_id, rowdrop.without(records[doc_id], drops.get((ids.get(docs[doc_id]["profile"]), doc_id), {})), withheld[doc_id])
     rowkey.store(conn, records, {doc_id: drops.get((ids.get(docs[doc_id]["profile"]), doc_id), {}) for doc_id in records})
     n_records |= genome.load(conn, root, ids)
     n_records |= genome_reports.load(conn, root, ids)

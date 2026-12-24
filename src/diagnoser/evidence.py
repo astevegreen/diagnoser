@@ -53,6 +53,9 @@ model worked from the records as they are. Everything comes from the cache.
   `query` shows, and `unread` the entries this version can't read. A removed reading is in neither;
 - `family_history`: every relative's illness the records name, by relation only (`family.py`), the ones a document says
   a relative doesn't have included; `note` says these are never the person's own;
+- `questionnaires`: every printed score (`questionnaires.py`), its maximum and severity only as printed, never an answer
+  to a single question. `cultures`, and `susceptibilities`: what each culture grew, and each antibiotic with the
+  organism it was tested against (`cultures.py`). Those of a pregnancy are left out as a scan's measurements are;
 - `medications`: every item active as of the bundle's day, and every item
   active, started, stopped or changed from 12 months before the onset through
   the onset (PLAN §5.3, with §5.2's `regimen_near` for what "changed" covers),
@@ -117,8 +120,8 @@ from diagnoser.errors import GateRefused, UserError
 from diagnoser.measurements import VITAL
 from diagnoser.scrub import MASK, Scrubber
 
-VERSION = 11  # 2: the issue's body system, `history`, `checkins_note`; 3: a weekly metric's `differs`; 4: `labs_choice`; 5: a period's `planned_ranges`; 6: a lab result's `set_range` and `set_range_note`; 7: `set_range` is the owner's own verdict (both 10 Dec 2026); 8: `measurements`; 9: vital signs in it, `immunizations`, `procedures`; 10: `home_readings`; 11: `family_history`, and the numbers of heart, lung, sleep, nerve, hearing and eye tests in `measurements`
-SCHEMA_VERSION = "m1.8-family-history"  # the cache layout this bundle reads; `rebuild.SCHEMA_VERSION` must equal it
+VERSION = 12  # 2: the issue's body system, `history`, `checkins_note`; 3: a weekly metric's `differs`; 4: `labs_choice`; 5: a period's `planned_ranges`; 6: a lab result's `set_range` and `set_range_note`; 7: `set_range` is the owner's own verdict (both 10 Dec 2026); 8: `measurements`; 9: vital signs in it, `immunizations`, `procedures`; 10: `home_readings`; 11: `family_history`, and the numbers of heart, lung, sleep, nerve, hearing and eye tests in `measurements`; 12: `questionnaires`, `cultures`, `susceptibilities`
+SCHEMA_VERSION = "m1.9-questionnaires-cultures"  # the cache layout this bundle reads; `rebuild.SCHEMA_VERSION` must equal it
 MEASURED_PER_SERIES = 5  # the newest readings of one measure at one site by one method
 MEASURED_PER_DOC = 60  # of one kind from one document: a microbiome report can print hundreds of rows
 HOME_PER_SERIES = 30  # the newest typed readings of one sign, arm, position and device: about two weeks, morning and evening
@@ -158,6 +161,23 @@ FAMILY_NOTE = (
     "says the relative has or had it, `absent` that the document says they don't. `onset_age` and `death_age` are the relative's ages as "
     "printed; `death_age` is given only where this illness was the cause. An illness or a relative missing here wasn't recorded: never "
     "read that as absent. Two documents may give the same illness of the same relative: count it once."
+)
+SCORES_NOTE = (
+    "Scores of questionnaires the person filled in, as printed. `score_max` and `severity` are there only when the document prints "
+    "them: a row without one didn't, so never supply a maximum or a severity band. A row with no `subscale` is the total. A score with a "
+    "% sign, or out of another maximum, isn't comparable with one without. The answers to single questions aren't stored: never infer "
+    "one from a score, and never read its absence as an answer. With no `answered_at` the day isn't known; `doc_date` is only the "
+    "document's. Two documents may print the same score: count it once."
+)
+CULTURES_NOTE = (
+    "What each culture grew, a row per organism, or the report's own words in `result` when it names none. A culture that grew nothing "
+    "says so only for its sample and its day. `growth` is the amount as printed. A test for one named germ, such as a PCR, is in `labs`. "
+    "A culture missing here may have been done."
+)
+SUSCEPTIBILITIES_NOTE = (
+    "One antibiotic against one organism, which the row itself names in `organism` (and `isolate` when the report numbers two): never "
+    "carry a result over to another organism. `value_raw` is the MIC or the zone size, by `method` and `unit_raw`; `result` is S, I, R, "
+    "SDD or NS as printed. A row with no `result` didn't print one: never supply one from the value."
 )
 LABS_PER_TEST = issues.LABS_PER_TEST  # the newest results of each test when the owner hasn't chosen
 LABS_NOTE = {
@@ -550,6 +570,19 @@ def build(conn: sqlite3.Connection, root: Path, profile_id: int, profile: str, i
             conn, "SELECT f.id, f.doc_id, f.page, f.line, f.line_end, d.authored_by, d.doc_date, f.relation, f.condition, f.status, f.onset_age, "
                   "f.death_age, f.detail FROM family_history f JOIN documents d USING (doc_id) WHERE d.profile_id = ? ORDER BY f.id",
             pid, "family_history"), "note": FAMILY_NOTE},
+        "questionnaires": {"listed": _rows(
+            conn, "SELECT q.id, q.doc_id, q.page, q.line, q.line_end, d.authored_by, d.doc_date, q.instrument, q.subscale, q.answered_at, q.score_raw, "
+                  "q.score_num, q.score_max, q.severity FROM questionnaires q JOIN documents d USING (doc_id) WHERE d.profile_id = ? AND q.withheld = 0 "
+                  "ORDER BY COALESCE(q.answered_at, ''), q.id", pid, "questionnaires"), "note": SCORES_NOTE},
+        "cultures": {"listed": _rows(
+            conn, "SELECT c.id, c.doc_id, c.page, c.line, c.line_end, d.authored_by, d.doc_date, c.test, c.specimen, c.collected_at, c.organism, "
+                  "c.isolate, c.result, c.growth FROM cultures c JOIN documents d USING (doc_id) WHERE d.profile_id = ? AND c.withheld = 0 "
+                  "ORDER BY COALESCE(c.collected_at, ''), c.id", pid, "cultures"), "note": CULTURES_NOTE},
+        "susceptibilities": {"listed": _rows(
+            conn, "SELECT s.id, s.doc_id, s.page, s.line, s.line_end, d.authored_by, d.doc_date, s.organism, s.isolate, s.specimen, s.collected_at, "
+                  "s.antibiotic, s.comparator, s.value_raw, s.value_num, s.unit_raw, s.result, s.method FROM susceptibilities s "
+                  "JOIN documents d USING (doc_id) WHERE d.profile_id = ? AND s.withheld = 0 ORDER BY COALESCE(s.collected_at, ''), s.id",
+            pid, "susceptibilities"), "note": SUSCEPTIBILITIES_NOTE},
         "conditions": _rows(conn, "SELECT c.id, c.label, c.icd10, c.status, c.onset, c.doc_id, c.page, c.line, c.line_end, d.authored_by FROM conditions c "
                                   "LEFT JOIN documents d USING (doc_id) WHERE c.profile_id = ? ORDER BY c.id",
                             pid, "conditions"),

@@ -23,7 +23,10 @@ the browser's own means: Tab between fields, `accesskey` on the buttons.
 - **What happened:** a vaccination or a procedure must have a status, only one
   given or done has a date, and that date keeps the detail typed (a year, a
   month or a day). It never takes the document's date.
-- **Collection date:** a lab row or a measurement whose report prints no date of its own opens
+- **Scores, cultures and antibiotics:** a questionnaire row needs its printed
+  score, a culture an organism or a result, an antibiotic its organism and a
+  value or a result. A maximum or a severity is never filled in.
+- **Collection date:** a lab row, a measurement, a questionnaire, a culture or an antibiotic whose report prints no date of its own opens
   with the document's date, marked as such, for the owner to change or clear
   (owner, 3 Dec 2026). Only what the form sends is saved. A correction isn't
   prefilled: an empty date there is what the owner verified.
@@ -74,7 +77,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from diagnoser.checks import comparator, is_number, measured_fields, parse_range, to_number
-from diagnoser import doclines, family, markdown_view, measurements, pictures, rowkey
+from diagnoser import cultures, doclines, family, markdown_view, measurements, pictures, questionnaires, rowkey
 from diagnoser.dates import date_precision, is_ahead, is_iso_day, normalize_compact_date, normalize_valid_compact_date, resolve_date_form
 from diagnoser.errors import UserError
 from diagnoser.events import append as append_event
@@ -103,6 +106,9 @@ OTHER_TABLES: dict[str, tuple[str, str, tuple[str, ...]]] = {
     "procedures": ("proc", "Procedures", ("name", "status", "done_at", "site", "side", "findings", "outcome", "specimen", "diagnosis", "grade", "margin",
                                           "code", "code_system")),
     "family_history": ("fam", "Family history", ("relation", "condition", "status", "onset_age", "death_age", "detail")),
+    "questionnaires": ("quest", "Questionnaires", ("instrument", "subscale", "score_raw", "score_max", "severity", "answered_at")),
+    "cultures": ("cult", "Cultures", ("organism", "growth", "result", "test", "specimen", "collected_at", "isolate")),
+    "susceptibilities": ("susc", "Antibiotics tested", ("organism", "antibiotic", "value_raw", "unit_raw", "result", "method", "specimen", "collected_at", "isolate")),
 }
 FIELD_LABELS = {
     "label": "Condition", "icd10": "ICD-10", "status": "Status", "onset": "Onset", "substance": "Substance",
@@ -117,12 +123,17 @@ FIELD_LABELS = {
     "done_at": "Done on", "side": "Side", "findings": "Findings", "outcome": "Outcome", "specimen": "Specimen", "diagnosis": "Pathology diagnosis",
     "grade": "Grade", "margin": "Margin", "code": "Code", "code_system": "Code system",
     "relation": "Relative", "condition": "Illness", "onset_age": "Age when it began", "death_age": "Age at death, if from this", "detail": "Detail",
+    "instrument": "Questionnaire", "subscale": "Part, if not the total", "score_raw": "Score", "score_max": "Out of, if printed", "answered_at": "Filled in on",
+    "organism": "Organism", "growth": "Amount grown", "result": "Result in words", "test": "Culture", "collected_at": "Collected on", "isolate": "Isolate number",
+    "antibiotic": "Antibiotic",
 }
 # Where a table's column needs other words than the same column elsewhere.
-_OWN_LABELS = {"procedures": {"name": "Procedure", "site": "Body site"}, "immunizations": {"site": "Body site"}, "family_history": {"status": "Has it"}}
+_OWN_LABELS = {"procedures": {"name": "Procedure", "site": "Body site"}, "immunizations": {"site": "Body site"}, "family_history": {"status": "Has it"},
+               "questionnaires": {"severity": "Severity, only if printed"},
+               "susceptibilities": {"value_raw": "MIC or zone", "result": "S, I, R, SDD or NS", "method": "Method"}}
 LONG_FIELDS = frozenset({"impression", "incidental", "text", "findings", "diagnosis"})
 _REQUIRED = {"conditions": "label", "allergies": "substance", "notes": "text", "follow_ups": "text", "med_mentions": "name_raw", "measurements": "name",
-             "immunizations": "vaccine", "procedures": "name", "family_history": "condition"}
+             "immunizations": "vaccine", "procedures": "name", "family_history": "condition", "questionnaires": "instrument", "susceptibilities": "antibiotic"}
 _BASIS = ("test", "clinician", "self")
 DOC_TYPES: tuple[tuple[str, str], ...] = (
     ("lab_report", "Lab report"),
@@ -150,9 +161,12 @@ STATUS_LABELS: dict[str, tuple[tuple[str, str], ...]] = {
 }
 # A row the owner adds by hand, for something the reading missed or a report verified before its table existed: form keys
 # `<prefix>-<n>-<field>`, with `at` for its page or line. Verify puts them after the rows that were read.
-ADDED = {"measurements": "measadd", "immunizations": "immadd", "procedures": "procadd", "family_history": "famadd"}
-_ADDED_NAMES = {"measurements": "measurement", "immunizations": "vaccination", "procedures": "procedure", "family_history": "family history row"}
-_LISTED = (*HAPPENED, "family_history")  # the tables whose add forms are drawn alike (`_event_adds`)
+ADDED = {"measurements": "measadd", "immunizations": "immadd", "procedures": "procadd", "family_history": "famadd",
+         "questionnaires": "questadd", "cultures": "cultadd", "susceptibilities": "suscadd"}
+_ADDED_NAMES = {"measurements": "measurement", "immunizations": "vaccination", "procedures": "procedure", "family_history": "family history row",
+                "questionnaires": "questionnaire score", "cultures": "culture", "susceptibilities": "antibiotic result"}
+_SCORED = ("questionnaires", "cultures", "susceptibilities")
+_LISTED = (*HAPPENED, "family_history", *_SCORED)  # the tables whose add forms are drawn alike (`_event_adds`)
 _CODED = ("cvx", "code", "code_system")  # from a FHIR export only: never typed
 ADD_BLANK = 4  # empty rows offered under the filled ones; a saved draft offers this many more
 ADD_MAX = 200
@@ -205,13 +219,27 @@ CHECK_LABELS = {
     "may_be_absent": "the page has a \"no\" beside this illness; check whether the relative has it",
     "may_be_present": "nothing on the page beside this illness says no; check whether the relative has it",
     "may_be_relatives": "the page names this beside a relative; if it isn't the person's own illness, tick Drop and add it to the family history",
+    "value_not_on_lines": "the value isn't on those lines",
+    "one_answer": "this reads as the answer to one question, and those aren't kept; tick Drop",
+    "same_antibiotic_twice": "this antibiotic is given twice for this organism; check whether one belongs to another organism",
+    "printed_more_often": "the page shows more results for this antibiotic than were read; check that each organism has its own",
+    "max_not_printed": "this highest possible score isn't printed; clear it unless the document gives it",
+    "score_over_max": "the score is above the highest possible score beside it",
+    "severity_not_printed": "these severity words aren't printed; clear them unless the document gives them",
+    "severity_from_key": "these severity words stand only in a key of score bands; keep them only if the document gives them as the result",
+    "organism_not_on_page": "the organism isn't on the page",
+    "organism_not_sure": "the page doesn't plainly show this antibiotic under this organism; check which organism the value stands under",
+    "says_nothing": "nothing was read beside the name; type what the page says or tick Drop",
     "identity_in_row": "a name or ID was read on this row, so it was blanked; tick Drop",
 }
 
 
 # The date field of a table that verify refuses unless it is a real day.
 _DAY_FIELDS = {"lab_results": "collected_at", "follow_ups": "due_by", "measurements": "measured_at",
-               "immunizations": "given_at", "procedures": "done_at"}
+               "immunizations": "given_at", "procedures": "done_at",
+               "questionnaires": "answered_at", "cultures": "collected_at", "susceptibilities": "collected_at"}
+# The tables whose rows open with the document's date when the page prints none of their own.
+_DATED = {t: _DAY_FIELDS[t] for t in ("lab_results", "measurements", *_SCORED)}
 # table -> its date that may be a year or a month alone; the screen offers a date box and a text box for it.
 _PARTIAL_DATES = {"conditions": "onset"} | {t: day for t, (day, _) in HAPPENED.items()}
 
@@ -430,37 +458,20 @@ def record_hash(record: dict) -> str:
 
 
 def _prefilled(staging: dict) -> dict:
-    """The staged record as the screen offers it: a lab row or a measurement with no date takes the document's date."""
+    """The staged record as the screen offers it: a row of a `_DATED` table with no date takes the document's date."""
     rec = dict(staging["record"])
     if isinstance(rec.get("doc_date"), str):
         rec["doc_date"] = normalize_valid_compact_date(rec["doc_date"])
-    if rec.get("lab_results"):
-        rec["lab_results"] = [
-            lab | {"collected_at": normalize_valid_compact_date(lab["collected_at"])}
-            if isinstance(lab.get("collected_at"), str)
-            else lab
-            for lab in rec["lab_results"]
-        ]
-    if rec.get("measurements"):
-        rec["measurements"] = [
-            m | {"measured_at": normalize_valid_compact_date(m["measured_at"])} if isinstance(m.get("measured_at"), str) else m
-            for m in rec["measurements"]
-        ]
-    if rec.get("follow_ups"):
-        rec["follow_ups"] = [
-            fu | {"due_by": normalize_valid_compact_date(fu["due_by"])}
-            if isinstance(fu.get("due_by"), str)
-            else fu
-            for fu in rec["follow_ups"]
-        ]
+    for table, field in (*_DATED.items(), ("follow_ups", "due_by")):
+        if rec.get(table):
+            rec[table] = [r | {field: normalize_valid_compact_date(r[field])} if isinstance(r.get(field), str) else r for r in rec[table]]
     day = rec.get("doc_date")
     corrected = staging.get("status") == REOPENED and open_reading(staging) is None  # rows read from a note are new ones
     if corrected or not (isinstance(day, str) and _DATE.fullmatch(day) and _real_date(day)):
         return rec
-    dated = {"lab_results": [lab if lab.get("collected_at") else lab | {"collected_at": day} for lab in rec.get("lab_results", [])]}
-    if rec.get("measurements"):
-        dated["measurements"] = [m if m.get("measured_at") or m.get("setting") == "home" else m | {"measured_at": day} for m in rec["measurements"]]  # a home reading isn't of the visit's day
-    return rec | dated
+    # A home reading isn't of the visit's day.
+    return rec | {"lab_results": rec.get("lab_results", [])} | {
+        table: [r if r.get(field) or r.get("setting") == "home" else r | {field: day} for r in rec[table]] for table, field in _DATED.items() if rec.get(table)}
 
 
 def _date_refused(table: str, value) -> bool:
@@ -468,7 +479,7 @@ def _date_refused(table: str, value) -> bool:
     text = normalize_compact_date(value) if isinstance(value, str) else None
     if table in HAPPENED:
         return bool(text) and not date_precision(text)
-    pattern = _WHEN if table in ("lab_results", "measurements") else _DATE
+    pattern = _WHEN if table in _DATED else _DATE
     return bool(text) and not (pattern.fullmatch(text) and _real_date(text))
 
 
@@ -618,10 +629,10 @@ def screen(root: Path, profile: str, doc_id: str, typed: dict[str, str] | None =
         for t, (prefix, heading, fields) in OTHER_TABLES.items() if rec.get(t)
     ]
     for group in others:
-        if group["table"] == "measurements":
-            for row, staged in zip(group["rows"], staging["record"]["measurements"]):
-                offered = rec["measurements"][row["i"]].get("measured_at")
-                row["date_from_doc"] = bool(offered) and not staged.get("measured_at") and row["values"]["measured_at"] == offered
+        if field := _DATED.get(group["table"]):
+            for row, staged in zip(group["rows"], staging["record"][group["table"]]):
+                offered = rec[group["table"]][row["i"]].get(field)
+                row["date_from_doc"] = bool(offered) and not staged.get(field) and row["values"][field] == offered
     reading = open_reading(staging)
     from diagnoser import note_reading
 
@@ -793,8 +804,8 @@ def _add_rows(form: dict[str, str], table: str = "measurements") -> dict:
 
 
 def _event_adds(form: dict[str, str]) -> list[dict]:
-    """The add forms for vaccinations, procedures and family history."""
-    return [_add_rows(form, t) | {"table": t, "prefix": ADDED[t], "what": _ADDED_NAMES[t], "labels": labels(t), "date": _PARTIAL_DATES.get(t),
+    """The add forms of the `_LISTED` tables. `date` is a date that may be a year or a month alone, `day` one that is a whole day."""
+    return [_add_rows(form, t) | {"table": t, "prefix": ADDED[t], "what": _ADDED_NAMES[t], "labels": labels(t), "date": _PARTIAL_DATES.get(t), "day": _DATED.get(t),
                                   "fields": [f for f in OTHER_TABLES[t][2] if f not in _CODED]} for t in _LISTED]
 
 
@@ -815,6 +826,8 @@ def _added(record: dict, form: dict[str, str], table: str = "measurements") -> l
             raise UserError(f"{where} has no value; type it as the page prints it, or clear the row")
         if table == "measurements" and not item.get("measured_at") and item.get("setting") != "home" and record.get("doc_date"):
             item["measured_at"] = record["doc_date"]  # as the rows that were read are offered; the form says so
+        if table in _SCORED and not item.get(_DATED[table]) and record.get("doc_date"):
+            item[_DATED[table]] = record["doc_date"]
         out.append(item)
     return out
 
@@ -844,8 +857,8 @@ def save_draft(root: Path, profile: str, doc_id: str, form: dict[str, str], now:
 
 
 MEASURED_TEXT = ("section", "site", "method", "ref_text", "value_text", "position")  # a measurement's free text, scrubbed as it is read
-# The free text of a vaccination, a procedure and a relative's illness, scrubbed the same way.
-EVENT_TEXT = {t: tuple(f for f in OTHER_TABLES[t][2] if f not in ("status", *_CODED)) for t in _LISTED}
+# The free text of a vaccination, a procedure, a relative's illness, a questionnaire, a culture and an antibiotic, scrubbed the same way.
+EVENT_TEXT = {t: tuple(f for f in OTHER_TABLES[t][2] if f not in ("status", "score_max", _DATED.get(t), *_CODED)) for t in _LISTED}
 _VALUE_COLS = ("comparator", "value_num", "value_text")
 _RANGE_COLS = ("ref_low", "ref_high")
 
@@ -961,6 +974,32 @@ def _relative(out: dict, where: str) -> dict:
     return out | {"relation": relation}
 
 
+def _scored(table: str, out: dict, where: str) -> dict:
+    """A questionnaire's score, a culture or an antibiotic as typed, with the numbers read from the text. Nothing is worked out."""
+    if table == "questionnaires":
+        if not out.get("score_raw"):
+            raise UserError(f"{where} has no score; type it as the page prints it, or tick Drop")
+        if questionnaires.one_answer(out):
+            raise UserError(f"{where} reads as the answer to one question, and those aren't kept; tick Drop, or name the part it is the score of")
+        if out.get("score_max") and questionnaires.maximum(out["score_max"]) != out["score_max"]:
+            raise UserError(f"{where}: the highest possible score isn't a number")
+        out |= questionnaires.score_fields(out["score_raw"], out.get("score_max"))
+    else:
+        if table == "susceptibilities":
+            if not out.get("organism"):
+                raise UserError(f"{where} has no organism; type the one this antibiotic was tested against, or tick Drop")
+            out |= cultures.value_fields(out.get("value_raw"))
+        if cultures.says_nothing(table, out):
+            need = "an organism or a result in words" if table == "cultures" else "a value or a result"
+            raise UserError(f"{where} needs {need}; type what the page says or tick Drop")
+    day = out.get(_DATED[table])
+    if day and not (_WHEN.fullmatch(day) and _real_date(day)):
+        raise UserError(f"{where}: the date isn't a real date as YYYY-MM-DD")
+    if any(isinstance(v, float) and not math.isfinite(v) for v in out.values()):  # JSON has no Infinity
+        raise UserError(f"{where}: a number is too large; type it as the page prints it")
+    return out
+
+
 def _item_from_form(table: str, item: dict, form: dict[str, str], i: int, where: str | None = None) -> dict | None:
     prefix, heading, fields = OTHER_TABLES[table]
     if form.get(f"{prefix}-{i}-drop") == "on":
@@ -991,6 +1030,8 @@ def _item_from_form(table: str, item: dict, form: dict[str, str], i: int, where:
         raise UserError(f"{where} has no {labels(table)[need].lower()}; type one or tick Drop")
     if not any(out.get(f) for f in fields):
         raise UserError(f"{where} is empty; type what the page says or tick Drop")
+    if table in _SCORED:
+        out = _scored(table, out, where)
     if out.get("due_by") and not _DATE.fullmatch(out["due_by"]):
         raise UserError(f"{where}: the due date isn't YYYY-MM-DD")
     if out.get("due_by") and not _real_date(out["due_by"]):
@@ -1734,7 +1775,7 @@ def _project_verified_for_ai(
 ) -> dict:
     from diagnoser import query, rowdrop
 
-    clean_rec = rowdrop.without(rec, drops)
+    clean_rec, withheld = rowdrop.without(rec, drops), measurements.withheld_tables(rec)
     doc_meta = {
         "doc_id": doc_id,
         "profile": profile,
@@ -1752,7 +1793,7 @@ def _project_verified_for_ai(
     for table in query.DOC_TABLES:
         json_table = "med_mentions" if table == "record_med_mentions" else table
         items = clean_rec.get(json_table) or []
-        if not items or (table == "measurements" and measurements.withheld(rec)):
+        if not items or table in withheld:
             continue
         tcols = [c for c in query.READABLE[table] if c not in ("doc_id", "profile_id")]
         projected = []
@@ -1858,10 +1899,12 @@ def ai_preview(data_root: Path, cache_db: Path, profile: str, doc_id: str) -> di
             "detail": "Excluded from AI-readable follow_ups columns",
         },
     ]
-    if measurements.withheld(rec):
+    held = measurements.withheld_tables(rec)
+    for table in (t for t in measurements.WITHHELD_TABLES if t in held):
+        said = "a pregnancy scan's" if table == "measurements" else "asked or taken around a pregnancy"
         hidden_fields.append({
-            "name": "measurements", "label": "Measurements", "present": True,
-            "detail": "Kept from AI, all of this document's: they read as a pregnancy scan's, and their date would date the pregnancy",
+            "name": table, "label": OTHER_TABLES[table][1], "present": True,
+            "detail": f"Kept from AI, all of this document's: they read as {said}, and their date would date the pregnancy",
         })
     return {
         "profile": profile,

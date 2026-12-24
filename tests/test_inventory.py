@@ -456,7 +456,7 @@ def test_the_page_lists_export_formats(fx, client):
     shutil.copy(fx.files["fhir_bundle"], fx.data_root / "inbox")
     c.get("/_auth", params={"t": state.new_token()})
     page = c.get("/inventory").text
-    assert "FHIR Bundle (collection)" in page and "Observation 4" in page
+    assert "FHIR Bundle (collection)" in page and "Observation 9" in page
     assert "diplotype | phenotype | tier" in page
 
 

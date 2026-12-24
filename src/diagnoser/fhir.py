@@ -27,6 +27,15 @@ imported twice adds nothing. What it reads:
   in `preparation` (its name, code, date, body site, outcome and
   complications). Not who did it, nor its notes. Any other status, such as in
   progress or stopped, doesn't say it was done: skipped and counted;
+- an `Observation` in the category `survey`: a `questionnaires` row when it says it is a total score, and nothing
+  else (`survey_score`). The answer to a single question isn't imported into any list: a `QuestionnaireResponse`, a
+  survey observation that isn't surely a total, and, in any category, an observation whose code, name or wording says
+  it is one question's answer (`_is_answer`) are skipped and counted. An answer sent with no category, under a name
+  that says none of this, can't be told from another observation and is read as one;
+- an `Observation` of a culture: a `cultures` row (`culture`). An antibiotic tested against what grew is a
+  `susceptibilities` row only when the bundle itself ties it to one culture that names its organism: as a component of
+  it, by its `hasMember`, or by the antibiotic's own `derivedFrom`. Sharing a `DiagnosticReport` isn't enough, since
+  that can hold two organisms; one with no such tie is skipped and counted, never imported without its organism;
 - `FamilyMemberHistory`: a `family_history` row for each illness it lists, with
   the relative by relation only, never the name, birth date or address the
   resource may hold (family.py). An age is kept when it is given as an age,
@@ -74,7 +83,7 @@ from dataclasses import dataclass, field
 from datetime import date, datetime, tzinfo
 from pathlib import Path
 
-from diagnoser import family
+from diagnoser import cultures, family, questionnaires
 from diagnoser.inventory import doc_id_for
 from diagnoser.dates import date_precision, is_ahead
 from diagnoser.layout import is_form_choices, is_junk
@@ -82,8 +91,9 @@ from diagnoser.measurements import VITAL, split_pressure
 from diagnoser.paths import atomic_write_text, nfc
 from diagnoser.scrub import MIN_PART, Scrubber, load_identities
 
-# 2: integer, ratio, range, boolean, date and component values; 3: vital signs, vaccinations and procedures; 4: family history
-EXTRACTOR_VERSION = "fhir-import-4"
+# 2: integer, ratio, range, boolean, date and component values; 3: vital signs, vaccinations and procedures; 4: family history;
+# 5: questionnaire scores and cultures
+EXTRACTOR_VERSION = "fhir-import-5"
 LOINC = "http://loinc.org"
 ICD10 = ("http://hl7.org/fhir/sid/icd-10-cm", "http://hl7.org/fhir/sid/icd-10")
 RXNORM = "http://www.nlm.nih.gov/research/umls/rxnorm"
@@ -104,7 +114,8 @@ class ImportReport:
     not_fhir: int = 0
     refused: int = 0
     rows: dict[str, int] = field(default_factory=lambda: dict.fromkeys(
-        ("lab_results", "conditions", "allergies", "med_mentions", "measurements", "immunizations", "procedures", "family_history"), 0))
+        ("lab_results", "conditions", "allergies", "med_mentions", "measurements", "immunizations", "procedures", "family_history",
+         "questionnaires", "cultures", "susceptibilities"), 0))
     skipped_resources: int = 0
     unread_values: int = 0  # observations with a value (or a component's value) of a kind not read
     problems: list[str] = field(default_factory=list)  # inbox-relative names, for the log only
@@ -304,10 +315,184 @@ def lab_result(obs: dict, scrub: Scrubber) -> dict | None:
     return rows[0] if rows else None
 
 
-def _is_vital_sign(obs: dict) -> bool:
+def _in_category(obs: dict, code: str) -> bool:
     groups = obs.get("category") or []
     codings = [c for g in (groups if isinstance(groups, list) else [groups]) if isinstance(g, dict) for c in g.get("coding") or []]
-    return any(isinstance(c, dict) and c.get("code") == "vital-signs" for c in codings)
+    return any(isinstance(c, dict) and c.get("code") == code for c in codings)
+
+
+def _is_vital_sign(obs: dict) -> bool:
+    return _in_category(obs, "vital-signs")
+
+
+# ---- questionnaires: a total score, never the answer to one question ---------------------------------------------
+
+# LOINC codes of a total score, and the questionnaire each names.
+_TOTALS = {"44261-6": "PHQ-9", "55758-7": "PHQ-2", "70274-6": "GAD-7", "75626-2": "AUDIT-C"}
+# LOINC codes of single questions: PHQ-9, GAD-7, AUDIT-C and the Columbia scale. Some systems send an answer with no category.
+_QUESTIONS = {"44250-9", "44255-8", "44259-0", "44254-1", "44251-7", "44258-2", "44252-5", "44253-3", "44260-8", "69722-7",
+              "69725-0", "68509-9", "69733-4", "69734-2", "69735-9", "69689-8", "69736-7", "68518-0", "68519-8", "68520-6",
+              "93246-1", "93247-9", "93248-7", "93249-5", "93250-3", "93251-1", "93267-7", "93269-3"}
+# A questionnaire's name in an observation that isn't its total: a part, a question, or a score that can't be told from one.
+_NAMED = re.compile(r"\b(?:(?:PHQ|AUDIT|EPDS|BDI|MDQ|C-?SSRS)(?:[- ]?(?:\d+|C|II))?|GAD[- ]?[27]|PCL-?[5C])\b|\b(?i:columbia[- ]suicide|questionnaire)\b")
+_ANTIBODY = re.compile(r"\banti-|antibod|\b(?:ab|abs|ig[agm])\b", re.IGNORECASE)  # GAD2 is also an antigen
+_TOTAL_SCORE = re.compile(r"\s*\btotal (?:score|points)\b.*", re.IGNORECASE | re.DOTALL)
+
+
+def _is_answer(holder: dict) -> bool:
+    """Whether an Observation, or a component, is known to be the answer to one question of a questionnaire."""
+    concept = holder.get("code") or {}
+    said = [str(t) for t in (concept.get("text"), *(c.get("display") for c in concept.get("coding") or [])) if t]
+    if _coding(concept, LOINC) in _TOTALS:
+        return False
+    return any(c.get("system") == LOINC and c.get("code") in _QUESTIONS for c in concept.get("coding") or []) or any(questionnaires.one_question(t) for t in said) or (
+        any(_NAMED.search(t) and not _ANTIBODY.search(t) for t in said) and not any(_TOTAL_SCORE.search(t) for t in said))
+
+
+def _is_total(obs: dict) -> bool:
+    """Whether an observation of any category is a named questionnaire's total."""
+    label = _label(obs.get("code")) or ""
+    return _coding(obs.get("code"), LOINC) in _TOTALS or bool(_NAMED.search(label) and _TOTAL_SCORE.search(label))
+
+
+def survey_score(obs: dict, scrub: Scrubber) -> dict | None:
+    """A survey Observation as a `questionnaires` item: only one whose code or name says it is a total score, with a plain number."""
+    if obs.get("status") in _NO_RESULT:
+        return None
+    label = scrub(_label(obs.get("code"))) or ""
+    name = _TOTALS.get(_coding(obs.get("code"), LOINC)) or (" ".join(_TOTAL_SCORE.sub("", label).split()) if _TOTAL_SCORE.search(label) else "")
+    value = _value(obs, scrub)
+    if not name or not isinstance(value, dict) or value.get("comparator"):
+        return None
+    raw = value["value_raw"] + ("%" if value.get("unit_raw") == "%" else "")
+    fields = questionnaires.score_fields(raw, None)
+    if fields["score_num"] is None:
+        return None
+    severity = next((i["text"] for i in obs.get("interpretation") or [] if i.get("text")), None)
+    item = {"instrument": name, "answered_at": obs.get("effectiveDateTime") or (obs.get("effectivePeriod") or {}).get("start"), **fields, "severity": scrub(severity)}
+    return {k: v for k, v in item.items() if v is not None}
+
+
+# ---- cultures, and the antibiotics tested against what grew ------------------------------------------------------
+
+_CULTURE = re.compile(r"\bcultures?\b", re.IGNORECASE)
+_TESTED = re.compile(r"\bsusceptibilit|\bMIC\b|\bminimum inhibitory", re.IGNORECASE)
+# Words of a result that names no organism, and what an organism's own name may hold of them ("coagulase negative", "(ESBL positive)").
+_NO_NAME = re.compile(r"\b(?:no|not|none|negative|positive|normal|mixed|flora|contamina\w*|pending|preliminary|final|see|growth|isolated|detected|present|absent|unknown|unidentified|other"
+                      r"|sterile|abnormal|few|many|rare|light|moderate|heavy|bacteria|organisms?|pathogens?|gram|commensal\w*|\w*significant|cultures?|(?:non)?reactive|indeterminate"
+                      r"|equivocal|invalid|rejected|cancell?ed|specimen|sample|tests?|results?|done|performed|colon(?:y|ies)|yes)\b", re.IGNORECASE)
+_IN_A_NAME = re.compile(r"\([^)]*\)|\b(?:coagulase|lactose|oxidase)[\s-]+(?:negative|positive)\b|\b(?:esbl|kpc|mrsa|vre|cre)[\s-]+positive\b", re.IGNORECASE)
+_CALL_WORDS = re.compile(r"\s*(?:(?:non[\s-]*)?(?:susceptible|sensitive|resistant)|intermediate|(?:SDD|NS|[SIR])\b)", re.IGNORECASE)
+_CALL_CODES = {"S", "I", "R", "SDD", "NS"}
+
+
+def _calls(holder: dict) -> list[str]:
+    return [c["code"] for i in holder.get("interpretation") or [] for c in i.get("coding") or [] if c.get("code") in _CALL_CODES]
+
+
+def _is_tested(holder: dict) -> bool:
+    """An antibiotic tested against something that grew: by its name, or by a susceptible/resistant call with no range and no
+    other words for a result: some systems send R for "Reactive", which is a lab result."""
+    if _TESTED.search(_label(holder.get("code")) or ""):
+        return True
+    text = holder.get("valueString") or _label(holder.get("valueCodeableConcept"))
+    return bool(_calls(holder)) and not holder.get("referenceRange") and (not text or bool(re.search(r"\d", text) or _CALL_WORDS.match(text)))
+
+
+def _is_part(holder: dict, parent: dict) -> bool:
+    """`_is_tested` for what the bundle ties to `parent`: under a culture, any susceptible/resistant call is an antibiotic's."""
+    return _is_tested(holder) or bool(_calls(holder) and _CULTURE.search(_label(parent.get("code")) or ""))
+
+
+def culture(obs: dict, scrub: Scrubber, tested: bool = False) -> dict | None:
+    """A culture Observation as a `cultures` item, or None when it isn't one with words for a result. The organism is a coded
+    value, or the text of one with antibiotics tied to it (`tested`), with no word of a result in it (`_NO_NAME`); any
+    other text, such as "Sterile" or "Mixed flora", is the culture's `result` as written."""
+    label = scrub(_label(obs.get("code"))) or ""
+    value = _value(obs, scrub) if _CULTURE.search(label) and obs.get("status") not in _NO_RESULT else None
+    text = value.get("value_text") if isinstance(value, dict) else None
+    if not text or not re.search(r"[^\W\d_]", text):
+        return None
+    plain = _IN_A_NAME.sub(" ", text)
+    named = ("valueCodeableConcept" in obs or (tested and len(text.split()) <= 6)) and bool(plain.strip()) and not _NO_NAME.search(plain)
+    item = {"test": label, "specimen": scrub((obs.get("specimen") or {}).get("display")), "organism" if named else "result": text,
+            "collected_at": obs.get("effectiveDateTime") or (obs.get("effectivePeriod") or {}).get("start")}
+    return {k: v for k, v in item.items() if v is not None}
+
+
+def antibiotic(holder: dict, grown: dict, scrub: Scrubber) -> dict | None:
+    """One antibiotic against the organism of `grown`; None when the bundle gives neither a value nor a result."""
+    name, _, how = (scrub(_label(holder.get("code"))) or "").partition(" [Susceptibility]")
+    value, found = _value(holder, scrub), next(iter(_calls(holder)), None)
+    if not name or not isinstance(value, dict | None):
+        return None
+    raw = (value or {}).get("value_raw")
+    if raw and not re.search(r"\d", raw):  # "Susceptible": the result, not an amount
+        found, raw = found or raw, None
+    method = scrub(_label(holder.get("method"))) or re.sub(r"^\s*by\s+", "", how).strip()
+    item = {k: grown[k] for k in ("organism", "specimen", "collected_at") if k in grown} | {
+        "antibiotic": name, **(cultures.value_fields(raw, scrub) if raw else {}), "unit_raw": (value or {}).get("unit_raw") if raw else None,
+        "result": found, "method": method or None}
+    return None if cultures.says_nothing(cultures.SUSCEPTIBILITIES, item) else {k: v for k, v in item.items() if v is not None}
+
+
+class Microbiology:
+    """The bundle's cultures, and which antibiotic belongs to which: only by the links the bundle itself gives."""
+
+    def __init__(self, bundle: dict, scrub: Scrubber):
+        self.scrub, self.by_ref = scrub, {}
+        observations = []
+        for entry in bundle.get("entry", []):
+            res = entry.get("resource")
+            if not isinstance(res, dict) or res.get("resourceType") != "Observation":
+                continue
+            observations.append(res)
+            for ref in (entry.get("fullUrl"), f"Observation/{res['id']}" if res.get("id") else None):
+                if ref:
+                    self.by_ref[ref] = None if ref in self.by_ref and self.by_ref[ref] is not res else res  # one name for two: neither
+        self.members: dict[int, list[dict]] = {}  # an antibiotic's cultures
+        for res in observations:
+            for key in ("hasMember", "derivedFrom"):
+                for link in res.get(key) or []:
+                    other = self._at(link.get("reference") if isinstance(link, dict) else None)
+                    if other is None or other is res:
+                        continue
+                    parent, child = (res, other) if key == "hasMember" else (other, res)
+                    if _is_part(child, parent) and not any(p is parent for p in self.members.get(id(child), [])):
+                        self.members.setdefault(id(child), []).append(parent)
+        tied = {id(p) for parents in self.members.values() for p in parents}
+        self.cultures: dict[int, dict] = {}
+        for res in observations:
+            parts = any(isinstance(c, dict) and _is_part(c, res) for c in res.get("component") or [])
+            if not _is_tested(res) and (item := culture(res, scrub, tested=parts or id(res) in tied)):
+                self.cultures[id(res)] = item
+
+    def _at(self, ref) -> dict | None:
+        ref = str(ref or "").split("/_history/")[0]
+        return self.by_ref.get(ref) or self.by_ref.get("/".join(ref.split("/")[-2:]))
+
+    def _alone(self, grown: dict) -> bool:
+        """Whether no other culture here names the same organism of the same sample: a row couldn't say which of the two it is."""
+        def same(c: dict) -> tuple:
+            return tuple(" ".join((c.get(k) or "").casefold().split()) for k in ("organism", "specimen", "collected_at"))
+        return sum(same(c) == same(grown) for c in self.cultures.values()) == 1
+
+    def read(self, obs: dict) -> tuple[list[dict], list[dict], int] | None:
+        """(cultures, susceptibilities, how many of its antibiotics or parts were left out), or None for an observation that is neither."""
+        if obs.get("status") in _NO_RESULT:
+            return None
+        if grown := self.cultures.get(id(obs)):
+            rows, left = [], 0
+            for c in (c for c in obs.get("component") or [] if isinstance(c, dict)):
+                row = antibiotic(c, grown, self.scrub) if _is_part(c, obs) and grown.get("organism") and self._alone(grown) else None
+                rows += [row] if row else []
+                left += row is None
+            return [grown], rows, left
+        if not _is_tested(obs) and id(obs) not in self.members:
+            return None
+        parents = [g for p in self.members.get(id(obs), []) if (g := self.cultures.get(id(p))) and g.get("organism")]
+        row = antibiotic(obs, parents[0], self.scrub) if len(parents) == 1 and self._alone(parents[0]) else None
+        return [], [row] if row else [], int(row is None)
 
 
 def vital_signs(obs: dict, scrub: Scrubber) -> tuple[list[dict], bool]:
@@ -525,11 +710,30 @@ def bundle_record(bundle: dict, doc_id: str, scrub: Scrubber, machine: str, tz: 
     """The verified document for a bundle, how many resources it skipped, and how many observations held a value it
     doesn't read (those are not also counted as skipped). Times are written in `tz` (`local_time`)."""
     labs, conds, algs, meds, skipped, unread = [], [], [], [], 0, 0
-    vitals, vaccines, procedures, kin = [], [], [], []
+    vitals, vaccines, procedures, kin, scores, grown, tested = [], [], [], [], [], [], []
+    try:
+        micro = Microbiology(bundle, scrub)
+    except (AttributeError, KeyError, TypeError):  # links or values not shaped as FHIR: read below as any observation is
+        micro = None
     for res in _resources(bundle):
         kind = res.get("resourceType")
         item = None
         if kind == "Observation":
+            if _in_category(res, "survey") or _is_answer(res) or _is_total(res):
+                row = survey_score(res, scrub) if not _is_answer(res) else None
+                skipped += len(res.get("component") or []) if row else 1
+                if row:
+                    row["answered_at"] = local_time(row.get("answered_at"), tz)
+                    scores.append({k: v for k, v in row.items() if v is not None})
+                continue
+            if micro and (found := micro.read(res)):
+                for rows, into in ((found[0], grown), (found[1], tested)):
+                    into += [r | ({"collected_at": local_time(r["collected_at"], tz)} if "collected_at" in r else {}) for r in rows]
+                skipped += found[2]
+                continue
+            if answers := [c for c in res.get("component") or [] if isinstance(c, dict) and _is_answer(c)]:
+                skipped += len(answers)
+                res = res | {"component": [c for c in res["component"] if not any(c is a for a in answers)]}
             read, when, into = (vital_signs, "measured_at", vitals) if _is_vital_sign(res) else (lab_results, "collected_at", labs)
             rows, partly_unread = read(res, scrub)
             unread += int(partly_unread)
@@ -572,7 +776,8 @@ def bundle_record(bundle: dict, doc_id: str, scrub: Scrubber, machine: str, tz: 
                 if key in item:
                     item[key] = local_time(item[key], tz)
             target.append(item)
-    dates = sorted(d[:10] for d in [x.get("collected_at") for x in labs] + [x.get("measured_at") for x in vitals] if d)
+    dates = sorted(d[:10] for d in [x.get("collected_at") for x in labs] + [x.get("measured_at") for x in vitals]
+                   + [x.get("answered_at") for x in scores] + [x.get("collected_at") for x in grown] if d)
     doc = {
         "doc_id": doc_id,
         "source_kind": "fhir",
@@ -589,6 +794,9 @@ def bundle_record(bundle: dict, doc_id: str, scrub: Scrubber, machine: str, tz: 
         "immunizations": vaccines or None,
         "procedures": procedures or None,
         "family_history": kin or None,
+        "questionnaires": scores or None,
+        "cultures": grown or None,
+        "susceptibilities": tested or None,
     }
     return {k: v for k, v in doc.items() if v is not None}, skipped, unread
 
@@ -691,7 +899,8 @@ def summary(rep: ImportReport) -> str:
     return (
         f"Imported {rep.imported} FHIR bundle(s): {r['lab_results']} lab result(s), {r['conditions']} condition(s), "
         f"{r['allergies']} allerg(ies), {r['med_mentions']} medication mention(s), "
-        f"{r['measurements']} vital sign(s), {r['immunizations']} vaccination(s), {r['procedures']} procedure(s), {r['family_history']} family history row(s); {rep.skipped_resources} resource(s) skipped{unread}. "
+        f"{r['measurements']} vital sign(s), {r['immunizations']} vaccination(s), {r['procedures']} procedure(s), {r['family_history']} family history row(s), "
+        f"{r['questionnaires']} questionnaire score(s), {r['cultures']} culture result(s), {r['susceptibilities']} antibiotic(s) tested; {rep.skipped_resources} resource(s) skipped{unread}. "
         f"{rep.already} already imported, {rep.unmatched} not matched to a profile, "
         f"{rep.refused} refused, {rep.not_fhir} other file(s) left in inbox/."
     )

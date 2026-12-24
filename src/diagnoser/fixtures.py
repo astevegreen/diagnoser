@@ -431,6 +431,23 @@ def fhir_bundle() -> dict:
             "condition": [{"code": {"text": "Type 2 diabetes"}, "onsetAge": {"value": 52, "unit": "years"}}],
         },
     ]
+    survey = [{"coding": [{"system": "http://terminology.hl7.org/CodeSystem/observation-category", "code": "survey"}]}]
+    who = {"status": "final", "subject": {"reference": "Patient/pat-1"}}
+    resources += [
+        {"resourceType": "Observation", "id": "phq-total", "category": survey, **who, "effectiveDateTime": "2025-03-14",
+         "code": {"coding": [{"system": "http://loinc.org", "code": "44261-6"}], "text": "Patient Health Questionnaire 9 item (PHQ-9) total score"},
+         "valueInteger": 6},
+        {"resourceType": "Observation", "id": "phq-item", "category": survey, **who, "effectiveDateTime": "2025-03-14",
+         "code": {"coding": [{"system": "http://loinc.org", "code": "44250-9"}], "text": "Little interest or pleasure in doing things"}, "valueInteger": 1},
+        {"resourceType": "Observation", "id": "cult-1", **who, "effectiveDateTime": "2025-01-19", "specimen": {"display": "Urine"},
+         "code": {"coding": [{"system": "http://loinc.org", "code": "630-4"}], "text": "Bacteria identified in Urine by Culture"},
+         "valueCodeableConcept": {"text": "Escherichia coli"}, "hasMember": [{"reference": "Observation/susc-1"}]},
+        {"resourceType": "Observation", "id": "susc-1", **who, "effectiveDateTime": "2025-01-19",
+         "code": {"text": "Ciprofloxacin [Susceptibility] by Minimum inhibitory concentration (MIC)"},
+         "valueQuantity": {"value": 0.25, "comparator": "<=", "unit": "ug/mL"}, "interpretation": [{"coding": [{"code": "S"}]}]},
+        {"resourceType": "Observation", "id": "susc-2", **who, "effectiveDateTime": "2025-01-19",
+         "code": {"text": "Ampicillin [Susceptibility]"}, "interpretation": [{"coding": [{"code": "R"}]}], "valueString": "Resistant"},
+    ]
     return {"resourceType": "Bundle", "type": "collection", "entry": [{"fullUrl": f"urn:uuid:{r['id']}", "resource": r} for r in resources]}
 
 
@@ -1030,6 +1047,32 @@ def write_demo_tests(fx: Fixture) -> list[str]:
     return [d for d, *_ in _DEMO_TESTS]
 
 
+def write_demo_scores_and_cultures(fx: Fixture) -> list[str]:
+    """Write three synthetic visits with questionnaire scores, one printing no maximum, and a culture report with two organisms."""
+    visits = [
+        ("d000000000000012", "2023-09-05", [("PHQ-9", None, "11", "27", "Moderate"), ("GAD-7", None, "8", "21", None)]),
+        ("d000000000000013", "2024-02-06", [("PHQ-9", None, "7", "27", None), ("GAD-7", None, "5", "21", None), ("Oswestry Disability Index", None, "22%", None, None)]),
+        ("d000000000000014", "2024-08-13", [("PHQ-9", None, "4", "27", None), ("AUDIT-C", None, "2", None, None)]),
+    ]
+    for doc_id, day, rows in visits:
+        _write_measured(fx, doc_id, "visit_note", day, [], questionnaires=[
+            {k: v for k, v in {"page": 1, "instrument": name, "subscale": part, "answered_at": day, "score_raw": score, "score_num": float(score.rstrip("%")),
+                               "score_max": top, "severity": said}.items() if v is not None}
+            for name, part, score, top, said in rows])
+    day, doc_id, sample = "2024-06-03", "d000000000000015", {"page": 1, "specimen": "Urine, clean catch", "collected_at": "2024-06-03"}
+    _write_measured(fx, doc_id, "lab_report", day, [], cultures=[
+        sample | {"test": "Urine culture", "organism": "Escherichia coli", "growth": ">100,000 CFU/mL"},
+        sample | {"test": "Urine culture", "organism": "Enterococcus faecalis", "growth": "10,000-50,000 CFU/mL"},
+    ], susceptibilities=[
+        sample | {"organism": organism, "antibiotic": name, "comparator": sign, "value_raw": (sign or "") + value, "value_num": float(value), "unit_raw": "ug/mL",
+                  "result": call, "method": "MIC"}
+        for organism, tests in (
+            ("Escherichia coli", [("Ampicillin", ">=", "32", "R"), ("Ciprofloxacin", "<=", "0.25", "S"), ("Nitrofurantoin", "<=", "16", "S")]),
+            ("Enterococcus faecalis", [("Ampicillin", "<=", "2", "S"), ("Nitrofurantoin", "<=", "16", "S"), ("Vancomycin", None, "1", "S")]))
+        for name, sign, value, call in tests])
+    return [d for d, *_ in visits] + [doc_id]
+
+
 DEMO_NOTE = "Clinic letter with results.md"
 _DEMO_NOTE_TEXT = """# Synthetic Clinic, results letter
 
@@ -1090,6 +1133,7 @@ def demo_fixtures(base: Path) -> Fixture:
     write_demo_microbiome(fx)
     write_demo_visit(fx)
     write_demo_tests(fx)
+    write_demo_scores_and_cultures(fx)
     write_demo_brief(fx, "pa", "2024-07-01")
     from diagnoser.fixtures_tracking import write_demo_tracking
     from diagnoser.rebuild import run_rebuild
