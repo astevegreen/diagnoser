@@ -10,7 +10,7 @@ from fastapi.testclient import TestClient
 from ideas_docs import DOCS, Shelf, bundle
 from test_differential_record import submission
 
-from diagnoser import brief, contract, differential_record, events, evidence, fhir, ideas, measurements, query, records, review, rowdrop, share_check, trends
+from diagnoser import brief, contract, differential_record, events, evidence, fhir, ideas, issues, measurements, possibilities, query, records, review, rowdrop, share_check, trends
 from diagnoser.errors import UserError
 from diagnoser.fixtures import OWNER, fhir_bundle
 from diagnoser.pdflib import pymupdf
@@ -389,6 +389,22 @@ def test_a_symptom_told_to_an_ai_can_be_cited_and_the_chat_itself_cant(filed):
             _submit(filed, f"documents/{filed.ids[name]}", place={"line": 2})
 
 
+def test_another_issue_can_be_cited_and_a_closed_one_reads_as_closed(filed):
+    old = {"issue_id": "is-0000000d"}
+    events.append(filed.root, "pa", "laptop", events.new(issues.REPORTED, issue="Wrist ache", onset="2019-05", **old))
+    events.append(filed.root, "pa", "laptop", events.new(issues.CLOSED, ended="2019-08", reason="only the owner reads this", **old))
+    filed.rebuild()
+    ref = "issues/is-0000000d"
+    for kind in ("symptom", "owner_statement"):
+        run, _ = _submit(filed, ref, kind)
+        (kept,) = [e for e in run["hypotheses"][0]["evidence"] if e["direction"] == "for"]
+        assert (kept["ref_table"], kept["ref_id"]) == ("issues", "is-0000000d")
+    context = _context(filed)
+    assert "only the owner reads this" not in json.dumps(context)
+    assert possibilities._cited(ref, evidence.refs(context)) == "Wrist ache, since 2019-05, ended 2019-08, a closed issue"
+    assert "Wrist ache, since 2019-05, ended 2019-08, a closed issue" in _client(filed.fx).get("/possibilities", params={"profile": "pa"}).text
+
+
 def test_lines_an_idea_covers_are_no_evidence_and_the_rest_of_the_letter_is(filed):
     letter = f"documents/{filed.ids['letter']}"
     for place in ({"line": 2}, {"line": 1, "line_end": 3}):
@@ -414,8 +430,6 @@ def test_a_page_is_no_evidence_for_the_idea_it_holds(shelf):
 
 
 def test_the_page_words_a_cited_symptom_with_whose_account_it_is():
-    from diagnoser import possibilities
-
     row = {"title": "tingling in both feet", "body_site": "feet", "onset": "March 2024", "course": "worse at night", "authored_by": "ai"}
     assert possibilities._felt(row) == "tingling in both feet, feet, began March 2024, worse at night, from your note, written with an AI"
     assert possibilities._felt({"title": "fatigue", "ended": "2025", "authored_by": "provider"}) == "fatigue, ended 2025"

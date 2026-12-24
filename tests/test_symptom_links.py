@@ -176,6 +176,15 @@ def test_an_identifier_in_the_prefilled_words_is_refused(shelf, journal):
     assert r.status_code == 422 and not _events(shelf)
 
 
+def test_an_end_beside_still_there_isnt_filled_in_so_the_form_is_taken_as_it_stands(shelf):
+    still = copy.deepcopy(OVER)
+    still["symptoms"][0]["status"] = "active"
+    doc = _verified(shelf, reply=still)
+    form = _form(_rows(shelf, doc), "Start the issue")
+    assert "over" not in form and (form["ended"], form["ended_partial"]) == ("", "")
+    assert _start(shelf, doc).endswith("msg=issue_created")
+
+
 def test_a_date_the_form_cant_take_is_left_empty(shelf):
     doc = _verified(shelf, "letter")  # "onset": "six months"
     form = _form(_rows(shelf, doc), "Start the issue")

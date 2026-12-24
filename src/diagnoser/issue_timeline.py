@@ -24,9 +24,10 @@ Panels that share one time axis, each drawn only when it has something:
   for a document's vital signs: one per day, naming each sign and the count. A removed reading has none;
 - **medications**: the strip the lab charts have (`trends._add_strip`).
 
-The window starts 12 months before the onset (its earliest day) or the first
-check-in, whichever came first: PLAN §5.2's window for `regimen_near`. It ends
-today, or at the last check-in or the issue's last closing when it is closed.
+The window starts 12 months before the onset (its earliest day), the first
+check-in or the day a closed issue ended, whichever came first: PLAN §5.2's
+window for `regimen_near`. It ends today, or, for a closed issue, at its last
+closing or the day it ended, if earlier, or at a later check-in.
 
 The issue, its check-ins and its history answers come from the event files, as on the Issues page,
 and the typed home readings too, as on Trends, so a new one shows at once. The rest comes from the cache, as of the last

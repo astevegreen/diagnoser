@@ -73,10 +73,11 @@ def _start(item: dict) -> dict:
     """What "Start an issue from this" is filled in with: the row's own words, for the owner to change."""
     labels, ended, status = review.labels(TABLE), _date(item.get("ended")), item.get("status")
     noted = "; ".join(f"{labels[k]}: {item[k]}" for k in _NOTED if item.get(k))
+    over = status == ideas.RESOLVED or bool(ended and status != ideas.ACTIVE)
     return {
         "title": str(item.get("title") or "")[:issues.TEXT_MAX], "body_site": str(item.get("body_site") or "")[:issues.TEXT_MAX], "body_system": None,
-        "onset": _date(item.get("onset")), "ended": ended, "notes": noted[:issues.NOTE_MAX],
-        "over": status == ideas.RESOLVED or bool(ended and status != ideas.ACTIVE),
+        "onset": _date(item.get("onset")), "notes": noted[:issues.NOTE_MAX],
+        "over": over, "ended": ended if over else "",  # an end beside "still there" would be refused as it stands
     }
 
 

@@ -418,8 +418,9 @@ def _issues(book, profile: str, find: _Finder) -> None:
         listed = {r["event_id"] for r in issues._timeline(book, issue_id) if r["kind"] == "checkin"} if i["status"] == "active" else set()
         history = [("History", f"{a['question']} {_join(a['answer'], a['detail'])}") for a in book.answers.get((profile, issue_id), {}).values()]
         changes = [("Reason", h["reason"]) for h in book.history if h["issue_id"] == issue_id and h["reason"]]
+        state = f"{i['status']}, ended {i['ended']}" if i["ended"] else i["status"]
         find.add("issues", i["title"], [("Where", i["body_site"]), ("Background", i["notes"]), *changes, *history],
-                 date=i["onset"] or "", detail=i["status"], source="issue, date it started" if i["onset"] else "issue",
+                 date=i["onset"] or "", detail=state, source="issue, date it started" if i["onset"] else "issue",
                  href=f"{page}#issue-{issue_id}")
         for c in book.checkins:
             if c["issue_id"] != issue_id:
