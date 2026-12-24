@@ -606,7 +606,9 @@ The plan was agreed with Antigravity over agent-bridge on 24 Dec 2026. The owner
 
 Five invented people in seven plays, up to three visits each over as much as 110 days (`docs/playtests/README.md`). Everyone finished, and the last five plays corrected every value the stand-in misread. The findings were checked in the app's pages, code or the pictures of the round, not by a real person; the wording is a proposal.
 
-- [ ] **The review page cuts off the values to check** (technical, first). At a window 1280 pixels wide a value of 12.9 shows as "12." and a range of 13.5-17.5 as "13.5-1". The testers said so in most plays. Give the value, unit and range their full width.
+**The owner decided on 24 Dec 2026 that the findings need fixing.** An item marked owner still needs its choice made before it is built. The items on what the playtests miss and on installing were added after that.
+
+- [ ] **The review page cuts off the values to check** (technical). At a window 1280 pixels wide a value of 12.9 shows as "12." and a range of 13.5-17.5 as "13.5-1". The testers said so in most plays. Give the value, unit and range their full width.
 - [ ] **The privacy step says more than it does** (wording). Setup says personal details are removed "before any AI tool sees your medical records", but PDFs and pictures go to Gemini as they are, names included. Only `docs/setup-windows.md` says that. Say it on the privacy step and beside PDFs on the Extract page.
 - [ ] **The first screen speaks to a programmer** (technical). With no person added, Home says to add a profile in `private/profiles.toml`, lists seven "couldn't check" lines and shows a terminal command. Offer one button that adds the first person.
 - [ ] **The first two setup steps are in the wrong order** (technical). Step 1 asks for a name but has no box until a person exists, and the person is added in step 2, under "Add another person".
@@ -620,5 +622,12 @@ Five invented people in seven plays, up to three visits each over as much as 110
   3. Keep one at a time and only fix the words.
 - [ ] **The progress count includes files that won't be read** (technical): "2 of 3" when one new paper is being read.
 - [ ] **What the brief shows** (owner, medical). In-range results are left out, so TSH appears without its free T4 and a low-normal B12 beside new numbness is missing. An empty allergy list prints a dash, which can be read as "none". Trends lists a result with no range or flag beside it.
-- [ ] **Installing from nothing isn't tested** (owner, scope). The stories start after someone else installed Diagnoser.
+- [ ] **The playtests don't cover the whole way from download to follow-up visits.** The owner asked for playtests from first setup to long-term use, and then whether they cover downloading and doctor's notes. They don't. Missing:
+  - [ ] **Doctor's notes from later visits** (technical). The only one is a two-line letter at the first visit, for Linda, Ruth and Anand; every later paper is a blood test. Add after-visit notes to the later visits: a changed dose, a stopped medicine, a new diagnosis, a test or referral to follow up, and a note that disagrees with what the person logged. Measure whether each one reaches the medication list, the issues and the follow-ups.
+  - [ ] **Download and install** (technical). The stories start with Diagnoser installed and pointed at the papers. The weekly `Setup guide` workflow shows that most of the guide's steps up to `inventory` run on a clean Windows machine, not that a person can follow them. Give testers a clean, throwaway Windows machine and only what a new user gets, as a round of its own.
+  - [ ] **Updating to a new version, and restoring a backup on a new computer** (technical). No story does either.
+- [ ] **Installing needs a terminal** (owner, scope). `docs/setup-windows.md` asks for PowerShell, three `winget` installs, a git commit and hand-edited settings files, which someone like Linda can't be expected to do. PLAN §2 says no packaged app in v1. Options:
+  1. **Recommended:** one setup file to double-click that installs what is needed, asks for the records folder and puts the icon on the desktop. The page itself stays as it is.
+  2. Keep PLAN's decision, and say plainly that someone technical installs it for others.
+  3. A full packaged app with its own updates.
 - [ ] **Plant a misread that the checks don't flag** (technical). Every one so far was also marked by the app, so the round doesn't show whether a person notices one alone.
