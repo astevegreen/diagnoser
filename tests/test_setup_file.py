@@ -189,4 +189,5 @@ def test_nothing_is_touched_while_the_app_is_open(setup, cut_off):
     finally:
         program.communicate(b"\n")
     assert proc.returncode == 1 and "Diagnoser is still open" in proc.stdout
+    assert "CategoryInfo" not in proc.stdout  # no programmer's details for a problem the person can fix
     assert _in_use(base) == ("old", "mine")

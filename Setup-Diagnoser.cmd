@@ -90,15 +90,18 @@ function Clear-Leftovers {
     }
 }
 
-# Runs a program, prints its lines and returns them; $script:Code is its exit code.
-function Invoke-Program([string]$Exe, [string[]]$Arguments) {
+# Runs a program, prints its lines and returns them; $script:Code is its exit code. With -Quietly it prints them only when
+# the program fails.
+function Invoke-Program([string]$Exe, [string[]]$Arguments, [switch]$Quietly) {
     $ErrorActionPreference = 'Continue'  # 5.1 makes an error of every line a program writes to stderr
-    $lines = @(& $Exe @Arguments 2>&1 | ForEach-Object { $line = "$_"; Write-Host "    $line"; $line })
+    $lines = @(& $Exe @Arguments 2>&1 | ForEach-Object { $line = "$_"; if (-not $Quietly) { Write-Host "    $line" }; $line })
     $script:Code = $LASTEXITCODE
+    if ($Quietly -and $script:Code -ne 0) { $lines | ForEach-Object { Write-Host "    $_" } }
     return $lines
 }
 
-function Invoke-Diagnoser([string[]]$Arguments) { return Invoke-Program $Python (@('-I', '-m', 'diagnoser') + $Arguments) }
+# Diagnoser's own lines are for people who type commands, so a person setting it up sees them only when something fails.
+function Invoke-Diagnoser([string[]]$Arguments) { return Invoke-Program $Python (@('-I', '-m', 'diagnoser') + $Arguments) -Quietly }
 
 function Read-PapersFolder {
     if ($Quiet) { return $env:DIAGNOSER_SETUP_RECORDS }
@@ -317,7 +320,7 @@ try {
     Write-Host 'Stopped.'
 } catch {
     $exit = 1
-    Write-Host ($_ | Out-String)
+    if ($_.Exception -isnot [PlainError]) { Write-Host ($_ | Out-String) }
     $text = if ($_.Exception -is [PlainError]) { $_.Exception.Message }
             else { "Something went wrong, so the setup didn't finish. Your papers weren't touched. Double-click the setup file to try again.`n`nThe details are in this file:`n$Log" }
     $null = Show-Box $text 'OK' 'Error'
