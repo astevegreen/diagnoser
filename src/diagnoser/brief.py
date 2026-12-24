@@ -557,11 +557,12 @@ def _medications(conn: sqlite3.Connection, profile: str, limits: dict[str, int],
 def _allergies(conn: sqlite3.Connection, profile: str, cites: _Cites, limits: dict[str, int]) -> dict:
     """The stated allergies, then the ones only suspected, so the row limit never hides a stated one behind them. One that
     a document states and another only suspects is stated."""
+    certainty = "a.certainty" if _has_column(conn, "allergies", "certainty") else "NULL"  # a cache from before it
     rows = _rows(
         conn,
-        """SELECT a.substance, a.certainty, a.rxcui, a.reaction, a.severity, a.basis, a.doc_id, a.page, a.line, a.line_end, d.authored_by
+        f"""SELECT a.substance, {certainty} AS certainty, a.rxcui, a.reaction, a.severity, a.basis, a.doc_id, a.page, a.line, a.line_end, d.authored_by
            FROM allergies a LEFT JOIN documents d USING (doc_id) JOIN profiles p USING (profile_id)
-           WHERE p.token = ? ORDER BY a.certainty IS NOT NULL, a.substance COLLATE NOCASE, a.id""",
+           WHERE p.token = ? ORDER BY {certainty} IS NOT NULL, a.substance COLLATE NOCASE, a.id""",
         (profile,),
     )
     stated = {k for r in rows if not r["certainty"] for k in _allergen(r)}

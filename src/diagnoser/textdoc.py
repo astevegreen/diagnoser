@@ -86,8 +86,8 @@ FREE_TEXT = {
     "questionnaires": ("severity",),
     "cultures": ("result",),
     "susceptibilities": ("antibiotic",),
-    "ideas": ("label", "detail"),
-    "symptoms": ("title", "body_site", "onset", "ended", "course", "triggers", "relief", "treatment_tried", "detail"),
+    "ideas": ideas.IDEA_TEXT,
+    "symptoms": ideas.SYMPTOM_TEXT,
 }
 TABLES = ("lab_results", "measurements", *FREE_TEXT)
 

@@ -1,4 +1,4 @@
-"""Ideas and symptoms: what somebody only thinks, kept apart from what is known (PLAN §5.1, §6.4).
+"""Ideas and symptoms: what somebody only thinks, kept apart from what is known (PLAN §5.1, §6.6).
 
 - **`ideas`** holds a cause, a test, a treatment or an allergy that somebody thought of and nobody established, with who
   raised it (`raised_by`) and, when the document says so, who ruled it out. A diagnosis a clinician made is a
@@ -30,6 +30,8 @@ RULES_OUT = (CLINICIAN, SELF)  # whose word can go on the Ruled out list; an AI'
 SUSPECTED = "suspected"
 ACTIVE, RESOLVED, UNKNOWN = "active", "resolved", "unknown"
 SYMPTOM_STATUSES = (ACTIVE, RESOLVED, UNKNOWN)
+IDEA_TEXT = ("label", "detail")  # the columns in the document's own words, any of which may hold anything it says
+SYMPTOM_TEXT = ("title", "body_site", "onset", "ended", "course", "triggers", "relief", "treatment_tried", "detail")
 LOCAL_NOTES = ("text-note-", "page-note-")  # how a local note's extractor version begins
 PERSONAL = (SELF, AI)  # the authors (`records.AUTHORS`) whose documents aren't a clinic's
 
@@ -129,8 +131,9 @@ def _check(table: str, i: int, row: dict, kind: str) -> dict:
 
 
 def from_condition(row: dict, author: str | None) -> dict:
-    """A condition the owner says nobody diagnosed, as the idea it is. Its code goes: it says which illness, not whose guess."""
-    onset = str(row.get("onset") or "").strip()
+    """A condition the owner says nobody diagnosed, as the idea it is. Its code goes: it says which illness, not whose guess.
+    Its status and onset stay, in the detail: a "ruled out" there is the document's word, and by whom is the owner's to say."""
+    said = [f"{word} {v}" for word, k in (("status:", "status"), ("since", "onset")) if (v := str(row.get(k) or "").strip())]
     return {k: row[k] for k in ("page", "line", "line_end") if row.get(k)} | {
         "kind": CAUSE, "label": row["label"], "raised_by": author if author in PERSONAL else CLINICIAN,
-    } | ({"detail": f"since {onset}"} if onset else {})
+    } | ({"detail": ", ".join(said)} if said else {})

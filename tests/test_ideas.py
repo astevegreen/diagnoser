@@ -1,4 +1,4 @@
-"""Facts, symptoms and ideas kept apart, from the reply to the agents' views and the brief (ideas.py, PLAN §5.1 and §6.4). Synthetic data only."""
+"""Facts, symptoms and ideas kept apart, from the reply to the agents' views and the brief (ideas.py, PLAN §5.1 and §6.6). Synthetic data only."""
 
 import json
 import re
@@ -521,11 +521,71 @@ def test_the_share_check_looks_for_symptoms_and_ideas(filed):
     assert {"tingling in both feet", "quartz test"} <= terms
 
 
+@pytest.mark.parametrize("verified_first", [True, False])
+def test_an_ai_chat_kept_as_a_note_and_then_read_still_gives_agents_no_text(shelf, verified_first):
+    """The reading keeps the note's whole text beside its rows, under a section name the owner can change."""
+    import dataclasses
+    from types import SimpleNamespace
+
+    from diagnoser import extract, fixtures, inventory, note_reading, sending, setup_page, transcribe
+    from diagnoser.serve.results import read_note
+    from ideas_docs import CHAT, CHAT_REPLY
+
+    fx = shelf.fx
+    path = fx.cfg.raw_roots["pa1"] / "kept.md"
+    path.write_text(CHAT, encoding="utf-8", newline="\n")
+    inventory.write(fx.cfg, inventory.scan(fx.cfg).inventory)
+    sha = inventory.sha256_file(path)
+    doc = sha[:16]
+    sending.set_authors(shelf.root, {doc: "ai"})
+    extract.run_extract(fx.cfg, None, [doc], text_as_note=True, engine=fixtures._NoWordsEngine())
+    if verified_first:
+        review.verify(shelf.root, "pa", doc, {"doc_type": "other", "doc_date": "2025-03-14", "authored_by": "ai"}, "desktop")
+        shelf.rebuild()
+    entry = inventory.Inventory.load(shelf.root / "private" / "inventory.json").entries[doc]
+    shown = sending.outgoing(path, dataclasses.replace(entry, author="ai"), setup_page.personal_masker(shelf.root))
+    sending.decide(shelf.root, doc, inventory.SEND, shown.mark, "ai")
+    reply = transcribe.FakeTranscriber({sha: {"doc_type": "other", "doc_date": "2025-03-14"} | CHAT_REPLY})
+    read_note(SimpleNamespace(ctx=fx.ctx), fx.cfg, note_reading.require(shelf.root, "pa", doc), reply)
+
+    rec = shelf.verify(doc, note_0_section="My chat", reading=shelf.screen(doc)["reading"]["at"])
+    assert "glimmer" in rec["notes"][0]["text"] and rec["notes"][0]["section"] == "My chat" and rec["symptoms"]
+    shelf.rebuild()
+    cache = fx.ctx.cache_db
+    got = query.document(cache, doc, Scrubber([]))
+    assert got["notes_not_shown"] == len(rec["notes"]) and got["ideas_not_shown"] and got["symptoms"] and "notes" not in got
+    seen = [got, query.run_query(cache, "SELECT text FROM notes", Scrubber([]))]
+    seen += [review.ai_preview(shelf.root, db, "pa", doc)["json_text"] for db in (cache, cache.with_suffix(".away"))]
+    assert "glimmer" not in json.dumps(seen)
+
+
+def test_a_condition_moved_to_ideas_keeps_its_status_and_onset():
+    moved = ideas.from_condition({"line": 3, "label": "Glimmer", "status": "ruled out", "icd10": "K99.6", "onset": "2012"}, "provider")
+    assert moved == {"line": 3, "kind": "cause", "label": "Glimmer", "raised_by": "clinician", "detail": "status: ruled out, since 2012"}
+    assert "detail" not in ideas.from_condition({"label": "Glimmer", "status": None, "onset": " "}, "ai")
+
+
+def test_the_brief_reads_a_cache_from_before_suspected_allergies(shelf):
+    import sqlite3
+
+    _allergies(shelf, [{"substance": "Almonds"}])
+    conn = sqlite3.connect(shelf.fx.ctx.cache_db)
+    try:
+        conn.execute("ALTER TABLE allergies RENAME COLUMN certainty TO later")
+        rows = brief.assemble(conn, "pa", TODAY)["sections"]["allergies"]["rows"]
+    finally:
+        conn.close()
+    assert [(r["substance"], r["certainty"]) for r in rows] == [("Almonds", None)]
+
+
 def test_a_pregnancy_told_as_a_symptom_or_an_idea_withholds_the_measurements_beside_it():
     vital = {"measurements": [{"kind": "vital_sign", "name": "Weight", "value_raw": "82"}]}
     assert not measurements.withheld(vital)
-    assert measurements.withheld(vital | {"symptoms": [{"title": "nausea", "detail": "at 9 weeks pregnant"}]})
-    assert measurements.withheld(vital | {"ideas": [{"label": "pregnancy"}]})
+    for column in records.RECORD_COLUMNS["symptoms"]:
+        told = {"symptoms": [{"title": "nausea"} | {column: "at 9 weeks pregnant"}]}
+        assert measurements.withheld(vital | told) is (column not in ("status", "page", "line", "line_end")), column
+    for column in ("label", "detail"):
+        assert measurements.withheld(vital | {"ideas": [{"label": "tiredness"} | {column: "pregnancy"}]}), column
 
 
 def test_the_timeline_counts_symptoms_and_ideas(filed):

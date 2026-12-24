@@ -1920,7 +1920,7 @@ def _project_verified_for_ai(
     }
     out: dict = {}
     kept = {"ideas": len(clean_rec.get("ideas") or [])}
-    if clean_rec.get("authored_by") == ideas.AI and ideas.local_note(clean_rec):
+    if clean_rec.get("authored_by") == ideas.AI:
         kept["notes"] = len(clean_rec.get("notes") or [])
     for col in (*query.READABLE["documents"], "profile"):
         if col == "profile_id":
@@ -2042,7 +2042,7 @@ def ai_preview(data_root: Path, cache_db: Path, profile: str, doc_id: str) -> di
                               "detail": f"{n} kept from AI, which sees only how many: nobody has established them"})
     if n := doc.get(query.NOT_SHOWN["notes"]):
         hidden_fields.append({"name": "notes", "label": "The text", "present": True,
-                              "detail": "Kept from AI: an AI wrote it, and nothing in it was sorted into facts and ideas"})
+                              "detail": "Kept from AI: an AI wrote it, so its guesses and the facts aren't told apart there"})
     held = measurements.withheld_tables(rec)
     for table in (t for t in measurements.WITHHELD_TABLES if t in held):
         said = "a pregnancy scan's" if table == "measurements" else "asked or taken around a pregnancy"

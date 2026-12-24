@@ -17,8 +17,8 @@
   `doc` or counted: their date would date a pregnancy (`measurements.withheld`, `ROWS_LEFT_OUT`). The same goes for
   a questionnaire asked around a birth and a culture of a pregnancy's sample (`measurements.withheld_tables`).
 - **Ideas stay on the page:** what somebody suspects or suggested (`ideas`) is in neither command: `doc` says only how
-  many a document has. The text of an AI chat kept as a local note is left out too, since nothing in it was sorted into
-  facts and ideas (`ROWS_LEFT_OUT`). A `symptoms` row is there, with who wrote its document (`documents.authored_by`).
+  many a document has. The text (`notes`) of a document an AI wrote is left out too, read or kept as a local note: its
+  guesses and facts aren't told apart there (`ROWS_LEFT_OUT`). A `symptoms` row is there, with who wrote its document (`documents.authored_by`).
 - **Readings typed on the page:** agents read them in `home_readings`, each `typed_by` the owner, with a device's own
   ID masked too (`home_readings.agent_device`). Their events still aren't copied, neither the kind nor the time
   (`home_readings.KINDS`, `ROWS_LEFT_OUT`): they would say a reading was removed. The events left are numbered afresh,
@@ -181,11 +181,11 @@ CLEANED_BY = {("home_readings", "device"): home_readings.agent_device}
 # document would date the pregnancy; `rebuild` numbers them last, so the ids that are left have no gap.
 # A home reading typed on the page is read in `home_readings`; its events would say when it was saved, or that one was
 # removed. The owner's pages read the cache itself, so the copy, not `rebuild`, closes the gap those events leave (`COPIED_AS`).
-# An AI chat kept as a local note is its whole text, guesses included.
-_AI_NOTES = ("SELECT doc_id FROM documents WHERE authored_by = 'ai' AND ("
-             + " OR ".join(f"extractor_version LIKE '{v}%'" for v in ideas.LOCAL_NOTES) + ")")
+# The text of a document an AI wrote can hold its guesses: all of it when the document was kept as a local note, which
+# "Read results from this" leaves in place beside the rows read. A section's name is the owner's to edit, so the author
+# alone decides.
 ROWS_LEFT_OUT = {
-    "notes": f"doc_id IN ({_AI_NOTES})",
+    "notes": f"doc_id IN (SELECT doc_id FROM documents WHERE authored_by = '{ideas.AI}')",
     "set_ranges": "pregnancy IS NOT NULL OR menopause IS NOT NULL", **dict.fromkeys(measurements.WITHHELD_TABLES, "withheld = 1"),
     "events": f"""COALESCE(kind, '') IN ({", ".join(f"'{k}'" for k in home_readings.KINDS)})""",
 }
@@ -221,7 +221,7 @@ def _concatenates(sql: str) -> bool:
 # The record tables `doc` prints, and the column naming the document in each.
 DOC_TABLES = ("lab_results", "conditions", "allergies", "imaging_studies", "measurements", "notes", "follow_ups", "record_med_mentions",
               "immunizations", "procedures", "family_history", "questionnaires", "cultures", "susceptibilities", "symptoms")
-# What `doc` counts and doesn't print: the document's ideas, and its text when that is an AI chat kept as a note.
+# What `doc` counts and doesn't print: the document's ideas, and its text when an AI wrote it.
 NOT_SHOWN = {"ideas": "ideas_not_shown", "notes": "notes_not_shown"}
 # The order `doc` prints each table's rows in; `notes` has no id column, so it goes by page and section.
 _ORDER = {t: "id" for t in DOC_TABLES} | {"notes": "page, section"}
