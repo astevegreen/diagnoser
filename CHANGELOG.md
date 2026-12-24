@@ -4,6 +4,10 @@ All notable changes to Diagnoser are listed here, in the style of [Keep a Change
 
 ## [Unreleased]
 
+- **A check-in reminder by mail,** off until you turn it on: "Time for a quick check-in", once, 14 days after a medicine or supplement is started, on the phone or on the Medications page.
+  - The mail names no medicine, issue, person or date. It goes only to the Google account that runs the phone Form's script, so in a household with one script it is that one mailbox for both people.
+  - It needs a second script file, a setting that says whose starts count, and Google's permission to send mail: the steps are in `docs/phone-form.md`, in one list with the warning-sign boxes. Without them the phone Form works as before.
+  - Diagnoser writes only the due days for it, never the start date or what was started. A save on the Medications or Phone queue page now updates the Form's choices too, without waiting for an import.
 - **Questionnaire scores** (such as PHQ-9, GAD-7, AUDIT-C or a disability index) have their own records, with a **Questionnaires** section on Trends: one chart for each questionnaire, part and highest possible score.
   - The score is kept as printed. Nothing is added up, and the maximum and the severity are kept only when the document prints them. Review flags a score, a maximum or a severity the page doesn't show, and a severity that only the key gives.
   - Answers to single questions aren't kept, whichever question it is, and Review refuses a row that reads as one. A document saved as plain text still holds whatever its text says.

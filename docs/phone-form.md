@@ -1,6 +1,6 @@
 # Deploying the phone Form (owner)
 
-This is the owner's job: it needs the owner's Google account. The source is `phone/Code.gs`; `diagnoser import` reads what it writes (PLAN §6.1). Nothing here puts an ID or an email address in the repo.
+This is the owner's job: it needs the owner's Google account. The source is `phone/Code.gs`, with `phone/Reminders.gs` as an optional second file; `diagnoser import` reads what it writes (PLAN §6.1). Nothing here puts an ID or an email address in the repo.
 
 ## 1. Make one Form per profile
 
@@ -59,6 +59,7 @@ There is one Form per profile (owner, 1 Dec 2026), so each person's Issue and It
    - `PHONE_FOLDER_ID`: the Drive folder ID of `Diagnoser/inbox/phone`;
    - `INBOX_FOLDER_ID`: the Drive folder ID of `Diagnoser/inbox`.
    Check **Project Settings > Time zone** is yours: a Date left empty means the day there.
+   For the optional check-in reminder, also add the file and the property in steps 4 and 5 of **Warning signs and the check-in reminder** below, and read section 5 first.
 3. Run `setup` once from the editor and grant the permissions it asks for (Forms, Drive, triggers). Run it again after adding a Form to `FORMS`.
 4. **Triggers:** for each trigger (one `onFormSubmit` per Form, and `refreshChoices`), set failure notifications to **Notify me immediately**.
 
@@ -78,16 +79,25 @@ When `phone/Code.gs` changes in the repo, replace the script's code with it and 
 
 A Form without the question keeps working as it is.
 
-**Warning signs (Dec 2026):** the check-in's warning-sign boxes, the same as on the Issues page, so a safety rule you accepted can read a check-in sent from the phone. The question is optional. Do these in order, or a tick can be lost without a word:
-1. Update Diagnoser on every machine that imports. An older version imports the check-in and leaves its ticks out.
-2. On one of them, press **Import inbox & Garmin** on Setup (or run `uv run diagnoser import`), so `inbox/form_choices.json` holds the boxes. Wait for Drive to sync.
-3. In the Apps Script editor, replace the script's code with the repo's `phone/Code.gs` and save it. `setup` need not run again. An older script leaves out the answers to a question it doesn't know.
-4. In each Form's **Check-in** section, after **What does it feel like? (character)**, add a question titled exactly `Warning signs`. Make it **Checkboxes**, leave **Required** and **Other** off, and put in any one placeholder choice.
-5. Back in the Apps Script editor, pick `refreshChoices` in the function list and press **Run**, or wait up to an hour for its timer.
-6. Open each Form. The question should now show the same boxes as a check-in on the Issues page, from "Chest pain, tightness or discomfort" to "Fever or chills", and a help text that starts "In an emergency, call your local emergency number now". If the placeholder is still there, the title isn't exactly `Warning signs`, or step 2 hasn't synced yet: fix that, then do step 5 again.
-7. From each phone, send one check-in with one box ticked, for an issue on the list, and import it. On the Issues page it should say `ticked:` and the box's words. Then press **Remove** on it, which also takes away any banner it raised.
+**Warning signs and the check-in reminder (Dec 2026).** Two additions, done in one sitting:
 
-A Form without the question keeps working as it is, and so do responses sent before it was added: they say nothing about warning signs, not "none".
+- **Warning signs:** the check-in's warning-sign boxes, the same as on the Issues page, so a safety rule you accepted can read a check-in sent from the phone. The question is optional.
+- **The check-in reminder (optional):** one mail, "Time for a quick check-in", 14 days after a medicine is started. Read section 5 first: it says who gets it and what it can't do. If you don't want it, skip steps 4, 5 and 6; nothing then asks for permission to send mail.
+
+Do these in order, or a tick can be lost without a word:
+
+1. Update Diagnoser on every machine that imports. An older version imports the check-in and leaves its ticks out, and writes no reminder days.
+2. On one of them, press **Import inbox & Garmin** on Setup (or run `uv run diagnoser import`), so `inbox/form_choices.json` holds the boxes and the reminder days. Wait for Drive to sync.
+3. In the Apps Script editor, replace the code in `Code.gs` with the repo's `phone/Code.gs` and save it. `setup` need not run again. An older script leaves out the answers to a question it doesn't know, and never sends the reminder.
+4. **Reminder:** beside **Files**, press **+ > Script**, name it `Reminders`, replace what is in it with the repo's `phone/Reminders.gs`, and save. Go straight on to step 6, and send nothing from a Form until it is done: until Google has the new permission, it may hold back the rest of the script too. If someone did send an answer in between, check that it arrives on the page. If it doesn't, it is still in the Form's **Responses**: send it again.
+5. **Reminder:** in **Project Settings > Script properties**, add `REMINDERS` with the profile token whose starts you want a mail for, such as `pa`. For both people, write `pa, pb`. Check that the time zone there is yours.
+6. **Reminder:** back in the editor, pick `testReminder` in the function list and press **Run**. Google asks for permission again, this time with sending email as you; allow it. One "Time for a quick check-in" mail should arrive in your own mailbox within a few minutes. If it fails instead, the message says what is missing.
+7. In each Form's **Check-in** section, after **What does it feel like? (character)**, add a question titled exactly `Warning signs`. Make it **Checkboxes**, leave **Required** and **Other** off, and put in any one placeholder choice.
+8. In the Apps Script editor, pick `refreshChoices` and press **Run**, or wait up to an hour for its timer.
+9. Open each Form. The question should now show the same boxes as a check-in on the Issues page, from "Chest pain, tightness or discomfort" to "Fever or chills", and a help text that starts "In an emergency, call your local emergency number now". If the placeholder is still there, the title isn't exactly `Warning signs`, or step 2 hasn't synced yet: fix that, then do step 8 again.
+10. From each phone, send one check-in with one box ticked, for an issue on the list, and import it. On the Issues page it should say `ticked:` and the box's words. Then press **Remove** on it, which also takes away any banner it raised.
+
+A Form without the question keeps working as it is, and so do responses sent before it was added: they say nothing about warning signs, not "none". A later paste of either file leaves `REMINDERS` as it is, so the reminder stays on or off.
 
 ### Moving from the single Form
 
@@ -106,11 +116,26 @@ In `private/profiles.toml` (owner only), each profile lists its verified `emails
 - **A choice that isn't one of the boxes**, such as the placeholder or one you typed into the Form yourself, is never guessed into a box, so no rule reads it. The import counts it, and the Issues page shows it with the check-in (beside the issue, if it is closed). Let the script fill the choices, and don't edit them.
 - **Quick notes** have no boxes on the phone; tick them on the Phone queue page when you confirm the note.
 
-## 5. What the Form sends, and where it stays
+## 5. The check-in reminder
 
-Every answer goes to the Form's owner's Google account: the person's email address, the issue, the ratings, what was typed and any warning signs ticked. It stays in the Form's responses (and the response Sheet, if you linked one) until you delete it there, and as JSON in the data root's Drive folder. The choices on the Form also show anyone who can open it the profile's issue titles, item names and most used symptom words; the warning-sign boxes are the same for everyone, and say nothing about which rules you accepted. Names on your privacy list are masked in what Diagnoser stores from the answer, not in the Form, the Sheet or that JSON.
+It is off until you do steps 4 to 6 of **Warning signs and the check-in reminder** above.
 
-## 6. Check it
+- **What it says:** "Time for a quick check-in", as the subject and as the whole text. It names no medicine, issue, person or date.
+- **Who gets it:** only the Google account that runs the script, the one that ran `setup`. The script asks Google for that address each time; there is nowhere to type another one.
+- **Two people, one account:** one script serves both Forms, so it is one mailbox, whoever the start belongs to. With `REMINDERS` set to `pa, pb`, the mails for the other person's starts come to you too. They don't say whose they are, but you would know that one of you started something two weeks ago. The other person never gets a mail. Ask them before you add their token.
+- **When:** on the 14th day after the start, once, between about 9 and 10 in the morning in the script's time zone, or later that day if Google's timer is late. Several starts due the same day make one mail.
+- **What counts as a start:** anything put on the medication log, on the phone or on the Medications page, supplements and vitamins included: the script can't tell them apart before an import. A dose change isn't a start. Starting again after a stop is, and so is putting a wrong date right with a stop and a new start.
+- **Planned dates** don't move the day: it is 14 days after the start date on the log, and adding or changing planned dates later sends no second mail. An item added with planned dates and no start date starts on its first planned day.
+- **No mail** for a start known only by month or year, a 14th day already past when you log it, or a course stopped, or planned to end, by that day.
+- **A start or stop typed on the page** reaches the script when Drive syncs. A stop sent from the phone counts once it is imported, or at once if the start hasn't been imported either. Until then a mail can still come for something you stopped.
+- **If a mail fails** it isn't tried again, so that you never get two. Google mails you about the failed run, as for any trigger.
+- **To turn it off,** delete the `REMINDERS` property. To take the ability to send mail out of the script as well, delete the `Reminders` file. The rest of the script carries on either way.
+
+## 6. What the Form sends, and where it stays
+
+Every answer goes to the Form's owner's Google account: the person's email address, the issue, the ratings, what was typed and any warning signs ticked. It stays in the Form's responses (and the response Sheet, if you linked one) until you delete it there, and as JSON in the data root's Drive folder. The choices on the Form also show anyone who can open it the profile's issue titles, item names and most used symptom words; the warning-sign boxes are the same for everyone, and say nothing about which rules you accepted. `inbox/form_choices.json` also holds, per profile, the days on which a reminder falls due, whether or not you turned it on: days only, 14 days after a start, with nothing about what was started. Names on your privacy list are masked in what Diagnoser stores from the answer, not in the Form, the Sheet or that JSON.
+
+## 7. Check it
 
 Submit one check-in from each phone, each on its own Form, wait for Drive to sync, then run `uv run diagnoser import`. It reports the responses imported, queued (an item it couldn't match, or a change that doesn't fit the medication log; the Phone queue page resolves these), quick notes waiting on the same page, already imported and quarantined. The JSON moves to `imports/phone/<yyyy-mm>/`.
 

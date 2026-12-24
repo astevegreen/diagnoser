@@ -21,8 +21,10 @@
  * It also fills the check-in's optional "Warning signs" checkboxes with the page's own boxes and
  * help text (src/diagnoser/safety_rules.py). The Form can't show a warning: a rule reads the ticks
  * only when `diagnoser import` does.
+ * With the optional second file phone/Reminders.gs in the project, and only then, refreshChoices ends by
+ * sending the check-in reminder that file describes. Without it this script can't send mail.
  *
- * No IDs live in this file. Set these script properties (Project Settings >
+ * No IDs live in these files. Set these script properties (Project Settings >
  * Script properties) instead:
  *   FORMS            a JSON object, profile token -> that profile's Form ID,
  *                    for example {"pa": "<form id>", "pb": "<form id>"}
@@ -220,12 +222,22 @@ function onFormSubmit(e) {
   folder.createFile(name, JSON.stringify(body, null, 2), MimeType.PLAIN_TEXT);
 }
 
-/** Fills each Form's Item and Issue dropdowns and its "Current list" from inbox/form_choices.json. */
+/** The hourly timer: fills the Forms, then sends the check-in reminder if phone/Reminders.gs is there and one is due.
+ * The Forms come first, so a mail that fails never keeps them from being filled; nor does a Form that can't be filled
+ * keep the mail from being sent. Either still fails the run, so Google reports it. */
 function refreshChoices() {
   var cfg = props_();
   var files = DriveApp.getFolderById(cfg.inbox).getFilesByName('form_choices.json');
-  if (!files.hasNext()) return;
-  var choices = JSON.parse(files.next().getBlob().getDataAsString());
+  var choices = files.hasNext() ? JSON.parse(files.next().getBlob().getDataAsString()) : null;
+  try {
+    if (choices) fillForms_(cfg, choices);
+  } finally {
+    if (typeof sendReminder_ === 'function') sendReminder_(cfg, choices);
+  }
+}
+
+/** Fills each Form's Item and Issue dropdowns and its "Current list" from form_choices.json. */
+function fillForms_(cfg, choices) {
   Object.keys(cfg.forms).forEach(function (profile) {
     var form = FormApp.openById(cfg.forms[profile]);
     var items = ((choices.items || {})[profile] || []).map(function (it) { return it.name; });
