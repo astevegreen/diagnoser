@@ -221,7 +221,7 @@ These are guardrails against accidents, not a security boundary.
 
 ## 8. Logging from a phone (optional)
 
-You make your own Google Form and Apps Script, in your own account, from the source in `phone/Code.gs`. Follow [phone-form.md](phone-form.md). The data root has to be in Google Drive for this.
+You make your own Google Form and Apps Script, in your own account, from the source in `phone/Code.gs` (and `phone/Reminders.gs`, if you want a mail two weeks after starting a medicine). Follow [phone-form.md](phone-form.md). The data root has to be in Google Drive for this.
 
 ## 9. Back up
 
