@@ -81,12 +81,12 @@ from diagnoser import cultures, doclines, family, markdown_view, measurements, p
 from diagnoser.dates import date_precision, is_ahead, is_iso_day, normalize_compact_date, normalize_valid_compact_date, resolve_date_form
 from diagnoser.errors import UserError
 from diagnoser.events import append as append_event
-from diagnoser.inventory import Inventory, read_original
+from diagnoser.inventory import PERSONAL, Inventory, read_original
 from diagnoser.layout import DOC_ID, PROFILE, is_junk
 from diagnoser.pages import DIGITAL, IMAGE, LINE_KINDS, TABULAR, TEXT
 from diagnoser.paths import atomic_write_text
 from diagnoser.place import place
-from diagnoser.records import AUTHORS, HAPPENED, check_document
+from diagnoser.records import AUTHORED_KINDS, AUTHORS, HAPPENED, check_document
 from diagnoser.regimen import CONTEXTS as _CONTEXTS
 from diagnoser.regimen import POSITIONAL_KEYS as _POSITIONAL_KEYS
 from diagnoser.scrub import FIELDS as SCRUB_FIELDS, MASK, Scrubber, load_identities
@@ -499,6 +499,33 @@ def _draft(staging: dict) -> dict:
     return review.get("draft", {}) if review.get("record") == record_hash(staging["record"]) else {}
 
 
+def _author(root: Path, doc_id: str, staging: dict) -> str | None:
+    """Who wrote a document, as Review offers it when no draft says: the owner's word on the Extract page, which can be
+    newer than what was staged, else the record's. A document verified before goes by its record."""
+    rec = staging["record"]
+    if staging.get("status") != REOPENED and rec.get("source_kind") in AUTHORED_KINDS:
+        try:
+            entry = Inventory.load_or_empty(root / "private" / "inventory.json").entries.get(doc_id)
+        except (UserError, OSError):
+            entry = None
+        if entry is not None and entry.author in AUTHORS:
+            return entry.author
+    return rec.get("authored_by")
+
+
+def take_author(root: Path, doc_id: str, author: str | None) -> None:
+    """The owner just said on the Extract page who wrote a document: a draft saved on Review before that takes it over."""
+    for path in (root / "staging").glob(f"*/{doc_id}.json"):
+        try:
+            staging = json.loads(path.read_text(encoding="utf-8"))
+        except ValueError:  # Review says so when it is opened
+            continue
+        if "record" not in staging or not (draft := _draft(staging)) or draft.get("authored_by") in (None, author):
+            continue
+        staging["review"]["draft"] = {k: v for k, v in draft.items() if k != "authored_by"} | ({"authored_by": author} if author else {})
+        atomic_write_text(path, json.dumps(staging, indent=2, ensure_ascii=False, sort_keys=True) + "\n")
+
+
 def source_lines(cfg, doc_id: str, expected_sha256: str | None = None) -> tuple[list[str] | None, str | None]:
     """A text document's numbered lines, read per request after the hash check; else (None, reason)."""
     got, reason, _ = source_document(cfg, doc_id, expected_sha256)
@@ -653,7 +680,8 @@ def screen(root: Path, profile: str, doc_id: str, typed: dict[str, str] | None =
     rendered_markdown = markdown_view.render_markdown(text_lines) if text_lines is not None and not converted else None
     text_redacted = sum(line.count(MASK) for line in text_lines) if text_lines else 0
     redacted_count = max(_count_redacted_in_record(staging["record"]), text_redacted)
-    doc_vals = {f: draft.get(f, str(rec.get(f) or "")) for f in DOC_FIELDS}
+    read = rec | {"authored_by": _author(root, doc_id, staging)}
+    doc_vals = {f: draft.get(f, str(read.get(f) or "")) for f in DOC_FIELDS}
     doc_vals["doc_date"] = normalize_valid_compact_date(doc_vals["doc_date"]) or ""
     doc_date_read = date_read("record", None, "doc_date", doc_vals["doc_date"])
     return {
@@ -665,6 +693,8 @@ def screen(root: Path, profile: str, doc_id: str, typed: dict[str, str] | None =
         "status_labels": STATUS_LABELS, "setting_labels": SETTING_LABELS,
         "adds": _add_rows(draft) if _can_add(rec) else None, "event_adds": _event_adds(draft) if _can_add(rec) else [],
         "source_kind": rec.get("source_kind"), "quality": rec.get("quality"),
+        "has_author": rec.get("source_kind") in AUTHORED_KINDS,
+        "was_sent": rec.get("source_kind") in AUTHORED_KINDS and not str(rec.get("extractor_version") or "").startswith(("text-note-", "page-note-")),
         "pages": rec.get("pages") or 1, "lines": rec.get("lines") or 0,
         "tabular_full": tabular_full, "mapping": rec.get("mapping"),
         # A FHIR export has no pages to render; a text document shows numbered lines.
@@ -744,7 +774,7 @@ def fallback_screen(profile: str, doc_id: str, form: dict[str, str]) -> dict:
         "context_labels": CONTEXT_LABELS, "context_codes": _CONTEXT_CODES, "kind_labels": KIND_LABELS,
         "status_labels": STATUS_LABELS, "setting_labels": SETTING_LABELS,
         "adds": _add_rows(form), "event_adds": _event_adds(form),
-        "source_kind": "digital", "quality": None,
+        "source_kind": "digital", "quality": None, "has_author": True, "was_sent": False,
         "pages": 1, "lines": 0, "tabular_full": False, "mapping": None,
         "page_images": False, "text_lines": None, "rendered_markdown": None, "source_issue": None,
         "redacted_count": 0,
@@ -1053,7 +1083,8 @@ def _undate_home(items: list[dict | None], staging: dict) -> None:
             item.pop("measured_at", None)
 
 
-def verified_record(staging: dict, form: dict[str, str], machine: str, now: str, revision: int = 1) -> dict:
+def verified_record(staging: dict, form: dict[str, str], machine: str, now: str, revision: int = 1, author: str | None = None) -> dict:
+    """`author` is who wrote it when the form doesn't say (`_author`)."""
     rec = dict(staging["record"])
     for f in ("doc_type", "doc_date"):
         if f in form:
@@ -1063,13 +1094,12 @@ def verified_record(staging: dict, form: dict[str, str], machine: str, now: str,
             rec[f] = val or None
     if isinstance(rec.get("doc_date"), str) and rec["doc_date"]:
         rec["doc_date"] = normalize_compact_date(rec["doc_date"]) or None
-    if rec.get("source_kind") == TEXT:
-        author = (form["authored_by"] if "authored_by" in form else rec.get("authored_by")) or ""
-        author = author.strip()
-        if author not in AUTHORS:
-            raise UserError("pick who wrote this text document (written by a clinic or lab, or written by me)")
+    author = ((form["authored_by"] if "authored_by" in form else author or rec.get("authored_by")) or "").strip()
+    if rec.get("source_kind") in AUTHORED_KINDS and author in AUTHORS:
         rec["authored_by"] = author
-    else:
+    elif rec.get("source_kind") == TEXT:
+        raise UserError("pick who wrote this text document (a clinic or lab, you, or an AI chat)")
+    else:  # a PDF read before authors were asked for keeps none
         rec.pop("authored_by", None)
     if rec.get("doc_date") and not _DATE.fullmatch(rec["doc_date"]):
         raise UserError("the document date isn't YYYY-MM-DD")
@@ -1089,11 +1119,11 @@ def verified_record(staging: dict, form: dict[str, str], machine: str, now: str,
     rec["measurements"] += [m for row in _added(rec, form) for m in measurements.split_pressure(row)]
     for table in _LISTED:
         rec[table] += _added(rec, form, table)
-    if rec.get("source_kind") == TEXT:
-        if rec["authored_by"] == "self":
+    if rec.get("authored_by"):
+        if rec["authored_by"] in PERSONAL:
             for item in rec["allergies"]:
                 item["basis"] = "self"
-        elif rec["authored_by"] == "provider" and staging["record"].get("authored_by") == "self":
+        elif staging["record"].get("authored_by") in PERSONAL:
             for item in rec["allergies"]:
                 if item.get("basis") == "self":
                     item["basis"] = "clinician"
@@ -1220,7 +1250,7 @@ def verify(root: Path, profile: str, doc_id: str, form: dict[str, str], machine:
         raise UserError(f"document {doc_id} is already verified")
     else:
         revision, current = 1, None
-    rec = verified_record(staging, form, machine, now, revision)
+    rec = verified_record(staging, form, machine, now, revision, _author(root, doc_id, staging))
     check_document(doc_id, rec)
     scrub = Scrubber.from_identities(root / "private" / "identities.json")
     left = list(scrub.survivors(json.dumps(rec, ensure_ascii=False)))

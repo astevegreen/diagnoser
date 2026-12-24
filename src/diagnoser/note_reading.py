@@ -19,8 +19,9 @@ What the document was before decides where the reading goes:
 **Nothing of the note is lost.** Its own rows stay first, in the same places,
 and the reading's rows follow them, so a decision naming a row of the note keeps its row
 by position and by row key, and a typed draft still fits its fields. The type,
-date, author, facility and clinician the owner has confirmed win over the
-reading's; the screen says when the reading saw another date or type.
+date, facility and clinician the owner has confirmed win over the reading's;
+the screen says when the reading saw another date or type. The author is the
+one the owner gave on the confirm screen, which nothing is sent without.
 
 **Setting a reading aside** puts the staging file back as it was, from
 `reading.before`. Only the transcripts stay, so reading it again is free.
@@ -46,7 +47,7 @@ from diagnoser.scrub import Scrubber
 NOTE_VERSION = "text-note-"  # the extractor version of every local note, whatever its converter
 READ, SET_ASIDE = "document_note_read", "document_reading_set_aside"  # event kinds: an audit trail, they change nothing
 _TABLES = ("lab_results", *review.OTHER_TABLES)
-_CONFIRMED = ("doc_type", "doc_date", "authored_by")  # the fields the review screen offers
+_CONFIRMED = ("doc_type", "doc_date")  # the fields the review screen offers, beside the author
 UNSET_TYPE = "other"  # what every local note is staged as, so it says nothing about the document
 
 
@@ -75,6 +76,11 @@ class Held:
     def mark(self) -> tuple:
         """Says whether the note changed while it was being read (a draft saved meanwhile doesn't count)."""
         return self.status, self.revision, review.record_hash(self.record)
+
+    @property
+    def drafted_author(self) -> str | None:
+        """Who wrote it, as a draft saved on Review says."""
+        return review._draft(self.staging).get("authored_by") or None if self.status != "verified" else None
 
 
 def _staging(root: Path, profile: str, doc_id: str) -> dict | None:
@@ -174,6 +180,9 @@ class Reading:
         if not self.still_wanted():
             raise UserError("cancelled; the note stays as it was, and Gemini's reply is kept, so reading it again costs nothing")
         self._onto = note
+        typed = note.drafted_author
+        if typed and typed != self.note.drafted_author:
+            record = {k: v for k, v in record.items() if k != "authored_by"}  # typed on Review since the confirm screen
         return _combined(self.root, note, record, checks, extra, self.machine, self.now)
 
     def check_unchanged(self) -> None:
@@ -214,6 +223,10 @@ def _combined(root: Path, note: Held, read: dict, checks: list[dict], extra: dic
         kept = typed or str(record.get(f) or "")
         if read.get(f) and str(read[f]) != kept:
             saw[f] = str(read[f])
+    if read.get("authored_by"):  # the owner's word on the confirm screen, newer than the draft's
+        draft = {k: v for k, v in draft.items() if k != "authored_by"}
+    elif note.record.get("authored_by"):
+        record["authored_by"] = note.record["authored_by"]
     carried = {t: len(note.record.get(t) or []) for t in _TABLES}
     for t in _TABLES:
         if rows := [*(note.record.get(t) or []), *(read.get(t) or [])]:

@@ -2,10 +2,14 @@
 
 Opening the confirm screen reads the note, its original file and the cost, and starts nothing. Only its button sends
 the document to Gemini, as one background task under the same lock, gates, limits and cache as any extract. The form
-carries the page count the screen showed, so a POST that didn't come from the screen is refused."""
+carries the page count the screen showed, so a POST that didn't come from the screen is refused.
+
+The screen asks who wrote the document when nobody has said (sending.py). For one the owner or an AI chat wrote it shows
+the masked lines that would be sent, and the form carries their mark: the button is the owner's approval of those."""
 
 from __future__ import annotations
 
+import dataclasses
 import re
 import threading
 from pathlib import Path
@@ -13,9 +17,10 @@ from pathlib import Path
 from fastapi import APIRouter, Form, Request
 from fastapi.responses import RedirectResponse
 
-from diagnoser import cli, extract, gates, keystore, note_reading, review, setup_page, transcribe, verifylock
+from diagnoser import cli, extract, gates, inventory, keystore, note_reading, review, sending, setup_page, transcribe, verifylock
 from diagnoser.errors import GateRefused, UserError, log_exception
 from diagnoser.layout import DOC_ID, PROFILE
+from diagnoser.records import AUTHORS
 from diagnoser.serve import tasks
 
 _DOC = re.compile(rf"{PROFILE}/{DOC_ID}")
@@ -45,24 +50,35 @@ def read_note(state, cfg, note: note_reading.Held, transcriber, *, on_progress=N
     return f"Read {rep.rows_read()} from this document. Check the rows on Review. {tail}"
 
 
+def would_send(cfg, entry, path, author: str) -> sending.Outgoing | None:
+    """What a personal note would send under `author`, or None for a clinic's."""
+    if author not in inventory.PERSONAL:
+        return None
+    return sending.outgoing(path, dataclasses.replace(entry, author=author), setup_page.personal_masker(cfg.data_root))
+
+
 def router(state) -> APIRouter:
     from diagnoser.serve.app import _load, _render, build_nav_context
 
     r = APIRouter()
 
-    def page(request: Request, cfg, profile: str, doc_id: str, status: int = 200, error: str | None = None, fixes=()):
-        """The confirm screen; `blocked` says why there is nothing to confirm."""
+    def page(request: Request, cfg, profile: str, doc_id: str, status: int = 200, error: str | None = None, fixes=(), author: str = ""):
+        """The confirm screen; `blocked` says why there is nothing to confirm. `author` is the one just picked on it."""
         model = {"blocked": None, "filename": doc_id, "doc_type": None, "doc_date": None, "lines": 0, "pages": 0, "estimate": "",
-                 "kept": None, "verified": False, "reading_open": False}
+                 "kept": None, "verified": False, "reading_open": False, "author": None, "out": None, "labels": setup_page.AUTHOR_LABELS}
         try:
             note = note_reading.require(cfg.data_root, profile, doc_id)
             model |= {"doc_type": note.record.get("doc_type"), "doc_date": note.record.get("doc_date"),
                       "lines": note.record.get("lines") or 0, "verified": note.revision is not None}
             entry, path = note_reading.source(cfg, profile, doc_id)
             note_reading.check_identities(cfg.data_root, note)
-            pages = extract.pages_sent(entry)
-            model |= {"filename": Path(entry.path).name, "pages": pages, "estimate": extract.estimate(pages),
-                      "kept": extract.kept_reply(cfg.data_root, profile, entry, transcribe.DEFAULT_MODEL)}
+            known = (author, note.drafted_author, entry.author, note.record.get("authored_by"))
+            author = next((a for a in known if a in AUTHORS), None)
+            out = would_send(cfg, entry, path, author)
+            # one page, whatever was said about sending it before: the button below is the newer word
+            pages = extract.pages_sent(dataclasses.replace(entry, author=author, sending=None))
+            model |= {"filename": Path(entry.path).name, "pages": pages, "estimate": extract.estimate(pages), "author": author, "out": out,
+                      "kept": extract.kept_reply(cfg.data_root, profile, entry, transcribe.DEFAULT_MODEL, out) if author else None}
         except (UserError, OSError) as exc:
             blocked = str(exc) if isinstance(exc, UserError) else "a file couldn't be read; try again"
             model["blocked"] = setup_page.redact_message(state.ctx, cfg, blocked)
@@ -79,14 +95,14 @@ def router(state) -> APIRouter:
         return cfg if cfg is not None and cfg.data_root and _DOC.fullmatch(f"{profile}/{doc_id}") else None
 
     @r.get("/review/{profile}/{doc_id}/results")
-    def results_confirm(request: Request, profile: str, doc_id: str):
+    def results_confirm(request: Request, profile: str, doc_id: str, author: str = ""):
         cfg = config(profile, doc_id)
         if cfg is None:
             return RedirectResponse("/review", status_code=303)
-        return page(request, cfg, profile, doc_id)
+        return page(request, cfg, profile, doc_id, author=author)
 
     @r.post("/review/{profile}/{doc_id}/results")
-    def results_start(request: Request, profile: str, doc_id: str, confirm_pages: str = Form("")):
+    def results_start(request: Request, profile: str, doc_id: str, confirm_pages: str = Form(""), author: str = Form(""), mark: str = Form("")):
         cfg = config(profile, doc_id)
         if cfg is None:
             return RedirectResponse("/review", status_code=303)
@@ -96,22 +112,31 @@ def router(state) -> APIRouter:
 
         def refused(exc: Exception, status: int):
             text, fixes = plain(exc, status)
-            return page(request, cfg, profile, doc_id, status, text, fixes)
+            return page(request, cfg, profile, doc_id, status, text, fixes, author)
 
         if not state.run_lock.acquire(blocking=False):
             return refused(UserError("Another setup task is already running. Wait a moment and try again."), 409)
         try:
             gates.check_encryption(state.ctx, cfg, what="Read results")
             note = note_reading.require(cfg.data_root, profile, doc_id)
-            entry, _path = note_reading.source(cfg, profile, doc_id)
+            entry, path = note_reading.source(cfg, profile, doc_id)
             note_reading.check_identities(cfg.data_root, note)
-            if setup_page.parse_confirm_pages(confirm_pages) != extract.pages_sent(entry):
+            if author not in AUTHORS:
+                raise UserError("say who wrote this document first")
+            if setup_page.parse_confirm_pages(confirm_pages) != extract.pages_sent(dataclasses.replace(entry, author=author, sending=None)):
                 raise UserError("check the pages and the estimate below, then press the button to send them")
+            out = would_send(cfg, entry, path, author)
+            if out is not None and out.mark != mark:
+                raise UserError("what would be sent isn't what this page showed; look at it below, then press the button to send it")
             if state.mode == "fixtures":
                 raise UserError(DEMO)
             transcriber = cli.make_transcriber()
             if isinstance(transcriber, transcribe.GeminiTranscriber) and transcriber._client is None and not keystore.has_gemini_key():
                 raise UserError(NO_KEY)
+            if out is None:
+                sending.set_authors(cfg.data_root, {doc_id: author})
+            else:
+                sending.decide(cfg.data_root, doc_id, inventory.SEND, out.mark, author)
             task = tasks.create_task(state, "extract", label="Read results from a note",
                                      next_href=f"/review/{profile}/{doc_id}", next_label="Open the document on Review")
         except GateRefused as exc:

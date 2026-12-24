@@ -220,6 +220,10 @@ def _whole(v) -> int | None:
     return v if isinstance(v, int) and not isinstance(v, bool) and v >= 1 else None
 
 
+# What a citation of a document no clinic wrote says beside it.
+_NOTES = {"self": " (your note)", "ai": " (your note, written with an AI)"}
+
+
 class _Cites:
     """What the brief cites, in the order it first cites it; each gets a label A1, A2, ...: a (doc_id, page) pair, or
     one per text or tabular document with every run of its lines the brief cites."""
@@ -233,13 +237,13 @@ class _Cites:
         doc_id, page, line = row.get("doc_id"), _whole(row.get("page")), _whole(row.get("line"))
         if not doc_id or (page is None and line is None):
             return None
-        if row.get("authored_by") == "self":
-            self.authored[doc_id] = "self"
+        if row.get("authored_by") in _NOTES:
+            self.authored[doc_id] = row["authored_by"]
         key = (doc_id, None if line is not None else page)
         if key not in self.keys:
             self.keys.append(key)
         label = f"A{self.keys.index(key) + 1}"
-        note = " (your note)" if row.get("authored_by") == "self" else ""
+        note = _NOTES.get(row.get("authored_by"), "")
         if line is None:
             return f"{label}{note}"
         run = (line, max(_whole(row.get("line_end")) or line, line))
@@ -979,7 +983,7 @@ def text_pages(label: str, doc_id: str, lines: list[str], runs: list[list[int]],
             prefix = f"{i:>{width}}  "
             parts = textwrap.wrap(lines[i - 1].expandtabs(4), _TEXT_WIDTH - len(prefix), drop_whitespace=False) or [""]
             body += [prefix + parts[0], *(" " * len(prefix) + p for p in parts[1:])]
-    note = " (your note)" if authored_by == "self" else ""
+    note = _NOTES.get(authored_by, "")
     stamp = f"{label}  {doc_id} lines {_runs_label(runs)}{note}"
     per = _TEXT_LINES - 2
     return ["\n".join([stamp, "", *body[k:k + per]]) for k in range(0, max(len(body), 1), per)]
@@ -1051,7 +1055,8 @@ def append_pages(cfg, brief_pdf: bytes, cited: list[dict]) -> tuple[bytes, int, 
                         src, at = found
                 if src is not None:
                     out.insert_pdf(src, from_page=at, to_page=at)
-                    out[-1].insert_text((12, 12), f"{c['label']}  {c['doc_id']} p.{c['page']}", fontsize=7)
+                    note = _NOTES.get(c.get("authored_by"), "")
+                    out[-1].insert_text((12, 12), f"{c['label']}  {c['doc_id']} p.{c['page']}{note}", fontsize=7)
             except Exception:  # one unreadable original costs its page, not the brief; PyMuPDF's errors quote paths
                 while out.page_count > before:  # drop a page half-inserted before the error
                     out.delete_page(-1)

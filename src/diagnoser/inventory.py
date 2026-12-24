@@ -73,6 +73,7 @@ from diagnoser.pages import (
     source_kind,
 )
 from diagnoser.paths import atomic_write_text, is_excluded_path, is_within, nfc, rel_key
+from diagnoser.records import AUTHORS
 from diagnoser.serve.tasks import TaskCancelled
 
 VERSION = 2
@@ -83,6 +84,11 @@ KIND_LABELS = {DIGITAL: "digital", SCAN: "scan", SCAN_TEXT: "scan with a text la
 # The owner's word on a picture (`Entry.picture`); None until it is given.
 PICTURE_DOCUMENT, PICTURE_OTHER = "document", "not_document"
 PICTURE_CHOICES = (PICTURE_DOCUMENT, PICTURE_OTHER)
+# Who wrote a document (`Entry.author`, one of records.AUTHORS); None until the owner says. A personal one is sent only
+# once the owner has seen what would go (`Entry.sending`, sending.py).
+PERSONAL = ("self", "ai")
+SEND, KEEP_NOTE, LEAVE_OUT = "send", "note", "leave"
+SENDING_CHOICES = (SEND, KEEP_NOTE, LEAVE_OUT)
 
 
 def doc_id_for(sha256: str) -> str:
@@ -117,6 +123,9 @@ class Entry:
     new_copy_of: str | None = None  # doc_id of an older document this file took the place of (a warning only)
     kept_apart: str | None = None  # the doc_id `new_copy_of` held, once the owner said the two are different documents
     picture: str | None = None  # the owner's word on an image file: "document" or "not_document"
+    author: str | None = None  # the owner's word on who wrote it: a clinic ("provider"), "self" or "ai"
+    sending: str | None = None  # the owner's word on a personal document: "send", "note" (keep it here) or "leave"
+    approved: str | None = None  # for "send": the mark of exactly what the owner was shown (sending.py)
 
     @property
     def locations(self) -> list[tuple[str, str]]:
@@ -132,8 +141,22 @@ class Entry:
         return self.kind in DOCUMENT_KINDS and (self.kind != IMAGE or self.picture == PICTURE_DOCUMENT)
 
     @property
+    def picture_format(self) -> str | None:
+        """The format of an image file, None for a PDF."""
+        return None if self.kind == "pdf" else self.format
+
+    @property
     def undecided_picture(self) -> bool:
         return self.kind == IMAGE and self.picture not in PICTURE_CHOICES
+
+    @property
+    def kept_as_note(self) -> bool:
+        """A personal document the owner keeps on this computer: read into a scrubbed note, never sent."""
+        return self.author in PERSONAL and self.sending == KEEP_NOTE
+
+    @property
+    def left_out(self) -> bool:
+        return self.author in PERSONAL and self.sending == LEAVE_OUT
 
     @classmethod
     def from_json(cls, doc_id: str, v: dict) -> "Entry":
@@ -156,11 +179,15 @@ class Entry:
             new_copy_of=v.get("new_copy_of"),
             kept_apart=v.get("kept_apart"),
             picture=v.get("picture") if v.get("picture") in PICTURE_CHOICES else None,
+            author=v.get("author") if v.get("author") in AUTHORS else None,
+            sending=v.get("sending") if v.get("sending") in SENDING_CHOICES else None,
+            approved=v.get("approved") if isinstance(v.get("approved"), str) else None,
         )
 
     def to_json(self) -> dict:
         out: dict = {"root": self.root, "path": self.path, "sha256": self.sha256}
-        for key in ("size", "kind", "format", "pages", "problem", "lines", "classifier", "profile", "new_copy_of", "kept_apart", "picture"):
+        for key in ("size", "kind", "format", "pages", "problem", "lines", "classifier", "profile", "new_copy_of", "kept_apart", "picture",
+                    "author", "sending", "approved"):
             value = getattr(self, key)
             if value is not None:
                 out[key] = value
@@ -586,14 +613,15 @@ def set_kept_apart(data_root: Path, doc_id: str, apart: bool) -> bool:
 
 
 def write(cfg: MachineConfig, inv: Inventory) -> None:
-    """Write atomically, keeping any profile the page assigned, or choice about a picture or a new copy it saved, while the scan ran."""
+    """Write atomically, keeping any profile the page assigned, or choice about a picture, an author or a new copy it saved, while the scan ran."""
     path = _require_data_root(cfg) / "private" / "inventory.json"
     current = Inventory.load_or_empty(path)
     for doc_id, e in current.entries.items():
         if doc_id in inv.entries and e.profile and not inv.entries[doc_id].profile:
             inv.entries[doc_id].profile = e.profile
         if doc_id in inv.entries:
-            inv.entries[doc_id].picture = e.picture  # only the page sets it
+            for name in ("picture", "author", "sending", "approved"):  # only the page sets these
+                setattr(inv.entries[doc_id], name, getattr(e, name))
         if doc_id in inv.entries and (e.kept_apart or inv.entries[doc_id].kept_apart):  # only the page changes this on a known file
             inv.entries[doc_id].new_copy_of, inv.entries[doc_id].kept_apart = e.new_copy_of, e.kept_apart
     atomic_write_text(path, inv.to_json())

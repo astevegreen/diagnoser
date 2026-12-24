@@ -13,6 +13,10 @@
   <p class="muted">Review what is ready before starting extraction. Nothing is sent until you confirm below.</p>
 </header>
 
+{% if message %}
+<p class="banner {{ message[0] }}" role="status">{{ message[1] | linked }}</p>
+{% endif %}
+
 {% if error %}
 <p class="banner fail" role="alert">{{ error | linked }}</p>
 {% if error_fixes %}
@@ -22,6 +26,104 @@
   {% endfor %}
 </div>
 {% endif %}
+{% endif %}
+
+{% macro author_options(chosen, blank) %}
+{% if not chosen %}<option value="" selected>{{ blank }}</option>
+{% endif %}{% for value, label in authors.labels.items() %}<option value="{{ value }}"{% if chosen == value %} selected{% endif %}>{{ label }}</option>
+{% endfor %}
+{% endmacro %}
+
+{% if authors and (authors.folders or authors.decided or authors.staged) %}
+<section id="authors" aria-labelledby="authors-heading">
+  <h2 id="authors-heading">Who wrote each file?</h2>
+  <p>Nothing is sent to Gemini until you say who wrote it. A clinic's record is sent as before. For a file you wrote, or one from an AI chat, more details are masked, and you see exactly what would be sent before you allow it.
+  {% if authors.undecided %}<strong>{{ authors.undecided }} file(s) not decided yet.</strong>{% endif %}</p>
+  {% for g in authors.folders %}
+  <details open>
+    <summary><code>{{ g.root }}</code> {{ g.folder }}: {{ g.files | length }} file(s) not decided</summary>
+    <form method="post" action="/setup/run/extract/authors" class="setup-form">
+      <p><label>Written by, for every file here: <select name="folder">{{ author_options("", "Not decided") }}</select></label></p>
+      <details{% if g.files | length <= 8 %} open{% endif %}>
+        <summary>Choose for single files</summary>
+        <div class="scroll">
+        <table>
+          <tr><th>File</th><th>Written by</th></tr>
+          {% for r in g.files %}
+          <tr>
+            <td><span class="path">{{ r.name }}</span></td>
+            <td><select name="author-{{ r.doc_id }}" aria-label="Who wrote {{ r.name }}">{{ author_options("", "Same as the folder") }}</select></td>
+          </tr>
+          {% endfor %}
+        </table>
+        </div>
+      </details>
+      <button type="submit">Save</button>
+    </form>
+  </details>
+  {% endfor %}
+
+  {% if authors.personal %}
+  <h3>Written by you or an AI chat</h3>
+  {% if authors.to_check %}<p class="banner warn"><strong>{{ authors.to_check }}</strong> file(s) wait for you to check what would be sent.</p>{% endif %}
+  <div class="scroll">
+  <table>
+    <tr><th>File</th><th>Written by</th><th>Now</th><th></th></tr>
+    {% for r in authors.personal %}
+    <tr>
+      <td><span class="path">{{ r.name }}</span></td>
+      <td>{{ authors.labels[r.author] }}</td>
+      <td>{{ {"check": "Not checked yet", "changed": "Changed since you checked it", "send": "Sent at the next extract", "kept": "Kept as a local note, not sent", "left": "Left out"}[r.state] }}</td>
+      <td><a href="/setup/run/extract/check/{{ r.doc_id }}">{% if r.state in ("check", "changed") %}Check what would be sent{% else %}Look again or change{% endif %}<span class="visually-hidden"> for {{ r.name }}</span></a></td>
+    </tr>
+    {% endfor %}
+  </table>
+  </div>
+  {% endif %}
+
+  {% if authors.decided %}
+  <details>
+    <summary>Change who wrote a file ({{ authors.decided | length }} decided)</summary>
+    <form method="post" action="/setup/run/extract/authors" class="setup-form">
+      <div class="scroll">
+      <table>
+        <tr><th>File</th><th>Written by</th></tr>
+        {% for r in authors.decided %}
+        <tr>
+          <td><span class="path">{{ r.name }}</span> <span class="muted">{{ r.folder }}</span></td>
+          <td><select name="author-{{ r.doc_id }}" aria-label="Who wrote {{ r.name }}">{% for value, label in authors.labels.items() %}<option value="{{ value }}"{% if r.author == value %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></td>
+        </tr>
+        {% endfor %}
+      </table>
+      </div>
+      <button type="submit">Save</button>
+    </form>
+  </details>
+  {% endif %}
+
+  {% if authors.staged %}
+  <details>
+    <summary>Already read, waiting in Review ({{ authors.staged | length }})</summary>
+    <p class="muted">You only need this before one of them is read again. Saving here sends nothing.</p>
+    <form method="post" action="/setup/run/extract/authors" class="setup-form">
+      <div class="scroll">
+      <table>
+        <tr><th>File</th><th>Document</th><th>Written by</th><th></th></tr>
+        {% for r in authors.staged %}
+        <tr>
+          <td><span class="path">{{ r.name }}</span> <span class="muted">{{ r.folder }}</span></td>
+          <td><code>{{ r.doc_id }}</code></td>
+          <td><select name="author-{{ r.doc_id }}" aria-label="Who wrote {{ r.name }}">{{ author_options(r.author, "Not decided") }}</select></td>
+          <td>{% if r.personal %}<a href="/setup/run/extract/check/{{ r.doc_id }}">Check what would be sent<span class="visually-hidden"> for {{ r.name }}</span></a>{% endif %}</td>
+        </tr>
+        {% endfor %}
+      </table>
+      </div>
+      <button type="submit">Save</button>
+    </form>
+  </details>
+  {% endif %}
+</section>
 {% endif %}
 
 {% if preview %}
@@ -44,6 +146,13 @@
       <td><strong>{{ preview.ready_csv }}</strong></td>
       <td>Read locally on this computer (no AI API used)</td>
     </tr>
+    {% if preview.kept_notes %}
+    <tr>
+      <td>Your own files, kept as local notes</td>
+      <td><strong>{{ preview.kept_notes }}</strong></td>
+      <td>Kept on this computer (nothing is sent)</td>
+    </tr>
+    {% endif %}
   </table>
 
   {% if preview.uses_gemini_count %}
@@ -115,7 +224,7 @@
     <li><strong>{{ preview.unmapped_csv }}</strong> spreadsheet file(s) without a column mapping yet &mdash; <a href="/sources">map columns</a>.</li>
     {% endif %}
     {% for reason, count in preview.skipped.items() %}
-    <li><strong>{{ count }}</strong> file(s): {{ reason }}{% if "Inventory page" in reason %} &mdash; <a href="/inventory#pictures">decide now</a>{% endif %}.</li>
+    <li><strong>{{ count }}</strong> file(s): {{ reason }}{% if "Inventory page" in reason %} &mdash; <a href="/inventory#pictures">decide now</a>{% elif reason in author_reasons %} &mdash; <a href="#authors">decide now</a>{% endif %}.</li>
     {% endfor %}
   </ul>
   {% endif %}

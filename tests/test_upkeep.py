@@ -29,6 +29,7 @@ NOT_LISTED = {
     "/review/next": "a redirect from the review queue",
     "/setup/run/extract": "a step of Setup",
     "/setup/run/extract/new-copy": "a step of Setup",
+    "/setup/run/extract/authors": "a step of Setup",
     "/setup/backup/folder": "a step of Setup",
     "/setup/backup/confirm-key": "a step of Setup",
     "/search": "the search box on every page",

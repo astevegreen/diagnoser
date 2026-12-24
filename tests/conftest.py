@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 
-from diagnoser import gates, rebuild
+from diagnoser import gates, inventory, rebuild
 from diagnoser.config import Context
 from diagnoser.fixtures import Fixture, build_fixtures
 
@@ -127,6 +127,22 @@ def no_disk_flush(request, monkeypatch):
         return build(conn, root)
 
     monkeypatch.setattr(rebuild, "build", build_unflushed)
+
+
+@pytest.fixture(autouse=True)
+def clinic_authors(request, monkeypatch):
+    """A file nobody gave an author counts as a clinic's, so a test about reading documents needn't say it each time.
+    The `asks_author` tests keep the real rule: such a file is never sent (sending.py)."""
+    if request.node.get_closest_marker("asks_author"):
+        return
+    real = inventory.Entry.from_json.__func__
+
+    def from_json(cls, doc_id, v):
+        entry = real(cls, doc_id, v)
+        entry.author = entry.author or "provider"
+        return entry
+
+    monkeypatch.setattr(inventory.Entry, "from_json", classmethod(from_json))
 
 
 @pytest.fixture

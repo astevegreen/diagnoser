@@ -325,8 +325,9 @@ def figure(loinc: str, rows: list, periods: list[dict] = (), view: str = "printe
                                          connectgaps=False, hoverinfo="skip"), **on_chart)
 
     def _is_self(r) -> bool:
+        """From a document the owner or an AI chat wrote, not a clinic."""
         try:
-            return r["authored_by"] == "self"
+            return r["authored_by"] in ("self", "ai")
         except (KeyError, IndexError):
             return False
 

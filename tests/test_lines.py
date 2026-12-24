@@ -90,11 +90,11 @@ def _first_lab(v):
         (lambda v: _first_lab(v).update(line=True), "`line` isn't a whole number of 1 or more"),
         (lambda v: _first_lab(v).update(line_end=41), "cites a line past the document's 40"),
         (lambda v: v.update(lines=-1), "`lines` is for a text or tabular document"),
-        (lambda v: v.update(authored_by="someone"), "`authored_by` is for a text document"),
+        (lambda v: v.update(authored_by="someone"), "`authored_by` is for a text or paged document"),
         (lambda v: v.update(mapping="examplelab.toml"), "`mapping` is for a tabular document"),
         (lambda v: v.update(source_kind="digital", lines=None), "cites a line in a digital document"),
         (lambda v: v.update(source_kind="fhir", lines=None), "cites a line in a FHIR document"),
-        (lambda v: v.update(source_kind="tabular", authored_by="self"), "`authored_by` is for a text document"),
+        (lambda v: v.update(source_kind="tabular", authored_by="self"), "`authored_by` is for a text or paged document"),
     ],
 )
 def test_a_misplaced_row_is_refused_without_its_values(fx, change, needle):

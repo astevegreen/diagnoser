@@ -52,6 +52,7 @@ addopts = "-q"
 # pytest deleted the oldest run's in one process after the last test: one to three minutes of every run's wall time.
 tmp_path_retention_policy = "failed"
 markers = [
+    "asks_author: keep the rule that a file without an author is never sent, which tests/conftest.py otherwise answers for each file",
     "real_disk_flush: keep the disk flushes that tests/conftest.py otherwise turns off",
     "slow: runs a real program (Edge, RapidOCR, a Python process) for seconds; under -n these run last",
 ]

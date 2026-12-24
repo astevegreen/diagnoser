@@ -1,6 +1,7 @@
 """Reading results out of a document kept as a local note (note_reading.py, serve/results.py), on synthetic data only."""
 
 import json
+import re
 import sqlite3
 import time
 
@@ -77,8 +78,10 @@ class Doc:
     def verify(self, **form):
         return review.verify(self.fx.data_root, self.profile, self.id, FORM | form, "desktop")
 
-    def post(self, pages="1"):
-        return self.client.post(f"{self.url}/results", data={"confirm_pages": pages}, headers=POST)
+    def post(self, pages="1", **form):
+        """The confirm screen's button, with the author and the mark the screen holds; a clinic's when it holds none."""
+        shown = dict(re.findall(r'type="hidden" name="(author|mark)" value="(\w+)"', self.client.get(f"{self.url}/results").text))
+        return self.client.post(f"{self.url}/results", data={"confirm_pages": pages, "author": "provider"} | shown | form, headers=POST)
 
     def set_aside(self):
         return self.client.post(f"{self.url}/results/set-aside", headers=POST)
@@ -142,7 +145,7 @@ def test_never_for_a_document_read_into_rows(fx, doc):
     for other in (digital, staged):
         assert note_reading.held(fx.data_root, "pa", other) is None
         assert f"/review/pa/{other}/results" not in doc.client.get("/trends?profile=pa").text + doc.client.get("/review").text
-        r = doc.client.post(f"/review/pa/{other}/results", data={"confirm_pages": "1"}, headers=POST)
+        r = doc.client.post(f"/review/pa/{other}/results", data={"confirm_pages": "1", "author": "provider"}, headers=POST)
         assert r.status_code == 422 and "kept as a local note" in r.text
     assert BUTTON not in doc.client.get(f"/review/pa/{staged}").text
     assert BUTTON not in doc.client.get(f"/review/pa/{digital}/rows").text
@@ -500,7 +503,7 @@ def test_the_two_profiles_stay_apart(fx, monkeypatch):
     b = Doc(fx, monkeypatch, root=root, profile="pb", name="other.md", text=TEXT.replace("38", "39"))
     a.verify()
     b.verify()
-    wrong = b.client.post(f"/review/pa/{b.id}/results", data={"confirm_pages": "1"}, headers=POST)
+    wrong = b.client.post(f"/review/pa/{b.id}/results", data={"confirm_pages": "1", "author": "provider"}, headers=POST)
     assert wrong.status_code == 422 and b.fake.calls == []
     b.read()
     review.verify(fx.data_root, "pb", b.id, b.screen_form(), "desktop")

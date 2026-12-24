@@ -229,7 +229,7 @@ def test_rebuild_without_a_garmin_import_leaves_the_tables_empty(fx, no_network)
     counts, _ = run_rebuild(fx.ctx, fx.cfg)
     assert (counts["garmin_activities"], counts["biometrics_daily"]) == (0, 0)
     db = fx.ctx.cache_db
-    assert _rows(db, "SELECT value FROM meta WHERE key = 'schema_version'") == [("m1.10-less-common-tests",)]
+    assert _rows(db, "SELECT value FROM meta WHERE key = 'schema_version'") == [("m1.11-ai-author",)]
     for table in ("garmin_activities", "garmin_weekly", "biometrics_daily"):
         assert _rows(db, f"SELECT COUNT(*) FROM {table}") == [(0,)]
 

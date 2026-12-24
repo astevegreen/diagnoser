@@ -1,5 +1,6 @@
 """The extraction contract, the transcribers and the cache (PLAN §3, §4.6, §6 M1)."""
 
+import dataclasses
 import json
 import socket
 from types import SimpleNamespace
@@ -386,6 +387,27 @@ def test_a_cancel_during_the_wait_sends_nothing_more(no_network):
     with pytest.raises(transcribe.Cancelled):
         gemini.transcribe(_request())
     assert len(models.calls) == 1
+
+
+def test_the_owners_word_is_asked_for_before_each_try(no_network):
+    asked = []
+
+    def before(sent=False):
+        asked.append(sent)
+        if len(asked) == 2:
+            raise UserError("left out")
+
+    models = FailingModels(_api_error(503, "UNAVAILABLE"))
+    with pytest.raises(UserError, match="left out"):
+        _gemini(models).transcribe(dataclasses.replace(_request(), before=before))
+    assert asked == [True, True] and len(models.calls) == 2  # the first try is asked about by `transcribe_cached`
+
+
+def test_a_kept_reply_needs_no_word(tmp_path):
+    asked, staging, fake = [], tmp_path / "s.json", FakeTranscriber({SHA: REPLY})
+    request = dataclasses.replace(_request(), before=lambda sent=False: asked.append(sent))
+    assert [transcribe_cached(fake, request, staging)[1] for _ in range(2)] == [False, True]
+    assert asked == [False] and request == _request()
 
 
 def test_the_sdk_makes_one_attempt_and_the_timeout_grows_with_the_pages(no_network):

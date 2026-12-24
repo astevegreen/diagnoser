@@ -7,6 +7,7 @@ cache — there is no separate wizard state file. Forms write atomically with
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import os
@@ -39,9 +40,11 @@ from diagnoser import (
     rebuild,
     review,
     scrub,
+    sending,
     set_ranges,
     skipped,
     sources,
+    textdoc,
     transcribe,
     trends,
 )
@@ -128,6 +131,7 @@ class ExtractPreview:
     unmapped_csv: int = 0
     already_done: int = 0
     web_assets: int = 0
+    kept_notes: int = 0  # the owner's own documents they chose to keep as local notes; none is sent
     skipped: dict[str, int] = field(default_factory=dict)
     pdf_pages: int = 0  # the pages of the ready PDFs and images that aren't blank
     pages: int = 0  # the pages Gemini would get: those, plus one for each text note it reads
@@ -152,7 +156,7 @@ class ExtractPreview:
 
     @property
     def total_ready(self) -> int:
-        return self.ready_pdf + self.ready_text + self.ready_csv
+        return self.ready_pdf + self.ready_text + self.ready_csv + self.kept_notes
 
     @property
     def total_skipped(self) -> int:
@@ -572,6 +576,8 @@ def build_checklist(state: Any, cfg: MachineConfig) -> SetupSummary:
     else:
         extract_status = "No records extracted and verified yet. Click Extract new files to preview and run extraction, then review each record."
         extract_label = "Open review"
+    if inv_err is None and (asked := waiting_for_owner(root, inv)):
+        extract_status += f" {asked} file(s) wait for you on Extract new files: say who wrote them, or check what would be sent."
     steps.append(SetupStep(
         id="extract_review",
         number=7,
@@ -1441,6 +1447,8 @@ def suggest_fixes(
         return [FixAction("Check AI reader key", "/setup#gemini-key")]
     if "exclude" in low or "glob pattern" in low or action == "excludes":
         return [FixAction("Check Skip folders & patterns", "/setup#excludes")]
+    if "extract page" in low:
+        return [FixAction("Say who wrote each file", "/setup/run/extract#authors")]
     if "batch limit" in low or action == "extract":
         return [FixAction("Back to Extract preview", "/setup/run/extract")]
     return []
@@ -1572,7 +1580,8 @@ def select_extract_candidates(
     """Select filtered/limited ready document IDs and compute the matching ExtractPreview.
 
     A document whose paid Gemini reply was refused (under the default model) is skipped while it would go to Gemini;
-    a text file staged as a local note never does."""
+    a text file staged as a local note never does. One without an author, or a personal one the owner hasn't cleared,
+    waits (sending.py)."""
     if file_type not in VALID_EXTRACT_TYPES:
         raise UserError("Unknown extract file type filter.")
     if batch_limit is not None and (isinstance(batch_limit, bool) or not isinstance(batch_limit, int) or batch_limit <= 0):
@@ -1598,7 +1607,8 @@ def select_extract_candidates(
     def _skip(reason: str) -> None:
         preview.skipped[reason] = preview.skipped.get(reason, 0) + 1
 
-    ready_items: list[tuple[str, str, int]] = []  # doc_id, file type, pages Gemini would get
+    personal = textdoc.Masker.from_identities(root / "private" / "identities.json", personal=True) if inv.entries else None
+    ready_items: list[tuple[str, str, int, bool]] = []  # doc_id, file type, pages Gemini would get, kept as a local note
     for doc_id, entry in sorted(inv.entries.items()):
         if any((root / "verified").glob(f"*/{doc_id}.json")) or extract.is_staged(root, doc_id):
             preview.already_done += 1
@@ -1616,8 +1626,8 @@ def select_extract_candidates(
         if entry.source_kind not in (*extract.EXTRACTABLE, pages.TEXT, pages.TABULAR):
             _skip("blank or unclassified")
             continue
-        uses_gemini = entry.source_kind != pages.TABULAR and not (text_as_note and entry.source_kind == pages.TEXT)
-        if uses_gemini and extract.is_rejected(root, doc_id, entry.sha256, model):
+        uses_gemini = extract.uses_gemini(entry, text_as_note)
+        if uses_gemini and extract.is_rejected(root, doc_id, entry.sha256, model, entry.approved):
             _skip("Gemini's reply didn't fit; run `extract <doc_id>` to send it again")
             continue
         if extract.too_long(entry, ceiling, text_as_note):
@@ -1632,22 +1642,29 @@ def select_extract_candidates(
         if path is None:
             _skip("file not found on this machine")
             continue
+        why = sending.LEFT_OUT if entry.left_out else sending.blocked(entry, path, personal) if uses_gemini else None
+        if why is not None:
+            _skip(SENDING_SKIPS.get(why, why))
+            continue
         sent = extract.pages_sent(entry, text_as_note)
-        if entry.source_kind == pages.TEXT:
+        if entry.kept_as_note:
+            preview.kept_notes += 1
+            ready_items.append((doc_id, "text" if entry.source_kind == pages.TEXT else "pdf", 0, True))
+        elif entry.source_kind == pages.TEXT:
             preview.ready_text += 1
-            ready_items.append((doc_id, "text", sent))
+            ready_items.append((doc_id, "text", sent, False))
         elif entry.source_kind == pages.TABULAR:
             ptables = [t for t in by_profile.get(prof, []) if t.layout == "labs"]
             if sum(1 for t in ptables if sources.matches_file(path, t)) == 1:
                 preview.ready_csv += 1
-                ready_items.append((doc_id, "csv", 0))
+                ready_items.append((doc_id, "csv", 0, False))
             else:
                 preview.unmapped_csv += 1
         else:
             preview.ready_pdf += 1
             preview.pdf_pages += sent
-            ready_items.append((doc_id, "pdf", sent))
-    preview.pages = sum(n for _, _, n in ready_items)
+            ready_items.append((doc_id, "pdf", sent, False))
+    preview.pages = sum(n for _, _, n, _ in ready_items)
 
     if file_type == "all" and batch_limit is None:
         return None, preview
@@ -1657,18 +1674,113 @@ def select_extract_candidates(
         filtered = sorted(filtered, key=lambda item: item[2])[:batch_limit]
 
     batch_preview = ExtractPreview(
-        ready_pdf=sum(1 for _, cat, _ in filtered if cat == "pdf"),
-        ready_text=sum(1 for _, cat, _ in filtered if cat == "text"),
-        ready_csv=sum(1 for _, cat, _ in filtered if cat == "csv"),
+        ready_pdf=sum(1 for _, cat, _, kept in filtered if cat == "pdf" and not kept),
+        ready_text=sum(1 for _, cat, _, kept in filtered if cat == "text" and not kept),
+        ready_csv=sum(1 for _, cat, _, _ in filtered if cat == "csv"),
+        kept_notes=sum(1 for _, _, _, kept in filtered if kept),
         unmapped_csv=preview.unmapped_csv,
         already_done=preview.already_done,
         web_assets=preview.web_assets,
         skipped=dict(preview.skipped),
-        pdf_pages=sum(n for _, cat, n in filtered if cat == "pdf"),
-        pages=sum(n for _, _, n in filtered),
+        pdf_pages=sum(n for _, cat, n, _ in filtered if cat == "pdf"),
+        pages=sum(n for _, _, n, _ in filtered),
         ceiling=ceiling,
     )
-    return [doc_id for doc_id, _, _ in filtered], batch_preview
+    return [item[0] for item in filtered], batch_preview
+
+
+# Why a file waits, as the Extract page says it (sending.py gives the reasons an `extract` run prints).
+SENDING_SKIPS = {
+    sending.NO_AUTHOR: "nobody has said who wrote it",
+    sending.NOT_APPROVED: "written by you or an AI, and not checked before sending",
+    sending.CHANGED: "what would be sent changed since you checked it",
+    sending.LEFT_OUT: "left out by you",
+    sending.UNREADABLE: "couldn't be opened to show what would be sent",
+}
+AUTHOR_LABELS = {"provider": "A clinic, lab or pharmacy", "self": "Me", "ai": "An AI chat, or its summary"}
+
+
+def unread_documents(root: Path, inv: inventory.Inventory, staged: bool = False) -> list[inventory.Entry]:
+    """The documents here that need an author and aren't read yet, in folder order. With `staged`, the ones read already
+    that wait in Review: `extract <doc_id>` can read one again, and goes by the same word."""
+    done = {p.stem for p in (root / "verified").glob("*/*.json")}
+    return sorted(
+        (e for e in inv.entries.values() if sending.needs_author(e) and not e.missing and not e.problem and e.doc_id not in done
+         and extract.is_staged(root, e.doc_id) == staged),
+        key=lambda e: (e.root, inventory.folder_of(e.path), e.path),
+    )
+
+
+def waiting_for_owner(root: Path, inv: inventory.Inventory) -> int:
+    """The unread documents nobody gave an author, and the personal ones not decided on."""
+    return sum(1 for e in unread_documents(root, inv) if sending.undecided(e) in sending.WAITING and not e.kept_as_note)
+
+
+def authors_model(cfg: MachineConfig) -> dict[str, Any]:
+    """Who wrote each unread document, for the Extract page: the undecided by folder, the decided, and the personal ones
+    with what the owner has said about sending them. `staged` are those read already, which wait in Review."""
+    root = cfg.data_root
+    out: dict[str, Any] = {"folders": [], "decided": [], "personal": [], "staged": [], "undecided": 0, "to_check": 0, "labels": AUTHOR_LABELS}
+    if root is None:
+        return out
+    inv = inventory.Inventory.load_or_empty(root / "private" / "inventory.json")
+    waiting = unread_documents(root, inv)
+    personal = textdoc.Masker.from_identities(root / "private" / "identities.json", personal=True) if waiting else None
+    folders: dict[tuple[str, str], dict[str, Any]] = {}
+
+    def _row(e: inventory.Entry) -> dict[str, Any]:
+        return {"doc_id": e.doc_id, "name": Path(e.path).name, "root": e.root, "folder": inventory.folder_of(e.path), "author": e.author or ""}
+
+    out["staged"] = [_row(e) | {"personal": e.author in inventory.PERSONAL} for e in unread_documents(root, inv, staged=True)]
+    for e in waiting:
+        row = _row(e)
+        folder = row["folder"]
+        if e.author is None:
+            group = folders.setdefault((e.root, folder), {"key": f"f{len(folders)}", "root": e.root, "folder": folder, "files": []})
+            group["files"].append(row)
+            out["undecided"] += 1
+            continue
+        out["decided"].append(row)
+        if e.author not in inventory.PERSONAL:
+            continue
+        why = sending.undecided(e)
+        if why is None:
+            base = cfg.raw_roots.get(e.root)
+            path = extract.locate(base, e.path) if base else None
+            why = sending.blocked(e, path, personal) if path is not None else None
+        state = "kept" if e.kept_as_note else {None: "send", sending.LEFT_OUT: "left", sending.CHANGED: "changed"}.get(why, "check")
+        out["personal"].append(row | {"state": state})
+        out["to_check"] += state in ("check", "changed")
+    out["folders"] = list(folders.values())
+    return out
+
+
+def personal_file(cfg: MachineConfig, doc_id: str) -> tuple[inventory.Entry, Path]:
+    """(entry, path) of an unread document the owner or an AI wrote, unchanged since the scan; else a refusal."""
+    root = cfg.data_root
+    entry = inventory.Inventory.load_or_empty(root / "private" / "inventory.json").entries.get(doc_id) if root else None
+    if entry is None or not sending.needs_author(entry) or entry.author not in inventory.PERSONAL:
+        raise UserError("only a file that you or an AI chat wrote is checked before sending; say who wrote it on the Extract page first")
+    base = cfg.raw_roots.get(entry.root)
+    path = extract.locate(base, entry.path) if base and not entry.missing else None
+    if path is None or entry.problem:
+        raise UserError("the file can't be read where it was last seen. Press Scan record folders on Setup, then try again")
+    if inventory.sha256_file(path) != entry.sha256:
+        raise UserError("the file changed since the last scan. Press Scan record folders on Setup, then check it again")
+    return entry, path
+
+
+def personal_masker(root: Path) -> textdoc.Masker:
+    return textdoc.Masker.from_identities(root / "private" / "identities.json", personal=True)
+
+
+def page_picture(path: Path, entry: inventory.Entry, page: int) -> bytes:
+    """The picture a scan page is sent as: the very JPEG `extract` makes."""
+    with contextlib.closing(sending.each_page(path, entry.page_kinds, entry.picture_format)) as pages_:
+        for n, kind, drawn in pages_:
+            if n == page and kind != pages.DIGITAL:
+                return extract.scan_image(drawn)
+    raise UserError("that page isn't sent as a picture")
 
 
 def new_copy_rows(cfg: MachineConfig) -> dict[str, list[dict[str, str]]]:
@@ -1843,7 +1955,7 @@ def is_fixtures_extract_allowed(
         return preview.ready_pdf == 0
     if text_as_note and preview.ready_pdf == 0 and preview.ready_text > 0:
         return True
-    return False
+    return preview.kept_notes > 0 and preview.uses_gemini_count == 0  # the owner's own files, kept on this computer
 
 
 class PagesOverCeiling(UserError):
@@ -1974,6 +2086,8 @@ def run_extract_action(
         reasons = " ".join(rep.skipped).lower()
         if "no profile" in reasons:
             hints.append("Some skipped files need a person assigned on Inventory")
+        if "extract page" in reasons:
+            hints.append("Some wait for you on Extract new files: say who wrote them, or check what would be sent")
         if "source mapping" in reasons:
             hints.append("Some spreadsheets need column mapping on Source map")
         if "gemini api key" in reasons:

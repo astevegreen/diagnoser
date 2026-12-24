@@ -133,6 +133,10 @@ MESSAGES = {
     "reextracted": ("ok", "Re-extracted under the current mapping; check the rows below."),
     "assigned": ("ok", "Saved. Press Scan record folders on Setup again any time; it keeps these choices."),
     "pictures_saved": ("ok", "Saved. A picture marked as a document to read is taken in by the next Extract on Setup; a new scan keeps these choices."),
+    "authors_saved": ("ok", "Saved who wrote those files. Files written by you or an AI chat are listed below to check before anything is sent."),
+    "sending_send": ("ok", "Saved. That file is sent as you saw it, at the next extract."),
+    "sending_note": ("ok", "Saved. That file stays on this computer: the next extract keeps it as a local note."),
+    "sending_leave": ("ok", "Saved. That file is left out, and nothing reads it."),
     "unchanged": ("warn", "Nothing changed."),
     "draft": ("ok", "Draft saved. It opens here next time, on either machine."),
     "verified": ("ok", "Verified. The document moved to verified/; here is the next one."),
@@ -1145,7 +1149,7 @@ def create_app(state: ServeState) -> FastAPI:
 
     @app.post("/review/{profile}/{doc_id}")
     async def review_save(profile: str, doc_id: str, request: Request):
-        from diagnoser import review
+        from diagnoser import review, sending
 
         cfg = _load(state)
         if cfg is None or not cfg.data_root or not _REVIEW_DOC.fullmatch(f"{profile}/{doc_id}"):
@@ -1156,6 +1160,10 @@ def create_app(state: ServeState) -> FastAPI:
             action = form.get("action")
             if action == "verify":
                 ev = review.verify(cfg.data_root, profile, doc_id, form, cfg.machine_id)
+                try:  # the author the owner just confirmed is the one a later send goes by
+                    sending.keep_author(cfg.data_root, doc_id, form.get("authored_by"))
+                except (UserError, OSError) as exc:
+                    state.log(exc)
                 _auto_rebuild(state, cfg)
                 msg_key = "revised" if ev["revision"] > 1 else "verified"
                 target = f"/review/next?msg={msg_key}" if review.queue(cfg.data_root) else f"/review?msg={msg_key}"
