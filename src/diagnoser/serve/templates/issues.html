@@ -36,6 +36,7 @@
 </div>
 {%- endmacro %}
 {% from "_signs.html" import sign_boxes %}
+{% macro unread_signs(texts) -%}ticked, but not one of the warning-sign boxes, so no rule read it: {{ texts | join(", ") }}{%- endmacro %}
 {% macro checkin_text(t) -%}
 {% set parts = [] %}
 {% if t.severity_0_10 is not none %}{% set _ = parts.append("severity " ~ t.severity_0_10) %}{% endif %}
@@ -46,6 +47,7 @@
 {% if t.function_note %}{% set _ = parts.append("function: " ~ t.function_note) %}{% endif %}
 {% if t.treatment %}{% set _ = parts.append("treatment: " ~ t.treatment) %}{% endif %}
 {% if t.signs %}{% set ticked = [] %}{% for k in t.signs %}{% set _ = ticked.append(safety.labels.get(k, k)) %}{% endfor %}{% set _ = parts.append("ticked: " ~ (ticked | join(", "))) %}{% endif %}
+{% if t.signs_unread %}{% set _ = parts.append(unread_signs(t.signs_unread)) %}{% endif %}
 {% if t.notes %}{% set _ = parts.append(t.notes) %}{% endif %}
 {{ parts | join("; ") }}
 {%- endmacro %}
@@ -350,7 +352,7 @@
   {% for u in unmatched %}
   <form method="post" action="/issues/{{ profile }}">
     <input type="hidden" name="action" value="create"><input type="hidden" name="title" value="{{ u.name }}">
-    <p><strong>{{ u.name }}</strong> <span class="muted">{{ u.count }} check-in{{ '' if u.count == 1 else 's' }}, last {{ u.last[:10] }}</span>
+    <p><strong>{{ u.name }}</strong> <span class="muted">{{ u.count }} check-in{{ '' if u.count == 1 else 's' }}, last {{ u.last[:10] }}{% if u.signs_unread %}; {{ unread_signs(u.signs_unread) }}{% endif %}</span>
       <button type="submit" class="secondary">Add an issue with this title</button></p>
   </form>
   {% endfor %}
@@ -398,7 +400,7 @@
   <form method="post" action="/issues/{{ profile }}">
     <input type="hidden" name="action" value="reopen"><input type="hidden" name="issue_id" value="{{ i.issue_id }}">
     <p id="issue-{{ i.issue_id }}"><strong>{{ i.title }}</strong>{% if i.body_site %}, {{ i.body_site }}{% endif %}
-      <span class="muted">since {{ i.onset or "onset unknown" }}; {{ a.checkins }} check-in{{ '' if a.checkins == 1 else 's' }}</span>
+      <span class="muted">since {{ i.onset or "onset unknown" }}; {{ a.checkins }} check-in{{ '' if a.checkins == 1 else 's' }}{% if a.signs_unread %}; {{ unread_signs(a.signs_unread) }}{% endif %}</span>
       <a href="/trends/{{ profile }}/issue/{{ i.issue_id }}.html" target="_blank" rel="noopener">Timeline chart</a></p>
     <div class="form-group">
       <label for="reopen-{{ i.issue_id }}-reason">Why are you reopening it? (optional)</label>

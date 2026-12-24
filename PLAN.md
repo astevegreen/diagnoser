@@ -635,7 +635,7 @@ A live SQLite file in a synced folder risks torn writes and conflict copies. So 
 
 #### 6.1 Logging from the phone (Decision 5; owner 8a, 2a)
 - **A Google Form pinned to the home screen** on each phone (Android and iOS), one Form per profile (owner, 1 Dec 2026), so each person's dropdowns list only their own titles. It works in any browser too. It has five sections:
-  - check-in: issue, severity, character, stiffness (required, in minutes; owner, 1 Dec 2026; 0 for an issue that isn't a joint or muscle one), triggers, what helped, notes. The character and trigger choices follow the body systems of the profile's active issues;
+  - check-in: issue, severity, character, stiffness (required, in minutes; owner, 1 Dec 2026; 0 for an issue that isn't a joint or muscle one), triggers, what helped, notes. The character and trigger choices follow the body systems of the profile's active issues. An optional "Warning signs" checkbox question holds the page's own boxes and help text, filled from the same list. Nothing ticked is stored as nothing said, never as a no. A ticked text that isn't one of the boxes is kept and shown, never matched to one;
   - medication change: start, stop or dose change, with item, dose, frequency, date and reason;
   - new issue, with which part of the body it is about and where exactly;
   - confirm current list;
@@ -646,6 +646,8 @@ A live SQLite file in a synced folder risks torn writes and conflict copies. So 
   - An Apps Script trigger on a timer refreshes them from `inbox/form_choices.json`.
   - Import resolves aliases, and queues anything it can't match.
 - **An `onFormSubmit` trigger** writes each response as JSON into `inbox/phone/`. Drive syncs it, and `diagnoser import` turns it into events, de-duplicating by response ID and archiving the JSON to `imports/phone/<yyyy-mm>/`.
+- **The Form can't show a red flag.** An accepted rule reads a check-in's ticked warning signs when `diagnoser import` runs, never when the Form is sent; the banner and the hold on the differential follow from there, as for a check-in on the page. The question's help text says so, after the page's emergency line.
+- **What passes through Google:** every answer, the ticked warning signs included, is kept in the Form's responses, in the Sheet and as JSON in Drive, in the owner's own account. The Form's choices (item names, issue titles, the profile's own symptom words) are there too. Agents never read the Form, its responses or that JSON.
 - **Reliability:**
   - trigger failures are notified immediately;
   - the Sheet lives in `inbox/`. On Drive for desktop it is a `.gsheet` pointer, so `backup` imports first (§4.4);

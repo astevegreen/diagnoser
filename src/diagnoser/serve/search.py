@@ -360,7 +360,8 @@ def _med_log(log, profile: str, find: _Finder, today: str) -> None:
 
 def _checkin_fields(c: dict) -> list[tuple[str, object]]:
     return [("Character", c["character"]), ("Triggers", c["triggers"]), ("Helped", c["relief"]), ("Function", c["function_note"]),
-            ("Treatment", c["treatment"]), ("Ticked", ", ".join(safety_rules.labels(c["signs"] or []))), ("Notes", c["notes"])]
+            ("Treatment", c["treatment"]), ("Ticked", ", ".join(safety_rules.labels(c["signs"] or []))),
+            ("Ticked, but not one of the boxes", ", ".join(c["signs_unread"])), ("Notes", c["notes"])]
 
 
 def _issues(book, profile: str, find: _Finder) -> None:

@@ -20,7 +20,11 @@ A response from an older script has none, and takes the UTC day.
   list (checkbox questions), joined by ", " as the page's chips write them. An issue of "Other (type it)" takes
   the title typed in `answers.other_issue`. Stiffness is a whole number of
   minutes, which the Form requires (owner, 1 Dec 2026); any other answer is
-  quarantined, and an older response without one keeps it unknown;
+  quarantined, and an older response without one keeps it unknown. The Form's optional "Warning signs" question
+  (`answers.signs`, a list of ticked labels) is stored as the page stores its boxes: `signs`, their keys
+  (`safety_rules.label_signs`). Nothing ticked and no such question are both left out, never a no. A ticked text that
+  isn't a box's label is never made into one: it is kept, scrubbed, in `signs_unread`, which the page shows and the
+  import counts, and the boxes that were read still count;
 - `new_issue`: one `issue_reported` event (issue, onset, notes, and the body system and
   site, "What is it about?" and "Where exactly?"). The body
   system comes as its label, a Form choice (`history_form.SYSTEMS`); one that
@@ -96,6 +100,7 @@ responder may log for it.
 on a timer to fill each Form's dropdowns: the profile tokens, each profile's
 items that aren't stopped, and each profile's active issue titles
 (`issues.py`), so a check-in names its issue the way the replay matches it.
+It also holds the warning-sign boxes, the page's own list (`safety_rules.form_question`).
 Its check-in choices start with the profile's own most used words
 (`issues.active_words`), screened like text typed on the page: a word with a
 listed identifier or the shape of one is left out, a masked one too, and every
@@ -114,7 +119,7 @@ from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
-from diagnoser import checkin_form, events, history_form, regimen
+from diagnoser import checkin_form, events, history_form, regimen, safety_rules
 from diagnoser.errors import UserError
 from diagnoser.layout import PROFILE, RESPONSE_ID, phone_copies, phone_id
 from diagnoser.paths import atomic_write_text, nfc
@@ -132,7 +137,7 @@ QUARANTINE = "quarantine"
 # The answers that aren't scrubbed as they come in: names that must still match the log, and choices, dates and numbers.
 # A name is scrubbed when it is queued.
 UNSCRUBBED = ("item", "other", "confirmed_items", "change", "date", "severity", "stiffness", "dose_amount", "side_effect",
-              "body_system")  # body_system: a Form choice, mapped to a key or dropped
+              "body_system", "signs")  # body_system: a Form choice, mapped to a key or dropped; signs: `_signs` scrubs what isn't a box
 JOINED = ("character", "triggers")  # checkbox questions on a Form set up after Phase 3; an older Form sends text
 
 _TS = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z")
@@ -147,6 +152,7 @@ class PhoneReport:
     queued: int = 0
     notes: int = 0  # quick notes waiting for the owner on the Phone queue page
     quarantined: int = 0
+    unread_signs: int = 0  # check-ins with a ticked warning sign that isn't one of the boxes
     left: int = 0
     events: int = 0
     problems: list[str] = field(default_factory=list)  # response IDs and reasons, for the log only
@@ -217,6 +223,16 @@ def _minutes(answers: dict, key: str) -> int | None:
     if isinstance(v, bool) or not re.fullmatch(r"\d{1,4}", str(v).strip()):
         raise _Bad(f"answer {key} isn't a whole number of minutes")
     return int(str(v).strip())
+
+
+def _signs(answers: dict, scrub: Scrubber) -> dict:
+    """The check-in's warning-sign fields, None for one with nothing to say (`events.new` leaves it out)."""
+    raw = answers.get("signs")
+    ticked = [raw] if isinstance(raw, str) else [] if raw is None else raw
+    if not isinstance(ticked, list) or not all(isinstance(t, str) for t in ticked):
+        raise _Bad("answer signs isn't a list of ticked boxes")
+    keys, unread = safety_rules.label_signs(ticked)
+    return {"signs": keys or None, "signs_unread": [scrub(t)[:_TEXT_MAX] for t in unread] or None}
 
 
 def _frequency(answers: dict) -> dict | None:
@@ -383,7 +399,7 @@ def to_events(resp: dict, items: _Items, scrub: Scrubber, hold: bool = False) ->
         if (fields["issue"] or "").casefold() == OTHER:  # "Other (type it)": the title is the typed one
             fields["issue"] = _text(a, "other_issue")
         return [events.new("checkin_logged", ts, **base, local_date=day, severity=_number(a, "severity", (0, 10)),
-                           stiffness=_minutes(a, "stiffness"), **fields)]
+                           stiffness=_minutes(a, "stiffness"), **_signs(a, scrub), **fields)]
     if section == "quick_note":
         return [events.new(NOTE, ts, **base, local_date=day, note=_text(a, "note", True))]
     if section == "new_issue":
@@ -555,6 +571,9 @@ def run_import(root: Path, machine: str) -> PhoneReport:
         if any(ev["kind"] == NOTE for ev in evs):
             rep.notes += 1
             rep.problems.append(f"{rid}: a quick note, waiting on the Phone queue page")
+        if any(ev.get("signs_unread") for ev in evs):
+            rep.unread_signs += 1
+            rep.problems.append(f"{rid}: a ticked warning sign isn't one of the boxes, so no rule read it; shown with the check-in")
         rep.imported += 1
         seen.add(rid)
         _put(rep, path, root / "imports" / "phone" / month, rid, rid)
@@ -612,6 +631,9 @@ def summary(rep: PhoneReport) -> str:
     )
     if rep.notes:
         line += f" {rep.notes} quick note(s) wait on the Phone queue page; none is on the log until you confirm it there."
+    if rep.unread_signs:
+        line += (f" {rep.unread_signs} check-in(s) have a ticked warning sign that isn't one of the boxes, so no safety rule read it; "
+                 "the Issues page shows it with the check-in.")
     if rep.folded:
         line += f" Removed {rep.folded} identical copy(ies) Google Drive had made in the archive."
     if rep.copies_differ:
