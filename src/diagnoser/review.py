@@ -233,6 +233,8 @@ CHECK_LABELS = {
     "name_not_on_page": "the name isn't on the page",
     "may_not_have_happened": "the page has words beside this that may say it didn't happen; check the status",
     "date_not_printed": "this date isn't printed with that much detail; keep only the year or the month if that is all there is",
+    "collection_date_not_printed": "this collection date isn't printed on the document; check the page",
+    "date_from_other_column": "this value sits under a different date column on the page; check the date",
     "date_left_out": "a date was read for something that didn't happen, so it was left out",
     "date_ahead": "the date is in the future; something planned isn't done",
     "event_date_unread": "the date can't be read; type it as YYYY-MM-DD, YYYY-MM or YYYY, with the detail that is printed",
@@ -753,6 +755,8 @@ def screen(root: Path, profile: str, doc_id: str, typed: dict[str, str] | None =
         "redacted_count": redacted_count,
         "uncited_lines": staging.get("uncited_lines") or [],
         "unread_rows": staging.get("unread_rows") or [],
+        "wrong_person": staging.get("wrong_person") or [],
+        "candidate_dates": _shown_candidate_dates(staging, labs, others),
         "encoding": staging.get("encoding"),
         "labs": labs,
         "first_check": next((lab["i"] for lab in labs if lab["checks"]), None),
@@ -831,7 +835,7 @@ def fallback_screen(profile: str, doc_id: str, form: dict[str, str]) -> dict:
         "pages": 1, "lines": 0, "tabular_full": False, "mapping": None,
         "page_images": False, "text_lines": None, "rendered_markdown": None, "source_issue": None,
         "redacted_count": 0,
-        "uncited_lines": [], "unread_rows": [], "encoding": None,
+        "uncited_lines": [], "unread_rows": [], "wrong_person": [], "candidate_dates": [], "encoding": None,
         "labs": labs, "first_check": None, "flagged": 0, "focus": None,
         "others": others, "field_labels": FIELD_LABELS, "long_fields": LONG_FIELDS,
         "has_draft": False, "reopened": None, "position": 0, "total": 0, "next": None,
@@ -958,6 +962,39 @@ def _form_values(form: dict[str, str], record: dict) -> dict[str, str]:
                 elif key in form:
                     keep[key] = form[key]
     return keep
+
+
+def _shown_candidate_dates(staging: dict, labs: list[dict], others: list[dict]) -> list[str]:
+    """Candidate dates for the single-question prompt: hidden on reopened docs or multi-date tables."""
+    cands = [d for d in (staging.get("candidate_dates") or []) if isinstance(d, str) and is_iso_day(d)]
+    if len(cands) < 2 or staging.get("status") == REOPENED:
+        return []
+    distinct = {r["values"].get("collected_at") for r in labs if r["values"].get("collected_at")}
+    for g in others:
+        if g["table"] == "measurements":
+            distinct |= {r["values"].get("measured_at") for r in g["rows"] if r["values"].get("measured_at")}
+    return cands if len(distinct) <= 1 else []
+
+
+def apply_candidate_date(root: Path, profile: str, doc_id: str, form: dict[str, str], picked_date: str, now: str | None = None) -> None:
+    """Apply one chosen candidate date to `doc_date` and every non-dropped dated row, saved as a draft."""
+    staging = load(root, profile, doc_id)
+    picked = (picked_date or "").strip()
+    allowed = set(staging.get("candidate_dates") or [])
+    if not is_iso_day(picked) or picked not in allowed:
+        raise UserError("pick one of the dates printed on this document")
+    updated = dict(form)
+    updated["doc_date"] = picked
+    rec = staging["record"]
+    for table, field in _DATED.items():
+        prefix = _tables()[table][0]
+        for i, row in enumerate(rec.get(table) or []):
+            if form.get(f"{prefix}-{i}-drop") == "on":
+                continue
+            if table == "measurements" and (form.get(f"{prefix}-{i}-setting") or row.get("setting")) == "home":
+                continue
+            updated[f"{prefix}-{i}-{field}"] = picked
+    save_draft(root, profile, doc_id, updated, now=now)
 
 
 def save_draft(root: Path, profile: str, doc_id: str, form: dict[str, str], now: str | None = None) -> None:

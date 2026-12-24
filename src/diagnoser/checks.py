@@ -48,8 +48,8 @@ import math
 import re
 from dataclasses import dataclass
 
-from diagnoser import family, ideas
-from diagnoser.dates import date_precision, is_ahead, read_event_date
+from diagnoser import family, ideas, scrub
+from diagnoser.dates import _DOB_RE, _LABELLED, date_precision, is_ahead, is_iso_day, read_event_date
 from diagnoser.measurements import SKIN, is_control, is_lab_result, is_test_result
 from diagnoser.normalize import UNITS, unit_key
 from diagnoser.ocr import Word
@@ -1088,3 +1088,211 @@ def unread_result_rows(
         if count:
             out.append({"page": page, "count": count})
     return out
+
+
+# ---- dates and wrong-person checks ------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class PrintedDate:
+    iso: str
+    box: tuple[float, float, float, float]
+    row: int
+    labelled_collected: bool = False
+
+
+_COMPACT_8 = re.compile(r"^[0-9]{8}$")
+_COLLECTED_OR_REPORTED = re.compile(r"(?<![A-Za-z0-9])(?:collected|collection|drawn|draw|reported|printed|report)(?![A-Za-z0-9])", re.IGNORECASE)
+
+
+def _date_box(words: list[Word], start: int, end: int) -> tuple[float, float, float, float]:
+    return (
+        min(w.box[0] for w in words[start:end]),
+        min(w.box[1] for w in words[start:end]),
+        max(w.box[2] for w in words[start:end]),
+        max(w.box[3] for w in words[start:end]),
+    )
+
+
+def page_dates(words: list[Word], *, skip_dates: set[str] = frozenset()) -> list[PrintedDate]:
+    """Full calendar dates printed on a page, with row index, bounding box, and collected-label flag.
+
+    Skips bare 8-digit tokens (which are often accession numbers), dates labelled DOB, and any ISO day in `skip_dates`.
+    """
+    out: list[PrintedDate] = []
+    for r_idx, line in enumerate(rows(words)):
+        raw_tokens = [w.text.strip("()[],;:.") for w in line]
+        i = 0
+        while i < len(line):
+            matched: tuple[str, int] | None = None
+            for span in (3, 2, 1):
+                if i + span > len(line):
+                    continue
+                if span == 1 and _COMPACT_8.fullmatch(raw_tokens[i]):
+                    continue
+                candidate = " ".join(raw_tokens[i : i + span]).strip()
+                if not candidate or not any(c.isdigit() for c in candidate):
+                    continue
+                iso, _ = read_event_date(candidate)
+                if iso and date_precision(iso) == "day":
+                    matched = (iso, span)
+                    break
+            if matched is None:
+                i += 1
+                continue
+            iso, span = matched
+            if iso in skip_dates:
+                i += span
+                continue
+            prefix = " ".join(w.text for w in line[:i])[-40:]
+            dob_match = list(_DOB_RE.finditer(prefix))
+            if dob_match and not _COLLECTED_OR_REPORTED.search(prefix[dob_match[-1].end():]):
+                i += span
+                continue
+            labelled_collected = bool(_LABELLED[0].search(prefix))
+            out.append(PrintedDate(iso=iso, box=_date_box(line, i, i + span), row=r_idx, labelled_collected=labelled_collected))
+            i += span
+    return out
+
+
+def _row_day(value: str | None) -> str | None:
+    if not value:
+        return None
+    text = str(value).strip()
+    iso, _ = read_event_date(text[:10] if len(text) >= 10 and text[10:11] in ("T", " ") else text)
+    return iso if iso and is_iso_day(iso) else None
+
+
+def _center_x(box: tuple[float, float, float, float]) -> float:
+    return (box[0] + box[2]) / 2
+
+
+def check_dates(
+    lab_rows: list[dict],
+    measured_rows: list[dict],
+    words_by_page: dict[int, list[Word]],
+    *,
+    skip_dates: set[str] = frozenset(),
+) -> tuple[list[Check], list[str]]:
+    """Check collection/measured dates against dates printed on the document and multi-date column headers.
+
+    Returns `(checks, sorted_candidate_dates)`.
+    """
+    dates_by_page = {p: page_dates(ws, skip_dates=skip_dates) for p, ws in words_by_page.items()}
+    all_days = {d.iso for ds in dates_by_page.values() for d in ds}
+    candidates = sorted(all_days)
+    pages = {p: rows(ws) for p, ws in words_by_page.items()}
+    parsed_pages = {p: [_split(r) for r in rs] for p, rs in pages.items()}
+    texts_pages = {p: [[w.text for w in r] for r in rs] for p, rs in pages.items()}
+    found: list[Check] = []
+
+    for table, items, date_key in (("lab_results", lab_rows, "collected_at"), ("measurements", measured_rows, "measured_at")):
+        for i, item in enumerate(items):
+            day = _row_day(item.get(date_key))
+            if not day:
+                continue
+            page = item["page"]
+            p_dates = dates_by_page.get(page, [])
+            p_days = {d.iso for d in p_dates}
+            if (all_days and day not in all_days) or (any(d.labelled_collected for d in p_dates) and day not in p_days):
+                found.append(Check(table, i, page, "collection_date_not_printed"))
+                continue
+            printed = pages.get(page)
+            if not printed:
+                continue
+            if table == "lab_results":
+                at_info = _find_name(item["analyte"], parsed_pages[page])
+                if at_info is None:
+                    continue
+                at, _start, end = at_info
+                value = item.get("value") or ""
+                if not re.search(r"\d", value):
+                    continue
+                val_xs = [
+                    _center_x(printed[at][j].box)
+                    for j in range(end, len(printed[at]))
+                    if _same_value(value, printed[at][j].text)
+                ]
+            else:
+                name = _printed_name(item)
+                wt = texts_pages[page]
+                named = [n for n, r in enumerate(wt) if _spans(r, name) or _spans(r, item.get("name"))]
+                if not named:
+                    continue
+                spots = {n: s for n, r in enumerate(wt) if (s := _value_spots(r, item.get("value") or "", name))}
+                at = next((n for n in named if n in spots), None)
+                if at is None:
+                    continue
+                val_xs = [_center_x(printed[at][j].box) for j in spots[at]]
+            if not val_xs:
+                continue
+            # Nearest printed header row above `at` holding at least two distinct dates.
+            by_row: dict[int, list[PrintedDate]] = {}
+            for d in p_dates:
+                if d.row < at:
+                    by_row.setdefault(d.row, []).append(d)
+            headers = [r for r, ds in by_row.items() if len({d.iso for d in ds}) >= 2]
+            if not headers:
+                continue
+            head_ds = by_row[max(headers)]
+            own_ds = [d for d in head_ds if d.iso == day]
+            other_ds = [d for d in head_ds if d.iso != day]
+            if not own_ds or not other_ds:
+                continue
+            if all(
+                min(abs(vx - _center_x(od.box)) for od in other_ds) < min(abs(vx - _center_x(sd.box)) for sd in own_ds)
+                for vx in val_xs
+            ):
+                found.append(Check(table, i, page, "date_from_other_column"))
+    return found, candidates
+
+
+def _profile_name_matches(folded_text: str, names: list[str], own_words: set[str], is_self: bool) -> bool:
+    for raw in names:
+        name = scrub.fold(raw).strip()
+        if not name:
+            continue
+        words = [w for w in re.split(r"[\s,]+", name) if w]
+        if len(words) >= 2:
+            exact = scrub._exact(name)
+            first, last = words[0], words[-1]
+            # Also match with an optional middle name or initial (`First M. Last` / `Last, First M.`).
+            left1, right1 = scrub.edges(first, last, name)
+            left2, right2 = scrub.edges(last, first, name)
+            mid_fwd = rf"{left1}{re.escape(first)}[\s,_]+[^\W\d_]{{1,20}}\.?[\s,_]+{re.escape(last)}{right1}"
+            mid_rev = rf"{left2}{re.escape(last)}[\s,_]+{re.escape(first)}[\s,_]+[^\W\d_]{{1,20}}\.?{right2}"
+            if re.search(rf"{exact}|{mid_fwd}|{mid_rev}", folded_text, re.IGNORECASE):
+                return True
+        else:
+            word = words[0]
+            if not is_self and word.casefold() in own_words:
+                continue
+            if any(p.search(folded_text) for p in scrub.capitalised({word})):
+                return True
+    return False
+
+
+def check_wrong_person(text: str, profile: str, identities: dict) -> list[str]:
+    """Other profile tokens whose listed name appears in `text` when `profile`'s own listed name does not.
+
+    Returns sorted profile tokens only — never names.
+    """
+    profiles = (identities or {}).get("profiles") or {}
+    if not text or not profiles:
+        return []
+    folded = scrub.fold(text)
+    own_names = list((profiles.get(profile) or {}).get("names") or [])
+    own_words = {
+        w.casefold()
+        for raw in own_names
+        for w in re.split(r"[\s,.-]+", scrub.fold(raw))
+        if w
+    }
+    if own_names and _profile_name_matches(folded, own_names, own_words, is_self=True):
+        return []
+    matched = [
+        tok
+        for tok, info in profiles.items()
+        if tok != profile and _profile_name_matches(folded, list((info or {}).get("names") or []), own_words, is_self=False)
+    ]
+    return sorted(matched)

@@ -968,3 +968,43 @@ def test_review_shows_unread_rows_banner_and_adds_lab_result(ofx):
     assert labs[-1]["ref_low"] == 136.0 and labs[-1]["ref_high"] == 145.0
     assert labs[-1]["page"] == 1 and labs[-1]["collected_at"] == "2025-03-14"
 
+
+def test_review_wrong_person_banner_and_candidate_date_prompt(ofx):
+    doc = _id(ofx, "letterhead")
+    spath = review.staging_path(ofx.data_root, "pa", doc)
+    st = json.loads(spath.read_text(encoding="utf-8"))
+    st["wrong_person"] = ["pb"]
+    st["candidate_dates"] = ["2025-03-14", "2025-03-16"]
+    st["record"]["doc_date"] = "2025-03-16"
+    for lab in st["record"]["lab_results"]:
+        lab["collected_at"] = "2025-03-16"
+    spath.write_text(json.dumps(st), encoding="utf-8")
+
+    client = _client(ofx)
+    html = client.get(f"/review/pa/{doc}").text
+    assert 'id="wrong-person"' in html and "profile pb" in html and "pa" in html
+    assert 'id="candidate-dates"' in html
+    assert 'value="2025-03-14"' in html and 'value="2025-03-16"' in html
+
+    # Multi-date column table (distinct row dates > 1) hides the single-question prompt.
+    st["record"]["lab_results"][0]["collected_at"] = "2025-03-14"
+    spath.write_text(json.dumps(st), encoding="utf-8")
+    assert 'id="candidate-dates"' not in client.get(f"/review/pa/{doc}").text
+
+    # Restore single date and apply candidate date through POST route.
+    st["record"]["lab_results"][0]["collected_at"] = "2025-03-16"
+    spath.write_text(json.dumps(st), encoding="utf-8")
+    base = _full_form(review.screen(ofx.data_root, "pa", doc))
+    resp = client.post(
+        f"/review/pa/{doc}",
+        data=base | {"action": "apply_date", "picked_doc_date": "2025-03-14"},
+        headers=POST,
+        follow_redirects=False,
+    )
+    assert resp.status_code == 303 and "msg=date_applied" in resp.headers["location"]
+    after = review.screen(ofx.data_root, "pa", doc)
+    assert after["doc"]["doc_date"] == "2025-03-14"
+    assert all(lab["values"]["collected_at"] == "2025-03-14" for lab in after["labs"])
+    assert not review.verified_path(ofx.data_root, "pa", doc).exists()  # draft only, not auto-verified
+
+
