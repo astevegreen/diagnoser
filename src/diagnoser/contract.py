@@ -21,7 +21,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-PROMPT_VERSION = "extract-6"
+PROMPT_VERSION = "extract-7"
 
 
 class _Strict(BaseModel):
@@ -44,10 +44,14 @@ _KIND = ("body_composition (fat, lean mass, weight, metabolic rate), bone_densit
          "breathing rate, oxygen saturation, height or weight taken at a visit or at home), heart_test (ECG intervals, ejection fraction, "
          "a heart monitor's or a stress test's numbers), lung_test (FEV1, FVC, DLCO), sleep_test (apnea index, sleep stages), nerve_test "
          "(nerve conduction speed, amplitude, latency), hearing_test (audiogram thresholds, speech scores), eye_test (eye pressure, "
-         "visual acuity, refraction, nerve layer thickness) or other")
-_SITE = "the body region, spine level, organ, ear, eye or nerve measured, as lumbar spine L1-L4, left arm, right kidney or right ear"
-_SECTION = ("the heading or level a microbiome row is listed under, as phylum, genus or Diversity; for a heart, lung, sleep, nerve, hearing or eye test, "
-            "what the value was measured under, as post-bronchodilator, % predicted, REM or air conduction")
+         "visual acuity, refraction, nerve layer thickness), eeg_test (background rhythm frequency, amplitude), allergy_skin_test (prick, "
+         "intradermal or patch test, one item per allergen; never a blood test), bladder_test (urodynamics, flow rate, detrusor pressure, capacity, "
+         "residual measured there), gut_test (esophageal or anorectal manometry, acid exposure, gastric emptying, transit, hydrogen or methane breath "
+         "test), balance_test (caloric weakness, vHIT gain, VEMP, rotary chair, posturography) or other")
+_SITE = ("the body region, spine level, organ, ear, eye, nerve, electrode, sphincter or ear canal measured, as lumbar spine L1-L4, left arm, "
+         "right kidney, right ear or lower esophageal sphincter")
+_SECTION = ("the heading or level a microbiome row is listed under, as phylum, genus or Diversity; for any test (a kind ending in _test), "
+            "what the value was measured under, as post-bronchodilator, % predicted, REM, air conduction, prick, wheal, voiding, upright, 4 h or warm")
 _SETTING = "for a vital sign only: clinic or home, when the document says where it was taken; otherwise leave it out"
 _POSITION = "for a vital sign only: the body position, as seated or standing"
 _VACCINE = "the vaccine's name exactly as {}"
@@ -94,11 +98,12 @@ _METHOD = "the device or technique that measured it, wherever the report names i
 
 class MeasurementRow(_Strict):
     """A measured value that isn't a lab result: a body scan's, a bone density scan's, a microbiome report's, a size on an image, a vital sign,
-    a number from a heart, lung, sleep, nerve, hearing or eye test."""
+    a number or a result of a heart, lung, sleep, nerve, hearing, eye, EEG, allergy skin, bladder, gut or balance test."""
 
     page: int = Field(ge=1, description="1-based page number the value is printed on")
     kind: Literal["body_composition", "bone_density", "microbiome", "imaging", "vital_sign", "heart_test", "lung_test", "sleep_test",
-                  "nerve_test", "hearing_test", "eye_test", "other"] = Field(description=_KIND)
+                  "nerve_test", "hearing_test", "eye_test", "eeg_test", "allergy_skin_test", "bladder_test", "gut_test", "balance_test",
+                  "other"] = Field(description=_KIND)
     name: str = Field(description="what was measured, exactly as printed; in a table, the column's or the row's heading")
     section: str | None = Field(default=None, description=_SECTION)
     site: str | None = Field(default=None, description=_SITE + ", as printed")
@@ -292,6 +297,16 @@ Rules:
     (lung_test), a sleep study (sleep_test), a nerve conduction or muscle test
     (nerve_test), a hearing test (hearing_test) and an eye exam (eye_test). An
     echocardiogram's findings and impression still go whole in imaging_studies.
+  - measurements too: the results of an EEG (kind eeg_test); of an allergy skin
+    test, prick, intradermal or patch (allergy_skin_test); of a bladder function
+    test, as urodynamics or uroflowmetry, with the residual measured there
+    (bladder_test); of a gut motility or reflux test, as esophageal or anorectal
+    manometry, pH or impedance monitoring, gastric emptying, a transit study or
+    a hydrogen or methane breath test (gut_test); and of a balance test, as VNG
+    or ENG, calorics, vHIT, VEMP, rotary chair or posturography (balance_test).
+  - An allergy blood test, as IgE to an allergen, and a urea breath test for
+    H. pylori are lab_results. A tuberculin skin test is kind other. A post-void
+    residual in an ultrasound report is kind imaging.
 - For the numbers of those tests: put the ear, eye, nerve, muscle or limb in
   site, and in section what the value was measured under, as post-bronchodilator,
   REM, peak exercise or air conduction. A measured value and its percent of
@@ -301,6 +316,34 @@ Rules:
   pressure or an oxygen level taken during the test is the test's, not a vital
   sign. Copy only printed numbers: never read one off a curve, a tracing or a
   plotted chart.
+- For the EEG, skin, bladder, gut and balance tests, give in method the test's
+  own name as printed, as Uroflowmetry, High-resolution manometry or Caloric
+  test, and keep apart in site and section whatever the report keeps apart:
+  - EEG: the electrode or head region in site; in section the state, as awake,
+    drowsy, hyperventilation or photic stimulation.
+  - skin test: one item per allergen, with the allergen as its name; when both
+    are printed, the wheal and the flare are two items. In section, in this
+    order: prick, intradermal or patch; wheal or flare; the dilution; the
+    reading time, as 48 h; and control for the histamine and the saline control,
+    which are items too. The arm or the back goes in site.
+  - bladder: in section the phase, as free flow, filling, first desire, voiding
+    or at leak, and the body position.
+  - gut: the sphincter, the level or the probe's height in site; in section the
+    swallow or the maneuver, the body position, the meal or the sugar drunk, on
+    or off acid medicine, and the time point, as 4 h: one item per time point.
+  - balance: the ear, the ear canal, or the side a weakness or preponderance is
+    given to, in site; in section warm or cool, the head or body position, the
+    speed or frequency, the sound level, or the condition.
+- A result of a test printed in words or as a grade, as negative, normal, absent
+  or 2+, is an item with that as its value. Keep it as printed: never turn a
+  grade into a number, or a size into a grade.
+- A positive skin test or a positive IgE is a test result, never an allergy: it
+  makes no allergies item and no med_mentions item with context allergy. Those
+  hold only what the document itself says the patient is allergic to.
+- When a test is made with images or a tracer, as a gastric emptying scan, a
+  transit study or video urodynamics, its findings and impression go whole in
+  imaging_studies, and its numbers in measurements. The findings, interpretation
+  and impression of any other test go whole in notes, under their own heading.
 - A blood pressure is one item with its value as printed, as 128/82; never
   split it. Give its arm in site and the cuff or device in method. Give a
   vital sign's setting only when the document says it was taken at a clinic
@@ -393,7 +436,7 @@ def validate(raw: dict) -> Extraction:
 # comes from (`line`, and `line_end` for a run of lines) in place of a page. Its own
 # version, pinned beside the PDF one; the cache key adds the converter's version.
 
-TEXT_PROMPT_VERSION = "text-5"
+TEXT_PROMPT_VERSION = "text-6"
 
 
 class _Lines(_Strict):
@@ -413,7 +456,8 @@ class TextLabRow(_Lines):
 
 class TextMeasurementRow(_Lines):
     kind: Literal["body_composition", "bone_density", "microbiome", "imaging", "vital_sign", "heart_test", "lung_test", "sleep_test",
-                  "nerve_test", "hearing_test", "eye_test", "other"] = Field(description=_KIND)
+                  "nerve_test", "hearing_test", "eye_test", "eeg_test", "allergy_skin_test", "bladder_test", "gut_test", "balance_test",
+                  "other"] = Field(description=_KIND)
     name: str = Field(description="what was measured, exactly as written; in a table, the column's or the row's heading")
     section: str | None = Field(default=None, description=_SECTION)
     site: str | None = Field(default=None, description=_SITE + ", as written")
@@ -594,6 +638,16 @@ Rules:
     (lung_test), a sleep study (sleep_test), a nerve conduction or muscle test
     (nerve_test), a hearing test (hearing_test) and an eye exam (eye_test). An
     echocardiogram's findings and impression still go whole in imaging_studies.
+  - measurements too: the results of an EEG (kind eeg_test); of an allergy skin
+    test, prick, intradermal or patch (allergy_skin_test); of a bladder function
+    test, as urodynamics or uroflowmetry, with the residual measured there
+    (bladder_test); of a gut motility or reflux test, as esophageal or anorectal
+    manometry, pH or impedance monitoring, gastric emptying, a transit study or
+    a hydrogen or methane breath test (gut_test); and of a balance test, as VNG
+    or ENG, calorics, vHIT, VEMP, rotary chair or posturography (balance_test).
+  - An allergy blood test, as IgE to an allergen, and a urea breath test for
+    H. pylori are lab_results. A tuberculin skin test is kind other. A post-void
+    residual in an ultrasound report is kind imaging.
 - For the numbers of those tests: put the ear, eye, nerve, muscle or limb in
   site, and in section what the value was measured under, as post-bronchodilator,
   REM, peak exercise or air conduction. A measured value and its percent of
@@ -603,6 +657,34 @@ Rules:
   pressure or an oxygen level taken during the test is the test's, not a vital
   sign. Copy only written numbers: never read one off a curve, a tracing or a
   plotted chart.
+- For the EEG, skin, bladder, gut and balance tests, give in method the test's
+  own name as written, as Uroflowmetry, High-resolution manometry or Caloric
+  test, and keep apart in site and section whatever the report keeps apart:
+  - EEG: the electrode or head region in site; in section the state, as awake,
+    drowsy, hyperventilation or photic stimulation.
+  - skin test: one item per allergen, with the allergen as its name; when both
+    are written, the wheal and the flare are two items. In section, in this
+    order: prick, intradermal or patch; wheal or flare; the dilution; the
+    reading time, as 48 h; and control for the histamine and the saline control,
+    which are items too. The arm or the back goes in site.
+  - bladder: in section the phase, as free flow, filling, first desire, voiding
+    or at leak, and the body position.
+  - gut: the sphincter, the level or the probe's height in site; in section the
+    swallow or the maneuver, the body position, the meal or the sugar drunk, on
+    or off acid medicine, and the time point, as 4 h: one item per time point.
+  - balance: the ear, the ear canal, or the side a weakness or preponderance is
+    given to, in site; in section warm or cool, the head or body position, the
+    speed or frequency, the sound level, or the condition.
+- A result of a test written in words or as a grade, as negative, normal, absent
+  or 2+, is an item with that as its value. Keep it as written: never turn a
+  grade into a number, or a size into a grade.
+- A positive skin test or a positive IgE is a test result, never an allergy: it
+  makes no allergies item and no med_mentions item with context allergy. Those
+  hold only what the document itself says the patient is allergic to.
+- When a test is made with images or a tracer, as a gastric emptying scan, a
+  transit study or video urodynamics, its findings and impression go whole in
+  imaging_studies, and its numbers in measurements. The findings, interpretation
+  and impression of any other test go whole in notes, under their own heading.
 - A blood pressure is one item with its value as written, as 128/82; never
   split it. Give its arm in site and the cuff or device in method. Give a
   vital sign's setting only when the document says it was taken at a clinic

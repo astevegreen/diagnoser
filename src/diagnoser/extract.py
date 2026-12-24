@@ -74,8 +74,8 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from diagnoser.config import EXTRACT_PAGE_CEILING
-from diagnoser.checks import (EVENTS, Check, check_events, check_family, check_flags, check_lab_rows, check_measurement_flags, check_measurements, check_own_conditions, comparator, is_number,
-                              measured_fields, parse_range, signed_number, to_number)
+from diagnoser.checks import (EVENTS, Check, check_events, check_family, check_flags, check_homes, check_lab_rows, check_measurement_flags, check_measurements, check_own_conditions,
+                              check_skin_allergies, comparator, is_number, measured_fields, parse_range, printed_lines, signed_number, to_number)
 from diagnoser import cultures, doclines, family, pictures, questionnaires, textdoc
 from diagnoser.contract import PROMPT_VERSION, TEXT_PROMPT_VERSION, Extraction, TextExtraction
 from diagnoser.dates import date_precision, detect_doc_date, read_event_date, read_printed_date
@@ -533,6 +533,9 @@ def extract_document(
     measured = [r.model_dump() for r in ex.measurements]
     found = scan_checks(check_lab_rows(rows, read.words) + check_measurements(measured, read.words, rows), read.scans)
     found += check_flags(rows) + check_measurement_flags(measured)
+    found += [Check(t, i, {"measurements": measured, "lab_results": rows}[t][i]["page"], kind) for t, i, kind in check_homes(measured, rows)]
+    found += [Check(t, i, getattr(ex, t)[i].page, "allergy_only_tested") for t, i in check_skin_allergies(
+        [a.model_dump() for a in ex.allergies], [m.model_dump() for m in ex.med_mentions], measured, printed_lines(read.words))]
     events = {t: [r.model_dump() for r in getattr(ex, t)] for t in EVENTS}
     found += [c for t, items in events.items() for c in check_events(t, items, read.words)]
     relatives = [r.model_dump() for r in ex.family_history]

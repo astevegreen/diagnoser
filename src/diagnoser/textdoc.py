@@ -49,7 +49,7 @@ from pathlib import Path
 from diagnoser import cultures, doclines, family, questionnaires
 from diagnoser.checks import (_DATE, EVENTS, Check, _bare, _has_phrase, _join_spaced, _next_name, _norm, _same_value, _value_spots, check_event_lines,
                               check_event_rows, check_family_line, check_family_rows, check_flags,
-                              check_measurement_flags, parse_range, signed_number, to_number)
+                              check_homes, check_measurement_flags, check_skin_allergies, parse_range, same_result, signed_number, to_number)
 from diagnoser.errors import UserError
 from diagnoser.scrub import MASK, cover, fold, load_identities, mask_spans, term_pattern
 from diagnoser.textfile import decode, normalize
@@ -323,7 +323,7 @@ def check_text(rows: dict[str, list[dict]], lines: list[str]) -> tuple[list[Chec
             elif table == "measurements":
                 kind = _measurement_check(row, run)
                 if any(r["line"] in span and _bare(r["analyte"]) == _bare(row["name"]) and signed_number(r["value"]) == signed_number(row["value"])
-                       for r in rows.get("lab_results", [])):
+                       and same_result(row, r) for r in rows.get("lab_results", [])):
                     found.append(Check(table, i, 0, "also_a_lab_result", line=row["line"]))
             else:
                 said = [w for f in FREE_TEXT[table] for w in _words(row.get(f) or "")]
@@ -353,5 +353,9 @@ def check_text(rows: dict[str, list[dict]], lines: list[str]) -> tuple[list[Chec
     found += [Check(c.table, c.index, 0, c.kind, line=labs[c.index]["line"]) for c in check_flags([r | {"page": 0} for r in labs])]
     measured = rows.get("measurements", [])
     found += [Check(c.table, c.index, 0, c.kind, line=measured[c.index]["line"]) for c in check_measurement_flags([r | {"page": 0} for r in measured])]
+    found += [Check(table, i, 0, kind, line=rows[table][i]["line"]) for table, i, kind in check_homes(measured, labs)]
+    printed = [_MARKS.sub(" ", line).split() for line in lines]
+    found += [Check(table, i, 0, "allergy_only_tested", line=rows[table][i]["line"])
+              for table, i in check_skin_allergies(rows.get("allergies", []), rows.get("med_mentions", []), measured, printed)]
     uncited = [n for n, toks in enumerate(per_line, 1) if n not in cited and any(t.kind in ("result", "range") for t in toks)]
     return found, uncited

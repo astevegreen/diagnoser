@@ -260,13 +260,16 @@ def _allergies(conn, profile: str, find: _Finder) -> None:
 def _measurements(conn, profile: str, find: _Finder) -> None:
     for r in _rows(conn, "measurements", profile):
         shown = _join(r["value_raw"] or r["value_text"], r["unit_raw"])
+        control = measurements.is_control(r["kind"], r["name"], r["section"])
+        under = measurements.measured_under(r) if r["kind"] in measurements.LESS_COMMON else None  # a wheal and a flare of one allergen, two phases of one test
         at = _at(profile, "measurements", r)
         # An undated home reading isn't of the visit's day. `get`: a cache from before the two columns has neither.
         at["date"] = local_day(r["measured_at"]) or ("" if r.get("setting") == "home" else at["date"])
         find.add("measurements", _join(r["name"], f"({r['site']})" if r["site"] else ""), [
-            ("Value", shown), ("Method", r["method"]), ("Section", r["section"]), ("Taken at", dict(review.SETTING_LABELS).get(r.get("setting"))), ("Position", r.get("position")), ("Printed range", r["ref_text"]), ("Flag", r["flag"]),
+            ("Value", shown), ("Method", r["method"]), ("Section", r["section"]), ("Control", "skin test control" if control else ""),
+            ("Taken at", dict(review.SETTING_LABELS).get(r.get("setting"))), ("Position", r.get("position")), ("Printed range", r["ref_text"]), ("Flag", r["flag"]),
             ("Kind", measurements.KIND_LABELS.get(r["kind"], r["kind"])),
-        ], detail=shown, **at)
+        ], detail=", ".join(x for x in (shown, under) if x), **at)
 
 
 def _typed_readings(log: home_readings.Log, profile: str, find: _Finder) -> None:
