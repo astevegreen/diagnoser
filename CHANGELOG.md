@@ -4,6 +4,17 @@ All notable changes to Diagnoser are listed here, in the style of [Keep a Change
 
 ## [Unreleased]
 
+- **Family history** has its own records: which relative, which illness, whether they have it or the document says they don't, the age it began and, when it was the cause, the age at death.
+  - A relative is stored by relation only ("mother", "maternal aunt"), never by name, birth date or year. A date or a year in the illness or the detail is masked, and Review refuses one you type.
+  - A relative's illness is no longer mixed up with your own: the prompt says so, and Review flags a condition of yours that the page prints only beside a relative.
+  - Review lets you correct, drop or add rows, Search finds them, and Trends counts them per document. FHIR imports read them too, for new imports only; an entry whose wording leaves it unclear whether the relative has the illness is skipped and counted.
+  - AI agents read them, and a differential can cite one only as family history, always with whose it is.
+- **Numbers from heart, lung, sleep, nerve, hearing and eye tests** (such as ECG intervals, ejection fraction, FEV1, sleep apnea index, nerve conduction speed, audiogram thresholds, eye pressure) are read as kinds of their own, with a **Test numbers** section on Trends.
+  - Each chart is one measure at one site under one condition, such as before or after a bronchodilator. Two methods get a line each, never joined; a report that prints no method gets points with no line.
+  - Nothing is converted, only a printed range is drawn, and nothing says what a value means. A value such as "55-60%" is listed with the reason, not drawn.
+  - A stored ECG, echocardiogram, lung, sleep or nerve test now answers a mention of one in "Mentioned, not found here", and can be suggested as a follow-up's answer, when its own words name the test. A number that several tests print, such as an ejection fraction, is only offered as a possible match.
+  - **What both cost:** nothing for documents already verified or waiting on Review; they are never sent again on their own. Reading one again is optional and is charged once more. For a document verified before this, press Correct and add the rows by hand, which is free.
+  - Update every machine before verifying a document with any of these, then run Update database: an older version doesn't know them.
 - **AI agents can read the home readings you type on Trends**, so a differential no longer misses them. Each is marked as typed by you, and nothing says whether a value is high or low.
   - In the device text, the names and identifiers on your privacy list are masked, and so are a device's own numbers: a serial number, a Bluetooth address, or any run of six or more digits. A name on no list isn't recognised, so leave names out of that box.
   - A reading you removed isn't shown. `context` lists the newest 30 of each sign, arm, position and device, and counts the rest; `query` has them all, in `home_readings`.

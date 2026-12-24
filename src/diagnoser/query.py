@@ -90,6 +90,8 @@ READABLE: dict[str, tuple[str, ...]] = {
         "id", "doc_id", "page", "line", "line_end", "name", "code", "code_system", "done_at", "site", "side", "findings", "outcome", "status",
         "specimen", "diagnosis", "grade", "margin",
     ),
+    # Relatives' illnesses, by relation only (family.py).
+    "family_history": ("id", "doc_id", "page", "line", "line_end", "relation", "condition", "status", "onset_age", "death_age", "detail"),
     # The home readings typed on Trends, less the removed ones (owner, 23 Dec 2026). `device` goes through `agent_device`.
     "home_readings": ("id", "profile_id", "name", "measured_at", "value_raw", "value_num", "unit_raw", "site", "position", "device", "typed_by"),
     "notes": ("doc_id", "page", "line", "line_end", "section", "text"),
@@ -198,7 +200,7 @@ def _concatenates(sql: str) -> bool:
 
 # The record tables `doc` prints, and the column naming the document in each.
 DOC_TABLES = ("lab_results", "conditions", "allergies", "imaging_studies", "measurements", "notes", "follow_ups", "record_med_mentions",
-              "immunizations", "procedures")
+              "immunizations", "procedures", "family_history")
 # The order `doc` prints each table's rows in; `notes` has no id column, so it goes by page and section.
 _ORDER = {t: "id" for t in DOC_TABLES} | {"notes": "page, section"}
 

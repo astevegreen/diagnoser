@@ -1,4 +1,4 @@
-"""The chart that body scans (body_scans.py), gut microbiome reports (microbiome.py) and vital signs (vital_signs.py) share: printed values over time,
+"""The chart that body scans (body_scans.py), gut microbiome reports (microbiome.py), vital signs (vital_signs.py) and tests' numbers (test_numbers.py) share: printed values over time,
 a line only through the readings the caller says belong together, and dashed lines for the ranges the reports printed."""
 
 from __future__ import annotations

@@ -21,7 +21,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-PROMPT_VERSION = "extract-4"
+PROMPT_VERSION = "extract-5"
 
 
 class _Strict(BaseModel):
@@ -41,9 +41,13 @@ class LabRow(_Strict):
 
 _KIND = ("body_composition (fat, lean mass, weight, metabolic rate), bone_density (bone mineral content or density, T-score, Z-score), "
          "microbiome (gut bacteria), imaging (a size or count measured on an image), vital_sign (blood pressure, pulse, temperature, "
-         "breathing rate, oxygen saturation, height or weight taken at a visit or at home) or other")
-_SITE = "the body region, spine level or organ measured, as lumbar spine L1-L4, left arm or right kidney"
-_SECTION = "the heading or level a microbiome row is listed under, as phylum, genus or Diversity"
+         "breathing rate, oxygen saturation, height or weight taken at a visit or at home), heart_test (ECG intervals, ejection fraction, "
+         "a heart monitor's or a stress test's numbers), lung_test (FEV1, FVC, DLCO), sleep_test (apnea index, sleep stages), nerve_test "
+         "(nerve conduction speed, amplitude, latency), hearing_test (audiogram thresholds, speech scores), eye_test (eye pressure, "
+         "visual acuity, refraction, nerve layer thickness) or other")
+_SITE = "the body region, spine level, organ, ear, eye or nerve measured, as lumbar spine L1-L4, left arm, right kidney or right ear"
+_SECTION = ("the heading or level a microbiome row is listed under, as phylum, genus or Diversity; for a heart, lung, sleep, nerve, hearing or eye test, "
+            "what the value was measured under, as post-bronchodilator, % predicted, REM or air conduction")
 _SETTING = "for a vital sign only: clinic or home, when the document says where it was taken; otherwise leave it out"
 _POSITION = "for a vital sign only: the body position, as seated or standing"
 _VACCINE = "the vaccine's name exactly as {}"
@@ -61,14 +65,23 @@ _SPECIMEN = "for tissue sent to pathology: the specimen as {}"
 _DIAGNOSIS = "the pathology diagnosis as {}"
 _GRADE = "the grade or stage as {}"
 _MARGIN = "what is said of the margins, as {}"
+_RELATION = ("who in the family, by relation only and in English, as mother, father, sister, maternal grandmother or half brother; family when the document "
+             "names no one relative; never a name")
+_FAMILY_CONDITION = "the relative's illness, exactly as {}, without the relation"
+_FAMILY_STATUS = "present when the relative has or had it; absent when the document says the relative, or the family, doesn't have it"
+_ONSET_AGE = "the relative's age when it began or was found, as {}, as 52 or 40s; an age, never a date or a year"
+_DEATH_AGE = "the relative's age at death, as {}, only when this illness was the cause; an age, never a date or a year"
+_FAMILY_DETAIL = "anything else {} about this illness in this relative, as its type, side or treatment; never a name, a place or a date"
 _METHOD = "the device or technique that measured it, wherever the report names it, as DXA or air displacement plethysmography"
 
 
 class MeasurementRow(_Strict):
-    """A measured value that isn't a lab result: a body scan's, a bone density scan's, a microbiome report's, a size on an image, a vital sign."""
+    """A measured value that isn't a lab result: a body scan's, a bone density scan's, a microbiome report's, a size on an image, a vital sign,
+    a number from a heart, lung, sleep, nerve, hearing or eye test."""
 
     page: int = Field(ge=1, description="1-based page number the value is printed on")
-    kind: Literal["body_composition", "bone_density", "microbiome", "imaging", "vital_sign", "other"] = Field(description=_KIND)
+    kind: Literal["body_composition", "bone_density", "microbiome", "imaging", "vital_sign", "heart_test", "lung_test", "sleep_test",
+                  "nerve_test", "hearing_test", "eye_test", "other"] = Field(description=_KIND)
     name: str = Field(description="what was measured, exactly as printed; in a table, the column's or the row's heading")
     section: str | None = Field(default=None, description=_SECTION)
     site: str | None = Field(default=None, description=_SITE + ", as printed")
@@ -110,6 +123,18 @@ class ProcedureRow(_Strict):
     diagnosis: str | None = Field(default=None, description=_DIAGNOSIS.format("printed"))
     grade: str | None = Field(default=None, description=_GRADE.format("printed"))
     margin: str | None = Field(default=None, description=_MARGIN.format("printed"))
+
+
+class FamilyHistoryRow(_Strict):
+    """One relative and one illness. The relation only: it has no field for a relative's name, birth date or anything else that says who they are."""
+
+    page: int = Field(ge=1, description="1-based page number it is printed on")
+    relation: str = Field(description=_RELATION.format("printed"))
+    condition: str = Field(description=_FAMILY_CONDITION.format("printed"))
+    status: Literal["present", "absent"] = Field(description=_FAMILY_STATUS)
+    onset_age: str | None = Field(default=None, description=_ONSET_AGE.format("printed"))
+    death_age: str | None = Field(default=None, description=_DEATH_AGE.format("printed"))
+    detail: str | None = Field(default=None, description=_FAMILY_DETAIL.format("printed"))
 
 
 class ConditionRow(_Strict):
@@ -175,6 +200,7 @@ class Extraction(_Strict):
     med_mentions: list[MedMentionRow] = []
     immunizations: list[ImmunizationRow] = []
     procedures: list[ProcedureRow] = []
+    family_history: list[FamilyHistoryRow] = []
 
 
 PROMPT = """\
@@ -198,6 +224,20 @@ Rules:
     impression still go whole in imaging_studies; and vital signs (kind
     vital_sign): blood pressure, pulse, temperature, breathing rate, oxygen
     saturation, and the height and weight taken at a visit or at home.
+  - measurements as well: the numbers of an ECG, a heart monitor, an
+    echocardiogram or a stress test (kind heart_test), a lung function test
+    (lung_test), a sleep study (sleep_test), a nerve conduction or muscle test
+    (nerve_test), a hearing test (hearing_test) and an eye exam (eye_test). An
+    echocardiogram's findings and impression still go whole in imaging_studies.
+- For the numbers of those tests: put the ear, eye, nerve, muscle or limb in
+  site, and in section what the value was measured under, as post-bronchodilator,
+  REM, peak exercise or air conduction. A measured value and its percent of
+  predicted are two items, the second with "% predicted" in section; a
+  predicted or normal value alone is not an item. An audiogram's threshold is
+  one item per ear and frequency, with the frequency as its name. A rate, a
+  pressure or an oxygen level taken during the test is the test's, not a vital
+  sign. Copy only printed numbers: never read one off a curve, a tracing or a
+  plotted chart.
 - A blood pressure is one item with its value as printed, as 128/82; never
   split it. Give its arm in site and the cuff or device in method. Give a
   vital sign's setting only when the document says it was taken at a clinic
@@ -224,6 +264,14 @@ Rules:
   the document's date for it.
 - Leave out vaccine lot numbers, and the names of the people who gave a
   vaccine or did a procedure, in any field of those two lists.
+- One family_history item per relative and illness, with the relation only, as
+  mother, maternal aunt or half brother. A line that says the family doesn't
+  have an illness is one item with status absent; a line that says nothing is
+  known, or asks, is no item. A relative's illness is never the patient's own:
+  it goes in family_history and in no other list, and the patient's own
+  illness never goes in family_history. Never give a relative's name, initials,
+  birth date, year of birth or death, or where they live, in any field of any
+  list, notes included; write the relation in its place.
 - One med_mentions item per medication the document names: in a medication
   list, started, stopped or prescribed in the text, or named as an allergy.
   Copy name, dose and instructions as printed; don't look up or expand them.
@@ -263,7 +311,7 @@ def validate(raw: dict) -> Extraction:
 # comes from (`line`, and `line_end` for a run of lines) in place of a page. Its own
 # version, pinned beside the PDF one; the cache key adds the converter's version.
 
-TEXT_PROMPT_VERSION = "text-3"
+TEXT_PROMPT_VERSION = "text-4"
 
 
 class _Lines(_Strict):
@@ -282,7 +330,8 @@ class TextLabRow(_Lines):
 
 
 class TextMeasurementRow(_Lines):
-    kind: Literal["body_composition", "bone_density", "microbiome", "imaging", "vital_sign", "other"] = Field(description=_KIND)
+    kind: Literal["body_composition", "bone_density", "microbiome", "imaging", "vital_sign", "heart_test", "lung_test", "sleep_test",
+                  "nerve_test", "hearing_test", "eye_test", "other"] = Field(description=_KIND)
     name: str = Field(description="what was measured, exactly as written; in a table, the column's or the row's heading")
     section: str | None = Field(default=None, description=_SECTION)
     site: str | None = Field(default=None, description=_SITE + ", as written")
@@ -322,6 +371,17 @@ class TextProcedureRow(_Lines):
     diagnosis: str | None = Field(default=None, description=_DIAGNOSIS.format("written"))
     grade: str | None = Field(default=None, description=_GRADE.format("written"))
     margin: str | None = Field(default=None, description=_MARGIN.format("written"))
+
+
+class TextFamilyHistoryRow(_Lines):
+    """One relative and one illness. The relation only: it has no field for a relative's name, birth date or anything else that says who they are."""
+
+    relation: str = Field(description=_RELATION.format("written"))
+    condition: str = Field(description=_FAMILY_CONDITION.format("written"))
+    status: Literal["present", "absent"] = Field(description=_FAMILY_STATUS)
+    onset_age: str | None = Field(default=None, description=_ONSET_AGE.format("written"))
+    death_age: str | None = Field(default=None, description=_DEATH_AGE.format("written"))
+    detail: str | None = Field(default=None, description=_FAMILY_DETAIL.format("written"))
 
 
 class TextConditionRow(_Lines):
@@ -379,6 +439,7 @@ class TextExtraction(_Strict):
     med_mentions: list[TextMedMentionRow] = []
     immunizations: list[TextImmunizationRow] = []
     procedures: list[TextProcedureRow] = []
+    family_history: list[TextFamilyHistoryRow] = []
 
 
 TEXT_PROMPT = """\
@@ -403,6 +464,20 @@ Rules:
     impression still go whole in imaging_studies; and vital signs (kind
     vital_sign): blood pressure, pulse, temperature, breathing rate, oxygen
     saturation, and the height and weight taken at a visit or at home.
+  - measurements as well: the numbers of an ECG, a heart monitor, an
+    echocardiogram or a stress test (kind heart_test), a lung function test
+    (lung_test), a sleep study (sleep_test), a nerve conduction or muscle test
+    (nerve_test), a hearing test (hearing_test) and an eye exam (eye_test). An
+    echocardiogram's findings and impression still go whole in imaging_studies.
+- For the numbers of those tests: put the ear, eye, nerve, muscle or limb in
+  site, and in section what the value was measured under, as post-bronchodilator,
+  REM, peak exercise or air conduction. A measured value and its percent of
+  predicted are two items, the second with "% predicted" in section; a
+  predicted or normal value alone is not an item. An audiogram's threshold is
+  one item per ear and frequency, with the frequency as its name. A rate, a
+  pressure or an oxygen level taken during the test is the test's, not a vital
+  sign. Copy only written numbers: never read one off a curve, a tracing or a
+  plotted chart.
 - A blood pressure is one item with its value as written, as 128/82; never
   split it. Give its arm in site and the cuff or device in method. Give a
   vital sign's setting only when the document says it was taken at a clinic
@@ -431,6 +506,14 @@ Rules:
   the document's date for it.
 - Leave out vaccine lot numbers, and the names of the people who gave a
   vaccine or did a procedure, in any field of those two lists.
+- One family_history item per relative and illness, with the relation only, as
+  mother, maternal aunt or half brother. A line that says the family doesn't
+  have an illness is one item with status absent; a line that says nothing is
+  known, or asks, is no item. A relative's illness is never the patient's own:
+  it goes in family_history and in no other list, and the patient's own
+  illness never goes in family_history. Never give a relative's name, initials,
+  birth date, year of birth or death, or where they live, in any field of any
+  list, notes included; write the relation in its place.
 - One med_mentions item per medication the document names: in a medication
   list, started, stopped or prescribed in the text, or named as an allergy.
   Copy name, dose and instructions as written; don't look up or expand them.

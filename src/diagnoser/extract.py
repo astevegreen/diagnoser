@@ -38,6 +38,9 @@ For each inventoried document it extracts:
    systolic and diastolic rows (`split_pressures`). Vaccinations and
    procedures are checked for a name the page doesn't print, words that say
    one didn't happen, and a date it doesn't print with that precision.
+   Family history keeps a relative by relation alone (family.py), and is
+   checked for an illness the page doesn't print and a "no" its status
+   doesn't match; a condition printed only beside a relative is flagged.
    Anything else that survives scrubbing still stages nothing.
 
 A Markdown or plain-text document (PLAN §6.4 route B) takes another way:
@@ -63,9 +66,9 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from diagnoser.config import EXTRACT_PAGE_CEILING
-from diagnoser.checks import (EVENTS, Check, check_events, check_flags, check_lab_rows, check_measurement_flags, check_measurements, comparator, is_number,
+from diagnoser.checks import (EVENTS, Check, check_events, check_family, check_flags, check_lab_rows, check_measurement_flags, check_measurements, check_own_conditions, comparator, is_number,
                               measured_fields, parse_range, signed_number, to_number)
-from diagnoser import textdoc
+from diagnoser import family, textdoc
 from diagnoser.contract import PROMPT_VERSION, TEXT_PROMPT_VERSION, Extraction, TextExtraction
 from diagnoser.dates import date_precision, detect_doc_date, read_event_date, read_printed_date
 from diagnoser.errors import UserError
@@ -118,6 +121,7 @@ class ExtractReport:
     lab_rows: int = 0
     measured_rows: int = 0  # body scans, microbiome reports, sizes on an image and vital signs, as printed (measurements.py)
     event_rows: int = 0  # vaccinations and procedures, done or not
+    family_rows: int = 0  # relatives' illnesses, had or not
     poor_pages: int = 0
     uncited_lines: int = 0  # lines of text documents holding a number that no row cites
     checks: dict[str, int] = field(default_factory=dict)
@@ -130,9 +134,10 @@ class ExtractReport:
     left: int = 0  # documents the stop left unread (a key or quota stop counts the one it hit); they wait for the next run
 
     def rows_read(self) -> str:
-        """`12 lab row(s)`, and the measurements, the vaccinations and procedures when there are any."""
+        """`12 lab row(s)`, and the measurements, the vaccinations and procedures and the family history when there are any."""
         return (f"{self.lab_rows} lab row(s)" + (f", {self.measured_rows} measurement(s)" if self.measured_rows else "")
-                + (f", {self.event_rows} vaccination(s) and procedure(s)" if self.event_rows else ""))
+                + (f", {self.event_rows} vaccination(s) and procedure(s)" if self.event_rows else "")
+                + (f", {self.family_rows} family history row(s)" if self.family_rows else ""))
 
     def skip(self, doc_id: str, reason: str) -> None:
         self.skipped[reason] = self.skipped.get(reason, 0) + 1
@@ -250,6 +255,16 @@ def compare_event_passes(table: str, first: list[dict], second: list[dict], page
     return [Check(table, i, r["page"], "passes_disagree") for i, r in enumerate(first) if r["page"] in pages and read(r) not in again]
 
 
+def compare_family_passes(first: list[dict], second: list[dict], pages: list[int]) -> list[Check]:
+    """`compare_passes` for family history: both readings must agree on the relative, the illness, and whether they have it."""
+
+    def read(r: dict) -> tuple:
+        return r["page"], family.relation(r["relation"]), " ".join(_norm(t) for t in r["condition"].split()), r["status"]
+
+    again = {read(r) for r in second}
+    return [Check("family_history", i, r["page"], "passes_disagree") for i, r in enumerate(first) if r["page"] in pages and read(r) not in again]
+
+
 def split_pressures(record: dict, checks: list[Check], reads: list[dict]) -> list[Check]:
     """Split each blood pressure of `record` into its two rows (measurements.py), once the checks have seen the printed
     value. The checks, returned, and the dates read follow their rows: what was said of a pressure is said of both halves."""
@@ -346,6 +361,8 @@ def to_record(ex: Extraction | TextExtraction, scrub: Scrubber, reads: list[dict
     procedures = [clean({**_at(r), "name": scrub(r.name), "done_at": when(r, "procedures", n), "status": r.status}
                         | {k: scrub(getattr(r, k)) for k in ("site", "side", "findings", "outcome", "specimen", "diagnosis", "grade", "margin")})
                   for n, r in enumerate(ex.procedures)]
+    relatives = [clean({**_at(r), "relation": family.relation(r.relation) or family.RELATIVE, "condition": family.undated(scrub(r.condition)), "status": r.status,
+                        "detail": family.undated(scrub(r.detail))} | {k: scrub(family.age(getattr(r, k))) for k in family.AGES}) for r in ex.family_history]
     return clean({
         "doc_type": ex.doc_type,
         "doc_date": day(ex.doc_date, "record", None, "doc_date"),
@@ -364,6 +381,7 @@ def to_record(ex: Extraction | TextExtraction, scrub: Scrubber, reads: list[dict
                                 "context": m.context}) for m in ex.med_mentions],
         **({"immunizations": vaccines} if vaccines else {}),
         **({"procedures": procedures} if procedures else {}),
+        **({"family_history": relatives} if relatives else {}),
     })
 
 
@@ -463,6 +481,8 @@ def extract_document(
     found += check_flags(rows) + check_measurement_flags(measured)
     events = {t: [r.model_dump() for r in getattr(ex, t)] for t in EVENTS}
     found += [c for t, items in events.items() for c in check_events(t, items, read.words)]
+    relatives = [r.model_dump() for r in ex.family_history]
+    found += check_family(relatives, read.words) + check_own_conditions([r.model_dump() for r in ex.conditions], read.words)
     poor = poor_pages(read, found)
     extra: dict = {"poor_pages": poor}
     if read.scans:
@@ -477,6 +497,7 @@ def extract_document(
         found += compare_measured_passes(measured, [r.model_dump() for r in second.measurements], poor)
         for t, items in events.items():
             found += compare_event_passes(t, items, [r.model_dump() for r in getattr(second, t)], poor)
+        found += compare_family_passes(relatives, [r.model_dump() for r in second.family_history], poor)
     reads: list[dict] = []
     rec = to_record(ex, scrub, reads)
     extra["date_reads"] = reads
@@ -495,6 +516,7 @@ def extract_document(
     rep.lab_rows += len(rows)
     rep.measured_rows += len(measured)
     rep.event_rows += sum(map(len, events.values()))
+    rep.family_rows += len(relatives)
     rep.poor_pages += len(poor)
     for c in found:
         rep.checks[c.kind] = rep.checks.get(c.kind, 0) + 1
@@ -627,6 +649,7 @@ def extract_text_document(
     rep.lab_rows += len(rows["lab_results"])
     rep.measured_rows += len(rows["measurements"])
     rep.event_rows += sum(len(rows[t]) for t in EVENTS)
+    rep.family_rows += len(rows["family_history"])
     rep.uncited_lines += len(uncited)
     if encoding == "cp1252":  # shown on the review screen: the characters may not be what was written
         rep.checks["decoded_as_windows_1252"] = rep.checks.get("decoded_as_windows_1252", 0) + 1

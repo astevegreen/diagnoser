@@ -369,6 +369,7 @@ OTHERS = {
     "measurements": [{"page": 1, "kind": "imaging", "name": "Nodule", "value_raw": "4", "value_num": 4, "unit_raw": "mm", "site": "left lobe"}],
     "immunizations": [{"page": 1, "vaccine": "Tdap", "given_at": "2019", "status": "given"}],
     "procedures": [{"page": 1, "name": "Colonoscopy", "status": "planned"}],
+    "family_history": [{"page": 1, "relation": "maternal aunt", "condition": "Type 2 diabetes", "status": "present", "onset_age": "52"}],
     "notes": [{"page": 1, "section": "Comment", "text": "Fasting sample."}, {"page": 1, "text": "Lab copy."}],
     "follow_ups": [{"page": 1, "text": "Repeat TSH in six weeks.", "due_by": "2025-04-25", "status": "open"}],
     "med_mentions": [{"page": 1, "name_raw": "Levothyroxine 50 mcg", "dose_raw": "50 mcg", "sig_raw": "once daily", "context": "med_list"}],

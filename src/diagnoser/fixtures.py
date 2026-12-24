@@ -396,6 +396,16 @@ def fhir_bundle() -> dict:
             "performedDateTime": "2022-05",
             "performer": [{"actor": {"display": CLINICIAN}}],
         },
+        {
+            "resourceType": "FamilyMemberHistory",
+            "id": "fam-1",
+            "status": "completed",
+            "patient": {"reference": "Patient/pat-1"},
+            "name": "Synthetica Relative",
+            "bornDate": "1950-02-03",
+            "relationship": {"coding": [{"system": "http://terminology.hl7.org/CodeSystem/v3-RoleCode", "code": "MTH", "display": "mother"}]},
+            "condition": [{"code": {"text": "Type 2 diabetes"}, "onsetAge": {"value": 52, "unit": "years"}}],
+        },
     ]
     return {"resourceType": "Bundle", "type": "collection", "entry": [{"fullUrl": f"urn:uuid:{r['id']}", "resource": r} for r in resources]}
 
@@ -937,7 +947,7 @@ def write_demo_microbiome(fx: Fixture) -> list[str]:
 
 
 def write_demo_visit(fx: Fixture) -> list[str]:
-    """Write a synthetic visit note with vital signs, home readings, vaccinations and procedures, one of each not done."""
+    """Write a synthetic visit note with vital signs, home readings, vaccinations, procedures and family history, one of each not done."""
     day, doc_id = "2024-05-20", "d00000000000000d"
 
     def pressure(high: str, low: str, **more) -> list[dict]:
@@ -957,8 +967,42 @@ def write_demo_visit(fx: Fixture) -> list[str]:
         {"page": 1, "name": "Skin biopsy", "status": "done", "done_at": "2024-02-08", "site": "back", "specimen": "Skin, back, punch biopsy",
          "diagnosis": "Benign zindle naevus.", "margin": "Clear"},
         {"page": 1, "name": "Colonoscopy", "status": "planned"},
-    ], follow_ups=[{"page": 1, "text": "Colonoscopy next year.", "due_by": "2025-05-20"}])
+    ], follow_ups=[{"page": 1, "text": "Colonoscopy next year.", "due_by": "2025-05-20"}], family_history=[
+        {"page": 1, "relation": "mother", "condition": "Zindle's thyroiditis", "status": "present", "onset_age": "52"},
+        {"page": 1, "relation": "maternal grandfather", "condition": "Heart attack", "status": "present", "death_age": "71"},
+        {"page": 1, "relation": "family", "condition": "Colon cancer", "status": "absent"},
+    ])
     return [doc_id]
+
+
+# Two synthetic lung function tests, a year apart, with an ECG and a hearing test. Every number is invented.
+# (doc_id, document type, day, method, kind, rows of (name, site, section, value, unit[, range])).
+_DEMO_TESTS = [
+    ("d00000000000000e", "other", "2023-03-14", "Synthetic spirometer", "lung_test", [
+        ("FEV1", None, "pre-bronchodilator", "3.02", "L", "2.60 - 4.10"), ("FEV1", None, "post-bronchodilator", "3.31", "L"),
+        ("FEV1", None, "% predicted", "88", "%"), ("FVC", None, "pre-bronchodilator", "4.05", "L")]),
+    ("d00000000000000f", "other", "2024-03-19", "Synthetic spirometer", "lung_test", [
+        ("FEV1", None, "pre-bronchodilator", "3.10", "L", "2.60 - 4.10"), ("FEV1", None, "post-bronchodilator", "3.29", "L"),
+        ("FEV1", None, "% predicted", "91", "%"), ("FVC", None, "pre-bronchodilator", "4.11", "L")]),
+    ("d000000000000010", "other", "2024-04-02", None, "heart_test", [
+        ("PR interval", None, None, "156", "ms", "120 - 200"), ("QTc (Bazett)", None, None, "412", "ms"), ("Ejection fraction", None, None, "55-60", "%")]),
+    ("d000000000000011", "other", "2024-04-23", "Pure tone audiometry", "hearing_test", [
+        (f"{hz} Hz", ear, "air conduction", value, "dB HL")
+        for ear, values in (("right ear", ("10", "10", "15", "20")), ("left ear", ("10", "15", "15", "25")))
+        for hz, value in zip((500, 1000, 2000, 4000), values, strict=True)]),
+]
+
+
+def write_demo_tests(fx: Fixture) -> list[str]:
+    """Write synthetic lung, heart and hearing tests as verified documents."""
+    from diagnoser.checks import measured_fields
+
+    for doc_id, doc_type, day, method, kind, rows in _DEMO_TESTS:
+        _write_measured(fx, doc_id, doc_type, day, [
+            {"page": 1, "kind": kind, "name": name, "site": site, "section": section, "unit_raw": unit, "measured_at": day, "method": method}
+            | measured_fields(value, more[0] if more else None)
+            for name, site, section, value, unit, *more in rows])
+    return [d for d, *_ in _DEMO_TESTS]
 
 
 DEMO_NOTE = "Clinic letter with results.md"
@@ -1006,7 +1050,7 @@ def write_demo_brief(fx: Fixture, profile: str, day: str) -> Path:
 
 def demo_fixtures(base: Path) -> Fixture:
     """The fixtures as `serve --fixtures` shows them: inventoried, the exports dropped into inbox/,
-    two documents staged for the review screen, a verified local note to read results from, earlier lab reports, body scans and gut microbiome reports for the trends,
+    two documents staged for the review screen, a verified local note to read results from, earlier lab reports, body scans, gut microbiome reports and other tests for the trends,
     an issue with check-ins and Garmin weeks (fixtures_tracking.py), a rendered brief, a PubMed search and a recorded
     differential on that issue (fixtures_differential.py), and the cache built."""
     import shutil
@@ -1020,6 +1064,7 @@ def demo_fixtures(base: Path) -> Fixture:
     write_demo_scans(fx)
     write_demo_microbiome(fx)
     write_demo_visit(fx)
+    write_demo_tests(fx)
     write_demo_brief(fx, "pa", "2024-07-01")
     from diagnoser.fixtures_tracking import write_demo_tracking
     from diagnoser.rebuild import run_rebuild

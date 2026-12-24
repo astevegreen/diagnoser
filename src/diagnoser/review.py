@@ -74,7 +74,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from diagnoser.checks import comparator, is_number, measured_fields, parse_range, to_number
-from diagnoser import markdown_view, measurements, rowkey
+from diagnoser import family, markdown_view, measurements, rowkey
 from diagnoser.dates import date_precision, is_ahead, is_iso_day, normalize_compact_date, normalize_valid_compact_date, resolve_date_form
 from diagnoser.errors import UserError
 from diagnoser.events import append as append_event
@@ -102,6 +102,7 @@ OTHER_TABLES: dict[str, tuple[str, str, tuple[str, ...]]] = {
     "immunizations": ("imm", "Vaccinations", ("vaccine", "status", "given_at", "dose", "manufacturer", "site", "given_where", "cvx")),
     "procedures": ("proc", "Procedures", ("name", "status", "done_at", "site", "side", "findings", "outcome", "specimen", "diagnosis", "grade", "margin",
                                           "code", "code_system")),
+    "family_history": ("fam", "Family history", ("relation", "condition", "status", "onset_age", "death_age", "detail")),
 }
 FIELD_LABELS = {
     "label": "Condition", "icd10": "ICD-10", "status": "Status", "onset": "Onset", "substance": "Substance",
@@ -115,12 +116,13 @@ FIELD_LABELS = {
     "vaccine": "Vaccine", "given_at": "Given on", "dose": "Dose number", "manufacturer": "Manufacturer", "given_where": "Given at", "cvx": "CVX code",
     "done_at": "Done on", "side": "Side", "findings": "Findings", "outcome": "Outcome", "specimen": "Specimen", "diagnosis": "Pathology diagnosis",
     "grade": "Grade", "margin": "Margin", "code": "Code", "code_system": "Code system",
+    "relation": "Relative", "condition": "Illness", "onset_age": "Age when it began", "death_age": "Age at death, if from this", "detail": "Detail",
 }
 # Where a table's column needs other words than the same column elsewhere.
-_OWN_LABELS = {"procedures": {"name": "Procedure", "site": "Body site"}, "immunizations": {"site": "Body site"}}
+_OWN_LABELS = {"procedures": {"name": "Procedure", "site": "Body site"}, "immunizations": {"site": "Body site"}, "family_history": {"status": "Has it"}}
 LONG_FIELDS = frozenset({"impression", "incidental", "text", "findings", "diagnosis"})
 _REQUIRED = {"conditions": "label", "allergies": "substance", "notes": "text", "follow_ups": "text", "med_mentions": "name_raw", "measurements": "name",
-             "immunizations": "vaccine", "procedures": "name"}
+             "immunizations": "vaccine", "procedures": "name", "family_history": "condition"}
 _BASIS = ("test", "clinician", "self")
 DOC_TYPES: tuple[tuple[str, str], ...] = (
     ("lab_report", "Lab report"),
@@ -139,15 +141,18 @@ DOC_TYPES: tuple[tuple[str, str], ...] = (
 _DOC_TYPE_CODES = frozenset(k for k, _ in DOC_TYPES)
 KIND_LABELS: tuple[tuple[str, str], ...] = tuple((k, label.capitalize()) for k, label in measurements.KIND_LABELS.items())
 SETTING_LABELS: tuple[tuple[str, str], ...] = (("clinic", "A clinic"), ("home", "Home"))
-# Whether a vaccination or a procedure happened, in the words of every page. Only the first of each did.
+# Whether a vaccination or a procedure happened, in the words of every page. Only the first of each did. For a relative,
+# whether they have the illness.
 STATUS_LABELS: dict[str, tuple[tuple[str, str], ...]] = {
     "immunizations": (("given", "Given"), ("not_given", "Not given")),
     "procedures": (("done", "Done"), ("planned", "Planned, not done yet"), ("not_done", "Not done")),
+    "family_history": tuple(family.STATUS_LABELS.items()),
 }
 # A row the owner adds by hand, for something the reading missed or a report verified before its table existed: form keys
 # `<prefix>-<n>-<field>`, with `at` for its page or line. Verify puts them after the rows that were read.
-ADDED = {"measurements": "measadd", "immunizations": "immadd", "procedures": "procadd"}
-_ADDED_NAMES = {"measurements": "measurement", "immunizations": "vaccination", "procedures": "procedure"}
+ADDED = {"measurements": "measadd", "immunizations": "immadd", "procedures": "procadd", "family_history": "famadd"}
+_ADDED_NAMES = {"measurements": "measurement", "immunizations": "vaccination", "procedures": "procedure", "family_history": "family history row"}
+_LISTED = (*HAPPENED, "family_history")  # the tables whose add forms are drawn alike (`_event_adds`)
 _CODED = ("cvx", "code", "code_system")  # from a FHIR export only: never typed
 ADD_BLANK = 4  # empty rows offered under the filled ones; a saved draft offers this many more
 ADD_MAX = 200
@@ -195,6 +200,11 @@ CHECK_LABELS = {
     "date_left_out": "a date was read for something that didn't happen, so it was left out",
     "date_ahead": "the date is in the future; something planned isn't done",
     "event_date_unread": "the date can't be read; type it as YYYY-MM-DD, YYYY-MM or YYYY, with the detail that is printed",
+    "relation_unread": "the relative couldn't be read from the page, so it says only relative; type the relation, as mother",
+    "age_left_out": "what was read as an age is a date or a year, so it was left out; type the age if the page prints one",
+    "may_be_absent": "the page has a \"no\" beside this illness; check whether the relative has it",
+    "may_be_present": "nothing on the page beside this illness says no; check whether the relative has it",
+    "may_be_relatives": "the page names this beside a relative; if it isn't the person's own illness, tick Drop and add it to the family history",
     "identity_in_row": "a name or ID was read on this row, so it was blanked; tick Drop",
 }
 
@@ -773,9 +783,9 @@ def _add_rows(form: dict[str, str], table: str = "measurements") -> dict:
 
 
 def _event_adds(form: dict[str, str]) -> list[dict]:
-    """The add forms for vaccinations and procedures."""
-    return [_add_rows(form, t) | {"table": t, "prefix": ADDED[t], "what": _ADDED_NAMES[t], "labels": labels(t), "date": _PARTIAL_DATES[t],
-                                  "fields": [f for f in OTHER_TABLES[t][2] if f not in _CODED]} for t in HAPPENED]
+    """The add forms for vaccinations, procedures and family history."""
+    return [_add_rows(form, t) | {"table": t, "prefix": ADDED[t], "what": _ADDED_NAMES[t], "labels": labels(t), "date": _PARTIAL_DATES.get(t),
+                                  "fields": [f for f in OTHER_TABLES[t][2] if f not in _CODED]} for t in _LISTED]
 
 
 def _added(record: dict, form: dict[str, str], table: str = "measurements") -> list[dict]:
@@ -824,8 +834,8 @@ def save_draft(root: Path, profile: str, doc_id: str, form: dict[str, str], now:
 
 
 MEASURED_TEXT = ("section", "site", "method", "ref_text", "value_text", "position")  # a measurement's free text, scrubbed as it is read
-# The free text of a vaccination and a procedure, scrubbed the same way.
-EVENT_TEXT = {t: tuple(f for f in OTHER_TABLES[t][2] if f not in ("status", *_CODED)) for t in HAPPENED}
+# The free text of a vaccination, a procedure and a relative's illness, scrubbed the same way.
+EVENT_TEXT = {t: tuple(f for f in OTHER_TABLES[t][2] if f not in ("status", *_CODED)) for t in _LISTED}
 _VALUE_COLS = ("comparator", "value_num", "value_text")
 _RANGE_COLS = ("ref_low", "ref_high")
 
@@ -925,6 +935,22 @@ def _happened(table: str, out: dict, where: str) -> dict:
     return out
 
 
+def _relative(out: dict, where: str) -> dict:
+    """A relative by relation alone, whether they have the illness, and ages that are ages (family.py)."""
+    relation = family.relation(out.get("relation"))
+    if relation is None:
+        raise UserError(f"{where}: type which relative by relation only, as mother or maternal aunt; never a name")
+    choices = dict(STATUS_LABELS["family_history"])
+    if out.get("status") not in choices:
+        raise UserError(f"{where}: pick whether they have it ({', '.join(choices.values())})")
+    for key in family.AGES:
+        if out.get(key) and family.age(out[key]) is None:
+            raise UserError(f"{where}: type an age, as 52 or 40s; never a date or a year")
+    if any(family.undated(out.get(key)) != out.get(key) for key in ("condition", "detail")):
+        raise UserError(f"{where}: leave dates and years out of the illness and the detail; type an age instead")
+    return out | {"relation": relation}
+
+
 def _item_from_form(table: str, item: dict, form: dict[str, str], i: int, where: str | None = None) -> dict | None:
     prefix, heading, fields = OTHER_TABLES[table]
     if form.get(f"{prefix}-{i}-drop") == "on":
@@ -949,6 +975,8 @@ def _item_from_form(table: str, item: dict, form: dict[str, str], i: int, where:
     need = _REQUIRED.get(table)
     if table in HAPPENED and (not need or out.get(need)):
         out = _happened(table, out, where)
+    if table == "family_history" and out.get(need):
+        out = _relative(out, where)
     if need and not out.get(need):
         raise UserError(f"{where} has no {labels(table)[need].lower()}; type one or tick Drop")
     if not any(out.get(f) for f in fields):
@@ -1005,7 +1033,7 @@ def verified_record(staging: dict, form: dict[str, str], machine: str, now: str,
     halves = [measurements.split_pressure(m) for m in rec["measurements"]]
     rec["measurements"] = [h[0] for h in halves] + [m for h in halves for m in h[1:]]
     rec["measurements"] += [m for row in _added(rec, form) for m in measurements.split_pressure(row)]
-    for table in HAPPENED:
+    for table in _LISTED:
         rec[table] += _added(rec, form, table)
     if rec.get("source_kind") == TEXT:
         if rec["authored_by"] == "self":
@@ -1427,7 +1455,7 @@ def _scrub_record_fields(record: dict, scrubber: Scrubber) -> dict:
     for table, fields in EVENT_TEXT.items():
         for row in out.get(table, []) or []:
             for key in fields if isinstance(row, dict) else ():
-                if isinstance(row.get(key), str) and not (key == HAPPENED[table][0] and date_precision(row[key])):
+                if isinstance(row.get(key), str) and not (key == _PARTIAL_DATES.get(table) and date_precision(row[key])):
                     row[key] = scrubber(row[key])
     for row in out.get("conditions", []) or []:
         if not isinstance(row, dict):

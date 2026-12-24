@@ -84,6 +84,7 @@ KIND_TABLES = {
     "literature": set(),
     "owner_statement": {"issues", "issue_checkins", "issue_answers", "exclusions", "conditions", "allergies", "home_readings", "regimen_items",
                         "regimen_periods"},
+    "family_history": {"family_history", "documents"},  # a relative's illness, never cited as the person's own symptom
 }
 
 
@@ -247,7 +248,7 @@ def evidence_date(table: str | None, row: dict | None) -> str | None:
         return regimen.bounds(row.get("start_date"), row["start_precision"])[0]
     checkin = issues.day_of(row) or None
     # An undated home reading was taken some day before the document. A vaccination or a procedure is dated only by its own
-    # date, which one that didn't happen never has: the document's says nothing of when, nor that it did.
+    # date, which one that didn't happen never has: the document's says nothing of when, nor that it did. A relative's illness has no date at all.
     measured = row.get("measured_at") or (None if row.get("setting") == "home" else row.get("doc_date"))
     raw = {"lab_results": row.get("collected_at"), "imaging_studies": row.get("doc_date"),
            "measurements": measured, "home_readings": measured, "immunizations": row.get("given_at"), "procedures": row.get("done_at"), "documents": row.get("doc_date"),

@@ -43,7 +43,7 @@ model worked from the records as they are. Everything comes from the cache.
   from `person` alone, so no verdict dates a period; never a range id, age band or condition. `set_range_note`
   says how to read it. `imaging` and `conditions`: all of them;
 - `measurements`: the values that aren't lab results (`measurements.py`): body scans, bone density, gut microbiome
-  reports, sizes on an image, vital signs. Each measure at one site by one method (a vital sign: in one setting and
+  reports, sizes on an image, vital signs, the numbers of heart, lung, sleep, nerve, hearing and eye tests. Each measure at one site by one method (a vital sign: in one setting and
   position too) gives its newest `MEASURED_PER_SERIES`, a
   reading printed in several reports once, and each document at most `MEASURED_PER_DOC` of a kind in printed order;
   `not_listed` counts the rest of each, which `doc` shows. The measurements of a document holding a fetal or
@@ -51,6 +51,8 @@ model worked from the records as they are. Everything comes from the cache.
 - `home_readings`: the vital signs the owner typed on Trends (`home_readings.py`), newest first, each marked `typed_by`
   `owner`, the newest `HOME_PER_SERIES` of each sign, arm, position and device; `not_listed` counts the rest, which
   `query` shows, and `unread` the entries this version can't read. A removed reading is in neither;
+- `family_history`: every relative's illness the records name, by relation only (`family.py`), the ones a document says
+  a relative doesn't have included; `note` says these are never the person's own;
 - `medications`: every item active as of the bundle's day, and every item
   active, started, stopped or changed from 12 months before the onset through
   the onset (PLAN §5.3, with §5.2's `regimen_near` for what "changed" covers),
@@ -115,8 +117,8 @@ from diagnoser.errors import GateRefused, UserError
 from diagnoser.measurements import VITAL
 from diagnoser.scrub import MASK, Scrubber
 
-VERSION = 10  # 2: the issue's body system, `history`, `checkins_note`; 3: a weekly metric's `differs`; 4: `labs_choice`; 5: a period's `planned_ranges`; 6: a lab result's `set_range` and `set_range_note`; 7: `set_range` is the owner's own verdict (both 10 Dec 2026); 8: `measurements`; 9: vital signs in it, `immunizations`, `procedures`; 10: `home_readings`
-SCHEMA_VERSION = "m1.7-home-readings"  # the cache layout this bundle reads; `rebuild.SCHEMA_VERSION` must equal it
+VERSION = 11  # 2: the issue's body system, `history`, `checkins_note`; 3: a weekly metric's `differs`; 4: `labs_choice`; 5: a period's `planned_ranges`; 6: a lab result's `set_range` and `set_range_note`; 7: `set_range` is the owner's own verdict (both 10 Dec 2026); 8: `measurements`; 9: vital signs in it, `immunizations`, `procedures`; 10: `home_readings`; 11: `family_history`, and the numbers of heart, lung, sleep, nerve, hearing and eye tests in `measurements`
+SCHEMA_VERSION = "m1.8-family-history"  # the cache layout this bundle reads; `rebuild.SCHEMA_VERSION` must equal it
 MEASURED_PER_SERIES = 5  # the newest readings of one measure at one site by one method
 MEASURED_PER_DOC = 60  # of one kind from one document: a microbiome report can print hundreds of rows
 HOME_PER_SERIES = 30  # the newest typed readings of one sign, arm, position and device: about two weeks, morning and evening
@@ -127,7 +129,8 @@ MEASUREMENTS_NOTE = (
     "them, but only a row listed here can be cited. Measurements of a pregnancy scan are never included, whether or not there "
     "are any, so never read their absence as meaning anything. A `vital_sign` was taken in the `setting` its report names: a home "
     "reading and a clinic one are never one series, and with no `setting` the report didn't say. A blood pressure is two rows, "
-    "systolic and diastolic."
+    "systolic and diastolic. The numbers of a heart, lung, sleep, nerve, hearing or eye test (`kind` ending in `_test`) say in `section` "
+    "what they were measured under, such as after a bronchodilator or at peak exercise: two of those are never one series."
 )
 HOME_READINGS_NOTE = (
     "Vital signs the person took at home and typed in themselves (`typed_by` `owner`): no report prints them and nobody checked "
@@ -147,6 +150,13 @@ PROCEDURES_NOTE = (
     "written and `not_done` was refused, cancelled or not done, so neither is evidence of a result. `done_at` has the precision "
     "printed, a year alone included; with none, the date isn't known, and `doc_date` is only the document's. A procedure missing here may "
     "have been done: never read its absence as not done."
+)
+FAMILY_NOTE = (
+    "Illnesses of the person's relatives, never the person's own: say whose it is wherever you lean on one, and never read a row as a "
+    "diagnosis or a symptom of the person. `relation` is the relative, and `family` means the document named no one. `status` `present` "
+    "says the relative has or had it, `absent` that the document says they don't. `onset_age` and `death_age` are the relative's ages as "
+    "printed; `death_age` is given only where this illness was the cause. An illness or a relative missing here wasn't recorded: never "
+    "read that as absent. Two documents may give the same illness of the same relative: count it once."
 )
 LABS_PER_TEST = issues.LABS_PER_TEST  # the newest results of each test when the owner hasn't chosen
 LABS_NOTE = {
@@ -535,6 +545,10 @@ def build(conn: sqlite3.Connection, root: Path, profile_id: int, profile: str, i
             conn, "SELECT r.id, r.doc_id, r.page, r.line, r.line_end, d.authored_by, d.doc_date, r.name, r.code, r.code_system, r.status, r.done_at, r.site, "
                   "r.side, r.findings, r.outcome, r.specimen, r.diagnosis, r.grade, r.margin FROM procedures r JOIN documents d USING (doc_id) "
                   "WHERE d.profile_id = ? ORDER BY COALESCE(r.done_at, ''), r.id", pid, "procedures"), "note": PROCEDURES_NOTE},
+        "family_history": {"listed": _rows(
+            conn, "SELECT f.id, f.doc_id, f.page, f.line, f.line_end, d.authored_by, d.doc_date, f.relation, f.condition, f.status, f.onset_age, "
+                  "f.death_age, f.detail FROM family_history f JOIN documents d USING (doc_id) WHERE d.profile_id = ? ORDER BY f.id",
+            pid, "family_history"), "note": FAMILY_NOTE},
         "conditions": _rows(conn, "SELECT c.id, c.label, c.icd10, c.status, c.onset, c.doc_id, c.page, c.line, c.line_end, d.authored_by FROM conditions c "
                                   "LEFT JOIN documents d USING (doc_id) WHERE c.profile_id = ? ORDER BY c.id",
                             pid, "conditions"),

@@ -37,7 +37,7 @@ from datetime import date, timedelta
 from functools import cached_property, lru_cache
 from pathlib import Path
 
-from diagnoser import body_scans, events, followups, panels, rowkey, semen
+from diagnoser import body_scans, events, followups, panels, rowkey, semen, test_numbers
 from diagnoser.errors import UserError
 from diagnoser.layout import DOC_ID
 
@@ -562,6 +562,14 @@ def _load(conn: sqlite3.Connection, profile: str) -> dict[str, Doc]:
             d.sampled = max(d.sampled, (day or "")[:10])
             if MICROBIOME_REPORT not in d.studies:
                 d.studies.append(MICROBIOME_REPORT)
+            continue
+        if tested := test_numbers.study(kind, name, method):
+            d, (test, said) = docs[doc_id], tested
+            row = (test, frozenset(), "")
+            # A letter quotes a test's number and isn't its report: at most offered, never taken as found.
+            into = d.studies if said and d.doc_type not in LETTERS else d.likely
+            if row not in into:
+                into.append(row)
             continue
         if body_scans.study(kind, name, method) != "DXA":
             continue

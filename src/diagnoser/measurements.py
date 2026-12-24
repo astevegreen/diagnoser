@@ -1,10 +1,11 @@
-"""Measured values that aren't lab results: body scans, bone density, gut microbiome reports, sizes on an image, vital signs.
+"""Measured values that aren't lab results: body scans, bone density, gut microbiome reports, sizes on an image, vital signs,
+and the numbers of heart, lung, sleep, nerve, hearing and eye tests.
 
 One record table, `measurements` (records.py), holds them all; `kind` says which sort a row is (`KINDS`). A test on
 blood, urine, semen, stool or another sample with a conventional result stays in `lab_results` (contract.py draws the
 line for the transcriber). Their values are read by `checks.measured_fields`, which keeps a minus sign, and checked
 against the page by `checks.check_measurements`; `body_scans` charts the body and bone scans,
-and `vital_signs` the vital signs.
+`vital_signs` the vital signs and `test_numbers` the tests' numbers.
 
 A vital sign (kind `vital_sign`) also says where it was taken (`setting`, only when the document does) and the position
 it prints. A blood pressure is transcribed as printed, "128/82", and checked against the page so; `split_pressure` then
@@ -21,11 +22,15 @@ from __future__ import annotations
 import re
 
 VITAL = "vital_sign"
-KINDS = ("body_composition", "bone_density", "microbiome", "imaging", VITAL, "other")
+# The numbers of a test that isn't a lab's: an ECG or an echocardiogram, spirometry, a sleep study, nerve conduction, an audiogram, an eye exam.
+TESTS = ("heart_test", "lung_test", "sleep_test", "nerve_test", "hearing_test", "eye_test")
+KINDS = ("body_composition", "bone_density", "microbiome", "imaging", VITAL, *TESTS, "other")
 SETTINGS = ("clinic", "home")
 KIND_LABELS = {
     "body_composition": "body composition", "bone_density": "bone density", "microbiome": "gut microbiome",
-    "imaging": "imaging measurement", VITAL: "vital sign", "other": "other",
+    "imaging": "imaging measurement", VITAL: "vital sign",
+    "heart_test": "heart test", "lung_test": "lung test", "sleep_test": "sleep test", "nerve_test": "nerve test",
+    "hearing_test": "hearing test", "eye_test": "eye test", "other": "other",
 }
 
 # Words that only an obstetric measurement, or a scan done for one, carries. Matching too much is the safe side here:
@@ -45,7 +50,9 @@ _OBSTETRIC = re.compile(
 _OBSTETRIC_INITIALS = {"ac", "afi", "bpd", "bpp", "dvp", "edc", "ega", "fhr", "fl", "ga", "gs", "hc", "hl", "lvp", "msd", "mvp", "nt", "ob", "ofd", "sdp", "ys"}
 _AC_JOINT = re.compile(r"\bA\.?C\.?\s+joints?\b", re.IGNORECASE)
 _WEEKS = re.compile(r"\b(?:wks?|weeks?)\b|\d\s*w\b", re.IGNORECASE)  # an image is measured in weeks only to date a pregnancy
-_NEVER_OBSTETRIC = ("body_composition", "bone_density", "microbiome")  # kinds whose own words are enough to tell
+_SCANS = ("body_composition", "bone_density", "microbiome")  # whose document is about nothing else, so its notes aren't asked
+# Kinds whose own words are enough to tell: "AC" is air conduction on an audiogram. A heart test isn't one: a fetal echo is.
+_NO_INITIALS = (*_SCANS, *(t for t in TESTS if t != "heart_test"))
 _ABDOMINAL = re.compile(r"\babdominal\s+circumference\b", re.IGNORECASE)  # a waist on a body scan
 
 
@@ -53,7 +60,7 @@ def _obstetric(row: dict) -> bool:
     texts = [str(row.get(k) or "") for k in ("name", "site", "section", "method", "value_raw", "value_text", "ref_text", "unit_raw", "position")]
     if _OBSTETRIC.search(" | ".join(texts)):
         return True
-    if row.get("kind") in _NEVER_OBSTETRIC:
+    if row.get("kind") in _NO_INITIALS:
         return False
     if any(_WEEKS.search(str(row.get(k) or "")) for k in ("name", "value_raw", "value_text", "unit_raw")):
         return True
@@ -77,7 +84,7 @@ def withheld(record: dict) -> bool:
     if any(_obstetric(m) for m in rows):
         return True
     around = [str(record.get("doc_type") or "").replace("_", " "), *_texts(record, "imaging_studies", "modality", "region", "impression", "incidental")]
-    if any(m.get("kind") not in _NEVER_OBSTETRIC for m in rows):  # an ultrasound can say so only in its findings
+    if any(m.get("kind") not in _SCANS for m in rows):  # an ultrasound can say so only in its findings
         around += [*_texts(record, "notes", "section", "text"), *_texts(record, "conditions", "label"), *_texts(record, "follow_ups", "text")]
     return bool(_OBSTETRIC.search(" | ".join(around)))
 

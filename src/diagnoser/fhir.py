@@ -27,6 +27,11 @@ imported twice adds nothing. What it reads:
   in `preparation` (its name, code, date, body site, outcome and
   complications). Not who did it, nor its notes. Any other status, such as in
   progress or stopped, doesn't say it was done: skipped and counted;
+- `FamilyMemberHistory`: a `family_history` row for each illness it lists, with
+  the relative by relation only, never the name, birth date or address the
+  resource may hold (family.py). An age is kept when it is given as an age,
+  and the age at death only for an illness that contributed to it. One that is
+  `entered-in-error` or `health-unknown`, or lists no illness, is skipped;
 - `Condition`: a `conditions` row (free-text label, optional ICD-10);
 - `AllergyIntolerance`: an `allergies` row, `basis=clinician`;
 - `MedicationStatement` and `MedicationRequest`: a `med_mentions` row (name,
@@ -69,15 +74,16 @@ from dataclasses import dataclass, field
 from datetime import date, datetime, tzinfo
 from pathlib import Path
 
+from diagnoser import family
 from diagnoser.inventory import doc_id_for
 from diagnoser.dates import date_precision, is_ahead
 from diagnoser.layout import is_form_choices, is_junk
 from diagnoser.measurements import VITAL, split_pressure
 from diagnoser.paths import atomic_write_text, nfc
-from diagnoser.scrub import Scrubber, load_identities
+from diagnoser.scrub import MIN_PART, Scrubber, load_identities
 
-# 2: integer, ratio, range, boolean, date and component values; 3: vital signs, vaccinations and procedures
-EXTRACTOR_VERSION = "fhir-import-3"
+# 2: integer, ratio, range, boolean, date and component values; 3: vital signs, vaccinations and procedures; 4: family history
+EXTRACTOR_VERSION = "fhir-import-4"
 LOINC = "http://loinc.org"
 ICD10 = ("http://hl7.org/fhir/sid/icd-10-cm", "http://hl7.org/fhir/sid/icd-10")
 RXNORM = "http://www.nlm.nih.gov/research/umls/rxnorm"
@@ -98,7 +104,7 @@ class ImportReport:
     not_fhir: int = 0
     refused: int = 0
     rows: dict[str, int] = field(default_factory=lambda: dict.fromkeys(
-        ("lab_results", "conditions", "allergies", "med_mentions", "measurements", "immunizations", "procedures"), 0))
+        ("lab_results", "conditions", "allergies", "med_mentions", "measurements", "immunizations", "procedures", "family_history"), 0))
     skipped_resources: int = 0
     unread_values: int = 0  # observations with a value (or a component's value) of a kind not read
     problems: list[str] = field(default_factory=list)  # inbox-relative names, for the log only
@@ -369,6 +375,58 @@ def procedure(res: dict, scrub: Scrubber, tz: tzinfo | None = None) -> dict | No
     return {k: v for k, v in item.items() if v is not None}
 
 
+_KIN_CODES = {  # HL7 v3 RoleCode, for a relationship given as a code alone
+    "MTH": "mother", "NMTH": "natural mother", "FTH": "father", "NFTH": "natural father", "SIS": "sister", "NSIS": "natural sister", "HSIS": "half sister",
+    "BRO": "brother", "NBRO": "natural brother", "HBRO": "half brother", "SIB": "sibling", "NSIB": "natural sibling", "HSIB": "half sibling",
+    "DAU": "natural daughter", "DAUC": "daughter", "SON": "natural son", "SONC": "son", "CHILD": "child", "NCHILD": "natural child", "PRN": "parent",
+    "GRMTH": "grandmother", "MGRMTH": "maternal grandmother", "PGRMTH": "paternal grandmother", "GRFTH": "grandfather", "MGRFTH": "maternal grandfather",
+    "PGRFTH": "paternal grandfather", "GRPRN": "grandparent", "AUNT": "aunt", "MAUNT": "maternal aunt", "PAUNT": "paternal aunt", "UNCLE": "uncle",
+    "MUNCLE": "maternal uncle", "PUNCLE": "paternal uncle", "COUSN": "cousin", "MCOUSN": "maternal cousin", "PCOUSN": "paternal cousin", "NIECE": "niece",
+    "NEPHEW": "nephew", "FAMMEMB": "family member",
+}
+_AGE_UNITS = {"": "", **dict.fromkeys(("a", "y", "yr", "yrs", "year", "years"), ""), **dict.fromkeys(("mo", "mos", "month", "months"), " months"),
+              **dict.fromkeys(("wk", "wks", "week", "weeks"), " weeks"), **dict.fromkeys(("d", "day", "days"), " days")}
+
+
+def _age(value) -> str | None:
+    """A FHIR Age as an age in words: `52`, `6 months`; None in a unit no age is told in."""
+    if not isinstance(value, dict) or value.get("value") is None:
+        return None
+    unit = _AGE_UNITS.get(str(value.get("unit") or value.get("code") or "").strip(" .").casefold())
+    return None if unit is None else family.age(_num_text(value["value"]) + unit)
+
+
+def _own_name(res: dict) -> Scrubber:
+    """Masks the name a FamilyMemberHistory gives its relative. A name that is a relation ("Mother") isn't one."""
+    name = str(res.get("name") or "")
+    return Scrubber([p for p in (name, *re.split(r"[\s,.-]+", name)) if len(p) >= MIN_PART and not family.relation(p)])
+
+
+def relatives(res: dict, scrub: Scrubber) -> list[dict]:
+    """Each illness of a FamilyMemberHistory, by the relation alone; none for one entered by mistake or not known. An import has
+    no review screen, so an illness whose text can't be told from its denial is left out (`family.illness`)."""
+    if res.get("status") in ("entered-in-error", "health-unknown"):
+        return []
+    kin = res.get("relationship") or {}
+    codes = [_KIN_CODES.get(c.get("code")) for c in kin.get("coding", [])]
+    relation = next((r for t in (kin.get("text"), *(c.get("display") for c in kin.get("coding", [])), *codes) if (r := family.relation(t))), family.RELATIVE)
+    out, own = [], _own_name(res)
+    for c in res.get("condition") or []:
+        read = family.illness(family.undated(own(scrub(_label(c.get("code"))))) or "")
+        if not read:
+            continue
+        began = c.get("onsetAge")
+        item = {
+            "relation": relation,
+            "condition": read[0],
+            "status": read[1],
+            "onset_age": _age(began) or family.age(c.get("onsetString")),
+            "death_age": (_age(res.get("deceasedAge")) or family.age(res.get("deceasedString"))) if c.get("contributedToDeath") is True else None,
+        }
+        out.append({k: v for k, v in item.items() if v is not None})
+    return out
+
+
 def condition(res: dict, scrub: Scrubber) -> dict | None:
     if _not_held(res):
         return None
@@ -467,7 +525,7 @@ def bundle_record(bundle: dict, doc_id: str, scrub: Scrubber, machine: str, tz: 
     """The verified document for a bundle, how many resources it skipped, and how many observations held a value it
     doesn't read (those are not also counted as skipped). Times are written in `tz` (`local_time`)."""
     labs, conds, algs, meds, skipped, unread = [], [], [], [], 0, 0
-    vitals, vaccines, procedures = [], [], []
+    vitals, vaccines, procedures, kin = [], [], [], []
     for res in _resources(bundle):
         kind = res.get("resourceType")
         item = None
@@ -497,6 +555,14 @@ def bundle_record(bundle: dict, doc_id: str, scrub: Scrubber, machine: str, tz: 
                 item = read(res, scrub, tz)
             except (AttributeError, KeyError, TypeError):  # not shaped as FHIR: skipped, as every one was before these were read
                 item = None
+        elif kind == "FamilyMemberHistory":
+            try:
+                rows = relatives(res, scrub)
+            except (AttributeError, KeyError, TypeError):  # not shaped as FHIR
+                rows = []
+            kin += rows
+            skipped += len(res["condition"]) - len(rows) if rows else 1
+            continue
         elif kind == "Patient":
             continue
         if item is None:
@@ -522,6 +588,7 @@ def bundle_record(bundle: dict, doc_id: str, scrub: Scrubber, machine: str, tz: 
         "measurements": vitals or None,
         "immunizations": vaccines or None,
         "procedures": procedures or None,
+        "family_history": kin or None,
     }
     return {k: v for k, v in doc.items() if v is not None}, skipped, unread
 
@@ -624,7 +691,7 @@ def summary(rep: ImportReport) -> str:
     return (
         f"Imported {rep.imported} FHIR bundle(s): {r['lab_results']} lab result(s), {r['conditions']} condition(s), "
         f"{r['allergies']} allerg(ies), {r['med_mentions']} medication mention(s), "
-        f"{r['measurements']} vital sign(s), {r['immunizations']} vaccination(s), {r['procedures']} procedure(s); {rep.skipped_resources} resource(s) skipped{unread}. "
+        f"{r['measurements']} vital sign(s), {r['immunizations']} vaccination(s), {r['procedures']} procedure(s), {r['family_history']} family history row(s); {rep.skipped_resources} resource(s) skipped{unread}. "
         f"{rep.already} already imported, {rep.unmatched} not matched to a profile, "
         f"{rep.refused} refused, {rep.not_fhir} other file(s) left in inbox/."
     )

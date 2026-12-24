@@ -71,6 +71,7 @@ def full(demo):
         measurements=[{"page": 1, "kind": "body_composition", "name": f"{WORD} mass", "value_raw": "7", "value_num": 7, "unit_raw": "kg", "measured_at": "2025-01-30"}],
         immunizations=[{"page": 1, "vaccine": f"{WORD} vaccine", "given_at": "2019-05", "status": "given"}],
         procedures=[{"page": 1, "name": f"{WORD} removal", "done_at": "2024-12-02", "status": "done"}],
+        family_history=[{"page": 1, "relation": "mother", "condition": f"{WORD} disease", "status": "absent"}],
         imaging_studies=[{"page": 1, "modality": "XR", "region": "left zindle", "impression": f"No {WORD} seen."}],
         follow_ups=[{"page": 1, "text": "Come back."}, {"page": 1, "text": f"Repeat the {WORD} test.", "due_by": "2025-08-01"}],
     ))
@@ -120,11 +121,11 @@ def _links(html: str) -> list[str]:
 def test_every_kind_is_found_with_its_date_and_a_link_that_lands_on_it(full):
     html = _post(full, WORD)
     dates = {"results": "2025-02-01", "notes": "2025-02-03", "medications": "2025-02-03", "conditions": "2025-02-03",
-             "measurements": "2025-01-30", "imaging": "2025-02-03", "immunizations": "2019-05", "procedures": "2024-12-02", "follow_ups": "2025-02-03", "issues": "2026-09-11"}
+             "measurements": "2025-01-30", "imaging": "2025-02-03", "immunizations": "2019-05", "procedures": "2024-12-02", "family_history": "2025-02-03", "follow_ups": "2025-02-03", "issues": "2026-09-11"}
     assert list(dates) == [k for k, _ in search.KINDS] == re.findall(r'class="search-group" id="search-([a-z_]+)"', html)
     for key, day in dates.items():
         assert day in _group(html, key), key
-    assert len(_links(html)) == 12  # two in medications (the log and a document) and in conditions (with the allergy)
+    assert len(_links(html)) == 13  # two in medications (the log and a document) and in conditions (with the allergy)
     client = _client(full)
     for href in _links(html):
         path, anchor = href.split("#")
@@ -500,4 +501,4 @@ def test_a_document_counts_as_read_in_once_it_is_verified(full):
 
 def test_every_record_table_is_searched():
     """A table added to the records needs a source here, or its rows would read as "nothing found"."""
-    assert set(records.RECORD_COLUMNS) == {"lab_results", "conditions", "allergies", "imaging_studies", "measurements", "immunizations", "procedures", "notes", "follow_ups", "med_mentions"}
+    assert set(records.RECORD_COLUMNS) == {"lab_results", "conditions", "allergies", "imaging_studies", "measurements", "immunizations", "procedures", "family_history", "notes", "follow_ups", "med_mentions"}
