@@ -84,7 +84,7 @@ def test_a_report_is_coded_from_the_suggestions_converted_and_charted_apart_from
             points = trends.series(conn, "pa", code)
             assert [p["value_std"] for p in points] == list(values) and {p["doc_id"] for p in points} == {FIRST, SECOND}, name
         urine = conn.execute("SELECT loinc, value_std, duplicate_of FROM lab_results WHERE doc_id = ?", (URINE,)).fetchall()
-        assert [tuple(r) for r in urine] == [(None, None, None)] * 3
+        assert [tuple(r) for r in urine] == [(None, None, None), ("2756-5", 6.0, None), (None, None, None)]
     finally:
         conn.close()
 

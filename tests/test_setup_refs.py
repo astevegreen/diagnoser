@@ -130,7 +130,7 @@ def test_the_mappings_step_counts_test_names_waiting_for_a_code(fx):
     state, _ = _client(fx)
     cfg = fx.ctx.load()
     doc = {"doc_id": "e" * 16, "source_kind": "digital", "doc_type": "lab_report", "doc_date": "2025-05-01", "pages": 1,
-           "lab_results": [{"page": 1, "collected_at": "2025-05-01", "analyte_raw": "Ferritin", "value_raw": "40", "value_num": 40.0,
+           "lab_results": [{"page": 1, "collected_at": "2025-05-01", "analyte_raw": "Vitamin D", "value_raw": "40", "value_num": 40.0,
                             "unit_raw": "ng/mL"}]}
     (fx.data_root / "verified" / "pa" / f"{'e' * 16}.json").write_text(json.dumps(doc), encoding="utf-8")
     rebuild.run_rebuild(fx.ctx, cfg)
