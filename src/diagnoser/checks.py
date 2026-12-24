@@ -372,10 +372,40 @@ def _next_name(words: list[str], start: int, names: list[list[str]], said: list[
     return next((j for j in range(start, len(words)) if any(words[j : j + len(n)] == n for n in ends)), len(words))
 
 
+def _is_separate_bound(row: _Row, num: float, low: float | None, high: float | None, same_num_rows: int) -> bool:
+    """Whether `num` is a reference bound printed in its own column (not in `row.bounds`) rather than a result.
+
+    When both bounds are given, both must appear among the row's non-date numeric tokens (a range from a footnote
+    or another line isn't a separate bound column). Repeating `num` more times than the transcribed rows claiming it
+    shows the value sits in both a result column and a bound column.
+    """
+    if row.bounds or num not in (low, high):
+        return False
+    nums = [to_number(t) for t in row.results if not _DATE.fullmatch(t)]
+    if low is not None and high is not None and not (low in nums and high in nums):
+        return False
+    return sum(1 for n in nums if n == num) <= same_num_rows
+
+
 def check_lab_rows(lab_rows: list[dict], words_by_page: dict[int, list[Word]]) -> list[Check]:
-    """Same-row and reference-bound checks for transcribed rows (`analyte`, `value`, `page`)."""
+    """Same-row and reference-bound checks for transcribed rows (`analyte`, `value`, `page`).
+
+    On a multi-date cumulative row, a value equal to a reference bound that also sits in a result column is not
+    flagged as `value_is_ref_bound` once a transcribed row holds the printed row's first result.
+    """
     found: list[Check] = []
     parsed_pages = {p: [_split(r) for r in rows(ws)] for p, ws in words_by_page.items()}
+    located: list[tuple[int, int, int] | None] = []
+    row_num_counts: dict[tuple[int, int, int, float], int] = {}
+    for lab in lab_rows:
+        parsed = parsed_pages.get(lab["page"])
+        at = _find_name(lab["analyte"], parsed) if parsed else None
+        located.append(at)
+        if at is not None and re.search(r"\d", lab["value"]):
+            num = to_number(lab["value"])
+            if num is not None:
+                key = (lab["page"], at[0], at[1], num)
+                row_num_counts[key] = row_num_counts.get(key, 0) + 1
     # Where a transcribed row holds its name's first result, and the later-on-the-row checks waiting on that:
     # (page, printed row, name's position) for each, so a cumulative table's older columns raise nothing.
     holds_first: set[tuple[int, int, int]] = set()
@@ -386,7 +416,7 @@ def check_lab_rows(lab_rows: list[dict], words_by_page: dict[int, list[Word]]) -
         if not parsed:
             found.append(Check("lab_results", i, page, "page_has_no_words"))
             continue
-        at = _find_name(lab["analyte"], parsed)
+        at = located[i]
         if at is None:
             found.append(Check("lab_results", i, page, "test_name_not_on_page"))
             continue
@@ -407,25 +437,28 @@ def check_lab_rows(lab_rows: list[dict], words_by_page: dict[int, list[Word]]) -
                 found.append(Check("lab_results", i, page, "value_not_on_row"))
             continue
         num = to_number(value)
+        same_num_rows = row_num_counts.get((page, at, start, num), 0) if num is not None else 0
         low, high = parse_range(lab.get("ref_range"))
         before, after = _classify(row.words[:start])[0], _classify(row.words[end:])[0]
+        row_results = [t for t in before + after if not _DATE.fullmatch(t)]
         # The first result after the name; with none after, the nearest before. A date or time printed there isn't one.
         first = ([t for t in after if not _DATE.fullmatch(t)] or [t for t in before[::-1] if not _DATE.fullmatch(t)] or [None])[0]
         if first is not None and _same_value(value, first):
             holds_first.add((page, at, start))
-            if not row.bounds and num is not None:
-                seen = sum(1 for t in row.results if _same_value(value, t))
-                if num in (low, high) and seen == 1:
-                    found.append(Check("lab_results", i, page, "value_is_ref_bound"))
+            if num is not None and _is_separate_bound(row, num, low, high, same_num_rows):
+                found.append(Check("lab_results", i, page, "value_is_ref_bound"))
             continue
-        if num is not None and num in row.bounds:
-            found.append(Check("lab_results", i, page, "value_is_ref_bound"))
-        elif any(_same_value(value, t) for t in before + after):
+        if any(_same_value(value, t) for t in row_results):
             # Later on its own row: a bound printed in its own column, or another result (an earlier draw, the next test).
-            bound = not row.bounds and num is not None and num in (low, high)
+            bound = num is not None and _is_separate_bound(row, num, low, high, same_num_rows)
             if not bound:
                 later[len(found)] = (page, at, start)
             found.append(Check("lab_results", i, page, "value_is_ref_bound" if bound else "value_not_first_on_row"))
+        elif num is not None and (
+            num in row.bounds
+            or (num in (low, high) and any(to_number(t) == num and comparator(t) is not None for t in row_results))
+        ):
+            found.append(Check("lab_results", i, page, "value_is_ref_bound"))
         elif any(any(_same_value(value, t) for t in r.results) for k, r in enumerate(parsed) if k != at):
             found.append(Check("lab_results", i, page, "value_from_other_row"))
         else:
