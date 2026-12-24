@@ -17,3 +17,6 @@ dist/
 # Claude Code: worktrees and handoff notes (notes can name local paths and runs)
 .claude/worktrees/
 .handoff/
+
+# AI playtest rounds (docs/playtests/README.md): every action, picture and transcript
+playtest/rounds/

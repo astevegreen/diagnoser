@@ -4,6 +4,7 @@ All notable changes to Diagnoser are listed here, in the style of [Keep a Change
 
 ## [Unreleased]
 
+- **For development: AI playtests.** AI testers play invented people, from someone who barely uses a computer to a physician who writes code. They use the real page through pictures, a mouse and a keyboard, from first setup to months later, on a sealed practice machine with invented papers. They can't see the code, the docs or your records. The report shows where they got stuck and whether they caught values that were read wrong on purpose. How to run a round, and what it can't tell you: `docs/playtests/README.md`. Nothing in the app changes.
 - **Less common tests have their own records:** EEGs, allergy skin tests (prick, intradermal and patch), bladder function tests (urodynamics, urine flow), gut motility and reflux tests (manometry, pH monitoring, gastric emptying, transit, hydrogen and methane breath tests) and balance tests (VNG, caloric, vHIT, VEMP, rotary chair, posturography).
   - Trends charts their numbers under **Test numbers**, and Search and Review handle them like the other tests. Values stay as printed: a grade such as "2+" or a word such as "negative" is kept and listed, never turned into a number or drawn. Nothing says what a value means.
   - **A positive skin test is never added to your allergy list** unless the document itself says you are allergic. Review flags an allergy that a skin test in the document tested and that no line seems to call an allergy. The histamine and saline controls are marked as controls.
