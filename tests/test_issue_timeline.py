@@ -1,14 +1,16 @@
 """The issue timeline chart (PLAN §6 M2b): severity, training load, records and the medication strip on one time axis."""
 
+import json
 import re
 import sqlite3
 from datetime import timezone
+from html import unescape
 from zoneinfo import ZoneInfo
 
 import pytest
 from fastapi.testclient import TestClient
 
-from diagnoser import dates, events, issue_timeline, issues, trends
+from diagnoser import dates, events, home_readings, issue_timeline, issues, trends
 from diagnoser.fixtures_tracking import ASK, IMAGING_DOC, ISSUE, SPOUSE_ISSUE, write_demo_tracking
 from diagnoser.rebuild import run_rebuild
 from diagnoser.serve.app import CSP, SCRIPT_CSP, ServeState, create_app
@@ -39,7 +41,7 @@ def tfx(fx):
 def _model(fx, profile="pa", issue_id=ISSUE, today=TODAY, cache=True):
     conn = trends.open_cache(fx.ctx.cache_db) if cache else None
     try:
-        return issue_timeline.model(issues.load(fx.data_root, profile), conn, profile, issue_id, today)
+        return issue_timeline.model(issues.load(fx.data_root, profile), conn, profile, issue_id, today, home_readings.load(fx.data_root, profile))
     finally:
         if conn is not None:
             conn.close()
@@ -109,6 +111,42 @@ def test_a_medication_name_is_drawn_as_typed(tfx):
     m["periods"] = [dict(p, name_entered="<b>Vitamin</b>") for p in m["periods"]]
     html = issue_timeline.chart_html(m)
     assert "&lt;b" in html
+
+
+def _measured(fx, doc_id="d000000000000fe1"):
+    """A document's own pulse, on the day of the demo's first typed blood pressures."""
+    (fx.data_root / "verified" / "pa" / f"{doc_id}.json").write_text(json.dumps({
+        "doc_id": doc_id, "source_kind": "digital", "doc_type": "visit_note", "doc_date": "2026-11-02", "pages": 1,
+        "measurements": [{"page": 1, "kind": "vital_sign", "name": "Pulse", "value_raw": "61", "value_num": 61.0, "unit_raw": "bpm", "setting": "clinic"}]}),
+        encoding="utf-8")
+    run_rebuild(fx.ctx, fx.cfg)
+    return doc_id
+
+
+def test_typed_home_readings_have_a_row_of_their_own(tfx):
+    doc_id = _measured(tfx)
+    m = _model(tfx)
+    assert m["typed"][:2] == [{"day": "2026-11-02", "sign": "Blood pressure", "n": 2}, {"day": "2026-11-02", "sign": "Weight", "n": 1}]
+    assert [(r["day"], r["doc_id"], r["n"]) for r in m["measured"]] == [("2026-11-02", doc_id, 1)]  # the document's stay apart
+    html = issue_timeline.chart_html(m)
+    assert issue_timeline.TYPED_ROW in html and issue_timeline.MEASURED_ROW in html and "Blood pressure: 2 readings you typed" in html
+    assert "triangle-up-open" in html and "118" not in html and "171.2" not in html  # never a value
+    assert _model(tfx, "pb", SPOUSE_ISSUE)["typed"] == []
+
+
+def test_a_typed_reading_shows_and_goes_without_a_rebuild(tfx):
+    before = _model(tfx)["typed"]
+    _add(tfx, home_readings.LOGGED, "2026-11-28T18:00:00Z", sign="glucose", values=["5.4"], unit="mmol/L", taken_at="2026-11-28T07:30", context="Fasting")
+    _add(tfx, home_readings.LOGGED, "2026-11-28T18:00:01Z", sign="weight", values=["70"], unit="kg", taken_at="2024-11-28T07:30")  # before the window
+    _add(tfx, home_readings.LOGGED, "2026-11-28T18:00:02Z", sign="grip", values=["70"], unit="kg", taken_at="2026-11-28T07:30")  # another version's
+    for cache in (True, False):
+        m = _model(tfx, cache=cache)
+        assert m["typed"] == [*before, {"day": "2026-11-28", "sign": "Blood glucose", "n": 1}] and m["typed_unread"] == 1
+        assert "1 typed home reading(s) this version can't read" in unescape(issue_timeline.chart_html(m))
+    assert "Blood glucose: 1 reading you typed" in _client(tfx).get(URL).text
+    reading, = [r.id for r in home_readings.load(tfx.data_root, "pa").readings.values() if r.sign.key == "glucose"]
+    _add(tfx, home_readings.REMOVED, "2026-11-28T18:05:00Z", reading_id=reading)
+    assert _model(tfx)["typed"] == before and "Blood glucose" not in _client(tfx).get(URL).text
 
 
 def test_a_duplicate_lab_row_is_not_counted(tfx):

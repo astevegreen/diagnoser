@@ -12,6 +12,18 @@ All notable changes to Diagnoser are listed here, in the style of [Keep a Change
   - Not read: older `.doc` files, `.docm`, `.mhtml`, and files with a password. Save them as `.docx` or PDF.
   - Documents you already have keep their ids and aren't sent again. Each new document costs what a page or a note costs today.
 
+- **Suggested codes for more blood tests** on the LOINC map page: troponin I and T, BNP and NT-proBNP; antibodies to thyroid peroxidase (TPO), thyroglobulin and the TSH receptor (TRAb), and TSI as a percent of baseline; ANA titer, rheumatoid factor, anti-CCP, anti-dsDNA and tissue transglutaminase IgA; and total IgE. Nothing changes until you save a code there and press Update database.
+  - High-sensitivity and conventional troponin have separate codes and never share a chart. A "Troponin I" in ng/L gets no suggestion, since its name doesn't say it is high-sensitivity.
+  - No ranges are drafted, so the lab's printed range stands. An ANA titer such as 1:80 keeps its printed form and isn't charted.
+- **Blood glucose as a home reading**, in Add a home reading on Trends: mg/dL or mmol/L and, if you like, fasting, before a meal, after a meal or bedtime. Each of those has its own line, in mg/dL, with the typed value in the hover.
+  - It is kept apart from your lab glucose: never on the same chart, never counted as a lab result, never judged by your set ranges, and "fasting" here marks no blood draw as fasting.
+  - AI agents read it as they read the other readings you type. Update every machine: an older version counts a glucose reading as one it can't read.
+- **The issue timeline shows the home readings you typed**, in a row of their own under the documents' records: the day, what you measured and how many, never the value. A new one shows at once, and one you remove goes at once.
+- **Warning-sign boxes on the phone Form.** A check-in sent from the phone can now carry the same boxes as the Issues page, so the safety rules you accepted read it when it is imported, with the same banner and hold on the differential.
+  - **You add the question by hand,** once per Form, after updating every computer and pasting the new script: the steps, in order, are in `docs/phone-form.md`. A Form without it keeps working as before.
+  - The Form itself can't show a warning, and its help text says so, after the page's own emergency line. Nothing ticked is stored as nothing said, never as a no.
+  - A ticked choice that isn't one of the boxes is never guessed into one. The import counts it, and the Issues page and Search show it with the check-in.
+- **Ask my records**: in Claude Code, `/ask-records when was my last ferritin?` answers from your records, each fact with its document, date and page. When nothing is found it says so, with how many documents haven't been read yet. It looks things up through the scrubbed commands agents already have, and never says what a result means.
 - **Family history** has its own records: which relative, which illness, whether they have it or the document says they don't, the age it began and, when it was the cause, the age at death.
   - A relative is stored by relation only ("mother", "maternal aunt"), never by name, birth date or year. A date or a year in the illness or the detail is masked, and Review refuses one you type.
   - A relative's illness is no longer mixed up with your own: the prompt says so, and Review flags a condition of yours that the page prints only beside a relative.

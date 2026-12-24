@@ -271,7 +271,7 @@ def _measurements(conn, profile: str, find: _Finder) -> None:
 def _typed_readings(log: home_readings.Log, profile: str, find: _Finder) -> None:
     for r in log.readings.values():
         find.add("measurements", r.sign.label, [
-            ("Value", r.value), ("Method", r.device), ("Body site", r.site), ("Taken at", dict(review.SETTING_LABELS)["home"]), ("Position", r.position),
+            ("Value", r.value), ("Method", r.device), ("Body site", r.site), ("Taken at", dict(review.SETTING_LABELS)["home"]), ("Position", r.position), ("Meal or bedtime", r.context),
             ("Kind", measurements.KIND_LABELS[measurements.VITAL]),
         ], detail=r.value, date=r.taken_at[:10], source="typed on Trends", href=f"/trends?profile={profile}#{r.id}")
 
@@ -360,7 +360,8 @@ def _med_log(log, profile: str, find: _Finder, today: str) -> None:
 
 def _checkin_fields(c: dict) -> list[tuple[str, object]]:
     return [("Character", c["character"]), ("Triggers", c["triggers"]), ("Helped", c["relief"]), ("Function", c["function_note"]),
-            ("Treatment", c["treatment"]), ("Ticked", ", ".join(safety_rules.labels(c["signs"] or []))), ("Notes", c["notes"])]
+            ("Treatment", c["treatment"]), ("Ticked", ", ".join(safety_rules.labels(c["signs"] or []))),
+            ("Ticked, but not one of the boxes", ", ".join(c["signs_unread"])), ("Notes", c["notes"])]
 
 
 def _issues(book, profile: str, find: _Finder) -> None:

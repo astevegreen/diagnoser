@@ -18,6 +18,9 @@ profile's active issues' check-ins, at most `WORDS_SHOWN` each, most used first
 (`past_words`). The suggestions follow, less any word already offered
 (`with_own_words`). A stored answer splits into words the way the chips and the
 phone's ticks join them (`split_words`).
+
+The warning-sign boxes are no free-text question: their one list is `safety_rules.SIGN_GROUPS`, which the page draws and
+`choices_payload` hands to the Form under `signs`, a part of its own that a script from before the question passes over.
 """
 
 from __future__ import annotations
@@ -25,7 +28,7 @@ from __future__ import annotations
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 
-from diagnoser import history_form
+from diagnoser import history_form, safety_rules
 from diagnoser.scrub import MASK
 
 CHARACTER_CHOICES = history_form.BY_KEY[history_form.LEGACY].character
@@ -84,11 +87,12 @@ def with_own_words(own: list[str], suggested: Iterable[str]) -> list[str]:
 def choices_payload(systems: dict[str, list] | None = None, words: dict[str, dict[str, list[str]]] | None = None) -> dict:
     """The check-in part of `form_choices.json`: each question's label, the joint-and-tendon choices (`choices`, which
     an older script reads), and per profile the choices of its active issues' body systems (`profiles`), after the
-    profile's own `words` (profile -> question -> words, already screened)."""
+    profile's own `words` (profile -> question -> words, already screened), and the warning-sign boxes (`signs`)."""
     words = words or {}
     return {
         "labels": {q.key: q.label for q in QUESTIONS},
         "choices": {q.key: list(q.choices) for q in QUESTIONS if q.choices},
         "profiles": {p: {f: with_own_words(words.get(p, {}).get(f, []), v) for f, v in history_form.checkin_choices(keys).items()}
                      for p, keys in sorted((systems or {}).items())},
+        "signs": safety_rules.form_question(),
     }

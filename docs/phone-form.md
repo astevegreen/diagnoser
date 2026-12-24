@@ -18,6 +18,7 @@ There is one Form per profile (owner, 1 Dec 2026), so each person's Issue and It
    | Other issue (type it) | Short answer | the issue's title, when it isn't in the list |
    | How bad is it right now? (0–10) | Linear scale 0–10 | |
    | What does it feel like? (character) | Checkboxes, with **Other** on | The script fills the choices: this profile's own most used words from its active issues' check-ins (up to 8, any with an identifier left out), then the desktop chips of those issues' body systems |
+   | Warning signs | Checkboxes, with **Other** off | not required. The script fills the choices and the help text: the desktop's own boxes. See **Warning signs** below |
    | Morning stiffness (minutes) | Short answer | `setup` makes it required, a whole number of minutes (owner, 1 Dec 2026); 0 if none, or if the issue isn't a joint or muscle one |
    | What seemed to trigger or worsen it? | Checkboxes, with **Other** on | The script fills the choices, as above |
    | What helped? | Short answer | |
@@ -77,6 +78,17 @@ When `phone/Code.gs` changes in the repo, replace the script's code with it and 
 
 A Form without the question keeps working as it is.
 
+**Warning signs (Dec 2026):** the check-in's warning-sign boxes, the same as on the Issues page, so a safety rule you accepted can read a check-in sent from the phone. The question is optional. Do these in order, or a tick can be lost without a word:
+1. Update Diagnoser on every machine that imports. An older version imports the check-in and leaves its ticks out.
+2. On one of them, press **Import inbox & Garmin** on Setup (or run `uv run diagnoser import`), so `inbox/form_choices.json` holds the boxes. Wait for Drive to sync.
+3. In the Apps Script editor, replace the script's code with the repo's `phone/Code.gs` and save it. `setup` need not run again. An older script leaves out the answers to a question it doesn't know.
+4. In each Form's **Check-in** section, after **What does it feel like? (character)**, add a question titled exactly `Warning signs`. Make it **Checkboxes**, leave **Required** and **Other** off, and put in any one placeholder choice.
+5. Back in the Apps Script editor, pick `refreshChoices` in the function list and press **Run**, or wait up to an hour for its timer.
+6. Open each Form. The question should now show the same boxes as a check-in on the Issues page, from "Chest pain, tightness or discomfort" to "Fever or chills", and a help text that starts "In an emergency, call your local emergency number now". If the placeholder is still there, the title isn't exactly `Warning signs`, or step 2 hasn't synced yet: fix that, then do step 5 again.
+7. From each phone, send one check-in with one box ticked, for an issue on the list, and import it. On the Issues page it should say `ticked:` and the box's words. Then press **Remove** on it, which also takes away any banner it raised.
+
+A Form without the question keeps working as it is, and so do responses sent before it was added: they say nothing about warning signs, not "none".
+
 ### Moving from the single Form
 
 If you deployed the earlier single Form: make it the first profile's Form, delete its `Profile` question, rename `Stiffness` to `Stiffness (minutes)` and `Current list (<profile>)` to `Current list` (delete the other profiles' list questions), copy it for each other profile, then do step 2 again with `FORMS`. Run `uv run diagnoser import` before switching, so no response from the old Form waits in the inbox.
@@ -85,7 +97,20 @@ If you deployed the earlier single Form: make it the first profile's Form, delet
 
 In `private/profiles.toml` (owner only), each profile lists its verified `emails` and the profiles it `can_log_for`. To add someone else, such as a spouse, use **Setup > Profile settings > Add another person** on the page: it writes their emails and who may log for them. The second person logs for their own profile, and the owner for both. A response from any other email, or for a profile that email may not log for, is quarantined in `imports/phone/quarantine/` and writes nothing.
 
-## 4. Check it
+## 4. Warning signs from the phone
+
+- **The Form can't warn you.** It only collects the answer. A safety rule reads the ticks when Diagnoser imports the check-in, which can be hours or days later, and until then nothing shows a banner or holds a differential. In an emergency, call your local emergency number now; don't wait for this page.
+- **After the import** a check-in is read as if it had been logged on the Issues page: the same rules, banner and hold. That includes one whose issue isn't on the list yet: its banner shows at once, under "No issue", and moves to the issue when the check-in is attached to it.
+- **A late import** is read by when it was sent. It is matched to the medicines already logged when it was sent, not to one you log afterwards, even with an earlier date. A rule you accepted after the check-in was sent reads it only if you chose to include earlier entries.
+- **Nothing ticked** is stored as nothing said, never as a no. "No banner" doesn't mean all clear.
+- **A choice that isn't one of the boxes**, such as the placeholder or one you typed into the Form yourself, is never guessed into a box, so no rule reads it. The import counts it, and the Issues page shows it with the check-in (beside the issue, if it is closed). Let the script fill the choices, and don't edit them.
+- **Quick notes** have no boxes on the phone; tick them on the Phone queue page when you confirm the note.
+
+## 5. What the Form sends, and where it stays
+
+Every answer goes to the Form's owner's Google account: the person's email address, the issue, the ratings, what was typed and any warning signs ticked. It stays in the Form's responses (and the response Sheet, if you linked one) until you delete it there, and as JSON in the data root's Drive folder. The choices on the Form also show anyone who can open it the profile's issue titles, item names and most used symptom words; the warning-sign boxes are the same for everyone, and say nothing about which rules you accepted. Names on your privacy list are masked in what Diagnoser stores from the answer, not in the Form, the Sheet or that JSON.
+
+## 6. Check it
 
 Submit one check-in from each phone, each on its own Form, wait for Drive to sync, then run `uv run diagnoser import`. It reports the responses imported, queued (an item it couldn't match, or a change that doesn't fit the medication log; the Phone queue page resolves these), quick notes waiting on the same page, already imported and quarantined. The JSON moves to `imports/phone/<yyyy-mm>/`.
 

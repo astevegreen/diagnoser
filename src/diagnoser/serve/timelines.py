@@ -40,7 +40,7 @@ def router(state) -> APIRouter:
 
     @r.get("/trends/{profile}/issue/{issue_id}.html")
     async def issue_chart(request: Request, profile: str, issue_id: str):
-        from diagnoser import issue_timeline, issues, trends
+        from diagnoser import home_readings, issue_timeline, issues, trends
         from diagnoser.serve.app import _theme
 
         root = data_root()
@@ -48,7 +48,7 @@ def router(state) -> APIRouter:
             return PlainTextResponse("Not found.", status_code=404)
         conn = trends.open_cache(state.ctx.cache_db)
         try:
-            m = issue_timeline.model(issues.load(root, profile), conn, profile, issue_id, date.today().isoformat())
+            m = issue_timeline.model(issues.load(root, profile), conn, profile, issue_id, date.today().isoformat(), home_readings.load(root, profile))
         finally:
             if conn is not None:
                 conn.close()
