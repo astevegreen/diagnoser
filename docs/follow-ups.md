@@ -596,15 +596,16 @@ The owner chose the order: the rest of the lab tests first, then vital signs, va
 
 ## From the first AI playtest round (`feat/ai-playtests`, 24 Dec 2026)
 
-Three invented people, three visits each over 75 to 110 days, after a two-person shakedown (`docs/playtests/README.md`). All three finished and corrected every value the stand-in misread. Each finding below was checked against the app; the wording is a proposal.
+Four invented people in six plays, up to three visits each over as much as 110 days (`docs/playtests/README.md`). Everyone finished, and the last four plays corrected every value the stand-in misread. The findings were checked in the app's pages, code or the pictures of the round, not by a real person; the wording is a proposal.
 
-- [ ] **The review page cuts off the values to check** (technical, first). At a window 1280 pixels wide a value of 12.9 shows as "12." and a range of 13.5-17.5 as "13.5-1". The testers said so in four of the five plays (shakedown included). Give the value, unit and range their full width.
+- [ ] **The review page cuts off the values to check** (technical, first). At a window 1280 pixels wide a value of 12.9 shows as "12." and a range of 13.5-17.5 as "13.5-1". The testers said so in four of the first five plays. Give the value, unit and range their full width.
 - [ ] **The privacy step says more than it does** (wording). Setup says personal details are removed "before any AI tool sees your medical records", but PDFs and pictures go to Gemini as they are, names included. Only `docs/setup-windows.md` says that. Say it on the privacy step and beside PDFs on the Extract page.
 - [ ] **The first screen speaks to a programmer** (technical). With no person added, Home says to add a profile in `private/profiles.toml`, lists seven "couldn't check" lines and shows a terminal command. Offer one button that adds the first person.
 - [ ] **The first two setup steps are in the wrong order** (technical). Step 1 asks for a name but has no box until a person exists, and the person is added in step 2, under "Add another person".
-- [ ] **No plain way to add a new paper** (technical). Everyone had to go back into Setup's one-off steps, and "Nothing waiting" shows while a new report sits in the folder. All three asked for a button on Home, or named this as confusing.
+- [ ] **No plain way to add a new paper** (technical). Everyone had to go back into Setup's one-off steps, and "Nothing waiting" shows while a new report sits in the folder. Linda and Ruth asked for a button on Home; Anand called it confusing.
 - [ ] **A wrong start date can't be corrected** (technical). A medicine's start date is fixed once saved, and the wrong one goes onto the brief. Only a new dose, a stop or planned dates are offered.
-- [ ] **The AI settings question stops people who don't use those tools** (technical). Nobody could honestly confirm that Claude's and Antigravity's settings are off, so the step stayed open in all five plays. Offer "I don't use these".
+- [ ] **The AI settings question stops people who don't use those tools** (technical). Nobody could honestly confirm that Claude's and Antigravity's settings are off, so the step stayed open in every play. Offer "I don't use these".
+- [ ] **No place to type a question for the doctor** (technical). The brief's Questions box looks as if it takes typing and doesn't. All four people planned to write theirs, or a missing result, on the paper by hand.
 - [ ] **The progress count includes files that won't be read** (technical): "2 of 3" when one new paper is being read.
 - [ ] **What the brief shows** (owner, medical). In-range results are left out, so TSH appears without its free T4 and a low-normal B12 beside new numbness is missing. An empty allergy list prints a dash, which can be read as "none". Trends lists a result with no range or flag beside it.
 - [ ] **Installing from nothing isn't tested** (owner, scope). The stories start after someone else installed Diagnoser.

@@ -66,7 +66,8 @@ _LIST_JS = """() => { const e = document.activeElement;
 _STATE_JS = """() => ({ text: document.body ? document.body.innerText : '', title: document.title,
   values: [...document.querySelectorAll('input,select,textarea')].map(e => e.type === 'checkbox' || e.type === 'radio' ? e.checked
     : e.type === 'password' ? e.value.length : e.value).join('|'),
-  focus: [...document.querySelectorAll('*')].indexOf(document.activeElement), scroll: Math.round(scrollY) })"""
+  focus: [...document.querySelectorAll('*')].indexOf(document.activeElement), 
+  scroll: [...document.querySelectorAll('*')].map(e => Math.round(e.scrollTop + e.scrollLeft)).filter(Boolean).join() })"""
 
 # Keys a real browser window answers itself, which a page driven from outside never gets.
 _BACK, _CLOSE, _RELOAD = {"alt+arrowleft", "browserback"}, {"control+w", "alt+f4"}, {"f5", "control+r"}
@@ -89,7 +90,7 @@ class Desk:
         self.opened: queue.Queue = queue.Queue()
         self.pages: list = []
         self.events: list[str] = []  # what a person would notice and the picture doesn't show
-        self.hidden: dict[str, list[str]] = {"blocked": [], "errors": []}
+        self.hidden: dict[str, list[str]] = {"blocked": [], "errors": [], "desk_errors": []}
         self.browser = self.context = self.play = None
         (out / "shots").mkdir(parents=True, exist_ok=True)
 
@@ -202,7 +203,7 @@ class Desk:
                  changed=before is None or at.path.endswith(".pdf") or  # a PDF has no text to compare
                   before != (len(self.pages), state["hash"]), **{k: v for k, v in self.hidden.items() if v})
         (self.out / "pages.jsonl").open("a", encoding="utf-8").write(json.dumps({"step": self.step, "text": state["text"]}, ensure_ascii=False) + "\n")
-        self.hidden = {"blocked": [], "errors": []}
+        self.hidden = {"blocked": [], "errors": [], "desk_errors": []}
         return [*words, {"type": "image", "data": base64.b64encode(image).decode(), "mimeType": "image/jpeg"}]
 
     @staticmethod
@@ -229,7 +230,7 @@ class Desk:
                 self.pages[-1].wait_for_load_state("load", timeout=15_000)
         except Exception as exc:  # a key name that doesn't exist, a page that closed under the click
             self.events.append("Nothing happened.")
-            self.hidden["errors"].append(f"{type(exc).__name__}: {str(exc)[:200]}")
+            self.hidden["desk_errors"].append(f"{type(exc).__name__}: {str(exc)[:200]}")
         return self.show(tool, args, before)
 
     # ---- the tools ------------------------------------------------------------------

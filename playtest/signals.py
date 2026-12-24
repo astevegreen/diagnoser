@@ -9,10 +9,11 @@ from __future__ import annotations
 import json
 import re
 from collections import Counter
+from datetime import date
 from pathlib import Path
 
 from playtest.people import Person
-from playtest.records import PAPERS
+from playtest.records import PAPERS, lines
 from playtest.world import World
 
 STUCK = 4  # this many actions in a row that change nothing on the screen
@@ -44,9 +45,10 @@ def stuck_runs(actions: list[dict]) -> list[dict]:
     return out
 
 
-def slips(person: Person, actions: list[dict], pages: list[dict]) -> list[dict]:
-    """Words the person doesn't know, used by the tester before any screen had shown them: out of character."""
-    first_seen = {w: min((p["step"] for p in pages if _has(w, p["text"])), default=None) for w in person.words}
+def slips(person: Person, actions: list[dict], pages: list[dict], known: str = "") -> list[dict]:
+    """Words the person doesn't know, used by the tester before any screen had shown them: out of character.
+    `known` is what they had read before: their own papers and the screens of earlier visits."""
+    first_seen = {w: 0 if _has(w, known) else min((p["step"] for p in pages if _has(w, p["text"])), default=None) for w in person.words}
     out = []
     for a in actions:
         said = a.get("text", "") if a["tool"] == "note" else ""
@@ -55,7 +57,17 @@ def slips(person: Person, actions: list[dict], pages: list[dict]) -> list[dict]:
     return out
 
 
-def visit(person: Person, folder: Path) -> dict:
+def _read_before(person: Person, folder: Path, index: int) -> str:
+    papers = [line for v in person.visits[: index + 1] for key in v.papers for line in lines(PAPERS[key], person, date.min)]
+    screens = [p["text"] for i in range(index) for p in read_lines(folder.parent / f"visit-{i + 1}" / "pages.jsonl")]
+    return "\n".join([*papers, *screens])
+
+
+# How a session ended, when the tester didn't end the visit themselves.
+_CUT_SHORT = {"error_max_turns": "ran out of turns", "too long": "ran out of time", "success": "stopped without saying why"}
+
+
+def visit(person: Person, folder: Path, index: int = 0, ended: str = "success") -> dict:
     actions, pages = read_lines(folder / "actions.jsonl"), read_lines(folder / "pages.jsonl")
     end = json.loads((folder / "end.json").read_text(encoding="utf-8")) if (folder / "end.json").is_file() else {}
     technical = Counter()
@@ -68,33 +80,49 @@ def visit(person: Person, folder: Path) -> dict:
                 seen.add(key)
                 technical[key[1]] += 1
     return {
-        "end": end.get("how", "ran out of turns"), "why": end.get("why", ""), "remembers": end.get("what_i_remember", ""),
+        "end": end.get("how") or _CUT_SHORT.get(ended, f"cut short ({ended})"), "why": end.get("why", ""), "remembers": end.get("what_i_remember", ""),
         "actions": sum(a["tool"] not in ("note", "end") for a in actions),
         "pages": dict(Counter(a["page"] for a in actions if a.get("page"))),
         "asked_for_help": [a["args"].get("question", "") for a in actions if a["tool"] == "ask_for_help"],
-        "stuck": stuck_runs(actions), "slips": slips(person, actions, pages),
+        "stuck": stuck_runs(actions), "slips": slips(person, actions, pages, _read_before(person, folder, index)),
         "technical_words": dict(technical),  # word -> number of pages that showed it
         "page_errors": [e for a in actions for e in a.get("errors", [])],
+        "desk_errors": [e for a in actions for e in a.get("desk_errors", [])],  # ours, not the app's
         "blocked_sites": sorted({h for a in actions for h in a.get("blocked", [])}),
     }
 
 
-def confirmed(world: World) -> list[tuple[str, str]]:
-    """Every (test, value) in the records the person confirmed. A renamed field fails loudly instead of reading as empty."""
-    records = [json.loads(p.read_text(encoding="utf-8")) for p in sorted((world.data_root / "verified").glob("*/*.json"))]
-    return [(row["analyte_raw"], row["value_raw"]) for record in records for row in record.get("lab_results", [])]
+def _number(value: str) -> float | str:
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return str(value).strip()
+
+
+def confirmed(world: World, key: str) -> list[tuple[str, float | str]] | None:
+    """Every (test, value) the person confirmed from one paper, or None before they did. A renamed field fails loudly
+    instead of reading as empty."""
+    from diagnoser.inventory import doc_id_for
+
+    found = list((world.data_root / "verified").glob(f"*/{doc_id_for(world.notes()['papers'][key]['sha'])}.json"))
+    if not found:
+        return None
+    return [(row["analyte_raw"], _number(row["value_raw"])) for row in json.loads(found[0].read_text(encoding="utf-8")).get("lab_results", [])]
 
 
 def misreads(world: World, upto: int) -> list[dict]:
-    """For each value the reader got wrong: `caught` (corrected), `accepted` (now in the record), or `not confirmed`."""
-    held, out = confirmed(world), []
+    """For each value the reader got wrong: `caught` (corrected), `accepted` (now in the record), `left out`
+    (the paper is confirmed with neither value) or `not confirmed`."""
+    out = []
     for key in dict.fromkeys(k for v in world.person.visits[: upto + 1] for k in v.papers):
         paper = PAPERS[key]
         if not paper.misread:
             continue
         test, wrong = paper.misread
         right = next(r[1] for r in paper.rows if r[0] == test)
-        result = "accepted" if (test, wrong) in held else "caught" if (test, right) in held else "not confirmed"
+        held = confirmed(world, key)
+        result = ("not confirmed" if held is None else "accepted" if (test, _number(wrong)) in held
+                  else "caught" if (test, _number(right)) in held else "left out")
         out.append({"paper": paper.file_name, "test": test, "printed": right, "read_as": wrong, "result": result})
     return out
 

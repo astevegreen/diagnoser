@@ -7,7 +7,9 @@ stopped or the process is ended. `seal` closes these before the app starts:
 
 - the config, records, cache and logs come from the world folder only;
 - the keyring is a dictionary in world.json, never Windows Credential Manager;
-- Gemini, RxNav, openFDA and DSLD are stand-ins, and this process opens no connection off this computer;
+- Gemini, RxNav, openFDA and DSLD are stand-ins, and this process opens no connection off this computer (the browser
+  that prints the brief is a process of its own, with a local file that may load nothing);
+- a backup folder typed on Setup must be one of the practice machine's;
 - the disk reads as encrypted, and the date is the visit's.
 """
 
@@ -34,28 +36,21 @@ def _emit(url: str, kind: str) -> None:
     print(json.dumps({"open": url, "kind": kind}), flush=True)
 
 
-class Reader:
-    """Answers for Gemini, from the replies written with the papers."""
+def make_reader(world):
+    """Answers for Gemini, from the replies written with the papers. It is a `GeminiTranscriber`, so the app checks for a
+    missing key first, as it does for the real one."""
+    from diagnoser import keystore
+    from diagnoser.transcribe import KEY_REJECTED, FakeTranscriber, GeminiError, GeminiTranscriber
+    from playtest.world import PRACTICE_KEY
 
-    def __init__(self, world):
-        from diagnoser.transcribe import DEFAULT_MODEL, FakeTranscriber
+    class Reader(GeminiTranscriber):
+        def transcribe(self, request):
+            if keystore.get_gemini_key() != PRACTICE_KEY:  # as Gemini answers a mistyped key
+                raise GeminiError("the key was rejected (401)", KEY_REJECTED, 401)
+            time.sleep(READ_SECONDS)
+            return FakeTranscriber(world.notes()["replies"], model=self.model).transcribe(request)
 
-        self.model, self.usage = DEFAULT_MODEL, []
-        self._fake = FakeTranscriber(world.notes()["replies"], model=DEFAULT_MODEL)
-
-    def transcribe(self, request):
-        from diagnoser import keystore
-        from diagnoser.errors import UserError
-        from diagnoser.transcribe import KEY_REJECTED, GeminiError
-        from playtest.world import PRACTICE_KEY
-
-        key = keystore.get_gemini_key()
-        if not key:
-            raise UserError("no Gemini API key is stored; add it on Setup")
-        if key != PRACTICE_KEY:  # as Gemini answers a mistyped key
-            raise GeminiError("the key was rejected (401)", KEY_REJECTED, 401)
-        time.sleep(READ_SECONDS)
-        return self._fake.transcribe(request)
+    return Reader()
 
 
 class Names:
@@ -124,6 +119,22 @@ def _seal_keyring(world) -> None:
     keyring.set_keyring(PracticeKeyring())
 
 
+def _seal_backup_folder(world) -> None:
+    """The one path a person types. It is compared as text, so that a real drive or network folder isn't even looked at."""
+    from diagnoser import setup_page
+    from diagnoser.errors import UserError
+
+    real, base = setup_page.backup_folder, os.path.normcase(os.path.abspath(world.base))
+
+    def backup_folder(ctx, cfg, raw_dest):
+        typed = (raw_dest or "").strip()
+        if typed and not os.path.normcase(os.path.abspath(typed)).startswith(base + os.sep):
+            raise UserError("Enter an existing absolute folder path on an external disk.")
+        return real(ctx, cfg, raw_dest)
+
+    setup_page.backup_folder = backup_folder
+
+
 def seal(world) -> None:
     """Replace everything that would reach past the world folder. Call it before serving."""
     from diagnoser import cli, gates, transcribe
@@ -135,9 +146,10 @@ def seal(world) -> None:
     os.environ.update(USERNAME="home", COMPUTERNAME="HOME-PC")  # never this machine's names
     _seal_network()
     _seal_keyring(world)
+    _seal_backup_folder(world)
     transcribe._make_client = refuse
     Context.discover = classmethod(refuse)
-    cli.make_transcriber = lambda: Reader(world)
+    cli.make_transcriber = lambda: make_reader(world)
     cli.rxnav_client = cli.label_client = cli.dsld_client = Names
     gates.reader = lambda drives: {d: 1 for d in drives}
 

@@ -42,8 +42,8 @@ def as_json(answer: str) -> dict | None:
         return None
 
 
-def play(person: Person, out: Path, base: Path, seat: Path, first_day: date, opts, plugins: list[str]) -> dict:
-    result = {"person": person.key, "model": opts.model, "visits": [], "debrief": None, "cost": 0.0, "turns": 0}
+def play(result: dict, person: Person, out: Path, base: Path, seat: Path, first_day: date, opts, plugins: list[str]) -> None:
+    """Play one person. `result` is filled as it goes, so a crash keeps the visits before it."""
     world = build(base, person.key, first_day)
     system = out / "system.txt"
     system.write_text(system_prompt(person, first_day), encoding="utf-8")
@@ -56,7 +56,7 @@ def play(person: Person, out: Path, base: Path, seat: Path, first_day: date, opt
             arrive(world, i)
         run = ask(visit_prompt(person, i, " ".join(memory), first_day), seat, folder / "session.jsonl", model=opts.model, system=system,
                   mcp=mcp_config(folder / "desk.json", base, i, folder), turns=opts.turns, minutes=opts.minutes, plugins=plugins)
-        seen = signals.visit(person, folder) | {"day": person.visits[i].day, "session_end": run.ended, "problems": run.problems,
+        seen = signals.visit(person, folder, i, run.ended) | {"day": person.visits[i].day, "session_end": run.ended, "problems": run.problems,
                                                 "misreads": signals.misreads(world, i), "recorded": signals.recorded(world)}
         result["visits"].append(seen)
         result["cost"] += run.cost
@@ -64,16 +64,15 @@ def play(person: Person, out: Path, base: Path, seat: Path, first_day: date, opt
         session = run.session
         print(f"{person.key} visit {i + 1}: {seen['end']}, {seen['actions']} actions, {run.ended}", flush=True)
         if run.problems or not seen["actions"]:
-            return result
+            return
         memory.append(seen["remembers"])
         if seen["end"] == "gave up":
             break
     if session:
         after = ask(DEBRIEF, seat, out / "debrief.jsonl", model=opts.model, system=system, mcp=mcp_config(out / "closed.json", base, 0, out, "--closed"),
                     turns=3, minutes=5, resume=session, plugins=plugins)
-        result["debrief"] = as_json(after.text) or {"unread": after.text}
+        result["debrief"] = {"not sealed": after.problems} if after.problems else as_json(after.text) or {"unread": after.text or after.ended}
         result["cost"] += after.cost
-    return result
 
 
 def _cell(value) -> str:
@@ -104,7 +103,7 @@ def report(results: list[dict], first_day: date) -> str:
                 "Stuck": [f"{s['actions']} actions without effect on {s['page']} (step {s['step']})" for s in v["stuck"]],
                 "Wrong values": [f"{m['test']} printed {m['printed']}, read as {m['read_as']}: {m['result']}" for m in v["misreads"]],
                 "Technical words shown (pages)": [f"{w} ({n})" for w, n in v["technical_words"].items()],
-                "Page errors": v["page_errors"], "Out of character": [f"said \"{s['word']}\" (step {s['step']})" for s in v["slips"]],
+                "Page errors": v["page_errors"], "The desk failed": v["desk_errors"], "Out of character": [f"said \"{s['word']}\" (step {s['step']})" for s in v["slips"]],
                 "Recorded so far": [f"{k}: {n}" for k, n in ({k: v["recorded"][k] for k in ("papers_waiting", "papers_confirmed")} | v["recorded"]["entries"]).items()],
             }
             out += [f"- {name}: {'; '.join(map(_cell, items))}" for name, items in facts.items() if items]
@@ -150,11 +149,12 @@ def main(argv: list[str] | None = None) -> int:
     def one(key: str) -> dict:
         folder = out / key
         folder.mkdir()
+        result = {"person": key, "model": opts.model, "visits": [], "debrief": None, "cost": 0.0, "turns": 0}
         try:
-            result = play(PEOPLE[key], folder, home / stamp / key, seats[key], first_day, opts, plugins)
+            play(result, PEOPLE[key], folder, home / stamp / key, seats[key], first_day, opts, plugins)
         except Exception as exc:  # one tester's crash must not lose the others' play
             traceback.print_exc()
-            result = {"person": key, "model": opts.model, "visits": [], "error": f"{type(exc).__name__}: {exc}", "cost": 0.0, "turns": 0}
+            result["error"] = f"{type(exc).__name__}: {exc}"
         (folder / "result.json").write_text(json.dumps(result, ensure_ascii=False, indent=1), encoding="utf-8")
         return result
 

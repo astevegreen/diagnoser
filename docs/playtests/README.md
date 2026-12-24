@@ -27,10 +27,10 @@ Each has three visits: day 0, two to six weeks later, and two and a half to four
 ## How it stays honest
 
 - **Sealed testers.** Each is a `claude -p` run with no built-in tools, settings, plugins, memory or project files. Every run is checked against the list of tools it should have, and stopped if it has more. Before a round, a probe asks a tester to recite its context; a control run with your settings on must find your instructions, or the round isn't played.
-- **A sealed app.** Testers use the real app in its normal mode, but on a practice machine: its own papers, records, keyring and app folder under `C:\health-practice` (or `DIAGNOSER_PLAYTEST_HOME`). It can't open your configuration, records or key, and has no internet. Gemini and the drug references are stand-ins, so a round sends no papers to Gemini and costs nothing there.
+- **A sealed app.** Testers use the real app in its normal mode, but on a practice machine: its own papers, records, keyring and app folder under `C:\health-practice` (or `DIAGNOSER_PLAYTEST_HOME`). It can't open your configuration, records or key, and the app has no internet: Gemini and the drug references are stand-ins, so a round sends no papers to Gemini and costs nothing there.
 - **A movable date.** Each visit runs on its own day, so reminders, trends and "last week" behave as they would.
 - **Forgetting.** Each visit is a new session. The tester carries over only what the person said they would remember.
-- **Planted mistakes.** The stand-in reader gets one value wrong in some papers. The report says whether the person corrected it, confirmed it, or never got that far.
+- **Planted mistakes.** The stand-in reader gets one value wrong in some papers. The report says whether the person corrected it, confirmed it, left the row out, or never got that far.
 - **Two views.** The report sets what the tester says beside what happened: pages opened, actions that changed nothing, words used that the person shouldn't know.
 
 ## What it can't tell you
@@ -56,6 +56,6 @@ Treat a finding as a lead: open the app, see it for yourself, then fix it. Once 
 | `playtest/desk.py` | the tester's screen, mouse, keyboard and folders |
 | `playtest/tester.py` | starts a sealed tester and checks the seal |
 | `playtest/signals.py`, `run.py` | the measurements, the round and the report |
-| `tests/test_playtest.py` | checks all of this without a tester or a browser |
+| `tests/test_playtest.py` | checks the seals, the stories and the measurements; the desk's browser actions have no test |
 
 To add a person, add a `Person` to `people.py`, and any new papers to `records.py`; the tests check that the story gives nothing away.

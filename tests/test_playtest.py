@@ -37,19 +37,25 @@ def test_the_practice_copy_reaches_nothing_real(tmp_path):
     world = build(tmp_path / "pc", "linda", FIRST)
     out = _sealed(world, "2027-03-20", """
 import os, socket, keyring
+from diagnoser import gates, setup_page
+from diagnoser.errors import UserError
 from diagnoser import cli, events, keystore, transcribe
 from diagnoser.config import Context
 def refused(what):
     try: what()
-    except (RuntimeError, OSError): return True
+    except (RuntimeError, OSError, UserError): return True
     return False
 print(refused(lambda: socket.create_connection(("192.0.2.1", 443), 1)), refused(lambda: socket.getaddrinfo("example.com", 443)))
 print(refused(Context.discover), refused(transcribe._make_client))
-print(type(cli.make_transcriber()).__name__, type(cli.rxnav_client()).__name__, keystore.get_gemini_key())
+print(type(cli.make_transcriber()).__name__, type(cli.rxnav_client()).__name__, type(cli.label_client()).__name__, type(cli.dsld_client()).__name__, gates.reader(["C:"]), keystore.get_gemini_key())
+cfg = world.context().require()
+print(isinstance(cli.make_transcriber(), transcribe.GeminiTranscriber), refused(lambda: setup_page.backup_folder(world.context(), cfg, "C:/")))
+print(setup_page.backup_folder(world.context(), cfg, str(world.base / "usb")).name)
 keyring.set_password("diagnoser", "x", "y")
 print(keyring.get_password("diagnoser", "x"), os.environ["USERNAME"], events.now()[:7])
 """)
-    assert out.split() == ["True", "True", "True", "True", "Reader", "Names", "None", "y", "home", "2027-03"]
+    assert out.split() == ["True", "True", "True", "True", "Reader", "Names", "Names", "Names", "{'C:':", "1}", "None",
+                           "True", "True", "usb", "y", "home", "2027-03"]
     assert world.notes()["keyring"] == {"diagnoser/x": "y"}
 
 
@@ -134,6 +140,7 @@ def test_stuck_runs_and_words_out_of_character():
     notes = [{"tool": "note", "step": 1, "text": "My TSH is high"}, {"tool": "note", "step": 5, "text": "It says eGFR"}]
     pages = [{"step": 3, "text": "TSH and eGFR"}]
     assert signals.slips(PEOPLE["linda"], notes, pages) == [{"step": 1, "word": "TSH"}]
+    assert signals.slips(PEOPLE["linda"], notes, pages, "TSH 1.2") == []
 
 
 def test_a_wrong_value_is_caught_accepted_or_not_confirmed(tmp_path):
@@ -141,14 +148,28 @@ def test_a_wrong_value_is_caught_accepted_or_not_confirmed(tmp_path):
     assert [m["result"] for m in signals.misreads(world, 0)] == ["not confirmed"]
     folder = world.data_root / "verified" / "pa"
     folder.mkdir(parents=True)
-    for value, result in (("102", "accepted"), ("162", "caught")):
-        (folder / "d.json").write_text(json.dumps({"lab_results": [{"analyte_raw": "LDL cholesterol", "value_raw": value}]}), encoding="utf-8")
+    paper = next(k for k in PEOPLE["linda"].visits[0].papers if PAPERS[k].misread)
+    doc = world.notes()["papers"][paper]["sha"][:16]
+    for value, result in (("102", "accepted"), ("162", "caught"), ("162.0", "caught"), ("12", "left out")):
+        (folder / f"{doc}.json").write_text(json.dumps({"lab_results": [{"analyte_raw": "LDL cholesterol", "value_raw": value}]}), encoding="utf-8")
         assert [m["result"] for m in signals.misreads(world, 0)] == [result]
     assert signals.recorded(world) == {"papers_waiting": 0, "papers_confirmed": 1, "entries": {}}
 
 
+def test_a_visit_says_how_it_ended_and_forgives_words_already_read(tmp_path):
+    marcus, first, second = PEOPLE["marcus"], tmp_path / "visit-1", tmp_path / "visit-2"
+    for folder, page in ((first, "The LOINC map"), (second, "Home")):
+        folder.mkdir()
+        (folder / "pages.jsonl").write_text(json.dumps({"step": 1, "text": page}) + "\n", encoding="utf-8")
+        (folder / "actions.jsonl").write_text(json.dumps({"step": 0, "tool": "note", "text": " ".join(marcus.words)}) + "\n", encoding="utf-8")
+    assert signals.visit(marcus, first, 0, "error_max_turns")["end"] == "ran out of turns"
+    seen = signals.visit(marcus, second, 1, "too long")
+    assert seen["end"] == "ran out of time"
+    assert "ferritin" not in [s["word"].lower() for s in seen["slips"]]  # printed on their own first paper
+
+
 def test_the_report_covers_a_crash_and_a_finished_tester():
-    seen = {"day": 0, "end": "done", "why": "tired | bored", "actions": 3, "problems": [], "asked_for_help": [], "stuck": [], "page_errors": [],
+    seen = {"day": 0, "end": "done", "why": "tired | bored", "actions": 3, "problems": [], "asked_for_help": [], "stuck": [], "page_errors": [], "desk_errors": [],
             "slips": [], "technical_words": {"uv run": 2}, "recorded": {"papers_waiting": 1, "papers_confirmed": 2, "entries": {"flare": 1}},
             "misreads": [{"test": "TSH", "printed": "1", "read_as": "2", "result": "caught"}]}
     text = run.report([{"person": "linda", "visits": [seen], "debrief": {"ease": 4, "stuck": ["the key"]}},

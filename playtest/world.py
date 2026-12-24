@@ -81,8 +81,9 @@ def arrive(world: World, visit: int) -> None:
         paper, day = PAPERS[key], paper_date(first, person.visits[visit].day, i)
         path = world.medical / paper.file_name
         draw(path, lines(paper, person, day), paper.scan)
-        notes["replies"][hashlib.sha256(path.read_bytes()).hexdigest()] = reply(paper, person, day)
-        notes["papers"][key] = {"file": paper.file_name, "day": day.isoformat()}
+        sha = hashlib.sha256(path.read_bytes()).hexdigest()
+        notes["replies"][sha] = reply(paper, person, day)
+        notes["papers"][key] = {"file": paper.file_name, "day": day.isoformat(), "sha": sha}
     world.save(notes)
 
 
