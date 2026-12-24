@@ -285,5 +285,5 @@ _STUDIES: dict[str, tuple[tuple[str, str], ...]] = {
 _SUGGESTS = {"heart_test": (("echo", r"lvef|ejection fraction|ef"), ("stress_test", r"mets")), BLADDER: (("uroflow", r"qmax|(?:maximum|peak) flow(?: rate)?"),)}
 _NOT_ECHO = r"c?mri?|magnetic resonance|muga|spect|pet|nuclear|ct|cath\w*|angiogra\w+|ventriculogra\w+"
 # "High-resolution manometry" alone is the esophagus's, unless the row names another organ.
-_NOT_ESOPHAGEAL = r"(?:antro-?|gastro-?)?duodenal|colon(?:ic)?|small[ -]bowel|intestinal|jejunal|oddi|biliary|pharyngeal|ano-?rectal|anal|rectal|recto-?anal"
+_NOT_ESOPHAGEAL = r"(?:antro-?|gastro-?)?duodenal|antral|colon(?:ic)?|small[ -]bowel|intestinal|jejunal|oddi|biliary|pharyngeal|ano-?rectal|anal|rectal|recto-?anal"
 _USUAL = {"lung_test": "lung_function", "sleep_test": "sleep_study", "nerve_test": "emg", EEG: "eeg"}

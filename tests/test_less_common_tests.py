@@ -315,7 +315,7 @@ def test_a_premature_babys_age_on_an_eeg_withholds_it():
     (GUT, "Acid exposure time", None, None, ("ph_study", True)), (GUT, "Percent retained", "Gastric emptying scintigraphy", "4 h", ("gastric_emptying", True)),
     (GUT, "Hydrogen", "Lactulose breath test", None, ("breath_test", True)), (GUT, "Percent retained", "Colonic transit study", None, ("transit_study", True)), (GUT, "Pressure", None, None, None),
     *((GUT, "Pressure", f"{organ} manometry", None, None) for organ in ("Antroduodenal", "Colonic", "Small bowel", "Sphincter of Oddi", "High-resolution colonic", "Antroduodenal high-resolution")),
-    (GUT, "Anal resting pressure", "High-resolution manometry", None, None), (GUT, "Resting pressure", "Esophageal manometry", None, ("esophageal_manometry", True)),
+    (GUT, "Antral pressure", "High-resolution manometry", None, None), (GUT, "Anal resting pressure", "High-resolution manometry", None, None), (GUT, "Resting pressure", "Esophageal manometry", None, ("esophageal_manometry", True)),
     (GUT, "Basal pressure", "Esophageal high-resolution manometry", None, ("esophageal_manometry", True)), (GUT, "Gastric pressure", "High-resolution manometry", None, ("esophageal_manometry", True)), (GUT, "Distensibility", "Impedance planimetry", None, None),
     (BALANCE, "Unilateral weakness", None, None, ("vng", True)), (BALANCE, "Gain", "vHIT", None, ("vhit", True)), (BALANCE, "P1 latency", "cVEMP", None, ("vemp", True)),
     (BALANCE, "Gain", "Rotary chair", None, ("rotary_chair", True)), (BALANCE, "Composite score", "Posturography", None, ("posturography", True)), (BALANCE, "Gain", None, None, None),
