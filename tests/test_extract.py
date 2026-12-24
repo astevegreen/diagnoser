@@ -1132,3 +1132,69 @@ def test_a_changed_date_no_longer_says_it_was_read_from_the_print(efx):
     m = review.screen(efx.data_root, "pa", _doc_id(efx, "letterhead"), typed={"lab-0-collected_at": "2025-03-15", "doc_date": "2025-03-14"})
     assert m["labs"][0]["date_read"] is None and m["doc_date_read"] == "03/14/2025"
 
+
+# ---- missing results on PDFs and scans --------------------------------------------------
+
+
+def test_unread_result_rows_catches_missing_rows_and_ignores_legends():
+    from diagnoser.checks import unread_result_rows
+
+    words = {
+        1: (
+            _row("Glucose", "91", "mg/dL", "(70-99)", y=0)
+            + _row("Potassium", "4.2", "mmol/L", "(3.5-5.1)", y=20)
+            + _row("LDL", "112", "mg/dL", "<100", y=40)
+            + _row("Borderline", "high:", "200-239", y=60)
+            + _row("High:", ">=240", y=80)
+            + _row("Stage", "2:", "60-89", y=100)
+            + _row("Male", "13.5-17.5", y=120)
+            + _row("Collected:", "03/14/2025", y=140)
+        )
+    }
+    # All three result rows read -> nothing unread.
+    all_read = [
+        {"page": 1, "analyte": "Glucose", "value": "91"},
+        {"page": 1, "analyte": "Potassium", "value": "4.2"},
+        {"page": 1, "analyte": "LDL", "value": "112"},
+    ]
+    assert unread_result_rows(all_read, [], words) == []
+
+    # Two rows dropped (Potassium and LDL comparator range) -> count 2, page only.
+    assert unread_result_rows([all_read[0]], [], words) == [{"page": 1, "count": 2}]
+
+
+def test_extract_stages_unread_row_counts_without_values_for_pdf_and_scan(efx):
+    # Digital PDF missing 2 rows of PANEL.
+    doc = _doc_id(efx, "letterhead")
+    rep = extract.run_extract(efx.cfg, _fake(efx, {"letterhead": _reply(PANEL[:3])}), [doc])
+    staged = _staged(efx, "letterhead")
+    assert staged["unread_rows"] == [{"page": 1, "count": 2}]
+    assert rep.unread_rows == 2
+    assert rep.checks["unread_result_row"] == 2
+    text = json.dumps(staged["unread_rows"]) + "\n".join(extract.summary(rep))
+    assert "2 results-table row(s)" in text
+    assert "Creatinine" not in text and "0.98" not in text and "Glucose" not in text
+
+    # Scan page with an unread row also reports unread_rows.
+    scan_doc = _doc_id(efx, "scan")
+    words = {1: _row("Glucose", "91", "mg/dL", "(70-99)", y=0) + _row("Sodium", "140", "mmol/L", "(136-145)", y=20)}
+
+    class TwoRowOCR:
+        name = "fakeocr"
+
+        def version(self):
+            return "1.0"
+
+        def read(self, _png):
+            return words[1]
+
+    scan_rep = extract.run_extract(
+        efx.cfg,
+        _fake(efx, {"scan": _reply([{"page": 1, "analyte": "Glucose", "value": "91", "unit": "mg/dL", "ref_range": "70-99"}])}),
+        [scan_doc],
+        engine=TwoRowOCR(),
+    )
+    assert _staged(efx, "scan")["unread_rows"] == [{"page": 1, "count": 1}]
+    assert scan_rep.unread_rows == 1
+
+

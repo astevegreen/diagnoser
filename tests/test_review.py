@@ -931,3 +931,40 @@ def test_the_review_page_says_where_a_printed_date_was_read_from(fx):
     assert page.count("Read as 2025-03-14 from 03/14/2025, month first.") == 2  # the document date and the first lab row
     assert "Read as 2025-03-14T08:15 from 3-14-2025 08:15, month first." in page
     assert "Read as 2025-09-12 from 09/12/2025, month first." in page  # a follow-up's due date
+
+
+def test_review_shows_unread_rows_banner_and_adds_lab_result(ofx):
+    doc = _id(ofx, "letterhead")
+    spath = review.staging_path(ofx.data_root, "pa", doc)
+    st = json.loads(spath.read_text(encoding="utf-8"))
+    st["unread_rows"] = [{"page": 1, "count": 2}]
+    spath.write_text(json.dumps(st), encoding="utf-8")
+
+    html = _client(ofx).get(f"/review/pa/{doc}").text
+    assert 'id="unread-rows"' in html and "page 1 (2 row(s))" in html
+    assert 'id="add-lab_results"' in html
+
+    base = _full_form(review.screen(ofx.data_root, "pa", doc))
+    with pytest.raises(UserError, match="added lab result 1: type the page"):
+        review.verify(ofx.data_root, "pa", doc, base | {"labadd-0-analyte_raw": "Sodium", "labadd-0-value_raw": "140"}, "desktop")
+    with pytest.raises(UserError, match="added lab result 1 has no value"):
+        review.verify(ofx.data_root, "pa", doc, base | {"labadd-0-at": "1", "labadd-0-analyte_raw": "Sodium"}, "desktop")
+
+    added_form = base | {
+        "labadd-0-at": "1",
+        "labadd-0-analyte_raw": "Sodium",
+        "labadd-0-value_raw": "140",
+        "labadd-0-unit_raw": "mmol/L",
+        "labadd-0-ref_text": "136-145",
+        "labadd-0-collected_at": "2025-03-14",
+    }
+    review.save_draft(ofx.data_root, "pa", doc, added_form)
+    assert 'name="labadd-0-analyte_raw" value="Sodium"' in _client(ofx).get(f"/review/pa/{doc}").text
+
+    review.verify(ofx.data_root, "pa", doc, added_form, "desktop")
+    labs = _verified(ofx, doc)["lab_results"]
+    assert labs[-1]["analyte_raw"] == "Sodium"
+    assert labs[-1]["value_num"] == 140.0
+    assert labs[-1]["ref_low"] == 136.0 and labs[-1]["ref_high"] == 145.0
+    assert labs[-1]["page"] == 1 and labs[-1]["collected_at"] == "2025-03-14"
+

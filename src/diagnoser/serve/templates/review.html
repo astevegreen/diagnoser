@@ -78,6 +78,7 @@
     {% endif %}
     {% if encoding == "cp1252" %}<p class="banner warn">This file was decoded as Windows-1252 rather than UTF-8; check accented characters and units.</p>{% endif %}
     {% if uncited_lines %}<p class="banner warn">Lines holding a number that no row cites: {{ uncited_lines | join(", ") }}.</p>{% endif %}
+    {% if unread_rows %}<p class="banner warn" id="unread-rows">Results-table rows with numbers weren't read on: {% for u in unread_rows %}page {{ u.page }} ({{ u.count }} row(s)){% if not loop.last %}, {% endif %}{% endfor %}. Check the page and add any missing results below.</p>{% endif %}
     <form method="post" action="/review/{{ profile }}/{{ doc_id }}">
       {% if reading %}<input type="hidden" name="reading" value="{{ reading.at }}">{% endif %}
       {% if source_kind == "tabular" %}
@@ -156,6 +157,27 @@
       {% else %}
       <p class="muted">No lab results were read from this document.</p>
       {% endfor %}
+      {% if lab_adds %}
+      <details class="sub" id="add-lab_results"{% if lab_adds.typed %} open{% endif %}>
+        <summary>Add a lab result the page prints</summary>
+        <p class="muted">For a lab result that wasn't read. Type each as the page prints it; empty rows are ignored, and Save draft gives you more of them.</p>
+        {% for row in lab_adds.rows %}
+        {% set at = "labadd-" ~ loop.index0 ~ "-" %}
+        <fieldset class="lab">
+          <legend>Added lab result {{ loop.index }}</legend>
+          <div class="grid">
+            <label>{% if source_kind == "text" %}Line{% else %}Page{% endif %} <input name="{{ at }}at" value="{{ row.at }}" inputmode="numeric" size="4"></label>
+            <label>Test <input name="{{ at }}analyte_raw" value="{{ row.analyte_raw }}"></label>
+            <label>Value <input name="{{ at }}value_raw" value="{{ row.value_raw }}"></label>
+            <label>Unit <input name="{{ at }}unit_raw" value="{{ row.unit_raw }}"></label>
+            <label>Range <input name="{{ at }}ref_text" value="{{ row.ref_text }}"></label>
+            <label>Flag <input name="{{ at }}flag" value="{{ row.flag }}" size="3"></label>
+            <label>Collected {% if not row.collected_at or (row.collected_at | is_iso_day) %}<input type="date" name="{{ at }}collected_at" value="{{ row.collected_at }}">{% else %}<input type="text" name="{{ at }}collected_at" value="{{ row.collected_at }}" placeholder="YYYY-MM-DD">{% endif %}</label>
+          </div>
+        </fieldset>
+        {% endfor %}
+      </details>
+      {% endif %}
       {% endif %}
 
       {% for group in others %}

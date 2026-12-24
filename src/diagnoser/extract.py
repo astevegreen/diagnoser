@@ -81,7 +81,7 @@ from pathlib import Path
 
 from diagnoser.config import EXTRACT_PAGE_CEILING
 from diagnoser.checks import (EVENTS, Check, check_events, check_family, check_flags, check_homes, check_lab_rows, check_measurement_flags, check_measurements, check_own_conditions, check_doubts,
-                              check_skin_allergies, comparator, is_number, measured_fields, parse_range, printed_lines, signed_number, to_number)
+                              check_skin_allergies, comparator, is_number, measured_fields, parse_range, printed_lines, signed_number, to_number, unread_result_rows)
 from diagnoser import cultures, doclines, family, ideas, questionnaires, sending, textdoc
 from diagnoser.contract import PROMPT_VERSION, TEXT_PROMPT_VERSION, Extraction, TextExtraction
 from diagnoser.dates import date_precision, detect_doc_date, read_event_date, read_printed_date
@@ -147,6 +147,7 @@ class ExtractReport:
     idea_rows: int = 0  # causes, tests and treatments somebody only thought of
     poor_pages: int = 0
     uncited_lines: int = 0  # lines of text documents holding a number that no row cites
+    unread_rows: int = 0  # results-table rows on PDF or scan pages holding a number that no row read
     checks: dict[str, int] = field(default_factory=dict)
     skipped: dict[str, int] = field(default_factory=dict)  # reason -> count
     problems: list[str] = field(default_factory=list)  # doc_id: reason, for the log
@@ -562,7 +563,10 @@ def extract_document(
     found += questionnaires.check(others["questionnaires"], read.words)
     found += cultures.check(others["cultures"], others["susceptibilities"], read.words, rows)
     poor = poor_pages(read, found)
+    unread = unread_result_rows(rows, measured, read.words, others)
     extra: dict = {"poor_pages": poor, "speaker_marks": ideas.shows_speakers([" ".join(line) for line in printed_lines(read.words)])}
+    if unread:
+        extra["unread_rows"] = unread
     if read.scans:
         extra["ocr_engine"] = f"{getattr(engine, 'name', 'ocr')} {engine.version()}"
     if poor:
@@ -605,6 +609,10 @@ def extract_document(
     rep.symptom_rows += len(ex.symptoms)
     rep.idea_rows += len(ex.ideas)
     rep.poor_pages += len(poor)
+    total_unread = sum(u["count"] for u in unread)
+    rep.unread_rows += total_unread
+    if total_unread:
+        rep.checks["unread_result_row"] = rep.checks.get("unread_result_row", 0) + total_unread
     for kind in [*(c.kind for c in found), *(c["kind"] for c in ideas.author_checks(rec, entry.author, extra["speaker_marks"]))]:
         rep.checks[kind] = rep.checks.get(kind, 0) + 1
 
@@ -1296,6 +1304,8 @@ def summary(rep: ExtractReport) -> list[str]:
         lines.append(f"  {rep.poor_pages} poor scan page(s) extracted twice.")
     if rep.uncited_lines:
         lines.append(f"  {rep.uncited_lines} line(s) of text documents hold a number that no row cites.")
+    if rep.unread_rows:
+        lines.append(f"  {rep.unread_rows} results-table row(s) on PDF or scan pages hold a number that no row read.")
     if rep.checks:
         lines.append("  Checks for review: " + ", ".join(f"{n} {k.replace('_', ' ')}" for k, n in sorted(rep.checks.items())) + ".")
     if rep.tokens:
