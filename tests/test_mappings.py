@@ -17,16 +17,17 @@ PORT = 8772
 ORIGIN = f"http://127.0.0.1:{PORT}"
 POST = {"Origin": ORIGIN}
 FERRITIN = "2276-4"
+VITAMIN_D = "62292-8"
 DOC = "e" * 16
 
 
 @pytest.fixture
 def mfx(fx):
-    """The fixtures with one verified report holding a test the map doesn't have, rebuilt, and the settings confirmed."""
+    """The fixtures with one verified report holding a non-clear test the map doesn't have, rebuilt, and the settings confirmed."""
     doc = {"doc_id": DOC, "source_kind": "digital", "doc_type": "lab_report", "doc_date": "2025-05-01", "pages": 1,
-           "lab_results": [{"page": 1, "collected_at": "2025-05-01", "analyte_raw": "Ferritin", "value_raw": "40", "value_num": 40.0,
+           "lab_results": [{"page": 1, "collected_at": "2025-05-01", "analyte_raw": "Vitamin D", "value_raw": "40", "value_num": 40.0,
                             "unit_raw": "ng/mL"},
-                           {"page": 1, "collected_at": "2025-05-01", "analyte_raw": "FERRITIN.", "value_raw": "41", "value_num": 41.0,
+                           {"page": 1, "collected_at": "2025-05-01", "analyte_raw": "VITAMIN D.", "value_raw": "41", "value_num": 41.0,
                             "unit_raw": "ng/mL"}]}
     (fx.data_root / "verified" / "pa" / f"{DOC}.json").write_text(json.dumps(doc), encoding="utf-8")
     confirm_settings(fx)
@@ -47,93 +48,93 @@ def _client(fx):
 
 
 def test_the_fixture_code_is_a_valid_loinc():
-    assert normalize.loinc_ok(FERRITIN) and not normalize.loinc_ok("2276-5")
+    assert normalize.loinc_ok(VITAMIN_D) and not normalize.loinc_ok("62292-9")
 
 
 def test_a_proposal_alone_changes_nothing(mfx, run):
     before = (mfx.data_root / "mappings" / "loinc_map.json").read_text(encoding="utf-8")
-    code, out, err = run(mfx.ctx, "map", "propose", "Ferritin", FERRITIN, "--unit", "ng/mL")
+    code, out, err = run(mfx.ctx, "map", "propose", "Vitamin D", VITAMIN_D, "--unit", "ng/mL")
     assert code == 0, err
-    assert "pa" in out and "Ferritin" not in out and "ng/mL" not in out  # tokens and counts only
+    assert "pa" in out and "Vitamin D" not in out and "ng/mL" not in out  # tokens and counts only
     assert (mfx.data_root / "mappings" / "loinc_map.json").read_text(encoding="utf-8") == before
     run_rebuild(mfx.ctx, mfx.cfg)
     assert _codes(mfx) == [None, None]
     live = mappings.proposals(mfx.data_root)
-    assert live["ferritin"]["loinc"] == FERRITIN and live["ferritin"]["unit"] == "ng/mL"
+    assert live["vitamin d"]["loinc"] == VITAMIN_D and live["vitamin d"]["unit"] == "ng/mL"
 
 
 def test_propose_refuses_a_bad_code_or_a_name_not_in_the_cache(mfx, run):
-    code, _, err = run(mfx.ctx, "map", "propose", "Ferritin", "2276-5")
+    code, _, err = run(mfx.ctx, "map", "propose", "Vitamin D", "62292-9")
     assert code == 2 and "LOINC" in err
-    code, _, err = run(mfx.ctx, "map", "propose", "Unheard-of test", FERRITIN)
+    code, _, err = run(mfx.ctx, "map", "propose", "Unheard-of test", VITAMIN_D)
     assert code == 2 and "cache" in err
     assert mappings.proposals(mfx.data_root) == {}
 
 
 def test_propose_needs_the_settings_gate(fx, run):
     run_rebuild(fx.ctx, fx.cfg)
-    code, _, _ = run(fx.ctx, "map", "propose", "Ferritin", FERRITIN)
+    code, _, _ = run(fx.ctx, "map", "propose", "Vitamin D", VITAMIN_D)
     assert code == 3
 
 
 def test_the_page_lists_each_unmapped_name_once_with_its_count_and_proposal(mfx, run):
-    run(mfx.ctx, "map", "propose", "Ferritin", FERRITIN)
+    run(mfx.ctx, "map", "propose", "Vitamin D", VITAMIN_D)
     r = _client(mfx).get("/mappings")
     assert r.status_code == 200
-    assert r.text.count('name="key" value="ferritin"') == 1 and "2 result(s)" in r.text
-    assert f"Proposed by an agent: <code>{FERRITIN}</code>" in r.text
+    assert r.text.count('name="key" value="vitamin d"') == 1 and "2 result(s)" in r.text
+    assert f"Proposed by an agent: <code>{VITAMIN_D}</code>" in r.text
     assert "hemoglobin a1c" in r.text  # the confirmed map is listed too
 
 
 def test_confirming_on_the_page_fills_loinc_after_a_rebuild(mfx):
-    r = _client(mfx).post("/mappings", data={"key": "ferritin", "loinc": FERRITIN, "action": "confirm"}, headers=POST)
+    r = _client(mfx).post("/mappings", data={"key": "vitamin d", "loinc": VITAMIN_D, "action": "confirm"}, headers=POST)
     assert r.status_code == 303 and r.headers["location"] == "/mappings?msg=mapped"
     text = (mfx.data_root / "mappings" / "loinc_map.json").read_text(encoding="utf-8")
-    assert normalize.read_map(text)["ferritin"] == FERRITIN and text == normalize.dump_map(normalize.read_map(text))
+    assert normalize.read_map(text)["vitamin d"] == VITAMIN_D and text == normalize.dump_map(normalize.read_map(text))
     page = _client(mfx).get("/mappings").text
-    assert 'value="ferritin"' not in page  # confirmed since the rebuild, so no longer waiting
-    assert f"<td><code>{FERRITIN}</code></td><td>ng/mL</td>" in page  # ferritin's standard unit, from the unit table
+    assert 'value="vitamin d"' not in page  # confirmed since the rebuild, so no longer waiting
+    assert f"<td><code>{VITAMIN_D}</code></td><td>ng/mL</td>" in page  # vitamin d's standard unit, from the unit table
     run_rebuild(mfx.ctx, mfx.cfg)
-    assert _codes(mfx) == [FERRITIN, FERRITIN]
+    assert _codes(mfx) == [VITAMIN_D, VITAMIN_D]
 
 
 def test_a_confirmed_code_the_unit_table_lacks_says_so(mfx):
     bnp = "47092-2"  # natriuretic peptide B in moles: a valid code with no unit table entry
     assert normalize.loinc_ok(bnp) and bnp not in normalize.UNITS
-    r = _client(mfx).post("/mappings", data={"key": "ferritin", "loinc": bnp, "action": "confirm"}, headers=POST)
+    r = _client(mfx).post("/mappings", data={"key": "vitamin d", "loinc": bnp, "action": "confirm"}, headers=POST)
     assert r.status_code == 303
     page = _client(mfx).get("/mappings").text
     assert f"<td><code>{bnp}</code></td><td><span class=\"muted\">no standard unit yet</span></td>" in page
 
 
 def test_the_page_refuses_a_malformed_code(mfx):
-    for bad in ("2276-5", "abc", "", "2276-4; x"):
-        r = _client(mfx).post("/mappings", data={"key": "ferritin", "loinc": bad, "action": "confirm"}, headers=POST)
+    for bad in ("62292-9", "abc", "", "62292-8; x"):
+        r = _client(mfx).post("/mappings", data={"key": "vitamin d", "loinc": bad, "action": "confirm"}, headers=POST)
         assert r.status_code == 422 and "LOINC" in r.text
-    assert "ferritin" not in normalize.load_map(mfx.data_root)
+    assert "vitamin d" not in normalize.load_map(mfx.data_root)
 
 
 def test_the_page_refuses_a_name_it_didnt_list(mfx):
-    for key in ("Ferritin", "unheard of test"):
-        r = _client(mfx).post("/mappings", data={"key": key, "loinc": FERRITIN, "action": "confirm"}, headers=POST)
+    for key in ("Vitamin D", "unheard of test"):
+        r = _client(mfx).post("/mappings", data={"key": key, "loinc": VITAMIN_D, "action": "confirm"}, headers=POST)
         assert r.status_code == 422 and "listed" in r.text
     assert set(normalize.load_map(mfx.data_root)) == {"hemoglobin a1c", "ldl cholesterol", "tsh"}
 
 
 def test_rejecting_hides_the_proposal_and_keeps_the_map(mfx, run):
-    run(mfx.ctx, "map", "propose", "Ferritin", FERRITIN)
-    r = _client(mfx).post("/mappings", data={"key": "ferritin", "action": "reject"}, headers=POST)
+    run(mfx.ctx, "map", "propose", "Vitamin D", VITAMIN_D)
+    r = _client(mfx).post("/mappings", data={"key": "vitamin d", "action": "reject"}, headers=POST)
     assert r.headers["location"] == "/mappings?msg=rejected"
     assert mappings.proposals(mfx.data_root) == {}
-    assert "ferritin" not in normalize.load_map(mfx.data_root)
-    run(mfx.ctx, "map", "propose", "Ferritin", FERRITIN)  # a new proposal shows again
-    assert "ferritin" in mappings.proposals(mfx.data_root)
+    assert "vitamin d" not in normalize.load_map(mfx.data_root)
+    run(mfx.ctx, "map", "propose", "Vitamin D", VITAMIN_D)  # a new proposal shows again
+    assert "vitamin d" in mappings.proposals(mfx.data_root)
 
 
 def test_mapping_writes_need_the_right_origin(mfx):
-    r = _client(mfx).post("/mappings", data={"key": "ferritin", "loinc": FERRITIN, "action": "confirm"}, headers={"Origin": "http://evil"})
+    r = _client(mfx).post("/mappings", data={"key": "vitamin d", "loinc": VITAMIN_D, "action": "confirm"}, headers={"Origin": "http://evil"})
     assert r.status_code == 403
-    assert "ferritin" not in normalize.load_map(mfx.data_root)
+    assert "vitamin d" not in normalize.load_map(mfx.data_root)
 
 
 def test_no_cli_path_confirms_a_mapping():
@@ -160,12 +161,12 @@ DOC2 = "f" * 16
 
 @pytest.fixture
 def mixed(mfx):
-    """`mfx` plus a second report whose ferritin rows print a specimen, a unit the code has no factor for, and a text value."""
-    rows = [{"page": 1, "collected_at": "2025-06-01", "analyte_raw": "Ferritin", "value_raw": "90", "value_num": 90.0,
+    """`mfx` plus a second report whose vitamin D rows print a specimen, a unit the code has no factor for, and a text value."""
+    rows = [{"page": 1, "collected_at": "2025-06-01", "analyte_raw": "Vitamin D", "value_raw": "90", "value_num": 90.0,
              "unit_raw": "pmol/L", "specimen": "Serum"},
-            {"page": 1, "collected_at": "2025-06-02", "analyte_raw": "ferritin", "value_raw": "95", "value_num": 95.0,
+            {"page": 1, "collected_at": "2025-06-02", "analyte_raw": "vitamin d", "value_raw": "95", "value_num": 95.0,
              "unit_raw": "PMOL/L", "specimen": "serum"},
-            {"page": 1, "collected_at": "2025-06-03", "analyte_raw": "Ferritin", "value_raw": "see note", "value_text": "see note"}]
+            {"page": 1, "collected_at": "2025-06-03", "analyte_raw": "Vitamin D", "value_raw": "see note", "value_text": "see note"}]
     doc = {"doc_id": DOC2, "source_kind": "digital", "doc_type": "lab_report", "doc_date": "2025-06-01", "pages": 1, "lab_results": rows}
     (mfx.data_root / "verified" / "pa" / f"{DOC2}.json").write_text(json.dumps(doc), encoding="utf-8")
     run_rebuild(mfx.ctx, mfx.cfg)
@@ -183,25 +184,25 @@ def test_a_name_with_no_printed_specimen_shows_none(mfx):
 
 
 def test_a_proposal_warns_before_confirm_when_some_rows_wont_convert(mixed, run):
-    run(mixed.ctx, "map", "propose", "Ferritin", FERRITIN)
+    run(mixed.ctx, "map", "propose", "Vitamin D", VITAMIN_D)
     page = _client(mixed).get("/mappings").text
-    assert f"2 rows in pmol/L won&#39;t convert under {FERRITIN}" in page
+    assert f"2 rows in pmol/L won&#39;t convert under {VITAMIN_D}" in page
     assert "no unit won" not in page  # the text value has no number to convert
 
 
 def test_confirming_a_name_with_unconvertible_rows_warns_but_still_saves(mixed):
-    r = _client(mixed).post("/mappings", data={"key": "ferritin", "loinc": FERRITIN, "action": "confirm"}, headers=POST)
+    r = _client(mixed).post("/mappings", data={"key": "vitamin d", "loinc": VITAMIN_D, "action": "confirm"}, headers=POST)
     assert r.status_code == 303 and r.headers["location"] == "/mappings?msg=mapped_warn#confirmed"
-    assert normalize.load_map(mixed.data_root)["ferritin"] == FERRITIN
+    assert normalize.load_map(mixed.data_root)["vitamin d"] == VITAMIN_D
     page = _client(mixed).get("/mappings?msg=mapped_warn").text
     assert "Saved to the map, but some of its rows won&#39;t convert" in page
-    assert f"2 rows in pmol/L won&#39;t convert under {FERRITIN}" in page
+    assert f"2 rows in pmol/L won&#39;t convert under {VITAMIN_D}" in page
     run_rebuild(mixed.ctx, mixed.cfg)  # the rows now carry the code, and the map still names them
-    assert f"2 rows in pmol/L won&#39;t convert under {FERRITIN}" in _client(mixed).get("/mappings").text
+    assert f"2 rows in pmol/L won&#39;t convert under {VITAMIN_D}" in _client(mixed).get("/mappings").text
 
 
 def test_confirming_a_name_whose_rows_all_convert_gives_no_warning(mfx):
-    r = _client(mfx).post("/mappings", data={"key": "ferritin", "loinc": FERRITIN, "action": "confirm"}, headers=POST)
+    r = _client(mfx).post("/mappings", data={"key": "vitamin d", "loinc": VITAMIN_D, "action": "confirm"}, headers=POST)
     assert r.headers["location"] == "/mappings?msg=mapped"
     assert "won&#39;t convert" not in _client(mfx).get("/mappings").text
 
@@ -233,10 +234,10 @@ def test_a_failure_reading_the_cache_after_the_save_still_reports_it_saved(mixed
         return real(root, conn)
 
     monkeypatch.setattr(mappings, "page_model", flaky)
-    r = _client(mixed).post("/mappings", data={"key": "ferritin", "loinc": FERRITIN, "action": "confirm"}, headers=POST)
+    r = _client(mixed).post("/mappings", data={"key": "vitamin d", "loinc": VITAMIN_D, "action": "confirm"}, headers=POST)
     assert r.status_code == 303 and r.headers["location"] == "/mappings?msg=mapped"
     assert len(calls) == 2
-    assert normalize.load_map(mixed.data_root)["ferritin"] == FERRITIN
+    assert normalize.load_map(mixed.data_root)["vitamin d"] == VITAMIN_D
 
 
 def test_markup_in_a_unit_or_specimen_is_escaped(mfx):
@@ -370,3 +371,55 @@ def test_propose_refuses_a_specimen_not_in_the_cache_or_holding_an_identifier(gf
     code, out, err = run(gfx.ctx, "map", "propose", "Glucose", URINE, "--specimen", f"Urine {OWNER}")
     assert code == 2 and "identifier" in err and OWNER not in out + err
     assert mappings.proposals(gfx.data_root) == {}
+
+
+def test_clear_lab_names_auto_code_with_undo_and_map_override(fx, run):
+    doc_id = "d" * 16
+    doc = {
+        "doc_id": doc_id, "source_kind": "digital", "doc_type": "lab_report", "doc_date": "2025-05-01", "pages": 1,
+        "lab_results": [
+            {"page": 1, "collected_at": "2025-05-01", "analyte_raw": "Ferritin", "value_raw": "40", "value_num": 40.0, "unit_raw": "ng/mL"},
+        ],
+    }
+    (fx.data_root / "verified" / "pa" / f"{doc_id}.json").write_text(json.dumps(doc), encoding="utf-8")
+    confirm_settings(fx)
+    map_path = fx.data_root / "mappings" / "loinc_map.json"
+    before_map = map_path.read_text(encoding="utf-8")
+
+    # Auto-coded in rebuild with loinc_source='auto', never written to loinc_map.json.
+    run_rebuild(fx.ctx, fx.cfg)
+    conn = sqlite3.connect(fx.ctx.cache_db)
+    try:
+        assert conn.execute("SELECT loinc, loinc_source FROM lab_results WHERE doc_id = ?", (doc_id,)).fetchall() == [(FERRITIN, "auto")]
+    finally:
+        conn.close()
+    assert map_path.read_text(encoding="utf-8") == before_map
+
+    # Shown under #auto-matched on /mappings.
+    c = _client(fx)
+    page = c.get("/mappings").text
+    assert 'id="auto-matched"' in page and "Not this test" in page and FERRITIN in page
+
+    # Clicking "Not this test" records loinc_auto_undone, marks cache behind, and leaves row uncoded after rebuild.
+    r = c.post("/mappings", data={"key": "ferritin", "loinc": FERRITIN, "action": "undo_auto"}, headers=POST)
+    assert r.status_code == 303 and r.headers["location"] == "/mappings?msg=auto_undone"
+    assert ("ferritin", FERRITIN) in normalize.auto_undone(fx.data_root)
+    assert "The map has changed since the last database update" in c.get("/mappings").text
+    run_rebuild(fx.ctx, fx.cfg)
+    conn = sqlite3.connect(fx.ctx.cache_db)
+    try:
+        assert conn.execute("SELECT loinc, loinc_source FROM lab_results WHERE doc_id = ?", (doc_id,)).fetchall() == [(None, None)]
+    finally:
+        conn.close()
+
+    # Now an agent can propose for it, and the user's explicit map entry always wins (loinc_source='map').
+    code, _, err = run(fx.ctx, "map", "propose", "Ferritin", FERRITIN)
+    assert code == 0, err
+    r = c.post("/mappings", data={"key": "ferritin", "loinc": FERRITIN, "action": "confirm"}, headers=POST)
+    assert r.status_code == 303 and r.headers["location"] == "/mappings?msg=mapped"
+    run_rebuild(fx.ctx, fx.cfg)
+    conn = sqlite3.connect(fx.ctx.cache_db)
+    try:
+        assert conn.execute("SELECT loinc, loinc_source FROM lab_results WHERE doc_id = ?", (doc_id,)).fetchall() == [(FERRITIN, "map")]
+    finally:
+        conn.close()

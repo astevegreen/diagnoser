@@ -69,6 +69,24 @@ Units: {% for u in e.units %}{{ u.label or "no unit" }} ({{ u.count }}){% if not
   {% endif %}
 </section>
 
+{% if model.auto %}
+<section id="auto-matched">
+  <h2>Matched automatically</h2>
+  <p class="muted">These common tests were matched automatically from the built-in list when the database was updated. They are not written to <code>loinc_map.json</code>. Press <strong>Not this test</strong> to undo a match, or save a different code to override it.</p>
+  {% for a in model.auto %}
+  <form method="post" action="/mappings" class="maprow">
+    <input type="hidden" name="key" value="{{ a.key }}">
+    <p><strong>{{ a.name }}</strong>{% if a.specimen %}, specimen: <strong>{{ a.specimen }}</strong>{% endif %} <span class="muted">{{ a.count }} result(s) · <code>{{ a.loinc }}</code>{% if a.long_name %}, {{ a.long_name }}{% endif %}</span></p>
+    {% if a.units %}<p class="muted">{{ printed(a) }}</p>{% endif %}
+    {% for line in a.wont_convert %}<p><span class="tag warn">{{ line }}</span></p>{% endfor %}
+    <label>LOINC code <input name="loinc" value="{{ a.loinc }}" pattern="\d{1,7}-\d" size="10" required></label>
+    <button type="submit" name="action" value="confirm" class="secondary">Override in map</button>
+    <button type="submit" name="action" value="undo_auto" class="secondary" formnovalidate>Not this test</button>
+  </form>
+  {% endfor %}
+</section>
+{% endif %}
+
 <section id="confirmed">
   <h2>The map</h2>
   {% if model.behind %}<p class="banner warn">The map has changed since the last database update, so the results don't all have its codes yet. Press <a href="/setup#update-database">Update database on Setup</a>.</p>{% endif %}

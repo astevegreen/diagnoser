@@ -65,7 +65,7 @@
   </table>
   </div>
   {% else %}
-  <p class="muted">No results with a LOINC code, a standard unit and a collection date yet. Codes come from the <a href="/mappings">map you confirm</a>; units from the unit table.</p>
+  <p class="muted">No results with a LOINC code, a standard unit and a collection date yet. Common lab tests with a clear name and unit are matched automatically when you press <a href="/setup#update-database">Update database on Setup</a>. For any test without a clear match (for example, a name that could mean more than one test, a missing specimen, or an unfamiliar unit), open <a href="/mappings">LOINC map</a> to choose its code (or ask an AI assistant to propose one, then confirm it there) and update the database again.</p>
   {% endif %}
 </section>
 

@@ -52,6 +52,7 @@ class Lab(NamedTuple):
     with_specimen: tuple[str, ...] = ()  # suggested only for a recorded specimen
     note: str = ""
     titer: bool = False  # printed as a dilution, so suggested without a row that holds a number
+    clear: bool = False  # unambiguous (no method/assay/fluid/equation note); applied automatically in `rebuild`
 
 
 _FLUIDS = "This code is for blood. If a report measures it in saliva, urine or another fluid, give that specimen its own code."
@@ -511,6 +512,24 @@ def _named(key: str, specimen: str) -> set[str]:
     if not specimen:
         return {code for code, lab in CODES.items() if key in lab.alone}
     return {code for code, lab in CODES.items() if specimen in lab.specimens and (key in lab.alone or key in lab.with_specimen)}
+
+
+# Entries with no caveat note are marked clear for automatic per-row coding in `rebuild`; any entry with a note
+# assumes something (fluid, method, assay, equation, timing, or calculation) and stays suggestion-only.
+CODES = {code: lab._replace(clear=True) if not lab.note else lab for code, lab in CODES.items()}
+
+
+def auto_code(name: str | None, specimen: str | None, unit: str | None, *, has_num: bool) -> dict | None:
+    """The single clear LOINC code for one lab row (offline, never writes `loinc_map.json`), or None."""
+    key = name_key(name)
+    if not key:
+        return None
+    sp = normalize.specimen_key(specimen)
+    fits = [
+        c for c in _named(key, sp)
+        if CODES[c].clear and (normalize.factor(c, unit) is not None if has_num else CODES[c].titer)
+    ]
+    return {"loinc": fits[0], "long_name": CODES[fits[0]].long_name} if len(fits) == 1 else None
 
 
 def suggest(name: str | None, specimens: Iterable[str | None], units: Iterable[str | None], *, any_specimen: bool) -> dict | None:

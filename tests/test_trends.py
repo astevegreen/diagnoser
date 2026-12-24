@@ -15,7 +15,7 @@ from diagnoser.serve.app import CSP, ServeState, create_app
 
 PORT = 8767
 ORIGIN = f"http://127.0.0.1:{PORT}"
-A1C, LDL, TSH = "4548-4", "13457-7", "3016-3"
+A1C, LDL, TSH, URINE_CREAT = "4548-4", "13457-7", "3016-3", "2161-8"
 
 
 @pytest.fixture
@@ -46,7 +46,7 @@ def _vendor(fx):
 
 def test_each_test_with_a_code_and_a_standard_value_gets_a_series(conn):
     tests = {t["loinc"]: t for t in trends.tests(conn, "pa")}
-    assert set(tests) == {A1C, LDL, TSH}
+    assert set(tests) == {A1C, LDL, TSH, URINE_CREAT}
     a1c = tests[A1C]
     assert (a1c["name"], a1c["unit"], a1c["points"], a1c["first"], a1c["last"]) == ("Hemoglobin A1c", "%", 4, "2023-03-10", "2025-03-14")
     assert tests[TSH]["points"] == 3  # one report had no TSH
@@ -291,3 +291,11 @@ def test_without_a_cache_the_page_says_to_rebuild(fx):
 def test_the_home_page_links_the_trends(tfx):
     home = _client(tfx).get("/").text
     assert 'href="/trends"' in home or 'href="/trends?' in home
+
+
+def test_empty_trends_explains_auto_matching_and_unclear_tests(fx):
+    run_rebuild(fx.ctx, fx.cfg)
+    html = _client(fx).get("/trends?profile=pb").text
+    assert "matched automatically" in html
+    assert "without a clear match" in html
+    assert 'href="/mappings"' in html

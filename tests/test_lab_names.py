@@ -59,8 +59,9 @@ def test_names_are_suggested_saved_converted_and_charted(fx):
     forms = dict(re.findall(r'name="key" value="([^"]+)">.*?name="loinc" value="([^"]*)"', client.get("/mappings").text, re.DOTALL))
     want = {normalize.map_key(name, sp): code for name, sp, _u, _v, code, *_ in REPORTED}
     assert forms.items() >= want.items()
-    assert forms["protein"] == forms["glucose"] == forms["wbc"] == ""  # never one code for blood and urine
     assert forms["protein|serum or plasma"] == "2885-2"
+    assert "protein" not in forms  # Protein with a serum specimen is auto-matched, not waiting as bare Protein
+    assert forms["glucose"] == forms["wbc"] == ""  # never one code for blood and urine
     assert (fx.data_root / "mappings" / "loinc_map.json").read_bytes() == before and mappings.proposals(fx.data_root) == {}
     for key, code in want.items():
         r = client.post("/mappings", data={"key": key, "loinc": code, "action": "confirm"}, headers={"Origin": ORIGIN})
@@ -245,3 +246,24 @@ def test_the_two_kinds_of_d_dimer_and_lipoprotein_a_never_convert_into_each_othe
         assert not checks.same_unit("ng/mL FEU", other)
     _, spots = checks._unit_spots("D-Dimer 230 ng/mL DDU 0-243".split())
     assert checks._unit_on_row("ng/mL DDU", spots) and not checks._unit_on_row("ng/mL FEU", spots)
+
+
+def test_auto_code_only_matches_clear_unambiguous_entries():
+    assert any(lab.clear for lab in lab_names.CODES.values())
+    assert any(not lab.clear for lab in lab_names.CODES.values())
+    assert all(not lab.note for lab in lab_names.CODES.values() if lab.clear)
+
+    assert lab_names.auto_code("Ferritin", None, "ng/mL", has_num=True)["loinc"] == "2276-4"
+    assert lab_names.auto_code("TSH", None, "mIU/L", has_num=True)["loinc"] == "3016-3"
+    assert lab_names.auto_code("Protein", "Serum", "g/dL", has_num=True)["loinc"] == "2885-2"
+    # Ambiguous bare names with no specimen never auto-code.
+    assert lab_names.auto_code("Protein", None, "g/dL", has_num=True) is None
+    assert lab_names.auto_code("Creatinine", None, "mg/dL", has_num=True) is None
+    # Entries carrying a caveat note never auto-code.
+    assert lab_names.auto_code("Vitamin D", None, "ng/mL", has_num=True) is None
+    assert lab_names.auto_code("LDL", None, "mg/dL", has_num=True) is None
+    # Unconvertible unit never auto-codes.
+    assert lab_names.auto_code("Ferritin", None, "pmol/L", has_num=True) is None
+    # Free PSA disambiguates by unit.
+    assert lab_names.auto_code("Free PSA", None, "ng/mL", has_num=True)["loinc"] == "10886-0"
+    assert lab_names.auto_code("Free PSA", None, "%", has_num=True)["loinc"] == "12841-3"

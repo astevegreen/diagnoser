@@ -58,6 +58,7 @@ class Row(NamedTuple):
     specimen: str | None
     has_num: bool
     profile: str | None
+    loinc_source: str | None = None
 
 
 class Proposed(NamedTuple):
@@ -81,21 +82,30 @@ def read_events(root: Path, kinds: tuple[str, ...]) -> list[tuple[str, dict]]:
 def _cache_rows(conn: sqlite3.Connection) -> dict[str, list[Row]]:
     """Each test name (as the map keys it) with its lab rows in the cache."""
     out: dict[str, list[Row]] = {}
-    for name, loinc, unit, specimen, value, token in conn.execute(
+    for name, loinc, loinc_source, unit, specimen, value, token in conn.execute(
         """
-        SELECT r.analyte_raw, r.loinc, r.unit_raw, r.specimen, r.value_num, p.token FROM lab_results r
+        SELECT r.analyte_raw, r.loinc, r.loinc_source, r.unit_raw, r.specimen, r.value_num, p.token FROM lab_results r
         JOIN documents d USING (doc_id) LEFT JOIN profiles p USING (profile_id) ORDER BY r.id
         """
     ):
         key = normalize.analyte_key(name)
         if key:
-            out.setdefault(key, []).append(Row(name, loinc, unit, specimen, value is not None, token))
+            out.setdefault(key, []).append(Row(name, loinc, unit, specimen, value is not None, token, loinc_source))
     return out
 
 
-def _uncoded(cache: dict[str, list[Row]], confirmed: dict[str, str]) -> dict[str, list[Row]]:
-    """Each test name with its rows that have no code and that no map entry will give one at the next rebuild."""
-    out = {k: [r for r in rows if r.loinc is None and normalize.map_entry(confirmed, r.name, r.specimen) is None] for k, rows in cache.items()}
+def _uncoded(cache: dict[str, list[Row]], confirmed: dict[str, str], undone: set[tuple[str, str]] = frozenset()) -> dict[str, list[Row]]:
+    """Each test name with its rows that have no code (or had an auto code undone) and no map entry."""
+    def _needs_code(r: Row) -> bool:
+        if normalize.map_entry(confirmed, r.name, r.specimen) is not None:
+            return False
+        if r.loinc is None:
+            return True
+        if r.loinc_source == "auto":
+            return (normalize.map_key(r.name, r.specimen), r.loinc) in undone or (normalize.analyte_key(r.name), r.loinc) in undone
+        return False
+
+    out = {k: [r for r in rows if _needs_code(r)] for k, rows in cache.items()}
     return {k: out[k] for k in sorted(out) if out[k]}
 
 
@@ -223,6 +233,7 @@ def page_model(root: Path, conn: sqlite3.Connection | None) -> dict:
     or a proposal for it), else the page folds it away. A confirmed name lists the specimens it covers
     (`choices`), each of which can be given its own code."""
     confirmed = normalize.load_map(root)
+    undone = normalize.auto_undone(root)
     props = proposals(root)
     cache = _cache_rows(conn) if conn is not None else {}
 
@@ -230,13 +241,37 @@ def page_model(root: Path, conn: sqlite3.Connection | None) -> dict:
         return [_choice(normalize.map_key(name, sp), label, rs, props) for sp, label, rs in _by_specimen(rows) if sp]
 
     waiting = []
-    for key, rows in _uncoded(cache, confirmed).items():
+    for key, rows in _uncoded(cache, confirmed, undone).items():
         by = choices(key, rows)
         every = _choice(key, "", rows, props)
         unrecorded = len(rows) - sum(c["count"] for c in by)
         waiting.append({"key": key, "name": rows[0].name, "count": len(rows), "profiles": sorted({r.profile for r in rows if r.profile}),
                         "choices": by, "every": every, "unrecorded": unrecorded, "mix": _mix(rows),
                         "every_first": bool(unrecorded or every["proposal"])})
+    auto_groups: dict[tuple[str, str], list[Row]] = {}
+    for rows in cache.values():
+        for r in rows:
+            if r.loinc_source != "auto" or not r.loinc:
+                continue
+            if normalize.map_entry(confirmed, r.name, r.specimen) is not None:
+                continue
+            mk = normalize.map_key(r.name, r.specimen)
+            if (mk, r.loinc) in undone or (normalize.analyte_key(r.name), r.loinc) in undone:
+                continue
+            auto_groups.setdefault((mk, r.loinc), []).append(r)
+    auto_matched = []
+    for (mk, code), rows in sorted(auto_groups.items()):
+        _name, _, specimen = mk.partition("|")
+        lab = lab_names.CODES.get(code)
+        auto_matched.append({
+            "key": mk,
+            "name": rows[0].name,
+            "specimen": specimen,
+            "loinc": code,
+            "long_name": lab.long_name if lab else "",
+            "count": len(rows),
+            "unit": (normalize.UNITS.get(code) or (None,))[0],
+        } | usage(rows, code))
     mapped = []
     for k, v in sorted(confirmed.items()):
         name, _, specimen = k.partition("|")
@@ -248,8 +283,8 @@ def page_model(root: Path, conn: sqlite3.Connection | None) -> dict:
                 c["suggestion"] = None
         mapped.append({"key": k, "name": name, "specimen": specimen, "loinc": v, "unit": (normalize.UNITS.get(v) or (None,))[0],
                        "mix": _mix(rows), "choices": own} | usage(rows, v))
-    return {"waiting": waiting, "confirmed": mapped, "cache": conn is not None,
-            "behind": conn is not None and normalize.map_behind(conn, confirmed)}
+    return {"waiting": waiting, "auto": auto_matched, "confirmed": mapped, "cache": conn is not None,
+            "behind": conn is not None and normalize.map_behind(conn, confirmed, undone)}
 
 
 def warnings(model: dict, key: str) -> list[str]:
@@ -258,9 +293,32 @@ def warnings(model: dict, key: str) -> list[str]:
 
 
 def listed(model: dict) -> set[str]:
-    """The map keys a page model shows, waiting or already in the map."""
-    keys = {w["key"] for w in model["waiting"]} | {c["key"] for c in model["confirmed"]}
+    """The map keys a page model shows, waiting, auto-matched, or already in the map."""
+    keys = {w["key"] for w in model["waiting"]} | {a["key"] for a in model.get("auto", [])} | {c["key"] for c in model["confirmed"]}
     return keys | {c["key"] for e in (*model["waiting"], *model["confirmed"]) for c in e["choices"]}
+
+
+def undo_auto(root: Path, key: str, loinc: str, machine: str, now: str | None = None) -> bool:
+    """Undo an automatic clear `lab_names.py` match with a `loinc_auto_undone` event (page only)."""
+    import tomllib
+
+    key, loinc = (key or "").strip(), (loinc or "").strip()
+    if not key or not normalize.loinc_ok(loinc):
+        raise UserError("pick an automatic match to undo")
+    if (key, loinc) in normalize.auto_undone(root):
+        return False
+    profile = None
+    try:
+        data = tomllib.loads((root / "private" / "profiles.toml").read_text(encoding="utf-8"))
+        tokens = sorted((data.get("profiles") or {}).keys())
+        profile = tokens[0] if tokens else None
+    except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError):
+        profile = None
+    if not profile:
+        raise UserError("no profile found to record this change under")
+    append_event(root, profile, machine, {"id": f"ev-{secrets.token_hex(8)}", "ts": now or _now(), "kind": "loinc_auto_undone",
+                                          "key": key, "loinc": loinc})
+    return True
 
 
 def confirm(root: Path, key: str, loinc: str, listed: set[str]) -> None:

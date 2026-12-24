@@ -44,7 +44,7 @@ from diagnoser import rowkey
 from diagnoser.errors import UserError
 
 MAP_PATH = ("mappings", "loinc_map.json")
-COUNTS = ("loinc_mapped", "units_standard", "units_unknown", "duplicates")
+COUNTS = ("loinc_mapped", "loinc_auto", "units_standard", "units_unknown", "duplicates")
 _LOINC = re.compile(r"\d{1,7}-\d")
 
 
@@ -156,15 +156,29 @@ def load_map(root: Path) -> dict[str, str]:
         raise UserError("mappings/loinc_map.json isn't saved as UTF-8") from None
 
 
-def _digest(entries: dict[str, str]) -> str:
-    return hashlib.sha256(dump_map(entries).encode("utf-8")).hexdigest()
+def auto_undone(root: Path) -> set[tuple[str, str]]:
+    """(map key, loinc) pairs the owner undid with 'Not this test' (`loinc_auto_undone` events)."""
+    from diagnoser import events
+
+    out: set[tuple[str, str]] = set()
+    for _profile, ev in events.read(root, ("loinc_auto_undone",)):
+        key, code = ev.get("key"), ev.get("loinc")
+        if isinstance(key, str) and isinstance(code, str) and key and loinc_ok(code):
+            out.add((key, code))
+    return out
 
 
-def map_behind(conn: sqlite3.Connection, entries: dict[str, str]) -> bool:
-    """Whether the cache was built with another map than this one. A cache that doesn't say was built by older code, which
-    never applied an entry with a specimen, so it is behind when the map has one."""
+def _digest(entries: dict[str, str], undone: set[tuple[str, str]] | frozenset[tuple[str, str]] = frozenset()) -> str:
+    payload = dump_map(entries)
+    if undone:
+        payload += "\n" + json.dumps(sorted(undone), separators=(",", ":"))
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+
+def map_behind(conn: sqlite3.Connection, entries: dict[str, str], undone: set[tuple[str, str]] | frozenset[tuple[str, str]] = frozenset()) -> bool:
+    """Whether the cache was built with another map or undo set than this one."""
     row = conn.execute("SELECT value FROM meta WHERE key = 'loinc_map'").fetchone()
-    return row[0] != _digest(entries) if row else any("|" in k for k in entries)
+    return row[0] != _digest(entries, undone) if row else (any("|" in k for k in entries) or bool(undone))
 
 
 # ---- the unit table ---------------------------------------------------------------
@@ -535,16 +549,30 @@ def _overrides(conn: sqlite3.Connection) -> dict[frozenset, tuple[str, int]]:
 
 
 def apply(conn: sqlite3.Connection, root: Path) -> dict[str, int]:
-    """Fill `loinc`, the standard units and `duplicate_of`. Returns counts."""
+    """Fill `loinc`, `loinc_source`, the standard units and `duplicate_of`. Returns counts."""
+    from diagnoser import lab_names
+
     n = dict.fromkeys(COUNTS, 0)
     conn.execute("UPDATE lab_results SET value_std = NULL, unit_std = NULL, ref_low_std = NULL, ref_high_std = NULL, duplicate_of = NULL")
+    conn.execute("UPDATE lab_results SET loinc = NULL, loinc_source = NULL WHERE loinc_source IN ('map', 'auto')")
+    conn.execute("UPDATE lab_results SET loinc_source = 'record' WHERE loinc IS NOT NULL AND loinc_source IS NULL")
     loinc_map = load_map(root)
-    conn.execute("INSERT OR REPLACE INTO meta VALUES ('loinc_map', ?)", (_digest(loinc_map),))
-    for rid, name, specimen in conn.execute("SELECT id, analyte_raw, specimen FROM lab_results WHERE loinc IS NULL ORDER BY id").fetchall():
+    undone = auto_undone(root)
+    conn.execute("INSERT OR REPLACE INTO meta VALUES ('loinc_map', ?)", (_digest(loinc_map, undone),))
+    for rid, name, specimen, unit, value_num in conn.execute(
+        "SELECT id, analyte_raw, specimen, unit_raw, value_num FROM lab_results WHERE loinc IS NULL ORDER BY id"
+    ).fetchall():
         entry = map_entry(loinc_map, name, specimen)
         if entry:
-            conn.execute("UPDATE lab_results SET loinc = ? WHERE id = ?", (loinc_map[entry], rid))
+            conn.execute("UPDATE lab_results SET loinc = ?, loinc_source = 'map' WHERE id = ?", (loinc_map[entry], rid))
             n["loinc_mapped"] += 1
+            continue
+        auto = lab_names.auto_code(name, specimen, unit, has_num=(value_num is not None))
+        if auto is not None:
+            code = auto["loinc"]
+            if (map_key(name, specimen), code) not in undone and (analyte_key(name), code) not in undone:
+                conn.execute("UPDATE lab_results SET loinc = ?, loinc_source = 'auto' WHERE id = ?", (code, rid))
+                n["loinc_auto"] += 1
 
     rows = conn.execute(
         "SELECT id, loinc, unit_raw, value_num, ref_low, ref_high FROM lab_results WHERE loinc IS NOT NULL AND value_num IS NOT NULL ORDER BY id"
@@ -684,7 +712,9 @@ def _dedup(conn: sqlite3.Connection) -> int:
 
 
 def summary(counts: dict[str, int]) -> str:
+    auto = counts.get("loinc_auto", 0)
+    auto_note = f", {auto} matched automatically" if auto else ""
     return (
-        f"Labs: {counts.get('loinc_mapped', 0)} mapped to LOINC by the map, {counts.get('units_standard', 0)} in standard units "
+        f"Labs: {counts.get('loinc_mapped', 0)} mapped to LOINC by the map{auto_note}, {counts.get('units_standard', 0)} in standard units "
         f"({counts.get('units_unknown', 0)} unit(s) not in the table), {counts.get('duplicates', 0)} duplicate(s)."
     )
