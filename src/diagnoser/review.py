@@ -969,7 +969,7 @@ def _scored(table: str, out: dict, where: str) -> dict:
     if table == "questionnaires":
         if not out.get("score_raw"):
             raise UserError(f"{where} has no score; type it as the page prints it, or tick Drop")
-        if questionnaires.one_question(out.get("subscale")) or questionnaires.one_question(out.get("instrument")):
+        if questionnaires.one_answer(out):
             raise UserError(f"{where} reads as the answer to one question, and those aren't kept; tick Drop, or name the part it is the score of")
         if out.get("score_max") and questionnaires.maximum(out["score_max"]) != out["score_max"]:
             raise UserError(f"{where}: the highest possible score isn't a number")

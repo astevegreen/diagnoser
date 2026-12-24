@@ -51,7 +51,16 @@ def score_fields(score: str | None, max_score: str | None) -> dict:
 
 # Words of a question put to the person, or of its number: "Question 9", "item 3", "how often do you ...".
 _QUESTION = re.compile(r"\b(?:question|item)\s*(?:no\.?\s*|number\s*|#\s*)?\d+\b|\byou(?:r|rself)?\b|\bover the (?:last|past) (?:2|two) weeks\b|\bbetter off dead\b"
-                       r"|\b(?:be|being|were|was) dead\b|\b(?:hurt|harm|kill)(?:ing)? (?:my|him|her|them|one)sel(?:f|ves)\b|\bself[- ]?harm|\bsuicid(?!.*\b(?:scale|questionnaire|inventory|rating)\b)", re.IGNORECASE)
+                       r"|\b(?:be|being|were|was) dead\b|\b(?:hurt|harm|kill)(?:ing)? (?:my|him|her|them|one)sel(?:f|ves)\b|\bself[- ]?harm|\bsuicid", re.IGNORECASE)
+
+
+# Whole questionnaires whose own name holds one of those words.
+_WHOLE = re.compile(r"\bsuicide behaviou?rs questionnaire\b|\bcolumbia[- ]suicide severity rating scale\b|\bbeck scale for suicide ideation\b", re.IGNORECASE)
+
+
+def one_answer(row: dict) -> bool:
+    """Whether a row reads as the answer to one question, by its part or its instrument; a whole questionnaire's own name doesn't count."""
+    return one_question(row.get("subscale")) or one_question(_WHOLE.sub(" ", row.get("instrument") or ""))
 
 
 def one_question(text: str | None) -> bool:
@@ -96,7 +105,7 @@ def doubts(row: dict, lines: list[str], near: list[str] | None = None) -> list[s
     split = [line.split() for line in lines]
     have = {_bare(w) for words in split for w in words}
     out = [] if all(_bare(t) in have for t in row["instrument"].split() if _bare(t)) else ["name_not_on_page"]
-    if one_question(row.get("subscale")) or one_question(row["instrument"]):
+    if one_answer(row):
         out.append("one_answer")
     if cols["score_num"] is not None:
         value = _NUMBER.search(cols["score_raw"]).group()

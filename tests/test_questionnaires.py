@@ -63,9 +63,14 @@ def test_a_printed_score_passes():
     assert _kinds("PHQ-9", "Total 14 (range 0-27)", max_score="27") == []
 
 
-@pytest.mark.parametrize("name", ["Suicide Behaviors Questionnaire-Revised (SBQ-R)", "Columbia-Suicide Severity Rating Scale", "PHQ-9", "Patient Health Questionnaire 9 item", "Somatic"])
+@pytest.mark.parametrize("name", ["Suicide Behaviors Questionnaire-Revised (SBQ-R)", "Columbia-Suicide Severity Rating Scale", "PHQ-9", "Patient Health Questionnaire 9 item"])
 def test_a_whole_questionnaire_is_not_one_question(name):
-    assert not questionnaires.one_question(name)
+    assert not questionnaires.one_answer({"instrument": name}) and not questionnaires.one_answer({"instrument": name, "subscale": "Somatic"})
+
+
+@pytest.mark.parametrize("part", ["Suicidal thoughts", "Suicidal thoughts rating", "Columbia-Suicide Severity Rating Scale", "Item 10"])
+def test_a_part_that_words_one_question_is_one(part):
+    assert questionnaires.one_answer({"instrument": "MADRS", "subscale": part}) and questionnaires.one_answer({"instrument": "MADRS suicidal thoughts scale"})
 
 
 def test_what_the_page_does_not_print_is_flagged():
@@ -321,6 +326,7 @@ def test_a_fhir_total_is_a_score_and_an_answer_is_imported_nowhere():
 @pytest.mark.parametrize("name, code, more", [
     ("Wish to be dead", None, {}), ("Have you wished you were dead or wished you could go to sleep and not wake up", "93246-1", {}), ("PHQ-9 question 9", None, {}),
     ("Feeling nervous, anxious, or on edge", "69725-0", {}), ("Drinks on a typical day", "68518-0", {"category": [{"coding": [{"code": "social-history"}]}]}),
+    ("Suicidal thoughts Montgomery-Asberg depression rating scale", None, {}), ("Suicide item, Hamilton depression rating scale", None, {}), ("Suicidal ideation rating", None, {}),
     ("C-SSRS screen", None, {}), ("PHQ-9 score", None, {}),
 ])
 def test_an_answer_with_no_survey_category_is_known_by_its_code_name_or_wording(name, code, more):
