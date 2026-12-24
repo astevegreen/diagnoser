@@ -314,6 +314,28 @@ def _notes(root: Path, profile: str) -> tuple[list[dict], dict[str, str]]:
     return waiting, done
 
 
+def draft_quick_note(root: Path, profile: str, text: str) -> dict:
+    """Draft a single quick note into check-in fields using plain local rules (no AI, no network, nothing saved)."""
+    book = issues.load(root, profile)
+    log = medications.load(root, profile)
+    mine = sorted((i for (p, _id), i in book.issues.items() if p == profile), key=lambda i: (i["status"] != "active", i["title"].casefold()))
+    active = {i["issue_id"] for i in mine if i["status"] == "active"}
+    own = checkin_form.past_words((c for c in book.ordered_checkins() if c["issue_id"] in active), "triggers")
+    known = checkin_form.with_own_words(own, dict.fromkeys(t for s in history_form.SYSTEMS for t in s.triggers))
+    titles = [quick_note.Issue(i["issue_id"], i["title"], i["issue_id"] in active) for i in mine]
+    medicines = [v["name_entered"] for v in log.items.values() if v["profile"] == profile]
+    return {
+        "text": text,
+        "day": date.today().isoformat(),
+        "too_long": len(" ".join(text.split())) > issues.NOTE_MAX,
+        "draft": quick_note.read(text, titles, known, medicines),
+        "note_issues": mine,
+        "safety": issues.safety_model(book, profile),
+        "q": checkin_form.BY_KEY,
+        "severity": issues.SEVERITY,
+    }
+
+
 def notes_model(root: Path, profile: str, log: regimen.Log) -> dict:
     """The waiting quick notes, each with its draft, and the issues a note can be put on (active ones first)."""
     waiting, _done = _notes(root, profile)

@@ -462,3 +462,122 @@ def test_corrupt_backup_status_fields_degrade_calmly(fx, monkeypatch, payload):
         assert "Last backed up" not in r2.text
         assert "No backup key set yet" in r2.text
 
+
+def test_home_medication_confirm_shows_list_and_confirms(fx):
+    root = fx.data_root
+    old_confirm = (date.today() - timedelta(days=45)).isoformat()
+    medications.act(
+        root,
+        "pa",
+        {"action": "add", "name": "SynthVitamin", "item_kind": "vitamin", "date": "2026-01-10", "dose_amount": "10", "dose_unit": "mg"},
+        "desktop",
+    )
+    events.append(root, "pa", "desktop", events.new(regimen.CONFIRMED, f"{old_confirm}T10:00:00Z", date=old_confirm, items=[]))
+    item_id = next(iter(medications.load(root, "pa").items))
+
+    _, c = _client(fx)
+    r = c.get("/?profile=pa")
+    assert r.status_code == 200
+    assert 'id="home-med-confirm"' in r.text
+    assert "SynthVitamin" in r.text
+    assert f'value="{item_id}"' in r.text
+    assert "Confirmation due" in r.text
+
+    post = c.post(
+        "/medications/pa",
+        data={"action": "confirm", "return_to": "home", "items": [item_id]},
+        headers=POST,
+    )
+    assert post.status_code == 303
+    assert post.headers["location"] == "/?profile=pa&msg=med_confirmed#dash-medications"
+
+    r_after = c.get("/?profile=pa&msg=med_confirmed")
+    assert r_after.status_code == 200
+    assert "Current list confirmed for today." in r_after.text
+    assert "Confirmation due" not in r_after.text
+    assert not medications.page_model(root, "pa")["stale"]
+
+
+def test_home_quick_note_draft_and_confirm(fx):
+    root = fx.data_root
+    issues.act(root, "pa", {"action": "create", "title": "Left knee pain", "body_site": "left knee"}, "desktop")
+    issue_id = next(iter(issues.load(root, "pa").issues.values()))["issue_id"]
+    (root / "private" / "identities.json").write_text(
+        json.dumps({"profiles": {"pa": {"names": ["Alex Rivera"], "identifiers": [], "phones": [], "addresses": [], "emails": []}}}),
+        encoding="utf-8",
+    )
+
+    _, c = _client(fx)
+    r = c.get("/?profile=pa")
+    assert r.status_code == 200
+    assert 'id="home-quick-note"' in r.text
+
+    # Empty note refused with 422
+    r_empty = c.post("/home/quick-note/pa", data={"action": "draft", "note": "   "}, headers=POST)
+    assert r_empty.status_code == 422
+    assert "Type a quick note first" in r_empty.text
+
+    # Draft parses deterministically and writes nothing
+    r_draft = c.post(
+        "/home/quick-note/pa",
+        data={"action": "draft", "note": "left knee 6/10 after stairs, took ibuprofen"},
+        headers=POST,
+    )
+    assert r_draft.status_code == 200
+    assert 'id="home-quick-note-confirm"' in r_draft.text
+    assert f'value="{issue_id}" selected' in r_draft.text
+    assert 'name="severity" min="0" max="10" step="1" value="6"' in r_draft.text
+    assert 'name="treatment" size="24" value="ibuprofen"' in r_draft.text
+    assert len(issues.load(root, "pa").ordered_checkins()) == 0
+    assert len(medications.load(root, "pa").items) == 0
+
+    # Identifier in note refused on confirm with 422, preserving typed fields
+    r_id = c.post(
+        "/home/quick-note/pa",
+        data={
+            "action": "confirm",
+            "issue_id": issue_id,
+            "severity": "6",
+            "triggers": "stairs",
+            "treatment": "ibuprofen",
+            "notes": "saw Alex Rivera today",
+            "checkin_date": date.today().isoformat(),
+        },
+        headers=POST,
+    )
+    assert r_id.status_code == 422
+    assert "Not saved:" in r_id.text
+    assert "saw Alex Rivera today" in r_id.text
+    assert len(issues.load(root, "pa").ordered_checkins()) == 0
+
+    # Unknown issue refused
+    r_bad_issue = c.post(
+        "/home/quick-note/pa",
+        data={"action": "confirm", "issue_id": "is-missing", "severity": "6", "notes": "left knee 6/10"},
+        headers=POST,
+    )
+    assert r_bad_issue.status_code == 422
+    assert "pick the issue this note is about" in r_bad_issue.text
+
+    # Confirm writes check-in and leaves medication log untouched
+    r_ok = c.post(
+        "/home/quick-note/pa",
+        data={
+            "action": "confirm",
+            "issue_id": issue_id,
+            "severity": "6",
+            "triggers": "stairs",
+            "treatment": "ibuprofen",
+            "notes": "left knee 6/10 after stairs, took ibuprofen",
+            "checkin_date": date.today().isoformat(),
+        },
+        headers=POST,
+    )
+    assert r_ok.status_code == 303
+    assert r_ok.headers["location"] == "/?profile=pa&msg=checkin_logged#home-quick-note"
+    checkins = issues.load(root, "pa").ordered_checkins()
+    assert len(checkins) == 1
+    assert checkins[0]["severity_0_10"] == 6
+    assert checkins[0]["treatment"] == "ibuprofen"
+    assert len(medications.load(root, "pa").items) == 0
+

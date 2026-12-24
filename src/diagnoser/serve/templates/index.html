@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_signs.html" import sign_boxes %}
 {% block main_attrs %} class="dashboard-main"{% endblock %}
 {% block body %}
 <header class="page-head">
@@ -12,6 +13,7 @@
 </header>
 
 {% if message %}<p class="banner {{ message[0] }}">{{ message[1] | linked }}</p>{% endif %}
+{% if rebuild_notice %}<p class="banner {{ rebuild_notice[0] }}" role="status">{{ rebuild_notice[1] | linked }}</p>{% endif %}
 
 {% if tour_offer %}
 <section class="tour-offer" aria-labelledby="tour-offer-title">
@@ -162,17 +164,94 @@
       {% if dash.meds_reconcile_count %}
       <p>{{ dash.meds_reconcile_count }} item{{ '' if dash.meds_reconcile_count == 1 else 's' }} waiting to reconcile.</p>
       {% endif %}
+      <form method="post" action="/medications/{{ active_profile }}" id="home-med-confirm">
+        <input type="hidden" name="action" value="confirm">
+        <input type="hidden" name="return_to" value="home">
+        {% if dash.meds_current %}
+        <ul class="dash-list med-confirm-list">
+          {% for m in dash.meds_current %}
+          <li>
+            <label><input type="checkbox" name="items" value="{{ m.item_id }}" checked> <strong>{{ m.name }}</strong>{% if m.dose %} <span class="muted">{{ m.dose }}</span>{% endif %}</label>
+          </li>
+          {% endfor %}
+        </ul>
+        {% else %}
+        <p class="muted">Nothing is being taken.</p>
+        {% endif %}
+        <button type="submit" class="{{ '' if dash.meds_stale else 'secondary' }}">{{ 'Confirm current list' if dash.meds_current else 'Confirm: nothing is being taken' }}</button>
+      </form>
     </div>
     {% endif %}
     <footer>
       {% if active_profile %}
-      <a href="/medications?profile={{ active_profile }}#confirm" class="btn-link{% if not dash.meds_stale %} secondary{% endif %}">{{ 'Confirm medication list' if dash.meds_stale else 'Review medications' }}</a>
+      <a href="/medications?profile={{ active_profile }}#confirm" class="btn-link secondary">Open Medications</a>
       {% if dash.meds_reconcile_count %}
       <a href="/medications?profile={{ active_profile }}#reconcile">Reconcile ({{ dash.meds_reconcile_count }})</a>
       {% endif %}
       {% endif %}
     </footer>
   </article>
+
+  {% if active_profile %}
+  <article class="dash-card" id="home-quick-note">
+    <header class="dash-card-head">
+      <h2>Quick note</h2>
+    </header>
+    <div class="dash-card-body">
+      <p class="muted">Plain rules on this PC (no AI, no network). Nothing is saved until you confirm, and a medicine named here never changes the medication list.</p>
+      {% if home_note_error %}<p class="banner fail" role="alert">Not saved: {{ home_note_error | linked }}.</p>{% endif %}
+      <form method="post" action="/home/quick-note/{{ active_profile }}">
+        <input type="hidden" name="action" value="draft">
+        <div class="form-group">
+          <label for="home-note-text">Note</label>
+          <textarea id="home-note-text" name="note" rows="2" placeholder="e.g., left knee 6/10 after stairs, took ibuprofen">{{ home_note.text if home_note else '' }}</textarea>
+        </div>
+        <button type="submit" class="secondary">Draft check-in</button>
+      </form>
+      {% if home_note %}
+      {% set t = home_note_typed %}
+      {% set issue = t.issue_id if t else home_note.draft.issue_id %}
+      {% if home_note.note_issues %}
+      <form method="post" action="/home/quick-note/{{ active_profile }}" id="home-quick-note-confirm">
+        <input type="hidden" name="action" value="confirm">
+        <div class="form-group">
+          <label for="home-note-issue">Issue</label>
+          <select id="home-note-issue" name="issue_id" required><option value="">pick the issue</option>{% for i in home_note.note_issues %}<option value="{{ i.issue_id }}"{% if i.issue_id == issue %} selected{% endif %}>{{ i.title }}{% if i.status != "active" %} (closed){% endif %}</option>{% endfor %}</select>
+        </div>
+        <div class="form-group">
+          <label for="home-note-severity">{{ home_note.q.severity.label }}</label>
+          <input id="home-note-severity" type="number" name="severity" min="{{ home_note.severity[0] }}" max="{{ home_note.severity[1] }}" step="1" value="{{ t.severity if t else (home_note.draft.severity if home_note.draft.severity is not none else '') }}">
+        </div>
+        <div class="form-group">
+          <label for="home-note-triggers">{{ home_note.q.triggers.label }}</label>
+          <input id="home-note-triggers" name="triggers" size="24" value="{{ t.triggers if t else (home_note.draft.triggers or '') }}">
+        </div>
+        <div class="form-group">
+          <label for="home-note-treatment">{{ home_note.q.treatment.label }}</label>
+          <input id="home-note-treatment" name="treatment" size="24" value="{{ t.treatment if t else (home_note.draft.treatment or '') }}">
+        </div>
+        <div class="form-group">
+          <label for="home-note-notes">{{ home_note.q.notes.label }}</label>
+          <textarea id="home-note-notes" name="notes" rows="2">{{ t.notes if t else home_note.text }}</textarea>
+          {% if home_note.too_long %}<span class="muted hint">It is longer than a check-in's notes can be (1000 characters), so shorten it first.</span>{% endif %}
+        </div>
+        <div class="form-group">
+          <label for="home-note-date">Day</label>
+          <input id="home-note-date" type="date" name="checkin_date" value="{{ t.checkin_date if t else home_note.day }}">
+        </div>
+        {{ sign_boxes(home_note.safety, "home-note", t) }}
+        <div class="form-actions">
+          <button type="submit">Log this check-in</button>
+          <a href="/?profile={{ active_profile }}#home-quick-note" class="btn-link secondary">Cancel</a>
+        </div>
+      </form>
+      {% else %}
+      <p class="muted">This profile has no issue yet. <a href="/issues?profile={{ active_profile }}#add">Add an issue</a>, then come back to log this note.</p>
+      {% endif %}
+      {% endif %}
+    </div>
+  </article>
+  {% endif %}
 
   <article class="dash-card{% if active_profile and dash.cache_ready %}{% if dash.follow_ups_overdue_count %} status-fail{% elif dash.follow_ups_due_soon_count %} status-warn{% endif %}{% endif %}" id="dash-followups">
     <header class="dash-card-head">
