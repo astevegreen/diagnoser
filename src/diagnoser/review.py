@@ -80,7 +80,7 @@ import unicodedata
 from datetime import datetime, timezone
 from pathlib import Path
 
-from diagnoser.checks import comparator, is_number, measured_fields, parse_range, to_number
+from diagnoser.checks import comparator, is_number, measured_fields, parse_range, signed_number, to_number
 from diagnoser import cultures, doclines, family, ideas, markdown_view, measurements, pictures, questionnaires, rowkey
 from diagnoser.dates import date_precision, is_ahead, is_iso_day, normalize_compact_date, normalize_valid_compact_date, resolve_date_form
 from diagnoser.errors import UserError
@@ -1425,6 +1425,8 @@ def verify(root: Path, profile: str, doc_id: str, form: dict[str, str], machine:
         "id": f"ev-{secrets.token_hex(8)}", "ts": now, "kind": "document_revised" if reopened else "document_verified",
         "doc_id": doc_id, "revision": revision, "edits": _edits(_prefilled(staging), rec),
     }
+    if not reopened:
+        event |= silent_error_counts(_prefilled(staging), rec, staging.get("checks") or [])
     if reopened:
         dropped = {t: {i for i in range(len(staging["record"].get(t, []))) if _leaves(form, prefix, i)}
                    for t, (prefix, _fields) in _tables().items()}
@@ -1603,6 +1605,125 @@ def dismissed_items(root: Path, limit: int = DISMISSED_SHOWN) -> list[dict]:
         })
     out.sort(key=lambda d: (d["dismissed_at"], d["profile"], d["doc_id"]), reverse=True)
     return out[:limit]
+
+
+def _norm_compare_val(val, is_date: bool = False) -> str:
+    text = " ".join(str(val or "").split())
+    return normalize_valid_compact_date(text) or "" if is_date else text
+
+
+def _is_numeric_row(table: str, row: dict) -> bool:
+    if row.get("value_num") is not None:
+        return True
+    raw = row.get("value_raw")
+    if table == "lab_results":
+        return is_number(raw)
+    return signed_number(raw) is not None
+
+
+def _row_place(row: dict) -> tuple[int | None, int | None]:
+    return row.get("page"), row.get("line")
+
+
+def _row_identity_key(table: str, row: dict) -> tuple[str, ...]:
+    if table == "lab_results":
+        return (_norm_compare_val(row.get("analyte_raw")).casefold(),)
+    return (
+        _norm_compare_val(row.get("name")).casefold(),
+        _norm_compare_val(row.get("site")).casefold(),
+        _norm_compare_val(row.get("section")).casefold(),
+    )
+
+
+def silent_error_counts(before: dict, after: dict, checks: list[dict]) -> dict[str, int]:
+    """Content-matched forward-only silent-error counts for `document_verified`: counts only, never values.
+
+    Evaluates numeric `lab_results` and `measurements` rows:
+    - `unchecked_rows`: staged numeric rows with no reading check (ignoring `out_of_range` alone) and a valid date.
+    - `unchecked_edits`: those unchecked numeric rows that were changed, dropped, or re-dated.
+    - `rows_added`: verified rows that matched no staged row (neither exactly nor as an in-place edit).
+    """
+    flagged: set[tuple[str, int]] = set()
+    for c in checks:
+        if not isinstance(c, dict) or c.get("kind") == "out_of_range":
+            continue
+        if "table" in c and "index" in c:
+            try:
+                flagged.add((str(c["table"]), int(c["index"])))
+            except (TypeError, ValueError):
+                continue
+
+    unchecked_rows = 0
+    unchecked_edits = 0
+    rows_added = 0
+
+    for table, fields in (("lab_results", LAB_FIELDS), ("measurements", OTHER_TABLES["measurements"][2])):
+        date_field = _DAY_FIELDS[table]
+        staged = list(before.get(table) or [])
+        verified = list(after.get(table) or [])
+
+        def _vec(r: dict) -> tuple[str, ...]:
+            return tuple(_norm_compare_val(r.get(f), is_date=(f == date_field)) for f in fields)
+
+        s_vecs = [_vec(r) for r in staged]
+        v_vecs = [_vec(r) for r in verified]
+        s_places = [_row_place(r) for r in staged]
+        v_places = [_row_place(r) for r in verified]
+
+        exact_s: set[int] = set()
+        exact_v: set[int] = set()
+        # Pass 1: exact content match, order-independent, preferring the same (page, line).
+        for i, sv in enumerate(s_vecs):
+            same = [j for j, vv in enumerate(v_vecs) if j not in exact_v and vv == sv]
+            if not same:
+                continue
+            pick = next((j for j in same if v_places[j] == s_places[i]), same[0])
+            exact_s.add(i)
+            exact_v.add(pick)
+
+        # Pass 2: match modified-in-place rows on remaining unmatched indices.
+        rem_s = [i for i in range(len(staged)) if i not in exact_s]
+        rem_v = [j for j in range(len(verified)) if j not in exact_v]
+        edited_v: set[int] = set()
+        pairs: list[tuple[int, int, int, int]] = []
+        s_ids = [_row_identity_key(table, r) for r in staged]
+        v_ids = [_row_identity_key(table, r) for r in verified]
+        for i in rem_s:
+            for j in rem_v:
+                same_id = s_ids[i] == v_ids[j] and any(s_ids[i])
+                same_pl = s_places[i] == v_places[j]
+                same_val = _norm_compare_val(staged[i].get("value_raw")) == _norm_compare_val(verified[j].get("value_raw"))
+                if same_id and same_pl:
+                    tier = 0
+                elif same_id:
+                    tier = 1
+                elif same_pl and same_val and same_val != "":
+                    tier = 2
+                else:
+                    continue
+                score = sum(1 for a, b in zip(s_vecs[i], v_vecs[j]) if a == b)
+                pairs.append((tier, -score, i, j))
+        pairs.sort()
+        matched_s: set[int] = set()
+        for _tier, _neg, i, j in pairs:
+            if i in matched_s or j in edited_v:
+                continue
+            matched_s.add(i)
+            edited_v.add(j)
+
+        for i, r in enumerate(staged):
+            is_checked = (table, i) in flagged or _date_refused(table, r.get(date_field))
+            if _is_numeric_row(table, r) and not is_checked:
+                unchecked_rows += 1
+                if i not in exact_s:
+                    unchecked_edits += 1
+        rows_added += len(verified) - len(exact_v) - len(edited_v)
+
+    return {
+        "unchecked_rows": unchecked_rows,
+        "unchecked_edits": unchecked_edits,
+        "rows_added": rows_added,
+    }
 
 
 def _edits(before: dict, after: dict) -> int:
