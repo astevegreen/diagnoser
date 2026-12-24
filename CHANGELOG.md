@@ -11,6 +11,7 @@ All notable changes to Diagnoser are listed here, in the style of [Keep a Change
   - It is kept apart from your lab glucose: never on the same chart, never counted as a lab result, never judged by your set ranges, and "fasting" here marks no blood draw as fasting.
   - AI agents read it as they read the other readings you type. Update every machine: an older version counts a glucose reading as one it can't read.
 - **The issue timeline shows the home readings you typed**, in a row of their own under the documents' records: the day, what you measured and how many, never the value. A new one shows at once, and one you remove goes at once.
+- **Ask my records**: in Claude Code, `/ask-records when was my last ferritin?` answers from your records, each fact with its document, date and page. When nothing is found it says so, with how many documents haven't been read yet. It looks things up through the scrubbed commands agents already have, and never says what a result means.
 - **Family history** has its own records: which relative, which illness, whether they have it or the document says they don't, the age it began and, when it was the cause, the age at death.
   - A relative is stored by relation only ("mother", "maternal aunt"), never by name, birth date or year. A date or a year in the illness or the detail is masked, and Review refuses one you type.
   - A relative's illness is no longer mixed up with your own: the prompt says so, and Review flags a condition of yours that the page prints only beside a relative.
