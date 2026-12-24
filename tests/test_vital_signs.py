@@ -11,7 +11,8 @@ import pytest
 from fastapi.testclient import TestClient
 
 from conftest import confirm_settings
-from diagnoser import brief, dates, differential_record, events, evidence, home_readings, possibilities, query, trends, vital_signs
+from diagnoser import (brief, dates, differential_record, events, evidence, home_readings, normalize, possibilities, query, range_drafts, set_ranges, trends,
+                       vital_signs)
 from diagnoser.errors import UserError
 from diagnoser.fixtures import OWNER, write_demo_visit
 from diagnoser.measurements import split_pressure
@@ -646,3 +647,95 @@ def test_search_finds_a_typed_reading_and_links_to_it(fx):
     reading_id, = home_readings.load(fx.data_root, "pa").readings
     assert "171.2 lb" in _text(html) and f"/trends?profile=pa#{reading_id}" in html and f'id="{reading_id}"' in c.get("/trends?profile=pa").text
     assert "171.2 lb" not in c.post("/search", data={"q": "quuxscale", "profile": "pb"}, headers=POST).text
+
+
+# ---- blood glucose -----------------------------------------------------------------------------------------------
+
+GLUCOSE = {"action": "save", "sign": "glucose", "value": "96", "unit": "mg/dL", "date": "2024-05-02", "time": "07:30", "context": "Fasting"}
+
+
+def test_a_blood_glucose_keeps_its_unit_and_context_and_each_context_is_a_line(fx):
+    c = _client(fx)
+    html = c.get("/trends?profile=pa&reading=glucose").text
+    assert all(f"<option>{w}</option>" in html for w in ("mg/dL", "mmol/L", "Fasting", "Before a meal", "After a meal", "Bedtime")) and 'name="site"' not in html
+    assert _post(c, GLUCOSE).status_code == 303
+    assert _post(c, GLUCOSE | {"value": "7.0", "unit": "mmol/L", "time": "13:00", "context": "After a meal"}).status_code == 303
+    assert _post(c, GLUCOSE | {"value": "5.5", "unit": "mmol/L", "date": "2024-05-03", "context": ""}).status_code == 303
+    first, *_ = _logged(fx)
+    assert {k: v for k, v in first.items() if k not in ("id", "ts")} == {
+        "kind": "vital_logged", "sign": "glucose", "values": ["96"], "unit": "mg/dL", "taken_at": "2024-05-02T07:30", "context": "Fasting"}
+    chart, = _model(fx)["charts"]
+    assert (chart.key, chart.title) == ("glucose-home", "Blood glucose \u00b7 at home")
+    assert [(s.details, chart.latest(s)) for s in chart.series] == [
+        ("After a meal", "126.1 mg/dL (7.0 mmol/L)"), ("Fasting", "96 mg/dL"), ("", "99.09 mg/dL (5.5 mmol/L)")]
+    assert [t.name for t in vital_signs.figure(chart).data] == ["After a meal", "Fasting", vital_signs.NO_CONTEXT]
+    section = _text(_section(c))
+    assert "never joined with a lab's glucose" in section and "7.0 mmol/L After a meal" in section
+    assert c.get("/trends/pa/vital/glucose-home.html").status_code == 200
+
+
+def test_the_glucose_factor_is_the_lab_tables():
+    units = vital_signs.BY_KEY["glucose"].units
+    assert {u: units[u][0] for u in units} == {u: normalize.factor("2345-7", u)[1] for u in units}
+
+
+@pytest.mark.parametrize("form, words", [
+    ({"unit": ""}, "pick the unit"), ({"context": "Quux"}, "pick the meal or bedtime"), ({"value": "0"}, "can't be zero"), ({"value": "HI"}, "isn't a plain number"),
+])
+def test_a_glucose_that_cannot_be_a_reading_is_refused(fx, form, words):
+    r = _post(_client(fx), GLUCOSE | form)
+    assert r.status_code == 422 and words in unescape(r.text) and _logged(fx) == []
+
+
+def test_a_context_is_kept_only_for_the_sign_that_asks_it(fx):
+    assert _post(_client(fx), WEIGHT | {"context": "Fasting"}).status_code == 303
+    assert "context" not in _logged(fx)[0]
+
+
+def test_events_from_before_the_context_still_replay_and_an_unknown_one_is_counted(fx):
+    old = {"sign": "weight", "values": ["70"], "unit": "kg", "taken_at": "2024-05-02T07:30"}
+    glucose = {"sign": "glucose", "values": ["96"], "unit": "mg/dL", "taken_at": "2024-05-02T07:30"}
+    for n, (fields, context) in enumerate(((old, None), (glucose, None), (glucose, "Quux"), (old, "Fasting"), (glucose, ["Fasting"]))):
+        events.append(fx.data_root, "pa", "laptop", events.new(home_readings.LOGGED, f"2024-05-02T12:00:0{n}Z", **fields, context=context))
+    log = home_readings.load(fx.data_root, "pa")
+    assert [(r.sign.key, r.context) for r in log.readings.values()] == [("weight", None), ("glucose", None)] and log.unread == 3
+
+
+def test_a_documents_glucose_is_charted_only_when_it_was_taken_at_home(charts):
+    got = charts([_row("Glucose", "101", "mg/dL", setting="home"), _row("Glucose", "102", "mg/dL", setting="clinic"), _row("Glucose", "103", "mg/dL")])
+    assert [(c.key, c.readings(c.series[0])) for c in got["charts"]] == [("glucose-home", "1")]
+    assert [(r["value_raw"], r["why"]) for r in got["left_out"]] == [("102", "not marked as taken at home"), ("103", "not marked as taken at home")]
+
+
+def test_a_typed_glucose_changes_no_lab_result_range_or_fasting_mark(agents, run):
+    fx, c = agents, _client(agents)
+    lab = {"page": 1, "analyte_raw": "Glucose", "loinc": "2345-7", "value_raw": "95", "value_num": 95.0, "unit_raw": "mg/dL", "collected_at": "2024-05-02"}
+    (fx.data_root / "verified" / "pa" / f"{B}.json").write_text(json.dumps({
+        "doc_id": B, "source_kind": "digital", "doc_type": "lab_report", "doc_date": "2024-05-02", "pages": 1, "lab_results": [lab]}), encoding="utf-8")
+    draft, = [d for d in range_drafts.DRAFTS if d.loinc == "2345-7"]
+    set_ranges.accept(fx.data_root, "pa", "desktop", range_drafts.accepted(draft))
+
+    def judged():
+        rebuild(fx)
+        conn = sqlite3.connect(fx.ctx.cache_db)
+        try:
+            return [conn.execute(sql).fetchall() for sql in ("SELECT * FROM lab_results ORDER BY id", "SELECT * FROM set_range_verdicts ORDER BY 1, 2")], \
+                [tuple(p) for p in trends.series(trends.open_cache(fx.ctx.cache_db), "pa", "2345-7")]
+        finally:
+            conn.close()
+
+    before = judged()
+    assert len(before[1]) == 1 and before[0][1]
+    assert _post(c, GLUCOSE).status_code == 303
+    assert judged() == before
+    out = _query(fx, run, "SELECT name, value_num, unit_raw, typed_by FROM home_readings")
+    assert "Blood glucose, fasting\t96.0\tmg/dL\towner" in out
+    b = _bundle(fx)
+    row, = b["home_readings"]["listed"]
+    assert (row["name"], row["value_raw"], row["typed_by"]) == ("Blood glucose, fasting", "96", "owner") and "never a lab result" in b["home_readings"]["note"]
+
+
+def test_search_finds_a_typed_glucose_by_its_context(fx):
+    c = _client(fx)
+    _post(c, GLUCOSE | {"context": "Bedtime"})
+    assert "96 mg/dL" in _text(c.post("/search", data={"q": "bedtime", "profile": "pa"}, headers=POST).text)

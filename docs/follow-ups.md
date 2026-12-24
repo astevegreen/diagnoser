@@ -545,15 +545,28 @@ The owner chose the order: the rest of the lab tests first, then vital signs, va
 - [x] **The rest of the lab tests.** Done 23 Dec 2026 (`feat/more-lab-tests`, `lab_names.py`).
   - [ ] **Save the suggested codes** (owner). On the LOINC map page, then Update database.
   - [ ] **Drafted ranges for these tests** (owner, medical). None are drafted, so the lab's printed range stands. Guidelines give cutoffs for some, such as the urine albumin/creatinine ratio, ApoB and lipoprotein(a). Options: 1. keep the printed ranges (recommended until one of these charts needs more); 2. draft the guideline cutoffs for review.
-  - [ ] **Left out** (technical): prolactin in mIU/L and AMH in pmol/L (the factor is the assay's convention), urine cells per high power field (mostly printed as a range), and thyroid antibodies, troponin and BNP.
+  - [ ] **Left out** (technical): prolactin in mIU/L and AMH in pmol/L (the factor is the assay's convention), urine cells per high power field (mostly printed as a range).
+- [x] **Codes for thyroid antibodies, troponin, BNP, common autoimmune antibodies and total IgE.** Done 23 Dec 2026 (`feat/lab-codes-home-glucose`, `lab_names.py`), each checked on NLM's LOINC search.
+  - [ ] **Save the suggested codes** (owner). On the LOINC map page, then Update database.
+  - [ ] **Left without a code** (technical), until a report has one:
+    - TSI in IU/L or as an index: LOINC has one code for both (30567-2), its listed unit is an index, and the two don't compare. TSI as a percent of baseline has its own code.
+    - TBII (thyrotropin binding inhibitory immunoglobulins): another assay than TRAb, printed in percent or units.
+    - BNP and NT-proBNP in pmol/L: LOINC has codes of their own (47092-2, 33763-4), and no factor was added.
+    - Troponin that doesn't say I or T, "Troponin I" in ng/L, a bare "proBNP", and whole-blood or rapid troponin and BNP tests.
+    - TPO, thyroglobulin, rheumatoid factor and dsDNA antibodies in U/mL: U there is the assay's own unit. The same goes for "units", an index or CU for any antibody.
+    - ANA without "titer" (positive or negative), an ANA titer whose name gives a pattern or a method, and dsDNA by Farr or Crithidia.
+    - Anti-CCP for IgG and IgA together: LOINC names it only by immunoassay (57093-7).
+    - Tissue transglutaminase IgG, and rheumatoid factor by class.
+    - Total IgE in ng/mL: the factor to IU/mL is a convention.
 - [ ] **Vital signs, vaccinations and procedures.** Stored, read, searched and shown to agents since 23 Dec 2026 (`feat/vitals-vaccines-procedures`).
   - [x] **Charts of vital signs and a form for home readings.** Done 23 Dec 2026 (`feat/vital-signs-charts`, `vital_signs.py`, `home_readings.py`): a chart per sign and setting on Trends, blood pressure as two lines, no ranges beyond a printed one; a home reading typed there is saved as an event, and can be removed.
   - [x] **Should agents see home readings typed on the page?** (owner). Decided 23 Dec 2026 (option 1) and built in `feat/agents-see-home-readings`: `query` has a `home_readings` table and `context` a section, each row `typed_by` `owner`, with a device's own ID masked as well as listed names and identifiers. Before: they were kept out of `query`, `doc` and `context`; home readings a document holds are seen as before. Options: 1. show them in `context` and `query`, marked as typed by the owner, with the device text scrubbed (recommended: a differential would otherwise miss the readings taken since the last visit); 2. show them without the device text; 3. keep them out.
-  - [ ] **Typed readings aren't on the issue timeline** (technical). Trends and Search show them; the timeline shows only vital signs from documents.
+  - [x] **Typed readings on the issue timeline.** Done 23 Dec 2026 (`feat/lab-codes-home-glucose`, `issue_timeline.py`): a row of their own, from the event files, so a removed one is gone at once.
+  - [x] **Blood glucose as a home reading.** Done 23 Dec 2026 (`feat/lab-codes-home-glucose`): mg/dL or mmol/L with an optional meal or bedtime context, apart from the lab glucose in every view.
   - [ ] **A typed reading and the same one in a later document are both drawn** (technical). Nothing matches the two, and the hover says which was typed. Removing the typed one settles it.
   - [ ] **Fill in documents verified before this** (owner). They hold none of these rows. Correct, then add a row, is free; reading one again is a paid call.
   - [ ] **What a FHIR import leaves out** (technical). A dose marked `not-done` is skipped and counted, as a refuted condition is, so a refusal in FHIR isn't listed as not given. A vital sign's LOINC code isn't kept, since `measurements` has no column for one. Bundles imported before `fhir-import-3` keep their vital signs as lab results and hold no vaccinations or procedures.
 - [x] **Which record types come next** (owner, scope; asked and decided 23 Dec 2026): option 1, family history and the numbers of heart, lung, sleep, nerve, hearing and eye tests, in one prompt change. A relative is stored by relation only, never by name. Left for later: scored questionnaires (such as PHQ-9, GAD-7 or a pain disability score) and cultures with each antibiotic's result, until a document has them.
   - [ ] **Fill in documents verified before this** (owner). They hold no family history and no test numbers of the new kinds. Correct, then add a row, is free; reading one again is a paid call.
   - [ ] **A name in an illness or a detail can't be caught** (technical). The relation lets through relation words only, but a relative's name typed or read into the illness or the detail is masked only when the identities file lists it or the FHIR resource itself gives it. The prompt says to leave it out, and Review shows both before saving; a FHIR import has no review.
-  - Small, no prompt change, any time: codes for thyroid antibodies, troponin and BNP, and blood glucose as a home reading. Allergy blood tests, antibody titers and autoimmune antibodies are already kept as lab results; they only lack suggested codes.
+  - Allergy blood tests, and the antibodies not listed above, are kept as lab results; they only lack suggested codes.

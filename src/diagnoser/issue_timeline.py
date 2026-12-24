@@ -20,6 +20,8 @@ Panels that share one time axis, each drawn only when it has something:
   them (`history_form.answered`). Every marker sits on its local day: a check-in
   on its `local_date` (else the local day of its time), a save on the day its time falls on in
   the machine's zone, so an evening save west of UTC stays on that evening;
+- **home readings typed on Trends** have a row of their own in that panel, with an open marker, so they never pass
+  for a document's vital signs: one per day, naming each sign and the count. A removed reading has none;
 - **medications**: the strip the lab charts have (`trends._add_strip`).
 
 The window starts 12 months before the onset (its earliest day) or the first
@@ -27,7 +29,7 @@ check-in, whichever came first: PLAN §5.2's window for `regimen_near`. It ends
 today, or at the last check-in or the issue's last closing when it is closed.
 
 The issue, its check-ins and its history answers come from the event files, as on the Issues page,
-so a check-in shows at once. The rest comes from the cache, as of the last
+and the typed home readings too, as on Trends, so a new one shows at once. The rest comes from the cache, as of the last
 `rebuild`; the chart says so. Days are each check-in's `local_date` when stored,
 falling back to the local day of its time (`issues.day_of`).
 
@@ -39,15 +41,18 @@ the modality and region as printed; never an impression or a measured value.
 from __future__ import annotations
 
 import sqlite3
+from collections import Counter
 from datetime import date, datetime, timedelta
 
 from diagnoser import dates, history_form, measurements, regimen, trends
+from diagnoser.home_readings import Log
 from diagnoser.issues import Book, day_of, onset_shape
 from diagnoser.records import HAPPENED
 
 _LINE, _LOAD, _MARK = "#4a82bd", "#7d8fa8", "#4a82bd"
 LAB_ROW, IMAGING_ROW, CHECKIN_ROW, HISTORY_ROW = "lab results", "imaging", "check-in, no severity", "history answers"
 MEASURED_ROW = "scans and measures"
+TYPED_ROW = "home readings you typed"
 VACCINE_ROW, PROCEDURE_ROW = "vaccinations", "procedures"
 
 
@@ -140,8 +145,9 @@ def _rows(conn: sqlite3.Connection, sql: str, *args) -> list[dict]:
         return []
 
 
-def model(book: Book, conn: sqlite3.Connection | None, profile: str, issue_id: str, today: str) -> dict | None:
-    """Everything the chart draws for one issue of this profile, or None when it isn't on the profile's list."""
+def model(book: Book, conn: sqlite3.Connection | None, profile: str, issue_id: str, today: str, typed: Log | None = None) -> dict | None:
+    """Everything the chart draws for one issue of this profile, or None when it isn't on the profile's list. `typed` holds the
+    profile's typed home readings (`home_readings.load`)."""
     issue = book.issues.get((profile, issue_id))
     if issue is None:
         return None
@@ -149,7 +155,9 @@ def model(book: Book, conn: sqlite3.Connection | None, profile: str, issue_id: s
                          for rows in (book.ordered_checkins(), book.history))
     first, last = window(issue, checkins, history, today)
     out = {"issue": issue, "checkins": [c for c in checkins if _is_day(_day(c))], "first": first, "last": last,
-           "answers": _answers(book, profile, issue), "labs": [], "imaging": [], "measured": [], "immunizations": [], "procedures": [], "no_day": 0, "home_no_day": 0, "load": [], "periods": [], "cache": conn is not None}
+           "answers": _answers(book, profile, issue), "labs": [], "imaging": [], "measured": [], "immunizations": [], "procedures": [], "typed": [], "typed_unread": typed.unread if typed else 0, "no_day": 0, "home_no_day": 0, "load": [], "periods": [], "cache": conn is not None}
+    counted = Counter((r.taken_at[:10], r.sign.label) for r in typed.readings.values()) if typed else {}
+    out["typed"] = [{"day": day, "sign": sign, "n": n} for (day, sign), n in sorted(counted.items()) if first <= day <= last]
     if conn is not None:
         out["labs"] = _rows(conn, _LABS, profile, first, last)
         out["imaging"] = _rows(conn, _IMAGING, profile, first, last)
@@ -226,6 +234,7 @@ def chart_html(m: dict, theme: str = "") -> str:
         (LAB_ROW, "circle", [(r["day"], f"{r['n']} result{'' if r['n'] == 1 else 's'} · {r['doc_id']}") for r in m["labs"]]),
         (IMAGING_ROW, "square", [(r["day"], trends.plain(" ".join(x for x in (r["modality"], r["region"]) if x)) + f" · {r['doc_id']}") for r in m["imaging"]]),
         (MEASURED_ROW, "triangle-up", [(r["day"], f"{measurements.KIND_LABELS[r['kind']]}: {r['n']} value(s) · {r['doc_id']}") for r in m["measured"]]),
+        (TYPED_ROW, "triangle-up-open", _by_day([(r["day"], f"{r['sign']}: {r['n']} reading{'' if r['n'] == 1 else 's'} you typed") for r in m["typed"]])),
         *((label, symbol, _by_day([(r["day"], trends.plain(r["name"]) + f" · {r['doc_id']}") for r in m[table]]))
           for label, symbol, table in ((VACCINE_ROW, "cross", "immunizations"), (PROCEDURE_ROW, "star", "procedures"))),
         (CHECKIN_ROW, "circle-open", _by_day([(_at(c), _severity_hover(c)) for c in unrated])),
@@ -278,11 +287,13 @@ def chart_html(m: dict, theme: str = "") -> str:
     notes = [f"{m['first']} to {m['last']}"]
     if not rated:
         notes.append("no check-in with a severity yet")
-    notes.append("load, records and medications are as of the last rebuild" if m["cache"] else "press Update database on Setup for the rest")
+    notes.append("load, medications and records from documents are as of the last rebuild" if m["cache"] else "press Update database on Setup for the rest")
     if m["no_day"]:
         notes.append(f"{m['no_day']} vaccination(s) or procedure(s) without a full date not shown")
     if m["home_no_day"]:
         notes.append(f"{m['home_no_day']} value(s) measured at home without a date not shown")
+    if m["typed_unread"]:
+        notes.append(f"{m['typed_unread']} typed home reading(s) this version can't read not shown")
     title = m["issue"]["title"]
     fig.update_xaxes(type="date", range=[m["first"], (date.fromisoformat(m["last"]) + timedelta(days=2)).isoformat()], automargin=True)
     fig.update_yaxes(automargin=True)

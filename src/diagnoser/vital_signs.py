@@ -11,6 +11,10 @@ A row that can't be charted is listed with the reason. A reading's day is its ow
 reading that isn't a home one, and the chart says so. A reading with its full time that two documents hold (two exports
 that overlap) is one point, as in `evidence._measurements`; any other two readings of one day are both drawn.
 
+A blood glucose is a home meter's reading and nothing else (`home_only`): one that a document lists among its vital signs is
+charted only when the document says it was taken at home. A lab's glucose is a `lab_results` row, which nothing here reads, so
+the two are never one series. When it was taken (`context`: fasting, before a meal and so on) keeps its lines apart too.
+
 Nothing here says what a value means: no ranges beyond a printed one, no labels, no targets. For the owner's own page only.
 """
 
@@ -39,6 +43,8 @@ class Sign:
     units: dict[str, tuple[float, float]] = field(hash=False)  # printed unit -> (factor, offset) to `unit`; "" when no unit is needed to read it
     typed_units: tuple[str, ...] = ()  # what the form offers; none: the form doesn't take this sign
     on_arm: bool = False  # the form asks the arm and the position
+    contexts: tuple[str, ...] = ()  # when it was taken, as the form offers it
+    home_only: bool = False  # a reading not marked as taken at home isn't charted
 
 
 def _sign(key: str, label: str, unit: str, units: dict, *names: str, **more) -> Sign:
@@ -65,6 +71,10 @@ SIGNS: tuple[Sign, ...] = (
           "oxygen saturation in arterial blood", "oxygen saturation in arterial blood by pulse oximetry", typed_units=("%",)),
     _sign("breathing", "Breathing rate", "per minute", _PER_MINUTE,
           "respiratory rate", "respiration rate", "respirations", "respiration", "resp", "resp rate", "rr", "breathing rate", typed_units=("per minute",)),
+    # mmol/L by the molar mass, 180.16 g/mol: the factor of `normalize.UNITS`.
+    _sign("glucose", "Blood glucose", "mg/dL", {"mg/dl": (1.0, 0.0), "mmol/l": (18.016, 0.0)},
+          "blood glucose", "glucose", "blood sugar", "capillary glucose", "fingerstick glucose", "glucose meter", typed_units=("mg/dL", "mmol/L"),
+          contexts=("Fasting", "Before a meal", "After a meal", "Bedtime"), home_only=True),
     _sign("weight", "Weight", "kg", {"kg": (1.0, 0.0), "g": (0.001, 0.0), "lb": (0.45359237, 0.0)}, "weight", "body weight", "wt", typed_units=("lb", "kg")),
     _sign("height", "Height", "cm", {"cm": (1.0, 0.0), "m": (100.0, 0.0), "in": (2.54, 0.0), "ft": (30.48, 0.0)},
           "height", "body height", "ht", typed_units=("in", "cm")),
@@ -138,14 +148,16 @@ def when(measured_at: str | None) -> str | None:
 
 SETTING_WORDS = {"clinic": "at a clinic", "home": "at home", None: "setting not stated"}
 DETAILS = ("site", "position", "method")
+APART = ("site", "position", "context", "method")  # what tells a chart's lines apart; only a typed reading has a `context`
 NO_DETAILS = "arm, position and device not stated"
+NO_CONTEXT = "meal or bedtime, and device not stated"
 
 
 @dataclass
 class Series:
     """The readings of one site, position and device: one list of points for each part of the sign."""
 
-    details: str  # as printed; "" when none is stated
+    details: str  # as printed or typed; "" when none is stated
     points: list[list[Point]]
 
 
@@ -250,6 +262,8 @@ def _place(row: dict) -> tuple[Sign, int, tuple[float, float], str] | str:
     if name not in _NAMED:
         return "no chart for this name"
     sign, part = _NAMED[name]
+    if sign.home_only and row["setting"] != "home":
+        return "not marked as taken at home"
     unit = unit_key(row["unit_raw"]) or inside
     if unit not in sign.units:
         return "no chart for this unit" if unit else "no unit printed"
@@ -280,7 +294,7 @@ def vital_signs(conn: sqlite3.Connection | None, profile: str, typed: Iterable[d
             continue
         sign, part, (factor, offset), at = placed
         setting = r["setting"] if r["setting"] in SETTINGS else None
-        of = tuple(_detail_key(r[k]) for k in DETAILS)
+        of = tuple(_detail_key(r.get(k)) for k in APART)
         by_typing = bool(r.get("typed"))
         point = Point(
             at, r["value_num"] * factor + offset, r["comparator"], " ".join(p for p in (r["value_raw"] or f"{r['value_num']:g}", r["unit_raw"]) if p), r["name"], None,
@@ -296,7 +310,7 @@ def vital_signs(conn: sqlite3.Connection | None, profile: str, typed: Iterable[d
                 if r["doc_id"] not in first.also_in:
                     first.also_in.append(r["doc_id"])
                 continue
-        for k, key in zip(DETAILS, of):
+        for k, key in zip(APART, of):
             if key:
                 printed.setdefault((k, key), Counter())[r[k]] += 1
         groups.setdefault((sign.key, setting), {}).setdefault(of, [[] for _ in sign.parts])[part].append(point)
@@ -304,7 +318,7 @@ def vital_signs(conn: sqlite3.Connection | None, profile: str, typed: Iterable[d
     for sign in SIGNS:
         for setting in (*SETTINGS, None):
             found = groups.get((sign.key, setting), {})
-            series = [Series(", ".join(printed[k, key].most_common(1)[0][0] for k, key in zip(DETAILS, of) if key),
+            series = [Series(", ".join(printed[k, key].most_common(1)[0][0] for k, key in zip(APART, of) if key),
                              [sorted(ps, key=lambda p: p.day) for ps in parts])
                       for of, parts in sorted(found.items(), key=lambda kv: (not any(kv[0]), kv[0]))]
             if series:
@@ -329,7 +343,7 @@ def figure(chart: Chart):
     """The chart's Plotly figure: a line for each part, site, position and device, or points with no line when the setting isn't stated."""
     lines = []
     for s in chart.series:
-        details = s.details or (NO_DETAILS if len(chart.series) > 1 else "")
+        details = s.details or ((NO_CONTEXT if chart.sign.contexts else NO_DETAILS) if len(chart.series) > 1 else "")
         lines += [Line(" · ".join(x for x in (label, details) if x) or chart.sign.label, points, chart.setting is not None)
                   for (label, _names), points in zip(chart.sign.parts, s.points) if points]
     return draw(lines, title=chart.title, unit=chart.sign.unit, axis=chart.sign.label, day_title="when it was taken", shown=lambda p: shown(p, chart.sign))
