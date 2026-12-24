@@ -51,7 +51,7 @@ def score_fields(score: str | None, max_score: str | None) -> dict:
 
 # Words of a question put to the person, or of its number: "Question 9", "item 3", "how often do you ...".
 _QUESTION = re.compile(r"\b(?:question|item)\s*(?:no\.?\s*|number\s*|#\s*)?\d+\b|\byou(?:r|rself)?\b|\bover the (?:last|past) (?:2|two) weeks\b|\bbetter off dead\b"
-                       r"|\b(?:be|being|were|was) dead\b|\b(?:hurt|harm|kill)(?:ing)? (?:my|him|her|them|one)sel(?:f|ves)\b|\bself[- ]?harm|\bsuicid", re.IGNORECASE)
+                       r"|\b(?:be|being|were|was) dead\b|\b(?:hurt|harm|kill)(?:ing)? (?:my|him|her|them|one)sel(?:f|ves)\b|\bself[- ]?harm|\bsuicid(?!.*\b(?:scale|questionnaire|inventory|rating)\b)", re.IGNORECASE)
 
 
 def one_question(text: str | None) -> bool:

@@ -63,6 +63,11 @@ def test_a_printed_score_passes():
     assert _kinds("PHQ-9", "Total 14 (range 0-27)", max_score="27") == []
 
 
+@pytest.mark.parametrize("name", ["Suicide Behaviors Questionnaire-Revised (SBQ-R)", "Columbia-Suicide Severity Rating Scale", "PHQ-9", "Patient Health Questionnaire 9 item", "Somatic"])
+def test_a_whole_questionnaire_is_not_one_question(name):
+    assert not questionnaires.one_question(name)
+
+
 def test_what_the_page_does_not_print_is_flagged():
     answers = ("PHQ-9", "Little interest 3", "Feeling down 3", "Trouble sleeping 2")
     assert _kinds(*answers, score="8") == ["value_not_on_row"]  # added up from the answers
@@ -324,7 +329,7 @@ def test_an_answer_with_no_survey_category_is_known_by_its_code_name_or_wording(
     assert skipped == 1 and doc["lab_results"] == [] and "questionnaires" not in doc
 
 
-@pytest.mark.parametrize("name", ["GAD-65 antibody", "GAD antibodies", "Coenzyme Q10", "Factor 8 activity", "TSH"])
+@pytest.mark.parametrize("name", ["GAD-65 antibody", "GAD2 antibody", "GAD-2 Ab", "GAD antibodies", "Coenzyme Q10", "Factor 8 activity", "TSH"])
 def test_a_lab_name_is_not_taken_for_a_question(name):
     doc, skipped, _ = _bundle({k: v for k, v in _survey(name, 2).items() if k != "category"})
     assert skipped == 0 and [r["analyte_raw"] for r in doc["lab_results"]] == [name]

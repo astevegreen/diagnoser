@@ -334,7 +334,8 @@ _QUESTIONS = {"44250-9", "44255-8", "44259-0", "44254-1", "44251-7", "44258-2", 
               "69725-0", "68509-9", "69733-4", "69734-2", "69735-9", "69689-8", "69736-7", "68518-0", "68519-8", "68520-6",
               "93246-1", "93247-9", "93248-7", "93249-5", "93250-3", "93251-1", "93267-7", "93269-3"}
 # A questionnaire's name in an observation that isn't its total: a part, a question, or a score that can't be told from one.
-_NAMED = re.compile(r"\b(?:(?:PHQ|AUDIT|EPDS|BDI|MDQ|C-?SSRS)(?:[- ]?(?:\d+|C|II))?|GAD[- ]?[27]|PCL-?[5C])\b|\bcolumbia[- ]suicide|\bquestionnaire\b")
+_NAMED = re.compile(r"\b(?:(?:PHQ|AUDIT|EPDS|BDI|MDQ|C-?SSRS)(?:[- ]?(?:\d+|C|II))?|GAD[- ]?[27]|PCL-?[5C])\b|\b(?i:columbia[- ]suicide|questionnaire)\b")
+_ANTIBODY = re.compile(r"\banti-|antibod|\b(?:ab|abs|ig[agm])\b", re.IGNORECASE)  # GAD2 is also an antigen
 _TOTAL_SCORE = re.compile(r"\s*\btotal (?:score|points)\b.*", re.IGNORECASE | re.DOTALL)
 
 
@@ -345,7 +346,7 @@ def _is_answer(holder: dict) -> bool:
     if _coding(concept, LOINC) in _TOTALS:
         return False
     return any(c.get("system") == LOINC and c.get("code") in _QUESTIONS for c in concept.get("coding") or []) or any(questionnaires.one_question(t) for t in said) or (
-        any(_NAMED.search(t) for t in said) and not any(_TOTAL_SCORE.search(t) for t in said))
+        any(_NAMED.search(t) and not _ANTIBODY.search(t) for t in said) and not any(_TOTAL_SCORE.search(t) for t in said))
 
 
 def _is_total(obs: dict) -> bool:
@@ -376,10 +377,12 @@ def survey_score(obs: dict, scrub: Scrubber) -> dict | None:
 
 _CULTURE = re.compile(r"\bcultures?\b", re.IGNORECASE)
 _TESTED = re.compile(r"\bsusceptibilit|\bMIC\b|\bminimum inhibitory", re.IGNORECASE)
+# Words of a result that names no organism, and what an organism's own name may hold of them ("coagulase negative", "(ESBL positive)").
 _NO_NAME = re.compile(r"\b(?:no|not|none|negative|positive|normal|mixed|flora|contamina\w*|pending|preliminary|final|see|growth|isolated|detected|present|absent|unknown|unidentified|other"
-                      r"|sterile|abnormal|few|many|rare|light|moderate|heavy|bacteria|organisms?|gram|commensal\w*|insignificant|culture)\b", re.IGNORECASE)
-# A genus and a species as Latin writes them, or a genus with "species": anything else a culture says stays its result in words.
-_LATIN = re.compile(r"[a-z]{4,}\s+(?:[a-z]{2,}(?:us|um|is|ae|i|a|ans|ens|ile)|spp?\.?|species)(?![a-z])", re.IGNORECASE)
+                      r"|sterile|abnormal|few|many|rare|light|moderate|heavy|bacteria|organisms?|pathogens?|gram|commensal\w*|\w*significant|cultures?|(?:non)?reactive|indeterminate"
+                      r"|equivocal|invalid|rejected|cancell?ed|specimen|sample|tests?|results?|done|performed|colon(?:y|ies)|yes)\b", re.IGNORECASE)
+_IN_A_NAME = re.compile(r"\([^)]*\)|\b(?:coagulase|lactose|oxidase)[\s-]+(?:negative|positive)\b|\b(?:esbl|kpc|mrsa|vre|cre)[\s-]+positive\b", re.IGNORECASE)
+_CALL_WORDS = re.compile(r"\s*(?:(?:non[\s-]*)?(?:susceptible|sensitive|resistant)|intermediate|(?:SDD|NS|[SIR])\b)", re.IGNORECASE)
 _CALL_CODES = {"S", "I", "R", "SDD", "NS"}
 
 
@@ -393,20 +396,25 @@ def _is_tested(holder: dict) -> bool:
     if _TESTED.search(_label(holder.get("code")) or ""):
         return True
     text = holder.get("valueString") or _label(holder.get("valueCodeableConcept"))
-    return bool(_calls(holder)) and not holder.get("referenceRange") and (not text or bool(re.search(r"\d", text)) or cultures.is_call(text))
+    return bool(_calls(holder)) and not holder.get("referenceRange") and (not text or bool(re.search(r"\d", text) or _CALL_WORDS.match(text)))
+
+
+def _is_part(holder: dict, parent: dict) -> bool:
+    """`_is_tested` for what the bundle ties to `parent`: under a culture, any susceptible/resistant call is an antibiotic's."""
+    return _is_tested(holder) or bool(_calls(holder) and _CULTURE.search(_label(parent.get("code")) or ""))
 
 
 def culture(obs: dict, scrub: Scrubber, tested: bool = False) -> dict | None:
     """A culture Observation as a `cultures` item, or None when it isn't one with words for a result. The organism is a coded
-    value, or the text of one with antibiotics tied to it (`tested`), that reads as a Latin name; any other text, such as
-    "Sterile" or "Mixed flora", is the culture's `result` as written."""
+    value, or the text of one with antibiotics tied to it (`tested`), with no word of a result in it (`_NO_NAME`); any
+    other text, such as "Sterile" or "Mixed flora", is the culture's `result` as written."""
     label = scrub(_label(obs.get("code"))) or ""
     value = _value(obs, scrub) if _CULTURE.search(label) and obs.get("status") not in _NO_RESULT else None
     text = value.get("value_text") if isinstance(value, dict) else None
     if not text or not re.search(r"[^\W\d_]", text):
         return None
-    plain = re.sub(r"\bcoagulase[\s-]+negative\b\s*", "", text, flags=re.IGNORECASE)
-    named = ("valueCodeableConcept" in obs or (tested and len(text.split()) <= 6)) and bool(_LATIN.match(plain)) and not _NO_NAME.search(plain)
+    plain = _IN_A_NAME.sub(" ", text)
+    named = ("valueCodeableConcept" in obs or (tested and len(text.split()) <= 6)) and bool(plain.strip()) and not _NO_NAME.search(plain)
     item = {"test": label, "specimen": scrub((obs.get("specimen") or {}).get("display")), "organism" if named else "result": text,
             "collected_at": obs.get("effectiveDateTime") or (obs.get("effectivePeriod") or {}).get("start")}
     return {k: v for k, v in item.items() if v is not None}
@@ -450,12 +458,12 @@ class Microbiology:
                     if other is None or other is res:
                         continue
                     parent, child = (res, other) if key == "hasMember" else (other, res)
-                    if _is_tested(child) and not any(p is parent for p in self.members.get(id(child), [])):
+                    if _is_part(child, parent) and not any(p is parent for p in self.members.get(id(child), [])):
                         self.members.setdefault(id(child), []).append(parent)
         tied = {id(p) for parents in self.members.values() for p in parents}
         self.cultures: dict[int, dict] = {}
         for res in observations:
-            parts = any(isinstance(c, dict) and _is_tested(c) for c in res.get("component") or [])
+            parts = any(isinstance(c, dict) and _is_part(c, res) for c in res.get("component") or [])
             if not _is_tested(res) and (item := culture(res, scrub, tested=parts or id(res) in tied)):
                 self.cultures[id(res)] = item
 
@@ -476,11 +484,11 @@ class Microbiology:
         if grown := self.cultures.get(id(obs)):
             rows, left = [], 0
             for c in (c for c in obs.get("component") or [] if isinstance(c, dict)):
-                row = antibiotic(c, grown, self.scrub) if _is_tested(c) and grown.get("organism") and self._alone(grown) else None
+                row = antibiotic(c, grown, self.scrub) if _is_part(c, obs) and grown.get("organism") and self._alone(grown) else None
                 rows += [row] if row else []
                 left += row is None
             return [grown], rows, left
-        if not _is_tested(obs):
+        if not _is_tested(obs) and id(obs) not in self.members:
             return None
         parents = [g for p in self.members.get(id(obs), []) if (g := self.cultures.get(id(p))) and g.get("organism")]
         row = antibiotic(obs, parents[0], self.scrub) if len(parents) == 1 and self._alone(parents[0]) else None

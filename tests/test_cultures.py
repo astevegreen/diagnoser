@@ -74,6 +74,7 @@ def test_a_missed_organism_shows_on_the_antibiotics_filed_under_the_other():
     assert _kinds(STACKED, all_coli) == [("susceptibilities", n, "same_antibiotic_twice") for n in range(4)]
     side = [("Antibiotic", COLI, FAEC), ("Ampicillin", ">=32 R", "<=2 S")]
     assert _kinds(side, [_read("Ampicillin", COLI, "<=2", "S")]) == [("susceptibilities", 0, "printed_more_often")]
+    assert _kinds([("Antibiotic", COLI, FAEC), ("Ampicillin", ">=32", "<=2")], [_read("Ampicillin", COLI, "<=2", None)]) == [("susceptibilities", 0, "printed_more_often")]
     assert _kinds([COLI, ("Ampicillin", "32"), FAEC, ("Ampicillin", "2")], [_read("Ampicillin", COLI, "32", None)]) == [("susceptibilities", 0, "printed_more_often")]
 
 
@@ -323,12 +324,22 @@ def test_a_culture_with_no_organism_and_a_named_germ_test():
 
 @pytest.mark.parametrize("text, named", [
     ("Escherichia coli", True), ("ESCHERICHIA COLI", True), ("Staphylococcus aureus (methicillin resistant)", True), ("Coagulase-negative Staphylococcus species", True),
-    ("Klebsiella pneumoniae", True), ("Candida sp.", True), ("Sterile", False), ("Abnormal", False), ("Mixed flora", False), ("Many bacteria", False), ("Yeast", False),
+    ("Klebsiella pneumoniae", True), ("Candida sp.", True), ("Sterile", False), ("Abnormal", False), ("Mixed flora", False), ("Many bacteria", False), ("Yeast", True),
+    ("Streptococcus pyogenes", True), ("Klebsiella aerogenes", True), ("Listeria monocytogenes", True), ("Aspergillus niger", True), ("E. coli", True), ("MRSA", True),
+    ("Group B Streptococcus", True), ("Staphylococcus, coagulase negative", True), ("Methicillin resistant Staphylococcus aureus", True), ("Escherichia coli (ESBL positive)", True),
+    ("Pseudomonas aeruginosa", True), ("Enterobacter cloacae complex", True), ("Positive", False), ("Gram negative bacilli", False),
     ("Clinically insignificant", False), ("Not isolated", False),
 ])
-def test_only_a_latin_name_is_an_organism(text, named):
+def test_a_coded_value_is_an_organism_unless_it_words_a_result(text, named):
     got = fhir.culture(_obs("1", "Blood culture", valueCodeableConcept={"text": text}), Scrubber([]))
     assert got["organism" if named else "result"] == text
+
+
+@pytest.mark.parametrize("call, text", [("SDD", "Susceptible Dose Dependent"), ("S", "Susceptible (S)"), ("R", "Reported as resistant")])
+def test_a_tied_antibiotic_is_never_a_lab_result_whatever_its_words(call, text):
+    drug = _obs("a", "Fluconazole", interpretation=[{"coding": [{"code": call}]}], valueString=text)
+    doc, skipped, tested = _import(drug, _organism("1", "Candida albicans", "a"))
+    assert (doc["lab_results"], skipped, tested) == ([], 0, [("Candida albicans", "Fluconazole", call)])
 
 
 def test_a_loose_flag_does_not_make_a_lab_result_an_antibiotic():

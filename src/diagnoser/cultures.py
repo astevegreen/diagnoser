@@ -31,11 +31,6 @@ CULTURES, SUSCEPTIBILITIES = "cultures", "susceptibilities"
 _CALLS = {"s", "i", "r", "sdd", "ns", "susceptible", "sensitive", "intermediate", "resistant", "nonsusceptible"}
 
 
-def is_call(text: str) -> bool:
-    """Whether a text is a susceptibility result alone: S, I, R, SDD, NS, or the word."""
-    return _bare(re.sub(r"[\s-]", "", text)) in _CALLS
-
-
 def says_nothing(table: str, row: dict) -> bool:
     """A culture with neither an organism nor a result, or an antibiotic with neither a value nor a result."""
     return not any(row.get(k) for k in (("organism",) if table == CULTURES else ("value", "value_raw")) + ("result",))
@@ -147,7 +142,7 @@ def _placed(page: _Page, row: dict, key: tuple[str, str], lines: range | None, s
 
 
 def _results_on(page: _Page, name: str, longer: set[str]) -> int:
-    """How many results the page prints for an antibiotic: a row's S/I/R calls, or one for a row with a number alone. A row
+    """How many results the page prints for an antibiotic: a row's S/I/R calls, or its numbers when it has none. A row
     naming a longer one that holds this name ("Ampicillin sulbactam") is that one's."""
     count = 0
     for words in page.words:
@@ -155,7 +150,7 @@ def _results_on(page: _Page, name: str, longer: set[str]) -> int:
         if not spans or any(_spans(words, other) for other in longer):
             continue
         rest = [w for i, w in enumerate(words) if not any(a <= i < b for a, b in spans)]
-        count += sum(_bare(w) in _CALLS for w in rest) or int(any(signed_number(w.strip("()[],;")) is not None for w in rest))
+        count += sum(_bare(w) in _CALLS for w in rest) or sum(signed_number(w.strip("()[],;")) is not None for w in rest)
     return count
 
 
