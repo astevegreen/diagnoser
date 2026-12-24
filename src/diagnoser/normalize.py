@@ -183,25 +183,21 @@ def map_behind(conn: sqlite3.Connection, entries: dict[str, str]) -> bool:
 # which tests/test_normalize.py checks entry by entry.
 
 _PER_UL_THOUSANDS = {  # 10^3/uL = 10^9/L; cells/uL is a thousandth of it
-    **dict.fromkeys(("10^3/ul", "10*3/ul", "x10^3/ul", "x10*3/ul", "x10e3/ul", "10e3/ul", "x10(3)/ul", "k/ul", "k/mcl", "thou/ul", "thousand/ul"), 1.0),
-    **dict.fromkeys(("10^9/l", "10*9/l", "x10^9/l", "x10*9/l", "x10e9/l", "10e9/l", "giga/l"), 1.0),
-    **dict.fromkeys(("/ul", "cells/ul", "/mcl", "cells/mcl"), 0.001),
+    **dict.fromkeys(("10^3/ul", "k/ul", "thou/ul", "thousand/ul", "10^9/l", "giga/l"), 1.0),
+    **dict.fromkeys(("/ul", "cells/ul"), 0.001),
 }
-_PER_UL_MILLIONS = {  # 10^6/uL = 10^12/L
-    **dict.fromkeys(("10^6/ul", "10*6/ul", "x10^6/ul", "x10*6/ul", "x10e6/ul", "10e6/ul", "x10(6)/ul", "m/ul", "m/mcl", "mil/ul", "million/ul"), 1.0),
-    **dict.fromkeys(("10^12/l", "10*12/l", "x10^12/l", "x10*12/l", "x10e12/l", "10e12/l", "tera/l"), 1.0),
-}
+_PER_UL_MILLIONS = dict.fromkeys(("10^6/ul", "m/ul", "mil/ul", "million/ul", "10^12/l", "tera/l"), 1.0)  # 10^6/uL = 10^12/L
 _PERCENT = {"%": 1.0}
 _G_DL = {"g/dl": 1.0, "g/l": 0.1}
 _ENZYME = {"u/l": 1.0, "iu/l": 1.0, "ukat/l": 60.0}  # 1 ukat = 1 umol/s = 60 umol/min = 60 U
 _MMOL_L = {"mmol/l": 1.0, "meq/l": 1.0}  # monovalent ions: 1 mEq = 1 mmol
 _GLUCOSE = {"mg/dl": 1.0, "mmol/l": 18.016}  # glucose 180.16 g/mol (Young: x 0.05551)
 _CHOLESTEROL = {"mg/dl": 1.0, "mmol/l": 38.67}  # cholesterol 386.65 g/mol (Young: mg/dL x 0.02586 = mmol/L)
-_EGFR = dict.fromkeys(("ml/min/1.73m2", "ml/min/1.73m^2", "ml/min/1.73m²", "ml/min/{1.73_m2}", "ml/min/1.73sqm"), 1.0)
+_EGFR = dict.fromkeys(("ml/min/1.73", "ml/min/1.73m2", "ml/min/1.73m^2", "ml/min/1.73m²", "ml/min/{1.73_m2}", "ml/min/1.73sqm"), 1.0)
 _ESR = {"mm/h": 1.0, "mm/hr": 1.0}
 # Semen counts, in millions. `unit_key` folds case, so "M/mL" is `m/ml`: for a count of cells it can only be million (milli
 # means nothing there), and only the semen codes take it. Left out as unclear: "mil" (also a thousand), "MM" and a bare "M".
-_TEN6 = ("10^6", "10*6", "x10^6", "x10*6", "x10e6", "10e6", "x10(6)", "10(6)", "×10^6", "10⁶", "x10⁶", "×10⁶", "million", "millions", "mill", "mio")
+_TEN6 = ("10^6", "million", "millions", "mill", "mio")
 _PER_ML_MILLIONS = {  # 10^6/mL = 10^3/uL = 10^9/L
     **_PER_UL_THOUSANDS,
     **{f"{n}/ml": 1.0 for n in (*_TEN6, "m", "millionsperm")}, "millionperml": 1.0,
@@ -228,6 +224,9 @@ _PER_CREATININE = {  # creatinine 113.12 g/mol, so 1 mg/mmol is 8.840 mg/g
 _PER_DAY = ("/24h", "/24hr", "/24hrs", "/24hour", "/24hours", "/day", "/d")
 _IU_ML = {"iu/ml": 1.0, "kiu/l": 1.0}  # never a bare U/mL: there U is the assay's own unit, not the international one
 _PG_ML = {"pg/ml": 1.0, "ng/l": 1.0}
+_UG_ML = {"ug/ml": 1.0, "mg/l": 1.0}
+_ASSAY_U_ML = {"u/ml": 1.0}  # U is the assay's own unit; never IU/mL
+_ALLERGEN = {"ku/l": 1.0, "kua/l": 1.0, "kiu/l": 1.0}  # LOINC's unit is k[IU]/L, and labs print kU/L. For IgE only (`checks._FACTORS`)
 _STOOL_MASS = {**dict.fromkeys(("ug/g", "mg/kg", "ug/gstool", "ug/g{stool}"), 1.0)}
 
 
@@ -240,7 +239,7 @@ def _ddimer(kind: str) -> dict[str, float]:
 
 UNITS: dict[str, tuple[str, dict[str, float]]] = {
     # The fixtures' four.
-    "4548-4": ("%", {"%": 1.0}),  # hemoglobin A1c (NGSP); mmol/mol is affine, not a factor
+    "4548-4": ("%", {**_PERCENT, "%oftotalhgb": 1.0, "%oftotalhb": 1.0}),  # hemoglobin A1c (NGSP); mmol/mol is affine, not a factor
     "13457-7": ("mg/dL", _CHOLESTEROL),  # LDL cholesterol, calculated
     "3016-3": ("mIU/L", {"miu/l": 1.0, "uiu/ml": 1.0, "mu/l": 1.0}),  # TSH
     "1988-5": ("mg/L", {"mg/l": 1.0, "mg/dl": 10.0}),  # C reactive protein
@@ -417,12 +416,64 @@ UNITS: dict[str, tuple[str, dict[str, float]]] = {
     # Stool.
     "38445-3": ("ug/g", _STOOL_MASS),  # calprotectin
     "25907-7": ("ug/g", _STOOL_MASS),  # pancreatic elastase
+    # Blood count, proteins and ammonia. Checked 23 Dec 2026, as the groups below. Ammonia in ug/dL is left out: LOINC has a code
+    # of its own for it (22763-7), and labs count it as ammonia or as nitrogen, which differ.
+    "17849-1": ("%", _PERCENT),  # reticulocytes, % of red cells, automated count
+    "4679-7": ("%", _PERCENT),  # reticulocytes, %, no method named
+    "60474-4": ("10^3/uL", {**_PER_UL_THOUSANDS, **dict.fromkeys(_PER_UL_MILLIONS, 1000.0)}),  # reticulocytes, absolute, automated count
+    "14196-0": ("10^3/uL", {**_PER_UL_THOUSANDS, **dict.fromkeys(_PER_UL_MILLIONS, 1000.0)}),  # reticulocytes, absolute, no method named
+    "4542-7": ("mg/dL", _APO),  # haptoglobin
+    "2064-4": ("mg/dL", _APO),  # ceruloplasmin
+    "2465-3": ("mg/dL", _APO),  # IgG
+    "2458-8": ("mg/dL", _APO),  # IgA
+    "2472-9": ("mg/dL", _APO),  # IgM
+    "4485-9": ("mg/dL", _APO),  # complement C3
+    "4498-2": ("mg/dL", _APO),  # complement C4
+    "16362-6": ("umol/L", {"umol/l": 1.0}),  # ammonia, plasma
+    # Tumor markers. The cancer antigens are in the assay's own unit, as LOINC has them. CEA and AFP in IU/mL have codes of their own.
+    "2039-6": ("ng/mL", _NG_ML),  # CEA
+    "1834-1": ("ng/mL", _NG_ML),  # AFP
+    "53962-7": ("ng/mL", _NG_ML),  # AFP as a tumor marker
+    "10334-1": ("U/mL", _ASSAY_U_ML),  # CA 125
+    "24108-3": ("U/mL", _ASSAY_U_ML),  # CA 19-9
+    "6875-9": ("U/mL", _ASSAY_U_ML),  # CA 15-3
+    "17842-6": ("U/mL", _ASSAY_U_ML),  # CA 27.29
+    # Drug levels. The time after a dose makes another code, so trough, peak, random and unnamed share no chart.
+    "11253-2": ("ng/mL", _NG_ML),  # tacrolimus, whole blood
+    "77348-1": ("ng/mL", _NG_ML),  # tacrolimus, whole blood, trough
+    "3520-4": ("ng/mL", _NG_ML),  # cyclosporine, whole blood
+    "53828-0": ("ng/mL", _NG_ML),  # cyclosporine, whole blood, trough
+    "20578-1": ("ug/mL", _UG_ML),  # vancomycin
+    "4092-3": ("ug/mL", _UG_ML),  # vancomycin, trough
+    "4090-7": ("ug/mL", _UG_ML),  # vancomycin, peak
+    "4091-5": ("ug/mL", _UG_ML),  # vancomycin, random
+    "14334-7": ("mmol/L", _MMOL_L),  # lithium, monovalent
+    "10535-3": ("ng/mL", {**_NG_ML, "nmol/l": 0.78094}),  # digoxin, 780.94 g/mol (Young: x 1.281)
+    "4086-5": ("ug/mL", {**_UG_ML, "umol/l": 0.14421}),  # valproate, as valproic acid 144.21 g/mol (Young: x 6.934)
+    "3968-5": ("ug/mL", {**_UG_ML, "umol/l": 0.25227}),  # phenytoin, 252.27 g/mol (Young: x 3.964)
+    "3432-2": ("ug/mL", {**_UG_ML, "umol/l": 0.23627}),  # carbamazepine, 236.27 g/mol (Young: x 4.233)
+    # IgE to one allergen: a code each (`lab_names.ALLERGENS` has LOINC's names). A class from 0 to 6 is another result and doesn't convert.
+    **dict.fromkeys(("6206-7", "6106-9", "7258-7", "6276-0", "6248-9", "6242-2", "6246-3", "6082-2", "6273-7", "6136-6", "6019-4", "6718-1",
+                     "6833-8", "6098-8", "6096-2", "6095-4", "6265-3", "6085-5", "15283-5", "6020-2"), ("kU/L", _ALLERGEN)),
 }
 
 
+# Spellings that always mean the same unit, folded in `unit_key` for every test. One that means it only for some tests ("K/uL",
+# "M/mL", "kU/L") stays in those tests' own entries above.
+_MICRO = re.compile(r"mc(?=g|iu|mol|l(?![a-z]))")  # mcg, mcIU, mcmol, mcL
+_POWER = re.compile(r"^[x×]?10(?:(?:\^|\*{1,2}|e)(\d{1,2})|\((\d{1,2})\)|([⁰¹²³⁴⁵⁶⁷⁸⁹]{1,2}))(?!\d)")  # x10^3, 10*3, x10E3, x10(3), ×10³
+_SUPERSCRIPT = str.maketrans("⁰¹²³⁴⁵⁶⁷⁸⁹", "0123456789")
+_UNITS_PER = re.compile(r"^units?(?=/)")  # "unit/L" is "U/L". A U stays a U: whether it is international is the entry's to say
+_GRAM = re.compile(r"(?:^|(?<=/))gm(?=/|$|cr)")  # gm/dL, mg/gm creat
+
+
 def unit_key(unit: str | None) -> str:
-    """`µIU/mL`, `uIU/ml` and `μIU/mL` are one unit."""
-    return (unit or "").strip().casefold().replace("µ", "u").replace("μ", "u").replace("mcg", "ug").replace(" ", "")
+    """One spelling per unit: `µIU/mL`, `uIU/ml` and `mcIU/mL`; `x10(3)/mcL`, `10*3/uL` and `10^3/uL`; `units/L` and `U/L`.
+
+    A power whose superscript was lost ("103/uL") isn't folded, nor is a bare "units"."""
+    u = (unit or "").strip().casefold().replace("µ", "u").replace("μ", "u").replace(" ", "").replace("[iu]", "iu")
+    u = _GRAM.sub("g", _UNITS_PER.sub("u", _MICRO.sub("u", u)))
+    return _POWER.sub(lambda m: "10^" + (m[1] or m[2] or m[3].translate(_SUPERSCRIPT)), u)
 
 
 def factor(loinc: str | None, unit: str | None) -> tuple[str, float] | None:

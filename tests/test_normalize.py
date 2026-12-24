@@ -11,6 +11,7 @@ from diagnoser import fhir, normalize
 from diagnoser.errors import UserError
 from diagnoser.fixtures import OWNER
 from diagnoser.inventory import sha256_file
+from diagnoser.lab_names import ALLERGENS
 from diagnoser.rebuild import build
 
 def _import_fhir(fx):
@@ -328,6 +329,44 @@ KNOWN = [
     ("33800-4", 3, "iu/ml", 3),
     ("31017-7", 2, "u/ml", 2),
     ("19113-0", 42, "ku/l", 42),
+    # reticulocytes, proteins, ammonia
+    ("17849-1", 1.2, "%", 1.2),
+    ("4679-7", 1.2, "%", 1.2),
+    ("60474-4", 54000, "cells/ul", 54),
+    ("60474-4", 0.054, "10^6/ul", 54),
+    ("14196-0", 0.054, "10^12/l", 54),
+    ("4542-7", 1.2, "g/l", 120),
+    ("2064-4", 280, "mg/l", 28),
+    ("2465-3", 11, "g/l", 1100),
+    ("2458-8", 2.0, "g/l", 200),
+    ("2472-9", 1.1, "g/l", 110),
+    ("4485-9", 1.2, "g/l", 120),
+    ("4498-2", 0.25, "g/l", 25),
+    ("16362-6", 30, "umol/l", 30),
+    # tumor markers
+    ("2039-6", 1.5, "ug/l", 1.5),
+    ("1834-1", 3, "ug/l", 3),
+    ("53962-7", 3, "ng/ml", 3),
+    ("10334-1", 12, "u/ml", 12),
+    ("24108-3", 10, "u/ml", 10),
+    ("6875-9", 14, "u/ml", 14),
+    ("17842-6", 20, "u/ml", 20),
+    # drug levels
+    ("11253-2", 7.5, "ug/l", 7.5),
+    ("77348-1", 7.5, "ng/ml", 7.5),
+    ("3520-4", 150, "ug/l", 150),
+    ("53828-0", 150, "ug/l", 150),
+    ("20578-1", 14, "mg/l", 14),
+    ("4092-3", 14, "mg/l", 14),
+    ("4090-7", 30, "mg/l", 30),
+    ("4091-5", 18, "ug/ml", 18),
+    ("14334-7", 0.8, "meq/l", 0.8),
+    ("10535-3", 1.281, "nmol/l", 1.0),  # x 1.281
+    ("4086-5", 520.05, "umol/l", 75.0),  # x 6.934
+    ("3968-5", 59.46, "umol/l", 15.0),  # x 3.964
+    ("3432-2", 33.864, "umol/l", 8.0),  # x 4.233
+    # IgE to one allergen
+    *((code, 0.35, "ku/l", 0.35) for code in ALLERGENS),
 ]
 
 
@@ -360,27 +399,23 @@ _DIM = {
                                   "ng/dl": 1e-8, "ng/l": 1e-9, "pg/ml": 1e-9}.items()},
     **{u: ("mol/L", s) for u, s in {"mmol/l": 1e-3, "umol/l": 1e-6, "nmol/l": 1e-9, "pmol/l": 1e-12}.items()},
     "meq/l": ("eq/L", 1e-3),
-    **{u: ("cells/L", 1e9) for u in ("10^3/ul", "10*3/ul", "x10^3/ul", "x10*3/ul", "x10e3/ul", "10e3/ul", "x10(3)/ul", "k/ul", "k/mcl",
-                                     "thou/ul", "thousand/ul", "10^9/l", "10*9/l", "x10^9/l", "x10*9/l", "x10e9/l", "10e9/l", "giga/l")},
-    **{u: ("cells/L", 1e6) for u in ("/ul", "cells/ul", "/mcl", "cells/mcl")},
-    **{u: ("cells/L", 1e12) for u in ("10^6/ul", "10*6/ul", "x10^6/ul", "x10*6/ul", "x10e6/ul", "10e6/ul", "x10(6)/ul", "m/ul", "m/mcl",
-                                      "mil/ul", "million/ul", "10^12/l", "10*12/l", "x10^12/l", "x10*12/l", "x10e12/l", "10e12/l", "tera/l")},
+    **{u: ("cells/L", 1e9) for u in ("10^3/ul", "k/ul", "thou/ul", "thousand/ul", "10^9/l", "giga/l")},
+    **{u: ("cells/L", 1e6) for u in ("/ul", "cells/ul")},
+    **{u: ("cells/L", 1e12) for u in ("10^6/ul", "m/ul", "mil/ul", "million/ul", "10^12/l", "tera/l")},
     "%": ("fraction", 0.01), "l/l": ("fraction", 1),
     "fl": ("L", 1e-15), "um3": ("L", 1e-15),
     "pg": ("g", 1e-12), "fmol": ("mol", 1e-15),
     "u/l": ("kat/L", 1e-6 / 60), "iu/l": ("kat/L", 1e-6 / 60), "ukat/l": ("kat/L", 1e-6),  # 1 U = 1 umol/min
     "miu/l": ("IU/L", 1e-3), "mu/l": ("IU/L", 1e-3), "uiu/ml": ("IU/L", 1e-3),
-    **{u: ("mL/min/1.73m2", 1) for u in ("ml/min/1.73m2", "ml/min/1.73m^2", "ml/min/1.73m²", "ml/min/{1.73_m2}", "ml/min/1.73sqm")},
+    **{u: ("mL/min/1.73m2", 1) for u in ("ml/min/1.73", "ml/min/1.73m2", "ml/min/1.73m^2", "ml/min/1.73m²", "ml/min/{1.73_m2}", "ml/min/1.73sqm")},
     "mm/h": ("mm/h", 1), "mm/hr": ("mm/h", 1),
     "": ("ratio", 1), "ratio": ("ratio", 1), "{ratio}": ("ratio", 1),
     "ph": ("ratio", 1), "[ph]": ("ratio", 1), "phunits": ("ratio", 1),  # pH has no dimension
     "ml": ("L", 1e-3), "cc": ("L", 1e-3),
     **{u: ("s", 60) for u in ("min", "mins", "minute", "minutes")}, **{u: ("s", 3600) for u in ("h", "hr", "hour", "hours")},
-    **{u: ("cells/L", 1e9) for u in ("10^6/ml", "10*6/ml", "x10^6/ml", "x10*6/ml", "x10e6/ml", "10e6/ml", "x10(6)/ml", "10(6)/ml", "×10^6/ml", "10⁶/ml",
-                                     "x10⁶/ml", "×10⁶/ml", "million/ml", "millions/ml", "mill/ml", "mio/ml", "m/ml", "millionsperm/ml", "millionperml")},
+    **{u: ("cells/L", 1e9) for u in ("10^6/ml", "million/ml", "millions/ml", "mill/ml", "mio/ml", "m/ml", "millionsperm/ml", "millionperml")},
     **{u: ("cells/L", 1e3) for u in ("/ml", "cells/ml", "sperm/ml")},
-    **{u + per: ("cells", 1e6) for per in ("", "/ejaculate", "/ejac") for u in ("10^6", "10*6", "x10^6", "x10*6", "x10e6", "10e6", "x10(6)", "10(6)", "×10^6",
-                                                                                 "10⁶", "x10⁶", "×10⁶", "million", "millions", "mill", "mio")},
+    **{u + per: ("cells", 1e6) for per in ("", "/ejaculate", "/ejac") for u in ("10^6", "million", "millions", "mill", "mio")},
     **{u: ("cells", 1e6) for u in ("millionsperm", "m/ejaculate", "m/ejac", "millionperejaculate")},
     **{u: ("cells", 1) for u in ("/ejaculate", "sperm/ejaculate")},
     "ug/ml": ("g/L", 1e-3), "miu/ml": ("IU/L", 1), "mu/ml": ("IU/L", 1), "inr": ("ratio", 1), "{inr}": ("ratio", 1),
@@ -394,14 +429,14 @@ _DIM = {
        for unit in (f"{m}/{v}{kind}", f"{m}/{v}{{{kind}}}", f"{m}/{v}({kind})", f"{m}{kind}/{v}")},
 }
 _DIM |= {"iu/ml": ("IU/L", 1e3), "kiu/l": ("IU/L", 1e3), "u/ml": ("assay U/L", 1e3), "titer": ("dilution", 1), "{titer}": ("dilution", 1),
-         "%baseline": ("fraction", 0.01), "%ofbaseline": ("fraction", 0.01)}
+         "%baseline": ("fraction", 0.01), "%ofbaseline": ("fraction", 0.01), "%oftotalhgb": ("fraction", 0.01), "%oftotalhb": ("fraction", 0.01)}
 _IN_IU = {"15067-2", "10501-5", "5385-0"}  # FSH, LH and TRAb: their "U/L" and "IU/L" are international units, not an enzyme's activity
 
 
 def _dimension(loinc, unit):
     if loinc in _IN_IU and unit in ("u/l", "iu/l"):
         return "IU/L", 1
-    if (loinc, unit) == ("19113-0", "ku/l"):  # total IgE's U is the international unit
+    if (loinc == "19113-0" or loinc in ALLERGENS) and unit in ("ku/l", "kua/l"):  # an IgE's U is the international unit
         return "IU/L", 1e3
     if (loinc, unit) == ("29953-7", ""):  # a titer printed with no unit
         return "dilution", 1
@@ -437,6 +472,10 @@ _MOLAR = {
     "2731-8": 9424.7,  # PTH 1-84
     "2161-8": 113.12, "9318-7": 113.12, "14959-1": 113.12, "2890-2": 113.12,  # creatinine
     "1968-7": 584.66,
+    "10535-3": 780.94,  # digoxin C41H64O14
+    "4086-5": 144.21,  # valproic acid C8H16O2
+    "3968-5": 252.27,  # phenytoin C15H12N2O2
+    "3432-2": 236.27,  # carbamazepine C15H12N2O
 }
 _CHARGE = {"19123-9": 2}
 
@@ -468,6 +507,35 @@ def test_spellings_of_one_unit_are_one_unit(fx):
     _verified(fx, "3" * 16, [_lab("TSH", "2.0", "µIU/mL", collected_at="2025-06-01"), _lab("TSH", "2.2", "uIU/ml", collected_at="2025-07-01")])
     conn, _ = _cache(fx)
     assert _rows(conn, "SELECT value_std, unit_std FROM lab_results WHERE doc_id = ? ORDER BY id", "3" * 16) == [(2.0, "mIU/L"), (2.2, "mIU/L")]
+
+
+@pytest.mark.parametrize("printed, key", [
+    *((p, "10^3/ul") for p in ("x10(3)/mcL", "x10^3/mcL", "X10E3/uL", "10*3/uL", "10**3/uL", "10 ^3 / µL", "x 10³/uL", "×10^3/μL", "10^3/mcL")),
+    *((p, "10^6/ul") for p in ("x10(6)/mcL", "x10^6/mcL", "x10E6/uL")), ("x10^12/L", "10^12/l"), ("10⁹/L", "10^9/l"), ("K/mcL", "k/ul"), ("cells/mcL", "cells/ul"),
+    ("unit/L", "u/l"), ("Units/L", "u/l"), ("unit/mL", "u/ml"), ("mcg/dL", "ug/dl"), ("mcIU/mL", "uiu/ml"), ("mcmol/L", "umol/l"), ("m[IU]/L", "miu/l"),
+    ("gm/dL", "g/dl"), ("mg/gm creat", "mg/gcreat"),
+    # Not folded: a lost superscript, a bare word, and look-alikes that mean another unit.
+    ("103/uL", "103/ul"), ("10/uL", "10/ul"), ("100/uL", "100/ul"), ("units", "units"), ("K/uL", "k/ul"), ("mm/h", "mm/h"), ("mg/mmol creat", "mg/mmolcreat"),
+])
+def test_only_spellings_that_always_mean_one_unit_are_folded(printed, key):
+    assert normalize.unit_key(printed) == key and normalize.unit_key(key) == key
+
+
+def test_folding_keeps_an_assays_own_unit_and_the_codes_kept_apart():
+    for code in ("8099-4", "8098-6", "11572-5", "5130-0", "33800-4"):  # IU/mL antibodies
+        assert all(normalize.factor(code, u) is None for u in ("unit/mL", "units/mL", "U/mL"))
+    for code in ("10334-1", "24108-3", "6875-9", "17842-6", "31017-7"):  # the assay's own unit
+        assert normalize.factor(code, "unit/mL") == ("U/mL", 1.0) and normalize.factor(code, "IU/mL") is None and normalize.factor(code, "units") is None
+    assert normalize.factor("1742-6", "unit/L") == ("U/L", 1.0) and normalize.factor("15067-2", "units/L") == ("mIU/mL", 1.0)
+    assert normalize.factor("6690-2", "x10(6)/mcL") is None and normalize.factor("789-8", "x10(3)/mcL") is None
+    assert normalize.factor("2039-6", "IU/mL") is None and normalize.factor("1834-1", "IU/mL") is None and normalize.factor("16362-6", "ug/dL") is None
+
+
+def test_folded_spellings_convert_and_the_printed_unit_stays_as_printed(fx):
+    _verified(fx, "6" * 16, [_lab("WBC", "6.1", "x10(3)/mcL", loinc="6690-2"), _lab("RBC", "4.8", "x10(6)/mcL", loinc="789-8"), _lab("ALT", "22", "unit/L", loinc="1742-6")])
+    conn, _ = _cache(fx)
+    assert _rows(conn, "SELECT value_raw, unit_raw, value_std, unit_std FROM lab_results WHERE doc_id = ? ORDER BY id", "6" * 16) == [
+        ("6.1", "x10(3)/mcL", 6.1, "10^3/uL"), ("4.8", "x10(6)/mcL", 4.8, "10^6/uL"), ("22", "unit/L", 22.0, "U/L")]
 
 
 def test_a_unit_not_in_the_table_is_left_for_review(fx):
