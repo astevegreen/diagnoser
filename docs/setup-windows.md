@@ -6,7 +6,26 @@ From a clean Windows 11 machine to the demo, then to your own records. Steps 1 a
 
 **Platforms.** Windows 11 only. macOS is untested: the page opens in Microsoft Edge, and the disk-encryption check, the desktop shortcut and the guard rules are written for Windows. Nothing has been tried on Linux either.
 
-Type the commands in PowerShell, in the Diagnoser folder, exactly as shown. Every `diagnoser` command starts with `uv run`. `serve` keeps its window busy while the page is open: press **Stop Diagnoser** at the bottom of the page, or open a second PowerShell window in the folder, before the next command.
+## The easy way: the setup file
+
+One file sets Diagnoser up without typed commands. It does sections 1 and 4.1 to 4.2 below, and the first part of section 6.
+
+1. Open [Setup-Diagnoser.cmd](https://github.com/astevegreen/diagnoser/blob/main/Setup-Diagnoser.cmd) and press the download button above the text (**Download raw file**). If the browser says this kind of file can be harmful, choose to keep it.
+2. Double-click the file in your Downloads folder. Windows may warn that it doesn't know the publisher, because the file isn't signed. Go on only if you downloaded it from the page above.
+3. Answer its one question: where your medical papers are. If you have no such folder yet, it makes one called **Medical papers** in your Documents.
+4. Wait a few minutes while it downloads, with its window open. If Windows asks whether to allow a Microsoft component, choose **Yes**: reading PDFs needs it.
+5. Open Diagnoser with the new icon on the desktop. Read section 3 before you add your own records; the **Setup** page then leads through the rest.
+
+Good to know:
+
+- **Where things go:** Diagnoser itself is in `%LOCALAPPDATA%\Programs\Diagnoser` and needs about 1.5 GB. What it writes about you is in a folder called **Diagnoser data** in your user folder. Your papers stay where they are and are never changed.
+- **To update:** press **Stop Diagnoser** on the page, then double-click the setup file again. Your papers, records and settings stay. If the update fails, the version you had is put back.
+- **Typed commands:** a few rare jobs still need one, such as making a backup key (section 9). Open `Diagnoser commands.cmd` in the folder above and type the command there as this guide shows it.
+- **Another folder of papers:** in that window, type `uv run diagnoser init "C:\Users\<you>\Diagnoser data" --records "C:\Users\<you>\More papers"`, then `uv run diagnoser guard --apply`.
+- **To remove it:** delete the icons and the `Programs\Diagnoser` folder. Your papers and **Diagnoser data** stay until you delete them yourself.
+- **Set it up by hand instead** if you want the data in Google Drive (needed for logging from a phone), are restoring a backup, or work on the code.
+
+The rest of this guide is the way by hand. Type the commands in PowerShell, in the Diagnoser folder, exactly as shown. Every `diagnoser` command starts with `uv run`. `serve` keeps its window busy while the page is open: press **Stop Diagnoser** at the bottom of the page, or open a second PowerShell window in the folder, before the next command.
 
 ## 1. Install
 

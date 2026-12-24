@@ -102,3 +102,43 @@ def test_init_refuses_a_data_root_that_is_a_file(tmp_path, no_battery):
     with pytest.raises(UserError, match="isn't a folder"):
         init_root(ctx, root)
     assert root.read_text(encoding="utf-8") == "not a folder"
+
+
+def test_init_adds_the_papers_folder_once(tmp_path, no_battery, run):
+    ctx = _ctx(tmp_path)
+    root, papers = tmp_path / "home" / "Diagnoser data", tmp_path / "home" / "Papers"
+    papers.mkdir(parents=True)
+    for _ in range(2):  # the setup file may be run again
+        code, out, err = run(ctx, "init", str(root), "--records", str(papers))
+        assert code == 0, err
+        assert str(tmp_path) not in out and "Papers" not in out
+        assert ctx.load().raw_roots == {"r1": papers}
+
+
+def test_init_gives_a_second_papers_folder_the_next_free_token(tmp_path, no_battery):
+    ctx = _ctx(tmp_path)
+    one, two = tmp_path / "one", tmp_path / "two"
+    one.mkdir()
+    two.mkdir()
+    init_root(ctx, tmp_path / "data", records=one)
+    init_root(ctx, tmp_path / "data", records=two)
+    assert ctx.load().raw_roots == {"r1": one, "r2": two}
+
+
+@pytest.mark.parametrize("where", ["missing", "relative", "holds the data", "in the data", "holds the app", "app data", "in another"])
+def test_init_refuses_a_bad_papers_folder_and_writes_nothing(tmp_path, no_battery, where):
+    ctx = _ctx(tmp_path)
+    root = tmp_path / "home" / "data"
+    records = {
+        "missing": tmp_path / "none", "relative": Path("papers"), "holds the data": tmp_path / "home", "in the data": root / "papers",
+        "holds the app": tmp_path, "app data": tmp_path / "appdata" / "x", "in another": tmp_path / "papers" / "sub",
+    }[where]
+    if where == "in another":
+        (tmp_path / "papers").mkdir()
+        init_root(ctx, root, records=tmp_path / "papers")
+    if where not in ("missing", "relative"):
+        records.mkdir(parents=True, exist_ok=True)
+    before = ctx.machine_toml.read_bytes() if ctx.machine_toml.exists() else None
+    with pytest.raises(UserError, match="the papers folder"):
+        init_root(ctx, root, records=records)
+    assert (ctx.machine_toml.read_bytes() if ctx.machine_toml.exists() else None) == before
