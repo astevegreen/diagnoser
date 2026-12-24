@@ -52,6 +52,7 @@ _NO_CLASS = "This code names no antibody class. "
 _OWN_UNIT = "LOINC gives no international unit for this test: each assay sets its own, so results of two assays don't compare. Give this code to names of one assay only."
 _ONE_METHOD = "Assays for this antibody differ, so give this code to names of one assay only."
 _HS = "High-sensitivity results have their own code ({}). A result in ng/L gets no suggestion unless its name says high-sensitivity."
+_ONE_MAKER = " Troponin I assays differ between makers, so give this code to names of one assay only."
 _NOT_HS = "For high-sensitivity assays only. Other results have their own code ({}) and never share a chart with these."
 _DDIMER = "LOINC keeps FEU and DDU results apart. A result whose unit doesn't say which one doesn't chart."
 
@@ -95,10 +96,10 @@ CODES: dict[str, Lab] = {
                    ("homocysteine", "homocysteine total", "total homocysteine", "homocysteine cardiovascular", "homocyst e ine")),
     # Heart muscle and strain. Results in pmol/L have codes of their own in LOINC and are left without a suggestion.
     "10839-9": Lab("Troponin I.cardiac [Mass/volume] in Serum or Plasma", _SER_PLAS,
-                   ("troponin i", "cardiac troponin i", "troponin i cardiac", "ctni"), note=_HS.format("89579-7")),
+                   ("troponin i", "cardiac troponin i", "troponin i cardiac", "ctni"), note=_HS.format("89579-7") + _ONE_MAKER),
     "89579-7": Lab("Troponin I.cardiac [Mass/volume] in Serum or Plasma by High sensitivity method", _SER_PLAS,
                    ("troponin i high sensitivity", "high sensitivity troponin i", "troponin i high sensitive", "troponin i hs", "hs troponin i", "hs troponin i cardiac",
-                    "high sensitivity cardiac troponin i", "cardiac troponin i high sensitivity", "hstni", "hs tni", "hs ctni"), note=_NOT_HS.format("10839-9")),
+                    "high sensitivity cardiac troponin i", "cardiac troponin i high sensitivity", "hstni", "hs tni", "hs ctni"), note=_NOT_HS.format("10839-9") + _ONE_MAKER),
     "6598-7": Lab("Troponin T.cardiac [Mass/volume] in Serum or Plasma", _SER_PLAS,
                   ("troponin t", "cardiac troponin t", "troponin t cardiac", "ctnt"), note=_HS.format("67151-1")),
     "67151-1": Lab("Troponin T.cardiac [Mass/volume] in Serum or Plasma by High sensitivity method", _SER_PLAS,

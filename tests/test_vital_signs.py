@@ -733,3 +733,9 @@ def test_a_typed_glucose_changes_no_lab_result_range_or_fasting_mark(agents, run
     b = _bundle(fx)
     row, = b["home_readings"]["listed"]
     assert (row["name"], row["value_raw"], row["typed_by"]) == ("Blood glucose, fasting", "96", "owner") and "never a lab result" in b["home_readings"]["note"]
+
+
+def test_search_finds_a_typed_glucose_by_its_context(fx):
+    c = _client(fx)
+    _post(c, GLUCOSE | {"context": "Bedtime"})
+    assert "96 mg/dL" in _text(c.post("/search", data={"q": "bedtime", "profile": "pa"}, headers=POST).text)

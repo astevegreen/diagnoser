@@ -141,7 +141,8 @@ def test_assays_that_do_not_compare_never_convert_into_each_other():
     for code in ("53027-9", "33935-8", "31017-7"):
         assert normalize.factor(code, "IU/mL") is None and normalize.factor(code, "units") is None
     assert normalize.factor("30166-3", "IU/L") is None and normalize.factor("5385-0", "%") is None and normalize.factor("19113-0", "ng/mL") is None
-    assert not checks.same_unit("U/mL", "IU/mL")
+    assert not checks.same_unit("U/mL", "IU/mL") and not checks.same_unit("kU/L", "IU/mL")  # total IgE's kU/L bridges nothing
+    assert normalize.factor("19113-0", "kU/L") == normalize.factor("19113-0", "IU/mL")
 
 
 def test_the_two_kinds_of_d_dimer_and_lipoprotein_a_never_convert_into_each_other():

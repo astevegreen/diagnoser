@@ -395,11 +395,11 @@ _DIM = {
 }
 _DIM |= {"iu/ml": ("IU/L", 1e3), "kiu/l": ("IU/L", 1e3), "u/ml": ("assay U/L", 1e3), "titer": ("dilution", 1), "{titer}": ("dilution", 1),
          "%baseline": ("fraction", 0.01), "%ofbaseline": ("fraction", 0.01)}
-_GONADOTROPINS = {"15067-2", "10501-5"}  # their "U/L" and "IU/L" are international units, not an enzyme's activity
+_IN_IU = {"15067-2", "10501-5", "5385-0"}  # FSH, LH and TRAb: their "U/L" and "IU/L" are international units, not an enzyme's activity
 
 
 def _dimension(loinc, unit):
-    if loinc in _GONADOTROPINS and unit in ("u/l", "iu/l"):
+    if loinc in _IN_IU and unit in ("u/l", "iu/l"):
         return "IU/L", 1
     if (loinc, unit) == ("19113-0", "ku/l"):  # total IgE's U is the international unit
         return "IU/L", 1e3
