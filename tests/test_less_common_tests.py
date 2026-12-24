@@ -116,6 +116,12 @@ TESTED = [_read("Histamine control", "6", "mm"), _read("Saline control", "0", "m
     (("Cat hair", "2+"), "Cat hair", True), (("No history of allergy to cat hair", *PANEL), "Cat hair", True), (("Tested for allergy to cat hair", *PANEL), "Cat hair", True),
     (("Allergies: none known", *PANEL), "Cat hair", True), (("Allergic rhinitis with sensitization to cat hair", *PANEL), "Cat hair", True),
     (("Allergy: positive skin tests to cat hair", *PANEL), "Cat hair", True), (("Allergy to dust mite; cat hair tested positive", *PANEL), "Cat hair", True),
+    (("Allergies", "NKDA", *PANEL), "Cat hair", True), (("Allergies", "None known", "Medications", "Cetirizine 10 mg", *PANEL), "Cat hair", True),
+    (("Allergy results: cat hair 2+", *PANEL), "Cat hair", True), (("Allergy to dog, cat hair positive", *PANEL), "Cat hair", True),
+    (("Seasonal allergies, skin test positive to cat hair", *PANEL), "Cat hair", True), (("Family history: mother allergic to cat hair", *PANEL), "Cat hair", True),
+    (("Allergies: Penicillin, no reaction recorded", *PANEL), "Penicillin", False), (("Allergic reaction to penicillin in 2010", *PANEL), "Penicillin", False),
+    (("Penicillin-allergic", *PANEL), "Penicillin", False), (("Drug allergies: Sulfa, latex,", "Penicillin, aspirin", *PANEL), "Penicillin", False),
+    (("Allergic to dog, cat hair and dust", *PANEL), "Cat hair", False),
     ((*PANEL, "Assessment: cat hair allergy"), "Cat hair", False), (("Known drug allergies", "Penicillin", *PANEL), "Penicillin", False),
     (("Patient is allergic to", "cat hair and dogs", *PANEL), "Cat hair", False), (("Drug allergies", "Penicillin", "Skin prick test", *PANEL), "Cat hair", True),
 ])
@@ -279,7 +285,8 @@ def _allergies(fx):
     ({}, False), ({"notes": [{"text": "Stress leakage, 6 months postpartum."}]}, True), ({"notes": [{"text": "Symptoms began after vaginal delivery."}]}, True),
     ({"notes": [{"text": "Leaks since her last birth."}]}, True), ({"conditions": [{"label": "Postnatal pelvic floor weakness"}]}, True),
     *(({"notes": [{"text": t}]}, True) for t in ("6 weeks after cesarean section", "after C-section in May", "Had a caesarean in May.", "8 weeks after giving birth",
-                                                 "third-degree tear at delivery in May 2023", "delivered a baby 3 months ago", "Currently breastfeeding.", "since the birth of her son")),
+                                                 "third-degree tear at delivery in May 2023", "delivered a baby 3 months ago", "Currently breastfeeding.", "8 weeks post delivery", "after having a baby in May", "since having her baby",
+                                                 "since her son was born", "2 vaginal births", "Emergency c/section in May", "s/p SVD x2 in May 2023", "OASIS repair in May", "since the birth of her son")),
     ({"notes": [{"text": "Seen at 20 weeks gestation."}]}, True), ({"notes": [{"text": "Eczema since birth. Drug delivery device tested."}]}, False),
 ])
 @pytest.mark.parametrize("kind", LESS_COMMON)
@@ -309,7 +316,7 @@ def test_a_premature_babys_age_on_an_eeg_withholds_it():
     (GUT, "Hydrogen", "Lactulose breath test", None, ("breath_test", True)), (GUT, "Percent retained", "Colonic transit study", None, ("transit_study", True)), (GUT, "Pressure", None, None, None),
     *((GUT, "Pressure", f"{organ} manometry", None, None) for organ in ("Antroduodenal", "Colonic", "Small bowel", "Sphincter of Oddi", "High-resolution colonic", "Antroduodenal high-resolution")),
     (GUT, "Anal resting pressure", "High-resolution manometry", None, None), (GUT, "Resting pressure", "Esophageal manometry", None, ("esophageal_manometry", True)),
-    (GUT, "Basal pressure", "Esophageal high-resolution manometry", None, ("esophageal_manometry", True)), (GUT, "Distensibility", "Impedance planimetry", None, None),
+    (GUT, "Basal pressure", "Esophageal high-resolution manometry", None, ("esophageal_manometry", True)), (GUT, "Gastric pressure", "High-resolution manometry", None, ("esophageal_manometry", True)), (GUT, "Distensibility", "Impedance planimetry", None, None),
     (BALANCE, "Unilateral weakness", None, None, ("vng", True)), (BALANCE, "Gain", "vHIT", None, ("vhit", True)), (BALANCE, "P1 latency", "cVEMP", None, ("vemp", True)),
     (BALANCE, "Gain", "Rotary chair", None, ("rotary_chair", True)), (BALANCE, "Composite score", "Posturography", None, ("posturography", True)), (BALANCE, "Gain", None, None, None),
 ])

@@ -693,7 +693,7 @@ def check_homes(measured: list[dict], labs: list[dict]) -> list[tuple[str, int, 
 
 
 # Words that state an allergy, never the name of a test, a clinic or an illness ("allergy skin test", "allergic rhinitis").
-_SAYS_ALLERGIC = re.compile(r"\ballergic\s+to\b|\ballerg(?:y|ies)\b(?!\s+(?:skin|blood|patch|prick|scratch|intradermal|test\w*|panels?|clinic|cent(?:er|re)|extracts?|serum|"
+_SAYS_ALLERGIC = re.compile(r"\ballergic\s+(?:reactions?\s+)?to\b|\ballerg(?:y|ies)\b(?!\s+(?:results?|reports?|skin|blood|patch|prick|scratch|intradermal|test\w*|panels?|clinic|cent(?:er|re)|extracts?|serum|"
                             r"immunotherapy|evaluation|work|and\s+(?:asthma|immunology)))|\banaphyla\w*", re.IGNORECASE)
 # ... unless the clause denies it or only asks: "no history of allergy to", "tested for allergy to".
 _NOT_ALLERGIC = re.compile(r"\b(?:no|not|none|never|nor|den(?:y|ies|ied)|without|negative|unlikely|possible|suspect\w*|whether|rule[ds]?\s+out|nkd?a|"
@@ -702,6 +702,7 @@ _ALLERGY_WORDS = r"(?:(?:known|drug|food|medication|medicine|environmental|curre
 _ALLERGY_LINE = re.compile(rf"\W*{_ALLERGY_WORDS}allergies\b[^:]{{0,40}}:", re.IGNORECASE)
 _ALLERGY_HEADING = re.compile(rf"\W*{_ALLERGY_WORDS}(?:allergies|allergy\s+(?:list|history))(?:\s*(?:and|or|/|&)\s*(?:[\w-]+\s*){{1,3}})?\W*", re.IGNORECASE)
 _LIST_ENDS = re.compile(r":\s*$|\b(?:tests?|testing|tested|prick|intradermal|patch|wheal|flare|impression|assessment|results?|controls?)\b", re.IGNORECASE)
+_A_RESULT = re.compile(r"\b(?:positive|negative|skin|prick|patch|intradermal|wheal|flare|\d+\s*mm)\b", re.IGNORECASE)
 _SKIN_TESTED = re.compile(r"\b(?:skin|prick|patch|intradermal|wheal|sensiti[sz]\w+)\b", re.IGNORECASE)
 
 
@@ -712,27 +713,43 @@ def _tested_on_skin(substance: str, measured: list[dict]) -> bool:
     return bool(want) and any(n and (n <= want or want <= n) for n in names)
 
 
+def _denied(text: str) -> bool:
+    """Whether an allergies line, or a line under that heading, opens with a no: "NKDA", "none known"."""
+    return _NOT_ALLERGIC.match(text.lstrip(" :-")) is not None
+
+
 def _states_allergy(substance: str, lines: list[list[str]]) -> bool:
     """Whether a line says the person is allergic to the substance, or lists it under an allergies heading. An impression such as
     "positive skin tests to cat hair" says neither."""
     listing = False  # below an allergies heading, until the next heading or the test itself
     for n, line in enumerate(lines):
-        text = " ".join(line)
+        text = re.sub(r"(?<=\w)-allergic\b", " allergy", " ".join(line), flags=re.IGNORECASE)  # "penicillin-allergic"
+        line = text.split()
         if _ALLERGY_HEADING.fullmatch(text):
             listing = True
             continue
-        listing = listing and bool(text.strip()) and not _LIST_ENDS.search(text)
+        opened = _ALLERGY_LINE.match(text)  # "Allergies: Penicillin, latex,"
+        if opened:
+            here = not _denied(text[opened.end():])
+            listing = here and text.rstrip().endswith(",")
+        else:
+            here = listing = listing and bool(text.strip()) and not _LIST_ENDS.search(text) and not _denied(text)
         if not _spans(line, substance):
             continue
-        if listing or (_ALLERGY_LINE.match(text) and not _NOT_ALLERGIC.search(text)):
+        if here:
             return True
         if n and re.search(r"\ballerg(?:ic|y|ies)\s+to\s*$", before := " ".join(lines[n - 1]), re.IGNORECASE):  # the sentence runs over two lines
             text = f"{before} {text}"
         for clause in re.split(r"\.(?!\d)|;", text):
             said = _SAYS_ALLERGIC.search(clause)
-            if said and _spans(clause.split(), substance) and not _NOT_ALLERGIC.search(clause):
-                if not (clause[said.end():].lstrip().startswith(":") and _SKIN_TESTED.search(clause)):  # "Allergy: positive skin tests to cat hair"
-                    return True
+            if not said or not _spans(clause.split(), substance) or _NOT_ALLERGIC.search(clause) or family.names_relative(clause):
+                continue
+            if clause[said.end():].lstrip().startswith(":") and _SKIN_TESTED.search(clause):  # "Allergy: positive skin tests to cat hair"
+                continue
+            # "Seasonal allergies, skin test positive to cat hair": the part naming it speaks of the test alone
+            own = [part for part in clause.split(",") if _spans(part.split(), substance)]
+            if not own or any(_SAYS_ALLERGIC.search(part) or not _A_RESULT.search(part) for part in own):
+                return True
     return False
 
 

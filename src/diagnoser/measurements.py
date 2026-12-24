@@ -121,8 +121,9 @@ _ABDOMINAL = re.compile(r"\babdominal\s+circumference\b", re.IGNORECASE)  # a wa
 # A bladder or an anorectal test is often done after a birth and says so: with the test's date, that dates the birth.
 _WHOSE = r"(?:(?:the|a|an|her|your|my|last|first|second|third|recent|previous|vaginal|normal|emergency|instrumental)\s+)"
 _AFTER_BIRTH = re.compile(
-    rf"\b(?:post[\s-]?(?:natal(?:ly)?|partum)|puerper\w*|obstetric\w*|child[\s-]?birth|c[\s-]?sections?|c(?:a?e)sar(?:e|i)ans?|lscs|"
-    rf"(?:vaginal|forceps|vacuum|ventouse|instrumental|operative|assisted)[\s-]+(?:birth|deliver(?:y|ies))|(?:giv(?:e|es|en|ing)|gave)\s+birth|birth\s+of|"
+    rf"\b(?:post[\s-]?(?:natal(?:ly)?|partum|delivery)|puerper\w*|obstetric\w*|child[\s-]?birth|c[\s/-]?sections?|c(?:a?e)sar(?:e|i)ans?|lscs|"
+    rf"(?:vaginal|forceps|vacuum|ventouse|instrumental|operative|assisted)[\s-]+(?:births?|deliver(?:y|ies))|svds?|oasis\s+(?:repairs?|injur\w+)|"
+    rf"ha(?:d|ving)\s+{_WHOSE}+(?:baby|child|son|daughter|twins)|(?:baby|child|son|daughter|twins?)\s+(?:was|were)\s+born|(?:giv(?:e|es|en|ing)|gave)\s+birth|birth\s+of|"
     rf"(?:after|following|at|during|with|from|before)\s+{_WHOSE}*deliver(?:y|ies)|(?:after|following)\s+{_WHOSE}*(?:birth|labou?r|baby|child)|"
     rf"since\s+(?:{_WHOSE}+(?:birth|labou?r|baby|child)|{_WHOSE}*delivery)|"
     rf"deliver(?:ed|ing|y\s+of)\s+{_WHOSE}*(?:healthy\s+)?(?:baby|child|infant|son|daughter|boy|girl|twins?)|"

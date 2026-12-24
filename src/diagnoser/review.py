@@ -219,7 +219,7 @@ CHECK_LABELS = {
     "may_be_absent": "the page has a \"no\" beside this illness; check whether the relative has it",
     "may_be_present": "nothing on the page beside this illness says no; check whether the relative has it",
     "may_be_relatives": "the page names this beside a relative; if it isn't the person's own illness, tick Drop and add it to the family history",
-    "allergy_only_tested": "a skin test tested this and no line calls it an allergy; a positive skin test isn't an allergy, so tick Drop unless the document says it is",
+    "allergy_only_tested": "a skin test tested this, and no line was found that calls it an allergy; a positive skin test isn't an allergy, so look in the document and tick Drop only if it doesn't say the person is allergic",
     "belongs_in_labs": "this reads as an allergy blood test or a urea breath test, which are lab results; tick Drop if the lab results have it",
     "belongs_in_measurements": "this reads as a skin test or a hydrogen or methane breath test; tick Drop and add it to the measurements if it isn't there",
     "value_not_on_lines": "the value isn't on those lines",
