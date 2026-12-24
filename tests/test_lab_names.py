@@ -34,6 +34,14 @@ REPORTED = [
     ("TSI", None, "% baseline", (90.0, 101.0), "30166-3", "%", 1),
     ("Rheumatoid Factor (RF)", "Serum", "IU/mL", (10.0, 11.0), "11572-5", "IU/mL", 1),
     ("Immunoglobulin E, Total", None, "kU/L", (40.0, 44.0), "19113-0", "IU/mL", 1),
+    ("WBC", "Blood", "x10(3)/mcL", (6.1, 6.4), "6690-2", "10^3/uL", 1),
+    ("Lymphocytes %", "Blood", "%", (30.0, 31.0), "736-9", "%", 1),
+    ("Glucose", "Serum", "mg/dL", (92.0, 95.0), "2345-7", "mg/dL", 1),
+    ("ALT", None, "unit/L", (22.0, 24.0), "1742-6", "U/L", 1),
+    ("LDL Direct", None, "mg/dL", (105.0, 98.0), "18262-6", "mg/dL", 1),
+    ("CA 125", None, "unit/mL", (12.0, 13.0), "10334-1", "U/mL", 1),
+    ("Vancomycin Trough", "Serum", "mcg/mL", (14.0, 15.0), "4092-3", "ug/mL", 1),
+    ("Peanut IgE", None, "kU/L", (0.4, 0.3), "6206-7", "kU/L", 1),
 ]
 
 
@@ -51,7 +59,8 @@ def test_names_are_suggested_saved_converted_and_charted(fx):
     forms = dict(re.findall(r'name="key" value="([^"]+)">.*?name="loinc" value="([^"]*)"', client.get("/mappings").text, re.DOTALL))
     want = {normalize.map_key(name, sp): code for name, sp, _u, _v, code, *_ in REPORTED}
     assert forms.items() >= want.items()
-    assert forms["protein"] == forms["protein|serum or plasma"] == ""  # never one code for blood and urine
+    assert forms["protein"] == forms["glucose"] == forms["wbc"] == ""  # never one code for blood and urine
+    assert forms["protein|serum or plasma"] == "2885-2"
     assert (fx.data_root / "mappings" / "loinc_map.json").read_bytes() == before and mappings.proposals(fx.data_root) == {}
     for key, code in want.items():
         r = client.post("/mappings", data={"key": key, "loinc": code, "action": "confirm"}, headers={"Origin": ORIGIN})
@@ -76,7 +85,7 @@ def test_names_are_suggested_saved_converted_and_charted(fx):
     ("Free PSA", [None], ["%"], "12841-3"), ("% Free PSA", [None], ["%"], "12841-3"), ("Free PSA", [None], ["ng/mL"], "10886-0"),
     ("Cortisol", [None], ["ug/dL"], None), ("Cortisol", ["Serum"], ["ug/dL"], "2143-6"), ("Cortisol", ["Saliva"], ["ug/dL"], None),
     ("Testosterone", ["Saliva"], ["ng/dL"], None), ("Testosterone", ["Serum", "Saliva"], ["ng/dL"], None),
-    ("Creatinine", [None], ["mg/dL"], None), ("Creatinine", ["Serum"], ["mg/dL"], None), ("Creatinine", ["Urine"], ["mg/dL"], "2161-8"),
+    ("Creatinine", [None], ["mg/dL"], None), ("Creatinine", ["Serum"], ["mg/dL"], "2160-0"), ("Creatinine", ["Urine"], ["mg/dL"], "2161-8"),
     ("Urine Creatinine", [None], ["mg/dL"], "2161-8"), ("pH", ["Urine"], [None], "2756-5"), ("pH", [None], [None], None),
     ("Calprotectin", [None], ["ug/mL"], None),  # a blood calprotectin
     ("INR", ["Whole blood"], [None], None), ("Prolactin", ["Serum"], ["mIU/L"], None), ("AMH", ["Serum"], ["pmol/L"], None),
@@ -92,12 +101,84 @@ def test_names_are_suggested_saved_converted_and_charted(fx):
     ("Anti-CCP", ["Serum"], ["U/mL"], "53027-9"), ("CCP Antibody (IgG)", ["Serum"], ["U/mL"], "33935-8"), ("CCP Antibodies IgG/IgA", ["Serum"], ["units"], None),
     ("Anti-dsDNA", ["Serum"], ["IU/mL"], "5130-0"), ("dsDNA Ab IgG", ["Serum"], ["IU/mL"], "33800-4"), ("Anti-dsDNA", ["Serum"], [], None),
     ("t-Transglutaminase (tTG) IgA", ["Serum"], ["U/mL"], "31017-7"), ("t-Transglutaminase (tTG) IgG", ["Serum"], ["U/mL"], None),
-    ("IgE", ["Serum"], ["IU/mL"], "19113-0"), ("IgE", ["Serum"], ["ng/mL"], None), ("Peanut IgE", ["Serum"], ["kU/L"], None),
-    ("FSH", ["Serum"], [], None), ("Glucose", ["Serum"], ["mg/dL"], None),
+    ("IgE", ["Serum"], ["IU/mL"], "19113-0"), ("IgE", ["Serum"], ["ng/mL"], None), ("Peanut IgE", ["Serum"], ["kU/L"], "6206-7"),
+    ("FSH", ["Serum"], [], None), ("Glucose", ["Serum"], ["mg/dL"], "2345-7"),
 ])
 def test_a_code_is_suggested_only_where_name_specimen_and_unit_agree(name, specimens, units, code):
     got = lab_names.suggest(name, specimens, units, any_specimen=False)
     assert (got and got["loinc"]) == code
+
+
+# Names that blood, urine and other fluids share, each with a unit its blood code converts, and that code.
+SHARED = [("Glucose", "mg/dL", "2345-7"), ("Creatinine", "mg/dL", "2160-0"), ("Urea Nitrogen", "mg/dL", "3094-0"), ("Sodium", "mmol/L", "2951-2"),
+          ("Potassium", "mmol/L", "2823-3"), ("Chloride", "mmol/L", "2075-0"), ("Calcium", "mg/dL", "17861-6"), ("Protein, Total", "g/dL", "2885-2"),
+          ("Albumin", "g/dL", "1751-7"), ("Bilirubin", "mg/dL", "1975-2"), ("Magnesium", "mg/dL", "19123-9"), ("Phosphorus", "mg/dL", "2777-1"),
+          ("Uric Acid", "mg/dL", "3084-1"), ("IgG", "mg/dL", "2465-3"), ("Vancomycin", "ug/mL", "20578-1")]
+COUNTED = [("WBC", "K/uL", "6690-2"), ("White Blood Cell Count", "cells/uL", "6690-2"), ("RBC", "M/uL", "789-8"), ("Neutrophils %", "%", "770-8"),
+           ("Lymphocytes", "%", "736-9"), ("Lymphocytes", "K/uL", "731-0")]
+
+
+@pytest.mark.parametrize("name, unit, code, specimen", [*((*r, "Serum") for r in SHARED), *((*r, "Blood") for r in COUNTED)])
+def test_a_name_other_fluids_share_gets_its_blood_code_only_from_a_recorded_blood_specimen(name, unit, code, specimen):
+    def got(*specimens, any_specimen=False):
+        hint = lab_names.suggest(name, specimens, [unit], any_specimen=any_specimen)
+        return hint and hint["loinc"]
+
+    assert got(specimen) == code
+    assert got(None) is None and got(specimen, None) is None  # the unit can't say it is blood
+    assert got(specimen, any_specimen=True) is None  # it would cover a later urine row too
+    for other in ("Urine", "24 hr urine", "CSF", "Pleural fluid", "Synovial fluid", "Stool"):
+        assert got(other) != code and got(specimen, other) != code, other
+
+
+def test_no_blood_code_reaches_another_fluid_whatever_the_name():
+    blood = {"serum or plasma", "blood"}
+    for code, lab in lab_names.CODES.items():
+        if lab.specimens <= blood:
+            for name in (*lab.alone, *lab.with_specimen):
+                for other in ("urine", "24 hour urine", "cerebrospinal fluid", "pleural fluid", "saliva"):
+                    assert code not in lab_names._named(name, other), (name, other)
+
+
+@pytest.mark.parametrize("name, specimens, units, code", [
+    # Enough by themselves: only blood has them, or the name says blood.
+    ("Hemoglobin", [None], ["g/dL"], "718-7"), ("Hemoglobin", [None], ["mg/dL"], None), ("Platelet Count", [None], ["Thousand/uL"], "777-3"), ("BUN", [None], ["mg/dL"], "3094-0"),
+    ("Glucose, Serum", [None], ["mg/dL"], "2345-7"), ("Glucose, Fasting", [None], ["mg/dL"], "1558-6"), ("ABSOLUTE NEUTROPHILS", [None], ["cells/uL"], "751-8"),
+    ("Neutrophils (Absolute)", [None], ["x10E3/uL"], "751-8"), ("Neutrophils Absolute", ["Blood"], ["%"], None), ("Eos (Absolute)", [None], ["x10E3/uL"], "711-2"),
+    # One name, two codes: the unit decides, and mixed units decide nothing.
+    ("Neutrophils", ["Blood"], ["%", "K/uL"], None), ("Reticulocyte Count", [None], ["%"], "17849-1"), ("Reticulocyte Count", [None], ["cells/uL"], "60474-4"),
+    ("Reticulocyte Count", [None], ["%", "cells/uL"], None), ("T4", [None], ["ug/dL"], "3026-2"), ("T4", [None], ["ng/dL"], None), ("T4, Free (Direct)", [None], ["ng/dL"], "3024-7"),
+    ("Glucose", ["Serum"], ["mg/dL", "mg/L"], None), ("RDW", ["Blood"], ["fL"], None), ("RDW-SD", ["Blood"], ["fL"], None),
+    # Whole blood on a bedside device.
+    ("Glucose", ["Whole blood"], ["mg/dL"], None), ("Sodium", ["Blood"], ["mmol/L"], None), ("Lithium", ["Blood"], ["mmol/L"], None),
+    # Several codes for one kind of test.
+    ("LDL Cholesterol Calculated", [None], ["mg/dL"], "13457-7"), ("LDL", [None], ["mg/dL"], "13457-7"), ("LDL Direct", [None], ["mg/dL"], "18262-6"),
+    ("eGFR", ["Serum"], ["mL/min/1.73 m2"], None), ("eGFR (CKD-EPI)", ["Serum"], ["mL/min/1.73 m2"], None), ("eGFR CKD-EPI 2021", ["Serum"], ["mL/min/1.73"], "98979-8"),
+    ("eGFR (MDRD)", ["Serum"], ["mL/min/1.73 m2"], "33914-3"), ("eGFR Non-African American", ["Serum"], ["mL/min/1.73 m2"], None),
+    ("Vitamin D, 25-Hydroxy", [None], ["ng/mL"], "62292-8"), ("Vitamin D, 25-OH, D3", [None], ["ng/mL"], "1989-3"), ("Vitamin D, 25-OH, D2", [None], ["ng/mL"], None),
+    ("Vitamin D, 1,25-Dihydroxy", [None], ["pg/mL"], None), ("Vitamin D", [None], ["pg/mL"], None),
+    ("CRP", [None], ["mg/L"], "1988-5"), ("hs-CRP", [None], ["mg/L"], "30522-7"), ("Sed Rate", [None], ["mm/hr"], "30341-2"),
+    ("Sed Rate by Westergren", [None], ["mm/hr"], "4537-7"), ("Sed Rate by Modified Westergren", [None], ["mm/hr"], None), ("TSH, 3rd Generation", [None], ["mIU/L"], None),
+    ("TSH", [None], ["mcIU/mL"], "3016-3"), ("Insulin, Fasting", [None], ["uIU/mL"], None), ("Magnesium, RBC", ["Blood"], ["mg/dL"], None), ("Folate, RBC", ["Blood"], ["ng/mL"], None),
+    ("Hemoglobin A1c", ["Blood"], ["% of total Hgb"], "4548-4"), ("Hemoglobin A1c", ["Blood"], ["mmol/mol"], None),
+    # Drug levels, tumor markers, proteins and allergens.
+    ("Vancomycin Trough", ["Serum"], ["ug/mL"], "4092-3"), ("Vancomycin Peak", ["Serum"], ["ug/mL"], "4090-7"), ("Vancomycin, Random", ["Serum"], ["ug/mL"], "4091-5"),
+    ("Vancomycin Level", [None], ["mcg/mL"], "20578-1"), ("Vancomycin", ["Blood"], ["ug/mL"], None),  # as a culture prints the antibiotic
+    ("Tacrolimus Level", ["Whole blood"], ["ng/mL"], "11253-2"), ("Tacrolimus Trough", ["Blood"], ["ng/mL"], "77348-1"), ("Tacrolimus", ["Serum"], ["ng/mL"], None),
+    ("Phenytoin, Free", ["Serum"], ["ug/mL"], None), ("Digoxin", ["Serum"], ["nmol/L"], "10535-3"), ("AFP", [None], ["ng/mL"], "1834-1"), ("AFP, Tumor Marker", [None], ["ng/mL"], "53962-7"),
+    ("AFP", [None], ["IU/mL"], None), ("CA 19-9", [None], ["U/mL"], "24108-3"), ("CA 19-9", [None], ["IU/mL"], None), ("CA 27.29", [None], ["U/mL"], "17842-6"),
+    ("Ammonia", ["Plasma"], ["ug/dL"], None), ("Complement C3c", ["Serum"], ["mg/dL"], None), ("IgG Subclass 1", ["Serum"], ["mg/dL"], None),
+    ("Peanut (F13) IgE", [None], ["kU/L"], "6206-7"), ("F013-IgE Peanut", [None], ["kU/L"], "6206-7"), ("Peanut IgE Class", [None], [None], None), ("Peanut IgG", [None], ["mcg/mL"], None),
+    ("Birch IgE", [None], ["kU/L"], None), ("Birch (T3) IgE", [None], ["kU/L"], "15283-5"), ("Egg IgE", [None], ["kU/L"], None), ("Peanut IgE", ["Serum"], ["U/mL"], None),
+])
+def test_routine_names_and_their_look_alikes(name, specimens, units, code):
+    got = lab_names.suggest(name, specimens, units, any_specimen=False)
+    assert (got and got["loinc"]) == code
+
+
+def test_a_note_says_what_an_unclear_name_is_assumed_to_be():
+    for name, unit in (("LDL Cholesterol", "mg/dL"), ("Vitamin D, 25-Hydroxy", "ng/mL"), ("CRP", "mg/L"), ("VLDL", "mg/dL")):
+        assert "assumed to be" in lab_names.suggest(name, [None], [unit], any_specimen=True)["note"], name
 
 
 def test_a_code_for_any_specimen_needs_a_name_that_is_enough_alone():
@@ -142,6 +223,7 @@ def test_assays_that_do_not_compare_never_convert_into_each_other():
         assert normalize.factor(code, "IU/mL") is None and normalize.factor(code, "units") is None
     assert normalize.factor("30166-3", "IU/L") is None and normalize.factor("5385-0", "%") is None and normalize.factor("19113-0", "ng/mL") is None
     assert not checks.same_unit("U/mL", "IU/mL") and not checks.same_unit("kU/L", "IU/mL")  # total IgE's kU/L bridges nothing
+    assert not checks.same_unit("unit/mL", "IU/mL") and not checks.same_unit("kU/L", "kIU/L") and checks.same_unit("x10(3)/mcL", "10^3/uL")
     assert normalize.factor("19113-0", "kU/L") == normalize.factor("19113-0", "IU/mL")
 
 

@@ -292,6 +292,12 @@ DRAFTS: tuple[Draft, ...] = (
         # Heart muscle and strain, thyroid and other antibodies, total IgE.
         "10839-9", "6598-7", "89579-7", "67151-1", "30934-4", "33762-6", "8099-4", "8098-6", "5385-0", "30166-3", "29953-7", "11572-5",
         "53027-9", "33935-8", "5130-0", "33800-4", "31017-7", "19113-0",
+        # Reticulocytes, blood proteins, ammonia, tumor markers, drug levels, IgE to one allergen.
+        "17849-1", "4679-7", "60474-4", "14196-0", "4542-7", "2064-4", "2465-3", "2458-8", "2472-9", "4485-9", "4498-2", "16362-6",
+        "2039-6", "1834-1", "53962-7", "10334-1", "24108-3", "6875-9", "17842-6", "11253-2", "77348-1", "3520-4", "53828-0", "20578-1",
+        "4092-3", "4090-7", "4091-5", "14334-7", "10535-3", "4086-5", "3968-5", "3432-2", "6206-7", "6106-9", "7258-7", "6276-0",
+        "6248-9", "6242-2", "6246-3", "6082-2", "6273-7", "6136-6", "6019-4", "6718-1", "6833-8", "6098-8", "6096-2", "6095-4",
+        "6265-3", "6085-5", "15283-5", "6020-2",
     )),
 )
 
@@ -339,6 +345,17 @@ NAMES: dict[str, str] = {  # a plain name per code for the page, where the recor
     "5385-0": "TSH receptor antibody (TRAb)", "30166-3": "Thyroid stimulating immunoglobulin (TSI)", "29953-7": "ANA titer",
     "11572-5": "Rheumatoid factor", "53027-9": "Anti-CCP antibody", "33935-8": "Anti-CCP antibody, IgG", "5130-0": "Anti-dsDNA antibody",
     "33800-4": "Anti-dsDNA antibody, IgG", "31017-7": "Tissue transglutaminase antibody, IgA", "19113-0": "IgE, total",
+    "17849-1": "Reticulocytes, % (automated)", "4679-7": "Reticulocytes, %", "60474-4": "Reticulocytes, absolute (automated)",
+    "14196-0": "Reticulocytes, absolute", "4542-7": "Haptoglobin", "2064-4": "Ceruloplasmin", "2465-3": "IgG, total", "2458-8": "IgA, total",
+    "2472-9": "IgM, total", "4485-9": "Complement C3", "4498-2": "Complement C4", "16362-6": "Ammonia", "2039-6": "CEA", "1834-1": "AFP",
+    "53962-7": "AFP (tumor marker)", "10334-1": "CA 125", "24108-3": "Sialyl Lewis A (CA 19-9)", "6875-9": "MUC1 antigen (CA 15-3)", "17842-6": "MUC1 antigen (CA 27.29)",
+    "11253-2": "Tacrolimus level", "77348-1": "Tacrolimus level, trough", "3520-4": "Cyclosporine level", "53828-0": "Cyclosporine level, trough",
+    "20578-1": "Vancomycin level", "4092-3": "Vancomycin level, trough", "4090-7": "Vancomycin level, peak", "4091-5": "Vancomycin level, random",
+    "14334-7": "Lithium level", "10535-3": "Digoxin level", "4086-5": "Valproate level", "3968-5": "Phenytoin level", "3432-2": "Carbamazepine level",
+    "6206-7": "Peanut IgE", "6106-9": "Egg white IgE", "7258-7": "Cow milk IgE", "6276-0": "Wheat IgE", "6248-9": "Soybean IgE", "6242-2": "Sesame IgE",
+    "6246-3": "Shrimp IgE", "6082-2": "Codfish IgE", "6273-7": "Walnut IgE", "6136-6": "Hazelnut IgE", "6019-4": "Almond IgE", "6718-1": "Cashew IgE",
+    "6833-8": "Cat dander IgE", "6098-8": "Dog dander IgE", "6096-2": "Dust mite IgE (D. pteronyssinus)", "6095-4": "Dust mite IgE (D. farinae)",
+    "6265-3": "Timothy grass IgE", "6085-5": "Common ragweed IgE", "15283-5": "Silver birch IgE", "6020-2": "Alternaria IgE",
 }
 
 CHANGEABLE = ("low", "high", "low_inclusive", "high_inclusive")  # what the owner may change as a draft is accepted
