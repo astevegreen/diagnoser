@@ -6,7 +6,7 @@
 <title>Brief {{ brief.profile }} {{ brief.generated }}</title>
 <style>
 /* One Letter page; the content box (190 x 257 mm) also fits A4. A medication's name and dose,
-   a lab's flag, an allergy that isn't confirmed and an issue's history line wrap, so none is ever cut off; the questions wrap too; every other cell is one line, cut with an ellipsis when it is too long.
+   a lab's flag and an issue's history line wrap, so none is ever cut off; the questions wrap too; every other cell is one line, cut with an ellipsis when it is too long.
    `render` picks the type size and the row caps that keep it to one page. */
 @page { size: Letter; margin: 12mm 12mm 10mm 12mm; }
 * { box-sizing: border-box; }
@@ -169,7 +169,7 @@ footer { color: #444; font-size: 7pt; border-top: 0.5pt solid #999; padding-top:
       {% if sec.rows %}
       <table>{{ cols([33, 30, 14, 14, 9]) }}
         <tr><th>Substance</th><th>Reaction</th><th>Severity</th><th>Basis</th><th>Page</th></tr>
-        {% for r in sec.rows %}
+        {% for r in sec.rows %}{# a suspected allergy wraps too, so its mark always shows #}
         <tr><td{% if r.certainty %} class="full"{% endif %}>{{ r.substance }}{% if r.certainty %} (not confirmed){% endif %}</td><td>{{ r.reaction or "" }}</td><td>{{ r.severity or "" }}</td><td>{{ r.basis or "" }}</td><td>{{ r.cite or "" }}</td></tr>
         {% endfor %}
       </table>
