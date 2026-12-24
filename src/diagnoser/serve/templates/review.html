@@ -188,7 +188,7 @@
             <option value=""{% if not row["values"][f] %} selected{% endif %}>not stated</option>
             {% for val, label in kind_labels %}<option value="{{ val }}"{% if row["values"][f] == val %} selected{% endif %}>{{ label }}</option>{% endfor %}
           </select></label>
-          {% elif f in ("due_by", "measured_at") %}
+          {% elif f in ("due_by", "measured_at", "answered_at", "collected_at") %}
           {% set fv = row["values"][f] %}
           <label>{{ group.labels[f] }} {% if not fv or (fv | is_iso_day) %}<input type="date" name="{{ name }}" value="{{ fv }}"{% if name == focus %} autofocus{% endif %}>{% else %}<input type="text" name="{{ name }}" value="{{ fv }}" placeholder="YYYY-MM-DD"{% if name == focus %} autofocus{% endif %}>{% endif %}</label>
           {% elif f in ("onset", "given_at", "done_at") %}
@@ -200,8 +200,8 @@
           {% endif %}
           {% endfor %}
         </div>
-        {% if row.date_read %}<p class="muted">Read as {{ row["values"].due_by or row["values"].measured_at or row["values"].given_at or row["values"].done_at }} from {{ row.date_read }}, month first. Change it if the page prints the day first.</p>{% endif %}
-        {% if row.date_from_doc %}<p class="muted">Measured on: document's date. Set Taken at to home and it is left out, unless you type another.</p>{% endif %}
+        {% if row.date_read %}<p class="muted">Read as {{ row["values"].due_by or row["values"].measured_at or row["values"].given_at or row["values"].done_at or row["values"].answered_at or row["values"].collected_at }} from {{ row.date_read }}, month first. Change it if the page prints the day first.</p>{% endif %}
+        {% if row.date_from_doc %}<p class="muted">{% if group.table == "measurements" %}Measured on: document's date. Set Taken at to home and it is left out, unless you type another.{% elif group.table == "questionnaires" %}Filled in on: document's date.{% else %}Collected on: document's date.{% endif %}</p>{% endif %}
         <label class="drop"><input type="checkbox" name="{{ group.prefix }}-{{ row.i }}-drop"{% if row.drop %} checked{% endif %}> Drop this row (not on the page)</label>
       </fieldset>
       {% endfor %}
@@ -242,6 +242,12 @@
         <summary>Add a {{ add.what }} the page prints</summary>
         {% if add.table == "family_history" %}
         <p class="muted">One row for one relative and one illness, never the person's own. Say who by relation only, as mother or maternal aunt: never a name, a birth date or a year. "No family history of" something is the relative family with Doesn't have it. Empty rows are ignored, and Save draft gives you more of them.</p>
+        {% elif add.table == "questionnaires" %}
+        <p class="muted">One row for each printed score, the total and each part apart. Type only what the page prints: don't add up a total, and leave the maximum and the severity empty when the page doesn't give them. The answers to single questions aren't kept. An empty date takes the document's date; empty rows are ignored, and Save draft gives you more of them.</p>
+        {% elif add.table == "cultures" %}
+        <p class="muted">One row for each organism the culture grew, or one with the page's words, as No growth, when it names none. A test for one named germ, such as a PCR, is a lab result instead. An empty date takes the document's date; empty rows are ignored, and Save draft gives you more of them.</p>
+        {% elif add.table == "susceptibilities" %}
+        <p class="muted">One row for each antibiotic and organism. When the page tests two organisms, check which one the value stands under. Type S, I, R, SDD or NS only as printed. An empty date takes the document's date; empty rows are ignored, and Save draft gives you more of them.</p>
         {% else %}
         <p class="muted">Type it as the page prints it, and pick whether it happened. {% if add.table == "immunizations" %}A dose that was refused or put off is Not given. Leave out the lot number and who gave it.{% else %}One that is only planned or recommended is Planned, not done yet. Leave out who did it.{% endif %} Give only the date the page prints, a year or a month alone if that is all there is; the document's date is never used. Empty rows are ignored, and Save draft gives you more of them.</p>
         {% endif %}
@@ -260,6 +266,8 @@
             {% elif f == add.date %}
             {% set day = row[f] and (row[f] | is_iso_day) %}
             <label>{{ add.labels[f] }} <input type="date" name="{{ at }}{{ f }}" value="{{ row[f] if day else "" }}"> <input type="text" name="{{ at }}{{ f }}_partial" value="{{ row[f] if row[f] and not day else "" }}" placeholder="or YYYY-MM / YYYY"><input type="hidden" name="{{ at }}{{ f }}_was_partial" value="{{ row[f] if row[f] and not day else "" }}"></label>
+            {% elif f == add.day %}
+            <label>{{ add.labels[f] }} {% if not row[f] or (row[f] | is_iso_day) %}<input type="date" name="{{ at }}{{ f }}" value="{{ row[f] }}">{% else %}<input type="text" name="{{ at }}{{ f }}" value="{{ row[f] }}" placeholder="YYYY-MM-DD">{% endif %}</label>
             {% elif f in long_fields %}
             <label class="long">{{ add.labels[f] }} <textarea name="{{ at }}{{ f }}" rows="2">{{ row[f] }}</textarea></label>
             {% else %}

@@ -150,6 +150,70 @@
 </section>
 {% endif %}
 
+{% if scores and (scores.charts or scores.left_out) %}
+<section id="questionnaires">
+  <h2>Questionnaires</h2>
+  <p class="muted">Scores of questionnaires as the documents print them, one chart for each questionnaire, part and highest possible score. Nothing is added up. A maximum or a severity shows only where the document prints one, and nothing here says what a score means.</p>
+  {% if scores.charts %}
+  <div class="scroll">
+  <table>
+    <tr><th>Questionnaire</th><th>Part</th><th>Scale</th><th>Scores</th><th>From</th><th>To</th><th>Latest</th><th>Printed severity</th></tr>
+    {% for c in scores.charts %}
+    <tr>
+      <td><a href="/trends/{{ profile }}/score/{{ c.key }}.html" target="_blank" rel="noopener">{{ c.instrument }}</a></td>
+      <td>{{ c.subscale or "" }}</td><td>{{ c.scale }}</td><td>{{ c.points | length }}</td>
+      <td class="nowrap">{{ c.points[0].day }}</td><td class="nowrap">{{ c.points[-1].day }}</td><td class="nowrap">{{ c.points[-1].printed }}</td><td>{{ c.severity or "" }}</td>
+    </tr>
+    {% endfor %}
+  </table>
+  </div>
+  {% endif %}
+  {% if scores.left_out %}
+  <details class="sub">
+    <summary>Not charted ({{ scores.left_out | length }})</summary>
+    <p class="muted">These scores are stored and searchable. Open a document's rows to check one, or press Correct on the timeline to fix a score or a date.</p>
+    <div class="scroll">
+    <table>
+      <tr><th>Questionnaire</th><th>Part</th><th>Score</th><th>Printed severity</th><th>Document</th><th>Why</th></tr>
+      {% for r in scores.left_out %}
+      <tr>
+        <td>{{ r.instrument }}</td><td>{{ r.subscale or "" }}</td><td>{{ r.printed }}</td><td>{{ r.severity or "" }}</td>
+        <td>{{ doc_ref(r.doc_id, r.doc_type, r.doc_date, "/review/" ~ profile ~ "/" ~ r.doc_id ~ "/rows") }}</td><td>{{ r.why }}</td>
+      </tr>
+      {% endfor %}
+    </table>
+    </div>
+  </details>
+  {% endif %}
+</section>
+{% endif %}
+
+{% if cultures %}
+<section id="cultures">
+  <h2>Cultures</h2>
+  <p class="muted">What each culture grew, newest first, with the antibiotics tested against that organism. The letters (S, I, R and the like) are the report's own, and nothing here says what a result means.</p>
+  <div class="scroll">
+  <table>
+    <tr><th>Collected</th><th>Culture</th><th>Result</th><th>Antibiotics tested</th><th>Document</th></tr>
+    {% for c in cultures %}
+    <tr>
+      <td class="nowrap">{% if c.collected_at %}{{ c.collected_at }}{% else %}<span class="muted">not printed</span>{% endif %}</td>
+      <td>{{ c.test or "" }}{% if c.specimen %} <span class="muted">{{ c.specimen }}</span>{% endif %}</td>
+      <td>{% if c.organism %}<strong>{{ c.organism }}</strong>{% if c.isolate %} (isolate {{ c.isolate }}){% endif %}{% endif %}{% if c.growth %} {{ c.growth }}{% endif %}{% if c.result %} {{ c.result }}{% endif %}</td>
+      <td>{% if c.antibiotics %}<details class="sub"{% if cultures | length <= 6 %} open{% endif %}><summary>{{ c.antibiotics | length }} against {{ c.organism }}</summary>
+        <table>
+          <tr><th>Antibiotic</th><th>Result</th><th>Value</th><th>Method</th></tr>
+          {% for a in c.antibiotics %}<tr><td>{{ a.antibiotic }}</td><td>{{ a.result or "" }}</td><td class="nowrap">{{ a.printed }}</td><td>{{ a.method or "" }}</td></tr>
+          {% endfor %}
+        </table></details>{% endif %}</td>
+      <td>{{ doc_ref(c.doc_id, c.doc_type, c.doc_date, "/review/" ~ profile ~ "/" ~ c.doc_id ~ "/rows") }}</td>
+    </tr>
+    {% endfor %}
+  </table>
+  </div>
+</section>
+{% endif %}
+
 {% if microbiome and microbiome.reports %}
 <section id="microbiome">
   <h2>Gut microbiome</h2>
@@ -206,7 +270,7 @@
     <tr>
       <td>{{ d.doc_date }}</td><td>{{ doc_ref(d.doc_id, d.doc_type, d.doc_date) }}</td><td>{{ (d.doc_type or "") | replace("_", " ") }}</td>
       <td>{{ (d.source_kind or "") | replace("_", " ") }}</td><td>{{ d.status }}</td>
-      <td>{{ d.labs }}{% if d.dups %} <span class="muted">(+{{ d.dups }} already counted)</span>{% endif %}{% if d.measured %} <span class="muted">+ {{ d.measured }} measured</span>{% endif %}{% if d.vaccinations %} <span class="muted">+ {{ d.vaccinations }} vaccination{{ "" if d.vaccinations == 1 else "s" }}</span>{% endif %}{% if d.procedures %} <span class="muted">+ {{ d.procedures }} procedure{{ "" if d.procedures == 1 else "s" }}</span>{% endif %}{% if d.not_done %} <span class="muted">+ {{ d.not_done }} planned or not done</span>{% endif %}{% if d.relatives %} <span class="muted">+ {{ d.relatives }} family history</span>{% endif %}</td><td>{{ d.follow_ups or "" }}</td>
+      <td>{{ d.labs }}{% if d.dups %} <span class="muted">(+{{ d.dups }} already counted)</span>{% endif %}{% if d.measured %} <span class="muted">+ {{ d.measured }} measured</span>{% endif %}{% if d.vaccinations %} <span class="muted">+ {{ d.vaccinations }} vaccination{{ "" if d.vaccinations == 1 else "s" }}</span>{% endif %}{% if d.procedures %} <span class="muted">+ {{ d.procedures }} procedure{{ "" if d.procedures == 1 else "s" }}</span>{% endif %}{% if d.not_done %} <span class="muted">+ {{ d.not_done }} planned or not done</span>{% endif %}{% if d.relatives %} <span class="muted">+ {{ d.relatives }} family history</span>{% endif %}{% if d.scores %} <span class="muted">+ {{ d.scores }} score{{ "" if d.scores == 1 else "s" }}</span>{% endif %}{% if d.cultures %} <span class="muted">+ {{ d.cultures }} culture result{{ "" if d.cultures == 1 else "s" }}</span>{% endif %}{% if d.antibiotics %} <span class="muted">+ {{ d.antibiotics }} antibiotic{{ "" if d.antibiotics == 1 else "s" }} tested</span>{% endif %}</td><td>{{ d.follow_ups or "" }}</td>
       <td>{% if d.status == "verified" %}<form method="post" class="inline" action="/review/{{ profile }}/{{ d.doc_id }}/reopen"><button type="submit" class="secondary">Correct</button></form> <a href="/review/{{ profile }}/{{ d.doc_id }}/rows">Rows</a> <a href="/review/{{ profile }}/{{ d.doc_id }}/ai-view">See what AI sees</a>{% if d.local_note %} <a href="/review/{{ profile }}/{{ d.doc_id }}/results">Read results from this</a>{% endif %}{% endif %}</td>
     </tr>
     {% endfor %}

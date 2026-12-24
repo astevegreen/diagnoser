@@ -61,6 +61,8 @@ All calculations run in repeatable Python scripts (`analyses/`), never in LLM me
 * **Vaccinations and Procedures (`immunizations`, `procedures`):** Lists each one with its status, so a refused dose or a planned procedure never reads as done, and with its date only as precisely as it is printed.
 * **Test Numbers (`measurements`):** Keeps the printed numbers of ECGs, echocardiograms, lung function, sleep, nerve, hearing and eye tests, and charts each one per site, condition and method.
 * **Family History (`family_history`):** Lists relatives' illnesses by relation only ("mother"), never by name, and never as the person's own.
+* **Questionnaire Scores (`questionnaires`):** Keeps the printed score of a PHQ-9, GAD-7, disability index and the like, with its maximum and severity only when printed, and charts each one over time. Answers to single questions aren't kept.
+* **Cultures (`cultures`, `susceptibilities`):** Lists what each culture grew and every antibiotic tested, each tied by name to its own organism, with the report's own S/I/R.
 * **Preventive Screening Ledger:** Audits age-, sex-, and family-history-adjusted screening and vaccination cadences against local clinical guidelines.
 
 ### 7. Evidence-Grounded Synthesis & Doctor-Ready Outputs

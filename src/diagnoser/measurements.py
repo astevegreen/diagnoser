@@ -14,7 +14,9 @@ makes its two rows. A value that isn't plainly two whole numbers stays the one r
 What agents never see: `withheld` says whether a document's measurements stay out of every agent's view. One fetal or
 obstetric row (a crown-rump length, a gestational age) with its date would date a pregnancy (AGENTS.md, Privacy). The
 whole document's measurements go, since the rows beside it carry the same date. The owner's own pages show them.
-Every agent-facing reader uses it: the cache's `withheld` column, or this function for a record not yet in the cache.
+The same holds for a questionnaire asked around a birth and for a culture of a pregnancy's sample, table by table
+(`withheld_tables`).
+Every agent-facing reader uses it: the cache's `withheld` column, or these functions for a record not yet in the cache.
 """
 
 from __future__ import annotations
@@ -87,6 +89,24 @@ def withheld(record: dict) -> bool:
     if any(m.get("kind") not in _SCANS for m in rows):  # an ultrasound can say so only in its findings
         around += [*_texts(record, "notes", "section", "text"), *_texts(record, "conditions", "label"), *_texts(record, "follow_ups", "text")]
     return bool(_OBSTETRIC.search(" | ".join(around)))
+
+
+# A questionnaire asked only around a birth, by its name or its initials.
+_AROUND_BIRTH = re.compile(r"\b(?:post[\s-]?(?:natal|partum)|edinburgh|puerper\w*|matern\w*|epds|pdss|lochia\w*|obstetric\w*|cord[\s-]blood|products[\s-]of[\s-]conception|chorion\w*|decidua\w*)\b", re.IGNORECASE)
+WITHHELD_TABLES = ("measurements", "questionnaires", "cultures", "susceptibilities")
+
+
+def withheld_tables(record: dict) -> frozenset[str]:
+    """The tables of a document whose rows stay out of every agent's view, as `withheld` says of its measurements.
+
+    A score or a culture dates a pregnancy only by its own words, so only those are asked: a questionnaire's name, a
+    culture's sample. A document's cultures and their antibiotics go together."""
+    out = {"measurements"} if withheld(record) else set()
+    for tables, columns in ((("questionnaires",), ("instrument", "subscale")), (("cultures", "susceptibilities"), ("test", "specimen", "result"))):
+        said = " | ".join(t for table in tables for t in _texts(record, table, *columns))
+        if _OBSTETRIC.search(said) or _AROUND_BIRTH.search(said):
+            out.update(t for t in tables if record.get(t))
+    return frozenset(out)
 
 
 def _texts(record: dict, table: str, *columns: str) -> list[str]:
