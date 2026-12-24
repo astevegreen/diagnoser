@@ -106,6 +106,7 @@ CREATE TABLE lab_results (
     fasting INTEGER,
     analyte_raw TEXT NOT NULL,
     loinc TEXT,
+    loinc_source TEXT,
     comparator TEXT,
     value_raw TEXT,
     value_num REAL,

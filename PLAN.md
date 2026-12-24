@@ -288,7 +288,7 @@ A live SQLite file in a synced folder risks torn writes and conflict copies. So 
   - acknowledging a red-flag banner;
   - "ruled out, because…" and hypothesis status;
   - reconciliation answers, and naming the ingredients for which units and IU are the same;
-  - mapping confirmations, including source mapping files and assigning a dropped file to one of their tables (§6.3);
+  - mapping confirmations, overrides and "Not this test" undo for automatic clear test codes (clear `lab_names.py` entries apply per row in `rebuild` without writing `loinc_map.json`; the owner's map entry always wins), plus source mapping files and assigning a dropped file to one of their tables (§6.3);
   - follow-up closures;
   - marks on reports the records mention but don't hold, and the request drafted for one (page only, never saved);
   - de-dup overrides;
@@ -577,7 +577,7 @@ A live SQLite file in a synced folder risks torn writes and conflict copies. So 
   - extractions are cached by file hash and prompt version;
   - the user's review time is the real cost.
 - **Normalization:**
-  - a hand-confirmed LOINC map covering only the tests that appear, keyed by the printed name or by the name with a specimen, which wins;
+  - automatic per-row LOINC codes in `rebuild` for clear, unambiguous entries in `lab_names.py` (with source recorded as `auto`, never written to `loinc_map.json`, and reversible via "Not this test" on the page), plus a hand-confirmed LOINC map that always wins, keyed by the printed name or by the name with a specimen;
   - a unit table with factors per analyte;
   - RxNorm for medications;
   - conditions as free text with an optional ICD-10 code;

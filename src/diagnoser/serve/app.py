@@ -157,6 +157,7 @@ MESSAGES = {
     "mapped_warn": ("warn", "Saved to the map, but some of its rows won't convert under that code: they get no standard value and stay "
                     "out of the trend charts. The map below says which. Press Update database on Setup to fill the codes into the cache."),
     "rejected": ("ok", "Proposal rejected. Nothing in the map changed."),
+    "auto_undone": ("ok", "Automatic match undone. Press Update database on Setup to update charts, or enter a different code below."),
     "wearable_assigned": ("ok", "Saved. The next Import inbox & Garmin on Setup imports the file with the mapping you picked."),
     "wearable_cleared": ("ok", "Pick cleared. The file stays in inbox/ until you pick a mapping."),
     "wearable_unchanged": ("warn", "Nothing changed."),
@@ -1981,6 +1982,9 @@ def create_app(state: ServeState) -> FastAPI:
             if action == "reject":
                 done = mappings.reject(cfg.data_root, key, cfg.machine_id)
                 return RedirectResponse(f"/mappings?msg={'rejected' if done else 'unchanged'}", status_code=303)
+            if action == "undo_auto":
+                done = mappings.undo_auto(cfg.data_root, key, code, cfg.machine_id)
+                return RedirectResponse(f"/mappings?msg={'auto_undone' if done else 'unchanged'}", status_code=303)
         except (UserError, OSError) as exc:
             # An OSError's text can hold a path, so it gets a fixed message.
             reason = str(exc) if isinstance(exc, UserError) else "a file couldn't be written; try again"
