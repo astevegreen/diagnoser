@@ -73,7 +73,7 @@ from pathlib import Path
 from diagnoser.config import EXTRACT_PAGE_CEILING
 from diagnoser.checks import (EVENTS, Check, check_events, check_family, check_flags, check_lab_rows, check_measurement_flags, check_measurements, check_own_conditions, comparator, is_number,
                               measured_fields, parse_range, signed_number, to_number)
-from diagnoser import family, pictures, textdoc
+from diagnoser import doclines, family, pictures, textdoc
 from diagnoser.contract import PROMPT_VERSION, TEXT_PROMPT_VERSION, Extraction, TextExtraction
 from diagnoser.dates import date_precision, detect_doc_date, read_event_date, read_printed_date
 from diagnoser.errors import UserError
@@ -82,7 +82,7 @@ from diagnoser import ocr
 from diagnoser.checks import _norm, _same_value
 from diagnoser.measurements import split_pressure
 from diagnoser.ocr import Word
-from diagnoser.pages import BLANK, DIGITAL, IMAGE, SCAN, SCAN_TEXT, TABULAR, TEXT
+from diagnoser.pages import BLANK, DIGITAL, IMAGE, SCAN, SCAN_TEXT, TABULAR, TEXT, TOO_LARGE
 from diagnoser.paths import atomic_write_text, nfc, rel_key
 from diagnoser.scrub import Scrubber
 from diagnoser import transcribe
@@ -597,6 +597,8 @@ def extract_text_as_note(
     """A route B document stored locally as one scrubbed note, without calling Gemini."""
     lines, encoding = textdoc.read_lines(path, entry.format)
     converter = textdoc.converter_version(entry.format)
+    if entry.format in doclines.VERSIONS:  # a mark the converter wrote inside a listed name hides it from the scrubber
+        lines = textdoc.Masker.from_identities(root / "private" / "identities.json").lines(lines)
     scrubbed = scrub("\n".join(lines))
     note: dict = {"line": 1, "section": "full_text", "text": scrubbed}
     if len(lines) > 1:
@@ -861,6 +863,8 @@ class Batch:
             return "already staged; name it to extract again"
         if entry.kind == IMAGE and not entry.is_document and not entry.missing:
             return UNDECIDED_PICTURE if entry.undecided_picture else DECLINED_PICTURE
+        if entry.problem == TOO_LARGE and not entry.missing:
+            return "a picture that is too large, or a file of too many pages; save it smaller, or split it"
         if entry.missing or entry.problem or not entry.is_document:
             return "not a readable document"
         if entry.source_kind not in (*EXTRACTABLE, TEXT, TABULAR):

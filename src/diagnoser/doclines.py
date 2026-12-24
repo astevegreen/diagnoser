@@ -6,8 +6,8 @@ library only, read the one file and nothing it points to, and build their lines 
 rules that keep a result readable:
 
 - **A table row is one line**, its cells split by " | ", so a test's name, value, unit and range stay together. An
-  empty cell keeps its place. A row that holds another table, or a cell of many lines, is layout: its text comes out
-  line by line;
+  empty cell keeps its place. A long cell (a lab's comment, a table inside the cell) comes out on lines of its own
+  beside the row's line; a row with fewer than two short cells is layout, and all of it comes out line by line;
 - **A raised number is marked**: `10^9/L`, and `5.4^1` for a value with a footnote mark, never `109/L` or `5.41`;
 - **Struck-out text is marked** `[struck out: 5.4]`, so a crossed-out value is never read as the result;
 - **What was left out is counted** (`left_out`): hidden text, tracked deletions, comments, pictures. Review says so.
@@ -31,7 +31,8 @@ VERSIONS = {"docx": "docx-1", "html": "html-1", "htm": "html-1"}  # format -> it
 MAX_DEPTH = 500  # elements inside one another; a browser stops at 512
 MAX_TABLES = 40  # tables inside one another
 MAX_SPAN = 50  # columns or rows one cell is taken to cover
-LAYOUT_LINES = 12  # a cell with more lines than this makes its row layout, not data
+LONG_CELL = 12  # a cell with more lines than this stands apart from its row's line
+SHORT_CELL = 3  # and beside one that does, a cell stays on the row's line only up to this many lines
 CELL = " | "
 
 NOT_READABLE = "unreadable"
@@ -148,7 +149,7 @@ class _Sink:
 @dataclass
 class _Table:
     row: list[list[str]] | None = None
-    layout: bool = False
+    apart: set[int] = field(default_factory=set)  # the row's long cells
     dropped: bool = False
     number: int = 0
     column: int = 0
@@ -234,7 +235,7 @@ class Lines:
 
     def begin_row(self) -> None:
         t = self._tables[-1]
-        t.row, t.layout, t.dropped, t.column = [], False, False, 0
+        t.row, t.apart, t.dropped, t.column = [], set(), False, 0
         t.number += 1
 
     def drop_row(self) -> None:
@@ -261,7 +262,8 @@ class Lines:
         self.end_line()
         sink, t = self._sinks.pop(), self._tables[-1]
         self._grow(len(CELL) * t.span)
-        t.layout = t.layout or sink.nested or len(sink.lines) > LAYOUT_LINES
+        if len(sink.lines) > (1 if sink.nested else LONG_CELL):
+            t.apart.add(len(t.row))
         t.row += [sink.lines, *([] for _ in range(t.span - 1))]
         if t.down > 1:
             t.covered.update((c, t.number + t.down - 1) for c in range(t.column, t.column + t.span))
@@ -273,12 +275,17 @@ class Lines:
         row, t.row = t.row or [], None
         if t.dropped:
             return
-        filled = [cell for cell in row if cell]
-        if t.layout or len(filled) == 1:
-            sink.lines += [line for cell in filled for line in cell]
-        elif filled:
-            line = CELL.join(" ".join(cell) for cell in row)
-            sink.lines.append(re.sub(" {2,}", " ", line).strip().rstrip(" |"))
+        most = SHORT_CELL if t.apart else LONG_CELL
+        joined = [n for n, cell in enumerate(row) if cell and n not in t.apart and len(cell) <= most]
+        if len(joined) < 2:
+            joined = []
+        on = set(joined)
+        for n, cell in enumerate(row):
+            if n not in on:
+                sink.lines += cell
+            elif n == joined[0]:
+                line = CELL.join(" ".join(c) if i in on else "" for i, c in enumerate(row))
+                sink.lines.append(re.sub(" {2,}", " ", line).strip().rstrip(" |"))
 
     # ---- text boxes
 

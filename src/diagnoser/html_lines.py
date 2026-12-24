@@ -113,6 +113,7 @@ class _Page(HTMLParser):
         self.raw = self.struck = self.raised = 0
         self.fonts: list[str | None] = [None]  # what `symbol_font` says of the open elements that name a font
         self.options: list[list] | None = None  # the open list's entries: [chosen, text]
+        self.drop_down = True  # the open list shows its first entry when none is chosen
 
     # ---- the open elements
 
@@ -212,6 +213,7 @@ class _Page(HTMLParser):
             close = out.end_cell
         elif tag == "select":
             self.options = []
+            self.drop_down = "multiple" not in a and _whole(a.get("size")) <= 1
             close = self._end_select
         elif tag == "option" and self.options is not None:
             self.options.append(["selected" in a, a.get("label", "") if not a.get("label", "").isspace() else ""])
@@ -229,13 +231,17 @@ class _Page(HTMLParser):
         elif tag in _STRUCK:
             self.struck += 1
             close = self._end_struck
-        if close is None and (font := _font(tag, a)):
+        if font := _font(tag, a):
             self.fonts.append(symbol_font(font))
-            close = self._end_font
+            close = self._end_font(close)
         self._push(tag, False, close)
 
-    def _end_font(self) -> None:
-        self.fonts.pop()
+    def _end_font(self, close: Callable[[], None] | None) -> Callable[[], None]:
+        def end() -> None:
+            self.fonts.pop()
+            if close is not None:
+                close()
+        return end
 
     def _end_raw(self) -> None:
         self.raw -= 1
@@ -249,7 +255,7 @@ class _Page(HTMLParser):
 
     def _end_select(self) -> None:
         options, self.options = self.options or [], None
-        chosen = [text for picked, text in options if picked] or [text for _, text in options[:1]]
+        chosen = [text for picked, text in options if picked] or [text for _, text in options[:1] if self.drop_down]
         self._say(" " + "; ".join(" ".join(t.split()) for t in chosen) + " ")
 
     def _void(self, tag: str, a: dict[str, str]) -> None:

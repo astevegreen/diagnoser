@@ -50,6 +50,10 @@ TOO_MANY = "the picture file holds over {} pages; split it"
 class PictureError(UserError):
     """The picture can't be used; the words are fixed and name no file."""
 
+    def __init__(self, message: str, *, too_large: bool = False):
+        super().__init__(message)
+        self.too_large = too_large
+
 
 @contextlib.contextmanager
 def _opened(path: Path, fmt: str) -> Iterator[Image.Image]:
@@ -66,7 +70,7 @@ def _opened(path: Path, fmt: str) -> Iterator[Image.Image]:
     except PictureError:
         raise
     except (Image.DecompressionBombError, MemoryError):
-        raise PictureError(TOO_LARGE) from None
+        raise PictureError(TOO_LARGE, too_large=True) from None
     except Exception:  # a decoder can raise nearly anything on a damaged file, and its words quote the path
         raise PictureError(UNREADABLE) from None
 
@@ -76,7 +80,7 @@ def _check_size(img: Image.Image) -> None:
     if w < 1 or h < 1:
         raise PictureError(UNREADABLE)
     if w * h > MAX_PIXELS:
-        raise PictureError(TOO_LARGE)
+        raise PictureError(TOO_LARGE, too_large=True)
 
 
 def _frames(img: Image.Image, fmt: str) -> list[int]:
@@ -94,7 +98,7 @@ def _frames(img: Image.Image, fmt: str) -> list[int]:
         except EOFError:
             break
         if n >= MAX_PAGES:
-            raise PictureError(TOO_MANY.format(MAX_PAGES))
+            raise PictureError(TOO_MANY.format(MAX_PAGES), too_large=True)
         if not (fmt == "tif" and int(img.tag_v2.get(_SUBFILE, 0) or 0) & 1):
             _check_size(img)
             out.append(n)

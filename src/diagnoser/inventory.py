@@ -108,7 +108,7 @@ class Entry:
     format: str | None = None
     pages: int | None = None
     page_kinds: list[str] = field(default_factory=list)
-    problem: str | None = None  # encrypted or unreadable
+    problem: str | None = None  # encrypted, unreadable or too large
     lines: int | None = None  # a tabular or text document's line count
     classifier: str | None = None
     copies: list[tuple[str, str]] = field(default_factory=list)

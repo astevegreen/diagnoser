@@ -119,6 +119,39 @@ def test_a_layout_table_comes_out_line_by_line(web):
     ]
 
 
+def test_a_long_comment_or_an_inner_table_leaves_the_result_on_one_line(web):
+    comment = "".join(f"<p>comment {n}</p>" for n in range(14))
+    row = "<table><tr><td>TSH</td><td>2.1</td><td>{}</td><td>mIU/L</td><td>0.4-4.0</td></tr></table>"
+    assert web(row.format(comment)) == ["TSH | 2.1 | | mIU/L | 0.4-4.0", *(f"comment {n}" for n in range(14))]
+    inner = "<table><tr><td>2.1</td><td>mIU/L</td></tr>{}</table>"
+    one = "<table><tr><td>TSH</td><td>" + inner + "</td><td>0.4-4.0</td></tr></table>"
+    assert web(one.format("")) == ["TSH | 2.1 | mIU/L | 0.4-4.0"]
+    assert web(one.format("<tr><td>note</td></tr>")) == ["TSH | | 0.4-4.0", "2.1 | mIU/L", "note"]
+
+
+def test_a_list_shows_only_what_is_chosen(web):
+    options = "<option>Diabetes<option{}>Asthma</select>"
+    assert web("<p>Seen<select>" + options.format("")) == ["Seen Diabetes"]  # a drop-down shows its first entry
+    for kind in ("multiple", "size=4"):
+        assert web(f"<p>Seen<select {kind}>" + options.format("")) == ["Seen"]
+        assert web(f"<p>Seen<select {kind}>" + options.format(" selected")) == ["Seen Asthma"]
+
+
+@pytest.mark.parametrize("markup", ["<p {}>m</p>", "<span {}>m</span>", "<table><tr><td {}>m</td></tr></table>", "<div {}><p>m</p></div>"])
+def test_a_symbol_font_on_any_element_counts(web, markup):
+    assert web(markup.format('style="font-family:Symbol"') + "<p>m</p>") == ["\u03bc", "m"]
+
+
+def test_a_mark_the_converter_writes_never_hides_a_listed_identity(web):
+    mask = textdoc.Masker(["Jane Sample", "AB-123-456"])
+    lines = web("<p><s>Jane</s> Sample</p><p>Jane <sup>S</sup>ample</p><p>AB<sup>-</sup>123-456 and 10<sup>9</sup>/L</p>"
+                "<p><s>Jane Sample 5.4</s> 5.6</p>")
+    assert mask.lines(lines) == [
+        "[struck out: [redacted]", "[redacted]", "[redacted] and 10^9/L", "[struck out: [redacted] 5.4] 5.6",
+    ]
+    assert [mask(line) for line in lines] == mask.lines(lines)
+
+
 def test_hidden_text_scripts_and_comments_are_left_out_and_counted(web):
     lines = web("""<html><head><title>My results</title><style>p{}</style><script>var a = "5.9";</script></head><body>
         <!-- LDL 999 --><p>LDL 112</p><p style="display: none">LDL 113</p><p style="color:red; VISIBILITY:hidden">LDL 114</p>

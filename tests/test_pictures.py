@@ -352,6 +352,20 @@ def test_the_page_asks_saves_and_shows_a_picture(photo, client):
     assert client.post("/inventory/pictures", data={f"pic-{photo.doc_id}": "document"}).headers["location"].startswith("/inventory?msg=unchanged")
 
 
+def test_a_picture_that_is_only_too_large_says_so(photo, client, monkeypatch):
+    monkeypatch.setattr(pictures, "MAX_PIXELS", 1000)
+    raw = json.loads(photo.json.read_text(encoding="utf-8"))
+    for v in raw["documents"].values():
+        v["classifier"] = "c2"
+    photo.json.write_text(json.dumps(raw), encoding="utf-8")
+    inventory.write(photo.fx.cfg, inventory.scan(photo.fx.cfg).inventory)
+    assert _entry(photo).problem == pages.TOO_LARGE
+    assert "Save a smaller copy as JPG" in client.get("/inventory").text
+    inventory.decide_pictures(photo.fx.data_root, {photo.doc_id: "document"})
+    rep, fake, _ = _run(photo)
+    assert fake.calls == [] and [r for r in rep.skipped if "too large" in r]
+
+
 def test_marking_the_rest_never_approves_and_leaves_what_was_chosen(photo, client):
     other = next(d for d, e in inventory.Inventory.load(photo.json).entries.items() if e.undecided_picture and d != photo.doc_id)
     client.post("/inventory/pictures", data={f"pic-{photo.doc_id}": "document", f"pic-{other}": "", "rest": "not_document"})

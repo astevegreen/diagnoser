@@ -705,7 +705,7 @@ Records that already come machine-readable (lab exports, Markdown notes and the 
   - CSV and TSV: read through a mapping file, with no model (route A).
   - Markdown (`.md`, `.markdown`) and plain text (`.txt`): structured by Gemini from the text alone, with no image (route B).
   - HTML (`.html`, `.htm`) and DOCX: route B after a converter from the standard library (`doclines.py`), so raw tags never reach Gemini. The owner's request of 23 Dec 2026 replaces the earlier condition, "only if the inventory counts such files".
-    - A table row is one line with its cells in place (`TSH | 2.1 mIU/L | | 0.4-4.0`), so a test, its value, unit and range stay together. A raised mark is written `^1`, never run into a number.
+    - A table row is one line with its cells in place (`TSH | 2.1 mIU/L | | 0.4-4.0`), so a test, its value, unit and range stay together. Only a long cell (a comment, a table inside the cell) goes on lines of its own, beside the row's line. A raised mark is written `^1`, never run into a number.
     - HTML: scripts, styles, comments and hidden text are dropped. DOCX: headers, footers, text boxes, footnotes and endnotes are kept, each labelled; tracked deletions and hidden text are dropped, tracked insertions kept. The review screen says what was left out.
     - The converter's version (`docx-1`, `html-1`) is in the cache key and on the staged document; `text-1` for Markdown and text is unchanged. Changing a converter also raises `pages.CLASSIFIER_VERSION`, so line counts are taken again.
     - `.doc`, `.docm`, `.mhtml` and a Word file with a password stay out: save them as `.docx` or PDF.

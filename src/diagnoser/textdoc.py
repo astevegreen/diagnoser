@@ -11,7 +11,8 @@
   characters or more. A single-word name is never masked, since it would mask
   ordinary words. Matching also ignores accents and invisible characters, as
   the scrubber does, and `Masker.lines` masks a listed text that a hyphen
-  breaks at a line's end on both lines, so the line numbers stay.
+  breaks at a line's end on both lines, so the line numbers stay. The marks
+  doclines.py writes inside a word ("^", "[struck out: ") don't hide one.
 - **Checks.** Each row's cited lines are read as one run of words with
   Markdown's marks removed, and dates are never taken as results:
   - a lab row's test name must be there (`test_name_not_on_lines`), and its
@@ -124,6 +125,24 @@ def read_document(path: Path, fmt: str | None = None) -> doclines.Converted:
 _CUT_WORD = re.compile(r"[^\W\d_][-\u00ad\u2010\u2011]\Z")
 
 
+# What doclines.py writes into a line; a listed text is looked for with and without them.
+_WRITTEN = re.compile(r"\[struck out: |\^")
+_WRITTEN_STRUCK = re.compile(r"\[struck out: |\^|\]")
+
+
+def _unmarked(line: str) -> tuple[str, list[int]] | None:
+    """The line without the converters' marks, and where each character left of it stood; None when it holds none."""
+    if not _WRITTEN.search(line):
+        return None
+    marks = _WRITTEN_STRUCK if "[struck out: " in line else _WRITTEN
+    kept, at = [], 0
+    for m in marks.finditer(line):
+        kept += range(at, m.start())
+        at = m.end()
+    kept += range(at, len(line))
+    return "".join(line[i] for i in kept), kept
+
+
 class Masker:
     """Masks the listed identities a text document may hold before it is sent (PLAN §6.4)."""
 
@@ -146,16 +165,23 @@ class Masker:
             terms += [t for f in ("identifiers", "phones") for t in person.get(f, []) if len(t.strip()) >= MIN_MASKED]
         return cls(terms)
 
+    def _spans(self, line: str) -> list[tuple[int, int]]:
+        found = mask_spans(line, self._ways)
+        if (view := _unmarked(line)) is not None:
+            text, kept = view
+            found += [(kept[s], kept[e - 1] + 1) for s, e in mask_spans(text, self._ways) if e > s]
+        return sorted(found)
+
     def __call__(self, line: str) -> str:
         line = unicodedata.normalize("NFC", line)
-        return cover(line, mask_spans(line, self._ways))
+        return cover(line, self._spans(line))
 
     def lines(self, lines: list[str]) -> list[str]:
         """Every line masked, still one for one. A listed text broken by a hyphen at a line's end is masked on both
         lines, whether the hyphen is its own ("Fern-Hollow") or only marks the break ("Fern-hollow" for "Fernhollow").
         Nothing else is matched across lines: a run of values down a column could read as a listed number."""
         lines = [unicodedata.normalize("NFC", line) for line in lines]
-        spans = [mask_spans(line, self._ways) for line in lines]
+        spans = [self._spans(line) for line in lines]
         for n, (line, after) in enumerate(zip(lines, lines[1:])):
             head, tail = line.rstrip(), after.lstrip()
             if not (_CUT_WORD.search(head) and tail[:1].isalpha()):

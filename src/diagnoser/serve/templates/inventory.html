@@ -91,7 +91,7 @@
         <tr><th>Picture</th><th>Pages</th><th>What it is</th></tr>
         {% for r in g.entries %}
         <tr>
-          <td><span class="path">{{ r.e.path }}</span>{% if r.e.problem %} <span class="banner fail tag">{{ r.e.problem }}</span> <span class="muted">Open it on this computer and save it again as JPG or PDF.</span>{% else %} <a href="/inventory/picture/{{ r.e.doc_id }}.png" target="_blank" rel="noopener">View<span class="visually-hidden"> {{ r.e.path }}</span></a>{% endif %}</td>
+          <td><span class="path">{{ r.e.path }}</span>{% if r.e.problem %} <span class="banner fail tag">{{ r.e.problem }}</span> <span class="muted">{% if r.e.problem == "too large" %}Save a smaller copy as JPG, or split a file of many pages.{% else %}Open it on this computer and save it again as JPG or PDF.{% endif %}</span>{% else %} <a href="/inventory/picture/{{ r.e.doc_id }}.png" target="_blank" rel="noopener">View<span class="visually-hidden"> {{ r.e.path }}</span></a>{% endif %}</td>
           <td>{{ r.e.pages or "—" }}</td>
           <td>
             <select name="pic-{{ r.e.doc_id }}" aria-label="What {{ r.e.path }} is">

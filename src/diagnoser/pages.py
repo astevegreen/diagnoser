@@ -61,6 +61,7 @@ PAGE_KINDS = (DIGITAL, SCAN, SCAN_TEXT, BLANK)
 
 # Problems, as labels safe to print.
 ENCRYPTED, UNREADABLE = "encrypted", "unreadable"
+TOO_LARGE = "too large"  # a picture over the pixel or page cap (pictures.py): the file is fine
 
 # Thresholds (fractions of the page area, character counts).
 IMAGE_PAGE = 0.5  # an image covering this much of the page makes it image-first
@@ -208,8 +209,8 @@ def classify_file(path: Path, kind: str, fmt: str) -> FileInfo:
         try:
             info.pages = pictures.page_count(path, fmt)
             info.page_kinds = [SCAN] * info.pages
-        except (pictures.PictureError, OSError):
-            info.problem = UNREADABLE
+        except (pictures.PictureError, OSError) as exc:
+            info.problem = TOO_LARGE if getattr(exc, "too_large", False) else UNREADABLE
         return info
     if kind in LINE_KINDS:
         from diagnoser import doclines, textdoc
