@@ -42,7 +42,8 @@ from diagnoser.records import AUTHORS
 NO_AUTHOR = "no author yet; say on the Extract page who wrote it"
 NOT_APPROVED = "written by you or with an AI, and not approved; look at what would be sent on the Extract page"
 CHANGED = "what would be sent changed since you approved it; look at it again on the Extract page"
-CHANGED_MEANWHILE = "what you said about it, or your privacy list, changed while this run went on, so it wasn't sent; run it again"
+CHANGED_MEANWHILE = "what you said about it, or your privacy list, changed while this run went on; run it again"
+SENT_BEFORE = "already sent to Gemini, but not sent again: "  # and why: a second reading, or another try, that didn't go
 LEFT_OUT = "left out on the Extract page"
 UNREADABLE = "what would be sent couldn't be read; open the file to check it, or leave it out on the Extract page"
 WAITING = (NO_AUTHOR, NOT_APPROVED, CHANGED)  # the ones that wait for the owner
@@ -142,14 +143,28 @@ def require(entry: Entry, path: Path, masker: textdoc.Masker) -> Outgoing | None
     return out
 
 
-def recheck(root: Path, entry: Entry, path: Path) -> None:
+def recheck(root: Path, entry: Entry, path: Path, lines: list[str] | None = None, sent: bool = False) -> None:
     """Right before a request: a UserError unless the inventory and the privacy list, as they are on disk now, still let
-    this document go as `require` cleared it. A run lasts, and the owner can change either meanwhile."""
-    now = Inventory.load_or_empty(root / "private" / "inventory.json").entries.get(entry.doc_id)
-    if now is None or (now.author, now.sending, now.approved) != (entry.author, entry.sending, entry.approved):
-        raise UserError(CHANGED_MEANWHILE)
-    if now.author in PERSONAL:
-        require(now, path, textdoc.Masker.from_identities(root / "private" / "identities.json", personal=True))
+    this document go as `require` cleared it. A run lasts, and the owner can change either meanwhile. `lines` are a text
+    document's masked lines in the request. `sent` says a request with this document has gone out before, which the
+    reason then says too."""
+    try:
+        now = Inventory.load_or_empty(root / "private" / "inventory.json").entries.get(entry.doc_id)
+        if now is None:
+            raise UserError(CHANGED_MEANWHILE)
+        if (now.author, now.sending, now.approved) != (entry.author, entry.sending, entry.approved):
+            raise UserError(CHANGED_MEANWHILE if now.kept_as_note else undecided(now) or CHANGED_MEANWHILE)
+        personal = now.author in PERSONAL
+        if personal or lines is not None:
+            masker = textdoc.Masker.from_identities(root / "private" / "identities.json", personal=personal)
+            if personal:
+                require(now, path, masker)
+            elif masker.lines(textdoc.read_lines(path, entry.format)[0]) != lines:
+                raise UserError(CHANGED_MEANWHILE)
+    except UserError as exc:
+        if sent:
+            raise UserError(f"{SENT_BEFORE}{exc}") from None
+        raise
 
 
 def blocked(entry: Entry, path: Path, masker: textdoc.Masker) -> str | None:
@@ -187,13 +202,18 @@ def _set_author(entry: Entry, author: str | None) -> bool:
 
 
 def set_authors(root: Path, choices: dict[str, str | None]) -> int:
-    """Say who wrote each document (None: not decided). Returns how many changed. A new author drops the old approval."""
+    """Say who wrote each document (None: not decided). Returns how many changed. A new author drops the old approval, and
+    replaces the one in a draft saved on Review before."""
+    from diagnoser import review
 
     def change(inv: Inventory) -> int:
-        return sum(
-            _set_author(e, author) for doc_id, author in choices.items()
-            if (e := inv.entries.get(doc_id)) is not None and needs_author(e) and author in (None, *AUTHORS)
-        )
+        changed = [
+            (doc_id, author) for doc_id, author in choices.items()
+            if (e := inv.entries.get(doc_id)) is not None and needs_author(e) and author in (None, *AUTHORS) and _set_author(e, author)
+        ]
+        for doc_id, author in changed:
+            review.take_author(root, doc_id, author)
+        return len(changed)
 
     return _change(root, change)
 

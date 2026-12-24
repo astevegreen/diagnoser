@@ -16,8 +16,9 @@
   A document the owner or an AI chat wrote (sending.py) gets more: what looks
   like an email, a phone number, an SSN, a street address or a labelled ID is
   masked too, a listed text of several words also where a line breaks it, and a
-  listed name of one word: as listed, with a capital, or all in capitals, so
-  "Will" is masked and "will" is not. The owner sees the result before it goes.
+  listed name of one word, or one word of three letters or more of a longer
+  name: as listed or with a capital letter in it, so "Will" is masked and "will"
+  is not (`scrub.capitalised`). The owner sees the result before it goes.
 - **Checks.** Each row's cited lines are read as one run of words with
   Markdown's marks removed, and dates are never taken as results:
   - a lab row's test name must be there (`test_name_not_on_lines`), and its
@@ -58,7 +59,7 @@ from diagnoser.checks import (_DATE, EVENTS, Check, _bare, _has_phrase, _join_sp
                               check_event_rows, check_family_line, check_family_rows, check_flags,
                               check_homes, check_measurement_flags, check_skin_allergies, parse_range, same_result, signed_number, to_number)
 from diagnoser.errors import UserError
-from diagnoser.scrub import DETECTORS, MASK, cover, fold, load_identities, mask_spans, term_pattern
+from diagnoser.scrub import DETECTORS, MASK, capitalised, cover, fold, load_identities, mask_spans, name_parts, term_pattern
 from diagnoser.textfile import decode, normalize
 
 CONVERTER_VERSION = "text-1"  # of Markdown and plain text; doclines.VERSIONS has the others
@@ -172,7 +173,7 @@ def _over_lines(terms: set[str]) -> re.Pattern | None:
 class Masker:
     """Masks the listed identities a text document may hold before it is sent (PLAN §6.4). With `personal`, for a
     document the owner or an AI chat wrote, also the `PERSONAL_SHAPES`, a listed text that a line break splits, and the
-    `single` names, those of one word."""
+    `single` names, those of one word and the words of the longer ones."""
 
     def __init__(self, terms: list[str], personal: bool = False, single: list[str] | None = None):
         self.terms = sorted({t.strip() for t in terms if t and t.strip()}, key=len, reverse=True)
@@ -188,10 +189,8 @@ class Masker:
             self._ways.append([DETECTORS[k] for k in PERSONAL_SHAPES])
             names = {unicodedata.normalize("NFC", n.strip()) for n in single or []}
             names |= {fold(n).strip() for n in names}
-            spelled = {s for n in names if len(n) > 1 for s in (n, n[0].upper() + n[1:], n.upper())}
-            if spelled:
-                each = "|".join(map(re.escape, sorted(spelled, key=lambda s: (-len(s), s))))
-                self._ways.append([re.compile(rf"(?<!\w)(?:{each})(?!\w)")])
+            if names := {n for n in names if len(n) > 1}:
+                self._ways.append([capitalised(names)])
 
     @classmethod
     def from_identities(cls, path: Path, personal: bool = False) -> "Masker":
@@ -199,7 +198,7 @@ class Masker:
         single: list[str] = []
         for person in load_identities(path)["profiles"].values():
             terms += [n for n in person.get("names", []) if len(n.split()) >= 2]
-            single += [n for n in person.get("names", []) if len(n.split()) == 1]
+            single += [p for n in person.get("names", []) for p in ([n] if len(n.split()) == 1 else []) + name_parts(n)]
             terms += person.get("addresses", []) + person.get("emails", [])
             terms += [t for f in ("identifiers", "phones") for t in person.get(f, []) if len(t.strip()) >= MIN_MASKED]
         return cls(terms, personal, single)

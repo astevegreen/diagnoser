@@ -29,8 +29,8 @@
 {% endif %}
 
 {% macro author_options(chosen, blank) %}
-<option value=""{% if not chosen %} selected{% endif %}>{{ blank }}</option>
-{% for value, label in authors.labels.items() %}<option value="{{ value }}"{% if chosen == value %} selected{% endif %}>{{ label }}</option>
+{% if not chosen %}<option value="" selected>{{ blank }}</option>
+{% endif %}{% for value, label in authors.labels.items() %}<option value="{{ value }}"{% if chosen == value %} selected{% endif %}>{{ label }}</option>
 {% endfor %}
 {% endmacro %}
 

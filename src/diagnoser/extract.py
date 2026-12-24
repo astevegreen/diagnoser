@@ -537,7 +537,7 @@ def extract_document(
     staging_path = root / "staging" / profile / f"{entry.doc_id}.json"
     said = {"author": cleared.author, "approved": cleared.mark} if cleared else {}
     still = partial(sending.recheck, root, entry, path)  # reading the pages takes a while
-    ex, cached = transcribe_cached(transcriber, TranscribeRequest(entry.sha256, tuple(read.inputs), **said), staging_path, before=still)
+    ex, cached = transcribe_cached(transcriber, TranscribeRequest(entry.sha256, tuple(read.inputs), before=still, **said), staging_path)
     rows = [r.model_dump() for r in ex.lab_results]
     measured = [r.model_dump() for r in ex.measurements]
     found = scan_checks(check_lab_rows(rows, read.words) + check_measurements(measured, read.words, rows), read.scans)
@@ -559,8 +559,9 @@ def extract_document(
     if poor:
         again = tuple(p for p in read.inputs if p.page in poor)
         second, _ = transcribe_cached(
-            transcriber, TranscribeRequest(entry.sha256, again, hint=SECOND_PASS_HINT, media_resolution=SECOND_PASS_RESOLUTION, **said),
-            staging_path, slot="second", pages=poor, before=still,
+            transcriber, TranscribeRequest(entry.sha256, again, hint=SECOND_PASS_HINT, media_resolution=SECOND_PASS_RESOLUTION,
+                                           before=partial(still, sent=True), **said),
+            staging_path, slot="second", pages=poor,
         )
         found += compare_passes(rows, [r.model_dump() for r in second.lab_results], poor)
         found += compare_measured_passes(measured, [r.model_dump() for r in second.measurements], poor)
@@ -742,8 +743,8 @@ def extract_text_document(
     lines, encoding = textdoc.read_lines(path, entry.format)
     masked = list(cleared.lines) if cleared else masker.lines(lines)
     staging_path = root / "staging" / profile / f"{entry.doc_id}.json"
-    request = _text_request(entry, masked, cleared)
-    ex, cached = transcribe_cached(transcriber, request, staging_path, before=partial(sending.recheck, root, entry, path))
+    request = replace(_text_request(entry, masked, cleared), before=partial(sending.recheck, root, entry, path, masked))
+    ex, cached = transcribe_cached(transcriber, request, staging_path)
     rows = {t: [r.model_dump() for r in getattr(ex, t)] for t in textdoc.TABLES}
     found, uncited = textdoc.check_text(rows, masked)
     extra = {"converter": request.converter, "encoding": encoding, "uncited_lines": uncited}

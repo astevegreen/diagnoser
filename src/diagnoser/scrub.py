@@ -174,6 +174,22 @@ def _is_name(term: str) -> bool:
     return not re.search(r"[\d_@]", term)
 
 
+def name_parts(name: str) -> list[str]:
+    """The words of a listed name that are long enough to match on their own."""
+    return [p for p in re.split(r"[\s,.-]+", name) if len(p) >= MIN_PART]
+
+
+def capitalised(names: set[str]) -> re.Pattern:
+    """Names of one word where they stand as listed or with a capital letter in them: "Will" and "WILL", listed as either,
+    and not "will", which is a word too. Only a letter beside one hides it, so "_Will_" is found."""
+    def one_of(texts):
+        return "|".join(map(re.escape, sorted(texts, key=lambda s: (-len(s), s))))
+
+    words = {n.lower() for n in names} - names
+    plain = rf"(?!(?-i:{one_of(words)}){_NOT_LETTER_AFTER})" if words else ""
+    return re.compile(rf"{_NOT_LETTER_BEFORE}{plain}(?:{one_of(names | {n.upper() for n in names})}){_NOT_LETTER_AFTER}", re.IGNORECASE)
+
+
 def edges(first: str, last: str, term: str) -> tuple[str, str]:
     """The boundaries around a listed name whose first and last words (in the order matched) are `first` and `last`.
     A whole name of several words, or an end word of `EDGE_LETTERS` letters or more, needs only a non-letter beside
@@ -306,7 +322,7 @@ class Scrubber:
             for field in FIELDS:
                 strings += person.get(field, [])
             for name in person.get("names", []):
-                strings += [p for p in re.split(r"[\s,.-]+", name) if len(p) >= MIN_PART]
+                strings += name_parts(name)
         return cls(strings)
 
     def __call__(self, text):

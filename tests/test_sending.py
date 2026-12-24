@@ -364,10 +364,24 @@ def test_the_owners_word_is_read_again_right_before_the_request(home):
             return []
 
     home.allow(scan)
-    assert home.run(scan, engine=Slow()).skipped == {sending.CHANGED_MEANWHILE: 1} and home.fake.calls == []
+    assert home.run(scan, engine=Slow()).skipped == {sending.LEFT_OUT: 1} and home.fake.calls == []
     home.allow(scan)
     home.fake = Meanwhile(lambda: sending.decide(home.root, scan, inventory.LEAVE_OUT))
-    assert home.run(scan).skipped == {sending.CHANGED_MEANWHILE: 1} and len(home.fake.calls) == 1  # not a second time
+    assert home.run(scan).skipped == {sending.SENT_BEFORE + sending.LEFT_OUT: 1} and len(home.fake.calls) == 1  # not a second time
+
+
+def test_a_name_listed_right_before_a_clinics_text_goes_stops_it(home, monkeypatch):
+    sending.set_authors(home.root, {home.note: "provider"})
+    real, todo = textdoc.read_lines, [lambda: home.hide("Vitamin D3")]
+
+    def late(*args):
+        if todo:
+            todo.pop()()
+        return real(*args)
+
+    monkeypatch.setattr(textdoc, "read_lines", late)
+    assert home.run().skipped == {sending.CHANGED_MEANWHILE: 1} and home.fake.calls == []
+    assert home.run().staged == 1 and "Vitamin D3" not in home.fake.calls[0].text
 
 
 # ---- one-word names ------------------------------------------------------------------------------------------------
@@ -389,12 +403,50 @@ def test_a_listed_name_of_one_word_is_masked_in_a_personal_file_only(home):
     assert "Marekson says TSH 2.41" in home.fake.calls[1].text  # §6.4: a clinic's text keeps a word that may be ordinary
 
 
-def test_the_check_page_says_a_short_number_stays(home):
+@pytest.mark.parametrize(("listed", "line", "sent"), [
+    ("Marekson", "_Marekson_ came, **Marekson** left, Marekson2", "_[redacted]_ came, **[redacted]** left, [redacted]2"),
+    ("MAREKSON", "Marekson came; marekson too", "[redacted] came; marekson too"),
+    ("MCMAREK", "McMarek came", "[redacted] came"),
+    ("marekson", "Marekson came; marekson too", "[redacted] came; [redacted] too"),
+    ("Jo Marekson", "Marekson came, _Jo_ too; mareksonite", "[redacted] came, _Jo_ too; mareksonite"),  # "Jo" is under three letters
+    ("Fern-Hollow", "Fern-hollow and Hollow, by a hollow fern", "[redacted] and [redacted], by a hollow fern"),
+])
+def test_how_a_listed_name_may_be_written_in_a_personal_file(home, listed, line, sent):
+    home.hide(listed)
+    assert setup_page.personal_masker(home.root)(line) == sent
+
+
+def test_the_check_page_says_what_can_stay(home):
     sending.set_authors(home.root, {home.note: "self"})
-    assert "A listed number shorter than 6 characters stays" in home.client().get(f"/setup/run/extract/check/{home.note}").text
+    page = home.client().get(f"/setup/run/extract/check/{home.note}").text
+    assert "a single name in small letters" in page and "a number shorter than 6 characters" in page
 
 
 # ---- a document already read, waiting in Review --------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("staged_as", ["provider", None])
+@pytest.mark.parametrize("which", ["note", "digital"])
+def test_review_goes_by_the_author_given_on_the_extract_page(home, which, staged_as):
+    doc_id = home.note if which == "note" else home.key(which)
+    sending.set_authors(home.root, {doc_id: "provider"})
+    home.run(doc_id)
+    path = home.root / "staging" / "pa" / f"{doc_id}.json"
+    if staged_as is None:  # staged before anyone was asked
+        staging = home.staged(doc_id)
+        del staging["record"]["authored_by"]
+        path.write_text(json.dumps(staging), encoding="utf-8")
+    c = home.client()
+    review.save_draft(home.root, "pa", doc_id, {"doc_type": "letter", "authored_by": "provider"})  # an older word
+    c.post("/setup/run/extract/authors", data={f"author-{doc_id}": "ai"}, headers=POST)
+    model = review.screen(home.root, "pa", doc_id, cfg=home.fx.cfg)
+    assert (model["doc"]["authored_by"], model["doc"]["doc_type"]) == ("ai", "letter")  # the rest of the draft stays
+    assert re.findall(r'name="authored_by" value="(\w+)" checked', c.get(f"/review/pa/{doc_id}").text) == ["ai"]
+    review.save_draft(home.root, "pa", doc_id, {"doc_type": "letter", "authored_by": "self"})
+    assert review.screen(home.root, "pa", doc_id, cfg=home.fx.cfg)["doc"]["authored_by"] == "self"  # a newer one
+    review.verify(home.root, "pa", doc_id, {"doc_type": "letter", "doc_date": "2025-03-14"}, "test")  # a form that doesn't say
+    verified = json.loads((home.root / "verified" / "pa" / f"{doc_id}.json").read_text(encoding="utf-8"))
+    assert verified["authored_by"] == "ai" and home.entry(doc_id).author == "ai"
 
 
 def test_a_document_read_before_this_can_be_cleared_and_read_again(home):
@@ -413,7 +465,9 @@ def test_a_document_read_before_this_can_be_cleared_and_read_again(home):
     assert "Already read, waiting in Review (1)" in page and page.count(f'name="author-{home.note}"') == 1
     c.post("/setup/run/extract/authors", data={f"author-{home.note}": "self"}, headers=POST)
     url = f"/setup/run/extract/check/{home.note}"
-    assert f'href="{url}"' in c.get("/setup/run/extract").text
+    page = c.get("/setup/run/extract").text
+    row = page[page.index(f'name="author-{home.note}"'):]
+    assert f'href="{url}"' in page and "Not decided" not in row[:row.index("</select>")]  # it has an author: no blank to pick
     c.post(url, data={"choice": "send", "mark": home.shown().mark}, headers=POST)
     assert home.run().staged == 1 and home.staged()["record"]["authored_by"] == "self"
 

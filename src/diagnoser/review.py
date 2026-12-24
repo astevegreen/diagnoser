@@ -499,6 +499,33 @@ def _draft(staging: dict) -> dict:
     return review.get("draft", {}) if review.get("record") == record_hash(staging["record"]) else {}
 
 
+def _author(root: Path, doc_id: str, staging: dict) -> str | None:
+    """Who wrote a document, as Review offers it when no draft says: the owner's word on the Extract page, which can be
+    newer than what was staged, else the record's. A document verified before goes by its record."""
+    rec = staging["record"]
+    if staging.get("status") != REOPENED and rec.get("source_kind") in AUTHORED_KINDS:
+        try:
+            entry = Inventory.load_or_empty(root / "private" / "inventory.json").entries.get(doc_id)
+        except (UserError, OSError):
+            entry = None
+        if entry is not None and entry.author in AUTHORS:
+            return entry.author
+    return rec.get("authored_by")
+
+
+def take_author(root: Path, doc_id: str, author: str | None) -> None:
+    """The owner just said on the Extract page who wrote a document: a draft saved on Review before that takes it over."""
+    for path in (root / "staging").glob(f"*/{doc_id}.json"):
+        try:
+            staging = json.loads(path.read_text(encoding="utf-8"))
+        except ValueError:  # Review says so when it is opened
+            continue
+        if "record" not in staging or not (draft := _draft(staging)) or draft.get("authored_by") in (None, author):
+            continue
+        staging["review"]["draft"] = {k: v for k, v in draft.items() if k != "authored_by"} | ({"authored_by": author} if author else {})
+        atomic_write_text(path, json.dumps(staging, indent=2, ensure_ascii=False, sort_keys=True) + "\n")
+
+
 def source_lines(cfg, doc_id: str, expected_sha256: str | None = None) -> tuple[list[str] | None, str | None]:
     """A text document's numbered lines, read per request after the hash check; else (None, reason)."""
     got, reason, _ = source_document(cfg, doc_id, expected_sha256)
@@ -653,7 +680,8 @@ def screen(root: Path, profile: str, doc_id: str, typed: dict[str, str] | None =
     rendered_markdown = markdown_view.render_markdown(text_lines) if text_lines is not None and not converted else None
     text_redacted = sum(line.count(MASK) for line in text_lines) if text_lines else 0
     redacted_count = max(_count_redacted_in_record(staging["record"]), text_redacted)
-    doc_vals = {f: draft.get(f, str(rec.get(f) or "")) for f in DOC_FIELDS}
+    read = rec | {"authored_by": _author(root, doc_id, staging)}
+    doc_vals = {f: draft.get(f, str(read.get(f) or "")) for f in DOC_FIELDS}
     doc_vals["doc_date"] = normalize_valid_compact_date(doc_vals["doc_date"]) or ""
     doc_date_read = date_read("record", None, "doc_date", doc_vals["doc_date"])
     return {
@@ -1055,7 +1083,8 @@ def _undate_home(items: list[dict | None], staging: dict) -> None:
             item.pop("measured_at", None)
 
 
-def verified_record(staging: dict, form: dict[str, str], machine: str, now: str, revision: int = 1) -> dict:
+def verified_record(staging: dict, form: dict[str, str], machine: str, now: str, revision: int = 1, author: str | None = None) -> dict:
+    """`author` is who wrote it when the form doesn't say (`_author`)."""
     rec = dict(staging["record"])
     for f in ("doc_type", "doc_date"):
         if f in form:
@@ -1065,7 +1094,7 @@ def verified_record(staging: dict, form: dict[str, str], machine: str, now: str,
             rec[f] = val or None
     if isinstance(rec.get("doc_date"), str) and rec["doc_date"]:
         rec["doc_date"] = normalize_compact_date(rec["doc_date"]) or None
-    author = ((form["authored_by"] if "authored_by" in form else rec.get("authored_by")) or "").strip()
+    author = ((form["authored_by"] if "authored_by" in form else author or rec.get("authored_by")) or "").strip()
     if rec.get("source_kind") in AUTHORED_KINDS and author in AUTHORS:
         rec["authored_by"] = author
     elif rec.get("source_kind") == TEXT:
@@ -1221,7 +1250,7 @@ def verify(root: Path, profile: str, doc_id: str, form: dict[str, str], machine:
         raise UserError(f"document {doc_id} is already verified")
     else:
         revision, current = 1, None
-    rec = verified_record(staging, form, machine, now, revision)
+    rec = verified_record(staging, form, machine, now, revision, _author(root, doc_id, staging))
     check_document(doc_id, rec)
     scrub = Scrubber.from_identities(root / "private" / "identities.json")
     left = list(scrub.survivors(json.dumps(rec, ensure_ascii=False)))

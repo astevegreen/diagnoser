@@ -56,7 +56,7 @@
   {% elif not has_gemini_key %}<p class="banner warn">No AI reader key is saved yet: <a href="/setup#gemini-key">add it on Setup</a> first.</p>{% endif %}
   {% if out %}
   <h2>What Gemini {{ "got" if kept == "read" else "would get" }}</h2>
-  <p>A listed number shorter than 6 characters stays, since it could be a result. Read the text for a name or detail that is still there. If you find one, add it to the <a href="/setup#identities">privacy list</a> and open this page again.</p>
+  <p>Two things on your list can stay: a single name in small letters, so "will" stays when "Will" is listed, and a number shorter than 6 characters, since it could be a result. Read the text for a name or detail that is still there. If you find one, add it to the <a href="/setup#identities">privacy list</a> and open this page again.</p>
   <pre class="numbered">{% for line in out.lines %}{{ "%4d" | format(loop.index) }}  {{ line | highlight_redacted }}
 {% endfor %}</pre>
   {% endif %}

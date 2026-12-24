@@ -34,6 +34,7 @@ from __future__ import annotations
 
 import json
 import time
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Protocol
@@ -161,6 +162,9 @@ class TranscribeRequest:
     # For a personal document: who wrote it, and the mark of what the owner approved. Part of the cache key.
     author: str | None = None
     approved: str | None = None
+    # Called right before every request, with `sent=True` before one that is tried again; what it raises stops it. No part
+    # of what is asked, so of no key either.
+    before: Callable[..., None] | None = field(default=None, compare=False, repr=False)
 
     @property
     def expected_version(self) -> str:
@@ -299,6 +303,8 @@ class GeminiTranscriber:
             self._pause(RETRY_DELAYS[min(attempt, len(RETRY_DELAYS)) - 1])
             if self._cancelled():
                 raise Cancelled()
+            if request.before is not None:
+                request.before(sent=True)
         raise AssertionError("unreachable")  # pragma: no cover
 
     def transcribe(self, request: TranscribeRequest) -> dict:
@@ -370,14 +376,13 @@ def rejected_slots(staging: dict, sha256: str, prompt_versions: tuple[str, ...],
 
 
 def transcribe_cached(
-    transcriber: Transcriber, request: TranscribeRequest, staging_path: Path, slot: str = "main", pages: list[int] | None = None,
-    before=None,
+    transcriber: Transcriber, request: TranscribeRequest, staging_path: Path, slot: str = "main", pages: list[int] | None = None
 ) -> tuple[Extraction | TextExtraction, bool]:
     """The validated extraction for a document, from the staging file's cache or the transcriber.
 
     `slot` names the pass ("main", or "second" for a poor page extracted twice);
     `pages` names the pages a partial pass sent, and is part of its cache key.
-    `before` is called right before a request goes out, never for a kept reply; what it raises stops the request.
+    The request's `before` is called right before it goes out, never for a kept reply.
     Returns the extraction and whether it came from the cache. Other keys in the
     staging file (checks, review progress) are kept.
 
@@ -402,8 +407,8 @@ def transcribe_cached(
         else:  # this build accepts what it refused before: no second payment
             _keep(staging_path, staging, slot, key | {"reply": kept["reply"]}, drop=REJECTED + slot)
             return extraction, True
-    if before is not None:
-        before()
+    if request.before is not None:
+        request.before()
     try:
         reply = transcriber.transcribe(request)
         extraction = check(reply)
