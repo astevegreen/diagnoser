@@ -109,6 +109,9 @@ def test_every_record_table_loads_and_rebuilds_identically(fx, no_network):
         "immunizations": [{"page": 1, "vaccine": "Tdap", "given_at": "2019", "status": "given"}],
         "procedures": [{"page": 1, "name": "Colonoscopy", "status": "planned"}],
         "family_history": [{"page": 1, "relation": "mother", "condition": "Zindlewort syndrome", "status": "present"}],
+        "questionnaires": [{"page": 1, "instrument": "PHQ-9", "score_raw": "9", "score_num": 9, "score_max": 27, "answered_at": "2025-02-01"}],
+        "cultures": [{"page": 1, "specimen": "Urine", "organism": "Escherichia coli", "collected_at": "2025-02-01"}],
+        "susceptibilities": [{"page": 1, "organism": "Escherichia coli", "antibiotic": "Ampicillin", "value_raw": ">=32", "result": "R"}],
         "notes": [{"page": 1, "section": "assessment", "text": "Synthetic narrative."}],
         "med_mentions": [{"page": 1, "name_raw": "Examplestatin 20 mg", "dose_raw": "20 mg", "context": "med_list"}],
     }
