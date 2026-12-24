@@ -229,14 +229,15 @@ def decide(root: Path, doc_id: str, choice: str | None, mark: str | None = None,
     or None for undecided. `author` is set with it when given. Returns whether anything changed."""
     if choice not in (None, SEND, KEEP_NOTE, LEAVE_OUT) or (choice == SEND) != bool(mark):
         raise UserError("pick what to do with this document")
+    from diagnoser import review
 
     def change(inv: Inventory) -> int:
         e = inv.entries.get(doc_id)
         if e is None or not needs_author(e):
             return 0
         before = (e.author, e.sending, e.approved)
-        if author in AUTHORS:
-            _set_author(e, author)
+        if author in AUTHORS and _set_author(e, author):
+            review.take_author(root, doc_id, author)
         if e.author in PERSONAL:
             e.sending, e.approved = choice, mark
         return int((e.author, e.sending, e.approved) != before)

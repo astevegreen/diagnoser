@@ -179,15 +179,23 @@ def name_parts(name: str) -> list[str]:
     return [p for p in re.split(r"[\s,.-]+", name) if len(p) >= MIN_PART]
 
 
-def capitalised(names: set[str]) -> re.Pattern:
+def capitalised(names: set[str]) -> list[re.Pattern]:
     """Names of one word where they stand as listed or with a capital letter in them: "Will" and "WILL", listed as either,
-    and not "will", which is a word too. Only a letter beside one hides it, so "_Will_" is found."""
+    and not "will", which is a word too. Only a letter beside one hides it, so "_Will_" is found. One shorter than
+    `EDGE_LETTERS` isn't found beside a digit, or where a `_` joins it to more text: "_Ana_", not "ANA2" or "ANA_IFA"."""
     def one_of(texts):
         return "|".join(map(re.escape, sorted(texts, key=lambda s: (-len(s), s))))
 
-    words = {n.lower() for n in names} - names
-    plain = rf"(?!(?-i:{one_of(words)}){_NOT_LETTER_AFTER})" if words else ""
-    return re.compile(rf"{_NOT_LETTER_BEFORE}{plain}(?:{one_of(names | {n.upper() for n in names})}){_NOT_LETTER_AFTER}", re.IGNORECASE)
+    out = []
+    for some, before, after in (
+        ({n for n in names if len(n) >= EDGE_LETTERS}, _NOT_LETTER_BEFORE, _NOT_LETTER_AFTER),
+        ({n for n in names if len(n) < EDGE_LETTERS}, r"(?<![^\W_])(?<![^\W_]_)", r"(?!_?[^\W_])"),
+    ):
+        if some:
+            words = {n.lower() for n in some} - some
+            plain = rf"(?!(?-i:{one_of(words)}){after})" if words else ""
+            out.append(re.compile(rf"{before}{plain}(?:{one_of(some | {n.upper() for n in some})}){after}", re.IGNORECASE))
+    return out
 
 
 def edges(first: str, last: str, term: str) -> tuple[str, str]:

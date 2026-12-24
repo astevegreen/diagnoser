@@ -189,8 +189,7 @@ class Masker:
             self._ways.append([DETECTORS[k] for k in PERSONAL_SHAPES])
             names = {unicodedata.normalize("NFC", n.strip()) for n in single or []}
             names |= {fold(n).strip() for n in names}
-            if names := {n for n in names if len(n) > 1}:
-                self._ways.append([capitalised(names)])
+            self._ways += [[rx] for rx in capitalised({n for n in names if len(n) > 1})]
 
     @classmethod
     def from_identities(cls, path: Path, personal: bool = False) -> "Masker":

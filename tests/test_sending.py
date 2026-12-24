@@ -409,6 +409,7 @@ def test_a_listed_name_of_one_word_is_masked_in_a_personal_file_only(home):
     ("MCMAREK", "McMarek came", "[redacted] came"),
     ("marekson", "Marekson came; marekson too", "[redacted] came; [redacted] too"),
     ("Jo Marekson", "Marekson came, _Jo_ too; mareksonite", "[redacted] came, _Jo_ too; mareksonite"),  # "Jo" is under three letters
+    ("Ana Kowalski", "_Ana_ and __ANA__: ANA_IFA positive, ANA2", "_[redacted]_ and __[redacted]__: ANA_IFA positive, ANA2"),  # test names stay
     ("Fern-Hollow", "Fern-hollow and Hollow, by a hollow fern", "[redacted] and [redacted], by a hollow fern"),
 ])
 def test_how_a_listed_name_may_be_written_in_a_personal_file(home, listed, line, sent):
@@ -423,6 +424,15 @@ def test_the_check_page_says_what_can_stay(home):
 
 
 # ---- a document already read, waiting in Review --------------------------------------------------------------------
+
+
+def test_the_author_given_with_an_approval_replaces_an_older_drafts(home):
+    """As "Read results from this" does before a reading that then fails."""
+    sending.set_authors(home.root, {home.note: "provider"})
+    home.run()
+    review.save_draft(home.root, "pa", home.note, {"doc_type": "letter", "authored_by": "provider"})
+    home.allow(author="ai")
+    assert review.screen(home.root, "pa", home.note, cfg=home.fx.cfg)["doc"]["authored_by"] == "ai"
 
 
 @pytest.mark.parametrize("staged_as", ["provider", None])
