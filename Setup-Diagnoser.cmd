@@ -285,7 +285,7 @@ try {
     $null = Start-Transcript -LiteralPath $Log -Force
     Install-Diagnoser
 } catch [OperationCanceledException] {
-    Write-Host 'Stopped. Nothing was installed.'
+    Write-Host 'Stopped.'
 } catch {
     $exit = 1
     Write-Host ($_ | Out-String)
