@@ -4,6 +4,10 @@ All notable changes to Diagnoser are listed here, in the style of [Keep a Change
 
 ## [Unreleased]
 
+- **Warning-sign boxes on the phone Form.** A check-in sent from the phone can now carry the same boxes as the Issues page, so the safety rules you accepted read it when it is imported, with the same banner and hold on the differential.
+  - **You add the question by hand,** once per Form, after updating every computer and pasting the new script: the steps, in order, are in `docs/phone-form.md`. A Form without it keeps working as before.
+  - The Form itself can't show a warning, and its help text says so, after the page's own emergency line. Nothing ticked is stored as nothing said, never as a no.
+  - A ticked choice that isn't one of the boxes is never guessed into one. The import counts it, and the Issues page and Search show it with the check-in.
 - **Family history** has its own records: which relative, which illness, whether they have it or the document says they don't, the age it began and, when it was the cause, the age at death.
   - A relative is stored by relation only ("mother", "maternal aunt"), never by name, birth date or year. A date or a year in the illness or the detail is masked, and Review refuses one you type.
   - A relative's illness is no longer mixed up with your own: the prompt says so, and Review flags a condition of yours that the page prints only beside a relative.

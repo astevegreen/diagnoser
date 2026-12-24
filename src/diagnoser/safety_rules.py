@@ -71,6 +71,12 @@ SIGN_GROUPS: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] = (
 )
 SIGNS: dict[str, str] = {k: label for _g, items in SIGN_GROUPS for k, label in items}
 SIGN_FIELD = "sign:"  # a box's form field is `sign:<key>`
+SIGNS_TITLE = "Warning signs"  # the boxes' heading on the page and the phone Form's question; Code.gs maps it to `signs`
+SIGNS_HINT = ("In an emergency, call your local emergency number now; don't wait for this page. Tick what is new or happening now. "
+              "An empty box is stored as nothing said, never as a no.")
+# The Form can't raise a banner, so its help text says when the ticks are read.
+SIGNS_FORM_HINT = SIGNS_HINT + " This Form can't show a warning: your ticks are read only when Diagnoser imports the answer, which can be much later."
+_BY_LABEL = {signals.fold(label): k for k, label in SIGNS.items()}
 
 FLAG, SIGNAL, FLARE = "flag", "signal", "flare"
 WINDOW_UNITS = ("weeks", "months")
@@ -266,6 +272,25 @@ def form_signs(form: Mapping[str, Any]) -> list[str]:
     if ticked - set(SIGNS):
         raise UserError("a warning-sign box isn't on the list; reload the page")
     return [k for k in SIGNS if k in ticked]
+
+
+def label_signs(ticked: Iterable[str]) -> tuple[list[str], list[str]]:
+    """(the boxes the phone's ticked labels name, in the list's order; the ticked texts that aren't a box's label). A label
+    matches whole, spacing and case aside, so nothing is guessed into a box, and what isn't one is handed back."""
+    texts = dict.fromkeys(t.strip() for t in ticked if t.strip())
+    named = {_BY_LABEL.get(signals.fold(t)) for t in texts}
+    return [k for k in SIGNS if k in named], [t for t in texts if signals.fold(t) not in _BY_LABEL]
+
+
+def event_signs_unread(ev: Mapping[str, Any]) -> list[str]:
+    """The texts a phone check-in ticked that aren't one of the boxes. No rule reads them; the page shows them."""
+    raw = ev.get("signs_unread")
+    return [t for t in raw if isinstance(t, str) and t.strip()] if isinstance(raw, list) else []
+
+
+def form_question() -> dict:
+    """The boxes for `form_choices.json`: the phone Form's question, its help text and its choices, the page's own labels."""
+    return {"label": SIGNS_TITLE, "help": SIGNS_FORM_HINT, "choices": list(SIGNS.values())}
 
 
 def event_signs(ev: Mapping[str, Any]) -> list[str] | None:
