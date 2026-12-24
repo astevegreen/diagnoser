@@ -226,6 +226,8 @@ _PER_CREATININE = {  # creatinine 113.12 g/mol, so 1 mg/mmol is 8.840 mg/g
     **{f"{u}{c}": f for u, f in (("mg/g", 1.0), ("ug/mg", 1.0), ("mg/mg", 1000.0), ("g/g", 1000.0), ("mg/mmol", 8.8402), ("g/mol", 8.8402)) for c in _CREAT},
 }
 _PER_DAY = ("/24h", "/24hr", "/24hrs", "/24hour", "/24hours", "/day", "/d")
+_IU_ML = {"iu/ml": 1.0, "kiu/l": 1.0}  # never a bare U/mL: there U is the assay's own unit, not the international one
+_PG_ML = {"pg/ml": 1.0, "ng/l": 1.0}
 _STOOL_MASS = {**dict.fromkeys(("ug/g", "mg/kg", "ug/gstool", "ug/g{stool}"), 1.0)}
 
 
@@ -356,6 +358,29 @@ UNITS: dict[str, tuple[str, dict[str, float]]] = {
     "10835-7": ("mg/dL", _APO),  # lipoprotein(a), mass
     "43583-4": ("nmol/L", {"nmol/l": 1.0}),  # lipoprotein(a), molar
     "13965-9": ("umol/L", {"umol/l": 1.0}),  # homocysteine
+    # Heart muscle and strain. Checked 23 Dec 2026, as the two groups below. A high-sensitivity troponin is another assay, so
+    # its codes and the conventional ones share no chart. A conventional one takes no ng/L: such a result is usually a
+    # high-sensitivity one whose name doesn't say so. BNP and NT-proBNP in pmol/L are left out: LOINC has codes of their own.
+    "10839-9": ("ng/mL", _NG_ML),  # troponin I, conventional
+    "6598-7": ("ng/mL", _NG_ML),  # troponin T, conventional
+    "89579-7": ("ng/L", {**_PG_ML, "ng/ml": 1000.0, "ug/l": 1000.0}),  # troponin I, high-sensitivity
+    "67151-1": ("ng/L", {**_PG_ML, "ng/ml": 1000.0, "ug/l": 1000.0}),  # troponin T, high-sensitivity
+    "30934-4": ("pg/mL", _PG_ML),  # BNP
+    "33762-6": ("pg/mL", _PG_ML),  # NT-proBNP
+    # Thyroid antibodies.
+    "8099-4": ("IU/mL", _IU_ML),  # thyroid peroxidase (TPO) antibody
+    "8098-6": ("IU/mL", _IU_ML),  # thyroglobulin antibody
+    "5385-0": ("IU/L", {"iu/l": 1.0, "miu/ml": 1.0}),  # TSH receptor antibody (TRAb)
+    "30166-3": ("%", {**_PERCENT, "%baseline": 1.0, "%ofbaseline": 1.0}),  # TSI, percent of baseline
+    # Other antibodies. A titer is a dilution: "1:80" is no number, and stays as printed.
+    "29953-7": ("titer", {"titer": 1.0, "{titer}": 1.0, "": 1.0}),  # ANA titer
+    "11572-5": ("IU/mL", _IU_ML),  # rheumatoid factor
+    "53027-9": ("U/mL", {"u/ml": 1.0}),  # anti-CCP; U is the assay's own unit, as LOINC has it
+    "33935-8": ("U/mL", {"u/ml": 1.0}),  # anti-CCP IgG
+    "5130-0": ("IU/mL", _IU_ML),  # anti-dsDNA
+    "33800-4": ("IU/mL", _IU_ML),  # anti-dsDNA IgG
+    "31017-7": ("U/mL", {"u/ml": 1.0}),  # tissue transglutaminase IgA
+    "19113-0": ("IU/mL", {**_IU_ML, "ku/l": 1.0}),  # total IgE; labs print the international unit as kU/L too
     # Kidney and urine. A strip's words ("negative") and a count per high power field have no number to chart.
     "33863-2": ("mg/L", {"mg/l": 1.0, "mg/dl": 10.0}),  # cystatin C
     "3097-3": ("ratio", _RATIO),  # urea nitrogen/creatinine, a mass ratio

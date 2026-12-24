@@ -1,4 +1,4 @@
-"""Home readings typed on the page: a blood pressure, a pulse, a temperature and the like, taken by the owner.
+"""Home readings typed on the page: a blood pressure, a pulse, a blood glucose and the like, taken by the owner.
 
 Each is an event, written by the Trends page and never by the CLI. The page replays the files itself (`load`), so a
 reading shows at once; the charts (vital_signs.py) take them beside the documents' home readings. `rebuild` fills the
@@ -6,7 +6,7 @@ reading shows at once; the charts (vital_signs.py) take them beside the document
 
 - `vital_logged`: `sign` (a key of `vital_signs.BY_KEY`), `values` (the numbers as typed, in the sign's order: systolic
   then diastolic for a blood pressure), `unit`, `taken_at` (`YYYY-MM-DDTHH:MM`, the owner's local time), and optionally
-  `site` (the arm), `position` and `device`;
+  `site` (the arm), `position`, `device` and, for a blood glucose, `context` (when it was taken: one of the sign's `contexts`);
 - `vital_removed`: `reading_id` (the reading's event id): the owner's undo. The event file keeps both;
 - `vital_restored`: `reading_id`: puts a removed reading back, asking first when the same one was typed again since.
 
@@ -17,6 +17,9 @@ A value is refused only when it can't be a reading. Whether one is medically unu
 What agents see (owner, 23 Dec 2026): the readings on the list, in `query` (the `home_readings` table) and `context`,
 each marked `typed_by` `owner`, the device text through `agent_device`. The table holds no removed reading, and `query`
 still leaves the events out, whole (`KINDS`): they would say when a reading was saved, and that one was removed.
+
+A blood glucose is a home meter's. It never becomes a lab result: nothing here writes `lab_results`, so it can't join a lab's
+glucose, be judged by a set range or count as a test done, and its `context` "Fasting" is no fasting mark (`set_ranges.py`).
 """
 
 from __future__ import annotations
@@ -42,7 +45,8 @@ POSITIONS = ("Seated", "Standing", "Lying down")
 DEVICE_MAX = 80
 MIN_YEAR = 1900
 
-# One row per number, a blood pressure's two halves with ids next to each other, as in `measurements`.
+# One row per number, a blood pressure's two halves with ids next to each other, as in `measurements`. `name` says a blood
+# glucose's context too, as it says a blood pressure's half: "Blood glucose, fasting".
 SCHEMA = """
 CREATE TABLE home_readings (
     id INTEGER PRIMARY KEY,
@@ -102,6 +106,7 @@ class Reading:
     site: str | None = None
     position: str | None = None
     device: str | None = None
+    context: str | None = None
 
     @property
     def value(self) -> str:
@@ -113,7 +118,7 @@ class Reading:
 
     @property
     def details(self) -> str:
-        return ", ".join(x for x in (self.site, self.position, self.device) if x)
+        return ", ".join(x for x in (self.site, self.position, self.context, self.device) if x)
 
     @property
     def same(self) -> tuple:
@@ -129,7 +134,10 @@ def _read(ev: dict) -> Reading:
             or not isinstance(values, list) or len(values) != len(sign.parts) or not all(isinstance(v, str) for v in values)
             or not all(t is None or isinstance(t, str) for t in texts)):
         raise ValueError("not a reading this version knows")
-    return Reading(ev["id"], sign, _checked(sign, values), ev["unit"], taken.group(0), *(t or None for t in texts))
+    context = ev.get("context") or None
+    if context is not None and context not in sign.contexts:
+        raise ValueError("not a context this version knows")
+    return Reading(ev["id"], sign, _checked(sign, values), ev["unit"], taken.group(0), *(t or None for t in texts), context)
 
 
 @dataclass
@@ -187,7 +195,7 @@ def rows(log: Log) -> list[dict]:
                 "id": None, "doc_id": "", "name": f"{r.sign.label}, {label.lower()}" if label else r.sign.label, "section": None, "site": r.site, "method": r.device,
                 "measured_at": r.taken_at, "comparator": None, "value_raw": v, "value_num": float(v), "value_text": None, "unit_raw": r.unit, "ref_low": None,
                 "ref_high": None, "setting": "home", "position": r.position, "source_kind": None, "doc_type": None, "doc_date": None, "typed": True,
-                "reading": r.id,
+                "context": r.context, "reading": r.id,
             })
     return out
 
@@ -199,7 +207,7 @@ def apply(conn: sqlite3.Connection) -> dict[str, int]:
     """Fill `home_readings` from the events in the cache."""
     out = []
     for (pid,) in conn.execute("SELECT profile_id FROM profiles ORDER BY profile_id").fetchall():
-        out += [(pid, r["name"], r["measured_at"], r["value_raw"], r["value_num"], r["unit_raw"], r["site"], r["position"], r["method"], "owner")
+        out += [(pid, r["name"] + (f", {r['context'].lower()}" if r["context"] else ""), r["measured_at"], r["value_raw"], r["value_num"], r["unit_raw"], r["site"], r["position"], r["method"], "owner")
                 for r in rows(cached(conn, pid))]
     conn.executemany("INSERT INTO home_readings VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", [(n, *r) for n, r in enumerate(out, 1)])
     return {"home_readings": len(out)}
@@ -285,9 +293,10 @@ def reading_event(root: Path, form: dict, now: datetime | None = None) -> dict:
         raise UserError(f"pick the unit of the {sign.label.lower()}")
     taken = _taken_at(form, now or datetime.now(timezone.utc))
     site, position = (_choice(form, "site", ARMS, "arm"), _choice(form, "position", POSITIONS, "position")) if sign.on_arm else (None, None)
+    context = _choice(form, "context", sign.contexts, "meal or bedtime") if sign.contexts else None
     device = issues._form_text(form, "device", DEVICE_MAX)
     issues._clean(root, {"device": device})
-    return events.new(LOGGED, sign=sign.key, values=values, unit=unit, taken_at=taken, site=site, position=position, device=device)
+    return events.new(LOGGED, sign=sign.key, values=values, unit=unit, taken_at=taken, site=site, position=position, device=device, context=context)
 
 
 def _ask_again(log: Log, reading: Reading, form: dict, how: str) -> None:

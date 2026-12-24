@@ -289,6 +289,9 @@ DRAFTS: tuple[Draft, ...] = (
         "14957-5", "2161-8", "2888-6", "2890-2", "2889-4", "2965-2", "5811-5", "2756-5", "5803-2", "2857-1", "10886-0", "12841-3",
         "2324-2", "2157-6", "2532-0", "3040-3", "1798-8", "1968-7", "5902-2", "6301-6", "14979-9", "3173-2", "3255-7", "48065-7",
         "48066-5", "38445-3", "25907-7",
+        # Heart muscle and strain, thyroid and other antibodies, total IgE.
+        "10839-9", "6598-7", "89579-7", "67151-1", "30934-4", "33762-6", "8099-4", "8098-6", "5385-0", "30166-3", "29953-7", "11572-5",
+        "53027-9", "33935-8", "5130-0", "33800-4", "31017-7", "19113-0",
     )),
 )
 
@@ -331,6 +334,11 @@ NAMES: dict[str, str] = {  # a plain name per code for the page, where the recor
     "1968-7": "Bilirubin, direct", "5902-2": "Prothrombin time", "6301-6": "INR", "14979-9": "aPTT", "3173-2": "aPTT (blood)",
     "3255-7": "Fibrinogen", "48065-7": "D-dimer (FEU)", "48066-5": "D-dimer (DDU)", "38445-3": "Stool calprotectin",
     "25907-7": "Stool pancreatic elastase",
+    "10839-9": "Troponin I", "6598-7": "Troponin T", "89579-7": "Troponin I, high-sensitivity", "67151-1": "Troponin T, high-sensitivity",
+    "30934-4": "BNP", "33762-6": "NT-proBNP", "8099-4": "Thyroid peroxidase (TPO) antibody", "8098-6": "Thyroglobulin antibody",
+    "5385-0": "TSH receptor antibody (TRAb)", "30166-3": "Thyroid stimulating immunoglobulin (TSI)", "29953-7": "ANA titer",
+    "11572-5": "Rheumatoid factor", "53027-9": "Anti-CCP antibody", "33935-8": "Anti-CCP antibody, IgG", "5130-0": "Anti-dsDNA antibody",
+    "33800-4": "Anti-dsDNA antibody, IgG", "31017-7": "Tissue transglutaminase antibody, IgA", "19113-0": "IgE, total",
 }
 
 CHANGEABLE = ("low", "high", "low_inclusive", "high_inclusive")  # what the owner may change as a draft is accepted
