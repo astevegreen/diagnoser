@@ -595,6 +595,17 @@ def _logs_hint(state: ServeState) -> str:
     return f"the demo log folder ({state.ctx.logs_dir})" if state.mode == "fixtures" else ("." + "local/logs")
 
 
+def _refresh_form(state: ServeState, cfg: MachineConfig) -> None:
+    """Bring the phone Form's choices and reminder days up to date after a medication or phone-queue save. It never fails
+    the save: the next import writes the same file."""
+    from diagnoser import phone
+
+    try:
+        phone.refresh_choices(cfg.data_root)
+    except Exception as exc:
+        state.log(exc)
+
+
 def _auto_rebuild(state: ServeState, cfg: MachineConfig) -> None:
     """Refresh health.sqlite after an owner save without ever failing or rolling back the save."""
     from diagnoser import rebuild, setup_page
@@ -1950,6 +1961,7 @@ def create_app(state: ServeState) -> FastAPI:
                 nav=build_nav_context(state, request, cfg, model.get("profile", profile)),
                 **model,
             )
+        _refresh_form(state, cfg)
         _auto_rebuild(state, cfg)
         return RedirectResponse(f"/medications?profile={profile}&msg={msg}", status_code=303)
 
@@ -2072,6 +2084,7 @@ def create_app(state: ServeState) -> FastAPI:
                 typed=form,
                 **model,
             )
+        _refresh_form(state, cfg)
         if msg == "phone_note_logged":  # a check-in like the Issues page's, so the database follows it too
             _auto_rebuild(state, cfg)
         return RedirectResponse(f"/phone?profile={profile}&msg={msg}", status_code=303)

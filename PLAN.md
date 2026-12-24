@@ -646,7 +646,11 @@ A live SQLite file in a synced folder risks torn writes and conflict copies. So 
   - Import resolves aliases, and queues anything it can't match.
 - **An `onFormSubmit` trigger** writes each response as JSON into `inbox/phone/`. Drive syncs it, and `diagnoser import` turns it into events, de-duplicating by response ID and archiving the JSON to `imports/phone/<yyyy-mm>/`.
 - **The Form can't show a red flag.** An accepted rule reads a check-in's ticked warning signs when `diagnoser import` runs, never when the Form is sent; the banner and the hold on the differential follow from there, as for a check-in on the page. The question's help text says so, after the page's emergency line.
-- **What passes through Google:** every answer, the ticked warning signs included, is kept in the Form's responses, in the Sheet and as JSON in Drive, in the owner's own account. The Form's choices (item names, issue titles, the profile's own symptom words) are there too. Agents never read the Form, its responses or that JSON.
+- **The check-in reminder (owner, 23 Dec 2026):** one generic mail, "Time for a quick check-in", 14 days after a medicine is started. It names no medicine, issue, person or date.
+  - It is off until the owner adds the optional second script file (`phone/Reminders.gs`), names a profile in the `REMINDERS` script property, and grants the one extra permission, to send mail. `phone/Code.gs` alone can't send mail and is never asked to.
+  - The mail goes only to the Google account that runs the script, which serves every profile's Form. One mail a day at most.
+  - `diagnoser import`, and a save on the Medications or Phone queue page, write the days it falls due to `inbox/form_choices.json`: the due day only, never the start date or what was started. For a start still in `inbox/phone/`, the script reads the response it wrote there itself.
+- **What passes through Google:** every answer, the ticked warning signs included, is kept in the Form's responses, in the Sheet and as JSON in Drive, in the owner's own account. The Form's choices (item names, issue titles, the profile's own symptom words) are there too, and so are the reminder days. Agents never read the Form, its responses or that JSON.
 - **Reliability:**
   - trigger failures are notified immediately;
   - the Sheet lives in `inbox/`. On Drive for desktop it is a `.gsheet` pointer, so `backup` imports first (§4.4);

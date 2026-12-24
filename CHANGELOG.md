@@ -4,6 +4,10 @@ All notable changes to Diagnoser are listed here, in the style of [Keep a Change
 
 ## [Unreleased]
 
+- **A check-in reminder by mail,** off until you turn it on: "Time for a quick check-in", once, 14 days after a medicine or supplement is started, on the phone or on the Medications page.
+  - The mail names no medicine, issue, person or date. It goes only to the Google account that runs the phone Form's script, so in a household with one script it is that one mailbox for both people.
+  - It needs a second script file, a setting that says whose starts count, and Google's permission to send mail: the steps are in `docs/phone-form.md`, in one list with the warning-sign boxes. Without them the phone Form works as before.
+  - Diagnoser writes only the due days for it, never the start date or what was started. A save on the Medications or Phone queue page now updates the Form's choices too, without waiting for an import.
 - **Warning-sign boxes on the phone Form.** A check-in sent from the phone can now carry the same boxes as the Issues page, so the safety rules you accepted read it when it is imported, with the same banner and hold on the differential.
   - **You add the question by hand,** once per Form, after updating every computer and pasting the new script: the steps, in order, are in `docs/phone-form.md`. A Form without it keeps working as before.
   - The Form itself can't show a warning, and its help text says so, after the page's own emergency line. Nothing ticked is stored as nothing said, never as a no.

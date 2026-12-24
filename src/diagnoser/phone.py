@@ -104,7 +104,10 @@ It also holds the warning-sign boxes, the page's own list (`safety_rules.form_qu
 Its check-in choices start with the profile's own most used words
 (`issues.active_words`), screened like text typed on the page: a word with a
 listed identifier or the shape of one is left out, a masked one too, and every
-word when `identities.json` can't be used (`_own_words`).
+word when `identities.json` can't be used (`_own_words`). Last, `reminders` holds the
+days a check-in reminder falls due, per profile, and nothing about what was started
+(`reminders.py`). An import writes the file, and so does a save on the Medications
+and Phone queue pages once an import has made it (`refresh_choices`).
 """
 
 from __future__ import annotations
@@ -119,7 +122,7 @@ from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
-from diagnoser import checkin_form, events, history_form, regimen, safety_rules
+from diagnoser import checkin_form, events, history_form, regimen, reminders, safety_rules
 from diagnoser.errors import UserError
 from diagnoser.layout import PROFILE, RESPONSE_ID, phone_copies, phone_id
 from diagnoser.paths import atomic_write_text, nfc
@@ -617,11 +620,19 @@ def write_choices(root: Path) -> Path:
             "issues": {p: v for p, v in active_titles(root).items() if p in tokens},
             "checkin": checkin_form.choices_payload({p: v for p, v in active_systems(root).items() if p in tokens},
                                                     _own_words(root, tokens)),
-            "body_systems": [s.label for s in history_form.SYSTEMS]}  # the New issue section's choices
+            "body_systems": [s.label for s in history_form.SYSTEMS],  # the New issue section's choices
+            "reminders": reminders.due_days(root, tokens)}
     target = root / "inbox" / "form_choices.json"
     target.parent.mkdir(parents=True, exist_ok=True)
     atomic_write_text(target, json.dumps(data, indent=2, sort_keys=True, ensure_ascii=False) + "\n")
     return target
+
+
+def refresh_choices(root: Path) -> None:
+    """`write_choices` after a save on the page, so a start or a stop reaches the reminders before the next import. It
+    does nothing where no import has written the file yet: that copy may have no phone Form."""
+    if (root / "inbox" / "form_choices.json").is_file():
+        write_choices(root)
 
 
 def summary(rep: PhoneReport) -> str:
