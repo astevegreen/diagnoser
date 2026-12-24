@@ -199,7 +199,8 @@ class Desk:
         state = self._state(page)
         at = urlsplit(page.url)
         self.log(tool=tool, args=args, shot=shot, page=at.path, windows=len(self.pages), title=state["title"], hash=state["hash"],
-                 changed=before is None or before != (len(self.pages), state["hash"]), **{k: v for k, v in self.hidden.items() if v})
+                 changed=before is None or at.path.endswith(".pdf") or  # a PDF has no text to compare
+                  before != (len(self.pages), state["hash"]), **{k: v for k, v in self.hidden.items() if v})
         (self.out / "pages.jsonl").open("a", encoding="utf-8").write(json.dumps({"step": self.step, "text": state["text"]}, ensure_ascii=False) + "\n")
         self.hidden = {"blocked": [], "errors": []}
         return [*words, {"type": "image", "data": base64.b64encode(image).decode(), "mimeType": "image/jpeg"}]
@@ -282,6 +283,8 @@ class Desk:
                 p.reload(wait_until="load")
             elif low in _CLOSE:
                 p.close()
+            elif low == "control+p":
+                self.events.append("The print window opened, and your printer printed this page.")
             elif re.fullmatch(r"alt\+[a-z0-9]", low):
                 p.evaluate(_SHORTCUT_JS, low[-1])
             else:
@@ -294,7 +297,13 @@ class Desk:
             if p.evaluate(_LIST_JS) is None:
                 self.events.append("No list is open. Click the box that has the list first.")
                 return
-            p.evaluate_handle("() => document.activeElement").as_element().select_option(label=args["line"], timeout=2000)
+            box = p.evaluate_handle("() => document.activeElement").as_element()
+            lines = box.evaluate("e => [...e.options].map(o => o.disabled ? '' : o.label.trim().toLowerCase())")
+            wanted = args["line"].strip().removeprefix("- ").lower()
+            if wanted in lines:
+                box.select_option(index=lines.index(wanted), timeout=2000)
+            else:
+                self.events.append("There is no such line in the list.")
 
         return self.act("pick", args, choose)
 
@@ -318,7 +327,8 @@ class Desk:
 
             with pymupdf.open(path) as doc:
                 shown = [doc[i].get_pixmap(dpi=90).tobytes("png") for i in range(min(4, len(doc)))]
-            return [{"type": "image", "data": base64.b64encode(b).decode(), "mimeType": "image/png"} for b in shown]
+            return [text("You look at it, and put it away again."),
+                    *({"type": "image", "data": base64.b64encode(b).decode(), "mimeType": "image/png"} for b in shown)]
         if path.suffix.lower() in (".txt", ".md", ".csv", ".json", ".toml"):
             return [text(path.read_text(encoding="utf-8", errors="replace")[:4000])]
         return [text("The computer doesn't know how to open that file.")]

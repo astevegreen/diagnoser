@@ -54,7 +54,7 @@ def play(person: Person, out: Path, base: Path, seat: Path, first_day: date, opt
         folder.mkdir()
         if i:
             arrive(world, i)
-        run = ask(visit_prompt(person, i, " ".join(memory)), seat, folder / "session.jsonl", model=opts.model, system=system,
+        run = ask(visit_prompt(person, i, " ".join(memory), first_day), seat, folder / "session.jsonl", model=opts.model, system=system,
                   mcp=mcp_config(folder / "desk.json", base, i, folder), turns=opts.turns, minutes=opts.minutes, plugins=plugins)
         seen = signals.visit(person, folder) | {"day": person.visits[i].day, "session_end": run.ended, "problems": run.problems,
                                                 "misreads": signals.misreads(world, i), "recorded": signals.recorded(world)}

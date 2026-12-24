@@ -8,7 +8,7 @@ AI testers play invented people who use Diagnoser from the first day to some mon
 uv run --group playtest python -m playtest.run
 ```
 
-It needs Claude Code signed in (the testers run on that subscription) and Microsoft Edge. Useful choices: `--people linda,ruth`, `--visits 1`, `--model opus`, `--at-once 2`, and `--probe-only` to check only that the testers are sealed. A round of all five people is long; start with one or two.
+It needs Claude Code signed in (the testers run on that subscription) and Microsoft Edge. Useful choices: `--people linda,ruth`, `--visits 1`, `--model opus`, `--at-once 2`, and `--probe-only` to check only that the testers are sealed. Three people over three visits took 586 turns. Start with one or two people.
 
 The round is written to `playtest/rounds/<time>/`, which git ignores. Read `report.md` first. Each person's folder holds, per visit, `actions.jsonl` (every action and thought), `pages.jsonl` (the text of each screen) and `shots/` (the pictures).
 
@@ -40,6 +40,8 @@ Each has three visits: day 0, two to six weeks later, and two and a half to four
 - It can't judge whether the app is medically right. The physician and nurse point at what to check; a clinician has to check it.
 - A drop-down's list and a date picker's calendar are drawn by the browser outside the page, so the tester gets the list's lines as text, and types dates.
 - **Installing isn't covered.** Every story starts after someone else installed Diagnoser and pointed it at a folder of papers. Testers have no terminal, so a step that needs one shows up as a dead end.
+- The app itself marks each planted mistake so far as a row to check, and testers compare every number. A caught mistake shows the marking works, not that a tired person would notice one without it.
+- The printer picture in a PDF window does nothing; Ctrl+P works.
 - The stand-in reads perfectly but for the planted mistakes, so real scan quality isn't tested.
 
 Treat a finding as a lead: open the app, see it for yourself, then fix it. Once in a while, watch a real person do the same visit and compare.

@@ -593,3 +593,19 @@ The owner chose the order: the rest of the lab tests first, then vital signs, va
   - [ ] **Fill in documents verified before this** (owner). They hold no scores or cultures, and a culture may be there as a lab result. Correct, then add a row, is free; reading one again is a paid call.
   - [ ] **What a FHIR import leaves out** (technical). A survey observation counts only when its code or its name says it is a total score. An antibiotic counts only when the bundle ties it to one culture that names its organism; a `DiagnosticReport` that merely lists both isn't enough. Everything else of the two is skipped and counted, a total whose name holds a word such as "suicide" included, since that can't be told from one question's answer.
   - [ ] **A table of antibiotics with no S, I or R** (technical). Every number on such a row counts as a result, so a breakpoint printed beside the value is flagged as a result that wasn't read. On a poor page the flag can also ask for a second reading, which is a paid call. It errs on the safe side: the same flag catches a second organism's column.
+
+## From the first AI playtest round (`feat/ai-playtests`, 24 Dec 2026)
+
+Three invented people, three visits each over 75 to 110 days, after a two-person shakedown (`docs/playtests/README.md`). All three finished and corrected every value the stand-in misread. Each finding below was checked against the app; the wording is a proposal.
+
+- [ ] **The review page cuts off the values to check** (technical, first). At a window 1280 pixels wide a value of 12.9 shows as "12." and a range of 13.5-17.5 as "13.5-1". Four of the five people who reviewed said so. Give the value, unit and range their full width.
+- [ ] **The privacy step says more than it does** (wording). Setup says personal details are removed "before any AI tool sees your medical records", but PDFs and pictures go to Gemini as they are, names included. Only `docs/setup-windows.md` says that. Say it on the privacy step and beside PDFs on the Extract page.
+- [ ] **The first screen speaks to a programmer** (technical). With no person added, Home says to add a profile in `private/profiles.toml`, lists seven "couldn't check" lines and shows a terminal command. Offer one button that adds the first person.
+- [ ] **The first two setup steps are in the wrong order** (technical). Step 1 asks for a name but has no box until a person exists, and the person is added in step 2, under "Add another person".
+- [ ] **No plain way to add a new paper** (technical). Everyone had to go back into Setup's one-off steps, and "Nothing waiting" shows while a new report sits in the folder. All three asked for a button on Home, or named this as confusing.
+- [ ] **A wrong start date can't be corrected** (technical). A medicine's start date is fixed once saved, and the wrong one goes onto the brief. Only a new dose, a stop or planned dates are offered.
+- [ ] **The AI settings question stops people who don't use those tools** (technical). Nobody could honestly confirm that Claude's and Antigravity's settings are off, so the step stayed open for all five. Offer "I don't use these".
+- [ ] **The progress count includes files that won't be read** (technical): "2 of 3" when one new paper is being read.
+- [ ] **What the brief shows** (owner, medical). In-range results are left out, so TSH appears without its free T4 and a low-normal B12 beside new numbness is missing. An empty allergy list prints a dash, which can be read as "none". Trends lists a result with no range or flag beside it.
+- [ ] **Installing from nothing isn't tested** (owner, scope). The stories start after someone else installed Diagnoser.
+- [ ] **Plant a misread that the checks don't flag** (technical). Every one so far was also marked by the app, so the round doesn't show whether a person notices one alone.

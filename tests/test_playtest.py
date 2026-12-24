@@ -73,11 +73,12 @@ def test_a_tester_is_told_nothing_about_the_app():
     app_words = re.compile(r"\b(Setup|Review|Trends|Issues|Medications|Briefs?|Possibilities|Inventory|privacy list|button|sidebar|playtest)\b")
     for person in PEOPLE.values():
         assert "{" not in system_prompt(person, FIRST)
-        told = person.who + person.helper + "".join(visit_prompt(person, i, "") for i in range(len(person.visits)))
+        told = person.who + person.helper + "".join(visit_prompt(person, i, "", FIRST) for i in range(len(person.visits)))
         assert not app_words.search(told), person.key
         assert all(p in PAPERS for v in person.visits for p in v.papers)
         assert [v.day for v in person.visits] == sorted(v.day for v in person.visits)
     assert {p.tech for p in PEOPLE.values()} >= {0, 3} and {p.medical for p in PEOPLE.values()} >= {0, 3}
+    assert "Today is Wednesday, 20 January 2027" in visit_prompt(PEOPLE["linda"], 1, "", FIRST)
     assert age(PEOPLE["linda"], date(2027, 5, 16)) == 72
 
 

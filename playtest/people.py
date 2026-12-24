@@ -12,7 +12,7 @@ Everything here is invented.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import date
+from datetime import date, timedelta
 
 
 @dataclass(frozen=True)
@@ -162,9 +162,10 @@ def system_prompt(person: Person, first_day: date) -> str:
     )
 
 
-def visit_prompt(person: Person, index: int, memory: str) -> str:
+def visit_prompt(person: Person, index: int, memory: str, first_day: date) -> str:
     visit = person.visits[index]
-    parts = [visit.story]
+    today = first_day + timedelta(days=visit.day)
+    parts = [f"Today is {today:%A}, {today.day} {today:%B %Y}, whatever another calendar says. {visit.story}"]
     if index:
         parts.append(f"What you remember from last time: {memory or 'not much.'}")
     parts.append(
