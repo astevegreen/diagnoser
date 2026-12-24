@@ -18,6 +18,9 @@
  * suggestions of the body systems of that profile's active issues, and the New issue
  * section's "What is it about?" with the body systems' labels
  * (src/diagnoser/history_form.py).
+ * It also fills the check-in's optional "Warning signs" checkboxes with the page's own boxes and
+ * help text (src/diagnoser/safety_rules.py). The Form can't show a warning: a rule reads the ticks
+ * only when `diagnoser import` does.
  *
  * No IDs live in this file. Set these script properties (Project Settings >
  * Script properties) instead:
@@ -35,6 +38,7 @@ var VERSION = 1;
 
 var PROFILE = /^[a-z][a-z0-9_-]*$/;
 var STIFFNESS = 'Morning stiffness (minutes)';
+var WARNING_SIGNS = 'Warning signs';
 var BODY_SYSTEM = 'What is it about?';
 var BODY_SYSTEM_BEFORE = 'Which part of the body is it about?';  // the title until 10 Dec 2026
 
@@ -47,6 +51,7 @@ var KEYS = {
   'Other issue (type it)': 'other_issue',
   'How bad is it right now? (0–10)': 'severity',
   'What does it feel like? (character)': 'character',
+  'Warning signs': 'signs',  // the ticked labels, as a list: some hold a comma, so they are never joined
   'Morning stiffness (minutes)': 'stiffness',
   'What seemed to trigger or worsen it?': 'triggers',
   'What helped?': 'helped',
@@ -244,6 +249,7 @@ function refreshChoices() {
     // The check-in's checkbox questions take the suggestions of this profile's issues' body systems (the
     // joint-and-tendon ones when it has none listed); "Other" stays for anything else.
     var checkin = choices.checkin || {};
+    var signs = checkin.signs || {};  // none in a file that an older Diagnoser wrote: the question is left as it is
     var mine = (checkin.profiles || {})[profile] || checkin.choices || {};
     var byTitle = {};
     Object.keys(mine).forEach(function (key) {
@@ -254,6 +260,11 @@ function refreshChoices() {
       var title = item.getTitle();
       if (title === LIST_TITLE) {
         item.asCheckboxItem().setChoiceValues(items.length ? items : [EMPTY_LIST]);
+      } else if (title === WARNING_SIGNS) {
+        // Never required and with no "Other": nothing ticked is an answer left out, and typed words trip no rule.
+        if (signs.choices && signs.choices.length) {
+          item.asCheckboxItem().setChoiceValues(signs.choices).showOtherOption(false).setRequired(false).setHelpText(signs.help);
+        }
       } else if (byTitle[title] && byTitle[title].length) {
         item.asCheckboxItem().setChoiceValues(byTitle[title]).showOtherOption(true);
       }

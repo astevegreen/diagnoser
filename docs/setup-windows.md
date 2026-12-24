@@ -67,7 +67,7 @@ The page opens in Edge with invented people and records. Try the review screen, 
    - Markdown and text notes go to Gemini too, with the names on your privacy list masked, unless you run `extract --text-as-note` (or tick that box on the page), which keeps them on this machine. Spreadsheets you have mapped stay local.
    - The names of drugs, supplements and their ingredients go to public US reference services when you run `import --refs`, and nothing else does.
    - If you use an AI coding agent on this folder, whatever it reads goes to its maker. Step 6 limits that.
-   - Your data root holds transcripts, the log and the list of names to remove, as plain files. If you put it in Google Drive (step 4), Google stores them too, and phone entries (step 8) pass through Google Forms.
+   - Your data root holds transcripts, the log and the list of names to remove, as plain files. If you put it in Google Drive (step 4), Google stores them too, and phone entries (step 8), any ticked warning signs included, pass through Google Forms and stay in the Form's responses.
    - Everything else stays on this machine.
 
 ## 4. Your data root and raw roots
