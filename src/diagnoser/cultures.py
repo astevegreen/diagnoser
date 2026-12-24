@@ -31,6 +31,11 @@ CULTURES, SUSCEPTIBILITIES = "cultures", "susceptibilities"
 _CALLS = {"s", "i", "r", "sdd", "ns", "susceptible", "sensitive", "intermediate", "resistant", "nonsusceptible"}
 
 
+def is_call(text: str) -> bool:
+    """Whether a text is a susceptibility result alone: S, I, R, SDD, NS, or the word."""
+    return _bare(re.sub(r"[\s-]", "", text)) in _CALLS
+
+
 def says_nothing(table: str, row: dict) -> bool:
     """A culture with neither an organism nor a result, or an antibiotic with neither a value nor a result."""
     return not any(row.get(k) for k in (("organism",) if table == CULTURES else ("value", "value_raw")) + ("result",))
@@ -141,6 +146,43 @@ def _placed(page: _Page, row: dict, key: tuple[str, str], lines: range | None, s
     return []
 
 
+def _results_on(page: _Page, name: str, longer: set[str]) -> int:
+    """How many results the page prints for an antibiotic: a row's S/I/R calls, or one for a row with a number alone. A row
+    naming a longer one that holds this name ("Ampicillin sulbactam") is that one's."""
+    count = 0
+    for words in page.words:
+        spans = _spans(words, name)
+        if not spans or any(_spans(words, other) for other in longer):
+            continue
+        rest = [w for i, w in enumerate(words) if not any(a <= i < b for a, b in spans)]
+        count += sum(_bare(w) in _CALLS for w in rest) or int(any(signed_number(w.strip("()[],;")) is not None for w in rest))
+    return count
+
+
+def _misfiled(tests: list[dict], key, page_of) -> list[tuple[int, str]]:
+    """Signs that an organism the page prints was missed, and its antibiotics filed under the one that was read: an antibiotic
+    given twice for one organism, or printed with more results than were read."""
+    def same(r: dict) -> tuple:
+        return (*key(r), *(_bare("".join((r.get(k) or "").split())) for k in ("isolate", "antibiotic", "method", "specimen", "collected_at")))
+
+    given: dict[tuple, int] = {}
+    read: dict[tuple, int] = {}
+    for r in tests:
+        given[same(r)] = given.get(same(r), 0) + 1
+        at = (id(page_of(r)), _bare("".join(r["antibiotic"].split())))
+        read[at] = read.get(at, 0) + 1
+    names = {r["antibiotic"] for r in tests}
+    out = []
+    for i, r in enumerate(tests):
+        if given[same(r)] > 1:
+            out.append((i, "same_antibiotic_twice"))
+        elif page := page_of(r):
+            longer = {n for n in names if len(n.split()) > len(r["antibiotic"].split()) and _spans(n.split(), r["antibiotic"])}
+            if _results_on(page, r["antibiotic"], longer) > read[(id(page), _bare("".join(r["antibiotic"].split())))]:
+                out.append((i, "printed_more_often"))
+    return out
+
+
 def _twice(row: dict, labs: list[dict]) -> bool:
     """An antibiotic, or a culture's organism, also given as a lab result of the same place."""
     at = "page" if "page" in row else "line"
@@ -161,14 +203,20 @@ def _check(cultures: list[dict], tests: list[dict], labs: list[dict], printed_of
     who = {key(r): r["organism"] for r in (*cultures, *tests) if r.get("organism")}
     several, antibiotics = len(who) > 1, {r["antibiotic"] for r in tests}
     pages: dict[int, _Page] = {}
-    out = []
+
+    def page_of(r: dict) -> _Page | None:
+        printed = printed_of(r)
+        if printed and id(printed) not in pages:
+            pages[id(printed)] = _Page(printed, who, antibiotics)
+        return pages[id(printed)] if printed else None
+
+    out = [(SUSCEPTIBILITIES, i, kind) for i, kind in _misfiled(tests, key, page_of)]
     for table, items in ((CULTURES, cultures), (SUSCEPTIBILITIES, tests)):
         for i, r in enumerate(items):
-            printed = printed_of(r)
-            if not printed:
+            page = page_of(r)
+            if page is None:
                 out.append((table, i, "page_has_no_words"))
                 continue
-            page = pages.setdefault(id(printed), _Page(printed, who, antibiotics))
             have = {_bare(w) for words in page.words for w in words}
             if r.get("organism") and not all(_bare(t) in have for t in r["organism"].split() if _bare(t)):
                 out.append((table, i, "organism_not_on_page"))

@@ -92,7 +92,7 @@ def withheld(record: dict) -> bool:
 
 
 # A questionnaire asked only around a birth, by its name or its initials.
-_AROUND_BIRTH = re.compile(r"\b(?:post[\s-]?(?:natal|partum)|edinburgh|puerper\w*|matern\w*|epds|pdss|lochia\w*|obstetric\w*)\b", re.IGNORECASE)
+_AROUND_BIRTH = re.compile(r"\b(?:post[\s-]?(?:natal|partum)|edinburgh|puerper\w*|matern\w*|epds|pdss|lochia\w*|obstetric\w*|cord[\s-]blood|products[\s-]of[\s-]conception|chorion\w*|decidua\w*)\b", re.IGNORECASE)
 WITHHELD_TABLES = ("measurements", "questionnaires", "cultures", "susceptibilities")
 
 

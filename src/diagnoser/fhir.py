@@ -28,9 +28,10 @@ imported twice adds nothing. What it reads:
   complications). Not who did it, nor its notes. Any other status, such as in
   progress or stopped, doesn't say it was done: skipped and counted;
 - an `Observation` in the category `survey`: a `questionnaires` row when it says it is a total score, and nothing
-  else (`survey_score`). **The answer to a single question is never imported**, into any list: a
-  `QuestionnaireResponse`, a survey observation that isn't surely a total, and an observation that is known to be one
-  question's answer (`_is_answer`) are skipped and counted;
+  else (`survey_score`). The answer to a single question isn't imported into any list: a `QuestionnaireResponse`, a
+  survey observation that isn't surely a total, and, in any category, an observation whose code, name or wording says
+  it is one question's answer (`_is_answer`) are skipped and counted. An answer sent with no category, under a name
+  that says none of this, can't be told from another observation and is read as one;
 - an `Observation` of a culture: a `cultures` row (`culture`). An antibiotic tested against what grew is a
   `susceptibilities` row only when the bundle itself ties it to one culture that names its organism: as a component of
   it, by its `hasMember`, or by the antibiotic's own `derivedFrom`. Sharing a `DiagnosticReport` isn't enough, since
@@ -328,18 +329,29 @@ def _is_vital_sign(obs: dict) -> bool:
 
 # LOINC codes of a total score, and the questionnaire each names.
 _TOTALS = {"44261-6": "PHQ-9", "55758-7": "PHQ-2", "70274-6": "GAD-7", "75626-2": "AUDIT-C"}
-# LOINC codes of the PHQ-9's own questions, and words only such a question uses: some systems send an answer with no category.
-_QUESTIONS = {"44250-9", "44255-8", "44259-0", "44254-1", "44251-7", "44258-2", "44252-5", "44253-3", "44260-8"}
-_QUESTION_WORDS = re.compile(r"\bover the (?:last|past) (?:2|two) weeks\b|better off dead|(?:hurt|harm|kill)(?:ing)? (?:your|my|him|her|them)sel(?:f|ves)|\bself[- ]?harm|\bsuicid", re.IGNORECASE)
+# LOINC codes of single questions: PHQ-9, GAD-7, AUDIT-C and the Columbia scale. Some systems send an answer with no category.
+_QUESTIONS = {"44250-9", "44255-8", "44259-0", "44254-1", "44251-7", "44258-2", "44252-5", "44253-3", "44260-8", "69722-7",
+              "69725-0", "68509-9", "69733-4", "69734-2", "69735-9", "69689-8", "69736-7", "68518-0", "68519-8", "68520-6",
+              "93246-1", "93247-9", "93248-7", "93249-5", "93250-3", "93251-1", "93267-7", "93269-3"}
+# A questionnaire's name in an observation that isn't its total: a part, a question, or a score that can't be told from one.
+_NAMED = re.compile(r"\b(?:(?:PHQ|AUDIT|EPDS|BDI|MDQ|C-?SSRS)(?:[- ]?(?:\d+|C|II))?|GAD[- ]?[27]|PCL-?[5C])\b|\bcolumbia[- ]suicide|\bquestionnaire\b")
 _TOTAL_SCORE = re.compile(r"\s*\btotal (?:score|points)\b.*", re.IGNORECASE | re.DOTALL)
 
 
 def _is_answer(holder: dict) -> bool:
     """Whether an Observation, or a component, is known to be the answer to one question of a questionnaire."""
     concept = holder.get("code") or {}
-    said = [concept.get("text"), *(c.get("display") for c in concept.get("coding") or [])]
-    return _coding(concept, LOINC) not in _TOTALS and (
-        any(c.get("system") == LOINC and c.get("code") in _QUESTIONS for c in concept.get("coding") or []) or any(_QUESTION_WORDS.search(t or "") for t in said))
+    said = [str(t) for t in (concept.get("text"), *(c.get("display") for c in concept.get("coding") or [])) if t]
+    if _coding(concept, LOINC) in _TOTALS:
+        return False
+    return any(c.get("system") == LOINC and c.get("code") in _QUESTIONS for c in concept.get("coding") or []) or any(questionnaires.one_question(t) for t in said) or (
+        any(_NAMED.search(t) for t in said) and not any(_TOTAL_SCORE.search(t) for t in said))
+
+
+def _is_total(obs: dict) -> bool:
+    """Whether an observation of any category is a named questionnaire's total."""
+    label = _label(obs.get("code")) or ""
+    return _coding(obs.get("code"), LOINC) in _TOTALS or bool(_NAMED.search(label) and _TOTAL_SCORE.search(label))
 
 
 def survey_score(obs: dict, scrub: Scrubber) -> dict | None:
@@ -364,8 +376,10 @@ def survey_score(obs: dict, scrub: Scrubber) -> dict | None:
 
 _CULTURE = re.compile(r"\bcultures?\b", re.IGNORECASE)
 _TESTED = re.compile(r"\bsusceptibilit|\bMIC\b|\bminimum inhibitory", re.IGNORECASE)
-_NO_NAME = re.compile(r"\b(?:no|not|none|negative|positive|normal|mixed|flora|contamina\w*|pending|preliminary|final|see|growth|isolated|detected|present|absent|unknown|unidentified|other)\b",
-                      re.IGNORECASE)
+_NO_NAME = re.compile(r"\b(?:no|not|none|negative|positive|normal|mixed|flora|contamina\w*|pending|preliminary|final|see|growth|isolated|detected|present|absent|unknown|unidentified|other"
+                      r"|sterile|abnormal|few|many|rare|light|moderate|heavy|bacteria|organisms?|gram|commensal\w*|insignificant|culture)\b", re.IGNORECASE)
+# A genus and a species as Latin writes them, or a genus with "species": anything else a culture says stays its result in words.
+_LATIN = re.compile(r"[a-z]{4,}\s+(?:[a-z]{2,}(?:us|um|is|ae|i|a|ans|ens|ile)|spp?\.?|species)(?![a-z])", re.IGNORECASE)
 _CALL_CODES = {"S", "I", "R", "SDD", "NS"}
 
 
@@ -374,20 +388,25 @@ def _calls(holder: dict) -> list[str]:
 
 
 def _is_tested(holder: dict) -> bool:
-    """An antibiotic tested against something that grew: by its name, or by a susceptible/resistant call on a value with no range."""
-    return bool(_TESTED.search(_label(holder.get("code")) or "")) or bool(_calls(holder) and not holder.get("referenceRange"))
+    """An antibiotic tested against something that grew: by its name, or by a susceptible/resistant call with no range and no
+    other words for a result: some systems send R for "Reactive", which is a lab result."""
+    if _TESTED.search(_label(holder.get("code")) or ""):
+        return True
+    text = holder.get("valueString") or _label(holder.get("valueCodeableConcept"))
+    return bool(_calls(holder)) and not holder.get("referenceRange") and (not text or bool(re.search(r"\d", text)) or cultures.is_call(text))
 
 
 def culture(obs: dict, scrub: Scrubber, tested: bool = False) -> dict | None:
     """A culture Observation as a `cultures` item, or None when it isn't one with words for a result. The organism is a coded
-    value, or the text of one with antibiotics tied to it (`tested`), that says nothing like "no growth" or "mixed flora";
-    any other text is the culture's `result` as written."""
+    value, or the text of one with antibiotics tied to it (`tested`), that reads as a Latin name; any other text, such as
+    "Sterile" or "Mixed flora", is the culture's `result` as written."""
     label = scrub(_label(obs.get("code"))) or ""
     value = _value(obs, scrub) if _CULTURE.search(label) and obs.get("status") not in _NO_RESULT else None
     text = value.get("value_text") if isinstance(value, dict) else None
     if not text or not re.search(r"[^\W\d_]", text):
         return None
-    named = ("valueCodeableConcept" in obs or (tested and len(text.split()) <= 6)) and not _NO_NAME.search(text)
+    plain = re.sub(r"\bcoagulase[\s-]+negative\b\s*", "", text, flags=re.IGNORECASE)
+    named = ("valueCodeableConcept" in obs or (tested and len(text.split()) <= 6)) and bool(_LATIN.match(plain)) and not _NO_NAME.search(plain)
     item = {"test": label, "specimen": scrub((obs.get("specimen") or {}).get("display")), "organism" if named else "result": text,
             "collected_at": obs.get("effectiveDateTime") or (obs.get("effectivePeriod") or {}).get("start")}
     return {k: v for k, v in item.items() if v is not None}
@@ -692,7 +711,7 @@ def bundle_record(bundle: dict, doc_id: str, scrub: Scrubber, machine: str, tz: 
         kind = res.get("resourceType")
         item = None
         if kind == "Observation":
-            if _in_category(res, "survey") or _is_answer(res):
+            if _in_category(res, "survey") or _is_answer(res) or _is_total(res):
                 row = survey_score(res, scrub) if not _is_answer(res) else None
                 skipped += len(res.get("component") or []) if row else 1
                 if row:

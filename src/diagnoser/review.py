@@ -220,6 +220,9 @@ CHECK_LABELS = {
     "may_be_present": "nothing on the page beside this illness says no; check whether the relative has it",
     "may_be_relatives": "the page names this beside a relative; if it isn't the person's own illness, tick Drop and add it to the family history",
     "value_not_on_lines": "the value isn't on those lines",
+    "one_answer": "this reads as the answer to one question, and those aren't kept; tick Drop",
+    "same_antibiotic_twice": "this antibiotic is given twice for this organism; check whether one belongs to another organism",
+    "printed_more_often": "the page shows more results for this antibiotic than were read; check that each organism has its own",
     "max_not_printed": "this highest possible score isn't printed; clear it unless the document gives it",
     "score_over_max": "the score is above the highest possible score beside it",
     "severity_not_printed": "these severity words aren't printed; clear them unless the document gives them",
@@ -966,6 +969,8 @@ def _scored(table: str, out: dict, where: str) -> dict:
     if table == "questionnaires":
         if not out.get("score_raw"):
             raise UserError(f"{where} has no score; type it as the page prints it, or tick Drop")
+        if questionnaires.one_question(out.get("subscale")) or questionnaires.one_question(out.get("instrument")):
+            raise UserError(f"{where} reads as the answer to one question, and those aren't kept; tick Drop, or name the part it is the score of")
         if out.get("score_max") and questionnaires.maximum(out["score_max"]) != out["score_max"]:
             raise UserError(f"{where}: the highest possible score isn't a number")
         out |= questionnaires.score_fields(out["score_raw"], out.get("score_max"))

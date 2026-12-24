@@ -5,7 +5,8 @@ the highest possible score and the severity words are kept only when the documen
 total, supplies a maximum, or says what a score means.
 
 **No answer to a single question is kept**, whatever the instrument: the contract has no field for one, and the FHIR
-importer skips them. So the answer to a question about self-harm is in no list and in no agent's view. Whether it should
+importer skips those it can tell (fhir.py). A row whose own words say it is one (`one_question`) is flagged, and Review
+refuses to save it. So the answer to a question about self-harm is in no list and in no agent's view. Whether it should
 do anything is the owner's open decision (docs/follow-ups.md).
 """
 
@@ -48,6 +49,16 @@ def score_fields(score: str | None, max_score: str | None) -> dict:
     return {"score_raw": score, "score_num": number(score), "score_max": top}
 
 
+# Words of a question put to the person, or of its number: "Question 9", "item 3", "how often do you ...".
+_QUESTION = re.compile(r"\b(?:question|item)\s*(?:no\.?\s*|number\s*|#\s*)?\d+\b|\byou(?:r|rself)?\b|\bover the (?:last|past) (?:2|two) weeks\b|\bbetter off dead\b"
+                       r"|\b(?:be|being|were|was) dead\b|\b(?:hurt|harm|kill)(?:ing)? (?:my|him|her|them|one)sel(?:f|ves)\b|\bself[- ]?harm|\bsuicid", re.IGNORECASE)
+
+
+def one_question(text: str | None) -> bool:
+    """Whether a name or a part's name is a single question's, whose answer isn't kept."""
+    return bool(_QUESTION.search(text or ""))
+
+
 def printed(row: dict) -> str:
     """The score with its maximum when the document prints one: `14 out of 27`."""
     return f"{row['score_raw']} out of {row['score_max']}" if row.get("score_max") else str(row["score_raw"])
@@ -85,6 +96,8 @@ def doubts(row: dict, lines: list[str], near: list[str] | None = None) -> list[s
     split = [line.split() for line in lines]
     have = {_bare(w) for words in split for w in words}
     out = [] if all(_bare(t) in have for t in row["instrument"].split() if _bare(t)) else ["name_not_on_page"]
+    if one_question(row.get("subscale")) or one_question(row["instrument"]):
+        out.append("one_answer")
     if cols["score_num"] is not None:
         value = _NUMBER.search(cols["score_raw"]).group()
         on = [line for line in (near if near is not None else lines) if _prints(line, value)]

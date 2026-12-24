@@ -105,7 +105,7 @@ UNSCRUBBED_FIELDS = {
     "measurements": ("name", "unit_raw", "value_raw", "value_num", "comparator", "flag", "measured_at"),
 }
 DOUBT = {"engines_disagree", "value_from_other_row", "value_is_ref_bound", "test_name_not_on_page", "page_has_no_words",
-         "value_from_other_column", "organism_not_sure"}
+         "value_from_other_column", "organism_not_sure", "same_antibiotic_twice", "printed_more_often"}
 SECOND_PASS_HINT = (
     "Second reading. These pages read poorly the first time. Transcribe them again from the image alone, "
     "character by character, and leave a field out rather than guess."

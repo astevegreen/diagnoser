@@ -72,6 +72,7 @@ def test_what_the_page_does_not_print_is_flagged():
     assert _kinds("PHQ-9 total 14", "10-14 moderate", severity="moderate") == ["severity_from_key"]
     assert _kinds("PHQ-9 total 14 moderate", "10-14 moderate", severity="moderate") == []
     assert _kinds("GAD-7 total 14") == ["name_not_on_page"]
+    assert _kinds("PHQ-9", "Question 9 1", score="1", subscale="Question 9") == ["one_answer"]
     assert "score_over_max" in _kinds("PHQ-9 30/27", score="30/27")
 
 
@@ -129,6 +130,7 @@ def test_rows_can_be_corrected_dropped_and_added(staged):
 
 @pytest.mark.parametrize("change, words", [
     ({"quest-0-score_raw": ""}, "has no score"), ({"quest-0-score_max": "many"}, "isn't a number"), ({"quest-0-instrument": ""}, "[Qq]uestionnaire|instrument"),
+    ({"quest-0-subscale": "Question 9"}, "answer to one question"), ({"quest-0-subscale": "How often do you worry"}, "answer to one question"),
     ({"quest-0-answered_at": "2024-13-40"}, "date"), ({"quest-0-severity": f"as {OWNER} said"}, "identifier"),
 ])
 def test_a_row_that_is_not_a_score_is_refused(staged, change, words):
@@ -170,6 +172,18 @@ def test_one_line_per_questionnaire_part_and_maximum(fx):
     assert [r["why"] for r in got["left_out"]] == ["the score isn't one number", "no full date"]
     text = json.dumps(score_charts.figure(joined).to_plotly_json(), default=str)
     assert "printed severity: Moderate" in text and "printed range" not in text and '"shapes"' not in text
+
+
+def test_shared_initials_do_not_join_two_questionnaires(fx):
+    got = _charts(fx, (VISIT, [_score("Pain intensity (VAS)", "7", "10"), _score("Neck Disability Index (NDI)", "20", "50")]),
+                  (LATER_VISIT, [_score("Fatigue severity (VAS)", "3", "10", day="2024-08-01"), _score("VAS", "4", "10", day="2024-08-01"), _score("NDI", "12", "50", day="2024-08-01")]))
+    assert sorted([p.value for p in c.points] for c in got["charts"]) == [[3.0], [4.0], [7.0], [20.0, 12.0]]
+
+
+def test_the_severity_beside_the_latest_score_is_its_own(fx):
+    got = _charts(fx, (VISIT, [_score(severity="Moderate"), _score(score="4", severity="Minimal")]), (LATER_VISIT, [_score(severity="Moderate")]))
+    chart, = got["charts"]
+    assert (chart.points[-1].printed, chart.severity) == ("4 out of 27", "Minimal")
 
 
 def test_trends_shows_the_scores_and_their_charts(fx):
@@ -297,6 +311,28 @@ def test_a_fhir_total_is_a_score_and_an_answer_is_imported_nowhere():
     assert (skipped, unread) == (9, 0) and doc["doc_date"] == "2024-04-22"
     assert not re.search("dead|hurting|nervous|Feeling down", json.dumps(doc))
     records.check_document(VISIT, doc)
+
+
+@pytest.mark.parametrize("name, code, more", [
+    ("Wish to be dead", None, {}), ("Have you wished you were dead or wished you could go to sleep and not wake up", "93246-1", {}), ("PHQ-9 question 9", None, {}),
+    ("Feeling nervous, anxious, or on edge", "69725-0", {}), ("Drinks on a typical day", "68518-0", {"category": [{"coding": [{"code": "social-history"}]}]}),
+    ("C-SSRS screen", None, {}), ("PHQ-9 score", None, {}),
+])
+def test_an_answer_with_no_survey_category_is_known_by_its_code_name_or_wording(name, code, more):
+    res = {k: v for k, v in _survey(name, 2, code).items() if k != "category"} | more
+    doc, skipped, _ = _bundle(res)
+    assert skipped == 1 and doc["lab_results"] == [] and "questionnaires" not in doc
+
+
+@pytest.mark.parametrize("name", ["GAD-65 antibody", "GAD antibodies", "Coenzyme Q10", "Factor 8 activity", "TSH"])
+def test_a_lab_name_is_not_taken_for_a_question(name):
+    doc, skipped, _ = _bundle({k: v for k, v in _survey(name, 2).items() if k != "category"})
+    assert skipped == 0 and [r["analyte_raw"] for r in doc["lab_results"]] == [name]
+
+
+def test_a_total_with_no_survey_category_is_a_score():
+    doc, _skipped, _ = _bundle({k: v for k, v in _survey("Patient Health Questionnaire 9 item (PHQ-9) total score [Reported]", 6).items() if k != "category"})
+    assert doc["lab_results"] == [] and [q["score_raw"] for q in doc["questionnaires"]] == ["6"]
 
 
 def test_the_demo_bundle_keeps_the_total_and_counts_the_answer():

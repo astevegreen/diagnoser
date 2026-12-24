@@ -10,7 +10,7 @@ from conftest import confirm_settings
 from dx_scenario import ISSUE, TODAY, rebuild, scenario
 from test_measurements import POST, _client, _form, _page, _save, _text, _verified
 
-from diagnoser import contract, cultures, differential_record, evidence, extract, fhir, followups, inventory, possibilities, records, review, trends
+from diagnoser import contract, cultures, differential_record, evidence, extract, fhir, followups, inventory, measurements, possibilities, records, review, trends
 from diagnoser.errors import UserError
 from diagnoser.fixtures import OWNER, _digital_pdf, fhir_bundle, write_demo_scores_and_cultures
 from diagnoser.inventory import sha256_file
@@ -55,7 +55,7 @@ SIDE = [("", COLI, "", FAEC), ("Ampicillin", ">=32", "R", "<=2", "S"), ("Nitrofu
 
 
 def test_two_organisms_one_over_the_other():
-    right = [_read("Ampicillin", COLI, ">=32", "R"), _read("Ampicillin", FAEC, "<=2", "S"), _read("Nitrofurantoin", FAEC, "32", "S")]
+    right = [_read("Ampicillin", COLI, ">=32", "R"), _read("Ampicillin", FAEC, "<=2", "S"), _read("Nitrofurantoin", FAEC, "32", "S"), _read("Nitrofurantoin", COLI, "<=16", "S")]
     assert _kinds(STACKED, right) == []
     swapped = [_read("Ampicillin", FAEC, ">=32", "R"), _read("Ampicillin", COLI, "<=2", "S")]
     assert _kinds(STACKED, swapped, [_grown(COLI), _grown(FAEC)]) == [("susceptibilities", n, "organism_not_sure") for n in (0, 1)]
@@ -63,10 +63,24 @@ def test_two_organisms_one_over_the_other():
 
 def test_two_organisms_side_by_side():
     lines = [("Antibiotic", COLI, FAEC), ("Ampicillin", ">=32 R", "<=2 S"), ("Nitrofurantoin", "<=16 S", "32 S")]
-    right = [_read("Ampicillin", COLI, ">=32", "R"), _read("Ampicillin", FAEC, "<=2", "S"), _read("Nitrofurantoin", FAEC, "32", "S")]
+    right = [_read("Ampicillin", COLI, ">=32", "R"), _read("Ampicillin", FAEC, "<=2", "S"), _read("Nitrofurantoin", FAEC, "32", "S"), _read("Nitrofurantoin", COLI, "<=16", "S")]
     assert _kinds(lines, right) == []
     swapped = [_read("Ampicillin", FAEC, ">=32", "R"), _read("Ampicillin", COLI, "<=2", "S")]
     assert [k for _t, _n, k in _kinds(lines, swapped)] == ["organism_not_sure"] * 2
+
+
+def test_a_missed_organism_shows_on_the_antibiotics_filed_under_the_other():
+    all_coli = [_read("Ampicillin", COLI, ">=32", "R"), _read("Ampicillin", COLI, "<=2", "S"), _read("Nitrofurantoin", COLI, "<=16", "S"), _read("Nitrofurantoin", COLI, "32", "S")]
+    assert _kinds(STACKED, all_coli) == [("susceptibilities", n, "same_antibiotic_twice") for n in range(4)]
+    side = [("Antibiotic", COLI, FAEC), ("Ampicillin", ">=32 R", "<=2 S")]
+    assert _kinds(side, [_read("Ampicillin", COLI, "<=2", "S")]) == [("susceptibilities", 0, "printed_more_often")]
+    assert _kinds([COLI, ("Ampicillin", "32"), FAEC, ("Ampicillin", "2")], [_read("Ampicillin", COLI, "32", None)]) == [("susceptibilities", 0, "printed_more_often")]
+
+
+def test_two_methods_and_a_longer_name_are_not_a_missed_organism():
+    lines = [COLI, ("Ampicillin", "MIC", "32", "R"), ("Ampicillin", "Etest", "24", "R"), ("Ampicillin sulbactam", "MIC", "8", "S")]
+    tests = [_read("Ampicillin", COLI, "32", "R", method="MIC"), _read("Ampicillin", COLI, "24", "R", method="Etest"), _read("Ampicillin sulbactam", COLI, "8", "S", method="MIC")]
+    assert _kinds(lines, tests) == []
 
 
 def test_a_list_of_organisms_over_one_table_is_not_sure():
@@ -78,7 +92,7 @@ def test_two_isolates_of_one_organism_are_told_apart_by_number():
     lines = [f"Isolate 1 {COLI}", ("Ampicillin", ">=32", "R"), f"Isolate 2 {COLI}", ("Ampicillin", "<=2", "S")]
     grown = [_grown(COLI, isolate="1"), _grown(COLI, isolate="2")]
     assert _kinds(lines, [_read("Ampicillin", COLI, ">=32", "R", "1"), _read("Ampicillin", COLI, "<=2", "S", "2")], grown) == []
-    assert _kinds(lines, [_read("Ampicillin", COLI, ">=32", "R", "2")], grown) == [("susceptibilities", 0, "organism_not_sure")]
+    assert [k for _t, _n, k in _kinds(lines, [_read("Ampicillin", COLI, ">=32", "R", "2"), _read("Ampicillin", COLI, "<=2", "S", "1")], grown)] == ["organism_not_sure"] * 2
 
 
 def test_what_the_page_does_not_print_is_flagged():
@@ -101,7 +115,7 @@ def test_a_markdown_table_is_placed_by_its_cells():
         return [c.kind for c in cultures.check_text(grown, list(tests), lines)]
 
     assert kinds(_read("Ampicillin", COLI, ">=32", "R", line=3), _read("Ampicillin", FAEC, "<=2", "S", line=3)) == []
-    assert kinds(_read("Ampicillin", FAEC, ">=32", "R", line=3)) == ["organism_not_sure"]
+    assert kinds(_read("Ampicillin", FAEC, ">=32", "R", line=3)) == ["printed_more_often", "organism_not_sure"]
 
 
 # ---- the reading and the review screen ---------------------------------------------------------------------------
@@ -305,6 +319,28 @@ def test_a_culture_with_no_organism_and_a_named_germ_test():
                               _obs("4", "Colony count in Urine by Culture", valueQuantity={"value": 100, "unit": "CFU/mL"}))
     assert [(c.get("organism"), c.get("result")) for c in doc["cultures"]] == [(None, "No growth after 5 days"), (None, "Mixed urogenital flora")]
     assert [r["analyte_raw"] for r in doc["lab_results"]] == ["Chlamydia trachomatis DNA by PCR", "Colony count in Urine by Culture"] and skipped == 0
+
+
+@pytest.mark.parametrize("text, named", [
+    ("Escherichia coli", True), ("ESCHERICHIA COLI", True), ("Staphylococcus aureus (methicillin resistant)", True), ("Coagulase-negative Staphylococcus species", True),
+    ("Klebsiella pneumoniae", True), ("Candida sp.", True), ("Sterile", False), ("Abnormal", False), ("Mixed flora", False), ("Many bacteria", False), ("Yeast", False),
+    ("Clinically insignificant", False), ("Not isolated", False),
+])
+def test_only_a_latin_name_is_an_organism(text, named):
+    got = fhir.culture(_obs("1", "Blood culture", valueCodeableConcept={"text": text}), Scrubber([]))
+    assert got["organism" if named else "result"] == text
+
+
+def test_a_loose_flag_does_not_make_a_lab_result_an_antibiotic():
+    reactive = _obs("1", "Hepatitis B surface antigen", interpretation=[{"coding": [{"code": "R"}]}], valueString="Reactive")
+    doc, skipped, _ = _import(reactive, _tested("a", "R", name="Ampicillin"))
+    assert [r["analyte_raw"] for r in doc["lab_results"]] == ["Hepatitis B surface antigen"] and skipped == 1
+
+
+@pytest.mark.parametrize("specimen", ["Amniotic fluid", "Cord blood", "Products of conception", "Placenta"])
+def test_a_culture_of_a_pregnancys_sample_is_withheld(specimen):
+    assert measurements.withheld_tables({"cultures": [_grew(specimen=specimen)], "susceptibilities": [_drug("Ampicillin")]}) == {"cultures", "susceptibilities"}
+    assert not measurements.withheld_tables({"cultures": [_grew(specimen="Blood, left arm")]})
 
 
 def test_the_demo_bundle_keeps_the_tied_antibiotic_and_counts_the_other():
