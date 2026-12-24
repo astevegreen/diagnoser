@@ -651,3 +651,11 @@ Open checkpoints for v2:
 - [ ] **When Step 4 (AI connections) starts:** defaults to starting after v1 (`1.0.0`) finishes; confirm with the owner before starting Step 4 if v1 is not yet finished.
 - [ ] **Whether scans may ever be auto-read:** deferred until digital PDFs have proved themselves (separate later owner decision; PLAN §6 M1.3 holds for scans).
 - [ ] **Mobile logging for non-technical users (after v1):** open question on simplifying Google Form + Apps Script setup (one-click template, setup by a helper, or revisiting PLAN §6.1's "nothing to host" and the native-app non-goal).
+
+Bundled synthetic test set (`src/diagnoser/reading_testset.py`, `tests/test_reading_testset.py`):
+
+- **Caught by Step 1 checks (0 false alarms on ground truth):** swapped AST/ALT (`value_from_other_row`), reference bound read as result (`value_is_ref_bound`), fabricated value (`value_not_on_row`), swapped date columns (`date_from_other_column`), missing numeric rows with printed ranges (`unread_result_row`), unprinted collection date (`collection_date_not_printed`), another profile's name without this profile's (`wrong_person`), and negated word-result misread (`value_not_on_row`).
+- **Still missed by Step 1 row checks (never auto-read on checks alone):**
+  1. Missing rows on labs that print no reference ranges (`no_reference_ranges` — `unread_result_rows` requires a printed reference range).
+  2. Missing qualitative results printed in words (`word_results` — `unread_result_rows` only checks printed numbers).
+  3. A print date taken for the collection date (`print_date_beside_collection` — row-level `collection_date_not_printed` doesn't fire because the date is printed, though `candidate_dates` flags the document for the single-question date prompt).
