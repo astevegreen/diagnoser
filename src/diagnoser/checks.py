@@ -219,8 +219,9 @@ def _unit_canon(u: str | None) -> str:
     return {"s": "sec", "secs": "sec", "second": "sec", "seconds": "sec"}.get(s, s)
 
 
-# Each unit-table entry's factors under the one spelling: two units the table converts alike are one unit.
-_FACTORS = [{_unit_canon(k): f for k, f in factors.items()} for _, factors in UNITS.values()]
+# Each unit-table entry's factors under the one spelling: two units the table converts alike are one unit. Not total IgE's:
+# its kU/L is the international unit, while an antibody's is the assay's own, so the two stay apart on the page check.
+_FACTORS = [{_unit_canon(k): f for k, f in factors.items()} for code, (_, factors) in UNITS.items() if code != "19113-0"]
 
 
 def same_unit(a: str | None, b: str | None) -> bool:

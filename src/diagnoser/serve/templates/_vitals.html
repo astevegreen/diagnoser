@@ -3,13 +3,13 @@
 {% set post_to = "/trends/" ~ profile ~ "/reading" ~ ("?view=set" if view == "set" else "") %}
 <section id="vital-signs">
   <h2>Vital signs</h2>
-  <p class="muted">One chart for each sign and place: readings taken at a clinic, at home, and where the record doesn't say are never joined. Each arm, position and device gets a line of its own, and readings whose place isn't stated get open markers and no line. A blood pressure, pulse or breathing rate printed with no unit is read as mmHg or per minute. A range is drawn only where the record prints one, and nothing here says what a value means.</p>
+  <p class="muted">One chart for each sign and place: readings taken at a clinic, at home, and where the record doesn't say are never joined. Each arm, position and device gets a line of its own, and so does each time a blood glucose was taken, such as fasting or after a meal. Readings whose place isn't stated get open markers and no line. A blood pressure, pulse or breathing rate printed with no unit is read as mmHg or per minute. Blood glucose here is from a home meter: it is never joined with a lab's glucose, counted as a lab result or judged by your set ranges. A range is drawn only where the record prints one, and nothing here says what a value means.</p>
   {% if vitals.problem %}<p class="banner warn">Some readings you typed may be missing here: {{ vitals.problem }}.</p>{% endif %}
   {% if vitals.log.unread %}<p class="banner warn">{{ vitals.log.unread }} typed reading{{ "" if vitals.log.unread == 1 else "s" }} can't be read by this version of Diagnoser, and {{ "isn't" if vitals.log.unread == 1 else "aren't" }} shown. If another computer saved {{ "it" if vitals.log.unread == 1 else "them" }}, update this one.</p>{% endif %}
   {% if vitals.charts %}
   <div class="scroll">
   <table>
-    <tr><th>Sign</th><th>Taken</th><th>Arm or site, position, device</th><th>Readings</th><th>From</th><th>To</th><th>Latest</th></tr>
+    <tr><th>Sign</th><th>Taken</th><th>Arm or site, position, meal or bedtime, device</th><th>Readings</th><th>From</th><th>To</th><th>Latest</th></tr>
     {% for c in vitals.charts %}{% for s in c.series %}
     <tr>
       <td><a href="/trends/{{ profile }}/vital/{{ c.key }}.html" target="_blank" rel="noopener">{{ c.sign.label }}</a></td>
@@ -67,6 +67,9 @@
     <label>Arm (optional) <select name="site"><option value="">not stated</option>{% for a in vitals.arms %}<option{% if form.site == a %} selected{% endif %}>{{ a }}</option>{% endfor %}</select></label>
     <label>Position (optional) <select name="position"><option value="">not stated</option>{% for p in vitals.positions %}<option{% if form.position == p %} selected{% endif %}>{{ p }}</option>{% endfor %}</select></label>
     {% endif %}
+    {% if sign.contexts %}
+    <label>Meal or bedtime (optional) <select name="context"><option value="">not stated</option>{% for w in sign.contexts %}<option{% if form.context == w %} selected{% endif %}>{{ w }}</option>{% endfor %}</select></label>
+    {% endif %}
     <label>Device (optional) <input name="device" size="22" maxlength="{{ vitals.device_max }}" value="{{ form.device or "" }}"></label>
     {% if copies and not asked %}<label><input type="checkbox" name="again" value="{{ copies }}"> Save it again: this is another reading</label>{% endif %}
     <button type="submit">Save reading</button>
@@ -78,7 +81,7 @@
     <summary>Readings you typed ({{ vitals.log.readings | length }})</summary>
     <div class="scroll">
     <table>
-      <tr><th>When</th><th>Sign</th><th>Value</th><th>Arm, position, device</th><th></th></tr>
+      <tr><th>When</th><th>Sign</th><th>Value</th><th>Arm, position, meal or bedtime, device</th><th></th></tr>
       {% for r in vitals.log.newest_first %}
       <tr id="{{ r.id }}">
         <td class="nowrap">{{ r.when }}</td><td>{{ r.sign.label }}</td><td class="nowrap">{{ r.value }}</td><td>{{ r.details }}</td>
@@ -95,7 +98,7 @@
     <p class="muted">These aren't charted or searched.</p>
     <div class="scroll">
     <table>
-      <tr><th>When</th><th>Sign</th><th>Value</th><th>Arm, position, device</th><th></th></tr>
+      <tr><th>When</th><th>Sign</th><th>Value</th><th>Arm, position, meal or bedtime, device</th><th></th></tr>
       {% for r in vitals.log.removed_newest_first %}
       {% set too = copies and asked == r.id %}
       <tr>

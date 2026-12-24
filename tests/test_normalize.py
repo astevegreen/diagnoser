@@ -308,6 +308,26 @@ KNOWN = [
     # stool
     ("38445-3", 45, "mg/kg", 45),
     ("25907-7", 420, "ug/g", 420),
+    # heart muscle and strain
+    ("10839-9", 0.02, "ug/l", 0.02),
+    ("6598-7", 0.01, "ng/ml", 0.01),
+    ("89579-7", 0.006, "ng/ml", 6),
+    ("67151-1", 9, "pg/ml", 9),
+    ("30934-4", 35, "ng/l", 35),
+    ("33762-6", 60, "pg/ml", 60),
+    # antibodies
+    ("8099-4", 9, "iu/ml", 9),
+    ("8098-6", 1.5, "kiu/l", 1.5),
+    ("5385-0", 1.1, "miu/ml", 1.1),
+    ("30166-3", 95, "%baseline", 95),
+    ("29953-7", 80, "titer", 80),
+    ("11572-5", 11, "iu/ml", 11),
+    ("53027-9", 8, "u/ml", 8),
+    ("33935-8", 8, "u/ml", 8),
+    ("5130-0", 3, "iu/ml", 3),
+    ("33800-4", 3, "iu/ml", 3),
+    ("31017-7", 2, "u/ml", 2),
+    ("19113-0", 42, "ku/l", 42),
 ]
 
 
@@ -373,12 +393,18 @@ _DIM = {
     **{unit: (kind, s) for kind in ("feu", "ddu") for m, v, s in (("ng", "ml", 1e-6), ("ug", "l", 1e-6), ("ug", "ml", 1e-3), ("mg", "l", 1e-3))
        for unit in (f"{m}/{v}{kind}", f"{m}/{v}{{{kind}}}", f"{m}/{v}({kind})", f"{m}{kind}/{v}")},
 }
-_GONADOTROPINS = {"15067-2", "10501-5"}  # their "U/L" and "IU/L" are international units, not an enzyme's activity
+_DIM |= {"iu/ml": ("IU/L", 1e3), "kiu/l": ("IU/L", 1e3), "u/ml": ("assay U/L", 1e3), "titer": ("dilution", 1), "{titer}": ("dilution", 1),
+         "%baseline": ("fraction", 0.01), "%ofbaseline": ("fraction", 0.01)}
+_IN_IU = {"15067-2", "10501-5", "5385-0"}  # FSH, LH and TRAb: their "U/L" and "IU/L" are international units, not an enzyme's activity
 
 
 def _dimension(loinc, unit):
-    if loinc in _GONADOTROPINS and unit in ("u/l", "iu/l"):
+    if loinc in _IN_IU and unit in ("u/l", "iu/l"):
         return "IU/L", 1
+    if (loinc, unit) == ("19113-0", "ku/l"):  # total IgE's U is the international unit
+        return "IU/L", 1e3
+    if (loinc, unit) == ("29953-7", ""):  # a titer printed with no unit
+        return "dilution", 1
     return _DIM[unit]
 
 

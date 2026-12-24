@@ -59,7 +59,8 @@ The event kinds, each under `events/<profile>/`:
 - `checkin_logged`: `issue_id`, or `issue` (a title, as the phone names it), then
   `severity` (0-10), `character`, `stiffness`, `triggers`, `helped`, `function_note`,
   `treatment`, `notes`, and `signs`, the warning-sign boxes ticked (keys of `safety_rules.SIGNS`; a box not
-  ticked says nothing, never a no). The cache keeps `signs` in the event only;
+  ticked says nothing, never a no), and `signs_unread`, what a phone check-in ticked that isn't one of the boxes, which
+  no rule reads. The cache keeps both in the event only;
 - `checkin_retracted`: `checkin_id` (the check-in's event id): the owner's Undo. The
   check-in leaves the tables and its red-flag hits go with it; the event file keeps both;
 - `checkin_restored`: `checkin_id`: undoes a `checkin_retracted`, putting the check-in and its hits back;
@@ -483,7 +484,7 @@ class Book:
                 "stiffness_min": _number(ev, "stiffness", lenient=True), "triggers": _text(ev, "triggers"),
                 "relief": _text(ev, "helped"), "function_note": _text(ev, "function_note"), "treatment": _text(ev, "treatment"),
                 "notes": _text(ev, "notes", NOTE_MAX), "source": _source(ev), "event_id": ev.get("id"), "pos": self._pos,
-                "signs": safety_rules.event_signs(ev),
+                "signs": safety_rules.event_signs(ev), "signs_unread": safety_rules.event_signs_unread(ev),
             }
             if c["signs"] is None:
                 raise Skip("the ticked boxes aren't a list of keys")
@@ -1098,6 +1099,7 @@ def safety_model(book: Book, profile: str) -> dict:
     rules = redflags.RULES if book.rules is None else book.rules
     mine = book.safety.get(profile)
     return {"groups": safety_rules.SIGN_GROUPS, "labels": safety_rules.SIGNS, "field": safety_rules.SIGN_FIELD,
+            "title": safety_rules.SIGNS_TITLE, "hint": safety_rules.SIGNS_HINT,
             "in_force": len(rules) + (len(mine.flags) if mine else 0)}
 
 
@@ -1145,6 +1147,7 @@ def page_model(root: Path, profile: str, cache_db: Path | None = None) -> dict:
         checkin = history_form.checkin_system(i["body_system"])
         own = {f: checkin_form.past_words(cs, f) for f in checkin_form.WORD_FIELDS}  # the words this issue's check-ins used
         row = {"issue": i, "checkins": len(cs), "last": cs[-1] if cs else None, "last_day": day_of(cs[-1]) if cs else None,
+               "signs_unread": [t for c in cs for t in c["signs_unread"]],  # a closed issue's row shows no timeline to read them in
                "timeline": _timeline(book, i["issue_id"]), "papers": papers.get(i["issue_id"], []),
                "system": history_form.system(i["body_system"]), "checkin": checkin, "own_words": own,
                "chips": {f: checkin_form.with_own_words(own[f], getattr(checkin, f)) for f in checkin_form.WORD_FIELDS},
@@ -1157,8 +1160,9 @@ def page_model(root: Path, profile: str, cache_db: Path | None = None) -> dict:
     unmatched: dict[str, dict] = {}
     for c in book.unmatched:
         if c["name"]:
-            u = unmatched.setdefault(c["name"].casefold(), {"name": c["name"], "count": 0, "last": ""})
+            u = unmatched.setdefault(c["name"].casefold(), {"name": c["name"], "count": 0, "last": "", "signs_unread": []})
             u["count"] += 1
+            u["signs_unread"] += c["signs_unread"]
             u["last"] = max(u["last"], c["ts"])
     flags = [h | {"banner": h.get("banner") or redflags.banner(h["rule_id"], book.rules), "title": titles.get(h["issue_id"] or "", "")}
              for h in book.open_hits(profile)]
