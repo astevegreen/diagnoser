@@ -9,6 +9,7 @@ Diagnoser turns a person's medical records, and those of a household member such
 - Tool and hook tests: `node --test tools/` (Windows `node`).
 - Handoff notes: `node tools/handoff-notes.mjs`.
 - The guided tour follows the page: after changing a template or the sidebar, run `uv run pytest tests/test_tour.py`; `docs/tour.md` says how to fix what it names.
+- AI playtests: `uv run --group playtest python -m playtest.run` lets AI testers play invented people through a sealed practice copy (`docs/playtests/README.md`). It uses the owner's Claude subscription, so play a round only when asked.
 
 ## Privacy (hard rules)
 - **Reach real data only through `diagnoser` subcommands**, and only the ones the owner has cleared: `doctor` and `inventory` (counts only), plus the scrubbed read/proposal commands (`query`, `doc`, `context`, `label`, `brief show`, `map propose`, `regimen propose`; cleared 6 Dec 2026). The file tools and the shell never open:

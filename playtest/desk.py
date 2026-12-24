@@ -1,0 +1,410 @@
+"""The tester's only way to the app: a screen, a mouse, a keyboard and their own folders, as an MCP server on stdio.
+
+    python -m playtest.desk <world folder> <visit> <out folder> [--closed]
+
+It starts the practice copy on the visit's day, opens it in a headless Edge, and answers each action with a picture.
+Beside each action it logs what the tester never sees (page, a hash of its text, blocked requests, page errors) to
+`<out>/actions.jsonl`, with the pictures in `<out>/shots/`. `--closed` is for the debrief: every tool says it is over.
+"""
+
+from __future__ import annotations
+
+import base64
+import hashlib
+import json
+import queue
+import re
+import subprocess
+import sys
+import threading
+import time
+from datetime import datetime, timezone
+from pathlib import Path
+from urllib.parse import urlsplit
+
+from playtest.world import SHOWN, World
+
+VIEWPORT = {"width": 1280, "height": 800}
+START_SECONDS = 60
+REPO = Path(__file__).resolve().parents[1]
+
+_POINT = {"x": {"type": "integer"}, "y": {"type": "integer"}}
+_NOTE = {"note": {"type": "string", "description": "What you are thinking, in your own words."}}
+
+
+def _tool(name: str, about: str, props: dict | None = None, required: tuple[str, ...] = (), note: bool = True) -> dict:
+    schema = {"type": "object", "properties": {**(props or {}), **(_NOTE if note else {})}, "required": list(required)}
+    return {"name": name, "description": about, "inputSchema": schema}
+
+
+TOOLS = [
+    _tool("look", "See the screen."),
+    _tool("click", "Click a point on the screen.", _POINT, ("x", "y")),
+    _tool("hover", "Move the mouse over a point without clicking.", _POINT, ("x", "y")),
+    _tool("scroll", "Turn the mouse wheel over a point. A positive amount goes down; 600 is most of a screen.",
+          _POINT | {"amount": {"type": "integer"}}, ("x", "y", "amount")),
+    _tool("type_text", "Type text into the box you clicked last.", {"text": {"type": "string"}}, ("text",)),
+    _tool("press", 'Press a key or keys together, such as "Enter", "Tab", "Backspace" or "Control+A".', {"key": {"type": "string"}}, ("key",)),
+    _tool("pick", "Choose a line from the drop-down list you just clicked, by its words.", {"line": {"type": "string"}}, ("line",)),
+    _tool("my_files", 'See what is in one of your folders: "Documents", "Downloads" or "USB drive", or a folder inside, such as "Documents/Medical".',
+          {"folder": {"type": "string"}}, ("folder",)),
+    _tool("open_file", 'Look at one of your own files, such as "Documents/Medical/Letter.pdf".', {"file": {"type": "string"}}, ("file",)),
+    _tool("close_window", "Close the window in front."),
+    _tool("open_program", "Open the program from its icon on your desktop."),
+    _tool("ask_for_help", "Turn to the person you would ask in real life.", {"question": {"type": "string"}}, ("question",)),
+    _tool("note", "Think aloud without doing anything.", {"text": {"type": "string"}}, ("text",), note=False),
+    _tool("done_for_today", "Stop for now; you would come back another day.",
+          {"why": {"type": "string"}, "what_i_remember": {"type": "string", "description": "What you would really still remember weeks from now, about the program and what it showed you."}},
+          ("why", "what_i_remember"), note=False),
+    _tool("give_up", "Stop for good: you would not open this program again.", {"why": {"type": "string"}}, ("why",), note=False),
+]
+TOOL_NAMES = [t["name"] for t in TOOLS]
+
+# The list behind a focused drop-down: a headless browser draws it outside the page, so its lines are told in words.
+_LIST_JS = """() => { const e = document.activeElement;
+  return e && e.tagName === 'SELECT' && !e.disabled ? [...e.options].filter(o => !o.disabled && !o.hidden).map(o => o.label.trim()) : null }"""
+_STATE_JS = """() => ({ text: document.body ? document.body.innerText : '', title: document.title,
+  values: [...document.querySelectorAll('input,select,textarea')].map(e => e.type === 'checkbox' || e.type === 'radio' ? e.checked
+    : e.type === 'password' ? e.value.length : e.value).join('|'),
+  focus: [...document.querySelectorAll('*')].indexOf(document.activeElement), scroll: Math.round(scrollY) })"""
+
+# Keys a real browser window answers itself, which a page driven from outside never gets.
+_BACK, _CLOSE, _RELOAD = {"alt+arrowleft", "browserback"}, {"control+w", "alt+f4"}, {"f5", "control+r"}
+_SHORTCUT_JS = """k => { const e = [...document.querySelectorAll('[accesskey]')].find(e => e.accessKey.toLowerCase() === k && e.offsetParent);
+  if (e) e.matches('input:not([type=submit]):not([type=button]),select,textarea') ? e.focus() : e.click() }"""
+_PRINT_JS = "window.print = () => alert('The print window opened, and your printer printed this page')"
+
+
+def text(words: str) -> dict:
+    return {"type": "text", "text": words}
+
+
+class Desk:
+    """The open program and the tester's browser, for one visit."""
+
+    def __init__(self, world: World, visit: int, out: Path):
+        self.world, self.visit, self.out = world, visit, out
+        self.step, self.over = 0, False
+        self.proc: subprocess.Popen | None = None
+        self.opened: queue.Queue = queue.Queue()
+        self.pages: list = []
+        self.events: list[str] = []  # what a person would notice and the picture doesn't show
+        self.hidden: dict[str, list[str]] = {"blocked": [], "errors": []}
+        self.browser = self.context = self.play = None
+        (out / "shots").mkdir(parents=True, exist_ok=True)
+
+    # ---- the log -----------------------------------------------------------------
+    def log(self, **entry) -> None:
+        stamp = datetime.now(timezone.utc).isoformat(timespec="seconds")
+        with open(self.out / "actions.jsonl", "a", encoding="utf-8") as f:
+            f.write(json.dumps({"t": stamp, "step": self.step, **entry}, ensure_ascii=False) + "\n")
+
+    # ---- the program ---------------------------------------------------------------
+    def start_program(self) -> None:
+        """Open the program. When it is already running, the second start asks it for a new window, as the real one does."""
+        running = self.proc is not None and self.proc.poll() is None
+        proc = subprocess.Popen(
+            [sys.executable, "-m", "playtest.practice", str(self.world.base), self.world.day(self.visit).isoformat()],
+            cwd=REPO, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=open(self.out / "practice-errors.txt", "ab"),
+            text=True, encoding="utf-8",
+        )
+        threading.Thread(target=self._read_windows, args=(proc,), daemon=True).start()
+        if not running:
+            self.proc = proc
+        self._open_waiting(START_SECONDS)
+        if not self.pages:
+            raise RuntimeError("the practice copy did not start; see practice-errors.txt")
+
+    def _read_windows(self, proc) -> None:
+        for line in proc.stdout:
+            try:
+                self.opened.put(json.loads(line))
+            except ValueError:
+                pass
+
+    def _open_waiting(self, seconds: float = 0) -> None:
+        """Open each window the program asked for."""
+        while True:
+            try:
+                window = self.opened.get(timeout=seconds) if seconds else self.opened.get_nowait()
+            except queue.Empty:
+                return
+            seconds = 0
+            self.context.new_page().goto(window["open"], wait_until="load")
+
+    def open_browser(self) -> None:
+        from playwright.sync_api import sync_playwright
+
+        self.play = sync_playwright().start()
+        self.browser = self.play.chromium.launch(channel="msedge", headless=True)
+        self.context = self.browser.new_context(viewport=VIEWPORT, accept_downloads=True)
+        self.context.add_init_script(_PRINT_JS)
+        self.context.route("**/*", self._route)
+        self.context.on("page", self._new_page)
+        self.start_program()
+
+    def _route(self, route) -> None:
+        url = route.request.url
+        if urlsplit(url).hostname == "127.0.0.1" or url.startswith(("data:", "blob:")):
+            route.continue_()
+        else:
+            self.hidden["blocked"].append(urlsplit(url).hostname or "")
+            if route.request.is_navigation_request():
+                self.events.append("The website didn't open: this computer isn't on the internet right now.")
+            route.abort()
+
+    def _new_page(self, page) -> None:
+        if self.pages:
+            self.events.append("A new window opened in front of the one you were in.")
+        self.pages.append(page)
+        page.on("close", lambda p: self.pages.remove(p) if p in self.pages else None)
+        page.on("pageerror", lambda e: self.hidden["errors"].append(str(e)[:300]))
+        page.on("dialog", self._dialog)
+        page.on("download", self._download)
+
+    def _dialog(self, dialog) -> None:
+        self.events.append(f'A pop-up said: "{dialog.message}". You pressed OK.')
+        dialog.accept()
+
+    def _download(self, download) -> None:
+        name = Path(download.suggested_filename).name
+        download.save_as(self.world.home / "Downloads" / name)
+        self.events.append(f'A file was saved in your Downloads folder: "{name}".')
+
+    def close(self) -> None:
+        for end in (lambda: self.browser and self.browser.close(), lambda: self.play and self.play.stop()):
+            try:
+                end()
+            except Exception:
+                pass
+        if self.proc and self.proc.poll() is None:
+            self.proc.terminate()
+            try:
+                self.proc.wait(10)
+            except subprocess.TimeoutExpired:
+                self.proc.kill()
+        self.browser = self.play = None
+
+    # ---- what the tester sees --------------------------------------------------------
+    def show(self, tool: str, args: dict, before: tuple[int, str] | None = None) -> list[dict]:
+        self._open_waiting()
+        self.step += 1
+        words = [text(w) for w in self.events]
+        self.events = []
+        if not self.pages:
+            self.log(tool=tool, args=args, page=None)
+            return [*words, text("No window is open. You see your desktop, with the Diagnoser icon on it.")]
+        page, shot = self.pages[-1], f"shots/{self.step:04d}.jpg"
+        image = page.screenshot(type="jpeg", quality=75, path=self.out / shot)
+        state = self._state(page)
+        at = urlsplit(page.url)
+        self.log(tool=tool, args=args, shot=shot, page=at.path, windows=len(self.pages), title=state["title"], hash=state["hash"],
+                 changed=before is None or before != (len(self.pages), state["hash"]), **{k: v for k, v in self.hidden.items() if v})
+        (self.out / "pages.jsonl").open("a", encoding="utf-8").write(json.dumps({"step": self.step, "text": state["text"]}, ensure_ascii=False) + "\n")
+        self.hidden = {"blocked": [], "errors": []}
+        return [*words, {"type": "image", "data": base64.b64encode(image).decode(), "mimeType": "image/jpeg"}]
+
+    @staticmethod
+    def _state(page) -> dict:
+        for _ in range(3):  # a page that is just leaving can't be read
+            try:
+                s = page.evaluate(_STATE_JS)
+                digest = hashlib.sha256(f"{page.url}|{s['text']}|{s['values']}|{s['focus']}|{s['scroll']}".encode("utf-8", "replace")).hexdigest()[:12]
+                return {"title": s["title"], "text": s["text"], "hash": digest}
+            except Exception:
+                time.sleep(0.3)
+        return {"title": "", "text": "", "hash": ""}
+
+    def act(self, tool: str, args: dict, do) -> list[dict]:
+        if not self.pages:
+            return self.show(tool, args)
+        page = self.pages[-1]
+        before = (len(self.pages), self._state(page)["hash"])
+        try:
+            do(page)
+            if not page.is_closed():
+                page.wait_for_timeout(400)
+            if self.pages:
+                self.pages[-1].wait_for_load_state("load", timeout=15_000)
+        except Exception as exc:  # a key name that doesn't exist, a page that closed under the click
+            self.events.append("Nothing happened.")
+            self.hidden["errors"].append(f"{type(exc).__name__}: {str(exc)[:200]}")
+        return self.show(tool, args, before)
+
+    # ---- the tools ------------------------------------------------------------------
+    def call(self, name: str, args: dict) -> list[dict]:
+        if self.over:
+            return [text("You have stopped for today. There is nothing more to do.")]
+        if self.context is None:
+            self.open_browser()
+        note = str(args.pop("note", "") or "").strip() if name != "note" else ""
+        if note:
+            self.log(tool="note", text=note)
+        return getattr(self, f"do_{name}")(args)
+
+    def do_look(self, args):
+        if self.pages:
+            self.pages[-1].wait_for_timeout(1000)  # a moment passes
+        return self.show("look", args)
+
+    def do_click(self, args):
+        out = self.act("click", args, lambda p: p.mouse.click(args["x"], args["y"]))
+        if self.pages:
+            try:
+                options = self.pages[-1].evaluate(_LIST_JS)
+            except Exception:
+                options = None
+            if options:
+                out.insert(0, text("A list is open, with these lines:\n" + "\n".join(f"- {o}" for o in options[:80])))
+        return out
+
+    def do_hover(self, args):
+        return self.act("hover", args, lambda p: p.mouse.move(args["x"], args["y"]))
+
+    def do_scroll(self, args):
+        def roll(p):
+            p.mouse.move(args["x"], args["y"])
+            p.mouse.wheel(0, args["amount"])
+
+        return self.act("scroll", args, roll)
+
+    def do_type_text(self, args):
+        return self.act("type_text", args, lambda p: p.keyboard.type(args["text"]))
+
+    def do_press(self, args):
+        def tap(p):
+            key = re.sub(r"\bCtrl\b", "Control", args["key"].strip(), flags=re.I)
+            key = re.sub(r"\+(Left|Right|Up|Down)$", r"+Arrow\1", key)
+            low = key.lower()
+            if low in _BACK:
+                p.go_back(wait_until="load")
+            elif low in _RELOAD:
+                p.reload(wait_until="load")
+            elif low in _CLOSE:
+                p.close()
+            elif re.fullmatch(r"alt\+[a-z0-9]", low):
+                p.evaluate(_SHORTCUT_JS, low[-1])
+            else:
+                p.keyboard.press(key)
+
+        return self.act("press", args, tap)
+
+    def do_pick(self, args):
+        def choose(p):
+            if p.evaluate(_LIST_JS) is None:
+                self.events.append("No list is open. Click the box that has the list first.")
+                return
+            p.evaluate_handle("() => document.activeElement").as_element().select_option(label=args["line"], timeout=2000)
+
+        return self.act("pick", args, choose)
+
+    def do_my_files(self, args):
+        folder = self.world.shown(str(args["folder"]))
+        self.step += 1
+        self.log(tool="my_files", args=args, found=bool(folder and folder.is_dir()))
+        if folder is None or not folder.is_dir():
+            return [text("You don't have a folder by that name. You have: " + ", ".join(SHOWN) + ".")]
+        names = sorted(f"{p.name}{' (folder)' if p.is_dir() else ''}" for p in folder.iterdir())
+        return [text(f"{folder}\n" + ("\n".join(names) or "(empty)"))]
+
+    def do_open_file(self, args):
+        path = self.world.shown(str(args["file"]))
+        self.step += 1
+        self.log(tool="open_file", args=args, found=bool(path and path.is_file()))
+        if path is None or not path.is_file():
+            return [text("There is no file by that name there.")]
+        if path.suffix.lower() == ".pdf":
+            import pymupdf
+
+            with pymupdf.open(path) as doc:
+                shown = [doc[i].get_pixmap(dpi=90).tobytes("png") for i in range(min(4, len(doc)))]
+            return [{"type": "image", "data": base64.b64encode(b).decode(), "mimeType": "image/png"} for b in shown]
+        if path.suffix.lower() in (".txt", ".md", ".csv", ".json", ".toml"):
+            return [text(path.read_text(encoding="utf-8", errors="replace")[:4000])]
+        return [text("The computer doesn't know how to open that file.")]
+
+    def do_close_window(self, args):
+        return self.act("close_window", args, lambda p: p.close())
+
+    def do_open_program(self, args):
+        self.start_program()
+        return self.show("open_program", args)
+
+    def do_ask_for_help(self, args):
+        self.step += 1
+        self.log(tool="ask_for_help", args=args)
+        return [text(self.world.person.helper)]
+
+    def do_note(self, args):
+        self.log(tool="note", text=args["text"])
+        return [text("Go on.")]
+
+    def do_done_for_today(self, args):
+        self._end("done", args)
+        return [text("You close the computer. You can stop now.")]
+
+    def do_give_up(self, args):
+        self._end("gave up", args)
+        return [text("You close the program for good. You can stop now.")]
+
+    def _end(self, how: str, args: dict) -> None:
+        self.over = True
+        self.log(tool="end", how=how, args=args)
+        (self.out / "end.json").write_text(json.dumps({"how": how, **args}, ensure_ascii=False, indent=1), encoding="utf-8")
+        self.close()
+
+
+def serve(call, lines, write) -> None:
+    """The MCP messages a tester's session needs: initialize, tools/list and tools/call, one JSON object per line."""
+    for line in lines:
+        try:
+            msg = json.loads(line)
+        except ValueError:
+            continue
+        if "id" not in msg:
+            continue
+        method, params = msg.get("method"), msg.get("params") or {}
+        if method == "initialize":
+            result = {"protocolVersion": params.get("protocolVersion", "2025-06-18"), "capabilities": {"tools": {}},
+                      "serverInfo": {"name": "desk", "version": "1.0.0"}}
+        elif method == "tools/list":
+            result = {"tools": TOOLS}
+        elif method == "tools/call" and params.get("name") in TOOL_NAMES:
+            try:
+                result = {"content": call(params["name"], dict(params.get("arguments") or {}))}
+            except KeyError as exc:
+                result = {"content": [text(f"{exc} is missing.")], "isError": True}
+            except Exception as exc:
+                print(f"{type(exc).__name__}: {exc}", file=sys.stderr, flush=True)
+                result = {"content": [text("The screen froze for a moment. Try again.")], "isError": True}
+        elif method == "ping":
+            result = {}
+        else:
+            write({"jsonrpc": "2.0", "id": msg["id"], "error": {"code": -32601, "message": "not found"}})
+            continue
+        write({"jsonrpc": "2.0", "id": msg["id"], "result": result})
+
+
+def main(argv: list[str]) -> int:
+    closed = "--closed" in argv
+    base, visit, out = (a for a in argv if a != "--closed")
+    stdout = sys.stdout.buffer
+
+    def write(msg: dict) -> None:
+        stdout.write(json.dumps(msg).encode("utf-8") + b"\n")
+        stdout.flush()
+
+    lines = (raw.decode("utf-8", "replace") for raw in sys.stdin.buffer)
+    if closed:
+        serve(lambda _name, _args: [text("The program is closed.")], lines, write)
+        return 0
+    desk = Desk(World(Path(base)), int(visit), Path(out))
+    try:
+        serve(desk.call, lines, write)
+    finally:
+        desk.close()
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv[1:]))
