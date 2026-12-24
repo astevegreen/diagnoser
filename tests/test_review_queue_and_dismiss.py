@@ -141,7 +141,7 @@ def test_queue_items_metadata_and_duplicate_rules(fx):
     assert items[d_pdf]["kind_badge"] == "PDF / image"
     assert items[d_pdf]["possible_duplicate"] is True
     assert items[d_md]["filename"] == "labs_march.md"
-    assert items[d_md]["kind_badge"] == "Markdown / text"
+    assert items[d_md]["kind_badge"] == "Text / Word / web page"
     assert items[d_md]["possible_duplicate"] is True
     assert items[d_other]["possible_duplicate"] is False
     assert items[d_u1]["possible_duplicate"] is False

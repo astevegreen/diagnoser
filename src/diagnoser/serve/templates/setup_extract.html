@@ -35,7 +35,7 @@
       <td>Uses the Gemini AI reader</td>
     </tr>
     <tr>
-      <td>Markdown and text notes</td>
+      <td>Text notes, Word files and web pages</td>
       <td><strong>{{ preview.ready_text }}</strong></td>
       <td>Uses the Gemini AI reader (personal details masked first)</td>
     </tr>
@@ -115,7 +115,7 @@
     <li><strong>{{ preview.unmapped_csv }}</strong> spreadsheet file(s) without a column mapping yet &mdash; <a href="/sources">map columns</a>.</li>
     {% endif %}
     {% for reason, count in preview.skipped.items() %}
-    <li><strong>{{ count }}</strong> file(s): {{ reason }}.</li>
+    <li><strong>{{ count }}</strong> file(s): {{ reason }}{% if "Inventory page" in reason %} &mdash; <a href="/inventory#pictures">decide now</a>{% endif %}.</li>
     {% endfor %}
   </ul>
   {% endif %}
@@ -130,11 +130,11 @@
       <label for="extract-file-type">File type to extract</label>
       <select id="extract-file-type" name="file_type" aria-describedby="extract-file-type-hint">
         <option value="all"{% if chosen_type == "all" %} selected{% endif %}>All ready files</option>
-        <option value="text"{% if chosen_type == "text" %} selected{% endif %}>Markdown &amp; text notes only</option>
+        <option value="text"{% if chosen_type == "text" %} selected{% endif %}>Text, Word &amp; web pages only</option>
         <option value="pdf"{% if chosen_type == "pdf" %} selected{% endif %}>PDFs &amp; scanned images only</option>
         <option value="csv"{% if chosen_type == "csv" %} selected{% endif %}>Mapped spreadsheets only</option>
       </select>
-      <span id="extract-file-type-hint" class="muted hint">Choose <strong>Mapped spreadsheets only</strong> or <strong>Markdown &amp; text notes only</strong> (with the local-note checkbox below) to run without Gemini; PDFs and scanned images always use the Gemini AI reader.</span>
+      <span id="extract-file-type-hint" class="muted hint">Choose <strong>Mapped spreadsheets only</strong> or <strong>Text, Word &amp; web pages only</strong> (with the local-note checkbox below) to run without Gemini; PDFs and scanned images always use the Gemini AI reader.</span>
     </div>
     <div class="form-group">
       <label for="extract-batch-limit">Batch size</label>
@@ -159,7 +159,7 @@
     <div class="form-group">
       <div class="checkbox-row">
         <input type="checkbox" id="extract-text-as-note" name="text_as_note" value="1"{% if chosen_note %} checked{% endif %}>
-        <label for="extract-text-as-note">Store Markdown and text files locally as scrubbed notes (no Gemini AI call; no automatic lab-row extraction)</label>
+        <label for="extract-text-as-note">Store text, Word and web-page files locally as scrubbed notes (no Gemini AI call; no automatic lab-row extraction)</label>
       </div>
       <span id="extract-text-as-note-hint" class="muted hint">Checked: scrubs your privacy list and saves each note locally without calling Gemini. Unchecked: sends masked numbered lines to Gemini to extract structured lab rows, conditions, and medications for Review.</span>
     </div>

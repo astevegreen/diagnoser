@@ -1,19 +1,19 @@
 """Machine-readable records in the inventory (PLAN §6.4, step S1; §7 "Machine-readable records").
 
 Tables (`.csv`, `.tsv`) and text (`.md`, `.markdown`, `.txt`) in a raw root become
-documents with lines instead of pages; HTML and DOCX stay `other` until their
-converters exist. Every fixture here is written by the test: no record-shaped
+documents with lines instead of pages. Word files and web pages do too, through
+their converters (tests/test_doclines.py). Every fixture here is written by the test: no record-shaped
 file is committed.
 """
 
 import json
 import shutil
-import zipfile
 
 import pytest
 from fastapi.testclient import TestClient
 
 from diagnoser import extract, inventory
+from diagnoser.fixtures import _docx
 from diagnoser.inventory import Inventory, kinds_brief, scan, summary_lines, totals, write
 from diagnoser.pages import CLASSIFIER_VERSION, classify_file, sniff
 from diagnoser.textfile import count_lines, decode
@@ -40,17 +40,10 @@ EXPECTED = {  # name -> (kind, format, lines)
     "visit note.md": ("text", "md", 3),
     "visit note 2.markdown": ("text", "markdown", 3),
     "plain note.txt": ("text", "txt", 2),
-    "portal page.html": ("other", "html", None),
-    "portal page 2.htm": ("other", "htm", None),
+    "portal page.html": ("text", "html", 1),
+    "portal page 2.htm": ("text", "htm", 1),
     "binary export.csv": ("other", "csv", None),
 }
-
-
-def _docx_bytes(tmp_path) -> bytes:
-    path = tmp_path / "made.docx"
-    with zipfile.ZipFile(path, "w") as z:
-        z.writestr("word/document.xml", "<w:document/>")
-    return path.read_bytes()
 
 
 @pytest.fixture
@@ -59,7 +52,7 @@ def tfx(fx, tmp_path):
     base.mkdir()
     for name, data in FILES.items():
         (base / name).write_bytes(data)
-    (base / "letter.docx").write_bytes(_docx_bytes(tmp_path))
+    _docx(base / "letter.docx", ["A letter"], [["TSH", "2.1"]])
     return fx
 
 
@@ -79,7 +72,7 @@ def _at(rep, name):
 
 
 @pytest.mark.parametrize("name", sorted(EXPECTED))
-def test_tables_and_text_become_documents_and_html_stays_other(tfx, name):
+def test_tables_and_text_become_documents(tfx, name):
     rep = _scan(tfx)
     e = _at(rep, name)
     kind, fmt, lines = EXPECTED[name]
@@ -92,9 +85,9 @@ def test_tables_and_text_become_documents_and_html_stays_other(tfx, name):
         assert e.is_document and e.source_kind == kind
 
 
-def test_a_docx_stays_other(tfx):
+def test_a_word_file_is_a_document_with_lines(tfx):
     e = _at(_scan(tfx), "letter.docx")
-    assert (e.kind, e.format, e.is_document) == ("other", "docx", False)
+    assert (e.kind, e.format, e.source_kind, e.lines, e.pages) == ("text", "docx", "text", 2, None)
 
 
 def test_a_pdf_named_csv_is_still_a_pdf(fx, tmp_path):
@@ -197,11 +190,12 @@ def test_every_format_is_counted_with_no_file_name(tfx):
     assert pa.by_format["csv"] == 2 and pa.by_format["tsv"] == 1
     assert pa.by_format["html"] == 1 and pa.by_format["htm"] == 1 and pa.by_format["docx"] == 2
     assert pa.by_format["pdf"] == 9 and pa.by_format["gdoc"] == 1
-    assert pa.documents == 9 + 5 and pa.lines == 3 + 3 + 3 + 3 + 2
-    assert pa.other_files == 2 + 4  # the fixtures' two, plus HTML, HTM, DOCX and the binary CSV
+    # nine PDFs and the fixtures' Word file (5 lines), then five tables and notes, two web pages, a letter
+    assert pa.documents == 9 + 1 + 5 + 2 + 1 and pa.lines == 5 + (3 + 3 + 3 + 3 + 2) + 2 + 2
+    assert pa.other_files == 2  # the fixtures' gdoc link and the binary CSV
     text = "\n".join(summary_lines(rep))
     assert "by format: 2 csv, 2 docx, 1 gdoc, 1 htm, 1 html, 1 markdown, 1 md, 9 pdf, 1 tsv, 1 txt" in text
-    assert "14 line(s) of text and tables" in text
+    assert "23 line(s) of text and tables" in text
     for name in (*FILES, "letter.docx", "exports"):
         assert name not in text
 
@@ -220,7 +214,7 @@ def test_a_text_document_shows_lines_not_pages(tfx):
     rep = _scan(tfx)
     assert kinds_brief(_at(rep, "lab export.csv")) == "csv, 3 line(s)"
     assert kinds_brief(_at(rep, "plain note.txt")) == "txt, 2 line(s)"
-    assert kinds_brief(_at(rep, "portal page.html")) == "html"
+    assert kinds_brief(_at(rep, "portal page.html")) == "html, 1 line(s)"
     unknown = _at(rep, "visit note.md")
     unknown.lines = None
     assert kinds_brief(unknown) == "md, lines unknown"
@@ -264,8 +258,9 @@ def test_only_other_entries_are_sniffed_again(tfx, monkeypatch):
 
     monkeypatch.setattr(inventory, "classify_file", spy)
     rep = _scan(tfx)
-    assert "pdf" not in read and "image" not in read  # no PDF or image is opened again
-    assert read.count("tabular") == 2 and read.count("text") == 3
+    assert "pdf" not in read  # no PDF is opened again
+    assert read.count("image") == 1  # the photo is: pictures are counted another way since c3
+    assert read.count("tabular") == 2 and read.count("text") == 3 + 4  # the notes, two web pages, two Word files
     assert _at(rep, "lab export.csv").source_kind == "tabular"
     assert all(e.classifier == CLASSIFIER_VERSION for e in rep.inventory.entries.values() if not e.missing)
     digital = rep.inventory.lookup("pa1", "2025-03-14 Lab results.pdf")

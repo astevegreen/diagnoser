@@ -4,6 +4,14 @@ All notable changes to Diagnoser are listed here, in the style of [Keep a Change
 
 ## [Unreleased]
 
+- **Photos, Word files and saved web pages can be read.** Scan again after updating; files of these kinds that were listed as "other" are picked up.
+  - **Pictures** (JPG, PNG, TIFF with all its pages, WebP, and HEIC from an iPhone) are read like a scanned page, with the same checks and full review. A sideways phone photo is turned upright.
+  - **You choose which pictures are documents.** A picture is never sent anywhere until you mark it as one under **Pictures** on the Inventory page; a photo of skin or of a person can stay out for good. The choice lasts through later scans.
+  - Only the picture itself is sent and kept. Its hidden details (place, phone, time, thumbnail) are left behind.
+  - **Word files** (`.docx`) and **web pages** (`.html`, `.htm`) are read as text, like Markdown notes: a table row stays on one line, names on your privacy list are masked before anything is sent, and Review shows the numbered text and says what was left out (hidden text, deleted text, pictures).
+  - Not read: older `.doc` files, `.docm`, `.mhtml`, and files with a password. Save them as `.docx` or PDF.
+  - Documents you already have keep their ids and aren't sent again. Each new document costs what a page or a note costs today.
+
 - **Family history** has its own records: which relative, which illness, whether they have it or the document says they don't, the age it began and, when it was the cause, the age at death.
   - A relative is stored by relation only ("mother", "maternal aunt"), never by name, birth date or year. A date or a year in the illness or the detail is masked, and Review refuses one you type.
   - A relative's illness is no longer mixed up with your own: the prompt says so, and Review flags a condition of yours that the page prints only beside a relative.

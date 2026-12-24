@@ -18,6 +18,10 @@ Rules (PLAN §4.4):
 - the owner assigns a profile on the page where a raw root mixes people (it
   is listed under more than one profile in `private/profiles.toml`). That
   choice is the only field the page writes, and a re-run keeps it;
+- **a picture is a document only once the owner says so** on the page: a records
+  folder can hold a photo of a rash or a person. `picture` holds that choice,
+  and a re-run keeps it. Until then an image file is listed and counted as an
+  other file, and `extract` never opens it;
 - a folder or file listed under `[inventory] exclude` in machine.toml is never
   walked or read, and earlier entries found only there are dropped, not marked
   missing. It is for files that belong to no one in Diagnoser, such as another
@@ -54,9 +58,11 @@ from diagnoser.pages import (
     CLASSIFIER_VERSION,
     DIGITAL,
     DOCUMENT_KINDS,
+    IMAGE,
     LINE_KINDS,
     PAGE_FILE_KINDS,
     PAGE_KINDS,
+    REREAD_KINDS,
     SCAN,
     SCAN_TEXT,
     TABULAR,
@@ -72,6 +78,11 @@ from diagnoser.serve.tasks import TaskCancelled
 VERSION = 2
 
 KIND_LABELS = {DIGITAL: "digital", SCAN: "scan", SCAN_TEXT: "scan with a text layer", BLANK: "blank"}
+
+
+# The owner's word on a picture (`Entry.picture`); None until it is given.
+PICTURE_DOCUMENT, PICTURE_OTHER = "document", "not_document"
+PICTURE_CHOICES = (PICTURE_DOCUMENT, PICTURE_OTHER)
 
 
 def doc_id_for(sha256: str) -> str:
@@ -105,6 +116,7 @@ class Entry:
     missing: bool = False
     new_copy_of: str | None = None  # doc_id of an older document this file took the place of (a warning only)
     kept_apart: str | None = None  # the doc_id `new_copy_of` held, once the owner said the two are different documents
+    picture: str | None = None  # the owner's word on an image file: "document" or "not_document"
 
     @property
     def locations(self) -> list[tuple[str, str]]:
@@ -112,11 +124,16 @@ class Entry:
 
     @property
     def source_kind(self) -> str | None:
-        return source_kind(self.kind or "", self.page_kinds)
+        """The document's route (pages.py); None for a file that isn't one, a picture the owner hasn't approved included."""
+        return source_kind(self.kind or "", self.page_kinds) if self.is_document else None
 
     @property
     def is_document(self) -> bool:
-        return self.kind in DOCUMENT_KINDS
+        return self.kind in DOCUMENT_KINDS and (self.kind != IMAGE or self.picture == PICTURE_DOCUMENT)
+
+    @property
+    def undecided_picture(self) -> bool:
+        return self.kind == IMAGE and self.picture not in PICTURE_CHOICES
 
     @classmethod
     def from_json(cls, doc_id: str, v: dict) -> "Entry":
@@ -138,11 +155,12 @@ class Entry:
             missing=bool(v.get("missing", False)),
             new_copy_of=v.get("new_copy_of"),
             kept_apart=v.get("kept_apart"),
+            picture=v.get("picture") if v.get("picture") in PICTURE_CHOICES else None,
         )
 
     def to_json(self) -> dict:
         out: dict = {"root": self.root, "path": self.path, "sha256": self.sha256}
-        for key in ("size", "kind", "format", "pages", "problem", "lines", "classifier", "profile", "new_copy_of", "kept_apart"):
+        for key in ("size", "kind", "format", "pages", "problem", "lines", "classifier", "profile", "new_copy_of", "kept_apart", "picture"):
             value = getattr(self, key)
             if value is not None:
                 out[key] = value
@@ -449,8 +467,8 @@ def scan(cfg: MachineConfig, *, classify: bool = True, on_progress=None, cancel=
             e = entries[doc_id]
             if e.kind is not None and e.classifier == CLASSIFIER_VERSION:
                 continue
-            if e.kind in PAGE_FILE_KINDS and e.classifier is not None:
-                # The new kinds change only what `other` files are, so a PDF or image is never read again.
+            if e.kind is not None and e.kind not in REREAD_KINDS and e.classifier is not None:
+                # A new classifier changes only what other files and pictures are, so the rest is never read again.
                 e.classifier = CLASSIFIER_VERSION
                 continue
             try:
@@ -568,12 +586,14 @@ def set_kept_apart(data_root: Path, doc_id: str, apart: bool) -> bool:
 
 
 def write(cfg: MachineConfig, inv: Inventory) -> None:
-    """Write atomically, keeping any profile the page assigned, or new-copy choice it saved, while the scan ran."""
+    """Write atomically, keeping any profile the page assigned, or choice about a picture or a new copy it saved, while the scan ran."""
     path = _require_data_root(cfg) / "private" / "inventory.json"
     current = Inventory.load_or_empty(path)
     for doc_id, e in current.entries.items():
         if doc_id in inv.entries and e.profile and not inv.entries[doc_id].profile:
             inv.entries[doc_id].profile = e.profile
+        if doc_id in inv.entries:
+            inv.entries[doc_id].picture = e.picture  # only the page sets it
         if doc_id in inv.entries and (e.kept_apart or inv.entries[doc_id].kept_apart):  # only the page changes this on a known file
             inv.entries[doc_id].new_copy_of, inv.entries[doc_id].kept_apart = e.new_copy_of, e.kept_apart
     atomic_write_text(path, inv.to_json())
@@ -599,6 +619,7 @@ def folder_summary(inv: Inventory, owners: dict[str, list[str]]) -> list[dict]:
                 "folder": folder,
                 "total": 0,
                 "pdf_image": 0,
+                "pictures": 0,
                 "markdown_text": 0,
                 "tabular": 0,
                 "web_assets": 0,
@@ -607,7 +628,9 @@ def folder_summary(inv: Inventory, owners: dict[str, list[str]]) -> list[dict]:
                 "profiles": set(),
             }
         g["total"] += 1
-        if e.kind in PAGE_FILE_KINDS:
+        if e.kind == IMAGE and not e.is_document:
+            g["pictures"] += 1
+        elif e.kind in PAGE_FILE_KINDS:
             g["pdf_image"] += 1
         elif e.kind == TEXT:
             g["markdown_text"] += 1
@@ -685,6 +708,27 @@ def assign_profiles(data_root: Path, choices: dict[str, str | None]) -> int:
     return changed
 
 
+def undecided_pictures(inv: Inventory) -> int:
+    """Image files here whose owner hasn't said yet whether they are documents."""
+    return sum(1 for e in inv.entries.values() if e.undecided_picture and not e.missing)
+
+
+def decide_pictures(data_root: Path, choices: dict[str, str | None]) -> int:
+    """The page's action: say which image files are documents to read (None: not decided). Returns how many changed."""
+    path = data_root / "private" / "inventory.json"
+    inv = Inventory.load_or_empty(path)
+    changed = 0
+    for doc_id, choice in choices.items():
+        e = inv.entries.get(doc_id)
+        if e is None or e.kind != IMAGE or choice not in (None, *PICTURE_CHOICES) or e.picture == choice:
+            continue
+        e.picture = choice
+        changed += 1
+    if changed:
+        atomic_write_text(path, inv.to_json())
+    return changed
+
+
 # ---- totals and details --------------------------------------------------------
 
 
@@ -744,11 +788,14 @@ def totals(inv: Inventory, owners: dict[str, list[str]]) -> dict[str, Totals]:
 def needs_profile(inv: Inventory, owners: dict[str, list[str]]) -> list[Entry]:
     return [
         e for e in inv.entries.values()
-        if not e.missing and not is_web_asset(e.kind, e.format) and profile_of(e, owners) is None
+        if not e.missing and not is_web_asset(e.kind, e.format) and (e.kind != IMAGE or e.is_document)
+        and profile_of(e, owners) is None
     ]
 
 
 def kinds_brief(e: Entry) -> str:
+    if e.kind == IMAGE and not e.is_document:
+        return f"{e.format}, a picture: " + ("not decided yet" if e.undecided_picture else "not a document")
     if not e.is_document:
         return e.format or "other"
     if e.kind in LINE_KINDS:
@@ -813,6 +860,11 @@ def summary_lines(rep: ScanReport) -> list[str]:
             who = owners.get(token, [])
             why = f"raw root {token} is listed by {', '.join(who)}" if who else f"raw root {token} is in no profile"
             out.append(f"  No profile yet: {n} file(s), because {why}. Assign them on the page.")
+    if waiting := undecided_pictures(rep.inventory):
+        out.append(
+            f"  Pictures not decided yet: {waiting}. None is read or sent until the owner says on the page's Inventory "
+            "which are documents."
+        )
     if rep.new_copies:
         out.append(
             f"  {rep.new_copies} new file(s) look like new copies of documents already read; "

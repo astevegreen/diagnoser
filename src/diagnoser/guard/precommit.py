@@ -30,6 +30,7 @@ from diagnoser.layout import MANAGED
 DATA_EXTENSIONS = (
     ".pdf", ".sqlite", ".sqlite3", ".db", ".csv", ".jsonl", ".tsv", ".gsheet", ".age", ".fit", ".tcx", ".gpx",
     ".docx", ".xlsx", ".xls", ".rtf", ".odt",
+    ".heic", ".heif", ".tif", ".tiff",  # a phone's photos and scans; the page and the docs use PNG, JPG and HTML
 )
 DATA_DIRS = frozenset(MANAGED) | {".local", "raw"}
 MACHINE_FILES = frozenset({".claude/settings.local.json", ".agents/hooks.json"})

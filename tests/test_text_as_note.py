@@ -123,7 +123,7 @@ def test_cli_extract_text_as_note_stages_without_calling_transcriber(fx, run, mo
     code, out, err = run(fx.ctx, "extract", doc_id, "--text-as-note")
     assert code == 0, err
     assert "Staged 1 document(s)" in out
-    assert "1 Markdown or text" in out
+    assert "1 text, Word or web page" in out
     assert fixtures.OWNER not in out + err
     assert "local_only.md" not in out + err
 

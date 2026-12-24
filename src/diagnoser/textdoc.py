@@ -1,9 +1,10 @@
-"""Route B of PLAN §6.4: a Markdown or plain-text document read as numbered lines.
+"""Route B of PLAN §6.4: a Markdown, plain-text, Word or web-page document read as numbered lines.
 
-- **Converter.** `read_lines` decodes the file (textfile.py: a BOM decides, else
+- **Converter.** `read_document` decodes a text file (textfile.py: a BOM decides, else
   strict UTF-8, else Windows-1252), makes it NFC with LF line breaks and splits
-  it into lines, numbered from 1 as `inventory` counted them. `CONVERTER_VERSION`
-  names this step and is part of the extraction cache key.
+  it into lines, numbered from 1 as `inventory` counted them. A Word file or a
+  web page goes through doclines.py instead. `converter_version` names the step
+  and is part of the extraction cache key.
 - **Masking.** Before anything leaves the machine, `Masker` replaces the listed
   identities of every profile, line by line, with `[redacted]`: names of two
   words or more, addresses, emails, and identifiers and phones of six
@@ -42,7 +43,7 @@ import unicodedata
 from dataclasses import dataclass
 from pathlib import Path
 
-from diagnoser import family
+from diagnoser import doclines, family
 from diagnoser.checks import (_DATE, EVENTS, Check, _bare, _has_phrase, _join_spaced, _next_name, _norm, _same_value, _value_spots, check_event_lines,
                               check_event_rows, check_family_line, check_family_rows, check_flags,
                               check_measurement_flags, parse_range, signed_number, to_number)
@@ -50,7 +51,7 @@ from diagnoser.errors import UserError
 from diagnoser.scrub import MASK, cover, fold, load_identities, mask_spans, term_pattern
 from diagnoser.textfile import decode, normalize
 
-CONVERTER_VERSION = "text-1"
+CONVERTER_VERSION = "text-1"  # of Markdown and plain text; doclines.VERSIONS has the others
 MAX_LINES = 3000  # a longer text is skipped with "split it" (PLAN §6.4)
 MAX_BYTES = 300_000
 MIN_MASKED = 6  # identifiers and phones shorter than this would mask lab values
@@ -78,14 +79,34 @@ _RESULT = re.compile(
 _MARKS = re.compile(r"[*_`#|~]+|^\s*>+|^\s*[-+]\s+(?:\[[ xX]\]\s+)?|^\s*\d+[.)]\s+")
 
 
-def read_lines(path: Path) -> tuple[list[str], str]:
-    """The document's lines and the encoding that decoded it. Raises UserError for a file too large or not text."""
+def converter_version(fmt: str | None) -> str:
+    """The version of the step that turns a file of this format (`pages.sniff`) into lines."""
+    return doclines.VERSIONS.get(fmt or "", CONVERTER_VERSION)
+
+
+def read_lines(path: Path, fmt: str | None = None) -> tuple[list[str], str | None]:
+    """The document's lines and the encoding that decoded it (None for a Word file)."""
+    out = read_document(path, fmt)
+    return out.lines, out.encoding
+
+
+def read_document(path: Path, fmt: str | None = None) -> doclines.Converted:
+    """The document's lines, how it was decoded and what was left out. `fmt` is the inventory's format; plain text
+    without one. Raises UserError for a file too large, empty or unreadable."""
     try:
         size = path.stat().st_size
     except OSError:
         raise UserError("the file can't be read; run the inventory again") from None
+    too_long = f"over {MAX_LINES:,} lines or {MAX_BYTES // 1000} KB; split it"
+    if fmt in doclines.VERSIONS:
+        out = doclines.convert(path, fmt, MAX_BYTES, too_long.replace("KB", "KB of text"))
+        if len(out.lines) > MAX_LINES:
+            raise UserError(too_long.replace("KB", "KB of text"))
+        if not out.lines:
+            raise UserError("the text is empty")
+        return out
     if size > MAX_BYTES:
-        raise UserError(f"over {MAX_LINES:,} lines or {MAX_BYTES // 1000} KB; split it")
+        raise UserError(too_long)
     try:
         text, encoding = decode(path.read_bytes())
     except UnicodeDecodeError:
@@ -93,10 +114,10 @@ def read_lines(path: Path) -> tuple[list[str], str]:
     t = normalize(text)
     lines = (t[:-1] if t.endswith("\n") else t).split("\n") if t else []
     if len(lines) > MAX_LINES:
-        raise UserError(f"over {MAX_LINES:,} lines or {MAX_BYTES // 1000} KB; split it")
+        raise UserError(too_long)
     if not any(line.strip() for line in lines):
         raise UserError("the text is empty")
-    return lines, encoding
+    return doclines.Converted(lines, encoding)
 
 
 # A line ending in a word cut by a hyphen (a soft one too), as `scrub.fold` joins it to the next line.

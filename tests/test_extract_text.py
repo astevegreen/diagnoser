@@ -348,7 +348,7 @@ def test_crlf_and_decomposed_text_keep_the_inventorys_line_numbers(fx):
     reply = {"doc_type": "visit_note", "lab_results": [{"line": 3, "analyte": "TSH", "value": "2.1"}]}
     rep = extract.run_extract(fx.cfg, FakeTranscriber({sha: reply}), [sha[:16]])
     assert rep.staged == 1 and rep.uncited_lines == 1, rep.problems
-    assert "By route: 0 PDF or image, 1 Markdown or text." in "\n".join(extract.summary(rep))
+    assert "By route: 0 PDF or image, 1 text, Word or web page." in "\n".join(extract.summary(rep))
 
 
 def test_a_text_documents_page_image_is_refused(note):

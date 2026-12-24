@@ -4,10 +4,13 @@ File kinds come from the first bytes, not the extension: `pdf`, `image` or
 `other`. A machine-readable record (PLAN §6.4) is the one exception: a file
 whose bytes are no PDF or image, hold no NUL byte (unless a UTF-16 BOM starts
 them) and whose extension is `.csv` or `.tsv` is `tabular`, and `.md`,
-`.markdown` or `.txt` is `text`. It has lines instead of pages. HTML and DOCX
-stay `other` until their converters exist.
+`.markdown`, `.txt`, `.html` or `.htm` is `text`, and so is a `.docx` that is a
+zip archive or a locked Word file. It has lines instead of pages; a Word file's
+and a web page's are the ones their converter makes (doclines.py).
 
-PDF and image pages are classified with PyMuPDF's draw log, which lists text,
+An image's pages are counted from its headers (pictures.py): each is a `scan`.
+
+PDF pages are classified with PyMuPDF's draw log, which lists text,
 images and paths in drawing order:
 
 - `digital`: visible text, which goes to the text-layer path (M1.2);
@@ -31,17 +34,22 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from diagnoser.errors import UserError
 from diagnoser.textfile import Binary, count_file_lines, has_utf16_bom
 
-# c2 adds `tabular` and `text`; a c1 PDF or image is classified the same, so only c1 `other` files are re-read.
-CLASSIFIER_VERSION = "c2"
+# c2 added `tabular` and `text`; c3 adds Word files and web pages, and opens pictures with pictures.py, HEIC ones too.
+# A PDF, table or text file already classified stays as it is; `inventory.scan` re-reads `REREAD_KINDS` only.
+CLASSIFIER_VERSION = "c3"
 
 PDF, IMAGE, OTHER = "pdf", "image", "other"
 TABULAR, TEXT = "tabular", "text"
 LINE_KINDS = (TABULAR, TEXT)  # documents that have lines, not pages
 PAGE_FILE_KINDS = (PDF, IMAGE)
 DOCUMENT_KINDS = (*PAGE_FILE_KINDS, *LINE_KINDS)
-LINE_FORMATS = {"csv": TABULAR, "tsv": TABULAR, "md": TEXT, "markdown": TEXT, "txt": TEXT}
+REREAD_KINDS = (OTHER, IMAGE)
+LINE_FORMATS = {"csv": TABULAR, "tsv": TABULAR, "md": TEXT, "markdown": TEXT, "txt": TEXT, "html": TEXT, "htm": TEXT}
+DOCX = "docx"
+_DOCX_MAGIC = (b"PK\x03\x04", b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1")  # a zip archive; the container of a locked file
 WEB_ASSET_FORMATS = frozenset({"js", "mjs", "css", "map", "woff", "woff2", "ttf", "otf", "eot", "ico", "svg"})
 
 
@@ -87,7 +95,7 @@ def sniff(path: Path) -> tuple[str, str]:
     if b"%PDF-" in head:
         return "pdf", "pdf"
     for magic, fmt in _IMAGE_MAGIC:
-        if head.startswith(magic):
+        if head.startswith(magic) and (fmt != "bmp" or head[6:10] == b"\0\0\0\0"):  # a text may start with "BMI"
             return "image", fmt
     if head[:4] == b"RIFF" and head[8:12] == b"WEBP":
         return "image", "webp"
@@ -97,6 +105,8 @@ def sniff(path: Path) -> tuple[str, str]:
     fmt = ext if ext.isalnum() and len(ext) <= 8 else "none"
     if fmt in LINE_FORMATS and (has_utf16_bom(head) or b"\x00" not in head):
         return LINE_FORMATS[fmt], fmt
+    if fmt == DOCX and head.startswith(_DOCX_MAGIC):
+        return TEXT, DOCX
     return OTHER, fmt
 
 
@@ -192,11 +202,24 @@ def classify_page(page) -> str:
 def classify_file(path: Path, kind: str, fmt: str) -> FileInfo:
     """Count and classify the pages of a PDF or image, or a text file's lines. Never raises for a bad file."""
     info = FileInfo(kind, fmt)
-    if kind in LINE_KINDS:
+    if kind == IMAGE:
+        from diagnoser import pictures
+
         try:
-            info.lines = count_file_lines(path)
+            info.pages = pictures.page_count(path, fmt)
+            info.page_kinds = [SCAN] * info.pages
+        except (pictures.PictureError, OSError):
+            info.problem = UNREADABLE
+        return info
+    if kind in LINE_KINDS:
+        from diagnoser import doclines, textdoc
+
+        try:
+            info.lines = len(textdoc.read_document(path, fmt).lines) if fmt in doclines.VERSIONS else count_file_lines(path)
         except Binary:  # a NUL past the first block: not text after all
             info.kind = OTHER
+        except UserError as exc:  # too long or empty is no fault of the file: `extract` says so when it comes to it
+            info.problem = getattr(exc, "problem", None)
         except (OSError, UnicodeDecodeError):  # no allowed encoding fits: never guessed with replacements
             info.problem = UNREADABLE
         return info
@@ -205,7 +228,7 @@ def classify_file(path: Path, kind: str, fmt: str) -> FileInfo:
     from diagnoser.pdflib import pymupdf
 
     try:
-        doc = pymupdf.open(path, filetype=None if kind == "pdf" else fmt)
+        doc = pymupdf.open(path)
     except Exception:  # PyMuPDF's errors quote the path; only a label leaves here
         info.problem = UNREADABLE
         return info
@@ -217,10 +240,7 @@ def classify_file(path: Path, kind: str, fmt: str) -> FileInfo:
             info.problem = UNREADABLE
             return info
         info.pages = doc.page_count
-        if kind == "image":
-            info.page_kinds = [SCAN] * doc.page_count
-        else:
-            info.page_kinds = [classify_page(page) for page in doc]
+        info.page_kinds = [classify_page(page) for page in doc]
     except Exception:
         info.problem = UNREADABLE
         info.pages, info.page_kinds = None, []

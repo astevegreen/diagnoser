@@ -811,7 +811,7 @@ def build_parser() -> argparse.ArgumentParser:
     p = add("extract", cmd_extract)
     p.add_argument("doc_ids", nargs="*", metavar="doc_id", help="documents to extract, by doc_id")
     p.add_argument("--all", action="store_true", help="every inventoried document not yet staged or verified")
-    p.add_argument("--text-as-note", action="store_true", help="stage Markdown and plain-text files locally as scrubbed notes, without calling Gemini")
+    p.add_argument("--text-as-note", action="store_true", help="stage text, Word and web-page files locally as scrubbed notes, without calling Gemini")
     p.add_argument("--dry-run", action="store_true", help="count the documents and pages a run would send to Gemini, with an estimate of the cost; sends nothing")
     p.add_argument("--probe", action="store_true",
                    help="send one synthetic page with the real settings and say whether Gemini accepts it, with the tokens used; run this first")
