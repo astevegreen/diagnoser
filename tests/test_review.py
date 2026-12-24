@@ -370,6 +370,9 @@ OTHERS = {
     "immunizations": [{"page": 1, "vaccine": "Tdap", "given_at": "2019", "status": "given"}],
     "procedures": [{"page": 1, "name": "Colonoscopy", "status": "planned"}],
     "family_history": [{"page": 1, "relation": "maternal aunt", "condition": "Type 2 diabetes", "status": "present", "onset_age": "52"}],
+    "questionnaires": [{"page": 1, "instrument": "PHQ-9", "score_raw": "9", "score_num": 9, "score_max": 27}],
+    "cultures": [{"page": 1, "specimen": "Urine", "organism": "Escherichia coli"}],
+    "susceptibilities": [{"page": 1, "organism": "Escherichia coli", "antibiotic": "Ampicillin", "value_raw": ">=32", "result": "R"}],
     "notes": [{"page": 1, "section": "Comment", "text": "Fasting sample."}, {"page": 1, "text": "Lab copy."}],
     "follow_ups": [{"page": 1, "text": "Repeat TSH in six weeks.", "due_by": "2025-04-25", "status": "open"}],
     "med_mentions": [{"page": 1, "name_raw": "Levothyroxine 50 mcg", "dose_raw": "50 mcg", "sig_raw": "once daily", "context": "med_list"}],
@@ -403,7 +406,7 @@ def test_every_table_gets_editable_rows_with_its_checks(ofx):
     assert len(groups["notes"]["rows"]) == 2 and groups["follow_ups"]["rows"][0]["checks"] == ["the test name isn't on the page"]
     r = _client(ofx).get(f"/review/pa/{_id(ofx, 'letterhead')}")
     assert r.status_code == 200 and "<script" not in r.text and "Also read" not in r.text
-    for name in ("cond-0-label", "allergy-0-basis", "img-0-impression", "meas-0-value_raw", "meas-0-kind", "note-1-text", "fu-0-due_by", "fu-0-drop", "med-0-name_raw", "med-0-context"):
+    for name in ("cond-0-label", "allergy-0-basis", "img-0-impression", "meas-0-value_raw", "meas-0-kind", "note-1-text", "fu-0-due_by", "fu-0-drop", "quest-0-score_raw", "cult-0-organism", "susc-0-antibiotic", "med-0-name_raw", "med-0-context"):
         assert f'name="{name}"' in r.text
     assert "<textarea" in r.text and "Repeat TSH in six weeks." in r.text
 

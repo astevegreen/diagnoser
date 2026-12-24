@@ -539,7 +539,8 @@ def chart_csp(html: str) -> str:
 
 def timeline(conn: sqlite3.Connection, profile: str) -> list[dict]:
     """Each document with a date, newest first: its type, source, status and how many results, measurements, vaccinations given,
-    procedures done and follow-ups it holds; `not_done` counts the vaccinations and procedures it names that didn't happen, and `relatives` its family history rows."""
+    procedures done and follow-ups it holds; `not_done` counts the vaccinations and procedures it names that didn't happen, and `relatives` its family history rows.
+    `scores` counts its questionnaire scores, `cultures` what its cultures grew and `antibiotics` those tested."""
     from diagnoser.records import HAPPENED
 
     held = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}  # an older cache lacks some
@@ -557,6 +558,7 @@ def timeline(conn: sqlite3.Connection, profile: str) -> list[dict]:
                (SELECT COUNT(*) FROM lab_results r WHERE r.doc_id = d.doc_id AND r.duplicate_of IS NOT NULL) AS dups,
                {count("measurements")} AS measured, {happened["immunizations"]} AS vaccinations, {happened["procedures"]} AS procedures,
                {not_done} AS not_done, {count("family_history")} AS relatives,
+               {count("questionnaires")} AS scores, {count("cultures")} AS cultures, {count("susceptibilities")} AS antibiotics,
                (SELECT COUNT(*) FROM follow_ups f WHERE f.doc_id = d.doc_id) AS follow_ups
         FROM documents d JOIN profiles p USING (profile_id)
         WHERE p.token = ? AND d.doc_date IS NOT NULL AND d.doc_date != ''

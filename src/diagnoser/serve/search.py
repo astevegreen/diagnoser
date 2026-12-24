@@ -25,7 +25,7 @@ from pathlib import Path
 
 from fastapi import APIRouter, Request
 
-from diagnoser import docname, events, home_readings, inventory, issues, measurements, medications, pages, phone_queue, rebuild, review, rowkey, safety_rules, trends, versioning
+from diagnoser import docname, events, home_readings, inventory, issues, measurements, medications, pages, phone_queue, questionnaires, rebuild, review, rowkey, safety_rules, trends, versioning
 from diagnoser.dates import local_day
 from diagnoser.errors import UserError
 from diagnoser.place import place
@@ -38,7 +38,8 @@ MAX_CHARS = 100
 BEFORE, AFTER = 60, 160  # characters of a long text shown around its first match
 KINDS = (
     ("results", "Results"), ("notes", "Notes"), ("medications", "Medications"), ("conditions", "Conditions and allergies"),
-    ("measurements", "Measurements"), ("imaging", "Imaging"), ("immunizations", "Vaccinations"), ("procedures", "Procedures"), ("family_history", "Family history"), ("follow_ups", "Follow-ups"), ("issues", "Issues"),
+    ("measurements", "Measurements"), ("imaging", "Imaging"), ("immunizations", "Vaccinations"), ("procedures", "Procedures"), ("family_history", "Family history"),
+    ("questionnaires", "Questionnaires"), ("cultures", "Cultures and antibiotics"), ("follow_ups", "Follow-ups"), ("issues", "Issues"),
 )
 _FIELD_END = "\x00"  # between two fields: words typed as one ("25-hydroxy") never match across it
 
@@ -312,6 +313,27 @@ def _family(conn, profile: str, find: _Finder) -> None:
         ], detail=status, **_at(profile, "family_history", r))
 
 
+def _questionnaires(conn, profile: str, find: _Finder) -> None:
+    for r in _rows(conn, "questionnaires", profile):
+        at = _at(profile, "questionnaires", r)
+        find.add("questionnaires", _join(r["instrument"], r["subscale"]), [("Score", questionnaires.printed(r)), ("Severity", r["severity"])],
+                 detail=questionnaires.printed(r), **at | {"date": local_day(r["answered_at"]) or at["date"]})
+
+
+def _cultures(conn, profile: str, find: _Finder) -> None:
+    for r in _rows(conn, "cultures", profile):
+        at = _at(profile, "cultures", r)
+        find.add("cultures", _join(r["test"] or "Culture", f"({r['specimen']})" if r["specimen"] else ""), [
+            ("Organism", r["organism"]), ("Amount", r["growth"]), ("Result", r["result"]), ("Isolate", r["isolate"]),
+        ], detail=_join(r["organism"] or r["result"], r["growth"]), **at | {"date": local_day(r["collected_at"]) or at["date"]})
+    for r in _rows(conn, "susceptibilities", profile):
+        at = _at(profile, "susceptibilities", r)
+        found = _join(r["result"], r["value_raw"], r["unit_raw"] if r["value_raw"] else "")
+        find.add("cultures", f"{r['antibiotic']} against {r['organism']}", [
+            ("Result", found), ("Method", r["method"]), ("Sample", r["specimen"]), ("Isolate", r["isolate"]),
+        ], detail=found, **at | {"date": local_day(r["collected_at"]) or at["date"]})
+
+
 def _imaging(conn, profile: str, find: _Finder) -> None:
     for r in _rows(conn, "imaging_studies", profile):
         extra = r["incidental"] if r["incidental"] not in ("0", "1") else None  # some records hold only yes or no
@@ -467,6 +489,8 @@ def run(state, root: Path | None, profile: str, pats: list[re.Pattern], today: s
                 ("Vaccinations", lambda: _immunizations(conn, profile, find)),
                 ("Procedures", lambda: _procedures(conn, profile, find)),
                 ("Family history", lambda: _family(conn, profile, find)),
+                ("Questionnaires", lambda: _questionnaires(conn, profile, find)),
+                ("Cultures and antibiotics", lambda: _cultures(conn, profile, find)),
                 ("Follow-ups", lambda: _follow_ups(conn, root, profile, find)),
             ):
                 failed = len(answer.problems)

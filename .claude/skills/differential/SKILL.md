@@ -46,6 +46,9 @@ Run `uv run diagnoser context <issue_id>`, with `--profile` when it asks.
   Only `given` and `done` happened. Never cite a `planned`, `not_done` or `not_given` row as if it had, and never read a
   missing one as not done. Cite a vaccination as `regimen`, and a procedure as `imaging`, its pathology as `lab`, or a past
   operation as `symptom`.
+- `questionnaires`, `cultures` and `susceptibilities` each hold `listed` and a `note`: read them as it says. Never supply a
+  severity or a maximum a score doesn't have, never infer an answer to one question, and never carry an antibiotic's
+  result to another organism: each row names its own. Cite a score as `symptom`, a culture or an antibiotic as `lab`.
 - `uv run diagnoser doc <doc_id>` shows one cited document; `uv run diagnoser label <item_id> --full` a whole label.
 - `genome_findings` lists at most 50 rows per report and per variant bucket; `left_out` counts the rest. `query`
   reads them (the `genome_*` tables), but only a row the bundle lists can be cited.

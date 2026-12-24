@@ -599,7 +599,20 @@ def _load(conn: sqlite3.Connection, profile: str) -> dict[str, Doc]:
         d.labs.append((r["loinc"], r["analyte_raw"], r["specimen"], (r["collected_at"] or d.doc_date or "")[:10]))
         if semen.is_analysis(r["loinc"], r["analyte_raw"], r["specimen"]) and SEMEN_REPORT not in d.studies:
             d.studies.append(SEMEN_REPORT)
+    for r in _cultures(conn, own, profile):  # a line that says "urine culture" means this, as when a culture was a lab result
+        d = docs[r["doc_id"]]
+        name = r["test"] or (f"{r['specimen']} culture" if r["specimen"] else "")
+        if name:
+            d.labs.append((None, name, r["specimen"], (r["collected_at"] or d.doc_date or "")[:10]))
     return docs
+
+
+def _cultures(conn: sqlite3.Connection, own: str, profile: str) -> list:
+    """What was cultured; none in a cache from before the table."""
+    try:
+        return conn.execute(f"SELECT DISTINCT r.doc_id, r.test, r.specimen, r.collected_at FROM cultures r {own} ORDER BY 1, 2, 3, 4", (profile,)).fetchall()
+    except sqlite3.OperationalError:
+        return []
 
 
 def _measured(conn: sqlite3.Connection, own: str, profile: str) -> list:

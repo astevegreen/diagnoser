@@ -62,7 +62,7 @@ from fastapi import FastAPI, Request
 from fastapi.responses import HTMLResponse, PlainTextResponse, RedirectResponse, Response
 from jinja2 import Environment, FileSystemLoader, select_autoescape
 
-from diagnoser import body_scans, docname, events, gates, home_readings, markdown_view, microbiome, skipped, test_numbers, verifylock, vital_signs
+from diagnoser import body_scans, cultures, docname, events, gates, home_readings, markdown_view, microbiome, score_charts, skipped, test_numbers, verifylock, vital_signs
 from diagnoser.config import ConfigError, Context, MachineConfig
 from diagnoser.dates import is_iso_day, local_day
 from diagnoser.errors import GateRefused, UserError, log_exception
@@ -1429,6 +1429,7 @@ def create_app(state: ServeState) -> FastAPI:
                 closed = followups.closed_in_files(cfg.data_root, chosen, conn) if cfg is not None and cfg.data_root else set()
                 fus = trends.open_follow_ups(conn, chosen, closed)
                 model = {"tests": trends.tests(conn, chosen), "scans": body_scans.body_scans(conn, chosen), "numbers": test_numbers.test_numbers(conn, chosen), "microbiome": microbiome.microbiome(conn, chosen),
+                         "scores": score_charts.score_charts(conn, chosen), "cultures": cultures.dated(conn, chosen),
                          "vitals": _vitals_model(cfg, conn, chosen, sign, typed),
                          "timeline": trends.timeline(conn, chosen), "follow_ups": fus,
                          "missing": missing.section(state, cfg, conn, chosen, fus)}
@@ -1579,6 +1580,29 @@ def create_app(state: ServeState) -> FastAPI:
             return PlainTextResponse("Not found.", status_code=404)
         try:
             html = trends.page_html(test_numbers.figure(chart), chart.title, theme=_theme(request), panels=1)
+            csp = trends.chart_csp(html)
+        except ValueError:  # as in `trend_chart`: refused, with the page's own strict policy
+            return PlainTextResponse("This chart can't be shown: it didn't pass the page's script check.", status_code=422)
+        return HTMLResponse(html, headers={"Content-Security-Policy": csp})
+
+    @app.get("/trends/{profile}/score/{key}.html")
+    async def score_chart(request: Request, profile: str, key: str):
+        """One questionnaire's printed scores out of one maximum."""
+        from diagnoser import trends
+
+        if not (_PROFILE_RE.fullmatch(profile) and re.fullmatch(score_charts.CHART_PATTERN, key)):
+            return PlainTextResponse("Not found.", status_code=404)
+        conn = trends.open_cache(state.ctx.cache_db)
+        if conn is None:
+            return PlainTextResponse("Not found.", status_code=404)
+        try:
+            chart = score_charts.find(conn, profile, key)
+        finally:
+            conn.close()
+        if chart is None:
+            return PlainTextResponse("Not found.", status_code=404)
+        try:
+            html = trends.page_html(score_charts.figure(chart), chart.title, theme=_theme(request), panels=1)
             csp = trends.chart_csp(html)
         except ValueError:  # as in `trend_chart`: refused, with the page's own strict policy
             return PlainTextResponse("This chart can't be shown: it didn't pass the page's script check.", status_code=422)
