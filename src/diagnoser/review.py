@@ -77,13 +77,13 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from diagnoser.checks import comparator, is_number, measured_fields, parse_range, to_number
-from diagnoser import cultures, family, markdown_view, measurements, questionnaires, rowkey
+from diagnoser import cultures, doclines, family, markdown_view, measurements, pictures, questionnaires, rowkey
 from diagnoser.dates import date_precision, is_ahead, is_iso_day, normalize_compact_date, normalize_valid_compact_date, resolve_date_form
 from diagnoser.errors import UserError
 from diagnoser.events import append as append_event
 from diagnoser.inventory import Inventory, read_original
 from diagnoser.layout import DOC_ID, PROFILE, is_junk
-from diagnoser.pages import DIGITAL, LINE_KINDS, TABULAR, TEXT
+from diagnoser.pages import DIGITAL, IMAGE, LINE_KINDS, TABULAR, TEXT
 from diagnoser.paths import atomic_write_text
 from diagnoser.place import place
 from diagnoser.records import AUTHORS, HAPPENED, check_document
@@ -299,7 +299,7 @@ _KIND_BADGES = {
     "scan": "PDF / image",
     "scan_with_text_layer": "PDF / image",
     "mixed": "PDF / image",
-    "text": "Markdown / text",
+    "text": "Text / Word / web page",
     "tabular": "Spreadsheet",
     "fhir": "FHIR",
 }
@@ -498,23 +498,28 @@ def _draft(staging: dict) -> dict:
 
 def source_lines(cfg, doc_id: str, expected_sha256: str | None = None) -> tuple[list[str] | None, str | None]:
     """A text document's numbered lines, read per request after the hash check; else (None, reason)."""
+    got, reason, _ = source_document(cfg, doc_id, expected_sha256)
+    return (got.lines if got is not None else None), reason
+
+
+def source_document(cfg, doc_id: str, expected_sha256: str | None = None):
+    """(the converted document, None, its format), or (None, why its lines can't be shown, None)."""
+    from diagnoser import textdoc
     from diagnoser.extract import locate
     from diagnoser.inventory import Inventory, sha256_file
-    from diagnoser.textfile import decode, normalize
 
     entry = Inventory.load_or_empty(cfg.data_root / "private" / "inventory.json").entries.get(doc_id)
     base = cfg.raw_roots.get(entry.root) if entry else None
     path = locate(base, entry.path) if base else None
     if path is None or entry.kind != TEXT:
-        return None, "The source file isn't where the inventory saw it, so its lines can't be shown."
+        return None, "The source file isn't where the inventory saw it, so its lines can't be shown.", None
     want = expected_sha256 or entry.sha256
     if sha256_file(path) != want:
-        return None, "The source file changed since the inventory saw it, so its lines aren't shown."
+        return None, "The source file changed since the inventory saw it, so its lines aren't shown.", None
     try:
-        text = normalize(decode(path.read_bytes())[0])
-    except (OSError, UnicodeDecodeError):
-        return None, "The source file couldn't be read, so its lines can't be shown."
-    return (text[:-1].split("\n") if text.endswith("\n") else text.split("\n")), None
+        return textdoc.read_document(path, entry.format), None, entry.format
+    except (OSError, ValueError, UserError):
+        return None, "The source file couldn't be read, so its lines can't be shown.", None
 
 
 def _has_verified_mapping(root: Path, profile: str, mapping: str | None, version: str | None) -> bool:
@@ -636,10 +641,13 @@ def screen(root: Path, profile: str, doc_id: str, typed: dict[str, str] | None =
     tabular_full = False
     if rec.get("source_kind") == TABULAR:
         tabular_full, labs = _tabular_labs(root, profile, doc_id, staging, labs)
-    text_lines, source_issue = source_lines(cfg, doc_id, staging.get("sha256")) if rec.get("source_kind") == TEXT and cfg is not None else (
-        (None, "The source file isn't available here, so its lines can't be shown.") if rec.get("source_kind") == TEXT else (None, None)
-    )
-    rendered_markdown = markdown_view.render_markdown(text_lines) if rec.get("source_kind") == TEXT and text_lines is not None else None
+    source, source_issue, source_format = (None, None, None)
+    if rec.get("source_kind") == TEXT:
+        source, source_issue, source_format = source_document(cfg, doc_id, staging.get("sha256")) if cfg is not None else (
+            None, "The source file isn't available here, so its lines can't be shown.", None)
+    text_lines = source.lines if source is not None else None
+    converted = source_format in doclines.VERSIONS  # its lines are ours, not Markdown: shown as numbered lines only
+    rendered_markdown = markdown_view.render_markdown(text_lines) if text_lines is not None and not converted else None
     text_redacted = sum(line.count(MASK) for line in text_lines) if text_lines else 0
     redacted_count = max(_count_redacted_in_record(staging["record"]), text_redacted)
     doc_vals = {f: draft.get(f, str(rec.get(f) or "")) for f in DOC_FIELDS}
@@ -659,6 +667,8 @@ def screen(root: Path, profile: str, doc_id: str, typed: dict[str, str] | None =
         # A FHIR export has no pages to render; a text document shows numbered lines.
         "page_images": rec.get("source_kind") not in ("fhir", *LINE_KINDS),
         "text_lines": text_lines, "rendered_markdown": rendered_markdown, "source_issue": source_issue,
+        "converted": {"what": "Word file" if source_format == "docx" else "web page",
+                      "left_out": doclines.left_out_words(source.left_out)} if converted else None,
         "redacted_count": redacted_count,
         "uncited_lines": staging.get("uncited_lines") or [], "encoding": staging.get("encoding"),
         "labs": labs,
@@ -1426,7 +1436,7 @@ def _edits(before: dict, after: dict) -> int:
     return n
 
 
-def page_png(cfg, doc_id: str, page: int) -> bytes:
+def page_png(cfg, doc_id: str, page: int, dpi: int = PAGE_DPI) -> bytes:
     """One page of the raw document as a PNG, rendered in memory; refuses a file that changed since the inventory."""
     from diagnoser.pdflib import pymupdf
 
@@ -1440,10 +1450,13 @@ def page_png(cfg, doc_id: str, page: int) -> bytes:
     path = locate(base, entry.path) if base else None
     if path is None or sha256_file(path) != entry.sha256:
         raise UserError(f"document {doc_id}'s file isn't where the inventory saw it")
-    with pymupdf.open(path, filetype=None if entry.kind == "pdf" else entry.format) as doc:
+    if entry.kind == IMAGE:
+        with pictures.page_document(path, entry.format, page) as doc:
+            return doc[0].get_pixmap(dpi=dpi).tobytes("png")
+    with pymupdf.open(path) as doc:
         if not 1 <= page <= doc.page_count:
             raise UserError(f"document {doc_id} has no page {page}")
-        return doc[page - 1].get_pixmap(dpi=PAGE_DPI).tobytes("png")
+        return doc[page - 1].get_pixmap(dpi=dpi).tobytes("png")
 
 
 class PartialMaskError(UserError):

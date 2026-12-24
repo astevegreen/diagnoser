@@ -132,6 +132,7 @@ MESSAGES = {
     "noconfig": ("warn", "This machine has no config yet. Run `uv run diagnoser init <data root>` first."),
     "reextracted": ("ok", "Re-extracted under the current mapping; check the rows below."),
     "assigned": ("ok", "Saved. Press Scan record folders on Setup again any time; it keeps these choices."),
+    "pictures_saved": ("ok", "Saved. A picture marked as a document to read is taken in by the next Extract on Setup; a new scan keeps these choices."),
     "unchanged": ("warn", "Nothing changed."),
     "draft": ("ok", "Draft saved. It opens here next time, on either machine."),
     "verified": ("ok", "Verified. The document moved to verified/; here is the next one."),
@@ -207,6 +208,7 @@ MESSAGES = {
     "missing_forgotten": ("ok", "Removed those missing file entries from the inventory."),
 }
 _DOC_FIELD = re.compile(rf"doc-({DOC_ID})")
+_PICTURE_FIELD = re.compile(rf"pic-({DOC_ID})")
 _REVIEW_DOC = re.compile(rf"({PROFILE})/({DOC_ID})")
 _PROFILE_RE = re.compile(PROFILE)
 _EVENT_ID_RE = re.compile(r"ev-[0-9a-f]{8,32}")
@@ -707,6 +709,14 @@ def inventory_model(cfg, *, listings: bool = True) -> dict:
     for r in missing_rows:
         folder = inventory.folder_of(r["e"].path)
         missing_by_folder.setdefault((r["e"].root, folder), []).append(r)
+    pictures: dict[tuple[str, str], list[dict]] = {}
+    for r in active_rows:
+        if r["e"].kind == pages.IMAGE:
+            pictures.setdefault((r["e"].root, inventory.folder_of(r["e"].path)), []).append(r)
+    picture_groups = [
+        {"root": root_tok, "folder": folder, "entries": items, "undecided": sum(1 for r in items if r["e"].undecided_picture)}
+        for (root_tok, folder), items in sorted(pictures.items())
+    ]
     missing_groups = [
         {"root": root_tok, "folder": folder, "entries": items}
         for (root_tok, folder), items in sorted(
@@ -724,8 +734,10 @@ def inventory_model(cfg, *, listings: bool = True) -> dict:
         "rows": doc_rows,
         "web_assets_count": len(web_asset_rows),
         "folders": inventory.folder_summary(inv, owners),
-        "mixed": [r for r in doc_rows if r["choices"]],
+        "mixed": [r for r in doc_rows if r["choices"] and (r["e"].kind != pages.IMAGE or r["e"].is_document)],
         "pending": len(inventory.needs_profile(inv, owners)),
+        "picture_groups": picture_groups,
+        "undecided_pictures": inventory.undecided_pictures(inv),
         "missing": missing_rows,
         "missing_groups": missing_groups,
         "listings": [],
@@ -984,6 +996,45 @@ def create_app(state: ServeState) -> FastAPI:
         except UserError:
             return RedirectResponse("/inventory", status_code=303)
         return RedirectResponse(f"/inventory?msg={'assigned' if changed else 'unchanged'}", status_code=303)
+
+    @app.post("/inventory/pictures")
+    async def decide_pictures(request: Request):
+        """The owner's word on which pictures are documents. Only this route records it: until then nothing reads one."""
+        from diagnoser import inventory
+
+        form = await request.form(max_fields=MAX_FIELDS)
+        cfg = _load(state)
+        if cfg is None or cfg.data_root is None:
+            return RedirectResponse("/inventory?msg=noconfig", status_code=303)
+        rest = inventory.PICTURE_OTHER if form.get("rest") == inventory.PICTURE_OTHER else None
+        choices: dict[str, str | None] = {}
+        for key, value in form.multi_items():
+            m = _PICTURE_FIELD.fullmatch(key)
+            if m and isinstance(value, str):
+                choices[m.group(1)] = value or rest
+        try:
+            changed = inventory.decide_pictures(cfg.data_root, choices)
+        except (UserError, OSError):
+            return RedirectResponse("/inventory?msg=unchanged#pictures", status_code=303)
+        return RedirectResponse(f"/inventory?msg={'pictures_saved' if changed else 'unchanged'}#pictures", status_code=303)
+
+    @app.get("/inventory/picture/{doc_id}.png")
+    async def inventory_picture(doc_id: str):
+        """A picture's first page, redrawn from its pixels on this computer, so the owner can tell what it is."""
+        from diagnoser import inventory, pages, review
+
+        cfg = _load(state)
+        try:
+            entry = inventory.Inventory.load_or_empty(cfg.data_root / "private" / "inventory.json").entries.get(doc_id) if cfg and cfg.data_root else None
+            if entry is None or entry.kind != pages.IMAGE:
+                return PlainTextResponse("Not found.", status_code=404)
+            png = review.page_png(cfg, doc_id, 1)
+        except UserError as exc:
+            return PlainTextResponse(f"This picture can't be shown: {exc}.", status_code=404)
+        except Exception as exc:
+            state.log(exc)
+            return PlainTextResponse("This picture can't be shown: its file couldn't be read.", status_code=404)
+        return Response(png, media_type="image/png")
 
     @app.post("/inventory/forget-missing")
     async def forget_missing_files(request: Request):

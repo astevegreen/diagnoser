@@ -157,13 +157,14 @@
     <summary>Folders seen in last scan ({{ folder_summary | length }} folder(s)) &mdash; <a href="/inventory#folders">View full folder summary</a></summary>
     <div class="scroll">
     <table>
-      <tr><th>Root</th><th>Folder</th><th>Total</th><th>PDFs &amp; images</th><th>Text notes</th><th>Tables</th><th>Web assets</th></tr>
+      <tr><th>Root</th><th>Folder</th><th>Total</th><th>PDFs &amp; images</th><th>Other pictures</th><th>Text, Word, web</th><th>Tables</th><th>Web assets</th></tr>
       {% for f in folder_summary %}
       <tr>
         <td><code>{{ f.root }}</code></td>
         <td>{{ f.folder }}</td>
         <td>{{ f.total }}</td>
         <td>{{ f.pdf_image }}</td>
+        <td>{{ f.pictures }}</td>
         <td>{{ f.markdown_text }}</td>
         <td>{{ f.tabular }}</td>
         <td>{{ f.web_assets }}</td>
@@ -352,7 +353,7 @@
     {% elif gemini_key_error %}
     <p class="banner warn">{{ gemini_key_error | linked }}</p>
     {% endif %}
-    <p class="muted"><strong>Required vs. optional:</strong> Required only when extracting <strong>PDFs, scanned images, or AI-structured text notes</strong>. Optional if you only import CSV/TSV lab spreadsheets, FHIR/Garmin/Genome exports, or save Markdown and plain-text files locally as scrubbed notes.</p>
+    <p class="muted"><strong>Required vs. optional:</strong> Required only when extracting <strong>PDFs, photos and scans, Word files, web pages, or AI-structured text notes</strong>. Optional if you only import CSV/TSV lab spreadsheets, FHIR/Garmin/Genome exports, or save Markdown and plain-text files locally as scrubbed notes.</p>
     {% if mode == "fixtures" %}
     <p class="banner fixtures">Demo mode: submitting a key here stores it only in memory for this demo session and never writes to Windows Credential Manager.</p>
     {% endif %}

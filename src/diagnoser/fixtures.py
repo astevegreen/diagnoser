@@ -15,7 +15,7 @@ Every name, number and address here is invented. The tree has:
 - the M1.0 inventory cases (`INVENTORY_CASES`): a packet mixing digital,
   scanned and blank pages, a report printed on a full-page letterhead image,
   OCR text drawn under the scan image, a byte-for-byte duplicate, a phone
-  photo, an encrypted PDF, a corrupt one, and files that aren't documents;
+  photo, an encrypted PDF, a corrupt one, a Word file, and a file that isn't a document;
 - a fake FHIR bundle, a fake Takeout-style zip and a fake Garmin account
   export (`garmin_export`) in `downloads/`, outside the data root, for tests
   to drop into `inbox/`; profile `pa` has `garmin = true`;
@@ -125,7 +125,7 @@ INVENTORY_CASES: dict[str, tuple[str, str, list[str] | None, str | None]] = {
     "joint": ("hh1", "Joint visit 2024.pdf", ["digital"], None),
     "encrypted": ("pa1", "Locked statement.pdf", [], "encrypted"),
     "corrupt": ("pa1", "Broken download.pdf", [], "unreadable"),
-    "docx": ("pa1", "Visit notes.docx", None, None),
+    "docx": ("pa1", "Visit notes.docx", [], None),  # a document with lines, so no pages
     "gdoc": ("pa1", "Portal link.gdoc", None, None),
 }
 
@@ -283,6 +283,30 @@ def _encrypted_pdf(path: Path, text: str) -> None:
     doc.new_page().insert_text((72, 72), text, fontsize=11)
     doc.save(path, encryption=pymupdf.PDF_ENCRYPT_AES_256, user_pw="fixture-user", owner_pw="fixture-owner")
     doc.close()
+
+
+def _docx(path: Path, paragraphs: list[str], table: list[list[str]]) -> None:
+    """A small Word file: a few paragraphs, then a table."""
+    from xml.sax.saxutils import escape
+
+    def p(text: str) -> str:
+        return f"<w:p><w:r><w:t>{escape(text)}</w:t></w:r></w:p>"
+
+    rows = "".join("<w:tr>" + "".join(f"<w:tc>{p(c)}</w:tc>" for c in row) + "</w:tr>" for row in table)
+    office = "http://schemas.openxmlformats.org"
+    parts = {
+        "[Content_Types].xml": f'<Types xmlns="{office}/package/2006/content-types">'
+        '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
+        '<Override PartName="/word/document.xml" '
+        'ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>',
+        "_rels/.rels": f'<Relationships xmlns="{office}/package/2006/relationships"><Relationship Id="rId1" '
+        f'Type="{office}/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>',
+        "word/document.xml": f'<w:document xmlns:w="{office}/wordprocessingml/2006/main"><w:body>'
+        f'{"".join(map(p, paragraphs))}<w:tbl>{rows}</w:tbl><w:sectPr/></w:body></w:document>',
+    }
+    with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as z:
+        for name, xml in parts.items():
+            z.writestr(zipfile.ZipInfo(name), xml)  # a ZipInfo's fixed date, so the same bytes each time
 
 
 def fhir_bundle() -> dict:
@@ -670,7 +694,8 @@ def build_fixtures(base: Path, *, machine_id: str = "desktop", portable: bool = 
     _digital_pdf(files["joint"], f"Joint visit\n{OWNER} and {SPOUSE}\nNo results.")
     _encrypted_pdf(files["encrypted"], f"Statement for {OWNER}")
     files["corrupt"].write_bytes(b"%PDF-1.7\n" + b"\x00 interrupted download " * 8)
-    files["docx"].write_bytes(b"PK\x03\x04" + b"\x00" * 26 + f"notes about {OWNER}".encode())
+    _docx(files["docx"], ["Visit notes", f"Patient: {OWNER}", "Home readings below."],
+          [["Test", "Result", "Range"], ["TSH", "2.1 mIU/L", "0.4-4.0"]])
     files["gdoc"].write_text(json.dumps({"doc_id": "fake-gdoc-id", "email": EMAIL}), encoding="utf-8")
     (raw_pa / "upload.tmp").write_bytes(b"partial")
     _junk(raw_hh, for_file=files["photo"].name)

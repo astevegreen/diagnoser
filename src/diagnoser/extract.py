@@ -46,8 +46,12 @@ For each inventoried document it extracts:
    cultures.py).
    Anything else that survives scrubbing still stages nothing.
 
-A Markdown or plain-text document (PLAN §6.4 route B) takes another way:
-its numbered lines, with the listed identities masked, go to the transcriber
+A photo or scan image is read as a scan, one page per picture or TIFF page, from
+its pixels alone (pictures.py). It is read only once the owner has said on the
+Inventory page that it is a document: until then a run skips and counts it.
+
+A Markdown, plain-text, Word or web-page document (PLAN §6.4 route B) takes
+another way: its numbered lines, with the listed identities masked, go to the transcriber
 as text alone, under the text contract, and its rows cite lines; the checks
 read those lines (textdoc.py). Staging, the identity-row blanking and the
 scrub are the same. A table (route A) waits for its importer.
@@ -63,6 +67,7 @@ moves the record to `verified/`. Output is counts only.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import tomllib
 from dataclasses import dataclass, field, replace
@@ -71,7 +76,7 @@ from pathlib import Path
 from diagnoser.config import EXTRACT_PAGE_CEILING
 from diagnoser.checks import (EVENTS, Check, check_events, check_family, check_flags, check_lab_rows, check_measurement_flags, check_measurements, check_own_conditions, comparator, is_number,
                               measured_fields, parse_range, signed_number, to_number)
-from diagnoser import cultures, family, questionnaires, textdoc
+from diagnoser import cultures, doclines, family, pictures, questionnaires, textdoc
 from diagnoser.contract import PROMPT_VERSION, TEXT_PROMPT_VERSION, Extraction, TextExtraction
 from diagnoser.dates import date_precision, detect_doc_date, read_event_date, read_printed_date
 from diagnoser.errors import UserError
@@ -80,7 +85,7 @@ from diagnoser import ocr
 from diagnoser.checks import _norm, _same_value
 from diagnoser.measurements import split_pressure
 from diagnoser.ocr import Word
-from diagnoser.pages import BLANK, DIGITAL, SCAN, SCAN_TEXT, TABULAR, TEXT
+from diagnoser.pages import BLANK, DIGITAL, IMAGE, SCAN, SCAN_TEXT, TABULAR, TEXT, TOO_LARGE
 from diagnoser.paths import atomic_write_text, nfc, rel_key
 from diagnoser.scrub import Scrubber
 from diagnoser import transcribe
@@ -112,6 +117,8 @@ SECOND_PASS_HINT = (
 )
 # The second reading sends its pages at the highest image level (owner, 8 Dec 2026); the first keeps the default.
 SECOND_PASS_RESOLUTION = "MEDIA_RESOLUTION_ULTRA_HIGH"
+UNDECIDED_PICTURE = "a picture you haven't decided on; say on the Inventory page whether it is a document"
+DECLINED_PICTURE = "a picture marked as not a document on the Inventory page"
 EXTRACTABLE = (DIGITAL, SCAN, SCAN_TEXT, "mixed")
 
 
@@ -181,16 +188,29 @@ class ReadPages:
     conf: dict[int, float]  # scan page -> the local engine's mean confidence
 
 
-def read_pages(path: Path, kinds: list[str], engine, filetype: str | None = None) -> ReadPages:
+def _each_page(path: Path, kinds: list[str], picture: str | None):
+    """(page number, kind, PyMuPDF page) for every page that isn't blank, one open at a time. `picture` is the format of
+    an image file, None for a PDF."""
+    from diagnoser.pdflib import pymupdf
+
+    if picture is not None:
+        for n, kind in enumerate(kinds, 1):
+            with pictures.page_document(path, picture, n) as doc:
+                yield n, kind, doc[0]
+        return
+    with pymupdf.open(path) as doc:
+        for n, kind in enumerate(kinds, 1):
+            if kind != BLANK and n <= doc.page_count:
+                yield n, kind, doc[n - 1]
+
+
+def read_pages(path: Path, kinds: list[str], engine, picture: str | None = None) -> ReadPages:
     """Every page that isn't blank: a digital page through its text layer, a scan through the local engine."""
     from diagnoser.pdflib import pymupdf
 
     out = ReadPages([], {}, set(), {})
-    with pymupdf.open(path, filetype=filetype) as doc:  # an image opens by its sniffed format, as inventory read it
-        for n, kind in enumerate(kinds, 1):
-            if kind == BLANK or n > doc.page_count:
-                continue
-            page = doc[n - 1]
+    with contextlib.closing(_each_page(path, kinds, picture)) as each:
+        for n, kind, page in each:
             if kind == DIGITAL:
                 out.inputs.append(PageInput(n, page.get_pixmap(dpi=DIGITAL_DPI).tobytes("png"), page.get_text()))
                 out.words[n] = page_words(page)
@@ -542,7 +562,8 @@ def extract_document(
     extra["date_reads"] = reads
     if not rec.get("doc_date"):
         header_lines = read.inputs[0].text_layer.splitlines() if read.inputs and read.inputs[0].text_layer else None
-        detected = detect_doc_date(entry.path, header_lines, scrub=scrub)
+        # A photo's name often holds the day it was taken ("IMG_20250314"), which isn't the document's date.
+        detected = detect_doc_date(None if entry.kind == IMAGE else entry.path, header_lines, scrub=scrub)
         if detected:
             rec["doc_date"] = detected
     found += stage(
@@ -615,8 +636,11 @@ def extract_tabular_document(path: Path, entry, profile: str, root: Path, scrub:
 def extract_text_as_note(
     path: Path, entry, profile: str, root: Path, scrub: Scrubber, rep: ExtractReport
 ) -> None:
-    """A Markdown or plain-text document stored locally as one scrubbed note, without calling Gemini."""
-    lines, encoding = textdoc.read_lines(path)
+    """A route B document stored locally as one scrubbed note, without calling Gemini."""
+    lines, encoding = textdoc.read_lines(path, entry.format)
+    converter = textdoc.converter_version(entry.format)
+    if entry.format in doclines.VERSIONS:  # a mark the converter wrote inside a listed name hides it from the scrubber
+        lines = textdoc.Masker.from_identities(root / "private" / "identities.json").lines(lines)
     scrubbed = scrub("\n".join(lines))
     note: dict = {"line": 1, "section": "full_text", "text": scrubbed}
     if len(lines) > 1:
@@ -626,11 +650,11 @@ def extract_text_as_note(
     if detected:
         record["doc_date"] = detected
     staging_path = root / "staging" / profile / f"{entry.doc_id}.json"
-    extra = {"converter": textdoc.CONVERTER_VERSION, "encoding": encoding, "uncited_lines": []}
+    extra = {"converter": converter, "encoding": encoding, "uncited_lines": []}
     found = stage(
         staging_path, doc_id=entry.doc_id, profile=profile, sha256=entry.sha256, source_kind=TEXT, pages=None,
         record=record, checks=[], scrub=scrub, extra=extra, lines=len(lines),
-        version=f"text-note-{textdoc.CONVERTER_VERSION}",
+        version=f"text-note-{converter}",
     )
     rep.staged += 1
     rep.text_staged += 1
@@ -642,7 +666,8 @@ def extract_text_as_note(
 
 def _text_request(entry, masked: list[str]) -> TranscribeRequest:
     return TranscribeRequest(
-        entry.sha256, (), prompt_version=TEXT_PROMPT_VERSION, text=textdoc.numbered(masked), converter=textdoc.CONVERTER_VERSION
+        entry.sha256, (), prompt_version=TEXT_PROMPT_VERSION, text=textdoc.numbered(masked),
+        converter=textdoc.converter_version(entry.format),
     )
 
 
@@ -662,15 +687,15 @@ def extract_text_document(
     path: Path, entry, profile: str, root: Path, transcriber: Transcriber, scrub: Scrubber, masker: textdoc.Masker, rep: ExtractReport,
     reading=None,
 ) -> None:
-    """A Markdown or plain-text document: its masked, numbered lines to the transcriber, its rows checked against them."""
-    lines, encoding = textdoc.read_lines(path)
+    """A route B document: its masked, numbered lines to the transcriber, its rows checked against them."""
+    lines, encoding = textdoc.read_lines(path, entry.format)
     masked = masker.lines(lines)
     staging_path = root / "staging" / profile / f"{entry.doc_id}.json"
     request = _text_request(entry, masked)
     ex, cached = transcribe_cached(transcriber, request, staging_path)
     rows = {t: [r.model_dump() for r in getattr(ex, t)] for t in textdoc.TABLES}
     found, uncited = textdoc.check_text(rows, masked)
-    extra = {"converter": textdoc.CONVERTER_VERSION, "encoding": encoding, "uncited_lines": uncited}
+    extra = {"converter": request.converter, "encoding": encoding, "uncited_lines": uncited}
     reads = []
     rec = to_record(ex, scrub, reads)
     extra["date_reads"] = reads
@@ -681,7 +706,7 @@ def extract_text_document(
     found += stage(
         staging_path, doc_id=entry.doc_id, profile=profile, sha256=entry.sha256, source_kind=TEXT, pages=None,
         extraction=ex, checks=found, scrub=scrub, model=transcriber.model, extra=extra, lines=len(lines),
-        version=f"{TEXT_PROMPT_VERSION}+{textdoc.CONVERTER_VERSION}+{transcriber.model}", record=rec, reading=reading,
+        version=f"{TEXT_PROMPT_VERSION}+{request.converter}+{transcriber.model}", record=rec, reading=reading,
     )
     if reading is not None:
         reading.log()
@@ -845,6 +870,10 @@ class Batch:
                 raise UserError("Extract batch limit must be positive.")
             wanted = sorted(wanted, key=self.pages)[:limit]  # smallest first, so a test batch stays a small one
         self.wanted = wanted
+        # The filters leave these out of `wanted`; a run still says how many pictures wait for the owner.
+        self.waiting_pictures = [
+            d for d, e in sorted(self.inv.entries.items()) if e.undecided_picture and not e.missing
+        ] if doc_ids is None and (file_types is not None or limit is not None) else []
 
     def pages(self, doc_id: str) -> int:
         entry = self.inv.entries.get(doc_id)
@@ -877,6 +906,10 @@ class Batch:
                 return "results read from its note wait on Review; verify them or set the reading aside there"
         if not self.named and is_staged(root, doc_id):
             return "already staged; name it to extract again"
+        if entry.kind == IMAGE and not entry.is_document and not entry.missing:
+            return UNDECIDED_PICTURE if entry.undecided_picture else DECLINED_PICTURE
+        if entry.problem == TOO_LARGE and not entry.missing:
+            return "a picture that is too large, or a file of too many pages; save it smaller, or split it"
         if entry.missing or entry.problem or not entry.is_document:
             return "not a readable document"
         if entry.source_kind not in (*EXTRACTABLE, TEXT, TABULAR):
@@ -923,6 +956,8 @@ def dry_run(cfg, model: str | None, doc_ids=None, *, text_as_note=False, file_ty
     A named document already staged is counted, though its reply may come from the cache: the count is an upper bound."""
     batch = Batch(cfg, model, doc_ids, text_as_note=text_as_note, file_types=file_types, limit=limit)
     out = DryRun(ceiling=batch.ceiling)
+    if batch.waiting_pictures:
+        out.skipped[UNDECIDED_PICTURE] = len(batch.waiting_pictures)
     for doc_id in batch.wanted:
         reason = batch.skip_reason(doc_id)
         entry = batch.inv.entries.get(doc_id)
@@ -1044,7 +1079,7 @@ def run_extract(
     """Extract the given documents (again, if already staged), or every inventoried one not yet staged or verified.
 
     `engine` is the local OCR engine for scans: RapidOCR unless a test hands in another.
-    With `text_as_note=True`, Markdown and plain-text files are staged locally as scrubbed notes without calling Gemini.
+    With `text_as_note=True`, text, Word and web-page files are staged locally as scrubbed notes without calling Gemini.
     `reading` (note_reading.Reading) reads its one local note for results; only the page's confirm screen makes one.
     """
     root = cfg.data_root
@@ -1053,6 +1088,8 @@ def run_extract(
     batch = Batch(cfg, transcriber.model if transcriber is not None else None, doc_ids,
                   text_as_note=text_as_note, file_types=file_types, limit=limit, reading=reading)
     inv, owners, wanted, skip_reason = batch.inv, batch.owners, batch.wanted, batch.skip_reason
+    for doc_id in batch.waiting_pictures:
+        rep.skip(doc_id, UNDECIDED_PICTURE)
     scrub = Scrubber.from_identities(root / "private" / "identities.json")
     masker = textdoc.Masker.from_identities(root / "private" / "identities.json")
 
@@ -1092,7 +1129,7 @@ def run_extract(
                             extract_text_as_note(path, entry, profile, root, scrub, rep)
                         else:
                             if transcriber is None:
-                                raise UserError("a Gemini API key is needed to structure Markdown and text files (or use --text-as-note)")
+                                raise UserError("a Gemini API key is needed to structure text, Word and web-page files (or use --text-as-note)")
                             extract_text_document(path, entry, profile, root, transcriber, scrub, masker, rep, reading)
                     elif entry.source_kind == TABULAR:
                         extract_tabular_document(path, entry, profile, root, scrub, rep)
@@ -1139,7 +1176,7 @@ def summary(rep: ExtractReport) -> list[str]:
     if rep.staged:
         pdf_n = rep.staged - rep.text_staged - rep.tabular_staged
         tail = f", {rep.tabular_staged} mapped table" if rep.tabular_staged else ""
-        lines.append(f"  By route: {pdf_n} PDF or image, {rep.text_staged} Markdown or text{tail}.")
+        lines.append(f"  By route: {pdf_n} PDF or image, {rep.text_staged} text, Word or web page{tail}.")
     if rep.poor_pages:
         lines.append(f"  {rep.poor_pages} poor scan page(s) extracted twice.")
     if rep.uncited_lines:

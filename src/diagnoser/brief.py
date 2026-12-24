@@ -905,20 +905,26 @@ def html_to_pdf(html_path: Path, pdf_path: Path, edge: Path | None = None, timeo
 
 
 def _source_page(cfg, inventory, doc_id: str, page: int):
-    """The raw document's file, opened as a PDF, if it is where the inventory saw it, opens without a password
-    and has that page; else None. May raise on a file PyMuPDF can't convert; the caller counts that as not found."""
+    """(an open PDF, the page's index in it) for a page of the raw document, if its file is where the inventory saw it,
+    opens without a password and has that page; else None. A photo or scan image gives a PDF of that page alone, made
+    from its pixels (pictures.py), so nothing else the file holds reaches the brief. May raise on a file that can't
+    be read; the caller counts that as not found."""
+    from diagnoser import pictures
     from diagnoser.pdflib import pymupdf
 
     from diagnoser.extract import locate
     from diagnoser.inventory import sha256_file
+    from diagnoser.pages import IMAGE
 
     entry = inventory.entries.get(doc_id)
     base = cfg.raw_roots.get(entry.root) if entry else None
     path = locate(base, entry.path) if base else None
     if path is None or sha256_file(path) != entry.sha256:
         return None
+    if entry.kind == IMAGE:
+        return pictures.page_document(path, entry.format, page, small=True), 0
     try:
-        doc = pymupdf.open(path, filetype=None if entry.kind in (None, "pdf") else entry.format)
+        doc = pymupdf.open(path)
     except Exception:  # PyMuPDF's errors quote the path
         return None
     if doc.needs_pass:
@@ -931,7 +937,7 @@ def _source_page(cfg, inventory, doc_id: str, page: int):
     if not 1 <= page <= doc.page_count:
         doc.close()
         return None
-    return doc
+    return doc, page - 1
 
 
 # The appended text pages: A4 in points, Courier, and how many characters and lines one holds.
@@ -939,20 +945,20 @@ _TEXT_PAGE, _TEXT_FONT, _TEXT_SIZE, _TEXT_WIDTH, _TEXT_LINES = (595, 842), "cour
 
 
 def _source_lines(cfg, inventory, doc_id: str) -> list[str] | None:
-    """A text document's lines, as the inventory counted them (decoded, NFC, LF), if its file is where the inventory
-    saw it with the same hash; else None. A tabular document gives None: its raw cells are never shown."""
+    """A text document's lines, as the inventory counted them (textdoc.py; a Word file's or a web page's are its
+    converter's), if its file is where the inventory saw it with the same hash; else None. A tabular document gives
+    None: its raw cells are never shown."""
+    from diagnoser import textdoc
     from diagnoser.extract import locate
     from diagnoser.inventory import sha256_file
     from diagnoser.pages import TEXT
-    from diagnoser.textfile import decode, normalize
 
     entry = inventory.entries.get(doc_id)
     base = cfg.raw_roots.get(entry.root) if entry else None
     path = locate(base, entry.path) if base else None
     if path is None or entry.kind != TEXT or sha256_file(path) != entry.sha256:
         return None
-    text = normalize(decode(path.read_bytes())[0])
-    return text[:-1].split("\n") if text.endswith("\n") else text.split("\n")
+    return textdoc.read_lines(path, entry.format)[0]
 
 
 def _runs_label(runs: list[list[int]]) -> str:
@@ -1041,9 +1047,10 @@ def append_pages(cfg, brief_pdf: bytes, cited: list[dict]) -> tuple[bytes, int, 
                         page = out.new_page(width=_TEXT_PAGE[0], height=_TEXT_PAGE[1])
                         page.insert_text((36, 40), text, fontname=_TEXT_FONT, fontsize=_TEXT_SIZE)
                 else:
-                    src = _source_page(cfg, inventory, c["doc_id"], c["page"])
+                    if found := _source_page(cfg, inventory, c["doc_id"], c["page"]):
+                        src, at = found
                 if src is not None:
-                    out.insert_pdf(src, from_page=c["page"] - 1, to_page=c["page"] - 1)
+                    out.insert_pdf(src, from_page=at, to_page=at)
                     out[-1].insert_text((12, 12), f"{c['label']}  {c['doc_id']} p.{c['page']}", fontsize=7)
             except Exception:  # one unreadable original costs its page, not the brief; PyMuPDF's errors quote paths
                 while out.page_count > before:  # drop a page half-inserted before the error

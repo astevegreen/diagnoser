@@ -299,7 +299,7 @@ def test_web_assets_calm_display_preserves_totals_and_preview_extract(fx, fake_k
 
     # Totals.other_files and Totals.by_format remain intact (web assets counted in other_files/by_format)
     t = inventory.totals(rep.inventory, rep.owners)
-    assert t["pa"].other_files == 2 + 5  # 2 existing fixture other files (docx, zip) + 5 web assets
+    assert t["pa"].other_files == 1 + 5  # the fixtures' gdoc link + 5 web assets
     assert t["pa"].by_format["js"] == 1
     assert t["pa"].by_format["css"] == 1
     assert t["pa"].by_format["map"] == 1
@@ -319,7 +319,7 @@ def test_web_assets_calm_display_preserves_totals_and_preview_extract(fx, fake_k
     # setup_page.preview_extract omits web assets from alarming "unreadable or missing" skips
     preview = setup_page.preview_extract(fx.cfg)
     assert preview.web_assets == 6
-    assert preview.skipped.get("unreadable or missing", 0) == 4  # 2 bad PDFs + 2 non-web other files, never web assets
+    assert preview.skipped.get("unreadable or missing", 0) == 3  # 2 bad PDFs + 1 non-web other file, never web assets
 
     # /inventory renders calm muted note and folder summary, while keeping web assets out of Every file / mixed
     _, client = _make_client(fx, mode="real")

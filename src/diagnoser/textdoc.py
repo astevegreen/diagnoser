@@ -1,16 +1,18 @@
-"""Route B of PLAN §6.4: a Markdown or plain-text document read as numbered lines.
+"""Route B of PLAN §6.4: a Markdown, plain-text, Word or web-page document read as numbered lines.
 
-- **Converter.** `read_lines` decodes the file (textfile.py: a BOM decides, else
+- **Converter.** `read_document` decodes a text file (textfile.py: a BOM decides, else
   strict UTF-8, else Windows-1252), makes it NFC with LF line breaks and splits
-  it into lines, numbered from 1 as `inventory` counted them. `CONVERTER_VERSION`
-  names this step and is part of the extraction cache key.
+  it into lines, numbered from 1 as `inventory` counted them. A Word file or a
+  web page goes through doclines.py instead. `converter_version` names the step
+  and is part of the extraction cache key.
 - **Masking.** Before anything leaves the machine, `Masker` replaces the listed
   identities of every profile, line by line, with `[redacted]`: names of two
   words or more, addresses, emails, and identifiers and phones of six
   characters or more. A single-word name is never masked, since it would mask
   ordinary words. Matching also ignores accents and invisible characters, as
   the scrubber does, and `Masker.lines` masks a listed text that a hyphen
-  breaks at a line's end on both lines, so the line numbers stay.
+  breaks at a line's end on both lines, so the line numbers stay. The marks
+  doclines.py writes inside a word ("^", "[struck out: ") don't hide one.
 - **Checks.** Each row's cited lines are read as one run of words with
   Markdown's marks removed, and dates are never taken as results:
   - a lab row's test name must be there (`test_name_not_on_lines`), and its
@@ -44,7 +46,7 @@ import unicodedata
 from dataclasses import dataclass
 from pathlib import Path
 
-from diagnoser import cultures, family, questionnaires
+from diagnoser import cultures, doclines, family, questionnaires
 from diagnoser.checks import (_DATE, EVENTS, Check, _bare, _has_phrase, _join_spaced, _next_name, _norm, _same_value, _value_spots, check_event_lines,
                               check_event_rows, check_family_line, check_family_rows, check_flags,
                               check_measurement_flags, parse_range, signed_number, to_number)
@@ -52,7 +54,7 @@ from diagnoser.errors import UserError
 from diagnoser.scrub import MASK, cover, fold, load_identities, mask_spans, term_pattern
 from diagnoser.textfile import decode, normalize
 
-CONVERTER_VERSION = "text-1"
+CONVERTER_VERSION = "text-1"  # of Markdown and plain text; doclines.VERSIONS has the others
 MAX_LINES = 3000  # a longer text is skipped with "split it" (PLAN §6.4)
 MAX_BYTES = 300_000
 MIN_MASKED = 6  # identifiers and phones shorter than this would mask lab values
@@ -83,14 +85,34 @@ _RESULT = re.compile(
 _MARKS = re.compile(r"[*_`#|~]+|^\s*>+|^\s*[-+]\s+(?:\[[ xX]\]\s+)?|^\s*\d+[.)]\s+")
 
 
-def read_lines(path: Path) -> tuple[list[str], str]:
-    """The document's lines and the encoding that decoded it. Raises UserError for a file too large or not text."""
+def converter_version(fmt: str | None) -> str:
+    """The version of the step that turns a file of this format (`pages.sniff`) into lines."""
+    return doclines.VERSIONS.get(fmt or "", CONVERTER_VERSION)
+
+
+def read_lines(path: Path, fmt: str | None = None) -> tuple[list[str], str | None]:
+    """The document's lines and the encoding that decoded it (None for a Word file)."""
+    out = read_document(path, fmt)
+    return out.lines, out.encoding
+
+
+def read_document(path: Path, fmt: str | None = None) -> doclines.Converted:
+    """The document's lines, how it was decoded and what was left out. `fmt` is the inventory's format; plain text
+    without one. Raises UserError for a file too large, empty or unreadable."""
     try:
         size = path.stat().st_size
     except OSError:
         raise UserError("the file can't be read; run the inventory again") from None
+    too_long = f"over {MAX_LINES:,} lines or {MAX_BYTES // 1000} KB; split it"
+    if fmt in doclines.VERSIONS:
+        out = doclines.convert(path, fmt, MAX_BYTES, too_long.replace("KB", "KB of text"))
+        if len(out.lines) > MAX_LINES:
+            raise UserError(too_long.replace("KB", "KB of text"))
+        if not out.lines:
+            raise UserError("the text is empty")
+        return out
     if size > MAX_BYTES:
-        raise UserError(f"over {MAX_LINES:,} lines or {MAX_BYTES // 1000} KB; split it")
+        raise UserError(too_long)
     try:
         text, encoding = decode(path.read_bytes())
     except UnicodeDecodeError:
@@ -98,14 +120,32 @@ def read_lines(path: Path) -> tuple[list[str], str]:
     t = normalize(text)
     lines = (t[:-1] if t.endswith("\n") else t).split("\n") if t else []
     if len(lines) > MAX_LINES:
-        raise UserError(f"over {MAX_LINES:,} lines or {MAX_BYTES // 1000} KB; split it")
+        raise UserError(too_long)
     if not any(line.strip() for line in lines):
         raise UserError("the text is empty")
-    return lines, encoding
+    return doclines.Converted(lines, encoding)
 
 
 # A line ending in a word cut by a hyphen (a soft one too), as `scrub.fold` joins it to the next line.
 _CUT_WORD = re.compile(r"[^\W\d_][-\u00ad\u2010\u2011]\Z")
+
+
+# What doclines.py writes into a line; a listed text is looked for with and without them.
+_WRITTEN = re.compile(r"\[struck out: |\^")
+_WRITTEN_STRUCK = re.compile(r"\[struck out: |\^|\]")
+
+
+def _unmarked(line: str) -> tuple[str, list[int]] | None:
+    """The line without the converters' marks, and where each character left of it stood; None when it holds none."""
+    if not _WRITTEN.search(line):
+        return None
+    marks = _WRITTEN_STRUCK if "[struck out: " in line else _WRITTEN
+    kept, at = [], 0
+    for m in marks.finditer(line):
+        kept += range(at, m.start())
+        at = m.end()
+    kept += range(at, len(line))
+    return "".join(line[i] for i in kept), kept
 
 
 class Masker:
@@ -130,16 +170,28 @@ class Masker:
             terms += [t for f in ("identifiers", "phones") for t in person.get(f, []) if len(t.strip()) >= MIN_MASKED]
         return cls(terms)
 
+    def _spans(self, line: str) -> list[tuple[int, int]]:
+        found = mask_spans(line, self._ways)
+        if (view := _unmarked(line)) is not None:
+            text, kept = view
+            for s, e in mask_spans(text, self._ways):
+                start = s
+                for i in range(s + 1, e + 1):  # around a strike mark, which stays: it says which value is crossed out
+                    if i == e or line[kept[i - 1] + 1:kept[i]].strip("^"):
+                        found.append((kept[start], kept[i - 1] + 1))
+                        start = i
+        return sorted(found)
+
     def __call__(self, line: str) -> str:
         line = unicodedata.normalize("NFC", line)
-        return cover(line, mask_spans(line, self._ways))
+        return cover(line, self._spans(line))
 
     def lines(self, lines: list[str]) -> list[str]:
         """Every line masked, still one for one. A listed text broken by a hyphen at a line's end is masked on both
         lines, whether the hyphen is its own ("Fern-Hollow") or only marks the break ("Fern-hollow" for "Fernhollow").
         Nothing else is matched across lines: a run of values down a column could read as a listed number."""
         lines = [unicodedata.normalize("NFC", line) for line in lines]
-        spans = [mask_spans(line, self._ways) for line in lines]
+        spans = [self._spans(line) for line in lines]
         for n, (line, after) in enumerate(zip(lines, lines[1:])):
             head, tail = line.rstrip(), after.lstrip()
             if not (_CUT_WORD.search(head) and tail[:1].isalpha()):

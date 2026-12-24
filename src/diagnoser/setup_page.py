@@ -371,7 +371,7 @@ def build_checklist(state: Any, cfg: MachineConfig) -> SetupSummary:
     active_entries = [e for e in inv.entries.values() if not e.missing]
     active_count = len(active_entries)
     pending_profiles = len(inventory.needs_profile(inv, owners)) if inv_err is None else 0
-    ai_doc_count = sum(1 for e in active_entries if e.kind in (pages.PDF, pages.IMAGE, pages.TEXT))
+    ai_doc_count = sum(1 for e in active_entries if e.is_document and e.kind != pages.TABULAR)
     tabular_count = sum(1 for e in active_entries if e.kind == pages.TABULAR)
 
     steps: list[SetupStep] = []
@@ -453,7 +453,7 @@ def build_checklist(state: Any, cfg: MachineConfig) -> SetupSummary:
     elif no_ai_files:
         key_done = True
         key_optional = True
-        key_status = "Optional — none of your scanned files are PDFs, images, or text notes yet, so local mode is ready without a key."
+        key_status = "Optional — none of your files are PDFs, notes, Word files, web pages, or pictures you chose to read yet, so local mode is ready without a key."
     else:
         key_done = False
         key_optional = False
@@ -504,6 +504,8 @@ def build_checklist(state: Any, cfg: MachineConfig) -> SetupSummary:
     else:
         inv_done = True
         inv_status = f"Scanned {active_count} file(s) across your record folders."
+        if waiting := inventory.undecided_pictures(inv):
+            inv_status += f" {waiting} picture(s) wait for you to say which are documents."
         inv_label = "View inventory"
     steps.append(SetupStep(
         id="inventory",
@@ -1603,6 +1605,10 @@ def select_extract_candidates(
             continue
         if not entry.missing and not entry.problem and pages.is_web_asset(entry.kind, entry.format):
             preview.web_assets += 1
+            continue
+        if entry.kind == pages.IMAGE and not entry.is_document and not entry.missing:
+            _skip("pictures not decided yet: say on the Inventory page which are documents" if entry.undecided_picture
+                  else "pictures marked as not documents")
             continue
         if entry.missing or entry.problem or not entry.is_document:
             _skip("unreadable or missing")

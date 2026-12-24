@@ -559,7 +559,7 @@ A live SQLite file in a synced folder risks torn writes and conflict copies. So 
   - every field is confirmed against the image;
   - disagreements are highlighted;
   - poor pages are extracted twice.
-- **M1.4 Machine-readable records (§6.4):** CSV and TSV lab exports read through a mapping file, with no model; Markdown and plain text structured by Gemini from the text alone; both cite lines instead of pages. HTML and DOCX follow only if the inventory counts any.
+- **M1.4 Machine-readable records (§6.4):** CSV and TSV lab exports read through a mapping file, with no model; Markdown and plain text structured by Gemini from the text alone; both cite lines instead of pages. Word files (DOCX) and saved web pages (HTML) take the text route after a converter, and photos and scan images the scan route (owner's request, 23 Dec 2026).
 - **Sizing (a few hundred pages at most):**
   - one document per screen, keyboard-driven and resumable, with no job system;
   - review works on either machine;
@@ -718,7 +718,13 @@ Records that already come machine-readable (lab exports, Markdown notes and the 
 - **Formats.**
   - CSV and TSV: read through a mapping file, with no model (route A).
   - Markdown (`.md`, `.markdown`) and plain text (`.txt`): structured by Gemini from the text alone, with no image (route B).
-  - HTML (`.html`, `.htm`) and DOCX: route B after a converter from the standard library, each built only if the inventory counts such files. Until then they stay `other`, so raw tags never reach Gemini.
+  - HTML (`.html`, `.htm`) and DOCX: route B after a converter from the standard library (`doclines.py`), so raw tags never reach Gemini. The owner's request of 23 Dec 2026 replaces the earlier condition, "only if the inventory counts such files".
+    - A table row is one line with its cells in place (`TSH | 2.1 mIU/L | | 0.4-4.0`), so a test, its value, unit and range stay together. Only a long cell (a comment, a table inside the cell) goes on lines of its own, beside the row's line. A raised mark is written `^1`, never run into a number.
+    - HTML: scripts, styles, comments and hidden text are dropped. DOCX: headers, footers, text boxes, footnotes and endnotes are kept, each labelled; tracked deletions and hidden text are dropped, tracked insertions kept. The review screen says what was left out.
+    - The converter's version (`docx-1`, `html-1`) is in the cache key and on the staged document; `text-1` for Markdown and text is unchanged. Changing a converter also raises `pages.CLASSIFIER_VERSION`, so line counts are taken again.
+    - `.doc`, `.docm`, `.mhtml` and a Word file with a password stay out: save them as `.docx` or PDF.
+  - Images (`.jpg`, `.png`, `.tif` with all its pages, `.webp`, `.heic`): the scan route of M1.3, one page per image or frame (`pictures.py`). The picture is turned upright by its EXIF mark, then only its pixels are used: location, device, time and thumbnail are never sent or stored. Size and page count are capped before anything is decoded.
+    - **A picture isn't a document until the owner says so on the Inventory page** ("Pictures"), since a records folder can hold a photo of skin or of a person. Until then `extract` skips and counts it. The choice is kept by content hash, so it survives a rescan and a rename; no CLI command makes it.
   - Not in v1: XLSX and XLS (save as "CSV UTF-8" from Excel), JSON that isn't FHIR, C-CDA XML, single FHIR resources and NDJSON, RTF, ODT and Pages. A `.txt` that holds a table goes through route B unless renamed `.tsv`.
 - **Where they enter** (owner, 4 Dec 2026): the raw roots, through `inventory`, like PDFs; nothing is moved. `inbox/` stays for §6.3's wearable and tracker files, and a lab table dropped there is listed with "put it in a records folder". Before the first `extract`, the owner excludes files that aren't records (a README, a to-do list) with `[inventory] exclude`.
 - **Route A, a lab table.** A third mapping layout, `labs`, beside §6.3's wide and long ones, in the same `mappings/sources/<profile>/<source>.toml`, confirmed the same way after a preview of its first 10 parsed rows beside their cells.
@@ -744,7 +750,7 @@ Records that already come machine-readable (lab exports, Markdown notes and the 
 - **Privacy.**
   - `source headers` prints, for each unmatched file in `inbox/` and each unmatched table in a raw root (by `doc_id`), only the first line shaped like a header: at least three cells hold letters and the rest are empty or punctuation; no cell is long or only digits; `survivors` flags no cell and not the cells joined; and the next two non-blank lines have the same width and each holds a digit. Each cell goes through `for_agents`. A file with no such line prints "no header found".
   - Encodings: a BOM decides, else strict UTF-8, else Windows-1252 with a check on the review screen; never `errors="replace"`. Text is made NFC and its line breaks LF before lines are counted.
-  - The HTML and DOCX converters fetch nothing; DOCX is read with a bounded read, and no external entity is resolved.
+  - The HTML and DOCX converters fetch nothing. Both read a bounded number of bytes, tags and lines; a DOCX is unzipped in memory under a cap, and one with a DOCTYPE is refused, so no entity is resolved.
   - `.docx`, `.xlsx`, `.xls`, `.rtf` and `.odt` join the pre-commit hook's data extensions.
   - `extract` prints counts per route and skip reasons, never file names or line contents.
 - **Steps, one PR each:**
@@ -753,7 +759,7 @@ Records that already come machine-readable (lab exports, Markdown notes and the 
   3. S3, Markdown and text, with "who wrote it": S3a, the extraction route (numbered lines, masking, `TextExtraction`, the checks, staging; a text document stays staged); S3b, the review screen with the numbered text and "who wrote it", and the markings for agents, trends and the brief.
   4. S4, mapped lab tables, with §6.3's mapping core.
   5. S5, de-dup.
-  6. S6, HTML, and S7, DOCX, each only if S1 counts such files.
+  6. S6, HTML, and S7, DOCX, with images: one PR, at the owner's request (23 Dec 2026).
 
   Running `extract` on real text or tables waits for the owner.
 
@@ -861,7 +867,9 @@ Today every result is judged against the range printed with it. A second view ju
   - `source headers` prints no file name and no value;
   - `source propose` writes only an event, checked against a schema, never a mapping file, and a proposed mapping imports nothing until the owner confirms it on the page.
 - **Machine-readable records (§6.4), on synthetic CSVs and texts generated in code:**
-  - the inventory makes `.csv`, `.tsv`, `.md`, `.markdown` and `.txt` files documents, leaves HTML and DOCX `other`, and counts every format with no file name;
+  - the inventory makes `.csv`, `.tsv`, `.md`, `.markdown`, `.txt`, `.html`, `.htm` and `.docx` files documents, and counts every format with no file name;
+  - a Word file and a web page give the expected lines; hostile ones (zip bomb, entities, deep nesting, endless tags) end soon with a plain reason;
+  - an undecided picture is never read or sent, and an approved one reaches Gemini, staging and the brief with none of its planted metadata;
   - a lab CSV with a BOM, `;` and decimal commas, and a TSV in Windows-1252, import with their mappings; each refusal stages nothing; a planted banner above the header and an unnamed "patient name" column never reach staging, the page or the output;
   - a later file under a confirmed mapping with no checks gets the spot check, a reopened one the full screen, and a 5,000-row file verifies within the 20,000-field form limit;
   - a Markdown note reaches Gemini as text, with no image and no planted multi-word name; two values swapped on a line or across lines, a date, an earlier value or a bound read as the result, and a paraphrase are caught; the cache is reused until the prompt or converter version changes;

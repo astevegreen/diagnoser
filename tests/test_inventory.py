@@ -14,7 +14,7 @@ from diagnoser import formats, inventory
 from diagnoser.config import ConfigError, MachineConfig
 from diagnoser.errors import UserError
 from diagnoser.fixtures import EMAIL, INVENTORY_CASES, OWNER, SPOUSE_FIRST
-from diagnoser.inventory import Inventory, assign_profiles, needs_profile, scan, totals, write
+from diagnoser.inventory import Inventory, assign_profiles, decide_pictures, needs_profile, scan, totals, write
 from diagnoser.pages import CLASSIFIER_VERSION, classify_file, sniff
 from diagnoser.paths import is_within, rel_key
 
@@ -67,8 +67,11 @@ def test_scans_with_a_text_layer_take_the_scan_route(fx):
     assert _entry(rep, "ocr_under_image").source_kind == "scan_with_text_layer"
     assert _entry(rep, "letterhead").source_kind == "digital"
     assert _entry(rep, "packet").source_kind == "mixed"
-    assert _entry(rep, "photo").source_kind == "scan"
-    assert _entry(rep, "docx").source_kind is None
+    assert _entry(rep, "docx").source_kind == "text"
+    photo = _entry(rep, "photo")
+    assert photo.source_kind is None  # not a document until the owner says so (tests/test_pictures.py)
+    photo.picture = "document"
+    assert photo.source_kind == "scan"
 
 
 def test_file_kind_comes_from_the_bytes_not_the_name(fx, tmp_path):
@@ -258,6 +261,8 @@ def test_the_genome_listing_skips_an_excluded_sample(fx):
 
 def test_a_mixed_root_needs_the_owners_choice(fx):
     rep = _scan(fx)
+    assert decide_pictures(fx.data_root, {_entry(rep, "photo").doc_id: "document"}) == 1
+    rep = _scan(fx)
     pending = {e.doc_id for e in needs_profile(rep.inventory, rep.owners)}
     joint, photo = _entry(rep, "joint").doc_id, _entry(rep, "photo").doc_id
     assert pending == {joint, photo}
@@ -294,10 +299,10 @@ def test_totals_per_person(fx):
     t = totals(rep.inventory, rep.owners)
     assert set(t) == {"", "pa", "pb"}
     pa = t["pa"]
-    assert (pa.documents, pa.pages, pa.other_files) == (9, 9, 2)
+    assert (pa.documents, pa.pages, pa.lines, pa.other_files) == (10, 9, 5, 1)
     assert pa.by_kind == {"digital": 4, "scan": 2, "scan_with_text_layer": 2, "blank": 1}
     assert pa.problems == {"encrypted": 1, "unreadable": 1}
-    assert (t[""].documents, t[""].pages) == (2, 2)
+    assert (t[""].documents, t[""].pages, t[""].other_files) == (1, 1, 1)  # the joint visit, and a picture not decided yet
 
 
 # ---- the command ----------------------------------------------------------------------
@@ -316,8 +321,9 @@ def test_the_command_prints_counts_and_tokens_only(fx, run):
     code, out, err = run(fx.ctx, "inventory")
     assert code == 0, err
     _assert_clean(fx, out + err)
-    assert "pa: 9 document(s), 9 page(s)" in out
-    assert "No profile yet: 2 file(s), because raw root hh1 is listed by pa, pb" in out
+    assert "pa: 10 document(s), 9 page(s)" in out
+    assert "No profile yet: 1 file(s), because raw root hh1 is listed by pa, pb" in out
+    assert "Pictures not decided yet: 1." in out
     assert "Genome reports: 9 file(s), 7 header(s)" in out and "inbox/: 2 export(s) listed" in out
     log = next(fx.ctx.logs_dir.glob("inventory-*.txt")).read_text(encoding="utf-8")
     assert f"{OWNER} packet.pdf" in log and "FHIR Bundle (collection)" in log
@@ -431,6 +437,8 @@ def test_the_owner_assigns_profiles_on_the_page(fx, client):
     assert "Joint visit 2024.pdf" in page.text and "Whose is each document?" in page.text
     joint = _entry(Inventory.load(_inv_path(fx)), "joint").doc_id
     photo = _entry(Inventory.load(_inv_path(fx)), "photo").doc_id
+    assert f'name="doc-{photo}"' not in page.text  # not asked of a picture before it is a document
+    decide_pictures(fx.data_root, {photo: "document"})
     form = {f"doc-{joint}": "pa", f"doc-{photo}": "pb"}
     assert c.post("/inventory/assign", data=form).status_code == 403  # no Origin
     r = c.post("/inventory/assign", data=form, headers={"Origin": ORIGIN})

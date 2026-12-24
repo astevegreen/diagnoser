@@ -61,7 +61,7 @@ def test_a_dry_run_counts_exactly_what_a_run_sends(efx):
     rep = extract.run_extract(efx.cfg, fake, None, engine=FakeEngine())
     first = {}
     for call in fake.calls:
-        first.setdefault(call.sha256, len(call.pages))  # a poor page's second reading isn't in the estimate
+        first.setdefault(call.sha256, len(call.pages) or 1)  # a text document counts as one; a poor page's second reading isn't in the estimate
     assert dr.documents == len(first) > 0
     assert dr.pages == sum(first.values()) > dr.documents  # the packet's blank page isn't counted, its other two are
     assert dr.skipped and all(rep.skipped[reason] == n for reason, n in dr.skipped.items())  # under the run's own reasons
@@ -73,7 +73,7 @@ def test_a_text_document_sent_to_gemini_counts_as_one_page(efx):
     inventory.write(efx.cfg, inventory.scan(efx.cfg).inventory)
     as_note = extract.dry_run(efx.cfg, "fake", None, text_as_note=True)
     sent = extract.dry_run(efx.cfg, "fake", None)
-    assert (sent.documents, sent.pages, sent.local) == (as_note.documents + 1, as_note.pages + 1, as_note.local - 1)
+    assert (sent.documents, sent.pages, sent.local) == (as_note.documents + 2, as_note.pages + 2, as_note.local - 2)  # and the fixtures' Word file
 
 
 def test_the_estimate_is_worded_as_one_and_uses_the_named_rate():
@@ -184,7 +184,7 @@ def test_the_preview_and_the_page_count_skip_refused_replies_under_the_same_mode
     extract.run_extract(efx.cfg, refused, [nfd])  # its reply is kept, refused, under "other-model" only
     for model in ("other-model", "fake"):
         ids, preview = setup_page.select_extract_candidates(efx.cfg, file_type="pdf", model=model)
-        plan = setup_page.extract_plan(efx.cfg, None, text_as_note=False, model=model)
+        plan = setup_page.extract_plan(efx.cfg, ids, text_as_note=False, model=model)
         assert (nfd in ids) == (model == "fake")
         assert plan.pages == preview.pages  # one model: the box's count is the preview's
 
@@ -206,7 +206,7 @@ def test_the_confirm_screen_shows_pages_the_estimate_and_the_go_ahead_box(fx, fa
     assert 'name="confirm_pages"' not in page  # under the ceiling: no box
     cfg = _set_ceiling(efx, 1)
     page = client.get("/setup/run/extract").text
-    plan = setup_page.extract_plan(cfg, None, text_as_note=False, model="gemini-any")
+    plan = setup_page.extract_plan(cfg, None, text_as_note=True, model="gemini-any")  # no key yet, so text stays here
     assert f'name="confirm_pages" value="{plan.pages}"' in page  # the tick carries the count it was given for
     assert f"Send {plan.pages} pages to Gemini in this run, {plan.estimate}" in page
     # the refusal's link: the same box for the batch the owner picked, with that batch's own count

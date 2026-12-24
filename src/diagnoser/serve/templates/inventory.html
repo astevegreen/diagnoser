@@ -41,7 +41,10 @@
     {% endfor %}
   </table>
   </div>
-  <p class="muted">Digital pages go to the text-layer path. Scans, including those with a text layer, go to the scan path. Tables (CSV, TSV) and text (Markdown, plain text) count lines, not pages, and wait for their importer; HTML and Word files stay other files until theirs exists.</p>
+  <p class="muted">Digital pages go to the text-layer path. Scans, including those with a text layer, go to the scan path. Tables (CSV, TSV) and text (Markdown, plain text, Word files and saved web pages) count lines, not pages. A picture counts as another file until you say it is a document.</p>
+  {% if inv.undecided_pictures %}
+  <p class="banner warn">{{ inv.undecided_pictures }} picture(s) wait for you to say <a href="#pictures">which are documents</a>. None is read or sent until then.</p>
+  {% endif %}
   {% if inv.web_assets_count %}
   <p class="muted">{{ inv.web_assets_count }} web asset file(s) (.js, .css, .map, fonts) were skipped automatically.</p>
   {% endif %}
@@ -54,13 +57,14 @@
   <p class="muted">Summary of active files grouped by folder before extracting anything.</p>
   <div class="scroll">
   <table>
-    <tr><th>Root</th><th>Folder</th><th>Total</th><th>PDFs &amp; images</th><th>Text notes</th><th>Tables</th><th>Web assets</th><th>Other</th><th>Problems</th><th>Profile</th></tr>
+    <tr><th>Root</th><th>Folder</th><th>Total</th><th>PDFs &amp; images</th><th>Other pictures</th><th>Text, Word, web</th><th>Tables</th><th>Web assets</th><th>Other</th><th>Problems</th><th>Profile</th></tr>
     {% for f in inv.folders %}
     <tr>
       <td><code>{{ f.root }}</code></td>
       <td>{{ f.folder }}</td>
       <td>{{ f.total }}</td>
       <td>{{ f.pdf_image }}</td>
+      <td>{{ f.pictures }}</td>
       <td>{{ f.markdown_text }}</td>
       <td>{{ f.tabular }}</td>
       <td>{{ f.web_assets }}</td>
@@ -71,6 +75,41 @@
     {% endfor %}
   </table>
   </div>
+</section>
+{% endif %}
+
+{% if inv.picture_groups %}
+<section id="pictures" aria-labelledby="pictures-heading">
+  <h2 id="pictures-heading">Pictures: which are documents?</h2>
+  <p>A records folder can hold pictures that aren't documents, such as a photo of skin or of a person. So a picture is listed here and never sent anywhere until you choose <strong>Document to read</strong>. It is then read like a scan, through Gemini, and waits on Review. {% if inv.undecided_pictures %}<strong>{{ inv.undecided_pictures }} not decided yet.</strong>{% endif %}</p>
+  {% for g in inv.picture_groups %}
+  <details{% if g.undecided %} open{% endif %}>
+    <summary><code>{{ g.root }}</code> {{ g.folder }}: {{ g.entries | length }} picture(s){% if g.undecided %}, {{ g.undecided }} not decided{% endif %}</summary>
+    <form method="post" action="/inventory/pictures">
+      <div class="scroll">
+      <table>
+        <tr><th>Picture</th><th>Pages</th><th>What it is</th></tr>
+        {% for r in g.entries %}
+        <tr>
+          <td><span class="path">{{ r.e.path }}</span>{% if r.e.problem %} <span class="banner fail tag">{{ r.e.problem }}</span> <span class="muted">{% if r.e.problem == "too large" %}Save a smaller copy as JPG, or split a file of many pages.{% else %}Open it on this computer and save it again as JPG or PDF.{% endif %}</span>{% else %} <a href="/inventory/picture/{{ r.e.doc_id }}.png" target="_blank" rel="noopener">View<span class="visually-hidden"> {{ r.e.path }}</span></a>{% endif %}</td>
+          <td>{{ r.e.pages or "—" }}</td>
+          <td>
+            <select name="pic-{{ r.e.doc_id }}" aria-label="What {{ r.e.path }} is">
+              <option value=""{% if not r.e.picture %} selected{% endif %}>Not decided</option>
+              <option value="document"{% if r.e.picture == "document" %} selected{% endif %}>Document to read</option>
+              <option value="not_document"{% if r.e.picture == "not_document" %} selected{% endif %}>Not a document</option>
+            </select>
+          </td>
+        </tr>
+        {% endfor %}
+      </table>
+      </div>
+      <button type="submit">Save</button>
+      {% if g.undecided > 1 %}<button type="submit" name="rest" value="not_document" class="secondary">Save, and mark the rest as not documents</button>{% endif %}
+    </form>
+  </details>
+  {% endfor %}
+  <p class="muted">Only this page records it; there is no command for it. A new scan keeps your choices, and you can change them here.</p>
 </section>
 {% endif %}
 

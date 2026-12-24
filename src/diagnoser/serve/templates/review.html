@@ -38,7 +38,12 @@
   </section>
   {% elif source_kind == "text" %}
   <section class="pages" aria-label="The document">
-    {% if text_lines is not none %}
+    {% if text_lines is not none and converted %}
+    <p class="muted">The text of a {{ converted.what }}, line by line, as it was read. A table row is one line, its cells split by <code>|</code>; <code>^</code> marks a raised number.</p>
+    {% if converted.left_out %}<p class="banner warn">Left out: {{ converted.left_out }}. Check the original if something is missing here.</p>{% endif %}
+    <div class="raw-view"><pre class="numbered">{% for line in text_lines %}{{ "%4d" | format(loop.index) }}  {{ line | highlight_redacted }}
+{% endfor %}</pre></div>
+    {% elif text_lines is not none %}
     <div class="doc-pane-tabs">
       <input type="radio" id="tab-formatted" name="doc-view-tab" class="tab-radio visually-hidden" checked>
       <label for="tab-formatted" class="tab-label">Formatted view</label>

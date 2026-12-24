@@ -95,7 +95,10 @@ def test_an_image_document_goes_down_the_scan_path(efx):
 
     inv = inventory.Inventory.load_or_empty(efx.data_root / "private" / "inventory.json")
     doc = _doc_id(efx, "photo")
-    inv.entries[doc].profile = "pb"  # the owner assigns the household photo on the page
+    inv.entries[doc].profile = "pb"  # the owner assigns the household photo on the page...
+    inventory.write(efx.cfg, inv)
+    inventory.decide_pictures(efx.data_root, {doc: "document"})  # ...and says it is a document
+    inv = inventory.Inventory.load(efx.data_root / "private" / "inventory.json")
     inventory.write(efx.cfg, inv)
     labs = [{"page": 1, "analyte": "TSH", "value": "1.8", "unit": "mIU/L"}]
     engine = FakeEngine(ocr_words(["TSH 1.8 mIU/L"]))

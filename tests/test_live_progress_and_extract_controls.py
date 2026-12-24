@@ -249,7 +249,7 @@ def test_cancel_extract_preserves_already_staged_files_and_marks_cancelled(fx, f
     )
     assert rep.cancelled is True
     assert rep.staged == 2
-    assert seen_progress == [(0, 4), (1, 4), (2, 4)]
+    assert seen_progress == [(0, 5), (1, 5), (2, 5)]  # four notes and the fixtures' Word file
     staged_files = list((fx.data_root / "staging" / "pa").glob("*.json"))
     assert len(staged_files) == 2
 
@@ -473,7 +473,7 @@ def test_extract_batch_limit_and_file_type_filter_without_gemini_key(fx, fake_ke
     assert f'src="/static/enhance.js" integrity="{_enhance_integrity()}"' in r_preview.text
     for label in (
         "All ready files",
-        "Markdown &amp; text notes only",
+        "Text, Word &amp; web pages only",
         "PDFs &amp; scanned images only",
         "Mapped spreadsheets only",
         "All matching files",
