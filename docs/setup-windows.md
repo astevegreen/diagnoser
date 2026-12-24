@@ -18,7 +18,7 @@ One file sets Diagnoser up without typed commands. It does sections 1 and 4.1 to
 
 Good to know:
 
-- **Where things go:** Diagnoser itself is in `%LOCALAPPDATA%\Programs\Diagnoser` and needs about 1.5 GB. What it writes about you is in two places: a folder called **Diagnoser data** in your user folder, and its database, with the page's own browser files, in `%LOCALAPPDATA%\Diagnoser`. Your papers stay where they are and are never changed.
+- **Where things go:** Diagnoser itself is in `%LOCALAPPDATA%\Programs\Diagnoser` and uses about 1.5 GB; have about 3 GB free when you start. What it writes about you is in two places: a folder called **Diagnoser data** in your user folder, and its database, with the page's own browser files, in `%LOCALAPPDATA%\Diagnoser`. Your papers stay where they are and are never changed.
 - **To update:** press **Stop Diagnoser** on the page, close any Diagnoser commands window, then double-click the setup file again. Your papers, records and settings stay. If the new version can't be installed, the one you had is put back.
 - **Typed commands:** a few rare jobs still need one, such as making a backup key (section 9). Open `Diagnoser commands.cmd` in the folder above and type the command there as this guide shows it.
 - **Another folder of papers:** in that window, type `uv run diagnoser init "C:\Users\<you>\Diagnoser data" --records "C:\Users\<you>\More papers"`, then `uv run diagnoser guard --apply`.

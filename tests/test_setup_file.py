@@ -194,7 +194,10 @@ def test_nothing_is_touched_while_the_app_is_open(setup, cut_off):
 
 
 def test_the_guide_and_the_check_use_the_same_link():
-    root = FILE.parent
-    link = "/releases/download/windows-setup/Setup-Diagnoser.cmd"
-    for name in ("README.md", "docs/setup-windows.md", "CHANGELOG.md", ".github/workflows/setup-guide.yml"):
-        assert link in (root / name).read_text(encoding="utf-8"), name
+    path = "releases/download/windows-setup/Setup-Diagnoser.cmd"
+    repo = re.search(r"\$Repo = '([^']+)'", TEXT).group(1) + "/"  # where the setup file itself gets Diagnoser from
+    for name in ("README.md", "docs/setup-windows.md", "CHANGELOG.md"):
+        links = re.findall(r"https?://[^\s)]+/Setup-Diagnoser\.cmd", (FILE.parent / name).read_text(encoding="utf-8"))
+        assert links == [repo + path], name
+    workflow = (FILE.parent / ".github" / "workflows" / "setup-guide.yml").read_text(encoding="utf-8")
+    assert "https://github.com/${{ github.repository }}/" + path in workflow

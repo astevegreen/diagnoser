@@ -319,9 +319,9 @@ jobs:
           retention-days: 7
 
       # The guide's link gives people the copy attached to the release, which nothing updates by itself. Last, so that it
-      # never hides another result; not on a pull request, where a changed setup file isn't published yet.
+      # never hides another result; only on main, since a changed setup file is published after its merge.
       - name: The published setup file is the one in main
-        if: github.event_name != 'pull_request'
+        if: ${{ !cancelled() && github.ref == 'refs/heads/main' }}
         run: |
           $published = "$env:RUNNER_TEMP\published.cmd"
           Invoke-WebRequest 'https://github.com/${{ github.repository }}/releases/download/windows-setup/Setup-Diagnoser.cmd' -OutFile $published
