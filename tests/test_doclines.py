@@ -147,7 +147,12 @@ def test_a_mark_the_converter_writes_never_hides_a_listed_identity(web):
     lines = web("<p><s>Jane</s> Sample</p><p>Jane <sup>S</sup>ample</p><p>AB<sup>-</sup>123-456 and 10<sup>9</sup>/L</p>"
                 "<p><s>Jane Sample 5.4</s> 5.6</p>")
     assert mask.lines(lines) == [
-        "[struck out: [redacted]", "[redacted]", "[redacted] and 10^9/L", "[struck out: [redacted] 5.4] 5.6",
+        "[struck out: [redacted]][redacted]", "[redacted]", "[redacted] and 10^9/L", "[struck out: [redacted] 5.4] 5.6",
+    ]
+    # A name that a strike cuts in two leaves the strike's marks, which say which value is crossed out.
+    cut = web("<p>Jane <s>Sample 5.4</s> 5.6</p><p><s>5.4 Jane</s> Sample 5.6</p><p><s>Jane <sup>S</sup>ample 5.4</s> 5.6</p>")
+    assert mask.lines(cut) == [
+        "[redacted][struck out: [redacted] 5.4] 5.6", "[struck out: 5.4 [redacted]][redacted] 5.6", "[struck out: [redacted] 5.4] 5.6",
     ]
     assert [mask(line) for line in lines] == mask.lines(lines)
 

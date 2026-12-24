@@ -169,7 +169,12 @@ class Masker:
         found = mask_spans(line, self._ways)
         if (view := _unmarked(line)) is not None:
             text, kept = view
-            found += [(kept[s], kept[e - 1] + 1) for s, e in mask_spans(text, self._ways) if e > s]
+            for s, e in mask_spans(text, self._ways):
+                start = s
+                for i in range(s + 1, e + 1):  # around a strike mark, which stays: it says which value is crossed out
+                    if i == e or line[kept[i - 1] + 1:kept[i]].strip("^"):
+                        found.append((kept[start], kept[i - 1] + 1))
+                        start = i
         return sorted(found)
 
     def __call__(self, line: str) -> str:
