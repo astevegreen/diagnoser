@@ -223,13 +223,17 @@ function onFormSubmit(e) {
 }
 
 /** The hourly timer: fills the Forms, then sends the check-in reminder if phone/Reminders.gs is there and one is due.
- * The Forms come first, so a mail that fails never keeps them from being filled. */
+ * The Forms come first, so a mail that fails never keeps them from being filled; nor does a Form that can't be filled
+ * keep the mail from being sent. Either still fails the run, so Google reports it. */
 function refreshChoices() {
   var cfg = props_();
   var files = DriveApp.getFolderById(cfg.inbox).getFilesByName('form_choices.json');
   var choices = files.hasNext() ? JSON.parse(files.next().getBlob().getDataAsString()) : null;
-  if (choices) fillForms_(cfg, choices);
-  if (typeof sendReminder_ === 'function') sendReminder_(cfg, choices);
+  try {
+    if (choices) fillForms_(cfg, choices);
+  } finally {
+    if (typeof sendReminder_ === 'function') sendReminder_(cfg, choices);
+  }
 }
 
 /** Fills each Form's Item and Issue dropdowns and its "Current list" from form_choices.json. */

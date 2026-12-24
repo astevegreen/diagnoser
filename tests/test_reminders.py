@@ -105,7 +105,22 @@ def test_a_dose_change_is_the_same_start_and_a_new_course_is_another(book):
     assert book.due() == ["2026-12-12"]
 
 
-def test_planned_dates_count_from_their_first_day_and_a_short_course_has_none(book):
+@pytest.mark.parametrize("day, precision, due", [
+    ("2026-10-01", "day", []),  # its mail went out in October
+    ("2026", "year", []),
+    ("2026-10", "month", []),
+    (None, "unknown", []),
+    ("2026-11-20", "day", ["2026-12-04"]),
+])
+def test_planned_dates_added_later_never_move_the_day(book, day, precision, due):
+    book.start(day, precision)
+    assert book.due() == due
+    for first in ("2026-11-25", "2026-12-03"):  # then the next cycle's, replacing the last
+        book.add(regimen.PLANNED, item_id="it-0a1b2c3d", ranges=[_range(first, "2026-12-31")])
+        assert book.due() == due
+
+
+def test_a_course_planned_ahead_counts_from_its_start_and_a_short_one_has_none(book):
     book.start("2026-12-10")
     book.add(regimen.PLANNED, item_id="it-0a1b2c3d", ranges=[_range("2026-12-10", "2026-12-16"), _range("2027-01-07", "2027-01-13")])
     assert book.due() == ["2026-12-24"]  # between two ranges it is still going

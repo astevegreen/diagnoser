@@ -161,6 +161,14 @@ test("a mail that fails comes after the Forms are filled, is reported, and isn't
   assert.equal(a.filled, 4);
 });
 
+test("a Form that can't be opened doesn't lose the day's mail, and is still reported", () => {
+  const a = account();
+  a.world.FormApp.openById = () => { throw new Error("No item with the given ID"); };
+  assert.throws(a.run, /No item/);
+  assert.throws(a.run, /No item/);
+  assert.equal(a.mails.length, 1);
+});
+
 test("with no address for its own account it sends nothing and says so", () => {
   for (const address of ["", null]) {
     const a = account();

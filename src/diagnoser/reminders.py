@@ -9,7 +9,8 @@ What counts as a start: every item on the medication log, supplements and vitami
 phone entry's kind before it is imported, so the two sides use the one rule.
 
 - **A course has one reminder,** 14 days after its first day. A dose change is the same course; starting again after
-  a stop is a new one. A course with planned dates starts on its first planned day.
+  a stop is a new one. The first day is the start as logged: planned dates added or replaced later never move it, or one
+  start could send two mails. (An item added with planned dates and no start date is logged as starting on the first.)
 - **Only an exact day counts.** A start known by month or year, or not known, has no reminder.
 - **Only today and later is listed,** so an old start typed in today sends nothing.
 - **A course that is over by then has none:** stopped, or its planned dates ended, on or before the day. So has one
@@ -43,14 +44,17 @@ def _due(start) -> str | None:
 
 def _logged(log: regimen.Log, profile: str) -> set[str]:
     """The reminder days of the profile's courses on the log, past ones included."""
-    courses: dict[int, list[dict]] = {}
-    for piece in log.effective():
-        if log.items[piece["item_id"]]["profile"] == profile:
-            courses.setdefault(piece["course"], []).append(piece)
+    first: dict[int, dict] = {}  # course -> its first period, as logged
+    for p in log.periods:
+        if log.items[p["item_id"]]["profile"] == profile:
+            first.setdefault(p["course"], p)
+    ends = {piece["course"]: piece for piece in log.effective()}  # course -> its last period, cut to its planned dates
     out = set()
-    for pieces in courses.values():
-        first, last = pieces[0], pieces[-1]
-        due = _due(first["start_date"]) if first["start_precision"] == "day" else None
+    for course, start in first.items():
+        last = ends.get(course)
+        if last is None:
+            continue
+        due = _due(start["start_date"]) if start["start_precision"] == "day" else None
         over = last["stop_precision"] is not None and due is not None and regimen.bounds(last["stop_date"], last["stop_precision"])[0] <= due
         if due and not over:
             out.add(due)
