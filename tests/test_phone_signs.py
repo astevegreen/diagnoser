@@ -259,7 +259,7 @@ def test_a_late_import_meets_the_medicines_of_its_own_day(fx):
 
 
 def test_a_medicine_logged_after_the_checkin_was_sent_is_not_matched_even_backdated(fx):
-    """As for a check-in on the page (docs/follow-ups.md, "An antibiotic logged after the check-in")."""
+    """As for a check-in on the page: the rule reads the log as it stood when the check-in was sent."""
     _issue(fx.data_root)
     _accept(fx.data_root, "sr-fq-tendon")
     _medicine(fx, "2026-11-22", since="2026-11-18")
