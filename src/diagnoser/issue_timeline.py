@@ -119,9 +119,13 @@ def window(issue: dict, checkins: list[dict], history: list[dict], today: str) -
     starts = seen + [d for change, d in changes if change == "reported"]
     if issue["onset"] and (shape := onset_shape(issue["onset"])):
         starts.append(regimen.bounds(issue["onset"], shape)[0])
-    first = regimen.year_before(min(starts, default=today))
     closings = [d for change, d in changes if change == "closed"]
     last = closings[-1] if issue["status"] == "closed" and closings else today
+    if issue.get("ended"):  # when it was over, which can be years before it was closed here
+        over = regimen.bounds(issue["ended"], onset_shape(issue["ended"]))
+        starts.append(over[0])
+        last = min(last, over[1])
+    first = regimen.year_before(min(starts, default=today))
     return first, max([last, first, *seen])
 
 

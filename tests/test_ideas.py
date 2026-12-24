@@ -293,6 +293,12 @@ def _context(shelf):
     return evidence.context(shelf.fx.ctx.cache_db, shelf.root, ISSUE, today=TODAY)
 
 
+def _told(shelf):
+    """Every symptom the bundle holds: this issue's, and the others."""
+    context = _context(shelf)
+    return [*context["symptoms"]["listed"], *context["other_symptoms"]["listed"]]
+
+
 def _none_of_the_guesses(text, but=()):
     low = text.casefold()
     assert not [g for g in GUESSES if g in low and g not in but]
@@ -319,10 +325,12 @@ def test_no_guess_reaches_an_agent_or_the_brief(filed):
 
 
 def test_symptoms_reach_the_context_with_whose_account_they_are(filed):
-    got = {s["title"]: s for s in _context(filed)["symptoms"]["listed"]}
+    got = {s["title"]: s for s in _told(filed)}
     assert {t: s["authored_by"] for t, s in got.items()} == {"tingling in both feet": "self", "aching left knee": "ai", "headaches": "ai", "fatigue": "provider"}
     assert got["tingling in both feet"]["onset"] == "March 2024" and got["tingling in both feet"]["triggers"] == "a long walk"
-    assert evidence.VERSION == 14 and _context(filed)["symptoms"]["note"] == evidence.SYMPTOMS_NOTE
+    context = _context(filed)
+    assert evidence.VERSION == 15 and not context["symptoms"]["listed"]  # nobody put one in this issue
+    assert (context["symptoms"]["note"], context["other_symptoms"]["note"]) == (evidence.SYMPTOMS_NOTE, evidence.OTHER_SYMPTOMS_NOTE)
 
 
 def test_the_ai_preview_is_what_doc_gives(filed):
@@ -369,7 +377,7 @@ def _submit(shelf, ref, kind="lab", place=None, label="Synthetic finding", **mor
 
 
 def _symptom(shelf, title):
-    return next(s for s in _context(shelf)["symptoms"]["listed"] if s["title"] == title)["ref"]
+    return next(s for s in _told(shelf) if s["title"] == title)["ref"]
 
 
 def test_a_symptom_told_to_an_ai_can_be_cited_and_the_chat_itself_cant(filed):

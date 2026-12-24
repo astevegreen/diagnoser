@@ -71,9 +71,11 @@ model worked from the records as they are. Everything comes from the cache.
   end, not a logged stop, and a piece dated ahead isn't active;
 - `labels`: the filtered excerpt for each ingredient, with the note saying
   what was filtered; an ingredient without a cached label says so;
-- `symptoms`: what each document says the person felt, as it tells it, with who wrote the document; the symptoms the
-  person logs on the page are issues. The `ideas` of a document (what somebody suspects or suggested) are never here,
-  nor counted;
+- `symptoms`: what the documents say the person felt, as each tells it, with who wrote the document: the ones the owner
+  put in this issue (`issue_symptoms`). `other_symptoms`: every other one the documents tell of, with the issues it is in
+  if any (`in_issues`), so an old symptom shows even when nobody made an issue of it (owner, 24 Dec 2026). The `ideas` of
+  a document (what somebody suspects or suggested) are never here, nor counted;
+- `other_issues`: the profile's other issues, active and closed, with their dates; never their check-ins or notes;
 - `allergies` (one with `certainty` `suspected` isn't confirmed), `pgx_phenotypes`, `pgx_drug_links`;
 - `genome_findings`: the Genome reports beyond the PGx card, as `genome_reports.findings` lists them (a curated
   set of columns, values as written, at most `genome_reports.LISTED` rows per report and per variant bucket with
@@ -123,8 +125,8 @@ from diagnoser.errors import GateRefused, UserError
 from diagnoser.measurements import VITAL
 from diagnoser.scrub import MASK, Scrubber
 
-VERSION = 14  # 2: the issue's body system, `history`, `checkins_note`; 3: a weekly metric's `differs`; 4: `labs_choice`; 5: a period's `planned_ranges`; 6: a lab result's `set_range` and `set_range_note`; 7: `set_range` is the owner's own verdict (both 10 Dec 2026); 8: `measurements`; 9: vital signs in it, `immunizations`, `procedures`; 10: `home_readings`; 11: `family_history`, and the numbers of heart, lung, sleep, nerve, hearing and eye tests in `measurements`; 12: `questionnaires`, `cultures`, `susceptibilities`; 13: EEG, allergy skin, bladder, gut and balance tests in `measurements`; 14: `symptoms`, and an allergy's `certainty`
-SCHEMA_VERSION = "m1.12-ideas-symptoms"  # the cache layout this bundle reads; `rebuild.SCHEMA_VERSION` must equal it
+VERSION = 15  # 2: the issue's body system, `history`, `checkins_note`; 3: a weekly metric's `differs`; 4: `labs_choice`; 5: a period's `planned_ranges`; 6: a lab result's `set_range` and `set_range_note`; 7: `set_range` is the owner's own verdict (both 10 Dec 2026); 8: `measurements`; 9: vital signs in it, `immunizations`, `procedures`; 10: `home_readings`; 11: `family_history`, and the numbers of heart, lung, sleep, nerve, hearing and eye tests in `measurements`; 12: `questionnaires`, `cultures`, `susceptibilities`; 13: EEG, allergy skin, bladder, gut and balance tests in `measurements`; 14: `symptoms`, and an allergy's `certainty`; 15: `other_issues`, `other_symptoms`, an issue's `ended`, and in `symptoms` only this issue's
+SCHEMA_VERSION = "m1.13-issue-symptoms"  # the cache layout this bundle reads; `rebuild.SCHEMA_VERSION` must equal it
 MEASURED_PER_SERIES = 5  # the newest readings of one measure at one site by one method
 MEASURED_PER_DOC = 60  # of one kind from one document: a microbiome report can print hundreds of rows
 HOME_PER_SERIES = 30  # the newest typed readings of one sign, arm, position and device: about two weeks, morning and evening
@@ -191,8 +193,18 @@ SYMPTOMS_NOTE = (
     "What the documents say the person felt, one row for each symptom of a document, in its words: `onset` and `ended` as written, and an "
     "empty field wasn't told. `authored_by` says who wrote the document: `self` or `ai` means the person's own account, which nobody "
     "examined, so say so wherever you lean on one; in an `ai` document only what the person told the AI is a row, never what the AI said. "
-    "The same symptom told in two documents is two rows: count it once. A symptom the person logs over time is an issue, not a row here. "
-    "No row doesn't mean the person didn't have it."
+    "The same symptom told in two documents is two rows: count it once. `symptoms` holds the ones the person said are part of this issue; "
+    "the rest are in `other_symptoms`. No row doesn't mean the person didn't have it."
+)
+OTHER_SYMPTOMS_NOTE = (
+    "Every other symptom the documents tell of, read as `symptoms` is. The person hasn't said that any of them belongs to this issue, nor "
+    "that it doesn't: one with `in_issues` is part of those issues, the rest are in none. An old one, or one that is over, can still "
+    "matter here."
+)
+OTHER_ISSUES_NOTE = (
+    "The person's other issues, each a problem of its own that they follow or followed. `status` `closed` means they closed it: `ended` is when "
+    "it was over, if they said, and with no `ended` that isn't known. A date has the precision given, a year alone included. That an issue is "
+    "listed says nothing of a link with this one. No other issue doesn't mean the person had no other problem."
 )
 LABS_NOTE = {
     "every_test": "Every test in the records is in `labs`, each with its newest `per_test` results; `results` counts them all.",
@@ -539,7 +551,7 @@ def build(conn: sqlite3.Connection, root: Path, profile_id: int, profile: str, i
     scrub = for_agents(root)
     pid = (profile_id,)
     both = (profile_id, issue_id)
-    (issue,) = _rows(conn, "SELECT issue_id, title, body_system, body_site, onset, status, notes FROM issues WHERE profile_id = ? AND issue_id = ?",
+    (issue,) = _rows(conn, "SELECT issue_id, title, body_system, body_site, onset, ended, status, notes FROM issues WHERE profile_id = ? AND issue_id = ?",
                      both, "issues", "issue_id")
     span = window(issue.get("onset"))
     start = span[0] if span else None
@@ -548,6 +560,7 @@ def build(conn: sqlite3.Connection, root: Path, profile_id: int, profile: str, i
     checkins = sorted(_rows(conn, "SELECT id, ts, local_date, severity_0_10, character, stiffness_min, triggers, relief, function_note, treatment, notes, event_id "
                                   "FROM issue_checkins WHERE profile_id = ? AND issue_id = ? "
                                   "ORDER BY id", both, "issue_checkins"), key=lambda c: (issues.day_of(c), c["ts"]))
+    mine, others = _symptoms(conn, profile_id, issue_id)
     ticked = _ticked(conn, profile_id)
     for c in checkins:
         if boxes := ticked.get(c.pop("event_id", None)):
@@ -600,10 +613,11 @@ def build(conn: sqlite3.Connection, root: Path, profile_id: int, profile: str, i
         "conditions": _rows(conn, "SELECT c.id, c.label, c.icd10, c.status, c.onset, c.doc_id, c.page, c.line, c.line_end, d.authored_by FROM conditions c "
                                   "LEFT JOIN documents d USING (doc_id) WHERE c.profile_id = ? ORDER BY c.id",
                             pid, "conditions"),
-        "symptoms": {"listed": _rows(
-            conn, "SELECT s.id, s.title, s.body_site, s.onset, s.ended, s.course, s.triggers, s.relief, s.treatment_tried, s.status, s.detail, "
-                  "s.doc_id, s.page, s.line, s.line_end, d.doc_date, d.authored_by FROM symptoms s LEFT JOIN documents d USING (doc_id) "
-                  "WHERE s.profile_id = ? ORDER BY s.id", pid, "symptoms"), "note": SYMPTOMS_NOTE},
+        "symptoms": {"listed": mine, "note": SYMPTOMS_NOTE},
+        "other_symptoms": {"listed": others, "note": OTHER_SYMPTOMS_NOTE},
+        "other_issues": {"listed": _rows(
+            conn, "SELECT issue_id, title, body_site, onset, ended, status FROM issues WHERE profile_id = ? AND issue_id != ? "
+                  "ORDER BY status != 'active', onset, issue_id", both, "issues", "issue_id"), "note": OTHER_ISSUES_NOTE},
         "allergies": _rows(conn, "SELECT a.id, a.substance, a.certainty, a.rxcui, a.reaction, a.severity, a.basis, a.doc_id, a.page, a.line, a.line_end, d.authored_by FROM allergies a "
                                  "LEFT JOIN documents d USING (doc_id) WHERE a.profile_id = ? ORDER BY a.id", pid, "allergies"),
         "pgx_phenotypes": [
@@ -628,6 +642,23 @@ def build(conn: sqlite3.Connection, root: Path, profile_id: int, profile: str, i
     }
     bundle = _scrubbed(bundle, scrub)
     return bundle | {"context_hash": context_hash(bundle)}
+
+
+def _symptoms(conn: sqlite3.Connection, profile_id: int, issue_id: str) -> tuple[list[dict], list[dict]]:
+    """The documents' symptoms the owner put in this issue, and all the others, each with the issues it is in."""
+    links: dict[str, list[str]] = {}
+    for symptom_id, linked in conn.execute("SELECT symptom_id, issue_id FROM issue_symptoms WHERE profile_id = ? ORDER BY issue_id", (profile_id,)):
+        links.setdefault(f"symptoms/{symptom_id}", []).append(linked)
+    mine, others = [], []
+    for s in _rows(conn, "SELECT s.id, s.title, s.body_site, s.onset, s.ended, s.course, s.triggers, s.relief, s.treatment_tried, s.status, s.detail, "
+                         "s.doc_id, s.page, s.line, s.line_end, d.doc_date, d.authored_by FROM symptoms s LEFT JOIN documents d USING (doc_id) "
+                         "WHERE s.profile_id = ? ORDER BY s.id", (profile_id,), "symptoms"):
+        linked = links.get(s["ref"], [])
+        if issue_id in linked:
+            mine.append(s)
+        else:
+            others.append(s | ({"in_issues": linked} if linked else {}))
+    return mine, others
 
 
 def _ticked(conn: sqlite3.Connection, profile_id: int) -> dict[str, list[str]]:

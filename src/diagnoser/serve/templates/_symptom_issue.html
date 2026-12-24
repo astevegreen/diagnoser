@@ -1,0 +1,37 @@
+{# What a document's Rows page offers for a symptom (symptom_links.for_rows): the issues it is in, or the two forms that
+   put it in one. Both post to the Issues page. `r` is the row; `id_prefix` keeps the fields' ids apart. #}
+{% from "_issue_fields.html" import ended_field, issue_fields %}
+{% macro named(r) -%}
+<input type="hidden" name="symptom_doc" value="{{ r.symptom.doc_id }}"><input type="hidden" name="symptom_key" value="{{ r.symptom.row_key }}">
+{%- endmacro %}
+{% macro symptom_issue(r, profile, issues, systems, id_prefix) -%}
+{% if r.in_issues %}
+<p class="muted">In your issue{{ '' if r.in_issues | length == 1 else 's' }} {% for i in r.in_issues %}{% if not loop.first %}, {% endif %}<a href="/issues?profile={{ profile }}#issue-{{ i.issue_id }}">{{ i.title }}</a>{% if i.status == "closed" %} (closed){% endif %}{% endfor %}.</p>
+{% elif r.symptom %}
+<details class="sub">
+  <summary>Start an issue from this</summary>
+  <form method="post" action="/issues/{{ profile }}">
+    <input type="hidden" name="action" value="create">{{ named(r) }}
+    <p class="muted hint">Filled in from the document. Change anything that isn't right.</p>
+    {{ issue_fields(r.symptom.start, id_prefix, systems) }}
+    <label class="checkbox-row" for="{{ id_prefix }}-over"><input type="checkbox" id="{{ id_prefix }}-over" name="over" value="1"{% if r.symptom.start.over %} checked{% endif %}> It's over</label>
+    {{ ended_field(id_prefix, r.symptom.start.ended, "Only for one that is over: it goes on the list as a closed issue. Leave it empty if you don't know when.") }}
+    <button type="submit">Start the issue</button>
+  </form>
+</details>
+{% if issues %}
+<details class="sub">
+  <summary>Add to an existing issue</summary>
+  <form method="post" action="/issues/{{ profile }}">
+    <input type="hidden" name="action" value="attach_symptom">{{ named(r) }}
+    <div class="form-group">
+      <label for="{{ id_prefix }}-issue">Which issue is it part of?</label>
+      <select id="{{ id_prefix }}-issue" name="issue_id" required aria-describedby="{{ id_prefix }}-issue-hint"><option value="">pick one</option>{% for i in issues %}<option value="{{ i.issue_id }}">{{ i.title }}{% if i.status == "closed" %} (closed){% endif %}</option>{% endfor %}</select>
+      <span class="muted hint" id="{{ id_prefix }}-issue-hint">The issue keeps its own title and dates. This can't be undone on the page yet, so check the issue first.</span>
+    </div>
+    <button type="submit" class="secondary">Add to that issue</button>
+  </form>
+</details>
+{% endif %}
+{% endif %}
+{%- endmacro %}

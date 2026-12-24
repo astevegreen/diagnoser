@@ -6,7 +6,7 @@ disable-model-invocation: true
 ---
 # Differential
 
-Prompt version `differential-8`. PLAN.md §5.3 says what a run holds; `src/diagnoser/differential_record.py`
+Prompt version `differential-9`. PLAN.md §5.3 says what a run holds; `src/diagnoser/differential_record.py`
 enforces the lines marked (checked) and refuses the whole output when one fails.
 
 The bundle is pseudonymized health data. It stays in this conversation and in the one output file: none of it goes
@@ -43,9 +43,13 @@ Run `uv run diagnoser context <issue_id>`, with `--profile` when it asks.
 - `home_readings` holds the vital signs the owner took at home and typed in, each `typed_by` `owner`, read as its `note`
   says. No report backs them: say so where you lean on one, and count one a document also holds once. Cite a row as
   `symptom` or `owner_statement`.
-- `symptoms` holds what the documents say the person felt, read as its `note` says: a row from a document of theirs is
-  their own account, which nobody examined, and one symptom told in two documents counts once. Cite a row as `symptom`
-  or `owner_statement`.
+- `symptoms` holds what the documents say the person felt that they put in this issue, and `other_symptoms` everything
+  else the documents say they felt, read as each `note` says: a row from a document of theirs is their own account, which
+  nobody examined, and one symptom told in two documents counts once. Cite a row as `symptom` or `owner_statement`.
+- `other_issues` holds the owner's other issues, closed ones included, with their dates. Read them and `other_symptoms`
+  against this issue: a possibility that also explains an old symptom or a closed issue fits better, and the `rationale`
+  says which and why it may belong. Cite an issue as `symptom` or `owner_statement`. One being listed is no evidence that
+  the two are linked.
 - An allergy whose `certainty` is `suspected` isn't confirmed: say so wherever you lean on it.
 - `immunizations` and `procedures` list what the records name, each row with its `status`: read them as each `note` says.
   Only `given` and `done` happened. Never cite a `planned`, `not_done` or `not_given` row as if it had, and never read a

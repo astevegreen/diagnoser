@@ -1,0 +1,40 @@
+{# The fields of an issue, on the Issues page and on a document's Rows page (a symptom an issue is started from).
+   `i` fills them in: an issue, or `symptom_links._start`. #}
+{% macro day_field(name, id_prefix, value, label, partial_label, hint) -%}
+{% set v = value or '' %}
+{% set is_day = v and (v | is_iso_day) %}
+<div class="form-group">
+  <label for="{{ id_prefix }}-{{ name }}">{{ label }}</label>
+  <div class="date-pair"><input type="date" id="{{ id_prefix }}-{{ name }}" name="{{ name }}" value="{{ v if is_day else '' }}" aria-describedby="{{ id_prefix }}-{{ name }}-hint"> <input type="text" id="{{ id_prefix }}-{{ name }}_partial" name="{{ name }}_partial" size="10" placeholder="or YYYY-MM / YYYY" value="{{ v if v and not is_day else '' }}" aria-label="{{ partial_label }}" aria-describedby="{{ id_prefix }}-{{ name }}-hint"><input type="hidden" name="{{ name }}_was_partial" value="{{ v if v and not is_day else '' }}"></div>
+  <span class="muted hint" id="{{ id_prefix }}-{{ name }}-hint">{{ hint }}</span>
+</div>
+{%- endmacro %}
+{% macro ended_field(id_prefix, value, hint) -%}
+{{ day_field("ended", id_prefix, value, "When did it end?", "Approximate end month or year", hint) }}
+{%- endmacro %}
+{% macro issue_fields(i, id_prefix, systems) -%}
+<div class="form-group">
+  <label for="{{ id_prefix }}-title">What is this health issue called? <span aria-hidden="true">*</span></label>
+  <input id="{{ id_prefix }}-title" name="title" size="28" required value="{{ i.title if i else '' }}" placeholder="e.g., Recurring joint pain" aria-describedby="{{ id_prefix }}-title-hint">
+  <span class="muted hint" id="{{ id_prefix }}-title-hint">Use a short, clear name you will recognize later.</span>
+</div>
+<div class="form-group">
+  <label for="{{ id_prefix }}-body_system">What is it about?</label>
+  <select id="{{ id_prefix }}-body_system" name="body_system" aria-describedby="{{ id_prefix }}-body_system-hint">
+    <option value="">Not picked yet</option>
+    {% for s in systems %}<option value="{{ s.key }}"{% if i and i.body_system == s.key %} selected{% endif %}>{{ s.label }}</option>{% endfor %}
+  </select>
+  <span class="muted hint" id="{{ id_prefix }}-body_system-hint">It picks the history questions and the check-in suggestions that fit the issue.</span>
+</div>
+<div class="form-group">
+  <label for="{{ id_prefix }}-body_site">Where exactly?</label>
+  <input id="{{ id_prefix }}-body_site" name="body_site" size="18" value="{{ (i.body_site or '') if i else '' }}" placeholder="e.g., left knee, upper belly, forehead" aria-describedby="{{ id_prefix }}-body_site-hint">
+  <span class="muted hint" id="{{ id_prefix }}-body_site-hint">Optional side and location.</span>
+</div>
+{{ day_field("onset", id_prefix, i.onset if i else '', "When did it first start?", "Approximate start month or year", "Pick a date, or type YYYY-MM or YYYY if you only know the month or year.") }}
+<div class="form-group">
+  <label for="{{ id_prefix }}-notes">Background notes</label>
+  <input id="{{ id_prefix }}-notes" name="notes" size="32" value="{{ (i.notes or '') if i else '' }}" placeholder="Optional context, e.g., started after switching shoes" aria-describedby="{{ id_prefix }}-notes-hint">
+  <span class="muted hint" id="{{ id_prefix }}-notes-hint">Optional extra background for this issue.</span>
+</div>
+{%- endmacro %}

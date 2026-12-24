@@ -227,6 +227,7 @@
         <label class="drop"><input type="checkbox" name="{{ group.prefix }}-{{ row.i }}-drop"{% if row.drop %} checked{% endif %}> Drop this row (not on the page)</label>
       </fieldset>
       {% endfor %}
+      {% if group.table == "symptoms" and group.rows %}<p class="muted">Once this document is verified, its Rows page can start an issue from a symptom, or add it to one you have.</p>{% endif %}
       {% endfor %}
 
       {% if adds %}

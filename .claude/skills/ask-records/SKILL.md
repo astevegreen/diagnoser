@@ -37,7 +37,7 @@ every table and column, and its comments say what is left out; a column left out
   `family_history` only `present`, which is a relative's illness. A condition's `status` is free text ("ruled out",
   "suspected"): quote it with the condition.
 - **Whose words:** `symptoms` holds what a document says the person felt. When its `documents.authored_by` is `self` or
-  `ai`, it is their own account: say "by your own note". An `allergies` row whose `certainty` is `suspected` is given as
+  `ai`, it is their own account: say "by your own note". `issue_symptoms` says which issue the owner put one in. An `allergies` row whose `certainty` is `suspected` is given as
   "not confirmed".
 - **Ideas live on the page.** What somebody suspects or suggested is in no table you can read; `doc` only counts it
   (`ideas_not_shown`), as it does the text of a document an AI wrote (`notes_not_shown`). Asked for those, or when a count isn't zero,

@@ -64,6 +64,11 @@ CREATE TABLE row_keys (
 History = dict[str, tuple[str, dict[str, dict[str, str | None]]]]
 
 
+def is_key(value) -> bool:
+    """Whether a value has a row key's shape."""
+    return isinstance(value, str) and bool(_KEY.fullmatch(value))
+
+
 def prints(items) -> list[str]:
     """`<hash>.<n>` for each row of one table, in file order."""
     seen: dict[str, int] = {}

@@ -183,6 +183,19 @@ same list as the ones typed here.
 """
 
 [[chapter.step]]
+key = "told-symptoms"
+page = "/issues"
+target = "told-symptoms"
+title = "Symptoms from your papers"
+text = """
+Notes and letters often tell of a symptom nobody tracks as an issue. Once a document is checked, each one in
+no issue is listed here.
+
+Its link opens the document's rows, where **Start an issue from this** fills the form in from the document, and
+**Add to an existing issue** puts it with one you have. One that is over starts as a closed issue with its dates.
+"""
+
+[[chapter.step]]
 key = "timeline"
 page = "/issues"
 target = "issue-chart"
