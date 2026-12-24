@@ -82,7 +82,8 @@ def _write_log(ctx: Context, prefix: str, text: str) -> str:
 def cmd_init(ctx: Context, args, out: _Out) -> int:
     from diagnoser.datainit import init_root
 
-    rep, notes = init_root(ctx, Path(args.root), machine_id=args.machine_id)
+    records = Path(args.records) if args.records else None
+    rep, notes = init_root(ctx, Path(args.root), machine_id=args.machine_id, records=records)
     for note in notes:
         out(note)
     log = _write_log(ctx, "layout", rep.details())
@@ -770,6 +771,7 @@ def build_parser() -> argparse.ArgumentParser:
     p = add("init", cmd_init)
     p.add_argument("root", help="the data root, as an absolute path")
     p.add_argument("--machine-id", help="this machine's id in machine.toml (default: desktop, or laptop on battery)")
+    p.add_argument("--records", help="a folder of your papers to add as a raw root, as an absolute path")
 
     p = add("guard", cmd_guard)
     p.add_argument("--apply", action="store_true", help="write .claude/settings.local.json, .agents/hooks.json and the pre-commit hook")

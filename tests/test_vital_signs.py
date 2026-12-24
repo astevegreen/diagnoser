@@ -251,7 +251,8 @@ def test_a_typed_reading_shows_at_once_beside_the_documents_home_readings(fx):
     run_rebuild(fx.ctx, fx.cfg)
     c = _client(fx)
     r = _post(c, BP | {"site": "Left arm", "position": "Seated", "device": "Synthetic cuff"})
-    assert r.status_code == 303 and "128" not in r.headers["location"]
+    # without the random entry id, which can hold any digits
+    assert r.status_code == 303 and "128" not in re.sub(r"ev-[0-9a-f]+", "", r.headers["location"])
     page = c.get(r.headers["location"]).text
     assert "Reading saved" in page and "Undo this reading" in page
     assert _post(c, BP | {"time": "7:45"}).status_code == 303
