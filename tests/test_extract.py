@@ -708,6 +708,34 @@ def test_a_cumulative_table_read_one_row_per_column_highlights_only_what_matches
     assert _kinds([lab | {"value": "91"}, lab | {"value": "77"}], words) == [(1, "value_not_on_row")]
 
 
+def test_multi_date_values_equal_to_reference_bounds_are_not_false_alarms():
+    # Multi-date row where older draws equal the low and high bounds of the printed range.
+    words = {1: _row("Glucose", "91", "99", "70", "mg/dL", "70-99")}
+    lab = {"page": 1, "analyte": "Glucose", "unit": "mg/dL", "ref_range": "70-99"}
+    assert _kinds([lab | {"value": "91"}, lab | {"value": "99"}, lab | {"value": "70"}], words) == []
+    # Missing the first result (91), reading only 99 is value_not_first_on_row, not value_is_ref_bound.
+    assert _kinds([lab | {"value": "99"}], words) == [(0, "value_not_first_on_row")]
+
+    # Multi-date row with separate Low / High columns.
+    words = {1: _row("TSH", "1.5", "4.0", "0.4", "4.0")}
+    tsh = {"page": 1, "analyte": "TSH", "ref_range": "0.4-4.0"}
+    assert _kinds([tsh | {"value": "1.5"}, tsh | {"value": "4.0"}], words) == []
+
+    # Single-date and multi-date one-sided comparator range (<100).
+    ldl = {"page": 1, "analyte": "LDL", "ref_range": "<100"}
+    assert _kinds([ldl | {"value": "100"}], {1: _row("LDL", "100", "<100")}) == []
+    assert _kinds([ldl | {"value": "112", "flag": "H"}, ldl | {"value": "100"}], {1: _row("LDL", "112", "100", "<100")}) == []
+    # Genuine misread of the comparator bound when 100 isn't also a result column.
+    assert _kinds([ldl | {"value": "100"}], {1: _row("LDL", "112", "<100")}) == [(0, "value_is_ref_bound")]
+
+    # Multi-date row whose reference range comes from a footnote (not printed on the row).
+    words = {1: _row("Glucose", "95", "99", "88")}
+    assert _kinds([lab | {"value": "95"}, lab | {"value": "99"}, lab | {"value": "88"}], words) == []
+
+    # Single-date genuine misread of a printed range bound is still caught.
+    assert _kinds([lab | {"value": "99"}], {1: _row("Glucose", "91", "mg/dL", "70-99")}) == [(0, "value_is_ref_bound")]
+
+
 def test_the_neighbouring_test_on_a_two_column_line_keeps_its_highlight():
     words = {1: _row("AST", "31", "U/L", "10-40", "ALT", "35", "U/L", "7-56")}
     labs = [{"page": 1, "analyte": "AST", "value": "31"}, {"page": 1, "analyte": "ALT", "value": "31"}]
