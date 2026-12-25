@@ -632,10 +632,10 @@ def setup_router(state, render, load, messages: dict[str, tuple[str, str]]) -> A
         masker = setup_page.personal_masker(cfg.data_root)
         shown, waiting = [], []
         try:
-            path = setup_page.personal_file(cfg, parts[0].doc_id)[1]
+            paths = {p.doc_id: setup_page.personal_file(cfg, p.doc_id)[1] for p in parts}  # a part shared with an older export is read there
             waiting = [p for p in parts if sending.undecided(p) != sending.LEFT_OUT and not p.kept_as_note
-                       and sending.blocked(p, path, masker) is not None]
-            shown = [{"entry": p, "out": sending.outgoing(path, p, masker), "place": long_texts.where(p)}
+                       and sending.blocked(p, paths[p.doc_id], masker) is not None]
+            shown = [{"entry": p, "out": sending.outgoing(paths[p.doc_id], p, masker), "place": long_texts.where(p)}
                      for p in (waiting or parts)[:long_texts.SHOWN_TOGETHER]]
         except (UserError, OSError) as exc:
             reason = str(exc) if isinstance(exc, UserError) else "the file couldn't be opened; close it in other programs and try again"
@@ -666,12 +666,12 @@ def setup_router(state, render, load, messages: dict[str, tuple[str, str]]) -> A
         file = ""
         try:
             parts = {p.doc_id: p for p in _parts(cfg, doc_id)}
-            if parts:
-                path = setup_page.personal_file(cfg, next(iter(parts)))[1]
-                file = parts[next(iter(parts))].file_sha256
+            if doc_id in parts:
+                file = parts[doc_id].file_sha256
             if choice == inventory.SEND:
                 masker = setup_page.personal_masker(cfg.data_root)
-                if not marks or any(d not in parts or sending.outgoing(path, parts[d], masker).mark != mark for d, mark in marks.items()):
+                if not marks or any(
+                        d not in parts or sending.outgoing(setup_page.personal_file(cfg, d)[1], parts[d], masker).mark != mark for d, mark in marks.items()):
                     return _check_parts(request, cfg, doc_id, 409, "What would be sent changed since you opened this page, so nothing was "
                                                                    "approved. Look at it again below")
                 sending.decide_each(cfg.data_root, marks, choice)

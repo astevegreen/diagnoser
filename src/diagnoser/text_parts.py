@@ -28,6 +28,7 @@ from diagnoser.ideas import turn_of
 HEAD = 10  # lines whose hash says where a known part may start
 LATE = 0.4  # a part is at least this much of the limit, where a good place allows it
 DENSE = 0.2  # the share of lines that open with a date in a log or a chat export
+LONGEST_CODE = 1000  # lines
 SHORTEST_KNOWN = 5  # a shorter known part could stand in many places, so it is kept only where it stood
 _VERSION = "diagnoser text part 1"
 
@@ -71,6 +72,28 @@ class Known:
     first: int  # 1-based, where it stood
 
 
+def _code_blocks(lines: list[str], speaker: list[str | None]) -> list[int]:
+    """For each line the number of the code block it is in, 0 for none. A block that doesn't end before the next turn,
+    or within LONGEST_CODE lines, is no block: an answer cut off inside one mustn't hide all that follows."""
+    out, n, i = [0] * len(lines), 0, 0
+    searched: dict[str, int] = {}  # an opening mark -> the line up to which no end for it was found
+    while i < len(lines):
+        if m := _FENCE.match(lines[i]):
+            mark, at = m[1], max(i + 1, searched.get(m[1], 0))
+            last = min(len(lines), i + LONGEST_CODE)
+            while at < last and not speaker[at]:
+                if (end := _FENCE.match(lines[at])) and end[1].startswith(mark) and not lines[at].strip().strip(mark[0]):
+                    n += 1
+                    out[i:at + 1] = [n] * (at + 1 - i)
+                    i = at
+                    break
+                at += 1
+            else:
+                searched[mark] = at
+        i += 1
+    return out
+
+
 class _Text:
     """What each line is, and where a cut before it would fall."""
 
@@ -82,19 +105,17 @@ class _Text:
         self.level: list[int] = []  # a heading's, 0 for any other line
         turns: dict[str, list[int]] = {"person": [], "assistant": []}
         dated: dict[str, list[tuple[int, tuple | None]]] = {"heading": [], "alone": [], "inline": []}
-        fence = ""
+        speaker = [turn_of(line) for line in lines]
+        code = _code_blocks(lines, speaker)
         day_first: bool | None = None  # what the numeric dates so far say of their order
         for i, line in enumerate(lines):
-            self.fenced.append(bool(fence))
-            mark = _FENCE.match(line)
-            if mark and (not fence or (mark[1].startswith(fence) and not line.strip().strip(fence[0]))):
-                fence = "" if fence else mark[1]
-            if fence or self.fenced[i] or self.blank[i]:
+            self.fenced.append(code[i] and i > 0 and code[i - 1] == code[i])
+            if code[i] or self.blank[i]:
                 self.level.append(0)
                 continue
             heading = _HEADING.match(line)
             self.level.append(headings.get(i) or (len(heading[1]) if heading else 0))
-            if who := turn_of(line):
+            if who := speaker[i]:
                 turns[who].append(i)
             if m := _DATED.match(line):
                 if m["a"]:

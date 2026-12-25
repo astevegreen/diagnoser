@@ -133,12 +133,16 @@ def settle(cfg, rep, entries: dict[str, Entry], old: Inventory, new_ids: set[str
             known = [p for p in parts.values() if p.root == e.root or rep.owners.get(p.root) == theirs]
             fresh = _cut(text, e, known) if text is not None else {}
             if fresh:
-                _take_in(cfg, rep, e, fresh, parts, was, old, entries, new_ids)
+                _take_in(rep, e, fresh, parts, known, was, old, entries, new_ids)
         if e.parts:
             long[e.doc_id] = e
     for doc_id in long:
         del entries[doc_id]
         new_ids.discard(doc_id)
+    for e in entries.values():  # a long text that shrank to one document: a copy of its parts, not of the file
+        if e.new_copy_of in old.long_texts:
+            ids = [d for d, _, _ in old.long_texts[e.new_copy_of].parts]
+            e.new_copy_of = next((d for d in ids if is_read(cfg.data_root, d)), None)
     here = [e for e in long.values() if not e.missing]
     placed: set[str] = set()
     for e in here:
@@ -160,10 +164,10 @@ def settle(cfg, rep, entries: dict[str, Entry], old: Inventory, new_ids: set[str
     return {k: e for k, e in sorted(long.items()) if not e.missing}  # a missing one is found again by its parts
 
 
-def _take_in(cfg, rep, e: Entry, fresh: dict[str, Entry], parts: dict[str, Entry], was: dict, old: Inventory,
+def _take_in(rep, e: Entry, fresh: dict[str, Entry], parts: dict[str, Entry], known: list[Entry], was: dict, old: Inventory,
              entries: dict[str, Entry], new_ids: set[str]) -> None:
     """Add the parts of a text just cut that weren't known, with what the owner said of the file."""
-    before = [p for k, p in parts.items() if k in fresh or was.get(k) == (e.root, e.path)]
+    before = [p for p in known if p.doc_id in fresh or was.get(p.doc_id) == (e.root, e.path)]
     author = e.author or _only(p.author for p in before)
     if e.author is None and author not in PERSONAL:
         author = None  # only a file whose parts still wait for the owner's look takes its author from its older copy
@@ -182,6 +186,9 @@ def _take_in(cfg, rep, e: Entry, fresh: dict[str, Entry], parts: dict[str, Entry
         first = e.parts[0][0]
         if first in added:
             added[first].new_copy_of = e.new_copy_of
+    for p in added.values():  # an old export's last part went on in this one, whatever the file is called
+        if p.new_copy_of is None and p.lines >= text_parts.SHORTEST_KNOWN:
+            p.new_copy_of = next((k.doc_id for k in known if k.part.head == p.part.head and k.doc_id not in fresh), None)
     parts |= added
     new_ids |= set(added)
     rep.long_texts += 1

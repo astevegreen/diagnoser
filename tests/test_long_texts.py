@@ -432,3 +432,56 @@ def test_parts_of_two_long_texts_are_never_mixed_up(home):
     assert textdoc.read_entry(folder / "chat.md", a).lines[1] == "question 0"
     assert textdoc.read_entry(folder / "other.md", b).lines[1] == "question 100"
     assert textdoc.read_entry(folder / "chat.md", a).lines[1] == "question 0"
+
+
+def test_a_code_block_that_never_ends_hides_nothing_after_it():
+    text = [*chat(5), "You said:", "q", "", "ChatGPT said:", "```python", "x = 1", "", *chat(60)]
+    assert all(text[a] in ("You said:", "ChatGPT said:") for a, _ in whole(text, split(text, 100, BIG), 100))
+
+
+def test_a_later_export_beside_the_older_one_is_looked_through_together(home):
+    save(home, chat(36)[:355])  # it ends inside an answer
+    old = [e.doc_id for e in parts(home)]
+    sending.set_authors(home.root, dict.fromkeys(old, "ai"))
+    save(home, chat(60), name="later.md")
+    fresh = [e for e in parts(home, "later.md") if e.doc_id not in old]
+    assert fresh and fresh[0].new_copy_of == old[3]  # that answer went on
+    c = home.client()
+    url = f"/setup/run/extract/check/{fresh[0].doc_id}/all"
+    assert "/all" in c.get("/setup/run/extract").text
+    page = c.get(url).text
+    shown = marks(page)
+    ids = [*old[:3], *(e.doc_id for e in fresh)]
+    assert list(shown) == [f"mark-{d}" for d in ids] and "question 0" in page and "question 59" in page
+    assert c.post(url, data=shown | {"choice": "send"}, headers=POST).status_code == 303
+    assert all(home.entry(d).approved for d in ids) and home.entry(old[3]).approved is None
+    assert home.run(*ids).staged == len(ids)
+
+
+def test_another_persons_copy_gives_neither_its_profile_nor_its_author(home):
+    shared = home.fx.cfg.raw_roots["hh1"] / "chat.md"
+    shared.write_text("\n".join(chat(35)), encoding="utf-8")
+    rescan(home)
+    ids = [e.doc_id for e in parts(home)]
+    inventory.assign_profiles(home.root, {ids[0]: "pa"})
+    sending.set_authors(home.root, dict.fromkeys(ids, "self"))
+    (home.fx.cfg.raw_roots["pb1"] / "longer.md").write_text("\n".join(chat(60)), encoding="utf-8")
+    rescan(home)
+    fresh = [e for e in parts(home, "longer.md") if e.doc_id not in ids]
+    assert fresh and all((e.profile, e.author) == (None, None) for e in fresh)
+
+
+def test_a_long_text_trimmed_to_one_document_says_it_was_read(home):
+    save(home, chat(35))
+    first = parts(home)[0].doc_id
+    sending.set_authors(home.root, {first: "provider"})
+    assert home.run(first).staged == 1
+    save(home, chat(9))
+    assert home.entry(inventory.sha256_file(home.path.parent / "chat.md")[:16]).new_copy_of == first
+
+
+def test_a_text_over_the_whole_limit_is_refused(home, monkeypatch):
+    monkeypatch.setattr(textdoc, "MAX_WHOLE", 2000)
+    save(home, chat(60))
+    e = home.entry(inventory.sha256_file(home.path.parent / "chat.md")[:16])
+    assert e.problem == "too large" and not parts(home)
