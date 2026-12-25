@@ -204,10 +204,14 @@ def _touched(root: Path, doc_id: str) -> bool:
 # ---- the page: one file, not one row a part -------------------------------------------
 
 
-def where(entry: Entry | None) -> dict | None:
-    """Where a part stands, for the pages that show its lines; None for any other document."""
+def where(entry: Entry | None, whole: Entry | None = None) -> dict | None:
+    """Where a part stands, for the pages that show its lines; None for any other document. With `whole`, where it stands
+    in that text: a part that two exports share is placed in one of them only."""
     if entry is None or entry.part is None:
         return None
+    for n, (doc_id, line, line_end) in enumerate(whole.parts if whole else [], 1):
+        if doc_id == entry.doc_id:
+            return {"filename": Path(whole.path).name, "n": n, "total": len(whole.parts), "line": line, "line_end": line_end}
     return {"filename": Path(entry.path).name, "n": entry.part.n, "total": entry.part.total,
             "line": entry.part.line, "line_end": entry.part.line_end}
 

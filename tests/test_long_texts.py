@@ -1,7 +1,9 @@
 """Texts too long for one document, read as parts (text_parts.py, long_texts.py), on synthetic data only."""
 
+import dataclasses
 import datetime
 import json
+import os
 import re
 
 import pytest
@@ -360,9 +362,198 @@ def test_a_files_parts_are_looked_through_and_allowed_together(home, monkeypatch
     page = c.get(url).text
     assert list(marks(page)) == [f"mark-{ids[3]}"] and "question 34" in page
     r = c.post(url, data=marks(page) | {"choice": "send"}, headers=POST)
-    assert r.headers["location"] == "/setup/run/extract?msg=sending_send#authors"
+    assert r.headers["location"] == "/setup/run/extract?msg=sending_send&parts=1&left=0#authors"
     assert "You have answered for every part" in c.get(url).text
     assert home.run(*ids).staged == 4 and len(home.fake.calls) == 4
+
+
+def test_the_answer_says_how_many_parts_it_was_for_and_how_many_are_left(home, monkeypatch):
+    monkeypatch.setattr(long_texts, "SHOWN_TOGETHER", 3)
+    save(home, chat(35))
+    ids = [e.doc_id for e in parts(home)]
+    sending.set_authors(home.root, dict.fromkeys(ids, "ai"))
+    c = home.client()
+    url = f"/setup/run/extract/check/{ids[0]}/all"
+
+    def answer(url, choice):
+        page = c.get(url).text
+        shown = marks(page) or {"mark": re.search(r'name="mark" value="(\w+)"', page).group(1)}
+        return c.get(c.post(url, data=shown | {"choice": choice}, headers=POST).headers["location"]).text
+
+    page = answer(url, "send")
+    assert "Saved for 3 part(s) of that text. They are sent as you saw them, at the next extract. 1 part(s) are still to look at." in page
+    assert "That file is sent" not in page
+    page = answer(url[:-4], "send")  # one part on its own page, allowed already
+    assert "Saved for 1 part(s) of that text. It is sent as you saw it, at the next extract. 1 part(s) are still to look at." in page
+    page = answer(url, "leave")
+    assert "Saved for 1 part(s) of that text. It is left out, and nothing reads it. No part of it is left to look at." in page
+    assert "What to do" not in page  # back on the Extract page
+    assert c.get("/setup/run/extract?msg=sending_send&parts=x&left=<b>").status_code == 200
+
+
+def test_the_parts_page_is_about_the_text_that_was_opened(home):
+    save(home, chat(36)[:355])
+    old = [e.doc_id for e in parts(home)]
+    sending.set_authors(home.root, dict.fromkeys(old, "ai"))
+    home.allow(old[0], "ai")
+    assert home.run(old[0]).staged == 1
+    (home.root / "staging" / "pa" / f"{old[0]}.json").rename(home.root / "verified" / "pa" / f"{old[0]}.json")
+    for d in old[1:3]:
+        home.allow(d, "ai")
+    save(home, ["Exported by a made-up app", "", *chat(60)], name="later.md")
+    inv = inventory.Inventory.load(home.root / "private" / "inventory.json")
+    fresh = [e for e in parts(home, "later.md") if e.doc_id not in old]
+    whole = inv.whole_of(fresh[0].doc_id)
+    total, listed = len(whole.parts), len(whole.parts) - 1
+    c = home.client()
+    page = c.get(f"/setup/run/extract/check/{fresh[0].doc_id}/all").text
+    assert '<span class="path">later.md</span>' in page and "chat.md" not in page
+    assert f"It has {total} part(s): 1 you have checked on Review, and {listed} listed here." in re.sub(r"\s+", " ", page)
+    assert "2 of those listed are also in another copy of this text" in page
+    assert f"<strong>{listed - 2}</strong> of the {listed} part(s) listed here wait for you" in page
+    numbers = [(int(n), int(a.replace(",", ""))) for n, a in re.findall(r">Part (\d+)</a>, lines ([\d,]+) to", page)]
+    assert numbers == [(n, a) for n, (d, a, _) in enumerate(whole.parts, 1) if d != old[0]]
+    assert set(re.findall(r"Part \d+ of (\d+)", page)) == {str(total)}
+
+
+def test_the_scan_says_that_a_long_text_was_split(home):
+    state = type("S", (), {"ctx": home.fx.ctx})()
+    files = lambda text: int(re.match(r"Scanned (\d+) file", text).group(1))
+    before = setup_page.run_inventory_action(state, home.fx.cfg)
+    assert "split" not in before
+    save(home, chat(35), scan=False)
+    text = setup_page.run_inventory_action(state, home.fx.cfg)
+    assert files(text) == files(before) + 1 and "(1 new, 0 missing)" in text
+    assert "1 text(s) too long to read in one go were split into 4 part(s): 4 new." in text
+    save(home, chat(60), scan=False)
+    text = setup_page.run_inventory_action(state, home.fx.cfg)
+    split_into, new, kept = map(int, re.search(r"split into (\d+) part\(s\): (\d+) new and (\d+) already known", text).groups())
+    assert split_into == new + kept and new and kept >= 3 and files(text) == files(before) + 1
+    assert re.search(rf"(Scanned|Found) {files(text)} file\(s\)(?! \()", home.client().get("/setup").text)
+
+
+# ---- masking each part again on every page ------------------------------------------------
+
+
+@pytest.fixture
+def masked(monkeypatch):
+    """How many texts were masked."""
+    calls, real = [], textdoc.masked_entry
+    monkeypatch.setattr(textdoc, "masked_entry", lambda path, entry, masker: calls.append(entry.doc_id) or real(path, entry, masker))
+    monkeypatch.setattr(sending, "_marks", {})
+    return calls
+
+
+def allowed(home, n=35):
+    save(home, ["Zanthorpe asked:", *chat(n)[1:]])
+    ids = [e.doc_id for e in parts(home)]
+    sending.set_authors(home.root, dict.fromkeys(ids, "ai"))
+    for d in ids:
+        home.allow(d, "ai")
+    return ids
+
+
+def states(home):
+    return {r["doc_id"]: r["state"] for r in setup_page.authors_model(home.fx.cfg)["personal"]}
+
+
+def test_the_extract_page_masks_each_part_once(home, masked):
+    ids = allowed(home)
+    sending._marks.clear()
+    masked.clear()
+    c = home.client()
+    assert "Sent at the next extract" in c.get("/setup/run/extract").text and sorted(masked) == sorted(ids)
+    masked.clear()
+    c.get("/setup/run/extract")
+    c.get(f"/setup/run/extract/check/{ids[0]}")
+    assert masked == ids[:1]  # the page that shows a part masks it then
+
+
+def test_a_changed_list_file_part_or_author_is_noticed_at_once(home, masked):
+    ids = allowed(home)
+    assert set(states(home).values()) == {"send"}
+    home.hide("Zanthorpe")
+    assert [states(home)[d] for d in ids] == ["changed", "send", "send", "send"]
+    path = home.root / "private" / "identities.json"
+    path.write_text(path.read_text(encoding="utf-8").replace("Zanthorpe", "Zanthorpia"), encoding="utf-8")
+    assert set(states(home).values()) == {"send"}
+
+    entry, file, masker = home.entry(ids[1]), home.file(ids[1]), setup_page.personal_masker(home.root)
+    blocked = lambda e: sending.blocked(e, file, masker)
+    assert blocked(entry) is None
+    masked.clear()
+    assert blocked(dataclasses.replace(entry, author="self")) == sending.CHANGED
+    assert blocked(dataclasses.replace(entry, part=dataclasses.replace(entry.part, line=entry.part.line + 1))) == textdoc.FILE_CHANGED
+    assert blocked(dataclasses.replace(entry, sha256="0" * 64)) == textdoc.FILE_CHANGED
+    assert blocked(dataclasses.replace(entry, approved=None)) == sending.NOT_APPROVED
+    assert blocked(dataclasses.replace(entry, approved="0" * 64)) == sending.CHANGED
+    assert len(masked) == 3
+    was, times = file.read_bytes(), file.stat()
+    file.write_bytes(was.replace(b"question 34", b"question 43"))  # another part's line, the same size and time
+    os.utime(file, ns=(times.st_atime_ns, times.st_mtime_ns))
+    assert blocked(entry) == textdoc.FILE_CHANGED
+    file.unlink()
+    assert blocked(entry) is not None
+
+
+def test_a_file_saved_while_it_is_masked_leaves_no_mark(home, masked, monkeypatch):
+    ids = allowed(home)
+    entry, file, masker = home.entry(ids[0]), home.file(ids[0]), setup_page.personal_masker(home.root)
+    sending._marks.clear()
+    real = textdoc.masked_entry
+
+    def slow(*args):
+        out = real(*args)
+        file.write_bytes(file.read_bytes() + b"more\n")
+        return out
+
+    monkeypatch.setattr(textdoc, "masked_entry", slow)
+    sending.outgoing(file, entry, masker)
+    assert not sending._marks
+
+
+def test_a_file_saved_while_it_is_read_is_refused_and_its_lines_arent_kept(home, monkeypatch):
+    ids = allowed(home)
+    entry, file, masker = home.entry(ids[0]), home.file(ids[0]), setup_page.personal_masker(home.root)
+    real = textdoc.read_document
+
+    def slow(path, *args, **kw):
+        path.write_bytes(path.read_bytes().replace(b"question 34", b"question 43"))  # not a line of this part
+        return real(path, *args, **kw)
+
+    monkeypatch.setattr(textdoc, "_last_whole", None)
+    monkeypatch.setattr(textdoc, "read_document", slow)
+    with pytest.raises(sending.UserError, match="file changed"):
+        sending.require(entry, file, masker)
+    assert textdoc._last_whole is None
+
+
+def test_what_is_sent_never_goes_by_a_kept_mark(home, masked):
+    ids = allowed(home)
+    entry, file, masker = home.entry(ids[0]), home.file(ids[0]), setup_page.personal_masker(home.root)
+    for key in list(sending._marks):
+        sending._marks[key] = entry.approved = "f" * 64  # a kept mark that says yes to anything
+    assert sending.blocked(entry, file, masker) is None
+    masked.clear()
+    with pytest.raises(sending.UserError, match="changed since you approved it"):
+        sending.require(entry, file, masker)
+    assert masked == ids[:1]
+    stored = home.root / "private" / "inventory.json"
+    data = json.loads(stored.read_text(encoding="utf-8"))
+    data["documents"][ids[0]]["approved"] = "f" * 64
+    stored.write_text(json.dumps(data), encoding="utf-8")
+    with pytest.raises(sending.UserError, match="changed since you approved it"):
+        sending.recheck(home.root, entry, file)
+    assert home.run(ids[0]).staged == 0 and home.fake.calls == []
+
+
+def test_only_hashes_are_kept_of_what_was_masked(home, masked):
+    home.hide("Quillonette Testperson")
+    ids = allowed(home)
+    assert len(sending._marks) == len(ids)
+    kept = repr(sending._marks)
+    assert not any(t in kept for t in ("question", "answer", "Quillonette", "chat.md", str(home.root)))
+    assert all(re.fullmatch(r"[0-9a-f]{64}", m) for m in sending._marks.values())
 
 
 def test_nothing_is_allowed_when_one_part_isnt_what_was_shown(home):

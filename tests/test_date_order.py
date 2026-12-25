@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import html
+import re
 import json
 import time
 from datetime import date
@@ -571,6 +572,8 @@ def test_the_review_page_switches_the_order_in_one_press(reports):
     assert "So 05/03/2025 is 2025-05-03; day first it would be 2025-03-05." in page
     body = page[page.index(f'action="/review/pa/{doc}"'):]
     assert body.index('value="draft"') < body.index('value="read_day_first"')  # Enter in a box saves a draft
+    row = re.search(r'<div class="setup-btn-row">(.*?)</div>', body[body.index('id="date-order"'):], re.DOTALL).group(1)
+    assert row.count('name="action" value="read_') == 2  # spaced like every other row of buttons
     got = client.post(f"/review/pa/{doc}", data=reports.form(doc) | {"action": "read_day_first"}, headers={"origin": ORIGIN})
     assert got.status_code == 303 and got.headers["location"].endswith("msg=order_applied")
     page = html.unescape(client.get(f"/review/pa/{doc}").text)
