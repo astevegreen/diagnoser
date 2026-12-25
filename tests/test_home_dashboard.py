@@ -8,8 +8,10 @@ from datetime import date, datetime, timedelta, timezone
 
 import pytest
 from fastapi.testclient import TestClient
+from markupsafe import escape
 
-from diagnoser import backup, events, inventory, issues, medications, rebuild, regimen
+from diagnoser import backup, events, inventory, issues, medications, rebuild, regimen, safety_rules
+from diagnoser.errors import UserError
 from diagnoser.fixtures import demo_fixtures, stage_review_demo, write_demo_history
 from diagnoser.fixtures_tracking import ISSUE as DEMO_ISSUE, write_demo_tracking
 from diagnoser.layout import check_layout
@@ -117,8 +119,10 @@ def test_dashboard_cards_and_anchors(fx):
     r_med = c.get("/medications?profile=pa")
     assert r_med.status_code == 200 and 'id="confirm"' in r_med.text
 
-    # Confirm medications now -> dashboard switches to Confirmed / fresh
-    assert c.post("/medications/pa", data={"action": "confirm", "items": []}, headers=POST).status_code == 303
+    # Confirm medications now, with everything the page shows unticked -> dashboard switches to Confirmed / fresh
+    shown = re.findall(r'name="shown" value="([^"]+)"', r_med.text)
+    assert shown
+    assert c.post("/medications/pa", data={"action": "confirm", "shown": shown}, headers=POST).status_code == 303
     r_fresh = c.get("/")
     assert "Confirmed" in r_fresh.text and "0 days ago" in r_fresh.text
     assert "Due for monthly confirmation" not in r_fresh.text
@@ -525,6 +529,9 @@ def test_home_quick_note_draft_and_confirm(fx):
     )
     assert r_draft.status_code == 200
     assert 'id="home-quick-note-confirm"' in r_draft.text
+    # Both forms come back at the card, not at the top of the page a screen above it
+    assert r_draft.text.count('action="/home/quick-note/pa#home-quick-note"') == 2
+    assert 'action="/home/quick-note/pa"' not in r_draft.text
     assert f'value="{issue_id}" selected' in r_draft.text
     assert 'name="severity" min="0" max="10" step="1" value="6"' in r_draft.text
     assert 'name="treatment" size="24" value="ibuprofen"' in r_draft.text
@@ -574,12 +581,111 @@ def test_home_quick_note_draft_and_confirm(fx):
         headers=POST,
     )
     assert r_ok.status_code == 303
-    assert r_ok.headers["location"] == "/?profile=pa&msg=checkin_logged#home-quick-note"
     checkins = issues.load(root, "pa").ordered_checkins()
     assert len(checkins) == 1
+    assert r_ok.headers["location"] == f"/?profile=pa&msg=checkin_logged&undo={checkins[0]['event_id']}#home-quick-note"
     assert checkins[0]["severity_0_10"] == 6
     assert checkins[0]["treatment"] == "ibuprofen"
     assert len(medications.load(root, "pa").items) == 0
+
+
+def _quick_note_setup(fx):
+    root = fx.data_root
+    issues.act(root, "pa", {"action": "create", "title": "Left knee pain", "body_site": "left knee"}, "desktop")
+    _, c = _client(fx)
+    note = "left knee 6/10 after stairs, took ibuprofen"
+    drafted = c.post("/home/quick-note/pa", data={"action": "draft", "note": note}, headers=POST)
+    form_id = re.search(r'name="form_id" value="([0-9a-f]{16})"', drafted.text).group(1)
+    sent = {"action": "confirm", "issue_id": next(iter(issues.load(root, "pa").issues.values()))["issue_id"], "severity": "6",
+            "triggers": "stairs", "treatment": "ibuprofen", "notes": note, "checkin_date": date.today().isoformat(), "form_id": form_id}
+    return root, c, sent
+
+
+def _cant_read(*args, **kwargs):
+    raise PermissionError(13, "Access is denied")
+
+
+def test_a_quick_note_sent_twice_logs_once_and_offers_undo(fx):
+    root, c, sent = _quick_note_setup(fx)
+    first = c.post("/home/quick-note/pa", data=sent, headers=POST)
+    again = c.post("/home/quick-note/pa", data=sent, headers=POST)
+    assert first.status_code == again.status_code == 303 and again.headers["location"] == first.headers["location"]
+    checkins = issues.load(root, "pa").ordered_checkins()
+    assert len(checkins) == 1
+
+    home = c.get(first.headers["location"]).text
+    assert 'action="/issues/pa"' in home and f'name="checkin_id" value="{checkins[0]["event_id"]}"' in home and "Undo this check-in" in home
+    assert "Undo this check-in" not in c.get("/?profile=pa").text
+    assert c.post("/issues/pa", data={"action": "remove_checkin", "checkin_id": checkins[0]["event_id"]}, headers=POST).status_code == 303
+    assert issues.load(root, "pa").ordered_checkins() == []
+    # Sent again after the Undo, it is logged: the person is asking for it back.
+    c.post("/home/quick-note/pa", data=sent, headers=POST)
+    assert len(issues.load(root, "pa").ordered_checkins()) == 1
+
+
+def test_a_quick_note_changed_and_sent_again_is_a_new_check_in(fx):
+    root, c, sent = _quick_note_setup(fx)
+    c.post("/home/quick-note/pa", data=sent, headers=POST)
+    c.post("/home/quick-note/pa", data=sent | {"severity": "7"}, headers=POST)
+    assert sorted(x["severity_0_10"] for x in issues.load(root, "pa").ordered_checkins()) == [6, 7]
+
+
+def test_a_quick_note_keeps_the_words_when_the_issues_cant_be_read(fx, monkeypatch):
+    root, c, sent = _quick_note_setup(fx)
+    ticked = list(safety_rules.SIGNS.items())[:2]
+    monkeypatch.setattr(issues, "load", _cant_read)
+    r = c.post("/home/quick-note/pa", data=sent | {safety_rules.SIGN_FIELD + key: "1" for key, _ in ticked}, headers=POST)
+    assert r.status_code == 422 and "a file couldn&#39;t be read or written; try again" in r.text
+    assert "left knee 6/10 after stairs, took ibuprofen</textarea>" in r.text
+    assert "You also typed: How bad: 6; Triggers: stairs; Treatment: ibuprofen;" in r.text
+    assert "You had picked an issue. Pick it again before you log this." in r.text
+    said = "You had ticked: " + "; ".join(str(escape(label)) for _, label in ticked) + ". Tick them again before you log this."
+    assert said in r.text
+    assert "Access is denied" not in r.text
+
+    drafted = c.post("/home/quick-note/pa", data={"action": "draft", "note": "left knee worse"}, headers=POST)
+    assert drafted.status_code == 422 and "left knee worse</textarea>" in drafted.text
+    assert 'id="home-quick-note-confirm"' not in drafted.text
+
+
+def test_home_says_the_medication_list_couldnt_be_read(fx, monkeypatch):
+    root = fx.data_root
+    medications.act(root, "pa", {"action": "add", "name": "SynthVitamin", "item_kind": "vitamin", "date": "2026-01-10"}, "desktop")
+    item_id = next(iter(medications.load(root, "pa").items))
+    _, c = _client(fx)
+    listed = c.get("/?profile=pa").text
+    assert "since 2026-01-10" in listed
+    assert "Unticking alone doesn't stop an item." in listed and 'href="/medications?profile=pa#confirm"' in listed
+    assert f'name="shown" value="{item_id}"' in listed
+
+    def refused(*args, **kwargs):
+        raise UserError("the medication log can't be read")
+
+    for failure in (_cant_read, refused):
+        monkeypatch.setattr(medications, "page_model", failure)
+        home = c.get("/?profile=pa")
+        assert home.status_code == 200 and "The medication list couldn't be read" in home.text.replace("&#39;", "'")
+        assert 'id="home-med-confirm"' not in home.text and "Nothing is being taken" not in home.text
+        assert "nothing is being taken" not in home.text
+
+        # A page opened before the fault can't save "nothing is being taken" either.
+        r = c.post("/medications/pa", data={"action": "confirm", "return_to": "home"}, headers=POST)
+        assert (r.status_code, r.headers["location"]) == (303, "/?profile=pa#dash-medications")
+        assert "Not saved:" in c.get("/?profile=pa").text
+        assert medications.load(root, "pa").confirmed.get("pa") is None
+
+
+def test_an_empty_confirmation_is_refused_when_the_page_didnt_show_a_current_item(fx):
+    root = fx.data_root
+    _, c = _client(fx)
+    medications.act(root, "pa", {"action": "add", "name": "SynthVitamin", "item_kind": "vitamin", "date": "2026-01-10"}, "desktop")
+    item_id = next(iter(medications.load(root, "pa").items))
+    r = c.post("/medications/pa", data={"action": "confirm", "return_to": "home"}, headers=POST)
+    assert r.status_code == 422 and "didn&#39;t show" in r.text
+    assert medications.load(root, "pa").confirmed.get("pa") is None
+    # Unticked on a page that showed it, the confirmation is the person's own words and is saved.
+    r = c.post("/medications/pa", data={"action": "confirm", "return_to": "home", "shown": [item_id]}, headers=POST)
+    assert r.status_code == 303 and medications.load(root, "pa").confirmed.get("pa") is not None
 
 
 def test_zero_profile_home_shows_calm_welcome_card(fx):
@@ -688,4 +794,17 @@ def test_home_scan_papers_redirects_and_preserves_setup_notice(fx, bitlocker):
     assert r_bl.status_code == 303
     assert r_bl.headers["location"] == "/#dash-records"
     assert "BitLocker" in c.get("/").text
+
+
+@pytest.mark.parametrize("after_the_scan", ["preview_extract", "waiting_for_owner"])
+def test_a_fault_after_the_scan_is_a_notice_on_home_not_a_500(fx, monkeypatch, after_the_scan):
+    from diagnoser import setup_page
+
+    state, c = _client(fx)
+    monkeypatch.setattr(setup_page, "run_inventory_action", lambda state, cfg: "counted")
+    monkeypatch.setattr(setup_page, after_the_scan, _cant_read)
+    r = c.post("/home/scan-papers", headers=POST)
+    assert (r.status_code, r.headers["location"]) == (303, "/#dash-records")
+    assert "Couldn&#39;t check your folders for new papers" in c.get("/").text
+    assert state.run_lock.acquire(blocking=False)
 

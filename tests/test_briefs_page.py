@@ -27,7 +27,7 @@ def test_the_list_holds_the_profiles_rendered_briefs_newest_first(page):
     write_demo_brief(fx, "pb", "2026-10-10")
     base = fx.data_root / "exports" / "pa"
     (base / "2026-12-02-brief").mkdir()  # drafted questions only
-    (base / "2026-12-02-brief" / "questions.json").write_text("{}", encoding="utf-8")
+    (base / "2026-12-02-brief" / "draft-questions.json").write_text("{}", encoding="utf-8")
     (base / "notes").mkdir()
     html = client.get("/briefs", params={"profile": "pa"}).text
     assert html.index("/briefs/pa/2026-12-01") < html.index(f"/briefs/pa/{DAY}")

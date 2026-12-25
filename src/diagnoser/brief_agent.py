@@ -12,16 +12,31 @@ name in neither file (a relative, a clinician) that the owner typed into an
 issue or a medication does print: no list knows it.
 
 **`questions <profile> --question "..." ...`** saves 3 to 5 questions, in
-priority order, as `exports/<profile>/<yyyy-mm-dd>-brief/questions.json`. They
-are drafts: the next `render` prints the newest ones, with the day they were
-drafted, and the owner reads the brief before anyone else does. A second draft
-on one day replaces the first. The check (`check`) is the schema: a short list
-of one-line questions, each ending in a question mark, with nothing in them
-the scrubber would replace. Its errors never quote a question.
+priority order, as `exports/<profile>/<yyyy-mm-dd>-brief/draft-questions.json`.
+They are drafts: the next `render` prints the newest ones, with the day they
+were drafted, and the owner reads the brief before anyone else does. A second
+draft on one day replaces the first. The check (`check`) is the schema: a short
+list of one-line questions, each ending in a question mark, with nothing in
+them the scrubber would replace. Its errors never quote a question.
+
+**The owner's own questions** (typed on the Briefs page) are kept apart, in
+`owner-questions.json` in such a folder, so a draft never replaces them. The
+brief holds `MAX_QUESTIONS`: the owner's newest list first, then the newest
+draft while there is room. The page lists the draft and can set it aside (kept
+in the owner's file; a different draft prints again). When the owner's list
+can't be read, nothing is saved over it, the page says so, and the brief says
+its questions are missing.
+
+**`questions.json`** is what both were saved as before: a draft, or the owner's
+list (`"by": "owner"`). It is read and never written, so nothing in it can be
+lost. Another computer still on that version may write one on a day that
+already has a newer file, so each newer file notes which `questions.json` was
+there when it was saved; a different one counts as newer.
 """
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 import unicodedata
@@ -35,9 +50,16 @@ from diagnoser.layout import DATE
 from diagnoser.paths import atomic_write_text
 from diagnoser.scrub import MASK, Scrubber
 
-DRAFT = "questions.json"
+DRAFT = "draft-questions.json"
+OWNER = "owner-questions.json"
+OLD = "questions.json"  # read, never written
 MIN_QUESTIONS, MAX_QUESTIONS = 3, 5
 MAX_LENGTH = 200  # characters in one question
+NOT_READ = "The saved questions couldn't be read when this brief was made, so none are listed here."
+
+
+class Unreadable(UserError):
+    """A file that holds, or may hold, the owner's questions can't be read."""
 
 
 def _clean(value, scrub: Scrubber):
@@ -139,10 +161,16 @@ def draft(root: Path, cache_db: Path, profile: str, questions: list[str], today:
     finally:
         conn.close()
     day = today or date.today().isoformat()
-    folder = brief.export_dir(root, profile, day)
-    data = {"kind": "brief_questions", "profile": profile, "drafted": day, "by": "agent", "questions": texts}
-    atomic_write_text(folder / DRAFT, json.dumps(data, indent=2, sort_keys=True, ensure_ascii=False) + "\n")
+    _save(root, profile, day, DRAFT, {"kind": "brief_questions", "profile": profile, "drafted": day, "by": "agent", "questions": texts})
     return len(texts)
+
+
+def not_printed(root: Path, profile: str, questions: list[str], today: str | None = None) -> int:
+    """How many of the questions just drafted the brief won't print: the owner's come first, or set the draft aside."""
+    printed = latest(root, profile, today or date.today().isoformat())
+    # a printed draft question may carry its day after it (`latest`)
+    shown = [q.casefold() for q in printed["questions"]] if printed else []
+    return sum(1 for q in check(questions) if not any(s == q.casefold() or s.startswith(q.casefold() + " (") for s in shown))
 
 
 def check_owner_questions(questions) -> list[str]:
@@ -165,31 +193,177 @@ def check_owner_questions(questions) -> list[str]:
 
 
 def save_owner_questions(root: Path, profile: str, lines: list[str], today: str | None = None) -> list[str]:
-    """Check and save the owner's own questions for the doctor (empty list hides older drafts)."""
+    """Check and save the owner's own questions for the doctor (an empty list takes them out; a draft stays)."""
     brief.check_profile(profile)
     cleaned = [line for raw in lines if (line := " ".join(unicodedata.normalize("NFC", str(raw)).split()))]
     texts = check_owner_questions(cleaned)
     day = today or date.today().isoformat()
-    folder = brief.export_dir(root, profile, day)
-    data = {"kind": "brief_questions", "profile": profile, "drafted": day, "by": "owner", "questions": texts}
-    atomic_write_text(folder / DRAFT, json.dumps(data, indent=2, sort_keys=True, ensure_ascii=False) + "\n")
+    _save_owner(root, profile, day, texts, _owner(root, profile, day).get("set_aside"))
     return texts
 
 
-def latest(root: Path, profile: str, today: str) -> dict | None:
-    """The newest draft up to `today`, as {"drafted", "questions"}; None when there is none, cleared by owner, or invalid."""
+def set_draft_aside(root: Path, profile: str, draft_id: str, today: str | None = None) -> None:
+    """Keep the draft the page showed (`draft_id`) off the brief; the owner's own questions stay as they are."""
+    brief.check_profile(profile)
+    day = today or date.today().isoformat()
+    shown = _draft(root, profile, day)
+    if shown is None or shown["id"] != draft_id:
+        raise UserError("a newer draft has arrived; read it below, then set it aside if you want to")
+    own = _owner(root, profile, day)
+    path = brief.export_dir(root, profile, day) / OWNER
+    saved = _parse(_bytes(root, path), profile)
+    if saved is None:
+        _save_owner(root, profile, day, own["questions"], draft_id)
+    else:  # the rest of the file stays as it is: a list saved later in `questions.json` still counts, beside this one
+        _write(path, saved | {"set_aside": draft_id})
+
+
+def _save_owner(root: Path, profile: str, day: str, texts: list[str], set_aside: str | None) -> None:
+    data = {"kind": "brief_questions", "profile": profile, "drafted": day, "by": "owner", "questions": texts}
+    if set_aside:
+        data["set_aside"] = set_aside
+    _save(root, profile, day, OWNER, data)
+
+
+def _save(root: Path, profile: str, day: str, name: str, data: dict) -> None:
+    """Write a questions file, noting which `questions.json` was there: a different one later is newer."""
+    folder = brief.export_dir(root, profile, day)
+    there = _bytes(root, folder / OLD)
+    if there is not None:
+        data = data | {"old": _mark(there)}
+    _write(folder / name, data)
+
+
+def _write(path: Path, data: dict) -> None:
+    atomic_write_text(path, json.dumps(data, indent=2, sort_keys=True, ensure_ascii=False) + "\n")
+
+
+def _unreadable(root: Path, path: Path) -> Unreadable:
+    return Unreadable(f"the file {path.relative_to(root).as_posix()} can't be read")
+
+
+def _bytes(root: Path, path: Path) -> bytes | None:
+    """The file's content; None when there is no such file; Unreadable when it is there and can't be read."""
+    try:
+        return path.read_bytes()
+    except FileNotFoundError:
+        return None
+    except OSError:
+        raise _unreadable(root, path) from None
+
+
+def _parse(raw: bytes | None, profile: str) -> dict | None:
+    """A questions file of this profile; None when there is none, or it is broken or another's."""
+    try:
+        data = json.loads((raw or b"").decode("utf-8"))
+    except ValueError:
+        return None
+    return data if isinstance(data, dict) and data.get("profile") == profile else None
+
+
+def _mark(raw: bytes) -> str:
+    return hashlib.sha256(raw).hexdigest()[:16]
+
+
+def _newer(old_day: str, raw: bytes, day: str | None, saved: dict | None) -> bool:
+    """Whether the `questions.json` of `old_day` came after the newer file of `day`, whose content is `saved`."""
+    return day is None or old_day > day or (old_day == day and saved is not None and saved.get("old") != _mark(raw))
+
+
+def _days(root: Path, profile: str, name: str, today: str) -> list[str]:
+    """The days up to `today` with a file of this name, newest first."""
     base = root / "exports" / brief.check_profile(profile)
-    days = sorted((d.name[:10] for d in base.glob(f"*-{brief.KIND}") if re.fullmatch(rf"{DATE}-{brief.KIND}", d.name)
-                   and d.name[:10] <= today and (d / DRAFT).is_file()), reverse=True) if base.is_dir() else []
-    if not days:
+    return sorted((d.name[:10] for d in base.glob(f"*-{brief.KIND}") if re.fullmatch(rf"{DATE}-{brief.KIND}", d.name)
+                   and d.name[:10] <= today and (d / name).is_file()), reverse=True) if base.is_dir() else []
+
+
+def _list(root: Path, path: Path, data: dict | None) -> dict:
+    try:
+        return {"questions": check_owner_questions((data or {}).get("questions")), "set_aside": (data or {}).get("set_aside")}
+    except UserError:
+        raise _unreadable(root, path) from None
+
+
+def _owner(root: Path, profile: str, today: str) -> dict:
+    """The owner's newest list, as {"questions", "set_aside"}, empty when they have saved none. Unreadable when the
+    newest one, or a file that may be a newer one, can't be read."""
+    day = next(iter(_days(root, profile, OWNER, today)), None)
+    mine = brief.export_dir(root, profile, day) / OWNER if day else None
+    saved = _parse(_bytes(root, mine), profile) if mine else None
+    for old_day in _days(root, profile, OLD, today):
+        if day and old_day < day:
+            break
+        path = brief.export_dir(root, profile, old_day) / OLD
+        raw = _bytes(root, path)
+        if raw is None:
+            continue
+        old = _parse(raw, profile)
+        if old is None or old.get("by") == "owner":  # a broken one may be the owner's
+            if not _newer(old_day, raw, day, saved):
+                break
+            return _list(root, path, old) | {"set_aside": (saved or {}).get("set_aside")}
+    return _list(root, mine, saved) if mine else {"questions": [], "set_aside": None}
+
+
+def _draft(root: Path, profile: str, today: str) -> dict | None:
+    """The newest draft, as {"drafted", "questions", "id"}; None without one, or when it is broken. An owner's list in
+    `questions.json` hides the older drafts in that name, as it did then; it hides none of the newer files."""
+
+    def content(day: str, name: str) -> bytes | None:
+        try:
+            return (brief.export_dir(root, profile, day) / name).read_bytes()
+        except OSError:
+            return None
+
+    day = next(iter(_days(root, profile, DRAFT, today)), None)
+    data = _parse(content(day, DRAFT), profile) if day else None
+    old_day = next(iter(_days(root, profile, OLD, today)), None)
+    if old_day:
+        raw = content(old_day, OLD)
+        old = _parse(raw, profile)
+        theirs = bool(old) and old.get("by") == "owner"
+        if not theirs and (day is None or old_day > day or (raw is not None and _newer(old_day, raw, day, data))):
+            day, data = old_day, old
+    if data is None:
         return None
     try:
-        data = json.loads((brief.export_dir(root, profile, days[0]) / DRAFT).read_text(encoding="utf-8"))
-        if not isinstance(data, dict) or data.get("profile") != profile:
-            return None
-        if data.get("by") == "owner":
-            qs = check_owner_questions(data.get("questions"))
-            return {"drafted": days[0], "questions": qs} if qs else None
-        return {"drafted": days[0], "questions": check(data.get("questions"))}
-    except (OSError, ValueError, UserError):
+        texts = check(data.get("questions"))
+    except UserError:
         return None
+    ident = hashlib.sha256(json.dumps([day, texts]).encode("utf-8")).hexdigest()[:16]
+    return {"drafted": day, "questions": texts, "id": ident}
+
+
+def for_page(root: Path, profile: str, today: str) -> dict:
+    """What the Briefs page shows: the owner's list (`own`), and the draft unless set aside (`draft`, or None): its
+    day, its id, and each question the owner doesn't already have, with whether there is room to print it. `unread`
+    says why when the owner's list can't be read; nothing is then listed, as neither their room nor what they set aside
+    is known."""
+    try:
+        own = _owner(root, profile, today)
+    except Unreadable as exc:
+        return {"own": [], "draft": None, "unread": str(exc)}
+    out = {"own": own["questions"], "draft": None, "unread": None}
+    made = _draft(root, profile, today)
+    if made is None or made["id"] == own["set_aside"]:
+        return out
+    mine = {q.casefold() for q in own["questions"]}
+    room = MAX_QUESTIONS - len(own["questions"])
+    rows = [{"text": q, "prints": n < room} for n, q in enumerate(q for q in made["questions"] if q.casefold() not in mine)]
+    return out | {"draft": {"drafted": made["drafted"], "id": made["id"], "rows": rows} if rows else None}
+
+
+def latest(root: Path, profile: str, today: str) -> dict | None:
+    """What the brief prints up to `today`, as {"drafted", "questions"}: the owner's list, then the draft's while there
+    is room; None when there is neither. `drafted`, the day after the brief's heading, is the draft's when every question
+    is from it, None for the owner's alone, and None for a mix, where each drafted question carries its day."""
+    made = for_page(root, profile, today)
+    if made["unread"]:  # the brief says so, rather than printing fewer questions without a word
+        return {"drafted": None, "questions": [NOT_READ]}
+    own, draft_ = made["own"], made["draft"]
+    theirs = [r["text"] for r in draft_["rows"] if r["prints"]] if draft_ else []
+    if theirs and own:
+        theirs = [f"{q} (drafted {draft_['drafted']})" for q in theirs]
+    if not own and not theirs:
+        return None
+    return {"drafted": draft_["drafted"] if theirs and not own else None, "questions": own + theirs}

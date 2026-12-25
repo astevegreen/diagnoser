@@ -1,5 +1,6 @@
 """The brief previewed on the page, with sections left out, and saved as a PDF in one click (Phase 3)."""
 
+import re
 from datetime import date
 
 import pymupdf
@@ -239,14 +240,44 @@ def test_owner_questions_save_preview_clear_and_validate(page):
     assert "Type your own questions on the" not in preview_filled
     assert "Recheck thyroid panel" in brief.render_html(brief.current(fx.data_root, fx.ctx.cache_db, "pa", today))
 
-    # Clearing hides an older agent draft as well
-    brief_agent.draft(
-        fx.data_root,
-        fx.ctx.cache_db,
-        "pa",
-        ["First agent question?", "Second agent question?", "Third agent question?"],
-        today="2026-12-01",
-    )
+    # Clearing takes out the owner's own only; an AI draft is listed apart from the box and stays until set aside
+    asked = ["First agent question?", "Second agent question?", "Third agent question?"]
+    brief_agent.draft(fx.data_root, fx.ctx.cache_db, "pa", asked, today="2026-12-01")
     assert client.post("/briefs/pa/questions", data={"questions": "   \n  "}, headers=POST).status_code == 303
+    assert brief_agent.latest(fx.data_root, "pa", today) == {"drafted": "2026-12-01", "questions": asked}
+    page_html = client.get("/briefs?profile=pa").text
+    assert "AI tools you use can read these questions through <code>brief show</code>, with listed names masked." in page_html
+    assert "Drafted by an AI tool on 2026-12-01" in page_html and "<li>First agent question?</li>" in page_html
+    box = page_html.split('name="questions"', 1)[1].split("</textarea>", 1)[0]
+    assert "First agent question?" not in box
+
+    stale = client.post("/briefs/pa/questions", data={"action": "set_aside", "draft": "0" * 16}, headers=POST)
+    assert stale.status_code == 422 and "a newer draft has arrived" in stale.text
+    ident = re.search(r'name="draft" value="([0-9a-f]{16})"', page_html).group(1)
+    r = client.post("/briefs/pa/questions", data={"action": "set_aside", "draft": ident}, headers=POST)
+    assert r.headers["location"] == "/briefs?profile=pa&msg=brief_draft_set_aside#questions"
     assert brief_agent.latest(fx.data_root, "pa", today) is None
     assert "First agent question?" not in client.get("/briefs/pa/preview").text
+    assert "Drafted by an AI tool" not in client.get("/briefs?profile=pa").text
+
+
+def test_questions_that_cant_be_read_are_said_and_no_box_offers_to_save_over_them(page):
+    from diagnoser import brief_agent
+
+    fx, client = page
+    today = date.today().isoformat()
+    brief_agent.save_owner_questions(fx.data_root, "pa", ["Recheck thyroid panel"])
+    path = brief.export_dir(fx.data_root, "pa", today) / brief_agent.OWNER
+    path.write_text("half a file", encoding="utf-8")
+
+    shown = client.get("/briefs?profile=pa").text
+    assert "Your saved questions aren" in shown and f"exports/pa/{today}-brief/owner-questions.json" in shown
+    assert 'name="questions"' not in shown and "Save questions" not in shown
+    assert brief_agent.NOT_READ.replace("'", "&#39;") in client.get("/briefs/pa/preview").text
+
+    # A page opened before the fault: the typed words come back and the file is left alone.
+    r = client.post("/briefs/pa/questions", data={"questions": "Typed just now"}, headers=POST)
+    assert r.status_code == 422 and "Typed just now</textarea>" in r.text and "Questions couldn&#39;t be saved: the file" in r.text
+    r = client.post("/briefs/pa/questions", data={"action": "set_aside", "draft": "0" * 16}, headers=POST)
+    assert r.status_code == 422
+    assert path.read_text(encoding="utf-8") == "half a file"

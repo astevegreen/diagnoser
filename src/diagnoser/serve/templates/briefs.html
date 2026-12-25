@@ -82,7 +82,11 @@
 
 <section id="questions">
   <h2>Questions for the doctor</h2>
-  <p class="muted">Write up to 5 questions or short points to print in the brief's Questions box. Leave it blank and save to clear older drafted questions.</p>
+  <p class="muted">Write up to 5 questions or short points of your own to print in the brief's Questions box. They print first. AI tools you use can read these questions through <code>brief show</code>, with listed names masked.</p>
+  {% if questions_unread %}
+  <p class="banner warn" role="alert">Your saved questions aren't shown: {{ questions_unread }}. A brief made now says they are missing. Reload this page to try again. If this stays, restore that file from a backup, or move it out of its folder in the data folder and write your questions again.</p>
+  {% endif %}
+  {% if not questions_unread or questions_text %}
   <form method="post" action="/briefs/{{ profile }}/questions">
     <div class="form-group">
       <label for="brief-questions-input">Questions or points (one per line)</label>
@@ -90,6 +94,19 @@
     </div>
     <button type="submit" class="secondary">Save questions</button>
   </form>
+  {% endif %}
+  {% if ai_draft %}
+  <h3>Drafted by an AI tool on {{ ai_draft.drafted }}</h3>
+  <p class="muted">These print after yours while there is room for them (5 in all).</p>
+  <ul class="dash-list">
+    {% for q in ai_draft.rows %}<li>{{ q.text }}{% if not q.prints %} <span class="badge warn">not printed: no room</span>{% endif %}</li>{% endfor %}
+  </ul>
+  <form method="post" action="/briefs/{{ profile }}/questions">
+    <input type="hidden" name="action" value="set_aside">
+    <input type="hidden" name="draft" value="{{ ai_draft.id }}">
+    <button type="submit" class="secondary">Don't print these drafted questions</button>
+  </form>
+  {% endif %}
 </section>
 {% endif %}
 

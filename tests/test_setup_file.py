@@ -79,6 +79,22 @@ function Add-Icons { return 'none' }
 """
 
 
+def _stand_in_home(home):
+    """The variables that point Windows PowerShell at a made-up person's folder. It has its app-data folder: without
+    `AppData\\Local` PowerShell finds none and writes its cache, `Microsoft/`, into the folder the tests run in."""
+    (home / "AppData" / "Local").mkdir(parents=True, exist_ok=True)
+    return {"LOCALAPPDATA": str(home / "Local"), "USERPROFILE": str(home)}
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows PowerShell")
+def test_the_stand_in_person_has_an_app_data_folder_for_powershell(tmp_path):
+    home = tmp_path / "Zoë T"
+    proc = subprocess.run(["powershell.exe", "-NoProfile", "-Command",
+                           "[Environment]::GetFolderPath('LocalApplicationData').StartsWith($env:USERPROFILE)"],
+                          env=_env(**_stand_in_home(home)), cwd=tmp_path, capture_output=True, text=True, timeout=60)
+    assert proc.stdout.strip() == "True"
+
+
 @pytest.fixture
 def setup(tmp_path):
     if sys.platform != "win32":
@@ -93,7 +109,7 @@ def setup(tmp_path):
     script.write_bytes((head + STAND_INS + "$exit = 0" + tail).encode("utf-8-sig"))
 
     def run(fail=""):
-        env = _env(LOCALAPPDATA=str(home / "Local"), USERPROFILE=str(home), DIAGNOSER_SETUP_RECORDS=str(tmp_path), FAIL=fail)
+        env = _env(**_stand_in_home(home), DIAGNOSER_SETUP_RECORDS=str(tmp_path), FAIL=fail)
         return subprocess.run(["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-STA", "-File", str(script)],
                               env=env, capture_output=True, text=True, errors="replace", timeout=120)
 

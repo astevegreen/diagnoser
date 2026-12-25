@@ -27,8 +27,8 @@ Three steps, each its own function so tests can run them apart:
      evidence note (owner, 12 Dec 2026), so the brief carries citations, never the model's
      reasoning. The status is the one `rebuild` replayed from the owner's events (`differentials.Ledger`), so a
      ruling out or its withdrawal shows here once the cache has it, and `current` refuses a cache behind them;
-   - questions: the newest draft from `brief questions` (`brief_agent.py`), with
-     the day it was drafted; an empty placeholder without one;
+   - questions: the owner's own, then the newest draft from `brief questions`
+     while there is room (`brief_agent.latest`); an empty placeholder without any;
    - open loops: the open follow-ups, read from `follow_ups`, less those
      closed in the event files since the last rebuild. `render` takes them
      from M5's scanner, `followups.open_loops(conn, profile, today, closed)`,

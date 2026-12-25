@@ -150,10 +150,10 @@
   {% else %}
   <p class="dash-note warn">This list has never been confirmed. Confirm it below once it is right.</p>
   {% endif %}
-  {% if names_waiting %}<p class="dash-note">{{ names_waiting }} name{{ '' if names_waiting == 1 else 's' }} to look up for this profile. <a href="/setup#step-meds_issues">Look up medication names on Setup</a> (sends only the names to public reference services).</p>{% endif %}
+  {% if names_waiting %}<p class="dash-note">{{ names_waiting }} name{{ '' if names_waiting == 1 else 's' }} to look up for this profile. <a href="/setup#step-meds_issues">Look up medication names on Setup</a> (that looks up the names waiting for everyone here, and sends the names only, with no person named).</p>{% endif %}
   <form method="post" action="/medications/{{ profile }}/auto-lookup" id="med-auto-lookup" class="inline-setting">
     <label class="checkbox-row"><input type="checkbox" name="auto_lookup_names" value="on"{% if auto_lookup_med_names %} checked{% endif %}> Automatically look up new medication names in the background after saving</label>
-    <span class="muted hint">Off by default. When on, saving a new medication sends only its name to public reference services (RxNav, openFDA and NIH's DSLD) in the background.{% if mode == "fixtures" %} Demo mode never calls outside services.{% endif %}</span>
+    <span class="muted hint">Off by default. When on, saving a new medication looks up, in the background, the names still waiting for everyone here, not only the new one, up to a limit each time. Ingredient names go to RxNav and openFDA, those of vitamins and supplements to NIH's DSLD too, and drug names from genome reports to RxNav. No person is named.{% if mode == "fixtures" %} Demo mode never calls outside services.{% endif %}</span>
     <button type="submit" class="secondary">Save lookup setting</button>
   </form>
   {% for t in twins %}<p class="banner warn">One phone answer ({{ t.what }}) is logged for both {{ t.names | join(" and ") }}. Both entries are kept. If one is wrong, {{ t.how }} below; this note goes once you do.</p>{% endfor %}
@@ -163,7 +163,7 @@
     <input type="hidden" name="action" value="confirm">
     <ul class="med-list">
       {% for c in current %}
-      <li id="med-{{ c.item.item_id }}"><label><input type="checkbox" name="items" value="{{ c.item.item_id }}" checked> <strong>{{ c.item.name_entered }}</strong></label>
+      <li id="med-{{ c.item.item_id }}"><input type="hidden" name="shown" value="{{ c.item.item_id }}"><label><input type="checkbox" name="items" value="{{ c.item.item_id }}" checked> <strong>{{ c.item.name_entered }}</strong></label>
         <span class="muted">{{ kinds[c.item.kind] }}{% if c.item.form_route %}, {{ c.item.form_route }}{% endif %}</span>: <span class="tabular">{{ c.dose }}</span>, since {{ c.since }}{% if c.until %}, until {{ c.until }}{% endif %}
         {% if c.waits %}{{ waits_text(c.waits) }}{% endif %}
         {% if c.plan %}<br><span class="muted">Planned dates: {{ plan_text(c.plan) }}</span>{% endif %}</li>

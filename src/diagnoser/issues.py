@@ -1042,7 +1042,8 @@ def _checkin_day(form: dict, today: date | None = None) -> str:
 
 def checkin_event(root: Path, issue_id: str, form: dict, day: str | None = None, **extra) -> dict:
     """The `checkin_logged` event a check-in form makes, its text checked for identifiers. `day` is set by the caller when
-    it isn't the form's to say; `extra` goes on the event (a quick note's `via`, `response_id` and `resolves`)."""
+    it isn't the form's to say; `extra` goes on the event (a quick note's `via`, `response_id` and `resolves`, or a Home
+    quick note's `form_id`)."""
     fields = {k: _form_text(form, k, NOTE_MAX if k == "notes" else TEXT_MAX)
               for k in ("character", "triggers", "helped", "function_note", "treatment", "notes")}
     signs = safety_rules.form_signs(form)
@@ -1053,6 +1054,19 @@ def checkin_event(root: Path, issue_id: str, form: dict, day: str | None = None,
     _clean(root, fields)
     return events.new(CHECKIN, issue_id=issue_id, local_date=day or _checkin_day(form), severity=severity, stiffness=stiffness,
                       signs=signs or None, **fields, **extra)
+
+
+def already_logged(root: Path, profile: str, book: Book, checkin: dict) -> str | None:
+    """The id of the check-in this same form already made (a second press of its button), still on the log; None
+    otherwise. A form sent again with something changed, or after an Undo, is a new check-in."""
+    if not checkin.get("form_id"):
+        return None
+
+    def said(ev: dict) -> dict:
+        return {k: v for k, v in ev.items() if k not in ("id", "ts")}
+
+    return next((ev["id"] for _, ev in events.read(root, (CHECKIN,), profile)
+                 if said(ev) == said(checkin) and book.find_checkin(profile, ev.get("id"))), None)
 
 
 def _write(root: Path, book: Book, profile: str, machine: str, out: list[dict], *evs: dict) -> None:
