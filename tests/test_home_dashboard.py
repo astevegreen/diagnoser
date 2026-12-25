@@ -489,7 +489,7 @@ def test_home_medication_confirm_shows_list_and_confirms(fx):
 
     post = c.post(
         "/medications/pa",
-        data={"action": "confirm", "return_to": "home", "items": [item_id]},
+        data={"action": "confirm", "return_to": "home", "items": [item_id], "shown": re.findall(r'name="shown" value="([^"]+)"', r.text)},
         headers=POST,
     )
     assert post.status_code == 303
@@ -656,7 +656,7 @@ def test_home_says_the_medication_list_couldnt_be_read(fx, monkeypatch):
     listed = c.get("/?profile=pa").text
     assert "since 2026-01-10" in listed
     assert "Unticking alone doesn't stop an item." in listed and 'href="/medications?profile=pa#confirm"' in listed
-    assert f'name="shown" value="{item_id}"' in listed
+    assert f'name="shown" value="{item_id} ' in listed
 
     def refused(*args, **kwargs):
         raise UserError("the medication log can't be read")
@@ -681,10 +681,11 @@ def test_an_empty_confirmation_is_refused_when_the_page_didnt_show_a_current_ite
     medications.act(root, "pa", {"action": "add", "name": "SynthVitamin", "item_kind": "vitamin", "date": "2026-01-10"}, "desktop")
     item_id = next(iter(medications.load(root, "pa").items))
     r = c.post("/medications/pa", data={"action": "confirm", "return_to": "home"}, headers=POST)
-    assert r.status_code == 422 and "didn&#39;t show" in r.text
+    assert r.status_code == 422 and "confirm it again" in r.text
     assert medications.load(root, "pa").confirmed.get("pa") is None
+    shown = [i["shown"] for i in medications.page_model(root, "pa")["current"]]
     # Unticked on a page that showed it, the confirmation is the person's own words and is saved.
-    r = c.post("/medications/pa", data={"action": "confirm", "return_to": "home", "shown": [item_id]}, headers=POST)
+    r = c.post("/medications/pa", data={"action": "confirm", "return_to": "home", "shown": shown}, headers=POST)
     assert r.status_code == 303 and medications.load(root, "pa").confirmed.get("pa") is not None
 
 
@@ -808,3 +809,19 @@ def test_a_fault_after_the_scan_is_a_notice_on_home_not_a_500(fx, monkeypatch, a
     assert "Couldn&#39;t check your folders for new papers" in c.get("/").text
     assert state.run_lock.acquire(blocking=False)
 
+
+def test_home_says_the_issues_couldnt_be_read(fx, monkeypatch):
+    from diagnoser import issues
+
+    _, c = _client(fx)
+    assert "No active issues recorded" in c.get("/?profile=pa").text
+
+    def refused(*args, **kwargs):
+        raise UserError("the issues can't be read")
+
+    for failure in (_cant_read, refused):
+        monkeypatch.setattr(issues, "page_model", failure)
+        r = c.get("/?profile=pa")
+        card = r.text.split('id="dash-issues"', 1)[1].split("</article>", 1)[0]
+        assert r.status_code == 200 and "The issues couldn't be read just now" in card and "red flags" in card
+        assert "No active issues" not in card and "0 active" not in card

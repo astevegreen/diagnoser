@@ -10,7 +10,11 @@ The log is made of events, typed by the owner on the page (never in the CLI,
 - **`regimen_periods`:** when, and how much. A period starts, then either a
   dose change closes it and opens the next (so the history is kept) or a stop
   closes it, with a reason and whether a side effect was the cause (itself
-  evidence). Period ids follow the replay order, so they are deterministic.
+  evidence). A period's id is its place in the replay order, so ids are
+  deterministic. Where planned dates cut it into pieces, the first keeps that
+  id and the others are numbered past every logged period (`PIECE_STEP`); one
+  cut away whole leaves its number unused. So planning a course renumbers no
+  other period (`regimen_periods/N` references).
 
 Dates carry a precision (`day`, `month`, `year` or `unknown`): "started in
 2019" is stored as `2019` with precision `year`, never as a made-up day. A
@@ -30,7 +34,8 @@ The event kinds, each under `events/<profile>/`:
 - `regimen_stopped`: `item_id`, `date`, `precision`, `stop_reason`, `side_effect`;
 - `regimen_list_confirmed`: `date`, `items` (the item ids on the list);
 - `regimen_planned`: `item_id`, `ranges` (`[{"from": day, "to": day}, ...]`);
-- `regimen_start_corrected`: `item_id`, `date`, `precision` (updates the open course's first start date).
+- `regimen_start_corrected`: `item_id`, `date`, `precision` (the open course's first start date; with
+  `past: true`, that of the item's last course that has stopped).
 
 The entries one form on the page saves share a `save_id`; the log ignores it, and the red flags read them as one
 (`issues.replay`).
@@ -115,6 +120,7 @@ ADDED, STARTED, CHANGED, STOPPED, CONFIRMED, PLANNED, START_CORRECTED = (
     "regimen_planned", "regimen_start_corrected",
 )
 EVENT_KINDS = (ADDED, STARTED, CHANGED, STOPPED, CONFIRMED, PLANNED, START_CORRECTED)
+PIECE_STEP = 1_000_000  # `period_id` of a period's nth piece past its first: n steps after the period's own id
 MAX_RANGES = 50  # planned ranges per course
 COUNTS = ("regimen_items", "regimen_periods", "regimen_events_skipped")
 # The frequency choices of the phone Form and the Medications page, as the log stores them.
@@ -332,6 +338,7 @@ class Log:
         self.plans: dict[int, tuple[tuple[str, str], ...]] = {}  # course -> its planned (first, last) days
         self.courses = 0
         self.skipped = 0
+        self.files_skipped = 0  # event files that couldn't be opened, so the log may lack entries (`events.read_counted`)
 
     def apply(self, profile, ev: dict) -> None:
         """Apply one event, or count it skipped."""
@@ -349,6 +356,7 @@ class Log:
         trial.open = {k: same.get(id(v)) or dict(v) for k, v in self.open.items()}
         trial.confirmed = dict(self.confirmed)
         trial.plans, trial.courses, trial.skipped = dict(self.plans), self.courses, self.skipped
+        trial.files_skipped = self.files_skipped
         return trial
 
     def check(self, profile, ev: dict) -> None:
@@ -369,6 +377,36 @@ class Log:
         """The periods cut to their course's planned ranges (module docstring), in the logged order, each period's
         pieces in date order. Each carries `planned_ranges`."""
         return [piece for p in self.periods for piece in _cut(p, self.plans.get(p.get("course"), ()))]
+
+    def course(self, item_id: str, past: bool = False) -> list[dict]:
+        """The periods, as logged, of the item's open course; with `past`, of its last course that has stopped. Empty
+        when it has none."""
+        open_course = self.open[item_id]["course"] if item_id in self.open else None
+        if past:
+            wanted = next((p["course"] for p in reversed(self.periods) if p["item_id"] == item_id and p["course"] != open_course), None)
+        else:
+            wanted = open_course
+        return [p for p in self.periods if p["course"] == wanted] if wanted is not None else []
+
+    def surely_untaken(self, course: int) -> bool:
+        """Whether a course surely had no day taken: every day its stop can mean is before its first planned day, and
+        nothing else on it says otherwise. Stricter than `never_taken`, as a red flag hangs on it. Any doubt is a no: a course still
+        open or without planned dates, an unknown start (it may have begun before any plan), a stop on the first planned
+        day (one dose, that morning), a stop for a side effect or with any reason typed, a dose change."""
+        mine = [p for p in self.periods if p["course"] == course]
+        plan = self.plans.get(course)
+        if len(mine) != 1 or not plan or mine[0]["stop_precision"] is None or mine[0]["start_precision"] == "unknown":
+            return False
+        if mine[0]["stopped_for_side_effect"] or mine[0]["stop_reason"]:
+            return False
+        return bounds(mine[0]["stop_date"], mine[0]["stop_precision"])[1] < plan[0][0]
+
+    def never_taken(self) -> list[dict]:
+        """The last period of each stopped course that surely ran on none of its planned days, in the logged order: it was
+        never taken, so `effective` has nothing of it. For the page alone; nothing that counts what was taken reads it."""
+        taken = {piece["course"] for piece in self.effective()}
+        last = {p["course"]: p for p in self.periods if p["course"] not in taken and self.plans.get(p["course"])}
+        return [p for p in last.values() if p["stop_precision"] is not None]
 
     def state(self, item_id: str, today: str) -> tuple[str | None, dict | None]:
         """How an item stands on `today` (`YYYY-MM-DD`), as `current` counts its course's periods or planned pieces:
@@ -515,19 +553,24 @@ class Log:
                 self.plans.pop(current["course"], None)
         elif kind == START_CORRECTED:
             item = self._item(profile, ev)
-            current = self.open.get(item["item_id"])
-            if current is None:
-                raise Skip("the item has no open period to correct")
+            past = ev.get("past", False)
+            if not isinstance(past, bool):
+                raise Skip("`past` isn't true or false")
+            course = self.course(item["item_id"], past)
+            if not course:
+                raise Skip("the item has no stopped course to correct" if past else "the item has no open period to correct")
             day = check_date(ev.get("date"), ev.get("precision"))
-            course_periods = [p for p in self.periods if p["item_id"] == item["item_id"] and p.get("course") == current.get("course")]
-            first = course_periods[0]
-            prev = next((p for p in reversed(self.periods) if p["item_id"] == item["item_id"] and p.get("course") != current.get("course")), None)
-            if prev is not None and bounds(day, ev["precision"])[1] < bounds(prev["stop_date"], prev["stop_precision"])[0]:
+            first = course[0]
+            earliest, latest = bounds(day, ev["precision"])
+            prev = next((p for p in reversed(self.periods) if p["item_id"] == item["item_id"] and p["course"] < first["course"]), None)
+            if prev is not None and latest < bounds(prev["stop_date"], prev["stop_precision"])[0]:
                 raise Skip("the start is before the item's last stop")
-            if len(course_periods) > 1 and bounds(day, ev["precision"])[0] > bounds(course_periods[1]["start_date"], course_periods[1]["start_precision"])[1]:
+            if len(course) > 1 and earliest > bounds(course[1]["start_date"], course[1]["start_precision"])[1]:
                 raise Skip("the start is after the item's first dose change")
-            end = self.plan_end(item["item_id"])
-            if end is not None and bounds(day, ev["precision"])[0] >= end:
+            if first["stop_precision"] is not None and earliest > bounds(first["stop_date"], first["stop_precision"])[1]:
+                raise Skip("the start is after the item's stop")
+            plan = self.plans.get(first["course"])
+            if plan and earliest >= next_day(plan[-1][1]):
                 raise Skip("the start is after the item's planned dates end")
             first["start_date"] = day
             first["start_precision"] = ev["precision"]
@@ -615,8 +658,10 @@ def apply(conn: sqlite3.Connection) -> dict[str, int]:
             (item_id, it["profile"], it["name_entered"], it["kind"],
              json.dumps(it["rxcui_ingredients"], sort_keys=True, ensure_ascii=False, separators=(",", ":")), it["form_route"]),
         )
-    periods = log.effective()
-    for n, p in enumerate(periods, 1):
+    # Each logged period's place is its id, whether or not planned dates leave a piece of it (module docstring).
+    periods = [(n + k * PIECE_STEP, piece) for n, p in enumerate(log.periods, 1)
+               for k, piece in enumerate(_cut(p, log.plans.get(p["course"], ())))]
+    for n, p in periods:
         conn.execute(
             f"INSERT INTO regimen_periods (period_id, {', '.join(_PERIOD_COLS)}) VALUES ({', '.join('?' * (len(_PERIOD_COLS) + 1))})",
             (n, *(p[c] for c in _PERIOD_COLS)),
@@ -627,14 +672,14 @@ def apply(conn: sqlite3.Connection) -> dict[str, int]:
 # ---- queries --------------------------------------------------------------------------
 
 
-_QUERY = """
+_QUERY = f"""
 SELECT p.period_id, i.item_id, i.name_entered, i.kind, i.rxcui_ingredients, i.form_route,
        p.dose_amount, p.dose_unit, p.frequency, p.start_date, p.start_precision, p.stop_date, p.stop_precision,
        p.body_site, p.reason, p.stop_reason, p.stopped_for_side_effect, p.source, p.planned_ranges
 FROM regimen_periods p JOIN regimen_items i USING (item_id) JOIN profiles pr ON pr.profile_id = i.profile_id
 WHERE pr.token = ?
-ORDER BY p.period_id
-"""
+ORDER BY p.period_id % {PIECE_STEP}, p.period_id
+"""  # the logged order, each period's pieces together and in date order
 
 
 def _periods(conn: sqlite3.Connection, profile: str) -> list[dict]:

@@ -12,7 +12,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from diagnoser import cli, events, extract, inventory, keystore, reading_testset, review, rowkey, sending, setup_page, textdoc, transcribe, trust
+from diagnoser import cli, date_settle, events, extract, inventory, keystore, reading_testset, review, rowkey, sending, setup_page, textdoc, transcribe, trust
 from diagnoser.config import ConfigError, MachineConfig, same_model
 from diagnoser.contract import PROMPT_VERSION
 from diagnoser.errors import UserError
@@ -36,10 +36,10 @@ REPLY = {
 }
 
 
-def _lab_pdf(path, name="Ferritin   45   ng/mL") -> None:
+def _lab_pdf(path, name="Ferritin   45   ng/mL", day="03/14/2026") -> None:
     with pymupdf.open() as doc:
         page = doc.new_page(width=612, height=792)
-        for i, line in enumerate(("SynthLab", "Patient: Quillon Testperson", "Collected: 03/14/2026", "Glucose   91   mg/dL   70-99", name)):
+        for i, line in enumerate(("SynthLab", "Patient: Quillon Testperson", f"Collected: {day}", "Glucose   91   mg/dL   70-99", name)):
             page.insert_text((40, 72 + 22 * i), line, fontsize=10)
         doc.save(path)
 
@@ -198,6 +198,43 @@ def test_a_row_without_a_range_counts_once_the_second_model_reads_it_alike(lab):
     kept = _staging(lab)["transcripts"]
     assert (kept["main"]["model"], kept[SECOND_READER_SLOT]["model"]) == (FIRST, SECOND)
     assert "1 document(s) also read by the second model." in "\n".join(extract.summary(rep))
+
+
+def _day_first(lab) -> dict:
+    """The lab's report with its dates printed day first, as its owner says they usually are, and a reply that copies them."""
+    path = lab.data_root / "private" / "profiles.toml"
+    path.write_text(path.read_text(encoding="utf-8").replace("[profiles.pa]\n", '[profiles.pa]\ndate_order = "day_first"\n', 1), encoding="utf-8")
+    with pymupdf.open() as doc:
+        page = doc.new_page(width=612, height=792)
+        for i, line in enumerate(("SynthLab", "Collected: 05/03/2025", "Glucose   91   mg/dL   70-99", "Ferritin   45   ng/mL")):
+            page.insert_text((40, 72 + 22 * i), line, fontsize=10)
+        doc.save(lab.files["ferritin"])
+    inventory.write(lab.cfg, inventory.scan(lab.cfg).inventory)
+    return _printed("05/03/2025")
+
+
+def _printed(*days) -> dict:
+    """REPLY with these dates: the document's, then each row's when they differ."""
+    days = days if len(days) > 1 else days * 3
+    return REPLY | {"doc_date": days[0], "lab_results": [r | {"collected_at": d} for r, d in zip(REPLY["lab_results"], days[1:], strict=True)]}
+
+
+def test_two_right_readers_agree_on_a_report_that_prints_days_first(lab):
+    reply = _day_first(lab)
+    _read(lab, _model(lab, reply, SECOND), first=_model(lab, reply))
+    rec = _verified(lab)
+    assert {r["collected_at"] for r in rec["lab_results"]} == {"2025-03-05"} and rec["date_order"] == "day_first"
+    assert rec["reading"]["second_reader_agreed"] == [["lab_results", 0], ["lab_results", 1]]
+    assert _loaded(lab) == [FERRITIN, GLUCOSE]
+
+
+@pytest.mark.parametrize("other", ["03/05/2025", "2025-05-03", "14/03/2025"])
+def test_readers_who_copy_another_date_dont_agree_on_that_row(lab, other):
+    reply = _day_first(lab)
+    _read(lab, _model(lab, _printed("05/03/2025", "05/03/2025", other), SECOND), first=_model(lab, reply))
+    rec = _verified(lab)
+    assert rec["reading"]["second_reader_agreed"] == [["lab_results", 0]] and rec["date_order"] == "day_first"
+    assert _loaded(lab) == [GLUCOSE]
 
 
 def test_a_second_run_uses_both_kept_replies(lab):
@@ -362,7 +399,7 @@ def test_work_begun_on_review_meanwhile_is_left_alone(lab):
 def test_the_estimate_counts_the_second_call(lab):
     plan = extract.dry_run(lab.cfg, FIRST, [_doc(lab)])
     assert (plan.pages, plan.second_pages, plan.estimate) == (2, 1, extract.estimate(2))
-    assert "Up to 1 of those pages are for the second model (gemini-test-second)" in "\n".join(extract.dry_run_lines(plan))
+    assert "Up to 1 of those pages may go to the second model (gemini-test-second)" in "\n".join(extract.dry_run_lines(plan))
     whole = extract.dry_run(lab.cfg, FIRST)
     _, preview = setup_page.select_extract_candidates(lab.cfg)
     assert (preview.pages, preview.second_pages) == (whole.pages, whole.second_pages) and whole.pages > whole.second_pages >= 1
@@ -378,7 +415,7 @@ def test_the_extract_page_and_its_run_use_the_second_model(lab, monkeypatch, fak
     state, client = _client(lab)
     page = html.unescape(client.get("/setup/run/extract").text)
     _, preview = setup_page.select_extract_candidates(lab.cfg)
-    assert f"Up to {preview.second_pages} of those pages are for your second model" in page and preview.estimate in page
+    assert f"Up to {preview.second_pages} of those pages may go to your second model" in page and preview.estimate in page
     second = _model(lab, model=SECOND)
     monkeypatch.setattr(cli, "make_second_transcriber", lambda cfg: second)
     said = setup_page.run_extract_action(state, lab.cfg, _model(lab), file_type="pdf")
@@ -799,3 +836,104 @@ def test_masking_a_row_away_leaves_an_automatic_reading_one(lab, opened):
     history = rowkey.lineage([ev for _who, ev in events.read(lab.data_root, (rowkey.REVISED,), "pa")])[_doc(lab)]
     traced = [rowkey.trace(k, "lab_results", history, rowkey.stamp(done)) for k in keys]
     assert traced == [None, *rowkey.prints(done["lab_results"])]  # a decision about a row still finds that row
+
+
+# ---- a document whose dates can be read both ways (date_order.py) ----------------------------
+
+
+MONTH, DAY = "month_first", "day_first"
+
+
+def _order(fx, order) -> list[str]:
+    """Save the person's date setting; the documents that were read automatically because of it."""
+    read: list[str] = []
+    setup_page.save_profile(fx.data_root, "pa", {"display_name": "Person", "date_order": order}, fx.cfg, read)
+    return read
+
+
+def _dated(day="05/03/2025", rows=(), **doc) -> dict:
+    """REPLY with every date `day`, but for the rows given as (position, date)."""
+    reply = copy.deepcopy(REPLY) | {"doc_date": day} | doc
+    for i, row in enumerate(reply["lab_results"]):
+        row["collected_at"] = dict(rows).get(i, day)
+    return reply
+
+
+@pytest.fixture
+def either(lab):
+    """The report prints 05/03/2025, and the person's papers are month first."""
+    _lab_pdf(lab.files["ferritin"], day="05/03/2025")
+    inventory.write(lab.cfg, inventory.scan(lab.cfg).inventory)
+    assert _order(lab, MONTH) == []
+    return lab
+
+
+def _both(fx, reply, first=None):
+    return _read(fx, _model(fx, reply, SECOND), first=_model(fx, first or _dated()))
+
+
+@pytest.mark.parametrize(("order", "day"), [(MONTH, "2025-05-03"), (DAY, "2025-03-05")])
+def test_both_models_dates_are_read_in_the_documents_order(either, order, day):
+    _order(either, order)
+    _both(either, _dated())
+    assert _loaded(either) == [FERRITIN, GLUCOSE]
+    assert {r["collected_at"] for r in _verified(either)["lab_results"]} == {day}
+
+
+def test_a_date_read_differently_holds_its_row_like_any_other_field(either):
+    _both(either, _dated(rows=[(1, "05/04/2025")]))
+    assert _loaded(either) == [GLUCOSE]
+    glucose, ferritin = _screen(either)["labs"]
+    assert glucose["checks"] == [] and ferritin["checks"] == ["the second model read this row differently: Ferritin 45 ng/mL, collected on 2025-05-04"]
+
+
+def test_the_documents_own_date_read_differently_is_said(either):
+    same = [(0, "05/03/2025"), (1, "05/03/2025")]
+    _both(either, _dated("05/04/2025", rows=same))
+    assert _screen(either)["second_notes"] == ["the document's date as 2025-05-04"] and _loaded(either) == [FERRITIN, GLUCOSE]
+
+
+def test_what_the_second_model_read_turns_with_the_documents_dates(either):
+    _both(either, _dated("05/04/2025"))
+    assert _verified(either) is None
+    assert _order(either, DAY) == []
+    seen = _screen(either)
+    assert {r["values"]["collected_at"] for r in seen["labs"]} == {"2025-03-05"}
+    assert all(r["checks"][0].endswith("collected on 2025-04-05") for r in seen["labs"]) and seen["second_notes"] == ["the document's date as 2025-04-05"]
+    review.apply_date_order(either.data_root, "pa", _doc(either), {"date_order": DAY}, MONTH)
+    assert all(r["checks"][0].endswith("collected on 2025-05-04") for r in _screen(either)["labs"])
+
+
+@pytest.mark.parametrize("reply", [
+    _dated(facility="OtherLab"),  # nothing of it was compared, and no row says so
+    _dated("05/04/2025"),
+    _dated(rows=[(1, "05/04/2025")], facility="OtherLab"),
+], ids=["laboratory", "dates", "both"])
+@pytest.mark.parametrize("press", [False, True])
+def test_an_order_settled_later_never_reads_what_the_models_disagree_on(either, reply, press):
+    """The second model isn't asked again then, so a row with a printed range would count on the first one's word."""
+    _both(either, reply)
+    assert _verified(either) is None and any(c["kind"].startswith("second_model_") for c in _staging(either)["checks"])
+    assert _order(either, "") == [] and _staging(either)["date_order"]["hold"]
+    assert (date_settle.switch(either.data_root, "pa", _doc(either), DAY, either.cfg) if press else _order(either, DAY)) == []
+    assert _verified(either) is None and _staging(either)["status"] == "staged"
+
+
+def test_an_order_settled_later_still_reads_one_nobody_disagreed_on(either):
+    _order(either, "")
+    assert _both(either, _dated()).auto_read == 0 and _staging(either)["date_order"]["hold"]
+    assert _order(either, DAY) == [_doc(either)] and _loaded(either) == [GLUCOSE]  # the other row waits for a second reading
+
+
+@pytest.mark.parametrize("opened", [False, True])
+def test_masking_a_row_away_moves_the_dates_read_once(either, opened):
+    first = _dated()
+    for n, name in enumerate(("Zebulon", "Sodium")):
+        first["lab_results"].insert(n, {"page": 1, "analyte": name, "value": "7", "unit": "mg/dL", "ref_range": "1-9", "collected_at": "05/03/2025"})
+    _both(either, first, first)
+    if opened:
+        review.reopen(either.data_root, "pa", _doc(either), "desktop")
+    before = [r["i"] for r in _staging(either)["date_reads"] if r["table"] == "lab_results"]
+    review.mask_and_rescrub(either.data_root, "pa", "Zebulon", "names", "desktop")
+    after = [r["i"] for r in _staging(either)["date_reads"] if r["table"] == "lab_results"]
+    assert (before, after) == ([0, 1, 2, 3], [0, 1, 2])

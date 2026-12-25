@@ -40,7 +40,7 @@ MARKS = {AUTO_READ: "Auto-read", NOT_CHECKED: "Not checked"}  # loaded, though n
 UNCHECKED = tuple(MARKS)  # never offered as the answer to a follow-up, and the brief prints an abnormal one only once a person confirms it
 AUTO_READ_TABLES = frozenset({"lab_results", "measurements"})
 LAB_TYPES = ("lab_report", "lab_panel")  # digital lab PDFs only: a clinic letter quoting results isn't one
-CHECKS_VERSION = "checks-v1"
+CHECKS_VERSION = "checks-v2"  # raise it when a change alters which rows the checks hold: a reader is tested again (v2: date_order.py)
 
 ROW_CONFIRMED = "row_confirmed"
 ROW_REJECTED = "row_rejected"
@@ -52,7 +52,7 @@ EVENT_KINDS = (ROW_CONFIRMED, ROW_REJECTED, LAB_ALLOWED)
 SECOND_DIFFERS = "second_model_differs"  # it read this row, and not alike
 SECOND_MISSED = "second_model_missed"  # it didn't find this row
 SECOND_ALSO = "second_model_also"  # it found a row the first model didn't: on no row of the record
-SECOND_DOCUMENT = "second_model_document"  # it read the laboratory or the kind of document otherwise
+SECOND_DOCUMENT = "second_model_document"  # it read the laboratory, the date or the kind of document otherwise
 SECOND_NO_ROW = (SECOND_ALSO, SECOND_DOCUMENT)
 
 QUALIFICATIONS_PATH = ("mappings", "reading_qualifications.json")
@@ -464,18 +464,28 @@ def agreed_rows(first: dict, second: dict) -> list[list]:
 def second_checks(first: dict, second: dict) -> list[dict]:
     """What a second model's record of the same document says otherwise than ``first``, as checks for Review.
 
-    Rows are matched as in ``agreed_rows``. A row both give alike gets none, whatever else the two differ on."""
+    Rows are matched as in ``agreed_rows``. A row both give alike gets none, whatever else the two differ on. A date keeps
+    what it was read from (``date_read``, from ``second``'s ``date_reads``), for `date_order.reread`."""
+    printed = {(r["table"], r["i"]): r["printed"] for r in second.get("date_reads") or []}
+
+    def dated(row: dict, day: str, at: tuple) -> dict:
+        own = at if row.get(day) else ("record", None)
+        said = row.get(day) or second.get("doc_date")
+        return row | ({day: said} if said else {}) | ({"date_read": printed[own]} if own in printed else {})
+
     out: list[dict] = []
     other = {} if lab_key(first) == lab_key(second) else {"facility": second.get("facility")}
     if first.get("doc_type") != second.get("doc_type"):
         other["doc_type"] = second.get("doc_type")
+    if second.get("doc_date") and _as_printed("doc_date", first.get("doc_date")) != _as_printed("doc_date", second["doc_date"]):
+        other |= dated({"doc_date": second["doc_date"]}, "doc_date", ("record", None))
     if other:
         out.append({"kind": SECOND_DOCUMENT, "second": other})
     for table, (page, _name), rows, again in _tests(first, second):
         if _alike(rows, again):
             continue
         day = _NAMES[table][1]
-        said = {table: [r | ({day: d} if (d := r.get(day) or second.get("doc_date")) else {}) for r in (second[table][i] for i, _ in again)]}
+        said = {table: [dated(second[table][i], day, (table, i)) for i, _ in again]}
         if not rows:
             out.append({"kind": SECOND_ALSO, "table": table, "page": page, "second": said})
         for i, _ in rows:

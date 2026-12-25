@@ -1,6 +1,6 @@
 """The hand-confirmed LOINC map (PLAN §6 M1 Normalization, §4.4 `mappings/`, §4.5).
 
-- **Agents propose:** `diagnoser map propose <test name> <loinc> [--specimen <specimen>]
+- **Agents propose:** `diagnoser map propose <test name> <loinc> [--specimen <specimen> | --no-specimen]
   [--unit <unit>]` appends a `map_proposed` event. It changes nothing on its
   own: `rebuild` reads only `mappings/loinc_map.json`. The event goes under the
   first profile (by token) whose cache holds a row the code would reach, because
@@ -9,8 +9,10 @@
 - **An entry is a test name, or a name with a specimen** (`normalize.map_key`:
   `glucose|urine`), which wins for the rows with that specimen. The page lists
   the rows of one name apart by specimen, and says when one code covers, or
-  would cover, several. A row with no recorded specimen is counted as such and
-  takes only the name's own code.
+  would cover, several. A row with no recorded specimen takes the name's own code,
+  or one saved for such rows only (`glucose|(none)`, `normalize.blank_key`), which no
+  row that records a specimen ever takes. That one also leaves out the rows of a report
+  that shows a test on urine or another sample, or has rows held for review (`lab_names.other_samples`).
 - **Some names come with a suggestion** (`semen.suggest`, and `lab_names.suggest` for hormones, urine, clotting and
   other tests, both built in): the page fills in the code for the owner to save or change. A live proposal wins, and a suggestion writes nothing.
 - **The owner confirms on the page:** the Mappings page lists each test name in
@@ -64,6 +66,7 @@ class Row(NamedTuple):
     has_num: bool
     profile: str | None
     loinc_source: str | None = None
+    blank_ok: bool = False  # records no specimen, and its report shows no other sample: a `(none)` entry reaches it
 
 
 class Proposed(NamedTuple):
@@ -87,23 +90,30 @@ def read_events(root: Path, kinds: tuple[str, ...]) -> list[tuple[str, dict]]:
 def _cache_rows(conn: sqlite3.Connection) -> dict[str, list[Row]]:
     """Each test name (as the map keys it) with its lab rows in the cache."""
     out: dict[str, list[Row]] = {}
-    for name, loinc, loinc_source, unit, specimen, value, token in conn.execute(
+    others = lab_names.other_samples(conn)
+    for name, loinc, loinc_source, unit, specimen, value, token, doc_id in conn.execute(
         """
-        SELECT r.analyte_raw, r.loinc, r.loinc_source, r.unit_raw, r.specimen, r.value_num, p.token FROM lab_results r
+        SELECT r.analyte_raw, r.loinc, r.loinc_source, r.unit_raw, r.specimen, r.value_num, p.token, r.doc_id FROM lab_results r
         JOIN documents d USING (doc_id) LEFT JOIN profiles p USING (profile_id) ORDER BY r.id
         """
     ):
         key = normalize.analyte_key(name)
         if key:
-            out.setdefault(key, []).append(Row(name, loinc, unit, specimen, value is not None, token, loinc_source))
+            out.setdefault(key, []).append(Row(name, loinc, unit, specimen, value is not None, token, loinc_source,
+                                                 lab_names.blank_ok(name, specimen, unit, doc_id, others)))
     return out
+
+
+def _entry(confirmed: dict[str, str], r: Row) -> str | None:
+    """The key of the map entry that covers this row."""
+    return normalize.map_entry(confirmed, r.name, r.specimen, blank_ok=r.blank_ok)
 
 
 def _uncoded(cache: dict[str, list[Row]], confirmed: dict[str, str], undone: set[tuple[str, str]] = frozenset()) -> dict[str, list[Row]]:
     """Each test name with its rows that have no code (or had an auto code undone) and no map entry. A row still carrying the
     code of an entry taken out since the last rebuild is one of them: the next rebuild takes that code off."""
     def _needs_code(r: Row) -> bool:
-        if normalize.map_entry(confirmed, r.name, r.specimen) is not None:
+        if _entry(confirmed, r) is not None:
             return False
         if r.loinc is None or r.loinc_source == "map":
             return True
@@ -187,8 +197,10 @@ def proposals(root: Path) -> dict[str, dict]:
 
 
 def propose(root: Path, conn: sqlite3.Connection, name: str, loinc: str, unit: str | None, machine: str, now: str | None = None,
-            specimen: str | None = None) -> Proposed:
-    """Append a `map_proposed` event for the name, or for its rows with one specimen. Changes no map entry."""
+            specimen: str | None = None, no_specimen: bool = False) -> Proposed:
+    """Append a `map_proposed` event for the name, for its rows with one specimen, or for those with none recorded. Changes no map entry."""
+    if no_specimen and specimen is not None:
+        raise UserError("give --specimen or --no-specimen, not both")
     bare = normalize.analyte_key(name)
     if not bare:
         raise UserError("give the test name as printed")
@@ -197,21 +209,26 @@ def propose(root: Path, conn: sqlite3.Connection, name: str, loinc: str, unit: s
     if unit is not None and (not unit.strip() or len(unit) > MAX_UNIT):
         raise UserError(f"the unit must be 1 to {MAX_UNIT} characters")
     if specimen is not None and (not normalize.specimen_key(specimen) or len(specimen) > MAX_SPECIMEN):
-        raise UserError(f"the specimen must be 1 to {MAX_SPECIMEN} characters, as printed; leave it out for rows that record none")
-    key = normalize.map_key(name, specimen)
+        raise UserError(f"the specimen must be 1 to {MAX_SPECIMEN} characters, as printed; use --no-specimen for rows that record none")
+    key = normalize.blank_key(name) if no_specimen else normalize.map_key(name, specimen)
     refuse_proposed(root, {"test name": [name, bare], "unit": [unit], "specimen": [specimen, normalize.specimen_key(specimen)]})
     confirmed = normalize.load_map(root)
     if key in confirmed:
         raise UserError("the map already has a code for that; the owner confirmed it")
     rows = _cache_rows(conn).get(bare, [])
-    if specimen is None:
-        rows = [r for r in rows if r.loinc is None and normalize.map_entry(confirmed, r.name, r.specimen) is None]
+    if no_specimen:
+        rows = [r for r in rows if r.blank_ok and r.loinc in (None, confirmed.get(bare))]
+    elif specimen is None:
+        rows = [r for r in rows if r.loinc is None and _entry(confirmed, r) is None]
     else:
         # A row the name's own code reaches counts too: a code for its specimen takes over. The cache can't tell it from a
         # row that came with that same code printed, which keeps it, so the count can include such a row.
         rows = [r for r in rows if normalize.map_key(name, r.specimen) == key and r.loinc in (None, confirmed.get(bare))]
     tokens = sorted({r.profile for r in rows if r.profile})
     if not tokens:
+        if no_specimen:
+            raise UserError("no lab row in the cache has that test name, no code and no recorded specimen, on a report with no test on urine or "
+                            "another sample; run `uv run diagnoser rebuild` if it is new")
         what = "that test name" if specimen is None else "that test name and specimen"
         raise UserError(f"no lab row in the cache has {what} without a code; run `uv run diagnoser rebuild` if it is new")
     event = {"id": f"ev-{secrets.token_hex(8)}", "ts": now or _now(), "kind": "map_proposed", "key": key, "loinc": loinc,
@@ -234,12 +251,14 @@ def _turned_down(root: Path, undone: set[tuple[str, str]]) -> set[tuple[str, str
 
 
 def _suggested(waiting: list[dict], refused: set[tuple[str, str]]) -> list[dict]:
-    """The suggestions the page offers to save together: one per name when it has rows with no recorded specimen, else one per specimen."""
+    """The suggestions the page offers to save together: one per name when it has rows with no recorded specimen and the name
+    is enough by itself, else one per specimen and one for the rows that record none."""
     out = []
     for w in waiting:
-        if any(c["proposal"] for c in (w["every"], *w["choices"])):
+        blank = [w["blank"]] if w["blank"] else []
+        if any(c["proposal"] for c in (w["every"], *w["choices"], *blank)):
             continue  # an agent's proposal is answered on its own
-        for c in [w["every"]] if w["unrecorded"] and w["every"]["suggestion"] else w["choices"]:
+        for c in [w["every"]] if w["unrecorded"] and w["every"]["suggestion"] else [*w["choices"], *blank]:
             hint = c["suggestion"]
             if hint and (w["key"], hint["loinc"]) not in refused:
                 out.append({"key": c["key"], "name": w["name"], "label": c["label"], "count": c["count"], "units": c["units"],
@@ -251,7 +270,12 @@ def _choice(key: str, label: str, rows: list[Row], props: dict[str, dict]) -> di
     """One form of the page: the map key it saves, the rows it reaches, and the live proposal for it."""
     prop = props.get(key)
     about = (rows[0].name, [r.specimen for r in rows], [r.unit for r in rows if r.has_num])
-    hint = None if prop else next((h for m in (semen, lab_names) if (h := m.suggest(*about, any_specimen="|" not in key))), None)
+    if prop:
+        hint = None
+    elif key.endswith(f"|{normalize.NO_SPECIMEN}"):
+        hint = lab_names.suggest(*about, any_specimen=True, unrecorded=True)
+    else:
+        hint = next((h for m in (semen, lab_names) if (h := m.suggest(*about, any_specimen="|" not in key))), None)
     return {"key": key, "label": label, "count": len(rows), "proposal": prop, "suggestion": hint} | usage(rows, prop["loinc"] if prop else None)
 
 
@@ -260,7 +284,9 @@ def page_model(root: Path, conn: sqlite3.Connection | None) -> dict:
 
     A waiting name has one choice per recorded specimen (`choices`) and one for the name itself (`every`),
     which reaches all its waiting rows; `every_first` says the second is needed (rows with no recorded specimen,
-    or a proposal for it), else the page folds it away. A confirmed name lists the specimens it covers
+    or a proposal for it), else the page folds it away. `blank` is the choice for the rows with no recorded specimen that a
+    `(none)` entry would reach, None when there are none; `blank_first` says to show it open, and then the name's own is
+    folded. A confirmed name lists the specimens it covers
     (`choices`), each of which can be given its own code."""
     confirmed = normalize.load_map(root)
     undone = normalize.auto_undone(root)
@@ -275,15 +301,21 @@ def page_model(root: Path, conn: sqlite3.Connection | None) -> dict:
         by = choices(key, rows)
         every = _choice(key, "", rows, props)
         unrecorded = len(rows) - sum(c["count"] for c in by)
+        bare_rows = [r for r in rows if r.blank_ok]
+        blank = _choice(normalize.blank_key(key), "not recorded", bare_rows, props) if bare_rows else None
+        if blank and every["suggestion"]:
+            blank["suggestion"] = None  # the name is enough by itself
+        blank_first = bool(blank and (blank["proposal"] or blank["suggestion"]))
         waiting.append({"key": key, "name": rows[0].name, "count": len(rows), "profiles": sorted({r.profile for r in rows if r.profile}),
                         "choices": by, "every": every, "unrecorded": unrecorded, "mix": _mix(rows),
-                        "every_first": bool(unrecorded or every["proposal"])})
+                        "blank": blank, "blank_first": blank_first,
+                        "every_first": bool(every["proposal"] or (unrecorded and not blank_first))})
     auto_groups: dict[tuple[str, str], list[Row]] = {}
     for rows in cache.values():
         for r in rows:
             if r.loinc_source != "auto" or not r.loinc:
                 continue
-            if normalize.map_entry(confirmed, r.name, r.specimen) is not None:
+            if _entry(confirmed, r) is not None:
                 continue
             mk = normalize.map_key(r.name, r.specimen)
             if (mk, r.loinc) in undone or (normalize.analyte_key(r.name), r.loinc) in undone:
@@ -307,12 +339,14 @@ def page_model(root: Path, conn: sqlite3.Connection | None) -> dict:
         name, _, specimen = k.partition("|")
         # The rows the map gives this code: those with it, and those the next rebuild gives it to. A row that came with another code keeps that.
         rows = [r for r in cache.get(name, []) if (r.loinc in (None, v) or r.loinc_source in ("map", "auto"))
-                and normalize.map_entry(confirmed, r.name, r.specimen) == k]
+                and _entry(confirmed, r) == k]
         own = [] if specimen else choices(name, rows)
         for c in own:  # its code already covers them
             if c["suggestion"] and c["suggestion"]["loinc"] == v:
                 c["suggestion"] = None
-        mapped.append({"key": k, "name": name, "specimen": specimen, "loinc": v, "unit": (normalize.UNITS.get(v) or (None,))[0],
+        if not specimen and (bare_rows := [r for r in rows if r.blank_ok]):
+            own.append(_choice(normalize.blank_key(name), "not recorded", bare_rows, props) | {"suggestion": None})  # the owner picked the name's code
+        mapped.append({"key": k, "name": name, "specimen": "not recorded" if specimen == normalize.NO_SPECIMEN else specimen, "loinc": v, "unit": (normalize.UNITS.get(v) or (None,))[0],
                        "mix": _mix(rows), "choices": own} | usage(rows, v))
     return {"waiting": waiting, "suggested": _suggested(waiting, _turned_down(root, undone)), "auto": auto_matched, "confirmed": mapped, "cache": conn is not None,
             "behind": conn is not None and normalize.map_behind(conn, confirmed, undone)}
@@ -326,6 +360,7 @@ def warnings(model: dict, key: str) -> list[str]:
 def listed(model: dict) -> set[str]:
     """The map keys a page model shows, waiting, auto-matched, or already in the map."""
     keys = {w["key"] for w in model["waiting"]} | {a["key"] for a in model.get("auto", [])} | {c["key"] for c in model["confirmed"]}
+    keys |= {w["blank"]["key"] for w in model["waiting"] if w["blank"]}
     return keys | {c["key"] for e in (*model["waiting"], *model["confirmed"]) for c in e["choices"]}
 
 

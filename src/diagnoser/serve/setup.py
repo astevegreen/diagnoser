@@ -189,7 +189,8 @@ def setup_router(state, render, load, messages: dict[str, tuple[str, str]]) -> A
         form = {k: v for k, v in raw.items() if isinstance(v, str)}
         profile = form.get("profile", "")
         try:
-            ranges_inputs_changed = setup_page.save_profile(cfg.data_root, profile, form)
+            read: list[str] = []
+            ranges_inputs_changed = setup_page.save_profile(cfg.data_root, profile, form, cfg, read)
         except (UserError, OSError) as exc:
             if isinstance(exc, UserError):
                 reason, fixes = setup_page.explain_error(state.ctx, cfg, str(exc), action="profiles")
@@ -197,6 +198,11 @@ def setup_router(state, render, load, messages: dict[str, tuple[str, str]]) -> A
                 reason = "Profile settings couldn't be saved; try again."
                 fixes = [setup_page.FixAction("Open Profile settings", "/setup#profiles")]
             return _page(request, 422, error=reason, error_fixes=fixes, active_section="profiles")
+        if read:
+            many = len(read) != 1
+            said = f"{len(read)} report{'s' if many else ''} that waited only for the order of {'their' if many else 'its'} dates {'were' if many else 'was'} read automatically"
+            state.set_setup_notice("ok", f"{said}.")
+            await _refresh_database(cfg, said)
         msg = "setup_profile_saved_ranges" if ranges_inputs_changed else "setup_profile_saved"
         return RedirectResponse(f"/setup?msg={msg}#profiles", status_code=303)
 
@@ -209,7 +215,7 @@ def setup_router(state, render, load, messages: dict[str, tuple[str, str]]) -> A
         form: dict[str, object] = {
             k: [v for v in raw.getlist(k) if isinstance(v, str)] for k in ("raw_roots", "logged_by")
         }
-        for k in ("display_name", "birth_date", "sex", "emails"):
+        for k in ("display_name", "birth_date", "sex", "date_order", "emails"):
             v = raw.get(k)
             form[k] = v if isinstance(v, str) else ""
         try:

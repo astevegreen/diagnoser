@@ -226,6 +226,18 @@ def test_a_later_score_is_suggested_for_a_follow_up_that_names_it(fx):
     assert [s for s in loops[1] if s["score"]] == []
 
 
+def test_a_later_score_dated_with_a_time_is_suggested_by_its_day(fx):
+    _save(fx, VISIT, doc_type="visit_note", follow_ups=[{"page": 1, "text": "Repeat the PHQ-9 in 3 months."}])
+    _save(fx, LATER_VISIT, doc_type="visit_note", doc_date="2024-08-01", questionnaires=[_score(score="9", day="2024-08-01T14:05")])
+    run_rebuild(fx.ctx, fx.cfg)
+    conn = trends.open_cache(fx.ctx.cache_db)
+    try:
+        loop, = [f for f in followups.open_loops(conn, "pa", "2024-09-01") if f["doc_id"] == VISIT]
+    finally:
+        conn.close()
+    assert [(s["doc_id"], s["holds"]) for s in loop["suggested"]] == [(LATER_VISIT, "1 questionnaire")]
+
+
 # ---- agents ------------------------------------------------------------------------------------------------------
 
 

@@ -742,7 +742,22 @@ def test_an_entry_saved_in_a_spelling_listed_since_still_counts():
     assert normalize.map_entry(m, "Glucose", "Feces") == "glucose|feces"
 
 
-@pytest.mark.parametrize("key", ["glucose|", "|urine", "glucose|urine|x", "glucose|Urine", "glucose | urine"])
+def test_an_entry_for_no_recorded_specimen_reads_back_and_reaches_nothing_else():
+    m = {"glucose": URINE_GLUCOSE, "glucose|(none)": GLUCOSE}
+    assert normalize.blank_key("Glucose") == "glucose|(none)" and normalize.read_map(normalize.dump_map(m)) == m
+    for blank in (None, "", " - "):
+        assert normalize.map_entry(m, "Glucose", blank, blank_ok=True) == "glucose|(none)"
+        assert normalize.map_entry(m, "Glucose", blank) == "glucose"
+    for printed in ("Urine", "Serum", "None", "(none)", "specimen", "Not recorded"):
+        assert normalize.map_entry(m, "Glucose", printed, blank_ok=True) == "glucose"
+
+
+def test_a_key_this_version_does_not_know_refuses_the_whole_file_and_says_to_update():
+    with pytest.raises(UserError, match="newer Diagnoser"):
+        normalize.read_map(json.dumps({"glucose|(later kind)": GLUCOSE, "tsh": "3016-3"}))
+
+
+@pytest.mark.parametrize("key", ["glucose|", "|urine", "|(none)", "(none)", "glucose|(None)", "glucose|(none)|urine", "glucose|urine|x", "glucose|Urine", "glucose | urine"])
 def test_a_malformed_specimen_key_is_refused(key):
     with pytest.raises(UserError, match="entry 1 "):
         normalize.read_map(json.dumps({key: GLUCOSE}))

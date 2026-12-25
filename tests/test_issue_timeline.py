@@ -325,3 +325,20 @@ def test_a_hostile_detail_stays_inert(tfx):
          answers={"spread": {"question": "Does it spread?", "answer": "yes", "detail": hostile}})
     html = issue_timeline.chart_html(_model(tfx))
     assert hostile not in html and len(trends.script_hashes(html)) == 2
+
+
+# ---- the labs a differential sees ----------------------------------------------------------
+
+
+def test_lab_choices_are_one_marker_per_day_with_each_choice(tfx):
+    assert _model(tfx)["labs_chosen"] == [] and issue_timeline.LABS_CHOSEN_ROW not in issue_timeline.chart_html(_model(tfx))
+    _add(tfx, issues.LABS_CHOSEN, "2026-11-01T09:00:00Z", issue_id=ISSUE, scope="picked", per_test=3, tests=["zindle"])
+    _add(tfx, issues.LABS_CHOSEN, "2026-11-01T10:30:00Z", issue_id=ISSUE, scope="every", per_test=8)
+    _add(tfx, issues.LABS_CHOSEN, "2026-12-20T09:00:00Z", issue_id=ISSUE, scope="every", per_test=9)  # past the chart's last day
+    m = _model(tfx, cache=False)
+    assert [h["labs"]["per_test"] for h in m["labs_chosen"]] == [3, 8]
+    html = issue_timeline.chart_html(m)
+    assert issue_timeline.LABS_CHOSEN_ROW in html and "newest 9 results" not in html
+    for said in ("09:00", "a differential sees 1 test you picked, the newest 3 results of each", "10:30",
+                 "a differential sees every test, the newest 8 results of each"):
+        assert said in html, said

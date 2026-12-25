@@ -149,15 +149,20 @@ def profiles(conn: sqlite3.Connection) -> list[str]:
 
 
 def held_rows(conn: sqlite3.Connection, profile: str) -> int:
-    """Count of extracted rows held for owner review on this profile."""
-    try:
-        row = conn.execute(
-            "SELECT COALESCE(SUM(d.held_rows), 0) FROM documents d JOIN profiles p USING (profile_id) WHERE p.token = ?",
-            (profile,),
-        ).fetchone()
-        return int(row[0] or 0) if row else 0
-    except sqlite3.OperationalError:
-        return 0
+    """Count of extracted rows held for owner review on this profile, a pregnancy's rows included.
+
+    For the owner's pages only: agents read `documents.held_rows`, which leaves those out."""
+    total = 0
+    for table in ("documents", "held_withheld"):
+        try:
+            row = conn.execute(
+                f"SELECT SUM(h.held_rows) FROM {table} h JOIN documents d USING (doc_id) JOIN profiles p ON p.profile_id = d.profile_id WHERE p.token = ?",
+                (profile,),
+            ).fetchone()
+        except sqlite3.OperationalError:  # a cache built before the column or the table
+            continue
+        total += int(row[0] or 0)
+    return total
 
 
 def tests(conn: sqlite3.Connection, profile: str) -> list[dict]:

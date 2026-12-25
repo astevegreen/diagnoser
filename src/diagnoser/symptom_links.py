@@ -4,7 +4,9 @@ A verified document's `symptoms` rows say what the person felt; an issue is a pr
 The owner joins the two on the document's Rows page, which the Issues page links to for each symptom in no issue:
 **Start an issue from this** makes a new issue filled in from the row (a closed one with its dates, when it is over), and
 **Add to an existing issue** links the row to one there is. Both are events (`issues.py`: `from_symptom` on `issue_reported`, and `symptom_attached`) that name
-the row by its document and row key (`rowkey.py`), so a correction keeps the link. A row in an issue isn't offered again.
+the row by its document and row key (`rowkey.py`), so a correction keeps the link. A row in an issue isn't offered again, until
+**Take it out** ends the link (`symptom_detached`): the row stays, in no issue, and offers the two forms. That goes for the issue the
+row started too, which stays with its title, dates and check-ins: the owner may have worked on it since.
 
 Nothing is linked by code: two symptoms with the same words can be two problems, and that is the owner's to say. A row
 nobody linked still reaches a differential (`evidence.py`, `other_symptoms`).
@@ -63,20 +65,20 @@ def _links(rows: Rows, profile: str, book: issues.Book) -> dict[tuple[str, int],
     return out
 
 
-def _date(value) -> str:
+def _date(value, day_first: bool) -> str:
     """A date as the form takes it, or "" for one it can't ("six months")."""
-    got = read_event_date(value)[0] if value else None
+    got = read_event_date(value, day_first=day_first)[0] if value else None
     return got if date_precision(got) else ""
 
 
-def _start(item: dict) -> dict:
+def _start(item: dict, day_first: bool) -> dict:
     """What "Start an issue from this" is filled in with: the row's own words, for the owner to change."""
-    labels, ended, status = review.labels(TABLE), _date(item.get("ended")), item.get("status")
+    labels, ended, status = review.labels(TABLE), _date(item.get("ended"), day_first), item.get("status")
     noted = "; ".join(f"{labels[k]}: {item[k]}" for k in _NOTED if item.get(k))
     over = status == ideas.RESOLVED or bool(ended and status != ideas.ACTIVE)
     return {
         "title": str(item.get("title") or "")[:issues.TEXT_MAX], "body_site": str(item.get("body_site") or "")[:issues.TEXT_MAX], "body_system": None,
-        "onset": _date(item.get("onset")), "notes": noted[:issues.NOTE_MAX],
+        "onset": _date(item.get("onset"), day_first), "notes": noted[:issues.NOTE_MAX],
         "over": over, "ended": ended if over else "",  # an end beside "still there" would be refused as it stands
     }
 
@@ -105,18 +107,33 @@ def picked(root: Path, profile: str, book: issues.Book, form: dict) -> dict:
     return named | {"row_key": rowkey.keys(rec, TABLE)[at]}
 
 
-def for_rows(root: Path, profile: str, doc_id: str, items: list, keys: list[str]) -> tuple[dict[int, dict], list[dict]]:
-    """For a document's Rows page: place -> the issues the symptom is in (`in_issues`), or what the two forms are filled in
-    with (`symptom`); and the profile's issues, to pick one from."""
+def linked(root: Path, profile: str, book: issues.Book, issue_id: str, form: dict) -> list[dict]:
+    """The links that put the row a form names in this issue, as their events name it. More than one only when two machines
+    each added it, on either side of a correction. Refused when the row isn't there now, or isn't in the issue."""
+    named = {"doc_id": str(form.get("symptom_doc") or ""), "row_key": str(form.get("symptom_key") or "")}
+    rows = Rows(root, profile)
+    at = rows.find(named)
+    if at is None:
+        raise UserError(_GONE)
+    mine = [{"doc_id": x["doc_id"], "row_key": x["row_key"]} for x in book.symptoms
+            if (x["profile"], x["issue_id"], x["doc_id"]) == (profile, issue_id, named["doc_id"]) and rows.find(x) == at]
+    if not mine:
+        raise UserError("that symptom isn't in this issue; reload the page")
+    return mine
+
+
+def for_rows(root: Path, profile: str, doc_id: str, items: list, keys: list[str], *, day_first: bool = False) -> tuple[dict[int, dict], list[dict]]:
+    """For a document's Rows page: place -> the row as a form names it (`symptom`), with the issues it is in (`in_issues`) or
+    what the two forms are filled in with (`start`); and the profile's issues, to pick one from."""
     book = issues.load(root, profile)
     links = _links(Rows(root, profile), profile, book)
     out: dict[int, dict] = {}
     for i, item in enumerate(items):
         mine = links.get((doc_id, i))
         if mine:
-            out[i] = {"in_issues": [book.issues[(profile, x)] for x in mine]}
+            out[i] = {"symptom": {"doc_id": doc_id, "row_key": keys[i]}, "in_issues": [book.issues[(profile, x)] for x in mine]}
         elif isinstance(item, dict):
-            out[i] = {"symptom": {"doc_id": doc_id, "row_key": keys[i], "start": _start(item)}}
+            out[i] = {"symptom": {"doc_id": doc_id, "row_key": keys[i], "start": _start(item, day_first)}}
     return out, listed(book, profile)
 
 

@@ -17,13 +17,14 @@ shows at once, before the next `rebuild`.
   and which is never before the onset. It isn't the day the issue was closed on the page.
 - **`issue_symptoms`** `(profile_id, issue_id, symptom_id)`: the symptoms of verified documents
   (`symptoms`) that the owner made an issue of, or added to one (`symptom_links.py`). A link names its
-  row by row key, so it follows the row through a correction; one whose row is dropped has no line here.
+  row by row key, so it follows the row through a correction; one whose row is dropped, or that the owner took out
+  of the issue again, has no line here.
 - **`issue_checkins`** `(id, profile_id, issue_id, ts, severity_0_10, character, stiffness_min,
   triggers, relief, function_note, treatment, notes, source, event_id)`, ordered
   by time. `stiffness_min` holds the stiffness only when it is a number of
   minutes; any other phone answer leaves it empty (the event keeps the text).
 - **`issue_history`** `(id, profile_id, issue_id, ts, change, reason, source)`: the issue's
-  own timeline: reported, updated, closed, reopened.
+  own timeline: reported, updated, closed, reopened, labs chosen (what was chosen is on the page only).
 - **`issue_answers`** `(id, profile_id, issue_id, key, question, answer, detail, answered_at,
   source, ask_id, term)`: the owner's answers to the issue's history questions
   (`source` `history`, `key` a `history_form` question's) and to an agent's clarifying
@@ -49,6 +50,8 @@ The event kinds, each under `events/<profile>/`:
 - `issue_reported`: `issue_id`, `issue` (the title), `body_site`, `onset`, `notes`, `body_system`, and
   `from_symptom` (`{"doc_id", "row_key"}`) when it was started from a document's symptom;
 - `symptom_attached`: `issue_id`, `doc_id`, `row_key`: a document's symptom belongs to this issue too;
+- `symptom_detached`: the same three, the row key as the link has it: the owner took that symptom out of the issue, whichever
+  of the two events above put it there. Only the link goes: an issue started from the symptom stays, with all it holds;
 - `issue_updated`: `issue_id`, and any of `issue`, `body_site`, `onset`, `notes`, `body_system`;
   a key that is present sets that field, an empty value clears it (a title can't be cleared);
   a body system that isn't a known key counts as none;
@@ -74,7 +77,9 @@ The event kinds, each under `events/<profile>/`:
 - `red_flag_acknowledged`: `key`;
 - `safety_rule_accepted`, `safety_rule_withdrawn` (`safety_rules.py`): a rule runs on the entries after it was accepted,
   and on the earlier ones too when the owner said so. Its message is copied into each hit, so a banner keeps its wording,
-  and stays until it is acknowledged, when the rule is replaced or withdrawn later.
+  and stays until it is acknowledged, when the rule is replaced or withdrawn later. What a medicine's start raises is held
+  back while its course surely had no day taken, as its own save left it (planned dates, and a stop before the first of
+  them); a date corrected later that leaves a day possible brings it out.
 
 A phone event carries `via: "phone"`; the rest come from the page. A title is
 unique within a profile, counting every title an issue has had, so a check-in
@@ -115,16 +120,16 @@ from diagnoser.scrub import Scrubber
 
 STATUSES = ("active", "closed")
 SOURCES = ("page", "phone")
-CHANGES = ("reported", "updated", "closed", "reopened")
+CHANGES = ("reported", "updated", "closed", "reopened", "labs chosen")
 REPORTED, UPDATED, CLOSED, REOPENED, CHECKIN, CHECKIN_ATTACHED, CHECKIN_RETRACTED = (
     "issue_reported", "issue_updated", "issue_closed", "issue_reopened", "checkin_logged", "checkin_attached", "checkin_retracted",
 )
 CHECKIN_RESTORED = "checkin_restored"
 ANSWERED, ASKED, ASK_DISMISSED = "issue_answered", "clarify_proposed", "clarify_dismissed"
 LABS_CHOSEN = "issue_labs_chosen"
-SYMPTOM_ATTACHED = "symptom_attached"
+SYMPTOM_ATTACHED, SYMPTOM_DETACHED = "symptom_attached", "symptom_detached"
 ISSUE_KINDS = (REPORTED, UPDATED, CLOSED, REOPENED, CHECKIN, CHECKIN_ATTACHED, CHECKIN_RETRACTED, CHECKIN_RESTORED,
-               ANSWERED, ASKED, ASK_DISMISSED, LABS_CHOSEN, SYMPTOM_ATTACHED)
+               ANSWERED, ASKED, ASK_DISMISSED, LABS_CHOSEN, SYMPTOM_ATTACHED, SYMPTOM_DETACHED)
 ANSWER_SOURCES = ("history", "clarify")
 QUESTION_STATUSES = ("open", "answered", "declined")
 # Everything the replay reads: the issues, the medication log (the red flags' context and triggers), the acknowledgements,
@@ -286,8 +291,8 @@ def _in_order(onset: str | None, ended: str | None) -> None:
 
 
 def named_symptom(ev: dict) -> dict | None:
-    """The document's symptom an event links to its issue, as `{"doc_id", "row_key"}`; None when it links none, or not a row's name."""
-    named = ev if ev.get("kind") == SYMPTOM_ATTACHED else ev.get("from_symptom") if ev.get("kind") == REPORTED else None
+    """The document's symptom an event links to its issue, or takes out of it, as `{"doc_id", "row_key"}`; None when it names none, or not a row's name."""
+    named = ev if ev.get("kind") in (SYMPTOM_ATTACHED, SYMPTOM_DETACHED) else ev.get("from_symptom") if ev.get("kind") == REPORTED else None
     if not isinstance(named, dict):
         return None
     doc_id, row_key = named.get("doc_id"), named.get("row_key")
@@ -385,7 +390,7 @@ class Book:
         self.history: list[dict] = []
         self.pending: dict[tuple[object, str], list[dict]] = {}  # check-ins naming no issue yet, by (profile, title)
         self.regimen = regimen.Log()
-        self.hits: list[dict] = []
+        self._hits: list[dict] = []  # every hit, also those held back (`hits`)
         self.acks: dict[tuple[object, str], str | None] = {}  # (profile, hit key) -> when acknowledged
         self.skipped = 0
         self.skipped_checkins: dict[object, int] = {}  # profile -> check-ins among them: scores that may be missing
@@ -400,6 +405,12 @@ class Book:
         self._since: dict[tuple[object, str], int] = {}  # (profile, rule id) -> the entry a rule reads from (0: every one)
         self._starts: list[dict] = []  # each medicine started, with the issues open at that moment
         self._pos = 0
+        self.files_skipped = 0  # event files that couldn't be opened, so entries may be missing (`events.read_counted`)
+
+    @property
+    def hits(self) -> list[dict]:
+        """The red flags raised, but not those of a medicine's start whose course surely had no day taken (`_hold_untaken`)."""
+        return [h for h in self._hits if not ("start" in h and h["start"]["held"])]
 
     # -- applying events
 
@@ -408,14 +419,28 @@ class Book:
         has the check-ins read again once all of them are in, so a course saved with its stop or its planned dates is never
         read as one still being taken."""
         dated: dict[str, dict] = {}
+        first = len(self._starts)
         for ev in evs:
             before = self.regimen.skipped
             self._apply_one(profile, ev)
             if ev.get("kind") in REREAD_TRIGGERS and self.regimen.skipped == before:
                 item_id = str(ev.get("item_id"))
                 dated[item_id] = self.regimen.items[item_id]
+        if dated:
+            self._hold_untaken(first)
         for item in dated.values():
             self._reread_checkins(profile, item)
+
+    def _hold_untaken(self, first: int) -> None:
+        """A save is in: hold back what its starts (those from `first` on) raised when their course surely had no day taken,
+        and let go of an earlier start whose course may have had one after all, now that a date was corrected.
+
+        Only a start's own save can hold it back: a banner that was once shown stays until it is acknowledged, as every
+        banner does. The hits are kept while they are held, so whatever happens to them in between (a check-in removed, a
+        rule withdrawn) is as if they had been shown."""
+        for n, start in enumerate(self._starts):
+            if n >= first or start["held"]:
+                start["held"] = self.regimen.surely_untaken(start["course"])
 
     def _apply_one(self, profile, ev: dict) -> None:
         """Apply one event, or count it skipped (the medication log counts its own)."""
@@ -471,9 +496,9 @@ class Book:
         if owner is not None and owner != issue_id:
             raise Skip("an issue with that title is already on this profile's list")
 
-    def _note(self, issue: dict, ev: dict, change: str, reason: str | None = None) -> None:
+    def _note(self, issue: dict, ev: dict, change: str, reason: str | None = None, labs: dict | None = None) -> None:
         self.history.append({"profile": issue["profile"], "issue_id": issue["issue_id"], "ts": str(ev.get("ts") or ""), "change": change,
-                             "reason": reason, "source": _source(ev), "pos": self._pos})
+                             "reason": reason, "labs": labs, "source": _source(ev), "pos": self._pos})
 
     def _apply(self, profile, ev: dict) -> None:
         kind = ev.get("kind")
@@ -579,9 +604,9 @@ class Book:
             self.pending[key_bucket].remove(c)
             if not self.pending[key_bucket]:
                 del self.pending[key_bucket]
-            before = len(self.hits)
+            before = len(self._hits)
             self._attach(profile, c, issue)
-            self._dedup_claimed_hits(profile, c, {h["rule_id"] for h in self.hits[before:]})
+            self._dedup_claimed_hits(profile, c, {h["rule_id"] for h in self._hits[before:]})
         elif kind == CHECKIN_RETRACTED:
             checkin_id = str(ev.get("checkin_id") or "").strip()
             c = self.find_checkin(profile, checkin_id) if checkin_id else None
@@ -596,11 +621,11 @@ class Book:
                     cs.remove(c)
                     if not cs:
                         del self.pending[k]
-            mine = [h for h in self.hits if h["profile"] == profile and h["trigger"] == "checkin" and h["event_id"] == checkin_id]
+            mine = [h for h in self._hits if h["profile"] == profile and h["trigger"] == "checkin" and h["event_id"] == checkin_id]
             # A medicine start's banner goes too when no check-in still on the list has the box it was raised for.
-            mine += [h for h in self.hits if h["profile"] == profile and "start" in h
+            mine += [h for h in self._hits if h["profile"] == profile and "start" in h
                      and not safety_rules.boxes_fit(h["clause"], self._signs_before(h["start"], h["issue_id"]))]
-            self.hits = [h for h in self.hits if h not in mine]
+            self._hits = [h for h in self._hits if h not in mine]
             self.retracted[(profile, checkin_id)] = (c, where, mine)
         elif kind == CHECKIN_RESTORED:
             checkin_id = str(ev.get("checkin_id") or "").strip()
@@ -608,16 +633,16 @@ class Book:
             if taken is None:
                 raise Skip("that check-in wasn't removed")
             c, where, hits = taken
-            there = {(h["profile"], h["key"]) for h in self.hits if "start" in h}  # another check-in may have brought it back
-            self.hits.extend(h for h in hits if (h["profile"], h["key"]) not in there)
+            there = {(h["profile"], h["key"]) for h in self._hits if "start" in h}  # another check-in may have brought it back
+            self._hits.extend(h for h in hits if (h["profile"], h["key"]) not in there)
             # A waiting check-in whose title an issue took while it was removed joins that issue now.
             found = self.titles.get(where) if where is not None and where[1] else None
             if where is None:
                 self.checkins.append(c)
             elif found and (profile, found) in self.issues:
-                before = len(self.hits)
+                before = len(self._hits)
                 self._attach(profile, c, self.issues[(profile, found)])
-                self._dedup_claimed_hits(profile, c, {h["rule_id"] for h in self.hits[before:]})
+                self._dedup_claimed_hits(profile, c, {h["rule_id"] for h in self._hits[before:]})
             else:
                 self.pending.setdefault(where, []).append(c)
             self._safety_checkin(profile, c)  # a rule accepted while it was removed reads it now
@@ -643,12 +668,20 @@ class Book:
             ask["dismissed"] = str(ev.get("ts") or "")
         elif kind == LABS_CHOSEN:
             issue = self._issue(profile, ev)
-            self.labs[(profile, issue["issue_id"])] = _lab_choice(ev) | {"chosen_at": str(ev.get("ts") or "")}
+            choice = _lab_choice(ev)
+            self.labs[(profile, issue["issue_id"])] = choice | {"chosen_at": str(ev.get("ts") or "")}
+            self._note(issue, ev, "labs chosen", labs=choice)
         elif kind == SYMPTOM_ATTACHED:
             issue, symptom = self._issue(profile, ev), named_symptom(ev)
             if symptom is None:
                 raise Skip("the symptom isn't named by its row")
             self._link(issue, symptom)
+        elif kind == SYMPTOM_DETACHED:
+            issue, symptom = self._issue(profile, ev), named_symptom(ev)
+            link = {"profile": profile, "issue_id": issue["issue_id"], **(symptom or {})}
+            if link not in self.symptoms:
+                raise Skip("that symptom isn't in this issue")
+            self.symptoms.remove(link)
         else:
             raise Skip("not an issue event")
 
@@ -723,8 +756,8 @@ class Book:
         if not moved:
             return
         cid = c.get("event_id") or ""
-        self.hits = [
-            h for h in self.hits
+        self._hits = [
+            h for h in self._hits
             if not (
                 h["issue_id"] is None and h["profile"] == profile and h["trigger"] == "checkin"
                 and h["rule_id"] in moved
@@ -736,9 +769,9 @@ class Book:
     def _claim(self, profile, title: str, issue: dict) -> None:
         """Attach the check-ins that named this title before an issue had it."""
         for c in self.pending.pop((profile, _fold(title)), []):
-            before = len(self.hits)
+            before = len(self._hits)
             self._attach(profile, c, issue)
-            self._dedup_claimed_hits(profile, c, {h["rule_id"] for h in self.hits[before:]})
+            self._dedup_claimed_hits(profile, c, {h["rule_id"] for h in self._hits[before:]})
 
     def _attach(self, profile, c: dict, issue: dict) -> None:
         """Attach a check-in and run the rules on it, against the log as it stands now; a hit carries the check-in's own ts."""
@@ -814,14 +847,15 @@ class Book:
         acknowledged banner doesn't come back when its rule is accepted again."""
         rule_id = f"{rule['rule_id']}.{clause['clause_id']}"
         k = redflags.key(rule_id, str(event_id or ""), issue_id)
-        if not any(h["profile"] == profile and h["key"] == k for h in self.hits):
-            self.hits.append({"profile": profile, "issue_id": issue_id, "rule_id": rule_id, "trigger": trigger, "event_id": event_id, "ts": ts,
-                              "key": k, "banner": clause["message"], "sources": rule["sources"], "clause": clause, **more})
+        if not any(h["profile"] == profile and h["key"] == k for h in self._hits):
+            self._hits.append({"profile": profile, "issue_id": issue_id, "rule_id": rule_id, "trigger": trigger, "event_id": event_id, "ts": ts,
+                               "key": k, "banner": clause["message"], "sources": rule["sources"], "clause": clause, **more})
 
     def _regimen_flags(self, profile, ev: dict) -> None:
         if ev.get("kind") == regimen.STARTED:
             start = {"profile": profile, "pos": self._pos, "event_id": ev.get("id"), "ts": str(ev.get("ts") or ""),
-                     "item": self.regimen.items[str(ev.get("item_id"))],
+                     "item": self.regimen.items[str(ev.get("item_id"))], "held": False,
+                     "course": self.regimen.open[str(ev.get("item_id"))]["course"],
                      "issues": sorted(i for p, i in self.issues if p == profile and self.issues[(p, i)]["status"] == "active")}
             self._starts.append(start)
             self._safety_start(start)
@@ -834,8 +868,8 @@ class Book:
                 self._hit(profile, rule, "regimen", ev.get("id"), str(ev.get("ts") or ""), issue_id)
 
     def _hit(self, profile, rule: redflags.Rule, trigger: str, event_id, ts: str, issue_id: str | None) -> None:
-        self.hits.append({"profile": profile, "issue_id": issue_id, "rule_id": rule.rule_id, "trigger": trigger,
-                          "event_id": event_id, "ts": ts, "key": redflags.key(rule.rule_id, str(event_id or ""), issue_id)})
+        self._hits.append({"profile": profile, "issue_id": issue_id, "rule_id": rule.rule_id, "trigger": trigger,
+                           "event_id": event_id, "ts": ts, "key": redflags.key(rule.rule_id, str(event_id or ""), issue_id)})
 
     # -- reading
 
@@ -959,7 +993,10 @@ def apply(conn: sqlite3.Connection) -> dict[str, int]:
 
 
 def load(root: Path, profile: str) -> Book:
-    return replay(events.read(root, REPLAY_KINDS, profile))
+    evs, files_skipped = events.read_counted(root, REPLAY_KINDS, profile)
+    book = replay(evs)
+    book.files_skipped = files_skipped
+    return book
 
 
 def _form_text(form: dict, key: str, cap: int = TEXT_MAX, required: str | None = None) -> str | None:
@@ -1086,6 +1123,13 @@ def labs_of(book: Book, profile, issue_id: str) -> dict:
     return {"scope": c["scope"], "per_test": c["per_test"], "tests": c["tests"], "set": True}
 
 
+def labs_said(choice: dict) -> str:
+    """A lab choice in words, for the issue's history and its timeline chart. A pick gives its number of tests, not their names."""
+    n, per = len(choice["tests"] or ()), choice["per_test"]
+    which = "every test" if choice["scope"] == "every" else f"{n} test{'' if n == 1 else 's'} you picked"
+    return f"{which}, the newest {'result' if per == 1 else f'{per} results'} of each"
+
+
 def _checkin_day(form: dict, today: date | None = None) -> str:
     """The day a check-in is about: today, or a day the owner picked within the last `BACKDATE_DAYS`."""
     today = today or date.today()
@@ -1195,13 +1239,19 @@ def act(root: Path, profile: str, form: dict, machine: str, written: list[dict] 
     if issue is None:
         raise UserError("that issue isn't on this profile's list"
                         if action in ("update", "close", "reopen", "checkin", "attach_checkin", "add_papers", "remove_paper", "answer",
-                                      "dismiss_ask", "labs", "attach_symptom") else "unknown action")
+                                      "dismiss_ask", "labs", "attach_symptom", "detach_symptom") else "unknown action")
     if action == "attach_symptom":
         from diagnoser import symptom_links
 
         _write(root, book, profile, machine, out,
                events.new(SYMPTOM_ATTACHED, issue_id=issue_id, **symptom_links.picked(root, profile, book, form)))
         return "symptom_attached"
+    if action == "detach_symptom":
+        from diagnoser import symptom_links
+
+        _write(root, book, profile, machine, out,
+               *(events.new(SYMPTOM_DETACHED, issue_id=issue_id, **named) for named in symptom_links.linked(root, profile, book, issue_id, form)))
+        return "symptom_detached"
     if action == "labs":
         choice = _form_labs(form, book, profile, issue, cache_db)
         if choice == {k: v for k, v in labs_of(book, profile, issue_id).items() if k != "set"}:
@@ -1272,7 +1322,7 @@ def safety_model(book: Book, profile: str) -> dict:
 
 def _timeline(book: Book, issue_id: str) -> list[dict]:
     """The issue's history and check-ins, newest first, at most `TIMELINE_SHOWN`."""
-    rows = [{"kind": "change", **h} for h in book.history if h["issue_id"] == issue_id]
+    rows = [{"kind": "change", **h, "labs": labs_said(h["labs"]) if h["labs"] else None} for h in book.history if h["issue_id"] == issue_id]
     rows += [{"kind": "checkin", **c} for c in book.checkins if c["issue_id"] == issue_id]
     rows.sort(key=lambda r: (day_of(r), r["ts"], r["pos"]), reverse=True)
     return rows[:TIMELINE_SHOWN]
@@ -1300,7 +1350,7 @@ def page_model(root: Path, profile: str, cache_db: Path | None = None) -> dict:
     titles = {i["issue_id"]: i["title"] for i in mine}
     decided = book.safety.get(profile)
     flare_rule = safety_rules.flare_rule(decided)
-    unread = bool(events.problem(root, profile))
+    unread = bool(book.files_skipped or events.problem(root, profile))
     unsure = unread or bool(book.skipped_checkins.get(profile))
     waiting = sum(1 for c in book.unmatched if c["severity_0_10"] is not None)
     out_active, out_closed = [], []
@@ -1340,6 +1390,7 @@ def page_model(root: Path, profile: str, cache_db: Path | None = None) -> dict:
             "unnamed": [c for c in book.unmatched if not c["name"]],
             "loose_symptoms": symptom_links.loose(root, profile, book, cache_db),
             "rules_unread": unread or bool(decided and decided.skipped),  # a rule the owner accepted may be missing or out of date
+            "files_skipped": book.files_skipped, "files_said": events.files_said(book.files_skipped),
             "flags": flags, "safety": safety_model(book, profile), "skipped": book.skipped, "severity": SEVERITY,
             "today": date.today().isoformat(), "backdate_min": date.fromordinal(date.today().toordinal() - BACKDATE_DAYS).isoformat(),
             "q": checkin_form.BY_KEY,  # the check-in's labels, shared with the phone Form; each issue's chips: its words, then its system's

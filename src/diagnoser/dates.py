@@ -37,8 +37,8 @@ _LABELLED = (
     ),
 )
 _ANY_LABEL_RE = re.compile(r"(?<![A-Za-z0-9])(?:collected|collection|drawn|draw|reported)(?![A-Za-z0-9])", re.IGNORECASE)
-# A printed date, month first: 03/14/2025, 3-14-2025 or 03.14.2025, then an optional time of day
-# (08:15, 08:15:30, 8:15 PM).
+# A printed date of three numbers, the year last: 03/14/2025, 3-14-2025 or 03.14.2025, then an optional time of day
+# (08:15, 08:15:30, 8:15 PM). Which number is the month, `date_order` works out for the whole document.
 _CLOCK = r"(?:(?:\s+|T)([0-9]{1,2}):([0-9]{2})(?::([0-9]{2}))?(?:\s*([AaPp])\.?[Mm]\.?)?)?"
 _PRINTED_RE = re.compile(r"([0-9]{1,2})([/.-])([0-9]{1,2})\2([0-9]{4})" + _CLOCK)
 # With a two-digit year, slashes only: "10-03-14" and "10.03.14" are as often year first or day first.
@@ -108,17 +108,17 @@ def normalize_valid_compact_date(value: str | None) -> str | None:
     return value
 
 
-def read_printed_date(value: str | None, *, past: bool = False) -> tuple[str | None, str | None]:
-    """A printed `MM/DD/YYYY` or `YYYY/MM/DD` date (and time) as ISO: `(normalized, printed)`.
+def read_printed_date(value: str | None, *, past: bool = False, day_first: bool = False, today: date | None = None) -> tuple[str | None, str | None]:
+    """A printed `MM/DD/YYYY` (or, with `day_first`, `DD/MM/YYYY`) or `YYYY/MM/DD` date (and time) as ISO: `(normalized, printed)`.
 
-    One order for every profile (owner, D-4): month first, so "03/04/2025" is 4 March. `printed` is the
-    text that was reinterpreted, or `None` when the value was already ISO, compact or year first (one
-    reading only), or is left as it was typed. A date that cannot be month first ("14/03/2025", a first
-    part over 12) and an impossible one are left exactly as printed, never swapped, so verify refuses
-    them until the owner types the day.
+    The order is the document's, worked out once for all its dates (`date_order.py`; owner, 25 Dec 2026, in place of
+    D-4's one order for everybody); month first unless told otherwise. `printed` is the text that was reinterpreted, or
+    `None` when the value was already ISO, compact or year first (one reading only), or is left as it was typed. A date
+    that can't be in that order ("14/03/2025" month first) and an impossible one are left exactly as printed, never
+    swapped one by one, so verify refuses them until the owner types the day.
 
     A two-digit year (`MM/DD/YY`) is read only with `past`, for a date that can't lie ahead: 20YY when that
-    day isn't after today, else 19YY from `_MIN_SHORT_YEAR` on. Any other ("12/22/26" the day before it)
+    day isn't after `today` (the clock's when not given), else 19YY from `_MIN_SHORT_YEAR` on. Any other ("12/22/26" the day before it)
     stays as printed, so the review screen marks it. Without `past` every one stays as printed, since a
     due date may be in the future."""
     plain = normalize_valid_compact_date(value)
@@ -130,6 +130,8 @@ def read_printed_date(value: str | None, *, past: bool = False) -> tuple[str | N
         year, month, day, hour, minute, second, meridiem = year_first.groups()
     elif m := _PRINTED_RE.fullmatch(text) or (_SHORT_YEAR_RE.fullmatch(text) if past else None):
         month, _sep, day, year, hour, minute, second, meridiem = m.groups()
+        if day_first:
+            month, day = day, month
     else:
         return plain, None
     h = int(hour) if hour is not None else None
@@ -140,7 +142,7 @@ def read_printed_date(value: str | None, *, past: bool = False) -> tuple[str | N
     try:
         full_year = int(year)
         if len(year) == 2:
-            today = date.today()
+            today = today or date.today()
             full_year += today.year // 100 * 100
             if (full_year, int(month), int(day)) > (today.year, today.month, today.day):
                 full_year -= 100
@@ -175,12 +177,12 @@ def date_precision(value: str | None) -> str | None:
     return "month" if m.group(2) else "year"
 
 
-def read_event_date(value: str | None) -> tuple[str | None, str | None]:
+def read_event_date(value: str | None, *, day_first: bool = False, today: date | None = None) -> tuple[str | None, str | None]:
     """The printed date of something that happened, with the precision printed: `(normalized, printed)`.
 
     "2019" stays "2019", "05/2019" and "May 2019" are "2019-05", a full date is an ISO day without its time of day, read
-    as `read_printed_date` reads a past one. `printed` is the text whose month and day were told apart by the month-first
-    rule. Anything else is left exactly as printed (`date_precision` then says None)."""
+    as `read_printed_date` reads a past one. `printed` is the text whose month and day were told apart by the
+    document's order (`day_first`). Anything else is left exactly as printed (`date_precision` then says None)."""
     if not isinstance(value, str) or not value.strip():
         return None, None
     text = " ".join(value.split())
@@ -196,7 +198,7 @@ def read_event_date(value: str | None) -> tuple[str | None, str | None]:
             return value, None
         got = f"{month}-{int(before or after):02d}" if before or after else month
         return (got, None) if date_precision(got) else (value, None)
-    iso, printed = read_printed_date(text, past=True)
+    iso, printed = read_printed_date(text, past=True, day_first=day_first, today=today)
     return (iso[:10], printed) if iso and is_iso_day(iso[:10]) and iso[10:11] in ("", "T", " ") else (value, None)
 
 

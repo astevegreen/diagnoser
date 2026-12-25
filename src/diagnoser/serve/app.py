@@ -143,6 +143,9 @@ MESSAGES = {
     "sending_leave": ("ok", "Saved. That file is left out, and nothing reads it."),
     "unchanged": ("warn", "Nothing changed."),
     "draft": ("ok", "Draft saved. It opens here next time, on either machine."),
+    "order_applied": ("ok", "The dates below are read the way you said. Dates you typed yourself stay as they are; check them, then press Verify."),
+    "order_auto_read": ("ok", "Saved. Its dates were all that report waited for, so it was read automatically with the dates the way you said. Here is what is left."),
+    "order_auto_read_part": ("ok", "Saved. The dates are read the way you said, and the rows that passed every check were read automatically. Check the rest below, then press Verify."),
     "date_applied": ("ok", "Collection date applied to the document and its rows; check them below, then press Verify."),
     "verified": ("ok", "Verified. The document moved to verified/; here is the next one."),
     "dismissed": ("ok", "Dismissed from the review queue. The original file was left untouched."),
@@ -188,7 +191,8 @@ MESSAGES = {
     "med_added": ("ok", "Added to the log."),
     "med_started": ("ok", "Started. It is on the current list."),
     "med_start_corrected": ("ok", "Start date corrected."),
-    "med_start_corrected_planned": ("ok", "Start date saved. The list still shows a planned first day, because an item with planned dates counts only inside them. If that day is wrong, change its planned dates."),
+    "med_start_corrected_planned": ("ok", "Start date saved. The page still shows a planned first day, because an item with planned dates counts only inside them. If that day is wrong, change its planned dates."),
+    "med_start_corrected_past": ("ok", "Start date saved. The history still shows a planned first day, because an item with planned dates counts only inside them."),
     "med_changed": ("ok", "New dose saved; the history keeps the old one."),
     "med_stopped": ("ok", "Stopped. It left the current list and stays in the history."),
     "med_confirmed": ("ok", "Current list confirmed for today."),
@@ -205,6 +209,7 @@ MESSAGES = {
     "issue_created": ("ok", "Issue added to the list."),
     "issue_created_closed": ("ok", "Issue added as a closed one, under Closed issues below. An AI tool working on another issue sees it with its dates."),
     "symptom_attached": ("ok", "The document's symptom is now part of that issue."),
+    "symptom_detached": ("ok", "Taken out of that issue. Open the document's symptom again to start an issue from it, or to add it to another one."),
     "issue_updated": ("ok", "Issue saved; its timeline keeps the change."),
     "issue_closed": ("ok", "Issue closed. It stays below, and can be reopened."),
     "issue_reopened": ("ok", "Issue reopened."),
@@ -241,7 +246,7 @@ MESSAGES = {
 # A medication save that raises a red flag says so after its own message (`medications.FLAGGED`).
 MESSAGES |= {
     f"{k}_flag": ("warn", f"{MESSAGES[k][1]} A safety rule you accepted now raises a red flag: read it on the Issues page.")
-    for k in ("med_added", "med_started", "med_start_corrected", "med_start_corrected_planned", "med_planned", "med_plan_cleared",
+    for k in ("med_added", "med_started", "med_start_corrected", "med_start_corrected_planned", "med_start_corrected_past", "med_planned", "med_plan_cleared",
               "rec_added", "rec_confirmed", "phone_mapped", "phone_added")
 }
 _DOC_FIELD = re.compile(rf"doc-({DOC_ID})")
@@ -1354,7 +1359,7 @@ def create_app(state: ServeState) -> FastAPI:
 
     @app.post("/review/{profile}/{doc_id}")
     async def review_save(profile: str, doc_id: str, request: Request):
-        from diagnoser import review, sending
+        from diagnoser import date_settle, review, sending
 
         cfg = _load(state)
         if cfg is None or not cfg.data_root or not _REVIEW_DOC.fullmatch(f"{profile}/{doc_id}"):
@@ -1364,7 +1369,7 @@ def create_app(state: ServeState) -> FastAPI:
         try:
             action = form.get("action")
             if action == "verify":
-                ev = review.verify(cfg.data_root, profile, doc_id, form, cfg.machine_id)
+                ev = review.verify(cfg.data_root, profile, doc_id, form, cfg.machine_id, cfg=cfg)
                 try:  # the author the owner just confirmed is the one a later send goes by
                     sending.keep_author(cfg.data_root, doc_id, form.get("authored_by"))
                 except (UserError, OSError) as exc:
@@ -1383,6 +1388,16 @@ def create_app(state: ServeState) -> FastAPI:
             if action == "apply_date":
                 review.apply_candidate_date(cfg.data_root, profile, doc_id, form, form.get("picked_doc_date", ""))
                 return RedirectResponse(f"/review/{profile}/{doc_id}?msg=date_applied", status_code=303)
+            if action in ("read_month_first", "read_day_first"):
+                order = action.removeprefix("read_")
+                if review.said_only_the_order(cfg.data_root, profile, doc_id, form) and date_settle.switch(cfg.data_root, profile, doc_id, order, cfg):
+                    _auto_rebuild(state, cfg)
+                    waiting = review.queue(cfg.data_root, auto_read=bool(cfg.auto_read_digital_labs))
+                    if (profile, doc_id) in waiting:  # some of its rows still need a person
+                        return RedirectResponse(f"/review/{profile}/{doc_id}?msg=order_auto_read_part", status_code=303)
+                    return RedirectResponse(f"/review{'/next' if waiting else ''}?msg=order_auto_read", status_code=303)
+                review.apply_date_order(cfg.data_root, profile, doc_id, form, order)
+                return RedirectResponse(f"/review/{profile}/{doc_id}?msg=order_applied", status_code=303)
             review.save_draft(cfg.data_root, profile, doc_id, form)
         except (UserError, OSError) as exc:
             # Keep what was typed, and show the screen again with the reason (rendered here, never put in a URL).
@@ -2288,7 +2303,13 @@ def create_app(state: ServeState) -> FastAPI:
 
         tokens = [t for t, _ in _profiles(cfg.data_root if cfg else None)]
         chosen = _resolve_profile(request, tokens, profile)
-        model = medications.page_model(cfg.data_root, chosen, cache_db=state.ctx.cache_db) if chosen else {}
+        model: dict = {}
+        if chosen:
+            try:
+                model = medications.page_model(cfg.data_root, chosen, cache_db=state.ctx.cache_db)
+            except (UserError, OSError) as exc:
+                state.log(exc)
+                model = {"unread": True}
         names_waiting = 0
         if chosen:
             try:
@@ -2408,12 +2429,8 @@ def create_app(state: ServeState) -> FastAPI:
         except (UserError, OSError) as exc:
             # An OSError's text can hold a path, so it gets a fixed message.
             reason = str(exc) if isinstance(exc, UserError) else "the event file couldn't be written; try again"
-            try:
-                model = _medications_model(request, cfg, profile)
-            except (UserError, OSError):
-                if form.get("return_to") != "home":
-                    raise
-                # Medications can't be shown either: Home can, and says the list couldn't be read.
+            model = _medications_model(request, cfg, profile)
+            if model.get("unread") and form.get("return_to") == "home":  # back to where it was sent from, which says so too
                 state.set_home_notice("fail", f"Not saved: {reason}.")
                 return RedirectResponse(f"/?profile={profile}#dash-medications", status_code=303)
             return _render(

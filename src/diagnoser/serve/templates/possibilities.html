@@ -48,7 +48,7 @@
 {% for t in held %}
 <p class="banner fail">A red flag holds {{ t or "this profile" }}: no run for it until you acknowledge the flag on the <a href="/issues?profile={{ profile }}">Issues page</a>.</p>
 {% endfor %}
-{% if stale %}<p class="banner warn">No new run: {{ stale }}. Confirm it on the <a href="/medications?profile={{ profile }}">Medications page</a>.</p>{% endif %}
+{% if files_said %}<p class="banner warn">No new run: {{ files_said }} just now, so a red flag or a medicine may be missing. Reload this page in a moment.</p>{% elif stale %}<p class="banner warn">No new run: {{ stale }}. Confirm it on the <a href="/medications?profile={{ profile }}">Medications page</a>.</p>{% endif %}
 {% if skipped %}<p class="banner warn">{{ skipped }} entr{{ 'y' if skipped == 1 else 'ies' }} in the event files didn't fit and {{ 'is' if skipped == 1 else 'are' }} left out.</p>{% endif %}
 
 {% for r in runs %}

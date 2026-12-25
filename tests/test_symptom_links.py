@@ -241,6 +241,99 @@ def test_a_dropped_symptom_offers_nothing_and_is_refused(shelf, journal):
     assert r.status_code == 422 and "row is dropped" in r.text
 
 
+# ---- taking one out again ------------------------------------------------------------------------------------------
+
+
+def _detach(shelf, doc, title, **changes):
+    return _post(shelf, _form(_rows(shelf, doc), f"Take it out of {title}") | changes)
+
+
+def test_a_symptom_taken_out_of_an_issue_can_go_in_another(shelf, journal):
+    one, two = _issue(shelf), _issue(shelf, "Quartz itch")
+    assert _attach(shelf, journal, one).status_code == 303
+    assert _detach(shelf, journal, "Zindle ache").headers["location"].endswith("msg=symptom_detached")
+    ev = _events(shelf)[-1]
+    assert (ev["kind"], ev["issue_id"], ev["doc_id"]) == (issues.SYMPTOM_DETACHED, one, journal)
+    assert not _book(shelf).symptoms and len(shelf.verified(journal)["symptoms"]) == 1  # the row itself stays
+    html = _rows(shelf, journal)
+    assert "Start an issue from this" in html and "Add to an existing issue" in html and "Take it out of" not in html
+    assert "tingling in both feet" in _page(shelf).split('id="symptoms"', 1)[1]  # listed as in no issue
+
+    assert _attach(shelf, journal, two).status_code == 303
+    assert [s["issue_id"] for s in _book(shelf).symptoms] == [two]
+    assert _detach(shelf, journal, "Quartz itch").status_code == 303
+    assert _attach(shelf, journal, one).status_code == 303  # and back where it was
+    assert [s["issue_id"] for s in _book(shelf).symptoms] == [one] and _book(shelf).skipped == 0
+
+
+def test_an_issue_started_from_a_symptom_stays_when_the_symptom_is_taken_out(shelf):
+    doc = _verified(shelf, reply=OVER)
+    _start(shelf, doc)
+    before = _only(shelf)
+    assert _detach(shelf, doc, before["title"]).status_code == 303
+    assert _only(shelf) == before and before["status"] == "closed" and before["ended"] == "2025-01"
+    assert not _book(shelf).symptoms and "Start an issue from this" in _rows(shelf, doc)
+    assert _start(shelf, doc, title="Tingling again").endswith("msg=issue_created_closed")
+    assert [_book(shelf).issues[("pa", s["issue_id"])]["title"] for s in _book(shelf).symptoms] == ["Tingling again"]
+
+
+def test_a_symptom_that_isnt_in_the_issue_cant_be_taken_out(shelf, journal):
+    one, two = _issue(shelf), _issue(shelf, "Quartz itch")
+    _attach(shelf, journal, one)
+    form = _form(_rows(shelf, journal), "Take it out of Zindle ache")
+    n = len(_events(shelf))
+    for changes, said in (({"issue_id": two}, "isn't in this issue"), ({"issue_id": "is-000000ff"}, "isn't on this profile's list"),
+                          ({"symptom_key": "nonsense"}, "isn't one the page listed"), ({"symptom_doc": "../../etc"}, "isn't one the page listed")):
+        r = _post(shelf, form | changes)
+        assert r.status_code == 422 and said in unescape(r.text)
+    assert _post(shelf, form, profile="pb").status_code == 422
+    assert len(_events(shelf)) == n
+    assert _post(shelf, form).status_code == 303
+    assert _post(shelf, form).status_code == 422  # a second press, from the page shown before
+    assert len(_events(shelf)) == n + 1
+
+
+def test_a_symptom_is_taken_out_after_a_correction_and_every_link_to_it_goes(shelf, journal):
+    one = _issue(shelf)
+    _attach(shelf, journal, one)
+    review.reopen(shelf.root, "pa", journal, "desktop")
+    shelf.verify(journal, cond_0_said="clinician", symp_0_title="tingling in the feet and toes")
+    # Another machine added the corrected row to the same issue.
+    events.append(shelf.root, "pa", "laptop", events.new(issues.SYMPTOM_ATTACHED, issue_id=one, doc_id=journal,
+                                                         row_key=rowkey.keys(shelf.verified(journal), "symptoms")[0]))
+    assert len(_book(shelf).symptoms) == 2
+    assert _detach(shelf, journal, "Zindle ache").status_code == 303
+    assert not _book(shelf).symptoms and _book(shelf).skipped == 0
+    counts = run_rebuild(shelf.fx.ctx, shelf.fx.cfg)[0]
+    assert (counts["issue_symptoms"], counts["decisions_untraced"]) == (0, 0)
+
+
+def test_a_symptom_taken_out_isnt_counted_lost_when_a_correction_isnt_here(shelf, journal):
+    _start(shelf, journal)
+    _detach(shelf, journal, "tingling in both feet")
+    path = review.verified_path(shelf.root, "pa", journal)
+    rec = shelf.verified(journal)
+    rec["symptoms"][0]["title"], rec["revision"] = "tingling toes", 2  # another machine's correction, its event not synced
+    path.write_text(json.dumps(rec), encoding="utf-8")
+    assert run_rebuild(shelf.fx.ctx, shelf.fx.cfg)[0]["decisions_untraced"] == 0  # it is in no issue, as asked
+
+
+def test_a_detach_that_fits_no_link_is_skipped_and_counted():
+    book, ok = issues.Book(), {"doc_id": "d0000000000000c1", "row_key": "1-00000000.0000000000000000.0"}
+    book.apply("pa", events.new(issues.REPORTED, issue_id="is-00000001", issue="Ache", from_symptom=ok))
+    book.apply("pb", events.new(issues.REPORTED, issue_id="is-00000001", issue="Ache"))
+    for who, fields in (("pa", {}), ("pa", ok | {"doc_id": "d0000000000000c2"}), ("pb", ok)):
+        book.apply(who, events.new(issues.SYMPTOM_DETACHED, issue_id="is-00000001", **fields))
+    assert book.skipped == 3 and len(book.symptoms) == 1
+
+
+def test_taking_a_symptom_out_is_the_pages_alone():
+    from pathlib import Path
+
+    cli = (Path(issues.__file__).parent / "cli.py").read_text(encoding="utf-8")
+    assert issues.SYMPTOM_DETACHED not in cli and "detach_symptom" not in cli
+
+
 # ---- a correction, and what a rebuild makes of the links -----------------------------------------------------------
 
 
@@ -357,6 +450,14 @@ def test_an_agent_sees_the_other_issues_and_every_other_symptom(told):
     refs = evidence.refs(b)
     assert {r for r in refs if r.startswith("symptoms/")} == {s["ref"] for s in (*b["symptoms"]["listed"], *b["other_symptoms"]["listed"])}
     assert f"issues/{told.old}" in refs and "issues" in differential_record.KIND_TABLES["symptom"]
+
+
+def test_an_agent_sees_a_symptom_taken_out_among_the_others(told):
+    assert _detach(told, told.docs["chat"], "Knee ache").status_code == 303  # the save rebuilt the cache
+    b = _build(told, told.now)
+    other = {s["title"]: s for s in b["other_symptoms"]["listed"]}
+    assert b["symptoms"]["listed"] == [] and "in_issues" not in other["aching left knee"]
+    assert issues.SYMPTOM_DETACHED in evidence.WATCHED
 
 
 def test_the_finished_issues_own_bundle_has_its_end_and_never_the_others_notes(told):

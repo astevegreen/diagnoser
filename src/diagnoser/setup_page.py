@@ -23,6 +23,8 @@ from diagnoser import (
     agent_scrub,
     backup,
     cli,
+    date_order,
+    date_settle,
     evidence,
     extract,
     fhir,
@@ -58,9 +60,10 @@ from diagnoser.serve.tasks import TaskCancelled
 
 _PROFILE_RE = re.compile(layout.PROFILE)
 _DATE_RE = re.compile(r"\d{4}-\d{2}-\d{2}")
-_MANAGED_PROFILE_KEYS = ("display_name", "birth_date", "sex", "garmin", "genome_sample")
-_MANAGED_KEY_RE = re.compile(r"^\s*(?:display_name|birth_date|sex|garmin|genome_sample)\s*=")
+_MANAGED_PROFILE_KEYS = ("display_name", "birth_date", "sex", "garmin", "genome_sample", "date_order")
+_MANAGED_KEY_RE = re.compile(r"^\s*(?:display_name|birth_date|sex|garmin|genome_sample|date_order)\s*=")
 _SEX_KEY_RE = re.compile(r"^\s*sex\s*=")
+_ORDER_KEY_RE = re.compile(r"^\s*date_order\s*=")
 _API_KEY_RE = re.compile(r"AIza[A-Za-z0-9_-]{10,}")
 
 IDENTITY_FIELD_META: tuple[tuple[str, str, str], ...] = (
@@ -315,7 +318,7 @@ def _cache_ready(cache_db: Path) -> bool:
 
 def _cache_current(cache_db: Path, root: Path) -> str:
     """"current", "behind" (it doesn't match the event files, or a birth date or sex changed since: the checks `context` makes)
-    or "unchecked" (the check itself failed; nothing is logged, since a message may hold a path)."""
+    or "unchecked" (the check itself failed, or an event file can't be opened; nothing is logged, since a message may hold a path)."""
     conn = trends.open_cache(cache_db)
     if conn is None:
         return "unchecked"
@@ -324,6 +327,8 @@ def _cache_current(cache_db: Path, root: Path) -> str:
             evidence.check_current(conn, root, profile_id, token)
             evidence.check_verdicts(conn, root, token)
         return "current"
+    except evidence.FilesHeld:
+        return "unchecked"
     except UserError:
         return "behind"
     except Exception:
@@ -916,6 +921,7 @@ def page_model(state: Any, *, active_section: str | None = None) -> dict[str, An
             "birth_date": _birth_date_str(p.get("birth_date")),
             "sex": set_ranges.sex_of(p) or "",
             "sex_other": _sex_other(p),
+            "date_order": date_order.setting_of(p) or "",
             "garmin": p.get("garmin") is True,
             "genome_sample": str(p.get("genome_sample") or ""),
         })
@@ -1246,10 +1252,20 @@ def save_identities(root: Path, profile: str, form: dict[str, str]) -> int:
     return removed
 
 
-def save_profile(root: Path, profile: str, form: dict[str, str]) -> bool:
-    """Update display_name, birth_date, sex, garmin, and genome_sample in private/profiles.toml.
+def _order_field(raw: str | None) -> str:
+    """How a person's papers usually write dates, as a form gives it: "" for Not set."""
+    order = (raw or "").strip()
+    if order and order not in date_order.ORDERS:
+        raise UserError("Pick month first, day first or Not set for how dates are usually written.")
+    return order
 
-    A form without a `sex` field leaves the file's `sex` as it is. Returns whether the birth date or the sex changed:
+
+def save_profile(root: Path, profile: str, form: dict[str, str], cfg: MachineConfig | None = None, read: list[str] | None = None) -> bool:
+    """Update display_name, birth_date, sex, garmin, genome_sample and date_order in private/profiles.toml.
+
+    A form without a `sex` or a `date_order` field leaves the file's as it is. A changed `date_order` also works out
+    again the dates of the documents still waiting, never of a verified one;
+    with `cfg`, those that waited only for that are read automatically where it is on, and `read` takes them. Returns whether the birth date or the sex changed:
     My set range reads them at the next rebuild."""
     if not _PROFILE_RE.fullmatch(profile or ""):
         raise UserError("Invalid profile token.")
@@ -1269,6 +1285,8 @@ def save_profile(root: Path, profile: str, form: dict[str, str]) -> bool:
 
     sex_given = "sex" in form
     sex = _sex_field(form.get("sex"))
+    order_given = "date_order" in form
+    order = _order_field(form.get("date_order"))
 
     garmin_checked = str(form.get("garmin") or "").strip().lower() in ("on", "true", "1", "yes")
 
@@ -1308,13 +1326,16 @@ def save_profile(root: Path, profile: str, form: dict[str, str]) -> bool:
     end = next((i for i in range(start + 1, len(lines)) if lines[i].lstrip().startswith("[")), len(lines))
 
     eol = "\r\n" if lines[start].endswith("\r\n") else "\n"
-    body = [ln for ln in lines[start + 1 : end] if not _MANAGED_KEY_RE.match(ln) or (not sex_given and _SEX_KEY_RE.match(ln))]
+    body = [ln for ln in lines[start + 1 : end] if not _MANAGED_KEY_RE.match(ln)
+            or (not sex_given and _SEX_KEY_RE.match(ln)) or (not order_given and _ORDER_KEY_RE.match(ln))]
 
     insert_lines = [f"display_name = {json.dumps(display_name, ensure_ascii=False)}{eol}"]
     if birth_raw:
         insert_lines.append(f"birth_date = {birth_raw}{eol}")
     if sex_given and sex:
         insert_lines.append(f"sex = {json.dumps(sex)}{eol}")
+    if order_given and order:
+        insert_lines.append(f"{date_order.SETTING_KEY} = {json.dumps(order)}{eol}")
     if garmin_checked:
         insert_lines.append(f"garmin = true{eol}")
     if sample:
@@ -1334,6 +1355,13 @@ def save_profile(root: Path, profile: str, form: dict[str, str]) -> bool:
         raise UserError("Updated profile settings were not valid; nothing was saved.") from None
 
     atomic_write_text(path, new_text)
+    if order_given and (order or None) != date_order.setting_of(entry):
+        try:
+            done = date_settle.rework(root, profile, cfg)
+            if read is not None:
+                read += done
+        except OSError:
+            pass  # the setting is saved; a document that couldn't be written keeps the order its page gives
     return birth_raw != old_birth or (sex_given and sex != old_sex)
 
 
@@ -1393,6 +1421,7 @@ def add_profile(root: Path, cfg: MachineConfig, form: Any) -> str:
             raise UserError("That birth date isn't a real calendar date.") from None
 
     sex = _sex_field(one("sex"))
+    order = _order_field(one("date_order"))
 
     emails = _clean_lines(one("emails"))
     bad = [e for e in emails if not _EMAIL_RE.fullmatch(e)]
@@ -1459,6 +1488,8 @@ def add_profile(root: Path, cfg: MachineConfig, form: Any) -> str:
         section.append(f"birth_date = {birth_raw}")
     if sex:
         section.append(f"sex = {json.dumps(sex)}")
+    if order:
+        section.append(f"{date_order.SETTING_KEY} = {json.dumps(order)}")
     section += [
         f"raw_roots = {json.dumps(roots)}",
         f"emails = {json.dumps(emails, ensure_ascii=False)}",
