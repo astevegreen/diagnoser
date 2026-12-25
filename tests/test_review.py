@@ -256,6 +256,7 @@ def test_a_staged_number_that_isnt_one_is_refused(rfx):
     staging = json.loads(path.read_text(encoding="utf-8"))
     staging["record"]["lab_results"][0]["value_num"] = float("inf")  # kept as it is, since its text is unchanged
     path.write_text(json.dumps(staging), encoding="utf-8")
+    form["drawn_from"] = review.record_hash(staging["record"])
     with pytest.raises(UserError, match="lab row 1: a number is too large"):
         review.verify(rfx.data_root, "pa", doc, form, "desktop")
 

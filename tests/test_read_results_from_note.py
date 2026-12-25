@@ -431,8 +431,10 @@ def test_a_page_opened_before_the_reading_cant_verify_its_rows(doc, correction):
     assert f'name="reading" value="{at}"' in doc.client.get(doc.url).text
     shown = doc.screen_form()
     note_reading.set_aside(root, "pa", doc.id, "desktop")
-    with pytest.raises(UserError, match="changed after this page"):
+    with pytest.raises(UserError, match="changed since you opened this page"):
         review.verify(root, "pa", doc.id, shown, "desktop")
+    with pytest.raises(UserError, match="changed after this page"):  # the reading's own mark still says so by itself
+        review.verify(root, "pa", doc.id, {k: v for k, v in shown.items() if k != "drawn_from"}, "desktop")
 
 
 @pytest.mark.parametrize("then", ["draft", "verify"])
