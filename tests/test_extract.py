@@ -1321,4 +1321,26 @@ def test_extract_records_wrong_person_token_only_without_names(efx):
     assert "Averlyn" not in out and "Samplewood" not in out
 
 
+def test_run_extract_progress_excludes_already_verified_docs(efx):
+    from diagnoser.fixtures import _NoWordsEngine
+
+    doc_new = _doc_id(efx, "scan")
+    doc_done = _doc_id(efx, "digital")
+    vdir = efx.data_root / "verified" / "pa"
+    vdir.mkdir(parents=True, exist_ok=True)
+    (vdir / f"{doc_done}.json").write_text(
+        json.dumps({"doc_type": "lab_report", "doc_date": "2026-01-01", "source_kind": "digital", "pages": 1, "revision": 1}),
+        encoding="utf-8",
+    )
+    ticks: list[tuple[int, int]] = []
+    extract.run_extract(
+        efx.cfg,
+        _fake(efx, {"scan": _reply([])}),
+        [doc_done, doc_new],
+        engine=_NoWordsEngine(),
+        on_progress=lambda d, t: ticks.append((d, t)),
+    )
+    assert ticks == [(0, 1), (1, 1)]
+
+
 

@@ -1254,7 +1254,14 @@ def run_extract(
     for doc_id, why in batch.waiting_sending:
         rep.skip(doc_id, why)
 
-    total = len(wanted)
+    to_read: list[str] = []
+    for doc_id in wanted:
+        if (reason := skip_reason(doc_id)) is not None:
+            rep.skip(doc_id, reason)
+        else:
+            to_read.append(doc_id)
+
+    total = len(to_read)
     if on_progress is not None:
         on_progress(0, total)
     if cancel is not None and hasattr(transcriber, "cancel"):
@@ -1264,9 +1271,9 @@ def run_extract(
 
     def waiting(after: int) -> int:
         """The documents after `after` that the loop would have gone on to read: what a stop leaves for the next run."""
-        return sum(1 for d in wanted[after + 1:] if skip_reason(d) is None)
+        return sum(1 for d in to_read[after + 1:] if skip_reason(d) is None)
 
-    for idx, doc_id in enumerate(wanted):
+    for idx, doc_id in enumerate(to_read):
         if cancel is not None and cancel.is_set():
             rep.cancelled = True
             break

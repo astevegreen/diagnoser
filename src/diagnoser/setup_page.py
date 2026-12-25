@@ -380,41 +380,15 @@ def build_checklist(state: Any, cfg: MachineConfig) -> SetupSummary:
 
     steps: list[SetupStep] = []
 
-    # 1. Privacy list
-    if identities_err:
-        id_done = False
-        id_status = f"Needs attention: {identities_err}."
-    elif not all_tokens:
-        id_done = False
-        id_status = "Add at least one person's name so personal details are scrubbed before any AI tool reads your records."
-    else:
-        missing_names = [
-            t for t in all_tokens
-            if not any(n.strip() for n in identities_data.get(t, {}).get("names", []))
-        ]
-        if missing_names:
-            id_done = False
-            id_status = f"Add at least one name for {', '.join(missing_names)} so personal details can be scrubbed."
-        else:
-            id_done = True
-            id_status = f"Privacy list has names for all {len(all_tokens)} profile(s)."
-    steps.append(SetupStep(
-        id="identities",
-        number=1,
-        title="Fill in your privacy list",
-        done=id_done,
-        status_text=id_status,
-        action_href="#identities",
-        action_label="Edit privacy list",
-    ))
-
-    # 2. Profile settings
+    # 1. People & profile settings
     if profiles_err:
         prof_done = False
         prof_status = profiles_err
+        prof_href = "#profiles"
     elif not profiles_data:
         prof_done = False
-        prof_status = "No profiles found yet. Add profiles in your data folder first."
+        prof_status = "Add the first person so Diagnoser knows whose records these are."
+        prof_href = "#add-person"
     else:
         missing_display = [t for t, p in profiles_data.items() if not str(p.get("display_name") or "").strip()]
         garmin_owners = [t for t, p in profiles_data.items() if p.get("garmin") is True]
@@ -434,14 +408,43 @@ def build_checklist(state: Any, cfg: MachineConfig) -> SetupSummary:
             prof_done = True
             garmin_note = f" Garmin owner: {garmin_owners[0]}." if garmin_owners else " No Garmin owner selected (optional)."
             prof_status = f"Display names set for all {len(profiles_data)} profile(s).{garmin_note}"
+        prof_href = "#profiles"
     steps.append(SetupStep(
         id="profiles",
-        number=2,
-        title="Check profile settings",
+        number=1,
+        title="Add people & profile settings",
         done=prof_done,
         status_text=prof_status,
-        action_href="#profiles",
-        action_label="Edit profile settings",
+        action_href=prof_href,
+        action_label="Add the first person" if not profiles_data and not profiles_err else "Edit profile settings",
+    ))
+
+    # 2. Privacy list
+    if identities_err:
+        id_done = False
+        id_status = f"Needs attention: {identities_err}."
+    elif not all_tokens:
+        id_done = False
+        id_status = "Add the first person above, then list personal details to scrub from extracted text and AI read tools."
+    else:
+        missing_names = [
+            t for t in all_tokens
+            if not any(n.strip() for n in identities_data.get(t, {}).get("names", []))
+        ]
+        if missing_names:
+            id_done = False
+            id_status = f"Add at least one name for {', '.join(missing_names)} so personal details can be scrubbed."
+        else:
+            id_done = True
+            id_status = f"Privacy list has names for all {len(all_tokens)} profile(s)."
+    steps.append(SetupStep(
+        id="identities",
+        number=2,
+        title="Fill in your privacy list",
+        done=id_done,
+        status_text=id_status,
+        action_href="#identities",
+        action_label="Edit privacy list",
     ))
 
     # 3. AI reader key (Gemini API key)

@@ -612,10 +612,10 @@ Five invented people in seven plays, up to three visits each over as much as 110
 
 **The owner decided on 24 Dec 2026 that the findings need fixing.** An item marked owner still needs its choice made before it is built. The items on what the playtests miss and on installing were added after that.
 
-- [ ] **The review page cuts off the values to check** (technical). At a window 1280 pixels wide a value of 12.9 shows as "12." and a range of 13.5-17.5 as "13.5-1". The testers said so in most plays. Give the value, unit and range their full width.
-- [ ] **The privacy step says more than it does** (wording). Setup says personal details are removed "before any AI tool sees your medical records", but PDFs and pictures go to Gemini as they are, names included. Only `docs/setup-windows.md` says that. Say it on the privacy step and beside PDFs on the Extract page.
+- [x] **The review page cuts off the values to check** (technical). Fixed in `fix/playtest-review-and-setup-clarity`: `.grid` now uses `repeat(auto-fit, minmax(8.5rem, 1fr))` so Value, Unit, Range, Flag, and Collected keep their full width at 1280px. At a window 1280 pixels wide a value of 12.9 shows as "12." and a range of 13.5-17.5 as "13.5-1". The testers said so in most plays. Give the value, unit and range their full width.
+- [x] **The privacy step says more than it does** (wording). Fixed in `fix/playtest-review-and-setup-clarity`: both Setup's Privacy list and Extract's PDF/scan row now state that PDFs and scanned images sent to Google's Gemini reader go as they are, with printed names included. Setup says personal details are removed "before any AI tool sees your medical records", but PDFs and pictures go to Gemini as they are, names included. Only `docs/setup-windows.md` says that. Say it on the privacy step and beside PDFs on the Extract page.
 - [ ] **The first screen speaks to a programmer** (technical). With no person added, Home says to add a profile in `private/profiles.toml`, lists seven "couldn't check" lines and shows a terminal command. Offer one button that adds the first person.
-- [ ] **The first two setup steps are in the wrong order** (technical). Step 1 asks for a name but has no box until a person exists, and the person is added in step 2, under "Add another person".
+- [x] **The first two setup steps are in the wrong order** (technical). Fixed in `fix/playtest-review-and-setup-clarity`: Profile settings / adding the first person is now step 1 (`#add-person` opens automatically when no profiles exist) and Privacy list is step 2. Step 1 asks for a name but has no box until a person exists, and the person is added in step 2, under "Add another person".
 - [ ] **No plain way to add a new paper** (technical). Everyone had to go back into Setup's one-off steps, and "Nothing waiting" shows while a new report sits in the folder. Linda and Ruth asked for a button on Home; Anand called it confusing.
 - [ ] **A wrong start date can't be corrected** (technical). A medicine's start date is fixed once saved, and the wrong one goes onto the brief. Only a new dose, a stop or planned dates are offered.
 - [ ] **The AI settings question stops people who don't use those tools** (technical). Nobody could honestly confirm that Claude's and Antigravity's settings are off, so the step stayed open in every play. Offer "I don't use these".
@@ -624,7 +624,7 @@ Five invented people in seven plays, up to three visits each over as much as 110
   1. **Recommended:** list the app's own suggestions together with one button that accepts them all; anything without a suggestion stays one at a time.
   2. Show results by their printed name until a code is confirmed, never joined across labs.
   3. Keep one at a time and only fix the words.
-- [ ] **The progress count includes files that won't be read** (technical): "2 of 3" when one new paper is being read.
+- [x] **The progress count includes files that won't be read** (technical): "2 of 3" when one new paper is being read. Fixed in `fix/playtest-review-and-setup-clarity`: `extract.run_extract` skips already-ineligible files before calling `on_progress(0, total)`.
 - [ ] **What the brief shows** (owner, medical). In-range results are left out, so TSH appears without its free T4 and a low-normal B12 beside new numbness is missing. An empty allergy list prints a dash, which can be read as "none". Trends lists a result with no range or flag beside it.
 - [ ] **The playtests don't cover the whole way from download to follow-up visits.** The owner asked for playtests from first setup to long-term use, and then whether they cover downloading and doctor's notes. They don't. Missing:
   - [ ] **Doctor's notes from later visits** (technical). The only one is a two-line letter at the first visit, for Linda, Ruth and Anand; every later paper is a blood test. Add after-visit notes to the later visits: a changed dose, a stopped medicine, a new diagnosis, a test or referral to follow up, and a note that disagrees with what the person logged. Measure whether each one reaches the medication list, the issues and the follow-ups.
@@ -647,8 +647,8 @@ Approved by the owner on 24 Dec 2026 (nothing built yet at approval time). Seque
 
 Open checkpoints for v2:
 
-- [ ] **Turn on auto-read (Step 3):** waits until Step 1's silent-error counter and bundled synthetic test set are in place and reviewed with the owner.
-- [ ] **When Step 4 (AI connections) starts:** defaults to starting after v1 (`1.0.0`) finishes; confirm with the owner before starting Step 4 if v1 is not yet finished.
+- [ ] **Build Step 3 (auto-read) behind its off-by-default switch:** decided 24 Dec 2026 (owner): build Step 3 with auto-read switched OFF until real-world silent-error counter counts (`unchecked_edits`, `rows_added`) and a live model run on the bundled synthetic test set are reviewed with the owner.
+- [ ] **Start Step 4 (AI connections) after v1 (`1.0.0`):** decided 24 Dec 2026 (owner): finish the v1 / playtest usability fixes first, then start Step 4 once v1 finishes.
 - [ ] **Whether scans may ever be auto-read:** deferred until digital PDFs have proved themselves (separate later owner decision; PLAN §6 M1.3 holds for scans).
 - [ ] **Mobile logging for non-technical users (after v1):** open question on simplifying Google Form + Apps Script setup (one-click template, setup by a helper, or revisiting PLAN §6.1's "nothing to host" and the native-app non-goal).
 
