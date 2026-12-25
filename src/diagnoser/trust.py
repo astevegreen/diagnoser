@@ -21,6 +21,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from diagnoser import normalize, rowkey
+from diagnoser.dates import is_iso_day
 from diagnoser.errors import UserError
 from diagnoser.paths import atomic_write_text
 
@@ -35,6 +36,7 @@ LOADED_TIERS = (CONFIRMED, IMPORTED, AUTO_READ, NOT_CHECKED)
 MARKS = {AUTO_READ: "Auto-read", NOT_CHECKED: "Not checked"}  # loaded, though nobody vouched for the value: what each page prints beside it
 UNCHECKED = tuple(MARKS)  # they never close a follow-up, and the brief asks for each before printing it
 AUTO_READ_TABLES = frozenset({"lab_results", "measurements"})
+LAB_TYPES = frozenset({"lab_report", "lab_panel"})  # digital lab PDFs only: a clinic letter quoting results isn't one
 CHECKS_VERSION = "checks-v1"
 
 ROW_CONFIRMED = "row_confirmed"
@@ -155,6 +157,7 @@ def _fully_reviewed(rec: dict) -> bool:
         rec.get("verified_at")
         and rec.get("source_kind") in PAGED_KINDS
         and rec.get("authored_by") == "provider"
+        and rec.get("doc_type") in LAB_TYPES
         and rec.get("lab_results")
         and not any(listed_rows(rec, NOT_CHECKED, t) for t in ROW_LISTS[NOT_CHECKED])
     )
@@ -364,6 +367,11 @@ def _has_printed_range(row: dict) -> bool:
     )
 
 
+def _settled_day(day) -> bool:
+    """Whether a row's date is a real day, with or without a time: "14/03/2025" is left as printed for a person to read."""
+    return isinstance(day, str) and is_iso_day(day[:10]) and day[10:11] in ("", "T")
+
+
 def derive_document_tiers(
     doc_id: str,
     rec: dict,
@@ -426,6 +434,7 @@ def derive_document_tiers(
         enabled
         and rec.get("authored_by") == "provider"
         and rec.get("source_kind") == "digital"
+        and rec.get("doc_type") in LAB_TYPES
         and model_ok
         and bool(lk)
         and lk in reviewed_labs
@@ -453,7 +462,7 @@ def derive_document_tiers(
             if row.get("page") in unread_pages:
                 row_tiers.append(NEEDS_REVIEW)
                 continue
-            if date_unsettled_doc or not (row.get(date_key) or rec.get("doc_date")):
+            if date_unsettled_doc or not _settled_day(row.get(date_key) or rec.get("doc_date")):
                 row_tiers.append(NEEDS_REVIEW)
                 continue
             if _row_has_blocking_check(checks, table, i, row.get("page")):
@@ -477,19 +486,25 @@ def sample_rows(
     rate: int = 10,
     max_rows: int = 5,
 ) -> list[tuple[str, int, str]]:
-    """Deterministic 1-in-``rate`` audit sampling: returns up to ``max_rows`` ``(table, index, row_key)`` tuples."""
+    """Deterministic 1-in-``rate`` audit sampling: the document's first ``max_rows`` rows used on trust, less those a
+    person has confirmed since, as ``(table, index, row_key)``. A confirmed row keeps its place in the sample, so
+    confirming one doesn't bring up the next and the sample ends after ``max_rows``."""
     if rate < 1 or max_rows < 1:
         return []
     head = doc_id[:8]
     if not re.fullmatch(r"[0-9a-f]{8}", head) or int(head, 16) % rate != 0:
         return []
     picked: list[tuple[str, int, str]] = []
+    seen = 0
     for table in ("lab_results", "measurements"):
         row_tiers = tiers.get(table) or []
         keys = rowkey.keys(rec, table)
         for i, tier in enumerate(row_tiers):
-            if tier == AUTO_READ and i < len(keys):
+            if tier not in (AUTO_READ, CONFIRMED) or i >= len(keys):
+                continue
+            if tier == AUTO_READ:
                 picked.append((table, i, keys[i]))
-                if len(picked) >= max_rows:
-                    return picked
+            seen += 1
+            if seen >= max_rows:
+                return picked
     return picked

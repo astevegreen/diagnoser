@@ -332,7 +332,7 @@
       {% endif %}
       {% for add in event_adds %}
       <details class="sub" id="add-{{ add.table }}"{% if add.typed %} open{% endif %}>
-        <summary>Add a {{ add.what }} the page prints</summary>
+        <summary>Add {{ "an" if add.what[0] in "aeiou" else "a" }} {{ add.what }} the page prints</summary>
         {% if add.table == "family_history" %}
         <p class="muted">One row for one relative and one illness, never the person's own. Say who by relation only, as mother or maternal aunt: never a name, a birth date or a year. "No family history of" something is the relative family with Doesn't have it. Empty rows are ignored, and Save draft gives you more of them.</p>
         {% elif add.table == "questionnaires" %}

@@ -597,7 +597,7 @@ def sample_items(root: Path, *, auto_read: bool = False) -> list[dict]:
     from diagnoser import trust
 
     vroot = root / "verified"
-    if not vroot.is_dir():
+    if not auto_read or not vroot.is_dir():  # switched off, every such row waits in Review instead
         return []
     trust_ctx = _load_trust_context(root)
     out: list[dict] = []
@@ -1076,7 +1076,8 @@ def screen(root: Path, profile: str, doc_id: str, typed: dict[str, str] | None =
     reading = open_reading(staging)
     from diagnoser import note_reading
 
-    q = queue(root)
+    auto_read = bool(cfg is not None and cfg.auto_read_digital_labs)
+    q = queue(root, auto_read=auto_read)
     here = q.index((profile, doc_id)) if (profile, doc_id) in q else -1
     tabular_full = False
     if rec.get("source_kind") == TABULAR:
@@ -1162,7 +1163,7 @@ def screen(root: Path, profile: str, doc_id: str, typed: dict[str, str] | None =
         "read_results": note_reading.held(root, profile, doc_id) is not None,
         "position": here + 1, "total": len(q),
         "next": q[here + 1] if 0 <= here < len(q) - 1 else None,
-        "progress": progress_counts(root),
+        "progress": progress_counts(root, auto_read=auto_read),
     }
 
 
@@ -1971,9 +1972,15 @@ def _read_verified(path: Path, doc_id: str) -> dict:
 
 
 def reopen(root: Path, profile: str, doc_id: str, machine: str, now: str | None = None) -> dict:
-    """Send a verified document back through the screen for a correction. Returns the event."""
+    """Send a verified document back through the screen for a correction. Returns the event.
+
+    One a person verified opens with no warnings: they were answered then. One read automatically keeps those of its rows,
+    since nobody has seen them."""
+    from diagnoser import trust
+
     now = now or _now()
     current = _read_verified(verified_path(root, profile, doc_id), doc_id)
+    unseen = current["reading"].get("checks") or [] if trust.is_auto_read_doc(current) else []
     path = staging_path(root, profile, doc_id)
     try:
         before = path.read_text(encoding="utf-8") if path.exists() else None
@@ -1991,7 +1998,8 @@ def reopen(root: Path, profile: str, doc_id: str, machine: str, now: str | None 
     staging |= {
         "record": {k: v for k, v in current.items() if k not in _META},
         "status": REOPENED, "reopened": {"from_revision": revision, "at": now, "machine": machine},
-        "revisions": kept_revisions(staging, current), "checks": [],
+        "revisions": kept_revisions(staging, current),
+        "checks": [c for c in unseen if isinstance(c, dict) and "table" in c and "index" in c],
     }
     staging.pop("review", None)
     staging.pop("reading", None)  # one left by a correction made elsewhere since

@@ -301,7 +301,10 @@ def setup_router(state, render, load, messages: dict[str, tuple[str, str]]) -> A
                     )
                 finally:
                     state.run_lock.release()
-        msg_code = "auto_read_on" if enabled else "auto_read_off"
+        msg_code = "auto_read_off"
+        if enabled:
+            usable = cfg.data_root is not None and setup_page._load_qualified_models(cfg.data_root)
+            msg_code = "auto_read_on" if usable else "auto_read_no_model"
         return RedirectResponse(f"/setup?msg={msg_code}#auto-read", status_code=303)
 
     @router.post("/setup/run/inventory")

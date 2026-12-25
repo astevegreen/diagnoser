@@ -160,6 +160,7 @@ MESSAGES = {
     "row_confirmed": ("ok", "Value confirmed. It now counts as confirmed on Trends, Briefs, and context."),
     "row_rejected": ("warn", "Marked as wrong. Auto-read is suspended for this lab and model, and its unconfirmed rows returned to Review."),
     "auto_read_on": ("ok", "Auto-read for digital lab PDFs is on. Unconfirmed rows from qualified models and reviewed labs are now applied."),
+    "auto_read_no_model": ("warn", "Auto-read is on, but no reading model has passed the test set yet, so nothing is read automatically: every result still waits in Review."),
     "auto_read_off": ("ok", "Auto-read for digital lab PDFs is off. All unconfirmed auto-read rows have returned to Review without moving any files."),
     "brief_questions_saved": ("ok", "Questions for the doctor saved. They will appear on the brief."),
     "mapped": ("ok", "Saved to the map. Press Update database on Setup to fill the codes into the cache."),

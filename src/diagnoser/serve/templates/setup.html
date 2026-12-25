@@ -461,7 +461,9 @@
       <span class="badge calm">{{ "On" if auto_read_digital_labs else "Off" }}</span>
     </summary>
     <p class="muted">When turned on, numeric rows from qualified models on digital provider lab PDFs that pass every check (and come from a lab with a reviewed first document) appear marked <strong>Auto-read</strong> without waiting in Review. Scans, non-lab tables, and flagged rows always wait. Leave this off until you have reviewed the silent-error counts and synthetic test-set qualification.</p>
-    <p class="muted">Silent-error counter (counts only): <strong>{{ silent_errors.unchecked_rows }}</strong> unchecked row(s), <strong>{{ silent_errors.unchecked_edits }}</strong> edited/dropped after no check fired, <strong>{{ silent_errors.rows_added }}</strong> added by hand. <strong>{{ silent_errors.skipped_rows }}</strong> more were saved as not checked, so nobody knows about those. Qualified model entries: <strong>{{ qualified_models | length }}</strong>.</p>
+    <p class="muted">Silent-error counter (counts only): <strong>{{ silent_errors.unchecked_rows }}</strong> unchecked row(s), <strong>{{ silent_errors.unchecked_edits }}</strong> edited/dropped after no check fired, <strong>{{ silent_errors.rows_added }}</strong> added by hand. <strong>{{ silent_errors.skipped_rows }}</strong> more were saved as not checked, so nobody knows about those.</p>
+    {% if qualified_models %}<p class="muted">Reading models that passed the test set: <strong>{{ qualified_models | length }}</strong>.</p>
+    {% else %}<p class="banner info" id="auto-read-no-model">No reading model has passed the test set yet, so turning this on changes nothing for now: every result still waits in Review.</p>{% endif %}
     <form method="post" action="/setup/auto-read" class="setup-form">
       <label class="checkbox-row"><input type="checkbox" name="auto_read_digital_labs" value="on"{% if auto_read_digital_labs %} checked{% endif %}> Enable auto-read for qualified digital lab PDFs</label>
       <button type="submit" class="secondary">Save auto-read setting</button>

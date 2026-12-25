@@ -1023,9 +1023,12 @@ def page_model(state: Any, *, active_section: str | None = None) -> dict[str, An
 
 
 def _load_qualified_models(root: Path) -> list[dict]:
+    """The readers that passed the test set as the app reads today: another prompt or set of checks needs a new pass."""
     from diagnoser import trust
+    from diagnoser.contract import PROMPT_VERSION
 
-    return trust.load_qualifications(root)
+    return [e for e in trust.load_qualifications(root) if e.get("passed") is True and e.get("prompt_version") == PROMPT_VERSION
+            and e.get("checks_version") == trust.CHECKS_VERSION]
 
 
 def _clean_lines(raw: str) -> list[str]:

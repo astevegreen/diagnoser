@@ -305,6 +305,8 @@ def test_trends_evidence_brief_confirm_and_setup_toggle(fx):
     assert any(r["name"] == "Glucose" for r in brief_after["sections"]["labs"]["rows"])
 
     # 4. Setup off-by-default switch toggles OFF and rebuilds without moving files
+    r_on = client.post("/setup/auto-read", data={"auto_read_digital_labs": "on"}, headers=POST)
+    assert r_on.headers["location"] == "/setup?msg=auto_read_on#auto-read"
     r_off = client.post("/setup/auto-read", data={}, headers=POST)
     assert r_off.status_code == 303
     assert "msg=auto_read_off" in r_off.headers["location"]
@@ -567,3 +569,19 @@ def test_row_crop_png_reads_auto_read_verified_doc(fx, monkeypatch):
     r_crop = client.get(f"/review/pa/{auto_id}/crop/lab_results/0.png")
     assert r_crop.status_code == 200
     assert r_crop.content.startswith(b"\x89PNG")
+
+
+def test_setup_says_that_nothing_is_read_automatically_until_a_model_passes(fx):
+    root = fx.data_root
+    _state, client = _client(fx)
+    assert 'id="auto-read-no-model"' in client.get("/setup").text
+    r = client.post("/setup/auto-read", data={"auto_read_digital_labs": "on"}, headers=POST)
+    assert r.headers["location"] == "/setup?msg=auto_read_no_model#auto-read"
+    assert "no reading model has passed the test set yet" in client.get("/setup?msg=auto_read_no_model").text
+    # A failed run, or a pass with an older prompt, is no pass.
+    for prompt, passed in ((PROMPT_VERSION, False), ("an-older-prompt", True)):
+        trust.record_qualification(root, reader="gemini", model="test-model-1", prompt_version=prompt, checks_version=trust.CHECKS_VERSION, passed=passed)
+    assert 'id="auto-read-no-model"' in client.get("/setup").text
+    _qualify(root)
+    page = client.get("/setup").text
+    assert 'id="auto-read-no-model"' not in page and "Reading models that passed the test set: <strong>1</strong>" in page
