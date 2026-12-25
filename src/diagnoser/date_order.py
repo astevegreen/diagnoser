@@ -621,9 +621,7 @@ def verified_fields(staging: dict, asked: str | None, final: Callable[[str, int 
         return {}
     if other:
         return {"date_order": OTHER[order], "date_order_basis": PERSON}
-    # A page whose dates have one reading each has none to keep: what was checked is the order it goes against the lab with.
-    plain = fact["basis"] == CONFLICT and fact.get("numeric") and not any(either_way(r.get("printed")) for r in _reads(seen))
-    if said or ((kept or plain) and checked and asked in ORDERS and fact["basis"] not in KNOWN):
+    if said or (kept and checked and asked in ORDERS and fact["basis"] not in KNOWN):
         return {"date_order": order, "date_order_basis": PERSON}
     if fact["basis"] == CONFLICT and set(fact.get("proof") or ()) | {OTHER[o] for o in fact.get("ruled_out") or ()} == {order} and fact.get("proof"):
         return {"date_order": order, "date_order_basis": PROOF}  # only the lab's other reports disagree, and now they no longer teach

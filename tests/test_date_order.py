@@ -410,8 +410,8 @@ def test_proof_in_the_document_is_enough_and_a_conflict_is_held(reports):
     assert reports.staged(third)["date_order"]["basis"] == "conflict" and reports.screen(third)["date_order"]["unsure"]
 
 
-@pytest.mark.parametrize(("folded", "basis"), [(False, "person"), (True, "proof")])
-def test_a_checked_report_that_disproves_the_labs_order_ends_what_the_lab_taught(reports, folded, basis):
+@pytest.mark.parametrize("folded", [False, True])
+def test_a_checked_report_that_disproves_the_labs_order_ends_what_the_lab_taught(reports, folded):
     first = reports.add()
     reports.switch(first, DAY_FIRST)
     assert reports.verify(first)["date_order_basis"] == "person"
@@ -422,9 +422,18 @@ def test_a_checked_report_that_disproves_the_labs_order_ends_what_the_lab_taught
         checks = [{"table": "lab_results", "index": 0, "page": 1, "kind": "value_not_on_row"}]
         path.write_text(json.dumps(reports.staged(second) | {"checks": checks}), encoding="utf-8")
     rec = reports.verify(second)  # and no button pressed
-    assert (rec["date_order"], rec["date_order_basis"]) == (MONTH_FIRST, basis)
+    assert (rec["date_order"], rec["date_order_basis"]) == (MONTH_FIRST, "proof")
     third = reports.add("06/04/2025")
     assert reports.verified(third) is None and reports.staged(third)["date_order"]["hold"]
+
+
+def test_a_report_that_proves_both_orders_teaches_neither(reports):
+    first = reports.add("14/03/2025", also=["Sent: 03/14/2025"])
+    assert reports.staged(first)["date_order"]["basis"] == "conflict"
+    typed = {"doc_date": "2025-03-14", "lab-0-collected_at": "2025-03-14", "lab-1-collected_at": "2025-03-14"}
+    assert reports.verify(first, **typed)["date_order_basis"] == "conflict"  # typed by hand, day first, and no button pressed
+    second = reports.add("06/04/2025")
+    assert reports.verified(second) is None and reports.staged(second)["date_order"]["hold"]
 
 
 def test_a_conflict_whose_dates_were_typed_over_confirms_nothing(reports):
