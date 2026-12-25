@@ -595,6 +595,8 @@ def _maybe_auto_read(
     if len(candidates) >= 2:
         checks.append({"kind": "multiple_candidate_dates"})
     order = staging.get("date_order") or {}
+    if order.get("basis") in (date_order.LAB, date_order.SETTING) and not date_order.all_open(root, profile):
+        return False
     if order.get("hold"):
         checks.append({"kind": date_order.UNSURE})
     reading = {

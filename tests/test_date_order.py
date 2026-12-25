@@ -190,6 +190,17 @@ def test_signals_that_disagree_hold_the_document(lines, stored, lab, order):
     assert decide(_found(lines, stored), lab) == Decision(order, "conflict", hold=True)
 
 
+@pytest.mark.parametrize(("lab", "setting", "expected"), [
+    (DAY_FIRST, None, Decision(DAY_FIRST, "conflict", hold=True)),
+    (None, DAY_FIRST, Decision(DAY_FIRST, "conflict", hold=True)),
+    (None, MONTH_FIRST, Decision(MONTH_FIRST, "setting")),
+    (None, None, Decision(MONTH_FIRST, "unset", hold=True)),
+])
+def test_an_order_the_lab_has_printed_otherwise_is_doubted(lab, setting, expected):
+    assert decide(_found([], "05/03/2025"), lab, setting, {MONTH_FIRST}) == expected
+    assert decide(_found(["Printed 14/03/2025"], "05/03/2025"), None, setting, {MONTH_FIRST}) == Decision(DAY_FIRST, "proof")
+
+
 def test_a_setting_that_the_document_disproves_holds_nothing():
     assert decide(_found(["Printed 14/03/2025"], "05/03/2025"), None, MONTH_FIRST) == Decision(DAY_FIRST, "proof")
 
@@ -214,21 +225,21 @@ def test_a_lab_teaches_only_what_was_proved_or_said(tmp_path):
     key = trust.lab_key({"facility": "Synth Lab"})
     for n, basis in enumerate(("ruled_out", "lab", "setting", "unset", "conflict")):
         _verified(tmp_path, f"{n:016x}", DAY_FIRST, basis)
-        assert date_order.lab_order(tmp_path, "pa", key) is None, basis
+        assert date_order.lab_order(tmp_path, "pa", key).order is None, basis
     for basis in ("proof", "person"):
         _verified(tmp_path, "a" * 16, DAY_FIRST, basis)
-        assert date_order.lab_order(tmp_path, "pa", key) == DAY_FIRST
-        assert date_order.lab_order(tmp_path, "pa", key, but="a" * 16) is None  # never from itself
-    assert date_order.lab_order(tmp_path, "pb", key) is None and date_order.lab_order(tmp_path, "pa", "") is None
+        assert date_order.lab_order(tmp_path, "pa", key).order == DAY_FIRST
+        assert date_order.lab_order(tmp_path, "pa", key, but="a" * 16).order is None  # never from itself
+    assert date_order.lab_order(tmp_path, "pb", key).order is None and date_order.lab_order(tmp_path, "pa", "").order is None
     _verified(tmp_path, "b" * 16, MONTH_FIRST, "proof")
-    assert date_order.lab_order(tmp_path, "pa", key) is None  # it printed both
+    assert date_order.lab_order(tmp_path, "pa", key).order is None  # it printed both
 
 
 def test_two_labs_of_one_person_keep_their_own_order(tmp_path):
     _verified(tmp_path, "a" * 16, DAY_FIRST, "person", lab="Lab One")
     _verified(tmp_path, "b" * 16, MONTH_FIRST, "proof", lab="Lab Two")
     keys = [trust.lab_key({"facility": f}) for f in ("Lab One", "Lab Two", "Lab Three")]
-    assert [date_order.lab_order(tmp_path, "pa", k) for k in keys] == [DAY_FIRST, MONTH_FIRST, None]
+    assert [date_order.lab_order(tmp_path, "pa", k).order for k in keys] == [DAY_FIRST, MONTH_FIRST, None]
 
 
 def test_a_verified_file_holds_only_known_words():
@@ -428,6 +439,33 @@ def test_a_checked_report_that_disproves_the_labs_order_ends_what_the_lab_taught
     assert reports.verified(third) is None and reports.staged(third)["date_order"]["hold"]
 
 
+def test_a_waiting_report_that_disproves_the_labs_order_holds_the_ones_after_it(reports):
+    first = reports.add()
+    reports.switch(first, DAY_FIRST)
+    reports.verify(first)
+    assert reports.verified(reports.add("06/04/2025"))["date_order_basis"] == "lab"
+    proving = reports.add("03/14/2025")
+    assert reports.verified(proving) is None  # it waits, for it is against what the lab taught
+    held, other = reports.add("07/04/2025"), reports.add("04/14/2025")
+    assert reports.verified(held) is None and reports.verified(other) is None
+    fact = reports.staged(held)["date_order"]
+    assert (fact["order"], fact["basis"], fact["hold"]) == (DAY_FIRST, "conflict", True)
+    for doc in (proving, other):
+        review.dismiss(reports.root, "pa", doc, "desktop")
+    assert reports.verified(reports.add("08/04/2025"))["date_order_basis"] == "lab"  # a dismissed one says nothing
+
+
+def test_a_waiting_report_against_the_setting_holds_too_and_teaches_nothing(reports):
+    reports.setting(DAY_FIRST)
+    proving = reports.add("03/14/2025")  # the lab's first report, so it waits for a person
+    assert reports.staged(proving)["date_order"]["basis"] == "proof" and reports.verified(proving) is None
+    held, elsewhere = reports.add("06/04/2025"), reports.add("06/04/2025", lab="Lab B")
+    assert reports.staged(held)["date_order"]["basis"] == "conflict" and reports.staged(elsewhere)["date_order"]["basis"] == "setting"
+    review.verify(reports.root, "pa", proving, reports.form(proving), "desktop", cfg=reports.fx.cfg)
+    rec = reports.verified(held)  # now a person has checked it, and the lab's order is known
+    assert (rec["doc_date"], rec["date_order_basis"]) == ("2025-06-04", "lab")
+
+
 def test_a_report_that_proves_both_orders_teaches_neither(reports):
     first = reports.add("14/03/2025", also=["Sent: 03/14/2025"])
     assert reports.staged(first)["date_order"]["basis"] == "conflict"
@@ -500,7 +538,7 @@ def test_a_correction_shows_how_a_switched_document_was_read_and_can_take_it_bac
     may = "2025-05-03"
     rec = reports.verify(doc, doc_date=may, **{"lab-0-collected_at": may, "lab-1-collected_at": may})
     assert (rec["date_order"], rec["date_order_basis"]) == (MONTH_FIRST, "person")
-    assert date_order.lab_order(reports.root, "pa", key) == MONTH_FIRST
+    assert date_order.lab_order(reports.root, "pa", key).order == MONTH_FIRST
 
 
 def _two_dates(reports):

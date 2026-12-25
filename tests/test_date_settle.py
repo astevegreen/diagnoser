@@ -127,6 +127,13 @@ def _a_verified_file_held(r):
     _hold_file(r, path)
 
 
+def _a_waiting_file_held(r):
+    """It may prove the lab's other order."""
+    path = r.root / "staging" / "pa" / f"{'e' * 16}.json"
+    path.write_text("{}", encoding="utf-8")
+    _hold_file(r, path)
+
+
 def _an_event_file_held(r):
     """It may hold the "Wrong value" that stopped the lab."""
     r.patch.setattr(events, "read_counted", lambda *a, **k: ([], 1))
@@ -164,7 +171,7 @@ def _never_said(r):
 
 
 @pytest.mark.parametrize("gate", [_name_listed_since, _never_said, _off, _draft, _unqualified, _new_checks, _old_prompt, _checked_row, _unread, _wrong, _several_dates,
-                                  _read_from_a_note, _a_verified_file_held, _an_event_file_held, _another_author, _dismissed, _new_lab, _no_range])
+                                  _read_from_a_note, _a_verified_file_held, _a_waiting_file_held, _an_event_file_held, _another_author, _dismissed, _new_lab, _no_range])
 def test_every_other_gate_still_holds_it(held, gate):
     gate(held)
     assert _save(held) == [] and held.verified(held.doc) is None

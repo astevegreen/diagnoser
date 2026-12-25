@@ -136,7 +136,7 @@
         {% if date_order.apart %}<p>{{ date_order.apart }} of the dates printed this way {{ "was" if date_order.apart == 1 else "were" }} changed or moved since the document was read. The button may leave {{ "it" if date_order.apart == 1 else "them" }} as {{ "it is" if date_order.apart == 1 else "they are" }}, so check each date.</p>{% endif %}
         <div class="setup-btn-row"><button type="submit" name="action" value="read_{{ date_order.other }}" class="secondary" formnovalidate>No, read them all {{ date_order.other_words }}</button>
         {% if not date_order.said %}<button type="submit" name="action" value="read_{{ date_order.order }}" class="secondary" formnovalidate>Yes, {{ date_order.words }}</button>{% endif %}</div>
-        <p class="muted">Your answer is kept when you verify. Later reports for this person that name the same lab are then read the same way, unless its earlier reports have used both orders: then they go by this person's date setting, or wait for you.{% if date_order.standing %} Verifying with every row checked, and a date like this left as it was read, also counts as a yes.{% endif %}</p>
+        <p class="muted">Your answer is kept when you verify. Later reports for this person that name the same lab are then read the same way, unless its earlier reports have used both orders: then one whose dates can be read both ways waits for you.{% if date_order.standing %} Verifying with every row checked, and a date like this left as it was read, also counts as a yes.{% endif %}</p>
       </fieldset>
       {% endif %}
       {% if candidate_dates %}
