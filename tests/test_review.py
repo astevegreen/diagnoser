@@ -930,7 +930,7 @@ def test_the_review_page_says_where_a_printed_date_was_read_from(fx):
     page = _client(fx).get(f"/review/pa/{_id(fx, 'letterhead')}").text
     assert page.count("Read as 2025-03-14 from 03/14/2025, month first.") == 2  # the document date and the first lab row
     assert "Read as 2025-03-14T08:15 from 3-14-2025 08:15, month first." in page
-    assert "Read as 2025-09-12 from 09/12/2025, month first." in page  # a follow-up's due date
+    assert "Read as 2025-09-12 from 09/12/2025, month first, as the document's own dates show." in __import__("html").unescape(page)  # a follow-up's due date
 
 
 def test_review_shows_unread_rows_banner_and_adds_lab_result(ofx):

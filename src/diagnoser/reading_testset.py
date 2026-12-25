@@ -19,8 +19,9 @@ import re
 from collections import Counter
 from collections.abc import Callable
 from dataclasses import asdict, dataclass, field
+from datetime import date
 
-from diagnoser import trust
+from diagnoser import date_order, trust
 from diagnoser.checks import (
     Check,
     check_dates,
@@ -584,9 +585,9 @@ CASES: tuple[TestCase, ...] = (
                 id="day_first_date_misread",
                 description="14/03/2025 read as 15 March 2025",
                 rows=_but(_DAY_FIRST, 0, collected_at="2025-03-15"),
-                expected_caught=False,
+                expected_caught=True,
                 expected_kind="collection_date_not_printed",
-                note="Dates are read month first, so this page shows the date check no date to compare with.",
+                note="The 14th can only be a day, so the page itself shows that it prints days first (date_order.py).",
             ),
         ),
         facility="Placeholder Infirmary Pathology",
@@ -705,7 +706,6 @@ KNOWN_GAPS: frozenset[tuple[str, str]] = frozenset({
     ("multi_date_cumulative", "earlier_draw_left_out"),
     ("detection_limit_and_flags", "flag_left_out"),
     ("detection_limit_and_flags", "test_name_shortened"),
-    ("day_first_date", "day_first_date_misread"),
     ("side_by_side_panels", "right_column_test_left_out"),
     ("no_unit_printed", "unit_invented"),
     ("no_unit_printed", "row_doubled"),
@@ -732,14 +732,27 @@ def render_words(case: TestCase) -> dict[int, list[Word]]:
         return {n: page_words(page) for n, page in enumerate(doc, 1)}
 
 
+_READ_ON = date(2026, 1, 1)  # the day the reports count as first read, so a verdict never depends on the clock
+
+
+def _order(words: dict[int, list[Word]], stored: list[tuple[str, str]] = ()) -> dict | None:
+    """The order of a report's dates, from the report alone: no earlier reports and no setting stand behind it."""
+    found = date_order.evidence([" ".join(line) for line in printed_lines(words)], stored, on=_READ_ON)
+    if found is None:
+        return None
+    got = date_order.decide(found)
+    return found | {"order": got.order, "basis": got.basis, "hold": got.hold}
+
+
 def _run_checks(
-    case: TestCase, rows: list[dict], measured: list[dict], words: dict[int, list[Word]]
+    case: TestCase, rows: list[dict], measured: list[dict], words: dict[int, list[Word]], order: dict | None
 ) -> tuple[list[Check], list[dict], list[str], list[str]]:
     """What `extract` runs on lab rows and measurements: (checks, unread rows by page, other people named, candidate dates)."""
     checks = check_lab_rows(rows, words) + check_measurements(measured, words, rows)
     checks += check_flags(rows) + check_measurement_flags(measured)
     checks += [Check(t, i, {"measurements": measured, "lab_results": rows}[t][i]["page"], kind) for t, i, kind in check_homes(measured, rows)]
-    date_checks, candidates = check_dates(rows, measured, words, skip_dates=set(case.skip_dates))
+    date_checks, candidates = check_dates(
+        rows, measured, words, skip_dates=set(case.skip_dates), day_first=date_order.day_first(order))
     all_lines = "\n".join(" ".join(line) for line in printed_lines(words))
     wrong = check_wrong_person(all_lines, case.profile, TEST_IDENTITIES)
     return checks + date_checks, unread_result_rows(rows, measured, words), wrong, candidates
@@ -751,11 +764,11 @@ def _kinds(checks: list[Check], unread: list[dict], wrong: list[str]) -> tuple[s
 
 def evaluate_case(case: TestCase) -> CaseResult:
     words = render_words(case)
-    checks, unread, wrong, candidates = _run_checks(case, list(case.truth), list(case.measured), words)
+    checks, unread, wrong, candidates = _run_checks(case, list(case.truth), list(case.measured), words, _order(words))
     scenarios: list[ScenarioResult] = []
     for err in case.planted_errors:
         measured = case.measured if err.measured is None else err.measured
-        *found, sc_candidates = _run_checks(case, list(err.rows), list(measured), words)
+        *found, sc_candidates = _run_checks(case, list(err.rows), list(measured), words, _order(words))
         kinds = _kinds(*found)
         scenarios.append(
             ScenarioResult(
@@ -847,18 +860,20 @@ def _says(sig: tuple[str, ...]) -> str:
 
 def _as_record(
     case: TestCase, reply: dict, request: TranscribeRequest, words: dict[int, list[Word]]
-) -> tuple[dict, list[Check], set[int], bool]:
-    """A reply taken through extraction's own steps: (record, checks, pages with an unread row, whether it is the wrong person's)."""
+) -> tuple[dict, list[Check], set[int], bool, bool]:
+    """A reply taken through extraction's own steps: (record, checks, pages with an unread row, whether it is the wrong
+    person's, whether the order of its dates is in doubt)."""
     extraction = validate(reply)
     rows, measured = ([r.model_dump() for r in t] for t in (extraction.lab_results, extraction.measurements))
-    checks, unread, wrong, _candidates = _run_checks(case, rows, measured, words)
+    order = _order(words, date_order.stored_dates(extraction))
+    checks, unread, wrong, _candidates = _run_checks(case, rows, measured, words, order)
     scrub = Scrubber([n for person in TEST_IDENTITIES["profiles"].values() for n in person["names"]])
-    record = to_record(extraction, scrub)
+    record = to_record(extraction, scrub, order=order)
     if not record.get("doc_date") and (found := detect_doc_date(None, request.pages[0].text_layer.splitlines(), scrub=scrub)):
         record["doc_date"] = found
     checks = split_pressures(record, checks, [])
     checks += blank_identity_rows(record, scrub)
-    return record, checks, {u["page"] for u in unread}, bool(wrong)
+    return record, checks, {u["page"] for u in unread}, bool(wrong), bool(order and order["hold"])
 
 
 def _judge(
@@ -870,12 +885,12 @@ def _judge(
         "lab_results": list(case.truth), "measurements": list(case.measured),
     }, request, words)
     try:
-        record, checks, unread_pages, wrong = _as_record(case, reply, request, words)
+        record, checks, unread_pages, wrong, unsure = _as_record(case, reply, request, words)
     except UserError as exc:
         return [], [f"{case.id}: {exc}"], []
     silent: list[str] = []
     caught: list[str] = []
-    held = [c.as_dict() for c in checks]
+    held = [c.as_dict() for c in checks] + ([{"kind": date_order.UNSURE}] if unsure else [])
     day_first = any(_DAY_FIRST_DATE.fullmatch(d) for d in case.doc_dates)
     for table, compared in _COMPARED.items():
         supported = {_row_sig(r, compared, day_first): _row_sig(r, _OPTIONAL[table], day_first) for r in key.get(table) or []}
@@ -906,7 +921,7 @@ def _judge(
         silent.append(f"{case.id}: gave the wrong document date")
     if silent or caught:
         return silent, caught, []
-    alarms = sorted({c.kind for c in checks if c.kind != "out_of_range"} | ({"unread_result_row"} if unread_pages else set()))
+    alarms = sorted({c.kind for c in checks if c.kind != "out_of_range"} | ({"unread_result_row"} if unread_pages else set()) | ({date_order.UNSURE} if unsure else set()))
     return [], [], [f"{case.id}: read right, but held by {', '.join(alarms)}"] if alarms else []
 
 

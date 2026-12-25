@@ -143,6 +143,7 @@ MESSAGES = {
     "sending_leave": ("ok", "Saved. That file is left out, and nothing reads it."),
     "unchanged": ("warn", "Nothing changed."),
     "draft": ("ok", "Draft saved. It opens here next time, on either machine."),
+    "order_applied": ("ok", "The dates below are read the way you said. Dates you typed yourself stay as they are; check them, then press Verify."),
     "date_applied": ("ok", "Collection date applied to the document and its rows; check them below, then press Verify."),
     "verified": ("ok", "Verified. The document moved to verified/; here is the next one."),
     "dismissed": ("ok", "Dismissed from the review queue. The original file was left untouched."),
@@ -1382,6 +1383,9 @@ def create_app(state: ServeState) -> FastAPI:
             if action == "apply_date":
                 review.apply_candidate_date(cfg.data_root, profile, doc_id, form, form.get("picked_doc_date", ""))
                 return RedirectResponse(f"/review/{profile}/{doc_id}?msg=date_applied", status_code=303)
+            if action in ("read_month_first", "read_day_first"):
+                review.apply_date_order(cfg.data_root, profile, doc_id, form, action.removeprefix("read_"))
+                return RedirectResponse(f"/review/{profile}/{doc_id}?msg=order_applied", status_code=303)
             review.save_draft(cfg.data_root, profile, doc_id, form)
         except (UserError, OSError) as exc:
             # Keep what was typed, and show the screen again with the reason (rendered here, never put in a URL).

@@ -224,7 +224,7 @@ A live SQLite file in a synced folder risks torn writes and conflict copies. So 
 | Location | Holds | Written by | Agents |
 |---|---|---|---|
 | Raw roots: the owner's existing Drive folders. They are listed per profile in `private/profiles.toml` and mounted per machine in `.local/machine.toml`; they stay in place (owner, 6). | Originals, never moved or renamed | the owner, or the second adult uploading from their own devices | denied |
-| `<root>/private/` | `identities.json`; `profiles.toml` (token → display name, raw roots, verified emails allowed to log); `inventory.json` (`doc_id` → root, relative path, SHA-256); `import_key.txt` (the Garmin import key); `wearable_assignments.json` (the owner's pick of a mapping for a CSV that two match) | the page and the inventory | denied |
+| `<root>/private/` | `identities.json`; `profiles.toml` (token → display name, raw roots, verified emails allowed to log, usual date order); `inventory.json` (`doc_id` → root, relative path, SHA-256); `import_key.txt` (the Garmin import key); `wearable_assignments.json` (the owner's pick of a mapping for a CSV that two match) | the page and the inventory | denied |
 | `…/staging/<profile>/<doc_id>.json` | The extraction, cached Gemini response, scrub highlights and review progress, so review resumes on either machine | extraction and verification | denied |
 | `…/verified/<profile>/<doc_id>.json` (+ `.md`) | **Source of truth** after review. Written atomically, with `revision` and `machine`. | verification | through `diagnoser` only |
 | `…/events/<profile>/<yyyy-mm>/<machine>-<yyyy-mm-dd>.jsonl` | Everything typed by hand: check-ins, medication-log entries, list confirmations, exclusions, hypothesis status, reconciliation answers, red-flag acknowledgements, follow-up closures, marks on reports the records mention but don't hold (`missing_record_marked`), home readings of vital signs and blood glucose (`vital_logged`, `vital_removed`, `vital_restored`), de-dup overrides, agents' proposals, the PubMed searches sent and the papers the owner gave. Append-only; each machine writes only its own files. | the page, importers, the propose commands (proposals only) | through `diagnoser` only |
@@ -565,6 +565,14 @@ A live SQLite file in a synced folder risks torn writes and conflict copies. So 
   - each test name and its value must sit on the same row (word boxes);
   - flags are checked against reference ranges, as a trigger for review;
   - the rest get spot checks (Decision 13).
+- **Month first or day first** (owner, 25 Dec 2026; replaces D-4, which read every printed date month first). The model copies a date as printed, and `date_order.py` picks one order for the whole document, on this computer. The strongest signal wins:
+  - proof in the document: a number above 12, the same date also printed with the month's name or year first, or the person's own date of birth;
+  - an order that would put a date after the day the document was first read here, before the birth, or a collection after its report is ruled out;
+  - the same lab's earlier documents for that person, but only an order that was proved or that a person confirmed, never a guess;
+  - the person's setting on Setup, `date_order` in `profiles.toml`; month first while it isn't set.
+  - A document is held for a person when the first three disagree, or when the setting isn't set and nothing settles a date that can be read both ways. A lab's first report is checked in full anyway, and that check gives the lab its order.
+  - Review says how each such date was read and why, and one press reads the whole document the other way. The order and its reason are facts about the document (`date_order`, `date_order_basis`), never part of a row. A changed setting, or a lab's new order, is applied to documents still waiting, never to verified ones or a saved draft.
+  - ISO dates, FHIR and mapped tables (their mapping names the date format) aren't affected.
 - **M1.3 Scans, including those with a text layer:**
   - 200–300 dpi images go to Gemini, and the local engine reads the digits;
   - every field is confirmed against the image;
@@ -824,7 +832,8 @@ People keep more than clinic records: their own notes, and summaries from an AI 
   - AST and ALT rows swapped are caught by the same-row check;
   - a reference-range bound read as a result is caught;
   - a disagreement between the two engines is highlighted;
-  - a scan with a text layer is routed to the scan path.
+  - a scan with a text layer is routed to the scan path;
+  - a date that can be read both ways under each signal, and under signals that disagree; a guess never teaches a lab's order.
 - **Normalization and labs:**
   - unit conversions also convert the reference bounds;
   - a round trip through the LOINC map;

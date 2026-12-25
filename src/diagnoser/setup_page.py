@@ -23,6 +23,7 @@ from diagnoser import (
     agent_scrub,
     backup,
     cli,
+    date_order,
     evidence,
     extract,
     fhir,
@@ -56,9 +57,10 @@ from diagnoser.serve.tasks import TaskCancelled
 
 _PROFILE_RE = re.compile(layout.PROFILE)
 _DATE_RE = re.compile(r"\d{4}-\d{2}-\d{2}")
-_MANAGED_PROFILE_KEYS = ("display_name", "birth_date", "sex", "garmin", "genome_sample")
-_MANAGED_KEY_RE = re.compile(r"^\s*(?:display_name|birth_date|sex|garmin|genome_sample)\s*=")
+_MANAGED_PROFILE_KEYS = ("display_name", "birth_date", "sex", "garmin", "genome_sample", "date_order")
+_MANAGED_KEY_RE = re.compile(r"^\s*(?:display_name|birth_date|sex|garmin|genome_sample|date_order)\s*=")
 _SEX_KEY_RE = re.compile(r"^\s*sex\s*=")
+_ORDER_KEY_RE = re.compile(r"^\s*date_order\s*=")
 _API_KEY_RE = re.compile(r"AIza[A-Za-z0-9_-]{10,}")
 
 IDENTITY_FIELD_META: tuple[tuple[str, str, str], ...] = (
@@ -911,6 +913,7 @@ def page_model(state: Any, *, active_section: str | None = None) -> dict[str, An
             "birth_date": _birth_date_str(p.get("birth_date")),
             "sex": set_ranges.sex_of(p) or "",
             "sex_other": _sex_other(p),
+            "date_order": date_order.setting_of(p) or "",
             "garmin": p.get("garmin") is True,
             "genome_sample": str(p.get("genome_sample") or ""),
         })
@@ -1199,9 +1202,10 @@ def save_identities(root: Path, profile: str, form: dict[str, str]) -> int:
 
 
 def save_profile(root: Path, profile: str, form: dict[str, str]) -> bool:
-    """Update display_name, birth_date, sex, garmin, and genome_sample in private/profiles.toml.
+    """Update display_name, birth_date, sex, garmin, genome_sample and date_order in private/profiles.toml.
 
-    A form without a `sex` field leaves the file's `sex` as it is. Returns whether the birth date or the sex changed:
+    A form without a `sex` or a `date_order` field leaves the file's as it is. A changed `date_order` also works out
+    again the dates of the documents still waiting, never of a verified one. Returns whether the birth date or the sex changed:
     My set range reads them at the next rebuild."""
     if not _PROFILE_RE.fullmatch(profile or ""):
         raise UserError("Invalid profile token.")
@@ -1221,6 +1225,10 @@ def save_profile(root: Path, profile: str, form: dict[str, str]) -> bool:
 
     sex_given = "sex" in form
     sex = _sex_field(form.get("sex"))
+    order_given = "date_order" in form
+    order = (form.get("date_order") or "").strip()
+    if order and order not in date_order.ORDERS:
+        raise UserError("Pick month first, day first or Not set for how dates are usually written.")
 
     garmin_checked = str(form.get("garmin") or "").strip().lower() in ("on", "true", "1", "yes")
 
@@ -1260,13 +1268,16 @@ def save_profile(root: Path, profile: str, form: dict[str, str]) -> bool:
     end = next((i for i in range(start + 1, len(lines)) if lines[i].lstrip().startswith("[")), len(lines))
 
     eol = "\r\n" if lines[start].endswith("\r\n") else "\n"
-    body = [ln for ln in lines[start + 1 : end] if not _MANAGED_KEY_RE.match(ln) or (not sex_given and _SEX_KEY_RE.match(ln))]
+    body = [ln for ln in lines[start + 1 : end] if not _MANAGED_KEY_RE.match(ln)
+            or (not sex_given and _SEX_KEY_RE.match(ln)) or (not order_given and _ORDER_KEY_RE.match(ln))]
 
     insert_lines = [f"display_name = {json.dumps(display_name, ensure_ascii=False)}{eol}"]
     if birth_raw:
         insert_lines.append(f"birth_date = {birth_raw}{eol}")
     if sex_given and sex:
         insert_lines.append(f"sex = {json.dumps(sex)}{eol}")
+    if order_given and order:
+        insert_lines.append(f"{date_order.SETTING_KEY} = {json.dumps(order)}{eol}")
     if garmin_checked:
         insert_lines.append(f"garmin = true{eol}")
     if sample:
@@ -1286,6 +1297,11 @@ def save_profile(root: Path, profile: str, form: dict[str, str]) -> bool:
         raise UserError("Updated profile settings were not valid; nothing was saved.") from None
 
     atomic_write_text(path, new_text)
+    if order_given and (order or None) != date_order.setting_of(entry):
+        try:
+            date_order.rework(root, profile)
+        except OSError:
+            pass  # the setting is saved; a document that couldn't be written keeps the order its page gives
     return birth_raw != old_birth or (sex_given and sex != old_sex)
 
 

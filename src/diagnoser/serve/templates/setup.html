@@ -217,6 +217,15 @@
             <span id="hint-{{ p.token }}-sex" class="muted hint">Used by My set range to pick which accepted ranges apply. A change here counts from the next Update database.{% if p.sex_other %} The file holds <code>{{ p.sex_other }}</code>, which nothing reads; saving replaces it.{% endif %}</span>
           </div>
           <div class="form-group">
+            <label for="prof-{{ p.token }}-date-order">How are dates usually written on your papers?</label>
+            <select id="prof-{{ p.token }}-date-order" name="date_order" aria-describedby="hint-{{ p.token }}-date-order">
+              <option value=""{% if not p.date_order %} selected{% endif %}>Not set</option>
+              <option value="month_first"{% if p.date_order == "month_first" %} selected{% endif %}>Month first: 03/05/2025 is March 5</option>
+              <option value="day_first"{% if p.date_order == "day_first" %} selected{% endif %}>Day first: 03/05/2025 is 3 May</option>
+            </select>
+            <span id="hint-{{ p.token }}-date-order" class="muted hint">Used when a report's own dates and that lab's earlier reports don't show which it is. Not set reads them month first, and asks you to check a report whose dates could be read either way. A change here also applies to documents waiting for review, never to ones already verified.</span>
+          </div>
+          <div class="form-group">
             <label for="prof-{{ p.token }}-genome-sample">Genome sample folder (optional)</label>
             <input type="text" id="prof-{{ p.token }}-genome-sample" name="genome_sample" value="{{ p.genome_sample }}" autocorrect="off" autocapitalize="none" spellcheck="false" writingsuggestions="false" aria-describedby="hint-{{ p.token }}-genome-sample">
             <span id="hint-{{ p.token }}-genome-sample" class="muted hint">Folder name only inside your Genome reports folder (for example, <code>Alex</code>) &mdash; never a full path or slashes (<code>/</code> or <code>\</code>). Leave blank if unused.</span>
