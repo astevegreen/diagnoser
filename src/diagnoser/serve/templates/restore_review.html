@@ -7,7 +7,7 @@
   <h1>What would come in</h1>
   <p class="page-lede">The key opened the backup, and every file in it is whole. Nothing has changed yet.</p>
 </header>
-{% if error %}<p class="banner fail" role="alert">{{ error }}</p>{% endif %}
+{% if error %}<p class="banner fail" role="alert">{{ error | linked }}</p>{% endif %}
 
 <section aria-labelledby="compare-heading">
   <h2 id="compare-heading">This computer and the backup</h2>
