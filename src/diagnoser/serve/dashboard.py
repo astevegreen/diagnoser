@@ -82,6 +82,7 @@ def build_model(state: Any, cfg: MachineConfig | None, active_profile: str, *, i
         "active_profile": active_profile,
         "active_issues": [],
         "open_flags_count": 0,
+        "issues_unread": False,  # an empty list that couldn't be read must not pass for "no issues, no red flags"
         "meds_current_count": 0,
         "meds_current": [],
         "meds_stale": True,
@@ -115,6 +116,7 @@ def build_model(state: Any, cfg: MachineConfig | None, active_profile: str, *, i
             iss = issues.page_model(root, active_profile)
         except (UserError, OSError):
             iss = {"active": [], "flags": []}
+            model["issues_unread"] = True
         active_list = []
         for entry in iss.get("active", []):
             i = entry["issue"]
@@ -153,6 +155,7 @@ def build_model(state: Any, cfg: MachineConfig | None, active_profile: str, *, i
                     "name": c["item"]["name_entered"],
                     "dose": c.get("dose") or "",
                     "since": c.get("since") or "",
+                    "shown": c["shown"],
                 }
                 for c in current
             ]

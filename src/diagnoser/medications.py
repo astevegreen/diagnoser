@@ -28,9 +28,13 @@ The forms:
   gives planned dates may be later, up to their first day). A dose change
   carries the whole new dose. A stop takes a reason, and "stopped because of
   a side effect" as a choice;
-- **confirm:** the current list, as ticked boxes; only ticked items that
-  are current today are confirmed (an unticked item stays on the log until
-  it is stopped);
+- **correct a start date:** the first start of the course being taken, or of
+  the last one that has stopped (`past`), between the stop before it and its
+  first dose change or stop;
+- **confirm:** the current list, as ticked boxes; only ticked items are
+  confirmed (an unticked item stays on the log until it is stopped). The page
+  sends what it showed of each item (`shown`: the item, dose and start), and
+  a list that has changed since is refused;
 - **reconcile:** each open row of the reconciliation queue (`reconcile.py`,
   as of the last `rebuild`) is answered here: add the mentioned medication to
   the log, link the mention to a log item, or dismiss the row with a reason.
@@ -320,7 +324,7 @@ def _open_flags(root: Path, profile: str) -> set[str]:
 
 
 # The saves that can raise a red flag: a start, or a change of the days an item was taken. `<key>_flag` is the message then.
-FLAGGED = ("med_added", "med_started", "med_start_corrected", "med_start_corrected_planned", "med_planned", "med_plan_cleared",
+FLAGGED = ("med_added", "med_started", "med_start_corrected", "med_start_corrected_planned", "med_start_corrected_past", "med_planned", "med_plan_cleared",
            "rec_added", "rec_confirmed", "phone_mapped", "phone_added")
 _MAY_FLAG = ("add", "start", "fix_start", "plan", "reconcile_add", "reconcile_confirm")
 
@@ -355,17 +359,23 @@ def _act(root: Path, profile: str, form: dict, machine: str, cache_db: Path | No
     if action in ("start", "change", "stop", "plan", "fix_start") and item_id not in log.items:
         raise UserError("that item isn't on this profile's log")
     if action == "fix_start":
-        if item_id not in log.open:
-            raise UserError("that item isn't being taken; start it first")
-        plan = log.plan(item_id)
+        past = form.get("past") == "yes"
+        if past and item_id in log.open:
+            raise UserError("that item was started again since the page was shown; reload the page, then correct the date")
+        if not past and item_id not in log.open:
+            raise UserError("that item isn't being taken; start it first, or correct its last start under Past medications")
+        course = log.course(item_id, past)
+        plan = log.plans.get(course[0]["course"], ()) if course else ()
         day, precision = _date(form, "date", "unknown", ahead=plan[0][0] if plan else None)
-        ev = events.new(regimen.START_CORRECTED, item_id=item_id, date=day, precision=precision)
+        ev = events.new(regimen.START_CORRECTED, item_id=item_id, date=day, precision=precision, **({"past": True} if past else {}))
         _write(root, log, profile, machine, [ev])
         log.apply(profile, ev)
-        _, shown = log.state(item_id, date.today().isoformat())
-        # with planned dates the list may show a planned first day in place of the start just saved: say so
-        if shown and shown["start_date"] != day and shown["start_date"] in {first for first, _ in log.plan(item_id)}:
-            return "med_start_corrected_planned"
+        shown = log.state(item_id, date.today().isoformat())[1]
+        if shown is None:  # a past course: the history shows its first piece
+            shown = next((p for p in log.effective() if p["course"] == course[0]["course"]), None)
+        # with planned dates the page may show a planned first day in place of the start just saved: say so
+        if shown and shown["start_date"] != day and shown["start_date"] in {first for first, _ in plan}:
+            return "med_start_corrected_past" if past else "med_start_corrected_planned"
         return "med_start_corrected"
     if action == "plan":
         if item_id not in log.open:
@@ -400,13 +410,11 @@ def _act(root: Path, profile: str, form: dict, machine: str, cache_db: Path | No
         return "med_stopped"
     if action == "confirm":
         today = date.today().isoformat()
-        ticked = sorted({i for i in form.get("items", []) if log.state(i, today)[0] == "current"})
-        if not ticked:  # "nothing is being taken" is saved only about a list the owner could see
-            page_model(root, profile)
-            shown = set(form.get("shown", []))
-            if any(v["profile"] == profile and i not in shown and log.state(i, today)[0] == "current" for i, v in log.items.items()):
-                raise UserError("the list has an item the page you confirmed from didn't show; check the list, then confirm it again")
-        ev = events.new(regimen.CONFIRMED, date=date.today().isoformat(), items=ticked)
+        now = page_model(root, profile, today)["current"]  # a confirmation is saved only about the list the owner saw
+        if set(form.get("shown", [])) != {c["shown"] for c in now}:
+            raise UserError("the list isn't the one the page you confirmed from showed; check the list, then confirm it again")
+        ticked = sorted({c["item"]["item_id"] for c in now} & set(form.get("items", [])))
+        ev = events.new(regimen.CONFIRMED, date=today, items=ticked)
         _write(root, log, profile, machine, [ev])
         return "med_confirmed"
     raise UserError("unknown action")
@@ -543,6 +551,12 @@ def _when(d: str | None, precision: str | None) -> str:
     return d if d else "date unknown"  # "2019" or "2019-03" already shows its precision
 
 
+def _shown(item_id: str, dose: str, since: str) -> str:
+    """What a page showed of an item on the current list, as its confirmation sends it back: any change to it since
+    makes the two differ."""
+    return f"{item_id} {dose}, since {since}"
+
+
 def page_model(root: Path, profile: str, today: str | None = None, cache_db: Path | None = None) -> dict:
     from diagnoser import reconcile
 
@@ -555,11 +569,11 @@ def page_model(root: Path, profile: str, today: str | None = None, cache_db: Pat
     current, planned, ended = [], [], {}
     for item_id, (state, piece) in states.items():
         plan = _plan(log, item_id)
-        course_id = log.open[item_id].get("course") if item_id in log.open else None
-        course_first = next((p for p in log.periods if p["item_id"] == item_id and p.get("course") == course_id), None) if course_id is not None else None
-        course_start = (course_first["start_date"] or "") if course_first else ""
+        course = log.course(item_id)
+        course_start = (course[0]["start_date"] or "") if course else ""
         if state == "current":
-            current.append({"item": items[item_id], "since": _when(piece["start_date"], piece["start_precision"]), "dose": _dose_text(piece),
+            since, dose = _when(piece["start_date"], piece["start_precision"]), _dose_text(piece)
+            current.append({"item": items[item_id], "since": since, "dose": dose, "shown": _shown(item_id, dose, since),
                             "until": regimen.planned_last_day(piece), "plan": plan, "waits": log.waits(item_id, today), "course_start": course_start})
         elif state == "planned":
             planned.append({"item": items[item_id], "next": piece and piece["start_date"], "dose": _dose_text(piece or log.open.get(item_id) or {}),
@@ -567,8 +581,9 @@ def page_model(root: Path, profile: str, today: str | None = None, cache_db: Pat
         else:
             ended[item_id] = {"last": plan[-1]["last"], "end": regimen.next_day(plan[-1]["last"]), "plan": plan}
     history = []
-    pieces = log.effective()
-    newest_first = sorted(pieces, key=lambda p: regimen.bounds(p["start_date"], p["start_precision"])[0], reverse=True)
+    never = log.never_taken()  # shown in the history as never taken; it has no piece among `effective`
+    never_courses = {p["course"] for p in never}
+    newest_first = sorted(log.effective() + never, key=lambda p: regimen.bounds(p["start_date"], p["start_precision"])[0], reverse=True)
     for p in newest_first:
         if p["item_id"] not in items:
             continue
@@ -577,16 +592,24 @@ def page_model(root: Path, profile: str, today: str | None = None, cache_db: Pat
             "start": _when(p["start_date"], p["start_precision"]),
             "stop": _when(p["stop_date"], p["stop_precision"]) if p["stop_precision"] else None,
             "stop_reason": p["stop_reason"], "side_effect": bool(p["stopped_for_side_effect"]),
-            "planned": regimen.planned_last_day(p) is not None,
+            "planned": regimen.planned_last_day(p) is not None, "never_taken": p["course"] in never_courses,
         })
     with_periods = {p["item_id"] for p in log.periods}
     not_started = sorted((v for k, v in items.items() if k not in with_periods), key=lambda v: v["name_entered"].casefold())
     stopped = sorted((v for k, v in items.items() if k in with_periods and (k not in states or k in ended)),
                      key=lambda v: v["name_entered"].casefold())
+    # What Past medications offers to correct: the first start of each item's last course (one whose plan has ended is still open).
+    past_starts = {}
+    for v in stopped:
+        k = v["item_id"]
+        course = log.course(k, past=k not in log.open)
+        past_starts[k] = {"start": course[0]["start_date"] or "", "past": k not in log.open}
+    taken = {p["item_id"] for p in log.periods if p["course"] not in never_courses}
     confirmed = log.confirmed.get(profile)
     age = (date.fromisoformat(today) - date.fromisoformat(confirmed["date"])).days if confirmed else None
     return {
         "current": current, "planned": planned, "ended": ended, "history": history, "not_started": not_started, "stopped": stopped,
+        "past_starts": past_starts, "never_taken": {p["item_id"] for p in never} - taken,
         "confirmed": confirmed, "confirmed_age": age, "stale": age is None or age > STALE_DAYS,
         "twins": _phone_twins(root, profile, items),
         "skipped": log.skipped, "kinds": KIND_LABELS, "frequencies": [k for k in FREQUENCIES if k], "today": today,
