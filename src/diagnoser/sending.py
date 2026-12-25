@@ -34,9 +34,9 @@ from pathlib import Path
 
 from diagnoser import pictures, textdoc
 from diagnoser.errors import UserError
-from diagnoser.inventory import KEEP_NOTE, LEAVE_OUT, PERSONAL, SEND, Entry, Inventory
+from diagnoser.inventory import KEEP_NOTE, LEAVE_OUT, PERSONAL, SEND, Entry, Inventory, folder_of
 from diagnoser.pages import BLANK, DIGITAL, TABULAR, TEXT
-from diagnoser.paths import atomic_write_text
+from diagnoser.paths import atomic_write_text, rel_key
 from diagnoser.records import AUTHORS
 
 NO_AUTHOR = "no author yet; say on the Extract page who wrote it"
@@ -214,6 +214,53 @@ def set_authors(root: Path, choices: dict[str, str | None]) -> int:
         for doc_id, author in changed:
             review.take_author(root, doc_id, author)
         return len(changed)
+
+    return _change(root, change)
+
+
+def set_folder_author(root: Path, root_token: str, folder: str, author: str | None, *, apply_undecided: bool = True) -> int:
+    """Save (or clear, with None) the default author for one folder. Optionally applies to undecided files there."""
+    if not root_token or not folder or author not in (None, *AUTHORS):
+        return 0
+    norm_folder = "(top folder)" if folder in ("", ".", "(top folder)") else rel_key(folder)
+    from diagnoser import review
+
+    def change(inv: Inventory) -> int:
+        changed = 0
+        key = (root_token, norm_folder)
+        if author is None:
+            if inv.folder_authors.pop(key, None) is not None:
+                changed += 1
+        elif inv.folder_authors.get(key) != author:
+            inv.folder_authors[key] = author
+            changed += 1
+        if apply_undecided and author in AUTHORS:
+            for e in inv.entries.values():
+                if e.root == root_token and folder_of(e.path) == norm_folder and needs_author(e) and e.author is None:
+                    if _set_author(e, author):
+                        review.take_author(root, e.doc_id, author)
+                        changed += 1
+        return changed
+
+    return _change(root, change)
+
+
+def set_folder_authors(root: Path, choices: dict[tuple[str, str], str | None]) -> int:
+    """Update or clear multiple saved folder default authors without altering already-assigned files."""
+    def change(inv: Inventory) -> int:
+        changed = 0
+        for (root_token, folder), author in choices.items():
+            if not root_token or not folder or author not in (None, *AUTHORS):
+                continue
+            norm_folder = "(top folder)" if folder in ("", ".", "(top folder)") else rel_key(folder)
+            key = (root_token, norm_folder)
+            if author is None:
+                if inv.folder_authors.pop(key, None) is not None:
+                    changed += 1
+            elif inv.folder_authors.get(key) != author:
+                inv.folder_authors[key] = author
+                changed += 1
+        return changed
 
     return _change(root, change)
 

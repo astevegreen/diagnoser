@@ -203,13 +203,27 @@ class Entry:
 @dataclass
 class Inventory:
     entries: dict[str, Entry] = field(default_factory=dict)
+    folder_authors: dict[tuple[str, str], str] = field(default_factory=dict)
 
     @classmethod
     def load(cls, path: Path) -> "Inventory":
         """Read version 1 (M0: root, path, sha256) or version 2."""
         data = json.loads(path.read_text(encoding="utf-8"))
         docs = data.get("documents", {})
-        return cls({k: Entry.from_json(k, v) for k, v in docs.items()})
+        folder_authors: dict[tuple[str, str], str] = {}
+        raw_fa = data.get("folder_authors")
+        if raw_fa is not None:
+            if not isinstance(raw_fa, dict):
+                raise TypeError("folder_authors must be a mapping")
+            for r_tok, folders in raw_fa.items():
+                if not isinstance(r_tok, str) or not isinstance(folders, dict):
+                    raise TypeError("folder_authors entries must map root -> folder -> author")
+                for folder, author in folders.items():
+                    if not isinstance(folder, str) or author not in AUTHORS:
+                        continue
+                    norm_folder = "(top folder)" if folder in ("", ".", "(top folder)") else rel_key(folder)
+                    folder_authors[(r_tok, norm_folder)] = author
+        return cls({k: Entry.from_json(k, v) for k, v in docs.items()}, folder_authors=folder_authors)
 
     @classmethod
     def load_or_empty(cls, path: Path) -> "Inventory":
@@ -222,7 +236,15 @@ class Inventory:
 
     def to_json(self) -> str:
         docs = {k: e.to_json() for k, e in sorted(self.entries.items())}
-        return json.dumps({"version": VERSION, "documents": docs}, indent=2, ensure_ascii=False, sort_keys=False) + "\n"
+        out: dict = {"version": VERSION, "documents": docs}
+        if self.folder_authors:
+            nested: dict[str, dict[str, str]] = {}
+            for (r_tok, folder), author in sorted(self.folder_authors.items()):
+                if author in AUTHORS:
+                    nested.setdefault(r_tok, {})[folder] = author
+            if nested:
+                out["folder_authors"] = nested
+        return json.dumps(out, indent=2, ensure_ascii=False, sort_keys=False) + "\n"
 
     def add(self, root: str, rel: str, sha256: str) -> Entry:
         e = Entry(doc_id_for(sha256), root, rel_key(rel), sha256)
@@ -511,7 +533,9 @@ def scan(cfg: MachineConfig, *, classify: bool = True, on_progress=None, cancel=
             e.classifier = CLASSIFIER_VERSION
             rep.classified += 1
 
-    rep.inventory = Inventory(dict(sorted(entries.items())))
+    for doc_id in new_ids:
+        _apply_folder_author(entries[doc_id], old.folder_authors)
+    rep.inventory = Inventory(dict(sorted(entries.items())), folder_authors=dict(old.folder_authors))
     rep.new_copies = new_copy_count(root, rep.inventory)
     return rep
 
@@ -612,10 +636,22 @@ def set_kept_apart(data_root: Path, doc_id: str, apart: bool) -> bool:
     return True
 
 
+def _apply_folder_author(e: Entry, folder_authors: dict[tuple[str, str], str]) -> bool:
+    """Assign a saved folder default author to an undecided non-tabular document (never approving sending)."""
+    if e.author is not None or not e.is_document or e.source_kind == TABULAR:
+        return False
+    author = folder_authors.get((e.root, folder_of(e.path)))
+    if author not in AUTHORS:
+        return False
+    e.author = author
+    return True
+
+
 def write(cfg: MachineConfig, inv: Inventory) -> None:
     """Write atomically, keeping any profile the page assigned, or choice about a picture, an author or a new copy it saved, while the scan ran."""
     path = _require_data_root(cfg) / "private" / "inventory.json"
     current = Inventory.load_or_empty(path)
+    inv.folder_authors = dict(current.folder_authors)
     for doc_id, e in current.entries.items():
         if doc_id in inv.entries and e.profile and not inv.entries[doc_id].profile:
             inv.entries[doc_id].profile = e.profile
@@ -624,6 +660,9 @@ def write(cfg: MachineConfig, inv: Inventory) -> None:
                 setattr(inv.entries[doc_id], name, getattr(e, name))
         if doc_id in inv.entries and (e.kept_apart or inv.entries[doc_id].kept_apart):  # only the page changes this on a known file
             inv.entries[doc_id].new_copy_of, inv.entries[doc_id].kept_apart = e.new_copy_of, e.kept_apart
+    for doc_id, e in inv.entries.items():
+        if doc_id not in current.entries:
+            _apply_folder_author(e, current.folder_authors)
     atomic_write_text(path, inv.to_json())
 
 
@@ -751,6 +790,8 @@ def decide_pictures(data_root: Path, choices: dict[str, str | None]) -> int:
         if e is None or e.kind != IMAGE or choice not in (None, *PICTURE_CHOICES) or e.picture == choice:
             continue
         e.picture = choice
+        if choice == PICTURE_DOCUMENT:
+            _apply_folder_author(e, inv.folder_authors)
         changed += 1
     if changed:
         atomic_write_text(path, inv.to_json())

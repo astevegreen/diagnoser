@@ -34,7 +34,7 @@
 {% endfor %}
 {% endmacro %}
 
-{% if authors and (authors.folders or authors.decided or authors.staged) %}
+{% if authors and (authors.folders or authors.decided or authors.staged or authors.folder_defaults) %}
 <section id="authors" aria-labelledby="authors-heading">
   <h2 id="authors-heading">Who wrote each file?</h2>
   <p>Nothing is sent to Gemini until you say who wrote it. A clinic's record is sent as before. For a file you wrote, or one from an AI chat, more details are masked, and you see exactly what would be sent before you allow it.
@@ -43,7 +43,10 @@
   <details open>
     <summary><code>{{ g.root }}</code> {{ g.folder }}: {{ g.files | length }} file(s) not decided</summary>
     <form method="post" action="/setup/run/extract/authors" class="setup-form">
+      <input type="hidden" name="root_token" value="{{ g.root }}">
+      <input type="hidden" name="folder_name" value="{{ g.folder }}">
       <p><label>Written by, for every file here: <select name="folder">{{ author_options("", "Not decided") }}</select></label></p>
+      <p><label class="checkbox-row"><input type="checkbox" name="remember_folder" value="1" checked> Remember this for new files added to this folder later</label></p>
       <details{% if g.files | length <= 8 %} open{% endif %}>
         <summary>Choose for single files</summary>
         <div class="scroll">
@@ -97,6 +100,28 @@
       </table>
       </div>
       <button type="submit">Save</button>
+    </form>
+  </details>
+  {% endif %}
+
+  {% if authors.folder_defaults %}
+  <details id="folder-defaults">
+    <summary>Remembered folder defaults ({{ authors.folder_defaults | length }})</summary>
+    <p class="muted">New files added to these folders inherit the chosen author automatically. Files written by you or an AI chat still wait for your approval before anything is sent.</p>
+    <form method="post" action="/setup/run/extract/folder-authors" class="setup-form">
+      <div class="scroll">
+      <table>
+        <tr><th>Root</th><th>Folder</th><th>Default author</th></tr>
+        {% for fd in authors.folder_defaults %}
+        <tr>
+          <td><code>{{ fd.root }}</code></td>
+          <td>{{ fd.folder }}</td>
+          <td><select name="fa-{{ fd.root }}&#31;{{ fd.folder }}" aria-label="Default author for {{ fd.root }} {{ fd.folder }}"><option value="">Ask each time</option>{% for value, label in authors.labels.items() %}<option value="{{ value }}"{% if fd.author == value %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></td>
+        </tr>
+        {% endfor %}
+      </table>
+      </div>
+      <button type="submit">Save folder defaults</button>
     </form>
   </details>
   {% endif %}

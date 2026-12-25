@@ -417,6 +417,9 @@ def setup_router(state, render, load, messages: dict[str, tuple[str, str]]) -> A
         if cfg is None or cfg.data_root is None:
             return RedirectResponse("/setup?msg=noconfig", status_code=303)
         folder = form.get("folder") if form.get("folder") in AUTHORS else None
+        root_token = str(form.get("root_token") or "")
+        folder_name = str(form.get("folder_name") or "")
+        remember = form.get("remember_folder") == "1"
         choices: dict[str, str] = {}
         for key, value in form.multi_items():
             m = _AUTHOR_FIELD.fullmatch(key)
@@ -424,10 +427,39 @@ def setup_router(state, render, load, messages: dict[str, tuple[str, str]]) -> A
                 choices[m.group(1)] = author
         try:
             changed = sending.set_authors(cfg.data_root, choices)
+            if folder in AUTHORS and remember and root_token and folder_name:
+                changed += sending.set_folder_author(cfg.data_root, root_token, folder_name, folder, apply_undecided=False)
         except (UserError, OSError) as exc:
             state.log(exc)
             changed = 0
         return RedirectResponse(f"/setup/run/extract?msg={'authors_saved' if changed else 'unchanged'}#authors", status_code=303)
+
+    @router.post("/setup/run/extract/folder-authors")
+    async def setup_folder_authors(request: Request):
+        """Update or clear saved default authors for folders."""
+        form = await request.form(max_fields=MAX_FIELDS)
+        cfg = load(state)
+        if cfg is None or cfg.data_root is None:
+            return RedirectResponse("/setup?msg=noconfig", status_code=303)
+        choices: dict[tuple[str, str], str | None] = {}
+        for key, value in form.multi_items():
+            if not key.startswith("fa-") or not isinstance(value, str):
+                continue
+            rest = key[3:]
+            if "\x1f" not in rest:
+                continue
+            r_tok, folder_name = rest.split("\x1f", 1)
+            choices[(r_tok, folder_name)] = value if value in AUTHORS else None
+        try:
+            changed = sending.set_folder_authors(cfg.data_root, choices)
+        except (UserError, OSError) as exc:
+            state.log(exc)
+            changed = 0
+        return RedirectResponse(f"/setup/run/extract?msg={'folder_authors_saved' if changed else 'unchanged'}#folder-defaults", status_code=303)
+
+    @router.get("/setup/run/extract/folder-authors")
+    def setup_folder_authors_reload():
+        return RedirectResponse("/setup/run/extract#folder-defaults", status_code=303)
 
     @router.get("/setup/run/extract/authors")
     def setup_authors_reload():
