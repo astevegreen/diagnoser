@@ -333,6 +333,15 @@ def test_a_corrected_start_date_reads_waiting_checkins_and_leaves_other_people_a
     assert issues.replay(sorted(pairs, key=lambda x: x[1]["ts"])).hits == []
 
 
+def test_a_corrected_start_date_moves_the_course_being_taken_now():
+    """Stopped and started again: only the second course's first day is corrected, and never to before the first one's end."""
+    again = ev(regimen.STARTED, "2026-02-20", item_id="it-00000000000000d1", date="2026-02-20", precision="day")
+    evs = (issue(), accepted(rule("sr-fq-tendon", TENDON)), drug("Cipro", "2026-01-10", "2026-01-20"), checkin("2026-02-05", "tendon_new"), again)
+    assert fired(run(*evs)) == []
+    assert fired(run(*evs, start_fixed("2026-02-01", "2026-02-25"))) == ["sr-fq-tendon.tendon"]
+    assert fired(run(*evs, start_fixed("2026-01-15", "2026-02-25"))) == []
+
+
 # ---- which entries, and what stays --------------------------------------------------------------------------------------
 
 
@@ -515,6 +524,14 @@ def test_rebuild_stores_the_hit_and_holds_the_issue_the_same_way_twice(fx):
         assert conn.execute("SELECT rule_id, trigger, issue_id FROM red_flag_hits").fetchall() == [("sr-calf-clot.clot", "checkin", ISSUE)]
         assert redflags.held(conn, _pid(conn), ISSUE) and not redflags.held(conn, _pid(conn, "pb"), ISSUE)
         assert list(conn.iterdump()) == list(again.iterdump())
+
+
+def test_rebuild_stores_the_hit_of_a_corrected_start_date(fx):
+    with closing(_cache(fx, issue(), accepted(rule("sr-fq-tendon", TENDON)), checkin("2026-02-05", "tendon_new"), *drug("Cipro", "2026-02-10"),
+                        start_fixed("2026-02-01", "2026-02-20"))) as conn:
+        [hit] = issues.load(fx.data_root, "pa").open_hits("pa")
+        assert conn.execute("SELECT issue_id, rule_id, key FROM red_flag_hits").fetchall() == [(ISSUE, "sr-fq-tendon.tendon", hit["key"])]
+        assert redflags.held(conn, _pid(conn), ISSUE)
 
 
 def test_a_bundle_says_which_boxes_were_ticked_in_fixed_words_only(fx):
