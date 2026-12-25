@@ -2,26 +2,30 @@
 
 `rebuild` writes one `skipped_data` row per place, so the cache says exactly what it is missing. The page reads the
 rows on every view (one small read) and shows a warning until a rebuild finds nothing to report; `rebuild` prints
-the same notices. Places are data-root-relative (profile token, month, machine and day, or an import folder's own
-name), never the content of a line or a file name from an export.
+the same notices. Places are data-root-relative (profile token, month, machine and day, an import folder's own
+name, or a document's id), never the content of a line or a file name from an export.
 """
 
 from __future__ import annotations
 
+import json
+import re
 import sqlite3
 from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
 
+from diagnoser.layout import DOC_ID, PROFILE
+
 SCHEMA = """
 CREATE TABLE skipped_data (
     id INTEGER PRIMARY KEY,
-    kind TEXT NOT NULL CHECK (kind IN ('event_line', 'import_folder', 'phone_copy')),
+    kind TEXT NOT NULL CHECK (kind IN ('event_line', 'import_folder', 'phone_copy', 'review_file')),
     place TEXT NOT NULL
 );
 """
-EVENT_LINE, IMPORT_FOLDER, PHONE_COPY = "event_line", "import_folder", "phone_copy"
-COUNTS = ("events_interrupted", "import_folders_skipped", "phone_copies_differ")  # rebuild's counts, not records
+EVENT_LINE, IMPORT_FOLDER, PHONE_COPY, REVIEW_FILE = "event_line", "import_folder", "phone_copy", "review_file"
+COUNTS = ("events_interrupted", "import_folders_skipped", "phone_copies_differ", "review_files_unread")  # rebuild's counts, not records
 GLUED_NOTE = "keep the event at the end of the line; delete only the part before it"
 SHOWN = 5  # places the terminal lists
 
@@ -46,6 +50,12 @@ _TEXTS = {
         "If they still differ, compare the copy with the file of the same name without the number, correct the entry on the page "
         "if the wrong answer was counted, and delete the copy you don't need. Then press Update database on Setup.",
     ),
+    REVIEW_FILE: (
+        "Skipped {n} report(s) waiting in Review that can't be read, so they aren't in its list.",
+        "If one shows that its lab prints dates the other way round, that lab's other reports aren't marked for a check yet. "
+        "Google Drive may still be syncing the file, so wait until it has finished. If it still can't be read, bring back an "
+        "earlier version of the file in Google Drive or from a backup. Then press Update database on Setup.",
+    ),
 }
 
 
@@ -63,6 +73,30 @@ class Notice:
             return f"{self.text} The page and `uv run diagnoser doctor`'s log say where. {self.todo}"
         more = f"; and {len(self.places) - SHOWN} more" if len(self.places) > SHOWN else ""
         return f"{self.text} {'; '.join(self.places[:SHOWN])}{more}. {self.todo}"
+
+
+def review_files(root: Path) -> list[str]:
+    """The files of documents waiting in Review that can't be opened or aren't whole, by place. One whose document is
+    verified counts by its verified file, so it isn't among them."""
+    out = []
+    for path in sorted((root / "staging").glob("*/*.json")):
+        profile = path.parent.name
+        if not (re.fullmatch(PROFILE, profile) and re.fullmatch(DOC_ID, path.stem)) or (root / "verified" / profile / path.name).exists():
+            continue
+        try:
+            whole = isinstance(json.loads(path.read_bytes()), dict)
+        except (OSError, ValueError):
+            whole = False
+        if not whole:
+            out.append(f"staging/{profile}/{path.name}")
+    return out
+
+
+def with_review_files(known: list[Notice], root: Path) -> list[Notice]:
+    """The notices of the last rebuild, with Review's own files as they are right now."""
+    text, todo = _TEXTS[REVIEW_FILE]
+    now = review_files(root)
+    return [n for n in known if n.kind != REVIEW_FILE] + ([Notice(text.format(n=len(now)), now, todo, REVIEW_FILE)] if now else [])
 
 
 def store(conn: sqlite3.Connection, rows: Iterable[tuple[str, str]]) -> None:

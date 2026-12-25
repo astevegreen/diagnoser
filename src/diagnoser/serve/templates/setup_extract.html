@@ -170,7 +170,7 @@
       <td>Uses the Gemini AI reader (personal details masked first)</td>
     </tr>
     <tr>
-      <td>Mapped spreadsheet files (CSV/TSV)</td>
+      <td>Spreadsheets with matched columns (CSV/TSV)</td>
       <td><strong>{{ preview.ready_csv }}</strong></td>
       <td>Read locally on this computer (no AI API used)</td>
     </tr>
@@ -277,7 +277,7 @@
       <span id="extract-file-type-hint" class="muted hint">Choose <strong>Mapped spreadsheets only</strong> or <strong>Text, Word &amp; web pages only</strong> (with the local-note checkbox below) to run without Gemini; PDFs and scanned images always use the Gemini AI reader.</span>
     </div>
     <div class="form-group">
-      <label for="extract-batch-limit">Batch size</label>
+      <label for="extract-batch-limit">How many files at once (batch size)</label>
       <select id="extract-batch-limit" name="batch_limit" aria-describedby="extract-batch-limit-hint">
         <option value=""{% if not chosen_limit %} selected{% endif %}>All matching files</option>
         <option value="3"{% if chosen_limit == 3 %} selected{% endif %}>3 files (test batch)</option>

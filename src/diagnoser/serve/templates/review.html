@@ -25,7 +25,7 @@
 {% if lock %}<p class="banner warn">Verification may be running on <code>{{ lock.machine }}</code>: it opened the review screen {% if lock.minutes == 0 %}less than a minute{% else %}{{ lock.minutes }} minute(s){% endif %} ago. Verifying the same document on both machines at once ends with the second one refused, so finish on one. This is only a warning; Drive syncs with a lag.</p>{% endif %}
 {% if reading %}<p class="banner warn">Results read from your note: check the rows below. {% if reopened %}The verified note stays in force until you press Verify, which saves revision {{ reopened.from_revision + 1 }} and keeps revision {{ reopened.from_revision }}.{% else %}Nothing counts until you press Verify.{% endif %}</p>
 <p class="muted">{% if reading.carried %}Your note's text is kept as the first row under Notes, with anything you typed. Tick its Drop box if you don't want it beside the rows. {% endif %}The type, date and author you had set are kept.{% if reading.doc_date %} Gemini read the date as {{ reading.doc_date }}; yours is kept, so change it below if Gemini is right.{% endif %}{% if reading.doc_type %} Gemini read the type as {{ reading.doc_type }}; yours is kept.{% endif %}</p>
-{% elif reopened %}<p class="banner warn">Correcting revision {{ reopened.from_revision }}: Verify saves revision {{ reopened.from_revision + 1 }}, and revision {{ reopened.from_revision }} is kept. Until then the cache keeps revision {{ reopened.from_revision }}. <a href="/review/{{ profile }}/{{ doc_id }}/ai-view">See what AI sees</a></p>{% endif %}
+{% elif reopened %}<p class="banner warn">Correcting revision {{ reopened.from_revision }}: Verify saves revision {{ reopened.from_revision + 1 }}, and revision {{ reopened.from_revision }} is kept. Until then the records database keeps revision {{ reopened.from_revision }}. <a href="/review/{{ profile }}/{{ doc_id }}/ai-view">See what AI sees</a></p>{% endif %}
 {% if has_draft and not message %}<p class="banner ok">Opened where you left off: your draft is in the fields.</p>{% endif %}
 
 <div class="review{% if not page_images and source_kind != 'text' %} single{% endif %}">
@@ -63,7 +63,7 @@
 
   <section class="fields">
     {% if redacted_count and redacted_count > 0 %}<p class="banner ok redaction-summary"><mark class="redacted-pill">[redacted]</mark> {{ redacted_count }} personal detail(s) masked in this document's extracted text.</p>{% endif %}
-    {% if source_kind == "fhir" %}<p class="muted">This document came from a FHIR export, so there are no page images; check the fields against the source record.</p>{% endif %}
+    {% if source_kind == "fhir" %}<p class="muted">This document came from a health-record export (FHIR), so there are no page images; check the fields against the source record.</p>{% endif %}
     {% if source_kind == "tabular" %}
     <p class="banner {{ 'warn' if tabular_full else 'ok' }}">{% if tabular_full %}Full table review (mapping <code>{{ mapping }}</code>): check every row and tick Drop for any bad row, or fix the mapping and use Re-extract below.{% else %}10-row spot check (mapping <code>{{ mapping }}</code>): if a value is wrong, fix the mapping and use Re-extract below.{% endif %}</p>
     {% endif %}
@@ -164,7 +164,7 @@
         {% if lab.checks %}<ul class="checks">{% for c in lab.checks %}<li>{{ c }}</li>{% endfor %}</ul>
         {% if lab.crop_url %}<figure class="row-crop"><img src="{{ lab.crop_url }}" alt="Crop of page {{ lab.page }} for row {{ lab.i + 1 }}" loading="lazy"><figcaption class="muted">Crop from page {{ lab.page }}</figcaption></figure>
         {% elif page_images and lab.page %}<p class="muted">Check page {{ lab.page }} of the document.</p>{% endif %}{% endif %}
-        {% if lab.page_dropped %}<p class="muted">Dropped on the Rows page, so it stays out of the cache; keep it here, since dropping an earlier row would move it.</p>{% endif %}
+        {% if lab.page_dropped %}<p class="muted">Dropped on the Rows page, so it stays out of the records database; keep it here, since dropping an earlier row would move it.</p>{% endif %}
         <div class="grid">
           <label>Test <input name="lab-{{ lab.i }}-analyte_raw" value="{{ lab["values"].analyte_raw }}"></label>
           <label>Value <input name="lab-{{ lab.i }}-value_raw" value="{{ lab["values"].value_raw }}"{% if focus == "lab-" ~ lab.i ~ "-value_raw" %} autofocus{% endif %}></label>
@@ -185,7 +185,7 @@
         {% if row.checks %}<ul class="checks">{% for c in row.checks %}<li>{{ c }}</li>{% endfor %}</ul>
         {% if row.crop_url %}<figure class="row-crop"><img src="{{ row.crop_url }}" alt="Crop of page {{ row.page }} for {{ group.heading }} row {{ row.i + 1 }}" loading="lazy"><figcaption class="muted">Crop from page {{ row.page }}</figcaption></figure>
         {% elif page_images and row.page %}<p class="muted">Check page {{ row.page }} of the document.</p>{% endif %}{% endif %}
-        {% if row.page_dropped %}<p class="muted">Dropped on the Rows page, so it stays out of the cache; keep it here, since dropping an earlier row would move it.</p>{% endif %}
+        {% if row.page_dropped %}<p class="muted">Dropped on the Rows page, so it stays out of the records database; keep it here, since dropping an earlier row would move it.</p>{% endif %}
         <div class="grid other">
           {% for f in group.fields %}
           {% set name = group.prefix ~ "-" ~ row.i ~ "-" ~ f %}

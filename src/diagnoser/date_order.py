@@ -21,6 +21,9 @@ Review proves it. A waiting document only ever casts that doubt: it teaches noth
 settles a date that can be read both ways. The setting is a habit, not a fact about the paper, so a stronger signal
 overrides it without a disagreement.
 
+A document read automatically keeps its dates when what settled them changes. `doubted` finds it from the files each
+time it is asked, and its rows are held for a person meanwhile (`trust.derive_document_tiers`).
+
 The staging file keeps the decision with what it was made from (`date_order`), so it can be made again when the setting
 or the lab's history changes. A verified file keeps two plain fields, `date_order` and `date_order_basis`: facts about
 the document, never about a row, so no row's key moves.
@@ -87,6 +90,7 @@ _ID_WORD_RE = re.compile(
     r"barcode|case|licen[cs]e))[^A-Za-z0-9]*\Z", re.IGNORECASE)
 _CLOCK = r"(?:T?[0-9]{1,2}:[0-9]{2}(?::[0-9]{2})?)?"
 _JOINED_RE = re.compile(rf"\s*{_CLOCK}\s*(?:[-\u2013\u2014/]|to|and|until)\s*{_CLOCK}\s*")  # between the two ends of a range
+_SOME_PROOF_RE = re.compile(r'"proof":\s*\[\s*"')  # in a staging file: its dates prove an order, so it is worth parsing
 _NEAR = 80  # how far before a date its word is looked for
 
 
@@ -360,19 +364,31 @@ def _documents(folder: Path) -> list[Path]:
     return sorted(p for p in folder.glob("*.json") if re.fullmatch(DOC_ID, p.stem))
 
 
-def _known(root: Path, profile: str, *, all_of_it: bool = False) -> list[tuple[str, str, str, bool]]:
+def _taught(doc_id: str, rec) -> tuple[str, str, str, bool] | None:
+    """The `_known` entry of a verified document; None when it teaches nothing."""
+    from diagnoser import trust
+
+    if isinstance(rec, dict) and rec.get("date_order") in ORDERS and rec.get("date_order_basis") in KNOWN and (lab := trust.lab_key(rec)):
+        return lab, doc_id, rec["date_order"], True
+    return None
+
+
+def _known(root: Path, profile: str, *, all_of_it: bool = False, verified: dict[str, dict] | None = None) -> list[tuple[str, str, str, bool]]:
     """(lab key, document, order, whether it teaches) of each document of a person whose order is known and whose lab is named.
 
     A verified one teaches (`KNOWN`). One waiting in Review whose own dates prove one order doesn't, but it is listed too.
 
-    A file that can't be read is passed over; with `all_of_it` its error is raised instead."""
+    A file that can't be read is passed over; with `all_of_it` its error is raised instead. `verified`: the person's
+    verified documents, when the caller has read them already."""
     from diagnoser import trust
 
     out = []
     for path in _documents(root / "staging" / profile):
+        if verified is not None and path.stem in verified:
+            continue
         try:
             text = path.read_text(encoding="utf-8")
-            staging = json.loads(text) if all_of_it or ('"date_order"' in text and '"staged"' in text) else None
+            staging = json.loads(text) if all_of_it or ('"staged"' in text and _SOME_PROOF_RE.search(text)) else None
         except (OSError, ValueError):
             if all_of_it:
                 raise
@@ -381,6 +397,8 @@ def _known(root: Path, profile: str, *, all_of_it: bool = False) -> list[tuple[s
             continue
         if (order := proves(staging)) and (lab := trust.lab_key(staging["record"])):
             out.append((lab, path.stem, order, False))
+    if verified is not None:
+        return out + [got for doc_id, rec in verified.items() if (got := _taught(doc_id, rec))]
     for path in _documents(root / "verified" / profile):
         try:
             text = path.read_text(encoding="utf-8")
@@ -389,8 +407,8 @@ def _known(root: Path, profile: str, *, all_of_it: bool = False) -> list[tuple[s
             if all_of_it:
                 raise
             continue
-        if isinstance(rec, dict) and rec.get("date_order") in ORDERS and rec.get("date_order_basis") in KNOWN and (lab := trust.lab_key(rec)):
-            out.append((lab, path.stem, rec["date_order"], True))
+        if got := _taught(path.stem, rec):
+            out.append(got)
     return out
 
 
@@ -501,6 +519,113 @@ def rework(root: Path, profile: str, lifted: list[str] | None = None) -> int:
             if lifted is not None and staging["date_order"].get("hold") and not now["date_order"]["hold"]:
                 lifted.append(path.stem)
     return changed
+
+
+# ---- documents already read automatically -------------------------------------------------
+
+NEVER = "never"  # read before the order was kept (month first), so nothing ever settled it
+# Why such a document's dates are in doubt now, as Review says it.
+DOUBTS = {
+    LAB: "Another report from this lab prints its dates the other way round",
+    SETTING: "Setup now says dates on this person's papers are usually written the other way round",
+    UNSET: "What settled the order of this report's dates when it was read no longer does",
+    NEVER: "This report was read before Diagnoser checked whether its dates are month first or day first",
+}
+
+
+def _whole(fact) -> bool:
+    """Whether a staging file's `date_order` holds the evidence `decide` needs."""
+    return isinstance(fact, dict) and all(isinstance(fact.get(k), list) for k in ("proof", "ruled_out")) and {"numeric", "either"} <= set(fact)
+
+
+def _own_evidence(root: Path, profile: str, doc_id: str, rec: dict) -> dict | None:
+    """What a verified document says of its own dates: the `evidence` its staging file keeps, else what can still be told."""
+    try:
+        staging = json.loads((root / "staging" / profile / f"{doc_id}.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        staging = {}
+    staging = staging if isinstance(staging, dict) else {}
+    fact = staging.get("date_order")
+    if _whole(fact):
+        return fact
+    if rec.get("date_order") not in ORDERS:  # read before the order was kept, so month first
+        printed = [(r.get("table"), r.get("printed")) for r in _reads(staging)]
+        return evidence((), printed, on=_on(staging) or date.today())
+    # Its staging file is gone. The verified one doesn't say how a date was printed, so each day that could be turned counts.
+    days = [rec.get("doc_date"), *(row.get(f) for t, f in FIELDS.items() for row in rec.get(t) or [] if isinstance(row, dict))]
+    either = any(turned(d) != d for d in days if isinstance(d, str) and dates.is_iso_day(d[:10]))
+    return {"proof": [], "ruled_out": [OTHER[rec["date_order"]]] if rec.get("date_order_basis") == RULED_OUT else [], "numeric": either, "either": either}
+
+
+def doubted(root: Path, verified: dict[str, tuple[str, dict]]) -> dict[str, str]:
+    """The documents read automatically whose dates would be read the other way now, or held for a person: each with why
+    (a key of `DOUBTS`). `verified` is every verified document: id -> (person, record).
+
+    Never one that a person verified or gave an order, that proved its own order, or that has no date to be read both
+    ways. Worked out from the files each time and written nowhere, so undoing the cause ends the doubt."""
+    from diagnoser import trust
+
+    asked: dict[str, list[tuple[str, dict]]] = {}
+    for doc_id, (profile, rec) in verified.items():
+        if trust.is_auto_read_doc(rec) and rec.get("date_order_basis") not in KNOWN:
+            asked.setdefault(profile, []).append((doc_id, rec))
+    out: dict[str, str] = {}
+    for profile, docs in asked.items():
+        setting = setting_of(_profile(root, profile))
+        labs: dict[str, list[tuple[str, str, str, bool]]] = {}
+        for entry in _known(root, profile, verified={d: rec for d, (who, rec) in verified.items() if who == profile}):
+            labs.setdefault(entry[0], []).append(entry)
+        for doc_id, rec in docs:
+            key, was = trust.lab_key(rec), rec.get("date_order") or MONTH_FIRST
+            lab = lab_order(root, profile, key, but=doc_id, known=labs.get(key, []))
+            if was == rec.get("date_order") and OTHER[was] not in lab.printed and (lab.order == was or (setting == was and rec.get("date_order_basis") == SETTING)):
+                continue  # what settled it still does: no need to open its staging file, and most are like this
+            found = _own_evidence(root, profile, doc_id, rec)
+            if found is None or not found["either"] or len(found["proof"]) == 1:
+                continue
+            if why := _doubt(found, was, lab, setting):
+                out[doc_id] = NEVER if why == UNSET and rec.get("date_order") not in ORDERS else why
+    return out
+
+
+def _doubt(found: dict, was: str, lab: Lab, setting: str | None) -> str | None:
+    """Why dates read in the order `was` would be read the other way now, or held; None when they wouldn't."""
+    now = decide(found, lab.order, setting, lab.printed)
+    if not now.hold and now.order == was:
+        return None
+    return LAB if OTHER[was] in lab.printed else SETTING if setting == OTHER[was] else UNSET
+
+
+def drafts_doubted(root: Path, waiting: dict[str, tuple[str, dict]]) -> dict[str, str]:
+    """The same of documents that wait with a saved draft, which `rework` leaves as they are: id -> (person, staging file).
+
+    None whose file says already that its order is unsure, or whose draft holds the order a person gave."""
+    from diagnoser import trust
+
+    known: dict[str, list[tuple[str, str, str, bool]]] = {}
+    out: dict[str, str] = {}
+    for doc_id, (profile, staging) in waiting.items():
+        fact, review = staging.get("date_order"), staging.get("review")
+        draft = review.get("draft") if isinstance(review, dict) else None
+        if not isinstance(draft, dict) or draft.get("date_order_said") == "on" or not _whole(fact) or fact.get("order") not in ORDERS:
+            continue
+        if fact.get("hold") or fact.get("basis") == PERSON or not fact["either"]:
+            continue
+        if profile not in known:
+            known[profile] = _known(root, profile)
+        lab = lab_order(root, profile, trust.lab_key(staging["record"]), but=doc_id, known=known[profile])
+        if why := _doubt(fact, fact["order"], lab, setting_of(_profile(root, profile))):
+            out[doc_id] = why
+    return out
+
+
+def in_doubt(staging: dict, why: str) -> dict:
+    """The staging file of a `doubted` document as Review shows it: its order is unsure. The file on disk isn't touched."""
+    now = of(staging)
+    if now is None:
+        return staging
+    record = {k: v for k, v in staging["record"].items() if k not in ("date_order", "date_order_basis")}
+    return staging | {"record": record, "date_order": now | {"basis": UNSET if why in (UNSET, NEVER) else CONFLICT, "hold": True}}
 
 
 # ---- a staged document in one order or the other ----------------------------------------

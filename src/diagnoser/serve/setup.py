@@ -206,6 +206,7 @@ def setup_router(state, render, load, messages: dict[str, tuple[str, str]]) -> A
         raw = await request.form()
         form = {k: v for k, v in raw.items() if isinstance(v, str)}
         profile = form.get("profile", "")
+        doubted = review.dates_in_doubt(cfg.data_root) if cfg.auto_read_digital_labs else {}
         try:
             read: list[str] = []
             ranges_inputs_changed = setup_page.save_profile(cfg.data_root, profile, form, cfg, read)
@@ -213,14 +214,20 @@ def setup_router(state, render, load, messages: dict[str, tuple[str, str]]) -> A
             if isinstance(exc, UserError):
                 reason, fixes = setup_page.explain_error(state.ctx, cfg, str(exc), action="profiles")
             else:
-                reason = "Profile settings couldn't be saved; try again."
-                fixes = [setup_page.FixAction("Open Profile settings", "/setup#profiles")]
+                reason = "What you entered about this person couldn't be saved; try again."
+                fixes = [setup_page.FixAction("Open About each person", "/setup#profiles")]
             return _page(request, 422, error=reason, error_fixes=fixes, active_section="profiles")
+        notes = []
         if read:
             many = len(read) != 1
-            said = f"{len(read)} report{'s' if many else ''} that waited only for the order of {'their' if many else 'its'} dates {'were' if many else 'was'} read automatically"
-            state.set_setup_notice("ok", f"{said}.")
-            await _refresh_database(cfg, said)
+            notes.append(f"{len(read)} report{'s' if many else ''} that waited only for the order of {'their' if many else 'its'} dates {'were' if many else 'was'} read automatically")
+        now_doubted = review.dates_in_doubt(cfg.data_root) if cfg.auto_read_digital_labs else {}
+        if note := review.doubts_note(doubted, now_doubted):
+            notes.append(note)
+        if notes:
+            state.set_setup_notice("warn" if note else "ok", f"{'. '.join(notes)}.")
+        if notes or now_doubted != doubted:  # which values count has changed
+            await _refresh_database(cfg, ". ".join(notes) or "Saved")
         msg = "setup_profile_saved_ranges" if ranges_inputs_changed else "setup_profile_saved"
         return RedirectResponse(f"/setup?msg={msg}#profiles", status_code=303)
 
@@ -247,7 +254,7 @@ def setup_router(state, render, load, messages: dict[str, tuple[str, str]]) -> A
             else:
                 state.log(exc)
                 reason = "The new person couldn't be saved; try again."
-                fixes = [setup_page.FixAction("Open Profile settings", "/setup#add-person")]
+                fixes = [setup_page.FixAction("Open About each person", "/setup#add-person")]
             return _page(request, 422, error=reason, error_fixes=fixes, active_section="profiles")
         return RedirectResponse("/setup?msg=profile_added#identities", status_code=303)
 

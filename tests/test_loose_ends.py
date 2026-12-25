@@ -1,4 +1,4 @@
-"""Home's "No loose ends today" (serve/loose_ends.py): what it lists, and that it never says so falsely."""
+"""Home's "Nothing waiting to be done today" (serve/loose_ends.py): what it lists, and that it never says so falsely."""
 
 from __future__ import annotations
 
@@ -68,8 +68,8 @@ def clean(demo, monkeypatch):
 
 def test_nothing_left_says_what_was_checked_and_when(clean):
     text = _block(clean)
-    assert text.startswith("No loose ends today")
-    assert re.search(r"Checked \d{4}-\d\d-\d\d \d\d:\d\d: overdue follow-ups, medication list confirmation, medication items to reconcile, Review, ", text)
+    assert text.startswith("Nothing waiting to be done today")
+    assert re.search(r"Checked \d{4}-\d\d-\d\d \d\d:\d\d: overdue follow-ups, medication list confirmation, medication differences to sort out, Review, ", text)
     assert "This is about tasks, not about health." in text
     assert "Couldn't check" not in text
 
@@ -109,15 +109,15 @@ def test_no_results_read_in_is_said(clean):
 
 def test_health_tasks_come_before_upkeep(demo):
     text = _block(demo)
-    assert text.startswith("Loose ends")
+    assert text.startswith("To do")
     order = [text.index(part) for part in ("overdue follow-up", "Medication list is due for confirmation", "Records & setup: ")]
     assert order == sorted(order)
-    assert "No loose ends today" not in text
+    assert "Nothing waiting to be done today" not in text
 
 
 def test_an_open_red_flag_is_listed_first(clean, monkeypatch):
     monkeypatch.setattr(issues.Book, "open_hits", lambda self, profile=None: [{"issue_id": None, "rule_id": "synthetic", "banner": "Synthetic banner"}])
-    assert re.match(r"Loose ends .*? 1 open red flag waiting to be acknowledged Open", _block(clean))
+    assert re.match(r"To do .*? 1 open red flag waiting to be acknowledged Open", _block(clean))
 
 
 def _fail(*_a, **_k):
@@ -152,7 +152,7 @@ def test_a_file_held_by_drive_leaves_home_open_and_named(clean, monkeypatch, tar
     monkeypatch.setattr(target, held)
     text = _block(clean)
     assert line in text.split("Couldn't check:", 1)[1]
-    assert not text.startswith("No loose ends today")
+    assert not text.startswith("Nothing waiting to be done today")
 
 
 def test_a_failed_source_changes_the_heading(clean, monkeypatch):
@@ -164,7 +164,7 @@ def test_an_unreadable_inventory_is_named(clean):
     (clean.data_root / "private" / "inventory.json").write_text("{", encoding="utf-8")
     text = _block(clean)
     assert "Inventory: open the page to see why" in text
-    assert "No loose ends today" not in text
+    assert "Nothing waiting to be done today" not in text
 
 
 def test_an_event_file_that_cannot_be_opened_is_named(clean, monkeypatch):
@@ -178,7 +178,7 @@ def test_an_event_file_that_cannot_be_opened_is_named(clean, monkeypatch):
     monkeypatch.setattr(Path, "read_bytes", read_bytes)
     text = _block(clean)
     assert "Saved entries: an event file couldn't be opened" in text
-    assert "No loose ends today" not in text
+    assert "Nothing waiting to be done today" not in text
 
 
 def test_an_event_line_that_cannot_be_read_is_named(clean):
@@ -187,7 +187,7 @@ def test_an_event_line_that_cannot_be_read_is_named(clean):
         f.write(b"not an entry\n")
     text = _block(clean)
     assert "Saved entries: some lines in the event files can't be read" in text
-    assert "No loose ends today" not in text
+    assert "Nothing waiting to be done today" not in text
 
 
 def test_no_database_is_said_with_the_way_to_make_one(clean):
@@ -196,7 +196,7 @@ def test_no_database_is_said_with_the_way_to_make_one(clean):
     assert "Database: there is no database yet" in text
     assert "Follow-ups: they need a current database" in text
     assert "Update database on Setup" in text
-    assert "No loose ends today" not in text
+    assert "Nothing waiting to be done today" not in text
 
 
 def test_a_record_verified_since_the_last_update_makes_the_database_stale(clean):
@@ -207,7 +207,7 @@ def test_a_record_verified_since_the_last_update_makes_the_database_stale(clean)
     text = _block(clean)
     assert "Database: the database is behind your files" in text
     assert "Follow-ups: they need a current database" in text
-    assert "No loose ends today" not in text
+    assert "Nothing waiting to be done today" not in text
 
 
 def test_a_stale_database_still_lists_the_overdue_follow_ups_it_holds(demo):
@@ -220,13 +220,13 @@ def test_an_entry_saved_since_the_last_update_makes_the_database_stale(clean):
     issues.act(clean.data_root, "pa", {"action": "create", "title": "Synthetic stiffness"}, "desktop")
     text = _block(clean)
     assert "Database: the database is behind your files" in text
-    assert "No loose ends today" not in text
+    assert "Nothing waiting to be done today" not in text
 
 
 def test_a_records_folder_that_is_gone_is_never_clear(demo):
     shutil.rmtree(demo.data_root)
     home = _home(demo)
-    assert "No loose ends today" not in home
+    assert "Nothing waiting to be done today" not in home
 
 
 def test_setup_progress_is_below_the_cards_and_a_blocking_item_above_them(demo):
@@ -248,14 +248,14 @@ def test_a_blocking_item_keeps_home_from_saying_nothing_is_left(clean, bitlocker
         cfg.portable = True
         clean.ctx.save(cfg)
         bitlocker(1)
-        assert _block(clean).startswith("No loose ends today")  # the same machine, encrypted
+        assert _block(clean).startswith("Nothing waiting to be done today")  # the same machine, encrypted
         bitlocker(2)
     else:
         cfg.agent_settings.claude_training_off = cfg.agent_settings.antigravity_telemetry_off = False
         cfg.agent_settings.confirmed_at = ""
         clean.ctx.save(cfg)
     text = _block(clean)
-    assert text.startswith("Loose ends")
+    assert text.startswith("To do")
     assert "See what needs your attention above." in text
 
 
@@ -268,7 +268,7 @@ def test_a_skipped_medication_entry_is_not_clear(clean):
     _save(clean, regimen.CONFIRMED, date="not a day", items=[])
     text = _block(clean)
     assert "Medication list: some saved entries were skipped" in text
-    assert "No loose ends today" not in text
+    assert "Nothing waiting to be done today" not in text
 
 
 @pytest.mark.parametrize("with_rule", [False, True])
@@ -279,14 +279,14 @@ def test_a_skipped_issue_entry_is_not_clear(clean, with_rule):
     _save(clean, safety_rules.ACCEPTED, rule_id="synthetic")
     text = _block(clean)
     assert "Red flags: some saved entries were skipped" in text
-    assert "open red flags" not in text and "No loose ends today" not in text
+    assert "open red flags" not in text and "Nothing waiting to be done today" not in text
 
 
 def test_entries_to_reconcile_are_a_health_line(clean, monkeypatch):
     page_model = medications.page_model
     monkeypatch.setattr(medications, "page_model", lambda *a, **k: page_model(*a, **k) | {"reconcile": [{}, {}]})
     block = _build(clean)
-    assert block.health == [{"text": "2 medication items waiting to reconcile", "href": "/medications?profile=pa#reconcile"}]
+    assert block.health == [{"text": "2 medication differences to sort out", "href": "/medications?profile=pa#reconcile"}]
 
 
 def test_entries_to_reconcile_are_read_from_the_database(demo):
@@ -299,7 +299,7 @@ def test_entries_to_reconcile_are_read_from_the_database(demo):
     waiting = len(reconcile.open_rows(demo.ctx.cache_db, demo.data_root, "pa"))
     assert waiting
     (line,) = [h for h in _build(demo).health if h["href"].endswith("#reconcile")]
-    assert line["text"] == f"{waiting} medication item{'' if waiting == 1 else 's'} waiting to reconcile"
+    assert line["text"] == f"{waiting} medication difference{'' if waiting == 1 else 's'} to sort out"
 
 
 @pytest.mark.parametrize("waiting, words", [(1, "1 page needs you"), (3, "3 pages need you")])
@@ -324,7 +324,7 @@ def test_a_write_cut_short_blocks_the_clear_state(clean, rebuilt):
     if rebuilt:
         rebuild.run_rebuild(clean.ctx, clean.ctx.load())
     text = _block(clean)
-    assert "Saved entries: some lines in the event files can't be read" in text and "No loose ends today" not in text
+    assert "Saved entries: some lines in the event files can't be read" in text and "Nothing waiting to be done today" not in text
 
 
 def test_a_line_that_is_json_but_no_entry_is_named(clean):
@@ -340,7 +340,7 @@ def test_a_verified_folder_no_profile_owns_does_not_block_the_clear_state(clean)
     folder.mkdir()
     (folder / "ffff0000ffff0000.json").write_text(json.dumps(record), encoding="utf-8")
     rebuild.run_rebuild(clean.ctx, clean.ctx.load())
-    assert _block(clean).startswith("No loose ends today")
+    assert _block(clean).startswith("Nothing waiting to be done today")
 
 
 def _follow_up_card(fx) -> str:
@@ -371,7 +371,7 @@ def test_a_missing_or_overdue_backup_is_a_loose_end(clean, days_old, line):
     block = _build(clean)
     text = _block(clean)
     if line is None:
-        assert block.clear and "backup" in block.checked and text.startswith("No loose ends today")
+        assert block.clear and "backup" in block.checked and text.startswith("Nothing waiting to be done today")
     else:
         assert block.upkeep == [{"text": line, "href": "/setup#backup"}] and "backup" not in block.checked
-        assert "No loose ends today" not in text and line in text
+        assert "Nothing waiting to be done today" not in text and line in text

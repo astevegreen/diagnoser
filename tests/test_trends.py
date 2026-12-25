@@ -240,7 +240,7 @@ def test_the_trends_page_lists_tests_timeline_and_follow_ups(tfx):
 
 def test_the_page_switches_profile(tfx):
     r = _client(tfx).get("/trends?profile=pb")
-    assert r.status_code == 200 and "No results with a LOINC code" in r.text and "No dated documents yet." in r.text
+    assert r.status_code == 200 and "No results with a standard test code (LOINC)" in r.text and "No dated documents yet." in r.text
 
 
 def test_an_unknown_profile_falls_back_to_the_first(tfx):

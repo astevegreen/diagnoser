@@ -235,7 +235,7 @@ def _unchecked(r: dict) -> str:
     return "".join(f", {r[tier]} {trust.mark(tier)}" for tier in trust.UNCHECKED if r[tier])
 
 
-def chart_html(m: dict, theme: str = "") -> str:
+def chart_html(m: dict, theme: str = "", text: str = "") -> str:
     """A standalone page with one Plotly figure; the route gives it the policy `trends.chart_csp` computes.
     `theme` is the Appearance pick (`trends.chart_css`). A narrow window gets its own layout of the same figure
     (`issue_timeline_phone`)."""
@@ -316,5 +316,5 @@ def chart_html(m: dict, theme: str = "") -> str:
         title={"text": f"{trends.plain(title)}<br><sup>{' · '.join(notes)}</sup>"}, height=total + 150, template="plotly_white", hovermode="closest",
         margin={"l": 60, "r": 20, "t": 100, "b": 50}, paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)",
     )
-    return trends.page_html(fig, title, theme=theme, panels=len(panels),
+    return trends.page_html(fig, title, theme=theme, text=text, panels=len(panels),
                             narrow_script=issue_timeline_phone.script(fig, panels, trends.plain(title), notes))

@@ -174,7 +174,7 @@ def test_with_nothing_staged_the_review_says_so(fx):
 
 
 def test_the_home_page_counts_the_documents_waiting(rfx):
-    assert "2 staged document(s) wait" in _client(rfx).get("/").text
+    assert "2 document(s) wait" in _client(rfx).get("/").text
 
 
 def test_a_re_extraction_sets_an_old_draft_aside(rfx):
@@ -796,9 +796,9 @@ def test_a_fhir_document_shows_no_page_images(ffx):
     review.reopen(ffx.data_root, "pa", doc, "desktop")
     assert review.screen(ffx.data_root, "pa", doc)["page_images"] is False
     page = _client(ffx).get(f"/review/pa/{doc}").text
-    assert "/page/1.png" not in page and 'class="review single"' in page and "FHIR export" in page
+    assert "/page/1.png" not in page and 'class="review single"' in page and "health-record export (FHIR)" in page
     other = _client(ffx).get(f"/review/pa/{_id(ffx, 'letterhead')}").text
-    assert "/page/1.png" in other and "FHIR export" not in other
+    assert "/page/1.png" in other and "health-record export (FHIR)" not in other
 
 
 # ---- a correction may not move the owner's decisions that name rows by position --------------

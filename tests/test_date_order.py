@@ -389,8 +389,8 @@ def test_verifying_beside_rows_nobody_checked_teaches_nothing(reports):
     staging = reports.staged(doc)
     staging["checks"] = [{"table": "lab_results", "index": 0, "page": 1, "kind": "value_not_on_row"}]
     spath.write_text(json.dumps(staging), encoding="utf-8")
-    form = reports.form(doc)
-    assert form["folded-lab_results"] == "1"
+    assert not [k for k in reports.form(doc) if k.startswith("folded")]  # while its order is unsure, no row is folded away
+    form = reports.form(doc) | {"folded-lab_results": "1"}  # as a page from before that posts it
     review.verify(reports.root, "pa", doc, form, "desktop")
     rec = reports.verified(doc)
     assert rec["not_checked"] and (rec["date_order"], rec["date_order_basis"]) == (MONTH_FIRST, "unset")

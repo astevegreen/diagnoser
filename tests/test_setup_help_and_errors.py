@@ -401,7 +401,7 @@ def test_partial_import_and_extract_summaries_give_plain_next_steps_not_logs(fx,
     after_imp = client.get("/setup")
     assert "check the log folder" not in after_imp.text.lower()
     assert "Phone queue" in after_imp.text
-    assert "Profile settings" in after_imp.text
+    assert "check Garmin owner under About each person" in after_imp.text
     assert 'href="/phone"' in after_imp.text
     assert 'href="/setup#profiles"' in after_imp.text
 

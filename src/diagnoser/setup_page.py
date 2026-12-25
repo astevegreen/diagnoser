@@ -1626,7 +1626,7 @@ def suggest_fixes(
     if "identities.json" in low or "privacy list" in low:
         return [FixAction("Open Privacy list", "/setup#identities")]
     if "profiles.toml" in low or "profile settings" in low or "genome sample" in low or "birth date" in low or "garmin" in low:
-        return [FixAction("Open Profile settings", "/setup#profiles")]
+        return [FixAction("Open About each person", "/setup#profiles")]
     if "doesn't look like an api key" in low or "password vault" in low or action == "gemini_key":
         return [FixAction("Check AI reader key", "/setup#gemini-key")]
     if "exclude" in low or "glob pattern" in low or action == "excludes":
@@ -1657,8 +1657,8 @@ def suggest_notice_fixes(text: str) -> list[FixAction]:
         _add(FixAction("Add AI reader key", "/setup#gemini-key"))
     if "phone queue" in low:
         _add(FixAction("Open Phone queue", "/phone"))
-    if "profile settings" in low:
-        _add(FixAction("Check Profile settings", "/setup#profiles"))
+    if "profile settings" in low or "about each person" in low:
+        _add(FixAction("Check About each person", "/setup#profiles"))
     if "scan record folders" in low:
         _add(FixAction("Scan record folders", "/setup#checklist"))
     if "ready for your review" in low:
@@ -2090,7 +2090,7 @@ def run_import_action(state: Any, cfg: MachineConfig, *, on_progress=None, cance
     msg = f"Import complete: {', '.join(counts)} imported."
     hints: list[str] = []
     for key, what in (
-        ("garmin", "Garmin export(s) could not be imported (check Garmin owner under Profile settings; the import log gives the reason)"),
+        ("garmin", "Garmin export(s) could not be imported (check Garmin owner under About each person on Setup; the import log gives the reason)"),
         ("fhir", "FHIR bundle(s) were not imported or were left in your inbox (check Inventory or your inbox)"),
         ("wearables", "wearable file(s) were left in your inbox (see the Source map page)"),
         ("phone", "phone check-in(s) need attention on Phone queue"),
@@ -2307,6 +2307,7 @@ def run_extract_action(
         extra["cancel"] = cancel
     if preview.second_pages and getattr(state, "mode", "real") != "fixtures":
         extra["second_transcriber"] = cli.make_second_transcriber(cfg)
+    doubted = review.dates_in_doubt(cfg.data_root) if cfg.auto_read_digital_labs else {}
     rep = extract.run_extract(
         cfg,
         tr,
@@ -2314,12 +2315,13 @@ def run_extract_action(
         on_error=lambda exc: log_exception(state.ctx.logs_dir, exc),
         **extra,
     )
+    dates_note = hold_doubted_dates(state, cfg, doubted) if cfg.auto_read_digital_labs else ""
     if rep.problems or rep.usage:
         _write_action_log(state.ctx.logs_dir, "extract", "\n".join(rep.problems + rep.usage))
 
     if getattr(rep, "cancelled", False):
         raise TaskCancelled(
-            f"Extract cancelled after staging {rep.staged} file(s) ({rep.rows_read()})."
+            f"Extract cancelled after staging {rep.staged} file(s) ({rep.rows_read()}).{dates_note}"
         )
 
     skipped_count = sum(rep.skipped.values())
@@ -2327,6 +2329,7 @@ def run_extract_action(
            else "No new files were read, so there is nothing new to review.")
     if said := extract.second_summary(rep):
         msg += " " + said
+    msg += dates_note
     if skipped_count:
         msg += f" {skipped_count} file(s) skipped."
         hints: list[str] = []
@@ -2346,6 +2349,22 @@ def run_extract_action(
     if rep.stopped:  # key rejected, quota reached, or Gemini unavailable: the rest wait for the next run
         msg += f" {rep.stopped} {rep.left} file(s) left waiting for the next run."
     return msg
+
+
+def hold_doubted_dates(state: Any, cfg: MachineConfig, before: dict[str, str]) -> str:
+    """After a run: when a report just read casts doubt on the dates of ones already counted, update the database at once,
+    so that their results are held. Returns what to say of it, "" when no report's dates came into doubt."""
+    after = review.dates_in_doubt(cfg.data_root)
+    note = review.doubts_note(before, after)
+    if not note:
+        return ""
+    try:
+        rebuild.run_rebuild(state.ctx, cfg)
+    except (UserError, OSError, sqlite3.DatabaseError) as exc:
+        if not isinstance(exc, UserError):
+            log_exception(state.ctx.logs_dir, exc)
+        return f" {note}. The database couldn't be updated with this yet, so Trends still counts them: press Update database on Setup."
+    return f" {note}."
 
 
 def reextract_state(root: Path, profile: str, doc_id: str) -> dict[str, Any] | None:

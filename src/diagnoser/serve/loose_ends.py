@@ -1,4 +1,4 @@
-"""Home's "No loose ends today": the active person's open tasks, health first, then upkeep.
+"""Home's "Nothing waiting to be done today": the active person's open tasks, health first, then upkeep.
 
 It speaks about tasks, never about health. It says nothing is left only when the database is there and current and
 every source counted was read; anything else is listed as "couldn't check". The counts use the functions the pages
@@ -208,7 +208,7 @@ def _health(state, block: Block, root: Path, profile: str, events_ok: bool) -> N
         elif events_ok:
             block.checked.append("medication list confirmation")
             if block.database and not med["reconcile"]:
-                block.checked.append("medication items to reconcile")
+                block.checked.append("medication differences to sort out")
         if n := len(med["reconcile"]):
-            block.health.append({"text": f"{n} medication item{'' if n == 1 else 's'} waiting to reconcile",
+            block.health.append({"text": f"{n} medication difference{'' if n == 1 else 's'} to sort out",
                                  "href": f"/medications?profile={profile}#reconcile"})

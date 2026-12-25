@@ -142,7 +142,7 @@ One style each, by class, so templates only choose:
   have their own row below the health cards.
 - **Loose ends**: `section.loose-ends` on Home, above the cards, for the active person (`serve/loose_ends.py`). It
   speaks about tasks, never about health: one row per health task first (`warn` dot), then a single
-  "Records & setup: N pages need you" row (`info` dot) linking to `/records`. "No loose ends today" shows only when the database is current and every source was read, with what was
+  "Records & setup: N pages need you" row (`info` dot) linking to `/records`. "Nothing waiting to be done today" (under the title "To do" when something is) shows only when the database is current and every source was read, with what was
   checked and when; otherwise the block lists what it couldn't check. A check added to it must fail into that list,
   never into zero.
 - **Search**: `form.site-search` in the shell, for the active person (`serve/search.py`). It is a POST: the words never
@@ -199,6 +199,13 @@ Auto, Light and Dark; it posts to `/settings/theme`, which stores `light` or `da
 Auto) and returns to the same page. The server writes the choice into `<meta name="color-scheme">`, and
 `:root:has(meta[name=color-scheme][content=dark])` sets `color-scheme`, so every `light-dark()` follows.
 No script, no flash.
+
+**Text size** sits under Appearance in the same place: Normal, Large and Extra large. It posts to
+`/settings/text-size`, which stores `large` or `xlarge` in the `diagnoser_text_size` cookie (or clears it for Normal).
+The server writes `<meta name="diagnoser-text-size">`, and `app.css` raises the root font size to 118.75% or 137.5%
+(screen only, so paper is unchanged). So size type, controls and columns that hold text in `rem`, never `px`. Chart
+pages scale Plotly's text and the head above the plot (`trends.TEXT_SCALES`). The brief's preview and PDF are the
+printed sheet and don't change.
 
 Pages without the shell (the closed page, errors, Stopped) take the pick too: `_closed` passes it as `theme`.
 The Plotly chart pages open in their own tab without `app.css`; `trends.chart_css` sets Plotly's text, grid and
