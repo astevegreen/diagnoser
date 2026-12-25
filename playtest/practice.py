@@ -150,6 +150,7 @@ def seal(world) -> None:
     transcribe._make_client = refuse
     Context.discover = classmethod(refuse)
     cli.make_transcriber = lambda: make_reader(world)
+    cli.make_second_transcriber = lambda cfg: None
     cli.rxnav_client = cli.label_client = cli.dsld_client = Names
     gates.reader = lambda drives: {d: 1 for d in drives}
 

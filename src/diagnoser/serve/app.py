@@ -164,6 +164,7 @@ MESSAGES = {
     "lab_not_stopped": ("warn", "Nothing changed: that lab and model weren't stopped any more, or the page was out of date. The list below is up to date."),
     "auto_read_on": ("ok", "Auto-read for digital lab PDFs is on. Unconfirmed rows from qualified models and reviewed labs are now applied."),
     "auto_read_no_model": ("warn", "Auto-read is on, but no reading model has passed the test set yet, so nothing is read automatically: every result still waits in Review."),
+    "auto_read_second_untested": ("warn", "Saved. Auto-read is on, but nothing is sent to the second model yet: both models have to pass the reading test below first."),
     "auto_read_off": ("ok", "Auto-read for digital lab PDFs is off. All unconfirmed auto-read rows have returned to Review without moving any files."),
     "brief_questions_saved": ("ok", "Questions for the doctor saved. They will appear on the brief."),
     "brief_draft_set_aside": ("ok", "Those drafted questions won't be printed. Your own are unchanged, and a new draft would show here."),

@@ -224,6 +224,14 @@ def make_transcriber():
     return GeminiTranscriber()
 
 
+def make_second_transcriber(cfg):
+    """The transcriber of the owner's second reading model, or None while there is none; tests replace this with a fake."""
+    from diagnoser import transcribe
+
+    model = transcribe.second_model(cfg)
+    return transcribe.GeminiTranscriber(model) if model else None
+
+
 def cmd_extract(ctx: Context, args, out: _Out) -> int:
     from diagnoser import extract
 
@@ -253,10 +261,13 @@ def cmd_extract(ctx: Context, args, out: _Out) -> int:
                         "check the estimate above, then run it again with --yes, or name fewer documents")
     if plan.pages:
         out(f"Sending {plan.pages} page(s) to Gemini: {extract.estimate(plan.pages)} (an estimate).")
+        for line in extract.second_line(plan):
+            out(line)
     for line in extract.new_copy_lines(plan, dry=False):
         out(line)
     rep = extract.run_extract(
         cfg, transcriber, named, on_error=lambda exc: log_exception(ctx.logs_dir, exc), text_as_note=as_note,
+        second_transcriber=make_second_transcriber(cfg) if plan.second_pages else None,
     )
     for line in extract.summary(rep):
         out(line)

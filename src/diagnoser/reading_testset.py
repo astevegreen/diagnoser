@@ -18,7 +18,7 @@ import json
 import re
 from collections import Counter
 from collections.abc import Callable
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 
 from diagnoser import trust
 from diagnoser.checks import (
@@ -40,7 +40,7 @@ from diagnoser.extract import DIGITAL_DPI, blank_identity_rows, page_words, spli
 from diagnoser.ocr import Word
 from diagnoser.pdflib import pymupdf
 from diagnoser.scrub import Scrubber
-from diagnoser.transcribe import Cancelled, PageInput, RejectedReply, TranscribeRequest
+from diagnoser.transcribe import Cancelled, GeminiError, PageInput, RejectedReply, TranscribeRequest
 
 TEST_IDENTITIES: dict = {
     "profiles": {
@@ -784,6 +784,7 @@ def evaluate_all() -> EvaluationReport:
 
 # ---- qualifying a reader ------------------------------------------------------------------
 
+SECOND = "second reader, "  # begins every finding about the second reader of a pair
 PAGES = sum(2 if case.page_two else 1 for case in CASES)  # what one reader is sent, for the cost
 # Which reports a verdict was given on: it changes with any report, planted error or answer key.
 TEST_SET = hashlib.sha256(json.dumps([asdict(c) for c in CASES], default=sorted, sort_keys=True).encode()).hexdigest()[:12]
@@ -804,6 +805,12 @@ class QualificationResult:
     @property
     def passed(self) -> bool:
         return not (self.silent_errors or self.caught_errors or self.false_alarms)
+
+    def first_alone(self) -> QualificationResult:
+        """The first reader's own verdict, out of a pair's: `trust` asks for that pass as well."""
+        silent, caught, alarms = (tuple(t for t in found if not t.startswith(SECOND))
+                                  for found in (self.silent_errors, self.caught_errors, self.false_alarms))
+        return replace(self, second_model=None, silent_errors=silent, caught_errors=caught, false_alarms=alarms)
 
     @property
     def reason(self) -> str:
@@ -950,7 +957,7 @@ def qualify_transcriber(
         if on_progress is not None:
             on_progress(n, len(CASES))
         request, words = _request(case, prompt_version)
-        for who, reader in (("", transcriber), ("second reader, ", second_transcriber)):
+        for who, reader in (("", transcriber), (SECOND, second_transcriber)):
             if reader is None:
                 continue
             if cancel is not None and cancel.is_set():
@@ -959,6 +966,9 @@ def qualify_transcriber(
                 judged = _judge(case, reader.transcribe(request), request, words)
             except RejectedReply as exc:
                 judged = ([], [f"{case.id}: {exc}"], [])
+            except GeminiError as exc:
+                exc.model = second_model if who else model  # a pair's failure has to say whose it was
+                raise
             for total, new in zip(found, judged):
                 total += [who + text for text in new]
     if cancel is not None and cancel.is_set():  # stopped while the last report was being read
