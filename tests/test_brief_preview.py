@@ -200,3 +200,53 @@ def test_a_preview_that_fails_keeps_the_strict_policy(page, monkeypatch):
     r = client.get("/briefs/pa/preview")
     assert r.status_code == 422 and r.headers["content-security-policy"] == CSP
     assert client.get("/briefs").headers["content-security-policy"] == CSP
+
+
+def test_owner_questions_save_preview_clear_and_validate(page):
+    from diagnoser import brief_agent
+
+    fx, client = page
+    today = date.today().isoformat()
+
+    # Blank Questions box shows preview-only hint, absent from saved HTML
+    preview_blank = client.get("/briefs/pa/preview").text
+    assert "Type your own questions on the" in preview_blank
+    assert 'class="empty no-print"' in preview_blank
+    saved_blank = brief.render_html(_assemble(fx))
+    assert "Type your own questions on the" not in saved_blank
+
+    # Reject >5 lines with 422 and preserve typed text
+    six_lines = "\n".join(f"Note {i}" for i in range(1, 7))
+    r_bad = client.post("/briefs/pa/questions", data={"questions": six_lines}, headers=POST)
+    assert r_bad.status_code == 422
+    assert "up to 5 questions or notes" in r_bad.text
+    assert "Note 6" in r_bad.text
+
+    # Save 2 notes without forced '?'
+    r_save = client.post(
+        "/briefs/pa/questions",
+        data={"questions": "Recheck thyroid panel\nAsk about evening fatigue"},
+        headers=POST,
+    )
+    assert r_save.status_code == 303
+    assert r_save.headers["location"] == "/briefs?profile=pa&msg=brief_questions_saved#questions"
+    assert "Questions for the doctor saved" in client.get("/briefs?profile=pa&msg=brief_questions_saved").text
+
+    # Appears in preview and saved brief HTML without blank hint
+    preview_filled = client.get("/briefs/pa/preview").text
+    assert "Recheck thyroid panel" in preview_filled
+    assert "Ask about evening fatigue" in preview_filled
+    assert "Type your own questions on the" not in preview_filled
+    assert "Recheck thyroid panel" in brief.render_html(brief.current(fx.data_root, fx.ctx.cache_db, "pa", today))
+
+    # Clearing hides an older agent draft as well
+    brief_agent.draft(
+        fx.data_root,
+        fx.ctx.cache_db,
+        "pa",
+        ["First agent question?", "Second agent question?", "Third agent question?"],
+        today="2026-12-01",
+    )
+    assert client.post("/briefs/pa/questions", data={"questions": "   \n  "}, headers=POST).status_code == 303
+    assert brief_agent.latest(fx.data_root, "pa", today) is None
+    assert "First agent question?" not in client.get("/briefs/pa/preview").text

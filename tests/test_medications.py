@@ -466,3 +466,66 @@ def test_auto_lookup_refused_in_fixtures_mode(fx, monkeypatch):
     _add(c, name="Examplestatin")
     assert state.bg_refs_thread is None
     assert calls == []
+
+
+def test_correct_start_date_full_partial_unknown_and_guards(fx):
+    c = _client(fx)
+    d1 = (date.today() - timedelta(days=90)).isoformat()
+    d2 = (date.today() - timedelta(days=60)).isoformat()
+    d3 = (date.today() - timedelta(days=40)).isoformat()
+    d4 = (date.today() - timedelta(days=20)).isoformat()
+    d_change = (date.today() - timedelta(days=10)).isoformat()
+    d_future = (date.today() + timedelta(days=10)).isoformat()
+
+    # First course stopped at d2
+    _add(c, name="SynthMed", date=d1, dose_amount="10", dose_unit="mg")
+    item_id = next(iter(_log(fx).items))
+    assert _post(c, {"action": "stop", "item_id": item_id, "date": d2}).status_code == 303
+
+    # Second course started at d3, dose changed at d_change
+    assert _post(c, {"action": "start", "item_id": item_id, "date": d3, "dose_amount": "20", "dose_unit": "mg"}).status_code == 303
+    assert _post(c, {"action": "change", "item_id": item_id, "date": d_change, "dose_amount": "25", "dose_unit": "mg"}).status_code == 303
+
+    # Reject before previous course stop
+    r_before = _post(c, {"action": "fix_start", "item_id": item_id, "date": (date.today() - timedelta(days=70)).isoformat()})
+    assert r_before.status_code == 422 and "before the item&#39;s last stop" in r_before.text
+
+    # Reject after first dose change
+    r_after = _post(c, {"action": "fix_start", "item_id": item_id, "date": (date.today() - timedelta(days=5)).isoformat()})
+    assert r_after.status_code == 422 and "after the item&#39;s first dose change" in r_after.text
+
+    # Reject future date without plan
+    r_future = _post(c, {"action": "fix_start", "item_id": item_id, "date": d_future})
+    assert r_future.status_code == 422
+
+    # Valid full-day correction updates first period of open course
+    r_ok = _post(c, {"action": "fix_start", "item_id": item_id, "date": d4})
+    assert r_ok.status_code == 303 and "med_start_corrected" in r_ok.headers["location"]
+    open_course = [p for p in _log(fx).effective() if p["item_id"] == item_id][-2]
+    assert (open_course["start_date"], open_course["start_precision"]) == (d4, "day")
+
+    # Partial month correction
+    partial_month = (date.today() - timedelta(days=45)).strftime("%Y-%m")
+    r_month = _post(c, {"action": "fix_start", "item_id": item_id, "date": "", "date_partial": partial_month})
+    assert r_month.status_code == 303 and "med_start_corrected" in r_month.headers["location"]
+    open_course = [p for p in _log(fx).effective() if p["item_id"] == item_id][-2]
+    assert (open_course["start_date"], open_course["start_precision"]) == (partial_month, "month")
+
+    # Unknown date correction
+    r_unk = _post(c, {"action": "fix_start", "item_id": item_id, "date": "", "date_partial": ""})
+    assert r_unk.status_code == 303 and "med_start_corrected" in r_unk.headers["location"]
+    open_course = [p for p in _log(fx).effective() if p["item_id"] == item_id][-2]
+    assert (open_course["start_date"], open_course["start_precision"]) == (None, "unknown")
+
+    # Planned dates end guard (ended plan: today - 5 is not in the future, so it reaches Log._apply)
+    p_from = (date.today() - timedelta(days=20)).isoformat()
+    p_to = (date.today() - timedelta(days=10)).isoformat()
+    _add(c, name="PlannedMed", date=p_from, dose_amount="5", dose_unit="mg", plan_from_1=p_from, plan_to_1=p_to)
+    planned_id = [k for k, v in _log(fx).items.items() if v["name_entered"] == "PlannedMed"][0]
+    r_plan_after = _post(c, {"action": "fix_start", "item_id": planned_id, "date": (date.today() - timedelta(days=5)).isoformat()})
+    assert r_plan_after.status_code == 422 and "after the item&#39;s planned dates end" in r_plan_after.text
+
+    # Card renders Correct start date form
+    page = c.get("/medications?profile=pa").text
+    assert 'value="fix_start"' in page
+    assert "Correct start date" in page

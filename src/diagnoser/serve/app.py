@@ -155,6 +155,7 @@ MESSAGES = {
     "reading_restored": ("ok", "Reading brought back."),
     "missing_marked": ("ok", "Saved. Marked items are listed below the open ones, each with Undo."),
     "missing_open": ("ok", "Mark removed: the item is on the open list again."),
+    "brief_questions_saved": ("ok", "Questions for the doctor saved. They will appear on the brief."),
     "mapped": ("ok", "Saved to the map. Press Update database on Setup to fill the codes into the cache."),
     "mapped_warn": ("warn", "Saved to the map, but some of its rows won't convert under that code: they get no standard value and stay "
                     "out of the trend charts. The map below says which. Press Update database on Setup to fill the codes into the cache."),
@@ -170,6 +171,7 @@ MESSAGES = {
     "tour_failed": ("fail", "The tour window couldn't be started. In a terminal, run `uv run diagnoser serve --fixtures --tour`."),
     "med_added": ("ok", "Added to the log."),
     "med_started": ("ok", "Started. It is on the current list."),
+    "med_start_corrected": ("ok", "Start date corrected."),
     "med_changed": ("ok", "New dose saved; the history keeps the old one."),
     "med_stopped": ("ok", "Stopped. It left the current list and stays in the history."),
     "med_confirmed": ("ok", "Current list confirmed for today."),
@@ -419,6 +421,7 @@ def _nav_item_active(req_path: str, item_path: str) -> bool:
 
 
 _POST_ONLY_PREFIXES = (
+    ("/briefs/", "/briefs"),
     ("/issues/", "/issues"),
     ("/medications/", "/medications"),
     ("/phone/", "/phone"),

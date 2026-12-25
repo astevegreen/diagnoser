@@ -295,8 +295,16 @@ def act(root: Path, profile: str, form: dict, machine: str, cache_db: Path | Non
         _write(root, log, profile, machine, evs)
         return "med_added"
     item_id = str(form.get("item_id") or "")
-    if action in ("start", "change", "stop", "plan") and item_id not in log.items:
+    if action in ("start", "change", "stop", "plan", "fix_start") and item_id not in log.items:
         raise UserError("that item isn't on this profile's log")
+    if action == "fix_start":
+        if item_id not in log.open:
+            raise UserError("that item isn't being taken; start it first")
+        plan = log.plan(item_id)
+        day, precision = _date(form, "date", "unknown", ahead=plan[0][0] if plan else None)
+        ev = events.new(regimen.START_CORRECTED, item_id=item_id, date=day, precision=precision)
+        _write(root, log, profile, machine, [ev])
+        return "med_start_corrected"
     if action == "plan":
         if item_id not in log.open:
             raise UserError("that item isn't being taken; start it, with its planned dates, first")
@@ -483,12 +491,15 @@ def page_model(root: Path, profile: str, today: str | None = None, cache_db: Pat
     current, planned, ended = [], [], {}
     for item_id, (state, piece) in states.items():
         plan = _plan(log, item_id)
+        course_id = log.open[item_id].get("course") if item_id in log.open else None
+        course_first = next((p for p in log.periods if p["item_id"] == item_id and p.get("course") == course_id), None) if course_id is not None else None
+        course_start = (course_first["start_date"] or "") if course_first else ""
         if state == "current":
             current.append({"item": items[item_id], "since": _when(piece["start_date"], piece["start_precision"]), "dose": _dose_text(piece),
-                            "until": regimen.planned_last_day(piece), "plan": plan, "waits": log.waits(item_id, today)})
+                            "until": regimen.planned_last_day(piece), "plan": plan, "waits": log.waits(item_id, today), "course_start": course_start})
         elif state == "planned":
             planned.append({"item": items[item_id], "next": piece and piece["start_date"], "dose": _dose_text(piece or log.open.get(item_id) or {}),
-                            "plan": plan, "waits": log.waits(item_id, today)})
+                            "plan": plan, "waits": log.waits(item_id, today), "course_start": course_start})
         else:
             ended[item_id] = {"last": plan[-1]["last"], "end": regimen.next_day(plan[-1]["last"]), "plan": plan}
     history = []

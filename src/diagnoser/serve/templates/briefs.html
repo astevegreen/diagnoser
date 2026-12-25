@@ -8,6 +8,7 @@
   <p class="banner fixtures">Synthetic fixtures: every name and number on this page is invented. No real data is open.</p>
   {% endif %}
 </header>
+{% if message %}<p class="banner {{ message[0] }}">{{ message[1] | linked }}</p>{% endif %}
 {% if error %}<p class="banner fail" role="alert">{{ error | linked }}</p>{% endif %}
 
 {% if profile %}
@@ -38,6 +39,18 @@
       <button type="submit" class="secondary" formmethod="post" formaction="/briefs/{{ profile }}/render">Save as PDF</button>
     </div>
     <p class="muted hint">Save as PDF prints the brief with Microsoft Edge, adds the cited pages after it, and keeps it in the list below. It can take a minute.</p>
+  </form>
+</section>
+
+<section id="questions">
+  <h2>Questions for the doctor</h2>
+  <p class="muted">Write up to 5 questions or short points to print in the brief's Questions box. Leave it blank and save to clear older drafted questions.</p>
+  <form method="post" action="/briefs/{{ profile }}/questions">
+    <div class="form-group">
+      <label for="brief-questions-input">Questions or points (one per line)</label>
+      <textarea id="brief-questions-input" name="questions" rows="5" cols="60" placeholder="e.g., Should we recheck thyroid labs in 6 weeks?">{{ questions_text or '' }}</textarea>
+    </div>
+    <button type="submit" class="secondary">Save questions</button>
   </form>
 </section>
 {% endif %}

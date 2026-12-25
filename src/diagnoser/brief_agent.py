@@ -145,8 +145,39 @@ def draft(root: Path, cache_db: Path, profile: str, questions: list[str], today:
     return len(texts)
 
 
+def check_owner_questions(questions) -> list[str]:
+    """0 to MAX_QUESTIONS owner-typed lines for the doctor, no forced question mark."""
+    if not isinstance(questions, list) or len(questions) > MAX_QUESTIONS:
+        raise UserError(f"write up to {MAX_QUESTIONS} questions or notes, one per line")
+    out: list[str] = []
+    for n, q in enumerate(questions, 1):
+        if not isinstance(q, str):
+            raise UserError(f"line {n} isn't text")
+        text = " ".join(unicodedata.normalize("NFC", q).split())
+        if any(unicodedata.category(c) in ("Cc", "Cf", "Cs", "Co") for c in text):
+            raise UserError(f"line {n} holds a control or invisible character")
+        if not 2 <= len(text) <= MAX_LENGTH:
+            raise UserError(f"line {n} must be 2 to {MAX_LENGTH} characters")
+        if text.casefold() in (o.casefold() for o in out):
+            raise UserError(f"line {n} repeats an earlier one")
+        out.append(text)
+    return out
+
+
+def save_owner_questions(root: Path, profile: str, lines: list[str], today: str | None = None) -> list[str]:
+    """Check and save the owner's own questions for the doctor (empty list hides older drafts)."""
+    brief.check_profile(profile)
+    cleaned = [line for raw in lines if (line := " ".join(unicodedata.normalize("NFC", str(raw)).split()))]
+    texts = check_owner_questions(cleaned)
+    day = today or date.today().isoformat()
+    folder = brief.export_dir(root, profile, day)
+    data = {"kind": "brief_questions", "profile": profile, "drafted": day, "by": "owner", "questions": texts}
+    atomic_write_text(folder / DRAFT, json.dumps(data, indent=2, sort_keys=True, ensure_ascii=False) + "\n")
+    return texts
+
+
 def latest(root: Path, profile: str, today: str) -> dict | None:
-    """The newest draft up to `today`, as {"drafted", "questions"}; None when there is none or it doesn't fit the schema."""
+    """The newest draft up to `today`, as {"drafted", "questions"}; None when there is none, cleared by owner, or invalid."""
     base = root / "exports" / brief.check_profile(profile)
     days = sorted((d.name[:10] for d in base.glob(f"*-{brief.KIND}") if re.fullmatch(rf"{DATE}-{brief.KIND}", d.name)
                    and d.name[:10] <= today and (d / DRAFT).is_file()), reverse=True) if base.is_dir() else []
@@ -156,6 +187,9 @@ def latest(root: Path, profile: str, today: str) -> dict | None:
         data = json.loads((brief.export_dir(root, profile, days[0]) / DRAFT).read_text(encoding="utf-8"))
         if not isinstance(data, dict) or data.get("profile") != profile:
             return None
+        if data.get("by") == "owner":
+            qs = check_owner_questions(data.get("questions"))
+            return {"drafted": days[0], "questions": qs} if qs else None
         return {"drafted": days[0], "questions": check(data.get("questions"))}
     except (OSError, ValueError, UserError):
         return None

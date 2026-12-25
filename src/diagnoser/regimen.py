@@ -29,7 +29,8 @@ The event kinds, each under `events/<profile>/`:
 - `regimen_dose_changed`: `item_id`, `date`, `precision`, the new dose, `notes`;
 - `regimen_stopped`: `item_id`, `date`, `precision`, `stop_reason`, `side_effect`;
 - `regimen_list_confirmed`: `date`, `items` (the item ids on the list);
-- `regimen_planned`: `item_id`, `ranges` (`[{"from": day, "to": day}, ...]`).
+- `regimen_planned`: `item_id`, `ranges` (`[{"from": day, "to": day}, ...]`);
+- `regimen_start_corrected`: `item_id`, `date`, `precision` (updates the open course's first start date).
 
 A dose change carries the whole new dose (amount, unit and frequency); what
 it leaves out is unknown, not carried over. The period's reason, body site,
@@ -106,11 +107,11 @@ RECONCILE_KINDS = ("unlogged_mention", "rx_without_record", "dose_mismatch", "da
 # The kinds whose key carries a mention's position in its document: `<kind>:<doc_id>:<row>:<item_id>`.
 POSITIONAL_KEYS = ("dose_mismatch", "date_conflict")
 
-ADDED, STARTED, CHANGED, STOPPED, CONFIRMED, PLANNED = (
+ADDED, STARTED, CHANGED, STOPPED, CONFIRMED, PLANNED, START_CORRECTED = (
     "regimen_item_added", "regimen_period_started", "regimen_dose_changed", "regimen_stopped", "regimen_list_confirmed",
-    "regimen_planned",
+    "regimen_planned", "regimen_start_corrected",
 )
-EVENT_KINDS = (ADDED, STARTED, CHANGED, STOPPED, CONFIRMED, PLANNED)
+EVENT_KINDS = (ADDED, STARTED, CHANGED, STOPPED, CONFIRMED, PLANNED, START_CORRECTED)
 MAX_RANGES = 50  # planned ranges per course
 COUNTS = ("regimen_items", "regimen_periods", "regimen_events_skipped")
 # The frequency choices of the phone Form and the Medications page, as the log stores them.
@@ -509,6 +510,24 @@ class Log:
                 self.plans[current["course"]] = plan
             else:
                 self.plans.pop(current["course"], None)
+        elif kind == START_CORRECTED:
+            item = self._item(profile, ev)
+            current = self.open.get(item["item_id"])
+            if current is None:
+                raise Skip("the item has no open period to correct")
+            day = check_date(ev.get("date"), ev.get("precision"))
+            course_periods = [p for p in self.periods if p["item_id"] == item["item_id"] and p.get("course") == current.get("course")]
+            first = course_periods[0]
+            prev = next((p for p in reversed(self.periods) if p["item_id"] == item["item_id"] and p.get("course") != current.get("course")), None)
+            if prev is not None and bounds(day, ev["precision"])[1] < bounds(prev["stop_date"], prev["stop_precision"])[0]:
+                raise Skip("the start is before the item's last stop")
+            if len(course_periods) > 1 and bounds(day, ev["precision"])[0] > bounds(course_periods[1]["start_date"], course_periods[1]["start_precision"])[1]:
+                raise Skip("the start is after the item's first dose change")
+            end = self.plan_end(item["item_id"])
+            if end is not None and bounds(day, ev["precision"])[0] >= end:
+                raise Skip("the start is after the item's planned dates end")
+            first["start_date"] = day
+            first["start_precision"] = ev["precision"]
         else:
             raise Skip("not a regimen event")
 
