@@ -99,7 +99,8 @@
 {% endif %}
 
 <p class="banner {{ 'info' if safety.in_force else 'warn' }}" id="safety-state">{% if safety.in_force %}{{ safety.in_force }} red-flag rule{{ '' if safety.in_force == 1 else 's' }} in force for this person. {{ 'It reads' if safety.in_force == 1 else 'They read' }} only the boxes ticked in a check-in and the medication log, never what you type, the history answers or a new issue. No banner doesn't mean all clear.{% else %}No red-flag rule is in force for this person, so no check-in or medicine raises a red flag. No banner doesn't mean all clear.{% endif %} See <a href="/safety">Safety rules</a>.</p>
-{% if rules_unread %}<p class="banner warn">Some saved entries couldn't be read, so a rule you accepted on <a href="/safety">Safety rules</a>, or a check-in, may be missing here.</p>{% endif %}
+{% if files_skipped %}<p class="banner warn" id="files-skipped">{{ files_said }} just now, so an issue, a check-in, a medicine or a rule you accepted may be missing here, and a red flag with it. Reload this page in a moment. If this stays, check that Google Drive has finished syncing.</p>
+{% elif rules_unread %}<p class="banner warn">Some saved entries couldn't be read, so a rule you accepted on <a href="/safety">Safety rules</a>, or a check-in, may be missing here.</p>{% endif %}
 {% if skipped %}<p class="banner warn">{{ skipped }} entr{{ 'y' if skipped == 1 else 'ies' }} in the event files didn't fit the issues and {{ 'is' if skipped == 1 else 'are' }} left out.</p>{% endif %}
 
 <section id="active">

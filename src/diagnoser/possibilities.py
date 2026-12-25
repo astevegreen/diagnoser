@@ -276,6 +276,7 @@ def page_model(root: Path, profile: str, everything: bool = False) -> dict:
         "everywhere": [x for x in active if x["issue_id"] is None], "one_issue": [x for x in active if x["issue_id"] is not None],
         "withdrawn": [x for x in rulings if not x["active"]],
         "stale": evidence.stale_log(root, profile, date.today().isoformat()),
+        "files_said": events.files_said(book.files_skipped) if book.files_skipped else "",
         "held": sorted({titles.get(h["issue_id"], "") for h in book.open_hits(profile)}),
         "issues": sorted(titles.items(), key=lambda kv: kv[1].casefold()), "scopes": SCOPE_LABELS, "bases": BASIS_LABELS,
         "settable": {k: STATUS_LABELS[k] for k in dx.SETTABLE},

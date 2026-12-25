@@ -329,7 +329,7 @@ def _run_phone(cfg) -> Any:
     from diagnoser import phone
 
     rep = phone.run_import(cfg.data_root, cfg.machine_id)
-    phone.write_choices(cfg.data_root)
+    rep.choices_kept = phone.write_choices(cfg.data_root) is None
     return rep
 
 

@@ -378,7 +378,7 @@ def suggest(conn: sqlite3.Connection, profile: str, doc_id: str, text: str, due_
     others_in: dict[str, set[tuple[str, str]]] = defaultdict(set)
     microbiome = _MICROBIOME_TEXT.search(text or "") is not None
     for doc, table, name, sample, when in other:
-        if when and own and own[0] and not surely_after(when, own[0]):
+        if when and own and own[0] and not surely_after(when[:10], own[0]):  # the day: a printed time isn't compared
             continue
         if table == "cultures" and _culture_named(words, name, sample):
             others_in[doc].add((table, _words(sample or name)))
