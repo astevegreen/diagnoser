@@ -23,7 +23,7 @@ Owner-only actions live here, never in the CLI:
 - M1: the de-dup override, on the Duplicates page (dedup.py);
 - M1: closing or dismissing a follow-up on the trends page (followups.py);
 - marking a report the records mention but don't hold, and drafting a request for it (missing_records.py);
-- M1: confirming, editing or rejecting LOINC map entries (mappings.py).
+- M1: confirming, changing, taking out or rejecting LOINC map entries, and saving the suggested codes together (mappings.py).
 - M2a: the medication log: adding, starting, changing a dose, stopping, and confirming the current list (medications.py),
   and answering the reconciliation queue (reconcile.py), confirming an agent's proposal among them;
   mapping or dismissing the phone entries whose item name matched nothing, adding items for them, and saving,
@@ -167,6 +167,10 @@ MESSAGES = {
     "mapped": ("ok", "Saved to the map. Press Update database on Setup to fill the codes into the cache."),
     "mapped_warn": ("warn", "Saved to the map, but some of its rows won't convert under that code: they get no standard value and stay "
                     "out of the trend charts. The map below says which. Press Update database on Setup to fill the codes into the cache."),
+    "mapped_all": ("ok", "The ticked codes are saved to the map. You can change or take out each one under The map."),
+    "mapped_some": ("warn", "Saved to the map, except for suggestions that had changed since the page was loaded. Look at the ones below again."),
+    "unmapped": ("ok", "Taken out of the map. Press Update database on Setup to take the code off its results. If the test is one Diagnoser matches by itself, "
+                 "that match comes back; press Not this test there to undo it."),
     "rejected": ("ok", "Proposal rejected. Nothing in the map changed."),
     "auto_undone": ("ok", "Automatic match undone. Press Update database on Setup to update charts, or enter a different code below."),
     "wearable_assigned": ("ok", "Saved. The next Import inbox & Garmin on Setup imports the file with the mapping you picked."),
@@ -2217,6 +2221,7 @@ def create_app(state: ServeState) -> FastAPI:
             message=MESSAGES.get(msg),
             error=None,
             model=model,
+            rebuild_notice=state.pop_rebuild_notice(),
             nav=build_nav_context(state, request, cfg),
         )
 
@@ -2239,6 +2244,14 @@ def create_app(state: ServeState) -> FastAPI:
                 except (UserError, OSError, sqlite3.Error):
                     warned = False
                 return RedirectResponse("/mappings?msg=mapped_warn#confirmed" if warned else "/mappings?msg=mapped", status_code=303)
+            if action == "confirm_suggested":
+                picks = [v for v in form.getlist("pick") if isinstance(v, str)]
+                whole = mappings.accept_suggested(cfg.data_root, picks, _mappings_model(cfg))
+                _auto_rebuild(state, cfg)
+                return RedirectResponse(f"/mappings?msg={'mapped_all' if whole else 'mapped_some'}", status_code=303)
+            if action == "remove":
+                done = mappings.remove(cfg.data_root, key, str(form.get("saved") or ""), cfg.machine_id)
+                return RedirectResponse(f"/mappings?msg={'unmapped' if done else 'unchanged'}#confirmed", status_code=303)
             if action == "reject":
                 done = mappings.reject(cfg.data_root, key, cfg.machine_id)
                 return RedirectResponse(f"/mappings?msg={'rejected' if done else 'unchanged'}", status_code=303)

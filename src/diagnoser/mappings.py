@@ -19,7 +19,11 @@
   code or one typed in its place) writes the map through `normalize.dump_map`;
   rejecting appends a `map_rejected` event that hides that proposal. `rebuild`
   then fills `loinc`; until it does, the page says the map has changed
-  (`normalize.map_behind`).
+  (`normalize.map_behind`). A saved entry can be changed or taken out again.
+- **The suggestions can be saved together** (owner, 25 Dec 2026): the page lists them
+  with their notes, each ticked, and one button saves the ticked ones
+  (`accept_suggested`). A name with a live proposal, and a code the owner turned
+  down for that name before (taking it out of the map is one way), stay out of the list (`_suggested`).
 - **Units that won't convert:** a row printed in a unit the unit table has no
   factor for under the code (by `normalize.factor`, the same test `rebuild` uses)
   gets no standard value and stays out of the trend charts. The page says "N rows
@@ -45,6 +49,7 @@ from diagnoser.review import append_event
 from diagnoser.scrub import refuse_proposed
 
 KINDS = ("map_proposed", "map_rejected")
+REMOVED = "map_removed"  # the owner took a code out of the map: it isn't suggested with the rest again
 MAX_UNIT = 20
 MAX_SPECIMEN = 60
 
@@ -95,11 +100,12 @@ def _cache_rows(conn: sqlite3.Connection) -> dict[str, list[Row]]:
 
 
 def _uncoded(cache: dict[str, list[Row]], confirmed: dict[str, str], undone: set[tuple[str, str]] = frozenset()) -> dict[str, list[Row]]:
-    """Each test name with its rows that have no code (or had an auto code undone) and no map entry."""
+    """Each test name with its rows that have no code (or had an auto code undone) and no map entry. A row still carrying the
+    code of an entry taken out since the last rebuild is one of them: the next rebuild takes that code off."""
     def _needs_code(r: Row) -> bool:
         if normalize.map_entry(confirmed, r.name, r.specimen) is not None:
             return False
-        if r.loinc is None:
+        if r.loinc is None or r.loinc_source == "map":
             return True
         if r.loinc_source == "auto":
             return (normalize.map_key(r.name, r.specimen), r.loinc) in undone or (normalize.analyte_key(r.name), r.loinc) in undone
@@ -217,6 +223,30 @@ def propose(root: Path, conn: sqlite3.Connection, name: str, loinc: str, unit: s
     return Proposed(tokens[0], len(rows), len([sp for sp in groups if sp]), sum(1 for r in rows if not normalize.specimen_key(r.specimen)))
 
 
+def _turned_down(root: Path, undone: set[tuple[str, str]]) -> set[tuple[str, str]]:
+    """(test name, code) pairs the owner said no to, for any specimen of the name: an automatic match undone, a proposal
+    rejected, or a code taken out of the map."""
+    evs = [ev for _p, ev in read_events(root, (*KINDS, REMOVED))]
+    rejected = {ev.get("proposal") for ev in evs if ev["kind"] == "map_rejected"}
+    proposed = {(ev["key"], ev.get("loinc")) for ev in evs if ev["kind"] == "map_proposed" and isinstance(ev.get("key"), str) and ev.get("id") in rejected}
+    removed = {(ev["key"], ev.get("loinc")) for ev in evs if ev["kind"] == REMOVED and isinstance(ev.get("key"), str)}
+    return {(key.partition("|")[0], code) for key, code in undone | proposed | removed}
+
+
+def _suggested(waiting: list[dict], refused: set[tuple[str, str]]) -> list[dict]:
+    """The suggestions the page offers to save together: one per name when it has rows with no recorded specimen, else one per specimen."""
+    out = []
+    for w in waiting:
+        if any(c["proposal"] for c in (w["every"], *w["choices"])):
+            continue  # an agent's proposal is answered on its own
+        for c in [w["every"]] if w["unrecorded"] and w["every"]["suggestion"] else w["choices"]:
+            hint = c["suggestion"]
+            if hint and (w["key"], hint["loinc"]) not in refused:
+                out.append({"key": c["key"], "name": w["name"], "label": c["label"], "count": c["count"], "units": c["units"],
+                            "mix": w["mix"] if c is w["every"] else []} | hint)
+    return out
+
+
 def _choice(key: str, label: str, rows: list[Row], props: dict[str, dict]) -> dict:
     """One form of the page: the map key it saves, the rows it reaches, and the live proposal for it."""
     prop = props.get(key)
@@ -275,15 +305,16 @@ def page_model(root: Path, conn: sqlite3.Connection | None) -> dict:
     mapped = []
     for k, v in sorted(confirmed.items()):
         name, _, specimen = k.partition("|")
-        # The rows the map gives this code: those without one or with the name's own (before the next rebuild), or with it (after).
-        rows = [r for r in cache.get(name, []) if r.loinc in (None, v, confirmed.get(name)) and normalize.map_entry(confirmed, r.name, r.specimen) == k]
+        # The rows the map gives this code: those with it, and those the next rebuild gives it to. A row that came with another code keeps that.
+        rows = [r for r in cache.get(name, []) if (r.loinc in (None, v) or r.loinc_source in ("map", "auto"))
+                and normalize.map_entry(confirmed, r.name, r.specimen) == k]
         own = [] if specimen else choices(name, rows)
         for c in own:  # its code already covers them
             if c["suggestion"] and c["suggestion"]["loinc"] == v:
                 c["suggestion"] = None
         mapped.append({"key": k, "name": name, "specimen": specimen, "loinc": v, "unit": (normalize.UNITS.get(v) or (None,))[0],
                        "mix": _mix(rows), "choices": own} | usage(rows, v))
-    return {"waiting": waiting, "auto": auto_matched, "confirmed": mapped, "cache": conn is not None,
+    return {"waiting": waiting, "suggested": _suggested(waiting, _turned_down(root, undone)), "auto": auto_matched, "confirmed": mapped, "cache": conn is not None,
             "behind": conn is not None and normalize.map_behind(conn, confirmed, undone)}
 
 
@@ -298,15 +329,10 @@ def listed(model: dict) -> set[str]:
     return keys | {c["key"] for e in (*model["waiting"], *model["confirmed"]) for c in e["choices"]}
 
 
-def undo_auto(root: Path, key: str, loinc: str, machine: str, now: str | None = None) -> bool:
-    """Undo an automatic clear `lab_names.py` match with a `loinc_auto_undone` event (page only)."""
+def _record_no(root: Path, kind: str, key: str, loinc: str, machine: str, now: str | None) -> None:
+    """Append the owner's "not this code" under the first profile: the map is the household's, and events are per profile."""
     import tomllib
 
-    key, loinc = (key or "").strip(), (loinc or "").strip()
-    if not key or not normalize.loinc_ok(loinc):
-        raise UserError("pick an automatic match to undo")
-    if (key, loinc) in normalize.auto_undone(root):
-        return False
     profile = None
     try:
         data = tomllib.loads((root / "private" / "profiles.toml").read_text(encoding="utf-8"))
@@ -316,8 +342,17 @@ def undo_auto(root: Path, key: str, loinc: str, machine: str, now: str | None = 
         profile = None
     if not profile:
         raise UserError("no profile found to record this change under")
-    append_event(root, profile, machine, {"id": f"ev-{secrets.token_hex(8)}", "ts": now or _now(), "kind": "loinc_auto_undone",
-                                          "key": key, "loinc": loinc})
+    append_event(root, profile, machine, {"id": f"ev-{secrets.token_hex(8)}", "ts": now or _now(), "kind": kind, "key": key, "loinc": loinc})
+
+
+def undo_auto(root: Path, key: str, loinc: str, machine: str, now: str | None = None) -> bool:
+    """Undo an automatic clear `lab_names.py` match with a `loinc_auto_undone` event (page only)."""
+    key, loinc = (key or "").strip(), (loinc or "").strip()
+    if not key or not normalize.loinc_ok(loinc):
+        raise UserError("pick an automatic match to undo")
+    if (key, loinc) in normalize.auto_undone(root):
+        return False
+    _record_no(root, "loinc_auto_undone", key, loinc, machine, now)
     return True
 
 
@@ -331,6 +366,36 @@ def confirm(root: Path, key: str, loinc: str, listed: set[str]) -> None:
     entries = normalize.load_map(root)
     entries[key] = loinc
     atomic_write_text(root.joinpath(*normalize.MAP_PATH), normalize.dump_map(entries))
+
+
+def accept_suggested(root: Path, picks: list[str], model: dict) -> bool:
+    """Write the ticked suggestions into the map together (the owner's action, from the page only). `picks` are "<code> <map key>".
+
+    A pick counts only while `model` still suggests that code for that key, or when the map already holds it (the button
+    pressed twice). False when some of them do neither."""
+    now = {f"{s['loinc']} {s['key']}": s for s in model["suggested"]}
+    asked = set(picks)
+    if not asked:
+        raise UserError("tick at least one suggested code")
+    entries = normalize.load_map(root)
+    held = asked & {f"{code} {key}" for key, code in entries.items()}
+    new = {s["key"]: s["loinc"] for pick, s in now.items() if pick in asked - held}
+    if not held and not new:
+        raise UserError("the suggestions have changed since this page was loaded; look at them again below")
+    if new:
+        atomic_write_text(root.joinpath(*normalize.MAP_PATH), normalize.dump_map(new | entries))
+    return len(held) + len(new) == len(asked)
+
+
+def remove(root: Path, key: str, loinc: str, machine: str, now: str | None = None) -> bool:
+    """Take one entry out of the map (the owner's action, from the page only). False when the map no longer holds this code for it."""
+    entries = normalize.load_map(root)
+    if key not in entries or entries[key] != loinc:
+        return False
+    del entries[key]
+    _record_no(root, REMOVED, key, loinc, machine, now)  # first: else a failure here would leave the code to come back ticked
+    atomic_write_text(root.joinpath(*normalize.MAP_PATH), normalize.dump_map(entries))
+    return True
 
 
 def reject(root: Path, key: str, machine: str, now: str | None = None) -> bool:
