@@ -200,6 +200,21 @@ def test_the_owner_picks_tests_on_the_page_and_the_bundle_follows(dx):
                  ).headers["location"].endswith("msg=unchanged")
 
 
+def test_each_choice_is_on_the_issues_history_in_words(dx):
+    c = _client(dx)
+    _post(c, {"action": "labs", "issue_id": ISSUE, "labs_scope": "picked", "labs_per_test": "3", "tests": [TSH, LDL]})
+    _post(c, {"action": "labs", "issue_id": ISSUE, "labs_scope": "every", "labs_per_test": "1"})
+    page = " ".join(c.get("/issues?profile=pa").text.split())
+    latest, first = ("<strong>labs chosen</strong>: every test, the newest result of each",
+                     "<strong>labs chosen</strong>: 2 tests you picked, the newest 3 results of each")
+    assert page.index(latest) < page.index(first)  # newest first, and the earlier choice stays
+    conn = sqlite3.connect(dx.ctx.cache_db)
+    try:
+        assert conn.execute("SELECT change, reason FROM issue_history WHERE change = 'labs chosen'").fetchall() == [("labs chosen", None)] * 2
+    finally:
+        conn.close()
+
+
 def test_choosing_every_test_again_drops_the_pick(dx):
     c = _client(dx)
     _post(c, {"action": "labs", "issue_id": ISSUE, "labs_scope": "picked", "labs_per_test": "6", "tests": [TSH]})

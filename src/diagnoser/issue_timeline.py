@@ -17,7 +17,8 @@ Panels that share one time axis, each drawn only when it has something:
   issue's history answers, at the time it was saved, listing the answers from
   that save still current (an answer changed later moves to that later save)
   under their clinical terms, "not sure" included, as the Issues page asks
-  them (`history_form.answered`). Every marker sits on its local day: a check-in
+  them (`history_form.answered`); and one per day on which the owner chose the
+  labs a differential sees, saying each choice (`issues.labs_said`). Every marker sits on its local day: a check-in
   on its `local_date` (else the local day of its time), a save on the day its time falls on in
   the machine's zone, so an evening save west of UTC stays on that evening;
 - **home readings typed on Trends** have a row of their own in that panel, with an open marker, so they never pass
@@ -47,13 +48,14 @@ from datetime import date, datetime, timedelta
 
 from diagnoser import dates, history_form, measurements, regimen, trends, trust
 from diagnoser.home_readings import Log
-from diagnoser.issues import Book, day_of, onset_shape
+from diagnoser.issues import Book, day_of, labs_said, onset_shape
 from diagnoser.records import HAPPENED
 
 _LINE, _LOAD, _MARK = "#4a82bd", "#7d8fa8", "#4a82bd"
 LAB_ROW, IMAGING_ROW, CHECKIN_ROW, HISTORY_ROW = "lab results", "imaging", "check-in, no severity", "history answers"
 MEASURED_ROW = "scans and measures"
 TYPED_ROW = "home readings you typed"
+LABS_CHOSEN_ROW = "labs you chose"
 VACCINE_ROW, PROCEDURE_ROW = "vaccinations", "procedures"
 
 
@@ -161,7 +163,7 @@ def model(book: Book, conn: sqlite3.Connection | None, profile: str, issue_id: s
                          for rows in (book.ordered_checkins(), book.history))
     first, last = window(issue, checkins, history, today)
     out = {"issue": issue, "checkins": [c for c in checkins if _is_day(_day(c))], "first": first, "last": last,
-           "answers": _answers(book, profile, issue), "labs": [], "imaging": [], "measured": [], "immunizations": [], "procedures": [], "typed": [], "typed_unread": typed.unread if typed else 0, "no_day": 0, "home_no_day": 0, "load": [], "periods": [], "cache": conn is not None}
+           "answers": _answers(book, profile, issue), "labs_chosen": [h for h in history if h["labs"] and first <= _when(h["ts"]) <= last], "labs": [], "imaging": [], "measured": [], "immunizations": [], "procedures": [], "typed": [], "typed_unread": typed.unread if typed else 0, "no_day": 0, "home_no_day": 0, "load": [], "periods": [], "cache": conn is not None}
     counted = Counter((r.taken_at[:10], r.sign.label) for r in typed.readings.values()) if typed else {}
     out["typed"] = [{"day": day, "sign": sign, "n": n} for (day, sign), n in sorted(counted.items()) if first <= day <= last]
     if conn is not None:
@@ -250,6 +252,7 @@ def chart_html(m: dict, theme: str = "") -> str:
           for label, symbol, table in ((VACCINE_ROW, "cross", "immunizations"), (PROCEDURE_ROW, "star", "procedures"))),
         (CHECKIN_ROW, "circle-open", _by_day([(_at(c), _severity_hover(c)) for c in unrated])),
         (HISTORY_ROW, "diamond", _by_day([(_when(s["ts"]), _answers_hover(s)) for s in m["answers"]])),
+        (LABS_CHOSEN_ROW, "square-open", _by_day([(_when(h["ts"]), f"{_clock(h['ts'])}a differential sees {labs_said(h['labs'])}") for h in m["labs_chosen"]])),
     ]
     records = [r for r in records if r[2]]
     meds = len({p["name_entered"] for p in m["periods"]})
