@@ -12,7 +12,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from diagnoser import cli, extract, inventory, keystore, reading_testset, sending, setup_page, textdoc, transcribe, trust
+from diagnoser import cli, extract, inventory, keystore, reading_testset, review, sending, setup_page, textdoc, transcribe, trust
 from diagnoser.config import ConfigError, MachineConfig, same_model
 from diagnoser.contract import PROMPT_VERSION
 from diagnoser.errors import UserError
@@ -472,7 +472,7 @@ def test_a_test_started_from_a_page_that_named_another_cost_is_refused(pfx):
 RELEASES = [
     FIRST, f"{FIRST}-001", f"{FIRST}-latest", f"{FIRST}-preview", f"{FIRST}-preview-12-2026", f"{FIRST}-20261201", f"{FIRST}-exp-1206",
     f"{FIRST}-preview-dec-2026", f"{FIRST}.v2", f"{FIRST}-rc1", "gemini-4.0-hydrogen", "gemini-4-preview-hydrogen",
-    "gemini-hydrogen-latest", "gemini-hydrogen", "gemini-exp-1206", "gemini-latest",
+    f"{FIRST}-december-2026", f"{FIRST}-sept-2026", f"{FIRST}-nightly", "gemini-hydrogen-latest", "gemini-hydrogen", "gemini-exp-1206", "gemini-latest",
 ]
 
 
@@ -640,3 +640,131 @@ def test_a_document_that_becomes_a_clinics_during_the_run_isnt_sent_twice(lab):
         rep = _read(lab, second, first=first)
     assert (rep.staged, rep.auto_read) == (1, 1), (rep.skipped, rep.problems)
     assert len(first.calls) == 1 and second.calls == [] and _loaded(lab) == [GLUCOSE]
+
+
+# ---- what the two read differently, on Review ---------------------------------------------
+
+
+def _changed(row=None, extra=None, drop=None, **doc) -> dict:
+    """REPLY as the second model gives it: `row` is (position, changes)."""
+    reply = copy.deepcopy(REPLY) | doc
+    if row:
+        reply["lab_results"][row[0]] |= row[1]
+    if extra is not None:
+        reply["lab_results"].append({"page": 1, "analyte": "Iron", "value": "80", "unit": "ug/dL", "collected_at": "03/14/2026"} | extra)
+    if drop is not None:
+        reply["lab_results"].pop(drop)
+    return reply
+
+
+def _page(fx) -> str:
+    _state, client = _client(fx)
+    r = client.get(f"/review/pa/{_doc(fx)}")
+    assert r.status_code == 200
+    return html.unescape(r.text)
+
+
+def _screen(fx) -> dict:
+    return review.screen(fx.data_root, "pa", _doc(fx), cfg=fx.cfg)
+
+
+def _reopen(fx) -> None:
+    """Open the document from its verified file alone."""
+    (fx.data_root / "staging" / "pa" / f"{_doc(fx)}.json").unlink()
+    review.reopen(fx.data_root, "pa", _doc(fx), "desktop")
+
+
+def test_a_row_the_models_read_differently_is_shown_with_both_values(lab):
+    _read(lab, _model(lab, _changed(row=(0, {"value": "19"})), SECOND))
+    said = "the second model read this row differently: Glucose 19 mg/dL, range 70-99, collected on 2026-03-14"
+    seen = _screen(lab)
+    glucose, ferritin = seen["labs"]
+    assert glucose["checks"] == [said] and glucose["values"]["value_raw"] == "91"  # the first model's value stays the draft
+    assert ferritin["checks"] == [] and seen["folded"]["lab_results"]["rows"] == "1" and seen["second_notes"] == []
+    page = _page(lab)
+    assert said in page and page.index(said) < page.index('id="other-lab_results"')
+    assert _loaded(lab) == [FERRITIN]
+    _reopen(lab)
+    again = _screen(lab)
+    assert [r["checks"] for r in again["labs"]] == [[said], []] and said in _page(lab)
+
+
+def test_the_comparison_is_kept_when_no_row_counts(lab):
+    reply = _changed(row=(0, {"value": "19"}))
+    reply["lab_results"][1]["value"] = "54"
+    rep = _read(lab, _model(lab, reply, SECOND))
+    assert rep.auto_read == 0 and _verified(lab) is None and _staging(lab)["status"] == "staged"
+    assert [len(r["checks"]) for r in _screen(lab)["labs"]] == [1, 1] and "Ferritin 54 ng/mL" in _page(lab)
+    _read(lab, _model(lab, reply, SECOND))  # a second run says it once
+    assert [len(r["checks"]) for r in _screen(lab)["labs"]] == [1, 1]
+    assert sum(c["kind"] == trust.SECOND_DIFFERS for c in _staging(lab)["checks"]) == 2
+
+
+def test_a_row_only_the_first_model_found_is_shown(lab):
+    _read(lab, _model(lab, _changed(drop=1), SECOND))
+    assert [r["checks"] for r in _screen(lab)["labs"]] == [[], ["the second model didn't find this row on the page"]]
+    assert _loaded(lab) == [GLUCOSE]
+
+
+def test_a_row_only_the_second_model_found_is_named_and_holds_no_other(lab):
+    _read(lab, _model(lab, _changed(extra={}), SECOND))
+    assert _loaded(lab) == [FERRITIN, GLUCOSE]  # those two were read alike
+    note = "a result that isn't below, on page 1: Iron 80 ug/dL, collected on 2026-03-14"
+    assert _screen(lab)["second_notes"] == [note] and [r["checks"] for r in _screen(lab)["labs"]] == [[], []]
+    assert note in _page(lab)
+    _reopen(lab)
+    assert _screen(lab)["second_notes"] == [note]
+
+
+def test_another_laboratory_or_kind_is_said_and_marks_no_row(lab):
+    _read(lab, _model(lab, _changed(facility="OtherLab", doc_type="imaging_report"), SECOND))
+    seen = _screen(lab)
+    assert seen["second_notes"][0] == "the laboratory as OtherLab" and seen["second_notes"][1].startswith("the kind of document as ")
+    assert [r["checks"] for r in seen["labs"]] == [[], []] and _loaded(lab) == []
+
+
+@pytest.mark.parametrize("second", ["alike", "failed", "none"])
+def test_nothing_is_said_when_there_is_nothing_to_compare(lab, second):
+    reader = {"alike": _model(lab, model=SECOND), "failed": _Failing(GeminiError("slow", "timeout")), "none": None}[second]
+    _read(lab, reader)
+    assert _screen(lab)["second_notes"] == [] and "second model" not in _page(lab)
+    assert not any(c["kind"].startswith("second_model") for c in _staging(lab)["checks"])
+
+
+def test_verifying_keeps_the_first_models_value_and_drops_the_comparison(lab):
+    _read(lab, _model(lab, _changed(row=(0, {"value": "19"})), SECOND))
+    event = review.verify(lab.data_root, "pa", _doc(lab), {}, "desktop")
+    rec = _verified(lab)
+    assert rec["lab_results"][0]["value_num"] == 91 and "reading" not in rec and "19 mg" not in json.dumps(rec)
+    assert event["unchecked_rows"] == 1  # Ferritin alone: the conflict was a warning
+
+
+def test_what_the_second_model_read_is_masked_like_the_row(lab):
+    """At the reading, and later when the owner masks another word; an agent's view never holds it."""
+    from diagnoser.scrub import Scrubber
+
+    scrub = Scrubber.from_identities(lab.data_root / "private" / "identities.json")
+    listed = "Quillon Testperson"
+    assert scrub.survivors(listed)
+    _read(lab, _model(lab, _changed(row=(0, {"ref_range": f"70-99 {listed}", "value": "19"}), extra={"analyte": listed}, facility="SynthLab"), SECOND))
+    for text in (json.dumps(_staging(lab)["checks"]), json.dumps(_verified(lab)), _page(lab).split("<main", 1)[-1]):
+        assert listed not in text
+    assert "19 mg/dL" in _screen(lab)["labs"][0]["checks"][0]
+    checks = [{"kind": trust.SECOND_DIFFERS, "table": "lab_results", "index": 0, "page": 1, "second": {"lab_results": [
+        {"page": 1, "analyte_raw": "Glucose", "value_raw": "19", "value_num": 19.0, "ref_text": "see Zebulon"}]}}]
+    path = lab.data_root / "verified" / "pa" / f"{_doc(lab)}.json"
+    rec = _verified(lab)
+    rec["reading"]["checks"] = checks
+    path.write_text(json.dumps(rec), encoding="utf-8")
+    spath = lab.data_root / "staging" / "pa" / f"{_doc(lab)}.json"
+    spath.write_text(json.dumps(_staging(lab) | {"checks": checks}), encoding="utf-8")
+    review.mask_and_rescrub(lab.data_root, "pa", "Zebulon", "names", "desktop")
+    assert "Zebulon" not in json.dumps(_staging(lab)["checks"]) and "Zebulon" not in json.dumps(_verified(lab))
+    seen = review._project_verified_for_ai(_verified(lab), "pa", _doc(lab), {}, None, Scrubber.from_identities(lab.data_root / "private" / "identities.json"))
+    assert "19" not in json.dumps(seen.get("lab_results"))
+
+
+def test_a_deleted_staging_file_is_no_second_opinion(tmp_path):
+    path = tmp_path / "d.json"
+    path.write_text(json.dumps({"transcripts": {SECOND_READER_SLOT: {"model": SECOND}}}), encoding="utf-8")
+    assert transcribe.read_by_one_model(path) is False

@@ -378,7 +378,8 @@ def one_model(first: tuple[str, str], second: tuple[str, str]) -> bool:
 def read_by_one_model(staging_path: Path) -> bool:
     """`one_model` for a document's kept replies: the first reading's and the second model's."""
     kept = json.loads(staging_path.read_text(encoding="utf-8")).get("transcripts", {})
-    first, second = ((e.get("model") or "", e.get("model_version") or "") for e in (kept["main"], kept[SECOND_READER_SLOT]))
+    entries = (kept.get("main") or {}, kept.get(SECOND_READER_SLOT) or {})  # gone if the file was deleted meanwhile: nothing then counts
+    first, second = ((e.get("model") or "", e.get("model_version") or "") for e in entries)
     return one_model(first, second)
 
 

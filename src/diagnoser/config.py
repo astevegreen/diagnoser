@@ -31,8 +31,8 @@ SECOND_MODEL_SHAPE = "a Gemini model's name in small letters, starting with gemi
 
 # The parts of a model's name that say which release of it this is, not which model: 001, v2, 20261201, latest, preview, dec.
 _RELEASE_RE = re.compile(
-    r"(?:v|r|rc|alpha|beta|exp|preview)?\d+|latest|preview|exp|experimental|stable|ga|rc|alpha|beta|thinking|customtools|"
-    r"jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec"
+    r"(?:v|r|rc|alpha|beta|exp|preview)?\d+|latest|preview|exp|experimental|stable|nightly|ga|rc|alpha|beta|thinking|customtools|"
+    r"jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?"
 )
 
 

@@ -567,7 +567,8 @@ def _maybe_auto_read(
     ``Scrubber``, and ``trust.derive_document_tiers`` against existing verified docs, qualifications, and events.
 
     ``read_again`` has ``second_model`` read the document too, and returns its record, or None when that failed. It is
-    called, and paid for, only when a row waits for nothing but a second reading that agrees.
+    called, and paid for, only when a row waits for nothing but a second reading that agrees. What it read otherwise is
+    kept as checks in the staging file, even when no row qualifies, so Review shows it.
     """
     from diagnoser import records, trust
 
@@ -627,7 +628,15 @@ def _maybe_auto_read(
             if target.exists() or untouched(staging) != before:
                 return False
             if again is not None:
+                differs = trust.second_checks(auto_rec, again)
+                for c in differs:
+                    if scrub.survivors(json.dumps(c, ensure_ascii=False)):  # its reason stays, without what it read
+                        c.pop("second", None)
                 auto_rec = with_second(trust.agreed_rows(auto_rec, again))
+                if differs:  # for Review, whether or not a row of it counts
+                    auto_rec["reading"]["checks"] = [*checks, *differs]
+                    staging["checks"] = [*(staging.get("checks") or []), *differs]
+                    atomic_write_text(staging_path, json.dumps(staging, indent=2, ensure_ascii=False, sort_keys=True) + "\n")
             tiers = tiers_of(auto_rec)
     if not any(tier == trust.AUTO_READ for row_tiers in tiers.values() for tier in row_tiers):
         return False
@@ -840,6 +849,7 @@ def extract_document(
             return None
         rec = as_record(ex, [])
         split_pressures(rec, [], [])
+        blank_identity_rows(rec, scrub)  # as the first record's are: Review shows what this one read
         return rec
 
     reads: list[dict] = []
