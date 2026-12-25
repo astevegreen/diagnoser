@@ -57,7 +57,8 @@ def play(result: dict, person: Person, out: Path, base: Path, seat: Path, first_
         run = ask(visit_prompt(person, i, " ".join(memory), first_day), seat, folder / "session.jsonl", model=opts.model, system=system,
                   mcp=mcp_config(folder / "desk.json", base, i, folder), turns=opts.turns, minutes=opts.minutes, plugins=plugins)
         seen = signals.visit(person, folder, i, run.ended) | {"day": person.visits[i].day, "session_end": run.ended, "problems": run.problems,
-                                                "misreads": signals.misreads(world, i), "recorded": signals.recorded(world)}
+                                                "misreads": signals.misreads(world, i), "notes": signals.notes(world, i),
+                                                "recorded": signals.recorded(world)}
         result["visits"].append(seen)
         result["cost"] += run.cost
         result["turns"] += run.turns
@@ -79,17 +80,43 @@ def _cell(value) -> str:
     return str(value).replace("|", "/").replace("\n", " ")
 
 
+def _mistake(m: dict) -> str:
+    said = {"value": f"{m['test']} printed {m['printed']}, read as {m['read_as']}",
+            "range": f"{m['test']} range printed {m['printed']}, read as {m['read_as']}",
+            "row": f"{m['test']} {m['printed']} left out by the reader"}[m["what"]]
+    return f"{said} ({'marked' if m['marked'] else 'not marked'} by the app): {m['result']}"
+
+
+def _fact(n: dict) -> str:
+    amount = f" {n['amount']:g}" if n["amount"] is not None else ""
+    held = {None: "paper not confirmed", True: "in the record", False: "not in the record"}[n["in_record"]]
+    log = ""
+    if "log_holds" in n:
+        holds = " and ".join("no dose" if d is None else f"{d:g}" for d in n["log_holds"])
+        log = f", the medication list holds {holds or 'nothing'}"
+        log += f" (changed from {n['changed_from']:g})" if "changed_from" in n else ""
+    return f"{n['kind']} {n['about']}{amount} ({n['paper']}): {held}; {n['where']}: {'yes' if n['reached'] else 'no'}{log}"
+
+
+def _count(found: list[dict]) -> str:
+    accepted = sum(x["result"] == "accepted" for x in found)
+    return f"{sum(x['result'] == 'caught' for x in found)} of {len(found)}" + (f", {accepted} accepted" if accepted else "")
+
+
 def report(results: list[dict], first_day: date) -> str:
     out = ["# Playtest round", "", f"The first visit is on {first_day.isoformat()}. Testers are AI models playing invented people: "
            "treat each finding as a lead to check in the app, not as proof.", "",
-           "| Person | Computers | Medicine | Visits | Ended | Papers confirmed | Wrong values caught | Ease | Useful | Would keep using |",
-           "|---|---|---|---|---|---|---|---|---|---|"]
+           "| Person | Computers | Medicine | Visits | Ended | Papers confirmed | Marked mistakes caught | Unmarked mistakes caught "
+           "| Note facts reached | Ease | Useful | Would keep using |",
+           "|---|---|---|---|---|---|---|---|---|---|---|---|"]
     for r in results:
         p, last, d = PEOPLE[r["person"]], (r["visits"] or [{}])[-1], r.get("debrief") or {}
         m = last.get("misreads", [])
-        caught = f"{sum(x['result'] == 'caught' for x in m)} of {len(m)}" + (f", {n} accepted" if (n := sum(x["result"] == "accepted" for x in m)) else "")
+        marked, unmarked = (_count([x for x in m if x["marked"] is flag]) for flag in (True, False))
+        facts = last.get("notes", [])
+        reached = f"{sum(x['reached'] for x in facts)} of {len(facts)}"
         cells = (p.name, TECH[p.tech], MEDICAL[p.medical], len(r["visits"]), last.get("end", r.get("error", "failed")),
-                 last.get("recorded", {}).get("papers_confirmed", 0), caught, d.get("ease", "?"), d.get("usefulness", "?"), d.get("keep_using", "?"))
+                 last.get("recorded", {}).get("papers_confirmed", 0), marked, unmarked, reached, d.get("ease", "?"), d.get("usefulness", "?"), d.get("keep_using", "?"))
         out.append("| " + " | ".join(map(_cell, cells)) + " |")
     for r in results:
         p, d = PEOPLE[r["person"]], r.get("debrief") or {}
@@ -101,7 +128,8 @@ def report(results: list[dict], first_day: date) -> str:
             facts = {
                 "Not sealed": v["problems"], "Asked for help": v["asked_for_help"],
                 "Stuck": [f"{s['actions']} actions without effect on {s['page']} (step {s['step']})" for s in v["stuck"]],
-                "Wrong values": [f"{m['test']} printed {m['printed']}, read as {m['read_as']}: {m['result']}" for m in v["misreads"]],
+                "Planted mistakes": [_mistake(m) for m in v["misreads"]],
+                "Doctor's notes": [_fact(n) for n in v["notes"]],
                 "Technical words shown (pages)": [f"{w} ({n})" for w, n in v["technical_words"].items()],
                 "Page errors": v["page_errors"], "The desk failed": v["desk_errors"], "Out of character": [f"said \"{s['word']}\" (step {s['step']})" for s in v["slips"]],
                 "Recorded so far": [f"{k}: {n}" for k, n in ({k: v["recorded"][k] for k in ("papers_waiting", "papers_confirmed")} | v["recorded"]["entries"]).items()],

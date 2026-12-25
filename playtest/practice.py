@@ -28,7 +28,7 @@ READ_SECONDS = 1.5  # how long the stand-in reader takes per call, so that progr
 
 KNOWN_DRUGS = {
     "atorvastatin": "83367", "lisinopril": "29046", "metformin": "6809", "levothyroxine": "10582", "omeprazole": "7646",
-    "ferrous sulfate": "24947", "magnesium": "6574", "vitamin d": "11253",
+    "ferrous sulfate": "24947", "magnesium": "6574", "vitamin d": "11253", "famotidine": "4278",
 }
 
 

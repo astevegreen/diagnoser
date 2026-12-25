@@ -30,7 +30,8 @@ Each has three visits: day 0, two to six weeks later, and two and a half to four
 - **A sealed app.** Testers use the real app in its normal mode, but on a practice machine: its own papers, records, keyring and app folder under `C:\health-practice` (or `DIAGNOSER_PLAYTEST_HOME`). It can't open your configuration, records or key, and the app has no internet: Gemini and the drug references are stand-ins, so a round sends no papers to Gemini and costs nothing there.
 - **A movable date.** Each visit runs on its own day, so reminders, trends and "last week" behave as they would.
 - **Forgetting.** Each visit is a new session. The tester carries over only what the person said they would remember.
-- **Planted mistakes.** The stand-in reader gets one value wrong in some papers. The report says whether the person corrected it, confirmed it, left the row out, or never got that far.
+- **Planted mistakes.** The stand-in reader gets some papers wrong. A wrong value is one the app marks as a row to check. A row that never comes back, and a range read wider than printed, are ones no check marks (`KNOWN_GAPS` in `reading_testset.py`; a test proves it on these papers), so only the person can notice them. The report says for each whether the person put it right, accepted it, or never got that far.
+- **Doctor's notes.** Later visits bring the doctor's summary: a changed dose, a stopped medicine, a new diagnosis, a test or referral to follow up, and one dose that disagrees with what the person was told. The report says for each fact whether the confirmed paper holds it, and whether it reached the medication list, the issues or the follow-ups.
 - **Two views.** The report sets what the tester says beside what happened: pages opened, actions that changed nothing, words used that the person shouldn't know.
 
 ## What it can't tell you
@@ -39,9 +40,9 @@ Each has three visits: day 0, two to six weeks later, and two and a half to four
 - It plays not knowing something; it doesn't truly not know. The report marks words used out of character, but not subtler slips.
 - It can't judge whether the app is medically right. The physician and nurse point at what to check; a clinician has to check it.
 - A drop-down's list and a date picker's calendar are drawn by the browser outside the page, so the tester gets the list's lines as text, and types dates.
-- **Later doctor's notes aren't covered.** The only doctor's note is a short letter at the first visit; every later paper is a blood test.
+- A fact counts as reaching the medication list or the issues however it got there: the person may have typed it from what the story told them, not from the note. An issue counts only when its title or notes name the diagnosis. The disagreement counts when the app lists the two doses against each other, which needs the medicine logged and the note's paper confirmed, or when the person changed the logged dose to the note's.
 - **Installing, updating and restoring a backup aren't covered.** Every story starts after someone else installed Diagnoser and pointed it at a folder of papers. Testers have no terminal, so a step that needs one shows up as a dead end.
-- The app itself marks each planted mistake so far as a row to check, and testers compare every number. A caught mistake shows the marking works, not that a tired person would notice one without it.
+- Testers compare every number. A caught mistake that the app marked shows the marking works; an unmarked one shows a little more, but not that a tired person would notice it. A tester who notices one and can't put it right shows only in their notes.
 - The printer picture in a PDF window does nothing; Ctrl+P works.
 - The stand-in reads perfectly but for the planted mistakes, so real scan quality isn't tested.
 
