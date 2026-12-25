@@ -237,6 +237,7 @@ tr:target > td, li:target, .fuclose:target, form:target, p:target { background: 
 .theme-form { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); margin: 0; }
 .theme-label { font-size: var(--text-xs); font-weight: 500; color: var(--ink-3); }
 .segmented { display: inline-flex; padding: 2px; gap: 2px; border-radius: 8px; background: var(--surface-2); border: 1px solid var(--line); }
+nav.segmented { flex-wrap: wrap; }  /* a row of links can be longer than a phone is wide; the appearance buttons stay on one line */
 .segmented button {
   min-height: 26px; padding: 0 10px; border-radius: 6px; border: 0; background: transparent; color: var(--ink-2);
   font-size: var(--text-xs); font-weight: 500;

@@ -17,13 +17,14 @@ shows at once, before the next `rebuild`.
   and which is never before the onset. It isn't the day the issue was closed on the page.
 - **`issue_symptoms`** `(profile_id, issue_id, symptom_id)`: the symptoms of verified documents
   (`symptoms`) that the owner made an issue of, or added to one (`symptom_links.py`). A link names its
-  row by row key, so it follows the row through a correction; one whose row is dropped has no line here.
+  row by row key, so it follows the row through a correction; one whose row is dropped, or that the owner took out
+  of the issue again, has no line here.
 - **`issue_checkins`** `(id, profile_id, issue_id, ts, severity_0_10, character, stiffness_min,
   triggers, relief, function_note, treatment, notes, source, event_id)`, ordered
   by time. `stiffness_min` holds the stiffness only when it is a number of
   minutes; any other phone answer leaves it empty (the event keeps the text).
 - **`issue_history`** `(id, profile_id, issue_id, ts, change, reason, source)`: the issue's
-  own timeline: reported, updated, closed, reopened.
+  own timeline: reported, updated, closed, reopened, labs chosen (what was chosen is on the page only).
 - **`issue_answers`** `(id, profile_id, issue_id, key, question, answer, detail, answered_at,
   source, ask_id, term)`: the owner's answers to the issue's history questions
   (`source` `history`, `key` a `history_form` question's) and to an agent's clarifying
@@ -49,6 +50,8 @@ The event kinds, each under `events/<profile>/`:
 - `issue_reported`: `issue_id`, `issue` (the title), `body_site`, `onset`, `notes`, `body_system`, and
   `from_symptom` (`{"doc_id", "row_key"}`) when it was started from a document's symptom;
 - `symptom_attached`: `issue_id`, `doc_id`, `row_key`: a document's symptom belongs to this issue too;
+- `symptom_detached`: the same three, the row key as the link has it: the owner took that symptom out of the issue, whichever
+  of the two events above put it there. Only the link goes: an issue started from the symptom stays, with all it holds;
 - `issue_updated`: `issue_id`, and any of `issue`, `body_site`, `onset`, `notes`, `body_system`;
   a key that is present sets that field, an empty value clears it (a title can't be cleared);
   a body system that isn't a known key counts as none;
@@ -115,16 +118,16 @@ from diagnoser.scrub import Scrubber
 
 STATUSES = ("active", "closed")
 SOURCES = ("page", "phone")
-CHANGES = ("reported", "updated", "closed", "reopened")
+CHANGES = ("reported", "updated", "closed", "reopened", "labs chosen")
 REPORTED, UPDATED, CLOSED, REOPENED, CHECKIN, CHECKIN_ATTACHED, CHECKIN_RETRACTED = (
     "issue_reported", "issue_updated", "issue_closed", "issue_reopened", "checkin_logged", "checkin_attached", "checkin_retracted",
 )
 CHECKIN_RESTORED = "checkin_restored"
 ANSWERED, ASKED, ASK_DISMISSED = "issue_answered", "clarify_proposed", "clarify_dismissed"
 LABS_CHOSEN = "issue_labs_chosen"
-SYMPTOM_ATTACHED = "symptom_attached"
+SYMPTOM_ATTACHED, SYMPTOM_DETACHED = "symptom_attached", "symptom_detached"
 ISSUE_KINDS = (REPORTED, UPDATED, CLOSED, REOPENED, CHECKIN, CHECKIN_ATTACHED, CHECKIN_RETRACTED, CHECKIN_RESTORED,
-               ANSWERED, ASKED, ASK_DISMISSED, LABS_CHOSEN, SYMPTOM_ATTACHED)
+               ANSWERED, ASKED, ASK_DISMISSED, LABS_CHOSEN, SYMPTOM_ATTACHED, SYMPTOM_DETACHED)
 ANSWER_SOURCES = ("history", "clarify")
 QUESTION_STATUSES = ("open", "answered", "declined")
 # Everything the replay reads: the issues, the medication log (the red flags' context and triggers), the acknowledgements,
@@ -286,8 +289,8 @@ def _in_order(onset: str | None, ended: str | None) -> None:
 
 
 def named_symptom(ev: dict) -> dict | None:
-    """The document's symptom an event links to its issue, as `{"doc_id", "row_key"}`; None when it links none, or not a row's name."""
-    named = ev if ev.get("kind") == SYMPTOM_ATTACHED else ev.get("from_symptom") if ev.get("kind") == REPORTED else None
+    """The document's symptom an event links to its issue, or takes out of it, as `{"doc_id", "row_key"}`; None when it names none, or not a row's name."""
+    named = ev if ev.get("kind") in (SYMPTOM_ATTACHED, SYMPTOM_DETACHED) else ev.get("from_symptom") if ev.get("kind") == REPORTED else None
     if not isinstance(named, dict):
         return None
     doc_id, row_key = named.get("doc_id"), named.get("row_key")
@@ -471,9 +474,9 @@ class Book:
         if owner is not None and owner != issue_id:
             raise Skip("an issue with that title is already on this profile's list")
 
-    def _note(self, issue: dict, ev: dict, change: str, reason: str | None = None) -> None:
+    def _note(self, issue: dict, ev: dict, change: str, reason: str | None = None, labs: dict | None = None) -> None:
         self.history.append({"profile": issue["profile"], "issue_id": issue["issue_id"], "ts": str(ev.get("ts") or ""), "change": change,
-                             "reason": reason, "source": _source(ev), "pos": self._pos})
+                             "reason": reason, "labs": labs, "source": _source(ev), "pos": self._pos})
 
     def _apply(self, profile, ev: dict) -> None:
         kind = ev.get("kind")
@@ -643,12 +646,20 @@ class Book:
             ask["dismissed"] = str(ev.get("ts") or "")
         elif kind == LABS_CHOSEN:
             issue = self._issue(profile, ev)
-            self.labs[(profile, issue["issue_id"])] = _lab_choice(ev) | {"chosen_at": str(ev.get("ts") or "")}
+            choice = _lab_choice(ev)
+            self.labs[(profile, issue["issue_id"])] = choice | {"chosen_at": str(ev.get("ts") or "")}
+            self._note(issue, ev, "labs chosen", labs=choice)
         elif kind == SYMPTOM_ATTACHED:
             issue, symptom = self._issue(profile, ev), named_symptom(ev)
             if symptom is None:
                 raise Skip("the symptom isn't named by its row")
             self._link(issue, symptom)
+        elif kind == SYMPTOM_DETACHED:
+            issue, symptom = self._issue(profile, ev), named_symptom(ev)
+            link = {"profile": profile, "issue_id": issue["issue_id"], **(symptom or {})}
+            if link not in self.symptoms:
+                raise Skip("that symptom isn't in this issue")
+            self.symptoms.remove(link)
         else:
             raise Skip("not an issue event")
 
@@ -1086,6 +1097,13 @@ def labs_of(book: Book, profile, issue_id: str) -> dict:
     return {"scope": c["scope"], "per_test": c["per_test"], "tests": c["tests"], "set": True}
 
 
+def labs_said(choice: dict) -> str:
+    """A lab choice in words, for the issue's history and its timeline chart. A pick gives its number of tests, not their names."""
+    n, per = len(choice["tests"] or ()), choice["per_test"]
+    which = "every test" if choice["scope"] == "every" else f"{n} test{'' if n == 1 else 's'} you picked"
+    return f"{which}, the newest {'result' if per == 1 else f'{per} results'} of each"
+
+
 def _checkin_day(form: dict, today: date | None = None) -> str:
     """The day a check-in is about: today, or a day the owner picked within the last `BACKDATE_DAYS`."""
     today = today or date.today()
@@ -1195,13 +1213,19 @@ def act(root: Path, profile: str, form: dict, machine: str, written: list[dict] 
     if issue is None:
         raise UserError("that issue isn't on this profile's list"
                         if action in ("update", "close", "reopen", "checkin", "attach_checkin", "add_papers", "remove_paper", "answer",
-                                      "dismiss_ask", "labs", "attach_symptom") else "unknown action")
+                                      "dismiss_ask", "labs", "attach_symptom", "detach_symptom") else "unknown action")
     if action == "attach_symptom":
         from diagnoser import symptom_links
 
         _write(root, book, profile, machine, out,
                events.new(SYMPTOM_ATTACHED, issue_id=issue_id, **symptom_links.picked(root, profile, book, form)))
         return "symptom_attached"
+    if action == "detach_symptom":
+        from diagnoser import symptom_links
+
+        _write(root, book, profile, machine, out,
+               *(events.new(SYMPTOM_DETACHED, issue_id=issue_id, **named) for named in symptom_links.linked(root, profile, book, issue_id, form)))
+        return "symptom_detached"
     if action == "labs":
         choice = _form_labs(form, book, profile, issue, cache_db)
         if choice == {k: v for k, v in labs_of(book, profile, issue_id).items() if k != "set"}:
@@ -1272,7 +1296,7 @@ def safety_model(book: Book, profile: str) -> dict:
 
 def _timeline(book: Book, issue_id: str) -> list[dict]:
     """The issue's history and check-ins, newest first, at most `TIMELINE_SHOWN`."""
-    rows = [{"kind": "change", **h} for h in book.history if h["issue_id"] == issue_id]
+    rows = [{"kind": "change", **h, "labs": labs_said(h["labs"]) if h["labs"] else None} for h in book.history if h["issue_id"] == issue_id]
     rows += [{"kind": "checkin", **c} for c in book.checkins if c["issue_id"] == issue_id]
     rows.sort(key=lambda r: (day_of(r), r["ts"], r["pos"]), reverse=True)
     return rows[:TIMELINE_SHOWN]

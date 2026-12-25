@@ -205,6 +205,7 @@ MESSAGES = {
     "issue_created": ("ok", "Issue added to the list."),
     "issue_created_closed": ("ok", "Issue added as a closed one, under Closed issues below. An AI tool working on another issue sees it with its dates."),
     "symptom_attached": ("ok", "The document's symptom is now part of that issue."),
+    "symptom_detached": ("ok", "Taken out of that issue. Open the document's symptom again to start an issue from it, or to add it to another one."),
     "issue_updated": ("ok", "Issue saved; its timeline keeps the change."),
     "issue_closed": ("ok", "Issue closed. It stays below, and can be reopened."),
     "issue_reopened": ("ok", "Issue reopened."),

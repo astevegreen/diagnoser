@@ -807,7 +807,7 @@ People keep more than clinic records: their own notes, and summaries from an AI 
 **From a symptom to an issue (the third part).**
 - **On the document's Rows page**, each symptom in no issue offers "Start an issue from this", filled in from the row for the owner to change, and "Add to an existing issue". Only a verified document has the page. A date the form can't take ("six months") is left empty. The Issues page lists every symptom in no issue, each with a link to its row.
 - **A symptom that is over** can start as a closed issue with its dates. Closing any issue asks when it ended; that may be left empty, and is never before the onset nor in the future.
-- **Events:** `issue_reported` may carry `from_symptom` (the document and the row key), `symptom_attached` puts a row in an existing issue, and `issue_closed` may carry `ended`. A row is put in one issue only, and a dropped one in none.
+- **Events:** `issue_reported` may carry `from_symptom` (the document and the row key), `symptom_attached` puts a row in an existing issue, `symptom_detached` takes it out again (the issue stays, also one started from that row), and `issue_closed` may carry `ended`. A row is put in one issue only, and a dropped one in none.
 - **An old symptom shows even if nobody pressed a button:** `context` gives an agent every verified symptom and the person's other issues, whichever issue it works on.
 
 ### 7. Tests (synthetic fixtures only; no real data in the repo; run on Windows)

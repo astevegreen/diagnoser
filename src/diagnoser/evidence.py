@@ -197,8 +197,8 @@ SYMPTOMS_NOTE = (
     "the rest are in `other_symptoms`. No row doesn't mean the person didn't have it."
 )
 OTHER_SYMPTOMS_NOTE = (
-    "Every other symptom the documents tell of, read as `symptoms` is. The person hasn't said that any of them belongs to this issue, nor "
-    "that it doesn't: one with `in_issues` is part of those issues, the rest are in none. An old one, or one that is over, can still "
+    "Every other symptom the documents tell of, read as `symptoms` is. None is in this issue now: the person never put it here, or took it "
+    "out again. Neither says that it has nothing to do with this issue: one with `in_issues` is part of those issues, the rest are in none. An old one, or one that is over, can still "
     "matter here."
 )
 OTHER_ISSUES_NOTE = (
