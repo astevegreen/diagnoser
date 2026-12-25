@@ -648,7 +648,7 @@ Approved by the owner on 24 Dec 2026 (nothing built yet at approval time). Seque
 Open checkpoints for v2:
 
 - [ ] **Build Step 3 (auto-read) behind its off-by-default switch:** decided 24 Dec 2026 (owner): build Step 3 with auto-read switched OFF until real-world silent-error counter counts (`unchecked_edits`, `rows_added`) and a live model run on the bundled synthetic test set are reviewed with the owner.
-  - First see "Findings on the merged v2 work" below: its first two items make the counter and the Confirmed tier unreliable.
+  - First see "Findings on the merged v2 work" below: its first item makes the counter and the Confirmed tier unreliable, and its second lets an unanswered doubt be saved as confirmed.
 - [ ] **Start Step 4 (AI connections) after v1 (`1.0.0`):** decided 24 Dec 2026 (owner): finish the v1 / playtest usability fixes first, then start Step 4 once v1 finishes.
 - [ ] **Whether scans may ever be auto-read:** deferred until digital PDFs have proved themselves (separate later owner decision; PLAN §6 M1.3 holds for scans).
 - [ ] **Mobile logging for non-technical users (after v1):** open question on simplifying Google Form + Apps Script setup (one-click template, setup by a helper, or revisiting PLAN §6.1's "nothing to host" and the native-app non-goal).
@@ -679,7 +679,7 @@ Smaller:
   2. Mark more codes clear, after going through the notes one by one.
   3. Leave it as it is.
 - [ ] **Typed questions for the doctor and an AI's drafted ones overwrite each other** (technical; #327, open when this was written). `brief_agent.save_owner_questions` and `brief_agent.draft` write the same day's `questions.json`, so the later save replaces the earlier one, and a newer day's AI draft hides the owner's. From the code, not run.
-- [ ] **The automatic name lookup sends more names than it says** (technical, privacy wording; #321). Medications says that saving a new medication "sends only its name". `rxnorm.pending_names` is called for every profile, so each run sends every name still waiting, including the drugs on each Genome card. It is off by default. Send only the new item's names, or say what is sent. From the code, not run.
+- [ ] **The automatic name lookup sends more names than it says** (technical, privacy wording; #321). Medications says that saving a new medication "sends only its name". It runs `cli._fetch_refs`, the same look-up as Setup's button, so each run sends the names still waiting for every profile, up to a cap, to RxNav, openFDA and DSLD; the drugs on each Genome card go to RxNav too. It is off by default. Send only the new item's names (in all three look-ups), or say what is sent. From the code, not run.
 - [ ] **The tour still says what #325 corrected on Setup** (wording). `tour_steps.toml` says names are taken out "before any AI tool sees them", but PDFs and scans go to Gemini as they are. It also shows the privacy list before the people, the old order of the steps.
 - [ ] **"Add the first person" opens on words about someone else** (wording; #325). The text under it on Setup still begins "Add someone else in the household".
 - [ ] **Small notes the `reviewer` agent left in the PRs, still true** (technical). Home's "Check for new papers" does its checks after the scan outside the error handling (#326); a background name lookup that is refused or fails with a known error says nothing (#321); each row crop reads and hashes its PDF twice (#324).
