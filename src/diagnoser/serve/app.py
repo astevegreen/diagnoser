@@ -77,6 +77,7 @@ from diagnoser.serve.dashboard import backup_due
 COOKIE = "diagnoser_session"
 PROFILE_COOKIE = "diagnoser_profile"
 THEME_COOKIE = "diagnoser_theme"  # "light" or "dark"; no cookie means follow Windows
+TEXT_COOKIE = "diagnoser_text_size"  # "large" or "xlarge"; no cookie means Normal
 THEMES = ("light", "dark")
 TOKEN_TTL_SECONDS = 60
 IDLE_MINUTES = 240
@@ -132,7 +133,7 @@ MESSAGES = {
     "profile_saved": ("ok", "Profile settings saved."),
     "revoked": ("warn", "Confirmation removed. The agent read commands refuse again on this machine."),
     "both": ("warn", "Tick both boxes, after checking both settings, to confirm."),
-    "noconfig": ("warn", "This machine has no config yet. Run `uv run diagnoser init <data root>` first."),
+    "noconfig": ("warn", "This computer isn't set up yet. Run `uv run diagnoser init <data root>` first."),
     "reextracted": ("ok", "Re-extracted under the current mapping; check the rows below."),
     "assigned": ("ok", "Saved. Press Scan record folders on Setup again any time; it keeps these choices."),
     "pictures_saved": ("ok", "Saved. A picture marked as a document to read is taken in by the next Extract on Setup; a new scan keeps these choices."),
@@ -147,16 +148,16 @@ MESSAGES = {
     "order_auto_read": ("ok", "Saved. Its dates were all that report waited for, so it was read automatically with the dates the way you said. Here is what is left."),
     "order_auto_read_part": ("ok", "Saved. The dates are read the way you said, and the rows that passed every check were read automatically. Check the rest below, then press Verify."),
     "date_applied": ("ok", "Collection date applied to the document and its rows; check them below, then press Verify."),
-    "verified": ("ok", "Verified. The document moved to verified/; here is the next one."),
+    "verified": ("ok", "Verified and saved. Here is the next one."),
     "dismissed": ("ok", "Dismissed from the review queue. The original file was left untouched."),
     "reading_set_aside": ("ok", "The reading is set aside: the note is as it was. Reading it again is free."),
     "restored": ("ok", "Restored: the document is back in the review queue, with any draft you had."),
-    "checkin_removed": ("ok", "Check-in removed. Its entry stays in the event files, marked removed."),
+    "checkin_removed": ("ok", "Check-in removed. Its entry stays in the saved entries, marked removed."),
     "checkin_restored": ("ok", "Check-in brought back."),
-    "dedup": ("ok", "Saved. Press Update database on Setup to apply it; this page shows the cache as of the last update."),
-    "fu_closed": ("ok", "Saved. The follow-up left the open list; Update database on Setup records it in the cache."),
+    "dedup": ("ok", "Saved. Press Update database on Setup to apply it; this page shows the records database as of the last update."),
+    "fu_closed": ("ok", "Saved. The follow-up left the open list; Update database on Setup records it in the records database."),
     "reading_saved": ("ok", "Reading saved. It is on its chart and in the list of readings you typed."),
-    "reading_removed": ("ok", "Reading removed. Its entry stays in the event files, marked removed."),
+    "reading_removed": ("ok", "Reading removed. Its entry stays in the saved entries, marked removed."),
     "reading_restored": ("ok", "Reading brought back."),
     "missing_marked": ("ok", "Saved. Marked items are listed below the open ones, each with Undo."),
     "missing_open": ("ok", "Mark removed: the item is on the open list again."),
@@ -203,7 +204,7 @@ MESSAGES = {
     "rec_added": ("ok", "Added to the log, and the question is answered."),
     "rec_linked": ("ok", "Linked: that name now counts as this item."),
     "rec_dismissed": ("ok", "Dismissed, with your reason kept."),
-    "rec_confirmed": ("ok", "Confirmed: it is on the log, marked reconciled, and the proposal is answered."),
+    "rec_confirmed": ("ok", "Confirmed: it is on the log, marked as taken from your records, and the suggestion is answered."),
     "units_iu_named": ("ok", "Saved: units and IU now count as the same for that ingredient, so its doses that differed only by them match."),
     "units_iu_undone": ("ok", "Undone: units and IU count as different again for that ingredient; its dose questions come back after Update database on Setup."),
     "issue_created": ("ok", "Issue added to the list."),
@@ -419,15 +420,17 @@ def _undo_doc(raw: str) -> str:
 
 def _render(name: str, status: int = 200, *, headers: dict[str, str] | None = None, **ctx) -> HTMLResponse:
     """A page from its template. `theme` (base.html's colour scheme) comes from the shell's nav, or is given
-    directly for a page without the shell (`_closed`)."""
+    directly for a page without the shell (`_closed`). `text_size` comes the same way."""
     ctx.setdefault("nav", None)
     ctx.setdefault("theme", (ctx["nav"] or {}).get("theme", ""))
+    ctx.setdefault("text_size", (ctx["nav"] or {}).get("text_size", ""))
     return HTMLResponse(_env.get_template(name).render(**ctx), status_code=status, headers=headers)
 
 
 def _closed(request: Request | None, status: int, title: str, text: str) -> HTMLResponse:
-    """A page without the shell (sign-in needed, an error, stopped), in the owner's Appearance pick."""
-    return _render("closed.html", status, nav=None, theme=_theme(request), title=title, text=text)
+    """A page without the shell (sign-in needed, an error, stopped), in the owner's Appearance and
+    Text size picks."""
+    return _render("closed.html", status, nav=None, theme=_theme(request), text_size=_text_size(request), title=title, text=text)
 
 
 def _set_profile_cookie(response: Response, token: str) -> None:
@@ -438,6 +441,14 @@ def _theme(request: Request | None) -> str:
     """The page's colour scheme: "light" or "dark" from the owner's pick, or "" to follow Windows."""
     value = request.cookies.get(THEME_COOKIE, "") if request is not None else ""
     return value if value in THEMES else ""
+
+
+def _text_size(request: Request | None) -> str:
+    """The page's text size: "large" or "xlarge" from the owner's pick, or "" for Normal."""
+    from diagnoser import trends
+
+    value = request.cookies.get(TEXT_COOKIE, "") if request is not None else ""
+    return value if value in trends.TEXT_SCALES else ""
 
 
 def _resolve_profile(request: Request | None, valid_tokens: list[str], explicit: str = "") -> str:
@@ -637,6 +648,7 @@ def build_nav_context(
         "nav_groups": nav_groups,
         "upkeep_back": on_upkeep_page,
         "theme": _theme(request),
+        "text_size": _text_size(request),
         "version_notice": _version_notice(state),
         "skipped": skipped.notices(state.ctx.cache_db),
     }
@@ -893,8 +905,8 @@ def create_app(state: ServeState) -> FastAPI:
     @app.exception_handler(sqlite3.DatabaseError)
     async def cache_unreadable(request: Request, exc: sqlite3.DatabaseError):
         state.log(exc)
-        return _closed(request, 503, "The cache can't be read", (
-            "Press Update database on Setup (terminal: `uv run diagnoser rebuild`), then reload this page. It makes a new cache from your files. "
+        return _closed(request, 503, "The records database can't be read", (
+            "Press Update database on Setup (terminal: `uv run diagnoser rebuild`), then reload this page. It makes a new database from your files. "
             f"If this comes back after that, look for the newest error file in {_logs_hint(state)}."
         ))
 
@@ -937,11 +949,10 @@ def create_app(state: ServeState) -> FastAPI:
         _set_profile_cookie(resp, profile)
         return resp
 
-    @app.post("/settings/theme")
-    async def set_theme(request: Request):
-        """Appearance only: a cookie the page reads for its colour scheme. No data, config or profile changes."""
+    async def keep_look(request: Request, cookie: str, field: str, allowed) -> RedirectResponse:
+        """A look-only pick, kept in a cookie, then back to the same page. A value not in `allowed` clears it."""
         form = await request.form()
-        theme = str(form.get("theme") or "")
+        value = str(form.get(field) or "")
         raw_next = str(form.get("next") or "/")
         try:
             cfg = _load(state)
@@ -955,11 +966,23 @@ def create_app(state: ServeState) -> FastAPI:
         profile = _resolve_profile(request, tokens, asked)
         target = _safe_switch_target(raw_next, profile)
         resp = RedirectResponse(target if profile else target.split("?", 1)[0], status_code=303)
-        if theme in THEMES:
-            resp.set_cookie(THEME_COOKIE, theme, max_age=400 * 24 * 3600, httponly=True, samesite="strict", path="/")
+        if value in allowed:
+            resp.set_cookie(cookie, value, max_age=400 * 24 * 3600, httponly=True, samesite="strict", path="/")
         else:
-            resp.delete_cookie(THEME_COOKIE, path="/", httponly=True, samesite="strict")
+            resp.delete_cookie(cookie, path="/", httponly=True, samesite="strict")
         return resp
+
+    @app.post("/settings/theme")
+    async def set_theme(request: Request):
+        """Appearance only: a cookie the page reads for its colour scheme. No data, config or profile changes."""
+        return await keep_look(request, THEME_COOKIE, "theme", THEMES)
+
+    @app.post("/settings/text-size")
+    async def set_text_size(request: Request):
+        """Text size only: a cookie the page reads. No data, config or profile changes."""
+        from diagnoser import trends
+
+        return await keep_look(request, TEXT_COOKIE, "size", trends.TEXT_SCALES)
 
     def _render_home(
         request: Request,
@@ -1902,7 +1925,7 @@ def create_app(state: ServeState) -> FastAPI:
         if chart is None:
             return PlainTextResponse("Not found.", status_code=404)
         try:
-            html = trends.page_html(vital_signs.figure(chart), chart.title, theme=_theme(request), panels=1)
+            html = trends.page_html(vital_signs.figure(chart), chart.title, theme=_theme(request), text=_text_size(request), panels=1)
             csp = trends.chart_csp(html)
         except ValueError:  # as in `trend_chart`: refused, with the page's own strict policy
             return PlainTextResponse("This chart can't be shown: it didn't pass the page's script check.", status_code=422)
@@ -1959,7 +1982,7 @@ def create_app(state: ServeState) -> FastAPI:
         if chart is None:
             return PlainTextResponse("Not found.", status_code=404)
         try:
-            html = trends.page_html(body_scans.figure(chart), chart.title, theme=_theme(request), panels=1)
+            html = trends.page_html(body_scans.figure(chart), chart.title, theme=_theme(request), text=_text_size(request), panels=1)
             csp = trends.chart_csp(html)
         except ValueError:  # as in `trend_chart`: refused, with the page's own strict policy
             return PlainTextResponse("This chart can't be shown: it didn't pass the page's script check.", status_code=422)
@@ -1982,7 +2005,7 @@ def create_app(state: ServeState) -> FastAPI:
         if chart is None:
             return PlainTextResponse("Not found.", status_code=404)
         try:
-            html = trends.page_html(test_numbers.figure(chart), chart.title, theme=_theme(request), panels=1)
+            html = trends.page_html(test_numbers.figure(chart), chart.title, theme=_theme(request), text=_text_size(request), panels=1)
             csp = trends.chart_csp(html)
         except ValueError:  # as in `trend_chart`: refused, with the page's own strict policy
             return PlainTextResponse("This chart can't be shown: it didn't pass the page's script check.", status_code=422)
@@ -2005,7 +2028,7 @@ def create_app(state: ServeState) -> FastAPI:
         if chart is None:
             return PlainTextResponse("Not found.", status_code=404)
         try:
-            html = trends.page_html(score_charts.figure(chart), chart.title, theme=_theme(request), panels=1)
+            html = trends.page_html(score_charts.figure(chart), chart.title, theme=_theme(request), text=_text_size(request), panels=1)
             csp = trends.chart_csp(html)
         except ValueError:  # as in `trend_chart`: refused, with the page's own strict policy
             return PlainTextResponse("This chart can't be shown: it didn't pass the page's script check.", status_code=422)
@@ -2049,7 +2072,7 @@ def create_app(state: ServeState) -> FastAPI:
         if trend is None:
             return PlainTextResponse("Not found.", status_code=404)
         try:
-            html = trends.page_html(microbiome.figure(trend), trend.title, theme=_theme(request), panels=1,
+            html = trends.page_html(microbiome.figure(trend), trend.title, theme=_theme(request), text=_text_size(request), panels=1,
                                     header_html=trends.notes_header(microbiome.chart_notes(trend)))
             csp = trends.chart_csp(html)
         except ValueError:  # as in `trend_chart`: refused, with the page's own strict policy
@@ -2080,7 +2103,7 @@ def create_app(state: ServeState) -> FastAPI:
         if not rows:
             return PlainTextResponse("Not found.", status_code=404)
         try:
-            html = trends.chart_html(loinc, rows, periods, theme=_theme(request), view=view, header_html=header)
+            html = trends.chart_html(loinc, rows, periods, theme=_theme(request), text=_text_size(request), view=view, header_html=header)
             csp = trends.chart_csp(html)
         except ValueError:
             # The chart failed its script check (trends.script_hashes): refuse it, with the page's own strict policy.

@@ -265,4 +265,4 @@ def test_a_cache_from_before_the_table_still_opens_the_page(fx, client):
 def test_no_cache_says_how_to_build_one(fx):
     client = TestClient(create_app(ServeState(ctx=fx.ctx, port=PORT, mode="fixtures")), base_url=ORIGIN)
     r = client.get("/trends/microbiome")
-    assert r.status_code == 200 and "There is no cache yet" in r.text
+    assert r.status_code == 200 and "There is no records database yet" in r.text

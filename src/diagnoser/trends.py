@@ -62,6 +62,10 @@ _LIGHT = {"canvas": "#f5f3ee", "text": "#565c64", "title": "#1b1f24", "grid": "#
 _DARK = {"canvas": "#111214", "text": "#a9a7a1", "title": "#eceae5", "grid": "#2a2b30"}
 
 
+TEXT_SCALES = {"large": 1.1875, "xlarge": 1.375}  # the owner's Text size pick; static/app.css holds the same two
+_CHART_FONT = 12  # Plotly's own text size; its titles follow it
+
+
 def themed(light: str, dark: str, theme: str) -> str:
     """The light rules, then the dark ones: always for Dark, never for Light, and for Auto (theme "") when
     Windows is dark. `theme` is the owner's Appearance pick, as `serve.app._theme` reads it."""
@@ -304,14 +308,14 @@ def _add_strip(fig, loinc: str, periods: list[dict], first: str, last: str, row:
             ), row=row, col=1)
 
 
-def chart_html(loinc: str, rows: list[sqlite3.Row], periods: list[dict] = (), theme: str = "", *,
+def chart_html(loinc: str, rows: list[sqlite3.Row], periods: list[dict] = (), theme: str = "", *, text: str = "",
                view: str = "printed", header_html: str = "") -> str:
     """A standalone HTML page with one Plotly chart (`figure`): the values, the range of the `view`, and the
     medication strip under it when `periods` has any. `theme` is the Appearance pick (`chart_css`); `header_html`
     goes above the chart (`view_header`). The printed view with no header is the page as it was before the set view."""
     name = _name(rows)
     title = name + SET_SUFFIX if check_view(view) == "set" else name
-    return page_html(figure(loinc, rows, periods, view), title, theme=theme, header_html=header_html)
+    return page_html(figure(loinc, rows, periods, view), title, theme=theme, text=text, header_html=header_html)
 
 
 def figure(loinc: str, rows: list, periods: list[dict] = (), view: str = "printed"):
@@ -509,17 +513,22 @@ def header_css(theme: str = "") -> str:
     )
 
 
-def page_html(fig, title: str, *, theme: str = "", panels: int = 2, header_html: str = "",
+def page_html(fig, title: str, *, theme: str = "", text: str = "", panels: int = 2, header_html: str = "",
               narrow_script: str = "") -> str:
     """The figure as a standalone page: the library from this page's own route, and the page's colours for the
     Appearance pick by CSS alone (`chart_css`). `header_html`, markup with no script (`view_header`, `notes_header`), goes above the
     chart with its CSS (`header_css`); with none, the page is as it was before the header existed. `narrow_script` lays
     the chart out again for a narrow window (`issue_timeline_phone`); with it the page takes the device's width."""
+    scale = TEXT_SCALES.get(text)  # `text` is the Text size pick ("" is Normal)
+    if scale:
+        fig.update_layout(font_size=round(_CHART_FONT * scale))
     page = fig.to_html(full_html=True, include_plotlyjs=False, include_mathjax=False,
                        config={"displaylogo": False, "responsive": True}, div_id="chart", post_script=narrow_script or None)
     _, src, sri = plotly_js()
     theme = theme if theme in ("light", "dark") else ""
     css = chart_css(theme, panels) + (header_css(theme) if header_html else "")
+    if scale and header_html:
+        css += f".view-head {{ zoom: {scale}; }} "
     head = (f'<head><title>{escape(title)} · Diagnoser</title><meta name="color-scheme" content="{theme or "light dark"}">'
             f'<style>{css}</style><script src="{src}" integrity="{sri}"></script>')
     if narrow_script:  # without it a phone draws the page 980 px wide and shrinks it

@@ -430,7 +430,7 @@ def test_a_search_that_fails_is_said_and_the_charts_stay(mfx, monkeypatch):
 
 def test_no_database_shows_no_list(fx):
     r = _client(fx).get("/trends")
-    assert "There is no cache yet" in r.text and "not-found" not in r.text
+    assert "There is no records database yet" in r.text and "not-found" not in r.text
 
 
 def test_unread_documents_and_local_notes_are_said(mfx):

@@ -192,7 +192,7 @@ def _paced(rows: list[dict]) -> list[dict | None]:
     return out
 
 
-def chart_html(conn: sqlite3.Connection, profile: str, theme: str = "") -> str | None:
+def chart_html(conn: sqlite3.Connection, profile: str, theme: str = "", text: str = "") -> str | None:
     """The standalone chart page, or None with nothing to draw; the route gives it the policy `trends.chart_csp` computes.
     `theme` is the Appearance pick (`trends.chart_css`)."""
     import plotly.graph_objects as go
@@ -285,10 +285,10 @@ def chart_html(conn: sqlite3.Connection, profile: str, theme: str = "") -> str |
         legend={"orientation": "h", "y": 1 + 30 / total, "yanchor": "bottom", "yref": "paper", "x": 0, "xanchor": "left"},
         paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)",
     )
-    return trends.page_html(fig, "Garmin by week", theme=theme, panels=len(panels))
+    return trends.page_html(fig, "Garmin by week", theme=theme, text=text, panels=len(panels))
 
 
-def measured_chart_html(conn: sqlite3.Connection, profile: str, theme: str = "") -> str | None:
+def measured_chart_html(conn: sqlite3.Connection, profile: str, theme: str = "", text: str = "") -> str | None:
     """The standalone chart of the other daily measurements, one panel per metric, or None with nothing to draw.
 
     A panel each, because the units differ (kg, bpm, steps): one axis would flatten all but the largest. The
@@ -325,4 +325,4 @@ def measured_chart_html(conn: sqlite3.Connection, profile: str, theme: str = "")
         height=total + 150, template="plotly_white", hovermode="closest", margin={"l": 60, "r": 20, "t": 110, "b": 50},
         paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)",
     )
-    return trends.page_html(fig, "Other daily measurements", theme=theme, panels=len(series))
+    return trends.page_html(fig, "Other daily measurements", theme=theme, text=text, panels=len(series))

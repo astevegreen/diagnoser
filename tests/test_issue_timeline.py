@@ -327,7 +327,7 @@ def test_the_chart_follows_the_appearance_pick(tfx):
 
 
 def test_a_chart_that_fails_its_script_check_is_refused(tfx, monkeypatch):
-    monkeypatch.setattr(issue_timeline, "chart_html", lambda m, theme="": "<html><script>alert(1)</script></html>")
+    monkeypatch.setattr(issue_timeline, "chart_html", lambda m, theme="", text="": "<html><script>alert(1)</script></html>")
     r = _client(tfx).get(URL)
     assert r.status_code == 422 and "alert(1)" not in r.text and r.headers["content-security-policy"] == CSP
 

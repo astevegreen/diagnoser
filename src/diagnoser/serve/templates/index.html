@@ -5,7 +5,7 @@
 <header class="page-head">
   <h1>Overview</h1>
   {% if cfg %}
-  <p class="page-subtitle">{% if nav and nav.active_profile %}Dashboard for <strong>{{ nav.active_profile.display_name }}</strong> (<code>{{ nav.active_profile.token }}</code>) &middot; {% endif %}Machine <code>{{ cfg.machine_id }}</code>{% if cfg.portable %}, portable{% endif %}{% if setup and not setup.incomplete %} &middot; <a href="/setup">Setup checklist &amp; settings</a> ({{ setup.done_count }} of {{ setup.total_count }} done){% elif not setup %} &middot; <a href="/setup">Setup checklist &amp; settings</a>{% endif %} &middot; <a href="/tour">Take the tour</a></p>
+  <p class="page-subtitle">{% if nav and nav.active_profile %}For <strong>{{ nav.active_profile.display_name }}</strong> (<code>{{ nav.active_profile.token }}</code>) &middot; {% endif %}This computer: <code>{{ cfg.machine_id }}</code>{% if cfg.portable %}, portable{% endif %}{% if setup and not setup.incomplete %} &middot; <a href="/setup">Setup checklist &amp; settings</a> ({{ setup.done_count }} of {{ setup.total_count }} done){% elif not setup %} &middot; <a href="/setup">Setup checklist &amp; settings</a>{% endif %} &middot; <a href="/tour">Take the tour</a></p>
   {% endif %}
   {% if mode == "fixtures" %}
   <p class="banner fixtures">Synthetic fixtures: every name and number on this page is invented. No real data is open.</p>
@@ -30,9 +30,9 @@
 {% endif %}
 
 {% if cfg_error %}
-<section><h2>Machine config</h2><p class="banner fail">{{ cfg_error | linked }}</p></section>
+<section><h2>This computer's settings</h2><p class="banner fail">{{ cfg_error | linked }}</p></section>
 {% elif not cfg %}
-<section><h2>Machine config</h2><p class="banner warn">This machine has no config yet. Run <code>uv run diagnoser init &lt;data root&gt;</code> in a terminal.</p></section>
+<section><h2>This computer's settings</h2><p class="banner warn">This computer isn't set up yet. Run <code>uv run diagnoser init &lt;data root&gt;</code> in a terminal.</p></section>
 {% else %}
 
 {% set encryption_off = enc and cfg.portable and not enc.ok %}
@@ -65,9 +65,9 @@
 {% if loose %}
 {% set who = nav.active_profile.display_name if nav and nav.active_profile else "" %}
 <section class="loose-ends" id="loose-ends" aria-labelledby="loose-ends-title">
-  <h2 id="loose-ends-title">{% if loose.clear %}No loose ends today{% elif loose.tasks or loose.blocked %}Loose ends{% else %}Couldn't check everything{% endif %}{% if who %} <span class="muted">&middot; {{ who }}</span>{% endif %}</h2>
+  <h2 id="loose-ends-title">{% if loose.clear %}Nothing waiting to be done today{% elif loose.tasks or loose.blocked %}To do{% else %}Couldn't check everything{% endif %}{% if who %} <span class="muted">&middot; {{ who }}</span>{% endif %}</h2>
   {% if loose.tasks %}
-  <ul class="attention" aria-label="Loose ends">
+  <ul class="attention" aria-label="To do">
     {% for item in loose.health + loose.upkeep %}
     <li>
       <span class="attention-dot {{ 'warn' if loop.index <= loose.health | length else 'info' }}" aria-hidden="true"></span>
@@ -110,7 +110,7 @@
       {% endif %}
     </header>
     {% if not active_profile %}
-    <p class="muted">Add a profile in <code>private/profiles.toml</code> to track issues.</p>
+    <p class="muted">Add a person on Setup (<code>private/profiles.toml</code>) to track issues.</p>
     {% elif dash.issues_unread %}
     <div class="dash-card-body">
       <p class="dash-note warn">The issues couldn't be read just now, so neither they nor any open red flags are shown. Nothing was changed. Reload this page to try again.</p>
@@ -172,7 +172,7 @@
       {% endif %}
     </header>
     {% if not active_profile %}
-    <p class="muted">Add a profile in <code>private/profiles.toml</code> to track medications.</p>
+    <p class="muted">Add a person on Setup (<code>private/profiles.toml</code>) to track medications.</p>
     {% elif dash.meds_unread %}
     <div class="dash-card-body">
       <p class="dash-note warn">The medication list couldn't be read just now, so it isn't shown and can't be confirmed. Nothing was changed. Reload this page to try again.</p>
@@ -192,7 +192,7 @@
       {% endif %}
       {% endif %}
       {% if dash.meds_reconcile_count %}
-      <p>{{ dash.meds_reconcile_count }} item{{ '' if dash.meds_reconcile_count == 1 else 's' }} waiting to reconcile.</p>
+      <p>{{ dash.meds_reconcile_count }} item{{ '' if dash.meds_reconcile_count == 1 else 's' }} to compare with your records (reconcile).</p>
       {% endif %}
       {% if dash.meds_files_said %}
       {% if dash.meds_current %}
@@ -228,7 +228,7 @@
       {% if active_profile %}
       <a href="/medications?profile={{ active_profile }}#confirm" class="btn-link secondary">Open Medications</a>
       {% if dash.meds_reconcile_count %}
-      <a href="/medications?profile={{ active_profile }}#reconcile">Reconcile ({{ dash.meds_reconcile_count }})</a>
+      <a href="/medications?profile={{ active_profile }}#reconcile">Sort out differences ({{ dash.meds_reconcile_count }})</a>
       {% endif %}
       {% endif %}
     </footer>
@@ -326,11 +326,11 @@
       {% endif %}
     </header>
     {% if not active_profile %}
-    <p class="muted">Add a profile in <code>private/profiles.toml</code> to view follow-ups.</p>
+    <p class="muted">Add a person on Setup (<code>private/profiles.toml</code>) to view follow-ups.</p>
     {% elif dash.follow_ups_unread %}
     <p class="muted">The follow-ups couldn't be read.</p>
     {% elif not dash.cache_ready %}
-    <p class="muted">Local database cache is not ready yet. Click <a href="/setup#update-database">Update database on Setup</a>. (Terminal: <code>uv run diagnoser rebuild</code>.)</p>
+    <p class="muted">Your records database isn't ready yet. Click <a href="/setup#update-database">Update database on Setup</a>. (Terminal: <code>uv run diagnoser rebuild</code>.)</p>
     {% elif dash.follow_ups_open_count %}
     <div class="dash-card-body">
       <p class="kpi-line">
@@ -376,15 +376,15 @@
     </header>
     <div class="dash-card-body">
       {% if dash.review_waiting %}
-      <p>{{ dash.review_waiting }} staged document(s) wait for you to verify them{% if active_profile and dash.review_waiting_profile != dash.review_waiting %} ({{ dash.review_waiting_profile }} for <code>{{ active_profile }}</code>){% endif %}.</p>
+      <p>{{ dash.review_waiting }} document(s) wait for you to check and verify them{% if active_profile and dash.review_waiting_profile != dash.review_waiting %} ({{ dash.review_waiting_profile }} for <code>{{ active_profile }}</code>){% endif %}.</p>
       {% else %}
-      <p class="muted">No staged documents wait for review.</p>
+      <p class="muted">No documents are waiting for review.</p>
       {% endif %}
       {% if dash.spot_check_waiting %}
-      <p>{{ dash.spot_check_waiting }} imported FHIR record{{ '' if dash.spot_check_waiting == 1 else 's' }} wait{{ 's' if dash.spot_check_waiting == 1 else '' }} for spot-check.</p>
+      <p>{{ dash.spot_check_waiting }} imported health record (FHIR){{ '' if dash.spot_check_waiting == 1 else 's' }} wait{{ 's' if dash.spot_check_waiting == 1 else '' }} for spot-check.</p>
       {% endif %}
       {% if dash.inv_pending %}
-      <p class="dash-note warn">{{ dash.inv_pending }} file(s) need a profile assigned.</p>
+      <p class="dash-note warn">{{ dash.inv_pending }} file(s) need a person chosen.</p>
       {% endif %}
     </div>
     <footer>
@@ -394,7 +394,7 @@
       <a href="/review" class="btn-link{% if not dash.review_waiting %} secondary{% endif %}">{{ 'Review records' if dash.review_waiting else 'Open review' }}</a>
       <a href="/spot-check">Spot-check{% if dash.spot_check_waiting %} ({{ dash.spot_check_waiting }}){% endif %}</a>
       {% if dash.inv_pending %}
-      <a href="/inventory#assign">Assign profiles ({{ dash.inv_pending }})</a>
+      <a href="/inventory#assign">Choose the person ({{ dash.inv_pending }})</a>
       {% endif %}
     </footer>
   </article>
@@ -456,7 +456,7 @@
 {% endif %}
 
 <details id="machine-status" class="machine-status"{% if not cfg.agent_settings.settled or (inv and inv.error) or (layout and (layout.root_missing or not layout.ok)) or msg_key in ('confirmed', 'revoked', 'agent_not_used', 'both', 'profile_saved') %} open{% endif %}>
-  <summary>Machine, encryption &amp; system status</summary>
+  <summary>This computer, encryption &amp; status</summary>
 
   <section id="agent-data">
     <h2>Agent data settings</h2>
@@ -504,7 +504,7 @@
   </section>
 
   <section id="layout">
-    <h2>Data root</h2>
+    <h2>Data folder (data root)</h2>
     {% if layout is none %}
     <p class="banner warn">No data root configured.</p>
     {% elif layout.root_missing %}
@@ -518,11 +518,11 @@
   </section>
 
   <section id="inventory">
-    <h2>Inventory</h2>
+    <h2>Files found (inventory)</h2>
     {% if inv is none or inv.error %}
     <p class="banner fail">{{ (inv.error if inv else "No data root configured.") | linked }}</p>
     {% elif not inv.count %}
-    <p class="muted">Nothing inventoried yet. Add raw roots, then press <a href="/setup#step-inventory">Scan record folders on Setup</a>. (Terminal: <code>uv run diagnoser inventory</code>.)</p>
+    <p class="muted">No files have been listed yet. Add your records folders, then press <a href="/setup#step-inventory">Scan record folders on Setup</a>. (Terminal: <code>uv run diagnoser inventory</code>.)</p>
     {% else %}
     <p>{{ inv.count }} file(s){% for profile, t in inv.totals.items() if profile %}; <code>{{ profile }}</code> {{ t.documents }} document(s), {{ t.pages }} page(s){% endfor %}.</p>
     {% if inv.pending %}<p class="banner warn"><a href="/inventory#assign">{{ inv.pending }} file(s) need a profile</a>.</p>{% endif %}
@@ -531,10 +531,10 @@
   </section>
 
   <section id="profiles">
-    <h2>Profiles</h2>
+    <h2>People (profiles)</h2>
     {% if profiles %}
     <table>
-      <tr><th>Token</th><th>Name</th><th>Genome sample</th></tr>
+      <tr><th>Short code</th><th>Name</th><th>Genome sample</th></tr>
       {% for token, name in profiles %}
       <tr>
         <td><code>{{ token }}</code></td>

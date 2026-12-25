@@ -29,7 +29,7 @@
 {% if error %}<p class="banner fail" role="alert">Not saved: {{ error | linked }}.</p>{% endif %}
 
 {% if not cache %}
-<section><p class="banner warn">There is no cache yet. Press <a href="/setup#update-database">Update database on Setup</a>, then reload this page. (Terminal: <code>uv run diagnoser rebuild</code>.)</p></section>
+<section><p class="banner warn">There is no records database yet. Press <a href="/setup#update-database">Update database on Setup</a>, then reload this page. (Terminal: <code>uv run diagnoser rebuild</code>.)</p></section>
 {% if vitals %}{% include "_vitals.html" %}{% endif %}
 {% else %}
 
@@ -68,7 +68,7 @@
   </table>
   </div>
   {% else %}
-  <p class="muted">No results with a LOINC code, a standard unit and a collection date yet. Common lab tests with a clear name and unit are matched automatically when you press <a href="/setup#update-database">Update database on Setup</a>. For any test without a clear match (for example, a name that could mean more than one test, a missing specimen, or an unfamiliar unit), open <a href="/mappings">LOINC map</a>. It lists the codes Diagnoser suggests, to save together with one button; for the rest, choose the code there (or ask an AI assistant to propose one, then confirm it there) and update the database again.</p>
+  <p class="muted">No results with a standard test code (LOINC), a standard unit and a collection date yet. Common lab tests with a clear name and unit are matched automatically when you press <a href="/setup#update-database">Update database on Setup</a>. For any test without a clear match (for example, a name that could mean more than one test, a missing specimen, or an unfamiliar unit), open <a href="/mappings">LOINC map</a>. It lists the codes Diagnoser suggests, to save together with one button; for the rest, choose the code there (or ask an AI assistant to propose one, then confirm it there) and update the database again.</p>
   {% endif %}
 </section>
 

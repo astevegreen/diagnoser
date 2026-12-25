@@ -25,7 +25,7 @@
 </header>
 
 {% if not cache %}
-<section><p class="banner warn">There is no cache yet. Press <a href="/setup#update-database">Update database on Setup</a>, then reload this page. (Terminal: <code>uv run diagnoser rebuild</code>.)</p></section>
+<section><p class="banner warn">There is no records database yet. Press <a href="/setup#update-database">Update database on Setup</a>, then reload this page. (Terminal: <code>uv run diagnoser rebuild</code>.)</p></section>
 {% elif not reports %}
 <section><p class="muted">No gut microbiome values yet. They appear once a report is verified on <a href="/review">Review</a> and the database is updated.</p></section>
 {% else %}

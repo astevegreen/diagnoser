@@ -41,7 +41,7 @@ def router(state) -> APIRouter:
     @r.get("/trends/{profile}/issue/{issue_id}.html")
     async def issue_chart(request: Request, profile: str, issue_id: str):
         from diagnoser import home_readings, issue_timeline, issues, trends
-        from diagnoser.serve.app import _theme
+        from diagnoser.serve.app import _text_size, _theme
 
         root = data_root()
         if root is None or not re.fullmatch(PROFILE, profile):
@@ -54,17 +54,17 @@ def router(state) -> APIRouter:
                 conn.close()
         if m is None:
             return PlainTextResponse("Not found.", status_code=404)
-        return _chart(lambda: issue_timeline.chart_html(m, theme=_theme(request)))
+        return _chart(lambda: issue_timeline.chart_html(m, theme=_theme(request), text=_text_size(request)))
 
     def _garmin_chart(request: Request, profile: str, html_of) -> Response:
         from diagnoser import trends
-        from diagnoser.serve.app import _theme
+        from diagnoser.serve.app import _text_size, _theme
 
         conn = trends.open_cache(state.ctx.cache_db) if re.fullmatch(PROFILE, profile) else None
         if conn is None:
             return PlainTextResponse("Not found.", status_code=404)
         try:
-            html = html_of(conn, profile, theme=_theme(request))
+            html = html_of(conn, profile, theme=_theme(request), text=_text_size(request))
         finally:
             conn.close()
         return _chart(lambda: html) if html else PlainTextResponse("Not found.", status_code=404)
