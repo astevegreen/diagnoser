@@ -794,3 +794,37 @@ def test_one_typed_reading_takes_one_of_a_documents_two(fx):
     row = _row(day=f"{AT}:00-05:00", setting="home")
     chart = _both(fx, WEIGHT | {"sign": "pulse", "value": "64", "unit": "per minute"}, row, row)["pulse-home"]
     assert _points(chart) == [("", [2])]
+
+
+def test_a_joined_reading_is_no_longer_unchecked_and_another_still_is(fx):
+    _save(fx, A, _row(day=f"{AT}:00-05:00", setting="home"), _row(value="70", day="2024-05-02T08:00:00-05:00", setting="home"))
+    path = fx.data_root / "verified" / "pa" / f"{A}.json"
+    doc = json.loads(path.read_text(encoding="utf-8")) | {"not_checked": {"measurements": [0, 1]}}
+    path.write_text(json.dumps(doc), encoding="utf-8")
+    run_rebuild(fx.ctx, fx.cfg)
+    assert all(p.mark for p in _model(fx)["charts"][0].series[0].points[0])
+    assert _post(_client(fx), WEIGHT | {"sign": "pulse", "value": "64", "unit": "per minute"}).status_code == 303
+    chart, = _model(fx)["charts"]
+    assert [(p.value, bool(p.mark), bool(p.note)) for p in chart.series[0].points[0]] == [(64, False, True), (70, True, False)]
+
+
+@pytest.mark.parametrize("typed, stated, line, note", [
+    ({}, {"site": "Left arm"}, "Left arm", "also typed on the page as 128 mmHg"),
+    ({"position": "Seated"}, {"site": "Left arm"}, "Seated", "also typed on the page as 128 mmHg; also stated: left arm"),
+    ({"site": "Left arm"}, {"site": "Left arm", "position": "Seated"}, "Left arm, Seated", "also typed on the page as 128 mmHg"),
+])
+def test_a_joined_reading_keeps_what_either_states(fx, typed, stated, line, note):
+    chart = _both(fx, BP | typed, *_bp("128/82", day=f"{AT}:00-05:00", setting="home", **stated))["blood-pressure-home"]
+    assert _points(chart) == [(line, [1, 1])] and chart.series[0].points[0][0].note == note
+
+
+def test_a_bounded_value_is_never_joined(fx):
+    chart = _both(fx, WEIGHT | {"sign": "pulse", "value": "64", "unit": "per minute"},
+                  _row(day=f"{AT}:00-05:00", setting="home", comparator=">"))["pulse-home"]
+    assert _points(chart) == [("", [2])]
+
+
+def test_the_document_line_closest_to_the_typed_one_is_joined(fx):
+    rows = [_row(day=f"{AT}:00-05:00", setting="home", **more) for more in ({"site": "Left arm"}, {})]
+    chart = _both(fx, WEIGHT | {"sign": "pulse", "value": "64", "unit": "per minute"}, *rows)["pulse-home"]
+    assert [(s.details, [p.note != "" for p in s.points[0]]) for s in chart.series] == [("Left arm", [False]), ("", [True])]

@@ -307,7 +307,7 @@ def _profile_records(conn: sqlite3.Connection, profile: str) -> tuple[list[tuple
         except sqlite3.OperationalError:  # a cache from before the table
             pass
     # A report is one by its values or by its type. Sequencing takes weeks, so a sample day, where printed, says when it was done.
-    sampled = dict.fromkeys((r[0], r[5]) for r in measured if r[1] == "microbiome")
+    sampled = dict.fromkeys((r[0], (r[5] or "")[:10]) for r in measured if r[1] == "microbiome")  # the day: a printed time isn't compared
     of_type = conn.execute("SELECT d.doc_id FROM documents d JOIN profiles p USING (profile_id) WHERE p.token = ? AND d.doc_type = 'microbiome_report' "
                            "ORDER BY d.doc_id", (profile,)).fetchall()
     with_values = {doc for doc, _day in sampled}

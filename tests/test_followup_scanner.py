@@ -269,3 +269,9 @@ def test_a_microbiome_sample_taken_before_the_follow_up_is_not_suggested(conn):
     _doc(conn, "a000000000000008", 1, "2024-04-02", "microbiome_report")
     _microbiome(conn, "a000000000000008", "2024-01-10")
     assert followups.suggest(conn, "pa", "a000000000000002", "Repeat the stool microbiome test.") == []
+
+
+def test_a_microbiome_sample_day_printed_with_a_time_counts(conn):
+    _doc(conn, "a000000000000008", 1, "2024-04-02", "microbiome_report")
+    _microbiome(conn, "a000000000000008", "2024-03-10T08:30")
+    assert _ids(followups.suggest(conn, "pa", "a000000000000002", "Repeat the stool microbiome test.")) == ["a000000000000008"]

@@ -292,7 +292,8 @@ def _join_typed(found: dict[tuple, list[list[Point]]]) -> None:
     diastolic) has the same value in the chart's unit, and no arm, position, context or device that both state differs.
     A document's reading with a day and no time is never matched: any reading of that day could be the one. One typed
     reading takes one document's, so two entries the owner saved as two readings don't both vanish into it. The point
-    goes on the typed reading's line when that says more than nothing, else on the document's."""
+    goes on whichever of the two lines states more, the typed one's when they state as much, and its hover names what
+    only the other states."""
     readings: dict[tuple, dict[int, Point]] = {}
     for of, parts in found.items():
         for part, points in enumerate(parts):
@@ -308,14 +309,15 @@ def _join_typed(found: dict[tuple, list[list[Point]]]) -> None:
         if not same:
             continue
         theirs, ps = documents.pop(min(same)[1])
+        to, other = (of, theirs) if sum(map(bool, of)) >= sum(map(bool, theirs)) else (theirs, of)
+        lost = ", ".join(b for a, b in zip(to, other) if b and not a)
         for part, p in ps.items():
             own = mine[part]
-            p.note = f"also typed on the page as {own.printed}"
+            p.note = f"also typed on the page as {own.printed}" + (f"; also stated: {lost}" if lost else "")
             p.mark = ""  # the owner typed the value too
             found[of][part].remove(own)
-            if any(of):
-                found[theirs][part].remove(p)
-                found[of][part].append(p)
+            found[theirs][part].remove(p)
+            found[to][part].append(p)
     for of in [of for of, parts in found.items() if not any(parts)]:
         del found[of]
 
