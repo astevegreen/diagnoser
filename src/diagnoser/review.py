@@ -632,6 +632,10 @@ def confirm_row(
 
     if table not in trust.AUTO_READ_TABLES:
         raise UserError("only lab or measurement rows can be confirmed individually")
+    if not re.fullmatch(PROFILE, profile) or not re.fullmatch(DOC_ID, doc_id):
+        raise UserError("invalid profile or document id")
+    if source not in ("sample", "brief"):
+        raise UserError("invalid confirmation source")
     now = now or _now()
     rec = _read_verified(verified_path(root, profile, doc_id), doc_id)
     if not trust.is_auto_read_doc(rec):
@@ -668,6 +672,8 @@ def reject_row(
 
     if table not in trust.AUTO_READ_TABLES:
         raise UserError("only lab or measurement rows can be rejected individually")
+    if not re.fullmatch(PROFILE, profile) or not re.fullmatch(DOC_ID, doc_id):
+        raise UserError("invalid profile or document id")
     now = now or _now()
     rec = _read_verified(verified_path(root, profile, doc_id), doc_id)
     if not trust.is_auto_read_doc(rec):
@@ -2284,14 +2290,25 @@ def row_crop_boxes(
 
 def row_crop_png(cfg, root: Path, profile: str, doc_id: str, table: str, index: int, dpi: int = CROP_DPI) -> bytes:
     """Render one row's cropped PNG band in memory; raises UserError when missing or unlocatable."""
+    from diagnoser import trust
     from diagnoser.extract import locate
     from diagnoser.inventory import Inventory, sha256_file
     from diagnoser.pdflib import pymupdf
 
     if table not in _tables():
         raise UserError("unknown table")
-    staging = load(root, profile, doc_id)
-    rows = staging["record"].get(table) or []
+    rows = None
+    vp = verified_path(root, profile, doc_id)
+    if vp.is_file():
+        try:
+            vrec = json.loads(vp.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            vrec = None
+        if isinstance(vrec, dict) and trust.is_auto_read_doc(vrec):
+            rows = vrec.get(table) or []
+    if rows is None:
+        staging = load(root, profile, doc_id)
+        rows = staging["record"].get(table) or []
     if not (0 <= index < len(rows)):
         raise UserError("row not found")
     row = rows[index]

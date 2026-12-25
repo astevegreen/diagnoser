@@ -647,7 +647,7 @@ Approved by the owner on 24 Dec 2026 (nothing built yet at approval time). Seque
 
 Open checkpoints for v2:
 
-- [ ] **Build Step 3 (auto-read) behind its off-by-default switch:** decided 24 Dec 2026 (owner): build Step 3 with auto-read switched OFF until real-world silent-error counter counts (`unchecked_edits`, `rows_added`) and a live model run on the bundled synthetic test set are reviewed with the owner.
+- [x] **Build Step 3 (auto-read) behind its off-by-default switch:** built in PRs #328, #330, and `feat/trust-consumers-and-ui` with `auto_read_digital_labs` shipped **OFF (`False`)** by default; keep it switched OFF until real-world silent-error counter counts (`unchecked_edits`, `rows_added`), a live model run on the bundled synthetic test set, and the folded-rows finding below are reviewed with the owner.
   - First see "Findings on the merged v2 work" below: its first item makes the counter and the Confirmed tier unreliable, and its second lets an unanswered doubt be saved as confirmed.
 - [ ] **Start Step 4 (AI connections) after v1 (`1.0.0`):** decided 24 Dec 2026 (owner): finish the v1 / playtest usability fixes first, then start Step 4 once v1 finishes.
 - [ ] **Whether scans may ever be auto-read:** deferred until digital PDFs have proved themselves (separate later owner decision; PLAN §6 M1.3 holds for scans).

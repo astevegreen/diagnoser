@@ -361,7 +361,7 @@ def _range(r: dict) -> str:
 # result's verdict and the set range it names (`trends.SET_COLUMNS`); the printed view never reads those tables.
 _LABS_SQL = """SELECT r.id, r.loinc, r.analyte_raw, substr(COALESCE(NULLIF(r.collected_at, ''), d.doc_date), 1, 10) AS day,
                   r.specimen, r.comparator, r.value_raw, r.value_num, r.value_text, r.unit_raw, r.value_std, r.unit_std,
-                  r.ref_low, r.ref_high, r.ref_low_std, r.ref_high_std, r.ref_text, r.flag, r.doc_id, r.page, r.line, r.line_end,
+                  r.ref_low, r.ref_high, r.ref_low_std, r.ref_high_std, r.ref_text, r.flag, r.trust, r.doc_id, r.page, r.line, r.line_end,
                   d.authored_by{columns}
            FROM lab_results r JOIN documents d USING (doc_id) JOIN profiles p USING (profile_id){joins}
            WHERE p.token = ? AND r.duplicate_of IS NULL
@@ -425,23 +425,43 @@ def _labs(conn: sqlite3.Connection, profile: str, cites: _Cites, limits: dict[st
                 key += f"|{specimen_key(r['specimen'])}"
         series.setdefault(key, []).append(r)
     listed = []
+    needs_confirmation = []
     for rs in series.values():
-        last = rs[-1]
-        flagged = _flagged(last["flag"])
-        printed = flagged or _outside(last)
-        if not (_set_listed(printed, last["set_status"]) if set_view else printed):
-            continue
-        prior = [" ".join(x for x in (_value(p), p["unit_raw"], f"({p['day']})" if p["day"] else "") if x) for p in rs[-1 - PRIOR_SHOWN:-1]]
-        differs = len(specimens[analyte_key(last["analyte_raw"])]) > 1 and specimen_key(last["specimen"])
-        row = {
-            "specimen": " ".join(last["specimen"].split()) if differs else None,
-            "name": last["analyte_raw"], "day": last["day"], "value": _value(last), "unit": last["unit_raw"] or "",
-            "range": _range(last), "flag": (last["flag"] or "").strip() if flagged else COMPUTED_FLAG,
-            "prior": prior, "doc_id": last["doc_id"], "page": last["page"], "line": last["line"], "line_end": last["line_end"],
-            "authored_by": last["authored_by"], "range_kind": "printed", "verdict": None, "missing": [], "range_source": None,
-        }
-        listed.append((row | _set_cells(last, row)) if set_view else row)
+        trusted_rs = [r for r in rs if r.get("trust") != "auto_read"]
+        if trusted_rs:
+            last = trusted_rs[-1]
+            flagged = _flagged(last["flag"])
+            printed = flagged or _outside(last)
+            if _set_listed(printed, last["set_status"]) if set_view else printed:
+                prior = [" ".join(x for x in (_value(p), p["unit_raw"], f"({p['day']})" if p["day"] else "") if x) for p in trusted_rs[-1 - PRIOR_SHOWN:-1]]
+                differs = len(specimens[analyte_key(last["analyte_raw"])]) > 1 and specimen_key(last["specimen"])
+                row = {
+                    "specimen": " ".join(last["specimen"].split()) if differs else None,
+                    "name": last["analyte_raw"], "day": last["day"], "value": _value(last), "unit": last["unit_raw"] or "",
+                    "range": _range(last), "flag": (last["flag"] or "").strip() if flagged else COMPUTED_FLAG,
+                    "prior": prior, "doc_id": last["doc_id"], "page": last["page"], "line": last["line"], "line_end": last["line_end"],
+                    "authored_by": last["authored_by"], "range_kind": "printed", "verdict": None, "missing": [], "range_source": None,
+                }
+                listed.append((row | _set_cells(last, row)) if set_view else row)
+        if rs[-1].get("trust") == "auto_read":
+            last_auto = rs[-1]
+            a_flagged = _flagged(last_auto["flag"])
+            a_printed = a_flagged or _outside(last_auto)
+            if _set_listed(a_printed, last_auto["set_status"]) if set_view else a_printed:
+                needs_confirmation.append({
+                    "doc_id": last_auto["doc_id"],
+                    "table": "lab_results",
+                    "row_id": last_auto["id"],
+                    "name": last_auto["analyte_raw"],
+                    "day": last_auto["day"],
+                    "value": _value(last_auto),
+                    "unit": last_auto["unit_raw"] or "",
+                    "range": _range(last_auto),
+                    "flag": (last_auto["flag"] or "").strip() if a_flagged else COMPUTED_FLAG,
+                    "page": last_auto["page"],
+                })
     listed.sort(key=lambda x: (x["name"] or "").casefold())
+    needs_confirmation.sort(key=lambda x: (x["name"] or "").casefold())
     out = _section(listed, limits["labs"])
     sources: list[tuple] = []
     for row in out["rows"]:  # the rows left out are dropped whole, `_source` with them
@@ -453,6 +473,7 @@ def _labs(conn: sqlite3.Connection, profile: str, cites: _Cites, limits: dict[st
             row["range_source"] = f"S{sources.index(source) + 1}"
             row["range"] = " ".join(x for x in (row["range"], row["range_source"]) if x)
     out["baseline_band"] = BASELINE_BAND
+    out["needs_confirmation"] = needs_confirmation
     out["range_sources"] = [{"key": f"S{i}", "body": b, "document": d, "year": y, "changed": c}
                             for i, (b, d, y, c) in enumerate(sources, 1)]
     return out
@@ -734,6 +755,14 @@ def assemble(conn: sqlite3.Connection, profile: str, today: str | None = None, o
         "open_loops": _open_loops(conn, profile, today, closed, c("open_loops"), open_loops, limits),
     }
     sources = sections["labs"].pop("range_sources")
+    try:
+        held_row = conn.execute(
+            "SELECT COALESCE(SUM(d.held_rows), 0) FROM documents d JOIN profiles p USING (profile_id) WHERE p.token = ?",
+            (profile,),
+        ).fetchone()
+        held_rows = int(held_row[0] or 0) if held_row else 0
+    except sqlite3.OperationalError:
+        held_rows = 0
     for name in hidden:  # left out: no rows, so `brief.json` holds no labels pointing at pages that weren't appended
         sections[name] = _emptied(sections[name]) | {"hidden": True}
     return {
@@ -747,6 +776,7 @@ def assemble(conn: sqlite3.Connection, profile: str, today: str | None = None, o
         "cited": cites.cited(),
         "range_view": view,
         "range_sources": [] if "labs" in hidden else sources,
+        "held_rows": held_rows,
     }
 
 
@@ -757,6 +787,8 @@ def _emptied(section: dict) -> dict:
         out["rows"] = []
     if "more" in out:
         out["more"] = 0
+    if "needs_confirmation" in out:
+        out["needs_confirmation"] = []
     return out
 
 

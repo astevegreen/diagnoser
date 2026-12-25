@@ -217,10 +217,11 @@ def _results(conn, profile: str, find: _Finder) -> None:
         at = _at(profile, "lab_results", r)
         at["date"] = local_day(r["collected_at"]) or at["date"]
         said = r["value_text"] if r["value_raw"] and r["value_text"] != r["value_raw"] else None
+        detail = f"{shown} · Auto-read" if shown and r.get("trust") == "auto_read" else ("Auto-read" if r.get("trust") == "auto_read" else shown)
         if find.add("results", r["analyte_raw"], [
             ("Result", shown), ("Result text", said), ("Printed range", r["ref_text"]), ("Flag", r["flag"]), ("Specimen", r["specimen"]),
             ("Lab", r["vendor"]), ("LOINC", r["loinc"]),
-        ], detail=shown, **at):
+        ], detail=detail, **at):
             kept.add(first)
 
 
@@ -285,11 +286,14 @@ def _measurements(conn, profile: str, find: _Finder) -> None:
         at = _at(profile, "measurements", r)
         # An undated home reading isn't of the visit's day. `get`: a cache from before the two columns has neither.
         at["date"] = local_day(r["measured_at"]) or ("" if r.get("setting") == "home" else at["date"])
+        detail_parts = [x for x in (shown, under) if x]
+        if r.get("trust") == "auto_read":
+            detail_parts.append("Auto-read")
         find.add("measurements", _join(r["name"], f"({r['site']})" if r["site"] else ""), [
             ("Value", shown), ("Method", r["method"]), ("Section", r["section"]), ("Control", "skin test control" if control else ""),
             ("Taken at", dict(review.SETTING_LABELS).get(r.get("setting"))), ("Position", r.get("position")), ("Printed range", r["ref_text"]), ("Flag", r["flag"]),
             ("Kind", measurements.KIND_LABELS.get(r["kind"], r["kind"])),
-        ], detail=", ".join(x for x in (shown, under) if x), **at)
+        ], detail=", ".join(detail_parts), **at)
 
 
 def _typed_readings(log: home_readings.Log, profile: str, find: _Finder) -> None:

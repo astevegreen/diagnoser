@@ -837,6 +837,25 @@ def save_excludes(ctx: Context, cfg: MachineConfig, folder_values: list[str], cu
     return cfg
 
 
+def silent_error_summary(root: Path) -> dict[str, int]:
+    """Sum forward-only silent-error counters across all profiles (counts only, never values)."""
+    from diagnoser import events
+
+    totals = {"unchecked_rows": 0, "unchecked_edits": 0, "rows_added": 0}
+    eroot = root / "events"
+    if not eroot.is_dir():
+        return totals
+    for prof_dir in sorted(eroot.iterdir()):
+        if not prof_dir.is_dir() or not _PROFILE_RE.fullmatch(prof_dir.name):
+            continue
+        for _who, ev in events.read(root, ("document_verified", "document_revised"), prof_dir.name):
+            for k in totals:
+                v = ev.get(k)
+                if isinstance(v, int) and not isinstance(v, bool) and v >= 0:
+                    totals[k] += v
+    return totals
+
+
 def page_model(state: Any, *, active_section: str | None = None) -> dict[str, Any]:
     """Full view model for GET /setup."""
     try:
@@ -866,6 +885,9 @@ def page_model(state: Any, *, active_section: str | None = None) -> dict[str, An
             "backup_folder_warnings": [],
             "disclosure_open": {},
             "section_badges": {},
+            "auto_read_digital_labs": False,
+            "silent_errors": {"unchecked_rows": 0, "unchecked_edits": 0, "rows_added": 0},
+            "qualified_models": [],
             "active_section": active_section,
         }
 
@@ -989,8 +1011,17 @@ def page_model(state: Any, *, active_section: str | None = None) -> dict[str, An
         "backup_folder_warnings": backup.dest_warnings(cfg, cfg.backup_destination) if cfg.backup_destination else [],
         "disclosure_open": disclosure_open,
         "section_badges": section_badges,
+        "auto_read_digital_labs": bool(cfg.auto_read_digital_labs),
+        "silent_errors": silent_error_summary(root),
+        "qualified_models": _load_qualified_models(root),
         "active_section": active_section,
     }
+
+
+def _load_qualified_models(root: Path) -> list[dict]:
+    from diagnoser import trust
+
+    return trust.load_qualifications(root)
 
 
 def _clean_lines(raw: str) -> list[str]:

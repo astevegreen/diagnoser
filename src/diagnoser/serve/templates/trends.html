@@ -35,6 +35,9 @@
 
 <section id="tests" {{ tour("trend-tests") }}>
   <h2>Tests</h2>
+  {% if held_rows %}
+  <p class="banner info" id="trends-held-rows">{{ held_rows }} extracted result(s) are held for your review before showing here. <a href="/review">Open Review</a>.</p>
+  {% endif %}
   {% if tests %}
   <div class="toolbar">
     <span class="muted" id="range-view-label">Range on the charts</span>
@@ -59,7 +62,7 @@
     {% for t in tests %}
     <tr>
       <td><a href="/trends/{{ profile }}/{{ t.loinc }}.html?view={{ view }}" target="_blank" rel="noopener">{{ t.name }}</a> <span class="muted">{{ t.loinc }}</span></td>
-      <td>{{ t.unit }}</td><td>{{ t.points }}</td><td>{{ t.first }}</td><td>{{ t.last }}</td><td>{{ t.latest }}</td>
+      <td>{{ t.unit }}</td><td>{{ t.points }}</td><td>{{ t.first }}</td><td>{{ t.last }}</td><td>{{ t.latest }}{% if t.latest_auto_read %} <span class="badge info">Auto-read</span>{% endif %}</td>
     </tr>
     {% endfor %}
   </table>

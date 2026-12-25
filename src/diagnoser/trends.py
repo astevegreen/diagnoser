@@ -100,7 +100,7 @@ SET_SUFFIX = " · My set range"  # the set view's chart title and tab title end 
 
 _SERIES_SQL = """
 SELECT substr(r.collected_at, 1, 10) AS day, r.value_std, r.comparator, r.ref_low_std, r.ref_high_std,
-       r.analyte_raw, r.unit_std, r.doc_id, d.source_kind, d.doc_type, d.authored_by{columns}
+       r.analyte_raw, r.unit_std, r.doc_id, r.trust, d.source_kind, d.doc_type, d.authored_by{columns}
 FROM lab_results r JOIN documents d USING (doc_id) JOIN profiles p USING (profile_id){joins}
 WHERE p.token = ? AND r.loinc = ? AND r.duplicate_of IS NULL AND r.value_std IS NOT NULL
   AND r.collected_at IS NOT NULL AND r.collected_at != ''
@@ -148,11 +148,23 @@ def profiles(conn: sqlite3.Connection) -> list[str]:
     return [r[0] for r in conn.execute("SELECT token FROM profiles ORDER BY token")]
 
 
+def held_rows(conn: sqlite3.Connection, profile: str) -> int:
+    """Count of extracted rows held for owner review on this profile."""
+    try:
+        row = conn.execute(
+            "SELECT COALESCE(SUM(d.held_rows), 0) FROM documents d JOIN profiles p USING (profile_id) WHERE p.token = ?",
+            (profile,),
+        ).fetchone()
+        return int(row[0] or 0) if row else 0
+    except sqlite3.OperationalError:
+        return 0
+
+
 def tests(conn: sqlite3.Connection, profile: str) -> list[dict]:
     """One entry per LOINC code with a series: its most common printed name, standard unit, count and latest point."""
     rows = conn.execute(
         """
-        SELECT r.loinc, r.analyte_raw, r.unit_std, substr(r.collected_at, 1, 10) AS day, r.value_std, r.comparator
+        SELECT r.loinc, r.analyte_raw, r.unit_std, substr(r.collected_at, 1, 10) AS day, r.value_std, r.comparator, r.trust
         FROM lab_results r JOIN documents d USING (doc_id) JOIN profiles p USING (profile_id)
         WHERE p.token = ? AND r.loinc IS NOT NULL AND r.duplicate_of IS NULL AND r.value_std IS NOT NULL
           AND r.collected_at IS NOT NULL AND r.collected_at != ''
@@ -169,6 +181,8 @@ def tests(conn: sqlite3.Connection, profile: str) -> list[dict]:
         out.append({
             "loinc": code, "name": _name(rs), "unit": last["unit_std"], "points": len(rs),
             "first": rs[0]["day"], "last": last["day"], "latest": _shown(last["comparator"], last["value_std"]),
+            "has_auto_read": any(r["trust"] == "auto_read" for r in rs),
+            "latest_auto_read": last["trust"] == "auto_read",
         })
     return sorted(out, key=lambda t: t["name"].casefold())
 
@@ -337,6 +351,11 @@ def figure(loinc: str, rows: list, periods: list[dict] = (), view: str = "printe
 
     def _point_text(r) -> str:
         tail = " · your note" if _is_self(r) else ""
+        try:
+            if r["trust"] == "auto_read":
+                tail += " · Auto-read"
+        except (KeyError, IndexError):
+            pass
         return f"{_shown(r['comparator'], r['value_std'])} {shown_unit} · {r['source_kind']} · {r['doc_id']}{tail}"
 
     marker = {"size": 9, "symbol": [_marker_symbol(r) for r in rows]}

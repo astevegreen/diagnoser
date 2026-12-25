@@ -104,6 +104,14 @@ def act(root: Path, profile: str, form: dict, machine: str) -> str:
         raise UserError("give a page or lines, not both")
     if doc_id is not None:
         _check_place(root, profile, doc_id, page, line, line_end)
+        try:
+            from diagnoser import trust
+
+            _rec = json.loads((root / "verified" / profile / f"{doc_id}.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            _rec = None
+        if isinstance(_rec, dict) and trust.is_auto_read_doc(_rec):
+            raise UserError("an auto-read document can't rule out a possibility until you review and confirm it")
     at = {"page": page} if line is None else {"line": line} | ({"line_end": line_end} if line_end else {})
     ev = events.new(dx.EXCLUDED, excl_id=f"ex-{secrets.token_hex(8)}", scope=scope, basis=form.get("basis"), issue_id=issue_id, hyp_id=hid,
                     doc_id=doc_id, **at, **fields)

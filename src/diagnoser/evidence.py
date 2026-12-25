@@ -125,7 +125,7 @@ from diagnoser.errors import GateRefused, UserError
 from diagnoser.measurements import VITAL
 from diagnoser.scrub import MASK, Scrubber
 
-VERSION = 15  # 2: the issue's body system, `history`, `checkins_note`; 3: a weekly metric's `differs`; 4: `labs_choice`; 5: a period's `planned_ranges`; 6: a lab result's `set_range` and `set_range_note`; 7: `set_range` is the owner's own verdict (both 10 Dec 2026); 8: `measurements`; 9: vital signs in it, `immunizations`, `procedures`; 10: `home_readings`; 11: `family_history`, and the numbers of heart, lung, sleep, nerve, hearing and eye tests in `measurements`; 12: `questionnaires`, `cultures`, `susceptibilities`; 13: EEG, allergy skin, bladder, gut and balance tests in `measurements`; 14: `symptoms`, and an allergy's `certainty`; 15: `other_issues`, `other_symptoms`, an issue's `ended`, and in `symptoms` only this issue's
+VERSION = 16  # 2: the issue's body system, `history`, `checkins_note`; 3: a weekly metric's `differs`; 4: `labs_choice`; 5: a period's `planned_ranges`; 6: a lab result's `set_range` and `set_range_note`; 7: `set_range` is the owner's own verdict (both 10 Dec 2026); 8: `measurements`; 9: vital signs in it, `immunizations`, `procedures`; 10: `home_readings`; 11: `family_history`, and the numbers of heart, lung, sleep, nerve, hearing and eye tests in `measurements`; 12: `questionnaires`, `cultures`, `susceptibilities`; 13: EEG, allergy skin, bladder, gut and balance tests in `measurements`; 14: `symptoms`, and an allergy's `certainty`; 15: `other_issues`, `other_symptoms`, an issue's `ended`, and in `symptoms` only this issue's; 16: `reading_trust` and row-level `trust`
 SCHEMA_VERSION = "m1.14-tiered-trust"  # the cache layout this bundle reads; `rebuild.SCHEMA_VERSION` must equal it
 MEASURED_PER_SERIES = 5  # the newest readings of one measure at one site by one method
 MEASURED_PER_DOC = 60  # of one kind from one document: a microbiome report can print hundreds of rows
@@ -384,7 +384,7 @@ def _lab_groups(conn: sqlite3.Connection, profile_id: int) -> dict[tuple[str, st
     rows = _rows(
         conn,
         """SELECT l.id, l.doc_id, l.page, l.line, l.line_end, d.authored_by, l.collected_at, l.specimen, l.fasting, l.analyte_raw, l.loinc, l.comparator, l.value_raw,
-                  l.unit_raw, l.value_std, l.unit_std, l.ref_low, l.ref_high, l.ref_text, l.flag
+                  l.unit_raw, l.value_std, l.unit_std, l.ref_low, l.ref_high, l.ref_text, l.flag, l.trust
            FROM lab_results l JOIN documents d USING (doc_id) WHERE d.profile_id = ? AND l.duplicate_of IS NULL
            ORDER BY l.collected_at DESC, l.id""", (profile_id,), "lab_results")
     tests: dict[tuple[str, str], list[dict]] = {}
@@ -426,7 +426,7 @@ def _measurements(conn: sqlite3.Connection, profile_id: int) -> dict:
     method, setting and position, a reading repeated in a later report once (a vital sign only when another document gives it the same time), at most `MEASURED_PER_DOC` of a kind from one document."""
     rows = _rows(conn, "SELECT m.id, m.doc_id, m.page, m.line, m.line_end, d.authored_by, d.doc_date, m.kind, m.name, m.section, m.site, "
                        "m.method, m.measured_at, m.comparator, m.value_raw, m.value_num, m.value_text, m.unit_raw, m.ref_low, m.ref_high, "
-                       "m.ref_text, m.flag, m.setting, m.position FROM measurements m JOIN documents d USING (doc_id) WHERE d.profile_id = ? AND m.withheld = 0 "
+                       "m.ref_text, m.flag, m.trust, m.setting, m.position FROM measurements m JOIN documents d USING (doc_id) WHERE d.profile_id = ? AND m.withheld = 0 "
                        "ORDER BY substr(COALESCE(m.measured_at, d.doc_date, ''), 1, 10) DESC, m.id", (profile_id,), "measurements")
     listed, seen, per_series, per_doc = [], set(), Counter(), Counter()
     beyond: Counter = Counter()
@@ -639,6 +639,19 @@ def build(conn: sqlite3.Connection, root: Path, profile_id: int, profile: str, i
                                  "WHERE e.profile_id = ? AND e.active = 1 AND (e.issue_id IS NULL OR e.issue_id = ?) ORDER BY e.stated_at, e.excl_id",
                            both, "exclusions", "excl_id")
         ],
+    }
+    held_row = conn.execute(
+        "SELECT COALESCE(SUM(held_rows), 0), COALESCE(SUM(auto_read_rows), 0) FROM documents WHERE profile_id = ?",
+        pid,
+    ).fetchone()
+    bundle["reading_trust"] = {
+        "held_rows": int(held_row[0] or 0) if held_row else 0,
+        "auto_read_rows": int(held_row[1] or 0) if held_row else 0,
+        "note": (
+            "Each lab and measurement row carries `trust` ('confirmed', 'imported', or 'auto_read'). "
+            "Held rows are waiting for owner review and are omitted from this bundle. "
+            "Auto-read rows may raise safety signals but never provide an all-clear, close a follow-up, or rule out a possibility."
+        ),
     }
     bundle = _scrubbed(bundle, scrub)
     return bundle | {"context_hash": context_hash(bundle)}

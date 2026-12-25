@@ -268,6 +268,42 @@ def setup_router(state, render, load, messages: dict[str, tuple[str, str]]) -> A
             return _page(request, 422, error=reason, error_fixes=fixes, active_section="excludes")
         return RedirectResponse("/setup?msg=excludes_saved#excludes", status_code=303)
 
+    @router.post("/setup/auto-read")
+    async def setup_auto_read(request: Request):
+        import sqlite3
+        from starlette.concurrency import run_in_threadpool
+        from diagnoser import gates, rebuild
+        from diagnoser.errors import GateRefused
+
+        cfg = load(state)
+        if cfg is None:
+            return RedirectResponse("/setup?msg=noconfig", status_code=303)
+        raw = await request.form()
+        enabled = raw.get("auto_read_digital_labs") == "on"
+        cfg.auto_read_digital_labs = enabled
+        state.ctx.save(cfg)
+        if cfg.data_root is not None:
+            if not state.run_lock.acquire(blocking=False):
+                state.set_setup_notice(
+                    "warn",
+                    "Setting saved, but another task is running. Press Update database on Setup when it finishes.",
+                )
+            else:
+                try:
+                    gates.check_encryption(state.ctx, cfg, what="Update database")
+                    await run_in_threadpool(rebuild.run_rebuild, state.ctx, cfg)
+                except (UserError, GateRefused, OSError, sqlite3.DatabaseError) as exc:
+                    if isinstance(exc, (OSError, sqlite3.DatabaseError)):
+                        state.log(exc)
+                    state.set_setup_notice(
+                        "warn",
+                        f"Setting saved, but the database couldn't be updated yet: {setup_page.redact_message(state.ctx, cfg, str(exc))}",
+                    )
+                finally:
+                    state.run_lock.release()
+        msg_code = "auto_read_on" if enabled else "auto_read_off"
+        return RedirectResponse(f"/setup?msg={msg_code}#auto-read", status_code=303)
+
     @router.post("/setup/run/inventory")
     def setup_run_inventory(request: Request):
         return _run_action(request, setup_page.run_inventory_action, action="inventory")
