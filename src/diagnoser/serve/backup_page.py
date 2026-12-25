@@ -29,6 +29,8 @@ from diagnoser.serve import tasks, upkeep
 HOLD_SECONDS = 30 * 60
 DEMO = "Demo mode has no backups of its own. Start Diagnoser normally to do this for your own records."
 
+UNREADABLE = "What is on this computer couldn't be read just now, so nothing was changed. Check that its disk or Google Drive is ready, then try again."
+
 
 @dataclass
 class _Held:
@@ -241,8 +243,12 @@ def backup_router(state, render, load) -> APIRouter:
         return _start(request, cfg, "Looking inside the backup", ("/setup/restore/review", "See what would come in"), work, again)
 
     def _review_page(request: Request, cfg, opened: _Held, status: int = 200, **model):
-        now, coming = page_restore.here(cfg.data_root), page_restore.in_backup(opened.counts)
-        reads = any(page_restore.holds_papers(p) for p in cfg.raw_roots.values())
+        coming = page_restore.in_backup(opened.counts)
+        try:
+            now = page_restore.here(cfg.data_root)
+            reads = any(page_restore.holds_papers(p) for p in cfg.raw_roots.values())
+        except (UserError, OSError):
+            return _restore_page(request, cfg, 422, error=UNREADABLE)
         return _page(request, "restore_review.html", status, cfg=cfg, **{
             "ticket": opened.ticket, "now": now, "coming": coming, "papers": opened.counts["raw"],
             "made_on": opened.counts["machine"], "in_drive": drive_mode(cfg.data_root) != "local",
@@ -270,7 +276,11 @@ def backup_router(state, render, load) -> APIRouter:
         again = lambda status, error: _review_page(
             request, cfg, opened, status, error=error, set_aside=set_aside, take_papers=papers == "bring", papers_folder=typed)
         raw_to = page_restore.typed_path(typed) if papers == "bring" else None
-        if page_restore.records_in(cfg.data_root) and not set_aside:
+        try:
+            has_records = bool(page_restore.records_in(cfg.data_root))
+        except (UserError, OSError):
+            return _restore_page(request, cfg, 422, error=UNREADABLE)
+        if has_records and not set_aside:
             return again(422, "Nothing was changed. To restore, tick the box that sets aside the records already here.")
         if opened.counts["raw"] and papers not in ("bring", "leave"):
             return again(422, "Nothing was changed. Say whether to bring the papers back too.")
@@ -307,6 +317,10 @@ def backup_router(state, render, load) -> APIRouter:
 
     @router.post("/setup/restore/forget")
     def restore_forget():
+        if not state.run_lock.acquire(blocking=False):  # the restore may be the task that runs
+            state.set_setup_notice("warn", "Another setup task is still running. If it is the restore, press Cancel on its page to stop it.")
+            return RedirectResponse("/setup", status_code=303)
+        state.run_lock.release()
         held.pop("backup", None)
         state.set_setup_notice("ok", "Nothing was restored, and your records are as they were. The backup key you pasted is forgotten.")
         return RedirectResponse("/setup", status_code=303)

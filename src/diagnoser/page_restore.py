@@ -30,7 +30,7 @@ from pathlib import Path
 from diagnoser import backup
 from diagnoser.config import ConfigError, Context, MachineConfig
 from diagnoser.errors import UserError
-from diagnoser.layout import BAD, OUR_TMP, RULES, is_junk
+from diagnoser.layout import BAD, RULES, is_junk
 from diagnoser.paths import atomic_write_text, is_within
 from diagnoser.serve.tasks import TaskCancelled
 
@@ -116,7 +116,8 @@ def look(archive: Path, identity, tick=None) -> dict:
     for name in counts["names"]:
         if name.startswith("data/"):
             top, *rest = name.removeprefix("data/").split("/")
-            if not is_junk(rest[-1]) and not OUR_TMP.fullmatch(rest[-1]) and RULES[top](tuple(rest), False) == BAD:
+            stray = is_junk(rest[-1]) or rest[-1].lower().endswith(".tmp")  # what `check_layout` only warns about, a backup may hold
+            if not stray and RULES[top](tuple(rest), False) == BAD:
                 unknown += 1
     if unknown:
         raise backup.ArchiveRefused(f"the archive holds {unknown} file(s) this version of Diagnoser doesn't know", "newer")
@@ -211,22 +212,42 @@ def _clean(ctx: Context, plan: dict) -> bool:
     if any(folder.exists() for folder in copies):
         return False
     try:
-        _deny(ctx, [], drop=[*copies, *_paths(plan, "aside")])
+        _deny(ctx, [], drop=[*copies, *_paths(plan, "aside", "extra")])
     except (OSError, ValueError, ConfigError):
         pass  # a rule too many keeps agents out of more, never less
     (ctx.local / JOURNAL).unlink(missing_ok=True)
     return True
 
 
-def _put_back(plan: dict) -> None:
+def _put_back(ctx: Context, plan: dict) -> None:
     """Undo the first rename. A save made in between starts a new folder there; it is moved out of the way, not deleted."""
-    root, aside = Path(plan["root"]), Path(plan["aside"])
+    root, aside, extra = Path(plan["root"]), Path(plan["aside"]), Path(plan["extra"])
     if root.exists():
-        _move(root, aside.with_name(f"{aside.name} extra"))
+        n = 1
+        while extra.exists():  # from an earlier try
+            n += 1
+            extra = extra.with_name(f"{Path(plan['extra']).name} {n}")
+        if n > 1:
+            _deny(ctx, [extra])  # the first name is denied since before the restore began
+        _move(root, extra)
     _move(aside, root)
 
 
-def _swap(plan: dict) -> None:
+def _extras(plan: dict) -> str:
+    """Names the folders `_put_back` made, for the owner."""
+    if not plan["extra"]:
+        return ""
+    first = Path(plan["extra"])
+    try:
+        names = sorted(p.name for p in first.parent.iterdir() if p.name.startswith(first.name))
+    except OSError:
+        return ""
+    if not names:
+        return ""
+    return " What was saved while it ran is not in your records: it is in " + " and ".join(f'"{n}"' for n in names) + ", next to the data folder."
+
+
+def _swap(ctx: Context, plan: dict) -> None:
     root, staging = Path(plan["root"]), Path(plan["staging"])
     if plan["aside"]:
         _move(root, Path(plan["aside"]))
@@ -240,12 +261,20 @@ def _swap(plan: dict) -> None:
                 raise
     except OSError:
         if plan["aside"]:
-            _put_back(plan)
+            _put_back(ctx, plan)
         raise
 
 
 def _write_journal(ctx: Context, plan: dict) -> None:
     atomic_write_text(ctx.local / JOURNAL, json.dumps(plan, indent=2) + "\n")
+
+
+def _is_empty(root: Path) -> bool:
+    """No records in this data root, for certain: any doubt keeps the folder."""
+    try:
+        return not records_in(root)
+    except (OSError, ValueError, UserError):
+        return False
 
 
 def _settle(ctx: Context, plan: dict) -> Outcome:
@@ -264,11 +293,11 @@ def _settle(ctx: Context, plan: dict) -> Outcome:
     out.key_unused = plan["public"] not in cfg.backup_recipients
     ctx.save(cfg)
     for aside in _paths(plan, "aside"):
-        if records_in(aside):
+        if aside.exists() and not (plan["starter_only"] and _is_empty(aside)):
             out.kept = aside.name
-        elif aside.exists():
+        else:
             shutil.rmtree(aside, ignore_errors=True)
-    mine = [*_paths(plan, "aside", "raw_to"), *(Path(p) for p in plan["old_roots"])]
+    mine = [*_paths(plan, "aside", "extra", "raw_to"), *(Path(p) for p in plan["old_roots"])]
     _deny(ctx, [p for p in mine if p.exists()], drop=[*mine, *_paths(plan, "staging", "raw_staging")])
     shutil.rmtree(ctx.local / SCRATCH, ignore_errors=True)
     (ctx.local / JOURNAL).unlink(missing_ok=True)
@@ -313,12 +342,15 @@ def restore(ctx: Context, archive: Path, identity, counts: dict, *, raw_to: Path
         raise UserError("The backup file changed since you looked inside it. Start again. Nothing was changed.")
     if not counts["raw"]:
         raw_to = None
+    if raw_to is not None and any(is_within(raw_to, p) or is_within(p, raw_to) for p in (root, ctx.repo, ctx.app_data)):
+        raise UserError("The folder for the papers can't be inside Diagnoser's own folders, or around them. Choose another. Nothing was changed.")
     backup.restore_targets(ctx, root, raw_to)
     if root.parent == root or root.is_symlink() or root.is_junction() or not root.parent.is_dir():
         raise UserError(
             "Diagnoser's data folder is a whole disk, a link, or on a disk that isn't there, so this page can't restore into it. Nothing was changed."
         )
-    if records_in(root) and not set_aside:
+    starter_only = not records_in(root)
+    if not starter_only and not set_aside:
         raise UserError("This computer already holds records. Choose to set them aside, or leave everything as it is. Nothing was changed.")
     pointed = _papers_folder(cfg, raw_to, counts["raw_tokens"]) if raw_to is not None else {}
     data, papers = counts["bytes"] - counts["raw_bytes"], counts["raw_bytes"] if raw_to is not None else 0
@@ -332,13 +364,13 @@ def restore(ctx: Context, archive: Path, identity, counts: dict, *, raw_to: Path
     staging = root.with_name(f"restoring-{tag}")  # short, so a deep file stays inside Windows' path limit
     raw_staging = raw_to.with_name(f"restoring-{tag}-papers") if raw_to is not None else None
     plan = {
-        "root": str(root), "aside": str(aside or ""), "staging": str(staging),
+        "root": str(root), "aside": str(aside or ""), "extra": f"{aside} extra" if aside else "", "staging": str(staging),
         "raw_to": str(raw_to or ""), "raw_staging": str(raw_staging or ""),
         "raw_roots": pointed, "old_roots": [str(cfg.raw_roots[t]) for t in pointed if t in cfg.raw_roots],
         "public": str(identity.to_public()), "papers": counts["raw"] if raw_to is not None else 0,
         "papers_left": [t for t in counts["raw_tokens"] if raw_to is not None and t not in pointed],
         "papers_missing": [] if raw_to is not None else [t for t in counts["raw_tokens"] if t not in cfg.raw_roots],
-        "swapped": False,
+        "starter_only": starter_only and not set_aside, "swapped": False,
     }
     ctx.local.mkdir(parents=True, exist_ok=True)
     try:
@@ -364,7 +396,7 @@ def _unpack_and_swap(ctx: Context, plan: dict, archive: Path, identity, tick) ->
     try:
         _write_journal(ctx, plan)
         try:
-            _deny(ctx, _paths(plan, "staging", "raw_staging", "aside"))
+            _deny(ctx, _paths(plan, "staging", "raw_staging", "aside", "extra"))
         except (OSError, ValueError, ConfigError):
             raise UserError("The list of folders AI tools may not read couldn't be updated, so nothing was restored.") from None
         shutil.rmtree(ctx.local / SCRATCH, ignore_errors=True)
@@ -380,14 +412,14 @@ def _unpack_and_swap(ctx: Context, plan: dict, archive: Path, identity, tick) ->
         if raw_to is not None and raw_to.exists():
             raw_to.rmdir()  # it was empty; this refuses if a file arrived since
         swapping = True
-        _swap(plan)
+        _swap(ctx, plan)
     except BaseException as exc:
         if plan["aside"] and Path(plan["aside"]).exists():  # the undo failed too: the journal stays, for the next start
             raise UserError(
                 "The restore stopped halfway, and your records couldn't be moved back to their place yet. They are safe, in the folder "
                 f"called \"{Path(plan['aside']).name}\". Press Stop Diagnoser, then open it again: it sorts this out."
             ) from None
-        left = "" if _clean(ctx, plan) else " Part of the unfinished copy couldn't be deleted yet; Diagnoser tries again when it next starts."
+        left = _extras(plan) + ("" if _clean(ctx, plan) else " Part of the unfinished copy couldn't be deleted yet; Diagnoser tries again when it next starts.")
         if isinstance(exc, TaskCancelled):
             raise TaskCancelled(f"Restore cancelled. Your records are as they were.{left}") from None
         if isinstance(exc, OSError):
@@ -414,7 +446,7 @@ def recover(ctx: Context) -> tuple[str, str] | None:
             _settle(ctx, plan)
             return "ok", "The restore was cut short just before its last step, and is finished now. Press Update database on Setup."
         if aside is not None and aside.exists():
-            _put_back(plan)
+            _put_back(ctx, plan)
         cleaned = _clean(ctx, plan)
     except (OSError, ValueError, KeyError, TypeError, UserError, ConfigError):
         return "warn", (
@@ -423,5 +455,5 @@ def recover(ctx: Context) -> tuple[str, str] | None:
         )
     return "warn", (
         "The last restore was cut short, so nothing was restored and your records are as they were. Start it again when you are ready."
-        + ("" if cleaned else " Part of the unfinished copy couldn't be deleted yet; Diagnoser tries again when it next starts.")
+        + _extras(plan) + ("" if cleaned else " Part of the unfinished copy couldn't be deleted yet; Diagnoser tries again when it next starts.")
     )

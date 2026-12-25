@@ -858,14 +858,18 @@ def check_archive(archive: Path, identity) -> str:
 
 
 def _files_in(folder: Path, data_root: bool) -> list[str]:
-    """Files already in `folder` that a restore must not land on: junk and init's untouched skeletons don't count."""
+    """Files already in `folder` that a restore must not land on: junk and init's untouched skeletons don't count.
+    A folder that can't be read is refused: taking it for an empty one could cost the owner what is in it."""
     from diagnoser.datainit import is_untouched_skeleton
     from diagnoser.layout import is_junk
+
+    def unreadable(exc: OSError) -> None:
+        raise UserError(f"a folder there couldn't be read just now ({type(exc).__name__}), so nothing was changed. Try again.") from None
 
     found: list[str] = []
     if not folder.is_dir():
         return found
-    for dirpath, _dirs, files in os.walk(folder):
+    for dirpath, _dirs, files in os.walk(folder, onerror=unreadable):
         for f in files:
             rel = (Path(dirpath) / f).relative_to(folder).as_posix()
             if is_junk(f) or (data_root and is_untouched_skeleton(folder, rel)):

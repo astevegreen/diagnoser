@@ -442,6 +442,98 @@ def test_the_bitlocker_rule_holds_here_too(made, bitlocker):
     assert r.status_code == 403 and "BitLocker" in r.text
 
 
+def test_a_set_aside_folder_that_cannot_be_read_is_never_deleted(made, monkeypatch):
+    m = made
+    before = m.used()
+    page = m.review()
+    real, failed = os.scandir, []
+
+    def scandir(path="."):
+        if "set aside" in str(path) and Path(path).name == "events":
+            failed.append(path)
+            raise PermissionError(13, "not ready")
+        return real(path)
+
+    with monkeypatch.context() as mp:
+        mp.setattr(os, "scandir", scandir)
+        task = _wait(m.state, m.run(page, papers="leave", existing="aside"))
+    (kept,) = [p for p in m.home.iterdir() if "set aside" in p.name]
+    assert _tree(kept) == before and kept.name in (task.summary or task.error)
+
+
+def test_records_that_cannot_be_read_are_not_taken_for_none(made, monkeypatch):
+    m = made
+    before = m.used()
+    page = m.review()
+    real = os.scandir
+
+    def scandir(path="."):
+        if Path(path) == m.root / "events":
+            raise PermissionError(13, "not ready")
+        return real(path)
+
+    with monkeypatch.context() as mp:
+        mp.setattr(os, "scandir", scandir)
+        r = m.run(page, papers="leave")
+        assert r.status_code == 422 and "couldn't be read just now" in _text(r)
+        assert "couldn't be read just now" in _text(m.client.get("/setup/restore/review"))
+    assert _tree(m.root) == before
+
+
+@pytest.mark.parametrize("undone", ["at once", "at the next start"])
+def test_a_save_made_during_the_swap_is_kept_denied_and_named(made, monkeypatch, undone):
+    m = made
+    before = m.used()
+    page = m.review()
+    real, calls = os.rename, []
+    fail = {2, 3} if undone == "at once" else {2, 3, 5, 6}  # the new folder; then putting the old one back
+
+    def rename(src, dest):
+        calls.append(src)
+        if len(calls) == 2:
+            late = m.root / "events" / "pa" / "late.jsonl"
+            late.parent.mkdir(parents=True)
+            late.write_text("{}", encoding="utf-8")
+        if len(calls) in fail:
+            raise PermissionError(13, "in use")
+        return real(src, dest)
+
+    with monkeypatch.context() as mp:
+        mp.setattr(page_restore.os, "rename", rename)
+        task = _wait(m.state, m.run(page, papers="leave", existing="aside"))
+    said = task.error
+    if undone != "at once":
+        assert "They are safe" in said
+        said = _text(_client(m.ctx)[1].get("/"))
+    (extra,) = [p for p in m.home.iterdir() if p.name.endswith(" extra")]
+    assert extra.name in said and list(_tree(extra)) == ["events/pa/late.jsonl"]
+    assert extra in m.ctx.load().extra_denied and _tree(m.root) == before
+
+
+def test_a_backup_holding_a_stray_tmp_file_restores(made):
+    m = made
+    (m.fx.data_root / "private" / "~wrl0001.tmp").write_bytes(b"x")
+    m.archive.unlink()
+    backup.run_backup(m.fx.ctx, m.fx.ctx.load(), m.usb)
+    (m.archive,) = m.usb.glob("*.tar.age")
+    task = _wait(m.state, m.run(m.review(), papers="leave"))
+    assert task.status == "completed", task.error
+    assert (m.root / "private" / "~wrl0001.tmp").read_bytes() == b"x"
+
+
+def test_leaving_everything_is_not_promised_while_a_task_runs(made):
+    made.review()
+    with made.state.run_lock:
+        made.client.post("/setup/restore/forget", headers=POST)
+    page = _text(made.client.get("/setup"))
+    assert "still running" in page and "Nothing was restored" not in page
+
+
+def test_papers_inside_the_data_folder_are_refused_in_plain_words(made):
+    task = _wait(made.state, made.run(made.review(), papers="bring", papers_folder=str(made.root / "papers")))
+    assert "can't be inside Diagnoser's own folders" in task.error and "originals-to" not in task.error
+
+
 class Died(BaseException):
     """The computer went off: no cleanup runs."""
 
