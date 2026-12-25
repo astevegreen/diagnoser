@@ -122,6 +122,7 @@ class Converted:
     lines: list[str]
     encoding: str | None = None  # of an HTML file
     left_out: dict[str, int] = field(default_factory=dict)
+    headings: dict[int, int] = field(default_factory=dict)  # index of a line that was a heading -> its level, for text_parts.py
 
 
 def left_out_words(left_out: dict[str, int]) -> str:
@@ -133,7 +134,7 @@ def left_out_words(left_out: dict[str, int]) -> str:
 class _Sink:
     """One flow of lines: the document, a table cell or a text box."""
 
-    __slots__ = ("lines", "cur", "raw", "bullet", "struck", "raised", "nested", "after")
+    __slots__ = ("lines", "cur", "raw", "bullet", "struck", "raised", "nested", "after", "heading")
 
     def __init__(self) -> None:
         self.lines: list[str] = []
@@ -144,6 +145,7 @@ class _Sink:
         self.raised = False
         self.nested = False  # it holds a table
         self.after: list[str] = []  # a text box's lines, waiting for the end of the line it hangs on
+        self.heading = 0  # the level of the heading being built
 
 
 @dataclass
@@ -165,6 +167,7 @@ class Lines:
         self.limit, self.too_long = limit, too_long
         self.size = 0
         self.left_out: dict[str, int] = {}
+        self.headings: dict[int, int] = {}  # of the part being read, outside its tables and boxes; no line shows them
         self._sinks = [_Sink()]
         self._tables: list[_Table] = []
 
@@ -208,6 +211,10 @@ class Lines:
         sink = self._sinks[-1]
         sink.bullet = on and not any(s.strip() for s in sink.cur)
 
+    def heading(self, level: int) -> None:
+        """The next line is a heading of this level; 0 for none."""
+        self._sinks[-1].heading = level
+
     def end_line(self) -> None:
         sink = self._sinks[-1]
         if sink.struck:
@@ -215,6 +222,9 @@ class Lines:
         line = unicodedata.normalize("NFC", "".join(sink.cur)).translate(_CLEAN)
         line = line.rstrip() if sink.raw else re.sub(r"[^\S\t]+", " ", line.replace("\n", " ")).strip()
         if line.strip():
+            if sink.heading and sink is self._sinks[0]:
+                self.headings[len(sink.lines)] = sink.heading
+            sink.heading = 0
             sink.lines.append(line)
         sink.cur, sink.raw, sink.struck, sink.raised, sink.bullet = [], False, False, False, False
         if sink.after:

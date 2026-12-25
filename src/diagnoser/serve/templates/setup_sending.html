@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_doc.html" import part_place %}
 {% block title %}Check what would be sent · Diagnoser{% endblock %}
 {% block body %}
 <header>
@@ -8,6 +9,8 @@
   <p class="banner fixtures">Synthetic fixtures: every name and number on this page is invented. No real data is open.</p>
   {% endif %}
   <p class="muted"><span class="path">{{ filename }}</span>{% if entry %} · Written by: {{ labels[entry.author] }}{% endif %}</p>
+  {% if place %}{{ part_place(place) }}
+  <p><a href="/setup/run/extract/check/{{ doc_id }}/all">Look through this text's parts together</a></p>{% endif %}
 </header>
 
 {% if message %}<p class="banner {{ message[0] }}" role="status">{{ message[1] | linked }}</p>{% endif %}

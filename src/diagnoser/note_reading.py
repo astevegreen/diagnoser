@@ -1,7 +1,8 @@
 """Reading results out of a document kept as a local note (owner, 21 Dec 2026, option 1).
 
-A Markdown or text document taken in without Gemini is one scrubbed note
-(`extract.extract_text_as_note`), so its results reach no chart, brief or
+A text document taken in without Gemini is one scrubbed note
+(`extract.extract_text_as_note`), and a PDF or a picture is one a page
+(`extract.extract_pages_as_note`), so its results reach no chart, brief or
 scanner. "Read results from this" on the page sends it to Gemini after a
 confirm screen, one document at a time, and puts the rows through the usual
 review. Only the page starts it; no CLI command does.
@@ -40,11 +41,12 @@ from diagnoser import events, review
 from diagnoser.errors import UserError
 from diagnoser.inventory import Inventory, profile_of, root_owners, sha256_file
 from diagnoser.layout import DOC_ID, PROFILE, is_junk
-from diagnoser.pages import TEXT
+from diagnoser.ideas import LOCAL_NOTES
+from diagnoser.pages import DIGITAL, SCAN, SCAN_TEXT, TEXT
 from diagnoser.paths import atomic_write_text
 from diagnoser.scrub import Scrubber
 
-NOTE_VERSION = "text-note-"  # the extractor version of every local note, whatever its converter
+KINDS = (TEXT, DIGITAL, SCAN, SCAN_TEXT, "mixed")  # the kinds of document that can be kept as notes, and that Gemini can read
 READ, SET_ASIDE = "document_note_read", "document_reading_set_aside"  # event kinds: an audit trail, they change nothing
 _TABLES = ("lab_results", *review.OTHER_TABLES)
 _CONFIRMED = ("doc_type", "doc_date")  # the fields the review screen offers, beside the author
@@ -55,8 +57,8 @@ def is_note(record) -> bool:
     """A record that is only a local note: made without Gemini, with no row in any other table."""
     return (
         isinstance(record, dict)
-        and record.get("source_kind") == TEXT
-        and str(record.get("extractor_version") or "").startswith(NOTE_VERSION)
+        and record.get("source_kind") in KINDS
+        and str(record.get("extractor_version") or "").startswith(LOCAL_NOTES)
         and not any(record.get(t) for t in _TABLES if t != "notes")
     )
 
@@ -141,14 +143,14 @@ def source(cfg, profile: str, doc_id: str):
         raise UserError("the original file isn't where it was last seen, so there is nothing to read. Put it back and press "
                         "Scan record folders on Setup. The note stays as it is")
     try:
-        same = sha256_file(path) == entry.sha256
+        same = sha256_file(path) == entry.file_sha256
     except OSError:
         raise UserError("the original file couldn't be opened; close it in other programs and try again. The note stays as it is") from None
     if not same:
         raise UserError("the original file changed since this note was made, so it isn't the same document any more. Press "
                         "Scan record folders on Setup to take the changed file in as a new one. The note stays as it is")
-    if entry.problem or entry.source_kind != TEXT:
-        raise UserError("the original file can't be read as text. The note stays as it is")
+    if entry.problem or entry.source_kind not in KINDS:
+        raise UserError("the original file can't be read. The note stays as it is")
     if profile_of(entry, root_owners(root)) != profile:
         raise UserError("the original file is assigned to another profile now, so its results can't go to this one. The note stays as it is")
     return entry, path
@@ -284,7 +286,10 @@ def verified_notes(root: Path) -> list[dict]:
     inv = Inventory.load_or_empty(root / "private" / "inventory.json")
     out = []
     for path in (root / "verified").glob("*/*.json"):
-        if is_junk(path.name) or NOTE_VERSION.encode() not in path.read_bytes():
+        if is_junk(path.name):
+            continue
+        raw = path.read_bytes()
+        if not any(v.encode() in raw for v in LOCAL_NOTES):
             continue
         note = held(root, path.parent.name, path.stem)
         if note is None:
@@ -293,7 +298,7 @@ def verified_notes(root: Path) -> list[dict]:
         out.append({
             "profile": note.profile, "doc_id": note.doc_id, "doc_date": note.record.get("doc_date") or "",
             "doc_type": note.record.get("doc_type"),
-            "filename": Path(entry.path).name if entry is not None and entry.path else note.doc_id,
+            "filename": entry.name if entry is not None and entry.path else note.doc_id,
         })
     out.sort(key=lambda d: (d["profile"], d["doc_id"]))
     out.sort(key=lambda d: d["doc_date"], reverse=True)

@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_doc.html" import doc_ref %}
+{% from "_doc.html" import doc_ref, part_place %}
 {% block title %}Review {{ doc.doc_type | doc_label(doc.doc_date) }} · Diagnoser{% endblock %}
 {% block main_attrs %} class="wide"{% endblock %}
 {% block body %}
@@ -7,6 +7,7 @@
   <p><a href="/review">← Review queue</a></p>
   <h1>Review {{ doc_ref(doc_id, doc.doc_type, doc.doc_date) }}</h1>
   <p class="muted">Profile <code>{{ profile }}</code> · {{ source_kind | replace("_", " ") }}{% if quality and source_kind != "digital" %}, {{ quality }} reading{% endif %} · {% if source_kind in ("text", "tabular") %}{{ lines }} line(s){% else %}{{ pages }} page(s){% endif %} · document {{ position }} of {{ total }} to verify</p>
+  {% if place %}{{ part_place(place) }}{% endif %}
   {% if progress and progress.total > 0 %}
   <p class="progress-note muted">{{ progress.verified }} of {{ progress.total }} verified — you can stop anytime{% if progress.skipped %} ({{ progress.skipped }} dismissed){% endif %}.</p>
   <progress class="review-progress" value="{{ progress.verified }}" max="{{ progress.total }}">{{ progress.verified }} of {{ progress.total }}</progress>
@@ -74,7 +75,7 @@
     </form>
     {% endif %}
     {% if read_results %}
-    <p class="reextract-form muted"><a href="/review/{{ profile }}/{{ doc_id }}/results" class="btn-link secondary">Read results from this</a> Sends the text to Gemini to read its results into rows. The next page shows the pages and the cost first. Save a draft before you go; it is kept.</p>
+    <p class="reextract-form muted"><a href="/review/{{ profile }}/{{ doc_id }}/results" class="btn-link secondary">Read results from this</a> Sends {{ "the text" if source_kind == "text" else "its pages" }} to Gemini to read its results into rows. The next page shows the pages and the cost first. Save a draft before you go; it is kept.</p>
     {% endif %}
     {% if encoding == "cp1252" %}<p class="banner warn">This file was decoded as Windows-1252 rather than UTF-8; check accented characters and units.</p>{% endif %}
     {% if uncited_lines %}<p class="banner warn">Lines holding a number that no row cites: {{ uncited_lines | join(", ") }}.</p>{% endif %}

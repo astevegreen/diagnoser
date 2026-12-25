@@ -69,7 +69,7 @@ def _waiting(root: Path, profile: str, doc_id: str) -> dict | None:
 def decide(root: Path, profile: str, doc_id: str, cfg, staging: dict | None = None) -> bool:
     """Whether a document whose order is settled was read automatically now. `staging` is the file as it would be with the
     order a person gave; it is written only when the answer is yes."""
-    from diagnoser import extract, trust
+    from diagnoser import extract, review, trust
     from diagnoser.contract import PROMPT_VERSION
     from diagnoser.errors import UserError
     from diagnoser.inventory import Inventory, profile_of, root_owners
@@ -77,6 +77,8 @@ def decide(root: Path, profile: str, doc_id: str, cfg, staging: dict | None = No
     from diagnoser.transcribe import SECOND_READER_SLOT
 
     if cfg is None or not getattr(cfg, "auto_read_digital_labs", False) or (now := _waiting(root, profile, doc_id)) is None:
+        return False
+    if review.open_reading(now):  # results read from a local note: the owner always checks those (note_reading.py)
         return False
     staging = now if staging is None else staging
     fact, record = staging.get("date_order"), staging["record"]

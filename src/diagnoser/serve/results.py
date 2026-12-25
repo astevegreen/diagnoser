@@ -5,7 +5,8 @@ the document to Gemini, as one background task under the same lock, gates, limit
 carries the page count the screen showed, so a POST that didn't come from the screen is refused.
 
 The screen asks who wrote the document when nobody has said (sending.py). For one the owner or an AI chat wrote it shows
-the masked lines that would be sent, and the form carries their mark: the button is the owner's approval of those."""
+the masked lines, or the pages and pictures, that would be sent, and the form carries their mark: the button is the
+owner's approval of those."""
 
 from __future__ import annotations
 
@@ -15,11 +16,12 @@ import threading
 from pathlib import Path
 
 from fastapi import APIRouter, Form, Request
-from fastapi.responses import RedirectResponse
+from fastapi.responses import PlainTextResponse, RedirectResponse, Response
 
-from diagnoser import cli, extract, gates, inventory, keystore, note_reading, review, sending, setup_page, transcribe, verifylock
+from diagnoser import cli, extract, gates, inventory, keystore, long_texts, note_reading, review, sending, setup_page, transcribe, verifylock
 from diagnoser.errors import GateRefused, UserError, log_exception
 from diagnoser.layout import DOC_ID, PROFILE
+from diagnoser.pages import SCAN, SCAN_TEXT, TEXT
 from diagnoser.records import AUTHORS
 from diagnoser.serve import tasks
 
@@ -57,6 +59,15 @@ def would_send(cfg, entry, path, author: str) -> sending.Outgoing | None:
     return sending.outgoing(path, dataclasses.replace(entry, author=author), setup_page.personal_masker(cfg.data_root))
 
 
+def as_sent(cfg, entry, author: str | None):
+    """The note's inventory entry as if the owner had just allowed it: the button is a newer word than any before. A
+    refusal for one of more pages than a run may send."""
+    entry = dataclasses.replace(entry, author=author, sending=None)
+    if extract.too_long(entry, ceiling := extract.page_ceiling(cfg)):
+        raise UserError(f"it is {extract.split_reason(ceiling)}")
+    return entry
+
+
 def router(state) -> APIRouter:
     from diagnoser.serve.app import _load, _render, build_nav_context
 
@@ -65,7 +76,8 @@ def router(state) -> APIRouter:
     def page(request: Request, cfg, profile: str, doc_id: str, status: int = 200, error: str | None = None, fixes=(), author: str = ""):
         """The confirm screen; `blocked` says why there is nothing to confirm. `author` is the one just picked on it."""
         model = {"blocked": None, "filename": doc_id, "doc_type": None, "doc_date": None, "lines": 0, "pages": 0, "estimate": "",
-                 "kept": None, "verified": False, "reading_open": False, "author": None, "out": None, "labels": setup_page.AUTHOR_LABELS}
+                 "kept": None, "verified": False, "reading_open": False, "author": None, "out": None, "paged": False, "scans": 0,
+                 "place": None, "labels": setup_page.AUTHOR_LABELS}
         try:
             note = note_reading.require(cfg.data_root, profile, doc_id)
             model |= {"doc_type": note.record.get("doc_type"), "doc_date": note.record.get("doc_date"),
@@ -75,12 +87,18 @@ def router(state) -> APIRouter:
             known = (author, note.drafted_author, entry.author, note.record.get("authored_by"))
             author = next((a for a in known if a in AUTHORS), None)
             out = would_send(cfg, entry, path, author)
-            # one page, whatever was said about sending it before: the button below is the newer word
-            pages = extract.pages_sent(dataclasses.replace(entry, author=author, sending=None))
+            pages = extract.pages_sent(as_sent(cfg, entry, author))
+            model |= {"paged": entry.source_kind != TEXT, "scans": sum(k in (SCAN, SCAN_TEXT) for k in entry.page_kinds),
+                      "place": long_texts.where(entry)}
             model |= {"filename": Path(entry.path).name, "pages": pages, "estimate": extract.estimate(pages), "author": author, "out": out,
                       "kept": extract.kept_reply(cfg.data_root, profile, entry, transcribe.DEFAULT_MODEL, out) if author else None}
-        except (UserError, OSError) as exc:
+        except AssertionError:  # the tests' network guard
+            raise
+        except Exception as exc:
             blocked = str(exc) if isinstance(exc, UserError) else "a file couldn't be read; try again"
+            if not isinstance(exc, (UserError, OSError)):  # a damaged PDF or picture
+                state.log(exc)
+                blocked = "the original file couldn't be read"
             model["blocked"] = setup_page.redact_message(state.ctx, cfg, blocked)
             model["reading_open"] = review.open_reading(note_reading._staging(cfg.data_root, profile, doc_id) or {}) is not None
         low, high = extract.PAGE_COST_USD
@@ -100,6 +118,23 @@ def router(state) -> APIRouter:
         if cfg is None:
             return RedirectResponse("/review", status_code=303)
         return page(request, cfg, profile, doc_id, author=author)
+
+    @r.get("/review/{profile}/{doc_id}/results/page/{n}.jpg")
+    def results_picture(profile: str, doc_id: str, n: int):
+        """A page that goes as its picture: the same JPEG the reading sends, made in memory."""
+        cfg = config(profile, doc_id)
+        if cfg is None:
+            return PlainTextResponse("Not found.", status_code=404)
+        try:
+            note_reading.require(cfg.data_root, profile, doc_id)
+            entry, path = note_reading.source(cfg, profile, doc_id)
+            picture = setup_page.page_picture(path, entry, n)
+        except UserError as exc:
+            return PlainTextResponse(setup_page.redact_message(state.ctx, cfg, f"This picture can't be shown: {exc}."), status_code=404)
+        except Exception as exc:
+            state.log(exc)
+            return PlainTextResponse("This picture can't be shown: its file couldn't be read.", status_code=404)
+        return Response(picture, media_type="image/jpeg", headers={"Cache-Control": "no-store"})
 
     @r.post("/review/{profile}/{doc_id}/results")
     def results_start(request: Request, profile: str, doc_id: str, confirm_pages: str = Form(""), author: str = Form(""), mark: str = Form("")):
@@ -123,7 +158,7 @@ def router(state) -> APIRouter:
             note_reading.check_identities(cfg.data_root, note)
             if author not in AUTHORS:
                 raise UserError("say who wrote this document first")
-            if setup_page.parse_confirm_pages(confirm_pages) != extract.pages_sent(dataclasses.replace(entry, author=author, sending=None)):
+            if setup_page.parse_confirm_pages(confirm_pages) != extract.pages_sent(as_sent(cfg, entry, author)):
                 raise UserError("check the pages and the estimate below, then press the button to send them")
             out = would_send(cfg, entry, path, author)
             if out is not None and out.mark != mark:
