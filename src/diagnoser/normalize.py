@@ -11,7 +11,7 @@ events are loaded. Files stay the source of truth; nothing here writes them.
    specimen among them. `glucose|(none)` (`blank_key`) is only for rows with no
    recorded specimen, and wins over the bare name there. It never reaches a row
    that records one, nor one from a report that shows a test on urine or another
-   sample (`lab_names.other_samples`). Specimen spellings are matched by the `SPECIMENS` list.
+   sample, or has rows still held for review (`lab_names.other_samples`). Specimen spellings are matched by the `SPECIMENS` list.
    Code that doesn't know a kind of key refuses the whole file instead of misreading
    it (a name with a specimen: before 21 Dec 2026; `(none)`: before 25 Dec 2026),
    so update both machines before saving one. A code already on the
@@ -106,7 +106,7 @@ def map_entry(entries: dict[str, str], name: str | None, specimen: str | None, *
     """The key of the entry that gives a row its code: the name with its specimen, else the name alone, else None.
 
     A row with no recorded specimen takes the name's `(none)` entry first, but only with `blank_ok`: the caller has checked
-    that its report shows no test on another sample (`lab_names.other_samples`).
+    that nothing shows it to be of another sample (`lab_names.blank_ok`).
 
     An entry whose specimen is as the row prints it counts too, so one saved before `SPECIMENS` learned a spelling keeps working."""
     bare = analyte_key(name)
@@ -590,7 +590,7 @@ def apply(conn: sqlite3.Connection, root: Path) -> dict[str, int]:
     for rid, doc_id, name, specimen, unit, value_num in conn.execute(
         "SELECT id, doc_id, analyte_raw, specimen, unit_raw, value_num FROM lab_results WHERE loinc IS NULL ORDER BY id"
     ).fetchall():
-        entry = map_entry(loinc_map, name, specimen, blank_ok=doc_id not in others)
+        entry = map_entry(loinc_map, name, specimen, blank_ok=lab_names.blank_ok(name, specimen, unit, doc_id, others))
         if entry:
             conn.execute("UPDATE lab_results SET loinc = ?, loinc_source = 'map' WHERE id = ?", (loinc_map[entry], rid))
             n["loinc_mapped"] += 1

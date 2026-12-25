@@ -661,6 +661,10 @@ def test_a_shared_name_with_no_specimen_is_suggested_never_applied_and_never_rea
 @pytest.mark.parametrize("line, more", [
     (("Specific Gravity", "1.02", "", None), {}), (("Leukocyte Esterase", "Negative", "", None), {}), (("WBC", "3", "/HPF", None), {}),
     (("Protein", "Trace", "", None), {}), (("Microalbumin", "5", "mg/L", None), {}), (("Creatinine, Ur", "90", "mg/dL", None), {}),
+    (("Protein", "12", "mg/dL", None), {}), (("Albumin", "12", "mg/L", None), {}), (("Prot/Creat Ratio", "130", "mg/g", None), {}),
+    (("WBC, Synovial", "9", "K/uL", None), {}), (("Cocaine Metabolite", "Negative", "", None), {}),
+    (("Sodium", "140", "mmol/L", None), {"notes": [{"page": 1, "section": "Pleural fluid analysis", "text": "Cloudy."}]}),
+    (("Sodium", "140", "mmol/L", None), {"susceptibilities": [{"page": 1, "organism": "Escherichia coli", "specimen": "Urine", "antibiotic": "Ampicillin", "result": "S"}]}),
     (("Volume", "3", "mL", "Semen"), {}), (("Sodium", "140", "mmol/L", None), {"notes": [{"page": 1, "section": "Urinalysis", "text": "Clean catch."}]}),
     (("Sodium", "140", "mmol/L", None), {"cultures": [{"page": 1, "test": "Urine culture", "result": "No growth"}]}),
 ])
@@ -672,7 +676,7 @@ def test_a_report_that_shows_another_sample_gets_no_suggestion_and_no_code(mfx, 
     entry = _glucose_entry(mfx)
     assert entry["count"] == 1 and entry["blank"] is None and entry["every_first"] and not entry["every"]["suggestion"]
     assert not any(k.startswith("glucose") for k in _picks(mfx))
-    assert "1 result(s) record no specimen on a report that also shows urine" in _client(mfx).get("/mappings").text
+    assert "1 result(s) record no specimen, on a report that also shows urine" in _client(mfx).get("/mappings").text
 
 
 def test_a_serum_panel_beside_a_row_with_no_specimen_is_no_sign_of_urine(mfx):
@@ -690,6 +694,43 @@ def test_the_name_with_no_specimen_can_be_typed_by_hand_and_its_own_code_wins_ov
     (mfx.data_root / "mappings" / "loinc_map.json").write_text(normalize.dump_map(normalize_map), encoding="utf-8")
     run_rebuild(mfx.ctx, mfx.cfg)
     assert _coded(mfx, DOC3) == [URINE, URINE] and _coded(mfx, DOC4) == [SERUM]
+
+
+def test_rows_held_for_review_keep_the_code_off_until_they_are_checked(mfx):
+    _report(mfx, DOC3, ("Glucose", "90", "mg/dL", None))
+    conn = sqlite3.connect(mfx.ctx.cache_db)
+    try:
+        assert BLANK in {s["key"] for s in mappings.page_model(mfx.data_root, conn)["suggested"]}
+        normalize_map = normalize.load_map(mfx.data_root) | {BLANK: SERUM}
+        (mfx.data_root / "mappings" / "loinc_map.json").write_text(normalize.dump_map(normalize_map), encoding="utf-8")
+        for held, code in ((1, None), (0, SERUM)):  # the held row could be "Creatinine, Urine"
+            conn.execute("UPDATE documents SET held_rows = ? WHERE doc_id = ?", (held, DOC3))
+            conn.row_factory = sqlite3.Row
+            normalize.apply(conn, mfx.data_root)
+            conn.row_factory = None
+            assert conn.execute("SELECT loinc FROM lab_results WHERE doc_id = ?", (DOC3,)).fetchone()[0] == code
+            assert ("glucose" in {w["key"] for w in mappings.page_model(mfx.data_root, conn)["waiting"]}) == bool(held)
+    finally:
+        conn.close()
+
+
+def test_a_count_in_a_unit_urine_prints_too_is_left_out_of_a_saved_code(mfx):
+    _report(mfx, DOC3, ("WBC", "6", "K/uL", None))
+    _together(mfx, [_picks(mfx)["wbc|(none)"]])
+    _report(mfx, DOC4, ("WBC", "12", "/uL", None))
+    assert _coded(mfx, DOC3) == ["6690-2"] and _coded(mfx, DOC4) == [None]
+
+
+def test_a_name_saved_for_any_specimen_can_still_get_a_code_for_no_specimen(mfx, run):
+    _report(mfx, DOC3, ("Glucose", "90", "mg/dL", None), ("Sodium", "140", "mmol/L", "Serum"))
+    _save(mfx, "glucose", URINE)
+    run_rebuild(mfx.ctx, mfx.cfg)
+    assert run(mfx.ctx, "map", "propose", "Glucose", SERUM, "--no-specimen")[0] == 0
+    page = _client(mfx).get("/mappings").text
+    assert f'name="key" value="{BLANK}"' in page and "Reject the proposal" in page
+    assert _save(mfx, BLANK, SERUM).status_code == 303
+    run_rebuild(mfx.ctx, mfx.cfg)
+    assert _coded(mfx, DOC3)[0] == SERUM
 
 
 def test_propose_for_rows_with_no_specimen(mfx, run):

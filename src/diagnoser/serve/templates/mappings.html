@@ -25,13 +25,13 @@ Units: {% for u in e.units %}{{ u.label or "no unit" }} ({{ u.count }}){% if not
     <p>{% if w.choices %}<strong>{{ w.name }}</strong>, any specimen{% else %}<strong>{{ w.name }}</strong>{% endif %} <span class="muted">{{ w.count }} result(s){% if w.choices and w.unrecorded %}, {{ w.unrecorded }} with no specimen recorded{% endif %}{% if w.profiles %} · {% for p in w.profiles %}<code>{{ p }}</code>{% if not loop.last %}, {% endif %}{% endfor %}{% endif %}</span></p>
     {% if w.mix %}<p><span class="tag warn">One code here would cover different specimens: {{ w.mix | join(", ") }}</span></p>{% endif %}
     {% if w.choices and w.unrecorded %}<p class="muted">A specimen with its own code keeps it.</p>{% endif %}
-    {% if w.unrecorded > (w.blank.count if w.blank else 0) %}<p class="muted">{{ w.unrecorded - (w.blank.count if w.blank else 0) }} result(s) record no specimen on a report that also shows urine or another sample. Diagnoser can't tell which they are, so only a code saved here, for any specimen, reaches them.</p>{% endif %}
+    {% if w.unrecorded > (w.blank.count if w.blank else 0) %}<p class="muted">{{ w.unrecorded - (w.blank.count if w.blank else 0) }} result(s) record no specimen, on a report that also shows urine or another sample or has rows still to review, or in a unit urine counts print too. Diagnoser can't tell what was sampled, so only a code saved here, for any specimen, reaches them.</p>{% endif %}
   {% endcall %}
 {% endmacro %}
 {% macro blank(w, focus=false) %}
   {% call choice(w.blank, focus) %}
     <p><strong>{{ w.name }}</strong>, specimen: <strong>not recorded</strong> <span class="muted">{{ w.blank.count }} result(s)</span></p>
-    <p class="muted">Only results with no specimen recorded take this code. One that says urine never does, and neither does one on a report that also shows urine or another sample.</p>
+    <p class="muted">Only results with no specimen recorded take this code. One that says urine never does, and neither does one where Diagnoser sees a sign of another sample on the same report, or rows still to review. It can miss a sign, so check the results if a report mixes samples.</p>
   {% endcall %}
 {% endmacro %}
 {% block body %}
@@ -131,7 +131,7 @@ Units: {% for u in e.units %}{{ u.label or "no unit" }} ({{ u.count }}){% if not
         {%- if c.choices %}
         <details class="sub"{% if c.choices | selectattr("proposal") | list or c.choices | selectattr("suggestion") | list %} open{% endif %}><summary>Give a specimen its own code</summary>
         {% for s in c.choices %}{% call choice(s) %}
-          <p>Specimen: <strong>{{ s.label }}</strong> <span class="muted">{{ s.count }} result(s)</span></p>
+          <p>{% if s.key.endswith("|(none)") %}Only the results with <strong>no specimen recorded</strong>{% else %}Specimen: <strong>{{ s.label }}</strong>{% endif %} <span class="muted">{{ s.count }} result(s)</span></p>
         {% endcall %}{% endfor %}
         </details>
         {%- endif %}{% else %}<span class="muted">no rows</span>{% endif %}</td>{% endif %}

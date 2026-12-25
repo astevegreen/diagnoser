@@ -12,7 +12,7 @@
   would cover, several. A row with no recorded specimen takes the name's own code,
   or one saved for such rows only (`glucose|(none)`, `normalize.blank_key`), which no
   row that records a specimen ever takes. That one also leaves out the rows of a report
-  that shows a test on urine or another sample (`lab_names.other_samples`).
+  that shows a test on urine or another sample, or has rows held for review (`lab_names.other_samples`).
 - **Some names come with a suggestion** (`semen.suggest`, and `lab_names.suggest` for hormones, urine, clotting and
   other tests, both built in): the page fills in the code for the owner to save or change. A live proposal wins, and a suggestion writes nothing.
 - **The owner confirms on the page:** the Mappings page lists each test name in
@@ -100,7 +100,7 @@ def _cache_rows(conn: sqlite3.Connection) -> dict[str, list[Row]]:
         key = normalize.analyte_key(name)
         if key:
             out.setdefault(key, []).append(Row(name, loinc, unit, specimen, value is not None, token, loinc_source,
-                                                 not normalize.specimen_key(specimen) and doc_id not in others))
+                                                 lab_names.blank_ok(name, specimen, unit, doc_id, others)))
     return out
 
 
@@ -344,6 +344,8 @@ def page_model(root: Path, conn: sqlite3.Connection | None) -> dict:
         for c in own:  # its code already covers them
             if c["suggestion"] and c["suggestion"]["loinc"] == v:
                 c["suggestion"] = None
+        if not specimen and (bare_rows := [r for r in rows if r.blank_ok]):
+            own.append(_choice(normalize.blank_key(name), "not recorded", bare_rows, props) | {"suggestion": None})  # the owner picked the name's code
         mapped.append({"key": k, "name": name, "specimen": "not recorded" if specimen == normalize.NO_SPECIMEN else specimen, "loinc": v, "unit": (normalize.UNITS.get(v) or (None,))[0],
                        "mix": _mix(rows), "choices": own} | usage(rows, v))
     return {"waiting": waiting, "suggested": _suggested(waiting, _turned_down(root, undone)), "auto": auto_matched, "confirmed": mapped, "cache": conn is not None,
