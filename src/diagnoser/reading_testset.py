@@ -14,6 +14,7 @@ realistic word bounding boxes.
 from __future__ import annotations
 
 import hashlib
+import re
 from collections import Counter
 from dataclasses import dataclass, field
 
@@ -31,6 +32,7 @@ from diagnoser.checks import (
     unread_result_rows,
 )
 from diagnoser.contract import PROMPT_VERSION, validate
+from diagnoser.dates import detect_doc_date
 from diagnoser.errors import UserError
 from diagnoser.extract import DIGITAL_DPI, blank_identity_rows, page_words, split_pressures, to_record
 from diagnoser.ocr import Word
@@ -63,7 +65,9 @@ class TestCase:
     title: str
     profile: str
     lines: tuple[tuple[tuple[float, str], ...], ...]  # rows of (x_pt, text) cells, spaced vertically
-    truth: tuple[dict, ...]  # the lab rows as a perfect reply gives them: only what the page prints
+    # The lab rows as a perfect reply gives them: only what the page prints. A specimen, setting, position or method here
+    # is one the page supports, which a reader may also leave out; any other is an error.
+    truth: tuple[dict, ...]
     planted_errors: tuple[PlantedError, ...]
     skip_dates: frozenset[str] = frozenset({"1985-06-15"})
     page_two: tuple[tuple[tuple[float, str], ...], ...] = ()
@@ -127,6 +131,7 @@ def _lab(
     collected_at: str = "2025-03-14",
     flag: str = "",
     page: int = 1,
+    specimen: str = "",
 ) -> dict:
     return {
         "page": page,
@@ -136,11 +141,15 @@ def _lab(
         "ref_range": ref_range,
         "collected_at": collected_at,
         "flag": flag,
+        "specimen": specimen,
     }
 
 
 def _vital(name: str, value: str, unit: str, measured_at: str = "2025-03-14") -> dict:
-    return {"page": 1, "kind": "vital_sign", "name": name, "value": value, "unit": unit, "measured_at": measured_at}
+    return {
+        "page": 1, "kind": "vital_sign", "name": name, "value": value, "unit": unit, "measured_at": measured_at,
+        "setting": "clinic",  # the visit's letterhead is a clinic's
+    }
 
 
 def _but(rows: tuple[dict, ...], index: int, **changed: str | int) -> tuple[dict, ...]:
@@ -190,7 +199,7 @@ _SIDE_BY_SIDE = (
 )
 _UNITLESS = (
     _lab("INR", "1.1", "", "0.9-1.2"),
-    _lab("Urine pH", "6.0", "", "5.0-8.0"),
+    _lab("Urine pH", "6.0", "", "5.0-8.0", specimen="Urine"),
     _lab("Albumin", "4.3", "g/dL", "3.5-5.0"),
 )
 _VISIT = (
@@ -446,7 +455,7 @@ CASES: tuple[TestCase, ...] = (
         ),
         truth=(
             _lab("Hepatitis B Surface Ab", "Non-Reactive"),
-            _lab("Urine Protein", "Negative"),
+            _lab("Urine Protein", "Negative", specimen="Urine"),
             _lab("ANA Screen", "Positive"),
         ),
         planted_errors=(
@@ -802,62 +811,77 @@ class QualificationResult:
         return f"Failed: a reader must bring back every test report complete and as printed. Mistakes: {counts}. First: {first}"
 
 
-# What makes two rows of a record the same reading. The rest (specimen, method, setting, position) isn't compared.
+# What makes two rows of a record the same reading.
 _COMPARED = {
     "lab_results": ("page", "analyte_raw", "value_raw", "unit_raw", "ref_text", "collected_at", "flag"),
     "measurements": ("page", "name", "value_raw", "unit_raw", "ref_text", "measured_at", "flag", "kind", "site", "section"),
 }
+# What a reader may leave out, or give only as the answer key does. A wrong specimen gives a lab row another test's code.
+_OPTIONAL = {"lab_results": ("specimen",), "measurements": ("setting", "position", "method")}
+_DAY_FIRST_DATE = re.compile(r"([0-9]{1,2})([/.-])([0-9]{1,2})\2([0-9]{4})")
 _DASHES = str.maketrans("\u2010\u2011\u2012\u2013\u2212", "-----")
 
 
-def _row_sig(table: str, row: dict) -> tuple[str, ...]:
-    """A record row as compared: case, spaces and the kind of dash don't count, and a date counts by its day."""
-    texts = [str(row.get(f) or "") for f in _COMPARED[table]]
-    return tuple(
-        "".join((t[:10] if f.endswith("_at") else t).casefold().split()).translate(_DASHES) for f, t in zip(_COMPARED[table], texts)
-    )
+def _day(value: str | None) -> str:
+    """A record's date by its day. Extraction has read every date it could month first, so one left as printed is day first."""
+    text = str(value or "")[:10]
+    m = _DAY_FIRST_DATE.fullmatch(text.strip())
+    return f"{m.group(4)}-{int(m.group(3)):02d}-{int(m.group(1)):02d}" if m else text
+
+
+def _row_sig(row: dict, fields: tuple[str, ...]) -> tuple[str, ...]:
+    """A record row's fields as compared: case, spaces and the kind of dash don't count, and a date counts by its day."""
+    texts = (_day(row.get(f)) if f.endswith("_at") else str(row.get(f) or "") for f in fields)
+    return tuple("".join(t.casefold().split()).translate(_DASHES) for t in texts)
 
 
 def _says(sig: tuple[str, ...]) -> str:
     return f"page {sig[0]}, " + " ".join(part for part in sig[1:] if part)
 
 
-def _as_record(case: TestCase, reply: dict, words: dict[int, list[Word]]) -> tuple[dict, list[Check], set[int], bool]:
+def _as_record(
+    case: TestCase, reply: dict, request: TranscribeRequest, words: dict[int, list[Word]]
+) -> tuple[dict, list[Check], set[int], bool]:
     """A reply taken through extraction's own steps: (record, checks, pages with an unread row, whether it is the wrong person's)."""
     extraction = validate(reply)
     rows, measured = ([r.model_dump() for r in t] for t in (extraction.lab_results, extraction.measurements))
     checks, unread, wrong, _candidates = _run_checks(case, rows, measured, words)
     scrub = Scrubber([n for person in TEST_IDENTITIES["profiles"].values() for n in person["names"]])
     record = to_record(extraction, scrub)
+    if not record.get("doc_date") and (found := detect_doc_date(None, request.pages[0].text_layer.splitlines(), scrub=scrub)):
+        record["doc_date"] = found
     checks = split_pressures(record, checks, [])
     checks += blank_identity_rows(record, scrub)
     return record, checks, {u["page"] for u in unread}, bool(wrong)
 
 
-def _judge(case: TestCase, reply: dict, words: dict[int, list[Word]]) -> tuple[list[str], list[str], list[str]]:
+def _judge(
+    case: TestCase, reply: dict, request: TranscribeRequest, words: dict[int, list[Word]]
+) -> tuple[list[str], list[str], list[str]]:
     """One reply against the answer key: (silent errors, caught errors, false alarms)."""
     key, *_ = _as_record(case, {
         "doc_type": "lab_report", "facility": case.facility, "doc_date": case.doc_dates[0],
         "lab_results": list(case.truth), "measurements": list(case.measured),
-    }, words)
+    }, request, words)
     try:
-        record, checks, unread_pages, wrong = _as_record(case, reply, words)
+        record, checks, unread_pages, wrong = _as_record(case, reply, request, words)
     except UserError as exc:
         return [], [f"{case.id}: {exc}"], []
     silent: list[str] = []
     caught: list[str] = []
     held = [c.as_dict() for c in checks]
-    for table in _COMPARED:
-        missing = Counter(_row_sig(table, r) for r in key.get(table) or [])
+    for table, compared in _COMPARED.items():
+        supported = {_row_sig(r, compared): _row_sig(r, _OPTIONAL[table]) for r in key.get(table) or []}
+        missing = Counter(supported.keys())
         misread: Counter = Counter()  # (page, name) of each wrong row, which stands in for the printed row it misread
         for i, row in enumerate(record.get(table) or []):
-            sig = _row_sig(table, row)
-            if missing[sig]:
+            sig, extras = _row_sig(row, compared), _row_sig(row, _OPTIONAL[table])
+            if missing[sig] and all(got in ("", fair) for got, fair in zip(extras, supported[sig])):
                 missing[sig] -= 1
                 continue
             misread[sig[:2]] += 1
             noticed = wrong or row["page"] in unread_pages or trust._row_has_blocking_check(held, table, i, row["page"])
-            (caught if noticed else silent).append(f"{case.id}: gave a row the page doesn't print ({_says(sig)})")
+            (caught if noticed else silent).append(f"{case.id}: gave a row the page doesn't print ({_says(sig + extras)})")
         for sig in missing.elements():
             if misread[sig[:2]]:
                 misread[sig[:2]] -= 1
@@ -869,7 +893,9 @@ def _judge(case: TestCase, reply: dict, words: dict[int, list[Word]]) -> tuple[l
         caught.append(f"{case.id}: left out the laboratory")  # trust lets nothing through without one
     elif lab != trust.lab_key(key):
         silent.append(f"{case.id}: gave the wrong laboratory")
-    if str(record.get("doc_date") or "")[:10] not in ("", *case.doc_dates):  # left out, extraction finds it itself
+    if not record.get("doc_date"):  # extraction looks for one the reader left out, and found none either
+        caught.append(f"{case.id}: left out the document date")
+    elif _day(record["doc_date"]) not in map(_day, case.doc_dates):
         silent.append(f"{case.id}: gave the wrong document date")
     if silent or caught:
         return silent, caught, []
@@ -907,6 +933,8 @@ def qualify_transcriber(
 
     One call per report and reader. An API failure is raised, not judged; a reply that can't be used counts as a mistake.
     """
+    if (second_transcriber is None) != (not second_model):  # else one reader's pass would be recorded as a pair's
+        raise ValueError("a pair needs both second_transcriber and second_model")
     found: tuple[list[str], list[str], list[str]] = ([], [], [])
     for case in CASES:
         request, words = _request(case, prompt_version)
@@ -914,7 +942,7 @@ def qualify_transcriber(
             if reader is None:
                 continue
             try:
-                judged = _judge(case, reader.transcribe(request), words)
+                judged = _judge(case, reader.transcribe(request), request, words)
             except RejectedReply as exc:
                 judged = ([], [f"{case.id}: {exc}"], [])
             for total, new in zip(found, judged):

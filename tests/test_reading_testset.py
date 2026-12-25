@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import copy
+import dataclasses
 import hashlib
 
 import pytest
 
+from diagnoser import reading_testset
 from diagnoser.contract import PROMPT_VERSION
 from diagnoser.reading_testset import CASES, KNOWN_GAPS, evaluate_all, qualify_transcriber, render_pdf
 from diagnoser.transcribe import FakeTranscriber, GeminiError, RejectedReply
@@ -93,7 +95,12 @@ def test_harmless_differences_still_pass():
     panel = replies["single_date_panel"]
     panel["lab_results"][0] |= {"collected_at": "2025-03-14", "ref_range": "10 \u2013 40", "unit": "u/l"}
     panel["lab_results"].reverse()
-    del panel["doc_date"]  # extraction then finds the date itself
+    replies["day_first_date"] |= {"doc_date": "2025-03-14"}  # the right day, though the page prints 14/03/2025
+    for row in replies["day_first_date"]["lab_results"]:
+        row["collected_at"] = "2025-03-14"
+    del replies["word_results"]["lab_results"][1]["specimen"]  # "Urine Protein": saying Urine is fair, and so is leaving it out
+    for row in replies["visit_measurements"]["measurements"]:
+        del row["setting"]
     replies["print_date_beside_collection"]["doc_date"] = "03/16/2025"  # printed as well, so a fair reading
     assert _qualify(replies).passed
 
@@ -126,6 +133,8 @@ CAUGHT = "caught_errors"
         pytest.param("single_date_panel", _row("lab_results", 2, ref_range=None), SILENT, id="blank range"),
         pytest.param("print_date_beside_collection", _row("lab_results", 0, collected_at="03/16/2025"), SILENT, id="wrong date"),
         pytest.param("day_first_date", _row("lab_results", 0, collected_at="2025-03-15"), SILENT, id="wrong day-first date"),
+        pytest.param("day_first_date", _row("lab_results", 0, collected_at="2025-14-03"), SILENT, id="day-first date read month first"),
+        pytest.param("day_first_date", lambda r: r.update(doc_date="2025-14-03"), SILENT, id="day-first document date read month first"),
         pytest.param("single_date_panel", _row("lab_results", 1, collected_at=None), SILENT, id="blank date"),
         pytest.param("detection_limit_and_flags", _row("lab_results", 1, flag=None), SILENT, id="printed flag left out"),
         pytest.param("multi_date_cumulative", _row("lab_results", 3, flag="H"), SILENT, id="flag the page doesn't print"),
@@ -143,6 +152,12 @@ CAUGHT = "caught_errors"
         pytest.param("single_date_panel", lambda r: r.update(facility="Other Invented Laboratory"), SILENT, id="wrong facility"),
         pytest.param("single_date_panel", lambda r: r.pop("facility"), CAUGHT, id="no facility"),
         pytest.param("single_date_panel", lambda r: r.update(doc_date="06/15/1985"), SILENT, id="wrong document date"),
+        pytest.param("single_date_panel", lambda r: r.pop("doc_date"), CAUGHT, id="no document date"),
+        pytest.param("single_date_panel", _row("lab_results", 2, specimen="Urine"), SILENT, id="invented specimen"),
+        pytest.param("no_unit_printed", _row("lab_results", 1, specimen="Serum"), SILENT, id="another specimen than the name says"),
+        pytest.param("visit_measurements", _row("measurements", 0, setting="home"), SILENT, id="invented setting"),
+        pytest.param("visit_measurements", _row("measurements", 3, position="standing"), SILENT, id="invented position"),
+        pytest.param("visit_measurements", _row("measurements", 0, method="bathroom scale"), SILENT, id="invented method"),
         pytest.param("single_date_panel", lambda r: r.update(labs=r.pop("lab_results")), CAUGHT, id="outside the contract"),
     ],
 )
@@ -154,6 +169,20 @@ def test_one_mistake_in_one_report_fails_the_reader(case_id, break_it, where):
     assert len(found) == 1 and found[0].startswith(f"{case_id}: "), result
     assert len(result.silent_errors) + len(result.caught_errors) == 1 and result.false_alarms == ()
     assert not result.passed and result.reason.startswith("Failed") and found[0] in result.reason
+
+
+def test_a_document_date_left_out_is_fair_only_where_extraction_finds_it(monkeypatch):
+    replies = _perfect()
+    for reply in replies.values():
+        del reply["doc_date"]
+    result = _qualify(replies)
+    assert result.caught_errors == tuple(f"{case.id}: left out the document date" for case in CASES)
+
+    case = next(c for c in CASES if c.id == "unprinted_date")  # printed as an ISO day, extraction reads it off the page
+    iso = dataclasses.replace(case, lines=(case.lines[0], ((40, "Collected: 2025-03-14"),), *case.lines[2:]))
+    monkeypatch.setattr(reading_testset, "CASES", (iso,))
+    reader = FakeTranscriber({hashlib.sha256(render_pdf(iso)).hexdigest(): replies["unprinted_date"]})
+    assert qualify_transcriber(reader, model="m1").passed
 
 
 def test_a_reader_that_returns_little_or_only_nonsense_fails():
@@ -188,6 +217,12 @@ def test_a_pair_needs_both_readers_right():
     shared = copy.deepcopy(perfect)
     shared["single_date_panel"]["lab_results"][2]["ref_range"] = "60-109"
     assert len(_qualify(shared, shared).silent_errors) == 2
+
+
+@pytest.mark.parametrize("half", [{"second_model": "m2"}, {"second_transcriber": _reader({})}])
+def test_half_a_pair_is_refused(half):
+    with pytest.raises(ValueError, match="pair"):
+        qualify_transcriber(_reader(_perfect()), model="m1", **half)
 
 
 def test_an_unusable_reply_fails_and_an_api_failure_gives_no_verdict():
