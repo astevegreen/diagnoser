@@ -6,7 +6,7 @@ Tiers:
 - ``auto_read``: read by a qualified model on a digital provider lab PDF with all §3.2 checks passing.
 - ``not_checked``: in a document a person verified, on a row Review had folded away and nobody ticked as checked. Used
   and marked like ``auto_read``, but not held back: the person pressed Verify knowing it.
-- ``needs_review``: anything else; held out of the record tables until a person decides.
+- ``needs_review``: anything else, an auto-read document whose date order is in doubt now (`date_order.doubted`) included; held out of the record tables until a person decides.
 
 Auto-read ships switched off (``MachineConfig.auto_read_digital_labs = False``). Switching it off
 returns every unconfirmed auto-read row to ``needs_review`` on the next rebuild without moving files.
@@ -18,7 +18,7 @@ import json
 import re
 import unicodedata
 from collections import Counter
-from collections.abc import Iterable
+from collections.abc import Container, Iterable
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -533,8 +533,9 @@ def derive_document_tiers(
     reviewed_labs: set[str],
     suspended: set[tuple[str, str]],
     wrong_docs: set[str],
+    date_doubts: Container[str] = (),
 ) -> dict[str, list[str]]:
-    """Derive a per-table list of trust tiers for every row in ``rec``."""
+    """Derive a per-table list of trust tiers for every row in ``rec``. ``date_doubts``: the documents of `date_order.doubted`."""
     from diagnoser.records import RECORD_COLUMNS
 
     if rec.get("verified_at") and rec.get("source_kind") != "tabular":  # a mapped table is verified from a sample of its rows
@@ -594,6 +595,7 @@ def derive_document_tiers(
         and lk in reviewed_labs
         and (lk, model) not in suspended
         and doc_id not in wrong_docs
+        and doc_id not in date_doubts
         and not wrong_person
     )
 

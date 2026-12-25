@@ -16,7 +16,7 @@ import tomllib
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from diagnoser import (biometrics, differentials, events, followups, garmin, genome, genome_reports, home_readings, issues, measurements, normalize, reconcile,
+from diagnoser import (biometrics, date_order, differentials, events, followups, garmin, genome, genome_reports, home_readings, issues, measurements, normalize, reconcile,
                        regimen, regimen_propose, rowdrop, rowkey, rxnorm, set_ranges, skipped, trust, untraced, wearables)
 from diagnoser.config import Context, MachineConfig
 from diagnoser.errors import UserError
@@ -225,6 +225,7 @@ def build(conn: sqlite3.Connection, root: Path, *, auto_read: bool = False) -> d
     confirmed_pos, suspended_pairs, wrong_docs = trust.from_events(trust_evs, records)
     qualifications = trust.load_qualifications(root)
     reviewed_labs = trust.first_doc_reviewed_labs(records)
+    date_doubts = date_order.doubted(root, {doc_id: (docs[doc_id]["profile"], rec) for doc_id, rec in records.items()})
     doc_tiers: dict[str, dict[str, list[str]]] = {}
     gone_rows: dict[str, dict[str, set[int]]] = {}
     total_held = 0
@@ -246,6 +247,7 @@ def build(conn: sqlite3.Connection, root: Path, *, auto_read: bool = False) -> d
             reviewed_labs=reviewed_labs,
             suspended=suspended_pairs,
             wrong_docs=wrong_docs,
+            date_doubts=date_doubts,
         )
         doc_tiers[doc_id] = tiers
         held_doc = 0

@@ -727,13 +727,13 @@ From the first combined batch (25 Dec 2026):
 From the second combined batch (25 Dec 2026):
 
 - [ ] **Run the reading test again** (owner, a paid Gemini run). The date rules changed the checks (`checks-v2`) and the test set, so no earlier pass counts and nothing is read automatically until a model passes.
-- [ ] **Reports read automatically under an old date setting keep their dates when it changes** (technical). Offer a list of them to check again.
+- [x] **Reports read automatically under an old date setting keep their dates when it changes** (technical). Done in `fix/recheck-auto-read-dates`: they come back to Review with the reason, and their unchecked results are held until a person verifies them.
 - [ ] **A report whose date order is settled while auto-read is off, or while its model isn't qualified, isn't decided on again when that changes** (technical). It waits in Review, or can be extracted again.
 - [ ] **Editing the privacy list or anyone's birth date makes every report then held for its date order wait for a person** (technical), and Setup doesn't say why. Redoing the order and name checks from the original file on this computer would lift that, with no model call.
 - [x] **A lab that has printed both date orders teaches nothing**, so its reports fell back to the setting. Done in `fix/waiting-report-date-order`: one whose dates can be read both ways waits for a person.
 - [x] **A report still waiting in Review doesn't count against its lab's date order.** Done in `fix/waiting-report-date-order`: while one proves the other order, that lab's other reports whose dates can be read both ways wait too.
 - [ ] **A report held only because another file couldn't be read, or because its lab's order changed while it was read, waits without a reason** (technical, low). So does one released when the report that doubted its lab's order was dismissed. It isn't decided on again by itself once the file opens; it can be reviewed or extracted again.
-- [ ] **Reports already read automatically aren't checked again when a later one from the same lab proves the other date order** (technical). Offer them to be looked at again, with those read under an old date setting.
+- [x] **Reports already read automatically aren't checked again when a later one from the same lab proves the other date order** (technical). Done in `fix/recheck-auto-read-dates`, with those read under an old date setting.
 - [ ] **Labs verified before the date-order change need one more checked report** before their order is known (technical, low).
 - [ ] **A row that needs the second model still waits after its report's date order is settled** (technical), because settling it never calls a model. So does any report that holds a second model's reply, even one the two agreed on.
 - [ ] **An entry logged while an event file can't be opened may not fit once it opens** (technical, low). The Medications page and the phone import (`phone_queue._fits`) check a start, stop or dose change against the entries they can read. When the held file opens, the replay may skip that entry, and it shows only in the skipped count.

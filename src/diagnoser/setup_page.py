@@ -2307,6 +2307,7 @@ def run_extract_action(
         extra["cancel"] = cancel
     if preview.second_pages and getattr(state, "mode", "real") != "fixtures":
         extra["second_transcriber"] = cli.make_second_transcriber(cfg)
+    doubted = review.dates_in_doubt(cfg.data_root) if cfg.auto_read_digital_labs else {}
     rep = extract.run_extract(
         cfg,
         tr,
@@ -2314,12 +2315,13 @@ def run_extract_action(
         on_error=lambda exc: log_exception(state.ctx.logs_dir, exc),
         **extra,
     )
+    dates_note = _hold_doubted_dates(state, cfg, doubted) if cfg.auto_read_digital_labs else ""
     if rep.problems or rep.usage:
         _write_action_log(state.ctx.logs_dir, "extract", "\n".join(rep.problems + rep.usage))
 
     if getattr(rep, "cancelled", False):
         raise TaskCancelled(
-            f"Extract cancelled after staging {rep.staged} file(s) ({rep.rows_read()})."
+            f"Extract cancelled after staging {rep.staged} file(s) ({rep.rows_read()}).{dates_note}"
         )
 
     skipped_count = sum(rep.skipped.values())
@@ -2327,6 +2329,7 @@ def run_extract_action(
            else "No new files were read, so there is nothing new to review.")
     if said := extract.second_summary(rep):
         msg += " " + said
+    msg += dates_note
     if skipped_count:
         msg += f" {skipped_count} file(s) skipped."
         hints: list[str] = []
@@ -2346,6 +2349,22 @@ def run_extract_action(
     if rep.stopped:  # key rejected, quota reached, or Gemini unavailable: the rest wait for the next run
         msg += f" {rep.stopped} {rep.left} file(s) left waiting for the next run."
     return msg
+
+
+def _hold_doubted_dates(state: Any, cfg: MachineConfig, before: dict[str, str]) -> str:
+    """After a run: when a report just read casts doubt on the dates of ones already counted, update the database at once,
+    so that their results are held. Returns what to say of it, "" when no report's dates came into doubt."""
+    after = review.dates_in_doubt(cfg.data_root)
+    note = review.doubts_note(before, after)
+    if not note:
+        return ""
+    try:
+        rebuild.run_rebuild(state.ctx, cfg)
+    except (UserError, OSError, sqlite3.DatabaseError) as exc:
+        if not isinstance(exc, UserError):
+            log_exception(state.ctx.logs_dir, exc)
+        return f" {note}. The database couldn't be updated with this yet, so Trends still counts them: press Update database on Setup."
+    return f" {note}."
 
 
 def reextract_state(root: Path, profile: str, doc_id: str) -> dict[str, Any] | None:

@@ -355,8 +355,8 @@ _KIND_BADGES = {
 }
 
 
-# verified records, qualifications, reviewed labs, confirmed row indices (keyed by profile token), suspended pairs, documents with a wrong value
-_TrustContext = tuple[dict[str, dict], list[dict], set[str], dict[tuple[str, str, str], set[int]], set[tuple[str, str]], set[str]]
+# verified records, qualifications, reviewed labs, confirmed row indices (keyed by profile token), suspended pairs, documents with a wrong value, documents whose date order is in doubt now (and why)
+_TrustContext = tuple[dict[str, dict], list[dict], set[str], dict[tuple[str, str, str], set[int]], set[tuple[str, str]], set[str], dict[str, str]]
 
 
 def _load_trust_context(root: Path) -> _TrustContext:
@@ -364,6 +364,7 @@ def _load_trust_context(root: Path) -> _TrustContext:
     from diagnoser import events, trust
 
     records_by_id: dict[str, dict] = {}
+    owner_of: dict[str, str] = {}
     profiles_seen: set[str] = set()
     vroot = root / "verified"
     if vroot.is_dir():
@@ -379,6 +380,7 @@ def _load_trust_context(root: Path) -> _TrustContext:
                         continue
                     if isinstance(rec, dict):
                         records_by_id[f.stem] = rec
+                        owner_of[f.stem] = prof_dir.name
     eroot = root / "events"
     if eroot.is_dir():
         for prof_dir in sorted(eroot.iterdir()):
@@ -401,7 +403,25 @@ def _load_trust_context(root: Path) -> _TrustContext:
         confirmed_tok,
         suspended,
         wrong_docs,
+        date_order.doubted(root, {doc_id: (owner_of[doc_id], rec) for doc_id, rec in records_by_id.items()}),
     )
+
+
+def dates_in_doubt(root: Path) -> dict[str, str]:
+    """The documents read automatically whose date order is in doubt now (`date_order.doubted`); none when the files can't be read."""
+    try:
+        return _load_trust_context(root)[-1]
+    except (UserError, OSError):
+        return {}
+
+
+def doubts_note(before: dict[str, str], after: dict[str, str]) -> str:
+    """What a page says of the reports whose dates came into doubt between two `dates_in_doubt`; "" when none did."""
+    n = len(set(after) - set(before))
+    if not n:
+        return ""
+    return (f"{n} report{'s' if n > 1 else ''} read automatically earlier may have month and day swapped, "
+            f"so {'they wait' if n > 1 else 'it waits'} in Review for you to check the dates")
 
 
 def _auto_read_tier_counts(
@@ -416,7 +436,7 @@ def _auto_read_tier_counts(
     from diagnoser import trust
     from diagnoser.records import RECORD_COLUMNS
 
-    _records, quals, reviewed_labs, confirmed_tok, suspended, wrong_docs = trust_ctx
+    _records, quals, reviewed_labs, confirmed_tok, suspended, wrong_docs, date_doubts = trust_ctx
     doc_confirmed = {t: confirmed_tok.get((profile, doc_id, t), set()) for t in RECORD_COLUMNS}
     tiers = trust.derive_document_tiers(
         doc_id,
@@ -427,6 +447,7 @@ def _auto_read_tier_counts(
         reviewed_labs=reviewed_labs,
         suspended=suspended,
         wrong_docs=wrong_docs,
+        date_doubts=date_doubts,
     )
     held = sum(1 for row_tiers in tiers.values() for tier in row_tiers if tier == trust.NEEDS_REVIEW)
     promoted = sum(1 for row_tiers in tiers.values() for tier in row_tiers if tier == trust.AUTO_READ)
@@ -489,8 +510,8 @@ def _waiting_items(root: Path, *, auto_read: bool = False) -> list[tuple[str, st
                 found.append((profile, doc_id, data))
     for profile, doc_id, data in found:
         vp = verified_path(root, profile, doc_id)
-        keep = False
-        if is_reopened_current(root, profile, doc_id, data) or not vp.exists():
+        keep = reopened = is_reopened_current(root, profile, doc_id, data)
+        if not vp.exists():
             keep = True
         else:
             try:
@@ -502,9 +523,9 @@ def _waiting_items(root: Path, *, auto_read: bool = False) -> list[tuple[str, st
                     trust_ctx = _load_trust_context(root)
                 held, promoted, _tiers = _auto_read_tier_counts(profile, doc_id, vrec, auto_read=auto_read, trust_ctx=trust_ctx)
                 if held > 0:
-                    data = dict(data)
-                    data["_auto_read_held"] = held
-                    data["_auto_read_promoted"] = promoted
+                    data = data | {"_date_doubt": trust_ctx[-1].get(doc_id)}
+                    if not reopened:
+                        data |= {"_auto_read_held": held, "_auto_read_promoted": promoted}
                     keep = True
         if keep:
             rec = data["record"]
@@ -565,6 +586,7 @@ def queue_items(root: Path, *, auto_read: bool = False) -> list[dict]:
             "has_draft": bool(_draft(staging)),
             "auto_read_held": int(staging.get("_auto_read_held") or 0),
             "auto_read_promoted": int(staging.get("_auto_read_promoted") or 0),
+            "date_doubt": date_order.DOUBTS.get(staging.get("_date_doubt"), ""),
             "possible_duplicate": False,
             "new_copy_of": (read_original(root, entry) if entry else None) or "",
         }
@@ -1227,6 +1249,10 @@ def screen(root: Path, profile: str, doc_id: str, typed: dict[str, str] | None =
     staging = load(root, profile, doc_id) if typed is None else _load_for(root, profile, doc_id, typed)
     drawn_from = record_hash(staging["record"])
     draft = _draft(staging) if typed is None else _form_values(typed, staging["record"])
+    auto_read = bool(cfg is not None and cfg.auto_read_digital_labs)
+    waiting = _waiting_items(root, auto_read=auto_read)
+    if doubt := next((data.get("_date_doubt") for p, d, data in waiting if (p, d) == (profile, doc_id)), None):
+        staging = date_order.in_doubt(staging, doubt)
     staging, said_order = date_order.reread(staging, draft.get("date_order")), draft.get("date_order_said") == "on"
     rec = _prefilled(staging)
     gone: dict[str, set[int]] = {}
@@ -1310,8 +1336,7 @@ def screen(root: Path, profile: str, doc_id: str, typed: dict[str, str] | None =
     from diagnoser import long_texts, note_reading
     from diagnoser.inventory import Inventory
 
-    auto_read = bool(cfg is not None and cfg.auto_read_digital_labs)
-    q = queue(root, auto_read=auto_read)
+    q = [(p, d) for p, d, _data in waiting]
     here = q.index((profile, doc_id)) if (profile, doc_id) in q else -1
     tabular_full = False
     if rec.get("source_kind") == TABULAR:
@@ -1376,7 +1401,9 @@ def screen(root: Path, profile: str, doc_id: str, typed: dict[str, str] | None =
         "redacted_count": redacted_count,
         "uncited_lines": staging.get("uncited_lines") or [],
         "unread_rows": staging.get("unread_rows") or [],
-        "doc_checks": [DOC_CHECK_LABELS[k] for k in DOC_CHECK_LABELS if any(c.get("kind") == k for c in staging.get("checks") or [])],
+        "doc_checks": ([f"{date_order.DOUBTS[doubt]}, so month and day may be swapped here. This report was read automatically: check each date. "
+                        "Results nobody has checked stay out of Trends and briefs until you verify it."] if doubt else [])
+        + [DOC_CHECK_LABELS[k] for k in DOC_CHECK_LABELS if any(c.get("kind") == k for c in staging.get("checks") or [])],
         "wrong_person": staging.get("wrong_person") or [],
         "second_notes": second_notes,
         "candidate_dates": _shown_candidate_dates(staging, labs, others),
@@ -2442,7 +2469,7 @@ def restore(root: Path, profile: str, doc_id: str, machine: str, now: str | None
     except OSError:
         atomic_write_text(path, before)
         raise
-    if date_order.proves(staging):  # it doubts its lab's order again
+    if date_order.of(staging):  # it may doubt its lab's order again, and what settled its own may have changed since
         _dates_again(root, profile, None)
     return event
 
