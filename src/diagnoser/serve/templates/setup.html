@@ -472,7 +472,7 @@
         <input type="text" id="second-model" name="second_model" value="{{ second_model.name }}" autocomplete="off" spellcheck="false" maxlength="70" aria-describedby="second-model-hint">
         <span id="second-model-hint" class="muted hint">Some results print no normal range, so no check can vouch for them and they wait in Review. Name another Gemini model here, exactly as Google lists it, and Diagnoser sends such a report to it as well: all its pages go a second time, to the same Gemini account. A result then counts without you only when both models read it alike. This costs more, and is used only while auto-read is on. Leave it empty for no second model.</span>
       </div>
-      {% if second_model.same %}<p class="banner warn">This is the model Diagnoser already reads with, so it isn't used as a second one. Name a different model, or empty the box.</p>
+      {% if second_model.same %}<p class="banner warn">This is the model Diagnoser already reads with, or could be under another name, so it isn't used as a second one. Name a different model, or empty the box.</p>
       {% elif second_model.name and not second_model.in_use %}<p class="banner info" id="second-model-waiting">Nothing is sent to the second model for now: auto-read has to be on, and both models have to pass the reading test below.</p>{% endif %}
       <button type="submit" class="secondary">Save auto-read setting</button>
     </form>

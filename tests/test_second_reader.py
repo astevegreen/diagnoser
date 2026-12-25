@@ -5,13 +5,15 @@ from __future__ import annotations
 import copy
 import html
 import json
+import re
 import sqlite3
 from dataclasses import replace
+from types import SimpleNamespace
 
 import pytest
 
-from diagnoser import cli, extract, inventory, keystore, reading_testset, sending, setup_page, transcribe, trust
-from diagnoser.config import ConfigError, MachineConfig
+from diagnoser import cli, extract, inventory, keystore, reading_testset, sending, setup_page, textdoc, transcribe, trust
+from diagnoser.config import ConfigError, MachineConfig, same_model
 from diagnoser.contract import PROMPT_VERSION
 from diagnoser.errors import UserError
 from diagnoser.inventory import sha256_file
@@ -463,3 +465,178 @@ def test_a_test_started_from_a_page_that_named_another_cost_is_refused(pfx):
     _state, client = _client(pfx)
     r = client.post("/setup/tasks/reading-test", data={"second_model": ""}, headers=POST)
     assert r.status_code == 422 and "second model changed" in html.unescape(r.text) and first.calls == second.calls == []
+
+
+# ---- one model under two names ------------------------------------------------------------
+
+RELEASES = [
+    FIRST, f"{FIRST}-001", f"{FIRST}-latest", f"{FIRST}-preview", f"{FIRST}-preview-12-2026", f"{FIRST}-20261201", f"{FIRST}-exp-1206",
+    f"{FIRST}-preview-dec-2026", f"{FIRST}.v2", f"{FIRST}-rc1", "gemini-4.0-hydrogen", "gemini-4-preview-hydrogen",
+    "gemini-hydrogen-latest", "gemini-hydrogen", "gemini-exp-1206", "gemini-latest",
+]
+
+
+@pytest.mark.parametrize("name", RELEASES)
+def test_another_name_for_the_first_model_is_never_a_second_opinion(name, lab):
+    assert same_model(name, FIRST) and same_model(FIRST, name) and same_model(f"models/{name}", FIRST)
+    cfg = replace(lab.cfg, second_model=name)  # as if typed into machine.toml by hand
+    assert transcribe.second_model(cfg) == "" and cli.make_second_transcriber(cfg) is None
+    with pytest.raises(UserError, match="already reads with"):
+        setup_page.parse_second_model(name)
+    _qualify(lab.data_root, name)  # even with a pass on file
+    assert extract.pair_ready(cfg, FIRST) == "" and not trust.is_qualified(
+        trust.load_qualifications(lab.data_root), reader=READER, model=FIRST, prompt_version=PROMPT_VERSION,
+        checks_version=trust.CHECKS_VERSION, second_reader=READER, second_model=name)
+
+
+@pytest.mark.parametrize("name", [SECOND, "gemini-4-hydrogen-lite", "gemini-4-hydrogen-8b", "gemini-3-hydrogen", "gemini-4.5-hydrogen", "gemini-4-helium-preview"])
+def test_a_different_model_still_is(name):
+    assert not same_model(name, FIRST) and setup_page.parse_second_model(name) == name
+
+
+def test_no_name_is_no_model():
+    assert not same_model("", "") and not same_model(None, FIRST) and not same_model(FIRST, None)
+
+
+def test_a_document_that_names_one_model_twice_isnt_promoted(lab):
+    _read(lab, _model(lab, model=SECOND))
+    path = lab.data_root / "verified" / "pa" / f"{_doc(lab)}.json"
+    rec = _verified(lab)
+    rec["reading"]["second_model"] = f"{FIRST}-latest"
+    path.write_text(json.dumps(rec), encoding="utf-8")
+    _qualify(lab.data_root, f"{FIRST}-latest")
+    assert _loaded(lab) == [GLUCOSE]
+
+
+def _answering(reader, version):
+    reader.answered_by = version
+    return reader
+
+
+def test_gemini_saying_who_answered_is_kept_and_compared(lab):
+    first, second = _answering(_model(lab), f"{FIRST}-001"), _answering(_model(lab, model=SECOND), f"{FIRST}-002")
+    rep = _read(lab, second, first=first)
+    assert (rep.auto_read, rep.second_read, rep.second_failed, rep.second_same) == (1, 0, 0, True) and _loaded(lab) == [GLUCOSE]
+    assert "Name a different model" in "\n".join(extract.summary(rep)) and any("same model" in p for p in rep.problems)
+    kept = _staging(lab)["transcripts"]
+    assert [kept[s]["model_version"] for s in ("main", SECOND_READER_SLOT)] == [f"{FIRST}-001", f"{FIRST}-002"]
+    (lab.data_root / "verified" / "pa" / f"{_doc(lab)}.json").unlink()
+    again = _read(lab, _model(lab, model=SECOND))  # from the kept replies: still one model
+    assert again.second_same and again.second_read == 0 and _loaded(lab) == [GLUCOSE]
+
+
+def test_two_versions_of_two_models_are_two_readers(lab):
+    rep = _read(lab, _answering(_model(lab, model=SECOND), f"{SECOND}-001"), first=_answering(_model(lab), f"{FIRST}-001"))
+    assert (rep.second_read, rep.second_same) == (1, False) and _loaded(lab) == [FERRITIN, GLUCOSE]
+
+
+def test_one_model_under_two_names_is_asked_only_once_in_a_run():
+    reader, rep = extract.SecondReader(_Failing(UserError("asked")), same=True), extract.ExtractReport()
+    assert reader.read(None, None, "d", rep) is None and rep.second_failed == 0 and reader.transcriber.calls == 0
+
+
+def test_gemini_reports_its_version():
+    def client(**more):
+        return SimpleNamespace(models=SimpleNamespace(generate_content=lambda **kw: SimpleNamespace(text="{}", **more)))
+
+    request = transcribe.TranscribeRequest("0" * 64, ())
+    reader = transcribe.GeminiTranscriber(SECOND, client=client(model_version=f"{SECOND}-001"))
+    reader.transcribe(request)
+    assert reader.answered_by == f"{SECOND}-001"
+    reader._client = client()
+    reader.transcribe(request)
+    assert reader.answered_by == ""
+
+
+def test_the_reading_test_stops_when_one_model_answers_for_both(pfx):
+    first, second = pfx.use(_answering(_reader(_perfect()), f"{FIRST}-001"), _answering(_reader(_perfect()), FIRST))
+    _state, client = _client(pfx)
+    body = html.unescape(json.dumps(_start(client)))
+    assert "Name a different model under Second model" in body and len(first.calls) == len(second.calls) == 1
+    assert trust.load_qualifications(pfx.data_root) == []
+
+
+# ---- never more than the page showed ------------------------------------------------------
+
+
+def _hidden(page: str) -> dict:
+    return {n: re.search(rf'name="{n}" value="([^"]*)"', page).group(1) for n in ("shown_pages", "shown_second_model")}
+
+
+@pytest.fixture
+def opened(lab, monkeypatch, fake_keyring):  # noqa: F811
+    """The Extract page's button, and the two models it would call."""
+    monkeypatch.setattr(keystore, "has_gemini_key", lambda: True)
+    lab.first, lab.second = _model(lab), _model(lab, model=SECOND)
+    monkeypatch.setattr(cli, "make_transcriber", lambda: lab.first)
+    monkeypatch.setattr(cli, "make_second_transcriber", lambda cfg: lab.second)
+    _state, lab.client = _client(lab)
+    lab.open = lambda: _hidden(lab.client.get("/setup/run/extract").text)
+    return lab
+
+
+def _second_off(fx, name="") -> None:
+    cfg = fx.ctx.load()
+    cfg.second_model = name
+    fx.ctx.save(cfg)
+
+
+@pytest.mark.parametrize("path", ["/setup/tasks/extract", "/setup/run/extract"])
+def test_a_page_left_open_sends_no_more_than_it_showed(opened, path):
+    _second_off(opened)
+    shown = opened.open()
+    assert shown["shown_second_model"] == ""
+    _second_off(opened, SECOND)  # set in another tab: the lab reports now go twice
+    now = extract.dry_run(opened.ctx.load(), FIRST)
+    r = opened.client.post(path, data={"file_type": "all"} | shown, headers=POST)
+    said = html.unescape(r.text)
+    assert r.status_code == 422 and f"would now send up to {now.pages} pages, {now.estimate}" in said
+    assert f"had shown {shown['shown_pages']} pages in all, and not that model" in said and "Check this batch's pages" in said
+    assert opened.first.calls == opened.second.calls == []
+    # a smaller batch fits in the count, but its second model was never shown
+    r = opened.client.post(path, data={"file_type": "pdf", "batch_limit": "3"} | shown, headers=POST)
+    assert r.status_code == 422 and "not that model" in html.unescape(r.text) and opened.first.calls == []
+
+
+def test_new_files_since_the_page_was_opened_ask_again(opened):
+    state, _ = _client(opened)
+    plan = extract.dry_run(opened.cfg, FIRST)
+    fewer = setup_page.ShownPages(plan.pages - 1, SECOND)
+    with pytest.raises(setup_page.PagesChanged, match=f"up to {plan.pages} pages") as exc:  # the run checks too, not only the route
+        setup_page.run_extract_action(state, opened.cfg, opened.first, shown=fewer)
+    assert opened.first.calls == [] and exc.value.href.startswith("/setup/run/extract?file_type=all")
+
+
+def test_a_page_that_still_holds_starts_any_batch_it_covers(opened):
+    shown = opened.open()
+    assert shown == {"shown_pages": str(extract.dry_run(opened.cfg, FIRST).pages), "shown_second_model": SECOND}
+    r = opened.client.post("/setup/run/extract", data={"file_type": "pdf"} | shown, headers=POST)
+    assert r.status_code < 400 and opened.first.calls and len(opened.second.calls) == 1
+
+
+def test_a_garbled_count_counts_as_none_shown():
+    assert setup_page.parse_shown(None, None) is None
+    assert setup_page.parse_shown("x", None) == setup_page.ShownPages(0, "")
+
+
+def test_a_document_that_becomes_a_clinics_during_the_run_isnt_sent_twice(lab):
+    """It was the owner's own when the run counted its pages, so the estimate holds no second call for it."""
+    doc = _doc(lab)
+    sending.set_authors(lab.data_root, {doc: "self"})
+    private = lab.data_root / "private"
+    entry = inventory.Inventory.load_or_empty(private / "inventory.json").entries[doc]
+    masker = textdoc.Masker.from_identities(private / "identities.json", personal=True)
+    sending.decide(lab.data_root, doc, "send", sending.outgoing(lab.files["ferritin"], entry, masker).mark)
+    first, second = _model(lab), _model(lab, model=SECOND)
+    assert extract.dry_run(lab.cfg, FIRST, [doc]).second_pages == 0
+    refresh = extract.Batch.refresh
+
+    def changed(self, doc_id):
+        sending.set_authors(lab.data_root, {doc: "provider"})
+        return refresh(self, doc_id)
+
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(extract.Batch, "refresh", changed)
+        rep = _read(lab, second, first=first)
+    assert (rep.staged, rep.auto_read) == (1, 1), (rep.skipped, rep.problems)
+    assert len(first.calls) == 1 and second.calls == [] and _loaded(lab) == [GLUCOSE]

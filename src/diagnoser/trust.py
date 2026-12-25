@@ -23,6 +23,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from diagnoser import normalize, rowkey
+from diagnoser.config import same_model
 from diagnoser.dates import is_iso_day
 from diagnoser.errors import UserError
 from diagnoser.paths import atomic_write_text
@@ -280,7 +281,11 @@ def is_qualified(
     second_reader: str | None = None,
     second_model: str | None = None,
 ) -> bool:
-    """True only when an exact qualification record exists with ``passed is True``."""
+    """True only when an exact qualification record exists with ``passed is True``.
+
+    Never for a pair that is one model under two names, whatever the record says: it can't vouch for itself."""
+    if same_model(model, second_model):
+        return False
     target = _qual_key(
         reader=reader,
         model=model,

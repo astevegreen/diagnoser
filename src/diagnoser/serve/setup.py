@@ -413,6 +413,8 @@ def setup_router(state, render, load, messages: dict[str, tuple[str, str]]) -> A
         file_type: str = Form("all"),
         batch_limit: str = Form(""),
         confirm_pages: str = Form(""),
+        shown_pages: str | None = Form(None),
+        shown_second_model: str = Form(""),
     ):
         local_note = text_as_note == "1"
 
@@ -421,6 +423,7 @@ def setup_router(state, render, load, messages: dict[str, tuple[str, str]]) -> A
             return setup_page.run_extract_action(
                 s, c, text_as_note=local_note, file_type=file_type, batch_limit=limit,
                 confirm_pages=setup_page.parse_confirm_pages(confirm_pages),
+                shown=setup_page.parse_shown(shown_pages, shown_second_model),
             )
 
         return _run_action(request, _do, action="extract")
@@ -619,6 +622,7 @@ def setup_router(state, render, load, messages: dict[str, tuple[str, str]]) -> A
         batch_limit_raw = str(form.get("batch_limit") or "")
         text_as_note = str(form.get("text_as_note") or "") == "1"
         confirm_pages = setup_page.parse_confirm_pages(str(form.get("confirm_pages") or ""))
+        shown = setup_page.parse_shown(form.get("shown_pages"), form.get("shown_second_model"))
         backup_dest = str(form.get("backup_dest") or "")
 
         cfg = load(state)
@@ -692,7 +696,7 @@ def setup_router(state, render, load, messages: dict[str, tuple[str, str]]) -> A
                     raise UserError("no Gemini API key is stored; the owner runs `uv run diagnoser set-gemini-key` in their own terminal")
                 setup_page.check_extract_pages(  # refused here, before the task starts, so the page shows it at once
                     cfg, doc_ids, text_as_note=text_as_note, confirmed_pages=confirm_pages,
-                    model=transcribe.DEFAULT_MODEL, file_type=file_type, batch_limit=limit,
+                    model=transcribe.DEFAULT_MODEL, file_type=file_type, batch_limit=limit, shown=shown,
                 )
             elif action == "reading-test":
                 if getattr(state, "mode", "real") == "fixtures":
@@ -775,6 +779,7 @@ def setup_router(state, render, load, messages: dict[str, tuple[str, str]]) -> A
                         file_type=file_type,
                         batch_limit=limit,
                         confirm_pages=confirm_pages,
+                        shown=shown,
                         on_progress=_on_progress,
                         cancel=task.cancel_event,
                     )
