@@ -2102,7 +2102,8 @@ def verify(root: Path, profile: str, doc_id: str, form: dict[str, str], machine:
         else:
             atomic_write_text(target, before)
         raise
-    staging = staged | {"status": "verified", "verified_at": now}
+    left_out = {t: {i for i in range(len(staging["record"].get(t) or [])) if _leaves(form, _tables()[t][0], i)} for t in _DAY_FIELDS}
+    staging = staged | date_order.settled(staging, rec, left_out) | {"status": "verified", "verified_at": now}
     for k in ("review", "reopened", "reading"):
         staging.pop(k, None)
     try:
@@ -2915,6 +2916,8 @@ def mask_and_rescrub(
                     if not any(r.get("revision", 1) == before.get("revision", 1) for r in kept):
                         kept.append(before)
                     st["revisions"] = sorted(kept, key=lambda r: r.get("revision", 1))
+                    if to_drop and isinstance(st.get("date_reads"), list):
+                        st["date_reads"] = date_order.moved(st["date_reads"], to_drop)
                     if st.get("status") == REOPENED and isinstance(st.get("reopened"), dict):
                         st["reopened"]["from_revision"] = revision
                         under = (open_reading(st) or {}).get("before", {})  # the note under a reading keeps its history too

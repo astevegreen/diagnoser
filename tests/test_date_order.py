@@ -389,6 +389,53 @@ def test_a_correction_of_something_else_leaves_the_order_alone(reports):
     assert _day(after) == MARCH and (after["date_order"], after["date_order_basis"]) == (DAY_FIRST, "person")
 
 
+def test_a_correction_shows_how_a_switched_document_was_read_and_can_take_it_back(reports):
+    doc = reports.add()
+    reports.switch(doc, DAY_FIRST)
+    reports.verify(doc)
+    key = trust.lab_key({"facility": "Synth Lab"})
+    review.reopen(reports.root, "pa", doc, "desktop")
+    m = reports.screen(doc)
+    assert m["date_order"]["examples"] == [{"printed": "05/03/2025", "now": "2025-03-05", "other": "2025-05-03"}] and not m["date_order"]["apart"]
+    assert (m["doc_date_read"], m["doc_date_how"]) == ("05/03/2025", ", day first, as a person said for this document")
+    # Typed back by hand, the order is taken back too, and the lab goes by the new one.
+    may = "2025-05-03"
+    rec = reports.verify(doc, doc_date=may, **{"lab-0-collected_at": may, "lab-1-collected_at": may})
+    assert (rec["date_order"], rec["date_order_basis"]) == (MONTH_FIRST, "person")
+    assert date_order.lab_order(reports.root, "pa", key) == MONTH_FIRST
+
+
+def _two_dates(reports):
+    """A report whose two rows have dates of their own, as staged: 05/03/2025 and 06/03/2025."""
+    doc = reports.add()
+    staging = reports.staged(doc)
+    staging["record"]["lab_results"][1]["collected_at"] = "2025-06-03"
+    for r in staging["date_reads"]:
+        if r["i"] == 1:
+            r |= {"printed": "06/03/2025", "iso": "2025-06-03"}
+    review.staging_path(reports.root, "pa", doc).write_text(json.dumps(staging), encoding="utf-8")
+    return doc
+
+
+def test_a_correction_turns_every_row_after_one_was_dropped(reports):
+    doc = _two_dates(reports)
+    reports.verify(doc, **{"lab-0-drop": "on"})
+    review.reopen(reports.root, "pa", doc, "desktop")
+    assert reports.screen(doc)["labs"][0]["date_read"] == "06/03/2025"
+    reports.switch(doc, DAY_FIRST)
+    assert _day(reports.verify(doc)) == ("2025-03-05", {"2025-03-06"})
+
+
+def test_a_correction_of_an_older_file_says_which_dates_the_button_may_leave(reports):
+    doc = _two_dates(reports)
+    old = reports.staged(doc)["date_reads"]
+    reports.verify(doc, **{"lab-0-drop": "on"})
+    path = review.staging_path(reports.root, "pa", doc)
+    path.write_text(json.dumps(reports.staged(doc) | {"date_reads": old}), encoding="utf-8")  # as saved before rows were followed
+    review.reopen(reports.root, "pa", doc, "desktop")
+    assert reports.screen(doc)["date_order"]["apart"] == 2
+
+
 def test_a_held_order_isnt_counted_as_a_silent_error(reports):
     def errors(doc):
         lines = [ln for path in (reports.root / "events").rglob("*.jsonl") for ln in path.read_text(encoding="utf-8").splitlines()]

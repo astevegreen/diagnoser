@@ -460,6 +460,27 @@ def reread(staging: dict, order: str | None) -> dict:
     return out
 
 
+def moved(reads: list, gone: dict[str, set[int]]) -> list[dict]:
+    """The date reads of a document whose rows in `gone` (table -> places) were taken out: the later rows have moved up."""
+    return [r if r.get("i") is None else r | {"i": r["i"] - sum(g < r["i"] for g in gone.get(r.get("table"), ()))}
+            for r in reads if isinstance(r, dict) and r.get("i") not in gone.get(r.get("table"), ())]
+
+
+def settled(staging: dict, kept: dict, gone: dict[str, set[int]]) -> dict:
+    """The parts of a staging file that go by the record just verified, for a correction of it: its date reads at the
+    rows' new places, and those, the dates offered and the order as they were verified. `kept` is the verified record."""
+    fact = of(staging)
+    if fact is None:
+        return {}
+    order, on = kept.get("date_order") or fact["order"], _on(staging)
+    out: dict = {"date_reads": [r | {"iso": read(r["table"], r["printed"], order, on)[0]} for r in moved(_reads(staging), gone)]}
+    if isinstance(staging.get("date_order"), dict):
+        out["date_order"] = staging["date_order"] | {"order": order, "basis": kept.get("date_order_basis") or UNSET, "hold": False}
+        if len(offered := (staging["date_order"].get("offered") or {}).get(order) or []) >= 2:
+            out["candidate_dates"] = offered
+    return out
+
+
 def turned(day: str) -> str:
     """An ISO day with its month and day the other way round; as it is when that is no day."""
     try:
@@ -485,7 +506,10 @@ def shown(staging: dict, said: bool = False) -> dict | None:
     if fact is None or not (either or (fact["basis"] == CONFLICT and fact.get("numeric"))):
         return None
     order = fact["order"]
+    # A date typed over, or one whose row has moved since: the switch leaves it, so the page says so.
+    apart = sum((_place(staging["record"], r) or {}).get(r.get("field")) != r.get("iso") for r in either)
     return {
+        "apart": apart,
         "order": order, "words": _WORDS[order], "why": _WHY[PERSON if said else fact["basis"]],
         "other": OTHER[order], "other_words": _WORDS[OTHER[order]], "said": said, "unsure": bool(fact.get("hold")) and not said,
         "examples": [{"printed": r["printed"], "now": r["iso"], "other": read(r["table"], r["printed"], OTHER[order], _on(staging))[0]} for r in either[:1]],
