@@ -82,7 +82,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from diagnoser.checks import comparator, is_number, measured_fields, parse_range, signed_number, to_number
-from diagnoser import cultures, doclines, family, ideas, markdown_view, measurements, pictures, questionnaires, rowkey
+from diagnoser import cultures, date_order, doclines, family, ideas, markdown_view, measurements, pictures, questionnaires, rowkey
 from diagnoser.dates import date_precision, is_ahead, is_iso_day, normalize_compact_date, normalize_valid_compact_date, resolve_date_form
 from diagnoser.errors import UserError
 from diagnoser.events import append as append_event
@@ -203,6 +203,7 @@ CONTEXT_LABELS: tuple[tuple[str, str], ...] = (
 _CONTEXT_CODES = frozenset(_CONTEXTS)
 PAGE_DPI = 110
 REOPENED = "reopened"
+_ORDER_KEYS = ("date_order", "date_order_said")  # the order the page gave the dates in, and "on" once the person picked it
 _META = ("revision", "machine", "verified_at", "reading", "not_checked", "answered")
 # The tables whose rows Review may fold away when nothing is doubtful about them: only numbers, which the checks read
 # against the page. A row of any other table is always shown, since no check says its words are right.
@@ -229,7 +230,7 @@ CHECK_LABELS = {
     "also_a_lab_result": "this result is also among the lab results; keep it in one place",
     "value_not_a_number": "the value has digits but isn't a number under this mapping's decimal mark",
     "bad_collection_date": "the collection date is in the future or before the birth year",
-    "date_unread": "the date can't be read as year, month and day (it may be printed day first); type it as YYYY-MM-DD",
+    "date_unread": "the date can't be read as year, month and day (it may be printed in the other order); type it as YYYY-MM-DD",
     "engines_disagree": "the local OCR reads a different value on this row",
     "passes_disagree": "the second reading of this poor page differs",
     "flag_disagrees": "the printed flag disagrees with the range",
@@ -274,6 +275,7 @@ CHECK_LABELS = {
 # file (`_staging_from_verified`), which keeps that they were raised but not the names or the dates.
 DOC_CHECK_LABELS = {
     "wrong_person": "This document may print another person's name and not this one's. Check that it is in the right person's folder before verifying.",
+    date_order.UNSURE: "This document's dates could be read month first or day first, and nothing settled which. Check each date.",
     "multiple_candidate_dates": "This document prints several dates. Check that each row has its collection date.",
 }
 
@@ -1128,7 +1130,9 @@ def screen(root: Path, profile: str, doc_id: str, typed: dict[str, str] | None =
 
     `typed` is a submitted form that couldn't be saved; its values are shown in place of the saved draft's."""
     staging = load(root, profile, doc_id)
-    rec, draft = _prefilled(staging), _draft(staging) if typed is None else _form_values(typed, staging["record"])
+    draft = _draft(staging) if typed is None else _form_values(typed, staging["record"])
+    staging, said_order = date_order.reread(staging, draft.get("date_order")), draft.get("date_order_said") == "on"
+    rec = _prefilled(staging)
     gone: dict[str, set[int]] = {}
     reopened = staging.get("status") == REOPENED
     if reopened:  # rows dropped on the Rows page are in the verified record, marked here
@@ -1180,6 +1184,7 @@ def screen(root: Path, profile: str, doc_id: str, typed: dict[str, str] | None =
                     remembered_fact = "Not confirmed" if prior == ideas.SUSPECTED else "Stated"
             if table in _DAY_FIELDS and _date_refused(table, values.get(_DAY_FIELDS[table])):  # of the value shown: gone once fixed
                 kinds.append("event_date_unread" if table in HAPPENED else "date_unread")
+            printed = next((p for f in _DAY_FIELDS.values() if f in values and (p := date_read(table, i, f, values[f]))), None)
             out.append({
                 "only_date": kinds in (["date_unread"], ["event_date_unread"]),
                 "i": i, "page": item.get("page"), "place": place(item), "values": values, "drop": draft.get(f"{prefix}-{i}-drop") == "on",
@@ -1187,9 +1192,7 @@ def screen(root: Path, profile: str, doc_id: str, typed: dict[str, str] | None =
                 "said": said,
                 "remembered_fact": remembered_fact,
                 "page_dropped": i in gone.get(table, set()),
-                "date_read": next(
-                    (p for f in _DAY_FIELDS.values() if f in values and (p := date_read(table, i, f, values[f]))), None
-                ),
+                "date_read": printed, "date_how": date_order.how(staging, printed, said_order),
             })
         return out
 
@@ -1254,7 +1257,7 @@ def screen(root: Path, profile: str, doc_id: str, typed: dict[str, str] | None =
     }
     return {
         "profile": profile, "doc_id": doc_id,
-        "doc": doc_vals, "doc_date_read": doc_date_read,
+        "doc": doc_vals, "doc_date_read": doc_date_read, "doc_date_how": date_order.how(staging, doc_date_read, said_order),
         "doc_date_check": CHECK_LABELS["date_unread"] if _date_refused("record", doc_vals["doc_date"]) else None,
         "doc_types": DOC_TYPES, "doc_type_codes": _DOC_TYPE_CODES,
         "context_labels": CONTEXT_LABELS, "context_codes": _CONTEXT_CODES, "kind_labels": KIND_LABELS,
@@ -1278,6 +1281,7 @@ def screen(root: Path, profile: str, doc_id: str, typed: dict[str, str] | None =
         "doc_checks": [DOC_CHECK_LABELS[k] for k in DOC_CHECK_LABELS if any(c.get("kind") == k for c in staging.get("checks") or [])],
         "wrong_person": staging.get("wrong_person") or [],
         "candidate_dates": _shown_candidate_dates(staging, labs, others),
+        "date_order": date_order.shown(staging, said_order),
         "encoding": staging.get("encoding"),
         "labs": labs,
         "first_check": next((lab["i"] for lab in labs if lab["checks"]), None),
@@ -1364,7 +1368,8 @@ def fallback_screen(profile: str, doc_id: str, form: dict[str, str]) -> dict:
         "labs": labs, "first_check": None, "flagged": 0, "total_rows": len(labs) + sum(len(g["rows"]) for g in others),
         "folded": {}, "folded_total": 0, "focused_review": False, "focus": None,
         # Posted again as they came, so a row nobody checked doesn't become checked on the way through this page.
-        "kept_fields": [(k, form[k]) for t in FOLDED for k in (f"folded-{t}", f"checked-{t}") if k in form],
+        "kept_fields": [(k, form[k]) for t in FOLDED for k in (f"folded-{t}", f"checked-{t}") if k in form]
+        + [(k, form[k]) for k in _ORDER_KEYS if k in form],
         "others": others, "field_labels": FIELD_LABELS, "long_fields": LONG_FIELDS,
         "has_draft": False, "reopened": None, "position": 0, "total": 0, "next": None,
         "progress": {"verified": 0, "waiting": 0, "total": 0, "skipped": 0},
@@ -1478,7 +1483,7 @@ def _added(record: dict, form: dict[str, str], table: str = "measurements") -> l
 
 
 def _form_values(form: dict[str, str], record: dict) -> dict[str, str]:
-    keep = {f: form[f] for f in DOC_FIELDS if f in form}
+    keep = {f: form[f] for f in (*DOC_FIELDS, *_ORDER_KEYS) if f in form}
     keep |= {f"{prefix}-{n}-{f}": v for t, prefix in ADDED.items() for n, row in enumerate(_added_rows(form, t).values()) for f, v in row.items()}
     for table, (prefix, fields) in _tables().items():
         for i in range(len(record.get(table, []))):
@@ -1535,7 +1540,7 @@ def _shown_candidate_dates(staging: dict, labs: list[dict], others: list[dict]) 
 
 def apply_candidate_date(root: Path, profile: str, doc_id: str, form: dict[str, str], picked_date: str, now: str | None = None) -> None:
     """Apply one chosen candidate date to `doc_date` and every non-dropped dated row, saved as a draft."""
-    staging = load(root, profile, doc_id)
+    staging = date_order.reread(load(root, profile, doc_id), form.get("date_order"))
     picked = (picked_date or "").strip()
     allowed = set(staging.get("candidate_dates") or [])
     if not is_iso_day(picked) or picked not in allowed:
@@ -1552,6 +1557,71 @@ def apply_candidate_date(root: Path, profile: str, doc_id: str, form: dict[str, 
                 continue
             updated[f"{prefix}-{i}-{field}"] = picked
     save_draft(root, profile, doc_id, updated, now=now)
+
+
+def apply_date_order(root: Path, profile: str, doc_id: str, form: dict[str, str], order: str, now: str | None = None) -> None:
+    """Read every date of the document month first or day first, as the person says, saved as a draft.
+
+    A date they typed themselves stays; one they picked from the page's own list turns with the rest."""
+    if order not in date_order.ORDERS:
+        raise UserError("pick month first or day first")
+    staging = date_order.reread(load(root, profile, doc_id), form.get("date_order"))
+    then = date_order.reread(staging, order)
+    before, after = _prefilled(staging), _prefilled(then)
+    offered, offers = set(staging.get("candidate_dates") or []), set(then.get("candidate_dates") or [])
+    updated = dict(form)
+
+    def turn(key: str, old, new, partial: bool = False) -> None:
+        value = (resolve_date_form(form, key) if partial else form.get(key)) if key in form or f"{key}_partial" in form else old
+        if (normalize_compact_date(value) or "") != (old or ""):
+            if value not in offered or date_order.turned(value) not in offers:
+                return
+            new = date_order.turned(value)
+        for k in (f"{key}_partial", f"{key}_was_partial"):
+            updated.pop(k, None)
+        updated[key] = new or ""
+
+    if order != (date_order.of(staging) or {}).get("order"):
+        turn("doc_date", before.get("doc_date"), after.get("doc_date"))
+        for table, field in _DAY_FIELDS.items():
+            for i, (old, new) in enumerate(zip(before.get(table) or [], after.get(table) or [], strict=True)):
+                turn(f"{_tables()[table][0]}-{i}-{field}", old.get(field), new.get(field), field in _ANY_PARTIAL.get(table, ()))
+    save_draft(root, profile, doc_id, updated | {"date_order": order, "date_order_said": "on"}, now=now)
+
+
+def said_only_the_order(root: Path, profile: str, doc_id: str, form: dict[str, str]) -> bool:
+    """Whether a page posted by the date-order switch holds nothing else a person said: no draft, nothing typed, dropped,
+    added or ticked. Only then may the document be read automatically in place of being reviewed (`date_settle.switch`)."""
+    staging = load(root, profile, doc_id)
+    if staging.get("status") != "staged" or staging.get("review") or form.get("date_order") != (date_order.of(staging) or {}).get("order"):
+        return False
+    offered = _prefilled(staging) | {"authored_by": _author(root, doc_id, staging)}
+    if any(f in form and _norm_compare_val(form[f]) != _norm_compare_val(offered.get(f)) for f in DOC_FIELDS):
+        return False
+    if any(_added_rows(form, t) for t in ADDED) or any(form.get(f"checked-{t}") == "on" for t in FOLDED):
+        return False
+    values = _form_values(form, staging["record"])
+    return not any(
+        _leaves(values, prefix, i) or values.get(f"{prefix}-{i}-{SAID}") or _typed_over(values, prefix, i, fields, row)
+        for t, (prefix, fields) in _tables().items() for i, row in enumerate(offered.get(t) or []))
+
+
+def _order_fields(staging: dict, form: dict[str, str], *, checked: bool) -> dict:
+    """What the verified file says of the document's date order (`date_order.verified_fields`)."""
+    asked = form.get("date_order")
+    offered = _prefilled(date_order.reread(staging, asked))
+
+    def final(table: str, i: int | None, field: str) -> str | None:
+        if table == "record":
+            return normalize_compact_date(form.get(field, offered.get(field)))
+        rows, prefix = offered.get(table) or [], _tables()[table][0]
+        if i is None or i >= len(rows) or _leaves(form, prefix, i):
+            return None
+        key = f"{prefix}-{i}-{field}"
+        typed = key in form or f"{key}_partial" in form
+        return normalize_compact_date(resolve_date_form(form, key) if typed else rows[i].get(field))
+
+    return date_order.verified_fields(staging, asked, final, checked=checked, said=form.get("date_order_said") == "on")
 
 
 def save_draft(root: Path, profile: str, doc_id: str, form: dict[str, str], now: str | None = None) -> None:
@@ -2016,8 +2086,12 @@ def _check_pins(root: Path, profile: str, doc_id: str, record: dict, form: dict[
         )
 
 
-def verify(root: Path, profile: str, doc_id: str, form: dict[str, str], machine: str, now: str | None = None) -> dict:
-    """Write the verified file and the event, then mark the staging file verified (it is kept). Returns the event."""
+def verify(root: Path, profile: str, doc_id: str, form: dict[str, str], machine: str, now: str | None = None, *, cfg=None) -> dict:
+    """Write the verified file and the event, then mark the staging file verified (it is kept). Returns the event.
+
+    With `cfg`, reports that waited only for the order this one teaches are read automatically where that is on."""
+    from diagnoser import date_settle, trust
+
     now = now or _now()
     staging = load(root, profile, doc_id)
     if (form.get("reading") or "") != (open_reading(staging) or {}).get("at", ""):
@@ -2035,8 +2109,6 @@ def verify(root: Path, profile: str, doc_id: str, form: dict[str, str], machine:
         revision = from_revision + 1
         _check_pins(root, profile, doc_id, staging["record"], form)
     elif target.exists():
-        from diagnoser import trust
-
         existing = _read_verified(target, doc_id)
         if not trust.is_auto_read_doc(existing):
             raise UserError(f"document {doc_id} is already verified")
@@ -2050,8 +2122,10 @@ def verify(root: Path, profile: str, doc_id: str, form: dict[str, str], machine:
     else:
         revision, current = 1, None
     known = ({}, {}) if reopened else known_fact_decisions(root, profile, exclude_doc=doc_id)  # as `screen` shows them
+    staged, staging = staging, date_order.reread(staging, form.get("date_order"))  # as the page gave its dates
     rec = verified_record(staging, form, machine, now, revision, _author(root, doc_id, staging), known=known, current=current if reopened else None)
-    rec.pop("reading", None)
+    rec = {k: v for k, v in rec.items() if k not in ("reading", "date_order", "date_order_basis")}
+    rec |= _order_fields(staged, form, checked=not rec.get(trust.NOT_CHECKED))
     check_document(doc_id, rec)
     scrub = Scrubber.from_identities(root / "private" / "identities.json")
     left = list(scrub.survivors(json.dumps(rec, ensure_ascii=False)))
@@ -2075,16 +2149,18 @@ def verify(root: Path, profile: str, doc_id: str, form: dict[str, str], machine:
     is_rev = reopened or revising_auto
     event = {
         "id": f"ev-{secrets.token_hex(8)}", "ts": now, "kind": "document_revised" if is_rev else "document_verified",
-        "doc_id": doc_id, "revision": revision, "edits": _edits(_prefilled(staging), rec),
+        "doc_id": doc_id, "revision": revision, "edits": _edits(_prefilled(staged), rec),
     }
     if not reopened:
-        event |= silent_error_counts(_prefilled(staging), rec, staging.get("checks") or [], _not_checked(form, staging))
+        # Dates in the wrong order are errors the checks missed, unless the document was held for its order.
+        read_as = staging if (staged.get("date_order") or {}).get("hold") else staged
+        event |= silent_error_counts(_prefilled(read_as), rec, staging.get("checks") or [], _not_checked(form, staging))
     if is_rev:
         dropped = {t: {i for i in range(len(staging["record"].get(t, []))) if _leaves(form, prefix, i)}
                    for t, (prefix, _fields) in _tables().items()}
         # Results read from a note follow the note's own rows, so what each row of the verified file became is read off
         # the front of every table; the rows after them are new.
-        was = current if (revising_auto or open_reading(staging)) else staging["record"]
+        was = current if (revising_auto or open_reading(staging)) else staged["record"]
         event |= {"from": rowkey.stamp(was | {"revision": from_revision}), "to": rowkey.stamp(rec),
                   "rows": rowkey.renames(was, rec, dropped)}
     try:
@@ -2096,7 +2172,8 @@ def verify(root: Path, profile: str, doc_id: str, form: dict[str, str], machine:
         else:
             atomic_write_text(target, before)
         raise
-    staging |= {"status": "verified", "verified_at": now}
+    left_out = {t: {i for i in range(len(staging["record"].get(t) or [])) if _leaves(form, _tables()[t][0], i)} for t in _DAY_FIELDS}
+    staging = staged | date_order.settled(staging, rec, left_out) | {"status": "verified", "verified_at": now}
     for k in ("review", "reopened", "reading"):
         staging.pop(k, None)
     try:
@@ -2104,6 +2181,11 @@ def verify(root: Path, profile: str, doc_id: str, form: dict[str, str], machine:
         atomic_write_text(staging_path(root, profile, doc_id), json.dumps(staging, indent=2, ensure_ascii=False, sort_keys=True) + "\n")
     except OSError:
         pass  # the verified file and its event are saved, so it is verified; a correction's old mark is stale, and `reopen` replaces it
+    if rec.get("date_order_basis") in date_order.KNOWN:  # what this lab's documents still waiting may go by
+        try:
+            date_settle.rework(root, profile, cfg)
+        except OSError:
+            pass  # they keep the order they were read in, which their pages say
     return event
 
 
@@ -2919,6 +3001,8 @@ def mask_and_rescrub(
                     if not any(r.get("revision", 1) == before.get("revision", 1) for r in kept):
                         kept.append(before)
                     st["revisions"] = sorted(kept, key=lambda r: r.get("revision", 1))
+                    if to_drop and isinstance(st.get("date_reads"), list):
+                        st["date_reads"] = date_order.moved(st["date_reads"], to_drop)
                     if st.get("status") == REOPENED and isinstance(st.get("reopened"), dict):
                         st["reopened"]["from_revision"] = revision
                         under = (open_reading(st) or {}).get("before", {})  # the note under a reading keeps its history too

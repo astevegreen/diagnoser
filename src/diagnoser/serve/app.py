@@ -143,6 +143,9 @@ MESSAGES = {
     "sending_leave": ("ok", "Saved. That file is left out, and nothing reads it."),
     "unchanged": ("warn", "Nothing changed."),
     "draft": ("ok", "Draft saved. It opens here next time, on either machine."),
+    "order_applied": ("ok", "The dates below are read the way you said. Dates you typed yourself stay as they are; check them, then press Verify."),
+    "order_auto_read": ("ok", "Saved. Its dates were all that report waited for, so it was read automatically with the dates the way you said. Here is what is left."),
+    "order_auto_read_part": ("ok", "Saved. The dates are read the way you said, and the rows that passed every check were read automatically. Check the rest below, then press Verify."),
     "date_applied": ("ok", "Collection date applied to the document and its rows; check them below, then press Verify."),
     "verified": ("ok", "Verified. The document moved to verified/; here is the next one."),
     "dismissed": ("ok", "Dismissed from the review queue. The original file was left untouched."),
@@ -1356,7 +1359,7 @@ def create_app(state: ServeState) -> FastAPI:
 
     @app.post("/review/{profile}/{doc_id}")
     async def review_save(profile: str, doc_id: str, request: Request):
-        from diagnoser import review, sending
+        from diagnoser import date_settle, review, sending
 
         cfg = _load(state)
         if cfg is None or not cfg.data_root or not _REVIEW_DOC.fullmatch(f"{profile}/{doc_id}"):
@@ -1366,7 +1369,7 @@ def create_app(state: ServeState) -> FastAPI:
         try:
             action = form.get("action")
             if action == "verify":
-                ev = review.verify(cfg.data_root, profile, doc_id, form, cfg.machine_id)
+                ev = review.verify(cfg.data_root, profile, doc_id, form, cfg.machine_id, cfg=cfg)
                 try:  # the author the owner just confirmed is the one a later send goes by
                     sending.keep_author(cfg.data_root, doc_id, form.get("authored_by"))
                 except (UserError, OSError) as exc:
@@ -1385,6 +1388,16 @@ def create_app(state: ServeState) -> FastAPI:
             if action == "apply_date":
                 review.apply_candidate_date(cfg.data_root, profile, doc_id, form, form.get("picked_doc_date", ""))
                 return RedirectResponse(f"/review/{profile}/{doc_id}?msg=date_applied", status_code=303)
+            if action in ("read_month_first", "read_day_first"):
+                order = action.removeprefix("read_")
+                if review.said_only_the_order(cfg.data_root, profile, doc_id, form) and date_settle.switch(cfg.data_root, profile, doc_id, order, cfg):
+                    _auto_rebuild(state, cfg)
+                    waiting = review.queue(cfg.data_root, auto_read=bool(cfg.auto_read_digital_labs))
+                    if (profile, doc_id) in waiting:  # some of its rows still need a person
+                        return RedirectResponse(f"/review/{profile}/{doc_id}?msg=order_auto_read_part", status_code=303)
+                    return RedirectResponse(f"/review{'/next' if waiting else ''}?msg=order_auto_read", status_code=303)
+                review.apply_date_order(cfg.data_root, profile, doc_id, form, order)
+                return RedirectResponse(f"/review/{profile}/{doc_id}?msg=order_applied", status_code=303)
             review.save_draft(cfg.data_root, profile, doc_id, form)
         except (UserError, OSError) as exc:
             # Keep what was typed, and show the screen again with the reason (rendered here, never put in a URL).

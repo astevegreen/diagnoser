@@ -405,7 +405,7 @@ def _words(text: str) -> list[str]:
 _ON_LINES = {"name_not_on_page": "text_not_on_lines", "value_not_on_row": "value_not_on_lines"}
 
 
-def check_text(rows: dict[str, list[dict]], lines: list[str]) -> tuple[list[Check], list[int]]:
+def check_text(rows: dict[str, list[dict]], lines: list[str], *, day_first: bool = False) -> tuple[list[Check], list[int]]:
     """The checks on every row against its lines, and the lines holding a number that no row cites."""
     found: list[Check] = []
     cited: set[int] = set()
@@ -440,10 +440,10 @@ def check_text(rows: dict[str, list[dict]], lines: list[str]) -> tuple[list[Chec
             if in_doubt := ideas.doubt(table, row, run.split("\n"), cited=True):
                 found.append(Check(table, i, 0, in_doubt, line=row["line"]))
             if table in EVENTS:
-                found += [Check(table, i, 0, k, line=row["line"]) for k in check_event_lines(table, row, run)]
+                found += [Check(table, i, 0, k, line=row["line"]) for k in check_event_lines(table, row, run, day_first=day_first)]
     for table in EVENTS:
         items = rows.get(table, [])
-        found += [Check(table, i, 0, k, line=items[i]["line"]) for i, k in check_event_rows(table, items)]
+        found += [Check(table, i, 0, k, line=items[i]["line"]) for i, k in check_event_rows(table, items, day_first=day_first)]
     placed = {t: [(i, r) for i, r in enumerate(rows.get(t, [])) if _run(lines, r) is not None] for t in (questionnaires.TABLE, cultures.CULTURES, cultures.SUSCEPTIBILITIES)}
     for i, r in placed[questionnaires.TABLE]:
         cited_lines = lines[r["line"] - 1 : r.get("line_end") or r["line"]]

@@ -198,6 +198,43 @@ def test_a_row_without_a_range_counts_once_the_second_model_reads_it_alike(lab):
     assert "1 document(s) also read by the second model." in "\n".join(extract.summary(rep))
 
 
+def _day_first(lab) -> dict:
+    """The lab's report with its dates printed day first, as its owner says they usually are, and a reply that copies them."""
+    path = lab.data_root / "private" / "profiles.toml"
+    path.write_text(path.read_text(encoding="utf-8").replace("[profiles.pa]\n", '[profiles.pa]\ndate_order = "day_first"\n', 1), encoding="utf-8")
+    with pymupdf.open() as doc:
+        page = doc.new_page(width=612, height=792)
+        for i, line in enumerate(("SynthLab", "Collected: 05/03/2025", "Glucose   91   mg/dL   70-99", "Ferritin   45   ng/mL")):
+            page.insert_text((40, 72 + 22 * i), line, fontsize=10)
+        doc.save(lab.files["ferritin"])
+    inventory.write(lab.cfg, inventory.scan(lab.cfg).inventory)
+    return _printed("05/03/2025")
+
+
+def _printed(*days) -> dict:
+    """REPLY with these dates: the document's, then each row's when they differ."""
+    days = days if len(days) > 1 else days * 3
+    return REPLY | {"doc_date": days[0], "lab_results": [r | {"collected_at": d} for r, d in zip(REPLY["lab_results"], days[1:], strict=True)]}
+
+
+def test_two_right_readers_agree_on_a_report_that_prints_days_first(lab):
+    reply = _day_first(lab)
+    _read(lab, _model(lab, reply, SECOND), first=_model(lab, reply))
+    rec = _verified(lab)
+    assert {r["collected_at"] for r in rec["lab_results"]} == {"2025-03-05"} and rec["date_order"] == "day_first"
+    assert rec["reading"]["second_reader_agreed"] == [["lab_results", 0], ["lab_results", 1]]
+    assert _loaded(lab) == [FERRITIN, GLUCOSE]
+
+
+@pytest.mark.parametrize("other", ["03/05/2025", "2025-05-03", "14/03/2025"])
+def test_readers_who_copy_another_date_dont_agree_on_that_row(lab, other):
+    reply = _day_first(lab)
+    _read(lab, _model(lab, _printed("05/03/2025", "05/03/2025", other), SECOND), first=_model(lab, reply))
+    rec = _verified(lab)
+    assert rec["reading"]["second_reader_agreed"] == [["lab_results", 0]] and rec["date_order"] == "day_first"
+    assert _loaded(lab) == [GLUCOSE]
+
+
 def test_a_second_run_uses_both_kept_replies(lab):
     _read(lab, _model(lab, model=SECOND))
     (lab.data_root / "verified" / "pa" / f"{_doc(lab)}.json").unlink()

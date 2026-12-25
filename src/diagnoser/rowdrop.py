@@ -195,7 +195,7 @@ def page_model(root: Path, profile: str, doc_id: str, *, auto_read: bool | None 
         if table == "symptoms":
             from diagnoser import symptom_links
 
-            offers, issues = symptom_links.for_rows(root, profile, doc_id, items, keys)
+            offers, issues = symptom_links.for_rows(root, profile, doc_id, items, keys, day_first=rec.get("date_order") == "day_first")
         tables.append({
             "table": table, "heading": _heading(table), "labels": [labels.get(f, f) for f in fields],
             "rows": [

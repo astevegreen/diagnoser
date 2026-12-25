@@ -39,7 +39,7 @@ MARKS = {AUTO_READ: "Auto-read", NOT_CHECKED: "Not checked"}  # loaded, though n
 UNCHECKED = tuple(MARKS)  # never offered as the answer to a follow-up, and the brief prints an abnormal one only once a person confirms it
 AUTO_READ_TABLES = frozenset({"lab_results", "measurements"})
 LAB_TYPES = ("lab_report", "lab_panel")  # digital lab PDFs only: a clinic letter quoting results isn't one
-CHECKS_VERSION = "checks-v1"
+CHECKS_VERSION = "checks-v2"  # raise it when a change alters which rows the checks hold: a reader is tested again (v2: date_order.py)
 
 ROW_CONFIRMED = "row_confirmed"
 ROW_REJECTED = "row_rejected"
