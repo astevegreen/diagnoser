@@ -6,6 +6,7 @@ from __future__ import annotations
 import html
 import json
 import re
+import time
 
 import pytest
 from starlette.testclient import TestClient
@@ -158,6 +159,7 @@ def test_what_a_row_covers():
 
 @pytest.mark.parametrize(("printed", "read", "warned"), [
     ("0.50-1.10", "0.50-1.30", True), ("0.50 - 1.10", "0.5-1.1", False), ("(0.50-1.10)", "0.50-1.10", False), ("<1.10", "<1.30", True),
+    ("<100", "0-100", False), ("0-100", "<100", False), ("0.0 - 100", "< 100", False), ("0-99", "<100", True), ("<100", "0-99", True), (">0", "0-100", True),
     ("", "0.50-1.30", False), ("0.50-1.10", "", False), ("0.50-1.10", "see note", False), ("0.5 to 1.1", "0.50-1.10", False),
 ])
 def test_a_range_read_otherwise_than_its_line_prints_it(printed, read, warned):
@@ -165,6 +167,34 @@ def test_a_range_read_otherwise_than_its_line_prints_it(printed, read, warned):
     checks = left_out.check_ranges("lab_results", [_lab("Creatinine", "0.88", "mg/dL", read)], words)
     assert [(c.index, c.kind) for c in checks] == ([(0, left_out.RANGE_DIFFERS)] if warned else [])
     assert left_out.RANGE_DIFFERS in review.CHECK_LABELS
+
+
+@pytest.mark.parametrize("line", ["Vitamin B 12 450 pg/mL", "Factor 8 120 %", "Apolipoprotein B 100 90 mg/dL", "Vitamin B 12 >2000 pg/mL"])
+def test_two_numbers_side_by_side_leave_the_value_open(line):
+    """The first may belong to the name, or the second may be the last result: only the paper says."""
+    (found,) = _found(_page(line))
+    assert found["line"] == line and found["value"] == ""
+    name, value = line.rsplit(" ", 2)[0], line.split()[-2]
+    assert _found(_page(line), [_lab(name, value)]) == []  # read right, it is covered as ever
+
+
+def test_a_page_of_300_results_is_quick():
+    """It once took a page apart again for every row on it: over 7 seconds."""
+    names = [f"Analyte {chr(65 + i % 26)}{chr(97 + i // 26)}x" for i in range(300)]
+    built = []
+
+    class Counted(left_out._Page):
+        def __init__(self, words):
+            built.append(1)
+            super().__init__(words)
+
+    words, labs = _page(*((n, str(100 + i), "mg/dL", "70-99") for i, n in enumerate(names))), [_lab(n, str(100 + i), "mg/dL", "70-99") for i, n in enumerate(names)]
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(left_out, "_Page", Counted)
+        start = time.perf_counter()
+        assert _found(words, labs[1:])[0]["name"] == names[0] and left_out.check_ranges("lab_results", labs, words) == []
+        took = time.perf_counter() - start
+    assert len(built) == 2 and took < 3  # about 0.15 s; the rest is for a busy machine
 
 
 def test_the_test_set_read_right_raises_nothing():
@@ -295,17 +325,105 @@ def test_reading_it_again_in_full_clears_the_list(report):
     assert report.screen()["unread_lines"] == []
 
 
-@pytest.mark.parametrize("line_kept", [True, False])
-def test_a_line_is_masked_like_other_text_and_never_stops_the_reading(line_kept):
-    line = {"page": 2, "line": "Ferritin Quillon Testperson 48 ng/mL", "name": "Ferritin Quillon Testperson", "value": "48", "unit": "ng/mL", "range": "", "vital": False}
+LISTED = ["1428 Larkspur Lane", "AB12 345 678", "Quillon Testperson", "Zorblatt-Quimby"]
 
-    class Leaks(Scrubber):  # as if the mask had missed it
-        def __call__(self, text):
-            return text
 
-    names = ["Quillon Testperson"]
-    (got,) = left_out.masked([line], Scrubber(names) if line_kept else Leaks(names))
-    assert "Quillon" not in json.dumps(got) and got["page"] == 2 and ("48 ng/mL" in got.get("line", "")) == line_kept
+def _hidden(*lines):
+    return left_out.left_out_lines([], [], _page(*lines), (), Scrubber(LISTED))
+
+
+@pytest.mark.parametrize("lines", [
+    [("1428 Larkspur Lane", "Weight 70 kg")],
+    [("Weight 70 kg", "1428 Larkspur Lane")],
+    [("Pulse 64 bpm", "1428 Larkspur Lane", "Height 170 cm")],
+    [("AB12 345 678", "mg/dL", "10-20")],
+    [("Ferritin Quillon Testperson", "48", "ng/mL")],
+    [("Pulse 64 bpm", "555-010-0142", "Height 170 cm")],  # known by its shape, not listed
+    ["Pulse 64 bpm 1428 Larkspur", "Lane Weight 70 kg"],  # on into the next row
+    ["Pulse 64 bpm Zorblatt-", "Quimby Weight 70 kg"],
+    ["Pulse 64 bpm Quillon Test-", "person Weight 70 kg"],
+])
+def test_a_line_whose_printed_row_the_mask_touches_is_only_its_page(lines):
+    """The row is masked before it is cut: "Larkspur Lane Weight" alone is no listed text."""
+    found = _hidden(*lines)
+    assert found and all(f == {"page": 1} for f in found)
+
+
+def test_an_identifier_hides_its_own_rows_only():
+    found = _hidden("Ferritin 48 ng/mL", ("1428 Larkspur Lane", "Weight 70 kg"), "Albumin 4.1 g/dL")
+    assert [f.get("name") for f in found] == ["Ferritin", None, "Albumin"]
+
+
+def test_a_range_over_a_number_is_no_phone_number():
+    """Down a column, "150-400" and "4500" look like one: a shape is looked for in one row only."""
+    words = _page(("Platelets", "250", "K/uL", "150-400"), ("4500", "WBC 5.6 K/uL"))
+    assert [f["name"] for f in left_out.left_out_lines([], [], words, (), Scrubber(LISTED))] == ["Platelets", "WBC"]
+
+
+def test_a_split_address_reaches_neither_the_staging_file_nor_the_page(report):
+    ids = report.root / "private" / "identities.json"
+    data = json.loads(ids.read_text(encoding="utf-8"))
+    data["profiles"]["pa"].setdefault("addresses", []).append("1428 Larkspur Lane")
+    ids.write_text(json.dumps(data), encoding="utf-8")
+    staged = report.read(printed=[*ROWS[:2], ("1428 Larkspur Lane", "Weight 70 kg")])
+    assert staged["unread_lines"] == [{"page": 1}]
+    page = report.client().get(f"/review/pa/{report.doc}").text
+    assert "Larkspur" not in page and "add_line-" not in page and "A line with a name or an ID in it" in page
+
+
+@pytest.mark.parametrize(("printed", "term", "field", "piece"), [
+    (("5512 Thistlebury Mews", "Weight 70 kg"), "5512 Thistlebury Mews", "addresses", "Thistlebury"),  # no street word its shape is known by
+    (("Pulse 64 bpm", "5512 Thistlebury Mews", "Height 170 cm"), "5512 Thistlebury Mews", "addresses", "Thistlebury"),  # cut in two
+    (("AB12 345 678 mg/dL", "10-20"), "AB12 345 678", "identifiers", "AB12"),
+])
+def test_a_text_listed_later_hides_the_pieces_of_it(report, printed, term, field, piece):
+    """In the lines kept and in the row the button filled in, which keeps its page so that Verify asks for it."""
+    report.read(printed=[*ROWS[:2], printed, ("Ferritin", "48", "ng/mL")])
+    while key := next((u["key"] for u in report.screen()["unread_lines"] if not u["added"]), None):
+        review.add_line(report.root, "pa", report.doc, report.form(**_adds(report)), key)
+    before = json.dumps(report.staged())
+    assert piece in before
+    review.mask_and_rescrub(report.root, "pa", term, field, "desktop")
+    staged = report.staged()
+    assert piece not in json.dumps(staged) and {"page": 1} in staged["unread_lines"]
+    assert [u["line"] for u in staged["unread_lines"] if u.get("line")] == ["Ferritin 48 ng/mL"]
+    added = [k for k, v in staged["review"]["draft"].items() if v == "Ferritin"]
+    assert added and piece not in report.client().get(f"/review/pa/{report.doc}").text
+    with pytest.raises(UserError, match="has no (value|measure|test name|test)"):
+        review.verify(report.root, "pa", report.doc, report.form(**_adds(report)), "desktop")
+
+
+@pytest.mark.parametrize(("line", "term", "hidden"), [
+    ("Pulse 64 bpm 5512", "5512 Thistlebury Mews", True), ("Mews Height 170 cm", "5512 Thistlebury Mews", True), ("345 678 Weight 70 kg", "AB12 345 678", True), ("B7 512", "QB75 129", True),
+    ("Quimby Weight 70 kg", "Zorblatt-Quimby", True), ("Ferritin 48 ng/mL 30-400", "5512 Thistlebury Mews", False),
+    ("Ferritin 48 ng/mL 30-400", "AB12 345 678", False), ("Hemoglobin A1c 7.1 % 4.0-5.6", "Zorblatt-Quimby", False),
+])
+def test_a_line_that_may_hold_an_end_of_a_text_listed_later_is_only_its_page(line, term, hidden):
+    kept = {"page": 1, "line": line, "name": "", "value": "", "unit": "", "range": "", "vital": False}
+    assert left_out.masked_again([kept], Scrubber([term])) == [{"page": 1} if hidden else kept]
+
+
+def _adds(report):
+    return {f"measadd-{n}-{f}": v for n, row in enumerate(report.screen()["adds"]["rows"]) for f, v in row.items()}
+
+
+def test_a_verified_report_keeps_no_quoted_lines(report):
+    """Masking a text listed later passes over the staging file of a verified report."""
+    report.read()
+    review.verify(report.root, "pa", report.doc, report.form(), "desktop")
+    assert "unread_lines" not in report.staged()
+
+
+def test_a_line_with_no_value_filled_in_asks_for_it(report):
+    report.read(printed=[*ROWS[:2], ("Vitamin B 12 450 pg/mL",)])
+    (line,) = report.screen()["unread_lines"]
+    review.add_line(report.root, "pa", report.doc, report.form(), line["key"])
+    assert report.screen()["unread_lines"][0]["added"]
+    with pytest.raises(UserError, match="has no value"):
+        review.verify(report.root, "pa", report.doc, report.form(), "desktop")
+    review.add_line(report.root, "pa", report.doc, report.form(**{"labadd-0-value_raw": "450"}), line["key"])  # pressed again
+    m = report.screen()
+    assert m["lab_adds"]["typed"] == 1 and m["unread_lines"][0]["added"]
 
 
 def test_a_name_listed_later_is_masked_in_the_lines_kept(report):

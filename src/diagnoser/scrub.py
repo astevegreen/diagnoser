@@ -391,6 +391,11 @@ class Scrubber:
         text = unicodedata.normalize("NFC", text)
         return cover(text, mask_spans(text, self._ways))
 
+    def listed(self, text: str) -> list[tuple[int, int]]:
+        """Where a text in NFC holds a listed one, sorted. No detector's shape: over several lines, a range and the number
+        under it would read as a phone number."""
+        return in_views(text, lambda view: [m.span() for m in self._re.finditer(view)]) if self._re is not None else []
+
     def masks_number(self, n: int | float) -> bool:
         """Whether a number is how SQL reads a known identifier's text: `CAST(x AS INTEGER)`, `CAST(x AS REAL)` or
         `x+0`, with leading zeros gone and a decimal point kept. Only identifiers of at least `MIN_ID_DIGITS`

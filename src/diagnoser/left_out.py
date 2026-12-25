@@ -15,11 +15,16 @@ nowhere (misread: another check marks that) it covers its name alone; when its n
 covers its value. Text read into any other table (a note, a medicine, a culture) covers a stretch whose words it holds.
 
 This is a prompt to look: it never says a line is a result.
+
+A stretch is cut out of its row, so half of an address or an ID can end up in it, where no mask finds it. The page is
+therefore masked before it is cut: a stretch of a row the mask touches is kept by its page number alone.
 """
 
 from __future__ import annotations
 
 import re
+import unicodedata
+from bisect import bisect_right
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 
@@ -27,21 +32,26 @@ from diagnoser.checks import (
     _BODY,
     _DATE,
     _FLAT_POWER,
+    _MEASURED,
     _NEGATORS,
     _PAIR,
     _RESULT,
+    _SCORE,
     _SIGNS,
     _SKIP_ROW_START,
     _UNIT_WORD,
     Check,
+    _bare,
     _norm,
     _printed_name,
     _spans,
     _value_spots,
     parse_range,
     rows,
+    signed_number,
 )
 from diagnoser.ocr import Word
+from diagnoser.scrub import MIN_ID_DIGITS, Scrubber, fold
 
 RANGE_DIFFERS = "range_not_as_printed"
 VITAL_UNITS = frozenset({"bpm", "kg", "cm", "lb", "lbs", "kg/m2", "kg/m²", "mmhg", "°f", "°c", "beats/min", "breaths/min"})
@@ -92,6 +102,7 @@ class _Stretch:
     end: int = 0
     name: list[_Token] = field(default_factory=list)
     value: _Token | None = None
+    unsure: bool = False  # two bare numbers side by side, "Vitamin B 12 450": which is the value can't be told
     unit: str = ""
     ranges: list[tuple[str, tuple[float | None, float | None]]] = field(default_factory=list)
 
@@ -193,6 +204,9 @@ def _stretches(n: int, row: list[Word]) -> list[_Stretch]:
                     now = _Stretch(n, t.first)
                 now.name.append(t)
             continue
+        if t.kind == "number" and t.first == now.value.end and now.value.kind == "number":
+            # Beside a name's last letter, even "12 >2000" may be the name's number and the value.
+            now.unsure = now.unsure or t.bounds == (None, None) or len(_norm(now.name[-1].text)) == 1
         if t.kind == "number" and t.bounds != (None, None):
             now.ranges.append((t.text, t.bounds))
         elif t.kind == "range":
@@ -202,7 +216,7 @@ def _stretches(n: int, row: list[Word]) -> list[_Stretch]:
         elif t.kind == "word" and words not in _RANGE_WORDS and not (now.unit and words in _AFTER_UNIT):
             if now.value.kind == "number" and not now.unit and not now.ranges and not _cell_starts(row, t):  # "Vitamin D 25 Hydroxy"
                 now.name += [now.value, t]
-                now.value = None
+                now.value, now.unsure = None, False
                 continue
             now.end = t.first
             out.append(now)
@@ -224,44 +238,128 @@ def _in_column(a: tuple[float, float], b: tuple[float, float], slack: float = 4.
     return abs(a[0] - b[0]) <= slack or abs(a[1] - b[1]) <= slack
 
 
+class _Row:
+    """A printed row as rows that were read are looked for in it. Looking costs time, so what can't be there is ruled out first."""
+
+    def __init__(self, words: list[Word]):
+        self.words = words
+        self.text = [w.text for w in words]
+        self.squeezed = "".join(map(_bare, self.text))
+        found = (_MEASURED.fullmatch(_norm(t.strip("()[]"))) for t in self.text)
+        self.numbers = {abs(n) for m in found if m and (n := signed_number(m.group(1))) is not None}
+        self._spans: dict[str, list[tuple[int, int]]] = {}
+        self._spots: dict[tuple[str, bool], list[int]] = {}
+
+    def spans(self, name: str, squeezed: str) -> list[tuple[int, int]]:
+        """Where the name stands. `squeezed` is the name as `_squeezed` gives it."""
+        if not squeezed or squeezed not in self.squeezed:
+            return []
+        if name not in self._spans:
+            self._spans[name] = _spans(self.text, name)
+        return self._spans[name]
+
+    def spots(self, value: str, number: float | None, name: str) -> list[int]:
+        """Where the value stands. `number` is the value's when it is a plain one."""
+        if number is not None and number not in self.numbers:
+            return []
+        key = value, _SCORE.search(name) is not None  # all that `_value_spots` asks of the name
+        if key not in self._spots:
+            self._spots[key] = _value_spots(self.text, value, name)
+        return self._spots[key]
+
+
+def _squeezed(text: str | None) -> str:
+    return "".join(map(_bare, (text or "").split()))
+
+
 class _Page:
     def __init__(self, words: list[Word]):
-        self.rows = rows(words)
-        self.text = [[w.text for w in r] for r in self.rows]
-        self.stretches = [s for n, r in enumerate(self.rows) for s in _stretches(n, r)]
+        self.rows = [_Row(r) for r in rows(words)]
+        self.by_row = [_stretches(n, r.words) for n, r in enumerate(self.rows)]
+        self.stretches = [s for found in self.by_row for s in found]
 
     def holding(self, name: str, value: str) -> list[_Stretch]:
         """The stretches a row that was read stands for: see the module's text."""
+        squeezed = _squeezed(name)
+        number = None if _PAIR.fullmatch(value) else signed_number(value)
+        number = None if number is None else abs(number)
         named: list[tuple[int, _Stretch]] = []
-        for s in self.stretches:
-            spans = [(a, b) for a, b in _spans(self.text[s.row], name) if a < s.end and b > s.start]
-            if spans:
-                a, b = spans[0]
-                named.append((sum(1 for t in s.name if t.kind != "mark" and not (a <= t.first < b)), s))
-        with_value = [(extra, s) for extra, s in named if self.prints(s, value, name)]
+        valued: list[_Stretch] = []
+        with_value: list[tuple[int, _Stretch]] = []
+        for row, stretches in zip(self.rows, self.by_row):
+            if not stretches:
+                continue
+            spans = row.spans(name, squeezed)
+            spots = row.spots(value, number, name)
+            for s in stretches if spans or spots else ():
+                mine = [(a, b) for a, b in spans if a < s.end and b > s.start]
+                end = max([s.end, *(b for _a, b in mine)])  # a name with a number in it is cut in two
+                last = max(x.end for x in stretches if x.start < end)
+                printed = any(s.start <= i < last for i in spots)
+                if printed:
+                    valued.append(s)
+                if mine:
+                    a, b = mine[0]
+                    named.append((sum(1 for t in s.name if t.kind != "mark" and not (a <= t.first < b)), s))
+                    if printed:
+                        with_value.append(named[-1])
         if found := with_value or named:
             least = min(extra for extra, _s in found)  # "Cholesterol" is on LDL cholesterol's line too
             return [s for extra, s in found if extra == least]
-        valued = [s for s in self.stretches if self.prints(s, value, name)]
         said = {_norm(w) for w in re.split(r"[\s,/()-]+", name)} - {""}
         alike = [s for s in valued if said & {_norm(w) for t in s.name for w in re.split(r"[\s,/()-]+", t.text)}]
         return alike or valued
 
-    def prints(self, s: _Stretch, value: str, name: str) -> bool:
-        end = max([s.end, *(b for a, b in _spans(self.text[s.row], name) if a < s.end and b > s.start)])
-        after = [x for x in self.stretches if x.row == s.row and x.start < end]  # a name with a number in it is cut in two
-        return any(s.start <= i < max(x.end for x in after) for i in _value_spots(self.text[s.row], value, name))
+    def aligned(self, s: _Stretch, t: _Stretch) -> bool:
+        """Whether two stretches, on rows one above the other, stand in the same columns."""
+        row, other = self.rows[s.row].words, self.rows[t.row].words
+        return (abs(_box(other, t.name[0].first, t.name[0].end)[0] - _box(row, s.name[0].first, s.name[0].end)[0]) <= 4
+                and _in_column(_box(row, s.value.first, s.value.end), _box(other, t.value.first, t.value.end)))
 
-    def aligned(self, s: _Stretch, table: Iterable[_Stretch]) -> bool:
-        """Whether a stretch stands in the columns of a result that was read, on the row next to it or on its own row's level."""
-        row = self.rows[s.row]
-        name, value = _box(row, s.name[0].first, s.name[-1].end), _box(row, s.value.first, s.value.end)
-        for t in table:
-            other = self.rows[t.row]
-            if (t is not s and abs(t.row - s.row) == 1 and abs(_box(other, t.name[0].first, t.name[0].end)[0] - name[0]) <= 4
-                    and _in_column(value, _box(other, t.value.first, t.value.end))):
-                return True
-        return False
+    def in_table(self, weak: list[_Stretch], table: list[_Stretch]) -> list[_Stretch]:
+        """The `weak` stretches in the columns of the `table`, from one row to the next, each found one carrying on the table."""
+        near: dict[int, list[_Stretch]] = {}
+        for s in weak:
+            near.setdefault(s.row, []).append(s)
+        out, todo = [], list(table)
+        while todo:
+            t = todo.pop()
+            for n in (t.row - 1, t.row + 1):
+                found = [s for s in near.get(n, ()) if self.aligned(s, t)]
+                if found:
+                    near[n] = [s for s in near[n] if not any(s is f for f in found)]
+                    out += found
+                    todo += found
+        return out
+
+
+def _masked_rows(words: list[Word], printed: list[_Row], scrub: Scrubber) -> set[int]:
+    """The printed rows the mask touches, by position: in each row the listed texts and the shapes, as in any text. A
+    listed text is also looked for from one row on into the next, and in the order the PDF gives its words, which follows
+    a column down; with a line break between rows, for a word broken by a hyphen, with a space, for an address, and with
+    nothing after a hyphen, for a name broken at its own."""
+    row_of = {id(w): n for n, r in enumerate(printed) for w in r.words}
+    in_rows = (" ".join(r.text) for r in printed)
+    out = {n for n, text in enumerate(in_rows) if scrub(text) != unicodedata.normalize("NFC", text) or scrub.survivors(text, free_text=True)}
+    for order in ([w for r in printed for w in r.words], words):
+        for new_line in ("\n", " ", ""):
+            pieces: list[str] = []
+            starts: list[int] = []
+            before, at = None, 0
+            hyphen = False
+            for w in order:
+                n = row_of[id(w)]
+                if before is not None:
+                    pieces.append(" " if n == before else new_line or ("" if hyphen else "\n"))
+                    at += len(pieces[-1])
+                starts.append(at)
+                pieces.append(unicodedata.normalize("NFC", w.text))
+                at += len(pieces[-1])
+                before, hyphen = n, w.text.endswith(("-", "\u2010", "\u2011"))
+            for start, end in scrub.listed("".join(pieces)):
+                for i in range(bisect_right(starts, start) - 1, bisect_right(starts, end - 1)):
+                    out.add(row_of[id(order[max(i, 0)])])
+    return out
 
 
 def _words(tokens: Iterable[_Token]) -> list[str]:
@@ -292,17 +390,20 @@ def _could_be(s: _Stretch, row: list[str]) -> str:
     return "" if name.endswith(":") else "weak"
 
 
-def _in_text(s: _Stretch, texts: list[str]) -> bool:
+def _in_text(s: _Stretch, texts: list[set[str]]) -> bool:
     """Whether a text read from the page into another table holds the stretch's words and its value."""
     want = [*(w for t in s.name for w in t.text.split()), *s.value.text.split()]
-    return any(all(_norm(w) in have for w in want) for have in ({_norm(w) for w in t.split()} for t in texts))
+    return any(all(_norm(w) in have for w in want) for have in texts)
 
 
 def left_out_lines(
-    lab_rows: list[dict], measured_rows: list[dict], words_by_page: dict[int, list[Word]], texts: Iterable[tuple[int, str]] = ()
+    lab_rows: list[dict], measured_rows: list[dict], words_by_page: dict[int, list[Word]], texts: Iterable[tuple[int, str]] = (),
+    scrub: Scrubber | None = None,
 ) -> list[dict]:
-    """The lines to show: `{page, line, name, value, unit, range, vital}`, in the order they are printed. Unmasked: whoever
-    keeps them masks them first (`masked`). `texts` is what was read into the other tables, as (page, text)."""
+    """The lines to show: `{page, line, name, value, unit, range, vital}`, in the order they are printed; `{page}` alone
+    when `scrub` masks anything on the printed row. Without `scrub` they are unmasked: only for invented reports.
+    `value` is empty when the line has two numbers that could be it. `texts` is what was read into the other tables, as
+    (page, text)."""
     texts, out = list(texts), []
     for n in sorted(words_by_page):
         page = _Page(words_by_page[n])
@@ -313,30 +414,37 @@ def left_out_lines(
         for r in measured_rows:
             if r.get("page") == n:
                 covered += page.holding(_printed_name(r), r["value"])
-        here = [t for p, t in texts if p == n]
+        here = [{_norm(w) for w in t.split()} for p, t in texts if p == n]
         read = {id(s) for s in covered}
-        waiting = [(s, how) for s in page.stretches if id(s) not in read and (how := _could_be(s, page.text[s.row])) and not _in_text(s, here)]
+        waiting = [(s, how) for s in page.stretches if id(s) not in read and (how := _could_be(s, page.rows[s.row].text)) and not _in_text(s, here)]
         found = [s for s, how in waiting if how == "strong"]
-        weak = [s for s, how in waiting if how == "weak"]
-        while more := [s for s in weak if page.aligned(s, [*covered, *found])]:  # a table's rows, one after the other
-            found += more
-            weak = [s for s in weak if not any(s is m for m in more)]
+        found += page.in_table([s for s, how in waiting if how == "weak"], [*{id(s): s for s in covered}.values(), *found])
+        hidden = _masked_rows(words_by_page[n], page.rows, scrub) if scrub is not None and found else set()
         for s in sorted(found, key=lambda s: (s.row, s.start)):
+            if s.row in hidden:
+                out.append({"page": n})
+                continue
             unit = s.unit.strip("()[],;")
             out.append({
-                "page": n, "line": " ".join(page.text[s.row][s.start : s.end]),
-                "name": " ".join(t.text for t in s.name).strip(" *•·-–:,;#"), "value": s.value.text.strip("()[],;"), "unit": unit,
+                "page": n, "line": " ".join(page.rows[s.row].text[s.start : s.end]),
+                "name": " ".join(t.text for t in s.name).strip(" *•·-–:,;#"), "value": "" if s.unsure else s.value.text.strip("()[],;"), "unit": unit,
                 "range": s.ranges[0][0].strip(".,;").strip("()[]") if s.ranges else "",
                 "vital": _norm(unit).replace(" ", "") in VITAL_UNITS,
             })
     return out
 
 
+def _no_floor(bounds: tuple[float | None, float | None]) -> tuple[float | None, float | None]:
+    """A range from zero up to a limit is that limit alone."""
+    return (None, bounds[1]) if bounds[0] == 0 and bounds[1] is not None else bounds
+
+
 def check_ranges(table: str, items: list[dict], words_by_page: dict[int, list[Word]]) -> list[Check]:
     """`range_not_as_printed` for each row whose own line prints a range, or several, and none is the one that was read.
 
-    Bounds are compared as numbers, so "4.0 - 5.6" and "(4.0-5.6)" agree. A row with no range, or with one that can't be
-    read as numbers, raises nothing; nor does a line that prints none (it may stand in a heading or on the next line)."""
+    Bounds are compared as numbers, so "4.0 - 5.6" and "(4.0-5.6)" agree, and so do "<100" and "0-100". A row with no range,
+    or with one that can't be read as numbers, raises nothing; nor does a line that prints none (it may stand in a heading
+    or on the next line)."""
     pages: dict[int, _Page] = {}
     out = []
     for i, r in enumerate(items):
@@ -344,19 +452,52 @@ def check_ranges(table: str, items: list[dict], words_by_page: dict[int, list[Wo
         words = words_by_page.get(r["page"])
         if read == (None, None) or not words:
             continue
-        page = pages.setdefault(r["page"], _Page(words))
+        if r["page"] not in pages:  # taking a page apart costs far more than looking a row up in it
+            pages[r["page"]] = _Page(words)
+        page = pages[r["page"]]
         name = r["analyte"] if table == "lab_results" else _printed_name(r)
         printed = [bounds for s in page.holding(name, r["value"]) for _text, bounds in s.ranges]
-        if printed and read not in printed:
+        if printed and _no_floor(read) not in map(_no_floor, printed):
             out.append(Check(table, i, r["page"], RANGE_DIFFERS))
     return out
 
 
-def masked(lines: list[dict], scrub) -> list[dict]:
-    """The lines as they may be kept and shown: masked like any text of the page, and one an identifier survives in by its page alone."""
+def _parts(text: str) -> list[str]:
+    return re.findall(r"[^\W_]+", fold(unicodedata.normalize("NFC", text)).casefold())
+
+
+def _may_hold(line: str, terms: list[str]) -> bool:
+    """Whether a line cut out of its row may hold a part of a listed text, whose rest was cut off. Rather once too often:
+    any word of three letters or number of four digits they share, a piece of a longer number, or an end of the line that
+    is the other end of the text."""
+    have = _parts(line)
+    for term in terms:
+        parts = _parts(term)
+        whole = "".join(parts)
+        is_id = sum(map(str.isdigit, whole)) >= MIN_ID_DIGITS
+        if is_id and "".join(have) in whole:
+            return True
+        for word in have:
+            if word in parts and len(word) >= (4 if word.isdigit() else 3):
+                return True
+            if is_id and len(word) >= 4 and any(map(str.isdigit, word)) and word in whole:
+                return True
+        for n in range(1, min(len(have), len(parts)) + 1):
+            if have[:n] == parts[-n:] or have[-n:] == parts[:n]:
+                return True
+        for n in range(1, len(have) + 1) if is_id else ():
+            first, last = "".join(have[:n]), "".join(have[-n:])
+            if len(first) >= 3 and whole.endswith(first) or len(last) >= 3 and whole.startswith(last):
+                return True
+    return False
+
+
+def masked_again(lines: list[dict], scrub: Scrubber) -> list[dict]:
+    """The lines kept, after a text was listed. Their rows are gone, so one the mask changes, or that may hold a part of a
+    listed text (`_may_hold`), is kept by its page alone."""
     out = []
     for found in lines:
-        kept = {k: scrub(v) if isinstance(v, str) else v for k, v in found.items()}
-        texts = [v for v in kept.values() if isinstance(v, str)]
-        out.append({"page": found["page"]} if any(scrub.survivors(t, free_text=True) for t in texts) else kept)
+        texts = [v for v in found.values() if isinstance(v, str)]
+        touched = any(scrub(t) != t or scrub.survivors(t, free_text=True) for t in texts) or _may_hold(found.get("line") or "", scrub.terms)
+        out.append({"page": found["page"]} if touched else found)
     return out
