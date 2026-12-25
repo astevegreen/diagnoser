@@ -195,7 +195,7 @@ def build_model(state: Any, cfg: MachineConfig | None, active_profile: str, *, i
                 conn.close()
 
     try:
-        queue = review.queue(root)
+        queue = review.queue(root, auto_read=bool(cfg.auto_read_digital_labs))
     except (UserError, OSError):
         queue = []
     by_profile = dict(Counter(p for p, _ in queue))

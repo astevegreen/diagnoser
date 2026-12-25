@@ -202,7 +202,7 @@ CONTEXT_LABELS: tuple[tuple[str, str], ...] = (
 _CONTEXT_CODES = frozenset(_CONTEXTS)
 PAGE_DPI = 110
 REOPENED = "reopened"
-_META = ("revision", "machine", "verified_at")
+_META = ("revision", "machine", "verified_at", "reading")
 _DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
 # A collection time may carry the time of day, as a FHIR export gives it: `2025-03-14T08:10:00Z`.
 _WHEN = re.compile(r"\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:\d{2})?)?")
@@ -339,12 +339,91 @@ _KIND_BADGES = {
 }
 
 
-def _waiting_items(root: Path) -> list[tuple[str, str, dict]]:
-    """Waiting `(profile, doc_id, staging)` entries sorted newest-first, tie-broken by `(profile, doc_id)`."""
+def _load_trust_context(root: Path) -> tuple[dict[str, dict], list[dict], set[str], dict[tuple[str, str, str], set[int]], set[tuple[str, str]]]:
+    """Load verified records, qualifications, reviewed labs, confirmed row indices (keyed by profile token), and suspended pairs."""
+    from diagnoser import events, trust
+
+    records_by_id: dict[str, dict] = {}
+    profiles_seen: set[str] = set()
+    vroot = root / "verified"
+    if vroot.is_dir():
+        for prof_dir in sorted(vroot.iterdir()):
+            if not prof_dir.is_dir() or is_junk(prof_dir.name) or not re.fullmatch(PROFILE, prof_dir.name):
+                continue
+            profiles_seen.add(prof_dir.name)
+            for f in sorted(prof_dir.iterdir()):
+                if f.is_file() and f.suffix == ".json" and not is_junk(f.name) and re.fullmatch(DOC_ID, f.stem):
+                    try:
+                        rec = json.loads(f.read_text(encoding="utf-8"))
+                    except (OSError, ValueError):
+                        continue
+                    if isinstance(rec, dict):
+                        records_by_id[f.stem] = rec
+    eroot = root / "events"
+    if eroot.is_dir():
+        for prof_dir in sorted(eroot.iterdir()):
+            if prof_dir.is_dir() and re.fullmatch(PROFILE, prof_dir.name):
+                profiles_seen.add(prof_dir.name)
+    profile_list = sorted(profiles_seen)
+    pid_map = {p: i for i, p in enumerate(profile_list, 1)}
+    tok_map = {i: p for p, i in pid_map.items()}
+    ev_list: list[tuple[int, dict]] = []
+    for p in profile_list:
+        pid = pid_map[p]
+        for _who, ev in events.read(root, (*trust.EVENT_KINDS, "document_revised"), p):
+            ev_list.append((pid, ev))
+    confirmed_int, suspended = trust.from_events(ev_list, records_by_id)
+    confirmed_tok = {(tok_map[pid], doc_id, tbl): pos for (pid, doc_id, tbl), pos in confirmed_int.items()}
+    return (
+        records_by_id,
+        trust.load_qualifications(root),
+        trust.first_doc_reviewed_labs(records_by_id),
+        confirmed_tok,
+        suspended,
+    )
+
+
+def _auto_read_tier_counts(
+    profile: str,
+    doc_id: str,
+    vrec: dict,
+    *,
+    auto_read: bool,
+    trust_ctx: tuple[dict[str, dict], list[dict], set[str], dict[tuple[str, str, str], set[int]], set[tuple[str, str]]],
+) -> tuple[int, int, dict[str, list[str]]]:
+    """Return ``(held_count, auto_read_count, tiers)`` for an auto-read verified document."""
+    from diagnoser import trust
+    from diagnoser.records import RECORD_COLUMNS
+
+    _records, quals, reviewed_labs, confirmed_tok, suspended = trust_ctx
+    doc_confirmed = {t: confirmed_tok.get((profile, doc_id, t), set()) for t in RECORD_COLUMNS}
+    tiers = trust.derive_document_tiers(
+        doc_id,
+        vrec,
+        enabled=auto_read,
+        confirmed_rows=doc_confirmed,
+        qualifications=quals,
+        reviewed_labs=reviewed_labs,
+        suspended=suspended,
+    )
+    held = sum(1 for row_tiers in tiers.values() for tier in row_tiers if tier == trust.NEEDS_REVIEW)
+    promoted = sum(1 for row_tiers in tiers.values() for tier in row_tiers if tier == trust.AUTO_READ)
+    return held, promoted, tiers
+
+
+def _waiting_items(root: Path, *, auto_read: bool = False) -> list[tuple[str, str, dict]]:
+    """Waiting `(profile, doc_id, staging)` entries sorted newest-first, tie-broken by `(profile, doc_id)`.
+
+    Auto-read documents (empty ``verified_at`` with a ``reading`` block) stay in the waiting queue
+    whenever any row derives to ``needs_review`` — including when ``auto_read=False`` or suspended.
+    """
+    from diagnoser import trust
+
     raw: list[tuple[str, str, str, dict]] = []
     sroot = root / "staging"
     if not sroot.is_dir():
         return []
+    trust_ctx = None
     for path in sorted(sroot.glob("*/*.json")):
         profile, doc_id = path.parent.name, path.stem
         if not (re.fullmatch(PROFILE, profile) and re.fullmatch(DOC_ID, doc_id)):
@@ -355,7 +434,25 @@ def _waiting_items(root: Path) -> list[tuple[str, str, dict]]:
             continue
         if not isinstance(data, dict) or "record" not in data or data.get("status") in ("verified", "skipped"):
             continue
-        if is_reopened_current(root, profile, doc_id, data) or not verified_path(root, profile, doc_id).exists():
+        vp = verified_path(root, profile, doc_id)
+        keep = False
+        if is_reopened_current(root, profile, doc_id, data) or not vp.exists():
+            keep = True
+        else:
+            try:
+                vrec = json.loads(vp.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                vrec = None
+            if isinstance(vrec, dict) and trust.is_auto_read_doc(vrec):
+                if trust_ctx is None:
+                    trust_ctx = _load_trust_context(root)
+                held, promoted, _tiers = _auto_read_tier_counts(profile, doc_id, vrec, auto_read=auto_read, trust_ctx=trust_ctx)
+                if held > 0:
+                    data = dict(data)
+                    data["_auto_read_held"] = held
+                    data["_auto_read_promoted"] = promoted
+                    keep = True
+        if keep:
             rec = data["record"]
             doc_date = normalize_valid_compact_date(str(rec.get("doc_date") or "").strip()) or ""
             raw.append((profile, doc_id, doc_date, data))
@@ -364,14 +461,14 @@ def _waiting_items(root: Path) -> list[tuple[str, str, dict]]:
     return [(profile, doc_id, data) for profile, doc_id, _doc_date, data in raw]
 
 
-def queue(root: Path) -> list[tuple[str, str]]:
+def queue(root: Path, *, auto_read: bool = False) -> list[tuple[str, str]]:
     """(profile, doc_id) of each staged document still to verify, newest-first."""
-    return [(profile, doc_id) for profile, doc_id, _data in _waiting_items(root)]
+    return [(profile, doc_id) for profile, doc_id, _data in _waiting_items(root, auto_read=auto_read)]
 
 
-def queue_items(root: Path) -> list[dict]:
+def queue_items(root: Path, *, auto_read: bool = False) -> list[dict]:
     """Queue entries with display metadata and duplicate hints for the review queue page."""
-    waiting = _waiting_items(root)
+    waiting = _waiting_items(root, auto_read=auto_read)
     inv = Inventory.load_or_empty(root / "private" / "inventory.json")
     facts_by_profile: dict[str, tuple[dict[str, str], dict[str, str]]] = {}
     type_counts: dict[tuple[str, str, str], int] = {}
@@ -412,6 +509,8 @@ def queue_items(root: Path) -> list[dict]:
             "reopened": reopened,
             "reading": open_reading(staging) is not None,
             "has_draft": bool(_draft(staging)),
+            "auto_read_held": int(staging.get("_auto_read_held") or 0),
+            "auto_read_promoted": int(staging.get("_auto_read_promoted") or 0),
             "possible_duplicate": False,
             "new_copy_of": (read_original(root, entry) if entry else None) or "",
         }
@@ -435,9 +534,9 @@ def queue_items(root: Path) -> list[dict]:
     return out
 
 
-def progress_counts(root: Path) -> dict[str, int]:
+def progress_counts(root: Path, *, auto_read: bool = False) -> dict[str, int]:
     """Counts of verified, waiting, total (never double-counting reopened docs), and dismissed documents."""
-    waiting_list = queue(root)
+    waiting_list = queue(root, auto_read=auto_read)
     waiting_set = set(waiting_list)
     waiting = len(waiting_list)
 
@@ -478,6 +577,127 @@ def progress_counts(root: Path) -> dict[str, int]:
         "total": verified_only + waiting,
         "skipped": skipped,
     }
+
+
+def sample_items(root: Path, *, auto_read: bool = False) -> list[dict]:
+    """Unconfirmed audit sample rows from auto-read docs (1 in 10 docs, up to 5 rows each)."""
+    from diagnoser import trust
+
+    vroot = root / "verified"
+    if not vroot.is_dir():
+        return []
+    trust_ctx = _load_trust_context(root)
+    out: list[dict] = []
+    for prof_dir in sorted(vroot.iterdir()):
+        if not prof_dir.is_dir() or is_junk(prof_dir.name) or not re.fullmatch(PROFILE, prof_dir.name):
+            continue
+        profile = prof_dir.name
+        for f in sorted(prof_dir.iterdir()):
+            if not (f.is_file() and f.suffix == ".json" and not is_junk(f.name) and re.fullmatch(DOC_ID, f.stem)):
+                continue
+            doc_id = f.stem
+            try:
+                vrec = json.loads(f.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                continue
+            if not isinstance(vrec, dict) or not trust.is_auto_read_doc(vrec):
+                continue
+            _held, _promoted, tiers = _auto_read_tier_counts(profile, doc_id, vrec, auto_read=auto_read, trust_ctx=trust_ctx)
+            for table, idx, rk in trust.sample_rows(doc_id, vrec, tiers):
+                row = (vrec.get(table) or [])[idx]
+                out.append({
+                    "profile": profile,
+                    "doc_id": doc_id,
+                    "table": table,
+                    "index": idx,
+                    "row_key": rk,
+                    "row": row,
+                })
+    return out
+
+
+def confirm_row(
+    root: Path,
+    profile: str,
+    doc_id: str,
+    table: str,
+    row_key: str,
+    machine: str,
+    *,
+    source: str = "sample",
+    now: str | None = None,
+) -> dict:
+    """Confirm a single row of an auto-read document by row key."""
+    from diagnoser import trust
+
+    if table not in trust.AUTO_READ_TABLES:
+        raise UserError("only lab or measurement rows can be confirmed individually")
+    now = now or _now()
+    rec = _read_verified(verified_path(root, profile, doc_id), doc_id)
+    if not trust.is_auto_read_doc(rec):
+        raise UserError(f"document {doc_id} is not an auto-read document")
+    keys = rowkey.keys(rec, table)
+    if row_key not in keys:
+        raise UserError("that row is no longer on the current revision; reload the page")
+    event = {
+        "id": f"ev-{secrets.token_hex(8)}",
+        "ts": now,
+        "kind": trust.ROW_CONFIRMED,
+        "doc_id": doc_id,
+        "table": table,
+        "row_key": row_key,
+        "source": source,
+    }
+    append_event(root, profile, machine, event)
+    return event
+
+
+def reject_row(
+    root: Path,
+    profile: str,
+    doc_id: str,
+    table: str,
+    row_key: str,
+    machine: str,
+    *,
+    reason: str = "",
+    now: str | None = None,
+) -> dict:
+    """Reject a wrong row on an auto-read document, suspending auto-read for its ``(lab_key, model)``."""
+    from diagnoser import normalize, trust
+
+    if table not in trust.AUTO_READ_TABLES:
+        raise UserError("only lab or measurement rows can be rejected individually")
+    now = now or _now()
+    rec = _read_verified(verified_path(root, profile, doc_id), doc_id)
+    if not trust.is_auto_read_doc(rec):
+        raise UserError(f"document {doc_id} is not an auto-read document")
+    keys = rowkey.keys(rec, table)
+    if row_key not in keys:
+        raise UserError("that row is no longer on the current revision; reload the page")
+    clean_reason = " ".join((reason or "").split())[:200]
+    if clean_reason:
+        scrub = Scrubber.from_identities(root / "private" / "identities.json")
+        left = scrub.survivors(clean_reason, free_text=True)
+        if left:
+            raise UserError(f"an identifier is in the rejection reason ({', '.join(left)}); remove it, then reject")
+    reading = rec["reading"]
+    raw_lk = reading.get("lab_key")
+    lk = normalize.analyte_key(raw_lk) if raw_lk else trust.lab_key(rec)
+    event = {
+        "id": f"ev-{secrets.token_hex(8)}",
+        "ts": now,
+        "kind": trust.ROW_REJECTED,
+        "doc_id": doc_id,
+        "table": table,
+        "row_key": row_key,
+        "lab_key": lk,
+        "model": str(reading.get("model") or ""),
+    }
+    if clean_reason:
+        event["reason"] = clean_reason
+    append_event(root, profile, machine, event)
+    return event
 
 
 def load(root: Path, profile: str, doc_id: str) -> dict:
@@ -1537,6 +1757,7 @@ def verify(root: Path, profile: str, doc_id: str, form: dict[str, str], machine:
         raise UserError("the rows of this document changed after this page was opened; what you typed is kept as a draft, so check the rows below, then verify")
     target = verified_path(root, profile, doc_id)
     reopened = staging.get("status") == REOPENED
+    revising_auto = False
     if reopened:
         current = _read_verified(target, doc_id)
         mark = staging.get("reopened")
@@ -1546,11 +1767,23 @@ def verify(root: Path, profile: str, doc_id: str, form: dict[str, str], machine:
         revision = from_revision + 1
         _check_pins(root, profile, doc_id, staging["record"], form)
     elif target.exists():
-        raise UserError(f"document {doc_id} is already verified")
+        from diagnoser import trust
+
+        existing = _read_verified(target, doc_id)
+        if not trust.is_auto_read_doc(existing):
+            raise UserError(f"document {doc_id} is already verified")
+        current = existing
+        from_revision = existing.get("revision", 1)
+        if not isinstance(from_revision, int) or from_revision < 1:
+            from_revision = 1
+        revision = from_revision + 1
+        revising_auto = True
+        _check_pins(root, profile, doc_id, staging["record"], form)
     else:
         revision, current = 1, None
-    known_conds = {} if reopened else known_fact_decisions(root, profile, exclude_doc=doc_id)[0]
+    known_conds = {} if (reopened or revising_auto) else known_fact_decisions(root, profile, exclude_doc=doc_id)[0]
     rec = verified_record(staging, form, machine, now, revision, _author(root, doc_id, staging), known_conds=known_conds)
+    rec.pop("reading", None)
     check_document(doc_id, rec)
     scrub = Scrubber.from_identities(root / "private" / "identities.json")
     left = list(scrub.survivors(json.dumps(rec, ensure_ascii=False)))
@@ -1566,23 +1799,24 @@ def verify(root: Path, profile: str, doc_id: str, form: dict[str, str], machine:
                     left.append(kind)
     if left:
         raise UserError(f"an identifier is in the fields ({', '.join(left)}); remove it, then verify")
-    if not reopened and target.exists():
+    if not (reopened or revising_auto) and target.exists():
         raise UserError(f"document {doc_id} is already verified")
     target.parent.mkdir(parents=True, exist_ok=True)
-    before = target.read_text(encoding="utf-8") if reopened else None
+    before = target.read_text(encoding="utf-8") if (reopened or revising_auto) else None
     atomic_write_text(target, json.dumps(rec, indent=2, ensure_ascii=False, sort_keys=True) + "\n")
+    is_rev = reopened or revising_auto
     event = {
-        "id": f"ev-{secrets.token_hex(8)}", "ts": now, "kind": "document_revised" if reopened else "document_verified",
+        "id": f"ev-{secrets.token_hex(8)}", "ts": now, "kind": "document_revised" if is_rev else "document_verified",
         "doc_id": doc_id, "revision": revision, "edits": _edits(_prefilled(staging), rec),
     }
     if not reopened:
         event |= silent_error_counts(_prefilled(staging), rec, staging.get("checks") or [])
-    if reopened:
+    if is_rev:
         dropped = {t: {i for i in range(len(staging["record"].get(t, []))) if _leaves(form, prefix, i)}
                    for t, (prefix, _fields) in _tables().items()}
         # Results read from a note follow the note's own rows, so what each row of the verified file became is read off
         # the front of every table; the rows after them are new.
-        was = current if open_reading(staging) else staging["record"]
+        was = current if (revising_auto or open_reading(staging)) else staging["record"]
         event |= {"from": rowkey.stamp(was | {"revision": from_revision}), "to": rowkey.stamp(rec),
                   "rows": rowkey.renames(was, rec, dropped)}
     try:
@@ -1661,8 +1895,17 @@ def dismiss(root: Path, profile: str, doc_id: str, machine: str, reason: str = "
     staging = load(root, profile, doc_id)
     if open_reading(staging):
         raise UserError("these results were read from a note you already had; use Set this reading aside, which keeps the note")
-    if staging.get("status") == REOPENED or verified_path(root, profile, doc_id).exists():
+    if staging.get("status") == REOPENED:
         raise UserError("this document is already verified; finish or cancel the correction instead")
+    vp = verified_path(root, profile, doc_id)
+    removed_auto_before: str | None = None
+    if vp.exists():
+        from diagnoser import trust
+
+        existing = _read_verified(vp, doc_id)
+        if not trust.is_auto_read_doc(existing):
+            raise UserError("this document is already verified; finish or cancel the correction instead")
+        removed_auto_before = vp.read_text(encoding="utf-8")
     clean_reason = " ".join((reason or "").split())[:200]
     if clean_reason:
         scrub = Scrubber.from_identities(root / "private" / "identities.json")
@@ -1687,10 +1930,16 @@ def dismiss(root: Path, profile: str, doc_id: str, machine: str, reason: str = "
     if "review" in staging:  # kept so Restore brings the draft back (`restore`)
         staging["dismissed_review"] = staging.pop("review")
     atomic_write_text(path, json.dumps(staging, indent=2, ensure_ascii=False, sort_keys=True) + "\n")
+    unlinked = False
     try:
+        if removed_auto_before is not None:
+            vp.unlink()
+            unlinked = True
         append_event(root, profile, machine, event)
     except OSError:
         atomic_write_text(path, before)
+        if unlinked and removed_auto_before is not None:
+            atomic_write_text(vp, removed_auto_before)
         raise
     return event
 

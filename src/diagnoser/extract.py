@@ -133,6 +133,7 @@ PAGE_NOTE_VERSION = "page-note-1"  # a PDF or an image kept as local notes, one 
 @dataclass
 class ExtractReport:
     staged: int = 0
+    auto_read: int = 0
     text_staged: int = 0  # of `staged`, the Markdown and text documents (route B)
     tabular_staged: int = 0  # of `staged`, the mapped lab tables (route A)
     cached: int = 0
@@ -533,9 +534,115 @@ def stage(
     return blanked
 
 
+def _maybe_auto_read(
+    root: Path,
+    profile: str,
+    doc_id: str,
+    staging_path: Path,
+    *,
+    model: str,
+    unread: list[dict],
+    candidates: list[str],
+    wrong: list[str],
+    scrub: Scrubber,
+    machine: str,
+) -> bool:
+    """Write ``verified/<profile>/<doc_id>.json`` (empty ``verified_at`` + ``reading``) when at least one row qualifies.
+
+    Strictly gated on ``auto_read=True`` (caller), digital PDF, provider author, ``records.check_document``,
+    ``Scrubber``, and ``trust.derive_document_tiers`` against existing verified docs, qualifications, and events.
+    """
+    from diagnoser import records, trust
+
+    target = root / "verified" / profile / f"{doc_id}.json"
+    if target.exists():
+        return False
+    staging = json.loads(staging_path.read_text(encoding="utf-8"))
+    rec = dict(staging.get("record") or {})
+    if rec.get("source_kind") != DIGITAL or rec.get("authored_by") != "provider":
+        return False
+    checks = list(staging.get("checks") or [])
+    if wrong:
+        checks.append({"kind": "wrong_person"})
+    if len(candidates) >= 2:
+        checks.append({"kind": "multiple_candidate_dates"})
+    reading = {
+        "reader": "gemini",
+        "model": model,
+        "prompt_version": PROMPT_VERSION,
+        "checks_version": trust.CHECKS_VERSION,
+        "checks": checks,
+        "unread_pages": sorted({int(u["page"]) for u in unread if isinstance(u.get("page"), int) and not isinstance(u.get("page"), bool) and u["page"] >= 1}),
+        "candidate_dates_count": len(candidates),
+        "lab_key": trust.lab_key(rec),
+    }
+    auto_rec = {k: v for k, v in rec.items() if v not in (None, "") and v != []}
+    auto_rec |= {"revision": 1, "machine": machine, "reading": reading}
+    auto_rec.pop("verified_at", None)
+    records.check_document(doc_id, auto_rec)
+    left = list(scrub.survivors(json.dumps({k: v for k, v in auto_rec.items() if k != "reading"}, ensure_ascii=False)))
+    if left:
+        return False
+
+    import re as _re
+    from diagnoser.layout import DOC_ID, PROFILE, is_junk
+
+    existing_records: dict[str, dict] = {}
+    vroot = root / "verified"
+    if vroot.is_dir():
+        for prof_dir in sorted(vroot.iterdir()):
+            if not prof_dir.is_dir() or is_junk(prof_dir.name) or not _re.fullmatch(PROFILE, prof_dir.name):
+                continue
+            for path in sorted(prof_dir.iterdir()):
+                if not (path.is_file() and path.suffix == ".json" and not is_junk(path.name) and _re.fullmatch(DOC_ID, path.stem)):
+                    continue
+                try:
+                    data = json.loads(path.read_text(encoding="utf-8"))
+                except (OSError, ValueError):
+                    continue
+                if isinstance(data, dict):
+                    existing_records[path.stem] = data
+    from diagnoser import events
+
+    ev_list: list[tuple[int, dict]] = []
+    eroot = root / "events"
+    profiles_seen = {profile}
+    if eroot.is_dir():
+        for prof_dir in sorted(eroot.iterdir()):
+            if prof_dir.is_dir():
+                profiles_seen.add(prof_dir.name)
+    for pid, prof in enumerate(sorted(profiles_seen), 1):
+        for _who, ev in events.read(root, (*trust.EVENT_KINDS, "document_revised"), prof):
+            ev_list.append((pid, ev))
+    all_records = dict(existing_records)
+    all_records[doc_id] = auto_rec
+    confirmed_pos, suspended = trust.from_events(ev_list, all_records)
+    my_pid = sorted(profiles_seen).index(profile) + 1
+    doc_confirmed = {t: confirmed_pos.get((my_pid, doc_id, t), set()) for t in records.RECORD_COLUMNS}
+    tiers = trust.derive_document_tiers(
+        doc_id,
+        auto_rec,
+        enabled=True,
+        confirmed_rows=doc_confirmed,
+        qualifications=trust.load_qualifications(root),
+        reviewed_labs=trust.first_doc_reviewed_labs(existing_records),
+        suspended=suspended,
+    )
+    if not any(tier == trust.AUTO_READ for row_tiers in tiers.values() for tier in row_tiers):
+        return False
+    target.parent.mkdir(parents=True, exist_ok=True)
+    atomic_write_text(target, json.dumps(auto_rec, indent=2, ensure_ascii=False, sort_keys=True) + "\n")
+    staging["status"] = "auto_read"
+    atomic_write_text(staging_path, json.dumps(staging, indent=2, ensure_ascii=False, sort_keys=True) + "\n")
+    return True
+
+
 def extract_document(
     path: Path, entry, profile: str, root: Path, transcriber: Transcriber, scrub: Scrubber, engine, rep: ExtractReport,
     personal: textdoc.Masker,
+    *,
+    auto_read: bool = False,
+    machine: str = "desktop",
 ) -> None:
     """A PDF or an image: its pages to the transcriber, its rows checked against them. `personal` masks one the owner or
     an AI wrote, of which only what the owner approved is sent."""
@@ -606,6 +713,12 @@ def extract_document(
         pages=entry.pages or len(entry.page_kinds), extraction=ex, checks=found, scrub=scrub, model=transcriber.model,
         quality="poor" if poor else "good", extra=extra, record=rec,
     )
+    if auto_read and _maybe_auto_read(
+        root, profile, entry.doc_id, staging_path,
+        model=transcriber.model, unread=unread, candidates=candidates, wrong=wrong,
+        scrub=scrub, machine=machine,
+    ):
+        rep.auto_read += 1
     rep.staged += 1
     rep.cached += int(cached)
     rep.lab_rows += len(rows)
@@ -1306,7 +1419,11 @@ def run_extract(
                     else:
                         if transcriber is None:
                             raise UserError("a Gemini API key is needed for PDFs and scanned images")
-                        extract_document(path, entry, profile, root, transcriber, scrub, engine, rep, batch.personal)
+                        extract_document(
+                            path, entry, profile, root, transcriber, scrub, engine, rep, batch.personal,
+                            auto_read=bool(getattr(cfg, "auto_read_digital_labs", False)),
+                            machine=str(getattr(cfg, "machine_id", "desktop")),
+                        )
                 except transcribe.Cancelled:
                     rep.cancelled = True
                 except transcribe.GeminiError as exc:

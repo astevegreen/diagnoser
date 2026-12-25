@@ -222,11 +222,16 @@ def _whole(v) -> bool:
 
 def _document(conn: sqlite3.Connection, profile_id: int, doc_id: str, e: dict, at: str) -> dict:
     """A document cited by place: a page it has, or for a text or tabular one a line or run of lines within its lines."""
-    got = conn.execute("SELECT doc_date, pages, lines, source_kind, authored_by FROM documents WHERE doc_id = ? AND profile_id = ? AND status = 'verified'",
-                       (doc_id, profile_id)).fetchone() if re.fullmatch(DOC_ID, doc_id) else None
+    got = conn.execute(
+        "SELECT doc_date, pages, lines, source_kind, authored_by, verified_at, held_rows, auto_read_rows "
+        "FROM documents WHERE doc_id = ? AND profile_id = ? AND status = 'verified'",
+        (doc_id, profile_id),
+    ).fetchone() if re.fullmatch(DOC_ID, doc_id) else None
     if got is None:
         raise _refuse(f"{at} cites a document that isn't a verified one of this profile")
-    doc_date, pages, lines, kind, author = got
+    doc_date, pages, lines, kind, author, verified_at, held_rows, auto_read_rows = got
+    if not verified_at and (held_rows or 0) > 0 and (auto_read_rows or 0) == 0:
+        raise _refuse(f"{at} cites a document whose rows are all held for review")
     if author == ideas.AI:
         raise _refuse(f"{at} cites a document an AI wrote; cite a row that was read from it")
     page, line, end = e.get("page"), e.get("line"), e.get("line_end")

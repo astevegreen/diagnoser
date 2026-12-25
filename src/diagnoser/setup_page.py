@@ -559,7 +559,7 @@ def build_checklist(state: Any, cfg: MachineConfig) -> SetupSummary:
     ))
 
     # 7. Extract & review records
-    counts = review.progress_counts(root)
+    counts = review.progress_counts(root, auto_read=cfg.auto_read_digital_labs)
     staged_count = counts["waiting"]
     verified_count = counts["verified"]
     # Dismissing every extracted record is a finished review too.
