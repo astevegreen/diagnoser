@@ -13,6 +13,7 @@ function node(tagName, more = {}) {
     appendChild(c) { this.children.push(c); return c; },
     replaceChildren(...c) { this.children = c; },
     querySelector: () => null,
+    querySelectorAll: () => [],
     scrollIntoView() { this.scrolled += 1; },
     ...more,
   };
@@ -65,6 +66,17 @@ test("only an address on this site becomes a link", async () => {
   for (const href of ["https://example.com", "//example.com", "/\\example.com", "javascript:alert(1)"]) {
     const got = await resultBanner({ status: "completed", message: "Go on Setup.", links: [{ text: "on Setup", href }] });
     assert.deepEqual(got, ["Go on Setup."], href);
+  }
+});
+
+test("the task page shows the next step for how the task ended, without a reload", async () => {
+  for (const [status, want] of [["completed", [false, true]], ["failed", [true, false]], ["cancelled", [true, false]]]) {
+    const steps = ["completed", "failed cancelled"].map((taskWhen) => node("SPAN", { hidden: true, dataset: { taskWhen } }));
+    const card = node("DIV", { dataset: { statusUrl: "/setup/tasks/x/status" }, querySelectorAll: () => steps });
+    run({ card, status: { status }, ids: { "task-result-region": node("DIV") } });
+    assert.deepEqual(steps.map((s) => s.hidden), [true, true]); // still running
+    await new Promise((done) => setImmediate(done));
+    assert.deepEqual(steps.map((s) => s.hidden), want, status);
   }
 });
 

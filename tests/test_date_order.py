@@ -601,7 +601,7 @@ def test_the_page_says_what_an_answer_does_only_where_it_does_it(reports):
     def said(doc):
         text = html.unescape(page.get(f"/review/pa/{doc}").text)
         assert 'id="date-order"' in text
-        assert "are then read the same way, unless its checked reports have used both orders" in text  # true of every basis
+        assert "are then read the same way, unless its earlier reports have used both orders" in text  # true of every basis
         return "counts as a yes" in text
 
     first = reports.add()
