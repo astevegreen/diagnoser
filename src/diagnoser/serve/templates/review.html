@@ -248,6 +248,7 @@
         </div>
         {% if row.date_read %}<p class="muted">Read as {{ row["values"].due_by or row["values"].measured_at or row["values"].given_at or row["values"].done_at or row["values"].answered_at or row["values"].collected_at }} from {{ row.date_read }}, month first. Change it if the page prints the day first.</p>{% endif %}
         {% if row.date_from_doc %}<p class="muted">{% if group.table == "measurements" %}Measured on: document's date. Set Taken at to home and it is left out, unless you type another.{% elif group.table == "questionnaires" %}Filled in on: document's date.{% else %}Collected on: document's date.{% endif %}</p>{% endif %}
+        {% if row.remembered_fact %}<p class="muted">Answered on an earlier record: {{ row.remembered_fact }} (change below if this document is different).</p>{% endif %}
         {% if row.said %}
         {% set name = group.prefix ~ "-" ~ row.i ~ "-said" %}
         <label>Who says so <select name="{{ name }}"{% if name == focus %} autofocus{% endif %}>
