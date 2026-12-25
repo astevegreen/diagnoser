@@ -919,6 +919,27 @@ def test_an_order_settled_later_never_reads_what_the_models_disagree_on(either, 
     assert _verified(either) is None and _staging(either)["status"] == "staged"
 
 
+def test_reading_it_again_while_the_order_is_unsettled_doesnt_lose_the_disagreement(either):
+    reply = _dated(facility="OtherLab")
+    _both(either, reply)
+    _order(either, "")
+    _both(either, reply)
+    assert _staging(either)["date_order"]["hold"] and not any(c["kind"].startswith("second_model_") for c in _staging(either)["checks"])
+    assert _order(either, DAY) == [] and _verified(either) is None
+
+
+def test_a_row_masked_away_from_the_second_reading_loses_its_date_too(either):
+    from diagnoser import date_order
+
+    reply = _dated("05/04/2025")
+    reply["lab_results"].append({"page": 1, "analyte": "Zebulon", "value": "7", "unit": "mg/dL", "collected_at": "05/04/2025"})
+    _both(either, reply)
+    review.mask_and_rescrub(either.data_root, "pa", "Zebulon", "names", "desktop")
+    for staging in (_staging(either), date_order.reread(_staging(either), DAY)):
+        [row] = next(c for c in staging["checks"] if c["kind"] == trust.SECOND_ALSO)["second"]["lab_results"]
+        assert not {"analyte_raw", "collected_at", "date_read"} & set(row)
+
+
 def test_an_order_settled_later_still_reads_one_nobody_disagreed_on(either):
     _order(either, "")
     assert _both(either, _dated()).auto_read == 0 and _staging(either)["date_order"]["hold"]

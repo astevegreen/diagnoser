@@ -952,6 +952,10 @@ def _scrub_seconds(checks, scrubber: Scrubber) -> bool:
         if isinstance(c, dict) and isinstance(c.get("second"), dict):
             new = _scrub_record_fields(c["second"], scrubber)
             extract.blank_identity_rows(new, scrubber)
+            for t, day in _DATED.items():
+                for row in new.get(t) or []:
+                    if not row.get(day):  # blanked: what it was read from goes too
+                        row.pop("date_read", None)
             changed, c["second"] = changed or new != c["second"], new
     return changed
 
