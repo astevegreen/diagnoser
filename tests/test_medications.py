@@ -740,3 +740,87 @@ def test_an_auto_lookup_that_breaks_says_so_without_the_error_text(fx, monkeypat
     page = c.get(r.headers["location"]).text.replace("&#39;", "'")
     said = "Medication names were looked up, but the database" if where == "rebuild" else "Medication names weren't looked up automatically"
     assert said in page and f"({reason})" in page and "made-up path text" not in page
+
+
+# ---- an item that has already ended, added in one save --------------------------------------------------------------
+
+
+def _stopped_periods(log, item_id):
+    return [(p["start_date"], p["start_precision"], p["stop_date"], p["stop_precision"], p["stop_reason"], p["stopped_for_side_effect"])
+            for p in log.periods if p["item_id"] == item_id]
+
+
+def test_an_item_that_already_ended_is_added_with_its_stop(fx):
+    c = _client(fx)
+    r = _add(c, date="2025-03-01", dose_amount="20", dose_unit="mg", stop_date="", stop_date_partial="2025-06", stop_reason="made me queasy", side_effect="yes")
+    assert r.headers["location"].endswith("msg=med_added")
+    log = _log(fx)
+    item_id = _item(log, "Examplestatin")["item_id"]
+    assert _stopped_periods(log, item_id) == [("2025-03-01", "day", "2025-06", "month", "made me queasy", 1)]
+    assert log.state(item_id, date.today().isoformat()) == (None, None)
+    saved = [ev for _, ev in events.read(fx.data_root, regimen.EVENT_KINDS, "pa") if ev["item_id"] == item_id]
+    assert [ev["kind"] for ev in saved] == [regimen.ADDED, regimen.STARTED, regimen.STOPPED] and len({ev["save_id"] for ev in saved}) == 1
+    past = c.get("/medications").text.split('id="past"')[1]
+    assert "Examplestatin" in past and "made me queasy" in past
+
+
+def test_a_stop_with_no_start_date_leaves_the_start_unknown(fx):
+    c = _client(fx)
+    _add(c, stop_date="2025-06-10")
+    log = _log(fx)
+    assert _stopped_periods(log, _item(log, "Examplestatin")["item_id"]) == [(None, "unknown", "2025-06-10", "day", None, 0)]
+
+
+@pytest.mark.parametrize("last,ends", [(12, 11), (5, 8)])
+def test_a_planned_course_can_be_added_with_an_earlier_stop(fx, last, ends):
+    """Its last planned day `last` days ago, its stop 8 days ago: it counts until the earlier of the two."""
+    c = _client(fx)
+    _add(c, plan_from_1=_days_ago(20), plan_to_1=_days_ago(last), stop_date=_days_ago(8))
+    log = _log(fx)
+    [piece] = [p for p in log.effective() if p["item_id"] == _item(log, "Examplestatin")["item_id"]]
+    assert (piece["start_date"], piece["stop_date"]) == (_days_ago(20), _days_ago(ends))
+
+
+@pytest.mark.parametrize("extra,says", [
+    ({"date": "2025-06-10", "stop_date": "2025-06-09"}, "the stop date is before the start"),
+    ({"date": "2025-06-10", "stop_date": "2025-05"}, "the stop date is before the start"),
+    ({"plan_from_1": "2025-06-10", "plan_to_1": "2025-06-20", "stop_date": "2025-06-01"}, "the stop date is before the start"),
+    ({"date": "2025-06-10", "stop_date": (date.today() + timedelta(days=2)).isoformat()}, "that date is after today"),
+    ({"date": "2025-06-10", "stop_date_partial": "June"}, "type the date as YYYY-MM-DD"),
+    ({"date": "2025-06-10", "stop_reason": "finished"}, "not when; give the stop date too"),
+    ({"side_effect": "yes"}, "not when; give the stop date too"),
+    ({"stop_date": "2025-06-10", "stop_reason": "call 212-555-0177"}, "an identifier is in what you typed"),
+])
+def test_a_stop_that_cannot_be_saved_saves_nothing(fx, extra, says):
+    c = _client(fx)
+    r = _post(c, {"action": "add", "name": "Examplestatin", "item_kind": "rx"} | extra)
+    assert r.status_code == 422 and says in r.text
+    assert "Examplestatin" not in {i["name_entered"] for i in _log(fx).items.values()}
+
+
+def test_empty_stop_fields_still_add_an_item_without_a_start(fx):
+    c = _client(fx)
+    _add(c, date="", stop_date="", stop_date_partial="", stop_date_was_partial="", stop_reason="  ")
+    log = _log(fx)
+    assert _stopped_periods(log, _item(log, "Examplestatin")["item_id"]) == []
+
+
+@pytest.mark.parametrize("stopped,msg", [(15, "med_added"), (5, "med_added_flag")])
+def test_an_ended_item_raises_a_red_flag_only_for_the_days_it_was_taken(fx, stopped, msg):
+    """The check-in was 10 days ago; the antibiotic, begun 20 days ago, had ended before it or not."""
+    from diagnoser import issues
+
+    c = _client(fx)
+    _tendon_checkin(fx, _days_ago(10))
+    r = _add(c, name="Cipro", date=_days_ago(20), stop_date=_days_ago(stopped))
+    assert r.headers["location"].endswith(f"msg={msg}")
+    assert len(issues.load(fx.data_root, "pa").open_hits("pa")) == (msg != "med_added")
+
+
+def test_the_add_form_asks_for_the_stop_in_a_closed_section(fx):
+    form = _client(fx).get("/medications").text.split('id="add"')[1].split("</form>")[0]
+    section = form.split("Already stopped?")[1].split("</details>")[0]
+    for name in ("stop_date", "stop_date_partial", "stop_reason", "side_effect"):
+        assert f'name="{name}"' in section and form.count(f'name="{name}"') == 1
+    assert "The first day you no longer took it." in section and "<details open" not in form
+    assert "its start is saved as unknown" in section
