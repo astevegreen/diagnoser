@@ -1365,15 +1365,22 @@ def create_app(state: ServeState) -> FastAPI:
         if cfg is None or not cfg.data_root or not _REVIEW_DOC.fullmatch(f"{profile}/{doc_id}"):
             return RedirectResponse("/review", status_code=303)
         form = {k: v for k, v in (await request.form(max_fields=MAX_FIELDS)).multi_items() if isinstance(v, str)}
-        # Dismissing names no row and saves nothing typed. Everything else goes by the rows the page showed.
-        if form.get("action") != "dismiss" and review.changed_since(cfg.data_root, profile, doc_id, form):
+        form.setdefault("drawn_from", "")  # a form that doesn't say which record it was drawn from is refused too
+
+        def refused(exc: review.RecordChanged):
             return _render(
-                "review.html", 409, mode=state.mode, message=None, error=review.CHANGED, error_prefix="Not saved: ", stale=True, lock=None,
-                nav=build_nav_context(state, request, cfg, profile), **review.fallback_screen(profile, doc_id, form),
+                "review.html", 409, mode=state.mode, message=None, error=str(exc), error_prefix="Not saved: ", lock=None,
+                nav=build_nav_context(state, request, cfg, profile), **review.refused_screen(profile, doc_id, form),
             )
+
+        action = form.get("action")
+        if action != "dismiss":  # that names no row and saves nothing typed
+            try:
+                review.check_page(cfg.data_root, profile, doc_id, form)
+            except review.RecordChanged as exc:
+                return refused(exc)
         verifylock.hold(cfg.data_root, cfg.machine_id)
         try:
-            action = form.get("action")
             if action == "verify":
                 ev = review.verify(cfg.data_root, profile, doc_id, form, cfg.machine_id, cfg=cfg)
                 try:  # the author the owner just confirmed is the one a later send goes by
@@ -1405,6 +1412,8 @@ def create_app(state: ServeState) -> FastAPI:
                 review.apply_date_order(cfg.data_root, profile, doc_id, form, order)
                 return RedirectResponse(f"/review/{profile}/{doc_id}?msg=order_applied", status_code=303)
             review.save_draft(cfg.data_root, profile, doc_id, form)
+        except review.RecordChanged as exc:
+            return refused(exc)
         except (UserError, OSError) as exc:
             # Keep what was typed, and show the screen again with the reason (rendered here, never put in a URL).
             # An OSError's text can hold a path, so it gets a fixed message.
@@ -1416,6 +1425,8 @@ def create_app(state: ServeState) -> FastAPI:
                 except OSError:
                     reason += ". The draft couldn't be saved: what you typed is only in the fields below, so keep this page open until a save works"
                     model = review.screen(cfg.data_root, profile, doc_id, typed=form, cfg=cfg)
+            except review.RecordChanged as exc2:
+                return refused(exc2)
             except UserError:
                 reason += ". The staging file couldn't be read: what you typed is only in the fields below, so keep this page open until a save works"
                 model = review.fallback_screen(profile, doc_id, form)
@@ -1474,11 +1485,14 @@ def create_app(state: ServeState) -> FastAPI:
         form = {k: v for k, v in (await request.form()).multi_items() if isinstance(v, str)}
         term = form.get("term", "")
         field = form.get("field", "")
-        if review.changed_since(cfg.data_root, profile, doc_id, form):
+        try:
+            review.check_page(cfg.data_root, profile, doc_id, {"drawn_from": form.get("drawn_from", "")})
+        except review.RecordChanged:
             return _render(
                 "review.html", 409, mode=state.mode, message=None, error_prefix="Not masked: ", lock=None, mask_term=term, mask_field=field,
                 error="This document changed since you opened this page, so nothing was written. It is shown below as it is now, "
-                      "with your text still in the box: press Mask this everywhere again",
+                      "with your text still in the box: press Mask this everywhere again. Fields you had changed and not saved aren't "
+                      "shown; your browser's Back button may still have them",
                 nav=build_nav_context(state, request, cfg, profile), **review.screen(cfg.data_root, profile, doc_id, cfg=cfg),
             )
         verifylock.hold(cfg.data_root, cfg.machine_id)
@@ -1715,7 +1729,7 @@ def create_app(state: ServeState) -> FastAPI:
         form = {k: v for k, v in (await request.form()).multi_items() if isinstance(v, str)}
         try:
             if not form.get("row_key"):  # a position alone may be another row by now; `act` compares the name
-                raise UserError(rowdrop.NOT_LISTED)
+                raise UserError(rowdrop.CHANGED)
             msg = rowdrop.act(cfg.data_root, profile, doc_id, form, cfg.machine_id)
         except (UserError, OSError) as exc:
             # An OSError's text can hold a path, so it gets a fixed message.

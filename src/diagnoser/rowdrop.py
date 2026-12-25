@@ -39,7 +39,8 @@ KIND = "row_dropped"
 STATUSES = ("dropped", "restored")
 TABLES = tuple(RECORD_COLUMNS)
 LAB_LABELS = {"analyte_raw": "Test", "value_raw": "Value", "unit_raw": "Unit", "ref_text": "Range", "flag": "Flag", "collected_at": "Collected"}
-NOT_LISTED = "that row isn't one the page listed"
+_NOT_LISTED = "that row isn't one the page listed"
+CHANGED = f"this document changed since you opened the page, and {_NOT_LISTED}. Nothing was written; the rows below are as they are now"
 
 
 def _target(ev: dict) -> tuple[str, str, int] | None:
@@ -227,15 +228,15 @@ def act(root: Path, profile: str, doc_id: str, form: dict[str, str], machine: st
     try:
         row = int(form.get("row", ""))
     except ValueError:
-        raise UserError(NOT_LISTED) from None
+        raise UserError(_NOT_LISTED) from None
     if action not in ("drop", "restore") or table not in TABLES or row < 0:
-        raise UserError(NOT_LISTED)
+        raise UserError(_NOT_LISTED)
     rec = _verified(root, profile, doc_id)
     if row >= len(rec.get(table, [])):
-        raise UserError(NOT_LISTED)
+        raise UserError(_NOT_LISTED)
     key = rowkey.keys(rec, table)[row]
     if form.get("row_key", key) != key:  # the document was corrected since the page was shown
-        raise UserError(NOT_LISTED)
+        raise UserError(CHANGED)
     if _reopened(root, profile, doc_id):
         raise UserError(f"document {doc_id} is open for a correction; tick Drop on the review screen, or verify the correction first")
     gone = dropped(root, profile, doc_id).get(table, set())

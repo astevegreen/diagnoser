@@ -9,6 +9,7 @@ import re
 import pytest
 
 from diagnoser import review
+from diagnoser.errors import UserError
 from test_date_order import reports  # noqa: F401  (a fixture)
 from test_trust_consumers import POST, _client
 
@@ -195,4 +196,53 @@ def test_the_rows_page_needs_the_rows_own_name(doc):
     assert Tab(doc, doc.doc).press("verify").status_code == 303
     _state, client = _client(doc.fx)
     url = f"/review/pa/{doc.doc}/rows"
-    assert client.post(url, data={"action": "drop", "table": "lab_results", "row": "0"}, headers=POST).status_code == 422
+    for key in ({}, {"row_key": "1-00000000.0000000000000000.0"}):
+        got = client.post(url, data={"action": "drop", "table": "lab_results", "row": "0"} | key, headers=POST)
+        assert got.status_code == 422 and "this document changed since you opened the page" in html.unescape(got.text)
+
+
+@pytest.mark.parametrize("failing", [1, 2, 3])
+@pytest.mark.parametrize("action", ACTIONS)
+def test_a_file_that_cant_be_read_for_a_moment_lets_no_old_page_through(doc, monkeypatch, action, failing):
+    """Drive or a virus scanner holds the file for the first reads of the request: each later one judges the page too."""
+    _correcting(doc)
+    old, other = Tab(doc, doc.doc), Tab(doc, doc.doc)
+    assert other.press("verify", **{"lab-0-drop": "on"}).status_code == 303
+    review.reopen(doc.root, "pa", doc.doc, "desktop")
+    before, real, reads = [doc.verified(doc.doc), doc.staged(doc.doc)], review.load, []
+
+    def held(*a):
+        reads.append(a)
+        if len(reads) <= failing:
+            raise UserError("document isn't staged")
+        return real(*a)
+
+    monkeypatch.setattr(review, "load", held)
+    got = old.press(action, **{"lab-1-value_raw": "92.5"})
+    assert got.status_code in (409, 422) and 'value="92.5"' in got.text
+    assert [doc.verified(doc.doc), doc.staged(doc.doc)] == before
+    monkeypatch.setattr(review, "load", real)
+    assert _fields(got.text)["drawn_from"] == old.form["drawn_from"]  # so the page shown is refused as well
+
+
+@pytest.mark.parametrize("action", ["draft", "verify"])
+def test_a_save_that_failed_on_a_locked_file_works_when_tried_again(doc, monkeypatch, action):
+    tab, real = Tab(doc, doc.doc), review.atomic_write_text
+
+    def locked(*a):
+        raise PermissionError(13, "locked")
+
+    monkeypatch.setattr(review, "atomic_write_text", locked)
+    got = tab.press(action, **{"lab-1-value_raw": "92.5"})
+    assert got.status_code == 422 and 'value="92.5"' in got.text
+    monkeypatch.setattr(review, "atomic_write_text", real)
+    tab.form = _fields(got.text)
+    assert tab.press(action).status_code == 303
+
+
+def test_a_refused_page_says_what_its_fields_cant_hold(doc):
+    url, client = f"/review/pa/{doc.doc}", _client(doc.fx)[1]
+    ticked = html.unescape(client.post(url, data={"action": "verify", "lab-1-drop": "on", "lab-4-drop": "on"}, headers=POST).text)
+    assert "You had ticked Drop for result 2, 5 of the table" in ticked and 'name="lab-1-value_raw"' not in ticked
+    got = client.post(url, data={"action": "apply_date", "picked_doc_date": "2025-03-14"}, headers=POST).text
+    assert "You had picked 2025-03-14 as the date for all rows." in got
