@@ -656,7 +656,7 @@ Open checkpoints for v2:
 Bundled synthetic test set (`src/diagnoser/reading_testset.py`, `tests/test_reading_testset.py`):
 
 - **Caught by Step 1 checks (0 false alarms on ground truth):** swapped AST/ALT (`value_from_other_row`), reference bound read as result (`value_is_ref_bound`), fabricated value (`value_not_on_row`), swapped date columns (`date_from_other_column`), missing numeric rows with printed ranges (`unread_result_row`), unprinted collection date (`collection_date_not_printed`), another profile's name without this profile's (`wrong_person`), and negated word-result misread (`value_not_on_row`).
-- **Still missed by Step 1 row checks (`KNOWN_GAPS`, 15).** Auto-read holds a row with no range, or on a page with several dates, unless a qualified second reader agrees, and always holds a result in words. For the rest it relies on the reader having qualified:
+- **Still missed by Step 1 row checks (`KNOWN_GAPS`, 15).** Auto-read holds a row with no range unless a qualified second reader agrees, and always holds a result in words and every row of a document with several possible dates. For the rest it relies on the reader having qualified:
   1. Missing: a row that prints no reference range, a result in words, a measurement without a range, an earlier date's result in a multi-date table, and the right-hand test on a two-column line.
   2. Left blank: the unit, the reference range, the collection date (the row then takes the document's date), and a printed H or L.
   3. Misread: a range read wider than printed, a print date taken for the collection date (`candidate_dates` still flags the document), a date on a page that prints the day first, and a test name cut to part of itself.

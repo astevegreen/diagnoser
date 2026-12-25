@@ -133,6 +133,7 @@ CAUGHT = "caught_errors"
         pytest.param("single_date_panel", _row("lab_results", 2, ref_range=None), SILENT, id="blank range"),
         pytest.param("print_date_beside_collection", _row("lab_results", 0, collected_at="03/16/2025"), SILENT, id="wrong date"),
         pytest.param("day_first_date", _row("lab_results", 0, collected_at="2025-03-15"), SILENT, id="wrong day-first date"),
+        pytest.param("single_date_panel", _row("lab_results", 0, collected_at="14/03/2025"), SILENT, id="US date turned day first"),
         pytest.param("day_first_date", _row("lab_results", 0, collected_at="2025-14-03"), SILENT, id="day-first date read month first"),
         pytest.param("day_first_date", lambda r: r.update(doc_date="2025-14-03"), SILENT, id="day-first document date read month first"),
         pytest.param("single_date_panel", _row("lab_results", 1, collected_at=None), SILENT, id="blank date"),

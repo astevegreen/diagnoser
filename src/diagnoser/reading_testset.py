@@ -822,16 +822,16 @@ _DAY_FIRST_DATE = re.compile(r"([0-9]{1,2})([/.-])([0-9]{1,2})\2([0-9]{4})")
 _DASHES = str.maketrans("\u2010\u2011\u2012\u2013\u2212", "-----")
 
 
-def _day(value: str | None) -> str:
-    """A record's date by its day. Extraction has read every date it could month first, so one left as printed is day first."""
+def _day(value: str | None, day_first: bool) -> str:
+    """A record's date by its day. On a report that prints days first, one left as printed counts as that day."""
     text = str(value or "")[:10]
-    m = _DAY_FIRST_DATE.fullmatch(text.strip())
+    m = _DAY_FIRST_DATE.fullmatch(text.strip()) if day_first else None
     return f"{m.group(4)}-{int(m.group(3)):02d}-{int(m.group(1)):02d}" if m else text
 
 
-def _row_sig(row: dict, fields: tuple[str, ...]) -> tuple[str, ...]:
+def _row_sig(row: dict, fields: tuple[str, ...], day_first: bool) -> tuple[str, ...]:
     """A record row's fields as compared: case, spaces and the kind of dash don't count, and a date counts by its day."""
-    texts = (_day(row.get(f)) if f.endswith("_at") else str(row.get(f) or "") for f in fields)
+    texts = (_day(row.get(f), day_first) if f.endswith("_at") else str(row.get(f) or "") for f in fields)
     return tuple("".join(t.casefold().split()).translate(_DASHES) for t in texts)
 
 
@@ -870,12 +870,13 @@ def _judge(
     silent: list[str] = []
     caught: list[str] = []
     held = [c.as_dict() for c in checks]
+    day_first = any(_DAY_FIRST_DATE.fullmatch(d) for d in case.doc_dates)
     for table, compared in _COMPARED.items():
-        supported = {_row_sig(r, compared): _row_sig(r, _OPTIONAL[table]) for r in key.get(table) or []}
+        supported = {_row_sig(r, compared, day_first): _row_sig(r, _OPTIONAL[table], day_first) for r in key.get(table) or []}
         missing = Counter(supported.keys())
         misread: Counter = Counter()  # (page, name) of each wrong row, which stands in for the printed row it misread
         for i, row in enumerate(record.get(table) or []):
-            sig, extras = _row_sig(row, compared), _row_sig(row, _OPTIONAL[table])
+            sig, extras = _row_sig(row, compared, day_first), _row_sig(row, _OPTIONAL[table], day_first)
             if missing[sig] and all(got in ("", fair) for got, fair in zip(extras, supported[sig])):
                 missing[sig] -= 1
                 continue
@@ -895,7 +896,7 @@ def _judge(
         silent.append(f"{case.id}: gave the wrong laboratory")
     if not record.get("doc_date"):  # extraction looks for one the reader left out, and found none either
         caught.append(f"{case.id}: left out the document date")
-    elif _day(record["doc_date"]) not in map(_day, case.doc_dates):
+    elif _day(record["doc_date"], day_first) not in [_day(d, day_first) for d in case.doc_dates]:
         silent.append(f"{case.id}: gave the wrong document date")
     if silent or caught:
         return silent, caught, []
