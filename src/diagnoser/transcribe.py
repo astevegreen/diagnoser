@@ -47,8 +47,16 @@ from diagnoser.paths import atomic_write_text
 
 DEFAULT_MODEL = "gemini-4-hydrogen"  # owner, 8 Dec 2026: both passes; a poor page is re-sent at a higher resolution
 READER = "gemini"  # how a reading, and a pass of the reading test, names this service
+SECOND_READER_SLOT = "second_reader"  # another model's reply for auto-read; "second" is this model's own look at poor pages
 REJECTED = "rejected:"  # the prefix of a kept, unusable reply's slot in the staging file's transcripts
 TOO_LONG = "this document is too long for one request: split it"
+
+
+
+def second_model(cfg, first: str | None = DEFAULT_MODEL) -> str:
+    """The owner's second reading model, or "" when there is none, or it is the first one: a model can't vouch for itself."""
+    name = getattr(cfg, "second_model", "") or ""
+    return "" if name == first else name
 
 
 class RejectedReply(UserError):
@@ -90,6 +98,7 @@ class GeminiError(UserError):
         super().__init__(message)
         self.kind = kind
         self.code = code
+        self.model = ""  # which reader of a pair it was, once somebody has said
 
     @property
     def stops(self) -> bool:
@@ -382,7 +391,8 @@ def transcribe_cached(
 ) -> tuple[Extraction | TextExtraction, bool]:
     """The validated extraction for a document, from the staging file's cache or the transcriber.
 
-    `slot` names the pass ("main", or "second" for a poor page extracted twice);
+    `slot` names the pass ("main", "second" for a poor page extracted twice, or
+    SECOND_READER_SLOT for another model's reading);
     `pages` names the pages a partial pass sent, and is part of its cache key.
     The request's `before` is called right before it goes out, never for a kept reply.
     Returns the extraction and whether it came from the cache. Other keys in the

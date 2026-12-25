@@ -16,6 +16,8 @@ from __future__ import annotations
 
 import json
 import re
+import unicodedata
+from collections import Counter
 from collections.abc import Iterable
 from datetime import datetime, timezone
 from pathlib import Path
@@ -398,6 +400,46 @@ def _has_printed_range(row: dict) -> bool:
         or row.get("ref_high") is not None
         or bool(str(row.get("ref_text") or "").strip())
     )
+
+
+
+_DASHES = str.maketrans("\u2010\u2011\u2012\u2013\u2212", "-----")
+_NAMES = {"lab_results": ("analyte_raw", "collected_at"), "measurements": ("name", "measured_at")}
+
+
+def _as_printed(field: str, value: object) -> object:
+    """A field as two readings are compared: spaces, the kind of dash and a letter's case don't count. In a unit case does
+    (mU isn't MU)."""
+    if not isinstance(value, str):
+        return value
+    text = "".join(unicodedata.normalize("NFKC", value).split()).translate(_DASHES)
+    return text if field == "unit_raw" else text.casefold()
+
+
+def agreed_rows(first: dict, second: dict) -> list[list]:
+    """The rows of ``first`` that a second model's record of the same document gives alike, as ``[table, index]`` pairs.
+
+    Rows are matched by what they say, never by position: every field has to be the same, a date left out being the
+    document's. One test's rows on a page stand or fall together, so a row that either reading lacks, adds or gives twice
+    holds that test. Readings that name different laboratories agree on nothing."""
+    if second.get("doc_type") not in LAB_TYPES or not lab_key(first) or lab_key(first) != lab_key(second):
+        return []
+
+    def by_test(rec: dict, table: str) -> dict[tuple, list[tuple[int, frozenset]]]:
+        name, day = _NAMES[table]
+        out: dict[tuple, list[tuple[int, frozenset]]] = {}
+        for i, row in enumerate(rec.get(table) or []):
+            said = {k: _as_printed(k, v) for k, v in (row | {day: row.get(day) or rec.get("doc_date")}).items() if v not in (None, "")}
+            out.setdefault((said.get("page"), said.get(name)), []).append((i, frozenset(said.items())))
+        return out
+
+    agreed: list[list] = []
+    for table in _NAMES:
+        again = by_test(second, table)
+        for test, rows in by_test(first, table).items():
+            if Counter(said for _, said in rows) == Counter(said for _, said in again.get(test, [])):
+                agreed += [[table, i] for i, _ in rows]
+    return sorted(agreed)
 
 
 def _settled_day(day) -> bool:

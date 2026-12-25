@@ -24,6 +24,10 @@ APP_NAME = "Diagnoser"
 EXTRACT_PAGE_CEILING = 50
 MACHINE_ID_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,31}$")
 ROOT_TOKEN_RE = re.compile(r"^[a-z][a-z0-9_-]{0,31}$")
+# The second reading model has to be another Gemini model: the same service, key and terms as the first.
+SECOND_MODEL_RE = re.compile(r"gemini-[a-z0-9](?:[a-z0-9.-]{0,58}[a-z0-9])?")
+
+SECOND_MODEL_SHAPE = "a Gemini model's name in small letters, starting with gemini-"
 
 
 class ConfigError(Exception):
@@ -75,6 +79,7 @@ class MachineConfig:
     time_zones: dict[str, str] = field(default_factory=dict)  # profile token -> IANA zone name; `import` writes times in it
     extract_page_ceiling: int = EXTRACT_PAGE_CEILING  # [extract] page_ceiling: pages a run sends before it asks first
     auto_read_digital_labs: bool = False  # [extract] auto_read_digital_labs: off by default until owner approves
+    second_model: str = ""  # [extract] second_model: another Gemini model that reads again what the checks can't vouch for; "" is none
     auto_lookup_med_names: bool = False  # [medications] auto_lookup_names: opt-in background name lookup after save
 
     def zone(self, profile: str) -> tzinfo | None:
@@ -112,6 +117,9 @@ class MachineConfig:
         auto_read = raw.get("extract", {}).get("auto_read_digital_labs", False)
         if not isinstance(auto_read, bool):
             raise ConfigError("machine.toml's [extract] auto_read_digital_labs must be true or false")
+        second_model = raw.get("extract", {}).get("second_model", "")
+        if not isinstance(second_model, str):
+            raise ConfigError(f"machine.toml's [extract] second_model must be {SECOND_MODEL_SHAPE}, or \"\" for none")
         auto_lookup = raw.get("medications", {}).get("auto_lookup_names", False)
         if not isinstance(auto_lookup, bool):
             raise ConfigError("machine.toml's [medications] auto_lookup_names must be true or false")
@@ -148,6 +156,7 @@ class MachineConfig:
             time_zones={str(k): v.strip() for k, v in zones.items()},
             extract_page_ceiling=ceiling,
             auto_read_digital_labs=auto_read,
+            second_model=second_model.strip(),
             auto_lookup_med_names=auto_lookup,
         )
 
@@ -164,6 +173,10 @@ class MachineConfig:
             validate_exclude_pattern(pat)
         if self.extract_page_ceiling < 1:
             raise ConfigError("machine.toml's [extract] page_ceiling must be at least 1 page")
+        # The first model's name isn't refused here but ignored (transcribe.second_model): an update that moves the app to
+        # the owner's second model mustn't stop it from starting.
+        if self.second_model and not SECOND_MODEL_RE.fullmatch(self.second_model):
+            raise ConfigError(f"machine.toml's [extract] second_model must be {SECOND_MODEL_SHAPE}, or \"\" for none")
         for token, name in self.time_zones.items():
             if not ROOT_TOKEN_RE.match(token):
                 raise ConfigError("machine.toml has a [time_zones] key that isn't a profile token, such as 'pa'")
@@ -242,6 +255,9 @@ class MachineConfig:
             f"page_ceiling = {self.extract_page_ceiling}",
             "# Off by default. Only turn on after reviewing silent-error counts and synthetic test-set qualification.",
             f"auto_read_digital_labs = {_b(self.auto_read_digital_labs)}",
+            "# Another Gemini model that auto-read sends a page to again when no check can vouch for a result on it. It costs",
+            "# more, and is used once both models have passed the reading test on Setup. \"\" is none.",
+            f"second_model = {_q(self.second_model)}",
             "",
             "[medications]",
             "# Opt-in: look up new medication and supplement names in the background after saving on Medications",
