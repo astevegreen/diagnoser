@@ -221,7 +221,7 @@ def add_item(root: Path, profile: str, key: str, form: dict, machine: str) -> st
     """Put a new item on the log for `key`, then write the entries it resolves; returns the message key."""
     added, typed = medications.new_item(root, profile, form, own_alias=key)
     name = phone.fold(added["name"])
-    same = [ev for _p, ev in events.read(root, (regimen.ADDED,), profile) if phone.fold(str(ev.get("name") or "")) == name]
+    same = [ev for _p, ev in events.read(root, (regimen.ADDED, regimen.RENAMED), profile) if phone.fold(str(ev.get("name") or "")) == name]
     ours = next((ev["item_id"] for ev in same if phone.fold(str(ev.get("phone_name") or "")) == key), None)  # an earlier submit of this form got this far
     row = next((r for r in queue(root, profile) if r["key"] == key), None)
     if row is None:

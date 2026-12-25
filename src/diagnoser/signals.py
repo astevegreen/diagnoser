@@ -45,7 +45,7 @@ def hits(items: list[dict], table: tuple[Signal, ...] | None = None) -> list[dic
     for s in TABLE if table is None else table:
         names = {fold(n) for n in s.ingredients}
         for item in items:
-            if any((i.get("rxcui") and i["rxcui"] in s.rxcuis) or fold(i["name"]) in names for i in item["ingredients"]):
+            if any((i.get("rxcui") and i["rxcui"] in s.rxcuis) or any(fold(n) in names for n in (i["name"], *i.get("aka", ()))) for i in item["ingredients"]):
                 out.append({"signal_id": s.signal_id, "item_id": item["item_id"], "effect": s.effect, "source": s.source,
                             "loincs": sorted(s.loincs)})
     return out

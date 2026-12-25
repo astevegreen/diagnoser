@@ -272,8 +272,7 @@ def test_a_proposal_naming_a_logged_item_starts_a_period_on_it(pfx, run):
     page = c.get("/medications").text
     start = _form(page, key, "start")
     assert "it names Ibuprofen" in start and f'<option value="{IBU}" selected>' in start and 'value="2025-03"' in start
-    assert page.index(f'value="{key}"><input type="hidden" name="mode" value="start">') < page.index(
-        f'value="{key}"><input type="hidden" name="mode" value="add">')  # the item on the log is offered first
+    assert f'value="{key}"><input type="hidden" name="mode" value="add">' not in page  # never offered twice
     r = _post(c, {"action": "reconcile_confirm", "key": key, "mode": "start", "item_id": IBU, "date": "2025-03",
                   "dose_amount": "200", "dose_unit": "mg"})
     assert r.status_code == 303 and "msg=rec_confirmed" in r.headers["location"]
@@ -287,7 +286,7 @@ def test_a_proposal_naming_an_item_being_taken_offers_no_second_start(pfx, run):
     key = _propose(pfx, run, "Atorvastatin", "--kind", "rx", "--start", "2025-01")
     c = _client(pfx)
     page = c.get("/medications").text
-    assert "which is on the current list" in page and f'value="{key}"><input type="hidden" name="mode" value="start">' not in page
+    assert "which is already on your list" in page and f'value="{key}"><input type="hidden" name="mode" value="start">' not in page
     r = _post(c, {"action": "reconcile_confirm", "key": key, "mode": "start", "item_id": STATIN, "date": "2025-01"})
     assert r.status_code == 422 and "already being taken" in r.text
     assert _answers(pfx) == []

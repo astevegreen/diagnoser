@@ -4,6 +4,15 @@ All notable changes to Diagnoser are listed here, in the style of [Keep a Change
 
 ## [Unreleased]
 
+- **A checked paper that says something else about a medicine now asks you, right after Verify.** One question for each medicine, in plain words: "This paper, dated 2026-02-20, says Metformin is 1000 mg twice a day. Your list says 500 mg. Is that your new dose?"
+  - Answer **Yes, update my list**, **No, keep my list** or **Decide later**. Nothing on your list changes until you say yes. A question left for later stays on Home and on Medications.
+  - It asks the same way about a medicine the paper says you stopped, one that isn't on your list, and one your list has without saying you take it.
+  - The date is filled in from the paper and you can change it. A dose, how often or a date that the paper doesn't state plainly is left empty.
+  - The same medicine at another strength ("Metformin 500 mg" and "Metformin 1000 mg") is asked about as a change, not offered as a second one to add. After updating, you may see questions about older papers: a dose is now also compared when your list gives none, and how often it is taken counts too.
+- **Medications page:**
+  - **Correct the name** of an entry. Its history, dates and links stay, and safety rules still know it by the earlier name. Update every computer before you correct a name: an older version doesn't know the correction.
+  - **Adding a medicine asks "Are you taking this now?"** One you take now is on the current list even when you don't know since when. If the name you type holds a strength ("Famotidine 20 mg"), it asks whether that is your dose.
+  - "Last taken before" is now **Date you stopped**, with what it means beside it: the first day you no longer took it.
 - **Make your backup key and restore a backup on the page,** under Encrypted backup on Setup. Neither needs a typed command any more.
   - The key is shown once and used only after you paste it back and say you kept it. Diagnoser doesn't keep it: if you lose it, nobody can open your backups.
   - Restoring first checks the whole backup and shows what is on this computer beside what would come in, as counts and dates. Records already here are never deleted or mixed in: they are set aside in their own folder, and only when you say so.

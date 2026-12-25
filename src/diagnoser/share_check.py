@@ -297,7 +297,7 @@ def _health(ctx: Context, rep: Report) -> list[tuple[str, str]]:
                     "SELECT match_label FROM exclusions"):
             terms += [r[0] for r in conn.execute(sql) if isinstance(r[0], str)]
         for r in conn.execute("SELECT rxcui_ingredients FROM regimen_items"):
-            terms += [i["name"] for i in json.loads(r[0]) if isinstance(i.get("name"), str)]
+            terms += [n for i in json.loads(r[0]) for n in (i.get("name"), *i.get("aka", ())) if isinstance(n, str)]
     except (sqlite3.Error, ValueError, TypeError, AttributeError):
         rep.not_checked.append("health terms (the cache can't be read: run `uv run diagnoser rebuild`)")
         return []

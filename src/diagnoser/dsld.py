@@ -150,8 +150,11 @@ def pending_names(root: Path) -> list[str]:
     from diagnoser import events, regimen
 
     names: dict[str, str] = {}
-    for _profile, ev in events.read(root, (regimen.ADDED,)):
-        if ev.get("item_kind") not in KINDS:
+    wanted: set[tuple[object, str]] = set()  # an item's kind is in its first event only
+    for who, ev in events.read(root, (regimen.ADDED, regimen.RENAMED)):
+        if ev.get("kind") == regimen.ADDED and ev.get("item_kind") in KINDS:
+            wanted.add((who, str(ev.get("item_id"))))
+        if (who, str(ev.get("item_id"))) not in wanted:
             continue
         for ing in ev.get("ingredients") or []:
             if isinstance(ing, str) and ing.strip():

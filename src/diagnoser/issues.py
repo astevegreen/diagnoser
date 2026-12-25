@@ -137,7 +137,7 @@ QUESTION_STATUSES = ("open", "answered", "declined")
 REPLAY_KINDS = (*ISSUE_KINDS, *regimen.EVENT_KINDS, redflags.ACK, *safety_rules.REPLAY_KINDS)
 REGIMEN_TRIGGERS = (regimen.STARTED, regimen.CHANGED, regimen.STOPPED, regimen.START_CORRECTED)
 # What can say a medicine was being taken on a day already past: the check-ins are read again (owner, 25 Dec 2026).
-REREAD_TRIGGERS = (regimen.STARTED, regimen.START_CORRECTED, regimen.PLANNED)
+REREAD_TRIGGERS = (regimen.STARTED, regimen.START_CORRECTED, regimen.PLANNED, regimen.RENAMED)
 COUNTS = ("issues", "issue_checkins", "issue_checkins_unmatched", "issue_events_skipped", "red_flag_hits", "issue_answers",
           "clarify_questions", "issue_lab_choices", "issue_symptoms")
 LAB_SCOPES = ("every", "picked")
@@ -426,6 +426,10 @@ class Book:
             if ev.get("kind") in REREAD_TRIGGERS and self.regimen.skipped == before:
                 item_id = str(ev.get("item_id"))
                 dated[item_id] = self.regimen.items[item_id]
+                if ev["kind"] == regimen.RENAMED:  # a rule may know the medicine by the corrected name only
+                    for start in self._starts:
+                        if start["item"] is dated[item_id]:
+                            self._safety_start(start)
         if dated:
             self._hold_untaken(first)
         for item in dated.values():

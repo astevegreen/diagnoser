@@ -52,7 +52,7 @@ in the inbox for the next run.
 
 Items are named by their label on the Form. The name resolves to an item id
 through `mappings/aliases.json` (`{"<profile>": {"<alias>": "<item_id>"}}`) and
-then the profile's own items (the names in its `regimen_item_added` events): an
+then the profile's own items (their names, and those they had before a correction): an
 alias the owner saved by hand wins over an item of the same name, for a queued
 entry and for a later import alike. An alias whose item isn't on the profile's
 log is passed over. A name typed under "Other (type it)" resolves the same way.
@@ -282,10 +282,12 @@ class _Items:
         self.names: dict[str, dict[str, str]] = {}
         self.on_log: dict[str, set[str]] = {}
         self.added: dict[tuple[str, str], str] = {}  # (profile, item) -> when it went on the log
-        for profile, ev in events.read(root, ("regimen_item_added",)):
+        for profile, ev in events.read(root, (regimen.ADDED, regimen.RENAMED)):
             name, item = ev.get("name"), ev.get("item_id")
             if isinstance(name, str) and isinstance(item, str):
-                self.names.setdefault(profile, {})[fold(name)] = item
+                self.names.setdefault(profile, {})[fold(name)] = item  # an earlier name still finds it: a phone may show the old Form
+                if ev["kind"] == regimen.RENAMED:
+                    continue
                 self.on_log.setdefault(profile, set()).add(item)
                 self.added.setdefault((profile, item), str(ev.get("ts", "")))
         self.aliases = load_aliases(root)

@@ -69,7 +69,7 @@ def clean(demo, monkeypatch):
 def test_nothing_left_says_what_was_checked_and_when(clean):
     text = _block(clean)
     assert text.startswith("Nothing waiting to be done today")
-    assert re.search(r"Checked \d{4}-\d\d-\d\d \d\d:\d\d: overdue follow-ups, medication list confirmation, medication differences to sort out, Review, ", text)
+    assert re.search(r"Checked \d{4}-\d\d-\d\d \d\d:\d\d: overdue follow-ups, medication list confirmation, questions about your medicines, Review, ", text)
     assert "This is about tasks, not about health." in text
     assert "Couldn't check" not in text
 
@@ -286,7 +286,7 @@ def test_entries_to_reconcile_are_a_health_line(clean, monkeypatch):
     page_model = medications.page_model
     monkeypatch.setattr(medications, "page_model", lambda *a, **k: page_model(*a, **k) | {"reconcile": [{}, {}]})
     block = _build(clean)
-    assert block.health == [{"text": "2 medication differences to sort out", "href": "/medications?profile=pa#reconcile"}]
+    assert block.health == [{"text": "2 questions about your medicines to answer", "href": "/medications?profile=pa#reconcile"}]
 
 
 def test_entries_to_reconcile_are_read_from_the_database(demo):
@@ -299,7 +299,7 @@ def test_entries_to_reconcile_are_read_from_the_database(demo):
     waiting = len(reconcile.open_rows(demo.ctx.cache_db, demo.data_root, "pa"))
     assert waiting
     (line,) = [h for h in _build(demo).health if h["href"].endswith("#reconcile")]
-    assert line["text"] == f"{waiting} medication difference{'' if waiting == 1 else 's'} to sort out"
+    assert line["text"] == f"{waiting} question{'' if waiting == 1 else 's'} about your medicines to answer"
 
 
 @pytest.mark.parametrize("waiting, words", [(1, "1 page needs you"), (3, "3 pages need you")])
