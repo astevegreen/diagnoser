@@ -321,7 +321,9 @@ def backup_router(state, render, load) -> APIRouter:
             state.set_setup_notice("warn", "Another setup task is still running. If it is the restore, press Cancel on its page to stop it.")
             return RedirectResponse("/setup", status_code=303)
         state.run_lock.release()
-        held.pop("backup", None)
+        if held.pop("backup", None) is None:  # restored already, in another tab, or forgotten after half an hour
+            state.set_setup_notice("warn", "No backup is open any more. If you already restored it, that restore stays.")
+            return RedirectResponse("/setup", status_code=303)
         state.set_setup_notice("ok", "Nothing was restored, and your records are as they were. The backup key you pasted is forgotten.")
         return RedirectResponse("/setup", status_code=303)
 

@@ -529,6 +529,31 @@ def test_leaving_everything_is_not_promised_while_a_task_runs(made):
     assert "still running" in page and "Nothing was restored" not in page
 
 
+def test_leaving_after_a_restore_does_not_say_nothing_was_restored(made):
+    assert _wait(made.state, made.run(made.review(), papers="leave")).status == "completed"
+    made.client.post("/setup/restore/forget", headers=POST)
+    page = _text(made.client.get("/setup"))
+    assert "that restore stays" in page and "Nothing was restored" not in page
+
+
+def test_a_protected_folder_among_the_papers_does_not_block_a_restore(made, monkeypatch):
+    m = made
+    (m.mine / "System Volume Information").mkdir()
+    real = os.scandir
+
+    def scandir(path="."):
+        if Path(path).name == "System Volume Information":
+            raise PermissionError(13, "protected")
+        return real(path)
+
+    monkeypatch.setattr(os, "scandir", scandir)
+    page = m.review()
+    assert 'value="leave" required checked' in page
+    task = _wait(m.state, m.run(page, papers="bring", papers_folder=str(m.home / "Back")))
+    assert task.status == "completed", task.error
+    assert m.ctx.load().raw_roots["pa1"] == m.mine
+
+
 def test_papers_inside_the_data_folder_are_refused_in_plain_words(made):
     task = _wait(made.state, made.run(made.review(), papers="bring", papers_folder=str(made.root / "papers")))
     assert "can't be inside Diagnoser's own folders" in task.error and "originals-to" not in task.error

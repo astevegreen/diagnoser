@@ -181,7 +181,12 @@ def _move(src: Path, dest: Path) -> None:
 
 
 def holds_papers(folder: Path) -> bool:
-    return folder.is_dir() and bool(backup._files_in(folder, False))
+    """Whether this computer's own papers folder is in use. One that can't be read in full (a protected folder at the top
+    of a disk, say) counts as in use, so it keeps its place."""
+    try:
+        return folder.is_dir() and bool(backup._files_in(folder, False))
+    except (OSError, UserError):
+        return True
 
 
 def _deny(ctx: Context, add: list[Path], drop: list[Path] = []) -> None:
@@ -293,10 +298,10 @@ def _settle(ctx: Context, plan: dict) -> Outcome:
     out.key_unused = plan["public"] not in cfg.backup_recipients
     ctx.save(cfg)
     for aside in _paths(plan, "aside"):
-        if aside.exists() and not (plan["starter_only"] and _is_empty(aside)):
-            out.kept = aside.name
-        else:
+        if plan["starter_only"] and _is_empty(aside):
             shutil.rmtree(aside, ignore_errors=True)
+        else:
+            out.kept = aside.name
     mine = [*_paths(plan, "aside", "extra", "raw_to"), *(Path(p) for p in plan["old_roots"])]
     _deny(ctx, [p for p in mine if p.exists()], drop=[*mine, *_paths(plan, "staging", "raw_staging")])
     shutil.rmtree(ctx.local / SCRATCH, ignore_errors=True)
