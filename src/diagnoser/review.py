@@ -2442,6 +2442,8 @@ def restore(root: Path, profile: str, doc_id: str, machine: str, now: str | None
     except OSError:
         atomic_write_text(path, before)
         raise
+    if date_order.proves(staging):  # it doubts its lab's order again
+        _dates_again(root, profile, None)
     return event
 
 

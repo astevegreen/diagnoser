@@ -473,6 +473,8 @@ def test_a_dismissal_that_is_undone_has_read_nothing(reports, doubted):
     for action in ("dismiss", "restore"):
         assert page.post(f"/review/pa/{doubted.stem}/{action}", headers={"origin": ORIGIN}).status_code == 303
         assert reports.verified(held) is None
+    fact = reports.staged(held)["date_order"]
+    assert (fact["basis"], fact["hold"]) == ("conflict", True)  # its page says again that its dates are unsure
     assert reports.staged(doubted.stem)["status"] == "staged" and reports.verified(reports.add("08/04/2025")) is None
 
 
