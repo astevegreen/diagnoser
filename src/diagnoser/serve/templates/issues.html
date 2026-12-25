@@ -297,7 +297,7 @@
       <thead><tr><th>When</th><th>What</th></tr></thead>
       <tbody>
         {% for t in a.timeline %}
-        <tr{% if t.kind == "checkin" and t.event_id %} id="entry-{{ t.event_id }}"{% endif %}><td>{{ t.local_date or t.ts }}</td><td>
+        <tr{% if t.kind == "checkin" and t.event_id %} id="entry-{{ t.event_id }}"{% endif %}><td>{{ t.local_date or t.ts[:10] }}</td><td>
           {% if t.kind == "change" %}<strong>{{ t.change }}</strong>{% if t.labs %}: {{ t.labs }}{% elif t.reason %}: {{ t.reason }}{% endif %}
           {% else %}check-in{% if t.source == "phone" %} (phone){% endif %}:
             {{ checkin_text(t) }}

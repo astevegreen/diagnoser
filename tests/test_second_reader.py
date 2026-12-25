@@ -397,7 +397,7 @@ def test_work_begun_on_review_meanwhile_is_left_alone(lab):
 def test_the_estimate_counts_the_second_call(lab):
     plan = extract.dry_run(lab.cfg, FIRST, [_doc(lab)])
     assert (plan.pages, plan.second_pages, plan.estimate) == (2, 1, extract.estimate(2))
-    assert "Up to 1 of those pages are for the second model (gemini-test-second)" in "\n".join(extract.dry_run_lines(plan))
+    assert "Up to 1 of those pages may go to the second model (gemini-test-second)" in "\n".join(extract.dry_run_lines(plan))
     whole = extract.dry_run(lab.cfg, FIRST)
     _, preview = setup_page.select_extract_candidates(lab.cfg)
     assert (preview.pages, preview.second_pages) == (whole.pages, whole.second_pages) and whole.pages > whole.second_pages >= 1
@@ -413,7 +413,7 @@ def test_the_extract_page_and_its_run_use_the_second_model(lab, monkeypatch, fak
     state, client = _client(lab)
     page = html.unescape(client.get("/setup/run/extract").text)
     _, preview = setup_page.select_extract_candidates(lab.cfg)
-    assert f"Up to {preview.second_pages} of those pages are for your second model" in page and preview.estimate in page
+    assert f"Up to {preview.second_pages} of those pages may go to your second model" in page and preview.estimate in page
     second = _model(lab, model=SECOND)
     monkeypatch.setattr(cli, "make_second_transcriber", lambda cfg: second)
     said = setup_page.run_extract_action(state, lab.cfg, _model(lab), file_type="pdf")
