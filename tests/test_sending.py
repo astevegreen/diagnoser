@@ -557,6 +557,36 @@ def _kept(home):
     return home.client(), f"/review/pa/{home.note}/results"
 
 
+def test_an_approval_from_before_split_names_were_masked_is_asked_for_again(home, monkeypatch):
+    home.path.write_text("Address: 12 Oak Lane\n- Springfield, IL 62704\nTSH 2.1\n", encoding="utf-8")
+    inventory.write(home.fx.cfg, inventory.scan(home.fx.cfg).inventory)
+    home.note = sha256_file(home.path)[:16]
+    path = home.root / "private" / "identities.json"
+    data = json.loads(path.read_text(encoding="utf-8"))
+    data["profiles"]["pa"]["addresses"].append("12 Oak Lane, Springfield, IL 62704")
+    path.write_text(json.dumps(data), encoding="utf-8")
+    with monkeypatch.context() as m:
+        m.setattr(textdoc, "_split_patterns", lambda terms: [])
+        assert "Springfield" in home.allow().lines[1]
+    assert home.run().skipped == {sending.CHANGED: 1} and home.fake.calls == []
+    out = home.allow()
+    assert out.lines == ("Address: [redacted]", "- [redacted]", "TSH 2.1")
+    home.run()
+    assert home.fake.calls[0].text == textdoc.numbered(list(out.lines))
+
+
+def test_a_name_over_two_lines_of_a_pdf_page_is_masked_as_shown(home):
+    path = home.fx.cfg.raw_roots["pa1"] / "split.pdf"
+    with pymupdf.open() as doc:
+        doc.new_page().insert_text((72, 72), ["12 Oak Lane", "Springfield, IL 62704", *(f"TSH 2.{n} mIU/L on 2025-03-14" for n in range(12))])
+        doc.save(path)
+    inventory.write(home.fx.cfg, inventory.scan(home.fx.cfg).inventory)
+    masker = textdoc.Masker(["12 Oak Lane, Springfield, IL 62704"], personal=True)
+    out = sending.outgoing(path, dataclasses.replace(home.entry(sha256_file(path)[:16]), author="self"), masker)
+    lines = out.masked[1].split("\n")
+    assert lines[:3] == ["[redacted]", "[redacted]", "TSH 2.0 mIU/L on 2025-03-14"] and "Oak" not in out.masked[1]
+
+
 def test_reading_a_note_asks_who_wrote_it_first(home, monkeypatch):
     monkeypatch.setattr("diagnoser.cli.make_transcriber", lambda: home.fake)
     c, url = _kept(home)

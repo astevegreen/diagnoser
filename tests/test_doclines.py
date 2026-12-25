@@ -157,6 +157,17 @@ def test_a_mark_the_converter_writes_never_hides_a_listed_identity(web):
     assert [mask(line) for line in lines] == mask.lines(lines)
 
 
+def test_a_name_or_address_over_cells_and_lines_is_masked_in_a_page_and_a_word_file(web, word):
+    mask = textdoc.Masker(["Jane Sample", "12 Oak Lane, Springfield, IL 62704"])
+    lines = web("<table><tr><td>Jane</td><td>Sample</td></tr><tr><td>TSH</td><td>2.1</td></tr></table>"
+                "<p>12 Oak Lane<br>Springfield, IL<br>62704</p><p>LDL 112</p>")
+    want = ["[redacted] | [redacted]", "TSH | 2.1", "[redacted]", "[redacted]", "[redacted]", "LDL 112"]
+    assert mask.lines(lines) == want
+    assert mask.lines(word(tbl(tr(tc(p("Jane")), tc(p("Sample"))), tr(tc(p("TSH")), tc(p("2.1"))))
+                           + p("12 Oak Lane") + p("Springfield, IL") + p("62704") + p("LDL 112"))) == want
+    assert mask.lines(["[text box] Jane", "[text box] Sample 5.4"]) == ["[text box] [redacted]", "[text box] [redacted] 5.4"]
+
+
 def test_hidden_text_scripts_and_comments_are_left_out_and_counted(web):
     lines = web("""<html><head><title>My results</title><style>p{}</style><script>var a = "5.9";</script></head><body>
         <!-- LDL 999 --><p>LDL 112</p><p style="display: none">LDL 113</p><p style="color:red; VISIBILITY:hidden">LDL 114</p>
