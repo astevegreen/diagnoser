@@ -313,7 +313,7 @@ def setup_router(state, render, load, messages: dict[str, tuple[str, str]]) -> A
             return RedirectResponse("/setup?msg=noconfig", status_code=303)
         raw = await request.form()
         enabled = raw.get("auto_read_digital_labs") == "on"
-        if "second_model" in raw:
+        if "second_model" in raw and raw.get("second_model") != cfg.second_model:  # a kept name never stands in the way of the switch
             try:
                 cfg.second_model = setup_page.parse_second_model(str(raw.get("second_model") or ""))
             except UserError as exc:

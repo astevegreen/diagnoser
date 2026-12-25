@@ -506,6 +506,8 @@ def derive_document_tiers(
         if isinstance(p, (list, tuple)) and len(p) == 2
     }
 
+    second_said = bool(sec_model) and reading.get("second_reader_agreed") is not None
+
     doc_ok = (
         enabled
         and rec.get("authored_by") == "provider"
@@ -543,6 +545,9 @@ def derive_document_tiers(
                 row_tiers.append(NEEDS_REVIEW)
                 continue
             if _row_has_blocking_check(checks, table, i, row.get("page")):
+                row_tiers.append(NEEDS_REVIEW)
+                continue
+            if second_said and (table, i) not in agreed_set:  # a second model read the page, and not this row alike
                 row_tiers.append(NEEDS_REVIEW)
                 continue
             # Known-gap guard (§2 & §3.2): missing ref range or multiple candidate dates require a qualified second reader.

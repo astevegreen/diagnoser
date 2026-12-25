@@ -796,18 +796,18 @@ def extract_document(
         extra["ocr_engine"] = f"{getattr(engine, 'name', 'ocr')} {engine.version()}"
     if poor:
         again = tuple(p for p in read.inputs if p.page in poor)
-        second, _ = transcribe_cached(
+        reread, _ = transcribe_cached(
             transcriber, TranscribeRequest(entry.sha256, again, hint=SECOND_PASS_HINT, media_resolution=SECOND_PASS_RESOLUTION,
                                            before=partial(still, sent=True), **said),
             staging_path, slot="second", pages=poor,
         )
-        found += compare_passes(rows, [r.model_dump() for r in second.lab_results], poor)
-        found += compare_measured_passes(measured, [r.model_dump() for r in second.measurements], poor)
+        found += compare_passes(rows, [r.model_dump() for r in reread.lab_results], poor)
+        found += compare_measured_passes(measured, [r.model_dump() for r in reread.measurements], poor)
         for t, items in events.items():
-            found += compare_event_passes(t, items, [r.model_dump() for r in getattr(second, t)], poor)
-        found += compare_family_passes(relatives, [r.model_dump() for r in second.family_history], poor)
+            found += compare_event_passes(t, items, [r.model_dump() for r in getattr(reread, t)], poor)
+        found += compare_family_passes(relatives, [r.model_dump() for r in reread.family_history], poor)
         for t, items in others.items():
-            found += compare_other_passes(t, items, [r.model_dump() for r in getattr(second, t)], poor)
+            found += compare_other_passes(t, items, [r.model_dump() for r in getattr(reread, t)], poor)
 
     def as_record(ex: Extraction, reads: list[dict]) -> dict:
         rec = to_record(ex, scrub, reads) | _authored(entry)

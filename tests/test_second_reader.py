@@ -133,6 +133,12 @@ def test_setup_saves_the_second_model_and_refuses_a_wrong_one(fx):
     assert fx.ctx.load().second_model == SECOND
     client.post("/setup/auto-read", data={"second_model": "", "auto_read_digital_labs": "on"}, headers=POST)
     assert fx.ctx.load().second_model == ""
+    cfg = fx.ctx.load()  # an update moved the app to the owner's second model: auto-read can still be switched off
+    cfg.second_model = FIRST
+    fx.ctx.save(cfg)
+    assert "isn't used as a second one" in html.unescape(client.get("/setup").text)
+    client.post("/setup/auto-read", data={"second_model": FIRST}, headers=POST)
+    assert not fx.ctx.load().auto_read_digital_labs
 
 
 # ---- what agreeing means ------------------------------------------------------------------
@@ -205,6 +211,41 @@ def test_a_different_value_leaves_the_row_held(lab):
     rep = _read(lab, _model(lab, reply, SECOND))
     assert (rep.auto_read, rep.second_read) == (1, 1)
     assert _verified(lab)["reading"]["second_reader_agreed"] == [["lab_results", 0]] and _loaded(lab) == [GLUCOSE]
+
+
+def test_a_row_with_a_range_the_models_read_differently_waits_too(lab):
+    reply = copy.deepcopy(REPLY)
+    reply["lab_results"][0]["value"] = "97"
+    rep = _read(lab, _model(lab, reply, SECOND))
+    assert rep.auto_read == 1 and _loaded(lab) == [FERRITIN]
+
+
+@pytest.mark.parametrize("second_model", ["", SECOND])
+def test_a_poor_scan_page_is_still_read_twice_by_the_first_model_only(lab, second_model):
+    """The same model's second look at a poor page, which shares nothing with the second model but the word."""
+    path = lab.files["ferritin"]
+    with pymupdf.open(path) as doc:
+        picture = doc[0].get_pixmap(dpi=150).tobytes("png")
+    with pymupdf.open() as doc:
+        page = doc.new_page(width=612, height=792)
+        page.insert_image(page.rect, stream=picture)
+        path.unlink()
+        doc.save(path)
+    inventory.write(lab.cfg, inventory.scan(lab.cfg).inventory)
+
+    class Unreadable:
+        name = "fake"
+
+        def version(self):
+            return "1"
+
+        def read(self, png):
+            return []
+
+    first, second = _model(lab), _model(lab, model=SECOND)
+    rep = _read(lab, second if second_model else None, cfg=replace(lab.cfg, second_model=second_model), first=first, engine=Unreadable())
+    assert (rep.staged, rep.skipped, rep.poor_pages, rep.auto_read) == (1, {}, 1, 0), rep.problems
+    assert len(first.calls) == 2 and second.calls == []
 
 
 @pytest.mark.parametrize("change", ["no model", "auto-read off", "pair not tested", "pair failed", "first failed"])
