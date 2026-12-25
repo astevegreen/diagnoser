@@ -121,10 +121,10 @@ def no_disk_flush(request, monkeypatch):
     monkeypatch.setattr(os, "fsync", lambda fd: None)
     build = rebuild.build
 
-    def build_unflushed(conn, root):
+    def build_unflushed(conn, root, *args, **kwargs):
         conn.execute("PRAGMA synchronous = OFF")
         conn.execute("PRAGMA journal_mode = MEMORY")  # neither setting is stored in the file
-        return build(conn, root)
+        return build(conn, root, *args, **kwargs)
 
     monkeypatch.setattr(rebuild, "build", build_unflushed)
 

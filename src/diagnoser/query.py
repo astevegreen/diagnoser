@@ -71,6 +71,7 @@ READABLE: dict[str, tuple[str, ...]] = {
     "documents": (
         "doc_id", "profile_id", "root_token", "source_kind", "doc_type", "doc_date", "pages", "page_kinds",
         "lines", "mapping", "authored_by", "quality", "status", "verified_at", "revision", "machine", "extractor_version",
+        "held_rows", "auto_read_rows",
     ),
     # Not `payload`: it holds the owner's typed text (reasons, notes) and fields such as a prescriber or a phone
     # response ID, which can name someone the identities file doesn't list, so the scrubber can't catch them.
@@ -78,7 +79,7 @@ READABLE: dict[str, tuple[str, ...]] = {
     "lab_results": (
         "id", "doc_id", "page", "line", "line_end", "collected_at", "vendor", "specimen", "fasting", "analyte_raw", "loinc", "comparator",
         "value_raw", "value_num", "value_text", "unit_raw", "value_std", "unit_std", "ref_low", "ref_high",
-        "ref_low_std", "ref_high_std", "ref_text", "flag", "duplicate_of",
+        "ref_low_std", "ref_high_std", "ref_text", "flag", "trust", "duplicate_of",
     ),
     "conditions": ("id", "profile_id", "label", "icd10", "status", "onset", "doc_id", "page", "line", "line_end"),
     "allergies": ("id", "profile_id", "substance", "rxcui", "certainty", "reaction", "severity", "basis", "doc_id", "page", "line", "line_end"),
@@ -91,7 +92,7 @@ READABLE: dict[str, tuple[str, ...]] = {
     # Not `withheld`: it only marks the rows left out (`ROWS_LEFT_OUT`).
     "measurements": (
         "id", "doc_id", "page", "line", "line_end", "kind", "name", "section", "site", "method", "measured_at", "comparator",
-        "value_raw", "value_num", "value_text", "unit_raw", "ref_low", "ref_high", "ref_text", "flag", "setting", "position",
+        "value_raw", "value_num", "value_text", "unit_raw", "ref_low", "ref_high", "ref_text", "flag", "trust", "setting", "position",
     ),
     # Not `given_where`: a clinic's name, kept from agents as `documents.facility` is.
     "immunizations": ("id", "doc_id", "page", "line", "line_end", "vaccine", "cvx", "given_at", "dose", "manufacturer", "site", "status"),

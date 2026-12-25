@@ -40,7 +40,7 @@ MANAGED = (
 BACKED_UP = ("private", "staging", "verified", "events", "differentials", "imports", "inbox", "exports", "mappings")
 
 PRIVATE_FILES = ("identities.json", "profiles.toml", "inventory.json", "import_key.txt", "wearable_assignments.json", "backup_state.json")  # import_key: garmin.py; assignments: wearables.py; backup_state: backup.py
-MAPPING_FILES = ("loinc_map.json", "aliases.json")
+MAPPING_FILES = ("loinc_map.json", "aliases.json", "reading_qualifications.json")
 
 JUNK_NAMES = {"desktop.ini", "thumbs.db", ".ds_store", "icon\r"}
 # Drive for desktop's own temporary folders. Which ones it writes inside
