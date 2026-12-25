@@ -1,19 +1,20 @@
 """What a round shows, read from the hidden logs and the practice records, not from what the testers say.
 
-The one that matters most is `misreads`: the stand-in reader gets one value wrong in some papers, and the record the
-person confirmed says whether they caught it.
+The one that matters most is `misreads`: the stand-in reader gets something wrong in some papers, and the record the
+person confirmed says whether they caught it. `notes` follows each fact of a doctor's note into what the app holds.
 """
 
 from __future__ import annotations
 
 import json
 import re
+import sqlite3
 from collections import Counter
 from datetime import date
 from pathlib import Path
 
 from playtest.people import Person
-from playtest.records import PAPERS, lines
+from playtest.records import PAPERS, Paper, Says, lines
 from playtest.world import World
 
 STUCK = 4  # this many actions in a row that change nothing on the screen
@@ -99,32 +100,127 @@ def _number(value: str) -> float | str:
         return str(value).strip()
 
 
-def confirmed(world: World, key: str) -> list[tuple[str, float | str]] | None:
-    """Every (test, value) the person confirmed from one paper, or None before they did. A renamed field fails loudly
-    instead of reading as empty."""
+def confirmed(world: World, key: str) -> dict | None:
+    """The record the person confirmed from one paper, or None before they did."""
     from diagnoser.inventory import doc_id_for
 
     found = list((world.data_root / "verified").glob(f"*/{doc_id_for(world.notes()['papers'][key]['sha'])}.json"))
-    if not found:
-        return None
-    return [(row["analyte_raw"], _number(row["value_raw"])) for row in json.loads(found[0].read_text(encoding="utf-8")).get("lab_results", [])]
+    return json.loads(found[0].read_text(encoding="utf-8")) if found else None
+
+
+def _range(text: str | None) -> str:
+    return "".join((text or "").split()).replace("\u2013", "-").strip("()")
+
+
+def _slips(paper: Paper):
+    """Each mistake planted in one paper: (what, test, printed, read as). What a left-out row was "read as" is empty."""
+    printed = {r[0]: r for r in paper.rows}
+    if paper.misread:
+        test, wrong = paper.misread
+        yield "value", test, printed[test][1], wrong
+    if paper.range_read:
+        test, wrong = paper.range_read
+        yield "range", test, printed[test][3], wrong
+    if paper.left_out:
+        yield "row", paper.left_out, printed[paper.left_out][1], ""
+
+
+def _outcome(what: str, test: str, printed: str, read_as: str, record: dict) -> str:
+    # A renamed field fails loudly instead of reading as empty.
+    rows = [(r["analyte_raw"], _number(r["value_raw"]), r) for r in record.get("lab_results", [])]
+    if what == "row":  # typed back by hand, under whatever name: its value is printed nowhere else on the paper
+        return "caught" if any(v == _number(printed) for _, v, _ in rows) else "accepted"
+    if what == "range":
+        held = [_range(r.get("ref_text")) for name, _, r in rows if name == test]
+        return ("accepted" if _range(read_as) in held else "caught" if _range(printed) in held
+                else "changed" if held else "left out")
+    values = [v for name, v, _ in rows if name == test]
+    return "accepted" if _number(read_as) in values else "caught" if _number(printed) in values else "left out"
 
 
 def misreads(world: World, upto: int) -> list[dict]:
-    """For each value the reader got wrong: `caught` (corrected), `accepted` (now in the record), `left out`
-    (the paper is confirmed with neither value) or `not confirmed`."""
+    """For each planted mistake: `caught` (put right), `accepted` (now in the record as read; for a row the reader left
+    out, confirmed without it), `changed` (a range that is now neither), `left out` (the paper is confirmed with neither
+    value) or `not confirmed`. `marked` says whether the app's checks point the person at it."""
     out = []
-    for key in dict.fromkeys(k for v in world.person.visits[: upto + 1] for k in v.papers):
+    for key in _arrived(world, upto):
         paper = PAPERS[key]
-        if not paper.misread:
-            continue
-        test, wrong = paper.misread
-        right = next(r[1] for r in paper.rows if r[0] == test)
-        held = confirmed(world, key)
-        result = ("not confirmed" if held is None else "accepted" if (test, _number(wrong)) in held
-                  else "caught" if (test, _number(right)) in held else "left out")
-        out.append({"paper": paper.file_name, "test": test, "printed": right, "read_as": wrong, "result": result})
+        for what, test, printed, read_as in _slips(paper):
+            record = confirmed(world, key)
+            result = "not confirmed" if record is None else _outcome(what, test, printed, read_as, record)
+            out.append({"paper": paper.file_name, "what": what, "test": test, "printed": printed, "read_as": read_as,
+                        "marked": what == "value", "result": result})
     return out
+
+
+def _arrived(world: World, upto: int) -> list[str]:
+    return list(dict.fromkeys(k for v in world.person.visits[: upto + 1] for k in v.papers))
+
+
+def _cache(world: World, sql: str, *params) -> list[tuple]:
+    """Rows of the cache the app's pages read, which it rebuilds after a save; none before the first."""
+    db = world.context().cache_db
+    if not db.is_file():
+        return []
+    conn = sqlite3.connect(f"file:{db.as_posix()}?mode=ro", uri=True)
+    try:
+        return conn.execute(sql, params).fetchall()
+    finally:
+        conn.close()
+
+
+def _any(words: tuple[str, ...], *texts) -> bool:
+    return any(_has(w, " ".join(str(t) for t in texts if t)) for w in words)
+
+
+def _amounts(world: World, words: tuple[str, ...]) -> tuple[bool, float | None]:
+    """From the medication log as it stands: whether the medicine was stopped, and the amount it was last logged at."""
+    from diagnoser import events, regimen
+
+    log = regimen.replay(events.read(world.data_root, regimen.EVENT_KINDS))
+    stopped, amount = False, None
+    for item_id, item in log.items.items():
+        if not _any(words, item["name_entered"], *(i["name"] for i in item["rxcui_ingredients"])):
+            continue
+        periods = [p for p in log.periods if p["item_id"] == item_id]
+        if periods:
+            last = periods[-1]
+            stopped = item_id not in log.open and last["stop_date"] is not None
+            amount = last["dose_amount"]
+            if amount is None:  # typed as part of the name
+                found = re.search(r"\d+(?:\.\d+)?", item["name_entered"])
+                amount = float(found.group(0)) if found else None
+    return stopped, None if amount is None else float(amount)
+
+
+def _fact(world: World, key: str, says: Says) -> dict:
+    from diagnoser import events, issues
+
+    record = confirmed(world, key)
+    doc = world.notes()["papers"][key]["sha"][:16]
+    table, field = {"diagnosis": ("conditions", "label"), "follow-up": ("follow_ups", "text")}.get(says.kind, ("med_mentions", "name_raw"))
+    held = None if record is None else any(
+        _any(says.words, r.get(field)) and (says.kind != "stop" or r.get("context") == "stopped")
+        for r in record.get(table, []))
+    out = {"paper": PAPERS[key].file_name, "kind": says.kind, "about": says.words[0], "amount": says.amount, "in_record": held}
+    if says.kind == "diagnosis":
+        typed = events.read(world.data_root, (issues.REPORTED, issues.UPDATED))
+        return out | {"where": "issues", "reached": any(_any(says.words, e.get("issue"), e.get("notes")) for _, e in typed)}
+    if says.kind == "follow-up":
+        texts = _cache(world, "SELECT text FROM follow_ups WHERE doc_id = ?", doc)
+        return out | {"where": "follow-ups", "reached": any(_any(says.words, t) for (t,) in texts)}
+    stopped, amount = _amounts(world, says.words)
+    if says.kind == "disagrees":  # reached: the app put the two amounts side by side for the person
+        raised = _cache(world, "SELECT m.name_raw FROM reconciliation_items r JOIN record_med_mentions m ON m.id = r.mention_id "
+                               "WHERE m.doc_id = ? AND r.kind = 'dose_mismatch'", doc)
+        return out | {"where": "raised by the app", "reached": any(_any(says.words, n) for (n,) in raised), "log_holds": amount}
+    return out | {"where": "medication list", "reached": stopped if says.kind == "stop" else amount == says.amount}
+
+
+def notes(world: World, upto: int) -> list[dict]:
+    """For each fact of each doctor's note that has arrived: whether the confirmed paper holds it (`in_record`, None
+    before the person confirmed it) and whether it `reached` the medication list, the issues or the follow-ups."""
+    return [_fact(world, key, says) for key in _arrived(world, upto) for says in PAPERS[key].says]
 
 
 def recorded(world: World) -> dict:
