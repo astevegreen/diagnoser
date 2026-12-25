@@ -4,6 +4,10 @@ All notable changes to Diagnoser are listed here, in the style of [Keep a Change
 
 ## [Unreleased]
 
+- **Easier to read, in plainer words.** Pick Normal, Large or Extra large text beside Appearance. Many headings and messages now say what they mean instead of using technical words.
+- **A new front page for families**, and a guide for whoever helps someone set Diagnoser up.
+- **A report read automatically whose dates later come into doubt goes back to Review,** and its unchecked results stay out of Trends and briefs until someone checks the dates.
+
 - **Make your backup key and restore a backup on the page,** under Encrypted backup on Setup. Neither needs a typed command any more.
   - The key is shown once and used only after you paste it back and say you kept it. Diagnoser doesn't keep it: if you lose it, nobody can open your backups.
   - Restoring first checks the whole backup and shows what is on this computer beside what would come in, as counts and dates. Records already here are never deleted or mixed in: they are set aside in their own folder, and only when you say so.

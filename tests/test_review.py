@@ -798,7 +798,7 @@ def test_a_fhir_document_shows_no_page_images(ffx):
     page = _client(ffx).get(f"/review/pa/{doc}").text
     assert "/page/1.png" not in page and 'class="review single"' in page and "health-record export (FHIR)" in page
     other = _client(ffx).get(f"/review/pa/{_id(ffx, 'letterhead')}").text
-    assert "/page/1.png" in other and "FHIR export" not in other
+    assert "/page/1.png" in other and "health-record export (FHIR)" not in other
 
 
 # ---- a correction may not move the owner's decisions that name rows by position --------------

@@ -1626,7 +1626,7 @@ def suggest_fixes(
     if "identities.json" in low or "privacy list" in low:
         return [FixAction("Open Privacy list", "/setup#identities")]
     if "profiles.toml" in low or "profile settings" in low or "genome sample" in low or "birth date" in low or "garmin" in low:
-        return [FixAction("Open Profile settings", "/setup#profiles")]
+        return [FixAction("Open About each person", "/setup#profiles")]
     if "doesn't look like an api key" in low or "password vault" in low or action == "gemini_key":
         return [FixAction("Check AI reader key", "/setup#gemini-key")]
     if "exclude" in low or "glob pattern" in low or action == "excludes":
@@ -1657,8 +1657,8 @@ def suggest_notice_fixes(text: str) -> list[FixAction]:
         _add(FixAction("Add AI reader key", "/setup#gemini-key"))
     if "phone queue" in low:
         _add(FixAction("Open Phone queue", "/phone"))
-    if "profile settings" in low:
-        _add(FixAction("Check Profile settings", "/setup#profiles"))
+    if "profile settings" in low or "about each person" in low:
+        _add(FixAction("Check About each person", "/setup#profiles"))
     if "scan record folders" in low:
         _add(FixAction("Scan record folders", "/setup#checklist"))
     if "ready for your review" in low:
@@ -2090,7 +2090,7 @@ def run_import_action(state: Any, cfg: MachineConfig, *, on_progress=None, cance
     msg = f"Import complete: {', '.join(counts)} imported."
     hints: list[str] = []
     for key, what in (
-        ("garmin", "Garmin export(s) could not be imported (check Garmin owner under Profile settings; the import log gives the reason)"),
+        ("garmin", "Garmin export(s) could not be imported (check Garmin owner under About each person on Setup; the import log gives the reason)"),
         ("fhir", "FHIR bundle(s) were not imported or were left in your inbox (check Inventory or your inbox)"),
         ("wearables", "wearable file(s) were left in your inbox (see the Source map page)"),
         ("phone", "phone check-in(s) need attention on Phone queue"),

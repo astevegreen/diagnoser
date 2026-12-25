@@ -722,7 +722,7 @@ From the first combined batch (25 Dec 2026):
 - [x] **A culture or questionnaire dated with a time is never suggested** for a follow-up (technical, small). Done 25 Dec 2026 (`fix/flags-and-skipped-files`).
 - [ ] **A few separators still hide a split address or name from the mask** (technical, minor): an HTML comment between its words, or an address line ending in a full stop or semicolon the list doesn't have. In a clinic's document, so does a split address with a number and comma stuck to its front.
 - [ ] **One line of hundreds of thousands of hyphens masks slowly** (technical, minor; older than this work). In a personal document the time grows with the square of the line's length: 0.3 s at 10,000 hyphens, over 118 s at 290,000.
-- [ ] **Play a round with the later doctor's notes and the unmarked mistakes** (owner, uses the Claude subscription).
+- [x] **Play a round with the later doctor's notes and the unmarked mistakes** (owner, uses the Claude subscription). Played 25 Dec 2026 with three people; every planted mistake was caught.
 
 From the second combined batch (25 Dec 2026):
 

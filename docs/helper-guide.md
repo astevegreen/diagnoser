@@ -18,13 +18,13 @@ For the person setting Diagnoser up for a relative. It goes from the download to
 - [ ] Add the person: name and birth date.
 - [ ] Fill in the privacy list: all their names (former ones too), record and insurance numbers, phones, addresses and emails. It masks these in text and Word files. It does **not** remove them from PDFs or pictures sent to Google.
 - [ ] Create a paid key in [Google AI Studio](https://aistudio.google.com/) and save it under **AI reader key**.
-- [ ] If neither of you uses Claude or Antigravity on this computer: on Home, open **Machine, encryption & system status** and press **I don't use Claude or Antigravity**.
+- [ ] If neither of you uses Claude or Antigravity on this computer: on Home, open **This computer, encryption & status** and press **I don't use Claude or Antigravity**.
 
 ## The first paper
 
 - [ ] Press **Scan record folders**. If a file needs a person, assign it under **Inventory**. A photo is read only once you mark it as a document there.
 - [ ] Press **Extract new files**. Say who wrote each file when asked.
-- [ ] Set **Batch size** to **3 files (test batch)**, check the page count and the cost estimate, then press **Confirm & Extract**. This is the step that sends papers to Google and costs money.
+- [ ] Set **How many files at once (batch size)** to **3 files (test batch)**, check the page count and the cost estimate, then press **Confirm & Extract**. This is the step that sends papers to Google and costs money.
 - [ ] On **Review**, compare one paper with what was read, line by line: names of tests, numbers, units and dates. Correct it and press **Verify**.
 - [ ] Press **Update database** on Setup. Look at **Trends**. If a test is missing from the charts, open **LOINC map** under **Records & setup**.
 - [ ] Under **Encrypted backup** on Setup, make the backup key. Copy it into a password manager or write it on paper, then run a backup to an external disk.
