@@ -188,11 +188,55 @@ def test_a_note_is_followed_into_the_medication_list_the_issues_and_the_follow_u
     assert seen["blood pressure.pdf", "follow-up"]["reached"] and seen["cough.pdf", "follow-up"]["reached"]
     assert not seen["blood pressure.pdf", "diagnosis"]["reached"]
     assert not seen["cough.pdf", "stop"]["reached"]
-    assert seen["blood pressure.pdf", "disagrees"]["reached"] and seen["blood pressure.pdf", "disagrees"]["log_holds"] == 10
+    assert seen["blood pressure.pdf", "disagrees"]["reached"] and seen["blood pressure.pdf", "disagrees"]["log_holds"] == [10]
 
-    log(issues.REPORTED, issue_id="is-0000000000000001", issue="Hypertension")
+    # Settling it on the day of the note removes the app's row; it still counts.
+    log(regimen.CHANGED, item_id=item, date=FIRST.isoformat(), precision="day", dose_amount=5, dose_unit="mg")
+    rebuild.run_rebuild(world.context(), world.context().require())
+    settled = facts()["blood pressure.pdf", "disagrees"]
+    assert settled["reached"] and settled["log_holds"] == [5] and settled["changed_from"] == 10
+    # A second entry for the same medicine, stopped, leaves the first one still being taken.
+    again = "it-0000000000000002"
+    log(regimen.ADDED, item_id=again, name="Lisinopril", item_kind="rx")
+    log(regimen.STARTED, item_id=again, date=FIRST.isoformat(), precision="day")
+    log(regimen.STOPPED, item_id=again, date=world.day(2).isoformat(), precision="day")
+    assert not facts()["cough.pdf", "stop"]["reached"]
+
+    log(issues.REPORTED, issue_id="is-0000000000000001", issue="High blood pressure")
     log(regimen.STOPPED, item_id=item, date=world.day(2).isoformat(), precision="day")
     assert facts()["blood pressure.pdf", "diagnosis"]["reached"] and facts()["cough.pdf", "stop"]["reached"]
+
+
+def test_a_new_dose_is_read_from_the_medication_list(tmp_path):
+    world = build(tmp_path / "pc", "ruth", FIRST)
+    arrive(world, 1)
+    arrive(world, 2)
+
+    def log(kind, **given):
+        events.append(world.data_root, "pa", "desktop", events.new(kind, **given))
+
+    def dose(who=world, key="ruth_dose"):
+        return next(f for f in signals.notes(who, 2) if f["kind"] == "dose" and f["paper"] == PAPERS[key].file_name)
+
+    assert not dose()["reached"] and dose()["log_holds"] == []
+    item = "it-0000000000000001"
+    log(regimen.ADDED, item_id=item, name="Metformin", item_kind="rx")
+    log(regimen.STARTED, item_id=item, date=FIRST.isoformat(), precision="day", dose_amount=500, dose_unit="mg")
+    assert not dose()["reached"] and dose()["log_holds"] == [500]
+    log(regimen.CHANGED, item_id=item, date=world.day(2).isoformat(), precision="day", dose_amount=1, dose_unit="g")
+    assert dose()["reached"] and dose()["log_holds"] == [1000]
+
+    anand = build(tmp_path / "anand", "anand", FIRST)
+    arrive(anand, 1)
+    world = anand
+    for name, given, holds in (("Levothyroxine 100 mcg", {}, [100]), ("Levothyroxine 50 mcg", {"dose_amount": 2, "dose_unit": "tablets"}, [100]),
+                               ("Levothyroxine", {"dose_amount": 0.1, "dose_unit": "mg"}, [100])):
+        for path in (anand.data_root / "events").rglob("*.jsonl"):
+            path.unlink()
+        log(regimen.ADDED, item_id=item, name=name, item_kind="rx")
+        log(regimen.STARTED, item_id=item, date=FIRST.isoformat(), precision="day", **given)
+        assert dose(anand, "anand_dose")["log_holds"] == holds, name
+        assert dose(anand, "anand_dose")["reached"], name
 
 
 def test_an_unmarked_mistake_is_caught_accepted_or_changed(tmp_path):
@@ -214,9 +258,11 @@ def test_an_unmarked_mistake_is_caught_accepted_or_changed(tmp_path):
     arrive(ruth, 2)
     world, folder = ruth, ruth.data_root / "verified" / "pa"
     folder.mkdir(parents=True)
-    for held, result in (("0.50-1.30", "accepted"), ("0.50 - 1.10", "caught"), ("0.5-1.2", "changed")):
+    for held, result in (("0.50-1.30", "accepted"), ("0.50 - 1.10", "caught"), ("0.5-1.1", "caught"), ("0.50 to 1.10", "caught"),
+                         ("0.50-1.10 mg/dL", "caught"), ("0.5-1.2", "changed")):
         assert outcome("a1c_2", [("Creatinine", "0.88", held)]) == [result]
     assert outcome("a1c_2", []) == ["left out"]
+    assert outcome("a1c_2", [("Creat.", "0.88", "0.50-1.10")]) == ["caught"]
 
 
 def _init(**changes):
@@ -277,6 +323,8 @@ def test_a_wrong_value_is_caught_accepted_or_not_confirmed(tmp_path):
     for value, result in (("102", "accepted"), ("162", "caught"), ("162.0", "caught"), ("12", "left out")):
         (folder / f"{doc}.json").write_text(json.dumps({"lab_results": [{"analyte_raw": "LDL cholesterol", "value_raw": value}]}), encoding="utf-8")
         assert [m["result"] for m in signals.misreads(world, 0)] == [result]
+    (folder / f"{doc}.json").write_text(json.dumps({"lab_results": [{"analyte_raw": "LDL-C", "value_raw": "162"}]}), encoding="utf-8")
+    assert [m["result"] for m in signals.misreads(world, 0)] == ["caught"]  # the name retyped
     assert signals.recorded(world) == {"papers_waiting": 0, "papers_confirmed": 1, "entries": {}}
 
 
@@ -298,11 +346,11 @@ def test_the_report_covers_a_crash_and_a_finished_tester():
             "misreads": [{"what": "value", "test": "TSH", "printed": "1", "read_as": "2", "marked": True, "result": "caught"},
                          {"what": "row", "test": "B12", "printed": "3", "read_as": "", "marked": False, "result": "accepted"}],
             "notes": [{"paper": "n.pdf", "kind": "disagrees", "about": "lisinopril", "amount": 5, "in_record": True,
-                       "where": "raised by the app", "reached": False, "log_holds": 10.0}]}
+                       "where": "raised by the app or settled", "reached": False, "log_holds": [10.0]}]}
     text = run.report([{"person": "linda", "visits": [seen], "debrief": {"ease": 4, "stuck": ["the key"]}},
                        {"person": "sam", "visits": [], "error": "RuntimeError: x"}], FIRST)
     assert "| Linda Marrowby | barely uses a computer | no medical knowledge | 1 | done | 2 | 1 of 1 | 0 of 1, 1 accepted | 0 of 1 | 4 |" in text
     assert "B12 3 left out by the reader (not marked by the app): accepted" in text
-    assert "disagrees lisinopril 5 (n.pdf): in the record; raised by the app: no, the medication list holds 10" in text
+    assert "disagrees lisinopril 5 (n.pdf): in the record; raised by the app or settled: no, the medication list holds 10" in text
     assert "tired / bored" in text and "uv run (2)" in text and "The harness failed: RuntimeError: x" in text
     assert run.as_json('Sure:\n{"ease": 3}') == {"ease": 3} and run.as_json("no") is None

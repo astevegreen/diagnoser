@@ -33,6 +33,7 @@ class Says:
     kind: str
     words: tuple[str, ...]
     amount: float | None = None
+    unit: str = "mg"  # of `amount`
 
 
 @dataclass(frozen=True)
@@ -96,7 +97,7 @@ PAPERS |= {
         "Visit summary - blood pressure.pdf",
         ("Blood pressure was high at two visits.", "Diagnosis: Hypertension.",
          "Started lisinopril 5 mg once daily in the morning.", "Return in four weeks for a blood pressure check."),
-        (Says("diagnosis", ("hypertension",)), Says("follow-up", ("blood pressure check",)),
+        (Says("diagnosis", ("hypertension", "high blood pressure")), Says("follow-up", ("blood pressure check",)),
          Says("disagrees", ("lisinopril",), 5)),
         conditions=("Hypertension",), follow_ups=("Return in four weeks for a blood pressure check.",),
         named=(("Lisinopril 5 mg", "once daily in the morning", "started"),), ago=0),
@@ -134,7 +135,7 @@ PAPERS |= {
     "anand_dose": _note(
         "Endocrine clinic letter.pdf",
         ("Levothyroxine increased from 75 mcg to 100 mcg once daily.", "Repeat TSH in six weeks."),
-        (Says("dose", ("levothyroxine",), 100), Says("follow-up", ("tsh",))),
+        (Says("dose", ("levothyroxine",), 100, "mcg"), Says("follow-up", ("tsh",))),
         follow_ups=("Repeat TSH in six weeks.",),
         named=(("Levothyroxine 100 mcg", "once daily", "prescribed"),), ago=28),
     "sam_heartburn": _note(

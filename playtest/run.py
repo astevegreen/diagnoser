@@ -90,7 +90,11 @@ def _mistake(m: dict) -> str:
 def _fact(n: dict) -> str:
     amount = f" {n['amount']:g}" if n["amount"] is not None else ""
     held = {None: "paper not confirmed", True: "in the record", False: "not in the record"}[n["in_record"]]
-    log = f", the medication list holds {'nothing' if n['log_holds'] is None else format(n['log_holds'], 'g')}" if "log_holds" in n else ""
+    log = ""
+    if "log_holds" in n:
+        holds = " and ".join("no dose" if d is None else f"{d:g}" for d in n["log_holds"])
+        log = f", the medication list holds {holds or 'nothing'}"
+        log += f" (changed from {n['changed_from']:g})" if "changed_from" in n else ""
     return f"{n['kind']} {n['about']}{amount} ({n['paper']}): {held}; {n['where']}: {'yes' if n['reached'] else 'no'}{log}"
 
 

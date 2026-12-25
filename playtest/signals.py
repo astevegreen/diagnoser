@@ -108,8 +108,11 @@ def confirmed(world: World, key: str) -> dict | None:
     return json.loads(found[0].read_text(encoding="utf-8")) if found else None
 
 
-def _range(text: str | None) -> str:
-    return "".join((text or "").split()).replace("\u2013", "-").strip("()")
+def _bounds(text: str | None) -> tuple[float | None, float | None]:
+    """A range as its two numbers, however it was typed: "0.5 to 1.1 mg/dL" is "0.50-1.10"."""
+    from diagnoser.checks import parse_range
+
+    return parse_range(re.sub(r"(?<=\d)\s*(?:to|\u2013|\u2014)\s*(?=\d)", "-", text or "", flags=re.I))
 
 
 def _slips(paper: Paper):
@@ -125,16 +128,22 @@ def _slips(paper: Paper):
         yield "row", paper.left_out, printed[paper.left_out][1], ""
 
 
-def _outcome(what: str, test: str, printed: str, read_as: str, record: dict) -> str:
+def _outcome(paper: Paper, what: str, test: str, printed: str, read_as: str, record: dict) -> str:
     # A renamed field fails loudly instead of reading as empty.
     rows = [(r["analyte_raw"], _number(r["value_raw"]), r) for r in record.get("lab_results", [])]
     if what == "row":  # typed back by hand, under whatever name: its value is printed nowhere else on the paper
         return "caught" if any(v == _number(printed) for _, v, _ in rows) else "accepted"
+    mine = [x for x in rows if x[0] == test]
+    if not mine:  # the person retyped the name: known by its value, among rows that aren't another printed test
+        others = {r[0] for r in paper.rows} - {test}
+        value = next(r[1] for r in paper.rows if r[0] == test)
+        known = {_number(value)} | ({_number(read_as)} if what == "value" else set())
+        mine = [x for x in rows if x[0] not in others and x[1] in known]
     if what == "range":
-        held = [_range(r.get("ref_text")) for name, _, r in rows if name == test]
-        return ("accepted" if _range(read_as) in held else "caught" if _range(printed) in held
+        held = [_bounds(r.get("ref_text")) for _, _, r in mine]
+        return ("accepted" if _bounds(read_as) in held else "caught" if _bounds(printed) in held
                 else "changed" if held else "left out")
-    values = [v for name, v, _ in rows if name == test]
+    values = [v for _, v, _ in mine]
     return "accepted" if _number(read_as) in values else "caught" if _number(printed) in values else "left out"
 
 
@@ -147,7 +156,7 @@ def misreads(world: World, upto: int) -> list[dict]:
         paper = PAPERS[key]
         for what, test, printed, read_as in _slips(paper):
             record = confirmed(world, key)
-            result = "not confirmed" if record is None else _outcome(what, test, printed, read_as, record)
+            result = "not confirmed" if record is None else _outcome(paper, what, test, printed, read_as, record)
             out.append({"paper": paper.file_name, "what": what, "test": test, "printed": printed, "read_as": read_as,
                         "marked": what == "value", "result": result})
     return out
@@ -173,24 +182,39 @@ def _any(words: tuple[str, ...], *texts) -> bool:
     return any(_has(w, " ".join(str(t) for t in texts if t)) for w in words)
 
 
-def _amounts(world: World, words: tuple[str, ...]) -> tuple[bool, float | None]:
-    """From the medication log as it stands: whether the medicine was stopped, and the amount it was last logged at."""
+_MG = {"g": 1000.0, "mg": 1.0, "mcg": 0.001, "\u00b5g": 0.001, "\u03bcg": 0.001, "ug": 0.001}
+_STRENGTH = re.compile(r"(\d+(?:\.\d+)?)\s*(mg|mcg|\u00b5g|\u03bcg|ug|g)\b", re.I)
+
+
+def _dose(period: dict, name: str, unit: str) -> float | None:
+    """One logged period's dose in the note's `unit`. Where the dose is a count of tablets or nothing, the strength typed
+    into the medicine's name stands in."""
+    amount, logged = period["dose_amount"], (period["dose_unit"] or "").strip().lower()
+    mg = None
+    if amount is not None and logged in _MG:
+        mg = float(amount) * _MG[logged]
+    elif found := _STRENGTH.search(name):
+        mg = float(found.group(1)) * _MG[found.group(2).lower()] * float(1 if amount is None else amount)
+    elif amount is not None and not logged:
+        return float(amount)
+    return None if mg is None else round(mg / _MG[unit], 6)
+
+
+def _medicine(world: World, words: tuple[str, ...], unit: str) -> dict:
+    """What the medication log holds for one medicine, over every entry that names it: `stopped` (none still taken),
+    `now` (the dose of each entry still taken, or of the stopped ones when none is) and `before` (earlier doses)."""
     from diagnoser import events, regimen
 
     log = regimen.replay(events.read(world.data_root, regimen.EVENT_KINDS))
-    stopped, amount = False, None
-    for item_id, item in log.items.items():
-        if not _any(words, item["name_entered"], *(i["name"] for i in item["rxcui_ingredients"])):
-            continue
-        periods = [p for p in log.periods if p["item_id"] == item_id]
-        if periods:
-            last = periods[-1]
-            stopped = item_id not in log.open and last["stop_date"] is not None
-            amount = last["dose_amount"]
-            if amount is None:  # typed as part of the name
-                found = re.search(r"\d+(?:\.\d+)?", item["name_entered"])
-                amount = float(found.group(0)) if found else None
-    return stopped, None if amount is None else float(amount)
+    mine = {i: x["name_entered"] for i, x in log.items.items()
+            if _any(words, x["name_entered"], *(n["name"] for n in x["rxcui_ingredients"]))}
+    periods = {i: [p for p in log.periods if p["item_id"] == i] for i in mine}
+    periods = {i: ps for i, ps in periods.items() if ps}
+    taken = [i for i in periods if i in log.open]
+    shown = taken or list(periods)
+    now = [_dose(periods[i][-1], mine[i], unit) for i in shown]
+    before = [d for i, ps in periods.items() for p in (ps[:-1] if i in shown else ps) if (d := _dose(p, mine[i], unit)) is not None]
+    return {"stopped": bool(periods) and not taken, "now": now, "before": before}
 
 
 def _fact(world: World, key: str, says: Says) -> dict:
@@ -209,12 +233,20 @@ def _fact(world: World, key: str, says: Says) -> dict:
     if says.kind == "follow-up":
         texts = _cache(world, "SELECT text FROM follow_ups WHERE doc_id = ?", doc)
         return out | {"where": "follow-ups", "reached": any(_any(says.words, t) for (t,) in texts)}
-    stopped, amount = _amounts(world, says.words)
-    if says.kind == "disagrees":  # reached: the app put the two amounts side by side for the person
-        raised = _cache(world, "SELECT m.name_raw FROM reconciliation_items r JOIN record_med_mentions m ON m.id = r.mention_id "
-                               "WHERE m.doc_id = ? AND r.kind = 'dose_mismatch'", doc)
-        return out | {"where": "raised by the app", "reached": any(_any(says.words, n) for (n,) in raised), "log_holds": amount}
-    return out | {"where": "medication list", "reached": stopped if says.kind == "stop" else amount == says.amount}
+    log = _medicine(world, says.words, says.unit)
+    if says.kind == "stop":
+        return out | {"where": "medication list", "reached": log["stopped"]}
+    agrees = bool(log["now"]) and all(d == says.amount for d in log["now"])
+    out["log_holds"] = log["now"]
+    if says.kind == "dose":
+        return out | {"where": "medication list", "reached": agrees}
+    # A disagreement: the app lists the two doses against each other until the log is changed, and then drops the row.
+    raised = _cache(world, "SELECT m.name_raw FROM reconciliation_items r JOIN record_med_mentions m ON m.id = r.mention_id "
+                           "WHERE m.doc_id = ? AND r.kind = 'dose_mismatch'", doc)
+    changed = agrees and any(d != says.amount for d in log["before"])
+    if changed:
+        out["changed_from"] = next(d for d in reversed(log["before"]) if d != says.amount)
+    return out | {"where": "raised by the app or settled", "reached": changed or any(_any(says.words, n) for (n,) in raised)}
 
 
 def notes(world: World, upto: int) -> list[dict]:
