@@ -305,6 +305,8 @@ def test_trends_evidence_brief_confirm_and_setup_toggle(fx):
     assert any(r["name"] == "Glucose" for r in brief_after["sections"]["labs"]["rows"])
 
     # 4. Setup off-by-default switch toggles OFF and rebuilds without moving files
+    r_on = client.post("/setup/auto-read", data={"auto_read_digital_labs": "on"}, headers=POST)
+    assert r_on.headers["location"] == "/setup?msg=auto_read_on#auto-read"
     r_off = client.post("/setup/auto-read", data={}, headers=POST)
     assert r_off.status_code == 303
     assert "msg=auto_read_off" in r_off.headers["location"]
@@ -357,7 +359,7 @@ def test_brief_auto_read_never_masks_confirmed_abnormal_and_hidden_empties_pendi
     assert "ALT" in printed_names
     assert pending_names == {"ALT", "Calcium"}
     html = brief.render_html(made)
-    assert "2 abnormal auto-read lab result(s) await confirmation" in html
+    assert "2 abnormal lab result(s) that nobody has checked against the report await confirmation" in html
 
     # When labs is hidden, needs_confirmation must be emptied too
     hidden = brief.current(root, fx.ctx.cache_db, "pa", date.today().isoformat(), hidden=("labs",), stale_ok=True)
@@ -408,6 +410,7 @@ def test_reject_row_validation_sample_search_hover_setup_and_measurements_follow
             "unchecked_rows": 5,
             "unchecked_edits": 1,
             "rows_added": 2,
+            "skipped_rows": 3,
         },
     )
 
@@ -444,7 +447,7 @@ def test_reject_row_validation_sample_search_hover_setup_and_measurements_follow
 
     # 4. setup_page.silent_error_summary + GET /setup #auto-read
     summary = setup_page.silent_error_summary(root)
-    assert summary == {"unchecked_rows": 5, "unchecked_edits": 1, "rows_added": 2}
+    assert summary == {"unchecked_rows": 5, "unchecked_edits": 1, "rows_added": 2, "skipped_rows": 3}
     r_setup = client.get("/setup")
     assert r_setup.status_code == 200
     assert 'id="auto-read"' in r_setup.text
@@ -456,7 +459,10 @@ def test_reject_row_validation_sample_search_hover_setup_and_measurements_follow
     r_rev = client.get("/review")
     assert r_rev.status_code == 200
     assert 'id="auto-read-sample"' in r_rev.text
-    assert f"/review/pa/{auto_id}/crop/lab_results/0.png" in r_rev.text
+    assert "No picture of this row could be made" in r_rev.text and "/crop/" not in r_rev.text  # there is no file behind it
+    with monkeypatch.context() as m:
+        m.setattr(review, "row_crop_boxes", lambda _cfg, _did, rows: {(t, i): (0.0, 0.0, 9.0, 9.0) for t, i, _page, _row in rows})
+        assert f'src="/review/pa/{auto_id}/crop/lab_results/0.png"' in client.get("/review").text
 
     # 6. Validation guards on /trust/{profile}/confirm-row and /reject-row
     r_trav = client.post(
@@ -566,3 +572,19 @@ def test_row_crop_png_reads_auto_read_verified_doc(fx, monkeypatch):
     r_crop = client.get(f"/review/pa/{auto_id}/crop/lab_results/0.png")
     assert r_crop.status_code == 200
     assert r_crop.content.startswith(b"\x89PNG")
+
+
+def test_setup_says_that_nothing_is_read_automatically_until_a_model_passes(fx):
+    root = fx.data_root
+    _state, client = _client(fx)
+    assert 'id="auto-read-no-model"' in client.get("/setup").text
+    r = client.post("/setup/auto-read", data={"auto_read_digital_labs": "on"}, headers=POST)
+    assert r.headers["location"] == "/setup?msg=auto_read_no_model#auto-read"
+    assert "no reading model has passed the test set yet" in client.get("/setup?msg=auto_read_no_model").text
+    # A failed run, or a pass with an older prompt, is no pass.
+    for prompt, passed in ((PROMPT_VERSION, False), ("an-older-prompt", True)):
+        trust.record_qualification(root, reader="gemini", model="test-model-1", prompt_version=prompt, checks_version=trust.CHECKS_VERSION, passed=passed)
+    assert 'id="auto-read-no-model"' in client.get("/setup").text
+    _qualify(root)
+    page = client.get("/setup").text
+    assert 'id="auto-read-no-model"' not in page and "Reading models that passed the test set: <strong>1</strong>" in page

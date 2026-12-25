@@ -521,8 +521,8 @@ def _same_value(a: sqlite3.Row, b: sqlite3.Row) -> bool:
 
 def _rank(row: sqlite3.Row) -> tuple[int, int]:
     # Preserve existing source_kind ordering across reviewed/imported records (lab PDF/scan > FHIR > tabular > text);
-    # only unreviewed auto_read rows rank strictly below them.
-    trust_rank = {"confirmed": 0, "imported": 0, "auto_read": 1}.get(row["trust"], 2)
+    # only rows nobody looked at rank strictly below them.
+    trust_rank = {"confirmed": 0, "imported": 0, "auto_read": 1, "not_checked": 1}.get(row["trust"], 2)
     kind = row["source_kind"]
     if kind == "fhir":
         src_rank = 1

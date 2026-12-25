@@ -549,7 +549,7 @@ def _maybe_auto_read(
 ) -> bool:
     """Write ``verified/<profile>/<doc_id>.json`` (empty ``verified_at`` + ``reading``) when at least one row qualifies.
 
-    Strictly gated on ``auto_read=True`` (caller), digital PDF, provider author, ``records.check_document``,
+    Strictly gated on ``auto_read=True`` (caller), digital lab PDF, provider author, ``records.check_document``,
     ``Scrubber``, and ``trust.derive_document_tiers`` against existing verified docs, qualifications, and events.
     """
     from diagnoser import records, trust
@@ -559,7 +559,7 @@ def _maybe_auto_read(
         return False
     staging = json.loads(staging_path.read_text(encoding="utf-8"))
     rec = dict(staging.get("record") or {})
-    if rec.get("source_kind") != DIGITAL or rec.get("authored_by") != "provider":
+    if rec.get("source_kind") != DIGITAL or rec.get("authored_by") != "provider" or rec.get("doc_type") not in trust.LAB_TYPES:
         return False
     checks = list(staging.get("checks") or [])
     if wrong:
@@ -579,7 +579,10 @@ def _maybe_auto_read(
     auto_rec = {k: v for k, v in rec.items() if v not in (None, "") and v != []}
     auto_rec |= {"revision": 1, "machine": machine, "reading": reading}
     auto_rec.pop("verified_at", None)
-    records.check_document(doc_id, auto_rec)
+    try:
+        records.check_document(doc_id, auto_rec)
+    except UserError:  # Review says what is wrong with it; the extraction itself went well
+        return False
     left = list(scrub.survivors(json.dumps({k: v for k, v in auto_rec.items() if k != "reading"}, ensure_ascii=False)))
     if left:
         return False

@@ -174,10 +174,13 @@ def test_extract_maybe_auto_read_off_and_on(fx):
         scrub=scrub, machine="desktop",
     ) is False
 
-    # Wrong person / multiple candidate dates / unread page / non-digital / self-authored do NOT auto-read
+    # Wrong person / multiple candidate dates / unread page / non-digital / self-authored / not a lab's report / a record that
+    # doesn't check out do NOT auto-read, and none of them stops the extraction
     for label, overrides, kw in (
         ("scan", {"source_kind": "scan"}, {}),
         ("self", {"authored_by": "self"}, {}),
+        ("letter", {"doc_type": "letter"}, {}),
+        ("odd_row", {"lab_results": [_lab("Glucose", 91.0) | {"made_up": 1}]}, {}),
         ("wrong_person", {}, {"wrong": ["pb"]}),
         ("multi_dates", {}, {"candidates": ["2026-03-14", "2026-03-15"]}),
         ("unread_page", {}, {"unread": [{"page": 1, "count": 1}]}),
@@ -361,3 +364,72 @@ def test_reject_row_suspends_lab_model_and_audit_checks_exclude_unverified_auto_
             differential_record._document(conn, pid, doc_id, {"page": 1}, "finding 1")
     finally:
         conn.close()
+
+
+def test_a_letter_quoting_results_is_neither_auto_read_nor_a_labs_first_review():
+    seen = {"doc_id": "0000111122223333", "source_kind": "digital", "authored_by": "provider", "facility": "SynthLab",
+            "verified_at": "2026-01-11T10:00:00Z", "lab_results": [_lab()]}
+    assert trust.first_doc_reviewed_labs({"a": seen | {"doc_type": "lab_panel"}}) == {"synthlab"}
+    assert trust.first_doc_reviewed_labs({"a": seen | {"doc_type": "letter"}}) == set()
+
+
+def test_a_letter_already_saved_as_read_automatically_goes_back_to_review(fx):
+    root = fx.data_root
+    _reviewed_seed(root)
+    _qualify(root)
+    vrec, _ = _auto_pair(root)
+    assert review.queue(root, auto_read=True) == []
+    _write_json(root / "verified" / "pa" / f"{vrec['doc_id']}.json", vrec | {"doc_type": "letter"})
+    assert review.queue(root, auto_read=True) == [("pa", vrec["doc_id"])]
+
+
+def test_confirming_a_sampled_row_does_not_bring_up_the_next(fx):
+    root = fx.data_root
+    _reviewed_seed(root)
+    _qualify(root)
+    vrec, _ = _auto_pair(root, labs=[_lab("Glucose", 90.0 + i) for i in range(8)])
+    keys = rowkey.keys(vrec, "lab_results")
+    shown = lambda: [s["index"] for s in review.sample_items(root, auto_read=True)]  # noqa: E731
+    assert shown() == [0, 1, 2, 3, 4]
+    for n, left in ((1, [0, 2, 3, 4]), (0, [2, 3, 4])):
+        review.confirm_row(root, "pa", vrec["doc_id"], "lab_results", keys[n], "desktop")
+        assert shown() == left
+    assert review.sample_items(root, auto_read=False) == []
+
+
+def test_a_correction_keeps_the_warnings_nobody_has_answered(fx):
+    root = fx.data_root
+    checks = [{"table": "lab_results", "index": 1, "page": 1, "kind": "value_not_on_page"}, {"kind": "multiple_candidate_dates"}]
+    vrec, _ = _auto_pair(root, checks=checks)
+    review.reopen(root, "pa", vrec["doc_id"], "desktop")
+    model = review.screen(root, "pa", vrec["doc_id"])
+    assert [bool(r["checks"]) for r in model["labs"]] == [False, True] and model["folded"] == {}
+    # Once a person has verified it, the warning was answered and a later correction starts clean.
+    form = {f: str(v) for f, v in model["doc"].items()} | {f"lab-{r['i']}-{f}": v for r in model["labs"] for f, v in r["values"].items()}
+    review.verify(root, "pa", vrec["doc_id"], form, "desktop")
+    review.reopen(root, "pa", vrec["doc_id"], "desktop")
+    assert not any(r["checks"] for r in review.screen(root, "pa", vrec["doc_id"])["labs"])
+
+
+def test_the_position_on_a_review_page_counts_as_the_queue_does(fx):
+    root = fx.data_root
+    _reviewed_seed(root)
+    _qualify(root)
+    _auto_pair(root)  # every row is used on trust, so it isn't waiting while auto-read is on
+    held, _ = _auto_pair(root, "00000001ccccdddd", checks=[{"table": "lab_results", "index": 0, "page": 1, "kind": "value_not_on_page"}])
+    for on, total in ((True, 1), (False, 2)):
+        fx.cfg.auto_read_digital_labs = on
+        model = review.screen(root, "pa", held["doc_id"], cfg=fx.cfg)
+        assert (model["total"], model["progress"]["waiting"]) == (total, total)
+
+
+@pytest.mark.parametrize(("day", "tier"), [("2026-01-10", "auto_read"), ("2026-01-10T08:10:00Z", "auto_read"), ("14/03/2025", "needs_review"),
+                                           ("2026-02-30", "needs_review"), ("2026-01", "needs_review")])
+def test_a_row_is_read_automatically_only_with_a_real_day(fx, day, tier):
+    root = fx.data_root
+    _reviewed_seed(root)
+    _qualify(root)
+    vrec, _ = _auto_pair(root, labs=[_lab() | {"collected_at": day}])
+    tiers = trust.derive_document_tiers(vrec["doc_id"], vrec, enabled=True, confirmed_rows={}, qualifications=trust.load_qualifications(root),
+                                        reviewed_labs={"synthlab"}, suspended=set())
+    assert tiers["lab_results"] == [tier]

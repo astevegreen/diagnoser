@@ -25,6 +25,7 @@ class Point:
     typed: bool = False  # typed on the page: no document, and `printed` is as typed
     note: str = ""  # what else the hover text says
     figures: str = ""  # the number as printed or typed, when it is in the chart's unit already; "" when converted
+    mark: str = ""  # `trust.mark`: nobody has checked this value; "" once any report of it was checked
     reading: object = None  # the same for the two numbers of one blood pressure; None when nothing ties this one to another
 
 
@@ -65,7 +66,7 @@ def draw(lines: list[Line], *, title: str, unit: str, axis: str, day_title: str,
             also = f"<br>also printed in {', '.join(p.also_in)}" if p.also_in else ""
             source = "typed on the page" if p.typed else p.doc_id
             text.append(f"{plain(shown(p))} · {plain(p.method or line.label) if line.joined else label}"
-                        f"<br>{'typed' if p.typed else 'printed'} as {plain(p.name)} {plain(p.printed)} · {source}{also}" + (f"<br>{plain(p.note)}" if p.note else ""))
+                        f"<br>{'typed' if p.typed else 'printed'} as {plain(p.name)} {plain(p.printed)} · {source}{also}" + (f"<br>{plain(p.note)}" if p.note else "") + (f"<br>{p.mark}" if p.mark else ""))
         fig.add_trace(go.Scatter(
             x=days, y=[p.value for p in points], name=label, mode="lines+markers" if line.joined else "markers", text=text,
             marker={"size": 9, "color": colour, "symbol": [_SYMBOLS.get(p.comparator or "", shape) + ("" if line.joined else "-open") for p in points]},

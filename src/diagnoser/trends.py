@@ -46,7 +46,7 @@ from functools import lru_cache
 from html import escape
 from pathlib import Path
 
-from diagnoser import signals
+from diagnoser import signals, trust
 
 LOINC_PATTERN = r"\d{1,7}-\d"
 
@@ -181,8 +181,7 @@ def tests(conn: sqlite3.Connection, profile: str) -> list[dict]:
         out.append({
             "loinc": code, "name": _name(rs), "unit": last["unit_std"], "points": len(rs),
             "first": rs[0]["day"], "last": last["day"], "latest": _shown(last["comparator"], last["value_std"]),
-            "has_auto_read": any(r["trust"] == "auto_read" for r in rs),
-            "latest_auto_read": last["trust"] == "auto_read",
+            "latest_mark": trust.mark(last["trust"]),
         })
     return sorted(out, key=lambda t: t["name"].casefold())
 
@@ -352,8 +351,8 @@ def figure(loinc: str, rows: list, periods: list[dict] = (), view: str = "printe
     def _point_text(r) -> str:
         tail = " · your note" if _is_self(r) else ""
         try:
-            if r["trust"] == "auto_read":
-                tail += " · Auto-read"
+            if said := trust.mark(r["trust"]):
+                tail += f" · {said}"
         except (KeyError, IndexError):
             pass
         return f"{_shown(r['comparator'], r['value_std'])} {shown_unit} · {r['source_kind']} · {r['doc_id']}{tail}"

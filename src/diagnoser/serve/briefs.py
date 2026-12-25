@@ -105,7 +105,7 @@ def router(state) -> APIRouter:
 
     def _brief_confirm_rows(base: Path | None, profile: str) -> list[dict]:
         import json as _json
-        from diagnoser import rowkey as _rk, trends as _trends
+        from diagnoser import review, rowkey as _rk, trends as _trends
 
         if base is None or not profile:
             return []
@@ -136,7 +136,9 @@ def router(state) -> APIRouter:
             }
         finally:
             conn.close()
+        cfg = _load(state)
         prints_cache: dict[str, list[str]] = {}
+        rows_cache: dict[str, list[dict]] = {}
         out: list[dict] = []
         for item in pending:
             doc_id = item["doc_id"]
@@ -148,12 +150,13 @@ def router(state) -> APIRouter:
                 try:
                     rec = _json.loads(vp.read_text(encoding="utf-8"))
                     prints_cache[doc_id] = _rk.keys(rec, "lab_results")
+                    rows_cache[doc_id] = rec.get("lab_results") or []
                 except (OSError, ValueError):
                     prints_cache[doc_id] = []
             keys = prints_cache[doc_id]
             file_idx = keys.index(rk) if rk in keys else None
-            crop_url = f"/review/{profile}/{doc_id}/crop/lab_results/{file_idx}.png" if file_idx is not None else ""
-            out.append(item | {"row_key": rk, "crop_url": crop_url})
+            crops = review.crop_urls(cfg, profile, doc_id, [("lab_results", file_idx, rows_cache[doc_id][file_idx])]) if file_idx is not None else {}
+            out.append(item | {"row_key": rk, "crop_url": crops.get(("lab_results", file_idx))})
         return out
 
     def _questions(base: Path | None, profile: str) -> dict:

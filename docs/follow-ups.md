@@ -656,10 +656,12 @@ Open checkpoints for v2:
 Bundled synthetic test set (`src/diagnoser/reading_testset.py`, `tests/test_reading_testset.py`):
 
 - **Caught by Step 1 checks (0 false alarms on ground truth):** swapped AST/ALT (`value_from_other_row`), reference bound read as result (`value_is_ref_bound`), fabricated value (`value_not_on_row`), swapped date columns (`date_from_other_column`), missing numeric rows with printed ranges (`unread_result_row`), unprinted collection date (`collection_date_not_printed`), another profile's name without this profile's (`wrong_person`), and negated word-result misread (`value_not_on_row`).
-- **Still missed by Step 1 row checks (never auto-read on checks alone):**
-  1. Missing rows on labs that print no reference ranges (`no_reference_ranges` — `unread_result_rows` requires a printed reference range).
-  2. Missing qualitative results printed in words (`word_results` — `unread_result_rows` only checks printed numbers).
-  3. A print date taken for the collection date (`print_date_beside_collection` — row-level `collection_date_not_printed` doesn't fire because the date is printed, though `candidate_dates` flags the document for the single-question date prompt).
+- **Still missed by Step 1 row checks (`KNOWN_GAPS`, 15).** Auto-read holds a row with no range unless a qualified second reader agrees, and always holds a result in words and every row of a document with several possible dates. For the rest it relies on the reader having qualified:
+  1. Missing: a row that prints no reference range, a result in words, a measurement without a range, an earlier date's result in a multi-date table, and the right-hand test on a two-column line.
+  2. Left blank: the unit, the reference range, the collection date (the row then takes the document's date), and a printed H or L.
+  3. Misread: a range read wider than printed, a print date taken for the collection date (`candidate_dates` still flags the document), a date on a page that prints the day first, and a test name cut to part of itself.
+  4. Added: a unit the row doesn't print, and a row returned twice.
+- **Qualifying a reader is stricter than the checks:** `qualify_transcriber` passes a reader only when all 14 reports come back complete and as printed, so a mistake a check caught fails it too. It also compares what no check looks at: the laboratory, the document date, the specimen, and a measurement's setting, position and method.
 
 ## Findings on the merged v2 work (24 Dec 2026)
 
@@ -667,10 +669,10 @@ From Claude's first look at Steps 1 and 2 (#314 to #326), at `3e72b2c`. The owne
 
 **Before starting one:** look through the open PRs and branches for it, then add your branch name to its line here, so that Claude and Antigravity don't both build it.
 
-Fix before Step 3 (recommended):
+Fixed on `fix/v2-review-step3` (25 Dec 2026), after Step 3 merged:
 
-- [ ] **Rows nobody opened are saved as verified and counted as error-free** (technical; #324 with #317). When a page has both flagged and unflagged rows, Review folds the unflagged ones away, and Verify saves them all. Reproduced on invented data: a sodium misread as 104, with no check on it, was saved with `verified_at` set, and the event said `unchecked_rows` 2 and `unchecked_edits` 0. So `unchecked_edits` stays near zero whether or not there are errors, and it is one of the numbers that decide whether auto-read goes on. The Confirmed tier ("a person checked it") would also hold rows nobody saw. Possible fix: record on `document_verified` how many rows were folded away and never opened, leave them out of the counter, and don't derive Confirmed for them. Counts already saved since #324 need the same care. On the Step 3 branch, `trust.derive_document_tiers` gives every row of a document with `verified_at` the Confirmed tier, and `trust.first_doc_reviewed_labs` counts that document as the lab's full review, folded rows included; both need to know what was opened.
-- [ ] **A later document that doubts an allergy is no longer flagged** (technical, with a medical part; #323). `review.known_fact_decisions` takes any allergy row in a verified document as the answer, also one saved without the question being asked. Reproduced on invented data: penicillin saved as stated, then a letter with `allergy_may_be_unconfirmed` on it, shows no flag and is filled in as stated, with only the muted line "Answered on an earlier record". From the code, conditions work the same way, and a settled row counts as unflagged, so on a page with other flags that line is folded away too. Possible fix: only an answer to the question itself settles it. Which document wins when two disagree is medical, so the owner's.
+- [x] **Rows nobody opened are saved as verified and counted as error-free** (#324 with #317). Review now folds away only results and measurements with no warning, and a box under each folded list says a person checked it. Without the tick, the document names those rows (`not_checked`) and they get their own tier, "Not checked": shown and marked everywhere, never offered as the answer to a follow-up, refused as the test result behind a Ruled out entry, and the doctor brief prints an abnormal one only after a person confirms it. Documents verified between #324 and this change don't name such rows, so theirs still read as checked. The counter lists them apart, and leaves out counts saved before it could tell. A correction shows every row and clears the mark.
+- [x] **A later document that doubts an allergy is no longer flagged** (technical part; #323). Only an answer to the question itself settles it now (`answered` in the verified document), so a row nobody was asked about, an import, or a held row of a document read automatically settles nothing. Which document wins when two disagree is unchanged and is the owner's: see below.
 
 Smaller:
 
@@ -685,7 +687,18 @@ Smaller:
 - [ ] **Small notes the `reviewer` agent left in the PRs, still true** (technical). Home's "Check for new papers" does its checks after the scan outside the error handling (#326); a background name lookup that is refused or fails with a known error says nothing (#321); each row crop reads and hashes its PDF twice (#324).
 - [ ] **A test run can leave a `Microsoft/` folder in the checkout** (technical). It holds PowerShell's `ModuleAnalysisCache`, isn't ignored by git, and turned up in two worktrees, so `git add -A` would commit it. Find the test that starts PowerShell without a proper app-data folder, or ignore the folder.
 
+Left by the review (25 Dec 2026):
+
+- [ ] **Which document wins when two disagree on an allergy or a condition** (owner, medical). Today the newest answer to the question is offered on a later document, and each document keeps what it says.
+- [ ] **A lab and model stopped by a wrong value can't be started again, and no page says it is stopped** (owner, how it should be lifted). "Wrong value" on the audit sample suspends that lab and model for good. Setup should list the suspended pairs; lifting one is the owner's, on the page.
+- [ ] **Nothing can be read automatically yet, and no page can start the test run** (owner, a paid Gemini run). `reading_testset.qualify_transcriber` judges a model, but nothing calls it or saves its verdict. It needs an owner-only button on Setup that says what the run costs, stores the verdict with `trust.record_qualification` (which has no place yet for mistakes a check caught), and stores nothing when the service fails.
+- [ ] **A pass outlives a change to the test set** (technical). `trust.CHECKS_VERSION` and the prompt version are part of a pass, the test set's own version isn't.
+- [ ] **A date printed day first, with a day up to the 12th, is read month first** (owner decision D-4 stands; safety note). 05/03/2025 meaning 5 March is stored as 3 May even by a perfect reader, so a lab that prints days first shouldn't be read automatically. Review says how each such date was read.
+- [ ] **A document read automatically whose staging file is gone never reaches the queue** (technical). `review._waiting_items` walks the staging folder, so its held rows are counted on Trends but can't be opened.
+- [ ] **Held rows of a pregnancy scan or score aren't in the held counts** (technical, low). `rebuild` leaves withheld tables out, since agents read `documents.held_rows`. The owner's pages would need a count of their own.
+- [ ] **Red flags aren't worked out again after a start date is corrected, and a stopped medication's start date can't be corrected** (#327). The first is a safety question for the owner; the second is a gap in the ticked item above.
+
 Still to check:
 
-- [ ] **The full review of the v2 work, once Antigravity finishes.** Read so far: the checks, the counter, automatic codes, name lookup, folder authors, ask-once, focused review and the Home changes in #326. Not read closely: the test set (#318), the quick note and the medication list on Home (#320), the layout changes (#325), and #327.
-- [ ] **The changed pages in a browser.** None of the PR descriptions from #319 to #326 mentions opening one. Look at Review with flagged rows and crops, Home with nobody added, Home's quick note, Medications, LOINC map and the Extract page's folder defaults.
+- [x] **The full review of the v2 work**, done 25 Dec 2026 on `7a57678` (Steps 1 to 3). What it found beyond the items above, fixed on the same branch: body scans, heart, lung and sleep tests, vital signs, gut bacteria, the issue timeline and the Rows page showed automatic values with no mark; a visit note counted as a lab's first full review; a letter quoting results could be read automatically; a mapped table counted as checked by a person, though only a sample is; confirming a row of the audit sample brought up the next one, without end; correcting a document read automatically lost its warnings; Setup offered auto-read without saying that no model had passed.
+- [x] **The changed pages in a browser**, done 25 Dec 2026 on invented data: Review with flagged rows, crops and folded lists, Rows, Trends, Briefs, the audit sample, Setup, Home with and without people, the quick note, Medications, LOINC map and the Extract page's folder defaults. What it found is fixed: the brief showed a broken picture for a value nobody checked.

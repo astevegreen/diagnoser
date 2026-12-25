@@ -19,6 +19,7 @@ from dataclasses import dataclass, field
 
 from diagnoser.checks import _MINUS
 from diagnoser.measured_chart import Line, Point, draw
+from diagnoser.trust import mark
 
 _LB = 0.45359237
 _MASS_KG = {"kg": 1.0, "g": 0.001, "lb": _LB}
@@ -185,7 +186,7 @@ class Chart:
 
 _ROWS = """
 SELECT m.id, m.doc_id, m.kind, m.name, m.site, m.method, substr(m.measured_at, 1, 10) AS day, m.comparator, m.value_raw,
-       m.value_num, m.unit_raw, m.ref_low, m.ref_high, d.source_kind, d.doc_type, d.doc_date
+       m.value_num, m.unit_raw, m.ref_low, m.ref_high, m.trust, d.source_kind, d.doc_type, d.doc_date
 FROM measurements m JOIN documents d USING (doc_id) JOIN profiles p USING (profile_id)
 WHERE p.token = ? AND m.kind IN ({}) ORDER BY m.id
 """.format(", ".join("?" * len(CHARTED_KINDS)))
@@ -241,7 +242,7 @@ def body_scans(conn: sqlite3.Connection, profile: str) -> dict:
     for r in rows:
         placed = _place(r)
         if isinstance(placed, str):
-            left_out.append(dict(r) | {"why": placed})
+            left_out.append(dict(r) | {"why": placed, "mark": mark(r["trust"])})
             continue
         metric, factor = placed
         at, how = (metric.key, _site_key(r["site"], metric)), _method_key(r["method"])
@@ -259,10 +260,12 @@ def body_scans(conn: sqlite3.Connection, profile: str) -> dict:
                 point.printed += f", {printed}"
             if r["doc_id"] != point.doc_id and r["doc_id"] not in point.also_in:
                 point.also_in.append(r["doc_id"])
+            point.mark = point.mark and mark(r["trust"])
             continue
         same[r["day"], r["comparator"], round(value, 6)] = Point(
             r["day"], value, r["comparator"], printed, r["name"], r["method"],
             *(b * factor if b is not None else None for b in (r["ref_low"], r["ref_high"])), r["doc_id"], r["source_kind"], unit, slack,
+            mark=mark(r["trust"]),
         )
     order = {m.key: n for n, m in enumerate(METRICS)}
     charts = []

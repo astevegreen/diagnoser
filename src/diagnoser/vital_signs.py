@@ -30,6 +30,7 @@ from datetime import datetime
 from diagnoser import dates
 from diagnoser.measured_chart import Line, Point, draw
 from diagnoser.measurements import HALVES, SETTINGS, VITAL
+from diagnoser.trust import mark
 
 _PER_MINUTE = {"/min": (1.0, 0.0), "": (1.0, 0.0)}
 
@@ -197,6 +198,10 @@ class Chart:
         p = newest[0]
         return shown(p, self.sign) + (f" ({p.printed})" if p.unit and p.unit != unit_key(self.sign.unit) else "")
 
+    def mark(self, s: Series) -> str:
+        """`trust.mark` of the newest reading, when nobody checked either of its numbers' rows."""
+        return next((ps[-1].mark for ps in s.points if ps and ps[-1].mark), "")
+
 
 _ROWS = """
 SELECT m.id, m.doc_id, m.page, m.line, m.line_end, m.name, m.section, m.site, m.method, m.measured_at, m.comparator, m.value_raw, m.value_num, m.value_text, m.unit_raw,
@@ -207,13 +212,13 @@ WHERE p.token = ? AND m.kind = ? ORDER BY m.id
 
 
 def _stored(conn: sqlite3.Connection | None, profile: str) -> list[dict]:
-    """The documents' vital signs. None without a cache, or with one from before the table; one from before the two columns has neither."""
+    """The documents' vital signs. None without a cache, or with one from before the table; one from before some columns has them empty."""
     if conn is None:
         return []
     held = {r[1] for r in conn.execute("PRAGMA table_info(measurements)")}
     if not held:
         return []
-    new = ", ".join(f"m.{c}" if c in held else f"NULL AS {c}" for c in ("setting", "position"))
+    new = ", ".join(f"m.{c}" if c in held else f"NULL AS {c}" for c in ("setting", "position", "trust"))
     cur = conn.execute(_ROWS.format(new=new), (profile, VITAL))
     names = [c[0] for c in cur.description]
     return [dict(zip(names, r)) for r in cur]
@@ -290,7 +295,7 @@ def vital_signs(conn: sqlite3.Connection | None, profile: str, typed: Iterable[d
     for n, r in enumerate(rows):
         placed = _place(r)
         if isinstance(placed, str):
-            left_out.append(r | {"why": placed})
+            left_out.append(r | {"why": placed, "mark": mark(r.get("trust"))})
             continue
         sign, part, (factor, offset), at = placed
         setting = r["setting"] if r["setting"] in SETTINGS else None
@@ -300,7 +305,7 @@ def vital_signs(conn: sqlite3.Connection | None, profile: str, typed: Iterable[d
             at, r["value_num"] * factor + offset, r["comparator"], " ".join(p for p in (r["value_raw"] or f"{r['value_num']:g}", r["unit_raw"]) if p), r["name"], None,
             *(b * factor + offset if b is not None else None for b in (r["ref_low"], r["ref_high"])), r["doc_id"], r["source_kind"],
             unit_key(r["unit_raw"]) or _words(r["name"])[1], typed=by_typing, note="" if r["measured_at"] else "no date of its own: this is the document's date",
-            figures=_figures(r) if (factor, offset) == (1.0, 0.0) else "", reading=tied.get(n),
+            figures=_figures(r) if (factor, offset) == (1.0, 0.0) else "", mark=mark(r.get("trust")), reading=tied.get(n),
         )
         if not by_typing and len(str(r["measured_at"] or "")) > 10:
             words = tuple(" ".join(str(r[k] or "").casefold().split()) for k in ("name", "section", "site", "method", "setting", "position"))
@@ -309,6 +314,7 @@ def vital_signs(conn: sqlite3.Connection | None, profile: str, typed: Iterable[d
             if doc != r["doc_id"]:
                 if r["doc_id"] not in first.also_in:
                     first.also_in.append(r["doc_id"])
+                first.mark = first.mark and point.mark
                 continue
         for k, key in zip(APART, of):
             if key:

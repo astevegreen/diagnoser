@@ -61,6 +61,7 @@ if TYPE_CHECKING:
 from fastapi import FastAPI, Request
 from fastapi.responses import HTMLResponse, PlainTextResponse, RedirectResponse, Response
 from jinja2 import Environment, FileSystemLoader, select_autoescape
+from markupsafe import Markup
 
 from diagnoser import body_scans, cultures, docname, events, gates, home_readings, markdown_view, microbiome, score_charts, skipped, test_numbers, verifylock, vital_signs
 from diagnoser.config import ConfigError, Context, MachineConfig
@@ -116,6 +117,7 @@ _env.filters["highlight_redacted"] = markdown_view.highlight_redacted_text
 _env.filters["linked"] = banner_links.linked  # a banner's text, with the pages it names as links
 _env.globals["backup_due"] = backup_due
 _env.globals["scan_value"] = body_scans.shown
+_env.globals["unchecked"] = lambda mark: Markup(' <span class="badge info">{}</span>').format(mark) if mark else ""  # beside a value nobody checked (`trust.mark`)
 _env.globals["long_group"] = microbiome.LONG_GROUP  # a longer table on the microbiome page starts closed
 _env.globals["tour"] = _tour.anchor  # a step's marker in a template (serve/tour.py)
 _env.globals["tour_panel"] = _tour.current_panel
@@ -158,6 +160,7 @@ MESSAGES = {
     "row_confirmed": ("ok", "Value confirmed. It now counts as confirmed on Trends, Briefs, and context."),
     "row_rejected": ("warn", "Marked as wrong. Auto-read is suspended for this lab and model, and its unconfirmed rows returned to Review."),
     "auto_read_on": ("ok", "Auto-read for digital lab PDFs is on. Unconfirmed rows from qualified models and reviewed labs are now applied."),
+    "auto_read_no_model": ("warn", "Auto-read is on, but no reading model has passed the test set yet, so nothing is read automatically: every result still waits in Review."),
     "auto_read_off": ("ok", "Auto-read for digital lab PDFs is off. All unconfirmed auto-read rows have returned to Review without moving any files."),
     "brief_questions_saved": ("ok", "Questions for the doctor saved. They will appear on the brief."),
     "brief_draft_set_aside": ("ok", "Those drafted questions won't be printed. Your own are unchanged, and a new draft would show here."),
@@ -1250,7 +1253,7 @@ def create_app(state: ServeState) -> FastAPI:
         items = review.queue_items(cfg.data_root, auto_read=auto_read) if cfg is not None and cfg.data_root else []
         dismissed = review.dismissed_items(cfg.data_root) if cfg is not None and cfg.data_root else []
         local_notes = note_reading.verified_notes(cfg.data_root) if cfg is not None and cfg.data_root else []
-        sample_rows = review.sample_items(cfg.data_root, auto_read=auto_read) if cfg is not None and cfg.data_root else []
+        sample_rows = review.sample_items(cfg.data_root, auto_read=auto_read, cfg=cfg) if cfg is not None and cfg.data_root else []
         progress = (
             review.progress_counts(cfg.data_root, auto_read=auto_read)
             if cfg is not None and cfg.data_root
@@ -1559,7 +1562,7 @@ def create_app(state: ServeState) -> FastAPI:
     @app.post("/trust/{profile}/reject-row")
     async def trust_reject_row(profile: str, request: Request):
         import re as _re
-        from diagnoser import review
+        from diagnoser import review, verifylock
 
         cfg = _load(state)
         if cfg is None or not cfg.data_root or profile not in [t for t, _ in _profiles(cfg.data_root)]:
@@ -1573,12 +1576,17 @@ def create_app(state: ServeState) -> FastAPI:
         reason_in = str(form.get("reason") or "")
         return_to = str(form.get("return_to") or "review")
         try:
-            review.reject_row(cfg.data_root, profile, doc_id, table, rk, cfg.machine_id, reason=reason_in)
+            event = review.reject_row(cfg.data_root, profile, doc_id, table, rk, cfg.machine_id, reason=reason_in)
         except (UserError, OSError) as exc:
+            if "already open" in str(exc):
+                return RedirectResponse(f"/review/{profile}/{doc_id}", status_code=303)
             if isinstance(exc, OSError):
                 state.log(exc)
             reason = str(exc) if isinstance(exc, UserError) else "a file couldn't be written; try again"
             return _closed(request, 422, "Not saved", f"{reason}.")
+        if event["kind"] == "document_reopened":  # a document a person verified: the value is put right there
+            verifylock.hold(cfg.data_root, cfg.machine_id)
+            return RedirectResponse(f"/review/{profile}/{doc_id}?msg=reopened", status_code=303)
         _auto_rebuild(state, cfg)
         if return_to == "briefs":
             return RedirectResponse(f"/briefs?profile={profile}&msg=row_rejected#confirm-brief-rows", status_code=303)
@@ -1639,7 +1647,7 @@ def create_app(state: ServeState) -> FastAPI:
 
         cfg = _load(state)
         try:
-            model = rowdrop.page_model(cfg.data_root, profile, doc_id) if cfg is not None and cfg.data_root else None
+            model = rowdrop.page_model(cfg.data_root, profile, doc_id, auto_read=bool(cfg.auto_read_digital_labs)) if cfg is not None and cfg.data_root else None
         except UserError:
             model = None
         if model is None:
@@ -1667,7 +1675,7 @@ def create_app(state: ServeState) -> FastAPI:
             # An OSError's text can hold a path, so it gets a fixed message.
             reason = str(exc) if isinstance(exc, UserError) else "the event file couldn't be written; try again"
             try:
-                model = rowdrop.page_model(cfg.data_root, profile, doc_id)
+                model = rowdrop.page_model(cfg.data_root, profile, doc_id, auto_read=bool(cfg.auto_read_digital_labs))
             except UserError:
                 return RedirectResponse("/trends", status_code=303)
             return _render(
@@ -1704,7 +1712,9 @@ def create_app(state: ServeState) -> FastAPI:
         from diagnoser import review
 
         cfg = _load(state)
-        if cfg is None or not cfg.data_root or not _REVIEW_DOC.fullmatch(f"{profile}/{doc_id}") or not review.is_staged(cfg.data_root, profile, doc_id):
+        if cfg is None or not cfg.data_root or not _REVIEW_DOC.fullmatch(f"{profile}/{doc_id}") or not (
+            review.is_staged(cfg.data_root, profile, doc_id) or review.verified_path(cfg.data_root, profile, doc_id).is_file()
+        ):
             return PlainTextResponse("Not found.", status_code=404)
         try:
             png = review.page_png(cfg, doc_id, n)

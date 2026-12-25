@@ -2,3 +2,8 @@
 {% macro doc_ref(doc_id, doc_type, doc_date, href="") -%}
 {% set name = doc_type | doc_label(doc_date) %}{% if href %}<a href="{{ href }}">{{ name }}</a>{% else %}{{ name }}{% endif %} <span class="muted doc-id"><code>{{ doc_id }}</code></span>
 {%- endmacro %}
+{# The picture of one row beside the value a person is asked to confirm, or the way to its page when none could be made. #}
+{% macro row_picture(url, name, profile, doc_id, page) -%}
+{% if url %}<div class="row-crop"><img src="{{ url }}" alt="Crop for {{ name }}"></div>
+{% else %}<p class="muted">No picture of this row could be made. {% if page %}<a href="/review/{{ profile }}/{{ doc_id }}/page/{{ page }}.png">Compare it with page {{ page }}</a>{% else %}Compare it with the document itself.{% endif %}</p>{% endif %}
+{%- endmacro %}
