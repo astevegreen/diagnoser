@@ -393,6 +393,21 @@ def test_work_begun_on_review_meanwhile_is_left_alone(lab):
     assert _staging(lab)["draft"] == {"note": "typed"} and _staging(lab)["status"] == "staged"
 
 
+def test_a_report_that_comes_to_review_meanwhile_and_proves_the_labs_other_order_stops_it(lab):
+    reply = _day_first(lab)
+    second = _model(lab, reply, SECOND)
+    answer = second.transcribe
+
+    def read_while_another_comes_in(request):
+        other = {"doc_id": "e" * 16, "profile": "pa", "status": "staged", "record": {"facility": "SynthLab"},
+                 "date_order": {"order": "month_first", "basis": "proof", "hold": False, "proof": ["month_first"]}}
+        (lab.data_root / "staging" / "pa" / f"{'e' * 16}.json").write_text(json.dumps(other), encoding="utf-8")
+        return answer(request)
+
+    second.transcribe = read_while_another_comes_in
+    assert _read(lab, second, first=_model(lab, reply)).auto_read == 0 and _verified(lab) is None
+
+
 # ---- what it costs, before a run ----------------------------------------------------------
 
 

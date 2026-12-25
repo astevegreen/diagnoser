@@ -451,8 +451,43 @@ def test_a_waiting_report_that_disproves_the_labs_order_holds_the_ones_after_it(
     fact = reports.staged(held)["date_order"]
     assert (fact["order"], fact["basis"], fact["hold"]) == (DAY_FIRST, "conflict", True)
     for doc in (proving, other):
-        review.dismiss(reports.root, "pa", doc, "desktop")
+        assert reports.verified(held) is None
+        review.dismiss(reports.root, "pa", doc, "desktop", cfg=reports.fx.cfg)
+    assert reports.verified(held)["date_order_basis"] == "lab"  # nothing doubts it any more
     assert reports.verified(reports.add("08/04/2025"))["date_order_basis"] == "lab"  # a dismissed one says nothing
+
+
+@pytest.fixture
+def doubted(reports):
+    """A lab that was taught day first, and the staging file of a waiting report that proves the other order."""
+    first = reports.add()
+    reports.switch(first, DAY_FIRST)
+    reports.verify(first)
+    return review.staging_path(reports.root, "pa", reports.add("03/14/2025"))
+
+
+def test_a_waiting_file_cut_short_lets_nothing_through(reports, doubted):
+    doubted.write_text(doubted.read_text(encoding="utf-8")[:-40], encoding="utf-8")
+    assert reports.verified(reports.add("07/04/2025")) is None
+
+
+def test_a_waiting_file_held_only_while_the_order_is_decided_lets_nothing_through(reports, doubted, monkeypatch):
+    kind, held = type(doubted), [True]
+    read, stage = kind.read_text, extract.stage
+
+    def busy(self, *a, **k):
+        if held and self == doubted:
+            raise PermissionError(13, "held")
+        return read(self, *a, **k)
+
+    def free(*a, **k):
+        held.clear()
+        return stage(*a, **k)
+
+    monkeypatch.setattr(kind, "read_text", busy)
+    monkeypatch.setattr(extract, "stage", free)
+    doc = reports.add("07/04/2025")
+    assert not held and reports.staged(doc)["date_order"]["basis"] == "lab" and reports.verified(doc) is None
 
 
 def test_a_waiting_report_against_the_setting_holds_too_and_teaches_nothing(reports):
@@ -639,7 +674,7 @@ def test_the_page_says_what_an_answer_does_only_where_it_does_it(reports):
     def said(doc):
         text = html.unescape(page.get(f"/review/pa/{doc}").text)
         assert 'id="date-order"' in text
-        assert "are then read the same way, unless its earlier reports have used both orders" in text  # true of every basis
+        assert "are then read the same way, unless the lab's reports, with any still in Review, show both orders" in text  # true of every basis
         return "counts as a yes" in text
 
     first = reports.add()

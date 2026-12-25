@@ -595,7 +595,7 @@ def _maybe_auto_read(
     if len(candidates) >= 2:
         checks.append({"kind": "multiple_candidate_dates"})
     order = staging.get("date_order") or {}
-    if order.get("basis") in (date_order.LAB, date_order.SETTING) and not date_order.all_open(root, profile):
+    if not date_order.stands(root, profile, staging):
         return False
     if order.get("hold"):
         checks.append({"kind": date_order.UNSURE})
@@ -653,6 +653,8 @@ def _maybe_auto_read(
                     staging["checks"] = [*(staging.get("checks") or []), *differs]
                     atomic_write_text(staging_path, json.dumps(staging, indent=2, ensure_ascii=False, sort_keys=True) + "\n")
             tiers = tiers_of(auto_rec)
+            if not date_order.stands(root, profile, staging):  # that took a while, and another report may have come to Review
+                return False
     if not any(tier == trust.AUTO_READ for row_tiers in tiers.values() for tier in row_tiers):
         return False
     target.parent.mkdir(parents=True, exist_ok=True)

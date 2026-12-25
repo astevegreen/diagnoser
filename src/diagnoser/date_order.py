@@ -342,48 +342,49 @@ def _birth(entry: dict) -> date | None:
         return None
 
 
+def proves(staging: dict) -> str | None:
+    """The one order a document's own dates prove; None when they prove neither, or both."""
+    proof = (of(staging) or {}).get("proof")
+    return proof[0] if isinstance(proof, list) and len(proof) == 1 and proof[0] in ORDERS else None
+
+
 def _waits(staging) -> bool:
     """Whether a staging file is of a document that still waits for a person, whether or not they have begun."""
     return isinstance(staging, dict) and staging.get("status") == "staged" and isinstance(staging.get("record"), dict)
 
 
-def _known(root: Path, profile: str) -> list[tuple[str, str, str, bool]]:
+def _known(root: Path, profile: str, *, all_of_it: bool = False) -> list[tuple[str, str, str, bool]]:
     """(lab key, document, order, whether it teaches) of each document of a person whose order is known and whose lab is named.
 
-    A verified one teaches (`KNOWN`). One waiting in Review whose own dates prove one order doesn't, but it is listed too."""
+    A verified one teaches (`KNOWN`). One waiting in Review whose own dates prove one order doesn't, but it is listed too.
+
+    A file that can't be read is passed over; with `all_of_it` its error is raised instead."""
     from diagnoser import trust
 
     out = []
     for path in sorted((root / "staging" / profile).glob("*.json")):
         try:
             text = path.read_text(encoding="utf-8")
-            staging = json.loads(text) if '"date_order"' in text and '"staged"' in text else None
+            staging = json.loads(text) if all_of_it or ('"date_order"' in text and '"staged"' in text) else None
         except (OSError, ValueError):
+            if all_of_it:
+                raise
             continue
         if not _waits(staging) or (root / "verified" / profile / path.name).exists():
             continue
-        proof = (of(staging) or {}).get("proof")
-        if isinstance(proof, list) and len(proof) == 1 and proof[0] in ORDERS and (lab := trust.lab_key(staging["record"])):
-            out.append((lab, path.stem, proof[0], False))
+        if (order := proves(staging)) and (lab := trust.lab_key(staging["record"])):
+            out.append((lab, path.stem, order, False))
     for path in sorted((root / "verified" / profile).glob("*.json")):
         try:
             text = path.read_text(encoding="utf-8")
-            rec = json.loads(text) if '"date_order"' in text else None
+            rec = json.loads(text) if all_of_it or '"date_order"' in text else None
         except (OSError, ValueError):
+            if all_of_it:
+                raise
             continue
         if isinstance(rec, dict) and rec.get("date_order") in ORDERS and rec.get("date_order_basis") in KNOWN and (lab := trust.lab_key(rec)):
             out.append((lab, path.stem, rec["date_order"], True))
     return out
-
-
-def all_open(root: Path, profile: str) -> bool:
-    """Whether every staging file of a person can be read: one that can't may prove that its lab prints the other order."""
-    try:
-        for path in (root / "staging" / profile).glob("*.json"):
-            path.read_text(encoding="utf-8")
-    except (OSError, ValueError):
-        return False
-    return True
 
 
 @dataclass(frozen=True)
@@ -454,6 +455,20 @@ def again(root: Path, profile: str, staging: dict, known: list[tuple[str, str, s
     lab = lab_order(root, profile, trust.lab_key(staging["record"]), but=str(staging.get("doc_id") or ""), known=known)
     now = was | _said(decide(was, lab.order, setting_of(_profile(root, profile)), lab.printed))
     return None if now == was else reread(staging, now["order"]) | {"date_order": now}
+
+
+def stands(root: Path, profile: str, staging: dict) -> bool:
+    """Whether a document's order would be decided the same way right now, asked before anything of it is read automatically.
+
+    No while any file of the person can't be read: it may prove that the lab prints the other order. What a person said of
+    this very document always stands."""
+    fact = staging.get("date_order")
+    if not isinstance(fact, dict) or fact.get("basis") == PERSON:
+        return True
+    try:
+        return again(root, profile, staging, _known(root, profile, all_of_it=True)) is None
+    except (OSError, ValueError):
+        return False
 
 
 def rework(root: Path, profile: str, lifted: list[str] | None = None) -> int:

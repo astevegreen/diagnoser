@@ -1394,7 +1394,7 @@ def create_app(state: ServeState) -> FastAPI:
                     target += f"&ruled={profile}/{doc_id}"
                 return RedirectResponse(target, status_code=303)
             if action == "dismiss":
-                review.dismiss(cfg.data_root, profile, doc_id, cfg.machine_id, reason=form.get("reason", ""))
+                review.dismiss(cfg.data_root, profile, doc_id, cfg.machine_id, reason=form.get("reason", ""), cfg=cfg)
                 _auto_rebuild(state, cfg)
                 target = "/review/next" if review.queue(cfg.data_root, auto_read=bool(cfg.auto_read_digital_labs)) else "/review"
                 return RedirectResponse(f"{target}?msg=dismissed&undo={profile}/{doc_id}", status_code=303)
@@ -1566,7 +1566,7 @@ def create_app(state: ServeState) -> FastAPI:
         form = {k: v for k, v in (await request.form()).multi_items() if isinstance(v, str)}
         verifylock.hold(cfg.data_root, cfg.machine_id)
         try:
-            review.dismiss(cfg.data_root, profile, doc_id, cfg.machine_id, reason=form.get("reason", ""))
+            review.dismiss(cfg.data_root, profile, doc_id, cfg.machine_id, reason=form.get("reason", ""), cfg=cfg)
         except (UserError, OSError) as exc:
             if isinstance(exc, OSError):
                 state.log(exc)
