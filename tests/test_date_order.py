@@ -452,8 +452,9 @@ def test_a_waiting_report_that_disproves_the_labs_order_holds_the_ones_after_it(
     assert (fact["order"], fact["basis"], fact["hold"]) == (DAY_FIRST, "conflict", True)
     for doc in (proving, other):
         assert reports.verified(held) is None
-        review.dismiss(reports.root, "pa", doc, "desktop", cfg=reports.fx.cfg)
-    assert reports.verified(held)["date_order_basis"] == "lab"  # nothing doubts it any more
+        review.dismiss(reports.root, "pa", doc, "desktop")
+    fact = reports.staged(held)["date_order"]  # nothing doubts it any more, but a dismissal can be undone, so it waits
+    assert (fact["basis"], fact["hold"]) == ("lab", False) and reports.verified(held) is None
     assert reports.verified(reports.add("08/04/2025"))["date_order_basis"] == "lab"  # a dismissed one says nothing
 
 
@@ -464,6 +465,39 @@ def doubted(reports):
     reports.switch(first, DAY_FIRST)
     reports.verify(first)
     return review.staging_path(reports.root, "pa", reports.add("03/14/2025"))
+
+
+def test_a_dismissal_that_is_undone_has_read_nothing(reports, doubted):
+    held = reports.add("07/04/2025")
+    page = TestClient(create_app(ServeState(ctx=reports.fx.ctx, port=PORT, mode="fixtures")), base_url=ORIGIN, follow_redirects=False)
+    for action in ("dismiss", "restore"):
+        assert page.post(f"/review/pa/{doubted.stem}/{action}", headers={"origin": ORIGIN}).status_code == 303
+        assert reports.verified(held) is None
+    assert reports.staged(doubted.stem)["status"] == "staged" and reports.verified(reports.add("08/04/2025")) is None
+
+
+def test_a_proving_report_verified_with_no_known_order_no_longer_holds_the_others(reports):
+    first = reports.add()
+    reports.switch(first, DAY_FIRST)
+    reports.verify(first)
+    proving = reports.add("03/04/2025", also=["Sent: 03/14/2025"])
+    held = reports.add("07/04/2025")
+    assert reports.staged(held)["date_order"]["basis"] == "conflict"
+    rec = reports.verify(proving, **{"lab-1-collected_at": "2025-04-03"})  # one date kept, one retyped the other way round
+    assert "date_order_basis" not in rec
+    assert reports.staged(held)["date_order"]["basis"] == "lab"
+
+
+def test_a_new_reason_for_the_same_order_is_no_change(tmp_path):
+    fact = {"proof": [], "ruled_out": [], "numeric": True, "either": True, "order": DAY_FIRST, "basis": "setting", "hold": False}
+    (tmp_path / "private").mkdir()
+    (tmp_path / "private" / "profiles.toml").write_text('[profiles.pa]\ndate_order = "day_first"\n', encoding="utf-8")
+    staging = {"doc_id": "b" * 16, "status": "staged", "record": {"facility": "Synth Lab"}, "date_order": fact}
+    assert date_order.stands(tmp_path, "pa", staging)
+    _verified(tmp_path, "a" * 16, DAY_FIRST, "proof")
+    assert date_order.stands(tmp_path, "pa", staging)
+    _verified(tmp_path, "a" * 16, MONTH_FIRST, "proof")
+    assert not date_order.stands(tmp_path, "pa", staging)
 
 
 def test_a_waiting_file_cut_short_lets_nothing_through(reports, doubted):

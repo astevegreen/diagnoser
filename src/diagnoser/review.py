@@ -2353,7 +2353,7 @@ def reopen(root: Path, profile: str, doc_id: str, machine: str, now: str | None 
     return event
 
 
-def dismiss(root: Path, profile: str, doc_id: str, machine: str, reason: str = "", now: str | None = None, cfg=None) -> dict:
+def dismiss(root: Path, profile: str, doc_id: str, machine: str, reason: str = "", now: str | None = None) -> dict:
     """Mark a staged document skipped so it leaves the review queue without touching its raw file."""
     now = now or _now()
     staging = load(root, profile, doc_id)
@@ -2409,8 +2409,8 @@ def dismiss(root: Path, profile: str, doc_id: str, machine: str, reason: str = "
         if unlinked and removed_auto_before is not None:
             atomic_write_text(vp, removed_auto_before)
         raise
-    if date_order.proves(staging):  # it no longer holds the other reports of its lab
-        _dates_again(root, profile, cfg)
+    if date_order.proves(staging):  # it no longer doubts its lab's order; the others still wait for a person, for this can be undone
+        _dates_again(root, profile, None)
     return event
 
 
