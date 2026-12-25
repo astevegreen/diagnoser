@@ -648,6 +648,7 @@ Approved by the owner on 24 Dec 2026 (nothing built yet at approval time). Seque
 Open checkpoints for v2:
 
 - [ ] **Build Step 3 (auto-read) behind its off-by-default switch:** decided 24 Dec 2026 (owner): build Step 3 with auto-read switched OFF until real-world silent-error counter counts (`unchecked_edits`, `rows_added`) and a live model run on the bundled synthetic test set are reviewed with the owner.
+  - First see "Findings on the merged v2 work" below: its first item makes the counter and the Confirmed tier unreliable, and its second lets an unanswered doubt be saved as confirmed.
 - [ ] **Start Step 4 (AI connections) after v1 (`1.0.0`):** decided 24 Dec 2026 (owner): finish the v1 / playtest usability fixes first, then start Step 4 once v1 finishes.
 - [ ] **Whether scans may ever be auto-read:** deferred until digital PDFs have proved themselves (separate later owner decision; PLAN §6 M1.3 holds for scans).
 - [ ] **Mobile logging for non-technical users (after v1):** open question on simplifying Google Form + Apps Script setup (one-click template, setup by a helper, or revisiting PLAN §6.1's "nothing to host" and the native-app non-goal).
@@ -659,3 +660,32 @@ Bundled synthetic test set (`src/diagnoser/reading_testset.py`, `tests/test_read
   1. Missing rows on labs that print no reference ranges (`no_reference_ranges` — `unread_result_rows` requires a printed reference range).
   2. Missing qualitative results printed in words (`word_results` — `unread_result_rows` only checks printed numbers).
   3. A print date taken for the collection date (`print_date_beside_collection` — row-level `collection_date_not_printed` doesn't fire because the date is printed, though `candidate_dates` flags the document for the single-question date prompt).
+
+## Findings on the merged v2 work (24 Dec 2026)
+
+From Claude's first look at Steps 1 and 2 (#314 to #326), at `3e72b2c`. The owner asked for them to be written down and checked later, not fixed yet. At 22:31 on 24 Dec no branch, open PR or uncommitted worktree touched any of them; #327 was open and covers only start dates and questions for the doctor. By 23:05 Step 3 had begun on `feat/trust-storage-and-rebuild` (`168243f`), which fixes none of them and builds on the first.
+
+**Before starting one:** look through the open PRs and branches for it, then add your branch name to its line here, so that Claude and Antigravity don't both build it.
+
+Fix before Step 3 (recommended):
+
+- [ ] **Rows nobody opened are saved as verified and counted as error-free** (technical; #324 with #317). When a page has both flagged and unflagged rows, Review folds the unflagged ones away, and Verify saves them all. Reproduced on invented data: a sodium misread as 104, with no check on it, was saved with `verified_at` set, and the event said `unchecked_rows` 2 and `unchecked_edits` 0. So `unchecked_edits` stays near zero whether or not there are errors, and it is one of the numbers that decide whether auto-read goes on. The Confirmed tier ("a person checked it") would also hold rows nobody saw. Possible fix: record on `document_verified` how many rows were folded away and never opened, leave them out of the counter, and don't derive Confirmed for them. Counts already saved since #324 need the same care. On the Step 3 branch, `trust.derive_document_tiers` gives every row of a document with `verified_at` the Confirmed tier, and `trust.first_doc_reviewed_labs` counts that document as the lab's full review, folded rows included; both need to know what was opened.
+- [ ] **A later document that doubts an allergy is no longer flagged** (technical, with a medical part; #323). `review.known_fact_decisions` takes any allergy row in a verified document as the answer, also one saved without the question being asked. Reproduced on invented data: penicillin saved as stated, then a letter with `allergy_may_be_unconfirmed` on it, shows no flag and is filled in as stated, with only the muted line "Answered on an earlier record". From the code, conditions work the same way, and a settled row counts as unflagged, so on a page with other flags that line is folded away too. Possible fix: only an answer to the question itself settles it. Which document wins when two disagree is medical, so the owner's.
+
+Smaller:
+
+- [ ] **Automatic test codes reach few everyday tests** (owner, how much checking a code needs; #319). `lab_names.py` marks a code clear only when it has no note at all, which is 53 of 185. No name was found where a clear code is picked while another also fits. Of 34 everyday blood tests tried, with no specimen printed: 10 coded, 13 only suggested (such as hemoglobin, total cholesterol and LDL), 11 nothing (such as glucose, creatinine and sodium). With serum, plasma or blood printed: 11, 22 and 1. So Trends still leaves out most of a routine panel until each code is confirmed by hand, though "Trends is empty after every result is confirmed" is ticked above. Options:
+  1. **Recommended:** one button that accepts all of the app's suggestions together, listed with their notes; anything without a suggestion stays one at a time.
+  2. Mark more codes clear, after going through the notes one by one.
+  3. Leave it as it is.
+- [ ] **Typed questions for the doctor and an AI's drafted ones overwrite each other** (technical; #327, merged later that evening). `brief_agent.save_owner_questions` and `brief_agent.draft` write the same day's `questions.json`, so the later save replaces the earlier one, and a newer day's AI draft hides the owner's. From the code, not run.
+- [ ] **The automatic name lookup sends more names than it says** (technical, privacy wording; #321). Medications says that saving a new medication "sends only its name". It runs `cli._fetch_refs`, the same look-up as Setup's button, so each run sends the names still waiting for every profile, up to a cap, to RxNav, openFDA and DSLD; the drugs on each Genome card go to RxNav too. It is off by default. Send only the new item's names (in all three look-ups), or say what is sent. From the code, not run.
+- [ ] **The tour still says what #325 corrected on Setup** (wording). `tour_steps.toml` says names are taken out "before any AI tool sees them", but PDFs and scans go to Gemini as they are. It also shows the privacy list before the people, the old order of the steps.
+- [ ] **"Add the first person" opens on words about someone else** (wording; #325). The text under it on Setup still begins "Add someone else in the household".
+- [ ] **Small notes the `reviewer` agent left in the PRs, still true** (technical). Home's "Check for new papers" does its checks after the scan outside the error handling (#326); a background name lookup that is refused or fails with a known error says nothing (#321); each row crop reads and hashes its PDF twice (#324).
+- [ ] **A test run can leave a `Microsoft/` folder in the checkout** (technical). It holds PowerShell's `ModuleAnalysisCache`, isn't ignored by git, and turned up in two worktrees, so `git add -A` would commit it. Find the test that starts PowerShell without a proper app-data folder, or ignore the folder.
+
+Still to check:
+
+- [ ] **The full review of the v2 work, once Antigravity finishes.** Read so far: the checks, the counter, automatic codes, name lookup, folder authors, ask-once, focused review and the Home changes in #326. Not read closely: the test set (#318), the quick note and the medication list on Home (#320), the layout changes (#325), and #327.
+- [ ] **The changed pages in a browser.** None of the PR descriptions from #319 to #326 mentions opening one. Look at Review with flagged rows and crops, Home with nobody added, Home's quick note, Medications, LOINC map and the Extract page's folder defaults.
