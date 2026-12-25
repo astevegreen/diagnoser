@@ -12,7 +12,10 @@ The forms:
   left empty), form and route. If a start date or dose is given too, the item
   is started in the same step; so it is with planned dates (from–to rows,
   days only), which start it on the first planned day when no start date is
-  given, then write the plan (`regimen_planned`);
+  given, then write the plan (`regimen_planned`). One that has already ended
+  takes its stop date, reason and side effect too, saved with the start (an
+  unknown one when no date is given). A reason or side effect without a stop
+  date is refused, here and when confirming a proposal;
 - **plan:** per item being taken (current, planned for later, or whose plan
   has ended): its planned dates, replaced as a whole; empty rows take them
   away. Inside them it counts as current, in a gap or before them it is

@@ -439,6 +439,16 @@ def test_a_question_that_isnt_open_or_doesnt_fit_is_refused(pfx, data, reason):
     assert events.read(pfx.data_root, (reconcile.ANSWERED,), "pa") == []
 
 
+def test_every_hint_on_the_page_is_linked_to_its_field(pfx):
+    page = _client(pfx).get("/medications").text
+    assert 'value="reconcile_add"' in page
+    ids = re.findall(r'\sid="([^"]*)"', page)
+    assert len(ids) == len(set(ids))
+    named = {i for value in re.findall(r'aria-describedby="([^"]*)"', page) for i in value.split()}
+    assert named and named <= set(ids)
+    assert set(re.findall(r'<label[^>]*\sfor="([^"]*)"', page)) <= set(ids)
+
+
 def test_a_mention_of_an_item_that_already_ended_is_added_with_its_stop(pfx):
     c = _client(pfx)
     form = c.get("/medications").text.split('value="reconcile_add"')[1].split("</form>")[0]

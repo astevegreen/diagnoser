@@ -75,6 +75,13 @@
 </div>
 <label class="checkbox-row" for="{{ uid }}-side_effect"><input type="checkbox" id="{{ uid }}-side_effect" name="side_effect" value="yes"> Stopped because of a side effect</label>
 {%- endmacro %}
+{% macro already_stopped(uid) -%}
+<details class="more-fields">
+<summary>Already stopped? <span class="muted">(optional: when and why)</span></summary>
+<p class="muted hint">Without a start date or planned dates, its start is saved as unknown.</p>
+{{ stop_fields(uid) }}
+</details>
+{%- endmacro %}
 {% macro period_fields(uid, p) -%}
 <div class="form-group">
   <label for="{{ uid }}-date">When did you start?</label>
@@ -267,7 +274,7 @@
     {% if startable and not r.match %}{{ confirm_start(r) }}{% endif %}
     {% endif %}
     {% if r.kind == "unlogged_mention" %}
-    {% set u_uid = "rec-unlogged-" ~ r.key %}
+    {% set u_uid = "rec-unlogged-" ~ loop.index %}{# not the key: it can hold spaces, which split aria-describedby #}
     <form method="post" action="/medications/{{ profile }}">
       <input type="hidden" name="action" value="reconcile_add"><input type="hidden" name="key" value="{{ r.key }}">
       <fieldset><legend>Add it to the log</legend>
@@ -283,10 +290,7 @@
           <label for="{{ u_uid }}-date">When did you start?</label>
           {{ date_pair(u_uid, "date") }}
         </div>
-        <details class="more-fields">
-        <summary>Already stopped? <span class="muted">(optional: when and why)</span></summary>
-        {{ stop_fields(u_uid) }}
-        </details>
+        {{ already_stopped(u_uid) }}
         <button type="submit" class="secondary">Add</button>
       </fieldset>
     </form>
@@ -382,10 +386,7 @@
         <span class="muted hint" id="add-reason-hint">Optional reason for starting.</span>
       </div>
     </fieldset>
-    <details class="more-fields">
-    <summary>Already stopped? <span class="muted">(optional: when and why)</span></summary>
-    {{ stop_fields("add") }}
-    </details>
+    {{ already_stopped("add") }}
     <details class="more-fields">
     <summary>Planned dates <span class="muted">(optional: the days you expect to take it)</span></summary>
     <p class="muted hint" id="add-plan-hint">One row per stretch, first to last day. It counts as current only inside them: a gap between two rows is a time it isn't taken, and after the last day it counts as stopped. For a one-time dose, such as an injection, the row says how long it counts. Without a start date, it starts on the first planned day. You can change or extend them later.</p>

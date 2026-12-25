@@ -817,9 +817,10 @@ def test_an_ended_item_raises_a_red_flag_only_for_the_days_it_was_taken(fx, stop
     assert len(issues.load(fx.data_root, "pa").open_hits("pa")) == (msg != "med_added")
 
 
-def test_both_add_forms_ask_for_the_stop_in_a_closed_section(fx):
+def test_the_add_form_asks_for_the_stop_in_a_closed_section(fx):
     form = _client(fx).get("/medications").text.split('id="add"')[1].split("</form>")[0]
     section = form.split("Already stopped?")[1].split("</details>")[0]
     for name in ("stop_date", "stop_date_partial", "stop_reason", "side_effect"):
         assert f'name="{name}"' in section and form.count(f'name="{name}"') == 1
     assert "The first day you no longer took it." in section and "<details open" not in form
+    assert "its start is saved as unknown" in section
