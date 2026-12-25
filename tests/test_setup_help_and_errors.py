@@ -176,11 +176,11 @@ def test_progressive_disclosure_opens_only_next_step_and_errored_section(fx, fak
 
     _, client = _make_client(fx, mode="real")
 
-    # 1. Step 1 (identities) is next_step -> only #identities is open, focused next-step card shown
+    # 1. Step 1 (profiles) is already done -> Step 2 (identities) is next_step -> only #identities is open
     r0 = client.get("/setup")
     assert r0.status_code == 200
     assert 'class="next-step-card"' in r0.text
-    assert "1. Fill in your privacy list" in r0.text
+    assert "2. Fill in your privacy list" in r0.text
     assert _open_sections(r0.text) == {
         "identities": True,
         "profiles": False,

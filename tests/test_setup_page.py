@@ -87,19 +87,31 @@ def test_profile_step_is_not_done_while_a_birth_date_is_blank(fx, fake_keyring):
 
 def test_profile_badge_is_to_check_until_every_birth_date_is_set(fx, fake_keyring):
     root = fx.data_root
-    # Identities come first, so the profile step is not the next one and shows "To check".
+    # Profile settings is step 1 (before Privacy list); with missing birth dates it is the next step and warns clearly.
     (root / "private" / "identities.json").write_text(
         json.dumps({"version": 1, "profiles": {"pa": {"names": []}, "pb": {"names": []}}}), encoding="utf-8"
     )
     _, client = _make_client(fx, mode="real")
+    page = client.get("/setup").text
+    assert page.index('id="profiles"') < page.index('id="identities"')
     scoped = lambda html: html.split('id="profiles"', 1)[1].split("</summary>", 1)[0]
-    assert "To check" in scoped(client.get("/setup").text)
+    assert "Next step" in scoped(page)
     set_birth_dates(root, "pa", "pb")
-    assert "To check" not in scoped(client.get("/setup").text)
+    assert "Next step" not in scoped(client.get("/setup").text)
+
+
+def test_setup_opens_add_first_person_when_no_profiles_exist(fx, fake_keyring):
+    (fx.data_root / "private" / "profiles.toml").write_text("[profiles]\n", encoding="utf-8")
+    _, client = _make_client(fx, mode="real")
+    page = client.get("/setup").text
+    assert "Add the first person" in page
+    assert 'id="add-person" class="setup-disclosure add-person" open' in page
+    assert "PDFs and scanned images sent to Google's Gemini reader go as they are" in page
 
 
 def test_setup_page_renders_and_home_banner_shows_progress(fx, fake_keyring):
-    # Clear identities so step 1 is incomplete
+    # Complete step 1 (birth dates) and clear identities so step 2 is next.
+    set_birth_dates(fx.data_root, "pa", "pb")
     id_path = fx.data_root / "private" / "identities.json"
     id_path.write_text(json.dumps({"version": 1, "profiles": {"pa": {"names": []}, "pb": {"names": []}}}), encoding="utf-8")
 

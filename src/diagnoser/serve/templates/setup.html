@@ -177,57 +177,10 @@
 </section>
 {% endif %}
 
-<section id="identities" class="setup-section" aria-labelledby="identities-heading" {{ tour("setup-privacy") }}>
-  <details class="setup-disclosure"{% if disclosure_open.identities %} open{% endif %}>
-    <summary class="setup-disclosure-summary">
-      <h2 id="identities-heading">1. Privacy list</h2>
-      {% if section_badges.identities %}
-      <span class="badge {{ section_badges.identities.level }}">{{ section_badges.identities.label }}</span>
-      {% endif %}
-    </summary>
-    <p class="muted">List personal details to remove automatically before any AI tool sees your medical records. Put one entry per line; blank lines are ignored.</p>
-    {% if identities_error %}
-    <p class="banner fail">{{ identities_error | linked }}</p>
-    {% endif %}
-    {% if identities_forms %}
-      {% for person in identities_forms %}
-      <form method="post" action="/setup/identities" class="setup-form fields" aria-labelledby="id-heading-{{ person.token }}">
-        <input type="hidden" name="profile" value="{{ person.token }}">
-        <input type="hidden" name="list_hash" value="{{ person.list_hash }}">
-        <fieldset class="setup-fieldset">
-          <legend id="id-heading-{{ person.token }}">{{ person.display_name }} (<code>{{ person.token }}</code>)</legend>
-          {% for field_key, field_label, field_hint in identity_fields %}
-          <div class="form-group">
-            <label for="id-{{ person.token }}-{{ field_key }}">{{ field_label }}</label>
-            <textarea id="id-{{ person.token }}-{{ field_key }}" name="{{ field_key }}" rows="3" spellcheck="false" writingsuggestions="false" autocorrect="off" aria-describedby="hint-{{ person.token }}-{{ field_key }}">{{ person.entries[field_key] }}</textarea>
-            <span id="hint-{{ person.token }}-{{ field_key }}" class="muted hint">{{ field_hint }}</span>
-            {% if person.typed and field_key in person.typed %}
-            <label for="typed-{{ person.token }}-{{ field_key }}">{{ field_label }}: what you typed (not saved)</label>
-            <textarea id="typed-{{ person.token }}-{{ field_key }}" rows="3" readonly spellcheck="false" writingsuggestions="false" autocorrect="off">{{ person.typed[field_key] }}</textarea>
-            {% endif %}
-          </div>
-          {% endfor %}
-          {% if person.emptying %}
-          <p class="banner fail">Saving this would empty:
-            {% for _, label, n in person.emptying %}{{ label }} ({{ n }} saved {{ "entry" if n == 1 else "entries" }}){% if not loop.last %}, {% endif %}{% endfor %}.
-            The boxes above hold what you typed.</p>
-          <button type="submit" name="confirm_empty" value="{{ person.emptying | map(attribute=0) | join(' ') }}">Save and empty for {{ person.display_name }}</button>
-          {% else %}
-          <button type="submit">Save privacy list for {{ person.display_name }}</button>
-          {% endif %}
-        </fieldset>
-      </form>
-      {% endfor %}
-    {% else %}
-    <p class="muted">No profiles found yet.</p>
-    {% endif %}
-  </details>
-</section>
-
 <section id="profiles" class="setup-section" aria-labelledby="profiles-heading" {{ tour("setup-people") }}>
-  <details class="setup-disclosure"{% if disclosure_open.profiles %} open{% endif %}>
+  <details class="setup-disclosure"{% if disclosure_open.profiles or not profiles %} open{% endif %}>
     <summary class="setup-disclosure-summary">
-      <h2 id="profiles-heading">2. Profile settings</h2>
+      <h2 id="profiles-heading">1. Profile settings</h2>
       {% if section_badges.profiles %}
       <span class="badge {{ section_badges.profiles.level }}">{{ section_badges.profiles.label }}</span>
       {% endif %}
@@ -277,10 +230,10 @@
       </form>
       {% endfor %}
     {% else %}
-    <p class="muted">No profiles found yet.</p>
+    <p class="muted">No profiles yet. Add the first person below.</p>
     {% endif %}
-    <details id="add-person" class="setup-disclosure add-person">
-      <summary class="setup-disclosure-summary"><h3>Add another person</h3></summary>
+    <details id="add-person" class="setup-disclosure add-person"{% if not profiles %} open{% endif %}>
+      <summary class="setup-disclosure-summary"><h3>{{ "Add the first person" if not profiles else "Add another person" }}</h3></summary>
       <p class="muted">Add someone else in the household, such as a spouse, so their records and check-ins stay separate. Three steps: say who they are here, then fill in their privacy list, then share the phone Form with them.</p>
       <form method="post" action="/setup/profiles/add" class="setup-form fields" aria-labelledby="add-person-legend">
         <fieldset class="setup-fieldset">
@@ -333,6 +286,53 @@
         </fieldset>
       </form>
     </details>
+  </details>
+</section>
+
+<section id="identities" class="setup-section" aria-labelledby="identities-heading" {{ tour("setup-privacy") }}>
+  <details class="setup-disclosure"{% if disclosure_open.identities %} open{% endif %}>
+    <summary class="setup-disclosure-summary">
+      <h2 id="identities-heading">2. Privacy list</h2>
+      {% if section_badges.identities %}
+      <span class="badge {{ section_badges.identities.level }}">{{ section_badges.identities.label }}</span>
+      {% endif %}
+    </summary>
+    <p class="muted">List personal details to remove automatically from extracted records, text files, and AI read tools. Note: PDFs and scanned images sent to Google's Gemini reader go as they are (with printed names included), unless you exclude them or keep personal files locally. Put one entry per line; blank lines are ignored.</p>
+    {% if identities_error %}
+    <p class="banner fail">{{ identities_error | linked }}</p>
+    {% endif %}
+    {% if identities_forms %}
+      {% for person in identities_forms %}
+      <form method="post" action="/setup/identities" class="setup-form fields" aria-labelledby="id-heading-{{ person.token }}">
+        <input type="hidden" name="profile" value="{{ person.token }}">
+        <input type="hidden" name="list_hash" value="{{ person.list_hash }}">
+        <fieldset class="setup-fieldset">
+          <legend id="id-heading-{{ person.token }}">{{ person.display_name }} (<code>{{ person.token }}</code>)</legend>
+          {% for field_key, field_label, field_hint in identity_fields %}
+          <div class="form-group">
+            <label for="id-{{ person.token }}-{{ field_key }}">{{ field_label }}</label>
+            <textarea id="id-{{ person.token }}-{{ field_key }}" name="{{ field_key }}" rows="3" spellcheck="false" writingsuggestions="false" autocorrect="off" aria-describedby="hint-{{ person.token }}-{{ field_key }}">{{ person.entries[field_key] }}</textarea>
+            <span id="hint-{{ person.token }}-{{ field_key }}" class="muted hint">{{ field_hint }}</span>
+            {% if person.typed and field_key in person.typed %}
+            <label for="typed-{{ person.token }}-{{ field_key }}">{{ field_label }}: what you typed (not saved)</label>
+            <textarea id="typed-{{ person.token }}-{{ field_key }}" rows="3" readonly spellcheck="false" writingsuggestions="false" autocorrect="off">{{ person.typed[field_key] }}</textarea>
+            {% endif %}
+          </div>
+          {% endfor %}
+          {% if person.emptying %}
+          <p class="banner fail">Saving this would empty:
+            {% for _, label, n in person.emptying %}{{ label }} ({{ n }} saved {{ "entry" if n == 1 else "entries" }}){% if not loop.last %}, {% endif %}{% endfor %}.
+            The boxes above hold what you typed.</p>
+          <button type="submit" name="confirm_empty" value="{{ person.emptying | map(attribute=0) | join(' ') }}">Save and empty for {{ person.display_name }}</button>
+          {% else %}
+          <button type="submit">Save privacy list for {{ person.display_name }}</button>
+          {% endif %}
+        </fieldset>
+      </form>
+      {% endfor %}
+    {% else %}
+    <p class="muted">No profiles yet. Add the first person in step 1 above.</p>
+    {% endif %}
   </details>
 </section>
 
