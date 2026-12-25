@@ -11,6 +11,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
+from diagnoser import trust
 from diagnoser.checks import (
     check_dates,
     check_flags,
@@ -22,6 +23,7 @@ from diagnoser.checks import (
 from diagnoser.extract import page_words
 from diagnoser.ocr import Word
 from diagnoser.pdflib import pymupdf
+from diagnoser.transcribe import PageInput, TranscribeRequest
 
 TEST_IDENTITIES: dict = {
     "profiles": {
@@ -456,3 +458,182 @@ def evaluate_case(case: TestCase) -> CaseResult:
 
 def evaluate_all() -> EvaluationReport:
     return EvaluationReport(cases=tuple(evaluate_case(c) for c in CASES))
+
+
+@dataclass(frozen=True)
+class QualificationResult:
+    model: str
+    prompt_version: str
+    checks_version: str
+    second_model: str | None
+    silent_errors: tuple[str, ...]
+    false_alarms: tuple[str, ...]
+
+    @property
+    def passed(self) -> bool:
+        return not self.silent_errors and not self.false_alarms
+
+
+def _render_pdf(case: TestCase) -> tuple[bytes, dict[int, list[Word]], str]:
+    import hashlib
+
+    with pymupdf.open() as doc:
+        page = doc.new_page(width=612, height=792)
+        y = 72.0
+        for row in case.lines:
+            for x, text in row:
+                page.insert_text((x, y), text, fontsize=10, fontname="helv")
+            y += 22.0
+        pdf_bytes = doc.tobytes()
+    with pymupdf.open(stream=pdf_bytes, filetype="pdf") as doc:
+        words = {1: page_words(doc[0])}
+        png = doc[0].get_pixmap(dpi=150).tobytes("png")
+    return pdf_bytes, words, hashlib.sha256(pdf_bytes).hexdigest()
+
+
+def _row_sig(row: dict) -> tuple[str, str, str, str, str, str]:
+    def norm(v: object) -> str:
+        return " ".join(str(v or "").casefold().split())
+
+    return (
+        norm(row.get("analyte") or row.get("analyte_raw")),
+        norm(row.get("value") if row.get("value") is not None else row.get("value_raw")),
+        norm(row.get("unit") or row.get("unit_raw")),
+        norm(row.get("ref_range") or row.get("ref_text")),
+        str(row.get("collected_at") or "").strip()[:10],
+        norm(row.get("flag")),
+    )
+
+
+def _extraction_rows(extraction) -> list[dict]:
+    out: list[dict] = []
+    for row in getattr(extraction, "labs", ()) or ():
+        if isinstance(row, dict):
+            out.append({
+                "page": row.get("page", 1),
+                "analyte": row.get("analyte") or row.get("analyte_raw") or "",
+                "value": str(row.get("value") if row.get("value") is not None else row.get("value_raw") or ""),
+                "unit": row.get("unit") or row.get("unit_raw") or "",
+                "ref_range": row.get("ref_range") or row.get("ref_text") or "",
+                "collected_at": row.get("collected_at") or "",
+                "flag": row.get("flag") or "",
+            })
+        else:
+            out.append({
+                "page": getattr(row, "page", 1),
+                "analyte": getattr(row, "analyte", "") or "",
+                "value": str(getattr(row, "value", "") or ""),
+                "unit": getattr(row, "unit", "") or "",
+                "ref_range": getattr(row, "ref_range", "") or "",
+                "collected_at": getattr(row, "collected_at", "") or "",
+                "flag": getattr(row, "flag", "") or "",
+            })
+    return out
+
+
+def _blocking_row_indices(case: TestCase, rows: list[dict], words: dict[int, list[Word]]) -> tuple[set[int], bool, tuple[str, ...]]:
+    """Return (row_indices_held_by_blocking_check, has_unread, wrong_person_tuple)."""
+    checks = check_lab_rows(rows, words) + check_flags(rows)
+    date_checks, _ = check_dates(rows, [], words, skip_dates=set(case.skip_dates))
+    checks += date_checks
+    unread = unread_result_rows(rows, [], words)
+    all_lines = "\n".join(" ".join(line) for line in printed_lines(words))
+    wrong = check_wrong_person(all_lines, case.profile, TEST_IDENTITIES)
+    blocked: set[int] = set()
+    for c in checks:
+        if c.kind == "out_of_range":
+            continue
+        if c.index is None:
+            blocked.update(range(len(rows)))
+        else:
+            blocked.add(c.index)
+    if wrong:
+        blocked.update(range(len(rows)))
+    return blocked, bool(unread), tuple(wrong)
+
+
+def qualify_transcriber(
+    transcriber,
+    *,
+    model: str,
+    prompt_version: str,
+    checks_version: str = trust.CHECKS_VERSION,
+    second_transcriber=None,
+    second_model: str | None = None,
+) -> QualificationResult:
+    """Qualify a transcriber (or pair) against all synthetic cases in ``CASES``.
+
+    Any wrong value, wrong unit/ref/flag/date, or missing row that is NOT caught by a blocking
+    deterministic check (excluding ``out_of_range``) counts as a silent error. Passes ONLY when
+    ``silent_errors`` and ``false_alarms`` are empty.
+    """
+    from collections import Counter
+
+    silent_errors: list[str] = []
+    false_alarms: list[str] = []
+    for case in CASES:
+        pdf_bytes, words, digest = _render_pdf(case)
+        text_layer = "\n".join(" ".join(line) for line in printed_lines(words))
+        with pymupdf.open(stream=pdf_bytes, filetype="pdf") as doc:
+            png = doc[0].get_pixmap(dpi=150).tobytes("png")
+        req = TranscribeRequest(
+            sha256=digest,
+            pages=(PageInput(page=1, image=png, text_layer=text_layer),),
+            prompt_version=prompt_version,
+        )
+        rows = _extraction_rows(transcriber.transcribe(req))
+        kinds, unread, wrong, _candidates = _run_checks(case, rows, words)
+        blocked_idx, has_unread, _ = _blocking_row_indices(case, rows, words)
+        if case.id != "wrong_person" and wrong:
+            false_alarms.append(f"{case.id}:wrong_person={wrong}")
+
+        truth_ctr = Counter(_row_sig(r) for r in case.truth)
+        got_ctr = Counter(_row_sig(r) for r in rows)
+
+        second_ctr: Counter | None = None
+        if second_transcriber is not None:
+            second_rows = _extraction_rows(second_transcriber.transcribe(req))
+            second_ctr = Counter(_row_sig(r) for r in second_rows)
+
+        if got_ctr == truth_ctr:
+            row_kinds = tuple(k for k in kinds if k != "wrong_person") if case.id == "wrong_person" else kinds
+            if row_kinds or unread:
+                false_alarms.append(f"{case.id}:checks={row_kinds},unread={unread}")
+            if second_ctr is not None and second_ctr != truth_ctr:
+                false_alarms.append(f"{case.id}:second_reader_disagreed")
+            continue
+
+        # Check every mismatched returned row is held by a blocking check (not out_of_range or unrelated row).
+        rem_truth = Counter(truth_ctr)
+        uncaught_wrong: list[tuple[str, str, str, str, str, str]] = []
+        for idx, row in enumerate(rows):
+            sig = _row_sig(row)
+            if rem_truth[sig] > 0:
+                rem_truth[sig] -= 1
+                continue
+            if second_ctr is not None and second_ctr[sig] == 0:
+                continue  # pair disagreement catches this row
+            if idx not in blocked_idx:
+                uncaught_wrong.append(sig)
+        if uncaught_wrong:
+            silent_errors.append(f"{case.id}:uncaught_wrong={uncaught_wrong}")
+
+        # Check missing rows (preserving multiplicity).
+        missing_ctr = truth_ctr - got_ctr
+        if missing_ctr:
+            if second_ctr is not None:
+                # A missing row is caught only if the second reader found it or unread fired.
+                still_missing = missing_ctr - second_ctr
+                if still_missing and not has_unread:
+                    silent_errors.append(f"{case.id}:missing_uncaught={list(still_missing.elements())}")
+            elif not has_unread:
+                silent_errors.append(f"{case.id}:missing_uncaught={list(missing_ctr.elements())}")
+
+    return QualificationResult(
+        model=model,
+        prompt_version=prompt_version,
+        checks_version=checks_version,
+        second_model=second_model,
+        silent_errors=tuple(silent_errors),
+        false_alarms=tuple(false_alarms),
+    )

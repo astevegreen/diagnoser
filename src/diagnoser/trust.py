@@ -1,0 +1,445 @@
+"""Per-row trust tiers, reading-block validation, qualifications, and event replay (v2 plan §3).
+
+Tiers:
+- ``confirmed``: a person checked the document or explicitly confirmed this row.
+- ``imported``: structured data from a portal (FHIR) or mapped spreadsheet.
+- ``auto_read``: read by a qualified model on a digital provider lab PDF with all §3.2 checks passing.
+- ``needs_review``: anything else; held out of the record tables until a person decides.
+
+Auto-read ships switched off (``MachineConfig.auto_read_digital_labs = False``). Switching it off
+returns every unconfirmed auto-read row to ``needs_review`` on the next rebuild without moving files.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+from collections.abc import Iterable
+from datetime import datetime, timezone
+from pathlib import Path
+
+from diagnoser import normalize, rowkey
+from diagnoser.errors import UserError
+from diagnoser.paths import atomic_write_text
+
+CONFIRMED = "confirmed"
+IMPORTED = "imported"
+AUTO_READ = "auto_read"
+NEEDS_REVIEW = "needs_review"
+
+TIERS = (CONFIRMED, IMPORTED, AUTO_READ, NEEDS_REVIEW)
+LOADED_TIERS = (CONFIRMED, IMPORTED, AUTO_READ)
+AUTO_READ_TABLES = frozenset({"lab_results", "measurements"})
+CHECKS_VERSION = "checks-v1"
+
+ROW_CONFIRMED = "row_confirmed"
+ROW_REJECTED = "row_rejected"
+EVENT_KINDS = (ROW_CONFIRMED, ROW_REJECTED)
+
+QUALIFICATIONS_PATH = ("mappings", "reading_qualifications.json")
+READING_KEYS = frozenset({
+    "reader", "model", "prompt_version", "checks_version", "checks",
+    "unread_pages", "candidate_dates_count", "lab_key",
+    "second_reader", "second_model", "second_reader_agreed",
+})
+_STR_REQUIRED = ("reader", "model", "prompt_version", "checks_version", "lab_key")
+_STR_OPTIONAL = ("second_reader", "second_model")
+
+
+def _pos_int(v: object) -> bool:
+    return isinstance(v, int) and not isinstance(v, bool) and v >= 1
+
+
+def _nonneg_int(v: object) -> bool:
+    return isinstance(v, int) and not isinstance(v, bool) and v >= 0
+
+
+def check_reading_block(doc_id: str, reading: object) -> None:
+    """Validate a document-level ``reading`` block; raises ``UserError`` without quoting values."""
+    at = f"verified document {doc_id}: `reading`"
+    if not isinstance(reading, dict):
+        raise UserError(f"{at} must be a JSON object")
+    unknown = sorted(k for k in reading if k not in READING_KEYS)
+    if unknown:
+        raise UserError(f"{at} has unknown key `{unknown[0]}`")
+    for k in _STR_REQUIRED:
+        if k in reading and not isinstance(reading[k], str):
+            raise UserError(f"{at}.{k} must be a string")
+    for k in _STR_OPTIONAL:
+        if reading.get(k) is not None and not isinstance(reading[k], str):
+            raise UserError(f"{at}.{k} must be a string or null")
+    checks = reading.get("checks", [])
+    if not isinstance(checks, list):
+        raise UserError(f"{at}.checks must be a list")
+    for i, c in enumerate(checks, 1):
+        if not isinstance(c, dict) or not isinstance(c.get("kind"), str) or not c["kind"]:
+            raise UserError(f"{at}.checks[{i}] must be an object with a string `kind`")
+    unread = reading.get("unread_pages", [])
+    if not isinstance(unread, list) or not all(_pos_int(p) for p in unread):
+        raise UserError(f"{at}.unread_pages must be a list of positive integers")
+    if "candidate_dates_count" in reading and not _nonneg_int(reading["candidate_dates_count"]):
+        raise UserError(f"{at}.candidate_dates_count must be a non-negative integer")
+    agreed = reading.get("second_reader_agreed")
+    if agreed is not None:
+        if not isinstance(agreed, list):
+            raise UserError(f"{at}.second_reader_agreed must be a list of [table, index] pairs")
+        for i, pair in enumerate(agreed, 1):
+            if (
+                not isinstance(pair, (list, tuple))
+                or len(pair) != 2
+                or not isinstance(pair[0], str)
+                or not _nonneg_int(pair[1])
+            ):
+                raise UserError(f"{at}.second_reader_agreed[{i}] must be [table, index]")
+
+
+def lab_key(rec: dict) -> str:
+    """Normalized lab identifier from ``facility``, else single unanimous ``vendor`` across ``lab_results``."""
+    fac = rec.get("facility")
+    if isinstance(fac, str) and fac.strip():
+        return normalize.analyte_key(fac)
+    vendors = {
+        normalize.analyte_key(str(r.get("vendor")))
+        for r in rec.get("lab_results") or []
+        if isinstance(r, dict) and isinstance(r.get("vendor"), str) and r.get("vendor").strip()
+    }
+    return next(iter(vendors)) if len(vendors) == 1 else ""
+
+
+def is_auto_read_doc(rec: dict) -> bool:
+    """True for a document written by auto-read (empty ``verified_at`` and a ``reading`` dict)."""
+    return not rec.get("verified_at") and isinstance(rec.get("reading"), dict)
+
+
+def first_doc_reviewed_labs(records: dict[str, dict]) -> set[str]:
+    """Labs that have had at least one non-imported document fully verified by a person."""
+    out: set[str] = set()
+    for rec in records.values():
+        if rec.get("verified_at") and rec.get("source_kind") not in ("fhir", "tabular"):
+            lk = lab_key(rec)
+            if lk:
+                out.add(lk)
+    return out
+
+
+def _qual_path(root: Path) -> Path:
+    return root.joinpath(*QUALIFICATIONS_PATH)
+
+
+def load_qualifications(root: Path) -> list[dict]:
+    """Load model/pair qualification records; empty list if missing or unreadable."""
+    path = _qual_path(root)
+    if not path.is_file():
+        return []
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+    if isinstance(data, dict) and isinstance(data.get("entries"), list):
+        return [e for e in data["entries"] if isinstance(e, dict)]
+    return []
+
+
+def _qual_key(
+    *,
+    reader: str,
+    model: str,
+    prompt_version: str,
+    checks_version: str,
+    second_reader: str | None = None,
+    second_model: str | None = None,
+) -> tuple[str, str, str, str, str | None, str | None]:
+    return (reader, model, prompt_version, checks_version, second_reader or None, second_model or None)
+
+
+def record_qualification(
+    root: Path,
+    *,
+    reader: str,
+    model: str,
+    prompt_version: str,
+    checks_version: str,
+    passed: bool,
+    second_reader: str | None = None,
+    second_model: str | None = None,
+    silent_errors: int = 0,
+    false_alarms: int = 0,
+) -> None:
+    """Persist a qualification result for a reader/model/prompt/checks tuple (or pair)."""
+    entries = load_qualifications(root)
+    target = _qual_key(
+        reader=reader,
+        model=model,
+        prompt_version=prompt_version,
+        checks_version=checks_version,
+        second_reader=second_reader,
+        second_model=second_model,
+    )
+    kept = [
+        e for e in entries
+        if _qual_key(
+            reader=str(e.get("reader") or ""),
+            model=str(e.get("model") or ""),
+            prompt_version=str(e.get("prompt_version") or ""),
+            checks_version=str(e.get("checks_version") or ""),
+            second_reader=e.get("second_reader"),
+            second_model=e.get("second_model"),
+        ) != target
+    ]
+    entry: dict = {
+        "reader": reader,
+        "model": model,
+        "prompt_version": prompt_version,
+        "checks_version": checks_version,
+        "passed": bool(passed),
+        "silent_errors": int(silent_errors),
+        "false_alarms": int(false_alarms),
+        "recorded_at": datetime.now(timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z"),
+    }
+    if second_reader or second_model:
+        entry["second_reader"] = second_reader or None
+        entry["second_model"] = second_model or None
+    kept.append(entry)
+    path = _qual_path(root)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    atomic_write_text(path, json.dumps({"version": 1, "entries": kept}, indent=2, sort_keys=True) + "\n")
+
+
+def is_qualified(
+    qualifications: list[dict],
+    *,
+    reader: str,
+    model: str,
+    prompt_version: str,
+    checks_version: str,
+    second_reader: str | None = None,
+    second_model: str | None = None,
+) -> bool:
+    """True only when an exact qualification record exists with ``passed is True``."""
+    target = _qual_key(
+        reader=reader,
+        model=model,
+        prompt_version=prompt_version,
+        checks_version=checks_version,
+        second_reader=second_reader,
+        second_model=second_model,
+    )
+    for e in qualifications:
+        if not isinstance(e, dict):
+            continue
+        k = _qual_key(
+            reader=str(e.get("reader") or ""),
+            model=str(e.get("model") or ""),
+            prompt_version=str(e.get("prompt_version") or ""),
+            checks_version=str(e.get("checks_version") or ""),
+            second_reader=e.get("second_reader"),
+            second_model=e.get("second_model"),
+        )
+        if k == target:
+            return e.get("passed") is True
+    return False
+
+
+def _trace_position(records: dict[str, dict], history: dict[str, rowkey.History], doc_id: str, table: str, rk: str) -> int | None:
+    rec = records.get(doc_id)
+    if rec is None:
+        return None
+    cur_stamp = rowkey.stamp(rec)
+    cur_print = rowkey.trace(rk, table, history.get(doc_id, {}), cur_stamp)
+    if cur_print is None:
+        return None
+    prints = rowkey.prints(rec.get(table))
+    try:
+        return prints.index(cur_print)
+    except ValueError:
+        return None
+
+
+def from_events(
+    evs: Iterable[tuple[int, dict]],
+    records: dict[str, dict],
+) -> tuple[dict[tuple[int, str, str], set[int]], set[tuple[str, str]]]:
+    """Replay ``row_confirmed`` / ``row_rejected`` (with ``document_revised`` lineage).
+
+    Returns ``(confirmed_positions, suspended_pairs)`` where:
+    - ``confirmed_positions[(profile_id, doc_id, table)]`` is the set of file row indices confirmed by owner.
+    - ``suspended_pairs`` holds ``(lab_key, model)`` pairs where any ``row_rejected`` event occurred.
+    """
+    ordered = list(evs)
+    history = rowkey.lineage(ev for _pid, ev in ordered)
+    confirmed: dict[tuple[int, str, str], set[int]] = {}
+    suspended: set[tuple[str, str]] = set()
+    for pid, ev in ordered:
+        kind = ev.get("kind")
+        if kind == ROW_REJECTED:
+            lk = ev.get("lab_key")
+            model = ev.get("model")
+            if isinstance(lk, str) and lk and isinstance(model, str) and model:
+                suspended.add((lk, model))
+            doc_id, table, rk = ev.get("doc_id"), ev.get("table"), ev.get("row_key")
+            if isinstance(doc_id, str) and isinstance(table, str) and isinstance(rk, str):
+                pos = _trace_position(records, history, doc_id, table, rk)
+                if pos is not None:
+                    confirmed.get((pid, doc_id, table), set()).discard(pos)
+        elif kind == ROW_CONFIRMED:
+            doc_id, table, rk = ev.get("doc_id"), ev.get("table"), ev.get("row_key")
+            if isinstance(doc_id, str) and isinstance(table, str) and isinstance(rk, str):
+                pos = _trace_position(records, history, doc_id, table, rk)
+                if pos is not None:
+                    confirmed.setdefault((pid, doc_id, table), set()).add(pos)
+    return confirmed, suspended
+
+
+def _row_has_blocking_check(checks: list[dict], table: str, index: int, page: object = None) -> bool:
+    for c in checks:
+        kind = c.get("kind")
+        if kind == "out_of_range":
+            continue
+        ctable = c.get("table")
+        cidx = c.get("index")
+        if ctable is None or cidx is None:
+            cpage = c.get("page")
+            if cpage is None or (page is not None and cpage == page):
+                return True
+            continue
+        if ctable == table and cidx == index:
+            return True
+    return False
+
+
+def _has_printed_range(row: dict) -> bool:
+    return (
+        row.get("ref_low") is not None
+        or row.get("ref_high") is not None
+        or bool(str(row.get("ref_text") or "").strip())
+    )
+
+
+def derive_document_tiers(
+    doc_id: str,
+    rec: dict,
+    *,
+    enabled: bool,
+    confirmed_rows: dict[str, set[int]],
+    qualifications: list[dict],
+    reviewed_labs: set[str],
+    suspended: set[tuple[str, str]],
+) -> dict[str, list[str]]:
+    """Derive a per-table list of trust tiers for every row in ``rec``."""
+    from diagnoser.records import RECORD_COLUMNS
+
+    if rec.get("verified_at"):
+        return {t: [CONFIRMED] * len(rec.get(t) or []) for t in RECORD_COLUMNS}
+    if not is_auto_read_doc(rec):
+        return {t: [IMPORTED] * len(rec.get(t) or []) for t in RECORD_COLUMNS}
+
+    reading = rec["reading"]
+    checks = reading.get("checks") or []
+    wrong_person = any(c.get("kind") == "wrong_person" for c in checks)
+    unread_pages = set(reading.get("unread_pages") or [])
+    candidate_dates_count = int(reading.get("candidate_dates_count") or 0)
+    date_unsettled_doc = any(c.get("kind") == "multiple_candidate_dates" for c in checks)
+    lk = normalize.analyte_key(reading["lab_key"]) if reading.get("lab_key") else lab_key(rec)
+    reader = str(reading.get("reader") or "")
+    model = str(reading.get("model") or "")
+    prompt_ver = str(reading.get("prompt_version") or "")
+    checks_ver = str(reading.get("checks_version") or "")
+    model_ok = is_qualified(
+        qualifications,
+        reader=reader,
+        model=model,
+        prompt_version=prompt_ver,
+        checks_version=checks_ver,
+    )
+    sec_reader = reading.get("second_reader")
+    sec_model = reading.get("second_model")
+    pair_ok = bool(
+        sec_reader
+        and sec_model
+        and is_qualified(
+            qualifications,
+            reader=reader,
+            model=model,
+            prompt_version=prompt_ver,
+            checks_version=checks_ver,
+            second_reader=sec_reader,
+            second_model=sec_model,
+        )
+    )
+    agreed_set = {
+        (str(p[0]), int(p[1]))
+        for p in (reading.get("second_reader_agreed") or [])
+        if isinstance(p, (list, tuple)) and len(p) == 2
+    }
+
+    doc_ok = (
+        enabled
+        and rec.get("authored_by") == "provider"
+        and rec.get("source_kind") == "digital"
+        and model_ok
+        and bool(lk)
+        and lk in reviewed_labs
+        and (lk, model) not in suspended
+        and not wrong_person
+    )
+
+    out: dict[str, list[str]] = {}
+    for table in RECORD_COLUMNS:
+        items = rec.get(table) or []
+        row_tiers: list[str] = []
+        table_confirmed = confirmed_rows.get(table, set())
+        date_key = "collected_at" if table == "lab_results" else "measured_at"
+        for i, row in enumerate(items):
+            if i in table_confirmed:
+                row_tiers.append(CONFIRMED)
+                continue
+            if not doc_ok or table not in AUTO_READ_TABLES:
+                row_tiers.append(NEEDS_REVIEW)
+                continue
+            val = row.get("value_num")
+            if val is None or isinstance(val, bool):
+                row_tiers.append(NEEDS_REVIEW)
+                continue
+            if row.get("page") in unread_pages:
+                row_tiers.append(NEEDS_REVIEW)
+                continue
+            if date_unsettled_doc or not (row.get(date_key) or rec.get("doc_date")):
+                row_tiers.append(NEEDS_REVIEW)
+                continue
+            if _row_has_blocking_check(checks, table, i, row.get("page")):
+                row_tiers.append(NEEDS_REVIEW)
+                continue
+            # Known-gap guard (§2 & §3.2): missing ref range or multiple candidate dates require a qualified second reader.
+            if not _has_printed_range(row) or candidate_dates_count > 1:
+                if not (pair_ok and (table, i) in agreed_set):
+                    row_tiers.append(NEEDS_REVIEW)
+                    continue
+            row_tiers.append(AUTO_READ)
+        out[table] = row_tiers
+    return out
+
+
+def sample_rows(
+    doc_id: str,
+    rec: dict,
+    tiers: dict[str, list[str]],
+    *,
+    rate: int = 10,
+    max_rows: int = 5,
+) -> list[tuple[str, int, str]]:
+    """Deterministic 1-in-``rate`` audit sampling: returns up to ``max_rows`` ``(table, index, row_key)`` tuples."""
+    if rate < 1 or max_rows < 1:
+        return []
+    head = doc_id[:8]
+    if not re.fullmatch(r"[0-9a-f]{8}", head) or int(head, 16) % rate != 0:
+        return []
+    picked: list[tuple[str, int, str]] = []
+    for table in ("lab_results", "measurements"):
+        row_tiers = tiers.get(table) or []
+        keys = rowkey.keys(rec, table)
+        for i, tier in enumerate(row_tiers):
+            if tier == AUTO_READ and i < len(keys):
+                picked.append((table, i, keys[i]))
+                if len(picked) >= max_rows:
+                    return picked
+    return picked

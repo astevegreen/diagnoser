@@ -17,7 +17,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from diagnoser import (biometrics, differentials, events, followups, garmin, genome, genome_reports, home_readings, issues, measurements, normalize, reconcile,
-                       regimen, regimen_propose, rowdrop, rowkey, rxnorm, set_ranges, skipped, untraced, wearables)
+                       regimen, regimen_propose, rowdrop, rowkey, rxnorm, set_ranges, skipped, trust, untraced, wearables)
 from diagnoser.config import Context, MachineConfig
 from diagnoser.errors import UserError
 from diagnoser.inventory import Inventory, profile_of, root_owners
@@ -26,7 +26,7 @@ from diagnoser.paths import tmp_name
 from diagnoser.records import RECORD_COLUMNS, check_document, load_records, load_withheld
 from diagnoser.records import SCHEMA as RECORDS_SCHEMA
 
-SCHEMA_VERSION = "m1.13-issue-symptoms"  # `evidence.SCHEMA_VERSION` must equal it: a context refuses an older cache
+SCHEMA_VERSION = "m1.14-tiered-trust"  # `evidence.SCHEMA_VERSION` must equal it: a context refuses an older cache
 
 SCHEMA = """
 CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -56,7 +56,9 @@ CREATE TABLE documents (
     verified_at TEXT,
     revision INTEGER,
     machine TEXT,
-    extractor_version TEXT
+    extractor_version TEXT,
+    held_rows INTEGER NOT NULL DEFAULT 0,
+    auto_read_rows INTEGER NOT NULL DEFAULT 0
 );
 CREATE TABLE events (
     id INTEGER PRIMARY KEY,
@@ -76,6 +78,7 @@ CREATE TABLE events (
 DOC_COLUMNS = (
     "sha256", "root_token", "source_kind", "doc_type", "doc_date", "facility", "clinician", "pages", "page_kinds",
     "lines", "mapping", "authored_by", "quality", "status", "verified_at", "revision", "machine", "extractor_version",
+    "held_rows", "auto_read_rows",
 )
 # The fields a verified JSON sets on its document; the inventory's hash, root and page kinds stay.
 DOC_FIELDS = (
@@ -148,7 +151,7 @@ def _event_files(root: Path) -> list[tuple[str, Path]]:
     return [(rel, p) for rel, p in iter_files(root / "events") if rel.endswith(".jsonl") and rel.count("/") == 2]
 
 
-def build(conn: sqlite3.Connection, root: Path) -> dict[str, int]:
+def build(conn: sqlite3.Connection, root: Path, *, auto_read: bool = False) -> dict[str, int]:
     conn.executescript(SCHEMA + RECORDS_SCHEMA + genome.SCHEMA + genome_reports.SCHEMA + garmin.SCHEMA + biometrics.SCHEMA + regimen.SCHEMA + issues.SCHEMA + differentials.SCHEMA + rowkey.SCHEMA
                        + set_ranges.SCHEMA + skipped.SCHEMA + home_readings.SCHEMA)
     conn.execute("INSERT INTO meta VALUES ('schema_version', ?)", (SCHEMA_VERSION,))
@@ -196,7 +199,7 @@ def build(conn: sqlite3.Connection, root: Path) -> dict[str, int]:
             d.update({k: v[k] for k in DOC_FIELDS if k in v})
             d.update(profile=profile, status="verified")
     doc_rows = [
-        (doc_id, ids.get(docs[doc_id].get("profile")), *(docs[doc_id].get(c, "inventoried" if c == "status" else None) for c in DOC_COLUMNS))
+        (doc_id, ids.get(docs[doc_id].get("profile")), *(docs[doc_id].get(c, "inventoried" if c == "status" else (0 if c in ("held_rows", "auto_read_rows") else None)) for c in DOC_COLUMNS))
         for doc_id in sorted(docs)
     ]
     conn.executemany(
@@ -205,17 +208,62 @@ def build(conn: sqlite3.Connection, root: Path) -> dict[str, int]:
     )
     n_events, cut, n_twice = _load_events(conn, root, ids)  # first: the rows dropped on the page are events
     drops = rowdrop.from_cache(conn, records)
+    trust_evs = [
+        (pid, json.loads(payload))
+        for pid, payload in conn.execute(
+            "SELECT profile_id, payload FROM events WHERE kind IN ('row_confirmed', 'row_rejected', 'document_revised') ORDER BY ts, day, machine, seq, id"
+        ).fetchall()
+    ]
+    confirmed_pos, suspended_pairs = trust.from_events(trust_evs, records)
+    qualifications = trust.load_qualifications(root)
+    reviewed_labs = trust.first_doc_reviewed_labs(records)
+    doc_tiers: dict[str, dict[str, list[str]]] = {}
+    gone_rows: dict[str, dict[str, set[int]]] = {}
+    total_held = 0
+    total_auto = 0
     n_records = dict.fromkeys(RECORD_COLUMNS, 0)
     # Read from the whole record: dropping the one obstetric row on the page doesn't show agents the rows beside it.
     withheld = {doc_id: tables for doc_id, rec in records.items() if (tables := measurements.withheld_tables(rec))}
     for doc_id in sorted(records):
         pid = ids.get(docs[doc_id]["profile"])
-        got = load_records(conn, doc_id, pid, rowdrop.without(records[doc_id], drops.get((pid, doc_id), {})), withheld.get(doc_id, frozenset()))
+        rec = records[doc_id]
+        doc_drops = drops.get((pid, doc_id), {})
+        doc_confirmed = {t: confirmed_pos.get((pid, doc_id, t), set()) for t in RECORD_COLUMNS}
+        tiers = trust.derive_document_tiers(
+            doc_id,
+            rec,
+            enabled=auto_read,
+            confirmed_rows=doc_confirmed,
+            qualifications=qualifications,
+            reviewed_labs=reviewed_labs,
+            suspended=suspended_pairs,
+        )
+        doc_tiers[doc_id] = tiers
+        held_doc = 0
+        auto_doc = 0
+        doc_gone: dict[str, set[int]] = {}
+        for t in RECORD_COLUMNS:
+            t_drops = doc_drops.get(t, set())
+            t_held = {i for i, tier in enumerate(tiers.get(t) or []) if tier == trust.NEEDS_REVIEW}
+            t_auto = sum(1 for i, tier in enumerate(tiers.get(t) or []) if i not in t_drops and tier == trust.AUTO_READ)
+            if t not in withheld.get(doc_id, frozenset()):
+                held_doc += len(t_held - t_drops)
+                auto_doc += t_auto
+            combined = t_drops | t_held
+            if combined:
+                doc_gone[t] = combined
+        gone_rows[doc_id] = doc_gone
+        total_held += held_doc
+        total_auto += auto_doc
+        if held_doc or auto_doc:
+            conn.execute("UPDATE documents SET held_rows = ?, auto_read_rows = ? WHERE doc_id = ?", (held_doc, auto_doc, doc_id))
+        got = load_records(conn, doc_id, pid, rec, withheld.get(doc_id, frozenset()), tiers=tiers, drop_indices=doc_drops)
         for table, n in got.items():
             n_records[table] += n
     for doc_id in sorted(withheld):
-        load_withheld(conn, doc_id, rowdrop.without(records[doc_id], drops.get((ids.get(docs[doc_id]["profile"]), doc_id), {})), withheld[doc_id])
-    rowkey.store(conn, records, {doc_id: drops.get((ids.get(docs[doc_id]["profile"]), doc_id), {}) for doc_id in records})
+        pid = ids.get(docs[doc_id]["profile"])
+        load_withheld(conn, doc_id, records[doc_id], withheld[doc_id], tiers=doc_tiers[doc_id], drop_indices=drops.get((pid, doc_id), {}))
+    rowkey.store(conn, records, gone_rows)
     n_records |= genome.load(conn, root, ids)
     n_records |= genome_reports.load(conn, root, ids)
     folders: list[str] = []  # the import folders left out, and why
@@ -237,7 +285,7 @@ def build(conn: sqlite3.Connection, root: Path) -> dict[str, int]:
     lost = {"decisions_untraced": untraced.count(conn, records, drops)}
     conn.commit()
     return {"profiles": len(ids), "documents": len(docs), "events": n_events, "events_interrupted": len(cut), "import_folders_skipped": len(folders), "phone_copies_differ": len(copies),
-            "phone_answers_twice": n_twice, **lost, **n_records, **labs, **closed, **meds, **refs, **queue,
+            "phone_answers_twice": n_twice, "held_rows": total_held, "auto_read_rows": total_auto, **lost, **n_records, **labs, **closed, **meds, **refs, **queue,
             **tracked, **typed, **runs, **picks, **ranges}
 
 
@@ -280,7 +328,7 @@ def run_rebuild(ctx: Context, cfg: MachineConfig) -> tuple[dict[str, int], int]:
         try:
             conn.execute("PRAGMA synchronous = OFF")
             conn.execute("PRAGMA journal_mode = MEMORY")
-            counts = build(conn, root)
+            counts = build(conn, root, auto_read=cfg.auto_read_digital_labs)
         finally:
             conn.close()
         os.replace(tmp, final)

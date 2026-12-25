@@ -74,6 +74,7 @@ class MachineConfig:
     backup_destination: Path | None = None  # the folder chosen on Setup or last backed up to, for the home page's one-click backup
     time_zones: dict[str, str] = field(default_factory=dict)  # profile token -> IANA zone name; `import` writes times in it
     extract_page_ceiling: int = EXTRACT_PAGE_CEILING  # [extract] page_ceiling: pages a run sends before it asks first
+    auto_read_digital_labs: bool = False  # [extract] auto_read_digital_labs: off by default until owner approves
     auto_lookup_med_names: bool = False  # [medications] auto_lookup_names: opt-in background name lookup after save
 
     def zone(self, profile: str) -> tzinfo | None:
@@ -108,6 +109,9 @@ class MachineConfig:
         ceiling = raw.get("extract", {}).get("page_ceiling", EXTRACT_PAGE_CEILING)
         if isinstance(ceiling, bool) or not isinstance(ceiling, int):
             raise ConfigError("machine.toml's [extract] page_ceiling must be a whole number of pages, such as 50")
+        auto_read = raw.get("extract", {}).get("auto_read_digital_labs", False)
+        if not isinstance(auto_read, bool):
+            raise ConfigError("machine.toml's [extract] auto_read_digital_labs must be true or false")
         auto_lookup = raw.get("medications", {}).get("auto_lookup_names", False)
         if not isinstance(auto_lookup, bool):
             raise ConfigError("machine.toml's [medications] auto_lookup_names must be true or false")
@@ -143,6 +147,7 @@ class MachineConfig:
             backup_destination=_opt_path(raw.get("backup", {}).get("destination")),
             time_zones={str(k): v.strip() for k, v in zones.items()},
             extract_page_ceiling=ceiling,
+            auto_read_digital_labs=auto_read,
             auto_lookup_med_names=auto_lookup,
         )
 
@@ -235,6 +240,8 @@ class MachineConfig:
             f"# longer than it (split it). Default {EXTRACT_PAGE_CEILING}.",
             "[extract]",
             f"page_ceiling = {self.extract_page_ceiling}",
+            "# Off by default. Only turn on after reviewing silent-error counts and synthetic test-set qualification.",
+            f"auto_read_digital_labs = {_b(self.auto_read_digital_labs)}",
             "",
             "[medications]",
             "# Opt-in: look up new medication and supplement names in the background after saving on Medications",

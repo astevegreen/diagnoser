@@ -90,7 +90,7 @@ HAPPENED = {"immunizations": ("given_at", GIVEN), "procedures": ("done_at", DONE
 # The document fields a verified JSON may carry beside the record lists.
 DOCUMENT_KEYS = (
     "doc_id", "source_kind", "doc_type", "doc_date", "facility", "clinician", "pages", "lines", "mapping", "authored_by",
-    "quality", "revision", "machine", "extractor_version", "verified_at",
+    "quality", "revision", "machine", "extractor_version", "verified_at", "reading",
 )
 
 SCHEMA = """
@@ -120,6 +120,7 @@ CREATE TABLE lab_results (
     ref_high_std REAL,
     ref_text TEXT,
     flag TEXT,
+    trust TEXT NOT NULL DEFAULT 'confirmed' CHECK (trust IN ('confirmed', 'imported', 'auto_read')),
     duplicate_of INTEGER REFERENCES lab_results(id)
 );
 CREATE TABLE conditions (
@@ -205,6 +206,7 @@ CREATE TABLE measurements (
     ref_high REAL,
     ref_text TEXT,
     flag TEXT,
+    trust TEXT NOT NULL DEFAULT 'confirmed' CHECK (trust IN ('confirmed', 'imported', 'auto_read')),
     setting TEXT CHECK (setting IN ('clinic', 'home')),
     position TEXT
 );
@@ -382,7 +384,11 @@ def check_document(doc_id: str, v: dict, known: dict | None = None) -> None:
     for key in v:
         if key not in DOCUMENT_KEYS and key not in RECORD_COLUMNS:
             raise UserError(versioning.unknown_key_message(f"verified document {doc_id}", key))
-        if key in DOCUMENT_KEYS and isinstance(v[key], (dict, list)):
+        if key == "reading":
+            from diagnoser import trust
+
+            trust.check_reading_block(doc_id, v[key])
+        elif key in DOCUMENT_KEYS and isinstance(v[key], (dict, list)):
             raise UserError(f"verified document {doc_id}: `{key}` holds a nested value")
     if v.get("quality") not in (None, *QUALITY):
         raise UserError(f"verified document {doc_id}: `quality` isn't one of {', '.join(QUALITY)}")
@@ -484,45 +490,89 @@ def _check_place(doc_id: str, kind, lines, at: str, item: dict) -> None:
         raise UserError(f"verified document {doc_id}: {at} cites a line past the document's {lines}")
 
 
-def load_records(conn: sqlite3.Connection, doc_id: str, profile_id: int | None, v: dict, withheld: frozenset[str] = frozenset()) -> dict[str, int]:
+def load_records(
+    conn: sqlite3.Connection,
+    doc_id: str,
+    profile_id: int | None,
+    v: dict,
+    withheld: frozenset[str] = frozenset(),
+    tiers: dict[str, list[str]] | None = None,
+    drop_indices: dict[str, set[int]] | None = None,
+) -> dict[str, int]:
     """Insert one checked verified document's records. Returns the row count per table.
 
+    Rows whose derived tier is ``needs_review`` are held back (skipped). ``tiers`` uses original
+    file row indices when ``drop_indices`` is given; otherwise it matches ``items`` positionally.
     The rows of the tables `withheld` from agents are counted but left for `load_withheld`, so their ids come last."""
+    from diagnoser.trust import CONFIRMED, NEEDS_REVIEW
+
     counts = {}
     for table, cols in RECORD_COLUMNS.items():
         items = v.get(table, [])
+        dropped = (drop_indices or {}).get(table, set())
+        t_tiers = (tiers or {}).get(table)
+        kept: list[tuple[dict, str]] = []
+        for idx, item in enumerate(items):
+            if idx in dropped:
+                continue
+            tier = t_tiers[idx] if (t_tiers is not None and idx < len(t_tiers)) else CONFIRMED
+            if tier == NEEDS_REVIEW:
+                continue
+            kept.append((item, tier))
         if table in WITHHELD_TABLES:
-            counts[table] = len(items)
+            counts[table] = len(kept)
             if table not in withheld:
-                _insert_marked(conn, table, doc_id, items, 0)
+                _insert_marked(conn, table, doc_id, kept, 0)
             continue
         lead = ("doc_id", "profile_id") if table in PROFILE_TABLES else ("doc_id",)
         lead_values = [doc_id, profile_id][: len(lead)]
         if table in TABLE_NAMES:
             lead, lead_values = ("doc_id", "doc_date"), [doc_id, v.get("doc_date")]
-        names = (*lead, *cols)
+        has_trust = table == "lab_results"
+        names = (*lead, *cols, *(("trust",) if has_trust else ()))
         sql = f"INSERT INTO {TABLE_NAMES.get(table, table)} ({', '.join(names)}) VALUES ({', '.join('?' * len(names))})"
-        for item in items:
+        for item, tier in kept:
             item = _DEFAULTS.get(table, {}) | {k: x for k, x in item.items() if x is not None}
-            row = lead_values + [_cell(item.get(c)) for c in cols]
+            row = lead_values + [_cell(item.get(c)) for c in cols] + ([tier] if has_trust else [])
             conn.execute(sql, row)
-        counts[table] = len(items)
+        counts[table] = len(kept)
     return counts
 
 
-def load_withheld(conn: sqlite3.Connection, doc_id: str, v: dict, tables: frozenset[str]) -> None:
+def load_withheld(
+    conn: sqlite3.Connection,
+    doc_id: str,
+    v: dict,
+    tables: frozenset[str],
+    tiers: dict[str, list[str]] | None = None,
+    drop_indices: dict[str, set[int]] | None = None,
+) -> None:
     """Insert a document's rows that agents may not see; `rebuild` calls it after every `load_records`."""
+    from diagnoser.trust import CONFIRMED, NEEDS_REVIEW
+
     for table in WITHHELD_TABLES:
         if table in tables:
-            _insert_marked(conn, table, doc_id, v.get(table, []), 1)
+            dropped = (drop_indices or {}).get(table, set())
+            t_tiers = (tiers or {}).get(table)
+            kept: list[tuple[dict, str]] = []
+            for idx, item in enumerate(v.get(table, [])):
+                if idx in dropped:
+                    continue
+                tier = t_tiers[idx] if (t_tiers is not None and idx < len(t_tiers)) else CONFIRMED
+                if tier == NEEDS_REVIEW:
+                    continue
+                kept.append((item, tier))
+            _insert_marked(conn, table, doc_id, kept, 1)
 
 
-def _insert_marked(conn: sqlite3.Connection, table: str, doc_id: str, items: list[dict], withheld: int) -> None:
+def _insert_marked(conn: sqlite3.Connection, table: str, doc_id: str, items: list[tuple[dict, str]], withheld: int) -> None:
     cols = RECORD_COLUMNS[table]
-    sql = f"INSERT INTO {table} (doc_id, withheld, {', '.join(cols)}) VALUES (?, ?, {', '.join('?' * len(cols))})"
-    for item in items:
+    has_trust = table == "measurements"
+    names = ("doc_id", "withheld", *cols, *(("trust",) if has_trust else ()))
+    sql = f"INSERT INTO {table} ({', '.join(names)}) VALUES ({', '.join('?' * len(names))})"
+    for item, tier in items:
         item = _DEFAULTS.get(table, {}) | {k: x for k, x in item.items() if x not in (None, "")}
-        conn.execute(sql, [doc_id, withheld, *(_cell(item.get(c)) for c in cols)])
+        conn.execute(sql, [doc_id, withheld, *(_cell(item.get(c)) for c in cols), *([tier] if has_trust else [])])
 
 
 def _cell(value):

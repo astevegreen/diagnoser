@@ -119,14 +119,14 @@ from datetime import date, timedelta
 from pathlib import Path
 
 from diagnoser import (biometrics, differentials, events, genome_reports, history_form, home_readings, issues, labels, medications, regimen, rowdrop,
-                       rowkey, safety_rules, set_ranges, signals)
+                       rowkey, safety_rules, set_ranges, signals, trust)
 from diagnoser.agent_scrub import for_agents
 from diagnoser.errors import GateRefused, UserError
 from diagnoser.measurements import VITAL
 from diagnoser.scrub import MASK, Scrubber
 
 VERSION = 15  # 2: the issue's body system, `history`, `checkins_note`; 3: a weekly metric's `differs`; 4: `labs_choice`; 5: a period's `planned_ranges`; 6: a lab result's `set_range` and `set_range_note`; 7: `set_range` is the owner's own verdict (both 10 Dec 2026); 8: `measurements`; 9: vital signs in it, `immunizations`, `procedures`; 10: `home_readings`; 11: `family_history`, and the numbers of heart, lung, sleep, nerve, hearing and eye tests in `measurements`; 12: `questionnaires`, `cultures`, `susceptibilities`; 13: EEG, allergy skin, bladder, gut and balance tests in `measurements`; 14: `symptoms`, and an allergy's `certainty`; 15: `other_issues`, `other_symptoms`, an issue's `ended`, and in `symptoms` only this issue's
-SCHEMA_VERSION = "m1.13-issue-symptoms"  # the cache layout this bundle reads; `rebuild.SCHEMA_VERSION` must equal it
+SCHEMA_VERSION = "m1.14-tiered-trust"  # the cache layout this bundle reads; `rebuild.SCHEMA_VERSION` must equal it
 MEASURED_PER_SERIES = 5  # the newest readings of one measure at one site by one method
 MEASURED_PER_DOC = 60  # of one kind from one document: a microbiome report can print hundreds of rows
 HOME_PER_SERIES = 30  # the newest typed readings of one sign, arm, position and device: about two weeks, morning and evening
@@ -235,7 +235,7 @@ WEARABLE_NOTE = ("Flares aren't marked in this bundle. "
                  "with the preferred source's `value` (robust limits of agreement on their percentage difference, over every day "
                  f"both reported); a metric with fewer than {biometrics.MIN_PAIRED_DAYS} such days isn't compared, so has no `differs`.")
 DOCUMENT_KINDS = ("document_verified", rowkey.REVISED, rowdrop.KIND, "dedup_override")  # each changes which rows the cache holds
-WATCHED = tuple(dict.fromkeys((*issues.REPLAY_KINDS, *differentials.EVENT_KINDS, *DOCUMENT_KINDS, *set_ranges.EVENT_KINDS, *home_readings.KINDS)))
+WATCHED = tuple(dict.fromkeys((*issues.REPLAY_KINDS, *differentials.EVENT_KINDS, *DOCUMENT_KINDS, *set_ranges.EVENT_KINDS, *home_readings.KINDS, *trust.EVENT_KINDS)))
 
 
 # ---- the gates ------------------------------------------------------------------------
