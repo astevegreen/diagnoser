@@ -355,6 +355,9 @@ def test_the_brief_shows_the_picture_of_an_unchecked_value(skipped):
     assert f'src="{address}"' in c.get("/briefs?profile=pa").text
     picture = c.get(address)
     assert picture.status_code == 200 and picture.content.startswith(b"\x89PNG")
+    review.staging_path(skipped.data_root, "pa", DOC).unlink()  # neither picture needs what Review once held
+    assert c.get(address).status_code == 200 and c.get(f"/review/pa/{DOC}/page/1.png").status_code == 200
+    assert c.get(f"/review/pb/{DOC}/page/1.png").status_code == 404
 
 
 def test_a_wrong_unchecked_value_opens_its_document_for_a_correction_and_suspends_nothing(skipped):

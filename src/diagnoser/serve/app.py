@@ -1680,7 +1680,9 @@ def create_app(state: ServeState) -> FastAPI:
         from diagnoser import review
 
         cfg = _load(state)
-        if cfg is None or not cfg.data_root or not _REVIEW_DOC.fullmatch(f"{profile}/{doc_id}") or not review.is_staged(cfg.data_root, profile, doc_id):
+        if cfg is None or not cfg.data_root or not _REVIEW_DOC.fullmatch(f"{profile}/{doc_id}") or not (
+            review.is_staged(cfg.data_root, profile, doc_id) or review.verified_path(cfg.data_root, profile, doc_id).is_file()
+        ):
             return PlainTextResponse("Not found.", status_code=404)
         try:
             png = review.page_png(cfg, doc_id, n)
