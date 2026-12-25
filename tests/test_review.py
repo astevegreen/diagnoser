@@ -1175,4 +1175,123 @@ def test_ask_once_per_fact_across_documents_and_profiles(ofx):
     assert ma2["others"][0]["rows"][0]["remembered_fact"] == "Not confirmed"
 
 
+def test_flagged_rows_only_review_with_crops(fx):
+    import hashlib
+    from diagnoser.pdflib import pymupdf
+
+    root = fx.data_root
+    raw_token, raw_dir = next(iter(fx.cfg.raw_roots.items()))
+    raw_dir.mkdir(parents=True, exist_ok=True)
+    pdf_path = raw_dir / "crop_test_panel.pdf"
+    with pymupdf.open() as doc:
+        page = doc.new_page(width=612, height=792)
+        page.insert_text((50, 120), "Glucose          92     mg/dL   70-99", fontsize=11)
+        page.insert_text((50, 200), "Ferritin         12     ng/mL   30-400", fontsize=11)
+        page.insert_text((50, 280), "Sodium          140    mmol/L  136-145", fontsize=11)
+        doc.save(pdf_path)
+
+    sha = hashlib.sha256(pdf_path.read_bytes()).hexdigest()
+    doc_id = sha[:16]
+    inv = inventory.Inventory.load_or_empty(root / "private" / "inventory.json")
+    inv.entries[doc_id] = inventory.Entry(
+        doc_id=doc_id, root=raw_token, path="crop_test_panel.pdf", sha256=sha,
+        kind="pdf", format="pdf", pages=1, page_kinds=["digital"],
+    )
+    (root / "private" / "inventory.json").write_text(inv.to_json(), encoding="utf-8")
+
+    staged = {
+        "status": "staged",
+        "sha256": sha,
+        "record": {
+            "doc_type": "lab_report",
+            "doc_date": "2026-10-15",
+            "source_kind": "digital",
+            "pages": 1,
+            "lab_results": [
+                {"page": 1, "analyte_raw": "Glucose", "value_raw": "92", "value_num": 92, "unit_raw": "mg/dL", "ref_text": "70-99", "collected_at": "2026-10-15"},
+                {"page": 1, "analyte_raw": "Ferritin", "value_raw": "12", "value_num": 12, "unit_raw": "ng/mL", "ref_text": "30-400", "collected_at": "2026-10-15"},
+                {"page": 1, "analyte_raw": "Sodium", "value_raw": "140", "value_num": 140, "unit_raw": "mmol/L", "ref_text": "136-145", "collected_at": "2026-10-15"},
+            ],
+        },
+        "checks": [{"table": "lab_results", "index": 1, "page": 1, "kind": "out_of_range"}],
+    }
+    sp = review.staging_path(root, "pa", doc_id)
+    sp.parent.mkdir(parents=True, exist_ok=True)
+    sp.write_text(json.dumps(staged, indent=2) + "\n", encoding="utf-8")
+
+    c = _client(fx)
+    r = c.get(f"/review/pa/{doc_id}")
+    assert r.status_code == 200
+    assert f'src="/review/pa/{doc_id}/crop/lab_results/1.png"' in r.text
+    assert '<details class="unflagged-rows" id="other-lab_results">' in r.text
+    assert "Expand all rows" in r.text
+
+    r_all = c.get(f"/review/pa/{doc_id}?view=all")
+    assert r_all.status_code == 200
+    assert '<details class="unflagged-rows" id="other-lab_results" open>' in r_all.text
+    assert "Show doubtful rows only" in r_all.text
+
+    # Crop PNG is valid and strictly shorter than the full page PNG
+    full_png = c.get(f"/review/pa/{doc_id}/page/1.png")
+    crop_png = c.get(f"/review/pa/{doc_id}/crop/lab_results/1.png")
+    assert full_png.status_code == 200
+    assert crop_png.status_code == 200 and crop_png.headers["content-type"] == "image/png"
+    with pymupdf.open("png", full_png.content) as fd, pymupdf.open("png", crop_png.content) as cd:
+        assert cd[0].rect.height < fd[0].rect.height
+
+    # Invalid index returns 404
+    assert c.get(f"/review/pa/{doc_id}/crop/lab_results/99.png").status_code == 404
+
+    # Verify from focused screen preserves ALL 3 rows intact
+    form = _full_form(review.screen(root, "pa", doc_id, cfg=fx.cfg))
+    form["action"] = "verify"
+    vr = c.post(f"/review/pa/{doc_id}", data=form, headers=POST)
+    assert vr.status_code == 303
+    vrec = json.loads(review.verified_path(root, "pa", doc_id).read_text(encoding="utf-8"))
+    assert len(vrec["lab_results"]) == 3
+
+    # Unlocatable row returns 404 and emits no broken crop <img>
+    doc2_id = "cc00000000000002"
+    inv.entries[doc2_id] = inventory.Entry(
+        doc_id=doc2_id, root=raw_token, path="crop_test_panel.pdf", sha256=sha,
+        kind="pdf", format="pdf", pages=1, page_kinds=["digital"],
+    )
+    (root / "private" / "inventory.json").write_text(inv.to_json(), encoding="utf-8")
+    sp2 = review.staging_path(root, "pa", doc2_id)
+    sp2.write_text(json.dumps({
+        "status": "staged",
+        "sha256": sha,
+        "record": {
+            "doc_type": "lab_report", "doc_date": "2026-10-15", "source_kind": "digital", "pages": 1,
+            "lab_results": [
+                {"page": 1, "analyte_raw": "ZirconiumNotPrinted", "value_raw": "99", "value_num": 99, "collected_at": "2026-10-15"},
+                {"page": 1, "analyte_raw": "Glucose", "value_raw": "92", "value_num": 92, "collected_at": "2026-10-15"},
+            ],
+        },
+        "checks": [{"table": "lab_results", "index": 0, "page": 1, "kind": "test_name_not_on_page"}],
+    }, indent=2) + "\n", encoding="utf-8")
+    assert c.get(f"/review/pa/{doc2_id}/crop/lab_results/0.png").status_code == 404
+    r2 = c.get(f"/review/pa/{doc2_id}")
+    assert r2.status_code == 200
+    assert "/crop/lab_results/0.png" not in r2.text
+
+    # Document with 0 flagged rows does NOT collapse rows
+    doc3_id = "cc00000000000003"
+    sp3 = review.staging_path(root, "pa", doc3_id)
+    sp3.write_text(json.dumps({
+        "status": "staged",
+        "sha256": sha,
+        "record": {
+            "doc_type": "lab_report", "doc_date": "2026-10-15", "source_kind": "digital", "pages": 1,
+            "lab_results": [
+                {"page": 1, "analyte_raw": "Glucose", "value_raw": "92", "value_num": 92, "collected_at": "2026-10-15"},
+            ],
+        },
+        "checks": [],
+    }, indent=2) + "\n", encoding="utf-8")
+    r3 = c.get(f"/review/pa/{doc3_id}")
+    assert r3.status_code == 200
+    assert "unflagged-rows" not in r3.text
+
+
 
