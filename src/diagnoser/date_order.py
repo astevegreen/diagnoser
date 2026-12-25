@@ -1,0 +1,473 @@
+"""Whether a document prints its dates month first or day first (owner, 25 Dec 2026; it replaces D-4's fixed order).
+
+"05/03/2025" is 3 May on one paper and 5 March on another. A document has one order, decided here, on this computer,
+from what it prints and what is known, the strongest first:
+
+1. **Proof** in the document: a date with a number above 12 in it, the same date printed again with the month's name or
+   the year first, or the person's own date of birth.
+2. **The other order can't be right**: it would put a result, a visit or the document itself after the day the document
+   was first read here or before the person's birth, or a collection after the report of it. Only when the order
+   chosen has no such trouble with the same date.
+3. **The same lab's earlier documents** of that person, when each of them proved its order or had it confirmed by a
+   person (`KNOWN`). An order that was only assumed, taken from the setting or passed on teaches nothing.
+4. **The person's setting** on Setup (`SETTING_KEY` in `private/profiles.toml`).
+5. Nothing: month first.
+
+`hold` says a person has to look before anything is read automatically: the signals of 1 to 3 disagree, or nothing
+settles a date that can be read both ways. The setting is a habit, not a fact about the paper, so a stronger signal
+overrides it without a disagreement.
+
+The staging file keeps the decision with what it was made from (`date_order`), so it can be made again when the setting
+or the lab's history changes. A verified file keeps two plain fields, `date_order` and `date_order_basis`: facts about
+the document, never about a row, so no row's key moves.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import tomllib
+from collections.abc import Callable, Iterable
+from copy import deepcopy
+from dataclasses import dataclass
+from datetime import date, timedelta
+from pathlib import Path
+
+from diagnoser import dates
+
+MONTH_FIRST, DAY_FIRST = "month_first", "day_first"
+ORDERS = (MONTH_FIRST, DAY_FIRST)
+OTHER = {MONTH_FIRST: DAY_FIRST, DAY_FIRST: MONTH_FIRST}
+SETTING_KEY = "date_order"  # in private/profiles.toml, per profile
+
+PROOF, RULED_OUT, LAB, SETTING, UNSET, CONFLICT, PERSON = "proof", "ruled_out", "lab", "setting", "unset", "conflict", "person"
+BASES = (PROOF, RULED_OUT, LAB, SETTING, UNSET, CONFLICT, PERSON)
+KNOWN = (PROOF, PERSON)  # what a lab's later documents may learn from
+UNSURE = "date_order_unsure"  # the check on the whole document that keeps every row for a person
+
+# table -> its one printed date. A follow-up's may lie ahead; a vaccination's and a procedure's may be a year or a month.
+FIELDS = {
+    "lab_results": "collected_at", "measurements": "measured_at", "questionnaires": "answered_at", "cultures": "collected_at",
+    "susceptibilities": "collected_at", "immunizations": "given_at", "procedures": "done_at", "follow_ups": "due_by",
+}
+_AHEAD = "follow_ups"
+_HAPPENED = {"immunizations": "given", "procedures": "done"}
+_COLLECTED = ("lab_results", "cultures", "susceptibilities")
+
+_WORDS = {MONTH_FIRST: "month first", DAY_FIRST: "day first"}
+_WHY = {
+    PROOF: "as the document's own dates show",
+    RULED_OUT: "because the other way round gives a date that can't be right",
+    LAB: "as on this lab's earlier reports",
+    SETTING: "as Setup says dates are usually written on this person's papers",
+    UNSET: "because nothing on the document says which it is",
+    CONFLICT: "but what is known about this document's dates doesn't agree",
+    PERSON: "as a person said for this document",
+}
+
+_NUMBERS_RE = re.compile(r"(?<![A-Za-z0-9])([0-9]{1,2})([/.-])([0-9]{1,2})\2((?:19|20)[0-9]{2}|[0-9]{2})(?:(?=T[0-9])|(?![A-Za-z0-9]|\2[0-9]))")
+_YEAR_FIRST_RE = re.compile(r"(?<![0-9A-Za-z])((?:19|20)[0-9]{2})([/-])([0-9]{1,2})\2([0-9]{1,2})(?:(?=T[0-9])|(?![0-9A-Za-z]))")
+_NAMED_RE = re.compile(
+    rf"(?<![A-Za-z0-9])(?:([0-9]{{1,2}})(?:st|nd|rd|th)?[\s-]+)?{dates._MONTH_NAME}(?:\s+([0-9]{{1,2}})(?:st|nd|rd|th)?)?,?[\s-]+((?:19|20)[0-9]{{2}})(?![0-9])",
+    re.IGNORECASE)
+
+
+# ---- one printed date -------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class Printed:
+    """A date printed as three numbers, the year last."""
+
+    first: int
+    second: int
+    year: int  # as printed: 25 when `short`
+    short: bool = False
+
+    @property
+    def either(self) -> bool:
+        """Whether it can be read both ways, to two different days."""
+        return self.first != self.second and max(self.first, self.second) <= 12 and min(self.first, self.second) >= 1
+
+    def day(self, order: str, on: date) -> date | None:
+        """The day it is in that order, None when it isn't on the calendar. A two-digit year is the latest that isn't ahead."""
+        month, day = (self.first, self.second) if order == MONTH_FIRST else (self.second, self.first)
+        try:
+            if not self.short:
+                return date(self.year, month, day)
+            got = date(on.year // 100 * 100 + self.year, month, day)
+            if got > on + timedelta(days=1) and got.year - 100 >= dates._MIN_SHORT_YEAR:
+                got = date(got.year - 100, month, day)
+            return got
+        except ValueError:
+            return None
+
+
+def _printed(first: str, sep: str, second: str, year: str) -> Printed | None:
+    if len(year) == 2 and sep != "/":  # "10-03-14" is as often year first
+        return None
+    return Printed(int(first), int(second), int(year), len(year) == 2)
+
+
+def _numbers(line: str) -> list[tuple[int, Printed]]:
+    """Each such date in a line, with its place. One that runs on into more numbers ("1/03/04/2025") is none."""
+    out = []
+    for m in _NUMBERS_RE.finditer(line):
+        at = m.start()
+        if at >= 2 and line[at - 1] == m[2] and line[at - 2].isdigit():
+            continue
+        if got := _printed(*m.groups()):
+            out.append((at, got))
+    return out
+
+
+def _plain_days(line: str) -> list[tuple[int, date]]:
+    """Each date in a line that reads one way only: the year first, or the month by name."""
+    out = []
+    for m in _YEAR_FIRST_RE.finditer(line):
+        out.append((m.start(), (m[1], m[3], m[4])))
+    for m in _NAMED_RE.finditer(line):
+        before, name, after, year = m.groups()
+        if bool(before) != bool(after):
+            out.append((m.start(), (year, dates._MONTHS.index(name[:3].lower()) + 1, before or after)))
+    days = []
+    for at, parts in out:
+        try:
+            days.append((at, date(*map(int, parts))))
+        except ValueError:
+            continue
+    return days
+
+
+def _of(value) -> Printed | None:
+    """A stored field's text as such a date, its time of day left out."""
+    text = value.strip() if isinstance(value, str) else ""
+    m = dates._PRINTED_RE.fullmatch(text) or dates._SHORT_YEAR_RE.fullmatch(text)
+    return _printed(*m.groups()[:4]) if m else None
+
+
+def either_way(value) -> bool:
+    """Whether a printed date could be two different days."""
+    got = _of(value)
+    return got is not None and got.either
+
+
+def read(table: str, value, order: str, on: date | None = None) -> tuple[str | None, str | None]:
+    """A printed date of a table (`record` for the document's own) in that order: (as stored, the print it was read from)."""
+    if table in _HAPPENED:
+        return dates.read_event_date(value, day_first=order == DAY_FIRST, today=on)
+    return dates.read_printed_date(value, past=table != _AHEAD, day_first=order == DAY_FIRST, today=on)
+
+
+# ---- what a document says ---------------------------------------------------------------
+
+
+def _label(before: str) -> str:
+    """What the words just before a date call it: its owner's birth, a collection, a report, or nothing known."""
+    before = before[-60:]
+    if born := list(dates._DOB_RE.finditer(before)):
+        if not dates._ANY_LABEL_RE.search(before[born[-1].end():]):
+            return "born"
+    if dates._LABELLED[0].search(before):
+        return "collected"
+    return "reported" if dates._LABELLED[1].search(before) else ""
+
+
+def evidence(lines: Iterable[str], stored: Iterable[tuple[str, str]] = (), *, on: date, birth: date | None = None) -> dict | None:
+    """What a document says about the order of its own dates; None when it prints no date the order matters to.
+
+    `lines` is its text and `stored` the (table, printed date) pairs that will be kept. `on` is the day it was first read
+    here and `birth` the person's birth date. Holds orders, yes and no, and `on`: nothing that was printed."""
+    stored = [(table, got) for table, value in stored if (got := _of(value))]
+    numbers: list[tuple[str, Printed]] = []
+    plain: list[tuple[str, date]] = []
+    for line in lines:
+        numbers += [(_label(line[:at]), got) for at, got in _numbers(line)]
+        plain += [(_label(line[:at]), got) for at, got in _plain_days(line)]
+    seen = [p for _, p in numbers] + [p for _, p in stored]
+    if not any(p.first != p.second for p in seen):
+        return None
+
+    proof: set[str] = set()
+    ruled_out: set[str] = set()
+    known = {d for _, d in plain}
+
+    def only(fits: Callable[[str], bool]) -> str | None:
+        """The one order that fits, or None when both do or neither does."""
+        good = [o for o in ORDERS if fits(o)]
+        return good[0] if len(good) == 1 else None
+
+    for p in seen:
+        if max(p.first, p.second) > 12:
+            proof.add(only(lambda o: p.day(o, on) is not None))
+        elif p.either:
+            proof.add(only(lambda o: p.day(o, on) in known))
+    if birth is not None:
+        proof |= {only(lambda o: p.day(o, on) == birth) for label, p in numbers if label == "born" and p.either}
+
+    def possible(p: Printed, order: str) -> bool:
+        got = p.day(order, on)
+        return got is not None and (birth is None or got >= birth) and got <= on + timedelta(days=1)  # a day's grace: another time zone
+
+    for table, p in stored:
+        if table != _AHEAD and p.either and (fits := only(lambda o: possible(p, o))):
+            ruled_out.add(OTHER[fits])
+
+    reports = [d for label, d in plain if label == "reported"], [p for label, p in numbers if label == "reported"]
+    drawn = [d for label, d in plain if label == "collected"], [p for label, p in numbers if label == "collected"] + [p for t, p in stored if t in _COLLECTED]
+
+    def in_turn(order: str) -> bool:
+        """Whether nothing was collected after the last report."""
+        reported, collected = ([*days, *(d for p in ps if (d := p.day(order, on)))] for days, ps in (reports, drawn))
+        return not reported or not collected or max(collected) <= max(reported)
+
+    if all(max(p.first, p.second) <= 12 for ps in (reports[1], drawn[1]) for p in ps) and (fits := only(in_turn)):
+        ruled_out.add(OTHER[fits])
+    return {
+        "proof": sorted(proof - {None}), "ruled_out": sorted(ruled_out), "on": on.isoformat(),
+        "numeric": any(p.first != p.second for _, p in stored), "either": any(p.either for _, p in stored),
+    }
+
+
+@dataclass(frozen=True)
+class Decision:
+    order: str
+    basis: str
+    hold: bool = False
+
+
+def decide(found: dict, lab: str | None = None, setting: str | None = None) -> Decision:
+    """The order of a document from its `evidence`, its lab's known order and the person's setting (the module's own words)."""
+    proof, fits = set(found["proof"]), {OTHER[o] for o in found["ruled_out"]}
+    said = proof | fits
+    disagree = len(said) > 1 or bool(lab and said - {lab})
+    if len(proof) == 1:
+        order, basis = next(iter(proof)), PROOF
+    elif not proof and len(fits) == 1:
+        order, basis = next(iter(fits)), RULED_OUT
+    elif lab:
+        order, basis = lab, LAB
+    elif setting in ORDERS:
+        order, basis = setting, SETTING
+    else:
+        order, basis = MONTH_FIRST, UNSET
+    if disagree:
+        return Decision(order, CONFLICT, bool(found["numeric"]))
+    return Decision(order, basis, basis == UNSET and bool(found["either"]))
+
+
+# ---- what is known besides --------------------------------------------------------------
+
+
+def _profile(root: Path, profile: str) -> dict:
+    try:
+        data = tomllib.loads((root / "private" / "profiles.toml").read_text(encoding="utf-8"))
+        entry = (data.get("profiles") or {}).get(profile)
+    except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError, AttributeError):
+        return {}
+    return entry if isinstance(entry, dict) else {}
+
+
+def setting_of(entry: dict) -> str | None:
+    """The saved setting of a profile's entry; None when it isn't set, or holds a word nobody knows."""
+    value = entry.get(SETTING_KEY)
+    return value if value in ORDERS else None
+
+
+def _birth(entry: dict) -> date | None:
+    try:
+        if entry.get("birth_date"):
+            return date.fromisoformat(str(entry["birth_date"]).strip())
+        year = entry.get("birth_year")
+        return date(year, 1, 1) if isinstance(year, int) and not isinstance(year, bool) else None
+    except ValueError:
+        return None
+
+
+def lab_order(root: Path, profile: str, lab: str, *, but: str = "") -> str | None:
+    """The order the person's other documents from this lab are known to have (`KNOWN`); None with none, or with both."""
+    from diagnoser import trust
+
+    if not lab:
+        return None
+    found: set[str] = set()
+    for path in sorted((root / "verified" / profile).glob("*.json")):
+        if path.stem == but:
+            continue
+        try:
+            text = path.read_text(encoding="utf-8")
+            rec = json.loads(text) if '"date_order"' in text else None
+        except (OSError, ValueError):
+            continue
+        if isinstance(rec, dict) and rec.get("date_order") in ORDERS and rec.get("date_order_basis") in KNOWN and trust.lab_key(rec) == lab:
+            found.add(rec["date_order"])
+    return found.pop() if len(found) == 1 else None
+
+
+def _first_read(root: Path, profile: str, doc_id: str) -> date:
+    """The day a document was first read here: kept through a re-extraction, so its dates are judged by the same day."""
+    try:
+        kept = json.loads((root / "staging" / profile / f"{doc_id}.json").read_text(encoding="utf-8"))
+        return date.fromisoformat(kept["date_order"]["on"])
+    except (OSError, ValueError, KeyError, TypeError):
+        return date.today()
+
+
+def work_out(root: Path, profile: str, doc_id: str, lines: Iterable[str], extraction=None, facility: str | None = None) -> dict | None:
+    """The `date_order` of a staging file: the decision, and the evidence it was made from. None when no date needs one."""
+    from diagnoser import trust
+
+    entry, on = _profile(root, profile), _first_read(root, profile, doc_id)
+    stored = []
+    if extraction is not None:
+        stored.append(("record", extraction.doc_date))
+        stored += [(t, getattr(r, f)) for t, f in FIELDS.items() for r in getattr(extraction, t) if t not in _HAPPENED or r.status == _HAPPENED[t]]
+    found = evidence(lines, stored, on=on, birth=_birth(entry))
+    if found is None:
+        return None
+    return found | _said(decide(found, lab_order(root, profile, trust.lab_key({"facility": facility}), but=doc_id), setting_of(entry)))
+
+
+def _said(got: Decision) -> dict:
+    return {"order": got.order, "basis": got.basis, "hold": got.hold}
+
+
+def again(root: Path, profile: str, staging: dict) -> dict | None:
+    """The staging file of a waiting document with its order worked out again; None when that changes nothing."""
+    from diagnoser import trust
+
+    was = staging.get("date_order")
+    if not isinstance(was, dict) or "proof" not in was:
+        return None
+    lab = lab_order(root, profile, trust.lab_key(staging["record"]), but=str(staging.get("doc_id") or ""))
+    now = was | _said(decide(was, lab, setting_of(_profile(root, profile))))
+    return None if now == was else reread(staging, now["order"]) | {"date_order": now}
+
+
+# ---- a staged document in one order or the other ----------------------------------------
+
+
+def day_first(fact: dict | None) -> bool:
+    return bool(fact) and fact.get("order") == DAY_FIRST
+
+
+def of(staging: dict) -> dict | None:
+    """The order a staged document's dates stand in and why: `{order, basis, hold}` and its evidence. A correction goes by
+    what was verified, and a document staged before this was kept was read month first."""
+    record = staging.get("record") or {}
+    fact = staging.get("date_order")
+    fact = fact if isinstance(fact, dict) and fact.get("order") in ORDERS else None
+    if record.get("date_order") in ORDERS:
+        return (fact or {}) | {"order": record["date_order"], "basis": record.get("date_order_basis") or UNSET, "hold": False}
+    if fact is None and any(either_way(r.get("printed")) for r in _reads(staging)):
+        return {"order": MONTH_FIRST, "basis": UNSET, "hold": False}
+    return fact
+
+
+def _reads(staging: dict) -> list[dict]:
+    return [r for r in staging.get("date_reads") or [] if isinstance(r, dict)]
+
+
+def _on(staging: dict) -> date | None:
+    try:
+        return date.fromisoformat(staging["date_order"]["on"])
+    except (KeyError, TypeError, ValueError):
+        return None
+
+
+def _place(record: dict, r: dict) -> dict | None:
+    """The part of a record a date read belongs to; None when it isn't there."""
+    if r.get("table") == "record":
+        return record
+    rows, i = record.get(r.get("table")), r.get("i")
+    return rows[i] if isinstance(rows, list) and isinstance(i, int) and 0 <= i < len(rows) and isinstance(rows[i], dict) else None
+
+
+def reread(staging: dict, order: str | None) -> dict:
+    """The staging file as if the document had been read in `order`: its dates, what each was read from, the dates offered
+    and the warnings about a date that lies ahead. A date somebody has typed since stays. The file on disk isn't touched."""
+    now = of(staging)
+    if now is None or order not in ORDERS or order == now["order"]:
+        return staging
+    on, record = _on(staging), deepcopy(staging["record"])
+    reads, done = [], set()
+    for r in _reads(staging):
+        item = _place(record, r)
+        table, field = r.get("table"), r.get("field")
+        if item is None or item.get(field) != read(table, r.get("printed"), now["order"], on)[0]:
+            reads.append(r)
+            continue
+        done.add((table, r.get("i"), field))
+        item[field], printed = read(table, r["printed"], order, on)
+        if printed is not None:
+            reads.append(r | {"iso": item[field]})
+    for table, i, field, item in [("record", None, "doc_date", record), *(
+            (t, i, f, row) for t, f in FIELDS.items() for i, row in enumerate(record.get(t) or []) if isinstance(row, dict))]:
+        if (table, i, field) not in done and _of(item.get(field)):  # left as printed: it can't be in the first order
+            item[field], printed = read(table, item[field], order, on)
+            if printed is not None:
+                reads.append({"table": table, "i": i, "field": field, "printed": printed, "iso": item[field]})
+    if "date_order" in record:
+        record["date_order"] = order
+    checks = [c for c in staging.get("checks") or [] if not (isinstance(c, dict) and c.get("kind") == "date_ahead")]
+    checks += [{"table": t, "index": i, "page": row.get("page") or 0, "kind": "date_ahead"}
+               for t in _HAPPENED for i, row in enumerate(record.get(t) or []) if isinstance(row, dict) and dates.is_ahead(row.get(FIELDS[t]))]
+    fact = now | {"order": order}
+    out = staging | {"record": record, "date_reads": reads, "checks": checks, "date_order": fact}
+    if isinstance(offered := fact.get("offered"), dict):
+        out.pop("candidate_dates", None)
+        if len(offered.get(order) or []) >= 2:
+            out["candidate_dates"] = offered[order]
+    return out
+
+
+def shown(staging: dict, picked: bool = False) -> dict | None:
+    """What Review says of a document's dates: `why` in words, and `ask` when a date of it could be two days or the signals
+    disagree, with the `other` order to offer. `picked`: the person on the page switched it."""
+    fact = of(staging)
+    if fact is None:
+        return None
+    order, basis = fact["order"], PERSON if picked else fact["basis"]
+    example = next((r for r in _reads(staging) if either_way(r.get("printed"))), None)
+    return {
+        "order": order, "words": _WORDS[order], "why": f"{_WORDS[order]}, {_WHY.get(basis, _WHY[UNSET])}",
+        "other": OTHER[order], "other_words": _WORDS[OTHER[order]],
+        "ask": example is not None or (basis == CONFLICT and bool(fact.get("numeric"))),
+        "unsure": bool(fact.get("hold")) and not picked,
+    }
+
+
+# ---- what a verified document keeps -----------------------------------------------------
+
+
+def fields(fact: dict | None) -> dict:
+    """The fields a verified file keeps of a decision."""
+    return {"date_order": fact["order"], "date_order_basis": fact["basis"]} if fact and "proof" in fact else {}
+
+
+def verified_fields(staging: dict, asked: str | None, final: Callable[[str, int | None, str], str | None], *, checked: bool) -> dict:
+    """The fields of a document a person verifies, `checked` when they checked every row of it.
+
+    `asked` is the order the page said its dates were read in, None from a page that said nothing, and `final` gives a
+    date as it was verified (None for a row left out). The dates that can be two days decide: kept as the page read
+    them, they confirm its order; retyped as the other order reads them, they confirm that one; some of each, and the
+    document has no known order. An order nobody was shown, or that stands beside rows nobody checked, isn't confirmed."""
+    fact = of(staging)
+    if fact is None:
+        return {}
+    seen = reread(staging, asked)
+    order, on = (of(seen) or fact)["order"], _on(staging)
+    kept = turned = 0
+    for r in _reads(seen):
+        if either_way(r.get("printed")) and (value := final(r["table"], r.get("i"), r["field"])):
+            kept += value == read(r["table"], r["printed"], order, on)[0]
+            turned += value == read(r["table"], r["printed"], OTHER[order], on)[0]
+    if kept and turned:
+        return {}
+    if turned:
+        return {"date_order": OTHER[order], "date_order_basis": PERSON}
+    if kept and (order != fact["order"] or (checked and asked in ORDERS and fact["basis"] not in KNOWN)):
+        return {"date_order": order, "date_order_basis": PERSON}
+    if order != fact["order"]:
+        return {}
+    return fields(fact) or ({"date_order": order, "date_order_basis": fact["basis"]} if "date_order" in staging["record"] else {})

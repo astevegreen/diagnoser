@@ -38,6 +38,7 @@ from functools import cached_property, lru_cache
 from pathlib import Path
 
 from diagnoser import body_scans, events, followups, panels, rowkey, semen, test_numbers
+from diagnoser.date_order import DAY_FIRST
 from diagnoser.errors import UserError
 from diagnoser.layout import DOC_ID
 
@@ -298,7 +299,8 @@ def _span(value: str | None) -> tuple[date, date] | None:
     return first, first
 
 
-def _dates(text: str, doc_date: str | None) -> list[When]:
+def _dates(text: str, doc_date: str | None, day_first: bool = False) -> list[When]:
+    """The dates a text gives; `day_first` is how its document prints them (date_order.py)."""
     out = []
     for m in _DATE.finditer(text):
         g = {k: v for k, v in m.groupdict().items() if v}
@@ -308,7 +310,7 @@ def _dates(text: str, doc_date: str | None) -> list[When]:
         month = _MONTHS[name.lower()] if name else next((int(v) for k, v in g.items() if re.fullmatch(r"m\d+", k)), None)
         if year and len(year) == 2:
             year = f"20{year}"
-        if "d2" in g and month and month > 12 >= int(day):  # day first is the only way to read it
+        if "d2" in g and month and (month > 12 >= int(day) or (day_first and int(day) <= 12)):  # else month first
             month, day = int(day), str(month)
         key = "-".join([year or "-", *([f"{month:02d}"] if month else []), *([f"{int(day):02d}"] if day else [])])
         span = _span(key) if year else None
@@ -524,6 +526,7 @@ class Doc:
     facility: str
     clinician: str
     local_note: bool
+    day_first: bool
     texts: list[tuple[str, str, dict]] = field(default_factory=list)  # (section, text, place)
     studies: list[tuple[str, frozenset[str], str]] = field(default_factory=list)  # (study, regions, side), from its rows (a semen analysis from its results)
     likely: list[tuple[str, frozenset[str], str]] = field(default_factory=list)  # the same, that its rows suggest but don't say
@@ -558,7 +561,7 @@ def _head(text: str) -> list[str]:
 
 def _load(conn: sqlite3.Connection, profile: str) -> dict[str, Doc]:
     docs = {r["doc_id"]: Doc(r["doc_id"], r["doc_type"] or "", r["doc_date"] or "", r["facility"] or "", r["clinician"] or "",
-                             (r["extractor_version"] or "").startswith(NOTE_VERSION))
+                             (r["extractor_version"] or "").startswith(NOTE_VERSION), r["date_order"] == DAY_FIRST)
             for r in conn.execute(
                 "SELECT d.* FROM documents d JOIN profiles p USING (profile_id) "
                 "WHERE p.token = ? AND d.status = 'verified' "
@@ -851,7 +854,7 @@ class _Finder:
         spans = s.studies
         if not spans or s.family or _FAMILY.search(s.text):
             return bool(spans)
-        dates = _dates(s.text, doc.doc_date)
+        dates = _dates(s.text, doc.doc_date, doc.day_first)
         for kind, a, b, code in spans:
             if code.isupper() and len(code) <= 3 and not any(c.islower() for c in s.text) and code.lower() in followups.CAPITALS_ONLY:
                 continue
@@ -937,7 +940,7 @@ class _Finder:
         found = list(self.lab_names.finditer(s.text))
         if not found or s.family or s.plan or _FAMILY.search(s.text) or _MEDICINE.search(s.text):
             return bool(found)
-        dates = _dates(s.text, doc.doc_date)
+        dates = _dates(s.text, doc.doc_date, doc.day_first)
         spans = [(m.start(), m.end()) for m in found]
         for m in found if dates else []:
             said = _read(s.text, *m.span(), dates, [x for x in spans if x != m.span()])

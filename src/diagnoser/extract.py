@@ -76,15 +76,16 @@ import contextlib
 import json
 import tomllib
 from dataclasses import dataclass, field, replace
+from datetime import date
 from functools import partial
 from pathlib import Path
 
 from diagnoser.config import EXTRACT_PAGE_CEILING
 from diagnoser.checks import (EVENTS, Check, check_dates, check_events, check_family, check_flags, check_homes, check_lab_rows, check_measurement_flags, check_measurements, check_own_conditions, check_doubts,
-                              check_skin_allergies, check_wrong_person, comparator, is_number, measured_fields, parse_range, printed_lines, signed_number, to_number, unread_result_rows)
-from diagnoser import cultures, doclines, family, ideas, questionnaires, sending, textdoc
+                              check_skin_allergies, check_wrong_person, comparator, page_dates, is_number, measured_fields, parse_range, printed_lines, signed_number, to_number, unread_result_rows)
+from diagnoser import cultures, date_order, doclines, family, ideas, questionnaires, sending, textdoc
 from diagnoser.contract import PROMPT_VERSION, TEXT_PROMPT_VERSION, Extraction, TextExtraction
-from diagnoser.dates import date_precision, detect_doc_date, is_iso_day, read_event_date, read_printed_date
+from diagnoser.dates import date_precision, detect_doc_date, is_iso_day, read_event_date
 from diagnoser.errors import UserError
 from diagnoser.inventory import PERSONAL, Inventory, is_read, profile_of, read_original, root_owners, sha256_file
 from diagnoser import ocr
@@ -282,12 +283,12 @@ def compare_measured_passes(first: list[dict], second: list[dict], pages: list[i
             if r["page"] in pages and value(r) not in again.get(key(r), set())]
 
 
-def compare_event_passes(table: str, first: list[dict], second: list[dict], pages: list[int]) -> list[Check]:
+def compare_event_passes(table: str, first: list[dict], second: list[dict], pages: list[int], *, day_first: bool = False) -> list[Check]:
     """`compare_passes` for vaccinations and procedures: both readings must agree on whether it happened, and when."""
     name, day, _ = EVENTS[table]
 
     def read(r: dict) -> tuple:
-        return r["page"], " ".join(_norm(t) for t in r[name].split()), r["status"], read_event_date(r.get(day))[0]
+        return r["page"], " ".join(_norm(t) for t in r[name].split()), r["status"], read_event_date(r.get(day), day_first=day_first)[0]
 
     again = {read(r) for r in second}
     return [Check(table, i, r["page"], "passes_disagree") for i, r in enumerate(first) if r["page"] in pages and read(r) not in again]
@@ -335,16 +336,19 @@ def _at(item) -> dict:
     return {"line": item.line, "line_end": item.line_end if item.line_end not in (None, item.line) else None}
 
 
-def to_record(ex: Extraction | TextExtraction, scrub: Scrubber, reads: list[dict] | None = None) -> dict:
+def to_record(ex: Extraction | TextExtraction, scrub: Scrubber, reads: list[dict] | None = None, order: dict | None = None) -> dict:
     """The extraction in the verified format, with free text scrubbed (PLAN §4.2).
 
-    A printed date (`03/14/2025`) is read month first as an ISO day; each one that was reinterpreted is
-    added to `reads` (table, row, field, the printed text, the ISO value) so the review screen can say so.
+    A printed date (`03/14/2025`) is read as an ISO day in the document's `order` (`date_order.work_out`), month first
+    without one; each one that was reinterpreted is added to `reads` (table, row, field, the printed text, the ISO
+    value) so the review screen can say so.
     A two-digit year is read as a past one, so only for the document's and the collection dates: a follow-up's
     due date can lie ahead, and keeps it as printed."""
 
+    which, on = (order["order"], date.fromisoformat(order["on"])) if order else (date_order.MONTH_FIRST, None)
+
     def day(value, table: str, i: int | None, field: str):
-        iso, printed = read_printed_date(value, past=field != "due_by")
+        iso, printed = date_order.read(table, value, which, on)
         if printed is not None and reads is not None:
             reads.append({"table": table, "i": i, "field": field, "printed": printed, "iso": iso})
         return iso
@@ -398,7 +402,7 @@ def to_record(ex: Extraction | TextExtraction, scrub: Scrubber, reads: list[dict
         _, col, happened = EVENTS[table]
         if row.status != happened:
             return None
-        iso, printed = read_event_date(getattr(row, col))
+        iso, printed = date_order.read(table, getattr(row, col), which, on)
         if printed is not None and reads is not None:
             reads.append({"table": table, "i": i, "field": col, "printed": printed, "iso": iso})
         return iso if date_precision(iso) else scrub(iso)
@@ -504,6 +508,9 @@ def stage(
     blanked = blank_identity_rows(full_record, scrub)
     checks = [*checks, *blanked]
     staging.pop("date_reads", None)
+    staging.pop("date_order", None)
+    if extra.get("date_order") is None:
+        extra.pop("date_order", None)
     staging |= {
         "doc_id": doc_id,
         "profile": profile,
@@ -566,6 +573,9 @@ def _maybe_auto_read(
         checks.append({"kind": "wrong_person"})
     if len(candidates) >= 2:
         checks.append({"kind": "multiple_candidate_dates"})
+    order = staging.get("date_order") or {}
+    if order.get("hold"):
+        checks.append({"kind": date_order.UNSURE})
     reading = {
         "reader": READER,
         "model": model,
@@ -577,7 +587,7 @@ def _maybe_auto_read(
         "lab_key": trust.lab_key(rec),
     }
     auto_rec = {k: v for k, v in rec.items() if v not in (None, "") and v != []}
-    auto_rec |= {"revision": 1, "machine": machine, "reading": reading}
+    auto_rec |= {"revision": 1, "machine": machine, "reading": reading} | date_order.fields(order)
     auto_rec.pop("verified_at", None)
     try:
         records.check_document(doc_id, auto_rec)
@@ -658,6 +668,9 @@ def extract_document(
     said = {"author": cleared.author, "approved": cleared.mark} if cleared else {}
     still = partial(sending.recheck, root, entry, path)  # reading the pages takes a while
     ex, cached = transcribe_cached(transcriber, TranscribeRequest(entry.sha256, tuple(read.inputs), before=still, **said), staging_path)
+    all_lines = [" ".join(line) for line in printed_lines(read.words)]
+    order = date_order.work_out(root, profile, entry.doc_id, all_lines, ex, scrub(ex.facility))
+    day_first = date_order.day_first(order)
     rows = [r.model_dump() for r in ex.lab_results]
     measured = [r.model_dump() for r in ex.measurements]
     found = scan_checks(check_lab_rows(rows, read.words) + check_measurements(measured, read.words, rows), read.scans)
@@ -666,19 +679,22 @@ def extract_document(
     found += [Check(t, i, getattr(ex, t)[i].page, "allergy_only_tested") for t, i in check_skin_allergies(
         [a.model_dump() for a in ex.allergies], [m.model_dump() for m in ex.med_mentions], measured, printed_lines(read.words))]
     events = {t: [r.model_dump() for r in getattr(ex, t)] for t in EVENTS}
-    found += [c for t, items in events.items() for c in check_events(t, items, read.words)]
+    found += [c for t, items in events.items() for c in check_events(t, items, read.words, day_first=day_first)]
     relatives = [r.model_dump() for r in ex.family_history]
     found += check_family(relatives, read.words) + check_own_conditions([r.model_dump() for r in ex.conditions], read.words)
     found += [c for t in ("conditions", "allergies") for c in check_doubts(t, [r.model_dump() for r in getattr(ex, t)], read.words)]
     others = {t: [r.model_dump() for r in getattr(ex, t)] for t in _READINGS}
     found += questionnaires.check(others["questionnaires"], read.words)
     found += cultures.check(others["cultures"], others["susceptibilities"], read.words, rows)
-    date_checks, candidates = check_dates(rows, measured, read.words, skip_dates=_birth_dates(root))
+    births = _birth_dates(root)
+    date_checks, candidates = check_dates(rows, measured, read.words, skip_dates=births, day_first=day_first)
     found += date_checks
     poor = poor_pages(read, found)
     unread = unread_result_rows(rows, measured, read.words, others)
-    all_lines = [" ".join(line) for line in printed_lines(read.words)]
     extra: dict = {"poor_pages": poor, "speaker_marks": ideas.shows_speakers(all_lines)}
+    if order:  # the dates Review offers in either order, for a person who switches it
+        turned = {d.iso for ws in read.words.values() for d in page_dates(ws, skip_dates=births, day_first=not day_first)}
+        extra["date_order"] = order | {"offered": {order["order"]: candidates, date_order.OTHER[order["order"]]: sorted(turned)}}
     if unread:
         extra["unread_rows"] = unread
     if len(candidates) >= 2:
@@ -699,12 +715,12 @@ def extract_document(
         found += compare_passes(rows, [r.model_dump() for r in second.lab_results], poor)
         found += compare_measured_passes(measured, [r.model_dump() for r in second.measurements], poor)
         for t, items in events.items():
-            found += compare_event_passes(t, items, [r.model_dump() for r in getattr(second, t)], poor)
+            found += compare_event_passes(t, items, [r.model_dump() for r in getattr(second, t)], poor, day_first=day_first)
         found += compare_family_passes(relatives, [r.model_dump() for r in second.family_history], poor)
         for t, items in others.items():
             found += compare_other_passes(t, items, [r.model_dump() for r in getattr(second, t)], poor)
     reads: list[dict] = []
-    rec = to_record(ex, scrub, reads) | _authored(entry)
+    rec = to_record(ex, scrub, reads, order) | _authored(entry)
     extra["date_reads"] = reads
     if not rec.get("doc_date"):
         header_lines = read.inputs[0].text_layer.splitlines() if read.inputs and read.inputs[0].text_layer else None
@@ -835,6 +851,7 @@ def extract_pages_as_note(
     if detected:
         record["doc_date"] = detected
     extra: dict = {"ocr_engine": f"{getattr(engine, 'name', 'ocr')} {engine.version()}"} if scans else {}
+    extra["date_order"] = date_order.work_out(root, profile, entry.doc_id, raw_texts)
     wrong = _wrong_person(root, profile, "\n".join(raw_texts))
     if wrong:
         extra["wrong_person"] = wrong
@@ -855,6 +872,7 @@ def extract_text_as_note(
 ) -> None:
     """A route B document stored locally as one scrubbed note, without calling Gemini."""
     lines, encoding = textdoc.read_lines(path, entry.format)
+    order = date_order.work_out(root, profile, entry.doc_id, lines)
     wrong = _wrong_person(root, profile, "\n".join(lines))
     converter = textdoc.converter_version(entry.format)
     if entry.format in doclines.VERSIONS or entry.author in PERSONAL:  # a converter's mark inside a listed name hides it from the scrubber
@@ -868,7 +886,7 @@ def extract_text_as_note(
     if detected:
         record["doc_date"] = detected
     staging_path = root / "staging" / profile / f"{entry.doc_id}.json"
-    extra = {"converter": converter, "encoding": encoding, "uncited_lines": []}
+    extra = {"converter": converter, "encoding": encoding, "uncited_lines": [], "date_order": order}
     if wrong:
         extra["wrong_person"] = wrong
         rep.checks["wrong_person"] = rep.checks.get("wrong_person", 0) + 1
@@ -919,13 +937,14 @@ def extract_text_document(
     request = replace(_text_request(entry, masked, cleared), before=partial(sending.recheck, root, entry, path, masked))
     ex, cached = transcribe_cached(transcriber, request, staging_path)
     rows = {t: [r.model_dump() for r in getattr(ex, t)] for t in textdoc.TABLES}
-    found, uncited = textdoc.check_text(rows, masked)
-    extra = {"converter": request.converter, "encoding": encoding, "uncited_lines": uncited, "speaker_marks": ideas.shows_speakers(masked)}
+    order = date_order.work_out(root, profile, entry.doc_id, lines, ex, scrub(ex.facility))
+    found, uncited = textdoc.check_text(rows, masked, day_first=date_order.day_first(order))
+    extra = {"converter": request.converter, "encoding": encoding, "uncited_lines": uncited, "speaker_marks": ideas.shows_speakers(masked), "date_order": order}
     if wrong:
         extra["wrong_person"] = wrong
         rep.checks["wrong_person"] = rep.checks.get("wrong_person", 0) + 1
     reads = []
-    rec = to_record(ex, scrub, reads) | _authored(entry)
+    rec = to_record(ex, scrub, reads, order) | _authored(entry)
     extra["date_reads"] = reads
     if not rec.get("doc_date"):
         detected = detect_doc_date(entry.path, masked[:15], scrub=scrub)

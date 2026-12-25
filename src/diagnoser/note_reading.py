@@ -232,8 +232,8 @@ def _combined(root: Path, note: Held, read: dict, checks: list[dict], extra: dic
         if rows := [*(note.record.get(t) or []), *(read.get(t) or [])]:
             record[t] = rows
     before = copy.deepcopy({k: v for k, v in old.items() if k != "transcripts"})
-    out = {k: v for k, v in old.items() if k not in ("review", "verified_at", "reopened", "date_reads", "reading")}
-    out |= {k: v for k, v in extra.items() if k != "date_reads"}
+    out = {k: v for k, v in old.items() if k not in ("review", "verified_at", "reopened", "date_reads", "date_order", "reading")}
+    out |= {k: v for k, v in extra.items() if k != "date_reads" and not (k == "date_order" and v is None)}
     out |= {
         "doc_id": note.doc_id, "profile": note.profile, "status": "staged", "record": record,
         "checks": [c | {"index": c["index"] + carried.get(c["table"], 0)} for c in checks],

@@ -63,20 +63,20 @@ def _links(rows: Rows, profile: str, book: issues.Book) -> dict[tuple[str, int],
     return out
 
 
-def _date(value) -> str:
+def _date(value, day_first: bool) -> str:
     """A date as the form takes it, or "" for one it can't ("six months")."""
-    got = read_event_date(value)[0] if value else None
+    got = read_event_date(value, day_first=day_first)[0] if value else None
     return got if date_precision(got) else ""
 
 
-def _start(item: dict) -> dict:
+def _start(item: dict, day_first: bool) -> dict:
     """What "Start an issue from this" is filled in with: the row's own words, for the owner to change."""
-    labels, ended, status = review.labels(TABLE), _date(item.get("ended")), item.get("status")
+    labels, ended, status = review.labels(TABLE), _date(item.get("ended"), day_first), item.get("status")
     noted = "; ".join(f"{labels[k]}: {item[k]}" for k in _NOTED if item.get(k))
     over = status == ideas.RESOLVED or bool(ended and status != ideas.ACTIVE)
     return {
         "title": str(item.get("title") or "")[:issues.TEXT_MAX], "body_site": str(item.get("body_site") or "")[:issues.TEXT_MAX], "body_system": None,
-        "onset": _date(item.get("onset")), "notes": noted[:issues.NOTE_MAX],
+        "onset": _date(item.get("onset"), day_first), "notes": noted[:issues.NOTE_MAX],
         "over": over, "ended": ended if over else "",  # an end beside "still there" would be refused as it stands
     }
 
@@ -105,7 +105,7 @@ def picked(root: Path, profile: str, book: issues.Book, form: dict) -> dict:
     return named | {"row_key": rowkey.keys(rec, TABLE)[at]}
 
 
-def for_rows(root: Path, profile: str, doc_id: str, items: list, keys: list[str]) -> tuple[dict[int, dict], list[dict]]:
+def for_rows(root: Path, profile: str, doc_id: str, items: list, keys: list[str], *, day_first: bool = False) -> tuple[dict[int, dict], list[dict]]:
     """For a document's Rows page: place -> the issues the symptom is in (`in_issues`), or what the two forms are filled in
     with (`symptom`); and the profile's issues, to pick one from."""
     book = issues.load(root, profile)
@@ -116,7 +116,7 @@ def for_rows(root: Path, profile: str, doc_id: str, items: list, keys: list[str]
         if mine:
             out[i] = {"in_issues": [book.issues[(profile, x)] for x in mine]}
         elif isinstance(item, dict):
-            out[i] = {"symptom": {"doc_id": doc_id, "row_key": keys[i], "start": _start(item)}}
+            out[i] = {"symptom": {"doc_id": doc_id, "row_key": keys[i], "start": _start(item, day_first)}}
     return out, listed(book, profile)
 
 

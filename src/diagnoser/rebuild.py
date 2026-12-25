@@ -58,7 +58,8 @@ CREATE TABLE documents (
     machine TEXT,
     extractor_version TEXT,
     held_rows INTEGER NOT NULL DEFAULT 0,
-    auto_read_rows INTEGER NOT NULL DEFAULT 0
+    auto_read_rows INTEGER NOT NULL DEFAULT 0,
+    date_order TEXT CHECK (date_order IN ('month_first', 'day_first'))
 );
 CREATE TABLE events (
     id INTEGER PRIMARY KEY,
@@ -78,11 +79,11 @@ CREATE TABLE events (
 DOC_COLUMNS = (
     "sha256", "root_token", "source_kind", "doc_type", "doc_date", "facility", "clinician", "pages", "page_kinds",
     "lines", "mapping", "authored_by", "quality", "status", "verified_at", "revision", "machine", "extractor_version",
-    "held_rows", "auto_read_rows",
+    "held_rows", "auto_read_rows", "date_order",
 )
 # The fields a verified JSON sets on its document; the inventory's hash, root and page kinds stay.
 DOC_FIELDS = (
-    "source_kind", "doc_type", "doc_date", "facility", "clinician", "pages", "lines", "mapping", "authored_by", "quality", "verified_at", "revision", "machine", "extractor_version")
+    "source_kind", "doc_type", "doc_date", "facility", "clinician", "pages", "lines", "mapping", "authored_by", "quality", "verified_at", "revision", "machine", "extractor_version", "date_order")
 
 
 def _canon_json(obj) -> str:
