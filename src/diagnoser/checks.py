@@ -1163,8 +1163,10 @@ def _labelled_birth(before: str) -> bool:
 
 
 # A date in numbers, its parts joined alike: 14/03/2025, 14.03.2025, 14-03-2025. A two-digit year with slashes only, as
-# `dates.read_printed_date` reads them. Never a piece of a longer number or a version ("1.10.03.2025").
-_NUMERIC_DATE = re.compile(r"(?<![\w/.-])(\d{1,2})(?:(/)(\d{1,2})/(\d{4}|\d{2})|([.-])(\d{1,2})\5(\d{4}))(?:(?=T\d)|(?![\w/-]|\.\d))")
+# `dates.read_printed_date` reads them. Never a piece of a longer number or a version ("1.10.03.2025"), but either end of
+# a range is one ("05/03/2025-14/03/2025").
+_NUMERIC_DATE = re.compile(r"(?:(?<![\w/.-])|(?<=/\d{4}-))(\d{1,2})(?:(/)(\d{1,2})/(\d{4}|\d{2})|([.-])(\d{1,2})\5(\d{4}))(?:(?=T\d|-\d{1,2}/\d)|(?![\w/-]|\.\d))")
+_SPACED_DATE = re.compile(r"\b(\d{1,2})\s*/\s*(\d{1,2})\s*/\s*(\d{4}|\d{2})\b")  # "14 / 03 / 2025"
 
 
 def _on_calendar(year: int, month: int, day: int) -> str | None:
@@ -1179,14 +1181,15 @@ def prints_days_first(words_by_page: dict[int, list[Word]], *, birth_dates: set[
 
     Dates are read month first (owner, D-4), so 05/03/2025 becomes 3 May. What shows the day comes first is another date
     in numbers that is a day only that way (14/03/2025, a birth date included), or a labelled birth date that is one of
-    `birth_dates` only that way. A date that fits month first alone (03/14/2025) speaks against it for the dates written
-    with the same mark, so an odd number shaped like a date (24-10-2011) doesn't make a month-first report doubtful.
+    `birth_dates` only that way. It counts for the dates written with the same mark, whatever else they show, since a document
+    that mixes both orders is unclear. It counts for the other marks too, unless those show the month first (03/14/2025) or
+    it is written with dashes, as an accession number can be (24-10-2011).
     A document whose dates all fit both ways shows nothing, and one with no such date has none to misread."""
     shown: dict[str, set[str]] = {}  # the mark between the parts -> which orders its dates show
     unsure: set[str] = set()  # the marks of the dates that fit both ways
     for words in words_by_page.values():
         for line in rows(words):
-            text = re.sub(r"\s*/\s*", "/", " ".join(w.text for w in line))
+            text = _SPACED_DATE.sub(r"\1/\2/\3", " ".join(w.text for w in line))
             for m in _NUMERIC_DATE.finditer(text):
                 mark = m.group(2) or m.group(5)
                 a, b, y = (int(p) for p in (m.group(1), m.group(3) or m.group(6), m.group(4) or m.group(7)))
@@ -1204,7 +1207,7 @@ def prints_days_first(words_by_page: dict[int, list[Word]], *, birth_dates: set[
                         unsure.add(mark)
                 elif month_first or day_first:
                     shown.setdefault(mark, set()).add("month" if month_first else "day")
-    anywhere = any("day" in orders for orders in shown.values())
+    anywhere = any("day" in orders for mark, orders in shown.items() if mark != "-")
     return any("day" in shown.get(mark, ()) or (anywhere and "month" not in shown.get(mark, ())) for mark in unsure)
 
 

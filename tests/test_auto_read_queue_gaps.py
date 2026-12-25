@@ -252,6 +252,9 @@ def _page(*lines: str) -> dict[int, list[Word]]:
     ("Collected: 05.03.2025", "Printed: 14.03.2025"),
     ("Collected: 05/03/25", "Printed: 14/03/25"),
     ("Collected: 05-03-2025", "Printed: 14/03/2025"),
+    ("Period 05/03/2025 / 14/03/2025",),
+    ("Period 05/03/2025-14/03/2025",),
+    ("Collected: 05/03/2025", "Reported: 05/14/2025", "Received: 24/10/2025"),  # both orders: unclear, so a person looks
     ("Collected: 05 / 03 / 2025", "Printed: 14/03/2025T09:30"),
     ("Collected: 05/03/2025", "DOB: 02/01/1990"),  # a known birth date, 2 January
 ])
@@ -263,6 +266,7 @@ def test_a_document_that_shows_days_first_has_its_dates_doubted(lines):
     ("Collected: 05/03/2025", "Reported: 05/04/2025"),  # nothing shows the order
     ("Collected: 05/03/2025", "Reported: 05/14/2025", "DOB: 12/25/1980"),
     ("Collected: 05/03/2025", "Reported: 05/14/2025", "Accession 24-10-2011"),  # an ID shaped like a date
+    ("Collected: 05/03/2025", "Reported: 05/04/2025", "Accession 24-10-2011"),
     ("Collected: 05/03/2025", "DOB: 01/02/1990"),  # 2 January, month first
     ("Collected: 05/03/2025", "DOB: 03/04/1971"),  # not a birth date we know
     ("Collected: 05/03/2025", "Phone 555-13-10-2020 lot 1.14.03.2025 ratio 14/03"),
@@ -311,4 +315,4 @@ def test_extract_does_not_read_a_day_first_report_automatically(fx, reported, he
         assert staging["record"]["lab_results"][0]["collected_at"] == "2025-05-03"  # stored month first, as decided (D-4)
         _state, c = _client(fx)
         text = c.get(f"/review/pa/{entry.doc_id}").text
-        assert "This document prints its dates day first" in text and review.CHECK_LABELS["day_first_dates"].replace("'", "&#39;") in text
+        assert "A date on this document only makes sense day first" in text and review.CHECK_LABELS["day_first_dates"].replace("'", "&#39;") in text

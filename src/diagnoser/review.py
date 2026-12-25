@@ -239,7 +239,7 @@ CHECK_LABELS = {
     "date_not_printed": "this date isn't printed with that much detail; keep only the year or the month if that is all there is",
     "collection_date_not_printed": "this collection date isn't printed on the document; check the page",
     "date_from_other_column": "this value sits under a different date column on the page; check the date",
-    "day_first_dates": "this document prints its dates day first, and dates here are read month first; check this row's date against the page",
+    "day_first_dates": "this document seems to print its dates day first, and dates here are read month first; check this row's date against the page",
     "date_left_out": "a date was read for something that didn't happen, so it was left out",
     "date_ahead": "the date is in the future; something planned isn't done",
     "event_date_unread": "the date can't be read; type it as YYYY-MM-DD, YYYY-MM or YYYY, with the detail that is printed",
@@ -274,7 +274,7 @@ CHECK_LABELS = {
 # What Review says once, above the rows, for a check about the whole document. The last two reach it only from a verified
 # file (`_staging_from_verified`), which keeps that they were raised but not the names or the dates.
 DOC_CHECK_LABELS = {
-    "day_first_dates": "This document prints its dates day first (another date on it shows it), but dates here are read month first, "
+    "day_first_dates": "A date on this document only makes sense day first, so its other dates may be day first too. Dates here are read month first, "
                        "so 05/03 becomes 3 May. Compare the document date and every row's date with the page before verifying.",
     "wrong_person": "This document may print another person's name and not this one's. Check that it is in the right person's folder before verifying.",
     "multiple_candidate_dates": "This document prints several dates. Check that each row has its collection date.",
