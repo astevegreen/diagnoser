@@ -43,6 +43,7 @@ class _Held:
     identity: Any = field(default=None, repr=False)
     archive: Path | None = field(default=None, repr=False)
     counts: dict | None = field(default=None, repr=False)
+    apart: int | None = None  # page_restore.not_in_backup when the comparison was last opened
 
 
 def backup_router(state, render, load) -> APIRouter:
@@ -247,14 +248,15 @@ def backup_router(state, render, load) -> APIRouter:
         try:
             now = page_restore.here(cfg.data_root)
             newer = bool(now.files and coming.last_change and max(now.last_entry, now.last_change) > coming.last_change)
-            apart = 0 if newer else page_restore.not_in_backup(cfg.data_root, opened.counts)
+            if not newer and (status == 200 or opened.apart is None):  # a refused form shows the last answer: it reads every file
+                opened.apart = page_restore.not_in_backup(cfg.data_root, opened.counts)
             reads = any(page_restore.holds_papers(p) for p in cfg.raw_roots.values())
         except (UserError, OSError):
             return _restore_page(request, cfg, 422, error=UNREADABLE)
         return _page(request, "restore_review.html", status, cfg=cfg, **{
             "ticket": opened.ticket, "now": now, "coming": coming, "papers": opened.counts["raw"],
             "made_on": opened.counts["machine"], "in_drive": drive_mode(cfg.data_root) != "local",
-            "newer_here": newer, "apart": apart,
+            "newer_here": newer, "apart": opened.apart,
             "reads_papers": reads, "take_papers": not reads, "papers_folder": str(_new_folder(state.ctx.home / "Restored papers")),
             "set_aside": False, **model,
         })

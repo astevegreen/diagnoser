@@ -578,7 +578,7 @@ def shown(staging: dict, said: bool = False) -> dict | None:
     # A date typed over, or one whose row has moved since: the switch leaves it, so the page says so.
     apart = sum((_place(staging["record"], r) or {}).get(r.get("field")) != r.get("iso") for r in either)
     return {
-        "apart": apart, "standing": len(either) - apart, "mixed": fact["basis"] == CONFLICT,
+        "apart": apart, "standing": len(either) - apart,
         "order": order, "words": _WORDS[order], "why": _WHY[PERSON if said else fact["basis"]],
         "other": OTHER[order], "other_words": _WORDS[OTHER[order]], "said": said, "unsure": bool(fact.get("hold")) and not said,
         "examples": [{"printed": r["printed"], "now": r["iso"], "other": read(r["table"], r["printed"], OTHER[order], _on(staging))[0]} for r in either[:1]],

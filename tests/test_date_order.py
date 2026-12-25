@@ -601,16 +601,21 @@ def test_the_page_says_what_an_answer_does_only_where_it_does_it(reports):
     def said(doc):
         text = html.unescape(page.get(f"/review/pa/{doc}").text)
         assert 'id="date-order"' in text
-        return "counts as a yes" in text, "are read the same way" in text, "has used both orders" in text
+        assert "are then read the same way, unless its checked reports have used both orders" in text  # true of every basis
+        return "counts as a yes" in text
 
     first = reports.add()
-    assert said(first) == (True, True, False)
+    assert said(first)
     typed = {f: "2025-07-01" for f in ("doc_date", "lab-0-collected_at", "lab-1-collected_at")}
     reports.verify(first, **typed)
     review.reopen(reports.root, "pa", first, "desktop")
-    assert said(first) == (False, True, False)  # no date still stands as it was read, so verifying confirms nothing
+    assert not said(first)  # no date still stands as it was read, so verifying confirms nothing
     proved = reports.add("14/03/2025", also=["Sent: 03/14/2025"])
-    assert said(proved) == (False, False, True)
+    assert not said(proved)
+    reports.verify(reports.add("14/04/2025"))
+    reports.verify(reports.add("04/15/2025"))
+    mixed = reports.add("06/04/2025")  # its lab has used both orders
+    assert reports.staged(mixed)["date_order"]["basis"] == "unset" and said(mixed)
 
 
 def test_setup_asks_how_dates_are_written(reports):

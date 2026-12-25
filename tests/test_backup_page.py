@@ -298,7 +298,14 @@ def test_an_entry_saved_after_todays_backup_is_warned_of(made, monkeypatch):
     assert "in the backup, or" not in page and "newer than the backup" not in page
     log = sorted((m.root / "events").rglob("*.jsonl"))[0]
     log.write_bytes(log.read_bytes() + b"{}\n")
-    assert "1 file of records here isn't in the backup, or differs from it." in m.review()
+    warning = "1 file of records here isn't in the backup, or differs from it."
+    assert warning in m.review()
+    calls = []
+    monkeypatch.setattr(page_restore, "not_in_backup", lambda *a: calls.append(a) or 0)
+    ticket = re.search(r'name="ticket" value="([^"]+)"', m.client.get("/setup/restore/review").text).group(1)
+    calls.clear()
+    refused = m.client.post("/setup/restore/run", data={"ticket": ticket}, headers={"origin": ORIGIN})
+    assert refused.status_code == 422 and not calls  # the files are not all read again for a box left empty
 
 
 def test_both_sides_count_the_same_files(made):
@@ -326,6 +333,9 @@ def test_the_next_step_is_offered_only_when_there_is_one(made):
     assert task.status == "completed" and offered(r) == ["/setup/restore/review"]
     task.status = "running"
     assert offered(r) == []
+    js = m.client.get("/static/enhance.js").text  # and the page shows the step itself when the task ends
+    ended = js[js.index("function initTaskPage"):]
+    assert ended.index("card.dataset.taskStatus = st.status;") < ended.index('querySelectorAll("[data-task-when]")') < ended.index("steps[i].hidden =")
 
 
 def test_a_folder_of_papers_in_use_keeps_its_place(made):
