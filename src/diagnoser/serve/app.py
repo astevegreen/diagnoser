@@ -210,7 +210,9 @@ MESSAGES = {
     "med_plan_cleared": ("ok", "Planned dates taken away. The item counts as current until it is stopped."),
     "rec_added": ("ok", "Added to the log, and the question is answered."),
     "rec_linked": ("ok", "Linked: that name now counts as this item."),
-    "rec_dismissed": ("ok", "Dismissed, with your reason kept."),
+    "rec_updated": ("ok", "Your medicine list is updated, and the question is answered."),
+    "rec_dismissed": ("ok", "Your list stays as it is, and the question is answered."),
+    "med_renamed": ("ok", "Name saved. Its history, dates and links stay with it."),
     "rec_confirmed": ("ok", "Confirmed: it is on the log, marked as taken from your records, and the suggestion is answered."),
     "units_iu_named": ("ok", "Saved: units and IU now count as the same for that ingredient, so its doses that differed only by them match."),
     "units_iu_undone": ("ok", "Undone: units and IU count as different again for that ingredient; its dose questions come back after Update database on Setup."),
@@ -255,7 +257,7 @@ MESSAGES = {
 MESSAGES |= {
     f"{k}_flag": ("warn", f"{MESSAGES[k][1]} A safety rule you accepted now raises a red flag: read it on the Issues page.")
     for k in ("med_added", "med_started", "med_start_corrected", "med_start_corrected_planned", "med_start_corrected_past", "med_planned", "med_plan_cleared",
-              "rec_added", "rec_confirmed", "phone_mapped", "phone_added")
+              "med_renamed", "rec_added", "rec_updated", "rec_confirmed", "phone_mapped", "phone_added")
 }
 _DOC_FIELD = re.compile(rf"doc-({DOC_ID})")
 _PICTURE_FIELD = re.compile(rf"pic-({DOC_ID})")
@@ -694,8 +696,8 @@ def _refresh_form(state: ServeState, cfg: MachineConfig) -> None:
         state.log(exc)
 
 
-def _auto_rebuild(state: ServeState, cfg: MachineConfig) -> None:
-    """Refresh health.sqlite after an owner save without ever failing or rolling back the save."""
+def _auto_rebuild(state: ServeState, cfg: MachineConfig) -> bool:
+    """Refresh health.sqlite after an owner save without ever failing or rolling back the save. True when it was refreshed."""
     from diagnoser import rebuild, setup_page
 
     if not state.run_lock.acquire(blocking=False):
@@ -704,7 +706,7 @@ def _auto_rebuild(state: ServeState, cfg: MachineConfig) -> None:
             "Saved, but the database refresh was skipped because another setup task is running. "
             "Click Update database on Setup when it finishes.",
         )
-        return
+        return False
     try:
         gates.check_encryption(state.ctx, cfg, what="Update database")
         rebuild.run_rebuild(state.ctx, cfg)
@@ -735,8 +737,10 @@ def _auto_rebuild(state: ServeState, cfg: MachineConfig) -> None:
         )
     else:
         state.set_rebuild_notice("ok", "Database refreshed.")
+        return True
     finally:
         state.run_lock.release()
+    return False
 
 
 def page_model(state: ServeState) -> dict:
@@ -1407,6 +1411,80 @@ def create_app(state: ServeState) -> FastAPI:
             **model,
         )
 
+    def _after_verify(cfg, profile: str, doc_id: str, msg: str) -> str:
+        """Where a verified document leads: the next one waiting, or the queue when none is."""
+        from diagnoser import review
+
+        target = f"/review/next?msg={msg}" if review.queue(cfg.data_root, auto_read=bool(cfg.auto_read_digital_labs)) else f"/review?msg={msg}"
+        return f"{target}&ruled={profile}/{doc_id}" if review.ruled_out(cfg.data_root, profile, doc_id) else target
+
+    def _medicine_questions(cfg, profile: str, doc_id: str) -> list[dict]:
+        """What a verified document says about a medicine and the list doesn't (medquestions.py). Empty when that can't be
+        read just now: the verify stands, and Medications asks again."""
+        from diagnoser import medications, medquestions, reconcile
+
+        try:
+            log = medications.load(cfg.data_root, profile)
+            if log.files_skipped:
+                return []
+            rows = reconcile.open_rows(state.ctx.cache_db, cfg.data_root, profile)
+            return medquestions.after_verify(rows, doc_id, log, date.today().isoformat())
+        except (UserError, OSError, sqlite3.Error) as exc:
+            state.log(exc)
+            return []
+
+    def _medicines_page(request: Request, cfg, profile: str, doc_id: str, was: str, later: int, *, msg: str = "", error: str | None = None,
+                        form: dict | None = None):
+        from diagnoser import medications, medquestions
+
+        was = was if was in ("verified", "revised") else "verified"
+        asked = _medicine_questions(cfg, profile, doc_id)
+        # `later` counts the questions left for later: they stay first in the order, and no name goes in the address
+        if later < 0 or later >= len(asked):
+            return RedirectResponse(_after_verify(cfg, profile, doc_id, msg if msg in MESSAGES else was), status_code=303)
+        here = f"/review/{profile}/{doc_id}/medicines"
+        q = medquestions.refill(asked[later], form) if form else asked[later]
+        items = [i for i in medications.load(cfg.data_root, profile).items.values() if i["profile"] == profile]
+        return _render(
+            "review_medicines.html",
+            422 if error else 200,
+            mode=state.mode, message=MESSAGES.get(msg), rebuild_notice=state.pop_rebuild_notice(), error=error,
+            nav=build_nav_context(state, request, cfg, profile), profile=profile, q=q,
+            action=f"{here}?was={was}&later={later}", later=f"{here}?was={was}&later={later + 1}", more=len(asked) - later - 1,
+            all_items=sorted(items, key=lambda i: i["name_entered"].casefold()), kinds=medications.KIND_LABELS,
+            frequencies=[k for k in medications.FREQUENCIES if k],
+        )
+
+    @app.get("/review/{profile}/{doc_id}/medicines")
+    async def review_medicines(request: Request, profile: str, doc_id: str, was: str = "", later: int = 0, msg: str = ""):
+        cfg = _load(state)
+        if cfg is None or not cfg.data_root or not _REVIEW_DOC.fullmatch(f"{profile}/{doc_id}"):
+            return RedirectResponse("/review", status_code=303)
+        return _medicines_page(request, cfg, profile, doc_id, was, later, msg=msg)
+
+    @app.post("/review/{profile}/{doc_id}/medicines")
+    async def review_medicines_answer(request: Request, profile: str, doc_id: str, was: str = "", later: int = 0):
+        from diagnoser import medications
+
+        cfg = _load(state)
+        if (cfg is None or not cfg.data_root or not _REVIEW_DOC.fullmatch(f"{profile}/{doc_id}")
+                or profile not in [t for t, _ in _profiles(cfg.data_root)]):
+            return RedirectResponse("/review", status_code=303)
+        form = {k: v for k, v in (await request.form()).items() if isinstance(v, str)}
+        try:
+            if form.get("action") not in ("reconcile_update", "reconcile_add", "reconcile_link", "reconcile_dismiss"):
+                raise UserError("unknown action")
+            msg = medications.act(cfg.data_root, profile, form, cfg.machine_id, cache_db=state.ctx.cache_db)
+        except (UserError, OSError) as exc:  # an OSError's text can hold a path, so it gets a fixed message
+            reason = str(exc) if isinstance(exc, UserError) else "the event file couldn't be written; try again"
+            return _medicines_page(request, cfg, profile, doc_id, was, later, error=reason, form=medications.shown_again(cfg.data_root, form))
+        _refresh_form(state, cfg)
+        _auto_rebuild(state, cfg)
+        if form["action"] == "reconcile_add":
+            _maybe_start_bg_med_lookup(state, cfg)
+        was = was if was in ("verified", "revised") else "verified"
+        return RedirectResponse(f"/review/{profile}/{doc_id}/medicines?was={was}&later={max(later, 0)}&msg={msg}", status_code=303)
+
     @app.post("/review/{profile}/{doc_id}")
     async def review_save(profile: str, doc_id: str, request: Request):
         from diagnoser import date_settle, review, sending
@@ -1437,12 +1515,11 @@ def create_app(state: ServeState) -> FastAPI:
                     sending.keep_author(cfg.data_root, doc_id, form.get("authored_by"))
                 except (UserError, OSError) as exc:
                     state.log(exc)
-                _auto_rebuild(state, cfg)
+                refreshed = _auto_rebuild(state, cfg)
                 msg_key = "revised" if ev["revision"] > 1 else "verified"
-                target = f"/review/next?msg={msg_key}" if review.queue(cfg.data_root, auto_read=bool(cfg.auto_read_digital_labs)) else f"/review?msg={msg_key}"
-                if review.ruled_out(cfg.data_root, profile, doc_id):
-                    target += f"&ruled={profile}/{doc_id}"
-                return RedirectResponse(target, status_code=303)
+                if refreshed and _medicine_questions(cfg, profile, doc_id):  # what it says about a medicine and the list doesn't
+                    return RedirectResponse(f"/review/{profile}/{doc_id}/medicines?was={msg_key}", status_code=303)
+                return RedirectResponse(_after_verify(cfg, profile, doc_id, msg_key), status_code=303)
             if action == "dismiss":
                 review.dismiss(cfg.data_root, profile, doc_id, cfg.machine_id, reason=form.get("reason", ""))
                 _auto_rebuild(state, cfg)
@@ -2497,7 +2574,7 @@ def create_app(state: ServeState) -> FastAPI:
 
     @app.post("/medications/{profile}")
     async def medications_save(profile: str, request: Request):
-        from diagnoser import medications
+        from diagnoser import medications, medquestions
 
         cfg = _load(state)
         if cfg is None or not cfg.data_root or profile not in [t for t, _ in _profiles(cfg.data_root)]:
@@ -2512,6 +2589,10 @@ def create_app(state: ServeState) -> FastAPI:
             # An OSError's text can hold a path, so it gets a fixed message.
             reason = str(exc) if isinstance(exc, UserError) else "the event file couldn't be written; try again"
             model = _medications_model(request, cfg, profile)
+            typed = medications.shown_again(cfg.data_root, form)
+            if form.get("action") == "add":  # keep what was typed: it isn't saved anywhere yet
+                model |= {"typed": typed, "ask_strength": exc if isinstance(exc, medications.AskStrength) else None}
+            model["reconcile"] = [medquestions.refill(r, typed) if r["kind"] != "proposed" else r for r in model.get("reconcile", [])]
             if model.get("unread") and form.get("return_to") == "home":  # back to where it was sent from, which says so too
                 state.set_home_notice("fail", f"Not saved: {reason}.")
                 return RedirectResponse(f"/?profile={profile}#dash-medications", status_code=303)
@@ -2528,7 +2609,7 @@ def create_app(state: ServeState) -> FastAPI:
             )
         _refresh_form(state, cfg)
         _auto_rebuild(state, cfg)
-        if form.get("action") in ("add", "reconcile_add", "reconcile_confirm"):
+        if form.get("action") in ("add", "rename", "reconcile_add", "reconcile_confirm"):
             _maybe_start_bg_med_lookup(state, cfg)
         if form.get("return_to") == "home":
             return RedirectResponse(f"/?profile={profile}&msg={msg}#dash-medications", status_code=303)

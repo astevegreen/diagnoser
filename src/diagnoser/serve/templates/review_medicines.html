@@ -1,0 +1,19 @@
+{% extends "base.html" %}
+{% from "_medicine_fields.html" import question_body with context %}
+{% block title %}Your medicines · Diagnoser{% endblock %}
+{# What a paper just verified says about a medicine and the list doesn't, one question at a time (medquestions.py). #}
+{% block body %}
+<header class="page-head">
+  <h1>Your medicines</h1>
+  <p class="page-lede">The paper you just checked is saved. It and your medicine list say different things. Nothing on your list changes until you say so.</p>
+</header>
+{% if message %}<p class="banner {{ message[0] }}">{{ message[1] | linked }}</p>{% endif %}
+{% if rebuild_notice and rebuild_notice[0] != "ok" %}<p class="banner {{ rebuild_notice[0] }}" role="status">{{ rebuild_notice[1] | linked }}</p>{% endif %}
+{% if error %}<p class="banner fail" role="alert">Not saved: {{ error | linked }}.</p>{% endif %}
+<section id="medicine-question">
+  <h2>{{ q.title }}</h2>
+  {{ question_body(q, "ask", action, later=later, chips=false) }}
+  {% if more %}<p class="muted">{{ more }} more question{{ "" if more == 1 else "s" }} after this one.</p>{% endif %}
+  <p class="muted">A question you leave for later stays on Home and on <a href="/medications?profile={{ profile }}#reconcile">Medications</a>.</p>
+</section>
+{% endblock %}

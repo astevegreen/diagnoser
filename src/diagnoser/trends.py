@@ -248,7 +248,7 @@ def med_periods(conn: sqlite3.Connection, profile: str, first: str, last: str) -
 
 def _ingredients(period: dict) -> set[str]:
     """The item's ingredient names, casefolded."""
-    return {i["name"].casefold() for i in _ingredient_rows(period)}
+    return {n.casefold() for i in _ingredient_rows(period) for n in (i["name"], *i.get("aka", ()))}
 
 
 def _ingredient_rows(period: dict) -> list[dict]:

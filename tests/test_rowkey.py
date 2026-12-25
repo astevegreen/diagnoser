@@ -456,7 +456,7 @@ def test_the_medications_page_sends_the_key_and_a_form_from_before_the_rows_move
     client = TestClient(create_app(ServeState(ctx=mfx.ctx, port=PORT, mode="fixtures")), base_url=ORIGIN, follow_redirects=False)
     page = client.get("/medications").text
     key = f"dose_mismatch:{DOC}:1:{ITEM}"
-    (row_key,) = re.findall(rf'name="key" value="{key}"><input type="hidden" name="row_key" value="([^"]+)"', page)
+    (row_key,) = set(re.findall(rf'name="key" value="{key}"><input type="hidden" name="row_key" value="([^"]+)"', page))
     _drop(mfx, "med_mentions", 0)
     run_rebuild(mfx.ctx, mfx.cfg)
     form = {"action": "reconcile_dismiss", "key": key, "reason": "x"}

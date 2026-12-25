@@ -35,7 +35,10 @@ The event kinds, each under `events/<profile>/`:
 - `regimen_list_confirmed`: `date`, `items` (the item ids on the list);
 - `regimen_planned`: `item_id`, `ranges` (`[{"from": day, "to": day}, ...]`);
 - `regimen_start_corrected`: `item_id`, `date`, `precision` (the open course's first start date; with
-  `past: true`, that of the item's last course that has stopped).
+  `past: true`, that of the item's last course that has stopped);
+- `regimen_item_renamed`: `item_id`, `name`, and `ingredients` when the item listed none but its own name, so the
+  corrected name is the ingredient too. The medicine is the same one: its id, history and links stay, and its earlier
+  names go on counting for the red flags and for matching the records (`former_names`, an ingredient's `aka`).
 
 The entries one form on the page saves share a `save_id`; the log ignores it, and the red flags read them as one
 (`issues.replay`).
@@ -115,11 +118,11 @@ RECONCILE_KINDS = ("unlogged_mention", "rx_without_record", "dose_mismatch", "da
 # The kinds whose key carries a mention's position in its document: `<kind>:<doc_id>:<row>:<item_id>`.
 POSITIONAL_KEYS = ("dose_mismatch", "date_conflict")
 
-ADDED, STARTED, CHANGED, STOPPED, CONFIRMED, PLANNED, START_CORRECTED = (
+ADDED, STARTED, CHANGED, STOPPED, CONFIRMED, PLANNED, START_CORRECTED, RENAMED = (
     "regimen_item_added", "regimen_period_started", "regimen_dose_changed", "regimen_stopped", "regimen_list_confirmed",
-    "regimen_planned", "regimen_start_corrected",
+    "regimen_planned", "regimen_start_corrected", "regimen_item_renamed",
 )
-EVENT_KINDS = (ADDED, STARTED, CHANGED, STOPPED, CONFIRMED, PLANNED, START_CORRECTED)
+EVENT_KINDS = (ADDED, STARTED, CHANGED, STOPPED, CONFIRMED, PLANNED, START_CORRECTED, RENAMED)
 PIECE_STEP = 1_000_000  # `period_id` of a period's nth piece past its first: n steps after the period's own id
 MAX_RANGES = 50  # planned ranges per course
 COUNTS = ("regimen_items", "regimen_periods", "regimen_events_skipped")
@@ -477,7 +480,7 @@ class Log:
                 "item_id": item_id, "profile": profile, "name_entered": name,
                 "kind": ev["item_kind"],
                 "rxcui_ingredients": [{"name": " ".join(i.split()), "rxcui": None} for i in ingredients],
-                "form_route": _text(ev, "form_route"),
+                "form_route": _text(ev, "form_route"), "former_names": [],
             }
         elif kind == STARTED:
             item = self._item(profile, ev)
@@ -574,6 +577,23 @@ class Log:
                 raise Skip("the start is after the item's planned dates end")
             first["start_date"] = day
             first["start_precision"] = ev["precision"]
+        elif kind == RENAMED:
+            item = self._item(profile, ev)
+            name = _text(ev, "name")
+            if not name:
+                raise Skip("the item has no name")
+            ingredients = ev.get("ingredients") or []
+            if not isinstance(ingredients, list) or not all(isinstance(i, str) and i.strip() for i in ingredients):
+                raise Skip("the ingredients aren't a list of names")
+            entered = item["name_entered"]
+            # changed in place: a start already read holds this same item (`issues.Book`)
+            item["former_names"] = [n for n in dict.fromkeys([*item["former_names"], entered]) if n != name]
+            item["name_entered"] = name
+            if ingredients:
+                old = [n for i in item["rxcui_ingredients"] for n in (i["name"], *i.get("aka", ()))] or [entered]
+                new = [" ".join(i.split()) for i in ingredients]
+                aka = [n for n in dict.fromkeys(old) if n not in new]
+                item["rxcui_ingredients"] = [{"name": n, "rxcui": None} | ({"aka": aka} if aka and len(new) == 1 else {}) for n in new]
         else:
             raise Skip("not a regimen event")
 

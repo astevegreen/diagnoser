@@ -16,7 +16,10 @@ record tables are loaded (`apply`). Each row has a stable `key`, so an answer
   log's periods that may have been active all hold another amount (or unit).
   A dose said two ways ("1 tablet (20 mg)", "10-20 mg") may match by either,
   and one that can be read two ways ("2 tablets (20 mg)") is listed
-  (dosetext.py). Units and IU are different units, except for an item whose
+  (dosetext.py). The same amount taken more or less often is listed too, when
+  the record and the log both say how often. So is a dose for an item being
+  taken whose log entry holds none, once per item, for its latest mention:
+  the log can't agree with a dose it doesn't have. Units and IU are different units, except for an item whose
   every ingredient the owner has named as having them the same (below);
 - **`date_conflict`** (same shape): a record lists the medication as taken
   (`med_list`, `started`, `prescribed`) on a date when no period of the item
@@ -24,6 +27,13 @@ record tables are loaded (`apply`). Each row has a stable `key`, so an answer
 - **`proposed`** rows come from `regimen propose` (another module). This one
   only gives them a key, `proposed:<proposal_id>`, and never deletes or
   renumbers them.
+
+A strength typed into an item's name is set aside for matching ("Examplestatin
+20 mg", "examplestatin 10"), so a record's other dose of it is a question about
+that item, never a second one to add. Of several items that match a mention
+equally well, the one that bears the mention's own strength in its name wins,
+then one whose periods cover the record's day and agree with it. The names an
+item had before its name was corrected count as its name too.
 
 A mention matches an item when its folded name was linked to the item by an
 answer, or the item's own name appears in it as whole words ("Examplestatin
@@ -46,7 +56,9 @@ the old matching made stays in the events but resolves no row.
 (owner actions, §4.5): `{key, action, item_id?, reason?}`, the action one of
 `add` (a new log item made from the mention, its start marked
 `source=reconciled`), `link` (the mention is that item: an alias),
-`dismiss` (with a reason), or, for a `proposed` row only, `confirm` (the
+`dismiss` (the log stays as it is; a reason is optional), `update` (the person
+took the record's word for it: the change is on the log, on `item_id`), or, for
+a `proposed` row only, `confirm` (the
 owner saved the proposal, as proposed or edited, as log entries marked
 `source=reconciled`; `item_id` the item they went on). The latest answer
 for a key resolves its row: `status` resolved, `resolution` the action and
@@ -82,7 +94,7 @@ from diagnoser.rxnorm import fold
 
 ANSWERED = "reconciliation_answered"
 UNITS_IU = "reconciliation_units_iu"
-ACTIONS = ("add", "link", "dismiss", "confirm")
+ACTIONS = ("add", "link", "dismiss", "confirm", "update")
 TAKEN = ("med_list", "started", "prescribed")
 
 
@@ -163,9 +175,34 @@ SALT_FORM_WORDS = frozenset({"potassium", "sodium", "calcium", "magnesium", "hyd
                              "succinate", "tartrate", "citrate", "sulfate", "er", "xr", "sr"})
 
 
+def plain_name(name: str) -> str:
+    """A medicine's name without a strength typed into it."""
+    return dosetext.split_name(name)[0]
+
+
+def dose_said(name: str, dose_raw: str | None, sig_raw: str | None = None) -> str | None:
+    """A mention's dose: as its dose column gives it, else a strength in its name ("Examplestatin 20 mg") that its
+    directions don't make another amount."""
+    if dose_raw:
+        return dose_raw
+    _, amount, unit = dosetext.split_name(name)
+    said = f"{amount} {unit}"
+    return said if amount and unit and dosetext.stated(said, sig_raw)[0] else None
+
+
+def _names_given(conn: sqlite3.Connection) -> dict[str, list[str]]:
+    """item_id -> every name it was given, when it was added and as it was corrected since."""
+    out: dict[str, list[str]] = {}
+    for (payload,) in conn.execute("SELECT payload FROM events WHERE kind IN (?, ?) ORDER BY ts, day, machine, seq, id", (regimen.ADDED, regimen.RENAMED)):
+        ev = json.loads(payload)
+        if isinstance(ev.get("name"), str):
+            out.setdefault(str(ev.get("item_id")), []).append(ev["name"])
+    return out
+
+
 def _core(text: str) -> str:
-    """An ingredient's words without its salt or form words (all of them, when that would leave none)."""
-    words = _words(text).split()
+    """An ingredient's words without its strength, salt or form words (all of them, when that would leave none)."""
+    words = _words(plain_name(text)).split()
     core = [w for w in words if w not in SALT_FORM_WORDS] or words
     return " " + " ".join(core) + " "
 
@@ -177,6 +214,7 @@ class _Profile:
         self.token = token
         self.aliases = aliases  # folded mention name -> item_id
         self.items: dict[str, dict] = {}
+        earlier = _names_given(conn)
         for item_id, name, kind, raw in conn.execute(
             "SELECT i.item_id, i.name_entered, i.kind, i.rxcui_ingredients FROM regimen_items i JOIN profiles p USING (profile_id) "
             "WHERE p.token = ? ORDER BY i.item_id", (token,),
@@ -184,34 +222,60 @@ class _Profile:
             ings = json.loads(raw)
             held = [(_core(i["name"]), i.get("rxcui")) for i in ings if isinstance(i.get("name"), str) and _words(i["name"]).strip()]
             self.items[item_id] = {
-                "kind": kind, "name": _words(name),
-                "held": held or [(_words(name), None)],
+                "kind": kind, "names": [w for n in (name, *earlier.get(item_id, ())) if (w := _words(plain_name(n))).strip()], "full": _words(name),
+                "held": held or [(_core(name), None)],
                 "periods": [], "iu_same": _iu_same(_iu_names(name, ings), units_iu or {}),
             }
         for p in regimen._periods(conn, token):
             self.items[p["item_id"]]["periods"].append(p)
 
-    def match(self, name: str, rxcui: str | None) -> str | None:
-        """The item a mention names: a link first, then the item that accounts for the most of the mention's terms
-        (its own name and its ingredients), then the one whose own name appears. An item matches by its own name, or
-        when each of its ingredients is in the mention (by whole words or a shared RxCUI)."""
+    def matches(self, name: str, rxcui: str | None) -> list[str]:
+        """The items a mention may name, several only when nothing in the name tells them apart: a link first, then the
+        item that accounts for the most of the mention's terms (its own name and its ingredients), then the one whose
+        whole name appears, strength and all, then the one whose own name does. An item matches by its own name, or when
+        each of its ingredients is in the mention (by whole words or a shared RxCUI)."""
         linked = self.aliases.get(fold(name))
         if linked in self.items:
-            return linked
+            return [linked]
         words = _words(name)
         hits = []
         for item_id, it in self.items.items():
-            name_hit = bool(it["name"].strip()) and it["name"] in words
+            name_hit = next((n for n in it["names"] if n in words), None)
             found = [w for w, cui in it["held"] if w in words or (rxcui and cui == rxcui)]
             if name_hit or len(found) == len(it["held"]):
-                count = len({*found, *([it["name"]] if name_hit else [])})
-                hits.append((-count, not name_hit, item_id))
-        return min(hits)[-1] if hits else None
+                count = len({*found, *([name_hit] if name_hit else [])})
+                hits.append(((-count, it["full"] not in words, not name_hit), item_id))
+        best = min(hits)[0] if hits else None
+        return sorted(item_id for rank, item_id in hits if rank == best)
+
+    def match(self, name: str, rxcui: str | None, mention: dict) -> str | None:
+        """The item a mention names (`matches`), of several one taken on the record's day, and one that agrees with it."""
+        day = mention["doc_date"]
+        dated = bool(day) and bool(re.fullmatch(r"\d{4}-\d{2}-\d{2}", day))
+
+        def fit(item_id: str) -> tuple:
+            item = self.items[item_id]
+            taken = dated and any(regimen._may_overlap(p, day, day) for p in item["periods"])
+            return not taken, _conflicts(item, mention) is not None, item_id
+
+        return min(self.matches(name, rxcui), key=fit, default=None)
+
+
+def _often(p: dict) -> dict | None:
+    """How often a period says it is taken, without its typed note."""
+    freq = json.loads(p["frequency"]) if p.get("frequency") else {}
+    return {k: v for k, v in freq.items() if k != "text"} or None
+
+
+def undosed(item: dict) -> bool:
+    """Whether the item is being taken with no dose on the log."""
+    return bool(item["periods"]) and item["periods"][-1]["stop_precision"] is None and item["periods"][-1]["dose_amount"] is None
 
 
 def _conflicts(item: dict, m: dict) -> tuple[str, int | None] | None:
     """(kind, period_id) when the mention disagrees with the item's periods, else None. Units and IU count as one unit
     when the item's `iu_same` is true."""
+    # `undosed` (module docstring): `apply` keeps it for an item's latest mention only
     day = m["doc_date"]
     if not day or not re.fullmatch(r"\d{4}-\d{2}-\d{2}", day):
         return None
@@ -223,8 +287,14 @@ def _conflicts(item: dict, m: dict) -> tuple[str, int | None] | None:
         got = dosetext.read(m["dose_raw"])
         dosed = [p for p in may if p["dose_amount"] is not None]
         same = item.get("iu_same", False)
-        if got is not None and dosed and not any(dosetext.matches(got, p["dose_amount"], p["dose_unit"], same) for p in dosed):
+        agree = [p for p in dosed if got is not None and dosetext.matches(got, p["dose_amount"], p["dose_unit"], same)]
+        if got is not None and dosed and not agree:
             return "dose_mismatch", dosed[0]["period_id"]
+        often = dosetext.often(m["dose_raw"], m.get("sig_raw")) if agree else None
+        if often and all(_often(p) not in (None, often) for p in agree):
+            return "dose_mismatch", agree[0]["period_id"]
+        if got and undosed(item) and periods[-1] in may:
+            return "dose_mismatch", periods[-1]["period_id"]
     elif m["context"] == "stopped":
         sure = [p for p in may if p["start_bounds"][1] < day and (p["stop_bounds"] is None or p["stop_bounds"][0] > day)]
         if sure:
@@ -251,25 +321,31 @@ def apply(conn: sqlite3.Connection) -> dict[str, int]:
     unlogged: dict[str, tuple] = {}
     named: set[str] = set()
     mentions = conn.execute(
-        """SELECT m.id, m.doc_id, m.doc_date, m.name_raw, m.rxcui, m.dose_raw, m.context, d.profile_id,
+        """SELECT m.id, m.doc_id, m.doc_date, m.name_raw, m.rxcui, m.dose_raw, m.sig_raw, m.context, d.profile_id,
                   ROW_NUMBER() OVER (PARTITION BY m.doc_id ORDER BY m.id) - 1
            FROM record_med_mentions m JOIN documents d USING (doc_id) ORDER BY m.doc_date, m.id"""
     ).fetchall()
-    for mid, doc_id, doc_date, name, rxcui, dose_raw, context, pid, n in mentions:
+    no_dose: dict[str, tuple] = {}  # an item with no dose on the log -> the question its latest mention makes
+    for mid, doc_id, doc_date, name, rxcui, dose_raw, sig_raw, context, pid, n in mentions:
         log = logs.get(pid)
         if log is None or context == "allergy":
             continue
-        item_id = log.match(name, rxcui)
+        mention = {"doc_date": doc_date, "dose_raw": dose_said(name, dose_raw, sig_raw), "sig_raw": sig_raw, "context": context}
+        item_id = log.match(name, rxcui, mention)
         if item_id is None:
             key = f"unlogged_mention:{log.token}:{fold(name)}"
             unlogged[key] = ("unlogged_mention", key, pid, mid, None)  # the latest mention wins (ordered by date)
             continue
-        named.add(item_id)
-        hit = _conflicts(log.items[item_id], {"doc_date": doc_date, "dose_raw": dose_raw, "context": context})
+        named.update(log.matches(name, rxcui))
+        hit = _conflicts(log.items[item_id], mention)
         if hit:
             kind, period_id = hit
-            rows.append((kind, f"{kind}:{doc_id}:{n}:{item_id}", pid, mid, period_id))
-    rows += unlogged.values()
+            row = (kind, f"{kind}:{doc_id}:{n}:{item_id}", pid, mid, period_id)
+            if kind == "dose_mismatch" and undosed(log.items[item_id]) and period_id == log.items[item_id]["periods"][-1]["period_id"]:
+                no_dose[item_id] = row  # the latest mention wins
+            else:
+                rows.append(row)
+    rows += [*unlogged.values(), *no_dose.values()]
     for pid, log in logs.items():
         for item_id, it in log.items.items():
             if it["kind"] == "rx" and item_id not in named:
@@ -301,11 +377,11 @@ def apply(conn: sqlite3.Connection) -> dict[str, int]:
 
 
 _LABELS = {
-    "unlogged_mention": "A record names a medication that isn't on the log",
-    "rx_without_record": "A prescription on the log that no record names",
-    "dose_mismatch": "The record's dose differs from the log's on that date",
-    "date_conflict": "The record's date doesn't fit the log's periods",
-    "proposed": "An agent proposed an entry",
+    "unlogged_mention": "Not on your list",
+    "rx_without_record": "Not in your papers",
+    "dose_mismatch": "A different dose",
+    "date_conflict": "Taken or stopped",
+    "proposed": "Suggested by an AI tool",
 }
 
 
@@ -322,7 +398,7 @@ def open_rows_conn(conn: sqlite3.Connection, root: Path, profile: str) -> list[d
     conn.row_factory = sqlite3.Row
     try:
         rows = conn.execute(
-            """SELECT r.kind, r.key, r.proposal, m.name_raw, m.dose_raw, m.doc_date, m.context, m.doc_id, i.name_entered, i.item_id,
+            """SELECT r.kind, r.key, r.proposal, m.name_raw, m.dose_raw, m.sig_raw, m.doc_date, m.context, m.doc_id, i.name_entered, i.item_id,
                       i.rxcui_ingredients
                FROM reconciliation_items r JOIN profiles p USING (profile_id)
                LEFT JOIN record_med_mentions m ON m.id = r.mention_id
@@ -358,7 +434,8 @@ def open_rows_conn(conn: sqlite3.Connection, root: Path, profile: str) -> list[d
                 for p in regimen._periods(conn, profile):
                     periods.setdefault(p["item_id"], []).append(p)
             item = {"periods": periods.get(row["item_id"], []), "iu_same": True}
-            if _conflicts(item, {"doc_date": row["doc_date"], "dose_raw": row["dose_raw"], "context": row["context"]}) is None:
+            mention = {k: row[k] for k in ("doc_date", "sig_raw", "context")} | {"dose_raw": dose_said(row["name_raw"] or "", row["dose_raw"], row["sig_raw"])}
+            if _conflicts(item, mention) is None:
                 iu_names = _iu_names(row["name_entered"], json.loads(row["rxcui_ingredients"] or "[]"))
                 row["units_iu"] = [n for n in iu_names if fold(n) not in named]
                 row["units_iu_several"] = len(iu_names) > 1
@@ -401,18 +478,19 @@ def match_item(items: dict[str, dict], entry: dict) -> str | None:
 
     The same name comes first. Then, for a proposal with several ingredients, the item's own name before its
     ingredients; for any other, the item that accounts for the most of its words."""
-    own = _words(entry.get("name") or "")
-    parts = [w for w in map(_words, entry.get("ingredients") or []) if w.strip()]
+    full = _words(entry.get("name") or "")
+    own = _words(plain_name(entry.get("name") or ""))  # a strength in either name doesn't make it another medicine
+    parts = [w for w in (_words(plain_name(i)) for i in entry.get("ingredients") or []) if w.strip()]
     words = own + "".join(parts)
     several = len(parts) > 1
     hits = []
     for item_id, it in items.items():
-        name = _words(it["name_entered"])
+        name = _words(plain_name(it["name_entered"]))
         if not name.strip():
             continue
-        held = [w for w in (_words(i["name"]) for i in it["rxcui_ingredients"]) if w.strip()] or [name]
+        held = [w for w in (_words(plain_name(i["name"])) for i in it["rxcui_ingredients"]) if w.strip()] or [name]
         same_parts = all(h in words for h in held)
-        by_name = name in words
+        by_name = any(w.strip() and w in words for w in (_words(plain_name(n)) for n in (it["name_entered"], *it.get("former_names", ()))))
         if several:
             same_parts = same_parts and all(any(h in p for h in held) for p in parts)
             one_part = any(name in p for p in parts)
@@ -423,7 +501,7 @@ def match_item(items: dict[str, dict], entry: dict) -> str | None:
             )
         if by_name or same_parts:
             count = max(len(held) if same_parts else 0, 1)
-            hits.append((name != own, *((not by_name, -count) if several else (-count, not by_name)), item_id))
+            hits.append((name != own, *((not by_name, -count) if several else (-count, not by_name)), _words(it["name_entered"]) != full, item_id))
     return min(hits)[-1] if hits else None
 
 

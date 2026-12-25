@@ -370,3 +370,81 @@ def matches(stated: list[tuple[tuple[float, ...], str | None]], amount: float, u
 
     return any(abs(v - amount * factor) < 1e-9 * max(1.0, abs(v)) and (not u or not base or same(u) == same(base))
                for values, u in (stated if base else stated[:1]) for v in values)
+
+
+# ---- a strength in a name, and what a text says outright (the page's questions) --------------------------------------
+
+_NUM = r"\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:[.,]\d+)?"
+_IN_NAME = re.compile(rf"(?<![\w.,/-])(?P<n>{_NUM})(?P<more>(?:\s*[/-]\s*(?:{_NUM}))*)\s*-?\s*(?P<unit>{_STRENGTH})"
+                      rf"(?P<per>\s*(?:/|per\b)\s*(?:(?:{_NUM})\s*)?[^\W\d_]+)?", re.IGNORECASE)
+_BARE_IN_NAME = re.compile(rf"([^\W\d_]{{5,}})\s+(?P<n>{_NUM})", re.IGNORECASE)
+_NUMBERED = frozenset({"omega", "tylenol", "vitamin", "factor", "coenzyme"})  # "Omega 3" is a name, not 3 of it
+
+
+def split_name(name: str) -> tuple[str, str, str]:
+    """(the name without its strength, the amount, the unit) of a medicine's name: "Famotidine 20 mg tablet" is
+    ("Famotidine", "20", "mg"), "lisinopril 10" ("lisinopril", "10", ""). The amount is empty when the strength can't be
+    one dose as it stands (a combination's "5/325 mg", "100 units/mL", "1%"), and the name comes back whole when it holds
+    none. What it gives is only ever offered to the person, or used to tell which entry a name means."""
+    text = " ".join(name.split())
+    found = list(_IN_NAME.finditer(text))
+    if found:
+        rest = _IN_NAME.sub(" ", text)
+        rest = re.sub(rf"(?:[\s,(]+{_FORM})+[\s,)]*$", "", rest, flags=re.IGNORECASE)
+        rest = " ".join(re.sub(r"\(\s*\)", " ", rest).split()).strip(" ,-/")
+        if not re.search(r"[^\W\d_]", rest):
+            return text, "", ""
+        m = found[0]
+        plain = len(found) == 1 and not m["more"] and not m["per"] and m["unit"] != "%"
+        return rest, _number(m["n"]) if plain else "", m["unit"] if plain else ""
+    bare = _BARE_IN_NAME.fullmatch(text)
+    if bare and bare[1].casefold() not in _NUMBERED:
+        return bare[1], _number(bare["n"]), ""
+    return text, "", ""
+
+
+def _number(text: str) -> str:
+    """A printed number as the dose field takes it: "1,000" is 1000, "2,5" is 2.5."""
+    return text.replace(",", "") if re.fullmatch(r"\d{1,3}(?:,\d{3})+(?:\.\d+)?", text) else text.replace(",", ".")
+
+
+def stated(dose: str | None, sig: str | None = None) -> tuple[str, str]:
+    """(amount, unit) of the one dose a record states outright, else ("", ""): a range, two amounts, or directions that make
+    it another amount ("500 mg", "take 2 tablets") are left for the person to fill in."""
+    got = read(dose)
+    if not got:
+        return "", ""
+    both = read(f"{dose}, {sig}") if sig else got
+    strengths = [d for d in got if d[1] in {base for base, _f in _STRENGTHS}]
+    if len(strengths) > 1 or (not strengths and len(got) > 1):
+        return "", ""
+    values, unit = strengths[0] if strengths else got[0]
+    if len(values) != 1 or not both or (values, unit) not in both:
+        return "", ""
+    for m in _IN_NAME.finditer(dose or ""):  # as printed: "88 mcg", not 0.088 mg
+        base, factor, _kind = _UNITS[m["unit"].casefold()]
+        if not m["more"] and base == unit and abs(float(_number(m["n"])) * factor - values[0]) < 1e-9 * max(1.0, values[0]):
+            return _number(m["n"]), m["unit"]
+    return f"{values[0]:.10g}", unit or ""
+
+
+_COUNTS = {1: r"once|(?:1|one)\s+times?", 2: r"twice|(?:2|two)\s+times", 3: r"(?:3|three)\s+times|thrice", 4: r"(?:4|four)\s+times"}
+_A_DAY = r"\s*(?:a|per|each|every|/)?\s*(?:day|daily)\b"
+_SAID = [(re.compile(rf"\b(?:{words}){_A_DAY}"), {"per_day": n}) for n, words in _COUNTS.items()] + [
+    (re.compile(p), f) for p, f in (
+        (r"\bb\.?i\.?d\b\.?", {"per_day": 2}), (r"\bt\.?i\.?d\b\.?", {"per_day": 3}), (r"\bq\.?i\.?d\b\.?", {"per_day": 4}),
+        (r"\bevery\s+other\s+day\b", {"every_days": 2}), (r"\bonce\s+(?:a|per|each|every)?\s*week(?:ly)?\b", {"every_days": 7}),
+        (r"\bas\s+needed\b|\bp\.?r\.?n\b\.?", {"prn": True}))]
+_MORE_OFTEN = re.compile(r"\b(?:every|each|daily|nightly|weekly|monthly|then|times|hours?|hourly|alternat\w*|q\d\w*|week|month|days?|if|until|up\s+to|max\w*|or)\b")
+
+
+def often(*texts: str | None) -> dict | None:
+    """How often a record says it is taken, as the log stores it, when it says so outright and only one way; else None.
+    A bare "daily" or "every 8 hours" says nothing here: neither is guessed at."""
+    t = " ; ".join(x.casefold() for x in texts if x)
+    found: list[dict] = []
+    for pattern, freq in _SAID:
+        t, n = pattern.subn(" ", t)
+        if n and freq not in found:
+            found.append(freq)
+    return found[0] if len(found) == 1 and not _MORE_OFTEN.search(t) else None

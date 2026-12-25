@@ -268,7 +268,7 @@ def pending_names(root: Path) -> list[str]:
     from diagnoser import events, regimen
 
     names: dict[str, str] = {}
-    for _profile, ev in events.read(root, (regimen.ADDED,)):
+    for _profile, ev in events.read(root, (regimen.ADDED, regimen.RENAMED)):
         for ing in ev.get("ingredients") or []:
             if isinstance(ing, str) and ing.strip():
                 names.setdefault(fold(ing), " ".join(ing.split()))

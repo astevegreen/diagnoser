@@ -151,7 +151,7 @@ def pending_names(root: Path, profile: str | None = None) -> list[str]:
         for row in genome.read_card(card.read_text(encoding="utf-8")):
             for drug in genome.split_drugs(row["drugs"]):
                 names.setdefault(fold(drug), drug)
-    for _profile, ev in events.read(root, (regimen.ADDED,), profile):
+    for _profile, ev in events.read(root, (regimen.ADDED, regimen.RENAMED), profile):
         for ing in ev.get("ingredients") or []:
             if isinstance(ing, str) and ing.strip():
                 names.setdefault(fold(ing), " ".join(ing.split()))
@@ -196,7 +196,8 @@ def apply(conn: sqlite3.Connection, root: Path) -> dict[str, int]:
         ingredients = json.loads(raw)
         changed = False
         for ing in ingredients:
-            rxcui = None if ing.get("rxcui") else _one(root, ing.get("name"))
+            # a corrected name not looked up yet, or not found, keeps what its earlier name was looked up as
+            rxcui = None if ing.get("rxcui") else next((x for n in (ing.get("name"), *ing.get("aka", ())) if (x := _one(root, n))), None)
             if rxcui:
                 ing["rxcui"] = rxcui
                 changed = True
