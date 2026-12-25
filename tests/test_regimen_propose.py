@@ -211,6 +211,49 @@ def test_submit_writes_reconciled_events_and_answers_the_row(pfx, run):
     assert key not in c.get("/medications").text
 
 
+@pytest.mark.parametrize("stop,msg", [("2026-01-20", "rec_confirmed"), ("2026-02-10", "rec_confirmed_flag"), ("", "rec_confirmed_flag")])
+def test_a_confirmed_course_is_read_with_its_stop_before_it_raises_a_red_flag(pfx, run, stop, msg):
+    from diagnoser import issues, safety_drafts, safety_rules
+
+    draft = next(d for d in safety_drafts.DRAFTS if d.draft_id == "sr-fq-tendon")
+    safety_rules.accept(pfx.data_root, "pa", "desktop", safety_drafts.resolve(draft, {"window": "during", "action": "help"}, {}, False))
+    iid = "is-00000000000000a1"
+    events.append(pfx.data_root, "pa", "desktop", events.new(issues.REPORTED, issue_id=iid, issue="Zindle"))
+    events.append(pfx.data_root, "pa", "desktop", events.new(issues.CHECKIN, issue_id=iid, local_date="2026-02-05", signs=["tendon_new"]))
+    key = _propose(pfx, run, "Cipro", "--kind", "rx", "--start", "2026-01-10")
+    r = _post(_client(pfx), {"action": "reconcile_confirm", "mode": "add", "key": key, "name": "Cipro", "item_kind": "rx",
+                             "date": "2026-01-10", "stop_date": stop})
+    assert r.status_code == 303 and r.headers["location"].endswith(f"msg={msg}")
+    assert len(issues.load(pfx.data_root, "pa").open_hits("pa")) == (msg == "rec_confirmed_flag")
+
+
+def test_a_confirmation_cut_short_and_sent_again_is_still_read_as_one_save(pfx, run, monkeypatch):
+    from diagnoser import issues, safety_drafts, safety_rules
+
+    draft = next(d for d in safety_drafts.DRAFTS if d.draft_id == "sr-fq-tendon")
+    safety_rules.accept(pfx.data_root, "pa", "desktop", safety_drafts.resolve(draft, {"window": "during", "action": "help"}, {}, False))
+    iid = "is-00000000000000a1"
+    events.append(pfx.data_root, "pa", "desktop", events.new(issues.REPORTED, issue_id=iid, issue="Zindle"))
+    events.append(pfx.data_root, "pa", "desktop", events.new(issues.CHECKIN, issue_id=iid, local_date="2026-02-05", signs=["tendon_new"]))
+    key = _propose(pfx, run, "Cipro", "--kind", "rx", "--start", "2026-01-10")
+    form = {"action": "reconcile_confirm", "mode": "add", "key": key, "name": "Cipro", "item_kind": "rx",
+            "date": "2026-01-10", "stop_date": "2026-01-20"}
+    append = events.append
+
+    def cut_short(root, profile, machine, event):
+        if event["kind"] == regimen.STOPPED:
+            raise OSError("made up")
+        return append(root, profile, machine, event)
+
+    monkeypatch.setattr(events, "append", cut_short)
+    assert _post(_client(pfx), form).status_code == 422
+    monkeypatch.setattr(events, "append", append)
+    assert _post(_client(pfx), form).headers["location"].endswith("msg=rec_confirmed")
+    saved = [ev["save_id"] for _, ev in events.read(pfx.data_root, regimen.EVENT_KINDS, "pa") if ev.get("reconciles") == key]
+    assert len(saved) == 3 and len(set(saved)) == 1
+    assert issues.load(pfx.data_root, "pa").open_hits("pa") == []
+
+
 def test_a_proposal_naming_a_logged_item_starts_a_period_on_it(pfx, run):
     _stopped_ibuprofen(pfx)
     key =_propose(pfx, run, "Ibuprofen 200 mg", "--kind", "otc", "--dose", "200", "--unit", "mg", "--start", "2025-03")

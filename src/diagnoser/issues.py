@@ -104,7 +104,7 @@ import re
 import secrets
 import sqlite3
 from collections.abc import Callable
-from datetime import date
+from datetime import date, datetime
 from pathlib import Path
 
 from diagnoser import checkin_form, events, flare, history_form, redflags, regimen, rowkey, safety_rules
@@ -131,6 +131,8 @@ QUESTION_STATUSES = ("open", "answered", "declined")
 # the safety rules accepted and withdrawn.
 REPLAY_KINDS = (*ISSUE_KINDS, *regimen.EVENT_KINDS, redflags.ACK, *safety_rules.REPLAY_KINDS)
 REGIMEN_TRIGGERS = (regimen.STARTED, regimen.CHANGED, regimen.STOPPED, regimen.START_CORRECTED)
+# What can say a medicine was being taken on a day already past: the check-ins are read again (owner, 25 Dec 2026).
+REREAD_TRIGGERS = (regimen.STARTED, regimen.START_CORRECTED, regimen.PLANNED)
 COUNTS = ("issues", "issue_checkins", "issue_checkins_unmatched", "issue_events_skipped", "red_flag_hits", "issue_answers",
           "clarify_questions", "issue_lab_choices", "issue_symptoms")
 LAB_SCOPES = ("every", "picked")
@@ -401,7 +403,21 @@ class Book:
 
     # -- applying events
 
-    def apply(self, profile, ev: dict) -> None:
+    def apply(self, profile, *evs: dict) -> None:
+        """Apply the entries of one save, in order (`_saves`; most saves are one entry). A medicine whose dates they changed
+        has the check-ins read again once all of them are in, so a course saved with its stop or its planned dates is never
+        read as one still being taken."""
+        dated: dict[str, dict] = {}
+        for ev in evs:
+            before = self.regimen.skipped
+            self._apply_one(profile, ev)
+            if ev.get("kind") in REREAD_TRIGGERS and self.regimen.skipped == before:
+                item_id = str(ev.get("item_id"))
+                dated[item_id] = self.regimen.items[item_id]
+        for item in dated.values():
+            self._reread_checkins(profile, item)
+
+    def _apply_one(self, profile, ev: dict) -> None:
         """Apply one event, or count it skipped (the medication log counts its own)."""
         self._pos += 1
         kind = ev.get("kind")
@@ -410,8 +426,6 @@ class Book:
             self.regimen.apply(profile, ev)
             if kind in REGIMEN_TRIGGERS and self.regimen.skipped == before:
                 self._regimen_flags(profile, ev)
-                if kind == regimen.START_CORRECTED:
-                    self._reread_checkins(profile, self.regimen.items[str(ev.get("item_id"))])
             return
         if kind == redflags.ACK:
             k = ev.get("key")
@@ -743,9 +757,9 @@ class Book:
         return [c for c in self.checkins if c["profile"] == profile] + [c for (p, _t), cs in self.pending.items() if p == profile for c in cs]
 
     def _reread_checkins(self, profile, item: dict) -> None:
-        """A medicine's start date was corrected (owner, 25 Dec 2026): run the rules that ask about that medicine on the
-        check-ins again, with the date as it is now. It only adds: a banner raised with the old date stays until it is
-        acknowledged, as every banner does."""
+        """A medicine was started, or its start date or planned dates changed (owner, 25 Dec 2026): run the rules that ask
+        about it on the check-ins again, with its dates as they are now. It only adds: a banner raised with the old dates
+        stays until it is acknowledged, as every banner does."""
         for c in self._all_checkins(profile):
             self._safety_checkin(profile, c, item=item)
 
@@ -840,12 +854,44 @@ class Book:
         return self.acks.get((hit["profile"], hit["key"]))
 
 
+def _one_save(last: dict, ev: dict) -> bool:
+    """Whether a medicine's next entry was saved by the same form as its last one: both carry the form's `save_id`. The
+    forms gave none until 25 Dec 2026; of those, a stop or planned dates no more than a second after the start are the
+    start's own, as `medications._stamps` times one form's entries."""
+    if last.get("save_id") or ev.get("save_id"):
+        return last.get("save_id") == ev.get("save_id")
+    if last.get("kind") != regimen.STARTED or ev.get("kind") not in (regimen.STOPPED, regimen.PLANNED):
+        return False
+    try:
+        gap = datetime.fromisoformat(str(ev.get("ts"))) - datetime.fromisoformat(str(last.get("ts")))
+    except (TypeError, ValueError):  # a time that can't be read, or only one of the two with a zone
+        return False
+    return 0 <= gap.total_seconds() <= 1
+
+
+def _saves(evs: list[tuple[object, dict]]) -> list[tuple[object, list[dict]]]:
+    """The entries as they were saved. The entries of one medication form go together in the place of its last one, so
+    whatever sorts between them (another person's entry, a check-in from another machine) never sees half a save."""
+    out: list[tuple[object, list[dict]] | None] = []
+    newest: dict[tuple[object, str], int] = {}  # (profile, item id) -> where the medicine's last save is in `out`
+    for profile, ev in evs:
+        save = [ev]
+        if ev.get("kind") in regimen.EVENT_KINDS and ev.get("item_id"):
+            k = (profile, str(ev["item_id"]))
+            at = newest.get(k)
+            if at is not None and _one_save(out[at][1][-1], ev):
+                save = [*out[at][1], ev]
+                out[at] = None
+            newest[k] = len(out)
+        out.append((profile, save))
+    return [x for x in out if x is not None]
+
+
 def replay(evs: list[tuple[object, dict]], rules: tuple[redflags.Rule, ...] | None = None) -> Book:
     """Replay (profile, event) pairs, already in time order."""
     book = Book(rules)
-    for profile, ev in evs:
-        if ev.get("kind") in REPLAY_KINDS:
-            book.apply(profile, ev)
+    for profile, save in _saves([(p, ev) for p, ev in evs if ev.get("kind") in REPLAY_KINDS]):
+        book.apply(profile, *save)
     return book
 
 

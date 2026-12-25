@@ -325,6 +325,27 @@ def test_no_cli_path_maps_an_alias():
         assert "alias" not in text.lower(), name
 
 
+@pytest.mark.parametrize("form,msg", [
+    ({"action": "map", "item_id": ITEM}, "phone_mapped"), ({"action": "add", "name": "Cipro", "item_kind": "rx"}, "phone_added"),
+])
+def test_a_waiting_start_put_on_the_log_says_when_it_raises_a_red_flag(fx, form, msg):
+    from diagnoser import issues, safety_drafts, safety_rules
+
+    draft = next(d for d in safety_drafts.DRAFTS if d.draft_id == "sr-fq-tendon")
+    picked = safety_drafts.resolve(draft, {"window": "during", "action": "help"}, {}, False)
+    iid = "is-00000000000000a1"
+    for ev in (events.new(safety_rules.ACCEPTED, "2026-11-01T09:00:00Z", **picked),
+               events.new(issues.REPORTED, "2026-11-01T09:01:00Z", issue_id=iid, issue="Zindle"),
+               events.new(issues.CHECKIN, "2026-11-19T09:00:00Z", issue_id=iid, local_date="2026-11-19", signs=["tendon_new"])):
+        events.append(fx.data_root, "pa", "desktop", ev)
+    _item(fx, name="Ciprofloxacin")
+    _queue_start(fx, name="cipro tabs")
+    c = _client(fx)
+    r = _post(c, {"key": "cipro tabs"} | form)
+    assert r.headers["location"].endswith(f"msg={msg}_flag")
+    assert "raises a red flag" in c.get(r.headers["location"]).text
+
+
 # ---- adding a new item from the queue -----------------------------------------------------
 
 

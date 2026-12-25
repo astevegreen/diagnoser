@@ -258,13 +258,14 @@ def test_a_late_import_meets_the_medicines_of_its_own_day(fx):
     assert [h["ts"] for h in _open(fx)] == [TS]
 
 
-def test_a_medicine_logged_after_the_checkin_was_sent_is_not_matched_even_backdated(fx):
-    """As for a check-in on the page: the rule reads the log as it stood when the check-in was sent."""
+@pytest.mark.parametrize(("since", "hits"), [("2026-11-18", 1), ("2026-11-21", 0)])
+def test_a_medicine_logged_after_the_checkin_was_sent_is_matched_by_the_days_it_was_taken(fx, since, hits):
+    """As for a check-in on the page (owner, 25 Dec 2026): what counts is its first day, not when it was logged."""
     _issue(fx.data_root)
     _accept(fx.data_root, "sr-fq-tendon")
-    _medicine(fx, "2026-11-22", since="2026-11-18")
+    _medicine(fx, "2026-11-22", since=since)
     _import(fx, [safety_rules.SIGNS["tendon_new"]])
-    assert _open(fx) == []
+    assert [h["ts"] for h in _open(fx)] == [TS] * hits
 
 
 def test_a_phone_medicine_mapped_from_the_queue_later_still_meets_the_tick(fx):

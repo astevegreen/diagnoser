@@ -63,6 +63,7 @@ from __future__ import annotations
 
 import re
 import secrets
+from collections.abc import Callable
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
@@ -197,7 +198,9 @@ def new_item(root: Path, profile: str, form: dict, own_alias: str | None = None)
 
 
 def _write(root: Path, log: regimen.Log, profile: str, machine: str, evs: list[dict], after: tuple[dict, ...] = ()) -> None:
-    """Check each event against the log (in order), then append them all, then `after` (non-log events, such as an answer)."""
+    """Check each event against the log (in order), then append them all, then `after` (non-log events, such as an answer).
+    The log events share a `save_id`: they are one save, which the red flags read as a whole (`issues.replay`). One that
+    already has an id keeps it: the rest of a save that was cut short."""
     trial = log.copy()
     for ev in evs:
         try:
@@ -205,6 +208,9 @@ def _write(root: Path, log: regimen.Log, profile: str, machine: str, evs: list[d
         except regimen.Skip as exc:
             raise UserError(str(exc)) from None
         trial.apply(profile, ev)
+    save_id = f"sv-{secrets.token_hex(8)}"
+    for ev in evs:
+        ev.setdefault("save_id", save_id)
     batch = [*evs, *after]
     for ev, ts in zip(batch, _stamps(root, profile, len(batch))):
         ev["ts"] = ts
@@ -278,6 +284,8 @@ def _write_answer(root: Path, log: regimen.Log, profile: str, machine: str, key:
         evs = [ev | {"item_id": item_id} for ev in evs if ev["kind"] not in kinds] if last in done else []
     for ev in evs:
         ev["reconciles"] = key  # the replay ignores it; a retry finds the item by it
+        if done and done[-1].get("save_id"):
+            ev["save_id"] = done[-1]["save_id"]
     _write(root, log, profile, machine, evs, after=(events.new(reconcile.ANSWERED, key=key, action=action, item_id=item_id),))
 
 
@@ -288,8 +296,27 @@ def _open_flags(root: Path, profile: str) -> set[str]:
     return {h["key"] for h in issues.load(root, profile).open_hits(profile)}
 
 
+# The saves that can raise a red flag: a start, or a change of the days an item was taken. `<key>_flag` is the message then.
+FLAGGED = ("med_added", "med_started", "med_start_corrected", "med_start_corrected_planned", "med_planned", "med_plan_cleared",
+           "rec_added", "rec_confirmed", "phone_mapped", "phone_added")
+_MAY_FLAG = ("add", "start", "fix_start", "plan", "reconcile_add", "reconcile_confirm")
+
+
+def say_flag(root: Path, profile: str, save: Callable[[], str]) -> str:
+    """Run a save and return its message key, or its `_flag` one when it raised a red flag."""
+    before = _open_flags(root, profile)
+    msg = save()
+    return f"{msg}_flag" if msg in FLAGGED and _open_flags(root, profile) - before else msg
+
+
 def act(root: Path, profile: str, form: dict, machine: str, cache_db: Path | None = None) -> str:
     """Apply one form post; returns the message key. Raises UserError with a reason the page shows."""
+    if form.get("action") not in _MAY_FLAG:
+        return _act(root, profile, form, machine, cache_db)
+    return say_flag(root, profile, lambda: _act(root, profile, form, machine, cache_db))
+
+
+def _act(root: Path, profile: str, form: dict, machine: str, cache_db: Path | None) -> str:
     log = load(root, profile)
     action = form.get("action")
     if action in ("reconcile_add", "reconcile_link", "reconcile_dismiss", "reconcile_confirm"):
@@ -310,10 +337,7 @@ def act(root: Path, profile: str, form: dict, machine: str, cache_db: Path | Non
         plan = log.plan(item_id)
         day, precision = _date(form, "date", "unknown", ahead=plan[0][0] if plan else None)
         ev = events.new(regimen.START_CORRECTED, item_id=item_id, date=day, precision=precision)
-        before = _open_flags(root, profile)
         _write(root, log, profile, machine, [ev])
-        if _open_flags(root, profile) - before:
-            return "med_start_corrected_flag"
         log.apply(profile, ev)
         _, shown = log.state(item_id, date.today().isoformat())
         # with planned dates the list may show a planned first day in place of the start just saved: say so
