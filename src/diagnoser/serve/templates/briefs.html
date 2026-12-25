@@ -84,7 +84,7 @@
   <h2>Questions for the doctor</h2>
   <p class="muted">Write up to 5 questions or short points of your own to print in the brief's Questions box. They print first. AI tools you use can read these questions through <code>brief show</code>, with listed names masked.</p>
   {% if questions_unread %}
-  <p class="banner warn" role="alert">Your saved questions aren't shown: {{ questions_unread }}. A brief made now says they are missing. Reload this page to try again.</p>
+  <p class="banner warn" role="alert">Your saved questions aren't shown: {{ questions_unread }}. A brief made now says they are missing. Reload this page to try again. If this stays, restore that file from a backup, or move it out of its folder in the data folder and write your questions again.</p>
   {% endif %}
   {% if not questions_unread or questions_text %}
   <form method="post" action="/briefs/{{ profile }}/questions">

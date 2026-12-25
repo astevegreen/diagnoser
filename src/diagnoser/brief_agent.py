@@ -209,7 +209,13 @@ def set_draft_aside(root: Path, profile: str, draft_id: str, today: str | None =
     shown = _draft(root, profile, day)
     if shown is None or shown["id"] != draft_id:
         raise UserError("a newer draft has arrived; read it below, then set it aside if you want to")
-    _save_owner(root, profile, day, _owner(root, profile, day)["questions"], draft_id)
+    own = _owner(root, profile, day)
+    path = brief.export_dir(root, profile, day) / OWNER
+    saved = _parse(_bytes(root, path), profile)
+    if saved is None:
+        _save_owner(root, profile, day, own["questions"], draft_id)
+    else:  # the rest of the file stays as it is: a list saved later in `questions.json` still counts, beside this one
+        _write(path, saved | {"set_aside": draft_id})
 
 
 def _save_owner(root: Path, profile: str, day: str, texts: list[str], set_aside: str | None) -> None:
@@ -225,11 +231,15 @@ def _save(root: Path, profile: str, day: str, name: str, data: dict) -> None:
     there = _bytes(root, folder / OLD)
     if there is not None:
         data = data | {"old": _mark(there)}
-    atomic_write_text(folder / name, json.dumps(data, indent=2, sort_keys=True, ensure_ascii=False) + "\n")
+    _write(folder / name, data)
+
+
+def _write(path: Path, data: dict) -> None:
+    atomic_write_text(path, json.dumps(data, indent=2, sort_keys=True, ensure_ascii=False) + "\n")
 
 
 def _unreadable(root: Path, path: Path) -> Unreadable:
-    return Unreadable(f"the file {path.relative_to(root).as_posix()} can't be read, so nothing was written over it")
+    return Unreadable(f"the file {path.relative_to(root).as_posix()} can't be read")
 
 
 def _bytes(root: Path, path: Path) -> bytes | None:
@@ -285,8 +295,10 @@ def _owner(root: Path, profile: str, today: str) -> dict:
             break
         path = brief.export_dir(root, profile, old_day) / OLD
         raw = _bytes(root, path)
+        if raw is None:
+            continue
         old = _parse(raw, profile)
-        if old and old.get("by") == "owner":
+        if old is None or old.get("by") == "owner":  # a broken one may be the owner's
             if not _newer(old_day, raw, day, saved):
                 break
             return _list(root, path, old) | {"set_aside": (saved or {}).get("set_aside")}

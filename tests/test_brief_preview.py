@@ -277,7 +277,7 @@ def test_questions_that_cant_be_read_are_said_and_no_box_offers_to_save_over_the
 
     # A page opened before the fault: the typed words come back and the file is left alone.
     r = client.post("/briefs/pa/questions", data={"questions": "Typed just now"}, headers=POST)
-    assert r.status_code == 422 and "Typed just now</textarea>" in r.text and "nothing was written over it" in r.text
+    assert r.status_code == 422 and "Typed just now</textarea>" in r.text and "Questions couldn&#39;t be saved: the file" in r.text
     r = client.post("/briefs/pa/questions", data={"action": "set_aside", "draft": "0" * 16}, headers=POST)
     assert r.status_code == 422
     assert path.read_text(encoding="utf-8") == "half a file"
