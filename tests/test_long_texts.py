@@ -429,6 +429,9 @@ def test_the_scan_says_that_a_long_text_was_split(home):
     text = setup_page.run_inventory_action(state, home.fx.cfg)
     split_into, new, kept = map(int, re.search(r"split into (\d+) part\(s\): (\d+) new and (\d+) already known", text).groups())
     assert split_into == new + kept and new and kept >= 3 and files(text) == files(before) + 1
+    save(home, ["\ufeff" + chat(60)[0], *chat(60)[1:]], name="same.md", scan=False)  # another file with the very same parts
+    text = setup_page.run_inventory_action(state, home.fx.cfg)
+    assert "(1 new, 0 missing)" in text and "0 new and" in text and files(text) == files(before) + 2
     assert re.search(rf"(Scanned|Found) {files(text)} file\(s\)(?! \()", home.client().get("/setup").text)
 
 

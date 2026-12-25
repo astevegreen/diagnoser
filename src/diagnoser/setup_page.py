@@ -2036,8 +2036,9 @@ def backup_folder(ctx: Context, cfg: MachineConfig, raw_dest: str) -> Path:
 
 
 def files_here(inv: inventory.Inventory) -> int:
-    """How many different files the last scan found: a long text read in parts is one."""
-    return len({e.file_sha256 for e in inv.entries.values() if not e.missing})
+    """How many different files the last scan found: a long text read in parts is one, also when another
+    file holds all its parts."""
+    return len({e.file_sha256 for e in [*inv.entries.values(), *inv.long_texts.values()] if not e.missing})
 
 
 def run_inventory_action(state: Any, cfg: MachineConfig, *, on_progress=None, cancel=None) -> str:
