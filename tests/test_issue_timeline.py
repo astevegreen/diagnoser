@@ -240,7 +240,26 @@ def test_a_narrow_window_names_each_row_above_it_and_keeps_the_data(tfx):
     assert any(t.get("y", [""])[0] == issue_timeline.HISTORY_ROW for t in wide)  # the wide figure names rows beside the plot
 
 
+def test_the_narrow_figures_part_neighbouring_markers_and_wrap_the_hover(tfx):
+    for day in ("2026-10-01", "2026-10-02"):
+        _add(tfx, issues.LABS_CHOSEN, f"{day}T09:00:00Z", issue_id=ISSUE, scope="every", per_test=8)
+    html = issue_timeline.chart_html(_model(tfx))
+    for tier, fig in zip(issue_timeline_phone.TIERS, _figures(html)[1], strict=True):
+        chosen = next(t for t in fig["data"] if "a differential" in " ".join(t.get("text", [])))
+        assert chosen["x"] == ["2026-10-01", "2026-10-02"] and chosen["y"][1] - chosen["y"][0] >= 11  # a marker's height
+        lines = [line for t in fig["data"] for said in t.get("text", []) for line in unescape(said).split("<br>")]
+        assert lines and max(map(len, lines)) <= tier["hover"]
+
+
+def test_the_page_switches_layout_with_the_windows_width(tfx):
+    html = issue_timeline.chart_html(_model(tfx))
+    for said in ('"query": "(max-width: 500px)"', '"query": "(max-width: 1119px)"', "addEventListener('change', apply)",
+                 "\napply();\n", "Plotly.newPlot(gd, next.data, next.layout"):
+        assert said in html, said
+
+
 def test_markers_on_neighbouring_days_take_their_own_lanes():
+    assert issue_timeline_phone.lanes(["2026-10", "2026-10-02"], 19) == [0, 1]  # a month-only day still has a place
     assert issue_timeline_phone.lanes(["2026-10-02", "2026-10-01", "2026-10-01", "2026-12-20"], 19) == [2, 0, 1, 0]
     assert max(issue_timeline_phone.lanes([f"2026-10-{d:02}" for d in range(1, 10)], 19)) == 3  # never more than four
 

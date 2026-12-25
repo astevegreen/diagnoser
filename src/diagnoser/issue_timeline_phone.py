@@ -41,7 +41,7 @@ def lanes(days: list[str], gap: float) -> list[int]:
     last: list[int] = []
     out = [0] * len(days)
     for i in sorted(range(len(days)), key=lambda i: days[i]):
-        day = date.fromisoformat(days[i][:10]).toordinal()
+        day = date.fromisoformat((days[i][:10] + "-01-01")[:10]).toordinal()  # a month or a year stands on its first day
         lane = next((n for n, d in enumerate(last) if day - d >= gap), None)
         if lane is None:
             lane = len(last) if len(last) < _LANES else last.index(min(last))
