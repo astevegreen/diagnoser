@@ -162,20 +162,22 @@ def is_auto_read_doc(rec: dict) -> bool:
     return not rec.get("verified_at") and isinstance(rec.get("reading"), dict)
 
 
-def without_rows(reading: dict, drops: dict[str, set[int]]) -> dict:
-    """A ``reading`` block after rows (table -> positions) were taken out of its document: what it says of them goes too,
-    and what it says of the rows behind them follows those."""
+def without_rows(said: dict, drops: dict[str, set[int]]) -> dict:
+    """A ``reading`` block or a staging file after rows (table -> positions) were taken out of its document: what its
+    ``checks``, ``date_reads`` and ``second_reader_agreed`` say of them goes too, and what they say of the rows behind
+    them follows those."""
 
     def moved(table: object, i: object) -> int | None:
         gone = drops.get(str(table), set())
         return None if not _nonneg_int(i) or i in gone else i - sum(1 for g in gone if g < i)
 
-    out = dict(reading)
-    if isinstance(out.get("checks"), list):
-        out["checks"] = [
-            c | {"index": at} if "index" in c else c
-            for c in out["checks"] if "index" not in c or (at := moved(c.get("table"), c["index"])) is not None
-        ]
+    out = dict(said)
+    for key, place in (("checks", "index"), ("date_reads", "i")):
+        if isinstance(out.get(key), list):
+            out[key] = [
+                c if c.get(place) is None else c | {place: at}
+                for c in out[key] if isinstance(c, dict) and (c.get(place) is None or (at := moved(c.get("table"), c[place])) is not None)
+            ]
     if isinstance(out.get("second_reader_agreed"), list):
         out["second_reader_agreed"] = [[t, at] for t, i in out["second_reader_agreed"] if (at := moved(t, i)) is not None]
     return out

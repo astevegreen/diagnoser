@@ -2917,14 +2917,16 @@ def mask_and_rescrub(
                         mark = under.get("reopened")
                         if isinstance(mark, dict):  # the correction a reading was put onto
                             mark["from_revision"] = revision
-                        if to_drop:
-                            had_draft = bool(_draft(st))
-                            st["record"] = {k: v for k, v in after.items() if k not in _META}
-                            st["checks"] = []
-                            if had_draft and isinstance(st.get("review"), dict) and isinstance(st["review"].get("draft"), dict):
-                                for t, rows in to_drop.items():
-                                    st["review"]["draft"] = _remap_draft(st["review"]["draft"], _tables()[t][0], rows)
-                                st["review"]["record"] = record_hash(st["record"])
+                    # Review shows an automatic reading's own staged rows: they keep the places the verified file gives them.
+                    if to_drop and (st.get("status") == REOPENED and isinstance(st.get("reopened"), dict)
+                                    or st.get("status") == "auto_read" and trust.is_auto_read_doc(after)):
+                        had_draft = bool(_draft(st))
+                        st = trust.without_rows(st, to_drop)
+                        st["record"] = {k: v for k, v in after.items() if k not in _META}
+                        if had_draft and isinstance(st.get("review"), dict) and isinstance(st["review"].get("draft"), dict):
+                            for t, rows in to_drop.items():
+                                st["review"]["draft"] = _remap_draft(st["review"]["draft"], _tables()[t][0], rows)
+                            st["review"]["record"] = record_hash(st["record"])
                     atomic_write_text(spath, json.dumps(st, indent=2, ensure_ascii=False, sort_keys=True) + "\n")
             verified_updated += 1
 

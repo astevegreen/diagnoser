@@ -12,7 +12,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from diagnoser import cli, extract, inventory, keystore, reading_testset, review, sending, setup_page, textdoc, transcribe, trust
+from diagnoser import cli, events, extract, inventory, keystore, reading_testset, review, rowkey, sending, setup_page, textdoc, transcribe, trust
 from diagnoser.config import ConfigError, MachineConfig, same_model
 from diagnoser.contract import PROMPT_VERSION
 from diagnoser.errors import UserError
@@ -773,7 +773,8 @@ def test_a_deleted_staging_file_is_no_second_opinion(tmp_path):
     assert transcribe.read_by_one_model(path) is False
 
 
-def test_masking_a_row_away_leaves_an_automatic_reading_one(lab):
+@pytest.mark.parametrize("opened", [False, True])
+def test_masking_a_row_away_leaves_an_automatic_reading_one(lab, opened):
     """The row goes, what the reading says of the others follows them, and nothing becomes checked by a person."""
     first, reply = copy.deepcopy(REPLY), copy.deepcopy(REPLY)
     for r in (first, reply):
@@ -781,9 +782,20 @@ def test_masking_a_row_away_leaves_an_automatic_reading_one(lab):
     reply["lab_results"][2]["value"] = "54"
     _read(lab, _model(lab, reply, SECOND), first=_model(lab, first))
     assert _loaded(lab) == [GLUCOSE]
+    if opened:
+        review.reopen(lab.data_root, "pa", _doc(lab), "desktop")
+    keys = rowkey.keys(_verified(lab), "lab_results")
+    review.save_draft(lab.data_root, "pa", _doc(lab), {"lab-2-flag": "H"})
     review.mask_and_rescrub(lab.data_root, "pa", "Zebulon", "names", "desktop")
     rec = _verified(lab)
     assert [r["analyte_raw"] for r in rec["lab_results"]] == ["Glucose", "Ferritin"] and not rec.get("verified_at")
     assert rec["reading"]["second_reader_agreed"] == [["lab_results", 0]]
     assert [c["index"] for c in rec["reading"]["checks"] if c["kind"] == trust.SECOND_DIFFERS] == [1]
     assert _loaded(lab) == [GLUCOSE]
+    glucose, ferritin = _screen(lab)["labs"]  # the rows Review shows stand where the file has them, conflict and draft included
+    assert glucose["checks"] == [] and "Ferritin 54" in ferritin["checks"][0] and ferritin["values"]["flag"] == "H"
+    review.verify(lab.data_root, "pa", _doc(lab), {}, "desktop")
+    done = _verified(lab)
+    history = rowkey.lineage([ev for _who, ev in events.read(lab.data_root, (rowkey.REVISED,), "pa")])[_doc(lab)]
+    traced = [rowkey.trace(k, "lab_results", history, rowkey.stamp(done)) for k in keys]
+    assert traced == [None, *rowkey.prints(done["lab_results"])]  # a decision about a row still finds that row
