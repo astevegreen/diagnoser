@@ -163,6 +163,17 @@ def _named(words: str, phrase: str | None, shortest: int = 2) -> bool:
     return len(p.strip()) >= shortest and p in words
 
 
+_GUT = r"(?:gut|stool|fa?ecal|intestinal|gastrointestinal|gi)"
+# A gut microbiome test as a follow-up or a note names it. A test is named, or the stool it was
+# done on: "the gut microbiome" alone is only talked about.
+MICROBIOME_NAMED = (
+    rf"(?i:(?:{_GUT}[ -]|(?<!vaginal )(?<!oral )(?<!skin )(?<!scalp )(?<!nasal )(?<!urinary )(?<!salivary )(?<!saliva )(?<!seminal ))"
+    r"micro(?:biome|biota) (?:dna )?(?:tests?|testing|analys[ei]s|reports?|sequencing|profil(?:es?|ing)|panels?|screens?|screening)"
+    r"|(?:stool|fa?ecal)[ -]microbiome(?! (?:transplant\w*|transfer|therap\w+)))"
+)
+_MICROBIOME_TEXT = re.compile(rf"(?<![^\W_])(?:{MICROBIOME_NAMED})(?![^\W_])")
+
+
 # A printed test name this short is often an ordinary word too ("PT", "Na", "CA"); such a test matches by code only.
 MIN_TEST_NAME = 3
 
@@ -244,7 +255,8 @@ def _day(value: str | None) -> date | None:
 
 def _profile_records(conn: sqlite3.Connection, profile: str) -> tuple[list[tuple], list[tuple], list[tuple], list[tuple]]:
     """The profile's lab results (doc_id, loinc, printed name, specimen), imaging studies (doc_id, modality, region),
-    procedures that were done (doc_id, name, date done as printed), and cultures and questionnaires (doc_id, table, name, sample, date).
+    procedures that were done (doc_id, name, date done as printed), and cultures, questionnaires and gut microbiome reports
+    (doc_id, table, name, sample, date; a microbiome report has no name or sample, and its date is a sample day or None).
 
     A document holding the numbers of a DXA, a Bod Pod or a test such as an ECG counts as one study of it."""
     labs = conn.execute(
@@ -265,7 +277,7 @@ def _profile_records(conn: sqlite3.Connection, profile: str) -> tuple[list[tuple
     try:
         measured = conn.execute(
             """
-            SELECT m.doc_id, m.kind, m.name, m.method, m.section FROM measurements m JOIN documents d USING (doc_id) JOIN profiles p USING (profile_id)
+            SELECT m.doc_id, m.kind, m.name, m.method, m.section, m.measured_at FROM measurements m JOIN documents d USING (doc_id) JOIN profiles p USING (profile_id)
             WHERE p.token = ? AND m.trust NOT IN ('auto_read', 'not_checked') ORDER BY m.doc_id, m.id
             """,
             (profile,),
@@ -273,7 +285,7 @@ def _profile_records(conn: sqlite3.Connection, profile: str) -> tuple[list[tuple
     except sqlite3.OperationalError:  # a cache from before the table
         measured = []
     held = {(doc, _words(modality).strip()) for doc, modality, _region in studies}
-    for doc, modality in dict.fromkeys((r[0], _study_of(*tuple(r)[1:])) for r in measured):
+    for doc, modality in dict.fromkeys((r[0], _study_of(*tuple(r)[1:5])) for r in measured):
         code = _words(modality).strip()
         if modality and not any((doc, called) in held for called in (code, *_ALSO_CALLED.get(code, ()))):
             studies.append((doc, modality, None))
@@ -294,6 +306,12 @@ def _profile_records(conn: sqlite3.Connection, profile: str) -> tuple[list[tuple
                                   "WHERE p.token = ? ORDER BY r.doc_id, r.id", (profile,)).fetchall()
         except sqlite3.OperationalError:  # a cache from before the table
             pass
+    # A report is one by its values or by its type. Sequencing takes weeks, so a sample day, where printed, says when it was done.
+    sampled = dict.fromkeys((r[0], (r[5] or "")[:10]) for r in measured if r[1] == "microbiome")  # the day: a printed time isn't compared
+    of_type = conn.execute("SELECT d.doc_id FROM documents d JOIN profiles p USING (profile_id) WHERE p.token = ? AND d.doc_type = 'microbiome_report' "
+                           "ORDER BY d.doc_id", (profile,)).fetchall()
+    with_values = {doc for doc, _day in sampled}
+    other += [(doc, "microbiome", None, None, day) for doc, day in [*sampled, *((r[0], None) for r in of_type if r[0] not in with_values)]]
     return [tuple(r) for r in labs], studies, [tuple(r) for r in done], [tuple(r) for r in other]
 
 
@@ -321,14 +339,16 @@ def suggest(conn: sqlite3.Connection, profile: str, doc_id: str, text: str, due_
       a letter's surgical history lists what was done before the follow-up was written too.
     - **a culture or a questionnaire** that the follow-up names (`_culture_named`, `questionnaires.codes`), unless its own
       date is not after the follow-up's document.
+    - **a gut microbiome report**, when the follow-up names a microbiome test (`MICROBIOME_NAMED`), unless its sample day
+      is not after the follow-up's document.
 
     The score is the number of distinct things matched: each LOINC code, each
     uncoded test name, each test of a named panel (once, whatever codes it came under), and for each imaging study one for its modality and one for
-    its region, each procedure named, and each kind of culture or questionnaire named. Ranking: higher score first; then, with a due date, the document
+    its region, each procedure named, each kind of culture or questionnaire named, and one for a microbiome report. Ranking: higher score first; then, with a due date, the document
     nearest it in days either side; without one, the earliest; then date and doc_id.
 
     Each suggestion is pure data: doc_id, date, type, the matched codes (`loinc`),
-    the counts of matched results (`labs`), studies (`imaging`) and procedures (`procedures`), how much of each named
+    the counts of matched results (`labs`), studies (`imaging`), procedures (`procedures`) and microbiome reports (`microbiome`), how much of each named
     panel it holds (`panels`, from `panels.count`), those counts in words (`holds`), the `score`, and
     `days_from_due` (negative when before the due date; None without one).
 
@@ -356,6 +376,7 @@ def suggest(conn: sqlite3.Connection, profile: str, doc_id: str, text: str, due_
         if surely_after(when, own[0] if own else None) and (hits := _procedures_named(words, name)):
             procedures_in[doc].append(hits)
     others_in: dict[str, set[tuple[str, str]]] = defaultdict(set)
+    microbiome = _MICROBIOME_TEXT.search(text or "") is not None
     for doc, table, name, sample, when in other:
         if when and own and own[0] and not surely_after(when, own[0]):
             continue
@@ -363,6 +384,8 @@ def suggest(conn: sqlite3.Connection, profile: str, doc_id: str, text: str, due_
             others_in[doc].add((table, _words(sample or name)))
         elif table == "questionnaires" and any(_named(words, code, MIN_TEST_NAME) for code in questionnaires.codes(name)):
             others_in[doc].add((table, _words(name)))
+        elif table == "microbiome" and microbiome:
+            others_in[doc].add((table, ""))
     out, unread = [], []
     for d in later:
         things, matched, lab_rows, alone, studies, score = set(), set(), 0, 0, 0, 0
@@ -395,9 +418,9 @@ def suggest(conn: sqlite3.Connection, profile: str, doc_id: str, text: str, due_
         holds += [panels.count_text(c) for c in counts]
         holds += [f"{studies} imaging stud{'ies' if studies != 1 else 'y'}"] if studies else []
         holds += [f"{len(procedures)} procedure{'s' if len(procedures) != 1 else ''}"] if procedures else []
-        holds += [f"{n} {word}{'s' if n != 1 else ''}" for table, word in (("cultures", "culture"), ("questionnaires", "questionnaire")) if (n := others[table])]
+        holds += [f"{n} {word}{'s' if n != 1 else ''}" for table, word in (("cultures", "culture"), ("questionnaires", "questionnaire"), ("microbiome", "gut microbiome report")) if (n := others[table])]
         (out if score else unread).append(d | {
-            "loinc": sorted(matched), "labs": lab_rows, "imaging": studies, "procedures": len(procedures), "panels": counts, "holds": ", ".join(holds), "score": score,
+            "loinc": sorted(matched), "labs": lab_rows, "imaging": studies, "procedures": len(procedures), "microbiome": others["microbiome"], "panels": counts, "holds": ", ".join(holds), "score": score,
             "days_from_due": days})
     out = out or unread
     out.sort(key=lambda s: (-s["score"], abs(s["days_from_due"]) if s["days_from_due"] is not None else float("inf"),
