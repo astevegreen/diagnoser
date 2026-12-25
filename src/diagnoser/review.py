@@ -2728,7 +2728,7 @@ def mask_and_rescrub(
     root: Path, profile: str, term: str, field: str, machine: str, now: str | None = None
 ) -> dict[str, int]:
     """Add `term` under `profile`/`field` in `private/identities.json` and re-scrub staged and verified records."""
-    from diagnoser import extract
+    from diagnoser import extract, trust
 
     now = now or _now()
     if not re.fullmatch(PROFILE, profile or ""):
@@ -2872,7 +2872,11 @@ def mask_and_rescrub(
             prev_rev = before.get("revision", 1)
             revision = (prev_rev if isinstance(prev_rev, int) and not isinstance(prev_rev, bool) else 1) + 1
             after = {k: v for k, v in after_base.items() if v not in (None, "") and v != []}
-            after |= {"revision": revision, "machine": machine, "verified_at": now}
+            after |= {"revision": revision, "machine": machine}
+            if trust.is_auto_read_doc(before):  # still read by nobody: masking a word checks no value
+                after["reading"] = trust.without_rows(after["reading"], to_drop)
+            else:
+                after["verified_at"] = now
             check_document(d, after)
             before_text = vpath.read_text(encoding="utf-8")
             atomic_write_text(vpath, json.dumps(after, indent=2, ensure_ascii=False, sort_keys=True) + "\n")
