@@ -41,9 +41,11 @@ CHECKS_VERSION = "checks-v1"
 
 ROW_CONFIRMED = "row_confirmed"
 ROW_REJECTED = "row_rejected"
-EVENT_KINDS = (ROW_CONFIRMED, ROW_REJECTED)
+LAB_ALLOWED = "auto_read_allowed"  # the owner lets a lab and model that a wrong value stopped be read automatically again
+EVENT_KINDS = (ROW_CONFIRMED, ROW_REJECTED, LAB_ALLOWED)
 
 QUALIFICATIONS_PATH = ("mappings", "reading_qualifications.json")
+MAX_MISTAKES = 50  # how many of a failed test's mistakes are kept beside its verdict
 READING_KEYS = frozenset({
     "reader", "model", "prompt_version", "checks_version", "checks",
     "unread_pages", "candidate_dates_count", "lab_key",
@@ -215,9 +217,15 @@ def record_qualification(
     second_reader: str | None = None,
     second_model: str | None = None,
     silent_errors: int = 0,
+    caught_errors: int = 0,
     false_alarms: int = 0,
+    mistakes: Iterable[str] = (),
+    test_set: str = "",
 ) -> None:
-    """Persist a qualification result for a reader/model/prompt/checks tuple (or pair)."""
+    """Persist a qualification result for a reader/model/prompt/checks tuple (or pair); it replaces the last one.
+
+    `mistakes` says what went wrong, for Setup to show, and `test_set` which reports it was tried on. A pass stays one
+    when the reports change: an older prompt can't be tried again, and its documents would all go back to Review."""
     entries = load_qualifications(root)
     target = _qual_key(
         reader=reader,
@@ -245,7 +253,10 @@ def record_qualification(
         "checks_version": checks_version,
         "passed": bool(passed),
         "silent_errors": int(silent_errors),
+        "caught_errors": int(caught_errors),
         "false_alarms": int(false_alarms),
+        "mistakes": [str(m)[:300] for m in mistakes][:MAX_MISTAKES],
+        "test_set": test_set,
         "recorded_at": datetime.now(timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z"),
     }
     if second_reader or second_model:
@@ -307,28 +318,46 @@ def _trace_position(records: dict[str, dict], history: dict[str, rowkey.History]
         return None
 
 
+def stopped_pair(ev: dict) -> tuple[str, str] | None:
+    """The (lab_key, model) a ``row_rejected`` event stops; None for any other event, or one that names no lab or model."""
+    lk, model = ev.get("lab_key"), ev.get("model")
+    named = isinstance(lk, str) and lk and isinstance(model, str) and model
+    return (lk, model) if ev.get("kind") == ROW_REJECTED and named else None
+
+
+def lifted(evs: Iterable[dict]) -> set[str]:
+    """The ids of the ``row_rejected`` events the owner lifted. Each ``auto_read_allowed`` names the ones it answers, so
+    the order the two computers' files are read in doesn't matter, and a wrong value found later stops the lab again."""
+    return {i for ev in evs if ev.get("kind") == LAB_ALLOWED and isinstance(ev.get("lifts"), list) for i in ev["lifts"] if isinstance(i, str)}
+
+
 def from_events(
     evs: Iterable[tuple[int, dict]],
     records: dict[str, dict],
-) -> tuple[dict[tuple[int, str, str], set[int]], set[tuple[str, str]]]:
-    """Replay ``row_confirmed`` / ``row_rejected`` (with ``document_revised`` lineage).
+) -> tuple[dict[tuple[int, str, str], set[int]], set[tuple[str, str]], set[str]]:
+    """Replay ``row_confirmed`` / ``row_rejected`` / ``auto_read_allowed`` (with ``document_revised`` lineage).
 
-    Returns ``(confirmed_positions, suspended_pairs)`` where:
+    Returns ``(confirmed_positions, suspended_pairs, wrong_docs)`` where:
     - ``confirmed_positions[(profile_id, doc_id, table)]`` is the set of file row indices confirmed by owner.
-    - ``suspended_pairs`` holds ``(lab_key, model)`` pairs where any ``row_rejected`` event occurred.
+    - ``suspended_pairs`` holds ``(lab_key, model)`` pairs with a ``row_rejected`` event the owner hasn't lifted.
+    - ``wrong_docs`` holds the documents a wrong value was found in, lifted or not: allowing the lab again says nothing
+      about that value, so the document waits until a person has checked it.
     """
     ordered = list(evs)
     history = rowkey.lineage(ev for _pid, ev in ordered)
+    allowed = lifted(ev for _pid, ev in ordered)
     confirmed: dict[tuple[int, str, str], set[int]] = {}
     suspended: set[tuple[str, str]] = set()
+    wrong_docs: set[str] = set()
     for pid, ev in ordered:
         kind = ev.get("kind")
         if kind == ROW_REJECTED:
-            lk = ev.get("lab_key")
-            model = ev.get("model")
-            if isinstance(lk, str) and lk and isinstance(model, str) and model:
-                suspended.add((lk, model))
+            pair = stopped_pair(ev)
+            if pair is not None and ev.get("id") not in allowed:
+                suspended.add(pair)
             doc_id, table, rk = ev.get("doc_id"), ev.get("table"), ev.get("row_key")
+            if isinstance(doc_id, str):
+                wrong_docs.add(doc_id)
             if isinstance(doc_id, str) and isinstance(table, str) and isinstance(rk, str):
                 pos = _trace_position(records, history, doc_id, table, rk)
                 if pos is not None:
@@ -339,7 +368,7 @@ def from_events(
                 pos = _trace_position(records, history, doc_id, table, rk)
                 if pos is not None:
                     confirmed.setdefault((pid, doc_id, table), set()).add(pos)
-    return confirmed, suspended
+    return confirmed, suspended, wrong_docs
 
 
 def _row_has_blocking_check(checks: list[dict], table: str, index: int, page: object = None) -> bool:
@@ -381,6 +410,7 @@ def derive_document_tiers(
     qualifications: list[dict],
     reviewed_labs: set[str],
     suspended: set[tuple[str, str]],
+    wrong_docs: set[str],
 ) -> dict[str, list[str]]:
     """Derive a per-table list of trust tiers for every row in ``rec``."""
     from diagnoser.records import RECORD_COLUMNS
@@ -439,6 +469,7 @@ def derive_document_tiers(
         and bool(lk)
         and lk in reviewed_labs
         and (lk, model) not in suspended
+        and doc_id not in wrong_docs
         and not wrong_person
     )
 

@@ -232,7 +232,8 @@ These are guardrails against accidents, not a security boundary.
 
    **Genome** (under Health in the sidebar, for a person with Genome reports) lists each report as written. If a report doesn't match the documented columns, `import` says so and `backup` refuses until that is dealt with.
 11. Optional: drop FHIR bundles or a Garmin export zip into the data root's `inbox\` folder, run `uv run diagnoser import`, then `rebuild` again. A FHIR import skips the review screen, so compare a sample of its rows with the source on the page's **Spot-check imported health records**. A Garmin export needs `garmin = true` under its person in `profiles.toml`. A FHIR bundle must carry a name or number listed in `identities.json`. What doesn't match stays in `inbox\`, the import log in the Diagnoser folder under `.local` says why, and `backup` refuses until it is dealt with.
-12. For a visit, make the one-page brief as a PDF in `exports\`, then read it on the page before you hand it over:
+12. Optional: digital lab PDFs without the check in step 5. **Auto-read** on Setup is off until you turn it on, and three things are needed before a result counts without you. The reading model has passed the reading test (on Setup under **Auto-read**; it sends made-up reports, costs a little, and shows the cost first). You have reviewed a document from that lab before. And no check doubts the result. If you find one that is wrong, press **Wrong value**: that lab and model stop, everything they read goes back to Review, and Setup lists them with **Allow again**.
+13. For a visit, make the one-page brief as a PDF in `exports\`, then read it on the page before you hand it over:
 
    ```powershell
    uv run diagnoser brief render pa

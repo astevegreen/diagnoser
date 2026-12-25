@@ -77,6 +77,7 @@ import secrets
 import sqlite3
 import tomllib
 import unicodedata
+from collections.abc import Iterable
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -342,8 +343,12 @@ _KIND_BADGES = {
 }
 
 
-def _load_trust_context(root: Path) -> tuple[dict[str, dict], list[dict], set[str], dict[tuple[str, str, str], set[int]], set[tuple[str, str]]]:
-    """Load verified records, qualifications, reviewed labs, confirmed row indices (keyed by profile token), and suspended pairs."""
+# verified records, qualifications, reviewed labs, confirmed row indices (keyed by profile token), suspended pairs, documents with a wrong value
+_TrustContext = tuple[dict[str, dict], list[dict], set[str], dict[tuple[str, str, str], set[int]], set[tuple[str, str]], set[str]]
+
+
+def _load_trust_context(root: Path) -> _TrustContext:
+    """Load what `trust.derive_document_tiers` needs, from the files."""
     from diagnoser import events, trust
 
     records_by_id: dict[str, dict] = {}
@@ -375,7 +380,7 @@ def _load_trust_context(root: Path) -> tuple[dict[str, dict], list[dict], set[st
         pid = pid_map[p]
         for _who, ev in events.read(root, (*trust.EVENT_KINDS, "document_revised"), p):
             ev_list.append((pid, ev))
-    confirmed_int, suspended = trust.from_events(ev_list, records_by_id)
+    confirmed_int, suspended, wrong_docs = trust.from_events(ev_list, records_by_id)
     confirmed_tok = {(tok_map[pid], doc_id, tbl): pos for (pid, doc_id, tbl), pos in confirmed_int.items()}
     return (
         records_by_id,
@@ -383,6 +388,7 @@ def _load_trust_context(root: Path) -> tuple[dict[str, dict], list[dict], set[st
         trust.first_doc_reviewed_labs(records_by_id),
         confirmed_tok,
         suspended,
+        wrong_docs,
     )
 
 
@@ -392,13 +398,13 @@ def _auto_read_tier_counts(
     vrec: dict,
     *,
     auto_read: bool,
-    trust_ctx: tuple[dict[str, dict], list[dict], set[str], dict[tuple[str, str, str], set[int]], set[tuple[str, str]]],
+    trust_ctx: _TrustContext,
 ) -> tuple[int, int, dict[str, list[str]]]:
     """Return ``(held_count, auto_read_count, tiers)`` for an auto-read verified document."""
     from diagnoser import trust
     from diagnoser.records import RECORD_COLUMNS
 
-    _records, quals, reviewed_labs, confirmed_tok, suspended = trust_ctx
+    _records, quals, reviewed_labs, confirmed_tok, suspended, wrong_docs = trust_ctx
     doc_confirmed = {t: confirmed_tok.get((profile, doc_id, t), set()) for t in RECORD_COLUMNS}
     tiers = trust.derive_document_tiers(
         doc_id,
@@ -408,6 +414,7 @@ def _auto_read_tier_counts(
         qualifications=quals,
         reviewed_labs=reviewed_labs,
         suspended=suspended,
+        wrong_docs=wrong_docs,
     )
     held = sum(1 for row_tiers in tiers.values() for tier in row_tiers if tier == trust.NEEDS_REVIEW)
     promoted = sum(1 for row_tiers in tiers.values() for tier in row_tiers if tier == trust.AUTO_READ)
@@ -709,7 +716,7 @@ def reject_row(
     reason: str = "",
     now: str | None = None,
 ) -> dict:
-    """Reject a wrong row on an auto-read document, suspending auto-read for its ``(lab_key, model)``.
+    """Reject a wrong row on an auto-read document, suspending auto-read for its ``(lab_key, model)`` until `allow_again`.
 
     A wrong row nobody opened in a document a person verified says nothing about auto-read: that document is reopened
     for a correction instead, and the event returned is `reopen`'s."""
@@ -747,6 +754,64 @@ def reject_row(
         event["reason"] = clean_reason
     append_event(root, profile, machine, event)
     return event
+
+
+def _stops(root: Path) -> list[tuple[str, dict]]:
+    """(profile, event) for each "Wrong value" that stopped a lab and model and that the owner hasn't lifted."""
+    from diagnoser import events, trust
+
+    eroot = root / "events"
+    if not eroot.is_dir():
+        return []
+    evs = [
+        (d.name, ev) for d in sorted(eroot.iterdir()) if d.is_dir() and re.fullmatch(PROFILE, d.name)
+        for _who, ev in events.read(root, (trust.ROW_REJECTED, trust.LAB_ALLOWED), d.name)
+    ]
+    allowed = trust.lifted(ev for _profile, ev in evs)
+    return [(profile, ev) for profile, ev in evs if trust.stopped_pair(ev) and ev.get("id") not in allowed]
+
+
+def stopped_labs(root: Path) -> list[dict]:
+    """The labs and models a "Wrong value" stopped, the latest first: the lab as its document prints it, the model, the
+    ids that stopped it (what `allow_again` takes), the last one's time, and the documents that still wait for a check."""
+    from diagnoser import trust
+
+    found: dict[tuple[str, str], dict] = {}
+    for profile, ev in _stops(root):
+        pair = trust.stopped_pair(ev)
+        lab, model = pair
+        item = found.setdefault(pair, {"lab": lab, "model": model, "ids": [], "ts": "", "waiting": []})
+        item["ids"].append(str(ev.get("id")))
+        item["ts"] = max(item["ts"], str(ev.get("ts") or ""))
+        doc_id = str(ev.get("doc_id"))
+        try:
+            rec = _read_verified(verified_path(root, profile, doc_id), doc_id)
+        except UserError:
+            continue
+        if trust.lab_key(rec) == lab:  # the key is lower case with the punctuation gone
+            item["lab"] = str(rec.get("facility") or next((r["vendor"] for r in rec.get("lab_results") or [] if r.get("vendor")), lab)).strip()
+        if trust.is_auto_read_doc(rec) and (profile, doc_id) not in item["waiting"]:
+            item["waiting"].append((profile, doc_id))
+    return sorted(found.values(), key=lambda i: i["ts"], reverse=True)
+
+
+def allow_again(root: Path, ids: Iterable[str], machine: str, *, now: str | None = None) -> bool:
+    """Let a stopped lab and model be read automatically again, by lifting the "Wrong value" events the owner was shown.
+
+    One found since then isn't among `ids`, so it still stops the lab. False when none of `ids` stops anything any more."""
+    from diagnoser import trust
+
+    asked = set(ids)
+    lifts: dict[tuple[str, str, str], list[str]] = {}
+    for profile, ev in _stops(root):
+        if ev.get("id") in asked:
+            lifts.setdefault((profile, *trust.stopped_pair(ev)), []).append(ev["id"])
+    for (profile, lab, model), named in lifts.items():
+        append_event(root, profile, machine, {
+            "id": f"ev-{secrets.token_hex(8)}", "ts": now or _now(), "kind": trust.LAB_ALLOWED,
+            "lab_key": lab, "model": model, "lifts": named,
+        })
+    return bool(lifts)
 
 
 def load(root: Path, profile: str, doc_id: str) -> dict:

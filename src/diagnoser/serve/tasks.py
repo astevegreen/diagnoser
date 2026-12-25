@@ -13,7 +13,7 @@ from typing import Any
 from diagnoser.serve import banner_links
 
 TASK_ID_RE = re.compile(r"^[0-9a-f]{16}$")
-TASK_ACTIONS = frozenset({"inventory", "extract", "import", "refs", "backup"})
+TASK_ACTIONS = frozenset({"inventory", "extract", "import", "refs", "backup", "reading-test"})
 _MAX_RETAINED_TASKS = 50
 
 
@@ -24,11 +24,11 @@ class TaskCancelled(Exception):
 @dataclass
 class TaskState:
     task_id: str
-    kind: str  # "inventory" | "extract" | "import" | "refs" | "backup"
+    kind: str  # one of TASK_ACTIONS
     status: str = "running"  # "running" | "completed" | "cancelled" | "failed"
     done: int = 0
     total: int = 0
-    unit: str = "file"  # "file" | "step"
+    unit: str = "file"  # "file" | "step" | "report"
     label: str = ""
     summary: str = ""
     error: str = ""
@@ -38,8 +38,7 @@ class TaskState:
     started_at: float = field(default_factory=time.monotonic)
 
     def progress_text(self) -> str:
-        noun = "file" if self.unit == "file" else "step"
-        unit_word = noun if self.total == 1 else f"{noun}s"
+        unit_word = self.unit if self.total == 1 else f"{self.unit}s"
         return f"{self.done} of {self.total} {unit_word} done"
 
     def to_dict(self, redact_fn: Callable[[str], str] | None = None) -> dict[str, Any]:

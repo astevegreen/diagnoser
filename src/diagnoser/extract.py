@@ -96,7 +96,7 @@ from diagnoser.paths import atomic_write_text, nfc, rel_key
 from diagnoser.scrub import Scrubber, load_identities
 from diagnoser.sending import each_page
 from diagnoser import transcribe
-from diagnoser.transcribe import PageInput, Transcriber, TranscribeRequest, rejected_slots, transcribe_cached
+from diagnoser.transcribe import READER, PageInput, Transcriber, TranscribeRequest, rejected_slots, transcribe_cached
 
 DIGITAL_DPI = 150  # the page image beside the text layer; the text layer carries the characters
 SCAN_DPI = 200  # the scan image the transcriber reads (PLAN §6 M1.3: 200-300 dpi)
@@ -567,7 +567,7 @@ def _maybe_auto_read(
     if len(candidates) >= 2:
         checks.append({"kind": "multiple_candidate_dates"})
     reading = {
-        "reader": "gemini",
+        "reader": READER,
         "model": model,
         "prompt_version": PROMPT_VERSION,
         "checks_version": trust.CHECKS_VERSION,
@@ -619,7 +619,7 @@ def _maybe_auto_read(
             ev_list.append((pid, ev))
     all_records = dict(existing_records)
     all_records[doc_id] = auto_rec
-    confirmed_pos, suspended = trust.from_events(ev_list, all_records)
+    confirmed_pos, suspended, wrong_docs = trust.from_events(ev_list, all_records)
     my_pid = sorted(profiles_seen).index(profile) + 1
     doc_confirmed = {t: confirmed_pos.get((my_pid, doc_id, t), set()) for t in records.RECORD_COLUMNS}
     tiers = trust.derive_document_tiers(
@@ -630,6 +630,7 @@ def _maybe_auto_read(
         qualifications=trust.load_qualifications(root),
         reviewed_labs=trust.first_doc_reviewed_labs(existing_records),
         suspended=suspended,
+        wrong_docs=wrong_docs,
     )
     if not any(tier == trust.AUTO_READ for row_tiers in tiers.values() for tier in row_tiers):
         return False

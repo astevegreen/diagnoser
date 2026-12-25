@@ -452,7 +452,8 @@ def test_task_and_backup_routes_enforce_host_origin_auth_and_redaction(fx, tmp_p
     assert secret_dest not in r_async_err.json()["error"]
 
     # _SETUP_POST_ONLY canonicalization on profile switch
-    for post_path in ("/setup/run/backup", "/setup/tasks/inventory", "/setup/tasks/extract", "/setup/tasks/import", "/setup/tasks/backup"):
+    for post_path in ("/setup/run/backup", "/setup/tasks/inventory", "/setup/tasks/extract", "/setup/tasks/import", "/setup/tasks/backup",
+                      "/setup/tasks/reading-test", "/setup/auto-read/allow"):
         r_sw = unauth.post("/profile/switch", data={"profile": "pb", "next": post_path}, headers=POST)
         assert r_sw.status_code == 303 and r_sw.headers["location"] == "/setup", post_path
 

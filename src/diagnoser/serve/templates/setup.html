@@ -455,10 +455,11 @@
 </section>
 
 <section id="auto-read" class="setup-section" aria-labelledby="auto-read-heading">
-  <details class="setup-disclosure">
+  <details class="setup-disclosure"{% if disclosure_open.auto_read %} open{% endif %}>
     <summary class="setup-disclosure-summary">
       <h2 id="auto-read-heading">Auto-read for digital lab PDFs (off by default)</h2>
       <span class="badge calm">{{ "On" if auto_read_digital_labs else "Off" }}</span>
+      {% if stopped_labs %}<span class="badge warn">{{ stopped_labs | length }} stopped</span>{% endif %}
     </summary>
     <p class="muted">When turned on, numeric rows from qualified models on digital provider lab PDFs that pass every check (and come from a lab with a reviewed first document) appear marked <strong>Auto-read</strong> without waiting in Review. Scans, non-lab tables, and flagged rows always wait. Leave this off until you have reviewed the silent-error counts and synthetic test-set qualification.</p>
     <p class="muted">Silent-error counter (counts only): <strong>{{ silent_errors.unchecked_rows }}</strong> unchecked row(s), <strong>{{ silent_errors.unchecked_edits }}</strong> edited/dropped after no check fired, <strong>{{ silent_errors.rows_added }}</strong> added by hand. <strong>{{ silent_errors.skipped_rows }}</strong> more were saved as not checked, so nobody knows about those.</p>
@@ -468,6 +469,46 @@
       <label class="checkbox-row"><input type="checkbox" name="auto_read_digital_labs" value="on"{% if auto_read_digital_labs %} checked{% endif %}> Enable auto-read for qualified digital lab PDFs</label>
       <button type="submit" class="secondary">Save auto-read setting</button>
     </form>
+
+    {% if stopped_labs %}
+    <h3 id="stopped-labs">Stopped after a wrong value</h3>
+    <p class="muted">You marked a value from each of these labs as wrong, so everything this model reads from that lab waits in Review. Allow a lab again when you are happy for its results to be used without your check. A document you found a wrong value in still waits until you have checked it.</p>
+    {% for s in stopped_labs %}
+    <form method="post" action="/setup/auto-read/allow" class="setup-form stopped-lab">
+      {% for id in s.ids %}<input type="hidden" name="stop" value="{{ id }}">{% endfor %}
+      <p><strong>{{ s.lab }}</strong>, read by <code>{{ s.model }}</code><br>
+      <span class="muted">{{ s.ids | length }} wrong value{{ "" if s.ids | length == 1 else "s" }}, the last marked on {{ s.ts | local_day }}.</span>
+      {% for profile, doc_id in s.waiting %}<a href="/review/{{ profile }}/{{ doc_id }}">Check its document{% if s.waiting | length > 1 %} {{ loop.index }}{% endif %}</a>{% if not loop.last %} · {% endif %}{% endfor %}</p>
+      <button type="submit" class="secondary" aria-label="Allow {{ s.lab }} again, read by {{ s.model }}">Allow again</button>
+    </form>
+    {% endfor %}
+    {% endif %}
+
+    {% if reading_test %}
+    <h3 id="reading-test">The reading test</h3>
+    <p class="muted">Before anything counts without your check, the model has to read {{ reading_test.reports }} made-up lab reports without one mistake. The reports come with Diagnoser: nothing of yours is sent.</p>
+    {% with last = reading_test.last %}
+    <p id="reading-test-last"><code>{{ reading_test.model }}</code>
+      {% if not last %}hasn't taken the test yet.
+      {% elif last.passed %}<strong>passed</strong> on {{ last.recorded_at | local_day }}.
+      {% else %}<strong>failed</strong> on {{ last.recorded_at | local_day }}: {{ last.silent_errors }} mistake(s) no check noticed, {{ last.caught_errors or 0 }} that a check noticed, {{ last.false_alarms }} false alarm(s).{% endif %}
+      {% if reading_test.test_changed %}The made-up reports have changed since then, so a new run would say more.{% endif %}</p>
+    {% if last and last.mistakes %}
+    <details class="sub"><summary>What went wrong</summary><ul>{% for m in last.mistakes %}<li>{{ m }}</li>{% endfor %}</ul></details>
+    {% endif %}
+    {% endwith %}
+    {% if mode == "fixtures" %}
+    <p class="banner fixtures">Demo mode: the reading test can't run here, because it calls the live Gemini service.</p>
+    {% elif not has_gemini_key %}
+    <p class="banner info">The test needs a Gemini key: <a href="#gemini-key">save one under AI reader key</a> first.</p>
+    {% endif %}
+    {% if mode == "fixtures" or has_gemini_key %}
+    <form method="post" action="/setup/tasks/reading-test" data-async-task-action="/setup/tasks/reading-test" class="setup-form" aria-labelledby="reading-test">
+      <p id="reading-test-cost"><strong>What it costs:</strong> {{ reading_test.pages }} pages go to Gemini, {{ reading_test.cost }} on your own Gemini account. This is an estimate, and each run costs that again.</p>
+      <button type="submit" aria-describedby="reading-test-cost">Run the reading test</button>
+    </form>
+    {% endif %}
+    {% endif %}
   </details>
 </section>
 

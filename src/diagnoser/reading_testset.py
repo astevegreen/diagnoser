@@ -14,9 +14,11 @@ realistic word bounding boxes.
 from __future__ import annotations
 
 import hashlib
+import json
 import re
 from collections import Counter
-from dataclasses import dataclass, field
+from collections.abc import Callable
+from dataclasses import asdict, dataclass, field
 
 from diagnoser import trust
 from diagnoser.checks import (
@@ -38,7 +40,7 @@ from diagnoser.extract import DIGITAL_DPI, blank_identity_rows, page_words, spli
 from diagnoser.ocr import Word
 from diagnoser.pdflib import pymupdf
 from diagnoser.scrub import Scrubber
-from diagnoser.transcribe import PageInput, RejectedReply, TranscribeRequest
+from diagnoser.transcribe import Cancelled, PageInput, RejectedReply, TranscribeRequest
 
 TEST_IDENTITIES: dict = {
     "profiles": {
@@ -782,6 +784,10 @@ def evaluate_all() -> EvaluationReport:
 
 # ---- qualifying a reader ------------------------------------------------------------------
 
+PAGES = sum(2 if case.page_two else 1 for case in CASES)  # what one reader is sent, for the cost
+# Which reports a verdict was given on: it changes with any report, planted error or answer key.
+TEST_SET = hashlib.sha256(json.dumps([asdict(c) for c in CASES], default=sorted, sort_keys=True).encode()).hexdigest()[:12]
+
 
 @dataclass(frozen=True)
 class QualificationResult:
@@ -921,6 +927,8 @@ def qualify_transcriber(
     checks_version: str = trust.CHECKS_VERSION,
     second_transcriber=None,
     second_model: str | None = None,
+    on_progress: Callable[[int, int], None] | None = None,
+    cancel=None,
 ) -> QualificationResult:
     """Qualify a transcriber (or pair) against all synthetic cases in ``CASES``.
 
@@ -933,15 +941,20 @@ def qualify_transcriber(
     second one found.
 
     One call per report and reader. An API failure is raised, not judged; a reply that can't be used counts as a mistake.
+    ``on_progress`` gets the reports done and their number; ``cancel`` is an event that stops the run with `Cancelled`.
     """
     if (second_transcriber is None) != (not second_model):  # else one reader's pass would be recorded as a pair's
         raise ValueError("a pair needs both second_transcriber and second_model")
     found: tuple[list[str], list[str], list[str]] = ([], [], [])
-    for case in CASES:
+    for n, case in enumerate(CASES):
+        if on_progress is not None:
+            on_progress(n, len(CASES))
         request, words = _request(case, prompt_version)
         for who, reader in (("", transcriber), ("second reader, ", second_transcriber)):
             if reader is None:
                 continue
+            if cancel is not None and cancel.is_set():
+                raise Cancelled()
             try:
                 judged = _judge(case, reader.transcribe(request), request, words)
             except RejectedReply as exc:

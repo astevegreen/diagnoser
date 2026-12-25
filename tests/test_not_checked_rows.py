@@ -497,5 +497,5 @@ def test_a_damaged_document_does_not_break_the_tiers(fx):
 
 def test_a_mapped_table_is_imported_not_confirmed(fx):
     rec = {"doc_id": DOC, "source_kind": "tabular", "verified_at": NOW, "lab_results": [_lab()] * 40}
-    tiers = trust.derive_document_tiers(DOC, rec, enabled=False, confirmed_rows={}, qualifications=[], reviewed_labs=set(), suspended=set())
+    tiers = trust.derive_document_tiers(DOC, rec, enabled=False, confirmed_rows={}, qualifications=[], reviewed_labs=set(), suspended=set(), wrong_docs=set())
     assert set(tiers["lab_results"]) == {trust.IMPORTED}
