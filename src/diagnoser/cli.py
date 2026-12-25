@@ -19,7 +19,7 @@ import json
 import sys
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -288,24 +288,20 @@ def dsld_client():
     return DSLDClient()
 
 
-def _fetch_refs(root: Path, out: _Out) -> None:
+def _fetch_refs(root: Path, out: _Out) -> int:
+    """Look up what the three reference caches lack; returns how many lookups got no answer."""
     from diagnoser import dsld, labels, rxnorm
 
-    client = rxnav_client()
-    try:
-        out(rxnorm.summary(rxnorm.refresh(root, client, rxnorm.pending_names(root))))
-    finally:
-        getattr(client, "close", lambda: None)()
-    client = label_client()
-    try:
-        out(labels.summary(labels.refresh(root, client, labels.pending_names(root))))
-    finally:
-        getattr(client, "close", lambda: None)()
-    client = dsld_client()
-    try:
-        out(dsld.summary(dsld.refresh(root, client, dsld.pending_names(root))))
-    finally:
-        getattr(client, "close", lambda: None)()
+    failed = 0
+    for module, client_of in ((rxnorm, rxnav_client), (labels, label_client), (dsld, dsld_client)):
+        client = client_of()
+        try:
+            counts = module.refresh(root, client, module.pending_names(root))
+        finally:
+            getattr(client, "close", lambda: None)()
+        out(module.summary(counts))
+        failed += counts["failed"]
+    return failed
 
 
 @dataclass(frozen=True)
@@ -723,7 +719,9 @@ def cmd_brief(ctx: Context, args, out: _Out) -> int:
     elif action == "questions":
         n = brief_agent.draft(cfg.data_root, ctx.cache_db, profile, args.question or [])
         out(f"Saved {n} drafted question(s) for profile {profile}. The next brief prints them, with today's date as the drafting day.")
-        if left := brief_agent.not_printed(cfg.data_root, profile, args.question):
+        if unread := brief_agent.for_page(cfg.data_root, profile, date.today().isoformat())["unread"]:
+            out(f"None of these will print until this is fixed: {unread}.")
+        elif left := brief_agent.not_printed(cfg.data_root, profile, args.question):
             out(f"Of these, {left} won't print: the brief holds {brief_agent.MAX_QUESTIONS} questions and the owner's own come first, "
                 "or the owner set this draft aside. The Briefs page shows the draft unless it was set aside.")
     else:

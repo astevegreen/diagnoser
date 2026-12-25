@@ -82,6 +82,10 @@
 <section id="questions">
   <h2>Questions for the doctor</h2>
   <p class="muted">Write up to 5 questions or short points of your own to print in the brief's Questions box. They print first. AI tools you use can read these questions through <code>brief show</code>, with listed names masked.</p>
+  {% if questions_unread %}
+  <p class="banner warn" role="alert">Your saved questions aren't shown: {{ questions_unread }}. A brief made now says they are missing. Reload this page to try again.</p>
+  {% endif %}
+  {% if not questions_unread or questions_text %}
   <form method="post" action="/briefs/{{ profile }}/questions">
     <div class="form-group">
       <label for="brief-questions-input">Questions or points (one per line)</label>
@@ -89,6 +93,7 @@
     </div>
     <button type="submit" class="secondary">Save questions</button>
   </form>
+  {% endif %}
   {% if ai_draft %}
   <h3>Drafted by an AI tool on {{ ai_draft.drafted }}</h3>
   <p class="muted">These print after yours while there is room for them (5 in all).</p>

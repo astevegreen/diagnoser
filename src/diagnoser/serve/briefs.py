@@ -159,9 +159,9 @@ def router(state) -> APIRouter:
     def _questions(base: Path | None, profile: str) -> dict:
         """The owner's own questions for the box, and the AI draft listed under it."""
         if not base or not profile:
-            return {"questions_text": "", "ai_draft": None}
+            return {"questions_text": "", "ai_draft": None, "questions_unread": None}
         made = brief_agent.for_page(base, profile, date.today().isoformat())
-        return {"questions_text": "\n".join(made["own"]), "ai_draft": made["draft"]}
+        return {"questions_text": "\n".join(made["own"]), "ai_draft": made["draft"], "questions_unread": made["unread"]}
 
     @r.get("/briefs")
     async def briefs_page(request: Request, profile: str = "", msg: str = ""):

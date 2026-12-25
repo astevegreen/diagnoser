@@ -259,3 +259,25 @@ def test_owner_questions_save_preview_clear_and_validate(page):
     assert brief_agent.latest(fx.data_root, "pa", today) is None
     assert "First agent question?" not in client.get("/briefs/pa/preview").text
     assert "Drafted by an AI tool" not in client.get("/briefs?profile=pa").text
+
+
+def test_questions_that_cant_be_read_are_said_and_no_box_offers_to_save_over_them(page):
+    from diagnoser import brief_agent
+
+    fx, client = page
+    today = date.today().isoformat()
+    brief_agent.save_owner_questions(fx.data_root, "pa", ["Recheck thyroid panel"])
+    path = brief.export_dir(fx.data_root, "pa", today) / brief_agent.OWNER
+    path.write_text("half a file", encoding="utf-8")
+
+    shown = client.get("/briefs?profile=pa").text
+    assert "Your saved questions aren" in shown and f"exports/pa/{today}-brief/owner-questions.json" in shown
+    assert 'name="questions"' not in shown and "Save questions" not in shown
+    assert brief_agent.NOT_READ.replace("'", "&#39;") in client.get("/briefs/pa/preview").text
+
+    # A page opened before the fault: the typed words come back and the file is left alone.
+    r = client.post("/briefs/pa/questions", data={"questions": "Typed just now"}, headers=POST)
+    assert r.status_code == 422 and "Typed just now</textarea>" in r.text and "nothing was written over it" in r.text
+    r = client.post("/briefs/pa/questions", data={"action": "set_aside", "draft": "0" * 16}, headers=POST)
+    assert r.status_code == 422
+    assert path.read_text(encoding="utf-8") == "half a file"

@@ -1,6 +1,8 @@
 """`brief show` and `brief questions`, the agents' side of the brief (PLAN §4.5, §7 Leaks)."""
 
 import json
+from datetime import date
+from pathlib import Path
 
 import pytest
 from conftest import confirm_settings
@@ -232,16 +234,110 @@ def test_the_owners_questions_and_a_draft_are_both_kept_whichever_is_saved_last(
 
 def test_an_owners_list_saved_before_it_had_its_own_file_is_read_and_never_written_over(bfx):
     day = "2026-11-20"
-    brief_agent.draft(bfx.data_root, bfx.ctx.cache_db, "pa", ["An older draft?", *QUESTIONS[:2]], "2026-11-01")
-    legacy = _file(bfx, day, brief_agent.DRAFT)
-    legacy.parent.mkdir(parents=True)
-    legacy.write_text(json.dumps({"kind": "brief_questions", "profile": "pa", "drafted": day, "by": "owner", "questions": OWN}),
-                      encoding="utf-8")
+    _old_version(bfx, "2026-11-01", "agent", ["An older draft?", *QUESTIONS[:2]])
+    legacy = _old_version(bfx, day, "owner", OWN)
+    before = legacy.read_bytes()
     # As before: the owner's alone, with no drafted day, and the older draft stays hidden.
     assert brief_agent.latest(bfx.data_root, "pa", TODAY) == {"drafted": None, "questions": OWN}
     brief_agent.draft(bfx.data_root, bfx.ctx.cache_db, "pa", QUESTIONS, day)
-    assert json.loads(_file(bfx, day, brief_agent.OWNER).read_text(encoding="utf-8"))["questions"] == OWN
+    assert legacy.read_bytes() == before
+    assert brief_agent.latest(bfx.data_root, "pa", TODAY)["questions"] == [*OWN, *(f"{q} (drafted {day})" for q in QUESTIONS)]
+
+
+def _old_version(fx, day, by, questions):
+    """`questions.json` as a computer still on the earlier version writes it."""
+    path = _file(fx, day, brief_agent.OLD)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({"kind": "brief_questions", "profile": "pa", "drafted": day, "by": by, "questions": questions}),
+                    encoding="utf-8")
+    return path
+
+
+def _locked(monkeypatch, name):
+    """Files of this name are there and can't be opened, as one a sync tool holds."""
+    real = Path.read_bytes
+
+    def read(path):
+        if path.name == name:
+            raise PermissionError(13, "held by another program")
+        return real(path)
+
+    monkeypatch.setattr(Path, "read_bytes", read)
+
+
+def test_the_newer_of_the_two_versions_lists_prints_and_neither_is_destroyed(bfx):
+    day = "2026-11-20"
+    brief_agent.save_owner_questions(bfx.data_root, "pa", ["Saved here first"], day)
+    other = _old_version(bfx, day, "owner", OWN)  # the other computer, later the same day
+    assert brief_agent.latest(bfx.data_root, "pa", TODAY)["questions"] == OWN
+    brief_agent.draft(bfx.data_root, bfx.ctx.cache_db, "pa", QUESTIONS, day)
     assert brief_agent.latest(bfx.data_root, "pa", TODAY)["questions"][:2] == OWN
+    assert json.loads(other.read_text(encoding="utf-8"))["questions"] == OWN
+
+    brief_agent.save_owner_questions(bfx.data_root, "pa", ["Saved here last"], day)
+    assert brief_agent.latest(bfx.data_root, "pa", TODAY)["questions"][0] == "Saved here last"
+    _old_version(bfx, day, "owner", ["And the other one again"])
+    assert brief_agent.latest(bfx.data_root, "pa", TODAY)["questions"][0] == "And the other one again"
+
+    # The other version's draft, made after ours on the same day, is the newer draft.
+    _old_version(bfx, day, "agent", ["Theirs one?", "Theirs two?", "Theirs three?"])
+    assert [r["text"] for r in brief_agent.for_page(bfx.data_root, "pa", TODAY)["draft"]["rows"]] == [
+        "Theirs one?", "Theirs two?", "Theirs three?"]
+
+
+@pytest.mark.parametrize("damage", ["broken", "not this profile's", "not a list", "locked"])
+def test_an_owners_list_that_cant_be_read_is_never_written_over(bfx, monkeypatch, damage):
+    brief_agent.draft(bfx.data_root, bfx.ctx.cache_db, "pa", QUESTIONS, "2026-11-10")
+    seen = brief_agent.for_page(bfx.data_root, "pa", TODAY)["draft"]["id"]
+    brief_agent.save_owner_questions(bfx.data_root, "pa", OWN, "2026-11-20")
+    path = _file(bfx, "2026-11-20", brief_agent.OWNER)
+    if damage == "broken":
+        path.write_text('{"profile": "pa", "questions": [', encoding="utf-8")
+    elif damage == "not this profile's":
+        path.write_text(path.read_text(encoding="utf-8").replace('"pa"', '"pb"'), encoding="utf-8")
+    elif damage == "not a list":
+        path.write_text('{"profile": "pa", "questions": "x"}', encoding="utf-8")
+    before = path.read_bytes()
+    if damage == "locked":
+        _locked(monkeypatch, brief_agent.OWNER)
+
+    for day in ("2026-11-20", TODAY):
+        with pytest.raises(brief_agent.Unreadable, match="exports/pa/2026-11-20-brief/owner-questions.json can't be read"):
+            brief_agent.set_draft_aside(bfx.data_root, "pa", seen, day)
+        with pytest.raises(brief_agent.Unreadable, match="nothing was written over it"):
+            brief_agent.save_owner_questions(bfx.data_root, "pa", ["Something else"], day)
+    monkeypatch.undo()
+    assert path.read_bytes() == before and not _file(bfx, TODAY, brief_agent.OWNER).exists()
+    if damage == "locked":
+        _locked(monkeypatch, brief_agent.OWNER)
+    page = brief_agent.for_page(bfx.data_root, "pa", TODAY)
+    assert page["own"] == [] and page["draft"] is None and "owner-questions.json" in page["unread"]
+    assert brief_agent.latest(bfx.data_root, "pa", TODAY) == {"drafted": None, "questions": [brief_agent.NOT_READ]}
+
+
+def test_drafting_never_writes_over_a_list_from_the_earlier_version(bfx, run, monkeypatch):
+    confirm_settings(bfx)
+    old = _old_version(bfx, TODAY, "owner", OWN)
+    before = old.read_bytes()
+    _locked(monkeypatch, brief_agent.OLD)
+    with pytest.raises(brief_agent.Unreadable):
+        brief_agent.draft(bfx.data_root, bfx.ctx.cache_db, "pa", QUESTIONS, TODAY)
+    monkeypatch.undo()
+    old.write_text("half a file", encoding="utf-8")  # or damaged
+    brief_agent.draft(bfx.data_root, bfx.ctx.cache_db, "pa", QUESTIONS, TODAY)
+    assert old.read_text(encoding="utf-8") == "half a file"
+    old.write_bytes(before)  # and once it is whole again it is there to read
+    assert brief_agent.latest(bfx.data_root, "pa", TODAY)["questions"][:2] == OWN
+
+
+def test_drafting_says_when_the_owners_list_cant_be_read(bfx, run):
+    confirm_settings(bfx)
+    brief_agent.save_owner_questions(bfx.data_root, "pa", OWN)
+    path = _file(bfx, date.today().isoformat(), brief_agent.OWNER)
+    path.write_text("half a file", encoding="utf-8")
+    code, out, err = run(bfx.ctx, "brief", "questions", "pa", *_ask(QUESTIONS))
+    assert code == 0 and "None of these will print until this is fixed" in out and "owner-questions.json" in out, err
+    assert not any(q in out + err for q in QUESTIONS + OWN) and path.read_text(encoding="utf-8") == "half a file"
 
 
 def test_a_draft_set_aside_stays_off_until_a_different_one(bfx):
