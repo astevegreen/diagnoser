@@ -187,7 +187,7 @@ MESSAGES = {
     "med_added": ("ok", "Added to the log."),
     "med_started": ("ok", "Started. It is on the current list."),
     "med_start_corrected": ("ok", "Start date corrected."),
-    "med_start_corrected_planned": ("ok", "Start date saved. The list still shows a planned first day, because an item with planned dates counts only inside them. If that day is wrong, change its planned dates."),
+    "med_start_corrected_planned": ("ok", "Start date saved. The page still shows a planned first day, because an item with planned dates counts only inside them. If that day is wrong, change its planned dates."),
     "med_changed": ("ok", "New dose saved; the history keeps the old one."),
     "med_stopped": ("ok", "Stopped. It left the current list and stays in the history."),
     "med_confirmed": ("ok", "Current list confirmed for today."),
@@ -2287,7 +2287,16 @@ def create_app(state: ServeState) -> FastAPI:
 
         tokens = [t for t, _ in _profiles(cfg.data_root if cfg else None)]
         chosen = _resolve_profile(request, tokens, profile)
-        model = medications.page_model(cfg.data_root, chosen, cache_db=state.ctx.cache_db) if chosen else {}
+        model: dict = {}
+        if chosen:
+            try:
+                try:
+                    model = medications.page_model(cfg.data_root, chosen, cache_db=state.ctx.cache_db)
+                except sqlite3.DatabaseError:  # only the questions from the records come from the database
+                    model = medications.page_model(cfg.data_root, chosen, cache_db=None) | {"reconcile_unread": True}
+            except (UserError, OSError) as exc:
+                state.log(exc)
+                model = {"unread": True}
         names_waiting = 0
         if chosen:
             try:
@@ -2407,12 +2416,8 @@ def create_app(state: ServeState) -> FastAPI:
         except (UserError, OSError) as exc:
             # An OSError's text can hold a path, so it gets a fixed message.
             reason = str(exc) if isinstance(exc, UserError) else "the event file couldn't be written; try again"
-            try:
-                model = _medications_model(request, cfg, profile)
-            except (UserError, OSError):
-                if form.get("return_to") != "home":
-                    raise
-                # Medications can't be shown either: Home can, and says the list couldn't be read.
+            model = _medications_model(request, cfg, profile)
+            if model.get("unread") and form.get("return_to") == "home":  # back to where it was sent from, which says so too
                 state.set_home_notice("fail", f"Not saved: {reason}.")
                 return RedirectResponse(f"/?profile={profile}#dash-medications", status_code=303)
             return _render(
