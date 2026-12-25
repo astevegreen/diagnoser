@@ -500,6 +500,18 @@ def test_a_medication_change_runs_the_rules_for_each_active_issue(fx, monkeypatc
     assert conn.execute("SELECT issue_id, trigger FROM red_flag_hits").fetchall() == [("is-00000000000000c1", "regimen")]
 
 
+def test_a_corrected_start_date_runs_the_medication_rules():
+    rule = redflags.Rule("test-rule", frozenset({"regimen"}), lambda ctx: ctx["event"]["kind"] == regimen.START_CORRECTED, "Synthetic banner text.")
+    item = "it-00000000000000c3"
+    evs = [_ev(issues.REPORTED, "2026-01-01T00:00:00Z", issue_id="is-00000000000000c1", issue="A"),
+           _ev(regimen.ADDED, "2026-01-02T00:00:00Z", item_id=item, name="Examplecin", item_kind="rx", ingredients=["Examplecin"]),
+           _ev(regimen.STARTED, "2026-01-02T00:00:01Z", item_id=item, date="2026-01-02", precision="day")]
+    fix = _ev(regimen.START_CORRECTED, "2026-01-03T00:00:00Z", item_id=item, date="2026-01-01", precision="day")
+    unknown = _ev(regimen.START_CORRECTED, "2026-01-04T00:00:00Z", item_id="it-00000000000000c4", date="2026-01-01", precision="day")
+    book = issues.replay([("pa", e) for e in (*evs, fix, unknown)], (rule,))
+    assert [(h["event_id"], h["issue_id"]) for h in book.hits] == [(fix["id"], "is-00000000000000c1")]
+
+
 # ---- the brief and the phone ------------------------------------------------------------
 
 

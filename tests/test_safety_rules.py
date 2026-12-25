@@ -276,6 +276,72 @@ def test_starting_the_antibiotic_on_an_open_tendon_issue():
     assert [h["issue_id"] for h in two.hits] == [ISSUE]
 
 
+def start_fixed(start, day, precision="day", item="it-00000000000000d1"):
+    return ev(regimen.START_CORRECTED, day, item_id=item, date=start, precision=precision)
+
+
+TENDON = {"window": "during", "action": "help"}
+
+
+@pytest.mark.parametrize("start,precision,fires", [
+    ("2026-02-05", "day", True), ("2026-02-06", "day", False), ("2026-02", "month", True), (None, "unknown", True),
+])
+def test_a_corrected_start_date_reads_the_checkins_again(start, precision, fires):
+    """The antibiotic was logged with a first day after the check-in; what counts is whether the corrected one covers it."""
+    evs = (issue(), accepted(rule("sr-fq-tendon", TENDON)), checkin("2026-02-05", "tendon_new"), drug("Cipro", "2026-02-10"))
+    assert fired(run(*evs)) == []
+    book = run(*evs, start_fixed(start, "2026-02-20", precision))
+    assert fired(book) == (["sr-fq-tendon.tendon"] if fires else [])
+    assert [(h["trigger"], h["ts"][:10], h["issue_id"]) for h in book.hits] == ([("checkin", "2026-02-05", ISSUE)] if fires else [])
+
+
+def test_a_corrected_start_date_raises_only_what_asks_about_that_medicine():
+    fq, calf = accepted(rule("sr-fq-tendon", TENDON)), accepted(rule("sr-calf-clot"))
+    other = "it-00000000000000d2"
+    evs = (issue(), checkin("2025-12-20", "tendon_new"), fq, calf, checkin("2026-02-05", "tendon_new"), drug("Cipro", "2026-02-10"),
+           drug("Amoxicillin", "2026-02-10", item=other))
+    assert fired(run(*evs, start_fixed("2026-02-01", "2026-02-20", item=other))) == []
+    book = run(*evs, start_fixed("2025-12-01", "2026-02-20"))
+    assert [h["ts"][:10] for h in book.hits] == ["2026-02-05"], "the check-in before the rule was accepted stays unread"
+    earlier = accepted(rule("sr-fq-tendon", TENDON, earlier=True))
+    book = run(issue(), checkin("2025-12-20", "tendon_new"), earlier, drug("Cipro", "2026-02-10"), start_fixed("2025-12-01", "2026-02-20"))
+    assert [h["ts"][:10] for h in book.hits] == ["2025-12-20"]
+
+
+def test_a_corrected_start_date_never_takes_a_banner_away_or_brings_an_acknowledged_one_back():
+    evs = [issue(), accepted(rule("sr-fq-tendon", TENDON)), drug("Cipro", "2026-02-01"), checkin("2026-02-05", "tendon_new")]
+    [hit] = run(*evs).open_hits("pa")
+    later = start_fixed("2026-02-10", "2026-02-20")
+    assert [h["key"] for h in run(*evs, later).open_hits("pa")] == [hit["key"]]
+    ack = ev(redflags.ACK, "2026-02-06", key=hit["key"])
+    book = run(*evs, ack, later, start_fixed("2026-02-02", "2026-02-21"))
+    assert len(book.hits) == 1 and book.open_hits("pa") == []
+
+
+def test_a_corrected_start_date_reads_waiting_checkins_and_leaves_other_people_and_removed_ones_alone():
+    r = accepted(rule("sr-fq-tendon", TENDON))
+    waiting = ev(issues.CHECKIN, "2026-02-05", issue_id=None, issue="Vorple", local_date="2026-02-05", signs=["tendon_new"])
+    fix = start_fixed("2026-02-01", "2026-02-20")
+    assert fired(run(r, waiting, drug("Cipro", "2026-02-10"), fix)) == ["sr-fq-tendon.tendon"]
+    tick = checkin("2026-02-05", "tendon_new")
+    gone = ev(issues.CHECKIN_RETRACTED, "2026-02-12", checkin_id=tick["id"])
+    evs = (issue(), r, tick, drug("Cipro", "2026-02-10"), gone, fix)
+    assert fired(run(*evs)) == []
+    assert fired(run(*evs, ev(issues.CHECKIN_RESTORED, "2026-02-21", checkin_id=tick["id"]))) == ["sr-fq-tendon.tendon"]
+    mine = [issue(), r, tick]
+    pairs = [("pa", e) for e in mine] + [("pb", e) for e in [*drug("Cipro", "2026-02-10"), fix]]
+    assert issues.replay(sorted(pairs, key=lambda x: x[1]["ts"])).hits == []
+
+
+def test_a_corrected_start_date_moves_the_course_being_taken_now():
+    """Stopped and started again: only the second course's first day is corrected, and never to before the first one's end."""
+    again = ev(regimen.STARTED, "2026-02-20", item_id="it-00000000000000d1", date="2026-02-20", precision="day")
+    evs = (issue(), accepted(rule("sr-fq-tendon", TENDON)), drug("Cipro", "2026-01-10", "2026-01-20"), checkin("2026-02-05", "tendon_new"), again)
+    assert fired(run(*evs)) == []
+    assert fired(run(*evs, start_fixed("2026-02-01", "2026-02-25"))) == ["sr-fq-tendon.tendon"]
+    assert fired(run(*evs, start_fixed("2026-01-15", "2026-02-25"))) == []
+
+
 # ---- which entries, and what stays --------------------------------------------------------------------------------------
 
 
@@ -458,6 +524,14 @@ def test_rebuild_stores_the_hit_and_holds_the_issue_the_same_way_twice(fx):
         assert conn.execute("SELECT rule_id, trigger, issue_id FROM red_flag_hits").fetchall() == [("sr-calf-clot.clot", "checkin", ISSUE)]
         assert redflags.held(conn, _pid(conn), ISSUE) and not redflags.held(conn, _pid(conn, "pb"), ISSUE)
         assert list(conn.iterdump()) == list(again.iterdump())
+
+
+def test_rebuild_stores_the_hit_of_a_corrected_start_date(fx):
+    with closing(_cache(fx, issue(), accepted(rule("sr-fq-tendon", TENDON)), checkin("2026-02-05", "tendon_new"), *drug("Cipro", "2026-02-10"),
+                        start_fixed("2026-02-01", "2026-02-20"))) as conn:
+        [hit] = issues.load(fx.data_root, "pa").open_hits("pa")
+        assert conn.execute("SELECT issue_id, rule_id, key FROM red_flag_hits").fetchall() == [(ISSUE, "sr-fq-tendon.tendon", hit["key"])]
+        assert redflags.held(conn, _pid(conn), ISSUE)
 
 
 def test_a_bundle_says_which_boxes_were_ticked_in_fixed_words_only(fx):

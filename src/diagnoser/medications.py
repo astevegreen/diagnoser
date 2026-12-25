@@ -281,6 +281,13 @@ def _write_answer(root: Path, log: regimen.Log, profile: str, machine: str, key:
     _write(root, log, profile, machine, evs, after=(events.new(reconcile.ANSWERED, key=key, action=action, item_id=item_id),))
 
 
+def _open_flags(root: Path, profile: str) -> set[str]:
+    """The keys of the profile's red flags that wait for an acknowledgement."""
+    from diagnoser import issues
+
+    return {h["key"] for h in issues.load(root, profile).open_hits(profile)}
+
+
 def act(root: Path, profile: str, form: dict, machine: str, cache_db: Path | None = None) -> str:
     """Apply one form post; returns the message key. Raises UserError with a reason the page shows."""
     log = load(root, profile)
@@ -303,7 +310,10 @@ def act(root: Path, profile: str, form: dict, machine: str, cache_db: Path | Non
         plan = log.plan(item_id)
         day, precision = _date(form, "date", "unknown", ahead=plan[0][0] if plan else None)
         ev = events.new(regimen.START_CORRECTED, item_id=item_id, date=day, precision=precision)
+        before = _open_flags(root, profile)
         _write(root, log, profile, machine, [ev])
+        if _open_flags(root, profile) - before:
+            return "med_start_corrected_flag"
         log.apply(profile, ev)
         _, shown = log.state(item_id, date.today().isoformat())
         # with planned dates the list may show a planned first day in place of the start just saved: say so

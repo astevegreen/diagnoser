@@ -24,8 +24,8 @@ banner's wording. The contexts:
   acknowledgement, even when the earlier one had it. Every hit carries the
   check-in's own ts and event id;
 - `regimen`: `{"profile", "issue", "event", "regimen"}`: one medication-log
-  event (a start, a dose change or a stop), once for each of the profile's
-  issues that was active then, with the log after the event.
+  event (a start, a dose change, a stop or a corrected start date), once for
+  each of the profile's issues that was active then, with the log after the event.
 
 A hit is keyed by `<rule_id>:<event id>:<issue_id>`, so an acknowledgement
 (`red_flag_acknowledged`, with that `key`) stays attached across rebuilds. An

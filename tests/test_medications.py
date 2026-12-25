@@ -549,6 +549,31 @@ def test_a_start_corrected_to_before_the_planned_dates_says_why_the_list_shows_a
     assert "msg=med_start_corrected_planned" not in r.headers["location"] and f"since {inside}" in c.get(r.headers["location"]).text
 
 
+def test_a_corrected_start_date_that_raises_a_red_flag_says_so(fx):
+    from diagnoser import issues, safety_drafts, safety_rules
+
+    draft = next(d for d in safety_drafts.DRAFTS if d.draft_id == "sr-fq-tendon")
+    safety_rules.accept(fx.data_root, "pa", "desktop", safety_drafts.resolve(draft, {"window": "during", "action": "help"}, {}, False))
+    c = _client(fx)
+    day, first, later = ((date.today() - timedelta(days=n)).isoformat() for n in (10, 20, 5))
+    iid = "is-00000000000000a1"
+    events.append(fx.data_root, "pa", "desktop", events.new(issues.REPORTED, issue_id=iid, issue="Zindle"))
+    events.append(fx.data_root, "pa", "desktop", events.new(issues.CHECKIN, issue_id=iid, local_date=day, signs=["tendon_new"]))
+    _add(c, name="Cipro", date=later)
+    item_id = next(iter(_log(fx).items))
+    r = _post(c, {"action": "fix_start", "item_id": item_id, "date": (date.today() - timedelta(days=6)).isoformat()})
+    assert "msg=med_start_corrected" in r.headers["location"] and "corrected_flag" not in r.headers["location"]
+    r = _post(c, {"action": "fix_start", "item_id": item_id, "date": first})
+    assert r.status_code == 303 and "msg=med_start_corrected_flag" in r.headers["location"]
+    page = c.get(r.headers["location"]).text
+    assert "raises a red flag" in page and 'href="/issues"' in page
+    [hit] = issues.load(fx.data_root, "pa").open_hits("pa")
+    assert hit["rule_id"] == "sr-fq-tendon.tendon"
+    # The banner is there already, so correcting the date again has nothing new to say.
+    r = _post(c, {"action": "fix_start", "item_id": item_id, "date": (date.today() - timedelta(days=21)).isoformat()})
+    assert "corrected_flag" not in r.headers["location"]
+
+
 def test_the_auto_lookup_says_which_names_go_where(fx):
     state, c = _real_client(fx)
     page = " ".join(c.get("/medications?profile=pa").text.split())
