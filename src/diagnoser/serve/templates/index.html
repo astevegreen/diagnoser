@@ -227,8 +227,10 @@
       {% if not home_note and home_note_typed %}
       {% set others = [("How bad", home_note_typed.severity), ("Triggers", home_note_typed.triggers), ("Treatment", home_note_typed.treatment), ("Day", home_note_typed.checkin_date)] | selectattr(1) | list %}
       {% if others %}<p>You also typed: {% for label, value in others %}{{ label }}: {{ value }}{% if not loop.last %}; {% endif %}{% endfor %}.</p>{% endif %}
+      {% if home_note_typed.issue_id %}<p>You had picked an issue. Pick it again before you log this.</p>{% endif %}
+      {% if home_note_typed.ticked %}<p>You had ticked: {{ home_note_typed.ticked | join("; ") }}. Tick them again before you log this.</p>{% endif %}
       {% endif %}
-      <form method="post" action="/home/quick-note/{{ active_profile }}">
+      <form method="post" action="/home/quick-note/{{ active_profile }}#home-quick-note">
         <input type="hidden" name="action" value="draft">
         <div class="form-group">
           <label for="home-note-text">Note</label>
@@ -240,7 +242,7 @@
       {% set t = home_note_typed %}
       {% set issue = t.issue_id if t else home_note.draft.issue_id %}
       {% if home_note.note_issues %}
-      <form method="post" action="/home/quick-note/{{ active_profile }}" id="home-quick-note-confirm">
+      <form method="post" action="/home/quick-note/{{ active_profile }}#home-quick-note" id="home-quick-note-confirm">
         <input type="hidden" name="action" value="confirm">
         <input type="hidden" name="form_id" value="{{ home_note.form_id }}">
         <div class="form-group">

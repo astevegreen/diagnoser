@@ -1946,10 +1946,11 @@ def run_import_action(state: Any, cfg: MachineConfig, *, on_progress=None, cance
     return msg
 
 
-def run_refs_action(state: Any, cfg: MachineConfig, *, on_progress=None, cancel=None) -> str:
+def run_refs_action(state: Any, cfg: MachineConfig, *, on_progress=None, cancel=None, on_failed=None) -> str:
     """Look up the medication and supplement names `import --refs` looks up; returns counts only.
 
     Only the names go to RxNav, openFDA and NIH's DSLD. Each run is capped, so a long list needs several runs.
+    `on_failed` is called with the number of lookups that got no answer (offline, a service down), when any did.
     """
     if getattr(state, "mode", "real") == "fixtures":
         raise UserError(
@@ -1963,7 +1964,9 @@ def run_refs_action(state: Any, cfg: MachineConfig, *, on_progress=None, cancel=
     if on_progress is not None:
         on_progress(0, 1)
     lines: list[str] = []
-    cli._fetch_refs(cfg.data_root, lines.append)
+    failed = cli._fetch_refs(cfg.data_root, lines.append)
+    if failed and on_failed is not None:
+        on_failed(failed)
     if on_progress is not None:
         on_progress(1, 1)
     return " ".join(lines) + " Press Update database to use them."

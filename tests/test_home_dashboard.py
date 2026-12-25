@@ -8,8 +8,9 @@ from datetime import date, datetime, timedelta, timezone
 
 import pytest
 from fastapi.testclient import TestClient
+from markupsafe import escape
 
-from diagnoser import backup, events, inventory, issues, medications, rebuild, regimen
+from diagnoser import backup, events, inventory, issues, medications, rebuild, regimen, safety_rules
 from diagnoser.errors import UserError
 from diagnoser.fixtures import demo_fixtures, stage_review_demo, write_demo_history
 from diagnoser.fixtures_tracking import ISSUE as DEMO_ISSUE, write_demo_tracking
@@ -528,6 +529,9 @@ def test_home_quick_note_draft_and_confirm(fx):
     )
     assert r_draft.status_code == 200
     assert 'id="home-quick-note-confirm"' in r_draft.text
+    # Both forms come back at the card, not at the top of the page a screen above it
+    assert r_draft.text.count('action="/home/quick-note/pa#home-quick-note"') == 2
+    assert 'action="/home/quick-note/pa"' not in r_draft.text
     assert f'value="{issue_id}" selected' in r_draft.text
     assert 'name="severity" min="0" max="10" step="1" value="6"' in r_draft.text
     assert 'name="treatment" size="24" value="ibuprofen"' in r_draft.text
@@ -628,11 +632,15 @@ def test_a_quick_note_changed_and_sent_again_is_a_new_check_in(fx):
 
 def test_a_quick_note_keeps_the_words_when_the_issues_cant_be_read(fx, monkeypatch):
     root, c, sent = _quick_note_setup(fx)
+    ticked = list(safety_rules.SIGNS.items())[:2]
     monkeypatch.setattr(issues, "load", _cant_read)
-    r = c.post("/home/quick-note/pa", data=sent, headers=POST)
+    r = c.post("/home/quick-note/pa", data=sent | {safety_rules.SIGN_FIELD + key: "1" for key, _ in ticked}, headers=POST)
     assert r.status_code == 422 and "a file couldn&#39;t be read or written; try again" in r.text
     assert "left knee 6/10 after stairs, took ibuprofen</textarea>" in r.text
     assert "You also typed: How bad: 6; Triggers: stairs; Treatment: ibuprofen;" in r.text
+    assert "You had picked an issue. Pick it again before you log this." in r.text
+    said = "You had ticked: " + "; ".join(str(escape(label)) for _, label in ticked) + ". Tick them again before you log this."
+    assert said in r.text
     assert "Access is denied" not in r.text
 
     drafted = c.post("/home/quick-note/pa", data={"action": "draft", "note": "left knee worse"}, headers=POST)

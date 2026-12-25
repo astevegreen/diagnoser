@@ -1038,7 +1038,7 @@ def create_app(state: ServeState) -> FastAPI:
 
     @app.post("/home/quick-note/{profile}")
     async def home_quick_note(profile: str, request: Request):
-        from diagnoser import issues, phone_queue
+        from diagnoser import issues, phone_queue, safety_rules
 
         cfg = _load(state)
         if cfg is None or not cfg.data_root or profile not in [t for t, _ in _profiles(cfg.data_root)]:
@@ -1088,7 +1088,8 @@ def create_app(state: ServeState) -> FastAPI:
                     status=422,
                     home_note=draft(form.get("notes") or "", form_id),
                     home_note_error=reason,
-                    home_note_typed=form,
+                    # `ticked`: the warning-sign boxes' own words, for when there is no draft to show them ticked in
+                    home_note_typed=form | {"ticked": safety_rules.labels(k for k in safety_rules.SIGNS if form.get(safety_rules.SIGN_FIELD + k))},
                 )
             _auto_rebuild(state, cfg)
             return RedirectResponse(f"/?profile={profile}&msg=checkin_logged&undo={checkin_id}#home-quick-note", status_code=303)
@@ -2293,9 +2294,15 @@ def create_app(state: ServeState) -> FastAPI:
             return None
         not_looked_up = "Medication names weren't looked up automatically"
 
-        def _say(what: str, exc: Exception) -> None:
-            """The next page that loads says why: nobody is waiting on this lookup to hear it otherwise."""
-            state.add_rebuild_notice("warn", f"{what} ({setup_page.redact_message(state.ctx, cfg, str(exc))}).")
+        def _say(what: str, why: Exception | str) -> None:
+            """The next page that loads says why: nobody is waiting on this lookup to hear it otherwise. An exception's
+            text is redacted; anything but a refusal gets a fixed reason, since its text can hold a path."""
+            reason = why if isinstance(why, str) else setup_page.redact_message(state.ctx, cfg, str(why))
+            state.add_rebuild_notice("warn", f"{what} ({reason}).")
+
+        def _failed(n: int) -> None:
+            _say("Medication names weren't all looked up automatically",
+                 f"{n} lookup(s) failed; check the internet connection, then use Look up medication names on Setup")
 
         try:
             gates.check_encryption(state.ctx, cfg, what="Look up medication names")
@@ -2308,7 +2315,9 @@ def create_app(state: ServeState) -> FastAPI:
         except UserError as exc:
             _say(not_looked_up, exc)
             return None
-        except OSError:
+        except OSError as exc:
+            state.log(exc)
+            _say(not_looked_up, "a file couldn't be read")
             return None
         if not state.run_lock.acquire(blocking=False):
             return None
@@ -2316,7 +2325,7 @@ def create_app(state: ServeState) -> FastAPI:
         def _worker() -> None:
             what = not_looked_up
             try:
-                setup_page.run_refs_action(state, cfg)
+                setup_page.run_refs_action(state, cfg, on_failed=_failed)
                 what = "Medication names were looked up, but the database wasn't refreshed"
                 gates.check_encryption(state.ctx, cfg, what="Update database")
                 rebuild.run_rebuild(state.ctx, cfg)
@@ -2324,6 +2333,7 @@ def create_app(state: ServeState) -> FastAPI:
                 _say(what, exc)
             except Exception as exc:
                 state.log(exc)
+                _say(what, "something went wrong")
             finally:
                 state.run_lock.release()
 
