@@ -1095,4 +1095,84 @@ def test_document_verified_records_silent_error_counts_and_revised_omits_them(of
     assert "unchecked_rows" not in rev_ev and "unchecked_edits" not in rev_ev and "rows_added" not in rev_ev
 
 
+def test_ask_once_per_fact_across_documents_and_profiles(ofx):
+    root = ofx.data_root
+
+    def _stage_note(profile: str, doc_id: str, table: str, row: dict, check_kind: str, author: str = "self"):
+        path = review.staging_path(root, profile, doc_id)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        data = {
+            "status": "staged",
+            "sha256": doc_id * 4,
+            "record": {
+                "doc_type": "personal_note",
+                "doc_date": "2026-10-01",
+                "source_kind": "text",
+                "lines": 3,
+                "authored_by": author,
+                table: [row],
+            },
+            "checks": [{"table": table, "index": 0, "page": 0, "kind": check_kind}] if check_kind else [],
+        }
+        path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+
+    # 3 letters for pa naming the same condition (plus 1 for pb to verify profile isolation)
+    ids = ["aa00000000000001", "aa00000000000002", "aa00000000000003"]
+    for d in ids:
+        _stage_note("pa", d, "conditions", {"line": 1, "label": "Hypothyroidism", "status": "active"}, "condition_may_be_unconfirmed")
+    _stage_note("pb", "bb00000000000001", "conditions", {"line": 1, "label": "Hypothyroidism", "status": "active"}, "condition_may_be_unconfirmed")
+
+    # Before first doc is verified, letter 1 flags the condition and blocks verify without an answer
+    m1 = review.screen(root, "pa", ids[0])
+    assert m1["flagged"] == 1
+    with pytest.raises(UserError, match="who diagnosed|a clinician diagnosed this"):
+        review.verify(root, "pa", ids[0], {"doc_type": "personal_note", "doc_date": "2026-10-01", "authored_by": "self", "cond-0-label": "Hypothyroidism", "cond-0-status": "active"}, "desktop")
+
+    # Verify letter 1 as diagnosed by a clinician
+    review.verify(
+        root, "pa", ids[0],
+        {"doc_type": "personal_note", "doc_date": "2026-10-01", "authored_by": "self", "cond-0-label": "Hypothyroidism", "cond-0-status": "active", "cond-0-said": "clinician"},
+        "desktop",
+    )
+
+    # Letters 2 and 3 are no longer flagged, remember the answer, and verify cleanly without re-asking
+    for d in ids[1:]:
+        m = review.screen(root, "pa", d)
+        assert m["flagged"] == 0
+        row = m["others"][0]["rows"][0]
+        assert row["said"] == {"value": "clinician", "waiting": False}
+        assert row["remembered_fact"] == "A clinician diagnosed this"
+    review.verify(
+        root, "pa", ids[1],
+        {"doc_type": "personal_note", "doc_date": "2026-10-01", "authored_by": "self", "cond-0-label": "Hypothyroidism", "cond-0-status": "active"},
+        "desktop",
+    )
+    assert json.loads(review.verified_path(root, "pa", ids[1]).read_text(encoding="utf-8"))["conditions"][0]["label"] == "Hypothyroidism"
+
+    # Profile pb must NOT inherit pa's answer
+    mpb = review.screen(root, "pb", "bb00000000000001")
+    assert mpb["flagged"] == 1
+    assert mpb["others"][0]["rows"][0]["remembered_fact"] is None
+
+    # may_be_relatives is never suppressed by a matching patient condition
+    rel_id = "aa00000000000004"
+    _stage_note("pa", rel_id, "conditions", {"line": 1, "label": "Hypothyroidism", "status": "active"}, "may_be_relatives")
+    assert review.screen(root, "pa", rel_id)["flagged"] == 1
+
+    # Allergy doubt answered once as suspected applies to next document
+    a1, a2 = "aa00000000000005", "aa00000000000006"
+    _stage_note("pa", a1, "allergies", {"line": 1, "substance": "Penicillin"}, "allergy_may_be_unconfirmed", author="provider")
+    _stage_note("pa", a2, "allergies", {"line": 1, "substance": "Penicillin"}, "allergy_may_be_unconfirmed", author="provider")
+    assert review.screen(root, "pa", a1)["flagged"] == 1
+    review.verify(
+        root, "pa", a1,
+        {"doc_type": "personal_note", "doc_date": "2026-10-01", "authored_by": "provider", "allergy-0-substance": "Penicillin", "allergy-0-certainty": "suspected"},
+        "desktop",
+    )
+    ma2 = review.screen(root, "pa", a2)
+    assert ma2["flagged"] == 0
+    assert ma2["others"][0]["rows"][0]["values"]["certainty"] == "suspected"
+    assert ma2["others"][0]["rows"][0]["remembered_fact"] == "Not confirmed"
+
+
 

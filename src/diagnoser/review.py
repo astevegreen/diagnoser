@@ -373,6 +373,7 @@ def queue_items(root: Path) -> list[dict]:
     """Queue entries with display metadata and duplicate hints for the review queue page."""
     waiting = _waiting_items(root)
     inv = Inventory.load_or_empty(root / "private" / "inventory.json")
+    facts_by_profile: dict[str, tuple[dict[str, str], dict[str, str]]] = {}
     type_counts: dict[tuple[str, str, str], int] = {}
     stem_counts: dict[tuple[str, str, str], int] = {}
     rows: list[tuple[dict, object, str]] = []
@@ -386,6 +387,17 @@ def queue_items(root: Path) -> list[dict]:
         source_kind = str(rec.get("source_kind") or "").strip()
         kind_badge = _KIND_BADGES.get(source_kind, source_kind.replace("_", " ") if source_kind else "Document")
         reopened = is_reopened_current(root, profile, doc_id, staging)
+        if profile not in facts_by_profile:
+            facts_by_profile[profile] = known_fact_decisions(root, profile)
+        known_conds, known_allergies = facts_by_profile[profile]
+        all_checks = [*staging.get("checks", []), *_author_checks(staging, _draft(staging).get("authored_by") or _wrote(staging, entry))]
+        if reopened:
+            flagged_checks = len(all_checks)
+        else:
+            flagged_checks = sum(
+                1 for c in all_checks
+                if not _fact_settled_check(c, rec, known_conds, known_allergies)
+            )
         item = {
             "profile": profile,
             "doc_id": doc_id,
@@ -396,7 +408,7 @@ def queue_items(root: Path) -> list[dict]:
             "kind_badge": kind_badge,
             "pages": rec.get("pages") or 0,
             "lines": rec.get("lines") or 0,
-            "flagged": len(staging.get("checks", [])) + len(_author_checks(staging, _draft(staging).get("authored_by") or _wrote(staging, entry))) + _unread_dates(rec),
+            "flagged": flagged_checks + _unread_dates(rec),
             "reopened": reopened,
             "reading": open_reading(staging) is not None,
             "has_draft": bool(_draft(staging)),
@@ -648,6 +660,80 @@ def _count_redacted_in_record(record: dict) -> int:
     return count
 
 
+def _fact_key(text: str | None) -> str:
+    return " ".join(re.sub(r"[^\w\s]+", " ", unicodedata.normalize("NFC", text or "").casefold()).split())
+
+
+def known_fact_decisions(root: Path, profile: str, *, exclude_doc: str | None = None) -> tuple[dict[str, str], dict[str, str]]:
+    """Prior owner-verified condition and allergy decisions for one profile (ask once per fact across documents).
+
+    Returns `(conditions_map, allergies_map)`:
+    - `conditions_map`: normalized label -> `DIAGNOSED` or `AN_IDEA` (`DIAGNOSED` wins over older `AN_IDEA`).
+    - `allergies_map`: normalized substance -> `""` (stated) or `ideas.SUSPECTED` (stated wins over suspected).
+    """
+    from diagnoser import rowdrop
+
+    conds: dict[str, str] = {}
+    allergies: dict[str, str] = {}
+    vdir = root / "verified" / profile
+    if not vdir.is_dir():
+        return conds, allergies
+    records: list[tuple[str, str, dict]] = []
+    for path in vdir.iterdir():
+        if not path.is_file() or path.suffix != ".json" or is_junk(path.name) or not re.fullmatch(DOC_ID, path.stem):
+            continue
+        if path.stem == exclude_doc:
+            continue
+        try:
+            rec = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if isinstance(rec, dict):
+            records.append((str(rec.get("verified_at") or ""), path.stem, rec))
+    records.sort(key=lambda item: (item[0], item[1]))
+    for _at, d_id, rec in records:
+        gone = rowdrop.dropped(root, profile, d_id)
+        for i, row in enumerate(rec.get("conditions") or []):
+            if i in gone.get("conditions", set()) or not isinstance(row, dict):
+                continue
+            key = _fact_key(row.get("label"))
+            if key:
+                conds[key] = DIAGNOSED
+        for i, row in enumerate(rec.get("ideas") or []):
+            if i in gone.get("ideas", set()) or not isinstance(row, dict) or row.get("kind") != ideas.CAUSE:
+                continue
+            key = _fact_key(row.get("label"))
+            if key:
+                conds.setdefault(key, AN_IDEA)
+        for i, row in enumerate(rec.get("allergies") or []):
+            if i in gone.get("allergies", set()) or not isinstance(row, dict):
+                continue
+            key = _fact_key(row.get("substance"))
+            if not key:
+                continue
+            if row.get("certainty") == ideas.SUSPECTED:
+                allergies.setdefault(key, ideas.SUSPECTED)
+            else:
+                allergies[key] = ""
+    return conds, allergies
+
+
+def _fact_settled_check(check: dict, rec: dict, known_conds: dict[str, str], known_allergies: dict[str, str]) -> bool:
+    """Whether a single condition/allergy doubt or author check is already settled by an earlier verified document."""
+    try:
+        table, idx, kind = str(check.get("table")), int(check["index"]), check.get("kind")
+    except (KeyError, TypeError, ValueError):
+        return False
+    rows = rec.get(table) or []
+    if not (0 <= idx < len(rows)) or not isinstance(rows[idx], dict):
+        return False
+    if table == "conditions" and kind in (ideas.WHO_DIAGNOSED, ideas.CONDITION_DOUBT):
+        return _fact_key(rows[idx].get("label")) in known_conds
+    if table == "allergies" and kind == ideas.ALLERGY_DOUBT:
+        return _fact_key(rows[idx].get("substance")) in known_allergies
+    return False
+
+
 def screen(root: Path, profile: str, doc_id: str, typed: dict[str, str] | None = None, cfg=None) -> dict:
     """What the screen shows: document fields, one row per lab result with its checks, the queue position.
 
@@ -655,10 +741,12 @@ def screen(root: Path, profile: str, doc_id: str, typed: dict[str, str] | None =
     staging = load(root, profile, doc_id)
     rec, draft = _prefilled(staging), _draft(staging) if typed is None else _form_values(typed, staging["record"])
     gone: dict[str, set[int]] = {}
-    if staging.get("status") == REOPENED:  # rows dropped on the Rows page are in the verified record, marked here
+    reopened = staging.get("status") == REOPENED
+    if reopened:  # rows dropped on the Rows page are in the verified record, marked here
         from diagnoser import rowdrop
 
         gone = rowdrop.dropped(root, profile, doc_id)
+    known_conds, known_allergies = ({}, {}) if reopened else known_fact_decisions(root, profile, exclude_doc=doc_id)
     author = _author(root, doc_id, staging)
     checks: dict[tuple[str, int], list[str]] = {}
     for c in [*staging.get("checks", []), *_author_checks(staging, draft.get("authored_by", author))]:
@@ -684,13 +772,31 @@ def screen(root: Path, profile: str, doc_id: str, typed: dict[str, str] | None =
                     raw_val = normalize_valid_compact_date(raw_val) or ""
                 values[f] = raw_val
             kinds = sorted(set(checks.get((table, i), [])))
+            remembered_fact = None
+            said = None
+            if table == "conditions":
+                prior = known_conds.get(_fact_key(values.get("label"))) if not reopened else None
+                if prior is not None and any(k in (ideas.WHO_DIAGNOSED, ideas.CONDITION_DOUBT) for k in kinds):
+                    kinds = [k for k in kinds if k not in (ideas.WHO_DIAGNOSED, ideas.CONDITION_DOUBT)]
+                    said = {"value": draft.get(f"{prefix}-{i}-{SAID}") or prior, "waiting": False}
+                    remembered_fact = dict(SAID_LABELS)[prior]
+                else:
+                    said = _offered(kinds, draft.get(f"{prefix}-{i}-{SAID}", ""))
+            elif table == "allergies" and not reopened and ideas.ALLERGY_DOUBT in kinds:
+                prior = known_allergies.get(_fact_key(values.get("substance")))
+                if prior is not None:
+                    kinds = [k for k in kinds if k != ideas.ALLERGY_DOUBT]
+                    if f"{prefix}-{i}-certainty" not in draft:
+                        values["certainty"] = prior
+                    remembered_fact = "Not confirmed" if prior == ideas.SUSPECTED else "Stated"
             if table in _DAY_FIELDS and _date_refused(table, values.get(_DAY_FIELDS[table])):  # of the value shown: gone once fixed
                 kinds.append("event_date_unread" if table in HAPPENED else "date_unread")
             out.append({
                 "only_date": kinds in (["date_unread"], ["event_date_unread"]),
                 "i": i, "page": item.get("page"), "place": place(item), "values": values, "drop": draft.get(f"{prefix}-{i}-drop") == "on",
                 "checks": [CHECK_LABELS.get(k, k.replace("_", " ")) for k in kinds],
-                "said": _offered(kinds, draft.get(f"{prefix}-{i}-{SAID}", "")) if table == "conditions" else None,
+                "said": said,
+                "remembered_fact": remembered_fact,
                 "page_dropped": i in gone.get(table, set()),
                 "date_read": next(
                     (p for f in _DAY_FIELDS.values() if f in values and (p := date_read(table, i, f, values[f]))), None
@@ -1198,13 +1304,23 @@ def _item_from_form(table: str, item: dict, form: dict[str, str], i: int, where:
     return {k: v for k, v in out.items() if v not in (None, "")}
 
 
-def _diagnosed(items: list[dict | None], waiting: set[int], form: dict[str, str], author: str | None) -> list[dict]:
+def _diagnosed(
+    items: list[dict | None],
+    waiting: set[int],
+    form: dict[str, str],
+    author: str | None,
+    known_conds: dict[str, str] | None = None,
+) -> list[dict]:
     """Take each condition the owner says nobody diagnosed out of `items`, and return them as ideas. Refuses while one of
-    the rows `waiting` for the owner's word has none."""
+    the rows `waiting` for the owner's word has none (and no earlier verified document settled it)."""
     prefix, moved = OTHER_TABLES["conditions"][0], []
     for i, item in enumerate(items):
         said = form.get(f"{prefix}-{i}-{SAID}", "")
-        if item is None or said == DIAGNOSED:
+        if item is None:
+            continue
+        if not said and i in waiting and known_conds:
+            said = known_conds.get(_fact_key(item.get("label")), "")
+        if said == DIAGNOSED:
             continue
         if said == AN_IDEA:
             moved.append(ideas.from_condition(item, author))
@@ -1227,7 +1343,16 @@ def _undate_home(items: list[dict | None], staging: dict) -> None:
             item.pop("measured_at", None)
 
 
-def verified_record(staging: dict, form: dict[str, str], machine: str, now: str, revision: int = 1, author: str | None = None) -> dict:
+def verified_record(
+    staging: dict,
+    form: dict[str, str],
+    machine: str,
+    now: str,
+    revision: int = 1,
+    author: str | None = None,
+    *,
+    known_conds: dict[str, str] | None = None,
+) -> dict:
     """`author` is who wrote it when the form doesn't say (`_author`)."""
     rec = dict(staging["record"])
     for f in ("doc_type", "doc_date"):
@@ -1258,7 +1383,7 @@ def verified_record(staging: dict, form: dict[str, str], machine: str, now: str,
         if table == "measurements":
             _undate_home(items, staging)
         if table == "conditions":
-            moved = _diagnosed(items, waiting, form, rec.get("authored_by"))
+            moved = _diagnosed(items, waiting, form, rec.get("authored_by"), known_conds=known_conds)
         rec[table] = [item for item in items if item is not None]
     rec["ideas"] += moved  # after the ideas that were read, so none of those moves
     # A whole blood pressure, typed or corrected, is split as extract splits one. Its systolic row keeps the place and
@@ -1400,7 +1525,8 @@ def verify(root: Path, profile: str, doc_id: str, form: dict[str, str], machine:
         raise UserError(f"document {doc_id} is already verified")
     else:
         revision, current = 1, None
-    rec = verified_record(staging, form, machine, now, revision, _author(root, doc_id, staging))
+    known_conds = {} if reopened else known_fact_decisions(root, profile, exclude_doc=doc_id)[0]
+    rec = verified_record(staging, form, machine, now, revision, _author(root, doc_id, staging), known_conds=known_conds)
     check_document(doc_id, rec)
     scrub = Scrubber.from_identities(root / "private" / "identities.json")
     left = list(scrub.survivors(json.dumps(rec, ensure_ascii=False)))
