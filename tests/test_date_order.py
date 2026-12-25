@@ -339,6 +339,26 @@ def test_unset_and_ambiguous_reads_as_before_and_waits_for_a_person(reports):
     assert m["unsure"] and m["examples"] == [{"printed": "05/03/2025", "now": "2025-05-03", "other": "2025-03-05"}]
 
 
+@pytest.mark.parametrize(("date", "after"), [
+    ("2025-05-03", "2025-03-05"),  # the date the rows were read with
+    ("2025-06-03", "2025-03-06"),  # the page's other date, picked for all rows
+    ("2025-04-02", "2025-04-02"),  # one the person typed
+    ("", ""),
+])
+@pytest.mark.parametrize("table", ["labadd", "measadd"])
+def test_an_added_rows_date_turns_like_the_dates_of_the_rows_that_were_read(reports, table, date, after):
+    doc = reports.add(also=["Reported: 06/03/2025"])
+    assert {"2025-05-03", "2025-06-03"} <= set(reports.staged(doc)["candidate_dates"])
+    row = {"labadd-0-at": "1", "labadd-0-analyte_raw": "Ferritin", "labadd-0-value_raw": "48", "labadd-0-collected_at": date}
+    if table == "measadd":
+        row = {"measadd-0-at": "1", "measadd-0-kind": "vital_sign", "measadd-0-name": "Pulse", "measadd-0-value_raw": "64", "measadd-0-measured_at": date}
+    reports.switch(doc, DAY_FIRST, **row, **{f"lab-{i}-collected_at": date or "2025-05-03" for i in (0, 1)})
+    m = reports.screen(doc)
+    (added,) = [r for r in m["lab_adds" if table == "labadd" else "adds"]["rows"] if r]
+    assert added.get("collected_at" if table == "labadd" else "measured_at", "") == after
+    assert {lab["values"]["collected_at"] for lab in m["labs"]} == {after or "2025-03-05"}
+
+
 def test_a_us_user_who_never_sets_anything_is_asked_once_for_a_lab(reports):
     rec = reports.verify(reports.add())
     assert (rec["date_order"], rec["date_order_basis"]) == (MONTH_FIRST, "person") and _day(rec) == MAY

@@ -1646,8 +1646,17 @@ def _line_table(found: dict) -> tuple[str, dict[str, str]]:
 
 def _line_added(found: dict, form: dict[str, str]) -> bool:
     table, fields = _line_table(found)
-    return any(all(row.get(f, "") == " ".join(v.split()) for f, v in fields.items() if f in ("at", "name", "analyte_raw", "value_raw"))
-               for row in _added_rows(form, table).values())
+    same = [f for f in ("at", "name", "analyte_raw", "value_raw") if fields.get(f)]  # a value the line left open is whatever was typed
+    return any(all(row.get(f, "") == " ".join(fields[f].split()) for f in same) for row in _added_rows(form, table).values())
+
+
+def _filled_from(found: dict, draft: dict[str, str]) -> set[str]:
+    """The keys, all but its page, of every added row that may have been filled in from the line: on its page, with its
+    name or its value, since the person may have changed the other."""
+    table, fields = _line_table(found)
+    rows = [n for n, row in _added_rows({k: v for k, v in draft.items() if isinstance(v, str)}, table).items() if row.get("at") == fields["at"]
+            and any(fields.get(f) and row.get(f) == " ".join(fields[f].split()) for f in ("name", "analyte_raw", "value_raw"))]
+    return {f"{ADDED[table]}-{n}-{f}" for n in rows for f in _tables()[table][1] if f != "kind"}
 
 
 def _left_out_lines(staging: dict, draft: dict[str, str]) -> list[dict]:
@@ -1787,11 +1796,17 @@ def apply_date_order(root: Path, profile: str, doc_id: str, form: dict[str, str]
         for table, field in _DAY_FIELDS.items():
             for i, (old, new) in enumerate(zip(before.get(table) or [], after.get(table) or [], strict=True)):
                 turn(f"{_tables()[table][0]}-{i}-{field}", old.get(field), new.get(field), field in _ANY_PARTIAL.get(table, ()))
-        # An added row's date, when it is one the rows beside it were read with (`add_line` fills it in from them).
+        # An added row's date, when it is one the rows beside it were read with (`add_line` fills it in from them) or one of
+        # the page's own list, as for the rows that were read.
         turns = {o.get("collected_at"): n.get("collected_at") for o, n in zip(before.get("lab_results") or [], after.get("lab_results") or [], strict=True)}
-        for n, row in _added_rows(form, "lab_results").items():
-            if new := turns.get(row.get("collected_at") or None):
-                updated[f"{ADDED['lab_results']}-{n}-collected_at"] = new
+        for table, field in _DATED.items():
+            for n, row in _added_rows(form, table).items():
+                value = row.get(field) or ""
+                new = turns.get(normalize_compact_date(value) or None) if table == "lab_results" else None
+                if not new and value in offered and date_order.turned(value) in offers:
+                    new = date_order.turned(value)
+                if new:
+                    updated[f"{ADDED[table]}-{n}-{field}"] = new
     save_draft(root, profile, doc_id, updated | {"date_order": order, "date_order_said": "on"}, now=now)
 
 
@@ -2389,7 +2404,7 @@ def verify(root: Path, profile: str, doc_id: str, form: dict[str, str], machine:
         raise
     left_out = {t: {i for i in range(len(staging["record"].get(t) or [])) if _leaves(form, _tables()[t][0], i)} for t in _DAY_FIELDS}
     staging = staged | date_order.settled(staging, rec, left_out) | {"status": "verified", "verified_at": now}
-    for k in ("review", "reopened", "reading"):
+    for k in ("review", "reopened", "reading", "unread_lines"):  # the lines aren't listed again, and no later masking reads this file
         staging.pop(k, None)
     try:
         staging_path(root, profile, doc_id).parent.mkdir(parents=True, exist_ok=True)
@@ -3130,8 +3145,12 @@ def mask_and_rescrub(
             staging["record"] = new_rec
             changed = _rescrub_before(staging, scrubber) or changed
             if isinstance(kept_lines := staging.get("unread_lines"), list):
-                staging["unread_lines"] = left_out.masked([u for u in kept_lines if isinstance(u, dict) and "page" in u], scrubber)
+                kept_lines = [u for u in kept_lines if isinstance(u, dict) and "page" in u]
+                staging["unread_lines"] = left_out.masked_again(kept_lines, scrubber)
                 changed = staging["unread_lines"] != kept_lines or changed
+                hidden_lines = [was for was, now_kept in zip(kept_lines, staging["unread_lines"]) if was != now_kept]
+            else:
+                hidden_lines = []
             # A dismissed document keeps its draft under "dismissed_review" so
             # Restore can bring it back; it must be rescrubbed like a live one.
             for rev_key in ("review", "dismissed_review"):
@@ -3139,10 +3158,13 @@ def mask_and_rescrub(
                 if not (isinstance(rev_obj, dict) and isinstance(rev_obj.get("draft"), dict)):
                     continue
                 was_current = rev_obj.get("record") == old_hash
+                # A row filled in from a line that is hidden now holds the same words. It keeps its page, so Verify asks
+                # for the value instead of the result going missing.
+                blanked_adds = {k for u in hidden_lines if u.get("line") for k in _filled_from(u, rev_obj["draft"])}
                 new_draft: dict = {}
                 for k, v in rev_obj["draft"].items():
                     if isinstance(v, str):
-                        new_draft[k] = "" if k in blanked_keys else scrubber(v)
+                        new_draft[k] = "" if k in blanked_keys or k in blanked_adds else scrubber(v)
                     else:
                         new_draft[k] = v
                 if new_draft != rev_obj["draft"]:

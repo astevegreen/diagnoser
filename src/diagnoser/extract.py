@@ -849,7 +849,7 @@ def extract_document(
     extra: dict = {"poor_pages": poor, "speaker_marks": ideas.shows_speakers(all_lines)}
     lines_left: list[dict] = []
     if ex.doc_type in trust.LAB_TYPES or rows:
-        lines_left = left_out.masked(left_out.left_out_lines(rows, measured, digital, _other_texts(ex)), scrub)
+        lines_left = left_out.left_out_lines(rows, measured, digital, _other_texts(ex), scrub)
     if lines_left:
         extra["unread_lines"] = lines_left  # quoted on the Review screen only: never in a summary, a log or a verified file
     if order:  # the dates Review offers in either order, for a person who switches it
