@@ -563,7 +563,8 @@ def cmd_map(ctx: Context, args, out: _Out) -> int:
         raise UserError("there is no cache yet; run `uv run diagnoser rebuild` first")
     conn.row_factory = None
     try:
-        made = mappings.propose(cfg.data_root, conn, args.name, args.loinc, args.unit, cfg.machine_id, specimen=args.specimen)
+        made = mappings.propose(cfg.data_root, conn, args.name, args.loinc, args.unit, cfg.machine_id, specimen=args.specimen,
+                                 no_specimen=args.no_specimen)
     finally:
         conn.close()
     out(f"Proposed a LOINC code for one test name{'' if args.specimen is None else ' and specimen'}, under profile {made.profile}: "
@@ -844,7 +845,10 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("name", help="the test name as printed, quoted")
     p.add_argument("loinc", help="the proposed LOINC code, as 4548-4")
     p.add_argument("--unit", help="the unit the test is printed in, for the owner to see")
-    p.add_argument("--specimen", help="only the results with this specimen, as printed, such as urine")
+    which = p.add_mutually_exclusive_group()
+    which.add_argument("--specimen", help="only the results with this specimen, as printed, such as urine")
+    which.add_argument("--no-specimen", action="store_true",
+                       help="only the results with no specimen recorded, on reports with no test on urine or another sample")
 
     p = add("source", cmd_source)
     p.add_argument("source_action", choices=("headers", "propose"))
