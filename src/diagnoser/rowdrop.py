@@ -233,7 +233,7 @@ def act(root: Path, profile: str, doc_id: str, form: dict[str, str], machine: st
         raise UserError(_NOT_LISTED)
     rec = _verified(root, profile, doc_id)
     if row >= len(rec.get(table, [])):
-        raise UserError(_NOT_LISTED)
+        raise UserError(CHANGED)
     key = rowkey.keys(rec, table)[row]
     if form.get("row_key", key) != key:  # the document was corrected since the page was shown
         raise UserError(CHANGED)
