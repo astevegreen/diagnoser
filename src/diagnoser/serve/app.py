@@ -1365,6 +1365,12 @@ def create_app(state: ServeState) -> FastAPI:
         if cfg is None or not cfg.data_root or not _REVIEW_DOC.fullmatch(f"{profile}/{doc_id}"):
             return RedirectResponse("/review", status_code=303)
         form = {k: v for k, v in (await request.form(max_fields=MAX_FIELDS)).multi_items() if isinstance(v, str)}
+        # Dismissing names no row and saves nothing typed. Everything else goes by the rows the page showed.
+        if form.get("action") != "dismiss" and review.changed_since(cfg.data_root, profile, doc_id, form):
+            return _render(
+                "review.html", 409, mode=state.mode, message=None, error=review.CHANGED, error_prefix="Not saved: ", stale=True, lock=None,
+                nav=build_nav_context(state, request, cfg, profile), **review.fallback_screen(profile, doc_id, form),
+            )
         verifylock.hold(cfg.data_root, cfg.machine_id)
         try:
             action = form.get("action")
@@ -1468,6 +1474,13 @@ def create_app(state: ServeState) -> FastAPI:
         form = {k: v for k, v in (await request.form()).multi_items() if isinstance(v, str)}
         term = form.get("term", "")
         field = form.get("field", "")
+        if review.changed_since(cfg.data_root, profile, doc_id, form):
+            return _render(
+                "review.html", 409, mode=state.mode, message=None, error_prefix="Not masked: ", lock=None, mask_term=term, mask_field=field,
+                error="This document changed since you opened this page, so nothing was written. It is shown below as it is now, "
+                      "with your text still in the box: press Mask this everywhere again",
+                nav=build_nav_context(state, request, cfg, profile), **review.screen(cfg.data_root, profile, doc_id, cfg=cfg),
+            )
         verifylock.hold(cfg.data_root, cfg.machine_id)
         try:
             res = review.mask_and_rescrub(cfg.data_root, profile, term, field, cfg.machine_id)
@@ -1701,6 +1714,8 @@ def create_app(state: ServeState) -> FastAPI:
             return RedirectResponse("/trends", status_code=303)
         form = {k: v for k, v in (await request.form()).multi_items() if isinstance(v, str)}
         try:
+            if not form.get("row_key"):  # a position alone may be another row by now; `act` compares the name
+                raise UserError(rowdrop.NOT_LISTED)
             msg = rowdrop.act(cfg.data_root, profile, doc_id, form, cfg.machine_id)
         except (UserError, OSError) as exc:
             # An OSError's text can hold a path, so it gets a fixed message.

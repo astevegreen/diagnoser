@@ -220,3 +220,9 @@ def pytest_collection_modifyitems(config, items):
     slow = [item for item in items if item.get_closest_marker("slow")]
     items[:] = [item for item in items if not item.get_closest_marker("slow")] + slow
 
+
+def drawn(root, doc_id: str, profile: str = "pa") -> dict[str, str]:
+    """What Review's forms post beside the fields: which record the page was drawn from."""
+    from diagnoser import review
+
+    return {"drawn_from": review.record_hash(review.load(root, profile, doc_id)["record"])}

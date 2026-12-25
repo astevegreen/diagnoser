@@ -892,6 +892,21 @@ def record_hash(record: dict) -> str:
     return hashlib.sha256(json.dumps(record, sort_keys=True, ensure_ascii=False).encode("utf-8")).hexdigest()[:16]
 
 
+CHANGED = ("This document changed since you opened this page, so nothing was written. What you typed is still in the fields below, "
+           "to copy into the document as it is now")
+
+
+def changed_since(root: Path, profile: str, doc_id: str, form: dict[str, str]) -> bool:
+    """Whether a page's form was drawn from another record than the one staged now, or doesn't say from which.
+
+    Its fields name rows by position, so they may stand for other rows. A document that can't be opened isn't judged
+    here: the action itself says why."""
+    try:
+        return form.get("drawn_from") != record_hash(load(root, profile, doc_id)["record"])
+    except UserError:
+        return False
+
+
 def _prefilled(staging: dict) -> dict:
     """The staged record as the screen offers it: a row of a `_DATED` table with no date takes the document's date."""
     rec = dict(staging["record"])
@@ -1183,6 +1198,7 @@ def screen(root: Path, profile: str, doc_id: str, typed: dict[str, str] | None =
 
     `typed` is a submitted form that couldn't be saved; its values are shown in place of the saved draft's."""
     staging = load(root, profile, doc_id)
+    drawn_from = record_hash(staging["record"])
     draft = _draft(staging) if typed is None else _form_values(typed, staging["record"])
     staging, said_order = date_order.reread(staging, draft.get("date_order")), draft.get("date_order_said") == "on"
     rec = _prefilled(staging)
@@ -1311,7 +1327,7 @@ def screen(root: Path, profile: str, doc_id: str, typed: dict[str, str] | None =
         if t in FOLDED and (quiet := [str(r["i"]) for r in shown if not r["checks"]])
     }
     return {
-        "profile": profile, "doc_id": doc_id,
+        "profile": profile, "doc_id": doc_id, "drawn_from": drawn_from,
         "doc": doc_vals, "doc_date_read": doc_date_read, "doc_date_how": date_order.how(staging, doc_date_read, said_order),
         "doc_date_check": CHECK_LABELS["date_unread"] if _date_refused("record", doc_vals["doc_date"]) else None,
         "doc_types": DOC_TYPES, "doc_type_codes": _DOC_TYPE_CODES,
@@ -1409,7 +1425,7 @@ def fallback_screen(profile: str, doc_id: str, form: dict[str, str]) -> dict:
             ],
         })
     return {
-        "profile": profile, "doc_id": doc_id,
+        "profile": profile, "doc_id": doc_id, "drawn_from": form.get("drawn_from", ""),
         "doc": {f: form.get(f, "") for f in DOC_FIELDS},
         "doc_types": DOC_TYPES, "doc_type_codes": _DOC_TYPE_CODES,
         "context_labels": CONTEXT_LABELS, "context_codes": _CONTEXT_CODES, "kind_labels": KIND_LABELS,

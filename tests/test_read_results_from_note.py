@@ -100,7 +100,7 @@ class Doc:
     def screen_form(self):
         """What the review screen's Verify sends: every field as shown."""
         m = review.screen(self.fx.data_root, self.profile, self.id, cfg=self.fx.cfg)
-        form = {f: v for f, v in m["doc"].items() if v} | ({"reading": m["reading"]["at"]} if m["reading"] else {})
+        form = {"drawn_from": m["drawn_from"]} | {f: v for f, v in m["doc"].items() if v} | ({"reading": m["reading"]["at"]} if m["reading"] else {})
         for prefix, rows in [("lab", m["labs"])] + [(g["prefix"], g["rows"]) for g in m["others"]]:
             for row in rows:
                 form |= {f"{prefix}-{row['i']}-{f}": v for f, v in row["values"].items()}
@@ -420,14 +420,15 @@ def test_a_page_opened_before_the_reading_cant_verify_its_rows(doc, correction):
     old_page = doc.screen_form() | {"authored_by": "provider", "note-0-text": "Typed on the old page.", "action": "verify"}
     doc.read()
     r = doc.client.post(doc.url, data=old_page, headers=POST)
-    assert r.status_code == 422 and "changed after this page was opened" in r.text and "Typed on the old page." in r.text
+    assert r.status_code == 409 and "changed since you opened this page" in r.text and "Typed on the old page." in r.text
+    assert "review" not in doc.staging  # nothing typed on the old rows is put on the new ones
     if correction:
         assert doc.verified["revision"] == 1
     else:
         assert not review.verified_path(root, "pa", doc.id).exists()
-    # The page shown with the refusal carries the reading, so Verify works from there; the other way round is refused too.
+    # The document opened again carries the reading, so Verify works from there; the other way round is refused too.
     at = review.screen(root, "pa", doc.id, cfg=doc.fx.cfg)["reading"]["at"]
-    assert f'name="reading" value="{at}"' in r.text
+    assert f'name="reading" value="{at}"' in doc.client.get(doc.url).text
     shown = doc.screen_form()
     note_reading.set_aside(root, "pa", doc.id, "desktop")
     with pytest.raises(UserError, match="changed after this page"):

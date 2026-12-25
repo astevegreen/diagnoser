@@ -291,7 +291,7 @@ class Reports:
     def form(self, doc, **typed):
         """What the page posts: the fields as shown, and the order it says they are in."""
         m = self.screen(doc)
-        form = {f: m["doc"][f] for f in review.DOC_FIELDS} | {"authored_by": "provider"}
+        form = {"drawn_from": m["drawn_from"]} | {f: m["doc"][f] for f in review.DOC_FIELDS} | {"authored_by": "provider"}
         form |= {f"lab-{lab['i']}-{f}": v for lab in m["labs"] for f, v in lab["values"].items()}
         form |= {f"folded-{t}": f["rows"] for t, f in m["folded"].items()}
         if m["date_order"]:
