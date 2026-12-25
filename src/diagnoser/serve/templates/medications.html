@@ -151,6 +151,11 @@
   <p class="dash-note warn">This list has never been confirmed. Confirm it below once it is right.</p>
   {% endif %}
   {% if names_waiting %}<p class="dash-note">{{ names_waiting }} name{{ '' if names_waiting == 1 else 's' }} to look up for this profile. <a href="/setup#step-meds_issues">Look up medication names on Setup</a> (sends only the names to public reference services).</p>{% endif %}
+  <form method="post" action="/medications/{{ profile }}/auto-lookup" id="med-auto-lookup" class="inline-setting">
+    <label class="checkbox-row"><input type="checkbox" name="auto_lookup_names" value="on"{% if auto_lookup_med_names %} checked{% endif %}> Automatically look up new medication names in the background after saving</label>
+    <span class="muted hint">Off by default. When on, saving a new medication sends only its name to public reference services (RxNav, openFDA and NIH's DSLD) in the background.{% if mode == "fixtures" %} Demo mode never calls outside services.{% endif %}</span>
+    <button type="submit" class="secondary">Save lookup setting</button>
+  </form>
   {% for t in twins %}<p class="banner warn">One phone answer ({{ t.what }}) is logged for both {{ t.names | join(" and ") }}. Both entries are kept. If one is wrong, {{ t.how }} below; this note goes once you do.</p>{% endfor %}
   {% if skipped %}<p class="banner warn">{{ skipped }} entr{{ 'y' if skipped == 1 else 'ies' }} in the event files didn't fit the log and {{ 'is' if skipped == 1 else 'are' }} left out.</p>{% endif %}
   {% if current %}

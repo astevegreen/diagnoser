@@ -171,6 +171,8 @@ MESSAGES = {
     "med_changed": ("ok", "New dose saved; the history keeps the old one."),
     "med_stopped": ("ok", "Stopped. It left the current list and stays in the history."),
     "med_confirmed": ("ok", "Current list confirmed for today."),
+    "auto_lookup_on": ("ok", "Automatic medication name lookup is on. New medication names will be looked up in the background after you save (sending only the names to RxNav, openFDA and NIH's DSLD)."),
+    "auto_lookup_off": ("ok", "Automatic medication name lookup is off. Names are only looked up when you press Look up medication names on Setup."),
     "med_planned": ("ok", "Planned dates saved. The item counts as current only inside them."),
     "med_plan_cleared": ("ok", "Planned dates taken away. The item counts as current until it is stopped."),
     "rec_added": ("ok", "Added to the log, and the question is answered."),
@@ -260,6 +262,7 @@ class ServeState:
     upkeep_generation: int = 0
     last_activity: float = 0.0
     tasks: dict[str, TaskState] = field(default_factory=dict)
+    bg_refs_thread: threading.Thread | None = None
     _lock: threading.Lock = field(default_factory=threading.Lock)
     run_lock: threading.Lock = field(default_factory=threading.Lock)
 
@@ -2067,7 +2070,8 @@ def create_app(state: ServeState) -> FastAPI:
                 names_waiting = len(rxnorm.pending_names(cfg.data_root, chosen))
             except (UserError, OSError):
                 pass
-        return {"profiles": tokens, "profile": chosen, "names_waiting": names_waiting, **model}
+        return {"profiles": tokens, "profile": chosen, "names_waiting": names_waiting,
+                "auto_lookup_med_names": bool(cfg.auto_lookup_med_names), **model}
 
     @app.get("/medications")
     async def medications_page(request: Request, profile: str = "", msg: str = ""):
@@ -2089,6 +2093,58 @@ def create_app(state: ServeState) -> FastAPI:
         if profile and profile in model.get("profiles", []):
             _set_profile_cookie(resp, profile)
         return resp
+
+    def _maybe_start_bg_med_lookup(state: ServeState, cfg: MachineConfig) -> threading.Thread | None:
+        """Start an opt-in background medication name lookup after save, keeping demo-mode refusal and encryption gate."""
+        from diagnoser import rebuild, rxnorm, setup_page
+
+        if not cfg.auto_lookup_med_names:
+            return None
+        if getattr(state, "mode", "real") == "fixtures":
+            return None
+        try:
+            gates.check_encryption(state.ctx, cfg, what="Look up medication names")
+        except GateRefused:
+            return None
+        try:
+            if not rxnorm.pending_names(cfg.data_root):
+                return None
+        except (UserError, OSError):
+            return None
+        if not state.run_lock.acquire(blocking=False):
+            return None
+
+        def _worker() -> None:
+            try:
+                setup_page.run_refs_action(state, cfg)
+                gates.check_encryption(state.ctx, cfg, what="Update database")
+                rebuild.run_rebuild(state.ctx, cfg)
+            except (GateRefused, UserError):
+                pass
+            except Exception as exc:
+                state.log(exc)
+            finally:
+                state.run_lock.release()
+
+        thread = threading.Thread(target=_worker, name="diagnoser-bg-refs", daemon=True)
+        try:
+            thread.start()
+        except Exception:
+            state.run_lock.release()
+            return None
+        state.bg_refs_thread = thread
+        return thread
+
+    @app.post("/medications/{profile}/auto-lookup")
+    async def medications_auto_lookup(profile: str, request: Request):
+        cfg = _load(state)
+        if cfg is None or not cfg.data_root or profile not in [t for t, _ in _profiles(cfg.data_root)]:
+            return RedirectResponse("/medications", status_code=303)
+        raw = await request.form()
+        cfg.auto_lookup_med_names = raw.get("auto_lookup_names") == "on"
+        state.ctx.save(cfg)
+        msg = "auto_lookup_on" if cfg.auto_lookup_med_names else "auto_lookup_off"
+        return RedirectResponse(f"/medications?profile={profile}&msg={msg}", status_code=303)
 
     @app.post("/medications/{profile}")
     async def medications_save(profile: str, request: Request):
@@ -2119,6 +2175,8 @@ def create_app(state: ServeState) -> FastAPI:
             )
         _refresh_form(state, cfg)
         _auto_rebuild(state, cfg)
+        if form.get("action") in ("add", "reconcile_add", "reconcile_confirm"):
+            _maybe_start_bg_med_lookup(state, cfg)
         if form.get("return_to") == "home":
             return RedirectResponse(f"/?profile={profile}&msg={msg}#dash-medications", status_code=303)
         return RedirectResponse(f"/medications?profile={profile}&msg={msg}", status_code=303)

@@ -377,3 +377,92 @@ def test_an_item_whose_plan_has_ended_can_still_be_stopped(fx):
     assert (piece["stop_date"], piece["stop_reason"], piece["stopped_for_side_effect"]) == (stopped, "made me queasy", 1)
     page = c.get("/medications?profile=pa").text
     assert "planned dates ended" not in page and "made me queasy" in page
+
+
+def _real_client(fx):
+    state = ServeState(ctx=fx.ctx, port=PORT, mode="real")
+    c = TestClient(create_app(state), base_url=ORIGIN, follow_redirects=False)
+    assert c.get("/_auth", params={"t": state.new_token()}).status_code == 302
+    return state, c
+
+
+def test_auto_lookup_setting_default_and_roundtrip(fx):
+    from diagnoser.config import ConfigError, MachineConfig
+
+    cfg = MachineConfig()
+    assert cfg.auto_lookup_med_names is False
+    parsed = MachineConfig.from_toml(cfg.to_toml())
+    assert parsed.auto_lookup_med_names is False
+
+    cfg.auto_lookup_med_names = True
+    assert MachineConfig.from_toml(cfg.to_toml()).auto_lookup_med_names is True
+
+    with pytest.raises(ConfigError, match="true or false"):
+        MachineConfig.from_toml('[medications]\nauto_lookup_names = "yes"\n')
+
+
+def test_auto_lookup_toggle_and_bg_trigger(fx, monkeypatch):
+    from diagnoser import gates, rebuild, rxnorm, setup_page
+
+    state, c = _real_client(fx)
+    r = c.get("/medications?profile=pa")
+    assert r.status_code == 200
+    assert 'id="med-auto-lookup"' in r.text
+
+    calls = []
+    monkeypatch.setattr(setup_page, "run_refs_action", lambda s, cfg: calls.append("refs") or "ok")
+    monkeypatch.setattr(rebuild, "run_rebuild", lambda ctx, cfg: ({}, 0))
+    monkeypatch.setattr(rxnorm, "pending_names", lambda root, profile=None: ["Examplestatin"])
+
+    # Default OFF: saving a medication does not run lookup
+    _add(c, name="Examplestatin")
+    assert state.bg_refs_thread is None
+    assert calls == []
+
+    # Toggle ON via page
+    t = c.post("/medications/pa/auto-lookup", data={"auto_lookup_names": "on"}, headers=POST)
+    assert t.status_code == 303 and "msg=auto_lookup_on" in t.headers["location"]
+    assert fx.ctx.load().auto_lookup_med_names is True
+
+    # Real mode + encrypted: spawns background thread that calls run_refs_action
+    _add(c, name="Samplestatin")
+    assert state.bg_refs_thread is not None
+    state.bg_refs_thread.join(timeout=5)
+    assert not state.bg_refs_thread.is_alive()
+    assert calls == ["refs"]
+
+    # Unencrypted portable machine (GateRefused): lookup is refused, save still succeeds
+    calls.clear()
+    state.bg_refs_thread = None
+
+    def _refuse(ctx, cfg, *, what=""):
+        if what == "Look up medication names":
+            raise gates.GateRefused("BitLocker is off")
+
+    monkeypatch.setattr(gates, "check_encryption", _refuse)
+    _add(c, name="Otherstatin")
+    assert state.bg_refs_thread is None
+    assert calls == []
+
+    # Toggle OFF via page
+    t_off = c.post("/medications/pa/auto-lookup", data={}, headers=POST)
+    assert t_off.status_code == 303 and "msg=auto_lookup_off" in t_off.headers["location"]
+    assert fx.ctx.load().auto_lookup_med_names is False
+
+
+def test_auto_lookup_refused_in_fixtures_mode(fx, monkeypatch):
+    from diagnoser import rxnorm, setup_page
+
+    cfg = fx.ctx.load()
+    cfg.auto_lookup_med_names = True
+    fx.ctx.save(cfg)
+
+    calls = []
+    monkeypatch.setattr(setup_page, "run_refs_action", lambda s, c: calls.append("refs") or "ok")
+    monkeypatch.setattr(rxnorm, "pending_names", lambda root, profile=None: ["Examplestatin"])
+
+    state = ServeState(ctx=fx.ctx, port=PORT, mode="fixtures")
+    c = TestClient(create_app(state), base_url=ORIGIN, follow_redirects=False)
+    _add(c, name="Examplestatin")
+    assert state.bg_refs_thread is None
+    assert calls == []
