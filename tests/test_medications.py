@@ -917,6 +917,16 @@ def test_a_past_medications_start_date_can_be_corrected(fx):
     assert r.status_code == 422 and "started again" in r.text
 
 
+def test_a_past_start_corrected_to_before_its_plan_says_what_the_history_shows(fx):
+    c = _client(fx)
+    _add(c, name="SynthMed", date=_days_ago(30), plan_from_1=_days_ago(30), plan_to_1=_days_ago(10), stop_date=_days_ago(20))
+    item_id = next(iter(_log(fx).items))
+    r = _post(c, {"action": "fix_start", "item_id": item_id, "date": _days_ago(40), "past": "yes"})
+    assert r.headers["location"].endswith("msg=med_start_corrected_past")
+    page = c.get(r.headers["location"]).text
+    assert "The history still shows a planned first day" in page and "change its planned dates" not in page
+
+
 def test_a_past_start_may_not_come_after_its_own_stop(fx):
     c = _client(fx)
     _add(c, name="SynthMed", date=_days_ago(30), stop_date=_days_ago(20))

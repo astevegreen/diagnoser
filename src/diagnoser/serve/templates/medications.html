@@ -416,7 +416,7 @@
     {% set s_uid = "start-" ~ it.item_id %}
     <form id="med-{{ it.item_id }}" method="post" action="/medications/{{ profile }}">
       <input type="hidden" name="action" value="start"><input type="hidden" name="item_id" value="{{ it.item_id }}">
-      <fieldset><legend>{{ it.name_entered }}{% if it.item_id in ended %} <span class="muted">(planned dates ended {{ ended[it.item_id].last }})</span>{% elif it.item_id in never_taken %} <span class="muted">(stopped before its first planned day: never taken)</span>{% elif it in stopped %} <span class="muted">(stopped earlier — past medication)</span>{% else %} <span class="muted">(not started yet)</span>{% endif %}</legend>
+      <fieldset><legend>{{ it.name_entered }}{% if it.item_id in ended %} <span class="muted">(planned dates ended {{ ended[it.item_id].last }})</span>{% elif it.item_id in never_taken %} <span class="muted">(stopped before any planned day: never taken)</span>{% elif it in stopped %} <span class="muted">(stopped earlier — past medication)</span>{% else %} <span class="muted">(not started yet)</span>{% endif %}</legend>
         <div class="form-group">
           <label for="{{ s_uid }}-date">When did you start?</label>
           {{ date_pair(s_uid, "date", today, hint_id=s_uid ~ "-date-hint") }}
@@ -472,7 +472,7 @@
         {% endfor %}
       </tbody>
     </table>
-    <p class="muted">A dose change ends one row and starts the next, so the history keeps every dose. An item with planned dates has a row per planned range, ending on the day after its last day; one stopped before its first planned day was never taken, and has one row that says so.</p>
+    <p class="muted">A dose change ends one row and starts the next, so the history keeps every dose. An item with planned dates has a row per planned range, ending on the day after its last day; one stopped before any planned day was never taken, and has one row that says so.</p>
     {% else %}
     <p class="muted">Nothing logged yet.</p>
     {% endif %}

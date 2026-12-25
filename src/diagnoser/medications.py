@@ -324,7 +324,7 @@ def _open_flags(root: Path, profile: str) -> set[str]:
 
 
 # The saves that can raise a red flag: a start, or a change of the days an item was taken. `<key>_flag` is the message then.
-FLAGGED = ("med_added", "med_started", "med_start_corrected", "med_start_corrected_planned", "med_planned", "med_plan_cleared",
+FLAGGED = ("med_added", "med_started", "med_start_corrected", "med_start_corrected_planned", "med_start_corrected_past", "med_planned", "med_plan_cleared",
            "rec_added", "rec_confirmed", "phone_mapped", "phone_added")
 _MAY_FLAG = ("add", "start", "fix_start", "plan", "reconcile_add", "reconcile_confirm")
 
@@ -375,7 +375,7 @@ def _act(root: Path, profile: str, form: dict, machine: str, cache_db: Path | No
             shown = next((p for p in log.effective() if p["course"] == course[0]["course"]), None)
         # with planned dates the page may show a planned first day in place of the start just saved: say so
         if shown and shown["start_date"] != day and shown["start_date"] in {first for first, _ in plan}:
-            return "med_start_corrected_planned"
+            return "med_start_corrected_past" if past else "med_start_corrected_planned"
         return "med_start_corrected"
     if action == "plan":
         if item_id not in log.open:

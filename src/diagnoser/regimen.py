@@ -387,7 +387,7 @@ class Log:
         return [p for p in self.periods if p["course"] == wanted] if wanted is not None else []
 
     def never_taken(self) -> list[dict]:
-        """The last period of each course that stopped surely before its first planned day, in the logged order: it was
+        """The last period of each stopped course that surely ran on none of its planned days, in the logged order: it was
         never taken, so `effective` has nothing of it. For the page alone; nothing that counts what was taken reads it."""
         taken = {piece["course"] for piece in self.effective()}
         last = {p["course"]: p for p in self.periods if p["course"] not in taken and self.plans.get(p["course"])}
