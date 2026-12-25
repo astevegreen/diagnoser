@@ -102,9 +102,43 @@
   {% if allergy.waiting %}
   <p class="banner warn">{{ "A paper that waits in Review names an allergy. Check that paper: until then the brief doesn't say that there are none." | linked }}</p>
   {% elif allergy.recorded and not paper_allergies %}
-  <p class="banner warn">One of your papers names an allergy that isn't on the list the brief prints, so the brief doesn't say that there are none. If you have it, add it below.</p>
-  {% elif allergy.none and allergy.unread %}
-  <p class="banner warn">The brief can't print NKA now, because something that may name an allergy couldn't be read: {{ allergy.unread }}. It says "Allergies: not recorded" instead. Reload this page to try again.</p>
+  <p class="banner warn">One of your papers names an allergy that isn't on the list the brief prints, so the brief doesn't say that there are none. If you have it, add it below. If it's wrong, drop its row on that paper.</p>
+  {% elif allergy.unread and not allergy.recorded and not allergy.added %}
+  <p class="banner warn">The brief can't print NKA now, because something that may name an allergy couldn't be read: {{ allergy.unread }}.</p>
+  {% endif %}
+  {% if allergy.papers and not paper_allergies %}
+  <ul class="dash-list">
+    {% for p in allergy.papers %}<li><a href="/review/{{ profile }}/{{ p.doc_id }}{{ '' if p.waiting else '/rows' }}">{{ p.label }}</a></li>{% endfor %}
+  </ul>
+  {% endif %}
+  {% if allergy.sentences %}
+  <h3>Does this name an allergy of yours?</h3>
+  <p class="muted">The brief can't print NKA while {{ "this sentence" if allergy.sentences | length == 1 else "one of these sentences" }} may name one. If it does, add the allergy below.</p>
+  <ul class="dash-list">
+    {% for s in allergy.sentences %}
+    <li><span>"{{ s.text }}" <span class="muted">&middot; {% if s.doc_id %}<a href="/review/{{ profile }}/{{ s.doc_id }}{{ '' if s.waiting else '/rows' }}">{{ s.where }}</a>{% else %}{{ s.where }}{% endif %}</span></span>
+      <form method="post" action="/briefs/{{ profile }}/allergies" class="inline">
+        <input type="hidden" name="action" value="not_mine">
+        <input type="hidden" name="sentence" value="{{ s.key }}">
+        <button type="submit" class="secondary" aria-label="This isn't an allergy of mine: {{ s.text }}">This isn't an allergy of mine</button>
+      </form></li>
+    {% endfor %}
+  </ul>
+  {% endif %}
+  {% if allergy.not_mine %}
+  <details>
+    <summary>Not an allergy of yours ({{ allergy.not_mine | length }})</summary>
+    <ul class="dash-list">
+      {% for s in allergy.not_mine %}
+      <li><span>"{{ s.text }}" <span class="muted">&middot; {{ s.where }}</span></span>
+        <form method="post" action="/briefs/{{ profile }}/allergies" class="inline">
+          <input type="hidden" name="action" value="undo_not_mine">
+          <input type="hidden" name="sentence" value="{{ s.key }}">
+          <button type="submit" class="secondary" aria-label="Undo: {{ s.text }}">Undo</button>
+        </form></li>
+      {% endfor %}
+    </ul>
+  </details>
   {% endif %}
   {% if paper_allergies %}<p>From your papers: {{ paper_allergies | join(", ") }}.</p>{% endif %}
   {% if allergy.added %}
@@ -184,10 +218,10 @@
   </form>
   {% endif %}
   {% if ai_draft %}
-  <h3>Drafted by an AI tool on {{ ai_draft.drafted }}</h3>
+  <h3>Drafted by an AI tool{% if ai_draft.drafted %} on {{ ai_draft.drafted }}{% endif %}</h3>
   <p class="muted">These print after yours while there is room for them (5 in all).</p>
   <ul class="dash-list">
-    {% for q in ai_draft.rows %}<li>{{ q.text }}{% if not q.prints %} <span class="badge warn">not printed: no room</span>{% endif %}</li>{% endfor %}
+    {% for q in ai_draft.rows %}<li>{{ q.text }}{% if q.day != ai_draft.drafted %} <span class="muted">(kept from {{ q.day }})</span>{% endif %}{% if not q.prints %} <span class="badge warn">not printed: no room</span>{% endif %}</li>{% endfor %}
   </ul>
   <form method="post" action="/briefs/{{ profile }}/questions">
     <input type="hidden" name="action" value="set_aside">

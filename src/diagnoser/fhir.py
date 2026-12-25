@@ -44,7 +44,10 @@ imported twice adds nothing. What it reads:
 - `Condition`: a `conditions` row (free-text label, optional ICD-10). One whose verification is `provisional`,
   `differential` or `unconfirmed` is what a clinician suspects: an `ideas` row, never a condition. One with no
   verification counts as stated;
-- `AllergyIntolerance`: an `allergies` row, `basis=clinician`; an `unconfirmed` one is marked `suspected`;
+- `AllergyIntolerance`: an `allergies` row, `basis=clinician`; an `unconfirmed` one is marked `suspected`. One with
+  no name in words is kept too, under the best name it has (`_allergen`): what set off a reaction, its code, or
+  "unnamed allergy". So is a condition with no words whose ICD-10 code is an allergy's. Versions before 7 left both
+  out; `left_out_allergies` finds them in the original of an older import;
 - `MedicationStatement` and `MedicationRequest`: a `med_mentions` row (name,
   RxCUI when coded, dose, instructions). A statement is `med_list`, or
   `stopped` when its status says so; a request is `prescribed`.
@@ -81,11 +84,13 @@ import hashlib
 import json
 import re
 import shutil
+from collections.abc import Iterator
 from dataclasses import dataclass, field
 from datetime import date, datetime, tzinfo
+from functools import lru_cache
 from pathlib import Path
 
-from diagnoser import cultures, family, ideas, questionnaires
+from diagnoser import allergy_words, cultures, family, ideas, questionnaires
 from diagnoser.inventory import doc_id_for
 from diagnoser.dates import date_precision, is_ahead
 from diagnoser.layout import is_form_choices, is_junk
@@ -94,8 +99,9 @@ from diagnoser.paths import atomic_write_text, nfc
 from diagnoser.scrub import MIN_PART, Scrubber, load_identities
 
 # 2: integer, ratio, range, boolean, date and component values; 3: vital signs, vaccinations and procedures; 4: family history;
-# 5: questionnaire scores and cultures; 6: an unconfirmed condition is an idea, and an unconfirmed allergy a suspected one
-EXTRACTOR_VERSION = "fhir-import-6"
+# 5: questionnaire scores and cultures; 6: an unconfirmed condition is an idea, and an unconfirmed allergy a suspected one;
+# 7: an allergy with no name in words is kept
+EXTRACTOR_VERSION = "fhir-import-7"
 LOINC = "http://loinc.org"
 ICD10 = ("http://hl7.org/fhir/sid/icd-10-cm", "http://hl7.org/fhir/sid/icd-10")
 RXNORM = "http://www.nlm.nih.gov/research/umls/rxnorm"
@@ -630,7 +636,7 @@ def relatives(res: dict, scrub: Scrubber) -> list[dict]:
 def condition(res: dict, scrub: Scrubber) -> dict | None:
     if _not_held(res):
         return None
-    label = scrub(_label(res.get("code")))
+    label = scrub(_label(res.get("code"))) or _unnamed_condition(res)
     if not label:
         return None
     status = _coding(res.get("clinicalStatus"), "http://terminology.hl7.org/CodeSystem/condition-clinical")
@@ -643,12 +649,41 @@ def condition(res: dict, scrub: Scrubber) -> dict | None:
     return {k: v for k, v in item.items() if v is not None}
 
 
+def _unnamed_condition(res: dict) -> str | None:
+    """What to call a condition with no words, whose code says it is an allergy; None for any other."""
+    code = _coding(res.get("code"), ICD10)
+    return f"Allergy (ICD-10 {code})" if allergy_words.is_allergy_code(code) else None
+
+
+# SNOMED CT's codes for a stated absence, which would otherwise read as the name of an allergy.
+_NO_ALLERGY = {"716186003": "No known allergies", "409137002": "No known drug allergies", "429625007": "No known food allergies",
+               "428607008": "No known environmental allergies"}
+UNNAMED = "unnamed allergy"
+
+
+def _coded(concept: dict | None) -> str | None:
+    """A concept with no words, by its code: "RxNorm 7980"."""
+    for c in (concept or {}).get("coding", []):
+        if code := c.get("code"):
+            system = str(c.get("system") or "")
+            name = "RxNorm" if system == RXNORM else "SNOMED CT" if system == "http://snomed.info/sct" else "code"
+            return _NO_ALLERGY.get(str(code)) or f"{UNNAMED} ({name} {code})"
+    return None
+
+
+def _allergen(res: dict) -> str:
+    """The best name an AllergyIntolerance gives: its own, what set off a reaction, its code. `substance` beside `reaction`
+    is an older FHIR's `code`."""
+    own = [res.get("code"), res.get("substance")]
+    set_off = [r.get("substance") for r in res.get("reaction") or []]
+    names = [n for c in own if (n := _label(c))] or list(dict.fromkeys(n for c in set_off if (n := _label(c))))
+    return "; ".join(names[:3]) or next((n for c in (*own, *set_off) if (n := _coded(c))), UNNAMED)
+
+
 def allergy(res: dict, scrub: Scrubber) -> dict | None:
     if _not_held(res):
         return None
-    substance = scrub(_label(res.get("code")))
-    if not substance:
-        return None
+    substance = scrub(_allergen(res)) or UNNAMED
     reactions = res.get("reaction") or []
     manifest = [scrub(_label(m)) for r in reactions for m in r.get("manifestation", [])]
     severity = next((r.get("severity") for r in reactions if r.get("severity")), None) or res.get("criticality")
@@ -818,6 +853,41 @@ def bundle_record(bundle: dict, doc_id: str, scrub: Scrubber, machine: str, tz: 
         "ideas": suspected or None,
     }
     return {k: v for k, v in doc.items() if v is not None}, skipped, unread
+
+
+def _nameless(bundle: dict) -> Iterator[str]:
+    """Each allergy of a bundle that a version before 7 left out for want of a name, by the name this one gives it."""
+    for res in _resources(bundle):
+        kind = res.get("resourceType")
+        if kind not in ("AllergyIntolerance", "Condition") or _not_held(res) or _label(res.get("code")):
+            continue
+        name = _allergen(res) if kind == "AllergyIntolerance" else _unnamed_condition(res)
+        if name and not allergy_words.says_none(name):
+            yield name
+
+
+@lru_cache(maxsize=64)
+def _nameless_in(path: Path, _changed: int, sha_start: str) -> tuple[str, ...] | None:
+    data = path.read_bytes()
+    if hashlib.sha256(data).hexdigest()[:len(sha_start)] != sha_start:
+        return None
+    return tuple(_nameless(json.loads(data.decode("utf-8-sig"))))
+
+
+def left_out_allergies(root: Path, profile: str, doc_id: str, rec: dict) -> list[str] | None:
+    """The allergies an import by a version before 7 left out, from the original it kept; [] for a newer one's, and None
+    when they can't be known because the original is gone or can't be read."""
+    m = re.fullmatch(r"fhir-import-(\d+)", str(rec.get("extractor_version") or ""))
+    if m and int(m[1]) >= 7:
+        return []
+    try:
+        for folder in sorted((root / "imports" / profile / "fhir").glob(f"*-{doc_id[:8]}")):
+            for path in sorted(p for p in folder.iterdir() if p.is_file()):
+                if (names := _nameless_in(path, path.stat().st_mtime_ns, doc_id)) is not None:
+                    return list(names)
+    except (OSError, ValueError, AttributeError, TypeError, KeyError):
+        pass
+    return None
 
 
 def _sha256(path: Path) -> str:
