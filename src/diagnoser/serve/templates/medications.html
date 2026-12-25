@@ -197,7 +197,18 @@
 
   {% for c in current + planned if not c.waits %}
   <details class="med-card">
-    <summary>{{ c.item.name_entered }}: change the dose, stop, or plan the dates</summary>
+    <summary>{{ c.item.name_entered }}: correct start date, change the dose, stop, or plan the dates</summary>
+    <form method="post" action="/medications/{{ profile }}">
+      <input type="hidden" name="action" value="fix_start"><input type="hidden" name="item_id" value="{{ c.item.item_id }}">
+      <fieldset><legend>Correct start date</legend>
+        <div class="form-group">
+          <label for="fix-start-{{ c.item.item_id }}-date">Start date</label>
+          {{ date_pair("fix-start-" ~ c.item.item_id, "date", c.course_start, hint_id="fix-start-" ~ c.item.item_id ~ "-date-hint") }}
+          <span class="muted hint" id="fix-start-{{ c.item.item_id }}-date-hint">Pick a date, type YYYY-MM or YYYY, or leave blank for unknown. Must stay after any previous stop and before any dose change.</span>
+        </div>
+        <button type="submit" class="secondary">Save start date</button>
+      </fieldset>
+    </form>
     <form method="post" action="/medications/{{ profile }}">
       <input type="hidden" name="action" value="change"><input type="hidden" name="item_id" value="{{ c.item.item_id }}">
       <fieldset><legend>New dose (the whole dose, from this date)</legend>

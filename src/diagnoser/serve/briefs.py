@@ -26,7 +26,7 @@ from pathlib import Path
 from fastapi import APIRouter, Request
 from fastapi.responses import HTMLResponse, PlainTextResponse, RedirectResponse, Response
 
-from diagnoser import brief, gates
+from diagnoser import brief, brief_agent, gates
 from diagnoser.errors import GateRefused, UserError
 from diagnoser.layout import DATE, PROFILE
 
@@ -92,7 +92,7 @@ def page_png(path: Path, n: int) -> bytes | None:
 
 
 def router(state) -> APIRouter:
-    from diagnoser.serve.app import _load, _profiles, _render, _resolve_profile, _set_profile_cookie, build_nav_context
+    from diagnoser.serve.app import MESSAGES, _load, _profiles, _render, _resolve_profile, _set_profile_cookie, build_nav_context
 
     r = APIRouter()
 
@@ -104,11 +104,13 @@ def router(state) -> APIRouter:
         return PlainTextResponse("Not found.", status_code=404)
 
     @r.get("/briefs")
-    async def briefs_page(request: Request, profile: str = ""):
+    async def briefs_page(request: Request, profile: str = "", msg: str = ""):
         cfg = _load(state)
         base = cfg.data_root if cfg is not None and cfg.data_root else None
         tokens = [t for t, _ in _profiles(base)]
         chosen = _resolve_profile(request, tokens, profile)
+        latest_q = brief_agent.latest(base, chosen, date.today().isoformat()) if base and chosen else None
+        questions = latest_q["questions"] if latest_q else []
         resp = _render(
             "briefs.html",
             mode=state.mode,
@@ -117,12 +119,44 @@ def router(state) -> APIRouter:
             days=days(base, chosen) if base else [],
             sections=[(n, brief.TITLES[n]) for n in brief.SECTIONS],
             offer_set=brief.set_view_ready(),
+            questions=questions,
+            questions_text="\n".join(questions),
+            message=MESSAGES.get(msg),
             error=None,
             nav=build_nav_context(state, request, cfg, chosen),
         )
         if profile and profile in tokens:
             _set_profile_cookie(resp, profile)
         return resp
+
+    @r.post("/briefs/{profile}/questions")
+    async def brief_questions(request: Request, profile: str):
+        cfg = _load(state)
+        if cfg is None or not cfg.data_root or profile not in tokens_of(cfg):
+            return missing()
+        form = await request.form()
+        raw_text = form.get("questions")
+        raw_str = raw_text if isinstance(raw_text, str) else ""
+        try:
+            brief_agent.save_owner_questions(cfg.data_root, profile, raw_str.splitlines())
+        except (UserError, OSError) as exc:
+            why = f"{exc}." if isinstance(exc, UserError) else "the file couldn't be written. Try again."
+            return _render(
+                "briefs.html",
+                422,
+                mode=state.mode,
+                profiles=tokens_of(cfg),
+                profile=profile,
+                days=days(cfg.data_root, profile),
+                sections=[(n, brief.TITLES[n]) for n in brief.SECTIONS],
+                offer_set=brief.set_view_ready(),
+                questions=[],
+                questions_text=raw_str,
+                message=None,
+                error=f"Questions couldn't be saved: {why}",
+                nav=build_nav_context(state, request, cfg, profile),
+            )
+        return RedirectResponse(f"/briefs?profile={profile}&msg=brief_questions_saved#questions", status_code=303)
 
     def tokens_of(cfg) -> list[str]:
         return [t for t, _ in _profiles(cfg.data_root if cfg is not None and cfg.data_root else None)]
@@ -154,6 +188,8 @@ def router(state) -> APIRouter:
         today = date.today().isoformat()  # one day for the folder and the redirect, even across midnight
 
         def failed(why: str):
+            latest_q = brief_agent.latest(cfg.data_root, profile, today)
+            questions = latest_q["questions"] if latest_q else []
             return _render(
                 "briefs.html",
                 422,
@@ -163,6 +199,9 @@ def router(state) -> APIRouter:
                 days=days(cfg.data_root, profile),
                 sections=[(n, brief.TITLES[n]) for n in brief.SECTIONS],
                 offer_set=brief.set_view_ready(),
+                questions=questions,
+                questions_text="\n".join(questions),
+                message=None,
                 error=f"The brief couldn't be saved: {why}",
                 nav=build_nav_context(state, request, cfg, profile),
             )
