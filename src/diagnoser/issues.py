@@ -130,7 +130,7 @@ QUESTION_STATUSES = ("open", "answered", "declined")
 # Everything the replay reads: the issues, the medication log (the red flags' context and triggers), the acknowledgements,
 # the safety rules accepted and withdrawn.
 REPLAY_KINDS = (*ISSUE_KINDS, *regimen.EVENT_KINDS, redflags.ACK, *safety_rules.REPLAY_KINDS)
-REGIMEN_TRIGGERS = (regimen.STARTED, regimen.CHANGED, regimen.STOPPED)
+REGIMEN_TRIGGERS = (regimen.STARTED, regimen.CHANGED, regimen.STOPPED, regimen.START_CORRECTED)
 COUNTS = ("issues", "issue_checkins", "issue_checkins_unmatched", "issue_events_skipped", "red_flag_hits", "issue_answers",
           "clarify_questions", "issue_lab_choices", "issue_symptoms")
 LAB_SCOPES = ("every", "picked")
@@ -410,6 +410,8 @@ class Book:
             self.regimen.apply(profile, ev)
             if kind in REGIMEN_TRIGGERS and self.regimen.skipped == before:
                 self._regimen_flags(profile, ev)
+                if kind == regimen.START_CORRECTED:
+                    self._reread_checkins(profile, self.regimen.items[str(ev.get("item_id"))])
             return
         if kind == redflags.ACK:
             k = ev.get("key")
@@ -736,6 +738,17 @@ class Book:
             self._hit(profile, rule, "checkin", c["event_id"], c["ts"], issue["issue_id"] if issue else None)
         self._safety_checkin(profile, c)
 
+    def _all_checkins(self, profile) -> list[dict]:
+        """The profile's check-ins on the list, attached and waiting."""
+        return [c for c in self.checkins if c["profile"] == profile] + [c for (p, _t), cs in self.pending.items() if p == profile for c in cs]
+
+    def _reread_checkins(self, profile, item: dict) -> None:
+        """A medicine's start date was corrected (owner, 25 Dec 2026): run the rules that ask about that medicine on the
+        check-ins again, with the date as it is now. It only adds: a banner raised with the old date stays until it is
+        acknowledged, as every banner does."""
+        for c in self._all_checkins(profile):
+            self._safety_checkin(profile, c, item=item)
+
     # -- the safety rules the owner accepted (safety_rules.py)
 
     def _safety(self, profile, ev: dict) -> None:
@@ -749,7 +762,7 @@ class Book:
             rule = mine.rules[ev["rule_id"]]
             self._since[(profile, rule["rule_id"])] = 0 if rule["earlier"] else self._pos
             if rule["earlier"]:
-                for c in [c for c in self.checkins if c["profile"] == profile] + [c for (p, _t), cs in self.pending.items() if p == profile for c in cs]:
+                for c in self._all_checkins(profile):
                     self._safety_checkin(profile, c)
                 for start in self._starts:
                     self._safety_start(start)
@@ -759,10 +772,14 @@ class Book:
         mine = self.safety.get(profile)
         return [r for r in mine.flags if pos >= self._since[(profile, r["rule_id"])]] if mine else []
 
-    def _safety_checkin(self, profile, c: dict) -> None:
+    def _safety_checkin(self, profile, c: dict, item: dict | None = None) -> None:
+        """Run the accepted rules on a check-in; with `item`, only the triggers that ask about that medicine."""
         for rule in self._safety_rules(profile, c["pos"]):
             for clause in safety_rules.checkin_clauses(rule, profile, c, self.regimen):
-                self._safety_hit(profile, rule, clause, "checkin", c["event_id"], c["ts"], c["issue_id"])
+                if item is None or safety_rules.item_matches(item, clause["drugs"]):
+                    self._safety_hit(profile, rule, clause, "checkin", c["event_id"], c["ts"], c["issue_id"])
+        if item is not None:
+            return
         for start in self._starts:  # restored or attached after a medicine started: its boxes count for that start too
             if start["profile"] == profile and c["issue_id"] in start["issues"] and c["pos"] < start["pos"]:
                 self._safety_start(start)
