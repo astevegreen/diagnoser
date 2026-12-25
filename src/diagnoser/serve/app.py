@@ -748,7 +748,7 @@ def page_model(state: ServeState) -> dict:
 
 def inventory_model(cfg, *, listings: bool = True) -> dict:
     """The inventory as the page shows it: totals, the documents needing a profile, every file."""
-    from diagnoser import formats, inventory, pages
+    from diagnoser import formats, inventory, long_texts, pages
 
     root = cfg.data_root
     try:
@@ -801,7 +801,7 @@ def inventory_model(cfg, *, listings: bool = True) -> dict:
         "rows": doc_rows,
         "web_assets_count": len(web_asset_rows),
         "folders": inventory.folder_summary(inv, owners),
-        "mixed": [r for r in doc_rows if r["choices"] and (r["e"].kind != pages.IMAGE or r["e"].is_document)],
+        "mixed": long_texts.one_a_file([r for r in doc_rows if r["choices"] and (r["e"].kind != pages.IMAGE or r["e"].is_document)]),
         "pending": len(inventory.needs_profile(inv, owners)),
         "picture_groups": picture_groups,
         "undecided_pictures": inventory.undecided_pictures(inv),

@@ -1900,7 +1900,7 @@ def unread_documents(root: Path, inv: inventory.Inventory, staged: bool = False)
 
 def waiting_for_owner(root: Path, inv: inventory.Inventory) -> int:
     """The unread documents nobody gave an author, and the personal ones not decided on."""
-    return sum(1 for e in unread_documents(root, inv) if sending.undecided(e) in sending.WAITING and not e.kept_as_note)
+    return len({e.file_sha256 for e in unread_documents(root, inv) if sending.undecided(e) in sending.WAITING and not e.kept_as_note})
 
 
 def authors_model(cfg: MachineConfig) -> dict[str, Any]:
@@ -1920,7 +1920,7 @@ def authors_model(cfg: MachineConfig) -> dict[str, Any]:
     folders: dict[tuple[str, str], dict[str, Any]] = {}
 
     def _row(e: inventory.Entry) -> dict[str, Any]:
-        return {"doc_id": e.doc_id, "name": Path(e.path).name, "root": e.root, "folder": inventory.folder_of(e.path), "author": e.author or ""}
+        return {"doc_id": e.doc_id, "name": e.name, "root": e.root, "folder": inventory.folder_of(e.path), "author": e.author or ""}
 
     out["staged"] = [_row(e) | {"personal": e.author in inventory.PERSONAL} for e in unread_documents(root, inv, staged=True)]
     for e in waiting:
@@ -1956,7 +1956,7 @@ def personal_file(cfg: MachineConfig, doc_id: str) -> tuple[inventory.Entry, Pat
     path = extract.locate(base, entry.path) if base and not entry.missing else None
     if path is None or entry.problem:
         raise UserError("the file can't be read where it was last seen. Press Scan record folders on Setup, then try again")
-    if inventory.sha256_file(path) != entry.sha256:
+    if inventory.sha256_file(path) != entry.file_sha256:
         raise UserError("the file changed since the last scan. Press Scan record folders on Setup, then check it again")
     return entry, path
 
@@ -1989,7 +1989,7 @@ def new_copy_rows(cfg: MachineConfig) -> dict[str, list[dict[str, str]]]:
             continue
         out["apart" if e.kept_apart else "flagged"].append({
             "doc_id": doc_id,
-            "name": Path(e.path).name,
+            "name": e.name,
             "original": original,
             "where": "Waiting in Review" if extract.is_staged(root, doc_id) else "Not extracted yet",
         })

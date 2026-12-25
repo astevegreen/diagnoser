@@ -9,7 +9,7 @@ import pymupdf
 import pytest
 from fastapi.testclient import TestClient
 
-from diagnoser import brief, extract, fixtures, inventory, rebuild, review, sending, setup_page, textdoc, transcribe
+from diagnoser import brief, cli, extract, fixtures, inventory, note_reading, rebuild, review, sending, setup_page, textdoc, transcribe
 from diagnoser.errors import UserError
 from diagnoser.fixtures import ADDRESS, MRN, OWNER, PHONE, SPOUSE
 from diagnoser.inventory import sha256_file
@@ -372,14 +372,14 @@ def test_the_owners_word_is_read_again_right_before_the_request(home):
 
 def test_a_name_listed_right_before_a_clinics_text_goes_stops_it(home, monkeypatch):
     sending.set_authors(home.root, {home.note: "provider"})
-    real, todo = textdoc.read_lines, [lambda: home.hide("Vitamin D3")]
+    real, todo = textdoc.read_entry, [lambda: home.hide("Vitamin D3")]
 
     def late(*args):
         if todo:
             todo.pop()()
         return real(*args)
 
-    monkeypatch.setattr(textdoc, "read_lines", late)
+    monkeypatch.setattr(textdoc, "read_entry", late)
     assert home.run().skipped == {sending.CHANGED_MEANWHILE: 1} and home.fake.calls == []
     assert home.run().staged == 1 and "Vitamin D3" not in home.fake.calls[0].text
 
@@ -743,3 +743,103 @@ def test_folder_default_author_persists_and_applies_to_new_files(home):
     fourth_id = sha256_file(fourth)[:16]
     assert home.entry(fourth_id).author is None
     assert home.entry(personal_id).author == "self"
+
+
+# ---- results from a PDF or a picture kept as a note (serve/results.py) ---------------------------------------------
+
+
+class Words(fixtures._NoWordsEngine):
+    def read(self, png):
+        return [Word(w, 0.99, (10 + 120 * i, 10, 110 + 120 * i, 30)) for i, w in enumerate(["Knee", "pain", "since", "March"])]
+
+
+def kept(home, which, author="self"):
+    """A paged document of the owner's, kept on this computer as notes, which then wait on Review."""
+    doc_id = home.key(which)
+    sending.set_authors(home.root, {doc_id: author})
+    sending.decide(home.root, doc_id, inventory.KEEP_NOTE)
+    assert home.run(doc_id, engine=Words()).staged == 1 and home.fake.calls == []
+    return doc_id
+
+
+def read_it(home, client, url, monkeypatch, **form):
+    """The confirm screen's button with what the screen holds, and the finished task's state (None when it was refused)."""
+    monkeypatch.setattr(cli, "make_transcriber", lambda: home.fake)
+    monkeypatch.setattr(extract, "make_engine", Words)
+    shown = dict(re.findall(r'type="hidden" name="(confirm_pages|author|mark)" value="(\w+)"', client.get(url).text))
+    r = client.post(url, data=shown | form, headers=POST)
+    if r.status_code != 303:
+        return r, None
+    for _ in range(1000):
+        snap = client.get(f"{r.headers['location']}/status").json()
+        if snap["status"] != "running":
+            return r, snap
+        time.sleep(0.01)
+    pytest.fail("the reading didn't finish")
+
+
+@pytest.mark.parametrize("which", ["letterhead", "scan"])
+def test_a_paged_note_is_read_for_results_as_it_was_shown(home, monkeypatch, which):
+    doc_id = kept(home, which)
+    note = home.staged(doc_id)["record"]["notes"]
+    c, url = home.client(), f"/review/pa/{doc_id}/results"
+    assert "Read results from this</a> Sends its pages to Gemini" in c.get(f"/review/pa/{doc_id}").text
+    page = c.get(url).text
+    assert "Send 1 page to Gemini" in page and extract.estimate(1) in page and "a text document counts as one" not in page
+    picture = c.get(f"{url}/page/1.jpg")
+    if which == "scan":
+        assert "Nothing can be masked on a picture" in page and f'src="{url}/page/1.jpg"' in page and "scans badly" in page
+        assert picture.status_code == 200 and picture.headers["content-type"] == "image/jpeg"
+    else:
+        assert OWNER not in page.split("What Gemini would get")[1] and "[redacted]" in page and picture.status_code == 404
+    home.fake.calls.clear()
+    _, snap = read_it(home, c, url, monkeypatch)
+    assert snap["status"] == "completed", snap
+    sent = home.fake.calls[0]
+    if which == "scan":
+        assert sent.pages[0].image == picture.content and not sent.pages[0].text_layer
+    else:
+        assert sent.pages[0].image is None and OWNER not in sent.pages[0].text_layer
+    staging = home.staged(doc_id)
+    assert [n["text"] for n in staging["record"]["notes"]] == [note[0]["text"], "A made-up line."]
+    assert staging["reading"]["carried"] == len(note) and staging["record"]["authored_by"] == "self"
+    review.screen(home.root, "pa", doc_id, cfg=home.fx.cfg)
+    c.post(f"{url}/set-aside", headers=POST)
+    assert home.staged(doc_id)["record"]["notes"] == note
+    if which == "letterhead":
+        assert "its reply is kept" in c.get(url).text  # reading it again is free
+        before = len(home.fake.calls)
+        assert read_it(home, c, url, monkeypatch)[1]["status"] == "completed" and len(home.fake.calls) == before
+
+
+def test_a_verified_paged_note_stays_in_force_and_is_never_auto_read(home, monkeypatch):
+    doc_id = kept(home, "digital")
+    review.verify(home.root, "pa", doc_id, {"doc_type": "letter", "doc_date": "2025-03-14", "authored_by": "self"}, "desktop")
+    (item,) = [d for d in note_reading.verified_notes(home.root) if d["doc_id"] == doc_id]
+    assert item["doc_type"] == "letter"
+    c, url = home.client(), f"/review/pa/{doc_id}/results"
+    assert f'href="{url}"' in c.get("/review").text and f'href="{url}"' in c.get(f"/review/pa/{doc_id}/rows").text
+    monkeypatch.setattr(extract, "_maybe_auto_read", lambda *a, **k: pytest.fail("a note's reading is checked by its owner"))
+    c.post("/setup/auto-read", data={"auto_read_digital_labs": "on"}, headers=POST)
+    assert home.fx.ctx.load().auto_read_digital_labs
+    # A clinic's, by the owner's newer word: sent as it is, after the page says so.
+    page = c.get(url, params={"author": "provider"}).text
+    assert "the pages themselves go to Google's Gemini" in page and 'name="mark"' not in page
+    _, snap = read_it(home, c, url, monkeypatch, author="provider", mark="")
+    assert snap["status"] == "completed", snap
+    assert home.fake.calls[0].pages[0].image
+    assert home.staged(doc_id)["status"] == review.REOPENED
+    assert json.loads(review.verified_path(home.root, "pa", doc_id).read_text(encoding="utf-8"))["revision"] == 1
+
+
+def test_a_paged_note_goes_nowhere_when_the_form_isnt_what_was_shown(home, monkeypatch):
+    doc_id = kept(home, "letterhead")
+    c, url = home.client(), f"/review/pa/{doc_id}/results"
+    home.fake.calls.clear()
+    for form in ({"mark": "f" * 64}, {"confirm_pages": "7"}, {"author": ""}):
+        r, snap = read_it(home, c, url, monkeypatch, **form)
+        assert (r.status_code, snap) == (422, None) and "Nothing was sent" in r.text
+    monkeypatch.setattr(extract, "page_ceiling", lambda cfg: 0)
+    assert "This can't be read for results: it is over 0 pages" in c.get(url).text
+    r = c.post(url, data={"confirm_pages": "1", "author": "self"}, headers=POST)
+    assert r.status_code == 422 and home.fake.calls == []

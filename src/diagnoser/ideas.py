@@ -106,6 +106,12 @@ def shows_speakers(lines: list[str]) -> bool:
     return any(_PERSON.match(line) for line in plain) and any(_ASSISTANT.match(line) for line in plain)
 
 
+def turn_of(line: str) -> str | None:
+    """"person" or "assistant" when the line opens a turn of a chat, else None."""
+    plain = _MARKUP.sub(" ", line)
+    return "person" if _PERSON.match(plain) else "assistant" if _ASSISTANT.match(plain) else None
+
+
 # Where an AI's advice could have ended up when it was sorted wrongly.
 _ADVICE = ("follow_ups", "med_mentions", "allergies")
 

@@ -1,0 +1,63 @@
+{% extends "base.html" %}
+{% from "_doc.html" import part_place %}
+{% block title %}Check what would be sent · Diagnoser{% endblock %}
+{% block body %}
+<header>
+  <p><a href="/setup/run/extract#authors">&larr; Back to Extract new files</a></p>
+  <h1>Check what would be sent</h1>
+  {% if mode == "fixtures" %}
+  <p class="banner fixtures">Synthetic fixtures: every name and number on this page is invented. No real data is open.</p>
+  {% endif %}
+  <p class="muted"><span class="path">{{ filename }}</span> · Written by: {{ author }}</p>
+</header>
+
+{% if message %}<p class="banner {{ message[0] }}" role="status">{{ message[1] | linked }}</p>{% endif %}
+{% if error %}<p class="banner fail" role="alert">{{ error | linked }}.</p>{% endif %}
+
+<section aria-labelledby="parts-heading">
+  <h2 id="parts-heading">A long text, read in parts</h2>
+  <p>This text is too long to be read in one go, so it was split into parts, each a document of its own. You look through them here and answer once for the ones on this page.</p>
+  {% if waiting %}<p><strong>{{ waiting }}</strong> of {{ parts | length }} unread part(s) wait for you{% if waiting > shown | length %}. This page shows the first {{ shown | length }}; the next ones follow once you answer{% endif %}.</p>
+  {% elif shown %}<p class="banner ok">You have answered for every part. {% if parts | length > shown | length %}The first {{ shown | length }} are shown below. {% endif %}To change one, open it from the list.</p>{% endif %}
+  <details{% if not waiting %} open{% endif %}>
+    <summary>All {{ parts | length }} unread part(s)</summary>
+    <ul>
+      {% for p in parts %}
+      <li><a href="/setup/run/extract/check/{{ p.doc_id }}">Part {{ p.part.n }}</a>, lines {{ "{:,}".format(p.part.line) }} to {{ "{:,}".format(p.part.line_end) }}: {% if p.kept_as_note %}kept as a local note{% elif p.left_out %}left out{% elif p.approved %}you allowed it{% else %}not checked yet{% endif %}</li>
+      {% endfor %}
+    </ul>
+  </details>
+</section>
+
+{% if shown %}
+<section aria-labelledby="sending-heading">
+  <h2 id="sending-heading">What Google's Gemini would get</h2>
+  <p>This is all of it. <mark class="redacted-pill">[redacted]</mark> marks what was taken out: everything on your <a href="/setup#identities">privacy list</a>, and anything shaped like an email address, a phone or Social Security number, a street address or a record number. Two things on your list can stay: a single name in small letters, so "will" stays when "Will" is listed, and a number shorter than 6 characters, since it could be a result. Read it for a name or detail that is still there. If you find one, add it to the privacy list, spelled as it is here, and open this page again.</p>
+  {% for s in shown %}
+  <h3 id="part-{{ s.place.n }}">Part {{ s.place.n }}</h3>
+  {{ part_place(s.place) }}
+  <pre class="numbered">{% for line in s.out.lines %}{{ "%4d" | format(loop.index) }}  {{ line | highlight_redacted }}
+{% endfor %}</pre>
+  {% endfor %}
+</section>
+
+{% endif %}
+<section aria-labelledby="choice-heading">
+  <h2 id="choice-heading">What to do with {{ "them" if parts | length > 1 else "it" }}</h2>
+  <form method="post" action="/setup/run/extract/check/{{ doc_id }}/all">
+    {% for s in shown %}<input type="hidden" name="mark-{{ s.entry.doc_id }}" value="{{ s.out.mark }}">
+    {% endfor %}
+    <ul>
+      {% if shown %}<li><strong>Allow sending the {{ shown | length }} part(s) shown</strong>: Gemini reads results, medications and conditions from each at the next extract, for you to check on Review. A part counts as one page: {{ shown | length }} page(s), {{ estimate }}. What was sent can't be taken back.</li>{% endif %}
+      <li><strong>Keep as local notes</strong>: the text of every part {{ "that waits" if waiting else "listed above" }} stays on this computer and can be searched, but no results are read from it.</li>
+      <li><strong>Leave out</strong>: nothing reads {{ "the parts that wait" if waiting else "any part listed above" }}.</li>
+    </ul>
+    <div class="setup-btn-row">
+      {% if shown %}<button type="submit" name="choice" value="send">Allow sending {{ shown | length }} part(s)</button>{% endif %}
+      <button type="submit" name="choice" value="note" class="secondary">Keep as local notes</button>
+      <button type="submit" name="choice" value="leave" class="secondary">Leave out</button>
+    </div>
+  </form>
+  <p class="muted">Nothing is sent from this page. If the file, its author or your privacy list changes, you are asked again for the parts it changes.</p>
+</section>
+{% endblock %}

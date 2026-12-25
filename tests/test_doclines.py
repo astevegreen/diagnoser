@@ -418,7 +418,7 @@ def test_a_link_out_of_the_file_is_not_followed(tmp_path):
 
 
 def test_too_much_text_says_split_it(word, web):
-    with pytest.raises(UserError, match="KB of text; split it"):
+    with pytest.raises(UserError, match="KB of text; scan the record folders again"):
         word(p("x" * 1000) * 400)
     with pytest.raises(UserError, match="3,000 lines"):
         web("<p>x</p>" * 3001)
@@ -521,7 +521,7 @@ def test_a_locked_word_file_and_a_binary_page_in_the_inventory(fx):
     by = {e.path: e for e in inventory.scan(fx.cfg).inventory.entries.values()}
     assert (by["locked.docx"].kind, by["locked.docx"].problem) == ("text", "encrypted")
     assert by["not a page.html"].kind == by["text.docx"].kind == "other"
-    assert (by["long.html"].kind, by["long.html"].problem, by["long.html"].lines) == ("text", None, None)
+    assert (by["long.html"].kind, by["long.html"].problem, by["long.html"].part.total) == ("text", None, 2)  # read in parts (long_texts.py)
 
 
 def test_converters_use_the_standard_library_alone():

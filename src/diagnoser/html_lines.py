@@ -101,6 +101,9 @@ class _Open:
         self.tag, self.hidden, self.close = tag, hidden, close
 
 
+_HEADINGS = frozenset("h1 h2 h3 h4 h5 h6".split())
+
+
 class _Page(HTMLParser):
     def __init__(self, lines: Lines):
         super().__init__(convert_charrefs=True)
@@ -222,9 +225,11 @@ class _Page(HTMLParser):
                 out.end_line()
             if tag == "li":
                 out.bullet()
+            if tag in _HEADINGS:
+                out.heading(int(tag[1]))
             if tag in _RAW:
                 self.raw += 1
-            close = self._end_raw if tag in _RAW else out.end_line
+            close = self._end_raw if tag in _RAW else self._end_heading if tag in _HEADINGS else out.end_line
         elif tag == "sup":
             self.raised += 1
             close = self._end_raised
@@ -246,6 +251,10 @@ class _Page(HTMLParser):
     def _end_raw(self) -> None:
         self.raw -= 1
         self.lines.end_line()
+
+    def _end_heading(self) -> None:
+        self.lines.end_line()
+        self.lines.heading(0)
 
     def _end_raised(self) -> None:
         self.raised -= 1
@@ -317,4 +326,4 @@ def read(path: Path, limit: int, too_long: str) -> Converted:
     page.feed(text)
     page.close()
     page._close_to(0)
-    return Converted(lines.take(), encoding, lines.left_out)
+    return Converted(lines.take(), encoding, lines.left_out, lines.headings)

@@ -109,6 +109,11 @@ def _several_dates(r):
     _rewrite(r, r.doc, candidate_dates=both[MONTH_FIRST], date_order=fact | {"offered": both})
 
 
+def _read_from_a_note(r):
+    """Results read out of a document kept as a local note (note_reading.py): the owner checks those, whatever the dates say."""
+    _rewrite(r, r.doc, reading={"at": "2025-06-01T09:00:00Z", "machine": "desktop", "before": {}, "carried": 1, "saw": {}})
+
+
 def _another_author(r):
     assert sending.set_authors(r.root, {r.doc: "ai"}) == 1
 
@@ -141,7 +146,7 @@ def _never_said(r):
 
 
 @pytest.mark.parametrize("gate", [_name_listed_since, _never_said, _off, _draft, _unqualified, _new_checks, _old_prompt, _checked_row, _unread, _wrong, _several_dates,
-                                  _another_author, _dismissed, _new_lab, _no_range])
+                                  _read_from_a_note, _another_author, _dismissed, _new_lab, _no_range])
 def test_every_other_gate_still_holds_it(held, gate):
     gate(held)
     assert _save(held) == [] and held.verified(held.doc) is None
