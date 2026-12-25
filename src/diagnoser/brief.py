@@ -18,8 +18,10 @@ Three steps, each its own function so tests can run them apart:
      Drift from the person's own baseline within range isn't listed: there is
      no rule for it (`BASELINE_BAND`; owner, 23 Dec 2026);
    - the medication and supplement list: the medication log's open periods
-     (`regimen_periods`), with how many reconciliation rows are still open;
-   - allergies, and test-confirmed negatives (profile-wide `exclusions` with
+     (`regimen_periods`), with how many reconciliation rows are still open; apart from them, the ones stopped in the
+     last `STOPPED_MONTHS` months (`_stopped`);
+   - allergies, or, with none recorded, NKA when the person said they have none (`allergy_log.py`) and "not recorded"
+     otherwise; and test-confirmed negatives (profile-wide `exclusions` with
      `basis=test_result`, once that table exists);
    - open possibilities: the hypotheses whose status is "considering" (PLAN M4), newest run first, each with its
      label and the refs its evidence cites for and against (`_possibilities`): a cited page or lines as the brief's
@@ -28,7 +30,8 @@ Three steps, each its own function so tests can run them apart:
      reasoning. The status is the one `rebuild` replayed from the owner's events (`differentials.Ledger`), so a
      ruling out or its withdrawal shows here once the cache has it, and `current` refuses a cache behind them;
    - questions: the owner's own, then the newest draft from `brief questions`
-     while there is room (`brief_agent.latest`); an empty placeholder without any;
+     while there is room (`brief_agent.latest`); an empty placeholder without any. Those from an earlier day wait
+     until the person says to ask them again, and only their number is here (`waiting`);
    - open loops: the open follow-ups, read from `follow_ups`, less those
      closed in the event files since the last rebuild. `render` takes them
      from M5's scanner, `followups.open_loops(conn, profile, today, closed)`,
@@ -90,6 +93,7 @@ It returns counts only, for the CLI.
 
 from __future__ import annotations
 
+import calendar
 import json
 import os
 import re
@@ -105,7 +109,7 @@ from pathlib import Path
 
 from jinja2 import Environment, FileSystemLoader
 
-from diagnoser import history_form, issues
+from diagnoser import allergy_log, history_form, issues
 from diagnoser.agent_scrub import birth_date
 from diagnoser.checks import outside
 from diagnoser.dates import local_day
@@ -136,20 +140,21 @@ HISTORY_ALL = max(len(history_form.questions_for(k)) for k in (None, *history_fo
 # Rows shown per section (allergies and negatives share theirs), so the brief stays one page; `history` is the
 # answers shown under each issue, the first ones in the Issues page's order.
 # `possibility_refs` is the refs shown on each side (for, against) of one open possibility.
-LIMITS = {"issues": 4, "history": HISTORY_ALL, "labs": 8, "medications": 10, "allergies": 5, "negatives": 5, "possibilities": 4,
+LIMITS = {"issues": 4, "history": HISTORY_ALL, "labs": 8, "medications": 10, "stopped": 5, "allergies": 5, "negatives": 5, "possibilities": 4,
           "possibility_refs": 4, "open_loops": 5}
 # What `render` tries in turn until the brief prints on one page: (type size in points, caps that replace `LIMITS`').
-_FEWER = {"issues": 3, "history": 12, "labs": 6, "allergies": 4, "negatives": 4, "possibilities": 3, "possibility_refs": 3,
+_FEWER = {"issues": 3, "history": 12, "labs": 6, "stopped": 3, "allergies": 4, "negatives": 4, "possibilities": 3, "possibility_refs": 3,
           "open_loops": 3}
-_FEWEST = {"issues": 2, "history": 6, "labs": 4, "allergies": 3, "negatives": 3, "possibilities": 2, "possibility_refs": 2,
+_FEWEST = {"issues": 2, "history": 6, "labs": 4, "stopped": 0, "allergies": 3, "negatives": 3, "possibilities": 2, "possibility_refs": 2,
            "open_loops": 2}
 FITS: tuple[tuple[float, dict[str, int]], ...] = (
-    (8, {}), (7.5, {}), (7, {}), (7, _FEWER), (6.5, _FEWER), (6.5, _FEWEST),
+    (8, {}), (7.5, {}), (7, {}), (7, _FEWER), (6.5, _FEWER), (6.5, _FEWEST | {"stopped": 2}), (6.5, _FEWEST),
     (6.5, _FEWEST | {"medications": 7}), (6.5, _FEWEST | {"medications": 4}),
 )
 # The longest possibility label the brief prints: a model-written label has no length limit (`differential_record`),
 # and the cell wraps, so a longer one is cut, ending in "…", to keep the page to one sheet.
 LABEL_MAX = 120
+STOPPED_MONTHS = 6  # how far back a stopped medicine is listed (owner, 25 Dec 2026)
 CHECKINS_SHOWN = 5  # the latest severities shown as an issue's trajectory
 PRIOR_SHOWN = 2  # earlier values shown beside a lab result
 # A band around the person's own baseline, for "drifting" labs. The owner chose no drift rule
@@ -574,23 +579,79 @@ def _medications(conn: sqlite3.Connection, profile: str, limits: dict[str, int],
             (profile,),
         ).fetchone()
     out["open_reconciliation"] = n
+    out["stopped"] = _section(_stopped(conn, profile, today), limits["stopped"])
     return out
 
 
-def _allergies(conn: sqlite3.Connection, profile: str, cites: _Cites, limits: dict[str, int]) -> dict:
+def _months_before(day: str, months: int) -> str:
+    """The same day that many months earlier, or the month's last day when it is shorter."""
+    d = date.fromisoformat(day)
+    y, m = divmod(d.year * 12 + d.month - 1 - months, 12)
+    return date(y, m + 1, min(d.day, calendar.monthrange(y, m + 1)[1])).isoformat()
+
+
+def _stopped(conn: sqlite3.Connection, profile: str, today: str) -> list[dict]:
+    """The medicines stopped in the last `STOPPED_MONTHS` months, latest first, each by its last course.
+
+    None that is current again, under its own entry or another of the same name; none between two planned ranges, which
+    isn't stopped; and none never taken, which has no period. A stop known to its month or year counts when it may fall in
+    those months, and one with no date only when the medicine was started in them. The reason is the log's own."""
+    from diagnoser import regimen
+    from diagnoser.medications import _dose_text
+
+    since = _months_before(today, STOPPED_MONTHS)
+    items: dict[str, list[dict]] = {}
+    for p in regimen._periods(conn, profile):
+        items.setdefault(p["item_id"], []).append(p)
+
+    def named(p: dict) -> str:
+        return " ".join((p["name_entered"] or "").split()).casefold()
+
+    taken = {named(ps[0]) for ps in items.values() if any(regimen.current(p, today) for p in ps)}
+    found: dict[str, tuple[str, dict]] = {}
+    for ps in items.values():
+        ended = [p for p in ps if p["stop_bounds"] and p["stop_bounds"][0] <= today and p["start_bounds"][0] <= today]
+        if named(ps[0]) in taken or not ended:
+            continue
+        last = ended[-1]
+        if last["planned_ranges"] and any(p["planned_ranges"] == last["planned_ranges"] and p["start_bounds"][0] > today for p in ps):
+            continue
+        dated = last["stop_precision"] != "unknown"
+        if (last["stop_bounds"][1] if dated else last["start_bounds"][0]) < since:
+            continue
+        side = "side effect" if last["stopped_for_side_effect"] else ""
+        reason = last["stop_reason"] or ""
+        row = {"name": last["name_entered"], "kind": last["kind"], "dose": _dose_text(last),
+               "stopped": last["stop_date"], "precision": last["stop_precision"], "last_planned_day": regimen.planned_last_day(last),
+               "reason": (f"{reason} (side effect)" if reason and side else reason or side) or None}
+        at = min(last["stop_bounds"][1], today)
+        if named(last) not in found or at > found[named(last)][0]:
+            found[named(last)] = (at, row)
+    return [row for _at, row in sorted(sorted(found.values(), key=lambda f: f[1]["name"].casefold()), key=lambda f: f[0], reverse=True)]
+
+
+def _allergies(conn: sqlite3.Connection, profile: str, cites: _Cites, limits: dict[str, int], said: allergy_log.Standing | None = None) -> dict:
     """The stated allergies, then the ones only suspected, so the row limit never hides a stated one behind them. One that
-    a document states and another only suspects is stated."""
+    a document states and another only suspects is stated.
+
+    `said` is what the person says on the page, from the event files, which stands in for the cache's copy of it.
+    `none_known` is the day they said there are none, and only while nothing at all is recorded (`Standing.nka`)."""
     certainty = "a.certainty" if _has_column(conn, "allergies", "certainty") else "NULL"  # a cache from before it
     rows = _rows(
         conn,
         f"""SELECT a.substance, {certainty} AS certainty, a.rxcui, a.reaction, a.severity, a.basis, a.doc_id, a.page, a.line, a.line_end, d.authored_by
            FROM allergies a LEFT JOIN documents d USING (doc_id) JOIN profiles p USING (profile_id)
-           WHERE p.token = ? ORDER BY {certainty} IS NOT NULL, a.substance COLLATE NOCASE, a.id""",
+           WHERE p.token = ?{"" if said is None else " AND a.doc_id IS NOT NULL"} ORDER BY {certainty} IS NOT NULL, a.substance COLLATE NOCASE, a.id""",
         (profile,),
     )
+    if said is not None:
+        added = [dict.fromkeys(("certainty", "rxcui", "severity", "doc_id", "page", "line", "line_end", "authored_by"))
+                 | {"substance": a["substance"], "reaction": a["reaction"], "basis": "self"} for a in said.added]
+        rows = sorted([*rows, *added], key=lambda r: (r["certainty"] is not None, r["substance"].casefold()))
     stated = {k for r in rows if not r["certainty"] for k in _allergen(r)}
     rows = [r for r in rows if not (r["certainty"] and _allergen(r) & stated)]
     out = _section(rows, limits["allergies"])
+    out["none_known"] = said.none["date"] if said is not None and said.nka and not rows else None
     negatives = []
     if _has_table(conn, "exclusions"):
         negatives = _rows(
@@ -718,7 +779,8 @@ def _questions(draft: dict | None) -> dict:
     """The drafted questions (`brief_agent.latest`), in priority order; a placeholder without a draft."""
     if draft is None:
         return _section([], None, placeholder=True)
-    return _section([{"text": q} for q in draft["questions"]], None) | {"drafted": draft["drafted"]}
+    return _section([{"text": q} for q in draft["questions"]], None, placeholder=not draft["questions"]) | {
+        "drafted": draft["drafted"], "waiting": draft.get("waiting", 0)}
 
 
 def hidden_sections(values) -> tuple[str, ...]:
@@ -730,12 +792,13 @@ def hidden_sections(values) -> tuple[str, ...]:
 def assemble(conn: sqlite3.Connection, profile: str, today: str | None = None, open_loops: OpenLoops | None = None,
              closed: set[tuple[str, int]] = frozenset(), questions: dict | None = None, limits: dict[str, int] | None = None,
              open_reconciliation: int | None = None, hidden: tuple[str, ...] = (), view: str = "printed",
-             agents: bool = False) -> dict:
+             agents: bool = False, allergies: allergy_log.Standing | None = None) -> dict:
     """The brief's content for one profile, from the cache. `open_loops` is the hook for M5's scanner;
     `closed` names follow-ups closed in the event files since the last rebuild; `questions` is the latest draft;
     `limits` replaces some of `LIMITS`; `hidden` names sections the owner left out, which are neither printed nor cited;
     `view` is the range the labs are judged against (`check_view`), recorded as `range_view` with the set view's
-    sources as `range_sources`; `agents` gives the set view the verdicts agents may see (`_labs`)."""
+    sources as `range_sources`; `agents` gives the set view the verdicts agents may see (`_labs`); `allergies`
+    is what the person says of theirs (`allergy_log.standing`), without which the brief never says there are none."""
     limits = LIMITS | (limits or {})
     view = check_view(view)
     require_profile(conn, profile)
@@ -751,7 +814,7 @@ def assemble(conn: sqlite3.Connection, profile: str, today: str | None = None, o
         "issues": _issues(conn, profile, limits),
         "labs": _labs(conn, profile, c("labs"), limits, view, agents),
         "medications": _medications(conn, profile, limits, open_reconciliation, today),
-        "allergies": _allergies(conn, profile, c("allergies"), limits),
+        "allergies": _allergies(conn, profile, c("allergies"), limits, allergies),
         "possibilities": _possibilities(conn, profile, c("possibilities"), limits),
         "questions": _questions(questions),
         "open_loops": _open_loops(conn, profile, today, closed, c("open_loops"), open_loops, limits),
@@ -791,6 +854,10 @@ def _emptied(section: dict) -> dict:
         out["more"] = 0
     if "needs_confirmation" in out:
         out["needs_confirmation"] = []
+    if "none_known" in out:  # leaving the allergies out never says there are none
+        out["none_known"] = None
+    if "waiting" in out:
+        out["waiting"] = 0
     return out
 
 
@@ -800,10 +867,12 @@ def counts(brief: dict) -> dict[str, int]:
         "issues": len(s["issues"]["rows"]) + s["issues"]["more"],
         "labs": len(s["labs"]["rows"]) + s["labs"]["more"],
         "medications": len(s["medications"]["rows"]) + s["medications"]["more"],
+        "stopped": len(s["medications"].get("stopped", {}).get("rows", [])) + s["medications"].get("stopped", {}).get("more", 0),
         "allergies": len(s["allergies"]["rows"]) + s["allergies"]["more"],
         "negatives": len(s["allergies"]["negatives"]["rows"]) + s["allergies"]["negatives"]["more"],
         "possibilities": len(s["possibilities"]["rows"]) + s["possibilities"]["more"],
         "questions": len(s["questions"]["rows"]),
+        "questions_waiting": s["questions"].get("waiting", 0),
         "open_loops": len(s["open_loops"]["rows"]) + s["open_loops"]["more"],
         "cited": len(brief["cited"]),
     }
@@ -1129,7 +1198,8 @@ def current(root: Path, cache_db: Path, profile: str, today: str | None = None, 
 
     Refuses while the cache lacks an entry `evidence.WATCHED` covers, so a medication changed a minute ago is never
     missing from a printed brief. The set-range decisions among them count in the set view only, where
-    `set_ranges.stale` watches them: the printed view shows nothing they change. The typed home readings never count: no brief prints them.
+    `set_ranges.stale` watches them: the printed view shows nothing they change. The typed home readings never count: no brief prints them. Nor do the allergies
+    typed on the page, which are read from the event files here.
     Open reconciliation rows are counted from the cache plus answered events.
     In the set `view` it refuses first while the cache lacks a set-range decision (`set_ranges.stale`), unless
     `stale_ok` (the preview, which shows a banner instead and is told so by `range_stale`). `agents`: see `assemble`."""
@@ -1150,13 +1220,15 @@ def current(root: Path, cache_db: Path, profile: str, today: str | None = None, 
         stale = view == "set" and set_ranges.stale(conn, root, [profile])
         if stale and not stale_ok:
             raise UserError(SET_STALE)
-        evidence.check_current(conn, root, pid, profile, tuple(k for k in evidence.WATCHED if k not in (*set_ranges.EVENT_KINDS, *home_readings.KINDS)))
+        evidence.check_current(conn, root, pid, profile, tuple(k for k in evidence.WATCHED if k not in (*set_ranges.EVENT_KINDS, *home_readings.KINDS, *allergy_log.KINDS)))
         if panels.stale(conn, root):  # a panel is one decision for everyone, so it may be in another profile's log
             raise UserError(PANELS_STALE)
         closed = followups.closed_in_files(root, profile, conn)
         open_rec = len(reconcile.open_rows_conn(conn, root, profile))
+        recorded = conn.execute("SELECT 1 FROM allergies WHERE profile_id = ? AND doc_id IS NOT NULL LIMIT 1", (pid,)).fetchone() is not None
+        said = allergy_log.standing(root, profile, recorded)
         made = assemble(conn, profile, today, open_loops, closed, brief_agent.latest(root, profile, today), limits,
-                        open_rec, hidden, view, agents)
+                        open_rec, hidden, view, agents, said)
         if stale_ok:  # the preview's banner; never saved, as only `render` writes `brief.json` and it never passes this
             made["range_stale"] = stale
         return made
@@ -1213,6 +1285,8 @@ def summary(profile: str, n: dict[str, int]) -> str:
         f"{n['allergies']} allerg(ies), {n['negatives']} negative(s), {n['issues']} issue(s), {n['questions']} question(s), {n['open_loops']} open loop(s); "
         f"{n['brief_pages']} brief page(s) and {n['appended']} cited page(s) or document lines appended"
         + (f", {n['not_found']} cited page(s) or document lines not found where the inventory saw them" if n["not_found"] else "")
+        + (f". {n['questions_waiting']} question(s) from an earlier day were left out: the Briefs page asks whether to print them again"
+           if n.get("questions_waiting") else "")
         + "."
     )
 

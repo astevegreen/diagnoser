@@ -733,7 +733,7 @@ def cmd_brief(ctx: Context, args, out: _Out) -> int:
         out(brief_agent.show(cfg.data_root, ctx.cache_db, profile, *args.args[1:], view=args.view))
     elif action == "questions":
         n = brief_agent.draft(cfg.data_root, ctx.cache_db, profile, args.question or [])
-        out(f"Saved {n} drafted question(s) for profile {profile}. The next brief prints them, with today's date as the drafting day.")
+        out(f"Saved {n} drafted question(s) for profile {profile}. A brief made today prints them, with today's date as the drafting day; later, the Briefs page asks whether to print them.")
         if unread := brief_agent.for_page(cfg.data_root, profile, date.today().isoformat())["unread"]:
             out(f"None of these will print until this is fixed: {unread}.")
         elif left := brief_agent.not_printed(cfg.data_root, profile, args.question):

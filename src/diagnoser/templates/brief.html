@@ -51,6 +51,11 @@ footer { color: #444; font-size: 7pt; border-top: 0.5pt solid #999; padding-top:
 .preview-bar label { white-space: nowrap; }
 .preview-bar button { font: inherit; padding: 3px 12px; border-radius: 6px; border: 1px solid #2f5d8a; background: #2f5d8a; color: #fff; cursor: pointer; }
 .preview-bar button.secondary { background: transparent; color: #2f5d8a; }
+.ask { font: 10pt/1.4 "Segoe UI", Arial, sans-serif; border: 1px solid #2f5d8a; border-radius: 6px; padding: 8px 12px; margin: 2mm 0; }
+.ask form { margin: 4px 0; }
+.ask p, .ask fieldset { margin: 0 0 4px; }
+.ask a { color: #2f5d8a; }
+.ask button { font: inherit; padding: 3px 12px; border-radius: 6px; border: 1px solid #2f5d8a; background: transparent; color: #2f5d8a; cursor: pointer; }
 .preview-bar .note { color: #555; flex-basis: 100%; }
 @media print { .preview-bar, .no-print { display: none; } }
 {% endif %}
@@ -88,6 +93,8 @@ footer { color: #444; font-size: 7pt; border-top: 0.5pt solid #999; padding-top:
 </nav>
 {% endif %}
 {% macro said(a) %}{{ a.label }}{% if a.answer %}: {{ a.answer }}{% endif %}{% if a.detail %} ({{ a.detail }}){% endif %}{% endmacro %}
+{% macro came_from() %}<input type="hidden" name="return_to" value="preview"><input type="hidden" name="view" value="{{ view }}">
+    {%- for name in hidden %}<input type="hidden" name="hide" value="{{ name }}">{% endfor %}{% endmacro %}
 {% macro cols(widths) %}<colgroup>{% for w in widths %}<col style="width: {{ w }}%">{% endfor %}</colgroup>{% endmacro %}
 {% macro tail(sec) %}
   {% if not sec.rows %}<div class="empty">&mdash;</div>{% endif %}
@@ -155,6 +162,18 @@ footer { color: #444; font-size: 7pt; border-top: 0.5pt solid #999; padding-top:
   </table>
   {% endif %}
   {{ tail(sec) }}
+  {% if sec.stopped and (sec.stopped.rows or sec.stopped.more) %}
+  <h3>Stopped in the last 6 months, no longer taken</h3>
+  {% if sec.stopped.rows %}
+  <table>{{ cols([31, 9, 24, 17, 19]) }}
+    <tr><th>Name</th><th>Kind</th><th>Dose before</th><th>Stopped</th><th>Reason</th></tr>
+    {% for r in sec.stopped.rows %}
+    <tr><td class="full">{{ r.name }}</td><td>{{ r.kind }}</td><td class="full">{{ r.dose }}</td><td class="full">{% if r.last_planned_day %}after {{ r.last_planned_day }}, its last planned day{% elif r.precision == "day" %}{{ r.stopped }}{% elif r.precision == "month" %}{{ r.stopped }}, day not known{% elif r.precision == "year" %}{{ r.stopped }}, month not known{% else %}date not known{% endif %}</td><td class="full">{{ r.reason or "" }}</td></tr>
+    {% endfor %}
+  </table>
+  {% endif %}
+  {% if sec.stopped.more %}<div class="more">+{{ sec.stopped.more }} more stopped, not shown</div>{% endif %}
+  {% endif %}
   {% if sec.open_reconciliation %}<div class="more">{{ sec.open_reconciliation }} record mention(s) not yet reconciled with this list</div>{% endif %}
 </section>
 {% endif %}
@@ -165,16 +184,30 @@ footer { color: #444; font-size: 7pt; border-top: 0.5pt solid #999; padding-top:
   <h2>{{ brief.titles.allergies }}</h2>
   <div class="two">
     <div>
+      {% if not sec.rows %}{# never a bare dash, which reads as "none" (owner, 25 Dec 2026) #}
+      <h3>Allergies: {{ "NKA" if sec.none_known else "not recorded" }}</h3>
+      {% if preview and preview.allergy %}
+      {% if preview.allergy.asks %}
+      <div class="ask no-print">
+        <p><b>Any allergies?</b> To a medicine, a food or anything else.</p>
+        <form method="post" action="/briefs/{{ brief.profile }}/allergies"><input type="hidden" name="action" value="none">{{ came_from() }}
+          <button type="submit">No known allergies</button></form>
+        <a href="/briefs?profile={{ brief.profile }}#allergies">Add an allergy</a>
+      </div>
+      {% elif not preview.allergy.nka %}
+      <p class="empty no-print">The <a href="/briefs?profile={{ brief.profile }}#allergies">Briefs page</a> says why, under Allergies.</p>
+      {% endif %}
+      {% endif %}
+      {% else %}
       <h3>Allergies</h3>
-      {% if sec.rows %}
       <table>{{ cols([33, 30, 14, 14, 9]) }}
         <tr><th>Substance</th><th>Reaction</th><th>Severity</th><th>Basis</th><th>Page</th></tr>
         {% for r in sec.rows %}{# a suspected allergy wraps too, so its mark always shows #}
         <tr><td{% if r.certainty %} class="full"{% endif %}>{{ r.substance }}{% if r.certainty %} (not confirmed){% endif %}</td><td>{{ r.reaction or "" }}</td><td>{{ r.severity or "" }}</td><td>{{ r.basis or "" }}</td><td>{{ r.cite or "" }}</td></tr>
         {% endfor %}
       </table>
-      {% endif %}
       {{ tail(sec) }}
+      {% endif %}
     </div>
     <div>
       <h3>Test-confirmed negatives</h3>
@@ -223,7 +256,20 @@ footer { color: #444; font-size: 7pt; border-top: 0.5pt solid #999; padding-top:
   <ol>{% for r in sec.rows %}<li>{{ r.text }}</li>{% endfor %}</ol>
   {% else %}
   <div class="slot"></div>
-  {% if preview %}<p class="empty no-print">Type your own questions on the <a href="/briefs?profile={{ brief.profile }}#questions">Briefs page</a> before printing.</p>{% endif %}
+  {% if preview and not preview.earlier %}<p class="empty no-print">Type your own questions on the <a href="/briefs?profile={{ brief.profile }}#questions">Briefs page</a> before printing.</p>{% endif %}
+  {% endif %}
+  {% if preview and preview.earlier %}
+  <div class="ask no-print">
+    <p><b>Still want to ask these?</b> They are from an earlier day. Only the ones you keep print.</p>
+    <form method="post" action="/briefs/{{ brief.profile }}/questions"><input type="hidden" name="action" value="earlier">{{ came_from() }}
+      {% for q in preview.earlier %}
+      <fieldset><legend>{{ q.text }} ({{ "drafted by an AI tool on" if q.ai else "yours, from" }} {{ q.day }})</legend>
+        <label><input type="radio" name="q-{{ q.key }}" value="keep" required> Keep</label>
+        <label><input type="radio" name="q-{{ q.key }}" value="remove"> Remove</label></fieldset>
+      {% endfor %}
+      <button type="submit">Save answers</button>
+    </form>
+  </div>
   {% endif %}
 </section>
 {% endif %}

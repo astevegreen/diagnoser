@@ -171,6 +171,12 @@ MESSAGES = {
     "auto_read_second_untested": ("warn", "Saved. Auto-read is on, but nothing is sent to the second model yet: both models have to pass the reading test below first."),
     "auto_read_off": ("ok", "Auto-read for digital lab PDFs is off. All unconfirmed auto-read rows have returned to Review without moving any files."),
     "brief_questions_saved": ("ok", "Questions for the doctor saved. They will appear on the brief."),
+    "brief_earlier_answered": ("ok", "Saved. The questions you kept are on today's brief; the ones you removed won't be printed."),
+    "allergies_none": ("ok", "Saved: no known allergies. To take it back, press Undo under Allergies."),
+    "allergies_none_undone": ("ok", "Undone. The brief says that allergies are not recorded until you answer."),
+    "allergy_added": ("ok", "Allergy added. It prints on the brief."),
+    "allergy_removed": ("ok", "Allergy taken off the list. Put back, under Allergies, returns it."),
+    "allergy_restored": ("ok", "Allergy put back on the list."),
     "brief_draft_set_aside": ("ok", "Those drafted questions won't be printed. Your own are unchanged, and a new draft would show here."),
     "mapped": ("ok", "Saved to the map. Press Update database on Setup to fill the codes into the cache."),
     "mapped_warn": ("warn", "Saved to the map, but some of its rows won't convert under that code: they get no standard value and stay "

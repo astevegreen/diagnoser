@@ -10,7 +10,10 @@ served under `PREVIEW_CSP`: it has inline styles, and one script of ours (the Pr
 button) checked by its hash. A brief's pages are
 drawn as images from its `brief.pdf`, so the page shows exactly what was
 printed and the strict policy stays as it is (`brief.html` has inline styles,
-which that policy refuses). The PDF itself opens from a link. The name and
+which that policy refuses). Two questions are asked here, and on the preview while
+unanswered: "Any allergies?" (`allergy_log`) and, of the questions saved on an
+earlier day, "Still want to ask these?" (`brief_agent.answer_earlier`); Save as
+PDF waits for the second. The PDF itself opens from a link. The name and
 date of birth are on it, as on every page of the owner's own here.
 """
 
@@ -22,11 +25,12 @@ import re
 from datetime import date
 from functools import lru_cache
 from pathlib import Path
+from urllib.parse import urlencode
 
 from fastapi import APIRouter, Request
 from fastapi.responses import HTMLResponse, PlainTextResponse, RedirectResponse, Response
 
-from diagnoser import brief, brief_agent, gates
+from diagnoser import allergy_log, brief, brief_agent, gates
 from diagnoser.errors import GateRefused, UserError
 from diagnoser.layout import DATE, PROFILE
 
@@ -92,7 +96,7 @@ def page_png(path: Path, n: int) -> bytes | None:
 
 
 def router(state) -> APIRouter:
-    from diagnoser.serve.app import MESSAGES, _load, _profiles, _render, _resolve_profile, _set_profile_cookie, build_nav_context
+    from diagnoser.serve.app import MESSAGES, _auto_rebuild, _load, _profiles, _render, _resolve_profile, _set_profile_cookie, build_nav_context
 
     r = APIRouter()
 
@@ -160,35 +164,81 @@ def router(state) -> APIRouter:
         return out
 
     def _questions(base: Path | None, profile: str) -> dict:
-        """The owner's own questions for the box, and the AI draft listed under it."""
+        """The owner's own questions for the box, the AI draft listed under it, and the earlier ones to keep or remove."""
         if not base or not profile:
-            return {"questions_text": "", "ai_draft": None, "questions_unread": None}
+            return {"questions_text": "", "ai_draft": None, "earlier": [], "questions_unread": None}
         made = brief_agent.for_page(base, profile, date.today().isoformat())
-        return {"questions_text": "\n".join(made["own"]), "ai_draft": made["draft"], "questions_unread": made["unread"]}
+        return {"questions_text": "\n".join(made["own"]), "ai_draft": made["draft"], "earlier": made["waiting"],
+                "questions_unread": made["unread"]}
+
+    def _allergies(base: Path | None, profile: str) -> dict:
+        """Where the person's allergies stand, and the ones their documents record, as the cache has them."""
+        from diagnoser import trends
+
+        if not base or not profile:
+            return {"allergy": None, "paper_allergies": []}
+        conn = trends.open_cache(state.ctx.cache_db)
+        papers: list[str] = []
+        if conn is not None:
+            try:
+                papers = [x[0] for x in conn.execute(
+                    "SELECT DISTINCT substance FROM allergies JOIN profiles USING (profile_id) WHERE token = ? AND doc_id IS NOT NULL ORDER BY substance",
+                    (profile,))]
+            finally:
+                conn.close()
+        return {"allergy": allergy_log.standing(base, profile, bool(papers)), "paper_allergies": papers}
+
+    def _page(request: Request, cfg, profile: str, status: int = 200, message=None, error: str | None = None, **typed):
+        base = cfg.data_root if cfg is not None and cfg.data_root else None
+        return _render(
+            "briefs.html",
+            status,
+            mode=state.mode,
+            profiles=[t for t, _ in _profiles(base)],
+            profile=profile,
+            days=days(base, profile) if base else [],
+            sections=[(n, brief.TITLES[n]) for n in brief.SECTIONS],
+            offer_set=brief.set_view_ready(),
+            brief_confirm_rows=_brief_confirm_rows(base, profile),
+            **{"allergy_typed": {}} | _allergies(base, profile) | _questions(base, profile) | typed,
+            message=message,
+            error=error,
+            nav=build_nav_context(state, request, cfg, profile),
+        )
+
+    def _back(profile: str, form, msg: str, at: str) -> RedirectResponse:
+        """To where the form was: the preview as it stood (its sections and range view), or the page."""
+        if form.get("return_to") == "preview":
+            hide = brief.hidden_sections(v for v in form.getlist("hide") if isinstance(v, str))
+            view = "set" if form.get("view") == "set" else "printed"
+            return RedirectResponse(f"/briefs/{profile}/preview?{urlencode([*(('hide', h) for h in hide), ('view', view)])}#{at}", status_code=303)
+        return RedirectResponse(f"/briefs?profile={profile}&msg={msg}#{at}", status_code=303)
 
     @r.get("/briefs")
     async def briefs_page(request: Request, profile: str = "", msg: str = ""):
         cfg = _load(state)
-        base = cfg.data_root if cfg is not None and cfg.data_root else None
-        tokens = [t for t, _ in _profiles(base)]
-        chosen = _resolve_profile(request, tokens, profile)
-        resp = _render(
-            "briefs.html",
-            mode=state.mode,
-            profiles=tokens,
-            profile=chosen,
-            days=days(base, chosen) if base else [],
-            sections=[(n, brief.TITLES[n]) for n in brief.SECTIONS],
-            offer_set=brief.set_view_ready(),
-            brief_confirm_rows=_brief_confirm_rows(base, chosen),
-            **_questions(base, chosen),
-            message=MESSAGES.get(msg),
-            error=None,
-            nav=build_nav_context(state, request, cfg, chosen),
-        )
+        tokens = tokens_of(cfg)
+        resp = _page(request, cfg, _resolve_profile(request, tokens, profile), message=MESSAGES.get(msg))
         if profile and profile in tokens:
             _set_profile_cookie(resp, profile)
         return resp
+
+    @r.post("/briefs/{profile}/allergies")
+    async def brief_allergies(request: Request, profile: str):
+        """"Any allergies?": the person's own answer, an allergy they add, and taking either back."""
+        cfg = _load(state)
+        if cfg is None or not cfg.data_root or profile not in tokens_of(cfg):
+            return missing()
+        form = await request.form()
+        typed = {k: v for k, v in form.items() if isinstance(v, str)}
+        try:
+            msg = allergy_log.act(cfg.data_root, profile, typed, cfg.machine_id)
+        except (UserError, OSError) as exc:
+            why = f"{exc}." if isinstance(exc, UserError) else "the event file couldn't be written. Try again."
+            return _page(request, cfg, profile, 422, error=f"Allergies couldn't be saved: {why}",
+                         allergy_typed=typed if typed.get("action") == "add" else {})
+        _auto_rebuild(state, cfg)
+        return _back(profile, form, msg, "allergies")
 
     @r.post("/briefs/{profile}/questions")
     async def brief_questions(request: Request, profile: str):
@@ -198,31 +248,22 @@ def router(state) -> APIRouter:
         form = await request.form()
         raw_text = form.get("questions")
         raw_str = raw_text if isinstance(raw_text, str) else ""
-        aside = form.get("action") == "set_aside"
+        action = form.get("action")
         try:
-            if aside:
+            if action == "set_aside":
                 brief_agent.set_draft_aside(cfg.data_root, profile, str(form.get("draft") or ""))
+                msg = "brief_draft_set_aside"
+            elif action == "earlier":
+                brief_agent.answer_earlier(cfg.data_root, profile, {k[2:]: v for k, v in form.items() if k.startswith("q-") and isinstance(v, str)})
+                msg = "brief_earlier_answered"
             else:
                 brief_agent.save_owner_questions(cfg.data_root, profile, raw_str.splitlines())
+                msg = "brief_questions_saved"
         except (UserError, OSError) as exc:
             why = f"{exc}." if isinstance(exc, UserError) else "the file couldn't be written. Try again."
-            return _render(
-                "briefs.html",
-                422,
-                mode=state.mode,
-                profiles=tokens_of(cfg),
-                profile=profile,
-                days=days(cfg.data_root, profile),
-                sections=[(n, brief.TITLES[n]) for n in brief.SECTIONS],
-                offer_set=brief.set_view_ready(),
-                brief_confirm_rows=_brief_confirm_rows(cfg.data_root, profile),
-                **_questions(cfg.data_root, profile) | ({} if aside else {"questions_text": raw_str}),
-                message=None,
-                error=f"Questions couldn't be saved: {why}",
-                nav=build_nav_context(state, request, cfg, profile),
-            )
-        msg = "brief_draft_set_aside" if aside else "brief_questions_saved"
-        return RedirectResponse(f"/briefs?profile={profile}&msg={msg}#questions", status_code=303)
+            return _page(request, cfg, profile, 422, error=f"Questions couldn't be saved: {why}",
+                         **{} if action in ("set_aside", "earlier") else {"questions_text": raw_str})
+        return _back(profile, form, msg, "questions")
 
     def tokens_of(cfg) -> list[str]:
         return [t for t, _ in _profiles(cfg.data_root if cfg is not None and cfg.data_root else None)]
@@ -238,7 +279,10 @@ def router(state) -> APIRouter:
         # view the cache is behind on shows a banner here, where the PDF is refused.
         made = brief.current(cfg.data_root, state.ctx.cache_db, profile, hidden=hidden, view=brief.check_view(q.get("view")),
                              stale_ok=True)
-        html = brief.render_html(made, brief.identity(cfg.data_root, profile), preview={"script_sri": preview_js()[1]})
+        html = brief.render_html(made, brief.identity(cfg.data_root, profile), preview={
+            "script_sri": preview_js()[1],
+            "earlier": brief_agent.for_page(cfg.data_root, profile, date.today().isoformat())["waiting"],
+        } | _allergies(cfg.data_root, profile))
         return HTMLResponse(html, headers={"Content-Security-Policy": PREVIEW_CSP})
 
     @r.post("/briefs/{profile}/render")
@@ -254,22 +298,11 @@ def router(state) -> APIRouter:
         today = date.today().isoformat()  # one day for the folder and the redirect, even across midnight
 
         def failed(why: str):
-            return _render(
-                "briefs.html",
-                422,
-                mode=state.mode,
-                profiles=tokens_of(cfg),
-                profile=profile,
-                days=days(cfg.data_root, profile),
-                sections=[(n, brief.TITLES[n]) for n in brief.SECTIONS],
-                offer_set=brief.set_view_ready(),
-                brief_confirm_rows=_brief_confirm_rows(cfg.data_root, profile),
-                **_questions(cfg.data_root, profile),
-                message=None,
-                error=f"The brief couldn't be saved: {why}",
-                nav=build_nav_context(state, request, cfg, profile),
-            )
+            return _page(request, cfg, profile, 422, error=f"The brief couldn't be saved: {why}")
 
+        if "questions" not in hidden and brief_agent.for_page(cfg.data_root, profile, today)["waiting"]:
+            return failed("you wrote or got some of its questions on an earlier day. Under Still want to ask these? below, "
+                          "keep or remove each one, then save the brief again.")
         try:
             view = brief.check_view(asked if isinstance(asked, str) else None)
         except UserError as exc:
