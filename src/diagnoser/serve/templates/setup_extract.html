@@ -192,7 +192,7 @@
   <p id="extract-estimate" class="banner {% if preview.over %}warn{% else %}calm{% endif %}">
     <strong>Pages and cost:</strong> {{ preview.pages }} page(s) waiting for Gemini (each text note counts as one),
     {{ preview.estimate }}. This is an estimate, at {{ preview.page_cost }} a page; a poor scan page read twice costs more.
-    {% if preview.second_pages %}Up to {{ preview.second_pages }} of those pages are for your second model, <code>{{ preview.second_model }}</code>: a lab report goes to it only when a result on it can't be checked. That model can cost more a page.{% endif %}
+    {% if preview.second_pages %}Up to {{ preview.second_pages }} of those pages may go to your second model, <code>{{ preview.second_model }}</code>: a lab report goes to it only when a result on it can't be checked. That model can cost more a page.{% endif %}
     {% if preview.over %}That is over this machine's limit of {{ preview.ceiling }} pages: a batch over it is sent only with the box below ticked for its own page count.{% endif %}
   </p>
   {% endif %}

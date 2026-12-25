@@ -1425,7 +1425,7 @@ def second_line(dr: DryRun) -> list[str]:
     """What the page count says about the second model; nothing when it isn't sent any."""
     if not dr.second_pages:
         return []
-    return [f"  Up to {dr.second_pages} of those pages are for the second model ({dr.second_model}), which reads a lab report again when a "
+    return [f"  Up to {dr.second_pages} of those pages may go to the second model ({dr.second_model}), which reads a lab report again when a "
             "result on it can't be checked. The estimate takes one price a page for both models; another model can cost more."]
 
 

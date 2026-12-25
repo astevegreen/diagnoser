@@ -529,6 +529,8 @@ tr:has(> td):hover { background: color-mix(in srgb, var(--surface-2) 70%, transp
 tr:has(+ .row-more) > td { border-bottom: 0; }
 .row-more > td > * { position: sticky; inset-inline-start: var(--space-3); inline-size: min(34rem, calc(100vw - 6rem)); }
 .row-more > td > details:not([open]) { inline-size: max-content; }
+/* An issue's name can be long: the button wraps it instead of running off a phone's screen. */
+.row-more button { white-space: normal; text-align: start; max-inline-size: 100%; }
 .row-more > td { padding-block-end: var(--space-4); }
 th:first-child, td:first-child { padding-inline-start: var(--space-2); }
 th:last-child, td:last-child { padding-inline-end: var(--space-2); }
