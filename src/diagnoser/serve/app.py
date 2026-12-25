@@ -126,6 +126,7 @@ SCRIPT_CSP = "default-src 'none'; script-src 'self'; connect-src 'self'; style-s
 
 MESSAGES = {
     "confirmed": ("ok", "Confirmed. The agent read commands can now run on this machine."),
+    "agent_not_used": ("ok", "Saved: you don't use Claude or Antigravity on this computer. Agent read commands stay blocked until you confirm those settings."),
     "profile_saved": ("ok", "Profile settings saved."),
     "revoked": ("warn", "Confirmation removed. The agent read commands refuse again on this machine."),
     "both": ("warn", "Tick both boxes, after checking both settings, to confirm."),
@@ -257,6 +258,7 @@ class ServeState:
     demo_base: Path | None = None
     launch_tour: Callable[[], None] | None = None  # the real page's Take the tour: starts the demo window
     setup_notice: tuple[str, str] | None = None
+    home_notice: tuple[str, str] | None = None
     rebuild_notice: tuple[str, str] | None = None
     # What waits on the upkeep pages, kept for the sidebar (upkeep.py): (key, when, statuses).
     upkeep_reading: tuple | None = None
@@ -345,6 +347,15 @@ class ServeState:
     def pop_setup_notice(self) -> tuple[str, str] | None:
         with self._lock:
             notice, self.setup_notice = self.setup_notice, None
+            return notice
+
+    def set_home_notice(self, level: str, text: str) -> None:
+        with self._lock:
+            self.home_notice = (level, text)
+
+    def pop_home_notice(self) -> tuple[str, str] | None:
+        with self._lock:
+            notice, self.home_notice = self.home_notice, None
             return notice
 
     def set_rebuild_notice(self, level: str, text: str) -> None:
@@ -932,12 +943,13 @@ def create_app(state: ServeState) -> FastAPI:
         loose = None
         if cfg is not None and not model.get("cfg_error"):
             enc = model.get("enc")
-            blocked = not cfg.agent_settings.confirmed or bool(enc and cfg.portable and not enc.ok)
+            blocked = not cfg.agent_settings.settled or bool(enc and cfg.portable and not enc.ok)
             loose = loose_ends.build(state, cfg, active, upkeep.reading(state, cfg, fresh=True), blocked)
         resp = _render(
             "index.html",
             status,
             message=MESSAGES.get(msg),
+            home_notice=state.pop_home_notice(),
             rebuild_notice=state.pop_rebuild_notice(),
             msg_key=msg,
             genome_samples=samples,
@@ -958,6 +970,51 @@ def create_app(state: ServeState) -> FastAPI:
     @app.get("/")
     async def index(request: Request, msg: str = "", profile: str = ""):
         return _render_home(request, msg=msg, profile=profile)
+
+    @app.post("/home/scan-papers")
+    def home_scan_papers():
+        from diagnoser import inventory, setup_page
+
+        cfg = _load(state)
+        if cfg is None or cfg.data_root is None:
+            return RedirectResponse("/?msg=noconfig", status_code=303)
+        if not state.run_lock.acquire(blocking=False):
+            state.set_home_notice("warn", "Another setup task is already running. Wait a moment and try again.")
+            return RedirectResponse("/#dash-records", status_code=303)
+        try:
+            summary = setup_page.run_inventory_action(state, cfg)
+        except GateRefused as exc:
+            plain, _ = setup_page.explain_error(
+                state.ctx, cfg, str(exc), action="inventory", status_code=403, is_fixtures=(state.mode == "fixtures"),
+            )
+            state.set_home_notice("fail", plain)
+            return RedirectResponse("/#dash-records", status_code=303)
+        except UserError as exc:
+            plain, _ = setup_page.explain_error(
+                state.ctx, cfg, str(exc), action="inventory", status_code=422, is_fixtures=(state.mode == "fixtures"),
+            )
+            state.set_home_notice("warn", plain)
+            return RedirectResponse("/#dash-records", status_code=303)
+        except Exception as exc:
+            state.log(exc)
+            state.set_home_notice("fail", "Couldn't check your folders for new papers. Try again from Setup.")
+            return RedirectResponse("/#dash-records", status_code=303)
+        finally:
+            state.run_lock.release()
+        preview = setup_page.preview_extract(cfg)
+        inv = inventory.Inventory.load_or_empty(cfg.data_root / "private" / "inventory.json")
+        owners = inventory.root_owners(cfg.data_root)
+        waiting_author = setup_page.waiting_for_owner(cfg.data_root, inv)
+        pending_profiles = len(inventory.needs_profile(inv, owners))
+        if preview.total_ready > 0 or preview.unmapped_csv > 0 or waiting_author > 0:
+            return RedirectResponse("/setup/run/extract", status_code=303)
+        if pending_profiles > 0:
+            return RedirectResponse("/inventory#assign", status_code=303)
+        state.set_home_notice(
+            "ok",
+            f"Checked your folders: no new papers waiting. {setup_page.redact_message(state.ctx, cfg, summary)}",
+        )
+        return RedirectResponse("/#dash-records", status_code=303)
 
     @app.post("/home/quick-note/{profile}")
     async def home_quick_note(profile: str, request: Request):
@@ -1024,8 +1081,21 @@ def create_app(state: ServeState) -> FastAPI:
         cfg.agent_settings.claude_training_off = True
         cfg.agent_settings.antigravity_telemetry_off = True
         cfg.agent_settings.confirmed_at = datetime.now(timezone.utc).replace(microsecond=0).isoformat()
+        cfg.agent_settings.not_used = False
         state.ctx.save(cfg)
         return RedirectResponse("/?msg=confirmed", status_code=303)
+
+    @app.post("/settings/agent-data/not-used")
+    async def agent_data_not_used():
+        cfg = _load(state)
+        if cfg is None:
+            return RedirectResponse("/?msg=noconfig", status_code=303)
+        cfg.agent_settings.claude_training_off = False
+        cfg.agent_settings.antigravity_telemetry_off = False
+        cfg.agent_settings.confirmed_at = None
+        cfg.agent_settings.not_used = True
+        state.ctx.save(cfg)
+        return RedirectResponse("/?msg=agent_not_used", status_code=303)
 
     @app.post("/settings/agent-data/revoke")
     async def revoke_agent_data():
@@ -1035,6 +1105,7 @@ def create_app(state: ServeState) -> FastAPI:
         cfg.agent_settings.claude_training_off = False
         cfg.agent_settings.antigravity_telemetry_off = False
         cfg.agent_settings.confirmed_at = None
+        cfg.agent_settings.not_used = False
         state.ctx.save(cfg)
         return RedirectResponse("/?msg=revoked", status_code=303)
 

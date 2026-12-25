@@ -48,10 +48,15 @@ class AgentSettings:
     claude_training_off: bool = False
     antigravity_telemetry_off: bool = False
     confirmed_at: str | None = None
+    not_used: bool = False
 
     @property
     def confirmed(self) -> bool:
         return bool(self.claude_training_off and self.antigravity_telemetry_off and self.confirmed_at)
+
+    @property
+    def settled(self) -> bool:
+        return self.confirmed or self.not_used
 
 
 @dataclass
@@ -132,6 +137,7 @@ class MachineConfig:
                 claude_training_off=bool(agent.get("claude_training_off", False)),
                 antigravity_telemetry_off=bool(agent.get("antigravity_telemetry_off", False)),
                 confirmed_at=str(agent.get("confirmed_at") or "") or None,
+                not_used=bool(agent.get("not_used", False)),
             ),
             backup_recipients=[str(r) for r in raw.get("backup", {}).get("recipients", [])],
             backup_destination=_opt_path(raw.get("backup", {}).get("destination")),
@@ -207,6 +213,7 @@ class MachineConfig:
             "[agent_settings]",
             f"claude_training_off = {_b(a.claude_training_off)}",
             f"antigravity_telemetry_off = {_b(a.antigravity_telemetry_off)}",
+            f"not_used = {_b(a.not_used)}",
         ]
         lines.append(f"confirmed_at = {_q(a.confirmed_at)}" if a.confirmed_at else "# confirmed_at = ''")
         lines += [
