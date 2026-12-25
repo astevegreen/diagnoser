@@ -28,7 +28,7 @@ class TaskState:
     status: str = "running"  # "running" | "completed" | "cancelled" | "failed"
     done: int = 0
     total: int = 0
-    unit: str = "file"  # "file" | "step" | "report"
+    unit: str = "file"  # "file" | "step" | "report" | "percent"
     label: str = ""
     summary: str = ""
     error: str = ""
@@ -38,6 +38,8 @@ class TaskState:
     started_at: float = field(default_factory=time.monotonic)
 
     def progress_text(self) -> str:
+        if self.unit == "percent":
+            return f"{self.done}% done"
         unit_word = self.unit if self.total == 1 else f"{self.unit}s"
         return f"{self.done} of {self.total} {unit_word} done"
 

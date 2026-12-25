@@ -20,10 +20,11 @@ Good to know:
 
 - **Where things go:** Diagnoser itself is in `%LOCALAPPDATA%\Programs\Diagnoser` and uses about 1.5 GB; have about 3 GB free when you start. What it writes about you is in two places: a folder called **Diagnoser data** in your user folder, and its database, with the page's own browser files, in `%LOCALAPPDATA%\Diagnoser`. Your papers stay where they are and are never changed.
 - **To update:** press **Stop Diagnoser** on the page, close any Diagnoser commands window, then double-click the setup file again. Your papers, records and settings stay. If the new version can't be installed, the one you had is put back.
-- **Typed commands:** a few rare jobs still need one, such as making a backup key (section 9). Open `Diagnoser commands.cmd` in the folder above and type the command there as this guide shows it.
+- **Backups:** make your backup key, run backups and restore one from the page: Setup, **Encrypted backup** (section 9). On a new computer, run the setup file first, then open Setup and press **Restore it** at the top of the checklist.
+- **Typed commands:** a few rare jobs still need one, such as the next one. Open `Diagnoser commands.cmd` in the folder above and type the command there as this guide shows it.
 - **Another folder of papers:** in that window, type `uv run diagnoser init "C:\Users\<you>\Diagnoser data" --records "C:\Users\<you>\More papers"`, then `uv run diagnoser guard --apply`.
 - **To remove it:** delete the icons and `%LOCALAPPDATA%\Programs\Diagnoser`. That removes only the program. Your health records stay on the computer until you also delete **Diagnoser data** and `%LOCALAPPDATA%\Diagnoser`, and a saved Gemini key stays in Windows Credential Manager until you remove it there. Do all of that before you give the computer away.
-- **Set it up by hand instead** if you want the data in Google Drive (needed for logging from a phone), are restoring a backup, or work on the code.
+- **Set it up by hand instead** if you want the data in Google Drive (needed for logging from a phone) or work on the code.
 
 The rest of this guide is the way by hand. Type the commands in PowerShell, in the Diagnoser folder, exactly as shown. Every `diagnoser` command starts with `uv run`. `serve` keeps its window busy while the page is open: press **Stop Diagnoser** at the bottom of the page, or open a second PowerShell window in the folder, before the next command.
 
@@ -247,7 +248,11 @@ You make your own Google Form and Apps Script, in your own account, from the sou
 
 ## 9. Back up
 
-Make a key pair, and put the secret half in a password manager: without it no backup can be opened.
+A backup is locked with a key that only you keep. **If you lose the key, nobody can open your backups, and there is no way to reset it.**
+
+**On the page:** on Setup, under **Encrypted backup**, press **make your backup key**, then **Make my backup key**. The key is shown once. Copy it into a password manager, or write it on paper, then copy it back from there and tick the box. Diagnoser uses the key only when what you paste matches; otherwise it is thrown away and you make a new one. Write down the key's short name (its fingerprint) beside it.
+
+**Or type it:**
 
 ```powershell
 uv run diagnoser backup --new-key
@@ -281,7 +286,21 @@ uv run diagnoser backup --check "E:\Diagnoser backups\diagnoser-backup-2026-01-0
 
 Paste the secret key at the hidden prompt. Diagnoser decrypts the archive, checks every file against the list of sizes and fingerprints stored in it, and prints the counts and the key's fingerprint. It writes nothing. If it says the key doesn't open the archive, try your other backup keys; if none does, make a new backup.
 
-### Restore on a new machine
+### Restore on the page
+
+This works on a new computer once the setup file has run, and on one that already has records.
+
+1. On Setup, under **Encrypted backup**, press **Restore a backup**. Plug in the backup disk, find the backup in File Explorer, right-click it, choose **Copy as path** and paste that.
+2. Choose the backup, paste your backup key and press **Look inside this backup**. Diagnoser checks every file in it. Nothing changes yet, and the key isn't saved: it is forgotten after the restore, or after half an hour.
+3. Compare what is on this computer with what is in the backup (counts and dates only).
+4. If there are records here already, tick the box to set them aside. Diagnoser never deletes them or mixes them with the backup: it renames their folder to `Diagnoser data (set aside <date> <time>)`, next to the data folder, and stops using it. To get them back, press **Stop Diagnoser** and swap the two folders' names in File Explorer, then open Diagnoser and press **Update database**.
+5. Say whether to bring your papers back too, into a new folder, and press **Restore this backup**.
+
+If it fails or you cancel, your records are as they were. If the computer turns off in the middle, open Diagnoser again: it undoes the restore, or finishes it if only the last step was left, and Home says which.
+
+If you use the Antigravity app or its command line, run `uv run diagnoser guard --apply-global` afterwards, so that its rules cover the folder that was set aside.
+
+### Restore by hand on a new machine
 
 After a lost laptop, a dead disk or a lost Drive account: do §1, then restore before anything else (`restore` does what `init` does, so skip §4's `init`). Give a new, empty folder for the data root, and another one for the raw roots' files:
 

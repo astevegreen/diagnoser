@@ -1,0 +1,55 @@
+{% extends "base.html" %}
+{% block title %}Restore a backup · Diagnoser{% endblock %}
+{% block body %}
+<header class="page-head">
+  <p><a href="/setup#backup">&larr; Back to Setup</a></p>
+  <h1>Restore a backup</h1>
+  <p class="page-lede">Bring your records back from a backup, on this computer or a new one. Nothing changes until you have seen what is in the backup and said yes.</p>
+  {% if mode == "fixtures" %}
+  <p class="banner fixtures">Synthetic fixtures: every name and number on this page is invented. No real data is open.</p>
+  {% endif %}
+</header>
+{% if error %}<p class="banner fail" role="alert">{{ error | linked }}</p>{% endif %}
+
+<section aria-labelledby="find-heading">
+  <h2 id="find-heading">1. Find the backup</h2>
+  <ol>
+    <li>Plug in the disk that holds your backups.</li>
+    <li>Open the disk in File Explorer and find the backup. Its name starts with <code>diagnoser-backup</code> and has the date in it.</li>
+    <li>Right-click it, choose <strong>Copy as path</strong>, and paste that here.</li>
+  </ol>
+  <form method="post" action="/setup/restore" class="setup-form fields">
+    <div class="form-group">
+      <label for="restore-where">Where the backup is</label>
+      <input type="text" id="restore-where" name="where" value="{{ where }}" placeholder="e.g., E:\Diagnoser backups" required autocomplete="off" spellcheck="false" writingsuggestions="false" autocorrect="off" autocapitalize="none" aria-describedby="restore-where-hint">
+      <span id="restore-where-hint" class="muted hint">The backup file, or the folder it is in.</span>
+    </div>
+    <div class="setup-btn-row"><button type="submit"{% if archives %} class="secondary"{% endif %}>Find backups</button></div>
+  </form>
+</section>
+
+{% if archives %}
+<section id="open" aria-labelledby="open-heading">
+  <h2 id="open-heading">2. Open it with your backup key</h2>
+  <form method="post" action="/setup/restore/look" class="setup-form fields" autocomplete="off">
+    <input type="hidden" name="folder" value="{{ folder }}">
+    <fieldset>
+      <legend>Which backup? The newest is first.</legend>
+      {% for name in archives %}
+      <label class="checkbox-row"><input type="radio" name="archive" value="{{ name }}" required{% if loop.first %} checked{% endif %}> {{ name }}</label>
+      {% endfor %}
+    </fieldset>
+    <div class="form-group">
+      <label for="restore-key">Your backup key</label>
+      <div class="secret-input-row">
+        <input type="password" id="restore-key" name="secret_key" autocomplete="one-time-code" required aria-describedby="restore-key-hint restore-key-safety">
+        <span id="restore-key-safety" class="secret-safety-note">Paste only here, never in chat.</span>
+      </div>
+      <span id="restore-key-hint" class="muted hint">The long line that starts with AGE-SECRET-KEY-, from your password manager or your paper. It is not saved on this computer.</span>
+    </div>
+    <p>Diagnoser first reads the whole backup and checks every file in it. That can take a few minutes, and changes nothing.</p>
+    <div class="setup-btn-row"><button type="submit">Look inside this backup</button></div>
+  </form>
+</section>
+{% endif %}
+{% endblock %}

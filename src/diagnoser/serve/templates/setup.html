@@ -48,6 +48,7 @@
 {% if checklist %}
 <section id="checklist" aria-labelledby="checklist-heading" {{ tour("setup-checklist") }}>
   <h2 id="checklist-heading">Setup checklist</h2>
+  {% if not folder_summary and mode != "fixtures" %}<p class="muted">Do you have a backup from another computer? <a href="/setup/restore">Restore it</a> instead of starting over.</p>{% endif %}
   <div class="setup-progress">
     <p><strong>{{ checklist.done_count }} of {{ checklist.total_count }} steps done</strong>
       {% if checklist.next_step %}
@@ -438,7 +439,7 @@
     <p class="banner ok">Last backed up on <strong>{{ backup_status.last_backup_date }}</strong> ({{ backup_status.files }} file(s)).</p>
     {% endif %}
     {% if backup_keys %}
-    <p class="muted">Backup key(s) in use on this computer: {% for fp in backup_keys %}<code>{{ fp }}</code>{% if not loop.last %}, {% endif %}{% endfor %}. A fingerprint names a key without giving it away; <code>uv run diagnoser backup --check</code> prints the one for the secret you paste.</p>
+    <p class="muted">Backup key(s) in use on this computer: {% for fp in backup_keys %}<code>{{ fp }}</code>{% if not loop.last %}, {% endif %}{% endfor %}. A fingerprint names a key without giving it away; <code>uv run diagnoser backup --check</code> prints the one for the secret you paste. Lost it? <a href="/setup/backup/key">Add another key</a>.</p>
     {% endif %}
     {% for fp in backup_unconfirmed %}
     <div class="banner warn" id="backup-confirm-{{ fp }}">
@@ -450,7 +451,7 @@
     </div>
     {% endfor %}
     {% if not backup_key_set and not backup_unconfirmed %}
-    <p class="banner calm">Optional: no backup key on this machine yet. When you are ready, run <code>uv run diagnoser backup --new-key</code> in your own terminal first so you can save the secret recovery key safely.</p>
+    <p class="banner calm">Optional: no backup key on this machine yet. A backup is locked with a key that only you keep, so <a href="/setup/backup/key">make your backup key</a> first.</p>
     {% endif %}
     {% if mode == "fixtures" %}
     <p class="banner fixtures">Demo mode: encrypted backups to disk are disabled in synthetic fixtures.</p>
@@ -469,6 +470,7 @@
         <button type="submit" class="secondary" formaction="/setup/backup/folder">Check and save this folder</button>
       </div>
     </form>
+    <p>Need your records back, or moving to a new computer? <a href="/setup/restore">Restore a backup</a>.</p>
   </details>
 </section>
 

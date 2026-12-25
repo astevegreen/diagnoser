@@ -4,6 +4,11 @@ All notable changes to Diagnoser are listed here, in the style of [Keep a Change
 
 ## [Unreleased]
 
+- **Make your backup key and restore a backup on the page,** under Encrypted backup on Setup. Neither needs a typed command any more.
+  - The key is shown once and used only after you paste it back and say you kept it. Diagnoser doesn't keep it: if you lose it, nobody can open your backups.
+  - Restoring first checks the whole backup and shows what is on this computer beside what would come in, as counts and dates. Records already here are never deleted or mixed in: they are set aside in their own folder, and only when you say so.
+  - If a restore fails, is cancelled or the computer turns off in the middle, your records stay as they were. A wrong key, a damaged file and a backup from a newer version are each said in plain words.
+  - The typed commands work as before.
 - **One setup file for Windows:** download [Setup-Diagnoser.cmd](https://github.com/astevegreen/diagnoser/releases/download/windows-setup/Setup-Diagnoser.cmd), double-click it, and it installs Diagnoser, asks where your medical papers are, and puts an icon on the desktop and in the Start menu. No typed commands and no settings files to edit.
   - Run it again to update. Your papers, records and settings stay. If the new version can't be installed, the one you had is put back.
   - Windows warns about an unknown publisher, because the file isn't signed.

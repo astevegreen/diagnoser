@@ -353,7 +353,7 @@ def test_recoverable_errors_render_plain_english_and_direct_fix_buttons(fx, fake
     # 4. Missing backup key -> plain-English + FixAction to #backup
     r_bkey = client.post("/setup/run/backup", data={"backup_dest": ""}, headers=POST)
     assert r_bkey.status_code == 422
-    assert "uv run diagnoser backup --new-key" in r_bkey.text
+    assert "/setup/backup/key" in r_bkey.text
     assert 'href="/setup#backup"' in r_bkey.text
     assert _open_sections(r_bkey.text)["backup"] is True
 

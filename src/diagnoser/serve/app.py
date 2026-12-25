@@ -2576,10 +2576,12 @@ def create_app(state: ServeState) -> FastAPI:
             _auto_rebuild(state, cfg)
         return RedirectResponse(f"/phone?profile={profile}&msg={msg}", status_code=303)
 
+    from diagnoser.serve.backup_page import backup_router
     from diagnoser.serve.setup import setup_router
     from diagnoser.serve.share import share_router
 
     app.include_router(setup_router(state, _render, _load, MESSAGES))
+    app.include_router(backup_router(state, _render, _load))
     app.include_router(share_router(state, _render, _load))
 
     from diagnoser.serve import briefs, genome, missing, panels, possibilities, ranges, results, safety, search, spotcheck, timelines
