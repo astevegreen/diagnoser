@@ -151,21 +151,21 @@ def test_nothing_is_read_before_the_confirmation_and_the_batch_is_named(fx):
     batch = page[page.index('id="batch-files"'):].split("</p>")[0]
     assert batch.count("_letter.md") == 3
     _, whole = setup_page.select_extract_candidates(cfg)
-    assert sorted(_shown(c.get("/setup/run/extract").text)["shown_files"].split()) == sorted(whole.sent_ids)
+    assert _shown(c.get("/setup/run/extract").text)["shown_files"] == whole.shown_files != ""
 
 
 def test_a_file_the_page_didnt_name_is_not_sent(fx):
     cfg = _only(fx, A_letter="pa1")
     _scan(cfg)
     _, before = setup_page.select_extract_candidates(cfg)
-    shown = setup_page.parse_shown("99", before.second_model, " ".join(before.sent_ids))
+    shown = setup_page.parse_shown("99", before.second_model, before.shown_files)
     (cfg.raw_roots["pa1"] / "Late.md").write_text("# Late\nTSH 2.2 mIU/L\n", encoding="utf-8")
     _scan(cfg)
     _, now = setup_page.select_extract_candidates(cfg)
     args = dict(text_as_note=False, confirmed_pages=None, model=setup_page.transcribe.DEFAULT_MODEL, file_type="all", batch_limit=None)
     with pytest.raises(setup_page.PagesChanged, match="didn't name"):
-        setup_page.check_extract_pages(cfg, None, shown=shown, sent_ids=now.sent_ids, **args)
-    setup_page.check_extract_pages(cfg, None, shown=shown, sent_ids=before.sent_ids, **args)
+        setup_page.check_extract_pages(cfg, None, shown=shown, files=now.files, **args)
+    setup_page.check_extract_pages(cfg, None, shown=shown, files=before.files, **args)
 
 
 @pytest.mark.parametrize("url", ["/setup/run/extract", "/setup/tasks/extract"])
@@ -297,3 +297,49 @@ def test_a_brief_says_what_the_file_is_called_where_it_goes_and_offers_print(fx)
     assert ">Print</a>" in page.text and "Press the printer button" in said
     href = html_lib.unescape(re.search(r'href="([^"]+)"[^>]*>Download</a>', page.text).group(1))
     assert f'filename="pa-{day}-brief.pdf"' in c.get(href).headers["content-disposition"]
+
+
+# ---- a shared folder: who wrote it, whose it is, then read ------------------------------
+
+
+@pytest.mark.asks_author
+def test_a_paper_in_a_shared_folder_is_asked_about_all_the_way_to_the_confirmation(fx):
+    _only(fx, Whose_letter="hh1")
+    _, c = _client(fx)
+    assert c.post("/home/scan-papers", headers=POST).headers["location"] == "/setup/run/extract"
+    page = c.get("/setup/run/extract").text
+    doc = re.search(r'name="author-(\w+)"', page).group(1)
+    r = c.post("/setup/run/extract/authors", data={"folder": "provider", f"author-{doc}": ""}, headers=POST)
+    page = c.get(r.headers["location"]).text
+    assert "No new papers were found" not in page and "Nothing new to read" not in page
+    assert "nobody has said whose it is" in page and page.count('class="btn-link big"') == 1
+    assert '<a href="/inventory#assign" class="btn-link big">Next: say whose it is</a>' in page
+    r = c.post("/inventory/assign", data={f"doc-{doc}": "pa"}, headers=POST)
+    assert '<a href="/setup/run/extract" class="btn-link big">' in c.get(r.headers["location"]).text
+    page = c.get("/setup/run/extract").text
+    assert "Whose_letter.md" in page and "Yes, read these papers" in page
+
+
+def test_a_picture_nobody_decided_on_has_one_button_to_say(fx):
+    cfg = _only(fx)
+    from diagnoser.fixtures import _photo
+
+    _photo(cfg.raw_roots["pa1"] / "photo.jpg", "Lab slip\nTSH 1.8 mIU/L")
+    _scan(cfg)
+    _, c = _client(fx)
+    page = c.get("/setup/run/extract").text
+    assert "No new papers were found" not in page
+    assert '<a href="/inventory#pictures" class="btn-link big">Next: look at the picture</a>' in page
+
+
+@pytest.mark.asks_author
+def test_after_a_picture_is_a_paper_inventory_asks_whose_it_is(fx):
+    cfg = _only(fx)
+    from diagnoser.fixtures import _photo
+
+    _photo(cfg.raw_roots["hh1"] / "photo.jpg", "Lab slip\nTSH 1.8 mIU/L")
+    _scan(cfg)
+    inv = inventory.Inventory.load_or_empty(fx.data_root / "private" / "inventory.json")
+    inventory.decide_pictures(fx.data_root, dict.fromkeys(inv.entries, "document"))
+    _, c = _client(fx)
+    assert '<a href="/inventory#assign" class="btn-link big">' in c.get("/inventory?msg=pictures_saved").text

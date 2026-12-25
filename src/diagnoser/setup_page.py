@@ -138,6 +138,9 @@ class ReadyFile:
     kind: str  # "pdf", "text", "csv", or "note" for one of the owner's own that stays here
     pages: int  # the pages Gemini would get
     file_sha256: str
+    way: str = ""  # how it goes (sending.way), which the run is held to
+    author: str | None = None
+    assumed: bool = False  # `author` is only the folder's remembered answer
     checked: bool = False  # the owner's or an AI chat's own: it goes masked, as the owner saw and allowed it
     parts: int = 1
 
@@ -153,6 +156,7 @@ class ExtractPreview:
     kept_notes: int = 0  # the owner's own documents they chose to keep as local notes; none is sent
     skipped: dict[str, int] = field(default_factory=dict)
     files: list[ReadyFile] = field(default_factory=list)  # every document counted as ready, one by one
+    ways: dict[str, str] = field(default_factory=dict)  # doc_id -> how it goes, for `files` and the tables without a mapping
     pdf_pages: int = 0  # the pages of the ready PDFs and images that aren't blank
     pages: int = 0  # the pages Gemini would get: those, plus one for each text note it reads, plus `second_pages`
     second_pages: int = 0  # the most pages that go again, to the second model (extract.second_pages)
@@ -183,16 +187,17 @@ class ExtractPreview:
     @property
     def by_file(self) -> list[ReadyFile]:
         """The ready files as the owner knows them, by name: a long text is one, with its parts counted."""
-        out: dict[tuple[str, str], ReadyFile] = {}
+        out: dict[tuple, ReadyFile] = {}
         for f in self.files:
-            key = (f.file_sha256, f.kind)
+            key = (f.file_sha256, f.kind, f.author, f.assumed)
             had = out.get(key)
             out[key] = f if had is None else replace(had, pages=had.pages + f.pages, parts=had.parts + 1)
         return sorted(out.values(), key=lambda f: f.name.lower())
 
     @property
-    def sent_ids(self) -> list[str]:
-        return [f.doc_id for f in self.files if f.pages]
+    def shown_files(self) -> str:
+        """The files the confirm screen names and how each goes, for its hidden field (`parse_shown`)."""
+        return " ".join(f"{f.doc_id}:{f.way}" for f in self.files)
 
     @property
     def total_skipped(self) -> int:
@@ -634,10 +639,10 @@ def build_checklist(state: Any, cfg: MachineConfig) -> SetupSummary:
         extract_status = f"No records waiting for review: {counts['skipped']} dismissed, none verified."
         extract_label = "Open review"
     else:
-        extract_status = "No records extracted and verified yet. Click Extract new files to preview and run extraction, then review each record."
+        extract_status = "No records extracted and verified yet. Press Read new papers to see what is ready, then check each one on Review."
         extract_label = "Open review"
     if inv_err is None and (asked := waiting_for_owner(root, inv)):
-        extract_status += f" {asked} file(s) wait for you on Extract new files: say who wrote them, or check what would be sent."
+        extract_status += f" {asked} file(s) wait for you on Read new papers: say who wrote them, or check what would be sent."
     unread = 0
     if inv_err is None and (unread := unread_papers(cfg, inv, owners, tables=unmatched_csv == 0)):
         extract_status += f" {unread} new paper(s) found and not read yet."
@@ -652,9 +657,9 @@ def build_checklist(state: Any, cfg: MachineConfig) -> SetupSummary:
         action_label=extract_label,
         buttons=(
             [StepButton("Review records", "/review", "get"),
-             StepButton("Extract new files", "/setup/run/extract", "get", secondary=True)]
+             StepButton("Read new papers", "/setup/run/extract", "get", secondary=True)]
             if staged_count > 0
-            else [StepButton("Extract new files", "/setup/run/extract", "get")]
+            else [StepButton("Read new papers", "/setup/run/extract", "get")]
         ),
     ))
 
@@ -1681,10 +1686,10 @@ def suggest_fixes(
         return [FixAction("Check AI reader key", "/setup#gemini-key")]
     if "exclude" in low or "glob pattern" in low or action == "excludes":
         return [FixAction("Check Skip folders & patterns", "/setup#excludes")]
-    if "extract page" in low:
+    if "new papers page" in low:
         return [FixAction("Say who wrote each file", "/setup/run/extract#authors")]
     if "batch limit" in low or action == "extract":
-        return [FixAction("Back to Extract preview", "/setup/run/extract")]
+        return [FixAction("Back to New papers", "/setup/run/extract")]
     return []
 
 
@@ -1843,6 +1848,7 @@ def select_extract_candidates(
         preview.skipped[reason] = preview.skipped.get(reason, 0) + 1
 
     personal = textdoc.Masker.from_identities(root / "private" / "identities.json", personal=True) if inv.entries else None
+    listed = textdoc.Masker.from_identities(root / "private" / "identities.json").version if inv.entries else ""
     ready: dict[str, ReadyFile] = {}
     ready_items: list[tuple[str, str, int, bool]] = []  # doc_id, file type, pages Gemini would get, kept as a local note
     for doc_id, entry in sorted(inv.entries.items()):
@@ -1853,7 +1859,7 @@ def select_extract_candidates(
             preview.web_assets += 1
             continue
         if entry.kind == pages.IMAGE and not entry.is_document and not entry.missing:
-            _skip("pictures not decided yet: say on the Inventory page which are documents" if entry.undecided_picture
+            _skip(NO_PICTURE_ANSWER if entry.undecided_picture
                   else "pictures marked as not documents")
             continue
         if entry.missing:
@@ -1888,6 +1894,7 @@ def select_extract_candidates(
         sent = extract.pages_sent(entry, text_as_note)
         kind = "note" if entry.kept_as_note else {pages.TEXT: "text", pages.TABULAR: "csv"}.get(entry.source_kind, "pdf")
         ready[doc_id] = ReadyFile(doc_id, PurePosixPath(entry.path).name, prof, kind, sent, entry.file_sha256,
+                                  way=sending.way(entry, prof, listed), author=entry.author, assumed=entry.author_assumed,
                                   checked=uses_gemini and entry.author in inventory.PERSONAL)
         if entry.kept_as_note:
             preview.kept_notes += 1
@@ -1912,6 +1919,7 @@ def select_extract_candidates(
     preview.pages = sum(n for _, _, n, _ in ready_items) + preview.second_pages
 
     preview.files = [ready[doc_id] for doc_id, _, _, _ in ready_items]
+    preview.ways = {doc_id: f.way for doc_id, f in ready.items()}
 
     if file_type == "all" and batch_limit is None:
         return None, preview
@@ -1931,6 +1939,7 @@ def select_extract_candidates(
         web_assets=preview.web_assets,
         skipped=dict(preview.skipped),
         files=[ready[doc_id] for doc_id, _, _, _ in filtered],
+        ways={doc_id: ready[doc_id].way for doc_id, _, _, _ in filtered},
         pdf_pages=sum(n for _, cat, n, _ in filtered if cat == "pdf"),
         pages=sum(n for _, _, n, _ in filtered) + second,
         second_pages=second,
@@ -1941,8 +1950,9 @@ def select_extract_candidates(
 
 
 NO_PERSON = "nobody has said whose they are"
+NO_PICTURE_ANSWER = "pictures not decided yet: say on the Inventory page which are documents"
 NO_LONGER_THERE = "no longer in the folder"
-# Why a file waits, as the Extract page says it (sending.py gives the reasons an `extract` run prints).
+# Why a file waits, as the New papers page says it (sending.py gives the reasons an `extract` run prints).
 SENDING_SKIPS = {
     sending.NO_AUTHOR: "nobody has said who wrote it",
     sending.NOT_APPROVED: "written by you or an AI, and not checked before sending",
@@ -2017,13 +2027,24 @@ def nothing_new(ctx: Context, cfg: MachineConfig, preview: ExtractPreview) -> tu
     return "warn" if gone else "info", " ".join(out)
 
 
+def waits_on_inventory(preview: ExtractPreview) -> tuple[str, str, str] | None:
+    """(text, address, button) when nothing is ready but files wait for an answer that is given on Inventory."""
+    if n := preview.skipped.get(NO_PERSON, 0):
+        return (f"{n} new paper(s) can't be read yet: nobody has said whose {'it is' if n == 1 else 'they are'}.",
+                "/inventory#assign", "Next: say whose " + ("it is" if n == 1 else "they are"))
+    if n := preview.skipped.get(NO_PICTURE_ANSWER, 0):
+        return (f"{n} picture(s) can't be read yet: nobody has said whether {'it is a paper' if n == 1 else 'they are papers'} to read.",
+                "/inventory#pictures", "Next: look at the picture" + ("" if n == 1 else "s"))
+    return None
+
+
 def waiting_for_owner(root: Path, inv: inventory.Inventory) -> int:
     """The unread documents nobody gave an author, and the personal ones not decided on."""
     return len({e.file_sha256 for e in unread_documents(root, inv) if sending.undecided(e) in sending.WAITING and not e.kept_as_note})
 
 
 def authors_model(cfg: MachineConfig) -> dict[str, Any]:
-    """Who wrote each unread document, for the Extract page: the undecided by folder, the decided, and the personal ones
+    """Who wrote each unread document, for the New papers page: the undecided by folder, the decided, and the personal ones
     with what the owner has said about sending them. `staged` are those read already, which wait in Review."""
     root = cfg.data_root
     out: dict[str, Any] = {"folders": [], "decided": [], "personal": [], "staged": [], "folder_defaults": [], "undecided": 0, "to_check": 0, "labels": AUTHOR_LABELS}
@@ -2039,7 +2060,8 @@ def authors_model(cfg: MachineConfig) -> dict[str, Any]:
     folders: dict[tuple[str, str], dict[str, Any]] = {}
 
     def _row(e: inventory.Entry) -> dict[str, Any]:
-        return {"doc_id": e.doc_id, "name": e.name, "root": e.root, "folder": inventory.folder_of(e.path), "author": e.author or ""}
+        return {"doc_id": e.doc_id, "name": e.name, "root": e.root, "folder": inventory.folder_of(e.path), "author": e.author or "",
+                "assumed": e.author_assumed}
 
     out["staged"] = [_row(e) | {"personal": e.author in inventory.PERSONAL} for e in unread_documents(root, inv, staged=True)]
     for e in waiting:
@@ -2070,7 +2092,7 @@ def personal_file(cfg: MachineConfig, doc_id: str) -> tuple[inventory.Entry, Pat
     root = cfg.data_root
     entry = inventory.Inventory.load_or_empty(root / "private" / "inventory.json").entries.get(doc_id) if root else None
     if entry is None or not sending.needs_author(entry) or entry.author not in inventory.PERSONAL:
-        raise UserError("only a file that you or an AI chat wrote is checked before sending; say who wrote it on the Extract page first")
+        raise UserError("only a file that you or an AI chat wrote is checked before sending; say who wrote it on the New papers page first")
     base = cfg.raw_roots.get(entry.root)
     path = extract.locate(base, entry.path) if base and not entry.missing else None
     if path is None or entry.problem:
@@ -2293,23 +2315,24 @@ class PagesOverCeiling(UserError):
 
 
 class PagesChanged(PagesOverCeiling):
-    """A batch that would send more than the Extract page showed when the owner pressed its button."""
+    """A batch that would send more than the New papers page showed when the owner pressed its button."""
 
 
 @dataclass(frozen=True)
 class ShownPages:
-    """What the Extract page said it would send at most: its pages in all, and the second model it named."""
+    """What the New papers page said it would send at most: its pages in all, and the second model it named."""
 
     pages: int
     second_model: str = ""
-    files: frozenset[str] | None = None  # the doc_ids of the files it named; None for a form without them
+    files: dict[str, str] | None = None  # doc_id -> how it goes (sending.way), for each file it named; None for a form without them
 
 
 def parse_shown(pages: str | None, second_model: str | None, files: str | None = None) -> ShownPages | None:
     """The page's own counts from its hidden fields, or None for a form without them. A garbled count is none shown."""
     if pages is None:
         return None
-    return ShownPages(parse_confirm_pages(pages) or 0, str(second_model or ""), None if files is None else frozenset(files.split()))
+    named = None if files is None else {doc_id: how for doc_id, _, how in (f.partition(":") for f in files.split())}
+    return ShownPages(parse_confirm_pages(pages) or 0, str(second_model or ""), named)
 
 
 def model_of(transcriber) -> str:
@@ -2348,10 +2371,11 @@ def check_extract_pages(
     file_type: str = "all",
     batch_limit: int | None = None,
     shown: ShownPages | None = None,
-    sent_ids: list[str] | None = None,
+    files: list[ReadyFile] | None = None,
 ) -> None:
     """Refuse a batch over the machine's page ceiling unless the owner's go-ahead was given for its own page count, and
-    any batch that would send more than the page it was started from had `shown`, or a file (`sent_ids`) it hadn't named.
+    any batch that would send more than the page it was started from had `shown`, or one of the batch's
+    `files` that it hadn't named or that would go another way than it said. A file it hadn't named that stays here is fine.
 
     The confirm screen sends the count it showed; a different batch, or one that changed since, asks again."""
     plan = extract_plan(cfg, doc_ids, text_as_note=text_as_note, model=model)
@@ -2360,12 +2384,16 @@ def check_extract_pages(
             return
         new_second = bool(plan.second_pages) and plan.second_model != shown.second_model
         if plan.pages <= shown.pages and not new_second:
-            unnamed = set(sent_ids or ()) - shown.files if shown.files is not None else set()
-            if not unnamed:
+            named, batch = shown.files, files or []
+            unnamed = 0 if named is None else sum(1 for f in batch if f.pages and f.doc_id not in named)
+            other = 0 if named is None else sum(1 for f in batch if f.doc_id in named and named[f.doc_id] != f.way)
+            if not unnamed and not other:
                 return
+            why = [f"{unnamed} file(s) that this page didn't name would go to Gemini now"] if unnamed else []
+            why += [f"{other} file(s) would now go another way than this page said, because the file, whose it is, who wrote it, "
+                    "what you allowed or your privacy list changed"] if other else []
             raise PagesChanged(
-                f"Nothing was sent: {len(unnamed)} file(s) that this page didn't name would go to Gemini now. "
-                "Look at the new list, then start it.",
+                f"Nothing was sent: {', and '.join(why)}. Look at the new list, then start it.",
                 extract_batch_href(file_type, batch_limit, text_as_note),
             )
         most = "up to " if plan.second_pages else ""
@@ -2403,7 +2431,7 @@ def run_extract_action(
 
     A run over the page ceiling needs `confirm_pages`: the confirm screen's go-ahead, for this batch's page count.
     `shown` is what the page it was started from said it would send; a run never sends more."""
-    gates.check_encryption(state.ctx, cfg, what="Extract new files")
+    gates.check_encryption(state.ctx, cfg, what="Read new papers")
     model = model_of(transcriber)  # one model for the candidates and the page count, as the run uses
     doc_ids, preview = select_extract_candidates(
         cfg, file_type=file_type, batch_limit=batch_limit, text_as_note=text_as_note, model=model
@@ -2423,8 +2451,9 @@ def run_extract_action(
     else:
         tr = transcriber
     check_extract_pages(cfg, doc_ids, text_as_note=text_as_note, confirmed_pages=confirm_pages, model=model,
-                        file_type=file_type, batch_limit=batch_limit, shown=shown, sent_ids=preview.sent_ids)
-    extra: dict[str, Any] = {}
+                        file_type=file_type, batch_limit=batch_limit, shown=shown, files=preview.files)
+    # Held to what was checked just now, whatever the pages change while the run goes on.
+    extra: dict[str, Any] = {"promised": preview.ways}
     if text_as_note:
         extra["text_as_note"] = True
     if on_progress is not None:
@@ -2462,8 +2491,10 @@ def run_extract_action(
         reasons = " ".join(rep.skipped).lower()
         if "no profile" in reasons:
             hints.append("Some skipped files need a person assigned on Inventory")
-        if "extract page" in reasons:
-            hints.append("Some wait for you on Extract new files: say who wrote them, or check what would be sent")
+        if any(why.lower() in reasons for why in (*sending.WAITING, sending.UNREADABLE, sending.LEFT_OUT)):
+            hints.append("Some wait for you on Read new papers: say who wrote them, or check what would be sent")
+        if "it changed since" in reasons:
+            hints.append("Some weren't on the page you started from, or changed since: press Add new papers to see them")
         if "source mapping" in reasons:
             hints.append("Some spreadsheets need column mapping on Source map")
         if "gemini api key" in reasons:

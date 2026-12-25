@@ -88,7 +88,7 @@ def test_command_hints_say_uv_run():
 
 def _terminal_hints_without_a_button(lines):
     """Lines that send the reader to a terminal, or say `uv run diagnoser import|rebuild|extract|inventory`, with no page button named."""
-    buttons = ("Update database", "Scan record folders", "Import inbox", "Extract new files", "Look up medication names",
+    buttons = ("Update database", "Scan record folders", "Import inbox", "Read new papers", "Look up medication names",
                "Re-extract with the current mapping", "Re-read this note")
     terminal_only = ("diagnoser init", "backup --new-key", "serve --fixtures", "diagnoser doc")
     cmd = re.compile(r"diagnoser (?:import|rebuild|extract|inventory)\b")

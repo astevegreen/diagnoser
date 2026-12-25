@@ -617,7 +617,7 @@ def _hidden(page: str) -> dict:
 
 @pytest.fixture
 def opened(lab, monkeypatch, fake_keyring):  # noqa: F811
-    """The Extract page's button, and the two models it would call."""
+    """The New papers page's button, and the two models it would call."""
     monkeypatch.setattr(keystore, "has_gemini_key", lambda: True)
     lab.first, lab.second = _model(lab), _model(lab, model=SECOND)
     monkeypatch.setattr(cli, "make_transcriber", lambda: lab.first)

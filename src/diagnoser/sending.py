@@ -1,7 +1,7 @@
 """Who wrote a document, what of it would go to Gemini, and the owner's word on sending it (PLAN §6.6).
 
 **The author comes first.** Every document Gemini would read needs one of
-`AUTHORS`, given on the Extract page: a clinic, the owner, or an AI chat. One
+`AUTHORS`, given on the New papers page: a clinic, the owner, or an AI chat. One
 without is skipped and counted, like an undecided picture, and never assumed to
 be a clinic's.
 
@@ -44,13 +44,14 @@ from diagnoser.pages import BLANK, DIGITAL, TABULAR, TEXT
 from diagnoser.paths import atomic_write_text, rel_key
 from diagnoser.records import AUTHORS
 
-NO_AUTHOR = "no author yet; say on the Extract page who wrote it"
-NOT_APPROVED = "written by you or with an AI, and not approved; look at what would be sent on the Extract page"
-CHANGED = "what would be sent changed since you approved it; look at it again on the Extract page"
+NO_AUTHOR = "no author yet; say on the New papers page who wrote it"
+NOT_APPROVED = "written by you or with an AI, and not approved; look at what would be sent on the New papers page"
+CHANGED = "what would be sent changed since you approved it; look at it again on the New papers page"
 CHANGED_MEANWHILE = "what you said about it, or your privacy list, changed while this run went on; run it again"
 SENT_BEFORE = "already sent to Gemini, but not sent again: "  # and why: a second reading, or another try, that didn't go
-LEFT_OUT = "left out on the Extract page"
-UNREADABLE = "what would be sent couldn't be read; open the file to check it, or leave it out on the Extract page"
+NOT_AS_SHOWN = "not on the New papers page as it was when you started this, or it changed since; open the page again"
+LEFT_OUT = "left out on the New papers page"
+UNREADABLE = "what would be sent couldn't be read; open the file to check it, or leave it out on the New papers page"
 WAITING = (NO_AUTHOR, NOT_APPROVED, CHANGED)  # the ones that wait for the owner
 
 
@@ -184,6 +185,17 @@ def require(entry: Entry, path: Path, masker: textdoc.Masker) -> Outgoing | None
     return out
 
 
+def way(entry: Entry, profile: str | None, listed: str) -> str:
+    """How a document goes, as a page promised it: a hash of whose it is, who wrote it, what the owner allowed (for a
+    personal one the mark of exactly what they saw), the file and its pages. `listed` is the version of the masker for a
+    clinic's text (`textdoc.Masker.version`): that text goes with the names on the list masked, so another list is
+    another way. Whether a text stays here as a note is the confirm form's own tick, and not in it."""
+    masked = listed if entry.source_kind == TEXT and entry.author not in PERSONAL else None
+    how = [entry.doc_id, profile, entry.author, entry.sending, entry.approved, entry.sha256, entry.file_sha256,
+           entry.source_kind, entry.page_kinds, masked]
+    return hashlib.sha256(json.dumps(how, sort_keys=True).encode("utf-8")).hexdigest()[:24]
+
+
 def recheck(root: Path, entry: Entry, path: Path, lines: list[str] | None = None, sent: bool = False) -> None:
     """Right before a request: a UserError unless the inventory and the privacy list, as they are on disk now, still let
     this document go as `require` cleared it. A run lasts, and the owner can change either meanwhile. `lines` are a text
@@ -239,8 +251,9 @@ def _change(root: Path, change) -> int:
 
 def _set_author(entry: Entry, author: str | None) -> bool:
     if entry.author == author:
-        return False
-    entry.author = author
+        said, entry.author_assumed = entry.author_assumed, False  # the folder's answer, now given for the file itself
+        return said
+    entry.author, entry.author_assumed = author, False
     entry.sending = entry.approved = None  # what was approved was another author's masking
     return True
 

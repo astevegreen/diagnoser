@@ -139,8 +139,8 @@ MESSAGES = {
     "pictures_saved": ("ok", "Saved. Pictures you marked as documents can be read now. Your answers are kept when Diagnoser looks in your folders again."),
     "authors_saved": ("ok", "Saved who wrote those files. Files written by you or an AI chat are listed below to check before anything is sent."),
     "folder_authors_saved": ("ok", "Saved folder default authors. New files in those folders will use them; personal files still wait for your approval before sending."),
-    "sending_send": ("ok", "Saved. That file is sent as you saw it, at the next extract."),
-    "sending_note": ("ok", "Saved. That file stays on this computer: the next extract keeps it as a local note."),
+    "sending_send": ("ok", "Saved. That file is sent as you saw it, the next time you read papers."),
+    "sending_note": ("ok", "Saved. That file stays on this computer: the next time you read papers, Diagnoser keeps it as a local note."),
     "sending_leave": ("ok", "Saved. That file is left out, and nothing reads it."),
     "unchanged": ("warn", "Nothing changed."),
     "draft": ("ok", "Draft saved. It opens here next time, on either machine."),
@@ -191,7 +191,7 @@ MESSAGES = {
     "wearable_assigned": ("ok", "Saved. The next Import inbox & Garmin on Setup imports the file with the mapping you picked."),
     "wearable_cleared": ("ok", "Pick cleared. The file stays in inbox/ until you pick a mapping."),
     "wearable_unchanged": ("warn", "Nothing changed."),
-    "source_confirmed": ("ok", "Source mapping saved. Press Import inbox & Garmin on Setup for wearable files in inbox/, or Extract new files on Setup for lab tables in a records folder."),
+    "source_confirmed": ("ok", "Source mapping saved. Press Import inbox & Garmin on Setup for wearable files in inbox/, or Read new papers on Setup for lab tables in a records folder."),
     "source_picked": ("ok", "Preferred source saved."),
     "source_rejected": ("ok", "Source mapping proposal rejected."),
     "tour_opening": ("ok", "The tour opens in a window of its own in a few seconds, on made-up records. This window stays on yours."),
@@ -1206,15 +1206,22 @@ def create_app(state: ServeState) -> FastAPI:
         state.ctx.save(cfg)
         return RedirectResponse("/?msg=revoked", status_code=303)
 
-    def papers_wait(cfg) -> bool:
-        """After an answer on Inventory: whether the Extract page has papers to go on with."""
+    def next_for_papers(cfg) -> tuple[str, str] | None:
+        """(address, button) to go on with new papers after an answer on Inventory, or None when none waits."""
         from diagnoser import inventory, setup_page
 
         try:
             inv = inventory.Inventory.load_or_empty(cfg.data_root / "private" / "inventory.json")
-            return setup_page.unread_papers(cfg, inv, inventory.root_owners(cfg.data_root)) > 0
+            owners = inventory.root_owners(cfg.data_root)
+            if setup_page.unread_papers(cfg, inv, owners):
+                return "/setup/run/extract", "Next: go on to your new papers"
+            if inventory.needs_profile(inv, owners):
+                return "/inventory#assign", "Next: say whose each paper is"
+            if inventory.undecided_pictures(inv):
+                return "/inventory#pictures", "Next: say which pictures are papers"
         except (UserError, OSError, AttributeError):  # no data root, or a file that can't be read
-            return False
+            pass
+        return None
 
     @app.get("/inventory")
     async def inventory_page(request: Request, msg: str = ""):
@@ -1222,7 +1229,7 @@ def create_app(state: ServeState) -> FastAPI:
         model = {"mode": state.mode, "cfg": cfg, "inv": None}
         if cfg is not None and cfg.data_root:
             model["inv"] = inventory_model(cfg)
-        return _render("inventory.html", message=MESSAGES.get(msg), papers_wait=msg in ("assigned", "pictures_saved") and papers_wait(cfg), nav=build_nav_context(state, request, cfg), **model)
+        return _render("inventory.html", message=MESSAGES.get(msg), next_step=next_for_papers(cfg) if msg in ("assigned", "pictures_saved") else None, nav=build_nav_context(state, request, cfg), **model)
 
     @app.post("/inventory/assign")
     async def assign_profiles(request: Request):

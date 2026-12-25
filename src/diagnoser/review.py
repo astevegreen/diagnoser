@@ -1056,7 +1056,7 @@ def _draft(staging: dict) -> dict:
 
 
 def _author(root: Path, doc_id: str, staging: dict) -> str | None:
-    """Who wrote a document, as Review offers it when no draft says: the owner's word on the Extract page, which can be
+    """Who wrote a document, as Review offers it when no draft says: the owner's word on the New papers page, which can be
     newer than what was staged, else the record's. A document verified before goes by its record."""
     try:
         entry = Inventory.load_or_empty(root / "private" / "inventory.json").entries.get(doc_id)
@@ -1085,7 +1085,7 @@ def _author_checks(staging: dict, author: str | None) -> list[dict]:
 
 
 def take_author(root: Path, doc_id: str, author: str | None) -> None:
-    """The owner just said on the Extract page who wrote a document: a draft saved on Review before that takes it over."""
+    """The owner just said on the New papers page who wrote a document: a draft saved on Review before that takes it over."""
     for path in (root / "staging").glob(f"*/{doc_id}.json"):
         try:
             staging = json.loads(path.read_text(encoding="utf-8"))

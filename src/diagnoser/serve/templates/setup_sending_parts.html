@@ -3,7 +3,7 @@
 {% block title %}Check what would be sent · Diagnoser{% endblock %}
 {% block body %}
 <header>
-  <p><a href="/setup/run/extract#authors">&larr; Back to Extract new files</a></p>
+  <p><a href="/setup/run/extract#authors">&larr; Back to New papers</a></p>
   <h1>Check what would be sent</h1>
   {% if mode == "fixtures" %}
   <p class="banner fixtures">Synthetic fixtures: every name and number on this page is invented. No real data is open.</p>
@@ -18,7 +18,7 @@
   <h2 id="parts-heading">A long text, read in parts</h2>
   <p>This text is too long to be read in one go, so it was split into parts, each a document of its own. You look through them here and answer once for the ones on this page.</p>
   <p>It has {{ total }} part(s){% for n, why in apart %}{{ ": " if loop.first else ", " }}{{ n }} {{ why }}{% endfor %}{% if apart %}, and {{ parts | length }} listed here{% endif %}.
-  {% if shared %}{{ shared }} of those listed are also in another copy of this text, and the Extract page counts them there.{% endif %}</p>
+  {% if shared %}{{ shared }} of those listed are also in another copy of this text, and the New papers page counts them there.{% endif %}</p>
   {% if waiting %}<p><strong>{{ waiting }}</strong> of the {{ parts | length }} part(s) listed here wait for you{% if waiting > shown | length %}. This page shows the first {{ shown | length }}; the next ones follow once you answer{% endif %}.</p>
   {% elif shown %}<p class="banner ok">You have answered for every part. {% if parts | length > shown | length %}The first {{ shown | length }} are shown below. {% endif %}To change one, open it from the list.</p>{% endif %}
   <details{% if not waiting %} open{% endif %}>
@@ -50,7 +50,7 @@
     {% for s in shown %}<input type="hidden" name="mark-{{ s.entry.doc_id }}" value="{{ s.out.mark }}">
     {% endfor %}
     <ul>
-      {% if shown %}<li><strong>Allow sending the {{ shown | length }} part(s) shown</strong>: Gemini reads results, medications and conditions from each at the next extract, for you to check on Review. A part counts as one page: {{ shown | length }} page(s), {{ estimate }}. What was sent can't be taken back.</li>{% endif %}
+      {% if shown %}<li><strong>Allow sending the {{ shown | length }} part(s) shown</strong>: Gemini reads results, medications and conditions from each the next time you read papers, for you to check on Review. A part counts as one page: {{ shown | length }} page(s), {{ estimate }}. What was sent can't be taken back.</li>{% endif %}
       <li><strong>Keep as local notes</strong>: the text of every part {{ "that waits" if waiting else "listed above" }} stays on this computer and can be searched, but no results are read from it.</li>
       <li><strong>Leave out</strong>: nothing reads {{ "the parts that wait" if waiting else "any part listed above" }}.</li>
     </ul>

@@ -1302,15 +1302,18 @@ class Batch:
     """The documents a run goes through, in order, and why it skips one before reading its file.
 
     `run_extract` and `dry_run` share it, so a dry run counts exactly the documents a real run would send.
-    `model` is the transcriber's, or None when there is none."""
+    `model` is the transcriber's, or None when there is none.
+    `promised` maps each document that may be read to how it goes (`sending.way`): the ones a page named and checked.
+    Any other, or one that would go another way by its turn, is skipped. Naming them so doesn't read any again."""
 
-    def __init__(self, cfg, model: str | None, doc_ids=None, *, text_as_note=False, file_types=None, limit=None, reading=None):
+    def __init__(self, cfg, model: str | None, doc_ids=None, *, text_as_note=False, file_types=None, limit=None, reading=None, promised=None):
         self.root = root = cfg.data_root
         self.reading = reading  # note_reading.Reading: the one named document is a local note, verified or not
         self._listed: tuple[bytes | None] | None = None  # what `read_lists` last read
         self.inv = Inventory.load_or_empty(root / "private" / "inventory.json")
         self.owners = root_owners(root)
-        self.named = bool(doc_ids)
+        self.promised = promised
+        self.named = bool(doc_ids) and promised is None
         self.model = model
         self.text_as_note = text_as_note
         self.second = pair_ready(cfg, model)
@@ -1422,7 +1425,12 @@ class Batch:
             return split_reason(self.ceiling)
         if profile_of(entry, self.owners) is None:
             return "no profile yet; assign it on the page"
-        return self._not_cleared(entry)
+        if (why := self._not_cleared(entry)) is not None:
+            return why
+        if self.promised is not None and self.promised.get(doc_id) != sending.way(
+                entry, profile_of(entry, self.owners), self.masker.version):  # `read_lists` built it: only a run promises
+            return sending.NOT_AS_SHOWN
+        return None
 
 
 @dataclass
@@ -1592,19 +1600,21 @@ def run_extract(
     cancel=None,
     reading=None,
     second_transcriber: Transcriber | None = None,
+    promised: dict[str, str] | None = None,
 ) -> ExtractReport:
     """Extract the given documents (again, if already staged), or every inventoried one not yet staged or verified.
 
     `engine` is the local OCR engine for scans: RapidOCR unless a test hands in another.
     With `text_as_note=True`, text, Word and web-page files are staged locally as scrubbed notes without calling Gemini.
     `reading` (note_reading.Reading) reads its one local note for results; only the page's confirm screen makes one.
+    `promised` holds the run to the documents a page named, each going as it said (Batch).
     `second_transcriber` is the owner's second model; it is used only once it and `transcriber` have passed the reading test.
     """
     root = cfg.data_root
     engine = engine or make_engine()
     rep = ExtractReport()
     batch = Batch(cfg, transcriber.model if transcriber is not None else None, doc_ids,
-                  text_as_note=text_as_note, file_types=file_types, limit=limit, reading=reading)
+                  text_as_note=text_as_note, file_types=file_types, limit=limit, reading=reading, promised=promised)
     inv, owners, wanted, skip_reason = batch.inv, batch.owners, batch.wanted, batch.skip_reason
     batch.read_lists()
     for doc_id in batch.waiting_pictures:

@@ -10,7 +10,7 @@
 </header>
 
 {% if message %}<p class="banner {{ message[0] }}">{{ message[1] | linked }}</p>{% endif %}
-{% if papers_wait %}<p><a href="/setup/run/extract" class="btn-link big">Next: go on to your new papers</a></p>{% endif %}
+{% if next_step %}<p><a href="{{ next_step[0] }}" class="btn-link big">{{ next_step[1] }}</a></p>{% endif %}
 
 {% if not cfg or not inv %}
 <section><p class="banner warn">This machine has no data root yet. Run <code>uv run diagnoser init &lt;data root&gt;</code> in a terminal.</p></section>
