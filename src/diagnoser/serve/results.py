@@ -34,6 +34,7 @@ NO_KEY = "no Gemini API key is stored; add one under AI reader key on Setup"
 def read_note(state, cfg, note: note_reading.Held, transcriber, *, on_progress=None, cancel=None) -> str:
     """Read one local note for results and stage them for review. Returns plain-English counts; raises with the note untouched."""
     reading = note_reading.Reading(cfg, note, still_wanted=lambda: cancel is None or not cancel.is_set())
+    doubted = review.dates_in_doubt(cfg.data_root) if cfg.auto_read_digital_labs else {}
     rep = extract.run_extract(
         cfg, transcriber, [note.doc_id], on_error=lambda exc: log_exception(state.ctx.logs_dir, exc),
         on_progress=on_progress, cancel=cancel, reading=reading,
@@ -47,9 +48,10 @@ def read_note(state, cfg, note: note_reading.Held, transcriber, *, on_progress=N
         if "paid once" in reason:
             reason = "Gemini's reply didn't fit, so no results were read. It was charged once; reading again sends the document again"
         raise UserError(f"{reason.rstrip('.')}. The note is as it was")
+    dates_note = setup_page.hold_doubted_dates(state, cfg, doubted) if cfg.auto_read_digital_labs else ""
     verified = note.revision is not None
     tail = "The note stays in force until you verify them." if verified else "Nothing counts until you verify the document."
-    return f"Read {rep.rows_read()} from this document. Check the rows on Review. {tail}"
+    return f"Read {rep.rows_read()} from this document. Check the rows on Review. {tail}{dates_note}"
 
 
 def would_send(cfg, entry, path, author: str) -> sending.Outgoing | None:
