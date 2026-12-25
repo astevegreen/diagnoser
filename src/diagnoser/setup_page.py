@@ -479,17 +479,20 @@ def build_checklist(state: Any, cfg: MachineConfig) -> SetupSummary:
     ))
 
     # 4. Agent privacy settings confirmed
-    agent_done = bool(cfg.agent_settings.confirmed)
-    agent_status = (
-        f"Confirmed on {cfg.agent_settings.confirmed_at}."
-        if agent_done
-        else "Confirm that AI training and telemetry are turned off before using AI read tools."
-    )
+    agent_done = bool(cfg.agent_settings.settled)
+    agent_optional = bool(cfg.agent_settings.not_used and not cfg.agent_settings.confirmed)
+    if cfg.agent_settings.confirmed:
+        agent_status = f"Confirmed on {cfg.agent_settings.confirmed_at}."
+    elif cfg.agent_settings.not_used:
+        agent_status = "Skipped — you marked that you don't use Claude or Antigravity on this computer. Agent read commands stay blocked."
+    else:
+        agent_status = "Confirm that AI training and telemetry are turned off before using AI read tools."
     steps.append(SetupStep(
         id="agent_settings",
         number=4,
         title="Confirm AI privacy settings",
         done=agent_done,
+        optional=agent_optional,
         status_text=agent_status,
         action_href="/#agent-data",
         action_label="Review on home page" if agent_done else "Confirm on home page",

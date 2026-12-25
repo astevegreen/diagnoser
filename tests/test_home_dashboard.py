@@ -581,3 +581,111 @@ def test_home_quick_note_draft_and_confirm(fx):
     assert checkins[0]["treatment"] == "ibuprofen"
     assert len(medications.load(root, "pa").items) == 0
 
+
+def test_zero_profile_home_shows_calm_welcome_card(fx):
+    root = fx.data_root
+    (root / "private" / "profiles.toml").write_text("[profiles]\n", encoding="utf-8")
+    _, c = _client(fx)
+    r = c.get("/")
+    assert r.status_code == 200
+    assert 'id="welcome-first-person"' in r.text
+    assert 'href="/setup#add-person"' in r.text
+    assert "Add the first person" in r.text
+    assert 'id="loose-ends"' not in r.text
+    assert 'class="dashboard-grid"' not in r.text
+    assert "private/profiles.toml" not in r.text
+
+
+def test_agent_data_not_used_settles_ui_but_keeps_cli_gate_blocked(fx):
+    from diagnoser import gates, setup_page
+    from diagnoser.errors import GateRefused
+
+    state, c = _client(fx)
+    r_before = c.get("/")
+    assert r_before.status_code == 200
+    assert "Agent data settings need confirmation" in r_before.text
+    assert "I don't use Claude or Antigravity" in r_before.text
+
+    r_opt = c.post("/settings/agent-data/not-used", headers=POST)
+    assert r_opt.status_code == 303
+    assert r_opt.headers["location"] == "/?msg=agent_not_used"
+
+    saved = fx.ctx.load()
+    assert saved.agent_settings.not_used is True
+    assert saved.agent_settings.confirmed is False
+    assert saved.agent_settings.settled is True
+    with pytest.raises(GateRefused):
+        gates.require_agent_settings(saved, what="query")
+
+    r_after = c.get("/")
+    assert r_after.status_code == 200
+    assert "Agent data settings need confirmation" not in r_after.text
+    assert '<details id="machine-status" class="machine-status">' in r_after.text
+    assert "Marked as not used on this computer" in r_after.text
+
+    summary = setup_page.build_checklist(state, saved)
+    agent_step = next(s for s in summary.steps if s.id == "agent_settings")
+    assert agent_step.done is True
+    assert agent_step.optional is True
+    assert "Agent read commands stay blocked" in agent_step.status_text
+
+    # Confirming clears not_used
+    assert c.post(
+        "/settings/agent-data",
+        data={"claude_training_off": "on", "antigravity_telemetry_off": "on"},
+        headers=POST,
+    ).status_code == 303
+    confirmed_cfg = fx.ctx.load()
+    assert confirmed_cfg.agent_settings.confirmed is True
+    assert confirmed_cfg.agent_settings.not_used is False
+
+    # Revoking clears both
+    assert c.post("/settings/agent-data/revoke", headers=POST).status_code == 303
+    revoked_cfg = fx.ctx.load()
+    assert revoked_cfg.agent_settings.confirmed is False
+    assert revoked_cfg.agent_settings.not_used is False
+
+
+def test_home_scan_papers_redirects_and_preserves_setup_notice(fx, bitlocker):
+    from diagnoser import setup_page
+
+    state, c = _client(fx)
+    r_home = c.get("/")
+    assert "Check for new papers" in r_home.text
+    assert 'action="/home/scan-papers"' in r_home.text
+
+    # 1. With unread files in raw roots, redirects to /setup/run/extract
+    r_new = c.post("/home/scan-papers", headers=POST)
+    assert r_new.status_code == 303
+    assert r_new.headers["location"] == "/setup/run/extract"
+
+    # 2. When caught up (no ready files, no waiting authors, no pending profiles), sets home_notice only
+    state.set_setup_notice("ok", "setup sentinel")
+    orig_preview = setup_page.preview_extract
+    orig_waiting = setup_page.waiting_for_owner
+    orig_needs = inventory.needs_profile
+    try:
+        setup_page.preview_extract = lambda cfg: setup_page.ExtractPreview()
+        setup_page.waiting_for_owner = lambda root, inv: 0
+        inventory.needs_profile = lambda inv, owners: []
+        r_none = c.post("/home/scan-papers", headers=POST)
+        assert r_none.status_code == 303
+        assert r_none.headers["location"] == "/#dash-records"
+    finally:
+        setup_page.preview_extract = orig_preview
+        setup_page.waiting_for_owner = orig_waiting
+        inventory.needs_profile = orig_needs
+
+    assert "Checked your folders: no new papers waiting." in c.get("/").text
+    assert state.pop_setup_notice() == ("ok", "setup sentinel")
+
+    # 3. Portable machine with BitLocker off refuses cleanly via home_notice
+    cfg = fx.ctx.load()
+    cfg.portable = True
+    fx.ctx.save(cfg)
+    bitlocker(2)
+    r_bl = c.post("/home/scan-papers", headers=POST)
+    assert r_bl.status_code == 303
+    assert r_bl.headers["location"] == "/#dash-records"
+    assert "BitLocker" in c.get("/").text
+

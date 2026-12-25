@@ -13,6 +13,7 @@
 </header>
 
 {% if message %}<p class="banner {{ message[0] }}">{{ message[1] | linked }}</p>{% endif %}
+{% if home_notice %}<p class="banner {{ home_notice[0] }}" role="status">{{ home_notice[1] | linked }}</p>{% endif %}
 {% if rebuild_notice %}<p class="banner {{ rebuild_notice[0] }}" role="status">{{ rebuild_notice[1] | linked }}</p>{% endif %}
 
 {% if tour_offer %}
@@ -35,7 +36,7 @@
 {% else %}
 
 {% set encryption_off = enc and cfg.portable and not enc.ok %}
-{% if not cfg.agent_settings.confirmed or encryption_off %}
+{% if not cfg.agent_settings.settled or encryption_off %}
 <ul class="attention" aria-label="Needs your attention">
   {% if encryption_off %}
   <li>
@@ -44,16 +45,23 @@
     <a class="attention-action" href="#encryption">See details</a>
   </li>
   {% endif %}
-  {% if not cfg.agent_settings.confirmed %}
+  {% if not cfg.agent_settings.settled %}
   <li>
     <span class="attention-dot warn" aria-hidden="true"></span>
-    <span class="attention-text"><strong>Agent data settings need confirmation:</strong> <span>Until you confirm both AI privacy settings, agent read commands refuse to run on this machine.</span></span>
+    <span class="attention-text"><strong>Agent data settings need confirmation:</strong> <span>Until you confirm both AI privacy settings (or mark that you don't use those tools), agent read commands refuse to run on this machine.</span></span>
     <a class="attention-action" href="#agent-data">Confirm below</a>
   </li>
   {% endif %}
 </ul>
 {% endif %}
 
+{% if not profiles %}
+<section id="welcome-first-person" class="welcome-card" aria-labelledby="welcome-first-person-title">
+  <h2 id="welcome-first-person-title">Welcome to Diagnoser</h2>
+  <p>Start by adding the first person whose records you want to keep here. Everything else on this page fills in once someone is added.</p>
+  <p><a href="/setup#add-person" class="btn-link">Add the first person</a></p>
+</section>
+{% else %}
 {% if loose %}
 {% set who = nav.active_profile.display_name if nav and nav.active_profile else "" %}
 <section class="loose-ends" id="loose-ends" aria-labelledby="loose-ends-title">
@@ -331,6 +339,9 @@
       {% endif %}
     </div>
     <footer>
+      <form method="post" action="/home/scan-papers" class="inline">
+        <button type="submit" class="secondary">Check for new papers</button>
+      </form>
       <a href="/review" class="btn-link{% if not dash.review_waiting %} secondary{% endif %}">{{ 'Review records' if dash.review_waiting else 'Open review' }}</a>
       <a href="/spot-check">Spot-check{% if dash.spot_check_waiting %} ({{ dash.spot_check_waiting }}){% endif %}</a>
       {% if dash.inv_pending %}
@@ -382,6 +393,7 @@
     </footer>
   </article>
 </div>
+{% endif %}
 
 {% if setup and setup.incomplete %}
 <ul class="attention" aria-label="Unfinished setup">
@@ -394,7 +406,7 @@
 </ul>
 {% endif %}
 
-<details id="machine-status" class="machine-status"{% if not cfg.agent_settings.confirmed or (inv and inv.error) or (layout and (layout.root_missing or not layout.ok)) or msg_key in ('confirmed', 'revoked', 'both', 'profile_saved') %} open{% endif %}>
+<details id="machine-status" class="machine-status"{% if not cfg.agent_settings.settled or (inv and inv.error) or (layout and (layout.root_missing or not layout.ok)) or msg_key in ('confirmed', 'revoked', 'agent_not_used', 'both', 'profile_saved') %} open{% endif %}>
   <summary>Machine, encryption &amp; system status</summary>
 
   <section id="agent-data">
@@ -404,6 +416,11 @@
     <form method="post" action="/settings/agent-data/revoke">
       <button type="submit" class="secondary">Remove the confirmation</button>
     </form>
+    {% elif cfg.agent_settings.not_used %}
+    <p class="banner ok">Marked as not used on this computer. Agent read commands stay blocked until you confirm both AI privacy settings.</p>
+    <form method="post" action="/settings/agent-data/revoke">
+      <button type="submit" class="secondary">I use Claude or Antigravity now</button>
+    </form>
     {% else %}
     <p>Until you confirm both settings below, <code>query</code>, <code>doc</code>, <code>context</code>, <code>label</code> and <code>brief show</code> refuse to run on this machine.</p>
     <form method="post" action="/settings/agent-data">
@@ -412,6 +429,9 @@
       <label><input type="checkbox" name="antigravity_telemetry_off">
         Antigravity's Enable Telemetry is off (Settings, Account, Enable Telemetry).</label>
       <button type="submit">Confirm both are off</button>
+    </form>
+    <form method="post" action="/settings/agent-data/not-used">
+      <button type="submit" class="secondary">I don't use Claude or Antigravity</button>
     </form>
     <p class="muted">Only this page can record the confirmation; there is no command for it.</p>
     {% endif %}
@@ -481,7 +501,7 @@
       {% endfor %}
     </table>
     {% else %}
-    <p class="muted">No profiles yet. Add them to <code>private/profiles.toml</code> in the data root.</p>
+    <p class="muted"><a href="/setup#add-person">Add the first person on Setup</a>.</p>
     {% endif %}
   </section>
 </details>

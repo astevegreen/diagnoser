@@ -104,6 +104,8 @@ def run_doctor(ctx: Context) -> tuple[list[Check], str]:
         checks.append(
             Check("ok", "Agent data settings", f"confirmed {cfg.agent_settings.confirmed_at}")
             if cfg.agent_settings.confirmed
+            else Check("ok", "Agent data settings", "marked not used; agent read commands stay blocked")
+            if cfg.agent_settings.not_used
             else Check("warn", "Agent data settings", "not confirmed; agent read commands refuse until the owner confirms on the page")
         )
         _check_key(checks)
