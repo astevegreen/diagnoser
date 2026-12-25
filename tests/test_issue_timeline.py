@@ -10,7 +10,7 @@ from zoneinfo import ZoneInfo
 import pytest
 from fastapi.testclient import TestClient
 
-from diagnoser import dates, events, home_readings, issue_timeline, issues, trends
+from diagnoser import dates, events, home_readings, issue_timeline, issue_timeline_phone, issues, trends
 from diagnoser.fixtures_tracking import ASK, IMAGING_DOC, ISSUE, SPOUSE_ISSUE, write_demo_tracking
 from diagnoser.rebuild import run_rebuild
 from diagnoser.serve.app import CSP, SCRIPT_CSP, ServeState, create_app
@@ -210,6 +210,51 @@ def test_a_hostile_title_stays_inert(tfx, title):
     assert "\\u0026lt;" in html or "&lt;" in html
 
 
+# ---- a narrow window --------------------------------------------------------------
+
+
+def _figures(html: str) -> tuple[list, list[dict]]:
+    """The wide figure's traces, and the narrow figures, as the page holds them."""
+    start = html.index("[", html.index("Plotly.newPlot("))
+    wide, _ = json.JSONDecoder().raw_decode(html, start)
+    tiers, _ = json.JSONDecoder().raw_decode(html, html.index("var tiers = ") + len("var tiers = "))
+    return wide, [t["figure"] for t in tiers]
+
+
+def test_a_narrow_window_names_each_row_above_it_and_keeps_the_data(tfx):
+    name = "Magnesium glycinate extended release complex"
+    m = _model(tfx)
+    m["periods"] = [dict(p, name_entered=name) for p in m["periods"]]
+    html = issue_timeline.chart_html(m)
+    wide, narrow = _figures(html)
+    assert '<meta name="viewport" content="width=device-width, initial-scale=1">' in html
+    assert len(trends.script_hashes(html)) == 2 and len(narrow) == len(issue_timeline_phone.TIERS)
+    for fig in narrow:
+        assert [t.get("x") for t in fig["data"]] == [t.get("x") for t in wide]  # the same points
+        layout = fig["layout"]
+        labels = [unescape(a["text"].replace("<br>", " ")) for a in layout["annotations"]]
+        assert name in labels and issue_timeline.HISTORY_ROW in labels
+        assert all(a["showticklabels"] is False for k, a in layout.items() if k.startswith("yaxis") and a.get("type") == "linear")
+    phone = narrow[0]["layout"]
+    assert all(len(line) <= issue_timeline_phone.TIERS[0]["title"] + 8 for line in phone["title"]["text"].split("<sup>")[0].split("<br>"))
+    assert any(t.get("y", [""])[0] == issue_timeline.HISTORY_ROW for t in wide)  # the wide figure names rows beside the plot
+
+
+def test_markers_on_neighbouring_days_take_their_own_lanes():
+    assert issue_timeline_phone.lanes(["2026-10-02", "2026-10-01", "2026-10-01", "2026-12-20"], 19) == [2, 0, 1, 0]
+    assert max(issue_timeline_phone.lanes([f"2026-10-{d:02}" for d in range(1, 10)], 19)) == 3  # never more than four
+
+
+def test_a_hostile_name_stays_inert_in_the_narrow_figures(tfx):
+    m = _model(tfx)
+    m["periods"] = [dict(p, name_entered="</script><script>alert(1)</script> & <b>x</b>") for p in m["periods"]]
+    html = issue_timeline.chart_html(m)
+    assert len(trends.script_hashes(html)) == 2
+    for fig in _figures(html)[1]:
+        said = " ".join(a["text"] for a in fig["layout"]["annotations"])
+        assert "<script>" not in said and "<b>" not in said and "&lt;b&gt;" in said
+
+
 # ---- the route ----------------------------------------------------------------------------
 
 
@@ -283,7 +328,7 @@ def test_saves_and_unrated_check_ins_of_one_day_share_one_point_with_every_hover
     later = {"ts": "2026-03-02T03:00:00Z", "answers": m["answers"][0]["answers"][1:2]}
     m["answers"] = [save, later]
     html = issue_timeline.chart_html(m)
-    assert "20:30" in html and "22:00" in html and html.count("1 history answer") == 2  # one point, both hovers
+    assert "20:30" in html and "22:00" in html and html.split("var tiers = ")[0].count("1 history answer") == 2  # one point, both hovers, in the wide figure
 
 
 # ---- history answers ----------------------------------------------------------------------

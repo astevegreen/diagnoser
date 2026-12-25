@@ -46,7 +46,7 @@ import sqlite3
 from collections import Counter
 from datetime import date, datetime, timedelta
 
-from diagnoser import dates, history_form, measurements, regimen, trends, trust
+from diagnoser import dates, history_form, issue_timeline_phone, measurements, regimen, trends, trust
 from diagnoser.home_readings import Log
 from diagnoser.issues import Book, day_of, labs_said, onset_shape
 from diagnoser.records import HAPPENED
@@ -237,7 +237,8 @@ def _unchecked(r: dict) -> str:
 
 def chart_html(m: dict, theme: str = "") -> str:
     """A standalone page with one Plotly figure; the route gives it the policy `trends.chart_csp` computes.
-    `theme` is the Appearance pick (`trends.chart_css`)."""
+    `theme` is the Appearance pick (`trends.chart_css`). A narrow window gets its own layout of the same figure
+    (`issue_timeline_phone`)."""
     import plotly.graph_objects as go
     from plotly.subplots import make_subplots
 
@@ -315,4 +316,5 @@ def chart_html(m: dict, theme: str = "") -> str:
         title={"text": f"{trends.plain(title)}<br><sup>{' · '.join(notes)}</sup>"}, height=total + 150, template="plotly_white", hovermode="closest",
         margin={"l": 60, "r": 20, "t": 100, "b": 50}, paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)",
     )
-    return trends.page_html(fig, title, theme=theme, panels=len(panels))
+    return trends.page_html(fig, title, theme=theme, panels=len(panels),
+                            narrow_script=issue_timeline_phone.script(fig, panels, trends.plain(title), notes))
