@@ -389,13 +389,17 @@ class Log:
         return [p for p in self.periods if p["course"] == wanted] if wanted is not None else []
 
     def surely_untaken(self, course: int) -> bool:
-        """Whether a course surely had no day taken: it was stopped, and no day its dates can mean is a planned day. A
-        course still open, one without planned dates, one whose vague dates leave a day possible and one with no start
-        date (it may have begun before any plan) all may have had one."""
+        """Whether a course surely had no day taken: every day its stop can mean is before its first planned day, and
+        nothing else on it says otherwise. Stricter than `never_taken`, as a red flag hangs on it. Any doubt is a no: a course still
+        open or without planned dates, an unknown start (it may have begun before any plan), a stop on the first planned
+        day (one dose, that morning), a stop for a side effect or with any reason typed, a dose change."""
         mine = [p for p in self.periods if p["course"] == course]
-        if not mine or mine[-1]["stop_precision"] is None or mine[0]["start_precision"] == "unknown":
+        plan = self.plans.get(course)
+        if len(mine) != 1 or not plan or mine[0]["stop_precision"] is None or mine[0]["start_precision"] == "unknown":
             return False
-        return not any(_cut(p, self.plans.get(course, ())) for p in mine)
+        if mine[0]["stopped_for_side_effect"] or mine[0]["stop_reason"]:
+            return False
+        return bounds(mine[0]["stop_date"], mine[0]["stop_precision"])[1] < plan[0][0]
 
     def never_taken(self) -> list[dict]:
         """The last period of each stopped course that surely ran on none of its planned days, in the logged order: it was

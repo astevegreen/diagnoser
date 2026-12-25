@@ -62,7 +62,10 @@ PLAN = ("2026-02-10", "2026-02-20")
 
 @pytest.mark.parametrize("start,stop,ranges,fires", [
     ("2026-02-01", "2026-02-05", [PLAN], False),
-    ("2026-02-01", "2026-02-10", [PLAN], False),  # the stop is the first day not taken
+    ("2026-02-01", "2026-02-09", [PLAN], False),
+    ("2026-02-01", "2026-02-10", [PLAN], True),  # stopped on the first planned day: a dose that morning is possible
+    ("2026-02-10", "2026-02-10", [PLAN], True),
+    ("2026-02-12", "2026-02-15", [("2026-02-01", "2026-02-10"), ("2026-02-20", "2026-02-25")], True),  # between two ranges
     ("2026-02-01", "2026-02-11", [PLAN], True),
     ("2026-02-01", "2026-01", [PLAN], True),  # refused by the log (before the start), so the course is still open
     ("2026-01", "2026-01", [PLAN], False),  # whatever days they mean, none is planned
@@ -77,6 +80,20 @@ def test_a_start_raises_its_flag_unless_no_day_can_have_been_taken(start, stop, 
     assert fired(*before(), *course(start, stop, *ranges)) == (FLAG if fires else [])
 
 
+@pytest.mark.parametrize("said", [{"side_effect": True}, {"stop_reason": "Zindle got worse"}])
+def test_a_stop_that_hints_at_a_dose_leaves_the_flag(said):
+    """A side effect says it was taken, whatever the dates say; a typed reason may."""
+    start, plan, stop = course("2026-02-01", "2026-02-05", PLAN)
+    assert fired(*before(), start, plan, stop) == []
+    assert fired(*before(), start, plan, stop | said) == FLAG
+
+
+def test_a_dose_change_leaves_the_flag():
+    start, plan, stop = course("2026-02-01", "2026-02-05", PLAN)
+    change = ev(regimen.CHANGED, "2026-03-01T12:00:01Z", item_id=CIPRO, dose_amount=5, **of("2026-02-03")) | SAVE
+    assert fired(*before(), start, plan, change, stop) == FLAG
+
+
 def test_a_stop_saved_later_never_takes_the_banner_away():
     start, plan, stop = course("2026-02-01", "2026-02-05", PLAN)
     assert fired(*before(), start, plan) == fired(*before(), start, plan, stop | {"save_id": "sv-2"}) == FLAG
@@ -84,14 +101,14 @@ def test_a_stop_saved_later_never_takes_the_banner_away():
 
 @pytest.mark.parametrize("withdrawn", [False, True])
 def test_a_date_corrected_later_brings_the_flag_out(withdrawn):
-    """Started between two planned ranges and stopped before the second. The corrected start falls in the first. A rule
-    withdrawn in between leaves the flag, as it leaves every banner raised while it was in force."""
-    evs = [*before(), *course("2026-02-12", "2026-02-15", ("2026-02-01", "2026-02-10"), ("2026-02-20", "2026-02-25"))]
+    """The start is corrected to unknown, so it may have begun before any plan. A rule withdrawn in between leaves the
+    flag, as it leaves every banner raised while it was in force."""
+    evs = [*before(), *course("2026-02-01", "2026-02-05", PLAN)]
     assert fired(*evs) == []
     evs += [ev(sf.WITHDRAWN, "2026-03-02", rule_id="sr-fq-start")] if withdrawn else []
-    fix = ev(regimen.START_CORRECTED, "2026-03-03", item_id=CIPRO, past=True, **of("2026-02-05"))
+    fix = ev(regimen.START_CORRECTED, "2026-03-03", item_id=CIPRO, past=True, **of(None))
     assert fired(*evs, fix) == FLAG
-    assert fired(*evs, fix | of("2026-02-11")) == []
+    assert fired(*evs, fix | of("2026-01-20")) == []
 
 
 def test_starting_it_again_raises_its_own_flag():
@@ -126,6 +143,9 @@ def random_log(rnd: random.Random) -> list[dict]:
         d = rnd.choice(DAYS[min(first, 55):])
         return of(rnd.choices([d, d[:7], d[:4], None], [12, 3, 1, 1])[0])
 
+    def why():
+        return rnd.choice([{}, {}, {}, {"side_effect": True}, {"side_effect": False}, {"stop_reason": "Zindle"}])
+
     def ranges():
         cuts = sorted(rnd.sample(DAYS, 2 * rnd.choice([1, 1, 2])))
         return [{"from": a, "to": b} for a, b in zip(cuts[::2], cuts[1::2])]
@@ -151,9 +171,9 @@ def random_log(rnd: random.Random) -> list[dict]:
             if what == "course" and rnd.random() < 0.15:
                 out.append(ev(regimen.CHANGED, when(1), item_id=item, dose_amount=5, **day(), **save))
             if what == "course" and rnd.random() < 0.8:
-                out.append(ev(regimen.STOPPED, when(1), item_id=item, **day(), **save))
+                out.append(ev(regimen.STOPPED, when(1), item_id=item, **day(), **why(), **save))
         elif what == "stop":
-            out.append(ev(regimen.STOPPED, when(gap), item_id=item, **day(), **save))
+            out.append(ev(regimen.STOPPED, when(gap), item_id=item, **day(), **why(), **save))
         elif what == "change":
             out.append(ev(regimen.CHANGED, when(gap), item_id=item, dose_amount=5, **day(), **save))
         elif what == "plan":
@@ -176,13 +196,16 @@ def random_log(rnd: random.Random) -> list[dict]:
 
 
 def surely_untaken(log: regimen.Log, number: int) -> bool:
-    """Day by day, and apart from the log's own arithmetic: no planned day can be on or after the start and before the stop."""
+    """Day by day, and apart from the log's own arithmetic: every day the stop can mean is before every planned day,
+    and nothing hints at a dose (a side effect, a reason, a dose change)."""
     mine = [p for p in log.periods if p["course"] == number]
     start, stop, plan = mine[0]["start_date"], mine[-1]["stop_date"], log.plans.get(number)
     if start is None or stop is None or not plan:  # vague to the point of saying nothing, still open, or no planned dates
         return False
-    first, last = min(d for d in ALL_DAYS if d.startswith(start)), max(d for d in ALL_DAYS if d.startswith(stop))
-    return not any(first <= d < last for a, b in plan for d in ALL_DAYS if a <= d <= b)
+    if len(mine) > 1 or any(p["stopped_for_side_effect"] or p["stop_reason"] for p in mine):
+        return False
+    stops, planned = {d for d in ALL_DAYS if d.startswith(stop)}, {d for a, b in plan for d in ALL_DAYS if a <= d <= b}
+    return bool(stops and planned) and all(s < d for s in stops for d in planned)
 
 
 def compare(evs: list[dict], old: issues.Book) -> tuple[int, int]:
