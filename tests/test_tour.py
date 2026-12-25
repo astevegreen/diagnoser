@@ -206,6 +206,15 @@ def test_every_marker_in_a_template_is_a_step_target_and_back():
     assert not bad_nav, f"steps point at sidebar links that don't exist: {bad_nav}"
 
 
+def test_the_setup_steps_follow_the_page_and_say_what_the_privacy_list_covers():
+    steps = [s for s in tour.load().steps if s.page == "/setup" and not s.target.startswith("nav:")]
+    on_page = MARKER.findall((TEMPLATES / "setup.html").read_text(encoding="utf-8"))
+    assert [s.target for s in steps] == sorted((s.target for s in steps), key=on_page.index)
+    privacy = " ".join(next(s for s in steps if s.target == "setup-privacy").text)
+    assert "before any AI tool sees them" not in privacy
+    assert "Gemini reader go as they are" in privacy
+
+
 def test_the_steps_file_says_how_to_change_it_and_marks_medical_steps():
     text = tour.STEPS_FILE.read_text(encoding="utf-8")
     assert "docs/tour.md" in text

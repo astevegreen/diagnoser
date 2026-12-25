@@ -156,14 +156,19 @@ def router(state) -> APIRouter:
             out.append(item | {"row_key": rk, "crop_url": crop_url})
         return out
 
+    def _questions(base: Path | None, profile: str) -> dict:
+        """The owner's own questions for the box, and the AI draft listed under it."""
+        if not base or not profile:
+            return {"questions_text": "", "ai_draft": None}
+        made = brief_agent.for_page(base, profile, date.today().isoformat())
+        return {"questions_text": "\n".join(made["own"]), "ai_draft": made["draft"]}
+
     @r.get("/briefs")
     async def briefs_page(request: Request, profile: str = "", msg: str = ""):
         cfg = _load(state)
         base = cfg.data_root if cfg is not None and cfg.data_root else None
         tokens = [t for t, _ in _profiles(base)]
         chosen = _resolve_profile(request, tokens, profile)
-        latest_q = brief_agent.latest(base, chosen, date.today().isoformat()) if base and chosen else None
-        questions = latest_q["questions"] if latest_q else []
         resp = _render(
             "briefs.html",
             mode=state.mode,
@@ -173,8 +178,7 @@ def router(state) -> APIRouter:
             sections=[(n, brief.TITLES[n]) for n in brief.SECTIONS],
             offer_set=brief.set_view_ready(),
             brief_confirm_rows=_brief_confirm_rows(base, chosen),
-            questions=questions,
-            questions_text="\n".join(questions),
+            **_questions(base, chosen),
             message=MESSAGES.get(msg),
             error=None,
             nav=build_nav_context(state, request, cfg, chosen),
@@ -191,8 +195,12 @@ def router(state) -> APIRouter:
         form = await request.form()
         raw_text = form.get("questions")
         raw_str = raw_text if isinstance(raw_text, str) else ""
+        aside = form.get("action") == "set_aside"
         try:
-            brief_agent.save_owner_questions(cfg.data_root, profile, raw_str.splitlines())
+            if aside:
+                brief_agent.set_draft_aside(cfg.data_root, profile, str(form.get("draft") or ""))
+            else:
+                brief_agent.save_owner_questions(cfg.data_root, profile, raw_str.splitlines())
         except (UserError, OSError) as exc:
             why = f"{exc}." if isinstance(exc, UserError) else "the file couldn't be written. Try again."
             return _render(
@@ -205,13 +213,13 @@ def router(state) -> APIRouter:
                 sections=[(n, brief.TITLES[n]) for n in brief.SECTIONS],
                 offer_set=brief.set_view_ready(),
                 brief_confirm_rows=_brief_confirm_rows(cfg.data_root, profile),
-                questions=[],
-                questions_text=raw_str,
+                **_questions(cfg.data_root, profile) | ({} if aside else {"questions_text": raw_str}),
                 message=None,
                 error=f"Questions couldn't be saved: {why}",
                 nav=build_nav_context(state, request, cfg, profile),
             )
-        return RedirectResponse(f"/briefs?profile={profile}&msg=brief_questions_saved#questions", status_code=303)
+        msg = "brief_draft_set_aside" if aside else "brief_questions_saved"
+        return RedirectResponse(f"/briefs?profile={profile}&msg={msg}#questions", status_code=303)
 
     def tokens_of(cfg) -> list[str]:
         return [t for t, _ in _profiles(cfg.data_root if cfg is not None and cfg.data_root else None)]
@@ -243,8 +251,6 @@ def router(state) -> APIRouter:
         today = date.today().isoformat()  # one day for the folder and the redirect, even across midnight
 
         def failed(why: str):
-            latest_q = brief_agent.latest(cfg.data_root, profile, today)
-            questions = latest_q["questions"] if latest_q else []
             return _render(
                 "briefs.html",
                 422,
@@ -255,8 +261,7 @@ def router(state) -> APIRouter:
                 sections=[(n, brief.TITLES[n]) for n in brief.SECTIONS],
                 offer_set=brief.set_view_ready(),
                 brief_confirm_rows=_brief_confirm_rows(cfg.data_root, profile),
-                questions=questions,
-                questions_text="\n".join(questions),
+                **_questions(cfg.data_root, profile),
                 message=None,
                 error=f"The brief couldn't be saved: {why}",
                 nav=build_nav_context(state, request, cfg, profile),

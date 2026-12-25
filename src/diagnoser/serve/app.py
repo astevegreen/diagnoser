@@ -160,6 +160,7 @@ MESSAGES = {
     "auto_read_on": ("ok", "Auto-read for digital lab PDFs is on. Unconfirmed rows from qualified models and reviewed labs are now applied."),
     "auto_read_off": ("ok", "Auto-read for digital lab PDFs is off. All unconfirmed auto-read rows have returned to Review without moving any files."),
     "brief_questions_saved": ("ok", "Questions for the doctor saved. They will appear on the brief."),
+    "brief_draft_set_aside": ("ok", "Those drafted questions won't be printed. Your own are unchanged, and a new draft would show here."),
     "mapped": ("ok", "Saved to the map. Press Update database on Setup to fill the codes into the cache."),
     "mapped_warn": ("warn", "Saved to the map, but some of its rows won't convert under that code: they get no standard value and stay "
                     "out of the trend charts. The map below says which. Press Update database on Setup to fill the codes into the cache."),
@@ -176,10 +177,11 @@ MESSAGES = {
     "med_added": ("ok", "Added to the log."),
     "med_started": ("ok", "Started. It is on the current list."),
     "med_start_corrected": ("ok", "Start date corrected."),
+    "med_start_corrected_planned": ("ok", "Start date saved. The list still shows a planned first day, because an item with planned dates counts only inside them. If that day is wrong, change its planned dates."),
     "med_changed": ("ok", "New dose saved; the history keeps the old one."),
     "med_stopped": ("ok", "Stopped. It left the current list and stays in the history."),
     "med_confirmed": ("ok", "Current list confirmed for today."),
-    "auto_lookup_on": ("ok", "Automatic medication name lookup is on. New medication names will be looked up in the background after you save (sending only the names to RxNav, openFDA and NIH's DSLD)."),
+    "auto_lookup_on": ("ok", "Automatic medication name lookup is on. After you save a medication, the names still waiting for everyone here are looked up in the background. Only medicine and ingredient names go to RxNav, openFDA and NIH's DSLD, with no person named."),
     "auto_lookup_off": ("ok", "Automatic medication name lookup is off. Names are only looked up when you press Look up medication names on Setup."),
     "med_planned": ("ok", "Planned dates saved. The item counts as current only inside them."),
     "med_plan_cleared": ("ok", "Planned dates taken away. The item counts as current until it is stopped."),
@@ -219,7 +221,7 @@ MESSAGES = {
     "masked_saved": ("ok", "Privacy list updated."),
     "setup_profile_saved": ("ok", "Profile settings saved."),
     "setup_profile_saved_ranges": ("ok", "Profile settings saved. My set range uses the new birth date or sex from the next Update database."),
-    "profile_added": ("ok", "New person added. Next, fill in their privacy list below so their names and details are removed before any AI tool sees their records."),
+    "profile_added": ("ok", "New person added. Next, fill in their privacy list below, so their names and details are removed from extracted records, text files and what AI tools read. Scans, photos and clinic PDFs sent to Google's Gemini reader still go as they are."),
     "gemini_key_saved": ("ok", "AI reader key saved in your Windows password vault."),
     "gemini_key_demo": ("ok", "AI reader key saved for this demo session only. Your real Windows password vault was not touched."),
     "excludes_saved": ("ok", "Folder and pattern exclusions saved."),
@@ -366,6 +368,14 @@ class ServeState:
 
     def set_rebuild_notice(self, level: str, text: str) -> None:
         with self._lock:
+            self.rebuild_notice = (level, text)
+
+    def add_rebuild_notice(self, level: str, text: str) -> None:
+        """As `set_rebuild_notice`, keeping what an earlier notice not yet shown said."""
+        with self._lock:
+            if self.rebuild_notice is not None:
+                level = "warn" if "warn" in (level, self.rebuild_notice[0]) else level
+                text = f"{self.rebuild_notice[1]} {text}"
             self.rebuild_notice = (level, text)
 
     def pop_rebuild_notice(self) -> tuple[str, str] | None:
@@ -936,6 +946,7 @@ def create_app(state: ServeState) -> FastAPI:
         home_note: dict | None = None,
         home_note_error: str | None = None,
         home_note_typed: dict | None = None,
+        undo: str = "",
     ):
         from diagnoser import genome
         from diagnoser.serve import dashboard, loose_ends
@@ -967,6 +978,7 @@ def create_app(state: ServeState) -> FastAPI:
             home_note=home_note,
             home_note_error=home_note_error,
             home_note_typed=home_note_typed,
+            undo_checkin=undo if msg == "checkin_logged" and _EVENT_ID_RE.fullmatch(undo) else "",
             tour_offer=_tour.offer(state, request, active),
             active_profile=active,
             nav=build_nav_context(state, request, cfg, active),
@@ -977,8 +989,8 @@ def create_app(state: ServeState) -> FastAPI:
         return resp
 
     @app.get("/")
-    async def index(request: Request, msg: str = "", profile: str = ""):
-        return _render_home(request, msg=msg, profile=profile)
+    async def index(request: Request, msg: str = "", profile: str = "", undo: str = ""):
+        return _render_home(request, msg=msg, profile=profile, undo=undo)
 
     @app.post("/home/scan-papers")
     def home_scan_papers():
@@ -992,6 +1004,19 @@ def create_app(state: ServeState) -> FastAPI:
             return RedirectResponse("/#dash-records", status_code=303)
         try:
             summary = setup_page.run_inventory_action(state, cfg)
+            preview = setup_page.preview_extract(cfg)
+            inv = inventory.Inventory.load_or_empty(cfg.data_root / "private" / "inventory.json")
+            owners = inventory.root_owners(cfg.data_root)
+            waiting_author = setup_page.waiting_for_owner(cfg.data_root, inv)
+            if preview.total_ready > 0 or preview.unmapped_csv > 0 or waiting_author > 0:
+                return RedirectResponse("/setup/run/extract", status_code=303)
+            if inventory.needs_profile(inv, owners):
+                return RedirectResponse("/inventory#assign", status_code=303)
+            state.set_home_notice(
+                "ok",
+                f"Checked your folders: no new papers waiting. {setup_page.redact_message(state.ctx, cfg, summary)}",
+            )
+            return RedirectResponse("/#dash-records", status_code=303)
         except GateRefused as exc:
             plain, _ = setup_page.explain_error(
                 state.ctx, cfg, str(exc), action="inventory", status_code=403, is_fixtures=(state.mode == "fixtures"),
@@ -1010,20 +1035,6 @@ def create_app(state: ServeState) -> FastAPI:
             return RedirectResponse("/#dash-records", status_code=303)
         finally:
             state.run_lock.release()
-        preview = setup_page.preview_extract(cfg)
-        inv = inventory.Inventory.load_or_empty(cfg.data_root / "private" / "inventory.json")
-        owners = inventory.root_owners(cfg.data_root)
-        waiting_author = setup_page.waiting_for_owner(cfg.data_root, inv)
-        pending_profiles = len(inventory.needs_profile(inv, owners))
-        if preview.total_ready > 0 or preview.unmapped_csv > 0 or waiting_author > 0:
-            return RedirectResponse("/setup/run/extract", status_code=303)
-        if pending_profiles > 0:
-            return RedirectResponse("/inventory#assign", status_code=303)
-        state.set_home_notice(
-            "ok",
-            f"Checked your folders: no new papers waiting. {setup_page.redact_message(state.ctx, cfg, summary)}",
-        )
-        return RedirectResponse("/#dash-records", status_code=303)
 
     @app.post("/home/quick-note/{profile}")
     async def home_quick_note(profile: str, request: Request):
@@ -1034,33 +1045,53 @@ def create_app(state: ServeState) -> FastAPI:
             return RedirectResponse("/", status_code=303)
         form = {k: v for k, v in (await request.form()).items() if isinstance(v, str)}
         action = form.get("action")
+
+        def draft(text: str, form_id: str) -> dict | None:
+            """The note read into a check-in's fields; None when the files it is read against can't be read."""
+            try:
+                return phone_queue.draft_quick_note(cfg.data_root, profile, text) | {"form_id": form_id}
+            except (UserError, OSError):
+                return None
+
         if action == "draft":
             text = " ".join((form.get("note") or "").split())
             if not text:
                 return _render_home(request, profile=profile, status=422, home_note_error="Type a quick note first")
-            draft_model = phone_queue.draft_quick_note(cfg.data_root, profile, text)
+            draft_model = draft(text, secrets.token_hex(8))
+            if draft_model is None:
+                return _render_home(
+                    request,
+                    profile=profile,
+                    status=422,
+                    home_note_error="your files couldn't be read; your note is still below, so try again",
+                    home_note_typed={"notes": text},
+                )
             return _render_home(request, profile=profile, status=200, home_note=draft_model)
         if action == "confirm":
+            form_id = form.get("form_id") or ""
             try:
                 book = issues.load(cfg.data_root, profile)
                 issue_id = str(form.get("issue_id") or "")
                 if (profile, issue_id) not in book.issues:
                     raise UserError("pick the issue this note is about")
-                checkin = issues.checkin_event(cfg.data_root, issue_id, form, None)
-                issues._write(cfg.data_root, book, profile, cfg.machine_id, [], checkin)
+                sent = {"form_id": form_id} if re.fullmatch(r"[0-9a-f]{16}", form_id) else {}
+                checkin = issues.checkin_event(cfg.data_root, issue_id, form, None, **sent)
+                checkin_id = issues.already_logged(cfg.data_root, profile, book, checkin)
+                if checkin_id is None:
+                    issues._write(cfg.data_root, book, profile, cfg.machine_id, [], checkin)
+                    checkin_id = checkin["id"]
             except (UserError, OSError) as exc:
-                reason = str(exc) if isinstance(exc, UserError) else "a file couldn't be written; try again"
-                draft_model = phone_queue.draft_quick_note(cfg.data_root, profile, form.get("notes") or "")
+                reason = str(exc) if isinstance(exc, UserError) else "a file couldn't be read or written; try again"
                 return _render_home(
                     request,
                     profile=profile,
                     status=422,
-                    home_note=draft_model,
+                    home_note=draft(form.get("notes") or "", form_id),
                     home_note_error=reason,
                     home_note_typed=form,
                 )
             _auto_rebuild(state, cfg)
-            return RedirectResponse(f"/?profile={profile}&msg=checkin_logged#home-quick-note", status_code=303)
+            return RedirectResponse(f"/?profile={profile}&msg=checkin_logged&undo={checkin_id}#home-quick-note", status_code=303)
         return RedirectResponse(f"/?profile={profile}#home-quick-note", status_code=303)
 
     @app.post("/settings/profile")
@@ -2260,25 +2291,37 @@ def create_app(state: ServeState) -> FastAPI:
             return None
         if getattr(state, "mode", "real") == "fixtures":
             return None
+        not_looked_up = "Medication names weren't looked up automatically"
+
+        def _say(what: str, exc: Exception) -> None:
+            """The next page that loads says why: nobody is waiting on this lookup to hear it otherwise."""
+            state.add_rebuild_notice("warn", f"{what} ({setup_page.redact_message(state.ctx, cfg, str(exc))}).")
+
         try:
             gates.check_encryption(state.ctx, cfg, what="Look up medication names")
-        except GateRefused:
+        except GateRefused as exc:
+            _say(not_looked_up, exc)
             return None
         try:
             if not rxnorm.pending_names(cfg.data_root):
                 return None
-        except (UserError, OSError):
+        except UserError as exc:
+            _say(not_looked_up, exc)
+            return None
+        except OSError:
             return None
         if not state.run_lock.acquire(blocking=False):
             return None
 
         def _worker() -> None:
+            what = not_looked_up
             try:
                 setup_page.run_refs_action(state, cfg)
+                what = "Medication names were looked up, but the database wasn't refreshed"
                 gates.check_encryption(state.ctx, cfg, what="Update database")
                 rebuild.run_rebuild(state.ctx, cfg)
-            except (GateRefused, UserError):
-                pass
+            except (GateRefused, UserError) as exc:
+                _say(what, exc)
             except Exception as exc:
                 state.log(exc)
             finally:
@@ -2313,13 +2356,21 @@ def create_app(state: ServeState) -> FastAPI:
             return RedirectResponse("/medications", status_code=303)
         raw = await request.form()
         form: dict = {k: v for k, v in raw.items() if isinstance(v, str)}
-        form["items"] = [v for v in raw.getlist("items") if isinstance(v, str)]
+        for many in ("items", "shown"):
+            form[many] = [v for v in raw.getlist(many) if isinstance(v, str)]
         try:
             msg = medications.act(cfg.data_root, profile, form, cfg.machine_id, cache_db=state.ctx.cache_db)
         except (UserError, OSError) as exc:
             # An OSError's text can hold a path, so it gets a fixed message.
             reason = str(exc) if isinstance(exc, UserError) else "the event file couldn't be written; try again"
-            model = _medications_model(request, cfg, profile)
+            try:
+                model = _medications_model(request, cfg, profile)
+            except (UserError, OSError):
+                if form.get("return_to") != "home":
+                    raise
+                # Medications can't be shown either: Home can, and says the list couldn't be read.
+                state.set_home_notice("fail", f"Not saved: {reason}.")
+                return RedirectResponse(f"/?profile={profile}#dash-medications", status_code=303)
             return _render(
                 "medications.html",
                 422,

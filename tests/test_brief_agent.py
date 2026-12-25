@@ -202,6 +202,71 @@ def test_the_newest_draft_wins_and_a_broken_one_prints_nothing(bfx):
     assert b["sections"]["questions"]["placeholder"]
 
 
+OWN = ["Ask about evening fatigue", "Recheck the thyroid panel"]
+
+
+def _file(fx, day, name):
+    return brief.export_dir(fx.data_root, "pa", day) / name
+
+
+def test_the_owners_questions_and_a_draft_are_both_kept_whichever_is_saved_last(bfx):
+    day = "2026-11-20"
+    brief_agent.save_owner_questions(bfx.data_root, "pa", OWN, day)
+    brief_agent.draft(bfx.data_root, bfx.ctx.cache_db, "pa", QUESTIONS, day)
+    both = {"drafted": None, "questions": [*OWN, *(f"{q} (drafted {day})" for q in QUESTIONS)]}
+    assert brief_agent.latest(bfx.data_root, "pa", TODAY) == both
+    brief_agent.save_owner_questions(bfx.data_root, "pa", OWN, day)  # and the other way round
+    assert brief_agent.latest(bfx.data_root, "pa", TODAY) == both
+    html = brief.render_html(brief.current(bfx.data_root, bfx.ctx.cache_db, "pa", TODAY))
+    assert all(q in html for q in OWN + QUESTIONS) and f"<small>drafted {day}</small>" not in html
+
+    # A newer day's draft doesn't hide the owner's: theirs stay first, and five print.
+    newer = ["Newer one?", "Newer two?", "Newer three?", "Newer four?"]
+    brief_agent.draft(bfx.data_root, bfx.ctx.cache_db, "pa", newer, "2026-11-25")
+    got = brief_agent.latest(bfx.data_root, "pa", TODAY)["questions"]
+    assert got == [*OWN, *(f"{q} (drafted 2026-11-25)" for q in newer[:3])]
+    assert brief_agent.not_printed(bfx.data_root, "pa", newer, TODAY) == 1
+    page = brief_agent.for_page(bfx.data_root, "pa", TODAY)
+    assert page["own"] == OWN and [r["prints"] for r in page["draft"]["rows"]] == [True, True, True, False]
+
+
+def test_an_owners_list_saved_before_it_had_its_own_file_is_read_and_never_written_over(bfx):
+    day = "2026-11-20"
+    brief_agent.draft(bfx.data_root, bfx.ctx.cache_db, "pa", ["An older draft?", *QUESTIONS[:2]], "2026-11-01")
+    legacy = _file(bfx, day, brief_agent.DRAFT)
+    legacy.parent.mkdir(parents=True)
+    legacy.write_text(json.dumps({"kind": "brief_questions", "profile": "pa", "drafted": day, "by": "owner", "questions": OWN}),
+                      encoding="utf-8")
+    # As before: the owner's alone, with no drafted day, and the older draft stays hidden.
+    assert brief_agent.latest(bfx.data_root, "pa", TODAY) == {"drafted": None, "questions": OWN}
+    brief_agent.draft(bfx.data_root, bfx.ctx.cache_db, "pa", QUESTIONS, day)
+    assert json.loads(_file(bfx, day, brief_agent.OWNER).read_text(encoding="utf-8"))["questions"] == OWN
+    assert brief_agent.latest(bfx.data_root, "pa", TODAY)["questions"][:2] == OWN
+
+
+def test_a_draft_set_aside_stays_off_until_a_different_one(bfx):
+    brief_agent.draft(bfx.data_root, bfx.ctx.cache_db, "pa", QUESTIONS, "2026-11-20")
+    seen = brief_agent.for_page(bfx.data_root, "pa", TODAY)["draft"]["id"]
+    brief_agent.draft(bfx.data_root, bfx.ctx.cache_db, "pa", ["Arrived since?", *QUESTIONS], "2026-11-21")
+    with pytest.raises(UserError, match="newer draft"):
+        brief_agent.set_draft_aside(bfx.data_root, "pa", seen, TODAY)
+    seen = brief_agent.for_page(bfx.data_root, "pa", TODAY)["draft"]["id"]
+    brief_agent.set_draft_aside(bfx.data_root, "pa", seen, TODAY)
+    assert brief_agent.latest(bfx.data_root, "pa", TODAY) is None
+    brief_agent.save_owner_questions(bfx.data_root, "pa", OWN, TODAY)  # saving their own keeps it aside
+    assert brief_agent.latest(bfx.data_root, "pa", TODAY) == {"drafted": None, "questions": OWN}
+    brief_agent.draft(bfx.data_root, bfx.ctx.cache_db, "pa", QUESTIONS, TODAY)
+    assert len(brief_agent.latest(bfx.data_root, "pa", TODAY)["questions"]) == 5
+
+
+def test_drafting_says_when_the_owners_questions_leave_no_room(bfx, run):
+    confirm_settings(bfx)
+    brief_agent.save_owner_questions(bfx.data_root, "pa", [f"Own point {n}" for n in range(1, 5)])
+    code, out, err = run(bfx.ctx, "brief", "questions", "pa", *_ask(QUESTIONS))
+    assert code == 0 and "Of these, 2 won't print" in out, err
+    assert not any(q in out + err for q in QUESTIONS)
+
+
 def test_a_question_is_escaped_on_the_page(bfx):
     brief_agent.draft(bfx.data_root, bfx.ctx.cache_db, "pa", ["<script>bad()</script>?", *QUESTIONS], TODAY)
     html = brief.render_html(brief.current(bfx.data_root, bfx.ctx.cache_db, "pa", TODAY))

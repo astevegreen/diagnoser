@@ -88,6 +88,7 @@ def build_model(state: Any, cfg: MachineConfig | None, active_profile: str, *, i
         "meds_confirmed_date": None,
         "meds_confirmed_age": None,
         "meds_reconcile_count": 0,
+        "meds_unread": False,  # an empty list that couldn't be read must not be offered for confirming
         "follow_ups_open_count": 0,
         "follow_ups_overdue_count": 0,
         "follow_ups_due_soon_count": 0,
@@ -141,6 +142,7 @@ def build_model(state: Any, cfg: MachineConfig | None, active_profile: str, *, i
                 med = None
         except (UserError, OSError):
             med = None
+        model["meds_unread"] = med is None
         if med is not None:
             confirmed = med.get("confirmed")
             current = med.get("current", [])

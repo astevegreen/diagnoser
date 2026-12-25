@@ -529,3 +529,61 @@ def test_correct_start_date_full_partial_unknown_and_guards(fx):
     page = c.get("/medications?profile=pa").text
     assert 'value="fix_start"' in page
     assert "Correct start date" in page
+
+
+def test_a_start_corrected_to_before_the_planned_dates_says_why_the_list_shows_another_day(fx):
+    c = _client(fx)
+    first = (date.today() - timedelta(days=20)).isoformat()
+    last = (date.today() + timedelta(days=20)).isoformat()
+    earlier = (date.today() - timedelta(days=30)).isoformat()
+    _add(c, name="PlannedMed", date=first, dose_amount="5", dose_unit="mg", plan_from_1=first, plan_to_1=last)
+    item_id = next(iter(_log(fx).items))
+
+    r = _post(c, {"action": "fix_start", "item_id": item_id, "date": earlier})
+    assert r.status_code == 303 and "msg=med_start_corrected_planned" in r.headers["location"]
+    page = c.get(r.headers["location"]).text
+    assert f"since {first}" in page and "The list still shows a planned first day" in page
+    # A day inside the plan is the day shown, so the plain message stands.
+    inside = (date.today() - timedelta(days=15)).isoformat()
+    r = _post(c, {"action": "fix_start", "item_id": item_id, "date": inside})
+    assert "msg=med_start_corrected_planned" not in r.headers["location"] and f"since {inside}" in c.get(r.headers["location"]).text
+
+
+def test_the_auto_lookup_says_which_names_go_where(fx):
+    state, c = _real_client(fx)
+    page = " ".join(c.get("/medications?profile=pa").text.split())
+    assert "the names still waiting for everyone here, not only the new one" in page
+    assert "RxNav and openFDA" in page and "DSLD" in page and "genome reports to RxNav" in page and "No person is named." in page
+    t = c.post("/medications/pa/auto-lookup", data={"auto_lookup_names": "on"}, headers=POST)
+    told = " ".join(c.get(t.headers["location"]).text.split())
+    assert "sending only the names" not in told and "the names still waiting for everyone here are looked up" in told
+
+
+@pytest.mark.parametrize("where", ["gate", "names", "lookup", "rebuild"])
+def test_an_auto_lookup_that_is_refused_says_why_on_the_next_page(fx, monkeypatch, where):
+    from diagnoser import gates, rebuild, rxnorm, setup_page
+    from diagnoser.errors import UserError
+
+    state, c = _real_client(fx)
+    c.post("/medications/pa/auto-lookup", data={"auto_lookup_names": "on"}, headers=POST)
+
+    def refuse(*args, **kwargs):
+        raise (gates.GateRefused if where == "gate" else UserError)("a made-up reason")
+
+    monkeypatch.setattr(rxnorm, "pending_names", lambda root, profile=None: ["Examplestatin"])
+    monkeypatch.setattr(setup_page, "run_refs_action", lambda s, cfg: "ok")
+    monkeypatch.setattr(rebuild, "run_rebuild", lambda ctx, cfg: ({}, 0))
+    if where == "gate":
+        monkeypatch.setattr(gates, "check_encryption", refuse)
+    else:
+        owner, name = {"names": (rxnorm, "pending_names"), "lookup": (setup_page, "run_refs_action"),
+                       "rebuild": (rebuild, "run_rebuild")}[where]
+        monkeypatch.setattr(owner, name, refuse)
+
+    r = _add(c, name="Examplestatin")
+    if state.bg_refs_thread is not None:
+        state.bg_refs_thread.join(timeout=5)
+    page = c.get(r.headers["location"]).text
+    said = "Medication names were looked up, but the database" if where == "rebuild" else "Medication names weren&#39;t looked up automatically"
+    assert said in page and "a made-up reason" in page
+    assert "a made-up reason" not in c.get("/medications?profile=pa").text  # said once

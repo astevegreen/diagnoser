@@ -64,7 +64,9 @@ def test_adding_a_person_from_the_page_writes_their_profile_and_opens_their_priv
     assert layout.check_layout(fx.data_root).ok
 
     page = client.get("/setup?msg=profile_added").text
-    assert "New person added" in page
+    assert "New person added" in page and "before any AI tool sees" not in page
+    assert "Gemini reader still go as they are." in page.replace("&#39;", "'")
+    assert "Add someone else in the household" in page
     assert 'action="/setup/identities"' in page and 'value="pc"' in page
     assert '<section id="identities"' in page and "<details class=\"setup-disclosure\" open>" in page
 

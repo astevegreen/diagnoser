@@ -723,6 +723,9 @@ def cmd_brief(ctx: Context, args, out: _Out) -> int:
     elif action == "questions":
         n = brief_agent.draft(cfg.data_root, ctx.cache_db, profile, args.question or [])
         out(f"Saved {n} drafted question(s) for profile {profile}. The next brief prints them, with today's date as the drafting day.")
+        if left := brief_agent.not_printed(cfg.data_root, profile, args.question):
+            out(f"Of these, {left} won't print: the brief holds {brief_agent.MAX_QUESTIONS} questions and the owner's own come first, "
+                "or the owner set this draft aside. The Briefs page shows the draft unless it was set aside.")
     else:
         path, counts = brief.render(cfg, ctx.cache_db, profile, view=brief.check_view(args.view))
         out(brief.summary(profile, counts))

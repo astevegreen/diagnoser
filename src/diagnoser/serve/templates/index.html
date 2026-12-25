@@ -149,7 +149,9 @@
     <header class="dash-card-head">
       <h2>Medications</h2>
       {% if active_profile %}
-      {% if dash.meds_stale %}
+      {% if dash.meds_unread %}
+      <span class="badge warn">Couldn't be read</span>
+      {% elif dash.meds_stale %}
       <span class="badge warn">Confirmation due</span>
       {% else %}
       <span class="badge ok">Confirmed</span>
@@ -158,6 +160,10 @@
     </header>
     {% if not active_profile %}
     <p class="muted">Add a profile in <code>private/profiles.toml</code> to track medications.</p>
+    {% elif dash.meds_unread %}
+    <div class="dash-card-body">
+      <p class="dash-note warn">The medication list couldn't be read just now, so it isn't shown and can't be confirmed. Nothing was changed. Reload this page to try again.</p>
+    </div>
     {% else %}
     <div class="dash-card-body">
       <p class="kpi-line"><strong>{{ dash.meds_current_count }}</strong> item{{ '' if dash.meds_current_count == 1 else 's' }} currently taken.</p>
@@ -179,10 +185,12 @@
         <ul class="dash-list med-confirm-list">
           {% for m in dash.meds_current %}
           <li>
-            <label><input type="checkbox" name="items" value="{{ m.item_id }}" checked> <strong>{{ m.name }}</strong>{% if m.dose %} <span class="muted">{{ m.dose }}</span>{% endif %}</label>
+            <input type="hidden" name="shown" value="{{ m.item_id }}">
+            <label><input type="checkbox" name="items" value="{{ m.item_id }}" checked> <strong>{{ m.name }}</strong>{% if m.dose %} <span class="muted">{{ m.dose }}</span>{% endif %}{% if m.since %} <span class="muted">since {{ m.since }}</span>{% endif %}</label>
           </li>
           {% endfor %}
         </ul>
+        <p class="muted hint">Unticking alone doesn't stop an item. <a href="/medications?profile={{ active_profile }}#confirm">Stop it on Medications</a>.</p>
         {% else %}
         <p class="muted">Nothing is being taken.</p>
         {% endif %}
@@ -208,11 +216,23 @@
     <div class="dash-card-body">
       <p class="muted">Plain rules on this PC (no AI, no network). Nothing is saved until you confirm, and a medicine named here never changes the medication list.</p>
       {% if home_note_error %}<p class="banner fail" role="alert">Not saved: {{ home_note_error | linked }}.</p>{% endif %}
+      {% if undo_checkin %}
+      <form method="post" action="/issues/{{ active_profile }}" class="undo-bar" aria-label="Undo">
+        <input type="hidden" name="action" value="remove_checkin">
+        <input type="hidden" name="checkin_id" value="{{ undo_checkin }}">
+        <span>Wrong issue or wrong date?</span>
+        <button type="submit" class="secondary">Undo this check-in</button>
+      </form>
+      {% endif %}
+      {% if not home_note and home_note_typed %}
+      {% set others = [("How bad", home_note_typed.severity), ("Triggers", home_note_typed.triggers), ("Treatment", home_note_typed.treatment), ("Day", home_note_typed.checkin_date)] | selectattr(1) | list %}
+      {% if others %}<p>You also typed: {% for label, value in others %}{{ label }}: {{ value }}{% if not loop.last %}; {% endif %}{% endfor %}.</p>{% endif %}
+      {% endif %}
       <form method="post" action="/home/quick-note/{{ active_profile }}">
         <input type="hidden" name="action" value="draft">
         <div class="form-group">
           <label for="home-note-text">Note</label>
-          <textarea id="home-note-text" name="note" rows="2" placeholder="e.g., left knee 6/10 after stairs, took ibuprofen">{{ home_note.text if home_note else '' }}</textarea>
+          <textarea id="home-note-text" name="note" rows="2" placeholder="e.g., left knee 6/10 after stairs, took ibuprofen">{{ home_note.text if home_note else (home_note_typed.notes if home_note_typed else '') }}</textarea>
         </div>
         <button type="submit" class="secondary">Draft check-in</button>
       </form>
@@ -222,6 +242,7 @@
       {% if home_note.note_issues %}
       <form method="post" action="/home/quick-note/{{ active_profile }}" id="home-quick-note-confirm">
         <input type="hidden" name="action" value="confirm">
+        <input type="hidden" name="form_id" value="{{ home_note.form_id }}">
         <div class="form-group">
           <label for="home-note-issue">Issue</label>
           <select id="home-note-issue" name="issue_id" required><option value="">pick the issue</option>{% for i in home_note.note_issues %}<option value="{{ i.issue_id }}"{% if i.issue_id == issue %} selected{% endif %}>{{ i.title }}{% if i.status != "active" %} (closed){% endif %}</option>{% endfor %}</select>

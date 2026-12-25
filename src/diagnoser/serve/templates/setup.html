@@ -234,7 +234,7 @@
     {% endif %}
     <details id="add-person" class="setup-disclosure add-person"{% if not profiles %} open{% endif %}>
       <summary class="setup-disclosure-summary"><h3>{{ "Add the first person" if not profiles else "Add another person" }}</h3></summary>
-      <p class="muted">Add someone else in the household, such as a spouse, so their records and check-ins stay separate. Three steps: say who they are here, then fill in their privacy list, then share the phone Form with them.</p>
+      <p class="muted">{% if profiles %}Add someone else in the household, such as a spouse, so their records and check-ins stay separate. Three steps: say who they are here, then fill in their privacy list, then share the phone Form with them.{% else %}Start with yourself, or whoever most of these records are about. Three steps: say who they are here, then fill in their privacy list, then set up the phone Form for them.{% endif %}</p>
       <form method="post" action="/setup/profiles/add" class="setup-form fields" aria-labelledby="add-person-legend">
         <fieldset class="setup-fieldset">
           <legend id="add-person-legend">New person</legend>
@@ -297,7 +297,7 @@
       <span class="badge {{ section_badges.identities.level }}">{{ section_badges.identities.label }}</span>
       {% endif %}
     </summary>
-    <p class="muted">List personal details to remove automatically from extracted records, text files, and AI read tools. Note: PDFs and scanned images sent to Google's Gemini reader go as they are (with printed names included), unless you exclude them or keep personal files locally. Put one entry per line; blank lines are ignored.</p>
+    <p class="muted">List personal details to remove automatically from extracted records, text files, and AI read tools. Note: PDFs and scanned images sent to Google's Gemini reader go as they are (with printed names included), unless you exclude them or keep personal files locally. The exception is a PDF of your own notes or a saved AI chat: where its pages have their own text, that text is masked and shown to you first. Put one entry per line; blank lines are ignored.</p>
     {% if identities_error %}
     <p class="banner fail">{{ identities_error | linked }}</p>
     {% endif %}

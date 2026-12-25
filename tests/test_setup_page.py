@@ -107,6 +107,8 @@ def test_setup_opens_add_first_person_when_no_profiles_exist(fx, fake_keyring):
     assert "Add the first person" in page
     assert 'id="add-person" class="setup-disclosure add-person" open' in page
     assert "PDFs and scanned images sent to Google's Gemini reader go as they are" in page
+    assert "a PDF of your own notes or a saved AI chat" in page
+    assert "Start with yourself" in page and "Add someone else in the household" not in page
 
 
 def test_setup_page_renders_and_home_banner_shows_progress(fx, fake_keyring):

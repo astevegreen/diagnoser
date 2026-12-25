@@ -110,16 +110,6 @@ somebody only suspected or suggested apart from what the records say happened.
 """
 
 [[chapter.step]]
-key = "setup-privacy"
-page = "/setup"
-target = "setup-privacy"
-title = "The privacy list"
-text = """
-The privacy list holds each person's own details: names, numbers and addresses. They are taken out of the
-records automatically before any AI tool sees them.
-"""
-
-[[chapter.step]]
 key = "setup-people"
 page = "/setup"
 target = "setup-people"
@@ -127,6 +117,17 @@ title = "One profile per person"
 text = """
 Each person has a profile with a short code, such as pa or pb, which is what the app shows in place of a
 name wherever AI tools might read. **Add another person** is where someone new joins the household's set-up.
+"""
+
+[[chapter.step]]
+key = "setup-privacy"
+page = "/setup"
+target = "setup-privacy"
+title = "The privacy list"
+text = """
+The privacy list holds each person's own details: names, numbers and addresses. They are taken out of
+extracted records, text files and what AI tools read. Scans, photos and clinic PDFs sent to Google's Gemini
+reader go as they are, with printed names included.
 
 That's Setup. Next, one problem from start to finish.
 """

@@ -304,6 +304,11 @@ def act(root: Path, profile: str, form: dict, machine: str, cache_db: Path | Non
         day, precision = _date(form, "date", "unknown", ahead=plan[0][0] if plan else None)
         ev = events.new(regimen.START_CORRECTED, item_id=item_id, date=day, precision=precision)
         _write(root, log, profile, machine, [ev])
+        log.apply(profile, ev)
+        _, shown = log.state(item_id, date.today().isoformat())
+        # with planned dates the list may show a planned first day in place of the start just saved: say so
+        if shown and shown["start_date"] != day and shown["start_date"] in {first for first, _ in log.plan(item_id)}:
+            return "med_start_corrected_planned"
         return "med_start_corrected"
     if action == "plan":
         if item_id not in log.open:
@@ -339,6 +344,11 @@ def act(root: Path, profile: str, form: dict, machine: str, cache_db: Path | Non
     if action == "confirm":
         today = date.today().isoformat()
         ticked = sorted({i for i in form.get("items", []) if log.state(i, today)[0] == "current"})
+        if not ticked:  # "nothing is being taken" is saved only about a list the owner could see
+            page_model(root, profile)
+            shown = set(form.get("shown", []))
+            if any(v["profile"] == profile and i not in shown and log.state(i, today)[0] == "current" for i, v in log.items.items()):
+                raise UserError("the list has an item the page you confirmed from didn't show; check the list, then confirm it again")
         ev = events.new(regimen.CONFIRMED, date=date.today().isoformat(), items=ticked)
         _write(root, log, profile, machine, [ev])
         return "med_confirmed"

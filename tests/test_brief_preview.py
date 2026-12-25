@@ -1,5 +1,6 @@
 """The brief previewed on the page, with sections left out, and saved as a PDF in one click (Phase 3)."""
 
+import re
 from datetime import date
 
 import pymupdf
@@ -239,14 +240,22 @@ def test_owner_questions_save_preview_clear_and_validate(page):
     assert "Type your own questions on the" not in preview_filled
     assert "Recheck thyroid panel" in brief.render_html(brief.current(fx.data_root, fx.ctx.cache_db, "pa", today))
 
-    # Clearing hides an older agent draft as well
-    brief_agent.draft(
-        fx.data_root,
-        fx.ctx.cache_db,
-        "pa",
-        ["First agent question?", "Second agent question?", "Third agent question?"],
-        today="2026-12-01",
-    )
+    # Clearing takes out the owner's own only; an AI draft is listed apart from the box and stays until set aside
+    asked = ["First agent question?", "Second agent question?", "Third agent question?"]
+    brief_agent.draft(fx.data_root, fx.ctx.cache_db, "pa", asked, today="2026-12-01")
     assert client.post("/briefs/pa/questions", data={"questions": "   \n  "}, headers=POST).status_code == 303
+    assert brief_agent.latest(fx.data_root, "pa", today) == {"drafted": "2026-12-01", "questions": asked}
+    page_html = client.get("/briefs?profile=pa").text
+    assert "AI tools you use can read these questions through <code>brief show</code>, with listed names masked." in page_html
+    assert "Drafted by an AI tool on 2026-12-01" in page_html and "<li>First agent question?</li>" in page_html
+    box = page_html.split('name="questions"', 1)[1].split("</textarea>", 1)[0]
+    assert "First agent question?" not in box
+
+    stale = client.post("/briefs/pa/questions", data={"action": "set_aside", "draft": "0" * 16}, headers=POST)
+    assert stale.status_code == 422 and "a newer draft has arrived" in stale.text
+    ident = re.search(r'name="draft" value="([0-9a-f]{16})"', page_html).group(1)
+    r = client.post("/briefs/pa/questions", data={"action": "set_aside", "draft": ident}, headers=POST)
+    assert r.headers["location"] == "/briefs?profile=pa&msg=brief_draft_set_aside#questions"
     assert brief_agent.latest(fx.data_root, "pa", today) is None
     assert "First agent question?" not in client.get("/briefs/pa/preview").text
+    assert "Drafted by an AI tool" not in client.get("/briefs?profile=pa").text
