@@ -240,7 +240,8 @@ MESSAGES = {
 # A medication save that raises a red flag says so after its own message (`medications.FLAGGED`).
 MESSAGES |= {
     f"{k}_flag": ("warn", f"{MESSAGES[k][1]} A safety rule you accepted now raises a red flag: read it on the Issues page.")
-    for k in ("med_added", "med_started", "med_start_corrected", "med_planned", "med_plan_cleared", "rec_added", "rec_confirmed")
+    for k in ("med_added", "med_started", "med_start_corrected", "med_start_corrected_planned", "med_planned", "med_plan_cleared",
+              "rec_added", "rec_confirmed", "phone_mapped", "phone_added")
 }
 _DOC_FIELD = re.compile(rf"doc-({DOC_ID})")
 _PICTURE_FIELD = re.compile(rf"pic-({DOC_ID})")

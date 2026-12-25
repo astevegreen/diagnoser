@@ -585,8 +585,9 @@ def _flagged(c, r, msg):
 def test_every_save_that_can_raise_a_red_flag_has_a_message_for_it():
     from diagnoser.serve.app import MESSAGES
 
-    for plain, flagged in medications.FLAGGED.items():
-        assert MESSAGES[plain][0] == "ok" and MESSAGES[flagged][0] == "warn"
+    assert {k for k in MESSAGES if k.endswith("_flag")} == {f"{k}_flag" for k in medications.FLAGGED}
+    for k in medications.FLAGGED:
+        assert MESSAGES[k][0] == "ok" and MESSAGES[f"{k}_flag"][0] == "warn"
 
 
 def test_a_medicine_added_late_says_when_it_raises_a_red_flag(fx):
@@ -598,6 +599,20 @@ def test_a_medicine_added_late_says_when_it_raises_a_red_flag(fx):
     r = _add(c, name="Cipro XR", date=_days_ago(20), plan_from_1=_days_ago(20), plan_to_1=_days_ago(15))
     assert r.headers["location"].endswith("msg=med_added"), "its planned dates ended before the check-in"
     assert _flagged(c, _add(c, name="Cipro HC", date=_days_ago(20)), "med_added")
+    # Stopped in a save of its own, however soon after: the banner stays until it is acknowledged.
+    item_id = _item(_log(fx), "Cipro HC")["item_id"]
+    _post(c, {"action": "stop", "item_id": item_id, "date": _days_ago(15)})
+    from diagnoser import issues
+
+    assert len(issues.load(fx.data_root, "pa").open_hits("pa")) == 1
+
+
+def test_the_entries_of_one_form_share_an_id_no_other_save_has(fx):
+    c = _client(fx)
+    _add(c, name="Zindlestat", date=_days_ago(20), plan_from_1=_days_ago(20), plan_to_1=_days_ago(15))
+    _add(c, name="Vorplestat")
+    ids = [ev["save_id"] for _, ev in events.read(fx.data_root, regimen.EVENT_KINDS, "pa")]
+    assert len(ids) == 4 and len(set(ids[:3])) == 1 and ids[3] != ids[0]
 
 
 def test_starting_again_and_planned_dates_say_when_they_raise_a_red_flag(fx):

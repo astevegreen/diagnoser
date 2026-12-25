@@ -402,9 +402,9 @@ def act(root: Path, profile: str, form: dict, machine: str) -> str:
         raise UserError("pick a name from the list")
     action = form.get("action")
     if action == "map":
-        return map_name(root, profile, key, str(form.get("item_id") or ""), machine)
+        return medications.say_flag(root, profile, lambda: map_name(root, profile, key, str(form.get("item_id") or ""), machine))
     if action == "add":
-        return add_item(root, profile, key, form, machine)
+        return medications.say_flag(root, profile, lambda: add_item(root, profile, key, form, machine))
     if action == "alias_change":
         return change_alias(root, profile, key, str(form.get("item_id") or ""), machine)
     if action == "alias_remove":

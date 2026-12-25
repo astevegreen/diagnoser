@@ -32,6 +32,9 @@ The event kinds, each under `events/<profile>/`:
 - `regimen_planned`: `item_id`, `ranges` (`[{"from": day, "to": day}, ...]`);
 - `regimen_start_corrected`: `item_id`, `date`, `precision` (updates the open course's first start date).
 
+The entries one form on the page saves share a `save_id`; the log ignores it, and the red flags read them as one
+(`issues.replay`).
+
 A dose change carries the whole new dose (amount, unit and frequency); what
 it leaves out is unknown, not carried over. The period's reason, body site,
 prescriber and source carry over unless the change names a new `source`.
