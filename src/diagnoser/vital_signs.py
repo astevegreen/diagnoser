@@ -9,7 +9,8 @@ they belong together.
 A sign is known by its printed name and unit through one small table (`SIGNS`), and only plain unit factors are applied.
 A row that can't be charted is listed with the reason. A reading's day is its own; a document's date stands in only for a
 reading that isn't a home one, and the chart says so. A reading with its full time that two documents hold (two exports
-that overlap) is one point, as in `evidence._measurements`; any other two readings of one day are both drawn.
+that overlap) is one point, as in `evidence._measurements`. So is a typed reading that a document holds too (`_join_typed`):
+same sign, setting, minute and value. That is the drawing only: both stay stored. Any other two readings of one day are both drawn.
 
 A blood glucose is a home meter's reading and nothing else (`home_only`): one that a document lists among its vital signs is
 charted only when the document says it was taken at home. A lab's glucose is a `lab_results` row, which nothing here reads, so
@@ -20,6 +21,7 @@ Nothing here says what a value means: no ranges beyond a printed one, no labels,
 
 from __future__ import annotations
 
+import math
 import re
 import sqlite3
 from collections import Counter
@@ -283,6 +285,41 @@ def _place(row: dict) -> tuple[Sign, int, tuple[float, float], str] | str:
     return (sign, part, sign.units[unit], at) if at else "no full date"
 
 
+def _join_typed(found: dict[tuple, list[list[Point]]]) -> None:
+    """Draw a typed reading and the same one in a document as one point, whose hover names both.
+
+    `found` is one chart's lines. Two readings are the same when both have the same minute, every part (systolic and
+    diastolic) has the same value in the chart's unit, and no arm, position, context or device that both state differs.
+    A document's reading with a day and no time is never matched: any reading of that day could be the one. One typed
+    reading takes one document's, so two entries the owner saved as two readings don't both vanish into it. The point
+    goes on the typed reading's line when that says more than nothing, else on the document's."""
+    readings: dict[tuple, dict[int, Point]] = {}
+    for of, parts in found.items():
+        for part, points in enumerate(parts):
+            for p in points:
+                readings.setdefault((p.typed, of, p.reading if p.reading is not None else id(p)), {})[part] = p
+    documents = [(of, ps) for (typed, of, _), ps in readings.items() if not typed]
+    for (typed, of, _), mine in list(readings.items()):
+        if not typed:
+            continue
+        same = [(sum(a != b for a, b in zip(of, theirs)), n) for n, (theirs, ps) in enumerate(documents)
+                if ps.keys() == mine.keys() and all(a == b or not a or not b for a, b in zip(of, theirs))
+                and all(len(p.day) > 10 and p.day == mine[k].day and p.comparator is None and math.isclose(p.value, mine[k].value) for k, p in ps.items())]
+        if not same:
+            continue
+        theirs, ps = documents.pop(min(same)[1])
+        for part, p in ps.items():
+            own = mine[part]
+            p.note = f"also typed on the page as {own.printed}"
+            p.mark = ""  # the owner typed the value too
+            found[of][part].remove(own)
+            if any(of):
+                found[theirs][part].remove(p)
+                found[of][part].append(p)
+    for of in [of for of, parts in found.items() if not any(parts)]:
+        del found[of]
+
+
 def vital_signs(conn: sqlite3.Connection | None, profile: str, typed: Iterable[dict] = ()) -> dict:
     """The profile's charts, by sign then setting, and the rows that aren't charted, each with the reason. `typed` are the
     rows of the readings typed on the page (`home_readings.rows`)."""
@@ -324,6 +361,7 @@ def vital_signs(conn: sqlite3.Connection | None, profile: str, typed: Iterable[d
     for sign in SIGNS:
         for setting in (*SETTINGS, None):
             found = groups.get((sign.key, setting), {})
+            _join_typed(found)
             series = [Series(", ".join(printed[k, key].most_common(1)[0][0] for k, key in zip(APART, of) if key),
                              [sorted(ps, key=lambda p: p.day) for ps in parts])
                       for of, parts in sorted(found.items(), key=lambda kv: (not any(kv[0]), kv[0]))]

@@ -249,3 +249,23 @@ def test_dismissing_with_the_preselected_answer_records_no_answer(pfx):
         assert db.execute("SELECT status, closed_by_doc, reason FROM follow_ups WHERE doc_id = ?", (ASKS,)).fetchone() == ("dismissed", None, None)
     finally:
         db.close()
+
+
+def _microbiome(conn, doc_id, day=""):
+    conn.execute("INSERT INTO measurements (doc_id, page, kind, name, measured_at, withheld) VALUES (?, 1, 'microbiome', 'Shannon Index', ?, 0)", (doc_id, day))
+
+
+@pytest.mark.parametrize("by_type", [True, False])
+def test_a_held_microbiome_report_is_suggested_with_a_word_of_its_own(conn, by_type):
+    _doc(conn, "a000000000000008", 1, "2024-04-02", "microbiome_report" if by_type else "lab_report")
+    if not by_type:
+        _microbiome(conn, "a000000000000008")
+    got, = followups.suggest(conn, "pa", "a000000000000002", "Repeat the stool microbiome test.")
+    assert (got["doc_id"], got["holds"], got["microbiome"], got["labs"], got["imaging"], got["score"]) == ("a000000000000008", "1 gut microbiome report", 1, 0, 0, 1)
+    assert followups.suggest(conn, "pa", "a000000000000002", "We talked about the gut microbiome.") == []
+
+
+def test_a_microbiome_sample_taken_before_the_follow_up_is_not_suggested(conn):
+    _doc(conn, "a000000000000008", 1, "2024-04-02", "microbiome_report")
+    _microbiome(conn, "a000000000000008", "2024-01-10")
+    assert followups.suggest(conn, "pa", "a000000000000002", "Repeat the stool microbiome test.") == []
