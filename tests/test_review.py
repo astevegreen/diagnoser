@@ -1021,19 +1021,19 @@ def test_silent_error_counts_matches_by_content_not_position():
     four = [lab("A", "1"), lab("B", "2"), lab("C", "3"), lab("D", "4")]
     # Dropping the first stray row counts 1 edit (not 7 positional shifts).
     assert review.silent_error_counts({"lab_results": four}, {"lab_results": four[1:]}, []) == {
-        "unchecked_rows": 4, "unchecked_edits": 1, "rows_added": 0,
+        "unchecked_rows": 4, "unchecked_edits": 1, "rows_added": 0, "skipped_rows": 0,
     }
     # Dropping the last row counts 1 edit.
     assert review.silent_error_counts({"lab_results": four}, {"lab_results": four[:-1]}, []) == {
-        "unchecked_rows": 4, "unchecked_edits": 1, "rows_added": 0,
+        "unchecked_rows": 4, "unchecked_edits": 1, "rows_added": 0, "skipped_rows": 0,
     }
     # Adding one missed row on top or bottom counts 0 edits and 1 added (not 9).
     added = lab("Z", "9")
     assert review.silent_error_counts({"lab_results": four}, {"lab_results": [added, *four]}, []) == {
-        "unchecked_rows": 4, "unchecked_edits": 0, "rows_added": 1,
+        "unchecked_rows": 4, "unchecked_edits": 0, "rows_added": 1, "skipped_rows": 0,
     }
     assert review.silent_error_counts({"lab_results": four}, {"lab_results": [*four, added]}, []) == {
-        "unchecked_rows": 4, "unchecked_edits": 0, "rows_added": 1,
+        "unchecked_rows": 4, "unchecked_edits": 0, "rows_added": 1, "skipped_rows": 0,
     }
     # Editing value, unit, range, flag, or date on an unchecked row counts 1 edit and 0 added.
     for changed in (
@@ -1044,26 +1044,26 @@ def test_silent_error_counts_matches_by_content_not_position():
         lab("B", "2", day="2025-03-15"),
     ):
         assert review.silent_error_counts({"lab_results": four}, {"lab_results": [four[0], changed, *four[2:]]}, []) == {
-            "unchecked_rows": 4, "unchecked_edits": 1, "rows_added": 0,
+            "unchecked_rows": 4, "unchecked_edits": 1, "rows_added": 0, "skipped_rows": 0,
         }
     # Editing or dropping a flagged row does not increment unchecked_edits.
     checks = [{"table": "lab_results", "index": 0, "page": 1, "kind": "value_from_other_row"}]
     assert review.silent_error_counts({"lab_results": four}, {"lab_results": four[1:]}, checks) == {
-        "unchecked_rows": 3, "unchecked_edits": 0, "rows_added": 0,
+        "unchecked_rows": 3, "unchecked_edits": 0, "rows_added": 0, "skipped_rows": 0,
     }
     # `out_of_range` alone still counts as unchecked.
     oor = [{"table": "lab_results", "index": 1, "page": 1, "kind": "out_of_range"}]
     assert review.silent_error_counts({"lab_results": four}, {"lab_results": [four[0], lab("B", "22"), *four[2:]]}, oor) == {
-        "unchecked_rows": 4, "unchecked_edits": 1, "rows_added": 0,
+        "unchecked_rows": 4, "unchecked_edits": 1, "rows_added": 0, "skipped_rows": 0,
     }
     # Non-numeric rows are excluded from unchecked_rows and unchecked_edits.
     mixed = [lab("A", "1"), lab("Urine protein", "Negative")]
     assert review.silent_error_counts({"lab_results": mixed}, {"lab_results": [lab("A", "1"), lab("Urine protein", "Positive")]}, []) == {
-        "unchecked_rows": 1, "unchecked_edits": 0, "rows_added": 0,
+        "unchecked_rows": 1, "unchecked_edits": 0, "rows_added": 0, "skipped_rows": 0,
     }
     # Name typo fix on same page with same value matches in place (1 edit, 0 added).
     assert review.silent_error_counts({"lab_results": four}, {"lab_results": [lab("A1", "1"), *four[1:]]}, []) == {
-        "unchecked_rows": 4, "unchecked_edits": 1, "rows_added": 0,
+        "unchecked_rows": 4, "unchecked_edits": 1, "rows_added": 0, "skipped_rows": 0,
     }
 
 
@@ -1081,8 +1081,8 @@ def test_document_verified_records_silent_error_counts_and_revised_omits_them(of
     assert isinstance(ev["unchecked_rows"], int) and ev["unchecked_rows"] > 0
     assert ev["unchecked_edits"] == 0
     assert ev["rows_added"] == 2
-    assert set(k for k in ev if k.startswith("unchecked_") or k == "rows_added") == {
-        "unchecked_rows", "unchecked_edits", "rows_added",
+    assert set(k for k in ev if k.startswith("unchecked_") or k in ("rows_added", "skipped_rows")) == {
+        "unchecked_rows", "unchecked_edits", "rows_added", "skipped_rows",
     }
     # Reopened correction omits the forward-only silent-error counters.
     review.reopen(ofx.data_root, "pa", doc, "desktop", now="2026-11-30T10:05:00Z")
@@ -1224,7 +1224,7 @@ def test_flagged_rows_only_review_with_crops(fx):
     assert r.status_code == 200
     assert f'src="/review/pa/{doc_id}/crop/lab_results/1.png"' in r.text
     assert '<details class="unflagged-rows" id="other-lab_results">' in r.text
-    assert "Expand all rows" in r.text
+    assert "Open them all" in r.text and "saved marked <strong>Not checked</strong>" in r.text
 
     r_all = c.get(f"/review/pa/{doc_id}?view=all")
     assert r_all.status_code == 200

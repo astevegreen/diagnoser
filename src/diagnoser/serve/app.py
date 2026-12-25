@@ -61,6 +61,7 @@ if TYPE_CHECKING:
 from fastapi import FastAPI, Request
 from fastapi.responses import HTMLResponse, PlainTextResponse, RedirectResponse, Response
 from jinja2 import Environment, FileSystemLoader, select_autoescape
+from markupsafe import Markup
 
 from diagnoser import body_scans, cultures, docname, events, gates, home_readings, markdown_view, microbiome, score_charts, skipped, test_numbers, verifylock, vital_signs
 from diagnoser.config import ConfigError, Context, MachineConfig
@@ -116,6 +117,7 @@ _env.filters["highlight_redacted"] = markdown_view.highlight_redacted_text
 _env.filters["linked"] = banner_links.linked  # a banner's text, with the pages it names as links
 _env.globals["backup_due"] = backup_due
 _env.globals["scan_value"] = body_scans.shown
+_env.globals["unchecked"] = lambda mark: Markup(' <span class="badge info">{}</span>').format(mark) if mark else ""  # beside a value nobody checked (`trust.mark`)
 _env.globals["long_group"] = microbiome.LONG_GROUP  # a longer table on the microbiome page starts closed
 _env.globals["tour"] = _tour.anchor  # a step's marker in a template (serve/tour.py)
 _env.globals["tour_panel"] = _tour.current_panel
@@ -1527,7 +1529,7 @@ def create_app(state: ServeState) -> FastAPI:
     @app.post("/trust/{profile}/reject-row")
     async def trust_reject_row(profile: str, request: Request):
         import re as _re
-        from diagnoser import review
+        from diagnoser import review, verifylock
 
         cfg = _load(state)
         if cfg is None or not cfg.data_root or profile not in [t for t, _ in _profiles(cfg.data_root)]:
@@ -1541,12 +1543,17 @@ def create_app(state: ServeState) -> FastAPI:
         reason_in = str(form.get("reason") or "")
         return_to = str(form.get("return_to") or "review")
         try:
-            review.reject_row(cfg.data_root, profile, doc_id, table, rk, cfg.machine_id, reason=reason_in)
+            event = review.reject_row(cfg.data_root, profile, doc_id, table, rk, cfg.machine_id, reason=reason_in)
         except (UserError, OSError) as exc:
+            if "already open" in str(exc):
+                return RedirectResponse(f"/review/{profile}/{doc_id}", status_code=303)
             if isinstance(exc, OSError):
                 state.log(exc)
             reason = str(exc) if isinstance(exc, UserError) else "a file couldn't be written; try again"
             return _closed(request, 422, "Not saved", f"{reason}.")
+        if event["kind"] == "document_reopened":  # a document a person verified: the value is put right there
+            verifylock.hold(cfg.data_root, cfg.machine_id)
+            return RedirectResponse(f"/review/{profile}/{doc_id}?msg=reopened", status_code=303)
         _auto_rebuild(state, cfg)
         if return_to == "briefs":
             return RedirectResponse(f"/briefs?profile={profile}&msg=row_rejected#confirm-brief-rows", status_code=303)
@@ -1607,7 +1614,7 @@ def create_app(state: ServeState) -> FastAPI:
 
         cfg = _load(state)
         try:
-            model = rowdrop.page_model(cfg.data_root, profile, doc_id) if cfg is not None and cfg.data_root else None
+            model = rowdrop.page_model(cfg.data_root, profile, doc_id, auto_read=bool(cfg.auto_read_digital_labs)) if cfg is not None and cfg.data_root else None
         except UserError:
             model = None
         if model is None:
@@ -1635,7 +1642,7 @@ def create_app(state: ServeState) -> FastAPI:
             # An OSError's text can hold a path, so it gets a fixed message.
             reason = str(exc) if isinstance(exc, UserError) else "the event file couldn't be written; try again"
             try:
-                model = rowdrop.page_model(cfg.data_root, profile, doc_id)
+                model = rowdrop.page_model(cfg.data_root, profile, doc_id, auto_read=bool(cfg.auto_read_digital_labs))
             except UserError:
                 return RedirectResponse("/trends", status_code=303)
             return _render(

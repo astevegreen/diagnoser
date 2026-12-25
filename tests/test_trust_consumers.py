@@ -357,7 +357,7 @@ def test_brief_auto_read_never_masks_confirmed_abnormal_and_hidden_empties_pendi
     assert "ALT" in printed_names
     assert pending_names == {"ALT", "Calcium"}
     html = brief.render_html(made)
-    assert "2 abnormal auto-read lab result(s) await confirmation" in html
+    assert "2 abnormal lab result(s) that nobody has checked against the report await confirmation" in html
 
     # When labs is hidden, needs_confirmation must be emptied too
     hidden = brief.current(root, fx.ctx.cache_db, "pa", date.today().isoformat(), hidden=("labs",), stale_ok=True)
@@ -408,6 +408,7 @@ def test_reject_row_validation_sample_search_hover_setup_and_measurements_follow
             "unchecked_rows": 5,
             "unchecked_edits": 1,
             "rows_added": 2,
+            "skipped_rows": 3,
         },
     )
 
@@ -444,7 +445,7 @@ def test_reject_row_validation_sample_search_hover_setup_and_measurements_follow
 
     # 4. setup_page.silent_error_summary + GET /setup #auto-read
     summary = setup_page.silent_error_summary(root)
-    assert summary == {"unchecked_rows": 5, "unchecked_edits": 1, "rows_added": 2}
+    assert summary == {"unchecked_rows": 5, "unchecked_edits": 1, "rows_added": 2, "skipped_rows": 3}
     r_setup = client.get("/setup")
     assert r_setup.status_code == 200
     assert 'id="auto-read"' in r_setup.text

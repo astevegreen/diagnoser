@@ -90,7 +90,7 @@ HAPPENED = {"immunizations": ("given_at", GIVEN), "procedures": ("done_at", DONE
 # The document fields a verified JSON may carry beside the record lists.
 DOCUMENT_KEYS = (
     "doc_id", "source_kind", "doc_type", "doc_date", "facility", "clinician", "pages", "lines", "mapping", "authored_by",
-    "quality", "revision", "machine", "extractor_version", "verified_at", "reading",
+    "quality", "revision", "machine", "extractor_version", "verified_at", "reading", "not_checked", "answered",
 )
 
 SCHEMA = """
@@ -120,7 +120,7 @@ CREATE TABLE lab_results (
     ref_high_std REAL,
     ref_text TEXT,
     flag TEXT,
-    trust TEXT NOT NULL DEFAULT 'confirmed' CHECK (trust IN ('confirmed', 'imported', 'auto_read')),
+    trust TEXT NOT NULL DEFAULT 'confirmed' CHECK (trust IN ('confirmed', 'imported', 'auto_read', 'not_checked')),
     duplicate_of INTEGER REFERENCES lab_results(id)
 );
 CREATE TABLE conditions (
@@ -206,7 +206,7 @@ CREATE TABLE measurements (
     ref_high REAL,
     ref_text TEXT,
     flag TEXT,
-    trust TEXT NOT NULL DEFAULT 'confirmed' CHECK (trust IN ('confirmed', 'imported', 'auto_read')),
+    trust TEXT NOT NULL DEFAULT 'confirmed' CHECK (trust IN ('confirmed', 'imported', 'auto_read', 'not_checked')),
     setting TEXT CHECK (setting IN ('clinic', 'home')),
     position TEXT
 );
@@ -388,6 +388,10 @@ def check_document(doc_id: str, v: dict, known: dict | None = None) -> None:
             from diagnoser import trust
 
             trust.check_reading_block(doc_id, v[key])
+        elif key in ("not_checked", "answered"):
+            from diagnoser import trust
+
+            trust.check_row_list(doc_id, v, key)
         elif key in DOCUMENT_KEYS and isinstance(v[key], (dict, list)):
             raise UserError(f"verified document {doc_id}: `{key}` holds a nested value")
     if v.get("quality") not in (None, *QUALITY):

@@ -27,6 +27,7 @@ from diagnoser.body_scans import NO_METHOD, _unit
 from diagnoser.measured_chart import Line, Point, draw
 from diagnoser.measurements import BALANCE, BLADDER, EEG, GUT, LESS_COMMON, SKIN, TESTS, is_control, measured_under, title
 from diagnoser.microbiome import _DAY, _decimal_marks, _method_key, _printed, _two_ways
+from diagnoser.trust import mark
 
 # Printed names of one measure, as `_words` folds them. Only names that can't mean anything else in their kind of test.
 _SAME = {
@@ -151,7 +152,7 @@ class Chart:
 
 _ROWS = """
 SELECT m.id, m.doc_id, m.kind, m.name, m.site, m.section, m.position, m.method, substr(m.measured_at, 1, 10) AS day, m.comparator, m.value_raw, m.value_num,
-       m.value_text, m.unit_raw, m.ref_low, m.ref_high, d.source_kind, d.doc_type, d.doc_date
+       m.value_text, m.unit_raw, m.ref_low, m.ref_high, m.trust, d.source_kind, d.doc_type, d.doc_date
 FROM measurements m JOIN documents d USING (doc_id) JOIN profiles p USING (profile_id)
 WHERE p.token = ? AND m.kind IN ({}) ORDER BY m.id
 """.format(", ".join("?" * len(TESTS)))
@@ -185,7 +186,7 @@ def test_numbers(conn: sqlite3.Connection, profile: str) -> dict:
     left_out = []
     for r in rows:
         if why := _why_not(r, marks):
-            left_out.append(dict(r) | {"section": measured_under(r), "why": why, "printed": _printed(r)})
+            left_out.append(dict(r) | {"section": measured_under(r), "why": why, "printed": _printed(r), "mark": mark(r["trust"])})
         else:
             held.setdefault((r["kind"], *_measure(r)), []).append(r)
     charts: dict[str, list[Chart]] = {k: [] for k in TESTS}
@@ -205,8 +206,10 @@ def _series(rows: list) -> list[tuple[str | None, list[Point]]]:
         same, at = points[how], (r["day"], r["comparator"], r["value_num"])
         if at not in same:
             same[at] = Point(r["day"], r["value_num"], r["comparator"], _printed(r), r["name"], r["method"], r["ref_low"], r["ref_high"],
-                             r["doc_id"], r["source_kind"])
-        elif r["doc_id"] != same[at].doc_id and r["doc_id"] not in same[at].also_in:
+                             r["doc_id"], r["source_kind"], mark=mark(r["trust"]))
+            continue
+        same[at].mark = same[at].mark and mark(r["trust"])
+        if r["doc_id"] != same[at].doc_id and r["doc_id"] not in same[at].also_in:
             same[at].also_in.append(r["doc_id"])
     return [(methods[how], list(points[how].values())) for how in sorted(points, key=lambda h: (not h, h))]
 

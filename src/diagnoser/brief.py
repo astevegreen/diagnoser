@@ -116,6 +116,7 @@ from diagnoser.paths import atomic_write_bytes, atomic_write_text, tmp_name
 from diagnoser.place import place
 from diagnoser.trends import SET_COLUMNS
 from diagnoser.trends import _missing as _verdict_missing
+from diagnoser.trust import mark
 
 TEMPLATES = Path(__file__).resolve().parent / "templates"
 SECTIONS = ("issues", "labs", "medications", "allergies", "possibilities", "questions", "open_loops")
@@ -427,7 +428,7 @@ def _labs(conn: sqlite3.Connection, profile: str, cites: _Cites, limits: dict[st
     listed = []
     needs_confirmation = []
     for rs in series.values():
-        trusted_rs = [r for r in rs if r.get("trust") != "auto_read"]
+        trusted_rs = [r for r in rs if not mark(r.get("trust"))]
         if trusted_rs:
             last = trusted_rs[-1]
             flagged = _flagged(last["flag"])
@@ -443,7 +444,7 @@ def _labs(conn: sqlite3.Connection, profile: str, cites: _Cites, limits: dict[st
                     "authored_by": last["authored_by"], "range_kind": "printed", "verdict": None, "missing": [], "range_source": None,
                 }
                 listed.append((row | _set_cells(last, row)) if set_view else row)
-        if rs[-1].get("trust") == "auto_read":
+        if mark(rs[-1].get("trust")):
             last_auto = rs[-1]
             a_flagged = _flagged(last_auto["flag"])
             a_printed = a_flagged or _outside(last_auto)
@@ -459,6 +460,7 @@ def _labs(conn: sqlite3.Connection, profile: str, cites: _Cites, limits: dict[st
                     "range": _range(last_auto),
                     "flag": (last_auto["flag"] or "").strip() if a_flagged else COMPUTED_FLAG,
                     "page": last_auto["page"],
+                    "mark": mark(last_auto["trust"]),
                 })
     listed.sort(key=lambda x: (x["name"] or "").casefold())
     needs_confirmation.sort(key=lambda x: (x["name"] or "").casefold())

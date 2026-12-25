@@ -329,7 +329,7 @@ def test_symptoms_reach_the_context_with_whose_account_they_are(filed):
     assert {t: s["authored_by"] for t, s in got.items()} == {"tingling in both feet": "self", "aching left knee": "ai", "headaches": "ai", "fatigue": "provider"}
     assert got["tingling in both feet"]["onset"] == "March 2024" and got["tingling in both feet"]["triggers"] == "a long walk"
     context = _context(filed)
-    assert evidence.VERSION == 16 and not context["symptoms"]["listed"]  # nobody put one in this issue
+    assert evidence.VERSION == 17 and not context["symptoms"]["listed"]  # nobody put one in this issue
     assert (context["symptoms"]["note"], context["other_symptoms"]["note"]) == (evidence.SYMPTOMS_NOTE, evidence.OTHER_SYMPTOMS_NOTE)
 
 

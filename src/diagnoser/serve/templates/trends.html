@@ -62,7 +62,7 @@
     {% for t in tests %}
     <tr>
       <td><a href="/trends/{{ profile }}/{{ t.loinc }}.html?view={{ view }}" target="_blank" rel="noopener">{{ t.name }}</a> <span class="muted">{{ t.loinc }}</span></td>
-      <td>{{ t.unit }}</td><td>{{ t.points }}</td><td>{{ t.first }}</td><td>{{ t.last }}</td><td>{{ t.latest }}{% if t.latest_auto_read %} <span class="badge info">Auto-read</span>{% endif %}</td>
+      <td>{{ t.unit }}</td><td>{{ t.points }}</td><td>{{ t.first }}</td><td>{{ t.last }}</td><td>{{ t.latest }}{{ unchecked(t.latest_mark) }}</td>
     </tr>
     {% endfor %}
   </table>
@@ -86,7 +86,7 @@
     <tr>
       <td><a href="/trends/{{ profile }}/scan/{{ c.key }}.html" target="_blank" rel="noopener">{{ c.metric.label }}</a></td>
       <td>{{ c.site or "not printed" }}</td><td>{{ method or "not printed" }}</td><td>{{ points | length }}</td>
-      <td class="nowrap">{{ points[0].day }}</td><td class="nowrap">{{ points[-1].day }}</td><td class="nowrap">{{ scan_value(points[-1], c.metric) }}</td>
+      <td class="nowrap">{{ points[0].day }}</td><td class="nowrap">{{ points[-1].day }}</td><td class="nowrap">{{ scan_value(points[-1], c.metric) }}{{ unchecked(points[-1].mark) }}</td>
     </tr>
     {% endfor %}{% endfor %}
   </table>
@@ -101,7 +101,7 @@
       <tr><th>Printed name</th><th>Site</th><th>Value</th><th>Document</th><th>Why</th></tr>
       {% for r in scans.left_out %}
       <tr>
-        <td>{{ r.name }}</td><td>{{ r.site or "" }}</td><td>{{ r.value_raw or "" }} {{ r.unit_raw or "" }}</td>
+        <td>{{ r.name }}</td><td>{{ r.site or "" }}</td><td>{{ r.value_raw or "" }} {{ r.unit_raw or "" }}{{ unchecked(r.mark) }}</td>
         <td>{{ doc_ref(r.doc_id, r.doc_type, r.doc_date, "/review/" ~ profile ~ "/" ~ r.doc_id ~ "/rows") }}</td><td>{{ r.why }}</td>
       </tr>
       {% endfor %}
@@ -126,7 +126,7 @@
       <tr>
         <td><a href="/trends/{{ profile }}/test/{{ c.key }}.html" target="_blank" rel="noopener">{{ c.name }}</a></td>
         <td>{{ c.site or "" }}</td><td>{{ c.section or "" }}</td><td>{{ method or "not printed" }}</td><td>{{ points | length }}</td>
-        <td class="nowrap">{{ points[0].day }}</td><td class="nowrap">{{ points[-1].day }}</td><td class="nowrap">{{ points[-1].printed }}</td>
+        <td class="nowrap">{{ points[0].day }}</td><td class="nowrap">{{ points[-1].day }}</td><td class="nowrap">{{ points[-1].printed }}{{ unchecked(points[-1].mark) }}</td>
       </tr>
       {% endfor %}{% endfor %}
     </table>
@@ -142,7 +142,7 @@
       <tr><th>Printed name</th><th>Site</th><th>Measured under</th><th>Value</th><th>Document</th><th>Why</th></tr>
       {% for r in numbers.left_out %}
       <tr>
-        <td>{{ r.name }}</td><td>{{ r.site or "" }}</td><td>{{ r.section or "" }}</td><td>{{ r.printed }}</td>
+        <td>{{ r.name }}</td><td>{{ r.site or "" }}</td><td>{{ r.section or "" }}</td><td>{{ r.printed }}{{ unchecked(r.mark) }}</td>
         <td>{{ doc_ref(r.doc_id, r.doc_type, r.doc_date, "/review/" ~ profile ~ "/" ~ r.doc_id ~ "/rows") }}</td><td>{{ r.why }}</td>
       </tr>
       {% endfor %}

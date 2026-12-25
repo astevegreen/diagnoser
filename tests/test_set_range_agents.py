@@ -84,7 +84,7 @@ def test_each_result_carries_its_verdict_and_the_ranges_source(ax):
     add_doc(ax, DOC_A, [("2024-03-10", 15.0), ("2024-06-10", 25.0), ("2024-09-10", 20.0)])
     accept(ax, rng("rg-0000000a", 10.0, 20.0, high_inclusive=False))
     b = context(ax)
-    assert b["version"] == evidence.VERSION == 16 and b["set_range_note"] == evidence.SET_RANGE_NOTE
+    assert b["version"] == evidence.VERSION == 17 and b["set_range_note"] == evidence.SET_RANGE_NOTE
     bounds = {"low": 10.0, "low_inclusive": True, "high": 20.0, "high_inclusive": False}
     assert shown(b) == [{"status": s} | SOURCE | bounds for s in ("within", "above", "above")]  # 20 is outside "<20"
     assert "rg-0000000a" not in evidence.dump(b)
@@ -330,7 +330,7 @@ def test_every_set_ranges_column_is_readable_or_left_out_by_name(ax):
 
 
 def test_the_bundle_is_version_16_and_reads_the_layout_rebuild_writes():
-    assert evidence.VERSION == 16
+    assert evidence.VERSION == 17
     assert evidence.SCHEMA_VERSION == rebuild.SCHEMA_VERSION
 
 
@@ -350,6 +350,6 @@ def test_a_cache_from_before_set_ranges_still_gives_a_valid_bundle(ax, run):
     b = evidence.build(conn, ax.data_root, pid, "pb", ISSUE_B, TODAY)  # as `record-differential` and `literature` build it
     conn.close()
     assert shown(b) == [{"status": "printed", "printed_reason": "no_set_range"}]
-    assert b["version"] == 16 and b["context_hash"] == evidence.context_hash(b)
+    assert b["version"] == 17 and b["context_hash"] == evidence.context_hash(b)
     code, out, _ = run(ax.ctx, "query", "SELECT * FROM set_ranges")
     assert code == 2 and out == ""

@@ -44,8 +44,8 @@
 
 {% if brief_confirm_rows %}
 <section id="confirm-brief-rows">
-  <h2>Confirm auto-read values before printing</h2>
-  <p class="muted">These abnormal auto-read lab results are held out of the printed brief until you confirm each value against its original crop.</p>
+  <h2>Confirm these values before printing</h2>
+  <p class="muted">Nobody has checked these abnormal lab results against the report: they were read automatically, or saved from Review as not checked. Each stays out of the printed brief until you confirm it against its picture.</p>
   <ul class="dash-list">
     {% for item in brief_confirm_rows %}
     <li>
@@ -53,7 +53,7 @@
         <strong>{{ item.name }}</strong>: <span class="tabular">{{ item.value }} {{ item.unit }}</span>
         {% if item.range %}<span class="muted">({{ item.range }})</span>{% endif %}
         {% if item.flag %}<span class="badge warn">{{ item.flag }}</span>{% endif %}
-        {% if item.day %}<span class="muted">&middot; {{ item.day }}</span>{% endif %}
+        {% if item.day %}<span class="muted">&middot; {{ item.day }}</span>{% endif %}{{ unchecked(item.mark) }}
         {% if item.crop_url %}<div class="row-crop"><img src="{{ item.crop_url }}" alt="Crop for {{ item.name }}"></div>{% endif %}
       </div>
       <div class="setup-btn-row">

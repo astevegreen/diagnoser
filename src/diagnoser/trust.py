@@ -4,6 +4,8 @@ Tiers:
 - ``confirmed``: a person checked the document or explicitly confirmed this row.
 - ``imported``: structured data from a portal (FHIR) or mapped spreadsheet.
 - ``auto_read``: read by a qualified model on a digital provider lab PDF with all §3.2 checks passing.
+- ``not_checked``: in a document a person verified, on a row Review had folded away and nobody ticked as checked. Used
+  and marked like ``auto_read``, but not held back: the person pressed Verify knowing it.
 - ``needs_review``: anything else; held out of the record tables until a person decides.
 
 Auto-read ships switched off (``MachineConfig.auto_read_digital_labs = False``). Switching it off
@@ -25,10 +27,13 @@ from diagnoser.paths import atomic_write_text
 CONFIRMED = "confirmed"
 IMPORTED = "imported"
 AUTO_READ = "auto_read"
+NOT_CHECKED = "not_checked"  # also the list in a verified document that names these rows (`ROW_LISTS`)
 NEEDS_REVIEW = "needs_review"
 
-TIERS = (CONFIRMED, IMPORTED, AUTO_READ, NEEDS_REVIEW)
-LOADED_TIERS = (CONFIRMED, IMPORTED, AUTO_READ)
+TIERS = (CONFIRMED, IMPORTED, AUTO_READ, NOT_CHECKED, NEEDS_REVIEW)
+LOADED_TIERS = (CONFIRMED, IMPORTED, AUTO_READ, NOT_CHECKED)
+MARKS = {AUTO_READ: "Auto-read", NOT_CHECKED: "Not checked"}  # loaded, though nobody vouched for the value: what each page prints beside it
+UNCHECKED = tuple(MARKS)  # they never close a follow-up, and the brief asks for each before printing it
 AUTO_READ_TABLES = frozenset({"lab_results", "measurements"})
 CHECKS_VERSION = "checks-v1"
 
@@ -48,6 +53,11 @@ _STR_OPTIONAL = ("second_reader", "second_model")
 
 def _pos_int(v: object) -> bool:
     return isinstance(v, int) and not isinstance(v, bool) and v >= 1
+
+
+def mark(tier: str | None) -> str:
+    """What a page prints beside a value of this tier: "" when a person or a structured import stands behind it."""
+    return MARKS.get(tier or "", "")
 
 
 def _nonneg_int(v: object) -> bool:
@@ -93,6 +103,32 @@ def check_reading_block(doc_id: str, reading: object) -> None:
                 raise UserError(f"{at}.second_reader_agreed[{i}] must be [table, index]")
 
 
+# The document-level lists of row positions Review saves beside the rows, and the tables each may name.
+ANSWERED = "answered"  # facts a doubt was raised about, and a person settled: a later document isn't asked again
+ROW_LISTS = {NOT_CHECKED: ("lab_results", "measurements"), ANSWERED: ("conditions", "allergies", "ideas")}
+
+
+def check_row_list(doc_id: str, v: dict, key: str) -> None:
+    """Validate one of `ROW_LISTS` in a verified document: table -> rising row positions that exist."""
+    at = f"verified document {doc_id}: `{key}`"
+    if not isinstance(v[key], dict):
+        raise UserError(f"{at} must be a JSON object")
+    for table, rows in v[key].items():
+        if table not in ROW_LISTS[key]:
+            raise UserError(f"{at} names a table it can't hold")
+        if not isinstance(rows, list) or not all(_nonneg_int(i) for i in rows) or sorted(set(rows)) != rows:
+            raise UserError(f"{at}.{table} must be a rising list of row positions")
+        if rows and rows[-1] >= len(v.get(table) or []):
+            raise UserError(f"{at}.{table} names a row the document doesn't have")
+
+
+def listed_rows(rec: dict, key: str, table: str) -> set[int]:
+    """The row positions one of `ROW_LISTS` names for a table; empty when there are none or the list can't be read."""
+    lists = rec.get(key)
+    rows = lists.get(table) if isinstance(lists, dict) else None
+    return {i for i in rows if _nonneg_int(i)} if isinstance(rows, list) else set()
+
+
 def lab_key(rec: dict) -> str:
     """Normalized lab identifier from ``facility``, else single unanimous ``vendor`` across ``lab_results``."""
     fac = rec.get("facility")
@@ -111,11 +147,24 @@ def is_auto_read_doc(rec: dict) -> bool:
     return not rec.get("verified_at") and isinstance(rec.get("reading"), dict)
 
 
+def _fully_reviewed(rec: dict) -> bool:
+    """Whether a person checked every result of a lab's own paged document: it has some, and none was left unticked."""
+    from diagnoser.records import PAGED_KINDS
+
+    return bool(
+        rec.get("verified_at")
+        and rec.get("source_kind") in PAGED_KINDS
+        and rec.get("authored_by") == "provider"
+        and rec.get("lab_results")
+        and not any(listed_rows(rec, NOT_CHECKED, t) for t in ROW_LISTS[NOT_CHECKED])
+    )
+
+
 def first_doc_reviewed_labs(records: dict[str, dict]) -> set[str]:
-    """Labs that have had at least one non-imported document fully verified by a person."""
+    """Labs that have had at least one document of results fully reviewed by a person."""
     out: set[str] = set()
     for rec in records.values():
-        if rec.get("verified_at") and rec.get("source_kind") not in ("fhir", "tabular"):
+        if _fully_reviewed(rec):
             lk = lab_key(rec)
             if lk:
                 out.add(lk)
@@ -328,8 +377,9 @@ def derive_document_tiers(
     """Derive a per-table list of trust tiers for every row in ``rec``."""
     from diagnoser.records import RECORD_COLUMNS
 
-    if rec.get("verified_at"):
-        return {t: [CONFIRMED] * len(rec.get(t) or []) for t in RECORD_COLUMNS}
+    if rec.get("verified_at") and rec.get("source_kind") != "tabular":  # a mapped table is verified from a sample of its rows
+        skipped = {t: listed_rows(rec, NOT_CHECKED, t) - confirmed_rows.get(t, set()) for t in RECORD_COLUMNS}
+        return {t: [NOT_CHECKED if i in skipped[t] else CONFIRMED for i in range(len(rec.get(t) or []))] for t in RECORD_COLUMNS}
     if not is_auto_read_doc(rec):
         return {t: [IMPORTED] * len(rec.get(t) or []) for t in RECORD_COLUMNS}
 

@@ -838,10 +838,12 @@ def save_excludes(ctx: Context, cfg: MachineConfig, folder_values: list[str], cu
 
 
 def silent_error_summary(root: Path) -> dict[str, int]:
-    """Sum forward-only silent-error counters across all profiles (counts only, never values)."""
+    """Sum forward-only silent-error counters across all profiles (counts only, never values).
+
+    A count from before `skipped_rows` took rows nobody had opened for error-free ones, so it is left out."""
     from diagnoser import events
 
-    totals = {"unchecked_rows": 0, "unchecked_edits": 0, "rows_added": 0}
+    totals = {"unchecked_rows": 0, "unchecked_edits": 0, "rows_added": 0, "skipped_rows": 0}
     eroot = root / "events"
     if not eroot.is_dir():
         return totals
@@ -849,6 +851,8 @@ def silent_error_summary(root: Path) -> dict[str, int]:
         if not prof_dir.is_dir() or not _PROFILE_RE.fullmatch(prof_dir.name):
             continue
         for _who, ev in events.read(root, ("document_verified", "document_revised"), prof_dir.name):
+            if "skipped_rows" not in ev:
+                continue
             for k in totals:
                 v = ev.get(k)
                 if isinstance(v, int) and not isinstance(v, bool) and v >= 0:
