@@ -53,7 +53,7 @@
             {% if item.reading %}<span class="tag warn">Results read from a note</span>{% elif item.reopened %}<span class="tag warn">Correction</span>{% endif %}
             {% if item.has_draft %}<span class="tag ok">Draft saved</span>{% endif %}
             {% if item.flagged %}<span class="tag warn">{{ item.flagged }} check(s)</span>{% endif %}
-            {% if item.date_doubt %}<span class="tag warn">Dates to check</span><br><span class="muted">{{ item.date_doubt }}, so month and day may be swapped. It was read automatically, and results nobody has checked are left out of Trends and briefs until you verify it.</span>{% endif %}
+            {% if item.date_doubt %}<span class="tag warn">Dates to check</span><br><span class="muted">{{ item.date_doubt }}</span>{% endif %}
             {% if item.possible_duplicate %}<span class="tag warn">Possible duplicate</span>{% endif %}
             {% if item.new_copy_of %}<br><span class="muted">Looks like a new copy of <code>{{ item.new_copy_of }}</code> (<a href="/setup/run/extract#new-copies">not a copy?</a>)</span>{% endif %}
           </td>

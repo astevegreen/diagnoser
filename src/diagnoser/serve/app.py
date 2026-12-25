@@ -1282,6 +1282,8 @@ def create_app(state: ServeState) -> FastAPI:
         )
         notice = state.pop_rebuild_notice()
         nav = build_nav_context(state, request, cfg)
+        if cfg is not None and cfg.data_root:
+            nav["skipped"] = skipped.with_review_files(nav["skipped"], cfg.data_root)
         if items:
             return _render(
                 "review_queue.html",

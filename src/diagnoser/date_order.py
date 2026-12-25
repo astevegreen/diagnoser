@@ -523,12 +523,19 @@ def rework(root: Path, profile: str, lifted: list[str] | None = None) -> int:
 
 # ---- documents already read automatically -------------------------------------------------
 
+NEVER = "never"  # read before the order was kept (month first), so nothing ever settled it
 # Why such a document's dates are in doubt now, as Review says it.
 DOUBTS = {
     LAB: "Another report from this lab prints its dates the other way round",
     SETTING: "Setup now says dates on this person's papers are usually written the other way round",
     UNSET: "What settled the order of this report's dates when it was read no longer does",
+    NEVER: "This report was read before Diagnoser checked whether its dates are month first or day first",
 }
+
+
+def _whole(fact) -> bool:
+    """Whether a staging file's `date_order` holds the evidence `decide` needs."""
+    return isinstance(fact, dict) and all(isinstance(fact.get(k), list) for k in ("proof", "ruled_out")) and {"numeric", "either"} <= set(fact)
 
 
 def _own_evidence(root: Path, profile: str, doc_id: str, rec: dict) -> dict | None:
@@ -539,7 +546,7 @@ def _own_evidence(root: Path, profile: str, doc_id: str, rec: dict) -> dict | No
         staging = {}
     staging = staging if isinstance(staging, dict) else {}
     fact = staging.get("date_order")
-    if isinstance(fact, dict) and all(isinstance(fact.get(k), list) for k in ("proof", "ruled_out")) and {"numeric", "either"} <= set(fact):
+    if _whole(fact):
         return fact
     if rec.get("date_order") not in ORDERS:  # read before the order was kept, so month first
         printed = [(r.get("table"), r.get("printed")) for r in _reads(staging)]
@@ -576,9 +583,39 @@ def doubted(root: Path, verified: dict[str, tuple[str, dict]]) -> dict[str, str]
             found = _own_evidence(root, profile, doc_id, rec)
             if found is None or not found["either"] or len(found["proof"]) == 1:
                 continue
-            now = decide(found, lab.order, setting, lab.printed)
-            if now.hold or now.order != was:
-                out[doc_id] = LAB if OTHER[was] in lab.printed else SETTING if setting == OTHER[was] else UNSET
+            if why := _doubt(found, was, lab, setting):
+                out[doc_id] = NEVER if why == UNSET and rec.get("date_order") not in ORDERS else why
+    return out
+
+
+def _doubt(found: dict, was: str, lab: Lab, setting: str | None) -> str | None:
+    """Why dates read in the order `was` would be read the other way now, or held; None when they wouldn't."""
+    now = decide(found, lab.order, setting, lab.printed)
+    if not now.hold and now.order == was:
+        return None
+    return LAB if OTHER[was] in lab.printed else SETTING if setting == OTHER[was] else UNSET
+
+
+def drafts_doubted(root: Path, waiting: dict[str, tuple[str, dict]]) -> dict[str, str]:
+    """The same of documents that wait with a saved draft, which `rework` leaves as they are: id -> (person, staging file).
+
+    None whose file says already that its order is unsure, or whose draft holds the order a person gave."""
+    from diagnoser import trust
+
+    known: dict[str, list[tuple[str, str, str, bool]]] = {}
+    out: dict[str, str] = {}
+    for doc_id, (profile, staging) in waiting.items():
+        fact, review = staging.get("date_order"), staging.get("review")
+        draft = review.get("draft") if isinstance(review, dict) else None
+        if not isinstance(draft, dict) or draft.get("date_order_said") == "on" or not _whole(fact) or fact.get("order") not in ORDERS:
+            continue
+        if fact.get("hold") or fact.get("basis") == PERSON or not fact["either"]:
+            continue
+        if profile not in known:
+            known[profile] = _known(root, profile)
+        lab = lab_order(root, profile, trust.lab_key(staging["record"]), but=doc_id, known=known[profile])
+        if why := _doubt(fact, fact["order"], lab, setting_of(_profile(root, profile))):
+            out[doc_id] = why
     return out
 
 
@@ -588,7 +625,7 @@ def in_doubt(staging: dict, why: str) -> dict:
     if now is None:
         return staging
     record = {k: v for k, v in staging["record"].items() if k not in ("date_order", "date_order_basis")}
-    return staging | {"record": record, "date_order": now | {"basis": UNSET if why == UNSET else CONFLICT, "hold": True}}
+    return staging | {"record": record, "date_order": now | {"basis": UNSET if why in (UNSET, NEVER) else CONFLICT, "hold": True}}
 
 
 # ---- a staged document in one order or the other ----------------------------------------

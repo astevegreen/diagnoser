@@ -286,7 +286,9 @@ def build(conn: sqlite3.Connection, root: Path, *, auto_read: bool = False) -> d
     n_records |= garmin.load(conn, root, ids, folders)
     n_records |= wearables.load(conn, root, ids, folders)
     copies = phone_copies(root)[1]
-    skipped.store(conn, [(skipped.EVENT_LINE, p) for p in cut] + [(skipped.IMPORT_FOLDER, p) for p in folders] + [(skipped.PHONE_COPY, p) for p in copies])
+    unread = skipped.review_files(root)
+    skipped.store(conn, [(skipped.EVENT_LINE, p) for p in cut] + [(skipped.IMPORT_FOLDER, p) for p in folders] + [(skipped.PHONE_COPY, p) for p in copies]
+                  + [(skipped.REVIEW_FILE, p) for p in unread])
     picks = biometrics.apply(conn)  # after the log, which holds the owner's picks
     labs = normalize.apply(conn, root)
     ranges = set_ranges.apply(conn, births)  # after the standard values and the de-dup, which it judges
@@ -300,7 +302,7 @@ def build(conn: sqlite3.Connection, root: Path, *, auto_read: bool = False) -> d
     runs = differentials.apply(conn, root, ids)  # the run files, then the page's rulings on them
     lost = {"decisions_untraced": untraced.count(conn, records, drops)}
     conn.commit()
-    return {"profiles": len(ids), "documents": len(docs), "events": n_events, "events_interrupted": len(cut), "import_folders_skipped": len(folders), "phone_copies_differ": len(copies),
+    return {"profiles": len(ids), "documents": len(docs), "events": n_events, "events_interrupted": len(cut), "import_folders_skipped": len(folders), "phone_copies_differ": len(copies), "review_files_unread": len(unread),
             "phone_answers_twice": n_twice, "held_rows": total_held, "auto_read_rows": total_auto, **lost, **n_records, **labs, **closed, **meds, **refs, **queue,
             **tracked, **typed, **runs, **picks, **ranges}
 

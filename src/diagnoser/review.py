@@ -508,11 +508,16 @@ def _waiting_items(root: Path, *, auto_read: bool = False) -> list[tuple[str, st
         if (profile, doc_id) not in settled and re.fullmatch(PROFILE, profile) and re.fullmatch(DOC_ID, doc_id):
             if (data := _staging_from_verified(root, profile, doc_id)) is not None:
                 found.append((profile, doc_id, data))
+    drafted = {doc_id: (profile, data) for profile, doc_id, data in found
+               if data.get("status") == "staged" and _draft(data) and isinstance(data["record"], dict) and not verified_path(root, profile, doc_id).exists()}
+    draft_doubts = date_order.drafts_doubted(root, drafted)
     for profile, doc_id, data in found:
         vp = verified_path(root, profile, doc_id)
         keep = reopened = is_reopened_current(root, profile, doc_id, data)
         if not vp.exists():
             keep = True
+            if why := draft_doubts.get(doc_id):
+                data = data | {"_date_doubt": why, "_date_doubt_said": f"{date_order.DOUBTS[why]}, so month and day may be swapped here. Check each date."}
         else:
             try:
                 vrec = json.loads(vp.read_text(encoding="utf-8"))
@@ -523,9 +528,12 @@ def _waiting_items(root: Path, *, auto_read: bool = False) -> list[tuple[str, st
                     trust_ctx = _load_trust_context(root)
                 held, promoted, _tiers = _auto_read_tier_counts(profile, doc_id, vrec, auto_read=auto_read, trust_ctx=trust_ctx)
                 if held > 0:
-                    data = data | {"_date_doubt": trust_ctx[-1].get(doc_id)}
+                    if why := trust_ctx[-1].get(doc_id):
+                        data = data | {"_date_doubt": why, "_date_doubt_said": (
+                            f"{date_order.DOUBTS[why]}, so month and day may be swapped here. This report was read automatically: check each date. "
+                            "Results nobody has checked stay out of Trends and briefs until you verify it.")}
                     if not reopened:
-                        data |= {"_auto_read_held": held, "_auto_read_promoted": promoted}
+                        data = data | {"_auto_read_held": held, "_auto_read_promoted": promoted}
                     keep = True
         if keep:
             rec = data["record"]
@@ -586,7 +594,7 @@ def queue_items(root: Path, *, auto_read: bool = False) -> list[dict]:
             "has_draft": bool(_draft(staging)),
             "auto_read_held": int(staging.get("_auto_read_held") or 0),
             "auto_read_promoted": int(staging.get("_auto_read_promoted") or 0),
-            "date_doubt": date_order.DOUBTS.get(staging.get("_date_doubt"), ""),
+            "date_doubt": staging.get("_date_doubt_said") or "",
             "possible_duplicate": False,
             "new_copy_of": (read_original(root, entry) if entry else None) or "",
         }
@@ -1251,7 +1259,9 @@ def screen(root: Path, profile: str, doc_id: str, typed: dict[str, str] | None =
     draft = _draft(staging) if typed is None else _form_values(typed, staging["record"])
     auto_read = bool(cfg is not None and cfg.auto_read_digital_labs)
     waiting = _waiting_items(root, auto_read=auto_read)
-    if doubt := next((data.get("_date_doubt") for p, d, data in waiting if (p, d) == (profile, doc_id)), None):
+    here_waiting = next((data for p, d, data in waiting if (p, d) == (profile, doc_id)), {})
+    doubt = here_waiting.get("_date_doubt")
+    if doubt:
         staging = date_order.in_doubt(staging, doubt)
     staging, said_order = date_order.reread(staging, draft.get("date_order")), draft.get("date_order_said") == "on"
     rec = _prefilled(staging)
@@ -1372,8 +1382,11 @@ def screen(root: Path, profile: str, doc_id: str, typed: dict[str, str] | None =
             row["crop_url"] = f"/review/{profile}/{doc_id}/crop/{group['table']}/{row['i']}.png" if (group["table"], row["i"]) in crops else None
     flagged_count = sum(1 for lab in labs if lab["checks"]) + sum(1 for g in others for r in g["rows"] if r["checks"])
     total_rows = len(labs) + sum(len(g["rows"]) for g in others)
-    # A correction shows every row: the person came to look at the document again.
-    folded = {} if reopened or not flagged_count or rec.get("source_kind") == TABULAR else {
+    order_unsure = not said_order and bool(
+        doubt or (date_order.of(staging) or {}).get("hold") or any(c.get("kind") == date_order.UNSURE for c in staging.get("checks") or []))
+    # A correction shows every row: the person came to look at the document again. So does a document whose date order is
+    # unsure: every row's date is in doubt then, and a row left folded would count with it.
+    folded = {} if reopened or order_unsure or not flagged_count or rec.get("source_kind") == TABULAR else {
         t: {"rows": ",".join(quiet), "count": len(quiet), "checked": draft.get(f"checked-{t}") == "on"}
         for t, shown in (("lab_results", labs), *((g["table"], g["rows"]) for g in others))
         if t in FOLDED and (quiet := [str(r["i"]) for r in shown if not r["checks"]])
@@ -1401,8 +1414,7 @@ def screen(root: Path, profile: str, doc_id: str, typed: dict[str, str] | None =
         "redacted_count": redacted_count,
         "uncited_lines": staging.get("uncited_lines") or [],
         "unread_rows": staging.get("unread_rows") or [],
-        "doc_checks": ([f"{date_order.DOUBTS[doubt]}, so month and day may be swapped here. This report was read automatically: check each date. "
-                        "Results nobody has checked stay out of Trends and briefs until you verify it."] if doubt else [])
+        "doc_checks": ([here_waiting["_date_doubt_said"]] if doubt else [])
         + [DOC_CHECK_LABELS[k] for k in DOC_CHECK_LABELS if any(c.get("kind") == k for c in staging.get("checks") or [])],
         "wrong_person": staging.get("wrong_person") or [],
         "second_notes": second_notes,

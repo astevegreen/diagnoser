@@ -2315,7 +2315,7 @@ def run_extract_action(
         on_error=lambda exc: log_exception(state.ctx.logs_dir, exc),
         **extra,
     )
-    dates_note = _hold_doubted_dates(state, cfg, doubted) if cfg.auto_read_digital_labs else ""
+    dates_note = hold_doubted_dates(state, cfg, doubted) if cfg.auto_read_digital_labs else ""
     if rep.problems or rep.usage:
         _write_action_log(state.ctx.logs_dir, "extract", "\n".join(rep.problems + rep.usage))
 
@@ -2351,7 +2351,7 @@ def run_extract_action(
     return msg
 
 
-def _hold_doubted_dates(state: Any, cfg: MachineConfig, before: dict[str, str]) -> str:
+def hold_doubted_dates(state: Any, cfg: MachineConfig, before: dict[str, str]) -> str:
     """After a run: when a report just read casts doubt on the dates of ones already counted, update the database at once,
     so that their results are held. Returns what to say of it, "" when no report's dates came into doubt."""
     after = review.dates_in_doubt(cfg.data_root)

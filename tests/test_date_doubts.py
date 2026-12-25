@@ -4,14 +4,19 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from html import unescape
+from types import SimpleNamespace
 from html.parser import HTMLParser
 
 import pytest
+from conftest import confirm_settings
 from fastapi.testclient import TestClient
 
-from diagnoser import date_order, extract, rebuild, review, setup_page, trust
-from diagnoser.date_order import DAY_FIRST, LAB, MONTH_FIRST, SETTING, UNSET
+from diagnoser import cli, date_order, extract, rebuild, review, setup_page, skipped, trust
+from diagnoser.date_order import DAY_FIRST, LAB, MONTH_FIRST, NEVER, PERSON, SETTING, UNSET
 from diagnoser.serve.app import ServeState, create_app
+from diagnoser.serve.results import read_note
+from diagnoser.serve.tasks import TaskCancelled
 from test_date_order import MARCH, MAY, ORIGIN, PORT, _day, reports  # noqa: F401  (a fixture)
 
 SAVED = {"profile": "pa", "display_name": "Person"}
@@ -40,8 +45,8 @@ def taught(reports):  # noqa: F811
 
 
 def _listed(r) -> dict[str, str]:
-    """What the queue page says of each report whose dates are in doubt."""
-    return {i["doc_id"]: i["date_doubt"] for i in review.queue_items(r.root, auto_read=True) if i["date_doubt"]}
+    """The reason the queue page gives for each report whose dates are in doubt."""
+    return {i["doc_id"]: i["date_doubt"].partition(", so month and day")[0] for i in review.queue_items(r.root, auto_read=True) if i["date_doubt"]}
 
 
 def _why(reason: str) -> str:
@@ -222,7 +227,7 @@ def test_without_a_staging_file_a_day_past_the_12th_is_in_no_doubt(auto):
     assert date_order.doubted(auto.root, {auto.doc: ("pa", rec)}) == {}
 
 
-@pytest.mark.parametrize(("printed", "expected"), [("05/03/2025", {"day_first": SETTING}), ("03/14/2025", {})])
+@pytest.mark.parametrize(("printed", "expected"), [("05/03/2025", {DAY_FIRST: SETTING, None: NEVER}), ("03/14/2025", {})])
 def test_one_read_before_the_order_was_kept_was_read_month_first(auto, printed, expected):
     rec = {k: v for k, v in auto.verified(auto.doc).items() if not k.startswith("date_order")}
     staging = auto.staged(auto.doc)
@@ -230,7 +235,7 @@ def test_one_read_before_the_order_was_kept_was_read_month_first(auto, printed, 
     for r in staging["date_reads"]:
         r["printed"] = printed
     review.staging_path(auto.root, "pa", auto.doc).write_text(json.dumps(staging), encoding="utf-8")
-    for order in (MONTH_FIRST, DAY_FIRST):
+    for order in (MONTH_FIRST, DAY_FIRST, None):
         auto.setting(order)
         assert date_order.doubted(auto.root, {auto.doc: ("pa", rec)}) == ({auto.doc: expected[order]} if order in expected else {})
 
@@ -263,23 +268,177 @@ def test_setup_says_so_and_the_database_holds_them_at_once(auto):
     assert "month and day swapped" not in client.get("/setup").text
 
 
-def test_an_extract_that_brings_doubt_updates_the_database_and_says_so(taught, monkeypatch):
+@pytest.fixture
+def run_adds(taught, monkeypatch):
+    """Has the next `extract.run_extract` bring one more report, printed as given, and report what `rep` says."""
     assert _loaded(taught, taught.doc) == 2
-    state = ServeState(ctx=taught.fx.ctx, port=PORT, mode="fixtures")
-    for name in ("select_extract_candidates", "check_extract_pages"):
-        preview = type("P", (), {"ready_pdf": 1, "ready_text": 0, "second_pages": 0})()
-        monkeypatch.setattr(setup_page, name, lambda *a, **k: ([], preview))
+    preview = SimpleNamespace(ready_pdf=1, ready_text=0, second_pages=0)
+    monkeypatch.setattr(setup_page, "select_extract_candidates", lambda *a, **k: ([], preview))
+    monkeypatch.setattr(setup_page, "check_extract_pages", lambda *a, **k: None)
     real = extract.run_extract
-    printed = ["07/04/2025", "03/14/2025"]
 
-    def run(*a, **k):
-        with monkeypatch.context() as m:
-            m.setattr(extract, "run_extract", real)
-            taught.add(printed.pop(0))
-        return extract.ExtractReport(staged=1)
+    def adds(printed, **rep):
+        def run(*a, **k):
+            with monkeypatch.context() as m:
+                m.setattr(extract, "run_extract", real)
+                taught.add(printed)
+            return extract.ExtractReport(**({"staged": 1} | rep))
 
-    monkeypatch.setattr(extract, "run_extract", run)
-    assert "swapped" not in setup_page.run_extract_action(state, taught.fx.cfg, object())
-    said = setup_page.run_extract_action(state, taught.fx.cfg, object())
+        monkeypatch.setattr(extract, "run_extract", run)
+        return ServeState(ctx=taught.fx.ctx, port=PORT, mode="fixtures")
+
+    return adds
+
+
+def test_an_extract_that_brings_doubt_updates_the_database_and_says_so(taught, run_adds):
+    assert "swapped" not in setup_page.run_extract_action(run_adds("07/04/2025"), taught.fx.cfg, object())
+    said = setup_page.run_extract_action(run_adds("03/14/2025"), taught.fx.cfg, object())
     assert "2 reports read automatically earlier may have month and day swapped, so they wait in Review" in said
     assert _in_database(taught, taught.doc) == (0, 2)
+
+
+def test_a_cancelled_extract_says_it_too(taught, run_adds):
+    with pytest.raises(TaskCancelled, match="1 report read automatically earlier may have month and day swapped"):
+        setup_page.run_extract_action(run_adds("03/14/2025", cancelled=True), taught.fx.cfg, object())
+    assert _in_database(taught, taught.doc) == (0, 2)
+
+
+def test_an_extract_whose_update_fails_says_that_trends_still_counts_them(taught, run_adds, monkeypatch):
+    def refuse(*a, **k):
+        raise sqlite3.OperationalError("locked")
+
+    state = run_adds("03/14/2025")
+    monkeypatch.setattr(rebuild, "run_rebuild", refuse)
+    said = setup_page.run_extract_action(state, taught.fx.cfg, object())
+    assert "month and day swapped" in said and "The database couldn't be updated with this yet, so Trends still counts them" in said
+    assert _in_database(taught, taught.doc) == (2, 0)
+
+
+def test_results_read_from_a_note_that_bring_doubt_update_the_database(taught, run_adds, monkeypatch):
+    monkeypatch.setattr("diagnoser.serve.results.note_reading.Reading", lambda *a, **k: None)
+    said = read_note(run_adds("03/14/2025"), taught.fx.cfg, SimpleNamespace(doc_id="e" * 16, revision=None), object())
+    assert "1 report read automatically earlier may have month and day swapped" in said
+    assert _in_database(taught, taught.doc) == (0, 2)
+
+
+def test_the_command_says_to_update_the_database(taught, run_adds, run, monkeypatch):
+    confirm_settings(taught.fx)
+    monkeypatch.setattr(cli, "make_transcriber", object)
+    for printed, told in (("07/04/2025", False), ("03/14/2025", True)):
+        run_adds(printed)
+        code, out, err = run(taught.fx.ctx, "extract", "--all", "--yes")
+        assert code == 0, err
+        assert ("month and day swapped" in out and "Trends still counts them: run `uv run diagnoser rebuild`" in out) is told
+
+
+# ---- a waiting report's file that can't be read ---------------------------------------------
+
+
+@pytest.mark.parametrize("left", [b"", b"\0" * 40, b"[]", None])
+def test_a_waiting_file_that_cant_be_read_is_said_by_the_update_and_on_review(taught, run, left):
+    path = review.staging_path(taught.root, "pa", taught.add("03/14/2025"))
+    whole, place = path.read_bytes(), f"staging/pa/{path.name}"
+    path.write_bytes(whole[:-40] if left is None else left)
+    confirm_settings(taught.fx)
+    code, out, err = run(taught.fx.ctx, "rebuild")
+    assert code == 0 and "Skipped 1 report(s) waiting in Review that can't be read" in out and place in out, err
+    client = _client(taught)
+    for page in ("/review", "/"):
+        assert client.get(page).text.count(place) == 1
+    path.write_bytes(whole)  # synced since: Review looks at the files, the other pages at the last update
+    assert place not in client.get("/review").text and place in client.get("/").text
+    assert "need a look" not in setup_page.run_rebuild_action(ServeState(ctx=taught.fx.ctx, port=PORT, mode="fixtures"), taught.fx.cfg)
+    assert skipped.notices(taught.fx.ctx.cache_db) == []
+
+
+def test_review_says_it_before_any_update_and_not_of_a_verified_report(taught):
+    client = _client(taught)
+    review.staging_path(taught.root, "pa", taught.doc).write_text("{", encoding="utf-8")
+    assert "that can't be read, so they aren't in its list" not in unescape(client.get("/review").text)
+    path = review.staging_path(taught.root, "pa", taught.add("03/14/2025"))
+    path.write_text("{", encoding="utf-8")
+    assert "that can't be read, so they aren't in its list" in unescape(client.get("/review").text)
+
+
+# ---- a draft kept through a dismissal -------------------------------------------------------
+
+
+def test_a_draft_dismissed_and_restored_keeps_its_warning(auto):
+    auto.setting(MONTH_FIRST)
+    review.save_draft(auto.root, "pa", auto.doc, auto.form(auto.doc, **{"lab-0-value_raw": "92"}))
+    draft = auto.staged(auto.doc)["review"]
+    review.dismiss(auto.root, "pa", auto.doc, "desktop")
+    review.restore(auto.root, "pa", auto.doc, "desktop")
+    before = _files(auto)
+    assert auto.staged(auto.doc)["review"] == draft and _listed(auto) == {auto.doc: _why(SETTING)}
+    m = auto.screen(auto.doc)
+    assert m["date_order"]["unsure"] and "Setup says" not in m["date_order"]["why"] and m["labs"][0]["values"]["value_raw"] == "92"
+    assert m["doc_checks"] == [f"{_why(SETTING)}, so month and day may be swapped here. Check each date."]  # nothing of it counts now
+    assert _files(auto) == before
+    auto.setting(DAY_FIRST)
+    assert _listed(auto) == {} and not auto.screen(auto.doc)["date_order"]["unsure"]
+
+
+def test_a_draft_that_says_the_order_isnt_doubted(auto):
+    auto.setting(MONTH_FIRST)
+    auto.switch(auto.doc, DAY_FIRST)
+    review.dismiss(auto.root, "pa", auto.doc, "desktop")
+    review.restore(auto.root, "pa", auto.doc, "desktop")
+    assert _listed(auto) == {} and auto.screen(auto.doc)["doc_checks"] == []
+
+
+def test_a_draft_whose_file_holds_a_persons_order_isnt_doubted(auto):
+    auto.setting(MONTH_FIRST)
+    review.save_draft(auto.root, "pa", auto.doc, auto.form(auto.doc))
+    review.dismiss(auto.root, "pa", auto.doc, "desktop")
+    review.restore(auto.root, "pa", auto.doc, "desktop")
+    assert _listed(auto) == {auto.doc: _why(SETTING)}
+    staging = auto.staged(auto.doc)
+    staging["date_order"]["basis"] = PERSON
+    review.staging_path(auto.root, "pa", auto.doc).write_text(json.dumps(staging), encoding="utf-8")
+    assert _listed(auto) == {}
+
+
+# ---- rows folded away -----------------------------------------------------------------------
+
+
+def _flag_first(r, doc):
+    path = review.staging_path(r.root, "pa", doc)
+    checks = [{"table": "lab_results", "index": 0, "page": 1, "kind": "value_not_on_row"}]
+    path.write_text(json.dumps(r.staged(doc) | {"checks": checks}), encoding="utf-8")
+
+
+def test_no_row_of_a_doubted_report_is_folded_until_a_person_says_the_order(auto):
+    _flag_first(auto, auto.doc)
+    assert auto.screen(auto.doc)["folded"]["lab_results"]["rows"] == "1"
+    auto.setting(MONTH_FIRST)
+    assert auto.screen(auto.doc)["folded"] == {}
+    auto.switch(auto.doc, DAY_FIRST)
+    assert auto.screen(auto.doc)["folded"]["lab_results"]["rows"] == "1"
+
+
+def test_no_row_of_a_report_held_for_its_order_is_folded(reports):  # noqa: F811
+    doc = reports.add()
+    assert reports.staged(doc)["date_order"]["hold"]
+    _flag_first(reports, doc)
+    assert reports.screen(doc)["folded"] == {} and not reports.verify(doc).get("not_checked")
+
+
+def test_no_row_is_folded_when_only_the_verified_file_says_it_was_held(auto):
+    target = review.verified_path(auto.root, "pa", auto.doc)
+    rec = auto.verified(auto.doc)
+    rec["reading"]["checks"] = [{"kind": date_order.UNSURE}, {"table": "lab_results", "index": 0, "page": 1, "kind": "value_not_on_row"}]
+    target.write_text(json.dumps(rec), encoding="utf-8")
+    review.staging_path(auto.root, "pa", auto.doc).unlink()
+    m = auto.screen(auto.doc)
+    assert m["folded"] == {} and m["flagged"] == 1
+
+
+def test_an_open_correction_carries_no_counts_of_the_automatic_reading(auto):
+    _flag_first(auto, auto.doc)
+    auto.setting(MONTH_FIRST)
+    item, = review.queue_items(auto.root, auto_read=True)
+    assert (item["auto_read_held"], item["reopened"]) == (2, False)
+    review.reopen(auto.root, "pa", auto.doc, "desktop")
+    item, = review.queue_items(auto.root, auto_read=True)
+    assert (item["auto_read_held"], item["auto_read_promoted"], item["reopened"]) == (0, 0, True) and item["date_doubt"]

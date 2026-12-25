@@ -233,7 +233,7 @@ def make_second_transcriber(cfg):
 
 
 def cmd_extract(ctx: Context, args, out: _Out) -> int:
-    from diagnoser import extract
+    from diagnoser import extract, review
 
     if args.probe:  # one synthetic page: no data root, no documents
         if args.dry_run or args.all or args.doc_ids or args.text_as_note or args.yes:
@@ -265,12 +265,15 @@ def cmd_extract(ctx: Context, args, out: _Out) -> int:
             out(line)
     for line in extract.new_copy_lines(plan, dry=False):
         out(line)
+    doubted = review.dates_in_doubt(cfg.data_root) if cfg.auto_read_digital_labs else {}
     rep = extract.run_extract(
         cfg, transcriber, named, on_error=lambda exc: log_exception(ctx.logs_dir, exc), text_as_note=as_note,
         second_transcriber=make_second_transcriber(cfg) if plan.second_pages else None,
     )
     for line in extract.summary(rep):
         out(line)
+    if cfg.auto_read_digital_labs and (note := review.doubts_note(doubted, review.dates_in_doubt(cfg.data_root))):
+        out(f"{note}. Trends still counts them: run `uv run diagnoser rebuild` now to leave them out until then.")
     if rep.problems or rep.usage:
         log = _write_log(ctx, "extract", "\n".join(rep.problems + rep.usage))
         what = "Skipped documents and Gemini tokens, per document" if rep.problems else "Gemini tokens per document"
