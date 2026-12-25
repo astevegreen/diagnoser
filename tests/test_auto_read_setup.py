@@ -100,7 +100,8 @@ def test_a_wrong_value_the_page_didnt_show_still_stops_the_lab(afx):
     [shown] = review.stopped_labs(afx.data_root)
     review.reject_row(afx.data_root, "pa", OTHER, "lab_results", rowkey.keys(
         json.loads((afx.data_root / "verified" / "pa" / f"{OTHER}.json").read_text(encoding="utf-8")), "lab_results")[0], "laptop")
-    _allow(client, shown["ids"])
+    location = _allow(client, shown["ids"])
+    assert location == "/setup?msg=lab_still_stopped#auto-read" and "still stopped" in client.get(location).text
     [left] = review.stopped_labs(afx.data_root)
     assert left["waiting"] == [("pa", OTHER)] and trust.AUTO_READ not in _tiers(afx, OTHER)
 
@@ -114,6 +115,17 @@ def test_the_order_of_the_two_computers_events_doesnt_matter():
     for bad in ({}, {"lifts": "ev-1"}, {"lifts": [["ev-1"]]}, {"lifts": ["ev-9"]}):
         broken = {k: v for k, v in allow.items() if k != "lifts"} | bad
         assert trust.from_events([(1, wrong), (1, broken)], {})[1] == {("synthlab", MODEL)}
+    for bad_id in (None, ["ev-1"], {"ev": 1}):  # a damaged id can't be lifted, so the lab stays stopped
+        assert trust.from_events([(1, wrong | {"id": bad_id}), (1, allow)], {})[1] == {("synthlab", MODEL)}
+
+
+def test_a_damaged_id_doesnt_break_setup(afx):
+    _state, client = _client(afx)
+    append = {"id": ["ev-1"], "ts": "2026-01-01T00:00:00Z", "kind": trust.ROW_REJECTED, "doc_id": DOC, "table": "lab_results", "row_key": "x",
+              "lab_key": "synthlab", "model": MODEL}
+    review.append_event(afx.data_root, "pa", "desktop", append)
+    assert "1 stopped" in client.get("/setup").text
+    assert _allow(client, review.stopped_labs(afx.data_root)[0]["ids"]) == "/setup?msg=lab_not_stopped#auto-read"
 
 
 def test_allowing_a_lab_is_for_the_page_only(afx):
@@ -236,20 +248,21 @@ def test_a_run_gemini_stops_keeps_the_last_verdict(tfx, monkeypatch, exc, said):
     assert trust.load_qualifications(tfx.data_root) == before and not state.run_lock.locked()
 
 
-def test_a_cancelled_run_keeps_nothing_and_stops_sending(tfx, monkeypatch):
+@pytest.mark.parametrize("sent", [3, len(reading_testset.CASES)])  # in the middle, and while the last report is read
+def test_a_cancelled_run_keeps_nothing_and_stops_sending(tfx, monkeypatch, sent):
     reader = _use(monkeypatch, _reader(_perfect()))
     state, client = _client(tfx)
     read = reader.transcribe
 
     def read_then_cancel(request):
-        if len(reader.calls) == 2:
+        if len(reader.calls) == sent - 1:
             next(iter(state.tasks.values())).cancel_event.set()
         return read(request)
 
     monkeypatch.setattr(reader, "transcribe", read_then_cancel)
     done = _start(client)
     assert done["status"] == "cancelled" and "still paid for" in json.dumps(done), done
-    assert len(reader.calls) == 3 and trust.load_qualifications(tfx.data_root) == []
+    assert len(reader.calls) == sent and trust.load_qualifications(tfx.data_root) == []
 
 
 def test_the_test_is_refused_without_a_key_in_demo_mode_or_without_encryption(fx, monkeypatch, fake_keyring):  # noqa: F811

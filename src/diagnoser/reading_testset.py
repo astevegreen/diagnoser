@@ -961,5 +961,7 @@ def qualify_transcriber(
                 judged = ([], [f"{case.id}: {exc}"], [])
             for total, new in zip(found, judged):
                 total += [who + text for text in new]
+    if cancel is not None and cancel.is_set():  # stopped while the last report was being read
+        raise Cancelled()
     silent, caught, alarms = map(tuple, found)
     return QualificationResult(model, prompt_version, checks_version, second_model, silent, caught, alarms)

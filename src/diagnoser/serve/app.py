@@ -160,6 +160,7 @@ MESSAGES = {
     "row_confirmed": ("ok", "Value confirmed. It now counts as confirmed on Trends, Briefs, and context."),
     "row_rejected": ("warn", "Marked as wrong. Auto-read is suspended for this lab and model, and its unconfirmed rows returned to Review. You can allow the lab again on Setup under Auto-read."),
     "lab_allowed": ("ok", "Allowed again. Auto-read can use what this model reads from this lab. A document you marked a wrong value in still waits in Review until you check it."),
+    "lab_still_stopped": ("warn", "Saved, but this lab and model are still stopped: another wrong value was marked since the page was loaded. It is listed below."),
     "lab_not_stopped": ("warn", "Nothing changed: that lab and model weren't stopped any more, or the page was out of date. The list below is up to date."),
     "auto_read_on": ("ok", "Auto-read for digital lab PDFs is on. Unconfirmed rows from qualified models and reviewed labs are now applied."),
     "auto_read_no_model": ("warn", "Auto-read is on, but no reading model has passed the test set yet, so nothing is read automatically: every result still waits in Review."),

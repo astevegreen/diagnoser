@@ -298,13 +298,13 @@ def setup_router(state, render, load, messages: dict[str, tuple[str, str]]) -> A
             return RedirectResponse("/setup?msg=noconfig", status_code=303)
         ids = [v for v in (await request.form()).getlist("stop") if isinstance(v, str)]
         try:
-            allowed = review.allow_again(cfg.data_root, ids, cfg.machine_id)
+            msg = review.allow_again(cfg.data_root, ids, cfg.machine_id)
         except OSError as exc:
             state.log(exc)
             return _page(request, 500, error="Not saved: a file couldn't be written. Try again.", active_section="auto_read")
-        if allowed:
+        if msg != "lab_not_stopped":
             await _refresh_database(cfg, "Saved")
-        return RedirectResponse(f"/setup?msg={'lab_allowed' if allowed else 'lab_not_stopped'}#auto-read", status_code=303)
+        return RedirectResponse(f"/setup?msg={msg}#auto-read", status_code=303)
 
     @router.post("/setup/auto-read")
     async def setup_auto_read(request: Request):

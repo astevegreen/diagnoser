@@ -768,7 +768,7 @@ def _stops(root: Path) -> list[tuple[str, dict]]:
         for _who, ev in events.read(root, (trust.ROW_REJECTED, trust.LAB_ALLOWED), d.name)
     ]
     allowed = trust.lifted(ev for _profile, ev in evs)
-    return [(profile, ev) for profile, ev in evs if trust.stopped_pair(ev) and ev.get("id") not in allowed]
+    return [(profile, ev) for profile, ev in evs if trust.still_stops(ev, allowed)]
 
 
 def stopped_labs(root: Path) -> list[dict]:
@@ -795,23 +795,27 @@ def stopped_labs(root: Path) -> list[dict]:
     return sorted(found.values(), key=lambda i: i["ts"], reverse=True)
 
 
-def allow_again(root: Path, ids: Iterable[str], machine: str, *, now: str | None = None) -> bool:
+def allow_again(root: Path, ids: Iterable[str], machine: str, *, now: str | None = None) -> str:
     """Let a stopped lab and model be read automatically again, by lifting the "Wrong value" events the owner was shown.
 
-    One found since then isn't among `ids`, so it still stops the lab. False when none of `ids` stops anything any more."""
+    Returns the message key: `lab_allowed`; `lab_still_stopped` when one found since then, so not among `ids`, still stops
+    the lab; or `lab_not_stopped` when none of `ids` stops anything any more."""
     from diagnoser import trust
 
     asked = set(ids)
     lifts: dict[tuple[str, str, str], list[str]] = {}
     for profile, ev in _stops(root):
-        if ev.get("id") in asked:
+        if isinstance(ev.get("id"), str) and ev["id"] in asked:
             lifts.setdefault((profile, *trust.stopped_pair(ev)), []).append(ev["id"])
     for (profile, lab, model), named in lifts.items():
         append_event(root, profile, machine, {
             "id": f"ev-{secrets.token_hex(8)}", "ts": now or _now(), "kind": trust.LAB_ALLOWED,
             "lab_key": lab, "model": model, "lifts": named,
         })
-    return bool(lifts)
+    if not lifts:
+        return "lab_not_stopped"
+    stopped = {trust.stopped_pair(ev) for _profile, ev in _stops(root)}
+    return "lab_still_stopped" if any((lab, model) in stopped for _profile, lab, model in lifts) else "lab_allowed"
 
 
 def load(root: Path, profile: str, doc_id: str) -> dict:

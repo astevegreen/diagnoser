@@ -331,6 +331,11 @@ def lifted(evs: Iterable[dict]) -> set[str]:
     return {i for ev in evs if ev.get("kind") == LAB_ALLOWED and isinstance(ev.get("lifts"), list) for i in ev["lifts"] if isinstance(i, str)}
 
 
+def still_stops(ev: dict, allowed: set[str]) -> bool:
+    """Whether a wrong value still stops its lab and model. One with a damaged id can't be named by a lift, so it does."""
+    return stopped_pair(ev) is not None and not (isinstance(ev.get("id"), str) and ev["id"] in allowed)
+
+
 def from_events(
     evs: Iterable[tuple[int, dict]],
     records: dict[str, dict],
@@ -352,9 +357,8 @@ def from_events(
     for pid, ev in ordered:
         kind = ev.get("kind")
         if kind == ROW_REJECTED:
-            pair = stopped_pair(ev)
-            if pair is not None and ev.get("id") not in allowed:
-                suspended.add(pair)
+            if still_stops(ev, allowed):
+                suspended.add(stopped_pair(ev))
             doc_id, table, rk = ev.get("doc_id"), ev.get("table"), ev.get("row_key")
             if isinstance(doc_id, str):
                 wrong_docs.add(doc_id)
