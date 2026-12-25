@@ -155,6 +155,10 @@ MESSAGES = {
     "reading_restored": ("ok", "Reading brought back."),
     "missing_marked": ("ok", "Saved. Marked items are listed below the open ones, each with Undo."),
     "missing_open": ("ok", "Mark removed: the item is on the open list again."),
+    "row_confirmed": ("ok", "Value confirmed. It now counts as confirmed on Trends, Briefs, and context."),
+    "row_rejected": ("warn", "Marked as wrong. Auto-read is suspended for this lab and model, and its unconfirmed rows returned to Review."),
+    "auto_read_on": ("ok", "Auto-read for digital lab PDFs is on. Unconfirmed rows from qualified models and reviewed labs are now applied."),
+    "auto_read_off": ("ok", "Auto-read for digital lab PDFs is off. All unconfirmed auto-read rows have returned to Review without moving any files."),
     "brief_questions_saved": ("ok", "Questions for the doctor saved. They will appear on the brief."),
     "mapped": ("ok", "Saved to the map. Press Update database on Setup to fill the codes into the cache."),
     "mapped_warn": ("warn", "Saved to the map, but some of its rows won't convert under that code: they get no standard value and stay "
@@ -436,6 +440,7 @@ _POST_ONLY_PREFIXES = (
     ("/inventory/", "/inventory"),
     ("/profile/", "/"),
     ("/home/", "/"),
+    ("/trust/", "/"),
 )
 _SETUP_POST_ONLY = frozenset({
     "/setup/identities",
@@ -443,6 +448,7 @@ _SETUP_POST_ONLY = frozenset({
     "/setup/profiles/add",
     "/setup/gemini-key",
     "/setup/excludes",
+    "/setup/auto-read",
     "/setup/run/inventory",
     "/setup/run/import",
     "/setup/run/refs",
@@ -1212,6 +1218,7 @@ def create_app(state: ServeState) -> FastAPI:
         items = review.queue_items(cfg.data_root, auto_read=auto_read) if cfg is not None and cfg.data_root else []
         dismissed = review.dismissed_items(cfg.data_root) if cfg is not None and cfg.data_root else []
         local_notes = note_reading.verified_notes(cfg.data_root) if cfg is not None and cfg.data_root else []
+        sample_rows = review.sample_items(cfg.data_root, auto_read=auto_read) if cfg is not None and cfg.data_root else []
         progress = (
             review.progress_counts(cfg.data_root, auto_read=auto_read)
             if cfg is not None and cfg.data_root
@@ -1225,6 +1232,7 @@ def create_app(state: ServeState) -> FastAPI:
                 mode=state.mode,
                 cfg=cfg,
                 items=items,
+                sample_rows=sample_rows,
                 progress=progress,
                 message=MESSAGES.get(msg),
                 rebuild_notice=notice,
@@ -1239,6 +1247,7 @@ def create_app(state: ServeState) -> FastAPI:
             "review_done.html",
             mode=state.mode,
             cfg=cfg,
+            sample_rows=sample_rows,
             progress=progress,
             message=MESSAGES.get(msg),
             rebuild_notice=notice,
@@ -1487,6 +1496,62 @@ def create_app(state: ServeState) -> FastAPI:
         _auto_rebuild(state, cfg)
         return RedirectResponse(f"/review?msg=dismissed&undo={profile}/{doc_id}", status_code=303)
 
+    @app.post("/trust/{profile}/confirm-row")
+    async def trust_confirm_row(profile: str, request: Request):
+        import re as _re
+        from diagnoser import review
+
+        cfg = _load(state)
+        if cfg is None or not cfg.data_root or profile not in [t for t, _ in _profiles(cfg.data_root)]:
+            return RedirectResponse("/review", status_code=303)
+        form = await request.form()
+        doc_id = str(form.get("doc_id") or "")
+        if not _re.fullmatch(review.DOC_ID, doc_id):
+            return _closed(request, 422, "Not confirmed", "Invalid document id.")
+        table = str(form.get("table") or "")
+        rk = str(form.get("row_key") or "")
+        source = str(form.get("source") or "sample")
+        return_to = str(form.get("return_to") or "review")
+        try:
+            review.confirm_row(cfg.data_root, profile, doc_id, table, rk, cfg.machine_id, source=source)
+        except (UserError, OSError) as exc:
+            if isinstance(exc, OSError):
+                state.log(exc)
+            reason = str(exc) if isinstance(exc, UserError) else "a file couldn't be written; try again"
+            return _closed(request, 422, "Not confirmed", f"{reason}.")
+        _auto_rebuild(state, cfg)
+        if return_to == "briefs":
+            return RedirectResponse(f"/briefs?profile={profile}&msg=row_confirmed#confirm-brief-rows", status_code=303)
+        return RedirectResponse("/review?msg=row_confirmed", status_code=303)
+
+    @app.post("/trust/{profile}/reject-row")
+    async def trust_reject_row(profile: str, request: Request):
+        import re as _re
+        from diagnoser import review
+
+        cfg = _load(state)
+        if cfg is None or not cfg.data_root or profile not in [t for t, _ in _profiles(cfg.data_root)]:
+            return RedirectResponse("/review", status_code=303)
+        form = await request.form()
+        doc_id = str(form.get("doc_id") or "")
+        if not _re.fullmatch(review.DOC_ID, doc_id):
+            return _closed(request, 422, "Not saved", "Invalid document id.")
+        table = str(form.get("table") or "")
+        rk = str(form.get("row_key") or "")
+        reason_in = str(form.get("reason") or "")
+        return_to = str(form.get("return_to") or "review")
+        try:
+            review.reject_row(cfg.data_root, profile, doc_id, table, rk, cfg.machine_id, reason=reason_in)
+        except (UserError, OSError) as exc:
+            if isinstance(exc, OSError):
+                state.log(exc)
+            reason = str(exc) if isinstance(exc, UserError) else "a file couldn't be written; try again"
+            return _closed(request, 422, "Not saved", f"{reason}.")
+        _auto_rebuild(state, cfg)
+        if return_to == "briefs":
+            return RedirectResponse(f"/briefs?profile={profile}&msg=row_rejected#confirm-brief-rows", status_code=303)
+        return RedirectResponse("/review?msg=row_rejected", status_code=303)
+
     @app.post("/review/{profile}/{doc_id}/restore")
     async def review_restore(profile: str, doc_id: str, request: Request):
         from diagnoser import review
@@ -1591,7 +1656,7 @@ def create_app(state: ServeState) -> FastAPI:
         from diagnoser import review
 
         cfg = _load(state)
-        if cfg is None or not cfg.data_root or not _REVIEW_DOC.fullmatch(f"{profile}/{doc_id}") or not review.is_staged(cfg.data_root, profile, doc_id):
+        if cfg is None or not cfg.data_root or not _REVIEW_DOC.fullmatch(f"{profile}/{doc_id}") or not (review.is_staged(cfg.data_root, profile, doc_id) or review.verified_path(cfg.data_root, profile, doc_id).is_file()):
             return PlainTextResponse("Not found.", status_code=404)
         try:
             png = review.row_crop_png(cfg, cfg.data_root, profile, doc_id, table, index)
@@ -1664,7 +1729,7 @@ def create_app(state: ServeState) -> FastAPI:
             if chosen:
                 closed = followups.closed_in_files(cfg.data_root, chosen, conn) if cfg is not None and cfg.data_root else set()
                 fus = trends.open_follow_ups(conn, chosen, closed)
-                model = {"tests": trends.tests(conn, chosen), "scans": body_scans.body_scans(conn, chosen), "numbers": test_numbers.test_numbers(conn, chosen), "microbiome": microbiome.microbiome(conn, chosen),
+                model = {"tests": trends.tests(conn, chosen), "held_rows": trends.held_rows(conn, chosen), "scans": body_scans.body_scans(conn, chosen), "numbers": test_numbers.test_numbers(conn, chosen), "microbiome": microbiome.microbiome(conn, chosen),
                          "scores": score_charts.score_charts(conn, chosen), "cultures": cultures.dated(conn, chosen),
                          "vitals": _vitals_model(cfg, conn, chosen, sign, typed),
                          "timeline": trends.timeline(conn, chosen), "follow_ups": fus,

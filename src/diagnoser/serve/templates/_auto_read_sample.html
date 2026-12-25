@@ -1,0 +1,34 @@
+{% if sample_rows %}
+<section id="auto-read-sample">
+  <h2>Spot-check auto-read values</h2>
+  <p class="muted">A small sample of auto-read values from recent digital lab PDFs. Marking one wrong suspends auto-read for that lab and model.</p>
+  <ul class="dash-list">
+    {% for s in sample_rows %}
+    <li>
+      <div>
+        <strong>{{ s.row.analyte_raw or s.row.name }}</strong>: <span class="tabular">{{ s.row.value_raw }} {{ s.row.unit_raw or '' }}</span>
+        <span class="muted">&middot; <code>{{ s.doc_id }}</code></span>
+        <div class="row-crop"><img src="/review/{{ s.profile }}/{{ s.doc_id }}/crop/{{ s.table }}/{{ s.index }}.png" alt="Crop for {{ s.row.analyte_raw or s.row.name }}"></div>
+      </div>
+      <div class="setup-btn-row">
+        <form method="post" action="/trust/{{ s.profile }}/confirm-row" class="inline">
+          <input type="hidden" name="doc_id" value="{{ s.doc_id }}">
+          <input type="hidden" name="table" value="{{ s.table }}">
+          <input type="hidden" name="row_key" value="{{ s.row_key }}">
+          <input type="hidden" name="source" value="sample">
+          <input type="hidden" name="return_to" value="review">
+          <button type="submit">Confirm value</button>
+        </form>
+        <form method="post" action="/trust/{{ s.profile }}/reject-row" class="inline">
+          <input type="hidden" name="doc_id" value="{{ s.doc_id }}">
+          <input type="hidden" name="table" value="{{ s.table }}">
+          <input type="hidden" name="row_key" value="{{ s.row_key }}">
+          <input type="hidden" name="return_to" value="review">
+          <button type="submit" class="secondary">Wrong value</button>
+        </form>
+      </div>
+    </li>
+    {% endfor %}
+  </ul>
+</section>
+{% endif %}

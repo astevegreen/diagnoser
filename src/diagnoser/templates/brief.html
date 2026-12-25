@@ -244,6 +244,13 @@ footer { color: #444; font-size: 7pt; border-top: 0.5pt solid #999; padding-top:
 </section>
 {% endif %}
 
+{% if brief.held_rows %}
+<footer>Note: {{ brief.held_rows }} extracted result(s) are held for review and not included in this brief.</footer>
+{% endif %}
+{% set pending_confirm = (brief.sections.labs.needs_confirmation | length) if brief.sections.labs.needs_confirmation else 0 %}
+{% if pending_confirm %}
+<footer>Note: {{ pending_confirm }} abnormal auto-read lab result(s) await confirmation and are not included in this brief.</footer>
+{% endif %}
 {% if brief.cited %}
 <footer>Cited pages and lines A1&ndash;A{{ brief.cited | length }} follow, in order, where the original was found.</footer>
 {% endif %}

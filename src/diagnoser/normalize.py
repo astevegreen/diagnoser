@@ -519,17 +519,22 @@ def _same_value(a: sqlite3.Row, b: sqlite3.Row) -> bool:
     return abs(a["value_std"] - b["value_std"]) <= max(half_step(a), half_step(b)) + 1e-9
 
 
-def _rank(row: sqlite3.Row) -> int:
+def _rank(row: sqlite3.Row) -> tuple[int, int]:
+    # Preserve existing source_kind ordering across reviewed/imported records (lab PDF/scan > FHIR > tabular > text);
+    # only unreviewed auto_read rows rank strictly below them.
+    trust_rank = {"confirmed": 0, "imported": 0, "auto_read": 1}.get(row["trust"], 2)
     kind = row["source_kind"]
     if kind == "fhir":
-        return 1
-    if kind == "tabular":
-        return 2
-    if kind == "text":
-        return 3
-    if (row["doc_type"] or "").startswith("lab_"):
-        return 0
-    return 3
+        src_rank = 1
+    elif kind == "tabular":
+        src_rank = 2
+    elif kind == "text":
+        src_rank = 3
+    elif (row["doc_type"] or "").startswith("lab_"):
+        src_rank = 0
+    else:
+        src_rank = 3
+    return (trust_rank, src_rank)
 
 
 def _overrides(conn: sqlite3.Connection) -> dict[frozenset, tuple[str, int]]:
@@ -600,7 +605,7 @@ def _dedup(conn: sqlite3.Connection) -> int:
         rows = conn.execute(
             """
             SELECT r.id, r.doc_id, r.loinc, r.analyte_raw, r.specimen, r.comparator, r.value_raw, r.value_num, r.value_text,
-                   r.value_std, r.unit_raw, substr(r.collected_at, 1, 10) AS day,
+                   r.value_std, r.unit_raw, r.trust, substr(r.collected_at, 1, 10) AS day,
                    d.profile_id, d.source_kind, d.doc_type, d.mapping,
                    ROW_NUMBER() OVER (PARTITION BY r.doc_id ORDER BY r.id) - 1 AS row
             FROM lab_results r JOIN documents d ON d.doc_id = r.doc_id

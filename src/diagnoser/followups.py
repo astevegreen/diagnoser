@@ -95,6 +95,7 @@ def later_documents(conn: sqlite3.Connection, profile: str, doc_id: str) -> list
         """
         SELECT d.doc_id, d.doc_date, d.doc_type FROM documents d JOIN profiles p USING (profile_id)
         WHERE p.token = ? AND d.doc_id != ? AND d.doc_date IS NOT NULL AND d.doc_date != '' AND d.doc_date > ?
+          AND NOT (d.verified_at IS NULL AND (d.auto_read_rows > 0 OR d.held_rows > 0))
         ORDER BY d.doc_date, d.doc_id
         """,
         (profile, doc_id, own),
@@ -249,7 +250,7 @@ def _profile_records(conn: sqlite3.Connection, profile: str) -> tuple[list[tuple
     labs = conn.execute(
         """
         SELECT r.doc_id, r.loinc, r.analyte_raw, r.specimen FROM lab_results r JOIN documents d USING (doc_id) JOIN profiles p USING (profile_id)
-        WHERE p.token = ? ORDER BY r.doc_id, r.id
+        WHERE p.token = ? AND r.trust != 'auto_read' ORDER BY r.doc_id, r.id
         """,
         (profile,),
     ).fetchall()
@@ -265,7 +266,7 @@ def _profile_records(conn: sqlite3.Connection, profile: str) -> tuple[list[tuple
         measured = conn.execute(
             """
             SELECT m.doc_id, m.kind, m.name, m.method, m.section FROM measurements m JOIN documents d USING (doc_id) JOIN profiles p USING (profile_id)
-            WHERE p.token = ? ORDER BY m.doc_id, m.id
+            WHERE p.token = ? AND m.trust != 'auto_read' ORDER BY m.doc_id, m.id
             """,
             (profile,),
         ).fetchall()

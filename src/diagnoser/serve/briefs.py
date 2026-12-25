@@ -103,6 +103,59 @@ def router(state) -> APIRouter:
     def missing() -> PlainTextResponse:
         return PlainTextResponse("Not found.", status_code=404)
 
+    def _brief_confirm_rows(base: Path | None, profile: str) -> list[dict]:
+        import json as _json
+        from diagnoser import rowkey as _rk, trends as _trends
+
+        if base is None or not profile:
+            return []
+        try:
+            made = brief.current(base, state.ctx.cache_db, profile, stale_ok=True)
+        except (UserError, OSError):
+            return []
+        pending = (made.get("sections", {}).get("labs") or {}).get("needs_confirmation") or []
+        if not pending:
+            return []
+        conn = _trends.open_cache(state.ctx.cache_db)
+        if conn is None:
+            return []
+        try:
+            rk_map = {
+                int(rid): key
+                for rid, key in conn.execute(
+                    """
+                    SELECT rk.row_id, rk.key
+                    FROM row_keys rk
+                    JOIN lab_results l ON l.id = rk.row_id
+                    JOIN documents d ON d.doc_id = l.doc_id
+                    JOIN profiles p USING (profile_id)
+                    WHERE rk.tbl = 'lab_results' AND p.token = ?
+                    """,
+                    (profile,),
+                )
+            }
+        finally:
+            conn.close()
+        prints_cache: dict[str, list[str]] = {}
+        out: list[dict] = []
+        for item in pending:
+            doc_id = item["doc_id"]
+            rk = rk_map.get(item["row_id"])
+            if not rk:
+                continue
+            if doc_id not in prints_cache:
+                vp = base / "verified" / profile / f"{doc_id}.json"
+                try:
+                    rec = _json.loads(vp.read_text(encoding="utf-8"))
+                    prints_cache[doc_id] = _rk.keys(rec, "lab_results")
+                except (OSError, ValueError):
+                    prints_cache[doc_id] = []
+            keys = prints_cache[doc_id]
+            file_idx = keys.index(rk) if rk in keys else None
+            crop_url = f"/review/{profile}/{doc_id}/crop/lab_results/{file_idx}.png" if file_idx is not None else ""
+            out.append(item | {"row_key": rk, "crop_url": crop_url})
+        return out
+
     @r.get("/briefs")
     async def briefs_page(request: Request, profile: str = "", msg: str = ""):
         cfg = _load(state)
@@ -119,6 +172,7 @@ def router(state) -> APIRouter:
             days=days(base, chosen) if base else [],
             sections=[(n, brief.TITLES[n]) for n in brief.SECTIONS],
             offer_set=brief.set_view_ready(),
+            brief_confirm_rows=_brief_confirm_rows(base, chosen),
             questions=questions,
             questions_text="\n".join(questions),
             message=MESSAGES.get(msg),
@@ -150,6 +204,7 @@ def router(state) -> APIRouter:
                 days=days(cfg.data_root, profile),
                 sections=[(n, brief.TITLES[n]) for n in brief.SECTIONS],
                 offer_set=brief.set_view_ready(),
+                brief_confirm_rows=_brief_confirm_rows(cfg.data_root, profile),
                 questions=[],
                 questions_text=raw_str,
                 message=None,
@@ -199,6 +254,7 @@ def router(state) -> APIRouter:
                 days=days(cfg.data_root, profile),
                 sections=[(n, brief.TITLES[n]) for n in brief.SECTIONS],
                 offer_set=brief.set_view_ready(),
+                brief_confirm_rows=_brief_confirm_rows(cfg.data_root, profile),
                 questions=questions,
                 questions_text="\n".join(questions),
                 message=None,
